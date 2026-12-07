@@ -290,7 +290,7 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F5=toggle 360, F6=toggle MM, F7=record, F8=marker)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F5=toggle 360, F6=toggle MM + 360, F7=record, F8=marker)");
 		return true;
 	}
 

@@ -7,7 +7,6 @@
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalController.h"
-#include "State/InterOp.h"
 
 #include "RE/B/BGSModelNode.h"
 #include "RE/P/PlayerCamera.h"
@@ -470,15 +469,6 @@ namespace OSF::Locomotion::Animation
 		REX::INFO("[Locomotion] Loaded '{}' ({} clips, {} frames, {} joints)",
 			a_mmdbPath.string(), _impl->db.clips.size(), _impl->db.frames.size(), numJoints);
 		return true;
-	}
-
-	bool LocomotionDriver::ToggleEnabled()
-	{
-		const bool next = !_impl->enabled.load(std::memory_order_relaxed);
-		_impl->enabled.store(next, std::memory_order_relaxed);
-		REX::INFO("[Locomotion] Motion Matching {}", next ? "ENABLED" : "DISABLED");
-		State::InterOp::ShowHudNotice(next ? "OSF Locomotion: Motion Matching ON (F6)" : "OSF Locomotion: Motion Matching OFF (F6)");
-		return next;
 	}
 
 	void LocomotionDriver::SetEnabled(bool a_enabled) noexcept

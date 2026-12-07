@@ -53,7 +53,6 @@ namespace OSF::Locomotion::Animation
 		bool LoadDefaultDatabase();
 		bool LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath);
 
-		bool ToggleEnabled();
 		void SetEnabled(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsLoaded() const noexcept;

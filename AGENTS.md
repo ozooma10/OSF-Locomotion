@@ -29,7 +29,7 @@ The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomo
 - **CSV captures:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\locomotion_<timestamp>.csv`
 - **In-game hotkeys:**
   - **`F5`** — Toggle Built-In 360° Directional Movement & Reversal Braking ON / OFF live.
-  - **`F6`** — Toggle Motion Matching + Foot-Lock IK ON / OFF live (smooth inertialized handoff to/from vanilla; works mid-recording for same-session A/B comparison).
+  - **`F6`** — Toggle motion matching (including foot-lock IK) and built-in 360° movement (including reversal braking) together. If motion matching is on, F6 turns both off. If it is off, F6 turns both on, including when Stride started 360° movement in standby. Works mid-recording for same-session A/B comparison.
   - **`F7`** — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; includes `mm_active,mm_clip,mm_frame,mm_rate`).
   - **`F8`** — Increment the `marker` column to tag corridor maneuvers live during a capture.
 

@@ -33,7 +33,15 @@ namespace
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().ToggleEnabled();
 			});
 			input.SetToggleLocomotionCallback([]() {
-				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().ToggleEnabled();
+				auto& driver = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton();
+				const bool enable = !driver.IsEnabled();
+				driver.SetEnabled(enable);
+				OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetEnabled(enable);
+
+				REX::INFO("[Locomotion] Motion Matching and Built-in 360 {}", enable ? "ENABLED" : "DISABLED");
+				OSF::Locomotion::State::InterOp::ShowHudNotice(enable ?
+					"OSF Locomotion: Motion Matching + 360 ON (F6)" :
+					"OSF Locomotion: Motion Matching + 360 OFF (F6)");
 			});
 			input.SetToggleRecordCallback([]() {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
