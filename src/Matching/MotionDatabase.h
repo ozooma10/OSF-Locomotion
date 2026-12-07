@@ -1,0 +1,158 @@
+#pragma once
+
+// Engine-free binary v1 Motion-Matching Database (.mmdb) reader.
+// Matches OSF Locomotion/tools/retarget_gasp/retarget_starfield.py byte-for-byte.
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace OSF::Locomotion::Matching
+{
+	inline constexpr char          kMmdbMagic[4] = { 'M', 'M', 'D', 'B' };
+	inline constexpr std::uint32_t kMmdbVersion = 1;
+	inline constexpr std::uint32_t kMmdbTrajSamples = 4;  // (-0.2, +0.2, +0.4, +0.6)s
+
+	struct MmdbHeader
+	{
+		char          magic[4]{};
+		std::uint32_t version = 0;
+		std::uint32_t clipCount = 0;
+		std::uint32_t totalFrameCount = 0;
+		std::uint32_t frameStrideBytes = 0;
+		std::uint32_t reserved = 0;
+	};
+	static_assert(sizeof(MmdbHeader) == 24);
+
+	struct MmdbClipDisk
+	{
+		char          name[64]{};
+		char          glbRelPath[64]{};
+		float         fps = 30.0f;
+		std::uint32_t frameCount = 0;
+		std::uint32_t startFrameIndex = 0;
+		std::uint32_t flags = 0;  // bit 0 = isLoop
+	};
+	static_assert(sizeof(MmdbClipDisk) == 144);
+
+	struct MmdbFrame
+	{
+		float lFootLocal[3]{};
+		float rFootLocal[3]{};
+		float lFootVel[3]{};
+		float rFootVel[3]{};
+		float hipsVel[3]{};
+		float trajPosXY[kMmdbTrajSamples][2]{};
+		float trajDirXY[kMmdbTrajSamples][2]{};
+		float rootSpeedXY = 0.0f;
+		float rootYawRate = 0.0f;
+		float contactL = 0.0f;
+		float contactR = 0.0f;
+	};
+	static_assert(sizeof(MmdbFrame) == 140);
+
+	struct ClipEntry
+	{
+		std::string   name;
+		std::string   glbRelPath;
+		float         fps = 30.0f;
+		std::uint32_t frameCount = 0;
+		std::uint32_t startFrameIndex = 0;
+		bool          isLoop = false;
+
+		[[nodiscard]] float DurationSec() const noexcept
+		{
+			return frameCount > 1 && fps > 0.0f ? static_cast<float>(frameCount - 1) / fps : 0.0f;
+		}
+	};
+
+	struct MotionDatabase
+	{
+		std::filesystem::path   rootDir;
+		std::vector<ClipEntry>  clips;
+		std::vector<MmdbFrame>  frames;
+		// Reverse lookup from global frame index -> (clipIndex, localFrameIndex).
+		std::vector<std::uint16_t> frameClipIndex;
+		std::vector<std::uint16_t> frameLocalIndex;
+
+		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
+
+		bool LoadFromFile(const std::filesystem::path& a_mmdbPath, std::string& a_outError)
+		{
+			clips.clear();
+			frames.clear();
+			frameClipIndex.clear();
+			frameLocalIndex.clear();
+			rootDir = a_mmdbPath.parent_path();
+
+			std::ifstream in(a_mmdbPath, std::ios::binary);
+			if (!in) {
+				a_outError = "cannot open mmdb file";
+				return false;
+			}
+
+			MmdbHeader hdr{};
+			if (!in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) {
+				a_outError = "truncated mmdb header";
+				return false;
+			}
+			if (std::memcmp(hdr.magic, kMmdbMagic, 4) != 0 || hdr.version != kMmdbVersion) {
+				a_outError = "invalid mmdb magic or version";
+				return false;
+			}
+			if (hdr.frameStrideBytes != sizeof(MmdbFrame)) {
+				a_outError = "unexpected mmdb frame stride";
+				return false;
+			}
+			if (hdr.clipCount == 0 || hdr.clipCount > 4096 || hdr.totalFrameCount == 0 || hdr.totalFrameCount > 1'000'000) {
+				a_outError = "mmdb counts out of bounds";
+				return false;
+			}
+
+			std::vector<MmdbClipDisk> diskClips(hdr.clipCount);
+			if (!in.read(reinterpret_cast<char*>(diskClips.data()),
+					static_cast<std::streamsize>(diskClips.size() * sizeof(MmdbClipDisk)))) {
+				a_outError = "truncated mmdb clip table";
+				return false;
+			}
+
+			frames.resize(hdr.totalFrameCount);
+			if (!in.read(reinterpret_cast<char*>(frames.data()),
+					static_cast<std::streamsize>(frames.size() * sizeof(MmdbFrame)))) {
+				a_outError = "truncated mmdb frame table";
+				return false;
+			}
+
+			clips.reserve(hdr.clipCount);
+			frameClipIndex.assign(hdr.totalFrameCount, 0);
+			frameLocalIndex.assign(hdr.totalFrameCount, 0);
+
+			for (std::uint32_t c = 0; c < hdr.clipCount; ++c) {
+				const auto& dc = diskClips[c];
+				if (dc.frameCount == 0 || dc.startFrameIndex + dc.frameCount > hdr.totalFrameCount) {
+					a_outError = "mmdb clip frame range out of bounds";
+					return false;
+				}
+				ClipEntry e;
+				e.name = std::string(dc.name, strnlen(dc.name, sizeof(dc.name)));
+				e.glbRelPath = std::string(dc.glbRelPath, strnlen(dc.glbRelPath, sizeof(dc.glbRelPath)));
+				e.fps = dc.fps > 0.0f ? dc.fps : 30.0f;
+				e.frameCount = dc.frameCount;
+				e.startFrameIndex = dc.startFrameIndex;
+				e.isLoop = (dc.flags & 1u) != 0u;
+				clips.push_back(std::move(e));
+
+				for (std::uint32_t f = 0; f < dc.frameCount; ++f) {
+					frameClipIndex[dc.startFrameIndex + f] = static_cast<std::uint16_t>(c);
+					frameLocalIndex[dc.startFrameIndex + f] = static_cast<std::uint16_t>(f);
+				}
+			}
+
+			return true;
+		}
+	};
+}

@@ -1,0 +1,75 @@
+#pragma once
+
+// Runtime Phase 1 continuous motion-matching driver & BGSModelNode::rig->local stamper.
+// Evaluates synchronously on the player's BGSModelNode::Update compose hook before original
+// compose runs, so rig->world (and downstream telemetry/skinning) reflects the stamped pose
+// with zero one-frame lag.
+
+#include "Input/InputObserver.h"
+#include "Telemetry/RigMath.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace RE
+{
+	class BGSModelNode;
+}
+
+namespace OSF::Locomotion::Animation
+{
+	struct FrameContext
+	{
+		double            nowSec = 0.0;
+		RigMath::Vec3     capsulePos{};
+		float             headingRad = 0.0f;
+		float             cameraYawRad = 0.0f;
+		std::uint32_t     cameraState = 0;
+		std::uint8_t      weaponState = 0;
+		bool              isFirstPerson = false;
+		bool              osfSceneActive = false;
+		bool              hasPreRoot = false;
+		RigMath::Transform preRoot{};
+		Input::Snapshot   input{};
+	};
+
+	struct DriverStatus
+	{
+		bool          loaded = false;
+		bool          enabled = true;
+		bool          active = false;      // stamping MM pose (or inertialized release)
+		std::int16_t  clipIndex = -1;
+		float         localFrame = 0.0f;
+		float         playRate = 1.0f;
+	};
+
+	class LocomotionDriver
+	{
+	public:
+		static LocomotionDriver& GetSingleton();
+
+		// Loads holstered.mmdb + 28 GLBs from <plugin_dll_dir>/OSF/Locomotion/gasp_holstered/.
+		bool LoadDefaultDatabase();
+		bool LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath);
+
+		bool ToggleEnabled();
+		void SetEnabled(bool a_enabled) noexcept;
+		[[nodiscard]] bool IsEnabled() const noexcept;
+		[[nodiscard]] bool IsLoaded() const noexcept;
+
+		// Called on SaveLoadEvent / TESLoadGameEvent to clear history, rig cache, and spring state.
+		void OnWorldReset();
+
+		// Called inside BGSModelNode::Update on the player BEFORE original compose.
+		// Stamps rig->local->data in-place when active or smoothly releasing.
+		DriverStatus PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx);
+
+	private:
+		LocomotionDriver();
+		~LocomotionDriver();
+
+		struct Impl;
+		std::unique_ptr<Impl> _impl;
+	};
+}
