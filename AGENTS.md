@@ -1,0 +1,42 @@
+# OSF Locomotion
+
+Standalone SFSE plugin for Starfield **1.16.244.0** delivering native third-person motion-matched locomotion, inertialization, foot-lock IK, and built-in 360° directional movement. Zero hard dependency on `OSF Animation` (optionally queries `OSFSceneAPI` via `GetModuleHandleW` to yield whenever an OSF scene owns the player).
+
+See [docs/PLAN.md](docs/PLAN.md) for the full architecture and phased roadmap.
+
+## Build & Test
+
+- **Configure & build (auto-deploys to `MO2\mods\OSF Locomotion` via `XSE_SF_MODS_PATH`):**
+  ```powershell
+  xmake f -m releasedbg
+  xmake
+  ```
+- **Engine-free C++ unit tests:**
+  ```powershell
+  xmake test
+  ```
+- **Offline GASP retargeting & `.mmdb` pipeline tests:**
+  ```powershell
+  python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
+  ```
+
+## Current Stage: Phase 3 — Motion Matching + Foot-Lock IK + Built-In 360° Directional Movement
+
+The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb` + 34 `.glb` clips), runs continuous motion matching with overshoot-free spring inertialization, simulation-`dt` smoothing, 45 ms stop-debounce, stride warping, and world-space analytical 2-bone Foot-Lock IK inside `BGSModelNode::Update` before compose, plus built-in 360° directional facing & velocity-coupled reversal braking (`ThirdPersonState` + `PlayerControls::MovementHandler`), yielding cleanly on weapon draw, jump/airborne, crouch, activate, 1st-person camera, menus, or active `OSF Animation` scenes.
+
+- **Stride (`DyMC.dll`) coexistence:** If `DyMC.dll` is detected at startup, built-in 360° mode starts in **STANDBY** so it never fights Stride's camera hooks. Disable Stride in MO2 to auto-enable OSF Locomotion's standalone 360° controller, or toggle live with `F5`.
+- **Log file:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion.log`
+- **CSV captures:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\locomotion_<timestamp>.csv`
+- **In-game hotkeys:**
+  - **`F5`** — Toggle Built-In 360° Directional Movement & Reversal Braking ON / OFF live.
+  - **`F6`** — Toggle Motion Matching + Foot-Lock IK ON / OFF live (smooth inertialized handoff to/from vanilla; works mid-recording for same-session A/B comparison).
+  - **`F7`** — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; includes `mm_active,mm_clip,mm_frame,mm_rate`).
+  - **`F8`** — Increment the `marker` column to tag corridor maneuvers live during a capture.
+
+## Conventions
+
+- All raw offsets and AddressLib IDs must be verified on **1.16.244.0** and guarded (vtable RTTI check or prologue check) before hooking.
+- Never call CommonLibSF's `Actor::IsJumping()` (`REL::ID{0}` on 1.16.244).
+- Never set `kAnimationDriven` on the player.
+- Keep pure math / matching / telemetry analysis headers engine-free under `src/` so `xmake test` covers them without launching the game.
+- Commit only when the user explicitly requests it.

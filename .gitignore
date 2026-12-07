@@ -1,0 +1,11 @@
+.xmake/
+build/
+.vs/
+__pycache__/
+*.pyc
+compile_commands.json
+*.user
+
+# Generated GASP retarget binaries (rebuilt locally via tools/retarget_gasp/build_holstered_set.py)
+assets/gasp_holstered/clips/*.glb
+assets/gasp_holstered/*.mmdb
