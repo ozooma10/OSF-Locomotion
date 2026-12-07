@@ -1,0 +1,46 @@
+#pragma once
+
+// Phase 3: Built-in 360-degree directional facing & velocity-coupled reversal braking
+// for Starfield 1.16.244.0.
+//
+// Hooks (all vtable-RTTI & exact-version guarded):
+//   - ThirdPersonState (VTABLE 459751) slot 12 (Update) & slot 22 (IsFreeRotationEnabled)
+//   - PlayerControls__MovementHandler (VTABLE 433596) slot 10 (Update)
+//
+// Coexistence:
+//   - If Stride (DyMC.dll) is detected at boot, starts in STANDBY (disabled) so it never
+//     fights Stride's camera hooks. Press F5 to toggle live, or disable Stride in MO2 to
+//     auto-enable OSF Locomotion's built-in 360-degree directional movement.
+
+#include <cstdint>
+
+namespace OSF::Locomotion::Movement
+{
+	class DirectionalController
+	{
+	public:
+		static DirectionalController& GetSingleton();
+
+		void SetRawLayoutSupport(bool a_supported) noexcept;
+
+		// Installs the 1.16.244 hooks and sets initial enabled state (ON if Stride absent, STANDBY if Stride present).
+		bool InstallHooks();
+
+		bool ToggleEnabled();
+		void SetEnabled(bool a_enabled) noexcept;
+		[[nodiscard]] bool IsEnabled() const noexcept;
+		[[nodiscard]] bool IsActive() const noexcept;
+		[[nodiscard]] bool InReversalBrake() const noexcept;
+
+		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
+		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
+
+		// Returns exact camera world yaw (currentYaw + freeRotationX when free-orbiting) if valid.
+		[[nodiscard]] bool TryGetCameraWorldYaw(float& a_outYawRad) const noexcept;
+
+		void OnWorldReset();
+
+	private:
+		DirectionalController() = default;
+	};
+}

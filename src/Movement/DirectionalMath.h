@@ -1,0 +1,201 @@
+#pragma once
+
+// Engine-free 360-degree directional facing controller, velocity-coupled reversal braking,
+// and camera-to-actor movement input remapping in Starfield's clockwise-heading Z-up convention.
+//
+// Starfield heading H (radians, [0, 2pi)):
+//   H = 0     -> +Y (North)
+//   H = +pi/2 -> +X (East / Right)
+//   forward(H) = (sin H, cos H)
+//   right(H)   = (cos H, -sin H)
+
+#include <algorithm>
+#include <cmath>
+
+namespace OSF::Locomotion::Movement
+{
+	inline constexpr float kPi = 3.14159265358979323846f;
+	inline constexpr float kTwoPi = 6.28318530717958647692f;
+
+	[[nodiscard]] inline float WrapPi(float a_rad) noexcept
+	{
+		float r = std::fmod(a_rad + kPi, kTwoPi);
+		if (r < 0.0f) r += kTwoPi;
+		return r - kPi;
+	}
+
+	[[nodiscard]] inline float Wrap2Pi(float a_rad) noexcept
+	{
+		float r = std::fmod(a_rad, kTwoPi);
+		if (r < 0.0f) r += kTwoPi;
+		return r;
+	}
+
+	struct DirectionalConfig
+	{
+		float standTurnRateRadPerSec = 11.5f;   // ~660 deg/s from stand (crisp starts)
+		float jogTurnRateRadPerSec = 9.2f;      // ~530 deg/s normal steering
+		float sprintTurnRateRadPerSec = 7.2f;   // ~410 deg/s wide sprint arcs
+		float reversalTurnRateRadPerSec = 8.4f; // ~480 deg/s matching GASP Run_Turn_180 (~375ms)
+		float reversalAngleThresholdRad = 1.92f;// ~110 deg triggers velocity-coupled reversal braking
+		float reversalMinSpeedMps = 2.1f;       // only brake reversals when carrying jog/sprint momentum
+		float reversalBrakeDurationSec = 0.145f;// brief brake window so capsule plants through pivot foot
+		float reversalBrakeInputScale = 0.24f;  // modulates Havok drive during peak reversal plant
+		float inputDeadzone = 0.08f;
+	};
+
+	struct DirectionalOutput
+	{
+		float newHeadingRad = 0.0f;
+		float deltaHeadingRad = 0.0f;
+		float remappedMoveX = 0.0f;
+		float remappedMoveY = 0.0f;
+		float brakeScale = 1.0f;
+		bool  inReversalBrake = false;
+	};
+
+	// Rotates camera-space input (a_rawX, a_rawY) into actor-local space given the difference
+	// between actor heading and camera world yaw (Starfield clockwise heading convention).
+	inline void RemapCameraInputToActorLocal(
+		float  a_rawMoveX,
+		float  a_rawMoveY,
+		float  a_actorHeadingRad,
+		float  a_camWorldYawRad,
+		float& a_outLocalX,
+		float& a_outLocalY) noexcept
+	{
+		const float alpha = WrapPi(a_actorHeadingRad - a_camWorldYawRad);
+		const float c = std::cos(alpha);
+		const float s = std::sin(alpha);
+		a_outLocalX = a_rawMoveX * c - a_rawMoveY * s;
+		a_outLocalY = a_rawMoveX * s + a_rawMoveY * c;
+	}
+
+	class DirectionalMath
+	{
+	public:
+		void Reset() noexcept
+		{
+			_brakeTimerSec = 0.0f;
+			_brakeScale = 1.0f;
+			_lastDesiredYaw = 0.0f;
+			_lastTurnSign = 1.0f;
+			_hasDesiredYaw = false;
+		}
+
+		// Advances character heading smoothly toward camera-relative movement intent,
+		// detects sharp momentum reversals to engage a brief braking plant window,
+		// and outputs both the updated heading and actor-local remapped movement input.
+		[[nodiscard]] DirectionalOutput Step(
+			float                    a_rawMoveX,
+			float                    a_rawMoveY,
+			bool                     a_sprintHeld,
+			float                    a_camWorldYawRad,
+			float                    a_actorHeadingRad,
+			float                    a_velX,
+			float                    a_velY,
+			float                    a_dt,
+			const DirectionalConfig& a_cfg = {}) noexcept
+		{
+			DirectionalOutput out{};
+			out.newHeadingRad = Wrap2Pi(a_actorHeadingRad);
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float mag = std::min(1.0f, std::hypot(a_rawMoveX, a_rawMoveY));
+			const float speed = std::hypot(a_velX, a_velY);
+
+			if (mag <= a_cfg.inputDeadzone) {
+				// Standing still / coasting: keep current character facing so player can freely orbit camera.
+				_brakeTimerSec = std::max(0.0f, _brakeTimerSec - dt);
+				_brakeScale += (1.0f - _brakeScale) * std::min(1.0f, dt * 18.0f);
+				out.brakeScale = _brakeScale;
+				out.inReversalBrake = _brakeTimerSec > 0.0f;
+				return out;
+			}
+
+			// Desired travel yaw in Starfield's clockwise heading convention:
+			// W (0,+1) -> camYaw, D (+1,0) -> camYaw + pi/2, S (0,-1) -> camYaw + pi, A (-1,0) -> camYaw - pi/2.
+			const float inputAngle = std::atan2(a_rawMoveX, a_rawMoveY);
+			const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + inputAngle);
+			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
+			// Deterministic tie-breaker near exact +-180 deg so reversals commit cleanly to one side.
+			if (std::abs(headingErr) > kPi - 0.06f) {
+				headingErr = std::copysign(std::abs(headingErr), _lastTurnSign);
+			} else if (std::abs(headingErr) > 0.15f) {
+				_lastTurnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
+			}
+
+			// Check momentum reversal against actual travel velocity vector.
+			bool sharpReversal = false;
+			if (speed >= a_cfg.reversalMinSpeedMps) {
+				const float desDirX = std::sin(desiredWorldYaw);
+				const float desDirY = std::cos(desiredWorldYaw);
+				const float velDot = (a_velX * desDirX + a_velY * desDirY) / speed;
+				// cos(110 deg) = -0.342
+				const float cosThresh = std::cos(a_cfg.reversalAngleThresholdRad);
+				if (velDot < cosThresh && std::abs(headingErr) >= a_cfg.reversalAngleThresholdRad * 0.75f) {
+					sharpReversal = true;
+				}
+			}
+
+			if (sharpReversal && _brakeTimerSec <= 0.0f) {
+				_brakeTimerSec = a_cfg.reversalBrakeDurationSec;
+			}
+			if (_brakeTimerSec > 0.0f) {
+				_brakeTimerSec = std::max(0.0f, _brakeTimerSec - dt);
+				// End braking early once character has already pivoted within 65 deg of new travel direction.
+				if (std::abs(headingErr) < 1.13f && speed < 1.8f) {
+					_brakeTimerSec = 0.0f;
+				}
+			}
+
+			const float targetBrake = (_brakeTimerSec > 0.0f) ? a_cfg.reversalBrakeInputScale : 1.0f;
+			const float brakeSmoothRate = (_brakeTimerSec > 0.0f) ? 35.0f : 18.0f;
+			_brakeScale += (targetBrake - _brakeScale) * std::min(1.0f, dt * brakeSmoothRate);
+
+			// Select turn rate: smooth GASP-matched pivot speed on 180-deg reversal, snappy starts from rest.
+			float turnRate = a_cfg.jogTurnRateRadPerSec;
+			if (_brakeTimerSec > 0.0f || std::abs(headingErr) > a_cfg.reversalAngleThresholdRad) {
+				turnRate = a_cfg.reversalTurnRateRadPerSec;
+			} else if (speed < 0.8f) {
+				turnRate = a_cfg.standTurnRateRadPerSec;
+			} else if (a_sprintHeld || speed > 5.8f) {
+				turnRate = a_cfg.sprintTurnRateRadPerSec;
+			}
+
+			// Exponential-clamped step: smooth easing into small angles, constant max angular rate on big turns.
+			const float maxStep = turnRate * dt;
+			const float easedStep = headingErr * std::min(1.0f, dt * 16.0f);
+			float step = (std::abs(headingErr) > 0.35f)
+				? std::clamp(headingErr, -maxStep, maxStep)
+				: std::clamp(easedStep, -maxStep, maxStep);
+			if (std::abs(headingErr) < 1e-4f) {
+				step = headingErr;
+			}
+
+			out.deltaHeadingRad = step;
+			out.newHeadingRad = Wrap2Pi(a_actorHeadingRad + step);
+			out.brakeScale = _brakeScale;
+			out.inReversalBrake = _brakeTimerSec > 0.0f;
+
+			// Remap camera-relative input into the new actor-local frame & apply reversal braking scale.
+			float locX = 0.0f, locY = 0.0f;
+			RemapCameraInputToActorLocal(a_rawMoveX, a_rawMoveY, out.newHeadingRad, a_camWorldYawRad, locX, locY);
+			out.remappedMoveX = locX * _brakeScale;
+			out.remappedMoveY = locY * _brakeScale;
+
+			_lastDesiredYaw = desiredWorldYaw;
+			_hasDesiredYaw = true;
+			return out;
+		}
+
+		[[nodiscard]] bool  InReversalBrake() const noexcept { return _brakeTimerSec > 0.0f; }
+		[[nodiscard]] float CurrentBrakeScale() const noexcept { return _brakeScale; }
+
+	private:
+		float _brakeTimerSec = 0.0f;
+		float _brakeScale = 1.0f;
+		float _lastDesiredYaw = 0.0f;
+		float _lastTurnSign = 1.0f;
+		bool  _hasDesiredYaw = false;
+	};
+}
