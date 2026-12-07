@@ -1,0 +1,113 @@
+"""Unit tests for UE 5.8 uasset reader, Starfield retargeting math, GLB, and .mmdb writer."""
+from __future__ import annotations
+
+import json
+import math
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from retarget_starfield import (
+    MMDB_FRAME_STRIDE,
+    MMDB_MAGIC,
+    MMDB_VERSION,
+    extract_yaw_z,
+    load_starfield_rig,
+    q_from_vectors,
+    q_yaw_z,
+    retarget_clip,
+    write_glb,
+    write_mmdb,
+)
+from uasset_reader import (
+    load_gasp_clip,
+    load_uefn_skeleton,
+    q_rot,
+    ue_lh_cm_to_sf_rh_m_pos,
+    ue_lh_to_sf_rh_quat,
+    ue_rotator_deg_to_quat,
+)
+
+VAULT = Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin")
+SF_RIG = Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig")
+
+
+class RetargetMathTests(unittest.TestCase):
+    def test_lh_to_rh_reflection_conjugation(self) -> None:
+        q_lh = ue_rotator_deg_to_quat(25.0, -40.0, 70.0)
+        q_rh = ue_lh_to_sf_rh_quat(q_lh)
+        p_lh = (100.0, 200.0, 50.0)
+        p_rot_lh = q_rot(q_lh, p_lh)
+        lhs = ue_lh_cm_to_sf_rh_m_pos(p_rot_lh)
+        rhs = q_rot(q_rh, ue_lh_cm_to_sf_rh_m_pos(p_lh))
+        for a, b in zip(lhs, rhs):
+            self.assertAlmostEqual(a, b, places=5)
+
+    def test_yaw_roundtrip(self) -> None:
+        for deg in (-170.0, -90.0, -15.0, 0.0, 45.0, 120.0, 175.0):
+            rad = math.radians(deg)
+            q = q_yaw_z(rad)
+            self.assertAlmostEqual(extract_yaw_z(q), rad, places=5)
+
+    def test_q_from_vectors_aligns_arbitrary_limb(self) -> None:
+        u = (-0.667, -0.046, -0.743)
+        v = (-0.500, 0.120, -0.858)
+        q = q_from_vectors(u, v)
+        out = q_rot(q, u)
+        lu = math.sqrt(sum(x * x for x in u))
+        lv = math.sqrt(sum(x * x for x in v))
+        for a, b in zip(out, v):
+            self.assertAlmostEqual(a / lu, b / lv, places=5)
+
+
+@unittest.skipUnless(VAULT.is_dir() and SF_RIG.is_file(), "GASP VaultCache or Starfield rig not present")
+class GaspIntegrationTests(unittest.TestCase):
+    def test_extract_retarget_glb_and_mmdb(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        self.assertEqual(len(sk.bones), 91)
+        self.assertEqual(len(sf.bones), 97)
+
+        raw = load_gasp_clip(VAULT / "Animations" / "Run" / "M_Neutral_Run_Loop_F.uasset", sk)
+        self.assertGreater(raw.num_frames, 50)
+        self.assertIn("contact_l", raw.curves)
+        self.assertGreater(max(raw.curves["contact_l"]), 0.9)
+        self.assertLess(min(raw.curves["contact_l"]), 0.1)
+
+        ret = retarget_clip(raw, sk, sf, is_loop=True)
+        # Ground-seated ankle height should sit right at Starfield's ~0.115 m.
+        self.assertAlmostEqual(ret.min_foot_z, 0.1154, places=2)
+        self.assertGreater(ret.peak_root_speed, 4.0)
+        self.assertLess(ret.peak_root_speed, 6.5)
+
+        with tempfile.TemporaryDirectory() as td:
+            glb_path = Path(td) / "test.glb"
+            mmdb_path = Path(td) / "test.mmdb"
+            json_path = Path(td) / "test.mmdb.json"
+            write_glb(ret, sf, glb_path)
+            write_mmdb([(ret, "clips/test.glb")], mmdb_path, json_path)
+
+            glb_bytes = glb_path.read_bytes()
+            magic, ver, total_len = struct.unpack_from("<4sII", glb_bytes, 0)
+            self.assertEqual(magic, b"glTF")
+            self.assertEqual(ver, 2)
+            self.assertEqual(total_len, len(glb_bytes))
+            json_len, json_tag = struct.unpack_from("<I4s", glb_bytes, 12)
+            self.assertEqual(json_tag, b"JSON")
+            doc = json.loads(glb_bytes[20:20 + json_len].decode("utf-8"))
+            self.assertEqual(len(doc["nodes"]), 97)
+            self.assertEqual(len(doc["animations"]), 1)
+
+            mmdb_bytes = mmdb_path.read_bytes()
+            mm_magic, mm_ver, c_cnt, f_cnt, stride, _ = struct.unpack_from("<4sIIIII", mmdb_bytes, 0)
+            self.assertEqual(mm_magic, MMDB_MAGIC)
+            self.assertEqual(mm_ver, MMDB_VERSION)
+            self.assertEqual(c_cnt, 1)
+            self.assertEqual(f_cnt, ret.num_frames)
+            self.assertEqual(stride, MMDB_FRAME_STRIDE)
+            self.assertEqual(len(mmdb_bytes), 24 + 144 + ret.num_frames * MMDB_FRAME_STRIDE)
+
+
+if __name__ == "__main__":
+    unittest.main()

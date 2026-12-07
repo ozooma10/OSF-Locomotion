@@ -1,0 +1,790 @@
+"""Retargets UEFN GASP clips onto Starfield's human rig and emits GLB + .mmdb motion-matching data.
+
+Key guarantees:
+  - Exact Starfield human skeleton hierarchy and bind translations from skeleton_female.rig.
+  - Automatic per-limb A-pose bind alignment so arms, legs, and feet match source 3D directions.
+  - Root horizontal translation and root yaw are stripped into .mmdb trajectory features (never
+    baked onto Root, avoiding double-movement / double-rotation in Starfield).
+  - Ground-plane height calibration maps planted UEFN ankles to Starfield's exact ankle height.
+  - Consecutive quaternion sign continuity prevents 360-degree interpolation flips.
+"""
+from __future__ import annotations
+
+import json
+import math
+import struct
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from uasset_reader import GaspClip, Quat, UefnSkeleton, Vec3, q_conj, q_mul, q_norm, q_rot
+
+# UEFN bone name -> Starfield human rig bone name
+UEFN_TO_STARFIELD: Dict[str, str] = {
+    "pelvis": "C_Hips",
+    "spine_01": "C_Spine",
+    "spine_02": "C_Spine1",
+    "spine_03": "C_Spine2",
+    "spine_05": "C_Chest",
+    "neck_01": "C_Neck",
+    "neck_02": "C_Neck1",
+    "head": "C_Head",
+    "thigh_l": "L_Thigh",
+    "calf_l": "L_Calf",
+    "foot_l": "L_Foot",
+    "ball_l": "L_Toe",
+    "thigh_r": "R_Thigh",
+    "calf_r": "R_Calf",
+    "foot_r": "R_Foot",
+    "ball_r": "R_Toe",
+    "clavicle_l": "L_Clavicle",
+    "upperarm_l": "L_Biceps",
+    "lowerarm_l": "L_Forearm",
+    "hand_l": "L_Wrist",
+    "clavicle_r": "R_Clavicle",
+    "upperarm_r": "R_Biceps",
+    "lowerarm_r": "R_Forearm",
+    "hand_r": "R_Wrist",
+    "thumb_01_l": "L_Thumb",
+    "thumb_02_l": "L_Thumb1",
+    "thumb_03_l": "L_Thumb2",
+    "index_01_l": "L_Index",
+    "index_02_l": "L_Index1",
+    "index_03_l": "L_Index2",
+    "middle_01_l": "L_Middle",
+    "middle_02_l": "L_Middle1",
+    "middle_03_l": "L_Middle2",
+    "ring_01_l": "L_Ring",
+    "ring_02_l": "L_Ring1",
+    "ring_03_l": "L_Ring2",
+    "pinky_01_l": "L_Pinky",
+    "pinky_02_l": "L_Pinky1",
+    "pinky_03_l": "L_Pinky2",
+    "thumb_01_r": "R_Thumb",
+    "thumb_02_r": "R_Thumb1",
+    "thumb_03_r": "R_Thumb2",
+    "index_01_r": "R_Index",
+    "index_02_r": "R_Index1",
+    "index_03_r": "R_Index2",
+    "middle_01_r": "R_Middle",
+    "middle_02_r": "R_Middle1",
+    "middle_03_r": "R_Middle2",
+    "ring_01_r": "R_Ring",
+    "ring_02_r": "R_Ring1",
+    "ring_03_r": "R_Ring2",
+    "pinky_01_r": "R_Pinky",
+    "pinky_02_r": "R_Pinky1",
+    "pinky_03_r": "R_Pinky2",
+}
+
+STARFIELD_TO_UEFN: Dict[str, str] = {v: k for k, v in UEFN_TO_STARFIELD.items()}
+
+# Primary child pairs used to align A-pose / bind-pose limb directions automatically.
+LIMB_ALIGN_CHILDREN: Dict[str, Tuple[str, str]] = {
+    "L_Thigh": ("thigh_l", "calf_l"),
+    "L_Calf": ("calf_l", "foot_l"),
+    "L_Foot": ("foot_l", "ball_l"),
+    "R_Thigh": ("thigh_r", "calf_r"),
+    "R_Calf": ("calf_r", "foot_r"),
+    "R_Foot": ("foot_r", "ball_r"),
+    "L_Biceps": ("upperarm_l", "lowerarm_l"),
+    "L_Forearm": ("lowerarm_l", "hand_l"),
+    "R_Biceps": ("upperarm_r", "lowerarm_r"),
+    "R_Forearm": ("lowerarm_r", "hand_r"),
+}
+
+SF_ALIGN_CHILD: Dict[str, str] = {
+    "L_Thigh": "L_Calf",
+    "L_Calf": "L_Foot",
+    "L_Foot": "L_Toe",
+    "R_Thigh": "R_Calf",
+    "R_Calf": "R_Foot",
+    "R_Foot": "R_Toe",
+    "L_Biceps": "L_Forearm",
+    "L_Forearm": "L_Wrist",
+    "R_Biceps": "R_Forearm",
+    "R_Forearm": "R_Wrist",
+}
+
+TRAJ_OFFSETS_SEC: Tuple[float, float, float, float] = (-0.2, 0.2, 0.4, 0.6)
+
+
+# ---------------------------------------------------------------------------
+# Vector helpers
+# ---------------------------------------------------------------------------
+
+def v_add(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def v_sub(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def v_len(v: Vec3) -> float:
+    return math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
+
+def v_norm(v: Vec3) -> Vec3:
+    l = v_len(v)
+    return (v[0] / l, v[1] / l, v[2] / l) if l > 1e-9 else (0.0, 1.0, 0.0)
+
+
+def v_dot(a: Vec3, b: Vec3) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def v_cross(a: Vec3, b: Vec3) -> Vec3:
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def q_from_vectors(u: Vec3, v: Vec3) -> Quat:
+    u = v_norm(u)
+    v = v_norm(v)
+    d = max(-1.0, min(1.0, v_dot(u, v)))
+    if d > 0.999999:
+        return (0.0, 0.0, 0.0, 1.0)
+    if d < -0.999999:
+        axis = v_cross((1.0, 0.0, 0.0), u)
+        if v_len(axis) < 1e-4:
+            axis = v_cross((0.0, 1.0, 0.0), u)
+        axis = v_norm(axis)
+        return (axis[0], axis[1], axis[2], 0.0)
+    c = v_cross(u, v)
+    return q_norm((c[0], c[1], c[2], 1.0 + d))
+
+
+def q_yaw_z(angle_rad: float) -> Quat:
+    """Right-handed rotation around +Z: rotates +Y toward -X for positive angle,
+    matching standard RH Z-up quaternions. Starfield heading = atan2(fwd.x, fwd.y)
+    corresponds to Z-angle = -heading."""
+    h = angle_rad * 0.5
+    return (0.0, 0.0, math.sin(h), math.cos(h))
+
+
+def extract_yaw_z(q: Quat) -> float:
+    """Returns RH Z-rotation angle (rad) that maps +Y to the horizontal projection of q*(0,1,0)."""
+    fwd = q_rot(q, (0.0, 1.0, 0.0))
+    if math.hypot(fwd[0], fwd[1]) < 1e-6:
+        return 0.0
+    # Under q_yaw_z(theta), (0, 1, 0) -> (-sin(theta), cos(theta), 0)
+    return math.atan2(-fwd[0], fwd[1])
+
+
+# ---------------------------------------------------------------------------
+# Starfield .rig loader
+# ---------------------------------------------------------------------------
+
+@dataclass
+class SfBone:
+    idx: int
+    name: str
+    parent: int
+    bind_rot: Quat   # (x, y, z, w)
+    bind_pos: Vec3   # meters, parent-local
+
+
+@dataclass
+class StarfieldRig:
+    bones: List[SfBone]
+    name_to_idx: Dict[str, int]
+    world_bind_pos: List[Vec3]
+    world_bind_rot: List[Quat]
+
+
+def load_starfield_rig(rig_path: str | Path) -> StarfieldRig:
+    b = Path(rig_path).read_bytes()
+    bone_count = struct.unpack_from("<H", b, 56)[0]
+    bones: List[SfBone] = []
+    off = 80
+    for idx in range(bone_count):
+        lrw, lrx, lry, lrz = struct.unpack_from("<4f", b, off)
+        px, py, pz = struct.unpack_from("<3f", b, off + 32)
+        name_off = struct.unpack_from("<Q", b, off + 48)[0]
+        parent = struct.unpack_from("<i", b, off + 56)[0]
+        end = b.index(b"\x00", name_off)
+        name = b[name_off:end].decode("ascii")
+        bones.append(SfBone(idx=idx, name=name, parent=parent, bind_rot=q_norm((lrx, lry, lrz, lrw)), bind_pos=(px, py, pz)))
+        off += 96
+
+    wpos, wrot = compute_fk(
+        [bn.parent for bn in bones],
+        [bn.bind_pos for bn in bones],
+        [bn.bind_rot for bn in bones],
+    )
+    return StarfieldRig(bones=bones, name_to_idx={bn.name: bn.idx for bn in bones}, world_bind_pos=wpos, world_bind_rot=wrot)
+
+
+def compute_fk(parents: List[int], local_pos: List[Vec3], local_rot: List[Quat]) -> Tuple[List[Vec3], List[Quat]]:
+    n = len(parents)
+    wpos: List[Optional[Vec3]] = [None] * n
+    wrot: List[Optional[Quat]] = [None] * n
+
+    def resolve(i: int) -> None:
+        if wpos[i] is not None:
+            return
+        p = parents[i]
+        if p < 0:
+            wpos[i] = local_pos[i]
+            wrot[i] = local_rot[i]
+        else:
+            resolve(p)
+            pr = wrot[p]
+            pp = wpos[p]
+            assert pr is not None and pp is not None
+            wrot[i] = q_mul(pr, local_rot[i])
+            wpos[i] = v_add(pp, q_rot(pr, local_pos[i]))
+
+    for i in range(n):
+        resolve(i)
+    return wpos, wrot  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------------------
+# Retargeting & Motion-Matching Feature Extraction
+# ---------------------------------------------------------------------------
+
+@dataclass
+class MmdbFrame:
+    l_foot_local: Vec3
+    r_foot_local: Vec3
+    l_foot_vel: Vec3
+    r_foot_vel: Vec3
+    hips_vel: Vec3
+    traj_pos_xy: List[Tuple[float, float]]   # len 4: offsets (-0.2, +0.2, +0.4, +0.6)s
+    traj_dir_xy: List[Tuple[float, float]]   # len 4: unit actor-local forward XY
+    root_speed_xy: float
+    root_yaw_rate: float
+    contact_l: float
+    contact_r: float
+
+
+@dataclass
+class RetargetedClip:
+    name: str
+    fps: float
+    num_frames: int
+    is_loop: bool
+    # Per-frame Starfield local poses (indices match StarfieldRig.bones)
+    sf_local_pos: List[List[Vec3]]
+    sf_local_rot: List[List[Quat]]
+    # Extracted root trajectory in world RH meters + RH Z-yaw rad
+    root_pos_world: List[Vec3]
+    root_yaw_world: List[float]
+    # Motion-matching per-frame feature table
+    features: List[MmdbFrame]
+    # Diagnostic verification stats
+    min_foot_z: float
+    max_foot_z: float
+    peak_root_speed: float
+
+
+def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, is_loop: bool = False) -> RetargetedClip:
+    # 1. Compute UEFN RH world bind pose & limb-length scale.
+    ue_parents = [b.parent for b in uefn_sk.bones]
+    ue_bind_wpos, ue_bind_wrot = compute_fk(
+        ue_parents,
+        [b.bind_pos_rh_m for b in uefn_sk.bones],
+        [b.bind_rot_rh for b in uefn_sk.bones],
+    )
+
+    def ue_w(name: str) -> Vec3:
+        return ue_bind_wpos[uefn_sk.name_to_idx[name]]
+
+    def sf_w(name: str) -> Vec3:
+        return sf_rig.world_bind_pos[sf_rig.name_to_idx[name]]
+
+    ue_leg = v_len(v_sub(ue_w("calf_l"), ue_w("thigh_l"))) + v_len(v_sub(ue_w("foot_l"), ue_w("calf_l")))
+    sf_leg = v_len(v_sub(sf_w("L_Calf"), sf_w("L_Thigh"))) + v_len(v_sub(sf_w("L_Foot"), sf_w("L_Calf")))
+    leg_scale = sf_leg / max(ue_leg, 1e-4)
+    ue_ankle_z = 0.5 * (ue_w("foot_l")[2] + ue_w("foot_r")[2])
+    sf_ankle_z = 0.5 * (sf_w("L_Foot")[2] + sf_w("R_Foot")[2])
+
+    # 2. Compute per-limb bind-pose alignment quaternion Q_{T->S}.
+    align_q: Dict[str, Quat] = {}
+    for sf_name, (ue_a, ue_b) in LIMB_ALIGN_CHILDREN.items():
+        sf_child = SF_ALIGN_CHILD[sf_name]
+        dir_src = v_sub(ue_w(ue_b), ue_w(ue_a))
+        dir_dst = v_sub(sf_w(sf_child), sf_w(sf_name))
+        align_q[sf_name] = q_from_vectors(dir_dst, dir_src)
+
+    # 3. Retarget every frame.
+    sf_count = len(sf_rig.bones)
+    sf_parents = [b.parent for b in sf_rig.bones]
+    com_idx = sf_rig.name_to_idx["COM"]
+    hips_idx = sf_rig.name_to_idx["C_Hips"]
+    l_foot_idx = sf_rig.name_to_idx["L_Foot"]
+    r_foot_idx = sf_rig.name_to_idx["R_Foot"]
+    ue_pelvis_idx = uefn_sk.name_to_idx["pelvis"]
+
+    sf_local_pos: List[List[Vec3]] = []
+    sf_local_rot: List[List[Quat]] = []
+    root_pos_world: List[Vec3] = []
+    root_yaw_world: List[float] = []
+
+    prev_rot: Optional[List[Quat]] = None
+
+    # First pass: retarget poses and record minimum planted ankle height for exact ground contact.
+    raw_sf_wpos: List[List[Vec3]] = []
+    for f in range(clip.num_frames):
+        ue_wpos, ue_wrot = compute_fk(ue_parents, clip.local_pos_rh_m[f], clip.local_rot_rh[f])
+        # Root world transform & yaw (stripped from skeleton pose, saved to trajectory).
+        r_pos = ue_wpos[0]
+        r_yaw = extract_yaw_z(ue_wrot[0])
+        root_pos_world.append(r_pos)
+        root_yaw_world.append(r_yaw)
+
+        inv_root_yaw = q_yaw_z(-r_yaw)
+        # Transform source world rotations into root-yaw-removed actor space.
+        ue_actor_wrot = [q_mul(inv_root_yaw, q) for q in ue_wrot]
+        pelvis_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_pelvis_idx], (r_pos[0], r_pos[1], 0.0)))
+
+        # Compute target world rotations in hierarchy order.
+        dst_wrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
+        dst_lrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
+        dst_lpos: List[Vec3] = [b.bind_pos for b in sf_rig.bones]
+
+        # Root stays identity; COM carries scaled pelvis translation (ground-calibrated below).
+        com_z = sf_ankle_z + (pelvis_rel[2] - ue_ankle_z) * leg_scale
+        dst_lpos[com_idx] = (pelvis_rel[0] * leg_scale, pelvis_rel[1] * leg_scale, com_z)
+
+        # Resolve target rotations top-down (Starfield rig is mostly parent-before-child; use memoized walk).
+        resolved = [False] * sf_count
+
+        def resolve_rot(i: int) -> None:
+            if resolved[i]:
+                return
+            par = sf_parents[i]
+            if par >= 0:
+                resolve_rot(par)
+            bn = sf_rig.bones[i]
+            ue_name = STARFIELD_TO_UEFN.get(bn.name)
+            if ue_name is not None and ue_name in uefn_sk.name_to_idx:
+                ui = uefn_sk.name_to_idx[ue_name]
+                delta_w = q_mul(ue_actor_wrot[ui], q_conj(ue_bind_wrot[ui]))
+                qa = align_q.get(bn.name, (0.0, 0.0, 0.0, 1.0))
+                target_w = q_mul(delta_w, q_mul(qa, sf_rig.world_bind_rot[i]))
+                dst_wrot[i] = target_w
+                dst_lrot[i] = q_mul(q_conj(dst_wrot[par]), target_w) if par >= 0 else target_w
+            else:
+                dst_lrot[i] = bn.bind_rot
+                dst_wrot[i] = q_mul(dst_wrot[par], bn.bind_rot) if par >= 0 else bn.bind_rot
+            resolved[i] = True
+
+        for i in range(sf_count):
+            resolve_rot(i)
+
+        # Hemisphere continuity so GLTF linear/slerp never flips 360 degrees.
+        if prev_rot is not None:
+            for i in range(sf_count):
+                q = dst_lrot[i]
+                pq = prev_rot[i]
+                if q[0] * pq[0] + q[1] * pq[1] + q[2] * pq[2] + q[3] * pq[3] < 0.0:
+                    dst_lrot[i] = (-q[0], -q[1], -q[2], -q[3])
+        prev_rot = dst_lrot
+
+        sf_local_pos.append(dst_lpos)
+        sf_local_rot.append(dst_lrot)
+        fwpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
+        raw_sf_wpos.append(fwpos)
+
+    # 4. Clip-wide vertical ground alignment: ensure lowest foot ankle lands at exact Starfield standing ankle Z.
+    min_ankle_z = min(min(fp[l_foot_idx][2], fp[r_foot_idx][2]) for fp in raw_sf_wpos)
+    z_shift = sf_ankle_z - min_ankle_z
+    # Only apply small ground-seat correction (keeps jump/crouch variance intact while seating floor).
+    if abs(z_shift) < 0.25:
+        for f in range(clip.num_frames):
+            cx, cy, cz = sf_local_pos[f][com_idx]
+            sf_local_pos[f][com_idx] = (cx, cy, cz + z_shift)
+            raw_sf_wpos[f], _ = compute_fk(sf_parents, sf_local_pos[f], sf_local_rot[f])
+
+    # 5. Extract per-frame motion-matching features.
+    dt = 1.0 / max(clip.fps, 1.0)
+    cl_curve = clip.curves.get("contact_l")
+    cr_curve = clip.curves.get("contact_r")
+
+    # Boundary root velocities (per frame) for non-looping clips so frames near start/end
+    # extrapolate cleanly instead of clamping to a fake dead-stop!
+    def _boundary_vel(i0: int, i1: int) -> Tuple[Vec3, float]:
+        span = max(1, i1 - i0)
+        p0, p1 = root_pos_world[i0], root_pos_world[i1]
+        v = ((p1[0] - p0[0]) / span, (p1[1] - p0[1]) / span, (p1[2] - p0[2]) / span)
+        dy = _wrap_angle(root_yaw_world[i1] - root_yaw_world[i0]) / span
+        return v, dy
+
+    start_vel, start_yaw_vel = _boundary_vel(0, min(3, clip.num_frames - 1))
+    end_vel, end_yaw_vel = _boundary_vel(max(0, clip.num_frames - 4), clip.num_frames - 1)
+
+    def sample_root_at(frame_f: float) -> Tuple[Vec3, float]:
+        n = clip.num_frames
+        if n <= 1:
+            return root_pos_world[0], root_yaw_world[0]
+        if is_loop:
+            span = float(n - 1)
+            wraps = int(math.floor(frame_f / span))
+            rem = frame_f - wraps * span
+            i0 = max(0, min(n - 2, int(math.floor(rem))))
+            a = rem - i0
+            p0, p1 = root_pos_world[i0], root_pos_world[i0 + 1]
+            y0, y1 = root_yaw_world[i0], root_yaw_world[i0 + 1]
+            px = p0[0] + (p1[0] - p0[0]) * a
+            py = p0[1] + (p1[1] - p0[1]) * a
+            pz = p0[2] + (p1[2] - p0[2]) * a
+            yaw = y0 + _wrap_angle(y1 - y0) * a
+            if wraps == 0:
+                return (px, py, pz), yaw
+
+            # SE(2) rigid loop chaining so curved Arc loops wrap smoothly along the arc
+            # instead of teleporting backward when dyaw_loop != 0.
+            p_start = root_pos_world[0]
+            p_end = root_pos_world[-1]
+            y_start = root_yaw_world[0]
+            y_end = root_yaw_world[-1]
+            dyaw_loop = _wrap_angle(y_end - y_start)
+            step_local = q_rot(q_yaw_z(-y_start), v_sub(p_end, p_start))
+
+            base_p = p_start
+            base_y = y_start
+            if wraps > 0:
+                for _ in range(wraps):
+                    delta_w = q_rot(q_yaw_z(base_y), step_local)
+                    base_p = v_add(base_p, delta_w)
+                    base_y = base_y + dyaw_loop
+            else:
+                for _ in range(-wraps):
+                    base_y = base_y - dyaw_loop
+                    delta_w = q_rot(q_yaw_z(base_y), step_local)
+                    base_p = v_sub(base_p, delta_w)
+
+            rem_local = q_rot(q_yaw_z(-y_start), v_sub((px, py, pz), p_start))
+            out_p = v_add(base_p, q_rot(q_yaw_z(base_y), rem_local))
+            out_y = base_y + _wrap_angle(yaw - y_start)
+            return out_p, out_y
+        if frame_f < 0.0:
+            p0 = root_pos_world[0]
+            y0 = root_yaw_world[0]
+            return (
+                p0[0] + start_vel[0] * frame_f,
+                p0[1] + start_vel[1] * frame_f,
+                p0[2] + start_vel[2] * frame_f,
+            ), y0 + start_yaw_vel * frame_f
+        if frame_f > float(n - 1):
+            extra = frame_f - float(n - 1)
+            p1 = root_pos_world[-1]
+            y1 = root_yaw_world[-1]
+            return (
+                p1[0] + end_vel[0] * extra,
+                p1[1] + end_vel[1] * extra,
+                p1[2] + end_vel[2] * extra,
+            ), y1 + end_yaw_vel * extra
+        i0 = min(n - 2, int(math.floor(frame_f)))
+        a = frame_f - i0
+        p0, p1 = root_pos_world[i0], root_pos_world[i0 + 1]
+        y0, y1 = root_yaw_world[i0], root_yaw_world[i0 + 1]
+        return (
+            p0[0] + (p1[0] - p0[0]) * a,
+            p0[1] + (p1[1] - p0[1]) * a,
+            p0[2] + (p1[2] - p0[2]) * a,
+        ), y0 + _wrap_angle(y1 - y0) * a
+
+    features: List[MmdbFrame] = []
+    min_foot_z = 1e9
+    max_foot_z = -1e9
+    peak_root_speed = 0.0
+
+    for f in range(clip.num_frames):
+        lf = raw_sf_wpos[f][l_foot_idx]
+        rf = raw_sf_wpos[f][r_foot_idx]
+        hp = raw_sf_wpos[f][hips_idx]
+        min_foot_z = min(min_foot_z, lf[2], rf[2])
+        max_foot_z = max(max_foot_z, lf[2], rf[2])
+
+        f_prev = max(0, f - 1)
+        f_next = min(clip.num_frames - 1, f + 1)
+        span_dt = max((f_next - f_prev) * dt, 1e-4)
+
+        lf_vel = tuple((raw_sf_wpos[f_next][l_foot_idx][k] - raw_sf_wpos[f_prev][l_foot_idx][k]) / span_dt for k in range(3))
+        rf_vel = tuple((raw_sf_wpos[f_next][r_foot_idx][k] - raw_sf_wpos[f_prev][r_foot_idx][k]) / span_dt for k in range(3))
+        hp_vel = tuple((raw_sf_wpos[f_next][hips_idx][k] - raw_sf_wpos[f_prev][hips_idx][k]) / span_dt for k in range(3))
+
+        rp = root_pos_world[f]
+        ry = root_yaw_world[f]
+        inv_ry = q_yaw_z(-ry)
+
+        # Root linear speed and yaw rate.
+        dp = v_sub(root_pos_world[f_next], root_pos_world[f_prev])
+        r_spd = math.hypot(dp[0], dp[1]) / span_dt
+        r_yaw_rate = _wrap_angle(root_yaw_world[f_next] - root_yaw_world[f_prev]) / span_dt
+        peak_root_speed = max(peak_root_speed, r_spd)
+
+        # Actor-local trajectory samples at (-0.2, +0.2, +0.4, +0.6) seconds.
+        traj_pos: List[Tuple[float, float]] = []
+        traj_dir: List[Tuple[float, float]] = []
+        for off_s in TRAJ_OFFSETS_SEC:
+            sp, sy = sample_root_at(float(f) + off_s * clip.fps)
+            rel = q_rot(inv_ry, v_sub(sp, rp))
+            rel_yaw = _wrap_angle(sy - ry)
+            fwd = q_rot(q_yaw_z(rel_yaw), (0.0, 1.0, 0.0))
+            traj_pos.append((rel[0], rel[1]))
+            traj_dir.append((fwd[0], fwd[1]))
+
+        # Contact flags: use Epic's authored contact_l/r curve when available, else kinematic fallback.
+        if cl_curve is not None and f < len(cl_curve):
+            c_l = max(0.0, min(1.0, cl_curve[f]))
+        else:
+            c_l = 1.0 if lf[2] <= sf_ankle_z + 0.04 else 0.0
+        if cr_curve is not None and f < len(cr_curve):
+            c_r = max(0.0, min(1.0, cr_curve[f]))
+        else:
+            c_r = 1.0 if rf[2] <= sf_ankle_z + 0.04 else 0.0
+
+        features.append(MmdbFrame(
+            l_foot_local=lf,
+            r_foot_local=rf,
+            l_foot_vel=lf_vel,  # type: ignore[arg-type]
+            r_foot_vel=rf_vel,  # type: ignore[arg-type]
+            hips_vel=hp_vel,    # type: ignore[arg-type]
+            traj_pos_xy=traj_pos,
+            traj_dir_xy=traj_dir,
+            root_speed_xy=r_spd,
+            root_yaw_rate=r_yaw_rate,
+            contact_l=c_l,
+            contact_r=c_r,
+        ))
+
+    return RetargetedClip(
+        name=clip.name,
+        fps=clip.fps,
+        num_frames=clip.num_frames,
+        is_loop=is_loop,
+        sf_local_pos=sf_local_pos,
+        sf_local_rot=sf_local_rot,
+        root_pos_world=root_pos_world,
+        root_yaw_world=root_yaw_world,
+        features=features,
+        min_foot_z=min_foot_z,
+        max_foot_z=max_foot_z,
+        peak_root_speed=peak_root_speed,
+    )
+
+
+def _wrap_angle(rad: float) -> float:
+    return (rad + math.pi) % (2.0 * math.pi) - math.pi
+
+
+# ---------------------------------------------------------------------------
+# Minimal glTF 2.0 binary (.glb) exporter (Starfield Z-up local transforms)
+# ---------------------------------------------------------------------------
+
+def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | Path) -> None:
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    n_bones = len(sf_rig.bones)
+    n_frames = retargeted.num_frames
+    children_map: List[List[int]] = [[] for _ in range(n_bones)]
+    roots: List[int] = []
+    for bn in sf_rig.bones:
+        if bn.parent < 0:
+            roots.append(bn.idx)
+        else:
+            children_map[bn.parent].append(bn.idx)
+
+    nodes = []
+    for bn in sf_rig.bones:
+        node = {
+            "name": bn.name,
+            "translation": [float(bn.bind_pos[0]), float(bn.bind_pos[1]), float(bn.bind_pos[2])],
+            "rotation": [float(bn.bind_rot[0]), float(bn.bind_rot[1]), float(bn.bind_rot[2]), float(bn.bind_rot[3])],
+            "scale": [1.0, 1.0, 1.0],
+        }
+        if children_map[bn.idx]:
+            node["children"] = children_map[bn.idx]
+        nodes.append(node)
+
+    bin_chunks = bytearray()
+    buffer_views = []
+    accessors = []
+
+    def add_accessor(raw: bytes, comp_type: int, acc_type: str, count: int,
+                     mins: Optional[List[float]] = None, maxs: Optional[List[float]] = None) -> int:
+        while len(bin_chunks) % 4 != 0:
+            bin_chunks.append(0)
+        bv_idx = len(buffer_views)
+        buffer_views.append({"buffer": 0, "byteOffset": len(bin_chunks), "byteLength": len(raw)})
+        bin_chunks.extend(raw)
+        acc = {
+            "bufferView": bv_idx,
+            "componentType": comp_type,
+            "count": count,
+            "type": acc_type,
+        }
+        if mins is not None:
+            acc["min"] = mins
+        if maxs is not None:
+            acc["max"] = maxs
+        acc_idx = len(accessors)
+        accessors.append(acc)
+        return acc_idx
+
+    # Shared timestamps accessor.
+    times = [float(f) / retargeted.fps for f in range(n_frames)]
+    time_bytes = struct.pack(f"<{n_frames}f", *times)
+    time_acc = add_accessor(time_bytes, 5126, "SCALAR", n_frames, [times[0]], [times[-1]])
+
+    samplers = []
+    channels = []
+
+    com_idx = sf_rig.name_to_idx["COM"]
+    # COM translation track
+    com_raw = bytearray()
+    for f in range(n_frames):
+        p = retargeted.sf_local_pos[f][com_idx]
+        com_raw.extend(struct.pack("<3f", p[0], p[1], p[2]))
+    com_acc = add_accessor(bytes(com_raw), 5126, "VEC3", n_frames)
+    samplers.append({"input": time_acc, "interpolation": "LINEAR", "output": com_acc})
+    channels.append({"sampler": len(samplers) - 1, "target": {"node": com_idx, "path": "translation"}})
+
+    # Rotation tracks for all mapped bones (plus COM/Root if ever animated).
+    animated_indices = [bn.idx for bn in sf_rig.bones if bn.name in STARFIELD_TO_UEFN]
+    for b_idx in animated_indices:
+        rot_raw = bytearray()
+        for f in range(n_frames):
+            q = retargeted.sf_local_rot[f][b_idx]
+            rot_raw.extend(struct.pack("<4f", q[0], q[1], q[2], q[3]))
+        rot_acc = add_accessor(bytes(rot_raw), 5126, "VEC4", n_frames)
+        samplers.append({"input": time_acc, "interpolation": "LINEAR", "output": rot_acc})
+        channels.append({"sampler": len(samplers) - 1, "target": {"node": b_idx, "path": "rotation"}})
+
+    while len(bin_chunks) % 4 != 0:
+        bin_chunks.append(0)
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "OSF Locomotion retarget_gasp"},
+        "scene": 0,
+        "scenes": [{"name": retargeted.name, "nodes": roots}],
+        "nodes": nodes,
+        "buffers": [{"byteLength": len(bin_chunks)}],
+        "bufferViews": buffer_views,
+        "accessors": accessors,
+        "animations": [{"name": retargeted.name, "channels": channels, "samplers": samplers}],
+    }
+
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_chunks)
+    with out_path.open("wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total_len))
+        f.write(struct.pack("<I4s", len(json_bytes), b"JSON"))
+        f.write(json_bytes)
+        f.write(struct.pack("<I4s", len(bin_chunks), b"BIN\x00"))
+        f.write(bin_chunks)
+
+
+# ---------------------------------------------------------------------------
+# Binary .mmdb v1 writer (direct zero-parse runtime load for OSF Locomotion C++)
+# ---------------------------------------------------------------------------
+# Layout:
+#   Header (24 bytes):
+#     char[4] magic = "MMDB"
+#     u32 version = 1
+#     u32 clipCount
+#     u32 totalFrameCount
+#     u32 frameStrideBytes = 140 (35 float32s)
+#     u32 reserved = 0
+#   ClipEntry[clipCount] (each 144 bytes):
+#     char[64] name (NUL-terminated)
+#     char[64] glbRelPath (NUL-terminated)
+#     f32      fps
+#     u32      frameCount
+#     u32      startFrameIndex
+#     u32      flags (bit 0 = isLoop)
+#   Frame[totalFrameCount] (each 35 float32s = 140 bytes):
+#     lFootLocal[3], rFootLocal[3], lFootVel[3], rFootVel[3], hipsVel[3],
+#     trajPos[4][2], trajDir[4][2],
+#     rootSpeedXY, rootYawRate, contactL, contactR
+
+MMDB_MAGIC = b"MMDB"
+MMDB_VERSION = 1
+MMDB_FRAME_FLOATS = 35
+MMDB_FRAME_STRIDE = MMDB_FRAME_FLOATS * 4
+
+
+def _fixed_ascii(text: str, size: int) -> bytes:
+    raw = text.encode("ascii", "replace")[: size - 1]
+    return raw + b"\x00" * (size - len(raw))
+
+
+def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, out_json: Optional[str | Path] = None) -> None:
+    out_mmdb = Path(out_mmdb)
+    out_mmdb.parent.mkdir(parents=True, exist_ok=True)
+
+    total_frames = sum(c.num_frames for c, _ in clips)
+    clip_entries = bytearray()
+    frame_blob = bytearray()
+    summary_clips = []
+
+    cursor = 0
+    for clip, glb_rel in clips:
+        flags = 1 if clip.is_loop else 0
+        clip_entries.extend(_fixed_ascii(clip.name, 64))
+        clip_entries.extend(_fixed_ascii(glb_rel, 64))
+        clip_entries.extend(struct.pack("<fIII", clip.fps, clip.num_frames, cursor, flags))
+
+        for fr in clip.features:
+            vals = [
+                *fr.l_foot_local,
+                *fr.r_foot_local,
+                *fr.l_foot_vel,
+                *fr.r_foot_vel,
+                *fr.hips_vel,
+                fr.traj_pos_xy[0][0], fr.traj_pos_xy[0][1],
+                fr.traj_pos_xy[1][0], fr.traj_pos_xy[1][1],
+                fr.traj_pos_xy[2][0], fr.traj_pos_xy[2][1],
+                fr.traj_pos_xy[3][0], fr.traj_pos_xy[3][1],
+                fr.traj_dir_xy[0][0], fr.traj_dir_xy[0][1],
+                fr.traj_dir_xy[1][0], fr.traj_dir_xy[1][1],
+                fr.traj_dir_xy[2][0], fr.traj_dir_xy[2][1],
+                fr.traj_dir_xy[3][0], fr.traj_dir_xy[3][1],
+                fr.root_speed_xy,
+                fr.root_yaw_rate,
+                fr.contact_l,
+                fr.contact_r,
+            ]
+            assert len(vals) == MMDB_FRAME_FLOATS
+            frame_blob.extend(struct.pack(f"<{MMDB_FRAME_FLOATS}f", *vals))
+
+        summary_clips.append({
+            "name": clip.name,
+            "glb": glb_rel,
+            "fps": clip.fps,
+            "frames": clip.num_frames,
+            "durationSec": round((clip.num_frames - 1) / clip.fps, 3),
+            "startFrame": cursor,
+            "isLoop": clip.is_loop,
+            "peakRootSpeedMps": round(clip.peak_root_speed, 3),
+            "minFootZ": round(clip.min_foot_z, 4),
+            "maxFootZ": round(clip.max_foot_z, 4),
+        })
+        cursor += clip.num_frames
+
+    header = struct.pack("<4sIIIII", MMDB_MAGIC, MMDB_VERSION, len(clips), total_frames, MMDB_FRAME_STRIDE, 0)
+    with out_mmdb.open("wb") as f:
+        f.write(header)
+        f.write(clip_entries)
+        f.write(frame_blob)
+
+    if out_json is not None:
+        Path(out_json).write_text(json.dumps({
+            "schema": 1,
+            "trajOffsetsSec": list(TRAJ_OFFSETS_SEC),
+            "frameStrideBytes": MMDB_FRAME_STRIDE,
+            "totalFrames": total_frames,
+            "clips": summary_clips,
+        }, indent=2), encoding="utf-8")

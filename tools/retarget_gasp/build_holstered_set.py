@@ -1,0 +1,125 @@
+"""Batch-extracts and retargets the curated Phase 1 holstered GASP locomotion set to Starfield.
+
+Outputs to <repo>/assets/gasp_holstered/:
+  - clips/<ClipName>.glb       (Starfield 97-bone Z-up glTF 2.0 binary, root motion stripped)
+  - holstered.mmdb             (binary v1 motion-matching feature database)
+  - holstered.mmdb.json        (human-readable manifest & verification summary)
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import List, Tuple
+
+from retarget_starfield import (
+    RetargetedClip,
+    load_starfield_rig,
+    retarget_clip,
+    write_glb,
+    write_mmdb,
+)
+from uasset_reader import load_gasp_clip, load_uefn_skeleton
+
+DEFAULT_VAULT = Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin")
+DEFAULT_RIG = Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig")
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
+
+# (relative uasset path under UEFN_Mannequin/Animations, is_loop)
+HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
+    # Idle & turn-in-place
+    ("Idle/M_Neutral_Stand_Idle_Loop.uasset", True),
+    ("Idle/M_Neutral_Stand_Turn_090_L.uasset", False),
+    ("Idle/M_Neutral_Stand_Turn_090_R.uasset", False),
+    ("Idle/M_Neutral_Stand_Turn_180_L.uasset", False),
+    ("Idle/M_Neutral_Stand_Turn_180_R.uasset", False),
+    # Walk
+    ("Walk/M_Neutral_Walk_Loop_F.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Small_L.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Small_R.uasset", True),
+    ("Walk/M_Neutral_Walk_Start_F_Lfoot.uasset", False),
+    ("Walk/M_Neutral_Walk_Start_F_Rfoot.uasset", False),
+    ("Walk/M_Neutral_Walk_Stop_F_Lfoot.uasset", False),
+    ("Walk/M_Neutral_Walk_Stop_F_Rfoot.uasset", False),
+    # Run (Starfield jog)
+    ("Run/M_Neutral_Run_Loop_F.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Small_L.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Small_R.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Tight_L.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Tight_R.uasset", True),
+    ("Run/M_Neutral_Run_Start_F_Lfoot.uasset", False),
+    ("Run/M_Neutral_Run_Start_F_Rfoot.uasset", False),
+    ("Run/M_Neutral_Run_Stop_F_Lfoot.uasset", False),
+    ("Run/M_Neutral_Run_Stop_F_Rfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_L_090_Lfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_L_090_Rfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_R_090_Lfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_R_090_Rfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_L_180_Lfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_L_180_Rfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_R_180_Lfoot.uasset", False),
+    ("Run/M_Neutral_Run_Turn_R_180_Rfoot.uasset", False),
+    # Sprint
+    ("Sprint/M_Neutral_Sprint_Loop_F.uasset", True),
+    ("Sprint/M_Neutral_Sprint_Start_F_Lfoot.uasset", False),
+    ("Sprint/M_Neutral_Sprint_Start_F_Rfoot.uasset", False),
+    ("Sprint/M_Neutral_Sprint_Stop_F_Lfoot.uasset", False),
+    ("Sprint/M_Neutral_Sprint_Stop_F_Rfoot.uasset", False),
+]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Build Starfield GLB + .mmdb from Epic GASP VaultCache.")
+    ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
+    ap.add_argument("--rig", type=Path, default=DEFAULT_RIG)
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    args = ap.parse_args()
+
+    sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"
+    if not sk_path.is_file():
+        print(f"ERROR: UEFN skeleton not found at {sk_path}", file=sys.stderr)
+        return 1
+    if not args.rig.is_file():
+        print(f"ERROR: Starfield rig not found at {args.rig}", file=sys.stderr)
+        return 1
+
+    uefn_sk = load_uefn_skeleton(sk_path)
+    sf_rig = load_starfield_rig(args.rig)
+    print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
+
+    clips_dir = args.out / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+
+    built: List[Tuple[RetargetedClip, str]] = []
+    for rel_path, is_loop in HOLSTERED_CLIPS:
+        src = args.vault / "Animations" / rel_path
+        if not src.is_file():
+            print(f"WARN: missing {src}, skipping", file=sys.stderr)
+            continue
+        raw = load_gasp_clip(src, uefn_sk)
+        ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)
+        glb_rel = f"clips/{ret.name}.glb"
+        write_glb(ret, sf_rig, args.out / glb_rel)
+        built.append((ret, glb_rel))
+        cL_frames = sum(1 for fr in ret.features if fr.contact_l >= 0.5)
+        cR_frames = sum(1 for fr in ret.features if fr.contact_r >= 0.5)
+        print(
+            f"  {ret.name:36s} {ret.num_frames:3d}f @ {ret.fps:2.0f}fps "
+            f"| peakSpd={ret.peak_root_speed:4.2f} m/s "
+            f"| footZ=[{ret.min_foot_z:.3f}, {ret.max_foot_z:.3f}]m "
+            f"| contact L={cL_frames:3d} R={cR_frames:3d}"
+        )
+
+    mmdb_path = args.out / "holstered.mmdb"
+    json_path = args.out / "holstered.mmdb.json"
+    write_mmdb(built, mmdb_path, json_path)
+    total_frames = sum(c.num_frames for c, _ in built)
+    print(
+        f"\nBuilt {len(built)} clips ({total_frames} total frames) -> {mmdb_path} "
+        f"({mmdb_path.stat().st_size / 1024.0:.1f} KB)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
