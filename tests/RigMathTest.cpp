@@ -1,0 +1,146 @@
+#include "Telemetry/RigMath.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <vector>
+
+namespace
+{
+	using namespace OSF::Locomotion::RigMath;
+
+	int g_failures = 0;
+
+	void Check(bool a_cond, const char* a_msg)
+	{
+		if (!a_cond) {
+			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+			++g_failures;
+		}
+	}
+
+	bool Near(float a, float b, float eps = 1e-4f)
+	{
+		return std::abs(a - b) <= eps;
+	}
+
+	bool NearVec(const Vec3& a, const Vec3& b, float eps = 1e-4f)
+	{
+		return Near(a.x, b.x, eps) && Near(a.y, b.y, eps) && Near(a.z, b.z, eps);
+	}
+
+	// Starfield row-vector yaw matrix: local +Y maps to world +X at +90 deg.
+	std::array<float, 16> MakeYawSlot(float a_yawRad, Vec3 a_pos, float a_scale = 1.0f)
+	{
+		const float c = std::cos(a_yawRad);
+		const float s = std::sin(a_yawRad);
+		return {
+			c, -s, 0.0f, 0.0f,
+			s,  c, 0.0f, 0.0f,
+			0.0f, 0.0f, 1.0f, 0.0f,
+			a_pos.x, a_pos.y, a_pos.z, a_scale
+		};
+	}
+
+	void TestRowVectorRoundTrip()
+	{
+		const float halfPi = std::numbers::pi_v<float> * 0.5f;
+		const auto  slot = MakeYawSlot(halfPi, { 10.0f, -4.0f, 2.0f }, 1.25f);
+		const auto  t = ReadNiTransform(slot.data());
+		Check(t.has_value(), "ReadNiTransform parses valid yaw slot");
+		if (!t) return;
+
+		// Local +Y rotated by +90 deg in Starfield row-vector convention -> world +X.
+		const Vec3 worldPt = TransformPoint(*t, { 0.0f, 2.0f, 0.5f });
+		Check(NearVec(worldPt, { 12.5f, -4.0f, 2.625f }), "TransformPoint +90 deg maps local +Y to world +X with scale");
+
+		const Vec3 back = InversePoint(*t, worldPt);
+		Check(NearVec(back, { 0.0f, 2.0f, 0.5f }), "InversePoint round-trips world point to exact local");
+	}
+
+	void TestComposeAssociativityAndBoneWalk()
+	{
+		const auto s0 = MakeYawSlot(0.5f, { 1.0f, 2.0f, 0.0f }, 1.0f);
+		const auto s1 = MakeYawSlot(-0.3f, { 0.0f, 0.2f, 0.9f }, 1.0f);
+		const auto s2 = MakeYawSlot(0.8f, { 0.1f, -0.15f, -0.45f }, 1.0f);
+		const auto s3 = MakeYawSlot(0.0f, { 0.0f, 0.05f, -0.45f }, 1.0f);
+
+		const auto t0 = *ReadNiTransform(s0.data());
+		const auto t1 = *ReadNiTransform(s1.data());
+		const auto t2 = *ReadNiTransform(s2.data());
+		const auto t3 = *ReadNiTransform(s3.data());
+
+		const auto leftAssoc = Compose(Compose(t0, t1), Compose(t2, t3));
+		const auto rightAssoc = Compose(t0, Compose(t1, Compose(t2, t3)));
+		Check(NearVec(leftAssoc.pos, rightAssoc.pos), "Compose associativity holds for position");
+		Check(NearVec(leftAssoc.row0, rightAssoc.row0), "Compose associativity holds for row0");
+		Check(NearVec(leftAssoc.row1, rightAssoc.row1), "Compose associativity holds for row1");
+
+		// Build a 3-bone rig (slots 0=hips root, 1=thigh, 2=foot) with order={0,1,2}.
+		std::vector<float> locals;
+		locals.insert(locals.end(), s1.begin(), s1.end());
+		locals.insert(locals.end(), s2.begin(), s2.end());
+		locals.insert(locals.end(), s3.begin(), s3.end());
+		const std::uint16_t parents[3] = { 0, 0, 1 };
+		const std::uint16_t order[3] = { 0, 1, 2 };
+
+		const auto footWorld = ComposeBoneWorld(locals.data(), parents, order, 1, 3, 2, t0);
+		Check(footWorld.has_value(), "ComposeBoneWorld resolves valid chain");
+		if (footWorld) {
+			Check(NearVec(footWorld->pos, rightAssoc.pos), "ComposeBoneWorld matches manual Compose chain");
+		}
+
+		// Cycle guard: parent cycle must return nullopt cleanly.
+		const std::uint16_t badParents[3] = { 0, 2, 1 };
+		Check(!ComposeBoneWorld(locals.data(), badParents, order, 1, 3, 2, t0).has_value(),
+			"ComposeBoneWorld rejects parent cycles");
+	}
+
+	void TestFootSlipTracker()
+	{
+		FootSlipTracker tracker(0.15f);
+		// 4 frames @ 60 Hz: left foot planted and drifting 1 cm/frame in +X; right foot airborne.
+		for (int i = 0; i < 4; ++i) {
+			tracker.Update(1.0f / 60.0f, 3.5f, 0.0f,
+				{ 0.01f * static_cast<float>(i), 0.0f, 0.08f },
+				{ 0.0f, 0.0f, 0.30f },
+				0.002f, 0.001f);
+		}
+		// Lift left foot, then teleport, then plant again for a second window.
+		tracker.Update(1.0f / 60.0f, 3.5f, 0.0f, { 0.03f, 0.0f, 0.25f }, { 0.0f, 0.0f, 0.30f }, 0.0f, 0.0f);
+		tracker.Update(1.0f / 60.0f, 0.0f, 0.0f, { 5.00f, 0.0f, 0.08f }, { 5.00f, 0.0f, 0.08f }, 0.0f, 0.0f);
+		tracker.Update(1.0f / 60.0f, 0.0f, 0.0f, { 5.00f, 0.02f, 0.08f }, { 5.00f, 0.00f, 0.08f }, 0.0f, 0.0f);
+
+		const auto left = tracker.Left();
+		const auto right = tracker.Right();
+		Check(left.contactWindows == 2, "Left foot counts 2 distinct contact windows");
+		Check(Near(left.totalDriftM, 0.05f, 1e-4f), "Left foot integrates 3cm + 2cm = 5cm drift");
+		Check(Near(left.maxWindowDriftM, 0.03f, 1e-4f), "Left foot max single-window drift is 3cm");
+		Check(Near(left.peakSlipSpeedMps, 1.2f, 1e-2f), "Left foot peak slip speed is 0.02m / (1/60s) = 1.2 m/s");
+		Check(right.contactWindows == 1 && Near(right.totalDriftM, 0.0f), "Right foot stationary plant records 0 drift");
+		Check(Near(tracker.MaxPreFkErrM(), 0.002f), "Tracks max pre-FK vs post-world error");
+	}
+
+	void TestCsvColumnCountParity()
+	{
+		const std::string header{ kCsvHeader };
+		const std::string row = FormatCsvRow(TelemetryRow{});
+		const auto headerCols = std::count(header.begin(), header.end(), ',') + 1;
+		const auto rowCols = std::count(row.begin(), row.end(), ',') + 1;
+		Check(headerCols == rowCols, "CSV header and row have identical column count");
+		Check(!row.empty() && row.back() == '\n', "CSV row ends with newline");
+	}
+}
+
+int main()
+{
+	TestRowVectorRoundTrip();
+	TestComposeAssociativityAndBoneWalk();
+	TestFootSlipTracker();
+	TestCsvColumnCountParity();
+	if (g_failures == 0) {
+		std::printf("osf-locomotion-rigmath-test: PASS\n");
+	}
+	return g_failures;
+}

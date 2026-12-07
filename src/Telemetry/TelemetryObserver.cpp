@@ -1,0 +1,546 @@
+#include "Telemetry/TelemetryObserver.h"
+
+#include "Animation/LocomotionDriver.h"
+#include "Input/InputObserver.h"
+#include "Movement/DirectionalController.h"
+#include "Movement/DirectionalMath.h"
+#include "State/InterOp.h"
+#include "Telemetry/RigMath.h"
+
+#include "RE/B/BGSModelNode.h"
+#include "RE/M/Main.h"
+#include "RE/P/PlayerCamera.h"
+#include "RE/P/ThirdPersonState.h"
+#include "REL/THook.h"
+
+#include <ShlObj.h>
+#ifdef ERROR
+#undef ERROR
+#endif
+#include <ctime>
+
+namespace OSF::Locomotion::Telemetry
+{
+	namespace
+	{
+		using ModelNodeUpdate_t = std::uint64_t(RE::BGSModelNode*, void*, void*, void*);
+		std::optional<REL::THookVFT<ModelNodeUpdate_t>> g_modelNodeHook;
+
+		// Verified 1.16.244 BGSModelNode primary vtable & Update slot (same as OSF Animation GraphManager).
+		constexpr REL::ID        kBGSModelNodeVtbl{ 400534 };
+		constexpr std::size_t    kModelNodeUpdateSlot = 2;
+		constexpr std::ptrdiff_t kThirdPersonFreeRotXOffset = 0x1E4;
+		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
+		constexpr std::ptrdiff_t kThirdPersonFreeRotEnabledOffset = 0x288;
+		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
+		constexpr std::size_t    kInitialRowReserve = 16384;
+		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
+
+		std::atomic_bool g_rawLayoutSupported{ false };
+		std::atomic_bool g_recording{ false };
+
+		struct BoneCache
+		{
+			const RE::BGSModelNode*      modelNode = nullptr;
+			const RE::BGSModelNode::Rig* rig = nullptr;
+			const void*                  localData = nullptr;
+			std::uint32_t                nodeCount = 0;
+			std::uint16_t                rigBoneCount = 0;
+			std::uint16_t                lFoot = UINT16_MAX;
+			std::uint16_t                rFoot = UINT16_MAX;
+			std::uint16_t                cHips = UINT16_MAX;
+		};
+
+		struct CaptureSession
+		{
+			std::mutex                      lock;
+			BoneCache                       bones{};
+			std::vector<RigMath::TelemetryRow> rows;
+			RigMath::FootSlipTracker        slipTracker{};
+			std::uint64_t                   startNs = 0;
+			std::uint64_t                   prevFrameNs = 0;
+			bool                            hasPrev = false;
+			RigMath::Vec3                   prevCapsulePos{};
+			RigMath::Vec3                   prevLFootWorld{};
+			RigMath::Vec3                   prevRFootWorld{};
+		};
+
+		CaptureSession g_session;
+
+		std::uint64_t NowNs() noexcept
+		{
+			return static_cast<std::uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now().time_since_epoch())
+					.count());
+		}
+
+		bool IsPrimaryVtable(REL::ID a_id) noexcept
+		{
+			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
+			return locator && locator[1] == 0;
+		}
+
+		bool VptrMatches(const void* a_obj, REL::ID a_vtableId) noexcept
+		{
+			if (!a_obj || a_vtableId.id() == 0) {
+				return false;
+			}
+			const auto live = *reinterpret_cast<const std::uintptr_t*>(a_obj);
+			const auto expected = REL::Relocation<std::uintptr_t>{ a_vtableId }.address();
+			return live == expected;
+		}
+
+		std::filesystem::path ResolveCaptureDirectory()
+		{
+			PWSTR docsPath = nullptr;
+			std::filesystem::path dir;
+			if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docsPath)) && docsPath) {
+				dir = std::filesystem::path(docsPath) / "My Games" / "Starfield" / "SFSE" / "Logs" / "OSF Locomotion";
+				CoTaskMemFree(docsPath);
+			}
+			if (dir.empty()) {
+				dir = std::filesystem::current_path() / "OSF Locomotion Telemetry";
+			}
+			std::error_code ec;
+			std::filesystem::create_directories(dir, ec);
+			return dir;
+		}
+
+		std::string MakeTimestampName()
+		{
+			const auto now = std::chrono::system_clock::now();
+			const std::time_t tt = std::chrono::system_clock::to_time_t(now);
+			std::tm localTm{};
+			localtime_s(&localTm, &tt);
+			char buf[64];
+			std::snprintf(buf, sizeof(buf), "locomotion_%04d%02d%02d_%02d%02d%02d.csv",
+				localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday,
+				localTm.tm_hour, localTm.tm_min, localTm.tm_sec);
+			return std::string(buf);
+		}
+
+		void EnsureBonesBound(BoneCache& a_cache, const RE::BGSModelNode* a_model) noexcept
+		{
+			const auto* rig = a_model ? a_model->rig : nullptr;
+			const void* localData = (rig && rig->local) ? rig->local->data : nullptr;
+			if (a_cache.modelNode == a_model && a_cache.rig == rig &&
+				a_cache.localData == localData &&
+				a_cache.nodeCount == a_model->nodes.size() &&
+				a_cache.rigBoneCount == a_model->rigBoneCount) {
+				return;
+			}
+			a_cache = {};
+			a_cache.modelNode = a_model;
+			a_cache.rig = rig;
+			a_cache.localData = localData;
+			a_cache.nodeCount = a_model->nodes.size();
+			a_cache.rigBoneCount = a_model->rigBoneCount;
+
+			for (const auto& entry : a_model->nodes) {
+				if (!entry.node || entry.rigIndex >= a_model->rigBoneCount) {
+					continue;
+				}
+				const char* name = entry.node->name.c_str();
+				if (!name) {
+					continue;
+				}
+				if (_stricmp(name, "L_Foot") == 0) {
+					a_cache.lFoot = entry.rigIndex;
+				} else if (_stricmp(name, "R_Foot") == 0) {
+					a_cache.rFoot = entry.rigIndex;
+				} else if (_stricmp(name, "C_Hips") == 0) {
+					a_cache.cHips = entry.rigIndex;
+				}
+			}
+			REX::DEBUG("[Telemetry] bound player rig (nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
+				a_cache.nodeCount, a_cache.rigBoneCount, a_cache.lFoot, a_cache.rFoot, a_cache.cHips);
+		}
+
+		struct GraphVarNames
+		{
+			RE::BSFixedString speed{ "Speed" };
+			RE::BSFixedString currentSpeed{ "CurrentSpeed" };
+			RE::BSFixedString direction{ "Direction" };
+			RE::BSFixedString directionSmoothed{ "DirectionSmoothed" };
+			RE::BSFixedString sprintState{ "iSyncSprintState" };
+			RE::BSFixedString idleLocomotion{ "iSyncIdleLocomotion" };
+			RE::BSFixedString isFirstPerson{ "bIsFirstPerson" };
+		};
+
+		const GraphVarNames& VarNames()
+		{
+			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
+			static const auto* const instance = new GraphVarNames();
+			return *instance;
+		}
+
+		void ReadCameraInfo(std::uint32_t& a_outState, float& a_outYaw) noexcept
+		{
+			a_outState = 999u;
+			a_outYaw = 0.0f;
+			auto* cam = RE::PlayerCamera::GetSingleton();
+			if (!cam) {
+				return;
+			}
+			for (std::uint32_t i = 0; i < RE::CameraState::kTotal; ++i) {
+				if (cam->currentState == cam->cameraStates[i]) {
+					a_outState = i;
+					break;
+				}
+			}
+			if (Movement::DirectionalController::GetSingleton().TryGetCameraWorldYaw(a_outYaw)) {
+				return;
+			}
+			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				void* tp = cam->cameraStates[RE::CameraState::kThirdPerson];
+				if (tp && VptrMatches(tp, RE::VTABLE::ThirdPersonState[0])) {
+					const auto* bytes = reinterpret_cast<const std::byte*>(tp);
+					const float curYaw = *reinterpret_cast<const float*>(bytes + kThirdPersonCurrentYawOffset);
+					a_outYaw = Movement::Wrap2Pi(curYaw);
+				}
+			}
+		}
+
+		RE::BGSModelNode* ResolvePlayerModelNode(RE::PlayerCharacter* a_player, RE::BSFadeNode** a_outRoot) noexcept
+		{
+			if (a_outRoot) *a_outRoot = nullptr;
+			if (!a_player) return nullptr;
+			auto loaded = a_player->loadedData.LockRead();
+			if (!*loaded || !(*loaded)->data3D) return nullptr;
+			auto* root = static_cast<RE::BSFadeNode*>((*loaded)->data3D.get());
+			if (!root) return nullptr;
+			if (a_outRoot) *a_outRoot = root;
+			return root->bgsModelNode.get();
+		}
+
+		std::uint64_t Hook_ModelNodeUpdate(
+			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
+		{
+			const bool recording = g_recording.load(std::memory_order_relaxed);
+			auto& driver = Animation::LocomotionDriver::GetSingleton();
+			const bool driverLoaded = driver.IsLoaded();
+			if ((!recording && !driverLoaded) || !a_this) {
+				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			RE::BSFadeNode* rootNode = nullptr;
+			auto* playerModel = ResolvePlayerModelNode(player, &rootNode);
+			if (!player || !rootNode || playerModel != a_this) {
+				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
+			// Skip paused menus so neither motion matching nor CSV runs on menu frames.
+			if (auto* main = RE::Main::GetSingleton(); main && main->isGameMenuPaused) {
+				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
+			const auto nowNs = NowNs();
+			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+
+			std::uint32_t camState = 999u;
+			float camYaw = 0.0f;
+			ReadCameraInfo(camState, camYaw);
+
+			std::uint8_t weaponState = 0;
+			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(
+					reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
+				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+			}
+			const bool osfSceneActive = State::InterOp::IsOSFScenePlayingOn(player);
+
+			std::int32_t gvIsFirstPerson = -1;
+			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+				bool bv = false;
+				if (holder->GetGraphVariableImplBool(VarNames().isFirstPerson, bv)) {
+					gvIsFirstPerson = bv ? 1 : 0;
+				}
+			}
+
+			std::optional<RigMath::Transform> preRoot;
+			if (a_parentTransform) {
+				preRoot = RigMath::ReadNiTransform(reinterpret_cast<const float*>(a_parentTransform));
+			}
+
+			// Phase 1 motion matching: evaluate & stamp rig->local BEFORE Starfield composes rig->world.
+			Animation::DriverStatus mmStatus{};
+			if (driverLoaded) {
+				Animation::FrameContext ctx{};
+				ctx.nowSec = static_cast<double>(nowNs) * 1e-9;
+				ctx.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
+				ctx.headingRad = player->data.angle.z;
+				ctx.cameraYawRad = camYaw;
+				ctx.cameraState = camState;
+				ctx.weaponState = weaponState;
+				ctx.isFirstPerson = (gvIsFirstPerson == 1);
+				ctx.osfSceneActive = osfSceneActive;
+				ctx.hasPreRoot = preRoot.has_value();
+				if (preRoot) ctx.preRoot = *preRoot;
+				ctx.input = input;
+				mmStatus = driver.PreComposeUpdate(a_this, ctx);
+			}
+
+			if (!recording) {
+				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
+			std::optional<RigMath::Transform> preLFootFk;
+			std::optional<RigMath::Transform> preRFootFk;
+			std::uint16_t lFootIdx = UINT16_MAX;
+			std::uint16_t rFootIdx = UINT16_MAX;
+			std::uint16_t hipsIdx = UINT16_MAX;
+
+			{
+				std::scoped_lock l{ g_session.lock };
+				EnsureBonesBound(g_session.bones, a_this);
+				lFootIdx = g_session.bones.lFoot;
+				rFootIdx = g_session.bones.rFoot;
+				hipsIdx = g_session.bones.cHips;
+			}
+
+			// Pre-compose FK check from rig->local (proves stamped rig->local matches post-compose rig->world).
+			if (preRoot && a_this->rig && a_this->rig->local && a_this->rig->local->data && a_this->rig->parents) {
+				const std::uint32_t rootCount = static_cast<std::uint32_t>(a_this->rootGroupA) + a_this->rootGroupB;
+				if (rootCount > 0) {
+					const float* locals = reinterpret_cast<const float*>(a_this->rig->local->data);
+					if (lFootIdx < a_this->rigBoneCount) {
+						preLFootFk = RigMath::ComposeBoneWorld(locals, a_this->rig->parents, a_this->rig->order,
+							rootCount, a_this->rigBoneCount, lFootIdx, *preRoot);
+					}
+					if (rFootIdx < a_this->rigBoneCount) {
+						preRFootFk = RigMath::ComposeBoneWorld(locals, a_this->rig->parents, a_this->rig->order,
+							rootCount, a_this->rigBoneCount, rFootIdx, *preRoot);
+					}
+				}
+			}
+
+			// Run Starfield's unmodified compose so rig->world is freshly populated from rig->local.
+			const auto result = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+
+			if (!g_recording.load(std::memory_order_relaxed)) {
+				return result;
+			}
+
+			RigMath::TelemetryRow row{};
+			row.marker = input.markerId;
+			row.moveX = input.moveX;
+			row.moveY = input.moveY;
+			row.sprintHeld = input.sprintHeld ? 1u : 0u;
+			row.jumpHeld = input.jumpHeld ? 1u : 0u;
+			row.crouchHeld = input.crouchHeld ? 1u : 0u;
+			row.activateHeld = input.activateHeld ? 1u : 0u;
+			row.drawHeld = input.drawHeld ? 1u : 0u;
+			if (input.lastChangeNs > 0 && nowNs >= input.lastChangeNs) {
+				row.msSinceInputChange = static_cast<float>(nowNs - input.lastChangeNs) * 1e-6f;
+			}
+
+			row.cameraState = camState;
+			row.cameraYawRad = camYaw;
+			row.weaponState = weaponState;
+			row.osfSceneActive = osfSceneActive ? 1u : 0u;
+			row.gvIsFirstPerson = gvIsFirstPerson;
+
+			row.mmActive = mmStatus.active ? 1u : 0u;
+			row.mmClip = mmStatus.clipIndex;
+			row.mmFrame = mmStatus.localFrame;
+			row.mmRate = mmStatus.playRate;
+
+			row.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
+			row.logicalPos = { player->data.location.x, player->data.location.y, player->data.location.z };
+			row.headingRad = player->data.angle.z;
+
+			// Read native locomotion graph variables via proven IAnimationGraphManagerHolder slots.
+			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+				const auto& vars = VarNames();
+				float fv = 0.0f;
+				std::int32_t iv = 0;
+				if (holder->GetGraphVariableImplFloat(vars.speed, fv)) row.gvSpeed = fv;
+				if (holder->GetGraphVariableImplFloat(vars.currentSpeed, fv)) row.gvCurrentSpeed = fv;
+				if (holder->GetGraphVariableImplFloat(vars.direction, fv)) row.gvDirection = fv;
+				if (holder->GetGraphVariableImplFloat(vars.directionSmoothed, fv)) row.gvDirectionSmoothed = fv;
+				if (holder->GetGraphVariableImplInt(vars.sprintState, iv)) row.gvSprintState = iv;
+				if (holder->GetGraphVariableImplInt(vars.idleLocomotion, iv)) row.gvIdleLocomotion = iv;
+			}
+
+			// Read freshly composed post-compose rig->world foot/hips positions.
+			const auto actorWorld = RigMath::ReadNiTransform(reinterpret_cast<const float*>(&rootNode->world));
+			if (a_this->rig && a_this->rig->world && a_this->rig->world->data) {
+				const auto* worldBuf = a_this->rig->world->data;
+				if (lFootIdx < a_this->rigBoneCount) {
+					const auto& t = worldBuf[lFootIdx].translate;
+					row.lFootWorld = { t.x, t.y, t.z };
+					if (actorWorld) row.lFootLocal = RigMath::InversePoint(*actorWorld, row.lFootWorld);
+					if (preLFootFk) row.preFkErrL = RigMath::Length(preLFootFk->pos - row.lFootWorld);
+				}
+				if (rFootIdx < a_this->rigBoneCount) {
+					const auto& t = worldBuf[rFootIdx].translate;
+					row.rFootWorld = { t.x, t.y, t.z };
+					if (actorWorld) row.rFootLocal = RigMath::InversePoint(*actorWorld, row.rFootWorld);
+					if (preRFootFk) row.preFkErrR = RigMath::Length(preRFootFk->pos - row.rFootWorld);
+				}
+				if (hipsIdx < a_this->rigBoneCount && actorWorld) {
+					const auto& t = worldBuf[hipsIdx].translate;
+					row.hipsLocal = RigMath::InversePoint(*actorWorld, { t.x, t.y, t.z });
+				}
+			}
+
+			bool autoStop = false;
+			{
+				std::scoped_lock l{ g_session.lock };
+				if (!g_recording.load(std::memory_order_relaxed)) {
+					return result;
+				}
+				if (g_session.startNs == 0) {
+					g_session.startNs = nowNs;
+				}
+				row.frame = static_cast<std::uint32_t>(g_session.rows.size());
+				row.timeSec = static_cast<double>(nowNs - g_session.startNs) * 1e-9;
+				if (g_session.hasPrev && nowNs > g_session.prevFrameNs) {
+					row.dt = static_cast<float>(nowNs - g_session.prevFrameNs) * 1e-9f;
+					if (row.dt > 1e-4f && row.dt < 0.25f) {
+						row.velX = (row.capsulePos.x - g_session.prevCapsulePos.x) / row.dt;
+						row.velY = (row.capsulePos.y - g_session.prevCapsulePos.y) / row.dt;
+						row.speedXY = std::hypot(row.velX, row.velY);
+						row.lFootSpeedXY = RigMath::LengthXY(row.lFootWorld - g_session.prevLFootWorld) / row.dt;
+						row.rFootSpeedXY = RigMath::LengthXY(row.rFootWorld - g_session.prevRFootWorld) / row.dt;
+					}
+				}
+				g_session.prevFrameNs = nowNs;
+				g_session.prevCapsulePos = row.capsulePos;
+				g_session.prevLFootWorld = row.lFootWorld;
+				g_session.prevRFootWorld = row.rFootWorld;
+				g_session.hasPrev = true;
+
+				g_session.slipTracker.Update(
+					row.dt, row.speedXY, row.capsulePos.z,
+					row.lFootWorld, row.rFootWorld, row.preFkErrL, row.preFkErrR);
+				g_session.rows.push_back(row);
+				if (g_session.rows.size() >= kMaxRecordedRows) {
+					autoStop = true;
+				}
+			}
+
+			if (autoStop) {
+				TelemetryObserver::GetSingleton().StopAndFlush("max-row-cap");
+			}
+			return result;
+		}
+	}
+
+	TelemetryObserver& TelemetryObserver::GetSingleton()
+	{
+		static TelemetryObserver instance;
+		return instance;
+	}
+
+	void TelemetryObserver::SetRawLayoutSupport(bool a_supported) noexcept
+	{
+		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
+	}
+
+	bool TelemetryObserver::InstallHook()
+	{
+		if (HookInstalled()) {
+			return true;
+		}
+		if (!IsPrimaryVtable(kBGSModelNodeVtbl)) {
+			REX::ERROR("[Telemetry] AddressLib ID {} is not BGSModelNode primary vtable — refusing hook",
+				kBGSModelNodeVtbl.id());
+			return false;
+		}
+		g_modelNodeHook.emplace("[Telemetry] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateSlot, &Hook_ModelNodeUpdate);
+		if (!g_modelNodeHook->Enable()) {
+			REX::ERROR("[Telemetry] failed to enable BGSModelNode::Update hook");
+			return false;
+		}
+		REX::INFO("[Telemetry] installed read-only BGSModelNode::Update hook");
+		return true;
+	}
+
+	bool TelemetryObserver::HookInstalled() const noexcept
+	{
+		return g_modelNodeHook && g_modelNodeHook->GetEnabled();
+	}
+
+	bool TelemetryObserver::IsRecording() const noexcept
+	{
+		return g_recording.load(std::memory_order_relaxed);
+	}
+
+	void TelemetryObserver::ToggleRecording()
+	{
+		if (g_recording.load(std::memory_order_relaxed)) {
+			StopAndFlush("F7-toggle");
+			return;
+		}
+		{
+			std::scoped_lock l{ g_session.lock };
+			g_session.rows.clear();
+			g_session.rows.reserve(kInitialRowReserve);
+			g_session.slipTracker.Reset();
+			g_session.startNs = 0;
+			g_session.prevFrameNs = 0;
+			g_session.hasPrev = false;
+			g_session.bones = {};
+		}
+		Input::InputObserver::GetSingleton().ResetState();
+		g_recording.store(true, std::memory_order_release);
+		REX::INFO("[Telemetry] Recording STARTED (Stride={}, OSFAnimation={})",
+			State::InterOp::IsStridePresent() ? "yes" : "no",
+			State::InterOp::IsOSFAnimationPresent() ? "yes" : "no");
+		State::InterOp::ShowHudNotice("OSF Locomotion: Recording started (F7 stop, F8 marker)");
+	}
+
+	void TelemetryObserver::StopAndFlush(const char* a_reason)
+	{
+		if (!g_recording.exchange(false, std::memory_order_acq_rel)) {
+			return;
+		}
+
+		std::vector<RigMath::TelemetryRow> captured;
+		RigMath::FootSlipTracker           stats;
+		{
+			std::scoped_lock l{ g_session.lock };
+			captured.swap(g_session.rows);
+			stats = g_session.slipTracker;
+			g_session.hasPrev = false;
+		}
+
+		if (captured.empty()) {
+			REX::INFO("[Telemetry] Recording stopped ({}): 0 frames captured", a_reason ? a_reason : "?");
+			State::InterOp::ShowHudNotice("OSF Locomotion: Recording stopped (0 frames)");
+			return;
+		}
+
+		const auto path = ResolveCaptureDirectory() / MakeTimestampName();
+		std::ofstream out(path, std::ios::binary | std::ios::trunc);
+		if (!out) {
+			REX::ERROR("[Telemetry] Failed to write capture to '{}'", path.string());
+			return;
+		}
+
+		out << RigMath::kCsvHeader;
+		for (const auto& row : captured) {
+			out << RigMath::FormatCsvRow(row);
+		}
+		out.flush();
+
+		const auto left = stats.Left();
+		const auto right = stats.Right();
+		REX::INFO(
+			"[Telemetry] Recording SAVED ({}): {} frames ({:.2f}s) -> '{}' | "
+			"peakSpeed={:.2f} m/s | maxPreFkErr={:.4f} m | "
+			"L_Foot planted={} win={} maxWinDrift={:.1f} cm peakSlip={:.2f} m/s | "
+			"R_Foot planted={} win={} maxWinDrift={:.1f} cm peakSlip={:.2f} m/s",
+			a_reason ? a_reason : "?",
+			captured.size(), captured.back().timeSec, path.string(),
+			stats.PeakCapsuleSpeedMps(), stats.MaxPreFkErrM(),
+			left.plantedFrames, left.contactWindows, left.maxWindowDriftM * 100.0f, left.peakSlipSpeedMps,
+			right.plantedFrames, right.contactWindows, right.maxWindowDriftM * 100.0f, right.peakSlipSpeedMps);
+
+		State::InterOp::ShowHudNotice("OSF Locomotion: Capture saved");
+	}
+}
