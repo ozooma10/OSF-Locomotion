@@ -266,6 +266,7 @@ namespace OSF::Locomotion::Animation
 			float maxPelvisDropM = 0.035f;       // subtle pelvis dip so locked stance legs keep a soft athletic bend
 			float minStrideScale = 0.78f;        // down-scale stride on slow walks/slopes (never stretches knees!)
 			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
+			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 		};
 
 		struct DebugState
@@ -480,8 +481,11 @@ namespace OSF::Locomotion::Animation
 				}
 			};
 
-			// Acquire a fresh world pin only when unlocked, not awaitingLift, and previous release has settled.
+			// Acquire a fresh world pin only when unlocked, not awaitingLift, lockStrength allows pinning,
+			// and previous release has settled.
+			const float maxLockW = std::clamp(a_cfg.lockStrength, 0.0f, 1.0f);
 			if (!st.locked && !st.awaitingLift && !st.softReleasePending && st.weight <= 0.05f &&
+			    maxLockW >= 0.15f &&
 			    effContact >= a_cfg.acquireThreshold && a_fk.footPos.z <= a_cfg.liftUnlockHeightZ) {
 				st.locked = true;
 				st.worldPin = fkWorld;
@@ -501,10 +505,14 @@ namespace OSF::Locomotion::Animation
 
 				if (st.softReleasePending || errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach) {
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/true);
-				} else if (lifted) {
+				} else if (lifted || maxLockW < 0.05f) {
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/false);
 				} else {
-					st.weight = std::min(1.0f, st.weight + a_dt * a_cfg.lockAcquireRate);
+					if (st.weight < maxLockW) {
+						st.weight = std::min(maxLockW, st.weight + a_dt * a_cfg.lockAcquireRate);
+					} else {
+						st.weight = std::max(maxLockW, st.weight - a_dt * 12.0f);
+					}
 					a_outEffWeight = st.weight;
 					a_outShouldSolve = (st.weight > 0.005f) || (std::abs(effStrideDelta) > 0.008f);
 					return baseLocal + (pinLocal - baseLocal) * st.weight;

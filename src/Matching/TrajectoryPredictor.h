@@ -103,14 +103,23 @@ namespace OSF::Locomotion::Matching
 				_speedXY = 0.0f;
 			}
 
-			// Scale trajectory positions/speeds into M_Relaxed mocap speed space so 5.15 m/s
-			// Starfield jog queries match 3.75 m/s M_Relaxed_Run_* trajectories 1:1, while
-			// runtime PlayRate + StrideWarping bridge the 1.37x physical ground speed seamlessly.
-			const float mocapScale = a_sprintHeld
-				? (a_cfg.sprintClipSpeedMps / std::max(a_cfg.sprintSpeedMps, 0.1f))
-				: (a_walkMode
-					? (a_cfg.walkClipSpeedMps / std::max(a_cfg.walkSpeedMps, 0.1f))
-					: (a_cfg.jogClipSpeedMps / std::max(a_cfg.jogSpeedMps, 0.1f)));
+			// Smoothly scale trajectory positions/speeds into M_Relaxed mocap speed space so
+			// releasing Shift while stopping from 6.35 m/s sprint never creates a discontinuous jump
+			// and Sprint_Stop_F (5.85 -> 0 m/s) matches 1:1!
+			const float sprintScale = a_cfg.sprintClipSpeedMps / std::max(a_cfg.sprintSpeedMps, 0.1f);
+			const float jogScale = a_cfg.jogClipSpeedMps / std::max(a_cfg.jogSpeedMps, 0.1f);
+			const float walkScale = a_cfg.walkClipSpeedMps / std::max(a_cfg.walkSpeedMps, 0.1f);
+			float mocapScale = jogScale;
+			if (a_sprintHeld) {
+				mocapScale = sprintScale;
+			} else if (a_walkMode) {
+				mocapScale = walkScale;
+			} else if (_speedXY > a_cfg.jogSpeedMps) {
+				const float tSpr = std::clamp(
+					(_speedXY - a_cfg.jogSpeedMps) / std::max(0.25f, a_cfg.sprintSpeedMps - a_cfg.jogSpeedMps),
+					0.0f, 1.0f);
+				mocapScale = jogScale + (sprintScale - jogScale) * tSpr;
+			}
 
 			const float cosH = std::cos(a_headingRad);
 			const float sinH = std::sin(a_headingRad);
@@ -247,7 +256,8 @@ namespace OSF::Locomotion::Matching
 							vLatY = 0.0f;
 						}
 						if (vFwd < -0.05f) {
-							vFwd = std::min(0.0f, vFwd + revBrakeDecelMps2 * dt);
+							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * mocapScale) * 4.0f;
+							vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 						} else if (vFwd < targetClipSpeed) {
 							const float rawDv = (targetClipSpeed - vFwd) * (1.0f - std::exp(-5.5f * dt));
 							const float maxA = (reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;

@@ -760,6 +760,7 @@ namespace OSF::Locomotion::Animation
 		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 		const bool inReversalPivot = dirCtrl.InReversalPivot();
 		const bool walkMode = dirCtrl.IsWalkMode();
+		const bool effectiveSprint = a_ctx.input.sprintHeld || dirCtrl.IsSprinting();
 		const float preVisualHeading = (_impl->mode == DriveMode::kActive)
 			? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
 			: a_ctx.headingRad;
@@ -773,7 +774,7 @@ namespace OSF::Locomotion::Animation
 			a_ctx.cameraYawRad,
 			a_ctx.input.moveX,
 			a_ctx.input.moveY,
-			a_ctx.input.sprintHeld,
+			effectiveSprint,
 			walkMode,
 			query,
 			{},
@@ -888,8 +889,9 @@ namespace OSF::Locomotion::Animation
 		const bool inputChanged = (a_ctx.input.lastChangeNs != _impl->lastInputChangeNs);
 		_impl->lastInputChangeNs = a_ctx.input.lastChangeNs;
 
-		// 45ms stop-debounce (crisp stop onset synced with SmoothMover deceleration, while still
-		// bridging brief 1-2 frame W->S keyboard swaps without flickering into Run_Stop).
+		// 75ms stop-debounce: bridges normal human W->S finger-swap gaps (40-70ms) during sprint/jog
+		// 180-deg reversals so we NEVER flash Loop -> Stop -> Turn_180 (double-switch stutter!),
+		// while SmoothMover already starts braking smoothly at 0.0ms!
 		const float moveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
 		bool stopReady = false;
 		if (moveMag <= 0.08f) {
@@ -899,7 +901,7 @@ namespace OSF::Locomotion::Animation
 					_impl->stopDebouncePending = true;
 				}
 			}
-			if (_impl->stopDebouncePending && (a_ctx.nowSec - _impl->zeroInputSinceSec) >= 0.045) {
+			if (_impl->stopDebouncePending && (a_ctx.nowSec - _impl->zeroInputSinceSec) >= 0.075) {
 				stopReady = true;
 				_impl->stopDebouncePending = false;
 			}
@@ -912,6 +914,7 @@ namespace OSF::Locomotion::Animation
 			(_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle ||
 			 _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kStandTurn);
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
+		const bool effectiveReversal = inReversalPivot || query.inReversal;
 
 		const bool entering = (_impl->mode != DriveMode::kActive);
 		// UE 5.8 Motion Matching Interrupt Mode:
@@ -922,7 +925,7 @@ namespace OSF::Locomotion::Animation
 		//     Run_Loop + OrientationWarper without thrashing in/out of Run_Turn_090!
 		const bool forceImmediateSwitch =
 			entering || nearClipEnd || stopReady ||
-			(inputMoveChanged && (curIsIdleOrStand || inReversalPivot));
+			(inputMoveChanged && (curIsIdleOrStand || effectiveReversal));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);
 		const bool searchDue = forceImmediateSwitch || inputMoveChanged ||
 		                       (!_impl->stopDebouncePending && cooldownClear &&
@@ -1091,13 +1094,13 @@ namespace OSF::Locomotion::Animation
 		// UE 5.8 GASP Stage 1: OffsetRootBone Rotation Decoupling
 		// (decouples visual yaw during turns/pivots/starts with zero steady-state COM translation lag!).
 		const bool accumulateOffset =
-			inReversalPivot ||
+			effectiveReversal ||
 			activeClip.gait == Matching::ClipGait::kRunTurn ||
 			activeClip.gait == Matching::ClipGait::kStandTurn ||
 			activeClip.gait == Matching::ClipGait::kRunStart ||
 			activeClip.gait == Matching::ClipGait::kIdle;
 		const bool allowWideOffset =
-			inReversalPivot ||
+			effectiveReversal ||
 			(activeClip.gait == Matching::ClipGait::kRunTurn && activeClip.isTurn180) ||
 			activeClip.gait == Matching::ClipGait::kRunStart;
 		const float offsetRootCw = _impl->offsetRoot.Update(
@@ -1145,14 +1148,20 @@ namespace OSF::Locomotion::Animation
 
 		// UE 5.8 GASP Stage 3: Stride Warping + World-space analytical 2-bone Foot-Lock IK
 		// using BlendStack-interpolated Epic GASP contact_l/contact_r curves.
-		// Never stretch strides > 1.0x during Run_Stop / Idle / StandTurn (prevents stop-leg lunge!).
+		// Never stretch strides > 1.0x during Stop / Idle / StandTurn (prevents stop-leg lunge!),
+		// and smoothly fade hard world-pinning down during high-speed skid braking (> 2.8 m/s)
+		// in Sprint_Stop / Run_Turn so skidding feet never pin-snap against the 22cm tether!
 		FootLockController::DebugState ikDbg{};
 		if (a_ctx.hasPreRoot && _impl->leftLegChain.Valid() && _impl->rightLegChain.Valid()) {
 			FootLockController::Config ikCfg{};
-			if (activeClip.gait == Matching::ClipGait::kRunStop ||
+			if (activeClip.isStop ||
 			    activeClip.gait == Matching::ClipGait::kIdle ||
 			    activeClip.gait == Matching::ClipGait::kStandTurn) {
 				ikCfg.maxStrideScale = 1.0f;
+			}
+			if ((activeClip.isStop || activeClip.gait == Matching::ClipGait::kRunTurn) &&
+			    query.actualSpeedXY > 1.40f) {
+				ikCfg.lockStrength = std::clamp((2.80f - query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 			}
 
 			// Actual capsule travel direction expressed in capsule actor-local XY for Stride Warping.

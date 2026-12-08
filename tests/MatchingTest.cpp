@@ -529,6 +529,130 @@ namespace
 				Check(maxHeadingSwingDeg < 22.0f, "Brief 100ms A/D taps glide subtly (< 22 deg) without whipping capsule");
 			}
 		}
+
+		// 6. Sprint (6.35 m/s) abrupt stop (Shift+W released simultaneously) & sprint 180-deg reversal:
+		//    - Sprint stop must select Sprint_Stop_F even with Shift released, and play unbroken to rest
+		//      (zero mid-stop thrash into Run_Stop or Walk_Stop!).
+		//    - Sprint 180-deg reversal must brake smoothly in ~0.24s, stay unbroken through apex, and
+		//      exit cleanly back into Sprint_Loop_F once aligned at speed!
+		{
+			constexpr float dt = 1.0f / 60.0f;
+
+			// 6a. Abrupt sprint stop (Shift + W released together):
+			{
+				OSF::Locomotion::Movement::SmoothMover smSpr;
+				TrajectoryPredictor tpSpr;
+				QueryFeatures qSpr{};
+				qSpr.lFootLocal[0] = -0.10f; qSpr.lFootLocal[1] =  0.30f; qSpr.lFootLocal[2] = 0.16f;
+				qSpr.rFootLocal[0] =  0.10f; qSpr.rFootLocal[1] = -0.30f; qSpr.rFootLocal[2] = 0.22f;
+				float ySpr = 0.0f;
+				smSpr.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+				for (int i = 0; i < 30; ++i) {
+					const auto out = smSpr.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt);
+					ySpr += out.velY * dt;
+					tpSpr.UpdateAndPredict(i * dt, 0.0f, ySpr, 0.0f, 0.0f, 0.0f, 1.0f, true, false, qSpr);
+				}
+				// Release BOTH Shift and W at step 30, wait 75ms (5 frames) stop debounce, then force-match stop.
+				for (int i = 0; i < 5; ++i) {
+					const auto out = smSpr.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt);
+					ySpr += out.velY * dt;
+					tpSpr.UpdateAndPredict((30 + i) * dt, 0.0f, ySpr, 0.0f, 0.0f, 0.0f, 0.0f, false, false, qSpr);
+				}
+				const auto stopRes = MotionMatcher::Search(db, qSpr, -1, 0, true);
+				std::int32_t stopClip = stopRes.clipIndex;
+				float stopTime = static_cast<float>(stopRes.localFrame) / db.clips[stopClip].fps;
+				std::printf("  Sprint abrupt stop (Shift+W released) -> %s (f=%u)\n",
+					db.clips[stopClip].name.c_str(), stopRes.localFrame);
+				Check(Contains(db.clips[stopClip].name, "Sprint_Stop"),
+					"Abrupt sprint stop selects Sprint_Stop_F even after Shift is released");
+
+				int midStopSwitches = 0;
+				for (int step = 5; step < 45; ++step) {
+					const auto out = smSpr.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt);
+					ySpr += out.velY * dt;
+					const auto& clip = db.clips[stopClip];
+					stopTime = std::min(clip.DurationSec(), stopTime + dt);
+					const int cf = std::clamp<int>(static_cast<int>(std::lround(stopTime * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+					const auto& mf = db.frames[clip.startFrameIndex + cf];
+					std::memcpy(qSpr.lFootLocal, mf.lFootLocal, sizeof(qSpr.lFootLocal));
+					std::memcpy(qSpr.rFootLocal, mf.rFootLocal, sizeof(qSpr.rFootLocal));
+					std::memcpy(qSpr.lFootVel, mf.lFootVel, sizeof(qSpr.lFootVel));
+					std::memcpy(qSpr.rFootVel, mf.rFootVel, sizeof(qSpr.rFootVel));
+					std::memcpy(qSpr.hipsVel, mf.hipsVel, sizeof(qSpr.hipsVel));
+					tpSpr.UpdateAndPredict((30 + step) * dt, 0.0f, ySpr, 0.0f, 0.0f, 0.0f, 0.0f, false, false, qSpr);
+					if (step % 5 == 0 && out.speed > 0.15f) {
+						const auto m = MotionMatcher::Search(db, qSpr, stopClip, cf, false);
+						if (m.switched) {
+							++midStopSwitches;
+							std::fprintf(stderr, "  UNEXPECTED mid-sprint-stop switch @ step=%d (spd=%.2f): %s -> %s\n",
+								step, out.speed, db.clips[stopClip].name.c_str(), db.clips[m.clipIndex].name.c_str());
+							stopClip = m.clipIndex;
+							stopTime = static_cast<float>(m.localFrame) / db.clips[stopClip].fps;
+						}
+					}
+				}
+				std::printf("  Sprint stop continuity: midStopSwitches=%d endClip=%s\n",
+					midStopSwitches, db.clips[stopClip].name.c_str());
+				Check(midStopSwitches == 0, "Sprint_Stop_F plays unbroken to rest (zero mid-stop thrash to Run_Stop/Walk_Stop)");
+			}
+
+			// 6b. Sprint (6.35 m/s) abrupt 180-deg reversal (Shift+W -> Shift+S):
+			{
+				OSF::Locomotion::Movement::SmoothMover smRev;
+				TrajectoryPredictor tpRev;
+				QueryFeatures qRev{};
+				float yRev = 0.0f, hRev = 0.0f;
+				smRev.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+				for (int i = 0; i < 30; ++i) {
+					const auto out = smRev.Step(0.0f, 1.0f, true, false, 0.0f, hRev, dt);
+					hRev = OSF::Locomotion::Movement::Wrap2Pi(hRev + out.yawVelRadS * dt);
+					yRev += out.velY * dt;
+					tpRev.UpdateAndPredict(i * dt, 0.0f, yRev, hRev, 0.0f, 0.0f, 1.0f, true, false, qRev);
+				}
+				const auto rev0 = smRev.Step(0.0f, -1.0f, true, false, 0.0f, hRev, dt);
+				hRev = OSF::Locomotion::Movement::Wrap2Pi(hRev + rev0.yawVelRadS * dt);
+				yRev += rev0.velY * dt;
+				tpRev.UpdateAndPredict(30 * dt, 0.0f, yRev, hRev, 0.0f, 0.0f, -1.0f, true, false, qRev, {}, rev0.inReversalPivot);
+				const auto r180 = MotionMatcher::Search(db, qRev, -1, 0, true);
+				std::int32_t curC = r180.clipIndex;
+				float curT = static_cast<float>(r180.localFrame) / db.clips[curC].fps;
+				Check(Contains(db.clips[curC].name, "180"), "Sprint 180-deg reversal selects a Run_Turn_180 clip");
+
+				int apexFrame = -1;
+				bool abortedBeforeExit = false;
+				bool exitedToSprint = false;
+				for (int step = 1; step <= 60; ++step) {
+					const auto out = smRev.Step(0.0f, -1.0f, true, false, 0.0f, hRev, dt);
+					hRev = OSF::Locomotion::Movement::Wrap2Pi(hRev + out.yawVelRadS * dt);
+					yRev += out.velY * dt;
+					if (apexFrame < 0 && out.velY <= 0.0f) apexFrame = step;
+					const auto& clip = db.clips[curC];
+					curT = clip.isLoop ? std::fmod(curT + dt, clip.DurationSec()) : std::min(clip.DurationSec(), curT + dt);
+					const int cf = std::clamp<int>(static_cast<int>(std::lround(curT * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+					const auto& mf = db.frames[clip.startFrameIndex + cf];
+					std::memcpy(qRev.lFootLocal, mf.lFootLocal, sizeof(qRev.lFootLocal));
+					std::memcpy(qRev.rFootLocal, mf.rFootLocal, sizeof(qRev.rFootLocal));
+					std::memcpy(qRev.lFootVel, mf.lFootVel, sizeof(qRev.lFootVel));
+					std::memcpy(qRev.rFootVel, mf.rFootVel, sizeof(qRev.rFootVel));
+					std::memcpy(qRev.hipsVel, mf.hipsVel, sizeof(qRev.hipsVel));
+					tpRev.UpdateAndPredict((30 + step) * dt, 0.0f, yRev, hRev, 0.0f, 0.0f, -1.0f, true, false, qRev, {}, out.inReversalPivot);
+					if (step % 5 == 0) {
+						const auto m = MotionMatcher::Search(db, qRev, curC, cf, false);
+						if (m.switched) {
+							if (step < 24) abortedBeforeExit = true;
+							curC = m.clipIndex;
+							curT = static_cast<float>(m.localFrame) / db.clips[curC].fps;
+							if (Contains(db.clips[curC].name, "Sprint_Loop")) exitedToSprint = true;
+						}
+					}
+				}
+				std::printf("  Sprint 180-deg reversal: apex=%.2fs abortedEarly=%d exitedToSprint=%d endClip=%s\n",
+					apexFrame * dt, abortedBeforeExit ? 1 : 0, exitedToSprint ? 1 : 0, db.clips[curC].name.c_str());
+				Check(apexFrame > 0 && apexFrame <= 18, "Sprint 180-deg reversal hits 0 m/s apex cleanly within 0.30s");
+				Check(!abortedBeforeExit, "Sprint 180-deg reversal plays unbroken through braking & apex");
+				Check(exitedToSprint, "Sprint 180-deg reversal exits smoothly back into Sprint_Loop_F");
+			}
+		}
 	}
 }
 

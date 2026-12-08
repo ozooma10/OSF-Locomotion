@@ -110,9 +110,19 @@ namespace OSF::Locomotion::Matching
 		{
 			// UE5 GASP Chooser-style phase & gait gating:
 
-			// 1. Sprint clips only when Sprint is held.
-			if (a_clip.gait == ClipGait::kSprint && !a_q.sprintHeld) {
-				return false;
+			// 1. Sprint_Loop / Sprint_Start only when sprinting; Sprint_Stop_F is selected when
+			//    decelerating from sprint speed (>= 4.45 m/s physical, even after Shift is released!),
+			//    while normal jog stops (< 4.45 m/s) use Run_Stop_F cleanly.
+			if (a_clip.gait == ClipGait::kSprint) {
+				if (a_clip.isStop) {
+					const bool stoppingFromSprint = (a_q.desiredSpeedXY < 0.15f) &&
+					                                (a_isCurrentClip || a_q.actualSpeedXY >= 4.45f);
+					if (!stoppingFromSprint) {
+						return false;
+					}
+				} else if (!a_q.sprintHeld) {
+					return false;
+				}
 			}
 
 			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
@@ -135,9 +145,15 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 
-			// 4. Never enter ANY Stop clip (Walk/Run/Sprint_Stop) while actively holding movement input.
-			if (a_clip.isStop && activelyMoving) {
-				return false;
+			// 4. Never enter ANY Stop clip (Walk/Run/Sprint_Stop) while actively holding movement input,
+			//    and when stopping from sprint speed (>= 4.45 m/s), prefer Sprint_Stop_F over slower Run/Walk_Stop.
+			if (a_clip.isStop) {
+				if (activelyMoving) {
+					return false;
+				}
+				if (!a_isCurrentClip && a_clip.gait != ClipGait::kSprint && a_q.actualSpeedXY >= 4.45f) {
+					return false;
+				}
 			}
 
 			// 5. Run_Turn clips (hard brake-and-plant cuts/reversals):
@@ -160,7 +176,12 @@ namespace OSF::Locomotion::Matching
 						if (!sharpCut90) return false;
 					}
 				}
-				const std::uint32_t exitFrame = a_clip.isTurn180 ? 54u : 44u;
+				// Exit Run_Turn_090 promptly once straightened out (f=44); keep Run_Turn_180 unbroken
+				// through its 0 m/s plant apex, handing smoothly to Sprint_Loop_F at f=44 when sprinting
+				// out of the reversal (or Run_Loop_F by f=54 at jog speed).
+				const bool sprintExitReady = a_clip.isTurn180 && a_q.sprintHeld &&
+				                             a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f;
+				const std::uint32_t exitFrame = (a_clip.isTurn180 && !sprintExitReady) ? 54u : 44u;
 				if (cruisingForward && !sharpCut90 && !sharpRev180 && (!a_isCurrentClip || a_curFrame >= exitFrame)) {
 					return false;
 				}
@@ -214,12 +235,20 @@ namespace OSF::Locomotion::Matching
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
 						// Strong pivot commitment strictly for 180-deg reversals across their 0 m/s plant
-						// apex & exit strides (f=22..54); 90-deg cuts keep normal hysteresis so straightening
-						// back to W immediately flows back into Run_Loop_F without forcing a 1-second turn!
+						// apex & exit strides (f=22..54, or f=22..44 when accelerating out into sprint);
+						// 90-deg cuts keep normal hysteresis so straightening back to W flows straight back!
+						const std::uint32_t lockEnd = (a_query.sprintHeld && a_query.actualSpeedXY >= 3.80f && a_query.turnAngleRad < 0.45f)
+							? 44u : 54u;
 						if (clip.gait == ClipGait::kRunTurn && clip.isTurn180 &&
-						    clampedF >= 22u && clampedF <= 54u && a_query.desiredSpeedXY > 0.5f) {
+						    clampedF >= 22u && clampedF <= lockEnd && a_query.desiredSpeedXY > 0.5f) {
 							bonus = 0.45f;
 							margin = 3.50f;
+						}
+						// Stop commitment: once decelerating in a Stop clip (Sprint_Stop / Run_Stop / Walk_Stop),
+						// finish it cleanly to rest instead of thrashing Sprint_Stop -> Run_Stop -> Walk_Stop!
+						if (clip.isStop && a_query.desiredSpeedXY < 0.15f && a_query.actualSpeedXY > 0.12f) {
+							bonus = 0.55f;
+							margin = 2.50f;
 						}
 						currentCost = std::max(0.0f, currentCost * bonus - margin);
 					}
@@ -236,10 +265,20 @@ namespace OSF::Locomotion::Matching
 			const bool currentIsRunStart =
 				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips &&
 				 a_db.clips[static_cast<std::size_t>(a_currentClip)].gait == ClipGait::kRunStart);
+			const bool currentIsActiveStop =
+				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips &&
+				 a_db.clips[static_cast<std::size_t>(a_currentClip)].isStop &&
+				 a_query.desiredSpeedXY < 0.15f && a_query.actualSpeedXY > 0.12f);
 
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
 				if (!IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/false, 0u)) {
+					continue;
+				}
+				// Prevent mid-stop clip hopping (e.g. Sprint_Stop -> Run_Stop -> Walk_Stop):
+				// finish the committed stop clip smoothly down to rest.
+				if (currentIsActiveStop && !a_forceImmediateSwitch &&
+				    clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
 					continue;
 				}
 				// Prevent double-start hopping (e.g. Reface_Start_090 -> Run_Start_F -> Run_Loop_F):
@@ -268,6 +307,13 @@ namespace OSF::Locomotion::Matching
 				if (clip.gait == ClipGait::kRunTurn && static_cast<std::int32_t>(c) != a_currentClip) {
 					startInclusive = std::min<std::uint32_t>(22u, endExclusive > 0u ? endExclusive - 1u : 0u);
 					endExclusive = std::min<std::uint32_t>(endExclusive, 41u);
+				}
+				// Only enter Stop clips right at braking onset (never the 1s constant-speed run-in prefix).
+				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
+					const std::uint32_t stopStart = (clip.gait == ClipGait::kWalk) ? 34u : 22u;
+					const std::uint32_t stopEnd = (clip.gait == ClipGait::kWalk) ? 55u : 43u;
+					startInclusive = std::min<std::uint32_t>(stopStart, endExclusive > 0u ? endExclusive - 1u : 0u);
+					endExclusive = std::min<std::uint32_t>(endExclusive, stopEnd);
 				}
 
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
