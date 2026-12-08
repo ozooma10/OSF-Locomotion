@@ -1,7 +1,9 @@
 #include "Animation/LocomotionDriver.h"
 
+#include "Animation/BlendStack.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/PoseWarping.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
@@ -28,11 +30,13 @@ namespace OSF::Locomotion::Animation
 	namespace
 	{
 		// Exact Starfield human rig locomotion bones driven by GASP retargeting.
-		// Everything NOT in this allowlist (Root, C_Neck, C_Neck1, C_Head, face, eyes, hair,
-		// cloth, weapons, IK targets, twist helpers) stays engine-driven!
+		// Includes C_Neck / C_Neck1 / C_Head so GASP's counter-pitch & horizon leveling keep
+		// the head looking forward over the leaning chest instead of staring down at the floor.
+		// Everything NOT in this allowlist (Root, face, eyes, hair, cloth, weapons, IK targets) stays engine-driven!
 		constexpr std::string_view kDrivenBones[] = {
 			"com",
-			"c_hips", "c_waist", "c_spine", "c_spine1", "c_spine2", "c_chest",
+			"c_hips", "c_spine", "c_spine1", "c_spine2", "c_chest",
+			"c_neck", "c_neck1", "c_head",
 			"l_thigh", "l_thigh_twist", "l_thigh_twist1", "l_calf", "l_foot", "l_toe",
 			"r_thigh", "r_thigh_twist", "r_thigh_twist1", "r_calf", "r_foot", "r_toe",
 			"l_clavicle", "l_biceps", "l_biceps_twist", "l_biceps_twist1",
@@ -131,8 +135,8 @@ namespace OSF::Locomotion::Animation
 	{
 		std::mutex lock;
 
-		// Loaded asset state
-		bool                           loaded = false;
+		// Loaded asset state (atomic for lock-free fast-reject on non-player NPC composes!)
+		std::atomic_bool               loaded{ false };
 		std::atomic_bool               enabled{ true };
 		Matching::MotionDatabase       db;
 		ClipLibrary                    clips;
@@ -144,15 +148,22 @@ namespace OSF::Locomotion::Animation
 		std::vector<ozz::math::SoaTransform>       soaScratch;
 		std::vector<JointTrs>                      sampledTrs;
 		std::vector<Matching::InertialPoseJoint>   livePose;
+		std::array<std::vector<Matching::InertialPoseJoint>, BlendStack::kMaxSlots> slotPoses;
 		std::vector<Matching::InertialPoseJoint>   targetPose;
 		std::vector<Matching::InertialPoseJoint>   displayedPose;
 
-		// Matching, inertialization, & Phase 2 Foot-Lock IK state
+		// Matching, BlendStack, Dead Blending (vanilla handoff), GASP Pose Warping, & Foot-Lock IK state
 		Matching::TrajectoryPredictor  trajectory;
+		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;
+		OffsetRootBoneController       offsetRoot;
+		OrientationWarper              orientWarper;
+		AdditiveLeanAndLookController  leanAndLook;
 		FootLockController             footLock;
 		LegChainIndices                leftLegChain{};
 		LegChainIndices                rightLegChain{};
+		SpineChainIndices              spineChain{};
+		UpperBodyChainIndices          upperBodyChain{};
 		RigBinding                     binding;
 		DriveMode                      mode = DriveMode::kInactive;
 
@@ -173,16 +184,92 @@ namespace OSF::Locomotion::Animation
 		double        zeroInputSinceSec = -1.0;
 		bool          stopDebouncePending = false;
 
-		// Live engine pose tracking (for smooth entry & airborne guard)
-		bool          hasPrevCapsule = false;
-		float         prevCapsuleZ = 0.0f;
-		double        airborneUntilSec = -1.0;
-		bool          hasPrevLiveFk = false;
-		RigMath::Vec3 prevLiveLFoot{};
-		RigMath::Vec3 prevLiveRFoot{};
-		RigMath::Vec3 prevLiveHips{};
+		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
+		struct ZSample
+		{
+			double t = 0.0;
+			float  z = 0.0f;
+		};
+		std::array<ZSample, 32> zHistory{};
+		std::size_t             zHistHead = 0;
+		std::size_t             zHistCount = 0;
+		double                  airborneUntilSec = -1.0;
+		std::uint32_t           lastEngineFrameStamp = 0;
+		bool                    hasEngineFrameStamp = false;
+		bool                    hasPrevLiveFk = false;
+		RigMath::Vec3           prevLiveLFoot{};
+		RigMath::Vec3           prevLiveRFoot{};
+		RigMath::Vec3           prevLiveHips{};
+		std::uint32_t           yieldLogCount = 0;
+		std::uint32_t           rebindLogCount = 0;
+		bool                    wasActiveLastFrame = false;
 
 		bool          loggedInitialBind = false;
+		bool          loggedLegCalib = false;
+		bool          loggedIdleDiag = false;
+		bool          loggedRunDiag = false;
+		float         liveHeightScale = 1.0f;
+		bool          heightScaleComputed = false;
+		std::uint32_t diagFrameCounter = 0;
+
+		static float MeasureLegSpan(
+			const std::vector<Matching::InertialPoseJoint>& a_pose,
+			const LegChainIndices&                          a_chain) noexcept
+		{
+			if (!a_chain.Valid()) return 0.0f;
+			auto len3 = [](const float p[3]) noexcept {
+				return std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+			};
+			// Sum of |C_Hips->Thigh| + |Thigh->Calf| + |Calf->Foot| local bone lengths.
+			const auto& jThigh = a_pose[static_cast<std::size_t>(a_chain.thigh)];
+			const auto& jCalf = a_pose[static_cast<std::size_t>(a_chain.calf)];
+			const auto& jFoot = a_pose[static_cast<std::size_t>(a_chain.foot)];
+			return std::abs(jThigh.pos[0]) + len3(jCalf.pos) + len3(jFoot.pos);
+		}
+
+		void LogPoseSnapshot(const char* a_tag, const float* a_localBuf, const RE::BGSModelNode* a_model) const
+		{
+			if (!a_localBuf || !a_model) return;
+			constexpr std::string_view kInspect[] = {
+				"root", "com", "c_hips", "c_waist", "c_spine", "c_chest", "c_neck", "c_head",
+				"l_thigh", "l_calf", "l_foot", "r_thigh", "r_calf", "r_foot",
+				"l_clavicle", "l_biceps", "l_forearm", "l_wrist"
+			};
+			REX::INFO("[PoseDiag] === {} (clip={}, frame={:.1f}, rate={:.2f}, heightScale={:.4f}) ===",
+				a_tag, currentClip,
+				(currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
+					? localTimeSec * db.clips[static_cast<std::size_t>(currentClip)].fps : -1.0f,
+				playRate, liveHeightScale);
+			for (const auto& entry : a_model->nodes) {
+				if (!entry.node || entry.rigIndex >= a_model->rigBoneCount) continue;
+				const char* rawName = entry.node->name.c_str();
+				if (!rawName) continue;
+				const auto lower = ToLower(rawName);
+				bool match = false;
+				for (const auto& k : kInspect) {
+					if (lower == k) { match = true; break; }
+				}
+				if (!match) continue;
+				const float* s = a_localBuf + static_cast<std::size_t>(entry.rigIndex) * 16;
+				float q[4]{};
+				RigMath::MatrixToUnitQuat(s, q);
+				const auto ozzIt = ozzJointByLower.find(lower);
+				if (ozzIt != ozzJointByLower.end() && ozzIt->second < displayedPose.size()) {
+					const auto& d = displayedPose[ozzIt->second];
+					const auto& lv = livePose[ozzIt->second];
+					const float dot = std::clamp(std::abs(lv.rot[0] * d.rot[0] + lv.rot[1] * d.rot[1] +
+					                                      lv.rot[2] * d.rot[2] + lv.rot[3] * d.rot[3]), 0.0f, 1.0f);
+					const float deg = 2.0f * std::acos(dot) * (180.0f / 3.14159265f);
+					REX::INFO("[PoseDiag]   {:12s} rig={:3d} sc={:.3f} | livePos=({:+.3f},{:+.3f},{:+.3f}) dispPos=({:+.3f},{:+.3f},{:+.3f}) | dRot={:5.1f}d",
+						rawName, entry.rigIndex, s[15],
+						lv.pos[0], lv.pos[1], lv.pos[2],
+						d.pos[0], d.pos[1], d.pos[2], deg);
+				} else {
+					REX::INFO("[PoseDiag]   {:12s} rig={:3d} sc={:.3f} | slotPos=({:+.3f},{:+.3f},{:+.3f}) q=({:+.2f},{:+.2f},{:+.2f},{:+.2f})",
+						rawName, entry.rigIndex, s[15], s[12], s[13], s[14], q[0], q[1], q[2], q[3]);
+				}
+			}
+		}
 
 		bool EnsureBound(const RE::BGSModelNode* a_model)
 		{
@@ -234,12 +321,28 @@ namespace OSF::Locomotion::Animation
 
 			if (!loggedInitialBind) {
 				loggedInitialBind = true;
-				REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
-					binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
-			} else {
-				REX::DEBUG("[Locomotion] Rebound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
-					binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
+				std::string missing;
+				for (const auto& name : kDrivenBones) {
+					bool found = false;
+					for (const auto& b : binding.bones) {
+						if (ozzJointByLower.count(std::string(name)) && ozzJointByLower[std::string(name)] == b.ozzIndex) {
+							found = true;
+							break;
+						}
+					}
+					if (!found) {
+						if (!missing.empty()) missing += ", ";
+						missing += name;
+					}
+				}
+				REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={}, missing=[{}])",
+					binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig, missing);
+			} else if (rebindLogCount < 20) {
+				++rebindLogCount;
+				REX::INFO("[Locomotion] Rebound player rig #{} ({} driven bones, nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
+					rebindLogCount, binding.bones.size(), binding.nodeCount, binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
 			}
+			heightScaleComputed = false;
 			return !binding.bones.empty();
 		}
 
@@ -266,7 +369,10 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		bool SampleClipToTarget(std::int32_t a_clipIdx, float a_timeSec) noexcept
+		bool SampleClipInto(
+			std::int32_t                               a_clipIdx,
+			float                                      a_timeSec,
+			std::vector<Matching::InertialPoseJoint>&  a_outPose) noexcept
 		{
 			if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= clips.animations.size()) {
 				return false;
@@ -286,10 +392,10 @@ namespace OSF::Locomotion::Animation
 
 			const int n = clips.NumJoints();
 			UnpackSoaToTrs(soaScratch, n, sampledTrs);
-			targetPose.resize(static_cast<std::size_t>(n));
+			a_outPose.resize(static_cast<std::size_t>(n));
 			for (int i = 0; i < n; ++i) {
 				const auto& s = sampledTrs[static_cast<std::size_t>(i)];
-				targetPose[static_cast<std::size_t>(i)] = {
+				a_outPose[static_cast<std::size_t>(i)] = {
 					.pos = { s.pos[0], s.pos[1], s.pos[2] },
 					.rot = { s.rot[0], s.rot[1], s.rot[2], s.rot[3] },
 				};
@@ -397,7 +503,7 @@ namespace OSF::Locomotion::Animation
 	bool LocomotionDriver::LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath)
 	{
 		std::scoped_lock l{ _impl->lock };
-		_impl->loaded = false;
+		_impl->loaded.store(false, std::memory_order_release);
 
 		std::string err;
 		Matching::MotionDatabase newDb;
@@ -426,8 +532,10 @@ namespace OSF::Locomotion::Animation
 		_impl->soaScratch.resize(static_cast<std::size_t>(_impl->clips.skeleton->num_soa_joints()));
 		_impl->sampledTrs.resize(static_cast<std::size_t>(numJoints));
 		_impl->livePose.resize(static_cast<std::size_t>(numJoints));
+		for (auto& sp : _impl->slotPoses) sp.resize(static_cast<std::size_t>(numJoints));
 		_impl->targetPose.resize(static_cast<std::size_t>(numJoints));
 		_impl->displayedPose.resize(static_cast<std::size_t>(numJoints));
+		_impl->blendStack.Reset();
 		_impl->inertializer.Resize(static_cast<std::size_t>(numJoints));
 
 		_impl->ozzJointByLower.clear();
@@ -459,12 +567,35 @@ namespace OSF::Locomotion::Animation
 			.calf = findJoint("r_calf"),
 			.foot = findJoint("r_foot"),
 		};
+		_impl->spineChain = {
+			.com = findJoint("com"),
+			.hips = findJoint("c_hips"),
+			.spine = {
+				findJoint("c_spine"),
+				findJoint("c_spine1"),
+				findJoint("c_spine2"),
+				findJoint("c_chest"),
+			},
+		};
+		_impl->upperBodyChain = {
+			.com = findJoint("com"),
+			.hips = findJoint("c_hips"),
+			.spine = _impl->spineChain.spine,
+			.head = {
+				findJoint("c_neck"),
+				findJoint("c_neck1"),
+				findJoint("c_head"),
+			},
+		};
+		_impl->offsetRoot.Reset();
+		_impl->orientWarper.Reset();
+		_impl->leanAndLook.Reset();
 		_impl->footLock.Reset();
 
 		_impl->binding.Invalidate();
 		_impl->mode = DriveMode::kInactive;
 		_impl->currentClip = -1;
-		_impl->loaded = true;
+		_impl->loaded.store(true, std::memory_order_release);
 
 		REX::INFO("[Locomotion] Loaded '{}' ({} clips, {} frames, {} joints)",
 			a_mmdbPath.string(), _impl->db.clips.size(), _impl->db.frames.size(), numJoints);
@@ -483,16 +614,20 @@ namespace OSF::Locomotion::Animation
 
 	bool LocomotionDriver::IsLoaded() const noexcept
 	{
-		std::scoped_lock l{ _impl->lock };
-		return _impl->loaded;
+		return _impl->loaded.load(std::memory_order_acquire);
 	}
 
 	void LocomotionDriver::OnWorldReset()
 	{
 		std::scoped_lock l{ _impl->lock };
+		Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
+		_impl->blendStack.Reset();
 		_impl->inertializer.Reset();
+		_impl->offsetRoot.Reset();
+		_impl->orientWarper.Reset();
+		_impl->leanAndLook.Reset();
 		_impl->footLock.Reset();
 		_impl->mode = DriveMode::kInactive;
 		_impl->currentClip = -1;
@@ -505,45 +640,72 @@ namespace OSF::Locomotion::Animation
 		_impl->dtRingHead = 0;
 		_impl->zeroInputSinceSec = -1.0;
 		_impl->stopDebouncePending = false;
-		_impl->hasPrevCapsule = false;
+		_impl->zHistCount = 0;
+		_impl->zHistHead = 0;
 		_impl->airborneUntilSec = -1.0;
+		_impl->hasEngineFrameStamp = false;
 		_impl->hasPrevLiveFk = false;
+		_impl->wasActiveLastFrame = false;
+		_impl->yieldLogCount = 0;
+		_impl->loggedIdleDiag = false;
+		_impl->loggedRunDiag = false;
+		_impl->heightScaleComputed = false;
+		_impl->liveHeightScale = 1.0f;
 	}
 
 	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx)
 	{
 		std::scoped_lock l{ _impl->lock };
 		DriverStatus status{};
-		status.loaded = _impl->loaded;
+		status.loaded = _impl->loaded.load(std::memory_order_relaxed);
 		status.enabled = _impl->enabled.load(std::memory_order_relaxed);
-		if (!_impl->loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
+		if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
+			Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
 			return status;
 		}
 
 		float* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
 
-		// Compute real frame dt; guard against duplicate same-frame compose passes (e.g. shadows).
-		float dt = 0.0f;
-		if (_impl->lastFrameSec >= 0.0 && a_ctx.nowSec >= _impl->lastFrameSec) {
-			dt = static_cast<float>(a_ctx.nowSec - _impl->lastFrameSec);
-			if (dt < 0.0005f) {
-				// Duplicate pass on the same frame: re-stamp cached pose without advancing state.
-				if (_impl->mode != DriveMode::kInactive) {
-					_impl->StampDisplayedPose(localBuf);
-					status.active = true;
-					status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
-					if (_impl->currentClip >= 0) {
-						status.localFrame = _impl->localTimeSec * _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
-					}
-					status.playRate = _impl->playRate;
+		auto restampCached = [&]() noexcept {
+			if (_impl->mode != DriveMode::kInactive) {
+				_impl->StampDisplayedPose(localBuf);
+				status.active = true;
+				status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
+				if (_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) {
+					status.localFrame = _impl->localTimeSec * _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
 				}
-				return status;
+				status.playRate = _impl->playRate;
 			}
+		};
+
+		// Paused menus/overlays: re-stamp cached displayed pose without advancing clocks (zero vanilla flash!).
+		if (a_ctx.isPaused) {
+			restampCached();
+			return status;
 		}
+
+		// Exact engine frameStamp dedup (proven at BGSModelNode compose 0x142be9460) + wall-clock guard:
+		// prevents duplicate same-frame shadow/reflection passes OR out-of-order worker thread timestamps
+		// from double-advancing animation or overwriting livePose with our own stamped output!
+		const bool sameEngineFrame =
+			a_ctx.hasEngineFrameStamp && _impl->hasEngineFrameStamp &&
+			(a_ctx.engineFrameStamp == _impl->lastEngineFrameStamp);
+		const bool tooSoonOrOutOfOrder =
+			(_impl->lastFrameSec >= 0.0) && ((a_ctx.nowSec - _impl->lastFrameSec) < 0.002);
+		if (sameEngineFrame || tooSoonOrOutOfOrder) {
+			restampCached();
+			return status;
+		}
+
+		const float dt = (_impl->lastFrameSec >= 0.0) ? static_cast<float>(a_ctx.nowSec - _impl->lastFrameSec) : 0.0f;
 		const float rawDt = (dt > 0.0f && dt < 0.25f) ? dt : (1.0f / 60.0f);
 		_impl->lastFrameSec = a_ctx.nowSec;
+		if (a_ctx.hasEngineFrameStamp) {
+			_impl->lastEngineFrameStamp = a_ctx.engineFrameStamp;
+			_impl->hasEngineFrameStamp = true;
+		}
 
-		// Smooth alternating wall-clock pacing jitter (e.g. 16.5ms / 8.2ms) to match Starfield's uniform sim tick.
+		// Smooth alternating wall-clock pacing jitter to match Starfield's uniform frame step.
 		float simDt = rawDt;
 		if (rawDt >= 0.002f && rawDt <= 0.10f) {
 			_impl->dtRing[_impl->dtRingHead] = rawDt;
@@ -555,56 +717,120 @@ namespace OSF::Locomotion::Animation
 		}
 		const float clampedDt = simDt;
 
-		// Airborne / ladder / vertical impulse guard (with 250ms landing settle cooldown).
-		if (_impl->hasPrevCapsule && clampedDt > 1e-3f) {
-			const float vz = std::abs(a_ctx.capsulePos.z - _impl->prevCapsuleZ) / clampedDt;
-			if (vz > 1.9f && vz < 40.0f) {
-				_impl->airborneUntilSec = a_ctx.nowSec + 0.25;
+		// Terrain-safe airborne / falling detector:
+		//   1. Native Starfield `bInJumpState` graph variable (jumps & Havok falling states).
+		//   2. Sustained 140ms rolling elevation change (> 40 cm drop or > 55 cm boostpack launch) —
+		//      NEVER false-triggers on 2-25 cm stairs, curbs, rocks, or 35-deg ramps at 120 FPS!
+		bool sustainedFallOrBoost = false;
+		{
+			if (_impl->zHistCount > 0) {
+				const std::size_t prevIdx = (_impl->zHistHead + _impl->zHistory.size() - 1) % _impl->zHistory.size();
+				const auto& prevS = _impl->zHistory[prevIdx];
+				if ((a_ctx.nowSec - prevS.t) > 0.5 || std::abs(a_ctx.capsulePos.z - prevS.z) > 2.5f) {
+					_impl->zHistCount = 0;
+				}
+			}
+			_impl->zHistory[_impl->zHistHead] = { a_ctx.nowSec, a_ctx.capsulePos.z };
+			_impl->zHistHead = (_impl->zHistHead + 1) % _impl->zHistory.size();
+			if (_impl->zHistCount < _impl->zHistory.size()) ++_impl->zHistCount;
+
+			const double targetT = a_ctx.nowSec - 0.14;
+			for (std::size_t age = 1; age < _impl->zHistCount; ++age) {
+				const std::size_t idx = (_impl->zHistHead + _impl->zHistory.size() - 1 - age) % _impl->zHistory.size();
+				const auto& oldS = _impl->zHistory[idx];
+				if (oldS.t <= targetT) {
+					const float dz = a_ctx.capsulePos.z - oldS.z;
+					if (dz < -0.40f || dz > 0.55f) {
+						sustainedFallOrBoost = true;
+					}
+					break;
+				}
 			}
 		}
-		_impl->prevCapsuleZ = a_ctx.capsulePos.z;
-		_impl->hasPrevCapsule = true;
-		const bool airborne = a_ctx.nowSec < _impl->airborneUntilSec;
+		if (a_ctx.inJumpState || sustainedFallOrBoost) {
+			_impl->airborneUntilSec = a_ctx.nowSec + 0.14;
+		}
+		const bool airborne = a_ctx.inJumpState || sustainedFallOrBoost || (a_ctx.nowSec < _impl->airborneUntilSec);
 
 		// Always capture Starfield's live engine pose BEFORE we overwrite rig->local.
 		_impl->CaptureLivePose(localBuf);
 
-		// Always update capsule trajectory history so entry into MM has warm -0.2s history.
+		// Always update capsule trajectory history in visual root (OffsetRootBone) space
+		// matching UE 5.8 GASP's GetOffsetRootTransform() PoseSearch query convention.
+		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+		const bool inReversalPivot = dirCtrl.InReversalPivot();
+		const bool walkMode = dirCtrl.IsWalkMode();
+		const float preVisualHeading = (_impl->mode == DriveMode::kActive)
+			? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
+			: a_ctx.headingRad;
+
 		Matching::QueryFeatures query{};
 		_impl->trajectory.UpdateAndPredict(
 			a_ctx.nowSec,
 			a_ctx.capsulePos.x,
 			a_ctx.capsulePos.y,
-			a_ctx.headingRad,
+			preVisualHeading,
 			a_ctx.cameraYawRad,
 			a_ctx.input.moveX,
 			a_ctx.input.moveY,
 			a_ctx.input.sprintHeld,
-			/*a_walkMode=*/false,
-			query);
-		Movement::DirectionalController::GetSingleton().UpdateCapsuleVelocity(
+			walkMode,
+			query,
+			{},
+			inReversalPivot);
+		dirCtrl.UpdateCapsuleVelocity(
 			_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
-		// Strict gameplay yield gate (Phase 1 = grounded holstered 3P only).
+		// Strict gameplay yield gate (grounded holstered standing 3P only).
 		const bool wantsActive =
 			status.enabled &&
 			a_ctx.cameraState == RE::CameraState::kThirdPerson &&
 			!a_ctx.isFirstPerson &&
 			a_ctx.weaponState == 0 &&
+			!a_ctx.isSneaking &&
+			!a_ctx.isSittingOrSleeping &&
 			!a_ctx.input.drawHeld &&
 			!a_ctx.input.jumpHeld &&
 			!a_ctx.input.crouchHeld &&
 			!a_ctx.input.activateHeld &&
 			!a_ctx.osfSceneActive &&
 			!airborne;
+		dirCtrl.SetSmoothMoverAllowed(wantsActive);
 
 		if (!wantsActive) {
+			if (_impl->wasActiveLastFrame && _impl->yieldLogCount < 40) {
+				++_impl->yieldLogCount;
+				const char* reason =
+					!status.enabled ? "disabled(F6)" :
+					(a_ctx.cameraState != RE::CameraState::kThirdPerson) ? "cameraState" :
+					a_ctx.isFirstPerson ? "firstPerson" :
+					(a_ctx.weaponState != 0) ? "weaponDrawn" :
+					a_ctx.isSneaking ? "sneaking" :
+					a_ctx.isSittingOrSleeping ? "sitting" :
+					a_ctx.input.drawHeld ? "drawKey" :
+					a_ctx.input.jumpHeld ? "jumpKey" :
+					a_ctx.input.crouchHeld ? "crouchKey" :
+					a_ctx.input.activateHeld ? "activateKey" :
+					a_ctx.osfSceneActive ? "osfScene" :
+					a_ctx.inJumpState ? "bInJumpState" :
+					sustainedFallOrBoost ? "sustainedFall" : "airborneCooldown";
+				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, cam={}, ws={}, capZ={:.2f})",
+					reason, a_ctx.cameraState, a_ctx.weaponState, a_ctx.capsulePos.z);
+			}
+			_impl->wasActiveLastFrame = false;
 			// Track live foot FK while inactive so future entry matches foot phase accurately.
 			_impl->ComputeLiveFootFeatures(a_modelNode, a_ctx, clampedDt, query);
+			_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 
 			if (_impl->mode == DriveMode::kActive) {
-				// Fast pop-free spring release back to vanilla Starfield pose (~80ms).
-				_impl->inertializer.TriggerTransition(_impl->livePose, 0.04f);
+				// Pop-free Dead Blending release back to vanilla Starfield pose (~140ms) starting from
+				// the exact last post-warped rendered pose recorded in inertializer!
+				_impl->inertializer.TriggerTransition(_impl->livePose, 0.14f);
+				_impl->blendStack.Reset();
+				_impl->offsetRoot.Reset();
+				_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+				_impl->orientWarper.Reset();
+				_impl->leanAndLook.Reset();
 				_impl->footLock.Reset();
 				_impl->mode = DriveMode::kReleasing;
 				_impl->currentClip = -1;
@@ -639,41 +865,37 @@ namespace OSF::Locomotion::Animation
 			_impl->ComputeLiveFootFeatures(a_modelNode, a_ctx, clampedDt, query);
 		}
 
-		// Advance currently playing clip time if already active.
+		// Advance all live BlendStack slots (primary + fading clips continue playing forward!).
 		bool nearClipEnd = false;
 		std::int32_t curLocalFrame = 0;
-		if (_impl->mode == DriveMode::kActive && _impl->currentClip >= 0) {
-			const auto& curClip = _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)];
-			const float dur = curClip.DurationSec();
-			_impl->localTimeSec += clampedDt * _impl->playRate;
-			if (curClip.isLoop) {
-				if (dur > 1e-4f) {
-					_impl->localTimeSec = std::fmod(_impl->localTimeSec, dur);
-					if (_impl->localTimeSec < 0.0f) _impl->localTimeSec += dur;
+		if (_impl->mode == DriveMode::kActive && !_impl->blendStack.Empty()) {
+			_impl->blendStack.Advance(clampedDt, _impl->playRate);
+			if (const auto* primary = _impl->blendStack.PrimarySlot()) {
+				_impl->currentClip = primary->clipIndex;
+				_impl->localTimeSec = primary->localTimeSec;
+				const auto& curClip = _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)];
+				curLocalFrame = std::clamp<std::int32_t>(
+					static_cast<std::int32_t>(std::lround(_impl->localTimeSec * curClip.fps)),
+					0, static_cast<std::int32_t>(curClip.frameCount) - 1);
+				if (!curClip.isLoop &&
+				    (_impl->localTimeSec >= curClip.DurationSec() ||
+				     curLocalFrame + 4 >= static_cast<std::int32_t>(curClip.frameCount))) {
+					nearClipEnd = true;
 				}
-			} else if (_impl->localTimeSec >= dur) {
-				_impl->localTimeSec = dur;
-				nearClipEnd = true;
-			}
-			curLocalFrame = std::clamp<std::int32_t>(
-				static_cast<std::int32_t>(std::lround(_impl->localTimeSec * curClip.fps)),
-				0, static_cast<std::int32_t>(curClip.frameCount) - 1);
-			if (!curClip.isLoop && curLocalFrame + 4 >= static_cast<std::int32_t>(curClip.frameCount)) {
-				nearClipEnd = true;
 			}
 		}
 
 		const bool inputChanged = (a_ctx.input.lastChangeNs != _impl->lastInputChangeNs);
 		_impl->lastInputChangeNs = a_ctx.input.lastChangeNs;
 
-		// 45ms stop-debounce: prevents a 2-frame W->S keyboard gap from flickering into Run_Stop
-		// before S arrives, while keeping direction presses 0ms instant and real stops crisp.
+		// 45ms stop-debounce (crisp stop onset synced with SmoothMover deceleration, while still
+		// bridging brief 1-2 frame W->S keyboard swaps without flickering into Run_Stop).
 		const float moveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
 		bool stopReady = false;
 		if (moveMag <= 0.08f) {
 			if (_impl->zeroInputSinceSec < 0.0) {
 				_impl->zeroInputSinceSec = a_ctx.nowSec;
-				if (query.smoothedSpeedXY > 1.0f) {
+				if (query.actualSpeedXY > 0.85f) {
 					_impl->stopDebouncePending = true;
 				}
 			}
@@ -685,12 +907,24 @@ namespace OSF::Locomotion::Animation
 			_impl->zeroInputSinceSec = -1.0;
 			_impl->stopDebouncePending = false;
 		}
-		const bool effectiveInputUrgent = (inputChanged && moveMag > 0.08f) || stopReady;
+		const bool curIsIdleOrStand =
+			(_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) &&
+			(_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle ||
+			 _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kStandTurn);
+		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
 
 		const bool entering = (_impl->mode != DriveMode::kActive);
-		const bool urgentSearch = entering || effectiveInputUrgent || nearClipEnd;
+		// UE 5.8 Motion Matching Interrupt Mode:
+		//   - True interrupts (enter, clip end, idle->start launch, stop release, 180-deg reversal)
+		//     force immediate switch (bypass continuation bonus).
+		//   - Mid-run WASD steering adjustments (W <-> W+D <-> D) still search immediately on the key
+		//     edge, but KEEP continuation hysteresis so gentle 45-deg adjustments glide seamlessly on
+		//     Run_Loop + OrientationWarper without thrashing in/out of Run_Turn_090!
+		const bool forceImmediateSwitch =
+			entering || nearClipEnd || stopReady ||
+			(inputMoveChanged && (curIsIdleOrStand || inReversalPivot));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);
-		const bool searchDue = urgentSearch ||
+		const bool searchDue = forceImmediateSwitch || inputMoveChanged ||
 		                       (!_impl->stopDebouncePending && cooldownClear &&
 		                        (_impl->lastSearchSec < 0.0 || (a_ctx.nowSec - _impl->lastSearchSec) >= 0.08));
 
@@ -702,72 +936,269 @@ namespace OSF::Locomotion::Animation
 				query,
 				entering ? -1 : _impl->currentClip,
 				entering ? 0 : curLocalFrame,
-				/*a_forceImmediateSwitch=*/urgentSearch);
+				/*a_forceImmediateSwitch=*/forceImmediateSwitch);
 
 			if (entering || match.switched) {
+				const bool wasIdle = !entering && curIsIdleOrStand;
 				_impl->currentClip = static_cast<std::int32_t>(match.clipIndex);
 				const auto& nextClip = _impl->db.clips[match.clipIndex];
 				_impl->localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
 				_impl->lastSwitchSec = a_ctx.nowSec;
 				switchedClip = true;
+
+				const float blendDur = entering
+					? 0.05f
+					: ((wasIdle && nextClip.gait == Matching::ClipGait::kRunStart)
+						? 0.18f
+						: (forceImmediateSwitch ? 0.22f : 0.27f));
+				_impl->blendStack.PushClip(
+					_impl->currentClip,
+					_impl->localTimeSec,
+					nextClip.isLoop,
+					nextClip.DurationSec(),
+					_impl->playRate,
+					blendDur);
 			}
 		}
 
-		if (_impl->currentClip < 0) {
+		if (_impl->currentClip < 0 || _impl->blendStack.Empty()) {
 			return status;
 		}
 
-		// Update stride-matched playback speed from current clip frame's root speed.
+		// Sample all active BlendStack slots concurrently and blend poses + per-frame mocap features
+		// (contactL/R, rootYawRate, rootSpeed, rootDisp) with identical C2 quintic weights!
 		const auto& activeClip = _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)];
-		const std::uint32_t activeF = static_cast<std::uint32_t>(std::clamp<int>(
-			static_cast<int>(std::lround(_impl->localTimeSec * activeClip.fps)),
-			0, static_cast<int>(activeClip.frameCount) - 1));
-		const float clipRootSpeed = _impl->db.frames[activeClip.startFrameIndex + activeF].rootSpeedXY;
-		const float targetRate = Matching::MotionMatcher::ComputePlayRate(query.smoothedSpeedXY, clipRootSpeed);
-		_impl->playRate += (targetRate - _impl->playRate) * std::min(1.0f, clampedDt * 12.0f);
+		const std::vector<Matching::InertialPoseJoint>* posePtrs[BlendStack::kMaxSlots]{};
+		float poseWeights[BlendStack::kMaxSlots]{};
+		std::size_t sampledCount = 0;
 
-		if (!_impl->SampleClipToTarget(_impl->currentClip, _impl->localTimeSec)) {
+		float clipRootSpeed = 0.0f;
+		float clipYawRateCcw = 0.0f;
+		float clipDispX = 0.0f;
+		float clipDispY = 0.0f;
+		float contactL = 0.0f;
+		float contactR = 0.0f;
+		float featureWeightSum = 0.0f;
+
+		for (const auto& slot : _impl->blendStack.Slots()) {
+			if (!slot.active || slot.weight <= 1e-4f) continue;
+			if (!_impl->SampleClipInto(slot.clipIndex, slot.localTimeSec, _impl->slotPoses[sampledCount])) {
+				continue;
+			}
+			posePtrs[sampledCount] = &_impl->slotPoses[sampledCount];
+			poseWeights[sampledCount] = slot.weight;
+			++sampledCount;
+
+			const auto& sc = _impl->db.clips[static_cast<std::size_t>(slot.clipIndex)];
+			const float ef = slot.localTimeSec * sc.fps;
+			const auto  sf0 = static_cast<std::uint32_t>(
+				std::clamp<int>(static_cast<int>(std::floor(ef)), 0, static_cast<int>(sc.frameCount) - 1));
+			const std::uint32_t sf1 = sc.isLoop
+				? ((sf0 + 1u) % sc.frameCount)
+				: std::min<std::uint32_t>(sf0 + 1u, sc.frameCount - 1u);
+			const float sfrac = std::clamp(ef - static_cast<float>(sf0), 0.0f, 1.0f);
+			const auto& m0 = _impl->db.frames[sc.startFrameIndex + sf0];
+			const auto& m1 = _impl->db.frames[sc.startFrameIndex + sf1];
+
+			const float w = slot.weight;
+			clipRootSpeed += (m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * sfrac) * w;
+			clipYawRateCcw += (m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * sfrac) * w;
+			clipDispX += (m0.trajPosXY[1][0] + (m1.trajPosXY[1][0] - m0.trajPosXY[1][0]) * sfrac) * w;
+			clipDispY += (m0.trajPosXY[1][1] + (m1.trajPosXY[1][1] - m0.trajPosXY[1][1]) * sfrac) * w;
+			contactL += (m0.contactL + (m1.contactL - m0.contactL) * sfrac) * w;
+			contactR += (m0.contactR + (m1.contactR - m0.contactR) * sfrac) * w;
+			featureWeightSum += w;
+		}
+		if (sampledCount == 0) {
 			return status;
 		}
+		if (featureWeightSum > 1e-4f) {
+			const float invW = 1.0f / featureWeightSum;
+			clipRootSpeed *= invW;
+			clipYawRateCcw *= invW;
+			clipDispX *= invW;
+			clipDispY *= invW;
+			contactL *= invW;
+			contactR *= invW;
+		}
+
+		// Smooth stride-matched playback speed with exponential half-life (eliminates 120Hz tempo wobble).
+		const float targetRate = Matching::MotionMatcher::ComputePlayRate(query.actualSpeedXY, clipRootSpeed);
+		const float rateAlpha = 1.0f - std::exp(-0.69314718f * clampedDt / 0.080f);
+		_impl->playRate += (targetRate - _impl->playRate) * rateAlpha;
+
+		BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
 
 		if (entering) {
 			if (_impl->mode == DriveMode::kInactive) {
 				_impl->inertializer.SeedDisplayed(_impl->livePose);
 			}
-			_impl->inertializer.TriggerTransition(_impl->targetPose, 0.08f);
+			_impl->offsetRoot.Reset();
+			_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+			_impl->orientWarper.Reset();
+			_impl->leanAndLook.Reset();
+			_impl->inertializer.TriggerTransition(_impl->targetPose, 0.22f);
 			_impl->mode = DriveMode::kActive;
-		} else if (switchedClip) {
-			_impl->inertializer.TriggerTransition(_impl->targetPose, 0.09f);
+		} else if (switchedClip && forceImmediateSwitch) {
+			// Only soft-release old foot pins on major interrupt switches (idle->start, stop, 180 reversal).
+			_impl->footLock.SoftReleasePins();
 		}
 
 		_impl->inertializer.Update(_impl->targetPose, clampedDt, _impl->displayedPose);
 
-		// Phase 2: World-space analytical 2-bone Foot-Lock IK + Stride Warping using interpolated
-		// Epic GASP contact_l/contact_r curves.
-		if (a_ctx.hasPreRoot && _impl->leftLegChain.Valid() && _impl->rightLegChain.Valid()) {
-			const float exactFrame = _impl->localTimeSec * activeClip.fps;
-			const auto  f0 = static_cast<std::uint32_t>(
-				std::clamp<int>(static_cast<int>(std::floor(exactFrame)), 0, static_cast<int>(activeClip.frameCount) - 1));
-			const std::uint32_t f1 = activeClip.isLoop
-				? ((f0 + 1u) % activeClip.frameCount)
-				: std::min<std::uint32_t>(f0 + 1u, activeClip.frameCount - 1u);
-			const float frac = std::clamp(exactFrame - static_cast<float>(f0), 0.0f, 1.0f);
-			const auto& mf0 = _impl->db.frames[activeClip.startFrameIndex + f0];
-			const auto& mf1 = _impl->db.frames[activeClip.startFrameIndex + f1];
-			const float contactL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
-			const float contactR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+		// Sync the player's actual live skeleton bone offsets (non-COM bones like C_Hips, Thigh, Calf,
+		// Foot) into displayedPose BEFORE Foot-Lock IK so ComputeLegFk uses the exact live rig bone
+		// lengths (male/female/body scale) rather than the retargeting template's rest offsets.
+		for (const auto& b : _impl->binding.bones) {
+			if (!b.writeTranslation && b.ozzIndex < _impl->displayedPose.size() && b.ozzIndex < _impl->livePose.size()) {
+				auto&       dst = _impl->displayedPose[b.ozzIndex];
+				const auto& live = _impl->livePose[b.ozzIndex];
+				dst.pos[0] = live.pos[0];
+				dst.pos[1] = live.pos[1];
+				dst.pos[2] = live.pos[2];
+			}
+		}
 
-			_impl->footLock.Apply(
+		// Compute live character leg-length scale vs skeleton_female.rig template ONCE per rig bind
+		// and scale COM position around ankle height so male/female/tall/short actors never float
+		// or get hyper-extended legs.
+		if (!_impl->heightScaleComputed && _impl->leftLegChain.Valid() && _impl->comOzzIndex < _impl->displayedPose.size()) {
+			std::vector<Matching::InertialPoseJoint> restJoints(_impl->clips.restPose.size());
+			for (std::size_t i = 0; i < _impl->clips.restPose.size(); ++i) {
+				for (int k = 0; k < 3; ++k) restJoints[i].pos[k] = _impl->clips.restPose[i].pos[k];
+				for (int k = 0; k < 4; ++k) restJoints[i].rot[k] = _impl->clips.restPose[i].rot[k];
+			}
+			const float restSpan = Impl::MeasureLegSpan(restJoints, _impl->leftLegChain);
+			const float liveSpan = Impl::MeasureLegSpan(_impl->livePose, _impl->leftLegChain);
+			if (restSpan > 0.2f && liveSpan > 0.2f) {
+				_impl->liveHeightScale = std::clamp(liveSpan / restSpan, 0.85f, 1.15f);
+				_impl->heightScaleComputed = true;
+				if (!_impl->loggedLegCalib) {
+					_impl->loggedLegCalib = true;
+					REX::INFO("[PoseDiag] Leg span calibration: live={:.4f}m rest={:.4f}m -> heightScale={:.4f}",
+						liveSpan, restSpan, _impl->liveHeightScale);
+				}
+			}
+		}
+		if (_impl->comOzzIndex < _impl->displayedPose.size() && std::abs(_impl->liveHeightScale - 1.0f) > 0.002f) {
+			constexpr float kSfAnkleZ = 0.1154f;
+			auto& com = _impl->displayedPose[_impl->comOzzIndex];
+			com.pos[0] *= _impl->liveHeightScale;
+			com.pos[1] *= _impl->liveHeightScale;
+			com.pos[2] = kSfAnkleZ + (com.pos[2] - kSfAnkleZ) * _impl->liveHeightScale;
+		}
+
+		// UE 5.8 GASP Stage 1: OffsetRootBone Rotation Decoupling
+		// (decouples visual yaw during turns/pivots/starts with zero steady-state COM translation lag!).
+		const bool accumulateOffset =
+			inReversalPivot ||
+			activeClip.gait == Matching::ClipGait::kRunTurn ||
+			activeClip.gait == Matching::ClipGait::kStandTurn ||
+			activeClip.gait == Matching::ClipGait::kRunStart ||
+			activeClip.gait == Matching::ClipGait::kIdle;
+		const bool allowWideOffset =
+			inReversalPivot ||
+			activeClip.gait == Matching::ClipGait::kRunTurn ||
+			activeClip.gait == Matching::ClipGait::kRunStart;
+		const float offsetRootCw = _impl->offsetRoot.Update(
+			a_ctx.headingRad,
+			clipYawRateCcw,
+			_impl->playRate,
+			accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+			allowWideOffset,
+			clampedDt);
+		if (_impl->comOzzIndex < _impl->displayedPose.size()) {
+			_impl->offsetRoot.ApplyToPose(_impl->displayedPose, static_cast<int>(_impl->comOzzIndex));
+		}
+		const float postVisualHeading = _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad);
+
+		// UE 5.8 GASP Stage 2: OrientationWarping (aligns lower body toward actual capsule velocity
+		// relative to blended clip's authored root displacement, counter-rotating spine in actor-space +Z).
+		const float orientWeight = (activeClip.gait == Matching::ClipGait::kRunTurn) ? 0.55f : 1.0f;
+		const float orientWarpCw = _impl->orientWarper.UpdateAndApply(
+			_impl->displayedPose,
+			_impl->spineChain,
+			_impl->trajectory.SmoothedVelX(),
+			_impl->trajectory.SmoothedVelY(),
+			postVisualHeading,
+			clipDispX,
+			clipDispY,
+			orientWeight,
+			clampedDt);
+
+		// UE 5.8 GASP Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead
+		// (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head + AimOffset equivalent, upper body only).
+		const bool hasMoveInput = moveMag > 0.08f;
+		const float desiredWorldYaw = hasMoveInput
+			? warp_detail::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY))
+			: postVisualHeading;
+		_impl->leanAndLook.UpdateAndApply(
+			_impl->displayedPose,
+			_impl->upperBodyChain,
+			postVisualHeading,
+			_impl->trajectory.SmoothedVelX(),
+			_impl->trajectory.SmoothedVelY(),
+			a_ctx.cameraYawRad,
+			desiredWorldYaw,
+			hasMoveInput,
+			clampedDt);
+
+		// UE 5.8 GASP Stage 3: Stride Warping + World-space analytical 2-bone Foot-Lock IK
+		// using BlendStack-interpolated Epic GASP contact_l/contact_r curves.
+		// Never stretch strides > 1.0x during Run_Stop / Idle / StandTurn (prevents stop-leg lunge!).
+		FootLockController::DebugState ikDbg{};
+		if (a_ctx.hasPreRoot && _impl->leftLegChain.Valid() && _impl->rightLegChain.Valid()) {
+			FootLockController::Config ikCfg{};
+			if (activeClip.gait == Matching::ClipGait::kRunStop ||
+			    activeClip.gait == Matching::ClipGait::kIdle ||
+			    activeClip.gait == Matching::ClipGait::kStandTurn) {
+				ikCfg.maxStrideScale = 1.0f;
+			}
+
+			// Actual capsule travel direction expressed in capsule actor-local XY for Stride Warping.
+			RigMath::Vec3 strideDirLocal{ std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f };
+			if (query.actualSpeedXY > 0.35f) {
+				const float cosH = std::cos(a_ctx.headingRad);
+				const float sinH = std::sin(a_ctx.headingRad);
+				const float vx = _impl->trajectory.SmoothedVelX();
+				const float vy = _impl->trajectory.SmoothedVelY();
+				strideDirLocal.x = vx * cosH - vy * sinH;
+				strideDirLocal.y = vx * sinH + vy * cosH;
+			}
+
+			ikDbg = _impl->footLock.Apply(
 				_impl->displayedPose,
 				_impl->leftLegChain,
 				_impl->rightLegChain,
 				a_ctx.preRoot,
 				contactL,
 				contactR,
-				query.smoothedSpeedXY,
+				query.actualSpeedXY,
 				clipRootSpeed * _impl->playRate,
-				clampedDt);
+				clampedDt,
+				ikCfg,
+				strideDirLocal);
 		}
+
+		if (!_impl->loggedIdleDiag && query.actualSpeedXY < 0.15f && !_impl->inertializer.IsActive()) {
+			_impl->loggedIdleDiag = true;
+			_impl->LogPoseSnapshot("FirstSteadyIdle", localBuf, a_modelNode);
+		} else if (!_impl->loggedRunDiag && query.actualSpeedXY > 3.2f) {
+			_impl->loggedRunDiag = true;
+			_impl->LogPoseSnapshot("FirstSteadyRun", localBuf, a_modelNode);
+			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d orientWarp={:+.1f}d bank={:+.1f}d look={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
+				offsetRootCw * 57.29578f,
+				orientWarpCw * 57.29578f,
+				_impl->leanAndLook.BankRollRad() * 57.29578f,
+				_impl->leanAndLook.LookYawCwRad() * 57.29578f,
+				ikDbg.strideScale,
+				ikDbg.lockWeightL, ikDbg.lockedL ? "L" : "U",
+				ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U");
+		}
+
+		// Snapshot the FINAL post-warped rendered pose so any future yield/release blends out with ZERO snap!
+		_impl->inertializer.RecordFinalDisplayedPose(_impl->displayedPose, clampedDt);
+		_impl->wasActiveLastFrame = true;
 
 		_impl->StampDisplayedPose(localBuf);
 

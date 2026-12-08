@@ -1,5 +1,7 @@
+#include "Animation/BlendStack.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/PoseWarping.h"
 #include "Matching/MotionDatabase.h"
 
 #include "ozz/animation/runtime/sampling_job.h"
@@ -98,7 +100,7 @@ namespace
 			Check(footDot > 0.999f, "Foot world orientation preserved across shin IK adjustment");
 		}
 
-		// 2. FootLockController world-pin test: move capsule forward 25cm while contactL=1.0 ->
+		// 2. FootLockController world-pin test: move capsule forward 18cm while contactL=1.0 ->
 		// locked left ankle must stay pinned in world space within 1cm!
 		{
 			FootLockController ctrl;
@@ -107,27 +109,211 @@ namespace
 
 			for (int step = 0; step < 10; ++step) {
 				auto pose = basePose;
-				actorWorld.pos = { 0.0f, 0.025f * static_cast<float>(step), 0.0f };
+				actorWorld.pos = { 0.0f, 0.020f * static_cast<float>(step), 0.0f };
 				ctrl.Apply(pose, left, right, actorWorld, 1.0f, 0.0f, 1.5f, 1.5f, 1.0f / 60.0f);
 				const LegFkSnapshot fk = ComputeLegFk(pose, left);
 				const Vec3 footW = TransformPoint(actorWorld, fk.footPos);
 				if (step == 0) {
 					initialLockWorld = footW;
 				} else if (step >= 3) {
-					// After 3 frames of lockAcquireRate=22/s, lock weight=1.0 -> pinned in world!
+					// After 3 frames of lockAcquireRate=24/s, lock weight=1.0 -> pinned in world!
 					const float drift = LengthXY(footW - initialLockWorld);
 					if (step == 9) {
-						std::printf("  Foot-lock drift after 22.5cm capsule move = %.2f cm\n", drift * 100.0f);
+						std::printf("  Foot-lock drift after 18.0cm capsule move = %.2f cm\n", drift * 100.0f);
 					}
 					Check(drift < 0.025f, "Locked left foot stays pinned in world space during capsule travel");
 				}
 			}
 
-			// 3. Tether auto-release test: move capsule 80cm away -> lock must auto-release cleanly (no stretching).
-			auto pose = basePose;
-			actorWorld.pos = { 0.0f, 0.80f, 0.0f };
-			const auto dbg = ctrl.Apply(pose, left, right, actorWorld, 1.0f, 0.0f, 5.0f, 5.0f, 1.0f / 60.0f);
-			Check(dbg.lockWeightL < 1.0f, "Foot-lock auto-releases when capsule outruns anatomical reach");
+			// 3. Tether auto-release test: move capsule past tether -> lock must auto-release AND
+			// NEVER snap-repin on the next frame while contact stays 1.0!
+			{
+				FootLockController ctrl2;
+				Transform aw{};
+				Vec3 prevFoot{};
+				for (int s = 0; s < 16; ++s) {
+					auto pose = basePose;
+					aw.pos = { 0.0f, 0.03f * static_cast<float>(s), 0.0f };  // reaches 0.45m (crosses 0.25m tether at s=9)
+					const auto dbg = ctrl2.Apply(pose, left, right, aw, 1.0f, 0.0f, 3.0f, 3.0f, 1.0f / 60.0f);
+					const LegFkSnapshot fk = ComputeLegFk(pose, left);
+					if (s > 0) {
+						const float stepJump = LengthXY(fk.footPos - prevFoot);
+						Check(stepJump < 0.08f, "Tether break decays smoothly with zero single-frame foot teleport");
+					}
+					if (s >= 10) {
+						Check(!dbg.lockedL, "Broken tether stays unlocked until foot lifts (no instant re-pin)");
+					}
+					prevFoot = fk.footPos;
+				}
+				// Now simulate foot lift (contact=0) then fresh plant (contact=1): must acquire cleanly!
+				for (int s = 0; s < 8; ++s) {
+					auto pose = basePose;
+					ctrl2.Apply(pose, left, right, aw, 0.0f, 0.0f, 3.0f, 3.0f, 1.0f / 60.0f);
+				}
+				auto pose = basePose;
+				const auto dbgRe = ctrl2.Apply(pose, left, right, aw, 1.0f, 0.0f, 3.0f, 3.0f, 1.0f / 60.0f);
+				Check(dbgRe.lockedL, "Foot cleanly acquires a new pin after lifting into swing");
+			}
+
+			// 4. OffsetRootBoneController sign & decoupling test:
+			//    Left-turning clip (rootYawRate = +3.0 rad/s CCW -> -3.0 rad/s CW) while capsule stays fixed
+			//    must rotate visual facing LEFT (negative CW offset); absorbing a sudden capsule CW spin
+			//    must keep visual world heading stable!
+			{
+				OffsetRootBoneController orb;
+				orb.SyncCapsuleHeading(0.0f);
+				const float off1 = orb.Update(0.0f, /*clipYawRateCcw=*/3.0f, 1.0f, OffsetRootMode::kAccumulate, true, 1.0f / 60.0f);
+				Check(off1 < -0.02f, "OffsetRootBone left-turn clipYawRate (+CCW) shifts visual heading LEFT (-CW)");
+
+				// Sudden +0.30 rad CW capsule turn with 0 clip yaw -> Accumulate absorbs capsule spin!
+				OffsetRootBoneController orb2;
+				orb2.SyncCapsuleHeading(0.0f);
+				const float off2 = orb2.Update(0.30f, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, 1.0f / 60.0f);
+				Check(off2 < -0.25f && off2 > -0.32f, "OffsetRootBone Accumulate absorbs sudden capsule spin");
+
+				// Cruise Interpolate mode decays offset cleanly back to 0 over 1.0s.
+				float offCur = off2;
+				for (int s = 0; s < 60; ++s) {
+					offCur = orb2.Update(0.30f, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, 1.0f / 60.0f);
+				}
+				Check(std::abs(offCur) < 0.02f, "OffsetRootBone Interpolate decays visual yaw offset smoothly to 0");
+
+				// Continuous mouse-steered turning in cruise Interpolate mode must inject ZERO artificial drag!
+				OffsetRootBoneController orbCruise;
+				orbCruise.SyncCapsuleHeading(0.0f);
+				float hCruise = 0.0f;
+				float maxCruiseLag = 0.0f;
+				for (int s = 0; s < 60; ++s) {
+					hCruise += 2.62f / 60.0f;  // 150 deg/s continuous mouse sweep
+					const float off = orbCruise.Update(hCruise, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, 1.0f / 60.0f);
+					maxCruiseLag = std::max(maxCruiseLag, std::abs(off));
+				}
+				Check(maxCruiseLag < 1e-4f, "OffsetRootBone Interpolate injects zero artificial yaw lag during mouse-steered cruise");
+			}
+
+			// 5. OrientationWarper actor-space +Z spine counter-rotation test on real Starfield rig:
+			//    Moving +30 deg right of visual facing while clip moves straight forward (+Y) must warp COM
+			//    right (+CW) while counter-rotating C_Chest back toward original world facing!
+			{
+				const SpineChainIndices spine{
+					byName["com"], byName["c_hips"],
+					{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] }
+				};
+				Check(spine.Valid(), "Spine chain resolves on Starfield 97-bone skeleton");
+
+				auto computeChestFwdYaw = [&](const std::vector<InertialPoseJoint>& p) {
+					float w[4];
+					for (int k = 0; k < 4; ++k) w[k] = p[static_cast<std::size_t>(spine.com)].rot[k];
+					detail::QuatMul(w, p[static_cast<std::size_t>(spine.hips)].rot, w);
+					for (int idx : spine.spine) {
+						detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
+					}
+					const Vec3 f = ik_detail::QuatRotate(w, { 0.0f, 1.0f, 0.0f });
+					return std::atan2(f.x, f.y);
+				};
+
+				const float beforeChestYaw = computeChestFwdYaw(basePose);
+				OrientationWarper ow;
+				auto pose = basePose;
+				const float velAngle = 0.52f;  // ~30 deg right of +Y
+				float warpCw = 0.0f;
+				for (int s = 0; s < 30; ++s) {
+					pose = basePose;
+					warpCw = ow.UpdateAndApply(pose, spine, std::sin(velAngle) * 4.5f, std::cos(velAngle) * 4.5f,
+						/*visualHeading=*/0.0f, /*clipDisp=*/0.0f, 0.75f, 1.0f, 1.0f / 60.0f);
+				}
+				const float afterChestYaw = computeChestFwdYaw(pose);
+				const float chestDelta = std::abs(warp_detail::WrapPi(afterChestYaw - beforeChestYaw));
+				std::printf("  OrientationWarp: warpCw=%.1f deg, chestResidual=%.1f deg (expected ~20%% of warp)\n",
+					warpCw * 57.29578f, chestDelta * 57.29578f);
+				Check(warpCw > 0.38f && warpCw <= 0.45f, "OrientationWarper warps lower body cleanly within tightened 25 deg cap");
+				Check(chestDelta < warpCw * 0.35f, "OrientationWarper counter-rotates Starfield spine chain cleanly in actor +Z");
+			}
+
+			// 6. Unlocked mid-air swing leg preservation + calibrated 1.00x strideScale test:
+			//    At calibrated 4.25 m/s jog (clip*rate = 4.25 m/s -> 1.00x stride), unlocked mid-air swing
+			//    legs must remain 100% pure untouched GASP FK with ZERO 2-bone knee straightening!
+			{
+				FootLockController ctrl3;
+				Transform aw{};
+				auto pose = basePose;
+				const LegFkSnapshot beforeL = ComputeLegFk(pose, left);
+				const auto dbg = ctrl3.Apply(pose, left, right, aw, 0.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f });
+				const LegFkSnapshot afterL = ComputeLegFk(pose, left);
+				const float swingDelta = Length(afterL.footPos - beforeL.footPos);
+				std::printf("  Calibrated jog (4.25 vs 4.25 m/s) -> strideScale=%.3fx, swingDelta=%.4f mm\n",
+					dbg.strideScale, swingDelta * 1000.0f);
+				Check(std::abs(dbg.strideScale - 1.0f) < 0.01f, "Calibrated SmoothMover jog runs at exact 1.00x strideScale");
+				Check(swingDelta < 1e-4f, "Unlocked mid-air swing leg stays 100% pure untouched GASP FK");
+
+				// 6b. No world-pin rubber-band after toe-off: pin left foot, step forward 6 cm, unlock
+				//     (contact=0), then run forward at 4.25 m/s -> offset from base FK must shrink
+				//     strictly monotonically to 0 (NEVER get dragged backward toward the receding world pin!).
+				FootLockController ctrlRel;
+				Transform awRel{};
+				for (int s = 0; s < 4; ++s) {
+					auto p = basePose;
+					awRel.pos = { 0.0f, 0.02f * static_cast<float>(s), 0.0f };
+					ctrlRel.Apply(p, left, right, awRel, 1.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f);
+				}
+				float prevOff = 999.0f;
+				for (int s = 4; s < 14; ++s) {
+					auto p = basePose;
+					awRel.pos = { 0.0f, 0.06f + 0.071f * static_cast<float>(s - 3), 0.0f };  // 4.25 m/s!
+					ctrlRel.Apply(p, left, right, awRel, 0.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f);
+					const LegFkSnapshot fkNow = ComputeLegFk(p, left);
+					const float off = LengthXY(fkNow.footPos - beforeL.footPos);
+					Check(off <= prevOff + 1e-4f, "Unlocked running foot decays strictly monotonically (zero receding-pin rubber-band)");
+					prevOff = off;
+				}
+				std::printf("  Toe-off actor-local release residual after 167ms @ 4.25 m/s = %.2f mm\n", prevOff * 1000.0f);
+				Check(prevOff < 0.005f, "Unlocked running foot settles cleanly back to pure FK within ~150 ms");
+			}
+
+			// 7. BlendStack live multi-clip crossfade test: outgoing clip keeps advancing while fading!
+			{
+				BlendStack bs;
+				bs.PushClip(0, 0.0f, true, 2.0f, 1.0f, 0.20f);
+				Check(bs.ActiveCount() == 1, "BlendStack has 1 active slot after initial push");
+				bs.Advance(0.10f, 1.0f);
+				bs.PushClip(1, 0.5f, false, 1.5f, 1.0f, 0.20f);
+				Check(bs.ActiveCount() == 2, "BlendStack holds outgoing + incoming slots concurrently");
+				bs.Advance(0.10f, 1.0f);  // midpoint u=0.5 -> both slots at ~0.5 weight AND clip 0 kept advancing to 0.20s!
+				float wSum = 0.0f;
+				float tClip0 = -1.0f;
+				for (const auto& s : bs.Slots()) {
+					if (!s.active) continue;
+					wSum += s.weight;
+					if (s.clipIndex == 0) tClip0 = s.localTimeSec;
+				}
+				Check(std::abs(wSum - 1.0f) < 1e-4f, "BlendStack weights remain normalized to 1.0");
+				Check(std::abs(tClip0 - 0.20f) < 1e-3f, "BlendStack outgoing clip continues advancing while fading out");
+				bs.Advance(0.12f, 1.0f);  // past 0.20s blendDuration -> old slot cleanly pruned
+				Check(bs.ActiveCount() == 1 && bs.PrimarySlot()->clipIndex == 1, "BlendStack prunes faded-out clip cleanly");
+			}
+
+			// 8. AdditiveLeanAndLookController test on real Starfield rig (and zero COM XY lag in OffsetRootBone):
+			{
+				const UpperBodyChainIndices ub{
+					byName["com"], byName["c_hips"],
+					{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] },
+					{ byName["c_neck"], byName["c_neck1"], byName["c_head"] }
+				};
+				AdditiveLeanAndLookController ll;
+				auto pose = basePose;
+				float heading = 0.0f;
+				// Simulate carving a right turn (+2.5 rad/s CW) at 4.25 m/s while looking right!
+				for (int s = 0; s < 25; ++s) {
+					pose = basePose;
+					heading += 2.5f / 60.0f;
+					ll.UpdateAndApply(pose, ub, heading, std::sin(heading) * 4.25f, std::cos(heading) * 4.25f,
+						heading + 0.5f, heading + 0.6f, true, 1.0f / 60.0f);
+				}
+				std::printf("  AdditiveLeanAndLook (right turn @ 4.25 m/s): bank=%+.1f deg, look=%+.1f deg\n",
+					ll.BankRollRad() * 57.29578f, ll.LookYawCwRad() * 57.29578f);
+				Check(ll.BankRollRad() > 0.04f && ll.BankRollRad() <= 0.16f, "AdditiveLean banks right (+roll) into right turn");
+				Check(ll.LookYawCwRad() > 0.20f && ll.LookYawCwRad() <= 0.65f, "AdditiveLook anticipates right turn (+lookYaw)");
+			}
 		}
 	}
 }

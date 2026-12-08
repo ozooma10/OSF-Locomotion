@@ -3,6 +3,7 @@
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
+#include "Movement/SmoothMover.h"
 #include "Telemetry/RigMath.h"
 
 #include "ozz/animation/runtime/sampling_job.h"
@@ -120,6 +121,18 @@ namespace
 		const float dot = std::abs(out[1].rot[2] * poseB[1].rot[2] + out[1].rot[3] * poseB[1].rot[3]);
 		Check(dot > 0.9999f, "Inertializer rotation converges to target");
 		Check(!iner.IsActive(), "Inertializer deactivates once residual decays");
+
+		// Verify RecordFinalDisplayedPose preserves exact post-warped pose on release (zero 1-frame snap!).
+		std::vector<InertialPoseJoint> warpedPose = poseB;
+		warpedPose[0].pos[2] = 0.92f;
+		warpedPose[1].rot[2] = std::sin(0.9f);
+		warpedPose[1].rot[3] = std::cos(0.9f);
+		iner.RecordFinalDisplayedPose(warpedPose, 1.0f / 60.0f);
+		iner.TriggerTransition(poseA, 0.14f);
+		iner.Update(poseA, 0.0f, out);
+		Check(Near(out[0].pos[2], 0.92f, 1e-4f), "Release after RecordFinalDisplayedPose preserves exact post-warp COM pos at dt=0");
+		const float relDot = std::abs(out[1].rot[2] * warpedPose[1].rot[2] + out[1].rot[3] * warpedPose[1].rot[3]);
+		Check(relDot > 0.9999f, "Release after RecordFinalDisplayedPose preserves exact post-warp rotation at dt=0");
 	}
 
 	void TestDatabaseClipLoadAndMatching()
@@ -132,7 +145,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 34, "MotionDatabase contains 34 holstered GASP clips");
+		Check(db.clips.size() == 36, "MotionDatabase contains 36 pure M_Relaxed holstered GASP clips");
 		Check(db.frames.size() > 3000, "MotionDatabase contains >3000 indexed frames");
 		if (!loadedDb) return;
 
@@ -185,7 +198,7 @@ namespace
 			Check(Contains(name, "Idle") || Contains(name, "Stand"), "Idle query selects Idle/Stand clip");
 		}
 
-		// 2. Steady 5.0 m/s forward jog -> must select Run_Loop clip.
+		// 2. Steady 4.25 m/s forward jog -> must select Run_Loop clip.
 		{
 			TrajectoryPredictor tp;
 			QueryFeatures q{};
@@ -193,14 +206,14 @@ namespace
 			q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.25f; q.rFootLocal[2] = 0.15f;
 			for (int i = 0; i < 30; ++i) {
 				const double t = i / 60.0;
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(5.0 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
 			}
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
-			std::printf("  5 m/s jog query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
-			Check(Contains(name, "Run_Loop"), "Steady 5 m/s jog query selects Run_Loop clip");
+			std::printf("  4.25 m/s jog query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
+			Check(Contains(name, "Run_Loop"), "Steady 4.25 m/s jog query selects Run_Loop clip");
 
-			// 2b. Verify zero same-clip ping-pong across 2 seconds of steady 5.2 m/s jog!
+			// 2b. Verify zero same-clip ping-pong across 2 seconds of steady 4.25 m/s jog!
 			std::int32_t curClip = res.clipIndex;
 			float curTime = static_cast<float>(res.localFrame) / db.clips[curClip].fps;
 			int switches = 0;
@@ -215,7 +228,7 @@ namespace
 				std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
 				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(5.2 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
 				if (step % 5 == 0) {
 					const auto m = MotionMatcher::Search(db, q, curClip, cf, false);
 					if (m.switched) {
@@ -229,7 +242,7 @@ namespace
 			Check(switches == 0, "Steady 2s jog incurs zero thrash/ping-pong switches");
 		}
 
-		// 3. Stop release from 5.0 m/s forward jog -> must select a Run_Stop clip.
+		// 3. Stop release from 4.25 m/s forward jog -> must select a Run_Stop clip.
 		{
 			TrajectoryPredictor tp;
 			QueryFeatures q{};
@@ -237,34 +250,180 @@ namespace
 			q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.20f; q.rFootLocal[2] = 0.14f;
 			for (int i = 0; i < 30; ++i) {
 				const double t = i / 60.0;
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(5.0 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
 			}
 			// Release W on frame 30
 			const double t = 30.0 / 60.0;
-			tp.UpdateAndPredict(t, 0.0f, static_cast<float>(5.0 * t), 0.0f, 0.0f, 0.0f, 0.0f, false, false, q);
+			tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 0.0f, false, false, q);
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
 			std::printf("  Jog stop query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
-			Check(Contains(name, "Stop"), "Stop release from 5 m/s jog selects a Stop clip");
+			Check(Contains(name, "Stop"), "Stop release from 4.25 m/s jog selects a Stop clip");
 		}
 
-		// 4. 180-degree reversal from 5.0 m/s forward jog (hold S) -> must select a 180-deg Run_Turn clip.
+		// 4. 180-degree reversal from 4.25 m/s forward jog (hold S) -> must select a 180-deg Run_Turn clip
+		//    AND play unbroken straight through its 0.0 m/s plant apex (zero Run_Start abort!).
 		{
 			TrajectoryPredictor tp;
 			QueryFeatures q{};
 			q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.20f; q.lFootLocal[2] = 0.12f;
 			q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.20f; q.rFootLocal[2] = 0.14f;
+			float capY = 0.0f;
 			for (int i = 0; i < 30; ++i) {
 				const double t = i / 60.0;
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(5.0 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				capY = static_cast<float>(4.25 * t);
+				tp.UpdateAndPredict(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
 			}
 			// Reverse input (S held) on frame 30
-			const double t = 30.0 / 60.0;
-			tp.UpdateAndPredict(t, 0.0f, static_cast<float>(5.0 * t), 0.0f, 0.0f, 0.0f, -1.0f, false, false, q);
+			const double t0 = 30.0 / 60.0;
+			tp.UpdateAndPredict(t0, 0.0f, capY, 0.0f, 0.0f, 0.0f, -1.0f, false, false, q, {}, true);
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
 			std::printf("  180-deg reverse query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
-			Check(Contains(name, "180"), "180-deg reversal from 5 m/s jog selects a 180-deg Run_Turn clip");
+			Check(Contains(name, "180"), "180-deg reversal from 4.25 m/s jog selects a 180-deg Run_Turn clip");
+
+			// Step through straight-line brake -> 0 m/s apex -> straight-line acceleration (-Y) over 0.70s:
+			// Verify the active Run_Turn_180 clip NEVER aborts into Run_Start at the 0 m/s apex!
+			std::int32_t curClip = res.clipIndex;
+			float curTime = static_cast<float>(res.localFrame) / db.clips[curClip].fps;
+			float velY = 4.25f;
+			float visHead = 0.0f;
+			bool abortedToStart = false;
+			int midTurnSwitches = 0;
+			for (int step = 1; step <= 42; ++step) {
+				const float dt = 1.0f / 60.0f;
+				const double t = t0 + step * dt;
+				// Straight-line deceleration for first 0.21s (13 frames) to 0 m/s, then accelerate straight back.
+				velY = (step <= 13) ? (4.25f * (1.0f - step / 13.0f)) : (-4.25f * std::min(1.0f, (step - 13) / 18.0f));
+				capY += velY * dt;
+				const auto& clip = db.clips[curClip];
+				curTime = std::min(clip.DurationSec(), curTime + dt);
+				const int cf = std::clamp<int>(static_cast<int>(std::lround(curTime * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+				const auto& mf = db.frames[clip.startFrameIndex + cf];
+				visHead -= mf.rootYawRate * dt;  // clip CCW yaw rate -> Starfield CW heading delta
+				std::memcpy(q.lFootLocal, mf.lFootLocal, sizeof(q.lFootLocal));
+				std::memcpy(q.rFootLocal, mf.rFootLocal, sizeof(q.rFootLocal));
+				std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
+				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
+				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
+				const bool inRev = (step < 34);
+				tp.UpdateAndPredict(t, 0.0f, capY, visHead, 0.0f, 0.0f, -1.0f, false, false, q, {}, inRev);
+				if (step % 5 == 0) {
+					const auto m = MotionMatcher::Search(db, q, curClip, cf, false);
+					if (m.switched) {
+						if (db.clips[m.clipIndex].gait == ClipGait::kRunStart) {
+							abortedToStart = true;
+						}
+						if (step < 28) {
+							++midTurnSwitches;
+						}
+						curClip = m.clipIndex;
+						curTime = static_cast<float>(m.localFrame) / db.clips[curClip].fps;
+					}
+				}
+			}
+			std::printf("  180-deg apex continuity: abortedToStart=%d midTurnSwitches=%d endClip=%s\n",
+				abortedToStart ? 1 : 0, midTurnSwitches, db.clips[curClip].name.c_str());
+			Check(!abortedToStart, "180-deg pivot never aborts into Run_Start at the 0 m/s apex");
+			Check(midTurnSwitches == 0, "180-deg pivot plays unbroken through brake, apex, and exit");
+		}
+
+		// 5. Continuous mouse-steered W running (150 deg/s circle + 240 deg/s S-weave) with SmoothMover:
+		//    Must stay 100% locked in Run_Loop_F with ZERO stumbles into Run_Turn / Run_Start / Run_Stop / Walk!
+		//    Also verify sharp 90-deg keyboard cut (W -> D) still picks Run_Turn_R_090 (never 180 or Stop),
+		//    and standing mouse orbit stays in Stand_Idle_Loop (never Stand_Turn).
+		{
+			OSF::Locomotion::Movement::SmoothMover sm;
+			TrajectoryPredictor tp;
+			QueryFeatures q{};
+			constexpr float dt = 1.0f / 60.0f;
+			float capX = 0.0f;
+			float capY = 0.0f;
+			float heading = 0.0f;
+			float camYaw = 0.0f;
+
+			// Prime steady 4.25 m/s forward run (+Y) for 0.5s.
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+			for (int i = 0; i < 30; ++i) {
+				const auto out = sm.Step(0.0f, 1.0f, false, false, camYaw, heading, dt);
+				heading = OSF::Locomotion::Movement::Wrap2Pi(heading + out.yawVelRadS * dt);
+				capX += out.velX * dt;
+				capY += out.velY * dt;
+				tp.UpdateAndPredict(i * dt, capX, capY, heading, camYaw, 0.0f, 1.0f, false, false, q);
+			}
+			const auto initRes = MotionMatcher::Search(db, q, -1, 0, true);
+			std::int32_t curClip = initRes.clipIndex;
+			float curTime = static_cast<float>(initRes.localFrame) / db.clips[curClip].fps;
+			Check(Contains(db.clips[curClip].name, "Run_Loop"), "Mouse-steer test begins in Run_Loop_F");
+
+			int stumbleSwitches = 0;
+			float maxTurnDeg = 0.0f;
+			// 1.0s continuous 150 deg/s right circle + 1.0s 240 deg/s left-right S-weave while holding W.
+			for (int step = 0; step < 120; ++step) {
+				const double t = (30 + step) * dt;
+				const float sweepRate = (step < 60)
+					? 2.61799f                                     // +150 deg/s continuous turn
+					: ((step < 90) ? -4.18879f : 4.18879f);        // +-240 deg/s crisp S-weave
+				camYaw = OSF::Locomotion::Movement::Wrap2Pi(camYaw + sweepRate * dt);
+				const auto out = sm.Step(0.0f, 1.0f, false, false, camYaw, heading, dt);
+				heading = OSF::Locomotion::Movement::Wrap2Pi(heading + out.yawVelRadS * dt);
+				capX += out.velX * dt;
+				capY += out.velY * dt;
+
+				const auto& clip = db.clips[curClip];
+				curTime = std::fmod(curTime + dt, clip.DurationSec());
+				const int cf = std::clamp<int>(static_cast<int>(std::lround(curTime * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+				const auto& mf = db.frames[clip.startFrameIndex + cf];
+				std::memcpy(q.lFootLocal, mf.lFootLocal, sizeof(q.lFootLocal));
+				std::memcpy(q.rFootLocal, mf.rFootLocal, sizeof(q.rFootLocal));
+				std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
+				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
+				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
+				tp.UpdateAndPredict(t, capX, capY, heading, camYaw, 0.0f, 1.0f, false, false, q, {}, out.inReversalPivot);
+				maxTurnDeg = std::max(maxTurnDeg, q.turnAngleRad * 57.29578f);
+
+				if (step % 5 == 0) {
+					const auto m = MotionMatcher::Search(db, q, curClip, cf, false);
+					if (m.switched) {
+						++stumbleSwitches;
+						std::fprintf(stderr, "  UNEXPECTED mouse-steer switch @ step=%d: %s -> %s (turn=%.1f deg)\n",
+							step, db.clips[curClip].name.c_str(), db.clips[m.clipIndex].name.c_str(), q.turnAngleRad * 57.29578f);
+						curClip = m.clipIndex;
+						curTime = static_cast<float>(m.localFrame) / db.clips[curClip].fps;
+					}
+				}
+			}
+			std::printf("  2s mouse-steered W run (150d/s + 240d/s S-weave): switches=%d maxTurn=%.1f deg clip=%s\n",
+				stumbleSwitches, maxTurnDeg, db.clips[curClip].name.c_str());
+			Check(stumbleSwitches == 0, "Continuous mouse-steered W running stays 100% in Run_Loop_F with zero turn/stop/start stumbles");
+
+			// 5b. Sharp 90-deg cut (W -> D) from straight 4.25 m/s run must select Run_Turn_R_090 (not 180 or Stop).
+			TrajectoryPredictor tp90;
+			QueryFeatures q90{};
+			q90.lFootLocal[0] = -0.10f; q90.lFootLocal[1] = 0.20f; q90.lFootLocal[2] = 0.12f;
+			q90.rFootLocal[0] =  0.10f; q90.rFootLocal[1] = -0.20f; q90.rFootLocal[2] = 0.14f;
+			for (int i = 0; i < 30; ++i) {
+				const double t = i * dt;
+				tp90.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q90);
+			}
+			tp90.UpdateAndPredict(30 * dt, 0.0f, 4.25f * 30 * dt, 0.0f, 0.0f, 1.0f, 0.0f, false, false, q90);
+			const auto res90 = MotionMatcher::Search(db, q90, -1, 0, true);
+			const auto& name90 = db.clips[res90.clipIndex].name;
+			std::printf("  Sharp 90-deg cut (W->D) -> %s (turn=%.1f deg)\n", name90.c_str(), q90.turnAngleRad * 57.29578f);
+			Check(Contains(name90, "Run_Turn_R_090"), "Sharp 90-deg W->D cut selects Run_Turn_R_090 (not 180 or Stop)");
+
+			// 5c. Standing idle while camera orbits 90 deg right must stay in Idle (never Stand_Turn).
+			TrajectoryPredictor tpIdle;
+			QueryFeatures qIdle{};
+			qIdle.lFootLocal[0] = -0.12f; qIdle.lFootLocal[1] = 0.0f; qIdle.lFootLocal[2] = 0.115f;
+			qIdle.rFootLocal[0] =  0.12f; qIdle.rFootLocal[1] = 0.0f; qIdle.rFootLocal[2] = 0.115f;
+			for (int i = 0; i < 30; ++i) {
+				tpIdle.UpdateAndPredict(i * dt, 0.0f, 0.0f, 0.0f, 1.57f, 0.0f, 0.0f, false, false, qIdle);
+			}
+			const auto resIdle = MotionMatcher::Search(db, qIdle, -1, 0, true);
+			const auto& nameIdle = db.clips[resIdle.clipIndex].name;
+			std::printf("  Idle w/ 90-deg camera orbit -> %s\n", nameIdle.c_str());
+			Check(Contains(nameIdle, "Stand_Idle"), "Standing mouse orbit stays in Stand_Idle_Loop (Stand_Turn disabled)");
 		}
 	}
 }

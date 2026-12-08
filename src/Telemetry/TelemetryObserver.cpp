@@ -32,7 +32,9 @@ namespace OSF::Locomotion::Telemetry
 		constexpr std::ptrdiff_t kThirdPersonFreeRotXOffset = 0x1E4;
 		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
 		constexpr std::ptrdiff_t kThirdPersonFreeRotEnabledOffset = 0x288;
+		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
+		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
 		constexpr std::size_t    kInitialRowReserve = 16384;
 		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
 
@@ -167,6 +169,8 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString sprintState{ "iSyncSprintState" };
 			RE::BSFixedString idleLocomotion{ "iSyncIdleLocomotion" };
 			RE::BSFixedString isFirstPerson{ "bIsFirstPerson" };
+			RE::BSFixedString inJumpState{ "bInJumpState" };
+			RE::BSFixedString isSneaking{ "bIsSneaking" };
 		};
 
 		const GraphVarNames& VarNames()
@@ -218,6 +222,7 @@ namespace OSF::Locomotion::Telemetry
 		std::uint64_t Hook_ModelNodeUpdate(
 			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 		{
+			// Fast-reject all non-player skeletons BEFORE touching locks or graph variables.
 			const bool recording = g_recording.load(std::memory_order_relaxed);
 			auto& driver = Animation::LocomotionDriver::GetSingleton();
 			const bool driverLoaded = driver.IsLoaded();
@@ -232,8 +237,24 @@ namespace OSF::Locomotion::Telemetry
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
-			// Skip paused menus so neither motion matching nor CSV runs on menu frames.
-			if (auto* main = RE::Main::GetSingleton(); main && main->isGameMenuPaused) {
+			const bool isPaused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+			std::uint32_t engineFrameStamp = 0;
+			bool hasEngineFrameStamp = false;
+			if (a_updateData) {
+				engineFrameStamp = *reinterpret_cast<const std::uint32_t*>(
+					reinterpret_cast<const std::byte*>(a_updateData) + kUpdateDataFrameStampOffset);
+				hasEngineFrameStamp = true;
+			}
+
+			if (isPaused) {
+				// Re-stamp cached pose while paused (zero time advance, zero vanilla flash in pause/overlays!).
+				if (driverLoaded) {
+					Animation::FrameContext pauseCtx{};
+					pauseCtx.isPaused = true;
+					pauseCtx.engineFrameStamp = engineFrameStamp;
+					pauseCtx.hasEngineFrameStamp = hasEngineFrameStamp;
+					(void)driver.PreComposeUpdate(a_this, pauseCtx);
+				}
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
@@ -245,18 +266,30 @@ namespace OSF::Locomotion::Telemetry
 			ReadCameraInfo(camState, camYaw);
 
 			std::uint8_t weaponState = 0;
+			bool isSittingOrSleeping = false;
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(
-					reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
+				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
+				const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
+				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
+				const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
 				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
 			}
 			const bool osfSceneActive = State::InterOp::IsOSFScenePlayingOn(player);
 
 			std::int32_t gvIsFirstPerson = -1;
+			bool inJumpState = false;
+			bool isSneaking = false;
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+				const auto& vars = VarNames();
 				bool bv = false;
-				if (holder->GetGraphVariableImplBool(VarNames().isFirstPerson, bv)) {
+				if (holder->GetGraphVariableImplBool(vars.isFirstPerson, bv)) {
 					gvIsFirstPerson = bv ? 1 : 0;
+				}
+				if (holder->GetGraphVariableImplBool(vars.inJumpState, bv)) {
+					inJumpState = bv;
+				}
+				if (holder->GetGraphVariableImplBool(vars.isSneaking, bv)) {
+					isSneaking = bv;
 				}
 			}
 
@@ -270,12 +303,18 @@ namespace OSF::Locomotion::Telemetry
 			if (driverLoaded) {
 				Animation::FrameContext ctx{};
 				ctx.nowSec = static_cast<double>(nowNs) * 1e-9;
+				ctx.engineFrameStamp = engineFrameStamp;
+				ctx.hasEngineFrameStamp = hasEngineFrameStamp;
+				ctx.isPaused = false;
 				ctx.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
 				ctx.headingRad = player->data.angle.z;
 				ctx.cameraYawRad = camYaw;
 				ctx.cameraState = camState;
 				ctx.weaponState = weaponState;
 				ctx.isFirstPerson = (gvIsFirstPerson == 1);
+				ctx.inJumpState = inJumpState;
+				ctx.isSneaking = isSneaking;
+				ctx.isSittingOrSleeping = isSittingOrSleeping;
 				ctx.osfSceneActive = osfSceneActive;
 				ctx.hasPreRoot = preRoot.has_value();
 				if (preRoot) ctx.preRoot = *preRoot;

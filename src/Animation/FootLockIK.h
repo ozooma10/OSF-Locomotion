@@ -179,8 +179,9 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 
-		const float minReach = std::abs(l1 - l2) + 0.03f;
-		const float maxReach = (l1 + l2) * 0.992f;
+		const float minReach = std::abs(l1 - l2) + 0.04f;
+		// Keep a slight anatomical knee bend (prevents hyper-extension pop while allowing upright standing).
+		const float maxReach = (l1 + l2) * 0.985f;
 		const float d = std::clamp(rawDist, minReach, maxReach);
 		const RigMath::Vec3 dir = hipToTarget * (1.0f / rawDist);
 		const RigMath::Vec3 clampedTarget = fk.thighPos + dir * d;
@@ -254,15 +255,17 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct Config
 		{
-			float acquireThreshold = 0.65f;      // mmdb contact curve threshold to pin foot
-			float releaseThreshold = 0.35f;      // mmdb contact curve threshold to unpin foot
-			float lockAcquireRate = 22.0f;       // fast 2-3 frame lock-in on plant
-			float lockReleaseHalfLife = 0.045f;  // smooth ~90ms release into swing
-			float maxHorizontalDriftM = 0.42f;   // auto-release tether if capsule/turn outruns pin
-			float maxReachFraction = 1.06f;      // auto-release only when pin truly exceeds leg reach + pelvis drop
-			float maxPelvisDropM = 0.045f;       // subtle pelvis dip so locked legs don't lock knees
-			float minStrideScale = 0.72f;
-			float maxStrideScale = 1.25f;
+			float acquireThreshold = 0.68f;      // mmdb contact curve threshold to pin foot
+			float releaseThreshold = 0.42f;      // prompt unpin on push-off before swing lift
+			float liftUnlockHeightZ = 0.175f;    // immediately release pin once animated ankle lifts into swing
+			float lockAcquireRate = 18.0f;       // smooth ~55ms C1 lock-in on plant (no sharp knee snap)
+			float lockReleaseHalfLife = 0.045f;  // smooth actor-local release decay when slow/idle
+			float runReleaseHalfLife = 0.034f;   // crisp actor-local release decay during running push-off (zero swing rubber-band!)
+			float maxHorizontalDriftM = 0.22f;   // tether limit before smooth release (keeps pins solid without over-stretch)
+			float maxReachFraction = 1.015f;     // allow natural heel-strike/standing reach while releasing before hyper-extension
+			float maxPelvisDropM = 0.035f;       // subtle pelvis dip so locked stance legs keep a soft athletic bend
+			float minStrideScale = 0.78f;        // down-scale stride on slow walks/slopes (never stretches knees!)
+			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
 		};
 
 		struct DebugState
@@ -270,6 +273,9 @@ namespace OSF::Locomotion::Animation
 			float lockWeightL = 0.0f;
 			float lockWeightR = 0.0f;
 			float strideScale = 1.0f;
+			float pelvisDrop = 0.0f;
+			bool  lockedL = false;
+			bool  lockedR = false;
 		};
 
 		void Reset() noexcept
@@ -277,6 +283,18 @@ namespace OSF::Locomotion::Animation
 			_feet = {};
 			_strideScale = 1.0f;
 			_pelvisDrop = 0.0f;
+		}
+
+		// Releases active ground locks smoothly (e.g. on clip switch) and blocks mid-stance
+		// re-pinning until either the foot lifts or the pin finishes blending back to FK.
+		void SoftReleasePins() noexcept
+		{
+			for (auto& f : _feet) {
+				if (f.locked || f.weight > 0.02f) {
+					f.softReleasePending = true;
+					f.awaitingLift = true;
+				}
+			}
 		}
 
 		// Applies stride warping + world-space foot-lock IK directly onto a_ioPose.
@@ -290,7 +308,8 @@ namespace OSF::Locomotion::Animation
 			float                                     a_actualSpeedMps,
 			float                                     a_effectiveClipSpeedMps,
 			float                                     a_dt,
-			const Config&                             a_cfg = {}) noexcept
+			const Config&                             a_cfg = {},
+			const RigMath::Vec3&                      a_strideDirLocal = { 0.0f, 1.0f, 0.0f }) noexcept
 		{
 			DebugState dbg{};
 			if (!a_left.Valid() || !a_right.Valid() || !a_actorWorld.IsValid()) {
@@ -300,48 +319,76 @@ namespace OSF::Locomotion::Animation
 
 			// Smooth stride warp ratio (compares actual capsule speed against clip speed * playRate).
 			float targetStride = 1.0f;
-			if (a_actualSpeedMps > 0.35f && a_effectiveClipSpeedMps > 0.35f) {
-				targetStride = std::clamp(a_actualSpeedMps / a_effectiveClipSpeedMps,
+			if (a_actualSpeedMps > 0.55f && a_effectiveClipSpeedMps > 0.55f) {
+				const float speedBlend = std::clamp((a_actualSpeedMps - 0.55f) / 0.85f, 0.0f, 1.0f);
+				const float rawRatio = std::clamp(a_actualSpeedMps / a_effectiveClipSpeedMps,
 					a_cfg.minStrideScale, a_cfg.maxStrideScale);
+				targetStride = 1.0f + (rawRatio - 1.0f) * speedBlend;
 			}
 			_strideScale += (targetStride - _strideScale) * std::min(1.0f, dt * 10.0f);
+
+			// Normalize horizontal stride direction in actor-local space.
+			RigMath::Vec3 strideDir = a_strideDirLocal;
+			strideDir.z = 0.0f;
+			const float dirLen = RigMath::LengthXY(strideDir);
+			if (dirLen > 1e-4f) {
+				strideDir.x /= dirLen;
+				strideDir.y /= dirLen;
+			} else {
+				strideDir = { 0.0f, 1.0f, 0.0f };
+			}
+			const bool strideWarpActive = std::abs(_strideScale - 1.0f) > 0.015f;
 
 			// 1. Evaluate initial FK for both legs.
 			const LegFkSnapshot fkL = ComputeLegFk(a_ioPose, a_left);
 			const LegFkSnapshot fkR = ComputeLegFk(a_ioPose, a_right);
 
 			// 2. Update each foot's world-space lock pin and compute desired local target.
-			const RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg);
-			const RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg);
+			//    Never warp or run 2-bone IK on unlocked mid-air swing legs (preserves pure UE 5.8 GASP bent-knee stride!).
+			float effWeightL = 0.0f;
+			float effWeightR = 0.0f;
+			bool  shouldSolveL = false;
+			bool  shouldSolveR = false;
+			const RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, strideDir, strideWarpActive, effWeightL, shouldSolveL);
+			const RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, strideDir, strideWarpActive, effWeightR, shouldSolveR);
 
-			// 3. Subtle pelvis vertical drop if either target approaches full leg extension.
+			// 3. Subtle pelvis vertical drop only when an active locked stance leg approaches full extension.
 			float neededDrop = 0.0f;
-			for (const auto& [fk, tgt] : { std::pair{ fkL, targetL }, std::pair{ fkR, targetR } }) {
-				const float reach = fk.upperLen + fk.lowerLen;
-				const float dist = RigMath::Length(tgt - fk.thighPos);
-				const float softLimit = reach * 0.955f;
+			const std::pair<const LegFkSnapshot*, std::pair<RigMath::Vec3, float>> pairs[2]{
+				{ &fkL, { targetL, effWeightL } },
+				{ &fkR, { targetR, effWeightR } },
+			};
+			for (const auto& [fkPtr, tgtPair] : pairs) {
+				if (tgtPair.second <= 0.01f) continue;
+				const float reach = fkPtr->upperLen + fkPtr->lowerLen;
+				const float dist = RigMath::Length(tgtPair.first - fkPtr->thighPos);
+				const float softLimit = reach * 0.940f;
 				if (dist > softLimit) {
-					neededDrop = std::max(neededDrop, dist - softLimit);
+					neededDrop = std::max(neededDrop, (dist - softLimit) * tgtPair.second);
 				}
 			}
 			const float clampedDrop = std::min(neededDrop, a_cfg.maxPelvisDropM);
-			_pelvisDrop += (clampedDrop - _pelvisDrop) * std::min(1.0f, dt * 16.0f);
+			const float dropAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.055f);
+			_pelvisDrop += (clampedDrop - _pelvisDrop) * dropAlpha;
 			if (_pelvisDrop > 1e-4f) {
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] -= _pelvisDrop;
 			}
 
-			// 4. Solve analytical 2-bone leg IK whenever lock or stride warp is active.
-			const bool warpActive = std::abs(_strideScale - 1.0f) > 0.015f;
-			if (_feet[0].weight > 0.005f || warpActive) {
+			// 4. Solve analytical 2-bone leg IK strictly for locked stance legs (and ground-proximal stride warps),
+			//    leaving unlocked mid-air swing legs 100% pure untouched UE 5.8 GASP mocap FK!
+			if (shouldSolveL) {
 				SolveTwoBoneLeg(a_ioPose, a_left, targetL);
 			}
-			if (_feet[1].weight > 0.005f || warpActive) {
+			if (shouldSolveR) {
 				SolveTwoBoneLeg(a_ioPose, a_right, targetR);
 			}
 
-			dbg.lockWeightL = _feet[0].weight;
-			dbg.lockWeightR = _feet[1].weight;
+			dbg.lockWeightL = effWeightL;
+			dbg.lockWeightR = effWeightR;
 			dbg.strideScale = _strideScale;
+			dbg.pelvisDrop = _pelvisDrop;
+			dbg.lockedL = _feet[0].locked;
+			dbg.lockedR = _feet[1].locked;
 			return dbg;
 		}
 
@@ -350,8 +397,12 @@ namespace OSF::Locomotion::Animation
 		{
 			bool          locked = false;
 			bool          hasWorldPin = false;
+			bool          hasReleaseOffset = false;
+			bool          softReleasePending = false;
+			bool          awaitingLift = false;  // prevents instant re-pin teleport after tether break or clip switch
 			float         weight = 0.0f;
 			RigMath::Vec3 worldPin{};
+			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band!)
 		};
 
 		RigMath::Vec3 UpdateFootTarget(
@@ -361,15 +412,28 @@ namespace OSF::Locomotion::Animation
 			float                     a_contact,
 			float                     a_actualSpeedMps,
 			float                     a_dt,
-			const Config&             a_cfg) noexcept
+			const Config&             a_cfg,
+			const RigMath::Vec3&      a_strideDirLocal,
+			bool                      a_strideWarpActive,
+			float&                    a_outEffWeight,
+			bool&                     a_outShouldSolve) noexcept
 		{
 			auto& st = _feet[a_idx];
+			a_outEffWeight = 0.0f;
+			a_outShouldSolve = false;
 
-			// Stride-warped base FK target (scales forward/backward stride around pelvis XY).
-			RigMath::Vec3 warpedLocal = a_fk.footPos;
-			if (std::abs(_strideScale - 1.0f) > 0.015f) {
+			// Ground-weighted horizontal Stride Warping: only adjusts feet near the floor (footZ < 0.20 m)
+			// so high mid-air heel-kick swing legs are NEVER pulled backward or straightened by 2-bone IK!
+			const float groundProximity = std::clamp((0.20f - a_fk.footPos.z) / 0.10f, 0.0f, 1.0f);
+			const float effStrideDelta = a_strideWarpActive ? ((_strideScale - 1.0f) * groundProximity) : 0.0f;
+			RigMath::Vec3 baseLocal = a_fk.footPos;
+			if (std::abs(effStrideDelta) > 0.008f) {
+				const float dx = a_fk.footPos.x - a_fk.hipsPos.x;
 				const float dy = a_fk.footPos.y - a_fk.hipsPos.y;
-				warpedLocal.y = a_fk.hipsPos.y + dy * _strideScale;
+				const float proj = dx * a_strideDirLocal.x + dy * a_strideDirLocal.y;
+				const float warpDelta = proj * effStrideDelta;
+				baseLocal.x += a_strideDirLocal.x * warpDelta;
+				baseLocal.y += a_strideDirLocal.y * warpDelta;
 			}
 
 			// Boost contact when stationary/stopping with foot near ground so idle/stop feet stay rock solid.
@@ -378,53 +442,100 @@ namespace OSF::Locomotion::Animation
 				effContact = 1.0f;
 			}
 
-			const RigMath::Vec3 fkWorld = RigMath::TransformPoint(a_actorWorld, warpedLocal);
+			const RigMath::Vec3 fkWorld = RigMath::TransformPoint(a_actorWorld, baseLocal);
 
 			// Guard against teleports (>2m jump in a single frame).
 			if (st.hasWorldPin && RigMath::Length(fkWorld - st.worldPin) > 2.0f) {
 				st.locked = false;
 				st.hasWorldPin = false;
+				st.hasReleaseOffset = false;
+				st.softReleasePending = false;
+				st.awaitingLift = false;
 				st.weight = 0.0f;
+				st.releaseLocalOffset = {};
 			}
 
-			if (!st.locked && effContact >= a_cfg.acquireThreshold) {
+			// Clear awaitingLift once the foot actually lifts into swing, OR once stationary & fully released.
+			const bool lifted = (effContact < a_cfg.releaseThreshold || a_fk.footPos.z > a_cfg.liftUnlockHeightZ);
+			if (st.awaitingLift) {
+				if (lifted || (a_actualSpeedMps < 0.20f && st.weight <= 0.01f && !st.hasReleaseOffset)) {
+					st.awaitingLift = false;
+				}
+			}
+
+			// Helper: transition from world-space pin -> strictly-shrinking actor-local release offset
+			// so a lifted running foot NEVER chases a receding world pin behind the moving capsule!
+			auto beginActorLocalRelease = [&](const RigMath::Vec3& a_curPinLocal, bool a_setAwaitingLift) noexcept {
+				st.releaseLocalOffset = {
+					(a_curPinLocal.x - baseLocal.x) * st.weight,
+					(a_curPinLocal.y - baseLocal.y) * st.weight,
+					0.0f,
+				};
+				st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
+				st.locked = false;
+				st.hasWorldPin = false;
+				st.softReleasePending = false;
+				if (a_setAwaitingLift) {
+					st.awaitingLift = true;
+				}
+			};
+
+			// Acquire a fresh world pin only when unlocked, not awaitingLift, and previous release has settled.
+			if (!st.locked && !st.awaitingLift && !st.softReleasePending && st.weight <= 0.05f &&
+			    effContact >= a_cfg.acquireThreshold && a_fk.footPos.z <= a_cfg.liftUnlockHeightZ) {
 				st.locked = true;
 				st.worldPin = fkWorld;
 				st.hasWorldPin = true;
-			} else if (st.locked && effContact < a_cfg.releaseThreshold) {
-				st.locked = false;
+				st.hasReleaseOffset = false;
+				st.releaseLocalOffset = {};
 			}
 
-			// Check reach/tether safety while locked so fast 180-deg Stride spins never stretch the leg.
-			RigMath::Vec3 pinLocal = warpedLocal;
-			if (st.hasWorldPin) {
-				pinLocal = RigMath::InversePoint(a_actorWorld, st.worldPin);
+			if (st.locked && st.hasWorldPin) {
+				RigMath::Vec3 pinLocal = RigMath::InversePoint(a_actorWorld, st.worldPin);
 				// Keep vertical Z anchored to animated ground height so slopes/stairs track capsule Z.
 				pinLocal.z = a_fk.footPos.z;
-				const float errXY = RigMath::LengthXY(pinLocal - warpedLocal);
+				const float errXY = RigMath::LengthXY(pinLocal - baseLocal);
 				const float hipDist = RigMath::Length(pinLocal - a_fk.thighPos);
-				const float maxReach = (a_fk.upperLen + a_fk.lowerLen) * a_cfg.maxReachFraction;
-				if (st.locked && (errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach)) {
-					st.locked = false;
+				const float legReach = a_fk.upperLen + a_fk.lowerLen;
+				const float maxReach = legReach * a_cfg.maxReachFraction;
+
+				if (st.softReleasePending || errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach) {
+					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/true);
+				} else if (lifted) {
+					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/false);
+				} else {
+					st.weight = std::min(1.0f, st.weight + a_dt * a_cfg.lockAcquireRate);
+					a_outEffWeight = st.weight;
+					a_outShouldSolve = (st.weight > 0.005f) || (std::abs(effStrideDelta) > 0.008f);
+					return baseLocal + (pinLocal - baseLocal) * st.weight;
 				}
 			}
+			st.softReleasePending = false;
 
-			if (st.locked) {
-				st.weight = std::min(1.0f, st.weight + a_dt * a_cfg.lockAcquireRate);
-			} else {
-				constexpr float kLn2 = 0.69314718f;
-				const float decay = std::exp(-kLn2 * a_dt / std::max(0.01f, a_cfg.lockReleaseHalfLife));
-				st.weight *= decay;
-				if (st.weight < 0.005f) {
+			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame!
+			constexpr float kLn2 = 0.69314718f;
+			const float halfLife = (a_actualSpeedMps > 0.80f) ? a_cfg.runReleaseHalfLife : a_cfg.lockReleaseHalfLife;
+			const float decay = std::exp(-kLn2 * a_dt / std::max(0.01f, halfLife));
+			st.weight *= decay;
+			if (st.hasReleaseOffset) {
+				st.releaseLocalOffset.x *= decay;
+				st.releaseLocalOffset.y *= decay;
+				st.releaseLocalOffset.z = 0.0f;
+				if (RigMath::LengthXY(st.releaseLocalOffset) < 0.002f || st.weight < 0.005f) {
+					st.releaseLocalOffset = {};
+					st.hasReleaseOffset = false;
 					st.weight = 0.0f;
-					st.hasWorldPin = false;
 				}
+			} else if (st.weight < 0.005f) {
+				st.weight = 0.0f;
 			}
 
-			if (st.weight <= 0.005f || !st.hasWorldPin) {
-				return warpedLocal;
+			a_outEffWeight = st.weight;
+			a_outShouldSolve = st.hasReleaseOffset || (std::abs(effStrideDelta) > 0.008f);
+			if (!st.hasReleaseOffset) {
+				return baseLocal;
 			}
-			return warpedLocal + (pinLocal - warpedLocal) * st.weight;
+			return baseLocal + st.releaseLocalOffset;
 		}
 
 		std::array<FootState, 2> _feet{};

@@ -102,6 +102,85 @@ namespace OSF::Locomotion::Matching
 			return cost;
 		}
 
+		[[nodiscard]] static bool IsClipAllowedForQuery(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			bool                 a_isCurrentClip = false,
+			std::uint32_t        a_curFrame = 0) noexcept
+		{
+			// UE5 GASP Chooser-style phase & gait gating:
+
+			// 1. Sprint clips only when Sprint is held.
+			if (a_clip.gait == ClipGait::kSprint && !a_q.sprintHeld) {
+				return false;
+			}
+
+			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
+			const bool wantsJogOrFaster = a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
+			const bool cruisingForward = wantsJogOrFaster && !a_q.inReversal &&
+			                             a_q.smoothedSpeedXY >= 2.3f && a_q.turnAngleRad < 1.15f;
+
+			// 2. Never enter StandTurn-in-place in Orient-to-Movement 360 mode (character stays planted
+			//    in Idle during mouse orbit, and launches into Reface_Start when moving), and never drop
+			//    into Idle while holding movement input.
+			if (a_clip.gait == ClipGait::kStandTurn) {
+				return false;
+			}
+			if (activelyMoving && a_clip.gait == ClipGait::kIdle) {
+				return false;
+			}
+
+			// 3. When demanding full jog/sprint speed, never sidetrack through Walk clips.
+			if (wantsJogOrFaster && a_clip.gait == ClipGait::kWalk) {
+				return false;
+			}
+
+			// 4. Never enter ANY Stop clip (Walk/Run/Sprint_Stop) while actively holding movement input.
+			if (a_clip.isStop && activelyMoving) {
+				return false;
+			}
+
+			// 5. Run_Turn clips (hard brake-and-plant cuts/reversals):
+			//    - NEVER trigger during smooth mouse-steered curved running (< 72 deg between live velocity
+			//      and desired direction)! Curved running stays fluidly in Run_Loop_F + banking lean + look-ahead.
+			//    - Run_Turn_090 requires a sharp >= 72 deg cut (e.g. W -> D/A) while running.
+			//    - Run_Turn_180 requires a genuine >= 117 deg reversal (inReversal or turnAngle >= 2.05 rad).
+			//    - Once entered, allow an active Run_Turn clip to play unbroken through its 0 m/s plant apex
+			//      and exit strides before handing smoothly back into Run_Loop_F.
+			if (a_clip.gait == ClipGait::kRunTurn) {
+				const bool sharpCut90 = (!a_q.inReversal && a_q.turnAngleRad >= 1.26f);
+				const bool sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
+				if (!a_isCurrentClip) {
+					if (a_q.smoothedSpeedXY < 1.40f && !a_q.inReversal) {
+						return false;
+					}
+					if (a_clip.isTurn180) {
+						if (!sharpRev180) return false;
+					} else {
+						if (!sharpCut90) return false;
+					}
+				}
+				if (cruisingForward && !sharpCut90 && !sharpRev180 && (!a_isCurrentClip || a_curFrame >= 54u)) {
+					return false;
+				}
+			}
+
+			// 6. Never enter standing Start/Reface_Start clips when already running at speed (>= 1.85 m/s
+			//    mocap) or during an active 180-deg reversal (keeps Run_Loop_F smooth during fast mouse
+			//    sweeps and Run_Turn_180 unbroken through the 0 m/s apex!), and hand off cleanly into
+			//    Run_Loop_F once cruising.
+			if (a_clip.isStart) {
+				if (!a_isCurrentClip && (a_q.inReversal || a_q.smoothedSpeedXY >= 1.85f)) {
+					return false;
+				}
+				if (a_clip.gait == ClipGait::kRunStart && cruisingForward && (!a_isCurrentClip || a_curFrame >= 24u)) {
+					return false;
+				}
+			}
+
+			return true;
+		}
+
 		[[nodiscard]] static MatchResult Search(
 			const MotionDatabase& a_db,
 			const QueryFeatures&  a_query,
@@ -125,11 +204,21 @@ namespace OSF::Locomotion::Matching
 					std::clamp<std::int32_t>(a_currentFrame, 0, static_cast<std::int32_t>(clip.frameCount) - 1));
 				const bool nearEnd = !clip.isLoop &&
 				                     (clampedF + a_w.nonLoopEndMarginFrames >= clip.frameCount);
-				if (!nearEnd) {
+				const bool stillAllowed = IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/true, clampedF);
+
+				if (!nearEnd && stillAllowed) {
 					currentGlobal = clip.startFrameIndex + clampedF;
 					currentCost = ScoreFrame(a_db.frames[currentGlobal], a_query, a_w, clip.isLoop);
 					if (!a_forceImmediateSwitch) {
-						currentCost = std::max(0.0f, currentCost * a_w.continuationBonus - a_w.continuationMargin);
+						float bonus = a_w.continuationBonus;
+						float margin = a_w.continuationMargin;
+						// Strong pivot commitment: keep an active Run_Turn clip unbroken across its
+						// plant apex & exit strides (f=24..54) so 180-deg pivots never thrash mid-turn.
+						if (clip.gait == ClipGait::kRunTurn && clampedF >= 22u && clampedF <= 54u && a_query.desiredSpeedXY > 0.5f) {
+							bonus = 0.45f;
+							margin = 3.50f;
+						}
+						currentCost = std::max(0.0f, currentCost * bonus - margin);
 					}
 					bestCost = currentCost;
 					best.clipIndex = static_cast<std::uint16_t>(a_currentClip);
@@ -141,20 +230,44 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const std::size_t numClips = a_db.clips.size();
+			const bool currentIsRunStart =
+				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips &&
+				 a_db.clips[static_cast<std::size_t>(a_currentClip)].gait == ClipGait::kRunStart);
+
 			for (std::size_t c = 0; c < numClips; ++c) {
+				const auto& clip = a_db.clips[c];
+				if (!IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/false, 0u)) {
+					continue;
+				}
+				// Prevent double-start hopping (e.g. Reface_Start_090 -> Run_Start_F -> Run_Loop_F):
+				// once committed to a Run_Start / Reface_Start clip, finish it cleanly into Run_Loop_F.
+				if (currentIsRunStart && !a_forceImmediateSwitch &&
+				    clip.gait == ClipGait::kRunStart && static_cast<std::int32_t>(c) != a_currentClip &&
+				    a_currentFrame < 24) {
+					continue;
+				}
 				// During steady periodic searches, never jump between strides inside the same clip
 				// (eliminates multi-cycle loop ping-pong like Run_Loop f45 <-> f64).
 				if (!a_forceImmediateSwitch && static_cast<std::int32_t>(c) == a_currentClip && currentGlobal != UINT32_MAX) {
 					continue;
 				}
-				const auto& clip = a_db.clips[c];
-				const std::uint32_t endExclusive = clip.isLoop
+				std::uint32_t startInclusive = 0u;
+				std::uint32_t endExclusive = clip.isLoop
 					? clip.frameCount
 					: (clip.frameCount > a_w.nonLoopEntryMarginFrames
 						? clip.frameCount - a_w.nonLoopEntryMarginFrames
 						: 1u);
+				// Only enter Run_Start / Run_Reface_Start in its initial launch window (f=0..14), never mid-tail.
+				if (clip.gait == ClipGait::kRunStart && static_cast<std::int32_t>(c) != a_currentClip) {
+					endExclusive = std::min<std::uint32_t>(endExclusive, 15u);
+				}
+				// Only enter Run_Turn in its brake/plant entry window (f=22..40), never the straight run-in/run-out tails.
+				if (clip.gait == ClipGait::kRunTurn && static_cast<std::int32_t>(c) != a_currentClip) {
+					startInclusive = std::min<std::uint32_t>(22u, endExclusive > 0u ? endExclusive - 1u : 0u);
+					endExclusive = std::min<std::uint32_t>(endExclusive, 41u);
+				}
 
-				for (std::uint32_t f = 0; f < endExclusive; ++f) {
+				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
 					if (static_cast<std::int32_t>(c) == a_currentClip &&
 						std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
 						continue;
@@ -181,7 +294,7 @@ namespace OSF::Locomotion::Matching
 			if (a_actualSpeedMps < 0.35f || a_clipRootSpeedMps < 0.35f) {
 				return 1.0f;
 			}
-			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 0.78f, 1.32f);
+			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 0.84f, 1.18f);
 		}
 	};
 }

@@ -55,6 +55,18 @@ namespace OSF::Locomotion::Matching
 	};
 	static_assert(sizeof(MmdbFrame) == 140);
 
+	enum class ClipGait : std::uint8_t
+	{
+		kIdle = 0,
+		kStandTurn,
+		kWalk,
+		kRunLoop,
+		kRunStart,
+		kRunStop,
+		kRunTurn,
+		kSprint,
+	};
+
 	struct ClipEntry
 	{
 		std::string   name;
@@ -63,10 +75,26 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t frameCount = 0;
 		std::uint32_t startFrameIndex = 0;
 		bool          isLoop = false;
+		bool          isTurn180 = false;
+		bool          isStart = false;
+		bool          isStop = false;
+		ClipGait      gait = ClipGait::kRunLoop;
 
 		[[nodiscard]] float DurationSec() const noexcept
 		{
 			return frameCount > 1 && fps > 0.0f ? static_cast<float>(frameCount - 1) / fps : 0.0f;
+		}
+
+		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
+		{
+			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
+			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
+			if (a_name.find("Stand_Turn") != std::string::npos) return ClipGait::kStandTurn;
+			if (a_name.find("Walk") != std::string::npos) return ClipGait::kWalk;
+			if (a_name.find("Run_Turn") != std::string::npos) return ClipGait::kRunTurn;
+			if (a_name.find("Run_Stop") != std::string::npos) return ClipGait::kRunStop;
+			if (a_name.find("Run_Start") != std::string::npos || a_name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
+			return a_isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
 		}
 	};
 
@@ -144,6 +172,10 @@ namespace OSF::Locomotion::Matching
 				e.frameCount = dc.frameCount;
 				e.startFrameIndex = dc.startFrameIndex;
 				e.isLoop = (dc.flags & 1u) != 0u;
+				e.isTurn180 = (e.name.find("_180") != std::string::npos);
+				e.isStart = (e.name.find("_Start") != std::string::npos);
+				e.isStop = (e.name.find("_Stop") != std::string::npos);
+				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
 				clips.push_back(std::move(e));
 
 				for (std::uint32_t f = 0; f < dc.frameCount; ++f) {

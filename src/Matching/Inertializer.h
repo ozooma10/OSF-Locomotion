@@ -1,7 +1,16 @@
 #pragma once
 
-// Engine-free critically-damped spring inertializer for pop-free, zero-lag pose transitions.
-// Operates directly on AoS JointTrs (pos[3], rot[4] = xyzw) with zero dual-clip sampling.
+// Engine-free UE 5.8 GASP-style Dead Blending inertializer for silky, pop-free,
+// velocity-preserving pose transitions with zero dual-clip sampling.
+//
+// How Dead Blending works (matches UE 5.4-5.8 AnimNode_DeadBlending):
+//   - On TriggerTransition, snapshots the outgoing displayed pose AND its clamped per-joint
+//     linear & angular velocities.
+//   - While blending over `blendDuration`, extrapolates the outgoing pose forward using
+//     exponentially decaying velocities (smooth momentum coast with zero velocity hitch),
+//     and crossfades into the live incoming target pose with a C2 quintic smoothstep curve.
+//   - Stackable: triggering a new transition mid-blend snapshots the live blended pose &
+//     velocity seamlessly with zero discontinuity.
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +57,29 @@ namespace OSF::Locomotion::Matching
 			QuatNormalize(out);
 		}
 
+		inline void QuatSlerp(const float a[4], const float bIn[4], float t, float out[4]) noexcept
+		{
+			float b[4]{ bIn[0], bIn[1], bIn[2], bIn[3] };
+			float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+			if (dot < 0.0f) {
+				dot = -dot;
+				for (int k = 0; k < 4; ++k) b[k] = -b[k];
+			}
+			if (dot > 0.9995f) {
+				for (int k = 0; k < 4; ++k) out[k] = a[k] + (b[k] - a[k]) * t;
+				QuatNormalize(out);
+				return;
+			}
+			const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
+			const float invSin = 1.0f / std::sin(theta);
+			const float w0 = std::sin((1.0f - t) * theta) * invSin;
+			const float w1 = std::sin(t * theta) * invSin;
+			for (int k = 0; k < 4; ++k) {
+				out[k] = a[k] * w0 + b[k] * w1;
+			}
+			QuatNormalize(out);
+		}
+
 		// Maps unit quaternion q (positive hemisphere) to scaled-axis rotation vector (angle * axis).
 		inline void QuatToScaledAngleAxis(const float qIn[4], float out[3]) noexcept
 		{
@@ -91,44 +123,40 @@ namespace OSF::Locomotion::Matching
 			out[2] = v[2] * s;
 			out[3] = std::cos(half);
 		}
-
-		// Exact analytical critically-damped spring decay toward zero.
-		inline void DecaySpring(float& x, float& v, float a_halfLife, float a_dt) noexcept
-		{
-			if (a_halfLife <= 1e-4f) {
-				x = 0.0f;
-				v = 0.0f;
-				return;
-			}
-			const float y = (4.0f * kLn2) / (2.0f * a_halfLife);  // damping rate = 2*ln(2)/halfLife
-			const float j1 = v + x * y;
-			const float eydt = std::exp(-y * a_dt);
-			x = eydt * (x + j1 * a_dt);
-			v = eydt * (v - j1 * y * a_dt);
-		}
 	}
 
 	class Inertializer
 	{
 	public:
+		struct DeadBlendConfig
+		{
+			float extrapHalfLifeSec = 0.055f;  // smooth outgoing momentum decay (matches UE5 DeadBlending)
+			float maxTransVelMps = 2.5f;       // clamp outgoing linear extrapolation speed
+			float maxRotVelRadPerSec = 9.0f;   // clamp outgoing angular extrapolation speed
+		};
+
 		void Resize(std::size_t a_jointCount)
 		{
-			_offsets.assign(a_jointCount, {});
+			_srcPose.assign(a_jointCount, {});
+			_srcVelPos.assign(a_jointCount, {});
+			_srcVelRot.assign(a_jointCount, {});
 			_prevDisplayed.assign(a_jointCount, {});
 			_prevVelPos.assign(a_jointCount, {});
 			_prevVelRot.assign(a_jointCount, {});
+			_blendElapsed = 0.0f;
+			_blendDuration = 0.20f;
 			_hasPrev = false;
 			_active = false;
 		}
 
 		void Reset() noexcept
 		{
-			std::fill(_offsets.begin(), _offsets.end(), JointOffset{});
+			_blendElapsed = 0.0f;
 			_hasPrev = false;
 			_active = false;
 		}
 
-		// Seed outgoing pose/velocity directly from a captured live engine pose (for smooth vanilla -> MM entry).
+		// Seed outgoing pose directly from a captured live engine pose (for smooth vanilla -> MM entry).
 		void SeedDisplayed(const std::vector<InertialPoseJoint>& a_livePose) noexcept
 		{
 			if (a_livePose.size() != _prevDisplayed.size()) return;
@@ -138,67 +166,135 @@ namespace OSF::Locomotion::Matching
 			_hasPrev = true;
 		}
 
-		// Call immediately when switching target clip/frame (or releasing back to vanilla).
-		// Preserves exact outgoing pose at dt=0 (zero pop) and decays residual monotonically
-		// with zero initial offset velocity (guaranteed overshoot-free without needing target vel).
-		void TriggerTransition(
-			const std::vector<InertialPoseJoint>& a_newTargetPose,
-			float                                 a_halfLifeSec) noexcept
+		// Records the FINAL post-warped rendered pose (after OffsetRootBone, OrientationWarper,
+		// AdditiveLeanAndLook, and FootLockIK) so any future TriggerTransition back to vanilla starts
+		// from the exact on-screen pose with zero 1-frame warp snap.
+		void RecordFinalDisplayedPose(const std::vector<InertialPoseJoint>& a_finalPose, float a_dt) noexcept
 		{
-			if (!_hasPrev || a_newTargetPose.size() != _offsets.size()) {
+			const std::size_t n = a_finalPose.size();
+			if (n != _prevDisplayed.size()) return;
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			if (_hasPrev && dt > 1e-4f) {
+				for (std::size_t i = 0; i < n; ++i) {
+					const auto& out = a_finalPose[i];
+					const auto& prev = _prevDisplayed[i];
+					for (int k = 0; k < 3; ++k) {
+						_prevVelPos[i].v[k] = std::clamp((out.pos[k] - prev.pos[k]) / dt, -10.0f, 10.0f);
+					}
+					const float invPrev[4]{ -prev.rot[0], -prev.rot[1], -prev.rot[2], prev.rot[3] };
+					float dq[4];
+					detail::QuatMul(out.rot, invPrev, dq);
+					float ang[3];
+					detail::QuatToScaledAngleAxis(dq, ang);
+					for (int k = 0; k < 3; ++k) {
+						_prevVelRot[i].v[k] = std::clamp(ang[k] / dt, -25.0f, 25.0f);
+					}
+					_prevDisplayed[i] = out;
+				}
+			} else {
+				_prevDisplayed = a_finalPose;
+				for (auto& vp : _prevVelPos) vp = {};
+				for (auto& vr : _prevVelRot) vr = {};
+			}
+			_hasPrev = true;
+		}
+
+		// Starts a UE 5.8 Dead Blending transition from the current displayed pose & velocity
+		// toward incoming clip frames over `a_blendDurationSec`.
+		// Preserves exact outgoing pose AND momentum at dt=0 with smooth C2 quintic convergence.
+		void TriggerTransition(
+			const std::vector<InertialPoseJoint>& /*a_newTargetPose*/,
+			float                                 a_blendDurationSec,
+			const DeadBlendConfig&                a_cfg = {}) noexcept
+		{
+			if (!_hasPrev || _prevDisplayed.size() != _srcPose.size()) {
 				return;
 			}
-			_halfLife = std::max(0.01f, a_halfLifeSec);
-			for (std::size_t i = 0; i < _offsets.size(); ++i) {
-				const auto& prev = _prevDisplayed[i];
-				const auto& next = a_newTargetPose[i];
-				auto&       off = _offsets[i];
+			_blendDuration = std::clamp(a_blendDurationSec, 0.05f, 0.45f);
+			_blendElapsed = 0.0f;
+			_extrapHalfLife = std::max(0.015f, a_cfg.extrapHalfLifeSec);
 
+			for (std::size_t i = 0; i < _srcPose.size(); ++i) {
+				_srcPose[i] = _prevDisplayed[i];
+
+				// Clamp outgoing linear & angular velocity magnitudes (preserving direction).
+				const auto& vp = _prevVelPos[i].v;
+				const float vpMag = std::sqrt(vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2]);
+				const float vpScale = (vpMag > a_cfg.maxTransVelMps && vpMag > 1e-5f)
+					? (a_cfg.maxTransVelMps / vpMag) : 1.0f;
 				for (int k = 0; k < 3; ++k) {
-					off.pos[k] = prev.pos[k] - next.pos[k];
-					off.posVel[k] = 0.0f;
+					_srcVelPos[i].v[k] = vp[k] * vpScale;
 				}
-				const float invNext[4]{ -next.rot[0], -next.rot[1], -next.rot[2], next.rot[3] };
-				float       diffQ[4];
-				detail::QuatMul(prev.rot, invNext, diffQ);
-				detail::QuatToScaledAngleAxis(diffQ, off.rot);
+
+				const auto& vr = _prevVelRot[i].v;
+				const float vrMag = std::sqrt(vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2]);
+				const float vrScale = (vrMag > a_cfg.maxRotVelRadPerSec && vrMag > 1e-5f)
+					? (a_cfg.maxRotVelRadPerSec / vrMag) : 1.0f;
 				for (int k = 0; k < 3; ++k) {
-					off.rotVel[k] = 0.0f;
+					_srcVelRot[i].v[k] = vr[k] * vrScale;
 				}
 			}
 			_active = true;
 		}
 
-		// Advances spring decay by a_dt and outputs the inertialized pose in a_outDisplayed.
+		// Advances Dead Blending extrapolation + C2 quintic crossfade by a_dt and outputs displayed pose.
 		void Update(
 			const std::vector<InertialPoseJoint>& a_targetPose,
 			float                                 a_dt,
 			std::vector<InertialPoseJoint>&       a_outDisplayed) noexcept
 		{
 			const std::size_t n = a_targetPose.size();
-			if (n != _offsets.size()) {
+			if (n != _srcPose.size()) {
 				a_outDisplayed = a_targetPose;
 				return;
 			}
 			a_outDisplayed.resize(n);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 
-			float maxResidualSq = 0.0f;
+			float alpha = 1.0f;
+			float extrapInt = 0.0f;
+			float velDecay = 1.0f;
+			if (_active) {
+				_blendElapsed += dt;
+				const float u = std::clamp(_blendElapsed / std::max(0.01f, _blendDuration), 0.0f, 1.0f);
+				// C2 quintic smoothstep: zero velocity & zero acceleration at both u=0 and u=1.
+				alpha = u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
+
+				// Analytical integral of v0 * exp(-k * t) over [0, dt] = v0 * (1 - exp(-k*dt)) / k.
+				const float kRate = detail::kLn2 / std::max(0.015f, _extrapHalfLife);
+				velDecay = std::exp(-kRate * dt);
+				extrapInt = (dt > 1e-6f) ? ((1.0f - velDecay) / kRate) : 0.0f;
+			}
+
 			for (std::size_t i = 0; i < n; ++i) {
-				auto&       off = _offsets[i];
 				const auto& tgt = a_targetPose[i];
 				auto&       out = a_outDisplayed[i];
 
-				if (_active) {
-					for (int k = 0; k < 3; ++k) {
-						detail::DecaySpring(off.pos[k], off.posVel[k], _halfLife, dt);
-						detail::DecaySpring(off.rot[k], off.rotVel[k], _halfLife, dt);
-						out.pos[k] = tgt.pos[k] + off.pos[k];
-						maxResidualSq = std::max(maxResidualSq, off.pos[k] * off.pos[k] + off.rot[k] * off.rot[k]);
+				if (_active && alpha < 0.9999f) {
+					auto& src = _srcPose[i];
+					auto& vp = _srcVelPos[i].v;
+					auto& vr = _srcVelRot[i].v;
+
+					// Extrapolate outgoing pose smoothly along decaying momentum.
+					if (extrapInt > 0.0f) {
+						for (int k = 0; k < 3; ++k) {
+							src.pos[k] += vp[k] * extrapInt;
+							vp[k] *= velDecay;
+						}
+						const float dAng[3]{ vr[0] * extrapInt, vr[1] * extrapInt, vr[2] * extrapInt };
+						float dq[4];
+						detail::ScaledAngleAxisToQuat(dAng, dq);
+						float nextSrcRot[4];
+						detail::QuatMul(dq, src.rot, nextSrcRot);
+						for (int k = 0; k < 4; ++k) src.rot[k] = nextSrcRot[k];
+						for (int k = 0; k < 3; ++k) vr[k] *= velDecay;
 					}
-					float offQ[4];
-					detail::ScaledAngleAxisToQuat(off.rot, offQ);
-					detail::QuatMul(offQ, tgt.rot, out.rot);
+
+					// Crossfade extrapolated outgoing pose -> incoming target pose.
+					for (int k = 0; k < 3; ++k) {
+						out.pos[k] = src.pos[k] + (tgt.pos[k] - src.pos[k]) * alpha;
+					}
+					detail::QuatSlerp(src.rot, tgt.rot, alpha, out.rot);
 				} else {
 					out = tgt;
 				}
@@ -221,7 +317,7 @@ namespace OSF::Locomotion::Matching
 			}
 
 			_hasPrev = true;
-			if (_active && maxResidualSq < 1e-7f) {
+			if (_active && _blendElapsed >= _blendDuration) {
 				_active = false;
 			}
 		}
@@ -230,19 +326,16 @@ namespace OSF::Locomotion::Matching
 
 	private:
 		struct Vec3Arr { float v[3]{ 0.0f, 0.0f, 0.0f }; };
-		struct JointOffset
-		{
-			float pos[3]{ 0.0f, 0.0f, 0.0f };
-			float posVel[3]{ 0.0f, 0.0f, 0.0f };
-			float rot[3]{ 0.0f, 0.0f, 0.0f };
-			float rotVel[3]{ 0.0f, 0.0f, 0.0f };
-		};
 
-		std::vector<JointOffset>       _offsets;
+		std::vector<InertialPoseJoint> _srcPose;
+		std::vector<Vec3Arr>           _srcVelPos;
+		std::vector<Vec3Arr>           _srcVelRot;
 		std::vector<InertialPoseJoint> _prevDisplayed;
 		std::vector<Vec3Arr>           _prevVelPos;
 		std::vector<Vec3Arr>           _prevVelRot;
-		float                          _halfLife = 0.09f;
+		float                          _blendElapsed = 0.0f;
+		float                          _blendDuration = 0.20f;
+		float                          _extrapHalfLife = 0.055f;
 		bool                           _hasPrev = false;
 		bool                           _active = false;
 	};

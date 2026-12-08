@@ -22,12 +22,18 @@ namespace OSF::Locomotion::Animation
 	struct FrameContext
 	{
 		double            nowSec = 0.0;
+		std::uint32_t     engineFrameStamp = 0;
+		bool              hasEngineFrameStamp = false;
+		bool              isPaused = false;
 		RigMath::Vec3     capsulePos{};
 		float             headingRad = 0.0f;
 		float             cameraYawRad = 0.0f;
 		std::uint32_t     cameraState = 0;
 		std::uint8_t      weaponState = 0;
 		bool              isFirstPerson = false;
+		bool              inJumpState = false;
+		bool              isSneaking = false;
+		bool              isSittingOrSleeping = false;
 		bool              osfSceneActive = false;
 		bool              hasPreRoot = false;
 		RigMath::Transform preRoot{};
