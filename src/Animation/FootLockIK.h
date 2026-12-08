@@ -155,13 +155,28 @@ namespace OSF::Locomotion::Animation
 		return s;
 	}
 
+	// Per-foot terrain ground hit sample expressed in actor-local space (from Starfield CastFootIKRay).
+	struct TerrainFootSample
+	{
+		bool          valid = false;
+		float         groundLocalZ = 0.0f;               // ground height relative to actor root Z (0 = flat)
+		RigMath::Vec3 normalLocal{ 0.0f, 0.0f, 1.0f };   // unit walkable surface normal in actor-local space
+	};
+
+	struct TerrainInput
+	{
+		TerrainFootSample left{};
+		TerrainFootSample right{};
+	};
+
 	// Exact analytical 2-bone leg IK solver. Modifies Thigh, Calf, and Foot local rotations
 	// in a_ioPose so the ankle lands on a_targetAnkleLocal (clamped to anatomical reach)
-	// while preserving the animated knee bend plane and world-space foot orientation.
+	// while preserving the animated knee bend plane and applying optional terrain slope ankle tilt.
 	inline bool SolveTwoBoneLeg(
 		std::vector<Matching::InertialPoseJoint>& a_ioPose,
 		const LegChainIndices&                    a_chain,
-		const RigMath::Vec3&                      a_targetAnkleLocal) noexcept
+		const RigMath::Vec3&                      a_targetAnkleLocal,
+		const float                               a_ankleTiltLocalQ[4] = nullptr) noexcept
 	{
 		if (!a_chain.Valid() || !a_targetAnkleLocal.IsFinite()) {
 			return false;
@@ -241,10 +256,15 @@ namespace OSF::Locomotion::Animation
 		ik_detail::QuatConj(newThighWRot, invThigh);
 		Matching::detail::QuatMul(invThigh, newCalfWRot, a_ioPose[static_cast<std::size_t>(a_chain.calf)].rot);
 
-		// Preserve foot world orientation so the sole remains level on the floor.
+		// Preserve foot world orientation (plus optional terrain slope normal tilt so the sole
+		// lies flush on ramps, stair treads, and uneven rocky terrain).
+		float desiredFootWRot[4]{ fk.footRot[0], fk.footRot[1], fk.footRot[2], fk.footRot[3] };
+		if (a_ankleTiltLocalQ) {
+			Matching::detail::QuatMul(a_ankleTiltLocalQ, fk.footRot, desiredFootWRot);
+		}
 		float invCalf[4];
 		ik_detail::QuatConj(newCalfWRot, invCalf);
-		Matching::detail::QuatMul(invCalf, fk.footRot, a_ioPose[static_cast<std::size_t>(a_chain.foot)].rot);
+		Matching::detail::QuatMul(invCalf, desiredFootWRot, a_ioPose[static_cast<std::size_t>(a_chain.foot)].rot);
 
 		return true;
 	}
@@ -263,10 +283,14 @@ namespace OSF::Locomotion::Animation
 			float runReleaseHalfLife = 0.034f;   // crisp actor-local release decay during running push-off (zero swing rubber-band!)
 			float maxHorizontalDriftM = 0.22f;   // tether limit before smooth release (keeps pins solid without over-stretch)
 			float maxReachFraction = 1.015f;     // allow natural heel-strike/standing reach while releasing before hyper-extension
-			float maxPelvisDropM = 0.035f;       // subtle pelvis dip so locked stance legs keep a soft athletic bend
+			float maxPelvisDropM = 0.035f;       // subtle flat-ground pelvis dip so locked stance legs keep a soft athletic bend
+			float maxTerrainPelvisDropM = 0.28f; // pelvis drop budget for stairs, curbs, and steep uneven terrain
+			float maxTerrainFootOffsetM = 0.42f; // clamp single-foot terrain ray offset so cliff edges never stretch legs
+			float maxAnkleTiltRad = 0.56f;       // ~32 deg max ankle pitch/roll alignment to terrain surface normal
 			float minStrideScale = 0.78f;        // down-scale stride on slow walks/slopes (never stretches knees!)
 			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
+			bool  isSlopeClip = false;           // true for GASP Slope_up/down loops (replaces baked ramp Z instead of double-adding)
 		};
 
 		struct DebugState
@@ -275,6 +299,8 @@ namespace OSF::Locomotion::Animation
 			float lockWeightR = 0.0f;
 			float strideScale = 1.0f;
 			float pelvisDrop = 0.0f;
+			float terrainOffL = 0.0f;
+			float terrainOffR = 0.0f;
 			bool  lockedL = false;
 			bool  lockedR = false;
 		};
@@ -298,7 +324,8 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		// Applies stride warping + world-space foot-lock IK directly onto a_ioPose.
+		// Applies stride warping + world-space foot-lock IK + native Starfield terrain foot placement
+		// and ankle slope-normal alignment in a single unified 2-bone IK pass onto a_ioPose.
 		DebugState Apply(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const LegChainIndices&                    a_left,
@@ -310,7 +337,8 @@ namespace OSF::Locomotion::Animation
 			float                                     a_effectiveClipSpeedMps,
 			float                                     a_dt,
 			const Config&                             a_cfg = {},
-			const RigMath::Vec3&                      a_strideDirLocal = { 0.0f, 1.0f, 0.0f }) noexcept
+			const RigMath::Vec3&                      a_strideDirLocal = { 0.0f, 1.0f, 0.0f },
+			const TerrainInput&                       a_terrain = {}) noexcept
 		{
 			DebugState dbg{};
 			if (!a_left.Valid() || !a_right.Valid() || !a_actorWorld.IsValid()) {
@@ -344,20 +372,140 @@ namespace OSF::Locomotion::Animation
 			const LegFkSnapshot fkL = ComputeLegFk(a_ioPose, a_left);
 			const LegFkSnapshot fkR = ComputeLegFk(a_ioPose, a_right);
 
-			// 2. Update each foot's world-space lock pin and compute desired local target.
-			//    Never warp or run 2-bone IK on unlocked mid-air swing legs (preserves pure UE 5.8 GASP bent-knee stride!).
+			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
+			auto updateTerrain = [&](std::size_t a_idx, const TerrainFootSample& a_sample) noexcept {
+				auto& st = _feet[a_idx];
+				const float zAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.032f);
+				const float nAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.045f);
+				const float targetZ = a_sample.valid
+					? std::clamp(a_sample.groundLocalZ, -a_cfg.maxTerrainFootOffsetM, a_cfg.maxTerrainFootOffsetM)
+					: 0.0f;
+				RigMath::Vec3 targetN{ 0.0f, 0.0f, 1.0f };
+				if (a_sample.valid && a_sample.normalLocal.IsFinite() && a_sample.normalLocal.z > 0.45f) {
+					targetN = ik_detail::Normalize(a_sample.normalLocal, { 0.0f, 0.0f, 1.0f });
+					// Clamp surface normal tilt to maxAnkleTiltRad (~32 deg) so ankles stay anatomical.
+					const float cosMax = std::cos(a_cfg.maxAnkleTiltRad);
+					if (targetN.z < cosMax) {
+						const float xyLen = std::hypot(targetN.x, targetN.y);
+						if (xyLen > 1e-5f) {
+							const float sinMax = std::sin(a_cfg.maxAnkleTiltRad);
+							targetN.x = (targetN.x / xyLen) * sinMax;
+							targetN.y = (targetN.y / xyLen) * sinMax;
+							targetN.z = cosMax;
+						}
+					}
+				}
+				if (!st.hasTerrain && a_sample.valid) {
+					st.terrainZ = targetZ;
+					st.terrainNormal = targetN;
+					st.hasTerrain = true;
+				} else {
+					st.terrainZ += (targetZ - st.terrainZ) * zAlpha;
+					st.terrainNormal = ik_detail::Normalize({
+						st.terrainNormal.x + (targetN.x - st.terrainNormal.x) * nAlpha,
+						st.terrainNormal.y + (targetN.y - st.terrainNormal.y) * nAlpha,
+						st.terrainNormal.z + (targetN.z - st.terrainNormal.z) * nAlpha,
+					}, { 0.0f, 0.0f, 1.0f });
+				}
+			};
+			updateTerrain(0, a_terrain.left);
+			updateTerrain(1, a_terrain.right);
+
+			const bool hasTerrainZ =
+				std::abs(_feet[0].terrainZ) > 0.004f || std::abs(_feet[1].terrainZ) > 0.004f ||
+				a_cfg.isSlopeClip;
+			const bool hasTerrainTilt =
+				_feet[0].terrainNormal.z < 0.9995f || _feet[1].terrainNormal.z < 0.9995f;
+			const bool terrainActive = hasTerrainZ || hasTerrainTilt;
+
+			// 3. Update each foot's world-space lock pin + terrain Z placement and compute desired local target.
+			//    Never warp or run 2-bone IK on unlocked mid-air swing legs on flat ground (preserves pure
+			//    UE 5.8 GASP bent-knee stride!), while adapting both stance & step-up clearance on stairs/slopes!
 			float effWeightL = 0.0f;
 			float effWeightR = 0.0f;
 			bool  shouldSolveL = false;
 			bool  shouldSolveR = false;
-			const RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, strideDir, strideWarpActive, effWeightL, shouldSolveL);
-			const RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, strideDir, strideWarpActive, effWeightR, shouldSolveR);
+			RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, strideDir, strideWarpActive, effWeightL, shouldSolveL);
+			RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, strideDir, strideWarpActive, effWeightR, shouldSolveR);
 
-			// 3. Subtle pelvis vertical drop only when an active locked stance leg approaches full extension.
-			float neededDrop = 0.0f;
+			float effTerrainDeltaL = 0.0f;
+			float effTerrainDeltaR = 0.0f;
+			float proxL = 0.0f;
+			float proxR = 0.0f;
+			float ankleTiltQL[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			float ankleTiltQR[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			bool  hasTiltL = false;
+			bool  hasTiltR = false;
+
+			auto applyTerrainToTarget = [&](
+				std::size_t a_idx, const LegFkSnapshot& a_fk, float a_contact,
+				RigMath::Vec3& a_ioTarget, bool& a_ioShouldSolve,
+				float& a_outDeltaZ, float& a_outProx, float a_outTiltQ[4], bool& a_outHasTilt) noexcept
+			{
+				a_outDeltaZ = 0.0f;
+				a_outProx = 0.0f;
+				a_outHasTilt = false;
+				if (!terrainActive) return;
+
+				constexpr float kSfAnkleZ = 0.1154f;
+				const auto& st = _feet[a_idx];
+				// Plant proximity: 1.0 when on ground or in contact, smoothly fading for mid-air swing.
+				const float prox = std::max(
+					std::clamp(a_contact, 0.0f, 1.0f),
+					std::clamp((0.26f - a_fk.footPos.z) / 0.14f, 0.0f, 1.0f));
+				a_outProx = prox;
+
+				float desiredZ = a_ioTarget.z;
+				if (a_cfg.isSlopeClip) {
+					// Slope loops already bake +-30 deg ramp Z: replace baked plant height with exact live
+					// ground height (kSfAnkleZ + terrainZ) when planted, avoiding double-counting!
+					const float livePlantZ = kSfAnkleZ + st.terrainZ;
+					desiredZ = a_ioTarget.z + (livePlantZ - a_ioTarget.z) * prox;
+					if (st.terrainZ > 0.02f) {
+						desiredZ = std::max(desiredZ, livePlantZ);
+					}
+				} else if (hasTerrainZ) {
+					// Flat clips: preserve full uphill step clearance (>= 0.80) so swinging feet clear stair
+					// risers cleanly, while fading downhill drop gently during mid-air swing.
+					const float zBlend = (st.terrainZ > 0.0f) ? std::max(prox, 0.80f) : std::max(prox, 0.35f);
+					desiredZ = a_ioTarget.z + st.terrainZ * zBlend;
+				}
+
+				a_outDeltaZ = desiredZ - a_ioTarget.z;
+				if (std::abs(a_outDeltaZ) > 0.002f) {
+					a_ioTarget.z = desiredZ;
+					a_ioShouldSolve = true;
+				}
+
+				// Ankle pitch/roll tilt to match walkable surface normal when planted / near ground.
+				if (prox > 0.05f && st.terrainNormal.z < 0.9995f) {
+					const RigMath::Vec3 blendedN = ik_detail::Normalize({
+						st.terrainNormal.x * prox,
+						st.terrainNormal.y * prox,
+						1.0f + (st.terrainNormal.z - 1.0f) * prox,
+					}, { 0.0f, 0.0f, 1.0f });
+					ik_detail::QuatFromVectors({ 0.0f, 0.0f, 1.0f }, blendedN, a_outTiltQ);
+					a_outHasTilt = true;
+					a_ioShouldSolve = true;
+				}
+			};
+
+			applyTerrainToTarget(0, fkL, a_contactL, targetL, shouldSolveL, effTerrainDeltaL, proxL, ankleTiltQL, hasTiltL);
+			applyTerrainToTarget(1, fkR, a_contactR, targetR, shouldSolveR, effTerrainDeltaR, proxR, ankleTiltQR, hasTiltR);
+
+			// 4. Unified pelvis vertical drop: combines stair/uneven-terrain drop (so the lower foot on a
+			//    stair tread stays reachable with natural knee bend) + flat-ground stance-leg reach dip.
+			float terrainNeededDrop = 0.0f;
+			if (hasTerrainZ) {
+				const float minFootDelta = std::min(effTerrainDeltaL, effTerrainDeltaR);
+				if (minFootDelta < -0.004f) {
+					terrainNeededDrop = std::min(-minFootDelta, a_cfg.maxTerrainPelvisDropM);
+				}
+			}
+			float reachDrop = 0.0f;
 			const std::pair<const LegFkSnapshot*, std::pair<RigMath::Vec3, float>> pairs[2]{
-				{ &fkL, { targetL, effWeightL } },
-				{ &fkR, { targetR, effWeightR } },
+				{ &fkL, { targetL, std::max(effWeightL, (std::abs(effTerrainDeltaL) > 0.002f) ? 1.0f : 0.0f) } },
+				{ &fkR, { targetR, std::max(effWeightR, (std::abs(effTerrainDeltaR) > 0.002f) ? 1.0f : 0.0f) } },
 			};
 			for (const auto& [fkPtr, tgtPair] : pairs) {
 				if (tgtPair.second <= 0.01f) continue;
@@ -365,29 +513,40 @@ namespace OSF::Locomotion::Animation
 				const float dist = RigMath::Length(tgtPair.first - fkPtr->thighPos);
 				const float softLimit = reach * 0.940f;
 				if (dist > softLimit) {
-					neededDrop = std::max(neededDrop, (dist - softLimit) * tgtPair.second);
+					reachDrop = std::max(reachDrop, (dist - softLimit) * tgtPair.second);
 				}
 			}
-			const float clampedDrop = std::min(neededDrop, a_cfg.maxPelvisDropM);
-			const float dropAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.055f);
+			const float maxReachDrop = (terrainNeededDrop > 0.004f)
+				? std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM)
+				: a_cfg.maxPelvisDropM;
+			const float clampedDrop = std::max(terrainNeededDrop, std::min(reachDrop, maxReachDrop));
+			const float dropHalfLife = (terrainNeededDrop > 0.004f) ? 0.042f : 0.055f;
+			const float dropAlpha = 1.0f - std::exp(-0.69314718f * dt / dropHalfLife);
 			_pelvisDrop += (clampedDrop - _pelvisDrop) * dropAlpha;
 			if (_pelvisDrop > 1e-4f) {
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] -= _pelvisDrop;
+				// If pelvis dropped for uneven terrain, keep any ground-adjacent foot pinned to its
+				// tread instead of sinking downward with COM (while leaving high swing legs untouched!).
+				if (hasTerrainZ && _pelvisDrop > 0.004f) {
+					if (proxL > 0.25f || std::abs(effTerrainDeltaL) > 0.002f) shouldSolveL = true;
+					if (proxR > 0.25f || std::abs(effTerrainDeltaR) > 0.002f) shouldSolveR = true;
+				}
 			}
 
-			// 4. Solve analytical 2-bone leg IK strictly for locked stance legs (and ground-proximal stride warps),
-			//    leaving unlocked mid-air swing legs 100% pure untouched UE 5.8 GASP mocap FK!
+			// 5. Solve analytical 2-bone leg IK in one unified pass for Foot-Lock + Stride + Terrain.
 			if (shouldSolveL) {
-				SolveTwoBoneLeg(a_ioPose, a_left, targetL);
+				SolveTwoBoneLeg(a_ioPose, a_left, targetL, hasTiltL ? ankleTiltQL : nullptr);
 			}
 			if (shouldSolveR) {
-				SolveTwoBoneLeg(a_ioPose, a_right, targetR);
+				SolveTwoBoneLeg(a_ioPose, a_right, targetR, hasTiltR ? ankleTiltQR : nullptr);
 			}
 
 			dbg.lockWeightL = effWeightL;
 			dbg.lockWeightR = effWeightR;
 			dbg.strideScale = _strideScale;
 			dbg.pelvisDrop = _pelvisDrop;
+			dbg.terrainOffL = effTerrainDeltaL;
+			dbg.terrainOffR = effTerrainDeltaR;
 			dbg.lockedL = _feet[0].locked;
 			dbg.lockedR = _feet[1].locked;
 			return dbg;
@@ -401,7 +560,10 @@ namespace OSF::Locomotion::Animation
 			bool          hasReleaseOffset = false;
 			bool          softReleasePending = false;
 			bool          awaitingLift = false;  // prevents instant re-pin teleport after tether break or clip switch
+			bool          hasTerrain = false;
 			float         weight = 0.0f;
+			float         terrainZ = 0.0f;
+			RigMath::Vec3 terrainNormal{ 0.0f, 0.0f, 1.0f };
 			RigMath::Vec3 worldPin{};
 			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band!)
 		};

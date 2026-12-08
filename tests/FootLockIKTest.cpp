@@ -361,6 +361,91 @@ namespace
 				Check(warp_detail::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) > 0.20f,
 					"Right turn rotates C_Head forward vector RIGHT in real Starfield FK");
 			}
+
+			// 9. Native Terrain Foot Placement IK (stair step-split, 22-deg ramp ankle tilt, and flat-ground no-op):
+			{
+				const LegFkSnapshot baseL = ComputeLegFk(basePose, left);
+				const LegFkSnapshot baseR = ComputeLegFk(basePose, right);
+
+				// 9a. Standing split across a 24 cm stair riser: L on upper tread (+0.02 m), R on lower tread (-0.22 m).
+				//     COM must drop cleanly so R reaches the lower step, L stays planted on the upper step with
+				//     bent knee, and both feet land within 3 mm of their exact stair tread heights!
+				{
+					FootLockController ctrlStair;
+					Transform aw{};
+					TerrainInput stair{};
+					stair.left = { true, +0.02f, { 0.0f, 0.0f, 1.0f } };
+					stair.right = { true, -0.22f, { 0.0f, 0.0f, 1.0f } };
+
+					auto pose = basePose;
+					FootLockController::DebugState dbg{};
+					for (int s = 0; s < 30; ++s) {
+						pose = basePose;
+						dbg = ctrlStair.Apply(pose, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f }, stair);
+					}
+					const LegFkSnapshot fkL = ComputeLegFk(pose, left);
+					const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+					const float errL = std::abs(fkL.footPos.z - (baseL.footPos.z + 0.02f));
+					const float errR = std::abs(fkR.footPos.z - (baseR.footPos.z - 0.22f));
+					std::printf("  TerrainIK stair split (+2cm / -22cm): pelvisDrop=%.1f cm, errL=%.2f mm, errR=%.2f mm\n",
+						dbg.pelvisDrop * 100.0f, errL * 1000.0f, errR * 1000.0f);
+					Check(dbg.pelvisDrop > 0.18f && dbg.pelvisDrop < 0.26f, "Stair split drops COM smoothly to reach lower step");
+					Check(errL < 0.003f, "Upper stair foot stays planted within 3 mm (does not sink with COM!)");
+					Check(errR < 0.003f, "Lower stair foot reaches lower tread within 3 mm");
+					Check(fkL.calfPos.y > fkL.thighPos.y && fkR.calfPos.y > fkR.thighPos.y,
+						"Both knees bend naturally forward (+Y) on uneven stair split");
+				}
+
+				// 9b. 22-deg uphill ramp ankle alignment: surface normal (0, -sin(22d), cos(22d)) must tilt
+				//     both foot soles to align with the ramp normal within 2 deg (toes pitched up +22 deg!).
+				{
+					FootLockController ctrlRamp;
+					Transform aw{};
+					const float rad22 = 22.0f * 0.0174532925f;
+					const Vec3 rampN{ 0.0f, -std::sin(rad22), std::cos(rad22) };
+					TerrainInput ramp{};
+					ramp.left = { true, 0.0f, rampN };
+					ramp.right = { true, 0.0f, rampN };
+
+					auto pose = basePose;
+					for (int s = 0; s < 30; ++s) {
+						pose = basePose;
+						ctrlRamp.Apply(pose, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f }, ramp);
+					}
+					const LegFkSnapshot fkL = ComputeLegFk(pose, left);
+					const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+					// Recover foot-local vector that pointed actor +Z in basePose, then check where it points now.
+					auto measureSoleNormal = [](const float baseFootW[4], const float tiltedFootW[4]) {
+						float invBase[4];
+						ik_detail::QuatConj(baseFootW, invBase);
+						const Vec3 soleLocalUp = ik_detail::QuatRotate(invBase, { 0.0f, 0.0f, 1.0f });
+						return ik_detail::QuatRotate(tiltedFootW, soleLocalUp);
+					};
+					const Vec3 soleNL = measureSoleNormal(baseL.footRot, fkL.footRot);
+					const Vec3 soleNR = measureSoleNormal(baseR.footRot, fkR.footRot);
+					const float errDegL = std::acos(std::clamp(Dot(soleNL, rampN), -1.0f, 1.0f)) * 57.29578f;
+					const float errDegR = std::acos(std::clamp(Dot(soleNR, rampN), -1.0f, 1.0f)) * 57.29578f;
+					std::printf("  TerrainIK 22-deg ramp ankle tilt: errL=%.2f deg, errR=%.2f deg (soleY=%.3f)\n",
+						errDegL, errDegR, soleNL.y);
+					Check(errDegL < 2.0f && errDegR < 2.0f, "22-deg uphill ramp tilts both L/R ankles flush with surface normal");
+					Check(soleNL.y < -0.35f && soleNR.y < -0.35f, "Uphill ramp ankle tilt pitches toes UP the ramp (normal -Y)");
+				}
+
+				// 9c. Live valid flat-ground raycast (groundLocalZ=0, normal=(0,0,1)) leaves mid-air swing leg
+				//     100% pure untouched GASP FK (zero regression vs empty TerrainInput!).
+				{
+					FootLockController ctrlFlat;
+					Transform aw{};
+					TerrainInput flat{};
+					flat.left = { true, 0.0f, { 0.0f, 0.0f, 1.0f } };
+					flat.right = { true, 0.0f, { 0.0f, 0.0f, 1.0f } };
+					auto pose = basePose;
+					ctrlFlat.Apply(pose, left, right, aw, 0.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f }, flat);
+					const LegFkSnapshot afterL = ComputeLegFk(pose, left);
+					Check(Length(afterL.footPos - baseL.footPos) < 1e-4f,
+						"Valid flat-ground terrain raycast leaves unlocked running swing legs 100% pure GASP FK");
+				}
+			}
 		}
 	}
 }
