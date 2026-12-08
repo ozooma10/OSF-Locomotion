@@ -2355,7 +2355,7 @@ namespace
 					const std::uint32_t g = clip.startFrameIndex + f;
 					const float cost = std::max(0.0f, MotionMatcher::ScoreFrame(
 						db.frames[g], a_q, w, clip.isLoop, isRev, clip.turnDir, isStop,
-						clip.gait == ClipGait::kIdle) + tBias);
+						clip.gait == ClipGait::kIdle, clip.isStart) + tBias);
 					if (cost < bestCost) {
 						bestCost = cost;
 						best.clipIndex = static_cast<std::uint16_t>(c);
@@ -2368,7 +2368,12 @@ namespace
 			return best;
 		};
 
-		// Test steady jog, stop, 180-deg reversal, and stationary idle (0.0 traj weight) queries.
+		// Test steady jog, start, stop, 180-deg reversal, and stationary idle (0.0 traj weight) queries.
+		QueryFeatures qStart = qCombined;
+		qStart.smoothedSpeedXY = 0.2f;
+		qStart.actualSpeedXY = 0.2f;
+		qStart.desiredSpeedXY = 3.75f;
+
 		QueryFeatures qStop = qCombined;
 		qStop.desiredSpeedXY = 0.0f;
 		qStop.smoothedSpeedXY = 3.2f;
@@ -2386,13 +2391,53 @@ namespace
 		qIdle.smoothedSpeedXY = 0.05f;
 		qIdle.actualSpeedXY = 0.05f;
 
-		for (const auto& q : { qCombined, qStop, qRev, qIdle }) {
+		for (const auto& q : { qCombined, qStart, qStop, qRev, qIdle }) {
 			const auto fastRes = MotionMatcher::Search(db, q, -1, 0, true, w);
 			const auto refRes = bruteWinner(q);
 			Check(fastRes.clipIndex == refRes.clipIndex &&
 			      fastRes.localFrame == refRes.localFrame &&
 			      Near(fastRes.cost, refRes.cost, 1e-4f),
 				"Hoisted early-out MotionMatcher::Search matches brute-force ScoreFrame exactly");
+		}
+
+		// 3b. Verify mmdb v3 baked UE 5.8 PoseSearchExcludeFromDatabase + BlockTransition entry windows
+		//     and +1.0s trajectory horizon across the full 114-clip database.
+		{
+			int bakedCount = 0;
+			bool checkedReface = false, checkedTurn90 = false, checkedCrouchStop = false, checkedRunLoop = false;
+			for (const auto& c : db.clips) {
+				if (c.hasBakedEntryWindow) ++bakedCount;
+				std::uint32_t s = 0u, e = 0u;
+				MotionMatcher::EntryFrameWindow(c, false, w, s, e);
+				if (c.name == "M_Relaxed_Run_Reface_Start_090_L_Lfoot") {
+					Check(c.hasBakedEntryWindow && s == 0u && e == 5u,
+						"mmdb v3 bakes exact [0, 5) UE 5.8 entry window for Run_Reface_Start_090_L_Lfoot");
+					checkedReface = true;
+				} else if (c.name == "M_Relaxed_Run_Turn_L_090_Lfoot") {
+					Check(c.hasBakedEntryWindow && s == 20u && e == 28u,
+						"mmdb v3 bakes exact [20, 28) UE 5.8 entry window for Run_Turn_L_090_Lfoot");
+					checkedTurn90 = true;
+				} else if (c.name == "M_Relaxed_Crouch_Stop_F_Lfoot") {
+					Check(c.hasBakedEntryWindow && s == 50u && e == 63u,
+						"mmdb v3 bakes exact [50, 63) UE 5.8 entry window for Crouch_Stop_F_Lfoot");
+					checkedCrouchStop = true;
+				} else if (c.name == "M_Relaxed_Run_Loop_F") {
+					Check(c.hasBakedEntryWindow && s == 0u && e == 25u,
+						"mmdb v3 bakes exact [0, 25) single-stride UE 5.8 entry window for Run_Loop_F");
+					const auto& f0 = db.frames[c.startFrameIndex];
+					Check(f0.trajPosXY[4][1] > f0.trajPosXY[3][1] + 1.2f,
+						"mmdb v3 stores +1.0s trajectory horizon extending past +0.6s");
+					checkedRunLoop = true;
+				}
+			}
+			const float d06 = std::hypot(qCombined.trajPosXY[3][0], qCombined.trajPosXY[3][1]);
+			const float d10 = std::hypot(qCombined.trajPosXY[4][0], qCombined.trajPosXY[4][1]);
+			std::printf("  mmdb v3 baked entry windows: %d/%zu clips | +1.0s dist=%.2fm (vs +0.6s %.2fm)\n",
+				bakedCount, db.clips.size(), d10, d06);
+			Check(bakedCount >= 100 && checkedReface && checkedTurn90 && checkedCrouchStop && checkedRunLoop,
+				"All UE 5.8 PoseSearch entry windows and +1.0s trajectory horizon verified");
+			Check(d10 > d06 + 1.0f,
+				"TrajectoryPredictor rolls out +1.0s horizon cleanly past +0.6s");
 		}
 
 		// 4. UE 5.8 IsMoving micro-tap hysteresis & PSS_Relaxed_Idle (0.0 trajectory weight):

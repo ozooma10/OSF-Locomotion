@@ -14,8 +14,8 @@ namespace OSF::Locomotion::Matching
 {
 	struct MatchWeights
 	{
-		float trajPos[kMmdbTrajSamples]{ 2.5f, 3.5f, 5.0f, 4.0f };
-		float trajDir[kMmdbTrajSamples]{ 0.5f, 1.2f, 1.8f, 1.5f };
+		float trajPos[kMmdbTrajSamples]{ 2.5f, 3.5f, 5.0f, 4.0f, 3.0f };
+		float trajDir[kMmdbTrajSamples]{ 0.5f, 1.2f, 1.8f, 1.5f, 1.2f };
 		float futureDisp = 8.0f;       // matches (trajPos[3] - trajPos[2]) -> separates Stop vs Walk vs Pivot cleanly
 		float rootSpeed = 0.50f;       // matches current clip rootSpeedXY to actual capsule speed
 		float footPos = 1.8f;          // meters^2 (std ~0.3m) -> picks Lfoot vs Rfoot cleanly
@@ -56,7 +56,8 @@ namespace OSF::Locomotion::Matching
 			bool                 a_candIsTurn180Entry = false,
 			std::int8_t          a_candTurnDir = 0,
 			bool                 a_candIsStopEntry = false,
-			bool                 a_candIsIdle = false) noexcept
+			bool                 a_candIsIdle = false,
+			bool                 a_candIsStartEntry = false) noexcept
 		{
 			auto sq3 = [](const float a[3], const float b[3]) noexcept {
 				const float dx = a[0] - b[0];
@@ -65,15 +66,16 @@ namespace OSF::Locomotion::Matching
 				return dx * dx + dy * dy + dz * dz;
 			};
 
-			// On 180-deg reversal entry, L_Lfoot vs L_Rfoot variants have different mocap yaw-onset
-			// timings (early pivot vs apex pivot) and 3-frame braking offsets while executing the same
-			// 180-deg turn. Prioritize foot-phase continuity + turn-sign consistency with SmoothMover
-			// over synthetic intermediate trajDir angles so feet never snap 1.0-1.4m across the body!
-			// For stationary Idle clips (< 0.25 m/s), match UE 5.8 PSS_Relaxed_Idle (0.0 trajectory weight)
-			// so Stop -> Idle handoff and idle settling pick the closest foot/hips pose with zero past-traj noise.
+			// Per-state UE 5.8 PSS_Relaxed_* schema weighting:
+			//   - Idle (< 0.25 m/s): 0.0 trajectory weight (pure pose continuity).
+			//   - Pivots (Turn_180 entry): prioritize foot-phase continuity + turn-sign consistency.
+			//   - Stops (Stop entry): emphasize foot phase + full +1.0s deceleration curve.
+			//   - Starts (Start / Reface_Start entry): elevated trajectory weight (UE 5.8 PSS_Relaxed_Starts)
+			//     for crisp Start_F vs Reface_Start_090 vs Reface_Start_180 separation.
 			const bool revEntry = a_candIsTurn180Entry && (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
 			const bool idlePoseOnly = a_candIsIdle && (a_q.desiredSpeedXY < 0.15f) && (a_q.actualSpeedXY < 0.25f);
-			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (a_candIsStopEntry ? 0.50f : 1.0f));
+			const bool startTrajBoost = a_candIsStartEntry && (a_q.desiredSpeedXY > 0.5f);
+			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (a_candIsStopEntry ? 0.50f : (startTrajBoost ? 1.35f : 1.0f)));
 			const float tdScale = (revEntry || idlePoseOnly) ? 0.0f : 1.0f;
 			const float fpScale = revEntry ? 3.5f : (a_candIsStopEntry ? 2.5f : 1.0f);
 			const float fvScale = revEntry ? 2.0f : 1.0f;
@@ -181,7 +183,9 @@ namespace OSF::Locomotion::Matching
 			std::uint32_t&       a_outEnd) noexcept
 		{
 			const bool slowTurn = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
-			a_outStart = slowTurn ? 38u : ((a_clip.gait == ClipGait::kSprint) ? 17u : 22u);
+			a_outStart = a_clip.hasBakedEntryWindow
+				? a_clip.entryStartFrame
+				: (slowTurn ? 38u : ((a_clip.gait == ClipGait::kSprint) ? 17u : 22u));
 			if (slowTurn) {
 				a_outEnd = 68u;
 			} else if (a_clip.gait == ClipGait::kSprint) {
@@ -194,7 +198,8 @@ namespace OSF::Locomotion::Matching
 		}
 
 		// Single source of truth for allowed candidate entry frame range [a_outStart, a_outEnd)
-		// when switching into a clip (prevents entering Start/Turn/Stop/Transition prefix or tail frames).
+		// when switching into a clip. Uses exact UE 5.8 baked PoseSearchExcludeFromDatabase +
+		// PoseSearchBlockTransition windows when present (mmdb v3), with legacy fallback for v1/v2.
 		static void EntryFrameWindow(
 			const ClipEntry&    a_clip,
 			bool                a_isCurrentClip,
@@ -209,6 +214,11 @@ namespace OSF::Locomotion::Matching
 					? a_clip.frameCount - a_w.nonLoopEntryMarginFrames
 					: 1u);
 			if (a_isCurrentClip) {
+				return;
+			}
+			if (a_clip.hasBakedEntryWindow && a_clip.frameCount > 0u) {
+				a_outStart = std::min<std::uint32_t>(a_clip.entryStartFrame, a_clip.frameCount - 1u);
+				a_outEnd = std::clamp<std::uint32_t>(a_clip.entryEndFrame, a_outStart + 1u, a_clip.frameCount);
 				return;
 			}
 			const auto clampStart = [&](std::uint32_t s) noexcept {
@@ -261,9 +271,14 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 			const bool slowTurn = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
-			const std::uint32_t postApexStart = slowTurn ? 50u : ((a_clip.gait == ClipGait::kSprint) ? 33u : 36u);
+			const std::uint32_t postApexStart = slowTurn
+				? 50u
+				: std::max<std::uint32_t>((a_clip.gait == ClipGait::kSprint) ? 37u : 36u, a_clip.apexFrame + 4u);
 			if (a_curFrame >= postApexStart) {
-				if (a_q.turnAngleRad > 1.75f) {
+				const bool sameActiveReversal =
+					a_q.inReversal &&
+					(a_q.turnDirHint == 0 || a_clip.turnDir == 0 || a_q.turnDirHint == a_clip.turnDir);
+				if (a_q.turnAngleRad > 1.75f && (!sameActiveReversal || a_curFrame >= postApexStart + 6u)) {
 					return true;
 				}
 				if (!a_q.inReversal && a_q.trajPosXY[2][1] < -0.10f) {
@@ -757,10 +772,12 @@ namespace OSF::Locomotion::Matching
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
 				const bool isTurn180Entry = clip.isTurn && clip.isTurn180 && (static_cast<std::int32_t>(c) != a_currentClip);
 				const bool isStopEntry = clip.isStop && (static_cast<std::int32_t>(c) != a_currentClip) && (a_query.desiredSpeedXY < 0.15f);
+				const bool isStartEntry = clip.isStart && (static_cast<std::int32_t>(c) != a_currentClip || selfStartRewind);
 				const bool revEntry = isTurn180Entry && qCtx.sharpRev180;
 				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && (a_query.desiredSpeedXY < 0.15f) && (a_query.actualSpeedXY < 0.25f);
+				const bool startTrajBoost = isStartEntry && (a_query.desiredSpeedXY > 0.5f);
 
-				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.50f : 1.0f));
+				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.50f : (startTrajBoost ? 1.35f : 1.0f)));
 				const bool  useTrajDir = !revEntry && !idlePoseOnly;
 				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 2.5f : 1.0f);
 				const float fvScale = revEntry ? 2.0f : 1.0f;
@@ -769,6 +786,7 @@ namespace OSF::Locomotion::Matching
 				const float wTp1 = a_w.trajPos[1] * tpScale;
 				const float wTp2 = a_w.trajPos[2] * tpScale;
 				const float wTp3 = a_w.trajPos[3] * tpScale;
+				const float wTp4 = a_w.trajPos[4] * tpScale;
 				const float wFd = a_w.futureDisp * tpScale;
 				const float wFp = a_w.footPos * fpScale;
 				const float wFv = a_w.footVel * fvScale;
@@ -816,10 +834,13 @@ namespace OSF::Locomotion::Matching
 						const float py2 = cand.trajPosXY[2][1] - a_query.trajPosXY[2][1];
 						const float px3 = cand.trajPosXY[3][0] - a_query.trajPosXY[3][0];
 						const float py3 = cand.trajPosXY[3][1] - a_query.trajPosXY[3][1];
+						const float px4 = cand.trajPosXY[4][0] - a_query.trajPosXY[4][0];
+						const float py4 = cand.trajPosXY[4][1] - a_query.trajPosXY[4][1];
 						partial += wTp0 * (px0 * px0 + py0 * py0)
 						         + wTp1 * (px1 * px1 + py1 * py1)
 						         + wTp2 * (px2 * px2 + py2 * py2)
-						         + wTp3 * (px3 * px3 + py3 * py3);
+						         + wTp3 * (px3 * px3 + py3 * py3)
+						         + wTp4 * (px4 * px4 + py4 * py4);
 					}
 					if (useTrajDir) {
 						const float dx0 = cand.trajDirXY[0][0] - a_query.trajDirXY[0][0];
@@ -830,10 +851,13 @@ namespace OSF::Locomotion::Matching
 						const float dy2 = cand.trajDirXY[2][1] - a_query.trajDirXY[2][1];
 						const float dx3 = cand.trajDirXY[3][0] - a_query.trajDirXY[3][0];
 						const float dy3 = cand.trajDirXY[3][1] - a_query.trajDirXY[3][1];
+						const float dx4 = cand.trajDirXY[4][0] - a_query.trajDirXY[4][0];
+						const float dy4 = cand.trajDirXY[4][1] - a_query.trajDirXY[4][1];
 						partial += a_w.trajDir[0] * (dx0 * dx0 + dy0 * dy0)
 						         + a_w.trajDir[1] * (dx1 * dx1 + dy1 * dy1)
 						         + a_w.trajDir[2] * (dx2 * dx2 + dy2 * dy2)
-						         + a_w.trajDir[3] * (dx3 * dx3 + dy3 * dy3);
+						         + a_w.trajDir[3] * (dx3 * dx3 + dy3 * dy3)
+						         + a_w.trajDir[4] * (dx4 * dx4 + dy4 * dy4);
 					}
 					{
 						const float ddx = (cand.trajPosXY[3][0] - cand.trajPosXY[2][0]) - qCtx.qDispX;

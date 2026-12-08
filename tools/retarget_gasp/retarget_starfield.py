@@ -202,7 +202,7 @@ AXIAL_TWIST_BONES = {
     "C_Neck_Twist",
 }
 
-TRAJ_OFFSETS_SEC: Tuple[float, float, float, float] = (-0.2, 0.2, 0.4, 0.6)
+TRAJ_OFFSETS_SEC: Tuple[float, float, float, float, float] = (-0.2, 0.2, 0.4, 0.6, 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -520,8 +520,8 @@ class MmdbFrame:
     l_foot_vel: Vec3
     r_foot_vel: Vec3
     hips_vel: Vec3
-    traj_pos_xy: List[Tuple[float, float]]   # len 4: offsets (-0.2, +0.2, +0.4, +0.6)s
-    traj_dir_xy: List[Tuple[float, float]]   # len 4: unit actor-local forward XY
+    traj_pos_xy: List[Tuple[float, float]]   # len 5: offsets (-0.2, +0.2, +0.4, +0.6, +1.0)s
+    traj_dir_xy: List[Tuple[float, float]]   # len 5: unit actor-local forward XY
     root_speed_xy: float
     root_yaw_rate: float
     contact_l: float
@@ -548,6 +548,7 @@ class RetargetedClip:
     min_foot_z: float
     max_foot_z: float
     peak_root_speed: float
+    entry_window: Optional[Tuple[int, int]] = None
 
 
 def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, is_loop: bool = False) -> RetargetedClip:
@@ -1084,6 +1085,7 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         min_foot_z=min_foot_z,
         max_foot_z=max_foot_z,
         peak_root_speed=peak_root_speed,
+        entry_window=clip.entry_window,
     )
 
 
@@ -1263,15 +1265,15 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
 
 
 # ---------------------------------------------------------------------------
-# Binary .mmdb v2 writer (direct zero-parse runtime load for OSF Locomotion C++)
+# Binary .mmdb v3 writer (direct zero-parse runtime load for OSF Locomotion C++)
 # ---------------------------------------------------------------------------
 # Layout:
 #   Header (24 bytes):
 #     char[4] magic = "MMDB"
-#     u32 version = 2
+#     u32 version = 3
 #     u32 clipCount
 #     u32 totalFrameCount
-#     u32 frameStrideBytes = 148 (37 float32s)
+#     u32 frameStrideBytes = 164 (41 float32s)
 #     u32 reserved = 0
 #   ClipEntry[clipCount] (each 144 bytes):
 #     char[64] name (NUL-terminated)
@@ -1279,16 +1281,20 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
 #     f32      fps
 #     u32      frameCount
 #     u32      startFrameIndex
-#     u32      flags (bit 0 = isLoop)
-#   Frame[totalFrameCount] (each 37 float32s = 148 bytes):
+#     u32      flags:
+#                bit 0      = isLoop
+#                bit 1      = hasBakedEntryWindow (UE 5.8 ExcludeFromDatabase + BlockTransition)
+#                bits 8..19 = entryStartFrame (0..4095)
+#                bits 20..31= entryEndFrame   (0..4095)
+#   Frame[totalFrameCount] (each 41 float32s = 164 bytes):
 #     lFootLocal[3], rFootLocal[3], lFootVel[3], rFootVel[3], hipsVel[3],
-#     trajPos[4][2], trajDir[4][2],
+#     trajPos[5][2], trajDir[5][2],
 #     rootSpeedXY, rootYawRate, contactL, contactR,
 #     enableWarping, disableAdditiveLeans
 
 MMDB_MAGIC = b"MMDB"
-MMDB_VERSION = 2
-MMDB_FRAME_FLOATS = 37
+MMDB_VERSION = 3
+MMDB_FRAME_FLOATS = 41
 MMDB_FRAME_STRIDE = MMDB_FRAME_FLOATS * 4
 
 
@@ -1309,6 +1315,10 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
     cursor = 0
     for clip, glb_rel in clips:
         flags = 1 if clip.is_loop else 0
+        if clip.entry_window is not None:
+            es = max(0, min(4095, int(clip.entry_window[0])))
+            ee = max(es + 1, min(4095, int(clip.entry_window[1])))
+            flags |= 0x02 | (es << 8) | (ee << 20)
         clip_entries.extend(_fixed_ascii(clip.name, 64))
         clip_entries.extend(_fixed_ascii(glb_rel, 64))
         clip_entries.extend(struct.pack("<fIII", clip.fps, clip.num_frames, cursor, flags))
@@ -1324,10 +1334,12 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
                 fr.traj_pos_xy[1][0], fr.traj_pos_xy[1][1],
                 fr.traj_pos_xy[2][0], fr.traj_pos_xy[2][1],
                 fr.traj_pos_xy[3][0], fr.traj_pos_xy[3][1],
+                fr.traj_pos_xy[4][0], fr.traj_pos_xy[4][1],
                 fr.traj_dir_xy[0][0], fr.traj_dir_xy[0][1],
                 fr.traj_dir_xy[1][0], fr.traj_dir_xy[1][1],
                 fr.traj_dir_xy[2][0], fr.traj_dir_xy[2][1],
                 fr.traj_dir_xy[3][0], fr.traj_dir_xy[3][1],
+                fr.traj_dir_xy[4][0], fr.traj_dir_xy[4][1],
                 fr.root_speed_xy,
                 fr.root_yaw_rate,
                 fr.contact_l,
@@ -1338,7 +1350,7 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
             assert len(vals) == MMDB_FRAME_FLOATS
             frame_blob.extend(struct.pack(f"<{MMDB_FRAME_FLOATS}f", *vals))
 
-        summary_clips.append({
+        entry_summary = {
             "name": clip.name,
             "glb": glb_rel,
             "fps": clip.fps,
@@ -1349,7 +1361,10 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
             "peakRootSpeedMps": round(clip.peak_root_speed, 3),
             "minFootZ": round(clip.min_foot_z, 4),
             "maxFootZ": round(clip.max_foot_z, 4),
-        })
+        }
+        if clip.entry_window is not None:
+            entry_summary["entryWindow"] = [int(clip.entry_window[0]), int(clip.entry_window[1])]
+        summary_clips.append(entry_summary)
         cursor += clip.num_frames
 
     header = struct.pack("<4sIIIII", MMDB_MAGIC, MMDB_VERSION, len(clips), total_frames, MMDB_FRAME_STRIDE, 0)

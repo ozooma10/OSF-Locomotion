@@ -352,6 +352,100 @@ class GaspClip:
     local_rot_rh: List[List[Quat]]
     # Authored scalar curves (e.g. 'contact_l', 'contact_r', 'enable_warping') sampled per frame
     curves: Dict[str, List[float]] = field(default_factory=dict)
+    # Authored UE 5.8 PoseSearch valid entry window [start, end) from ExcludeFromDatabase & BlockTransition notifies
+    entry_window: Optional[Tuple[int, int]] = None
+
+
+def _extract_pose_search_entry_window(
+    pkg: UAssetPackage, stem: str, fps: float, num_frames: int
+) -> Optional[Tuple[int, int]]:
+    """Extracts the contiguous valid entry frame range [start, end) from UE 5.8
+    AnimNotifyState_PoseSearchExcludeFromDatabase and PoseSearchBlockTransition notifies."""
+    if num_frames <= 1 or fps <= 0.0:
+        return None
+    seq_exports = [e for e in pkg.exports if e[0] == stem]
+    if not seq_exports:
+        return None
+    _, off, sz = seq_exports[0]
+    blob = pkg.data[off:off + sz]
+    n2i, names = pkg.name_to_idx, pkg.names
+    if "Notifies" not in n2i:
+        return None
+    pos = blob.find(struct.pack("<II", n2i["Notifies"], 0))
+    if pos < 0:
+        return None
+    cur = pos + 8
+    ti, _ = struct.unpack_from("<II", blob, cur); cur += 8
+    if ti >= len(names) or names[ti] != "ArrayProperty":
+        return None
+    cur = _skip_type_params(blob, cur)
+    arr_sz = struct.unpack_from("<i", blob, cur)[0]; cur += 4
+    fl = blob[cur]; cur += 1
+    if fl & 0x01:
+        cur += 4
+    if fl & 0x02:
+        cur += 16
+    arr_end = cur + arr_sz
+    cnt = struct.unpack_from("<I", blob, cur)[0]; cur += 4
+
+    intervals: List[Tuple[float, float]] = []
+    for _ in range(cnt):
+        if cur >= arr_end:
+            break
+        nname = ""
+        ncls = ""
+        start_t: Optional[float] = None
+        dur = 0.0
+        while cur < arr_end:
+            ni, _ = struct.unpack_from("<II", blob, cur); cur += 8
+            pn = names[ni]
+            if pn == "None":
+                break
+            pti, _ = struct.unpack_from("<II", blob, cur); cur += 8
+            ptn = names[pti]
+            cur = _skip_type_params(blob, cur)
+            psz = struct.unpack_from("<i", blob, cur)[0]; cur += 4
+            pf = blob[cur]; cur += 1
+            if pf & 0x01:
+                cur += 4
+            if pf & 0x02:
+                cur += 16
+            if ptn == "NameProperty" and pn == "NotifyName":
+                vi, _ = struct.unpack_from("<II", blob, cur)
+                if vi < len(names):
+                    nname = names[vi]
+            elif ptn == "FloatProperty" and pn == "LinkValue" and psz == 4:
+                start_t = struct.unpack_from("<f", blob, cur)[0]
+            elif ptn == "FloatProperty" and pn == "Duration" and psz == 4:
+                dur = struct.unpack_from("<f", blob, cur)[0]
+            elif ptn == "ObjectProperty" and pn == "NotifyStateClass" and psz == 4:
+                oi = struct.unpack_from("<i", blob, cur)[0]
+                if oi > 0 and oi - 1 < len(pkg.exports):
+                    ncls = pkg.exports[oi - 1][0]
+            cur += psz
+        if any(k in ncls or k in nname for k in ("PoseSearchExcludeFromDatabase", "PoseSearchBlockTransition")):
+            t0 = start_t if start_t is not None else 0.0
+            intervals.append((t0, t0 + max(0.0, dur)))
+
+    if not intervals:
+        return None
+
+    dur_sec = float(num_frames - 1) / fps
+    allowed = [True] * num_frames
+    for t0, t1 in intervals:
+        f0 = max(0, int(round(t0 * fps)))
+        f1 = num_frames if t1 >= dur_sec - 0.5 / fps else min(num_frames, int(round(t1 * fps)))
+        for f in range(f0, f1):
+            allowed[f] = False
+
+    # Pick the primary valid entry run (ignoring any 1-4 frame trailing rounding sliver at clip end).
+    for i in range(num_frames):
+        if allowed[i]:
+            j = i
+            while j < num_frames and allowed[j]:
+                j += 1
+            return (i, j)
+    return None
 
 
 def load_gasp_clip(path: str | Path, skeleton: UefnSkeleton) -> GaspClip:
@@ -421,6 +515,8 @@ def load_gasp_clip(path: str | Path, skeleton: UefnSkeleton) -> GaspClip:
         if pc is not None:
             curves[cname] = [pc.sample_time(float(f) / fps, 0.0) for f in range(num_frames)]
 
+    entry_window = _extract_pose_search_entry_window(pkg, pkg.path.stem, fps, num_frames)
+
     return GaspClip(
         name=pkg.path.stem,
         source_path=pkg.path,
@@ -429,4 +525,5 @@ def load_gasp_clip(path: str | Path, skeleton: UefnSkeleton) -> GaspClip:
         local_pos_rh_m=local_pos_rh_m,
         local_rot_rh=local_rot_rh,
         curves=curves,
+        entry_window=entry_window,
     )

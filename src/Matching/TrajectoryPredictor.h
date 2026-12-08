@@ -15,7 +15,7 @@
 
 namespace OSF::Locomotion::Matching
 {
-	inline constexpr float kTrajOffsetsSec[kMmdbTrajSamples] = { -0.2f, 0.2f, 0.4f, 0.6f };
+	inline constexpr float kTrajOffsetsSec[kMmdbTrajSamples] = { -0.2f, 0.2f, 0.4f, 0.6f, 1.0f };
 
 	struct QueryFeatures
 	{

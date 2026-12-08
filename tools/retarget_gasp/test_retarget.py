@@ -128,6 +128,12 @@ class GaspIntegrationTests(unittest.TestCase):
         self.assertLess(start_ret.features[3].enable_warping, 0.05)
         self.assertGreater(start_ret.features[25].enable_warping, 0.95)
 
+        # Verify UE 5.8 PoseSearchExcludeFromDatabase + BlockTransition entry windows & +1.0s horizon.
+        self.assertEqual(turn_raw.entry_window, (20, 28))
+        self.assertEqual(start_raw.entry_window, (0, 5))
+        self.assertEqual(len(turn_ret.features[0].traj_pos_xy), 5)
+        self.assertGreater(ret.features[0].traj_pos_xy[4][1], ret.features[0].traj_pos_xy[3][1] + 1.0)
+
     def test_idle_arm_clearance_and_organic_sway(self) -> None:
         sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
         sf = load_starfield_rig(SF_RIG)
