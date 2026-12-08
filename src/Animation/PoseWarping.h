@@ -74,12 +74,14 @@ namespace OSF::Locomotion::Animation
 			float maxOffsetNormalRad = 0.78f;         // ~45 deg max visual yaw offset during starts/idle
 			float accumulateHalfLifeSec = 0.26f;      // gentle elastic yaw convergence toward capsule during turns
 			float interpolateHalfLifeSec = 0.11f;     // smooth yaw release back to 0 during straight/curved cruise
-			float idleHalfLifeSec = 0.18f;            // settle yaw cleanly when standing still
+			float idleHalfLifeSec = 0.09f;            // brisk yaw settle back to capsule heading when idle/stopping
 			// UE 5.8 AnimNode_OffsetRootBone XY translation decoupling parameters:
-			float maxPosOffsetTurnM = 0.22f;          // 22 cm max soft-clamped XY offset during turns/starts/stops
+			float maxPosOffsetTurnM = 0.22f;          // 22 cm max soft-clamped XY offset during turns/starts/braking
 			float maxPosOffsetNormalM = 0.14f;        // 14 cm max soft-clamped XY offset during steady cruise/transitions
-			float posAccumulateHalfLifeSec = 0.14f;   // critically-damped elastic catch-up during transitions (0 overshoot)
-			float posInterpolateHalfLifeSec = 0.09f;  // crisp spring release back to capsule center on steady cruise/idle/Turn_180
+			float maxPosOffsetIdleM = 0.08f;          // 8 cm tighter soft-clamped XY radius when settled in idle
+			float posAccumulateHalfLifeSec = 0.14f;   // critically-damped elastic catch-up during moving transitions
+			float posInterpolateHalfLifeSec = 0.09f;  // smooth spring release back to capsule center during cruise/Turn_180
+			float posIdleStopHalfLifeSec = 0.075f;    // UE 5.8 Get_OffsetRootTranslationHalfLife crisp settle on idle/stops
 		};
 
 		void Reset() noexcept
@@ -94,6 +96,7 @@ namespace OSF::Locomotion::Animation
 			_prevCapX = 0.0f;
 			_prevCapY = 0.0f;
 			_hasPrevPos = false;
+			_activePosLimitM = 0.0f;
 		}
 
 		void SyncCapsuleHeading(float a_capsuleHeadingRad) noexcept
@@ -123,7 +126,8 @@ namespace OSF::Locomotion::Animation
 			OffsetRootMode a_mode,
 			bool           a_allowWideLimit,
 			float          a_dt,
-			const Config&  a_cfg = {}) noexcept
+			const Config&  a_cfg = {},
+			bool           a_isIdleOrStopping = false) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -153,10 +157,10 @@ namespace OSF::Locomotion::Animation
 				const float limit = a_allowWideLimit ? a_cfg.maxOffsetTurnRad : a_cfg.maxOffsetNormalRad;
 				_visualYawOffsetCw = warp_detail::SoftClampKnee(_visualYawOffsetCw, limit * 0.75f, limit);
 			} else {
-				// Cruise/stop (Interpolate mode): track capsule heading cleanly without injecting
-				// artificial drag during continuous mouse-steered curves — just bleed any residual
-				// post-pivot yaw offset smoothly back to 0!
-				const float decay = std::exp(-warp_detail::kLn2 * dt / std::max(0.02f, a_cfg.interpolateHalfLifeSec));
+				// Cruise/stop/idle (Interpolate mode): bleed any residual post-pivot yaw offset cleanly
+				// back to capsule heading, tightening half-life when idle/stopping so stops finish dead-square.
+				const float hl = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
+				const float decay = std::exp(-warp_detail::kLn2 * dt / std::max(0.02f, hl));
 				_visualYawOffsetCw *= decay;
 				_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -a_cfg.maxOffsetNormalRad, a_cfg.maxOffsetNormalRad);
 				if (std::abs(_visualYawOffsetCw) < 1e-4f) {
@@ -170,6 +174,8 @@ namespace OSF::Locomotion::Animation
 		// translation mode). Absorbs residual speed differences between capsule motion and clip root
 		// speed into a critically-damped world-space root offset so planted feet stay locked instead
 		// of sliding, while never pushing the mesh forward into solid walls when the capsule is blocked.
+		// When a_isIdleOrStopping is true (UE 5.8 Get_OffsetRootTranslationHalfLife), tightens the
+		// critically-damped half-life so stops settle dead-center on the capsule without lingering lag.
 		float UpdateTranslation(
 			float          a_capX,
 			float          a_capY,
@@ -178,7 +184,8 @@ namespace OSF::Locomotion::Animation
 			OffsetRootMode a_mode,
 			bool           a_allowWideLimit,
 			float          a_dt,
-			const Config&  a_cfg = {}) noexcept
+			const Config&  a_cfg = {},
+			bool           a_isIdleOrStopping = false) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (!std::isfinite(a_capX) || !std::isfinite(a_capY)) {
@@ -203,6 +210,7 @@ namespace OSF::Locomotion::Animation
 				_worldPosOffY = 0.0f;
 				_worldPosVelX = 0.0f;
 				_worldPosVelY = 0.0f;
+				_activePosLimitM = 0.0f;
 				return 0.0f;
 			}
 
@@ -216,17 +224,28 @@ namespace OSF::Locomotion::Animation
 					_worldPosOffX += dCapX * invCap * deltaDist;
 					_worldPosOffY += dCapY * invCap * deltaDist;
 				}
-				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, a_cfg.posAccumulateHalfLifeSec, dt);
-				warp_detail::DecayCriticallyDamped(_worldPosOffY, _worldPosVelY, a_cfg.posAccumulateHalfLifeSec, dt);
+				const float hl = a_isIdleOrStopping ? a_cfg.posIdleStopHalfLifeSec : a_cfg.posAccumulateHalfLifeSec;
+				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, hl, dt);
+				warp_detail::DecayCriticallyDamped(_worldPosOffY, _worldPosVelY, hl, dt);
 			} else if (dt > 1e-5f) {
-				// Steady cruise / idle (Interpolate mode): bleed any residual offset cleanly to (0, 0).
-				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, a_cfg.posInterpolateHalfLifeSec, dt);
-				warp_detail::DecayCriticallyDamped(_worldPosOffY, _worldPosVelY, a_cfg.posInterpolateHalfLifeSec, dt);
+				// Steady cruise / idle / settled stop (Interpolate mode): bleed any residual offset cleanly to (0, 0).
+				const float hl = a_isIdleOrStopping ? a_cfg.posIdleStopHalfLifeSec : a_cfg.posInterpolateHalfLifeSec;
+				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, hl, dt);
+				warp_detail::DecayCriticallyDamped(_worldPosOffY, _worldPosVelY, hl, dt);
 			}
 
-			// Radial C1-continuous soft-knee clamp so the visual root never wanders far from the Havok capsule
-			// and never jumps backward when crossing the knee boundary.
-			const float limit = a_allowWideLimit ? a_cfg.maxPosOffsetTurnM : a_cfg.maxPosOffsetNormalM;
+			// Radial C1-continuous soft-knee clamp with smooth downward limit contraction so
+			// leaving a wide-limit turn/stop into cruise/idle never causes a 1-frame snap.
+			const float targetLimit = a_allowWideLimit
+				? a_cfg.maxPosOffsetTurnM
+				: (a_isIdleOrStopping ? a_cfg.maxPosOffsetIdleM : a_cfg.maxPosOffsetNormalM);
+			if (_activePosLimitM <= 1e-4f || targetLimit >= _activePosLimitM) {
+				_activePosLimitM = targetLimit;
+			} else if (dt > 1e-5f) {
+				const float shrinkAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.04f, a_cfg.posIdleStopHalfLifeSec));
+				_activePosLimitM += (targetLimit - _activePosLimitM) * shrinkAlpha;
+			}
+			const float limit = _activePosLimitM;
 			const float mag = warp_detail::FastHypot(_worldPosOffX, _worldPosOffY);
 			if (mag > limit * 0.75f && mag > 1e-5f) {
 				const float clamped = warp_detail::SoftClampKnee(mag, limit * 0.75f, limit);
@@ -307,6 +326,7 @@ namespace OSF::Locomotion::Animation
 		float _prevCapX = 0.0f;
 		float _prevCapY = 0.0f;
 		bool  _hasPrevPos = false;
+		float _activePosLimitM = 0.0f;
 	};
 
 	struct SpineChainIndices

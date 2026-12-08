@@ -316,6 +316,63 @@ namespace
 					Check(orbTp.PosOffsetMagnitude() > 0.05f, "Pre-teleport offset populated");
 					const float afterTp = orbTp.UpdateTranslation(0.0f, 10.0f, 4.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
 					Check(afterTp < 1e-5f, "OffsetRootBone XY resets immediately on > 2 m teleport");
+
+					// 4c. Dynamic UE 5.8 Idle/Stop OffsetRootBone half-life & smooth limit contraction:
+					//     Settling in Idle/Stop mode must pull both XY offset and yaw offset back to capsule
+					//     center briskly with zero overshoot and zero 1-frame snap when exiting wide limit.
+					OffsetRootBoneController orbMoving, orbIdleStop;
+					OffsetRootBoneController::Config smoothOrb{};
+					smoothOrb.accumulateHalfLifeSec = 0.30f;
+					smoothOrb.interpolateHalfLifeSec = 0.15f;
+					smoothOrb.idleHalfLifeSec = 0.11f;
+					smoothOrb.posAccumulateHalfLifeSec = 0.16f;
+					smoothOrb.posInterpolateHalfLifeSec = 0.11f;
+					smoothOrb.posIdleStopHalfLifeSec = 0.10f;
+					orbMoving.SyncCapsulePosition(0.0f, 0.0f);
+					orbIdleStop.SyncCapsulePosition(0.0f, 0.0f);
+					orbMoving.SyncCapsuleHeading(0.0f);
+					orbIdleStop.SyncCapsuleHeading(0.0f);
+
+					// Build identical ~16 cm lag + ~30 deg yaw offset during a sharp deceleration.
+					float yBuild = 0.0f;
+					for (int s = 0; s < 14; ++s) {
+						yBuild += 1.40f * dt;
+						(void)orbMoving.UpdateTranslation(0.0f, yBuild, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, smoothOrb, false);
+						(void)orbIdleStop.UpdateTranslation(0.0f, yBuild, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, smoothOrb, false);
+						const float h = 0.04f * static_cast<float>(s + 1);
+						(void)orbMoving.Update(h, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, smoothOrb, false);
+						(void)orbIdleStop.Update(h, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, smoothOrb, false);
+					}
+					const float startPos = orbIdleStop.PosOffsetMagnitude();
+					const float startYaw = std::abs(orbIdleStop.VisualYawOffsetCw());
+					Check(startPos > 0.12f && startYaw > 0.30f, "Dynamic half-life test builds initial XY & yaw offset");
+
+					// Transition out of wide-limit turn/stop into Idle/Stop settle vs moving cruise Interpolate.
+					// Verify ZERO 1-frame snap (> 2.5 cm single-frame jump) on the wide -> idle limit drop!
+					float prevIdlePos = startPos;
+					float worstSingleFrameDrop = 0.0f;
+					const float holdH = 0.04f * 14.0f;
+					for (int s = 0; s < 15; ++s) { // 0.25 s settle window
+						(void)orbMoving.UpdateTranslation(0.0f, yBuild, 0.0f, 1.0f, OffsetRootMode::kAccumulate, false, dt, smoothOrb, false);
+						const float curIdlePos = orbIdleStop.UpdateTranslation(0.0f, yBuild, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, smoothOrb, true);
+						worstSingleFrameDrop = std::max(worstSingleFrameDrop, prevIdlePos - curIdlePos);
+						prevIdlePos = curIdlePos;
+						(void)orbMoving.Update(holdH, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, smoothOrb, false);
+						(void)orbIdleStop.Update(holdH, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, smoothOrb, true);
+					}
+					std::printf("  Dynamic Idle/Stop OffsetRoot @0.25s: posIdle=%.1fmm vs posMov=%.1fmm (max1fDrop=%.1fmm) | yawIdle=%.1fd vs yawMov=%.1fd\n",
+						orbIdleStop.PosOffsetMagnitude() * 1000.0f, orbMoving.PosOffsetMagnitude() * 1000.0f,
+						worstSingleFrameDrop * 1000.0f,
+						std::abs(orbIdleStop.VisualYawOffsetCw()) * 57.29578f,
+						std::abs(orbMoving.VisualYawOffsetCw()) * 57.29578f);
+					Check(orbIdleStop.PosOffsetMagnitude() < orbMoving.PosOffsetMagnitude() * 0.55f,
+						"Idle/Stop OffsetRootBone XY settles much faster toward capsule center than moving accumulate");
+					Check(orbIdleStop.PosOffsetMagnitude() < 0.030f,
+						"Idle/Stop OffsetRootBone XY settles within 3 cm after 0.25s");
+					Check(worstSingleFrameDrop < 0.025f,
+						"Smooth limit contraction prevents 1-frame snap when exiting wide limit into Idle/Stop");
+					Check(std::abs(orbIdleStop.VisualYawOffsetCw()) < std::abs(orbMoving.VisualYawOffsetCw()) * 0.85f,
+						"Idle/Stop OffsetRootBone yaw settles faster via idleHalfLifeSec than cruise interpolateHalfLifeSec");
 				}
 			}
 

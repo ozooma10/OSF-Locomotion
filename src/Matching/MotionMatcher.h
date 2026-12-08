@@ -55,7 +55,8 @@ namespace OSF::Locomotion::Matching
 			bool                 a_candIsLoop = false,
 			bool                 a_candIsTurn180Entry = false,
 			std::int8_t          a_candTurnDir = 0,
-			bool                 a_candIsStopEntry = false) noexcept
+			bool                 a_candIsStopEntry = false,
+			bool                 a_candIsIdle = false) noexcept
 		{
 			auto sq3 = [](const float a[3], const float b[3]) noexcept {
 				const float dx = a[0] - b[0];
@@ -68,9 +69,12 @@ namespace OSF::Locomotion::Matching
 			// timings (early pivot vs apex pivot) and 3-frame braking offsets while executing the same
 			// 180-deg turn. Prioritize foot-phase continuity + turn-sign consistency with SmoothMover
 			// over synthetic intermediate trajDir angles so feet never snap 1.0-1.4m across the body!
+			// For stationary Idle clips (< 0.25 m/s), match UE 5.8 PSS_Relaxed_Idle (0.0 trajectory weight)
+			// so Stop -> Idle handoff and idle settling pick the closest foot/hips pose with zero past-traj noise.
 			const bool revEntry = a_candIsTurn180Entry && (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
-			const float tpScale = revEntry ? 0.35f : (a_candIsStopEntry ? 0.50f : 1.0f);
-			const float tdScale = revEntry ? 0.0f : 1.0f;
+			const bool idlePoseOnly = a_candIsIdle && (a_q.desiredSpeedXY < 0.15f) && (a_q.actualSpeedXY < 0.25f);
+			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (a_candIsStopEntry ? 0.50f : 1.0f));
+			const float tdScale = (revEntry || idlePoseOnly) ? 0.0f : 1.0f;
 			const float fpScale = revEntry ? 3.5f : (a_candIsStopEntry ? 2.5f : 1.0f);
 			const float fvScale = revEntry ? 2.0f : 1.0f;
 
@@ -588,7 +592,10 @@ namespace OSF::Locomotion::Matching
 
 				if (!nearEnd && stillAllowed) {
 					currentGlobal = clip.startFrameIndex + clampedF;
-					currentCost = ScoreFrame(a_db.frames[currentGlobal], a_query, a_w, clip.isLoop);
+					currentCost = ScoreFrame(
+						a_db.frames[currentGlobal], a_query, a_w, clip.isLoop,
+						/*a_candIsTurn180Entry=*/false, /*a_candTurnDir=*/0,
+						/*a_candIsStopEntry=*/false, /*a_candIsIdle=*/(clip.gait == ClipGait::kIdle));
 					if (!a_forceImmediateSwitch) {
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
@@ -632,6 +639,7 @@ namespace OSF::Locomotion::Matching
 				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips)
 					? &a_db.clips[static_cast<std::size_t>(a_currentClip)]
 					: nullptr;
+			const bool currentIsIdle = curClipPtr && (curClipPtr->gait == ClipGait::kIdle);
 			const bool currentIsStart = curClipPtr && curClipPtr->isStart;
 			const bool currentIsActiveStop =
 				curClipPtr && curClipPtr->isStop &&
@@ -713,6 +721,10 @@ namespace OSF::Locomotion::Matching
 						continue;
 					}
 				}
+				// Never enter a Stop skid directly out of stationary Idle on a micro-tap / bump.
+				if (currentIsIdle && clip.isStop && a_query.actualSpeedXY < 0.85f) {
+					continue;
+				}
 				// Prevent mid-stop clip hopping (e.g. Sprint_Stop -> Run_Stop -> Walk_Stop -> premature Idle):
 				// finish the committed stop clip smoothly through braking AND trailing-foot settle.
 				if (currentIsActiveStop && !a_forceImmediateSwitch &&
@@ -746,9 +758,10 @@ namespace OSF::Locomotion::Matching
 				const bool isTurn180Entry = clip.isTurn && clip.isTurn180 && (static_cast<std::int32_t>(c) != a_currentClip);
 				const bool isStopEntry = clip.isStop && (static_cast<std::int32_t>(c) != a_currentClip) && (a_query.desiredSpeedXY < 0.15f);
 				const bool revEntry = isTurn180Entry && qCtx.sharpRev180;
+				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && (a_query.desiredSpeedXY < 0.15f) && (a_query.actualSpeedXY < 0.25f);
 
-				const float tpScale = revEntry ? 0.35f : (isStopEntry ? 0.50f : 1.0f);
-				const bool  useTrajDir = !revEntry;
+				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.50f : 1.0f));
+				const bool  useTrajDir = !revEntry && !idlePoseOnly;
 				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 2.5f : 1.0f);
 				const float fvScale = revEntry ? 2.0f : 1.0f;
 

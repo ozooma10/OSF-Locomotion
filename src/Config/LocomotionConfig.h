@@ -43,7 +43,9 @@ namespace OSF::Locomotion::Config
 
 		void SyncTrajectoryFromMover() noexcept
 		{
+			const float savedTapDebounce = trajectory.startTapDebounceSec;
 			trajectory = {};
+			trajectory.startTapDebounceSec = savedTapDebounce;
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
 			trajectory.jogSpeedMps = mover.jogSpeedMps;
@@ -116,14 +118,17 @@ namespace OSF::Locomotion::Config
 			p.offsetRoot = {};
 			p.offsetRoot.accumulateHalfLifeSec = 0.30f;
 			p.offsetRoot.interpolateHalfLifeSec = 0.15f;
+			p.offsetRoot.idleHalfLifeSec = 0.11f;
 			p.offsetRoot.posAccumulateHalfLifeSec = 0.16f;
 			p.offsetRoot.posInterpolateHalfLifeSec = 0.11f;
+			p.offsetRoot.posIdleStopHalfLifeSec = 0.10f;  // UE 5.8 Get_OffsetRootTranslationHalfLife Idle/Stop
 
 			p.leanAndLook = {};
 			p.leanAndLook.leanHalfLifeSec = 0.135f;
 			p.leanAndLook.lookHalfLifeSec = 0.120f;
 
 			p.blendScale = 1.30f;
+			p.trajectory.startTapDebounceSec = 0.040f;    // 40 ms accidental micro-tap filter from standstill Idle
 			p.SyncTrajectoryFromMover();
 			return p;
 		}

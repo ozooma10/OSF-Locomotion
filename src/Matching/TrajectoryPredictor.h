@@ -37,6 +37,8 @@ namespace OSF::Locomotion::Matching
 		bool  inReversal = false;
 		// UE 5.8 Trj_CirclingTime: true during sustained continuous tight circling (suppresses false pivots).
 		bool  isCircling = false;
+		// UE 5.8 IsMoving (hysteresis-filtered movement intent: suppresses accidental 1-2 frame micro-taps from Idle).
+		bool  isMoving = false;
 		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
 		std::int8_t slopeState = 0;
 		// Committed 180-deg reversal turn sign synced with SmoothMover: -1 = left (_L_), +1 = right (_R_), 0 = auto.
@@ -79,6 +81,9 @@ namespace OSF::Locomotion::Matching
 			float jogTurnRateRadS = 6.5f;
 			float sprintTurnRateRadS = 5.4f;
 			float yawGain = 8.5f;
+			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
+			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
+			float idleInputExitThresh = 0.12f;    // Schmitt-trigger stick threshold to exit standstill Idle (vs 0.08 drop)
 		};
 
 		void Reset() noexcept
@@ -95,6 +100,8 @@ namespace OSF::Locomotion::Matching
 			_sharpCutPeakRad = 0.0f;
 			_circlingTimeSec = 0.0f;
 			_circlingSign = 0.0f;
+			_wasStationaryIdle = false;
+			_moveInputHeldSec = 0.0f;
 			_pendingRollout = {};
 		}
 
@@ -161,10 +168,42 @@ namespace OSF::Locomotion::Matching
 				mocapScale = jogScale + (sprintScale - jogScale) * tSpr;
 			}
 
-			// Desired world velocity (mocap-space) from live input + camera yaw.
+			float frameDt = 0.0f;
+			if (_count >= 2) {
+				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
+			}
+
+			// UE 5.8 IsMoving micro-tap hysteresis: when standing still in Idle, require sustained
+			// intentional input (startTapDebounceSec + Schmitt magnitude >= idleInputExitThresh)
+			// or physical capsule speed >= 0.22 m/s before declaring IsMoving = true. Once moving,
+			// direction flips / cuts / stops respond with 0 ms latency.
 			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
+			bool isMoving = false;
+			if (_wasStationaryIdle) {
+				if (mag >= a_cfg.idleInputExitThresh) {
+					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
+					if (_moveInputHeldSec >= a_cfg.startTapDebounceSec || _speedXY >= 0.22f || a_inReversalHint) {
+						_wasStationaryIdle = false;
+						isMoving = true;
+					}
+				} else {
+					_moveInputHeldSec = 0.0f;
+				}
+			} else {
+				if (mag > 0.08f) {
+					isMoving = true;
+					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
+				} else {
+					_moveInputHeldSec = 0.0f;
+					if (_speedXY < 0.25f) {
+						_wasStationaryIdle = true;
+					}
+				}
+			}
+
+			// Desired world velocity (mocap-space) from hysteresis-filtered input + camera yaw.
 			float targetClipSpeed = 0.0f;
-			if (mag > 0.08f) {
+			if (isMoving) {
 				const float maxClipSpd = a_isCrouching ? a_cfg.crouchClipSpeedMps :
 				                         (effSprint ? a_cfg.sprintClipSpeedMps :
 				                         (a_walkMode ? a_cfg.walkClipSpeedMps : a_cfg.jogClipSpeedMps));
@@ -175,7 +214,7 @@ namespace OSF::Locomotion::Matching
 			float desDirX = 0.0f;
 			float desDirY = 0.0f;
 			float desiredWorldYaw = a_headingRad;
-			if (mag > 0.08f) {
+			if (isMoving) {
 				const float invMag = 1.0f / mag;
 				const float nx = a_moveX * invMag;
 				const float ny = a_moveY * invMag;
@@ -187,23 +226,19 @@ namespace OSF::Locomotion::Matching
 			const float curClipSpeed = _speedXY * mocapScale;
 			float velDot = 1.0f;
 			float turnAngleRad = 0.0f;
-			if (_speedXY > 0.45f && mag > 0.08f) {
+			if (_speedXY > 0.45f && isMoving) {
 				velDot = std::clamp((_velX * desDirX + _velY * desDirY) / _speedXY, -1.0f, 1.0f);
 				turnAngleRad = std::acos(velDot);
 			}
 			// UE 5.8 Trj_CirclingTime equivalent: detect sustained continuous turning in one direction
 			// over the last ~0.22s so fast 240-360 deg/s mouse circles stay smoothly in Loop_F without
 			// false-tripping Turn_090 or Turn_180 pivots (abrupt 180/240 flicks start from straight runs!).
-			float frameDt = 0.0f;
-			if (_count >= 2) {
-				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
-			}
 			const Sample pastCirc = SamplePast(a_timeSec - 0.12);
 			const double circDt = a_timeSec - pastCirc.t;
 			const float recentAngVelCw = (circDt > 0.03)
 				? (Math::WrapPi(a_headingRad - pastCirc.heading) / static_cast<float>(circDt))
 				: 0.0f;
-			if (mag > 0.08f && _speedXY > 1.20f && !a_inReversalHint && std::abs(recentAngVelCw) >= 1.80f) {
+			if (isMoving && _speedXY > 1.20f && !a_inReversalHint && std::abs(recentAngVelCw) >= 1.80f) {
 				const float cSign = (recentAngVelCw >= 0.0f) ? 1.0f : -1.0f;
 				if (_circlingSign == cSign) {
 					_circlingTimeSec = std::min(2.0f, _circlingTimeSec + frameDt);
@@ -221,11 +256,11 @@ namespace OSF::Locomotion::Matching
 
 			const float minRevSpd = (a_isCrouching || a_walkMode) ? 1.20f : 2.30f;
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
-			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > minRevSpd && velDot < revDotThresh);
+			const bool reversingNow = a_inReversalHint || (isMoving && _speedXY > minRevSpd && velDot < revDotThresh);
 
 			if (std::abs(a_committedTurnSign) > 0.5f) {
 				_lastTurnSign = (a_committedTurnSign >= 0.0f) ? 1.0f : -1.0f;
-			} else if (mag > 0.08f) {
+			} else if (isMoving) {
 				const float initErr = Math::WrapPi(desiredWorldYaw - a_headingRad);
 				const bool keepCommittedSign =
 					_wasReversing &&
@@ -240,7 +275,7 @@ namespace OSF::Locomotion::Matching
 			bool sustainedCut90 = false;
 			const bool slowGait = a_walkMode || a_isCrouching;
 			const float minCutSpeed = slowGait ? 0.85f : 1.0f;
-			if (mag > 0.08f && !reversingNow && !isCircling && _speedXY > minCutSpeed) {
+			if (isMoving && !reversingNow && !isCircling && _speedXY > minCutSpeed) {
 				const float velYaw = std::atan2(_velX, _velY);
 				const float signedTurnCw = Math::WrapPi(desiredWorldYaw - velYaw);
 				const float turnSign = (signedTurnCw >= 0.0f) ? 1.0f : -1.0f;
@@ -300,6 +335,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
 			a_ioQuery.isCircling = isCircling;
+			a_ioQuery.isMoving = isMoving;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			_wasReversing = reversingNow;
 		}
@@ -558,6 +594,8 @@ namespace OSF::Locomotion::Matching
 		float                         _sharpCutPeakRad = 0.0f;
 		float                         _circlingTimeSec = 0.0f;
 		float                         _circlingSign = 0.0f;
+		bool                          _wasStationaryIdle = false;
+		float                         _moveInputHeldSec = 0.0f;
 		PendingRollout                _pendingRollout{};
 	};
 }

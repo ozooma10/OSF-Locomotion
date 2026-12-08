@@ -1150,13 +1150,15 @@ namespace
 				Check(!backToBackRepeat, "Shuffled bag never plays the same Idle_Break clip twice in a row");
 				Check(minFireSec >= 5.95f && maxFireSec <= 12.10f, "IdleBreak interval stays within [6.0, 12.0]s");
 
-				// Pressing W mid-break must switch immediately out of the break clip into Run_Start_F!
+				// Holding W mid-break past micro-tap debounce (33ms >= 25ms) switches immediately out of the break clip into Run_Start_F!
 				TrajectoryPredictor tpBreak;
 				QueryFeatures startQ{};
 				for (int i = 0; i < 6; ++i) {
 					tpBreak.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, startQ);
 				}
-				tpBreak.UpdateAndPredict(6 * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, startQ);
+				for (int i = 6; i < 8; ++i) {
+					tpBreak.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, startQ);
+				}
 				const auto cancelMatch = MotionMatcher::Search(db, startQ, prevBreak, 40, /*a_forceImmediateSwitch=*/true);
 				Check(cancelMatch.switched && !db.clips[cancelMatch.clipIndex].isIdleBreak &&
 				      Contains(db.clips[cancelMatch.clipIndex].name, "Run_Start"),
@@ -1183,13 +1185,15 @@ namespace
 				      Contains(db.clips[cIdleM.clipIndex].name, "Crouch_Idle_Loop"),
 					"Crouched idle query selects M_Neutral_Crouch_Idle_Loop");
 
-				// 15b. Crouch start from rest -> M_Relaxed_Crouch_Start_F.
+				// 15b. Crouch start from rest (intentional 33ms hold >= 25ms debounce) -> M_Relaxed_Crouch_Start_F.
 				TrajectoryPredictor tpC;
 				QueryFeatures cStartQ{};
 				for (int i = 0; i < 6; ++i) {
 					tpC.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, cStartQ, {}, false, true);
 				}
-				tpC.UpdateAndPredict(6 * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, cStartQ, {}, false, true);
+				for (int i = 6; i < 8; ++i) {
+					tpC.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, cStartQ, {}, false, true);
+				}
 				const auto cStartM = MotionMatcher::Search(db, cStartQ, cIdleM.clipIndex, 0, true);
 				Check(db.clips[cStartM.clipIndex].isCrouch && Contains(db.clips[cStartM.clipIndex].name, "Crouch_Start_F"),
 					"Crouch start from rest selects M_Relaxed_Crouch_Start_F");
@@ -2350,7 +2354,8 @@ namespace
 				for (std::uint32_t f = startInc; f < endExc; ++f) {
 					const std::uint32_t g = clip.startFrameIndex + f;
 					const float cost = std::max(0.0f, MotionMatcher::ScoreFrame(
-						db.frames[g], a_q, w, clip.isLoop, isRev, clip.turnDir, isStop) + tBias);
+						db.frames[g], a_q, w, clip.isLoop, isRev, clip.turnDir, isStop,
+						clip.gait == ClipGait::kIdle) + tBias);
 					if (cost < bestCost) {
 						bestCost = cost;
 						best.clipIndex = static_cast<std::uint16_t>(c);
@@ -2363,7 +2368,7 @@ namespace
 			return best;
 		};
 
-		// Test steady jog, stop, and 180-deg reversal queries.
+		// Test steady jog, stop, 180-deg reversal, and stationary idle (0.0 traj weight) queries.
 		QueryFeatures qStop = qCombined;
 		qStop.desiredSpeedXY = 0.0f;
 		qStop.smoothedSpeedXY = 3.2f;
@@ -2376,13 +2381,103 @@ namespace
 		qRev.smoothedSpeedXY = 3.5f;
 		qRev.actualSpeedXY = 4.0f;
 
-		for (const auto& q : { qCombined, qStop, qRev }) {
+		QueryFeatures qIdle = qCombined;
+		qIdle.desiredSpeedXY = 0.0f;
+		qIdle.smoothedSpeedXY = 0.05f;
+		qIdle.actualSpeedXY = 0.05f;
+
+		for (const auto& q : { qCombined, qStop, qRev, qIdle }) {
 			const auto fastRes = MotionMatcher::Search(db, q, -1, 0, true, w);
 			const auto refRes = bruteWinner(q);
 			Check(fastRes.clipIndex == refRes.clipIndex &&
 			      fastRes.localFrame == refRes.localFrame &&
 			      Near(fastRes.cost, refRes.cost, 1e-4f),
 				"Hoisted early-out MotionMatcher::Search matches brute-force ScoreFrame exactly");
+		}
+
+		// 4. UE 5.8 IsMoving micro-tap hysteresis & PSS_Relaxed_Idle (0.0 trajectory weight):
+		{
+			TrajectoryPredictor tpIdle;
+			TrajectoryPredictor::Config smoothTp{};
+			smoothTp.startTapDebounceSec = 0.040f;
+			smoothTp.idleInputExitThresh = 0.12f;
+			QueryFeatures q{};
+			constexpr double dt = 1.0 / 60.0;
+			double t = 0.0;
+
+			// Prime standstill Idle for 0.15s.
+			for (int i = 0; i < 9; ++i) {
+				tpIdle.UpdateAndPredict(t, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, smoothTp);
+				t += dt;
+			}
+			Check(!q.isMoving && q.desiredSpeedXY == 0.0f, "Standstill Idle reports isMoving=false");
+			const auto idleBase = MotionMatcher::Search(db, q, -1, 0, true, w);
+			Check(Contains(db.clips[idleBase.clipIndex].name, "Stand_Idle"), "Standstill selects Stand_Idle_Loop");
+
+			// 4a. Analog stick jitter below Schmitt exit threshold (0.10 < 0.12) for 0.20s stays calm in Idle!
+			bool jitterBrokeIdle = false;
+			for (int i = 0; i < 12; ++i) {
+				tpIdle.UpdateAndPredict(t, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.10f, false, false, q, smoothTp);
+				if (q.isMoving || q.desiredSpeedXY > 0.01f) jitterBrokeIdle = true;
+				t += dt;
+			}
+			Check(!jitterBrokeIdle, "Analog stick drift (0.10 < 0.12 Schmitt thresh) stays calmly in Idle");
+
+			// 4b. Accidental 33 ms micro-tap (2 frames @ 60 Hz < 40 ms Smooth debounce) stays in Stand_Idle_Loop!
+			bool tapBrokeIdle = false;
+			for (int i = 0; i < 2; ++i) {
+				tpIdle.UpdateAndPredict(t, 0.0f, 0.002f * static_cast<float>(i + 1), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, smoothTp);
+				if (q.isMoving || q.desiredSpeedXY > 0.01f) tapBrokeIdle = true;
+				const auto mTap = MotionMatcher::Search(db, q, idleBase.clipIndex, idleBase.localFrame, true, w);
+				if (!Contains(db.clips[mTap.clipIndex].name, "Stand_Idle")) tapBrokeIdle = true;
+				t += dt;
+			}
+			Check(!tapBrokeIdle, "Accidental 33ms micro-tap from Idle stays rock-solid in Stand_Idle_Loop (no Start twitch)");
+
+			// Release tap -> hold counter resets cleanly.
+			tpIdle.UpdateAndPredict(t, 0.0f, 0.004f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, smoothTp);
+			t += dt;
+
+			// 4c. Intentional hold (>= 50 ms = 3 frames @ 60 Hz) raises isMoving=true and launches Run_Start_F!
+			for (int i = 0; i < 3; ++i) {
+				tpIdle.UpdateAndPredict(t, 0.0f, 0.004f + 0.003f * static_cast<float>(i + 1), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, smoothTp);
+				t += dt;
+			}
+			Check(q.isMoving && q.desiredSpeedXY > 3.0f, "Intentional >=50ms hold exits Idle immediately (isMoving=true)");
+			const auto launchRes = MotionMatcher::Search(db, q, idleBase.clipIndex, idleBase.localFrame, true, w);
+			Check(Contains(db.clips[launchRes.clipIndex].name, "Run_Start"),
+				"Intentional hold out of Idle launches cleanly into Run_Start");
+
+			// 4d. Once already moving, direction changes have 0 ms latency!
+			tpIdle.UpdateAndPredict(t, 0.0f, 0.04f, 0.0f, 0.0f, 1.0f, 0.0f, false, false, q, smoothTp);
+			Check(q.isMoving && q.desiredSpeedXY > 3.0f, "Active movement direction change has 0 ms latency");
+
+			// 4e. PSS_Relaxed_Idle 0.0 trajectory weight: past trajectory noise must NOT alter Idle pose cost!
+			const MmdbFrame& idleF = db.frames[idleBase.globalFrame];
+			QueryFeatures qCleanIdle{};
+			std::memcpy(qCleanIdle.lFootLocal, idleF.lFootLocal, sizeof(qCleanIdle.lFootLocal));
+			std::memcpy(qCleanIdle.rFootLocal, idleF.rFootLocal, sizeof(qCleanIdle.rFootLocal));
+			qCleanIdle.actualSpeedXY = 0.08f;
+			qCleanIdle.smoothedSpeedXY = 0.08f;
+			qCleanIdle.desiredSpeedXY = 0.0f;
+
+			QueryFeatures qNoisyIdle = qCleanIdle;
+			qNoisyIdle.trajPosXY[0][0] = -0.45f;
+			qNoisyIdle.trajPosXY[0][1] = 0.35f;
+			qNoisyIdle.trajDirXY[0][0] = 0.80f;
+			qNoisyIdle.trajDirXY[0][1] = -0.60f;
+			const float cClean = MotionMatcher::ScoreFrame(idleF, qCleanIdle, w, true, false, 0, false, true);
+			const float cNoisy = MotionMatcher::ScoreFrame(idleF, qNoisyIdle, w, true, false, 0, false, true);
+			Check(Near(cClean, cNoisy, 1e-6f),
+				"UE 5.8 PSS_Relaxed_Idle 0.0 trajectory weight ignores past-traj noise when scoring stationary Idle");
+
+			// 4f. Idle -> Stop guard: minor 0.30 m/s physics nudge while standing in Idle never triggers Walk_Stop_F!
+			QueryFeatures qBump = qCleanIdle;
+			qBump.actualSpeedXY = 0.30f;
+			qBump.smoothedSpeedXY = 0.30f;
+			const auto bumpRes = MotionMatcher::Search(db, qBump, idleBase.clipIndex, idleBase.localFrame, true, w);
+			Check(Contains(db.clips[bumpRes.clipIndex].name, "Stand_Idle"),
+				"Minor physics nudge while in Idle never false-triggers Walk_Stop_F");
 		}
 	}
 }

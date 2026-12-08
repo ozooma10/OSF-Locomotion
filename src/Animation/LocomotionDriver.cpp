@@ -197,6 +197,7 @@ namespace OSF::Locomotion::Animation
 		bool          prevIsSneaking = false;
 		bool          prevSustainedCut90 = false;
 		bool          prevEffectiveReversal = false;
+		bool          prevIsMoving = false;
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
 		struct ZSample
@@ -690,6 +691,7 @@ namespace OSF::Locomotion::Animation
 			prevIsSneaking = a_ctx.isSneaking;
 			prevSustainedCut90 = false;
 			prevEffectiveReversal = false;
+			prevIsMoving = false;
 			ComputeLiveFootFeatures(a_modelNode, a_ctx, a_dt, a_query);
 			offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 			offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
@@ -777,12 +779,15 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// 3. Stop-debounce (65ms), gait/stance change detection, and interrupt classification.
+			// 3. Stop-debounce (65ms), IsMoving micro-tap rising edge, gait/stance change detection.
 			const bool inputChanged = (a_ctx.input.lastChangeNs != lastInputChangeNs);
 			lastInputChangeNs = a_ctx.input.lastChangeNs;
+			const bool hasMoveIntent = a_query.isMoving;
+			const bool isMovingRisingEdge = hasMoveIntent && !prevIsMoving;
+			prevIsMoving = hasMoveIntent;
 
 			bool stopReady = false;
-			if (a_moveMag <= 0.08f) {
+			if (!hasMoveIntent && a_moveMag <= 0.08f) {
 				if (zeroInputSinceSec < 0.0) {
 					zeroInputSinceSec = a_ctx.nowSec;
 					if (a_query.actualSpeedXY > 0.85f) {
@@ -793,13 +798,13 @@ namespace OSF::Locomotion::Animation
 					stopReady = true;
 					stopDebouncePending = false;
 				}
-			} else {
+			} else if (hasMoveIntent) {
 				zeroInputSinceSec = -1.0;
 				stopDebouncePending = false;
 			}
 
 			bool gaitChanged = false;
-			if (a_moveMag > 0.08f) {
+			if (hasMoveIntent) {
 				gaitChanged = (a_effectiveSprint != prevEffectiveSprint) || (a_walkMode != prevWalkMode);
 				prevEffectiveSprint = a_effectiveSprint;
 				prevWalkMode = a_walkMode;
@@ -827,17 +832,17 @@ namespace OSF::Locomotion::Animation
 				Matching::MotionMatcher::Turn180LockWindow(*curClipPtr, a_query, lockStartUnused, curTurn180LockEnd);
 			}
 			bool futurePredicted = false;
-			if (curIsTurn180 && (a_moveMag > 0.08f)) {
+			if (curIsTurn180 && hasMoveIntent) {
 				trajectory.PredictFuture(a_query);
 				futurePredicted = true;
 			}
-			const bool turn180Cancelled = curIsTurn180 && (a_moveMag > 0.08f) &&
+			const bool turn180Cancelled = curIsTurn180 && hasMoveIntent &&
 				Matching::MotionMatcher::IsTurn180Cancelled(
 					*curClipPtr, a_query, static_cast<std::uint32_t>(std::max(0, curLocalFrame)));
-			const bool curCommittedTurn180 = curIsTurn180 && (a_moveMag > 0.08f) &&
+			const bool curCommittedTurn180 = curIsTurn180 && hasMoveIntent &&
 				(curLocalFrame <= static_cast<std::int32_t>(curTurn180LockEnd)) && !turn180Cancelled;
 
-			const bool inputMoveChanged = inputChanged && (a_moveMag > 0.08f);
+			const bool inputMoveChanged = inputChanged && hasMoveIntent;
 			const bool effectiveReversal = a_inReversalPivot || a_query.inReversal;
 			const bool reversalTriggered = effectiveReversal && !prevEffectiveReversal;
 			prevEffectiveReversal = effectiveReversal;
@@ -850,12 +855,12 @@ namespace OSF::Locomotion::Animation
 
 			const std::int32_t stanceExitFrame = (curIsStanceTrans && curClipPtr->isCrouch) ? 32 : 34;
 			const bool stanceTransDone = curIsStanceTrans && (curLocalFrame >= stanceExitFrame);
-			const bool cancelIdleBreak = curIsIdleBreak && (a_moveMag > 0.08f || a_query.actualSpeedXY >= 0.25f || stanceChanged);
-			const bool cancelStanceTrans = curIsStanceTrans && (a_moveMag > 0.08f || a_query.actualSpeedXY >= 0.30f || stanceChanged);
+			const bool cancelIdleBreak = curIsIdleBreak && (hasMoveIntent || a_query.actualSpeedXY >= 0.25f || stanceChanged);
+			const bool cancelStanceTrans = curIsStanceTrans && (hasMoveIntent || a_query.actualSpeedXY >= 0.30f || stanceChanged);
 
 			// 4. Stationary Stand <-> Crouch transition trigger, MotionMatcher::Search, and IdleBreak timer.
 			bool switchedClip = false;
-			if (stanceChanged && a_moveMag <= 0.08f && a_query.actualSpeedXY < 0.35f) {
+			if (stanceChanged && !hasMoveIntent && a_query.actualSpeedXY < 0.35f) {
 				const std::int32_t transIdx = a_ctx.isSneaking ? standToCrouchClip : crouchToStandClip;
 				if (transIdx >= 0 && static_cast<std::size_t>(transIdx) < db.clips.size()) {
 					currentClip = transIdx;
@@ -873,6 +878,7 @@ namespace OSF::Locomotion::Animation
 				entering || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
 				cancelIdleBreak || cancelStanceTrans || turn180Cancelled ||
 				(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
+				(isMovingRisingEdge && curIsIdleOrStand) ||
 				(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
 			const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= 0.18);
 			const bool holdSpecialClip = (curIsIdleBreak || curIsStanceTrans) && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
@@ -950,7 +956,7 @@ namespace OSF::Locomotion::Animation
 
 			if (!entering && !switchedClip) {
 				std::int32_t breakClip = -1;
-				if (idleBreak.Tick(curIsStandIdleLoop, a_moveMag > 0.08f, a_query.actualSpeedXY, a_dt, breakClip)) {
+				if (idleBreak.Tick(curIsStandIdleLoop, hasMoveIntent, a_query.actualSpeedXY, a_dt, breakClip)) {
 					currentClip = breakClip;
 					localTimeSec = 0.0f;
 					lastSwitchSec = a_ctx.nowSec;
@@ -1024,7 +1030,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// 6. TurnPhaseMatcher + PlayRate smoothing + SmoothMover root-motion publication.
-			const bool hasMoveInput = a_moveMag > 0.08f;
+			const bool hasMoveInput = hasMoveIntent;
 			const float desiredWorldYaw = hasMoveInput
 				? Math::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY))
 				: a_preVisualHeading;
@@ -1170,11 +1176,12 @@ namespace OSF::Locomotion::Animation
 				com.pos[2] = kSfAnkleZ + (com.pos[2] - kSfAnkleZ) * liveHeightScale;
 			}
 
-			// Stage 1: OffsetRootBone Rotation Decoupling.
+			// Stage 1: OffsetRootBone Rotation Decoupling (UE 5.8 Idle/Stop settle uses tighter idleHalfLifeSec).
+			const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
+			const bool isIdleOrStopping = isIdleClip || activeClip.isStop;
 			const bool accumulateOffset =
 				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-				activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart ||
-				activeClip.gait == Matching::ClipGait::kIdle;
+				activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart;
 			const bool allowWideOffset =
 				a_sampled.effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart;
 			const float effectiveClipYawRateCcw = activeClip.isTurn
@@ -1187,7 +1194,8 @@ namespace OSF::Locomotion::Animation
 				accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 				allowWideOffset,
 				a_dt,
-				a_feelCfg.offsetRoot);
+				a_feelCfg.offsetRoot,
+				isIdleOrStopping);
 			if (comOzzIndex < displayedPose.size()) {
 				offsetRoot.ApplyToPose(displayedPose, static_cast<int>(comOzzIndex));
 			}
@@ -1204,20 +1212,24 @@ namespace OSF::Locomotion::Animation
 				postVisualHeading, a_sampled.clipDispX, a_sampled.clipDispY,
 				orientWeight, a_dt);
 
-			// Stage 2a: OffsetRootBone XY Translation Decoupling.
+			// Stage 2a: OffsetRootBone XY Translation Decoupling (UE 5.8 Get_OffsetRootTranslationHalfLife).
+			// Accumulate during active Stop braking (>= 0.20 m/s) to absorb braking speed mismatch, then
+			// switch to kInterpolate with crisp idle/stop half-life so stops settle dead-center on capsule.
 			const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.clipRootSpeed * playRate);
 			const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
+			const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
 			const bool accumulatePosOffset = !isTurn180 && (
 				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
-				activeClip.isStop || activeClip.isTransition ||
+				activeStopBrake || activeClip.isTransition ||
 				(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
 			const bool allowWidePosOffset = !isTurn180 && (
-				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeClip.isStop);
+				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
 			const float offsetRootPosM = offsetRoot.UpdateTranslation(
 				a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 				a_sampled.clipRootSpeed, playRate,
 				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-				allowWidePosOffset, a_dt, a_feelCfg.offsetRoot);
+				allowWidePosOffset, a_dt, a_feelCfg.offsetRoot,
+				isIdleOrStopping);
 			if (comOzzIndex < displayedPose.size()) {
 				offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
 			}
@@ -1601,6 +1613,7 @@ namespace OSF::Locomotion::Animation
 		_impl->prevIsSneaking = false;
 		_impl->prevSustainedCut90 = false;
 		_impl->prevEffectiveReversal = false;
+		_impl->prevIsMoving = false;
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
 		_impl->airborneUntilSec = -1.0;
