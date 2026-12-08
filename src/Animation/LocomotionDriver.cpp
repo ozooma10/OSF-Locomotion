@@ -894,9 +894,14 @@ namespace OSF::Locomotion::Animation
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
 						? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
 						: "<none>";
-					REX::INFO("[Airborne] {} -> clip='{}' (g={:.2f}G, rate={:.2f}x, vz={:+.2f}, imp={:.2f}, drop={:.2f}m, heavy={})",
+					REX::INFO("[Airborne] {} -> clip='{}' (js={}, inJ={}, air={}, gnd={}, lnd={}, g={:.2f}G, rate={:.2f}x, vz={:+.2f}, imp={:.2f}, drop={:.2f}m, heavy={})",
 						AirborneController::PhaseName(a_airStep.phase),
 						clipName,
+						a_ctx.hasSyncJumpState ? a_ctx.syncJumpState : -1,
+						a_ctx.inJumpState ? 1 : 0,
+						a_ctx.isInAir ? 1 : 0,
+						a_ctx.isTouchingGround ? 1 : 0,
+						a_ctx.isLandingGraph ? 1 : 0,
 						a_airStep.effectiveGravityG,
 						a_airStep.playRate,
 						a_airStep.verticalVelMps,

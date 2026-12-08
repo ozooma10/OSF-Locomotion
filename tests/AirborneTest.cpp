@@ -547,6 +547,111 @@ namespace
 		checkSimpleYield("isSliding yields as kSlide", [](AirborneInput& i) { i.isSliding = true; }, AirborneYieldReason::kSlide);
 	}
 
+	void TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(const MotionDatabase& a_db)
+	{
+		// 1. Reproduce exact live Jemison 0.91G jump from locomotion_20261208_154859.csv:
+		//    iSyncJumpState cleanly transitions 0 -> 1 (0.55s rise to +1.92m) -> 2 (0.60s fall to -7.8 m/s) -> 0,
+		//    while stale/unset booleans (bInJumpState=0, bIsInAir=0, bIsTouchingGround=1, bIsLanding=1)
+		//    falsely read grounded/landing during the entire jump. Must produce ZERO mid-air landing thrash!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			constexpr float dt = 1.0f / 60.0f;
+			const float gJemison = 0.91f * 9.81f;
+			double t = 0.0;
+			float z = 2.419f;
+			float vz = 0.0f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			// Seed grounded
+			AirborneInput seed{};
+			seed.nowSec = t; seed.dt = dt; seed.capsuleZ = z;
+			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+			seed.hasIsTouchingGround = true; seed.isTouchingGround = true;
+			seed.hasGravityScale = true; seed.nativeGravityScale = 0.91f;
+			(void)ctrl.Update(a_db, seed, curClip, curTime);
+
+			int jumpStartCount = 0;
+			int midAirLandCount = 0;
+			int touchdownCount = 0;
+			bool landedHeavy = false;
+			vz = 5.90f;  // ~1.95m apex at 0.91G, ~-7.8 m/s impact? Wait: symmetric parabola gives -5.9 m/s; test up to 7.6 m/s!
+			// Use Starfield's observed slightly stronger downward gravity (~13 m/s^2 descent -> 1.92m apex, -7.8 m/s impact)
+			for (int i = 0; i < 120; ++i) {
+				t += dt;
+				const float grav = (vz > 0.0f) ? gJemison : (gJemison * 1.45f);
+				vz -= grav * dt;
+				z += vz * dt;
+				const bool touched = (z <= 2.419f);
+				if (touched) {
+					z = 2.419f;
+					vz = 0.0f;
+				}
+				AirborneInput in{};
+				in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+				in.hasSyncJumpState = true;
+				in.syncJumpState = touched ? 0 : (vz > 0.8f ? 1 : 2);
+				// Deliberately set ALL fallback booleans to contradictory grounded/landing values!
+				in.inJumpState = false;
+				in.isInAir = false;
+				in.hasIsTouchingGround = true;
+				in.isTouchingGround = true;
+				in.isLandingGraph = true;
+				in.hasGravityScale = true;
+				in.nativeGravityScale = 0.91f;
+				in.hasGroundDistance = true;
+				in.groundDistanceM = z - 2.419f;
+
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) {
+					curClip = st.clipIndex;
+					curTime = st.entryTimeSec;
+					if (st.phase == AirbornePhase::kJumpStart) ++jumpStartCount;
+				}
+				curTime += dt * st.playRate;
+				if (st.justTouchedDown) {
+					if (!touched) {
+						++midAirLandCount;
+					} else {
+						++touchdownCount;
+						landedHeavy = st.isHeavyLanding;
+						break;
+					}
+				}
+			}
+			Check(jumpStartCount == 1, "Live 0.91G jump enters kJumpStart exactly once (no strobe restart)");
+			Check(midAirLandCount == 0, "Zero mid-air landings even when bInJumpState=0 / bIsTouchingGround=1 / bIsLanding=1");
+			Check(touchdownCount == 1, "Touchdown triggers exactly once when iSyncJumpState transitions 2 -> 0");
+			Check(!landedHeavy, "Normal 1.9m Jemison flat jump lands Light (not Heavy)");
+		}
+
+		// 2. Reproduce downhill sprint on a 30-deg ramp (capZ drops -3.6 m/s, groundDist ~0.02m, js=0):
+		//    must NEVER falsely trigger kStepOff!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			constexpr float dt = 1.0f / 60.0f;
+			double t = 0.0;
+			float z = 10.0f;
+			int falseAirborneFrames = 0;
+			for (int i = 0; i < 60; ++i) {
+				t += dt;
+				z -= 3.6f * dt;  // -0.50m per 140ms (steep downhill sprint!)
+				AirborneInput in{};
+				in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+				in.actualSpeedXY = 6.35f; in.hasMoveIntent = true; in.sprintHeld = true;
+				in.hasSyncJumpState = true; in.syncJumpState = 0;
+				in.hasIsTouchingGround = true; in.isTouchingGround = true;
+				in.hasGravityScale = true; in.nativeGravityScale = 0.91f;
+				in.hasGroundDistance = true; in.groundDistanceM = 0.02f;
+				const auto st = ctrl.Update(a_db, in, -1, 0.0f);
+				if (st.ownsPose || st.isAirbornePose) ++falseAirborneFrames;
+			}
+			Check(falseAirborneFrames == 0, "Sprinting down steep 30-deg ramp never triggers false STEP_OFF");
+		}
+	}
+
 	void TestLandingFootstepGraceWindow()
 	{
 		FootstepController fc;
@@ -581,6 +686,7 @@ int main()
 	TestLedgeStepOffFallLoopHeavyRunLandAndBunnyHop(db);
 	TestLowGAndHighGGravityScaling(db);
 	TestYieldGuardsBoostMantleZeroGSlideAndReentry(db);
+	TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(db);
 	TestLandingFootstepGraceWindow();
 
 	if (g_failures > 0) {

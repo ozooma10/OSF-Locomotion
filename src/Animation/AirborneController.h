@@ -133,8 +133,12 @@ namespace OSF::Locomotion::Animation
 			float preLandTimeoutSec = 0.18f;
 			std::uint32_t preLandLeadFrames = 2u;
 			// Base 1G thresholds for Heavy vs Light landing.
-			float baseHeavyImpactSpeedMps = 6.8f;
-			float baseHeavyFallDropM = 2.6f;
+			// Calibrated to Starfield's native 0.91-1.0G jump parabola (~1.92m apex, ~7.8 m/s normal impact):
+			// flat jumps always land Light, while drops from roofs/ships/cliffs (>= ~3.6m / 9.8 m/s) land Heavy.
+			float baseHeavyImpactSpeedMps = 9.8f;
+			float baseHeavyFallDropM = 3.6f;
+			// Minimum ground clearance required for non-native sustained-fall fallback (prevents downhill ramp false triggers).
+			float rampSafeMinGroundDistM = 0.55f;
 			// Landing absorption hold durations before handing back to grounded Motion Matching.
 			float lightLandStandHoldSec = 0.30f;
 			float lightLandStandMoveExitSec = 0.12f;
@@ -196,13 +200,13 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] static float ComputeHeavyImpactSpeedThresh(float a_gravityG, const Config& a_cfg = {}) noexcept
 		{
 			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
-			return std::clamp(a_cfg.baseHeavyImpactSpeedMps / std::pow(g, 0.25f), 5.0f, 8.5f);
+			return std::clamp(a_cfg.baseHeavyImpactSpeedMps / std::pow(g, 0.25f), 7.5f, 12.5f);
 		}
 
 		[[nodiscard]] static float ComputeHeavyFallDropThresh(float a_gravityG, const Config& a_cfg = {}) noexcept
 		{
 			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
-			return std::clamp(a_cfg.baseHeavyFallDropM / std::pow(g, 0.35f), 1.6f, 4.8f);
+			return std::clamp(a_cfg.baseHeavyFallDropM / std::pow(g, 0.35f), 2.4f, 6.8f);
 		}
 
 		void Configure(const Matching::MotionDatabase& a_db) noexcept
@@ -412,17 +416,33 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// 3. Determine live airborne / takeoff / touchdown predicates.
-			const bool nativeJumpStart =
-				(a_in.hasSyncJumpState && a_in.syncJumpState == 1) ||
-				(a_in.inJumpState && !_prevInJumpState && (_smoothedVz > 0.8f || rawVz > 0.8f || a_in.jumpPressed));
-			const bool nativeJumpFall =
-				(a_in.hasSyncJumpState && a_in.syncJumpState == 2) ||
-				((a_in.inJumpState || a_in.isInAir) && (!a_in.hasIsTouchingGround || !a_in.isTouchingGround));
-			const bool anyAirborneSignal = nativeJumpStart || nativeJumpFall || sustainedFallDrop;
-			const bool nativeTouchdown =
-				(a_in.hasSyncJumpState && a_in.syncJumpState == 0) ||
-				a_in.isLandingGraph ||
-				(!a_in.inJumpState && !a_in.isInAir && (!a_in.hasIsTouchingGround || a_in.isTouchingGround));
+			// When Starfield's authoritative `iSyncJumpState` is present (0=JumpLand, 1=JumpStart,
+			// 2=JumpFall, 3=JumpBoost), trust it exclusively and NEVER OR it with stale/unset
+			// fallback booleans (bInJumpState / bIsInAir / bIsTouchingGround / bIsLanding can remain
+			// 0/1 while iSyncJumpState==1 or 2, which would otherwise trigger mid-air landing thrash!).
+			bool nativeJumpStart = false;
+			bool nativeJumpFall = false;
+			bool nativeTouchdown = false;
+			if (a_in.hasSyncJumpState) {
+				nativeJumpStart = (a_in.syncJumpState == 1);
+				nativeJumpFall = (a_in.syncJumpState == 2);
+				nativeTouchdown = (a_in.syncJumpState == 0);
+			} else {
+				nativeJumpStart = a_in.inJumpState && !_prevInJumpState &&
+				                  (_smoothedVz > 0.8f || rawVz > 0.8f || a_in.jumpPressed);
+				nativeJumpFall = (a_in.inJumpState || a_in.isInAir) &&
+				                 (!a_in.hasIsTouchingGround || !a_in.isTouchingGround);
+				nativeTouchdown = a_in.isLandingGraph ||
+				                  (!a_in.inJumpState && !a_in.isInAir &&
+				                   (!a_in.hasIsTouchingGround || a_in.isTouchingGround));
+			}
+			// Never trigger a false STEP_OFF when sprinting down steep ramps/stairs: require either
+			// native airborne state OR verified air clearance above terrain (> 55 cm).
+			const bool safeSustainedFall =
+				sustainedFallDrop &&
+				!a_in.hasSyncJumpState &&
+				(!a_in.hasGroundDistance || a_in.groundDistanceM >= a_cfg.rampSafeMinGroundDistM);
+			const bool anyAirborneSignal = nativeJumpStart || nativeJumpFall || safeSustainedFall;
 
 			_prevInJumpState = a_in.inJumpState;
 
@@ -552,7 +572,7 @@ namespace OSF::Locomotion::Animation
 			case AirbornePhase::kGrounded:
 				if (nativeJumpStart) {
 					enterJumpStart();
-				} else if (nativeJumpFall || sustainedFallDrop) {
+				} else if (nativeJumpFall || safeSustainedFall) {
 					enterStepOffOrFall(/*a_forceFallLoop=*/false);
 				}
 				break;
@@ -565,7 +585,9 @@ namespace OSF::Locomotion::Animation
 				if (_smoothedVz < _minVz) _minVz = _smoothedVz;
 				if (_smoothedVz < -0.25f) _reachedApex = true;
 
-				const bool minAirMet = (_airTimeSec >= a_cfg.minAirTimeBeforeLandSec) || a_in.isLandingGraph;
+				// Never land while still climbing rapidly upward (protects against 1-frame graph sync jitter).
+				const bool notRapidlyClimbing = (_smoothedVz <= 1.2f);
+				const bool minAirMet = (_airTimeSec >= a_cfg.minAirTimeBeforeLandSec);
 				const bool kinematicTouchdown =
 					(_airTimeSec >= 0.16f) &&
 					(prevSmoothedVz < -1.5f) &&
@@ -573,10 +595,10 @@ namespace OSF::Locomotion::Animation
 					a_in.hasGroundDistance &&
 					(a_in.groundDistanceM < 0.22f);
 
-				if (minAirMet && (nativeTouchdown || kinematicTouchdown)) {
+				if (minAirMet && notRapidlyClimbing && (nativeTouchdown || kinematicTouchdown)) {
 					enterLanding(/*a_predictivePreLand=*/false);
 				} else if (a_cfg.enablePredictivePreLand &&
-				           _airTimeSec >= 0.14f &&
+				           _airTimeSec >= 0.16f &&
 				           _smoothedVz <= -a_cfg.preLandMinFallSpeedMps &&
 				           a_in.hasGroundDistance &&
 				           a_in.groundDistanceM > 0.04f &&
@@ -585,7 +607,8 @@ namespace OSF::Locomotion::Animation
 					enterLanding(/*a_predictivePreLand=*/true);
 				} else if (_phase != AirbornePhase::kFallLoop) {
 					const float rem = currentClipRemainingSec();
-					const bool longFall = (_airTimeSec >= 0.72f) && (_smoothedVz < -1.2f) &&
+					const float fallLoopThresholdSec = (_phase == AirbornePhase::kStepOff) ? 0.55f : 0.85f;
+					const bool longFall = (_airTimeSec >= fallLoopThresholdSec) && (_smoothedVz < -1.2f) &&
 					                      (!a_in.hasGroundDistance || a_in.groundDistanceM > 1.2f);
 					if (rem <= 0.24f || longFall) {
 						enterFallLoop();
@@ -609,7 +632,7 @@ namespace OSF::Locomotion::Animation
 				const bool kinematicTouchdown =
 					(prevSmoothedVz < -1.2f && _smoothedVz > -0.35f) ||
 					(a_in.hasGroundDistance && a_in.groundDistanceM <= 0.06f);
-				if (nativeTouchdown || kinematicTouchdown) {
+				if ((_smoothedVz <= 1.2f) && (nativeTouchdown || kinematicTouchdown)) {
 					enterLanding(/*a_predictivePreLand=*/false);
 				} else if (_preLandTimeSec >= a_cfg.preLandTimeoutSec &&
 				           (!a_in.hasGroundDistance || a_in.groundDistanceM > 0.55f)) {
@@ -634,7 +657,7 @@ namespace OSF::Locomotion::Animation
 					break;
 				}
 				// Fell off another ledge mid-landing!
-				if ((nativeJumpFall || sustainedFallDrop) && _landingTimeSec >= 0.12f) {
+				if ((nativeJumpFall || safeSustainedFall) && _landingTimeSec >= 0.12f) {
 					enterStepOffOrFall(/*a_forceFallLoop=*/false);
 					break;
 				}
