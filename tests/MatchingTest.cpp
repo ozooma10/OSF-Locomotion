@@ -1130,6 +1130,146 @@ namespace
 					db.clips[cCutM.clipIndex].name.c_str(),
 					db.clips[cRevM.clipIndex].name.c_str());
 			}
+
+			// 16. Sprint W->S 180-deg stop-turn foot-phase continuity, turn-sign alignment, & mid-turn
+			//     IsSprinting dropout immunity across ALL 69 phases of Sprint_Loop_F:
+			{
+				std::int32_t sprintLoopIdx = -1;
+				for (std::size_t i = 0; i < db.clips.size(); ++i) {
+					if (db.clips[i].gait == ClipGait::kSprint && db.clips[i].isLoop) {
+						sprintLoopIdx = static_cast<std::int32_t>(i);
+						break;
+					}
+				}
+				Check(sprintLoopIdx >= 0, "Located M_Relaxed_Sprint_Loop_F for 180-deg phase sweep");
+
+				if (sprintLoopIdx >= 0) {
+					const auto& sprClip = db.clips[static_cast<std::size_t>(sprintLoopIdx)];
+					int lFootPicks = 0;
+					int rFootPicks = 0;
+					int wrongDir = 0;
+					int nonSprint180 = 0;
+					float maxFootJump = 0.0f;
+					float sumMaxFootJump = 0.0f;
+
+					for (std::uint32_t ph = 0; ph < sprClip.frameCount; ++ph) {
+						OSF::Locomotion::Movement::SmoothMover sm;
+						TrajectoryPredictor tp;
+						QueryFeatures q{};
+						float y = 0.0f;
+						sm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+						for (int i = 0; i < 30; ++i) {
+							const auto step = sm.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt);
+							y += step.velY * dt;
+							tp.UpdateAndPredict(i * static_cast<double>(dt), 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+						}
+						const auto revStep = sm.Step(0.0f, -1.0f, true, false, 0.0f, 0.0f, dt);
+						y += revStep.velY * dt;
+						const auto& srcF = db.frames[sprClip.startFrameIndex + ph];
+						std::memcpy(q.lFootLocal, srcF.lFootLocal, sizeof(q.lFootLocal));
+						std::memcpy(q.rFootLocal, srcF.rFootLocal, sizeof(q.rFootLocal));
+						std::memcpy(q.lFootVel, srcF.lFootVel, sizeof(q.lFootVel));
+						std::memcpy(q.rFootVel, srcF.rFootVel, sizeof(q.rFootVel));
+						std::memcpy(q.hipsVel, srcF.hipsVel, sizeof(q.hipsVel));
+						tp.UpdateAndPredict(30 * static_cast<double>(dt), 0.0f, y, 0.0f, 0.0f, 0.0f, -1.0f, true, false, q, {}, revStep.inReversalPivot);
+
+						const auto m = MotionMatcher::Search(db, q, sprintLoopIdx, static_cast<std::int32_t>(ph), true);
+						const auto& dstClip = db.clips[m.clipIndex];
+						const auto& dstF = db.frames[m.globalFrame];
+						if (!(dstClip.gait == ClipGait::kSprint && dstClip.isTurn && dstClip.isTurn180)) {
+							++nonSprint180;
+						}
+						if (dstClip.turnDir != -1) {
+							++wrongDir;
+						}
+						if (Contains(dstClip.name, "_Lfoot")) ++lFootPicks;
+						if (Contains(dstClip.name, "_Rfoot")) ++rFootPicks;
+
+						const float dL = std::sqrt(
+							(dstF.lFootLocal[0] - srcF.lFootLocal[0]) * (dstF.lFootLocal[0] - srcF.lFootLocal[0]) +
+							(dstF.lFootLocal[1] - srcF.lFootLocal[1]) * (dstF.lFootLocal[1] - srcF.lFootLocal[1]) +
+							(dstF.lFootLocal[2] - srcF.lFootLocal[2]) * (dstF.lFootLocal[2] - srcF.lFootLocal[2]));
+						const float dR = std::sqrt(
+							(dstF.rFootLocal[0] - srcF.rFootLocal[0]) * (dstF.rFootLocal[0] - srcF.rFootLocal[0]) +
+							(dstF.rFootLocal[1] - srcF.rFootLocal[1]) * (dstF.rFootLocal[1] - srcF.rFootLocal[1]) +
+							(dstF.rFootLocal[2] - srcF.rFootLocal[2]) * (dstF.rFootLocal[2] - srcF.rFootLocal[2]));
+						const float md = std::max(dL, dR);
+						maxFootJump = std::max(maxFootJump, md);
+						sumMaxFootJump += md;
+					}
+					const float avgFootJump = sumMaxFootJump / static_cast<float>(sprClip.frameCount);
+					std::printf("  Sprint W->S 180 phase sweep (%u phases): Lfoot=%d Rfoot=%d wrongDir=%d maxJump=%.2fm avgJump=%.2fm\n",
+						sprClip.frameCount, lFootPicks, rFootPicks, wrongDir, maxFootJump, avgFootJump);
+					Check(nonSprint180 == 0, "All 69 Sprint_Loop_F phases enter Sprint_Turn_180 on W->S");
+					Check(wrongDir == 0, "All 69 Sprint W->S reversals match SmoothMover turn direction");
+					Check(lFootPicks >= 20 && rFootPicks >= 20, "Sprint W->S chooses both Lfoot and Rfoot variants according to stride phase");
+					Check(avgFootJump < 0.35f && maxFootJump < 0.75f, "Sprint W->S foot jump stays tight with zero opposite-foot 1.0-1.4m snap");
+
+					// 16b. Mid-turn sprint dropout (IsSprinting clears near 0 m/s apex):
+					//      Sprint_Turn_180 must finish cleanly without mid-pivot snap to Run_Turn_180!
+					OSF::Locomotion::Movement::SmoothMover sm;
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					float x = 0.0f, y = 0.0f, h = 0.0f;
+					sm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+					for (int i = 0; i < 30; ++i) {
+						const auto step = sm.Step(0.0f, 1.0f, true, false, 0.0f, h, dt);
+						h = OSF::Locomotion::Movement::Wrap2Pi(h + step.yawVelRadS * dt);
+						x += step.velX * dt;
+						y += step.velY * dt;
+						tp.UpdateAndPredict(i * static_cast<double>(dt), x, y, h, 0.0f, 0.0f, 1.0f, true, false, q);
+					}
+					const auto rev0 = sm.Step(0.0f, -1.0f, true, false, 0.0f, h, dt);
+					h = OSF::Locomotion::Movement::Wrap2Pi(h + rev0.yawVelRadS * dt);
+					x += rev0.velX * dt;
+					y += rev0.velY * dt;
+					const auto& mf0 = db.frames[sprClip.startFrameIndex + 15];
+					std::memcpy(q.lFootLocal, mf0.lFootLocal, sizeof(q.lFootLocal));
+					std::memcpy(q.rFootLocal, mf0.rFootLocal, sizeof(q.rFootLocal));
+					std::memcpy(q.lFootVel, mf0.lFootVel, sizeof(q.lFootVel));
+					std::memcpy(q.rFootVel, mf0.rFootVel, sizeof(q.rFootVel));
+					std::memcpy(q.hipsVel, mf0.hipsVel, sizeof(q.hipsVel));
+					tp.UpdateAndPredict(30 * static_cast<double>(dt), x, y, h, 0.0f, 0.0f, -1.0f, true, false, q, {}, rev0.inReversalPivot);
+					const auto enter180 = MotionMatcher::Search(db, q, sprintLoopIdx, 15, true);
+					std::int32_t curC = enter180.clipIndex;
+					float curT = static_cast<float>(enter180.localFrame) / db.clips[static_cast<std::size_t>(curC)].fps;
+					int midPivotSwitches = 0;
+
+					for (int step = 1; step <= 65; ++step) {
+						const bool sprActive = (step < 12);  // Starfield clears IsSprinting near apex!
+						const auto out = sm.Step(0.0f, -1.0f, sprActive, false, 0.0f, h, dt);
+						h = OSF::Locomotion::Movement::Wrap2Pi(h + out.yawVelRadS * dt);
+						x += out.velX * dt;
+						y += out.velY * dt;
+						const auto& clip = db.clips[static_cast<std::size_t>(curC)];
+						curT = clip.isLoop ? std::fmod(curT + dt, clip.DurationSec()) : std::min(clip.DurationSec(), curT + dt);
+						const int cf = std::clamp<int>(static_cast<int>(std::lround(curT * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+						const auto& mf = db.frames[clip.startFrameIndex + cf];
+						std::memcpy(q.lFootLocal, mf.lFootLocal, sizeof(q.lFootLocal));
+						std::memcpy(q.rFootLocal, mf.rFootLocal, sizeof(q.rFootLocal));
+						std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
+						std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
+						std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
+						tp.UpdateAndPredict((30 + step) * static_cast<double>(dt), x, y, h, 0.0f, 0.0f, -1.0f, sprActive, false, q, {}, out.inReversalPivot);
+
+						if (step % 5 == 0) {
+							const auto m = MotionMatcher::Search(db, q, curC, cf, false);
+							if (m.switched) {
+								if (clip.gait == ClipGait::kSprint && clip.isTurn180 && cf <= 50) {
+									++midPivotSwitches;
+								}
+								curC = m.clipIndex;
+								curT = static_cast<float>(m.localFrame) / db.clips[static_cast<std::size_t>(curC)].fps;
+							}
+						}
+					}
+					std::printf("  Sprint W->S w/ apex IsSprinting drop: midPivotSwitches=%d endClip=%s\n",
+						midPivotSwitches, db.clips[static_cast<std::size_t>(curC)].name.c_str());
+					Check(midPivotSwitches == 0, "Sprint_Turn_180 finishes unbroken even if Starfield drops IsSprinting near 0 m/s apex");
+					Check(Contains(db.clips[static_cast<std::size_t>(curC)].name, "Run_Loop"),
+						"Sprint_Turn_180 with released sprint exits cleanly into Run_Loop_F");
+				}
+			}
 		}
 	}
 }

@@ -1057,8 +1057,8 @@ namespace OSF::Locomotion::Animation
 		const bool inputChanged = (a_ctx.input.lastChangeNs != _impl->lastInputChangeNs);
 		_impl->lastInputChangeNs = a_ctx.input.lastChangeNs;
 
-		// 45ms stop-debounce: bridges quick W<->S finger-swap gaps without hiding the Stop braking plant
-		// (SmoothMover already starts braking smoothly at 0.0ms!).
+		// 65ms stop-debounce: bridges normal human W<->S finger-swap gaps (40-65ms) so we never
+		// double-switch Loop -> Stop -> Turn_180, while SmoothMover already brakes at 0.0ms!
 		const float moveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
 		bool stopReady = false;
 		if (moveMag <= 0.08f) {
@@ -1068,7 +1068,7 @@ namespace OSF::Locomotion::Animation
 					_impl->stopDebouncePending = true;
 				}
 			}
-			if (_impl->stopDebouncePending && (a_ctx.nowSec - _impl->zeroInputSinceSec) >= 0.045) {
+			if (_impl->stopDebouncePending && (a_ctx.nowSec - _impl->zeroInputSinceSec) >= 0.065) {
 				stopReady = true;
 				_impl->stopDebouncePending = false;
 			}
@@ -1103,6 +1103,16 @@ namespace OSF::Locomotion::Animation
 		    (_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle ||
 		     _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kStandTurn ||
 		     curIsStanceTrans);
+		const bool curIsTurn180 = curValid &&
+		                          _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isTurn &&
+		                          _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isTurn180;
+		const std::int32_t curTurn180LockEnd = curIsTurn180
+			? ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kWalk ||
+			    _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kCrouch)
+				   ? 68
+				   : ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kSprint) ? 50 : 54))
+			: 0;
+		const bool curCommittedTurn180 = curIsTurn180 && (moveMag > 0.08f) && (curLocalFrame <= curTurn180LockEnd);
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
 		const bool effectiveReversal = inReversalPivot || query.inReversal;
 		const bool reversalTriggered = effectiveReversal && !_impl->prevEffectiveReversal;
@@ -1148,12 +1158,16 @@ namespace OSF::Locomotion::Animation
 		//   - True interrupts (enter, clip end, idle->start launch, stop release, 180-deg reversal,
 		//     Walk/Run/Sprint gait toggle, Stand<->Crouch stance change, idle-break/stance cancel)
 		//     force immediate switch (bypass continuation bonus).
+		//   - While committed inside an active Turn_180 pivot, ignore mid-pivot gaitChanged (e.g.
+		//     Starfield clearing IsSprinting near 0 m/s apex) and minor WASD overlaps so we never
+		//     snap mid-plant into another Turn_180 variant; stop/stance/clip-end still interrupt!
 		//   - Mid-run WASD steering adjustments (W <-> W+D <-> D) and sustained 90-deg cut latches
 		//     search immediately while keeping continuation hysteresis so gentle adjustments glide!
 		const bool forceImmediateSwitch =
-			entering || nearClipEnd || stopReady || gaitChanged || stanceChanged || stanceTransDone ||
-			reversalTriggered || cancelIdleBreak || cancelStanceTrans ||
-			(inputMoveChanged && (curIsIdleOrStand || effectiveReversal));
+			entering || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
+			cancelIdleBreak || cancelStanceTrans ||
+			(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
+			(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);
 		// While an Idle_Break or stationary Stand<->Crouch transition is playing undisturbed,
 		// let it finish cleanly without periodic searches kicking it back to Idle_Loop.
@@ -1182,9 +1196,10 @@ namespace OSF::Locomotion::Animation
 				_impl->lastSwitchSec = a_ctx.nowSec;
 				switchedClip = true;
 
-				// Crisp 120ms blend on Stop / 180-deg reversal onset, 140ms on 90-deg cuts,
-				// 160ms on Start / Gait Transition, 280ms smooth moving Stand<->Crouch crossfade,
-				// 320ms settle from Stand<->Crouch into Idle_Loop, 450ms silky return from Idle_Break.
+				// Fluid 170ms blend on 180-deg reversals (lands cleanly before the 240ms plant apex without
+				// snapping high-speed sprint legs), 140ms on Stop / 90-deg cuts, 160ms on Start / Gait
+				// Transition, 280ms smooth moving Stand<->Crouch crossfade, 320ms settle from Stand<->Crouch
+				// into Idle_Loop, 450ms silky return from Idle_Break.
 				float blendDur = 0.27f;
 				if (entering) {
 					blendDur = 0.05f;
@@ -1194,9 +1209,9 @@ namespace OSF::Locomotion::Animation
 					blendDur = 0.32f;
 				} else if (stanceChanged) {
 					blendDur = 0.28f;
-				} else if (nextClip.isStop || (nextClip.isTurn && nextClip.isTurn180)) {
-					blendDur = 0.12f;
-				} else if (nextClip.isTurn) {
+				} else if (nextClip.isTurn && nextClip.isTurn180) {
+					blendDur = 0.17f;
+				} else if (nextClip.isStop || nextClip.isTurn) {
 					blendDur = 0.14f;
 				} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
 					blendDur = 0.16f;
@@ -1384,7 +1399,8 @@ namespace OSF::Locomotion::Animation
 
 		// UE 5.8 GASP Stage 2: OrientationWarping (aligns lower body toward actual capsule velocity
 		// relative to blended clip's authored root displacement, counter-rotating spine in actor-space +Z).
-		const float orientWeight = activeClip.isTurn ? 0.55f : 1.0f;
+		// Disabled during straight-line 180-deg pivots so velocity zero-crossing never twists the planted foot.
+		const float orientWeight = (activeClip.isTurn && activeClip.isTurn180) ? 0.0f : (activeClip.isTurn ? 0.55f : 1.0f);
 		const float orientWarpCw = _impl->orientWarper.UpdateAndApply(
 			_impl->displayedPose,
 			_impl->spineChain,
@@ -1432,7 +1448,12 @@ namespace OSF::Locomotion::Animation
 		if (a_ctx.hasPreRoot && _impl->leftLegChain.Valid() && _impl->rightLegChain.Valid()) {
 			FootLockController::Config ikCfg{};
 			ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
-			if (activeClip.isStop ||
+			if (activeClip.isTurn && activeClip.isTurn180) {
+				// Preserve authored 180-deg brake/pivot foot placement cleanly across the 0 m/s apex
+				// without stride-warp compression/extension pulling planted feet as speed crosses zero.
+				ikCfg.minStrideScale = 1.0f;
+				ikCfg.maxStrideScale = 1.0f;
+			} else if (activeClip.isStop ||
 			    activeClip.isStanceTransition ||
 			    activeClip.gait == Matching::ClipGait::kIdle ||
 			    activeClip.gait == Matching::ClipGait::kStandTurn) {

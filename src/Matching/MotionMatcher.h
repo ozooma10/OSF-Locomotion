@@ -52,7 +52,10 @@ namespace OSF::Locomotion::Matching
 			const MmdbFrame&     a_cand,
 			const QueryFeatures& a_q,
 			const MatchWeights&  a_w,
-			bool                 a_candIsLoop = false) noexcept
+			bool                 a_candIsLoop = false,
+			bool                 a_candIsTurn180Entry = false,
+			std::int8_t          a_candTurnDir = 0,
+			bool                 a_candIsStopEntry = false) noexcept
 		{
 			auto sq3 = [](const float a[3], const float b[3]) noexcept {
 				const float dx = a[0] - b[0];
@@ -61,15 +64,39 @@ namespace OSF::Locomotion::Matching
 				return dx * dx + dy * dy + dz * dz;
 			};
 
+			// On 180-deg reversal entry, L_Lfoot vs L_Rfoot variants have different mocap yaw-onset
+			// timings (early pivot vs apex pivot) and 3-frame braking offsets while executing the same
+			// 180-deg turn. Prioritize foot-phase continuity + turn-sign consistency with SmoothMover
+			// over synthetic intermediate trajDir angles so feet never snap 1.0-1.4m across the body!
+			const bool revEntry = a_candIsTurn180Entry && (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
+			const float tpScale = revEntry ? 0.35f : (a_candIsStopEntry ? 0.50f : 1.0f);
+			const float tdScale = revEntry ? 0.0f : 1.0f;
+			const float fpScale = revEntry ? 3.5f : (a_candIsStopEntry ? 2.5f : 1.0f);
+			const float fvScale = revEntry ? 2.0f : 1.0f;
+
 			float cost = 0.0f;
 			for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
 				const float px = a_cand.trajPosXY[i][0] - a_q.trajPosXY[i][0];
 				const float py = a_cand.trajPosXY[i][1] - a_q.trajPosXY[i][1];
-				cost += a_w.trajPos[i] * (px * px + py * py);
+				cost += (a_w.trajPos[i] * tpScale) * (px * px + py * py);
 
-				const float dx = a_cand.trajDirXY[i][0] - a_q.trajDirXY[i][0];
-				const float dy = a_cand.trajDirXY[i][1] - a_q.trajDirXY[i][1];
-				cost += a_w.trajDir[i] * (dx * dx + dy * dy);
+				if (tdScale > 0.0f) {
+					const float dx = a_cand.trajDirXY[i][0] - a_q.trajDirXY[i][0];
+					const float dy = a_cand.trajDirXY[i][1] - a_q.trajDirXY[i][1];
+					cost += (a_w.trajDir[i] * tdScale) * (dx * dx + dy * dy);
+				}
+			}
+
+			// Preserve turn-sign consistency (Left _L_ vs Right _R_) with TrajectoryPredictor/SmoothMover
+			// during 180-deg reversal entry without biasing early-pivot vs apex-pivot foot variants.
+			if (revEntry && a_candTurnDir != 0) {
+				const float predSin = a_q.trajDirXY[2][0];
+				if (std::abs(predSin) > 0.15f) {
+					const std::int8_t wantDir = (predSin > 0.0f) ? 1 : -1;
+					if (a_candTurnDir != wantDir) {
+						cost += 8.0f;
+					}
+				}
 			}
 
 			// Future displacement between +0.4s and +0.6s cleanly distinguishes stopping vs steady walk/run loops.
@@ -79,13 +106,13 @@ namespace OSF::Locomotion::Matching
 			const float qDispY = a_q.trajPosXY[3][1] - a_q.trajPosXY[2][1];
 			const float ddx = cDispX - qDispX;
 			const float ddy = cDispY - qDispY;
-			cost += a_w.futureDisp * (ddx * ddx + ddy * ddy);
+			cost += (a_w.futureDisp * tpScale) * (ddx * ddx + ddy * ddy);
 
 			const float spdErr = a_cand.rootSpeedXY - a_q.smoothedSpeedXY;
 			cost += a_w.rootSpeed * (spdErr * spdErr);
 
-			cost += a_w.footPos * (sq3(a_cand.lFootLocal, a_q.lFootLocal) + sq3(a_cand.rFootLocal, a_q.rFootLocal));
-			cost += a_w.footVel * (sq3(a_cand.lFootVel, a_q.lFootVel) + sq3(a_cand.rFootVel, a_q.rFootVel));
+			cost += (a_w.footPos * fpScale) * (sq3(a_cand.lFootLocal, a_q.lFootLocal) + sq3(a_cand.rFootLocal, a_q.rFootLocal));
+			cost += (a_w.footVel * fvScale) * (sq3(a_cand.lFootVel, a_q.lFootVel) + sq3(a_cand.rFootVel, a_q.rFootVel));
 			cost += a_w.hipsVel * sq3(a_cand.hipsVel, a_q.hipsVel);
 
 			if (a_q.desiredSpeedXY < 0.15f) {
@@ -188,7 +215,9 @@ namespace OSF::Locomotion::Matching
 
 			// 2. Sprint clips (Loop / Start / RefaceStart / Turn / Stop):
 			//    - Sprint_Stop_F triggers when decelerating from sprint speed (>= 4.45 m/s) even after Shift release.
-			//    - Sprint_Turn_* / Sprint_Loop / Sprint_Start require sprintHeld.
+			//    - Active Sprint_Turn_180 stays allowed through its brake/pivot exit even if Starfield clears
+			//      ActorState::IsSprinting near 0 m/s apex speed or Shift is released mid-pivot.
+			//    - Sprint_Turn_* entry / Sprint_Loop / Sprint_Start require sprintHeld.
 			if (a_clip.gait == ClipGait::kSprint) {
 				if (a_clip.isStop) {
 					const bool stoppingFromSprint = (a_q.desiredSpeedXY < 0.15f) &&
@@ -196,6 +225,8 @@ namespace OSF::Locomotion::Matching
 					if (!stoppingFromSprint) {
 						return false;
 					}
+				} else if (a_isCurrentClip && a_clip.isTurn && a_clip.isTurn180 && activelyMoving) {
+					// Stay committed through Sprint_Turn_180 until its normal cruisingForward exitFrame.
 				} else if (!a_q.sprintHeld) {
 					return false;
 				}
@@ -361,7 +392,7 @@ namespace OSF::Locomotion::Matching
 						// apex & exit strides (Walk/Run/Sprint_Turn_180); 90-deg cuts keep normal hysteresis.
 						if (clip.isTurn && clip.isTurn180 && a_query.desiredSpeedXY > 0.5f) {
 							const bool slowTurn = (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch);
-							const std::uint32_t lockStart = slowTurn ? 38u : 22u;
+							const std::uint32_t lockStart = slowTurn ? 38u : ((clip.gait == ClipGait::kSprint) ? 17u : 22u);
 							std::uint32_t lockEnd = 54u;
 							if (slowTurn) {
 								lockEnd = 68u;
@@ -418,7 +449,7 @@ namespace OSF::Locomotion::Matching
 			if (curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
 				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
 				const bool slowTurn = (curClipPtr->gait == ClipGait::kWalk || curClipPtr->gait == ClipGait::kCrouch);
-				const std::uint32_t lockStart = slowTurn ? 38u : 22u;
+				const std::uint32_t lockStart = slowTurn ? 38u : ((curClipPtr->gait == ClipGait::kSprint) ? 17u : 22u);
 				const std::uint32_t lockEnd = slowTurn
 					? 68u
 					: ((curClipPtr->gait == ClipGait::kSprint) ? 50u : 54u);
@@ -502,15 +533,16 @@ namespace OSF::Locomotion::Matching
 					endExclusive = std::min<std::uint32_t>(endExclusive, 15u);
 				}
 				// Only enter Turn clips in their brake/plant entry window (never the straight run-in/run-out tails).
-				// Sprint_Turn_090 starts turning 4 frames earlier (f=18..35) than Run_Turn_090 (f=22..40).
+				// Sprint_Turn_180 begins braking at f=21 (6 frames earlier than Run_Turn_180), so f=17..35 covers
+				// the full sprint stride phase into brake entry; Sprint_Turn_090 uses f=18..35.
 				if (clip.isTurn && static_cast<std::int32_t>(c) != a_currentClip) {
 					std::uint32_t turnStart = 22u;
 					std::uint32_t turnEnd = 41u;
 					if (clip.gait == ClipGait::kWalk) {
 						turnStart = 36u;
 						turnEnd = 57u;
-					} else if (clip.gait == ClipGait::kSprint && !clip.isTurn180) {
-						turnStart = 18u;
+					} else if (clip.gait == ClipGait::kSprint) {
+						turnStart = clip.isTurn180 ? 17u : 18u;
 						turnEnd = 36u;
 					}
 					startInclusive = std::min<std::uint32_t>(turnStart, endExclusive > 0u ? endExclusive - 1u : 0u);
@@ -518,8 +550,12 @@ namespace OSF::Locomotion::Matching
 				}
 				// Only enter Stop clips right at braking onset (never the 1s constant-speed run-in prefix).
 				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
-					const std::uint32_t stopStart = (clip.gait == ClipGait::kWalk) ? 34u : 22u;
-					const std::uint32_t stopEnd = (clip.gait == ClipGait::kWalk) ? 55u : 43u;
+					const std::uint32_t stopStart = (clip.gait == ClipGait::kWalk)
+						? 34u
+						: ((clip.gait == ClipGait::kSprint) ? 18u : 22u);
+					const std::uint32_t stopEnd = (clip.gait == ClipGait::kWalk)
+						? 55u
+						: ((clip.gait == ClipGait::kSprint) ? 40u : 43u);
 					startInclusive = std::min<std::uint32_t>(stopStart, endExclusive > 0u ? endExclusive - 1u : 0u);
 					endExclusive = std::min<std::uint32_t>(endExclusive, stopEnd);
 				}
@@ -536,13 +572,18 @@ namespace OSF::Locomotion::Matching
 				// instead of skipping straight to the target Loop_F.
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
 
+				const bool isTurn180Entry = clip.isTurn && clip.isTurn180 && (static_cast<std::int32_t>(c) != a_currentClip);
+				const bool isStopEntry = clip.isStop && (static_cast<std::int32_t>(c) != a_currentClip) && (a_query.desiredSpeedXY < 0.15f);
+
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
 					if (static_cast<std::int32_t>(c) == a_currentClip &&
 						std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
 						continue;
 					}
 					const std::uint32_t g = clip.startFrameIndex + f;
-					const float cost = std::max(0.0f, ScoreFrame(a_db.frames[g], a_query, a_w, clip.isLoop) + transitionBias);
+					const float cost = std::max(0.0f, ScoreFrame(
+						a_db.frames[g], a_query, a_w, clip.isLoop,
+						isTurn180Entry, clip.turnDir, isStopEntry) + transitionBias);
 					if (cost < bestCost) {
 						bestCost = cost;
 						best.clipIndex = static_cast<std::uint16_t>(c);
