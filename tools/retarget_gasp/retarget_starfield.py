@@ -25,25 +25,35 @@ UEFN_TO_STARFIELD: Dict[str, str] = {
     "spine_01": "C_Spine",
     "spine_02": "C_Spine1",
     "spine_03": "C_Spine2",
-    "spine_05": "C_Chest",
+    "spine_04": "C_Chest",
     "neck_01": "C_Neck",
     "neck_02": "C_Neck1",
     "head": "C_Head",
     "thigh_l": "L_Thigh",
+    "thigh_twist_01_l": "L_Thigh_Twist",
     "calf_l": "L_Calf",
     "foot_l": "L_Foot",
     "ball_l": "L_Toe",
     "thigh_r": "R_Thigh",
+    "thigh_twist_01_r": "R_Thigh_Twist",
     "calf_r": "R_Calf",
     "foot_r": "R_Foot",
     "ball_r": "R_Toe",
     "clavicle_l": "L_Clavicle",
     "upperarm_l": "L_Biceps",
+    "upperarm_twist_01_l": "L_Biceps_Twist",
+    "upperarm_twist_02_l": "L_Biceps_Twist1",
     "lowerarm_l": "L_Forearm",
+    "lowerarm_twist_01_l": "L_Wrist_Twist",
+    "lowerarm_twist_02_l": "L_Wrist_Twist1",
     "hand_l": "L_Wrist",
     "clavicle_r": "R_Clavicle",
     "upperarm_r": "R_Biceps",
+    "upperarm_twist_01_r": "R_Biceps_Twist",
+    "upperarm_twist_02_r": "R_Biceps_Twist1",
     "lowerarm_r": "R_Forearm",
+    "lowerarm_twist_01_r": "R_Wrist_Twist",
+    "lowerarm_twist_02_r": "R_Wrist_Twist1",
     "hand_r": "R_Wrist",
     "thumb_01_l": "L_Thumb",
     "thumb_02_l": "L_Thumb1",
@@ -140,6 +150,28 @@ def v_cross(a: Vec3, b: Vec3) -> Vec3:
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     )
+
+
+def q_nlerp(a: Quat, b: Quat, t: float) -> Quat:
+    dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    if dot < 0.0:
+        b = (-b[0], -b[1], -b[2], -b[3])
+    return q_norm((
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ))
+
+
+# Synthesized Starfield helper bones derived from two mapped UEFN sources (not 1:1 in UEFN).
+SYNTH_BLENDED_BONES = {
+    "C_Waist": ("pelvis", "spine_01", 0.5),
+    "L_Thigh_Twist1": ("thigh_l", "thigh_twist_01_l", 0.5),
+    "R_Thigh_Twist1": ("thigh_r", "thigh_twist_01_r", 0.5),
+    "L_Wrist_Twist2": ("lowerarm_twist_02_l", "hand_l", 0.35),
+    "R_Wrist_Twist2": ("lowerarm_twist_02_r", "hand_r", 0.35),
+}
 
 
 def q_from_vectors(u: Vec3, v: Vec3) -> Quat:
@@ -370,6 +402,16 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
                 target_w = q_mul(delta_w, q_mul(qa, sf_rig.world_bind_rot[i]))
                 dst_wrot[i] = target_w
                 dst_lrot[i] = q_mul(q_conj(dst_wrot[par]), target_w) if par >= 0 else target_w
+            elif bn.name in SYNTH_BLENDED_BONES:
+                ua, ub, frac = SYNTH_BLENDED_BONES[bn.name]
+                ia = uefn_sk.name_to_idx[ua]
+                ib = uefn_sk.name_to_idx[ub]
+                da = q_mul(ue_actor_wrot[ia], q_conj(ue_bind_wrot[ia]))
+                db = q_mul(ue_actor_wrot[ib], q_conj(ue_bind_wrot[ib]))
+                delta_w = q_nlerp(da, db, frac)
+                target_w = q_mul(delta_w, sf_rig.world_bind_rot[i])
+                dst_wrot[i] = target_w
+                dst_lrot[i] = q_mul(q_conj(dst_wrot[par]), target_w) if par >= 0 else target_w
             else:
                 dst_lrot[i] = bn.bind_rot
                 dst_wrot[i] = q_mul(dst_wrot[par], bn.bind_rot) if par >= 0 else bn.bind_rot
@@ -377,6 +419,36 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
         for i in range(sf_count):
             resolve_rot(i)
+
+        # Gentle horizon gaze-leveling (emulates UE5 GASP AimOffset): when forward torso lean pitches
+        # the head downward > 4 deg, counter-pitch C_Neck / C_Neck1 / C_Head smoothly upward toward
+        # the horizon so the character looks where they are running instead of down at the ground.
+        neck_idx = sf_rig.name_to_idx.get("C_Neck")
+        neck1_idx = sf_rig.name_to_idx.get("C_Neck1")
+        head_idx = sf_rig.name_to_idx.get("C_Head")
+        if neck_idx is not None and neck1_idx is not None and head_idx is not None:
+            head_fwd = q_rot(dst_wrot[head_idx], (0.0, 1.0, 0.0))
+            horiz = math.hypot(head_fwd[0], head_fwd[1])
+            if horiz > 1e-4:
+                head_down_rad = math.atan2(-head_fwd[2], horiz)
+                excess = head_down_rad - math.radians(4.0)
+                if excess > 0.0:
+                    lift = min(excess * 0.72, math.radians(32.0))
+                    # RH +X rotation pitches +Y (forward) upward toward +Z.
+                    for bi, w_frac in ((neck_idx, 0.40), (neck1_idx, 0.30), (head_idx, 0.30)):
+                        h = 0.5 * lift * w_frac
+                        q_lift = (math.sin(h), 0.0, 0.0, math.cos(h))
+                        par = sf_parents[bi]
+                        new_w = q_mul(q_lift, dst_wrot[bi])
+                        # Propagate world delta down to children in this chain.
+                        dst_wrot[bi] = new_w
+                        dst_lrot[bi] = q_mul(q_conj(dst_wrot[par]), new_w) if par >= 0 else new_w
+                        # Re-propagate downstream neck1/head world rot after lifting parent
+                        if bi == neck_idx:
+                            dst_wrot[neck1_idx] = q_mul(dst_wrot[neck_idx], dst_lrot[neck1_idx])
+                            dst_wrot[head_idx] = q_mul(dst_wrot[neck1_idx], dst_lrot[head_idx])
+                        elif bi == neck1_idx:
+                            dst_wrot[head_idx] = q_mul(dst_wrot[neck1_idx], dst_lrot[head_idx])
 
         # Hemisphere continuity so GLTF linear/slerp never flips 360 degrees.
         if prev_rot is not None:
@@ -580,12 +652,52 @@ def _wrap_angle(rad: float) -> float:
 # Minimal glTF 2.0 binary (.glb) exporter (Starfield Z-up local transforms)
 # ---------------------------------------------------------------------------
 
+def _catmull_vec3_mid(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3) -> Vec3:
+    """Exact Catmull-Rom cubic spline midpoint at u=0.5 between p1 and p2."""
+    return (
+        (-p0[0] + 9.0 * p1[0] + 9.0 * p2[0] - p3[0]) * 0.0625,
+        (-p0[1] + 9.0 * p1[1] + 9.0 * p2[1] - p3[1]) * 0.0625,
+        (-p0[2] + 9.0 * p1[2] + 9.0 * p2[2] - p3[2]) * 0.0625,
+    )
+
+
+def _align_hemi(q: Quat, ref: Quat) -> Quat:
+    if q[0] * ref[0] + q[1] * ref[1] + q[2] * ref[2] + q[3] * ref[3] < 0.0:
+        return (-q[0], -q[1], -q[2], -q[3])
+    return q
+
+
+def _catmull_quat_mid(q0: Quat, q1: Quat, q2: Quat, q3: Quat) -> Quat:
+    """C1-smooth spherical cubic midpoint on S^3 at u=0.5 between q1 and q2."""
+    a0 = _align_hemi(q0, q1)
+    a2 = _align_hemi(q2, q1)
+    a3 = _align_hemi(q3, a2)
+    return q_norm((
+        (-a0[0] + 9.0 * q1[0] + 9.0 * a2[0] - a3[0]) * 0.0625,
+        (-a0[1] + 9.0 * q1[1] + 9.0 * a2[1] - a3[1]) * 0.0625,
+        (-a0[2] + 9.0 * q1[2] + 9.0 * a2[2] - a3[2]) * 0.0625,
+        (-a0[3] + 9.0 * q1[3] + 9.0 * a2[3] - a3[3]) * 0.0625,
+    ))
+
+
 def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | Path) -> None:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     n_bones = len(sf_rig.bones)
     n_frames = retargeted.num_frames
+    # Upsample 30 fps source clips to 60 fps via C1 Catmull-Rom cubic midpoints so high-refresh
+    # playback (60-144 Hz) has zero 30 Hz piecewise-linear velocity corners while preserving
+    # exact clip duration & frame-to-time sync with the 30 fps .mmdb feature table.
+    upsample_2x = (n_frames >= 4 and retargeted.fps <= 35.0)
+    out_frames = (2 * n_frames - 1) if upsample_2x else n_frames
+    out_fps = (retargeted.fps * 2.0) if upsample_2x else retargeted.fps
+
+    def _idx(i: int) -> int:
+        if retargeted.is_loop and n_frames > 1:
+            return i % (n_frames - 1)
+        return max(0, min(n_frames - 1, i))
+
     children_map: List[List[int]] = [[] for _ in range(n_bones)]
     roots: List[int] = []
     for bn in sf_rig.bones:
@@ -631,32 +743,52 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
         accessors.append(acc)
         return acc_idx
 
-    # Shared timestamps accessor.
-    times = [float(f) / retargeted.fps for f in range(n_frames)]
-    time_bytes = struct.pack(f"<{n_frames}f", *times)
-    time_acc = add_accessor(time_bytes, 5126, "SCALAR", n_frames, [times[0]], [times[-1]])
+    # Shared timestamps accessor (60 Hz cubic when upsampled, exact same total duration).
+    times = [float(f) / out_fps for f in range(out_frames)]
+    time_bytes = struct.pack(f"<{out_frames}f", *times)
+    time_acc = add_accessor(time_bytes, 5126, "SCALAR", out_frames, [times[0]], [times[-1]])
 
     samplers = []
     channels = []
 
     com_idx = sf_rig.name_to_idx["COM"]
-    # COM translation track
+    # COM translation track (60 Hz Catmull-Rom cubic)
     com_raw = bytearray()
     for f in range(n_frames):
-        p = retargeted.sf_local_pos[f][com_idx]
-        com_raw.extend(struct.pack("<3f", p[0], p[1], p[2]))
-    com_acc = add_accessor(bytes(com_raw), 5126, "VEC3", n_frames)
+        p1 = retargeted.sf_local_pos[f][com_idx]
+        com_raw.extend(struct.pack("<3f", p1[0], p1[1], p1[2]))
+        if upsample_2x and f + 1 < n_frames:
+            p0 = retargeted.sf_local_pos[_idx(f - 1)][com_idx]
+            p2 = retargeted.sf_local_pos[_idx(f + 1)][com_idx]
+            p3 = retargeted.sf_local_pos[_idx(f + 2)][com_idx]
+            pm = _catmull_vec3_mid(p0, p1, p2, p3)
+            com_raw.extend(struct.pack("<3f", pm[0], pm[1], pm[2]))
+    com_acc = add_accessor(bytes(com_raw), 5126, "VEC3", out_frames)
     samplers.append({"input": time_acc, "interpolation": "LINEAR", "output": com_acc})
     channels.append({"sampler": len(samplers) - 1, "target": {"node": com_idx, "path": "translation"}})
 
-    # Rotation tracks for all mapped bones (plus COM/Root if ever animated).
-    animated_indices = [bn.idx for bn in sf_rig.bones if bn.name in STARFIELD_TO_UEFN]
+    # Rotation tracks for all mapped and synthesized helper bones (60 Hz spherical cubic).
+    animated_indices = [
+        bn.idx for bn in sf_rig.bones
+        if bn.name in STARFIELD_TO_UEFN or bn.name in SYNTH_BLENDED_BONES
+    ]
     for b_idx in animated_indices:
         rot_raw = bytearray()
+        prev_q: Optional[Quat] = None
         for f in range(n_frames):
-            q = retargeted.sf_local_rot[f][b_idx]
-            rot_raw.extend(struct.pack("<4f", q[0], q[1], q[2], q[3]))
-        rot_acc = add_accessor(bytes(rot_raw), 5126, "VEC4", n_frames)
+            q1 = retargeted.sf_local_rot[f][b_idx]
+            if prev_q is not None:
+                q1 = _align_hemi(q1, prev_q)
+            rot_raw.extend(struct.pack("<4f", q1[0], q1[1], q1[2], q1[3]))
+            prev_q = q1
+            if upsample_2x and f + 1 < n_frames:
+                q0 = retargeted.sf_local_rot[_idx(f - 1)][b_idx]
+                q2 = retargeted.sf_local_rot[_idx(f + 1)][b_idx]
+                q3 = retargeted.sf_local_rot[_idx(f + 2)][b_idx]
+                qm = _align_hemi(_catmull_quat_mid(q0, q1, q2, q3), prev_q)
+                rot_raw.extend(struct.pack("<4f", qm[0], qm[1], qm[2], qm[3]))
+                prev_q = qm
+        rot_acc = add_accessor(bytes(rot_raw), 5126, "VEC4", out_frames)
         samplers.append({"input": time_acc, "interpolation": "LINEAR", "output": rot_acc})
         channels.append({"sampler": len(samplers) - 1, "target": {"node": b_idx, "path": "rotation"}})
 
