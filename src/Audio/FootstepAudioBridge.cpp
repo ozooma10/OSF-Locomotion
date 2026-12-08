@@ -33,6 +33,44 @@ namespace OSF::Locomotion::Audio
 		};
 		static_assert(sizeof(BSAnimationGraphEventCompat) == 0x18);
 
+		struct CachedFootstepTags
+		{
+			RE::BSFixedString left{ FootstepController::StarfieldTag(FootstepKind::kLeft) };
+			RE::BSFixedString right{ FootstepController::StarfieldTag(FootstepKind::kRight) };
+			RE::BSFixedString sprintLeft{ FootstepController::StarfieldTag(FootstepKind::kSprintLeft) };
+			RE::BSFixedString sprintRight{ FootstepController::StarfieldTag(FootstepKind::kSprintRight) };
+			RE::BSFixedString sneakLeft{ FootstepController::StarfieldTag(FootstepKind::kSneakLeft) };
+			RE::BSFixedString sneakRight{ FootstepController::StarfieldTag(FootstepKind::kSneakRight) };
+			RE::BSFixedString empty{ "" };
+
+			[[nodiscard]] bool IsLocomotionTag(const RE::BSFixedString& a_tag) const noexcept
+			{
+				return a_tag == left ||
+				       a_tag == right ||
+				       a_tag == sprintLeft ||
+				       a_tag == sprintRight ||
+				       a_tag == sneakLeft ||
+				       a_tag == sneakRight;
+			}
+
+			[[nodiscard]] const RE::BSFixedString* ForKind(FootstepKind a_kind) const noexcept
+			{
+				switch (a_kind) {
+				case FootstepKind::kLeft:        return &left;
+				case FootstepKind::kRight:       return &right;
+				case FootstepKind::kSprintLeft:  return &sprintLeft;
+				case FootstepKind::kSprintRight: return &sprintRight;
+				case FootstepKind::kSneakLeft:   return &sneakLeft;
+				case FootstepKind::kSneakRight:  return &sneakRight;
+				default:                         return nullptr;
+				}
+			}
+		};
+
+		// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
+		const CachedFootstepTags* g_cachedTags = nullptr;
+		std::uintptr_t            g_expectedVtblAddr = 0;
+
 		using ProcessEvent_t = std::uint32_t(void*, const void*, void*);
 		std::optional<REL::THookVFT<ProcessEvent_t>> g_sinkHook;
 
@@ -57,15 +95,15 @@ namespace OSF::Locomotion::Audio
 			if (!g_inSyntheticDispatch &&
 			    g_enabled.load(std::memory_order_relaxed) &&
 			    g_locomotionActive.load(std::memory_order_relaxed) &&
-			    a_sink && a_event) {
+			    a_sink && a_event && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto  actorAddr = reinterpret_cast<std::uintptr_t>(a_sink) - static_cast<std::uintptr_t>(kGraphSinkOffset);
 				if (player && actorAddr == reinterpret_cast<std::uintptr_t>(player)) {
 					const auto* evt = reinterpret_cast<const BSAnimationGraphEventCompat*>(a_event);
-					if (const char* tag = evt->tag.c_str(); tag && FootstepController::IsLocomotionFootstepTag(tag)) {
+					if (g_cachedTags->IsLocomotionTag(evt->tag)) {
 						const auto n = g_suppressedLogCount.fetch_add(1u, std::memory_order_relaxed);
 						if (n < 6u) {
-							REX::INFO("[Audio] Suppressed vanilla graph footstep '{}' (count={})", tag, n + 1u);
+							REX::INFO("[Audio] Suppressed vanilla graph footstep '{}' (count={})", evt->tag.c_str(), n + 1u);
 						}
 						return 0u;  // RE::BSEventNotifyControl::kContinue
 					}
@@ -116,6 +154,11 @@ namespace OSF::Locomotion::Audio
 			return false;
 		}
 
+		if (!g_cachedTags) {
+			g_cachedTags = new CachedFootstepTags();
+		}
+		g_expectedVtblAddr = vtbl.address();
+
 		g_sinkHook.emplace("[Audio] PlayerCharacter::ProcessEvent(BSAnimationGraphEvent)", kPlayerGraphSinkVtbl, 1, &ProcessEventThunk);
 		if (!g_sinkHook->Enable()) {
 			REX::ERROR("[Audio] Failed to enable PlayerCharacter graph-sink vtable hook");
@@ -154,25 +197,23 @@ namespace OSF::Locomotion::Audio
 		    !a_player ||
 		    !g_installed.load(std::memory_order_acquire) ||
 		    !g_enabled.load(std::memory_order_relaxed) ||
-		    !g_sinkHook) {
+		    !g_sinkHook ||
+		    !g_cachedTags ||
+		    !g_expectedVtblAddr) {
 			return;
 		}
-		const char* tag = FootstepController::StarfieldTag(a_kind);
-		if (!tag) {
+		const RE::BSFixedString* cachedTag = g_cachedTags->ForKind(a_kind);
+		if (!cachedTag || cachedTag->empty()) {
 			return;
 		}
 
 		auto* sinkPtr = reinterpret_cast<void*>(
 			reinterpret_cast<std::uintptr_t>(a_player) + static_cast<std::uintptr_t>(kGraphSinkOffset));
-		const REL::Relocation<std::uintptr_t> expectedVtbl{ kPlayerGraphSinkVtbl };
-		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != expectedVtbl.address()) {
+		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != g_expectedVtblAddr) {
 			return;
 		}
 
-		BSAnimationGraphEventCompat evt{};
-		evt.holder = a_player;
-		evt.tag = RE::BSFixedString(tag);
-		evt.payload = RE::BSFixedString("");
+		BSAnimationGraphEventCompat evt{ a_player, *cachedTag, g_cachedTags->empty };
 
 		{
 			ScopedSyntheticGuard guard{};
@@ -181,7 +222,7 @@ namespace OSF::Locomotion::Audio
 
 		const auto n = g_emittedLogCount.fetch_add(1u, std::memory_order_relaxed);
 		if (n < 6u) {
-			REX::INFO("[Audio] Emitted GASP-synced native footstep '{}' (count={})", tag, n + 1u);
+			REX::INFO("[Audio] Emitted GASP-synced native footstep '{}' (count={})", cachedTag->c_str(), n + 1u);
 		}
 	}
 

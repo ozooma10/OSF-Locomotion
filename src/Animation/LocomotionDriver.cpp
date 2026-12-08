@@ -1223,8 +1223,9 @@ namespace OSF::Locomotion::Animation
 
 		// Applies live bone-length calibration, UE 5.8 GASP Pose Warping (OffsetRootBone rot+XY,
 		// OrientationWarper, AdditiveLeanAndLook, ArmClearance), native Starfield TerrainProbe +
-		// FootLockIK, post-warp history recording, and rig->local stamping.
-		void ApplyPoseWarpingAndIK(
+		// FootLockIK, post-warp history recording, rig->local stamping, and returns any pending
+		// GASP contact-edge footstep to dispatch after releasing _impl->lock.
+		[[nodiscard]] Audio::FootstepKind ApplyPoseWarpingAndIK(
 			const RE::BGSModelNode*        a_modelNode,
 			float*                         a_localBuf,
 			const FrameContext&            a_ctx,
@@ -1442,7 +1443,7 @@ namespace OSF::Locomotion::Animation
 			wasActiveLastFrame = true;
 			StampDisplayedPose(a_modelNode, a_localBuf);
 
-			// Stage 4: GASP-synced native footstep audio dispatch (toggleable via INI / F10).
+			// Stage 4: GASP-synced contact-edge footstep detection (emitted after releasing _impl->lock).
 			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
 			footAudio.SetLocomotionActive(true);
 			if (footAudio.IsEnabled() && a_ctx.player) {
@@ -1450,13 +1451,11 @@ namespace OSF::Locomotion::Animation
 				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isTurn;
 				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
-				const auto stepKind = footstepCtrl.Update(
+				return footstepCtrl.Update(
 					a_sampled.contactL, a_sampled.contactR, a_query.actualSpeedXY, a_dt,
 					a_ctx.isSneaking, isSprintStep, isActionStep, isIdleSpecial);
-				if (stepKind != Audio::FootstepKind::kNone) {
-					footAudio.EmitFootstep(a_ctx.player, stepKind);
-				}
 			}
+			return Audio::FootstepKind::kNone;
 		}
 	};
 
@@ -1717,86 +1716,96 @@ namespace OSF::Locomotion::Animation
 
 	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx)
 	{
-		std::scoped_lock l{ _impl->lock };
 		DriverStatus status{};
-		status.loaded = _impl->loaded.load(std::memory_order_relaxed);
-		status.enabled = _impl->enabled.load(std::memory_order_relaxed);
-		if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
-			Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
-			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
-			return status;
+		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
+		{
+			std::scoped_lock l{ _impl->lock };
+			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
+			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
+			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
+				Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
+				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
+				return status;
+			}
+
+			float* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
+			if (a_ctx.isPaused) {
+				_impl->RestampCached(a_modelNode, localBuf, status);
+				return status;
+			}
+
+			float clampedDt = 1.0f / 60.0f;
+			bool sustainedFallOrBoost = false;
+			bool airborne = false;
+			if (!_impl->AdvanceClockAndAirborne(a_ctx, clampedDt, sustainedFallOrBoost, airborne)) {
+				_impl->RestampCached(a_modelNode, localBuf, status);
+				return status;
+			}
+
+			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+			const bool inReversalPivot = dirCtrl.InReversalPivot();
+			const float committedTurnSign = dirCtrl.CommittedTurnSign();
+			const bool walkMode = dirCtrl.IsWalkMode();
+			const float rawMoveMag = Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
+			const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
+			                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || dirCtrl.IsSprinting());
+			const float preVisualHeading = (_impl->mode == DriveMode::kActive)
+				? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
+				: a_ctx.headingRad;
+
+			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
+			const auto& feelCfg = _impl->cachedFeel;
+
+			Matching::QueryFeatures query{};
+			_impl->trajectory.UpdateHistory(
+				a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
+				preVisualHeading, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
+				effectiveSprint, walkMode, query, feelCfg.trajectory,
+				inReversalPivot, a_ctx.isSneaking, committedTurnSign);
+			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
+			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airborne);
+
+			const bool wantsActive =
+				status.enabled &&
+				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
+				!a_ctx.isFirstPerson &&
+				a_ctx.weaponState == 0 &&
+				!a_ctx.isSittingOrSleeping &&
+				!a_ctx.input.drawHeld &&
+				!a_ctx.input.jumpHeld &&
+				!a_ctx.input.activateHeld &&
+				!a_ctx.osfBlocksLocomotion &&
+				!airborne;
+			dirCtrl.SetSneaking(a_ctx.isSneaking);
+			dirCtrl.SetSmoothMoverAllowed(wantsActive);
+
+			if (!wantsActive) {
+				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, sustainedFallOrBoost, query, status);
+				return status;
+			}
+
+			Impl::SampledFrame sampled{};
+			if (!_impl->SelectAndSampleClips(
+					a_modelNode, localBuf, a_ctx, clampedDt, rawMoveMag,
+					effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
+					feelCfg, query, sampled)) {
+				return status;
+			}
+
+			pendingFootstep = _impl->ApplyPoseWarpingAndIK(
+				a_modelNode, localBuf, a_ctx, clampedDt, feelCfg, query, sampled);
+
+			status.active = true;
+			status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
+			status.localFrame = _impl->localTimeSec * _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
+			status.playRate = _impl->playRate;
 		}
 
-		float* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
-		if (a_ctx.isPaused) {
-			_impl->RestampCached(a_modelNode, localBuf, status);
-			return status;
+		// Dispatch native BGSFootstepManager event outside _impl->lock so our mutex is never held
+		// across Starfield's audio/decal systems or at risk of lock-order inversion.
+		if (pendingFootstep != Audio::FootstepKind::kNone && a_ctx.player) {
+			Audio::FootstepAudioBridge::GetSingleton().EmitFootstep(a_ctx.player, pendingFootstep);
 		}
-
-		float clampedDt = 1.0f / 60.0f;
-		bool sustainedFallOrBoost = false;
-		bool airborne = false;
-		if (!_impl->AdvanceClockAndAirborne(a_ctx, clampedDt, sustainedFallOrBoost, airborne)) {
-			_impl->RestampCached(a_modelNode, localBuf, status);
-			return status;
-		}
-
-		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-		const bool inReversalPivot = dirCtrl.InReversalPivot();
-		const float committedTurnSign = dirCtrl.CommittedTurnSign();
-		const bool walkMode = dirCtrl.IsWalkMode();
-		const float rawMoveMag = Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
-		const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
-		                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || dirCtrl.IsSprinting());
-		const float preVisualHeading = (_impl->mode == DriveMode::kActive)
-			? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
-			: a_ctx.headingRad;
-
-		Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
-		const auto& feelCfg = _impl->cachedFeel;
-
-		Matching::QueryFeatures query{};
-		_impl->trajectory.UpdateHistory(
-			a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
-			preVisualHeading, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
-			effectiveSprint, walkMode, query, feelCfg.trajectory,
-			inReversalPivot, a_ctx.isSneaking, committedTurnSign);
-		dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
-		query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airborne);
-
-		const bool wantsActive =
-			status.enabled &&
-			a_ctx.cameraState == RE::CameraState::kThirdPerson &&
-			!a_ctx.isFirstPerson &&
-			a_ctx.weaponState == 0 &&
-			!a_ctx.isSittingOrSleeping &&
-			!a_ctx.input.drawHeld &&
-			!a_ctx.input.jumpHeld &&
-			!a_ctx.input.activateHeld &&
-			!a_ctx.osfBlocksLocomotion &&
-			!airborne;
-		dirCtrl.SetSneaking(a_ctx.isSneaking);
-		dirCtrl.SetSmoothMoverAllowed(wantsActive);
-
-		if (!wantsActive) {
-			_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, sustainedFallOrBoost, query, status);
-			return status;
-		}
-
-		Impl::SampledFrame sampled{};
-		if (!_impl->SelectAndSampleClips(
-				a_modelNode, localBuf, a_ctx, clampedDt, rawMoveMag,
-				effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
-				feelCfg, query, sampled)) {
-			return status;
-		}
-
-		_impl->ApplyPoseWarpingAndIK(a_modelNode, localBuf, a_ctx, clampedDt, feelCfg, query, sampled);
-
-		status.active = true;
-		status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
-		status.localFrame = _impl->localTimeSec * _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
-		status.playRate = _impl->playRate;
 		return status;
 	}
 }
