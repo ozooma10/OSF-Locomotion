@@ -216,6 +216,7 @@ def main() -> int:
     ap.add_argument("--rig", type=Path, default=DEFAULT_RIG)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--leans-only", action="store_true", help="Only build holstered_leans.mmlp (skip .glb/.mmdb)")
+    ap.add_argument("--mmdb-only", action="store_true", help="Rebuild holstered.mmdb (+ json) without rewriting .glb/.mmlp")
     args = ap.parse_args()
 
     sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"
@@ -245,7 +246,8 @@ def main() -> int:
         raw = load_gasp_clip(src, uefn_sk)
         ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)
         glb_rel = f"clips/{ret.name}.glb"
-        write_glb(ret, sf_rig, args.out / glb_rel)
+        if not args.mmdb_only:
+            write_glb(ret, sf_rig, args.out / glb_rel)
         built.append((ret, glb_rel))
         cL_frames = sum(1 for fr in ret.features if fr.contact_l >= 0.5)
         cR_frames = sum(1 for fr in ret.features if fr.contact_r >= 0.5)
@@ -264,7 +266,8 @@ def main() -> int:
         f"\nBuilt {len(built)} clips ({total_frames} total frames) -> {mmdb_path} "
         f"({mmdb_path.stat().st_size / 1024.0:.1f} KB)"
     )
-    build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp")
+    if not args.mmdb_only:
+        build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp")
     return 0
 
 

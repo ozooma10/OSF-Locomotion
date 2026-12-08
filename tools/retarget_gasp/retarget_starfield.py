@@ -526,6 +526,8 @@ class MmdbFrame:
     root_yaw_rate: float
     contact_l: float
     contact_r: float
+    enable_warping: float = 0.0
+    disable_additive_leans: float = 0.0
 
 
 @dataclass
@@ -908,8 +910,11 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
     # 5. Extract per-frame motion-matching features.
     dt = 1.0 / max(clip.fps, 1.0)
-    cl_curve = clip.curves.get("contact_l")
-    cr_curve = clip.curves.get("contact_r")
+    curves_lower = {k.lower(): v for k, v in clip.curves.items()}
+    cl_curve = curves_lower.get("contact_l")
+    cr_curve = curves_lower.get("contact_r")
+    ew_curve = curves_lower.get("enable_warping")
+    dl_curve = curves_lower.get("disable_additiveleans")
 
     # Boundary root velocities (per frame) for non-looping clips so frames near start/end
     # extrapolate cleanly instead of clamping to a fake dead-stop!
@@ -1046,6 +1051,10 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         else:
             c_r = 1.0 if rf[2] <= sf_ankle_z + 0.04 else 0.0
 
+        # UE 5.8 authored per-frame mask curves (missing curve evaluates to 0.0 in UE AnimInstance).
+        ew_val = max(0.0, min(1.0, ew_curve[f])) if (ew_curve is not None and f < len(ew_curve)) else 0.0
+        dl_val = max(0.0, min(1.0, dl_curve[f])) if (dl_curve is not None and f < len(dl_curve)) else 0.0
+
         features.append(MmdbFrame(
             l_foot_local=lf,
             r_foot_local=rf,
@@ -1058,6 +1067,8 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
             root_yaw_rate=r_yaw_rate,
             contact_l=c_l,
             contact_r=c_r,
+            enable_warping=ew_val,
+            disable_additive_leans=dl_val,
         ))
 
     return RetargetedClip(
@@ -1252,15 +1263,15 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
 
 
 # ---------------------------------------------------------------------------
-# Binary .mmdb v1 writer (direct zero-parse runtime load for OSF Locomotion C++)
+# Binary .mmdb v2 writer (direct zero-parse runtime load for OSF Locomotion C++)
 # ---------------------------------------------------------------------------
 # Layout:
 #   Header (24 bytes):
 #     char[4] magic = "MMDB"
-#     u32 version = 1
+#     u32 version = 2
 #     u32 clipCount
 #     u32 totalFrameCount
-#     u32 frameStrideBytes = 140 (35 float32s)
+#     u32 frameStrideBytes = 148 (37 float32s)
 #     u32 reserved = 0
 #   ClipEntry[clipCount] (each 144 bytes):
 #     char[64] name (NUL-terminated)
@@ -1269,14 +1280,15 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
 #     u32      frameCount
 #     u32      startFrameIndex
 #     u32      flags (bit 0 = isLoop)
-#   Frame[totalFrameCount] (each 35 float32s = 140 bytes):
+#   Frame[totalFrameCount] (each 37 float32s = 148 bytes):
 #     lFootLocal[3], rFootLocal[3], lFootVel[3], rFootVel[3], hipsVel[3],
 #     trajPos[4][2], trajDir[4][2],
-#     rootSpeedXY, rootYawRate, contactL, contactR
+#     rootSpeedXY, rootYawRate, contactL, contactR,
+#     enableWarping, disableAdditiveLeans
 
 MMDB_MAGIC = b"MMDB"
-MMDB_VERSION = 1
-MMDB_FRAME_FLOATS = 35
+MMDB_VERSION = 2
+MMDB_FRAME_FLOATS = 37
 MMDB_FRAME_STRIDE = MMDB_FRAME_FLOATS * 4
 
 
@@ -1320,6 +1332,8 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
                 fr.root_yaw_rate,
                 fr.contact_l,
                 fr.contact_r,
+                fr.enable_warping,
+                fr.disable_additive_leans,
             ]
             assert len(vals) == MMDB_FRAME_FLOATS
             frame_blob.extend(struct.pack(f"<{MMDB_FRAME_FLOATS}f", *vals))
@@ -1346,7 +1360,7 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
 
     if out_json is not None:
         Path(out_json).write_text(json.dumps({
-            "schema": 1,
+            "schema": MMDB_VERSION,
             "trajOffsetsSec": list(TRAJ_OFFSETS_SEC),
             "frameStrideBytes": MMDB_FRAME_STRIDE,
             "totalFrames": total_frames,

@@ -1,12 +1,12 @@
 {
-  "schema": 1,
+  "schema": 2,
   "trajOffsetsSec": [
     -0.2,
     0.2,
     0.4,
     0.6
   ],
-  "frameStrideBytes": 140,
+  "frameStrideBytes": 148,
   "totalFrames": 14549,
   "clips": [
     {

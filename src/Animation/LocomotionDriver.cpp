@@ -527,6 +527,8 @@ namespace OSF::Locomotion::Animation
 			float                            clipDispY = 0.0f;
 			float                            contactL = 0.0f;
 			float                            contactR = 0.0f;
+			float                            enableWarping = 0.0f;
+			float                            disableAdditiveLeans = 0.0f;
 			float                            desiredWorldYaw = 0.0f;
 			bool                             effectiveReversal = false;
 			bool                             hasMoveInput = false;
@@ -1002,6 +1004,8 @@ namespace OSF::Locomotion::Animation
 				a_out.clipDispY += (m0.trajPosXY[1][1] + (m1.trajPosXY[1][1] - m0.trajPosXY[1][1]) * sfrac) * w;
 				a_out.contactL += (m0.contactL + (m1.contactL - m0.contactL) * sfrac) * w;
 				a_out.contactR += (m0.contactR + (m1.contactR - m0.contactR) * sfrac) * w;
+				a_out.enableWarping += (m0.enableWarping + (m1.enableWarping - m0.enableWarping) * sfrac) * w;
+				a_out.disableAdditiveLeans += (m0.disableAdditiveLeans + (m1.disableAdditiveLeans - m0.disableAdditiveLeans) * sfrac) * w;
 				featureWeightSum += w;
 			}
 			if (sampledCount == 0) {
@@ -1015,6 +1019,8 @@ namespace OSF::Locomotion::Animation
 				a_out.clipDispY *= invW;
 				a_out.contactL *= invW;
 				a_out.contactR *= invW;
+				a_out.enableWarping *= invW;
+				a_out.disableAdditiveLeans *= invW;
 			}
 
 			// 6. TurnPhaseMatcher + PlayRate smoothing + SmoothMover root-motion publication.
@@ -1187,8 +1193,11 @@ namespace OSF::Locomotion::Animation
 			}
 			const float postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 
-			// Stage 2: OrientationWarping.
-			const float orientWeight = (activeClip.isTurn && activeClip.isTurn180) ? 0.0f : (activeClip.isTurn ? 0.55f : 1.0f);
+			// Stage 2: OrientationWarping (driven by UE 5.8 baked per-frame `enable_warping` curve so
+			// curved Reface_Start / Turn_090 / Turn_180 / Stop / Idle frames never twist legs sideways!).
+			const float orientWeight = (activeClip.isTurn && activeClip.isTurn180)
+				? 0.0f
+				: std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
 			const float orientWarpCw = orientWarper.UpdateAndApply(
 				displayedPose, spineChain,
 				trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
@@ -1214,6 +1223,8 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead.
+			// Masked by UE 5.8's baked `disable_additiveleans` curve + turn-apex damping when `enable_warping == 0`
+			// so sharp Turn_090/Turn_180 clips never double-lean on top of their authored torso tilt.
 			auto leanCfg = a_feelCfg.leanAndLook;
 			if (a_ctx.isSneaking) {
 				constexpr float kCrouchLeanScale = 0.25f;
@@ -1224,13 +1235,20 @@ namespace OSF::Locomotion::Animation
 				leanCfg.mocapLatSpeedGain *= kCrouchLeanScale;
 				leanCfg.mocapLonAccelGain *= kCrouchLeanScale;
 			}
+			float leanWeight = std::clamp(1.0f - a_sampled.disableAdditiveLeans, 0.0f, 1.0f);
+			if (activeClip.isTurn) {
+				const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
+				const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
+				leanWeight = std::min(leanWeight, turnCap);
+			}
 			const float postDesiredWorldYaw = a_sampled.hasMoveInput ? a_sampled.desiredWorldYaw : postVisualHeading;
 			leanAndLook.UpdateAndApply(
 				displayedPose, upperBodyChain, postVisualHeading,
 				trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
 				a_ctx.cameraYawRad, a_ctx.cameraPitchRad, postDesiredWorldYaw,
 				a_sampled.hasMoveInput, a_dt, leanCfg,
-				leanLib.IsReady() ? &leanLib : nullptr);
+				leanLib.IsReady() ? &leanLib : nullptr,
+				leanWeight);
 
 			// Stage 2c: Adaptive Spacesuit Arm Clearance.
 			armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);

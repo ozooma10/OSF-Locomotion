@@ -115,6 +115,19 @@ class GaspIntegrationTests(unittest.TestCase):
             self.assertEqual(stride, MMDB_FRAME_STRIDE)
             self.assertEqual(len(mmdb_bytes), 24 + 144 + ret.num_frames * MMDB_FRAME_STRIDE)
 
+        # Verify authored UE 5.8 enable_warping & disable_additiveleans curves bake accurately.
+        turn_raw = load_gasp_clip(VAULT / "Animations" / "Run" / "M_Relaxed_Run_Turn_L_090_Lfoot.uasset", sk)
+        turn_ret = retarget_clip(turn_raw, sk, sf, is_loop=False)
+        self.assertLess(turn_ret.features[10].enable_warping, 0.05)
+        self.assertGreater(turn_ret.features[-5].enable_warping, 0.95)
+        self.assertGreater(turn_ret.features[10].disable_additive_leans, 0.95)
+        self.assertLess(turn_ret.features[-5].disable_additive_leans, 0.05)
+
+        start_raw = load_gasp_clip(VAULT / "Animations" / "Run" / "M_Relaxed_Run_Reface_Start_090_L_Lfoot.uasset", sk)
+        start_ret = retarget_clip(start_raw, sk, sf, is_loop=False)
+        self.assertLess(start_ret.features[3].enable_warping, 0.05)
+        self.assertGreater(start_ret.features[25].enable_warping, 0.95)
+
     def test_idle_arm_clearance_and_organic_sway(self) -> None:
         sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
         sf = load_starfield_rig(SF_RIG)

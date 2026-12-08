@@ -900,6 +900,51 @@ namespace
 					Check(walkBankXCm > 0.5f && walkBankXCm < runBankXCm * 0.70f,
 						"Mocap Walk_Lean_R provides gentler banking than Run_Lean_R");
 					Check(footMoveMm < 1e-3f, "Mocap additive leans leave L/R foot positions 100% untouched (0.000 mm)");
+
+					// 11c. disable_additiveleans mask (a_leanWeight=0) cleanly suppresses curve banking, AND
+					//      active AimOffset separates head lean from body lean (headLeanWeight=0, zero double head roll!).
+					AdditiveLeanAndLookController llMasked;
+					auto pMasked = basePose;
+					float hMask = 0.0f;
+					for (int s = 0; s < 35; ++s) {
+						pMasked = basePose;
+						hMask += 2.0f / 60.0f;
+						llMasked.UpdateAndApply(pMasked, ub, hMask, std::sin(hMask) * 4.25f, std::cos(hMask) * 4.25f,
+							hMask, 0.0f, hMask, true, 1.0f / 60.0f, {}, &leanLib, /*a_leanWeight=*/0.0f);
+					}
+					Check(std::abs(llMasked.MocapLeanX()) < 1e-4f && std::abs(llMasked.BankRollRad()) < 1e-4f,
+						"disable_additiveleans (leanWeight=0) suppresses banking completely during authored turns");
+
+					// Compare head world rotation under full Run_R lean with headLeanWeight=0 vs basePose (no AimOffset):
+					// C_Chest must still bank right (+X), while C_Head world orientation stays bit-identical to basePose!
+					auto pSep = basePose;
+					leanLib.ApplyToPose(pSep, byName["com"], 1.0f, 0.0f, 1.0f, /*a_headLeanWeight=*/0.0f);
+					auto evalHeadW = [&](const std::vector<InertialPoseJoint>& a_p) {
+						float w[4]{ a_p[ub.com].rot[0], a_p[ub.com].rot[1], a_p[ub.com].rot[2], a_p[ub.com].rot[3] };
+						for (int j : ub.spine) detail::QuatMul(w, a_p[j].rot, w);
+						for (int j : ub.head) detail::QuatMul(w, a_p[j].rot, w);
+						return ik_detail::QuatRotate(w, { 1.0f, 0.0f, 0.0f });  // head up-axis
+					};
+					const Vec3 sepChest = evalJointPos(pSep, chestChain);
+					const Vec3 baseHeadUp2 = evalHeadW(basePose);
+					const Vec3 sepHeadUp = evalHeadW(pSep);
+					const float headUpDelta = Length(sepHeadUp - baseHeadUp2);
+					std::printf("  Separated head/body lean (headW=0): chest dX=%+.1fcm headUpDelta=%.5f\n",
+						(sepChest.x - baseChest.x) * 100.0f, headUpDelta);
+					Check((sepChest.x - baseChest.x) * 100.0f > 3.0f, "Body lean still banks C_Chest when headLeanWeight=0");
+					Check(headUpDelta < 1e-3f, "headLeanWeight=0 keeps C_Head world orientation level for AimOffset (zero double-rotation)");
+
+					// Verify active AimOffset (+45 deg look) automatically drives HeadLeanWeight() to 0.
+					AdditiveLeanAndLookController llAimSep;
+					auto pAimSep = basePose;
+					float hAim = 0.0f;
+					for (int s = 0; s < 35; ++s) {
+						pAimSep = basePose;
+						hAim += 2.0f / 60.0f;
+						llAimSep.UpdateAndApply(pAimSep, ub, hAim, std::sin(hAim) * 4.25f, std::cos(hAim) * 4.25f,
+							hAim + 0.8f, 0.5f, hAim + 0.8f, true, 1.0f / 60.0f, {}, &leanLib, 1.0f);
+					}
+					Check(llAimSep.HeadLeanWeight() < 0.05f, "Active AimOffset automatically fades head lean weight to 0");
 				}
 			}
 		}

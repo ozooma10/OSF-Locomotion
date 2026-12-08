@@ -1,6 +1,6 @@
 #pragma once
 
-// Engine-free binary v1 Motion-Matching Database (.mmdb) reader.
+// Engine-free binary v1/v2 Motion-Matching Database (.mmdb) reader.
 // Matches OSF Locomotion/tools/retarget_gasp/retarget_starfield.py byte-for-byte.
 
 #include <array>
@@ -14,7 +14,9 @@
 namespace OSF::Locomotion::Matching
 {
 	inline constexpr char          kMmdbMagic[4] = { 'M', 'M', 'D', 'B' };
-	inline constexpr std::uint32_t kMmdbVersion = 1;
+	inline constexpr std::uint32_t kMmdbVersionV1 = 1;
+	inline constexpr std::uint32_t kMmdbVersion = 2;
+	inline constexpr std::uint32_t kMmdbFrameStrideV1 = 140;
 	inline constexpr std::uint32_t kMmdbTrajSamples = 4;  // (-0.2, +0.2, +0.4, +0.6)s
 
 	struct MmdbHeader
@@ -52,8 +54,11 @@ namespace OSF::Locomotion::Matching
 		float rootYawRate = 0.0f;
 		float contactL = 0.0f;
 		float contactR = 0.0f;
+		// UE 5.8 authored per-frame curves (mmdb v2; default 1.0 / 0.0 when loading legacy v1):
+		float enableWarping = 1.0f;
+		float disableAdditiveLeans = 0.0f;
 	};
-	static_assert(sizeof(MmdbFrame) == 140);
+	static_assert(sizeof(MmdbFrame) == 148);
 
 	enum class ClipGait : std::uint8_t
 	{
@@ -165,11 +170,14 @@ namespace OSF::Locomotion::Matching
 				a_outError = "truncated mmdb header";
 				return false;
 			}
-			if (std::memcmp(hdr.magic, kMmdbMagic, 4) != 0 || hdr.version != kMmdbVersion) {
+			const bool isV1 = (hdr.version == kMmdbVersionV1);
+			const bool isV2 = (hdr.version == kMmdbVersion);
+			if (std::memcmp(hdr.magic, kMmdbMagic, 4) != 0 || (!isV1 && !isV2)) {
 				a_outError = "invalid mmdb magic or version";
 				return false;
 			}
-			if (hdr.frameStrideBytes != sizeof(MmdbFrame)) {
+			const std::uint32_t expectedStride = isV2 ? static_cast<std::uint32_t>(sizeof(MmdbFrame)) : kMmdbFrameStrideV1;
+			if (hdr.frameStrideBytes != expectedStride) {
 				a_outError = "unexpected mmdb frame stride";
 				return false;
 			}
@@ -186,10 +194,21 @@ namespace OSF::Locomotion::Matching
 			}
 
 			frames.resize(hdr.totalFrameCount);
-			if (!in.read(reinterpret_cast<char*>(frames.data()),
-					static_cast<std::streamsize>(frames.size() * sizeof(MmdbFrame)))) {
-				a_outError = "truncated mmdb frame table";
-				return false;
+			if (isV2) {
+				if (!in.read(reinterpret_cast<char*>(frames.data()),
+						static_cast<std::streamsize>(frames.size() * sizeof(MmdbFrame)))) {
+					a_outError = "truncated mmdb frame table";
+					return false;
+				}
+			} else {
+				for (std::uint32_t f = 0; f < hdr.totalFrameCount; ++f) {
+					if (!in.read(reinterpret_cast<char*>(&frames[f]), kMmdbFrameStrideV1)) {
+						a_outError = "truncated mmdb v1 frame table";
+						return false;
+					}
+					frames[f].enableWarping = 1.0f;
+					frames[f].disableAdditiveLeans = 0.0f;
+				}
 			}
 
 			clips.reserve(hdr.clipCount);

@@ -175,6 +175,33 @@ namespace
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
+		// Verify .mmdb v2 baked UE 5.8 per-frame enable_warping & disable_additiveleans curves:
+		{
+			bool sawRunLoop = false, sawRefaceStart = false, sawRunTurn90 = false;
+			for (const auto& c : db.clips) {
+				if (c.name == "M_Relaxed_Run_Loop_F") {
+					sawRunLoop = true;
+					Check(db.frames[c.startFrameIndex].enableWarping > 0.95f &&
+					      db.frames[c.startFrameIndex].disableAdditiveLeans < 0.05f,
+						"mmdb v2 Run_Loop_F enables warping and keeps additive leans enabled");
+				} else if (c.name == "M_Relaxed_Run_Reface_Start_090_L_Lfoot") {
+					sawRefaceStart = true;
+					Check(db.frames[c.startFrameIndex + 3u].enableWarping < 0.05f &&
+					      db.frames[c.startFrameIndex + 25u].enableWarping > 0.95f,
+						"mmdb v2 Run_Reface_Start_090 masks warping during curved launch (f=3) and enables after (f=25)");
+				} else if (c.name == "M_Relaxed_Run_Turn_L_090_Lfoot") {
+					sawRunTurn90 = true;
+					Check(db.frames[c.startFrameIndex + 10u].enableWarping < 0.05f &&
+					      db.frames[c.startFrameIndex + c.frameCount - 5u].enableWarping > 0.95f,
+						"mmdb v2 Run_Turn_L_090 masks warping during authored turn and enables on straight exit");
+					Check(db.frames[c.startFrameIndex + 10u].disableAdditiveLeans > 0.95f &&
+					      db.frames[c.startFrameIndex + c.frameCount - 5u].disableAdditiveLeans < 0.05f,
+						"mmdb v2 Run_Turn_L_090 disables additive leans during authored turn and restores on exit");
+				}
+			}
+			Check(sawRunLoop && sawRefaceStart && sawRunTurn90, "Verified mmdb v2 curves on Run_Loop, Reface_Start_090, and Run_Turn_090");
+		}
+
 		std::vector<std::string> relPaths;
 		relPaths.reserve(db.clips.size());
 		for (const auto& c : db.clips) relPaths.push_back(c.glbRelPath);

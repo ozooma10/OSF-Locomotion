@@ -478,6 +478,7 @@ namespace OSF::Locomotion::Animation
 			std::string  name;
 			std::int32_t parentEntry = -1;  // -1 => direct child of COM; otherwise index into _bones
 			int          ozzIndex = -1;     // resolved runtime skeleton index
+			bool         isHead = false;    // true for C_Neck, C_Neck1, C_Head (separated from body lean when AimOffset active)
 		};
 
 		void Clear() noexcept
@@ -562,6 +563,7 @@ namespace OSF::Locomotion::Animation
 			for (auto& b : _bones) {
 				b.ozzIndex = -1;
 				const std::string want = Math::ToLower(b.name);
+				b.isHead = (want == "c_neck" || want == "c_neck1" || want == "c_head");
 				for (std::size_t i = 0; i < a_jointNames.size(); ++i) {
 					if (Math::ToLower(a_jointNames[i]) == want) {
 						b.ozzIndex = static_cast<int>(i);
@@ -579,15 +581,18 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] std::size_t BoundBoneCount() const noexcept { return _boundCount; }
 
 		// Applies 2D diamond-blended UE 5.8 Mesh-Space Rotation Additive leans across all bound upper-body bones:
-		//   a_leanX     : [-1, +1] (-1 = full Left curve bank, +1 = full Right curve bank)
-		//   a_leanY     : [-1, +1] (+1 = full Forward accel lean, -1 = full Backward brake lean)
-		//   a_gaitAlpha : [ 0,  1] (0 = M_Relaxed_Walk_Pose_Lean_*, 1 = M_Relaxed_Run_Pose_Lean_*)
+		//   a_leanX          : [-1, +1] (-1 = full Left curve bank, +1 = full Right curve bank)
+		//   a_leanY          : [-1, +1] (+1 = full Forward accel lean, -1 = full Backward brake lean)
+		//   a_gaitAlpha      : [ 0,  1] (0 = M_Relaxed_Walk_Pose_Lean_*, 1 = M_Relaxed_Run_Pose_Lean_*)
+		//   a_headLeanWeight : [ 0,  1] separates head lean (C_Neck..C_Head) from body lean so active
+		//                      AimOffset never double-rotates the head (exact UE 5.8 ABP behavior!).
 		void ApplyToPose(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			int                                       a_comOzzIndex,
 			float                                     a_leanX,
 			float                                     a_leanY,
-			float                                     a_gaitAlpha) const noexcept
+			float                                     a_gaitAlpha,
+			float                                     a_headLeanWeight = 1.0f) const noexcept
 		{
 			if (!IsReady() || a_comOzzIndex < 0 || static_cast<std::size_t>(a_comOzzIndex) >= a_ioPose.size()) {
 				return;
@@ -600,6 +605,7 @@ namespace OSF::Locomotion::Animation
 				return;
 			}
 			const float ga = std::clamp(a_gaitAlpha, 0.0f, 1.0f);
+			const float headW = std::clamp(a_headLeanWeight, 0.0f, 1.0f);
 			const std::size_t n = _bones.size();
 			if (n > 64) {
 				return;
@@ -635,24 +641,28 @@ namespace OSF::Locomotion::Animation
 					continue;
 				}
 
+				const float boneScale = b.isHead ? headW : 1.0f;
+				const float effAbsX = absX * boneScale;
+				const float effAbsY = absY * boneScale;
+
 				float dqLat[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-				if (absX >= 1e-4f) {
+				if (effAbsX >= 1e-4f) {
 					float dqGait[4];
 					warp_detail::QuatSlerpShort(
 						_deltas[static_cast<std::size_t>(latWalkSlot) * n + i].data(),
 						_deltas[static_cast<std::size_t>(latRunSlot) * n + i].data(),
 						ga, dqGait);
-					warp_detail::QuatSlerpShort(kIdent, dqGait, absX, dqLat);
+					warp_detail::QuatSlerpShort(kIdent, dqGait, effAbsX, dqLat);
 				}
 
 				float dqLon[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-				if (absY >= 1e-4f) {
+				if (effAbsY >= 1e-4f) {
 					float dqGait[4];
 					warp_detail::QuatSlerpShort(
 						_deltas[static_cast<std::size_t>(lonWalkSlot) * n + i].data(),
 						_deltas[static_cast<std::size_t>(lonRunSlot) * n + i].data(),
 						ga, dqGait);
-					warp_detail::QuatSlerpShort(kIdent, dqGait, absY, dqLon);
+					warp_detail::QuatSlerpShort(kIdent, dqGait, effAbsY, dqLon);
 				}
 
 				float dqMesh[4];
@@ -730,6 +740,7 @@ namespace OSF::Locomotion::Animation
 		// UE 5.8 M_Relaxed_{Walk,Run}_Pose_Lean_{L,R,F,B} mesh-space additive poses for organic
 		// banking/shoulders/arms/head-stabilization beneath live 2D camera look-ahead!
 		//   a_camPitchRad : live camera vertical pitch in radians (+ = looking up, - = looking down)
+		//   a_leanWeight  : [0..1] per-frame UE 5.8 mask from (1 - disable_additiveleans) / turn damping
 		void UpdateAndApply(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const UpperBodyChainIndices&              a_chain,
@@ -742,9 +753,11 @@ namespace OSF::Locomotion::Animation
 			bool                                      a_hasMoveInput,
 			float                                     a_dt,
 			const Config&                             a_cfg = {},
-			const AdditiveLeanLibrary*                a_leanLib = nullptr) noexcept
+			const AdditiveLeanLibrary*                a_leanLib = nullptr,
+			float                                     a_leanWeight = 1.0f) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float leanMask = std::clamp(a_leanWeight, 0.0f, 1.0f);
 			const float speed = warp_detail::FastHypot(a_velX, a_velY);
 			const float fwdSpeed = a_velX * std::sin(a_visualWorldHeading) + a_velY * std::cos(a_visualWorldHeading);
 
@@ -763,14 +776,14 @@ namespace OSF::Locomotion::Animation
 				// 1. Centripetal banking lean into turns (scales smoothly with speed so standing turns never tilt).
 				const float speedFactor = std::clamp((speed - 0.8f) / 3.0f, 0.0f, 1.5f);
 				targetBank = std::clamp(angVelCw * speed * a_cfg.bankGain * speedFactor,
-					-a_cfg.maxBankRollRad, a_cfg.maxBankRollRad);
+					-a_cfg.maxBankRollRad, a_cfg.maxBankRollRad) * leanMask;
 
 				// 2. Forward acceleration lean / braking lean-back.
 				const float rawPitch = fwdAccel * a_cfg.accelPitchGain;
-				targetPitch = std::clamp(rawPitch, -a_cfg.maxBrakePitchRad, a_cfg.maxAccelPitchRad);
+				targetPitch = std::clamp(rawPitch, -a_cfg.maxBrakePitchRad, a_cfg.maxAccelPitchRad) * leanMask;
 
 				// 2b. UE 5.8 2D Lean BlendSpace coordinates (covers Walk 1.7 m/s, Run 4.25 m/s, and Sprint 6.35 m/s).
-				const float leanSpeedGate = std::clamp((speed - 0.50f) / 0.85f, 0.0f, 1.0f);
+				const float leanSpeedGate = std::clamp((speed - 0.50f) / 0.85f, 0.0f, 1.0f) * leanMask;
 				targetLeanX = std::clamp(
 					angVelCw * (a_cfg.mocapLatBaseGain + a_cfg.mocapLatSpeedGain * speed) * leanSpeedGate,
 					-1.0f, 1.0f);
@@ -853,9 +866,15 @@ namespace OSF::Locomotion::Animation
 				return;
 			}
 
+			// UE 5.8 ABP: separate head lean from AimOffset so active yaw/pitch look-ahead never double-rotates C_Head!
+			const float aimActivity = std::clamp(
+				std::max(std::abs(_lookYawCw) / 0.22f, std::abs(_lookPitch) / 0.22f),
+				0.0f, 1.0f);
+			_headLeanWeight = 1.0f - aimActivity;
+
 			const bool useMocapLeans = (a_leanLib != nullptr) && a_leanLib->IsReady();
 			if (useMocapLeans) {
-				a_leanLib->ApplyToPose(a_ioPose, a_chain.com, _mocapLeanX, _mocapLeanY, _mocapGaitAlpha);
+				a_leanLib->ApplyToPose(a_ioPose, a_chain.com, _mocapLeanX, _mocapLeanY, _mocapGaitAlpha, _headLeanWeight);
 			}
 
 			const float effBankRoll = useMocapLeans ? 0.0f : _bankRoll;
@@ -918,9 +937,11 @@ namespace OSF::Locomotion::Animation
 			// so combined yaw+pitch gaze keeps a level horizon with zero unintended head roll),
 			// converting cleanly back into each bone's local frame via inv(newParentW).
 			float newParentW[4]{ comW[0], comW[1], comW[2], comW[3] };
+			const float effHeadCounterRoll = a_cfg.headCounterRollFrac + (1.0f - a_cfg.headCounterRollFrac) * aimActivity;
+			const float effHeadCounterPitch = 0.55f + 0.45f * aimActivity;
 			for (int i = 0; i < count; ++i) {
-				const float roll = effBankRoll * (spineFrac[i] - a_cfg.headCounterRollFrac * headCounterFrac[i]);
-				const float pitch = -effAccelPitch * (spineFrac[i] - 0.55f * headCounterFrac[i]) +
+				const float roll = effBankRoll * (spineFrac[i] - effHeadCounterRoll * headCounterFrac[i]);
+				const float pitch = -effAccelPitch * (spineFrac[i] - effHeadCounterPitch * headCounterFrac[i]) +
 				                    _lookPitch * pitchLookFrac[i];
 				const float yawCcw = -_lookYawCw * lookFrac[i];
 
@@ -946,6 +967,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float MocapLeanY() const noexcept { return _mocapLeanY; }
 		[[nodiscard]] float LookYawCwRad() const noexcept { return _lookYawCw; }
 		[[nodiscard]] float LookPitchRad() const noexcept { return _lookPitch; }
+		[[nodiscard]] float HeadLeanWeight() const noexcept { return _headLeanWeight; }
 
 	private:
 		float _bankRoll = 0.0f;
@@ -955,6 +977,7 @@ namespace OSF::Locomotion::Animation
 		float _mocapGaitAlpha = 0.0f;
 		float _lookYawCw = 0.0f;
 		float _lookPitch = 0.0f;
+		float _headLeanWeight = 1.0f;
 		float _prevHeading = 0.0f;
 		float _prevFwdSpeed = 0.0f;
 		bool  _hasPrev = false;
