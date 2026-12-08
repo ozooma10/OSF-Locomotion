@@ -1142,7 +1142,12 @@ namespace OSF::Locomotion::Animation
 				   ? 68
 				   : ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kSprint) ? 52 : 54))
 			: 0;
-		const bool curCommittedTurn180 = curIsTurn180 && (moveMag > 0.08f) && (curLocalFrame <= curTurn180LockEnd);
+		const bool turn180Cancelled = curIsTurn180 && (moveMag > 0.08f) &&
+		                              Matching::MotionMatcher::IsTurn180Cancelled(
+		                                  _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)],
+		                                  query,
+		                                  static_cast<std::uint32_t>(std::max(0, curLocalFrame)));
+		const bool curCommittedTurn180 = curIsTurn180 && (moveMag > 0.08f) && (curLocalFrame <= curTurn180LockEnd) && !turn180Cancelled;
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
 		const bool effectiveReversal = inReversalPivot || query.inReversal;
 		const bool reversalTriggered = effectiveReversal && !_impl->prevEffectiveReversal;
@@ -1196,7 +1201,7 @@ namespace OSF::Locomotion::Animation
 		//     search immediately while keeping continuation hysteresis so gentle adjustments glide!
 		const bool forceImmediateSwitch =
 			entering || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
-			cancelIdleBreak || cancelStanceTrans ||
+			cancelIdleBreak || cancelStanceTrans || turn180Cancelled ||
 			(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
 			(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);

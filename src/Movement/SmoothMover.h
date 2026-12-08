@@ -274,7 +274,7 @@ namespace OSF::Locomotion::Movement
 					(std::abs(_prevYawVel) > 2.5f) &&
 					(headingErr * _turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
-				const float minRevSpeed = a_crouchMode ? 1.25f : 1.6f;
+				const float minRevSpeed = (a_crouchMode || a_walkMode) ? 1.25f : 2.35f;
 				if (speedBefore >= minRevSpeed && velDot < -0.45f) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;
@@ -296,8 +296,10 @@ namespace OSF::Locomotion::Movement
 				const float targetShift = std::abs(WrapPi(desiredWorldYaw - _reversalTargetYaw));
 				const bool  rmTurnActive = (a_rm.mode == RootMotionMode::kTurn180) && std::isfinite(a_rm.speedMps);
 				const bool  allowNormalExit = !rmTurnActive || (a_rm.postApex && !a_rm.hasYawRate);
-				if ((targetShift > 1.40f && _reversalPivotElapsed > 0.12f) ||
+				if ((targetShift > 1.80f && _reversalPivotElapsed > 0.04f) ||
+				    (targetShift > 1.40f && _reversalPivotElapsed > 0.12f) ||
 				    (allowNormalExit && vFwd >= 1.2f && std::abs(headingErr) < 0.22f) ||
+				    (allowNormalExit && vFwd >= 1.8f && std::abs(headingErr) < 0.85f) ||
 				    _reversalPivotElapsed >= 1.15f) {
 					_inReversalPivot = false;
 				}
@@ -306,7 +308,7 @@ namespace OSF::Locomotion::Movement
 			const bool rmTurnCoupled =
 				(a_rm.mode == RootMotionMode::kTurn180) &&
 				std::isfinite(a_rm.speedMps) &&
-				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && (a_rm.hasYawRate || std::abs(headingErr) < 0.85f)));
+				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && std::abs(headingErr) < 0.85f));
 
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
 			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
@@ -445,12 +447,17 @@ namespace OSF::Locomotion::Movement
 			out.velY = _vy;
 			out.speed = speedAfter;
 			out.targetSpeed = targetSpeed;
+			// Only couple capsule yaw to clip rootYawRate when the clip is actively turning toward aimErr
+			// (or still in pre-apex straight braking). Never freeze heading at 0 rad/s when TurnPhaseMatcher
+			// clamps yawScale to 0 after a mid-turn A<->D direction flip!
+			const bool rmYawMatchesAim =
+				(a_rm.yawRateCw * aimErr > 1e-3f) ||
+				(!a_rm.postApex && std::abs(a_rm.yawRateCw) < 0.25f && aimErr * _turnSign >= -0.05f);
 			const bool useRmYaw =
 				rmTurnCoupled &&
 				a_rm.hasYawRate &&
 				std::isfinite(a_rm.yawRateCw) &&
-				(a_rm.yawRateCw * _turnSign >= -0.05f) &&
-				(aimErr * _turnSign >= -0.05f);
+				rmYawMatchesAim;
 			float rawYawVel = 0.0f;
 			if (absAimErr < 0.005f) {
 				rawYawVel = 0.0f;

@@ -1737,6 +1737,210 @@ namespace
 									Check(maxHighSpdErrDeg < 80.0f, "240-deg back-diagonal flick never runs backwards at > 2.8 m/s");
 									Check(finalErr240 < 12.0f, "240-deg back-diagonal flick finishes cleanly aligned to camera");
 								}
+
+								// 12f. Closed-loop rapid & medium A<->D alternating (regression for locomotion_20261208_095454.csv):
+								//      - Rapid 0.35s A<->D wiggling from standstill/low speed must NEVER chain Run_Turn_180
+								//        at low speed (< 1.75 m/s mocap), NEVER freeze heading while dh > 20 deg, and NEVER
+								//        run backwards in a locked Turn_180 exit tail!
+								//      - Medium 0.55s A<->D alternating (which DOES reach > 2.2 m/s and enters Run_Turn_180,
+								//        then flips opposite mid-exit) must unlock cleanly with zero heading freezes and
+								//        zero prolonged backwards-exit locks.
+								auto runAltAD = [&](int a_flipPeriodSteps, int a_gapFrames, const char* a_label) {
+									OSF::Locomotion::Movement::SmoothMover smAD;
+									TrajectoryPredictor tpAD;
+									TurnPhaseMatcher tpmAD;
+									OffsetRootBoneController orbAD;
+									QueryFeatures qAD{};
+									qAD.lFootLocal[0] = -0.10f; qAD.lFootLocal[1] =  0.12f; qAD.lFootLocal[2] = 0.12f;
+									qAD.rFootLocal[0] =  0.10f; qAD.rFootLocal[1] = -0.12f; qAD.rFootLocal[2] = 0.12f;
+
+									float xAD = 0.0f, yAD = 0.0f, hAD = 0.0f;
+									smAD.SyncFromActual(0.0f, 0.0f, 0.0f, 0.0f);
+									orbAD.SyncCapsuleHeading(0.0f);
+									// Use Smooth (UE 5.8 default) feel preset matching in-game capture.
+									OSF::Locomotion::Movement::SmoothMover::Config smCfgAD{};
+									smCfgAD.maxStartAccelMps2 = 6.2f;
+									smCfgAD.maxExitAccelMps2 = 7.4f;
+									smCfgAD.jogTurnRateRadS = 5.4f;
+									smCfgAD.startTurnRateRadS = 7.2f;
+									smCfgAD.exitTurnRateRadS = 7.0f;
+									smCfgAD.yawGain = 6.2f;
+									smCfgAD.yawSmoothHalfLifeSec = 0.045f;
+
+									std::int32_t curC = -1;
+									float curT = 0.0f;
+									float playR = 1.0f;
+									float lastYs = 1.0f;
+									bool  prevEffRev = false;
+									float prevMx = 0.0f;
+									int   freezeRun = 0;
+									int   maxFreezeRun = 0;
+									int   lowSpdTurn180Entries = 0;
+									int   alignedTurn180Entries = 0;
+									int   backwardsRun = 0;
+									int   maxBackwardsRun = 0;
+									int   turn180Entries = 0;
+
+									for (int step = 0; step < 240; ++step) {
+										const int phase = step % a_flipPeriodSteps;
+										const float mx = (step >= a_flipPeriodSteps && phase < a_gapFrames)
+											? 0.0f
+											: (((step / a_flipPeriodSteps) % 2 == 0) ? 1.0f : -1.0f);
+										const bool inputFlipped = (step > 0 && mx != prevMx && std::abs(mx) > 0.5f);
+										prevMx = mx;
+
+										OSF::Locomotion::Movement::RootMotionDrive rm{};
+										if (curC >= 0) {
+											const auto& cRef = db.clips[static_cast<std::size_t>(curC)];
+											if (cRef.isTurn && cRef.isTurn180 && (curT * cRef.fps) < 54.0f) {
+												const auto apexF = TurnPhaseMatcher::ApexFrame(db, cRef);
+												const auto f0 = static_cast<std::uint32_t>(std::clamp<int>(
+													static_cast<int>(std::floor(curT * cRef.fps)), 0, static_cast<int>(cRef.frameCount) - 1));
+												const auto f1 = std::min<std::uint32_t>(f0 + 1u, cRef.frameCount - 1u);
+												const float fr = std::clamp(curT * cRef.fps - static_cast<float>(f0), 0.0f, 1.0f);
+												const auto& m0 = db.frames[cRef.startFrameIndex + f0];
+												const auto& m1 = db.frames[cRef.startFrameIndex + f1];
+												const float rSpd = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * fr;
+												const float rYrCcw = m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * fr;
+												const float remYaw = std::abs(TurnPhaseMatcher::RemainingYawCcw(db, cRef, curT));
+												rm.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
+												rm.speedMps = rSpd * playR;
+												rm.postApex = (curT * cRef.fps) >= static_cast<float>(apexF);
+												rm.yawRateCw = -(rYrCcw * lastYs) * playR;
+												rm.hasYawRate = (remYaw >= 0.08f);
+											}
+										}
+
+										const auto out = smAD.Step(mx, 0.0f, false, false, 0.0f, hAD, dt, smCfgAD, false, rm);
+										hAD = OSF::Locomotion::Movement::Wrap2Pi(hAD + out.yawVelRadS * dt);
+										xAD += out.velX * dt;
+										yAD += out.velY * dt;
+
+										if (std::abs(mx) > 0.5f) {
+											const float desYaw = OSF::Locomotion::Movement::Wrap2Pi(std::atan2(mx, 0.0f));
+											const float dhDeg = std::abs(OSF::Locomotion::Movement::WrapPi(desYaw - hAD)) *
+											                    (180.0f / OSF::Locomotion::Movement::kPi);
+											if (dhDeg > 20.0f && std::abs(out.yawVelRadS) < 0.10f) {
+												++freezeRun;
+												maxFreezeRun = std::max(maxFreezeRun, freezeRun);
+											} else {
+												freezeRun = 0;
+											}
+										} else {
+											freezeRun = 0;
+										}
+										if (out.speed > 2.0f) {
+											const float velYaw = OSF::Locomotion::Movement::Wrap2Pi(std::atan2(out.velX, out.velY));
+											const float vhDeg = std::abs(OSF::Locomotion::Movement::WrapPi(velYaw - hAD)) *
+											                    (180.0f / OSF::Locomotion::Movement::kPi);
+											if (vhDeg > 135.0f) {
+												++backwardsRun;
+												maxBackwardsRun = std::max(maxBackwardsRun, backwardsRun);
+											} else {
+												backwardsRun = 0;
+											}
+										} else {
+											backwardsRun = 0;
+										}
+
+										std::int32_t cf = 0;
+										if (curC >= 0) {
+											const auto& cRef = db.clips[static_cast<std::size_t>(curC)];
+											curT = cRef.isLoop
+												? std::fmod(curT + dt * playR, cRef.DurationSec())
+												: std::min(cRef.DurationSec(), curT + dt * playR);
+											cf = std::clamp<std::int32_t>(
+												static_cast<std::int32_t>(std::lround(curT * cRef.fps)),
+												0, static_cast<std::int32_t>(cRef.frameCount) - 1);
+											const auto& mf = db.frames[cRef.startFrameIndex + cf];
+											std::memcpy(qAD.lFootLocal, mf.lFootLocal, sizeof(qAD.lFootLocal));
+											std::memcpy(qAD.rFootLocal, mf.rFootLocal, sizeof(qAD.rFootLocal));
+											std::memcpy(qAD.lFootVel, mf.lFootVel, sizeof(qAD.lFootVel));
+											std::memcpy(qAD.rFootVel, mf.rFootVel, sizeof(qAD.rFootVel));
+											std::memcpy(qAD.hipsVel, mf.hipsVel, sizeof(qAD.hipsVel));
+										}
+
+										tpAD.UpdateAndPredict(
+											step * dt, xAD, yAD, hAD, 0.0f, mx, 0.0f, false, false, qAD, {},
+											out.inReversalPivot, false, smAD.CommittedTurnSign());
+
+										const bool curIsT180 = (curC >= 0) &&
+											db.clips[static_cast<std::size_t>(curC)].isTurn &&
+											db.clips[static_cast<std::size_t>(curC)].isTurn180;
+										const bool t180Canc = curIsT180 && (std::abs(mx) > 0.5f) &&
+											MotionMatcher::IsTurn180Cancelled(
+												db.clips[static_cast<std::size_t>(curC)],
+												qAD, static_cast<std::uint32_t>(std::max(0, cf)));
+										const bool curCommitT180 = curIsT180 && (std::abs(mx) > 0.5f) && (cf <= 54) && !t180Canc;
+										const bool effRev = out.inReversalPivot || qAD.inReversal;
+										const bool revTrig = effRev && !prevEffRev;
+										prevEffRev = effRev;
+										const bool nearEnd = (curC >= 0) && !db.clips[static_cast<std::size_t>(curC)].isLoop &&
+											(cf + 4 >= static_cast<std::int32_t>(db.clips[static_cast<std::size_t>(curC)].frameCount));
+										const bool forceSw = (curC < 0) || nearEnd || t180Canc ||
+											(!curCommitT180 && revTrig) ||
+											(inputFlipped && effRev && !curCommitT180);
+
+										if (std::abs(mx) > 0.5f && (forceSw || inputFlipped || (step % 5 == 0))) {
+											const auto m = MotionMatcher::Search(db, qAD, curC, cf, forceSw);
+											if (m.switched || curC < 0) {
+												const auto& nc = db.clips[m.clipIndex];
+												if (nc.isTurn && nc.isTurn180) {
+													++turn180Entries;
+													if (qAD.smoothedSpeedXY < 2.05f) {
+														++lowSpdTurn180Entries;
+													}
+													if (qAD.turnAngleRad < 1.85f) {
+														++alignedTurn180Entries;
+													}
+												}
+												curC = m.clipIndex;
+												curT = static_cast<float>(m.localFrame) / nc.fps;
+												lastYs = 1.0f;
+												playR = 1.0f;
+												tpmAD.Reset();
+											}
+										}
+
+										if (curC >= 0) {
+											const auto& cRef = db.clips[static_cast<std::size_t>(curC)];
+											if (cRef.isTurn && cRef.isTurn180 && std::abs(mx) > 0.5f) {
+												const float desYaw = OSF::Locomotion::Movement::Wrap2Pi(std::atan2(mx, 0.0f));
+												const float preVis = orbAD.VisualWorldHeading(hAD);
+												const float vDot = (out.speed > 0.25f)
+													? std::clamp((out.velX * std::sin(desYaw) + out.velY * std::cos(desYaw)) / out.speed, -1.0f, 1.0f)
+													: 1.0f;
+												TurnPhaseMatcher::Config rmCfgAD{};
+												rmCfgAD.minRate = 0.90f;
+												rmCfgAD.maxRate = 1.30f;
+												const auto tm = tpmAD.Update(db, curC, cRef, curT, 54u,
+													out.speed * (3.75f / 4.25f), vDot,
+													OSF::Locomotion::Movement::WrapPi(desYaw - preVis), dt, rmCfgAD);
+												lastYs = tm.yawScale;
+												const float tgtR = tm.active ? tm.playRate : 1.0f;
+												playR += (tgtR - playR) * (1.0f - std::exp(-0.69314718f * dt / 0.045f));
+												const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
+													static_cast<int>(std::lround(curT * cRef.fps)), 0, static_cast<int>(cRef.frameCount) - 1));
+												(void)orbAD.Update(hAD, db.frames[cRef.startFrameIndex + fIdx].rootYawRate * tm.yawScale,
+													playR, OffsetRootMode::kAccumulate, true, dt);
+											} else {
+												lastYs = 1.0f;
+												playR = 1.0f;
+												(void)orbAD.Update(hAD, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt);
+											}
+										}
+									}
+
+									std::printf("  A<->D alternating (%s, p=%d gap=%d): turn180=%d lowSpd=%d aligned=%d maxFreeze=%d maxBack=%d\n",
+										a_label, a_flipPeriodSteps, a_gapFrames, turn180Entries, lowSpdTurn180Entries, alignedTurn180Entries, maxFreezeRun, maxBackwardsRun);
+									Check(maxFreezeRun < 4, "A<->D alternating never freezes capsule heading while dh > 20 deg");
+									Check(lowSpdTurn180Entries == 0, "A<->D alternating never enters Run_Turn_180 below 2.05 m/s mocap speed");
+									Check(alignedTurn180Entries == 0, "A<->D alternating never enters Run_Turn_180 when velocity is already aligned");
+									Check(maxBackwardsRun < 10, "A<->D alternating never locks running backwards > 135 deg at > 2 m/s");
+								};
+								runAltAD(21, 1, "rapid 0.35s Smooth");
+								runAltAD(26, 2, "capture-like 0.43s Smooth");
+								runAltAD(33, 1, "medium 0.55s Smooth");
 							}
 						}
 					}

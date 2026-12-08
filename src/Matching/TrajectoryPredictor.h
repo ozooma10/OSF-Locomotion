@@ -185,7 +185,7 @@ namespace OSF::Locomotion::Matching
 				velDot = std::clamp((_velX * desDirX + _velY * desDirY) / _speedXY, -1.0f, 1.0f);
 				turnAngleRad = std::acos(velDot);
 			}
-			const float minRevSpd = a_isCrouching ? 1.20f : 1.5f;
+			const float minRevSpd = (a_isCrouching || a_walkMode) ? 1.20f : 2.30f;
 			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > minRevSpd && velDot < -0.45f);
 
 			constexpr float kPi = 3.14159265358979323846f;

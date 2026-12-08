@@ -157,6 +157,33 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
+		// Returns true when a currently playing Turn_180 clip has been invalidated by a deliberate
+		// opposite-direction flip (e.g. rapid A<->D alternating mid-pivot or mid-exit).
+		[[nodiscard]] static bool IsTurn180Cancelled(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			std::uint32_t        a_curFrame) noexcept
+		{
+			if (!a_clip.isTurn || !a_clip.isTurn180 || a_q.desiredSpeedXY <= 0.5f) {
+				return false;
+			}
+			const bool slowTurn = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
+			const std::uint32_t postApexStart = slowTurn ? 50u : ((a_clip.gait == ClipGait::kSprint) ? 33u : 36u);
+			if (a_curFrame >= postApexStart) {
+				if (a_q.turnAngleRad > 1.75f) {
+					return true;
+				}
+				if (!a_q.inReversal && a_q.trajPosXY[2][1] < -0.10f) {
+					return true;
+				}
+			} else {
+				if (!a_q.inReversal && a_q.actualSpeedXY > 0.75f && a_q.turnAngleRad < 0.70f) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		[[nodiscard]] static bool IsClipAllowedForQuery(
 			const ClipEntry&     a_clip,
 			const QueryFeatures& a_q,
@@ -312,12 +339,17 @@ namespace OSF::Locomotion::Matching
 					if (a_clip.gait == ClipGait::kRunTurn && sprintSpeedTurn) {
 						return false;
 					}
-					const float minEntrySpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 0.65f : 1.40f;
-					if (a_q.smoothedSpeedXY < minEntrySpeed && !a_q.inReversal) {
+					const float minEntrySpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch)
+						? 0.70f
+						: (a_clip.isTurn180 ? 2.05f : 1.45f);
+					if (a_q.smoothedSpeedXY < minEntrySpeed) {
 						return false;
 					}
 					if (a_clip.isTurn180) {
-						if (!sharpRev180) return false;
+						// Entering a NEW Turn_180 requires actual opposing momentum (turnAngle >= 106 deg)
+						// so a lingering post-apex inReversal flag after Turn_180 exit can NEVER chain a
+						// second Turn_180 while already running straight in the desired direction!
+						if (!sharpRev180 || a_q.turnAngleRad < 1.85f) return false;
 						// Hard-gate Turn_180 direction against committed turn sign so a Left (_L_) clip
 						// can NEVER be picked for a Right (+1) reversal or vice versa!
 						if (a_q.turnDirHint != 0 && a_clip.turnDir != 0 && a_clip.turnDir != a_q.turnDirHint) {
@@ -388,7 +420,9 @@ namespace OSF::Locomotion::Matching
 					std::clamp<std::int32_t>(a_currentFrame, 0, static_cast<std::int32_t>(clip.frameCount) - 1));
 				const bool nearEnd = !clip.isLoop &&
 				                     (clampedF + a_w.nonLoopEndMarginFrames >= clip.frameCount);
-				const bool stillAllowed = IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/true, clampedF);
+				const bool stillAllowed =
+					IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/true, clampedF) &&
+					!IsTurn180Cancelled(clip, a_query, clampedF);
 
 				if (!nearEnd && stillAllowed) {
 					currentGlobal = clip.startFrameIndex + clampedF;
@@ -461,7 +495,8 @@ namespace OSF::Locomotion::Matching
 				const std::uint32_t lockEnd = slowTurn
 					? 68u
 					: ((curClipPtr->gait == ClipGait::kSprint) ? 52u : 54u);
-				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd);
+				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd) &&
+				                         !IsTurn180Cancelled(*curClipPtr, a_query, cf);
 			}
 			// Prevent same-direction 90-deg turn variant hopping mid-plant (e.g. Sprint_Turn_090_R_Lfoot ->
 			// Sprint_Turn_090_R_Rfoot when steering with mouse during a right cut), while still allowing
