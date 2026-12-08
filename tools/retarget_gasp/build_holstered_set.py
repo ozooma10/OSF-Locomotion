@@ -30,8 +30,18 @@ DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
 # and Sprint so posture, torso lean, and arm cadence stay seamlessly consistent across all transitions.
 # Runtime Stride Warping + moderate PlayRate bridge M_Relaxed's 3.75 m/s run to Starfield's 5.15 m/s jog.
 HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
-    # Idle & turn-in-place
+    # Idle, idle breaks (spacesuit-safe v01..v10), & turn-in-place
     ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", True),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v01.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v02.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v03.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v04.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v05.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v06.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v07.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v08.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v09.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v10.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_090_L.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_090_R.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_180_L.uasset", False),

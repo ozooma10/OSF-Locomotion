@@ -132,6 +132,12 @@ namespace OSF::Locomotion::Matching
 			bool                 a_isCurrentClip = false,
 			std::uint32_t        a_curFrame = 0) noexcept
 		{
+			// Idle breaks are triggered exclusively by IdleBreakScheduler on a stationary timer —
+			// never let raw feature search jump mid-clip into an idle break or add search cost.
+			if (a_clip.isIdleBreak) {
+				return false;
+			}
+
 			// UE5 GASP Chooser-style phase & gait gating across Walk, Run, Sprint, and Gait Transitions:
 			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
 			const bool wantsWalk = activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);

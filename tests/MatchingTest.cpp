@@ -1,4 +1,5 @@
 #include "Animation/ClipLoader.h"
+#include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
@@ -145,8 +146,8 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 80, "MotionDatabase contains 80 pure M_Relaxed holstered GASP clips");
-		Check(db.frames.size() > 9000, "MotionDatabase contains >9000 indexed frames");
+		Check(db.clips.size() == 90, "MotionDatabase contains 90 pure M_Relaxed holstered GASP clips (incl. 10 idle breaks)");
+		Check(db.frames.size() > 11000, "MotionDatabase contains >11000 indexed frames");
 		if (!loadedDb) return;
 
 		std::vector<std::string> relPaths;
@@ -961,6 +962,77 @@ namespace
 					else { mx = 0.0f; my = 1.0f; }
 				}, 30, sw, hit, nullptr);
 				Check(sw == 0, "Sprint W+D(200ms)->W+A(100ms)->W counter-tap stays locked in Sprint_Loop_F");
+			}
+
+			// 14. UE 5.8 GASP Idle Break scheduling, matcher exclusion, & frame-0 movement interrupt:
+			{
+				IdleBreakScheduler sched;
+				sched.Configure(db, 0x12345678u);
+				Check(sched.BreakClipCount() == 10, "IdleBreakScheduler indexes all 10 Stand_Idle_Break clips");
+
+				// MotionMatcher must NEVER select an idle break clip directly during normal idle search.
+				QueryFeatures idleQ{};
+				const auto idleMatch = MotionMatcher::Search(db, idleQ, -1, 0, true);
+				Check(!db.clips[idleMatch.clipIndex].isIdleBreak &&
+				      Contains(db.clips[idleMatch.clipIndex].name, "Stand_Idle_Loop"),
+					"MotionMatcher excludes Idle_Break clips and selects Stand_Idle_Loop");
+
+				// Moving or non-zero speed must reset timer and never fire a break.
+				std::int32_t outClip = -1;
+				for (int s = 0; s < 1000; ++s) {
+					Check(!sched.Tick(true, /*hasMoveInput=*/true, 0.0f, 1.0f / 60.0f, outClip),
+						"IdleBreakScheduler never triggers while movement input is held");
+				}
+				Check(sched.IdleElapsedSec() == 0.0f, "Movement input resets idle-break elapsed timer");
+
+				// Stationary in Stand_Idle_Loop must cycle all 10 distinct breaks with zero back-to-back repeats.
+				std::vector<int> seen(db.clips.size(), 0);
+				std::int32_t prevBreak = -1;
+				int distinctInFirst10 = 0;
+				bool backToBackRepeat = false;
+				float minFireSec = 999.0f;
+				float maxFireSec = 0.0f;
+
+				for (int cycle = 0; cycle < 25; ++cycle) {
+					float waited = 0.0f;
+					bool fired = false;
+					for (int step = 0; step < 900; ++step) {
+						waited += 1.0f / 60.0f;
+						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip)) {
+							fired = true;
+							break;
+						}
+					}
+					Check(fired && outClip >= 0 && db.clips[static_cast<std::size_t>(outClip)].isIdleBreak,
+						"IdleBreakScheduler fires a valid Idle_Break clip within stationary cooldown");
+					if (fired && outClip >= 0) {
+						minFireSec = std::min(minFireSec, waited);
+						maxFireSec = std::max(maxFireSec, waited);
+						if (outClip == prevBreak) backToBackRepeat = true;
+						prevBreak = outClip;
+						if (cycle < 10 && seen[static_cast<std::size_t>(outClip)] == 0) {
+							++distinctInFirst10;
+						}
+						++seen[static_cast<std::size_t>(outClip)];
+					}
+				}
+				std::printf("  IdleBreaks: count=%zu, first10Distinct=%d, interval=[%.2f, %.2f]s, backToBack=%d\n",
+					sched.BreakClipCount(), distinctInFirst10, minFireSec, maxFireSec, backToBackRepeat ? 1 : 0);
+				Check(distinctInFirst10 == 10, "Shuffled bag plays all 10 distinct Idle_Break clips before repeating");
+				Check(!backToBackRepeat, "Shuffled bag never plays the same Idle_Break clip twice in a row");
+				Check(minFireSec >= 5.95f && maxFireSec <= 12.10f, "IdleBreak interval stays within [6.0, 12.0]s");
+
+				// Pressing W mid-break must switch immediately out of the break clip into Run_Start_F!
+				TrajectoryPredictor tpBreak;
+				QueryFeatures startQ{};
+				for (int i = 0; i < 6; ++i) {
+					tpBreak.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, startQ);
+				}
+				tpBreak.UpdateAndPredict(6 * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, startQ);
+				const auto cancelMatch = MotionMatcher::Search(db, startQ, prevBreak, 40, /*a_forceImmediateSwitch=*/true);
+				Check(cancelMatch.switched && !db.clips[cancelMatch.clipIndex].isIdleBreak &&
+				      Contains(db.clips[cancelMatch.clipIndex].name, "Run_Start"),
+					"Pressing W mid-Idle_Break immediately cancels into Run_Start");
 			}
 		}
 	}
