@@ -499,7 +499,10 @@ namespace OSF::Locomotion::Animation
 				// Keep vertical Z anchored to animated ground height so slopes/stairs track capsule Z.
 				pinLocal.z = a_fk.footPos.z;
 				const float errXY = RigMath::LengthXY(pinLocal - baseLocal);
-				const float hipDist = RigMath::Length(pinLocal - a_fk.thighPos);
+				// Account for available pelvis-drop headroom (Step 3 below) so straight-knee stance pins
+				// don't break prematurely when a subtle <= 3.5 cm pelvis dip keeps the foot easily reachable.
+				const RigMath::Vec3 droppedThigh{ a_fk.thighPos.x, a_fk.thighPos.y, a_fk.thighPos.z - a_cfg.maxPelvisDropM };
+				const float hipDist = RigMath::Length(pinLocal - droppedThigh);
 				const float legReach = a_fk.upperLen + a_fk.lowerLen;
 				const float maxReach = legReach * a_cfg.maxReachFraction;
 
