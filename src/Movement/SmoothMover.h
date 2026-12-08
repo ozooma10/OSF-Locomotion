@@ -42,8 +42,8 @@ namespace OSF::Locomotion::Movement
 			float maxExitAccelMps2 = 11.0f;     // crisp athletic push-off out of turns & 180-deg plant apex
 
 			// Ground-traction lateral decay on mouse curves & 45/90-deg turns (UE 5.8 RunTurnStrength equivalent).
-			float lateralFrictionRate = 11.5f;  // crisp athletic carving on continuous mouse turns (no boaty drift)
-			float maxLateralDecelMps2 = 22.0f;  // smooth lateral impulse ceiling
+			float lateralFrictionRate = 8.5f;   // athletic carving on mouse turns without twitchy A/D tap snaps
+			float maxLateralDecelMps2 = 16.5f;  // natural human lateral traction ceiling (~1.7G)
 
 			// Straight-line 180-deg reversal braking to exact 0.00 m/s plant apex (~0.22 s from 4.25 m/s).
 			float reversalBrakeDecelMps2 = 19.5f;
@@ -58,9 +58,9 @@ namespace OSF::Locomotion::Movement
 			float brakeTurnRateRadS = 3.0f;     // ~172 deg/s pre-apex commitment
 			float exitTurnRateRadS = 5.6f;      // ~321 deg/s smooth turn completion across exit strides
 			float startTurnRateRadS = 7.2f;     // ~412 deg/s crisp reface start from rest
-			float jogTurnRateRadS = 7.5f;       // ~430 deg/s crisp cohesive mouse-steer turning
-			float sprintTurnRateRadS = 5.8f;    // ~332 deg/s athletic high-speed carving
-			float yawGain = 10.5f;
+			float jogTurnRateRadS = 6.2f;       // ~355 deg/s fluid UE5 velocity-aligned curve steering
+			float sprintTurnRateRadS = 5.4f;    // ~309 deg/s athletic high-speed carving
+			float yawGain = 8.0f;
 		};
 
 		struct StepOutput
@@ -287,8 +287,9 @@ namespace OSF::Locomotion::Movement
 			if (!_inReversalPivot && speedAfter > 1.2f && vFwd > 0.1f) {
 				const float velYaw = Wrap2Pi(std::atan2(_vx, _vy));
 				const float velToDes = WrapPi(desiredWorldYaw - velYaw);
-				// Anticipate the steering curve cleanly (65% desired + 35% actual velocity vector).
-				aimWorldYaw = Wrap2Pi(velYaw + velToDes * 0.65f);
+				// Follow actual velocity arc cleanly like UE 5.8 bOrientRotationToMovement (75% actual
+				// velocity + 25% desired anticipation) so brief A/D taps glide subtly instead of whipping!
+				aimWorldYaw = Wrap2Pi(velYaw + velToDes * 0.25f);
 			}
 
 			float aimErr = WrapPi(aimWorldYaw - a_actorHeadingRad);

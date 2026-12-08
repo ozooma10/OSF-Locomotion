@@ -1098,7 +1098,7 @@ namespace OSF::Locomotion::Animation
 			activeClip.gait == Matching::ClipGait::kIdle;
 		const bool allowWideOffset =
 			inReversalPivot ||
-			activeClip.gait == Matching::ClipGait::kRunTurn ||
+			(activeClip.gait == Matching::ClipGait::kRunTurn && activeClip.isTurn180) ||
 			activeClip.gait == Matching::ClipGait::kRunStart;
 		const float offsetRootCw = _impl->offsetRoot.Update(
 			a_ctx.headingRad,

@@ -28,6 +28,7 @@ namespace OSF::Locomotion::Matching
 		float actualSpeedXY = 0.0f;    // true physical Starfield capsule speed (m/s)
 		float desiredSpeedXY = 0.0f;   // mocap-space desired speed
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
+		bool  sustainedCut90 = false;  // true only after a sharp >= 85 deg cut is held >= 75 ms (blocks brief A/D tap stumbles)
 		bool  sprintHeld = false;
 		bool  walkMode = false;
 		bool  inReversal = false;
@@ -57,6 +58,8 @@ namespace OSF::Locomotion::Matching
 			_velY = 0.0f;
 			_speedXY = 0.0f;
 			_lastTurnSign = -1.0f;
+			_sharpCutSinceSec = -1.0;
+			_sharpCutDesYaw = 0.0f;
 		}
 
 		// Record current frame's capsule world position & visual heading (OffsetRootBone world heading),
@@ -174,13 +177,34 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
+			// Track deliberate >= 85 deg cuts held >= 75 ms so brief W+A/W+D weaves and 50 ms
+			// sidestep taps never trigger a committed Run_Turn_090 brake-and-plant clip.
+			bool sustainedCut90 = false;
+			if (mag > 0.08f && !reversingNow && _speedXY > 1.0f) {
+				if (_sharpCutSinceSec < 0.0) {
+					if (_speedXY > 1.4f && turnAngleRad >= 1.48f) {
+						_sharpCutSinceSec = a_timeSec;
+						_sharpCutDesYaw = desiredWorldYaw;
+					}
+				} else {
+					const float desDrift = std::abs(wrapPi(desiredWorldYaw - _sharpCutDesYaw));
+					if (desDrift > 0.35f || turnAngleRad < 0.85f) {
+						_sharpCutSinceSec = -1.0;
+					} else if ((a_timeSec - _sharpCutSinceSec) >= 0.075) {
+						sustainedCut90 = true;
+					}
+				}
+			} else {
+				_sharpCutSinceSec = -1.0;
+			}
+
 			// 3. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps using the EXACT
 			//    SmoothMover 2D physics law (scaled into mocap speed space) so predicted starts,
 			//    90-deg arcs, 180-deg straight-line reversals, and stops match actual future motion 1:1!
 			constexpr float kStep = 1.0f / 60.0f;
 			const float     startAccelMps2 = 9.5f * mocapScale;
 			const float     exitAccelMps2 = 11.0f * mocapScale;
-			const float     latMaxDecelMps2 = 20.0f * mocapScale;
+			const float     latMaxDecelMps2 = 16.5f * mocapScale;
 			const float     revBrakeDecelMps2 = 19.5f * mocapScale;
 			const float     stopLinearDecelMps2 = 5.0f * mocapScale;
 
@@ -213,7 +237,7 @@ namespace OSF::Locomotion::Matching
 						float vLatY = simVy - desDirY * vFwd;
 						const float vLatMag = std::hypot(vLatX, vLatY);
 						if (vLatMag > 1e-4f) {
-							const float expDrop = vLatMag * (1.0f - std::exp(-9.0f * dt));
+							const float expDrop = vLatMag * (1.0f - std::exp(-8.5f * dt));
 							const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecelMps2 * dt));
 							const float sc = newLat / vLatMag;
 							vLatX *= sc;
@@ -266,6 +290,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.actualSpeedXY = _speedXY;
 			a_ioQuery.desiredSpeedXY = targetClipSpeed;
 			a_ioQuery.turnAngleRad = turnAngleRad;
+			a_ioQuery.sustainedCut90 = sustainedCut90;
 			a_ioQuery.sprintHeld = a_sprintHeld;
 			a_ioQuery.walkMode = a_walkMode;
 			a_ioQuery.inReversal = reversingNow;
@@ -334,5 +359,7 @@ namespace OSF::Locomotion::Matching
 		float                         _velY = 0.0f;
 		float                         _speedXY = 0.0f;
 		float                         _lastTurnSign = -1.0f;
+		double                        _sharpCutSinceSec = -1.0;
+		float                         _sharpCutDesYaw = 0.0f;
 	};
 }

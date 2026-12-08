@@ -397,20 +397,51 @@ namespace
 				stumbleSwitches, maxTurnDeg, db.clips[curClip].name.c_str());
 			Check(stumbleSwitches == 0, "Continuous mouse-steered W running stays 100% in Run_Loop_F with zero turn/stop/start stumbles");
 
-			// 5b. Sharp 90-deg cut (W -> D) from straight 4.25 m/s run must select Run_Turn_R_090 (not 180 or Stop).
-			TrajectoryPredictor tp90;
-			QueryFeatures q90{};
-			q90.lFootLocal[0] = -0.10f; q90.lFootLocal[1] = 0.20f; q90.lFootLocal[2] = 0.12f;
-			q90.rFootLocal[0] =  0.10f; q90.rFootLocal[1] = -0.20f; q90.rFootLocal[2] = 0.14f;
-			for (int i = 0; i < 30; ++i) {
-				const double t = i * dt;
-				tp90.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q90);
+			// 5b. Deliberate 90-deg cut (W -> D held >= 83 ms with SmoothMover) selects Run_Turn_R_090
+			//     (never 180 or Stop), while a brief 50 ms W -> D -> W tap stays cleanly in Run_Loop_F!
+			{
+				OSF::Locomotion::Movement::SmoothMover sm90;
+				TrajectoryPredictor tp90;
+				QueryFeatures q90{};
+				q90.lFootLocal[0] = -0.10f; q90.lFootLocal[1] = 0.20f; q90.lFootLocal[2] = 0.12f;
+				q90.rFootLocal[0] =  0.10f; q90.rFootLocal[1] = -0.20f; q90.rFootLocal[2] = 0.14f;
+				float x90 = 0.0f, y90 = 0.0f, h90 = 0.0f;
+				sm90.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+				for (int i = 0; i < 30; ++i) {
+					const auto out = sm90.Step(0.0f, 1.0f, false, false, 0.0f, h90, dt);
+					h90 = OSF::Locomotion::Movement::Wrap2Pi(h90 + out.yawVelRadS * dt);
+					x90 += out.velX * dt; y90 += out.velY * dt;
+					tp90.UpdateAndPredict(i * dt, x90, y90, h90, 0.0f, 0.0f, 1.0f, false, false, q90);
+				}
+				const auto runLoopRes = MotionMatcher::Search(db, q90, -1, 0, true);
+				// First 3 frames (50 ms) of holding D -> must NOT prematurely fire Run_Turn_090!
+				bool prematureTurn = false;
+				for (int i = 0; i < 3; ++i) {
+					const auto out = sm90.Step(1.0f, 0.0f, false, false, 0.0f, h90, dt);
+					h90 = OSF::Locomotion::Movement::Wrap2Pi(h90 + out.yawVelRadS * dt);
+					x90 += out.velX * dt; y90 += out.velY * dt;
+					tp90.UpdateAndPredict((30 + i) * dt, x90, y90, h90, 0.0f, 1.0f, 0.0f, false, false, q90);
+					const auto m = MotionMatcher::Search(db, q90, runLoopRes.clipIndex, 10, false);
+					if (m.switched && db.clips[m.clipIndex].gait == ClipGait::kRunTurn) {
+						prematureTurn = true;
+					}
+				}
+				Check(!prematureTurn, "Brief 50 ms D tap does not prematurely fire Run_Turn_090");
+
+				// Hold D through 83 ms (frames 3..5) -> sustainedCut90 latches and selects Run_Turn_R_090!
+				for (int i = 3; i < 6; ++i) {
+					const auto out = sm90.Step(1.0f, 0.0f, false, false, 0.0f, h90, dt);
+					h90 = OSF::Locomotion::Movement::Wrap2Pi(h90 + out.yawVelRadS * dt);
+					x90 += out.velX * dt; y90 += out.velY * dt;
+					tp90.UpdateAndPredict((30 + i) * dt, x90, y90, h90, 0.0f, 1.0f, 0.0f, false, false, q90);
+				}
+				const auto res90 = MotionMatcher::Search(db, q90, -1, 0, true);
+				const auto& name90 = db.clips[res90.clipIndex].name;
+				std::printf("  Deliberate 90-deg cut (W->D @ 83ms) -> %s (turn=%.1f deg, sustained=%d)\n",
+					name90.c_str(), q90.turnAngleRad * 57.29578f, q90.sustainedCut90 ? 1 : 0);
+				Check(q90.sustainedCut90, "Sustained >= 85 deg W->D hold latches sustainedCut90 by 83 ms");
+				Check(Contains(name90, "Run_Turn_R_090"), "Deliberate 90-deg W->D cut selects Run_Turn_R_090 (not 180 or Stop)");
 			}
-			tp90.UpdateAndPredict(30 * dt, 0.0f, 4.25f * 30 * dt, 0.0f, 0.0f, 1.0f, 0.0f, false, false, q90);
-			const auto res90 = MotionMatcher::Search(db, q90, -1, 0, true);
-			const auto& name90 = db.clips[res90.clipIndex].name;
-			std::printf("  Sharp 90-deg cut (W->D) -> %s (turn=%.1f deg)\n", name90.c_str(), q90.turnAngleRad * 57.29578f);
-			Check(Contains(name90, "Run_Turn_R_090"), "Sharp 90-deg W->D cut selects Run_Turn_R_090 (not 180 or Stop)");
 
 			// 5c. Standing idle while camera orbits 90 deg right must stay in Idle (never Stand_Turn).
 			TrajectoryPredictor tpIdle;
@@ -424,6 +455,79 @@ namespace
 			const auto& nameIdle = db.clips[resIdle.clipIndex].name;
 			std::printf("  Idle w/ 90-deg camera orbit -> %s\n", nameIdle.c_str());
 			Check(Contains(nameIdle, "Stand_Idle"), "Standing mouse orbit stays in Stand_Idle_Loop (Stand_Turn disabled)");
+
+			// 5d. Rapid alternating A/D taps while holding W (W+D 100ms -> W 67ms -> W+A 100ms -> W 67ms x3)
+			//     AND brief W+D (200ms) -> W+A (100ms) counter-tap:
+			//     Must stay 100% locked in Run_Loop_F (0 switches) with calm heading weave (no whip/stumble)!
+			{
+				OSF::Locomotion::Movement::SmoothMover smTap;
+				TrajectoryPredictor tpTap;
+				QueryFeatures qTap{};
+				float xTap = 0.0f, yTap = 0.0f, hTap = 0.0f;
+				smTap.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+				for (int i = 0; i < 30; ++i) {
+					const auto out = smTap.Step(0.0f, 1.0f, false, false, 0.0f, hTap, dt);
+					hTap = OSF::Locomotion::Movement::Wrap2Pi(hTap + out.yawVelRadS * dt);
+					xTap += out.velX * dt; yTap += out.velY * dt;
+					tpTap.UpdateAndPredict(i * dt, xTap, yTap, hTap, 0.0f, 0.0f, 1.0f, false, false, qTap);
+				}
+				const auto startLoop = MotionMatcher::Search(db, qTap, -1, 0, true);
+				std::int32_t tapClip = startLoop.clipIndex;
+				float tapTime = static_cast<float>(startLoop.localFrame) / db.clips[tapClip].fps;
+				int tapSwitches = 0;
+				float maxHeadingSwingDeg = 0.0f;
+
+				// 3x rapid W+D (6f) -> W (4f) -> W+A (6f) -> W (4f) = 60 frames, then W+D (12f) -> W+A (6f) -> W (6f) = 24 frames.
+				for (int step = 0; step < 84; ++step) {
+					float mx = 0.0f;
+					if (step < 60) {
+						const int ph = step % 20;
+						if (ph < 6) mx = 1.0f;
+						else if (ph >= 10 && ph < 16) mx = -1.0f;
+					} else {
+						const int ph = step - 60;
+						if (ph < 12) mx = 1.0f;
+						else if (ph < 18) mx = -1.0f;
+					}
+					const auto out = smTap.Step(mx, 1.0f, false, false, 0.0f, hTap, dt);
+					hTap = OSF::Locomotion::Movement::Wrap2Pi(hTap + out.yawVelRadS * dt);
+					xTap += out.velX * dt; yTap += out.velY * dt;
+					if (step < 60) {
+						maxHeadingSwingDeg = std::max(maxHeadingSwingDeg,
+							std::abs(OSF::Locomotion::Movement::WrapPi(hTap)) * 57.29578f);
+					}
+
+					const auto& clip = db.clips[tapClip];
+					tapTime = std::fmod(tapTime + dt, clip.DurationSec());
+					const int cf = std::clamp<int>(static_cast<int>(std::lround(tapTime * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+					const auto& mf = db.frames[clip.startFrameIndex + cf];
+					std::memcpy(qTap.lFootLocal, mf.lFootLocal, sizeof(qTap.lFootLocal));
+					std::memcpy(qTap.rFootLocal, mf.rFootLocal, sizeof(qTap.rFootLocal));
+					std::memcpy(qTap.lFootVel, mf.lFootVel, sizeof(qTap.lFootVel));
+					std::memcpy(qTap.rFootVel, mf.rFootVel, sizeof(qTap.rFootVel));
+					std::memcpy(qTap.hipsVel, mf.hipsVel, sizeof(qTap.hipsVel));
+					tpTap.UpdateAndPredict((30 + step) * dt, xTap, yTap, hTap, 0.0f, mx, 1.0f, false, false, qTap, {}, out.inReversalPivot);
+
+					// Search on EVERY key edge and every 5th frame (exact LocomotionDriver cadence).
+					const bool keyEdge = (step < 60 && ((step % 20) == 0 || (step % 20) == 6 || (step % 20) == 10 || (step % 20) == 16)) ||
+					                     (step == 60 || step == 72 || step == 78);
+					if (keyEdge || (step % 5 == 0)) {
+						const auto m = MotionMatcher::Search(db, qTap, tapClip, cf, false);
+						if (m.switched) {
+							++tapSwitches;
+							std::fprintf(stderr, "  UNEXPECTED A/D tap switch @ step=%d: %s -> %s (turn=%.1f deg, sust=%d)\n",
+								step, db.clips[tapClip].name.c_str(), db.clips[m.clipIndex].name.c_str(),
+								qTap.turnAngleRad * 57.29578f, qTap.sustainedCut90 ? 1 : 0);
+							tapClip = m.clipIndex;
+							tapTime = static_cast<float>(m.localFrame) / db.clips[tapClip].fps;
+						}
+					}
+				}
+				std::printf("  Rapid W+D/W+A tapping: switches=%d max100msTapHeading=%.1f deg clip=%s\n",
+					tapSwitches, maxHeadingSwingDeg, db.clips[tapClip].name.c_str());
+				Check(tapSwitches == 0, "Rapid A/D tapping while holding W stays 100% in Run_Loop_F with zero stumbles");
+				Check(maxHeadingSwingDeg < 22.0f, "Brief 100ms A/D taps glide subtly (< 22 deg) without whipping capsule");
+			}
 		}
 	}
 }

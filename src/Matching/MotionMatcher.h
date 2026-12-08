@@ -141,14 +141,14 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 5. Run_Turn clips (hard brake-and-plant cuts/reversals):
-			//    - NEVER trigger during smooth mouse-steered curved running (< 72 deg between live velocity
-			//      and desired direction)! Curved running stays fluidly in Run_Loop_F + banking lean + look-ahead.
-			//    - Run_Turn_090 requires a sharp >= 72 deg cut (e.g. W -> D/A) while running.
+			//    - NEVER trigger during smooth mouse-steered curved running or brief A/D taps while running
+			//      forward! Curved running and W+A/W+D weaves stay fluidly in Run_Loop_F + banking lean.
+			//    - Run_Turn_090 requires a deliberate >= 85 deg cut held >= 75 ms (sustainedCut90).
 			//    - Run_Turn_180 requires a genuine >= 117 deg reversal (inReversal or turnAngle >= 2.05 rad).
-			//    - Once entered, allow an active Run_Turn clip to play unbroken through its 0 m/s plant apex
-			//      and exit strides before handing smoothly back into Run_Loop_F.
+			//    - Once entered, keep Run_Turn_180 unbroken through its 0 m/s plant apex (f=54); exit
+			//      Run_Turn_090 promptly once straightened out (or after its turn completes at f=44).
 			if (a_clip.gait == ClipGait::kRunTurn) {
-				const bool sharpCut90 = (!a_q.inReversal && a_q.turnAngleRad >= 1.26f);
+				const bool sharpCut90 = (!a_q.inReversal && a_q.sustainedCut90);
 				const bool sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
 				if (!a_isCurrentClip) {
 					if (a_q.smoothedSpeedXY < 1.40f && !a_q.inReversal) {
@@ -160,7 +160,8 @@ namespace OSF::Locomotion::Matching
 						if (!sharpCut90) return false;
 					}
 				}
-				if (cruisingForward && !sharpCut90 && !sharpRev180 && (!a_isCurrentClip || a_curFrame >= 54u)) {
+				const std::uint32_t exitFrame = a_clip.isTurn180 ? 54u : 44u;
+				if (cruisingForward && !sharpCut90 && !sharpRev180 && (!a_isCurrentClip || a_curFrame >= exitFrame)) {
 					return false;
 				}
 			}
@@ -212,9 +213,11 @@ namespace OSF::Locomotion::Matching
 					if (!a_forceImmediateSwitch) {
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
-						// Strong pivot commitment: keep an active Run_Turn clip unbroken across its
-						// plant apex & exit strides (f=24..54) so 180-deg pivots never thrash mid-turn.
-						if (clip.gait == ClipGait::kRunTurn && clampedF >= 22u && clampedF <= 54u && a_query.desiredSpeedXY > 0.5f) {
+						// Strong pivot commitment strictly for 180-deg reversals across their 0 m/s plant
+						// apex & exit strides (f=22..54); 90-deg cuts keep normal hysteresis so straightening
+						// back to W immediately flows back into Run_Loop_F without forcing a 1-second turn!
+						if (clip.gait == ClipGait::kRunTurn && clip.isTurn180 &&
+						    clampedF >= 22u && clampedF <= 54u && a_query.desiredSpeedXY > 0.5f) {
 							bonus = 0.45f;
 							margin = 3.50f;
 						}
