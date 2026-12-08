@@ -35,12 +35,15 @@ namespace OSF::Locomotion::Telemetry
 		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
 		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
+		constexpr std::ptrdiff_t kModelNodeOwnerHandleOffset = 0x88;  // verified 1.16.244.0 @ 0x14064e7c7
 		constexpr std::size_t    kInitialRowReserve = 16384;
 		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
 
-		std::atomic_bool g_rawLayoutSupported{ false };
-		std::atomic_bool g_recording{ false };
+		std::atomic_bool                     g_rawLayoutSupported{ false };
+		std::atomic_bool                     g_recording{ false };
 		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
+		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
+		std::atomic<std::uint32_t>           g_selfHealLogCount{ 0u };
 
 		struct BoneCache
 		{
@@ -224,10 +227,30 @@ namespace OSF::Locomotion::Telemetry
 			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 		{
 			// Lock-free fast reject for ALL non-player skeletons game-wide (500-2000+ calls/frame across
-			// Starfield's parallel worker threads): ONE atomic pointer compare, ZERO PlayerCharacter lookup
-			// or player->loadedData.LockRead() cross-core contention!
+			// Starfield's parallel worker threads): check cached BGSModelNode* AND verified owner handle
+			// (+0x88, 0x14064e7c7) so mid-frame player 3D reallocations self-heal on frame 0 with zero
+			// 1-frame vanilla flash and zero player->loadedData.LockRead() cross-core contention!
+			if (!a_this) {
+				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
-			if (!a_this || a_this != cachedModel) {
+			bool maybePlayer = (a_this == cachedModel);
+			if (!maybePlayer && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				const auto playerHandle = g_cachedPlayerOwnerHandle.load(std::memory_order_relaxed);
+				if (playerHandle != 0u) {
+					const auto nodeHandle = *reinterpret_cast<const std::uint32_t*>(
+						reinterpret_cast<const std::byte*>(a_this) + kModelNodeOwnerHandleOffset);
+					if (nodeHandle == playerHandle) {
+						maybePlayer = true;
+						g_cachedPlayerModelNode.store(a_this, std::memory_order_release);
+						if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
+							REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
+								static_cast<const void*>(cachedModel), static_cast<const void*>(a_this), playerHandle);
+						}
+					}
+				}
+			}
+			if (!maybePlayer) {
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
@@ -522,12 +545,24 @@ namespace OSF::Locomotion::Telemetry
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		RE::BSFadeNode* root = nullptr;
 		auto* model = ResolvePlayerModelNode(player, &root);
-		g_cachedPlayerModelNode.store(model, std::memory_order_release);
+		if (model) {
+			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				const auto ownerHandle = *reinterpret_cast<const std::uint32_t*>(
+					reinterpret_cast<const std::byte*>(model) + kModelNodeOwnerHandleOffset);
+				if (ownerHandle != 0u) {
+					g_cachedPlayerOwnerHandle.store(ownerHandle, std::memory_order_relaxed);
+				}
+			}
+			g_cachedPlayerModelNode.store(model, std::memory_order_release);
+		} else if (!player) {
+			g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
+		}
 	}
 
 	void TelemetryObserver::InvalidatePlayerModelCache() noexcept
 	{
 		g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
+		g_cachedPlayerOwnerHandle.store(0u, std::memory_order_relaxed);
 	}
 
 	void TelemetryObserver::ToggleRecording()

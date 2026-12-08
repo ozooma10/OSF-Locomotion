@@ -99,6 +99,7 @@ namespace OSF::Locomotion::Animation
 
 		struct BoundBone
 		{
+			std::uint32_t nodeIndex = 0;  // index in BGSModelNode::nodes for safe NiAVObject::local mirroring
 			std::uint16_t rigIndex = 0;
 			std::uint16_t ozzIndex = 0;
 			bool          writeTranslation = false;  // true only for COM
@@ -109,7 +110,9 @@ namespace OSF::Locomotion::Animation
 			const RE::BGSModelNode*      modelNode = nullptr;
 			const RE::BGSModelNode::Rig* rig = nullptr;
 			const void*                  localData = nullptr;
+			const void*                  nodesData = nullptr;
 			std::uint32_t                nodeCount = 0;
+			std::uint32_t                hipsNodeIndex = UINT32_MAX;
 			std::uint16_t                rigBoneCount = 0;
 			std::uint16_t                lFootRig = UINT16_MAX;
 			std::uint16_t                rFootRig = UINT16_MAX;
@@ -121,7 +124,9 @@ namespace OSF::Locomotion::Animation
 				modelNode = nullptr;
 				rig = nullptr;
 				localData = nullptr;
+				nodesData = nullptr;
 				nodeCount = 0;
+				hipsNodeIndex = UINT32_MAX;
 				rigBoneCount = 0;
 				lFootRig = UINT16_MAX;
 				rFootRig = UINT16_MAX;
@@ -281,11 +286,17 @@ namespace OSF::Locomotion::Animation
 			}
 			const auto* rig = a_model->rig;
 			const void* localData = rig->local->data;
+			const void* nodesData = a_model->nodes.data();
+			const std::uint32_t nodeCount = a_model->nodes.size();
+			const bool hipsSlotValid = (binding.hipsNodeIndex < nodeCount) &&
+			                           (a_model->nodes[binding.hipsNodeIndex].rigIndex == binding.hipsRig);
 			if (binding.modelNode == a_model &&
 				binding.rig == rig &&
 				binding.localData == localData &&
-				binding.nodeCount == a_model->nodes.size() &&
-				binding.rigBoneCount == a_model->rigBoneCount) {
+				binding.nodesData == nodesData &&
+				binding.nodeCount == nodeCount &&
+				binding.rigBoneCount == a_model->rigBoneCount &&
+				hipsSlotValid) {
 				return !binding.bones.empty();
 			}
 
@@ -293,10 +304,12 @@ namespace OSF::Locomotion::Animation
 			binding.modelNode = a_model;
 			binding.rig = rig;
 			binding.localData = localData;
-			binding.nodeCount = a_model->nodes.size();
+			binding.nodesData = nodesData;
+			binding.nodeCount = nodeCount;
 			binding.rigBoneCount = a_model->rigBoneCount;
 
-			for (const auto& entry : a_model->nodes) {
+			for (std::uint32_t idx = 0; idx < nodeCount; ++idx) {
+				const auto& entry = a_model->nodes[idx];
 				if (!entry.node || entry.rigIndex >= a_model->rigBoneCount) {
 					continue;
 				}
@@ -308,7 +321,10 @@ namespace OSF::Locomotion::Animation
 				}
 				if (lowerScratch == "l_foot") binding.lFootRig = entry.rigIndex;
 				else if (lowerScratch == "r_foot") binding.rFootRig = entry.rigIndex;
-				else if (lowerScratch == "c_hips") binding.hipsRig = entry.rigIndex;
+				else if (lowerScratch == "c_hips") {
+					binding.hipsRig = entry.rigIndex;
+					binding.hipsNodeIndex = idx;
+				}
 
 				if (!IsDrivenBoneName(lowerScratch)) {
 					continue;
@@ -318,6 +334,7 @@ namespace OSF::Locomotion::Animation
 					continue;
 				}
 				binding.bones.push_back({
+					.nodeIndex = idx,
 					.rigIndex = entry.rigIndex,
 					.ozzIndex = it->second,
 					.writeTranslation = (it->second == comOzzIndex),
@@ -408,11 +425,12 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-		void StampDisplayedPose(float* a_localBuf) const noexcept
+		void StampDisplayedPose(const RE::BGSModelNode* a_model, float* a_localBuf) const noexcept
 		{
-			if (displayedPose.size() != static_cast<std::size_t>(clips.NumJoints())) {
+			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(clips.NumJoints())) {
 				return;
 			}
+			const std::uint32_t nodeCount = a_model->nodes.size();
 			for (const auto& b : binding.bones) {
 				const auto& src = displayedPose[b.ozzIndex];
 				float* slot = a_localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
@@ -425,7 +443,22 @@ namespace OSF::Locomotion::Animation
 					slot[13] = src.pos[1];
 					slot[14] = src.pos[2];
 				}
-				// Preserve live scale in slot[15] so character scaling/morphs stay intact.
+				// Mirror rotation (and COM translation) into NiAVObject::local (+0x40) so fallback
+				// BSFadeNode::Update (0x142419b00 when NiUpdateData bit 4 == 0 on VFX/prop attach)
+				// and slot-1 rig rebuilds (0x14064e6b0) compose our exact GASP pose instead of
+				// flashing back to the stale vanilla/rest pose for 1 frame!
+				if (b.nodeIndex < nodeCount) {
+					if (auto* node = a_model->nodes[b.nodeIndex].node) {
+						float* nodeLocal = reinterpret_cast<float*>(&node->local);
+						std::memcpy(nodeLocal, slot, 12 * sizeof(float));
+						if (b.writeTranslation) {
+							nodeLocal[12] = slot[12];
+							nodeLocal[13] = slot[13];
+							nodeLocal[14] = slot[14];
+						}
+					}
+				}
+				// Preserve live scale in slot[15] and nodeLocal[15] so character scaling/morphs stay intact.
 			}
 		}
 
@@ -682,7 +715,7 @@ namespace OSF::Locomotion::Animation
 
 		auto restampCached = [&]() noexcept {
 			if (_impl->mode != DriveMode::kInactive) {
-				_impl->StampDisplayedPose(localBuf);
+				_impl->StampDisplayedPose(a_modelNode, localBuf);
 				status.active = true;
 				status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
 				if (_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) {
@@ -852,7 +885,7 @@ namespace OSF::Locomotion::Animation
 			}
 			if (_impl->mode == DriveMode::kReleasing) {
 				_impl->inertializer.Update(_impl->livePose, clampedDt, _impl->displayedPose);
-				_impl->StampDisplayedPose(localBuf);
+				_impl->StampDisplayedPose(a_modelNode, localBuf);
 				if (!_impl->inertializer.IsActive()) {
 					_impl->mode = DriveMode::kInactive;
 					_impl->inertializer.Reset();
@@ -1218,7 +1251,7 @@ namespace OSF::Locomotion::Animation
 		_impl->inertializer.RecordFinalDisplayedPose(_impl->displayedPose, clampedDt);
 		_impl->wasActiveLastFrame = true;
 
-		_impl->StampDisplayedPose(localBuf);
+		_impl->StampDisplayedPose(a_modelNode, localBuf);
 
 		status.active = true;
 		status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
