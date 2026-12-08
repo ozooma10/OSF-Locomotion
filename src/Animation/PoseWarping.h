@@ -401,6 +401,9 @@ namespace OSF::Locomotion::Animation
 			float maxBrakePitchRad = 0.065f;     // ~3.7 deg subtle brake lean-back (Run_Stop/Turn already have authored lean)
 			float accelPitchGain = 0.0085f;      // rad per (m/s^2)
 			float maxLookYawRad = 0.62f;         // ~35.5 deg smooth head+chest look-ahead
+			float maxLookPitchUpRad = 0.72f;     // ~41 deg upward camera pitch (looking up at ships/buildings)
+			float maxLookPitchDownRad = 0.58f;   // ~33 deg downward camera pitch (looking down at loot/consoles)
+			float lookPitchGain = 0.85f;         // camera pitch tracking gain before smooth soft-clamp
 			float leanHalfLifeSec = 0.095f;      // silky spring inertia on banking & pitch
 			float lookHalfLifeSec = 0.090f;      // responsive yet natural head gaze anticipation
 			float headCounterRollFrac = 0.50f;   // keeps head horizon-level while torso banks (BS_Relaxed_Lean_Head)
@@ -411,13 +414,15 @@ namespace OSF::Locomotion::Animation
 			_bankRoll = 0.0f;
 			_accelPitch = 0.0f;
 			_lookYawCw = 0.0f;
+			_lookPitch = 0.0f;
 			_prevHeading = 0.0f;
 			_prevFwdSpeed = 0.0f;
 			_hasPrev = false;
 		}
 
-		// Updates and applies actor-space banking roll (+Y), accel/brake pitch (+X), and
-		// look-ahead yaw (+Z) across C_Spine..C_Chest and C_Neck..C_Head.
+		// Updates and applies actor-space banking roll (+Y), accel/brake + camera look pitch (+X),
+		// and look-ahead yaw (+Z) across C_Spine..C_Chest and C_Neck..C_Head.
+		//   a_camPitchRad : live camera vertical pitch in radians (+ = looking up, - = looking down)
 		void UpdateAndApply(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const UpperBodyChainIndices&              a_chain,
@@ -425,6 +430,7 @@ namespace OSF::Locomotion::Animation
 			float                                     a_velX,
 			float                                     a_velY,
 			float                                     a_camWorldYaw,
+			float                                     a_camPitchRad,
 			float                                     a_desiredWorldYaw,
 			bool                                      a_hasMoveInput,
 			float                                     a_dt,
@@ -485,16 +491,46 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+			// 4. Camera-pitch tracking (2D AimOffset pitch equivalent): upper chest, neck, and head
+			//    follow vertical camera tilt when the camera is in the front hemisphere (fades smoothly
+			//    to 0 when running toward or inspecting the front of the character), with subtle sprint
+			//    and sharp-turn attenuation so high-speed movement stays athletic.
+			float targetLookPitch = 0.0f;
+			if (std::isfinite(a_camPitchRad)) {
+				const float camErrCw = warp_detail::WrapPi(a_camWorldYaw - a_visualWorldHeading);
+				const float absCam = std::abs(camErrCw);
+				if (absCam < 1.85f) {
+					const float frontFade = (absCam > 1.20f)
+						? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
+						: 1.0f;
+					const float sprintAtten = 1.0f - 0.35f * std::clamp((speed - 3.0f) / 3.2f, 0.0f, 1.0f);
+					float turnAtten = 1.0f;
+					if (a_hasMoveInput) {
+						const float absDes = std::abs(warp_detail::WrapPi(a_desiredWorldYaw - a_visualWorldHeading));
+						if (absDes > 1.05f) {
+							turnAtten = std::clamp(1.0f - (absDes - 1.05f) * 0.45f, 0.35f, 1.0f);
+						}
+					}
+					const float rawPitch = a_camPitchRad * a_cfg.lookPitchGain;
+					const float clampedPitch = (rawPitch >= 0.0f)
+						? warp_detail::SoftClamp(rawPitch, a_cfg.maxLookPitchUpRad)
+						: -warp_detail::SoftClamp(-rawPitch, a_cfg.maxLookPitchDownRad);
+					targetLookPitch = clampedPitch * frontFade * sprintAtten * turnAtten;
+				}
+			}
+
 			const float leanAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, a_cfg.leanHalfLifeSec));
 			const float lookAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, a_cfg.lookHalfLifeSec));
 			_bankRoll += (targetBank - _bankRoll) * leanAlpha;
 			_accelPitch += (targetPitch - _accelPitch) * leanAlpha;
 			_lookYawCw += (targetLookCw - _lookYawCw) * lookAlpha;
+			_lookPitch += (targetLookPitch - _lookPitch) * lookAlpha;
 
 			if (!a_chain.Valid() || static_cast<std::size_t>(a_chain.com) >= a_ioPose.size()) {
 				return;
 			}
-			if (std::abs(_bankRoll) < 1e-4f && std::abs(_accelPitch) < 1e-4f && std::abs(_lookYawCw) < 1e-4f) {
+			if (std::abs(_bankRoll) < 1e-4f && std::abs(_accelPitch) < 1e-4f &&
+			    std::abs(_lookYawCw) < 1e-4f && std::abs(_lookPitch) < 1e-4f) {
 				return;
 			}
 
@@ -508,27 +544,32 @@ namespace OSF::Locomotion::Animation
 			int chainIdx[7]{};
 			float spineFrac[7]{};
 			float lookFrac[7]{};
+			float pitchLookFrac[7]{};
 			float headCounterFrac[7]{};
 			int count = 0;
 
 			constexpr float kSpineW[4]{ 0.22f, 0.48f, 0.76f, 1.00f };
 			constexpr float kSpineLookW[4]{ 0.00f, 0.04f, 0.10f, 0.22f };
+			constexpr float kSpinePitchLookW[4]{ 0.00f, 0.05f, 0.13f, 0.24f };
 			for (int i = 0; i < 4; ++i) {
 				if (a_chain.spine[i] >= 0 && static_cast<std::size_t>(a_chain.spine[i]) < a_ioPose.size()) {
 					chainIdx[count] = a_chain.spine[i];
 					spineFrac[count] = kSpineW[i];
 					lookFrac[count] = kSpineLookW[i];
+					pitchLookFrac[count] = kSpinePitchLookW[i];
 					headCounterFrac[count] = 0.0f;
 					++count;
 				}
 			}
 			constexpr float kHeadLookW[3]{ 0.50f, 0.76f, 1.00f };
+			constexpr float kHeadPitchLookW[3]{ 0.52f, 0.78f, 1.00f };
 			constexpr float kHeadCounterW[3]{ 0.35f, 0.70f, 1.00f };
 			for (int i = 0; i < 3; ++i) {
 				if (a_chain.head[i] >= 0 && static_cast<std::size_t>(a_chain.head[i]) < a_ioPose.size()) {
 					chainIdx[count] = a_chain.head[i];
 					spineFrac[count] = 1.0f;
 					lookFrac[count] = kHeadLookW[i];
+					pitchLookFrac[count] = kHeadPitchLookW[i];
 					headCounterFrac[count] = kHeadCounterW[i];
 					++count;
 				}
@@ -541,12 +582,15 @@ namespace OSF::Locomotion::Animation
 				for (int k = 0; k < 4; ++k) curW[k] = oldW[i][k];
 			}
 
-			// Apply cumulative actor-space roll (+Y), pitch (+X), and look-ahead yaw (+Z),
+			// Apply cumulative actor-space pitch (+X), roll (+Y), and look-ahead yaw (+Z) in
+			// qYaw * qRoll * qPitch order (pitch first in sagittal plane, then yaw around vertical +Z
+			// so combined yaw+pitch gaze keeps a level horizon with zero unintended head roll),
 			// converting cleanly back into each bone's local frame via inv(newParentW).
 			float newParentW[4]{ comW[0], comW[1], comW[2], comW[3] };
 			for (int i = 0; i < count; ++i) {
 				const float roll = _bankRoll * (spineFrac[i] - a_cfg.headCounterRollFrac * headCounterFrac[i]);
-				const float pitch = -_accelPitch * (spineFrac[i] - 0.55f * headCounterFrac[i]);
+				const float pitch = -_accelPitch * (spineFrac[i] - 0.55f * headCounterFrac[i]) +
+				                    _lookPitch * pitchLookFrac[i];
 				const float yawCcw = -_lookYawCw * lookFrac[i];
 
 				float qRoll[4], qPitch[4], qYaw[4], qRP[4], qAdd[4];
@@ -568,11 +612,13 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float BankRollRad() const noexcept { return _bankRoll; }
 		[[nodiscard]] float AccelPitchRad() const noexcept { return _accelPitch; }
 		[[nodiscard]] float LookYawCwRad() const noexcept { return _lookYawCw; }
+		[[nodiscard]] float LookPitchRad() const noexcept { return _lookPitch; }
 
 	private:
 		float _bankRoll = 0.0f;
 		float _accelPitch = 0.0f;
 		float _lookYawCw = 0.0f;
+		float _lookPitch = 0.0f;
 		float _prevHeading = 0.0f;
 		float _prevFwdSpeed = 0.0f;
 		bool  _hasPrev = false;

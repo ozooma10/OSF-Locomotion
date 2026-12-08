@@ -184,6 +184,8 @@ namespace OSF::Locomotion::Movement
 		std::atomic<float> g_cmdSpeed{ 0.0f };
 		std::atomic<float> g_camWorldYaw{ 0.0f };
 		std::atomic_bool   g_hasCamWorldYaw{ false };
+		std::atomic<float> g_camWorldPitch{ 0.0f };
+		std::atomic_bool   g_hasCamWorldPitch{ false };
 		std::atomic<float> g_lastHeading{ 0.0f };
 		std::atomic<float> g_lastFilterDt{ 1.0f / 60.0f };
 
@@ -426,6 +428,18 @@ namespace OSF::Locomotion::Movement
 			auto* main = RE::Main::GetSingleton();
 			auto* cam = RE::PlayerCamera::GetSingleton();
 			auto* camRoot = cam ? cam->cameraRoot.get() : nullptr;
+			if (camRoot) {
+				// Starfield row-vector NiMatrix3: row 1 = world forward (+Y in model space).
+				// local.rotate is freshly written by ThirdPersonState::Update in world space.
+				const auto& fwd = camRoot->local.rotate.entry[1];
+				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
+					const float horiz = std::hypot(fwd.x, fwd.y);
+					if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
+						g_camWorldPitch.store(std::atan2(fwd.z, horiz), std::memory_order_relaxed);
+						g_hasCamWorldPitch.store(true, std::memory_order_relaxed);
+					}
+				}
+			}
 			if (camRoot && player && (!main || !main->isGameMenuPaused)) {
 				LARGE_INTEGER nowQpc{};
 				QueryPerformanceCounter(&nowQpc);
@@ -872,6 +886,15 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
+	bool DirectionalController::TryGetCameraWorldPitch(float& a_outPitchRad) const noexcept
+	{
+		if (!g_hasCamWorldPitch.load(std::memory_order_relaxed)) {
+			return false;
+		}
+		a_outPitchRad = g_camWorldPitch.load(std::memory_order_relaxed);
+		return true;
+	}
+
 	void DirectionalController::OnWorldReset()
 	{
 		std::scoped_lock l{ g_stateLock };
@@ -896,5 +919,6 @@ namespace OSF::Locomotion::Movement
 		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
 		g_cmdSpeed.store(0.0f, std::memory_order_relaxed);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
+		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
 	}
 }

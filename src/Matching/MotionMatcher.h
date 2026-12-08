@@ -407,6 +407,19 @@ namespace OSF::Locomotion::Matching
 					: ((curClipPtr->gait == ClipGait::kSprint) ? 50u : 54u);
 				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd);
 			}
+			// Prevent same-direction 90-deg turn variant hopping mid-plant (e.g. Sprint_Turn_090_R_Lfoot ->
+			// Sprint_Turn_090_R_Rfoot when steering with mouse during a right cut), while still allowing
+			// opposite-direction S-turns (R -> L), 180-deg reversals, or straightening back into Loop_F.
+			std::int8_t curActiveTurn90Dir = 0;
+			if (curClipPtr && curClipPtr->isTurn && !curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
+				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
+				const std::uint32_t lockEnd = (curClipPtr->gait == ClipGait::kWalk)
+					? 50u
+					: ((curClipPtr->gait == ClipGait::kSprint) ? 36u : 40u);
+				if (cf < lockEnd) {
+					curActiveTurn90Dir = curClipPtr->turnDir;
+				}
+			}
 			// Source loop gait ID (1=Walk loop, 2=Run loop, 3=Sprint loop, 0=non-loop/turn/start/stop):
 			// Gait Transition clips ONLY fire out of their matching source cruise loop (UE 5.8 Chooser edge!),
 			// preventing false Walk_to_Run triggers on A/D tap dips or Run_to_Sprint hijacking Sprint_Turn_180!
@@ -424,6 +437,12 @@ namespace OSF::Locomotion::Matching
 				}
 				if (currentIsLockedTurn180 && !a_forceImmediateSwitch &&
 				    static_cast<std::int32_t>(c) != a_currentClip && currentGlobal != UINT32_MAX) {
+					continue;
+				}
+				if (curActiveTurn90Dir != 0 && !a_forceImmediateSwitch &&
+				    clip.isTurn && !clip.isTurn180 &&
+				    clip.turnDir == curActiveTurn90Dir &&
+				    static_cast<std::int32_t>(c) != a_currentClip) {
 					continue;
 				}
 				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
@@ -466,9 +485,17 @@ namespace OSF::Locomotion::Matching
 					endExclusive = std::min<std::uint32_t>(endExclusive, 15u);
 				}
 				// Only enter Turn clips in their brake/plant entry window (never the straight run-in/run-out tails).
+				// Sprint_Turn_090 starts turning 4 frames earlier (f=18..35) than Run_Turn_090 (f=22..40).
 				if (clip.isTurn && static_cast<std::int32_t>(c) != a_currentClip) {
-					const std::uint32_t turnStart = (clip.gait == ClipGait::kWalk) ? 36u : 22u;
-					const std::uint32_t turnEnd = (clip.gait == ClipGait::kWalk) ? 57u : 41u;
+					std::uint32_t turnStart = 22u;
+					std::uint32_t turnEnd = 41u;
+					if (clip.gait == ClipGait::kWalk) {
+						turnStart = 36u;
+						turnEnd = 57u;
+					} else if (clip.gait == ClipGait::kSprint && !clip.isTurn180) {
+						turnStart = 18u;
+						turnEnd = 36u;
+					}
 					startInclusive = std::min<std::uint32_t>(turnStart, endExclusive > 0u ? endExclusive - 1u : 0u);
 					endExclusive = std::min<std::uint32_t>(endExclusive, turnEnd);
 				}

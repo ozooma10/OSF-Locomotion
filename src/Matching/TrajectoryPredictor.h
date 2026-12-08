@@ -28,7 +28,7 @@ namespace OSF::Locomotion::Matching
 		float actualSpeedXY = 0.0f;    // true physical Starfield capsule speed (m/s)
 		float desiredSpeedXY = 0.0f;   // mocap-space desired speed
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
-		bool  sustainedCut90 = false;  // true only after a sharp >= 85 deg cut is held >= 75 ms (blocks brief A/D tap stumbles)
+		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
 		bool  sprintHeld = false;
 		bool  walkMode = false;
 		bool  inReversal = false;
@@ -61,7 +61,8 @@ namespace OSF::Locomotion::Matching
 			_speedXY = 0.0f;
 			_lastTurnSign = -1.0f;
 			_sharpCutSinceSec = -1.0;
-			_sharpCutDesYaw = 0.0f;
+			_sharpCutSign = 0.0f;
+			_sharpCutPeakRad = 0.0f;
 		}
 
 		// Record current frame's capsule world position & visual heading (OffsetRootBone world heading),
@@ -188,25 +189,47 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			// Track deliberate >= 85 deg cuts held >= 75 ms so brief W+A/W+D weaves and 50 ms
-			// sidestep taps never trigger a committed Run_Turn_090 brake-and-plant clip.
+			// Track deliberate sharp 90-deg cuts across keyboard (including W->W+D->D overlaps and
+			// mouse-assisted turns), stick sweeps, and fast mouse flicks, while keeping smooth curves
+			// (<= 240 deg/s S-weaves), 45-deg diagonals, 50ms taps, and 100ms W+D->W+A counter-taps clean:
+			//   - Sprint momentum is 50% higher than jog, so cuts >= 62 deg (1.08 rad) enter tracking
+			//     (vs >= 80 deg / 1.40 rad in jog/walk).
+			//   - Resets only if the player reverses turn sign or straightens out below keepAngle —
+			//     turning camera/stick FURTHER in the same direction never cancels an active cut!
+			//   - Sharp cuts (>= 78 deg) latch in 65ms (Sprint) / 75ms (Jog/Walk); medium-sharp Sprint
+			//     cuts (62..78 deg) require 105ms so brief 100ms W+D->W+A counter-taps never stumble.
 			bool sustainedCut90 = false;
-			if (mag > 0.08f && !reversingNow && _speedXY > 1.0f) {
+			const float minCutSpeed = a_walkMode ? 0.85f : 1.0f;
+			if (mag > 0.08f && !reversingNow && _speedXY > minCutSpeed) {
+				const float velYaw = std::atan2(_velX, _velY);
+				const float signedTurnCw = wrapPi(desiredWorldYaw - velYaw);
+				const float turnSign = (signedTurnCw >= 0.0f) ? 1.0f : -1.0f;
+				const float startAngle = a_sprintHeld ? 1.08f : 1.40f;   // 62 deg Sprint, 80 deg Jog/Walk
+				const float keepAngle = a_walkMode ? 0.70f : 0.85f;      // 40 deg Walk, 49 deg Jog/Sprint
+				const float minEntrySpeed = a_walkMode ? 0.90f : 1.40f;
 				if (_sharpCutSinceSec < 0.0) {
-					if (_speedXY > 1.4f && turnAngleRad >= 1.48f) {
+					if (_speedXY > minEntrySpeed && turnAngleRad >= startAngle) {
 						_sharpCutSinceSec = a_timeSec;
-						_sharpCutDesYaw = desiredWorldYaw;
+						_sharpCutSign = turnSign;
+						_sharpCutPeakRad = turnAngleRad;
 					}
 				} else {
-					const float desDrift = std::abs(wrapPi(desiredWorldYaw - _sharpCutDesYaw));
-					if (desDrift > 0.35f || turnAngleRad < 0.85f) {
+					if (turnSign != _sharpCutSign || turnAngleRad < keepAngle) {
 						_sharpCutSinceSec = -1.0;
-					} else if ((a_timeSec - _sharpCutSinceSec) >= 0.075) {
-						sustainedCut90 = true;
+						_sharpCutPeakRad = 0.0f;
+					} else {
+						_sharpCutPeakRad = std::max(_sharpCutPeakRad, turnAngleRad);
+						const double reqHoldSec = a_sprintHeld
+							? ((_sharpCutPeakRad >= 1.36f) ? 0.065 : 0.105)
+							: 0.075;
+						if ((a_timeSec - _sharpCutSinceSec) >= reqHoldSec) {
+							sustainedCut90 = true;
+						}
 					}
 				}
 			} else {
 				_sharpCutSinceSec = -1.0;
+				_sharpCutPeakRad = 0.0f;
 			}
 
 			// 3. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps using the EXACT
@@ -372,6 +395,7 @@ namespace OSF::Locomotion::Matching
 		float                         _speedXY = 0.0f;
 		float                         _lastTurnSign = -1.0f;
 		double                        _sharpCutSinceSec = -1.0;
-		float                         _sharpCutDesYaw = 0.0f;
+		float                         _sharpCutSign = 0.0f;
+		float                         _sharpCutPeakRad = 0.0f;
 	};
 }

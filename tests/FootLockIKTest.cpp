@@ -325,7 +325,7 @@ namespace
 					auto p = basePose;
 					for (int s = 0; s < 40; ++s) {
 						p = basePose;
-						llIdle.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 1.05f, 0.0f, false, 1.0f / 60.0f);
+						llIdle.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 1.05f, 0.0f, 0.0f, false, 1.0f / 60.0f);
 					}
 					Vec3 cUp{}, hFwd{}, hUp{};
 					evalUpperFk(p, cUp, hFwd, hUp);
@@ -347,7 +347,7 @@ namespace
 					pose = basePose;
 					heading += 2.5f / 60.0f;
 					ll.UpdateAndApply(pose, ub, heading, std::sin(heading) * 4.25f, std::cos(heading) * 4.25f,
-						heading + 0.5f, heading + 0.6f, true, 1.0f / 60.0f);
+						heading + 0.5f, 0.0f, heading + 0.6f, true, 1.0f / 60.0f);
 				}
 				Vec3 turnChestUp{}, turnHeadFwd{}, turnHeadUp{};
 				evalUpperFk(pose, turnChestUp, turnHeadFwd, turnHeadUp);
@@ -360,6 +360,90 @@ namespace
 				Check(ll.LookYawCwRad() > 0.20f && ll.LookYawCwRad() <= 0.65f, "AdditiveLook anticipates right turn (+lookYaw)");
 				Check(warp_detail::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) > 0.20f,
 					"Right turn rotates C_Head forward vector RIGHT in real Starfield FK");
+
+				// 8c. Looking UP (+60 deg camera pitch) at idle -> C_Head pitches UP and C_Chest subtly opens back!
+				float idleUpPitchRad = 0.0f;
+				{
+					AdditiveLeanAndLookController llUp;
+					auto p = basePose;
+					for (int s = 0; s < 45; ++s) {
+						p = basePose;
+						llUp.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 0.0f, 1.05f, 0.0f, false, 1.0f / 60.0f);
+					}
+					Vec3 cUp{}, hFwd{}, hUp{};
+					evalUpperFk(p, cUp, hFwd, hUp);
+					const float dYawDeg = std::abs(warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw)) * 57.29578f;
+					const float dPitchDeg = (std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
+					const float dRollDeg = std::abs(hUp.x - baseHeadUp.x) * 57.29578f;
+					idleUpPitchRad = llUp.LookPitchRad();
+					std::printf("  Camera pitch UP (+60d): head dPitch=%+.1f deg, dYaw=%.2f deg, dRoll=%.2f deg (chestUpY=%+.3f vs %+.3f)\n",
+						dPitchDeg, dYawDeg, dRollDeg, cUp.y, baseChestUp.y);
+					Check(dPitchDeg > 28.0f && dPitchDeg < 42.0f, "Camera pitch UP rotates C_Head gaze UP in real Starfield FK");
+					Check(dYawDeg < 2.0f && dRollDeg < 2.5f, "Pure vertical camera pitch introduces zero yaw/roll drift");
+					Check(cUp.y < baseChestUp.y - 0.05f, "Looking up subtly tilts C_Chest back (natural upper-chest share)");
+				}
+
+				// 8d. Looking DOWN (-60 deg camera pitch) at idle -> C_Head pitches DOWN with tighter collar-safe cap!
+				{
+					AdditiveLeanAndLookController llDown;
+					auto p = basePose;
+					for (int s = 0; s < 45; ++s) {
+						p = basePose;
+						llDown.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 0.0f, -1.05f, 0.0f, false, 1.0f / 60.0f);
+					}
+					Vec3 cUp{}, hFwd{}, hUp{};
+					evalUpperFk(p, cUp, hFwd, hUp);
+					const float dPitchDeg = (std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
+					std::printf("  Camera pitch DOWN (-60d): head dPitch=%+.1f deg (chestUpY=%+.3f)\n", dPitchDeg, cUp.y);
+					Check(dPitchDeg < -22.0f && dPitchDeg > -34.0f, "Camera pitch DOWN rotates C_Head gaze DOWN within collar-safe cap");
+					Check(cUp.y > baseChestUp.y + 0.04f, "Looking down subtly leans C_Chest forward");
+				}
+
+				// 8e. Combined 2D AimOffset (+55 deg RIGHT yaw + +50 deg UP pitch) -> clean yaw & pitch, level horizon!
+				{
+					AdditiveLeanAndLookController ll2D;
+					auto p = basePose;
+					for (int s = 0; s < 45; ++s) {
+						p = basePose;
+						ll2D.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 0.96f, 0.87f, 0.0f, false, 1.0f / 60.0f);
+					}
+					Vec3 cUp{}, hFwd{}, hUp{};
+					evalUpperFk(p, cUp, hFwd, hUp);
+					const float dYawDeg = warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
+					const float dPitchDeg = (std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
+					// Horizon roll check: right-vector of yawed gaze is (cos(yaw), -sin(yaw), 0); dot(hUp, right) ~ 0!
+					const float hYaw = std::atan2(hFwd.x, hFwd.y);
+					const float sideRollRad = std::asin(std::clamp(hUp.x * std::cos(hYaw) - hUp.y * std::sin(hYaw), -1.0f, 1.0f));
+					std::printf("  Combined 2D look (+55d yaw, +50d pitch): dYaw=%+.1f deg, dPitch=%+.1f deg, horizonRoll=%.2f deg\n",
+						dYawDeg, dPitchDeg, std::abs(sideRollRad) * 57.29578f);
+					Check(dYawDeg > 18.0f && dPitchDeg > 24.0f, "Combined 2D camera look tracks both yaw and pitch cleanly");
+					Check(std::abs(sideRollRad) * 57.29578f < 3.5f, "Combined 2D yaw+pitch keeps head horizon level (zero cross-axis roll)");
+				}
+
+				// 8f. Rear-hemisphere camera (180 deg facing back at player, pitched -60 deg) fades pitch to 0!
+				{
+					AdditiveLeanAndLookController llBack;
+					auto p = basePose;
+					for (int s = 0; s < 45; ++s) {
+						p = basePose;
+						llBack.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 3.14159f, -1.05f, 0.0f, false, 1.0f / 60.0f);
+					}
+					Check(std::abs(llBack.LookPitchRad()) < 0.01f, "Camera facing character from front (180d) fades vertical look pitch to 0");
+				}
+
+				// 8g. Full sprint (6.2 m/s) smoothly attenuates camera pitch vs standing idle!
+				{
+					AdditiveLeanAndLookController llSprint;
+					auto p = basePose;
+					for (int s = 0; s < 45; ++s) {
+						p = basePose;
+						llSprint.UpdateAndApply(p, ub, 0.0f, 0.0f, 6.2f, 0.0f, 1.05f, 0.0f, true, 1.0f / 60.0f);
+					}
+					std::printf("  Sprint pitch atten: sprint=%.1f deg vs idle=%.1f deg\n",
+						llSprint.LookPitchRad() * 57.29578f, idleUpPitchRad * 57.29578f);
+					Check(llSprint.LookPitchRad() > 0.30f && llSprint.LookPitchRad() < idleUpPitchRad * 0.72f,
+						"Full sprint cleanly attenuates camera look pitch while preserving upward gaze");
+				}
 			}
 
 			// 9. Native Terrain Foot Placement IK (stair step-split, 22-deg ramp ankle tilt, and flat-ground no-op):

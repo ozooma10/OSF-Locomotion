@@ -86,6 +86,8 @@ namespace OSF::Locomotion::Matching
 		std::uint8_t  transToGait = 0;
 		// Slope loop direction: +1 = uphill (_Slope_up_), -1 = downhill (_Slope_down_), 0 = flat.
 		std::int8_t   slopeDir = 0;
+		// Turn direction for moving Turn clips: -1 = left (_L_), +1 = right (_R_), 0 = non-turn.
+		std::int8_t   turnDir = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
 
 		[[nodiscard]] float DurationSec() const noexcept
@@ -206,6 +208,15 @@ namespace OSF::Locomotion::Matching
 					e.slopeDir = 1;
 				} else if (e.name.find("_Slope_down_") != std::string::npos) {
 					e.slopeDir = -1;
+				}
+				if (e.isTurn) {
+					if (e.name.find("_L_") != std::string::npos ||
+					    (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0)) {
+						e.turnDir = -1;
+					} else if (e.name.find("_R_") != std::string::npos ||
+					           (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_R") == 0)) {
+						e.turnDir = 1;
+					}
 				}
 				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
 				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);

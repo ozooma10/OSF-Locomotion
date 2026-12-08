@@ -44,6 +44,8 @@ namespace OSF::Locomotion::Movement
 
 		// Returns exact camera world yaw (currentYaw + freeRotationX when free-orbiting) if valid.
 		[[nodiscard]] bool TryGetCameraWorldYaw(float& a_outYawRad) const noexcept;
+		// Returns exact camera vertical pitch (+ = looking up, - = looking down) from cameraRoot if valid.
+		[[nodiscard]] bool TryGetCameraWorldPitch(float& a_outPitchRad) const noexcept;
 
 		void OnWorldReset();
 

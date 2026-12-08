@@ -39,4 +39,4 @@ The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomo
 - Never call CommonLibSF's `Actor::IsJumping()` (`REL::ID{0}` on 1.16.244).
 - Never set `kAnimationDriven` on the player.
 - Keep pure math / matching / telemetry analysis headers engine-free under `src/` so `xmake test` covers them without launching the game.
-- Commit only when the user explicitly requests it.
+- Commit changes cleanly as we go once verified with tests/builds.

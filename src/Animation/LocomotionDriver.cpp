@@ -191,6 +191,8 @@ namespace OSF::Locomotion::Animation
 		bool          stopDebouncePending = false;
 		bool          prevEffectiveSprint = false;
 		bool          prevWalkMode = false;
+		bool          prevSustainedCut90 = false;
+		bool          prevEffectiveReversal = false;
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
 		struct ZSample
@@ -697,6 +699,8 @@ namespace OSF::Locomotion::Animation
 		_impl->stopDebouncePending = false;
 		_impl->prevEffectiveSprint = false;
 		_impl->prevWalkMode = false;
+		_impl->prevSustainedCut90 = false;
+		_impl->prevEffectiveReversal = false;
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
 		_impl->airborneUntilSec = -1.0;
@@ -935,6 +939,8 @@ namespace OSF::Locomotion::Animation
 					reason, a_ctx.cameraState, a_ctx.weaponState, a_ctx.capsulePos.z);
 			}
 			_impl->wasActiveLastFrame = false;
+			_impl->prevSustainedCut90 = false;
+			_impl->prevEffectiveReversal = false;
 			// Track live foot FK while inactive so future entry matches foot phase accurately.
 			_impl->ComputeLiveFootFeatures(a_modelNode, a_ctx, clampedDt, query);
 			_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
@@ -1024,11 +1030,18 @@ namespace OSF::Locomotion::Animation
 			_impl->zeroInputSinceSec = -1.0;
 			_impl->stopDebouncePending = false;
 		}
-		const bool gaitChanged = (moveMag > 0.08f) &&
-		                         ((effectiveSprint != _impl->prevEffectiveSprint) ||
-		                          (walkMode != _impl->prevWalkMode));
-		_impl->prevEffectiveSprint = effectiveSprint;
-		_impl->prevWalkMode = walkMode;
+		bool gaitChanged = false;
+		if (moveMag > 0.08f) {
+			gaitChanged = (effectiveSprint != _impl->prevEffectiveSprint) ||
+			              (walkMode != _impl->prevWalkMode);
+			_impl->prevEffectiveSprint = effectiveSprint;
+			_impl->prevWalkMode = walkMode;
+		} else if (!_impl->stopDebouncePending) {
+			// Preserve remembered gait across brief < 45ms W -> (gap) -> D key-swap frames so
+			// releasing W one frame before pressing D never triggers a false gaitChanged lockout.
+			_impl->prevEffectiveSprint = false;
+			_impl->prevWalkMode = false;
+		}
 
 		const bool curIsIdleOrStand =
 			(_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) &&
@@ -1036,19 +1049,24 @@ namespace OSF::Locomotion::Animation
 			 _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kStandTurn);
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
 		const bool effectiveReversal = inReversalPivot || query.inReversal;
+		const bool reversalTriggered = effectiveReversal && !_impl->prevEffectiveReversal;
+		_impl->prevEffectiveReversal = effectiveReversal;
+		const bool cut90Triggered = query.sustainedCut90 && !_impl->prevSustainedCut90;
+		_impl->prevSustainedCut90 = query.sustainedCut90;
 
 		const bool entering = (_impl->mode != DriveMode::kActive);
 		// UE 5.8 Motion Matching Interrupt Mode:
 		//   - True interrupts (enter, clip end, idle->start launch, stop release, 180-deg reversal,
 		//     Walk/Run/Sprint gait toggle) force immediate switch (bypass continuation bonus).
-		//   - Mid-run WASD steering adjustments (W <-> W+D <-> D) still search immediately on the key
-		//     edge, but KEEP continuation hysteresis so gentle 45-deg adjustments glide seamlessly on
-		//     Run_Loop + OrientationWarper without thrashing in/out of Run_Turn_090!
+		//   - Mid-run WASD steering adjustments (W <-> W+D <-> D) and sustained 90-deg cut latches
+		//     search immediately (bypassing the 180ms cooldown so Sprint_Turn_090 never gets skipped
+		//     after a gait transition or key-swap), while keeping continuation hysteresis so gentle
+		//     adjustments glide seamlessly on Loop_F + OrientationWarper without thrashing!
 		const bool forceImmediateSwitch =
-			entering || nearClipEnd || stopReady || gaitChanged ||
+			entering || nearClipEnd || stopReady || gaitChanged || reversalTriggered ||
 			(inputMoveChanged && (curIsIdleOrStand || effectiveReversal));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);
-		const bool searchDue = forceImmediateSwitch || inputMoveChanged ||
+		const bool searchDue = forceImmediateSwitch || inputMoveChanged || cut90Triggered ||
 		                       (!_impl->stopDebouncePending && cooldownClear &&
 		                        (_impl->lastSearchSec < 0.0 || (a_ctx.nowSec - _impl->lastSearchSec) >= 0.08));
 
@@ -1070,13 +1088,16 @@ namespace OSF::Locomotion::Animation
 				_impl->lastSwitchSec = a_ctx.nowSec;
 				switchedClip = true;
 
-				// Crisp 120ms blend on Stop / 180-deg reversal onset so the dramatic braking plant
-				// visibly lands right away; 160-180ms on Start / Gait Transition; 240-270ms on smooth loops.
+				// Crisp 120ms blend on Stop / 180-deg reversal onset, 140ms on 90-deg cuts so the
+				// athletic plant-and-cut lands visibly before the turn finishes; 160ms on Start / Gait
+				// Transition; 270ms on smooth loop crossfades.
 				float blendDur = 0.27f;
 				if (entering) {
 					blendDur = 0.05f;
 				} else if (nextClip.isStop || (nextClip.isTurn && nextClip.isTurn180)) {
 					blendDur = 0.12f;
+				} else if (nextClip.isTurn) {
+					blendDur = 0.14f;
 				} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
 					blendDur = 0.16f;
 				} else if (forceImmediateSwitch) {
@@ -1170,8 +1191,8 @@ namespace OSF::Locomotion::Animation
 			_impl->leanAndLook.Reset();
 			_impl->inertializer.TriggerTransition(_impl->targetPose, 0.22f);
 			_impl->mode = DriveMode::kActive;
-		} else if (switchedClip && forceImmediateSwitch) {
-			// Only soft-release old foot pins on major interrupt switches (idle->start, stop, 180 reversal).
+		} else if (switchedClip && (forceImmediateSwitch || activeClip.isTurn)) {
+			// Soft-release old foot pins on major interrupt switches (idle->start, stop, 90/180 turns).
 			_impl->footLock.SoftReleasePins();
 		}
 
@@ -1265,6 +1286,7 @@ namespace OSF::Locomotion::Animation
 			_impl->trajectory.SmoothedVelX(),
 			_impl->trajectory.SmoothedVelY(),
 			a_ctx.cameraYawRad,
+			a_ctx.cameraPitchRad,
 			desiredWorldYaw,
 			hasMoveInput,
 			clampedDt);
@@ -1375,11 +1397,12 @@ namespace OSF::Locomotion::Animation
 		} else if (!_impl->loggedRunDiag && query.actualSpeedXY > 3.2f) {
 			_impl->loggedRunDiag = true;
 			_impl->LogPoseSnapshot("FirstSteadyRun", localBuf, a_modelNode);
-			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d orientWarp={:+.1f}d bank={:+.1f}d look={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
+			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d orientWarp={:+.1f}d bank={:+.1f}d lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
 				offsetRootCw * 57.29578f,
 				orientWarpCw * 57.29578f,
 				_impl->leanAndLook.BankRollRad() * 57.29578f,
 				_impl->leanAndLook.LookYawCwRad() * 57.29578f,
+				_impl->leanAndLook.LookPitchRad() * 57.29578f,
 				ikDbg.strideScale,
 				ikDbg.lockWeightL, ikDbg.lockedL ? "L" : "U",
 				ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U");

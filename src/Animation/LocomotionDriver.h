@@ -29,6 +29,7 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3     capsulePos{};
 		float             headingRad = 0.0f;
 		float             cameraYawRad = 0.0f;
+		float             cameraPitchRad = 0.0f;
 		std::uint32_t     cameraState = 0;
 		std::uint8_t      weaponState = 0;
 		bool              isFirstPerson = false;

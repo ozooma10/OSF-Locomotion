@@ -836,6 +836,132 @@ namespace
 				Check(Contains(walkDown, "Walk_Slope_down_Loop_F"), "Downhill walk selects M_Relaxed_Walk_Slope_down_Loop_F");
 				Check(Contains(sprUp, "Sprint_Loop"), "Uphill sprint stays cleanly in Sprint_Loop_F (never drops to Run slope)");
 			}
+
+			// 7g. Closed-loop Sprint 90-deg right/left turns (keyboard overlap W->W+D->D, mouse-assisted turns,
+			//     gamepad stick sweep, fast mouse flick, and negative weave/tap controls with real continuation
+			//     hysteresis from Sprint_Loop_F):
+			{
+				bool allTurnDirsValid = true;
+				for (const auto& c : db.clips) {
+					if (c.isTurn && c.turnDir != -1 && c.turnDir != 1) {
+						allTurnDirsValid = false;
+					}
+				}
+				Check(allTurnDirsValid, "All moving Turn clips carry valid turnDir (-1 left / +1 right)");
+
+				auto runSprintTurnSim = [&](auto&& a_inputFn, int a_steps, int& a_outTurnSwitches, bool& a_outHitTarget, const char* a_expectedTurn) {
+					OSF::Locomotion::Movement::SmoothMover sm;
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					float x = 0.0f, y = 0.0f, h = 0.0f;
+					sm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+					for (int i = 0; i < 30; ++i) {
+						const auto out = sm.Step(0.0f, 1.0f, true, false, 0.0f, h, dt);
+						h = OSF::Locomotion::Movement::Wrap2Pi(h + out.yawVelRadS * dt);
+						x += out.velX * dt; y += out.velY * dt;
+						tp.UpdateAndPredict(i * dt, x, y, h, 0.0f, 0.0f, 1.0f, true, false, q);
+					}
+					const auto init = MotionMatcher::Search(db, q, -1, 0, true);
+					std::int32_t curC = init.clipIndex;
+					float curT = static_cast<float>(init.localFrame) / db.clips[curC].fps;
+					bool prevSust = false;
+					a_outTurnSwitches = 0;
+					a_outHitTarget = false;
+
+					for (int step = 0; step < a_steps; ++step) {
+						float mx = 0.0f, my = 1.0f, cam = 0.0f;
+						a_inputFn(step, mx, my, cam);
+						const auto out = sm.Step(mx, my, true, false, cam, h, dt);
+						h = OSF::Locomotion::Movement::Wrap2Pi(h + out.yawVelRadS * dt);
+						x += out.velX * dt; y += out.velY * dt;
+
+						const auto& clip = db.clips[curC];
+						curT = clip.isLoop ? std::fmod(curT + dt, clip.DurationSec()) : std::min(clip.DurationSec(), curT + dt);
+						const int cf = std::clamp<int>(static_cast<int>(std::lround(curT * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+						const auto& mf = db.frames[clip.startFrameIndex + cf];
+						std::memcpy(q.lFootLocal, mf.lFootLocal, sizeof(q.lFootLocal));
+						std::memcpy(q.rFootLocal, mf.rFootLocal, sizeof(q.rFootLocal));
+						std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
+						std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
+						std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
+						tp.UpdateAndPredict((30 + step) * dt, x, y, h, cam, mx, my, true, false, q, {}, out.inReversalPivot);
+
+						const bool cut90Trig = q.sustainedCut90 && !prevSust;
+						prevSust = q.sustainedCut90;
+						if (cut90Trig || (step % 5 == 0)) {
+							const auto m = MotionMatcher::Search(db, q, curC, cf, false);
+							if (m.switched) {
+								if (db.clips[m.clipIndex].isTurn) {
+									++a_outTurnSwitches;
+									if (a_expectedTurn && Contains(db.clips[m.clipIndex].name, a_expectedTurn)) {
+										a_outHitTarget = true;
+									}
+								}
+								curC = m.clipIndex;
+								curT = static_cast<float>(m.localFrame) / db.clips[curC].fps;
+							}
+						}
+					}
+				};
+
+				int sw = 0;
+				bool hit = false;
+
+				// W -> W+D (67ms keyboard finger overlap) -> D must fire Sprint_Turn_090_R cleanly!
+				runSprintTurnSim([](int s, float& mx, float& my, float& cam) {
+					cam = 0.0f;
+					if (s < 4) { mx = 0.7071f; my = 0.7071f; }
+					else { mx = 1.0f; my = 0.0f; }
+				}, 45, sw, hit, "Sprint_Turn_090_R");
+				Check(hit && sw == 1, "Sprint W->W+D(67ms)->D keyboard overlap triggers Sprint_Turn_090_R once");
+
+				// W -> D while also turning camera +30 deg right must trigger Sprint_Turn_090_R with zero mid-turn variant hop!
+				runSprintTurnSim([&](int s, float& mx, float& my, float& cam) {
+					mx = 1.0f; my = 0.0f;
+					cam = std::min(0.5236f, static_cast<float>(s) * dt * 3.49f);
+				}, 45, sw, hit, "Sprint_Turn_090_R");
+				Check(hit && sw == 1, "Sprint W->D + mouse right turn triggers Sprint_Turn_090_R without mid-turn variant hopping");
+
+				// Gamepad left-stick sweep 0 -> -90 deg (left) over 100ms must fire Sprint_Turn_090_L!
+				runSprintTurnSim([](int s, float& mx, float& my, float& cam) {
+					cam = 0.0f;
+					const float frac = std::min(1.0f, static_cast<float>(s + 1) / 6.0f);
+					const float ang = frac * 1.5707963f;
+					mx = -std::sin(ang);
+					my = std::cos(ang);
+				}, 45, sw, hit, "Sprint_Turn_090_L");
+				Check(hit && sw == 1, "Sprint 100ms stick sweep left triggers Sprint_Turn_090_L once");
+
+				// Fast 120ms 90-deg mouse flick right while holding W must fire Sprint_Turn_090_R!
+				runSprintTurnSim([&](int s, float& mx, float& my, float& cam) {
+					mx = 0.0f; my = 1.0f;
+					cam = std::min(1.5707963f, static_cast<float>(s + 1) * dt * (1.5707963f / 0.12f));
+				}, 45, sw, hit, "Sprint_Turn_090_R");
+				Check(hit && sw == 1, "Sprint fast 120ms 90-deg mouse flick triggers Sprint_Turn_090_R");
+
+				// Negative controls during Sprint: 240 deg/s S-weave, 50ms D tap, and W+D(200ms)->W+A(100ms)->W must stay in Sprint_Loop_F!
+				runSprintTurnSim([&](int s, float& mx, float& my, float& cam) {
+					mx = 0.0f; my = 1.0f;
+					const float t = static_cast<float>(s + 1) * dt;
+					cam = (s < 30) ? (-4.18879f * t) : (-4.18879f * 0.5f + 4.18879f * (t - 0.5f));
+				}, 60, sw, hit, nullptr);
+				Check(sw == 0, "Sprint 240 deg/s mouse S-weave stays locked in Sprint_Loop_F (0 turn switches)");
+
+				runSprintTurnSim([](int s, float& mx, float& my, float& cam) {
+					cam = 0.0f;
+					if (s < 3) { mx = 1.0f; my = 0.0f; }
+					else { mx = 0.0f; my = 1.0f; }
+				}, 30, sw, hit, nullptr);
+				Check(sw == 0, "Sprint brief 50ms D tap stays locked in Sprint_Loop_F (0 turn switches)");
+
+				runSprintTurnSim([](int s, float& mx, float& my, float& cam) {
+					cam = 0.0f;
+					if (s < 12) { mx = 0.7071f; my = 0.7071f; }
+					else if (s < 18) { mx = -0.7071f; my = 0.7071f; }
+					else { mx = 0.0f; my = 1.0f; }
+				}, 30, sw, hit, nullptr);
+				Check(sw == 0, "Sprint W+D(200ms)->W+A(100ms)->W counter-tap stays locked in Sprint_Loop_F");
+			}
 		}
 	}
 }

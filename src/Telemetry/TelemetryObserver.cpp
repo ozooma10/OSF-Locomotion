@@ -9,6 +9,7 @@
 
 #include "RE/B/BGSModelNode.h"
 #include "RE/M/Main.h"
+#include "RE/N/NiNode.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/ThirdPersonState.h"
 #include "REL/THook.h"
@@ -184,10 +185,11 @@ namespace OSF::Locomotion::Telemetry
 			return *instance;
 		}
 
-		void ReadCameraInfo(std::uint32_t& a_outState, float& a_outYaw) noexcept
+		void ReadCameraInfo(std::uint32_t& a_outState, float& a_outYaw, float& a_outPitch) noexcept
 		{
 			a_outState = 999u;
 			a_outYaw = 0.0f;
+			a_outPitch = 0.0f;
 			auto* cam = RE::PlayerCamera::GetSingleton();
 			if (!cam) {
 				return;
@@ -198,7 +200,19 @@ namespace OSF::Locomotion::Telemetry
 					break;
 				}
 			}
-			if (Movement::DirectionalController::GetSingleton().TryGetCameraWorldYaw(a_outYaw)) {
+			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+			if (!dirCtrl.TryGetCameraWorldPitch(a_outPitch)) {
+				if (const auto* camRoot = cam->cameraRoot.get()) {
+					const auto& fwd = camRoot->world.rotate.entry[1];
+					if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
+						const float horiz = std::hypot(fwd.x, fwd.y);
+						if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
+							a_outPitch = std::atan2(fwd.z, horiz);
+						}
+					}
+				}
+			}
+			if (dirCtrl.TryGetCameraWorldYaw(a_outYaw)) {
 				return;
 			}
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
@@ -294,7 +308,8 @@ namespace OSF::Locomotion::Telemetry
 
 			std::uint32_t camState = 999u;
 			float camYaw = 0.0f;
-			ReadCameraInfo(camState, camYaw);
+			float camPitch = 0.0f;
+			ReadCameraInfo(camState, camYaw, camPitch);
 
 			std::uint8_t weaponState = 0;
 			bool isSittingOrSleeping = false;
@@ -342,6 +357,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
 				ctx.headingRad = player->data.angle.z;
 				ctx.cameraYawRad = camYaw;
+				ctx.cameraPitchRad = camPitch;
 				ctx.cameraState = camState;
 				ctx.weaponState = weaponState;
 				ctx.isFirstPerson = (gvIsFirstPerson == 1);
