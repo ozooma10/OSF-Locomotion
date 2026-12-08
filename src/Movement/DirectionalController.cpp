@@ -180,6 +180,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_sneaking{ false };
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
+		std::atomic<float> g_committedTurnSign{ 0.0f };
 		std::atomic<float> g_velX{ 0.0f };
 		std::atomic<float> g_velY{ 0.0f };
 		std::atomic<float> g_cmdVelX{ 0.0f };
@@ -194,6 +195,8 @@ namespace OSF::Locomotion::Movement
 		std::atomic<std::uint8_t> g_rmMode{ static_cast<std::uint8_t>(RootMotionMode::kNone) };
 		std::atomic<float>        g_rmSpeedMps{ 0.0f };
 		std::atomic_bool          g_rmPostApex{ false };
+		std::atomic<float>        g_rmYawRateCw{ 0.0f };
+		std::atomic_bool          g_rmHasYawRate{ false };
 		std::atomic<std::int64_t> g_rmQpc{ 0 };
 
 		std::mutex             g_stateLock;
@@ -681,6 +684,8 @@ namespace OSF::Locomotion::Movement
 							rmDrive.mode = rawRmMode;
 							rmDrive.speedMps = g_rmSpeedMps.load(std::memory_order_relaxed);
 							rmDrive.postApex = g_rmPostApex.load(std::memory_order_relaxed);
+							rmDrive.yawRateCw = g_rmYawRateCw.load(std::memory_order_relaxed);
+							rmDrive.hasYawRate = g_rmHasYawRate.load(std::memory_order_relaxed);
 						}
 					}
 					smoothOut = g_smoothMover.Step(
@@ -736,6 +741,7 @@ namespace OSF::Locomotion::Movement
 			g_lastHeading.store(actorHeading, std::memory_order_relaxed);
 			g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
 			g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
+			g_committedTurnSign.store(smoothOut.committedTurnSign, std::memory_order_relaxed);
 		}
 	}
 
@@ -910,6 +916,11 @@ namespace OSF::Locomotion::Movement
 		return g_inReversalPivot.load(std::memory_order_relaxed);
 	}
 
+	float DirectionalController::CommittedTurnSign() const noexcept
+	{
+		return g_committedTurnSign.load(std::memory_order_relaxed);
+	}
+
 	bool DirectionalController::IsWalkMode() const noexcept
 	{
 		return g_walkMode.load(std::memory_order_relaxed);
@@ -940,7 +951,12 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(a_velY, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::UpdateRootMotionDrive(RootMotionMode a_mode, float a_speedMps, bool a_postApex) noexcept
+	void DirectionalController::UpdateRootMotionDrive(
+		RootMotionMode a_mode,
+		float          a_speedMps,
+		bool           a_postApex,
+		float          a_yawRateCw,
+		bool           a_hasYawRate) noexcept
 	{
 		if (a_mode == RootMotionMode::kNone || !std::isfinite(a_speedMps)) {
 			ClearRootMotionDrive();
@@ -950,6 +966,8 @@ namespace OSF::Locomotion::Movement
 		QueryPerformanceCounter(&nowQpc);
 		g_rmSpeedMps.store(std::clamp(a_speedMps, 0.0f, 10.0f), std::memory_order_relaxed);
 		g_rmPostApex.store(a_postApex, std::memory_order_relaxed);
+		g_rmYawRateCw.store(std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f, std::memory_order_relaxed);
+		g_rmHasYawRate.store(a_hasYawRate && std::isfinite(a_yawRateCw), std::memory_order_relaxed);
 		g_rmQpc.store(nowQpc.QuadPart, std::memory_order_relaxed);
 		g_rmMode.store(static_cast<std::uint8_t>(a_mode), std::memory_order_release);
 	}
@@ -998,6 +1016,7 @@ namespace OSF::Locomotion::Movement
 		g_sneaking.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
+		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);
 		g_velY.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelX.store(0.0f, std::memory_order_relaxed);
@@ -1008,6 +1027,8 @@ namespace OSF::Locomotion::Movement
 		g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
 		g_rmSpeedMps.store(0.0f, std::memory_order_relaxed);
 		g_rmPostApex.store(false, std::memory_order_relaxed);
+		g_rmYawRateCw.store(0.0f, std::memory_order_relaxed);
+		g_rmHasYawRate.store(false, std::memory_order_relaxed);
 		g_rmQpc.store(0, std::memory_order_relaxed);
 	}
 }

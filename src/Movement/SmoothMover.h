@@ -36,8 +36,10 @@ namespace OSF::Locomotion::Movement
 	struct RootMotionDrive
 	{
 		RootMotionMode mode = RootMotionMode::kNone;
-		float          speedMps = 0.0f;  // blended clip rootSpeedXY * playRate (m/s)
-		bool           postApex = false; // true once Turn_180 clip has reached/passed its braking apex
+		float          speedMps = 0.0f;    // blended clip rootSpeedXY * playRate (m/s)
+		bool           postApex = false;   // true once Turn_180 clip has reached/passed its braking apex
+		float          yawRateCw = 0.0f;   // Turn_180 only: TurnPhaseMatcher-scaled clip CW rad/s
+		bool           hasYawRate = false; // Turn_180 only: true while clip has remaining authored turn yaw
 	};
 
 	class SmoothMover
@@ -88,6 +90,7 @@ namespace OSF::Locomotion::Movement
 			float yawVelRadS = 0.0f;
 			bool  inReversalBrake = false;
 			bool  inReversalPivot = false;
+			float committedTurnSign = 0.0f; // +1 right (CW), -1 left (CCW) while inReversalPivot, 0 otherwise
 		};
 
 		void Reset() noexcept
@@ -288,10 +291,10 @@ namespace OSF::Locomotion::Movement
 				}
 				const float targetShift = std::abs(WrapPi(desiredWorldYaw - _reversalTargetYaw));
 				const bool  rmTurnActive = (a_rm.mode == RootMotionMode::kTurn180) && std::isfinite(a_rm.speedMps);
-				const bool  allowNormalExit = !rmTurnActive || a_rm.postApex;
+				const bool  allowNormalExit = !rmTurnActive || (a_rm.postApex && !a_rm.hasYawRate);
 				if ((targetShift > 1.40f && _reversalPivotElapsed > 0.12f) ||
 				    (allowNormalExit && vFwd >= 1.2f && std::abs(headingErr) < 0.22f) ||
-				    _reversalPivotElapsed >= 0.95f) {
+				    _reversalPivotElapsed >= 1.15f) {
 					_inReversalPivot = false;
 				}
 			}
@@ -299,7 +302,7 @@ namespace OSF::Locomotion::Movement
 			const bool rmTurnCoupled =
 				(a_rm.mode == RootMotionMode::kTurn180) &&
 				std::isfinite(a_rm.speedMps) &&
-				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && std::abs(headingErr) < 0.85f));
+				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && (a_rm.hasYawRate || std::abs(headingErr) < 0.85f)));
 
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
 			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
@@ -348,10 +351,14 @@ namespace OSF::Locomotion::Movement
 						// Bleed any residual opposing momentum briskly once the clip enters post-apex push-off.
 						vFwd = std::min(0.0f, vFwd + 26.0f * dt);
 					} else {
-						// Hold post-apex push-off closer to the pivot while |headingErr| > 40 deg so the
-						// capsule never wrenches the planted foot past FootLockIK's 22 cm horizontal tether.
-						const float absFaceErr = std::abs(headingErr);
-						const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.70f) / 1.05f, 0.30f, 1.0f);
+						// When root-motion yaw is coupled 1:1 (hasYawRate), the capsule heading matches the clip's
+						// exact authored root yaw at every frame (even on late-whip clips like Sprint_Turn_180_L_Lfoot),
+						// so track clip rootSpeed 1:1 without throttling. Otherwise keep the facing-alignment guard.
+						float faceAlign = 1.0f;
+						if (!a_rm.hasYawRate) {
+							const float absFaceErr = std::abs(headingErr);
+							faceAlign = std::clamp(1.0f - (absFaceErr - 0.70f) / 1.05f, 0.30f, 1.0f);
+						}
 						const float targetExit = std::min(targetSpeed, rmSpd * faceAlign);
 						const float dv = std::clamp((targetExit - vFwd) * trackAlpha, -18.0f * dt, 18.0f * dt);
 						vFwd = std::clamp(vFwd + dv, 0.0f, targetSpeed);
@@ -434,12 +441,28 @@ namespace OSF::Locomotion::Movement
 			out.velY = _vy;
 			out.speed = speedAfter;
 			out.targetSpeed = targetSpeed;
-			out.yawVelRadS = (absAimErr < 0.005f)
-				? 0.0f
-				: std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+			const bool useRmYaw =
+				rmTurnCoupled &&
+				a_rm.hasYawRate &&
+				std::isfinite(a_rm.yawRateCw) &&
+				(a_rm.yawRateCw * _turnSign >= -0.05f) &&
+				(aimErr * _turnSign >= -0.05f);
+			if (absAimErr < 0.005f) {
+				out.yawVelRadS = 0.0f;
+			} else if (useRmYaw) {
+				// Follow clip's exact TurnPhaseMatcher-scaled rootYawRate (up to 9.5 rad/s = 544 deg/s for
+				// Sprint_Turn_180_L_Lfoot's late whip), clamped so the capsule never overshoots aimWorldYaw.
+				const float maxStepRate = absAimErr / std::max(dt, 0.016f);
+				const float arriveRate = (absAimErr < 0.30f) ? (absAimErr * a_cfg.yawGain) : 9.5f;
+				const float capRate = std::min({ 9.5f, maxStepRate, arriveRate });
+				out.yawVelRadS = std::clamp(a_rm.yawRateCw, -capRate, capRate);
+			} else {
+				out.yawVelRadS = std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+			}
 			_prevYawVel = out.yawVelRadS;
 			out.inReversalBrake = inRevBrake;
 			out.inReversalPivot = _inReversalPivot;
+			out.committedTurnSign = _inReversalPivot ? _turnSign : 0.0f;
 			return out;
 		}
 
@@ -461,6 +484,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float VelY() const noexcept { return _vy; }
 		[[nodiscard]] float Speed() const noexcept { return std::hypot(_vx, _vy); }
 		[[nodiscard]] bool  InReversalPivot() const noexcept { return _inReversalPivot; }
+		[[nodiscard]] float CommittedTurnSign() const noexcept { return _inReversalPivot ? _turnSign : 0.0f; }
 
 	private:
 		float _vx = 0.0f;

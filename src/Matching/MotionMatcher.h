@@ -318,6 +318,11 @@ namespace OSF::Locomotion::Matching
 					}
 					if (a_clip.isTurn180) {
 						if (!sharpRev180) return false;
+						// Hard-gate Turn_180 direction against committed turn sign so a Left (_L_) clip
+						// can NEVER be picked for a Right (+1) reversal or vice versa!
+						if (a_q.turnDirHint != 0 && a_clip.turnDir != 0 && a_clip.turnDir != a_q.turnDirHint) {
+							return false;
+						}
 					} else {
 						if (!sharpCut90) return false;
 					}
@@ -326,7 +331,7 @@ namespace OSF::Locomotion::Matching
 				if (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) {
 					exitFrame = a_clip.isTurn180 ? 72u : 56u;
 				} else if (a_clip.gait == ClipGait::kSprint) {
-					exitFrame = a_clip.isTurn180 ? 52u : 44u;
+					exitFrame = a_clip.isTurn180 ? 54u : 44u;
 				} else {
 					const bool sprintExitReady = a_clip.isTurn180 && a_q.sprintHeld &&
 					                             a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f;
@@ -455,7 +460,7 @@ namespace OSF::Locomotion::Matching
 				const std::uint32_t lockStart = slowTurn ? 38u : ((curClipPtr->gait == ClipGait::kSprint) ? 17u : 22u);
 				const std::uint32_t lockEnd = slowTurn
 					? 68u
-					: ((curClipPtr->gait == ClipGait::kSprint) ? 50u : 54u);
+					: ((curClipPtr->gait == ClipGait::kSprint) ? 52u : 54u);
 				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd);
 			}
 			// Prevent same-direction 90-deg turn variant hopping mid-plant (e.g. Sprint_Turn_090_R_Lfoot ->

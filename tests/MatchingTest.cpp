@@ -1496,6 +1496,153 @@ namespace
 								Check(avgGap < 0.25f, "Root-motion-coupled Sprint_Turn_180 locks capsule speed to clip rootSpeed (< 0.25 m/s avg gap)");
 								Check(maxOverRm < 12.0f, "Root-motion-coupled 135-deg Sprint_Turn_180 keeps OffsetRootBone free of over-rotation");
 							}
+
+							// 19. Root-motion yaw+speed coupling on late-whip M_Relaxed_Sprint_Turn_180_L_Lfoot:
+							//     Clip turns only +7 deg by f=36 then whips +160 deg (+450 deg/s) during f=40..54.
+							//     Coupling yawRateCw into SmoothMover must keep OffsetRootBone yaw near 0 deg
+							//     throughout (no 77-deg wall slam and no +75-deg post-apex over-rotation!).
+							{
+								std::int32_t sprLIdx2 = -1;
+								for (std::size_t c = 0; c < db.clips.size(); ++c) {
+									if (db.clips[c].name == "M_Relaxed_Sprint_Turn_180_L_Lfoot") {
+										sprLIdx2 = static_cast<std::int32_t>(c);
+										break;
+									}
+								}
+								Check(sprLIdx2 >= 0, "Database contains M_Relaxed_Sprint_Turn_180_L_Lfoot");
+								if (sprLIdx2 >= 0) {
+									const auto& clipL2 = db.clips[static_cast<std::size_t>(sprLIdx2)];
+									const std::uint32_t apexL2 = TurnPhaseMatcher::ApexFrame(db, clipL2);
+									OSF::Locomotion::Movement::SmoothMover smYaw;
+									TurnPhaseMatcher tpmYaw;
+									OffsetRootBoneController orbYaw;
+									float hdYaw = 0.0f;
+									smYaw.SyncFromActual(0.0f, 0.0f, 0.0f, 6.20f);
+									orbYaw.SyncCapsuleHeading(0.0f);
+
+									float ct = 20.0f / clipL2.fps;
+									float pr = 1.0f;
+									float lastYawScale = 1.0f;
+									bool  inRev = false;
+									float maxAbsOffDeg = 0.0f;
+									float sumSpdGap = 0.0f;
+									int   spdGapN = 0;
+									TurnPhaseMatcher::Config rmCfg{};
+									rmCfg.minRate = 0.90f;
+									rmCfg.maxRate = 1.30f;
+
+									for (int step = 0; step < 75; ++step) {
+										OSF::Locomotion::Movement::RootMotionDrive rm{};
+										if (inRev && (ct * clipL2.fps) < 54.0f) {
+											const auto f0 = static_cast<std::uint32_t>(std::clamp<int>(
+												static_cast<int>(std::floor(ct * clipL2.fps)), 0, static_cast<int>(clipL2.frameCount) - 1));
+											const auto f1 = std::min<std::uint32_t>(f0 + 1u, clipL2.frameCount - 1u);
+											const float fr = std::clamp(ct * clipL2.fps - static_cast<float>(f0), 0.0f, 1.0f);
+											const auto& m0 = db.frames[clipL2.startFrameIndex + f0];
+											const auto& m1 = db.frames[clipL2.startFrameIndex + f1];
+											const float rSpd = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * fr;
+											const float rYrCcw = m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * fr;
+											const float remYaw = std::abs(TurnPhaseMatcher::RemainingYawCcw(db, clipL2, ct));
+											rm.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
+											rm.speedMps = rSpd * pr;
+											rm.postApex = (ct * clipL2.fps) >= static_cast<float>(apexL2);
+											rm.yawRateCw = -(rYrCcw * lastYawScale) * pr;
+											rm.hasYawRate = (remYaw >= 0.08f);
+										}
+										// Reverse straight backward (W -> S, commits LEFT via default _turnSign=-1).
+										const auto out = smYaw.Step(0.0f, -1.0f, true, false, 0.0f, hdYaw, dt, {}, false, rm);
+										hdYaw = OSF::Locomotion::Movement::Wrap2Pi(hdYaw + out.yawVelRadS * dt);
+										if (out.inReversalPivot) inRev = true;
+										if (!inRev) {
+											orbYaw.SyncCapsuleHeading(hdYaw);
+											continue;
+										}
+										ct = std::min(clipL2.DurationSec(), ct + dt * pr);
+										const float preVis = orbYaw.VisualWorldHeading(hdYaw);
+										const float vDot = (out.speed > 0.25f)
+											? std::clamp(-out.velY / out.speed, -1.0f, 1.0f)
+											: 1.0f;
+										const auto tm = tpmYaw.Update(db, sprLIdx2, clipL2, ct, 54u,
+											out.speed * mocapScale, vDot,
+											OSF::Locomotion::Movement::WrapPi(OSF::Locomotion::Movement::kPi - preVis), dt, rmCfg);
+										lastYawScale = tm.yawScale;
+										const float tgtR = tm.active ? tm.playRate : 1.0f;
+										pr += (tgtR - pr) * (1.0f - std::exp(-0.69314718f * dt / 0.045f));
+
+										const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
+											static_cast<int>(std::lround(ct * clipL2.fps)), 0, static_cast<int>(clipL2.frameCount) - 1));
+										const float cSpd = db.frames[clipL2.startFrameIndex + fIdx].rootSpeedXY * pr;
+										if (tm.active && (ct * clipL2.fps) >= static_cast<float>(apexL2) + 2.0f) {
+											sumSpdGap += std::abs(out.speed - cSpd);
+											++spdGapN;
+										}
+										const float yawCcw = db.frames[clipL2.startFrameIndex + fIdx].rootYawRate * tm.yawScale;
+										const float offCw = orbYaw.Update(hdYaw, yawCcw, pr, OffsetRootMode::kAccumulate, true, dt);
+										maxAbsOffDeg = std::max(maxAbsOffDeg, std::abs(offCw) * (180.0f / OSF::Locomotion::Movement::kPi));
+									}
+									const float avgSpdGap = (spdGapN > 0) ? (sumSpdGap / static_cast<float>(spdGapN)) : 99.0f;
+									const float finalErrDeg = std::abs(OSF::Locomotion::Movement::WrapPi(
+										OSF::Locomotion::Movement::kPi - hdYaw)) * (180.0f / OSF::Locomotion::Movement::kPi);
+									std::printf("  RootMotion yaw+spd Sprint_Turn_180_L_Lfoot: maxOffYaw=%.1f deg avgPostGap=%.2f m/s finalErr=%.1f deg\n",
+										maxAbsOffDeg, avgSpdGap, finalErrDeg);
+									Check(maxAbsOffDeg < 12.0f, "Root-motion yaw coupling keeps OffsetRootBone yaw < 12 deg across late-whip Sprint_Turn_180_L_Lfoot");
+									Check(avgSpdGap < 0.25f, "Root-motion yaw coupling locks Sprint_Turn_180_L_Lfoot push-off speed within 0.25 m/s");
+									Check(finalErrDeg < 10.0f, "Root-motion yaw coupling finishes cleanly aligned to 180 deg");
+								}
+							}
+
+							// 20. Stale pre-reversal LEFT tap (-43 deg) -> 4-frame key gap -> RIGHT (+134 deg) reversal:
+							//     TrajectoryPredictor + MotionMatcher must NEVER pick a Left (_L_) Turn_180 clip!
+							{
+								OSF::Locomotion::Movement::SmoothMover smDir;
+								TrajectoryPredictor tpDir;
+								QueryFeatures qDir{};
+								float xD = 0.0f, yD = 0.0f, hD = 0.0f;
+								smDir.SyncFromActual(0.0f, 0.0f, 0.0f, 4.0f);
+								double tNow = 0.0;
+								// 15 frames steady jog +Y
+								for (int i = 0; i < 15; ++i) {
+									const auto o = smDir.Step(0.0f, 1.0f, false, false, 0.0f, hD, dt);
+									hD = OSF::Locomotion::Movement::Wrap2Pi(hD + o.yawVelRadS * dt);
+									xD += o.velX * dt; yD += o.velY * dt; tNow += dt;
+									tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, 0.0f, 1.0f, false, false, qDir, {},
+										o.inReversalPivot, false, o.committedTurnSign);
+								}
+								// 2 frames brief LEFT tap (-43 deg)
+								for (int i = 0; i < 2; ++i) {
+									const auto o = smDir.Step(-0.682f, 0.731f, false, false, 0.0f, hD, dt);
+									hD = OSF::Locomotion::Movement::Wrap2Pi(hD + o.yawVelRadS * dt);
+									xD += o.velX * dt; yD += o.velY * dt; tNow += dt;
+									tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, -0.682f, 0.731f, false, false, qDir, {},
+										o.inReversalPivot, false, o.committedTurnSign);
+								}
+								// 4 frames key-transition release gap
+								for (int i = 0; i < 4; ++i) {
+									const auto o = smDir.Step(0.0f, 0.0f, false, false, 0.0f, hD, dt);
+									hD = OSF::Locomotion::Movement::Wrap2Pi(hD + o.yawVelRadS * dt);
+									xD += o.velX * dt; yD += o.velY * dt; tNow += dt;
+									tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, 0.0f, 0.0f, false, false, qDir, {},
+										o.inReversalPivot, false, o.committedTurnSign);
+								}
+								// Frame 0 of RIGHT (+134 deg) reversal!
+								const float angR = 134.0f * OSF::Locomotion::Movement::kPi / 180.0f;
+								const float mxR = std::sin(angR), myR = std::cos(angR);
+								const auto oRev = smDir.Step(mxR, myR, false, false, 0.0f, hD, dt);
+								hD = OSF::Locomotion::Movement::Wrap2Pi(hD + oRev.yawVelRadS * dt);
+								xD += oRev.velX * dt; yD += oRev.velY * dt; tNow += dt;
+								tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, mxR, myR, false, false, qDir, {},
+									oRev.inReversalPivot, false, oRev.committedTurnSign);
+								const auto mRev = MotionMatcher::Search(db, qDir, -1, 0, true);
+								const auto& picked = db.clips[static_cast<std::size_t>(mRev.clipIndex)];
+								std::printf("  Stale -43d tap -> +134d RIGHT reversal: turnDirHint=%+d picked=%s (turnDir=%+d)\n",
+									static_cast<int>(qDir.turnDirHint), picked.name.c_str(), static_cast<int>(picked.turnDir));
+								Check(oRev.inReversalPivot && oRev.committedTurnSign > 0.5f,
+									"SmoothMover commits RIGHT (+1) on +134 deg reversal after stale -43 deg tap");
+								Check(qDir.turnDirHint == 1,
+									"TrajectoryPredictor adopts RIGHT (+1) turnDirHint on frame 0 of reversal");
+								Check(picked.isTurn && picked.isTurn180 && picked.turnDir == 1,
+									"MotionMatcher hard-gates Turn_180 to RIGHT (_R_) clip (zero opposite-spin pick)");
+							}
 						}
 					}
 				}

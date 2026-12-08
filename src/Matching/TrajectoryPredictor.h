@@ -35,6 +35,8 @@ namespace OSF::Locomotion::Matching
 		bool  inReversal = false;
 		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
 		std::int8_t slopeState = 0;
+		// Committed 180-deg reversal turn sign synced with SmoothMover: -1 = left (_L_), +1 = right (_R_), 0 = auto.
+		std::int8_t turnDirHint = 0;
 	};
 
 	class TrajectoryPredictor
@@ -63,6 +65,7 @@ namespace OSF::Locomotion::Matching
 			_velY = 0.0f;
 			_speedXY = 0.0f;
 			_lastTurnSign = -1.0f;
+			_wasReversing = false;
 			_sharpCutSinceSec = -1.0;
 			_sharpCutSign = 0.0f;
 			_sharpCutPeakRad = 0.0f;
@@ -83,7 +86,8 @@ namespace OSF::Locomotion::Matching
 			QueryFeatures& a_ioQuery,
 			const Config&  a_cfg = {},
 			bool           a_inReversalHint = false,
-			bool           a_isCrouching = false) noexcept
+			bool           a_isCrouching = false,
+			float          a_committedTurnSign = 0.0f) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -192,9 +196,14 @@ namespace OSF::Locomotion::Matching
 				return r - kPi;
 			};
 
-			if (mag > 0.08f) {
+			if (std::abs(a_committedTurnSign) > 0.5f) {
+				// Adopt SmoothMover's exact committed reversal sign directly so Turn_180 clip direction
+				// and capsule rotation can NEVER disagree (even after a stale pre-reversal key tap!).
+				_lastTurnSign = (a_committedTurnSign >= 0.0f) ? 1.0f : -1.0f;
+			} else if (mag > 0.08f) {
 				const float initErr = wrapPi(desiredWorldYaw - a_headingRad);
 				const bool keepCommittedSign =
+					_wasReversing &&
 					a_inReversalHint &&
 					(initErr * _lastTurnSign < 0.0f) &&
 					(std::abs(initErr) > 1.35f);
@@ -353,6 +362,8 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.walkMode = a_walkMode;
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
+			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
+			_wasReversing = reversingNow;
 		}
 
 		[[nodiscard]] float SmoothedVelX() const noexcept { return _velX; }
@@ -418,6 +429,7 @@ namespace OSF::Locomotion::Matching
 		float                         _velY = 0.0f;
 		float                         _speedXY = 0.0f;
 		float                         _lastTurnSign = -1.0f;
+		bool                          _wasReversing = false;
 		double                        _sharpCutSinceSec = -1.0;
 		float                         _sharpCutSign = 0.0f;
 		float                         _sharpCutPeakRad = 0.0f;

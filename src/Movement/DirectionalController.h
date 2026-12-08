@@ -33,6 +33,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool IsActive() const noexcept;
 		[[nodiscard]] bool InReversalBrake() const noexcept;
 		[[nodiscard]] bool InReversalPivot() const noexcept;
+		[[nodiscard]] float CommittedTurnSign() const noexcept;
 		[[nodiscard]] bool IsWalkMode() const noexcept;
 		[[nodiscard]] bool IsSprinting() const noexcept;
 
@@ -46,8 +47,13 @@ namespace OSF::Locomotion::Movement
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
 
-		// Publishes live clip root-motion speed & apex phase for 1:1 SmoothMover Turn_180 / Stop coupling.
-		void UpdateRootMotionDrive(RootMotionMode a_mode, float a_speedMps, bool a_postApex) noexcept;
+		// Publishes live clip root-motion speed, apex phase, and scaled CW yaw rate for 1:1 SmoothMover Turn_180 / Stop coupling.
+		void UpdateRootMotionDrive(
+			RootMotionMode a_mode,
+			float          a_speedMps,
+			bool           a_postApex,
+			float          a_yawRateCw = 0.0f,
+			bool           a_hasYawRate = false) noexcept;
 		void ClearRootMotionDrive() noexcept;
 
 		// Returns exact camera world yaw (currentYaw + freeRotationX when free-orbiting) if valid.

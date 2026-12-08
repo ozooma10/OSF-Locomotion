@@ -875,6 +875,7 @@ namespace OSF::Locomotion::Animation
 		// matching UE 5.8 GASP's GetOffsetRootTransform() PoseSearch query convention.
 		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 		const bool inReversalPivot = dirCtrl.InReversalPivot();
+		const float committedTurnSign = dirCtrl.CommittedTurnSign();
 		const bool walkMode = dirCtrl.IsWalkMode();
 		const float rawMoveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
 		const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
@@ -897,7 +898,8 @@ namespace OSF::Locomotion::Animation
 			query,
 			{},
 			inReversalPivot,
-			a_ctx.isSneaking);
+			a_ctx.isSneaking,
+			committedTurnSign);
 		dirCtrl.UpdateCapsuleVelocity(
 			_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
@@ -1118,7 +1120,7 @@ namespace OSF::Locomotion::Animation
 			? ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kWalk ||
 			    _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kCrouch)
 				   ? 68
-				   : ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kSprint) ? 50 : 54))
+				   : ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kSprint) ? 52 : 54))
 			: 0;
 		const bool curCommittedTurn180 = curIsTurn180 && (moveMag > 0.08f) && (curLocalFrame <= curTurn180LockEnd);
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
@@ -1333,7 +1335,7 @@ namespace OSF::Locomotion::Animation
 			if (activeClip.gait == Matching::ClipGait::kWalk || activeClip.gait == Matching::ClipGait::kCrouch) {
 				turnExitFrame = activeClip.isTurn180 ? 72u : 56u;
 			} else if (activeClip.gait == Matching::ClipGait::kSprint) {
-				turnExitFrame = activeClip.isTurn180 ? 52u : 44u;
+				turnExitFrame = activeClip.isTurn180 ? 54u : 44u;
 			} else {
 				turnExitFrame = activeClip.isTurn180 ? 54u : 44u;
 			}
@@ -1372,14 +1374,21 @@ namespace OSF::Locomotion::Animation
 		const float rateAlpha = 1.0f - std::exp(-0.69314718f * clampedDt / rateHalfLife);
 		_impl->playRate += (targetRate - _impl->playRate) * rateAlpha;
 
-		// Publish live clip root-motion speed & apex state to SmoothMover for 1:1 Turn_180 & Stop coupling.
+		// Publish live clip root-motion speed, apex state, and TurnPhaseMatcher-scaled CW yaw rate
+		// to SmoothMover for 1:1 Turn_180 & Stop coupling (eliminating capsule-vs-clip yaw timing
+		// divergence on late-whip clips like Sprint_Turn_180_L_Lfoot and Run_Turn_L_180_Lfoot!).
 		if (phaseMatchActive) {
 			const float curClipF = _impl->localTimeSec * activeClip.fps;
 			const bool clipPostApex = curClipF >= static_cast<float>(_impl->turnPhase.CachedApexFrame());
+			const float remClipYawRad = std::abs(
+				Matching::TurnPhaseMatcher::RemainingYawCcw(_impl->db, activeClip, _impl->localTimeSec));
+			const float scaledClipYawCw = -(clipYawRateCcw * turnMatch.yawScale) * _impl->playRate;
 			dirCtrl.UpdateRootMotionDrive(
 				Movement::RootMotionMode::kTurn180,
 				clipRootSpeed * _impl->playRate,
-				clipPostApex);
+				clipPostApex,
+				scaledClipYawCw,
+				remClipYawRad >= 0.08f);
 		} else if (activeClip.isStop && !hasMoveInput) {
 			dirCtrl.UpdateRootMotionDrive(
 				Movement::RootMotionMode::kStop,
