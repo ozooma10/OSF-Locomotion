@@ -1895,7 +1895,7 @@
       "startFrame": 15045,
       "isLoop": false,
       "peakRootSpeedMps": 5.996,
-      "minFootZ": 0.0026,
+      "minFootZ": 0.0079,
       "maxFootZ": 0.7928,
       "entryWindow": [
         10,
@@ -1911,7 +1911,7 @@
       "startFrame": 15115,
       "isLoop": false,
       "peakRootSpeedMps": 6.02,
-      "minFootZ": -0.0251,
+      "minFootZ": 0.0229,
       "maxFootZ": 0.7178,
       "entryWindow": [
         10,

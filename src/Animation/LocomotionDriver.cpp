@@ -882,12 +882,19 @@ namespace OSF::Locomotion::Animation
 					playRate = a_airStep.playRate;
 					lastSwitchSec = a_ctx.nowSec;
 					switchedClip = true;
+					const bool ballisticAir =
+						(a_airStep.phase == AirbornePhase::kJumpStart) ||
+						(a_airStep.phase == AirbornePhase::kStepOff) ||
+						(a_airStep.phase == AirbornePhase::kPreLand) ||
+						(a_airStep.phase == AirbornePhase::kLanding);
 					const float airBlend = entering
 						? 0.05f
-						: std::clamp(a_airStep.blendDurationSec * (0.85f + 0.15f * a_feelCfg.blendScale), 0.09f, 0.34f);
+						: std::clamp(a_airStep.blendDurationSec * (0.90f + 0.10f * a_feelCfg.blendScale), 0.08f, 0.32f);
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-						a_airStep.playRate, airBlend, 0.0f);
+						a_airStep.playRate, airBlend, 0.0f,
+						ballisticAir ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+						ballisticAir ? a_dt : 0.0f);
 					footLock.SoftReleasePins();
 					idleBreak.Reset();
 					turnPhase.Reset();
@@ -1355,10 +1362,19 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Stage 2a: OffsetRootBone XY Translation Decoupling (UE 5.8 Get_OffsetRootTranslationHalfLife).
-			// Disabled while airborne so visual COM stays dead-centered on the Havok flight capsule.
+			// While airborne, smoothly bleed any pre-jump XY offset back to capsule center so takeoff
+			// never teleports horizontally and touchdown never snaps back to a stale pre-jump offset!
 			float offsetRootPosM = 0.0f;
 			if (a_airStep.isAirbornePose) {
-				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
+				offsetRootPosM = offsetRoot.UpdateTranslation(
+					a_ctx.capsulePos.x, a_ctx.capsulePos.y,
+					0.0f, 1.0f,
+					OffsetRootMode::kInterpolate,
+					false, a_dt, a_feelCfg.offsetRoot,
+					/*a_isIdleOrStopping=*/true);
+				if (comOzzIndex < displayedPose.size() && offsetRootPosM > 1e-4f) {
+					offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
+				}
 			} else {
 				const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
@@ -1416,10 +1432,11 @@ namespace OSF::Locomotion::Animation
 			armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);
 
 			// Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield TerrainProbe.
-			// Disabled while airborne (zero mid-air foot pinning), re-enabled on landing touchdown.
+			// Smoothly releases pins/pelvisDrop on takeoff (zero single-frame takeoff pop and zero cold
+			// terrain snap on touchdown) and ramps world locks back in gently after landing blend settles.
 			FootLockController::DebugState ikDbg{};
 			if (a_airStep.isAirbornePose) {
-				footLock.Reset();
+				footLock.ApplyAirborneRelease(displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot, a_dt);
 			} else if (a_ctx.hasPreRoot && leftLegChain.Valid() && rightLegChain.Valid()) {
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
@@ -1434,6 +1451,8 @@ namespace OSF::Locomotion::Animation
 				}
 				if (activeClip.isIdleBreak || activeClip.isStanceTransition) {
 					ikCfg.lockStrength = 0.0f;
+				} else if (a_airStep.isLandingPose) {
+					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.07f) / 0.09f, 0.0f, 1.0f);
 				} else if ((activeClip.isStop || activeClip.isTurn) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 				}
@@ -1869,19 +1888,27 @@ namespace OSF::Locomotion::Animation
 				inReversalPivot, a_ctx.isSneaking, committedTurnSign);
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
-			// Gather current actor-local foot Y positions for Lfoot/Rfoot takeoff & landing phase match.
-			float liveLFootY = _impl->prevLiveLFoot.y;
-			float liveRFootY = _impl->prevLiveRFoot.y;
+			// Gather current 3D actor-local foot positions for exact Lfoot/Rfoot pose matching against .mmdb.
+			float liveLFoot[3]{ _impl->prevLiveLFoot.x, _impl->prevLiveLFoot.y, _impl->prevLiveLFoot.z };
+			float liveRFoot[3]{ _impl->prevLiveRFoot.x, _impl->prevLiveRFoot.y, _impl->prevLiveRFoot.z };
+			bool  hasLiveFeet3D = _impl->hasPrevLiveFk;
 			if (_impl->mode == DriveMode::kActive &&
 			    _impl->currentClip >= 0 &&
 			    static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) {
 				const auto& curC = _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)];
+				float sampleT = _impl->localTimeSec + clampedDt * _impl->playRate;
+				const float dur = curC.DurationSec();
+				if (curC.isLoop && dur > 1e-4f) {
+					sampleT = std::fmod(sampleT, dur);
+					if (sampleT < 0.0f) sampleT += dur;
+				}
 				const std::uint32_t cf = static_cast<std::uint32_t>(std::clamp<int>(
-					static_cast<int>(std::lround(_impl->localTimeSec * curC.fps)),
+					static_cast<int>(std::lround(sampleT * curC.fps)),
 					0, static_cast<int>(curC.frameCount) - 1));
 				const auto& mf = _impl->db.frames[curC.startFrameIndex + cf];
-				liveLFootY = mf.lFootLocal[1];
-				liveRFootY = mf.rFootLocal[1];
+				std::memcpy(liveLFoot, mf.lFootLocal, sizeof(liveLFoot));
+				std::memcpy(liveRFoot, mf.rFootLocal, sizeof(liveRFoot));
+				hasLiveFeet3D = true;
 			}
 
 			AirborneInput airIn{};
@@ -1912,8 +1939,11 @@ namespace OSF::Locomotion::Animation
 			airIn.isClimbingLadder = a_ctx.isClimbingLadder;
 			airIn.isInCover = a_ctx.isInCover;
 			airIn.isSliding = a_ctx.isSliding;
-			airIn.liveLFootY = liveLFootY;
-			airIn.liveRFootY = liveRFootY;
+			airIn.liveLFootY = liveLFoot[1];
+			airIn.liveRFootY = liveRFoot[1];
+			airIn.hasLiveFeet3D = hasLiveFeet3D;
+			std::memcpy(airIn.liveLFootLocal, liveLFoot, sizeof(liveLFoot));
+			std::memcpy(airIn.liveRFootLocal, liveRFoot, sizeof(liveRFoot));
 
 			// Cast single downward ground-distance ray only when airborne or about to land.
 			const bool probeAirGround =

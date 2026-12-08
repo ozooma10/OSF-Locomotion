@@ -83,9 +83,12 @@ namespace OSF::Locomotion::Animation
 		bool         hasGroundDistance = false;
 		float        groundDistanceM = 0.0f;
 
-		// Actor-local forward foot Y coordinates (for Lfoot vs Rfoot phase match)
+		// Actor-local foot positions (for exact 3D Lfoot vs Rfoot pose match against .mmdb entry frames)
 		float        liveLFootY = 0.0f;
 		float        liveRFootY = 0.0f;
+		bool         hasLiveFeet3D = false;
+		float        liveLFootLocal[3]{ 0.0f, 0.0f, 0.12f };
+		float        liveRFootLocal[3]{ 0.0f, 0.0f, 0.12f };
 	};
 
 	struct AirborneStepResult
@@ -108,6 +111,7 @@ namespace OSF::Locomotion::Animation
 		float               verticalVelMps = 0.0f;
 		float               peakImpactSpeedMps = 0.0f;
 		float               fallDropM = 0.0f;
+		float               landingElapsedSec = 0.0f;
 	};
 
 	class AirborneController
@@ -125,9 +129,11 @@ namespace OSF::Locomotion::Animation
 			float moddedBoostDeltaVzMps = 2.0f;
 			float moddedBoostPostApexVzMps = 2.2f;
 			float boostYieldCooldownSec = 0.18f;
-			// Predictive pre-land lead-in window right before touchdown (enters directly at touchdown
-			// pose ew[0] with a smooth blend so knees cushion straight into impact with zero upward hitch).
-			bool  enablePredictivePreLand = true;
+			// Predictive pre-land lead-in window (disabled by default: starting Land_* at ew[0]
+			// before floor contact squats the knees in mid-air and can trigger on Havok's 1-frame
+			// floor-penetration bounce; entering on actual touchdown with a responsive C1 cubic
+			// blend keeps knee impact compression grounded right on the floor).
+			bool  enablePredictivePreLand = false;
 			float preLandMaxTtiSec = 0.055f;
 			float preLandMaxDistM = 0.36f;
 			float preLandMinFallSpeedMps = 2.6f;
@@ -467,8 +473,7 @@ namespace OSF::Locomotion::Animation
 
 			const auto enterJumpStart = [&]() noexcept {
 				const std::uint8_t gait = SelectAirGait(a_in);
-				const std::size_t footIdx = (a_in.liveLFootY >= a_in.liveRFootY) ? 0u : 1u;
-				const std::int32_t clip = _startClips[gait][footIdx];
+				const std::int32_t clip = SelectBestFootClip(a_db, _startClips[gait], a_in, 0u);
 				_phase = AirbornePhase::kJumpStart;
 				_activeClip = clip;
 				_airTimeSec = 0.0f;
@@ -481,7 +486,7 @@ namespace OSF::Locomotion::Animation
 				out.switchedClip = true;
 				out.clipIndex = clip;
 				out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-				out.blendDurationSec = 0.13f;
+				out.blendDurationSec = 0.12f;
 				out.playRate = ComputeTakeoffPlayRate(_effectiveGravityG);
 			};
 
@@ -503,14 +508,13 @@ namespace OSF::Locomotion::Animation
 					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 				} else {
 					const std::uint8_t gait = (a_in.actualSpeedXY >= 2.35f) ? 2u : 1u;
-					const std::size_t footIdx = (a_in.liveLFootY >= a_in.liveRFootY) ? 0u : 1u;
-					const std::int32_t clip = _stepOffClips[gait][footIdx];
+					const std::int32_t clip = SelectBestFootClip(a_db, _stepOffClips[gait], a_in, 0u);
 					_phase = AirbornePhase::kStepOff;
 					_activeClip = clip;
 					out.switchedClip = true;
 					out.clipIndex = clip;
 					out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-					out.blendDurationSec = 0.10f;
+					out.blendDurationSec = 0.11f;
 					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 				}
 			};
@@ -522,26 +526,27 @@ namespace OSF::Locomotion::Animation
 				out.switchedClip = true;
 				out.clipIndex = _fallLoopClip;
 				out.entryTimeSec = 0.0f;
-				out.blendDurationSec = 0.30f;
+				out.blendDurationSec = 0.28f;
 				out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 			};
 
-			const auto selectLandingClip = [&](bool& a_outHeavy, std::uint8_t& a_outGait) noexcept -> std::int32_t {
+			const auto selectLandingClip = [&](bool& a_outHeavy, std::uint8_t& a_outGait, std::uint32_t a_leadFrames) noexcept -> std::int32_t {
 				const float impactSpd = std::max(-_minVz, -_smoothedVz);
 				const float dropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
 				const float heavySpdThresh = ComputeHeavyImpactSpeedThresh(_effectiveGravityG, a_cfg);
 				const float heavyDropThresh = ComputeHeavyFallDropThresh(_effectiveGravityG, a_cfg);
 				a_outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
 				a_outGait = SelectLandGait(a_in);
-				const std::size_t footIdx = (a_in.liveLFootY >= a_in.liveRFootY) ? 0u : 1u;
 				const auto& tbl = a_outHeavy ? _landHeavyClips : _landLightClips;
-				return (tbl[a_outGait][footIdx] >= 0) ? tbl[a_outGait][footIdx] : _landLightClips[a_outGait][footIdx];
+				const std::int32_t primary = SelectBestFootClip(a_db, tbl[a_outGait], a_in, a_leadFrames);
+				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames);
 			};
 
 			const auto enterLanding = [&](bool a_predictivePreLand) noexcept {
 				bool isHeavy = false;
 				std::uint8_t gait = 0;
-				const std::int32_t clip = selectLandingClip(isHeavy, gait);
+				const std::uint32_t leadFrames = a_predictivePreLand ? a_cfg.preLandLeadFrames : 0u;
+				const std::int32_t clip = selectLandingClip(isHeavy, gait, leadFrames);
 				_landingIsHeavy = isHeavy;
 				_landingGait = gait;
 				_activeClip = clip;
@@ -552,7 +557,7 @@ namespace OSF::Locomotion::Animation
 					out.switchedClip = true;
 					out.clipIndex = clip;
 					out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, a_cfg.preLandLeadFrames);
-					out.blendDurationSec = 0.12f;
+					out.blendDurationSec = 0.10f;
 					out.playRate = ComputeLandPlayRate(_effectiveGravityG, isHeavy);
 				} else {
 					const bool alreadyInPreLand = (_phase == AirbornePhase::kPreLand && a_currentClip == clip);
@@ -565,7 +570,7 @@ namespace OSF::Locomotion::Animation
 					if (!alreadyInPreLand) {
 						out.switchedClip = true;
 						out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-						out.blendDurationSec = 0.12f;
+						out.blendDurationSec = 0.10f;
 					}
 				}
 			};
@@ -637,7 +642,7 @@ namespace OSF::Locomotion::Animation
 				if (_smoothedVz < _minVz) _minVz = _smoothedVz;
 				const bool kinematicTouchdown =
 					(prevSmoothedVz < -1.2f && _smoothedVz > -0.35f) ||
-					(a_in.hasGroundDistance && a_in.groundDistanceM <= 0.06f);
+					(!a_in.hasSyncJumpState && a_in.hasGroundDistance && a_in.groundDistanceM <= 0.06f);
 				if ((_smoothedVz <= 1.2f) && (nativeTouchdown || kinematicTouchdown)) {
 					enterLanding(/*a_predictivePreLand=*/false);
 				} else if (_preLandTimeSec >= a_cfg.preLandTimeoutSec &&
@@ -697,6 +702,7 @@ namespace OSF::Locomotion::Animation
 			out.isLandingPose = (_phase == AirbornePhase::kLanding);
 			out.peakImpactSpeedMps = std::max(-_minVz, -_smoothedVz);
 			out.fallDropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
+			out.landingElapsedSec = (_phase == AirbornePhase::kLanding) ? _landingTimeSec : 0.0f;
 			return out;
 		}
 
@@ -728,19 +734,20 @@ namespace OSF::Locomotion::Animation
 
 		[[nodiscard]] static std::uint8_t SelectLandGait(const AirborneInput& a_in) noexcept
 		{
-			if (!a_in.hasMoveIntent || a_in.actualSpeedXY < 0.45f) return 0u;
+			// Preserve momentum on running/walking jumps even if the player releases WASD right before touchdown.
+			if (a_in.actualSpeedXY < 0.55f || (!a_in.hasMoveIntent && a_in.actualSpeedXY < 1.35f)) return 0u;
 			if (a_in.sprintHeld && a_in.actualSpeedXY >= 4.20f) return 3u;
-			if (a_in.walkMode || a_in.actualSpeedXY < 2.20f) return 1u;
+			if (a_in.walkMode || a_in.actualSpeedXY < 2.30f) return 1u;
 			return 2u;
 		}
 
-		[[nodiscard]] static float ComputeEntryTimeSec(
+		[[nodiscard]] static std::uint32_t ComputeEntryFrame(
 			const Matching::MotionDatabase& a_db,
 			std::int32_t                    a_clipIndex,
 			std::uint32_t                   a_leadFramesBeforeWindow) noexcept
 		{
 			if (a_clipIndex < 0 || static_cast<std::size_t>(a_clipIndex) >= a_db.clips.size()) {
-				return 0.0f;
+				return 0u;
 			}
 			const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIndex)];
 			std::uint32_t frame = 0u;
@@ -755,8 +762,64 @@ namespace OSF::Locomotion::Animation
 			} else if (c.jumpKind == Matching::JumpClipKind::kStart) {
 				frame = 10u;
 			}
-			frame = std::min<std::uint32_t>(frame, c.frameCount > 0u ? c.frameCount - 1u : 0u);
+			return std::min<std::uint32_t>(frame, c.frameCount > 0u ? c.frameCount - 1u : 0u);
+		}
+
+		[[nodiscard]] static float ComputeEntryTimeSec(
+			const Matching::MotionDatabase& a_db,
+			std::int32_t                    a_clipIndex,
+			std::uint32_t                   a_leadFramesBeforeWindow) noexcept
+		{
+			if (a_clipIndex < 0 || static_cast<std::size_t>(a_clipIndex) >= a_db.clips.size()) {
+				return 0.0f;
+			}
+			const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIndex)];
+			const std::uint32_t frame = ComputeEntryFrame(a_db, a_clipIndex, a_leadFramesBeforeWindow);
 			return static_cast<float>(frame) / std::max(c.fps, 1.0f);
+		}
+
+		// True pose-matched Lfoot vs Rfoot selection against each candidate's actual entry frame in the
+		// MotionDatabase. GASP names clips by the *contact/takeoff* foot rather than the forward swing foot,
+		// so comparing live actor-local feet directly against `mf.lFootLocal` / `mf.rFootLocal` prevents
+		// 70-95 cm scissor-leg cross-swaps across sprint takeoffs, ledge step-offs, and moving landings!
+		[[nodiscard]] static std::int32_t SelectBestFootClip(
+			const Matching::MotionDatabase&     a_db,
+			const std::array<std::int32_t, 2>&  a_pair,
+			const AirborneInput&                a_in,
+			std::uint32_t                       a_leadFramesBeforeWindow) noexcept
+		{
+			const std::int32_t c0 = a_pair[0];
+			const std::int32_t c1 = a_pair[1];
+			if (c0 < 0) return c1;
+			if (c1 < 0 || c0 == c1) return c0;
+
+			auto evalCost = [&](std::int32_t a_clipIdx) noexcept -> float {
+				if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= a_db.clips.size()) {
+					return 1e9f;
+				}
+				const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIdx)];
+				const std::uint32_t ef = ComputeEntryFrame(a_db, a_clipIdx, a_leadFramesBeforeWindow);
+				const std::size_t gIdx = static_cast<std::size_t>(c.startFrameIndex) + ef;
+				if (gIdx >= a_db.frames.size()) {
+					return 1e9f;
+				}
+				const auto& mf = a_db.frames[gIdx];
+				if (a_in.hasLiveFeet3D) {
+					const float dlx = a_in.liveLFootLocal[0] - mf.lFootLocal[0];
+					const float dly = a_in.liveLFootLocal[1] - mf.lFootLocal[1];
+					const float dlz = a_in.liveLFootLocal[2] - mf.lFootLocal[2];
+					const float drx = a_in.liveRFootLocal[0] - mf.rFootLocal[0];
+					const float dry = a_in.liveRFootLocal[1] - mf.rFootLocal[1];
+					const float drz = a_in.liveRFootLocal[2] - mf.rFootLocal[2];
+					return (dlx * dlx + 1.5f * dly * dly + dlz * dlz) +
+					       (drx * drx + 1.5f * dry * dry + drz * drz);
+				}
+				const float dly = a_in.liveLFootY - mf.lFootLocal[1];
+				const float dry = a_in.liveRFootY - mf.rFootLocal[1];
+				return dly * dly + dry * dry;
+			};
+
+			return (evalCost(c0) <= evalCost(c1)) ? c0 : c1;
 		}
 
 		[[nodiscard]] bool UpdateZHistoryAndCheckFall(double a_nowSec, float a_z, const Config& a_cfg) noexcept

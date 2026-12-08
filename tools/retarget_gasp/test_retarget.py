@@ -245,7 +245,8 @@ class GaspIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(land_ret.min_foot_z, 0.1154, places=2)
 
         # 3. Jump_Start_Run: launch frame (ew[0]=10) and all airborne frames have zero foot contact
-        #    and leveled airborne COM.z (eliminates UE5's synthetic -35cm rootZ parabola sag at apex).
+        #    and leveled airborne COM.z (eliminates UE5's synthetic -35cm rootZ parabola sag at apex
+        #    and any takeoff-frame COM dip/bounce kink).
         start_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_F_Start_Run_Lfoot.uasset", sk)
         self.assertEqual(start_raw.entry_window, (10, 11))
         start_ret = retarget_clip(start_raw, sk, sf, is_loop=False)
@@ -253,9 +254,19 @@ class GaspIntegrationTests(unittest.TestCase):
         for f in range(10, start_ret.num_frames):
             self.assertEqual(start_ret.features[f].contact_l, 0.0)
             self.assertEqual(start_ret.features[f].contact_r, 0.0)
-        air_com_zs = [start_ret.sf_local_pos[f][com_idx][2] for f in range(13, start_ret.num_frames)]
+        air_com_zs = [start_ret.sf_local_pos[f][com_idx][2] for f in range(10, start_ret.num_frames)]
         self.assertGreater(min(air_com_zs), 0.90)
         self.assertLess(max(air_com_zs), 1.06)
+
+        # 4. Jump_Start_Sprint_Lfoot & Start_Stand_Rfoot: launch frame ew[0] starts cleanly above floor
+        #    with smooth leveled COM.z (no -25cm takeoff crouch dip or underground ankle).
+        sprint_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_F_Start_Sprint_Lfoot.uasset", sk)
+        sprint_ret = retarget_clip(sprint_raw, sk, sf, is_loop=False)
+        self.assertGreater(sprint_ret.sf_local_pos[10][com_idx][2], 0.90)
+        self.assertGreater(sprint_ret.features[10].l_foot_local[2], 0.10)
+        stand_r_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_F_Start_Stand_Rfoot.uasset", sk)
+        stand_r_ret = retarget_clip(stand_r_raw, sk, sf, is_loop=False)
+        self.assertGreater(stand_r_ret.sf_local_pos[19][com_idx][2], 0.90)
 
 
 if __name__ == "__main__":

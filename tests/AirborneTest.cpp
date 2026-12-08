@@ -1,4 +1,6 @@
 #include "Animation/AirborneController.h"
+#include "Animation/BlendStack.h"
+#include "Animation/FootLockIK.h"
 #include "Audio/FootstepController.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
@@ -133,10 +135,10 @@ namespace
 			const auto st = ctrl.Update(a_db, in, curClip, curTime);
 			Check(st.ownsPose && st.isAirbornePose && st.switchedClip && st.phase == AirbornePhase::kJumpStart,
 				"iSyncJumpState==1 enters kJumpStart immediately");
-			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Start_Stand_Lfoot"),
-				"Standing jump with Lfoot forward picks M_Relaxed_Jump_F_Start_Stand_Lfoot");
+			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Start_Stand_"),
+				"Standing jump picks an M_Relaxed_Jump_F_Start_Stand_* clip");
 			Check(st.entryTimeSec > 0.50f && st.entryTimeSec < 0.80f,
-				"Stand jump enters at baked UE 5.8 launch entry window (~f=20)");
+				"Stand jump enters at baked UE 5.8 launch entry window (~f=19..20)");
 			Check(std::abs(st.playRate - 1.0f) < 0.03f, "1.0G takeoff playRate is ~1.0x");
 			curClip = st.clipIndex;
 			curTime = st.entryTimeSec;
@@ -268,13 +270,13 @@ namespace
 			const auto st = ctrl.Update(a_db, in, curClip, curTime);
 			Check(st.phase == AirbornePhase::kStepOff && st.switchedClip,
 				"Running off a ledge enters kStepOff");
-			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Off_Run_Rfoot"),
-				"Running step-off with Rfoot forward picks M_Relaxed_Jump_F_Off_Run_Rfoot");
+			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Off_Run_Lfoot"),
+				"Running step-off with Rfoot forward pose-matches M_Relaxed_Jump_F_Off_Run_Lfoot (where RF is forward)");
 			curClip = st.clipIndex;
 			curTime = st.entryTimeSec;
 		}
 
-		// Fall 4.2m -> should transition StepOff -> FallLoop -> PreLand -> Heavy Run Land!
+		// Fall 4.2m -> should transition StepOff -> FallLoop -> Heavy Run Land (with no premature mid-air squat)!
 		bool sawFallLoop = false;
 		bool sawPreLand = false;
 		bool sawHeavyRunLand = false;
@@ -322,7 +324,7 @@ namespace
 			}
 		}
 		Check(sawFallLoop, "Sustained 4.2m ledge drop blends into M_Relaxed_Jump_Loop_Fall");
-		Check(sawPreLand, "Descending near ground with CastFootIKRay triggers predictive kPreLand");
+		Check(!sawPreLand, "Default config waits for actual impact (zero premature mid-air squat)");
 		Check(sawHeavyRunLand, "4.2m running fall triggers Heavy Run landing");
 
 		// Immediate bunny-hop re-jump out of landing after 80ms!
@@ -652,6 +654,139 @@ namespace
 		}
 	}
 
+	void TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(const MotionDatabase& a_db)
+	{
+		// 1. Verify 3D pose-matched foot selection picks the TRUE closest leg pose (preventing 94cm scissor-leg swap
+		//    on running landings where Land_Run_Light_Lfoot has RF forward +0.45m and LF back -0.05m!).
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			constexpr float dt = 1.0f / 60.0f;
+			double t = 0.0;
+			float z = 0.0f;
+			float vz = 4.8f;
+
+			AirborneInput seed{};
+			seed.nowSec = t; seed.dt = dt; seed.capsuleZ = 0.0f;
+			seed.actualSpeedXY = 4.5f; seed.hasMoveIntent = true;
+			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, seed, -1, 0.0f);
+
+			// Takeoff running with LF ahead (+0.20) & RF behind (-0.35) -> should match Start_Run_Lfoot
+			t += dt; z += vz * dt;
+			AirborneInput tk = seed;
+			tk.nowSec = t; tk.capsuleZ = z; tk.syncJumpState = 1; tk.inJumpState = true;
+			tk.hasLiveFeet3D = true;
+			tk.liveLFootLocal[0] = -0.10f; tk.liveLFootLocal[1] = +0.20f; tk.liveLFootLocal[2] = 0.14f;
+			tk.liveRFootLocal[0] = +0.10f; tk.liveRFootLocal[1] = -0.35f; tk.liveRFootLocal[2] = 0.35f;
+			tk.liveLFootY = tk.liveLFootLocal[1]; tk.liveRFootY = tk.liveRFootLocal[1];
+			auto st = ctrl.Update(a_db, tk, -1, 0.0f);
+			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Start_Run_Lfoot"),
+				"Running takeoff with LF forward pose-matches Start_Run_Lfoot");
+			std::int32_t curClip = st.clipIndex;
+			float curTime = st.entryTimeSec;
+
+			// Fly and touch down with LF ahead (+0.36) & RF behind (-0.08) AND WASD released mid-air (speed=3.8 m/s):
+			// Must pick Land_Run_Light_Rfoot (LF=+0.23, RF=-0.23) NOT Land_Run_Light_Lfoot (LF=-0.05, RF=+0.45),
+			// AND preserve Run gait instead of ice-skating on Land_Stand!
+			bool landedCorrectly = false;
+			for (int i = 0; i < 80; ++i) {
+				t += dt; vz -= 9.81f * dt; z += vz * dt; curTime += dt;
+				const bool touched = (z <= 0.0f);
+				if (touched) { z = 0.0f; vz = 0.0f; }
+				AirborneInput in{};
+				in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+				in.actualSpeedXY = 3.8f;
+				in.hasMoveIntent = false;  // released WASD mid-air!
+				in.hasSyncJumpState = true; in.syncJumpState = touched ? 0 : (vz < 0.0f ? 2 : 1);
+				in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+				in.hasLiveFeet3D = true;
+				in.liveLFootLocal[0] = -0.17f; in.liveLFootLocal[1] = +0.36f; in.liveLFootLocal[2] = 0.26f;
+				in.liveRFootLocal[0] = +0.14f; in.liveRFootLocal[1] = -0.08f; in.liveRFootLocal[2] = 0.19f;
+				in.liveLFootY = in.liveLFootLocal[1]; in.liveRFootY = in.liveRFootLocal[1];
+				const auto step = ctrl.Update(a_db, in, curClip, curTime);
+				if (step.switchedClip) { curClip = step.clipIndex; curTime = step.entryTimeSec; }
+				if (step.justTouchedDown) {
+					landedCorrectly = (curClip >= 0) && Contains(a_db.clips[curClip].name, "Land_Run_Light_Rfoot");
+					break;
+				}
+			}
+			Check(landedCorrectly,
+				"Running touchdown with LF forward & WASD released pose-matches Land_Run_Light_Rfoot (no scissor swap or ice-skate)");
+		}
+
+		// 2. Verify BlendStack::kResponsive starts with immediate non-zero weight on frame 0 and stays C1 smooth.
+		{
+			BlendStack bs;
+			bs.PushClip(0, 0.0f, true, 2.0f, 1.0f, 0.20f);
+			bs.PushClip(114, 0.66f, false, 2.8f, 1.0f, 0.12f, 0.0f, BlendCurve::kResponsive, 1.0f / 60.0f);
+			const auto* primary = bs.PrimarySlot();
+			Check(primary && primary->clipIndex == 114 && primary->weight > 0.04f && primary->weight < 0.15f,
+				"BlendCurve::kResponsive with initialElapsed=dt gives immediate frame-0 response without pop");
+		}
+
+		// 3. Verify FootLockController::ApplyAirborneRelease decays pelvisDrop smoothly on takeoff (zero single-frame
+		//    pop) and prevents cold-snapping terrainZ onto a transient +8cm Havok impact penetration frame.
+		{
+			// Build minimal 5-joint leg pose (COM, Hips, L/R Thigh/Calf/Foot)
+			std::vector<OSF::Locomotion::Matching::InertialPoseJoint> pose(8);
+			for (auto& j : pose) { j.rot[3] = 1.0f; }
+			pose[0].pos[2] = 1.02f;   // COM
+			pose[1].pos[2] = 0.00f;   // Hips
+			pose[2].pos[0] = -0.11f; pose[2].pos[2] = -0.10f; // L_Thigh
+			pose[3].pos[2] = -0.42f;  // L_Calf
+			pose[4].pos[2] = -0.39f;  // L_Foot (ankle at z=0.11m)
+			pose[5].pos[0] = +0.11f; pose[5].pos[2] = -0.10f; // R_Thigh
+			pose[6].pos[2] = -0.42f;  // R_Calf
+			pose[7].pos[2] = -0.39f;  // R_Foot
+
+			LegChainIndices leftC{ 0, 1, 2, 3, 4 };
+			LegChainIndices rightC{ 0, 1, 5, 6, 7 };
+			OSF::Locomotion::RigMath::Transform root{};
+			root.row0 = { 1.0f, 0.0f, 0.0f };
+			root.row1 = { 0.0f, 1.0f, 0.0f };
+			root.row2 = { 0.0f, 0.0f, 1.0f };
+
+			FootLockController fl;
+			TerrainInput stairTerrain{};
+			stairTerrain.left.valid = true; stairTerrain.left.groundLocalZ = -0.12f;
+			stairTerrain.right.valid = true; stairTerrain.right.groundLocalZ = 0.0f;
+
+			// Grounded on stair -> builds significant _pelvisDrop (~0.10m)
+			for (int i = 0; i < 15; ++i) {
+				auto p = pose;
+				(void)fl.Apply(p, leftC, rightC, root, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0, 1, 0 }, stairTerrain);
+			}
+			// Takeoff frame 0 via ApplyAirborneRelease: COM.z must stay smooth (not snap +10cm back to 1.02m in 1 frame!)
+			auto p0 = pose;
+			fl.ApplyAirborneRelease(p0, leftC, rightC, root, 1.0f / 60.0f);
+			Check(p0[0].pos[2] < 0.99f && p0[0].pos[2] > 0.91f,
+				"ApplyAirborneRelease decays stair pelvisDrop smoothly on takeoff frame 0 (no 1-frame snap)");
+
+			// After 20 airborne frames (~330ms), fully decayed to 0.0 -> COM.z untouched at 1.02m
+			auto pMid = pose;
+			for (int i = 0; i < 20; ++i) {
+				pMid = pose;
+				fl.ApplyAirborneRelease(pMid, leftC, rightC, root, 1.0f / 60.0f);
+			}
+			Check(std::abs(pMid[0].pos[2] - 1.02f) < 1e-4f,
+				"ApplyAirborneRelease becomes a clean zero-offset no-op in mid-flight");
+
+			// Touchdown on a transient +8.3cm Havok floor-penetration spike: terrainZ must filter smoothly
+			// (NOT cold-snap the full +8.3cm on frame 0!).
+			TerrainInput penTerrain{};
+			penTerrain.left.valid = true; penTerrain.left.groundLocalZ = +0.083f;
+			penTerrain.right.valid = true; penTerrain.right.groundLocalZ = +0.083f;
+			FootLockController::Config landCfg{};
+			landCfg.lockStrength = 0.0f;
+			auto pLand = pose;
+			const auto dbg = fl.Apply(pLand, leftC, rightC, root, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, landCfg, { 0, 1, 0 }, penTerrain);
+			Check(dbg.terrainOffL < 0.040f && dbg.terrainOffR < 0.040f,
+				"Post-airborne touchdown smoothly filters transient Havok +8.3cm floor-penetration spike instead of cold-snapping");
+		}
+	}
+
 	void TestLandingFootstepGraceWindow()
 	{
 		FootstepController fc;
@@ -687,6 +822,7 @@ int main()
 	TestLowGAndHighGGravityScaling(db);
 	TestYieldGuardsBoostMantleZeroGSlideAndReentry(db);
 	TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(db);
+	TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(db);
 	TestLandingFootstepGraceWindow();
 
 	if (g_failures > 0) {

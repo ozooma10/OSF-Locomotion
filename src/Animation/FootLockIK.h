@@ -316,6 +316,114 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		// Smoothly releases active world foot pins, pelvis drop, and terrain offsets when launching
+		// airborne (prevents single-frame hip/foot teleport pops on takeoff from flat ground or stairs,
+		// and leaves `hasTerrain = true` at 0.0f so touchdown never cold-snaps onto a 1-frame Havok
+		// floor-penetration spike!). Becomes a near-zero-cost no-op once residuals decay (< ~80 ms).
+		void ApplyAirborneRelease(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			const LegChainIndices&                    a_left,
+			const LegChainIndices&                    a_right,
+			const RigMath::Transform&                 a_actorWorld,
+			float                                     a_dt) noexcept
+		{
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float decay = Math::ExpDecay(dt, 0.028f);
+			_strideScale += (1.0f - _strideScale) * Math::ExpAlpha(dt, 0.040f);
+
+			const bool needAny =
+				_pelvisDrop > 1e-4f ||
+				_feet[0].locked || _feet[1].locked ||
+				_feet[0].hasReleaseOffset || _feet[1].hasReleaseOffset ||
+				_feet[0].weight > 0.005f || _feet[1].weight > 0.005f ||
+				std::abs(_feet[0].terrainZ) > 0.0015f || std::abs(_feet[1].terrainZ) > 0.0015f ||
+				_feet[0].terrainNormal.z < 0.9995f || _feet[1].terrainNormal.z < 0.9995f;
+			if (!needAny) {
+				for (auto& st : _feet) {
+					st.hasTerrain = true;
+					st.terrainZ = 0.0f;
+					st.terrainNormal = { 0.0f, 0.0f, 1.0f };
+					st.awaitingLift = false;
+					st.softReleasePending = false;
+				}
+				return;
+			}
+
+			const bool chainsValid = a_left.Valid() && a_right.Valid() && a_actorWorld.IsValid();
+			const LegFkSnapshot fkL = chainsValid ? ComputeLegFk(a_ioPose, a_left) : LegFkSnapshot{};
+			const LegFkSnapshot fkR = chainsValid ? ComputeLegFk(a_ioPose, a_right) : LegFkSnapshot{};
+			const LegFkSnapshot* fks[2]{ &fkL, &fkR };
+			const LegChainIndices* chains[2]{ &a_left, &a_right };
+
+			for (std::size_t i = 0; i < 2; ++i) {
+				auto& st = _feet[i];
+				if (st.locked && st.hasWorldPin && chainsValid) {
+					const RigMath::Vec3 pinLocal = RigMath::InversePoint(a_actorWorld, st.worldPin);
+					st.releaseLocalOffset = {
+						std::clamp((pinLocal.x - fks[i]->footPos.x) * st.weight, -0.25f, 0.25f),
+						std::clamp((pinLocal.y - fks[i]->footPos.y) * st.weight, -0.25f, 0.25f),
+						0.0f,
+					};
+					st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
+				}
+				st.locked = false;
+				st.hasWorldPin = false;
+				st.softReleasePending = false;
+				st.awaitingLift = false;
+				st.hasTerrain = true;
+
+				st.weight *= decay;
+				if (st.weight < 0.005f) st.weight = 0.0f;
+				if (st.hasReleaseOffset) {
+					st.releaseLocalOffset.x *= decay;
+					st.releaseLocalOffset.y *= decay;
+					st.releaseLocalOffset.z = 0.0f;
+					if (RigMath::LengthXY(st.releaseLocalOffset) < 0.0015f) {
+						st.releaseLocalOffset = {};
+						st.hasReleaseOffset = false;
+					}
+				}
+				st.terrainZ *= decay;
+				if (std::abs(st.terrainZ) < 0.0015f) st.terrainZ = 0.0f;
+				st.terrainNormal = ik_detail::Normalize({
+					st.terrainNormal.x * decay,
+					st.terrainNormal.y * decay,
+					1.0f + (st.terrainNormal.z - 1.0f) * decay,
+				}, { 0.0f, 0.0f, 1.0f });
+			}
+
+			_pelvisDrop *= decay;
+			if (_pelvisDrop < 0.001f) {
+				_pelvisDrop = 0.0f;
+			}
+
+			if (!chainsValid) {
+				return;
+			}
+			if (_pelvisDrop > 1e-4f) {
+				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] -= _pelvisDrop;
+			}
+			for (std::size_t i = 0; i < 2; ++i) {
+				const auto& st = _feet[i];
+				const bool solveFoot = st.hasReleaseOffset || std::abs(st.terrainZ) > 0.0015f ||
+				                       (_pelvisDrop > 0.002f && st.weight > 0.05f);
+				if (!solveFoot) continue;
+				LegFkSnapshot fkPost = *fks[i];
+				if (_pelvisDrop > 1e-4f) {
+					fkPost.hipsPos.z -= _pelvisDrop;
+					fkPost.thighPos.z -= _pelvisDrop;
+					fkPost.calfPos.z -= _pelvisDrop;
+					fkPost.footPos.z -= _pelvisDrop;
+				}
+				const RigMath::Vec3 tgt{
+					fks[i]->footPos.x + st.releaseLocalOffset.x,
+					fks[i]->footPos.y + st.releaseLocalOffset.y,
+					fks[i]->footPos.z + st.terrainZ,
+				};
+				SolveTwoBoneLeg(a_ioPose, *chains[i], tgt, nullptr, &fkPost);
+			}
+		}
+
 		// Applies stride warping + world-space foot-lock IK + native Starfield terrain foot placement
 		// and ankle slope-normal alignment in a single unified 2-bone IK pass onto a_ioPose.
 		// Optional a_preFkL / a_preFkR reuse caller-computed leg FK (e.g. from TerrainProbe).

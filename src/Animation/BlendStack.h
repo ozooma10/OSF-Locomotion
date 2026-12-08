@@ -16,6 +16,12 @@
 
 namespace OSF::Locomotion::Animation
 {
+	enum class BlendCurve : std::uint8_t
+	{
+		kQuintic = 0,     // Default C2 quintic smoothstep (silky grounded locomotion)
+		kResponsive = 1,  // C1 cubic smoothstep 3u^2 - 2u^3 (crisp zero-whip ballistic takeoff/landing)
+	};
+
 	struct BlendStackSlot
 	{
 		bool         active = false;
@@ -26,11 +32,12 @@ namespace OSF::Locomotion::Animation
 		bool         isLoop = false;
 
 		// Blend envelope state
-		bool  isPrimary = false;
-		float fadeElapsed = 0.0f;
-		float fadeDuration = 0.20f;
-		float startWeight = 1.0f;
-		float weight = 0.0f;
+		bool       isPrimary = false;
+		BlendCurve curve = BlendCurve::kQuintic;
+		float      fadeElapsed = 0.0f;
+		float      fadeDuration = 0.20f;
+		float      startWeight = 1.0f;
+		float      weight = 0.0f;
 
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
@@ -63,17 +70,21 @@ namespace OSF::Locomotion::Animation
 			float        a_durationSec,
 			float        a_playRate,
 			float        a_blendDurationSec,
-			float        a_initialOrientWarpCw = 0.0f) noexcept
+			float        a_initialOrientWarpCw = 0.0f,
+			BlendCurve   a_curve = BlendCurve::kQuintic,
+			float        a_initialElapsedSec = 0.0f) noexcept
 		{
 			const float blendDur = std::clamp(a_blendDurationSec, 0.04f, 0.45f);
+			const float initElapsed = std::clamp(a_initialElapsedSec, 0.0f, blendDur);
 			const bool  wasEmpty = Empty();
 
 			// Demote all currently active slots into smooth fade-out.
 			for (auto& s : _slots) {
 				if (!s.active) continue;
 				s.isPrimary = false;
+				s.curve = a_curve;
 				s.startWeight = std::max(s.weight, 1e-4f);
-				s.fadeElapsed = 0.0f;
+				s.fadeElapsed = initElapsed;
 				s.fadeDuration = blendDur;
 			}
 
@@ -99,7 +110,8 @@ namespace OSF::Locomotion::Animation
 			dst.playRate = a_playRate;
 			dst.isLoop = a_isLoop;
 			dst.isPrimary = true;
-			dst.fadeElapsed = wasEmpty ? blendDur : 0.0f;
+			dst.curve = a_curve;
+			dst.fadeElapsed = wasEmpty ? blendDur : initElapsed;
 			dst.fadeDuration = blendDur;
 			dst.startWeight = wasEmpty ? 1.0f : 0.0f;
 			dst.weight = wasEmpty ? 1.0f : 0.0f;
@@ -222,7 +234,9 @@ namespace OSF::Locomotion::Animation
 			for (auto& s : _slots) {
 				if (!s.active) continue;
 				const float u = (s.fadeDuration > 1e-5f) ? (s.fadeElapsed / s.fadeDuration) : 1.0f;
-				const float k = Math::QuinticSmoothstep(u);
+				const float k = (s.curve == BlendCurve::kResponsive)
+					? Math::Smoothstep(0.0f, 1.0f, u)
+					: Math::QuinticSmoothstep(u);
 				if (s.isPrimary) {
 					s.weight = k;
 					primaryRaw = k;

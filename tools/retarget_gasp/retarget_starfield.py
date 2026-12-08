@@ -720,9 +720,13 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         # and yo-yo +40 cm upward on descent. Level airborne pelvis Z gently toward the natural airborne
         # reference height (0.84 m, matching Jump_Loop_Fall & Starfield's capsule) while shifting pelvis
         # and both feet together so 100% of GASP's leg tuck & push-off angles stay unchanged!
-        if is_jump_start_clip and frame_in_air[f]:
+        # Ramp across the 4 pre-launch frames BEFORE jump_launch_f so by entry frame ew[0] the ramp
+        # is already 1.0 (zero -25cm takeoff dip, zero +14cm 4-frame upward bounce, zero underground feet).
+        if is_jump_start_clip and (frame_in_air[f] or f >= max(0, jump_launch_f - 4)):
             ue_air_pelvis_ref = 0.84
-            ramp = min(1.0, max(0.0, (f - jump_launch_f + 1) / 4.0))
+            ramp_start = max(0, jump_launch_f - 4)
+            ramp_span = max(1.0, float(jump_launch_f - ramp_start))
+            ramp = 1.0 if frame_in_air[f] else min(1.0, max(0.0, (f - ramp_start) / ramp_span))
             desired_pz = ue_air_pelvis_ref + (pelvis_rel[2] - ue_air_pelvis_ref) * 0.18
             dz_corr = (desired_pz - pelvis_rel[2]) * ramp
             pelvis_rel = (pelvis_rel[0], pelvis_rel[1], pelvis_rel[2] + dz_corr)
