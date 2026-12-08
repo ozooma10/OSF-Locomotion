@@ -1096,6 +1096,8 @@ namespace
 				const auto cStopM = MotionMatcher::Search(db, cStopQ, cLoopM.clipIndex, 30, true);
 				Check(db.clips[cStopM.clipIndex].isCrouch && Contains(db.clips[cStopM.clipIndex].name, "Crouch_Stop_F"),
 					"Releasing W while crouching selects M_Relaxed_Crouch_Stop_F");
+				Check(cStopM.localFrame >= 52u && cStopM.localFrame < 72u,
+					"Crouch_Stop_F enters at braking onset (f=52..71), skipping flat 1.69 m/s run-in");
 
 				QueryFeatures cRestQ{};
 				cRestQ.isCrouching = true;
@@ -1114,6 +1116,10 @@ namespace
 				const auto cCutM = MotionMatcher::Search(db, cCutQ, cLoopM.clipIndex, 30, false);
 				Check(db.clips[cCutM.clipIndex].isCrouch && Contains(db.clips[cCutM.clipIndex].name, "Crouch_Turn_090_R"),
 					"Crouch sustained right cut selects M_Relaxed_Crouch_Turn_090_R");
+				const auto cCutMidM = MotionMatcher::Search(db, cCutQ, cCutM.clipIndex, 46, false);
+				Check(!cCutMidM.switched || cCutMidM.clipIndex == cCutM.clipIndex ||
+				      !Contains(db.clips[cCutMidM.clipIndex].name, "Crouch_Turn_090_R"),
+					"Active Crouch_Turn_090_R does not hop to sibling same-direction variant across f=52 yaw peak");
 
 				// 15f. Crouch 180-deg reversal -> M_Relaxed_Crouch_Turn_180.
 				QueryFeatures cRevQ{};

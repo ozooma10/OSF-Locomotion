@@ -222,6 +222,7 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3           prevLiveRFoot{};
 		RigMath::Vec3           prevLiveHips{};
 		std::uint32_t           yieldLogCount = 0;
+		std::uint32_t           stanceLogCount = 0;
 		std::uint32_t           rebindLogCount = 0;
 		bool                    wasActiveLastFrame = false;
 
@@ -1271,6 +1272,21 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		if (stanceChanged && _impl->stanceLogCount < 12) {
+			++_impl->stanceLogCount;
+			const char* clipName = (_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size())
+				? _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].name.c_str()
+				: "<none>";
+			const float clipFrame = (_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size())
+				? (_impl->localTimeSec * _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].fps)
+				: 0.0f;
+			REX::INFO("[Locomotion] Stance -> {} (spd={:.2f} m/s, clip='{}', f={:.1f})",
+				a_ctx.isSneaking ? "CROUCH" : "STAND",
+				query.actualSpeedXY,
+				clipName,
+				clipFrame);
+		}
+
 		// UE 5.8 GASP Idle Break timer: while steadily standing in Stand_Idle_Loop, trigger subtle
 		// non-repeating weight-shift / glance variations with a smooth 480ms crossfade.
 		if (!entering && !switchedClip) {
@@ -1568,6 +1584,18 @@ namespace OSF::Locomotion::Animation
 
 		// UE 5.8 GASP Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead
 		// (real M_Relaxed_{Walk,Run}_Pose_Lean_{L,R,F,B} mesh-space additive poses + 2D AimOffset look-ahead).
+		// Attenuate standing Walk/Run lean poses while crouched so crouched arms/shoulders stay clean
+		// while preserving full 2D camera look-ahead & pitch tracking (decays smoothly with zero pop).
+		auto leanCfg = feelCfg.leanAndLook;
+		if (a_ctx.isSneaking) {
+			constexpr float kCrouchLeanScale = 0.25f;
+			leanCfg.maxBankRollRad *= kCrouchLeanScale;
+			leanCfg.maxAccelPitchRad *= kCrouchLeanScale;
+			leanCfg.maxBrakePitchRad *= kCrouchLeanScale;
+			leanCfg.mocapLatBaseGain *= kCrouchLeanScale;
+			leanCfg.mocapLatSpeedGain *= kCrouchLeanScale;
+			leanCfg.mocapLonAccelGain *= kCrouchLeanScale;
+		}
 		const float postDesiredWorldYaw = hasMoveInput
 			? desiredWorldYaw
 			: postVisualHeading;
@@ -1582,7 +1610,7 @@ namespace OSF::Locomotion::Animation
 			postDesiredWorldYaw,
 			hasMoveInput,
 			clampedDt,
-			feelCfg.leanAndLook,
+			leanCfg,
 			_impl->leanLib.IsReady() ? &_impl->leanLib : nullptr);
 
 		// Stage 2c: Adaptive Spacesuit Arm Clearance (leaves clothing 100% at the natural +2.0 deg

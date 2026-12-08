@@ -504,9 +504,11 @@ namespace OSF::Locomotion::Matching
 			std::int8_t curActiveTurn90Dir = 0;
 			if (curClipPtr && curClipPtr->isTurn && !curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
 				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
-				const std::uint32_t lockEnd = (curClipPtr->gait == ClipGait::kWalk)
-					? 50u
-					: ((curClipPtr->gait == ClipGait::kSprint) ? 36u : 40u);
+				const std::uint32_t lockEnd = (curClipPtr->gait == ClipGait::kCrouch)
+					? 54u
+					: ((curClipPtr->gait == ClipGait::kWalk)
+						? 50u
+						: ((curClipPtr->gait == ClipGait::kSprint) ? 36u : 40u));
 				if (cf < lockEnd) {
 					curActiveTurn90Dir = curClipPtr->turnDir;
 				}
@@ -591,13 +593,18 @@ namespace OSF::Locomotion::Matching
 					endExclusive = std::min<std::uint32_t>(endExclusive, turnEnd);
 				}
 				// Only enter Stop clips right at braking onset (never the 1s constant-speed run-in prefix).
+				// Crouch_Stop_F cruises at 1.69 m/s through f=55 and brakes f=58..70 (+18f vs Walk_Stop_F).
 				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
-					const std::uint32_t stopStart = (clip.gait == ClipGait::kWalk)
-						? 34u
-						: ((clip.gait == ClipGait::kSprint) ? 18u : 22u);
-					const std::uint32_t stopEnd = (clip.gait == ClipGait::kWalk)
-						? 55u
-						: ((clip.gait == ClipGait::kSprint) ? 40u : 43u);
+					const std::uint32_t stopStart = (clip.gait == ClipGait::kCrouch)
+						? 52u
+						: ((clip.gait == ClipGait::kWalk)
+							? 34u
+							: ((clip.gait == ClipGait::kSprint) ? 18u : 22u));
+					const std::uint32_t stopEnd = (clip.gait == ClipGait::kCrouch)
+						? 72u
+						: ((clip.gait == ClipGait::kWalk)
+							? 55u
+							: ((clip.gait == ClipGait::kSprint) ? 40u : 43u));
 					startInclusive = std::min<std::uint32_t>(stopStart, endExclusive > 0u ? endExclusive - 1u : 0u);
 					endExclusive = std::min<std::uint32_t>(endExclusive, stopEnd);
 				}

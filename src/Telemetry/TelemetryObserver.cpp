@@ -40,11 +40,30 @@ namespace OSF::Locomotion::Telemetry
 		constexpr std::size_t    kInitialRowReserve = 16384;
 		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
 
+		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
+		constexpr std::uint8_t   kActorIsSneakingPrologue[39] = {
+			0x40, 0x53,                                     // push rbx
+			0x48, 0x83, 0xEC, 0x20,                         // sub rsp, 20h
+			0x48, 0x8B, 0x81, 0x28, 0x02, 0x00, 0x00,       // mov rax, [rcx+228h] (currentProcess)
+			0x48, 0x8B, 0xD9,                               // mov rbx, rcx
+			0x48, 0x85, 0xC0,                               // test rax, rax
+			0x74, 0x4E,                                     // jz +4Eh
+			0x48, 0x8B, 0x40, 0x08,                         // mov rax, [rax+8] (middleHigh)
+			0x48, 0x85, 0xC0,                               // test rax, rax
+			0x74, 0x45,                                     // jz +45h
+			0x83, 0xB8, 0x10, 0x05, 0x00, 0x00, 0x01,       // cmp dword ptr [rax+510h], 1
+			0x75, 0x3C                                      // jne +3Ch
+		};
+		using ActorIsSneaking_t = bool (*)(RE::Actor*);
+
 		std::atomic_bool                     g_rawLayoutSupported{ false };
 		std::atomic_bool                     g_recording{ false };
 		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
 		std::atomic<std::uint32_t>           g_selfHealLogCount{ 0u };
+		std::atomic<ActorIsSneaking_t>       g_nativeIsSneakingFn{ nullptr };
+		std::atomic_bool                     g_cachedPlayerSneaking{ false };
+		std::atomic_bool                     g_hasCachedPlayerSneaking{ false };
 
 		struct SpacesuitProbeCache
 		{
@@ -316,7 +335,8 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString idleLocomotion{ "iSyncIdleLocomotion" };
 			RE::BSFixedString isFirstPerson{ "bIsFirstPerson" };
 			RE::BSFixedString inJumpState{ "bInJumpState" };
-			RE::BSFixedString isSneaking{ "bIsSneaking" };
+			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
+			RE::BSFixedString syncActorStance{ "iSyncActorStance" };
 		};
 
 		const GraphVarNames& VarNames()
@@ -324,6 +344,38 @@ namespace OSF::Locomotion::Telemetry
 			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
 			static const auto* const instance = new GraphVarNames();
 			return *instance;
+		}
+
+		ActorIsSneaking_t ResolveNativeSneakWorker() noexcept
+		{
+			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				return nullptr;
+			}
+			const auto addr = REL::Relocation<std::uintptr_t>{ kActorIsSneakingId }.address();
+			if (addr == 0) {
+				return nullptr;
+			}
+			if (std::memcmp(reinterpret_cast<const void*>(addr), kActorIsSneakingPrologue, sizeof(kActorIsSneakingPrologue)) != 0) {
+				return nullptr;
+			}
+			return reinterpret_cast<ActorIsSneaking_t>(addr);
+		}
+
+		bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* a_holder) noexcept
+		{
+			if (!a_holder) {
+				return false;
+			}
+			const auto& vars = VarNames();
+			std::int32_t iv = 0;
+			// Verified 1.16.244.0 ActorStateController.agx combiner output: 0=relaxed, 1=ready, 2=sneak, 3=alert.
+			if (a_holder->GetGraphVariableImplInt(vars.syncRelaxReadySneak, iv)) {
+				return iv == 2;
+			}
+			if (a_holder->GetGraphVariableImplInt(vars.syncActorStance, iv)) {
+				return iv == 1;
+			}
+			return false;
 		}
 
 		void ReadCameraInfo(std::uint32_t& a_outState, float& a_outYaw, float& a_outPitch) noexcept
@@ -470,7 +522,9 @@ namespace OSF::Locomotion::Telemetry
 
 			std::int32_t gvIsFirstPerson = -1;
 			bool inJumpState = false;
-			bool isSneaking = false;
+			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
+				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
+				: false;
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 				const auto& vars = VarNames();
 				bool bv = false;
@@ -480,8 +534,8 @@ namespace OSF::Locomotion::Telemetry
 				if (holder->GetGraphVariableImplBool(vars.inJumpState, bv)) {
 					inJumpState = bv;
 				}
-				if (holder->GetGraphVariableImplBool(vars.isSneaking, bv)) {
-					isSneaking = bv;
+				if (!g_hasCachedPlayerSneaking.load(std::memory_order_acquire)) {
+					isSneaking = QueryGraphSneakingFallback(holder);
 				}
 			}
 
@@ -692,6 +746,14 @@ namespace OSF::Locomotion::Telemetry
 			REX::ERROR("[Telemetry] failed to enable BGSModelNode::Update hook");
 			return false;
 		}
+		if (auto* sneakFn = ResolveNativeSneakWorker()) {
+			g_nativeIsSneakingFn.store(sneakFn, std::memory_order_release);
+			REX::INFO("[Telemetry] verified native Actor::IsSneaking worker (ID {})", kActorIsSneakingId.id());
+		} else {
+			g_nativeIsSneakingFn.store(nullptr, std::memory_order_release);
+			REX::WARN("[Telemetry] native Actor::IsSneaking worker (ID {}) unavailable — falling back to iSyncRelaxReadySneak/iSyncActorStance",
+				kActorIsSneakingId.id());
+		}
 		REX::INFO("[Telemetry] installed read-only BGSModelNode::Update hook");
 		return true;
 	}
@@ -709,6 +771,20 @@ namespace OSF::Locomotion::Telemetry
 	void TelemetryObserver::RefreshPlayerModelCache() noexcept
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (player) {
+			bool sneakingNow = false;
+			if (auto* sneakFn = g_nativeIsSneakingFn.load(std::memory_order_acquire); sneakFn && player->currentProcess) {
+				sneakingNow = sneakFn(player);
+			} else {
+				sneakingNow = QueryGraphSneakingFallback(static_cast<const RE::IAnimationGraphManagerHolder*>(player));
+			}
+			g_cachedPlayerSneaking.store(sneakingNow, std::memory_order_relaxed);
+			g_hasCachedPlayerSneaking.store(true, std::memory_order_release);
+			Movement::DirectionalController::GetSingleton().SetSneaking(sneakingNow);
+		} else {
+			g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
+			g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
+		}
 		RE::BSFadeNode* root = nullptr;
 		auto* model = ResolvePlayerModelNode(player, &root);
 		if (model) {
@@ -729,6 +805,8 @@ namespace OSF::Locomotion::Telemetry
 	{
 		g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
 		g_cachedPlayerOwnerHandle.store(0u, std::memory_order_relaxed);
+		g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
+		g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
 		std::scoped_lock l{ g_spacesuitProbe.lock };
 		g_spacesuitProbe.rootNode = nullptr;
 		g_spacesuitProbe.modelNode = nullptr;
