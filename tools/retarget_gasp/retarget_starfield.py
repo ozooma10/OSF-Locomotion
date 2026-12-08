@@ -23,8 +23,7 @@ from uasset_reader import GaspClip, Quat, UefnSkeleton, Vec3, q_conj, q_mul, q_n
 UEFN_TO_STARFIELD: Dict[str, str] = {
     "pelvis": "C_Hips",
     "spine_01": "C_Spine",
-    "spine_04": "C_Spine2",
-    "spine_05": "C_Chest",
+    "spine_03": "C_Spine2",
     "neck_01": "C_Neck",
     "neck_02": "C_Neck1",
     "head": "C_Head",
@@ -242,11 +241,15 @@ def q_nlerp(a: Quat, b: Quat, t: float) -> Quat:
     ))
 
 
-# Synthesized Starfield bones derived by blending two UEFN spine/torso sources
-# (bridges UEFN's 5-bone spine cleanly onto Starfield's 4-bone spine + waist skinning helper).
+# Synthesized Starfield bones derived by blending two UEFN spine/torso sources:
+# - C_Chest starts at z=123.1 cm (25.5 cm ribcage) matching UEFN spine_04 (121.2 cm), while UEFN
+#   spine_05 is a short upper-trapezius wedge hunched -14 deg forward in Idle (cancelled by a +21 deg
+#   neck_01 kink). Blending spine_04 -> spine_05 at 0.35 preserves upper-chest lean/twist without
+#   imposing a hunched ribcage or an exaggerated S-kink on Starfield's 1.52x longer neck!
 SYNTH_BLENDED_BONES = {
-    "C_Waist": ("pelvis", "spine_01", 0.5),
-    "C_Spine1": ("spine_02", "spine_03", 0.5),
+    "C_Waist": ("pelvis", "spine_01", 0.50),
+    "C_Spine1": ("spine_02", "spine_03", 0.35),
+    "C_Chest": ("spine_04", "spine_05", 0.35),
 }
 
 
@@ -759,12 +762,31 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
             _apply_sf_twist(f"{side_s}_Thigh_Twist",  f"{side_s}_Thigh", 1.35 * tw_t_mid)
             _apply_sf_twist(f"{side_s}_Thigh_Twist1", f"{side_s}_Thigh", 0.95 * tw_t_mid)
 
-        # Gentle horizon gaze-leveling (emulates UE5 GASP AimOffset): when forward torso lean pitches
-        # the head downward > 4 deg, counter-pitch C_Neck / C_Neck1 / C_Head smoothly upward toward
-        # the horizon around the head's OWN horizontal right axis (zero sideways head roll on turns!).
+        # Smooth Starfield's 1.52x longer neck (15.1 cm vs UEFN's 9.9 cm) evenly between C_Chest and C_Head
+        # so UEFN's short-neck S-curve (neck_01 +21 deg back / neck_02 -10 deg forward) never kinks Starfield's
+        # longer neck column, while preserving 100% of UEFN's exact C_Head world orientation!
+        chest_idx = sf_rig.name_to_idx.get("C_Chest")
         neck_idx = sf_rig.name_to_idx.get("C_Neck")
         neck1_idx = sf_rig.name_to_idx.get("C_Neck1")
         head_idx = sf_rig.name_to_idx.get("C_Head")
+        if chest_idx is not None and neck_idx is not None and neck1_idx is not None and head_idx is not None:
+            d_chest = q_mul(dst_wrot[chest_idx], q_conj(sf_rig.world_bind_rot[chest_idx]))
+            d_neck = q_mul(dst_wrot[neck_idx], q_conj(sf_rig.world_bind_rot[neck_idx]))
+            d_neck1 = q_mul(dst_wrot[neck1_idx], q_conj(sf_rig.world_bind_rot[neck1_idx]))
+            d_head = q_mul(dst_wrot[head_idx], q_conj(sf_rig.world_bind_rot[head_idx]))
+            # Blend 60% toward monotonic chest->head geodesic, 40% toward authored UEFN neck nuance.
+            smooth_neck = q_nlerp(d_neck, q_nlerp(d_chest, d_head, 0.35), 0.60)
+            smooth_neck1 = q_nlerp(d_neck1, q_nlerp(d_chest, d_head, 0.70), 0.60)
+            dst_wrot[neck_idx] = q_mul(smooth_neck, sf_rig.world_bind_rot[neck_idx])
+            dst_lrot[neck_idx] = q_mul(q_conj(dst_wrot[chest_idx]), dst_wrot[neck_idx])
+            dst_wrot[neck1_idx] = q_mul(smooth_neck1, sf_rig.world_bind_rot[neck1_idx])
+            dst_lrot[neck1_idx] = q_mul(q_conj(dst_wrot[neck_idx]), dst_wrot[neck1_idx])
+            # Re-solve C_Head local rotation so C_Head's world orientation stays 100% unchanged!
+            dst_lrot[head_idx] = q_mul(q_conj(dst_wrot[neck1_idx]), dst_wrot[head_idx])
+
+        # Gentle horizon gaze-leveling (emulates UE5 GASP AimOffset): when forward torso lean pitches
+        # the head downward > 4 deg, counter-pitch C_Neck / C_Neck1 / C_Head smoothly upward toward
+        # the horizon around the head's OWN horizontal right axis (zero sideways head roll on turns!).
         if neck_idx is not None and neck1_idx is not None and head_idx is not None:
             head_fwd = q_rot(dst_wrot[head_idx], (0.0, 1.0, 0.0))
             horiz = math.hypot(head_fwd[0], head_fwd[1])
