@@ -115,6 +115,12 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Sprint/M_Relaxed_Transition_Run_to_Sprint_Rfoot.uasset", False),
     ("Sprint/M_Relaxed_Transition_Walk_to_Sprint_Lfoot.uasset", False),
     ("Sprint/M_Relaxed_Transition_Walk_to_Sprint_Rfoot.uasset", False),
+
+    # Slope Loops (uphill/downhill gait loops gated by native Starfield terrain normal grade)
+    ("Walk/M_Relaxed_Walk_Slope_up_Loop_F.uasset", True),
+    ("Walk/M_Relaxed_Walk_Slope_down_Loop_F.uasset", True),
+    ("Run/M_Relaxed_Run_Slope_up_Loop_F.uasset", True),
+    ("Run/M_Relaxed_Run_Slope_down_Loop_F.uasset", True),
 ]
 
 

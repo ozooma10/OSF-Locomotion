@@ -7,7 +7,7 @@
     0.6
   ],
   "frameStrideBytes": 140,
-  "totalFrames": 8949,
+  "totalFrames": 9333,
   "clips": [
     {
       "name": "M_Relaxed_Stand_Idle_Loop",
@@ -920,6 +920,54 @@
       "peakRootSpeedMps": 6.039,
       "minFootZ": 0.1105,
       "maxFootZ": 0.8082
+    },
+    {
+      "name": "M_Relaxed_Walk_Slope_up_Loop_F",
+      "glb": "clips/M_Relaxed_Walk_Slope_up_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 8949,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.461,
+      "minFootZ": -0.0343,
+      "maxFootZ": 0.5013
+    },
+    {
+      "name": "M_Relaxed_Walk_Slope_down_Loop_F",
+      "glb": "clips/M_Relaxed_Walk_Slope_down_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 111,
+      "durationSec": 3.667,
+      "startFrame": 9065,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.461,
+      "minFootZ": 0.0702,
+      "maxFootZ": 0.5736
+    },
+    {
+      "name": "M_Relaxed_Run_Slope_up_Loop_F",
+      "glb": "clips/M_Relaxed_Run_Slope_up_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 9176,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.321,
+      "minFootZ": -0.0025,
+      "maxFootZ": 0.4871
+    },
+    {
+      "name": "M_Relaxed_Run_Slope_down_Loop_F",
+      "glb": "clips/M_Relaxed_Run_Slope_down_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 81,
+      "durationSec": 2.667,
+      "startFrame": 9252,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.321,
+      "minFootZ": 0.0764,
+      "maxFootZ": 0.6563
     }
   ]
 }

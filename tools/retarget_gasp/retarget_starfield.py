@@ -645,6 +645,10 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
     prev_rot: Optional[List[Quat]] = None
 
+    # Detect steep ramp/slope clips whose authored root climbs/descends vertically (e.g. +-30 deg slope loops).
+    root_z_span = abs(clip.local_pos_rh_m[-1][0][2] - clip.local_pos_rh_m[0][0][2]) if clip.num_frames > 1 else 0.0
+    is_slope_clip = (root_z_span > 0.35)
+
     # First pass: retarget poses, apply offline 2-bone leg IK, pure axial twist, and gaze leveling.
     raw_sf_wpos: List[List[Vec3]] = []
     for f in range(clip.num_frames):
@@ -657,10 +661,13 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
         inv_root_yaw = q_yaw_z(-r_yaw)
         # Transform source world rotations into root-yaw-removed actor space.
+        # Strip root Z as well as XY so ramp/slope loops play cleanly in capsule space while the
+        # runtime Starfield CastFootIKRay terrain solver seats each foot onto the live ramp height!
+        r_origin = (r_pos[0], r_pos[1], r_pos[2] if is_slope_clip else 0.0)
         ue_actor_wrot = [q_mul(inv_root_yaw, q) for q in ue_wrot]
-        pelvis_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_pelvis_idx], (r_pos[0], r_pos[1], 0.0)))
-        lfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_lfoot_idx], (r_pos[0], r_pos[1], 0.0)))
-        rfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_rfoot_idx], (r_pos[0], r_pos[1], 0.0)))
+        pelvis_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_pelvis_idx], r_origin))
+        lfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_lfoot_idx], r_origin))
+        rfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_rfoot_idx], r_origin))
 
         # Compute target world rotations in hierarchy order.
         dst_wrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
@@ -712,10 +719,11 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         # and running strides match GASP's athletic trajectory while keeping FK foot & knee orientations.
         l_tgt_z = sf_ankle_z + (lfoot_rel[2] - ue_ankle_z) * leg_scale
         r_tgt_z = sf_ankle_z + (rfoot_rel[2] - ue_ankle_z) * leg_scale
-        if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
-            l_tgt_z = max(sf_ankle_z, l_tgt_z)
-        if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
-            r_tgt_z = max(sf_ankle_z, r_tgt_z)
+        if not is_slope_clip:
+            if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
+                l_tgt_z = max(sf_ankle_z, l_tgt_z)
+            if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
+                r_tgt_z = max(sf_ankle_z, r_tgt_z)
         l_target = (lfoot_rel[0] * leg_scale - stance_extra_half_x, lfoot_rel[1] * leg_scale, l_tgt_z)
         r_target = (rfoot_rel[0] * leg_scale + stance_extra_half_x, rfoot_rel[1] * leg_scale, r_tgt_z)
 
@@ -829,25 +837,26 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         fwpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
         raw_sf_wpos.append(fwpos)
 
-    # 4. Clip-wide subtle ground-plane micro-alignment (only if no contact frame already lands on floor).
-    contact_zs: List[float] = []
-    for f in range(clip.num_frames):
-        if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
-            contact_zs.append(raw_sf_wpos[f][l_foot_idx][2])
-        if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
-            contact_zs.append(raw_sf_wpos[f][r_foot_idx][2])
-    if contact_zs:
-        contact_zs.sort()
-        ref_ankle_z = contact_zs[max(0, int(len(contact_zs) * 0.10))]
-    else:
-        ref_ankle_z = min(min(fp[l_foot_idx][2], fp[r_foot_idx][2]) for fp in raw_sf_wpos)
-    z_shift = sf_ankle_z - ref_ankle_z
-    # Only apply small ground-seat correction (keeps jump/crouch variance intact while seating floor).
-    if abs(z_shift) < 0.12 and abs(z_shift) > 0.002:
+    # 4. Clip-wide subtle ground-plane micro-alignment (flat clips only; slope clips follow live ramp IK).
+    if not is_slope_clip:
+        contact_zs: List[float] = []
         for f in range(clip.num_frames):
-            cx, cy, cz = sf_local_pos[f][com_idx]
-            sf_local_pos[f][com_idx] = (cx, cy, cz + z_shift)
-            raw_sf_wpos[f], _ = compute_fk(sf_parents, sf_local_pos[f], sf_local_rot[f])
+            if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
+                contact_zs.append(raw_sf_wpos[f][l_foot_idx][2])
+            if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
+                contact_zs.append(raw_sf_wpos[f][r_foot_idx][2])
+        if contact_zs:
+            contact_zs.sort()
+            ref_ankle_z = contact_zs[max(0, int(len(contact_zs) * 0.10))]
+        else:
+            ref_ankle_z = min(min(fp[l_foot_idx][2], fp[r_foot_idx][2]) for fp in raw_sf_wpos)
+        z_shift = sf_ankle_z - ref_ankle_z
+        # Only apply small ground-seat correction (keeps jump/crouch variance intact while seating floor).
+        if abs(z_shift) < 0.12 and abs(z_shift) > 0.002:
+            for f in range(clip.num_frames):
+                cx, cy, cz = sf_local_pos[f][com_idx]
+                sf_local_pos[f][com_idx] = (cx, cy, cz + z_shift)
+                raw_sf_wpos[f], _ = compute_fk(sf_parents, sf_local_pos[f], sf_local_rot[f])
 
     # 5. Extract per-frame motion-matching features.
     dt = 1.0 / max(clip.fps, 1.0)
