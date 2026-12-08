@@ -791,6 +791,104 @@ namespace
 				}
 				Check(faDiff < 1e-6f, "ArmClearanceController preserves forearm local rotation 100% verbatim");
 			}
+
+			// 11. UE 5.8 M_Relaxed_{Walk,Run}_Pose_Lean_{Base,L,R,F,B} real MMLP additive library test:
+			{
+				const std::filesystem::path mmlpPath = db.rootDir / "holstered_leans.mmlp";
+				AdditiveLeanLibrary leanLib;
+				std::string leanErr;
+				Check(leanLib.LoadFromFile(mmlpPath, leanErr), "Loads real retargeted holstered_leans.mmlp cleanly");
+
+				std::vector<std::string> skelNames;
+				const auto rawNames = lib.skeleton->joint_names();
+				skelNames.reserve(rawNames.size());
+				for (const char* s : rawNames) skelNames.emplace_back(s);
+				const std::size_t boundBones = leanLib.BindSkeleton(skelNames);
+				Check(boundBones == 16 && leanLib.IsReady(), "Binds all 16 Starfield upper-body bones in holstered_leans.mmlp");
+
+				// 11a. Zero lean (0, 0) is a bit-exact no-op on every joint!
+				{
+					auto p0 = basePose;
+					leanLib.ApplyToPose(p0, byName["com"], 0.0f, 0.0f, 1.0f);
+					float maxDiff = 0.0f;
+					for (std::size_t i = 0; i < p0.size(); ++i) {
+						for (int k = 0; k < 4; ++k) maxDiff = std::max(maxDiff, std::abs(p0[i].rot[k] - basePose[i].rot[k]));
+					}
+					Check(maxDiff < 1e-6f, "AdditiveLeanLibrary (0,0) leaves pose bit-exact untouched");
+				}
+
+				// 11b. Full Run_R bank via AdditiveLeanAndLookController: chest banks right (+X),
+				//      shoulders dip asymmetrically, and L/R feet move 0.0000 mm (FootLockIK untouched)!
+				{
+					const UpperBodyChainIndices ub{
+						byName["com"], byName["c_hips"],
+						{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] },
+						{ byName["c_neck"], byName["c_neck1"], byName["c_head"] }
+					};
+					const LegFkSnapshot baseL = ComputeLegFk(basePose, left);
+					const LegFkSnapshot baseR = ComputeLegFk(basePose, right);
+
+					auto evalJointPos = [&](const std::vector<InertialPoseJoint>& a_p, const std::vector<int>& a_chain) {
+						Vec3 pos{ a_p[byName["com"]].pos[0], a_p[byName["com"]].pos[1], a_p[byName["com"]].pos[2] };
+						float rot[4];
+						for (int k = 0; k < 4; ++k) rot[k] = a_p[byName["com"]].rot[k];
+						for (int j : a_chain) {
+							const Vec3 lp{ a_p[j].pos[0], a_p[j].pos[1], a_p[j].pos[2] };
+							pos = pos + ik_detail::QuatRotate(rot, lp);
+							float nr[4];
+							detail::QuatMul(rot, a_p[j].rot, nr);
+							for (int k = 0; k < 4; ++k) rot[k] = nr[k];
+						}
+						return pos;
+					};
+					const std::vector<int> chestChain{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] };
+					const std::vector<int> lShChain{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"], byName["l_clavicle"], byName["l_biceps"] };
+					const std::vector<int> rShChain{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"], byName["r_clavicle"], byName["r_biceps"] };
+					const Vec3 baseChest = evalJointPos(basePose, chestChain);
+					const Vec3 baseLSh = evalJointPos(basePose, lShChain);
+					const Vec3 baseRSh = evalJointPos(basePose, rShChain);
+
+					AdditiveLeanAndLookController llMocapRun;
+					auto pRun = basePose;
+					float hRun = 0.0f;
+					for (int s = 0; s < 35; ++s) {
+						pRun = basePose;
+						hRun += 2.0f / 60.0f;  // steady right curve @ 4.25 m/s
+						llMocapRun.UpdateAndApply(pRun, ub, hRun, std::sin(hRun) * 4.25f, std::cos(hRun) * 4.25f,
+							hRun, 0.0f, hRun, true, 1.0f / 60.0f, {}, &leanLib);
+					}
+					const Vec3 runChest = evalJointPos(pRun, chestChain);
+					const Vec3 runLSh = evalJointPos(pRun, lShChain);
+					const Vec3 runRSh = evalJointPos(pRun, rShChain);
+					const LegFkSnapshot runL = ComputeLegFk(pRun, left);
+					const LegFkSnapshot runR = ComputeLegFk(pRun, right);
+					const float footMoveMm = std::max(Length(runL.footPos - baseL.footPos), Length(runR.footPos - baseR.footPos)) * 1000.0f;
+					const float rShoulderDropCm = (runRSh.z - baseRSh.z) * 100.0f;
+					const float lShoulderLiftCm = (runLSh.z - baseLSh.z) * 100.0f;
+
+					// Compare Walk curve (1.70 m/s, same angular rate): should be noticeably gentler than Run!
+					AdditiveLeanAndLookController llMocapWalk;
+					auto pWalk = basePose;
+					float hWalk = 0.0f;
+					for (int s = 0; s < 35; ++s) {
+						pWalk = basePose;
+						hWalk += 2.0f / 60.0f;
+						llMocapWalk.UpdateAndApply(pWalk, ub, hWalk, std::sin(hWalk) * 1.70f, std::cos(hWalk) * 1.70f,
+							hWalk, 0.0f, hWalk, true, 1.0f / 60.0f, {}, &leanLib);
+					}
+					const Vec3 walkChest = evalJointPos(pWalk, chestChain);
+					const float runBankXCm = (runChest.x - baseChest.x) * 100.0f;
+					const float walkBankXCm = (walkChest.x - baseChest.x) * 100.0f;
+					std::printf("  Mocap Lean (right curve): Run chest dX=%+.1fcm (R_sh=%+.1fcm L_sh=%+.1fcm) Walk dX=%+.1fcm footDrift=%.4fmm\n",
+						runBankXCm, rShoulderDropCm, lShoulderLiftCm, walkBankXCm, footMoveMm);
+					Check(runBankXCm > 3.0f, "Mocap Run_Lean_R banks torso cleanly right (+X)");
+					Check(rShoulderDropCm < -1.5f && lShoulderLiftCm > 1.0f,
+						"Mocap Run_Lean_R drops inside (right) shoulder and lifts outside (left) shoulder naturally");
+					Check(walkBankXCm > 0.5f && walkBankXCm < runBankXCm * 0.70f,
+						"Mocap Walk_Lean_R provides gentler banking than Run_Lean_R");
+					Check(footMoveMm < 1e-3f, "Mocap additive leans leave L/R foot positions 100% untouched (0.000 mm)");
+				}
+			}
 		}
 	}
 }

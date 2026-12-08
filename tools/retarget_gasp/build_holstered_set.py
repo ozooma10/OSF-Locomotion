@@ -13,10 +13,13 @@ from pathlib import Path
 from typing import List, Tuple
 
 from retarget_starfield import (
+    LEAN_POSE_SLOTS,
     RetargetedClip,
+    compute_mesh_space_lean_deltas,
     load_starfield_rig,
     retarget_clip,
     write_glb,
+    write_lean_poses_mmlp,
     write_mmdb,
 )
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
@@ -159,12 +162,60 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Crouch/M_Relaxed_Crouch_Turn_180_R_Rfoot.uasset", False),
 ]
 
+# UE 5.8 GASP AAT_RotationOffsetMeshSpace additive lean pose sets (BS_Relaxed_{Walk,Run}_Leans).
+HOLSTERED_LEAN_SETS = (
+    (
+        "Walk",
+        "Poses/M_Relaxed_Walk_Pose_Lean_Base.uasset",
+        {
+            "Walk_L": "Poses/M_Relaxed_Walk_Pose_Lean_L.uasset",
+            "Walk_R": "Poses/M_Relaxed_Walk_Pose_Lean_R.uasset",
+            "Walk_F": "Poses/M_Relaxed_Walk_Pose_Lean_F.uasset",
+            "Walk_B": "Poses/M_Relaxed_Walk_Pose_Lean_B.uasset",
+        },
+    ),
+    (
+        "Run",
+        "Poses/M_Relaxed_Run_Pose_Lean_Base.uasset",
+        {
+            "Run_L": "Poses/M_Relaxed_Run_Pose_Lean_L.uasset",
+            "Run_R": "Poses/M_Relaxed_Run_Pose_Lean_R.uasset",
+            "Run_F": "Poses/M_Relaxed_Run_Pose_Lean_F.uasset",
+            "Run_B": "Poses/M_Relaxed_Run_Pose_Lean_B.uasset",
+        },
+    ),
+)
+
+
+def build_lean_library(vault: Path, uefn_sk, sf_rig, out_mmlp: Path) -> bool:
+    pose_deltas = {}
+    for gait, base_rel, dirs in HOLSTERED_LEAN_SETS:
+        base_path = vault / "Animations" / base_rel
+        if not base_path.is_file():
+            print(f"WARN: missing lean base {base_path}, skipping MMLP", file=sys.stderr)
+            return False
+        base_sf = retarget_clip(load_gasp_clip(base_path, uefn_sk), uefn_sk, sf_rig, is_loop=False)
+        for slot_name, pose_rel in dirs.items():
+            pose_path = vault / "Animations" / pose_rel
+            if not pose_path.is_file():
+                print(f"WARN: missing lean pose {pose_path}, skipping MMLP", file=sys.stderr)
+                return False
+            pose_sf = retarget_clip(load_gasp_clip(pose_path, uefn_sk), uefn_sk, sf_rig, is_loop=False)
+            pose_deltas[slot_name] = compute_mesh_space_lean_deltas(pose_sf, base_sf, sf_rig)
+    write_lean_poses_mmlp(pose_deltas, out_mmlp)
+    print(
+        f"Built {len(LEAN_POSE_SLOTS)} additive lean poses -> {out_mmlp} "
+        f"({out_mmlp.stat().st_size} bytes)"
+    )
+    return True
+
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build Starfield GLB + .mmdb from Epic GASP VaultCache.")
+    ap = argparse.ArgumentParser(description="Build Starfield GLB + .mmdb + .mmlp from Epic GASP VaultCache.")
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
     ap.add_argument("--rig", type=Path, default=DEFAULT_RIG)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    ap.add_argument("--leans-only", action="store_true", help="Only build holstered_leans.mmlp (skip .glb/.mmdb)")
     args = ap.parse_args()
 
     sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"
@@ -178,6 +229,9 @@ def main() -> int:
     uefn_sk = load_uefn_skeleton(sk_path)
     sf_rig = load_starfield_rig(args.rig)
     print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
+
+    if args.leans_only:
+        return 0 if build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp") else 1
 
     clips_dir = args.out / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
@@ -210,6 +264,7 @@ def main() -> int:
         f"\nBuilt {len(built)} clips ({total_frames} total frames) -> {mmdb_path} "
         f"({mmdb_path.stat().st_size / 1024.0:.1f} KB)"
     )
+    build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp")
     return 0
 
 

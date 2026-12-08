@@ -1352,3 +1352,89 @@ def write_mmdb(clips: List[Tuple[RetargetedClip, str]], out_mmdb: str | Path, ou
             "totalFrames": total_frames,
             "clips": summary_clips,
         }, indent=2), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# UE 5.8 AAT_RotationOffsetMeshSpace Additive Lean Pose Table (.mmlp v1)
+# ---------------------------------------------------------------------------
+
+MMLP_MAGIC = b"MMLP"
+MMLP_VERSION = 1
+
+# Topological parent-first upper-body bone table rooted directly under COM.
+# Lower-body bones (COM, C_Hips, L/R legs & feet) are intentionally omitted so
+# Foot-Lock IK, Terrain IK, and OrientationWarping stay 100% undisturbed.
+# Each entry: (starfield_bone_name, parent_entry_index_or_-1_for_COM).
+LEAN_BONE_SPEC: Tuple[Tuple[str, int], ...] = (
+    ("C_Waist", -1),
+    ("C_Spine", -1),
+    ("C_Spine1", 1),
+    ("C_Spine2", 2),
+    ("C_Chest", 3),
+    ("C_Neck", 4),
+    ("C_Neck1", 5),
+    ("C_Head", 6),
+    ("L_Clavicle", 4),
+    ("L_Biceps", 8),
+    ("L_Forearm", 9),
+    ("L_Wrist", 10),
+    ("R_Clavicle", 4),
+    ("R_Biceps", 12),
+    ("R_Forearm", 13),
+    ("R_Wrist", 14),
+)
+
+LEAN_POSE_SLOTS: Tuple[str, ...] = (
+    "Walk_L", "Walk_R", "Walk_F", "Walk_B",
+    "Run_L", "Run_R", "Run_F", "Run_B",
+)
+
+
+def _fk_world_rotations(local_rots: List[Quat], sf_rig: StarfieldRig) -> List[Quat]:
+    wr: List[Quat] = [(0.0, 0.0, 0.0, 1.0)] * len(sf_rig.bones)
+    for i, b in enumerate(sf_rig.bones):
+        wr[i] = local_rots[i] if b.parent < 0 else q_mul(wr[b.parent], local_rots[i])
+    return wr
+
+
+def compute_mesh_space_lean_deltas(
+    pose_clip: RetargetedClip,
+    base_clip: RetargetedClip,
+    sf_rig: StarfieldRig,
+) -> List[Quat]:
+    """Computes UE 5.8 AAT_RotationOffsetMeshSpace additive deltas (pose * inv(base))
+    in Starfield RH actor space for every bone in LEAN_BONE_SPEC, canonicalized with w >= 0."""
+    pose_wr = _fk_world_rotations(pose_clip.sf_local_rot[0], sf_rig)
+    base_wr = _fk_world_rotations(base_clip.sf_local_rot[0], sf_rig)
+    deltas: List[Quat] = []
+    for bone_name, _parent_entry in LEAN_BONE_SPEC:
+        bi = sf_rig.name_to_idx[bone_name]
+        dq = q_norm(q_mul(pose_wr[bi], q_conj(base_wr[bi])))
+        if dq[3] < 0.0:
+            dq = (-dq[0], -dq[1], -dq[2], -dq[3])
+        deltas.append(dq)
+    return deltas
+
+
+def write_lean_poses_mmlp(
+    pose_deltas: Dict[str, List[Quat]],
+    out_mmlp: Path,
+) -> None:
+    """Writes MMLP v1 binary additive lean pose library (8 poses x 16 upper-body bones)."""
+    out_mmlp = Path(out_mmlp)
+    out_mmlp.parent.mkdir(parents=True, exist_ok=True)
+    pose_count = len(LEAN_POSE_SLOTS)
+    bone_count = len(LEAN_BONE_SPEC)
+    for slot in LEAN_POSE_SLOTS:
+        if slot not in pose_deltas or len(pose_deltas[slot]) != bone_count:
+            raise ValueError(f"MMLP missing or invalid pose slot '{slot}'")
+
+    buf = bytearray()
+    buf.extend(struct.pack("<4sIII", MMLP_MAGIC, MMLP_VERSION, pose_count, bone_count))
+    for bone_name, parent_entry in LEAN_BONE_SPEC:
+        buf.extend(_fixed_ascii(bone_name, 32))
+        buf.extend(struct.pack("<i", parent_entry))
+    for slot in LEAN_POSE_SLOTS:
+        for dq in pose_deltas[slot]:
+            buf.extend(struct.pack("<4f", dq[0], dq[1], dq[2], dq[3]))
+    out_mmlp.write_bytes(buf)

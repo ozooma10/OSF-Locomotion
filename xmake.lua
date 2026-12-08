@@ -39,6 +39,7 @@ target("OSF Locomotion")
 
     add_installfiles("assets/gasp_holstered/holstered.mmdb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb.json", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
+    add_installfiles("assets/gasp_holstered/holstered_leans.mmlp", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
     add_installfiles("assets/gasp_holstered/clips/*.glb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered/clips" })
 target_end()
 

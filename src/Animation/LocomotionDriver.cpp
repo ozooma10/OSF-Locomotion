@@ -168,6 +168,7 @@ namespace OSF::Locomotion::Animation
 		Matching::Inertializer         inertializer;
 		OffsetRootBoneController       offsetRoot;
 		OrientationWarper              orientWarper;
+		AdditiveLeanLibrary            leanLib;
 		AdditiveLeanAndLookController  leanAndLook;
 		ArmClearanceController         armClearance;
 		FootLockController             footLock;
@@ -680,6 +681,24 @@ namespace OSF::Locomotion::Animation
 		}
 		_impl->offsetRoot.Reset();
 		_impl->orientWarper.Reset();
+		_impl->leanLib.Clear();
+		{
+			const auto leansPath = a_mmdbPath.parent_path() / "holstered_leans.mmlp";
+			std::string leanErr;
+			if (_impl->leanLib.LoadFromFile(leansPath, leanErr)) {
+				std::vector<std::string> ozzNames;
+				ozzNames.reserve(static_cast<std::size_t>(numJoints));
+				for (int i = 0; i < numJoints; ++i) {
+					ozzNames.emplace_back(names[i]);
+				}
+				const auto bound = _impl->leanLib.BindSkeleton(ozzNames);
+				REX::INFO("[Locomotion] Loaded additive leans '{}' ({} poses, {}/{} upper-body bones bound)",
+					leansPath.filename().string(), AdditiveLeanLibrary::kPoseCount, bound, _impl->leanLib.BoneCount());
+			} else {
+				REX::INFO("[Locomotion] Additive lean poses '{}' not loaded ({}); using procedural banking fallback",
+					leansPath.filename().string(), leanErr);
+			}
+		}
 		_impl->leanAndLook.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
@@ -1535,7 +1554,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// UE 5.8 GASP Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead
-		// (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head + AimOffset equivalent, upper body only).
+		// (real M_Relaxed_{Walk,Run}_Pose_Lean_{L,R,F,B} mesh-space additive poses + 2D AimOffset look-ahead).
 		const float postDesiredWorldYaw = hasMoveInput
 			? desiredWorldYaw
 			: postVisualHeading;
@@ -1549,7 +1568,9 @@ namespace OSF::Locomotion::Animation
 			a_ctx.cameraPitchRad,
 			postDesiredWorldYaw,
 			hasMoveInput,
-			clampedDt);
+			clampedDt,
+			{},
+			_impl->leanLib.IsReady() ? &_impl->leanLib : nullptr);
 
 		// Stage 2c: Adaptive Spacesuit Arm Clearance (leaves clothing 100% at the natural +2.0 deg
 		// baseline while smoothly adding +4.5 deg tapered shoulder abduction + subtle pauldron lift
@@ -1676,11 +1697,12 @@ namespace OSF::Locomotion::Animation
 		} else if (!_impl->loggedRunDiag && query.actualSpeedXY > 3.2f) {
 			_impl->loggedRunDiag = true;
 			_impl->LogPoseSnapshot("FirstSteadyRun", localBuf, a_modelNode);
-			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d bank={:+.1f}d lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
+			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
 				offsetRootCw * 57.29578f,
 				offsetRootPosM * 100.0f,
 				orientWarpCw * 57.29578f,
-				_impl->leanAndLook.BankRollRad() * 57.29578f,
+				_impl->leanAndLook.MocapLeanX(),
+				_impl->leanAndLook.MocapLeanY(),
 				_impl->leanAndLook.LookYawCwRad() * 57.29578f,
 				_impl->leanAndLook.LookPitchRad() * 57.29578f,
 				ikDbg.strideScale,

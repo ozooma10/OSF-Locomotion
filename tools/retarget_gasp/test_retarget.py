@@ -9,16 +9,22 @@ import unittest
 from pathlib import Path
 
 from retarget_starfield import (
+    LEAN_BONE_SPEC,
+    LEAN_POSE_SLOTS,
     MMDB_FRAME_STRIDE,
     MMDB_MAGIC,
     MMDB_VERSION,
+    MMLP_MAGIC,
+    MMLP_VERSION,
     compute_fk,
+    compute_mesh_space_lean_deltas,
     extract_yaw_z,
     load_starfield_rig,
     q_from_vectors,
     q_yaw_z,
     retarget_clip,
     write_glb,
+    write_lean_poses_mmlp,
     write_mmdb,
 )
 from uasset_reader import (
@@ -139,6 +145,55 @@ class GaspIntegrationTests(unittest.TestCase):
         self.assertLess(max(wr_spans), 0.56)
         # Tapered shoulder clearance preserves Idle's organic lateral arm breathing sway (not pinned).
         self.assertGreater(max(l_el_xs) - min(l_el_xs), 0.015)
+
+    def test_pose_lean_mesh_space_deltas_and_mmlp(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        poses_dir = VAULT / "Animations" / "Poses"
+
+        deltas = {}
+        for gait in ("Walk", "Run"):
+            base_sf = retarget_clip(load_gasp_clip(poses_dir / f"M_Relaxed_{gait}_Pose_Lean_Base.uasset", sk), sk, sf)
+            for d in ("L", "R", "F", "B"):
+                c_sf = retarget_clip(load_gasp_clip(poses_dir / f"M_Relaxed_{gait}_Pose_Lean_{d}.uasset", sk), sk, sf)
+                deltas[f"{gait}_{d}"] = compute_mesh_space_lean_deltas(c_sf, base_sf, sf)
+
+        # Verify unit quats with canonical w >= 0 and exact upper-body isolation (no COM/Hips/Legs).
+        bone_names = [n for n, _ in LEAN_BONE_SPEC]
+        for forbidden in ("COM", "C_Hips", "L_Thigh", "R_Thigh", "L_Foot", "R_Foot"):
+            self.assertNotIn(forbidden, bone_names)
+        for slot in LEAN_POSE_SLOTS:
+            self.assertEqual(len(deltas[slot]), len(LEAN_BONE_SPEC))
+            for q in deltas[slot]:
+                self.assertAlmostEqual(sum(c * c for c in q), 1.0, places=5)
+                self.assertGreaterEqual(q[3], 0.0)
+
+        # Verify Run_L and Run_R C_Chest are mirror-symmetric (equal angle, opposite roll Y & yaw Z signs!).
+        chest_i = bone_names.index("C_Chest")
+        qL = deltas["Run_L"][chest_i]
+        qR = deltas["Run_R"][chest_i]
+        self.assertAlmostEqual(qL[3], qR[3], places=3)
+        self.assertLess(qL[1], -0.05)   # Left bank (-Y roll)
+        self.assertGreater(qR[1], 0.05) # Right bank (+Y roll)
+
+        # Verify Run_F / Run_B pitch opposite around X and leave C_Head level!
+        head_i = bone_names.index("C_Head")
+        self.assertLess(deltas["Run_F"][chest_i][0], -0.05)
+        self.assertGreater(deltas["Run_B"][chest_i][0], 0.05)
+        self.assertGreater(deltas["Run_F"][head_i][3], 0.999)
+        self.assertGreater(deltas["Run_B"][head_i][3], 0.999)
+
+        # Verify binary MMLP v1 round-trip layout & byte size.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "test_leans.mmlp"
+            write_lean_poses_mmlp(deltas, out_path)
+            raw = out_path.read_bytes()
+            magic, ver, pcnt, bcnt = struct.unpack_from("<4sIII", raw, 0)
+            self.assertEqual(magic, MMLP_MAGIC)
+            self.assertEqual(ver, MMLP_VERSION)
+            self.assertEqual(pcnt, len(LEAN_POSE_SLOTS))
+            self.assertEqual(bcnt, len(LEAN_BONE_SPEC))
+            self.assertEqual(len(raw), 16 + bcnt * 36 + pcnt * bcnt * 16)
 
 
 if __name__ == "__main__":
