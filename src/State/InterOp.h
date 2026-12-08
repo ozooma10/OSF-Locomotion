@@ -1,9 +1,17 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 
 namespace OSF::Locomotion::State
 {
+	struct OSFPlaybackQuery
+	{
+		std::uint32_t flags = 0u;
+		bool          hasDetailedFlags = false;
+		bool          legacyPlaying = false;
+	};
+
 	class InterOp
 	{
 	public:
@@ -11,8 +19,9 @@ namespace OSF::Locomotion::State
 		static bool IsStridePresent() noexcept;
 		static bool IsOSFAnimationPresent() noexcept;
 
-		// Zero-link dynamic query to OSF Animation.dll (returns false if absent or incompatible).
-		static bool IsOSFScenePlayingOn(RE::Actor* a_actor) noexcept;
+		// Zero-link dynamic query to OSF Animation.dll (returns empty if absent or incompatible).
+		static OSFPlaybackQuery QueryOSFPlaybackOn(RE::Actor* a_actor) noexcept;
+		static bool             IsOSFScenePlayingOn(RE::Actor* a_actor) noexcept;
 
 		// Registers SaveLoadEvent + TESLoadGameEvent sinks so active captures flush cleanly.
 		static void RegisterWorldResetSinks(std::function<void(const char*)> a_onReset);

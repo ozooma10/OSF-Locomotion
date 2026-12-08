@@ -985,7 +985,7 @@ namespace OSF::Locomotion::Animation
 			!a_ctx.input.drawHeld &&
 			!a_ctx.input.jumpHeld &&
 			!a_ctx.input.activateHeld &&
-			!a_ctx.osfSceneActive &&
+			!a_ctx.osfBlocksLocomotion &&
 			!airborne;
 		dirCtrl.SetSneaking(a_ctx.isSneaking);
 		dirCtrl.SetSmoothMoverAllowed(wantsActive);
@@ -1003,7 +1003,7 @@ namespace OSF::Locomotion::Animation
 					a_ctx.input.drawHeld ? "drawKey" :
 					a_ctx.input.jumpHeld ? "jumpKey" :
 					a_ctx.input.activateHeld ? "activateKey" :
-					a_ctx.osfSceneActive ? "osfScene" :
+					a_ctx.osfBlocksLocomotion ? "osfScene" :
 					a_ctx.inJumpState ? "bInJumpState" :
 					sustainedFallOrBoost ? "sustainedFall" : "airborneCooldown";
 				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, cam={}, ws={}, capZ={:.2f})",

@@ -30,10 +30,12 @@ namespace OSF::Locomotion::State
 		};
 
 		using RequestSceneAPI_t = IOSFSceneAPIPrefix* (*)(std::uint32_t);
+		using GetActorPlaybackFlagsV1_t = std::uint32_t (__cdecl *)(RE::Actor*) noexcept;
 
-		std::atomic_bool                     g_stridePresent{ false };
-		std::atomic_bool                     g_osfPresent{ false };
-		std::atomic<IOSFSceneAPIPrefix*>     g_osfApi{ nullptr };
+		std::atomic_bool                       g_stridePresent{ false };
+		std::atomic_bool                       g_osfPresent{ false };
+		std::atomic<IOSFSceneAPIPrefix*>       g_osfApi{ nullptr };
+		std::atomic<GetActorPlaybackFlagsV1_t> g_osfPlaybackFlagsFn{ nullptr };
 		std::mutex                           g_resetLock;
 		std::function<void(const char*)>     g_onReset;
 
@@ -110,12 +112,17 @@ namespace OSF::Locomotion::State
 					g_osfApi.store(api, std::memory_order_release);
 				}
 			}
+			if (const auto flagsFn = reinterpret_cast<GetActorPlaybackFlagsV1_t>(
+					REX::W32::GetProcAddress(osfMod, "OSF_GetActorPlaybackFlagsV1"))) {
+				g_osfPlaybackFlagsFn.store(flagsFn, std::memory_order_release);
+			}
 		}
 
-		REX::INFO("[Boot] Sibling check — Stride (DyMC.dll): {}, OSF Animation: {} (SceneAPI v2: {})",
+		REX::INFO("[Boot] Sibling check — Stride (DyMC.dll): {}, OSF Animation: {} (SceneAPI v2: {}, PlaybackFlagsV1: {})",
 			g_stridePresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT",
 			g_osfPresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT",
-			g_osfApi.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE");
+			g_osfApi.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE",
+			g_osfPlaybackFlagsFn.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE");
 	}
 
 	bool InterOp::IsStridePresent() noexcept
@@ -128,16 +135,38 @@ namespace OSF::Locomotion::State
 		return g_osfPresent.load(std::memory_order_relaxed);
 	}
 
+	OSFPlaybackQuery InterOp::QueryOSFPlaybackOn(RE::Actor* a_actor) noexcept
+	{
+		if (!a_actor) return {};
+		if (const auto flagsFn = g_osfPlaybackFlagsFn.load(std::memory_order_acquire)) {
+			try {
+				const auto flags = flagsFn(a_actor);
+				return {
+					.flags = flags,
+					.hasDetailedFlags = true,
+					.legacyPlaying = (flags & 1u) != 0u,
+				};
+			} catch (...) {
+				return {};
+			}
+		}
+		auto* api = g_osfApi.load(std::memory_order_acquire);
+		if (!api) return {};
+		try {
+			return {
+				.flags = 0u,
+				.hasDetailedFlags = false,
+				.legacyPlaying = api->IsPlaying(a_actor),
+			};
+		} catch (...) {
+			return {};
+		}
+	}
+
 	bool InterOp::IsOSFScenePlayingOn(RE::Actor* a_actor) noexcept
 	{
-		if (!a_actor) return false;
-		auto* api = g_osfApi.load(std::memory_order_acquire);
-		if (!api) return false;
-		try {
-			return api->IsPlaying(a_actor);
-		} catch (...) {
-			return false;
-		}
+		const auto q = QueryOSFPlaybackOn(a_actor);
+		return q.legacyPlaying;
 	}
 
 	void InterOp::RegisterWorldResetSinks(std::function<void(const char*)> a_onReset)

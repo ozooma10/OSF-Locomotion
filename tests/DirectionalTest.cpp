@@ -272,6 +272,48 @@ namespace
 			"OSF followActor scene with live engine movement speed allows 360 walking");
 		Check(!IsOsfSceneMovementLocked(false, 0.0f),
 			"Normal gameplay outside OSF scenes is never movement-locked");
+
+		// 6. Detailed OSF_GetActorPlaybackFlagsV1 classification keeps GASP locomotion & SmoothMover
+		//    running underneath 3P unanchored, unlocked upper-body/arm overlays (Suit Protocol) while
+		//    still yielding cleanly to full-body, lowerBody, anchored, or input-locked scenes.
+		{
+			const auto idle = EvaluateOsfPlayback(OsfPlaybackFlags::kNone, true, false, 0.0f);
+			Check(!idle.playing && !idle.blocksLocomotion && !idle.locksMovement,
+				"Detailed idle flags leave locomotion and movement unlocked");
+
+			const auto suitOverlay = EvaluateOsfPlayback(OsfPlaybackFlags::kPlaying, true, true, 0.0f);
+			Check(suitOverlay.playing && !suitOverlay.blocksLocomotion && !suitOverlay.locksMovement,
+				"Suit Protocol 3P upperBody/rightArm followActor overlay keeps locomotion + SmoothMover active even at standstill");
+
+			const auto fullBodyFollow = EvaluateOsfPlayback(
+				OsfPlaybackFlags::kPlaying | OsfPlaybackFlags::kDrivesLowerBody, true, true, 2.0f);
+			Check(fullBodyFollow.playing && fullBodyFollow.blocksLocomotion && !fullBodyFollow.locksMovement,
+				"Full-body or lowerBody followActor scene yields locomotion without falsely locking input");
+
+			const auto anchoredUpper = EvaluateOsfPlayback(
+				OsfPlaybackFlags::kPlaying | OsfPlaybackFlags::kAnchored, true, true, 0.0f);
+			Check(anchoredUpper.playing && anchoredUpper.blocksLocomotion && !anchoredUpper.locksMovement,
+				"Anchored scene yields locomotion even when upper-body masked");
+
+			const auto lockedScene = EvaluateOsfPlayback(
+				OsfPlaybackFlags::kPlaying | OsfPlaybackFlags::kAnchored |
+				OsfPlaybackFlags::kDrivesLowerBody | OsfPlaybackFlags::kLocksPlayerInput,
+				true, true, 2.0f);
+			Check(lockedScene.playing && lockedScene.blocksLocomotion && lockedScene.locksMovement,
+				"Input-locked OSF scene yields locomotion and locks movement regardless of speed");
+
+			const auto prepLock = EvaluateOsfPlayback(OsfPlaybackFlags::kLocksPlayerInput, true, false, 0.0f);
+			Check(!prepLock.playing && prepLock.blocksLocomotion && prepLock.locksMovement,
+				"Standalone or pre-start OSF input lock blocks locomotion and movement");
+
+			const auto legacyFallback = EvaluateOsfPlayback(OsfPlaybackFlags::kNone, false, true, 0.0f);
+			Check(legacyFallback.playing && legacyFallback.blocksLocomotion && legacyFallback.locksMovement,
+				"Older OSF Animation without PlaybackFlagsV1 falls back conservatively to yielding");
+
+			const auto legacyMoving = EvaluateOsfPlayback(OsfPlaybackFlags::kNone, false, true, 1.5f);
+			Check(legacyMoving.playing && legacyMoving.blocksLocomotion && !legacyMoving.locksMovement,
+				"Older OSF Animation fallback still allows 360 yaw redirection when engine reports live speed");
+		}
 	}
 
 	void TestSmoothMoverMouseSweepPast180AndExitAlignment()

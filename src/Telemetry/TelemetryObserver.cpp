@@ -463,7 +463,10 @@ namespace OSF::Locomotion::Telemetry
 				const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
 				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
 			}
-			const bool osfSceneActive = State::InterOp::IsOSFScenePlayingOn(player);
+			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
+			const auto osfDecision = Movement::EvaluateOsfPlayback(
+				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
+			const bool osfSceneActive = osfDecision.playing;
 
 			std::int32_t gvIsFirstPerson = -1;
 			bool inJumpState = false;
@@ -507,7 +510,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
 				ctx.isWearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
-				ctx.osfSceneActive = osfSceneActive;
+				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;
 				ctx.hasPreRoot = preRoot.has_value();
 				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
 				ctx.player = player;

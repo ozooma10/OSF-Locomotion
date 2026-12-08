@@ -38,7 +38,7 @@ namespace OSF::Locomotion::Animation
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
 		bool              isWearingSpacesuit = false;
-		bool              osfSceneActive = false;
+		bool              osfBlocksLocomotion = false;
 		bool              hasPreRoot = false;
 		bool              terrainProbeAllowed = false;
 		RE::PlayerCharacter* player = nullptr;

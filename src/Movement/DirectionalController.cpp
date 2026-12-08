@@ -377,7 +377,10 @@ namespace OSF::Locomotion::Movement
 			const bool inThirdPersonNow = cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
 			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 			const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
-			const bool osfScene = player && State::InterOp::IsOSFScenePlayingOn(player);
+			const auto osfQuery = player ? State::InterOp::QueryOSFPlaybackOn(player) : State::OSFPlaybackQuery{};
+			const auto osfDecision = EvaluateOsfPlayback(
+				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
+			const bool osfScene = osfDecision.playing;
 			const bool holstered = player && IsPlayerHolstered(player, input);
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = g_enabled.load(std::memory_order_relaxed),
@@ -390,7 +393,7 @@ namespace OSF::Locomotion::Movement
 			const bool activeNow = gate.active;
 
 			g_osfScenePlaying.store(osfScene, std::memory_order_relaxed);
-			if (!osfScene) {
+			if (!osfDecision.locksMovement && !osfScene) {
 				g_osfMovementLocked.store(false, std::memory_order_relaxed);
 			}
 
@@ -647,13 +650,15 @@ namespace OSF::Locomotion::Movement
 			g_sprinting.store(sprinting, std::memory_order_relaxed);
 			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
-			const bool osfScene = State::InterOp::IsOSFScenePlayingOn(player);
-			const bool osfMoveLocked = IsOsfSceneMovementLocked(osfScene, vanillaOutSpeed);
-			g_osfScenePlaying.store(osfScene, std::memory_order_relaxed);
+			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
+			const auto osfDecision = EvaluateOsfPlayback(
+				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying, vanillaOutSpeed);
+			const bool osfMoveLocked = osfDecision.locksMovement;
+			g_osfScenePlaying.store(osfDecision.playing, std::memory_order_relaxed);
 			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
 
 			const bool smoothAllowed =
-				!osfScene &&
+				!osfDecision.blocksLocomotion &&
 				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
 				!input.jumpHeld && !input.activateHeld;
 

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace OSF::Locomotion::Movement
 {
@@ -90,6 +91,55 @@ namespace OSF::Locomotion::Movement
 	[[nodiscard]] inline bool IsOsfSceneMovementLocked(bool a_osfScenePlaying, float a_vanillaOutSpeed) noexcept
 	{
 		return a_osfScenePlaying && (a_vanillaOutSpeed <= 1e-4f);
+	}
+
+	// Mirrors OSF::API::ActorPlaybackFlags (OSF_GetActorPlaybackFlagsV1) without any link/header dependency.
+	namespace OsfPlaybackFlags
+	{
+		inline constexpr std::uint32_t kNone             = 0u;
+		inline constexpr std::uint32_t kPlaying          = 1u << 0;  // live, non-faded-out playback graph exists
+		inline constexpr std::uint32_t kFirstPerson      = 1u << 1;  // targets the 1P viewmodel skeleton
+		inline constexpr std::uint32_t kAnchored         = 1u << 2;  // root-pinned to a world/furniture anchor
+		inline constexpr std::uint32_t kDrivesLowerBody  = 1u << 3;  // full-body, lowerBody mask, or retiring lower-body crossfade
+		inline constexpr std::uint32_t kLocksPlayerInput = 1u << 4;  // OSF player input lock is active for the player
+	}
+
+	struct OsfPlaybackDecision
+	{
+		bool playing = false;           // any live OSF Animation playback on actor
+		bool blocksLocomotion = false;  // true -> yield LocomotionDriver + SmoothMover
+		bool locksMovement = false;     // true -> emit zero yawVel and never rewrite ArbiterSetDelta
+	};
+
+	// Classifies an active OSF Animation playback for locomotion coexistence:
+	//   - Unanchored, unlocked 3P upper-body/arm overlays (e.g. Suit Protocol helmet animations)
+	//     leave blocksLocomotion=false so GASP locomotion + SmoothMover stay active underneath while
+	//     OSF Animation layers its masked bones on top in the chained BGSModelNode::Update hook.
+	//   - Full-body, lowerBody, anchored, or input-locked scenes yield locomotion cleanly.
+	//   - Older OSF Animation builds without OSF_GetActorPlaybackFlagsV1 fall back conservatively to
+	//     yielding whenever legacy IsPlaying() is true.
+	[[nodiscard]] inline OsfPlaybackDecision EvaluateOsfPlayback(
+		std::uint32_t a_flags,
+		bool          a_hasDetailedFlags,
+		bool          a_legacyPlaying,
+		float         a_vanillaOutSpeed = 1.0f) noexcept
+	{
+		if (a_hasDetailedFlags) {
+			const bool playing = (a_flags & OsfPlaybackFlags::kPlaying) != 0u;
+			const bool anchored = (a_flags & OsfPlaybackFlags::kAnchored) != 0u;
+			const bool drivesLowerBody = (a_flags & OsfPlaybackFlags::kDrivesLowerBody) != 0u;
+			const bool locksInput = (a_flags & OsfPlaybackFlags::kLocksPlayerInput) != 0u;
+			return {
+				.playing = playing,
+				.blocksLocomotion = anchored || drivesLowerBody || locksInput,
+				.locksMovement = locksInput,
+			};
+		}
+		return {
+			.playing = a_legacyPlaying,
+			.blocksLocomotion = a_legacyPlaying,
+			.locksMovement = IsOsfSceneMovementLocked(a_legacyPlaying, a_vanillaOutSpeed),
+		};
 	}
 
 	// Rotates camera-space input (a_rawX, a_rawY) into actor-local space given the difference
