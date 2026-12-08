@@ -1,0 +1,582 @@
+#pragma once
+
+// Engine-free UE 5.8 GASP-style pose warping modules:
+//   1. OffsetRootBoneController (AnimNode_OffsetRootBone equivalent):
+//      Decouples visual mesh root yaw (COM yaw) from capsule heading so turns, 180-deg pivots,
+//      and reface starts rotate with the mocap clip's authored rootYawRate around the planted foot,
+//      rather than spinning mechanically with capsule angular velocity.
+//   2. OrientationWarper (AnimNode_OrientationWarping equivalent):
+//      Aligns lower-body stride direction (COM/legs) toward actual capsule travel direction relative
+//      to the clip's authored root-motion travel direction, while counter-rotating the spine chain
+//      in actor-space +Z so torso/head remain naturally oriented.
+//
+// Coordinate conventions (Starfield RH Z-up):
+//   - Actor-local +Y = forward, +X = right, +Z = up.
+//   - Starfield heading H is CLOCKWISE from +Y: forward(H) = (sin H, cos H).
+//   - RH quaternion q_z(theta) = (0, 0, sin(theta/2), cos(theta/2)) rotates CCW (+Z).
+//     Therefore a CLOCKWISE heading offset `yawCw` corresponds to RH Z-angle `-yawCw`.
+//   - retarget_starfield.py stores MmdbFrame::rootYawRate as CCW rad/s (+Z):
+//     left turn => rootYawRate > 0 => clipDeltaHeadingCw = -rootYawRate * playRate * dt < 0.
+
+#include "Matching/Inertializer.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+namespace OSF::Locomotion::Animation
+{
+	namespace warp_detail
+	{
+		inline constexpr float kPi = 3.14159265358979323846f;
+		inline constexpr float kTwoPi = 6.28318530717958647692f;
+		inline constexpr float kLn2 = 0.69314718056f;
+
+		[[nodiscard]] inline float WrapPi(float a_rad) noexcept
+		{
+			float r = std::fmod(a_rad + kPi, kTwoPi);
+			if (r < 0.0f) r += kTwoPi;
+			return r - kPi;
+		}
+
+		[[nodiscard]] inline float Wrap2Pi(float a_rad) noexcept
+		{
+			float r = std::fmod(a_rad, kTwoPi);
+			if (r < 0.0f) r += kTwoPi;
+			return r;
+		}
+
+		// Unit quaternion rotating by `a_angleCcwRad` counter-clockwise around +Z.
+		inline void QuatYawZ(float a_angleCcwRad, float a_out[4]) noexcept
+		{
+			const float h = 0.5f * a_angleCcwRad;
+			a_out[0] = 0.0f;
+			a_out[1] = 0.0f;
+			a_out[2] = std::sin(h);
+			a_out[3] = std::cos(h);
+		}
+
+		// Unit quaternion rotating by `a_angleRad` around +X (right axis):
+		// Negative angle pitches +Z (up) toward +Y (forward); positive leans back.
+		inline void QuatPitchX(float a_angleRad, float a_out[4]) noexcept
+		{
+			const float h = 0.5f * a_angleRad;
+			a_out[0] = std::sin(h);
+			a_out[1] = 0.0f;
+			a_out[2] = 0.0f;
+			a_out[3] = std::cos(h);
+		}
+
+		// Unit quaternion rotating by `a_angleRad` around +Y (forward axis):
+		// Positive angle banks +Z (up) toward +X (right); negative banks left.
+		inline void QuatRollY(float a_angleRad, float a_out[4]) noexcept
+		{
+			const float h = 0.5f * a_angleRad;
+			a_out[0] = 0.0f;
+			a_out[1] = std::sin(h);
+			a_out[2] = 0.0f;
+			a_out[3] = std::cos(h);
+		}
+
+		inline void DecayCriticallyDamped(float& x, float& v, float a_halfLife, float a_dt) noexcept
+		{
+			const float y = (2.0f * kLn2) / std::max(0.01f, a_halfLife);
+			const float j1 = v + x * y;
+			const float e = std::exp(-y * a_dt);
+			x = e * (x + j1 * a_dt);
+			v = e * (v - j1 * y * a_dt);
+		}
+
+		inline void RotateXY(float a_angleCcwRad, float a_ioPos[3]) noexcept
+		{
+			const float c = std::cos(a_angleCcwRad);
+			const float s = std::sin(a_angleCcwRad);
+			const float x = a_ioPos[0];
+			const float y = a_ioPos[1];
+			a_ioPos[0] = x * c - y * s;
+			a_ioPos[1] = x * s + y * c;
+		}
+
+		// Soft saturation: linear near 0, smoothly approaches +/-a_limit without a hard wall kink.
+		[[nodiscard]] inline float SoftClamp(float a_val, float a_limit) noexcept
+		{
+			if (a_limit <= 1e-4f) return 0.0f;
+			return a_limit * std::tanh(a_val / a_limit);
+		}
+	}
+
+	enum class OffsetRootMode : std::uint8_t
+	{
+		kInterpolate = 0,  // Cruise/stop: smoothly bleed offset back toward capsule heading
+		kAccumulate = 1,   // Turns/pivots/starts/idle: follow clip's rootYawRate, absorb capsule delta
+	};
+
+	class OffsetRootBoneController
+	{
+	public:
+		struct Config
+		{
+			float maxOffsetTurnRad = 1.35f;        // ~77 deg max visual offset during 180-deg pivots
+			float maxOffsetNormalRad = 0.78f;      // ~45 deg max visual offset during starts/idle
+			float accumulateHalfLifeSec = 0.26f;   // gentle elastic convergence toward capsule during turns
+			float interpolateHalfLifeSec = 0.11f;  // smooth release back to 0 during straight/curved cruise
+			float idleHalfLifeSec = 0.18f;         // settle cleanly when standing still
+		};
+
+		void Reset() noexcept
+		{
+			_visualYawOffsetCw = 0.0f;
+			_prevCapsuleHeading = 0.0f;
+			_hasPrevHeading = false;
+		}
+
+		void SyncCapsuleHeading(float a_capsuleHeadingRad) noexcept
+		{
+			_prevCapsuleHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			_hasPrevHeading = true;
+		}
+
+		// Advances visual yaw offset (CW rad relative to capsule heading) for this frame.
+		//   a_capsuleHeadingRad : current Starfield actor heading (CW rad)
+		//   a_clipYawRateCcw    : MmdbFrame::rootYawRate (CCW rad/s around +Z)
+		//   a_playRate          : current clip playback speed multiplier
+		//   a_mode              : Accumulate during pivots/turns/starts, Interpolate while cruising
+		//   a_allowWideLimit    : true during 180-deg turns so visual mesh can lead/lag naturally
+		//   a_dt                : smoothed frame delta seconds
+		float Update(
+			float          a_capsuleHeadingRad,
+			float          a_clipYawRateCcw,
+			float          a_playRate,
+			OffsetRootMode a_mode,
+			bool           a_allowWideLimit,
+			float          a_dt,
+			const Config&  a_cfg = {}) noexcept
+		{
+			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			if (!_hasPrevHeading) {
+				_prevCapsuleHeading = curHeading;
+				_hasPrevHeading = true;
+				return _visualYawOffsetCw;
+			}
+
+			const float dCapsuleCw = warp_detail::WrapPi(curHeading - _prevCapsuleHeading);
+			_prevCapsuleHeading = curHeading;
+
+			// Guard against sudden teleports / cutscene snaps (> 60 deg in one frame).
+			if (std::abs(dCapsuleCw) > 1.05f) {
+				_visualYawOffsetCw = 0.0f;
+				return 0.0f;
+			}
+
+			// Clip's authored clockwise heading delta for this frame.
+			const float clipDeltaCw = -a_clipYawRateCcw * a_playRate * dt;
+
+			if (a_mode == OffsetRootMode::kAccumulate) {
+				// Absorb capsule turn and advance visual facing by the mocap clip's authored root yaw.
+				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + clipDeltaCw - dCapsuleCw);
+				const float decay = std::exp(-warp_detail::kLn2 * dt / std::max(0.02f, a_cfg.accumulateHalfLifeSec));
+				_visualYawOffsetCw *= decay;
+				const float limit = a_allowWideLimit ? a_cfg.maxOffsetTurnRad : a_cfg.maxOffsetNormalRad;
+				if (std::abs(_visualYawOffsetCw) > limit * 0.75f) {
+					_visualYawOffsetCw = warp_detail::SoftClamp(_visualYawOffsetCw, limit);
+				}
+			} else {
+				// Cruise/stop (Interpolate mode): track capsule heading cleanly without injecting
+				// artificial drag during continuous mouse-steered curves — just bleed any residual
+				// post-pivot yaw offset smoothly back to 0!
+				const float decay = std::exp(-warp_detail::kLn2 * dt / std::max(0.02f, a_cfg.interpolateHalfLifeSec));
+				_visualYawOffsetCw *= decay;
+				_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -a_cfg.maxOffsetNormalRad, a_cfg.maxOffsetNormalRad);
+				if (std::abs(_visualYawOffsetCw) < 1e-4f) {
+					_visualYawOffsetCw = 0.0f;
+				}
+			}
+			return _visualYawOffsetCw;
+		}
+
+		// Applies visual yaw offset directly to COM (zero steady-state XY COM lag!).
+		void ApplyToPose(std::vector<Matching::InertialPoseJoint>& a_ioPose, int a_comJoint) const noexcept
+		{
+			if (a_comJoint < 0 || static_cast<std::size_t>(a_comJoint) >= a_ioPose.size()) {
+				return;
+			}
+			if (std::abs(_visualYawOffsetCw) >= 1e-5f) {
+				auto& com = a_ioPose[static_cast<std::size_t>(a_comJoint)];
+				const float zAngleCcw = -_visualYawOffsetCw;
+				float qOff[4];
+				warp_detail::QuatYawZ(zAngleCcw, qOff);
+
+				warp_detail::RotateXY(zAngleCcw, com.pos);
+				float newRot[4];
+				Matching::detail::QuatMul(qOff, com.rot, newRot);
+				for (int k = 0; k < 4; ++k) {
+					com.rot[k] = newRot[k];
+				}
+			}
+		}
+
+		[[nodiscard]] float VisualYawOffsetCw() const noexcept { return _visualYawOffsetCw; }
+
+		[[nodiscard]] float VisualWorldHeading(float a_capsuleHeadingRad) const noexcept
+		{
+			return warp_detail::Wrap2Pi(a_capsuleHeadingRad + _visualYawOffsetCw);
+		}
+
+	private:
+		float _visualYawOffsetCw = 0.0f;
+		float _prevCapsuleHeading = 0.0f;
+		bool  _hasPrevHeading = false;
+	};
+
+	struct SpineChainIndices
+	{
+		int com = -1;
+		int hips = -1;
+		std::array<int, 4> spine{ -1, -1, -1, -1 };  // C_Spine, C_Spine1, C_Spine2, C_Chest
+
+		[[nodiscard]] bool Valid() const noexcept
+		{
+			return com >= 0 && hips >= 0 && spine[0] >= 0;
+		}
+	};
+
+	class OrientationWarper
+	{
+	public:
+		struct Config
+		{
+			float minSpeedMps = 0.65f;          // fade orientation warp in smoothly above walk threshold
+			float fullSpeedMps = 1.60f;         // full warp alpha above this speed
+			float maxWarpRad = 0.44f;           // ~25 deg max subtle lower-body orientation warp (no sideways twist)
+			float spineCounterFraction = 0.80f; // counter-rotate spine by 80% so chest/head stay facing target
+			float interpHalfLifeSec = 0.085f;   // silky-smooth lower-body warp tracking without stepiness
+		};
+
+		void Reset() noexcept
+		{
+			_warpAngleCw = 0.0f;
+		}
+
+		// Computes and applies lower-body orientation warping + actor-space Z spine counter-rotation.
+		//   a_actualVelX/Y       : smoothed world capsule velocity (m/s)
+		//   a_visualWorldHeading : capsuleHeading + OffsetRootBone::VisualYawOffsetCw()
+		//   a_clipLocalVelX/Y    : clip's own authored root displacement vector in actor-local space
+		//   a_enableWeight       : [0..1] gate (e.g. attenuated near zero-speed plant apex)
+		float UpdateAndApply(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			const SpineChainIndices&                  a_chain,
+			float                                     a_actualVelX,
+			float                                     a_actualVelY,
+			float                                     a_visualWorldHeading,
+			float                                     a_clipLocalVelX,
+			float                                     a_clipLocalVelY,
+			float                                     a_enableWeight,
+			float                                     a_dt,
+			const Config&                             a_cfg = {}) noexcept
+		{
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float speed = std::hypot(a_actualVelX, a_actualVelY);
+			const float clipDisp = std::hypot(a_clipLocalVelX, a_clipLocalVelY);
+
+			float targetWarpCw = 0.0f;
+			if (a_enableWeight > 0.01f && speed > a_cfg.minSpeedMps && clipDisp > 0.06f) {
+				const float speedAlpha = std::clamp(
+					(speed - a_cfg.minSpeedMps) / std::max(0.05f, a_cfg.fullSpeedMps - a_cfg.minSpeedMps),
+					0.0f, 1.0f);
+				// Starfield CW heading of actual world velocity -> actor-local angle relative to visual facing.
+				const float actualVelYaw = std::atan2(a_actualVelX, a_actualVelY);
+				const float actualLocalCw = warp_detail::WrapPi(actualVelYaw - a_visualWorldHeading);
+				// Clip's authored travel direction in actor-local space (+X right, +Y forward => CW atan2(x, y)).
+				const float clipLocalCw = std::atan2(a_clipLocalVelX, a_clipLocalVelY);
+				const float rawErrCw = warp_detail::WrapPi(actualLocalCw - clipLocalCw);
+
+				// Fade out near exact +-180 deg opposing error so we never snap left/right across the seam.
+				const float absErr = std::abs(rawErrCw);
+				const float seamFade = (absErr > 2.2f)
+					? std::clamp((warp_detail::kPi - absErr) / (warp_detail::kPi - 2.2f), 0.0f, 1.0f)
+					: 1.0f;
+
+				targetWarpCw = std::clamp(rawErrCw, -a_cfg.maxWarpRad, a_cfg.maxWarpRad) *
+				               speedAlpha * seamFade * std::clamp(a_enableWeight, 0.0f, 1.0f);
+			}
+
+			const float alpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.01f, a_cfg.interpHalfLifeSec));
+			_warpAngleCw += (targetWarpCw - _warpAngleCw) * alpha;
+			if (std::abs(_warpAngleCw) < 1e-4f) {
+				_warpAngleCw = 0.0f;
+				return 0.0f;
+			}
+
+			if (!a_chain.Valid() || static_cast<std::size_t>(a_chain.com) >= a_ioPose.size()) {
+				return _warpAngleCw;
+			}
+
+			// Count valid spine bones in chain so counter-rotation distributes evenly across them.
+			int validSpines[4]{};
+			int spineCount = 0;
+			for (int idx : a_chain.spine) {
+				if (idx >= 0 && static_cast<std::size_t>(idx) < a_ioPose.size()) {
+					validSpines[spineCount++] = idx;
+				}
+			}
+
+			// Snapshot pre-warp actor-space world rotations along COM -> C_Hips -> C_Spine..C_Chest.
+			float comW[4];
+			for (int k = 0; k < 4; ++k) comW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
+			float hipsW[4];
+			Matching::detail::QuatMul(comW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, hipsW);
+
+			float oldSpineW[4][4]{};
+			float curW[4]{ hipsW[0], hipsW[1], hipsW[2], hipsW[3] };
+			for (int i = 0; i < spineCount; ++i) {
+				Matching::detail::QuatMul(curW, a_ioPose[static_cast<std::size_t>(validSpines[i])].rot, oldSpineW[i]);
+				for (int k = 0; k < 4; ++k) curW[k] = oldSpineW[i][k];
+			}
+
+			// 1. Rotate COM (pelvis + legs) toward actual travel direction around actor +Z.
+			const float warpCcw = -_warpAngleCw;
+			float qWarp[4];
+			warp_detail::QuatYawZ(warpCcw, qWarp);
+
+			auto& com = a_ioPose[static_cast<std::size_t>(a_chain.com)];
+			warp_detail::RotateXY(warpCcw, com.pos);
+			float newComW[4];
+			Matching::detail::QuatMul(qWarp, comW, newComW);
+			for (int k = 0; k < 4; ++k) com.rot[k] = newComW[k];
+
+			// 2. Counter-rotate spine chain evenly in actor-space +Z so upper torso & head stay facing forward.
+			// After warping COM by `warpCcw`, each spine bone's desired actor-space world rotation is:
+			//   newSpineW[i] = q_z(warpCcw * (1 - spineCounterFraction * (i+1)/spineCount)) * oldSpineW[i]
+			// Because we solve in actor-space +Z and convert back via inv(newParentW), this works
+			// identically regardless of each Starfield spine bone's arbitrary local bind axes!
+			float newParentW[4];
+			Matching::detail::QuatMul(newComW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, newParentW);
+			for (int i = 0; i < spineCount; ++i) {
+				const float frac = static_cast<float>(i + 1) / static_cast<float>(spineCount);
+				const float residualCcw = warpCcw * (1.0f - a_cfg.spineCounterFraction * frac);
+				float qRes[4];
+				warp_detail::QuatYawZ(residualCcw, qRes);
+				float desiredW[4];
+				Matching::detail::QuatMul(qRes, oldSpineW[i], desiredW);
+
+				const float invParent[4]{ -newParentW[0], -newParentW[1], -newParentW[2], newParentW[3] };
+				Matching::detail::QuatMul(invParent, desiredW, a_ioPose[static_cast<std::size_t>(validSpines[i])].rot);
+				for (int k = 0; k < 4; ++k) newParentW[k] = desiredW[k];
+			}
+
+			return _warpAngleCw;
+		}
+
+		[[nodiscard]] float WarpAngleCw() const noexcept { return _warpAngleCw; }
+
+	private:
+		float _warpAngleCw = 0.0f;
+	};
+
+	struct UpperBodyChainIndices
+	{
+		int com = -1;
+		int hips = -1;
+		std::array<int, 4> spine{ -1, -1, -1, -1 };  // C_Spine, C_Spine1, C_Spine2, C_Chest
+		std::array<int, 3> head{ -1, -1, -1 };       // C_Neck, C_Neck1, C_Head
+
+		[[nodiscard]] bool Valid() const noexcept
+		{
+			return com >= 0 && hips >= 0 && spine[0] >= 0;
+		}
+	};
+
+	// UE 5.8 GASP-style Additive Banking/Acceleration Leans (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head)
+	// and smooth Head/Chest Look-Ahead (AimOffset equivalent). Operates strictly in actor-space
+	// above C_Hips so lower-body Foot-Lock IK & Stride Warping are completely unaffected!
+	class AdditiveLeanAndLookController
+	{
+	public:
+		struct Config
+		{
+			float maxBankRollRad = 0.155f;       // ~8.9 deg athletic banking into smooth mouse-steered curves
+			float bankGain = 0.0110f;            // rad per (rad/s * m/s) centripetal turn acceleration
+			float maxAccelPitchRad = 0.070f;     // ~4.0 deg subtle forward lean (M_Relaxed_Run_Start already has authored lean)
+			float maxBrakePitchRad = 0.065f;     // ~3.7 deg subtle brake lean-back (Run_Stop/Turn already have authored lean)
+			float accelPitchGain = 0.0085f;      // rad per (m/s^2)
+			float maxLookYawRad = 0.62f;         // ~35.5 deg smooth head+chest look-ahead
+			float leanHalfLifeSec = 0.095f;      // silky spring inertia on banking & pitch
+			float lookHalfLifeSec = 0.090f;      // responsive yet natural head gaze anticipation
+			float headCounterRollFrac = 0.50f;   // keeps head horizon-level while torso banks (BS_Relaxed_Lean_Head)
+		};
+
+		void Reset() noexcept
+		{
+			_bankRoll = 0.0f;
+			_accelPitch = 0.0f;
+			_lookYawCw = 0.0f;
+			_prevHeading = 0.0f;
+			_prevFwdSpeed = 0.0f;
+			_hasPrev = false;
+		}
+
+		// Updates and applies actor-space banking roll (+Y), accel/brake pitch (+X), and
+		// look-ahead yaw (+Z) across C_Spine..C_Chest and C_Neck..C_Head.
+		void UpdateAndApply(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			const UpperBodyChainIndices&              a_chain,
+			float                                     a_visualWorldHeading,
+			float                                     a_velX,
+			float                                     a_velY,
+			float                                     a_camWorldYaw,
+			float                                     a_desiredWorldYaw,
+			bool                                      a_hasMoveInput,
+			float                                     a_dt,
+			const Config&                             a_cfg = {}) noexcept
+		{
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float speed = std::hypot(a_velX, a_velY);
+			const float fwdSpeed = a_velX * std::sin(a_visualWorldHeading) + a_velY * std::cos(a_visualWorldHeading);
+
+			float targetBank = 0.0f;
+			float targetPitch = 0.0f;
+			float targetLookCw = 0.0f;
+
+			if (_hasPrev && dt > 1e-4f) {
+				const float dH = warp_detail::WrapPi(a_visualWorldHeading - _prevHeading);
+				const float angVelCw = std::clamp(dH / dt, -8.0f, 8.0f);
+				const float fwdAccel = std::clamp((fwdSpeed - _prevFwdSpeed) / dt, -14.0f, 14.0f);
+
+				// 1. Centripetal banking lean into turns (scales smoothly with speed so standing turns never tilt).
+				const float speedFactor = std::clamp((speed - 0.8f) / 3.0f, 0.0f, 1.5f);
+				targetBank = std::clamp(angVelCw * speed * a_cfg.bankGain * speedFactor,
+					-a_cfg.maxBankRollRad, a_cfg.maxBankRollRad);
+
+				// 2. Forward acceleration lean / braking lean-back.
+				const float rawPitch = fwdAccel * a_cfg.accelPitchGain;
+				targetPitch = std::clamp(rawPitch, -a_cfg.maxBrakePitchRad, a_cfg.maxAccelPitchRad);
+			}
+			_prevHeading = a_visualWorldHeading;
+			_prevFwdSpeed = fwdSpeed;
+			_hasPrev = true;
+
+			// 3. Smooth head + upper-chest look-ahead:
+			//    - While moving: anticipate desired travel direction (turns/180s), or gently look toward
+			//      camera when cruising straight & orbiting camera.
+			//    - While standing idle: subtle glance toward camera when camera is within +-105 deg of front.
+			if (a_hasMoveInput) {
+				const float desErrCw = warp_detail::WrapPi(a_desiredWorldYaw - a_visualWorldHeading);
+				const float camErrCw = warp_detail::WrapPi(a_camWorldYaw - a_visualWorldHeading);
+				if (std::abs(desErrCw) > 0.14f) {
+					// Turning/pivoting: look strongly into the turn (fade gracefully near exact 180 deg).
+					const float seamFade = (std::abs(desErrCw) > 2.4f)
+						? std::clamp((warp_detail::kPi - std::abs(desErrCw)) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
+						: 1.0f;
+					targetLookCw = std::clamp(desErrCw * 0.75f, -a_cfg.maxLookYawRad, a_cfg.maxLookYawRad) * seamFade;
+				} else if (std::abs(camErrCw) < 1.85f) {
+					// Cruising straight: gentle natural gaze bias toward camera view.
+					targetLookCw = std::clamp(camErrCw * 0.30f, -0.35f, 0.35f);
+				}
+			} else if (speed < 0.35f) {
+				// Standing idle: subtle glance toward camera forward when in front hemisphere (no owl-neck!).
+				const float camErrCw = warp_detail::WrapPi(a_camWorldYaw - a_visualWorldHeading);
+				const float absCam = std::abs(camErrCw);
+				if (absCam < 1.85f) {
+					const float frontFade = (absCam > 1.20f)
+						? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
+						: 1.0f;
+					targetLookCw = std::clamp(camErrCw * 0.45f, -a_cfg.maxLookYawRad * 0.85f, a_cfg.maxLookYawRad * 0.85f) * frontFade;
+				}
+			}
+
+			const float leanAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, a_cfg.leanHalfLifeSec));
+			const float lookAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, a_cfg.lookHalfLifeSec));
+			_bankRoll += (targetBank - _bankRoll) * leanAlpha;
+			_accelPitch += (targetPitch - _accelPitch) * leanAlpha;
+			_lookYawCw += (targetLookCw - _lookYawCw) * lookAlpha;
+
+			if (!a_chain.Valid() || static_cast<std::size_t>(a_chain.com) >= a_ioPose.size()) {
+				return;
+			}
+			if (std::abs(_bankRoll) < 1e-4f && std::abs(_accelPitch) < 1e-4f && std::abs(_lookYawCw) < 1e-4f) {
+				return;
+			}
+
+			// Snapshot pre-lean actor-space world rotations along COM -> C_Hips -> Spine[0..3] -> Head[0..2].
+			float comW[4];
+			for (int k = 0; k < 4; ++k) comW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
+			float hipsW[4];
+			Matching::detail::QuatMul(comW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, hipsW);
+
+			// Build ordered upper-body chain (up to 4 spine + 3 neck/head bones).
+			int chainIdx[7]{};
+			float spineFrac[7]{};
+			float lookFrac[7]{};
+			float headCounterFrac[7]{};
+			int count = 0;
+
+			constexpr float kSpineW[4]{ 0.22f, 0.48f, 0.76f, 1.00f };
+			constexpr float kSpineLookW[4]{ 0.00f, 0.04f, 0.10f, 0.22f };
+			for (int i = 0; i < 4; ++i) {
+				if (a_chain.spine[i] >= 0 && static_cast<std::size_t>(a_chain.spine[i]) < a_ioPose.size()) {
+					chainIdx[count] = a_chain.spine[i];
+					spineFrac[count] = kSpineW[i];
+					lookFrac[count] = kSpineLookW[i];
+					headCounterFrac[count] = 0.0f;
+					++count;
+				}
+			}
+			constexpr float kHeadLookW[3]{ 0.55f, 0.78f, 1.00f };
+			constexpr float kHeadCounterW[3]{ 0.35f, 0.70f, 1.00f };
+			for (int i = 0; i < 3; ++i) {
+				if (a_chain.head[i] >= 0 && static_cast<std::size_t>(a_chain.head[i]) < a_ioPose.size()) {
+					chainIdx[count] = a_chain.head[i];
+					spineFrac[count] = 1.0f;
+					lookFrac[count] = kHeadLookW[i];
+					headCounterFrac[count] = kHeadCounterW[i];
+					++count;
+				}
+			}
+
+			float oldW[7][4]{};
+			float curW[4]{ hipsW[0], hipsW[1], hipsW[2], hipsW[3] };
+			for (int i = 0; i < count; ++i) {
+				Matching::detail::QuatMul(curW, a_ioPose[static_cast<std::size_t>(chainIdx[i])].rot, oldW[i]);
+				for (int k = 0; k < 4; ++k) curW[k] = oldW[i][k];
+			}
+
+			// Apply cumulative actor-space roll (+Y), pitch (+X), and look-ahead yaw (+Z),
+			// converting cleanly back into each bone's local frame via inv(newParentW).
+			float newParentW[4]{ hipsW[0], hipsW[1], hipsW[2], hipsW[3] };
+			for (int i = 0; i < count; ++i) {
+				const float roll = _bankRoll * (spineFrac[i] - a_cfg.headCounterRollFrac * headCounterFrac[i]);
+				const float pitch = -_accelPitch * (spineFrac[i] - 0.55f * headCounterFrac[i]);
+				const float yawCcw = -_lookYawCw * lookFrac[i];
+
+				float qRoll[4], qPitch[4], qYaw[4], qRP[4], qAdd[4];
+				warp_detail::QuatRollY(roll, qRoll);
+				warp_detail::QuatPitchX(pitch, qPitch);
+				warp_detail::QuatYawZ(yawCcw, qYaw);
+				Matching::detail::QuatMul(qRoll, qPitch, qRP);
+				Matching::detail::QuatMul(qYaw, qRP, qAdd);
+
+				float desiredW[4];
+				Matching::detail::QuatMul(qAdd, oldW[i], desiredW);
+
+				const float invParent[4]{ -newParentW[0], -newParentW[1], -newParentW[2], newParentW[3] };
+				Matching::detail::QuatMul(invParent, desiredW, a_ioPose[static_cast<std::size_t>(chainIdx[i])].rot);
+				for (int k = 0; k < 4; ++k) newParentW[k] = desiredW[k];
+			}
+		}
+
+		[[nodiscard]] float BankRollRad() const noexcept { return _bankRoll; }
+		[[nodiscard]] float AccelPitchRad() const noexcept { return _accelPitch; }
+		[[nodiscard]] float LookYawCwRad() const noexcept { return _lookYawCw; }
+
+	private:
+		float _bankRoll = 0.0f;
+		float _accelPitch = 0.0f;
+		float _lookYawCw = 0.0f;
+		float _prevHeading = 0.0f;
+		float _prevFwdSpeed = 0.0f;
+		bool  _hasPrev = false;
+	};
+}
