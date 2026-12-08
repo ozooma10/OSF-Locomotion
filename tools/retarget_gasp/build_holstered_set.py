@@ -131,6 +131,32 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Walk/M_Relaxed_Walk_Slope_down_Loop_F.uasset", True),
     ("Run/M_Relaxed_Run_Slope_up_Loop_F.uasset", True),
     ("Run/M_Relaxed_Run_Slope_down_Loop_F.uasset", True),
+
+    # Crouch / Sneak Locomotion (Idle + Stand<->Crouch Transitions + Forward Loop/Starts/Stops/Turns)
+    ("Idle/M_Neutral_Crouch_Idle_Loop.uasset", True),
+    ("Crouch/M_Relaxed_Transition_Stand_to_Crouch.uasset", False),
+    ("Crouch/M_Relaxed_Transition_Crouch_to_Stand.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Loop_F.uasset", True),
+    ("Crouch/M_Relaxed_Crouch_Start_F_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Start_F_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_090_L_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_090_L_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_090_R_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_090_R_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_180_L_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_180_L_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_180_R_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Reface_Start_180_R_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Stop_F_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Stop_F_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_090_L_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_090_L_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_090_R_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_090_R_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_180_L_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_180_L_Rfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_180_R_Lfoot.uasset", False),
+    ("Crouch/M_Relaxed_Crouch_Turn_180_R_Rfoot.uasset", False),
 ]
 
 

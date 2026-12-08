@@ -104,6 +104,7 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] static std::uint32_t StopSettleFrame(const ClipEntry& a_clip) noexcept
 		{
+			if (a_clip.gait == ClipGait::kCrouch) return 96u;  // Crouch_Stop_F hits 0 m/s @ f=70, settles pelZ=0.43m @ f=95
 			if (a_clip.gait == ClipGait::kWalk) return 72u;
 			if (a_clip.gait == ClipGait::kSprint) return 70u;
 			return 66u;  // Run_Stop_F hits 0 m/s @ f=51 and finishes trailing-foot weight recovery by f=66
@@ -132,16 +133,22 @@ namespace OSF::Locomotion::Matching
 			bool                 a_isCurrentClip = false,
 			std::uint32_t        a_curFrame = 0) noexcept
 		{
-			// Idle breaks are triggered exclusively by IdleBreakScheduler on a stationary timer —
-			// never let raw feature search jump mid-clip into an idle break or add search cost.
-			if (a_clip.isIdleBreak) {
+			// Idle breaks and stationary stance transitions (Stand_to_Crouch / Crouch_to_Stand) are
+			// triggered exclusively from frame 0 by LocomotionDriver — never let raw feature search
+			// jump mid-clip into them or add search cost.
+			if (a_clip.isIdleBreak || a_clip.isStanceTransition) {
+				return false;
+			}
+			// Strict stance isolation: standing queries never see crouch clips, and crouch queries
+			// never see standing clips!
+			if (a_clip.isCrouch != a_q.isCrouching) {
 				return false;
 			}
 
-			// UE5 GASP Chooser-style phase & gait gating across Walk, Run, Sprint, and Gait Transitions:
+			// UE5 GASP Chooser-style phase & gait gating across Walk, Run, Sprint, Crouch, and Transitions:
 			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
-			const bool wantsWalk = activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
-			const bool wantsJogOrFaster = a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
+			const bool wantsWalk = !a_q.isCrouching && activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
+			const bool wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
 			const bool wantsSprint = wantsJogOrFaster && a_q.sprintHeld;
 			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
 
@@ -149,7 +156,7 @@ namespace OSF::Locomotion::Matching
 			const bool sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
 			const bool cruisingForward = activelyMoving && !a_q.inReversal && !sharpCut90 &&
 			                             a_q.turnAngleRad < 1.15f &&
-			                             (wantsWalk ? (a_q.smoothedSpeedXY >= 0.90f) : (a_q.smoothedSpeedXY >= 2.3f));
+			                             ((wantsWalk || a_q.isCrouching) ? (a_q.smoothedSpeedXY >= 0.90f) : (a_q.smoothedSpeedXY >= 2.3f));
 
 			// 1. Gait Transitions (Walk <-> Run <-> Sprint):
 			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band!
@@ -194,11 +201,13 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			// 3. Never enter StandTurn-in-place in Orient-to-Movement 360 mode, and never Idle while moving.
+			// 3. Never enter StandTurn-in-place in Orient-to-Movement 360 mode, never Idle while moving,
+			//    and never skip Stop clips straight into Idle while still carrying >= 0.65 m/s momentum!
 			if (a_clip.gait == ClipGait::kStandTurn) {
 				return false;
 			}
-			if (activelyMoving && a_clip.gait == ClipGait::kIdle) {
+			if (a_clip.gait == ClipGait::kIdle &&
+			    (activelyMoving || (!a_isCurrentClip && a_q.actualSpeedXY >= 0.65f))) {
 				return false;
 			}
 
@@ -269,7 +278,7 @@ namespace OSF::Locomotion::Matching
 					if (a_clip.gait == ClipGait::kRunTurn && sprintSpeedTurn) {
 						return false;
 					}
-					const float minEntrySpeed = (a_clip.gait == ClipGait::kWalk) ? 0.65f : 1.40f;
+					const float minEntrySpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 0.65f : 1.40f;
 					if (a_q.smoothedSpeedXY < minEntrySpeed && !a_q.inReversal) {
 						return false;
 					}
@@ -280,7 +289,7 @@ namespace OSF::Locomotion::Matching
 					}
 				}
 				std::uint32_t exitFrame = 44u;
-				if (a_clip.gait == ClipGait::kWalk) {
+				if (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) {
 					exitFrame = a_clip.isTurn180 ? 72u : 56u;
 				} else if (a_clip.gait == ClipGait::kSprint) {
 					exitFrame = a_clip.isTurn180 ? 52u : 44u;
@@ -299,7 +308,7 @@ namespace OSF::Locomotion::Matching
 			//    - Hand off cleanly to the corresponding Loop_F once accelerated.
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
-					const float maxStartSpeed = (a_clip.gait == ClipGait::kWalk) ? 1.00f : 1.85f;
+					const float maxStartSpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 1.00f : 1.85f;
 					if (a_q.inReversal || a_q.smoothedSpeedXY >= maxStartSpeed) {
 						return false;
 					}
@@ -308,7 +317,7 @@ namespace OSF::Locomotion::Matching
 						return false;
 					}
 				}
-				const std::uint32_t startExitFrame = (a_clip.gait == ClipGait::kWalk) ? 18u : 24u;
+				const std::uint32_t startExitFrame = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 18u : 24u;
 				if (cruisingForward && (!a_isCurrentClip || a_curFrame >= startExitFrame)) {
 					return false;
 				}
@@ -351,9 +360,10 @@ namespace OSF::Locomotion::Matching
 						// Strong pivot commitment strictly for 180-deg reversals across their 0 m/s plant
 						// apex & exit strides (Walk/Run/Sprint_Turn_180); 90-deg cuts keep normal hysteresis.
 						if (clip.isTurn && clip.isTurn180 && a_query.desiredSpeedXY > 0.5f) {
-							const std::uint32_t lockStart = (clip.gait == ClipGait::kWalk) ? 38u : 22u;
+							const bool slowTurn = (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch);
+							const std::uint32_t lockStart = slowTurn ? 38u : 22u;
 							std::uint32_t lockEnd = 54u;
-							if (clip.gait == ClipGait::kWalk) {
+							if (slowTurn) {
 								lockEnd = 68u;
 							} else if (clip.gait == ClipGait::kSprint) {
 								lockEnd = 50u;
@@ -407,8 +417,9 @@ namespace OSF::Locomotion::Matching
 			bool currentIsLockedTurn180 = false;
 			if (curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
 				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
-				const std::uint32_t lockStart = (curClipPtr->gait == ClipGait::kWalk) ? 38u : 22u;
-				const std::uint32_t lockEnd = (curClipPtr->gait == ClipGait::kWalk)
+				const bool slowTurn = (curClipPtr->gait == ClipGait::kWalk || curClipPtr->gait == ClipGait::kCrouch);
+				const std::uint32_t lockStart = slowTurn ? 38u : 22u;
+				const std::uint32_t lockEnd = slowTurn
 					? 68u
 					: ((curClipPtr->gait == ClipGait::kSprint) ? 50u : 54u);
 				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd);

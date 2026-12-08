@@ -36,8 +36,11 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool IsSprinting() const noexcept;
 
 		// Allows/disallows UE 5.8 SmoothMover 2D capsule velocity takeover (true only during grounded
-		// holstered 3P motion matching; false on jump/airborne/crouch/activate/weapon-drawn/F6-OFF).
+		// holstered 3P motion matching; false on jump/airborne/activate/weapon-drawn/F6-OFF).
 		void SetSmoothMoverAllowed(bool a_allowed) noexcept;
+		// Updates live player sneak/crouch stance (from Starfield's bIsSneaking graph variable)
+		// so SmoothMover caps crouch velocity cleanly to match GASP Crouch locomotion clips.
+		void SetSneaking(bool a_sneaking) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;

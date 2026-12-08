@@ -146,8 +146,8 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 90, "MotionDatabase contains 90 pure M_Relaxed holstered GASP clips (incl. 10 idle breaks)");
-		Check(db.frames.size() > 11000, "MotionDatabase contains >11000 indexed frames");
+		Check(db.clips.size() == 114, "MotionDatabase contains 114 holstered GASP clips (incl. 10 idle breaks + 24 crouch)");
+		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
 		std::vector<std::string> relPaths;
@@ -1033,6 +1033,102 @@ namespace
 				Check(cancelMatch.switched && !db.clips[cancelMatch.clipIndex].isIdleBreak &&
 				      Contains(db.clips[cancelMatch.clipIndex].name, "Run_Start"),
 					"Pressing W mid-Idle_Break immediately cancels into Run_Start");
+			}
+
+			// 15. Crouch / Sneak locomotion (Idle, Start, Loop, Stop, 90/180 Turns, SmoothMover speed cap,
+			//     stance transitions, & strict standing/crouch isolation):
+			{
+				int crouchClipCount = 0;
+				int stanceTransCount = 0;
+				for (const auto& c : db.clips) {
+					if (c.isCrouch) ++crouchClipCount;
+					if (c.isStanceTransition) ++stanceTransCount;
+				}
+				Check(crouchClipCount == 23, "MotionDatabase flags 23 crouch clips (incl. Stand_to_Crouch)");
+				Check(stanceTransCount == 2, "MotionDatabase flags Stand_to_Crouch and Crouch_to_Stand stance transitions");
+
+				// 15a. Crouched idle -> M_Neutral_Crouch_Idle_Loop (never Stand_Idle or stance transition).
+				QueryFeatures cIdleQ{};
+				cIdleQ.isCrouching = true;
+				const auto cIdleM = MotionMatcher::Search(db, cIdleQ, -1, 0, true);
+				Check(db.clips[cIdleM.clipIndex].isCrouch && !db.clips[cIdleM.clipIndex].isStanceTransition &&
+				      Contains(db.clips[cIdleM.clipIndex].name, "Crouch_Idle_Loop"),
+					"Crouched idle query selects M_Neutral_Crouch_Idle_Loop");
+
+				// 15b. Crouch start from rest -> M_Relaxed_Crouch_Start_F.
+				TrajectoryPredictor tpC;
+				QueryFeatures cStartQ{};
+				for (int i = 0; i < 6; ++i) {
+					tpC.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, cStartQ, {}, false, true);
+				}
+				tpC.UpdateAndPredict(6 * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, cStartQ, {}, false, true);
+				const auto cStartM = MotionMatcher::Search(db, cStartQ, cIdleM.clipIndex, 0, true);
+				Check(db.clips[cStartM.clipIndex].isCrouch && Contains(db.clips[cStartM.clipIndex].name, "Crouch_Start_F"),
+					"Crouch start from rest selects M_Relaxed_Crouch_Start_F");
+
+				// 15c. SmoothMover crouch speed cap (2.00 m/s even if sprintHeld=true) & steady Crouch_Loop_F match.
+				OSF::Locomotion::Movement::SmoothMover smC;
+				smC.Reset();
+				float cx = 0.0f, cy = 0.0f;
+				const float cDt = 1.0f / 60.0f;
+				TrajectoryPredictor tpLoop;
+				QueryFeatures cLoopQ{};
+				for (int s = 0; s < 60; ++s) {
+					const auto step = smC.Step(0.0f, 1.0f, /*sprintHeld=*/true, false, 0.0f, 0.0f, cDt, {}, /*crouchMode=*/true);
+					cx += step.velX * cDt;
+					cy += step.velY * cDt;
+					tpLoop.UpdateAndPredict(s * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
+						0.0f, 1.0f, true, false, cLoopQ, {}, false, true);
+				}
+				Check(cLoopQ.actualSpeedXY > 1.90f && cLoopQ.actualSpeedXY < 2.05f,
+					"SmoothMover caps crouching speed smoothly at ~2.00 m/s");
+				const auto cLoopM = MotionMatcher::Search(db, cLoopQ, -1, 0, true);
+				Check(db.clips[cLoopM.clipIndex].isCrouch && Contains(db.clips[cLoopM.clipIndex].name, "Crouch_Loop_F"),
+					"Steady crouched travel selects M_Relaxed_Crouch_Loop_F");
+
+				// 15d. Crouch stop -> M_Relaxed_Crouch_Stop_F, settling back to Crouch_Idle_Loop after f=96.
+				QueryFeatures cStopQ = cLoopQ;
+				cy += 2.0f * cDt;
+				tpLoop.UpdateAndPredict(60 * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
+					0.0f, 0.0f, false, false, cStopQ, {}, false, true);
+				const auto cStopM = MotionMatcher::Search(db, cStopQ, cLoopM.clipIndex, 30, true);
+				Check(db.clips[cStopM.clipIndex].isCrouch && Contains(db.clips[cStopM.clipIndex].name, "Crouch_Stop_F"),
+					"Releasing W while crouching selects M_Relaxed_Crouch_Stop_F");
+
+				QueryFeatures cRestQ{};
+				cRestQ.isCrouching = true;
+				const auto cSettleM = MotionMatcher::Search(db, cRestQ, cStopM.clipIndex, 98, false);
+				Check(cSettleM.switched && Contains(db.clips[cSettleM.clipIndex].name, "Crouch_Idle_Loop"),
+					"Crouch_Stop_F hands off smoothly to M_Neutral_Crouch_Idle_Loop after f=96");
+
+				// 15e. Crouch sustained 90-deg cut right -> M_Relaxed_Crouch_Turn_090_R.
+				QueryFeatures cCutQ{};
+				for (int s = 0; s < 8; ++s) {
+					cy += 2.0f * cDt;
+					tpLoop.UpdateAndPredict((61 + s) * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
+						1.0f, 0.0f, false, false, cCutQ, {}, false, true);
+				}
+				Check(cCutQ.sustainedCut90, "Crouch sustained 90-deg cut latches sustainedCut90");
+				const auto cCutM = MotionMatcher::Search(db, cCutQ, cLoopM.clipIndex, 30, false);
+				Check(db.clips[cCutM.clipIndex].isCrouch && Contains(db.clips[cCutM.clipIndex].name, "Crouch_Turn_090_R"),
+					"Crouch sustained right cut selects M_Relaxed_Crouch_Turn_090_R");
+
+				// 15f. Crouch 180-deg reversal -> M_Relaxed_Crouch_Turn_180.
+				QueryFeatures cRevQ{};
+				cy += 2.0f * cDt;
+				tpLoop.UpdateAndPredict(70 * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
+					0.0f, -1.0f, false, false, cRevQ, {}, true, true);
+				const auto cRevM = MotionMatcher::Search(db, cRevQ, cLoopM.clipIndex, 30, true);
+				Check(db.clips[cRevM.clipIndex].isCrouch && Contains(db.clips[cRevM.clipIndex].name, "Crouch_Turn_180"),
+					"Crouch 180-deg reversal selects M_Relaxed_Crouch_Turn_180");
+
+				std::printf("  Crouch: idle=%s start=%s loop=%s stop=%s cut90=%s rev180=%s\n",
+					db.clips[cIdleM.clipIndex].name.c_str(),
+					db.clips[cStartM.clipIndex].name.c_str(),
+					db.clips[cLoopM.clipIndex].name.c_str(),
+					db.clips[cStopM.clipIndex].name.c_str(),
+					db.clips[cCutM.clipIndex].name.c_str(),
+					db.clips[cRevM.clipIndex].name.c_str());
 			}
 		}
 	}

@@ -31,6 +31,7 @@ namespace OSF::Locomotion::Matching
 		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
 		bool  sprintHeld = false;
 		bool  walkMode = false;
+		bool  isCrouching = false;
 		bool  inReversal = false;
 		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
 		std::int8_t slopeState = 0;
@@ -44,9 +45,11 @@ namespace OSF::Locomotion::Matching
 		struct Config
 		{
 			float walkSpeedMps = 1.70f;
+			float crouchSpeedMps = 2.00f;
 			float jogSpeedMps = 4.25f;
 			float sprintSpeedMps = 6.35f;
 			float walkClipSpeedMps = 1.65f;
+			float crouchClipSpeedMps = 1.65f;
 			float jogClipSpeedMps = 3.75f;
 			float sprintClipSpeedMps = 5.85f;
 			float velWindowSec = 0.055f;  // crisp low-lag rolling velocity window on smooth capsule motion
@@ -79,7 +82,8 @@ namespace OSF::Locomotion::Matching
 			bool           a_walkMode,
 			QueryFeatures& a_ioQuery,
 			const Config&  a_cfg = {},
-			bool           a_inReversalHint = false) noexcept
+			bool           a_inReversalHint = false,
+			bool           a_isCrouching = false) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -109,11 +113,15 @@ namespace OSF::Locomotion::Matching
 			// Smoothly scale trajectory positions/speeds into M_Relaxed mocap speed space so
 			// releasing Shift while stopping from 6.35 m/s sprint never creates a discontinuous jump
 			// and Sprint_Stop_F (5.85 -> 0 m/s) matches 1:1!
+			const bool effSprint = a_sprintHeld && !a_isCrouching;
 			const float sprintScale = a_cfg.sprintClipSpeedMps / std::max(a_cfg.sprintSpeedMps, 0.1f);
 			const float jogScale = a_cfg.jogClipSpeedMps / std::max(a_cfg.jogSpeedMps, 0.1f);
 			const float walkScale = a_cfg.walkClipSpeedMps / std::max(a_cfg.walkSpeedMps, 0.1f);
+			const float crouchScale = a_cfg.crouchClipSpeedMps / std::max(a_cfg.crouchSpeedMps, 0.1f);
 			float mocapScale = jogScale;
-			if (a_sprintHeld) {
+			if (a_isCrouching) {
+				mocapScale = crouchScale;
+			} else if (effSprint) {
 				mocapScale = sprintScale;
 			} else if (a_walkMode) {
 				mocapScale = walkScale;
@@ -148,8 +156,9 @@ namespace OSF::Locomotion::Matching
 			const float mag = std::min(1.0f, std::hypot(a_moveX, a_moveY));
 			float targetClipSpeed = 0.0f;
 			if (mag > 0.08f) {
-				const float maxClipSpd = a_sprintHeld ? a_cfg.sprintClipSpeedMps :
-				                         (a_walkMode ? a_cfg.walkClipSpeedMps : a_cfg.jogClipSpeedMps);
+				const float maxClipSpd = a_isCrouching ? a_cfg.crouchClipSpeedMps :
+				                         (effSprint ? a_cfg.sprintClipSpeedMps :
+				                         (a_walkMode ? a_cfg.walkClipSpeedMps : a_cfg.jogClipSpeedMps));
 				targetClipSpeed = maxClipSpd * mag;
 			}
 			const float cosC = std::cos(a_camYawRad);
@@ -172,7 +181,8 @@ namespace OSF::Locomotion::Matching
 				velDot = std::clamp((_velX * desDirX + _velY * desDirY) / _speedXY, -1.0f, 1.0f);
 				turnAngleRad = std::acos(velDot);
 			}
-			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > 1.5f && velDot < -0.45f);
+			const float minRevSpd = a_isCrouching ? 1.20f : 1.5f;
+			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > minRevSpd && velDot < -0.45f);
 
 			constexpr float kPi = 3.14159265358979323846f;
 			constexpr float kTwoPi = 6.28318530717958647692f;
@@ -199,14 +209,15 @@ namespace OSF::Locomotion::Matching
 			//   - Sharp cuts (>= 78 deg) latch in 65ms (Sprint) / 75ms (Jog/Walk); medium-sharp Sprint
 			//     cuts (62..78 deg) require 105ms so brief 100ms W+D->W+A counter-taps never stumble.
 			bool sustainedCut90 = false;
-			const float minCutSpeed = a_walkMode ? 0.85f : 1.0f;
+			const bool slowGait = a_walkMode || a_isCrouching;
+			const float minCutSpeed = slowGait ? 0.85f : 1.0f;
 			if (mag > 0.08f && !reversingNow && _speedXY > minCutSpeed) {
 				const float velYaw = std::atan2(_velX, _velY);
 				const float signedTurnCw = wrapPi(desiredWorldYaw - velYaw);
 				const float turnSign = (signedTurnCw >= 0.0f) ? 1.0f : -1.0f;
-				const float startAngle = a_sprintHeld ? 1.08f : 1.40f;   // 62 deg Sprint, 80 deg Jog/Walk
-				const float keepAngle = a_walkMode ? 0.70f : 0.85f;      // 40 deg Walk, 49 deg Jog/Sprint
-				const float minEntrySpeed = a_walkMode ? 0.90f : 1.40f;
+				const float startAngle = effSprint ? 1.08f : 1.40f;   // 62 deg Sprint, 80 deg Jog/Walk/Crouch
+				const float keepAngle = slowGait ? 0.70f : 0.85f;     // 40 deg Walk/Crouch, 49 deg Jog/Sprint
+				const float minEntrySpeed = slowGait ? 0.90f : 1.40f;
 				if (_sharpCutSinceSec < 0.0) {
 					if (_speedXY > minEntrySpeed && turnAngleRad >= startAngle) {
 						_sharpCutSinceSec = a_timeSec;
@@ -219,7 +230,7 @@ namespace OSF::Locomotion::Matching
 						_sharpCutPeakRad = 0.0f;
 					} else {
 						_sharpCutPeakRad = std::max(_sharpCutPeakRad, turnAngleRad);
-						const double reqHoldSec = a_sprintHeld
+						const double reqHoldSec = effSprint
 							? ((_sharpCutPeakRad >= 1.36f) ? 0.065 : 0.105)
 							: 0.075;
 						if ((a_timeSec - _sharpCutSinceSec) >= reqHoldSec) {
@@ -326,8 +337,9 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.desiredSpeedXY = targetClipSpeed;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = sustainedCut90;
-			a_ioQuery.sprintHeld = a_sprintHeld;
+			a_ioQuery.sprintHeld = effSprint;
 			a_ioQuery.walkMode = a_walkMode;
+			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
 		}
 

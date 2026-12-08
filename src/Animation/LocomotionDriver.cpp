@@ -178,6 +178,8 @@ namespace OSF::Locomotion::Animation
 		DriveMode                      mode = DriveMode::kInactive;
 
 		std::int32_t  currentClip = -1;
+		std::int32_t  standToCrouchClip = -1;
+		std::int32_t  crouchToStandClip = -1;
 		float         localTimeSec = 0.0f;
 		float         playRate = 1.0f;
 		double        lastFrameSec = -1.0;
@@ -195,6 +197,7 @@ namespace OSF::Locomotion::Animation
 		bool          stopDebouncePending = false;
 		bool          prevEffectiveSprint = false;
 		bool          prevWalkMode = false;
+		bool          prevIsSneaking = false;
 		bool          prevSustainedCut90 = false;
 		bool          prevEffectiveReversal = false;
 
@@ -679,6 +682,15 @@ namespace OSF::Locomotion::Animation
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 		_impl->idleBreak.Configure(_impl->db, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
+		_impl->standToCrouchClip = -1;
+		_impl->crouchToStandClip = -1;
+		for (std::size_t i = 0; i < _impl->db.clips.size(); ++i) {
+			const auto& c = _impl->db.clips[i];
+			if (c.isStanceTransition) {
+				if (c.isCrouch) _impl->standToCrouchClip = static_cast<std::int32_t>(i);
+				else _impl->crouchToStandClip = static_cast<std::int32_t>(i);
+			}
+		}
 
 		_impl->binding.Invalidate();
 		_impl->mode = DriveMode::kInactive;
@@ -732,6 +744,7 @@ namespace OSF::Locomotion::Animation
 		_impl->stopDebouncePending = false;
 		_impl->prevEffectiveSprint = false;
 		_impl->prevWalkMode = false;
+		_impl->prevIsSneaking = false;
 		_impl->prevSustainedCut90 = false;
 		_impl->prevEffectiveReversal = false;
 		_impl->zHistCount = 0;
@@ -860,7 +873,7 @@ namespace OSF::Locomotion::Animation
 		const bool inReversalPivot = dirCtrl.InReversalPivot();
 		const bool walkMode = dirCtrl.IsWalkMode();
 		const float rawMoveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
-		const bool effectiveSprint = (rawMoveMag > 0.08f) &&
+		const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
 		                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || dirCtrl.IsSprinting());
 		const float preVisualHeading = (_impl->mode == DriveMode::kActive)
 			? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
@@ -879,7 +892,8 @@ namespace OSF::Locomotion::Animation
 			walkMode,
 			query,
 			{},
-			inReversalPivot);
+			inReversalPivot,
+			a_ctx.isSneaking);
 		dirCtrl.UpdateCapsuleVelocity(
 			_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
@@ -935,20 +949,19 @@ namespace OSF::Locomotion::Animation
 			query.slopeState = _impl->slopeState;
 		}
 
-		// Strict gameplay yield gate (grounded holstered standing 3P only).
+		// Strict gameplay yield gate (grounded holstered standing + crouching 3P).
 		const bool wantsActive =
 			status.enabled &&
 			a_ctx.cameraState == RE::CameraState::kThirdPerson &&
 			!a_ctx.isFirstPerson &&
 			a_ctx.weaponState == 0 &&
-			!a_ctx.isSneaking &&
 			!a_ctx.isSittingOrSleeping &&
 			!a_ctx.input.drawHeld &&
 			!a_ctx.input.jumpHeld &&
-			!a_ctx.input.crouchHeld &&
 			!a_ctx.input.activateHeld &&
 			!a_ctx.osfSceneActive &&
 			!airborne;
+		dirCtrl.SetSneaking(a_ctx.isSneaking);
 		dirCtrl.SetSmoothMoverAllowed(wantsActive);
 
 		if (!wantsActive) {
@@ -959,11 +972,9 @@ namespace OSF::Locomotion::Animation
 					(a_ctx.cameraState != RE::CameraState::kThirdPerson) ? "cameraState" :
 					a_ctx.isFirstPerson ? "firstPerson" :
 					(a_ctx.weaponState != 0) ? "weaponDrawn" :
-					a_ctx.isSneaking ? "sneaking" :
 					a_ctx.isSittingOrSleeping ? "sitting" :
 					a_ctx.input.drawHeld ? "drawKey" :
 					a_ctx.input.jumpHeld ? "jumpKey" :
-					a_ctx.input.crouchHeld ? "crouchKey" :
 					a_ctx.input.activateHeld ? "activateKey" :
 					a_ctx.osfSceneActive ? "osfScene" :
 					a_ctx.inJumpState ? "bInJumpState" :
@@ -972,6 +983,7 @@ namespace OSF::Locomotion::Animation
 					reason, a_ctx.cameraState, a_ctx.weaponState, a_ctx.capsulePos.z);
 			}
 			_impl->wasActiveLastFrame = false;
+			_impl->prevIsSneaking = a_ctx.isSneaking;
 			_impl->prevSustainedCut90 = false;
 			_impl->prevEffectiveReversal = false;
 			// Track live foot FK while inactive so future entry matches foot phase accurately.
@@ -1078,15 +1090,19 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const bool curValid = (_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size());
-		const bool curIsIdleLoop = curValid &&
-		                           (_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle) &&
-		                           _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isLoop &&
-		                           !_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isIdleBreak;
+		const bool curIsStandIdleLoop = curValid &&
+		                                !_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isCrouch &&
+		                                (_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle) &&
+		                                _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isLoop &&
+		                                !_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isIdleBreak;
 		const bool curIsIdleBreak = curValid &&
 		                            _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isIdleBreak;
+		const bool curIsStanceTrans = curValid &&
+		                              _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isStanceTransition;
 		const bool curIsIdleOrStand = curValid &&
 		    (_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle ||
-		     _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kStandTurn);
+		     _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kStandTurn ||
+		     curIsStanceTrans);
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
 		const bool effectiveReversal = inReversalPivot || query.inReversal;
 		const bool reversalTriggered = effectiveReversal && !_impl->prevEffectiveReversal;
@@ -1095,27 +1111,58 @@ namespace OSF::Locomotion::Animation
 		_impl->prevSustainedCut90 = query.sustainedCut90;
 
 		const bool entering = (_impl->mode != DriveMode::kActive);
-		const bool cancelIdleBreak = curIsIdleBreak && (moveMag > 0.08f || query.actualSpeedXY >= 0.25f);
+		const bool stanceChanged = !entering && (a_ctx.isSneaking != _impl->prevIsSneaking);
+		_impl->prevIsSneaking = a_ctx.isSneaking;
+
+		// Stationary Stand<->Crouch transition exit frame (Stand_to_Crouch settles pelZ=0.43m @ f=30;
+		// Crouch_to_Stand settles pelZ=0.92m @ f=34) -> hand off smoothly to Crouch/Stand Idle_Loop!
+		const std::int32_t stanceExitFrame = (curIsStanceTrans && _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isCrouch) ? 32 : 34;
+		const bool stanceTransDone = curIsStanceTrans && (curLocalFrame >= stanceExitFrame);
+		const bool cancelIdleBreak = curIsIdleBreak && (moveMag > 0.08f || query.actualSpeedXY >= 0.25f || stanceChanged);
+		const bool cancelStanceTrans = curIsStanceTrans && (moveMag > 0.08f || query.actualSpeedXY >= 0.30f || stanceChanged);
+
+		bool switchedClip = false;
+		// Stationary Stand <-> Crouch toggle: play the authored 1.0s Stand_to_Crouch / Crouch_to_Stand
+		// transition clip directly from frame 0 (frame-0 interruptible by movement or re-toggle!).
+		if (stanceChanged && moveMag <= 0.08f && query.actualSpeedXY < 0.35f) {
+			const std::int32_t transIdx = a_ctx.isSneaking ? _impl->standToCrouchClip : _impl->crouchToStandClip;
+			if (transIdx >= 0 && static_cast<std::size_t>(transIdx) < _impl->db.clips.size()) {
+				_impl->currentClip = transIdx;
+				_impl->localTimeSec = 0.0f;
+				_impl->lastSwitchSec = a_ctx.nowSec;
+				switchedClip = true;
+				const auto& nextClip = _impl->db.clips[static_cast<std::size_t>(transIdx)];
+				_impl->blendStack.PushClip(
+					_impl->currentClip,
+					0.0f,
+					false,
+					nextClip.DurationSec(),
+					1.0f,
+					0.14f);
+				_impl->footLock.SoftReleasePins();
+				_impl->idleBreak.Reset();
+			}
+		}
+
 		// UE 5.8 Motion Matching Interrupt Mode:
 		//   - True interrupts (enter, clip end, idle->start launch, stop release, 180-deg reversal,
-		//     Walk/Run/Sprint gait toggle, idle-break movement cancel) force immediate switch.
+		//     Walk/Run/Sprint gait toggle, Stand<->Crouch stance change, idle-break/stance cancel)
+		//     force immediate switch (bypass continuation bonus).
 		//   - Mid-run WASD steering adjustments (W <-> W+D <-> D) and sustained 90-deg cut latches
-		//     search immediately (bypassing the 180ms cooldown so Sprint_Turn_090 never gets skipped
-		//     after a gait transition or key-swap), while keeping continuation hysteresis so gentle
-		//     adjustments glide seamlessly on Loop_F + OrientationWarper without thrashing!
+		//     search immediately while keeping continuation hysteresis so gentle adjustments glide!
 		const bool forceImmediateSwitch =
-			entering || nearClipEnd || stopReady || gaitChanged || reversalTriggered || cancelIdleBreak ||
+			entering || nearClipEnd || stopReady || gaitChanged || stanceChanged || stanceTransDone ||
+			reversalTriggered || cancelIdleBreak || cancelStanceTrans ||
 			(inputMoveChanged && (curIsIdleOrStand || effectiveReversal));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);
-		// While an Idle_Break clip is playing stationary, let it play cleanly to nearClipEnd
-		// without periodic motion-matching searches cancelling it back to Stand_Idle_Loop.
-		const bool holdIdleBreak = curIsIdleBreak && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
-		const bool searchDue = !holdIdleBreak && (
+		// While an Idle_Break or stationary Stand<->Crouch transition is playing undisturbed,
+		// let it finish cleanly without periodic searches kicking it back to Idle_Loop.
+		const bool holdSpecialClip = (curIsIdleBreak || curIsStanceTrans) && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
+		const bool searchDue = !switchedClip && !holdSpecialClip && (
 		                       forceImmediateSwitch || inputMoveChanged || cut90Triggered ||
 		                       (!_impl->stopDebouncePending && cooldownClear &&
 		                        (_impl->lastSearchSec < 0.0 || (a_ctx.nowSec - _impl->lastSearchSec) >= 0.08)));
 
-		bool switchedClip = false;
 		if (searchDue) {
 			_impl->lastSearchSec = a_ctx.nowSec;
 			const auto match = Matching::MotionMatcher::Search(
@@ -1128,20 +1175,25 @@ namespace OSF::Locomotion::Animation
 			if (entering || match.switched) {
 				const bool wasIdle = !entering && curIsIdleOrStand;
 				const bool wasIdleBreak = !entering && curIsIdleBreak;
+				const bool wasStanceTrans = !entering && curIsStanceTrans;
 				_impl->currentClip = static_cast<std::int32_t>(match.clipIndex);
 				const auto& nextClip = _impl->db.clips[match.clipIndex];
 				_impl->localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
 				_impl->lastSwitchSec = a_ctx.nowSec;
 				switchedClip = true;
 
-				// Crisp 120ms blend on Stop / 180-deg reversal onset, 140ms on 90-deg cuts so the
-				// athletic plant-and-cut lands visibly before the turn finishes; 160ms on Start / Gait
-				// Transition; 270ms on smooth loop crossfades; 450ms silky return from Idle_Break.
+				// Crisp 120ms blend on Stop / 180-deg reversal onset, 140ms on 90-deg cuts,
+				// 160ms on Start / Gait Transition, 280ms smooth moving Stand<->Crouch crossfade,
+				// 320ms settle from Stand<->Crouch into Idle_Loop, 450ms silky return from Idle_Break.
 				float blendDur = 0.27f;
 				if (entering) {
 					blendDur = 0.05f;
 				} else if (wasIdleBreak && moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 					blendDur = 0.45f;
+				} else if (wasStanceTrans && moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+					blendDur = 0.32f;
+				} else if (stanceChanged) {
+					blendDur = 0.28f;
 				} else if (nextClip.isStop || (nextClip.isTurn && nextClip.isTurn180)) {
 					blendDur = 0.12f;
 				} else if (nextClip.isTurn) {
@@ -1165,7 +1217,7 @@ namespace OSF::Locomotion::Animation
 		// non-repeating weight-shift / glance variations with a smooth 480ms crossfade.
 		if (!entering && !switchedClip) {
 			std::int32_t breakClip = -1;
-			if (_impl->idleBreak.Tick(curIsIdleLoop, moveMag > 0.08f, query.actualSpeedXY, clampedDt, breakClip)) {
+			if (_impl->idleBreak.Tick(curIsStandIdleLoop, moveMag > 0.08f, query.actualSpeedXY, clampedDt, breakClip)) {
 				_impl->currentClip = breakClip;
 				_impl->localTimeSec = 0.0f;
 				_impl->lastSwitchSec = a_ctx.nowSec;
@@ -1310,6 +1362,7 @@ namespace OSF::Locomotion::Animation
 		const bool accumulateOffset =
 			effectiveReversal ||
 			activeClip.isTurn ||
+			activeClip.isStanceTransition ||
 			activeClip.gait == Matching::ClipGait::kStandTurn ||
 			activeClip.isStart ||
 			activeClip.gait == Matching::ClipGait::kIdle;
@@ -1380,13 +1433,14 @@ namespace OSF::Locomotion::Animation
 			FootLockController::Config ikCfg{};
 			ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
 			if (activeClip.isStop ||
+			    activeClip.isStanceTransition ||
 			    activeClip.gait == Matching::ClipGait::kIdle ||
 			    activeClip.gait == Matching::ClipGait::kStandTurn) {
 				ikCfg.maxStrideScale = 1.0f;
 			}
-			if (activeClip.isIdleBreak) {
-				// Let intentional idle-break weight-shift foot steps move freely in XY while keeping
-				// live terrain Z placement & ankle slope alignment active on stairs and ramps!
+			if (activeClip.isIdleBreak || activeClip.isStanceTransition) {
+				// Let intentional idle-break / Stand<->Crouch foot shifts move freely in XY while
+				// keeping live terrain Z placement & ankle slope alignment active on stairs and ramps!
 				ikCfg.lockStrength = 0.0f;
 			} else if ((activeClip.isStop || activeClip.isTurn) &&
 			    query.actualSpeedXY > 1.40f) {

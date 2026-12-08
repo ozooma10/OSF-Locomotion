@@ -31,8 +31,10 @@ namespace OSF::Locomotion::Movement
 	public:
 		struct Config
 		{
-			// Calibrated to UE 5.8 GASP M_Relaxed_* clips (1.65 / 3.75 / 5.85 m/s -> 1.03..1.13x playRate, 1.00x stride).
+			// Calibrated to UE 5.8 GASP M_Relaxed_* clips (1.65 / 3.75 / 5.85 m/s -> 1.03..1.21x playRate, 1.00x stride).
 			float walkSpeedMps = 1.70f;
+			float crouchSpeedMps = 2.00f;
+			float crouchWalkSpeedMps = 1.35f;
 			float jogSpeedMps = 4.25f;
 			float sprintSpeedMps = 6.35f;
 
@@ -161,7 +163,8 @@ namespace OSF::Locomotion::Movement
 			float         a_camWorldYawRad,
 			float         a_actorHeadingRad,
 			float         a_dt,
-			const Config& a_cfg = {}) noexcept
+			const Config& a_cfg = {},
+			bool          a_crouchMode = false) noexcept
 		{
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -206,9 +209,11 @@ namespace OSF::Locomotion::Movement
 			const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
 			const float desX = std::sin(desiredWorldYaw);
 			const float desY = std::cos(desiredWorldYaw);
-			const float maxGaitSpeed = a_sprintHeld
-				? a_cfg.sprintSpeedMps
-				: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps);
+			const float maxGaitSpeed = a_crouchMode
+				? (a_walkMode ? a_cfg.crouchWalkSpeedMps : a_cfg.crouchSpeedMps)
+				: (a_sprintHeld
+					? a_cfg.sprintSpeedMps
+					: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps));
 			const float targetSpeed = maxGaitSpeed * inputMag;
 
 			// Decompose current 2D velocity into along-desired (vFwd) and perpendicular (vLat) components.
@@ -217,11 +222,12 @@ namespace OSF::Locomotion::Movement
 			float vLatY = _vy - desY * vFwd;
 			const float vLatMag = std::hypot(vLatX, vLatY);
 
-			// Detect straight-line 180-deg reversal (opposing momentum > ~117 deg at running speed).
+			// Detect straight-line 180-deg reversal (opposing momentum > ~117 deg at running/crouch speed).
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
 			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
 			if (!_inReversalPivot) {
-				if (speedBefore >= 1.6f && velDot < -0.45f) {
+				const float minRevSpeed = a_crouchMode ? 1.25f : 1.6f;
+				if (speedBefore >= minRevSpeed && velDot < -0.45f) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;
 					_reversalPivotElapsed = 0.0f;

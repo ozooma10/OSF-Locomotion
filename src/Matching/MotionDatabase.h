@@ -66,6 +66,7 @@ namespace OSF::Locomotion::Matching
 		kRunTurn,
 		kSprint,
 		kTransition,
+		kCrouch,
 	};
 
 	struct ClipEntry
@@ -81,7 +82,9 @@ namespace OSF::Locomotion::Matching
 		bool          isStart = false;
 		bool          isStop = false;
 		bool          isTransition = false;
+		bool          isStanceTransition = false;
 		bool          isIdleBreak = false;
+		bool          isCrouch = false;
 		// Gait IDs for Transition_* clips: 1 = Walk, 2 = Run, 3 = Sprint (0 = non-transition).
 		std::uint8_t  transFromGait = 0;
 		std::uint8_t  transToGait = 0;
@@ -99,8 +102,9 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
 		{
 			if (a_name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
-			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
 			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
+			if (a_name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
+			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
 			if (a_name.find("Stand_Turn") != std::string::npos) return ClipGait::kStandTurn;
 			if (a_name.find("Walk") != std::string::npos) return ClipGait::kWalk;
 			if (a_name.find("Run_Turn") != std::string::npos) return ClipGait::kRunTurn;
@@ -199,6 +203,9 @@ namespace OSF::Locomotion::Matching
 				e.startFrameIndex = dc.startFrameIndex;
 				e.isLoop = (dc.flags & 1u) != 0u;
 				e.isTransition = (e.name.find("Transition_") != std::string::npos);
+				e.isStanceTransition =
+					(e.name.find("Stand_to_Crouch") != std::string::npos) ||
+					(e.name.find("Crouch_to_Stand") != std::string::npos);
 				e.isTurn = !e.isTransition &&
 				           (e.name.find("_Turn_") != std::string::npos) &&
 				           (e.name.find("Stand_Turn") == std::string::npos);
@@ -206,6 +213,8 @@ namespace OSF::Locomotion::Matching
 				e.isStart = (e.name.find("_Start") != std::string::npos);
 				e.isStop = (e.name.find("_Stop") != std::string::npos);
 				e.isIdleBreak = (e.name.find("Idle_Break") != std::string::npos);
+				e.isCrouch = (e.name.find("Crouch") != std::string::npos) &&
+				             (e.name.find("Crouch_to_Stand") == std::string::npos);
 				if (e.name.find("_Slope_up_") != std::string::npos) {
 					e.slopeDir = 1;
 				} else if (e.name.find("_Slope_down_") != std::string::npos) {

@@ -175,6 +175,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_smoothValid{ false };
 		std::atomic_bool   g_walkMode{ false };
 		std::atomic_bool   g_sprinting{ false };
+		std::atomic_bool   g_sneaking{ false };
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_velX{ 0.0f };
@@ -524,9 +525,9 @@ namespace OSF::Locomotion::Movement
 				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				// Never yield SmoothMover on single-frame stair/curb a_dPos[2] bumps — rely on
-				// g_smoothMoverAllowed (which carries native bInJumpState, bIsSneaking, sitSleepState,
-				// and sustained falling) plus direct jump/crouch/activate keys!
-				const bool specialInput = input.jumpHeld || input.crouchHeld || input.activateHeld;
+				// g_smoothMoverAllowed (which carries native bInJumpState, sitSleepState, and
+				// sustained falling) plus direct jump/activate keys!
+				const bool specialInput = input.jumpHeld || input.activateHeld;
 
 				if (player && !specialInput) {
 					const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
@@ -607,16 +608,19 @@ namespace OSF::Locomotion::Movement
 			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips!
 			const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(
 				reinterpret_cast<const std::byte*>(player) + kActorState1Offset);
+			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
 			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
-			const bool sprinting = (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
+			const bool sprinting = !sneaking && (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
 			const bool walkMode = (inputMag > 0.08f) && !sprinting &&
-				(vanillaOutSpeed > 0.35f && vanillaOutSpeed < 2.75f);
+				(sneaking
+					? (vanillaOutSpeed > 0.25f && vanillaOutSpeed < 1.55f)
+					: (vanillaOutSpeed > 0.35f && vanillaOutSpeed < 2.75f));
 			g_sprinting.store(sprinting, std::memory_order_relaxed);
 			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
 			const bool smoothAllowed =
 				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
-				!input.jumpHeld && !input.crouchHeld && !input.activateHeld;
+				!input.jumpHeld && !input.activateHeld;
 
 			SmoothMover::StepOutput smoothOut{};
 			{
@@ -637,7 +641,9 @@ namespace OSF::Locomotion::Movement
 						walkMode,
 						camWorldYaw,
 						actorHeading,
-						a_dt);
+						a_dt,
+						{},
+						sneaking);
 					g_wasSmoothDriving = true;
 				} else {
 					g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
@@ -871,6 +877,11 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
+	void DirectionalController::SetSneaking(bool a_sneaking) noexcept
+	{
+		g_sneaking.store(a_sneaking, std::memory_order_relaxed);
+	}
+
 	void DirectionalController::UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept
 	{
 		g_velX.store(a_velX, std::memory_order_relaxed);
@@ -911,6 +922,7 @@ namespace OSF::Locomotion::Movement
 		g_smoothValid.store(false, std::memory_order_relaxed);
 		g_walkMode.store(false, std::memory_order_relaxed);
 		g_sprinting.store(false, std::memory_order_relaxed);
+		g_sneaking.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);
