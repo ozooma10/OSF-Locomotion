@@ -84,6 +84,8 @@ namespace OSF::Locomotion::Matching
 		// Gait IDs for Transition_* clips: 1 = Walk, 2 = Run, 3 = Sprint (0 = non-transition).
 		std::uint8_t  transFromGait = 0;
 		std::uint8_t  transToGait = 0;
+		// Slope loop direction: +1 = uphill (_Slope_up_), -1 = downhill (_Slope_down_), 0 = flat.
+		std::int8_t   slopeDir = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
 
 		[[nodiscard]] float DurationSec() const noexcept
@@ -200,6 +202,11 @@ namespace OSF::Locomotion::Matching
 				e.isTurn180 = (e.name.find("_180") != std::string::npos);
 				e.isStart = (e.name.find("_Start") != std::string::npos);
 				e.isStop = (e.name.find("_Stop") != std::string::npos);
+				if (e.name.find("_Slope_up_") != std::string::npos) {
+					e.slopeDir = 1;
+				} else if (e.name.find("_Slope_down_") != std::string::npos) {
+					e.slopeDir = -1;
+				}
 				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
 				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);
 				clips.push_back(std::move(e));

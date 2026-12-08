@@ -351,6 +351,8 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
 				ctx.osfSceneActive = osfSceneActive;
 				ctx.hasPreRoot = preRoot.has_value();
+				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
+				ctx.player = player;
 				if (preRoot) ctx.preRoot = *preRoot;
 				ctx.input = input;
 				mmStatus = driver.PreComposeUpdate(a_this, ctx);

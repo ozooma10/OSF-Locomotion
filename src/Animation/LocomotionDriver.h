@@ -15,6 +15,7 @@
 namespace RE
 {
 	class BGSModelNode;
+	class PlayerCharacter;
 }
 
 namespace OSF::Locomotion::Animation
@@ -37,6 +38,8 @@ namespace OSF::Locomotion::Animation
 		bool              isSittingOrSleeping = false;
 		bool              osfSceneActive = false;
 		bool              hasPreRoot = false;
+		bool              terrainProbeAllowed = false;
+		RE::PlayerCharacter* player = nullptr;
 		RigMath::Transform preRoot{};
 		Input::Snapshot   input{};
 	};

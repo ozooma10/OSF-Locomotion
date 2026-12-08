@@ -32,6 +32,8 @@ namespace OSF::Locomotion::Matching
 		bool  sprintHeld = false;
 		bool  walkMode = false;
 		bool  inReversal = false;
+		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
+		std::int8_t slopeState = 0;
 	};
 
 	class TrajectoryPredictor

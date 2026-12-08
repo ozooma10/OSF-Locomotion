@@ -212,6 +212,23 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 
+			// 4b. Slope loops (M_Relaxed_{Walk,Run}_Slope_{up,down}_Loop_F):
+			//     - Only allowed on genuine uphill/downhill terrain grades (slopeState == +-1) while cruising
+			//       forward in Walk or Run (never during Sprint, sharp turns, reversals, or flat ground!).
+			//     - When slopeState != 0 and cruising steadily in Walk/Run, prefer the matching Slope loop
+			//       over the flat Walk_Loop_F / Run_Loop_F.
+			if (a_clip.slopeDir != 0) {
+				if (!activelyMoving || wantsSprint || sharpCut90 || sharpRev180 ||
+				    a_q.slopeState != a_clip.slopeDir) {
+					return false;
+				}
+			} else if (a_clip.isLoop && (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kRunLoop)) {
+				if (activelyMoving && !wantsSprint && a_q.slopeState != 0 &&
+				    !sharpCut90 && !sharpRev180 && a_q.turnAngleRad < 0.90f) {
+					return false;
+				}
+			}
+
 			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop):
 			//    - Never enter while actively holding movement input.
 			//    - When braking from sprint speed (>= 4.45 m/s), enforce Sprint_Stop_F over slower stops.

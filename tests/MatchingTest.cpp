@@ -145,8 +145,8 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 76, "MotionDatabase contains 76 pure M_Relaxed holstered GASP clips");
-		Check(db.frames.size() > 8000, "MotionDatabase contains >8000 indexed frames");
+		Check(db.clips.size() == 80, "MotionDatabase contains 80 pure M_Relaxed holstered GASP clips");
+		Check(db.frames.size() > 9000, "MotionDatabase contains >9000 indexed frames");
 		if (!loadedDb) return;
 
 		std::vector<std::string> relPaths;
@@ -158,7 +158,7 @@ namespace
 		if (!loadedClips) {
 			std::fprintf(stderr, "ClipLibrary load error: %s\n", err.c_str());
 		}
-		Check(loadedClips, "LoadClipLibrary loads all 76 GLBs into ozz");
+		Check(loadedClips, "LoadClipLibrary loads all 80 GLBs into ozz");
 		Check(lib.NumJoints() == 97, "Shared ozz skeleton has 97 Starfield joints");
 		Check(lib.animations.size() == db.clips.size(), "Animation count matches clip count");
 
@@ -804,6 +804,37 @@ namespace
 				std::printf("  Sprint w/ 6.35->3.9->6.35 m/s dip: dropouts=%d clip=%s\n",
 					dropouts, db.clips[curC].name.c_str());
 				Check(dropouts == 0, "Sprinting never drops out of Sprint_Loop_F during curve/slope speed dips");
+			}
+
+			// 7f. Slope loop matching (Walk/Run uphill & downhill ramps + Sprint stays in Sprint_Loop_F):
+			{
+				auto querySlope = [&](float a_spd, bool a_sprint, bool a_walk, std::int8_t a_slopeState) {
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.20f; q.lFootLocal[2] = 0.14f;
+					q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.20f; q.rFootLocal[2] = 0.14f;
+					float y = 0.0f;
+					for (int i = 0; i < 30; ++i) {
+						y += a_spd * dt;
+						tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, a_sprint, a_walk, q);
+					}
+					q.slopeState = a_slopeState;
+					const auto res = MotionMatcher::Search(db, q, -1, 0, true);
+					return db.clips[res.clipIndex].name;
+				};
+
+				const auto runUp = querySlope(4.25f, false, false, +1);
+				const auto runDown = querySlope(4.25f, false, false, -1);
+				const auto walkUp = querySlope(1.65f, false, true, +1);
+				const auto walkDown = querySlope(1.65f, false, true, -1);
+				const auto sprUp = querySlope(6.35f, true, false, +1);
+				std::printf("  Slope matching: runUp=%s runDown=%s walkUp=%s walkDown=%s sprUp=%s\n",
+					runUp.c_str(), runDown.c_str(), walkUp.c_str(), walkDown.c_str(), sprUp.c_str());
+				Check(Contains(runUp, "Run_Slope_up_Loop_F"), "Uphill jog selects M_Relaxed_Run_Slope_up_Loop_F");
+				Check(Contains(runDown, "Run_Slope_down_Loop_F"), "Downhill jog selects M_Relaxed_Run_Slope_down_Loop_F");
+				Check(Contains(walkUp, "Walk_Slope_up_Loop_F"), "Uphill walk selects M_Relaxed_Walk_Slope_up_Loop_F");
+				Check(Contains(walkDown, "Walk_Slope_down_Loop_F"), "Downhill walk selects M_Relaxed_Walk_Slope_down_Loop_F");
+				Check(Contains(sprUp, "Sprint_Loop"), "Uphill sprint stays cleanly in Sprint_Loop_F (never drops to Run slope)");
 			}
 		}
 	}

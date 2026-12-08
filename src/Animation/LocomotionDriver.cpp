@@ -4,6 +4,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/TerrainProbe.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
@@ -215,6 +216,11 @@ namespace OSF::Locomotion::Animation
 		bool          loggedLegCalib = false;
 		bool          loggedIdleDiag = false;
 		bool          loggedRunDiag = false;
+		bool          loggedTerrainDiag = false;
+		float         smoothedSlopeRad = 0.0f;
+		std::int8_t   slopeState = 0;
+		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
+		bool          hasLastGroundNormal = false;
 		float         liveHeightScale = 1.0f;
 		float         restLegSpan = 0.0f;
 		bool          heightScaleComputed = false;
@@ -700,6 +706,11 @@ namespace OSF::Locomotion::Animation
 		_impl->yieldLogCount = 0;
 		_impl->loggedIdleDiag = false;
 		_impl->loggedRunDiag = false;
+		_impl->loggedTerrainDiag = false;
+		_impl->smoothedSlopeRad = 0.0f;
+		_impl->slopeState = 0;
+		_impl->lastGroundNormalWorld = { 0.0f, 0.0f, 1.0f };
+		_impl->hasLastGroundNormal = false;
 		_impl->heightScaleComputed = false;
 		_impl->liveHeightScale = 1.0f;
 	}
@@ -834,6 +845,58 @@ namespace OSF::Locomotion::Animation
 			inReversalPivot);
 		dirCtrl.UpdateCapsuleVelocity(
 			_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
+
+		// Compute smooth signed travel slope grade (+ uphill, - downhill) from native Starfield
+		// CastFootIKRay ground normal AND capsule elevation velocity (catches flat-tread staircases!).
+		{
+			const float vx = _impl->trajectory.SmoothedVelX();
+			const float vy = _impl->trajectory.SmoothedVelY();
+			const float spd = std::hypot(vx, vy);
+			float rawSlopeRad = 0.0f;
+			if (spd > 0.65f && !airborne) {
+				const float dx = vx / spd;
+				const float dy = vy / spd;
+				float normalSlope = 0.0f;
+				if (_impl->hasLastGroundNormal && _impl->lastGroundNormalWorld.z > 0.45f) {
+					normalSlope = std::atan2(
+						-(dx * _impl->lastGroundNormalWorld.x + dy * _impl->lastGroundNormalWorld.y),
+						std::max(0.25f, _impl->lastGroundNormalWorld.z));
+				}
+				float capSlope = 0.0f;
+				if (_impl->zHistCount >= 4) {
+					const double targetT = a_ctx.nowSec - 0.22;
+					for (std::size_t age = 1; age < _impl->zHistCount; ++age) {
+						const std::size_t idx = (_impl->zHistHead + _impl->zHistory.size() - 1 - age) % _impl->zHistory.size();
+						const auto& oldS = _impl->zHistory[idx];
+						if (oldS.t <= targetT) {
+							const float elDt = static_cast<float>(a_ctx.nowSec - oldS.t);
+							if (elDt > 0.10f && elDt < 0.60f) {
+								const float vz = (a_ctx.capsulePos.z - oldS.z) / elDt;
+								capSlope = std::atan2(vz, spd);
+							}
+							break;
+						}
+					}
+				}
+				// Prefer exact surface normal on ramps; allow staircase elevation grade when treads are flat.
+				rawSlopeRad = (std::abs(capSlope) > std::abs(normalSlope) && std::abs(capSlope) > 0.16f)
+					? capSlope
+					: normalSlope;
+				rawSlopeRad = std::clamp(rawSlopeRad, -0.70f, 0.70f);
+			}
+			const float slopeAlpha = 1.0f - std::exp(-0.69314718f * clampedDt / 0.18f);
+			_impl->smoothedSlopeRad += (rawSlopeRad - _impl->smoothedSlopeRad) * slopeAlpha;
+			// Schmitt-trigger hysteresis (+-11 deg enter, +-6.3 deg exit) prevents slope flicker on bumps.
+			if (_impl->slopeState == 0) {
+				if (_impl->smoothedSlopeRad >= 0.19f) _impl->slopeState = 1;
+				else if (_impl->smoothedSlopeRad <= -0.19f) _impl->slopeState = -1;
+			} else if (_impl->slopeState > 0) {
+				if (_impl->smoothedSlopeRad <= 0.11f) _impl->slopeState = 0;
+			} else {
+				if (_impl->smoothedSlopeRad >= -0.11f) _impl->slopeState = 0;
+			}
+			query.slopeState = _impl->slopeState;
+		}
 
 		// Strict gameplay yield gate (grounded holstered standing 3P only).
 		const bool wantsActive =
@@ -1206,14 +1269,15 @@ namespace OSF::Locomotion::Animation
 			hasMoveInput,
 			clampedDt);
 
-		// UE 5.8 GASP Stage 3: Stride Warping + World-space analytical 2-bone Foot-Lock IK
-		// using BlendStack-interpolated Epic GASP contact_l/contact_r curves.
+		// UE 5.8 GASP Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield
+		// Terrain Foot Placement (CastFootIKRay ID 104441: stairs, rocks, ramps, ship decks, ankle tilt!).
 		// Never stretch strides > 1.0x during Stop / Idle / StandTurn (prevents stop-leg lunge!),
 		// and smoothly fade hard world-pinning down during high-speed skid braking (> 2.8 m/s)
 		// in Sprint_Stop / Run_Turn so skidding feet never pin-snap against the 22cm tether!
 		FootLockController::DebugState ikDbg{};
 		if (a_ctx.hasPreRoot && _impl->leftLegChain.Valid() && _impl->rightLegChain.Valid()) {
 			FootLockController::Config ikCfg{};
+			ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
 			if (activeClip.isStop ||
 			    activeClip.gait == Matching::ClipGait::kIdle ||
 			    activeClip.gait == Matching::ClipGait::kStandTurn) {
@@ -1222,6 +1286,61 @@ namespace OSF::Locomotion::Animation
 			if ((activeClip.isStop || activeClip.isTurn) &&
 			    query.actualSpeedXY > 1.40f) {
 				ikCfg.lockStrength = std::clamp((2.80f - query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
+			}
+
+			// Probe live Starfield terrain directly under GASP's current L_Foot and R_Foot world XY positions.
+			TerrainInput terrain{};
+			if (a_ctx.terrainProbeAllowed && a_ctx.player) {
+				if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
+					const LegFkSnapshot preL = ComputeLegFk(_impl->displayedPose, _impl->leftLegChain);
+					const LegFkSnapshot preR = ComputeLegFk(_impl->displayedPose, _impl->rightLegChain);
+					const RigMath::Vec3 footWL = RigMath::TransformPoint(a_ctx.preRoot, preL.footPos);
+					const RigMath::Vec3 footWR = RigMath::TransformPoint(a_ctx.preRoot, preR.footPos);
+
+					// Cast from actor root Z reference so stair treads above/below capsule are caught cleanly.
+					const RigMath::Vec3 probeL{ footWL.x, footWL.y, a_ctx.preRoot.pos.z };
+					const RigMath::Vec3 probeR{ footWR.x, footWR.y, a_ctx.preRoot.pos.z };
+					const TerrainProbeHit hitL = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeL);
+					const TerrainProbeHit hitR = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeR);
+
+					auto toLocalSample = [&](const RigMath::Vec3& a_probeW, const TerrainProbeHit& a_hit) noexcept {
+						TerrainFootSample s{};
+						if (!a_hit.valid) return s;
+						const RigMath::Vec3 hitLocal = RigMath::InversePoint(
+							a_ctx.preRoot, { a_probeW.x, a_probeW.y, a_hit.groundWorldZ });
+						s.valid = true;
+						s.groundLocalZ = hitLocal.z;
+						s.normalLocal = ik_detail::Normalize({
+							RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row0),
+							RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row1),
+							RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row2),
+						}, { 0.0f, 0.0f, 1.0f });
+						return s;
+					};
+					terrain.left = toLocalSample(probeL, hitL);
+					terrain.right = toLocalSample(probeR, hitR);
+
+					if (hitL.valid && hitR.valid) {
+						_impl->lastGroundNormalWorld = ik_detail::Normalize(
+							hitL.normalWorld + hitR.normalWorld, { 0.0f, 0.0f, 1.0f });
+						_impl->hasLastGroundNormal = true;
+					} else if (hitL.valid) {
+						_impl->lastGroundNormalWorld = hitL.normalWorld;
+						_impl->hasLastGroundNormal = true;
+					} else if (hitR.valid) {
+						_impl->lastGroundNormalWorld = hitR.normalWorld;
+						_impl->hasLastGroundNormal = true;
+					}
+
+					if (!_impl->loggedTerrainDiag && (hitL.valid || hitR.valid)) {
+						_impl->loggedTerrainDiag = true;
+						REX::INFO("[TerrainIK] Native Starfield CastFootIKRay active (L={:.3f}m nZ={:.2f}, R={:.3f}m nZ={:.2f})",
+							terrain.left.valid ? terrain.left.groundLocalZ : 0.0f,
+							terrain.left.valid ? terrain.left.normalLocal.z : 1.0f,
+							terrain.right.valid ? terrain.right.groundLocalZ : 0.0f,
+							terrain.right.valid ? terrain.right.normalLocal.z : 1.0f);
+					}
+				}
 			}
 
 			// Actual capsule travel direction expressed in capsule actor-local XY for Stride Warping.
@@ -1246,7 +1365,8 @@ namespace OSF::Locomotion::Animation
 				clipRootSpeed * _impl->playRate,
 				clampedDt,
 				ikCfg,
-				strideDirLocal);
+				strideDirLocal,
+				terrain);
 		}
 
 		if (!_impl->loggedIdleDiag && query.actualSpeedXY < 0.15f && !_impl->inertializer.IsActive()) {
