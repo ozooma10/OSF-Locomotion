@@ -54,6 +54,44 @@ namespace OSF::Locomotion::Movement
 		bool  inReversalBrake = false;
 	};
 
+	struct DirectionalGateInput
+	{
+		bool enabled = false;
+		bool inThirdPersonState = false;  // PlayerCamera::currentState == kThirdPerson (false during kFreeFly / kPCTransition / 1P)
+		bool holstered = false;
+		bool paused = false;
+		bool osfScenePlaying = false;
+	};
+
+	struct DirectionalGateDecision
+	{
+		// Controls bUseScreenSpaceMovement:Controls.
+		// Stays ON during third-person OSF overlay scenes (e.g. Suit Protocol followActor upperBody/rightArm)
+		// so Starfield never drops back into camera-locked mode (ShouldTurnWithCamera=true, LookHeadingOffset=cam-head)
+		// and rotates/snaps the player. Drops to OFF whenever PlayerCamera leaves kThirdPerson (e.g. OSF orbit
+		// camera FreeFly / kPCTransition exit glide) so camera transitions preserve exact OSF yaw.
+		bool wantsScreenSpaceSetting = false;
+		bool active = false;
+	};
+
+	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& a_in) noexcept
+	{
+		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState;
+		const bool active = wantsSetting && a_in.holstered && !a_in.paused;
+		return {
+			.wantsScreenSpaceSetting = wantsSetting,
+			.active = active,
+		};
+	}
+
+	// Returns true when an active OSF scene has locked player movement input (so FilterMovementData /
+	// ArbiterSetDelta must emit zero angular velocity and never rewrite root displacement even if raw
+	// WASD keys are observed in UI::PerformInputProcessing before OSF InputService filters them).
+	[[nodiscard]] inline bool IsOsfSceneMovementLocked(bool a_osfScenePlaying, float a_vanillaOutSpeed) noexcept
+	{
+		return a_osfScenePlaying && (a_vanillaOutSpeed <= 1e-4f);
+	}
+
 	// Rotates camera-space input (a_rawX, a_rawY) into actor-local space given the difference
 	// between actor heading and camera world yaw (Starfield clockwise heading convention).
 	inline void RemapCameraInputToActorLocal(

@@ -171,6 +171,8 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_settingVerified{ false };
 		std::atomic_bool   g_enabled{ false };
 		std::atomic_bool   g_active{ false };
+		std::atomic_bool   g_osfScenePlaying{ false };
+		std::atomic_bool   g_osfMovementLocked{ false };
 		std::atomic_bool   g_smoothMoverAllowed{ false };
 		std::atomic_bool   g_smoothValid{ false };
 		std::atomic_bool   g_walkMode{ false };
@@ -363,12 +365,26 @@ namespace OSF::Locomotion::Movement
 			auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
 			auto& prevFreeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset);
 
+			auto* cam = RE::PlayerCamera::GetSingleton();
+			const bool inThirdPersonNow = cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
 			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 			const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 			const bool osfScene = player && State::InterOp::IsOSFScenePlayingOn(player);
-			const bool wantsSettingOn = g_enabled.load(std::memory_order_relaxed) && !osfScene;
 			const bool holstered = player && IsPlayerHolstered(player, input);
-			const bool activeNow = wantsSettingOn && holstered && !paused;
+			const auto gate = EvaluateDirectionalGate({
+				.enabled = g_enabled.load(std::memory_order_relaxed),
+				.inThirdPersonState = inThirdPersonNow,
+				.holstered = holstered,
+				.paused = paused,
+				.osfScenePlaying = osfScene,
+			});
+			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
+			const bool activeNow = gate.active;
+
+			g_osfScenePlaying.store(osfScene, std::memory_order_relaxed);
+			if (!osfScene) {
+				g_osfMovementLocked.store(false, std::memory_order_relaxed);
+			}
 
 			{
 				std::scoped_lock l{ g_stateLock };
@@ -376,7 +392,7 @@ namespace OSF::Locomotion::Movement
 				if (wantsSettingOn != g_wasScreenSpaceApplied) {
 					WriteScreenSpaceSetting(wantsSettingOn);
 					if (!wantsSettingOn) {
-						// Pop-free handback when disabling via F5 or entering an OSF Animation scene.
+						// Pop-free handback when disabling via F5 or leaving kThirdPerson (e.g. kPCTransition).
 						const float camWorldYaw = Wrap2Pi(currentYaw);
 						freeRotX = 0.0f;
 						prevFreeRotX = 0.0f;
@@ -390,9 +406,9 @@ namespace OSF::Locomotion::Movement
 				}
 
 				// When transitioning into holstered 360 mode while already in 3rd person (on load, F5 ON,
-				// or sheathing a weapon), seed freeRotX with the current world camera yaw and mark
-				// prevFreeRotEnabled = 1 so ThirdPersonState::Update (0x141e95818) does not subtract
-				// actorHeading and pop the camera.
+				// sheathing a weapon, or returning from kPCTransition), seed freeRotX with the current world
+				// camera yaw and mark prevFreeRotEnabled = 1 so ThirdPersonState::Update (0x141e95818) does
+				// not subtract actorHeading and pop the camera.
 				if (activeNow && (!g_wasHolsteredIn3P || freeRotEnabled == 0)) {
 					const float camWorldYaw = Wrap2Pi(currentYaw);
 					freeRotX = WrapPi(camWorldYaw);
@@ -402,6 +418,9 @@ namespace OSF::Locomotion::Movement
 					targetYaw = 0.0f;
 					currentYaw = 0.0f;
 					g_math.Reset();
+				}
+				if (!activeNow) {
+					g_wasSmoothDriving = false;
 				}
 				g_wasHolsteredIn3P = activeNow;
 			}
@@ -427,7 +446,6 @@ namespace OSF::Locomotion::Movement
 			// Forward/Lateral/Vertical damping) on cameraRoot->local.translate ONLY — mouse yaw/pitch
 			// stay 100% crisp zero-lag, wall proximity auto-fades lag to 0, and pauses/teleports snap cleanly.
 			auto* main = RE::Main::GetSingleton();
-			auto* cam = RE::PlayerCamera::GetSingleton();
 			auto* camRoot = cam ? cam->cameraRoot.get() : nullptr;
 			if (camRoot) {
 				// Starfield row-vector NiMatrix3: row 1 = world forward (+Y in model space).
@@ -543,8 +561,8 @@ namespace OSF::Locomotion::Movement
 						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
 						SmoothMover::WorldDeltaToActorLocal(
 							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
-					} else {
-						// F5 ON + F6 OFF fallback: align vanilla root motion cleanly along desired 360-deg yaw.
+					} else if (!g_osfMovementLocked.load(std::memory_order_relaxed)) {
+						// F5 ON + F6 OFF (or OSF followActor overlay) fallback: align vanilla root motion cleanly along desired 360-deg yaw.
 						const float stepDist = std::hypot(a_dPos[0], a_dPos[1]);
 						const float inputMag = std::hypot(input.moveX, input.moveY);
 						if (inputMag > 0.08f && stepDist > 1e-6f) {
@@ -618,7 +636,13 @@ namespace OSF::Locomotion::Movement
 			g_sprinting.store(sprinting, std::memory_order_relaxed);
 			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
+			const bool osfScene = State::InterOp::IsOSFScenePlayingOn(player);
+			const bool osfMoveLocked = IsOsfSceneMovementLocked(osfScene, vanillaOutSpeed);
+			g_osfScenePlaying.store(osfScene, std::memory_order_relaxed);
+			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
+
 			const bool smoothAllowed =
+				!osfScene &&
 				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
 				!input.jumpHeld && !input.activateHeld;
 
@@ -649,21 +673,31 @@ namespace OSF::Locomotion::Movement
 					g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					g_wasSmoothDriving = false;
 
-					const auto step = g_math.Step(
-						input.moveX,
-						input.moveY,
-						sprinting,
-						camWorldYaw,
-						actorHeading,
-						measuredVx,
-						measuredVy,
-						a_dt);
-					smoothOut.velX = measuredVx;
-					smoothOut.velY = measuredVy;
-					smoothOut.speed = std::hypot(measuredVx, measuredVy);
-					smoothOut.yawVelRadS = (inputMag <= 0.08f) ? 0.0f : (step.deltaHeadingRad / a_dt);
-					smoothOut.inReversalBrake = step.inReversalBrake;
-					smoothOut.inReversalPivot = step.inReversalBrake;
+					if (osfMoveLocked) {
+						g_math.Reset();
+						smoothOut.velX = measuredVx;
+						smoothOut.velY = measuredVy;
+						smoothOut.speed = std::hypot(measuredVx, measuredVy);
+						smoothOut.yawVelRadS = 0.0f;
+						smoothOut.inReversalBrake = false;
+						smoothOut.inReversalPivot = false;
+					} else {
+						const auto step = g_math.Step(
+							input.moveX,
+							input.moveY,
+							sprinting,
+							camWorldYaw,
+							actorHeading,
+							measuredVx,
+							measuredVy,
+							a_dt);
+						smoothOut.velX = measuredVx;
+						smoothOut.velY = measuredVy;
+						smoothOut.speed = std::hypot(measuredVx, measuredVy);
+						smoothOut.yawVelRadS = (inputMag <= 0.08f) ? 0.0f : (step.deltaHeadingRad / a_dt);
+						smoothOut.inReversalBrake = step.inReversalBrake;
+						smoothOut.inReversalPivot = step.inReversalBrake;
+					}
 				}
 			}
 
@@ -918,6 +952,8 @@ namespace OSF::Locomotion::Movement
 		g_wasHolsteredIn3P = false;
 		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);
+		g_osfScenePlaying.store(false, std::memory_order_relaxed);
+		g_osfMovementLocked.store(false, std::memory_order_relaxed);
 		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
 		g_smoothValid.store(false, std::memory_order_relaxed);
 		g_walkMode.store(false, std::memory_order_relaxed);

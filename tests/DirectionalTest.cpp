@@ -215,6 +215,63 @@ namespace
 		std::printf("  SmoothMover wall bleed: blocked speed = %.2f m/s\n", smWall.Speed());
 		Check(smWall.Speed() < 1.5f, "Wall-collision observer bleeds phantom momentum against solid walls");
 	}
+	void TestDirectionalGateWithOsfScenes()
+	{
+		// 1. Suit Protocol / followActor overlay scene in 3P: 360 mode stays ON so Starfield never
+		//    drops into camera-locked mode (ShouldTurnWithCamera=true / LookHeadingOffset=cam-head).
+		const auto overlay = EvaluateDirectionalGate({
+			.enabled = true,
+			.inThirdPersonState = true,
+			.holstered = true,
+			.paused = false,
+			.osfScenePlaying = true,
+		});
+		Check(overlay.wantsScreenSpaceSetting && overlay.active,
+			"Third-person OSF overlay scene keeps 360 screen-space mode active (no camera-lock rotation snap)");
+
+		// 2. OSF orbit-camera / kPCTransition exit glide (currentState != kThirdPerson):
+		//    yields screen-space mode cleanly so OSF exit glide preserves exact yaw.
+		const auto exitGlide = EvaluateDirectionalGate({
+			.enabled = true,
+			.inThirdPersonState = false,
+			.holstered = true,
+			.paused = false,
+			.osfScenePlaying = false,
+		});
+		Check(!exitGlide.wantsScreenSpaceSetting && !exitGlide.active,
+			"Non-3P camera states (kFreeFly/kPCTransition) yield screen-space setting cleanly");
+
+		// 3. Weapon drawn in 3P: keeps setting on (engine natively ignores it while drawn), active=false.
+		const auto drawn = EvaluateDirectionalGate({
+			.enabled = true,
+			.inThirdPersonState = true,
+			.holstered = false,
+			.paused = false,
+			.osfScenePlaying = false,
+		});
+		Check(drawn.wantsScreenSpaceSetting && !drawn.active,
+			"Weapon drawn in 3P deactivates directional overrides cleanly");
+
+		// 4. Disabled via F5/F6: both wantsScreenSpaceSetting and active are false.
+		const auto disabled = EvaluateDirectionalGate({
+			.enabled = false,
+			.inThirdPersonState = true,
+			.holstered = true,
+			.paused = false,
+			.osfScenePlaying = false,
+		});
+		Check(!disabled.wantsScreenSpaceSetting && !disabled.active,
+			"Disabled controller turns off screen-space setting and overrides");
+
+		// 5. Input-locked anchored OSF scene (vanillaOutSpeed==0) blocks raw WASD turns, while
+		//    free-walking Suit Protocol overlay (vanillaOutSpeed>0) allows 360 movement.
+		Check(IsOsfSceneMovementLocked(true, 0.0f),
+			"OSF scene with zero engine movement speed locks directional turn output");
+		Check(!IsOsfSceneMovementLocked(true, 1.7f),
+			"OSF followActor scene with live engine movement speed allows 360 walking");
+		Check(!IsOsfSceneMovementLocked(false, 0.0f),
+			"Normal gameplay outside OSF scenes is never movement-locked");
+	}
 }
 
 int main()
@@ -224,6 +281,7 @@ int main()
 	TestStandingFreeOrbitPreservesHeading();
 	TestCameraSpringLagAndZeroOrbitLag();
 	TestSmoothMoverStartTurnReverseStopAndWall();
+	TestDirectionalGateWithOsfScenes();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}
