@@ -1425,6 +1425,77 @@ namespace
 							Check(minYawScale < 0.78f, "TurnPhaseMatcher scales 180-deg clip yaw down for 135-deg diagonal turn");
 							Check(maxOverRotDeg < 18.0f && std::abs(exitOffDeg) < 12.0f,
 								"TurnPhaseMatcher eliminates +50 deg OffsetRootBone over-rotation on diagonal-backwards turns");
+
+							// 18. Root-motion-coupled SmoothMover + real holstered.mmdb Sprint_Turn_180 & Sprint_Stop:
+							//     Verify 1:1 speed lock across pre-apex braking, planted apex, and push-off!
+							{
+								OSF::Locomotion::Movement::SmoothMover smRm;
+								TurnPhaseMatcher tpmRm;
+								OffsetRootBoneController orbRm;
+								float hdRm = 0.0f;
+								smRm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.20f);
+								orbRm.SyncCapsuleHeading(0.0f);
+
+								float ct = 24.0f / clipR.fps;
+								float pr = 1.0f;
+								bool  inRev = false;
+								float sumGap = 0.0f;
+								int   gapN = 0;
+								float maxOverRm = 0.0f;
+								TurnPhaseMatcher::Config rmCfg{};
+								rmCfg.minRate = 0.90f;
+								rmCfg.maxRate = 1.30f;
+
+								for (int step = 0; step < 56; ++step) {
+									const float t = static_cast<float>(step) * dt;
+									const float cam = targetYaw * std::min(1.0f, t / 0.12f);
+									OSF::Locomotion::Movement::RootMotionDrive rm{};
+									if (inRev && (ct * clipR.fps) < 52.0f) {
+										const auto f0 = static_cast<std::uint32_t>(std::clamp<int>(
+											static_cast<int>(std::floor(ct * clipR.fps)), 0, static_cast<int>(clipR.frameCount) - 1));
+										const auto f1 = std::min<std::uint32_t>(f0 + 1u, clipR.frameCount - 1u);
+										const float fr = std::clamp(ct * clipR.fps - static_cast<float>(f0), 0.0f, 1.0f);
+										const float rSpd = db.frames[clipR.startFrameIndex + f0].rootSpeedXY +
+										                   (db.frames[clipR.startFrameIndex + f1].rootSpeedXY -
+										                    db.frames[clipR.startFrameIndex + f0].rootSpeedXY) * fr;
+										rm.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
+										rm.speedMps = rSpd * pr;
+										rm.postApex = (ct * clipR.fps) >= static_cast<float>(apexR);
+									}
+									const auto out = smRm.Step(0.0f, 1.0f, true, false, cam, hdRm, dt, {}, false, rm);
+									hdRm = OSF::Locomotion::Movement::Wrap2Pi(hdRm + out.yawVelRadS * dt);
+									if (out.inReversalPivot) inRev = true;
+									if (!inRev) {
+										orbRm.SyncCapsuleHeading(hdRm);
+										continue;
+									}
+									ct = std::min(clipR.DurationSec(), ct + dt * pr);
+									const float preVis = orbRm.VisualWorldHeading(hdRm);
+									const float vDot = (out.speed > 0.25f)
+										? std::clamp((out.velX * std::sin(cam) + out.velY * std::cos(cam)) / out.speed, -1.0f, 1.0f)
+										: 1.0f;
+									const auto tm = tpmRm.Update(db, sprR180Idx, clipR, ct, 52u,
+										out.speed * mocapScale, vDot, OSF::Locomotion::Movement::WrapPi(cam - preVis), dt, rmCfg);
+									const float tgtR = tm.active ? tm.playRate : 1.0f;
+									pr += (tgtR - pr) * (1.0f - std::exp(-0.69314718f * dt / 0.045f));
+
+									const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
+										static_cast<int>(std::lround(ct * clipR.fps)), 0, static_cast<int>(clipR.frameCount) - 1));
+									const float cSpd = db.frames[clipR.startFrameIndex + fIdx].rootSpeedXY * pr;
+									if (tm.active && ct * clipR.fps >= static_cast<float>(apexR) + 2.0f) {
+										sumGap += std::abs(out.speed - cSpd);
+										++gapN;
+									}
+									const float yawCcw = db.frames[clipR.startFrameIndex + fIdx].rootYawRate * tm.yawScale;
+									const float offCw = orbRm.Update(hdRm, yawCcw, pr, OffsetRootMode::kAccumulate, true, dt);
+									maxOverRm = std::max(maxOverRm, offCw * (180.0f / OSF::Locomotion::Movement::kPi));
+								}
+								const float avgGap = (gapN > 0) ? (sumGap / static_cast<float>(gapN)) : 99.0f;
+								std::printf("  RootMotion-coupled 135d Sprint_Turn_180: avgPostApexGap=%.2f m/s maxOverRot=%.1f deg\n",
+									avgGap, maxOverRm);
+								Check(avgGap < 0.25f, "Root-motion-coupled Sprint_Turn_180 locks capsule speed to clip rootSpeed (< 0.25 m/s avg gap)");
+								Check(maxOverRm < 12.0f, "Root-motion-coupled 135-deg Sprint_Turn_180 keeps OffsetRootBone free of over-rotation");
+							}
 						}
 					}
 				}

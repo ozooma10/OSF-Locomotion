@@ -12,6 +12,8 @@
 //     fights Stride's camera hooks. Press F6 to toggle locomotion live, or disable Stride in MO2 to
 //     auto-enable OSF Locomotion's built-in 360-degree directional movement.
 
+#include "Movement/SmoothMover.h"
+
 #include <cstdint>
 
 namespace OSF::Locomotion::Movement
@@ -43,6 +45,10 @@ namespace OSF::Locomotion::Movement
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
+
+		// Publishes live clip root-motion speed & apex phase for 1:1 SmoothMover Turn_180 / Stop coupling.
+		void UpdateRootMotionDrive(RootMotionMode a_mode, float a_speedMps, bool a_postApex) noexcept;
+		void ClearRootMotionDrive() noexcept;
 
 		// Returns exact camera world yaw (currentYaw + freeRotationX when free-orbiting) if valid.
 		[[nodiscard]] bool TryGetCameraWorldYaw(float& a_outYawRad) const noexcept;

@@ -26,6 +26,20 @@
 
 namespace OSF::Locomotion::Movement
 {
+	enum class RootMotionMode : std::uint8_t
+	{
+		kNone = 0,
+		kStop = 1,
+		kTurn180 = 2,
+	};
+
+	struct RootMotionDrive
+	{
+		RootMotionMode mode = RootMotionMode::kNone;
+		float          speedMps = 0.0f;  // blended clip rootSpeedXY * playRate (m/s)
+		bool           postApex = false; // true once Turn_180 clip has reached/passed its braking apex
+	};
+
 	class SmoothMover
 	{
 	public:
@@ -157,16 +171,18 @@ namespace OSF::Locomotion::Movement
 
 		// Advances unified 2D world velocity and athletic facing turn rate by a_dt.
 		//   a_walkMode : true if walk toggle / slow analog is active (target = walkSpeedMps)
+		//   a_rm       : optional live clip root-motion speed target for 1:1 Turn_180 & Stop coupling
 		[[nodiscard]] StepOutput Step(
-			float         a_moveX,
-			float         a_moveY,
-			bool          a_sprintHeld,
-			bool          a_walkMode,
-			float         a_camWorldYawRad,
-			float         a_actorHeadingRad,
-			float         a_dt,
-			const Config& a_cfg = {},
-			bool          a_crouchMode = false) noexcept
+			float                  a_moveX,
+			float                  a_moveY,
+			bool                   a_sprintHeld,
+			bool                   a_walkMode,
+			float                  a_camWorldYawRad,
+			float                  a_actorHeadingRad,
+			float                  a_dt,
+			const Config&          a_cfg = {},
+			bool                   a_crouchMode = false,
+			const RootMotionDrive& a_rm = {}) noexcept
 		{
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -182,12 +198,30 @@ namespace OSF::Locomotion::Movement
 			}
 
 			if (inputMag <= 0.08f) {
-				// Smooth release-to-stop braking (viscous drag + linear kinetic friction) matching M_Relaxed_Run_Stop_F.
+				// Smooth release-to-stop braking (root-motion-coupled 1:1 to Stop_F when active,
+				// falling back to viscous + linear kinetic friction during the 65ms debounce window).
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
 				if (speedBefore > a_cfg.stopSnapSpeedMps) {
-					const float decel = speedBefore * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2;
-					const float newSpeed = std::max(0.0f, speedBefore - decel * dt);
+					float newSpeed = 0.0f;
+					if (a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
+						// Strictly non-increasing tracking toward clip rootSpeedXY * playRate so stopping
+						// never surges forward, with a gentle deceleration floor so flat prefix frames never stall.
+						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
+						const float targetSpd = std::min(speedBefore, rmSpd);
+						const float trackAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.015f);
+						const float rawDrop = (speedBefore - targetSpd) * trackAlpha;
+						const float minDrop = (speedBefore > 0.15f) ? (1.8f * dt) : (3.0f * dt);
+						const float maxDrop = 28.0f * dt;
+						const float drop = std::clamp(std::max(rawDrop, minDrop), 0.0f, maxDrop);
+						newSpeed = std::max(0.0f, speedBefore - drop);
+						if (rmSpd <= a_cfg.stopSnapSpeedMps && newSpeed <= 0.14f) {
+							newSpeed = 0.0f;
+						}
+					} else {
+						const float decel = speedBefore * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2;
+						newSpeed = std::max(0.0f, speedBefore - decel * dt);
+					}
 					const float scale = newSpeed / speedBefore;
 					_vx *= scale;
 					_vy *= scale;
@@ -253,19 +287,29 @@ namespace OSF::Locomotion::Movement
 					_reversalTargetYaw = desiredWorldYaw;
 				}
 				const float targetShift = std::abs(WrapPi(desiredWorldYaw - _reversalTargetYaw));
+				const bool  rmTurnActive = (a_rm.mode == RootMotionMode::kTurn180) && std::isfinite(a_rm.speedMps);
+				const bool  allowNormalExit = !rmTurnActive || a_rm.postApex;
 				if ((targetShift > 1.40f && _reversalPivotElapsed > 0.12f) ||
-				    (vFwd >= 1.2f && std::abs(headingErr) < 0.22f) ||
-				    _reversalPivotElapsed >= 0.85f) {
+				    (allowNormalExit && vFwd >= 1.2f && std::abs(headingErr) < 0.22f) ||
+				    _reversalPivotElapsed >= 0.95f) {
 					_inReversalPivot = false;
 				}
 			}
 
+			const bool rmTurnCoupled =
+				(a_rm.mode == RootMotionMode::kTurn180) &&
+				std::isfinite(a_rm.speedMps) &&
+				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && std::abs(headingErr) < 0.85f));
+
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
 			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
 			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion!
+			//    - During pre-apex root-motion-coupled Turn_180, gently firm traction so diagonal turns plant cleanly at apex.
 			if (vLatMag > 1e-4f) {
-				const float expDrop = vLatMag * (1.0f - std::exp(-a_cfg.lateralFrictionRate * dt));
-				const float maxDrop = a_cfg.maxLateralDecelMps2 * dt;
+				const float latRate = (rmTurnCoupled && !a_rm.postApex) ? 11.5f : a_cfg.lateralFrictionRate;
+				const float latMaxDecel = (rmTurnCoupled && !a_rm.postApex) ? 20.0f : a_cfg.maxLateralDecelMps2;
+				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
+				const float maxDrop = latMaxDecel * dt;
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, maxDrop));
 				const float latScale = newLat / vLatMag;
 				vLatX *= latScale;
@@ -276,11 +320,40 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// 2. Advance along-desired velocity component (vFwd):
-			//    - If vFwd < 0 (opposing momentum): brake straight down through 0.00 m/s!
-			//    - If vFwd >= 0 and < targetSpeed: C1-smooth clamped-exponential acceleration!
-			//    - If vFwd > targetSpeed (e.g. releasing Sprint -> Jog): smooth drag down to targetSpeed!
+			//    - When root-motion-coupled during Turn_180: track the clip's exact rootSpeedXY * playRate
+			//      through pre-apex braking -> planted pivot apex -> post-apex push-off (1:1 foot/capsule lock!).
+			//    - Otherwise: C1-smooth fallback braking / clamped-exponential acceleration / sprint-to-jog drag.
 			const bool brakingOpposing = (vFwd < -0.05f);
-			if (brakingOpposing) {
+			if (rmTurnCoupled) {
+				const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
+				const float trackAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.012f);
+				if (!a_rm.postApex) {
+					if (vFwd < 0.0f) {
+						// Monotonic pre-apex deceleration matched to clip's braking curve (never accelerates backwards).
+						const float targetVFwd = std::max(vFwd, -rmSpd);
+						float dv = (targetVFwd - vFwd) * trackAlpha;
+						dv = std::clamp(std::max(dv, 7.5f * dt), 0.0f, 26.0f * dt);
+						vFwd = std::min(0.0f, vFwd + dv);
+					} else {
+						// Diagonal turn crossed vFwd == 0 before the clip's plant apex: hold near 0 until apex.
+						const float holdCap = 0.15f;
+						if (vFwd > holdCap) {
+							vFwd = std::max(holdCap, vFwd - 12.0f * dt);
+						}
+					}
+				} else {
+					if (vFwd < -0.05f) {
+						// Bleed any residual opposing momentum briskly once the clip enters post-apex push-off.
+						vFwd = std::min(0.0f, vFwd + 24.0f * dt);
+					} else {
+						const float absFaceErr = std::abs(headingErr);
+						const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.80f) / 1.50f, 0.55f, 1.0f);
+						const float targetExit = std::min(targetSpeed, rmSpd * faceAlign);
+						const float dv = std::clamp((targetExit - vFwd) * trackAlpha, -18.0f * dt, 18.0f * dt);
+						vFwd = std::clamp(vFwd + dv, 0.0f, targetSpeed);
+					}
+				}
+			} else if (brakingOpposing) {
 				// Exact 19.5 m/s^2 at jog (<= 3.6 m/s -> ~0.21s apex), ramping gently to ~23.3 m/s^2
 				// at 6.35 m/s sprint (~0.30s apex) to match M_Relaxed_Sprint_Turn_180 f=22..32 1:1
 				// instead of stopping 7 frames early and accelerating sideways across the planted foot.

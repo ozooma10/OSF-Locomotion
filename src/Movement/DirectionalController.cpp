@@ -191,6 +191,10 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_hasCamWorldPitch{ false };
 		std::atomic<float> g_lastHeading{ 0.0f };
 		std::atomic<float> g_lastFilterDt{ 1.0f / 60.0f };
+		std::atomic<std::uint8_t> g_rmMode{ static_cast<std::uint8_t>(RootMotionMode::kNone) };
+		std::atomic<float>        g_rmSpeedMps{ 0.0f };
+		std::atomic_bool          g_rmPostApex{ false };
+		std::atomic<std::int64_t> g_rmQpc{ 0 };
 
 		std::mutex             g_stateLock;
 		DirectionalMath        g_math;
@@ -432,6 +436,7 @@ namespace OSF::Locomotion::Movement
 				g_smoothValid.store(false, std::memory_order_relaxed);
 				g_walkMode.store(false, std::memory_order_relaxed);
 				g_sprinting.store(false, std::memory_order_relaxed);
+				g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
 			}
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
@@ -658,6 +663,26 @@ namespace OSF::Locomotion::Movement
 					} else {
 						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt);
 					}
+					RootMotionDrive rmDrive{};
+					const auto rawRmMode = static_cast<RootMotionMode>(g_rmMode.load(std::memory_order_acquire));
+					if (rawRmMode != RootMotionMode::kNone) {
+						if (g_qpcInvFreq <= 0.0) {
+							LARGE_INTEGER freq{};
+							QueryPerformanceFrequency(&freq);
+							g_qpcInvFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
+						}
+						LARGE_INTEGER nowQpc{};
+						QueryPerformanceCounter(&nowQpc);
+						const std::int64_t stamp = g_rmQpc.load(std::memory_order_relaxed);
+						const double ageSec = (stamp != 0 && g_qpcInvFreq > 0.0)
+							? static_cast<double>(nowQpc.QuadPart - stamp) * g_qpcInvFreq
+							: 1.0;
+						if (ageSec >= -0.01 && ageSec <= 0.12) {
+							rmDrive.mode = rawRmMode;
+							rmDrive.speedMps = g_rmSpeedMps.load(std::memory_order_relaxed);
+							rmDrive.postApex = g_rmPostApex.load(std::memory_order_relaxed);
+						}
+					}
 					smoothOut = g_smoothMover.Step(
 						input.moveX,
 						input.moveY,
@@ -667,7 +692,8 @@ namespace OSF::Locomotion::Movement
 						actorHeading,
 						a_dt,
 						{},
-						sneaking);
+						sneaking,
+						rmDrive);
 					g_wasSmoothDriving = true;
 				} else {
 					g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
@@ -899,6 +925,7 @@ namespace OSF::Locomotion::Movement
 		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
 		if (!a_allowed) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
+			g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
 		}
 	}
 
@@ -911,6 +938,25 @@ namespace OSF::Locomotion::Movement
 	{
 		g_velX.store(a_velX, std::memory_order_relaxed);
 		g_velY.store(a_velY, std::memory_order_relaxed);
+	}
+
+	void DirectionalController::UpdateRootMotionDrive(RootMotionMode a_mode, float a_speedMps, bool a_postApex) noexcept
+	{
+		if (a_mode == RootMotionMode::kNone || !std::isfinite(a_speedMps)) {
+			ClearRootMotionDrive();
+			return;
+		}
+		LARGE_INTEGER nowQpc{};
+		QueryPerformanceCounter(&nowQpc);
+		g_rmSpeedMps.store(std::clamp(a_speedMps, 0.0f, 10.0f), std::memory_order_relaxed);
+		g_rmPostApex.store(a_postApex, std::memory_order_relaxed);
+		g_rmQpc.store(nowQpc.QuadPart, std::memory_order_relaxed);
+		g_rmMode.store(static_cast<std::uint8_t>(a_mode), std::memory_order_release);
+	}
+
+	void DirectionalController::ClearRootMotionDrive() noexcept
+	{
+		g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_release);
 	}
 
 	bool DirectionalController::TryGetCameraWorldYaw(float& a_outYawRad) const noexcept
@@ -959,5 +1005,9 @@ namespace OSF::Locomotion::Movement
 		g_cmdSpeed.store(0.0f, std::memory_order_relaxed);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
+		g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
+		g_rmSpeedMps.store(0.0f, std::memory_order_relaxed);
+		g_rmPostApex.store(false, std::memory_order_relaxed);
+		g_rmQpc.store(0, std::memory_order_relaxed);
 	}
 }

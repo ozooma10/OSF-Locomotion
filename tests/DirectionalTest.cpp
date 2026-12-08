@@ -366,6 +366,74 @@ namespace
 			Check(snapLeftFrames == 0, "Continuous RIGHT mouse sweep past 180 deg never snaps capsule LEFT");
 		}
 	}
+
+	void TestSmoothMoverRootMotionStopAndTurn180()
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Root-motion-coupled Stop: monotonic non-increasing tracking (even if clip has a bump!),
+		//    exact 0.00 m/s settle, and 0 ms cancel when W is pressed mid-stop.
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 4.00f);
+			float prevSpd = 4.00f;
+			float maxGap = 0.0f;
+			for (int s = 0; s < 35; ++s) {
+				// Simulate Run_Stop_F speed curve with an artificial upward bump on frame 3.
+				float rmSpd = std::max(0.0f, 4.00f * (1.0f - static_cast<float>(s) / 22.0f));
+				if (s == 3) rmSpd = 4.50f;
+				const RootMotionDrive rm{ RootMotionMode::kStop, rmSpd, false };
+				const auto out = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, {}, false, rm);
+				Check(out.speed <= prevSpd + 1e-4f, "Root-motion Stop never surges forward even on clip speed bump");
+				if (s >= 6 && rmSpd > 0.10f) {
+					maxGap = std::max(maxGap, std::abs(out.speed - rmSpd));
+				}
+				prevSpd = out.speed;
+			}
+			std::printf("  RootMotion Stop: maxGap=%.2f m/s endSpd=%.3f m/s\n", maxGap, sm.Speed());
+			Check(maxGap < 0.25f, "Root-motion Stop tracks clip braking curve within 0.25 m/s");
+			Check(sm.Speed() < 0.01f, "Root-motion Stop settles cleanly to exact 0.00 m/s");
+
+			// Pressing W mid-stop ignores kStop and accelerates immediately.
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 2.00f);
+			const RootMotionDrive stopRm{ RootMotionMode::kStop, 0.0f, false };
+			const auto cancelOut = sm.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, {}, false, stopRm);
+			Check(cancelOut.speed > 2.05f, "Pressing W mid-Stop cancels root-motion Stop with 0 ms delay");
+		}
+
+		// 2. Root-motion-coupled Turn_180: holds near 0 until clip apex, then tracks push-off 1:1,
+		//    and releasing W mid-Turn_180 cancels immediately into stop braking.
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 5.50f);
+			float heading = 0.0f;
+			float sumPostGap = 0.0f;
+			int   postCount = 0;
+			for (int s = 0; s < 50; ++s) {
+				const bool postApex = (s >= 18);
+				const float rmSpd = !postApex
+					? std::max(0.08f, 5.50f * (1.0f - static_cast<float>(s) / 18.0f))
+					: std::min(5.20f, 0.08f + (static_cast<float>(s - 18) / 28.0f) * 5.12f);
+				const RootMotionDrive rm{ RootMotionMode::kTurn180, rmSpd, postApex };
+				const auto out = sm.Step(0.0f, -1.0f, true, false, 0.0f, heading, dt, {}, false, rm);
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+				if (postApex && s >= 22 && s <= 44) {
+					sumPostGap += std::abs(out.speed - rmSpd);
+					++postCount;
+				}
+			}
+			const float avgPostGap = (postCount > 0) ? (sumPostGap / static_cast<float>(postCount)) : 99.0f;
+			std::printf("  RootMotion Turn_180: avgPostApexGap=%.2f m/s endSpd=%.2f m/s\n", avgPostGap, sm.Speed());
+			Check(avgPostGap < 0.25f, "Root-motion Turn_180 push-off tracks clip rootSpeed within 0.25 m/s");
+			Check(sm.Speed() > 4.60f, "Root-motion Turn_180 exits smoothly near clip exit speed");
+
+			// Releasing movement input mid-Turn_180 immediately brakes instead of following Turn_180 speed.
+			const float beforeRel = sm.Speed();
+			const RootMotionDrive turnRm{ RootMotionMode::kTurn180, 6.0f, true };
+			const auto relOut = sm.Step(0.0f, 0.0f, false, false, 0.0f, heading, dt, {}, false, turnRm);
+			Check(relOut.speed < beforeRel - 0.10f, "Releasing W mid-Turn_180 cancels root-motion Turn immediately");
+		}
+	}
 }
 
 int main()
@@ -377,6 +445,7 @@ int main()
 	TestSmoothMoverStartTurnReverseStopAndWall();
 	TestDirectionalGateWithOsfScenes();
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
+	TestSmoothMoverRootMotionStopAndTurn180();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

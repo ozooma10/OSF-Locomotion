@@ -969,6 +969,7 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetSmoothMoverAllowed(wantsActive);
 
 		if (!wantsActive) {
+			dirCtrl.ClearRootMotionDrive();
 			if (_impl->wasActiveLastFrame && _impl->yieldLogCount < 40) {
 				++_impl->yieldLogCount;
 				const char* reason =
@@ -1342,6 +1343,12 @@ namespace OSF::Locomotion::Animation
 			? std::clamp((trajVx * std::sin(desiredWorldYaw) + trajVy * std::cos(desiredWorldYaw)) / trajSpd, -1.0f, 1.0f)
 			: 1.0f;
 		const float remDesiredTurnCw = warp_detail::WrapPi(desiredWorldYaw - preVisualHeading);
+		// Natural-tempo phase nudge + remaining-yaw scaling for moving Turn clips.
+		// Because SmoothMover is root-motion-coupled to Turn_180's rootSpeedXY below, keep playRate
+		// near natural 1.0x ([0.90, 1.30]) while still scaling authored 180-deg yaw cleanly to 120-150 deg turns.
+		Matching::TurnPhaseMatcher::Config turnCfg{};
+		turnCfg.minRate = 0.90f;
+		turnCfg.maxRate = 1.30f;
 		const auto turnMatch = _impl->turnPhase.Update(
 			_impl->db,
 			_impl->currentClip,
@@ -1351,16 +1358,34 @@ namespace OSF::Locomotion::Animation
 			query.smoothedSpeedXY,
 			velDotDesired,
 			remDesiredTurnCw,
-			clampedDt);
+			clampedDt,
+			turnCfg);
 
-		// Smooth stride-matched playback speed (or crisp phase-matched rate during Turn_180 brake/apex/exit).
+		// Smooth stride-matched playback speed (or natural-tempo phase nudge during Turn_180).
 		const bool phaseMatchActive = turnMatch.active && activeClip.isTurn180;
 		const float targetRate = phaseMatchActive
 			? turnMatch.playRate
 			: Matching::MotionMatcher::ComputePlayRate(query.actualSpeedXY, clipRootSpeed);
-		const float rateHalfLife = phaseMatchActive ? 0.035f : 0.080f;
+		const float rateHalfLife = phaseMatchActive ? 0.045f : 0.080f;
 		const float rateAlpha = 1.0f - std::exp(-0.69314718f * clampedDt / rateHalfLife);
 		_impl->playRate += (targetRate - _impl->playRate) * rateAlpha;
+
+		// Publish live clip root-motion speed & apex state to SmoothMover for 1:1 Turn_180 & Stop coupling.
+		if (phaseMatchActive) {
+			const float curClipF = _impl->localTimeSec * activeClip.fps;
+			const bool clipPostApex = curClipF >= static_cast<float>(_impl->turnPhase.CachedApexFrame());
+			dirCtrl.UpdateRootMotionDrive(
+				Movement::RootMotionMode::kTurn180,
+				clipRootSpeed * _impl->playRate,
+				clipPostApex);
+		} else if (activeClip.isStop && !hasMoveInput) {
+			dirCtrl.UpdateRootMotionDrive(
+				Movement::RootMotionMode::kStop,
+				clipRootSpeed * _impl->playRate,
+				false);
+		} else {
+			dirCtrl.ClearRootMotionDrive();
+		}
 
 		BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
 
