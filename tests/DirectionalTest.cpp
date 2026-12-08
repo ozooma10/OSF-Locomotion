@@ -90,53 +90,159 @@ namespace
 	}
 	void TestCameraSpringLagAndZeroOrbitLag()
 	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 60.0f;
+		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+
 		CameraSpringController cs;
 		// 1. Standing still while orbiting camera 360 deg at 3m radius -> ZERO mouse orbit lag!
 		const CameraVec3 p0{ 10.0f, 20.0f, 0.0f };
 		for (int i = 0; i < 36; ++i) {
 			const float yaw = static_cast<float>(i) * (kTwoPi / 36.0f);
 			const CameraVec3 rawCam{ p0.x - std::sin(yaw) * 3.0f, p0.y - std::cos(yaw) * 3.0f, 1.5f };
-			const CameraVec3 lag = cs.ComputeLagOffset(p0, rawCam, yaw, true, 1.0f / 60.0f);
+			const CameraVec3 lag = cs.ComputeLagOffset(p0, rawCam, yaw, true, dt, smoothCam);
 			Check(Near(lag.x, 0.0f, 1e-5f) && Near(lag.y, 0.0f, 1e-5f) && Near(lag.z, 0.0f, 1e-5f),
 				"CameraSpring injects zero lag during standing mouse orbit");
 		}
 
-		// 2. Launching into +Y run (5.15 m/s) -> trails smoothly behind (-Y), bounded within maxForwardLagM!
+		// 2. Smooth preset launching into +Y run (4.25 m/s) at Starfield's ~1.85 m default close 3P zoom
+		//    pitched -45 deg downward -> full 3D pivot wallScale=1.0 (not muted by 2D projection!) and GASP-grade pull-back!
 		CameraVec3 p = p0;
-		float peakBackLag = 0.0f;
-		for (int i = 0; i < 30; ++i) {
-			p.y += 5.15f / 60.0f;
-			const CameraVec3 rawCam{ p.x, p.y - 3.5f, 1.5f };
-			const CameraVec3 lag = cs.ComputeLagOffset(p, rawCam, 0.0f, true, 1.0f / 60.0f);
-			peakBackLag = std::max(peakBackLag, -lag.y);
-			Check(std::abs(lag.y) <= 0.20f, "CameraSpring forward lag stays safely bounded (< 0.20 m)");
+		float peakRunLag = 0.0f;
+		constexpr float pitchDown45 = -0.785398f;
+		for (int i = 0; i < 40; ++i) {
+			p.y += 4.25f * dt;
+			// Camera 1.85 m from shoulder pivot (z=1.45), pitched 45 deg down: horiz = 1.31 m, dZ = +1.31 m.
+			const CameraVec3 rawCam{ p.x, p.y - 1.31f, p.z + 1.45f + 1.31f };
+			const CameraVec3 lag = cs.ComputeLagOffset(p, rawCam, 0.0f, true, dt, smoothCam, false, pitchDown45);
+			peakRunLag = std::max(peakRunLag, -lag.y);
+			Check(std::abs(lag.y) <= smoothCam.maxForwardLagM + 1e-4f, "CameraSpring forward lag stays within maxForwardLagM");
 		}
-		std::printf("  CameraSpring peak running pull-back = %.1f cm\n", peakBackLag * 100.0f);
-		Check(peakBackLag > 0.05f && peakBackLag < 0.20f, "CameraSpring produces smooth elastic pull-back when running");
+		std::printf("  CameraSpring Smooth 4.25 m/s run (1.85m zoom, -45d pitch) pull-back = %.1f cm\n", peakRunLag * 100.0f);
+		Check(peakRunLag >= 0.32f && peakRunLag <= 0.46f,
+			"Smooth CameraSpring produces full GASP-grade (~35-42 cm) run pull-back at 1.85 m pitched zoom");
+
+		// Duplicate sub-millisecond update (dt = 0) holds last offset cleanly instead of snapping to 0!
+		const CameraVec3 heldCam{ p.x, p.y - 1.31f, p.z + 1.45f + 1.31f };
+		const CameraVec3 heldLag = cs.ComputeLagOffset(p, heldCam, 0.0f, true, 0.0f, smoothCam, false, pitchDown45);
+		Check(heldLag.y < -0.30f, "CameraSpring holds previous offset across duplicate dt=0 ticks without flicker");
 
 		// 3. Abrupt stop from 6.35 m/s sprint must settle monotonically with ZERO forward overshoot!
 		CameraSpringController csSpr;
 		CameraVec3 pSpr = p0;
-		for (int i = 0; i < 40; ++i) {
+		float peakSprintLag = 0.0f;
+		for (int i = 0; i < 60; ++i) {
 			pSpr.y += 6.35f / 120.0f;
-			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 3.5f, 1.5f };
-			(void)csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f);
+			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 2.2f, 1.5f };
+			const CameraVec3 lag = csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f, smoothCam);
+			peakSprintLag = std::max(peakSprintLag, -lag.y);
 		}
 		float prevLagY = -999.0f;
 		float maxOvershootY = 0.0f;
-		for (int i = 0; i < 40; ++i) {
-			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 3.5f, 1.5f };
-			const CameraVec3 lag = csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f);
+		for (int i = 0; i < 60; ++i) {
+			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 2.2f, 1.5f };
+			const CameraVec3 lag = csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f, smoothCam);
 			Check(lag.y >= prevLagY - 1e-5f, "CameraSpring settles monotonically on abrupt sprint stop");
 			maxOvershootY = std::max(maxOvershootY, lag.y);
 			prevLagY = lag.y;
 		}
+		std::printf("  CameraSpring Smooth sprint peak=%.1f cm maxOvershoot=%.4f m\n", peakSprintLag * 100.0f, maxOvershootY);
+		Check(peakSprintLag >= 0.40f && peakSprintLag <= smoothCam.maxForwardLagM + 1e-4f,
+			"Smooth CameraSpring produces elastic sprint pull-back (~44-48 cm)");
 		Check(maxOvershootY <= 1e-4f, "CameraSpring has zero forward lunge/overshoot on abrupt sprint stop");
 
-		// 4. Wall proximity (< 1.25 m) zeroes lag cleanly (zero wall clipping!).
-		const CameraVec3 closeCam{ p.x, p.y - 1.10f, 1.5f };
-		const CameraVec3 wallLag = cs.ComputeLagOffset(p, closeCam, 0.0f, true, 1.0f / 60.0f);
-		Check(Near(wallLag.x, 0.0f, 1e-5f) && Near(wallLag.y, 0.0f, 1e-5f), "CameraSpring fades to 0 near indoor walls");
+		// 4. Running TOWARD the camera at 6.35 m/s in 1.85 m close 3P stays capped by maxApproachLagM (no actor fade!).
+		CameraSpringController csApp;
+		CameraVec3 pApp = p0;
+		float peakApproachLag = 0.0f;
+		for (int i = 0; i < 40; ++i) {
+			pApp.y -= 6.35f * dt;
+			const CameraVec3 rawCam{ pApp.x, pApp.y - 1.85f, 1.5f };
+			const CameraVec3 lag = csApp.ComputeLagOffset(pApp, rawCam, 0.0f, true, dt, smoothCam);
+			peakApproachLag = std::max(peakApproachLag, lag.y);
+		}
+		Check(peakApproachLag > 0.18f && peakApproachLag <= smoothCam.maxApproachLagM + 1e-4f,
+			"Toward-camera sprint lag stays bounded by maxApproachLagM to avoid Starfield actor fade-out");
+
+		// 5. Lateral 4.25 m/s run across screen yields smooth GASP lateral parallax (~28-36 cm).
+		CameraSpringController csLat;
+		CameraVec3 pLat = p0;
+		float peakLatLag = 0.0f;
+		for (int i = 0; i < 40; ++i) {
+			pLat.x += 4.25f * dt;
+			const CameraVec3 rawCam{ pLat.x, pLat.y - 2.0f, 1.5f };
+			const CameraVec3 lag = csLat.ComputeLagOffset(pLat, rawCam, 0.0f, true, dt, smoothCam);
+			peakLatLag = std::max(peakLatLag, -lag.x);
+		}
+		Check(peakLatLag >= 0.26f && peakLatLag <= smoothCam.maxLateralLagM + 1e-4f,
+			"Smooth CameraSpring delivers GASP lateral parallax on cross-screen runs");
+
+		// 6. Vertical jump takeoff & landing absorption + floor-clearance guard!
+		CameraSpringController csVert;
+		CameraVec3 pVert = p0;
+		float vz = 5.4f;
+		float peakAscentLagDown = 0.0f;
+		float peakDescentLagUp = 0.0f;
+		for (int i = 0; i < 75; ++i) {
+			if (i < 55) {
+				pVert.z = std::max(0.0f, pVert.z + vz * dt);
+				vz -= 9.81f * dt;
+				if (pVert.z <= 0.0f) vz = 0.0f;
+			}
+			const CameraVec3 rawCam{ pVert.x, pVert.y - 2.0f, pVert.z + 1.55f };
+			const CameraVec3 lag = csVert.ComputeLagOffset(pVert, rawCam, 0.0f, true, dt, smoothCam);
+			peakAscentLagDown = std::max(peakAscentLagDown, -lag.z);
+			peakDescentLagUp = std::max(peakDescentLagUp, lag.z);
+			Check(std::abs(lag.z) <= smoothCam.maxVerticalLagM + 1e-4f, "Vertical lag stays within maxVerticalLagM");
+		}
+		std::printf("  CameraSpring jump vertical give: ascentDown=%.1f cm descentUp=%.1f cm\n",
+			peakAscentLagDown * 100.0f, peakDescentLagUp * 100.0f);
+		Check(peakAscentLagDown >= 0.16f && peakDescentLagUp >= 0.12f,
+			"Vertical damping absorbs jump takeoff & landing impact visibly (well above old 5 cm cap)");
+
+		// 7. Wall proximity (< 1.05 m 3D from shoulder pivot) zeroes follow lag cleanly (zero wall clipping!).
+		const CameraVec3 closeCam{ p.x, p.y - 0.98f, p.z + 1.45f };
+		const CameraVec3 wallLag = cs.ComputeLagOffset(p, closeCam, 0.0f, true, dt, smoothCam);
+		Check(Near(wallLag.x, 0.0f, 1e-5f) && Near(wallLag.y, 0.0f, 1e-5f) && Near(wallLag.z, 0.0f, 1e-5f),
+			"CameraSpring fades to 0 when 3D pivot distance is squeezed tight against walls");
+
+		// 8. Smooth UE 5.8 SmootherStep crouch offset: debounces 30 ms blips, eases smoothly on sustained crouch,
+		//    respects floor clearance when pitched steeply up, and fades out smoothly when deactivated!
+		CameraSpringController csCrouch;
+		const CameraVec3 standCam{ p0.x, p0.y - 2.0f, p0.z + 1.45f };
+		(void)csCrouch.ComputeLagOffset(p0, standCam, 0.0f, true, dt, smoothCam, false, 0.0f);
+		// 2-frame (33 ms) crouch blip < 60 ms debounce -> zero crouch offset!
+		for (int i = 0; i < 2; ++i) {
+			const CameraVec3 blip = csCrouch.ComputeLagOffset(p0, standCam, 0.0f, true, dt, smoothCam, true, 0.0f);
+			Check(Near(blip.y, 0.0f, 1e-5f) && Near(blip.z, 0.0f, 1e-5f),
+				"Crouch debounce ignores transient 33 ms stance blips");
+		}
+		// Sustained crouch -> smooth monotonic blend to (+crouchForwardM, crouchVerticalM).
+		float prevCz = 0.0f;
+		CameraVec3 crouched{};
+		for (int i = 0; i < 30; ++i) {
+			crouched = csCrouch.ComputeLagOffset(p0, standCam, 0.0f, true, dt, smoothCam, true, 0.0f);
+			Check(crouched.z <= prevCz + 1e-5f, "Crouch vertical offset eases down monotonically");
+			prevCz = crouched.z;
+		}
+		std::printf("  CameraSpring crouch offset settled: fwd=+%.1f cm z=%.1f cm\n",
+			crouched.y * 100.0f, crouched.z * 100.0f);
+		Check(Near(crouched.y, smoothCam.crouchForwardM, 0.01f) && Near(crouched.z, smoothCam.crouchVerticalM, 0.01f),
+			"Sustained crouch converges smoothly to UE 5.8 GASP crouch pull-in & vertical drop");
+
+		// Floor clearance guard: if rawCam is only 0.44 m above feet (steep upward pitch), crouch drop stops at 0.38 m!
+		const CameraVec3 lowCam{ p0.x, p0.y - 1.8f, p0.z + 0.44f };
+		const CameraVec3 floorSafe = csCrouch.ComputeLagOffset(p0, lowCam, 0.0f, true, dt, smoothCam, true, 0.9f);
+		Check((lowCam.z + floorSafe.z) >= (p0.z + smoothCam.minFloorClearanceM - 1e-4f),
+			"Floor-clearance guard prevents downward camera offset from dipping near floor when looking up");
+
+		// Deactivating (e.g. weapon draw / F6 OFF) smoothly fades crouch offset back to 0.
+		CameraVec3 faded = crouched;
+		for (int i = 0; i < 45; ++i) {
+			faded = csCrouch.ComputeLagOffset(p0, standCam, 0.0f, false, dt, smoothCam, true, 0.0f);
+		}
+		Check(Near(faded.y, 0.0f, 1e-3f) && Near(faded.z, 0.0f, 1e-3f),
+			"Deactivating camera follow fades crouch offset cleanly back to 0");
 	}
 
 	void TestSmoothMoverStartTurnReverseStopAndWall()
@@ -607,13 +713,26 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
 			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
 
-		// 6. Footstep Audio Bridge INI parsing + live toggle preservation across preset switches.
+		// 6. Footstep Audio Bridge + CameraFollow / CameraCrouchOffset INI parsing & preservation across preset toggles.
 		FeelProfile footCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nFootstepAudioBridge = false\nFootstepToggleKey = 0x7A\n",
-			footCustom), "ParseIniText accepts FootstepAudioBridge and FootstepToggleKey");
+			"[General]\nPreset = Smooth\nFootstepAudioBridge = false\nFootstepToggleKey = 0x7A\n"
+			"CameraFollow = false\nCameraCrouchOffset = false\n"
+			"[Tuning]\nCameraVerticalHalfLifeSec = 0.095\nCameraMaxForwardLagM = 0.55\n"
+			"CameraMaxLateralLagM = 0.42\nCameraMaxVerticalLagM = 0.40\n"
+			"CameraCrouchForwardM = 0.30\nCameraCrouchVerticalM = -0.22\n",
+			footCustom), "ParseIniText accepts FootstepAudioBridge and CameraFollow / crouch tuning keys");
 		Check(!footCustom.footstepAudioBridge && footCustom.footstepToggleVk == 0x7A,
 			"INI FootstepAudioBridge=false and FootstepToggleKey=0x7A parse cleanly");
+		Check(!footCustom.cameraFollow && !footCustom.cameraCrouchOffset && !footCustom.camera.enableCrouchOffset,
+			"INI CameraFollow=false and CameraCrouchOffset=false parse cleanly");
+		Check(Near(footCustom.camera.verticalHalfLifeSec, 0.095f, 1e-4f) &&
+		      Near(footCustom.camera.maxForwardLagM, 0.55f, 1e-4f) &&
+		      Near(footCustom.camera.maxLateralLagM, 0.42f, 1e-4f) &&
+		      Near(footCustom.camera.maxVerticalLagM, 0.40f, 1e-4f) &&
+		      Near(footCustom.camera.crouchForwardM, 0.30f, 1e-4f) &&
+		      Near(footCustom.camera.crouchVerticalM, -0.22f, 1e-4f),
+			"INI camera [Tuning] overrides apply cleanly");
 
 		rt.SetFootstepAudioBridge(false);
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.footstepAudioBridge,

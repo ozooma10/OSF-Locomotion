@@ -52,7 +52,7 @@ namespace
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | FootstepBridge={} (vk={:#x})",
+			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | CameraFollow={} (crouch={}, hl={:.0f}/{:.0f}/{:.0f}ms) | FootstepBridge={} (vk={:#x})",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -61,6 +61,11 @@ namespace
 				feel.mover.lateralFrictionRate,
 				feel.blendScale,
 				feel.presetToggleVk,
+				feel.cameraFollow ? "ON" : "OFF",
+				feel.cameraCrouchOffset ? "ON" : "OFF",
+				feel.camera.forwardHalfLifeSec * 1000.0f,
+				feel.camera.lateralHalfLifeSec * 1000.0f,
+				feel.camera.verticalHalfLifeSec * 1000.0f,
 				feel.footstepAudioBridge ? "ON" : "OFF",
 				feel.footstepToggleVk);
 

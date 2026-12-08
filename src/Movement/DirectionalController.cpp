@@ -437,11 +437,13 @@ namespace OSF::Locomotion::Movement
 			g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 			g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
 
-			// Pass B: UE 5.8 GASP-style spring-damped 3P camera follow (CameraAsset_SandboxCharacter
-			// Forward/Lateral/Vertical damping) on cameraRoot->local.translate ONLY — mouse yaw/pitch
-			// stay 100% crisp zero-lag, wall proximity auto-fades lag to 0, and pauses/teleports snap cleanly.
+			// Pass B: UE 5.8 GASP-style third-person camera follow & crouch offset (CameraRigPrefab_ThirdPerson
+			// Forward/Lateral/Vertical damping + CameraRig_CrouchOffset) on cameraRoot->local.translate ONLY —
+			// mouse yaw/pitch stay 100% crisp zero-lag, 3D wall proximity auto-fades lag to 0, and
+			// weapon draw / 1P / seats / pauses / teleports settle or snap cleanly.
 			auto* main = RE::Main::GetSingleton();
 			auto* camRoot = cam ? cam->cameraRoot.get() : nullptr;
+			float postCamWorldPitch = g_camWorldPitch.load(std::memory_order_relaxed);
 			if (camRoot) {
 				// Starfield row-vector NiMatrix3: row 1 = world forward (+Y in model space).
 				// local.rotate is freshly written by ThirdPersonState::Update in world space.
@@ -449,7 +451,8 @@ namespace OSF::Locomotion::Movement
 				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
 					const float horiz = std::hypot(fwd.x, fwd.y);
 					if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
-						g_camWorldPitch.store(std::atan2(fwd.z, horiz), std::memory_order_relaxed);
+						postCamWorldPitch = std::atan2(fwd.z, horiz);
+						g_camWorldPitch.store(postCamWorldPitch, std::memory_order_relaxed);
 						g_hasCamWorldPitch.store(true, std::memory_order_relaxed);
 					}
 				}
@@ -490,8 +493,18 @@ namespace OSF::Locomotion::Movement
 						player->data.location.z
 					};
 					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+					const bool camFollowActive = activeNow && g_cachedFeelProfile.cameraFollow;
+					const bool camCrouching = g_sneaking.load(std::memory_order_relaxed) &&
+					                          !g_nativeMovementOverride.load(std::memory_order_relaxed);
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
-						playerPos, rawPos, postCamWorldYaw, activeNow, camDt, g_cachedFeelProfile.camera);
+						playerPos,
+						rawPos,
+						postCamWorldYaw,
+						camFollowActive,
+						camDt,
+						g_cachedFeelProfile.camera,
+						camCrouching,
+						postCamWorldPitch);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
