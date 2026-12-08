@@ -65,6 +65,7 @@ namespace OSF::Locomotion::Matching
 		kRunStop,
 		kRunTurn,
 		kSprint,
+		kTransition,
 	};
 
 	struct ClipEntry
@@ -75,9 +76,14 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t frameCount = 0;
 		std::uint32_t startFrameIndex = 0;
 		bool          isLoop = false;
+		bool          isTurn = false;
 		bool          isTurn180 = false;
 		bool          isStart = false;
 		bool          isStop = false;
+		bool          isTransition = false;
+		// Gait IDs for Transition_* clips: 1 = Walk, 2 = Run, 3 = Sprint (0 = non-transition).
+		std::uint8_t  transFromGait = 0;
+		std::uint8_t  transToGait = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
 
 		[[nodiscard]] float DurationSec() const noexcept
@@ -87,6 +93,7 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
 		{
+			if (a_name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
 			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
 			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
 			if (a_name.find("Stand_Turn") != std::string::npos) return ClipGait::kStandTurn;
@@ -95,6 +102,20 @@ namespace OSF::Locomotion::Matching
 			if (a_name.find("Run_Stop") != std::string::npos) return ClipGait::kRunStop;
 			if (a_name.find("Run_Start") != std::string::npos || a_name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
 			return a_isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
+		}
+
+		static void ParseTransitionGaits(const std::string& a_name, std::uint8_t& a_from, std::uint8_t& a_to) noexcept
+		{
+			a_from = 0;
+			a_to = 0;
+			if (a_name.find("Transition_") == std::string::npos) return;
+			if (a_name.find("Walk_to_") != std::string::npos) a_from = 1;
+			else if (a_name.find("Run_to_") != std::string::npos) a_from = 2;
+			else if (a_name.find("Sprint_to_") != std::string::npos) a_from = 3;
+
+			if (a_name.find("_to_Walk") != std::string::npos) a_to = 1;
+			else if (a_name.find("_to_Run") != std::string::npos) a_to = 2;
+			else if (a_name.find("_to_Sprint") != std::string::npos) a_to = 3;
 		}
 	};
 
@@ -172,10 +193,15 @@ namespace OSF::Locomotion::Matching
 				e.frameCount = dc.frameCount;
 				e.startFrameIndex = dc.startFrameIndex;
 				e.isLoop = (dc.flags & 1u) != 0u;
+				e.isTransition = (e.name.find("Transition_") != std::string::npos);
+				e.isTurn = !e.isTransition &&
+				           (e.name.find("_Turn_") != std::string::npos) &&
+				           (e.name.find("Stand_Turn") == std::string::npos);
 				e.isTurn180 = (e.name.find("_180") != std::string::npos);
 				e.isStart = (e.name.find("_Start") != std::string::npos);
 				e.isStop = (e.name.find("_Stop") != std::string::npos);
 				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
+				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);
 				clips.push_back(std::move(e));
 
 				for (std::uint32_t f = 0; f < dc.frameCount; ++f) {

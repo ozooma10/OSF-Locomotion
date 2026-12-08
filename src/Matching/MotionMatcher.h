@@ -102,17 +102,80 @@ namespace OSF::Locomotion::Matching
 			return cost;
 		}
 
+		[[nodiscard]] static std::uint32_t StopSettleFrame(const ClipEntry& a_clip) noexcept
+		{
+			if (a_clip.gait == ClipGait::kWalk) return 72u;
+			if (a_clip.gait == ClipGait::kSprint) return 70u;
+			return 66u;  // Run_Stop_F hits 0 m/s @ f=51 and finishes trailing-foot weight recovery by f=66
+		}
+
+		static void TransitionWindow(const ClipEntry& a_clip, std::uint32_t& a_entryStart, std::uint32_t& a_entryEnd, std::uint32_t& a_exitFrame) noexcept
+		{
+			if (a_clip.transFromGait == 2 && a_clip.transToGait == 3) {        // Run -> Sprint
+				a_entryStart = 24u; a_entryEnd = 40u; a_exitFrame = 48u;
+			} else if (a_clip.transFromGait == 3 && a_clip.transToGait == 2) { // Sprint -> Run
+				a_entryStart = 20u; a_entryEnd = 34u; a_exitFrame = 42u;
+			} else if (a_clip.transFromGait == 1 && a_clip.transToGait == 2) { // Walk -> Run
+				a_entryStart = 32u; a_entryEnd = 43u; a_exitFrame = 49u;
+			} else if (a_clip.transFromGait == 2 && a_clip.transToGait == 1) { // Run -> Walk
+				a_entryStart = 26u; a_entryEnd = 42u; a_exitFrame = 50u;
+			} else if (a_clip.transFromGait == 1 && a_clip.transToGait == 3) { // Walk -> Sprint
+				a_entryStart = 36u; a_entryEnd = 54u; a_exitFrame = 64u;
+			} else {                                                            // Sprint -> Walk
+				a_entryStart = 20u; a_entryEnd = 52u; a_exitFrame = 64u;
+			}
+		}
+
 		[[nodiscard]] static bool IsClipAllowedForQuery(
 			const ClipEntry&     a_clip,
 			const QueryFeatures& a_q,
 			bool                 a_isCurrentClip = false,
 			std::uint32_t        a_curFrame = 0) noexcept
 		{
-			// UE5 GASP Chooser-style phase & gait gating:
+			// UE5 GASP Chooser-style phase & gait gating across Walk, Run, Sprint, and Gait Transitions:
+			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
+			const bool wantsWalk = activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
+			const bool wantsJogOrFaster = a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
+			const bool wantsSprint = wantsJogOrFaster && a_q.sprintHeld;
+			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
 
-			// 1. Sprint_Loop / Sprint_Start only when sprinting; Sprint_Stop_F is selected when
-			//    decelerating from sprint speed (>= 4.45 m/s physical, even after Shift is released!),
-			//    while normal jog stops (< 4.45 m/s) use Run_Stop_F cleanly.
+			const bool sharpCut90 = (!a_q.inReversal && a_q.sustainedCut90);
+			const bool sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
+			const bool cruisingForward = activelyMoving && !a_q.inReversal && !sharpCut90 &&
+			                             a_q.turnAngleRad < 1.15f &&
+			                             (wantsWalk ? (a_q.smoothedSpeedXY >= 0.90f) : (a_q.smoothedSpeedXY >= 2.3f));
+
+			// 1. Gait Transitions (Walk <-> Run <-> Sprint):
+			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band!
+			//    - Immediately yield on stop, turn, reversal, or once the transition handoff frame completes.
+			if (a_clip.isTransition) {
+				if (!activelyMoving || sharpCut90 || sharpRev180 || a_q.turnAngleRad >= 0.90f) {
+					return false;
+				}
+				if (a_clip.transToGait != desiredGait) {
+					return false;
+				}
+				std::uint32_t tStart = 24u, tEnd = 42u, tExit = 50u;
+				TransitionWindow(a_clip, tStart, tEnd, tExit);
+				if (a_isCurrentClip) {
+					return a_curFrame < tExit;
+				}
+				// Entry requires actual physical speed to match the source gait band (never interrupts steady gait!).
+				if (a_clip.transFromGait == 1) {
+					return a_q.actualSpeedXY >= 0.70f && a_q.actualSpeedXY < 2.60f;
+				}
+				if (a_clip.transFromGait == 2) {
+					return a_q.actualSpeedXY >= 2.60f && a_q.actualSpeedXY < 5.35f;
+				}
+				if (a_clip.transFromGait == 3) {
+					return a_q.actualSpeedXY >= 5.35f;
+				}
+				return false;
+			}
+
+			// 2. Sprint clips (Loop / Start / RefaceStart / Turn / Stop):
+			//    - Sprint_Stop_F triggers when decelerating from sprint speed (>= 4.45 m/s) even after Shift release.
+			//    - Sprint_Turn_* / Sprint_Loop / Sprint_Start require sprintHeld.
 			if (a_clip.gait == ClipGait::kSprint) {
 				if (a_clip.isStop) {
 					const bool stoppingFromSprint = (a_q.desiredSpeedXY < 0.15f) &&
@@ -125,14 +188,7 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
-			const bool wantsJogOrFaster = a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
-			const bool cruisingForward = wantsJogOrFaster && !a_q.inReversal &&
-			                             a_q.smoothedSpeedXY >= 2.3f && a_q.turnAngleRad < 1.15f;
-
-			// 2. Never enter StandTurn-in-place in Orient-to-Movement 360 mode (character stays planted
-			//    in Idle during mouse orbit, and launches into Reface_Start when moving), and never drop
-			//    into Idle while holding movement input.
+			// 3. Never enter StandTurn-in-place in Orient-to-Movement 360 mode, and never Idle while moving.
 			if (a_clip.gait == ClipGait::kStandTurn) {
 				return false;
 			}
@@ -140,34 +196,52 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 
-			// 3. When demanding full jog/sprint speed, never sidetrack through Walk clips.
+			// 4. Gait separation:
+			//    - When demanding jog/sprint, never enter Walk clips.
+			//    - When walking, never enter Run_Loop/Run_Start/Run_Turn (except Run_Stop when braking from run).
 			if (wantsJogOrFaster && a_clip.gait == ClipGait::kWalk) {
 				return false;
 			}
+			if (wantsWalk && (a_clip.gait == ClipGait::kRunLoop || a_clip.gait == ClipGait::kRunStart || a_clip.gait == ClipGait::kRunTurn)) {
+				return false;
+			}
 
-			// 4. Never enter ANY Stop clip (Walk/Run/Sprint_Stop) while actively holding movement input,
-			//    and when stopping from sprint speed (>= 4.45 m/s), prefer Sprint_Stop_F over slower Run/Walk_Stop.
+			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop):
+			//    - Never enter while actively holding movement input.
+			//    - When braking from sprint speed (>= 4.45 m/s), enforce Sprint_Stop_F over slower stops.
+			//    - Once entered, stay allowed through trailing-foot settle, then hand off cleanly to Stand_Idle_Loop!
 			if (a_clip.isStop) {
 				if (activelyMoving) {
+					return false;
+				}
+				if (a_isCurrentClip && a_q.desiredSpeedXY < 0.15f && a_q.actualSpeedXY < 0.12f &&
+				    a_curFrame >= StopSettleFrame(a_clip)) {
 					return false;
 				}
 				if (!a_isCurrentClip && a_clip.gait != ClipGait::kSprint && a_q.actualSpeedXY >= 4.45f) {
 					return false;
 				}
+				if (!a_isCurrentClip && a_clip.gait == ClipGait::kWalk && a_q.actualSpeedXY >= 2.60f) {
+					return false;
+				}
 			}
 
-			// 5. Run_Turn clips (hard brake-and-plant cuts/reversals):
-			//    - NEVER trigger during smooth mouse-steered curved running or brief A/D taps while running
-			//      forward! Curved running and W+A/W+D weaves stay fluidly in Run_Loop_F + banking lean.
-			//    - Run_Turn_090 requires a deliberate >= 85 deg cut held >= 75 ms (sustainedCut90).
-			//    - Run_Turn_180 requires a genuine >= 117 deg reversal (inReversal or turnAngle >= 2.05 rad).
-			//    - Once entered, keep Run_Turn_180 unbroken through its 0 m/s plant apex (f=54); exit
-			//      Run_Turn_090 promptly once straightened out (or after its turn completes at f=44).
-			if (a_clip.gait == ClipGait::kRunTurn) {
-				const bool sharpCut90 = (!a_q.inReversal && a_q.sustainedCut90);
-				const bool sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
+			// 6. Moving Turn / Pivot clips across ALL 3 gaits (Walk_Turn / Run_Turn / Sprint_Turn):
+			//    - NEVER trigger during mouse-steered curved running or brief A/D taps!
+			//    - 90-deg turns require sustainedCut90 (>= 85 deg held >= 75 ms).
+			//    - 180-deg turns require genuine reversal (inReversal or turnAngle >= 2.05 rad).
+			//    - Gait-matched so Sprint uses Sprint_Turn_*, Run uses Run_Turn_*, Walk uses Walk_Turn_*!
+			if (a_clip.isTurn) {
 				if (!a_isCurrentClip) {
-					if (a_q.smoothedSpeedXY < 1.40f && !a_q.inReversal) {
+					const bool sprintSpeedTurn = a_q.sprintHeld && a_q.actualSpeedXY >= 4.45f;
+					if (a_clip.gait == ClipGait::kSprint && !sprintSpeedTurn) {
+						return false;
+					}
+					if (a_clip.gait == ClipGait::kRunTurn && sprintSpeedTurn) {
+						return false;
+					}
+					const float minEntrySpeed = (a_clip.gait == ClipGait::kWalk) ? 0.65f : 1.40f;
+					if (a_q.smoothedSpeedXY < minEntrySpeed && !a_q.inReversal) {
 						return false;
 					}
 					if (a_clip.isTurn180) {
@@ -176,26 +250,37 @@ namespace OSF::Locomotion::Matching
 						if (!sharpCut90) return false;
 					}
 				}
-				// Exit Run_Turn_090 promptly once straightened out (f=44); keep Run_Turn_180 unbroken
-				// through its 0 m/s plant apex, handing smoothly to Sprint_Loop_F at f=44 when sprinting
-				// out of the reversal (or Run_Loop_F by f=54 at jog speed).
-				const bool sprintExitReady = a_clip.isTurn180 && a_q.sprintHeld &&
-				                             a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f;
-				const std::uint32_t exitFrame = (a_clip.isTurn180 && !sprintExitReady) ? 54u : 44u;
-				if (cruisingForward && !sharpCut90 && !sharpRev180 && (!a_isCurrentClip || a_curFrame >= exitFrame)) {
+				std::uint32_t exitFrame = 44u;
+				if (a_clip.gait == ClipGait::kWalk) {
+					exitFrame = a_clip.isTurn180 ? 72u : 56u;
+				} else if (a_clip.gait == ClipGait::kSprint) {
+					exitFrame = a_clip.isTurn180 ? 52u : 44u;
+				} else {
+					const bool sprintExitReady = a_clip.isTurn180 && a_q.sprintHeld &&
+					                             a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f;
+					exitFrame = (a_clip.isTurn180 && !sprintExitReady) ? 54u : 44u;
+				}
+				if (cruisingForward && (!a_isCurrentClip || a_curFrame >= exitFrame)) {
 					return false;
 				}
 			}
 
-			// 6. Never enter standing Start/Reface_Start clips when already running at speed (>= 1.85 m/s
-			//    mocap) or during an active 180-deg reversal (keeps Run_Loop_F smooth during fast mouse
-			//    sweeps and Run_Turn_180 unbroken through the 0 m/s apex!), and hand off cleanly into
-			//    Run_Loop_F once cruising.
+			// 7. Standing Start / Reface_Start clips across Walk, Run, Sprint:
+			//    - Never enter when already cruising at speed or during an active 180-deg reversal.
+			//    - Hand off cleanly to the corresponding Loop_F once accelerated.
 			if (a_clip.isStart) {
-				if (!a_isCurrentClip && (a_q.inReversal || a_q.smoothedSpeedXY >= 1.85f)) {
-					return false;
+				if (!a_isCurrentClip) {
+					const float maxStartSpeed = (a_clip.gait == ClipGait::kWalk) ? 1.00f : 1.85f;
+					if (a_q.inReversal || a_q.smoothedSpeedXY >= maxStartSpeed) {
+						return false;
+					}
+					// When sprinting from standstill, prefer Sprint_Start / Sprint_Reface_Start over Run_Start.
+					if (wantsSprint && a_clip.gait != ClipGait::kSprint) {
+						return false;
+					}
 				}
-				if (a_clip.gait == ClipGait::kRunStart && cruisingForward && (!a_isCurrentClip || a_curFrame >= 24u)) {
+				const std::uint32_t startExitFrame = (a_clip.gait == ClipGait::kWalk) ? 18u : 24u;
+				if (cruisingForward && (!a_isCurrentClip || a_curFrame >= startExitFrame)) {
 					return false;
 				}
 			}
@@ -235,20 +320,35 @@ namespace OSF::Locomotion::Matching
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
 						// Strong pivot commitment strictly for 180-deg reversals across their 0 m/s plant
-						// apex & exit strides (f=22..54, or f=22..44 when accelerating out into sprint);
-						// 90-deg cuts keep normal hysteresis so straightening back to W flows straight back!
-						const std::uint32_t lockEnd = (a_query.sprintHeld && a_query.actualSpeedXY >= 3.80f && a_query.turnAngleRad < 0.45f)
-							? 44u : 54u;
-						if (clip.gait == ClipGait::kRunTurn && clip.isTurn180 &&
-						    clampedF >= 22u && clampedF <= lockEnd && a_query.desiredSpeedXY > 0.5f) {
-							bonus = 0.45f;
-							margin = 3.50f;
+						// apex & exit strides (Walk/Run/Sprint_Turn_180); 90-deg cuts keep normal hysteresis.
+						if (clip.isTurn && clip.isTurn180 && a_query.desiredSpeedXY > 0.5f) {
+							const std::uint32_t lockStart = (clip.gait == ClipGait::kWalk) ? 38u : 22u;
+							std::uint32_t lockEnd = 54u;
+							if (clip.gait == ClipGait::kWalk) {
+								lockEnd = 68u;
+							} else if (clip.gait == ClipGait::kSprint) {
+								lockEnd = 50u;
+							} else if (a_query.sprintHeld && a_query.actualSpeedXY >= 3.80f && a_query.turnAngleRad < 0.45f) {
+								lockEnd = 44u;
+							}
+							if (clampedF >= lockStart && clampedF <= lockEnd) {
+								bonus = 0.45f;
+								margin = 3.50f;
+							}
 						}
 						// Stop commitment: once decelerating in a Stop clip (Sprint_Stop / Run_Stop / Walk_Stop),
-						// finish it cleanly to rest instead of thrashing Sprint_Stop -> Run_Stop -> Walk_Stop!
-						if (clip.isStop && a_query.desiredSpeedXY < 0.15f && a_query.actualSpeedXY > 0.12f) {
+						// stay committed cleanly through the trailing-foot weight-recovery settle frame so the
+						// stop animation visibly lands & settles before crossfading smoothly to Stand_Idle_Loop!
+						if (clip.isStop && a_query.desiredSpeedXY < 0.15f &&
+						    (a_query.actualSpeedXY > 0.12f || clampedF < StopSettleFrame(clip))) {
+							bonus = 0.50f;
+							margin = 3.00f;
+						}
+						// Gait Transition commitment: finish the active acceleration/deceleration push-off
+						// smoothly before handing off to the target gait's Loop_F.
+						if (clip.isTransition && a_query.desiredSpeedXY > 0.5f) {
 							bonus = 0.55f;
-							margin = 2.50f;
+							margin = 2.00f;
 						}
 						currentCost = std::max(0.0f, currentCost * bonus - margin);
 					}
@@ -262,30 +362,69 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const std::size_t numClips = a_db.clips.size();
-			const bool currentIsRunStart =
-				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips &&
-				 a_db.clips[static_cast<std::size_t>(a_currentClip)].gait == ClipGait::kRunStart);
+			const ClipEntry* curClipPtr =
+				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips)
+					? &a_db.clips[static_cast<std::size_t>(a_currentClip)]
+					: nullptr;
+			const bool currentIsStart = curClipPtr && curClipPtr->isStart;
 			const bool currentIsActiveStop =
-				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips &&
-				 a_db.clips[static_cast<std::size_t>(a_currentClip)].isStop &&
-				 a_query.desiredSpeedXY < 0.15f && a_query.actualSpeedXY > 0.12f);
+				curClipPtr && curClipPtr->isStop &&
+				a_query.desiredSpeedXY < 0.15f &&
+				(a_query.actualSpeedXY > 0.12f ||
+				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StopSettleFrame(*curClipPtr));
+			const bool currentIsTransition = curClipPtr && curClipPtr->isTransition;
+			// Once committed into a 180-deg reversal apex (Walk/Run/Sprint_Turn_180), finish the turn
+			// cleanly without mid-pivot swapping to another Turn_180 variant or aborting at 0 m/s!
+			bool currentIsLockedTurn180 = false;
+			if (curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
+				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
+				const std::uint32_t lockStart = (curClipPtr->gait == ClipGait::kWalk) ? 38u : 22u;
+				const std::uint32_t lockEnd = (curClipPtr->gait == ClipGait::kWalk)
+					? 68u
+					: ((curClipPtr->gait == ClipGait::kSprint) ? 50u : 54u);
+				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd);
+			}
+			// Source loop gait ID (1=Walk loop, 2=Run loop, 3=Sprint loop, 0=non-loop/turn/start/stop):
+			// Gait Transition clips ONLY fire out of their matching source cruise loop (UE 5.8 Chooser edge!),
+			// preventing false Walk_to_Run triggers on A/D tap dips or Run_to_Sprint hijacking Sprint_Turn_180!
+			std::uint8_t curLoopGait = 0u;
+			if (curClipPtr && curClipPtr->isLoop) {
+				if (curClipPtr->gait == ClipGait::kWalk) curLoopGait = 1u;
+				else if (curClipPtr->gait == ClipGait::kRunLoop) curLoopGait = 2u;
+				else if (curClipPtr->gait == ClipGait::kSprint) curLoopGait = 3u;
+			}
 
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
 				if (!IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/false, 0u)) {
 					continue;
 				}
-				// Prevent mid-stop clip hopping (e.g. Sprint_Stop -> Run_Stop -> Walk_Stop):
-				// finish the committed stop clip smoothly down to rest.
-				if (currentIsActiveStop && !a_forceImmediateSwitch &&
-				    clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
+				if (currentIsLockedTurn180 && !a_forceImmediateSwitch &&
+				    static_cast<std::int32_t>(c) != a_currentClip && currentGlobal != UINT32_MAX) {
 					continue;
 				}
-				// Prevent double-start hopping (e.g. Reface_Start_090 -> Run_Start_F -> Run_Loop_F):
-				// once committed to a Run_Start / Reface_Start clip, finish it cleanly into Run_Loop_F.
-				if (currentIsRunStart && !a_forceImmediateSwitch &&
-				    clip.gait == ClipGait::kRunStart && static_cast<std::int32_t>(c) != a_currentClip &&
+				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
+					if (curClipPtr && curLoopGait != clip.transFromGait) {
+						continue;
+					}
+				}
+				// Prevent mid-stop clip hopping (e.g. Sprint_Stop -> Run_Stop -> Walk_Stop -> premature Idle):
+				// finish the committed stop clip smoothly through braking AND trailing-foot settle.
+				if (currentIsActiveStop && !a_forceImmediateSwitch &&
+				    static_cast<std::int32_t>(c) != a_currentClip &&
+				    (clip.isStop || clip.gait == ClipGait::kIdle)) {
+					continue;
+				}
+				// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F):
+				// once committed to a Start / Reface_Start clip, finish it cleanly into Loop_F.
+				if (currentIsStart && !a_forceImmediateSwitch &&
+				    clip.isStart && static_cast<std::int32_t>(c) != a_currentClip &&
 				    a_currentFrame < 24) {
+					continue;
+				}
+				// Prevent transition-to-transition hopping on the same gait switch.
+				if (currentIsTransition && !a_forceImmediateSwitch &&
+				    clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
 					continue;
 				}
 				// During steady periodic searches, never jump between strides inside the same clip
@@ -299,14 +438,16 @@ namespace OSF::Locomotion::Matching
 					: (clip.frameCount > a_w.nonLoopEntryMarginFrames
 						? clip.frameCount - a_w.nonLoopEntryMarginFrames
 						: 1u);
-				// Only enter Run_Start / Run_Reface_Start in its initial launch window (f=0..14), never mid-tail.
-				if (clip.gait == ClipGait::kRunStart && static_cast<std::int32_t>(c) != a_currentClip) {
+				// Only enter Start / Reface_Start clips in their initial launch window (f=0..14), never mid-tail.
+				if (clip.isStart && static_cast<std::int32_t>(c) != a_currentClip) {
 					endExclusive = std::min<std::uint32_t>(endExclusive, 15u);
 				}
-				// Only enter Run_Turn in its brake/plant entry window (f=22..40), never the straight run-in/run-out tails.
-				if (clip.gait == ClipGait::kRunTurn && static_cast<std::int32_t>(c) != a_currentClip) {
-					startInclusive = std::min<std::uint32_t>(22u, endExclusive > 0u ? endExclusive - 1u : 0u);
-					endExclusive = std::min<std::uint32_t>(endExclusive, 41u);
+				// Only enter Turn clips in their brake/plant entry window (never the straight run-in/run-out tails).
+				if (clip.isTurn && static_cast<std::int32_t>(c) != a_currentClip) {
+					const std::uint32_t turnStart = (clip.gait == ClipGait::kWalk) ? 36u : 22u;
+					const std::uint32_t turnEnd = (clip.gait == ClipGait::kWalk) ? 57u : 41u;
+					startInclusive = std::min<std::uint32_t>(turnStart, endExclusive > 0u ? endExclusive - 1u : 0u);
+					endExclusive = std::min<std::uint32_t>(endExclusive, turnEnd);
 				}
 				// Only enter Stop clips right at braking onset (never the 1s constant-speed run-in prefix).
 				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
@@ -315,6 +456,18 @@ namespace OSF::Locomotion::Matching
 					startInclusive = std::min<std::uint32_t>(stopStart, endExclusive > 0u ? endExclusive - 1u : 0u);
 					endExclusive = std::min<std::uint32_t>(endExclusive, stopEnd);
 				}
+				// Only enter Gait Transition clips right at the speed-change push-off window (never prefix/tail).
+				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
+					std::uint32_t tStart = 24u, tEnd = 42u, tExit = 50u;
+					TransitionWindow(clip, tStart, tEnd, tExit);
+					startInclusive = std::min<std::uint32_t>(tStart, endExclusive > 0u ? endExclusive - 1u : 0u);
+					endExclusive = std::min<std::uint32_t>(endExclusive, tEnd + 1u);
+				}
+
+				// Mild bonus for Gait Transition clips when eligible (fromGait matches actual speed &
+				// toGait matches desired gait) so explicit Walk<->Run<->Sprint push-offs visibly play
+				// instead of skipping straight to the target Loop_F.
+				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
 
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
 					if (static_cast<std::int32_t>(c) == a_currentClip &&
@@ -322,7 +475,7 @@ namespace OSF::Locomotion::Matching
 						continue;
 					}
 					const std::uint32_t g = clip.startFrameIndex + f;
-					const float cost = ScoreFrame(a_db.frames[g], a_query, a_w, clip.isLoop);
+					const float cost = std::max(0.0f, ScoreFrame(a_db.frames[g], a_query, a_w, clip.isLoop) + transitionBias);
 					if (cost < bestCost) {
 						bestCost = cost;
 						best.clipIndex = static_cast<std::uint16_t>(c);

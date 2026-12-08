@@ -145,8 +145,8 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 36, "MotionDatabase contains 36 pure M_Relaxed holstered GASP clips");
-		Check(db.frames.size() > 3000, "MotionDatabase contains >3000 indexed frames");
+		Check(db.clips.size() == 76, "MotionDatabase contains 76 pure M_Relaxed holstered GASP clips");
+		Check(db.frames.size() > 8000, "MotionDatabase contains >8000 indexed frames");
 		if (!loadedDb) return;
 
 		std::vector<std::string> relPaths;
@@ -158,7 +158,7 @@ namespace
 		if (!loadedClips) {
 			std::fprintf(stderr, "ClipLibrary load error: %s\n", err.c_str());
 		}
-		Check(loadedClips, "LoadClipLibrary loads all 28 GLBs into ozz");
+		Check(loadedClips, "LoadClipLibrary loads all 76 GLBs into ozz");
 		Check(lib.NumJoints() == 97, "Shared ozz skeleton has 97 Starfield joints");
 		Check(lib.animations.size() == db.clips.size(), "Animation count matches clip count");
 
@@ -422,7 +422,7 @@ namespace
 					x90 += out.velX * dt; y90 += out.velY * dt;
 					tp90.UpdateAndPredict((30 + i) * dt, x90, y90, h90, 0.0f, 1.0f, 0.0f, false, false, q90);
 					const auto m = MotionMatcher::Search(db, q90, runLoopRes.clipIndex, 10, false);
-					if (m.switched && db.clips[m.clipIndex].gait == ClipGait::kRunTurn) {
+					if (m.switched && db.clips[m.clipIndex].isTurn) {
 						prematureTurn = true;
 					}
 				}
@@ -616,7 +616,8 @@ namespace
 				const auto r180 = MotionMatcher::Search(db, qRev, -1, 0, true);
 				std::int32_t curC = r180.clipIndex;
 				float curT = static_cast<float>(r180.localFrame) / db.clips[curC].fps;
-				Check(Contains(db.clips[curC].name, "180"), "Sprint 180-deg reversal selects a Run_Turn_180 clip");
+				std::printf("  Sprint 180-deg reverse query -> %s (f=%u)\n", db.clips[curC].name.c_str(), r180.localFrame);
+				Check(Contains(db.clips[curC].name, "Sprint_Turn_180"), "Sprint 180-deg reversal selects dedicated Sprint_Turn_180 clip");
 
 				int apexFrame = -1;
 				bool abortedBeforeExit = false;
@@ -651,6 +652,110 @@ namespace
 				Check(apexFrame > 0 && apexFrame <= 18, "Sprint 180-deg reversal hits 0 m/s apex cleanly within 0.30s");
 				Check(!abortedBeforeExit, "Sprint 180-deg reversal plays unbroken through braking & apex");
 				Check(exitedToSprint, "Sprint 180-deg reversal exits smoothly back into Sprint_Loop_F");
+			}
+		}
+
+		// 7. Gait transitions (Run <-> Sprint, Run <-> Walk) & Stop trailing-foot settle commitment:
+		{
+			constexpr float dt = 1.0f / 60.0f;
+
+			// 7a. Run (4.25 m/s) -> press Shift -> selects Transition_Run_to_Sprint and exits into Sprint_Loop_F:
+			{
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.22f; q.lFootLocal[2] = 0.14f;
+				q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.22f; q.rFootLocal[2] = 0.16f;
+				float y = 0.0f;
+				for (int i = 0; i < 30; ++i) {
+					y = static_cast<float>(4.25 * i * dt);
+					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				}
+				// Press Shift while moving at 4.25 m/s -> gaitChanged force-searches.
+				y += 4.25f * dt;
+				tp.UpdateAndPredict(30 * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+				const auto tr = MotionMatcher::Search(db, q, -1, 0, true);
+				std::printf("  Run -> Sprint transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
+				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Run_to_Sprint"),
+					"Pressing Shift during jog selects Transition_Run_to_Sprint");
+			}
+
+			// 7b. Sprint (6.35 m/s) -> release Shift (still holding W) -> selects Transition_Sprint_to_Run:
+			{
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.28f; q.lFootLocal[2] = 0.16f;
+				q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.28f; q.rFootLocal[2] = 0.20f;
+				float y = 0.0f;
+				for (int i = 0; i < 30; ++i) {
+					y = static_cast<float>(6.35 * i * dt);
+					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+				}
+				y += 6.35f * dt;
+				tp.UpdateAndPredict(30 * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				const auto tr = MotionMatcher::Search(db, q, -1, 0, true);
+				std::printf("  Sprint -> Run transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
+				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Sprint_to_Run"),
+					"Releasing Shift while running selects Transition_Sprint_to_Run");
+			}
+
+			// 7c. Run (4.25 m/s) -> toggle Walk mode -> selects Transition_Run_to_Walk:
+			{
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.20f; q.lFootLocal[2] = 0.13f;
+				q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.20f; q.rFootLocal[2] = 0.15f;
+				float y = 0.0f;
+				for (int i = 0; i < 30; ++i) {
+					y = static_cast<float>(4.25 * i * dt);
+					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				}
+				y += 4.25f * dt;
+				tp.UpdateAndPredict(30 * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, true, q);
+				const auto tr = MotionMatcher::Search(db, q, -1, 0, true);
+				std::printf("  Run -> Walk transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
+				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Run_to_Walk"),
+					"Toggling Walk during jog selects Transition_Run_to_Walk");
+			}
+
+			// 7d. Stop trailing-foot settle: Run_Stop_F stays committed at f=55 (0 m/s settling) and hands
+			//     off to Stand_Idle_Loop once settled (f=68), yet aborts immediately if W is pressed at f=55!
+			{
+				std::int32_t runStopIdx = -1;
+				for (std::size_t i = 0; i < db.clips.size(); ++i) {
+					if (Contains(db.clips[i].name, "Run_Stop_F_Lfoot")) {
+						runStopIdx = static_cast<std::int32_t>(i);
+						break;
+					}
+				}
+				Check(runStopIdx >= 0, "Found Run_Stop_F_Lfoot in database");
+				if (runStopIdx >= 0) {
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					for (int i = 0; i < 30; ++i) {
+						tp.UpdateAndPredict(i * dt, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q);
+					}
+					const auto& mf55 = db.frames[db.clips[static_cast<std::size_t>(runStopIdx)].startFrameIndex + 55];
+					std::memcpy(q.lFootLocal, mf55.lFootLocal, sizeof(q.lFootLocal));
+					std::memcpy(q.rFootLocal, mf55.rFootLocal, sizeof(q.rFootLocal));
+					const auto hold55 = MotionMatcher::Search(db, q, runStopIdx, 55, false);
+					Check(!hold55.switched && hold55.clipIndex == runStopIdx,
+						"Run_Stop_F stays committed at f=55 during trailing-foot settle (0 m/s)");
+
+					const auto& mf68 = db.frames[db.clips[static_cast<std::size_t>(runStopIdx)].startFrameIndex + 68];
+					std::memcpy(q.lFootLocal, mf68.lFootLocal, sizeof(q.lFootLocal));
+					std::memcpy(q.rFootLocal, mf68.rFootLocal, sizeof(q.rFootLocal));
+					const auto settled68 = MotionMatcher::Search(db, q, runStopIdx, 68, false);
+					std::printf("  Run_Stop settle f=68 -> %s (switched=%d)\n",
+						db.clips[settled68.clipIndex].name.c_str(), settled68.switched ? 1 : 0);
+					Check(Contains(db.clips[settled68.clipIndex].name, "Stand_Idle"),
+						"Run_Stop_F transitions cleanly to Stand_Idle_Loop once settled (f=68)");
+
+					// Press W during settle (f=55) -> must immediately abort Stop into a moving Start clip!
+					tp.UpdateAndPredict(30 * dt, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+					const auto abort55 = MotionMatcher::Search(db, q, runStopIdx, 55, true);
+					Check(abort55.switched && !db.clips[abort55.clipIndex].isStop,
+						"Pressing W during Stop settle immediately aborts Stop into Start/Run");
+				}
 			}
 		}
 	}

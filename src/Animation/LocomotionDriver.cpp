@@ -35,8 +35,8 @@ namespace OSF::Locomotion::Animation
 		// Everything NOT in this allowlist (Root, face, eyes, hair, cloth, weapons, IK targets) stays engine-driven!
 		constexpr std::string_view kDrivenBones[] = {
 			"com",
-			"c_hips", "c_spine", "c_spine1", "c_spine2", "c_chest",
-			"c_neck", "c_neck1", "c_head",
+			"c_hips", "c_waist", "c_spine", "c_spine1", "c_spine2", "c_chest",
+			"c_neck", "c_neck_twist", "c_neck1", "c_head",
 			"l_thigh", "l_thigh_twist", "l_thigh_twist1", "l_calf", "l_foot", "l_toe",
 			"r_thigh", "r_thigh_twist", "r_thigh_twist1", "r_calf", "r_foot", "r_toe",
 			"l_clavicle", "l_biceps", "l_biceps_twist", "l_biceps_twist1",
@@ -185,9 +185,11 @@ namespace OSF::Locomotion::Animation
 		std::size_t          dtRingCount = 0;
 		std::size_t          dtRingHead = 0;
 
-		// 45ms stop-debounce to prevent spurious 2-frame Stop triggers during W->S keyboard reversals.
+		// 45ms stop-debounce bridges quick W<->S key swaps without eating the visible Stop braking plant.
 		double        zeroInputSinceSec = -1.0;
 		bool          stopDebouncePending = false;
+		bool          prevEffectiveSprint = false;
+		bool          prevWalkMode = false;
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
 		struct ZSample
@@ -687,6 +689,8 @@ namespace OSF::Locomotion::Animation
 		_impl->dtRingHead = 0;
 		_impl->zeroInputSinceSec = -1.0;
 		_impl->stopDebouncePending = false;
+		_impl->prevEffectiveSprint = false;
+		_impl->prevWalkMode = false;
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
 		_impl->airborneUntilSec = -1.0;
@@ -936,9 +940,8 @@ namespace OSF::Locomotion::Animation
 		const bool inputChanged = (a_ctx.input.lastChangeNs != _impl->lastInputChangeNs);
 		_impl->lastInputChangeNs = a_ctx.input.lastChangeNs;
 
-		// 75ms stop-debounce: bridges normal human W->S finger-swap gaps (40-70ms) during sprint/jog
-		// 180-deg reversals so we NEVER flash Loop -> Stop -> Turn_180 (double-switch stutter!),
-		// while SmoothMover already starts braking smoothly at 0.0ms!
+		// 45ms stop-debounce: bridges quick W<->S finger-swap gaps without hiding the Stop braking plant
+		// (SmoothMover already starts braking smoothly at 0.0ms!).
 		const float moveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
 		bool stopReady = false;
 		if (moveMag <= 0.08f) {
@@ -948,7 +951,7 @@ namespace OSF::Locomotion::Animation
 					_impl->stopDebouncePending = true;
 				}
 			}
-			if (_impl->stopDebouncePending && (a_ctx.nowSec - _impl->zeroInputSinceSec) >= 0.075) {
+			if (_impl->stopDebouncePending && (a_ctx.nowSec - _impl->zeroInputSinceSec) >= 0.045) {
 				stopReady = true;
 				_impl->stopDebouncePending = false;
 			}
@@ -956,6 +959,12 @@ namespace OSF::Locomotion::Animation
 			_impl->zeroInputSinceSec = -1.0;
 			_impl->stopDebouncePending = false;
 		}
+		const bool gaitChanged = (moveMag > 0.08f) &&
+		                         ((effectiveSprint != _impl->prevEffectiveSprint) ||
+		                          (walkMode != _impl->prevWalkMode));
+		_impl->prevEffectiveSprint = effectiveSprint;
+		_impl->prevWalkMode = walkMode;
+
 		const bool curIsIdleOrStand =
 			(_impl->currentClip >= 0 && static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) &&
 			(_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kIdle ||
@@ -965,13 +974,13 @@ namespace OSF::Locomotion::Animation
 
 		const bool entering = (_impl->mode != DriveMode::kActive);
 		// UE 5.8 Motion Matching Interrupt Mode:
-		//   - True interrupts (enter, clip end, idle->start launch, stop release, 180-deg reversal)
-		//     force immediate switch (bypass continuation bonus).
+		//   - True interrupts (enter, clip end, idle->start launch, stop release, 180-deg reversal,
+		//     Walk/Run/Sprint gait toggle) force immediate switch (bypass continuation bonus).
 		//   - Mid-run WASD steering adjustments (W <-> W+D <-> D) still search immediately on the key
 		//     edge, but KEEP continuation hysteresis so gentle 45-deg adjustments glide seamlessly on
 		//     Run_Loop + OrientationWarper without thrashing in/out of Run_Turn_090!
 		const bool forceImmediateSwitch =
-			entering || nearClipEnd || stopReady ||
+			entering || nearClipEnd || stopReady || gaitChanged ||
 			(inputMoveChanged && (curIsIdleOrStand || effectiveReversal));
 		const bool cooldownClear = (_impl->lastSwitchSec < 0.0) || ((a_ctx.nowSec - _impl->lastSwitchSec) >= 0.18);
 		const bool searchDue = forceImmediateSwitch || inputMoveChanged ||
@@ -996,11 +1005,18 @@ namespace OSF::Locomotion::Animation
 				_impl->lastSwitchSec = a_ctx.nowSec;
 				switchedClip = true;
 
-				const float blendDur = entering
-					? 0.05f
-					: ((wasIdle && nextClip.gait == Matching::ClipGait::kRunStart)
-						? 0.18f
-						: (forceImmediateSwitch ? 0.22f : 0.27f));
+				// Crisp 120ms blend on Stop / 180-deg reversal onset so the dramatic braking plant
+				// visibly lands right away; 160-180ms on Start / Gait Transition; 240-270ms on smooth loops.
+				float blendDur = 0.27f;
+				if (entering) {
+					blendDur = 0.05f;
+				} else if (nextClip.isStop || (nextClip.isTurn && nextClip.isTurn180)) {
+					blendDur = 0.12f;
+				} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
+					blendDur = 0.16f;
+				} else if (forceImmediateSwitch) {
+					blendDur = 0.20f;
+				}
 				_impl->blendStack.PushClip(
 					_impl->currentClip,
 					_impl->localTimeSec,
@@ -1137,14 +1153,14 @@ namespace OSF::Locomotion::Animation
 		// (decouples visual yaw during turns/pivots/starts with zero steady-state COM translation lag!).
 		const bool accumulateOffset =
 			effectiveReversal ||
-			activeClip.gait == Matching::ClipGait::kRunTurn ||
+			activeClip.isTurn ||
 			activeClip.gait == Matching::ClipGait::kStandTurn ||
-			activeClip.gait == Matching::ClipGait::kRunStart ||
+			activeClip.isStart ||
 			activeClip.gait == Matching::ClipGait::kIdle;
 		const bool allowWideOffset =
 			effectiveReversal ||
-			(activeClip.gait == Matching::ClipGait::kRunTurn && activeClip.isTurn180) ||
-			activeClip.gait == Matching::ClipGait::kRunStart;
+			(activeClip.isTurn && activeClip.isTurn180) ||
+			activeClip.isStart;
 		const float offsetRootCw = _impl->offsetRoot.Update(
 			a_ctx.headingRad,
 			clipYawRateCcw,
@@ -1159,7 +1175,7 @@ namespace OSF::Locomotion::Animation
 
 		// UE 5.8 GASP Stage 2: OrientationWarping (aligns lower body toward actual capsule velocity
 		// relative to blended clip's authored root displacement, counter-rotating spine in actor-space +Z).
-		const float orientWeight = (activeClip.gait == Matching::ClipGait::kRunTurn) ? 0.55f : 1.0f;
+		const float orientWeight = activeClip.isTurn ? 0.55f : 1.0f;
 		const float orientWarpCw = _impl->orientWarper.UpdateAndApply(
 			_impl->displayedPose,
 			_impl->spineChain,
@@ -1201,7 +1217,7 @@ namespace OSF::Locomotion::Animation
 			    activeClip.gait == Matching::ClipGait::kStandTurn) {
 				ikCfg.maxStrideScale = 1.0f;
 			}
-			if ((activeClip.isStop || activeClip.gait == Matching::ClipGait::kRunTurn) &&
+			if ((activeClip.isStop || activeClip.isTurn) &&
 			    query.actualSpeedXY > 1.40f) {
 				ikCfg.lockStrength = std::clamp((2.80f - query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 			}
