@@ -7,6 +7,8 @@
 // and zero-lag!), with automatic wall-proximity fade, smooth enable/disable transitions,
 // and instant snap on teleports or cell loads.
 
+#include "Math/LocomotionMath.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -78,10 +80,8 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Smoothly fade lag out when disabled (drawing weapon, 1P, F6 OFF) -> zero pop!
-			constexpr float kLn2 = 0.69314718056f;
 			const float targetAlpha = a_active ? 1.0f : 0.0f;
-			const float alphaRate = 1.0f - std::exp(-kLn2 * dt / std::max(0.02f, a_cfg.disableFadeHalfLifeSec));
-			_blendAlpha += (targetAlpha - _blendAlpha) * alphaRate;
+			_blendAlpha += (targetAlpha - _blendAlpha) * Math::ExpAlpha(dt, a_cfg.disableFadeHalfLifeSec, 0.02f);
 
 			if (_blendAlpha < 1e-3f && !a_active) {
 				_offX = _offY = _offZ = 0.0f;
@@ -90,9 +90,7 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Wall-proximity safety attenuation: fade lag down when indoor collision pulls camera close.
-			const float camDx = a_rawCamPos.x - a_playerPos.x;
-			const float camDy = a_rawCamPos.y - a_playerPos.y;
-			const float camDist = std::sqrt(camDx * camDx + camDy * camDy);
+			const float camDist = Math::FastHypot(a_rawCamPos.x - a_playerPos.x, a_rawCamPos.y - a_playerPos.y);
 			const float wallScale = std::clamp(
 				(camDist - a_cfg.wallFadeNearM) / std::max(0.1f, a_cfg.wallFadeFarM - a_cfg.wallFadeNearM),
 				0.0f, 1.0f);
@@ -108,13 +106,13 @@ namespace OSF::Locomotion::Movement
 			const float c = std::cos(a_camWorldYawRad);
 			const float s = std::sin(a_camWorldYawRad);
 
-			float locLat = _offX * c - _offY * s;
-			float locFwd = _offX * s + _offY * c;
+			float locLat = 0.0f, locFwd = 0.0f;
+			Math::WorldDeltaToActorLocal(_offX, _offY, c, s, locLat, locFwd);
 
 			// Exact zero-overshoot exponential decay on each independent GASP camera axis.
-			locLat *= std::exp(-kLn2 * dt / std::max(0.01f, a_cfg.lateralHalfLifeSec));
-			locFwd *= std::exp(-kLn2 * dt / std::max(0.01f, a_cfg.forwardHalfLifeSec));
-			_offZ *= std::exp(-kLn2 * dt / std::max(0.01f, a_cfg.verticalHalfLifeSec));
+			locLat *= Math::ExpDecay(dt, a_cfg.lateralHalfLifeSec);
+			locFwd *= Math::ExpDecay(dt, a_cfg.forwardHalfLifeSec);
+			_offZ *= Math::ExpDecay(dt, a_cfg.verticalHalfLifeSec);
 
 			// Guard only against pathological wind-up far beyond steady-state sprint lag.
 			locLat = std::clamp(locLat, -a_cfg.maxLateralLagM * 3.0f, a_cfg.maxLateralLagM * 3.0f);
@@ -126,9 +124,9 @@ namespace OSF::Locomotion::Movement
 			_offY = -locLat * s + locFwd * c;
 
 			// Apply SoftClamp strictly on the returned output offset so camera never clips walls.
-			const float outLat = SoftClamp(locLat, a_cfg.maxLateralLagM);
-			const float outFwd = SoftClamp(locFwd, a_cfg.maxForwardLagM);
-			const float outZ = SoftClamp(_offZ, a_cfg.maxVerticalLagM);
+			const float outLat = Math::SoftClamp(locLat, a_cfg.maxLateralLagM);
+			const float outFwd = Math::SoftClamp(locFwd, a_cfg.maxForwardLagM);
+			const float outZ = Math::SoftClamp(_offZ, a_cfg.maxVerticalLagM);
 			const float outX = outLat * c + outFwd * s;
 			const float outY = -outLat * s + outFwd * c;
 
@@ -145,12 +143,6 @@ namespace OSF::Locomotion::Movement
 		}
 
 	private:
-		[[nodiscard]] static float SoftClamp(float a_val, float a_limit) noexcept
-		{
-			if (a_limit <= 1e-4f) return 0.0f;
-			return a_limit * std::tanh(a_val / a_limit);
-		}
-
 		bool       _initialized = false;
 		float      _offX = 0.0f, _offY = 0.0f, _offZ = 0.0f;
 		CameraVec3 _prevPivot{};

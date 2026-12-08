@@ -61,7 +61,7 @@ namespace OSF::Locomotion::Animation
 	public:
 		static LocomotionDriver& GetSingleton();
 
-		// Loads holstered.mmdb + 28 GLBs from <plugin_dll_dir>/OSF/Locomotion/gasp_holstered/.
+		// Loads holstered.mmdb + retargeted GASP GLBs from <plugin_dll_dir>/OSF/Locomotion/gasp_holstered/.
 		bool LoadDefaultDatabase();
 		bool LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath);
 

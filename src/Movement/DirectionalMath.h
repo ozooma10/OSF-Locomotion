@@ -9,32 +9,22 @@
 //   forward(H) = (sin H, cos H)
 //   right(H)   = (cos H, -sin H)
 
+#include "Math/LocomotionMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace OSF::Locomotion::Movement
 {
-	inline constexpr float kPi = 3.14159265358979323846f;
-	inline constexpr float kTwoPi = 6.28318530717958647692f;
+	using Math::kPi;
+	using Math::kTwoPi;
+	using Math::WrapPi;
+	using Math::Wrap2Pi;
 
 	[[nodiscard]] inline float FastHypot2D(float a_x, float a_y) noexcept
 	{
-		return std::sqrt(a_x * a_x + a_y * a_y);
-	}
-
-	[[nodiscard]] inline float WrapPi(float a_rad) noexcept
-	{
-		float r = std::fmod(a_rad + kPi, kTwoPi);
-		if (r < 0.0f) r += kTwoPi;
-		return r - kPi;
-	}
-
-	[[nodiscard]] inline float Wrap2Pi(float a_rad) noexcept
-	{
-		float r = std::fmod(a_rad, kTwoPi);
-		if (r < 0.0f) r += kTwoPi;
-		return r;
+		return Math::FastHypot(a_x, a_y);
 	}
 
 	struct DirectionalConfig
@@ -171,9 +161,7 @@ namespace OSF::Locomotion::Movement
 		{
 			_brakeTimerSec = 0.0f;
 			_brakeScale = 1.0f;
-			_lastDesiredYaw = 0.0f;
 			_lastTurnSign = 1.0f;
-			_hasDesiredYaw = false;
 		}
 
 		// Advances character heading smoothly toward camera-relative movement intent,
@@ -275,9 +263,6 @@ namespace OSF::Locomotion::Movement
 			RemapCameraInputToActorLocal(a_rawMoveX, a_rawMoveY, out.newHeadingRad, a_camWorldYawRad, locX, locY);
 			out.remappedMoveX = locX * _brakeScale;
 			out.remappedMoveY = locY * _brakeScale;
-
-			_lastDesiredYaw = desiredWorldYaw;
-			_hasDesiredYaw = true;
 			return out;
 		}
 
@@ -287,8 +272,6 @@ namespace OSF::Locomotion::Movement
 	private:
 		float _brakeTimerSec = 0.0f;
 		float _brakeScale = 1.0f;
-		float _lastDesiredYaw = 0.0f;
 		float _lastTurnSign = 1.0f;
-		bool  _hasDesiredYaw = false;
 	};
 }

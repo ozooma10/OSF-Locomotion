@@ -75,12 +75,10 @@ namespace OSF::Locomotion::Animation
 
 			// Choose a free slot, or evict the lowest-weight fading slot.
 			std::size_t dstIdx = 0;
-			bool foundFree = false;
 			float minW = 2.0f;
 			for (std::size_t i = 0; i < kMaxSlots; ++i) {
 				if (!_slots[i].active) {
 					dstIdx = i;
-					foundFree = true;
 					break;
 				}
 				if (_slots[i].weight < minW) {
@@ -88,7 +86,6 @@ namespace OSF::Locomotion::Animation
 					dstIdx = i;
 				}
 			}
-			(void)foundFree;
 
 			auto& dst = _slots[dstIdx];
 			dst.active = true;
@@ -190,12 +187,6 @@ namespace OSF::Locomotion::Animation
 		}
 
 	private:
-		[[nodiscard]] static float QuinticSmoothstep(float u) noexcept
-		{
-			u = std::clamp(u, 0.0f, 1.0f);
-			return u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
-		}
-
 		void RecomputeWeights() noexcept
 		{
 			float primaryRaw = 0.0f;
@@ -203,7 +194,7 @@ namespace OSF::Locomotion::Animation
 			for (auto& s : _slots) {
 				if (!s.active) continue;
 				const float u = (s.fadeDuration > 1e-5f) ? (s.fadeElapsed / s.fadeDuration) : 1.0f;
-				const float k = QuinticSmoothstep(u);
+				const float k = Math::QuinticSmoothstep(u);
 				if (s.isPrimary) {
 					s.weight = k;
 					primaryRaw = k;

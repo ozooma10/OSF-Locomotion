@@ -36,165 +36,26 @@ namespace OSF::Locomotion::Animation
 {
 	namespace warp_detail
 	{
-		inline constexpr float kPi = 3.14159265358979323846f;
-		inline constexpr float kTwoPi = 6.28318530717958647692f;
-		inline constexpr float kLn2 = 0.69314718056f;
+		using Math::kPi;
+		using Math::kTwoPi;
+		using Math::kLn2;
+		using Math::FastHypot;
+		using Math::WrapPi;
+		using Math::Wrap2Pi;
+		using Math::QuatYawZ;
+		using Math::QuatPitchX;
+		using Math::QuatRollY;
+		using Math::DecayCriticallyDamped;
+		using Math::RotateXY;
+		using Math::SoftClamp;
+		using Math::SoftClampKnee;
+		using Math::Smoothstep;
+		using Math::QuatAxisAngle;
+		using Math::QuatRotVec;
 
-		[[nodiscard]] inline float FastHypot(float a_x, float a_y) noexcept
-		{
-			return std::sqrt(a_x * a_x + a_y * a_y);
-		}
-
-		[[nodiscard]] inline float WrapPi(float a_rad) noexcept
-		{
-			float r = std::fmod(a_rad + kPi, kTwoPi);
-			if (r < 0.0f) r += kTwoPi;
-			return r - kPi;
-		}
-
-		[[nodiscard]] inline float Wrap2Pi(float a_rad) noexcept
-		{
-			float r = std::fmod(a_rad, kTwoPi);
-			if (r < 0.0f) r += kTwoPi;
-			return r;
-		}
-
-		// Unit quaternion rotating by `a_angleCcwRad` counter-clockwise around +Z.
-		inline void QuatYawZ(float a_angleCcwRad, float a_out[4]) noexcept
-		{
-			const float h = 0.5f * a_angleCcwRad;
-			a_out[0] = 0.0f;
-			a_out[1] = 0.0f;
-			a_out[2] = std::sin(h);
-			a_out[3] = std::cos(h);
-		}
-
-		// Unit quaternion rotating by `a_angleRad` around +X (right axis):
-		// Negative angle pitches +Z (up) toward +Y (forward); positive leans back.
-		inline void QuatPitchX(float a_angleRad, float a_out[4]) noexcept
-		{
-			const float h = 0.5f * a_angleRad;
-			a_out[0] = std::sin(h);
-			a_out[1] = 0.0f;
-			a_out[2] = 0.0f;
-			a_out[3] = std::cos(h);
-		}
-
-		// Unit quaternion rotating by `a_angleRad` around +Y (forward axis):
-		// Positive angle banks +Z (up) toward +X (right); negative banks left.
-		inline void QuatRollY(float a_angleRad, float a_out[4]) noexcept
-		{
-			const float h = 0.5f * a_angleRad;
-			a_out[0] = 0.0f;
-			a_out[1] = std::sin(h);
-			a_out[2] = 0.0f;
-			a_out[3] = std::cos(h);
-		}
-
-		inline void DecayCriticallyDamped(float& x, float& v, float a_halfLife, float a_dt) noexcept
-		{
-			const float y = (2.0f * kLn2) / std::max(0.01f, a_halfLife);
-			const float j1 = v + x * y;
-			const float e = std::exp(-y * a_dt);
-			x = e * (x + j1 * a_dt);
-			v = e * (v - j1 * y * a_dt);
-		}
-
-		inline void RotateXY(float a_angleCcwRad, float a_ioPos[3]) noexcept
-		{
-			const float c = std::cos(a_angleCcwRad);
-			const float s = std::sin(a_angleCcwRad);
-			const float x = a_ioPos[0];
-			const float y = a_ioPos[1];
-			a_ioPos[0] = x * c - y * s;
-			a_ioPos[1] = x * s + y * c;
-		}
-
-		// Soft saturation: linear near 0, smoothly approaches +/-a_limit without a hard wall kink.
-		[[nodiscard]] inline float SoftClamp(float a_val, float a_limit) noexcept
-		{
-			if (a_limit <= 1e-4f) return 0.0f;
-			return a_limit * std::tanh(a_val / a_limit);
-		}
-
-		// C1-continuous soft-knee clamp: exact identity for |x| <= a_knee, then smoothly
-		// saturates toward +/-a_limit with slope 1 at the knee (zero step jump, zero kink).
-		[[nodiscard]] inline float SoftClampKnee(float a_val, float a_knee, float a_limit) noexcept
-		{
-			if (a_limit <= 1e-4f) return 0.0f;
-			const float absV = std::abs(a_val);
-			const float knee = std::clamp(a_knee, 0.0f, a_limit * 0.99f);
-			if (absV <= knee) {
-				return a_val;
-			}
-			const float span = std::max(1e-4f, a_limit - knee);
-			const float clamped = knee + span * std::tanh((absV - knee) / span);
-			return std::copysign(clamped, a_val);
-		}
-
-		[[nodiscard]] inline float Smoothstep(float a_edge0, float a_edge1, float a_x) noexcept
-		{
-			if (a_edge1 <= a_edge0) return (a_x >= a_edge1) ? 1.0f : 0.0f;
-			const float t = std::clamp((a_x - a_edge0) / (a_edge1 - a_edge0), 0.0f, 1.0f);
-			return t * t * (3.0f - 2.0f * t);
-		}
-
-		inline void QuatAxisAngle(const float a_axis[3], float a_angleRad, float a_out[4]) noexcept
-		{
-			const float len = std::sqrt(a_axis[0] * a_axis[0] + a_axis[1] * a_axis[1] + a_axis[2] * a_axis[2]);
-			if (len < 1e-6f || std::abs(a_angleRad) < 1e-7f) {
-				a_out[0] = 0.0f;
-				a_out[1] = 0.0f;
-				a_out[2] = 0.0f;
-				a_out[3] = 1.0f;
-				return;
-			}
-			const float inv = 1.0f / len;
-			const float h = 0.5f * a_angleRad;
-			const float s = std::sin(h);
-			a_out[0] = a_axis[0] * inv * s;
-			a_out[1] = a_axis[1] * inv * s;
-			a_out[2] = a_axis[2] * inv * s;
-			a_out[3] = std::cos(h);
-		}
-
-		inline void QuatRotVec(const float a_q[4], const float a_v[3], float a_out[3]) noexcept
-		{
-			const float tx = 2.0f * (a_q[1] * a_v[2] - a_q[2] * a_v[1]);
-			const float ty = 2.0f * (a_q[2] * a_v[0] - a_q[0] * a_v[2]);
-			const float tz = 2.0f * (a_q[0] * a_v[1] - a_q[1] * a_v[0]);
-			a_out[0] = a_v[0] + a_q[3] * tx + (a_q[1] * tz - a_q[2] * ty);
-			a_out[1] = a_v[1] + a_q[3] * ty + (a_q[2] * tx - a_q[0] * tz);
-			a_out[2] = a_v[2] + a_q[3] * tz + (a_q[0] * ty - a_q[1] * tx);
-		}
-
-		// Shortest-arc unit quaternion slerp (exact nlerp fallback when angle < ~1.8 deg).
 		inline void QuatSlerpShort(const float a_a[4], const float a_b[4], float a_t, float a_out[4]) noexcept
 		{
-			const float t = std::clamp(a_t, 0.0f, 1.0f);
-			float bx = a_b[0], by = a_b[1], bz = a_b[2], bw = a_b[3];
-			float dot = a_a[0] * bx + a_a[1] * by + a_a[2] * bz + a_a[3] * bw;
-			if (dot < 0.0f) {
-				dot = -dot;
-				bx = -bx; by = -by; bz = -bz; bw = -bw;
-			}
-			if (dot > 0.9995f) {
-				a_out[0] = a_a[0] + (bx - a_a[0]) * t;
-				a_out[1] = a_a[1] + (by - a_a[1]) * t;
-				a_out[2] = a_a[2] + (bz - a_a[2]) * t;
-				a_out[3] = a_a[3] + (bw - a_a[3]) * t;
-				Matching::detail::QuatNormalize(a_out);
-				return;
-			}
-			const float theta0 = std::acos(std::clamp(dot, -1.0f, 1.0f));
-			const float invSin0 = 1.0f / std::sin(theta0);
-			const float s0 = std::sin((1.0f - t) * theta0) * invSin0;
-			const float s1 = std::sin(t * theta0) * invSin0;
-			a_out[0] = a_a[0] * s0 + bx * s1;
-			a_out[1] = a_a[1] * s0 + by * s1;
-			a_out[2] = a_a[2] * s0 + bz * s1;
-			a_out[3] = a_a[3] * s0 + bw * s1;
-			Matching::detail::QuatNormalize(a_out);
+			Math::QuatSlerp(a_a, a_b, a_t, a_out);
 		}
 	}
 
@@ -694,21 +555,15 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-		// Resolves MMLP bone names against the live skeleton joint list (case-insensitive).
+			// Resolves MMLP bone names against the live skeleton joint list (case-insensitive).
 		std::size_t BindSkeleton(const std::vector<std::string>& a_jointNames)
 		{
-			auto toLower = [](const std::string& s) {
-				std::string out;
-				out.reserve(s.size());
-				for (unsigned char ch : s) out.push_back(static_cast<char>(std::tolower(ch)));
-				return out;
-			};
 			_boundCount = 0;
 			for (auto& b : _bones) {
 				b.ozzIndex = -1;
-				const std::string want = toLower(b.name);
+				const std::string want = Math::ToLower(b.name);
 				for (std::size_t i = 0; i < a_jointNames.size(); ++i) {
-					if (toLower(a_jointNames[i]) == want) {
+					if (Math::ToLower(a_jointNames[i]) == want) {
 						b.ozzIndex = static_cast<int>(i);
 						++_boundCount;
 						break;

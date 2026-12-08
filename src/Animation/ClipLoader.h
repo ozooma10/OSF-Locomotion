@@ -2,6 +2,8 @@
 
 // Engine-free GLB -> ozz skeleton + runtime animation loader for OSF Locomotion.
 
+#include "Math/LocomotionMath.h"
+
 #include "ozz/animation/runtime/animation.h"
 #include "ozz/animation/runtime/sampling_job.h"
 #include "ozz/animation/runtime/skeleton.h"
@@ -18,11 +20,7 @@
 
 namespace OSF::Locomotion::Animation
 {
-	struct JointTrs
-	{
-		float pos[3]{ 0.0f, 0.0f, 0.0f };
-		float rot[4]{ 0.0f, 0.0f, 0.0f, 1.0f };  // x, y, z, w
-	};
+	using JointTrs = Math::PoseJoint;
 
 	struct ClipLibrary
 	{

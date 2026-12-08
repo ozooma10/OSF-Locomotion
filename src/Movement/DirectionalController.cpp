@@ -205,12 +205,10 @@ namespace OSF::Locomotion::Movement
 		DirectionalMath        g_math;
 		SmoothMover            g_smoothMover;
 		CameraSpringController g_cameraSpring;
-		std::int64_t           g_lastCamQpc = 0;
-		double                 g_qpcInvFreq = 0.0;
-		std::array<float, 4>   g_camDtRing{ 1.0f / 60.0f, 1.0f / 60.0f, 1.0f / 60.0f, 1.0f / 60.0f };
-		std::size_t            g_camDtCount = 0;
-		std::size_t            g_camDtHead = 0;
-		bool                   g_wasScreenSpaceApplied = false;
+		std::int64_t                g_lastCamQpc = 0;
+		double                      g_qpcInvFreq = 0.0;
+		Math::RollingDtSmoother<4>  g_camDtSmoother;
+		bool                        g_wasScreenSpaceApplied = false;
 		bool                   g_wasHolsteredIn3P = false;
 		bool                   g_wasSmoothDriving = false;
 
@@ -255,44 +253,13 @@ namespace OSF::Locomotion::Movement
 			return (*g_shouldTurnVftHook)(a_actor);
 		}
 
-		bool Hook_ShouldTurnWithCamera_FilterCall(void* a_actor)
+		template <auto& HookOpt>
+		bool Hook_ShouldTurnWithCamera_Call(void* a_actor)
 		{
 			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
 				return false;
 			}
-			return (*g_shouldTurnFilterCallHook)(a_actor);
-		}
-
-		bool Hook_ShouldTurnWithCamera_SmoothCall(void* a_actor)
-		{
-			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
-				return false;
-			}
-			return (*g_shouldTurnSmoothCallHook)(a_actor);
-		}
-
-		bool Hook_ShouldTurnWithCamera_YawRateCall(void* a_actor)
-		{
-			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
-				return false;
-			}
-			return (*g_shouldTurnYawRateCallHook)(a_actor);
-		}
-
-		bool Hook_ShouldTurnWithCamera_CamNodeCall(void* a_actor)
-		{
-			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
-				return false;
-			}
-			return (*g_shouldTurnCamNodeCallHook)(a_actor);
-		}
-
-		bool Hook_ShouldTurnWithCamera_GraphVarsCall(void* a_actor)
-		{
-			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
-				return false;
-			}
-			return (*g_shouldTurnGraphVarsCallHook)(a_actor);
+			return (*HookOpt)(a_actor);
 		}
 
 		bool Hook_SetLookHeadingOffset(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
@@ -490,12 +457,7 @@ namespace OSF::Locomotion::Movement
 					if (g_lastCamQpc != 0 && g_qpcInvFreq > 0.0) {
 						const double rawDt = static_cast<double>(nowQpc.QuadPart - g_lastCamQpc) * g_qpcInvFreq;
 						if (rawDt > 0.002 && rawDt < 0.10) {
-							g_camDtRing[g_camDtHead] = static_cast<float>(rawDt);
-							g_camDtHead = (g_camDtHead + 1) % g_camDtRing.size();
-							if (g_camDtCount < g_camDtRing.size()) ++g_camDtCount;
-							float sum = 0.0f;
-							for (std::size_t i = 0; i < g_camDtCount; ++i) sum += g_camDtRing[i];
-							camDt = sum / static_cast<float>(g_camDtCount);
+							camDt = g_camDtSmoother.Smooth(static_cast<float>(rawDt));
 						} else if (rawDt >= 0.10 && rawDt < 0.25) {
 							camDt = static_cast<float>(rawDt);
 						} else if (rawDt <= 0.002) {
@@ -834,15 +796,15 @@ namespace OSF::Locomotion::Movement
 		g_shouldTurnVftHook.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
 			kPlayerCharacterVtbl, kPlayerShouldTurnWithCameraSlot, &Hook_ShouldTurnWithCamera_VFT);
 		g_shouldTurnFilterCallHook.emplace("[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
-			kFilterMovementDataId, kFilterShouldTurnCallOff, &Hook_ShouldTurnWithCamera_FilterCall);
+			kFilterMovementDataId, kFilterShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnFilterCallHook>);
 		g_shouldTurnSmoothCallHook.emplace("[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
-			kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff, &Hook_ShouldTurnWithCamera_SmoothCall);
+			kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnSmoothCallHook>);
 		g_shouldTurnYawRateCallHook.emplace("[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
-			kYawRateHelperId, kYawRateShouldTurnCallOff, &Hook_ShouldTurnWithCamera_YawRateCall);
+			kYawRateHelperId, kYawRateShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnYawRateCallHook>);
 		g_shouldTurnCamNodeCallHook.emplace("[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
-			kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff, &Hook_ShouldTurnWithCamera_CamNodeCall);
+			kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnCamNodeCallHook>);
 		g_shouldTurnGraphVarsCallHook.emplace("[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
-			kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff, &Hook_ShouldTurnWithCamera_GraphVarsCall);
+			kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnGraphVarsCallHook>);
 		g_lookHeadingOffsetCallHook.emplace("[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
 			kGraphVarsUpdateId, kLookHeadingOffsetCallOff, &Hook_SetLookHeadingOffset);
 		g_lookHeadingCallHook.emplace("[Directional] SetGraphVarFloat (LookHeading CALL5)",
@@ -1043,8 +1005,7 @@ namespace OSF::Locomotion::Movement
 		g_smoothMover.Reset();
 		g_cameraSpring.Reset();
 		g_lastCamQpc = 0;
-		g_camDtCount = 0;
-		g_camDtHead = 0;
+		g_camDtSmoother.Reset();
 		g_wasHolsteredIn3P = false;
 		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);

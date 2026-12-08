@@ -2031,33 +2031,8 @@ namespace
 			for (std::size_t c = 0; c < db.clips.size(); ++c) {
 				const auto& clip = db.clips[c];
 				if (!MotionMatcher::IsClipAllowedForQuery(clip, a_q, false, 0u)) continue;
-				std::uint32_t startInc = 0u;
-				std::uint32_t endExc = clip.isLoop
-					? clip.frameCount
-					: (clip.frameCount > w.nonLoopEntryMarginFrames ? clip.frameCount - w.nonLoopEntryMarginFrames : 1u);
-				if (clip.isStart) endExc = std::min<std::uint32_t>(endExc, 15u);
-				if (clip.isTurn) {
-					std::uint32_t ts = 22u, te = clip.isTurn180 ? 34u : 41u;
-					if (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) {
-						ts = 36u; te = clip.isTurn180 ? 46u : 57u;
-					} else if (clip.gait == ClipGait::kSprint) {
-						ts = clip.isTurn180 ? 17u : 18u; te = clip.isTurn180 ? 31u : 36u;
-					}
-					startInc = std::min<std::uint32_t>(ts, endExc > 0u ? endExc - 1u : 0u);
-					endExc = std::min<std::uint32_t>(endExc, te);
-				}
-				if (clip.isStop) {
-					const std::uint32_t ss = (clip.gait == ClipGait::kWalk) ? 34u : ((clip.gait == ClipGait::kSprint) ? 18u : 22u);
-					const std::uint32_t se = (clip.gait == ClipGait::kWalk) ? 55u : ((clip.gait == ClipGait::kSprint) ? 40u : 43u);
-					startInc = std::min<std::uint32_t>(ss, endExc > 0u ? endExc - 1u : 0u);
-					endExc = std::min<std::uint32_t>(endExc, se);
-				}
-				if (clip.isTransition) {
-					std::uint32_t ts = 24u, te = 42u, tx = 50u;
-					MotionMatcher::TransitionWindow(clip, ts, te, tx);
-					startInc = std::min<std::uint32_t>(ts, endExc > 0u ? endExc - 1u : 0u);
-					endExc = std::min<std::uint32_t>(endExc, te + 1u);
-				}
+				std::uint32_t startInc = 0u, endExc = 0u;
+				MotionMatcher::EntryFrameWindow(clip, /*a_isCurrentClip=*/false, w, startInc, endExc);
 				const float tBias = clip.isTransition ? -0.85f : 0.0f;
 				const bool isRev = clip.isTurn && clip.isTurn180;
 				const bool isStop = clip.isStop && (a_q.desiredSpeedXY < 0.15f);

@@ -189,6 +189,63 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
+		// Single source of truth for allowed candidate entry frame range [a_outStart, a_outEnd)
+		// when switching into a clip (prevents entering Start/Turn/Stop/Transition prefix or tail frames).
+		static void EntryFrameWindow(
+			const ClipEntry&    a_clip,
+			bool                a_isCurrentClip,
+			const MatchWeights& a_w,
+			std::uint32_t&      a_outStart,
+			std::uint32_t&      a_outEnd) noexcept
+		{
+			a_outStart = 0u;
+			a_outEnd = a_clip.isLoop
+				? a_clip.frameCount
+				: (a_clip.frameCount > a_w.nonLoopEntryMarginFrames
+					? a_clip.frameCount - a_w.nonLoopEntryMarginFrames
+					: 1u);
+			if (a_isCurrentClip) {
+				return;
+			}
+			const auto clampStart = [&](std::uint32_t s) noexcept {
+				return std::min<std::uint32_t>(s, a_outEnd > 0u ? a_outEnd - 1u : 0u);
+			};
+			if (a_clip.isStart) {
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, 15u);
+			} else if (a_clip.isTurn) {
+				std::uint32_t turnStart = 22u;
+				std::uint32_t turnEnd = a_clip.isTurn180 ? 34u : 41u;
+				if (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) {
+					turnStart = 36u;
+					turnEnd = a_clip.isTurn180 ? 46u : 57u;
+				} else if (a_clip.gait == ClipGait::kSprint) {
+					turnStart = a_clip.isTurn180 ? 17u : 18u;
+					turnEnd = a_clip.isTurn180 ? 31u : 36u;
+				}
+				a_outStart = clampStart(turnStart);
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, turnEnd);
+			} else if (a_clip.isStop) {
+				// Crouch_Stop_F cruises at 1.69 m/s through f=55 and brakes f=58..70 (+18f vs Walk_Stop_F).
+				const std::uint32_t stopStart = (a_clip.gait == ClipGait::kCrouch)
+					? 52u
+					: ((a_clip.gait == ClipGait::kWalk)
+						? 34u
+						: ((a_clip.gait == ClipGait::kSprint) ? 18u : 22u));
+				const std::uint32_t stopEnd = (a_clip.gait == ClipGait::kCrouch)
+					? 72u
+					: ((a_clip.gait == ClipGait::kWalk)
+						? 55u
+						: ((a_clip.gait == ClipGait::kSprint) ? 40u : 43u));
+				a_outStart = clampStart(stopStart);
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, stopEnd);
+			} else if (a_clip.isTransition) {
+				std::uint32_t tStart = 24u, tEnd = 42u, tExit = 50u;
+				TransitionWindow(a_clip, tStart, tEnd, tExit);
+				a_outStart = clampStart(tStart);
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, tEnd + 1u);
+			}
+		}
+
 		// Returns true when a currently playing Turn_180 clip has been invalidated by a deliberate
 		// opposite-direction flip (e.g. rapid A<->D alternating mid-pivot or mid-exit).
 		[[nodiscard]] static bool IsTurn180Cancelled(
@@ -623,53 +680,8 @@ namespace OSF::Locomotion::Matching
 					continue;
 				}
 				std::uint32_t startInclusive = 0u;
-				std::uint32_t endExclusive = clip.isLoop
-					? clip.frameCount
-					: (clip.frameCount > a_w.nonLoopEntryMarginFrames
-						? clip.frameCount - a_w.nonLoopEntryMarginFrames
-						: 1u);
-				// Only enter Start / Reface_Start clips in their initial launch window (f=0..14), never mid-tail.
-				if (clip.isStart && static_cast<std::int32_t>(c) != a_currentClip) {
-					endExclusive = std::min<std::uint32_t>(endExclusive, 15u);
-				}
-				// Only enter Turn clips in their brake/plant entry window (never the straight run-in/run-out tails,
-				// and for Turn_180 strictly pre-apex so we never skip the braking plant or lose half the authored yaw!).
-				if (clip.isTurn && static_cast<std::int32_t>(c) != a_currentClip) {
-					std::uint32_t turnStart = 22u;
-					std::uint32_t turnEnd = clip.isTurn180 ? 34u : 41u;
-					if (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) {
-						turnStart = 36u;
-						turnEnd = clip.isTurn180 ? 46u : 57u;
-					} else if (clip.gait == ClipGait::kSprint) {
-						turnStart = clip.isTurn180 ? 17u : 18u;
-						turnEnd = clip.isTurn180 ? 31u : 36u;
-					}
-					startInclusive = std::min<std::uint32_t>(turnStart, endExclusive > 0u ? endExclusive - 1u : 0u);
-					endExclusive = std::min<std::uint32_t>(endExclusive, turnEnd);
-				}
-				// Only enter Stop clips right at braking onset (never the 1s constant-speed run-in prefix).
-				// Crouch_Stop_F cruises at 1.69 m/s through f=55 and brakes f=58..70 (+18f vs Walk_Stop_F).
-				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip) {
-					const std::uint32_t stopStart = (clip.gait == ClipGait::kCrouch)
-						? 52u
-						: ((clip.gait == ClipGait::kWalk)
-							? 34u
-							: ((clip.gait == ClipGait::kSprint) ? 18u : 22u));
-					const std::uint32_t stopEnd = (clip.gait == ClipGait::kCrouch)
-						? 72u
-						: ((clip.gait == ClipGait::kWalk)
-							? 55u
-							: ((clip.gait == ClipGait::kSprint) ? 40u : 43u));
-					startInclusive = std::min<std::uint32_t>(stopStart, endExclusive > 0u ? endExclusive - 1u : 0u);
-					endExclusive = std::min<std::uint32_t>(endExclusive, stopEnd);
-				}
-				// Only enter Gait Transition clips right at the speed-change push-off window (never prefix/tail).
-				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
-					std::uint32_t tStart = 24u, tEnd = 42u, tExit = 50u;
-					TransitionWindow(clip, tStart, tEnd, tExit);
-					startInclusive = std::min<std::uint32_t>(tStart, endExclusive > 0u ? endExclusive - 1u : 0u);
-					endExclusive = std::min<std::uint32_t>(endExclusive, tEnd + 1u);
-				}
+				std::uint32_t endExclusive = 0u;
+				EntryFrameWindow(clip, static_cast<std::int32_t>(c) == a_currentClip, a_w, startInclusive, endExclusive);
 
 				// Hoist all clip-constant scoring weights and base penalties outside the per-frame loop.
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;

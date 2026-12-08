@@ -33,22 +33,6 @@ namespace OSF::Locomotion::Animation
 {
 	namespace
 	{
-		void ToLowerInto(std::string_view a_s, std::string& a_out)
-		{
-			a_out.resize(a_s.size());
-			for (std::size_t i = 0; i < a_s.size(); ++i) {
-				const char c = a_s[i];
-				a_out[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
-			}
-		}
-
-		std::string ToLower(std::string_view a_s)
-		{
-			std::string out;
-			ToLowerInto(a_s, out);
-			return out;
-		}
-
 		bool LoadGltfAsset(
 			const std::filesystem::path& a_path,
 			fastgltf::Parser&            a_parser,
@@ -160,7 +144,7 @@ namespace OSF::Locomotion::Animation
 				if (!ch.nodeIndex.has_value() || ch.nodeIndex.value() >= a_asset.nodes.size()) continue;
 				if (ch.samplerIndex >= ganim.samplers.size()) continue;
 				const auto& node = a_asset.nodes[ch.nodeIndex.value()];
-				ToLowerInto(node.name.c_str(), a_lowerScratch);
+				Math::ToLowerInto(node.name.c_str(), a_lowerScratch);
 				const auto it = a_jointByLowerName.find(a_lowerScratch);
 				if (it == a_jointByLowerName.end()) continue;
 
@@ -252,7 +236,7 @@ namespace OSF::Locomotion::Animation
 			restTransforms.resize(static_cast<std::size_t>(numJoints));
 			jointByLower.reserve(static_cast<std::size_t>(numJoints) * 2u);
 			for (int j = 0; j < numJoints; ++j) {
-				jointByLower[ToLower(names[j])] = j;
+				jointByLower[Math::ToLower(names[j])] = j;
 				const auto rest = ozz::animation::GetJointLocalRestPose(*a_out.skeleton, j);
 				restTransforms[static_cast<std::size_t>(j)] = rest;
 				a_out.restPose[static_cast<std::size_t>(j)] = {

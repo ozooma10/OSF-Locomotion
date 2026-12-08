@@ -30,9 +30,7 @@ namespace OSF::Locomotion::Telemetry
 		// Verified 1.16.244 BGSModelNode primary vtable & Update slot (same as OSF Animation GraphManager).
 		constexpr REL::ID        kBGSModelNodeVtbl{ 400534 };
 		constexpr std::size_t    kModelNodeUpdateSlot = 2;
-		constexpr std::ptrdiff_t kThirdPersonFreeRotXOffset = 0x1E4;
 		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
-		constexpr std::ptrdiff_t kThirdPersonFreeRotEnabledOffset = 0x288;
 		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
 		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
@@ -778,7 +776,7 @@ namespace OSF::Locomotion::Telemetry
 			REX::WARN("[Telemetry] native Actor::IsSneaking worker (ID {}) unavailable — falling back to iSyncRelaxReadySneak/iSyncActorStance",
 				kActorIsSneakingId.id());
 		}
-		REX::INFO("[Telemetry] installed read-only BGSModelNode::Update hook");
+		REX::INFO("[Telemetry] installed BGSModelNode::Update compose/telemetry hook");
 		return true;
 	}
 

@@ -12,117 +12,26 @@
 //   - Stackable: triggering a new transition mid-blend snapshots the live blended pose &
 //     velocity seamlessly with zero discontinuity.
 
+#include "Math/LocomotionMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace OSF::Locomotion::Matching
 {
-	struct InertialPoseJoint
-	{
-		float pos[3]{ 0.0f, 0.0f, 0.0f };
-		float rot[4]{ 0.0f, 0.0f, 0.0f, 1.0f };  // x, y, z, w
-	};
+	using InertialPoseJoint = Math::PoseJoint;
 
 	namespace detail
 	{
-		inline constexpr float kLn2 = 0.69314718056f;
-
-		inline void QuatNormalize(float q[4]) noexcept
-		{
-			const float n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-			if (n2 <= 1e-12f || !std::isfinite(n2)) {
-				q[0] = q[1] = q[2] = 0.0f;
-				q[3] = 1.0f;
-				return;
-			}
-			const float inv = 1.0f / std::sqrt(n2);
-			q[0] *= inv;
-			q[1] *= inv;
-			q[2] *= inv;
-			q[3] *= inv;
-		}
-
-		inline void QuatMul(const float a[4], const float b[4], float out[4]) noexcept
-		{
-			const float x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
-			const float y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
-			const float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
-			const float w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
-			out[0] = x;
-			out[1] = y;
-			out[2] = z;
-			out[3] = w;
-			QuatNormalize(out);
-		}
-
-		inline void QuatSlerp(const float a[4], const float bIn[4], float t, float out[4]) noexcept
-		{
-			float b[4]{ bIn[0], bIn[1], bIn[2], bIn[3] };
-			float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-			if (dot < 0.0f) {
-				dot = -dot;
-				for (int k = 0; k < 4; ++k) b[k] = -b[k];
-			}
-			if (dot > 0.9995f) {
-				for (int k = 0; k < 4; ++k) out[k] = a[k] + (b[k] - a[k]) * t;
-				QuatNormalize(out);
-				return;
-			}
-			const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
-			const float invSin = 1.0f / std::sin(theta);
-			const float w0 = std::sin((1.0f - t) * theta) * invSin;
-			const float w1 = std::sin(t * theta) * invSin;
-			for (int k = 0; k < 4; ++k) {
-				out[k] = a[k] * w0 + b[k] * w1;
-			}
-			QuatNormalize(out);
-		}
-
-		// Maps unit quaternion q (positive hemisphere) to scaled-axis rotation vector (angle * axis).
-		inline void QuatToScaledAngleAxis(const float qIn[4], float out[3]) noexcept
-		{
-			float q[4]{ qIn[0], qIn[1], qIn[2], qIn[3] };
-			QuatNormalize(q);
-			if (q[3] < 0.0f) {
-				q[0] = -q[0];
-				q[1] = -q[1];
-				q[2] = -q[2];
-				q[3] = -q[3];
-			}
-			const float s = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
-			if (s < 1e-6f) {
-				out[0] = 2.0f * q[0];
-				out[1] = 2.0f * q[1];
-				out[2] = 2.0f * q[2];
-				return;
-			}
-			const float angle = 2.0f * std::atan2(s, q[3]);
-			const float scale = angle / s;
-			out[0] = q[0] * scale;
-			out[1] = q[1] * scale;
-			out[2] = q[2] * scale;
-		}
-
-		inline void ScaledAngleAxisToQuat(const float v[3], float out[4]) noexcept
-		{
-			const float angle = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-			if (angle < 1e-6f || !std::isfinite(angle)) {
-				out[0] = 0.5f * v[0];
-				out[1] = 0.5f * v[1];
-				out[2] = 0.5f * v[2];
-				out[3] = 1.0f;
-				QuatNormalize(out);
-				return;
-			}
-			const float half = 0.5f * angle;
-			const float s = std::sin(half) / angle;
-			out[0] = v[0] * s;
-			out[1] = v[1] * s;
-			out[2] = v[2] * s;
-			out[3] = std::cos(half);
-		}
+		using Math::kLn2;
+		using Math::QuatNormalize;
+		using Math::QuatMul;
+		using Math::QuatSlerp;
+		using Math::QuatToScaledAngleAxis;
+		using Math::ScaledAngleAxisToQuat;
 	}
 
 	class Inertializer
@@ -281,7 +190,7 @@ namespace OSF::Locomotion::Matching
 				_blendElapsed += dt;
 				const float u = std::clamp(_blendElapsed / std::max(0.01f, _blendDuration), 0.0f, 1.0f);
 				// C2 quintic smoothstep: zero velocity & zero acceleration at both u=0 and u=1.
-				alpha = u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
+				alpha = Math::QuinticSmoothstep(u);
 
 				// Analytical integral of v0 * exp(-k * t) over [0, dt] = v0 * (1 - exp(-k*dt)) / k.
 				const float kRate = detail::kLn2 / std::max(0.015f, _extrapHalfLife);

@@ -5,6 +5,7 @@
 // World delta (dx, dy) -> actor-local: lx = dx*cosH - dy*sinH, ly = dx*sinH + dy*cosH.
 
 #include "Matching/MotionDatabase.h"
+#include "Math/LocomotionMath.h"
 
 #include <algorithm>
 #include <array>
@@ -184,24 +185,16 @@ namespace OSF::Locomotion::Matching
 			const float minRevSpd = (a_isCrouching || a_walkMode) ? 1.20f : 2.30f;
 			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > minRevSpd && velDot < -0.45f);
 
-			constexpr float kPi = 3.14159265358979323846f;
-			constexpr float kTwoPi = 6.28318530717958647692f;
-			auto wrapPi = [](float a) noexcept {
-				float r = std::fmod(a + kPi, kTwoPi);
-				if (r < 0.0f) r += kTwoPi;
-				return r - kPi;
-			};
-
 			if (std::abs(a_committedTurnSign) > 0.5f) {
 				_lastTurnSign = (a_committedTurnSign >= 0.0f) ? 1.0f : -1.0f;
 			} else if (mag > 0.08f) {
-				const float initErr = wrapPi(desiredWorldYaw - a_headingRad);
+				const float initErr = Math::WrapPi(desiredWorldYaw - a_headingRad);
 				const bool keepCommittedSign =
 					_wasReversing &&
 					a_inReversalHint &&
 					(initErr * _lastTurnSign < 0.0f) &&
 					(std::abs(initErr) > 1.35f);
-				if (!keepCommittedSign && std::abs(initErr) > 0.15f && std::abs(initErr) < kPi - 0.12f) {
+				if (!keepCommittedSign && std::abs(initErr) > 0.15f && std::abs(initErr) < Math::kPi - 0.12f) {
 					_lastTurnSign = (initErr >= 0.0f) ? 1.0f : -1.0f;
 				}
 			}
@@ -211,7 +204,7 @@ namespace OSF::Locomotion::Matching
 			const float minCutSpeed = slowGait ? 0.85f : 1.0f;
 			if (mag > 0.08f && !reversingNow && _speedXY > minCutSpeed) {
 				const float velYaw = std::atan2(_velX, _velY);
-				const float signedTurnCw = wrapPi(desiredWorldYaw - velYaw);
+				const float signedTurnCw = Math::WrapPi(desiredWorldYaw - velYaw);
 				const float turnSign = (signedTurnCw >= 0.0f) ? 1.0f : -1.0f;
 				const float startAngle = effSprint ? 1.08f : 1.40f;
 				const float keepAngle = slowGait ? 0.70f : 0.85f;
@@ -282,33 +275,21 @@ namespace OSF::Locomotion::Matching
 			const auto& a_cfg = p.cfg;
 			const float cosH = std::cos(p.headingRad);
 			const float sinH = std::sin(p.headingRad);
-			const auto  worldDeltaToLocal = [cosH, sinH](float dx, float dy, float& outX, float& outY) noexcept {
-				outX = dx * cosH - dy * sinH;
-				outY = dx * sinH + dy * cosH;
-			};
 
 			// 1. Past trajectory point (-0.2s) from recorded capsule history (in mocap-speed scale).
 			const Sample past02 = SamplePast(p.timeSec + kTrajOffsetsSec[0]);
-			worldDeltaToLocal(
+			Math::WorldDeltaToActorLocal(
 				(past02.x - p.capX) * p.mocapScale,
 				(past02.y - p.capY) * p.mocapScale,
+				cosH, sinH,
 				a_ioQuery.trajPosXY[0][0],
 				a_ioQuery.trajPosXY[0][1]);
-			{
-				const float pFwdX = std::sin(past02.heading);
-				const float pFwdY = std::cos(past02.heading);
-				worldDeltaToLocal(pFwdX, pFwdY, a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
-			}
+			Math::WorldDeltaToActorLocal(
+				std::sin(past02.heading), std::cos(past02.heading),
+				cosH, sinH,
+				a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
 
 			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps.
-			constexpr float kPi = 3.14159265358979323846f;
-			constexpr float kTwoPi = 6.28318530717958647692f;
-			auto wrapPi = [](float a) noexcept {
-				float r = std::fmod(a + kPi, kTwoPi);
-				if (r < 0.0f) r += kTwoPi;
-				return r - kPi;
-			};
-
 			constexpr float kStep = 1.0f / 60.0f;
 			const float     startAccelMps2 = a_cfg.maxStartAccelMps2 * p.mocapScale;
 			const float     exitAccelMps2 = a_cfg.maxExitAccelMps2 * p.mocapScale;
@@ -368,7 +349,7 @@ namespace OSF::Locomotion::Matching
 							float rawDv = (p.targetClipSpeed - vFwd) * accExp;
 							float maxA = (p.reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
 							if (p.reversingNow) {
-								const float absFaceErr = std::abs(wrapPi(p.desiredWorldYaw - simHeading));
+								const float absFaceErr = std::abs(Math::WrapPi(p.desiredWorldYaw - simHeading));
 								const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
 								rawDv *= faceAlign;
 								maxA *= faceAlign;
@@ -387,11 +368,11 @@ namespace OSF::Locomotion::Matching
 					if (p.targetClipSpeed > 0.25f) {
 						const float sp = FastHypot(simVx, simVy);
 						const float simVelDot = (sp > 0.25f) ? ((simVx * p.desDirX + simVy * p.desDirY) / sp) : 1.0f;
-						float err = wrapPi(p.desiredWorldYaw - simHeading);
-						if (std::abs(err) > kPi - 0.12f) {
+						float err = Math::WrapPi(p.desiredWorldYaw - simHeading);
+						if (std::abs(err) > Math::kPi - 0.12f) {
 							err = std::copysign(std::abs(err), _lastTurnSign);
 						} else if (p.reversingNow && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
-							err += _lastTurnSign * kTwoPi;
+							err += _lastTurnSign * Math::kTwoPi;
 						}
 						float turnRate = normalTurnRate;
 						if (p.reversingNow) {
@@ -404,9 +385,9 @@ namespace OSF::Locomotion::Matching
 					}
 					simT += dt;
 				}
-				worldDeltaToLocal(simX, simY,
+				Math::WorldDeltaToActorLocal(simX, simY, cosH, sinH,
 					a_ioQuery.trajPosXY[s][0], a_ioQuery.trajPosXY[s][1]);
-				worldDeltaToLocal(std::sin(simHeading), std::cos(simHeading),
+				Math::WorldDeltaToActorLocal(std::sin(simHeading), std::cos(simHeading), cosH, sinH,
 					a_ioQuery.trajDirXY[s][0], a_ioQuery.trajDirXY[s][1]);
 			}
 		}
@@ -443,7 +424,7 @@ namespace OSF::Locomotion::Matching
 	private:
 		[[nodiscard]] static float FastHypot(float a_x, float a_y) noexcept
 		{
-			return std::sqrt(a_x * a_x + a_y * a_y);
+			return Math::FastHypot(a_x, a_y);
 		}
 
 		struct PendingRollout
@@ -498,11 +479,7 @@ namespace OSF::Locomotion::Matching
 					const double span = newer.t - older.t;
 					const float  a = span > 1e-6 ? static_cast<float>((a_targetTime - older.t) / span) : 0.0f;
 					// Shortest-arc heading interpolation
-					float dh = newer.heading - older.heading;
-					constexpr float kPi = 3.14159265f;
-					constexpr float kTwoPi = 6.28318530f;
-					while (dh > kPi) dh -= kTwoPi;
-					while (dh < -kPi) dh += kTwoPi;
+					const float dh = Math::WrapPi(newer.heading - older.heading);
 					return {
 						a_targetTime,
 						older.x + (newer.x - older.x) * a,

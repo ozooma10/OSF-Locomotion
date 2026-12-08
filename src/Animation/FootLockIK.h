@@ -38,24 +38,14 @@ namespace OSF::Locomotion::Animation
 			return { v.x * inv, v.y * inv, v.z * inv };
 		}
 
-		inline void QuatConj(const float q[4], float out[4]) noexcept
-		{
-			out[0] = -q[0];
-			out[1] = -q[1];
-			out[2] = -q[2];
-			out[3] = q[3];
-		}
+		using Math::QuatConj;
 
 		inline Vec3 QuatRotate(const float q[4], const Vec3& v) noexcept
 		{
-			const float tx = 2.0f * (q[1] * v.z - q[2] * v.y);
-			const float ty = 2.0f * (q[2] * v.x - q[0] * v.z);
-			const float tz = 2.0f * (q[0] * v.y - q[1] * v.x);
-			return {
-				v.x + q[3] * tx + (q[1] * tz - q[2] * ty),
-				v.y + q[3] * ty + (q[2] * tx - q[0] * tz),
-				v.z + q[3] * tz + (q[0] * ty - q[1] * tx),
-			};
+			const float in[3]{ v.x, v.y, v.z };
+			float out[3];
+			Math::QuatRotVec(q, in, out);
+			return { out[0], out[1], out[2] };
 		}
 
 		// Shortest-arc unit quaternion mapping unit vector u -> unit vector v.
@@ -380,8 +370,8 @@ namespace OSF::Locomotion::Animation
 			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
 			auto updateTerrain = [&](std::size_t a_idx, const TerrainFootSample& a_sample) noexcept {
 				auto& st = _feet[a_idx];
-				const float zAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.032f);
-				const float nAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.045f);
+				const float zAlpha = Math::ExpAlpha(dt, 0.032f);
+				const float nAlpha = Math::ExpAlpha(dt, 0.045f);
 				const float targetZ = a_sample.valid
 					? std::clamp(a_sample.groundLocalZ, -a_cfg.maxTerrainFootOffsetM, a_cfg.maxTerrainFootOffsetM)
 					: 0.0f;
@@ -526,7 +516,7 @@ namespace OSF::Locomotion::Animation
 				: a_cfg.maxPelvisDropM;
 			const float clampedDrop = std::max(terrainNeededDrop, std::min(reachDrop, maxReachDrop));
 			const float dropHalfLife = (terrainNeededDrop > 0.004f) ? 0.042f : 0.055f;
-			const float dropAlpha = 1.0f - std::exp(-0.69314718f * dt / dropHalfLife);
+			const float dropAlpha = Math::ExpAlpha(dt, dropHalfLife);
 			_pelvisDrop += (clampedDrop - _pelvisDrop) * dropAlpha;
 			if (_pelvisDrop > 1e-4f) {
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] -= _pelvisDrop;
@@ -725,9 +715,8 @@ namespace OSF::Locomotion::Animation
 			st.softReleasePending = false;
 
 			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame!
-			constexpr float kLn2 = 0.69314718f;
 			const float halfLife = (a_actualSpeedMps > 0.80f) ? a_cfg.runReleaseHalfLife : a_cfg.lockReleaseHalfLife;
-			const float decay = std::exp(-kLn2 * a_dt / std::max(0.01f, halfLife));
+			const float decay = Math::ExpDecay(a_dt, halfLife);
 			st.weight *= decay;
 			if (st.hasReleaseOffset) {
 				st.releaseLocalOffset.x *= decay;

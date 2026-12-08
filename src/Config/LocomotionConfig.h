@@ -129,10 +129,9 @@ namespace OSF::Locomotion::Config
 			return a_s;
 		}
 
-		inline std::string ToLower(std::string a_s)
+		inline std::string ToLower(std::string_view a_s)
 		{
-			for (char& c : a_s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-			return a_s;
+			return Math::ToLower(a_s);
 		}
 
 		inline bool ParseFloat(const std::string& a_val, float& a_out) noexcept
@@ -216,7 +215,6 @@ namespace OSF::Locomotion::Config
 		FeelProfile prof = FeelProfile::MakePreset(preset);
 		prof.presetToggleVk = toggleVk;
 
-		constexpr float kDegToRad = 0.017453292519943295f;
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
 			float f = 0.0f;
@@ -225,9 +223,9 @@ namespace OSF::Locomotion::Config
 			if (a_k == "turnsmoothhalflifesec") {
 				prof.mover.yawSmoothHalfLifeSec = std::clamp(f, 0.0f, 0.15f);
 			} else if (a_k == "jogturnratedegs") {
-				prof.mover.jogTurnRateRadS = std::clamp(f * kDegToRad, 2.0f, 10.0f);
+				prof.mover.jogTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 10.0f);
 			} else if (a_k == "sprintturnratedegs") {
-				prof.mover.sprintTurnRateRadS = std::clamp(f * kDegToRad, 2.0f, 10.0f);
+				prof.mover.sprintTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 10.0f);
 			} else if (a_k == "lateralfriction") {
 				prof.mover.lateralFrictionRate = std::clamp(f, 3.0f, 14.0f);
 			} else if (a_k == "accelrate") {

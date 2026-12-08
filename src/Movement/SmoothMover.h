@@ -215,7 +215,7 @@ namespace OSF::Locomotion::Movement
 						// never surges forward, with a gentle deceleration floor so flat prefix frames never stall.
 						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
 						const float targetSpd = std::min(speedBefore, rmSpd);
-						const float trackAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.015f);
+						const float trackAlpha = Math::ExpAlpha(dt, 0.015f);
 						const float rawDrop = (speedBefore - targetSpd) * trackAlpha;
 						const float minDrop = (speedBefore > 0.15f) ? (1.8f * dt) : (3.0f * dt);
 						const float maxDrop = 28.0f * dt;
@@ -335,7 +335,7 @@ namespace OSF::Locomotion::Movement
 			const bool brakingOpposing = (vFwd < -0.05f);
 			if (rmTurnCoupled) {
 				const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
-				const float trackAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.012f);
+				const float trackAlpha = Math::ExpAlpha(dt, 0.012f);
 				if (!a_rm.postApex) {
 					if (vFwd < 0.0f) {
 						// Monotonic pre-apex deceleration matched to clip's braking curve (never accelerates backwards).
@@ -491,7 +491,7 @@ namespace OSF::Locomotion::Movement
 			if (!useRmYaw && a_cfg.yawSmoothHalfLifeSec > 1e-4f) {
 				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
 				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots!
-				const float yawAlpha = 1.0f - std::exp(-0.69314718f * dt / a_cfg.yawSmoothHalfLifeSec);
+				const float yawAlpha = Math::ExpAlpha(dt, a_cfg.yawSmoothHalfLifeSec, 1e-4f);
 				_smoothedYawVel += (rawYawVel - _smoothedYawVel) * yawAlpha;
 				if (absAimErr < 0.20f) {
 					const float maxArrive = absAimErr / std::max(dt, 0.016f);
@@ -517,10 +517,7 @@ namespace OSF::Locomotion::Movement
 			float& a_outLocalX,
 			float& a_outLocalY) noexcept
 		{
-			const float c = std::cos(a_actorHeadingRad);
-			const float s = std::sin(a_actorHeadingRad);
-			a_outLocalX = a_worldDx * c - a_worldDy * s;
-			a_outLocalY = a_worldDx * s + a_worldDy * c;
+			Math::WorldDeltaToActorLocal(a_worldDx, a_worldDy, a_actorHeadingRad, a_outLocalX, a_outLocalY);
 		}
 
 		[[nodiscard]] float VelX() const noexcept { return _vx; }

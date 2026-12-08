@@ -20,6 +20,7 @@
 // Conventions: MmdbFrame::rootYawRate is CCW rad/s (+Z). Starfield heading is CW.
 
 #include "Matching/MotionDatabase.h"
+#include "Math/LocomotionMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,15 +30,9 @@ namespace OSF::Locomotion::Matching
 {
 	namespace turn_detail
 	{
-		inline constexpr float kPi = 3.14159265358979323846f;
-		inline constexpr float kTwoPi = 6.28318530717958647692f;
-
-		[[nodiscard]] inline float WrapPi(float a_rad) noexcept
-		{
-			float r = std::fmod(a_rad + kPi, kTwoPi);
-			if (r < 0.0f) r += kTwoPi;
-			return r - kPi;
-		}
+		using Math::kPi;
+		using Math::kTwoPi;
+		using Math::WrapPi;
 
 		[[nodiscard]] inline float FrameSpeed(const MotionDatabase& a_db, const ClipEntry& a_clip, std::uint32_t a_f) noexcept
 		{
@@ -221,7 +216,7 @@ namespace OSF::Locomotion::Matching
 				targetScale = std::clamp(remDes / remClipCw, a_cfg.minYawScale, a_cfg.maxYawScale);
 			}
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float yawAlpha = 1.0f - std::exp(-0.69314718f * dt / std::max(0.01f, a_cfg.yawScaleHalfLifeSec));
+			const float yawAlpha = Math::ExpAlpha(dt, a_cfg.yawScaleHalfLifeSec);
 			_yawScale += (targetScale - _yawScale) * yawAlpha;
 			out.yawScale = _yawScale;
 
