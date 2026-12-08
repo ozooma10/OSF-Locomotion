@@ -657,6 +657,47 @@ namespace
 					Check(Length(afterL.footPos - baseL.footPos) < 1e-4f,
 						"Valid flat-ground terrain raycast leaves unlocked running swing legs 100% pure GASP FK");
 				}
+
+				// 9d. Flat-ground Stop-settle right-leg Z-jitter regression:
+				//     Lock L_Foot and move capsule slightly so flat-ground reachDrop produces _pelvisDrop > 2 cm,
+				//     then let R_Foot release -> settle unlocked -> re-acquire on flat ground (hasTerrainZ=false).
+				//     R_Foot must NEVER drop -35 mm on unlock or snap +35 mm on re-lock, AND stationary contact=0
+				//     must actually unlock R_Foot so Walk/Run_Stop_F repositioning steps play cleanly!
+				{
+					FootLockController ctrlStop;
+					Transform aw{};
+					// Pin L and R, then move capsule 15 cm forward so L triggers flat-ground reachDrop (_pelvisDrop > 1.5 cm).
+					for (int s = 0; s < 12; ++s) {
+						auto p = basePose;
+						aw.pos = { 0.0f, 0.012f * static_cast<float>(s), 0.0f };
+						(void)ctrlStop.Apply(p, left, right, aw, 1.0f, 1.0f, 0.2f, 0.2f, 1.0f / 60.0f);
+					}
+					// Now come to a complete stop (speed=0) and release R_Foot (contactR=0.0, low clearance),
+					// wait for release offset to decay completely, then re-acquire R_Foot (contactR=1.0).
+					float prevRz = baseR.footPos.z;
+					float maxDzMm = 0.0f;
+					bool  sawRUnlocked = false;
+					float peakDropCm = 0.0f;
+					for (int s = 0; s < 35; ++s) {
+						auto p = basePose;
+						const float cR = (s < 22) ? 0.0f : 1.0f;
+						const auto dbg = ctrlStop.Apply(p, left, right, aw, 1.0f, cR, 0.0f, 0.0f, 1.0f / 60.0f);
+						peakDropCm = std::max(peakDropCm, dbg.pelvisDrop * 100.0f);
+						if (s >= 1 && s < 22 && !dbg.lockedR) {
+							sawRUnlocked = true;
+						}
+						const LegFkSnapshot fkNowR = ComputeLegFk(p, right);
+						if (s > 0) {
+							maxDzMm = std::max(maxDzMm, std::abs(fkNowR.footPos.z - prevRz) * 1000.0f);
+						}
+						prevRz = fkNowR.footPos.z;
+					}
+					std::printf("  Stop-settle flat-ground pelvisDrop=%.2f cm: R_unlocked=%d maxFrameDzR=%.2f mm\n",
+						peakDropCm, sawRUnlocked ? 1 : 0, maxDzMm);
+					Check(peakDropCm > 1.0f, "Test exercises non-trivial flat-ground pelvisDrop (> 1 cm)");
+					Check(sawRUnlocked, "Stationary contact=0 unlocks foot for Walk/Run_Stop_F settle steps");
+					Check(maxDzMm < 3.0f, "Flat-ground pelvisDrop never causes -35/+35 mm right-leg Z jitter on release/re-lock");
+				}
 			}
 
 			// 10. ArmClearanceController adaptive spacesuit clearance on real Starfield rig:

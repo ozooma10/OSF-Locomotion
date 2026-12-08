@@ -525,11 +525,29 @@ namespace OSF::Locomotion::Animation
 			_pelvisDrop += (clampedDrop - _pelvisDrop) * dropAlpha;
 			if (_pelvisDrop > 1e-4f) {
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] -= _pelvisDrop;
-				// If pelvis dropped for uneven terrain, keep any ground-adjacent foot pinned to its
-				// tread instead of sinking downward with COM (while leaving high swing legs untouched!).
-				if (hasTerrainZ && _pelvisDrop > 0.004f) {
-					if (proxL > 0.25f || std::abs(effTerrainDeltaL) > 0.002f) shouldSolveL = true;
-					if (proxR > 0.25f || std::abs(effTerrainDeltaR) > 0.002f) shouldSolveR = true;
+				// Whenever COM drops (whether for uneven terrain OR flat-ground stance-leg reach),
+				// smoothly keep ground-adjacent feet anchored at their true Z instead of sinking by
+				// -_pelvisDrop and snapping +35 mm back up on the frame FootLockIK acquires or releases!
+				// High mid-air swing legs (p == 0, ankle >= 26 cm) stay 100% pure untouched FK.
+				if (_pelvisDrop > 0.002f) {
+					auto stabilizeFootForPelvisDrop = [&](
+						const LegFkSnapshot& a_fk, float a_contact, float a_terrainDelta,
+						RigMath::Vec3& a_ioTarget, bool& a_ioShouldSolve) noexcept
+					{
+						if (a_ioShouldSolve) return;
+						const float p = std::max(
+							std::clamp(a_contact, 0.0f, 1.0f),
+							std::clamp((0.26f - a_fk.footPos.z) / 0.14f, 0.0f, 1.0f));
+						if (p > 0.01f || std::abs(a_terrainDelta) > 0.002f) {
+							// Continuous C0/C1 bridge: at p=0 matches unsolved FK (fk.z - _pelvisDrop);
+							// at p=1 matches grounded target Z exactly (zero single-frame Z snap!).
+							const float blend = (std::abs(a_terrainDelta) > 0.002f) ? 1.0f : p;
+							a_ioTarget.z -= _pelvisDrop * (1.0f - blend);
+							a_ioShouldSolve = true;
+						}
+					};
+					stabilizeFootForPelvisDrop(fkL, a_contactL, effTerrainDeltaL, targetL, shouldSolveL);
+					stabilizeFootForPelvisDrop(fkR, a_contactR, effTerrainDeltaR, targetR, shouldSolveR);
 				}
 			}
 
@@ -599,9 +617,10 @@ namespace OSF::Locomotion::Animation
 				baseLocal.y += a_strideDirLocal.y * warpDelta;
 			}
 
-			// Boost contact when stationary/stopping with foot near ground so idle/stop feet stay rock solid.
+			// Boost partial contact when stationary with foot near ground so idle/stop stance feet stay solid,
+			// while ALWAYS honoring authored contact == 0 repositioning steps (e.g. Walk/Run_Stop_F settle!).
 			float effContact = a_contact;
-			if (a_actualSpeedMps < 0.25f && a_fk.footPos.z <= 0.145f) {
+			if (a_actualSpeedMps < 0.25f && a_contact >= 0.45f && a_fk.footPos.z <= 0.145f) {
 				effContact = 1.0f;
 			}
 
