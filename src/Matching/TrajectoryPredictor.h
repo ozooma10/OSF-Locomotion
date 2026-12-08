@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace OSF::Locomotion::Matching
 {
@@ -55,6 +56,21 @@ namespace OSF::Locomotion::Matching
 			float jogClipSpeedMps = 3.75f;
 			float sprintClipSpeedMps = 5.85f;
 			float velWindowSec = 0.055f;  // crisp low-lag rolling velocity window on smooth capsule motion
+
+			// Physics parameters synced to SmoothMover::Config (defaults match Responsive preset).
+			float accelRate = 5.5f;
+			float maxStartAccelMps2 = 9.5f;
+			float maxExitAccelMps2 = 11.0f;
+			float lateralFrictionRate = 8.5f;
+			float maxLateralDecelMps2 = 16.5f;
+			float reversalBrakeDecelMps2 = 19.5f;
+			float stopDragRate = 1.9f;
+			float stopLinearDecelMps2 = 5.0f;
+			float brakeTurnRateRadS = 3.6f;
+			float exitTurnRateRadS = 7.6f;
+			float jogTurnRateRadS = 6.5f;
+			float sprintTurnRateRadS = 5.4f;
+			float yawGain = 8.5f;
 		};
 
 		void Reset() noexcept
@@ -260,11 +276,12 @@ namespace OSF::Locomotion::Matching
 			//    SmoothMover 2D physics law (scaled into mocap speed space) so predicted starts,
 			//    90-deg arcs, 180-deg straight-line reversals, and stops match actual future motion 1:1!
 			constexpr float kStep = 1.0f / 60.0f;
-			const float     startAccelMps2 = 9.5f * mocapScale;
-			const float     exitAccelMps2 = 11.0f * mocapScale;
-			const float     latMaxDecelMps2 = 16.5f * mocapScale;
-			const float     revBrakeDecelMps2 = 19.5f * mocapScale;
-			const float     stopLinearDecelMps2 = 5.0f * mocapScale;
+			const float     startAccelMps2 = a_cfg.maxStartAccelMps2 * mocapScale;
+			const float     exitAccelMps2 = a_cfg.maxExitAccelMps2 * mocapScale;
+			const float     latMaxDecelMps2 = a_cfg.maxLateralDecelMps2 * mocapScale;
+			const float     revBrakeDecelMps2 = a_cfg.reversalBrakeDecelMps2 * mocapScale;
+			const float     stopLinearDecelMps2 = a_cfg.stopLinearDecelMps2 * mocapScale;
+			const float     normalTurnRate = effSprint ? a_cfg.sprintTurnRateRadS : a_cfg.jogTurnRateRadS;
 
 			float simX = 0.0f;  // relative to a_capX/Y in mocap-scaled world meters
 			float simY = 0.0f;
@@ -280,7 +297,7 @@ namespace OSF::Locomotion::Matching
 					if (targetClipSpeed <= 0.10f) {
 						const float sp = std::hypot(simVx, simVy);
 						if (sp > 0.05f) {
-							const float decel = sp * 1.9f + stopLinearDecelMps2;
+							const float decel = sp * a_cfg.stopDragRate + stopLinearDecelMps2;
 							const float newSp = std::max(0.0f, sp - decel * dt);
 							const float sc = newSp / sp;
 							simVx *= sc;
@@ -295,7 +312,7 @@ namespace OSF::Locomotion::Matching
 						float vLatY = simVy - desDirY * vFwd;
 						const float vLatMag = std::hypot(vLatX, vLatY);
 						if (vLatMag > 1e-4f) {
-							const float expDrop = vLatMag * (1.0f - std::exp(-8.5f * dt));
+							const float expDrop = vLatMag * (1.0f - std::exp(-a_cfg.lateralFrictionRate * dt));
 							const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecelMps2 * dt));
 							const float sc = newLat / vLatMag;
 							vLatX *= sc;
@@ -308,7 +325,7 @@ namespace OSF::Locomotion::Matching
 							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * mocapScale) * 1.4f;
 							vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 						} else if (vFwd < targetClipSpeed) {
-							float rawDv = (targetClipSpeed - vFwd) * (1.0f - std::exp(-5.5f * dt));
+							float rawDv = (targetClipSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
 							float maxA = (reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
 							if (reversingNow) {
 								const float absFaceErr = std::abs(wrapPi(desiredWorldYaw - simHeading));
@@ -318,7 +335,7 @@ namespace OSF::Locomotion::Matching
 							}
 							vFwd = std::min(targetClipSpeed, vFwd + std::min(rawDv, maxA * dt));
 						} else if (vFwd > targetClipSpeed) {
-							const float decel = (vFwd - targetClipSpeed) * 1.9f + stopLinearDecelMps2 * 0.7f;
+							const float decel = (vFwd - targetClipSpeed) * a_cfg.stopDragRate + stopLinearDecelMps2 * 0.7f;
 							vFwd = std::max(targetClipSpeed, vFwd - decel * dt);
 						}
 						simVx = desDirX * vFwd + vLatX;
@@ -337,13 +354,15 @@ namespace OSF::Locomotion::Matching
 							err += _lastTurnSign * kTwoPi;
 						}
 						// Match SmoothMover reversal turn curve:
-						// ~3.6 rad/s while braking to apex, ~7.6 rad/s athletic apex pivot, ~6.5 rad/s normal.
-						float turnRate = 6.5f;
+						// ~3.6 rad/s while braking to apex, ~7.6 rad/s athletic apex pivot, preset rate normal.
+						float turnRate = normalTurnRate;
 						if (reversingNow) {
-							turnRate = (simVelDot < -0.1f && sp > 0.45f * mocapScale) ? 3.6f : 7.6f;
+							turnRate = (simVelDot < -0.1f && sp > 0.45f * mocapScale)
+								? a_cfg.brakeTurnRateRadS
+								: a_cfg.exitTurnRateRadS;
 						}
 						const float maxStep = turnRate * dt;
-						simHeading += std::clamp(err * std::min(1.0f, dt * 8.5f), -maxStep, maxStep);
+						simHeading += std::clamp(err * std::min(1.0f, dt * a_cfg.yawGain), -maxStep, maxStep);
 					}
 					simT += dt;
 				}

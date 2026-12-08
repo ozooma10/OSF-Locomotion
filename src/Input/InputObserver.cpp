@@ -182,15 +182,21 @@ namespace OSF::Locomotion::Input
 							break;
 						case kVkF8:
 							if (pressEdge) {
-								newMarker = g_markerId.fetch_add(1, std::memory_order_relaxed) + 1;
-								bumpedMarker = true;
+								const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
+								const bool recording = Telemetry::TelemetryObserver::GetSingleton().IsRecording();
+								if (recording || presetVk != kVkF8) {
+									if (recording) {
+										newMarker = g_markerId.fetch_add(1, std::memory_order_relaxed) + 1;
+										bumpedMarker = true;
+									}
+								}
 							}
 							break;
 						default:
 							break;
 						}
 						const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
-						if (pressEdge && presetVk > 0 && btn->idCode == presetVk) {
+						if (pressEdge && presetVk > 0 && btn->idCode == presetVk && !bumpedMarker) {
 							togglePreset = true;
 						}
 					} else if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
@@ -248,7 +254,7 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb();
 			}
-			if (bumpedMarker && !togglePreset) {
+			if (bumpedMarker) {
 				std::function<void(std::uint32_t)> cb;
 				{
 					std::scoped_lock l{ g_cbLock };

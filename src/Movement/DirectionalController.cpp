@@ -172,7 +172,6 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_settingVerified{ false };
 		std::atomic_bool   g_enabled{ false };
 		std::atomic_bool   g_active{ false };
-		std::atomic_bool   g_osfScenePlaying{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
 		std::atomic_bool   g_smoothMoverAllowed{ false };
 		std::atomic_bool   g_smoothValid{ false };
@@ -186,21 +185,23 @@ namespace OSF::Locomotion::Movement
 		std::atomic<float> g_velY{ 0.0f };
 		std::atomic<float> g_cmdVelX{ 0.0f };
 		std::atomic<float> g_cmdVelY{ 0.0f };
-		std::atomic<float> g_cmdSpeed{ 0.0f };
 		std::atomic<float> g_camWorldYaw{ 0.0f };
 		std::atomic_bool   g_hasCamWorldYaw{ false };
 		std::atomic<float> g_camWorldPitch{ 0.0f };
 		std::atomic_bool   g_hasCamWorldPitch{ false };
-		std::atomic<float> g_lastHeading{ 0.0f };
 		std::atomic<float> g_lastFilterDt{ 1.0f / 60.0f };
-		std::atomic<std::uint8_t> g_rmMode{ static_cast<std::uint8_t>(RootMotionMode::kNone) };
-		std::atomic<float>        g_rmSpeedMps{ 0.0f };
-		std::atomic_bool          g_rmPostApex{ false };
-		std::atomic<float>        g_rmYawRateCw{ 0.0f };
-		std::atomic_bool          g_rmHasYawRate{ false };
-		std::atomic<std::int64_t> g_rmQpc{ 0 };
+
+		struct RootMotionSlot
+		{
+			RootMotionDrive drive{};
+			std::int64_t    qpc = 0;
+		};
+		std::mutex         g_rmLock;
+		RootMotionSlot     g_rmSlot{};
 
 		std::mutex             g_stateLock;
+		std::uint32_t          g_cachedFeelVersion = 0;
+		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kSmooth);
 		DirectionalMath        g_math;
 		SmoothMover            g_smoothMover;
 		CameraSpringController g_cameraSpring;
@@ -364,7 +365,6 @@ namespace OSF::Locomotion::Movement
 			}
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 			auto* bytes = reinterpret_cast<std::byte*>(a_this);
 			auto& freeRotX = *reinterpret_cast<float*>(bytes + kTpFreeRotXOffset);
 			auto& targetYaw = *reinterpret_cast<float*>(bytes + kTpTargetYawOffset);
@@ -392,7 +392,6 @@ namespace OSF::Locomotion::Movement
 			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 			const bool activeNow = gate.active;
 
-			g_osfScenePlaying.store(osfScene, std::memory_order_relaxed);
 			if (!osfDecision.locksMovement && !osfScene) {
 				g_osfMovementLocked.store(false, std::memory_order_relaxed);
 			}
@@ -443,7 +442,11 @@ namespace OSF::Locomotion::Movement
 				g_smoothValid.store(false, std::memory_order_relaxed);
 				g_walkMode.store(false, std::memory_order_relaxed);
 				g_sprinting.store(false, std::memory_order_relaxed);
-				g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
+				{
+					std::scoped_lock rml{ g_rmLock };
+					g_rmSlot.drive = {};
+					g_rmSlot.qpc = 0;
+				}
 			}
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
@@ -511,9 +514,9 @@ namespace OSF::Locomotion::Movement
 						player->data.location.y,
 						player->data.location.z
 					};
-					const auto feelCfg = Config::RuntimeConfig::GetSingleton().Snapshot();
+					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
-						playerPos, rawPos, postCamWorldYaw, activeNow, camDt, feelCfg.camera);
+						playerPos, rawPos, postCamWorldYaw, activeNow, camDt, g_cachedFeelProfile.camera);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
@@ -654,13 +657,19 @@ namespace OSF::Locomotion::Movement
 			const auto osfDecision = EvaluateOsfPlayback(
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying, vanillaOutSpeed);
 			const bool osfMoveLocked = osfDecision.locksMovement;
-			g_osfScenePlaying.store(osfDecision.playing, std::memory_order_relaxed);
 			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
 
 			const bool smoothAllowed =
 				!osfDecision.blocksLocomotion &&
 				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
 				!input.jumpHeld && !input.activateHeld;
+
+			// Read root-motion drive snapshot outside g_stateLock so locks never nest and reads never tear.
+			RootMotionSlot rmSnap{};
+			if (smoothAllowed) {
+				std::scoped_lock rml{ g_rmLock };
+				rmSnap = g_rmSlot;
+			}
 
 			SmoothMover::StepOutput smoothOut{};
 			{
@@ -675,8 +684,7 @@ namespace OSF::Locomotion::Movement
 						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt);
 					}
 					RootMotionDrive rmDrive{};
-					const auto rawRmMode = static_cast<RootMotionMode>(g_rmMode.load(std::memory_order_acquire));
-					if (rawRmMode != RootMotionMode::kNone) {
+					if (rmSnap.drive.mode != RootMotionMode::kNone) {
 						if (g_qpcInvFreq <= 0.0) {
 							LARGE_INTEGER freq{};
 							QueryPerformanceFrequency(&freq);
@@ -684,19 +692,14 @@ namespace OSF::Locomotion::Movement
 						}
 						LARGE_INTEGER nowQpc{};
 						QueryPerformanceCounter(&nowQpc);
-						const std::int64_t stamp = g_rmQpc.load(std::memory_order_relaxed);
-						const double ageSec = (stamp != 0 && g_qpcInvFreq > 0.0)
-							? static_cast<double>(nowQpc.QuadPart - stamp) * g_qpcInvFreq
+						const double ageSec = (rmSnap.qpc != 0 && g_qpcInvFreq > 0.0)
+							? static_cast<double>(nowQpc.QuadPart - rmSnap.qpc) * g_qpcInvFreq
 							: 1.0;
 						if (ageSec >= -0.01 && ageSec <= 0.12) {
-							rmDrive.mode = rawRmMode;
-							rmDrive.speedMps = g_rmSpeedMps.load(std::memory_order_relaxed);
-							rmDrive.postApex = g_rmPostApex.load(std::memory_order_relaxed);
-							rmDrive.yawRateCw = g_rmYawRateCw.load(std::memory_order_relaxed);
-							rmDrive.hasYawRate = g_rmHasYawRate.load(std::memory_order_relaxed);
+							rmDrive = rmSnap.drive;
 						}
 					}
-					const auto feelCfg = Config::RuntimeConfig::GetSingleton().Snapshot();
+					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 					smoothOut = g_smoothMover.Step(
 						input.moveX,
 						input.moveY,
@@ -705,7 +708,7 @@ namespace OSF::Locomotion::Movement
 						camWorldYaw,
 						actorHeading,
 						a_dt,
-						feelCfg.mover,
+						g_cachedFeelProfile.mover,
 						sneaking,
 						rmDrive);
 					g_wasSmoothDriving = true;
@@ -745,9 +748,7 @@ namespace OSF::Locomotion::Movement
 
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
 			g_cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
-			g_cmdSpeed.store(smoothOut.speed, std::memory_order_relaxed);
 			g_smoothValid.store(smoothAllowed, std::memory_order_relaxed);
-			g_lastHeading.store(actorHeading, std::memory_order_relaxed);
 			g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
 			g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
 			g_committedTurnSign.store(smoothOut.committedTurnSign, std::memory_order_relaxed);
@@ -855,6 +856,27 @@ namespace OSF::Locomotion::Movement
 		g_arbiterSetDeltaVftHook.emplace("[Directional] MovementPostUpdateArbiter::SetDelta",
 			kArbiterSetDeltaVtbl, 1, &Hook_ArbiterSetDelta);
 
+		auto disableAllHooks = []() {
+			auto disableOpt = [](auto& a_opt) {
+				if (a_opt && a_opt->GetEnabled()) {
+					a_opt->Disable();
+				}
+			};
+			disableOpt(g_tpUpdateHook);
+			disableOpt(g_shouldTurnVftHook);
+			disableOpt(g_shouldTurnFilterCallHook);
+			disableOpt(g_shouldTurnSmoothCallHook);
+			disableOpt(g_shouldTurnYawRateCallHook);
+			disableOpt(g_shouldTurnCamNodeCallHook);
+			disableOpt(g_shouldTurnGraphVarsCallHook);
+			disableOpt(g_lookHeadingOffsetCallHook);
+			disableOpt(g_lookHeadingCallHook);
+			disableOpt(g_filterMoveVftHook);
+			disableOpt(g_filterCanPickIdleVftHook);
+			disableOpt(g_applyMoveVftHook);
+			disableOpt(g_arbiterSetDeltaVftHook);
+		};
+
 		if (!g_shouldTurnFilterCallHook->Init() ||
 			!g_shouldTurnSmoothCallHook->Init() ||
 			!g_shouldTurnYawRateCallHook->Init() ||
@@ -879,7 +901,8 @@ namespace OSF::Locomotion::Movement
 			!g_filterCanPickIdleVftHook->Enable() ||
 			!g_applyMoveVftHook->Enable() ||
 			!g_arbiterSetDeltaVftHook->Enable()) {
-			REX::ERROR("[Directional] Failed to enable Phase 3 hooks");
+			disableAllHooks();
+			REX::ERROR("[Directional] Failed to enable Phase 3 hooks (rolled back)");
 			return false;
 		}
 
@@ -945,7 +968,7 @@ namespace OSF::Locomotion::Movement
 		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
 		if (!a_allowed) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
-			g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
+			ClearRootMotionDrive();
 		}
 	}
 
@@ -973,17 +996,22 @@ namespace OSF::Locomotion::Movement
 		}
 		LARGE_INTEGER nowQpc{};
 		QueryPerformanceCounter(&nowQpc);
-		g_rmSpeedMps.store(std::clamp(a_speedMps, 0.0f, 10.0f), std::memory_order_relaxed);
-		g_rmPostApex.store(a_postApex, std::memory_order_relaxed);
-		g_rmYawRateCw.store(std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f, std::memory_order_relaxed);
-		g_rmHasYawRate.store(a_hasYawRate && std::isfinite(a_yawRateCw), std::memory_order_relaxed);
-		g_rmQpc.store(nowQpc.QuadPart, std::memory_order_relaxed);
-		g_rmMode.store(static_cast<std::uint8_t>(a_mode), std::memory_order_release);
+		RootMotionSlot next{};
+		next.drive.mode = a_mode;
+		next.drive.speedMps = std::clamp(a_speedMps, 0.0f, 10.0f);
+		next.drive.postApex = a_postApex;
+		next.drive.yawRateCw = std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f;
+		next.drive.hasYawRate = a_hasYawRate && std::isfinite(a_yawRateCw);
+		next.qpc = nowQpc.QuadPart;
+		std::scoped_lock rml{ g_rmLock };
+		g_rmSlot = next;
 	}
 
 	void DirectionalController::ClearRootMotionDrive() noexcept
 	{
-		g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_release);
+		std::scoped_lock rml{ g_rmLock };
+		g_rmSlot.drive = {};
+		g_rmSlot.qpc = 0;
 	}
 
 	bool DirectionalController::TryGetCameraWorldYaw(float& a_outYawRad) const noexcept
@@ -1006,6 +1034,10 @@ namespace OSF::Locomotion::Movement
 
 	void DirectionalController::OnWorldReset()
 	{
+		{
+			std::scoped_lock rml{ g_rmLock };
+			g_rmSlot = {};
+		}
 		std::scoped_lock l{ g_stateLock };
 		g_math.Reset();
 		g_smoothMover.Reset();
@@ -1016,7 +1048,6 @@ namespace OSF::Locomotion::Movement
 		g_wasHolsteredIn3P = false;
 		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);
-		g_osfScenePlaying.store(false, std::memory_order_relaxed);
 		g_osfMovementLocked.store(false, std::memory_order_relaxed);
 		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
 		g_smoothValid.store(false, std::memory_order_relaxed);
@@ -1030,14 +1061,7 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelX.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
-		g_cmdSpeed.store(0.0f, std::memory_order_relaxed);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
-		g_rmMode.store(static_cast<std::uint8_t>(RootMotionMode::kNone), std::memory_order_relaxed);
-		g_rmSpeedMps.store(0.0f, std::memory_order_relaxed);
-		g_rmPostApex.store(false, std::memory_order_relaxed);
-		g_rmYawRateCw.store(0.0f, std::memory_order_relaxed);
-		g_rmHasYawRate.store(false, std::memory_order_relaxed);
-		g_rmQpc.store(0, std::memory_order_relaxed);
 	}
 }

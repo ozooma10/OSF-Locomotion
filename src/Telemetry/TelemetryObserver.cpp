@@ -67,15 +67,22 @@ namespace OSF::Locomotion::Telemetry
 
 		struct SpacesuitProbeCache
 		{
-			std::mutex              lock;
-			const RE::BSFadeNode*   rootNode = nullptr;
-			const RE::BGSModelNode* modelNode = nullptr;
-			std::uint32_t           rigNodeCount = 0;
-			std::uint16_t           rootChildCount = 0;
-			std::uint64_t           lastProbeNs = 0;
-			bool                    hasResult = false;
-			bool                    wearingSpacesuit = false;
-			std::uint32_t           logCount = 0;
+			std::mutex                          lock;
+			std::atomic<const RE::BSFadeNode*>  fastRoot{ nullptr };
+			std::atomic<const RE::BGSModelNode*> fastModel{ nullptr };
+			std::atomic<std::uint32_t>          fastRigNodes{ 0 };
+			std::atomic<std::uint16_t>          fastRootChildren{ 0 };
+			std::atomic<std::uint64_t>          fastNextProbeNs{ 0 };
+			std::atomic_bool                    fastValid{ false };
+			std::atomic_bool                    fastWearing{ false };
+			const RE::BSFadeNode*               rootNode = nullptr;
+			const RE::BGSModelNode*             modelNode = nullptr;
+			std::uint32_t                       rigNodeCount = 0;
+			std::uint16_t                       rootChildCount = 0;
+			std::uint64_t                       lastProbeNs = 0;
+			bool                                hasResult = false;
+			bool                                wearingSpacesuit = false;
+			std::uint32_t                       logCount = 0;
 		};
 		SpacesuitProbeCache g_spacesuitProbe;
 
@@ -170,9 +177,19 @@ namespace OSF::Locomotion::Telemetry
 			if (!a_rootNode || !a_modelNode) {
 				return false;
 			}
-			std::scoped_lock l{ g_spacesuitProbe.lock };
 			const std::uint32_t rigNodes = a_modelNode->nodes.size();
 			const std::uint16_t rootChildren = a_rootNode->childrenSize;
+			// Lock-free hot-path hit (~97% of frames): skip mutex completely when structure & 500ms interval unchanged.
+			if (g_spacesuitProbe.fastValid.load(std::memory_order_acquire) &&
+				g_spacesuitProbe.fastRoot.load(std::memory_order_relaxed) == a_rootNode &&
+				g_spacesuitProbe.fastModel.load(std::memory_order_relaxed) == a_modelNode &&
+				g_spacesuitProbe.fastRigNodes.load(std::memory_order_relaxed) == rigNodes &&
+				g_spacesuitProbe.fastRootChildren.load(std::memory_order_relaxed) == rootChildren &&
+				a_nowNs < g_spacesuitProbe.fastNextProbeNs.load(std::memory_order_relaxed)) {
+				return g_spacesuitProbe.fastWearing.load(std::memory_order_relaxed);
+			}
+
+			std::scoped_lock l{ g_spacesuitProbe.lock };
 			const bool structuralChange =
 				!g_spacesuitProbe.hasResult ||
 				g_spacesuitProbe.rootNode != a_rootNode ||
@@ -246,6 +263,13 @@ namespace OSF::Locomotion::Telemetry
 			g_spacesuitProbe.lastProbeNs = a_nowNs;
 			g_spacesuitProbe.hasResult = true;
 			g_spacesuitProbe.wearingSpacesuit = detected;
+			g_spacesuitProbe.fastRoot.store(a_rootNode, std::memory_order_relaxed);
+			g_spacesuitProbe.fastModel.store(a_modelNode, std::memory_order_relaxed);
+			g_spacesuitProbe.fastRigNodes.store(rigNodes, std::memory_order_relaxed);
+			g_spacesuitProbe.fastRootChildren.store(rootChildren, std::memory_order_relaxed);
+			g_spacesuitProbe.fastNextProbeNs.store(a_nowNs + 500'000'000ull, std::memory_order_relaxed);
+			g_spacesuitProbe.fastWearing.store(detected, std::memory_order_relaxed);
+			g_spacesuitProbe.fastValid.store(true, std::memory_order_release);
 
 			if ((stateChanged || structuralChange) && g_spacesuitProbe.logCount < 30u) {
 				++g_spacesuitProbe.logCount;
@@ -808,6 +832,7 @@ namespace OSF::Locomotion::Telemetry
 		g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
 		g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
 		std::scoped_lock l{ g_spacesuitProbe.lock };
+		g_spacesuitProbe.fastValid.store(false, std::memory_order_release);
 		g_spacesuitProbe.rootNode = nullptr;
 		g_spacesuitProbe.modelNode = nullptr;
 		g_spacesuitProbe.hasResult = false;

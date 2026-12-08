@@ -157,6 +157,38 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
+		[[nodiscard]] static std::uint32_t TurnExitFrame(const ClipEntry& a_clip, const QueryFeatures& a_q) noexcept
+		{
+			if (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) {
+				return a_clip.isTurn180 ? 72u : 56u;
+			}
+			if (a_clip.gait == ClipGait::kSprint) {
+				return a_clip.isTurn180 ? 54u : 44u;
+			}
+			const bool sprintExitReady = a_clip.isTurn180 && a_q.sprintHeld &&
+			                             a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f;
+			return (a_clip.isTurn180 && !sprintExitReady) ? 54u : 44u;
+		}
+
+		static void Turn180LockWindow(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			std::uint32_t&       a_outStart,
+			std::uint32_t&       a_outEnd) noexcept
+		{
+			const bool slowTurn = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
+			a_outStart = slowTurn ? 38u : ((a_clip.gait == ClipGait::kSprint) ? 17u : 22u);
+			if (slowTurn) {
+				a_outEnd = 68u;
+			} else if (a_clip.gait == ClipGait::kSprint) {
+				a_outEnd = 52u;
+			} else if (a_q.sprintHeld && a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f) {
+				a_outEnd = 44u;
+			} else {
+				a_outEnd = 54u;
+			}
+		}
+
 		// Returns true when a currently playing Turn_180 clip has been invalidated by a deliberate
 		// opposite-direction flip (e.g. rapid A<->D alternating mid-pivot or mid-exit).
 		[[nodiscard]] static bool IsTurn180Cancelled(
@@ -359,16 +391,7 @@ namespace OSF::Locomotion::Matching
 						if (!sharpCut90) return false;
 					}
 				}
-				std::uint32_t exitFrame = 44u;
-				if (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) {
-					exitFrame = a_clip.isTurn180 ? 72u : 56u;
-				} else if (a_clip.gait == ClipGait::kSprint) {
-					exitFrame = a_clip.isTurn180 ? 54u : 44u;
-				} else {
-					const bool sprintExitReady = a_clip.isTurn180 && a_q.sprintHeld &&
-					                             a_q.actualSpeedXY >= 3.80f && a_q.turnAngleRad < 0.45f;
-					exitFrame = (a_clip.isTurn180 && !sprintExitReady) ? 54u : 44u;
-				}
+				const std::uint32_t exitFrame = TurnExitFrame(a_clip, a_q);
 				if (cruisingForward && (!a_isCurrentClip || a_curFrame >= exitFrame)) {
 					return false;
 				}
@@ -433,16 +456,8 @@ namespace OSF::Locomotion::Matching
 						// Strong pivot commitment strictly for 180-deg reversals across their 0 m/s plant
 						// apex & exit strides (Walk/Run/Sprint_Turn_180); 90-deg cuts keep normal hysteresis.
 						if (clip.isTurn && clip.isTurn180 && a_query.desiredSpeedXY > 0.5f) {
-							const bool slowTurn = (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch);
-							const std::uint32_t lockStart = slowTurn ? 38u : ((clip.gait == ClipGait::kSprint) ? 17u : 22u);
-							std::uint32_t lockEnd = 54u;
-							if (slowTurn) {
-								lockEnd = 68u;
-							} else if (clip.gait == ClipGait::kSprint) {
-								lockEnd = 50u;
-							} else if (a_query.sprintHeld && a_query.actualSpeedXY >= 3.80f && a_query.turnAngleRad < 0.45f) {
-								lockEnd = 44u;
-							}
+							std::uint32_t lockStart = 0u, lockEnd = 0u;
+							Turn180LockWindow(clip, a_query, lockStart, lockEnd);
 							if (clampedF >= lockStart && clampedF <= lockEnd) {
 								bonus = 0.45f;
 								margin = 3.50f;
@@ -490,11 +505,8 @@ namespace OSF::Locomotion::Matching
 			bool currentIsLockedTurn180 = false;
 			if (curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
 				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
-				const bool slowTurn = (curClipPtr->gait == ClipGait::kWalk || curClipPtr->gait == ClipGait::kCrouch);
-				const std::uint32_t lockStart = slowTurn ? 38u : ((curClipPtr->gait == ClipGait::kSprint) ? 17u : 22u);
-				const std::uint32_t lockEnd = slowTurn
-					? 68u
-					: ((curClipPtr->gait == ClipGait::kSprint) ? 52u : 54u);
+				std::uint32_t lockStart = 0u, lockEnd = 0u;
+				Turn180LockWindow(*curClipPtr, a_query, lockStart, lockEnd);
 				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd) &&
 				                         !IsTurn180Cancelled(*curClipPtr, a_query, cf);
 			}

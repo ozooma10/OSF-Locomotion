@@ -8,10 +8,12 @@
 // Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini` and live F8 A/B toggling.
 
 #include "Animation/PoseWarping.h"
+#include "Matching/TrajectoryPredictor.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/SmoothMover.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -32,11 +34,34 @@ namespace OSF::Locomotion::Config
 	{
 		FeelPreset                                      preset = FeelPreset::kSmooth;
 		Movement::SmoothMover::Config                   mover{};
+		Matching::TrajectoryPredictor::Config           trajectory{};
 		Movement::CameraSpringController::Config        camera{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		float                                           blendScale = 1.30f;
 		std::int32_t                                    presetToggleVk = 0x77;  // F8 (0 = disabled)
+
+		void SyncTrajectoryFromMover() noexcept
+		{
+			trajectory = {};
+			trajectory.walkSpeedMps = mover.walkSpeedMps;
+			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
+			trajectory.jogSpeedMps = mover.jogSpeedMps;
+			trajectory.sprintSpeedMps = mover.sprintSpeedMps;
+			trajectory.accelRate = mover.accelRate;
+			trajectory.maxStartAccelMps2 = mover.maxStartAccelMps2;
+			trajectory.maxExitAccelMps2 = mover.maxExitAccelMps2;
+			trajectory.lateralFrictionRate = mover.lateralFrictionRate;
+			trajectory.maxLateralDecelMps2 = mover.maxLateralDecelMps2;
+			trajectory.reversalBrakeDecelMps2 = mover.reversalBrakeDecelMps2;
+			trajectory.stopDragRate = mover.stopDragRate;
+			trajectory.stopLinearDecelMps2 = mover.stopLinearDecelMps2;
+			trajectory.brakeTurnRateRadS = mover.brakeTurnRateRadS;
+			trajectory.exitTurnRateRadS = mover.exitTurnRateRadS;
+			trajectory.jogTurnRateRadS = mover.jogTurnRateRadS;
+			trajectory.sprintTurnRateRadS = mover.sprintTurnRateRadS;
+			trajectory.yawGain = mover.yawGain;
+		}
 
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
 		{
@@ -54,6 +79,7 @@ namespace OSF::Locomotion::Config
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
+				p.SyncTrajectoryFromMover();
 				return p;
 			}
 
@@ -88,6 +114,7 @@ namespace OSF::Locomotion::Config
 			p.leanAndLook.lookHalfLifeSec = 0.120f;
 
 			p.blendScale = 1.30f;
+			p.SyncTrajectoryFromMover();
 			return p;
 		}
 	};
@@ -217,6 +244,7 @@ namespace OSF::Locomotion::Config
 			}
 		});
 
+		prof.SyncTrajectoryFromMover();
 		a_outProfile = prof;
 		return true;
 	}
@@ -250,6 +278,7 @@ namespace OSF::Locomotion::Config
 			std::scoped_lock l{ _lock };
 			_profile = loaded;
 			_baseToggleVk = loaded.presetToggleVk;
+			_version.fetch_add(1u, std::memory_order_release);
 			return found;
 		}
 
@@ -257,6 +286,20 @@ namespace OSF::Locomotion::Config
 		{
 			std::scoped_lock l{ _lock };
 			return _profile;
+		}
+
+		// Lock-free hot-path reader: executes a single atomic load on steady frames (zero mutex, zero copy),
+		// and refreshes a_ioProfile only when LoadIni / TogglePreset / SetPreset bumps _version.
+		bool SnapshotIfChanged(std::uint32_t& a_ioCachedVersion, FeelProfile& a_ioProfile) const
+		{
+			const std::uint32_t v = _version.load(std::memory_order_acquire);
+			if (v == a_ioCachedVersion) {
+				return false;
+			}
+			std::scoped_lock l{ _lock };
+			a_ioProfile = _profile;
+			a_ioCachedVersion = _version.load(std::memory_order_relaxed);
+			return true;
 		}
 
 		[[nodiscard]] FeelPreset TogglePreset()
@@ -267,6 +310,7 @@ namespace OSF::Locomotion::Config
 				: FeelPreset::kSmooth;
 			_profile = FeelProfile::MakePreset(next);
 			_profile.presetToggleVk = _baseToggleVk;
+			_version.fetch_add(1u, std::memory_order_release);
 			return next;
 		}
 
@@ -275,12 +319,14 @@ namespace OSF::Locomotion::Config
 			std::scoped_lock l{ _lock };
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.presetToggleVk = _baseToggleVk;
+			_version.fetch_add(1u, std::memory_order_release);
 		}
 
 	private:
 		RuntimeConfig() : _profile(FeelProfile::MakePreset(FeelPreset::kSmooth)) {}
-		mutable std::mutex _lock;
-		FeelProfile        _profile;
-		std::int32_t       _baseToggleVk = 0x77;
+		mutable std::mutex         _lock;
+		std::atomic<std::uint32_t> _version{ 1u };
+		FeelProfile                _profile;
+		std::int32_t               _baseToggleVk = 0x77;
 	};
 }

@@ -122,6 +122,7 @@ namespace OSF::Locomotion::Animation
 			std::uint16_t                rFootRig = UINT16_MAX;
 			std::uint16_t                hipsRig = UINT16_MAX;
 			std::vector<BoundBone>       bones;
+			std::vector<std::uint16_t>   drivenOzzIndices;
 
 			void Invalidate() noexcept
 			{
@@ -136,6 +137,7 @@ namespace OSF::Locomotion::Animation
 				rFootRig = UINT16_MAX;
 				hipsRig = UINT16_MAX;
 				bones.clear();
+				drivenOzzIndices.clear();
 			}
 		};
 	}
@@ -239,7 +241,8 @@ namespace OSF::Locomotion::Animation
 		float         restLegSpan = 0.0f;
 		bool          heightScaleComputed = false;
 		std::string   lowerScratch;
-		std::uint32_t diagFrameCounter = 0;
+		std::uint32_t cachedFeelVersion = 0;
+		Config::FeelProfile cachedFeel = Config::FeelProfile::MakePreset(Config::FeelPreset::kSmooth);
 
 		static float MeasureLegSpan(
 			const std::vector<Matching::InertialPoseJoint>& a_pose,
@@ -361,6 +364,7 @@ namespace OSF::Locomotion::Animation
 					.ozzIndex = it->second,
 					.writeTranslation = (it->second == comOzzIndex),
 				});
+				binding.drivenOzzIndices.push_back(it->second);
 			}
 
 			if (!loggedInitialBind) {
@@ -368,10 +372,13 @@ namespace OSF::Locomotion::Animation
 				std::string missing;
 				for (const auto& name : kDrivenBones) {
 					bool found = false;
-					for (const auto& b : binding.bones) {
-						if (ozzJointByLower.count(std::string(name)) && ozzJointByLower[std::string(name)] == b.ozzIndex) {
-							found = true;
-							break;
+					const auto ozzIt = ozzJointByLower.find(std::string(name));
+					if (ozzIt != ozzJointByLower.end()) {
+						for (const auto& b : binding.bones) {
+							if (b.ozzIndex == ozzIt->second) {
+								found = true;
+								break;
+							}
 						}
 					}
 					if (!found) {
@@ -763,6 +770,7 @@ namespace OSF::Locomotion::Animation
 		_impl->lastFrameSec = -1.0;
 		_impl->lastSearchSec = -1.0;
 		_impl->lastSwitchSec = -1.0;
+		_impl->lastInputChangeNs = 0;
 		_impl->dtRingCount = 0;
 		_impl->dtRingHead = 0;
 		_impl->zeroInputSinceSec = -1.0;
@@ -779,6 +787,7 @@ namespace OSF::Locomotion::Animation
 		_impl->hasPrevLiveFk = false;
 		_impl->wasActiveLastFrame = false;
 		_impl->yieldLogCount = 0;
+		_impl->rebindLogCount = 0;
 		_impl->loggedIdleDiag = false;
 		_impl->loggedRunDiag = false;
 		_impl->loggedTerrainDiag = false;
@@ -905,6 +914,10 @@ namespace OSF::Locomotion::Animation
 			? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
 			: a_ctx.headingRad;
 
+		// Lock-free version-checked config refresh (zero mutex, zero copy on steady frames).
+		Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
+		const auto& feelCfg = _impl->cachedFeel;
+
 		Matching::QueryFeatures query{};
 		_impl->trajectory.UpdateAndPredict(
 			a_ctx.nowSec,
@@ -917,7 +930,7 @@ namespace OSF::Locomotion::Animation
 			effectiveSprint,
 			walkMode,
 			query,
-			{},
+			feelCfg.trajectory,
 			inReversalPivot,
 			a_ctx.isSneaking,
 			committedTurnSign);
@@ -1137,18 +1150,23 @@ namespace OSF::Locomotion::Animation
 		const bool curIsTurn180 = curValid &&
 		                          _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isTurn &&
 		                          _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].isTurn180;
-		const std::int32_t curTurn180LockEnd = curIsTurn180
-			? ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kWalk ||
-			    _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kCrouch)
-				   ? 68
-				   : ((_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)].gait == Matching::ClipGait::kSprint) ? 52 : 54))
-			: 0;
+		std::uint32_t curTurn180LockEnd = 0u;
+		if (curIsTurn180) {
+			std::uint32_t lockStartUnused = 0u;
+			Matching::MotionMatcher::Turn180LockWindow(
+				_impl->db.clips[static_cast<std::size_t>(_impl->currentClip)],
+				query,
+				lockStartUnused,
+				curTurn180LockEnd);
+		}
 		const bool turn180Cancelled = curIsTurn180 && (moveMag > 0.08f) &&
 		                              Matching::MotionMatcher::IsTurn180Cancelled(
 		                                  _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)],
 		                                  query,
 		                                  static_cast<std::uint32_t>(std::max(0, curLocalFrame)));
-		const bool curCommittedTurn180 = curIsTurn180 && (moveMag > 0.08f) && (curLocalFrame <= curTurn180LockEnd) && !turn180Cancelled;
+		const bool curCommittedTurn180 = curIsTurn180 && (moveMag > 0.08f) &&
+		                                 (curLocalFrame <= static_cast<std::int32_t>(curTurn180LockEnd)) &&
+		                                 !turn180Cancelled;
 		const bool inputMoveChanged = inputChanged && (moveMag > 0.08f);
 		const bool effectiveReversal = inReversalPivot || query.inReversal;
 		const bool reversalTriggered = effectiveReversal && !_impl->prevEffectiveReversal;
@@ -1156,7 +1174,6 @@ namespace OSF::Locomotion::Animation
 		const bool cut90Triggered = query.sustainedCut90 && !_impl->prevSustainedCut90;
 		_impl->prevSustainedCut90 = query.sustainedCut90;
 
-		const auto feelCfg = Config::RuntimeConfig::GetSingleton().Snapshot();
 		const bool entering = (_impl->mode != DriveMode::kActive);
 		const bool stanceChanged = !entering && (a_ctx.isSneaking != _impl->prevIsSneaking);
 		_impl->prevIsSneaking = a_ctx.isSneaking;
@@ -1376,16 +1393,12 @@ namespace OSF::Locomotion::Animation
 
 		// Distance/phase matching + remaining-yaw scaling for moving Turn clips (prevents diagonal
 		// 120-150 deg mouselook turns from lagging behind the capsule apex or over-rotating a full 180 deg).
-		std::uint32_t turnExitFrame = 44u;
-		if (activeClip.isTurn) {
-			if (activeClip.gait == Matching::ClipGait::kWalk || activeClip.gait == Matching::ClipGait::kCrouch) {
-				turnExitFrame = activeClip.isTurn180 ? 72u : 56u;
-			} else if (activeClip.gait == Matching::ClipGait::kSprint) {
-				turnExitFrame = activeClip.isTurn180 ? 54u : 44u;
-			} else {
-				turnExitFrame = activeClip.isTurn180 ? 54u : 44u;
-			}
+		if (entering) {
+			_impl->turnPhase.Reset();
 		}
+		const std::uint32_t turnExitFrame = activeClip.isTurn
+			? Matching::MotionMatcher::TurnExitFrame(activeClip, query)
+			: 44u;
 		const float trajVx = _impl->trajectory.SmoothedVelX();
 		const float trajVy = _impl->trajectory.SmoothedVelY();
 		const float trajSpd = std::hypot(trajVx, trajVy);
@@ -1444,9 +1457,8 @@ namespace OSF::Locomotion::Animation
 			dirCtrl.ClearRootMotionDrive();
 		}
 
-		BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
-
 		if (entering) {
+			BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
 			if (_impl->mode == DriveMode::kInactive) {
 				_impl->inertializer.SeedDisplayed(_impl->livePose);
 			}
@@ -1455,16 +1467,23 @@ namespace OSF::Locomotion::Animation
 			_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 			_impl->orientWarper.Reset();
 			_impl->leanAndLook.Reset();
-			_impl->turnPhase.Reset();
 			_impl->idleBreak.Reset();
 			_impl->inertializer.TriggerTransition(_impl->targetPose, 0.22f);
 			_impl->mode = DriveMode::kActive;
-		} else if (switchedClip && (forceImmediateSwitch || activeClip.isTurn)) {
-			// Soft-release old foot pins on major interrupt switches (idle->start, stop, 90/180 turns).
-			_impl->footLock.SoftReleasePins();
+			_impl->inertializer.Update(_impl->targetPose, clampedDt, _impl->displayedPose, /*a_recordHistory=*/false);
+		} else {
+			if (switchedClip && (forceImmediateSwitch || activeClip.isTurn)) {
+				// Soft-release old foot pins on major interrupt switches (idle->start, stop, 90/180 turns).
+				_impl->footLock.SoftReleasePins();
+			}
+			if (_impl->inertializer.IsActive()) {
+				BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
+				_impl->inertializer.Update(_impl->targetPose, clampedDt, _impl->displayedPose, /*a_recordHistory=*/false);
+			} else {
+				// Steady active frame: blend directly into displayedPose (zero inertializer pass, zero extra copy!).
+				BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->displayedPose);
+			}
 		}
-
-		_impl->inertializer.Update(_impl->targetPose, clampedDt, _impl->displayedPose);
 
 		// Sync the player's actual live skeleton bone offsets (non-COM bones like C_Hips, Thigh, Calf,
 		// Foot) into displayedPose BEFORE Foot-Lock IK so ComputeLegFk uses the exact live rig bone
@@ -1751,8 +1770,13 @@ namespace OSF::Locomotion::Animation
 				ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U");
 		}
 
-		// Snapshot the FINAL post-warped rendered pose so any future yield/release blends out with ZERO snap!
-		_impl->inertializer.RecordFinalDisplayedPose(_impl->displayedPose, clampedDt);
+		// Snapshot the FINAL post-warped rendered pose (driven bones only) so any future yield/release
+		// blends out with exact frame-to-frame velocity and ZERO snap!
+		_impl->inertializer.RecordFinalDisplayedPose(
+			_impl->displayedPose,
+			clampedDt,
+			_impl->binding.drivenOzzIndices.data(),
+			_impl->binding.drivenOzzIndices.size());
 		_impl->wasActiveLastFrame = true;
 
 		_impl->StampDisplayedPose(a_modelNode, localBuf);

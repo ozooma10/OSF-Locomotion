@@ -136,6 +136,29 @@ namespace
 		Check(Near(out[0].pos[2], 0.92f, 1e-4f), "Release after RecordFinalDisplayedPose preserves exact post-warp COM pos at dt=0");
 		const float relDot = std::abs(out[1].rot[2] * warpedPose[1].rot[2] + out[1].rot[3] * warpedPose[1].rot[3]);
 		Check(relDot > 0.9999f, "Release after RecordFinalDisplayedPose preserves exact post-warp rotation at dt=0");
+
+		// Regression test (Phase A): steady post-warped pose with Update(..., a_recordHistory=false)
+		// followed by RecordFinalDisplayedPose must measure ZERO frame-to-frame velocity (not warpDelta/dt!),
+		// so releasing to the same pose exhibits zero velocity-extrapolation lunge!
+		Inertializer inerWarp;
+		inerWarp.Resize(2);
+		std::vector<InertialPoseJoint> preWarp = poseA;
+		std::vector<InertialPoseJoint> postWarp = poseA;
+		postWarp[0].pos[2] = 1.25f;  // +0.35m constant warp offset (e.g. OffsetRootBone + FootLockIK)
+		postWarp[1].rot[2] = std::sin(0.6f);
+		postWarp[1].rot[3] = std::cos(0.6f);
+		const std::uint16_t drivenIdx[2]{ 0, 1 };
+		for (int f = 0; f < 4; ++f) {
+			inerWarp.Update(preWarp, 1.0f / 60.0f, out, /*a_recordHistory=*/false);
+			inerWarp.RecordFinalDisplayedPose(postWarp, 1.0f / 60.0f, drivenIdx, 2);
+		}
+		inerWarp.TriggerTransition(postWarp, 0.14f);
+		inerWarp.Update(postWarp, 1.0f / 60.0f, out);
+		Check(Near(out[0].pos[2], 1.25f, 1e-4f),
+			"Steady post-warped pose records zero bogus warpDelta/dt linear velocity on release");
+		const float steadyDot = std::abs(out[1].rot[2] * postWarp[1].rot[2] + out[1].rot[3] * postWarp[1].rot[3]);
+		Check(steadyDot > 0.99999f,
+			"Steady post-warped pose records zero bogus warpDelta/dt angular velocity on release");
 	}
 
 	void TestDatabaseClipLoadAndMatching()

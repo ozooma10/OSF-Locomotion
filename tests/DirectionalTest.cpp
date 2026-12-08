@@ -543,6 +543,27 @@ namespace
 			"Smooth preset eliminates 1-frame keyboard step-turn snap vs Responsive");
 		Check(maxHSmDeg < 92.0f && std::abs(hSm - kPi * 0.5f) < 0.05f,
 			"Smooth preset converges cleanly to 90 deg with zero overshoot");
+
+		// 4. TrajectoryPredictor config stays synced to FeelProfile::mover & RuntimeConfig::SnapshotIfChanged is lock-free on steady frames.
+		Check(std::abs(smoothProf.trajectory.accelRate - smoothProf.mover.accelRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.lateralFrictionRate - smoothProf.mover.lateralFrictionRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.jogTurnRateRadS - smoothProf.mover.jogTurnRateRadS) < 1e-5f,
+			"Smooth FeelProfile syncs TrajectoryPredictor physics 1:1 with SmoothMover");
+		Check(std::abs(custom.trajectory.jogTurnRateRadS - custom.mover.jogTurnRateRadS) < 1e-5f,
+			"INI [Tuning] overrides propagate into FeelProfile::trajectory");
+
+		auto& rt = RuntimeConfig::GetSingleton();
+		rt.SetPreset(FeelPreset::kSmooth);
+		std::uint32_t ver = 0;
+		FeelProfile cached{};
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
+			"RuntimeConfig::SnapshotIfChanged populates initial cache");
+		Check(!rt.SnapshotIfChanged(ver, cached),
+			"RuntimeConfig::SnapshotIfChanged returns false on unchanged steady frames");
+		(void)rt.TogglePreset();
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
+			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
+		rt.SetPreset(FeelPreset::kSmooth);
 	}
 }
 

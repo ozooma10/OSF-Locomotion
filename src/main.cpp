@@ -15,6 +15,16 @@ namespace
 {
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
 
+	std::string FormatVkName(std::int32_t a_vk)
+	{
+		if (a_vk >= 0x70 && a_vk <= 0x87) {
+			return "F" + std::to_string(a_vk - 0x6F);
+		}
+		char buf[16]{};
+		std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(a_vk & 0xFF));
+		return std::string(buf);
+	}
+
 	std::filesystem::path ResolvePluginIniPath()
 	{
 		HMODULE selfMod = nullptr;
@@ -91,12 +101,13 @@ namespace
 				}
 			});
 			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			input.SetPresetToggleCallback(feelInit.presetToggleVk, []() {
+			const std::string presetKeyName = FormatVkName(feelInit.presetToggleVk);
+			input.SetPresetToggleCallback(feelInit.presetToggleVk, [presetKeyName]() {
 				const auto next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().TogglePreset();
 				const char* name = OSF::Locomotion::Config::FeelProfile::PresetName(next);
 				REX::INFO("[Config] Feel preset toggled -> {}", name);
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
-					std::string("OSF Locomotion: Feel -> ") + name + " (F8)");
+					std::string("OSF Locomotion: Feel -> ") + name + " (" + presetKeyName + ")");
 			});
 			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
 			break;
