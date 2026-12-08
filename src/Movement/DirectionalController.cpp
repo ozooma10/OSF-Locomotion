@@ -140,6 +140,7 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kMovementOutputAngVelZOffset = 0x18;
 		constexpr std::ptrdiff_t kMovementOutputSpeedOffset = 0x30;
 
+		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;      // verified 1.16.244.0: bit 8 = ActorState::IsSprinting (0x1419acaa0)
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
 
 		using TpUpdate_t = void(void*, void*);
@@ -587,8 +588,13 @@ namespace OSF::Locomotion::Movement
 
 			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
 			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
-			// Detect BOTH hold-sprint (Shift held) AND Starfield's native toggle-sprint (vanillaOutSpeed > 5.75 m/s).
-			const bool sprinting = (inputMag > 0.08f) && (input.sprintHeld || vanillaOutSpeed > 5.75f);
+			// Read Starfield's exact native ActorState::IsSprinting() flag (actor+0xF8 bit 8, statically proven
+			// on 1.16.244.0 via Actor.IsSprinting @ 0x141fd1430 -> ActorState::IsSprinting @ 0x1419acaa0).
+			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips!
+			const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(
+				reinterpret_cast<const std::byte*>(player) + kActorState1Offset);
+			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
+			const bool sprinting = (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
 			const bool walkMode = (inputMag > 0.08f) && !sprinting &&
 				(vanillaOutSpeed > 0.35f && vanillaOutSpeed < 2.75f);
 			g_sprinting.store(sprinting, std::memory_order_relaxed);

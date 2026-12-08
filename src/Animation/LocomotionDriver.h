@@ -33,6 +33,7 @@ namespace OSF::Locomotion::Animation
 		bool              isFirstPerson = false;
 		bool              inJumpState = false;
 		bool              isSneaking = false;
+		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
 		bool              osfSceneActive = false;
 		bool              hasPreRoot = false;

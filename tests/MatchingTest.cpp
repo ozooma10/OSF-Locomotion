@@ -757,6 +757,54 @@ namespace
 						"Pressing W during Stop settle immediately aborts Stop into Start/Run");
 				}
 			}
+
+			// 7e. Sustained sprint stability: while Starfield is still sprinting (sprintHeld=true),
+			//     a speed dip (e.g. curves, slopes, obstacle grazing dipping 6.35 -> 3.9 -> 6.35 m/s)
+			//     must stay 100% locked in Sprint_Loop_F (0 dropouts into Run_Loop_F or Transition ping-pong!).
+			{
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				float y = 0.0f;
+				for (int i = 0; i < 30; ++i) {
+					y += 6.35f * dt;
+					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+				}
+				const auto initSpr = MotionMatcher::Search(db, q, -1, 0, true);
+				std::int32_t curC = initSpr.clipIndex;
+				float curT = static_cast<float>(initSpr.localFrame) / db.clips[curC].fps;
+				Check(Contains(db.clips[curC].name, "Sprint_Loop"), "Steady 6.35 m/s sprint enters Sprint_Loop_F");
+
+				int dropouts = 0;
+				for (int step = 0; step < 90; ++step) {
+					// Dip speed smoothly down to 3.9 m/s and back to 6.35 m/s while Starfield sprint stays active.
+					const float phase = static_cast<float>(step) / 90.0f;
+					const float spd = 6.35f - 2.45f * std::sin(phase * 3.14159265f);
+					y += spd * dt;
+					const auto& clip = db.clips[curC];
+					curT = clip.isLoop ? std::fmod(curT + dt, clip.DurationSec()) : std::min(clip.DurationSec(), curT + dt);
+					const int cf = std::clamp<int>(static_cast<int>(std::lround(curT * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+					const auto& mf = db.frames[clip.startFrameIndex + cf];
+					std::memcpy(q.lFootLocal, mf.lFootLocal, sizeof(q.lFootLocal));
+					std::memcpy(q.rFootLocal, mf.rFootLocal, sizeof(q.rFootLocal));
+					std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
+					std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
+					std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
+					tp.UpdateAndPredict((30 + step) * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+					if (step % 5 == 0) {
+						const auto m = MotionMatcher::Search(db, q, curC, cf, false);
+						if (m.switched) {
+							++dropouts;
+							std::fprintf(stderr, "  UNEXPECTED sprint dropout @ step=%d (spd=%.2f): %s -> %s\n",
+								step, spd, db.clips[curC].name.c_str(), db.clips[m.clipIndex].name.c_str());
+							curC = m.clipIndex;
+							curT = static_cast<float>(m.localFrame) / db.clips[curC].fps;
+						}
+					}
+				}
+				std::printf("  Sprint w/ 6.35->3.9->6.35 m/s dip: dropouts=%d clip=%s\n",
+					dropouts, db.clips[curC].name.c_str());
+				Check(dropouts == 0, "Sprinting never drops out of Sprint_Loop_F during curve/slope speed dips");
+			}
 		}
 	}
 }

@@ -811,7 +811,9 @@ namespace OSF::Locomotion::Animation
 		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 		const bool inReversalPivot = dirCtrl.InReversalPivot();
 		const bool walkMode = dirCtrl.IsWalkMode();
-		const bool effectiveSprint = a_ctx.input.sprintHeld || dirCtrl.IsSprinting();
+		const float rawMoveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
+		const bool effectiveSprint = (rawMoveMag > 0.08f) &&
+		                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || dirCtrl.IsSprinting());
 		const float preVisualHeading = (_impl->mode == DriveMode::kActive)
 			? _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad)
 			: a_ctx.headingRad;

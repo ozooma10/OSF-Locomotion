@@ -298,9 +298,11 @@ namespace OSF::Locomotion::Telemetry
 
 			std::uint8_t weaponState = 0;
 			bool isSittingOrSleeping = false;
+			bool isSprinting = false;
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
 				const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
+				isSprinting = (((rawState1 >> 8) & 1u) != 0u);  // verified 1.16.244.0 @ 0x1419acaa0
 				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
 				const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
 				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
@@ -345,6 +347,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isFirstPerson = (gvIsFirstPerson == 1);
 				ctx.inJumpState = inJumpState;
 				ctx.isSneaking = isSneaking;
+				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
 				ctx.osfSceneActive = osfSceneActive;
 				ctx.hasPreRoot = preRoot.has_value();

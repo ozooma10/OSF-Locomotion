@@ -198,11 +198,17 @@ namespace OSF::Locomotion::Matching
 
 			// 4. Gait separation:
 			//    - When demanding jog/sprint, never enter Walk clips.
-			//    - When walking, never enter Run_Loop/Run_Start/Run_Turn (except Run_Stop when braking from run).
+			//    - When walking, never enter Run_Loop/Run_Start/Run_Turn.
+			//    - When sprinting (Starfield IsSprinting == true), stay in Sprint clips (Sprint_Loop /
+			//      Sprint_Start / Sprint_Turn / Transition_*_to_Sprint) and NEVER drop out into Run_Loop_F
+			//      when speed briefly dips on curves, slopes, or obstacle grazing!
 			if (wantsJogOrFaster && a_clip.gait == ClipGait::kWalk) {
 				return false;
 			}
 			if (wantsWalk && (a_clip.gait == ClipGait::kRunLoop || a_clip.gait == ClipGait::kRunStart || a_clip.gait == ClipGait::kRunTurn)) {
+				return false;
+			}
+			if (wantsSprint && a_clip.gait == ClipGait::kRunLoop) {
 				return false;
 			}
 
@@ -233,7 +239,7 @@ namespace OSF::Locomotion::Matching
 			//    - Gait-matched so Sprint uses Sprint_Turn_*, Run uses Run_Turn_*, Walk uses Walk_Turn_*!
 			if (a_clip.isTurn) {
 				if (!a_isCurrentClip) {
-					const bool sprintSpeedTurn = a_q.sprintHeld && a_q.actualSpeedXY >= 4.45f;
+					const bool sprintSpeedTurn = wantsSprint && a_q.actualSpeedXY >= 2.20f;
 					if (a_clip.gait == ClipGait::kSprint && !sprintSpeedTurn) {
 						return false;
 					}
