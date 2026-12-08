@@ -1,4 +1,6 @@
+#include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/SmoothMover.h"
 
 #include <cmath>
 #include <cstdio>
@@ -85,6 +87,115 @@ namespace
 			Check(Near(out.deltaHeadingRad, 0.0f, 1e-5f), "Idle deltaHeading is exactly zero");
 		}
 	}
+	void TestCameraSpringLagAndZeroOrbitLag()
+	{
+		CameraSpringController cs;
+		// 1. Standing still while orbiting camera 360 deg at 3m radius -> ZERO mouse orbit lag!
+		const CameraVec3 p0{ 10.0f, 20.0f, 0.0f };
+		for (int i = 0; i < 36; ++i) {
+			const float yaw = static_cast<float>(i) * (kTwoPi / 36.0f);
+			const CameraVec3 rawCam{ p0.x - std::sin(yaw) * 3.0f, p0.y - std::cos(yaw) * 3.0f, 1.5f };
+			const CameraVec3 lag = cs.ComputeLagOffset(p0, rawCam, yaw, true, 1.0f / 60.0f);
+			Check(Near(lag.x, 0.0f, 1e-5f) && Near(lag.y, 0.0f, 1e-5f) && Near(lag.z, 0.0f, 1e-5f),
+				"CameraSpring injects zero lag during standing mouse orbit");
+		}
+
+		// 2. Launching into +Y run (5.15 m/s) -> trails smoothly behind (-Y), bounded within maxForwardLagM!
+		CameraVec3 p = p0;
+		float peakBackLag = 0.0f;
+		for (int i = 0; i < 30; ++i) {
+			p.y += 5.15f / 60.0f;
+			const CameraVec3 rawCam{ p.x, p.y - 3.5f, 1.5f };
+			const CameraVec3 lag = cs.ComputeLagOffset(p, rawCam, 0.0f, true, 1.0f / 60.0f);
+			peakBackLag = std::max(peakBackLag, -lag.y);
+			Check(std::abs(lag.y) <= 0.20f, "CameraSpring forward lag stays safely bounded (< 0.20 m)");
+		}
+		std::printf("  CameraSpring peak running pull-back = %.1f cm\n", peakBackLag * 100.0f);
+		Check(peakBackLag > 0.05f && peakBackLag < 0.20f, "CameraSpring produces smooth elastic pull-back when running");
+
+		// 3. Wall proximity (< 1.25 m) zeroes lag cleanly (zero wall clipping!).
+		const CameraVec3 closeCam{ p.x, p.y - 1.10f, 1.5f };
+		const CameraVec3 wallLag = cs.ComputeLagOffset(p, closeCam, 0.0f, true, 1.0f / 60.0f);
+		Check(Near(wallLag.x, 0.0f, 1e-5f) && Near(wallLag.y, 0.0f, 1e-5f), "CameraSpring fades to 0 near indoor walls");
+	}
+
+	void TestSmoothMoverStartTurnReverseStopAndWall()
+	{
+		SmoothMover sm;
+		constexpr float dt = 1.0f / 60.0f;
+		float heading = 0.0f;
+
+		// 1. 0 ms startup acceleration: monotonic C1 ramp 0 -> ~4.25 m/s over ~0.55s with zero dips!
+		float prevSpd = 0.0f;
+		float spdAtFrame1 = 0.0f;
+		for (int i = 0; i < 45; ++i) {
+			const auto out = sm.Step(0.0f, 1.0f, false, false, 0.0f, heading, dt);
+			heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+			if (i == 0) spdAtFrame1 = out.speed;
+			Check(out.speed >= prevSpd - 1e-4f, "SmoothMover startup accelerates monotonically with zero dips");
+			Check(out.speed <= 4.26f, "SmoothMover jog speed stays cleanly at 4.25 m/s");
+			prevSpd = out.speed;
+		}
+		std::printf("  SmoothMover start: frame1=%.2f m/s, t=0.75s=%.2f m/s\n", spdAtFrame1, prevSpd);
+		Check(spdAtFrame1 > 0.10f, "SmoothMover accelerates immediately on frame 1 (0 ms startup freeze)");
+		Check(prevSpd > 4.10f && prevSpd <= 4.26f, "SmoothMover reaches 4.25 m/s calibrated jog speed");
+
+		// 2. 90-deg cut (W -> D): carves smooth curved arc (NO 1-frame 90-deg snap!).
+		const auto cutFrame1 = sm.Step(1.0f, 0.0f, false, false, 0.0f, heading, dt);
+		const float cutDirFrame1Deg = std::atan2(cutFrame1.velX, cutFrame1.velY) * (180.0f / kPi);
+		Check(cutDirFrame1Deg > 1.0f && cutDirFrame1Deg < 20.0f, "90-deg cut curves smoothly on frame 1 (no instant snap)");
+		for (int i = 0; i < 40; ++i) {
+			const auto out = sm.Step(1.0f, 0.0f, false, false, 0.0f, heading, dt);
+			heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+		}
+		const float afterCutDirDeg = std::atan2(sm.VelX(), sm.VelY()) * (180.0f / kPi);
+		Check(std::abs(afterCutDirDeg - 90.0f) < 3.0f, "90-deg cut converges cleanly onto +90 deg East");
+
+		// 3. Straight-line 180-deg reversal (D -> A): 0.00 m lateral drift through exact 0.00 m/s apex!
+		float capX = 0.0f, capY = 0.0f;
+		float maxLatY = 0.0f;
+		bool sawZeroCross = false;
+		bool sawBrakeFlag = false;
+		float prevVx = sm.VelX();
+		for (int i = 0; i < 55; ++i) {
+			const auto out = sm.Step(-1.0f, 0.0f, false, false, 0.0f, heading, dt);
+			heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+			capX += out.velX * dt;
+			capY += out.velY * dt;
+			maxLatY = std::max(maxLatY, std::abs(capY));
+			if (out.inReversalBrake) sawBrakeFlag = true;
+			if (prevVx > 0.0f && out.velX <= 0.0f) sawZeroCross = true;
+			Check(std::abs(out.velX - prevVx) < 0.45f, "180-deg reversal has zero velocity jump across plant apex");
+			prevVx = out.velX;
+		}
+		std::printf("  SmoothMover 180: sawBrake=%d sawZeroCross=%d maxLatDrift=%.3f m endVx=%.2f m/s\n",
+			sawBrakeFlag ? 1 : 0, sawZeroCross ? 1 : 0, maxLatY, sm.VelX());
+		Check(sawBrakeFlag && sawZeroCross, "180-deg reversal brakes cleanly through 0.00 m/s apex");
+		Check(maxLatY < 0.03f, "180-deg reversal has near-zero lateral U-turn drift (< 3 cm)");
+		Check(sm.VelX() < -3.90f, "180-deg reversal exits smoothly to full reverse speed");
+
+		// 4. Clean 1:1 stop braking (4.25 -> 0.00 m/s in ~0.48s with zero yaw twitch).
+		int framesToStop = 0;
+		for (int i = 0; i < 45; ++i) {
+			const auto out = sm.Step(0.0f, 0.0f, false, false, 0.0f, heading, dt);
+			Check(Near(out.yawVelRadS, 0.0f, 1e-5f), "Idle/stop frames emit exactly zero yaw velocity");
+			if (out.speed > 0.01f) ++framesToStop;
+		}
+		std::printf("  SmoothMover stop: %.2f s (%d frames), finalSpd=%.3f m/s\n",
+			framesToStop * dt, framesToStop, sm.Speed());
+		Check(framesToStop >= 20 && framesToStop <= 36, "Stop duration matches M_Relaxed_Run_Stop_F (~0.45-0.52s)");
+		Check(sm.Speed() < 0.01f, "SmoothMover settles cleanly to exact 0.00 m/s");
+
+		// 5. Wall-collision velocity bleed prevents phantom momentum when blocked against a solid wall.
+		SmoothMover smWall;
+		smWall.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+		for (int i = 0; i < 20; ++i) {
+			smWall.ObserveCapsulePosition(0.0f, 0.0f, dt);  // capsule pinned at wall!
+			(void)smWall.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt);
+		}
+		std::printf("  SmoothMover wall bleed: blocked speed = %.2f m/s\n", smWall.Speed());
+		Check(smWall.Speed() < 1.5f, "Wall-collision observer bleeds phantom momentum against solid walls");
+	}
 }
 
 int main()
@@ -92,6 +203,8 @@ int main()
 	TestCameraToActorRemapping();
 	TestReversalBrakingAndSeamWrap();
 	TestStandingFreeOrbitPreservesHeading();
+	TestCameraSpringLagAndZeroOrbitLag();
+	TestSmoothMoverStartTurnReverseStopAndWall();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

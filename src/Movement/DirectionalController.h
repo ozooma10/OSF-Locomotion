@@ -31,6 +31,12 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsActive() const noexcept;
 		[[nodiscard]] bool InReversalBrake() const noexcept;
+		[[nodiscard]] bool InReversalPivot() const noexcept;
+		[[nodiscard]] bool IsWalkMode() const noexcept;
+
+		// Allows/disallows UE 5.8 SmoothMover 2D capsule velocity takeover (true only during grounded
+		// holstered 3P motion matching; false on jump/airborne/crouch/activate/weapon-drawn/F6-OFF).
+		void SetSmoothMoverAllowed(bool a_allowed) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;

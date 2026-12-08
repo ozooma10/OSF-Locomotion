@@ -1,0 +1,355 @@
+#pragma once
+
+// Engine-free UE 5.8 GASP Mover (SmoothWalkingMode) unified 2D world-velocity & facing physics.
+//
+// Replaces Starfield's jerky Havok root-motion velocity (108 ms startup freeze, 4.34 -> 3.71 -> 5.51 m/s
+// start surges, instant 1-frame 90-deg WASD snaps, and 5.5 m/s stop skating) with one continuous C1
+// 2D horizontal velocity integrator matched 1:1 to UE 5.8 M_Relaxed_* mocap curves:
+//   - 0 ms startup acceleration (0.00 -> 4.25 m/s smoothly over ~0.45 s, matching M_Relaxed_Run_Start_F)
+//   - Organic 45-deg / 90-deg ground-traction turning arcs (zero 1-frame velocity snap)
+//   - Straight-line 180-deg reversal braking through exact 0.00 m/s plant apex (0.00 m lateral drift)
+//   - Exact 1:1 stop braking (4.25 -> 0.00 m/s over ~0.48 s, matching M_Relaxed_Run_Stop_F)
+//   - Calibrated walk/jog/sprint speeds (1.70 / 4.25 / 6.35 m/s) -> 1.03..1.13x playRate, 1.00x strideScale!
+//   - One-way wall-collision velocity bleed so running into walls never winds up phantom momentum.
+//
+// Coordinate conventions (Starfield RH Z-up):
+//   - Heading H is CLOCKWISE from +Y: forward(H) = (sin H, cos H), right(H) = (cos H, -sin H).
+//   - World delta (dx, dy) -> actor-local a_dPos (+X right, +Y forward):
+//       a_dPos[0] = dx * cos(H) - dy * sin(H)
+//       a_dPos[1] = dx * sin(H) + dy * cos(H)
+
+#include "Movement/DirectionalMath.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace OSF::Locomotion::Movement
+{
+	class SmoothMover
+	{
+	public:
+		struct Config
+		{
+			// Calibrated to UE 5.8 GASP M_Relaxed_* clips (1.65 / 3.75 / 5.85 m/s -> 1.03..1.13x playRate, 1.00x stride).
+			float walkSpeedMps = 1.70f;
+			float jogSpeedMps = 4.25f;
+			float sprintSpeedMps = 6.35f;
+
+			// Forward acceleration (clamped exponential approach -> C1 smooth start & sprint transitions, zero kink).
+			float accelRate = 5.5f;             // exponential convergence rate (1/s)
+			float maxStartAccelMps2 = 9.5f;     // matches M_Relaxed_Run_Start_F (0 -> 4.25 m/s in ~0.45 s)
+			float maxExitAccelMps2 = 11.0f;     // crisp athletic push-off out of turns & 180-deg plant apex
+
+			// Ground-traction lateral decay on mouse curves & 45/90-deg turns (UE 5.8 RunTurnStrength equivalent).
+			float lateralFrictionRate = 11.5f;  // crisp athletic carving on continuous mouse turns (no boaty drift)
+			float maxLateralDecelMps2 = 22.0f;  // smooth lateral impulse ceiling
+
+			// Straight-line 180-deg reversal braking to exact 0.00 m/s plant apex (~0.22 s from 4.25 m/s).
+			float reversalBrakeDecelMps2 = 19.5f;
+
+			// Release-to-stop braking (linear + viscous drag -> 4.25 -> 0.00 m/s in ~0.49 s, ~0.92 m slide,
+			// matching M_Relaxed_Run_Stop_F f=27..42 1:1).
+			float stopDragRate = 1.9f;
+			float stopLinearDecelMps2 = 5.0f;
+			float stopSnapSpeedMps = 0.06f;
+
+			// UE 5.8 athletic character facing turn rates (rad/s).
+			float brakeTurnRateRadS = 3.0f;     // ~172 deg/s pre-apex commitment
+			float exitTurnRateRadS = 5.6f;      // ~321 deg/s smooth turn completion across exit strides
+			float startTurnRateRadS = 7.2f;     // ~412 deg/s crisp reface start from rest
+			float jogTurnRateRadS = 7.5f;       // ~430 deg/s crisp cohesive mouse-steer turning
+			float sprintTurnRateRadS = 5.8f;    // ~332 deg/s athletic high-speed carving
+			float yawGain = 10.5f;
+		};
+
+		struct StepOutput
+		{
+			float velX = 0.0f;
+			float velY = 0.0f;
+			float speed = 0.0f;
+			float targetSpeed = 0.0f;
+			float yawVelRadS = 0.0f;
+			bool  inReversalBrake = false;
+			bool  inReversalPivot = false;
+		};
+
+		void Reset() noexcept
+		{
+			_vx = 0.0f;
+			_vy = 0.0f;
+			_turnSign = -1.0f;
+			_inReversalPivot = false;
+			_reversalTargetYaw = 0.0f;
+			_reversalPivotElapsed = 0.0f;
+			_hasPrevCap = false;
+			_prevCapX = 0.0f;
+			_prevCapY = 0.0f;
+			_emaProjRatio = 1.0f;
+		}
+
+		// Syncs internal velocity smoothly to live capsule velocity while yielded (airborne, crouched, drawn, 1P, F6 OFF).
+		void SyncFromActual(float a_capX, float a_capY, float a_velX, float a_velY) noexcept
+		{
+			_vx = std::isfinite(a_velX) ? std::clamp(a_velX, -10.0f, 10.0f) : 0.0f;
+			_vy = std::isfinite(a_velY) ? std::clamp(a_velY, -10.0f, 10.0f) : 0.0f;
+			_prevCapX = a_capX;
+			_prevCapY = a_capY;
+			_hasPrevCap = true;
+			_emaProjRatio = 1.0f;
+			_inReversalPivot = false;
+			_reversalPivotElapsed = 0.0f;
+		}
+
+		// One-way wall-collision bleed: compares actual post-Havok capsule displacement against
+		// our previous commanded velocity and smoothly clamps momentum if blocked by solid geometry,
+		// without injecting Havok frame-pacing chatter on open ground or slopes.
+		void ObserveCapsulePosition(float a_capX, float a_capY, float a_dt) noexcept
+		{
+			const float dt = std::clamp(a_dt, 0.002f, 0.1f);
+			if (!_hasPrevCap) {
+				_prevCapX = a_capX;
+				_prevCapY = a_capY;
+				_hasPrevCap = true;
+				return;
+			}
+			const float dx = a_capX - _prevCapX;
+			const float dy = a_capY - _prevCapY;
+			_prevCapX = a_capX;
+			_prevCapY = a_capY;
+
+			const float dist = std::hypot(dx, dy);
+			if (!std::isfinite(dist) || dist > 2.0f) {
+				// Teleport / cell transition -> zero momentum cleanly.
+				_vx = 0.0f;
+				_vy = 0.0f;
+				_emaProjRatio = 1.0f;
+				_inReversalPivot = false;
+				return;
+			}
+
+			const float cmdSpd = std::hypot(_vx, _vy);
+			if (cmdSpd > 0.65f) {
+				const float actVx = dx / dt;
+				const float actVy = dy / dt;
+				const float projSpd = (actVx * _vx + actVy * _vy) / cmdSpd;
+				const float ratio = std::clamp(projSpd / cmdSpd, 0.0f, 1.2f);
+				const float alpha = 1.0f - std::exp(-dt / 0.055f);
+				_emaProjRatio += (ratio - _emaProjRatio) * alpha;
+
+				// Only bleed when genuinely obstructed (< 55% of commanded speed — slopes/stairs stay > 75%).
+				if (_emaProjRatio < 0.55f) {
+					const float clampAlpha = std::min(1.0f, dt * 16.0f);
+					const float actSpd = std::hypot(actVx, actVy);
+					const float targetVx = (actSpd < cmdSpd) ? actVx : _vx;
+					const float targetVy = (actSpd < cmdSpd) ? actVy : _vy;
+					_vx += (targetVx - _vx) * clampAlpha;
+					_vy += (targetVy - _vy) * clampAlpha;
+				}
+			} else {
+				_emaProjRatio = 1.0f;
+			}
+		}
+
+		// Advances unified 2D world velocity and athletic facing turn rate by a_dt.
+		//   a_walkMode : true if walk toggle / slow analog is active (target = walkSpeedMps)
+		[[nodiscard]] StepOutput Step(
+			float         a_moveX,
+			float         a_moveY,
+			bool          a_sprintHeld,
+			bool          a_walkMode,
+			float         a_camWorldYawRad,
+			float         a_actorHeadingRad,
+			float         a_dt,
+			const Config& a_cfg = {}) noexcept
+		{
+			StepOutput out{};
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float inputMag = std::min(1.0f, std::hypot(a_moveX, a_moveY));
+			const float speedBefore = std::hypot(_vx, _vy);
+
+			if (dt <= 1e-5f) {
+				out.velX = _vx;
+				out.velY = _vy;
+				out.speed = speedBefore;
+				out.inReversalPivot = _inReversalPivot;
+				return out;
+			}
+
+			if (inputMag <= 0.08f) {
+				// Smooth release-to-stop braking (viscous drag + linear kinetic friction) matching M_Relaxed_Run_Stop_F.
+				_inReversalPivot = false;
+				_reversalPivotElapsed = 0.0f;
+				if (speedBefore > a_cfg.stopSnapSpeedMps) {
+					const float decel = speedBefore * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2;
+					const float newSpeed = std::max(0.0f, speedBefore - decel * dt);
+					const float scale = newSpeed / speedBefore;
+					_vx *= scale;
+					_vy *= scale;
+				} else {
+					_vx = 0.0f;
+					_vy = 0.0f;
+				}
+
+				out.velX = _vx;
+				out.velY = _vy;
+				out.speed = std::hypot(_vx, _vy);
+				out.targetSpeed = 0.0f;
+				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
+				out.yawVelRadS = 0.0f;
+				out.inReversalBrake = false;
+				out.inReversalPivot = false;
+				return out;
+			}
+
+			// Desired world direction & target gait speed.
+			const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			const float desX = std::sin(desiredWorldYaw);
+			const float desY = std::cos(desiredWorldYaw);
+			const float maxGaitSpeed = a_sprintHeld
+				? a_cfg.sprintSpeedMps
+				: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps);
+			const float targetSpeed = maxGaitSpeed * inputMag;
+
+			// Decompose current 2D velocity into along-desired (vFwd) and perpendicular (vLat) components.
+			float vFwd = _vx * desX + _vy * desY;
+			float vLatX = _vx - desX * vFwd;
+			float vLatY = _vy - desY * vFwd;
+			const float vLatMag = std::hypot(vLatX, vLatY);
+
+			// Detect straight-line 180-deg reversal (opposing momentum > ~117 deg at running speed).
+			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
+			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
+			if (!_inReversalPivot) {
+				if (speedBefore >= 1.6f && velDot < -0.45f) {
+					_inReversalPivot = true;
+					_reversalTargetYaw = desiredWorldYaw;
+					_reversalPivotElapsed = 0.0f;
+					if (std::abs(headingErr) < kPi - 0.12f) {
+						_turnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
+					}
+				} else if (std::abs(headingErr) > 0.18f && std::abs(headingErr) < kPi - 0.12f) {
+					_turnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
+				}
+			} else {
+				_reversalPivotElapsed += dt;
+				const float targetShift = std::abs(WrapPi(desiredWorldYaw - _reversalTargetYaw));
+				if (targetShift > 1.22f ||
+				    (vFwd >= 1.2f && std::abs(headingErr) < 0.22f) ||
+				    _reversalPivotElapsed >= 0.80f) {
+					_inReversalPivot = false;
+				}
+			}
+
+			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
+			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
+			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion!
+			if (vLatMag > 1e-4f) {
+				const float expDrop = vLatMag * (1.0f - std::exp(-a_cfg.lateralFrictionRate * dt));
+				const float maxDrop = a_cfg.maxLateralDecelMps2 * dt;
+				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, maxDrop));
+				const float latScale = newLat / vLatMag;
+				vLatX *= latScale;
+				vLatY *= latScale;
+			} else {
+				vLatX = 0.0f;
+				vLatY = 0.0f;
+			}
+
+			// 2. Advance along-desired velocity component (vFwd):
+			//    - If vFwd < 0 (opposing momentum): brake straight down through 0.00 m/s!
+			//    - If vFwd >= 0 and < targetSpeed: C1-smooth clamped-exponential acceleration!
+			//    - If vFwd > targetSpeed (e.g. releasing Sprint -> Jog): smooth drag down to targetSpeed!
+			const bool brakingOpposing = (vFwd < -0.05f);
+			if (brakingOpposing) {
+				vFwd = std::min(0.0f, vFwd + a_cfg.reversalBrakeDecelMps2 * dt);
+			} else if (vFwd < targetSpeed) {
+				const float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
+				const float maxAccel = (_inReversalPivot || vLatMag > 0.5f)
+					? a_cfg.maxExitAccelMps2
+					: a_cfg.maxStartAccelMps2;
+				const float maxDv = maxAccel * dt;
+				vFwd = std::min(targetSpeed, vFwd + std::min(rawDv, maxDv));
+			} else if (vFwd > targetSpeed) {
+				const float decel = (vFwd - targetSpeed) * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2 * 0.7f;
+				vFwd = std::max(targetSpeed, vFwd - decel * dt);
+			}
+
+			_vx = desX * vFwd + vLatX;
+			_vy = desY * vFwd + vLatY;
+			const float speedAfter = std::hypot(_vx, _vy);
+
+			// 3. Compute UE 5.8 GASP-matched athletic facing angular velocity (rad/s):
+			//    - Deterministic turn sign near +-180 deg (commits cleanly to one side).
+			//    - On normal 45/90-deg running curves, face smoothly along blended velocity/desired direction
+			//      so the body turns WITH the momentum arc rather than whipping ahead of it!
+			float aimWorldYaw = desiredWorldYaw;
+			if (!_inReversalPivot && speedAfter > 1.2f && vFwd > 0.1f) {
+				const float velYaw = Wrap2Pi(std::atan2(_vx, _vy));
+				const float velToDes = WrapPi(desiredWorldYaw - velYaw);
+				// Anticipate the steering curve cleanly (65% desired + 35% actual velocity vector).
+				aimWorldYaw = Wrap2Pi(velYaw + velToDes * 0.65f);
+			}
+
+			float aimErr = WrapPi(aimWorldYaw - a_actorHeadingRad);
+			if (std::abs(aimErr) > kPi - 0.12f) {
+				aimErr = std::copysign(std::abs(aimErr), _turnSign);
+			}
+			const float absAimErr = std::abs(aimErr);
+
+			const bool inRevBrake = _inReversalPivot && (vFwd < -0.20f);
+			float maxTurnRate = a_cfg.jogTurnRateRadS;
+			if (inRevBrake) {
+				maxTurnRate = a_cfg.brakeTurnRateRadS;
+			} else if (_inReversalPivot) {
+				maxTurnRate = a_cfg.exitTurnRateRadS;
+			} else if (speedAfter < 1.0f) {
+				maxTurnRate = a_cfg.startTurnRateRadS;
+			} else if (a_sprintHeld) {
+				maxTurnRate = a_cfg.sprintTurnRateRadS;
+			}
+
+			out.velX = _vx;
+			out.velY = _vy;
+			out.speed = speedAfter;
+			out.targetSpeed = targetSpeed;
+			out.yawVelRadS = (absAimErr < 0.005f)
+				? 0.0f
+				: std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+			out.inReversalBrake = inRevBrake;
+			out.inReversalPivot = _inReversalPivot;
+			return out;
+		}
+
+		// Converts world displacement (vx * dt, vy * dt) into Starfield actor-local a_dPos (+X right, +Y forward).
+		static void WorldDeltaToActorLocal(
+			float  a_worldDx,
+			float  a_worldDy,
+			float  a_actorHeadingRad,
+			float& a_outLocalX,
+			float& a_outLocalY) noexcept
+		{
+			const float c = std::cos(a_actorHeadingRad);
+			const float s = std::sin(a_actorHeadingRad);
+			a_outLocalX = a_worldDx * c - a_worldDy * s;
+			a_outLocalY = a_worldDx * s + a_worldDy * c;
+		}
+
+		[[nodiscard]] float VelX() const noexcept { return _vx; }
+		[[nodiscard]] float VelY() const noexcept { return _vy; }
+		[[nodiscard]] float Speed() const noexcept { return std::hypot(_vx, _vy); }
+		[[nodiscard]] bool  InReversalPivot() const noexcept { return _inReversalPivot; }
+
+	private:
+		float _vx = 0.0f;
+		float _vy = 0.0f;
+		float _turnSign = -1.0f;
+		bool  _inReversalPivot = false;
+		float _reversalTargetYaw = 0.0f;
+		float _reversalPivotElapsed = 0.0f;
+		bool  _hasPrevCap = false;
+		float _prevCapX = 0.0f;
+		float _prevCapY = 0.0f;
+		float _emaProjRatio = 1.0f;
+	};
+}

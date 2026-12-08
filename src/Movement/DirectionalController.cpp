@@ -1,17 +1,28 @@
 #include "Movement/DirectionalController.h"
 
 #include "Input/InputObserver.h"
+#include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/SmoothMover.h"
 #include "State/InterOp.h"
 
 #include "RE/M/Main.h"
+#include "RE/N/NiNode.h"
+#include "RE/N/NiUpdateData.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
 #include "REL/THook.h"
 
+#include <Windows.h>
+#ifdef ERROR
+#undef ERROR
+#endif
+
+#include <array>
 #include <atomic>
-#include <chrono>
 #include <cmath>
+#include <cstring>
+#include <intrin.h>
 #include <mutex>
 #include <optional>
 
@@ -20,9 +31,25 @@ namespace OSF::Locomotion::Movement
 	namespace
 	{
 		// Verified 1.16.244.0 IDs & offsets (static-proven via versionlib-1-16-244-0.bin + exe_query).
+		//
+		// Starfield 1.16.244.0 contains a complete native 360-degree camera-relative orient-to-movement
+		// subsystem gated by Actor::IsUsingScreenSpaceMovement (0x141926970), which checks:
+		//   - not first-person
+		//   - weapon holstered (weaponState not in {2..5}) and not in combat/aim
+		//   - bUseScreenSpaceMovement:Controls Setting bool at AddressLib ID 923352 (0x145f44850) + 0x08.
+		// When enabled, all 15 engine sites cooperate natively:
+		//   - ThirdPersonState decouples freeRotationX (world camera yaw) from player->data.angle.z
+		//   - PlayerControls::GetMovementInput (0x1412c91b0) computes camera-relative desired heading
+		//     and angular velocity while keeping local movement forward and never turning on mouse orbit
+		//   - MovementHandlerAgentPlayerControls converges Havok capsule yaw cleanly
+		//   - Drawing a weapon or switching to 1st person natively reverts to crosshair-aligned control.
+		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };  // RVA 0x5f44850
+		constexpr std::ptrdiff_t kSettingBoolValueOffset = 0x08;
+		constexpr std::ptrdiff_t kSettingNamePtrOffset = 0x18;
+		constexpr const char*    kExpectedSettingName = "bUseScreenSpaceMovement:Controls";
+
 		constexpr REL::ID        kThirdPersonStateVtbl{ 459751 };
 		constexpr std::size_t    kThirdPersonUpdateSlot = 12;
-		constexpr std::size_t    kThirdPersonIsFreeRotSlot = 22;
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpFreeRotXOffset = 0x1E4;
 		constexpr std::ptrdiff_t kTpTargetYawOffset = 0x22C;
@@ -31,69 +58,144 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kTpFreeRotEnabledOffset = 0x288;
 		constexpr std::ptrdiff_t kTpPrevFreeRotEnabledOffset = 0x289;
 
-		constexpr REL::ID        kMovementHandlerVtbl{ 433596 };
-		constexpr std::size_t    kMovementHandlerUpdateSlot = 10;
-		constexpr std::ptrdiff_t kMovementHandlerDataOffset = 0x40;
+		// PlayerCharacter primary vtable (RVA 0x4cbc448, ID 452447, COL subobject offset 0),
+		// slot 382 (+0xBF0) = ShouldTurnWithCamera (0x141a338b0, ID 102676).
+		// Even with bUseScreenSpaceMovement:Controls = 1, ShouldTurnWithCamera returns true whenever
+		// mouse look is active without vanity-cam held ([PlayerControls+0x220]+0x58 && ![+0xB2]).
+		// When ShouldTurnWithCamera is true:
+		//   1. ThirdPersonState::HandleLookInput (0x141e9a71a, virtual) zeroes freeRotX every frame
+		//      so the camera cannot orbit.
+		//   2. PlayerCharacter::FilterMovementData (0x141a64a34, direct CALL5) reads PlayerControls+0x64
+		//      (mouse look) to turn the player in place and snaps heading to currentYaw on WASD.
+		//   3. PlayerCharacter+0x6A0 slot 4 (0x141a65155, direct CALL5) returns false, disabling
+		//      MovementHandlerAgentPlayerControls smooth screen-space yaw convergence.
+		//   4. YawRateHelper (0x141a3bdc0, direct CALL5) & camera node update (0x141e8753f, direct CALL5)
+		//      treat the player as camera-locked.
+		// Returning false from ShouldTurnWithCamera while holstered in 3rd person lets all 15
+		// bUseScreenSpaceMovement engine paths operate cleanly end-to-end.
+		constexpr REL::ID        kPlayerCharacterVtbl{ 452447 };
+		constexpr std::size_t    kPlayerShouldTurnWithCameraSlot = 382;
+		constexpr REL::ID        kShouldTurnWithCameraId{ 102676 };  // RVA 0x1a338b0
 
-		// Primary PlayerCharacter vtable (RVA 0x4cbc448, COL subobject offset 0).
-		// Slot 382 (+0xBF0, 0x141a338b0, ID 102676): ShouldTurnWithCamera().
-		// Virtual callers: ThirdPersonState::HandleLookInput (zeroes freeRotationX),
-		// IMovementPlayerControlsFilter, ApplyMovementDelta, and +0xF0 IMovementState thunk.
-		// Direct CALL5 callers:
-		//   - PlayerCharacter::FilterMovementData (ID 102905, 0x141a64700) + 0x334 (0x141a64a34)
-		//   - PlayerCharacter yaw-rate helper (ID 102708, 0x141a3bda0) + 0x20 (0x141a3bdc0)
-		//
+		constexpr REL::ID        kFilterMovementDataId{ 102905 };    // RVA 0x1a64700
+		constexpr std::ptrdiff_t kFilterShouldTurnCallOff = 0x334;   // 0x141a64a34
+
+		constexpr REL::ID        kSmoothScreenSpaceTurnId{ 102908 }; // RVA 0x1a65130 (vtbl 452435 slot 4)
+		constexpr std::ptrdiff_t kSmoothTurnShouldTurnCallOff = 0x25;// 0x141a65155
+
+		constexpr REL::ID        kYawRateHelperId{ 102708 };         // RVA 0x1a3bda0
+		constexpr std::ptrdiff_t kYawRateShouldTurnCallOff = 0x20;   // 0x141a3bdc0
+
+		constexpr REL::ID        kTpCameraNodeUpdateId{ 113343 };    // RVA 0x1e86cd0
+		constexpr std::ptrdiff_t kTpCamNodeShouldTurnCallOff = 0x86f;// 0x141e8753f
+
+		// PlayerCharacter::UpdateGraphVariables (RVA 0x1a3ce80, ID 102724) + 0x253 -> 0x141a3d0d3:
+		// Direct CALL5 to ShouldTurnWithCamera (0x141a338b0). Feeds the result into SetGraphVariableBool
+		// (0x141a3d668); when true, Havok's locomotion graph rotates extracted root motion (anim dPos)
+		// by camYaw - head so WASD moves along camYaw instead of character heading!
+		constexpr REL::ID        kGraphVarsUpdateId{ 102724 };       // RVA 0x1a3ce80
+		constexpr std::ptrdiff_t kGraphVarsShouldTurnCallOff = 0x253;// 0x141a3d0d3
+		// SetGraphVariableFloat (RVA 0xf0a450, ID 73225):
+		//   ID 102724 + 0x837 (0x141a3d6b7) writes "LookHeadingOffset" = WrapPi(camYaw - head)
+		//   ID 102724 + 0x85B (0x141a3d6db) writes "LookHeading"       = WrapPi(camYaw)
+		// When LookHeadingOffset != 0, Starfield's Havok locomotion graph rotates extracted root motion
+		// (BSTransformDeltaEvent.deltaPos) by LookHeadingOffset so the capsule moves along camYaw instead
+		// of character heading. Zeroing LookHeadingOffset (and setting LookHeading = WrapPi(head)) while
+		// holstered 360 mode is active keeps Havok root motion aligned with the character's forward heading.
+		constexpr REL::ID        kSetGraphVarFloatId{ 73225 };       // RVA 0xf0a450
+		constexpr std::ptrdiff_t kLookHeadingOffsetCallOff = 0x837;  // 0x141a3d6b7
+		constexpr std::ptrdiff_t kLookHeadingCallOff = 0x85B;        // 0x141a3d6db
+		constexpr std::ptrdiff_t kActorGraphHolderOffset = 0x60;
+
+		// ApplyMovement (0x1412b0170, ID 82091) + 0x4A4 -> 0x1412b0614: `call qword ptr [rax + 0xbf0]`.
+		// During vanilla Idle -> Run_Start (~0.9s), the behavior graph sets actor flag 0x800; if this
+		// call site sees ShouldTurnWithCamera() == false (r12b = 0), ApplyMovement zeroes dt * yawVel
+		// (0x1412b0681) and keeps only vanilla Run_Start's 0-yaw root motion. Returning true at THIS
+		// specific call site (0x1412b0614 -> ret 0x1412b061a) tells ApplyMovement to apply
+		// MovementController.angVel (0 when standing still, ±9.6 rad/s when turning) from frame 1.
+		constexpr REL::ID        kApplyMovementId{ 82091 };          // RVA 0x12b0170
+		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (FF 90 F0 0B 00 00)
+
+		// PlayerCharacter + 0x38 BSTEventSink<BSTransformDeltaEvent> (RVA 0x4cbc418, ID 452443,
+		// COL +0x38, slot 1 = ApplyMovement) and MovementPostUpdateArbiter + 0x20 (RVA 0x4d938e0,
+		// ID 478990, COL +0x20, slot 1 = SetDelta):
+		// Used to eliminate the wide sideways U-turn arc during sharp 180-deg W->S reversals while
+		// keeping Havok's DirectionSmoothed at 0 deg (zero post-turn overshoot).
+		constexpr REL::ID        kPlayerApplyMoveVtbl{ 452443 };     // RVA 0x4cbc418 (COL +0x38)
+		constexpr REL::ID        kArbiterSetDeltaVtbl{ 478990 };     // RVA 0x4d938e0 (COL +0x20)
+		constexpr std::ptrdiff_t kPlayerApplyMoveSubobjOffset = 0x38;
+
 		// PlayerCharacter + 0x6A0 IMovementPlayerControlsFilter vtable (RVA 0x4cbbcd0, ID 452435,
-		// COL subobject offset 0x6A0), slot 1 = FilterMovementData (0x141a64700, ID 102905):
-		//   void FilterMovementData(void* thisPlus6A0, const void* inData, void* outData, float dt)
-		//   [outData + 0x18] is float yawAngularVelocity (rad/s) fed directly into ApplyMovement ->
-		//   Havok character controller. Overwriting [outData + 0x18] post-call both suppresses
-		//   mouse-orbit yaw leak AND drives Havok's capsule rotation natively without snap-back!
-		constexpr REL::ID        kPlayerCharacterPrimaryVtbl{ 452447 };
-		constexpr std::size_t    kPlayerShouldTurnWithCamSlot = 0xBF0 / 8;  // 382
-		constexpr REL::ID        kPlayerShouldTurnWithCamFnId{ 102676 };
-		constexpr REL::ID        kPlayerFilterMovementDataId{ 102905 };
-		constexpr std::ptrdiff_t kFilterMovementDataTurnCallOff = 0x334;
-		constexpr REL::ID        kPlayerYawRateHelperId{ 102708 };
-		constexpr std::ptrdiff_t kYawRateHelperTurnCallOff = 0x20;
+		// COL subobject offset 0x6A0):
+		//   slot 1 (+0x08) = FilterMovementData (0x141a64700, ID 102905): reversal braking speed scale.
+		//   slot 2 (+0x10) = CanPickStartOrTurnIdle (0x141a650d0): gates MovementHandlerAgentPlayerControls
+		//                    0x14068d0ae -> 0x14068d910 (bDoPlayerControlsPickIdle:Controls). Returning false
+		//                    while holstered 360-deg mode is active prevents vanilla PickIdle from locking
+		//                    r15b=1 and bypassing outData.yawVel during 180-deg pivots.
 		constexpr REL::ID        kPlayerFilterVtbl{ 452435 };
 		constexpr std::size_t    kPlayerFilterMovementDataSlot = 1;
+		constexpr std::size_t    kPlayerFilterCanPickIdleSlot = 2;
 		constexpr std::ptrdiff_t kPlayerFilterSubobjectOffset = 0x6A0;
-		constexpr std::ptrdiff_t kMovementOutputYawVelOffset = 0x18;
+		constexpr std::ptrdiff_t kMovementOutputAngVelZOffset = 0x18;
+		constexpr std::ptrdiff_t kMovementOutputSpeedOffset = 0x30;
 
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
-		constexpr REL::ID        kSetAngleFieldInternalId{ 63405 };
 
 		using TpUpdate_t = void(void*, void*);
-		using TpIsFreeRot_t = bool(void*);
-		using MoveHandlerUpdate_t = void(void*);
-		using PlayerShouldTurnWithCam_t = bool(RE::Actor*);
+		using ShouldTurnWithCamera_t = bool(void*);
 		using FilterMovementData_t = void(void*, const void*, void*, float);
-		using SetAngleInternal_t = void(RE::TESObjectREFR*, const RE::NiPoint3&);
+		using FilterCanPickIdle_t = bool(void*);
+		using SetGraphVarFloat_t = bool(void*, const void*, float, bool);
+		using ApplyMovement_t = std::uint64_t(void*, void*);
+		using ArbiterSetDelta_t = void(void*, float*, const float*);
 
-		std::optional<REL::THookVFT<TpUpdate_t>>                g_tpUpdateHook;
-		std::optional<REL::THookVFT<TpIsFreeRot_t>>             g_tpIsFreeRotHook;
-		std::optional<REL::THookVFT<MoveHandlerUpdate_t>>       g_moveUpdateHook;
-		std::optional<REL::THookVFT<PlayerShouldTurnWithCam_t>> g_playerTurnWithCamVftHook;
-		std::optional<REL::THook<PlayerShouldTurnWithCam_t>>    g_filterMoveTurnCallHook;
-		std::optional<REL::THook<PlayerShouldTurnWithCam_t>>    g_yawRateTurnCallHook;
-		std::optional<REL::THookVFT<FilterMovementData_t>>      g_filterMoveVftHook;
-		std::atomic_bool                                        g_loggedFilterActive{ false };
+		std::optional<REL::THookVFT<TpUpdate_t>>             g_tpUpdateHook;
+		std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> g_shouldTurnVftHook;
+		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnFilterCallHook;
+		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnSmoothCallHook;
+		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnYawRateCallHook;
+		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnCamNodeCallHook;
+		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnGraphVarsCallHook;
+		std::optional<REL::THook<SetGraphVarFloat_t>>        g_lookHeadingOffsetCallHook;
+		std::optional<REL::THook<SetGraphVarFloat_t>>        g_lookHeadingCallHook;
+		std::optional<REL::THookVFT<FilterMovementData_t>>   g_filterMoveVftHook;
+		std::optional<REL::THookVFT<FilterCanPickIdle_t>>    g_filterCanPickIdleVftHook;
+		std::optional<REL::THookVFT<ApplyMovement_t>>        g_applyMoveVftHook;
+		std::optional<REL::THookVFT<ArbiterSetDelta_t>>      g_arbiterSetDeltaVftHook;
+		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
+		thread_local bool                                    t_inPlayerApplyMove = false;
 
-		std::atomic_bool  g_rawLayoutSupported{ false };
-		std::atomic_bool  g_enabled{ false };
-		std::atomic_bool  g_active{ false };
-		std::atomic_bool  g_inReversalBrake{ false };
+		std::atomic_bool   g_rawLayoutSupported{ false };
+		std::atomic_bool   g_settingVerified{ false };
+		std::atomic_bool   g_enabled{ false };
+		std::atomic_bool   g_active{ false };
+		std::atomic_bool   g_smoothMoverAllowed{ false };
+		std::atomic_bool   g_smoothValid{ false };
+		std::atomic_bool   g_walkMode{ false };
+		std::atomic_bool   g_inReversalBrake{ false };
+		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_velX{ 0.0f };
 		std::atomic<float> g_velY{ 0.0f };
+		std::atomic<float> g_cmdVelX{ 0.0f };
+		std::atomic<float> g_cmdVelY{ 0.0f };
+		std::atomic<float> g_cmdSpeed{ 0.0f };
 		std::atomic<float> g_camWorldYaw{ 0.0f };
 		std::atomic_bool   g_hasCamWorldYaw{ false };
-		std::atomic<float> g_lastBrakeScale{ 1.0f };
 		std::atomic<float> g_lastHeading{ 0.0f };
+		std::atomic<float> g_lastFilterDt{ 1.0f / 60.0f };
 
-		std::mutex      g_stateLock;
-		DirectionalMath g_math;
-		bool            g_wasActive = false;
+		std::mutex             g_stateLock;
+		DirectionalMath        g_math;
+		SmoothMover            g_smoothMover;
+		CameraSpringController g_cameraSpring;
+		std::int64_t           g_lastCamQpc = 0;
+		double                 g_qpcInvFreq = 0.0;
+		std::array<float, 4>   g_camDtRing{ 1.0f / 60.0f, 1.0f / 60.0f, 1.0f / 60.0f, 1.0f / 60.0f };
+		std::size_t            g_camDtCount = 0;
+		std::size_t            g_camDtHead = 0;
+		bool                   g_wasScreenSpaceApplied = false;
+		bool                   g_wasHolsteredIn3P = false;
+		bool                   g_wasSmoothDriving = false;
 
 		bool HasVtableSubobjectOffset(REL::ID a_id, std::uint32_t a_expectedOffset) noexcept
 		{
@@ -102,9 +204,120 @@ namespace OSF::Locomotion::Movement
 			return locator && locator[1] == a_expectedOffset;
 		}
 
-		bool IsPrimaryVtable(REL::ID a_id) noexcept
+		bool IsCall5To(std::uintptr_t a_callSite, std::uintptr_t a_expectedTarget) noexcept
 		{
-			return HasVtableSubobjectOffset(a_id, 0);
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_callSite);
+			if (bytes[0] != 0xE8) {
+				return false;
+			}
+			std::int32_t rel = 0;
+			std::memcpy(&rel, bytes + 1, sizeof(rel));
+			const auto actualTarget = static_cast<std::uintptr_t>(
+				static_cast<std::intptr_t>(a_callSite + 5) + static_cast<std::intptr_t>(rel));
+			return actualTarget == a_expectedTarget;
+		}
+
+		bool ShouldSuppressPlayerTurnWithCamera(const void* a_actor) noexcept
+		{
+			if (!g_active.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			return player && a_actor == static_cast<const void*>(player);
+		}
+
+		bool Hook_ShouldTurnWithCamera_VFT(void* a_actor)
+		{
+			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				if (g_applyMoveShouldTurnRetAddr != 0 &&
+					reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == g_applyMoveShouldTurnRetAddr) {
+					return true;
+				}
+				return false;
+			}
+			return (*g_shouldTurnVftHook)(a_actor);
+		}
+
+		bool Hook_ShouldTurnWithCamera_FilterCall(void* a_actor)
+		{
+			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				return false;
+			}
+			return (*g_shouldTurnFilterCallHook)(a_actor);
+		}
+
+		bool Hook_ShouldTurnWithCamera_SmoothCall(void* a_actor)
+		{
+			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				return false;
+			}
+			return (*g_shouldTurnSmoothCallHook)(a_actor);
+		}
+
+		bool Hook_ShouldTurnWithCamera_YawRateCall(void* a_actor)
+		{
+			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				return false;
+			}
+			return (*g_shouldTurnYawRateCallHook)(a_actor);
+		}
+
+		bool Hook_ShouldTurnWithCamera_CamNodeCall(void* a_actor)
+		{
+			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				return false;
+			}
+			return (*g_shouldTurnCamNodeCallHook)(a_actor);
+		}
+
+		bool Hook_ShouldTurnWithCamera_GraphVarsCall(void* a_actor)
+		{
+			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				return false;
+			}
+			return (*g_shouldTurnGraphVarsCallHook)(a_actor);
+		}
+
+		bool Hook_SetLookHeadingOffset(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
+		{
+			if (a_graphHolder && g_active.load(std::memory_order_relaxed)) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
+				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
+					return (*g_lookHeadingOffsetCallHook)(a_graphHolder, a_varName, 0.0f, a_flag);
+				}
+			}
+			return (*g_lookHeadingOffsetCallHook)(a_graphHolder, a_varName, a_value, a_flag);
+		}
+
+		bool Hook_SetLookHeading(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
+		{
+			if (a_graphHolder && g_active.load(std::memory_order_relaxed)) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
+				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
+					return (*g_lookHeadingCallHook)(a_graphHolder, a_varName, WrapPi(player->data.angle.z), a_flag);
+				}
+			}
+			return (*g_lookHeadingCallHook)(a_graphHolder, a_varName, a_value, a_flag);
+		}
+
+		bool VerifyScreenSpaceSetting() noexcept
+		{
+			const auto  addr = REL::Relocation<std::uintptr_t>{ kScreenSpaceSettingId }.address();
+			const auto* bytes = reinterpret_cast<const std::byte*>(addr);
+			const auto* name = *reinterpret_cast<const char* const*>(bytes + kSettingNamePtrOffset);
+			return name && std::strcmp(name, kExpectedSettingName) == 0;
+		}
+
+		void WriteScreenSpaceSetting(bool a_enable) noexcept
+		{
+			if (!g_settingVerified.load(std::memory_order_relaxed)) {
+				return;
+			}
+			const auto addr = REL::Relocation<std::uintptr_t>{ kScreenSpaceSettingId }.address();
+			auto*      valPtr = reinterpret_cast<std::uint8_t*>(addr + kSettingBoolValueOffset);
+			*valPtr = a_enable ? 1u : 0u;
 		}
 
 		bool IsValidThirdPersonState(const void* a_tp) noexcept
@@ -118,135 +331,13 @@ namespace OSF::Locomotion::Movement
 			return stateId == RE::CameraState::kThirdPerson;
 		}
 
-		void SetPlayerHeading(RE::PlayerCharacter* a_player, float a_newHeadingRad) noexcept
+		bool IsPlayerHolstered(const RE::PlayerCharacter* a_player, const Input::Snapshot& a_input) noexcept
 		{
-			if (!a_player) return;
-			static REL::Relocation<SetAngleInternal_t*> setAngle{ kSetAngleFieldInternalId };
-			const RE::NiPoint3 angles{ a_player->data.angle.x, a_player->data.angle.y, Wrap2Pi(a_newHeadingRad) };
-			setAngle(a_player, angles);
-		}
-
-		bool ShouldBeActive(RE::PlayerCharacter* a_player, const Input::Snapshot& a_input, bool& a_outWeaponYield) noexcept
-		{
-			a_outWeaponYield = false;
-			if (!g_enabled.load(std::memory_order_relaxed) || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				return false;
-			}
 			if (!a_player) return false;
-			if (auto* main = RE::Main::GetSingleton(); main && main->isGameMenuPaused) {
-				return false;
-			}
-			auto* cam = RE::PlayerCamera::GetSingleton();
-			if (!cam || !cam->IsInThirdPerson()) {
-				return false;
-			}
 			const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(
 				reinterpret_cast<const std::byte*>(a_player) + kActorWeaponStateOffset);
 			const std::uint8_t weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
-			if (weaponState != 0 || a_input.drawHeld) {
-				a_outWeaponYield = true;
-				return false;
-			}
-			if (State::InterOp::IsOSFScenePlayingOn(a_player)) {
-				return false;
-			}
-			return true;
-		}
-
-		bool Hook_ThirdPersonIsFreeRotation(void* a_this)
-		{
-			if (g_active.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_this)) {
-				return true;
-			}
-			return (*g_tpIsFreeRotHook)(a_this);
-		}
-
-		bool VerifyCall5Target(REL::ID a_fnId, std::ptrdiff_t a_callOffset, REL::ID a_expectedTargetId) noexcept
-		{
-			const auto callAddr = REL::Relocation<std::uintptr_t>{ a_fnId }.address() + a_callOffset;
-			const auto expected = REL::Relocation<std::uintptr_t>{ a_expectedTargetId }.address();
-			const auto* op = reinterpret_cast<const std::uint8_t*>(callAddr);
-			if (!op || *op != 0xE8) {
-				return false;
-			}
-			const auto rel = *reinterpret_cast<const std::int32_t*>(callAddr + 1);
-			const auto target = static_cast<std::uintptr_t>(static_cast<std::intptr_t>(callAddr + 5) + rel);
-			return target == expected;
-		}
-
-		bool Hook_PlayerShouldTurnWithCameraVft(RE::Actor* a_this)
-		{
-			if (g_active.load(std::memory_order_relaxed) && a_this == RE::PlayerCharacter::GetSingleton()) {
-				return false;
-			}
-			return (*g_playerTurnWithCamVftHook)(a_this);
-		}
-
-		bool Hook_FilterMoveShouldTurnWithCamera(RE::Actor* a_this)
-		{
-			if (g_active.load(std::memory_order_relaxed) && a_this == RE::PlayerCharacter::GetSingleton()) {
-				return false;
-			}
-			return (*g_filterMoveTurnCallHook)(a_this);
-		}
-
-		bool Hook_YawRateShouldTurnWithCamera(RE::Actor* a_this)
-		{
-			if (g_active.load(std::memory_order_relaxed) && a_this == RE::PlayerCharacter::GetSingleton()) {
-				return false;
-			}
-			return (*g_yawRateTurnCallHook)(a_this);
-		}
-
-		void Hook_FilterMovementData(void* a_thisPlus6A0, const void* a_inData, void* a_outData, float a_dt)
-		{
-			(*g_filterMoveVftHook)(a_thisPlus6A0, a_inData, a_outData, a_dt);
-
-			if (!a_thisPlus6A0 || !a_outData || !g_active.load(std::memory_order_relaxed)) {
-				return;
-			}
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player) {
-				return;
-			}
-			const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
-			if (owner != reinterpret_cast<const std::byte*>(player)) {
-				return;
-			}
-
-			auto& outYawVel = *reinterpret_cast<float*>(
-				reinterpret_cast<std::byte*>(a_outData) + kMovementOutputYawVelOffset);
-			const float origYawVel = outYawVel;
-
-			float newYawVel = 0.0f;
-			if (a_dt > 1e-4f && a_dt < 0.25f) {
-				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-				const float camWorldYaw = g_camWorldYaw.load(std::memory_order_relaxed);
-				const float actorHeading = Wrap2Pi(player->data.angle.z);
-				const float vx = g_velX.load(std::memory_order_relaxed);
-				const float vy = g_velY.load(std::memory_order_relaxed);
-
-				std::scoped_lock l{ g_stateLock };
-				const auto step = g_math.Step(
-					input.moveX,
-					input.moveY,
-					input.sprintHeld,
-					camWorldYaw,
-					actorHeading,
-					vx,
-					vy,
-					a_dt);
-				newYawVel = step.deltaHeadingRad / a_dt;
-				g_lastBrakeScale.store(step.brakeScale, std::memory_order_relaxed);
-				g_lastHeading.store(step.newHeadingRad, std::memory_order_relaxed);
-				g_inReversalBrake.store(step.inReversalBrake, std::memory_order_relaxed);
-			}
-			outYawVel = newYawVel;
-
-			if (!g_loggedFilterActive.exchange(true, std::memory_order_relaxed)) {
-				REX::INFO("[Directional] FilterMovementData hook active (dt={:.4f}, origYawVel={:.3f} -> newYawVel={:.3f})",
-					a_dt, origYawVel, newYawVel);
-			}
+			return weaponState == 0 && !a_input.drawHeld;
 		}
 
 		void Hook_ThirdPersonUpdate(void* a_this, void* a_cameraNode)
@@ -266,99 +357,292 @@ namespace OSF::Locomotion::Movement
 			auto& prevFreeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset);
 
 			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-			bool weaponYield = false;
-			const bool wantsActive = ShouldBeActive(player, input, weaponYield);
+			const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+			const bool osfScene = player && State::InterOp::IsOSFScenePlayingOn(player);
+			const bool wantsSettingOn = g_enabled.load(std::memory_order_relaxed) && !osfScene;
+			const bool holstered = player && IsPlayerHolstered(player, input);
+			const bool activeNow = wantsSettingOn && holstered && !paused;
 
 			{
 				std::scoped_lock l{ g_stateLock };
 
-				if (wantsActive && player) {
-					const float actorHeading = Wrap2Pi(player->data.angle.z);
-					// ThirdPersonState::UpdateRotation (0x141e99a4a) ends every frame with
-					// currentYaw (+0x230) = Wrap2Pi(actorHeading + freeRotX) when IsFreeRotationEnabled()
-					// is true, and currentYaw = cameraYaw when false. So currentYaw ALREADY holds the
-					// exact previous-frame camera world yaw — NEVER add freeRotX a second time!
-					const float camWorldYaw = Wrap2Pi(currentYaw);
-
-					if (!g_wasActive) {
-						g_math.Reset();
-						g_wasActive = true;
-					}
-
-					// Player heading is driven natively through Havok via FilterMovementData's yawVel
-					// ([outData + 0x18]). Here we keep camera world yaw (actorHeading + freeRotX) strictly
-					// invariant as Havok turns the character; HandleLookInput inside original Update()
-					// adds this frame's mouse delta to freeRotX, and UpdateRotation() sets
-					// currentYaw = Wrap2Pi(actorHeading + freeRotX) = camWorldYaw + dMouse.
-					freeRotEnabled = 1;
-					prevFreeRotEnabled = 1;
-					targetYaw = actorHeading;
-					currentYaw = actorHeading;
-					freeRotX = WrapPi(camWorldYaw - actorHeading);
-					prevFreeRotX = freeRotX;
-
-					g_active.store(true, std::memory_order_relaxed);
-				} else {
-					if (g_wasActive && player) {
-						// Pop-free handback to vanilla Starfield camera & facing.
+				if (wantsSettingOn != g_wasScreenSpaceApplied) {
+					WriteScreenSpaceSetting(wantsSettingOn);
+					if (!wantsSettingOn) {
+						// Pop-free handback when disabling via F5 or entering an OSF Animation scene.
 						const float camWorldYaw = Wrap2Pi(currentYaw);
-						if (weaponYield) {
-							// Drawing weapon: snap player heading straight to crosshair camera yaw.
-							SetPlayerHeading(player, camWorldYaw);
-						}
-						targetYaw = camWorldYaw;
-						currentYaw = camWorldYaw;
 						freeRotX = 0.0f;
 						prevFreeRotX = 0.0f;
 						freeRotEnabled = 0;
 						prevFreeRotEnabled = 0;
-						g_wasActive = false;
+						targetYaw = camWorldYaw;
+						currentYaw = camWorldYaw;
 						g_math.Reset();
 					}
-					g_active.store(false, std::memory_order_relaxed);
-					g_inReversalBrake.store(false, std::memory_order_relaxed);
-					g_lastBrakeScale.store(1.0f, std::memory_order_relaxed);
+					g_wasScreenSpaceApplied = wantsSettingOn;
 				}
+
+				// When transitioning into holstered 360 mode while already in 3rd person (on load, F5 ON,
+				// or sheathing a weapon), seed freeRotX with the current world camera yaw and mark
+				// prevFreeRotEnabled = 1 so ThirdPersonState::Update (0x141e95818) does not subtract
+				// actorHeading and pop the camera.
+				if (activeNow && (!g_wasHolsteredIn3P || freeRotEnabled == 0)) {
+					const float camWorldYaw = Wrap2Pi(currentYaw);
+					freeRotX = WrapPi(camWorldYaw);
+					prevFreeRotX = freeRotX;
+					freeRotEnabled = 1;
+					prevFreeRotEnabled = 1;
+					targetYaw = 0.0f;
+					currentYaw = 0.0f;
+					g_math.Reset();
+				}
+				g_wasHolsteredIn3P = activeNow;
+			}
+
+			g_active.store(activeNow, std::memory_order_relaxed);
+			if (!activeNow) {
+				g_inReversalBrake.store(false, std::memory_order_relaxed);
+				g_inReversalPivot.store(false, std::memory_order_relaxed);
+				g_smoothValid.store(false, std::memory_order_relaxed);
+				g_walkMode.store(false, std::memory_order_relaxed);
 			}
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
 
-			// After UpdateRotation() finishes, currentYaw (+0x230) holds the exact live camera
-			// world yaw (including this frame's mouse/stick look delta) in both active and standby modes.
-			g_camWorldYaw.store(Wrap2Pi(currentYaw), std::memory_order_relaxed);
+			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
+			// (Wrap2Pi(freeRotX) in screen-space mode, or vanilla camera yaw when disabled).
+			const float postCamWorldYaw = Wrap2Pi(currentYaw);
+			g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 			g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
+
+			// Pass B: UE 5.8 GASP-style spring-damped 3P camera follow (CameraAsset_SandboxCharacter
+			// Forward/Lateral/Vertical damping) on cameraRoot->local.translate ONLY — mouse yaw/pitch
+			// stay 100% crisp zero-lag, wall proximity auto-fades lag to 0, and pauses/teleports snap cleanly.
+			auto* main = RE::Main::GetSingleton();
+			auto* cam = RE::PlayerCamera::GetSingleton();
+			auto* camRoot = cam ? cam->cameraRoot.get() : nullptr;
+			if (camRoot && player && (!main || !main->isGameMenuPaused)) {
+				LARGE_INTEGER nowQpc{};
+				QueryPerformanceCounter(&nowQpc);
+				float camDt = 1.0f / 60.0f;
+				CameraVec3 dampedPos{};
+				bool applyNudge = false;
+				{
+					std::scoped_lock l{ g_stateLock };
+					if (g_qpcInvFreq <= 0.0) {
+						LARGE_INTEGER freq{};
+						QueryPerformanceFrequency(&freq);
+						g_qpcInvFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
+					}
+					if (g_lastCamQpc != 0 && g_qpcInvFreq > 0.0) {
+						const double rawDt = static_cast<double>(nowQpc.QuadPart - g_lastCamQpc) * g_qpcInvFreq;
+						if (rawDt > 0.002 && rawDt < 0.10) {
+							g_camDtRing[g_camDtHead] = static_cast<float>(rawDt);
+							g_camDtHead = (g_camDtHead + 1) % g_camDtRing.size();
+							if (g_camDtCount < g_camDtRing.size()) ++g_camDtCount;
+							float sum = 0.0f;
+							for (std::size_t i = 0; i < g_camDtCount; ++i) sum += g_camDtRing[i];
+							camDt = sum / static_cast<float>(g_camDtCount);
+						} else if (rawDt >= 0.10 && rawDt < 0.25) {
+							camDt = static_cast<float>(rawDt);
+						} else if (rawDt <= 0.002) {
+							camDt = 0.0f;
+						}
+					}
+					g_lastCamQpc = nowQpc.QuadPart;
+
+					const CameraVec3 rawPos{
+						camRoot->local.translate.x,
+						camRoot->local.translate.y,
+						camRoot->local.translate.z
+					};
+					const CameraVec3 playerPos{
+						player->data.location.x,
+						player->data.location.y,
+						player->data.location.z
+					};
+					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(playerPos, rawPos, postCamWorldYaw, activeNow, camDt);
+					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
+					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
+					applyNudge = (diffSq > 1e-8f) &&
+					             std::isfinite(dampedPos.x) && std::isfinite(dampedPos.y) && std::isfinite(dampedPos.z);
+				}
+
+				if (applyNudge) {
+					camRoot->local.translate.x = dampedPos.x;
+					camRoot->local.translate.y = dampedPos.y;
+					camRoot->local.translate.z = dampedPos.z;
+					RE::NiUpdateData ud{};
+					ud.delta = 0.0f;
+					ud.flags = 0;
+					ud.flags2 = 4;
+					ud.flags3 = 0;
+					camRoot->Update(&ud);
+				}
+			}
 		}
 
-		void Hook_MovementHandlerUpdate(void* a_this)
+		std::uint64_t Hook_PlayerApplyMovement(void* a_thisPlus38, void* a_motionData)
 		{
-			(*g_moveUpdateHook)(a_this);
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			const bool isPlayer = player && a_thisPlus38 &&
+				(reinterpret_cast<const std::byte*>(a_thisPlus38) - kPlayerApplyMoveSubobjOffset ==
+				 reinterpret_cast<const std::byte*>(player));
+			if (isPlayer) {
+				t_inPlayerApplyMove = true;
+			}
+			const auto res = (*g_applyMoveVftHook)(a_thisPlus38, a_motionData);
+			if (isPlayer) {
+				t_inPlayerApplyMove = false;
+			}
+			return res;
+		}
 
-			if (!a_this || !g_active.load(std::memory_order_relaxed)) {
+		void Hook_ArbiterSetDelta(void* a_arbiter, float* a_dPos, const float* a_dRot)
+		{
+			if (t_inPlayerApplyMove && a_dPos && a_dRot && g_active.load(std::memory_order_relaxed)) {
+				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				// Never yield SmoothMover on single-frame stair/curb a_dPos[2] bumps — rely on
+				// g_smoothMoverAllowed (which carries native bInJumpState, bIsSneaking, sitSleepState,
+				// and sustained falling) plus direct jump/crouch/activate keys!
+				const bool specialInput = input.jumpHeld || input.crouchHeld || input.activateHeld;
+
+				if (player && !specialInput) {
+					const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+					const bool useSmooth =
+						g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
+						g_smoothValid.load(std::memory_order_relaxed);
+
+					if (useSmooth) {
+						// UE 5.8 SmoothMover: write unified C1 2D world velocity straight into actor-local
+						// horizontal a_dPos[0..1] (0 ms startup lag, smooth 90-deg curves, straight-line
+						// 180-deg braking through 0 m/s, exact 1:1 stop braking, vertical a_dPos[2] untouched!).
+						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
+						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
+						SmoothMover::WorldDeltaToActorLocal(
+							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+					} else {
+						// F5 ON + F6 OFF fallback: align vanilla root motion cleanly along desired 360-deg yaw.
+						const float stepDist = std::hypot(a_dPos[0], a_dPos[1]);
+						const float inputMag = std::hypot(input.moveX, input.moveY);
+						if (inputMag > 0.08f && stepDist > 1e-6f) {
+							const float camWorldYaw = g_camWorldYaw.load(std::memory_order_relaxed);
+							const float desiredWorldYaw = Wrap2Pi(camWorldYaw + std::atan2(input.moveX, input.moveY));
+							const float headingErr = WrapPi(desiredWorldYaw - actorHeading);
+							if (std::abs(headingErr) > 0.005f) {
+								a_dPos[0] = std::sin(headingErr) * stepDist;
+								a_dPos[1] = std::cos(headingErr) * stepDist;
+							}
+						}
+					}
+				}
+			}
+			(*g_arbiterSetDeltaVftHook)(a_arbiter, a_dPos, a_dRot);
+		}
+
+		bool Hook_FilterCanPickIdle(void* a_thisPlus6A0)
+		{
+			if (a_thisPlus6A0 && g_active.load(std::memory_order_relaxed)) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
+				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
+					return false;
+				}
+			}
+			return (*g_filterCanPickIdleVftHook)(a_thisPlus6A0);
+		}
+
+		void Hook_FilterMovementData(void* a_thisPlus6A0, const void* a_inData, void* a_outData, float a_dt)
+		{
+			(*g_filterMoveVftHook)(a_thisPlus6A0, a_inData, a_outData, a_dt);
+
+			if (!a_thisPlus6A0 || !a_outData || !g_active.load(std::memory_order_relaxed)) {
+				return;
+			}
+			if (a_dt <= 1e-4f || a_dt >= 0.25f) {
 				return;
 			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player) return;
-
-			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-			const float rawMag = std::hypot(input.moveX, input.moveY);
-			if (rawMag <= 0.08f) {
+			if (!player) {
+				return;
+			}
+			const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
+			if (owner != reinterpret_cast<const std::byte*>(player)) {
 				return;
 			}
 
-			auto* dataPtr = *reinterpret_cast<std::byte**>(
-				reinterpret_cast<std::byte*>(a_this) + kMovementHandlerDataOffset);
-			if (!dataPtr) return;
-
-			const float camYaw = g_camWorldYaw.load(std::memory_order_relaxed);
+			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+			const float camWorldYaw = g_camWorldYaw.load(std::memory_order_relaxed);
 			const float actorHeading = Wrap2Pi(player->data.angle.z);
-			const float brakeScale = g_lastBrakeScale.load(std::memory_order_relaxed);
+			const float measuredVx = g_velX.load(std::memory_order_relaxed);
+			const float measuredVy = g_velY.load(std::memory_order_relaxed);
+			const float inputMag = std::hypot(input.moveX, input.moveY);
+			g_lastFilterDt.store(a_dt, std::memory_order_relaxed);
 
-			float locX = 0.0f;
-			float locY = 0.0f;
-			RemapCameraInputToActorLocal(input.moveX, input.moveY, actorHeading, camYaw, locX, locY);
+			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
+			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
+			const bool walkMode = (inputMag > 0.08f) && !input.sprintHeld &&
+				(vanillaOutSpeed > 0.35f && vanillaOutSpeed < 2.75f);
+			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
-			*reinterpret_cast<float*>(dataPtr + 0x00) = locX * brakeScale;
-			*reinterpret_cast<float*>(dataPtr + 0x04) = locY * brakeScale;
+			const bool smoothAllowed =
+				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
+				!input.jumpHeld && !input.crouchHeld && !input.activateHeld;
+
+			SmoothMover::StepOutput smoothOut{};
+			{
+				std::scoped_lock l{ g_stateLock };
+				const float capX = player->data.location.x;
+				const float capY = player->data.location.y;
+
+				if (smoothAllowed) {
+					if (!g_wasSmoothDriving) {
+						g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
+					} else {
+						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt);
+					}
+					smoothOut = g_smoothMover.Step(
+						input.moveX,
+						input.moveY,
+						input.sprintHeld,
+						walkMode,
+						camWorldYaw,
+						actorHeading,
+						a_dt);
+					g_wasSmoothDriving = true;
+				} else {
+					g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
+					g_wasSmoothDriving = false;
+
+					const auto step = g_math.Step(
+						input.moveX,
+						input.moveY,
+						input.sprintHeld,
+						camWorldYaw,
+						actorHeading,
+						measuredVx,
+						measuredVy,
+						a_dt);
+					smoothOut.velX = measuredVx;
+					smoothOut.velY = measuredVy;
+					smoothOut.speed = std::hypot(measuredVx, measuredVy);
+					smoothOut.yawVelRadS = (inputMag <= 0.08f) ? 0.0f : (step.deltaHeadingRad / a_dt);
+					smoothOut.inReversalBrake = step.inReversalBrake;
+					smoothOut.inReversalPivot = step.inReversalBrake;
+				}
+			}
+
+			*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
+
+			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
+			g_cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
+			g_cmdSpeed.store(smoothOut.speed, std::memory_order_relaxed);
+			g_smoothValid.store(smoothAllowed, std::memory_order_relaxed);
+			g_lastHeading.store(actorHeading, std::memory_order_relaxed);
+			g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
+			g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
 		}
 	}
 
@@ -376,75 +660,134 @@ namespace OSF::Locomotion::Movement
 	bool DirectionalController::InstallHooks()
 	{
 		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-			REX::WARN("[Directional] Game version != 1.16.244.0 — skipping Phase 3 360-degree hooks");
+			REX::WARN("[Directional] Game version != 1.16.244.0 — skipping Phase 3 360-degree controller");
 			return false;
 		}
+		if (!VerifyScreenSpaceSetting()) {
+			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — refusing Phase 3 activation",
+				kScreenSpaceSettingId.id(), kExpectedSettingName);
+			return false;
+		}
+		g_settingVerified.store(true, std::memory_order_relaxed);
 
-		if (!IsPrimaryVtable(kThirdPersonStateVtbl)) {
+		if (!HasVtableSubobjectOffset(kThirdPersonStateVtbl, 0)) {
 			REX::ERROR("[Directional] AddressLib ID {} is not ThirdPersonState primary vtable — refusing hooks",
 				kThirdPersonStateVtbl.id());
 			return false;
 		}
-		if (!IsPrimaryVtable(kMovementHandlerVtbl)) {
-			REX::ERROR("[Directional] AddressLib ID {} is not PlayerControls::MovementHandler primary vtable — refusing hooks",
-				kMovementHandlerVtbl.id());
-			return false;
-		}
-		if (!IsPrimaryVtable(kPlayerCharacterPrimaryVtbl)) {
+		if (!HasVtableSubobjectOffset(kPlayerCharacterVtbl, 0)) {
 			REX::ERROR("[Directional] AddressLib ID {} is not PlayerCharacter primary vtable — refusing hooks",
-				kPlayerCharacterPrimaryVtbl.id());
+				kPlayerCharacterVtbl.id());
 			return false;
 		}
-
 		if (!HasVtableSubobjectOffset(kPlayerFilterVtbl, static_cast<std::uint32_t>(kPlayerFilterSubobjectOffset))) {
 			REX::ERROR("[Directional] AddressLib ID {} is not PlayerCharacter+0x6A0 IMovementPlayerControlsFilter vtable — refusing hooks",
 				kPlayerFilterVtbl.id());
 			return false;
 		}
-		if (!VerifyCall5Target(kPlayerFilterMovementDataId, kFilterMovementDataTurnCallOff, kPlayerShouldTurnWithCamFnId)) {
-			REX::ERROR("[Directional] CALL5 guard failed at FilterMovementData+0x{:X} — refusing hooks",
-				kFilterMovementDataTurnCallOff);
+		if (!HasVtableSubobjectOffset(kPlayerApplyMoveVtbl, static_cast<std::uint32_t>(kPlayerApplyMoveSubobjOffset)) ||
+			!HasVtableSubobjectOffset(kArbiterSetDeltaVtbl, 0x20u)) {
+			REX::ERROR("[Directional] ApplyMovement/SetDelta vtable COL check failed — refusing hooks");
 			return false;
 		}
-		if (!VerifyCall5Target(kPlayerYawRateHelperId, kYawRateHelperTurnCallOff, kPlayerShouldTurnWithCamFnId)) {
-			REX::ERROR("[Directional] CALL5 guard failed at YawRateHelper+0x{:X} — refusing hooks",
-				kYawRateHelperTurnCallOff);
+		// Verify ApplyMovement virtual call `FF 90 F0 0B 00 00` (call qword ptr [rax + 0xbf0]).
+		const auto applyMoveCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveShouldTurnOff }.address();
+		static constexpr std::uint8_t kExpectedVCallBf0[6] = { 0xFF, 0x90, 0xF0, 0x0B, 0x00, 0x00 };
+		if (std::memcmp(reinterpret_cast<const void*>(applyMoveCallAddr), kExpectedVCallBf0, sizeof(kExpectedVCallBf0)) != 0) {
+			REX::ERROR("[Directional] ApplyMovement + 0x4A4 did not match `call [rax+0xbf0]` — refusing hooks");
+			return false;
+		}
+		g_applyMoveShouldTurnRetAddr = applyMoveCallAddr + sizeof(kExpectedVCallBf0);
+
+		const auto expectedShouldTurn = REL::Relocation<std::uintptr_t>{ kShouldTurnWithCameraId }.address();
+		const auto filterCallAddr = REL::Relocation<std::uintptr_t>{ kFilterMovementDataId, kFilterShouldTurnCallOff }.address();
+		const auto smoothCallAddr = REL::Relocation<std::uintptr_t>{ kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff }.address();
+		const auto yawRateCallAddr = REL::Relocation<std::uintptr_t>{ kYawRateHelperId, kYawRateShouldTurnCallOff }.address();
+		const auto camNodeCallAddr = REL::Relocation<std::uintptr_t>{ kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff }.address();
+		const auto graphVarsCallAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff }.address();
+		const auto expectedSetGvFloat = REL::Relocation<std::uintptr_t>{ kSetGraphVarFloatId }.address();
+		const auto lookHeadingOffAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kLookHeadingOffsetCallOff }.address();
+		const auto lookHeadingAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kLookHeadingCallOff }.address();
+
+		if (!IsCall5To(filterCallAddr, expectedShouldTurn) ||
+			!IsCall5To(smoothCallAddr, expectedShouldTurn) ||
+			!IsCall5To(yawRateCallAddr, expectedShouldTurn) ||
+			!IsCall5To(camNodeCallAddr, expectedShouldTurn) ||
+			!IsCall5To(graphVarsCallAddr, expectedShouldTurn) ||
+			!IsCall5To(lookHeadingOffAddr, expectedSetGvFloat) ||
+			!IsCall5To(lookHeadingAddr, expectedSetGvFloat)) {
+			REX::ERROR("[Directional] Direct CALL5 verification failed — refusing hooks");
 			return false;
 		}
 
 		g_tpUpdateHook.emplace("[Directional] ThirdPersonState::Update",
 			kThirdPersonStateVtbl, kThirdPersonUpdateSlot, &Hook_ThirdPersonUpdate);
-		g_tpIsFreeRotHook.emplace("[Directional] ThirdPersonState::IsFreeRotationEnabled",
-			kThirdPersonStateVtbl, kThirdPersonIsFreeRotSlot, &Hook_ThirdPersonIsFreeRotation);
-		g_moveUpdateHook.emplace("[Directional] PlayerControls::MovementHandler::Update",
-			kMovementHandlerVtbl, kMovementHandlerUpdateSlot, &Hook_MovementHandlerUpdate);
-		g_playerTurnWithCamVftHook.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
-			kPlayerCharacterPrimaryVtbl, kPlayerShouldTurnWithCamSlot, &Hook_PlayerShouldTurnWithCameraVft);
-		g_filterMoveTurnCallHook.emplace("[Directional] FilterMovementData -> ShouldTurnWithCamera",
-			kPlayerFilterMovementDataId, kFilterMovementDataTurnCallOff, &Hook_FilterMoveShouldTurnWithCamera);
-		g_yawRateTurnCallHook.emplace("[Directional] YawRateHelper -> ShouldTurnWithCamera",
-			kPlayerYawRateHelperId, kYawRateHelperTurnCallOff, &Hook_YawRateShouldTurnWithCamera);
+		g_shouldTurnVftHook.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
+			kPlayerCharacterVtbl, kPlayerShouldTurnWithCameraSlot, &Hook_ShouldTurnWithCamera_VFT);
+		g_shouldTurnFilterCallHook.emplace("[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
+			kFilterMovementDataId, kFilterShouldTurnCallOff, &Hook_ShouldTurnWithCamera_FilterCall);
+		g_shouldTurnSmoothCallHook.emplace("[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
+			kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff, &Hook_ShouldTurnWithCamera_SmoothCall);
+		g_shouldTurnYawRateCallHook.emplace("[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
+			kYawRateHelperId, kYawRateShouldTurnCallOff, &Hook_ShouldTurnWithCamera_YawRateCall);
+		g_shouldTurnCamNodeCallHook.emplace("[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
+			kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff, &Hook_ShouldTurnWithCamera_CamNodeCall);
+		g_shouldTurnGraphVarsCallHook.emplace("[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
+			kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff, &Hook_ShouldTurnWithCamera_GraphVarsCall);
+		g_lookHeadingOffsetCallHook.emplace("[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
+			kGraphVarsUpdateId, kLookHeadingOffsetCallOff, &Hook_SetLookHeadingOffset);
+		g_lookHeadingCallHook.emplace("[Directional] SetGraphVarFloat (LookHeading CALL5)",
+			kGraphVarsUpdateId, kLookHeadingCallOff, &Hook_SetLookHeading);
 		g_filterMoveVftHook.emplace("[Directional] PlayerCharacter::FilterMovementData",
 			kPlayerFilterVtbl, kPlayerFilterMovementDataSlot, &Hook_FilterMovementData);
+		g_filterCanPickIdleVftHook.emplace("[Directional] PlayerCharacter::CanPickStartOrTurnIdle",
+			kPlayerFilterVtbl, kPlayerFilterCanPickIdleSlot, &Hook_FilterCanPickIdle);
+		g_applyMoveVftHook.emplace("[Directional] PlayerCharacter::ApplyMovement",
+			kPlayerApplyMoveVtbl, 1, &Hook_PlayerApplyMovement);
+		g_arbiterSetDeltaVftHook.emplace("[Directional] MovementPostUpdateArbiter::SetDelta",
+			kArbiterSetDeltaVtbl, 1, &Hook_ArbiterSetDelta);
 
-		if (!g_filterMoveTurnCallHook->Init() || !g_yawRateTurnCallHook->Init()) {
-			REX::ERROR("[Directional] Failed to initialize CALL5 hooks (trampoline unavailable)");
+		if (!g_shouldTurnFilterCallHook->Init() ||
+			!g_shouldTurnSmoothCallHook->Init() ||
+			!g_shouldTurnYawRateCallHook->Init() ||
+			!g_shouldTurnCamNodeCallHook->Init() ||
+			!g_shouldTurnGraphVarsCallHook->Init() ||
+			!g_lookHeadingOffsetCallHook->Init() ||
+			!g_lookHeadingCallHook->Init()) {
+			REX::ERROR("[Directional] Failed to initialize CALL5 hooks");
 			return false;
 		}
-		if (!g_tpUpdateHook->Enable() || !g_tpIsFreeRotHook->Enable() ||
-			!g_moveUpdateHook->Enable() || !g_playerTurnWithCamVftHook->Enable() ||
-			!g_filterMoveTurnCallHook->Enable() || !g_yawRateTurnCallHook->Enable() ||
-			!g_filterMoveVftHook->Enable()) {
-			REX::ERROR("[Directional] Failed to enable one or more Phase 3 hooks");
+
+		if (!g_tpUpdateHook->Enable() ||
+			!g_shouldTurnVftHook->Enable() ||
+			!g_shouldTurnFilterCallHook->Enable() ||
+			!g_shouldTurnSmoothCallHook->Enable() ||
+			!g_shouldTurnYawRateCallHook->Enable() ||
+			!g_shouldTurnCamNodeCallHook->Enable() ||
+			!g_shouldTurnGraphVarsCallHook->Enable() ||
+			!g_lookHeadingOffsetCallHook->Enable() ||
+			!g_lookHeadingCallHook->Enable() ||
+			!g_filterMoveVftHook->Enable() ||
+			!g_filterCanPickIdleVftHook->Enable() ||
+			!g_applyMoveVftHook->Enable() ||
+			!g_arbiterSetDeltaVftHook->Enable()) {
+			REX::ERROR("[Directional] Failed to enable Phase 3 hooks");
 			return false;
 		}
 
 		const bool stridePresent = State::InterOp::IsStridePresent();
-		g_enabled.store(!stridePresent, std::memory_order_relaxed);
+		const bool enableByDefault = !stridePresent;
+		g_enabled.store(enableByDefault, std::memory_order_relaxed);
+		{
+			std::scoped_lock l{ g_stateLock };
+			WriteScreenSpaceSetting(enableByDefault);
+			g_wasScreenSpaceApplied = enableByDefault;
+		}
+
 		if (stridePresent) {
-			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, built-in 360 mode in STANDBY (disable Stride in MO2 or press F5 to toggle)");
+			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, native 360 mode in STANDBY (disable Stride in MO2 or press F5 to toggle)");
 		} else {
-			REX::INFO("[Directional] Hooks INSTALLED — built-in 360-degree directional movement + reversal braking ACTIVE (F5 to toggle)");
+			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + reversal braking ACTIVE (F5 to toggle)");
 		}
 		return true;
 	}
@@ -478,6 +821,24 @@ namespace OSF::Locomotion::Movement
 		return g_inReversalBrake.load(std::memory_order_relaxed);
 	}
 
+	bool DirectionalController::InReversalPivot() const noexcept
+	{
+		return g_inReversalPivot.load(std::memory_order_relaxed);
+	}
+
+	bool DirectionalController::IsWalkMode() const noexcept
+	{
+		return g_walkMode.load(std::memory_order_relaxed);
+	}
+
+	void DirectionalController::SetSmoothMoverAllowed(bool a_allowed) noexcept
+	{
+		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
+		if (!a_allowed) {
+			g_smoothValid.store(false, std::memory_order_relaxed);
+		}
+	}
+
 	void DirectionalController::UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept
 	{
 		g_velX.store(a_velX, std::memory_order_relaxed);
@@ -497,13 +858,24 @@ namespace OSF::Locomotion::Movement
 	{
 		std::scoped_lock l{ g_stateLock };
 		g_math.Reset();
-		g_wasActive = false;
+		g_smoothMover.Reset();
+		g_cameraSpring.Reset();
+		g_lastCamQpc = 0;
+		g_camDtCount = 0;
+		g_camDtHead = 0;
+		g_wasHolsteredIn3P = false;
+		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);
+		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
+		g_smoothValid.store(false, std::memory_order_relaxed);
+		g_walkMode.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
+		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);
 		g_velY.store(0.0f, std::memory_order_relaxed);
+		g_cmdVelX.store(0.0f, std::memory_order_relaxed);
+		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
+		g_cmdSpeed.store(0.0f, std::memory_order_relaxed);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
-		g_lastBrakeScale.store(1.0f, std::memory_order_relaxed);
-		g_loggedFilterActive.store(false, std::memory_order_relaxed);
 	}
 }
