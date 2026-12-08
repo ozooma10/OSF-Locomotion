@@ -392,7 +392,7 @@ namespace OSF::Locomotion::Movement
 				if (wantsSettingOn != g_wasScreenSpaceApplied) {
 					WriteScreenSpaceSetting(wantsSettingOn);
 					if (!wantsSettingOn) {
-						// Pop-free handback when disabling via F5 or leaving kThirdPerson (e.g. kPCTransition).
+						// Pop-free handback when disabling via F6 or leaving kThirdPerson (e.g. kPCTransition).
 						const float camWorldYaw = Wrap2Pi(currentYaw);
 						freeRotX = 0.0f;
 						prevFreeRotX = 0.0f;
@@ -405,7 +405,7 @@ namespace OSF::Locomotion::Movement
 					g_wasScreenSpaceApplied = wantsSettingOn;
 				}
 
-				// When transitioning into holstered 360 mode while already in 3rd person (on load, F5 ON,
+				// When transitioning into holstered 360 mode while already in 3rd person (on load, F6 ON,
 				// sheathing a weapon, or returning from kPCTransition), seed freeRotX with the current world
 				// camera yaw and mark prevFreeRotEnabled = 1 so ThirdPersonState::Update (0x141e95818) does
 				// not subtract actorHeading and pop the camera.
@@ -562,7 +562,7 @@ namespace OSF::Locomotion::Movement
 						SmoothMover::WorldDeltaToActorLocal(
 							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
 					} else if (!g_osfMovementLocked.load(std::memory_order_relaxed)) {
-						// F5 ON + F6 OFF (or OSF followActor overlay) fallback: align vanilla root motion cleanly along desired 360-deg yaw.
+						// Fallback (e.g. OSF followActor overlay or SmoothMover yielded): align vanilla root motion cleanly along desired 360-deg yaw.
 						const float stepDist = std::hypot(a_dPos[0], a_dPos[1]);
 						const float inputMag = std::hypot(input.moveX, input.moveY);
 						if (inputMag > 0.08f && stepDist > 1e-6f) {
@@ -852,20 +852,11 @@ namespace OSF::Locomotion::Movement
 		}
 
 		if (stridePresent) {
-			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, native 360 mode in STANDBY (disable Stride in MO2 or press F5 to toggle)");
+			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, native 360 mode in STANDBY (disable Stride in MO2 or press F6 to toggle locomotion)");
 		} else {
-			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + reversal braking ACTIVE (F5 to toggle)");
+			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + reversal braking ACTIVE (F6 to toggle locomotion)");
 		}
 		return true;
-	}
-
-	bool DirectionalController::ToggleEnabled()
-	{
-		const bool next = !g_enabled.load(std::memory_order_relaxed);
-		g_enabled.store(next, std::memory_order_relaxed);
-		REX::INFO("[Directional] Built-in 360-degree mode {}", next ? "ENABLED" : "DISABLED");
-		State::InterOp::ShowHudNotice(next ? "OSF Locomotion: Built-in 360 ON (F5)" : "OSF Locomotion: Built-in 360 OFF (F5)");
-		return next;
 	}
 
 	void DirectionalController::SetEnabled(bool a_enabled) noexcept

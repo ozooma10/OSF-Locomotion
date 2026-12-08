@@ -35,7 +35,6 @@ namespace OSF::Locomotion::Input
 		constexpr std::int32_t kVkC = 0x43;
 		constexpr std::int32_t kVkE = 0x45;
 		constexpr std::int32_t kVkR = 0x52;
-		constexpr std::int32_t kVkF5 = 0x74;
 		constexpr std::int32_t kVkF6 = 0x75;
 		constexpr std::int32_t kVkF7 = 0x76;
 		constexpr std::int32_t kVkF8 = 0x77;
@@ -61,7 +60,6 @@ namespace OSF::Locomotion::Input
 		std::atomic<std::uint32_t> g_markerId{ 0 };
 
 		std::mutex                           g_cbLock;
-		std::function<void()>                g_toggleDirCb;
 		std::function<void()>                g_toggleLocoCb;
 		std::function<void()>                g_toggleRecordCb;
 		std::function<void(std::uint32_t)>   g_markerCb;
@@ -103,7 +101,6 @@ namespace OSF::Locomotion::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
-			bool toggleDir = false;
 			bool toggleLoco = false;
 			bool toggleRecord = false;
 			bool bumpedMarker = false;
@@ -174,9 +171,6 @@ namespace OSF::Locomotion::Input
 						case kVkR:
 							g_draw.store(down, std::memory_order_relaxed);
 							break;
-						case kVkF5:
-							if (pressEdge) toggleDir = true;
-							break;
 						case kVkF6:
 							if (pressEdge) toggleLoco = true;
 							break;
@@ -223,14 +217,6 @@ namespace OSF::Locomotion::Input
 			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
 			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 
-			if (toggleDir) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_toggleDirCb;
-				}
-				if (cb) cb();
-			}
 			if (toggleLoco) {
 				std::function<void()> cb;
 				{
@@ -294,14 +280,8 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F5=toggle 360, F6=toggle MM + 360, F7=record, F8=marker)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=marker)");
 		return true;
-	}
-
-	void InputObserver::SetToggleDirectionalCallback(std::function<void()> a_cb)
-	{
-		std::scoped_lock l{ g_cbLock };
-		g_toggleDirCb = std::move(a_cb);
 	}
 
 	void InputObserver::SetToggleLocomotionCallback(std::function<void()> a_cb)

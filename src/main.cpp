@@ -30,9 +30,6 @@ namespace
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
 			auto& input = OSF::Locomotion::Input::InputObserver::GetSingleton();
-			input.SetToggleDirectionalCallback([]() {
-				OSF::Locomotion::Movement::DirectionalController::GetSingleton().ToggleEnabled();
-			});
 			input.SetToggleLocomotionCallback([]() {
 				auto& driver = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton();
 				const bool enable = !driver.IsEnabled();

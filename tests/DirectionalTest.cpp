@@ -252,7 +252,7 @@ namespace
 		Check(drawn.wantsScreenSpaceSetting && !drawn.active,
 			"Weapon drawn in 3P deactivates directional overrides cleanly");
 
-		// 4. Disabled via F5/F6: both wantsScreenSpaceSetting and active are false.
+		// 4. Disabled via F6: both wantsScreenSpaceSetting and active are false.
 		const auto disabled = EvaluateDirectionalGate({
 			.enabled = false,
 			.inThirdPersonState = true,

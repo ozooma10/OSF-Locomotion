@@ -77,7 +77,7 @@ namespace OSF::Locomotion::Movement
 				return {};
 			}
 
-			// Smoothly fade lag out when disabled (drawing weapon, 1P, F5/F6 OFF) -> zero pop!
+			// Smoothly fade lag out when disabled (drawing weapon, 1P, F6 OFF) -> zero pop!
 			constexpr float kLn2 = 0.69314718056f;
 			const float targetAlpha = a_active ? 1.0f : 0.0f;
 			const float alphaRate = 1.0f - std::exp(-kLn2 * dt / std::max(0.02f, a_cfg.disableFadeHalfLifeSec));

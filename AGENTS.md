@@ -24,12 +24,11 @@ See [docs/PLAN.md](docs/PLAN.md) for the full architecture and phased roadmap.
 
 The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb` + 34 `.glb` clips), runs continuous motion matching with overshoot-free spring inertialization, simulation-`dt` smoothing, 45 ms stop-debounce, stride warping, and world-space analytical 2-bone Foot-Lock IK inside `BGSModelNode::Update` before compose, plus built-in 360° directional facing & velocity-coupled reversal braking (`ThirdPersonState` + `PlayerControls::MovementHandler`), yielding cleanly on weapon draw, jump/airborne, crouch, activate, 1st-person camera, menus, or active `OSF Animation` scenes.
 
-- **Stride (`DyMC.dll`) coexistence:** If `DyMC.dll` is detected at startup, built-in 360° mode starts in **STANDBY** so it never fights Stride's camera hooks. Disable Stride in MO2 to auto-enable OSF Locomotion's standalone 360° controller, or toggle live with `F5`.
+- **Stride (`DyMC.dll`) coexistence:** If `DyMC.dll` is detected at startup, built-in 360° mode starts in **STANDBY** so it never fights Stride's camera hooks. Disable Stride in MO2 to auto-enable OSF Locomotion's standalone 360° controller, or toggle the locomotion system live with `F6`.
 - **Log file:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion.log`
 - **CSV captures:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\locomotion_<timestamp>.csv`
 - **In-game hotkeys:**
-  - **`F5`** — Toggle Built-In 360° Directional Movement & Reversal Braking ON / OFF live.
-  - **`F6`** — Toggle motion matching (including foot-lock IK) and built-in 360° movement (including reversal braking) together. If motion matching is on, F6 turns both off. If it is off, F6 turns both on, including when Stride started 360° movement in standby. Works mid-recording for same-session A/B comparison.
+  - **`F6`** — Toggle the locomotion system (motion matching, foot-lock IK, built-in 360° movement, and reversal braking) ON / OFF together. If motion matching is on, F6 turns both off. If it is off, F6 turns both on, including when Stride started 360° movement in standby. Works mid-recording for same-session A/B comparison.
   - **`F7`** — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; includes `mm_active,mm_clip,mm_frame,mm_rate`).
   - **`F8`** — Increment the `marker` column to tag corridor maneuvers live during a capture.
 

@@ -24,7 +24,6 @@ namespace OSF::Locomotion::Input
 		static InputObserver& GetSingleton();
 
 		bool Install();
-		void SetToggleDirectionalCallback(std::function<void()> a_cb);
 		void SetToggleLocomotionCallback(std::function<void()> a_cb);
 		void SetToggleRecordCallback(std::function<void()> a_cb);
 		void SetMarkerCallback(std::function<void(std::uint32_t)> a_cb);

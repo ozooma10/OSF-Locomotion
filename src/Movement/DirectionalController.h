@@ -9,7 +9,7 @@
 //
 // Coexistence:
 //   - If Stride (DyMC.dll) is detected at boot, starts in STANDBY (disabled) so it never
-//     fights Stride's camera hooks. Press F5 to toggle live, or disable Stride in MO2 to
+//     fights Stride's camera hooks. Press F6 to toggle locomotion live, or disable Stride in MO2 to
 //     auto-enable OSF Locomotion's built-in 360-degree directional movement.
 
 #include <cstdint>
@@ -26,7 +26,6 @@ namespace OSF::Locomotion::Movement
 		// Installs the 1.16.244 hooks and sets initial enabled state (ON if Stride absent, STANDBY if Stride present).
 		bool InstallHooks();
 
-		bool ToggleEnabled();
 		void SetEnabled(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsActive() const noexcept;
