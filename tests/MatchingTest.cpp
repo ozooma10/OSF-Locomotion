@@ -1,9 +1,11 @@
 #include "Animation/ClipLoader.h"
+#include "Animation/PoseWarping.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
+#include "Matching/TurnPhaseMatcher.h"
 #include "Movement/SmoothMover.h"
 #include "Telemetry/RigMath.h"
 
@@ -1345,6 +1347,85 @@ namespace
 							"SmoothMover stays committed LEFT throughout locked Sprint_Turn_180_L clip");
 						Check(midSw == 0,
 							"Sprint 210-deg LEFT mouse sweep finishes Turn_180_L with zero mid-pivot switches");
+					}
+
+					// 17. TurnPhaseMatcher: diagonal-backwards 135-deg Sprint mouselook turn must
+					//     phase-match clip speed onto the capsule's earlier diagonal apex AND scale
+					//     authored 180-deg yaw down so OffsetRootBone never over-rotates past the camera!
+					{
+						std::int32_t sprR180Idx = -1;
+						std::int32_t sprL180Idx = -1;
+						for (std::size_t i = 0; i < db.clips.size(); ++i) {
+							if (db.clips[i].name == "M_Relaxed_Sprint_Turn_180_R_Lfoot") sprR180Idx = static_cast<std::int32_t>(i);
+							if (db.clips[i].name == "M_Relaxed_Sprint_Turn_180_L_Rfoot") sprL180Idx = static_cast<std::int32_t>(i);
+						}
+						Check(sprR180Idx >= 0 && sprL180Idx >= 0, "Located Sprint_Turn_180_R_Lfoot and L_Rfoot for TurnPhaseMatcher test");
+						if (sprR180Idx >= 0 && sprL180Idx >= 0) {
+							const auto& clipR = db.clips[static_cast<std::size_t>(sprR180Idx)];
+							const auto& clipL = db.clips[static_cast<std::size_t>(sprL180Idx)];
+							const auto apexR = TurnPhaseMatcher::ApexFrame(db, clipR);
+							const auto apexL = TurnPhaseMatcher::ApexFrame(db, clipL);
+							Check(apexR >= 30u && apexR <= 34u, "TurnPhaseMatcher locates Sprint_Turn_180_R_Lfoot braking apex (~f32)");
+							Check(apexL >= 31u && apexL <= 35u, "TurnPhaseMatcher locates Sprint_Turn_180_L_Rfoot braking apex (~f33)");
+
+							// Simulate 135-deg diagonal-backwards RIGHT mouselook flick while sprinting:
+							OSF::Locomotion::Movement::SmoothMover smD;
+							TurnPhaseMatcher tpm;
+							OffsetRootBoneController orb;
+							float hd = 0.0f;
+							smD.SyncFromActual(0.0f, 0.0f, 0.0f, 6.20f);
+							orb.SyncCapsuleHeading(0.0f);
+
+							const float targetYaw = 135.0f * OSF::Locomotion::Movement::kPi / 180.0f;
+							const float mocapScale = 5.85f / 6.35f;
+							float clipTime = 24.0f / clipR.fps;
+							float playRate = 1.0f;
+							float maxOverRotDeg = 0.0f;
+							float exitOffDeg = 0.0f;
+							float minYawScale = 1.0f;
+							bool  enteredRev = false;
+
+							for (int step = 0; step < 55; ++step) {
+								const float t = static_cast<float>(step) * dt;
+								const float cam = targetYaw * std::min(1.0f, t / 0.12f);
+								const auto out = smD.Step(0.0f, 1.0f, true, false, cam, hd, dt);
+								hd = OSF::Locomotion::Movement::Wrap2Pi(hd + out.yawVelRadS * dt);
+								if (out.inReversalPivot) enteredRev = true;
+								if (!enteredRev) {
+									orb.SyncCapsuleHeading(hd);
+									continue;
+								}
+
+								clipTime = std::min(clipR.DurationSec(), clipTime + dt * playRate);
+								const float preVisH = orb.VisualWorldHeading(hd);
+								const float velDot = (out.speed > 0.25f)
+									? std::clamp((out.velX * std::sin(cam) + out.velY * std::cos(cam)) / out.speed, -1.0f, 1.0f)
+									: 1.0f;
+								const float remDes = OSF::Locomotion::Movement::WrapPi(cam - preVisH);
+								const auto tm = tpm.Update(db, sprR180Idx, clipR, clipTime, 52u,
+									out.speed * mocapScale, velDot, remDes, dt);
+								minYawScale = std::min(minYawScale, tm.yawScale);
+
+								const float targetRate = tm.active ? tm.playRate : 1.0f;
+								const float rateAlpha = 1.0f - std::exp(-0.69314718f * dt / 0.035f);
+								playRate += (targetRate - playRate) * rateAlpha;
+
+								const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
+									static_cast<int>(std::lround(clipTime * clipR.fps)),
+									0, static_cast<int>(clipR.frameCount) - 1));
+								const float yawCcw = db.frames[clipR.startFrameIndex + fIdx].rootYawRate * tm.yawScale;
+								const float offCw = orb.Update(hd, yawCcw, playRate, OffsetRootMode::kAccumulate, true, dt);
+								const float offDeg = offCw * (180.0f / OSF::Locomotion::Movement::kPi);
+								maxOverRotDeg = std::max(maxOverRotDeg, offDeg);
+								exitOffDeg = offDeg;
+							}
+							std::printf("  TurnPhaseMatcher 135d diag Sprint: apexR=f%u minYawScale=%.2f maxOverRot=%.1f deg exitOff=%.1f deg\n",
+								apexR, minYawScale, maxOverRotDeg, exitOffDeg);
+							Check(enteredRev, "135-deg diagonal Sprint flick engages reversal");
+							Check(minYawScale < 0.78f, "TurnPhaseMatcher scales 180-deg clip yaw down for 135-deg diagonal turn");
+							Check(maxOverRotDeg < 18.0f && std::abs(exitOffDeg) < 12.0f,
+								"TurnPhaseMatcher eliminates +50 deg OffsetRootBone over-rotation on diagonal-backwards turns");
+						}
 					}
 				}
 			}

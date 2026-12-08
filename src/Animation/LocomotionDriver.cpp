@@ -10,6 +10,7 @@
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
+#include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalController.h"
 
 #include "RE/B/BGSModelNode.h"
@@ -161,6 +162,7 @@ namespace OSF::Locomotion::Animation
 
 		// Matching, BlendStack, Dead Blending (vanilla handoff), GASP Pose Warping, & Foot-Lock IK state
 		Matching::TrajectoryPredictor  trajectory;
+		Matching::TurnPhaseMatcher     turnPhase;
 		Matching::IdleBreakScheduler   idleBreak;
 		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;
@@ -681,6 +683,7 @@ namespace OSF::Locomotion::Animation
 		_impl->leanAndLook.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
+		_impl->turnPhase.Reset();
 		_impl->idleBreak.Configure(_impl->db, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
 		_impl->standToCrouchClip = -1;
 		_impl->crouchToStandClip = -1;
@@ -723,6 +726,7 @@ namespace OSF::Locomotion::Animation
 		Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
+		_impl->turnPhase.Reset();
 		_impl->blendStack.Reset();
 		_impl->inertializer.Reset();
 		_impl->offsetRoot.Reset();
@@ -1000,6 +1004,7 @@ namespace OSF::Locomotion::Animation
 				_impl->orientWarper.Reset();
 				_impl->leanAndLook.Reset();
 				_impl->footLock.Reset();
+				_impl->turnPhase.Reset();
 				_impl->idleBreak.Reset();
 				_impl->mode = DriveMode::kReleasing;
 				_impl->currentClip = -1;
@@ -1218,6 +1223,9 @@ namespace OSF::Locomotion::Animation
 				} else if (forceImmediateSwitch) {
 					blendDur = 0.20f;
 				}
+				if (!(nextClip.isTurn && nextClip.isTurn180)) {
+					_impl->playRate = std::clamp(_impl->playRate, 0.84f, 1.18f);
+				}
 				_impl->blendStack.PushClip(
 					_impl->currentClip,
 					_impl->localTimeSec,
@@ -1310,9 +1318,48 @@ namespace OSF::Locomotion::Animation
 			contactR *= invW;
 		}
 
-		// Smooth stride-matched playback speed with exponential half-life (eliminates 120Hz tempo wobble).
-		const float targetRate = Matching::MotionMatcher::ComputePlayRate(query.actualSpeedXY, clipRootSpeed);
-		const float rateAlpha = 1.0f - std::exp(-0.69314718f * clampedDt / 0.080f);
+		const bool hasMoveInput = moveMag > 0.08f;
+		const float desiredWorldYaw = hasMoveInput
+			? warp_detail::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY))
+			: preVisualHeading;
+
+		// Distance/phase matching + remaining-yaw scaling for moving Turn clips (prevents diagonal
+		// 120-150 deg mouselook turns from lagging behind the capsule apex or over-rotating a full 180 deg).
+		std::uint32_t turnExitFrame = 44u;
+		if (activeClip.isTurn) {
+			if (activeClip.gait == Matching::ClipGait::kWalk || activeClip.gait == Matching::ClipGait::kCrouch) {
+				turnExitFrame = activeClip.isTurn180 ? 72u : 56u;
+			} else if (activeClip.gait == Matching::ClipGait::kSprint) {
+				turnExitFrame = activeClip.isTurn180 ? 52u : 44u;
+			} else {
+				turnExitFrame = activeClip.isTurn180 ? 54u : 44u;
+			}
+		}
+		const float trajVx = _impl->trajectory.SmoothedVelX();
+		const float trajVy = _impl->trajectory.SmoothedVelY();
+		const float trajSpd = std::hypot(trajVx, trajVy);
+		const float velDotDesired = (trajSpd > 0.25f && hasMoveInput)
+			? std::clamp((trajVx * std::sin(desiredWorldYaw) + trajVy * std::cos(desiredWorldYaw)) / trajSpd, -1.0f, 1.0f)
+			: 1.0f;
+		const float remDesiredTurnCw = warp_detail::WrapPi(desiredWorldYaw - preVisualHeading);
+		const auto turnMatch = _impl->turnPhase.Update(
+			_impl->db,
+			_impl->currentClip,
+			activeClip,
+			_impl->localTimeSec,
+			turnExitFrame,
+			query.smoothedSpeedXY,
+			velDotDesired,
+			remDesiredTurnCw,
+			clampedDt);
+
+		// Smooth stride-matched playback speed (or crisp phase-matched rate during Turn_180 brake/apex/exit).
+		const bool phaseMatchActive = turnMatch.active && activeClip.isTurn180;
+		const float targetRate = phaseMatchActive
+			? turnMatch.playRate
+			: Matching::MotionMatcher::ComputePlayRate(query.actualSpeedXY, clipRootSpeed);
+		const float rateHalfLife = phaseMatchActive ? 0.035f : 0.080f;
+		const float rateAlpha = 1.0f - std::exp(-0.69314718f * clampedDt / rateHalfLife);
 		_impl->playRate += (targetRate - _impl->playRate) * rateAlpha;
 
 		BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
@@ -1325,6 +1372,7 @@ namespace OSF::Locomotion::Animation
 			_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 			_impl->orientWarper.Reset();
 			_impl->leanAndLook.Reset();
+			_impl->turnPhase.Reset();
 			_impl->idleBreak.Reset();
 			_impl->inertializer.TriggerTransition(_impl->targetPose, 0.22f);
 			_impl->mode = DriveMode::kActive;
@@ -1385,9 +1433,12 @@ namespace OSF::Locomotion::Animation
 			effectiveReversal ||
 			(activeClip.isTurn && activeClip.isTurn180) ||
 			activeClip.isStart;
+		const float effectiveClipYawRateCcw = activeClip.isTurn
+			? (clipYawRateCcw * turnMatch.yawScale)
+			: clipYawRateCcw;
 		const float offsetRootCw = _impl->offsetRoot.Update(
 			a_ctx.headingRad,
-			clipYawRateCcw,
+			effectiveClipYawRateCcw,
 			_impl->playRate,
 			accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 			allowWideOffset,
@@ -1414,9 +1465,8 @@ namespace OSF::Locomotion::Animation
 
 		// UE 5.8 GASP Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead
 		// (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head + AimOffset equivalent, upper body only).
-		const bool hasMoveInput = moveMag > 0.08f;
-		const float desiredWorldYaw = hasMoveInput
-			? warp_detail::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY))
+		const float postDesiredWorldYaw = hasMoveInput
+			? desiredWorldYaw
 			: postVisualHeading;
 		_impl->leanAndLook.UpdateAndApply(
 			_impl->displayedPose,
@@ -1426,7 +1476,7 @@ namespace OSF::Locomotion::Animation
 			_impl->trajectory.SmoothedVelY(),
 			a_ctx.cameraYawRad,
 			a_ctx.cameraPitchRad,
-			desiredWorldYaw,
+			postDesiredWorldYaw,
 			hasMoveInput,
 			clampedDt);
 
