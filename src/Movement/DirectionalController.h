@@ -33,6 +33,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool InReversalBrake() const noexcept;
 		[[nodiscard]] bool InReversalPivot() const noexcept;
 		[[nodiscard]] bool IsWalkMode() const noexcept;
+		[[nodiscard]] bool IsSprinting() const noexcept;
 
 		// Allows/disallows UE 5.8 SmoothMover 2D capsule velocity takeover (true only during grounded
 		// holstered 3P motion matching; false on jump/airborne/crouch/activate/weapon-drawn/F6-OFF).

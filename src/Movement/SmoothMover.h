@@ -262,7 +262,11 @@ namespace OSF::Locomotion::Movement
 			//    - If vFwd > targetSpeed (e.g. releasing Sprint -> Jog): smooth drag down to targetSpeed!
 			const bool brakingOpposing = (vFwd < -0.05f);
 			if (brakingOpposing) {
-				vFwd = std::min(0.0f, vFwd + a_cfg.reversalBrakeDecelMps2 * dt);
+				// Exact 19.5 m/s^2 at jog (<= 3.6 m/s -> 0.22s apex), ramping smoothly up to ~30.5 m/s^2
+				// at 6.35 m/s sprint so sprint 180-deg reversals hit the 0 m/s plant apex in ~0.24s
+				// matching M_Relaxed_Run_Turn_180 without a 0.6m overslide!
+				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 4.0f;
+				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				const float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
 				const float maxAccel = (_inReversalPivot || vLatMag > 0.5f)

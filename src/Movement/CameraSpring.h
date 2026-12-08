@@ -24,12 +24,12 @@ namespace OSF::Locomotion::Movement
 	public:
 		struct Config
 		{
-			float forwardHalfLifeSec = 0.065f;  // crisp elastic pull-back on starts / catch-up on stops & 180s
-			float lateralHalfLifeSec = 0.055f;  // silky carve smoothing on lateral cuts
-			float verticalHalfLifeSec = 0.080f; // softens vertical step/slope bumps
-			float maxForwardLagM = 0.14f;       // tight safety ceiling in camera forward/back axis
-			float maxLateralLagM = 0.10f;       // tight safety ceiling in camera left/right axis
-			float maxVerticalLagM = 0.045f;     // tight safety ceiling vertically
+			float forwardHalfLifeSec = 0.026f;  // smooth zero-overshoot elastic pull-back & settle on stops/180s
+			float lateralHalfLifeSec = 0.024f;  // silky carve smoothing on lateral cuts
+			float verticalHalfLifeSec = 0.032f; // softens vertical step/slope bumps
+			float maxForwardLagM = 0.24f;       // output-only soft clamp (never mutates internal damper state!)
+			float maxLateralLagM = 0.14f;       // tight safety ceiling in camera left/right axis
+			float maxVerticalLagM = 0.050f;     // tight safety ceiling vertically
 			float wallFadeNearM = 1.25f;        // zero lag when camera pulled tight against indoor wall
 			float wallFadeFarM = 2.25f;         // full lag when open outdoor framing
 			float teleportDistM = 2.5f;         // instant reset on fast-travel / cell change
@@ -40,16 +40,15 @@ namespace OSF::Locomotion::Movement
 		{
 			_initialized = false;
 			_offX = _offY = _offZ = 0.0f;
-			_velX = _velY = _velZ = 0.0f;
 			_prevPivot = {};
 			_blendAlpha = 0.0f;
 		}
 
-		// Steps critically-damped camera pivot lag on `a_playerPos` in camera-local (right, forward, up)
-		// axes and returns the world-space translational lag offset to add onto `a_rawCamPos`.
-		// Because damping tracks `a_playerPos` (NOT `a_rawCamPos`), orbiting the mouse while standing
-		// has 0.000 m lag (razor-sharp mouse look!), while running/stopping/180-pivoting gets exact
-		// UE 5.8 GASP elastic camera follow!
+		// Steps zero-overshoot exponential camera pivot lag on `a_playerPos` in camera-local (right,
+		// forward, up) axes and returns the soft-clamped world-space lag offset to add onto `a_rawCamPos`.
+		// Because SoftClamp applies strictly to the output (never mutating internal damper state) and there
+		// is no 2nd-order velocity term, high-speed 6.35 m/s sprint stops & 180-deg reversals settle C1
+		// monotonically with ZERO sawtooth clipping and ZERO spring-lunge overshoot!
 		[[nodiscard]] CameraVec3 ComputeLagOffset(
 			const CameraVec3& a_playerPos,
 			const CameraVec3& a_rawCamPos,
@@ -62,7 +61,6 @@ namespace OSF::Locomotion::Movement
 			if (!_initialized || dt <= 1e-5f) {
 				_prevPivot = a_playerPos;
 				_offX = _offY = _offZ = 0.0f;
-				_velX = _velY = _velZ = 0.0f;
 				_blendAlpha = a_active ? 1.0f : 0.0f;
 				_initialized = true;
 				return {};
@@ -76,7 +74,6 @@ namespace OSF::Locomotion::Movement
 
 			if (!std::isfinite(jumpDist) || jumpDist > a_cfg.teleportDistM) {
 				_offX = _offY = _offZ = 0.0f;
-				_velX = _velY = _velZ = 0.0f;
 				return {};
 			}
 
@@ -88,7 +85,6 @@ namespace OSF::Locomotion::Movement
 
 			if (_blendAlpha < 1e-3f && !a_active) {
 				_offX = _offY = _offZ = 0.0f;
-				_velX = _velY = _velZ = 0.0f;
 				_blendAlpha = 0.0f;
 				return {};
 			}
@@ -101,40 +97,43 @@ namespace OSF::Locomotion::Movement
 			const float effScale = _blendAlpha * wallScale;
 
 			// Maintain lag offset = dampedPivot - rawPivot in world space:
-			// When player moves by dPivot, the damped pivot trails by -dPivot and springs back smoothly.
+			// When player moves by dPivot, the damped pivot trails by -dPivot and decays exponentially to 0.
 			_offX -= dPivotX;
 			_offY -= dPivotY;
 			_offZ -= dPivotZ;
 
-			// Rotate offset & velocity into camera-local axes (Right = (cosY, -sinY), Forward = (sinY, cosY)).
+			// Rotate offset into camera-local axes (Right = (cosY, -sinY), Forward = (sinY, cosY)).
 			const float c = std::cos(a_camWorldYawRad);
 			const float s = std::sin(a_camWorldYawRad);
 
 			float locLat = _offX * c - _offY * s;
 			float locFwd = _offX * s + _offY * c;
-			float locVelLat = _velX * c - _velY * s;
-			float locVelFwd = _velX * s + _velY * c;
 
-			// Exact analytical critically-damped spring toward 0 on each independent GASP camera axis.
-			DecayCriticallyDamped(locLat, locVelLat, a_cfg.lateralHalfLifeSec, dt);
-			DecayCriticallyDamped(locFwd, locVelFwd, a_cfg.forwardHalfLifeSec, dt);
-			DecayCriticallyDamped(_offZ, _velZ, a_cfg.verticalHalfLifeSec, dt);
+			// Exact zero-overshoot exponential decay on each independent GASP camera axis.
+			locLat *= std::exp(-kLn2 * dt / std::max(0.01f, a_cfg.lateralHalfLifeSec));
+			locFwd *= std::exp(-kLn2 * dt / std::max(0.01f, a_cfg.forwardHalfLifeSec));
+			_offZ *= std::exp(-kLn2 * dt / std::max(0.01f, a_cfg.verticalHalfLifeSec));
 
-			// Soft-clamp each axis to strict safety bounds so camera never clips walls or loses framing.
-			locLat = SoftClamp(locLat, a_cfg.maxLateralLagM);
-			locFwd = SoftClamp(locFwd, a_cfg.maxForwardLagM);
-			_offZ = SoftClamp(_offZ, a_cfg.maxVerticalLagM);
+			// Guard only against pathological wind-up far beyond steady-state sprint lag.
+			locLat = std::clamp(locLat, -a_cfg.maxLateralLagM * 3.0f, a_cfg.maxLateralLagM * 3.0f);
+			locFwd = std::clamp(locFwd, -a_cfg.maxForwardLagM * 3.0f, a_cfg.maxForwardLagM * 3.0f);
+			_offZ = std::clamp(_offZ, -a_cfg.maxVerticalLagM * 3.0f, a_cfg.maxVerticalLagM * 3.0f);
 
-			// Transform back to world space.
+			// Store un-clamped internal state in world space so steady-state sprint never hits sawtooth clipping.
 			_offX = locLat * c + locFwd * s;
 			_offY = -locLat * s + locFwd * c;
-			_velX = locVelLat * c + locVelFwd * s;
-			_velY = -locVelLat * s + locVelFwd * c;
+
+			// Apply SoftClamp strictly on the returned output offset so camera never clips walls.
+			const float outLat = SoftClamp(locLat, a_cfg.maxLateralLagM);
+			const float outFwd = SoftClamp(locFwd, a_cfg.maxForwardLagM);
+			const float outZ = SoftClamp(_offZ, a_cfg.maxVerticalLagM);
+			const float outX = outLat * c + outFwd * s;
+			const float outY = -outLat * s + outFwd * c;
 
 			return {
-				_offX * effScale,
-				_offY * effScale,
-				_offZ * effScale,
+				outX * effScale,
+				outY * effScale,
+				outZ * effScale,
 			};
 		}
 
@@ -144,16 +143,6 @@ namespace OSF::Locomotion::Movement
 		}
 
 	private:
-		static void DecayCriticallyDamped(float& x, float& v, float a_halfLife, float a_dt) noexcept
-		{
-			constexpr float kLn2 = 0.69314718056f;
-			const float y = (2.0f * kLn2) / std::max(0.01f, a_halfLife);
-			const float j1 = v + x * y;
-			const float e = std::exp(-y * a_dt);
-			x = e * (x + j1 * a_dt);
-			v = e * (v - j1 * y * a_dt);
-		}
-
 		[[nodiscard]] static float SoftClamp(float a_val, float a_limit) noexcept
 		{
 			if (a_limit <= 1e-4f) return 0.0f;
@@ -162,7 +151,6 @@ namespace OSF::Locomotion::Movement
 
 		bool       _initialized = false;
 		float      _offX = 0.0f, _offY = 0.0f, _offZ = 0.0f;
-		float      _velX = 0.0f, _velY = 0.0f, _velZ = 0.0f;
 		CameraVec3 _prevPivot{};
 		float      _blendAlpha = 0.0f;
 	};

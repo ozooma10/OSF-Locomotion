@@ -172,6 +172,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_smoothMoverAllowed{ false };
 		std::atomic_bool   g_smoothValid{ false };
 		std::atomic_bool   g_walkMode{ false };
+		std::atomic_bool   g_sprinting{ false };
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_velX{ 0.0f };
@@ -405,6 +406,7 @@ namespace OSF::Locomotion::Movement
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
 				g_walkMode.store(false, std::memory_order_relaxed);
+				g_sprinting.store(false, std::memory_order_relaxed);
 			}
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
@@ -583,8 +585,11 @@ namespace OSF::Locomotion::Movement
 
 			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
 			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
-			const bool walkMode = (inputMag > 0.08f) && !input.sprintHeld &&
+			// Detect BOTH hold-sprint (Shift held) AND Starfield's native toggle-sprint (vanillaOutSpeed > 5.75 m/s).
+			const bool sprinting = (inputMag > 0.08f) && (input.sprintHeld || vanillaOutSpeed > 5.75f);
+			const bool walkMode = (inputMag > 0.08f) && !sprinting &&
 				(vanillaOutSpeed > 0.35f && vanillaOutSpeed < 2.75f);
+			g_sprinting.store(sprinting, std::memory_order_relaxed);
 			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
 			const bool smoothAllowed =
@@ -606,7 +611,7 @@ namespace OSF::Locomotion::Movement
 					smoothOut = g_smoothMover.Step(
 						input.moveX,
 						input.moveY,
-						input.sprintHeld,
+						sprinting,
 						walkMode,
 						camWorldYaw,
 						actorHeading,
@@ -619,7 +624,7 @@ namespace OSF::Locomotion::Movement
 					const auto step = g_math.Step(
 						input.moveX,
 						input.moveY,
-						input.sprintHeld,
+						sprinting,
 						camWorldYaw,
 						actorHeading,
 						measuredVx,
@@ -831,6 +836,11 @@ namespace OSF::Locomotion::Movement
 		return g_walkMode.load(std::memory_order_relaxed);
 	}
 
+	bool DirectionalController::IsSprinting() const noexcept
+	{
+		return g_sprinting.load(std::memory_order_relaxed);
+	}
+
 	void DirectionalController::SetSmoothMoverAllowed(bool a_allowed) noexcept
 	{
 		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
@@ -869,6 +879,7 @@ namespace OSF::Locomotion::Movement
 		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
 		g_smoothValid.store(false, std::memory_order_relaxed);
 		g_walkMode.store(false, std::memory_order_relaxed);
+		g_sprinting.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);

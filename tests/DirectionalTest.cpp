@@ -113,7 +113,26 @@ namespace
 		std::printf("  CameraSpring peak running pull-back = %.1f cm\n", peakBackLag * 100.0f);
 		Check(peakBackLag > 0.05f && peakBackLag < 0.20f, "CameraSpring produces smooth elastic pull-back when running");
 
-		// 3. Wall proximity (< 1.25 m) zeroes lag cleanly (zero wall clipping!).
+		// 3. Abrupt stop from 6.35 m/s sprint must settle monotonically with ZERO forward overshoot!
+		CameraSpringController csSpr;
+		CameraVec3 pSpr = p0;
+		for (int i = 0; i < 40; ++i) {
+			pSpr.y += 6.35f / 120.0f;
+			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 3.5f, 1.5f };
+			(void)csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f);
+		}
+		float prevLagY = -999.0f;
+		float maxOvershootY = 0.0f;
+		for (int i = 0; i < 40; ++i) {
+			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 3.5f, 1.5f };
+			const CameraVec3 lag = csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f);
+			Check(lag.y >= prevLagY - 1e-5f, "CameraSpring settles monotonically on abrupt sprint stop");
+			maxOvershootY = std::max(maxOvershootY, lag.y);
+			prevLagY = lag.y;
+		}
+		Check(maxOvershootY <= 1e-4f, "CameraSpring has zero forward lunge/overshoot on abrupt sprint stop");
+
+		// 4. Wall proximity (< 1.25 m) zeroes lag cleanly (zero wall clipping!).
 		const CameraVec3 closeCam{ p.x, p.y - 1.10f, 1.5f };
 		const CameraVec3 wallLag = cs.ComputeLagOffset(p, closeCam, 0.0f, true, 1.0f / 60.0f);
 		Check(Near(wallLag.x, 0.0f, 1e-5f) && Near(wallLag.y, 0.0f, 1e-5f), "CameraSpring fades to 0 near indoor walls");
