@@ -54,6 +54,8 @@ namespace OSF::Locomotion::Movement
 		constexpr std::size_t    kThirdPersonUpdateSlot = 12;
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpFreeRotXOffset = 0x1E4;
+		constexpr std::ptrdiff_t kTpTargetZoomOffset = 0x224;
+		constexpr std::ptrdiff_t kTpCurrentZoomOffset = 0x228;
 		constexpr std::ptrdiff_t kTpTargetYawOffset = 0x22C;
 		constexpr std::ptrdiff_t kTpCurrentYawOffset = 0x230;
 		constexpr std::ptrdiff_t kTpPrevFreeRotXOffset = 0x248;
@@ -472,7 +474,12 @@ namespace OSF::Locomotion::Movement
 					}
 					if (g_lastCamQpc != 0 && g_qpcInvFreq > 0.0) {
 						const double rawDt = static_cast<double>(nowQpc.QuadPart - g_lastCamQpc) * g_qpcInvFreq;
-						if (rawDt > 0.002 && rawDt < 0.10) {
+						if (rawDt >= 0.25) {
+							// Returning from 1st-person, dialogue, pilot seat, menu, or loading screen:
+							// re-seed camera spring & wall ease-out cleanly to avoid stale-state jumps.
+							g_cameraSpring.Reset();
+							g_camDtSmoother.Reset();
+						} else if (rawDt > 0.002 && rawDt < 0.10) {
 							camDt = g_camDtSmoother.Smooth(static_cast<float>(rawDt));
 						} else if (rawDt >= 0.10 && rawDt < 0.25) {
 							camDt = static_cast<float>(rawDt);
@@ -492,6 +499,10 @@ namespace OSF::Locomotion::Movement
 						player->data.location.y,
 						player->data.location.z
 					};
+					const float targetZoom = *reinterpret_cast<const float*>(bytes + kTpTargetZoomOffset);
+					const float currentZoom = *reinterpret_cast<const float*>(bytes + kTpCurrentZoomOffset);
+					const bool userZooming = std::isfinite(targetZoom) && std::isfinite(currentZoom) &&
+					                         (std::abs(targetZoom - currentZoom) > 0.008f);
 					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 					const bool camFollowActive = activeNow && g_cachedFeelProfile.cameraFollow;
 					const bool camCrouching = g_sneaking.load(std::memory_order_relaxed) &&
@@ -504,7 +515,8 @@ namespace OSF::Locomotion::Movement
 						camDt,
 						g_cachedFeelProfile.camera,
 						camCrouching,
-						postCamWorldPitch);
+						postCamWorldPitch,
+						userZooming);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&

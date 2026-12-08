@@ -243,6 +243,80 @@ namespace
 		}
 		Check(Near(faded.y, 0.0f, 1e-3f) && Near(faded.z, 0.0f, 1e-3f),
 			"Deactivating camera follow fades crouch offset cleanly back to 0");
+
+		// 9. UE 5.8 GASP CameraRig_CollisionOffset wall ease-out (Pull = 10):
+		//    - Instant inward compliance on wall squeeze (1.90 m -> 1.00 m -> 0 wall clipping!)
+		//    - C1-smooth monotonic outward glide on doorframe clear (1.00 m -> 1.90 m, 0 frame-1 snap, 0 overshoot!)
+		//    - Mid-ease second pillar hit (1.90 m -> 1.20 m) complies immediately with 0 wall penetration!
+		//    - Mouse-wheel zoom (userZooming=true) & open-space pitch drift never false-trigger wall ease-out!
+		{
+			CameraSpringController csWall;
+			const CameraVec3 openCam{ p0.x, p0.y - 1.90f, p0.z + 1.45f };
+			const CameraVec3 tightCam{ p0.x, p0.y - 1.00f, p0.z + 1.45f };
+			(void)csWall.ComputeLagOffset(p0, openCam, 0.0f, true, dt, smoothCam);
+			(void)csWall.ComputeLagOffset(p0, openCam, 0.0f, true, dt, smoothCam);
+			Check(!csWall.IsWallEasingOut(), "Open space does not trigger wall ease-out");
+
+			// Wall squeezes camera in from 1.90 m -> 1.00 m in 1 frame: instant compliance (0 clipping!).
+			const CameraVec3 pushOff = csWall.ComputeLagOffset(p0, tightCam, 0.0f, true, dt, smoothCam);
+			const float pushRenderedDist = std::abs((tightCam.y + pushOff.y) - p0.y);
+			Check(Near(pushRenderedDist, 1.00f, 1e-3f) && csWall.IsWallEasingOut(),
+				"Wall push-in complies immediately to 1.00 m with zero wall clipping and arms ease-out");
+
+			// Doorframe clears: raw camera snaps 1.00 m -> 1.90 m in 1 frame!
+			float prevDist = 1.00f;
+			float f1Dist = 0.0f;
+			float t30Dist = 0.0f;
+			float maxOver = 0.0f;
+			for (int i = 0; i < 60; ++i) {
+				const CameraVec3 off = csWall.ComputeLagOffset(p0, openCam, 0.0f, true, dt, smoothCam);
+				const float dist = std::abs((openCam.y + off.y) - p0.y);
+				if (i == 0) f1Dist = dist;
+				if (i == 17) t30Dist = dist;  // ~0.30 s
+				Check(dist >= prevDist - 1e-4f, "Wall Pull=10 ease-out glides outward monotonically");
+				maxOver = std::max(maxOver, dist - 1.90f);
+				prevDist = dist;
+			}
+			std::printf("  CameraSpring Wall Pull=10 (1.00->1.90m): f1=%.2fm t0.30s=%.2fm end=%.2fm over=%.4fm\n",
+				f1Dist, t30Dist, prevDist, maxOver);
+			Check(f1Dist < 1.04f, "Wall release eliminates frame-1 snap (moves < 4 cm on first frame)");
+			Check(t30Dist > 1.55f && t30Dist < 1.85f, "Wall Pull=10 eases smoothly across ~0.30-0.45 s");
+			Check(Near(prevDist, 1.90f, 0.01f) && !csWall.IsWallEasingOut(), "Wall ease-out settles cleanly and disarms");
+			Check(maxOver <= 1e-4f, "Wall Pull=10 ease-out has zero outward overshoot");
+
+			// Mid-ease second pillar hit: drop back to 1.20 m mid-release -> must never exceed 1.20 m!
+			(void)csWall.ComputeLagOffset(p0, tightCam, 0.0f, true, dt, smoothCam);
+			for (int i = 0; i < 8; ++i) {
+				(void)csWall.ComputeLagOffset(p0, openCam, 0.0f, true, dt, smoothCam);
+			}
+			const CameraVec3 midPillarCam{ p0.x, p0.y - 1.20f, p0.z + 1.45f };
+			const CameraVec3 midOff = csWall.ComputeLagOffset(p0, midPillarCam, 0.0f, true, dt, smoothCam);
+			const float midDist = std::abs((midPillarCam.y + midOff.y) - p0.y);
+			Check(midDist <= 1.2005f, "Mid-ease second pillar hit never penetrates past collision distance");
+
+			// Mouse-wheel zoom (userZooming=true) in open space never triggers wall ease-out!
+			CameraSpringController csZoom;
+			(void)csZoom.ComputeLagOffset(p0, openCam, 0.0f, true, dt, smoothCam, false, 0.0f, false);
+			for (int i = 1; i <= 20; ++i) {
+				const float zDist = 1.90f + 1.60f * (static_cast<float>(i) / 20.0f);
+				const CameraVec3 zCam{ p0.x, p0.y - zDist, p0.z + 1.45f };
+				const CameraVec3 zOff = csZoom.ComputeLagOffset(p0, zCam, 0.0f, true, dt, smoothCam, false, 0.0f, true);
+				Check(!csZoom.IsWallEasingOut() && Near(zOff.y, 0.0f, 1e-4f),
+					"Scroll-wheel zoom passes straight through without wall ease-out interference");
+			}
+
+			// Slow open-space pitch drift (1.75 m -> 1.95 m over 0.4 s) never false-triggers wall ease-out!
+			CameraSpringController csPitch;
+			const CameraVec3 pStart{ p0.x, p0.y - 1.75f, p0.z + 1.45f };
+			(void)csPitch.ComputeLagOffset(p0, pStart, 0.0f, true, dt, smoothCam);
+			for (int i = 1; i <= 24; ++i) {
+				const float d = 1.75f + 0.20f * (static_cast<float>(i) / 24.0f);
+				const CameraVec3 pCam{ p0.x, p0.y - d, p0.z + 1.45f };
+				const CameraVec3 pOff = csPitch.ComputeLagOffset(p0, pCam, 0.0f, true, dt, smoothCam);
+				Check(!csPitch.IsWallEasingOut() && Near(pOff.y, 0.0f, 1e-4f),
+					"Open-space pitch drift never false-triggers wall ease-out");
+			}
+		}
 	}
 
 	void TestSmoothMoverStartTurnReverseStopAndWall()
@@ -717,21 +791,24 @@ namespace
 		FeelProfile footCustom{};
 		Check(ParseIniText(
 			"[General]\nPreset = Smooth\nFootstepAudioBridge = false\nFootstepToggleKey = 0x7A\n"
-			"CameraFollow = false\nCameraCrouchOffset = false\n"
+			"CameraFollow = false\nCameraCrouchOffset = false\nCameraWallEaseOut = false\n"
 			"[Tuning]\nCameraVerticalHalfLifeSec = 0.095\nCameraMaxForwardLagM = 0.55\n"
 			"CameraMaxLateralLagM = 0.42\nCameraMaxVerticalLagM = 0.40\n"
-			"CameraCrouchForwardM = 0.30\nCameraCrouchVerticalM = -0.22\n",
-			footCustom), "ParseIniText accepts FootstepAudioBridge and CameraFollow / crouch tuning keys");
+			"CameraCrouchForwardM = 0.30\nCameraCrouchVerticalM = -0.22\n"
+			"CameraWallPullDamping = 7.5\n",
+			footCustom), "ParseIniText accepts FootstepAudioBridge and CameraFollow / crouch / wallEase tuning keys");
 		Check(!footCustom.footstepAudioBridge && footCustom.footstepToggleVk == 0x7A,
 			"INI FootstepAudioBridge=false and FootstepToggleKey=0x7A parse cleanly");
-		Check(!footCustom.cameraFollow && !footCustom.cameraCrouchOffset && !footCustom.camera.enableCrouchOffset,
-			"INI CameraFollow=false and CameraCrouchOffset=false parse cleanly");
+		Check(!footCustom.cameraFollow && !footCustom.cameraCrouchOffset && !footCustom.camera.enableCrouchOffset &&
+		      !footCustom.cameraWallEaseOut && !footCustom.camera.enableWallEaseOut,
+			"INI CameraFollow=false, CameraCrouchOffset=false, and CameraWallEaseOut=false parse cleanly");
 		Check(Near(footCustom.camera.verticalHalfLifeSec, 0.095f, 1e-4f) &&
 		      Near(footCustom.camera.maxForwardLagM, 0.55f, 1e-4f) &&
 		      Near(footCustom.camera.maxLateralLagM, 0.42f, 1e-4f) &&
 		      Near(footCustom.camera.maxVerticalLagM, 0.40f, 1e-4f) &&
 		      Near(footCustom.camera.crouchForwardM, 0.30f, 1e-4f) &&
-		      Near(footCustom.camera.crouchVerticalM, -0.22f, 1e-4f),
+		      Near(footCustom.camera.crouchVerticalM, -0.22f, 1e-4f) &&
+		      Near(footCustom.camera.wallPullDampingFactor, 7.5f, 1e-4f),
 			"INI camera [Tuning] overrides apply cleanly");
 
 		rt.SetFootstepAudioBridge(false);
