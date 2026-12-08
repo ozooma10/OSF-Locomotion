@@ -36,13 +36,31 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Idle/M_Relaxed_Stand_Turn_090_R.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_180_L.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_180_R.uasset", False),
-    # Walk
+
+    # Walk (Loop + Forward/Reface Starts + Stops + 90/180 Turns)
     ("Walk/M_Relaxed_Walk_Loop_F.uasset", True),
     ("Walk/M_Relaxed_Walk_Start_F_Lfoot.uasset", False),
     ("Walk/M_Relaxed_Walk_Start_F_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_090_L_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_090_L_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_090_R_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_090_R_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_180_L_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_180_L_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_180_R_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Reface_Start_180_R_Rfoot.uasset", False),
     ("Walk/M_Relaxed_Walk_Stop_F_Lfoot.uasset", False),
     ("Walk/M_Relaxed_Walk_Stop_F_Rfoot.uasset", False),
-    # Run (100% M_Relaxed: Loop + Forward/Reface Starts + Stops + 90/180 Pivots)
+    ("Walk/M_Relaxed_Walk_Turn_090_L_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_090_L_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_090_R_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_090_R_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_180_L_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_180_L_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_180_R_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Walk_Turn_180_R_Rfoot.uasset", False),
+
+    # Run (Loop + Forward/Reface Starts + Stops + 90/180 Turns)
     ("Run/M_Relaxed_Run_Loop_F.uasset", True),
     ("Run/M_Relaxed_Run_Start_F_Lfoot.uasset", False),
     ("Run/M_Relaxed_Run_Start_F_Rfoot.uasset", False),
@@ -64,12 +82,39 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Run/M_Relaxed_Run_Turn_L_180_Rfoot.uasset", False),
     ("Run/M_Relaxed_Run_Turn_R_180_Lfoot.uasset", False),
     ("Run/M_Relaxed_Run_Turn_R_180_Rfoot.uasset", False),
-    # Sprint (UE 5.8 Relaxed Sprint: 5.85 m/s upright athletic sprint)
+
+    # Sprint (Loop + Forward/Reface Starts + Stops + 90/180 Turns)
     ("Sprint/M_Relaxed_Sprint_Loop_F.uasset", True),
     ("Sprint/M_Relaxed_Sprint_Start_F_Lfoot.uasset", False),
     ("Sprint/M_Relaxed_Sprint_Start_F_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Reface_Start_090_L.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Reface_Start_090_R.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Reface_Start_180_L.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Reface_Start_180_R.uasset", False),
     ("Sprint/M_Relaxed_Sprint_Stop_F_Lfoot.uasset", False),
     ("Sprint/M_Relaxed_Sprint_Stop_F_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_090_L_Lfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_090_L_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_090_R_Lfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_090_R_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_180_L_Lfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_180_L_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_180_R_Lfoot.uasset", False),
+    ("Sprint/M_Relaxed_Sprint_Turn_180_R_Rfoot.uasset", False),
+
+    # Gait Transitions (Walk <-> Run <-> Sprint, both foot phases)
+    ("Walk/M_Relaxed_Transition_Run_to_Walk_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Transition_Run_to_Walk_Rfoot.uasset", False),
+    ("Walk/M_Relaxed_Transition_Sprint_to_Walk_Lfoot.uasset", False),
+    ("Walk/M_Relaxed_Transition_Sprint_to_Walk_Rfoot.uasset", False),
+    ("Run/M_Relaxed_Transition_Walk_to_Run_Lfoot.uasset", False),
+    ("Run/M_Relaxed_Transition_Walk_to_Run_Rfoot.uasset", False),
+    ("Run/M_Relaxed_Transition_Sprint_to_Run_Lfoot.uasset", False),
+    ("Run/M_Relaxed_Transition_Sprint_to_Run_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Transition_Run_to_Sprint_Lfoot.uasset", False),
+    ("Sprint/M_Relaxed_Transition_Run_to_Sprint_Rfoot.uasset", False),
+    ("Sprint/M_Relaxed_Transition_Walk_to_Sprint_Lfoot.uasset", False),
+    ("Sprint/M_Relaxed_Transition_Walk_to_Sprint_Rfoot.uasset", False),
 ]
 
 

@@ -7,7 +7,7 @@
     0.6
   ],
   "frameStrideBytes": 140,
-  "totalFrames": 3809,
+  "totalFrames": 8949,
   "clips": [
     {
       "name": "M_Relaxed_Stand_Idle_Loop",
@@ -19,7 +19,7 @@
       "isLoop": true,
       "peakRootSpeedMps": 0.0,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.1244
+      "maxFootZ": 0.1185
     },
     {
       "name": "M_Relaxed_Stand_Turn_090_L",
@@ -31,7 +31,7 @@
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.1915
+      "maxFootZ": 0.1934
     },
     {
       "name": "M_Relaxed_Stand_Turn_090_R",
@@ -43,7 +43,7 @@
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.197
+      "maxFootZ": 0.1921
     },
     {
       "name": "M_Relaxed_Stand_Turn_180_L",
@@ -54,8 +54,8 @@
       "startFrame": 423,
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.2214
+      "minFootZ": 0.1153,
+      "maxFootZ": 0.2365
     },
     {
       "name": "M_Relaxed_Stand_Turn_180_R",
@@ -66,8 +66,8 @@
       "startFrame": 489,
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.2227
+      "minFootZ": 0.1153,
+      "maxFootZ": 0.2348
     },
     {
       "name": "M_Relaxed_Walk_Loop_F",
@@ -77,9 +77,9 @@
       "durationSec": 4.1,
       "startFrame": 555,
       "isLoop": true,
-      "peakRootSpeedMps": 1.65,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.2761
+      "peakRootSpeedMps": 1.687,
+      "minFootZ": 0.1125,
+      "maxFootZ": 0.3137
     },
     {
       "name": "M_Relaxed_Walk_Start_F_Lfoot",
@@ -89,9 +89,9 @@
       "durationSec": 3.5,
       "startFrame": 679,
       "isLoop": false,
-      "peakRootSpeedMps": 1.665,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.2807
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1075,
+      "maxFootZ": 0.3062
     },
     {
       "name": "M_Relaxed_Walk_Start_F_Rfoot",
@@ -101,9 +101,105 @@
       "durationSec": 3.567,
       "startFrame": 785,
       "isLoop": false,
-      "peakRootSpeedMps": 1.665,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.2838
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1053,
+      "maxFootZ": 0.3091
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_090_L_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_090_L_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 115,
+      "durationSec": 3.8,
+      "startFrame": 893,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.689,
+      "minFootZ": 0.1083,
+      "maxFootZ": 0.3083
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_090_L_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_090_L_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 1008,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1091,
+      "maxFootZ": 0.3062
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_090_R_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_090_R_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 119,
+      "durationSec": 3.933,
+      "startFrame": 1124,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.701,
+      "minFootZ": 0.1065,
+      "maxFootZ": 0.3091
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_090_R_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_090_R_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 121,
+      "durationSec": 4.0,
+      "startFrame": 1243,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1127,
+      "maxFootZ": 0.3079
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_180_L_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_180_L_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 115,
+      "durationSec": 3.8,
+      "startFrame": 1364,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1059,
+      "maxFootZ": 0.3082
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_180_L_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_180_L_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 112,
+      "durationSec": 3.7,
+      "startFrame": 1479,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1074,
+      "maxFootZ": 0.3062
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_180_R_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_180_R_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 111,
+      "durationSec": 3.667,
+      "startFrame": 1591,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.702,
+      "minFootZ": 0.1095,
+      "maxFootZ": 0.3194
+    },
+    {
+      "name": "M_Relaxed_Walk_Reface_Start_180_R_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Reface_Start_180_R_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 113,
+      "durationSec": 3.733,
+      "startFrame": 1702,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.701,
+      "minFootZ": 0.1072,
+      "maxFootZ": 0.3079
     },
     {
       "name": "M_Relaxed_Walk_Stop_F_Lfoot",
@@ -111,11 +207,11 @@
       "fps": 30.0,
       "frames": 112,
       "durationSec": 3.7,
-      "startFrame": 893,
+      "startFrame": 1815,
       "isLoop": false,
-      "peakRootSpeedMps": 1.659,
+      "peakRootSpeedMps": 1.697,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.2834
+      "maxFootZ": 0.309
     },
     {
       "name": "M_Relaxed_Walk_Stop_F_Rfoot",
@@ -123,11 +219,107 @@
       "fps": 30.0,
       "frames": 111,
       "durationSec": 3.667,
-      "startFrame": 1005,
+      "startFrame": 1927,
       "isLoop": false,
-      "peakRootSpeedMps": 1.659,
+      "peakRootSpeedMps": 1.697,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.2838
+      "maxFootZ": 0.309
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_090_L_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_090_L_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 157,
+      "durationSec": 5.2,
+      "startFrame": 2038,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.704,
+      "minFootZ": 0.1113,
+      "maxFootZ": 0.3966
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_090_L_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_090_L_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 153,
+      "durationSec": 5.067,
+      "startFrame": 2195,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.701,
+      "minFootZ": 0.1123,
+      "maxFootZ": 0.3114
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_090_R_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_090_R_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 154,
+      "durationSec": 5.1,
+      "startFrame": 2348,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.701,
+      "minFootZ": 0.1015,
+      "maxFootZ": 0.3092
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_090_R_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_090_R_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 153,
+      "durationSec": 5.067,
+      "startFrame": 2502,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.704,
+      "minFootZ": 0.1069,
+      "maxFootZ": 0.3552
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_180_L_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_180_L_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 165,
+      "durationSec": 5.467,
+      "startFrame": 2655,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.704,
+      "minFootZ": 0.1112,
+      "maxFootZ": 0.3147
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_180_L_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_180_L_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 169,
+      "durationSec": 5.6,
+      "startFrame": 2820,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.703,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.309
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_180_R_Lfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_180_R_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 167,
+      "durationSec": 5.533,
+      "startFrame": 2989,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.704,
+      "minFootZ": 0.1113,
+      "maxFootZ": 0.3144
+    },
+    {
+      "name": "M_Relaxed_Walk_Turn_180_R_Rfoot",
+      "glb": "clips/M_Relaxed_Walk_Turn_180_R_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 164,
+      "durationSec": 5.433,
+      "startFrame": 3156,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.693,
+      "minFootZ": 0.1111,
+      "maxFootZ": 0.3092
     },
     {
       "name": "M_Relaxed_Run_Loop_F",
@@ -135,11 +327,11 @@
       "fps": 30.0,
       "frames": 88,
       "durationSec": 2.9,
-      "startFrame": 1116,
+      "startFrame": 3320,
       "isLoop": true,
-      "peakRootSpeedMps": 3.75,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5056
+      "peakRootSpeedMps": 3.835,
+      "minFootZ": 0.1102,
+      "maxFootZ": 0.5748
     },
     {
       "name": "M_Relaxed_Run_Start_F_Lfoot",
@@ -147,11 +339,11 @@
       "fps": 30.0,
       "frames": 91,
       "durationSec": 3.0,
-      "startFrame": 1204,
+      "startFrame": 3408,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5179
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1101,
+      "maxFootZ": 0.5796
     },
     {
       "name": "M_Relaxed_Run_Start_F_Rfoot",
@@ -159,11 +351,11 @@
       "fps": 30.0,
       "frames": 91,
       "durationSec": 3.0,
-      "startFrame": 1295,
+      "startFrame": 3499,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5063
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_090_L_Lfoot",
@@ -171,11 +363,11 @@
       "fps": 30.0,
       "frames": 96,
       "durationSec": 3.167,
-      "startFrame": 1386,
+      "startFrame": 3590,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5021
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_090_L_Rfoot",
@@ -183,11 +375,11 @@
       "fps": 30.0,
       "frames": 98,
       "durationSec": 3.233,
-      "startFrame": 1482,
+      "startFrame": 3686,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5161
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1118,
+      "maxFootZ": 0.5736
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_090_R_Lfoot",
@@ -195,11 +387,11 @@
       "fps": 30.0,
       "frames": 94,
       "durationSec": 3.1,
-      "startFrame": 1580,
+      "startFrame": 3784,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5039
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_090_R_Rfoot",
@@ -207,11 +399,11 @@
       "fps": 30.0,
       "frames": 96,
       "durationSec": 3.167,
-      "startFrame": 1674,
+      "startFrame": 3878,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5021
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1071,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_180_L_Lfoot",
@@ -219,11 +411,11 @@
       "fps": 30.0,
       "frames": 98,
       "durationSec": 3.233,
-      "startFrame": 1770,
+      "startFrame": 3974,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5037
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1036,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_180_L_Rfoot",
@@ -231,11 +423,11 @@
       "fps": 30.0,
       "frames": 99,
       "durationSec": 3.267,
-      "startFrame": 1868,
+      "startFrame": 4072,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5042
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1016,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_180_R_Lfoot",
@@ -243,11 +435,11 @@
       "fps": 30.0,
       "frames": 99,
       "durationSec": 3.267,
-      "startFrame": 1967,
+      "startFrame": 4171,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5204
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1065,
+      "maxFootZ": 0.5736
     },
     {
       "name": "M_Relaxed_Run_Reface_Start_180_R_Rfoot",
@@ -255,11 +447,11 @@
       "fps": 30.0,
       "frames": 98,
       "durationSec": 3.233,
-      "startFrame": 2066,
+      "startFrame": 4270,
       "isLoop": false,
-      "peakRootSpeedMps": 3.78,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5061
+      "peakRootSpeedMps": 3.865,
+      "minFootZ": 0.1089,
+      "maxFootZ": 0.5736
     },
     {
       "name": "M_Relaxed_Run_Stop_F_Lfoot",
@@ -267,11 +459,11 @@
       "fps": 30.0,
       "frames": 116,
       "durationSec": 3.833,
-      "startFrame": 2164,
+      "startFrame": 4368,
       "isLoop": false,
-      "peakRootSpeedMps": 3.75,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5129
+      "peakRootSpeedMps": 3.835,
+      "minFootZ": 0.1115,
+      "maxFootZ": 0.5752
     },
     {
       "name": "M_Relaxed_Run_Stop_F_Rfoot",
@@ -279,11 +471,11 @@
       "fps": 30.0,
       "frames": 115,
       "durationSec": 3.8,
-      "startFrame": 2280,
+      "startFrame": 4484,
       "isLoop": false,
-      "peakRootSpeedMps": 3.75,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5156
+      "peakRootSpeedMps": 3.835,
+      "minFootZ": 0.1122,
+      "maxFootZ": 0.5786
     },
     {
       "name": "M_Relaxed_Run_Turn_L_090_Lfoot",
@@ -291,11 +483,11 @@
       "fps": 30.0,
       "frames": 119,
       "durationSec": 3.933,
-      "startFrame": 2395,
+      "startFrame": 4599,
       "isLoop": false,
-      "peakRootSpeedMps": 3.792,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.516
+      "peakRootSpeedMps": 3.877,
+      "minFootZ": 0.1044,
+      "maxFootZ": 0.5771
     },
     {
       "name": "M_Relaxed_Run_Turn_L_090_Rfoot",
@@ -303,11 +495,11 @@
       "fps": 30.0,
       "frames": 117,
       "durationSec": 3.867,
-      "startFrame": 2514,
+      "startFrame": 4718,
       "isLoop": false,
-      "peakRootSpeedMps": 3.792,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5163
+      "peakRootSpeedMps": 3.877,
+      "minFootZ": 0.1077,
+      "maxFootZ": 0.5753
     },
     {
       "name": "M_Relaxed_Run_Turn_R_090_Lfoot",
@@ -315,11 +507,11 @@
       "fps": 30.0,
       "frames": 117,
       "durationSec": 3.867,
-      "startFrame": 2631,
+      "startFrame": 4835,
       "isLoop": false,
-      "peakRootSpeedMps": 3.792,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.509
+      "peakRootSpeedMps": 3.878,
+      "minFootZ": 0.1066,
+      "maxFootZ": 0.5762
     },
     {
       "name": "M_Relaxed_Run_Turn_R_090_Rfoot",
@@ -327,11 +519,11 @@
       "fps": 30.0,
       "frames": 122,
       "durationSec": 4.033,
-      "startFrame": 2748,
+      "startFrame": 4952,
       "isLoop": false,
-      "peakRootSpeedMps": 3.785,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5271
+      "peakRootSpeedMps": 3.871,
+      "minFootZ": 0.1084,
+      "maxFootZ": 0.6109
     },
     {
       "name": "M_Relaxed_Run_Turn_L_180_Lfoot",
@@ -339,11 +531,11 @@
       "fps": 30.0,
       "frames": 121,
       "durationSec": 4.0,
-      "startFrame": 2870,
+      "startFrame": 5074,
       "isLoop": false,
-      "peakRootSpeedMps": 3.774,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5104
+      "peakRootSpeedMps": 3.86,
+      "minFootZ": 0.1069,
+      "maxFootZ": 0.5771
     },
     {
       "name": "M_Relaxed_Run_Turn_L_180_Rfoot",
@@ -351,11 +543,11 @@
       "fps": 30.0,
       "frames": 123,
       "durationSec": 4.067,
-      "startFrame": 2991,
+      "startFrame": 5195,
       "isLoop": false,
-      "peakRootSpeedMps": 3.789,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5089
+      "peakRootSpeedMps": 3.874,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.5771
     },
     {
       "name": "M_Relaxed_Run_Turn_R_180_Lfoot",
@@ -363,11 +555,11 @@
       "fps": 30.0,
       "frames": 125,
       "durationSec": 4.133,
-      "startFrame": 3114,
+      "startFrame": 5318,
       "isLoop": false,
-      "peakRootSpeedMps": 3.774,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.5158
+      "peakRootSpeedMps": 3.86,
+      "minFootZ": 0.1074,
+      "maxFootZ": 0.5779
     },
     {
       "name": "M_Relaxed_Run_Turn_R_180_Rfoot",
@@ -375,11 +567,11 @@
       "fps": 30.0,
       "frames": 122,
       "durationSec": 4.033,
-      "startFrame": 3239,
+      "startFrame": 5443,
       "isLoop": false,
-      "peakRootSpeedMps": 3.789,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.507
+      "peakRootSpeedMps": 3.874,
+      "minFootZ": 0.1001,
+      "maxFootZ": 0.5771
     },
     {
       "name": "M_Relaxed_Sprint_Loop_F",
@@ -387,11 +579,11 @@
       "fps": 30.0,
       "frames": 69,
       "durationSec": 2.267,
-      "startFrame": 3361,
+      "startFrame": 5565,
       "isLoop": true,
-      "peakRootSpeedMps": 5.85,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.6975
+      "peakRootSpeedMps": 5.982,
+      "minFootZ": 0.1074,
+      "maxFootZ": 0.7982
     },
     {
       "name": "M_Relaxed_Sprint_Start_F_Lfoot",
@@ -399,11 +591,11 @@
       "fps": 30.0,
       "frames": 76,
       "durationSec": 2.5,
-      "startFrame": 3430,
+      "startFrame": 5634,
       "isLoop": false,
-      "peakRootSpeedMps": 5.858,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.707
+      "peakRootSpeedMps": 5.991,
+      "minFootZ": 0.1136,
+      "maxFootZ": 0.8112
     },
     {
       "name": "M_Relaxed_Sprint_Start_F_Rfoot",
@@ -411,11 +603,59 @@
       "fps": 30.0,
       "frames": 73,
       "durationSec": 2.4,
-      "startFrame": 3506,
+      "startFrame": 5710,
       "isLoop": false,
-      "peakRootSpeedMps": 5.858,
+      "peakRootSpeedMps": 5.991,
+      "minFootZ": 0.1136,
+      "maxFootZ": 0.8112
+    },
+    {
+      "name": "M_Relaxed_Sprint_Reface_Start_090_L",
+      "glb": "clips/M_Relaxed_Sprint_Reface_Start_090_L.glb",
+      "fps": 30.0,
+      "frames": 74,
+      "durationSec": 2.433,
+      "startFrame": 5783,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.982,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.707
+      "maxFootZ": 0.8048
+    },
+    {
+      "name": "M_Relaxed_Sprint_Reface_Start_090_R",
+      "glb": "clips/M_Relaxed_Sprint_Reface_Start_090_R.glb",
+      "fps": 30.0,
+      "frames": 75,
+      "durationSec": 2.467,
+      "startFrame": 5857,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.994,
+      "minFootZ": 0.1123,
+      "maxFootZ": 0.81
+    },
+    {
+      "name": "M_Relaxed_Sprint_Reface_Start_180_L",
+      "glb": "clips/M_Relaxed_Sprint_Reface_Start_180_L.glb",
+      "fps": 30.0,
+      "frames": 107,
+      "durationSec": 3.533,
+      "startFrame": 5932,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.035,
+      "minFootZ": 0.1097,
+      "maxFootZ": 0.8076
+    },
+    {
+      "name": "M_Relaxed_Sprint_Reface_Start_180_R",
+      "glb": "clips/M_Relaxed_Sprint_Reface_Start_180_R.glb",
+      "fps": 30.0,
+      "frames": 101,
+      "durationSec": 3.333,
+      "startFrame": 6039,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.038,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.8029
     },
     {
       "name": "M_Relaxed_Sprint_Stop_F_Lfoot",
@@ -423,11 +663,11 @@
       "fps": 30.0,
       "frames": 115,
       "durationSec": 3.8,
-      "startFrame": 3579,
+      "startFrame": 6140,
       "isLoop": false,
-      "peakRootSpeedMps": 5.877,
-      "minFootZ": 0.1154,
-      "maxFootZ": 0.6522
+      "peakRootSpeedMps": 6.01,
+      "minFootZ": 0.115,
+      "maxFootZ": 0.7392
     },
     {
       "name": "M_Relaxed_Sprint_Stop_F_Rfoot",
@@ -435,11 +675,251 @@
       "fps": 30.0,
       "frames": 115,
       "durationSec": 3.8,
-      "startFrame": 3694,
+      "startFrame": 6255,
       "isLoop": false,
-      "peakRootSpeedMps": 5.877,
+      "peakRootSpeedMps": 6.01,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.6474
+      "maxFootZ": 0.7419
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_090_L_Lfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_090_L_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 120,
+      "durationSec": 3.967,
+      "startFrame": 6370,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.039,
+      "minFootZ": 0.1056,
+      "maxFootZ": 0.8048
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_090_L_Rfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_090_L_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 120,
+      "durationSec": 3.967,
+      "startFrame": 6490,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.037,
+      "minFootZ": 0.1068,
+      "maxFootZ": 0.7992
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_090_R_Lfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_090_R_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 123,
+      "durationSec": 4.067,
+      "startFrame": 6610,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.028,
+      "minFootZ": 0.1065,
+      "maxFootZ": 0.7962
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_090_R_Rfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_090_R_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 123,
+      "durationSec": 4.067,
+      "startFrame": 6733,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.043,
+      "minFootZ": 0.1043,
+      "maxFootZ": 0.7959
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_180_L_Lfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_180_L_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 144,
+      "durationSec": 4.767,
+      "startFrame": 6856,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.043,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.8112
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_180_L_Rfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_180_L_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 122,
+      "durationSec": 4.033,
+      "startFrame": 7000,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.043,
+      "minFootZ": 0.1051,
+      "maxFootZ": 0.8007
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_180_R_Lfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_180_R_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 136,
+      "durationSec": 4.5,
+      "startFrame": 7122,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.047,
+      "minFootZ": 0.102,
+      "maxFootZ": 0.8031
+    },
+    {
+      "name": "M_Relaxed_Sprint_Turn_180_R_Rfoot",
+      "glb": "clips/M_Relaxed_Sprint_Turn_180_R_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 141,
+      "durationSec": 4.667,
+      "startFrame": 7258,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.043,
+      "minFootZ": 0.106,
+      "maxFootZ": 0.7989
+    },
+    {
+      "name": "M_Relaxed_Transition_Run_to_Walk_Lfoot",
+      "glb": "clips/M_Relaxed_Transition_Run_to_Walk_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 152,
+      "durationSec": 5.033,
+      "startFrame": 7399,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.843,
+      "minFootZ": 0.1099,
+      "maxFootZ": 0.5747
+    },
+    {
+      "name": "M_Relaxed_Transition_Run_to_Walk_Rfoot",
+      "glb": "clips/M_Relaxed_Transition_Run_to_Walk_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 153,
+      "durationSec": 5.067,
+      "startFrame": 7551,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.843,
+      "minFootZ": 0.1097,
+      "maxFootZ": 0.5753
+    },
+    {
+      "name": "M_Relaxed_Transition_Sprint_to_Walk_Lfoot",
+      "glb": "clips/M_Relaxed_Transition_Sprint_to_Walk_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 147,
+      "durationSec": 4.867,
+      "startFrame": 7704,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.989,
+      "minFootZ": 0.1098,
+      "maxFootZ": 0.7511
+    },
+    {
+      "name": "M_Relaxed_Transition_Sprint_to_Walk_Rfoot",
+      "glb": "clips/M_Relaxed_Transition_Sprint_to_Walk_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 151,
+      "durationSec": 5.0,
+      "startFrame": 7851,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.983,
+      "minFootZ": 0.1119,
+      "maxFootZ": 0.737
+    },
+    {
+      "name": "M_Relaxed_Transition_Walk_to_Run_Lfoot",
+      "glb": "clips/M_Relaxed_Transition_Walk_to_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 130,
+      "durationSec": 4.3,
+      "startFrame": 8002,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.864,
+      "minFootZ": 0.1077,
+      "maxFootZ": 0.5753
+    },
+    {
+      "name": "M_Relaxed_Transition_Walk_to_Run_Rfoot",
+      "glb": "clips/M_Relaxed_Transition_Walk_to_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 132,
+      "durationSec": 4.367,
+      "startFrame": 8132,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.857,
+      "minFootZ": 0.107,
+      "maxFootZ": 0.5753
+    },
+    {
+      "name": "M_Relaxed_Transition_Sprint_to_Run_Lfoot",
+      "glb": "clips/M_Relaxed_Transition_Sprint_to_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 111,
+      "durationSec": 3.667,
+      "startFrame": 8264,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.035,
+      "minFootZ": 0.1036,
+      "maxFootZ": 0.8228
+    },
+    {
+      "name": "M_Relaxed_Transition_Sprint_to_Run_Rfoot",
+      "glb": "clips/M_Relaxed_Transition_Sprint_to_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 110,
+      "durationSec": 3.633,
+      "startFrame": 8375,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.024,
+      "minFootZ": 0.1001,
+      "maxFootZ": 0.7822
+    },
+    {
+      "name": "M_Relaxed_Transition_Run_to_Sprint_Lfoot",
+      "glb": "clips/M_Relaxed_Transition_Run_to_Sprint_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 108,
+      "durationSec": 3.567,
+      "startFrame": 8485,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.039,
+      "minFootZ": 0.1034,
+      "maxFootZ": 0.8059
+    },
+    {
+      "name": "M_Relaxed_Transition_Run_to_Sprint_Rfoot",
+      "glb": "clips/M_Relaxed_Transition_Run_to_Sprint_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 113,
+      "durationSec": 3.733,
+      "startFrame": 8593,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.051,
+      "minFootZ": 0.1069,
+      "maxFootZ": 0.806
+    },
+    {
+      "name": "M_Relaxed_Transition_Walk_to_Sprint_Lfoot",
+      "glb": "clips/M_Relaxed_Transition_Walk_to_Sprint_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 124,
+      "durationSec": 4.1,
+      "startFrame": 8706,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.032,
+      "minFootZ": 0.1134,
+      "maxFootZ": 0.8035
+    },
+    {
+      "name": "M_Relaxed_Transition_Walk_to_Sprint_Rfoot",
+      "glb": "clips/M_Relaxed_Transition_Walk_to_Sprint_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 119,
+      "durationSec": 3.933,
+      "startFrame": 8830,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.039,
+      "minFootZ": 0.1105,
+      "maxFootZ": 0.8082
     }
   ]
 }
