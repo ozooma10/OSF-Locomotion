@@ -159,12 +159,22 @@ INHERIT_ALIGN_PARENT: Dict[str, str] = {
     "R_Pinky2": "R_Pinky1",
 }
 
-# Clavicle partial bind alignment (70% toward UEFN relaxes Starfield's +3.1 cm upward shoulder shrug
-# while keeping safe clearance for bulky spacesuit pauldrons).
+# Clavicle partial bind alignment (35% toward UEFN gently relaxes Starfield's upward shoulder shrug
+# while preserving natural shoulder height and clearance for bulky spacesuit pauldrons).
 PARTIAL_ALIGN_CHILDREN: Dict[str, Tuple[str, str, str, float]] = {
-    "L_Clavicle": ("clavicle_l", "upperarm_l", "L_Biceps", 0.70),
-    "R_Clavicle": ("clavicle_r", "upperarm_r", "R_Biceps", 0.70),
+    "L_Clavicle": ("clavicle_l", "upperarm_l", "L_Biceps", 0.35),
+    "R_Clavicle": ("clavicle_r", "upperarm_r", "R_Biceps", 0.35),
 }
+
+# Smooth chest-space upper-arm abduction clearance: bridges UEFN Mannequin's slim unarmored
+# proportions (35.6 cm shoulders / 15.5 cm hips) to Starfield's rig (30.7 cm shoulders / 23.1 cm
+# hips + clothing/spacesuit thickness). Applies a constant +6.5 deg outward shoulder roll for
+# tight hanging poses (<= 16 deg, preserving 100% of organic Idle breathing & Walk sway) and
+# tapers smoothly to 0 deg by 44 deg so Run/Sprint swings stay athletic without chicken-winging.
+# Elbow, forearm, wrist, and finger local rotations remain verbatim (0.0 deg elbow varus).
+ARM_CLEARANCE_BOOST_DEG: float = 6.5
+ARM_CLEARANCE_TAPER_LO_DEG: float = 16.0
+ARM_CLEARANCE_TAPER_HI_DEG: float = 44.0
 
 # Yaw-only bind alignment around +Z for feet: matches forward foot pointing direction without
 # pitching Starfield's flat bind sole upward to match UEFN's different ankle/ball pivot heights.
@@ -251,6 +261,13 @@ SYNTH_BLENDED_BONES = {
     "C_Spine1": ("spine_02", "spine_03", 0.35),
     "C_Chest": ("spine_04", "spine_05", 0.35),
 }
+
+
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    if edge1 <= edge0:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
 
 
 def q_axis_angle(axis: Vec3, angle_rad: float) -> Quat:
@@ -730,8 +747,40 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, l_thigh_idx, l_calf_idx, l_foot_idx, l_target)
         _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, r_thigh_idx, r_calf_idx, r_foot_idx, r_target)
 
+        # Chest-space tapered shoulder abduction clearance (preserves 100% of Idle sway & elbow/wrist anatomy).
+        chest_idx = sf_rig.name_to_idx.get("C_Chest")
+        if chest_idx is not None and ARM_CLEARANCE_BOOST_DEG > 0.0:
+            arm_wpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
+            d_chest_arm = q_mul(dst_wrot[chest_idx], q_conj(sf_rig.world_bind_rot[chest_idx]))
+            c_right = q_rot(d_chest_arm, (1.0, 0.0, 0.0))
+            c_fwd = q_rot(d_chest_arm, (0.0, 1.0, 0.0))
+            c_down = q_rot(d_chest_arm, (0.0, 0.0, -1.0))
+            for side_s, sign in (("L", -1.0), ("R", +1.0)):
+                bi = sf_rig.name_to_idx.get(f"{side_s}_Biceps")
+                fi = sf_rig.name_to_idx.get(f"{side_s}_Forearm")
+                wi = sf_rig.name_to_idx.get(f"{side_s}_Wrist")
+                if bi is None or fi is None:
+                    continue
+                u = v_norm(v_sub(arm_wpos[fi], arm_wpos[bi]))
+                u_out = sign * v_dot(u, c_right)
+                u_dn = v_dot(u, c_down)
+                dn_gate = _smoothstep(0.15, 0.60, u_dn)
+                abd_deg = math.degrees(math.atan2(u_out, max(1e-4, u_dn)))
+                taper = 1.0 - _smoothstep(ARM_CLEARANCE_TAPER_LO_DEG, ARM_CLEARANCE_TAPER_HI_DEG, abd_deg)
+                boost_rad = math.radians(ARM_CLEARANCE_BOOST_DEG * taper * dn_gate)
+                if boost_rad > 1e-6:
+                    q_abd = q_axis_angle(c_fwd, -sign * boost_rad)
+                    bpar = sf_parents[bi]
+                    new_bi_w = q_mul(q_abd, dst_wrot[bi])
+                    dst_wrot[bi] = new_bi_w
+                    dst_lrot[bi] = q_mul(q_conj(dst_wrot[bpar]), new_bi_w) if bpar >= 0 else new_bi_w
+                    # Keep forearm/wrist/finger local rotations untouched; refresh dst_wrot for twist pass.
+                    dst_wrot[fi] = q_mul(new_bi_w, dst_lrot[fi])
+                    if wi is not None:
+                        dst_wrot[wi] = q_mul(dst_wrot[fi], dst_lrot[wi])
+
         # Pure axial twist distribution along Starfield parent limb axes (0.00 deg off-axis swing!).
-        # Runs AFTER leg IK so thigh twist bones automatically follow IK-adjusted thighs cleanly.
+        # Runs AFTER leg IK and arm clearance so twist bones follow adjusted thighs/arms cleanly.
         def _ue_twist_rad(ue_twist_name: str, ue_parent_key: str) -> float:
             ti = uefn_sk.name_to_idx.get(ue_twist_name)
             if ti is None:

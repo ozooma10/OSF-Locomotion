@@ -12,6 +12,7 @@ from retarget_starfield import (
     MMDB_FRAME_STRIDE,
     MMDB_MAGIC,
     MMDB_VERSION,
+    compute_fk,
     extract_yaw_z,
     load_starfield_rig,
     q_from_vectors,
@@ -107,6 +108,35 @@ class GaspIntegrationTests(unittest.TestCase):
             self.assertEqual(f_cnt, ret.num_frames)
             self.assertEqual(stride, MMDB_FRAME_STRIDE)
             self.assertEqual(len(mmdb_bytes), 24 + 144 + ret.num_frames * MMDB_FRAME_STRIDE)
+
+    def test_idle_arm_clearance_and_organic_sway(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        sf_parents = [b.parent for b in sf.bones]
+
+        raw = load_gasp_clip(VAULT / "Animations" / "Idle" / "M_Relaxed_Stand_Idle_Loop.uasset", sk)
+        ret = retarget_clip(raw, sk, sf, is_loop=True)
+
+        l_el_i = sf.name_to_idx["L_Forearm"]
+        r_el_i = sf.name_to_idx["R_Forearm"]
+        l_wr_i = sf.name_to_idx["L_Wrist"]
+        r_wr_i = sf.name_to_idx["R_Wrist"]
+        l_sh_i = sf.name_to_idx["L_Biceps"]
+
+        el_spans = []
+        wr_spans = []
+        l_el_xs = []
+        for f in range(ret.num_frames):
+            wpos, _ = compute_fk(sf_parents, ret.sf_local_pos[f], ret.sf_local_rot[f])
+            el_spans.append(wpos[r_el_i][0] - wpos[l_el_i][0])
+            wr_spans.append(wpos[r_wr_i][0] - wpos[l_wr_i][0])
+            l_el_xs.append(wpos[l_el_i][0] - wpos[l_sh_i][0])
+
+        # Elbows (>= 47 cm span) and wrists (>= 55 cm span) comfortably clear Starfield torso/hips.
+        self.assertGreater(min(el_spans), 0.47)
+        self.assertGreater(min(wr_spans), 0.55)
+        # Tapered shoulder clearance preserves Idle's organic lateral arm breathing sway (not pinned).
+        self.assertGreater(max(l_el_xs) - min(l_el_xs), 0.015)
 
 
 if __name__ == "__main__":
