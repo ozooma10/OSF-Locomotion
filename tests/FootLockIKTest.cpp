@@ -189,6 +189,69 @@ namespace
 					maxCruiseLag = std::max(maxCruiseLag, std::abs(off));
 				}
 				Check(maxCruiseLag < 1e-4f, "OffsetRootBone Interpolate injects zero artificial yaw lag during mouse-steered cruise");
+
+				// 4b. OffsetRootBoneController XY translation decoupling tests:
+				//     - Absorbs capsule-vs-clip speed surge into bounded backward root offset
+				//     - Decays critically-damped to 0.000 m with zero overshoot in Interpolate mode
+				//     - Converts world XY offset cleanly into rotated actor-local COM coordinates
+				//     - Wall safety: blocked capsule (capDist == 0) never pushes mesh forward into wall!
+				//     - Teleport safety: > 2 m jump zeroes offset immediately.
+				{
+					OffsetRootBoneController orbPos;
+					orbPos.SyncCapsulePosition(0.0f, 0.0f);
+					constexpr float dt = 1.0f / 60.0f;
+					float y = 0.0f;
+					float peakLagM = 0.0f;
+					// Capsule surges at 5.0 m/s while clip runs at 3.5 m/s over 0.25s -> lags behind (-Y), bounded <= 22 cm!
+					for (int s = 0; s < 15; ++s) {
+						y += 5.0f * dt;
+						const float mag = orbPos.UpdateTranslation(0.0f, y, 3.5f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+						peakLagM = std::max(peakLagM, mag);
+						Check(mag <= 0.225f, "OffsetRootBone XY translation stays softly bounded within 22 cm");
+					}
+					Check(orbPos.WorldPosOffsetY() < -0.05f && std::abs(orbPos.WorldPosOffsetX()) < 1e-4f,
+						"OffsetRootBone XY absorbs capsule forward surge into backward (-Y) root lag");
+
+					// World-to-local rotation invariance: a South (-Y) world offset when facing East (+pi/2)
+					// must shift COM along actor-local +X (right) with zero forward (+Y) shift!
+					auto poseEast = basePose;
+					const float comX0 = poseEast[static_cast<std::size_t>(byName["com"])].pos[0];
+					const float comY0 = poseEast[static_cast<std::size_t>(byName["com"])].pos[1];
+					const float southOff = orbPos.WorldPosOffsetY();
+					orbPos.ApplyTranslationToPose(poseEast, byName["com"], 1.5707963f);
+					const float dComX = poseEast[static_cast<std::size_t>(byName["com"])].pos[0] - comX0;
+					const float dComY = poseEast[static_cast<std::size_t>(byName["com"])].pos[1] - comY0;
+					Check(std::abs(dComX - (-southOff)) < 1e-3f && std::abs(dComY) < 1e-3f,
+						"ApplyTranslationToPose rotates world XY offset into Starfield actor-local COM frame");
+
+					// Cruise Interpolate mode: critically-damped decay back to 0.000 m with zero overshoot!
+					float maxOvershootY = 0.0f;
+					for (int s = 0; s < 60; ++s) {
+						y += 4.25f * dt;
+						(void)orbPos.UpdateTranslation(0.0f, y, 4.25f, 1.0f, OffsetRootMode::kInterpolate, false, dt);
+						maxOvershootY = std::max(maxOvershootY, orbPos.WorldPosOffsetY());
+					}
+					std::printf("  OffsetRootBone XY: peakLag=%.1f cm, endMag=%.2f mm, maxOvershoot=%.2f mm\n",
+						peakLagM * 100.0f, orbPos.PosOffsetMagnitude() * 1000.0f, maxOvershootY * 1000.0f);
+					Check(maxOvershootY < 0.001f, "OffsetRootBone XY decays critically damped with zero overshoot");
+					Check(orbPos.PosOffsetMagnitude() < 0.002f, "OffsetRootBone XY settles cleanly to 0 in cruise Interpolate");
+
+					// Wall safety: capsule pinned at (0, 0) while clip runs at 4.25 m/s -> 0.000 m wall push!
+					OffsetRootBoneController orbWall;
+					orbWall.SyncCapsulePosition(0.0f, 0.0f);
+					for (int s = 0; s < 15; ++s) {
+						const float mag = orbWall.UpdateTranslation(0.0f, 0.0f, 4.25f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+						Check(mag < 1e-5f, "OffsetRootBone XY never pushes mesh forward when capsule is blocked against a wall");
+					}
+
+					// Teleport safety: > 2 m jump resets offset cleanly to 0!
+					OffsetRootBoneController orbTp;
+					orbTp.SyncCapsulePosition(0.0f, 0.0f);
+					(void)orbTp.UpdateTranslation(0.0f, 0.10f, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+					Check(orbTp.PosOffsetMagnitude() > 0.05f, "Pre-teleport offset populated");
+					const float afterTp = orbTp.UpdateTranslation(0.0f, 10.0f, 4.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+					Check(afterTp < 1e-5f, "OffsetRootBone XY resets immediately on > 2 m teleport");
+				}
 			}
 
 			// 5. OrientationWarper actor-space +Z spine counter-rotation test on real Starfield rig:

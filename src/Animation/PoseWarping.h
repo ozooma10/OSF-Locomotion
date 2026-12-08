@@ -154,11 +154,16 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct Config
 		{
-			float maxOffsetTurnRad = 1.35f;        // ~77 deg max visual offset during 180-deg pivots
-			float maxOffsetNormalRad = 0.78f;      // ~45 deg max visual offset during starts/idle
-			float accumulateHalfLifeSec = 0.26f;   // gentle elastic convergence toward capsule during turns
-			float interpolateHalfLifeSec = 0.11f;  // smooth release back to 0 during straight/curved cruise
-			float idleHalfLifeSec = 0.18f;         // settle cleanly when standing still
+			float maxOffsetTurnRad = 1.35f;           // ~77 deg max visual yaw offset during 180-deg pivots
+			float maxOffsetNormalRad = 0.78f;         // ~45 deg max visual yaw offset during starts/idle
+			float accumulateHalfLifeSec = 0.26f;      // gentle elastic yaw convergence toward capsule during turns
+			float interpolateHalfLifeSec = 0.11f;     // smooth yaw release back to 0 during straight/curved cruise
+			float idleHalfLifeSec = 0.18f;            // settle yaw cleanly when standing still
+			// UE 5.8 AnimNode_OffsetRootBone XY translation decoupling parameters:
+			float maxPosOffsetTurnM = 0.22f;          // 22 cm max soft-clamped XY offset during turns/starts/stops
+			float maxPosOffsetNormalM = 0.14f;        // 14 cm max soft-clamped XY offset during steady cruise/transitions
+			float posAccumulateHalfLifeSec = 0.18f;   // critically-damped elastic catch-up during transitions (0 overshoot)
+			float posInterpolateHalfLifeSec = 0.12f;  // crisp spring release back to capsule center on steady cruise/idle
 		};
 
 		void Reset() noexcept
@@ -166,12 +171,26 @@ namespace OSF::Locomotion::Animation
 			_visualYawOffsetCw = 0.0f;
 			_prevCapsuleHeading = 0.0f;
 			_hasPrevHeading = false;
+			_worldPosOffX = 0.0f;
+			_worldPosOffY = 0.0f;
+			_worldPosVelX = 0.0f;
+			_worldPosVelY = 0.0f;
+			_prevCapX = 0.0f;
+			_prevCapY = 0.0f;
+			_hasPrevPos = false;
 		}
 
 		void SyncCapsuleHeading(float a_capsuleHeadingRad) noexcept
 		{
 			_prevCapsuleHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			_hasPrevHeading = true;
+		}
+
+		void SyncCapsulePosition(float a_capX, float a_capY) noexcept
+		{
+			_prevCapX = a_capX;
+			_prevCapY = a_capY;
+			_hasPrevPos = true;
 		}
 
 		// Advances visual yaw offset (CW rad relative to capsule heading) for this frame.
@@ -233,7 +252,84 @@ namespace OSF::Locomotion::Animation
 			return _visualYawOffsetCw;
 		}
 
-		// Applies visual yaw offset directly to COM (zero steady-state XY COM lag!).
+		// Advances world-space horizontal XY translation decoupling (UE 5.8 AnimNode_OffsetRootBone
+		// translation mode). Absorbs residual speed differences between capsule motion and clip root
+		// speed into a critically-damped world-space root offset so planted feet stay locked instead
+		// of sliding, while never pushing the mesh forward into solid walls when the capsule is blocked.
+		float UpdateTranslation(
+			float          a_capX,
+			float          a_capY,
+			float          a_clipRootSpeedMps,
+			float          a_playRate,
+			OffsetRootMode a_mode,
+			bool           a_allowWideLimit,
+			float          a_dt,
+			const Config&  a_cfg = {}) noexcept
+		{
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			if (!std::isfinite(a_capX) || !std::isfinite(a_capY)) {
+				return PosOffsetMagnitude();
+			}
+			if (!_hasPrevPos) {
+				_prevCapX = a_capX;
+				_prevCapY = a_capY;
+				_hasPrevPos = true;
+				return PosOffsetMagnitude();
+			}
+
+			const float dCapX = a_capX - _prevCapX;
+			const float dCapY = a_capY - _prevCapY;
+			_prevCapX = a_capX;
+			_prevCapY = a_capY;
+
+			const float capDist = std::hypot(dCapX, dCapY);
+			// Guard against teleports / cell transitions (> 2.0 m in one frame).
+			if (!std::isfinite(capDist) || capDist > 2.0f) {
+				_worldPosOffX = 0.0f;
+				_worldPosOffY = 0.0f;
+				_worldPosVelX = 0.0f;
+				_worldPosVelY = 0.0f;
+				return 0.0f;
+			}
+
+			if (a_mode == OffsetRootMode::kAccumulate && dt > 1e-5f) {
+				// Wall-safe accumulation: only absorb clip-vs-capsule speed difference while the
+				// capsule is actually translating, so blocking against a wall never pushes the mesh through it.
+				if (capDist > 1e-4f && std::isfinite(a_clipRootSpeedMps) && std::isfinite(a_playRate)) {
+					const float clipDist = std::max(0.0f, a_clipRootSpeedMps * a_playRate) * dt;
+					const float deltaDist = clipDist - capDist;
+					const float invCap = 1.0f / capDist;
+					_worldPosOffX += dCapX * invCap * deltaDist;
+					_worldPosOffY += dCapY * invCap * deltaDist;
+				}
+				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, a_cfg.posAccumulateHalfLifeSec, dt);
+				warp_detail::DecayCriticallyDamped(_worldPosOffY, _worldPosVelY, a_cfg.posAccumulateHalfLifeSec, dt);
+			} else if (dt > 1e-5f) {
+				// Steady cruise / idle (Interpolate mode): bleed any residual offset cleanly to (0, 0).
+				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, a_cfg.posInterpolateHalfLifeSec, dt);
+				warp_detail::DecayCriticallyDamped(_worldPosOffY, _worldPosVelY, a_cfg.posInterpolateHalfLifeSec, dt);
+			}
+
+			// Radial C-infinity soft clamp so the visual root never wanders far from the Havok capsule.
+			const float limit = a_allowWideLimit ? a_cfg.maxPosOffsetTurnM : a_cfg.maxPosOffsetNormalM;
+			const float mag = std::hypot(_worldPosOffX, _worldPosOffY);
+			if (mag > limit * 0.75f && mag > 1e-5f) {
+				const float clamped = warp_detail::SoftClamp(mag, limit);
+				const float scale = clamped / mag;
+				_worldPosOffX *= scale;
+				_worldPosOffY *= scale;
+				_worldPosVelX *= scale;
+				_worldPosVelY *= scale;
+			} else if (mag < 1e-4f && std::hypot(_worldPosVelX, _worldPosVelY) < 1e-3f) {
+				_worldPosOffX = 0.0f;
+				_worldPosOffY = 0.0f;
+				_worldPosVelX = 0.0f;
+				_worldPosVelY = 0.0f;
+			}
+			return std::hypot(_worldPosOffX, _worldPosOffY);
+		}
+
+		// Applies visual yaw offset to COM (before OrientationWarper so lower-body warp rotates around pelvis).
 		void ApplyToPose(std::vector<Matching::InertialPoseJoint>& a_ioPose, int a_comJoint) const noexcept
 		{
 			if (a_comJoint < 0 || static_cast<std::size_t>(a_comJoint) >= a_ioPose.size()) {
@@ -254,7 +350,31 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		// Applies decoupled world-space XY translation offset to COM in capsule actor-local space.
+		// Call AFTER OrientationWarper and BEFORE TerrainProbe & FootLockIK so pelvis warp never swings
+		// the offset laterally and terrain/foot pins track the exact visual foot locations.
+		void ApplyTranslationToPose(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			int                                       a_comJoint,
+			float                                     a_capsuleHeadingRad) const noexcept
+		{
+			if (a_comJoint < 0 || static_cast<std::size_t>(a_comJoint) >= a_ioPose.size()) {
+				return;
+			}
+			if (std::abs(_worldPosOffX) < 1e-5f && std::abs(_worldPosOffY) < 1e-5f) {
+				return;
+			}
+			const float c = std::cos(a_capsuleHeadingRad);
+			const float s = std::sin(a_capsuleHeadingRad);
+			auto& com = a_ioPose[static_cast<std::size_t>(a_comJoint)];
+			com.pos[0] += _worldPosOffX * c - _worldPosOffY * s;
+			com.pos[1] += _worldPosOffX * s + _worldPosOffY * c;
+		}
+
 		[[nodiscard]] float VisualYawOffsetCw() const noexcept { return _visualYawOffsetCw; }
+		[[nodiscard]] float WorldPosOffsetX() const noexcept { return _worldPosOffX; }
+		[[nodiscard]] float WorldPosOffsetY() const noexcept { return _worldPosOffY; }
+		[[nodiscard]] float PosOffsetMagnitude() const noexcept { return std::hypot(_worldPosOffX, _worldPosOffY); }
 
 		[[nodiscard]] float VisualWorldHeading(float a_capsuleHeadingRad) const noexcept
 		{
@@ -265,6 +385,13 @@ namespace OSF::Locomotion::Animation
 		float _visualYawOffsetCw = 0.0f;
 		float _prevCapsuleHeading = 0.0f;
 		bool  _hasPrevHeading = false;
+		float _worldPosOffX = 0.0f;
+		float _worldPosOffY = 0.0f;
+		float _worldPosVelX = 0.0f;
+		float _worldPosVelY = 0.0f;
+		float _prevCapX = 0.0f;
+		float _prevCapY = 0.0f;
+		bool  _hasPrevPos = false;
 	};
 
 	struct SpineChainIndices

@@ -994,6 +994,7 @@ namespace OSF::Locomotion::Animation
 			// Track live foot FK while inactive so future entry matches foot phase accurately.
 			_impl->ComputeLiveFootFeatures(a_modelNode, a_ctx, clampedDt, query);
 			_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+			_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 
 			if (_impl->mode == DriveMode::kActive) {
 				// Pop-free Dead Blending release back to vanilla Starfield pose (~140ms) starting from
@@ -1002,6 +1003,7 @@ namespace OSF::Locomotion::Animation
 				_impl->blendStack.Reset();
 				_impl->offsetRoot.Reset();
 				_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+				_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				_impl->orientWarper.Reset();
 				_impl->leanAndLook.Reset();
 				_impl->footLock.Reset();
@@ -1395,6 +1397,7 @@ namespace OSF::Locomotion::Animation
 			}
 			_impl->offsetRoot.Reset();
 			_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+			_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 			_impl->orientWarper.Reset();
 			_impl->leanAndLook.Reset();
 			_impl->turnPhase.Reset();
@@ -1487,6 +1490,35 @@ namespace OSF::Locomotion::Animation
 			clipDispY,
 			orientWeight,
 			clampedDt);
+
+		// UE 5.8 GASP Stage 2a: OffsetRootBone XY Translation Decoupling
+		// Applied after OrientationWarper (so lower-body yaw warp pivots cleanly around pelvis center)
+		// and before TerrainProbe & FootLockIK (so terrain rays & foot pins track the exact visual feet).
+		const float speedGapMps = std::abs(query.actualSpeedXY - clipRootSpeed * _impl->playRate);
+		const bool accumulatePosOffset =
+			effectiveReversal ||
+			activeClip.isTurn ||
+			activeClip.isStart ||
+			activeClip.isStop ||
+			activeClip.isTransition ||
+			(speedGapMps > 0.35f && query.actualSpeedXY > 0.25f);
+		const bool allowWidePosOffset =
+			effectiveReversal ||
+			activeClip.isTurn ||
+			activeClip.isStart ||
+			activeClip.isStop;
+		const float offsetRootPosM = _impl->offsetRoot.UpdateTranslation(
+			a_ctx.capsulePos.x,
+			a_ctx.capsulePos.y,
+			clipRootSpeed,
+			_impl->playRate,
+			accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+			allowWidePosOffset,
+			clampedDt);
+		if (_impl->comOzzIndex < _impl->displayedPose.size()) {
+			_impl->offsetRoot.ApplyTranslationToPose(
+				_impl->displayedPose, static_cast<int>(_impl->comOzzIndex), a_ctx.headingRad);
+		}
 
 		// UE 5.8 GASP Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead
 		// (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head + AimOffset equivalent, upper body only).
@@ -1630,8 +1662,9 @@ namespace OSF::Locomotion::Animation
 		} else if (!_impl->loggedRunDiag && query.actualSpeedXY > 3.2f) {
 			_impl->loggedRunDiag = true;
 			_impl->LogPoseSnapshot("FirstSteadyRun", localBuf, a_modelNode);
-			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d orientWarp={:+.1f}d bank={:+.1f}d lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
+			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d bank={:+.1f}d lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
 				offsetRootCw * 57.29578f,
+				offsetRootPosM * 100.0f,
 				orientWarpCw * 57.29578f,
 				_impl->leanAndLook.BankRollRad() * 57.29578f,
 				_impl->leanAndLook.LookYawCwRad() * 57.29578f,
