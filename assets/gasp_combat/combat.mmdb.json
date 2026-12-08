@@ -1,0 +1,3290 @@
+{
+  "schema": 3,
+  "trajOffsetsSec": [
+    -0.2,
+    0.2,
+    0.4,
+    0.6,
+    1.0
+  ],
+  "frameStrideBytes": 164,
+  "totalFrames": 25179,
+  "clips": [
+    {
+      "name": "M_Neutral_Stand_Idle_Loop",
+      "glb": "clips/M_Neutral_Stand_Idle_Loop.glb",
+      "fps": 30.0,
+      "frames": 301,
+      "durationSec": 10.0,
+      "startFrame": 0,
+      "isLoop": true,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.118
+    },
+    {
+      "name": "M_Neutral_Crouch_Idle_Loop",
+      "glb": "clips/M_Neutral_Crouch_Idle_Loop.glb",
+      "fps": 30.0,
+      "frames": 301,
+      "durationSec": 10.0,
+      "startFrame": 301,
+      "isLoop": true,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.1785
+    },
+    {
+      "name": "M_Neutral_Transition_Stand_to_Crouch",
+      "glb": "clips/M_Neutral_Transition_Stand_to_Crouch.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 602,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.1956,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Transition_Crouch_to_Stand",
+      "glb": "clips/M_Neutral_Transition_Crouch_to_Stand.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 678,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.1776,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_045_L",
+      "glb": "clips/M_Neutral_Stand_Turn_045_L.glb",
+      "fps": 30.0,
+      "frames": 51,
+      "durationSec": 1.667,
+      "startFrame": 754,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.1557,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_045_R",
+      "glb": "clips/M_Neutral_Stand_Turn_045_R.glb",
+      "fps": 30.0,
+      "frames": 51,
+      "durationSec": 1.667,
+      "startFrame": 805,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.151,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_090_L",
+      "glb": "clips/M_Neutral_Stand_Turn_090_L.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 856,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.1947,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_090_R",
+      "glb": "clips/M_Neutral_Stand_Turn_090_R.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 917,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2013,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_135_L",
+      "glb": "clips/M_Neutral_Stand_Turn_135_L.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 978,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2211,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_135_R",
+      "glb": "clips/M_Neutral_Stand_Turn_135_R.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 1039,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2109,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_180_L",
+      "glb": "clips/M_Neutral_Stand_Turn_180_L.glb",
+      "fps": 30.0,
+      "frames": 66,
+      "durationSec": 2.167,
+      "startFrame": 1100,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2379,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Stand_Turn_180_R",
+      "glb": "clips/M_Neutral_Stand_Turn_180_R.glb",
+      "fps": 30.0,
+      "frames": 66,
+      "durationSec": 2.167,
+      "startFrame": 1166,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2417,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Idle_Turn_090_L",
+      "glb": "clips/M_Neutral_Crouch_Idle_Turn_090_L.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 1232,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2009,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Idle_Turn_090_R",
+      "glb": "clips/M_Neutral_Crouch_Idle_Turn_090_R.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 1308,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.1988,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Idle_Turn_180_L",
+      "glb": "clips/M_Neutral_Crouch_Idle_Turn_180_L.glb",
+      "fps": 30.0,
+      "frames": 81,
+      "durationSec": 2.667,
+      "startFrame": 1384,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2577,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Idle_Turn_180_R",
+      "glb": "clips/M_Neutral_Crouch_Idle_Turn_180_R.glb",
+      "fps": 30.0,
+      "frames": 81,
+      "durationSec": 2.667,
+      "startFrame": 1465,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2584,
+      "entryWindow": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_F",
+      "glb": "clips/M_Neutral_Walk_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 121,
+      "durationSec": 4.0,
+      "startFrame": 1546,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3028
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_FL",
+      "glb": "clips/M_Neutral_Walk_Loop_FL.glb",
+      "fps": 30.0,
+      "frames": 121,
+      "durationSec": 4.0,
+      "startFrame": 1667,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1125,
+      "maxFootZ": 0.2955
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_FR",
+      "glb": "clips/M_Neutral_Walk_Loop_FR.glb",
+      "fps": 30.0,
+      "frames": 121,
+      "durationSec": 4.0,
+      "startFrame": 1788,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3096
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_LL",
+      "glb": "clips/M_Neutral_Walk_Loop_LL.glb",
+      "fps": 30.0,
+      "frames": 112,
+      "durationSec": 3.7,
+      "startFrame": 1909,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.841,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.2441
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_LR",
+      "glb": "clips/M_Neutral_Walk_Loop_LR.glb",
+      "fps": 30.0,
+      "frames": 120,
+      "durationSec": 3.967,
+      "startFrame": 2021,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.841,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.3015
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_RL",
+      "glb": "clips/M_Neutral_Walk_Loop_RL.glb",
+      "fps": 30.0,
+      "frames": 120,
+      "durationSec": 3.967,
+      "startFrame": 2141,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.841,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.3015
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_RR",
+      "glb": "clips/M_Neutral_Walk_Loop_RR.glb",
+      "fps": 30.0,
+      "frames": 112,
+      "durationSec": 3.7,
+      "startFrame": 2261,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.841,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.2436
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_B",
+      "glb": "clips/M_Neutral_Walk_Loop_B.glb",
+      "fps": 30.0,
+      "frames": 122,
+      "durationSec": 4.033,
+      "startFrame": 2373,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.534,
+      "minFootZ": 0.1096,
+      "maxFootZ": 0.2734
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_BL",
+      "glb": "clips/M_Neutral_Walk_Loop_BL.glb",
+      "fps": 30.0,
+      "frames": 122,
+      "durationSec": 4.033,
+      "startFrame": 2495,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.534,
+      "minFootZ": 0.1117,
+      "maxFootZ": 0.2622
+    },
+    {
+      "name": "M_Neutral_Walk_Loop_BR",
+      "glb": "clips/M_Neutral_Walk_Loop_BR.glb",
+      "fps": 30.0,
+      "frames": 122,
+      "durationSec": 4.033,
+      "startFrame": 2617,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.534,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2628
+    },
+    {
+      "name": "M_Neutral_Walk_Start_F_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 105,
+      "durationSec": 3.467,
+      "startFrame": 2739,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.164,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.3044
+    },
+    {
+      "name": "M_Neutral_Walk_Start_F_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 97,
+      "durationSec": 3.2,
+      "startFrame": 2844,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.098,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3044
+    },
+    {
+      "name": "M_Neutral_Walk_Start_FL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 94,
+      "durationSec": 3.1,
+      "startFrame": 2941,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.084,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3099
+    },
+    {
+      "name": "M_Neutral_Walk_Start_FL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 86,
+      "durationSec": 2.833,
+      "startFrame": 3035,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.088,
+      "minFootZ": 0.1121,
+      "maxFootZ": 0.3059
+    },
+    {
+      "name": "M_Neutral_Walk_Start_FR_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 99,
+      "durationSec": 3.267,
+      "startFrame": 3121,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.084,
+      "minFootZ": 0.1127,
+      "maxFootZ": 0.3122
+    },
+    {
+      "name": "M_Neutral_Walk_Start_FR_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 84,
+      "durationSec": 2.767,
+      "startFrame": 3220,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.099,
+      "minFootZ": 0.115,
+      "maxFootZ": 0.3053
+    },
+    {
+      "name": "M_Neutral_Walk_Start_LL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 83,
+      "durationSec": 2.733,
+      "startFrame": 3304,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.921,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2453
+    },
+    {
+      "name": "M_Neutral_Walk_Start_LL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 77,
+      "durationSec": 2.533,
+      "startFrame": 3387,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.892,
+      "minFootZ": 0.1134,
+      "maxFootZ": 0.2656
+    },
+    {
+      "name": "M_Neutral_Walk_Start_RL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 97,
+      "durationSec": 3.2,
+      "startFrame": 3464,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.906,
+      "minFootZ": 0.114,
+      "maxFootZ": 0.2868
+    },
+    {
+      "name": "M_Neutral_Walk_Start_RL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 80,
+      "durationSec": 2.633,
+      "startFrame": 3561,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.883,
+      "minFootZ": 0.1147,
+      "maxFootZ": 0.3025
+    },
+    {
+      "name": "M_Neutral_Walk_Start_B_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 87,
+      "durationSec": 2.867,
+      "startFrame": 3641,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.584,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2735
+    },
+    {
+      "name": "M_Neutral_Walk_Start_B_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 129,
+      "durationSec": 4.267,
+      "startFrame": 3728,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.573,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2724
+    },
+    {
+      "name": "M_Neutral_Walk_Start_BL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 94,
+      "durationSec": 3.1,
+      "startFrame": 3857,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.566,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2633
+    },
+    {
+      "name": "M_Neutral_Walk_Start_BL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 83,
+      "durationSec": 2.733,
+      "startFrame": 3951,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.553,
+      "minFootZ": 0.1111,
+      "maxFootZ": 0.2626
+    },
+    {
+      "name": "M_Neutral_Walk_Start_BR_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Start_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 100,
+      "durationSec": 3.3,
+      "startFrame": 4034,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.569,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2515
+    },
+    {
+      "name": "M_Neutral_Walk_Start_BR_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Start_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 78,
+      "durationSec": 2.567,
+      "startFrame": 4134,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.563,
+      "minFootZ": 0.1147,
+      "maxFootZ": 0.2495
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_F_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 90,
+      "durationSec": 2.967,
+      "startFrame": 4212,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.064,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2991,
+      "entryWindow": [
+        33,
+        48
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_F_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 99,
+      "durationSec": 3.267,
+      "startFrame": 4302,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.097,
+      "minFootZ": 0.1145,
+      "maxFootZ": 0.3003,
+      "entryWindow": [
+        35,
+        50
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_FL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 4401,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.093,
+      "minFootZ": 0.113,
+      "maxFootZ": 0.2926,
+      "entryWindow": [
+        37,
+        50
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_FL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 143,
+      "durationSec": 4.733,
+      "startFrame": 4543,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.093,
+      "minFootZ": 0.1137,
+      "maxFootZ": 0.2926,
+      "entryWindow": [
+        26,
+        40
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_FR_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 171,
+      "durationSec": 5.667,
+      "startFrame": 4686,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1148,
+      "maxFootZ": 0.3037,
+      "entryWindow": [
+        34,
+        54
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_FR_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 154,
+      "durationSec": 5.1,
+      "startFrame": 4857,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.097,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3037,
+      "entryWindow": [
+        34,
+        50
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_LL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 135,
+      "durationSec": 4.467,
+      "startFrame": 5011,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.878,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2404,
+      "entryWindow": [
+        34,
+        50
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_LL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 172,
+      "durationSec": 5.7,
+      "startFrame": 5146,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.89,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2404,
+      "entryWindow": [
+        32,
+        50
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_RL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 107,
+      "durationSec": 3.533,
+      "startFrame": 5318,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.878,
+      "minFootZ": 0.1089,
+      "maxFootZ": 0.2831,
+      "entryWindow": [
+        37,
+        51
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_RL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 153,
+      "durationSec": 5.067,
+      "startFrame": 5425,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.889,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.301,
+      "entryWindow": [
+        35,
+        51
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_B_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 86,
+      "durationSec": 2.833,
+      "startFrame": 5578,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.592,
+      "minFootZ": 0.1072,
+      "maxFootZ": 0.2521,
+      "entryWindow": [
+        34,
+        59
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_B_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 91,
+      "durationSec": 3.0,
+      "startFrame": 5664,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.571,
+      "minFootZ": 0.1149,
+      "maxFootZ": 0.2571,
+      "entryWindow": [
+        31,
+        49
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_BL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 170,
+      "durationSec": 5.633,
+      "startFrame": 5755,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.568,
+      "minFootZ": 0.1152,
+      "maxFootZ": 0.244,
+      "entryWindow": [
+        36,
+        53
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_BL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 188,
+      "durationSec": 6.233,
+      "startFrame": 5925,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.561,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2526,
+      "entryWindow": [
+        36,
+        54
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_BR_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 159,
+      "durationSec": 5.267,
+      "startFrame": 6113,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.546,
+      "minFootZ": 0.1152,
+      "maxFootZ": 0.2509,
+      "entryWindow": [
+        37,
+        56
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Stop_BR_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Stop_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 137,
+      "durationSec": 4.533,
+      "startFrame": 6272,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.54,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2509,
+      "entryWindow": [
+        38,
+        55
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_F_B_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_F_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 174,
+      "durationSec": 5.767,
+      "startFrame": 6409,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.059,
+      "minFootZ": 0.1062,
+      "maxFootZ": 0.302,
+      "entryWindow": [
+        0,
+        137
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_F_B_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_F_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 174,
+      "durationSec": 5.767,
+      "startFrame": 6583,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.059,
+      "minFootZ": 0.1067,
+      "maxFootZ": 0.3028,
+      "entryWindow": [
+        0,
+        137
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_B_F_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_B_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 170,
+      "durationSec": 5.633,
+      "startFrame": 6757,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.154,
+      "minFootZ": 0.1121,
+      "maxFootZ": 0.3024,
+      "entryWindow": [
+        0,
+        123
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_B_F_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_B_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 167,
+      "durationSec": 5.533,
+      "startFrame": 6927,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.091,
+      "minFootZ": 0.1133,
+      "maxFootZ": 0.308,
+      "entryWindow": [
+        0,
+        134
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_LL_RL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_LL_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 160,
+      "durationSec": 5.3,
+      "startFrame": 7094,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.916,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.2875,
+      "entryWindow": [
+        0,
+        123
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_LL_RL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_LL_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 156,
+      "durationSec": 5.167,
+      "startFrame": 7254,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.94,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.2854,
+      "entryWindow": [
+        0,
+        121
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_RL_LL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_RL_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 165,
+      "durationSec": 5.467,
+      "startFrame": 7410,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.9,
+      "minFootZ": 0.1138,
+      "maxFootZ": 0.288,
+      "entryWindow": [
+        0,
+        129
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_RL_LL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_RL_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 162,
+      "durationSec": 5.367,
+      "startFrame": 7575,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.9,
+      "minFootZ": 0.1081,
+      "maxFootZ": 0.284,
+      "entryWindow": [
+        0,
+        126
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_FL_BR_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_FL_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 165,
+      "durationSec": 5.467,
+      "startFrame": 7737,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.06,
+      "minFootZ": 0.1035,
+      "maxFootZ": 0.2955,
+      "entryWindow": [
+        0,
+        131
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_FL_BR_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_FL_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 167,
+      "durationSec": 5.533,
+      "startFrame": 7902,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.059,
+      "minFootZ": 0.1113,
+      "maxFootZ": 0.2991,
+      "entryWindow": [
+        0,
+        132
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_BR_FL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_BR_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 158,
+      "durationSec": 5.233,
+      "startFrame": 8069,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.083,
+      "minFootZ": 0.1112,
+      "maxFootZ": 0.2971,
+      "entryWindow": [
+        0,
+        124
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_BR_FL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_BR_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 161,
+      "durationSec": 5.333,
+      "startFrame": 8227,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.093,
+      "minFootZ": 0.1141,
+      "maxFootZ": 0.2958,
+      "entryWindow": [
+        0,
+        128
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_FR_BL_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_FR_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 167,
+      "durationSec": 5.533,
+      "startFrame": 8388,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.105,
+      "minFootZ": 0.1091,
+      "maxFootZ": 0.3013,
+      "entryWindow": [
+        0,
+        132
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_FR_BL_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_FR_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 168,
+      "durationSec": 5.567,
+      "startFrame": 8555,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.105,
+      "minFootZ": 0.1116,
+      "maxFootZ": 0.3068,
+      "entryWindow": [
+        0,
+        132
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_BL_FR_Lfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_BL_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 140,
+      "durationSec": 4.633,
+      "startFrame": 8723,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.089,
+      "minFootZ": 0.1124,
+      "maxFootZ": 0.3054,
+      "entryWindow": [
+        0,
+        90
+      ]
+    },
+    {
+      "name": "M_Neutral_Walk_Pivot_BL_FR_Rfoot",
+      "glb": "clips/M_Neutral_Walk_Pivot_BL_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 179,
+      "durationSec": 5.933,
+      "startFrame": 8863,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.103,
+      "minFootZ": 0.1121,
+      "maxFootZ": 0.3025,
+      "entryWindow": [
+        0,
+        145
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Loop_F",
+      "glb": "clips/M_Neutral_Run_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 9042,
+      "isLoop": true,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1111,
+      "maxFootZ": 0.7349
+    },
+    {
+      "name": "M_Neutral_Run_Loop_FL",
+      "glb": "clips/M_Neutral_Run_Loop_FL.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 9118,
+      "isLoop": true,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1122,
+      "maxFootZ": 0.7053
+    },
+    {
+      "name": "M_Neutral_Run_Loop_FR",
+      "glb": "clips/M_Neutral_Run_Loop_FR.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 9194,
+      "isLoop": true,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1111,
+      "maxFootZ": 0.7527
+    },
+    {
+      "name": "M_Neutral_Run_Loop_LL",
+      "glb": "clips/M_Neutral_Run_Loop_LL.glb",
+      "fps": 30.0,
+      "frames": 72,
+      "durationSec": 2.367,
+      "startFrame": 9270,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.579,
+      "minFootZ": 0.1111,
+      "maxFootZ": 0.283
+    },
+    {
+      "name": "M_Neutral_Run_Loop_LR",
+      "glb": "clips/M_Neutral_Run_Loop_LR.glb",
+      "fps": 30.0,
+      "frames": 72,
+      "durationSec": 2.367,
+      "startFrame": 9342,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.579,
+      "minFootZ": 0.1092,
+      "maxFootZ": 0.3695
+    },
+    {
+      "name": "M_Neutral_Run_Loop_RL",
+      "glb": "clips/M_Neutral_Run_Loop_RL.glb",
+      "fps": 30.0,
+      "frames": 74,
+      "durationSec": 2.433,
+      "startFrame": 9414,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.579,
+      "minFootZ": 0.1162,
+      "maxFootZ": 0.3092
+    },
+    {
+      "name": "M_Neutral_Run_Loop_RR",
+      "glb": "clips/M_Neutral_Run_Loop_RR.glb",
+      "fps": 30.0,
+      "frames": 72,
+      "durationSec": 2.367,
+      "startFrame": 9488,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.579,
+      "minFootZ": 0.109,
+      "maxFootZ": 0.2713
+    },
+    {
+      "name": "M_Neutral_Run_Loop_B",
+      "glb": "clips/M_Neutral_Run_Loop_B.glb",
+      "fps": 30.0,
+      "frames": 78,
+      "durationSec": 2.567,
+      "startFrame": 9560,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.068,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.2884
+    },
+    {
+      "name": "M_Neutral_Run_Loop_BL",
+      "glb": "clips/M_Neutral_Run_Loop_BL.glb",
+      "fps": 30.0,
+      "frames": 78,
+      "durationSec": 2.567,
+      "startFrame": 9638,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.068,
+      "minFootZ": 0.1126,
+      "maxFootZ": 0.381
+    },
+    {
+      "name": "M_Neutral_Run_Loop_BR",
+      "glb": "clips/M_Neutral_Run_Loop_BR.glb",
+      "fps": 30.0,
+      "frames": 78,
+      "durationSec": 2.567,
+      "startFrame": 9716,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.068,
+      "minFootZ": 0.1097,
+      "maxFootZ": 0.3672
+    },
+    {
+      "name": "M_Neutral_Run_Start_F_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 79,
+      "durationSec": 2.6,
+      "startFrame": 9794,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.225,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7344,
+      "entryWindow": [
+        0,
+        10
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Start_F_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 86,
+      "durationSec": 2.833,
+      "startFrame": 9873,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.226,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7344,
+      "entryWindow": [
+        0,
+        10
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Start_FL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 77,
+      "durationSec": 2.533,
+      "startFrame": 9959,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.151,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.6963
+    },
+    {
+      "name": "M_Neutral_Run_Start_FL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 88,
+      "durationSec": 2.9,
+      "startFrame": 10036,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.158,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.6963
+    },
+    {
+      "name": "M_Neutral_Run_Start_FR_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 82,
+      "durationSec": 2.7,
+      "startFrame": 10124,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.166,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7184
+    },
+    {
+      "name": "M_Neutral_Run_Start_FR_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 79,
+      "durationSec": 2.6,
+      "startFrame": 10206,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.157,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7178
+    },
+    {
+      "name": "M_Neutral_Run_Start_LL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 10285,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.64,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2965,
+      "entryWindow": [
+        0,
+        9
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Start_LL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 83,
+      "durationSec": 2.733,
+      "startFrame": 10361,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.64,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3841,
+      "entryWindow": [
+        0,
+        12
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Start_RL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 89,
+      "durationSec": 2.933,
+      "startFrame": 10444,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.634,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.5376,
+      "entryWindow": [
+        0,
+        6
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Start_RL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 1,
+      "durationSec": 0.0,
+      "startFrame": 10533,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.1154
+    },
+    {
+      "name": "M_Neutral_Run_Start_B_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 85,
+      "durationSec": 2.8,
+      "startFrame": 10534,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.105,
+      "minFootZ": 0.1139,
+      "maxFootZ": 0.3332
+    },
+    {
+      "name": "M_Neutral_Run_Start_B_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 83,
+      "durationSec": 2.733,
+      "startFrame": 10619,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.102,
+      "minFootZ": 0.1126,
+      "maxFootZ": 0.3314
+    },
+    {
+      "name": "M_Neutral_Run_Start_BL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 83,
+      "durationSec": 2.733,
+      "startFrame": 10702,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.094,
+      "minFootZ": 0.1147,
+      "maxFootZ": 0.3839
+    },
+    {
+      "name": "M_Neutral_Run_Start_BL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 85,
+      "durationSec": 2.8,
+      "startFrame": 10785,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.111,
+      "minFootZ": 0.1084,
+      "maxFootZ": 0.3823
+    },
+    {
+      "name": "M_Neutral_Run_Start_BR_Lfoot",
+      "glb": "clips/M_Neutral_Run_Start_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 84,
+      "durationSec": 2.767,
+      "startFrame": 10870,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.102,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3752
+    },
+    {
+      "name": "M_Neutral_Run_Start_BR_Rfoot",
+      "glb": "clips/M_Neutral_Run_Start_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 87,
+      "durationSec": 2.867,
+      "startFrame": 10954,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.126,
+      "minFootZ": 0.1147,
+      "maxFootZ": 0.385
+    },
+    {
+      "name": "M_Neutral_Run_Stop_F_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 123,
+      "durationSec": 4.067,
+      "startFrame": 11041,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.724,
+      "entryWindow": [
+        20,
+        32
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_F_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 123,
+      "durationSec": 4.067,
+      "startFrame": 11164,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7307,
+      "entryWindow": [
+        20,
+        27
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_FL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 104,
+      "durationSec": 3.433,
+      "startFrame": 11287,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.238,
+      "minFootZ": 0.1105,
+      "maxFootZ": 0.5283,
+      "entryWindow": [
+        7,
+        26
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_FL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 11391,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.282,
+      "minFootZ": 0.1107,
+      "maxFootZ": 0.5425,
+      "entryWindow": [
+        8,
+        25
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_FR_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 106,
+      "durationSec": 3.5,
+      "startFrame": 11509,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.276,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.6122,
+      "entryWindow": [
+        9,
+        28
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_FR_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 109,
+      "durationSec": 3.6,
+      "startFrame": 11615,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.252,
+      "minFootZ": 0.1124,
+      "maxFootZ": 0.5805,
+      "entryWindow": [
+        8,
+        25
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_LL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 112,
+      "durationSec": 3.7,
+      "startFrame": 11724,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.716,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2503,
+      "entryWindow": [
+        6,
+        23
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_LL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 113,
+      "durationSec": 3.733,
+      "startFrame": 11836,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.716,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.32,
+      "entryWindow": [
+        7,
+        22
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_RL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 11949,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.716,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3247,
+      "entryWindow": [
+        6,
+        25
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_RL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 81,
+      "durationSec": 2.667,
+      "startFrame": 12067,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.625,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3232,
+      "entryWindow": [
+        6,
+        19
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_B_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 101,
+      "durationSec": 3.333,
+      "startFrame": 12148,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.162,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2944,
+      "entryWindow": [
+        8,
+        24
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_B_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 12249,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.142,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2823,
+      "entryWindow": [
+        7,
+        25
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_BL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 115,
+      "durationSec": 3.8,
+      "startFrame": 12367,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.203,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3087,
+      "entryWindow": [
+        7,
+        22
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_BL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 119,
+      "durationSec": 3.933,
+      "startFrame": 12482,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.088,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3525,
+      "entryWindow": [
+        7,
+        20
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_BR_Lfoot",
+      "glb": "clips/M_Neutral_Run_Stop_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 97,
+      "durationSec": 3.2,
+      "startFrame": 12601,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.097,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3247,
+      "entryWindow": [
+        8,
+        24
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Stop_BR_Rfoot",
+      "glb": "clips/M_Neutral_Run_Stop_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 107,
+      "durationSec": 3.533,
+      "startFrame": 12698,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.137,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3069,
+      "entryWindow": [
+        7,
+        21
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_F_B_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_F_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 98,
+      "durationSec": 3.233,
+      "startFrame": 12805,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1111,
+      "maxFootZ": 0.7264,
+      "entryWindow": [
+        18,
+        28
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_F_B_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_F_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 95,
+      "durationSec": 3.133,
+      "startFrame": 12903,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.7344,
+      "entryWindow": [
+        17,
+        28
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_B_F_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_B_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 133,
+      "durationSec": 4.4,
+      "startFrame": 12998,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.161,
+      "minFootZ": 0.1126,
+      "maxFootZ": 0.6588,
+      "entryWindow": [
+        45,
+        65
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_B_F_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_B_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 132,
+      "durationSec": 4.367,
+      "startFrame": 13131,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.321,
+      "minFootZ": 0.102,
+      "maxFootZ": 0.645,
+      "entryWindow": [
+        47,
+        71
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_LL_RL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_LL_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 96,
+      "durationSec": 3.167,
+      "startFrame": 13263,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.695,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.3332,
+      "entryWindow": [
+        16,
+        27
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_LL_RL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_LL_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 96,
+      "durationSec": 3.167,
+      "startFrame": 13359,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.689,
+      "minFootZ": 0.1098,
+      "maxFootZ": 0.336,
+      "entryWindow": [
+        18,
+        28
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_RL_LL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_RL_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 90,
+      "durationSec": 2.967,
+      "startFrame": 13455,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.673,
+      "minFootZ": 0.1127,
+      "maxFootZ": 0.3081,
+      "entryWindow": [
+        20,
+        28
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_RL_LL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_RL_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 96,
+      "durationSec": 3.167,
+      "startFrame": 13545,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.673,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.3057,
+      "entryWindow": [
+        22,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_FL_BR_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_FL_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 100,
+      "durationSec": 3.3,
+      "startFrame": 13641,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.39,
+      "minFootZ": 0.1151,
+      "maxFootZ": 0.6692,
+      "entryWindow": [
+        0,
+        88
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_FL_BR_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_FL_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 100,
+      "durationSec": 3.3,
+      "startFrame": 13741,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.381,
+      "minFootZ": 0.1098,
+      "maxFootZ": 0.6926,
+      "entryWindow": [
+        0,
+        88
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_BR_FL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_BR_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 137,
+      "durationSec": 4.533,
+      "startFrame": 13841,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.233,
+      "minFootZ": 0.1138,
+      "maxFootZ": 0.7082,
+      "entryWindow": [
+        0,
+        87
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_BR_FL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_BR_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 98,
+      "durationSec": 3.233,
+      "startFrame": 13978,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.6994,
+      "entryWindow": [
+        0,
+        86
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_FR_BL_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_FR_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 100,
+      "durationSec": 3.3,
+      "startFrame": 14076,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.0884,
+      "maxFootZ": 0.7146,
+      "entryWindow": [
+        0,
+        90
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_FR_BL_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_FR_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 99,
+      "durationSec": 3.267,
+      "startFrame": 14176,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.113,
+      "minFootZ": 0.112,
+      "maxFootZ": 0.7137,
+      "entryWindow": [
+        0,
+        85
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_BL_FR_Lfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_BL_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 123,
+      "durationSec": 4.067,
+      "startFrame": 14275,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.198,
+      "minFootZ": 0.1093,
+      "maxFootZ": 0.6106,
+      "entryWindow": [
+        0,
+        91
+      ]
+    },
+    {
+      "name": "M_Neutral_Run_Pivot_BL_FR_Rfoot",
+      "glb": "clips/M_Neutral_Run_Pivot_BL_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 82,
+      "durationSec": 2.7,
+      "startFrame": 14398,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.148,
+      "minFootZ": 0.1098,
+      "maxFootZ": 0.6049,
+      "entryWindow": [
+        0,
+        58
+      ]
+    },
+    {
+      "name": "M_Neutral_Sprint_Loop_F",
+      "glb": "clips/M_Neutral_Sprint_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 14480,
+      "isLoop": true,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.0982,
+      "maxFootZ": 0.791
+    },
+    {
+      "name": "M_Neutral_Sprint_Loop_FL",
+      "glb": "clips/M_Neutral_Sprint_Loop_FL.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 14541,
+      "isLoop": true,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.0988,
+      "maxFootZ": 0.7927
+    },
+    {
+      "name": "M_Neutral_Sprint_Loop_FR",
+      "glb": "clips/M_Neutral_Sprint_Loop_FR.glb",
+      "fps": 30.0,
+      "frames": 61,
+      "durationSec": 2.0,
+      "startFrame": 14602,
+      "isLoop": true,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.0988,
+      "maxFootZ": 0.7927
+    },
+    {
+      "name": "M_Neutral_Sprint_Start_F_Lfoot",
+      "glb": "clips/M_Neutral_Sprint_Start_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 14663,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.8097,
+      "entryWindow": [
+        0,
+        10
+      ]
+    },
+    {
+      "name": "M_Neutral_Sprint_Start_F_Rfoot",
+      "glb": "clips/M_Neutral_Sprint_Start_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 80,
+      "durationSec": 2.633,
+      "startFrame": 14739,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.8097,
+      "entryWindow": [
+        0,
+        10
+      ]
+    },
+    {
+      "name": "M_Neutral_Sprint_Start_FL_Lfoot",
+      "glb": "clips/M_Neutral_Sprint_Start_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 74,
+      "durationSec": 2.433,
+      "startFrame": 14819,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.182,
+      "minFootZ": 0.1119,
+      "maxFootZ": 0.8088
+    },
+    {
+      "name": "M_Neutral_Sprint_Start_FL_Rfoot",
+      "glb": "clips/M_Neutral_Sprint_Start_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 80,
+      "durationSec": 2.633,
+      "startFrame": 14893,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.807
+    },
+    {
+      "name": "M_Neutral_Sprint_Start_FR_Lfoot",
+      "glb": "clips/M_Neutral_Sprint_Start_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 77,
+      "durationSec": 2.533,
+      "startFrame": 14973,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1119,
+      "maxFootZ": 0.8088
+    },
+    {
+      "name": "M_Neutral_Sprint_Start_FR_Rfoot",
+      "glb": "clips/M_Neutral_Sprint_Start_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 15050,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1119,
+      "maxFootZ": 0.8088
+    },
+    {
+      "name": "M_Neutral_Sprint_Stop_F_Lfoot",
+      "glb": "clips/M_Neutral_Sprint_Stop_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 15126,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7401
+    },
+    {
+      "name": "M_Neutral_Sprint_Stop_F_Rfoot",
+      "glb": "clips/M_Neutral_Sprint_Stop_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 15268,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1149,
+      "maxFootZ": 0.7367
+    },
+    {
+      "name": "M_Neutral_Sprint_Stop_FL_Lfoot",
+      "glb": "clips/M_Neutral_Sprint_Stop_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 15410,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.7388
+    },
+    {
+      "name": "M_Neutral_Sprint_Stop_FL_Rfoot",
+      "glb": "clips/M_Neutral_Sprint_Stop_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 15552,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1112,
+      "maxFootZ": 0.7351
+    },
+    {
+      "name": "M_Neutral_Sprint_Stop_FR_Lfoot",
+      "glb": "clips/M_Neutral_Sprint_Stop_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 15694,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1131,
+      "maxFootZ": 0.7353
+    },
+    {
+      "name": "M_Neutral_Sprint_Stop_FR_Rfoot",
+      "glb": "clips/M_Neutral_Sprint_Stop_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 142,
+      "durationSec": 4.7,
+      "startFrame": 15836,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1131,
+      "maxFootZ": 0.7353
+    },
+    {
+      "name": "M_Neutral_Transition_Run_to_Sprint_Lfoot",
+      "glb": "clips/M_Neutral_Transition_Run_to_Sprint_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 95,
+      "durationSec": 3.133,
+      "startFrame": 15978,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1044,
+      "maxFootZ": 0.8057,
+      "entryWindow": [
+        17,
+        40
+      ]
+    },
+    {
+      "name": "M_Neutral_Transition_Sprint_to_Run_Lfoot",
+      "glb": "clips/M_Neutral_Transition_Sprint_to_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 102,
+      "durationSec": 3.367,
+      "startFrame": 16073,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1054,
+      "maxFootZ": 0.818,
+      "entryWindow": [
+        5,
+        102
+      ]
+    },
+    {
+      "name": "M_Neutral_Transition_Run_to_Sprint_Rfoot",
+      "glb": "clips/M_Neutral_Transition_Run_to_Sprint_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 91,
+      "durationSec": 3.0,
+      "startFrame": 16175,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.114,
+      "maxFootZ": 0.804,
+      "entryWindow": [
+        17,
+        40
+      ]
+    },
+    {
+      "name": "M_Neutral_Transition_Sprint_to_Run_Rfoot",
+      "glb": "clips/M_Neutral_Transition_Sprint_to_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 98,
+      "durationSec": 3.233,
+      "startFrame": 16266,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1078,
+      "maxFootZ": 0.7811,
+      "entryWindow": [
+        6,
+        98
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_F",
+      "glb": "clips/M_Neutral_Crouch_Loop_F.glb",
+      "fps": 30.0,
+      "frames": 112,
+      "durationSec": 3.7,
+      "startFrame": 16364,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.301,
+      "minFootZ": 0.111,
+      "maxFootZ": 0.2681,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_FL",
+      "glb": "clips/M_Neutral_Crouch_Loop_FL.glb",
+      "fps": 30.0,
+      "frames": 115,
+      "durationSec": 3.8,
+      "startFrame": 16476,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.301,
+      "minFootZ": 0.0975,
+      "maxFootZ": 0.2515
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_FR",
+      "glb": "clips/M_Neutral_Crouch_Loop_FR.glb",
+      "fps": 30.0,
+      "frames": 115,
+      "durationSec": 3.8,
+      "startFrame": 16591,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.301,
+      "minFootZ": 0.1082,
+      "maxFootZ": 0.2711
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_LL",
+      "glb": "clips/M_Neutral_Crouch_Loop_LL.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 16706,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1143,
+      "maxFootZ": 0.2737,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_LR",
+      "glb": "clips/M_Neutral_Crouch_Loop_LR.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 16822,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.046,
+      "minFootZ": 0.1146,
+      "maxFootZ": 0.265
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_RL",
+      "glb": "clips/M_Neutral_Crouch_Loop_RL.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 16940,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2559,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_RR",
+      "glb": "clips/M_Neutral_Crouch_Loop_RR.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 17056,
+      "isLoop": true,
+      "peakRootSpeedMps": 2.045,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2427
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_B",
+      "glb": "clips/M_Neutral_Crouch_Loop_B.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 17174,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.841,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2544,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_BL",
+      "glb": "clips/M_Neutral_Crouch_Loop_BL.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 17290,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.857,
+      "minFootZ": 0.106,
+      "maxFootZ": 0.2586
+    },
+    {
+      "name": "M_Neutral_Crouch_Loop_BR",
+      "glb": "clips/M_Neutral_Crouch_Loop_BR.glb",
+      "fps": 30.0,
+      "frames": 118,
+      "durationSec": 3.9,
+      "startFrame": 17408,
+      "isLoop": true,
+      "peakRootSpeedMps": 1.841,
+      "minFootZ": 0.1113,
+      "maxFootZ": 0.2485
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_F_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 78,
+      "durationSec": 2.567,
+      "startFrame": 17526,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.363,
+      "minFootZ": 0.1052,
+      "maxFootZ": 0.2869
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_F_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 106,
+      "durationSec": 3.5,
+      "startFrame": 17604,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.323,
+      "minFootZ": 0.1096,
+      "maxFootZ": 0.3085
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_FL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 101,
+      "durationSec": 3.333,
+      "startFrame": 17710,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.316,
+      "minFootZ": 0.1132,
+      "maxFootZ": 0.2653
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_FL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 68,
+      "durationSec": 2.233,
+      "startFrame": 17811,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.319,
+      "minFootZ": 0.1131,
+      "maxFootZ": 0.2519
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_FR_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 91,
+      "durationSec": 3.0,
+      "startFrame": 17879,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.437,
+      "minFootZ": 0.1043,
+      "maxFootZ": 0.3195
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_FR_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_FR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 108,
+      "durationSec": 3.567,
+      "startFrame": 17970,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.39,
+      "minFootZ": 0.1004,
+      "maxFootZ": 0.2726
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_LL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 105,
+      "durationSec": 3.467,
+      "startFrame": 18078,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.11,
+      "minFootZ": 0.1128,
+      "maxFootZ": 0.2736
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_LL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 70,
+      "durationSec": 2.3,
+      "startFrame": 18183,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.064,
+      "minFootZ": 0.087,
+      "maxFootZ": 0.2737
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_RL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 93,
+      "durationSec": 3.067,
+      "startFrame": 18253,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.136,
+      "minFootZ": 0.1132,
+      "maxFootZ": 0.2883
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_RL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 106,
+      "durationSec": 3.5,
+      "startFrame": 18346,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.136,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2673
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_B_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 87,
+      "durationSec": 2.867,
+      "startFrame": 18452,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.928,
+      "minFootZ": 0.1092,
+      "maxFootZ": 0.2558
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_B_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 75,
+      "durationSec": 2.467,
+      "startFrame": 18539,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.928,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.3075
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_BL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 90,
+      "durationSec": 2.967,
+      "startFrame": 18614,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.913,
+      "minFootZ": 0.106,
+      "maxFootZ": 0.2606
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_BL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 74,
+      "durationSec": 2.433,
+      "startFrame": 18704,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.877,
+      "minFootZ": 0.106,
+      "maxFootZ": 0.2757
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_BR_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 104,
+      "durationSec": 3.433,
+      "startFrame": 18778,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.889,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2832
+    },
+    {
+      "name": "M_Neutral_Crouch_Start_BR_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Start_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 88,
+      "durationSec": 2.9,
+      "startFrame": 18882,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.946,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.2615
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_F_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 151,
+      "durationSec": 5.0,
+      "startFrame": 18970,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.383,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2749
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_F_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 185,
+      "durationSec": 6.133,
+      "startFrame": 19121,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.384,
+      "minFootZ": 0.1,
+      "maxFootZ": 0.2742
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_FL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_FL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 154,
+      "durationSec": 5.1,
+      "startFrame": 19306,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.374,
+      "minFootZ": 0.1131,
+      "maxFootZ": 0.2898
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_FL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_FL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 169,
+      "durationSec": 5.6,
+      "startFrame": 19460,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.356,
+      "minFootZ": 0.1044,
+      "maxFootZ": 0.2872
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_FR_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_FR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 181,
+      "durationSec": 6.0,
+      "startFrame": 19629,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.385,
+      "minFootZ": 0.1086,
+      "maxFootZ": 0.2668
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_FR_Rtfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_FR_Rtfoot.glb",
+      "fps": 30.0,
+      "frames": 184,
+      "durationSec": 6.1,
+      "startFrame": 19810,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.385,
+      "minFootZ": 0.1082,
+      "maxFootZ": 0.2786
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_LL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 150,
+      "durationSec": 4.967,
+      "startFrame": 19994,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.066,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.274
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_LL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 187,
+      "durationSec": 6.2,
+      "startFrame": 20144,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.069,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2932
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_RL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 170,
+      "durationSec": 5.633,
+      "startFrame": 20331,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.105,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2626
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_RL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 148,
+      "durationSec": 4.9,
+      "startFrame": 20501,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.105,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2561
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_B_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 167,
+      "durationSec": 5.533,
+      "startFrame": 20649,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.883,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2633
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_B_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 186,
+      "durationSec": 6.167,
+      "startFrame": 20816,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.882,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.2548
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_BL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_BL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 165,
+      "durationSec": 5.467,
+      "startFrame": 21002,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.892,
+      "minFootZ": 0.1129,
+      "maxFootZ": 0.2586
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_BL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_BL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 158,
+      "durationSec": 5.233,
+      "startFrame": 21167,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.887,
+      "minFootZ": 0.1121,
+      "maxFootZ": 0.2471
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_BR_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_BR_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 140,
+      "durationSec": 4.633,
+      "startFrame": 21325,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.875,
+      "minFootZ": 0.114,
+      "maxFootZ": 0.2578
+    },
+    {
+      "name": "M_Neutral_Crouch_Stop_BR_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Stop_BR_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 182,
+      "durationSec": 6.033,
+      "startFrame": 21465,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.919,
+      "minFootZ": 0.114,
+      "maxFootZ": 0.253
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_F_B_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_F_B_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 131,
+      "durationSec": 4.333,
+      "startFrame": 21647,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.382,
+      "minFootZ": 0.1078,
+      "maxFootZ": 0.2697,
+      "entryWindow": [
+        0,
+        111
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_F_B_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_F_B_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 133,
+      "durationSec": 4.4,
+      "startFrame": 21778,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.395,
+      "minFootZ": 0.1134,
+      "maxFootZ": 0.2746,
+      "entryWindow": [
+        0,
+        111
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_B_F_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_B_F_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 134,
+      "durationSec": 4.433,
+      "startFrame": 21911,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.326,
+      "minFootZ": 0.1122,
+      "maxFootZ": 0.2779,
+      "entryWindow": [
+        0,
+        118
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_B_F_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_B_F_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 129,
+      "durationSec": 4.267,
+      "startFrame": 22045,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.326,
+      "minFootZ": 0.1124,
+      "maxFootZ": 0.271,
+      "entryWindow": [
+        0,
+        108
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_LL_RL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_LL_RL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 135,
+      "durationSec": 4.467,
+      "startFrame": 22174,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.128,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.274,
+      "entryWindow": [
+        0,
+        112
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_LL_RL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_LL_RL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 129,
+      "durationSec": 4.267,
+      "startFrame": 22309,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.128,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.271,
+      "entryWindow": [
+        0,
+        108
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_RL_LL_Lfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_RL_LL_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 132,
+      "durationSec": 4.367,
+      "startFrame": 22438,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.102,
+      "minFootZ": 0.1097,
+      "maxFootZ": 0.2747,
+      "entryWindow": [
+        0,
+        113
+      ]
+    },
+    {
+      "name": "M_Neutral_Crouch_Pivot_RL_LL_Rfoot",
+      "glb": "clips/M_Neutral_Crouch_Pivot_RL_LL_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 136,
+      "durationSec": 4.5,
+      "startFrame": 22570,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.091,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.272,
+      "entryWindow": [
+        0,
+        111
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Stand_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Stand_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 22706,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": -0.0175,
+      "maxFootZ": 0.5493,
+      "entryWindow": [
+        0,
+        10
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Stand_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Stand_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 74,
+      "durationSec": 2.433,
+      "startFrame": 22782,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": -0.0102,
+      "maxFootZ": 0.4918,
+      "entryWindow": [
+        0,
+        3
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Walk_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Walk_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 80,
+      "durationSec": 2.633,
+      "startFrame": 22856,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.08,
+      "minFootZ": 0.0078,
+      "maxFootZ": 0.5553,
+      "entryWindow": [
+        0,
+        17
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Walk_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Walk_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 80,
+      "durationSec": 2.633,
+      "startFrame": 22936,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.08,
+      "minFootZ": -0.0068,
+      "maxFootZ": 0.5047,
+      "entryWindow": [
+        0,
+        16
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Run_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 77,
+      "durationSec": 2.533,
+      "startFrame": 23016,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.211,
+      "minFootZ": 0.0173,
+      "maxFootZ": 0.5672,
+      "entryWindow": [
+        0,
+        9
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Run_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 74,
+      "durationSec": 2.433,
+      "startFrame": 23093,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.211,
+      "minFootZ": 0.0934,
+      "maxFootZ": 0.6273,
+      "entryWindow": [
+        0,
+        9
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Sprint_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Sprint_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 71,
+      "durationSec": 2.333,
+      "startFrame": 23167,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.204,
+      "minFootZ": 0.0079,
+      "maxFootZ": 0.6875,
+      "entryWindow": [
+        8,
+        10
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Start_Sprint_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Start_Sprint_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 71,
+      "durationSec": 2.333,
+      "startFrame": 23238,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.204,
+      "minFootZ": 0.0229,
+      "maxFootZ": 0.6014,
+      "entryWindow": [
+        8,
+        11
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Off_Walk_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Off_Walk_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 63,
+      "durationSec": 2.067,
+      "startFrame": 23309,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.072,
+      "minFootZ": 0.0211,
+      "maxFootZ": 0.5871,
+      "entryWindow": [
+        25,
+        36
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Off_Walk_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Off_Walk_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 64,
+      "durationSec": 2.1,
+      "startFrame": 23372,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.189,
+      "minFootZ": 0.0069,
+      "maxFootZ": 0.6128,
+      "entryWindow": [
+        25,
+        34
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Off_Run_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Off_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 49,
+      "durationSec": 1.6,
+      "startFrame": 23436,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.162,
+      "minFootZ": 0.0778,
+      "maxFootZ": 0.6305,
+      "entryWindow": [
+        16,
+        19
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Off_Run_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Off_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 50,
+      "durationSec": 1.633,
+      "startFrame": 23485,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.162,
+      "minFootZ": 0.0656,
+      "maxFootZ": 0.6717,
+      "entryWindow": [
+        16,
+        20
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_Loop_Fall",
+      "glb": "clips/M_Neutral_Jump_Loop_Fall.glb",
+      "fps": 30.0,
+      "frames": 101,
+      "durationSec": 3.333,
+      "startFrame": 23535,
+      "isLoop": true,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.0752,
+      "maxFootZ": 0.4452
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Stand_Light_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Stand_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 84,
+      "durationSec": 2.767,
+      "startFrame": 23636,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.814,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.4759,
+      "entryWindow": [
+        0,
+        16
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Stand_Light_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Stand_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 75,
+      "durationSec": 2.467,
+      "startFrame": 23720,
+      "isLoop": false,
+      "peakRootSpeedMps": 11.074,
+      "minFootZ": 0.0569,
+      "maxFootZ": 0.5703,
+      "entryWindow": [
+        0,
+        15
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Stand_Heavy_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Stand_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 114,
+      "durationSec": 3.767,
+      "startFrame": 23795,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.04,
+      "minFootZ": 0.0028,
+      "maxFootZ": 0.4944,
+      "entryWindow": [
+        0,
+        29
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Stand_Heavy_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Stand_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 115,
+      "durationSec": 3.8,
+      "startFrame": 23909,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.982,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.4944,
+      "entryWindow": [
+        0,
+        31
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Walk_Light_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Walk_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 100,
+      "durationSec": 3.3,
+      "startFrame": 24024,
+      "isLoop": false,
+      "peakRootSpeedMps": 19.177,
+      "minFootZ": 0.1131,
+      "maxFootZ": 0.4759,
+      "entryWindow": [
+        0,
+        15
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Walk_Light_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Walk_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 76,
+      "durationSec": 2.5,
+      "startFrame": 24124,
+      "isLoop": false,
+      "peakRootSpeedMps": 13.184,
+      "minFootZ": 0.1132,
+      "maxFootZ": 0.4759,
+      "entryWindow": [
+        0,
+        20
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Walk_Heavy_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Walk_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 133,
+      "durationSec": 4.4,
+      "startFrame": 24200,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.569,
+      "minFootZ": 0.1075,
+      "maxFootZ": 0.5336,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Walk_Heavy_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Walk_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 133,
+      "durationSec": 4.4,
+      "startFrame": 24333,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.664,
+      "minFootZ": 0.1095,
+      "maxFootZ": 0.4944,
+      "entryWindow": [
+        0,
+        31
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Run_Light_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Run_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 67,
+      "durationSec": 2.2,
+      "startFrame": 24466,
+      "isLoop": false,
+      "peakRootSpeedMps": 9.938,
+      "minFootZ": 0.1116,
+      "maxFootZ": 0.6676,
+      "entryWindow": [
+        14,
+        15
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Run_Light_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Run_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 65,
+      "durationSec": 2.133,
+      "startFrame": 24533,
+      "isLoop": false,
+      "peakRootSpeedMps": 15.67,
+      "minFootZ": 0.1114,
+      "maxFootZ": 0.6801,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Run_Heavy_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Run_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 93,
+      "durationSec": 3.067,
+      "startFrame": 24598,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.582,
+      "minFootZ": 0.087,
+      "maxFootZ": 0.6681,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Run_Heavy_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Run_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 94,
+      "durationSec": 3.1,
+      "startFrame": 24691,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.582,
+      "minFootZ": 0.1101,
+      "maxFootZ": 0.6651,
+      "entryWindow": [
+        0,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Sprint_Light_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Sprint_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 86,
+      "durationSec": 2.833,
+      "startFrame": 24785,
+      "isLoop": false,
+      "peakRootSpeedMps": 9.938,
+      "minFootZ": 0.1085,
+      "maxFootZ": 0.8046,
+      "entryWindow": [
+        0,
+        16
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Sprint_Light_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Sprint_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 85,
+      "durationSec": 2.8,
+      "startFrame": 24871,
+      "isLoop": false,
+      "peakRootSpeedMps": 15.67,
+      "minFootZ": 0.1114,
+      "maxFootZ": 0.8097,
+      "entryWindow": [
+        0,
+        15
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Sprint_Heavy_Lfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Sprint_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 113,
+      "durationSec": 3.733,
+      "startFrame": 24956,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.087,
+      "maxFootZ": 0.8097,
+      "entryWindow": [
+        0,
+        31
+      ]
+    },
+    {
+      "name": "M_Neutral_Jump_F_Land_Sprint_Heavy_Rfoot",
+      "glb": "clips/M_Neutral_Jump_F_Land_Sprint_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 110,
+      "durationSec": 3.633,
+      "startFrame": 25069,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.159,
+      "minFootZ": 0.1135,
+      "maxFootZ": 0.8097,
+      "entryWindow": [
+        0,
+        30
+      ]
+    }
+  ]
+}

@@ -43,6 +43,12 @@ namespace OSF::Locomotion::Matching
 		std::int8_t slopeState = 0;
 		// Committed 180-deg reversal turn sign synced with SmoothMover: -1 = left (_L_), +1 = right (_R_), 0 = auto.
 		std::int8_t turnDirHint = 0;
+		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
+		bool  strafeMode = false;
+		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
+		float headingYawRateCw = 0.0f; // smoothed actor heading angular velocity (CW rad/s: +right, -left)
+		float moveLocalX = 0.0f;       // desired movement unit vector in actor-local X (+right, -left)
+		float moveLocalY = 0.0f;       // desired movement unit vector in actor-local Y (+forward, -back)
 	};
 
 	class TrajectoryPredictor
@@ -102,7 +108,9 @@ namespace OSF::Locomotion::Matching
 			_circlingSign = 0.0f;
 			_wasStationaryIdle = false;
 			_moveInputHeldSec = 0.0f;
+			_smoothedHeadingYawRateCw = 0.0f;
 			_pendingRollout = {};
+			_pendingStrafeRollout = {};
 		}
 
 		// Updates capsule history, smoothed velocity, sustained 90-deg cut latch, and scalar query fields
@@ -481,6 +489,336 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
+		// Exact retargeted UE 5.8 GASP M_Neutral directional speeds (m/s) for 8-way combat strafing.
+		[[nodiscard]] static float StrafeClipSpeedForDir(
+			bool  a_isCrouching,
+			bool  a_effSprint,
+			bool  a_walkOrAds,
+			float a_moveLocalY) noexcept
+		{
+			if (a_effSprint && !a_isCrouching && a_moveLocalY > 0.25f) {
+				return 7.16f;
+			}
+			const float fwd = a_isCrouching ? 2.30f : (a_walkOrAds ? 2.05f : 5.11f);
+			const float side = a_isCrouching ? 2.05f : (a_walkOrAds ? 1.84f : 3.58f);
+			const float back = a_isCrouching ? 1.84f : (a_walkOrAds ? 1.53f : 3.07f);
+			const float y = std::clamp(a_moveLocalY, -1.0f, 1.0f);
+			if (y >= 0.0f) {
+				const float t = std::clamp(y / 0.7071f, 0.0f, 1.0f);
+				return side + (fwd - side) * t;
+			}
+			const float t = std::clamp(-y / 0.7071f, 0.0f, 1.0f);
+			return side + (back - side) * t;
+		}
+
+		// Updates capsule history, heading turn rate, and 8-way camera-facing strafe query features
+		// for Weapon-Drawn / Combat Lower-Body mode. Call PredictFutureStrafe() when searching.
+		void UpdateHistoryStrafe(
+			double         a_timeSec,
+			float          a_capX,
+			float          a_capY,
+			float          a_headingRad,
+			float          a_camYawRad,
+			float          a_moveX,
+			float          a_moveY,
+			bool           a_sprintHeld,
+			bool           a_walkMode,
+			QueryFeatures& a_ioQuery,
+			const Config&  a_cfg = {},
+			bool           a_isCrouching = false,
+			bool           a_hasNativeSpeed = false,
+			float          a_nativeSpeedMps = 0.0f) noexcept
+		{
+			if (_count > 0) {
+				const auto& prev = At(0);
+				const double dt = a_timeSec - prev.t;
+				const float  dist = FastHypot(a_capX - prev.x, a_capY - prev.y);
+				if (dt < -0.05 || dt > 1.0 || dist > 2.5f) {
+					Reset();
+				}
+			}
+
+			Push({ a_timeSec, a_capX, a_capY, a_headingRad });
+
+			const Sample pastVel = SamplePast(a_timeSec - a_cfg.velWindowSec);
+			const double velDt = a_timeSec - pastVel.t;
+			if (velDt > 0.01) {
+				_velX = static_cast<float>((a_capX - pastVel.x) / velDt);
+				_velY = static_cast<float>((a_capY - pastVel.y) / velDt);
+				_speedXY = FastHypot(_velX, _velY);
+			} else {
+				_velX = 0.0f;
+				_velY = 0.0f;
+				_speedXY = 0.0f;
+			}
+
+			float frameDt = 0.0f;
+			if (_count >= 2) {
+				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
+			}
+
+			// Measure smoothed clockwise actor heading yaw rate (for stationary Turn-In-Place).
+			const Sample pastYaw = SamplePast(a_timeSec - 0.09);
+			const double yawDt = a_timeSec - pastYaw.t;
+			float rawYawRateCw = 0.0f;
+			if (yawDt > 0.02) {
+				rawYawRateCw = Math::WrapPi(a_headingRad - pastYaw.heading) / static_cast<float>(yawDt);
+				rawYawRateCw = std::clamp(rawYawRateCw, -8.0f, 8.0f);
+			}
+			const float yawAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.05f) : 1.0f;
+			_smoothedHeadingYawRateCw += (rawYawRateCw - _smoothedHeadingYawRateCw) * yawAlpha;
+
+			// Micro-tap hysteresis from standstill Idle (0 ms latency once already moving).
+			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
+			bool isMoving = false;
+			if (_wasStationaryIdle) {
+				if (mag >= a_cfg.idleInputExitThresh) {
+					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
+					if (_moveInputHeldSec >= a_cfg.startTapDebounceSec || _speedXY >= 0.22f) {
+						_wasStationaryIdle = false;
+						isMoving = true;
+					}
+				} else {
+					_moveInputHeldSec = 0.0f;
+				}
+			} else {
+				if (mag > 0.08f) {
+					isMoving = true;
+					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
+				} else {
+					_moveInputHeldSec = 0.0f;
+					if (_speedXY < 0.25f) {
+						_wasStationaryIdle = true;
+					}
+				}
+			}
+
+			const float cosC = std::cos(a_camYawRad);
+			const float sinC = std::sin(a_camYawRad);
+			const float cosH = std::cos(a_headingRad);
+			const float sinH = std::sin(a_headingRad);
+			float desDirX = 0.0f;
+			float desDirY = 0.0f;
+			float moveLocalX = 0.0f;
+			float moveLocalY = 0.0f;
+			if (isMoving) {
+				const float invMag = 1.0f / mag;
+				const float nx = a_moveX * invMag;
+				const float ny = a_moveY * invMag;
+				desDirX = nx * cosC + ny * sinC;
+				desDirY = -nx * sinC + ny * cosC;
+				Math::WorldDeltaToActorLocal(desDirX, desDirY, cosH, sinH, moveLocalX, moveLocalY);
+			}
+
+			// Detect ADS / Walk vs Hipfire Run vs Forward Sprint.
+			// Starfield's live `Speed` graph var drops immediately to ~1.5-2.2 m/s on ADS / heavy walk.
+			const bool effSprint = !a_isCrouching && a_sprintHeld && isMoving && (moveLocalY > 0.25f);
+			const bool nativeSlow = a_hasNativeSpeed && (a_nativeSpeedMps > 0.10f) && (a_nativeSpeedMps <= 2.45f);
+			const bool walkOrAds = !a_isCrouching && !effSprint &&
+			                       (a_walkMode || (isMoving && mag < 0.55f) || nativeSlow);
+
+			float refDirY = 1.0f;
+			if (isMoving) {
+				refDirY = moveLocalY;
+			} else if (_speedXY > 0.25f) {
+				float velLocalX = 0.0f;
+				float velLocalY = 0.0f;
+				Math::WorldDeltaToActorLocal(_velX / _speedXY, _velY / _speedXY, cosH, sinH, velLocalX, velLocalY);
+				refDirY = velLocalY;
+			}
+
+			const float dirClipSpeed = StrafeClipSpeedForDir(a_isCrouching, effSprint, walkOrAds, refDirY);
+			const float defaultPhysFwd = a_isCrouching ? 2.05f : (effSprint ? 6.35f : (walkOrAds ? 1.80f : 4.55f));
+			const float defaultPhysDir = defaultPhysFwd * (dirClipSpeed / std::max(0.5f, StrafeClipSpeedForDir(a_isCrouching, effSprint, walkOrAds, 1.0f)));
+			const float physRefSpeed = (isMoving && a_hasNativeSpeed && a_nativeSpeedMps >= 0.65f)
+				? a_nativeSpeedMps
+				: defaultPhysDir;
+			const float mocapScale = std::clamp(dirClipSpeed / std::max(0.45f, physRefSpeed), 0.80f, 1.35f);
+
+			const float targetClipSpeed = isMoving ? (dirClipSpeed * (walkOrAds && mag < 0.55f ? std::max(0.65f, mag / 0.55f) : mag)) : 0.0f;
+			const float curClipSpeed = _speedXY * mocapScale;
+
+			float velDot = 1.0f;
+			float turnAngleRad = 0.0f;
+			if (_speedXY > 0.45f && isMoving) {
+				velDot = std::clamp((_velX * desDirX + _velY * desDirY) / _speedXY, -1.0f, 1.0f);
+				turnAngleRad = std::acos(velDot);
+			}
+			const float minPivotSpd = (a_isCrouching || walkOrAds) ? 1.05f : 1.45f;
+			const bool strafeReversal = isMoving && (_speedXY >= minPivotSpd) && (velDot < -0.50f);
+
+			_pendingStrafeRollout = {
+				.timeSec = a_timeSec,
+				.capX = a_capX,
+				.capY = a_capY,
+				.headingRad = a_headingRad,
+				.headingYawRateCw = _smoothedHeadingYawRateCw,
+				.mocapScale = mocapScale,
+				.targetClipSpeed = targetClipSpeed,
+				.desDirX = desDirX,
+				.desDirY = desDirY,
+				.isMoving = isMoving,
+				.strafeReversal = strafeReversal,
+				.valid = true,
+			};
+
+			a_ioQuery.smoothedSpeedXY = curClipSpeed;
+			a_ioQuery.actualSpeedXY = _speedXY;
+			a_ioQuery.desiredSpeedXY = targetClipSpeed;
+			a_ioQuery.turnAngleRad = turnAngleRad;
+			a_ioQuery.sustainedCut90 = false;
+			a_ioQuery.sprintHeld = effSprint;
+			a_ioQuery.walkMode = walkOrAds;
+			a_ioQuery.isCrouching = a_isCrouching;
+			a_ioQuery.inReversal = strafeReversal;
+			a_ioQuery.isCircling = false;
+			a_ioQuery.isMoving = isMoving;
+			a_ioQuery.turnDirHint = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
+			a_ioQuery.strafeMode = true;
+			a_ioQuery.strafeReversal = strafeReversal;
+			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
+			a_ioQuery.moveLocalX = moveLocalX;
+			a_ioQuery.moveLocalY = moveLocalY;
+		}
+
+		// Populates past (-0.2s) and future (+0.2, +0.4, +0.6, +1.0s) actor-local 8-way strafe
+		// trajectory (constant forward facing during strafe; yaw rotation during stationary Turn-In-Place).
+		void PredictFutureStrafe(QueryFeatures& a_ioQuery) const noexcept
+		{
+			if (!_pendingStrafeRollout.valid) {
+				return;
+			}
+			const auto& p = _pendingStrafeRollout;
+			const float cosH = std::cos(p.headingRad);
+			const float sinH = std::sin(p.headingRad);
+
+			// 1. Past trajectory point (-0.2s) from capsule history.
+			const Sample past02 = SamplePast(p.timeSec + kTrajOffsetsSec[0]);
+			Math::WorldDeltaToActorLocal(
+				(past02.x - p.capX) * p.mocapScale,
+				(past02.y - p.capY) * p.mocapScale,
+				cosH, sinH,
+				a_ioQuery.trajPosXY[0][0],
+				a_ioQuery.trajPosXY[0][1]);
+			Math::WorldDeltaToActorLocal(
+				std::sin(past02.heading), std::cos(past02.heading),
+				cosH, sinH,
+				a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
+
+			// 2. Stationary Turn-In-Place vs 8-way camera-facing strafe rollout.
+			const bool stationaryTurn = !p.isMoving && (_speedXY < 0.30f) && (std::abs(p.headingYawRateCw) >= 0.45f);
+			if (stationaryTurn) {
+				for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
+					const float t = kTrajOffsetsSec[s];
+					a_ioQuery.trajPosXY[s][0] = 0.0f;
+					a_ioQuery.trajPosXY[s][1] = 0.0f;
+					// Smooth damped turn angle prediction (matches Stand_Turn_{045,090,135,180}_{L,R}).
+					constexpr float kTau = 0.55f;
+					const float dHeadingCw = std::clamp(
+						p.headingYawRateCw * kTau * (1.0f - std::exp(-t / kTau)),
+						-Math::kPi + 0.05f, Math::kPi - 0.05f);
+					a_ioQuery.trajDirXY[s][0] = std::sin(dHeadingCw);
+					a_ioQuery.trajDirXY[s][1] = std::cos(dHeadingCw);
+				}
+				return;
+			}
+
+			constexpr float kStep = 1.0f / 60.0f;
+			const float stopLinDecel = 5.5f * p.mocapScale;
+			const float stopDrag = 2.2f;
+			const float revBrakeDecel = 16.0f * p.mocapScale;
+			const float accelMax = 10.5f * p.mocapScale;
+			const float latFriction = 9.0f;
+			const float latExpFull = 1.0f - std::exp(-latFriction * kStep);
+			const float accExpFull = 1.0f - std::exp(-6.5f * kStep);
+
+			float simX = 0.0f;
+			float simY = 0.0f;
+			float simVx = _velX * p.mocapScale;
+			float simVy = _velY * p.mocapScale;
+			float simT = 0.0f;
+
+			for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
+				const float targetT = kTrajOffsetsSec[s];
+				while (simT + 1e-4f < targetT) {
+					const float dt = std::min(kStep, targetT - simT);
+					const bool fullStep = (std::abs(dt - kStep) < 1e-5f);
+					if (p.targetClipSpeed <= 0.10f) {
+						const float sp = FastHypot(simVx, simVy);
+						if (sp > 0.05f) {
+							const float decel = sp * stopDrag + stopLinDecel;
+							const float newSp = std::max(0.0f, sp - decel * dt);
+							const float sc = newSp / sp;
+							simVx *= sc;
+							simVy *= sc;
+						} else {
+							simVx = 0.0f;
+							simVy = 0.0f;
+						}
+					} else {
+						float vFwd = simVx * p.desDirX + simVy * p.desDirY;
+						float vLatX = simVx - p.desDirX * vFwd;
+						float vLatY = simVy - p.desDirY * vFwd;
+						const float vLatMag = FastHypot(vLatX, vLatY);
+						if (vLatMag > 1e-4f) {
+							const float latExp = fullStep ? latExpFull : (1.0f - std::exp(-latFriction * dt));
+							const float newLat = std::max(0.0f, vLatMag * (1.0f - latExp));
+							const float sc = newLat / vLatMag;
+							vLatX *= sc;
+							vLatY *= sc;
+						} else {
+							vLatX = 0.0f;
+							vLatY = 0.0f;
+						}
+
+						if (vFwd < -0.05f) {
+							vFwd = std::min(0.0f, vFwd + revBrakeDecel * dt);
+						} else if (vFwd < p.targetClipSpeed) {
+							const float accExp = fullStep ? accExpFull : (1.0f - std::exp(-6.5f * dt));
+							const float dv = std::min((p.targetClipSpeed - vFwd) * accExp, accelMax * dt);
+							vFwd = std::min(p.targetClipSpeed, vFwd + dv);
+						} else if (vFwd > p.targetClipSpeed) {
+							const float decel = (vFwd - p.targetClipSpeed) * 2.0f + 4.5f * p.mocapScale;
+							vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
+						}
+						simVx = p.desDirX * vFwd + vLatX;
+						simVy = p.desDirY * vFwd + vLatY;
+					}
+					simX += simVx * dt;
+					simY += simVy * dt;
+					simT += dt;
+				}
+				Math::WorldDeltaToActorLocal(simX, simY, cosH, sinH,
+					a_ioQuery.trajPosXY[s][0], a_ioQuery.trajPosXY[s][1]);
+				// In camera-facing strafe, future facing stays aligned with actor forward (0, +1).
+				a_ioQuery.trajDirXY[s][0] = 0.0f;
+				a_ioQuery.trajDirXY[s][1] = 1.0f;
+			}
+		}
+
+		void UpdateAndPredictStrafe(
+			double         a_timeSec,
+			float          a_capX,
+			float          a_capY,
+			float          a_headingRad,
+			float          a_camYawRad,
+			float          a_moveX,
+			float          a_moveY,
+			bool           a_sprintHeld,
+			bool           a_walkMode,
+			QueryFeatures& a_ioQuery,
+			const Config&  a_cfg = {},
+			bool           a_isCrouching = false,
+			bool           a_hasNativeSpeed = false,
+			float          a_nativeSpeedMps = 0.0f) noexcept
+		{
+			UpdateHistoryStrafe(
+				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
+				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
+				a_cfg, a_isCrouching, a_hasNativeSpeed, a_nativeSpeedMps);
+			PredictFutureStrafe(a_ioQuery);
+		}
+
 		// Record current frame's capsule world position & visual heading (OffsetRootBone world heading),
 		// and build actor-local trajectory aligned with UE 5.8 GASP's straight-line Mover dynamics.
 		void UpdateAndPredict(
@@ -531,6 +869,22 @@ namespace OSF::Locomotion::Matching
 			bool   slowGait = false;
 			bool   reversingNow = false;
 			Config cfg{};
+			bool   valid = false;
+		};
+
+		struct PendingStrafeRollout
+		{
+			double timeSec = 0.0;
+			float  capX = 0.0f;
+			float  capY = 0.0f;
+			float  headingRad = 0.0f;
+			float  headingYawRateCw = 0.0f;
+			float  mocapScale = 1.0f;
+			float  targetClipSpeed = 0.0f;
+			float  desDirX = 0.0f;
+			float  desDirY = 0.0f;
+			bool   isMoving = false;
+			bool   strafeReversal = false;
 			bool   valid = false;
 		};
 
@@ -596,6 +950,8 @@ namespace OSF::Locomotion::Matching
 		float                         _circlingSign = 0.0f;
 		bool                          _wasStationaryIdle = false;
 		float                         _moveInputHeldSec = 0.0f;
+		float                         _smoothedHeadingYawRateCw = 0.0f;
 		PendingRollout                _pendingRollout{};
+		PendingStrafeRollout          _pendingStrafeRollout{};
 	};
 }

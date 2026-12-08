@@ -564,6 +564,8 @@ namespace OSF::Locomotion::Telemetry
 			bool isLandingGraph = false;
 			bool hasGravityScale = false;
 			float nativeGravityScale = 1.0f;
+			bool hasNativeSpeed = false;
+			float nativeSpeed = 0.0f;
 			bool isMantling = false;
 			bool isZeroG = false;
 			bool isSwimming = false;
@@ -600,6 +602,10 @@ namespace OSF::Locomotion::Telemetry
 				if (holder->GetGraphVariableImplFloat(vars.gravityScale, fv) && std::isfinite(fv)) {
 					hasGravityScale = true;
 					nativeGravityScale = fv;
+				}
+				if (holder->GetGraphVariableImplFloat(vars.speed, fv) && std::isfinite(fv)) {
+					hasNativeSpeed = true;
+					nativeSpeed = fv;
 				}
 				if (holder->GetGraphVariableImplBool(vars.isMantling, bv)) {
 					isMantling = bv;
@@ -655,6 +661,8 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isLandingGraph = isLandingGraph;
 				ctx.hasGravityScale = hasGravityScale;
 				ctx.nativeGravityScale = nativeGravityScale;
+				ctx.hasNativeSpeed = hasNativeSpeed;
+				ctx.nativeSpeed = nativeSpeed;
 				ctx.isMantling = isMantling;
 				ctx.isZeroG = isZeroG;
 				ctx.isSwimming = isSwimming;

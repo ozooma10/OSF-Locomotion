@@ -899,6 +899,450 @@ namespace OSF::Locomotion::Matching
 			return best;
 		}
 
+		// =========================================================================
+		// Weapon-Drawn / Combat 8-Way Camera-Facing Strafe Motion Matcher
+		// (Operates on combat.mmdb M_Neutral_* clips; leaves holstered Search() 100% untouched.)
+		// =========================================================================
+
+		[[nodiscard]] static std::uint32_t StrafeStopSettleFrame(const ClipEntry& a_clip) noexcept
+		{
+			const std::uint32_t endCap = (a_clip.frameCount > 4u) ? (a_clip.frameCount - 4u) : a_clip.frameCount;
+			const std::uint32_t base = (a_clip.apexFrame > 0u) ? a_clip.apexFrame : 28u;
+			return std::min<std::uint32_t>(endCap, base + 22u);
+		}
+
+		[[nodiscard]] static std::uint32_t StrafePivotExitFrame(const ClipEntry& a_clip) noexcept
+		{
+			const std::uint32_t endCap = (a_clip.frameCount > 6u) ? (a_clip.frameCount - 6u) : a_clip.frameCount;
+			const std::uint32_t base = (a_clip.apexFrame > 0u) ? a_clip.apexFrame : 28u;
+			return std::min<std::uint32_t>(endCap, base + 18u);
+		}
+
+		static void StrafeEntryFrameWindow(
+			const ClipEntry&    a_clip,
+			bool                a_isCurrentClip,
+			const MatchWeights& a_w,
+			std::uint32_t&      a_outStart,
+			std::uint32_t&      a_outEnd) noexcept
+		{
+			a_outStart = 0u;
+			a_outEnd = a_clip.isLoop
+				? a_clip.frameCount
+				: (a_clip.frameCount > a_w.nonLoopEntryMarginFrames
+					? a_clip.frameCount - a_w.nonLoopEntryMarginFrames
+					: 1u);
+			if (a_isCurrentClip || a_clip.frameCount == 0u) {
+				return;
+			}
+			const auto clampStart = [&](std::uint32_t s) noexcept {
+				return std::min<std::uint32_t>(s, a_outEnd > 0u ? a_outEnd - 1u : 0u);
+			};
+
+			if (a_clip.isStandTurn) {
+				a_outStart = 0u;
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, 6u);
+				return;
+			}
+			if (a_clip.isStart) {
+				if (a_clip.hasBakedEntryWindow && (a_clip.entryEndFrame > a_clip.entryStartFrame)) {
+					a_outStart = std::min<std::uint32_t>(a_clip.entryStartFrame, a_clip.frameCount - 1u);
+					a_outEnd = std::clamp<std::uint32_t>(a_clip.entryEndFrame, a_outStart + 1u, std::min<std::uint32_t>(a_outEnd, a_outStart + 14u));
+				} else {
+					a_outStart = 0u;
+					a_outEnd = std::min<std::uint32_t>(a_outEnd, 12u);
+				}
+				return;
+			}
+			if (a_clip.isPivot) {
+				// Use baked entry window when tight (Run_Pivot); otherwise center tightly around apexFrame
+				// (Walk_Pivot / Crouch_Pivot have wide baked windows starting 60-80f before the braking plant).
+				if (a_clip.hasBakedEntryWindow &&
+				    a_clip.entryEndFrame > a_clip.entryStartFrame &&
+				    (a_clip.entryEndFrame - a_clip.entryStartFrame) <= 24u) {
+					a_outStart = std::min<std::uint32_t>(a_clip.entryStartFrame, a_clip.frameCount - 1u);
+					a_outEnd = std::clamp<std::uint32_t>(a_clip.entryEndFrame, a_outStart + 1u, a_clip.frameCount);
+				} else {
+					const std::uint32_t apex = (a_clip.apexFrame > 0u) ? a_clip.apexFrame : 24u;
+					const std::uint32_t lo = (apex > 18u) ? (apex - 18u) : 0u;
+					const std::uint32_t hi = std::min<std::uint32_t>(a_outEnd, apex + 3u);
+					a_outStart = clampStart(lo);
+					a_outEnd = std::max<std::uint32_t>(a_outStart + 1u, hi);
+				}
+				return;
+			}
+			if (a_clip.isStop) {
+				if (a_clip.hasBakedEntryWindow &&
+				    a_clip.entryEndFrame > a_clip.entryStartFrame &&
+				    (a_clip.entryEndFrame - a_clip.entryStartFrame) <= 32u) {
+					a_outStart = std::min<std::uint32_t>(a_clip.entryStartFrame, a_clip.frameCount - 1u);
+					a_outEnd = std::clamp<std::uint32_t>(a_clip.entryEndFrame, a_outStart + 1u, a_clip.frameCount);
+				} else {
+					const std::uint32_t apex = (a_clip.apexFrame > 0u) ? a_clip.apexFrame : 26u;
+					const std::uint32_t lo = (apex > 16u) ? (apex - 16u) : 0u;
+					const std::uint32_t hi = std::min<std::uint32_t>(a_outEnd, apex + 2u);
+					a_outStart = clampStart(lo);
+					a_outEnd = std::max<std::uint32_t>(a_outStart + 1u, hi);
+				}
+				return;
+			}
+			if (a_clip.isTransition) {
+				std::uint32_t tStart = 20u, tEnd = 38u, tExit = 46u;
+				TransitionWindow(a_clip, tStart, tEnd, tExit);
+				a_outStart = clampStart(tStart);
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, tEnd + 1u);
+			}
+		}
+
+		[[nodiscard]] static bool IsClipAllowedForStrafe(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			bool                 a_isCurrentClip = false,
+			std::uint32_t        a_curFrame = 0) noexcept
+		{
+			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isTurn) {
+				return false;
+			}
+			if (a_clip.isCrouch != a_q.isCrouching) {
+				return false;
+			}
+
+			const bool activelyMoving = a_q.isMoving && (a_q.desiredSpeedXY > 0.30f);
+			const bool wantsSprint = !a_q.isCrouching && activelyMoving && a_q.sprintHeld && (a_q.moveLocalY > 0.25f);
+			const bool wantsWalk = !a_q.isCrouching && activelyMoving && !wantsSprint &&
+			                       (a_q.walkMode || a_q.desiredSpeedXY <= 2.35f);
+			const bool wantsRun = !a_q.isCrouching && activelyMoving && !wantsSprint && !wantsWalk;
+			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
+
+			// 1. Stationary Turn-In-Place (Stand_Turn / Crouch_Idle_Turn):
+			if (a_clip.isStandTurn) {
+				if (activelyMoving || a_q.actualSpeedXY >= 0.35f) {
+					return false;
+				}
+				if (!a_isCurrentClip) {
+					if (std::abs(a_q.headingYawRateCw) < 0.65f) {
+						return false;
+					}
+					const std::int8_t wantDir = (a_q.headingYawRateCw > 0.0f) ? 1 : -1;
+					if (a_clip.turnDir != 0 && a_clip.turnDir != wantDir) {
+						return false;
+					}
+				}
+				return true;
+			}
+
+			// 2. Idle Loops (Stand_Idle_Loop / Crouch_Idle_Loop):
+			if (a_clip.gait == ClipGait::kIdle) {
+				if (activelyMoving || (!a_isCurrentClip && a_q.actualSpeedXY >= 0.35f)) {
+					return false;
+				}
+				return true;
+			}
+
+			// 3. Gait Transitions (Run_to_Sprint / Sprint_to_Run):
+			if (a_clip.isTransition) {
+				if (a_q.isCrouching || !activelyMoving || a_q.strafeReversal || a_q.moveLocalY <= 0.35f) {
+					return false;
+				}
+				if (a_clip.transToGait != desiredGait) {
+					return false;
+				}
+				std::uint32_t tStart = 20u, tEnd = 38u, tExit = 46u;
+				TransitionWindow(a_clip, tStart, tEnd, tExit);
+				if (a_isCurrentClip) {
+					return a_curFrame < tExit;
+				}
+				if (a_clip.transFromGait == 2) {
+					return a_q.actualSpeedXY >= 2.60f && a_q.actualSpeedXY < 5.35f;
+				}
+				if (a_clip.transFromGait == 3) {
+					return a_q.actualSpeedXY >= 5.35f;
+				}
+				return false;
+			}
+
+			// 4. 8-Way Stops (Walk_Stop / Run_Stop / Sprint_Stop / Crouch_Stop):
+			if (a_clip.isStop) {
+				if (activelyMoving) {
+					return false;
+				}
+				if (a_isCurrentClip && a_q.actualSpeedXY < 0.12f && a_curFrame >= StrafeStopSettleFrame(a_clip)) {
+					return false;
+				}
+				if (!a_isCurrentClip) {
+					if (a_q.actualSpeedXY < 0.30f) {
+						return false;
+					}
+					if (!a_q.isCrouching) {
+						if (a_clip.gait == ClipGait::kSprint && a_q.actualSpeedXY < 4.60f) return false;
+						if (a_clip.gait != ClipGait::kSprint && a_q.actualSpeedXY >= 4.60f) return false;
+						if (a_clip.gait == ClipGait::kRunStop && a_q.actualSpeedXY < 2.25f) return false;
+						if (a_clip.gait == ClipGait::kWalk && a_q.actualSpeedXY >= 2.25f) return false;
+					}
+				}
+				return true;
+			}
+
+			// Remaining clip types (Loops, Starts, Pivots) require active movement input!
+			if (!activelyMoving) {
+				return false;
+			}
+
+			// 5. Strict Gait Bucket Separation (Walk/ADS vs Run/Hipfire vs Sprint vs Crouch):
+			if (!a_q.isCrouching) {
+				const bool clipIsWalk = (a_clip.gait == ClipGait::kWalk);
+				const bool clipIsSprint = (a_clip.gait == ClipGait::kSprint);
+				const bool clipIsRun = (a_clip.gait == ClipGait::kRunLoop ||
+				                        a_clip.gait == ClipGait::kRunStart ||
+				                        a_clip.gait == ClipGait::kRunTurn);
+				if (wantsSprint && !clipIsSprint) return false;
+				if (wantsWalk && !clipIsWalk) return false;
+				if (wantsRun && !clipIsRun) return false;
+			}
+
+			// 6. 8-Way Pivots (F_B, B_F, LL_RL, RL_LL, FL_BR, BR_FL, FR_BL, BL_FR):
+			if (a_clip.isPivot) {
+				if (a_isCurrentClip) {
+					return a_curFrame < StrafePivotExitFrame(a_clip);
+				}
+				const float minPivotSpd = (a_q.isCrouching || wantsWalk) ? 1.05f : 1.45f;
+				return a_q.strafeReversal && (a_q.actualSpeedXY >= minPivotSpd);
+			}
+
+			// 7. 8-Way Starts: own low-speed launch from standstill up to loop handoff.
+			if (a_clip.isStart) {
+				if (!a_isCurrentClip) {
+					const bool slowGait = a_q.isCrouching || wantsWalk;
+					const float maxStartSpd = slowGait ? 1.10f : (wantsSprint ? 2.50f : 2.00f);
+					if (a_q.strafeReversal || a_q.actualSpeedXY >= maxStartSpd) {
+						return false;
+					}
+				} else {
+					const std::uint32_t startExit = (a_q.isCrouching || wantsWalk) ? 18u : 22u;
+					const float cruiseSpd = (a_q.isCrouching || wantsWalk) ? 1.15f : (wantsSprint ? 4.20f : 2.35f);
+					if (a_curFrame >= startExit && a_q.actualSpeedXY >= cruiseSpd) {
+						return false;
+					}
+				}
+				return true;
+			}
+
+			// 8. 8-Way Loops (F, FL, FR, LL, LR, RL, RR, B, BL, BR):
+			if (a_clip.isLoop) {
+				const bool slowGait = a_q.isCrouching || wantsWalk;
+				const float minLoopSpd = a_isCurrentClip
+					? (slowGait ? 0.35f : (wantsSprint ? 1.35f : 0.85f))
+					: (slowGait ? 0.70f : (wantsSprint ? 2.00f : 1.50f));
+				if (a_q.actualSpeedXY < minLoopSpd) {
+					return false;
+				}
+				return true;
+			}
+
+			return true;
+		}
+
+		[[nodiscard]] static MatchResult SearchStrafe(
+			const MotionDatabase& a_db,
+			const QueryFeatures&  a_query,
+			std::int32_t          a_currentClip,
+			std::int32_t          a_currentFrame,
+			bool                  a_forceImmediateSwitch = false,
+			const MatchWeights&   a_w = {}) noexcept
+		{
+			MatchResult best{};
+			if (a_db.Empty()) {
+				return best;
+			}
+
+			const bool activelyMoving = a_query.isMoving && (a_query.desiredSpeedXY > 0.30f);
+			const bool stationaryTurn = !activelyMoving && (a_query.actualSpeedXY < 0.30f) &&
+			                            (std::abs(a_query.headingYawRateCw) >= 0.65f);
+			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
+			const float qDispY = a_query.trajPosXY[3][1] - a_query.trajPosXY[2][1];
+
+			auto scoreStrafeFrame = [&](const MmdbFrame& a_cand, const ClipEntry& a_clip, bool a_isEntry) noexcept {
+				auto sq3 = [](const float a[3], const float b[3]) noexcept {
+					const float dx = a[0] - b[0];
+					const float dy = a[1] - b[1];
+					const float dz = a[2] - b[2];
+					return dx * dx + dy * dy + dz * dz;
+				};
+				const bool idlePoseOnly = (a_clip.gait == ClipGait::kIdle) && !activelyMoving &&
+				                          !stationaryTurn && (a_query.actualSpeedXY < 0.25f);
+				const float tpScale = idlePoseOnly ? 0.0f : (a_clip.isPivot && a_isEntry ? 0.85f : (a_clip.isStop && a_isEntry ? 0.65f : 1.15f));
+				const float tdScale = stationaryTurn ? 4.5f : (idlePoseOnly ? 0.0f : 0.60f);
+				const float fpScale = (a_clip.isPivot && a_isEntry) ? 2.4f : ((a_clip.isStop && a_isEntry) ? 2.2f : 1.0f);
+
+				float cost = 0.0f;
+				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
+					if (tpScale > 0.0f) {
+						const float px = a_cand.trajPosXY[i][0] - a_query.trajPosXY[i][0];
+						const float py = a_cand.trajPosXY[i][1] - a_query.trajPosXY[i][1];
+						cost += (a_w.trajPos[i] * tpScale) * (px * px + py * py);
+					}
+					if (tdScale > 0.0f) {
+						const float dx = a_cand.trajDirXY[i][0] - a_query.trajDirXY[i][0];
+						const float dy = a_cand.trajDirXY[i][1] - a_query.trajDirXY[i][1];
+						cost += (a_w.trajDir[i] * tdScale) * (dx * dx + dy * dy);
+					}
+				}
+				if (tpScale > 0.0f) {
+					const float ddx = (a_cand.trajPosXY[3][0] - a_cand.trajPosXY[2][0]) - qDispX;
+					const float ddy = (a_cand.trajPosXY[3][1] - a_cand.trajPosXY[2][1]) - qDispY;
+					cost += (a_w.futureDisp * tpScale) * (ddx * ddx + ddy * ddy);
+				}
+				const float spdErr = a_cand.rootSpeedXY - a_query.smoothedSpeedXY;
+				cost += a_w.rootSpeed * (spdErr * spdErr);
+				cost += (a_w.footPos * fpScale) * (sq3(a_cand.lFootLocal, a_query.lFootLocal) + sq3(a_cand.rFootLocal, a_query.rFootLocal));
+				cost += a_w.footVel * (sq3(a_cand.lFootVel, a_query.lFootVel) + sq3(a_cand.rFootVel, a_query.rFootVel));
+				cost += a_w.hipsVel * sq3(a_cand.hipsVel, a_query.hipsVel);
+
+				if (!activelyMoving) {
+					if (!stationaryTurn && a_query.actualSpeedXY < 0.30f && !a_clip.isLoop) {
+						cost += a_w.stationaryNonLoopPenalty;
+					} else if (a_query.actualSpeedXY >= 0.45f && a_clip.isLoop) {
+						cost += a_w.stoppingLoopPenalty;
+					}
+				} else if (!a_clip.isLoop && !a_clip.isPivot && !a_clip.isStart && !a_clip.isTransition) {
+					cost += 0.35f;
+				}
+				return cost;
+			};
+
+			float bestCost = std::numeric_limits<float>::infinity();
+			std::uint32_t currentGlobal = UINT32_MAX;
+
+			const std::size_t numClips = a_db.clips.size();
+			const ClipEntry* curClipPtr =
+				(a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < numClips)
+					? &a_db.clips[static_cast<std::size_t>(a_currentClip)]
+					: nullptr;
+
+			if (curClipPtr) {
+				const auto clampedF = static_cast<std::uint32_t>(
+					std::clamp<std::int32_t>(a_currentFrame, 0, static_cast<std::int32_t>(curClipPtr->frameCount) - 1));
+				const bool nearEnd = !curClipPtr->isLoop &&
+				                     (clampedF + a_w.nonLoopEndMarginFrames >= curClipPtr->frameCount);
+				const bool stillAllowed = IsClipAllowedForStrafe(*curClipPtr, a_query, /*a_isCurrentClip=*/true, clampedF);
+				if (!nearEnd && stillAllowed) {
+					currentGlobal = curClipPtr->startFrameIndex + clampedF;
+					float curCost = scoreStrafeFrame(a_db.frames[currentGlobal], *curClipPtr, /*a_isEntry=*/false);
+					if (!a_forceImmediateSwitch) {
+						float bonus = a_w.continuationBonus;
+						float margin = a_w.continuationMargin;
+						if (curClipPtr->isPivot && activelyMoving && clampedF < StrafePivotExitFrame(*curClipPtr)) {
+							bonus = 0.55f;
+							margin = 2.50f;
+						} else if (curClipPtr->isStop && !activelyMoving &&
+						           (a_query.actualSpeedXY > 0.12f || clampedF < StrafeStopSettleFrame(*curClipPtr))) {
+							bonus = 0.50f;
+							margin = 3.00f;
+						} else if (curClipPtr->isStandTurn && !activelyMoving) {
+							bonus = 0.60f;
+							margin = 1.50f;
+						}
+						curCost = std::max(0.0f, curCost * bonus - margin);
+					}
+					bestCost = curCost;
+					best.clipIndex = static_cast<std::uint16_t>(a_currentClip);
+					best.localFrame = static_cast<std::uint16_t>(clampedF);
+					best.globalFrame = currentGlobal;
+					best.cost = curCost;
+					best.switched = false;
+				}
+			}
+
+			const bool currentIsIdle = curClipPtr && (curClipPtr->gait == ClipGait::kIdle);
+			const bool currentIsActiveStop =
+				curClipPtr && curClipPtr->isStop && !activelyMoving &&
+				(a_query.actualSpeedXY > 0.12f ||
+				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafeStopSettleFrame(*curClipPtr));
+			const bool currentIsActivePivot =
+				curClipPtr && curClipPtr->isPivot && activelyMoving &&
+				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafePivotExitFrame(*curClipPtr);
+			bool activePivotOpposesInput = false;
+			if (currentIsActivePivot && currentGlobal != UINT32_MAX) {
+				const auto& cf = a_db.frames[currentGlobal];
+				const float cExX = cf.trajPosXY[4][0] - cf.trajPosXY[3][0];
+				const float cExY = cf.trajPosXY[4][1] - cf.trajPosXY[3][1];
+				const float cExLen = std::sqrt(cExX * cExX + cExY * cExY);
+				if (cExLen > 0.10f) {
+					const float dot = (cExX * a_query.moveLocalX + cExY * a_query.moveLocalY) / cExLen;
+					activePivotOpposesInput = (dot < -0.25f);
+				}
+			}
+			std::uint8_t curLoopGait = 0u;
+			if (curClipPtr && curClipPtr->isLoop) {
+				if (curClipPtr->gait == ClipGait::kWalk) curLoopGait = 1u;
+				else if (curClipPtr->gait == ClipGait::kRunLoop) curLoopGait = 2u;
+				else if (curClipPtr->gait == ClipGait::kSprint) curLoopGait = 3u;
+			}
+
+			for (std::size_t c = 0; c < numClips; ++c) {
+				const auto& clip = a_db.clips[c];
+				if (!IsClipAllowedForStrafe(clip, a_query, /*a_isCurrentClip=*/false, 0u)) {
+					continue;
+				}
+				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
+					if (curClipPtr && curLoopGait != clip.transFromGait) {
+						continue;
+					}
+				}
+				if (currentIsIdle && clip.isStop && a_query.actualSpeedXY < 0.70f) {
+					continue;
+				}
+				if (currentIsActiveStop && !a_forceImmediateSwitch &&
+				    static_cast<std::int32_t>(c) != a_currentClip &&
+				    (clip.isStop || clip.gait == ClipGait::kIdle)) {
+					continue;
+				}
+				// Commit cleanly through an active strafe Pivot plant unless the player flips input away
+				// from the pivot's exit direction (activePivotOpposesInput).
+				if (currentIsActivePivot && !a_forceImmediateSwitch && !activePivotOpposesInput &&
+				    static_cast<std::int32_t>(c) != a_currentClip &&
+				    currentGlobal != UINT32_MAX) {
+					continue;
+				}
+				if (!a_forceImmediateSwitch && static_cast<std::int32_t>(c) == a_currentClip && currentGlobal != UINT32_MAX) {
+					continue;
+				}
+
+				std::uint32_t startInclusive = 0u;
+				std::uint32_t endExclusive = 0u;
+				StrafeEntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip), a_w, startInclusive, endExclusive);
+
+				const bool isEntry = (static_cast<std::int32_t>(c) != a_currentClip);
+				float clipBias = 0.0f;
+				if (clip.isPivot && a_query.strafeReversal && isEntry) {
+					clipBias = -1.60f;
+				} else if (clip.isTransition && isEntry) {
+					clipBias = -0.85f;
+				}
+
+				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
+				const bool checkSelfSkip = (static_cast<std::int32_t>(c) == a_currentClip);
+
+				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
+					if (checkSelfSkip && std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
+						continue;
+					}
+					const float rawCost = scoreStrafeFrame(clipFrames[f], clip, isEntry);
+					const float cost = std::max(0.0f, rawCost + clipBias);
+					if (cost < bestCost) {
+						const std::uint32_t g = clip.startFrameIndex + f;
+						bestCost = cost;
+						best.clipIndex = static_cast<std::uint16_t>(c);
+						best.localFrame = static_cast<std::uint16_t>(f);
+						best.globalFrame = g;
+						best.cost = cost;
+						best.switched = (g != currentGlobal);
+					}
+				}
+			}
+
+			return best;
+		}
+
 		// Speed warping multiplier so clip stride velocity tracks actual capsule velocity smoothly.
 		[[nodiscard]] static float ComputePlayRate(float a_actualSpeedMps, float a_clipRootSpeedMps) noexcept
 		{

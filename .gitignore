@@ -6,9 +6,11 @@ __pycache__/
 compile_commands.json
 *.user
 
-# Generated GASP retarget binaries (rebuilt locally via tools/retarget_gasp/build_holstered_set.py)
+# Generated GASP retarget binaries (rebuilt locally via tools/retarget_gasp/build_*_set.py)
 assets/gasp_holstered/clips/*.glb
 assets/gasp_holstered/*.mmdb
+assets/gasp_combat/clips/*.glb
+assets/gasp_combat/*.mmdb
 
 # Live in-game test captures, screenshots, and watcher queue state
 artifacts/

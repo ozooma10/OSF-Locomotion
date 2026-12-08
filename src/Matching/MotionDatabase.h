@@ -97,6 +97,8 @@ namespace OSF::Locomotion::Matching
 		bool          isLoop = false;
 		bool          isTurn = false;
 		bool          isTurn180 = false;
+		bool          isStandTurn = false;
+		bool          isPivot = false;
 		bool          isStart = false;
 		bool          isStop = false;
 		bool          isTransition = false;
@@ -133,12 +135,16 @@ namespace OSF::Locomotion::Matching
 		{
 			if (a_name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
 			if (a_name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
+			if (a_name.find("Stand_Turn") != std::string::npos || a_name.find("Idle_Turn") != std::string::npos) {
+				return ClipGait::kStandTurn;
+			}
 			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
 			if (a_name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
 			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
-			if (a_name.find("Stand_Turn") != std::string::npos) return ClipGait::kStandTurn;
 			if (a_name.find("Walk") != std::string::npos) return ClipGait::kWalk;
-			if (a_name.find("Run_Turn") != std::string::npos) return ClipGait::kRunTurn;
+			if (a_name.find("Run_Turn") != std::string::npos || a_name.find("Run_Pivot") != std::string::npos) {
+				return ClipGait::kRunTurn;
+			}
 			if (a_name.find("Run_Stop") != std::string::npos) return ClipGait::kRunStop;
 			if (a_name.find("Run_Start") != std::string::npos || a_name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
 			return a_isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
@@ -334,9 +340,13 @@ namespace OSF::Locomotion::Matching
 				e.isStanceTransition =
 					(e.name.find("Stand_to_Crouch") != std::string::npos) ||
 					(e.name.find("Crouch_to_Stand") != std::string::npos);
-				e.isTurn = !e.isJump && !e.isTransition &&
-				           (e.name.find("_Turn_") != std::string::npos) &&
-				           (e.name.find("Stand_Turn") == std::string::npos);
+				e.isStandTurn = !e.isJump && !e.isTransition &&
+				                ((e.name.find("Stand_Turn") != std::string::npos) ||
+				                 (e.name.find("Idle_Turn") != std::string::npos));
+				e.isPivot = !e.isJump && !e.isTransition &&
+				            (e.name.find("_Pivot_") != std::string::npos);
+				e.isTurn = !e.isJump && !e.isTransition && !e.isStandTurn &&
+				           (e.name.find("_Turn_") != std::string::npos);
 				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
 				e.isStart = !e.isJump && (e.name.find("_Start") != std::string::npos);
 				e.isStop = !e.isJump && (e.name.find("_Stop") != std::string::npos);
@@ -349,7 +359,7 @@ namespace OSF::Locomotion::Matching
 				} else if (e.name.find("_Slope_down_") != std::string::npos) {
 					e.slopeDir = -1;
 				}
-				if (e.isTurn) {
+				if (e.isTurn || e.isStandTurn) {
 					if (e.name.find("_L_") != std::string::npos ||
 					    (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0)) {
 						e.turnDir = -1;

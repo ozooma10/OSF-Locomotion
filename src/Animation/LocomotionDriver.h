@@ -42,6 +42,8 @@ namespace OSF::Locomotion::Animation
 		bool              isLandingGraph = false;  // bIsLanding
 		bool              hasGravityScale = false;
 		float             nativeGravityScale = 1.0f;  // fGravityScale = Actor::GetGravityScale() (Earth G's)
+		bool              hasNativeSpeed = false;
+		float             nativeSpeed = 0.0f;         // Speed graph var (m/s target speed; drops on ADS/walk)
 		bool              isMantling = false;      // bIsMantling
 		bool              isZeroG = false;         // iSyncGravity == 1 || iState == 7
 		bool              isSwimming = false;      // iState == 8 || iSyncSwimState != 0
@@ -75,9 +77,10 @@ namespace OSF::Locomotion::Animation
 	public:
 		static LocomotionDriver& GetSingleton();
 
-		// Loads holstered.mmdb + retargeted GASP GLBs from <plugin_dll_dir>/OSF/Locomotion/gasp_holstered/.
+		// Loads holstered.mmdb + optional combat.mmdb from <plugin_dll_dir>/OSF/Locomotion/.
 		bool LoadDefaultDatabase();
 		bool LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath);
+		bool LoadCombatDatabaseFrom(const std::filesystem::path& a_mmdbPath);
 
 		void SetEnabled(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
