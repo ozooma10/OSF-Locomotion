@@ -5,6 +5,7 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/TerrainProbe.h"
+#include "Config/LocomotionConfig.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
@@ -1149,6 +1150,7 @@ namespace OSF::Locomotion::Animation
 		const bool cut90Triggered = query.sustainedCut90 && !_impl->prevSustainedCut90;
 		_impl->prevSustainedCut90 = query.sustainedCut90;
 
+		const auto feelCfg = Config::RuntimeConfig::GetSingleton().Snapshot();
 		const bool entering = (_impl->mode != DriveMode::kActive);
 		const bool stanceChanged = !entering && (a_ctx.isSneaking != _impl->prevIsSneaking);
 		_impl->prevIsSneaking = a_ctx.isSneaking;
@@ -1246,6 +1248,10 @@ namespace OSF::Locomotion::Animation
 					blendDur = 0.16f;
 				} else if (forceImmediateSwitch) {
 					blendDur = 0.20f;
+				}
+				if (!entering && !wasIdleBreak) {
+					const float maxBlend = (nextClip.isTurn && nextClip.isTurn180) ? 0.21f : 0.45f;
+					blendDur = std::clamp(blendDur * feelCfg.blendScale, 0.08f, maxBlend);
 				}
 				if (!(nextClip.isTurn && nextClip.isTurn180)) {
 					_impl->playRate = std::clamp(_impl->playRate, 0.84f, 1.18f);
@@ -1498,7 +1504,8 @@ namespace OSF::Locomotion::Animation
 			_impl->playRate,
 			accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 			allowWideOffset,
-			clampedDt);
+			clampedDt,
+			feelCfg.offsetRoot);
 		if (_impl->comOzzIndex < _impl->displayedPose.size()) {
 			_impl->offsetRoot.ApplyToPose(_impl->displayedPose, static_cast<int>(_impl->comOzzIndex));
 		}
@@ -1547,7 +1554,8 @@ namespace OSF::Locomotion::Animation
 			_impl->playRate,
 			accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 			allowWidePosOffset,
-			clampedDt);
+			clampedDt,
+			feelCfg.offsetRoot);
 		if (_impl->comOzzIndex < _impl->displayedPose.size()) {
 			_impl->offsetRoot.ApplyTranslationToPose(
 				_impl->displayedPose, static_cast<int>(_impl->comOzzIndex), a_ctx.headingRad);
@@ -1569,7 +1577,7 @@ namespace OSF::Locomotion::Animation
 			postDesiredWorldYaw,
 			hasMoveInput,
 			clampedDt,
-			{},
+			feelCfg.leanAndLook,
 			_impl->leanLib.IsReady() ? &_impl->leanLib : nullptr);
 
 		// Stage 2c: Adaptive Spacesuit Arm Clearance (leaves clothing 100% at the natural +2.0 deg

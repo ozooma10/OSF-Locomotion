@@ -1,0 +1,286 @@
+#pragma once
+
+// Engine-free locomotion feel configuration & INI parser for OSF Locomotion.
+// Ships two curated presets:
+//   - Smooth (default, UE 5.8 GASP weighty/cinematic flow: C1 angular inertia, gentler carving arcs,
+//     silky 0.21-0.34s BlendStack crossfades, creamier camera spring & banking inertia)
+//   - Responsive (snappy Starfield feel: instant yaw response, tight 1.7G lateral grip, brisk blends)
+// Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini` and live F8 A/B toggling.
+
+#include "Animation/PoseWarping.h"
+#include "Movement/CameraSpring.h"
+#include "Movement/SmoothMover.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+
+namespace OSF::Locomotion::Config
+{
+	enum class FeelPreset : std::uint8_t
+	{
+		kSmooth = 0,     // UE 5.8 GASP weighty / cinematic flow (default)
+		kResponsive = 1, // Snappy Starfield responsiveness
+	};
+
+	struct FeelProfile
+	{
+		FeelPreset                                      preset = FeelPreset::kSmooth;
+		Movement::SmoothMover::Config                   mover{};
+		Movement::CameraSpringController::Config        camera{};
+		Animation::OffsetRootBoneController::Config     offsetRoot{};
+		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
+		float                                           blendScale = 1.30f;
+		std::int32_t                                    presetToggleVk = 0x77;  // F8 (0 = disabled)
+
+		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
+		{
+			return (a_preset == FeelPreset::kSmooth) ? "Smooth" : "Responsive";
+		}
+
+		[[nodiscard]] static FeelProfile MakePreset(FeelPreset a_preset) noexcept
+		{
+			FeelProfile p{};
+			p.preset = a_preset;
+			if (a_preset == FeelPreset::kResponsive) {
+				// Crisp, snappy Starfield responsiveness (original calibrated defaults).
+				p.mover = {};
+				p.camera = {};
+				p.offsetRoot = {};
+				p.leanAndLook = {};
+				p.blendScale = 1.00f;
+				return p;
+			}
+
+			// Smooth (UE 5.8 GASP weighty/cinematic flow):
+			p.mover = {};
+			p.mover.accelRate = 4.3f;
+			p.mover.maxStartAccelMps2 = 7.8f;
+			p.mover.maxExitAccelMps2 = 9.0f;
+			p.mover.lateralFrictionRate = 5.8f;
+			p.mover.maxLateralDecelMps2 = 12.0f;
+			p.mover.jogTurnRateRadS = 4.5f;      // ~258 deg/s UE5 curve rate
+			p.mover.sprintTurnRateRadS = 3.9f;   // ~223 deg/s athletic sweeping sprint arcs
+			p.mover.startTurnRateRadS = 5.6f;    // ~320 deg/s fluid launch turn
+			p.mover.yawGain = 6.0f;
+			p.mover.yawSmoothHalfLifeSec = 0.048f;  // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
+
+			p.camera = {};
+			p.camera.forwardHalfLifeSec = 0.044f;
+			p.camera.lateralHalfLifeSec = 0.042f;
+			p.camera.verticalHalfLifeSec = 0.048f;
+			p.camera.maxForwardLagM = 0.30f;
+			p.camera.maxLateralLagM = 0.18f;
+
+			p.offsetRoot = {};
+			p.offsetRoot.accumulateHalfLifeSec = 0.30f;
+			p.offsetRoot.interpolateHalfLifeSec = 0.15f;
+			p.offsetRoot.posAccumulateHalfLifeSec = 0.16f;
+			p.offsetRoot.posInterpolateHalfLifeSec = 0.11f;
+
+			p.leanAndLook = {};
+			p.leanAndLook.leanHalfLifeSec = 0.135f;
+			p.leanAndLook.lookHalfLifeSec = 0.120f;
+
+			p.blendScale = 1.30f;
+			return p;
+		}
+	};
+
+	namespace detail
+	{
+		inline std::string Trim(std::string a_s)
+		{
+			auto isSpace = [](unsigned char c) { return std::isspace(c) != 0; };
+			while (!a_s.empty() && isSpace(static_cast<unsigned char>(a_s.front()))) a_s.erase(a_s.begin());
+			while (!a_s.empty() && isSpace(static_cast<unsigned char>(a_s.back()))) a_s.pop_back();
+			return a_s;
+		}
+
+		inline std::string ToLower(std::string a_s)
+		{
+			for (char& c : a_s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			return a_s;
+		}
+
+		inline bool ParseFloat(const std::string& a_val, float& a_out) noexcept
+		{
+			try {
+				std::size_t idx = 0;
+				const float v = std::stof(a_val, &idx);
+				if (idx == 0 || !std::isfinite(v)) return false;
+				a_out = v;
+				return true;
+			} catch (...) {
+				return false;
+			}
+		}
+
+		inline bool ParseIntAutoBase(const std::string& a_val, std::int32_t& a_out) noexcept
+		{
+			try {
+				std::size_t idx = 0;
+				const long v = std::stol(a_val, &idx, 0);
+				if (idx == 0) return false;
+				a_out = static_cast<std::int32_t>(v);
+				return true;
+			} catch (...) {
+				return false;
+			}
+		}
+	}
+
+	// Parses an INI string or file into a FeelProfile. Starts from `Smooth` (or `Preset = ...`)
+	// and applies any explicit `[Tuning]` overrides on top.
+	inline bool ParseIniText(const std::string& a_text, FeelProfile& a_outProfile)
+	{
+		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
+		FeelPreset preset = FeelPreset::kSmooth;
+		std::int32_t toggleVk = 0x77;
+
+		auto forEachKV = [&](auto&& a_fn) {
+			std::istringstream iss(a_text);
+			std::string line;
+			std::string section;
+			while (std::getline(iss, line)) {
+				const auto semi = line.find(';');
+				if (semi != std::string::npos) line.erase(semi);
+				const auto hash = line.find('#');
+				if (hash != std::string::npos) line.erase(hash);
+				line = detail::Trim(line);
+				if (line.empty()) continue;
+				if (line.front() == '[' && line.back() == ']') {
+					section = detail::ToLower(detail::Trim(line.substr(1, line.size() - 2)));
+					continue;
+				}
+				const auto eq = line.find('=');
+				if (eq == std::string::npos) continue;
+				const std::string key = detail::ToLower(detail::Trim(line.substr(0, eq)));
+				const std::string val = detail::Trim(line.substr(eq + 1));
+				if (!key.empty() && !val.empty()) {
+					a_fn(section, key, val);
+				}
+			}
+		};
+
+		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
+			if (a_sec.empty() || a_sec == "general") {
+				if (a_k == "preset") {
+					const std::string lv = detail::ToLower(a_v);
+					if (lv == "responsive" || lv == "snappy" || lv == "1") {
+						preset = FeelPreset::kResponsive;
+					} else if (lv == "smooth" || lv == "ue5" || lv == "0") {
+						preset = FeelPreset::kSmooth;
+					}
+				} else if (a_k == "presettogglekey") {
+					std::int32_t vk = 0;
+					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+						toggleVk = vk;
+					}
+				}
+			}
+		});
+
+		FeelProfile prof = FeelProfile::MakePreset(preset);
+		prof.presetToggleVk = toggleVk;
+
+		constexpr float kDegToRad = 0.017453292519943295f;
+		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
+			if (a_sec != "tuning") return;
+			float f = 0.0f;
+			if (!detail::ParseFloat(a_v, f)) return;
+
+			if (a_k == "turnsmoothhalflifesec") {
+				prof.mover.yawSmoothHalfLifeSec = std::clamp(f, 0.0f, 0.15f);
+			} else if (a_k == "jogturnratedegs") {
+				prof.mover.jogTurnRateRadS = std::clamp(f * kDegToRad, 2.0f, 10.0f);
+			} else if (a_k == "sprintturnratedegs") {
+				prof.mover.sprintTurnRateRadS = std::clamp(f * kDegToRad, 2.0f, 10.0f);
+			} else if (a_k == "lateralfriction") {
+				prof.mover.lateralFrictionRate = std::clamp(f, 3.0f, 14.0f);
+			} else if (a_k == "accelrate") {
+				prof.mover.accelRate = std::clamp(f, 2.0f, 10.0f);
+			} else if (a_k == "blenddurationscale") {
+				prof.blendScale = std::clamp(f, 0.65f, 1.80f);
+			} else if (a_k == "cameralaghalflifesec") {
+				const float c = std::clamp(f, 0.010f, 0.120f);
+				prof.camera.forwardHalfLifeSec = c;
+				prof.camera.lateralHalfLifeSec = c * 0.95f;
+				prof.camera.verticalHalfLifeSec = c * 1.10f;
+			} else if (a_k == "leanhalflifesec") {
+				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
+			}
+		});
+
+		a_outProfile = prof;
+		return true;
+	}
+
+	inline bool LoadFromFile(const std::filesystem::path& a_path, FeelProfile& a_outProfile)
+	{
+		std::ifstream in(a_path);
+		if (!in) {
+			a_outProfile = FeelProfile::MakePreset(FeelPreset::kSmooth);
+			return false;
+		}
+		std::ostringstream oss;
+		oss << in.rdbuf();
+		return ParseIniText(oss.str(), a_outProfile);
+	}
+
+	// Thread-safe runtime holder shared by DirectionalController, LocomotionDriver, and InputObserver.
+	class RuntimeConfig
+	{
+	public:
+		static RuntimeConfig& GetSingleton()
+		{
+			static RuntimeConfig instance;
+			return instance;
+		}
+
+		bool LoadIni(const std::filesystem::path& a_path)
+		{
+			FeelProfile loaded{};
+			const bool found = LoadFromFile(a_path, loaded);
+			std::scoped_lock l{ _lock };
+			_profile = loaded;
+			_baseToggleVk = loaded.presetToggleVk;
+			return found;
+		}
+
+		[[nodiscard]] FeelProfile Snapshot() const
+		{
+			std::scoped_lock l{ _lock };
+			return _profile;
+		}
+
+		[[nodiscard]] FeelPreset TogglePreset()
+		{
+			std::scoped_lock l{ _lock };
+			const FeelPreset next = (_profile.preset == FeelPreset::kSmooth)
+				? FeelPreset::kResponsive
+				: FeelPreset::kSmooth;
+			_profile = FeelProfile::MakePreset(next);
+			_profile.presetToggleVk = _baseToggleVk;
+			return next;
+		}
+
+		void SetPreset(FeelPreset a_preset)
+		{
+			std::scoped_lock l{ _lock };
+			_profile = FeelProfile::MakePreset(a_preset);
+			_profile.presetToggleVk = _baseToggleVk;
+		}
+
+	private:
+		RuntimeConfig() : _profile(FeelProfile::MakePreset(FeelPreset::kSmooth)) {}
+		mutable std::mutex _lock;
+		FeelProfile        _profile;
+		std::int32_t       _baseToggleVk = 0x77;
+	};
+}

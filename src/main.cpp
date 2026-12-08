@@ -1,17 +1,56 @@
 #include "Animation/LocomotionDriver.h"
+#include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
 #include "Telemetry/TelemetryObserver.h"
 
+#include <Windows.h>
+#ifdef ERROR
+#undef ERROR
+#endif
+#include <filesystem>
+
 namespace
 {
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
 
+	std::filesystem::path ResolvePluginIniPath()
+	{
+		HMODULE selfMod = nullptr;
+		if (GetModuleHandleExW(
+				GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+				reinterpret_cast<LPCWSTR>(&ResolvePluginIniPath),
+				&selfMod) &&
+		    selfMod) {
+			wchar_t buf[MAX_PATH]{};
+			const DWORD len = GetModuleFileNameW(selfMod, buf, MAX_PATH);
+			if (len > 0 && len < MAX_PATH) {
+				auto p = std::filesystem::path(buf);
+				p.replace_extension(L".ini");
+				return p;
+			}
+		}
+		return std::filesystem::path("Data/SFSE/Plugins/OSF Locomotion.ini");
+	}
+
 	void MessageCallback(SFSE::MessagingInterface::Message* a_msg)
 	{
 		switch (a_msg->type) {
-		case SFSE::MessagingInterface::kPostDataLoad:
+		case SFSE::MessagingInterface::kPostDataLoad: {
+			const auto iniPath = ResolvePluginIniPath();
+			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
+			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
+			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, toggleVK={:#x})",
+				iniLoaded ? "Loaded" : "Defaulted (file not found)",
+				iniPath.filename().string(),
+				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
+				feel.mover.yawSmoothHalfLifeSec * 1000.0f,
+				feel.mover.jogTurnRateRadS * 57.29578f,
+				feel.mover.lateralFrictionRate,
+				feel.blendScale,
+				feel.presetToggleVk);
+
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
@@ -27,6 +66,7 @@ namespace
 			REX::INFO("[Feature] Compose/Telemetry Hook {}",
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook() ? "INSTALLED" : "UNAVAILABLE");
 			break;
+		}
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
 			auto& input = OSF::Locomotion::Input::InputObserver::GetSingleton();
@@ -49,6 +89,14 @@ namespace
 					REX::INFO("[Telemetry] Marker #{}", a_marker);
 					OSF::Locomotion::State::InterOp::ShowHudNotice("OSF Locomotion: Marker #" + std::to_string(a_marker));
 				}
+			});
+			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
+			input.SetPresetToggleCallback(feelInit.presetToggleVk, []() {
+				const auto next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().TogglePreset();
+				const char* name = OSF::Locomotion::Config::FeelProfile::PresetName(next);
+				REX::INFO("[Config] Feel preset toggled -> {}", name);
+				OSF::Locomotion::State::InterOp::ShowHudNotice(
+					std::string("OSF Locomotion: Feel -> ") + name + " (F8)");
 			});
 			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
 			break;

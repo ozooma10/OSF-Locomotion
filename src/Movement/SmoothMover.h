@@ -79,6 +79,7 @@ namespace OSF::Locomotion::Movement
 			float jogTurnRateRadS = 6.2f;       // ~355 deg/s fluid UE5 velocity-aligned curve steering
 			float sprintTurnRateRadS = 5.4f;    // ~309 deg/s athletic high-speed carving
 			float yawGain = 8.0f;
+			float yawSmoothHalfLifeSec = 0.0f;  // 0 = crisp responsive; ~0.048s = smooth UE5 C1 angular inertia
 		};
 
 		struct StepOutput
@@ -99,6 +100,7 @@ namespace OSF::Locomotion::Movement
 			_vy = 0.0f;
 			_turnSign = -1.0f;
 			_prevYawVel = 0.0f;
+			_smoothedYawVel = 0.0f;
 			_inReversalPivot = false;
 			_reversalTargetYaw = 0.0f;
 			_reversalPivotElapsed = 0.0f;
@@ -118,6 +120,7 @@ namespace OSF::Locomotion::Movement
 			_hasPrevCap = true;
 			_emaProjRatio = 1.0f;
 			_prevYawVel = 0.0f;
+			_smoothedYawVel = 0.0f;
 			_inReversalPivot = false;
 			_reversalPivotElapsed = 0.0f;
 		}
@@ -239,6 +242,7 @@ namespace OSF::Locomotion::Movement
 				out.targetSpeed = 0.0f;
 				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
 				_prevYawVel = 0.0f;
+				_smoothedYawVel = 0.0f;
 				out.yawVelRadS = 0.0f;
 				out.inReversalBrake = false;
 				out.inReversalPivot = false;
@@ -447,8 +451,9 @@ namespace OSF::Locomotion::Movement
 				std::isfinite(a_rm.yawRateCw) &&
 				(a_rm.yawRateCw * _turnSign >= -0.05f) &&
 				(aimErr * _turnSign >= -0.05f);
+			float rawYawVel = 0.0f;
 			if (absAimErr < 0.005f) {
-				out.yawVelRadS = 0.0f;
+				rawYawVel = 0.0f;
 			} else if (useRmYaw) {
 				// Follow clip's exact TurnPhaseMatcher-scaled rootYawRate (up to 9.5 rad/s = 544 deg/s for
 				// Sprint_Turn_180_L_Lfoot's late whip), clamped so the capsule never overshoots aimWorldYaw.
@@ -471,9 +476,24 @@ namespace OSF::Locomotion::Movement
 						rmYaw = std::copysign(minExitCatchUp, aimErr);
 					}
 				}
-				out.yawVelRadS = std::clamp(rmYaw, -capRate, capRate);
+				rawYawVel = std::clamp(rmYaw, -capRate, capRate);
 			} else {
-				out.yawVelRadS = std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+				rawYawVel = std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+			}
+
+			if (!useRmYaw && a_cfg.yawSmoothHalfLifeSec > 1e-4f) {
+				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
+				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots!
+				const float yawAlpha = 1.0f - std::exp(-0.69314718f * dt / a_cfg.yawSmoothHalfLifeSec);
+				_smoothedYawVel += (rawYawVel - _smoothedYawVel) * yawAlpha;
+				if (absAimErr < 0.20f) {
+					const float maxArrive = absAimErr / std::max(dt, 0.016f);
+					_smoothedYawVel = std::clamp(_smoothedYawVel, -maxArrive, maxArrive);
+				}
+				out.yawVelRadS = _smoothedYawVel;
+			} else {
+				_smoothedYawVel = rawYawVel;
+				out.yawVelRadS = rawYawVel;
 			}
 			_prevYawVel = out.yawVelRadS;
 			out.inReversalBrake = inRevBrake;
@@ -507,6 +527,7 @@ namespace OSF::Locomotion::Movement
 		float _vy = 0.0f;
 		float _turnSign = -1.0f;
 		float _prevYawVel = 0.0f;
+		float _smoothedYawVel = 0.0f;
 		bool  _inReversalPivot = false;
 		float _reversalTargetYaw = 0.0f;
 		float _reversalPivotElapsed = 0.0f;

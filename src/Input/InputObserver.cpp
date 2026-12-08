@@ -58,11 +58,13 @@ namespace OSF::Locomotion::Input
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
 		std::atomic<std::uint32_t> g_markerId{ 0 };
+		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
 
 		std::mutex                           g_cbLock;
 		std::function<void()>                g_toggleLocoCb;
 		std::function<void()>                g_toggleRecordCb;
 		std::function<void(std::uint32_t)>   g_markerCb;
+		std::function<void()>                g_togglePresetCb;
 
 		std::uint64_t NowNs() noexcept
 		{
@@ -104,6 +106,7 @@ namespace OSF::Locomotion::Input
 			bool toggleLoco = false;
 			bool toggleRecord = false;
 			bool bumpedMarker = false;
+			bool togglePreset = false;
 			std::uint32_t newMarker = 0;
 
 			const bool menuOwns = MenuOwnsInput();
@@ -186,6 +189,10 @@ namespace OSF::Locomotion::Input
 						default:
 							break;
 						}
+						const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
+						if (pressEdge && presetVk > 0 && btn->idCode == presetVk) {
+							togglePreset = true;
+						}
 					} else if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						switch (btn->idCode) {
 						case kPadLThumb:
@@ -233,7 +240,15 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb();
 			}
-			if (bumpedMarker) {
+			if (togglePreset) {
+				std::function<void()> cb;
+				{
+					std::scoped_lock l{ g_cbLock };
+					cb = g_togglePresetCb;
+				}
+				if (cb) cb();
+			}
+			if (bumpedMarker && !togglePreset) {
 				std::function<void(std::uint32_t)> cb;
 				{
 					std::scoped_lock l{ g_cbLock };
@@ -280,7 +295,7 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=marker)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=feel preset/marker)");
 		return true;
 	}
 
@@ -300,6 +315,13 @@ namespace OSF::Locomotion::Input
 	{
 		std::scoped_lock l{ g_cbLock };
 		g_markerCb = std::move(a_cb);
+	}
+
+	void InputObserver::SetPresetToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
+	{
+		g_presetToggleVk.store(a_vkCode, std::memory_order_relaxed);
+		std::scoped_lock l{ g_cbLock };
+		g_togglePresetCb = std::move(a_cb);
 	}
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept

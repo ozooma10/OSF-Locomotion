@@ -1,3 +1,4 @@
+#include "Config/LocomotionConfig.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
@@ -441,6 +442,66 @@ namespace
 			Check(relOut.speed < beforeRel - 0.10f, "Releasing W mid-Turn_180 cancels root-motion Turn immediately");
 		}
 	}
+
+	void TestFeelPresetsAndSmoothYawInertia()
+	{
+		using namespace OSF::Locomotion::Config;
+
+		// 1. Default shipped assets/OSF Locomotion.ini loads Smooth (UE5) preset with F8 toggle!
+		FeelProfile shipped{};
+		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped assets/OSF Locomotion.ini");
+		Check(shipped.preset == FeelPreset::kSmooth, "Shipped INI defaults to Smooth (UE5) preset");
+		Check(shipped.presetToggleVk == 0x77, "Shipped INI binds F8 (0x77) for live preset toggle");
+		Check(shipped.mover.yawSmoothHalfLifeSec > 0.04f && shipped.blendScale > 1.25f,
+			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");
+
+		// 2. INI parsing supports Responsive preset + explicit [Tuning] overrides + comments.
+		FeelProfile custom{};
+		const char* sampleIni =
+			"[General]\n"
+			"Preset = Responsive ; snappy mode\n"
+			"PresetToggleKey = 0x79 # F10\n"
+			"[Tuning]\n"
+			"TurnSmoothHalfLifeSec = 0.030\n"
+			"JogTurnRateDegS = 300.0\n"
+			"BlendDurationScale = 1.15\n";
+		Check(ParseIniText(sampleIni, custom), "Parses custom INI text cleanly");
+		Check(custom.preset == FeelPreset::kResponsive, "Parses Preset = Responsive");
+		Check(custom.presetToggleVk == 0x79, "Parses hex PresetToggleKey");
+		Check(std::abs(custom.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f, "Applies TurnSmoothHalfLifeSec override");
+		Check(std::abs(custom.mover.jogTurnRateRadS - 300.0f * kPi / 180.0f) < 1e-3f, "Applies JogTurnRateDegS override");
+		Check(std::abs(custom.blendScale - 1.15f) < 1e-4f, "Applies BlendDurationScale override");
+
+		// 3. Smooth preset C1 angular inertia: 90-deg keyboard step ramps smoothly instead of 1-frame snap,
+		//    and arrives cleanly at +90 deg with zero overshoot!
+		constexpr float dt = 1.0f / 60.0f;
+		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
+		const auto respProf = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		SmoothMover smSmooth, smResp;
+		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+		smResp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+
+		float hSm = 0.0f, hRs = 0.0f;
+		float f1SmoothYaw = 0.0f, f1RespYaw = 0.0f;
+		float maxHSmDeg = 0.0f;
+		for (int s = 0; s < 55; ++s) {
+			const auto oSm = smSmooth.Step(1.0f, 0.0f, false, false, 0.0f, hSm, dt, smoothProf.mover);
+			const auto oRs = smResp.Step(1.0f, 0.0f, false, false, 0.0f, hRs, dt, respProf.mover);
+			if (s == 0) {
+				f1SmoothYaw = oSm.yawVelRadS;
+				f1RespYaw = oRs.yawVelRadS;
+			}
+			hSm = Wrap2Pi(hSm + oSm.yawVelRadS * dt);
+			hRs = Wrap2Pi(hRs + oRs.yawVelRadS * dt);
+			maxHSmDeg = std::max(maxHSmDeg, hSm * (180.0f / kPi));
+		}
+		std::printf("  Feel presets (90d step): frame1 yaw Smooth=%.0f d/s vs Responsive=%.0f d/s | Smooth maxH=%.1f deg\n",
+			f1SmoothYaw * 57.29578f, f1RespYaw * 57.29578f, maxHSmDeg);
+		Check(f1SmoothYaw > 0.1f && f1SmoothYaw < f1RespYaw * 0.45f,
+			"Smooth preset eliminates 1-frame keyboard step-turn snap vs Responsive");
+		Check(maxHSmDeg < 92.0f && std::abs(hSm - kPi * 0.5f) < 0.05f,
+			"Smooth preset converges cleanly to 90 deg with zero overshoot");
+	}
 }
 
 int main()
@@ -453,6 +514,7 @@ int main()
 	TestDirectionalGateWithOsfScenes();
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
+	TestFeelPresetsAndSmoothYawInertia();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

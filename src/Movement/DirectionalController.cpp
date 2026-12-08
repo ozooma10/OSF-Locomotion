@@ -1,5 +1,6 @@
 #include "Movement/DirectionalController.h"
 
+#include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
@@ -507,7 +508,9 @@ namespace OSF::Locomotion::Movement
 						player->data.location.y,
 						player->data.location.z
 					};
-					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(playerPos, rawPos, postCamWorldYaw, activeNow, camDt);
+					const auto feelCfg = Config::RuntimeConfig::GetSingleton().Snapshot();
+					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
+						playerPos, rawPos, postCamWorldYaw, activeNow, camDt, feelCfg.camera);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
@@ -688,6 +691,7 @@ namespace OSF::Locomotion::Movement
 							rmDrive.hasYawRate = g_rmHasYawRate.load(std::memory_order_relaxed);
 						}
 					}
+					const auto feelCfg = Config::RuntimeConfig::GetSingleton().Snapshot();
 					smoothOut = g_smoothMover.Step(
 						input.moveX,
 						input.moveY,
@@ -696,7 +700,7 @@ namespace OSF::Locomotion::Movement
 						camWorldYaw,
 						actorHeading,
 						a_dt,
-						{},
+						feelCfg.mover,
 						sneaking,
 						rmDrive);
 					g_wasSmoothDriving = true;
