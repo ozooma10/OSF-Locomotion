@@ -323,14 +323,14 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// Snapshot pre-warp actor-space world rotations along COM -> C_Hips -> C_Spine..C_Chest.
+			// Snapshot pre-warp actor-space world rotations along COM -> C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest.
+			// CRITICAL (Starfield skeleton_female.rig): C_Spine's parent is COM, NOT C_Hips!
+			// C_Hips is a sibling branch under COM with a 180-deg flipped bind pose pointing downward (-Z).
 			float comW[4];
 			for (int k = 0; k < 4; ++k) comW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
-			float hipsW[4];
-			Matching::detail::QuatMul(comW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, hipsW);
 
 			float oldSpineW[4][4]{};
-			float curW[4]{ hipsW[0], hipsW[1], hipsW[2], hipsW[3] };
+			float curW[4]{ comW[0], comW[1], comW[2], comW[3] };
 			for (int i = 0; i < spineCount; ++i) {
 				Matching::detail::QuatMul(curW, a_ioPose[static_cast<std::size_t>(validSpines[i])].rot, oldSpineW[i]);
 				for (int k = 0; k < 4; ++k) curW[k] = oldSpineW[i][k];
@@ -350,10 +350,8 @@ namespace OSF::Locomotion::Animation
 			// 2. Counter-rotate spine chain evenly in actor-space +Z so upper torso & head stay facing forward.
 			// After warping COM by `warpCcw`, each spine bone's desired actor-space world rotation is:
 			//   newSpineW[i] = q_z(warpCcw * (1 - spineCounterFraction * (i+1)/spineCount)) * oldSpineW[i]
-			// Because we solve in actor-space +Z and convert back via inv(newParentW), this works
-			// identically regardless of each Starfield spine bone's arbitrary local bind axes!
-			float newParentW[4];
-			Matching::detail::QuatMul(newComW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, newParentW);
+			// Because C_Spine's direct parent is COM, converting back via inv(newComW) applies exact +Z yaw!
+			float newParentW[4]{ newComW[0], newComW[1], newComW[2], newComW[3] };
 			for (int i = 0; i < spineCount; ++i) {
 				const float frac = static_cast<float>(i + 1) / static_cast<float>(spineCount);
 				const float residualCcw = warpCcw * (1.0f - a_cfg.spineCounterFraction * frac);
@@ -500,11 +498,11 @@ namespace OSF::Locomotion::Animation
 				return;
 			}
 
-			// Snapshot pre-lean actor-space world rotations along COM -> C_Hips -> Spine[0..3] -> Head[0..2].
+			// Snapshot pre-lean actor-space world rotations along COM -> Spine[0..3] -> Head[0..2].
+			// CRITICAL (Starfield skeleton_female.rig): C_Spine's direct parent is COM, NOT C_Hips!
+			// Multiplying C_Hips (which is rotated 90/180 deg downward for legs) would swap +Z yaw into X pitch!
 			float comW[4];
 			for (int k = 0; k < 4; ++k) comW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
-			float hipsW[4];
-			Matching::detail::QuatMul(comW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, hipsW);
 
 			// Build ordered upper-body chain (up to 4 spine + 3 neck/head bones).
 			int chainIdx[7]{};
@@ -524,7 +522,7 @@ namespace OSF::Locomotion::Animation
 					++count;
 				}
 			}
-			constexpr float kHeadLookW[3]{ 0.55f, 0.78f, 1.00f };
+			constexpr float kHeadLookW[3]{ 0.50f, 0.76f, 1.00f };
 			constexpr float kHeadCounterW[3]{ 0.35f, 0.70f, 1.00f };
 			for (int i = 0; i < 3; ++i) {
 				if (a_chain.head[i] >= 0 && static_cast<std::size_t>(a_chain.head[i]) < a_ioPose.size()) {
@@ -537,7 +535,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			float oldW[7][4]{};
-			float curW[4]{ hipsW[0], hipsW[1], hipsW[2], hipsW[3] };
+			float curW[4]{ comW[0], comW[1], comW[2], comW[3] };
 			for (int i = 0; i < count; ++i) {
 				Matching::detail::QuatMul(curW, a_ioPose[static_cast<std::size_t>(chainIdx[i])].rot, oldW[i]);
 				for (int k = 0; k < 4; ++k) curW[k] = oldW[i][k];
@@ -545,7 +543,7 @@ namespace OSF::Locomotion::Animation
 
 			// Apply cumulative actor-space roll (+Y), pitch (+X), and look-ahead yaw (+Z),
 			// converting cleanly back into each bone's local frame via inv(newParentW).
-			float newParentW[4]{ hipsW[0], hipsW[1], hipsW[2], hipsW[3] };
+			float newParentW[4]{ comW[0], comW[1], comW[2], comW[3] };
 			for (int i = 0; i < count; ++i) {
 				const float roll = _bankRoll * (spineFrac[i] - a_cfg.headCounterRollFrac * headCounterFrac[i]);
 				const float pitch = -_accelPitch * (spineFrac[i] - 0.55f * headCounterFrac[i]);

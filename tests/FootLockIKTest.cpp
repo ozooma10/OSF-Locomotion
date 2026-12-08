@@ -201,18 +201,18 @@ namespace
 				};
 				Check(spine.Valid(), "Spine chain resolves on Starfield 97-bone skeleton");
 
-				auto computeChestFwdYaw = [&](const std::vector<InertialPoseJoint>& p) {
+				// True Starfield FK for chest: COM -> C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest (NOT C_Hips!).
+				auto computeChestFwd = [&](const std::vector<InertialPoseJoint>& p) {
 					float w[4];
 					for (int k = 0; k < 4; ++k) w[k] = p[static_cast<std::size_t>(spine.com)].rot[k];
-					detail::QuatMul(w, p[static_cast<std::size_t>(spine.hips)].rot, w);
 					for (int idx : spine.spine) {
 						detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
 					}
-					const Vec3 f = ik_detail::QuatRotate(w, { 0.0f, 1.0f, 0.0f });
-					return std::atan2(f.x, f.y);
+					return ik_detail::QuatRotate(w, { 0.0f, 1.0f, 0.0f });
 				};
 
-				const float beforeChestYaw = computeChestFwdYaw(basePose);
+				const Vec3 beforeChestF = computeChestFwd(basePose);
+				const float beforeChestYaw = std::atan2(beforeChestF.x, beforeChestF.y);
 				OrientationWarper ow;
 				auto pose = basePose;
 				const float velAngle = 0.52f;  // ~30 deg right of +Y
@@ -222,12 +222,15 @@ namespace
 					warpCw = ow.UpdateAndApply(pose, spine, std::sin(velAngle) * 4.5f, std::cos(velAngle) * 4.5f,
 						/*visualHeading=*/0.0f, /*clipDisp=*/0.0f, 0.75f, 1.0f, 1.0f / 60.0f);
 				}
-				const float afterChestYaw = computeChestFwdYaw(pose);
+				const Vec3 afterChestF = computeChestFwd(pose);
+				const float afterChestYaw = std::atan2(afterChestF.x, afterChestF.y);
 				const float chestDelta = std::abs(warp_detail::WrapPi(afterChestYaw - beforeChestYaw));
-				std::printf("  OrientationWarp: warpCw=%.1f deg, chestResidual=%.1f deg (expected ~20%% of warp)\n",
-					warpCw * 57.29578f, chestDelta * 57.29578f);
+				const float chestPitchDelta = std::abs(afterChestF.z - beforeChestF.z);
+				std::printf("  OrientationWarp: warpCw=%.1f deg, chestResidual=%.1f deg, chestPitchErr=%.4f\n",
+					warpCw * 57.29578f, chestDelta * 57.29578f, chestPitchDelta);
 				Check(warpCw > 0.38f && warpCw <= 0.45f, "OrientationWarper warps lower body cleanly within tightened 25 deg cap");
 				Check(chestDelta < warpCw * 0.35f, "OrientationWarper counter-rotates Starfield spine chain cleanly in actor +Z");
+				Check(chestPitchDelta < 0.02f, "OrientationWarper pure +Z counter-rotation introduces zero forward/back torso pitch");
 			}
 
 			// 6. Unlocked mid-air swing leg preservation + calibrated 1.00x strideScale test:
@@ -292,27 +295,71 @@ namespace
 				Check(bs.ActiveCount() == 1 && bs.PrimarySlot()->clipIndex == 1, "BlendStack prunes faded-out clip cleanly");
 			}
 
-			// 8. AdditiveLeanAndLookController test on real Starfield rig (and zero COM XY lag in OffsetRootBone):
+			// 8. AdditiveLeanAndLookController real-FK axis verification on Starfield rig:
+			//    Verify look-ahead rotates C_Head purely in horizontal yaw (NOT pitching chin up/down!)
+			//    and banking tilts C_Chest INTO the turn (+X on right turn, NOT backwards!).
 			{
 				const UpperBodyChainIndices ub{
 					byName["com"], byName["c_hips"],
 					{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] },
 					{ byName["c_neck"], byName["c_neck1"], byName["c_head"] }
 				};
+				auto evalUpperFk = [&](const std::vector<InertialPoseJoint>& p, Vec3& outChestUp, Vec3& outHeadFwd, Vec3& outHeadUp) {
+					float w[4];
+					for (int k = 0; k < 4; ++k) w[k] = p[static_cast<std::size_t>(ub.com)].rot[k];
+					for (int idx : ub.spine) detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
+					outChestUp = ik_detail::QuatRotate(w, { 1.0f, 0.0f, 0.0f });  // Starfield bone local +X = up along spine
+					for (int idx : ub.head) detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
+					outHeadFwd = ik_detail::QuatRotate(w, { 0.0f, 1.0f, 0.0f });  // C_Head local +Y = forward gaze
+					outHeadUp = ik_detail::QuatRotate(w, { 1.0f, 0.0f, 0.0f });   // C_Head local +X = up
+				};
+
+				Vec3 baseChestUp{}, baseHeadFwd{}, baseHeadUp{};
+				evalUpperFk(basePose, baseChestUp, baseHeadFwd, baseHeadUp);
+				const float baseHeadYaw = std::atan2(baseHeadFwd.x, baseHeadFwd.y);
+				const float baseHeadPitch = std::asin(std::clamp(baseHeadFwd.z, -1.0f, 1.0f));
+
+				// 8a. Standing idle with camera +60 deg right -> head MUST yaw right with near-zero pitch/roll!
+				{
+					AdditiveLeanAndLookController llIdle;
+					auto p = basePose;
+					for (int s = 0; s < 40; ++s) {
+						p = basePose;
+						llIdle.UpdateAndApply(p, ub, 0.0f, 0.0f, 0.0f, 1.05f, 0.0f, false, 1.0f / 60.0f);
+					}
+					Vec3 cUp{}, hFwd{}, hUp{};
+					evalUpperFk(p, cUp, hFwd, hUp);
+					const float dYawDeg = warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
+					const float dPitchDeg = std::abs(std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
+					const float dRollDeg = std::abs(hUp.x - baseHeadUp.x) * 57.29578f;
+					std::printf("  Idle glance (+60d cam): head dYaw=%+.1f deg, dPitch=%.2f deg, dRoll=%.2f deg\n",
+						dYawDeg, dPitchDeg, dRollDeg);
+					Check(dYawDeg > 20.0f && dYawDeg < 32.0f, "Idle glance turns C_Head horizontally RIGHT (+yaw)");
+					Check(dPitchDeg < 2.0f, "Idle glance keeps C_Head pitch level (zero neck pitch corruption!)");
+					Check(dRollDeg < 2.5f, "Idle glance keeps C_Head upright (zero sideways neck twist!)");
+				}
+
+				// 8b. Carving a right turn (+2.5 rad/s CW) at 4.25 m/s -> torso banks RIGHT (+X) and head looks RIGHT!
 				AdditiveLeanAndLookController ll;
 				auto pose = basePose;
 				float heading = 0.0f;
-				// Simulate carving a right turn (+2.5 rad/s CW) at 4.25 m/s while looking right!
 				for (int s = 0; s < 25; ++s) {
 					pose = basePose;
 					heading += 2.5f / 60.0f;
 					ll.UpdateAndApply(pose, ub, heading, std::sin(heading) * 4.25f, std::cos(heading) * 4.25f,
 						heading + 0.5f, heading + 0.6f, true, 1.0f / 60.0f);
 				}
-				std::printf("  AdditiveLeanAndLook (right turn @ 4.25 m/s): bank=%+.1f deg, look=%+.1f deg\n",
-					ll.BankRollRad() * 57.29578f, ll.LookYawCwRad() * 57.29578f);
+				Vec3 turnChestUp{}, turnHeadFwd{}, turnHeadUp{};
+				evalUpperFk(pose, turnChestUp, turnHeadFwd, turnHeadUp);
+				std::printf("  AdditiveLeanAndLook (right turn @ 4.25 m/s): bank=%+.1f deg (chestUpX=%+.3f), look=%+.1f deg (headYaw=%+.1f deg)\n",
+					ll.BankRollRad() * 57.29578f, turnChestUp.x,
+					ll.LookYawCwRad() * 57.29578f,
+					warp_detail::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) * 57.29578f);
 				Check(ll.BankRollRad() > 0.04f && ll.BankRollRad() <= 0.16f, "AdditiveLean banks right (+roll) into right turn");
+				Check(turnChestUp.x > baseChestUp.x + 0.05f, "Right turn banks C_Chest up-axis RIGHT (+X, into the turn)");
 				Check(ll.LookYawCwRad() > 0.20f && ll.LookYawCwRad() <= 0.65f, "AdditiveLook anticipates right turn (+lookYaw)");
+				Check(warp_detail::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) > 0.20f,
+					"Right turn rotates C_Head forward vector RIGHT in real Starfield FK");
 			}
 		}
 	}
