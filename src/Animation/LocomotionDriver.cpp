@@ -592,11 +592,16 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-		// Casts a single fast downward terrain ray below the capsule while airborne so AirborneController
-		// can measure height-above-ground for predictive pre-land and kinematic touchdown fallback.
-		[[nodiscard]] bool ProbeAirborneGroundDistance(const FrameContext& a_ctx, float& a_outDistM) const noexcept
+		// Casts a single fast downward terrain ray below the capsule while airborne/landing so
+		// AirborneController can detect exact floor impact (even 1-2 frames before iSyncJumpState
+		// catches up) and LocomotionDriver can compensate transient Havok floor-penetration dips.
+		[[nodiscard]] bool ProbeAirborneGroundDistance(
+			const FrameContext& a_ctx,
+			float&              a_outDistM,
+			float&              a_outPenetrationM) const noexcept
 		{
 			a_outDistM = 0.0f;
+			a_outPenetrationM = 0.0f;
 			if (!a_ctx.terrainProbeAllowed || !a_ctx.player) {
 				return false;
 			}
@@ -606,23 +611,35 @@ namespace OSF::Locomotion::Animation
 			}
 			const TerrainProbeHit hit = StarfieldTerrainProbe::CastFootRay(
 				a_ctx.player, physWorld, a_ctx.capsulePos,
-				/*a_rayUpM=*/0.25f, /*a_rayDownM=*/3.50f, /*a_allowMultiRay=*/false);
+				/*a_rayUpM=*/0.35f, /*a_rayDownM=*/3.50f, /*a_allowMultiRay=*/false);
 			if (!hit.valid) {
 				return false;
 			}
-			a_outDistM = std::max(0.0f, a_ctx.capsulePos.z - hit.groundWorldZ);
+			const float deltaZ = a_ctx.capsulePos.z - hit.groundWorldZ;
+			a_outDistM = std::max(0.0f, deltaZ);
+			a_outPenetrationM = std::clamp(-deltaZ, 0.0f, 0.18f);
 			return true;
 		}
 
 		// Computes Schmitt-trigger filtered travel slope grade (+1 uphill, -1 downhill, 0 flat)
 		// from native CastFootIKRay ground normal AND capsule elevation velocity (catches flat-tread stairs).
-		std::int8_t UpdateSlopeGrade(const FrameContext& a_ctx, float a_dt, bool a_airborne) noexcept
+		// Suppresses slope estimation and clears rolling Z history while airborne or landing so freefall
+		// vertical velocity never triggers a false downhill slope clip on flat ground right after touchdown!
+		std::int8_t UpdateSlopeGrade(const FrameContext& a_ctx, float a_dt, bool a_suppressSlope) noexcept
 		{
+			if (a_suppressSlope) {
+				zHistCount = 0;
+				zHistHead = 0;
+				smoothedSlopeRad *= Math::ExpDecay(a_dt, 0.05f);
+				if (std::abs(smoothedSlopeRad) < 0.01f) smoothedSlopeRad = 0.0f;
+				slopeState = 0;
+				return 0;
+			}
 			const float vx = trajectory.SmoothedVelX();
 			const float vy = trajectory.SmoothedVelY();
 			const float spd = Math::FastHypot(vx, vy);
 			float rawSlopeRad = 0.0f;
-			if (spd > 0.65f && !a_airborne) {
+			if (spd > 0.65f) {
 				const float dx = vx / spd;
 				const float dy = vy / spd;
 				float normalSlope = 0.0f;
@@ -889,7 +906,7 @@ namespace OSF::Locomotion::Animation
 						(a_airStep.phase == AirbornePhase::kLanding);
 					const float airBlend = entering
 						? 0.05f
-						: std::clamp(a_airStep.blendDurationSec * (0.90f + 0.10f * a_feelCfg.blendScale), 0.08f, 0.32f);
+						: std::clamp(a_airStep.blendDurationSec * (0.90f + 0.10f * a_feelCfg.blendScale), 0.08f, 0.42f);
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 						a_airStep.playRate, airBlend, 0.0f,
@@ -977,7 +994,7 @@ namespace OSF::Locomotion::Animation
 						if (entering) {
 							blendDur = 0.05f;
 						} else if (a_airStep.justFinishedLanding) {
-							blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.26f : 0.18f;
+							blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.28f : 0.24f;
 						} else if (wasIdleBreak && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.45f;
 						} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
@@ -1152,7 +1169,16 @@ namespace OSF::Locomotion::Animation
 				float slotTargetRate = 1.0f;
 				float slotSmoothHalfLife = 0.080f;
 				if (sc.isJump) {
-					slotTargetRate = a_airStep.ownsPose ? a_airStep.playRate : 1.0f;
+					if (a_airStep.isLandingPose && sc.jumpTargetGait >= 1u && slotFeat[slotIdx].rootSpeed > 0.5f) {
+						// Match UE 5.8 GASP Get_DynamicPlayRate on moving Land_* clips so running/sprinting
+						// recovery strides track actual capsule speed cleanly instead of ice-skating at 0.99x!
+						const float speedRate = std::clamp(
+							Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed),
+							0.88f, 1.28f);
+						slotTargetRate = std::clamp(speedRate * std::clamp(a_airStep.playRate, 0.85f, 1.12f), 0.85f, 1.28f);
+					} else {
+						slotTargetRate = a_airStep.ownsPose ? a_airStep.playRate : 1.0f;
+					}
 					slotSmoothHalfLife = 0.050f;
 				} else if (useTurnRate) {
 					slotTargetRate = a_out.turnMatch.playRate;
@@ -1313,6 +1339,7 @@ namespace OSF::Locomotion::Animation
 			float                          a_dt,
 			const Config::FeelProfile&     a_feelCfg,
 			const AirborneStepResult&      a_airStep,
+			float                          a_impactPenetrationM,
 			const Matching::QueryFeatures& a_query,
 			const SampledFrame&            a_sampled) noexcept
 		{
@@ -1349,6 +1376,17 @@ namespace OSF::Locomotion::Animation
 				com.pos[1] *= liveHeightScale;
 				com.pos[2] = kSfAnkleZ + (com.pos[2] - kSfAnkleZ) * liveHeightScale;
 			}
+			// Compensate Havok's transient 1-frame floor penetration (-6..-12 cm dip + rebound pop)
+			// at touchdown so world hips compress monotonically onto the floor like UE 5.8's continuous sweep.
+			float appliedPenCompM = 0.0f;
+			if (comOzzIndex < displayedPose.size() &&
+			    a_airStep.isLandingPose &&
+			    a_airStep.landingElapsedSec < 0.08f &&
+			    a_impactPenetrationM > 0.005f) {
+				const float penFade = 1.0f - std::clamp((a_airStep.landingElapsedSec - 0.03f) / 0.05f, 0.0f, 1.0f);
+				appliedPenCompM = std::clamp(a_impactPenetrationM, 0.0f, 0.15f) * penFade;
+				displayedPose[comOzzIndex].pos[2] += appliedPenCompM;
+			}
 
 			// Stage 1: Apply OffsetRootBone Rotation Decoupling (updated before per-slot OrientationWarping
 			// in SelectAndSampleClips; commutes identically with Z-axis per-slot orientation warp).
@@ -1379,9 +1417,11 @@ namespace OSF::Locomotion::Animation
 				const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
-				const bool accumulatePosOffset = !isTurn180 && !a_airStep.isLandingPose && (
+				const bool isMovingLand = a_airStep.isLandingPose && activeClip.jumpTargetGait >= 1u;
+				const bool movingLandSettle = isMovingLand && (a_airStep.landingElapsedSec >= 0.06f);
+				const bool accumulatePosOffset = !isTurn180 && (!a_airStep.isLandingPose || movingLandSettle) && (
 					a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
-					activeStopBrake || activeClip.isTransition ||
+					activeStopBrake || activeClip.isTransition || movingLandSettle ||
 					(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
 				const bool allowWidePosOffset = !isTurn180 && !a_airStep.isLandingPose && (
 					a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
@@ -1390,7 +1430,7 @@ namespace OSF::Locomotion::Animation
 					a_sampled.effectiveRootSpeed, 1.0f,  // already per-slot rate-scaled
 					accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 					allowWidePosOffset, a_dt, a_feelCfg.offsetRoot,
-					isIdleOrStopping || a_airStep.isLandingPose);
+					isIdleOrStopping || (a_airStep.isLandingPose && !isMovingLand));
 				if (comOzzIndex < displayedPose.size()) {
 					offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
 				}
@@ -1441,9 +1481,14 @@ namespace OSF::Locomotion::Animation
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
 				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
-				if (isTurn180 || a_airStep.isLandingPose) {
+				if (isTurn180 || (a_airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
 					ikCfg.minStrideScale = 1.0f;
 					ikCfg.maxStrideScale = 1.0f;
+				} else if (a_airStep.isLandingPose) {
+					// UE 5.8 GASP authors enable_warping=1.0 on moving Land_* clips: allow Stride Warping
+					// to open recovery strides cleanly for Starfield's 5.1-8.0 m/s run/sprint speeds!
+					ikCfg.minStrideScale = 0.55f;
+					ikCfg.maxStrideScale = 1.18f;
 				} else if (activeClip.isStop || activeClip.isStanceTransition ||
 				           activeClip.gait == Matching::ClipGait::kIdle ||
 				           activeClip.gait == Matching::ClipGait::kStandTurn) {
@@ -1452,7 +1497,7 @@ namespace OSF::Locomotion::Animation
 				if (activeClip.isIdleBreak || activeClip.isStanceTransition) {
 					ikCfg.lockStrength = 0.0f;
 				} else if (a_airStep.isLandingPose) {
-					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.07f) / 0.09f, 0.0f, 1.0f);
+					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
 				} else if ((activeClip.isStop || activeClip.isTurn) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 				}
@@ -1476,7 +1521,7 @@ namespace OSF::Locomotion::Animation
 							const RigMath::Vec3 hitLocal = RigMath::InversePoint(
 								a_ctx.preRoot, { a_probeW.x, a_probeW.y, a_hit.groundWorldZ });
 							s.valid = true;
-							s.groundLocalZ = hitLocal.z;
+							s.groundLocalZ = hitLocal.z - appliedPenCompM;
 							s.normalLocal = ik_detail::Normalize({
 								RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row0),
 								RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row1),
@@ -1945,19 +1990,20 @@ namespace OSF::Locomotion::Animation
 			std::memcpy(airIn.liveLFootLocal, liveLFoot, sizeof(liveLFoot));
 			std::memcpy(airIn.liveRFootLocal, liveRFoot, sizeof(liveRFoot));
 
-			// Cast single downward ground-distance ray only when airborne or about to land.
+			// Cast single downward ground-distance ray when airborne or during early landing settle.
 			const bool probeAirGround =
 				_impl->airborne.IsAirborneOrLanding() || a_ctx.inJumpState || a_ctx.isInAir ||
 				(a_ctx.hasSyncJumpState && a_ctx.syncJumpState != 0);
 			if (probeAirGround) {
-				airIn.hasGroundDistance = _impl->ProbeAirborneGroundDistance(a_ctx, airIn.groundDistanceM);
+				airIn.hasGroundDistance = _impl->ProbeAirborneGroundDistance(
+					a_ctx, airIn.groundDistanceM, airIn.groundPenetrationM);
 			}
 
 			const float projLocalTime = _impl->localTimeSec + clampedDt * _impl->playRate;
 			const AirborneStepResult airStep = _impl->airborne.Update(
 				_impl->db, airIn, _impl->currentClip, projLocalTime);
 
-			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airStep.isAirbornePose);
+			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);
 
 			const bool baseWantsActive =
 				status.enabled &&
@@ -1988,7 +2034,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			pendingFootstep = _impl->ApplyPoseWarpingAndIK(
-				a_modelNode, localBuf, a_ctx, clampedDt, feelCfg, airStep, query, sampled);
+				a_modelNode, localBuf, a_ctx, clampedDt, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
 
 			status.active = true;
 			status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);

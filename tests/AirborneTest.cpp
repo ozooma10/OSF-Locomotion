@@ -785,6 +785,67 @@ namespace
 			Check(dbg.terrainOffL < 0.040f && dbg.terrainOffR < 0.040f,
 				"Post-airborne touchdown smoothly filters transient Havok +8.3cm floor-penetration spike instead of cold-snapping");
 		}
+
+		// 4. Verify zero-lag impact detection catches Havok's 1-frame floor-penetration dip (-11.5cm
+		//    while iSyncJumpState STILL reads 2!) AND moving landing holds until upright recovery (~0.40s).
+		{
+				AirborneController ctrl;
+				ctrl.Configure(a_db);
+				constexpr float dt = 1.0f / 60.0f;
+				double t = 0.0;
+				float z = 7.447f;
+
+				AirborneInput seed{};
+				seed.nowSec = t; seed.dt = dt; seed.capsuleZ = z;
+				seed.actualSpeedXY = 7.5f; seed.hasMoveIntent = true; seed.sprintHeld = true;
+				seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+				seed.hasGravityScale = true; seed.nativeGravityScale = 0.91f;
+				(void)ctrl.Update(a_db, seed, -1, 0.0f);
+
+				// Launch and fly down to floor penetration frame (capZ = 7.332, pen = 0.115m, js STILL 2!)
+				float vz = 5.9f;
+				std::int32_t curClip = -1;
+				float curTime = 0.0f;
+				bool caughtPenetrationFrame = false;
+				for (int i = 0; i < 90; ++i) {
+					t += dt;
+					const float grav = (vz > 0.0f) ? (0.91f * 9.81f) : (0.91f * 9.81f * 1.45f);
+					vz -= grav * dt;
+					z += vz * dt;
+					curTime += dt;
+					const bool penFrame = (z < 7.447f);
+					AirborneInput in = seed;
+					in.nowSec = t; in.capsuleZ = z;
+					// Deliberately keep syncJumpState == 2 even on the floor-penetration frame!
+					in.syncJumpState = (vz > 0.5f) ? 1 : 2;
+					in.hasGroundDistance = true;
+					in.groundDistanceM = std::max(0.0f, z - 7.447f);
+					in.groundPenetrationM = std::clamp(7.447f - z, 0.0f, 0.18f);
+					const auto step = ctrl.Update(a_db, in, curClip, curTime);
+					if (step.switchedClip) { curClip = step.clipIndex; curTime = step.entryTimeSec; }
+					if (penFrame && step.justTouchedDown) {
+						caughtPenetrationFrame = (step.phase == AirbornePhase::kLanding) &&
+						                         (step.blendDurationSec >= 0.15f);
+						break;
+					}
+				}
+				Check(caughtPenetrationFrame,
+					"Zero-lag floorContactImpact catches Havok penetration frame even while iSyncJumpState==2");
+
+				// Verify moving landing holds past the bottom crouch (~0.26s) until upright (~0.40s).
+				float landDur = 0.0f;
+				for (int i = 0; i < 40; ++i) {
+					t += dt; curTime += dt; landDur += dt;
+					AirborneInput in = seed;
+					in.nowSec = t; in.capsuleZ = 7.447f; in.syncJumpState = 0;
+					const auto step = ctrl.Update(a_db, in, curClip, curTime);
+					if (step.justFinishedLanding) {
+						break;
+					}
+				}
+				Check(landDur >= 0.36f && landDur <= 0.46f,
+					"Moving light landing holds ~0.40s for full upright recovery before Run/Sprint exit");
+		}
 	}
 
 	void TestLandingFootstepGraceWindow()

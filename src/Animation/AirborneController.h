@@ -79,9 +79,10 @@ namespace OSF::Locomotion::Animation
 		bool         isInCover = false;
 		bool         isSliding = false;
 
-		// TerrainProbe downward distance below capsule origin (meters)
+		// TerrainProbe downward distance below capsule origin (meters) & transient floor penetration depth
 		bool         hasGroundDistance = false;
 		float        groundDistanceM = 0.0f;
+		float        groundPenetrationM = 0.0f;
 
 		// Actor-local foot positions (for exact 3D Lfoot vs Rfoot pose match against .mmdb entry frames)
 		float        liveLFootY = 0.0f;
@@ -147,14 +148,15 @@ namespace OSF::Locomotion::Animation
 			// Minimum ground clearance required for non-native sustained-fall fallback (prevents downhill ramp false triggers).
 			float rampSafeMinGroundDistM = 0.55f;
 			// Landing absorption hold durations before handing back to grounded Motion Matching.
-			// Stand holds let the character smoothly rise back near standing height before blending to Idle,
-			// while movement input immediately exits early for snappy run-out responsiveness.
+			// Stand & moving holds let the character finish rising back near upright height before
+			// blending smoothly into Idle / Run / Sprint (preventing abrupt mid-crouch pop-outs),
+			// while movement from Stand or reversal/re-jump still exit immediately for responsiveness.
 			float lightLandStandHoldSec = 0.52f;
 			float lightLandStandMoveExitSec = 0.14f;
-			float lightLandMoveHoldSec = 0.26f;
+			float lightLandMoveHoldSec = 0.40f;
 			float heavyLandStandHoldSec = 0.68f;
 			float heavyLandStandMoveExitSec = 0.26f;
-			float heavyLandMoveHoldSec = 0.38f;
+			float heavyLandMoveHoldSec = 0.54f;
 		};
 
 		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason a_reason) noexcept
@@ -486,7 +488,7 @@ namespace OSF::Locomotion::Animation
 				out.switchedClip = true;
 				out.clipIndex = clip;
 				out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-				out.blendDurationSec = 0.12f;
+				out.blendDurationSec = 0.15f;  // Matches UE 5.8 GASP Get_MMBlendTime (0.15s takeoff)
 				out.playRate = ComputeTakeoffPlayRate(_effectiveGravityG);
 			};
 
@@ -504,7 +506,7 @@ namespace OSF::Locomotion::Animation
 					out.switchedClip = true;
 					out.clipIndex = _fallLoopClip;
 					out.entryTimeSec = 0.0f;
-					out.blendDurationSec = a_in.enteringFromYield ? 0.14f : 0.16f;
+					out.blendDurationSec = a_in.enteringFromYield ? 0.16f : 0.22f;
 					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 				} else {
 					const std::uint8_t gait = (a_in.actualSpeedXY >= 2.35f) ? 2u : 1u;
@@ -514,7 +516,7 @@ namespace OSF::Locomotion::Animation
 					out.switchedClip = true;
 					out.clipIndex = clip;
 					out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-					out.blendDurationSec = 0.11f;
+					out.blendDurationSec = 0.14f;
 					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 				}
 			};
@@ -526,7 +528,7 @@ namespace OSF::Locomotion::Animation
 				out.switchedClip = true;
 				out.clipIndex = _fallLoopClip;
 				out.entryTimeSec = 0.0f;
-				out.blendDurationSec = 0.28f;
+				out.blendDurationSec = 0.35f;
 				out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 			};
 
@@ -570,7 +572,7 @@ namespace OSF::Locomotion::Animation
 					if (!alreadyInPreLand) {
 						out.switchedClip = true;
 						out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-						out.blendDurationSec = 0.10f;
+						out.blendDurationSec = 0.17f;  // UE 5.8 GASP cushioned landing blend (~0.18-0.20s)
 					}
 				}
 			};
@@ -596,12 +598,28 @@ namespace OSF::Locomotion::Animation
 				// Never land while still climbing rapidly upward (protects against 1-frame graph sync jitter).
 				const bool notRapidlyClimbing = (_smoothedVz <= 1.2f);
 				const bool minAirMet = (_airTimeSec >= a_cfg.minAirTimeBeforeLandSec);
-				const bool kinematicTouchdown =
-					(_airTimeSec >= 0.16f) &&
-					(prevSmoothedVz < -1.5f) &&
-					(_smoothedVz > -0.35f) &&
+				// Catch touchdown on the exact impact frame (even when Havok steps 6-11 cm into the floor
+				// and iSyncJumpState lags 2 frames / 35 ms behind physical ground contact!):
+				//   1. floorContactImpact: descending fast and capsule has already crossed the floor plane.
+				//   2. rawArrestImpact: descending near ground (< 25 cm) and raw vertical velocity arrested/rebounded.
+				const bool floorContactImpact =
+					(_airTimeSec >= 0.18f) &&
+					(_smoothedVz < -2.5f) &&
 					a_in.hasGroundDistance &&
-					(a_in.groundDistanceM < 0.22f);
+					(a_in.groundPenetrationM > 0.005f || a_in.groundDistanceM <= 0.02f);
+				const bool rawArrestImpact =
+					(_airTimeSec >= 0.16f) &&
+					(_smoothedVz < -1.8f) &&
+					(rawVz >= -0.5f) &&
+					a_in.hasGroundDistance &&
+					(a_in.groundDistanceM < 0.25f);
+				const bool kinematicTouchdown =
+					floorContactImpact || rawArrestImpact ||
+					((_airTimeSec >= 0.16f) &&
+					 (prevSmoothedVz < -1.5f) &&
+					 (_smoothedVz > -0.35f) &&
+					 a_in.hasGroundDistance &&
+					 (a_in.groundDistanceM < 0.22f));
 
 				if (minAirMet && notRapidlyClimbing && (nativeTouchdown || kinematicTouchdown)) {
 					enterLanding(/*a_predictivePreLand=*/false);
