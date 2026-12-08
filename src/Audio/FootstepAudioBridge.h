@@ -33,6 +33,9 @@ namespace OSF::Locomotion::Audio
 		// Dispatches a native Starfield BGSFootstepManager event on the player for the given GASP strike.
 		void EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept;
 
+		// True while Starfield's combat slide (SlideStart -> SneakStart) is active on the player.
+		[[nodiscard]] bool IsCombatSlideActive() const noexcept;
+
 		void OnWorldReset() noexcept;
 
 	private:

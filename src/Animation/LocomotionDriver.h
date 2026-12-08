@@ -34,6 +34,20 @@ namespace OSF::Locomotion::Animation
 		std::uint8_t      weaponState = 0;
 		bool              isFirstPerson = false;
 		bool              inJumpState = false;
+		bool              hasSyncJumpState = false;
+		std::int32_t      syncJumpState = 0;       // iSyncJumpState: 0=JumpLand, 1=JumpStart, 2=JumpFall, 3=JumpBoost
+		bool              hasIsTouchingGround = false;
+		bool              isTouchingGround = true; // bIsTouchingGround
+		bool              isInAir = false;         // bIsInAir
+		bool              isLandingGraph = false;  // bIsLanding
+		bool              hasGravityScale = false;
+		float             nativeGravityScale = 1.0f;  // fGravityScale = Actor::GetGravityScale() (Earth G's)
+		bool              isMantling = false;      // bIsMantling
+		bool              isZeroG = false;         // iSyncGravity == 1 || iState == 7
+		bool              isSwimming = false;      // iState == 8 || iSyncSwimState != 0
+		bool              isClimbingLadder = false;// iLadderClimbState != 0
+		bool              isInCover = false;       // bIsInCover
+		bool              isSliding = false;       // SlideStart -> SneakStart graph event
 		bool              isSneaking = false;
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;

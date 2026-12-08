@@ -44,9 +44,18 @@ namespace OSF::Locomotion::Audio
 			_sinceStrikeL = 10.0f;
 			_sinceStrikeR = 10.0f;
 			_sinceAnyStrike = 10.0f;
+			_graceRemainingSec = 0.0f;
 			_liftedDurationL = 0.0f;
 			_liftedDurationR = 0.0f;
 			_lastFootLeft = false;
+		}
+
+		// Resets contact tracking and suppresses synthetic footsteps for a_graceSec (e.g. on
+		// JumpLand touchdown so Starfield's native JumpLand thud plays without a duplicate step).
+		void ResetWithGrace(float a_graceSec) noexcept
+		{
+			Reset();
+			_graceRemainingSec = std::max(0.0f, a_graceSec);
 		}
 
 		// Maps FootstepKind to exact Starfield.esm FSTP (BGSFootstep) ANAM tag strings.
@@ -103,6 +112,9 @@ namespace OSF::Locomotion::Audio
 			_sinceStrikeL = std::min(10.0f, _sinceStrikeL + dt);
 			_sinceStrikeR = std::min(10.0f, _sinceStrikeR + dt);
 			_sinceAnyStrike = std::min(10.0f, _sinceAnyStrike + dt);
+			if (_graceRemainingSec > 0.0f) {
+				_graceRemainingSec = std::max(0.0f, _graceRemainingSec - dt);
+			}
 
 			// Seed initial stance on first frame after Reset()/entry so we never emit a phantom step on frame 0.
 			if (!_initialized) {
@@ -151,7 +163,7 @@ namespace OSF::Locomotion::Audio
 			const float minSpeed = a_isIdleOrSpecial
 				? 0.25f
 				: (a_isActionClip ? a_cfg.minActionSpeedMps : a_cfg.minLoopSpeedMps);
-			if (a_actualSpeedXY < minSpeed || _sinceAnyStrike < a_cfg.anyFootCooldownSec) {
+			if (a_actualSpeedXY < minSpeed || _sinceAnyStrike < a_cfg.anyFootCooldownSec || _graceRemainingSec > 0.0f) {
 				return FootstepKind::kNone;
 			}
 
@@ -204,6 +216,7 @@ namespace OSF::Locomotion::Audio
 		float _sinceStrikeL = 10.0f;
 		float _sinceStrikeR = 10.0f;
 		float _sinceAnyStrike = 10.0f;
+		float _graceRemainingSec = 0.0f;
 		float _liftedDurationL = 0.0f;
 		float _liftedDurationR = 0.0f;
 		bool  _lastFootLeft = false;

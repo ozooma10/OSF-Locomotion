@@ -36,8 +36,16 @@ from uasset_reader import (
     ue_rotator_deg_to_quat,
 )
 
-VAULT = Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin")
-SF_RIG = Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig")
+VAULT_CANDIDATES = (
+    Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin"),
+    Path.home() / "Documents" / "Unreal Projects" / "GameAnimationSample" / "Content" / "Characters" / "UEFN_Mannequin",
+)
+VAULT = next((p for p in VAULT_CANDIDATES if p.is_dir()), VAULT_CANDIDATES[0])
+RIG_CANDIDATES = (
+    Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig"),
+    Path(r"C:\Modding\Starfield\OSF RE\tmp\animcrack\ba2_full\meshes\actors\human\characterassets\female\skeleton.rig"),
+)
+SF_RIG = next((p for p in RIG_CANDIDATES if p.is_file()), RIG_CANDIDATES[0])
 
 
 class RetargetMathTests(unittest.TestCase):
@@ -213,6 +221,36 @@ class GaspIntegrationTests(unittest.TestCase):
             self.assertEqual(pcnt, len(LEAN_POSE_SLOTS))
             self.assertEqual(bcnt, len(LEAN_BONE_SPEC))
             self.assertEqual(len(raw), 16 + bcnt * 36 + pcnt * bcnt * 16)
+
+    def test_jump_fall_land_root_z_strip_and_contacts(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        jump_dir = VAULT / "Animations" / "Jump"
+
+        # 1. FallLoop: rootZ stripped cleanly, zero airborne foot contacts across all frames.
+        fall_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_Loop_Fall.uasset", sk)
+        fall_ret = retarget_clip(fall_raw, sk, sf, is_loop=True)
+        self.assertTrue(all(fr.contact_l == 0.0 and fr.contact_r == 0.0 for fr in fall_ret.features))
+        self.assertGreater(fall_ret.min_foot_z, 0.0)
+        self.assertLess(fall_ret.max_foot_z, 0.8)
+
+        # 2. Land_Run_Light: pre-land frames (< 15) have 0 contact, grounded recovery seats at ~0.1154m.
+        land_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_F_Land_Run_Light_Lfoot.uasset", sk)
+        self.assertEqual(land_raw.entry_window, (15, 16))
+        land_ret = retarget_clip(land_raw, sk, sf, is_loop=False)
+        for f in range(15):
+            self.assertEqual(land_ret.features[f].contact_l, 0.0)
+            self.assertEqual(land_ret.features[f].contact_r, 0.0)
+        self.assertGreater(land_ret.features[16].contact_l, 0.9)
+        self.assertAlmostEqual(land_ret.min_foot_z, 0.1154, places=2)
+
+        # 3. Jump_Start_Run: launch frame (ew[0]=10) and all airborne frames have zero foot contact.
+        start_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_F_Start_Run_Lfoot.uasset", sk)
+        self.assertEqual(start_raw.entry_window, (10, 11))
+        start_ret = retarget_clip(start_raw, sk, sf, is_loop=False)
+        for f in range(10, start_ret.num_frames):
+            self.assertEqual(start_ret.features[f].contact_l, 0.0)
+            self.assertEqual(start_ret.features[f].contact_r, 0.0)
 
 
 if __name__ == "__main__":

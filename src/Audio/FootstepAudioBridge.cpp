@@ -5,6 +5,7 @@
 #include "REL/THook.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -41,6 +42,9 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString sprintRight{ FootstepController::StarfieldTag(FootstepKind::kSprintRight) };
 			RE::BSFixedString sneakLeft{ FootstepController::StarfieldTag(FootstepKind::kSneakLeft) };
 			RE::BSFixedString sneakRight{ FootstepController::StarfieldTag(FootstepKind::kSneakRight) };
+			RE::BSFixedString slideStart{ "SlideStart" };
+			RE::BSFixedString sneakStart{ "SneakStart" };
+			RE::BSFixedString jumpStart{ "JumpStart" };
 			RE::BSFixedString empty{ "" };
 
 			[[nodiscard]] bool IsLocomotionTag(const RE::BSFixedString& a_tag) const noexcept
@@ -77,9 +81,18 @@ namespace OSF::Locomotion::Audio
 		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_installed{ false };
 		std::atomic_bool          g_enabled{ true };
-		std::atomic_bool          g_locomotionActive{ false };
+		std::atomic_bool           g_locomotionActive{ false };
+		std::atomic<std::uint64_t> g_slideActiveUntilNs{ 0 };
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
+
+		std::uint64_t NowSteadyNs() noexcept
+		{
+			return static_cast<std::uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now().time_since_epoch())
+					.count());
+		}
 
 		thread_local bool g_inSyntheticDispatch = false;
 
@@ -92,15 +105,18 @@ namespace OSF::Locomotion::Audio
 
 		std::uint32_t ProcessEventThunk(void* a_sink, const void* a_event, void* a_source)
 		{
-			if (!g_inSyntheticDispatch &&
-			    g_enabled.load(std::memory_order_relaxed) &&
-			    g_locomotionActive.load(std::memory_order_relaxed) &&
-			    a_sink && a_event && g_cachedTags) {
+			if (!g_inSyntheticDispatch && a_sink && a_event && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto  actorAddr = reinterpret_cast<std::uintptr_t>(a_sink) - static_cast<std::uintptr_t>(kGraphSinkOffset);
 				if (player && actorAddr == reinterpret_cast<std::uintptr_t>(player)) {
 					const auto* evt = reinterpret_cast<const BSAnimationGraphEventCompat*>(a_event);
-					if (g_cachedTags->IsLocomotionTag(evt->tag)) {
+					if (evt->tag == g_cachedTags->slideStart) {
+						g_slideActiveUntilNs.store(NowSteadyNs() + 950'000'000ull, std::memory_order_relaxed);
+					} else if (evt->tag == g_cachedTags->sneakStart || evt->tag == g_cachedTags->jumpStart) {
+						g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
+					} else if (g_enabled.load(std::memory_order_relaxed) &&
+					           g_locomotionActive.load(std::memory_order_relaxed) &&
+					           g_cachedTags->IsLocomotionTag(evt->tag)) {
 						const auto n = g_suppressedLogCount.fetch_add(1u, std::memory_order_relaxed);
 						if (n < 6u) {
 							REX::INFO("[Audio] Suppressed vanilla graph footstep '{}' (count={})", evt->tag.c_str(), n + 1u);
@@ -226,9 +242,16 @@ namespace OSF::Locomotion::Audio
 		}
 	}
 
+	bool FootstepAudioBridge::IsCombatSlideActive() const noexcept
+	{
+		const auto until = g_slideActiveUntilNs.load(std::memory_order_relaxed);
+		return until != 0ull && NowSteadyNs() < until;
+	}
+
 	void FootstepAudioBridge::OnWorldReset() noexcept
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
+		g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);
 	}

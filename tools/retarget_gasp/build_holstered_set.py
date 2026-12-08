@@ -24,8 +24,16 @@ from retarget_starfield import (
 )
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
-DEFAULT_VAULT = Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin")
-DEFAULT_RIG = Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig")
+VAULT_CANDIDATES = (
+    Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin"),
+    Path.home() / "Documents" / "Unreal Projects" / "GameAnimationSample" / "Content" / "Characters" / "UEFN_Mannequin",
+)
+DEFAULT_VAULT = next((p for p in VAULT_CANDIDATES if p.is_dir()), VAULT_CANDIDATES[0])
+RIG_CANDIDATES = (
+    Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig"),
+    Path(r"C:\Modding\Starfield\OSF RE\tmp\animcrack\ba2_full\meshes\actors\human\characterassets\female\skeleton.rig"),
+)
+DEFAULT_RIG = next((p for p in RIG_CANDIDATES if p.is_file()), RIG_CANDIDATES[0])
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
 
 # (relative uasset path under UEFN_Mannequin/Animations, is_loop)
@@ -160,6 +168,37 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Crouch/M_Relaxed_Crouch_Turn_180_L_Rfoot.uasset", False),
     ("Crouch/M_Relaxed_Crouch_Turn_180_R_Lfoot.uasset", False),
     ("Crouch/M_Relaxed_Crouch_Turn_180_R_Rfoot.uasset", False),
+
+    # Jump / Ledge Step-Off / In-Air Fall Loop / Light & Heavy Landings (29 clips, pure M_Relaxed)
+    ("Jump/M_Relaxed_Jump_F_Start_Stand_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Stand_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Walk_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Walk_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Run_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Run_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Sprint_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Start_Sprint_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Off_Walk_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Off_Walk_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Off_Run_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Off_Run_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_Loop_Fall.uasset", True),
+    ("Jump/M_Relaxed_Jump_F_Land_Stand_Light_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Stand_Light_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Stand_Heavy_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Stand_Heavy_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Walk_Light_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Walk_Light_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Walk_Heavy_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Walk_Heavy_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Run_Light_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Run_Light_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Run_Heavy_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Run_Heavy_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Sprint_Light_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Sprint_Light_Rfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Sprint_Heavy_Lfoot.uasset", False),
+    ("Jump/M_Relaxed_Jump_F_Land_Sprint_Heavy_Rfoot.uasset", False),
 ]
 
 # UE 5.8 GASP AAT_RotationOffsetMeshSpace additive lean pose sets (BS_Relaxed_{Walk,Run}_Leans).

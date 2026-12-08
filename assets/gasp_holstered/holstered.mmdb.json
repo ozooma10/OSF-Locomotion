@@ -8,7 +8,7 @@
     1.0
   ],
   "frameStrideBytes": 164,
-  "totalFrames": 14549,
+  "totalFrames": 17450,
   "clips": [
     {
       "name": "M_Relaxed_Stand_Idle_Loop",
@@ -907,7 +907,7 @@
       "startFrame": 7504,
       "isLoop": false,
       "peakRootSpeedMps": 5.991,
-      "minFootZ": 0.1136,
+      "minFootZ": 0.1135,
       "maxFootZ": 0.8112,
       "entryWindow": [
         0,
@@ -923,7 +923,7 @@
       "startFrame": 7580,
       "isLoop": false,
       "peakRootSpeedMps": 5.991,
-      "minFootZ": 0.1136,
+      "minFootZ": 0.1135,
       "maxFootZ": 0.8112,
       "entryWindow": [
         0,
@@ -1322,7 +1322,7 @@
       "durationSec": 4.1,
       "startFrame": 10576,
       "isLoop": false,
-      "peakRootSpeedMps": 6.032,
+      "peakRootSpeedMps": 6.033,
       "minFootZ": 0.1134,
       "maxFootZ": 0.8035,
       "entryWindow": [
@@ -1638,7 +1638,7 @@
       "durationSec": 5.833,
       "startFrame": 12879,
       "isLoop": false,
-      "peakRootSpeedMps": 2.051,
+      "peakRootSpeedMps": 2.052,
       "minFootZ": 0.106,
       "maxFootZ": 0.2551,
       "entryWindow": [
@@ -1788,6 +1788,466 @@
       "entryWindow": [
         40,
         48
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Stand_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Stand_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 86,
+      "durationSec": 2.833,
+      "startFrame": 14549,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": -0.1347,
+      "maxFootZ": 0.4819,
+      "entryWindow": [
+        20,
+        21
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Stand_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Stand_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 90,
+      "durationSec": 2.967,
+      "startFrame": 14635,
+      "isLoop": false,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": -0.1667,
+      "maxFootZ": 0.4541,
+      "entryWindow": [
+        19,
+        20
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Walk_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Walk_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 81,
+      "durationSec": 2.667,
+      "startFrame": 14725,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.08,
+      "minFootZ": -0.0022,
+      "maxFootZ": 0.493,
+      "entryWindow": [
+        16,
+        17
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Walk_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Walk_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 82,
+      "durationSec": 2.7,
+      "startFrame": 14806,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.08,
+      "minFootZ": -0.0757,
+      "maxFootZ": 0.5338,
+      "entryWindow": [
+        16,
+        17
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Run_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 80,
+      "durationSec": 2.633,
+      "startFrame": 14888,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.211,
+      "minFootZ": -0.2363,
+      "maxFootZ": 0.4974,
+      "entryWindow": [
+        10,
+        11
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Run_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 77,
+      "durationSec": 2.533,
+      "startFrame": 14968,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.211,
+      "minFootZ": -0.1019,
+      "maxFootZ": 0.5163,
+      "entryWindow": [
+        10,
+        11
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Sprint_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Sprint_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 70,
+      "durationSec": 2.3,
+      "startFrame": 15045,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.996,
+      "minFootZ": -0.1016,
+      "maxFootZ": 0.7928,
+      "entryWindow": [
+        10,
+        11
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Start_Sprint_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Start_Sprint_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 70,
+      "durationSec": 2.3,
+      "startFrame": 15115,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.02,
+      "minFootZ": -0.0853,
+      "maxFootZ": 0.7178,
+      "entryWindow": [
+        10,
+        11
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Off_Walk_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Off_Walk_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 66,
+      "durationSec": 2.167,
+      "startFrame": 15185,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.072,
+      "minFootZ": 0.0211,
+      "maxFootZ": 0.5871,
+      "entryWindow": [
+        27,
+        35
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Off_Walk_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Off_Walk_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 67,
+      "durationSec": 2.2,
+      "startFrame": 15251,
+      "isLoop": false,
+      "peakRootSpeedMps": 2.189,
+      "minFootZ": 0.0069,
+      "maxFootZ": 0.6128,
+      "entryWindow": [
+        27,
+        36
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Off_Run_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Off_Run_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 53,
+      "durationSec": 1.733,
+      "startFrame": 15318,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.931,
+      "minFootZ": 0.0778,
+      "maxFootZ": 0.6777,
+      "entryWindow": [
+        19,
+        25
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Off_Run_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Off_Run_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 54,
+      "durationSec": 1.767,
+      "startFrame": 15371,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.931,
+      "minFootZ": 0.0656,
+      "maxFootZ": 0.6229,
+      "entryWindow": [
+        19,
+        25
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_Loop_Fall",
+      "glb": "clips/M_Relaxed_Jump_Loop_Fall.glb",
+      "fps": 30.0,
+      "frames": 101,
+      "durationSec": 3.333,
+      "startFrame": 15425,
+      "isLoop": true,
+      "peakRootSpeedMps": 0.0,
+      "minFootZ": 0.0752,
+      "maxFootZ": 0.4452
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Stand_Light_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Stand_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 15526,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.814,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.4779,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Stand_Light_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Stand_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 15642,
+      "isLoop": false,
+      "peakRootSpeedMps": 11.074,
+      "minFootZ": 0.0633,
+      "maxFootZ": 0.5766,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Stand_Heavy_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Stand_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 131,
+      "durationSec": 4.333,
+      "startFrame": 15758,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.04,
+      "minFootZ": 0.0078,
+      "maxFootZ": 0.4994,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Stand_Heavy_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Stand_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 131,
+      "durationSec": 4.333,
+      "startFrame": 15889,
+      "isLoop": false,
+      "peakRootSpeedMps": 1.982,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.4984,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Walk_Light_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Walk_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 126,
+      "durationSec": 4.167,
+      "startFrame": 16020,
+      "isLoop": false,
+      "peakRootSpeedMps": 19.177,
+      "minFootZ": 0.1149,
+      "maxFootZ": 0.4817,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Walk_Light_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Walk_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 128,
+      "durationSec": 4.233,
+      "startFrame": 16146,
+      "isLoop": false,
+      "peakRootSpeedMps": 13.184,
+      "minFootZ": 0.1131,
+      "maxFootZ": 0.4759,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Walk_Heavy_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Walk_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 145,
+      "durationSec": 4.8,
+      "startFrame": 16274,
+      "isLoop": false,
+      "peakRootSpeedMps": 3.569,
+      "minFootZ": 0.1104,
+      "maxFootZ": 0.5336,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Walk_Heavy_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Walk_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 133,
+      "durationSec": 4.4,
+      "startFrame": 16419,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.664,
+      "minFootZ": 0.1067,
+      "maxFootZ": 0.4944,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Run_Light_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Run_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 102,
+      "durationSec": 3.367,
+      "startFrame": 16552,
+      "isLoop": false,
+      "peakRootSpeedMps": 9.938,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.579,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Run_Light_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Run_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 100,
+      "durationSec": 3.3,
+      "startFrame": 16654,
+      "isLoop": false,
+      "peakRootSpeedMps": 15.67,
+      "minFootZ": 0.1119,
+      "maxFootZ": 0.5796,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Run_Heavy_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Run_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 117,
+      "durationSec": 3.867,
+      "startFrame": 16754,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.252,
+      "minFootZ": 0.087,
+      "maxFootZ": 0.5796,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Run_Heavy_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Run_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 120,
+      "durationSec": 3.967,
+      "startFrame": 16871,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.749,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.5788,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Sprint_Light_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Sprint_Light_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 93,
+      "durationSec": 3.067,
+      "startFrame": 16991,
+      "isLoop": false,
+      "peakRootSpeedMps": 9.938,
+      "minFootZ": 0.1155,
+      "maxFootZ": 0.8058,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Sprint_Light_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Sprint_Light_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 91,
+      "durationSec": 3.0,
+      "startFrame": 17084,
+      "isLoop": false,
+      "peakRootSpeedMps": 15.67,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.7921,
+      "entryWindow": [
+        15,
+        16
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Sprint_Heavy_Lfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Sprint_Heavy_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 139,
+      "durationSec": 4.6,
+      "startFrame": 17175,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.982,
+      "minFootZ": 0.092,
+      "maxFootZ": 0.8108,
+      "entryWindow": [
+        30,
+        31
+      ]
+    },
+    {
+      "name": "M_Relaxed_Jump_F_Land_Sprint_Heavy_Rfoot",
+      "glb": "clips/M_Relaxed_Jump_F_Land_Sprint_Heavy_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 136,
+      "durationSec": 4.5,
+      "startFrame": 17314,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.983,
+      "minFootZ": 0.1154,
+      "maxFootZ": 0.8085,
+      "entryWindow": [
+        30,
+        31
       ]
     }
   ]

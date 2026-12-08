@@ -1,6 +1,7 @@
 #include "Telemetry/TelemetryObserver.h"
 
 #include "Animation/LocomotionDriver.h"
+#include "Audio/FootstepAudioBridge.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
@@ -357,6 +358,17 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString idleLocomotion{ "iSyncIdleLocomotion" };
 			RE::BSFixedString isFirstPerson{ "bIsFirstPerson" };
 			RE::BSFixedString inJumpState{ "bInJumpState" };
+			RE::BSFixedString syncJumpState{ "iSyncJumpState" };
+			RE::BSFixedString isTouchingGround{ "bIsTouchingGround" };
+			RE::BSFixedString isInAir{ "bIsInAir" };
+			RE::BSFixedString isLanding{ "bIsLanding" };
+			RE::BSFixedString gravityScale{ "fGravityScale" };
+			RE::BSFixedString isMantling{ "bIsMantling" };
+			RE::BSFixedString syncGravity{ "iSyncGravity" };
+			RE::BSFixedString state{ "iState" };
+			RE::BSFixedString syncSwimState{ "iSyncSwimState" };
+			RE::BSFixedString ladderClimbState{ "iLadderClimbState" };
+			RE::BSFixedString isInCover{ "bIsInCover" };
 			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
 			RE::BSFixedString syncActorStance{ "iSyncActorStance" };
 		};
@@ -544,22 +556,75 @@ namespace OSF::Locomotion::Telemetry
 
 			std::int32_t gvIsFirstPerson = -1;
 			bool inJumpState = false;
+			bool hasSyncJumpState = false;
+			std::int32_t syncJumpState = 0;
+			bool hasIsTouchingGround = false;
+			bool isTouchingGround = true;
+			bool isInAir = false;
+			bool isLandingGraph = false;
+			bool hasGravityScale = false;
+			float nativeGravityScale = 1.0f;
+			bool isMantling = false;
+			bool isZeroG = false;
+			bool isSwimming = false;
+			bool isClimbingLadder = false;
+			bool isInCover = false;
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 				const auto& vars = VarNames();
 				bool bv = false;
+				std::int32_t iv = 0;
+				float fv = 0.0f;
 				if (holder->GetGraphVariableImplBool(vars.isFirstPerson, bv)) {
 					gvIsFirstPerson = bv ? 1 : 0;
 				}
 				if (holder->GetGraphVariableImplBool(vars.inJumpState, bv)) {
 					inJumpState = bv;
 				}
+				if (holder->GetGraphVariableImplInt(vars.syncJumpState, iv)) {
+					hasSyncJumpState = true;
+					syncJumpState = iv;
+				}
+				if (holder->GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
+					hasIsTouchingGround = true;
+					isTouchingGround = bv;
+				}
+				if (holder->GetGraphVariableImplBool(vars.isInAir, bv)) {
+					isInAir = bv;
+				}
+				if (holder->GetGraphVariableImplBool(vars.isLanding, bv)) {
+					isLandingGraph = bv;
+				}
+				if (holder->GetGraphVariableImplFloat(vars.gravityScale, fv) && std::isfinite(fv)) {
+					hasGravityScale = true;
+					nativeGravityScale = fv;
+				}
+				if (holder->GetGraphVariableImplBool(vars.isMantling, bv)) {
+					isMantling = bv;
+				}
+				if (holder->GetGraphVariableImplInt(vars.syncGravity, iv) && iv == 1) {
+					isZeroG = true;
+				}
+				if (holder->GetGraphVariableImplInt(vars.state, iv)) {
+					if (iv == 7) isZeroG = true;
+					if (iv == 8) isSwimming = true;
+				}
+				if (holder->GetGraphVariableImplInt(vars.syncSwimState, iv) && iv != 0) {
+					isSwimming = true;
+				}
+				if (holder->GetGraphVariableImplInt(vars.ladderClimbState, iv) && iv != 0) {
+					isClimbingLadder = true;
+				}
+				if (holder->GetGraphVariableImplBool(vars.isInCover, bv)) {
+					isInCover = bv;
+				}
 				if (!g_hasCachedPlayerSneaking.load(std::memory_order_acquire)) {
 					isSneaking = QueryGraphSneakingFallback(holder);
 				}
 			}
+			const bool isSliding = Audio::FootstepAudioBridge::GetSingleton().IsCombatSlideActive();
 
 			std::optional<RigMath::Transform> preRoot;
 			if (a_parentTransform) {
@@ -582,6 +647,20 @@ namespace OSF::Locomotion::Telemetry
 				ctx.weaponState = weaponState;
 				ctx.isFirstPerson = (gvIsFirstPerson == 1);
 				ctx.inJumpState = inJumpState;
+				ctx.hasSyncJumpState = hasSyncJumpState;
+				ctx.syncJumpState = syncJumpState;
+				ctx.hasIsTouchingGround = hasIsTouchingGround;
+				ctx.isTouchingGround = isTouchingGround;
+				ctx.isInAir = isInAir;
+				ctx.isLandingGraph = isLandingGraph;
+				ctx.hasGravityScale = hasGravityScale;
+				ctx.nativeGravityScale = nativeGravityScale;
+				ctx.isMantling = isMantling;
+				ctx.isZeroG = isZeroG;
+				ctx.isSwimming = isSwimming;
+				ctx.isClimbingLadder = isClimbingLadder;
+				ctx.isInCover = isInCover;
+				ctx.isSliding = isSliding;
 				ctx.isSneaking = isSneaking;
 				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;

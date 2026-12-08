@@ -340,7 +340,7 @@ namespace OSF::Locomotion::Matching
 			bool                    a_isCurrentClip = false,
 			std::uint32_t           a_curFrame = 0) noexcept
 		{
-			if (a_clip.isIdleBreak || a_clip.isStanceTransition) {
+			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump) {
 				return false;
 			}
 			if (a_clip.isCrouch != a_q.isCrouching) {

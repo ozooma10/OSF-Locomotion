@@ -173,6 +173,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_enabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
+		std::atomic_bool   g_nativeMovementOverride{ false };
 		std::atomic_bool   g_smoothMoverAllowed{ false };
 		std::atomic_bool   g_smoothValid{ false };
 		std::atomic_bool   g_walkMode{ false };
@@ -522,9 +523,10 @@ namespace OSF::Locomotion::Movement
 				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				// Never yield SmoothMover on single-frame stair/curb a_dPos[2] bumps — rely on
-				// g_smoothMoverAllowed (which carries native bInJumpState, sitSleepState, and
-				// sustained falling) plus direct jump/activate keys!
-				const bool specialInput = input.jumpHeld || input.activateHeld;
+				// g_smoothMoverAllowed + g_nativeMovementOverride (which carry native iSyncJumpState,
+				// bIsMantling, boostpack, Zero-G, combat slide, and sustained falling) plus direct jump/activate keys!
+				const bool specialInput = input.jumpHeld || input.activateHeld ||
+				                          g_nativeMovementOverride.load(std::memory_order_relaxed);
 
 				if (player && !specialInput) {
 					const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
@@ -621,8 +623,10 @@ namespace OSF::Locomotion::Movement
 			const bool osfMoveLocked = osfDecision.locksMovement;
 			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
 
+			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed);
 			const bool smoothAllowed =
 				!osfDecision.blocksLocomotion &&
+				!nativeOverride &&
 				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
 				!input.jumpHeld && !input.activateHeld;
 
@@ -678,7 +682,7 @@ namespace OSF::Locomotion::Movement
 					g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					g_wasSmoothDriving = false;
 
-					if (osfMoveLocked) {
+					if (osfMoveLocked || nativeOverride) {
 						g_math.Reset();
 						smoothOut.velX = measuredVx;
 						smoothOut.velY = measuredVy;
@@ -706,7 +710,9 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
-			*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
+			if (!nativeOverride) {
+				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
+			}
 
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
 			g_cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
@@ -934,6 +940,15 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
+	void DirectionalController::SetNativeMovementOverride(bool a_override) noexcept
+	{
+		g_nativeMovementOverride.store(a_override, std::memory_order_relaxed);
+		if (a_override) {
+			g_smoothValid.store(false, std::memory_order_relaxed);
+			ClearRootMotionDrive();
+		}
+	}
+
 	void DirectionalController::SetSneaking(bool a_sneaking) noexcept
 	{
 		g_sneaking.store(a_sneaking, std::memory_order_relaxed);
@@ -1010,6 +1025,7 @@ namespace OSF::Locomotion::Movement
 		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);
 		g_osfMovementLocked.store(false, std::memory_order_relaxed);
+		g_nativeMovementOverride.store(false, std::memory_order_relaxed);
 		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
 		g_smoothValid.store(false, std::memory_order_relaxed);
 		g_walkMode.store(false, std::memory_order_relaxed);

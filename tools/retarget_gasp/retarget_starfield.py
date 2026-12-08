@@ -664,9 +664,33 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
     prev_rot: Optional[List[Quat]] = None
 
-    # Detect steep ramp/slope clips whose authored root climbs/descends vertically (e.g. +-30 deg slope loops).
-    root_z_span = abs(clip.local_pos_rh_m[-1][0][2] - clip.local_pos_rh_m[0][0][2]) if clip.num_frames > 1 else 0.0
-    is_slope_clip = (root_z_span > 0.35)
+    # Detect ramp/slope clips and Jump/Fall/Land clips whose authored root moves vertically.
+    root_zs = [fr[0][2] for fr in clip.local_pos_rh_m] if clip.num_frames > 0 else [0.0]
+    root_z_span = (max(root_zs) - min(root_zs)) if clip.num_frames > 1 else 0.0
+    is_jump_clip = ("_Jump_" in clip.name)
+    is_jump_land_clip = is_jump_clip and ("_Land_" in clip.name)
+    is_slope_clip = (not is_jump_clip) and (root_z_span > 0.35)
+    strip_root_z = is_slope_clip or is_jump_clip
+
+    # Per-frame airborne mask for Jump/Fall/Land clips so airborne frames never get floor-clamped
+    # or fake Foot-Lock IK contact pins, while grounded Land recovery frames stay cleanly planted.
+    frame_in_air: List[bool] = [False] * clip.num_frames
+    if is_jump_clip and clip.num_frames > 0:
+        if "Loop_Fall" in clip.name:
+            frame_in_air = [True] * clip.num_frames
+        elif is_jump_land_clip:
+            td_f = clip.entry_window[0] if clip.entry_window is not None else next(
+                (i for i, z in enumerate(root_zs) if z <= 0.05), 0
+            )
+            for f in range(clip.num_frames):
+                frame_in_air[f] = (f < td_f) or (root_zs[f] > 0.05)
+        else:
+            launch_f = clip.entry_window[0] if clip.entry_window is not None else next(
+                (i for i, z in enumerate(root_zs) if abs(z - root_zs[0]) > 0.03), 0
+            )
+            z0 = root_zs[0]
+            for f in range(clip.num_frames):
+                frame_in_air[f] = (f >= launch_f) or (abs(root_zs[f] - z0) > 0.03)
 
     # First pass: retarget poses, apply offline 2-bone leg IK, pure axial twist, and gaze leveling.
     raw_sf_wpos: List[List[Vec3]] = []
@@ -680,9 +704,9 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
         inv_root_yaw = q_yaw_z(-r_yaw)
         # Transform source world rotations into root-yaw-removed actor space.
-        # Strip root Z as well as XY so ramp/slope loops play cleanly in capsule space while the
-        # runtime Starfield CastFootIKRay terrain solver seats each foot onto the live ramp height!
-        r_origin = (r_pos[0], r_pos[1], r_pos[2] if is_slope_clip else 0.0)
+        # Strip root Z as well as XY on ramp/slope and jump/fall/land clips so poses live in
+        # Starfield's Havok capsule space (Havok owns vertical jump parabola & terrain height).
+        r_origin = (r_pos[0], r_pos[1], r_pos[2] if strip_root_z else 0.0)
         ue_actor_wrot = [q_mul(inv_root_yaw, q) for q in ue_wrot]
         pelvis_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_pelvis_idx], r_origin))
         lfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_lfoot_idx], r_origin))
@@ -738,7 +762,7 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         # and running strides match GASP's athletic trajectory while keeping FK foot & knee orientations.
         l_tgt_z = sf_ankle_z + (lfoot_rel[2] - ue_ankle_z) * leg_scale
         r_tgt_z = sf_ankle_z + (rfoot_rel[2] - ue_ankle_z) * leg_scale
-        if not is_slope_clip:
+        if not is_slope_clip and not frame_in_air[f]:
             if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
                 l_tgt_z = max(sf_ankle_z, l_tgt_z)
             if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
@@ -888,10 +912,11 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         fwpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
         raw_sf_wpos.append(fwpos)
 
-    # 4. Clip-wide subtle ground-plane micro-alignment (flat clips only; slope clips follow live ramp IK).
-    if not is_slope_clip:
+    # 4. Clip-wide subtle ground-plane micro-alignment (flat grounded clips and Jump_Land recovery frames).
+    if not is_slope_clip and (not is_jump_clip or is_jump_land_clip):
         contact_zs: List[float] = []
-        for f in range(clip.num_frames):
+        grounded_frames = [f for f in range(clip.num_frames) if not frame_in_air[f]]
+        for f in grounded_frames:
             if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
                 contact_zs.append(raw_sf_wpos[f][l_foot_idx][2])
             if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
@@ -899,8 +924,10 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         if contact_zs:
             contact_zs.sort()
             ref_ankle_z = contact_zs[max(0, int(len(contact_zs) * 0.10))]
+        elif grounded_frames:
+            ref_ankle_z = min(min(raw_sf_wpos[f][l_foot_idx][2], raw_sf_wpos[f][r_foot_idx][2]) for f in grounded_frames)
         else:
-            ref_ankle_z = min(min(fp[l_foot_idx][2], fp[r_foot_idx][2]) for fp in raw_sf_wpos)
+            ref_ankle_z = sf_ankle_z
         z_shift = sf_ankle_z - ref_ankle_z
         # Only apply small ground-seat correction (keeps jump/crouch variance intact while seating floor).
         if abs(z_shift) < 0.12 and abs(z_shift) > 0.002:
@@ -1042,15 +1069,20 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
             traj_pos.append((rel[0], rel[1]))
             traj_dir.append((fwd[0], fwd[1]))
 
-        # Contact flags: use Epic's authored contact_l/r curve when available, else kinematic fallback.
-        if cl_curve is not None and f < len(cl_curve):
-            c_l = max(0.0, min(1.0, cl_curve[f]))
+        # Contact flags: force 0.0 while airborne on Jump/Fall/Land clips; otherwise use Epic's
+        # authored contact_l/r curve when available, else kinematic fallback.
+        if frame_in_air[f]:
+            c_l = 0.0
+            c_r = 0.0
         else:
-            c_l = 1.0 if lf[2] <= sf_ankle_z + 0.04 else 0.0
-        if cr_curve is not None and f < len(cr_curve):
-            c_r = max(0.0, min(1.0, cr_curve[f]))
-        else:
-            c_r = 1.0 if rf[2] <= sf_ankle_z + 0.04 else 0.0
+            if cl_curve is not None and f < len(cl_curve):
+                c_l = max(0.0, min(1.0, cl_curve[f]))
+            else:
+                c_l = 1.0 if lf[2] <= sf_ankle_z + 0.04 else 0.0
+            if cr_curve is not None and f < len(cr_curve):
+                c_r = max(0.0, min(1.0, cr_curve[f]))
+            else:
+                c_r = 1.0 if rf[2] <= sf_ankle_z + 0.04 else 0.0
 
         # UE 5.8 authored per-frame mask curves (missing curve evaluates to 0.0 in UE AnimInstance).
         ew_val = max(0.0, min(1.0, ew_curve[f])) if (ew_curve is not None and f < len(ew_curve)) else 0.0

@@ -74,6 +74,17 @@ namespace OSF::Locomotion::Matching
 		kSprint,
 		kTransition,
 		kCrouch,
+		kJump,
+	};
+
+	enum class JumpClipKind : std::uint8_t
+	{
+		kNone = 0,
+		kStart,
+		kStepOff,
+		kFallLoop,
+		kLandLight,
+		kLandHeavy,
 	};
 
 	struct ClipEntry
@@ -92,6 +103,12 @@ namespace OSF::Locomotion::Matching
 		bool          isStanceTransition = false;
 		bool          isIdleBreak = false;
 		bool          isCrouch = false;
+		bool          isJump = false;
+		JumpClipKind  jumpKind = JumpClipKind::kNone;
+		// Target gait for Jump Start/Off/Land clips: 0=Stand, 1=Walk, 2=Run, 3=Sprint.
+		std::uint8_t  jumpTargetGait = 0;
+		// Lead foot side for Jump Start/Off/Land clips: -1=Lfoot, +1=Rfoot, 0=Any.
+		std::int8_t   jumpFootSide = 0;
 		// Gait IDs for Transition_* clips: 1 = Walk, 2 = Run, 3 = Sprint (0 = non-transition).
 		std::uint8_t  transFromGait = 0;
 		std::uint8_t  transToGait = 0;
@@ -114,6 +131,7 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
 		{
+			if (a_name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
 			if (a_name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
 			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
 			if (a_name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
@@ -124,6 +142,39 @@ namespace OSF::Locomotion::Matching
 			if (a_name.find("Run_Stop") != std::string::npos) return ClipGait::kRunStop;
 			if (a_name.find("Run_Start") != std::string::npos || a_name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
 			return a_isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
+		}
+
+		static void ParseJumpMeta(
+			const std::string& a_name,
+			JumpClipKind&      a_kind,
+			std::uint8_t&      a_targetGait,
+			std::int8_t&       a_footSide) noexcept
+		{
+			a_kind = JumpClipKind::kNone;
+			a_targetGait = 0;
+			a_footSide = 0;
+			if (a_name.find("_Jump_") == std::string::npos) {
+				return;
+			}
+			if (a_name.find("Loop_Fall") != std::string::npos) {
+				a_kind = JumpClipKind::kFallLoop;
+			} else if (a_name.find("_Start_") != std::string::npos) {
+				a_kind = JumpClipKind::kStart;
+			} else if (a_name.find("_Off_") != std::string::npos) {
+				a_kind = JumpClipKind::kStepOff;
+			} else if (a_name.find("_Land_") != std::string::npos) {
+				a_kind = (a_name.find("_Heavy") != std::string::npos)
+					? JumpClipKind::kLandHeavy
+					: JumpClipKind::kLandLight;
+			}
+
+			if (a_name.find("_Sprint") != std::string::npos) a_targetGait = 3;
+			else if (a_name.find("_Run") != std::string::npos) a_targetGait = 2;
+			else if (a_name.find("_Walk") != std::string::npos) a_targetGait = 1;
+			else a_targetGait = 0;
+
+			if (a_name.find("_Lfoot") != std::string::npos) a_footSide = -1;
+			else if (a_name.find("_Rfoot") != std::string::npos) a_footSide = 1;
 		}
 
 		static void ParseTransitionGaits(const std::string& a_name, std::uint8_t& a_from, std::uint8_t& a_to) noexcept
@@ -278,18 +329,20 @@ namespace OSF::Locomotion::Matching
 					e.entryStartFrame = std::min<std::uint32_t>((dc.flags >> 8) & 0xFFFu, e.frameCount - 1u);
 					e.entryEndFrame = std::clamp<std::uint32_t>((dc.flags >> 20) & 0xFFFu, e.entryStartFrame + 1u, e.frameCount);
 				}
-				e.isTransition = (e.name.find("Transition_") != std::string::npos);
+				e.isJump = (e.name.find("_Jump_") != std::string::npos);
+				e.isTransition = !e.isJump && (e.name.find("Transition_") != std::string::npos);
 				e.isStanceTransition =
 					(e.name.find("Stand_to_Crouch") != std::string::npos) ||
 					(e.name.find("Crouch_to_Stand") != std::string::npos);
-				e.isTurn = !e.isTransition &&
+				e.isTurn = !e.isJump && !e.isTransition &&
 				           (e.name.find("_Turn_") != std::string::npos) &&
 				           (e.name.find("Stand_Turn") == std::string::npos);
-				e.isTurn180 = (e.name.find("_180") != std::string::npos);
-				e.isStart = (e.name.find("_Start") != std::string::npos);
-				e.isStop = (e.name.find("_Stop") != std::string::npos);
+				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
+				e.isStart = !e.isJump && (e.name.find("_Start") != std::string::npos);
+				e.isStop = !e.isJump && (e.name.find("_Stop") != std::string::npos);
 				e.isIdleBreak = (e.name.find("Idle_Break") != std::string::npos);
-				e.isCrouch = (e.name.find("Crouch") != std::string::npos) &&
+				e.isCrouch = !e.isJump &&
+				             (e.name.find("Crouch") != std::string::npos) &&
 				             (e.name.find("Crouch_to_Stand") == std::string::npos);
 				if (e.name.find("_Slope_up_") != std::string::npos) {
 					e.slopeDir = 1;
@@ -307,6 +360,7 @@ namespace OSF::Locomotion::Matching
 				}
 				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
 				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);
+				ClipEntry::ParseJumpMeta(e.name, e.jumpKind, e.jumpTargetGait, e.jumpFootSide);
 
 				// Precompute braking apex frame (central plant window min rootSpeedXY) for O(1) lookup.
 				if (e.frameCount >= 4u) {

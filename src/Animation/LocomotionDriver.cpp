@@ -1,5 +1,6 @@
 #include "Animation/LocomotionDriver.h"
 
+#include "Animation/AirborneController.h"
 #include "Animation/BlendStack.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
@@ -170,6 +171,7 @@ namespace OSF::Locomotion::Animation
 		ArmClearanceController         armClearance;
 		FootLockController             footLock;
 		Audio::FootstepController      footstepCtrl;
+		AirborneController             airborne;
 		LegChainIndices                leftLegChain{};
 		LegChainIndices                rightLegChain{};
 		SpineChainIndices              spineChain{};
@@ -210,7 +212,6 @@ namespace OSF::Locomotion::Animation
 		std::array<ZSample, 32> zHistory{};
 		std::size_t             zHistHead = 0;
 		std::size_t             zHistCount = 0;
-		double                  airborneUntilSec = -1.0;
 		std::uint32_t           lastEngineFrameStamp = 0;
 		bool                    hasEngineFrameStamp = false;
 		bool                    hasPrevLiveFk = false;
@@ -219,7 +220,9 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3           prevLiveHips{};
 		std::uint32_t           yieldLogCount = 0;
 		std::uint32_t           stanceLogCount = 0;
+		std::uint32_t           airborneLogCount = 0;
 		std::uint32_t           rebindLogCount = 0;
+		AirbornePhase           prevLoggedAirPhase = AirbornePhase::kGrounded;
 		bool                    wasActiveLastFrame = false;
 
 		bool          loggedInitialBind = false;
@@ -554,11 +557,9 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Returns false if this compose is a duplicate same-frame shadow/reflection pass or out-of-order timestamp.
-		bool AdvanceClockAndAirborne(
+		bool AdvanceClockAndZHistory(
 			const FrameContext& a_ctx,
-			float&              a_outDt,
-			bool&               a_outSustainedFallOrBoost,
-			bool&               a_outAirborne) noexcept
+			float&              a_outDt) noexcept
 		{
 			const bool sameEngineFrame =
 				a_ctx.hasEngineFrameStamp && hasEngineFrameStamp &&
@@ -578,11 +579,6 @@ namespace OSF::Locomotion::Animation
 			}
 			a_outDt = dtSmoother.Smooth(rawDt);
 
-			// Terrain-safe airborne / falling detector:
-			//   1. Native Starfield `bInJumpState` graph variable (jumps & Havok falling states).
-			//   2. Sustained 140ms rolling elevation change (> 40 cm drop or > 55 cm boostpack launch) —
-			//      NEVER false-triggers on 2-25 cm stairs, curbs, rocks, or 35-deg ramps at 120 FPS!
-			bool sustainedFallOrBoost = false;
 			if (zHistCount > 0) {
 				const std::size_t prevIdx = (zHistHead + zHistory.size() - 1) % zHistory.size();
 				const auto& prevS = zHistory[prevIdx];
@@ -593,24 +589,28 @@ namespace OSF::Locomotion::Animation
 			zHistory[zHistHead] = { a_ctx.nowSec, a_ctx.capsulePos.z };
 			zHistHead = (zHistHead + 1) % zHistory.size();
 			if (zHistCount < zHistory.size()) ++zHistCount;
+			return true;
+		}
 
-			const double targetT = a_ctx.nowSec - 0.14;
-			for (std::size_t age = 1; age < zHistCount; ++age) {
-				const std::size_t idx = (zHistHead + zHistory.size() - 1 - age) % zHistory.size();
-				const auto& oldS = zHistory[idx];
-				if (oldS.t <= targetT) {
-					const float dz = a_ctx.capsulePos.z - oldS.z;
-					if (dz < -0.40f || dz > 0.55f) {
-						sustainedFallOrBoost = true;
-					}
-					break;
-				}
+		// Casts a single fast downward terrain ray below the capsule while airborne so AirborneController
+		// can measure height-above-ground for predictive pre-land and kinematic touchdown fallback.
+		[[nodiscard]] bool ProbeAirborneGroundDistance(const FrameContext& a_ctx, float& a_outDistM) const noexcept
+		{
+			a_outDistM = 0.0f;
+			if (!a_ctx.terrainProbeAllowed || !a_ctx.player) {
+				return false;
 			}
-			if (a_ctx.inJumpState || sustainedFallOrBoost) {
-				airborneUntilSec = a_ctx.nowSec + 0.14;
+			void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player);
+			if (!physWorld) {
+				return false;
 			}
-			a_outSustainedFallOrBoost = sustainedFallOrBoost;
-			a_outAirborne = a_ctx.inJumpState || sustainedFallOrBoost || (a_ctx.nowSec < airborneUntilSec);
+			const TerrainProbeHit hit = StarfieldTerrainProbe::CastFootRay(
+				a_ctx.player, physWorld, a_ctx.capsulePos,
+				/*a_rayUpM=*/0.25f, /*a_rayDownM=*/3.50f, /*a_allowMultiRay=*/false);
+			if (!hit.valid) {
+				return false;
+			}
+			a_outDistM = std::max(0.0f, a_ctx.capsulePos.z - hit.groundWorldZ);
 			return true;
 		}
 
@@ -669,13 +669,15 @@ namespace OSF::Locomotion::Animation
 			float*                   a_localBuf,
 			const FrameContext&      a_ctx,
 			float                    a_dt,
-			bool                     a_sustainedFallOrBoost,
+			AirborneYieldReason      a_airYieldReason,
 			Matching::QueryFeatures& a_query,
 			DriverStatus&            a_status) noexcept
 		{
 			Movement::DirectionalController::GetSingleton().ClearRootMotionDrive();
 			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 			footstepCtrl.Reset();
+			airborne.OnYielded();
+			prevLoggedAirPhase = AirbornePhase::kGrounded;
 			if (wasActiveLastFrame && yieldLogCount < 40) {
 				++yieldLogCount;
 				const char* reason =
@@ -685,13 +687,14 @@ namespace OSF::Locomotion::Animation
 					(a_ctx.weaponState != 0) ? "weaponDrawn" :
 					a_ctx.isSittingOrSleeping ? "sitting" :
 					a_ctx.input.drawHeld ? "drawKey" :
-					a_ctx.input.jumpHeld ? "jumpKey" :
 					a_ctx.input.activateHeld ? "activateKey" :
 					a_ctx.osfBlocksLocomotion ? "osfScene" :
-					a_ctx.inJumpState ? "bInJumpState" :
-					a_sustainedFallOrBoost ? "sustainedFall" : "airborneCooldown";
-				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, cam={}, ws={}, capZ={:.2f})",
-					reason, a_ctx.cameraState, a_ctx.weaponState, a_ctx.capsulePos.z);
+					(a_airYieldReason != AirborneYieldReason::kNone) ? AirborneController::YieldReasonName(a_airYieldReason) :
+					"other";
+				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, cam={}, ws={}, js={}, g={:.2f}, capZ={:.2f})",
+					reason, a_ctx.cameraState, a_ctx.weaponState,
+					a_ctx.hasSyncJumpState ? a_ctx.syncJumpState : -1,
+					airborne.EffectiveGravityG(), a_ctx.capsulePos.z);
 			}
 			wasActiveLastFrame = false;
 			prevIsSneaking = a_ctx.isSneaking;
@@ -731,8 +734,9 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		// Advances BlendStack, evaluates interrupts & motion-matching search, samples per-slot SoA poses,
-		// runs TurnPhaseMatcher + RootMotionDrive publication, and produces pre-warp displayedPose.
+		// Advances BlendStack, evaluates airborne transitions or grounded motion-matching search,
+		// samples per-slot SoA poses, runs TurnPhaseMatcher + RootMotionDrive publication,
+		// and produces pre-warp displayedPose.
 		bool SelectAndSampleClips(
 			const RE::BGSModelNode*    a_modelNode,
 			float*                     a_localBuf,
@@ -744,6 +748,7 @@ namespace OSF::Locomotion::Animation
 			bool                       a_inReversalPivot,
 			float                      a_preVisualHeading,
 			const Config::FeelProfile& a_feelCfg,
+			const AirborneStepResult&  a_airStep,
 			Matching::QueryFeatures&   a_query,
 			SampledFrame&              a_out) noexcept
 		{
@@ -864,126 +869,166 @@ namespace OSF::Locomotion::Animation
 			const bool cancelIdleBreak = curIsIdleBreak && (hasMoveIntent || a_query.actualSpeedXY >= 0.25f || stanceChanged);
 			const bool cancelStanceTrans = curIsStanceTrans && (hasMoveIntent || a_query.actualSpeedXY >= 0.30f || stanceChanged);
 
-			// 4. Stationary Stand <-> Crouch transition trigger, MotionMatcher::Search, and IdleBreak timer.
+			// 4. Airborne Jump/Fall/Land ownership OR grounded Stand<->Crouch + MotionMatcher::Search + IdleBreak.
 			bool switchedClip = false;
-			if (stanceChanged && !hasMoveIntent && a_query.actualSpeedXY < 0.35f) {
-				const std::int32_t transIdx = a_ctx.isSneaking ? standToCrouchClip : crouchToStandClip;
-				if (transIdx >= 0 && static_cast<std::size_t>(transIdx) < db.clips.size()) {
-					currentClip = transIdx;
-					localTimeSec = 0.0f;
+			bool forceImmediateSwitch = false;
+			if (a_airStep.ownsPose) {
+				if (a_airStep.switchedClip &&
+				    a_airStep.clipIndex >= 0 &&
+				    static_cast<std::size_t>(a_airStep.clipIndex) < db.clips.size()) {
+					currentClip = a_airStep.clipIndex;
+					const auto& nextClip = db.clips[static_cast<std::size_t>(currentClip)];
+					localTimeSec = std::clamp(a_airStep.entryTimeSec, 0.0f, nextClip.DurationSec());
+					playRate = a_airStep.playRate;
 					lastSwitchSec = a_ctx.nowSec;
 					switchedClip = true;
-					const auto& nextClip = db.clips[static_cast<std::size_t>(transIdx)];
-					blendStack.PushClip(currentClip, 0.0f, false, nextClip.DurationSec(), 1.0f, 0.14f);
-					footLock.SoftReleasePins();
-					idleBreak.Reset();
-				}
-			}
-
-			const bool forceImmediateSwitch =
-				entering || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
-				cancelIdleBreak || cancelStanceTrans || turn180Cancelled ||
-				(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
-				(isMovingRisingEdge && curIsIdleOrStand) ||
-				(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
-			const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= 0.18);
-			const bool holdSpecialClip = (curIsIdleBreak || curIsStanceTrans) && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
-			const bool searchDue = !switchedClip && !holdSpecialClip && (
-				forceImmediateSwitch || inputMoveChanged || cut90Triggered ||
-				(!stopDebouncePending && cooldownClear &&
-				 (lastSearchSec < 0.0 || (a_ctx.nowSec - lastSearchSec) >= 0.08)));
-
-			if (searchDue) {
-				if (!futurePredicted) {
-					trajectory.PredictFuture(a_query);
-					futurePredicted = true;
-				}
-				lastSearchSec = a_ctx.nowSec;
-				const auto match = Matching::MotionMatcher::Search(
-					db,
-					a_query,
-					entering ? -1 : currentClip,
-					entering ? 0 : curLocalFrame,
-					/*a_forceImmediateSwitch=*/forceImmediateSwitch);
-
-				if (entering || match.switched) {
-					const bool wasIdle = !entering && curIsIdleOrStand;
-					const bool wasIdleBreak = !entering && curIsIdleBreak;
-					const bool wasStanceTrans = !entering && curIsStanceTrans;
-					currentClip = static_cast<std::int32_t>(match.clipIndex);
-					const auto& nextClip = db.clips[match.clipIndex];
-					localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
-					lastSwitchSec = a_ctx.nowSec;
-					switchedClip = true;
-
-					float blendDur = 0.27f;
-					if (entering) {
-						blendDur = 0.05f;
-					} else if (wasIdleBreak && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
-						blendDur = 0.45f;
-					} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
-						blendDur = 0.32f;
-					} else if (stanceChanged) {
-						blendDur = 0.28f;
-					} else if (nextClip.isTurn && nextClip.isTurn180) {
-						blendDur = 0.17f;
-					} else if (nextClip.isStop || nextClip.isTurn) {
-						blendDur = 0.14f;
-					} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
-						blendDur = 0.16f;
-					} else if (forceImmediateSwitch) {
-						blendDur = 0.20f;
-					}
-					if (!entering && !wasIdleBreak) {
-						const float maxBlend = (nextClip.isTurn && nextClip.isTurn180) ? 0.21f : 0.45f;
-						blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
-					}
-					const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
-					const float initRate = (nextClip.isTurn && nextClip.isTurn180)
-						? 1.0f
-						: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, entryMf.rootSpeedXY);
-					const float initOrientWeight = (nextClip.isTurn && nextClip.isTurn180)
-						? 0.0f
-						: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
-					const float initOrientWarpCw = entering
-						? 0.0f
-						: OrientationWarper::ComputeTargetWarpCw(
-							trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-							a_preVisualHeading,
-							entryMf.trajPosXY[1][0], entryMf.trajPosXY[1][1],
-							initOrientWeight);
-					playRate = initRate;
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-						initRate, blendDur, initOrientWarpCw);
-				}
-			}
-
-			if (stanceChanged && stanceLogCount < 12) {
-				++stanceLogCount;
-				const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
-					? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
-					: "<none>";
-				const float clipFrame = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
-					? (localTimeSec * db.clips[static_cast<std::size_t>(currentClip)].fps)
-					: 0.0f;
-				REX::INFO("[Locomotion] Stance -> {} (spd={:.2f} m/s, clip='{}', f={:.1f})",
-					a_ctx.isSneaking ? "CROUCH" : "STAND",
-					a_query.actualSpeedXY,
-					clipName,
-					clipFrame);
-			}
-
-			if (!entering && !switchedClip) {
-				std::int32_t breakClip = -1;
-				if (idleBreak.Tick(curIsStandIdleLoop, hasMoveIntent, a_query.actualSpeedXY, a_dt, breakClip)) {
-					currentClip = breakClip;
-					localTimeSec = 0.0f;
-					lastSwitchSec = a_ctx.nowSec;
-					switchedClip = true;
-					const auto& nextClip = db.clips[static_cast<std::size_t>(breakClip)];
-					blendStack.PushClip(currentClip, 0.0f, false, nextClip.DurationSec(), 1.0f, 0.48f);
+						a_airStep.playRate, entering ? 0.05f : a_airStep.blendDurationSec, 0.0f);
 					footLock.SoftReleasePins();
+					idleBreak.Reset();
+					turnPhase.Reset();
+				}
+				if (a_airStep.phase != prevLoggedAirPhase && airborneLogCount < 24u) {
+					++airborneLogCount;
+					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
+						? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
+						: "<none>";
+					REX::INFO("[Airborne] {} -> clip='{}' (g={:.2f}G, rate={:.2f}x, vz={:+.2f}, imp={:.2f}, drop={:.2f}m, heavy={})",
+						AirborneController::PhaseName(a_airStep.phase),
+						clipName,
+						a_airStep.effectiveGravityG,
+						a_airStep.playRate,
+						a_airStep.verticalVelMps,
+						a_airStep.peakImpactSpeedMps,
+						a_airStep.fallDropM,
+						a_airStep.isHeavyLanding ? "YES" : "NO");
+				}
+				prevLoggedAirPhase = a_airStep.phase;
+			} else {
+				prevLoggedAirPhase = AirbornePhase::kGrounded;
+
+				if (stanceChanged && !hasMoveIntent && a_query.actualSpeedXY < 0.35f) {
+					const std::int32_t transIdx = a_ctx.isSneaking ? standToCrouchClip : crouchToStandClip;
+					if (transIdx >= 0 && static_cast<std::size_t>(transIdx) < db.clips.size()) {
+						currentClip = transIdx;
+						localTimeSec = 0.0f;
+						lastSwitchSec = a_ctx.nowSec;
+						switchedClip = true;
+						const auto& nextClip = db.clips[static_cast<std::size_t>(transIdx)];
+						blendStack.PushClip(currentClip, 0.0f, false, nextClip.DurationSec(), 1.0f, 0.14f);
+						footLock.SoftReleasePins();
+						idleBreak.Reset();
+					}
+				}
+
+				forceImmediateSwitch =
+					entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
+					cancelIdleBreak || cancelStanceTrans || turn180Cancelled ||
+					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
+					(isMovingRisingEdge && curIsIdleOrStand) ||
+					(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
+				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= 0.18);
+				const bool holdSpecialClip = (curIsIdleBreak || curIsStanceTrans) && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
+				const bool searchDue = !switchedClip && !holdSpecialClip && (
+					forceImmediateSwitch || inputMoveChanged || cut90Triggered ||
+					(!stopDebouncePending && cooldownClear &&
+					 (lastSearchSec < 0.0 || (a_ctx.nowSec - lastSearchSec) >= 0.08)));
+
+				if (searchDue) {
+					if (!futurePredicted) {
+						trajectory.PredictFuture(a_query);
+						futurePredicted = true;
+					}
+					lastSearchSec = a_ctx.nowSec;
+					const auto match = Matching::MotionMatcher::Search(
+						db,
+						a_query,
+						entering ? -1 : currentClip,
+						entering ? 0 : curLocalFrame,
+						/*a_forceImmediateSwitch=*/forceImmediateSwitch);
+
+					if (entering || match.switched) {
+						const bool wasIdle = !entering && curIsIdleOrStand;
+						const bool wasIdleBreak = !entering && curIsIdleBreak;
+						const bool wasStanceTrans = !entering && curIsStanceTrans;
+						currentClip = static_cast<std::int32_t>(match.clipIndex);
+						const auto& nextClip = db.clips[match.clipIndex];
+						localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
+						lastSwitchSec = a_ctx.nowSec;
+						switchedClip = true;
+
+						float blendDur = 0.27f;
+						if (entering) {
+							blendDur = 0.05f;
+						} else if (a_airStep.justFinishedLanding) {
+							blendDur = 0.18f;
+						} else if (wasIdleBreak && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+							blendDur = 0.45f;
+						} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+							blendDur = 0.32f;
+						} else if (stanceChanged) {
+							blendDur = 0.28f;
+						} else if (nextClip.isTurn && nextClip.isTurn180) {
+							blendDur = 0.17f;
+						} else if (nextClip.isStop || nextClip.isTurn) {
+							blendDur = 0.14f;
+						} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
+							blendDur = 0.16f;
+						} else if (forceImmediateSwitch) {
+							blendDur = 0.20f;
+						}
+						if (!entering && !wasIdleBreak) {
+							const float maxBlend = (nextClip.isTurn && nextClip.isTurn180) ? 0.21f : 0.45f;
+							blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
+						}
+						const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
+						const float initRate = (nextClip.isTurn && nextClip.isTurn180)
+							? 1.0f
+							: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, entryMf.rootSpeedXY);
+						const float initOrientWeight = (nextClip.isTurn && nextClip.isTurn180)
+							? 0.0f
+							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
+						const float initOrientWarpCw = entering
+							? 0.0f
+							: OrientationWarper::ComputeTargetWarpCw(
+								trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
+								a_preVisualHeading,
+								entryMf.trajPosXY[1][0], entryMf.trajPosXY[1][1],
+								initOrientWeight);
+						playRate = initRate;
+						blendStack.PushClip(
+							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
+							initRate, blendDur, initOrientWarpCw);
+					}
+				}
+
+				if (stanceChanged && stanceLogCount < 12) {
+					++stanceLogCount;
+					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
+						? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
+						: "<none>";
+					const float clipFrame = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
+						? (localTimeSec * db.clips[static_cast<std::size_t>(currentClip)].fps)
+						: 0.0f;
+					REX::INFO("[Locomotion] Stance -> {} (spd={:.2f} m/s, clip='{}', f={:.1f})",
+						a_ctx.isSneaking ? "CROUCH" : "STAND",
+						a_query.actualSpeedXY,
+						clipName,
+						clipFrame);
+				}
+
+				if (!entering && !switchedClip) {
+					std::int32_t breakClip = -1;
+					if (idleBreak.Tick(curIsStandIdleLoop, hasMoveIntent, a_query.actualSpeedXY, a_dt, breakClip)) {
+						currentClip = breakClip;
+						localTimeSec = 0.0f;
+						lastSwitchSec = a_ctx.nowSec;
+						switchedClip = true;
+						const auto& nextClip = db.clips[static_cast<std::size_t>(breakClip)];
+						blendStack.PushClip(currentClip, 0.0f, false, nextClip.DurationSec(), 1.0f, 0.48f);
+						footLock.SoftReleasePins();
+					}
 				}
 			}
 
@@ -1084,14 +1129,23 @@ namespace OSF::Locomotion::Animation
 				db, currentClip, activeClip, localTimeSec, turnExitFrame,
 				a_query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, a_dt, turnCfg);
 
-			const bool phaseMatchActive = a_out.turnMatch.active && activeClip.isTurn180;
+			const bool phaseMatchActive = !a_airStep.ownsPose && a_out.turnMatch.active && activeClip.isTurn180;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotFeat[slotIdx].sampled) continue;
+				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
 				const bool useTurnRate = slots[slotIdx].isPrimary && phaseMatchActive;
-				const float slotTargetRate = useTurnRate
-					? a_out.turnMatch.playRate
-					: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed);
-				blendStack.UpdateSlotPlayRate(slotIdx, slotTargetRate, a_dt, useTurnRate ? 0.045f : 0.080f);
+				float slotTargetRate = 1.0f;
+				float slotSmoothHalfLife = 0.080f;
+				if (sc.isJump) {
+					slotTargetRate = a_airStep.ownsPose ? a_airStep.playRate : 1.0f;
+					slotSmoothHalfLife = 0.050f;
+				} else if (useTurnRate) {
+					slotTargetRate = a_out.turnMatch.playRate;
+					slotSmoothHalfLife = 0.045f;
+				} else {
+					slotTargetRate = Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed);
+				}
+				blendStack.UpdateSlotPlayRate(slotIdx, slotTargetRate, a_dt, slotSmoothHalfLife);
 				if (slots[slotIdx].isPrimary) {
 					playRate = slots[slotIdx].playRate;
 				}
@@ -1112,7 +1166,9 @@ namespace OSF::Locomotion::Animation
 			}
 
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			if (phaseMatchActive) {
+			if (a_airStep.ownsPose) {
+				dirCtrl.ClearRootMotionDrive();
+			} else if (phaseMatchActive) {
 				const float curClipF = localTimeSec * activeClip.fps;
 				const bool clipPostApex = curClipF >= static_cast<float>(turnPhase.CachedApexFrame());
 				const float scaledClipYawCw = -a_out.effectiveYawRateCcw;
@@ -1136,13 +1192,23 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				a_out.offsetRootCw = 0.0f;
+			} else if (a_airStep.isAirbornePose) {
+				a_out.offsetRootCw = offsetRoot.Update(
+					a_ctx.headingRad,
+					0.0f,
+					1.0f,
+					OffsetRootMode::kInterpolate,
+					false,
+					a_dt,
+					a_feelCfg.offsetRoot,
+					/*a_isIdleOrStopping=*/true);
 			} else {
-				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) || activeClip.isStop;
-				const bool accumulateOffset =
+				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) || activeClip.isStop || a_airStep.isLandingPose;
+				const bool accumulateOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart;
-				const bool allowWideOffset =
-					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart;
+					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart);
+				const bool allowWideOffset = !a_airStep.isLandingPose && (
+					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart);
 				a_out.offsetRootCw = offsetRoot.Update(
 					a_ctx.headingRad,
 					a_out.effectiveYawRateCcw,
@@ -1159,7 +1225,7 @@ namespace OSF::Locomotion::Animation
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotFeat[slotIdx].sampled) continue;
 				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
-				const float slotOrientWeight = (sc.isTurn && sc.isTurn180)
+				const float slotOrientWeight = ((sc.isTurn && sc.isTurn180) || (sc.isJump && a_airStep.isAirbornePose))
 					? 0.0f
 					: std::clamp(slotFeat[slotIdx].enableWarping, 0.0f, 1.0f);
 				const float slotWarpCw = OrientationWarper::StepWarpAngle(
@@ -1231,6 +1297,7 @@ namespace OSF::Locomotion::Animation
 			const FrameContext&            a_ctx,
 			float                          a_dt,
 			const Config::FeelProfile&     a_feelCfg,
+			const AirborneStepResult&      a_airStep,
 			const Matching::QueryFeatures& a_query,
 			const SampledFrame&            a_sampled) noexcept
 		{
@@ -1280,25 +1347,29 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Stage 2a: OffsetRootBone XY Translation Decoupling (UE 5.8 Get_OffsetRootTranslationHalfLife).
-			// Accumulate during active Stop braking (>= 0.20 m/s) to absorb braking speed mismatch, then
-			// switch to kInterpolate with crisp idle/stop half-life so stops settle dead-center on capsule.
-			const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
-			const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
-			const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
-			const bool accumulatePosOffset = !isTurn180 && (
-				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
-				activeStopBrake || activeClip.isTransition ||
-				(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
-			const bool allowWidePosOffset = !isTurn180 && (
-				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
-			const float offsetRootPosM = offsetRoot.UpdateTranslation(
-				a_ctx.capsulePos.x, a_ctx.capsulePos.y,
-				a_sampled.effectiveRootSpeed, 1.0f,  // already per-slot rate-scaled
-				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-				allowWidePosOffset, a_dt, a_feelCfg.offsetRoot,
-				isIdleOrStopping);
-			if (comOzzIndex < displayedPose.size()) {
-				offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
+			// Disabled while airborne so visual COM stays dead-centered on the Havok flight capsule.
+			float offsetRootPosM = 0.0f;
+			if (a_airStep.isAirbornePose) {
+				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
+			} else {
+				const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
+				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
+				const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
+				const bool accumulatePosOffset = !isTurn180 && !a_airStep.isLandingPose && (
+					a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
+					activeStopBrake || activeClip.isTransition ||
+					(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
+				const bool allowWidePosOffset = !isTurn180 && !a_airStep.isLandingPose && (
+					a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
+				offsetRootPosM = offsetRoot.UpdateTranslation(
+					a_ctx.capsulePos.x, a_ctx.capsulePos.y,
+					a_sampled.effectiveRootSpeed, 1.0f,  // already per-slot rate-scaled
+					accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					allowWidePosOffset, a_dt, a_feelCfg.offsetRoot,
+					isIdleOrStopping || a_airStep.isLandingPose);
+				if (comOzzIndex < displayedPose.size()) {
+					offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
+				}
 			}
 
 			// Stage 2b: Additive Banking/Acceleration Leans + Head/Chest Look-Ahead.
@@ -1315,7 +1386,11 @@ namespace OSF::Locomotion::Animation
 				leanCfg.mocapLonAccelGain *= kCrouchLeanScale;
 			}
 			float leanWeight = std::clamp(1.0f - a_sampled.disableAdditiveLeans, 0.0f, 1.0f);
-			if (activeClip.isTurn) {
+			if (a_airStep.isAirbornePose) {
+				leanWeight = 0.0f;  // Keep head look-at alive while airborne, disable ground banking leans.
+			} else if (a_airStep.isLandingPose) {
+				leanWeight *= 0.35f;
+			} else if (activeClip.isTurn) {
 				const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
 				const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
 				leanWeight = std::min(leanWeight, turnCap);
@@ -1333,11 +1408,15 @@ namespace OSF::Locomotion::Animation
 			armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);
 
 			// Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield TerrainProbe.
+			// Disabled while airborne (zero mid-air foot pinning), re-enabled on landing touchdown.
 			FootLockController::DebugState ikDbg{};
-			if (a_ctx.hasPreRoot && leftLegChain.Valid() && rightLegChain.Valid()) {
+			if (a_airStep.isAirbornePose) {
+				footLock.Reset();
+			} else if (a_ctx.hasPreRoot && leftLegChain.Valid() && rightLegChain.Valid()) {
+				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
 				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
-				if (isTurn180) {
+				if (isTurn180 || a_airStep.isLandingPose) {
 					ikCfg.minStrideScale = 1.0f;
 					ikCfg.maxStrideScale = 1.0f;
 				} else if (activeClip.isStop || activeClip.isStanceTransition ||
@@ -1444,11 +1523,23 @@ namespace OSF::Locomotion::Animation
 			StampDisplayedPose(a_modelNode, a_localBuf);
 
 			// Stage 4: GASP-synced contact-edge footstep detection (emitted after releasing _impl->lock).
+			// While airborne, keep vanilla grounded footsteps muted while letting Starfield's native
+			// JumpUp / JumpDown / JumpLand tags pass through untouched; apply a 150ms grace window on
+			// touchdown so landing never double-thuds on top of JumpLand.
 			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
 			footAudio.SetLocomotionActive(true);
+			if (a_airStep.isAirbornePose) {
+				footstepCtrl.Reset();
+				return Audio::FootstepKind::kNone;
+			}
+			if (a_airStep.justTouchedDown) {
+				footstepCtrl.ResetWithGrace(0.15f);
+				return Audio::FootstepKind::kNone;
+			}
 			if (footAudio.IsEnabled() && a_ctx.player) {
-				const bool isSprintStep = (activeClip.gait == Matching::ClipGait::kSprint);
-				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isTurn;
+				const bool isSprintStep = (activeClip.gait == Matching::ClipGait::kSprint) ||
+				                          (activeClip.isJump && activeClip.jumpTargetGait == 3u);
+				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isTurn || a_airStep.isLandingPose;
 				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
 				return footstepCtrl.Update(
@@ -1626,6 +1717,7 @@ namespace OSF::Locomotion::Animation
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 		_impl->footstepCtrl.Reset();
+		_impl->airborne.Configure(_impl->db);
 		_impl->turnPhase.Reset();
 		_impl->idleBreak.Configure(_impl->db, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
 		_impl->standToCrouchClip = -1;
@@ -1643,8 +1735,9 @@ namespace OSF::Locomotion::Animation
 		_impl->currentClip = -1;
 		_impl->loaded.store(true, std::memory_order_release);
 
-		REX::INFO("[Locomotion] Loaded '{}' ({} clips [{} idle breaks], {} frames, {} joints)",
-			a_mmdbPath.string(), _impl->db.clips.size(), _impl->idleBreak.BreakClipCount(), _impl->db.frames.size(), numJoints);
+		REX::INFO("[Locomotion] Loaded '{}' ({} clips [{} idle breaks, {} jump/fall/land], {} frames, {} joints)",
+			a_mmdbPath.string(), _impl->db.clips.size(), _impl->idleBreak.BreakClipCount(),
+			_impl->airborne.JumpClipCount(), _impl->db.frames.size(), numJoints);
 		return true;
 	}
 
@@ -1666,7 +1759,9 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::OnWorldReset()
 	{
 		std::scoped_lock l{ _impl->lock };
-		Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
+		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+		dirCtrl.SetSmoothMoverAllowed(false);
+		dirCtrl.SetNativeMovementOverride(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
 		_impl->turnPhase.Reset();
@@ -1677,6 +1772,7 @@ namespace OSF::Locomotion::Animation
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 		_impl->footstepCtrl.Reset();
+		_impl->airborne.Reset();
 		_impl->idleBreak.Reset();
 		_impl->mode = DriveMode::kInactive;
 		_impl->currentClip = -1;
@@ -1697,11 +1793,12 @@ namespace OSF::Locomotion::Animation
 		_impl->prevIsMoving = false;
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
-		_impl->airborneUntilSec = -1.0;
 		_impl->hasEngineFrameStamp = false;
 		_impl->hasPrevLiveFk = false;
 		_impl->wasActiveLastFrame = false;
 		_impl->yieldLogCount = 0;
+		_impl->airborneLogCount = 0;
+		_impl->prevLoggedAirPhase = AirbornePhase::kGrounded;
 		_impl->rebindLogCount = 0;
 		_impl->loggedIdleDiag = false;
 		_impl->loggedRunDiag = false;
@@ -1723,7 +1820,9 @@ namespace OSF::Locomotion::Animation
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
-				Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
+				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+				dirCtrl.SetSmoothMoverAllowed(false);
+				dirCtrl.SetNativeMovementOverride(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -1735,9 +1834,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			float clampedDt = 1.0f / 60.0f;
-			bool sustainedFallOrBoost = false;
-			bool airborne = false;
-			if (!_impl->AdvanceClockAndAirborne(a_ctx, clampedDt, sustainedFallOrBoost, airborne)) {
+			if (!_impl->AdvanceClockAndZHistory(a_ctx, clampedDt)) {
 				_impl->RestampCached(a_modelNode, localBuf, status);
 				return status;
 			}
@@ -1763,24 +1860,84 @@ namespace OSF::Locomotion::Animation
 				effectiveSprint, walkMode, query, feelCfg.trajectory,
 				inReversalPivot, a_ctx.isSneaking, committedTurnSign);
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
-			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airborne);
 
-			const bool wantsActive =
+			// Gather current actor-local foot Y positions for Lfoot/Rfoot takeoff & landing phase match.
+			float liveLFootY = _impl->prevLiveLFoot.y;
+			float liveRFootY = _impl->prevLiveRFoot.y;
+			if (_impl->mode == DriveMode::kActive &&
+			    _impl->currentClip >= 0 &&
+			    static_cast<std::size_t>(_impl->currentClip) < _impl->db.clips.size()) {
+				const auto& curC = _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)];
+				const std::uint32_t cf = static_cast<std::uint32_t>(std::clamp<int>(
+					static_cast<int>(std::lround(_impl->localTimeSec * curC.fps)),
+					0, static_cast<int>(curC.frameCount) - 1));
+				const auto& mf = _impl->db.frames[curC.startFrameIndex + cf];
+				liveLFootY = mf.lFootLocal[1];
+				liveRFootY = mf.rFootLocal[1];
+			}
+
+			AirborneInput airIn{};
+			airIn.nowSec = a_ctx.nowSec;
+			airIn.dt = clampedDt;
+			airIn.capsuleZ = a_ctx.capsulePos.z;
+			airIn.actualSpeedXY = query.actualSpeedXY;
+			airIn.desiredSpeedXY = query.desiredSpeedXY;
+			airIn.hasMoveIntent = query.isMoving;
+			airIn.walkMode = walkMode;
+			airIn.sprintHeld = effectiveSprint;
+			airIn.isSneaking = a_ctx.isSneaking;
+			airIn.jumpPressed = a_ctx.input.jumpHeld;
+			airIn.inReversal = inReversalPivot || query.inReversal;
+			airIn.enteringFromYield = (_impl->mode != DriveMode::kActive);
+			airIn.inJumpState = a_ctx.inJumpState;
+			airIn.hasSyncJumpState = a_ctx.hasSyncJumpState;
+			airIn.syncJumpState = a_ctx.syncJumpState;
+			airIn.hasIsTouchingGround = a_ctx.hasIsTouchingGround;
+			airIn.isTouchingGround = a_ctx.isTouchingGround;
+			airIn.isInAir = a_ctx.isInAir;
+			airIn.isLandingGraph = a_ctx.isLandingGraph;
+			airIn.hasGravityScale = a_ctx.hasGravityScale;
+			airIn.nativeGravityScale = a_ctx.nativeGravityScale;
+			airIn.isMantling = a_ctx.isMantling;
+			airIn.isZeroG = a_ctx.isZeroG;
+			airIn.isSwimming = a_ctx.isSwimming;
+			airIn.isClimbingLadder = a_ctx.isClimbingLadder;
+			airIn.isInCover = a_ctx.isInCover;
+			airIn.isSliding = a_ctx.isSliding;
+			airIn.liveLFootY = liveLFootY;
+			airIn.liveRFootY = liveRFootY;
+
+			// Cast single downward ground-distance ray only when airborne or about to land.
+			const bool probeAirGround =
+				_impl->airborne.IsAirborneOrLanding() || a_ctx.inJumpState || a_ctx.isInAir ||
+				(a_ctx.hasSyncJumpState && a_ctx.syncJumpState != 0);
+			if (probeAirGround) {
+				airIn.hasGroundDistance = _impl->ProbeAirborneGroundDistance(a_ctx, airIn.groundDistanceM);
+			}
+
+			const float projLocalTime = _impl->localTimeSec + clampedDt * _impl->playRate;
+			const AirborneStepResult airStep = _impl->airborne.Update(
+				_impl->db, airIn, _impl->currentClip, projLocalTime);
+
+			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airStep.isAirbornePose);
+
+			const bool baseWantsActive =
 				status.enabled &&
 				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
 				!a_ctx.isFirstPerson &&
 				a_ctx.weaponState == 0 &&
 				!a_ctx.isSittingOrSleeping &&
 				!a_ctx.input.drawHeld &&
-				!a_ctx.input.jumpHeld &&
 				!a_ctx.input.activateHeld &&
-				!a_ctx.osfBlocksLocomotion &&
-				!airborne;
+				!a_ctx.osfBlocksLocomotion;
+			const bool wantsActive = baseWantsActive && !airStep.shouldYieldToVanilla;
+
 			dirCtrl.SetSneaking(a_ctx.isSneaking);
-			dirCtrl.SetSmoothMoverAllowed(wantsActive);
+			dirCtrl.SetNativeMovementOverride(!wantsActive || airStep.isAirbornePose || airStep.shouldYieldToVanilla);
+			dirCtrl.SetSmoothMoverAllowed(wantsActive && !airStep.isAirbornePose);
 
 			if (!wantsActive) {
-				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, sustainedFallOrBoost, query, status);
+				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep.yieldReason, query, status);
 				return status;
 			}
 
@@ -1788,12 +1945,12 @@ namespace OSF::Locomotion::Animation
 			if (!_impl->SelectAndSampleClips(
 					a_modelNode, localBuf, a_ctx, clampedDt, rawMoveMag,
 					effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
-					feelCfg, query, sampled)) {
+					feelCfg, airStep, query, sampled)) {
 				return status;
 			}
 
 			pendingFootstep = _impl->ApplyPoseWarpingAndIK(
-				a_modelNode, localBuf, a_ctx, clampedDt, feelCfg, query, sampled);
+				a_modelNode, localBuf, a_ctx, clampedDt, feelCfg, airStep, query, sampled);
 
 			status.active = true;
 			status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
