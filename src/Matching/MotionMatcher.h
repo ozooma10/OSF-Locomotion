@@ -427,6 +427,20 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
+			// 4c. Cruise Loop minimum speed floor (UE 5.8 GASP Chooser: Starts own standstill/low-speed launch,
+			//     Loops only take over once real physical speed builds — eliminates skating Run_Loop_F in place
+			//     during rapid A/D spamming or wall-blocked movement!).
+			if (a_clip.isLoop && a_clip.gait != ClipGait::kIdle) {
+				const bool slowGaitLoop = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
+				const bool sprintLoop = (a_clip.gait == ClipGait::kSprint);
+				const float minLoopSpeed = a_isCurrentClip
+					? (slowGaitLoop ? 0.45f : (sprintLoop ? 1.35f : 1.15f))
+					: (slowGaitLoop ? 0.80f : (sprintLoop ? 2.10f : 1.85f));
+				if (a_q.smoothedSpeedXY < minLoopSpeed) {
+					return false;
+				}
+			}
+
 			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop):
 			//    - Never enter while actively holding movement input.
 			//    - When braking from sprint speed (>= 4.45 m/s), enforce Sprint_Stop_F over slower stops.
@@ -487,13 +501,20 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			// 7. Standing Start / Reface_Start clips across Walk, Run, Sprint:
-			//    - Never enter when already cruising at speed or during an active 180-deg reversal.
+			// 7. Standing Start / Reface_Start clips across Walk, Run, Sprint, Crouch:
+			//    - Own the entire low-speed launch & rapid A/D oscillation band up to Cruise Loop entry
+			//      (zero speed dead-zone between Start, Turn_180, and Loop_F).
+			//    - Never enter when already cruising at speed or during a genuine high-speed 180-deg reversal.
 			//    - Hand off cleanly to the corresponding Loop_F once accelerated.
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
-					const float maxStartSpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 1.00f : 1.35f;
-					if (a_q.inReversal || a_q.smoothedSpeedXY >= maxStartSpeed) {
+					const bool slowGaitStart = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
+					const float maxStartSpeed = slowGaitStart
+						? 1.05f
+						: ((a_clip.gait == ClipGait::kSprint) ? 2.35f : 2.05f);
+					const float minRevBlockSpeed = slowGaitStart ? 0.70f : 2.05f;
+					if (a_q.smoothedSpeedXY >= maxStartSpeed ||
+					    (a_q.inReversal && a_q.smoothedSpeedXY >= minRevBlockSpeed)) {
 						return false;
 					}
 					// When sprinting from standstill, prefer Sprint_Start / Sprint_Reface_Start over Run_Start.
@@ -635,6 +656,25 @@ namespace OSF::Locomotion::Matching
 				else if (curClipPtr->gait == ClipGait::kSprint) curLoopGait = 3u;
 			}
 
+			// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F) during a steady
+			// launch, while releasing immediately when the player flips direction (rapid A<->D) or the
+			// Start clip's authored root speed outruns actual capsule speed (e.g. oscillating in place).
+			bool lockOtherStarts = false;
+			if (currentIsStart && !a_forceImmediateSwitch && currentGlobal != UINT32_MAX && a_currentFrame < 24) {
+				const auto& cf = a_db.frames[currentGlobal];
+				const float cTx = cf.trajPosXY[2][0];
+				const float cTy = cf.trajPosXY[2][1];
+				const float qTx = a_query.trajPosXY[2][0];
+				const float qTy = a_query.trajPosXY[2][1];
+				const float cLen = std::sqrt(cTx * cTx + cTy * cTy);
+				const float qLen = std::sqrt(qTx * qTx + qTy * qTy);
+				const bool trajAligned = (cLen < 0.08f || qLen < 0.08f) ||
+					(((cTx * qTx + cTy * qTy) / (cLen * qLen)) >= 0.45f);
+				const bool speedInSync = (cf.rootSpeedXY <= a_query.smoothedSpeedXY + 1.05f);
+				lockOtherStarts = trajAligned && speedInSync && (a_query.turnAngleRad < 1.35f);
+			}
+			const bool allowSelfStartReset = currentIsStart && !lockOtherStarts && currentGlobal != UINT32_MAX;
+
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
 				if (!IsClipAllowedForQueryCtx(clip, a_query, qCtx, /*a_isCurrentClip=*/false, 0u)) {
@@ -662,11 +702,8 @@ namespace OSF::Locomotion::Matching
 				    (clip.isStop || clip.gait == ClipGait::kIdle)) {
 					continue;
 				}
-				// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F):
-				// once committed to a Start / Reface_Start clip, finish it cleanly into Loop_F.
-				if (currentIsStart && !a_forceImmediateSwitch &&
-				    clip.isStart && static_cast<std::int32_t>(c) != a_currentClip &&
-				    a_currentFrame < 24) {
+				// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F) during steady launches.
+				if (lockOtherStarts && clip.isStart && static_cast<std::int32_t>(c) != a_currentClip) {
 					continue;
 				}
 				// Prevent transition-to-transition hopping on the same gait switch.
@@ -675,13 +712,16 @@ namespace OSF::Locomotion::Matching
 					continue;
 				}
 				// During steady periodic searches, never jump between strides inside the same clip
-				// (eliminates multi-cycle loop ping-pong like Run_Loop f45 <-> f64).
-				if (!a_forceImmediateSwitch && static_cast<std::int32_t>(c) == a_currentClip && currentGlobal != UINT32_MAX) {
+				// (eliminates multi-cycle loop ping-pong like Run_Loop f45 <-> f64), except when an
+				// active Start clip reversed or outran the capsule and needs to rewind into f=0..14.
+				const bool selfStartRewind = allowSelfStartReset && (static_cast<std::int32_t>(c) == a_currentClip);
+				if (!a_forceImmediateSwitch && !selfStartRewind &&
+				    static_cast<std::int32_t>(c) == a_currentClip && currentGlobal != UINT32_MAX) {
 					continue;
 				}
 				std::uint32_t startInclusive = 0u;
 				std::uint32_t endExclusive = 0u;
-				EntryFrameWindow(clip, static_cast<std::int32_t>(c) == a_currentClip, a_w, startInclusive, endExclusive);
+				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip) && !selfStartRewind, a_w, startInclusive, endExclusive);
 
 				// Hoist all clip-constant scoring weights and base penalties outside the per-frame loop.
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
@@ -722,9 +762,14 @@ namespace OSF::Locomotion::Matching
 				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
 
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
-					if (checkSelfSkip &&
-						std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
-						continue;
+					if (checkSelfSkip) {
+						if (selfStartRewind) {
+							if (static_cast<std::int32_t>(f) >= a_currentFrame - 1) {
+								continue;
+							}
+						} else if (std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
+							continue;
+						}
 					}
 					const MmdbFrame& cand = clipFrames[f];
 
@@ -802,10 +847,10 @@ namespace OSF::Locomotion::Matching
 		// Speed warping multiplier so clip stride velocity tracks actual capsule velocity smoothly.
 		[[nodiscard]] static float ComputePlayRate(float a_actualSpeedMps, float a_clipRootSpeedMps) noexcept
 		{
-			if (a_actualSpeedMps < 0.35f || a_clipRootSpeedMps < 0.35f) {
+			if (a_clipRootSpeedMps < 0.35f) {
 				return 1.0f;
 			}
-			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 0.84f, 1.18f);
+			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 0.72f, 1.18f);
 		}
 	};
 }

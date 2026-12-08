@@ -279,7 +279,7 @@ namespace OSF::Locomotion::Animation
 			float maxTerrainPelvisDropM = 0.28f; // pelvis drop budget for stairs, curbs, and steep uneven terrain
 			float maxTerrainFootOffsetM = 0.42f; // clamp single-foot terrain ray offset so cliff edges never stretch legs
 			float maxAnkleTiltRad = 0.56f;       // ~32 deg max ankle pitch/roll alignment to terrain surface normal
-			float minStrideScale = 0.78f;        // down-scale stride on slow walks/slopes (never stretches knees!)
+			float minStrideScale = 0.35f;        // compress horizontal stride smoothly when actualSpeed << clipSpeed (UE5 StrideWarping)
 			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 			bool  isSlopeClip = false;           // true for GASP Slope_up/down loops (replaces baked ramp Z instead of double-adding)
@@ -342,12 +342,14 @@ namespace OSF::Locomotion::Animation
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 
 			// Smooth stride warp ratio (compares actual capsule speed against clip speed * playRate).
+			// Gated by effectiveClipSpeedMps (NOT actualSpeedMps) so low-speed A/D oscillation or
+			// wall-blocked movement compresses stride cleanly instead of reverting to 1.00x full stride!
 			float targetStride = 1.0f;
-			if (a_actualSpeedMps > 0.55f && a_effectiveClipSpeedMps > 0.55f) {
-				const float speedBlend = std::clamp((a_actualSpeedMps - 0.55f) / 0.85f, 0.0f, 1.0f);
+			if (a_effectiveClipSpeedMps > 0.55f) {
+				const float clipBlend = std::clamp((a_effectiveClipSpeedMps - 0.55f) / 0.85f, 0.0f, 1.0f);
 				const float rawRatio = std::clamp(a_actualSpeedMps / a_effectiveClipSpeedMps,
 					a_cfg.minStrideScale, a_cfg.maxStrideScale);
-				targetStride = 1.0f + (rawRatio - 1.0f) * speedBlend;
+				targetStride = 1.0f + (rawRatio - 1.0f) * clipBlend;
 			}
 			_strideScale += (targetStride - _strideScale) * std::min(1.0f, dt * 10.0f);
 

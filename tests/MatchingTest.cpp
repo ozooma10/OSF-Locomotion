@@ -1970,6 +1970,214 @@ namespace
 								runAltAD(21, 1, "rapid 0.35s Smooth");
 								runAltAD(26, 2, "capture-like 0.43s Smooth");
 								runAltAD(33, 1, "medium 0.55s Smooth");
+
+								// 12g. Ultra-fast & fast A<->D spamming in place (regression for locomotion_20261208_123726.csv):
+								//      - Rapid 80ms / 150ms A<->D tapping (capsule barely moves, mean speed ~0.25-0.80 m/s)
+								//        must NEVER enter Run_Loop_F (or Sprint_Loop_F), must keep clip rootSpeed low & feet
+								//        compact (avg footSep < 0.48m, zero full-stride skating!), AND dropping from 4.25 m/s
+								//        Run_Loop_F into rapid A<->D spam must promptly exit Run_Loop_F into Start/Idle!
+								//      - Steady straight / 90-deg / 180-deg starts must still avoid double-start hopping and
+								//        hand off cleanly into Run_Loop_F once accelerated!
+								auto runInPlaceSpamAD = [&](int a_holdFrames, int a_gapFrames, float a_initHeadingRad,
+								                            float a_initVelX, const char* a_label) {
+									OSF::Locomotion::Movement::SmoothMover smSp;
+									TrajectoryPredictor tpSp;
+									OffsetRootBoneController orbSp;
+									QueryFeatures qSp{};
+									qSp.lFootLocal[0] = -0.17f; qSp.lFootLocal[1] =  0.01f; qSp.lFootLocal[2] = 0.12f;
+									qSp.rFootLocal[0] =  0.16f; qSp.rFootLocal[1] = -0.09f; qSp.rFootLocal[2] = 0.12f;
+
+									float xSp = 0.0f, ySp = 0.0f, hSp = a_initHeadingRad;
+									smSp.SyncFromActual(0.0f, 0.0f, a_initVelX, 0.0f);
+									orbSp.SyncCapsuleHeading(hSp);
+									OSF::Locomotion::Movement::SmoothMover::Config smCfgSp{};
+									smCfgSp.accelRate = 4.3f;
+									smCfgSp.maxStartAccelMps2 = 7.8f;
+									smCfgSp.maxExitAccelMps2 = 9.0f;
+									smCfgSp.lateralFrictionRate = 5.8f;
+									smCfgSp.maxLateralDecelMps2 = 12.0f;
+									smCfgSp.jogTurnRateRadS = 4.5f;
+									smCfgSp.startTurnRateRadS = 5.6f;
+									smCfgSp.yawGain = 6.0f;
+									smCfgSp.yawSmoothHalfLifeSec = 0.048f;
+
+									TrajectoryPredictor::Config tpCfgSp{};
+									tpCfgSp.accelRate = smCfgSp.accelRate;
+									tpCfgSp.maxStartAccelMps2 = smCfgSp.maxStartAccelMps2;
+									tpCfgSp.maxExitAccelMps2 = smCfgSp.maxExitAccelMps2;
+									tpCfgSp.lateralFrictionRate = smCfgSp.lateralFrictionRate;
+									tpCfgSp.maxLateralDecelMps2 = smCfgSp.maxLateralDecelMps2;
+									tpCfgSp.jogTurnRateRadS = smCfgSp.jogTurnRateRadS;
+									tpCfgSp.yawGain = smCfgSp.yawGain;
+
+									std::int32_t curC = -1;
+									float curT = 0.0f;
+									float playR = 1.0f;
+									float prevMx = 0.0f;
+									int   runLoopFrames = 0;
+									int   lateRunLoopFrames = 0;
+									int   invalidMatchCount = 0;
+									float sumClipSpd = 0.0f;
+									float sumFootSep = 0.0f;
+									float maxCapSpd = 0.0f;
+									const int period = a_holdFrames + a_gapFrames;
+
+									if (a_initVelX > 2.5f) {
+										// Pre-seed steady Run_Loop_F before spam begins.
+										for (std::size_t c = 0; c < db.clips.size(); ++c) {
+											if (db.clips[c].gait == ClipGait::kRunLoop && db.clips[c].slopeDir == 0) {
+												curC = static_cast<std::int32_t>(c);
+												break;
+											}
+										}
+									}
+
+									for (int step = 0; step < 240; ++step) {
+										const int ph = step % period;
+										const float mx = (ph < a_holdFrames)
+											? (((step / period) % 2 == 0) ? -1.0f : 1.0f)
+											: 0.0f;
+										const bool inputChanged = (step > 0 && mx != prevMx);
+										prevMx = mx;
+
+										const auto out = smSp.Step(mx, 0.0f, false, false, 1.015f, hSp, dt, smCfgSp);
+										hSp = OSF::Locomotion::Movement::Wrap2Pi(hSp + out.yawVelRadS * dt);
+										xSp += out.velX * dt;
+										ySp += out.velY * dt;
+										maxCapSpd = std::max(maxCapSpd, out.speed);
+
+										std::int32_t cf = 0;
+										float clipSpd = 0.0f;
+										float clipYawCcw = 0.0f;
+										if (curC >= 0) {
+											const auto& cRef = db.clips[static_cast<std::size_t>(curC)];
+											curT = cRef.isLoop
+												? std::fmod(curT + dt * playR, cRef.DurationSec())
+												: std::min(cRef.DurationSec(), curT + dt * playR);
+											cf = std::clamp<std::int32_t>(
+												static_cast<std::int32_t>(std::lround(curT * cRef.fps)),
+												0, static_cast<std::int32_t>(cRef.frameCount) - 1);
+											const auto& mf = db.frames[cRef.startFrameIndex + cf];
+											clipSpd = mf.rootSpeedXY;
+											clipYawCcw = mf.rootYawRate;
+											std::memcpy(qSp.lFootLocal, mf.lFootLocal, sizeof(qSp.lFootLocal));
+											std::memcpy(qSp.rFootLocal, mf.rFootLocal, sizeof(qSp.rFootLocal));
+											std::memcpy(qSp.lFootVel, mf.lFootVel, sizeof(qSp.lFootVel));
+											std::memcpy(qSp.rFootVel, mf.rFootVel, sizeof(qSp.rFootVel));
+											std::memcpy(qSp.hipsVel, mf.hipsVel, sizeof(qSp.hipsVel));
+										}
+
+										const float preVis = orbSp.VisualWorldHeading(hSp);
+										tpSp.UpdateAndPredict(
+											step * dt, xSp, ySp, preVis, 1.015f, mx, 0.0f, false, false, qSp, tpCfgSp,
+											out.inReversalPivot, false, smSp.CommittedTurnSign());
+
+										const bool curIsIdle = (curC >= 0) && (db.clips[static_cast<std::size_t>(curC)].gait == ClipGait::kIdle);
+										const bool nearEnd = (curC >= 0) && !db.clips[static_cast<std::size_t>(curC)].isLoop &&
+											(cf + 4 >= static_cast<std::int32_t>(db.clips[static_cast<std::size_t>(curC)].frameCount));
+										const bool forceSw = (curC < 0) || nearEnd || (inputChanged && std::abs(mx) > 0.5f && curIsIdle);
+										if (forceSw || (inputChanged && std::abs(mx) > 0.5f) || (step % 5 == 0)) {
+											const auto m = MotionMatcher::Search(db, qSp, curC, cf, forceSw);
+											if (!std::isfinite(m.cost)) {
+												++invalidMatchCount;
+											} else if (m.switched || curC < 0) {
+												curC = m.clipIndex;
+												curT = static_cast<float>(m.localFrame) / db.clips[static_cast<std::size_t>(curC)].fps;
+											}
+										}
+
+										if (curC >= 0) {
+											const auto& cRef = db.clips[static_cast<std::size_t>(curC)];
+											const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
+												static_cast<int>(std::lround(curT * cRef.fps)),
+												0, static_cast<int>(cRef.frameCount) - 1));
+											const auto& mf = db.frames[cRef.startFrameIndex + fIdx];
+											clipSpd = mf.rootSpeedXY;
+											clipYawCcw = mf.rootYawRate;
+											const float tgtRate = MotionMatcher::ComputePlayRate(qSp.actualSpeedXY, clipSpd);
+											playR += (tgtRate - playR) * (1.0f - std::exp(-0.69314718f * dt / 0.080f));
+											const bool acc = cRef.isStart || cRef.isTurn || cRef.gait == ClipGait::kIdle;
+											(void)orbSp.Update(hSp, clipYawCcw, playR,
+												acc ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+												cRef.isStart || cRef.isTurn180, dt);
+											if (cRef.gait == ClipGait::kRunLoop) {
+												++runLoopFrames;
+												if (step >= 35) ++lateRunLoopFrames;
+											}
+											sumClipSpd += clipSpd;
+											sumFootSep += std::hypot(
+												mf.lFootLocal[0] - mf.rFootLocal[0],
+												mf.lFootLocal[1] - mf.rFootLocal[1]);
+										}
+									}
+									const float avgClipSpd = sumClipSpd / 240.0f;
+									const float avgFootSep = sumFootSep / 240.0f;
+									std::printf("  In-place A/D spam (%s): runLoop=%d (late=%d) avgClipSpd=%.2f m/s avgFootSep=%.2fm maxCapSpd=%.2f m/s invalid=%d\n",
+										a_label, runLoopFrames, lateRunLoopFrames, avgClipSpd, avgFootSep, maxCapSpd, invalidMatchCount);
+									Check(invalidMatchCount == 0, "In-place A/D spam always has a valid allowed clip (zero dead-zone)");
+									if (a_initVelX < 0.5f) {
+										Check(runLoopFrames == 0, "In-place A/D spam from rest NEVER enters Run_Loop_F");
+										Check(avgFootSep < 0.48f, "In-place A/D spam keeps feet compact near idle stance (< 0.48m)");
+										Check(avgClipSpd < 1.15f, "In-place A/D spam keeps average clip rootSpeed grounded (< 1.15 m/s)");
+									} else {
+										Check(lateRunLoopFrames == 0, "Dropping from 4.25 m/s jog into rapid A/D spam exits Run_Loop_F promptly");
+									}
+								};
+								runInPlaceSpamAD(5, 1, 3.18f, 0.0f, "capture-123726 83ms+17ms");
+								runInPlaceSpamAD(9, 1, 0.0f,  0.0f, "fast 150ms facing N");
+								runInPlaceSpamAD(14, 1, 0.0f, 0.0f, "medium-fast 233ms facing N");
+								runInPlaceSpamAD(5, 1, 1.57f, 4.25f, "4.25m/s jog -> 83ms spam");
+
+								// 12h. Steady 90-deg launch from rest (facing N, hold D 1.0s): must enter Reface_Start_090_R,
+								//      never double-hop into Start_F mid-launch, and transition cleanly to Run_Loop_F!
+								{
+									OSF::Locomotion::Movement::SmoothMover smL;
+									TrajectoryPredictor tpL;
+									QueryFeatures qL{};
+									qL.lFootLocal[0] = -0.17f; qL.lFootLocal[1] =  0.01f; qL.lFootLocal[2] = 0.12f;
+									qL.rFootLocal[0] =  0.16f; qL.rFootLocal[1] = -0.09f; qL.rFootLocal[2] = 0.12f;
+									float xL = 0.0f, yL = 0.0f, hL = 0.0f;
+									smL.SyncFromActual(0.0f, 0.0f, 0.0f, 0.0f);
+									std::int32_t curCL = -1;
+									float curTL = 0.0f;
+									int startToStartHops = 0;
+									bool reachedRunLoop = false;
+									for (int step = 0; step < 60; ++step) {
+										const auto out = smL.Step(1.0f, 0.0f, false, false, 0.0f, hL, dt);
+										hL = OSF::Locomotion::Movement::Wrap2Pi(hL + out.yawVelRadS * dt);
+										xL += out.velX * dt; yL += out.velY * dt;
+										std::int32_t cf = 0;
+										if (curCL >= 0) {
+											const auto& cRef = db.clips[static_cast<std::size_t>(curCL)];
+											curTL = cRef.isLoop ? std::fmod(curTL + dt, cRef.DurationSec()) : std::min(cRef.DurationSec(), curTL + dt);
+											cf = std::clamp<std::int32_t>(static_cast<std::int32_t>(std::lround(curTL * cRef.fps)), 0, static_cast<std::int32_t>(cRef.frameCount) - 1);
+											const auto& mf = db.frames[cRef.startFrameIndex + cf];
+											std::memcpy(qL.lFootLocal, mf.lFootLocal, sizeof(qL.lFootLocal));
+											std::memcpy(qL.rFootLocal, mf.rFootLocal, sizeof(qL.rFootLocal));
+											std::memcpy(qL.lFootVel, mf.lFootVel, sizeof(qL.lFootVel));
+											std::memcpy(qL.rFootVel, mf.rFootVel, sizeof(qL.rFootVel));
+											std::memcpy(qL.hipsVel, mf.hipsVel, sizeof(qL.hipsVel));
+										}
+										tpL.UpdateAndPredict(step * dt, xL, yL, hL, 0.0f, 1.0f, 0.0f, false, false, qL);
+										if (step == 0 || (step % 5 == 0)) {
+											const auto m = MotionMatcher::Search(db, qL, curCL, cf, step == 0);
+											if (m.switched || curCL < 0) {
+												if (curCL >= 0 && db.clips[static_cast<std::size_t>(curCL)].isStart && db.clips[m.clipIndex].isStart) {
+													++startToStartHops;
+												}
+												curCL = m.clipIndex;
+												curTL = static_cast<float>(m.localFrame) / db.clips[static_cast<std::size_t>(curCL)].fps;
+												if (db.clips[static_cast<std::size_t>(curCL)].gait == ClipGait::kRunLoop) {
+													reachedRunLoop = true;
+												}
+											}
+										}
+									}
+									std::printf("  Steady 90d launch (N -> hold D): startToStartHops=%d reachedRunLoop=%d endClip=%s\n",
+										startToStartHops, reachedRunLoop ? 1 : 0, db.clips[static_cast<std::size_t>(curCL)].name.c_str());
+									Check(startToStartHops == 0, "Steady 90-deg launch preserves double-start lock (zero Start->Start hops)");
+									Check(reachedRunLoop, "Steady 90-deg launch transitions cleanly from Reface_Start into Run_Loop_F");
+								}
 							}
 						}
 					}

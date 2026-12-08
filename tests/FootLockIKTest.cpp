@@ -399,6 +399,19 @@ namespace
 				}
 				std::printf("  Toe-off actor-local release residual after 167ms @ 4.25 m/s = %.2f mm\n", prevOff * 1000.0f);
 				Check(prevOff < 0.005f, "Unlocked running foot settles cleanly back to pure FK within ~150 ms");
+
+				// 6c. Low-speed Stride Warping compression (A/D spam / wall-blocked):
+				//     When actual capsule speed (0.20 m/s) is far below clip speed (2.50 m/s),
+				//     strideScale must compress cleanly toward minStrideScale (0.35x), NOT revert to 1.00x!
+				FootLockController ctrlLowSpd;
+				Transform awLow{};
+				FootLockController::DebugState dbgLow{};
+				for (int s = 0; s < 30; ++s) {
+					auto p = basePose;
+					dbgLow = ctrlLowSpd.Apply(p, left, right, awLow, 0.0f, 0.0f, 0.20f, 2.50f, 1.0f / 60.0f);
+				}
+				std::printf("  Low-speed stride compression (0.20 vs 2.50 m/s) -> strideScale=%.3fx\n", dbgLow.strideScale);
+				Check(dbgLow.strideScale < 0.45f, "Low-speed mismatch compresses horizontal stride cleanly (< 0.45x instead of 1.00x)");
 			}
 
 			// 7. BlendStack live multi-clip crossfade test: outgoing clip keeps advancing while fading!

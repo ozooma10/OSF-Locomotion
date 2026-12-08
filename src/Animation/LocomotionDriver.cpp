@@ -925,7 +925,7 @@ namespace OSF::Locomotion::Animation
 						blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
 					}
 					if (!(nextClip.isTurn && nextClip.isTurn180)) {
-						playRate = std::clamp(playRate, 0.84f, 1.18f);
+						playRate = std::clamp(playRate, 0.72f, 1.18f);
 					}
 					blendStack.PushClip(currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(), playRate, blendDur);
 				}
