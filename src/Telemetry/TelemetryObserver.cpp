@@ -40,6 +40,7 @@ namespace OSF::Locomotion::Telemetry
 
 		std::atomic_bool g_rawLayoutSupported{ false };
 		std::atomic_bool g_recording{ false };
+		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
 
 		struct BoneCache
 		{
@@ -222,11 +223,18 @@ namespace OSF::Locomotion::Telemetry
 		std::uint64_t Hook_ModelNodeUpdate(
 			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
 		{
-			// Fast-reject all non-player skeletons BEFORE touching locks or graph variables.
+			// Lock-free fast reject for ALL non-player skeletons game-wide (500-2000+ calls/frame across
+			// Starfield's parallel worker threads): ONE atomic pointer compare, ZERO PlayerCharacter lookup
+			// or player->loadedData.LockRead() cross-core contention!
+			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
+			if (!a_this || a_this != cachedModel) {
+				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
 			const bool recording = g_recording.load(std::memory_order_relaxed);
 			auto& driver = Animation::LocomotionDriver::GetSingleton();
 			const bool driverLoaded = driver.IsLoaded();
-			if ((!recording && !driverLoaded) || !a_this) {
+			if (!recording && !driverLoaded) {
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
@@ -507,6 +515,19 @@ namespace OSF::Locomotion::Telemetry
 	bool TelemetryObserver::IsRecording() const noexcept
 	{
 		return g_recording.load(std::memory_order_relaxed);
+	}
+
+	void TelemetryObserver::RefreshPlayerModelCache() noexcept
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		RE::BSFadeNode* root = nullptr;
+		auto* model = ResolvePlayerModelNode(player, &root);
+		g_cachedPlayerModelNode.store(model, std::memory_order_release);
+	}
+
+	void TelemetryObserver::InvalidatePlayerModelCache() noexcept
+	{
+		g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
 	}
 
 	void TelemetryObserver::ToggleRecording()

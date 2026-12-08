@@ -1,4 +1,5 @@
 #include "Input/InputObserver.h"
+#include "Telemetry/TelemetryObserver.h"
 
 #include "RE/B/BSInputEventReceiver.h"
 #include "RE/B/BSInputEventUser.h"
@@ -218,6 +219,9 @@ namespace OSF::Locomotion::Input
 
 			// Strictly read-only: always forward the untouched input queue.
 			(*g_inputHook)(a_this, a_queueHead);
+
+			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
+			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 
 			if (toggleDir) {
 				std::function<void()> cb;

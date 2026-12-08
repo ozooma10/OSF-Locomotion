@@ -5,6 +5,7 @@
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
 #include "State/InterOp.h"
+#include "Telemetry/TelemetryObserver.h"
 
 #include "RE/M/Main.h"
 #include "RE/N/NiNode.h"
@@ -349,6 +350,7 @@ namespace OSF::Locomotion::Movement
 			}
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
+			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 			auto* bytes = reinterpret_cast<std::byte*>(a_this);
 			auto& freeRotX = *reinterpret_cast<float*>(bytes + kTpFreeRotXOffset);
 			auto& targetYaw = *reinterpret_cast<float*>(bytes + kTpTargetYawOffset);

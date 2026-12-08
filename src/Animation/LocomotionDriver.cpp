@@ -209,7 +209,9 @@ namespace OSF::Locomotion::Animation
 		bool          loggedIdleDiag = false;
 		bool          loggedRunDiag = false;
 		float         liveHeightScale = 1.0f;
+		float         restLegSpan = 0.0f;
 		bool          heightScaleComputed = false;
+		std::string   lowerScratch;
 		std::uint32_t diagFrameCounter = 0;
 
 		static float MeasureLegSpan(
@@ -300,15 +302,18 @@ namespace OSF::Locomotion::Animation
 				}
 				const char* rawName = entry.node->name.c_str();
 				if (!rawName) continue;
-				const auto lower = ToLower(rawName);
-				if (lower == "l_foot") binding.lFootRig = entry.rigIndex;
-				else if (lower == "r_foot") binding.rFootRig = entry.rigIndex;
-				else if (lower == "c_hips") binding.hipsRig = entry.rigIndex;
+				lowerScratch.assign(rawName);
+				for (auto& ch : lowerScratch) {
+					if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+				}
+				if (lowerScratch == "l_foot") binding.lFootRig = entry.rigIndex;
+				else if (lowerScratch == "r_foot") binding.rFootRig = entry.rigIndex;
+				else if (lowerScratch == "c_hips") binding.hipsRig = entry.rigIndex;
 
-				if (!IsDrivenBoneName(lower)) {
+				if (!IsDrivenBoneName(lowerScratch)) {
 					continue;
 				}
-				const auto it = ozzJointByLower.find(lower);
+				const auto it = ozzJointByLower.find(lowerScratch);
 				if (it == ozzJointByLower.end()) {
 					continue;
 				}
@@ -587,6 +592,15 @@ namespace OSF::Locomotion::Animation
 				findJoint("c_head"),
 			},
 		};
+		_impl->restLegSpan = 0.0f;
+		if (_impl->leftLegChain.Valid()) {
+			std::vector<Matching::InertialPoseJoint> restJoints(_impl->clips.restPose.size());
+			for (std::size_t i = 0; i < _impl->clips.restPose.size(); ++i) {
+				for (int k = 0; k < 3; ++k) restJoints[i].pos[k] = _impl->clips.restPose[i].pos[k];
+				for (int k = 0; k < 4; ++k) restJoints[i].rot[k] = _impl->clips.restPose[i].rot[k];
+			}
+			_impl->restLegSpan = Impl::MeasureLegSpan(restJoints, _impl->leftLegChain);
+		}
 		_impl->offsetRoot.Reset();
 		_impl->orientWarper.Reset();
 		_impl->leanAndLook.Reset();
@@ -1066,12 +1080,7 @@ namespace OSF::Locomotion::Animation
 		// and scale COM position around ankle height so male/female/tall/short actors never float
 		// or get hyper-extended legs.
 		if (!_impl->heightScaleComputed && _impl->leftLegChain.Valid() && _impl->comOzzIndex < _impl->displayedPose.size()) {
-			std::vector<Matching::InertialPoseJoint> restJoints(_impl->clips.restPose.size());
-			for (std::size_t i = 0; i < _impl->clips.restPose.size(); ++i) {
-				for (int k = 0; k < 3; ++k) restJoints[i].pos[k] = _impl->clips.restPose[i].pos[k];
-				for (int k = 0; k < 4; ++k) restJoints[i].rot[k] = _impl->clips.restPose[i].rot[k];
-			}
-			const float restSpan = Impl::MeasureLegSpan(restJoints, _impl->leftLegChain);
+			const float restSpan = _impl->restLegSpan;
 			const float liveSpan = Impl::MeasureLegSpan(_impl->livePose, _impl->leftLegChain);
 			if (restSpan > 0.2f && liveSpan > 0.2f) {
 				_impl->liveHeightScale = std::clamp(liveSpan / restSpan, 0.85f, 1.15f);

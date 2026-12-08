@@ -14,6 +14,7 @@ namespace
 		case SFSE::MessagingInterface::kPostDataLoad:
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
+				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(a_reason);
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().OnWorldReset();
