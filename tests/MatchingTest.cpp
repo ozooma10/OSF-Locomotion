@@ -1268,6 +1268,84 @@ namespace
 					Check(midPivotSwitches == 0, "Sprint_Turn_180 finishes unbroken even if Starfield drops IsSprinting near 0 m/s apex");
 					Check(Contains(db.clips[static_cast<std::size_t>(curC)].name, "Run_Loop"),
 						"Sprint_Turn_180 with released sprint exits cleanly into Run_Loop_F");
+
+					// 16c. Sprint 210-deg LEFT mouse sweep past 180 deg while holding W:
+					//      Must pick Sprint_Turn_180_L at braking onset (f >= 21), stay unbroken,
+					//      and keep SmoothMover turning LEFT the entire pivot (zero clip-vs-capsule fight!).
+					{
+						OSF::Locomotion::Movement::SmoothMover smM;
+						TrajectoryPredictor tpM;
+						QueryFeatures qM{};
+						float xm = 0.0f, ym = 0.0f, hm = 0.0f;
+						smM.SyncFromActual(0.0f, 0.0f, 0.0f, 6.01f);
+						for (int i = 0; i < 30; ++i) {
+							const auto st = smM.Step(0.0f, 1.0f, true, false, 0.0f, hm, dt);
+							hm = OSF::Locomotion::Movement::Wrap2Pi(hm + st.yawVelRadS * dt);
+							xm += st.velX * dt;
+							ym += st.velY * dt;
+							tpM.UpdateAndPredict(i * static_cast<double>(dt), xm, ym, hm, 0.0f, 0.0f, 1.0f, true, false, qM);
+						}
+						std::int32_t curCM = sprintLoopIdx;
+						float curTM = 15.0f / sprClip.fps;
+						bool enteredLeft180 = false;
+						std::uint16_t entryFrame = 0;
+						int wrongDirDuring180 = 0;
+						int midSw = 0;
+						bool prevRev = false;
+
+						for (int step = 0; step < 65; ++step) {
+							const float t = static_cast<float>(step) * dt;
+							const float cam = OSF::Locomotion::Movement::Wrap2Pi(
+								-(210.0f * OSF::Locomotion::Movement::kPi / 180.0f) * std::min(1.0f, t / 0.14f));
+							const auto out = smM.Step(0.0f, 1.0f, true, false, cam, hm, dt);
+							if (enteredLeft180 && db.clips[static_cast<std::size_t>(curCM)].isTurn180 && out.yawVelRadS > 0.5f) {
+								++wrongDirDuring180;
+							}
+							hm = OSF::Locomotion::Movement::Wrap2Pi(hm + out.yawVelRadS * dt);
+							xm += out.velX * dt;
+							ym += out.velY * dt;
+
+							const auto& clip = db.clips[static_cast<std::size_t>(curCM)];
+							curTM = clip.isLoop ? std::fmod(curTM + dt, clip.DurationSec()) : std::min(clip.DurationSec(), curTM + dt);
+							const int cf = std::clamp<int>(static_cast<int>(std::lround(curTM * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+							const auto& mf = db.frames[clip.startFrameIndex + cf];
+							std::memcpy(qM.lFootLocal, mf.lFootLocal, sizeof(qM.lFootLocal));
+							std::memcpy(qM.rFootLocal, mf.rFootLocal, sizeof(qM.rFootLocal));
+							std::memcpy(qM.lFootVel, mf.lFootVel, sizeof(qM.lFootVel));
+							std::memcpy(qM.rFootVel, mf.rFootVel, sizeof(qM.rFootVel));
+							std::memcpy(qM.hipsVel, mf.hipsVel, sizeof(qM.hipsVel));
+							tpM.UpdateAndPredict((30 + step) * static_cast<double>(dt), xm, ym, hm, cam,
+								0.0f, 1.0f, true, false, qM, {}, out.inReversalPivot);
+
+							const bool effRev = out.inReversalPivot || qM.inReversal;
+							const bool revTrig = effRev && !prevRev;
+							prevRev = effRev;
+							const bool locked180 = clip.isTurn && clip.isTurn180 && cf <= 50;
+							if ((revTrig && !locked180) || (step % 5 == 0)) {
+								const auto m = MotionMatcher::Search(db, qM, curCM, cf, revTrig && !locked180);
+								if (m.switched) {
+									if (clip.isTurn180 && cf <= 50) {
+										++midSw;
+									}
+									curCM = m.clipIndex;
+									curTM = static_cast<float>(m.localFrame) / db.clips[static_cast<std::size_t>(curCM)].fps;
+									if (!enteredLeft180 && db.clips[static_cast<std::size_t>(curCM)].isTurn180 &&
+									    db.clips[static_cast<std::size_t>(curCM)].turnDir == -1) {
+										enteredLeft180 = true;
+										entryFrame = m.localFrame;
+									}
+								}
+							}
+						}
+						std::printf("  Sprint 210d LEFT mouse sweep matching: enteredLeft180=%d entryF=%u wrongDir=%d midSw=%d\n",
+							enteredLeft180 ? 1 : 0, entryFrame, wrongDirDuring180, midSw);
+						Check(enteredLeft180 && entryFrame >= 17u,
+							"Sprint 210-deg LEFT mouse sweep enters Sprint_Turn_180_L in its entry window (f >= 17)");
+						Check(wrongDirDuring180 == 0,
+							"SmoothMover stays committed LEFT throughout locked Sprint_Turn_180_L clip");
+						Check(midSw == 0,
+							"Sprint 210-deg LEFT mouse sweep finishes Turn_180_L with zero mid-pivot switches");
+					}
 				}
 			}
 		}

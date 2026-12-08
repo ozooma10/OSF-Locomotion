@@ -194,7 +194,11 @@ namespace OSF::Locomotion::Matching
 
 			if (mag > 0.08f) {
 				const float initErr = wrapPi(desiredWorldYaw - a_headingRad);
-				if (std::abs(initErr) > 0.15f && std::abs(initErr) < kPi - 0.12f) {
+				const bool keepCommittedSign =
+					a_inReversalHint &&
+					(initErr * _lastTurnSign < 0.0f) &&
+					(std::abs(initErr) > 1.35f);
+				if (!keepCommittedSign && std::abs(initErr) > 0.15f && std::abs(initErr) < kPi - 0.12f) {
 					_lastTurnSign = (initErr >= 0.0f) ? 1.0f : -1.0f;
 				}
 			}
@@ -292,11 +296,17 @@ namespace OSF::Locomotion::Matching
 							vLatY = 0.0f;
 						}
 						if (vFwd < -0.05f) {
-							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * mocapScale) * 4.0f;
+							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * mocapScale) * 1.4f;
 							vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 						} else if (vFwd < targetClipSpeed) {
-							const float rawDv = (targetClipSpeed - vFwd) * (1.0f - std::exp(-5.5f * dt));
-							const float maxA = (reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
+							float rawDv = (targetClipSpeed - vFwd) * (1.0f - std::exp(-5.5f * dt));
+							float maxA = (reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
+							if (reversingNow) {
+								const float absFaceErr = std::abs(wrapPi(desiredWorldYaw - simHeading));
+								const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
+								rawDv *= faceAlign;
+								maxA *= faceAlign;
+							}
 							vFwd = std::min(targetClipSpeed, vFwd + std::min(rawDv, maxA * dt));
 						} else if (vFwd > targetClipSpeed) {
 							const float decel = (vFwd - targetClipSpeed) * 1.9f + stopLinearDecelMps2 * 0.7f;
@@ -314,12 +324,14 @@ namespace OSF::Locomotion::Matching
 						float err = wrapPi(desiredWorldYaw - simHeading);
 						if (std::abs(err) > kPi - 0.12f) {
 							err = std::copysign(std::abs(err), _lastTurnSign);
+						} else if (reversingNow && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
+							err += _lastTurnSign * kTwoPi;
 						}
-						// Match UE 5.8 GASP M_Relaxed_Run_Turn_180 turn curve:
-						// ~2.8 rad/s while braking to apex, ~4.5 rad/s while accelerating out, ~6.5 rad/s normal.
+						// Match SmoothMover reversal turn curve:
+						// ~3.6 rad/s while braking to apex, ~7.6 rad/s athletic apex pivot, ~6.5 rad/s normal.
 						float turnRate = 6.5f;
 						if (reversingNow) {
-							turnRate = (simVelDot < -0.1f) ? 2.8f : 4.5f;
+							turnRate = (simVelDot < -0.1f && sp > 0.45f * mocapScale) ? 3.6f : 7.6f;
 						}
 						const float maxStep = turnRate * dt;
 						simHeading += std::clamp(err * std::min(1.0f, dt * 8.5f), -maxStep, maxStep);

@@ -57,8 +57,8 @@ namespace OSF::Locomotion::Movement
 			float stopSnapSpeedMps = 0.06f;
 
 			// UE 5.8 athletic character facing turn rates (rad/s).
-			float brakeTurnRateRadS = 3.0f;     // ~172 deg/s pre-apex commitment
-			float exitTurnRateRadS = 5.6f;      // ~321 deg/s smooth turn completion across exit strides
+			float brakeTurnRateRadS = 3.6f;     // ~206 deg/s pre-apex hip commitment
+			float exitTurnRateRadS = 7.6f;      // ~435 deg/s athletic apex pivot matching GASP Turn_180 (420-460 deg/s)
 			float startTurnRateRadS = 7.2f;     // ~412 deg/s crisp reface start from rest
 			float jogTurnRateRadS = 6.2f;       // ~355 deg/s fluid UE5 velocity-aligned curve steering
 			float sprintTurnRateRadS = 5.4f;    // ~309 deg/s athletic high-speed carving
@@ -81,6 +81,7 @@ namespace OSF::Locomotion::Movement
 			_vx = 0.0f;
 			_vy = 0.0f;
 			_turnSign = -1.0f;
+			_prevYawVel = 0.0f;
 			_inReversalPivot = false;
 			_reversalTargetYaw = 0.0f;
 			_reversalPivotElapsed = 0.0f;
@@ -99,6 +100,7 @@ namespace OSF::Locomotion::Movement
 			_prevCapY = a_capY;
 			_hasPrevCap = true;
 			_emaProjRatio = 1.0f;
+			_prevYawVel = 0.0f;
 			_inReversalPivot = false;
 			_reversalPivotElapsed = 0.0f;
 		}
@@ -199,6 +201,7 @@ namespace OSF::Locomotion::Movement
 				out.speed = std::hypot(_vx, _vy);
 				out.targetSpeed = 0.0f;
 				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
+				_prevYawVel = 0.0f;
 				out.yawVelRadS = 0.0f;
 				out.inReversalBrake = false;
 				out.inReversalPivot = false;
@@ -226,23 +229,33 @@ namespace OSF::Locomotion::Movement
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
 			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
 			if (!_inReversalPivot) {
+				const bool wrappingOpposite =
+					(std::abs(_prevYawVel) > 2.5f) &&
+					(headingErr * _turnSign < 0.0f) &&
+					(std::abs(headingErr) > 2.25f);
 				const float minRevSpeed = a_crouchMode ? 1.25f : 1.6f;
 				if (speedBefore >= minRevSpeed && velDot < -0.45f) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;
 					_reversalPivotElapsed = 0.0f;
-					if (std::abs(headingErr) < kPi - 0.12f) {
+					if (!wrappingOpposite && std::abs(headingErr) < kPi - 0.12f) {
 						_turnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
 					}
-				} else if (std::abs(headingErr) > 0.18f && std::abs(headingErr) < kPi - 0.12f) {
+				} else if (!wrappingOpposite && std::abs(headingErr) > 0.18f && std::abs(headingErr) < kPi - 0.12f) {
 					_turnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
 				}
 			} else {
 				_reversalPivotElapsed += dt;
+				// Follow continued mouse sweep in the committed turn direction so sweeping slightly
+				// past +-180 deg never prematurely cancels or flips the active Turn_180 pivot.
+				const float dTarget = WrapPi(desiredWorldYaw - _reversalTargetYaw);
+				if (dTarget * _turnSign > 0.0f && std::abs(dTarget) < 1.35f) {
+					_reversalTargetYaw = desiredWorldYaw;
+				}
 				const float targetShift = std::abs(WrapPi(desiredWorldYaw - _reversalTargetYaw));
-				if (targetShift > 1.22f ||
+				if ((targetShift > 1.40f && _reversalPivotElapsed > 0.12f) ||
 				    (vFwd >= 1.2f && std::abs(headingErr) < 0.22f) ||
-				    _reversalPivotElapsed >= 0.80f) {
+				    _reversalPivotElapsed >= 0.85f) {
 					_inReversalPivot = false;
 				}
 			}
@@ -268,16 +281,24 @@ namespace OSF::Locomotion::Movement
 			//    - If vFwd > targetSpeed (e.g. releasing Sprint -> Jog): smooth drag down to targetSpeed!
 			const bool brakingOpposing = (vFwd < -0.05f);
 			if (brakingOpposing) {
-				// Exact 19.5 m/s^2 at jog (<= 3.6 m/s -> 0.22s apex), ramping smoothly up to ~30.5 m/s^2
-				// at 6.35 m/s sprint so sprint 180-deg reversals hit the 0 m/s plant apex in ~0.24s
-				// matching M_Relaxed_Run_Turn_180 without a 0.6m overslide!
-				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 4.0f;
+				// Exact 19.5 m/s^2 at jog (<= 3.6 m/s -> ~0.21s apex), ramping gently to ~23.3 m/s^2
+				// at 6.35 m/s sprint (~0.30s apex) to match M_Relaxed_Sprint_Turn_180 f=22..32 1:1
+				// instead of stopping 7 frames early and accelerating sideways across the planted foot.
+				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 1.4f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
-				const float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
-				const float maxAccel = (_inReversalPivot || vLatMag > 0.5f)
+				float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
+				float maxAccel = (_inReversalPivot || vLatMag > 0.5f)
 					? a_cfg.maxExitAccelMps2
 					: a_cfg.maxStartAccelMps2;
+				if (_inReversalPivot) {
+					// Keep post-apex push-off aligned with body facing so the character pivots around
+					// the planted foot before driving hard out, instead of skating sideways at 90-115 deg!
+					const float absFaceErr = std::abs(headingErr);
+					const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
+					rawDv *= faceAlign;
+					maxAccel *= faceAlign;
+				}
 				const float maxDv = maxAccel * dt;
 				vFwd = std::min(targetSpeed, vFwd + std::min(rawDv, maxDv));
 			} else if (vFwd > targetSpeed) {
@@ -303,12 +324,24 @@ namespace OSF::Locomotion::Movement
 			}
 
 			float aimErr = WrapPi(aimWorldYaw - a_actorHeadingRad);
-			if (std::abs(aimErr) > kPi - 0.12f) {
+			if (_inReversalPivot) {
+				if (std::abs(aimErr) > kPi - 0.12f) {
+					aimErr = std::copysign(std::abs(aimErr), _turnSign);
+				} else if (aimErr * _turnSign < 0.0f && std::abs(aimErr) > 1.35f) {
+					// Mouselook swept past +-180 deg in the committed turn direction: stay committed to
+					// _turnSign so the capsule never flips opposite to the locked Turn_180 clip!
+					aimErr += _turnSign * kTwoPi;
+				}
+			} else if (std::abs(aimErr) > kPi - 0.12f) {
 				aimErr = std::copysign(std::abs(aimErr), _turnSign);
+			} else if (std::abs(_prevYawVel) > 2.5f && aimErr * _turnSign < 0.0f && std::abs(aimErr) > 2.25f) {
+				// Fast mouse sweep crossed +-180 deg mid-turn outside reversal: keep turning smoothly
+				// in the active turn direction instead of snapping +370 -> -450 deg/s!
+				aimErr += _turnSign * kTwoPi;
 			}
 			const float absAimErr = std::abs(aimErr);
 
-			const bool inRevBrake = _inReversalPivot && (vFwd < -0.20f);
+			const bool inRevBrake = _inReversalPivot && (vFwd < -0.45f);
 			float maxTurnRate = a_cfg.jogTurnRateRadS;
 			if (inRevBrake) {
 				maxTurnRate = a_cfg.brakeTurnRateRadS;
@@ -327,6 +360,7 @@ namespace OSF::Locomotion::Movement
 			out.yawVelRadS = (absAimErr < 0.005f)
 				? 0.0f
 				: std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+			_prevYawVel = out.yawVelRadS;
 			out.inReversalBrake = inRevBrake;
 			out.inReversalPivot = _inReversalPivot;
 			return out;
@@ -355,6 +389,7 @@ namespace OSF::Locomotion::Movement
 		float _vx = 0.0f;
 		float _vy = 0.0f;
 		float _turnSign = -1.0f;
+		float _prevYawVel = 0.0f;
 		bool  _inReversalPivot = false;
 		float _reversalTargetYaw = 0.0f;
 		float _reversalPivotElapsed = 0.0f;

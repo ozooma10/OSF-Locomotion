@@ -272,6 +272,100 @@ namespace
 		Check(!IsOsfSceneMovementLocked(false, 0.0f),
 			"Normal gameplay outside OSF scenes is never movement-locked");
 	}
+
+	void TestSmoothMoverMouseSweepPast180AndExitAlignment()
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Sprint 210-deg LEFT mouse flick past 180 deg while holding W:
+		//    Once reversal commits LEFT, capsule must NEVER flip RIGHT when mouse sweeps 10-35 deg past 180!
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.01f);
+			float heading = 0.0f;
+			bool enteredRev = false;
+			int wrongWayFrames = 0;
+			float maxPostApexSlipDeg = 0.0f;
+			bool passedApex = false;
+
+			for (int s = 0; s < 65; ++s) {
+				const float t = static_cast<float>(s) * dt;
+				const float camYaw = Wrap2Pi(-(210.0f * kPi / 180.0f) * std::min(1.0f, t / 0.14f));
+				const auto out = sm.Step(0.0f, 1.0f, true, false, camYaw, heading, dt);
+				if (out.inReversalPivot) {
+					enteredRev = true;
+					if (out.yawVelRadS > 0.5f) {
+						++wrongWayFrames;
+					}
+				}
+				if (enteredRev && out.speed < 0.40f) {
+					passedApex = true;
+				}
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+				if (passedApex && out.speed > 1.2f) {
+					const float velYaw = Wrap2Pi(std::atan2(out.velX, out.velY));
+					const float slipDeg = std::abs(WrapPi(velYaw - heading)) * (180.0f / kPi);
+					maxPostApexSlipDeg = std::max(maxPostApexSlipDeg, slipDeg);
+				}
+			}
+			const float finalErrDeg = std::abs(WrapPi(heading - Wrap2Pi(-210.0f * kPi / 180.0f))) * (180.0f / kPi);
+			std::printf("  Sprint 210d LEFT mouse sweep: enteredRev=%d wrongWay=%d maxPostApexSlip=%.1f deg finalErr=%.1f deg\n",
+				enteredRev ? 1 : 0, wrongWayFrames, maxPostApexSlipDeg, finalErrDeg);
+			Check(enteredRev, "Sprint 210-deg mouse sweep engages reversal pivot");
+			Check(wrongWayFrames == 0, "Sprint 210-deg LEFT mouse sweep never flips capsule rotation RIGHT mid-pivot");
+			Check(maxPostApexSlipDeg < 45.0f, "Sprint 210-deg mouse sweep keeps post-apex velocity aligned with facing (< 45 deg)");
+			Check(finalErrDeg < 5.0f, "Sprint 210-deg mouse sweep converges cleanly onto target heading");
+		}
+
+		// 2. Sprint straight 180-deg reversal (W -> S): apex matches Sprint_Turn_180 (~0.25-0.36s)
+		//    and post-apex velocity stays aligned with body facing (eliminates 95-115 deg sideways skate!).
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+			float heading = 0.0f;
+			float apexSec = -1.0f;
+			float prevVy = 6.35f;
+			float maxPostApexSlipDeg = 0.0f;
+
+			for (int s = 0; s < 65; ++s) {
+				const auto out = sm.Step(0.0f, -1.0f, true, false, 0.0f, heading, dt);
+				if (apexSec < 0.0f && prevVy > 0.0f && out.velY <= 0.0f) {
+					apexSec = static_cast<float>(s) * dt;
+				}
+				prevVy = out.velY;
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+				if (apexSec >= 0.0f && out.speed > 1.2f) {
+					const float velYaw = Wrap2Pi(std::atan2(out.velX, out.velY));
+					const float slipDeg = std::abs(WrapPi(velYaw - heading)) * (180.0f / kPi);
+					maxPostApexSlipDeg = std::max(maxPostApexSlipDeg, slipDeg);
+				}
+			}
+			std::printf("  Sprint 180 timing: apex=%.2fs maxPostApexSlip=%.1f deg endSpd=%.2f m/s\n",
+				apexSec, maxPostApexSlipDeg, sm.Speed());
+			Check(apexSec >= 0.25f && apexSec <= 0.36f, "Sprint 180 apex timing matches M_Relaxed_Sprint_Turn_180 (0.25-0.36s)");
+			Check(maxPostApexSlipDeg < 38.0f, "Sprint 180 post-apex acceleration stays aligned with facing (< 38 deg)");
+		}
+
+		// 3. Fast continuous RIGHT mouse sweep crossing +180 deg at jog speed (~1.3 m/s, below reversal threshold):
+		//    Must keep turning RIGHT smoothly instead of snapping +350 -> -450 deg/s LEFT!
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 1.30f);
+			float heading = 0.0f;
+			int snapLeftFrames = 0;
+			// Sweep camera +195 deg RIGHT over 0.22s while holding W.
+			for (int s = 0; s < 40; ++s) {
+				const float t = static_cast<float>(s) * dt;
+				const float camYaw = Wrap2Pi((195.0f * kPi / 180.0f) * std::min(1.0f, t / 0.22f));
+				const auto out = sm.Step(0.0f, 1.0f, false, false, camYaw, heading, dt);
+				if (out.yawVelRadS < -0.5f) {
+					++snapLeftFrames;
+				}
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+			}
+			Check(snapLeftFrames == 0, "Continuous RIGHT mouse sweep past 180 deg never snaps capsule LEFT");
+		}
+	}
 }
 
 int main()
@@ -282,6 +376,7 @@ int main()
 	TestCameraSpringLagAndZeroOrbitLag();
 	TestSmoothMoverStartTurnReverseStopAndWall();
 	TestDirectionalGateWithOsfScenes();
+	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

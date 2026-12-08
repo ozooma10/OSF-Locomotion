@@ -89,8 +89,11 @@ namespace OSF::Locomotion::Matching
 
 			// Preserve turn-sign consistency (Left _L_ vs Right _R_) with TrajectoryPredictor/SmoothMover
 			// during 180-deg reversal entry without biasing early-pivot vs apex-pivot foot variants.
+			// Prefer +0.2s (where heading has rotated ~45-75 deg with large |sin|) and fall back to +0.4s.
 			if (revEntry && a_candTurnDir != 0) {
-				const float predSin = a_q.trajDirXY[2][0];
+				const float predSin = (std::abs(a_q.trajDirXY[1][0]) > 0.15f)
+					? a_q.trajDirXY[1][0]
+					: a_q.trajDirXY[2][0];
 				if (std::abs(predSin) > 0.15f) {
 					const std::int8_t wantDir = (predSin > 0.0f) ? 1 : -1;
 					if (a_candTurnDir != wantDir) {
