@@ -14,6 +14,8 @@
 #include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalController.h"
 
+#include "ozz/animation/runtime/blending_job.h"
+
 #include "RE/B/BGSModelNode.h"
 #include "RE/P/PlayerCamera.h"
 
@@ -154,14 +156,14 @@ namespace OSF::Locomotion::Animation
 		std::unordered_map<std::string, std::uint16_t> ozzJointByLower;
 		std::uint16_t                  comOzzIndex = UINT16_MAX;
 
-		// ozz sampling scratch
-		ozz::animation::SamplingJob::Context       samplingCtx;
-		std::vector<ozz::math::SoaTransform>       soaScratch;
-		std::vector<JointTrs>                      sampledTrs;
-		std::vector<Matching::InertialPoseJoint>   livePose;
-		std::array<std::vector<Matching::InertialPoseJoint>, BlendStack::kMaxSlots> slotPoses;
-		std::vector<Matching::InertialPoseJoint>   targetPose;
-		std::vector<Matching::InertialPoseJoint>   displayedPose;
+		// Per-slot ozz sampling contexts & SoA scratch (prevents keyframe cursor cache thrashing during crossfades
+		// and blends active BlendStack slots directly in SIMD SoA before a single AoS unpack!).
+		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>      samplingCtxs;
+		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>      slotSoa;
+		std::vector<ozz::math::SoaTransform>                                         blendedSoa;
+		std::vector<Matching::InertialPoseJoint>                                     livePose;
+		std::vector<Matching::InertialPoseJoint>                                     targetPose;
+		std::vector<Matching::InertialPoseJoint>                                     displayedPose;
 
 		// Matching, BlendStack, Dead Blending (vanilla handoff), GASP Pose Warping, & Foot-Lock IK state
 		Matching::TrajectoryPredictor  trajectory;
@@ -420,12 +422,14 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		bool SampleClipInto(
-			std::int32_t                               a_clipIdx,
-			float                                      a_timeSec,
-			std::vector<Matching::InertialPoseJoint>&  a_outPose) noexcept
+		bool SampleClipIntoSoa(
+			std::size_t                           a_slotIdx,
+			std::int32_t                          a_clipIdx,
+			float                                 a_timeSec,
+			std::vector<ozz::math::SoaTransform>& a_outSoa) noexcept
 		{
-			if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= clips.animations.size()) {
+			if (a_slotIdx >= BlendStack::kMaxSlots ||
+				a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= clips.animations.size()) {
 				return false;
 			}
 			const auto& anim = *clips.animations[static_cast<std::size_t>(a_clipIdx)];
@@ -434,24 +438,10 @@ namespace OSF::Locomotion::Animation
 
 			ozz::animation::SamplingJob job;
 			job.animation = &anim;
-			job.context = &samplingCtx;
+			job.context = &samplingCtxs[a_slotIdx];
 			job.ratio = ratio;
-			job.output = ozz::make_span(soaScratch);
-			if (!job.Run()) {
-				return false;
-			}
-
-			const int n = clips.NumJoints();
-			UnpackSoaToTrs(soaScratch, n, sampledTrs);
-			a_outPose.resize(static_cast<std::size_t>(n));
-			for (int i = 0; i < n; ++i) {
-				const auto& s = sampledTrs[static_cast<std::size_t>(i)];
-				a_outPose[static_cast<std::size_t>(i)] = {
-					.pos = { s.pos[0], s.pos[1], s.pos[2] },
-					.rot = { s.rot[0], s.rot[1], s.rot[2], s.rot[3] },
-				};
-			}
-			return true;
+			job.output = ozz::make_span(a_outSoa);
+			return job.Run();
 		}
 
 		void StampDisplayedPose(const RE::BGSModelNode* a_model, float* a_localBuf) const noexcept
@@ -595,11 +585,11 @@ namespace OSF::Locomotion::Animation
 		_impl->clips = std::move(newClips);
 
 		const int numJoints = _impl->clips.NumJoints();
-		_impl->samplingCtx.Resize(numJoints);
-		_impl->soaScratch.resize(static_cast<std::size_t>(_impl->clips.skeleton->num_soa_joints()));
-		_impl->sampledTrs.resize(static_cast<std::size_t>(numJoints));
+		const auto numSoaJoints = static_cast<std::size_t>(_impl->clips.skeleton->num_soa_joints());
+		for (auto& ctx : _impl->samplingCtxs) ctx.Resize(numJoints);
+		for (auto& soa : _impl->slotSoa) soa.resize(numSoaJoints);
+		_impl->blendedSoa.resize(numSoaJoints);
 		_impl->livePose.resize(static_cast<std::size_t>(numJoints));
-		for (auto& sp : _impl->slotPoses) sp.resize(static_cast<std::size_t>(numJoints));
 		_impl->targetPose.resize(static_cast<std::size_t>(numJoints));
 		_impl->displayedPose.resize(static_cast<std::size_t>(numJoints));
 		_impl->blendStack.Reset();
@@ -898,16 +888,14 @@ namespace OSF::Locomotion::Animation
 		}
 		const bool airborne = a_ctx.inJumpState || sustainedFallOrBoost || (a_ctx.nowSec < _impl->airborneUntilSec);
 
-		// Always capture Starfield's live engine pose BEFORE we overwrite rig->local.
-		_impl->CaptureLivePose(localBuf);
-
 		// Always update capsule trajectory history in visual root (OffsetRootBone) space
 		// matching UE 5.8 GASP's GetOffsetRootTransform() PoseSearch query convention.
+		// Future 36-substep rollout is deferred until a Turn_180 cancel check or MotionMatcher::Search needs it!
 		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 		const bool inReversalPivot = dirCtrl.InReversalPivot();
 		const float committedTurnSign = dirCtrl.CommittedTurnSign();
 		const bool walkMode = dirCtrl.IsWalkMode();
-		const float rawMoveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
+		const float rawMoveMag = warp_detail::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
 		const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
 		                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || dirCtrl.IsSprinting());
 		const float preVisualHeading = (_impl->mode == DriveMode::kActive)
@@ -919,7 +907,7 @@ namespace OSF::Locomotion::Animation
 		const auto& feelCfg = _impl->cachedFeel;
 
 		Matching::QueryFeatures query{};
-		_impl->trajectory.UpdateAndPredict(
+		_impl->trajectory.UpdateHistory(
 			a_ctx.nowSec,
 			a_ctx.capsulePos.x,
 			a_ctx.capsulePos.y,
@@ -942,7 +930,7 @@ namespace OSF::Locomotion::Animation
 		{
 			const float vx = _impl->trajectory.SmoothedVelX();
 			const float vy = _impl->trajectory.SmoothedVelY();
-			const float spd = std::hypot(vx, vy);
+			const float spd = warp_detail::FastHypot(vx, vy);
 			float rawSlopeRad = 0.0f;
 			if (spd > 0.65f && !airborne) {
 				const float dx = vx / spd;
@@ -1035,6 +1023,7 @@ namespace OSF::Locomotion::Animation
 			if (_impl->mode == DriveMode::kActive) {
 				// Pop-free Dead Blending release back to vanilla Starfield pose (~140ms) starting from
 				// the exact last post-warped rendered pose recorded in inertializer!
+				_impl->CaptureLivePose(localBuf);
 				_impl->inertializer.TriggerTransition(_impl->livePose, 0.14f);
 				_impl->blendStack.Reset();
 				_impl->offsetRoot.Reset();
@@ -1047,6 +1036,8 @@ namespace OSF::Locomotion::Animation
 				_impl->idleBreak.Reset();
 				_impl->mode = DriveMode::kReleasing;
 				_impl->currentClip = -1;
+			} else if (_impl->mode == DriveMode::kReleasing) {
+				_impl->CaptureLivePose(localBuf);
 			}
 			if (_impl->mode == DriveMode::kReleasing) {
 				_impl->inertializer.Update(_impl->livePose, clampedDt, _impl->displayedPose);
@@ -1103,7 +1094,7 @@ namespace OSF::Locomotion::Animation
 
 		// 65ms stop-debounce: bridges normal human W<->S finger-swap gaps (40-65ms) so we never
 		// double-switch Loop -> Stop -> Turn_180, while SmoothMover already brakes at 0.0ms!
-		const float moveMag = std::hypot(a_ctx.input.moveX, a_ctx.input.moveY);
+		const float moveMag = rawMoveMag;
 		bool stopReady = false;
 		if (moveMag <= 0.08f) {
 			if (_impl->zeroInputSinceSec < 0.0) {
@@ -1158,6 +1149,11 @@ namespace OSF::Locomotion::Animation
 				query,
 				lockStartUnused,
 				curTurn180LockEnd);
+		}
+		bool futurePredicted = false;
+		if (curIsTurn180 && (moveMag > 0.08f)) {
+			_impl->trajectory.PredictFuture(query);
+			futurePredicted = true;
 		}
 		const bool turn180Cancelled = curIsTurn180 && (moveMag > 0.08f) &&
 		                              Matching::MotionMatcher::IsTurn180Cancelled(
@@ -1232,6 +1228,10 @@ namespace OSF::Locomotion::Animation
 		                        (_impl->lastSearchSec < 0.0 || (a_ctx.nowSec - _impl->lastSearchSec) >= 0.08)));
 
 		if (searchDue) {
+			if (!futurePredicted) {
+				_impl->trajectory.PredictFuture(query);
+				futurePredicted = true;
+			}
 			_impl->lastSearchSec = a_ctx.nowSec;
 			const auto match = Matching::MotionMatcher::Search(
 				_impl->db,
@@ -1329,11 +1329,12 @@ namespace OSF::Locomotion::Animation
 			return status;
 		}
 
-		// Sample all active BlendStack slots concurrently and blend poses + per-frame mocap features
-		// (contactL/R, rootYawRate, rootSpeed, rootDisp) with identical C2 quintic weights!
+		// Sample all active BlendStack slots concurrently into per-slot SoA buffers (preserving each slot's
+		// ozz keyframe cursor cache!), blend features with identical C2 quintic weights, and SIMD-blend
+		// multi-slot poses via ozz::animation::BlendingJob before unpacking ONCE to AoS!
 		const auto& activeClip = _impl->db.clips[static_cast<std::size_t>(_impl->currentClip)];
-		const std::vector<Matching::InertialPoseJoint>* posePtrs[BlendStack::kMaxSlots]{};
-		float poseWeights[BlendStack::kMaxSlots]{};
+		ozz::animation::BlendingJob::Layer blendLayers[BlendStack::kMaxSlots]{};
+		std::size_t singleSlotIdx = 0;
 		std::size_t sampledCount = 0;
 
 		float clipRootSpeed = 0.0f;
@@ -1344,13 +1345,16 @@ namespace OSF::Locomotion::Animation
 		float contactR = 0.0f;
 		float featureWeightSum = 0.0f;
 
-		for (const auto& slot : _impl->blendStack.Slots()) {
+		const auto& slots = _impl->blendStack.Slots();
+		for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
+			const auto& slot = slots[slotIdx];
 			if (!slot.active || slot.weight <= 1e-4f) continue;
-			if (!_impl->SampleClipInto(slot.clipIndex, slot.localTimeSec, _impl->slotPoses[sampledCount])) {
+			if (!_impl->SampleClipIntoSoa(slotIdx, slot.clipIndex, slot.localTimeSec, _impl->slotSoa[slotIdx])) {
 				continue;
 			}
-			posePtrs[sampledCount] = &_impl->slotPoses[sampledCount];
-			poseWeights[sampledCount] = slot.weight;
+			blendLayers[sampledCount].transform = ozz::make_span(_impl->slotSoa[slotIdx]);
+			blendLayers[sampledCount].weight = slot.weight;
+			singleSlotIdx = slotIdx;
 			++sampledCount;
 
 			const auto& sc = _impl->db.clips[static_cast<std::size_t>(slot.clipIndex)];
@@ -1401,7 +1405,7 @@ namespace OSF::Locomotion::Animation
 			: 44u;
 		const float trajVx = _impl->trajectory.SmoothedVelX();
 		const float trajVy = _impl->trajectory.SmoothedVelY();
-		const float trajSpd = std::hypot(trajVx, trajVy);
+		const float trajSpd = warp_detail::FastHypot(trajVx, trajVy);
 		const float velDotDesired = (trajSpd > 0.25f && hasMoveInput)
 			? std::clamp((trajVx * std::sin(desiredWorldYaw) + trajVy * std::cos(desiredWorldYaw)) / trajSpd, -1.0f, 1.0f)
 			: 1.0f;
@@ -1439,15 +1443,13 @@ namespace OSF::Locomotion::Animation
 		if (phaseMatchActive) {
 			const float curClipF = _impl->localTimeSec * activeClip.fps;
 			const bool clipPostApex = curClipF >= static_cast<float>(_impl->turnPhase.CachedApexFrame());
-			const float remClipYawRad = std::abs(
-				Matching::TurnPhaseMatcher::RemainingYawCcw(_impl->db, activeClip, _impl->localTimeSec));
 			const float scaledClipYawCw = -(clipYawRateCcw * turnMatch.yawScale) * _impl->playRate;
 			dirCtrl.UpdateRootMotionDrive(
 				Movement::RootMotionMode::kTurn180,
 				clipRootSpeed * _impl->playRate,
 				clipPostApex,
 				scaledClipYawCw,
-				remClipYawRad >= 0.08f);
+				turnMatch.remainingClipYawRad >= 0.08f);
 		} else if (activeClip.isStop && !hasMoveInput) {
 			dirCtrl.UpdateRootMotionDrive(
 				Movement::RootMotionMode::kStop,
@@ -1457,9 +1459,29 @@ namespace OSF::Locomotion::Animation
 			dirCtrl.ClearRootMotionDrive();
 		}
 
+		// Produce final blended AoS pose directly via SIMD BlendingJob (single unpack per frame!).
+		auto unpackBlendedInto = [&](std::vector<Matching::InertialPoseJoint>& a_dst) noexcept {
+			const int numJoints = _impl->clips.NumJoints();
+			if (sampledCount == 1) {
+				UnpackSoaToAoS(_impl->slotSoa[singleSlotIdx], numJoints, a_dst);
+				return;
+			}
+			ozz::animation::BlendingJob blendJob;
+			blendJob.threshold = 0.01f;
+			blendJob.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(blendLayers, sampledCount);
+			blendJob.rest_pose = _impl->clips.skeleton->joint_rest_poses();
+			blendJob.output = ozz::make_span(_impl->blendedSoa);
+			if (blendJob.Run()) {
+				UnpackSoaToAoS(_impl->blendedSoa, numJoints, a_dst);
+			} else {
+				UnpackSoaToAoS(_impl->slotSoa[singleSlotIdx], numJoints, a_dst);
+			}
+		};
+
 		if (entering) {
-			BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
+			unpackBlendedInto(_impl->targetPose);
 			if (_impl->mode == DriveMode::kInactive) {
+				_impl->CaptureLivePose(localBuf);
 				_impl->inertializer.SeedDisplayed(_impl->livePose);
 			}
 			_impl->offsetRoot.Reset();
@@ -1477,24 +1499,23 @@ namespace OSF::Locomotion::Animation
 				_impl->footLock.SoftReleasePins();
 			}
 			if (_impl->inertializer.IsActive()) {
-				BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->targetPose);
+				unpackBlendedInto(_impl->targetPose);
 				_impl->inertializer.Update(_impl->targetPose, clampedDt, _impl->displayedPose, /*a_recordHistory=*/false);
 			} else {
-				// Steady active frame: blend directly into displayedPose (zero inertializer pass, zero extra copy!).
-				BlendStack::BlendPoses(posePtrs, poseWeights, sampledCount, _impl->displayedPose);
+				// Steady active frame: unpack SIMD-blended pose directly into displayedPose (zero copy!).
+				unpackBlendedInto(_impl->displayedPose);
 			}
 		}
 
-		// Sync the player's actual live skeleton bone offsets (non-COM bones like C_Hips, Thigh, Calf,
-		// Foot) into displayedPose BEFORE Foot-Lock IK so ComputeLegFk uses the exact live rig bone
-		// lengths (male/female/body scale) rather than the retargeting template's rest offsets.
+		// Sync the player's actual live skeleton bone local translations (non-COM bones like C_Hips,
+		// Thigh, Calf, Foot) directly from rig->local BEFORE Foot-Lock IK (skips 66x MatrixToUnitQuat!).
 		for (const auto& b : _impl->binding.bones) {
-			if (!b.writeTranslation && b.ozzIndex < _impl->displayedPose.size() && b.ozzIndex < _impl->livePose.size()) {
-				auto&       dst = _impl->displayedPose[b.ozzIndex];
-				const auto& live = _impl->livePose[b.ozzIndex];
-				dst.pos[0] = live.pos[0];
-				dst.pos[1] = live.pos[1];
-				dst.pos[2] = live.pos[2];
+			if (!b.writeTranslation && b.ozzIndex < _impl->displayedPose.size()) {
+				const float* slot = localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
+				auto& dst = _impl->displayedPose[b.ozzIndex];
+				dst.pos[0] = slot[12];
+				dst.pos[1] = slot[13];
+				dst.pos[2] = slot[14];
 			}
 		}
 
@@ -1503,7 +1524,7 @@ namespace OSF::Locomotion::Animation
 		// or get hyper-extended legs.
 		if (!_impl->heightScaleComputed && _impl->leftLegChain.Valid() && _impl->comOzzIndex < _impl->displayedPose.size()) {
 			const float restSpan = _impl->restLegSpan;
-			const float liveSpan = Impl::MeasureLegSpan(_impl->livePose, _impl->leftLegChain);
+			const float liveSpan = Impl::MeasureLegSpan(_impl->displayedPose, _impl->leftLegChain);
 			if (restSpan > 0.2f && liveSpan > 0.2f) {
 				_impl->liveHeightScale = std::clamp(liveSpan / restSpan, 0.85f, 1.15f);
 				_impl->heightScaleComputed = true;
@@ -1670,12 +1691,14 @@ namespace OSF::Locomotion::Animation
 				ikCfg.lockStrength = std::clamp((2.80f - query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 			}
 
+			// Compute pre-IK leg FK once and share it between TerrainProbe and FootLockController!
+			const LegFkSnapshot preL = ComputeLegFk(_impl->displayedPose, _impl->leftLegChain);
+			const LegFkSnapshot preR = ComputeLegFk(_impl->displayedPose, _impl->rightLegChain);
+
 			// Probe live Starfield terrain directly under GASP's current L_Foot and R_Foot world XY positions.
 			TerrainInput terrain{};
 			if (a_ctx.terrainProbeAllowed && a_ctx.player) {
 				if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
-					const LegFkSnapshot preL = ComputeLegFk(_impl->displayedPose, _impl->leftLegChain);
-					const LegFkSnapshot preR = ComputeLegFk(_impl->displayedPose, _impl->rightLegChain);
 					const RigMath::Vec3 footWL = RigMath::TransformPoint(a_ctx.preRoot, preL.footPos);
 					const RigMath::Vec3 footWR = RigMath::TransformPoint(a_ctx.preRoot, preR.footPos);
 
@@ -1748,14 +1771,18 @@ namespace OSF::Locomotion::Animation
 				clampedDt,
 				ikCfg,
 				strideDirLocal,
-				terrain);
+				terrain,
+				&preL,
+				&preR);
 		}
 
 		if (!_impl->loggedIdleDiag && query.actualSpeedXY < 0.15f && !_impl->inertializer.IsActive()) {
 			_impl->loggedIdleDiag = true;
+			_impl->CaptureLivePose(localBuf);
 			_impl->LogPoseSnapshot("FirstSteadyIdle", localBuf, a_modelNode);
 		} else if (!_impl->loggedRunDiag && query.actualSpeedXY > 3.2f) {
 			_impl->loggedRunDiag = true;
+			_impl->CaptureLivePose(localBuf);
 			_impl->LogPoseSnapshot("FirstSteadyRun", localBuf, a_modelNode);
 			REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
 				offsetRootCw * 57.29578f,

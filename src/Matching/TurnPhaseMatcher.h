@@ -73,6 +73,9 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static std::uint32_t ApexFrame(const MotionDatabase& a_db, const ClipEntry& a_clip) noexcept
 		{
 			if (a_clip.frameCount < 4u) return 0u;
+			if (a_db.hasPrecomputedMeta) {
+				return a_clip.apexFrame;
+			}
 			const std::uint32_t lo = std::min<std::uint32_t>(10u, a_clip.frameCount - 1u);
 			const std::uint32_t hi = (a_clip.frameCount > 20u) ? a_clip.frameCount - 10u : a_clip.frameCount;
 			std::uint32_t best = lo;
@@ -87,13 +90,21 @@ namespace OSF::Locomotion::Matching
 			return best;
 		}
 
-		// Remaining authored CCW yaw (rad) from a_timeSec to the end of the clip.
+		// Remaining authored CCW yaw (rad) from a_timeSec to the end of the clip (O(1) when precomputed).
 		[[nodiscard]] static float RemainingYawCcw(const MotionDatabase& a_db, const ClipEntry& a_clip, float a_timeSec) noexcept
 		{
 			if (a_clip.frameCount == 0u || a_clip.fps <= 0.0f) return 0.0f;
 			const float ef = std::clamp(a_timeSec * a_clip.fps, 0.0f, static_cast<float>(a_clip.frameCount - 1u));
 			const auto f0 = static_cast<std::uint32_t>(std::floor(ef));
+			if (f0 + 1u >= a_clip.frameCount) {
+				return 0.0f;
+			}
 			const float frac = ef - static_cast<float>(f0);
+			if (a_db.hasPrecomputedMeta && a_db.frameRemainingYawCcw.size() == a_db.frames.size()) {
+				const float s0 = a_db.frameRemainingYawCcw[a_clip.startFrameIndex + f0];
+				const float s1 = a_db.frameRemainingYawCcw[a_clip.startFrameIndex + f0 + 1u];
+				return s1 + (s0 - s1) * (1.0f - frac);
+			}
 			const float invFps = 1.0f / a_clip.fps;
 			float sum = 0.0f;
 			for (std::uint32_t f = f0; f + 1u < a_clip.frameCount; ++f) {
@@ -160,6 +171,7 @@ namespace OSF::Locomotion::Matching
 			bool  active = false;
 			float playRate = 1.0f;
 			float yawScale = 1.0f;
+			float remainingClipYawRad = 0.0f;
 			bool  postApex = false;
 		};
 
@@ -199,6 +211,7 @@ namespace OSF::Locomotion::Matching
 
 			// 1. Yaw scaling toward the live remaining desired turn (applies through the whole clip).
 			const float remClipCw = -RemainingYawCcw(a_db, a_clip, a_timeSec);
+			out.remainingClipYawRad = std::abs(remClipCw);
 			float targetScale = 1.0f;
 			if (std::abs(remClipCw) >= a_cfg.minRemainingClipYawRad) {
 				float remDes = a_remDesiredTurnCw;

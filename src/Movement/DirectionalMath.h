@@ -18,6 +18,11 @@ namespace OSF::Locomotion::Movement
 	inline constexpr float kPi = 3.14159265358979323846f;
 	inline constexpr float kTwoPi = 6.28318530717958647692f;
 
+	[[nodiscard]] inline float FastHypot2D(float a_x, float a_y) noexcept
+	{
+		return std::sqrt(a_x * a_x + a_y * a_y);
+	}
+
 	[[nodiscard]] inline float WrapPi(float a_rad) noexcept
 	{
 		float r = std::fmod(a_rad + kPi, kTwoPi);
@@ -188,8 +193,8 @@ namespace OSF::Locomotion::Movement
 			DirectionalOutput out{};
 			out.newHeadingRad = Wrap2Pi(a_actorHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float mag = std::min(1.0f, std::hypot(a_rawMoveX, a_rawMoveY));
-			const float speed = std::hypot(a_velX, a_velY);
+			const float mag = std::min(1.0f, FastHypot2D(a_rawMoveX, a_rawMoveY));
+			const float speed = FastHypot2D(a_velX, a_velY);
 
 			if (mag <= a_cfg.inputDeadzone) {
 				// Standing still / coasting: keep current character facing so player can freely orbit camera.

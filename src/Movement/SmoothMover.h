@@ -142,7 +142,7 @@ namespace OSF::Locomotion::Movement
 			_prevCapX = a_capX;
 			_prevCapY = a_capY;
 
-			const float dist = std::hypot(dx, dy);
+			const float dist = FastHypot2D(dx, dy);
 			if (!std::isfinite(dist) || dist > 2.0f) {
 				// Teleport / cell transition -> zero momentum cleanly.
 				_vx = 0.0f;
@@ -152,7 +152,7 @@ namespace OSF::Locomotion::Movement
 				return;
 			}
 
-			const float cmdSpd = std::hypot(_vx, _vy);
+			const float cmdSpd = FastHypot2D(_vx, _vy);
 			if (cmdSpd > 0.65f) {
 				const float actVx = dx / dt;
 				const float actVy = dy / dt;
@@ -164,7 +164,7 @@ namespace OSF::Locomotion::Movement
 				// Only bleed when genuinely obstructed (< 55% of commanded speed — slopes/stairs stay > 75%).
 				if (_emaProjRatio < 0.55f) {
 					const float clampAlpha = std::min(1.0f, dt * 16.0f);
-					const float actSpd = std::hypot(actVx, actVy);
+					const float actSpd = FastHypot2D(actVx, actVy);
 					const float targetVx = (actSpd < cmdSpd) ? actVx : _vx;
 					const float targetVy = (actSpd < cmdSpd) ? actVy : _vy;
 					_vx += (targetVx - _vx) * clampAlpha;
@@ -192,8 +192,8 @@ namespace OSF::Locomotion::Movement
 		{
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float inputMag = std::min(1.0f, std::hypot(a_moveX, a_moveY));
-			const float speedBefore = std::hypot(_vx, _vy);
+			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
+			const float speedBefore = FastHypot2D(_vx, _vy);
 
 			if (dt <= 1e-5f) {
 				out.velX = _vx;
@@ -238,7 +238,7 @@ namespace OSF::Locomotion::Movement
 
 				out.velX = _vx;
 				out.velY = _vy;
-				out.speed = std::hypot(_vx, _vy);
+				out.speed = FastHypot2D(_vx, _vy);
 				out.targetSpeed = 0.0f;
 				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
 				_prevYawVel = 0.0f;
@@ -264,7 +264,7 @@ namespace OSF::Locomotion::Movement
 			float vFwd = _vx * desX + _vy * desY;
 			float vLatX = _vx - desX * vFwd;
 			float vLatY = _vy - desY * vFwd;
-			const float vLatMag = std::hypot(vLatX, vLatY);
+			const float vLatMag = FastHypot2D(vLatX, vLatY);
 
 			// Detect straight-line 180-deg reversal (opposing momentum > ~117 deg at running/crouch speed).
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
@@ -398,7 +398,7 @@ namespace OSF::Locomotion::Movement
 
 			_vx = desX * vFwd + vLatX;
 			_vy = desY * vFwd + vLatY;
-			const float speedAfter = std::hypot(_vx, _vy);
+			const float speedAfter = FastHypot2D(_vx, _vy);
 
 			// 3. Compute UE 5.8 GASP-matched athletic facing angular velocity (rad/s):
 			//    - Deterministic turn sign near +-180 deg (commits cleanly to one side).
@@ -525,7 +525,7 @@ namespace OSF::Locomotion::Movement
 
 		[[nodiscard]] float VelX() const noexcept { return _vx; }
 		[[nodiscard]] float VelY() const noexcept { return _vy; }
-		[[nodiscard]] float Speed() const noexcept { return std::hypot(_vx, _vy); }
+		[[nodiscard]] float Speed() const noexcept { return FastHypot2D(_vx, _vy); }
 		[[nodiscard]] bool  InReversalPivot() const noexcept { return _inReversalPivot; }
 		[[nodiscard]] float CommittedTurnSign() const noexcept { return _inReversalPivot ? _turnSign : 0.0f; }
 

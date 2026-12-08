@@ -216,36 +216,69 @@ namespace OSF::Locomotion::Matching
 			return false;
 		}
 
-		[[nodiscard]] static bool IsClipAllowedForQuery(
-			const ClipEntry&     a_clip,
-			const QueryFeatures& a_q,
-			bool                 a_isCurrentClip = false,
-			std::uint32_t        a_curFrame = 0) noexcept
+		struct QueryEvalContext
 		{
-			// Idle breaks and stationary stance transitions (Stand_to_Crouch / Crouch_to_Stand) are
-			// triggered exclusively from frame 0 by LocomotionDriver — never let raw feature search
-			// jump mid-clip into them or add search cost.
+			bool         activelyMoving = false;
+			bool         wantsWalk = false;
+			bool         wantsJogOrFaster = false;
+			bool         wantsSprint = false;
+			std::uint8_t desiredGait = 0u;
+			bool         sharpCut90 = false;
+			bool         sharpRev180 = false;
+			bool         cruisingForward = false;
+			bool         sprintSpeedTurn = false;
+			float        qDispX = 0.0f;
+			float        qDispY = 0.0f;
+			std::int8_t  predTurnDir = 0;
+
+			[[nodiscard]] static QueryEvalContext Build(const QueryFeatures& a_q) noexcept
+			{
+				QueryEvalContext ctx{};
+				ctx.activelyMoving = a_q.desiredSpeedXY > 0.5f;
+				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
+				ctx.wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
+				ctx.wantsSprint = ctx.wantsJogOrFaster && a_q.sprintHeld;
+				ctx.desiredGait = !ctx.activelyMoving ? 0u : (ctx.wantsWalk ? 1u : (ctx.wantsSprint ? 3u : 2u));
+				ctx.sharpCut90 = (!a_q.inReversal && a_q.sustainedCut90);
+				ctx.sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
+				ctx.cruisingForward = ctx.activelyMoving && !a_q.inReversal && !ctx.sharpCut90 &&
+				                      a_q.turnAngleRad < 1.15f &&
+				                      ((ctx.wantsWalk || a_q.isCrouching) ? (a_q.smoothedSpeedXY >= 0.90f) : (a_q.smoothedSpeedXY >= 2.3f));
+				ctx.sprintSpeedTurn = ctx.wantsSprint && a_q.actualSpeedXY >= 2.20f;
+				ctx.qDispX = a_q.trajPosXY[3][0] - a_q.trajPosXY[2][0];
+				ctx.qDispY = a_q.trajPosXY[3][1] - a_q.trajPosXY[2][1];
+				const float predSin = (std::abs(a_q.trajDirXY[1][0]) > 0.15f)
+					? a_q.trajDirXY[1][0]
+					: a_q.trajDirXY[2][0];
+				if (std::abs(predSin) > 0.15f) {
+					ctx.predTurnDir = (predSin > 0.0f) ? 1 : -1;
+				}
+				return ctx;
+			}
+		};
+
+		[[nodiscard]] static bool IsClipAllowedForQueryCtx(
+			const ClipEntry&        a_clip,
+			const QueryFeatures&    a_q,
+			const QueryEvalContext& a_ctx,
+			bool                    a_isCurrentClip = false,
+			std::uint32_t           a_curFrame = 0) noexcept
+		{
 			if (a_clip.isIdleBreak || a_clip.isStanceTransition) {
 				return false;
 			}
-			// Strict stance isolation: standing queries never see crouch clips, and crouch queries
-			// never see standing clips!
 			if (a_clip.isCrouch != a_q.isCrouching) {
 				return false;
 			}
 
-			// UE5 GASP Chooser-style phase & gait gating across Walk, Run, Sprint, Crouch, and Transitions:
-			const bool activelyMoving = a_q.desiredSpeedXY > 0.5f;
-			const bool wantsWalk = !a_q.isCrouching && activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
-			const bool wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
-			const bool wantsSprint = wantsJogOrFaster && a_q.sprintHeld;
-			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
-
-			const bool sharpCut90 = (!a_q.inReversal && a_q.sustainedCut90);
-			const bool sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
-			const bool cruisingForward = activelyMoving && !a_q.inReversal && !sharpCut90 &&
-			                             a_q.turnAngleRad < 1.15f &&
-			                             ((wantsWalk || a_q.isCrouching) ? (a_q.smoothedSpeedXY >= 0.90f) : (a_q.smoothedSpeedXY >= 2.3f));
+			const bool activelyMoving = a_ctx.activelyMoving;
+			const bool wantsWalk = a_ctx.wantsWalk;
+			const bool wantsJogOrFaster = a_ctx.wantsJogOrFaster;
+			const bool wantsSprint = a_ctx.wantsSprint;
+			const std::uint8_t desiredGait = a_ctx.desiredGait;
+			const bool sharpCut90 = a_ctx.sharpCut90;
+			const bool sharpRev180 = a_ctx.sharpRev180;
+			const bool cruisingForward = a_ctx.cruisingForward;
 
 			// 1. Gait Transitions (Walk <-> Run <-> Sprint):
 			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band!
@@ -420,6 +453,15 @@ namespace OSF::Locomotion::Matching
 			return true;
 		}
 
+		[[nodiscard]] static bool IsClipAllowedForQuery(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			bool                 a_isCurrentClip = false,
+			std::uint32_t        a_curFrame = 0) noexcept
+		{
+			return IsClipAllowedForQueryCtx(a_clip, a_q, QueryEvalContext::Build(a_q), a_isCurrentClip, a_curFrame);
+		}
+
 		[[nodiscard]] static MatchResult Search(
 			const MotionDatabase& a_db,
 			const QueryFeatures&  a_query,
@@ -436,6 +478,7 @@ namespace OSF::Locomotion::Matching
 			float bestCost = std::numeric_limits<float>::infinity();
 			std::uint32_t currentGlobal = UINT32_MAX;
 			float currentCost = std::numeric_limits<float>::infinity();
+			const QueryEvalContext qCtx = QueryEvalContext::Build(a_query);
 
 			if (a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < a_db.clips.size()) {
 				const auto& clip = a_db.clips[static_cast<std::size_t>(a_currentClip)];
@@ -444,7 +487,7 @@ namespace OSF::Locomotion::Matching
 				const bool nearEnd = !clip.isLoop &&
 				                     (clampedF + a_w.nonLoopEndMarginFrames >= clip.frameCount);
 				const bool stillAllowed =
-					IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/true, clampedF) &&
+					IsClipAllowedForQueryCtx(clip, a_query, qCtx, /*a_isCurrentClip=*/true, clampedF) &&
 					!IsTurn180Cancelled(clip, a_query, clampedF);
 
 				if (!nearEnd && stillAllowed) {
@@ -537,7 +580,7 @@ namespace OSF::Locomotion::Matching
 
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
-				if (!IsClipAllowedForQuery(clip, a_query, /*a_isCurrentClip=*/false, 0u)) {
+				if (!IsClipAllowedForQueryCtx(clip, a_query, qCtx, /*a_isCurrentClip=*/false, 0u)) {
 					continue;
 				}
 				if (currentIsLockedTurn180 && !a_forceImmediateSwitch &&
@@ -628,24 +671,109 @@ namespace OSF::Locomotion::Matching
 					endExclusive = std::min<std::uint32_t>(endExclusive, tEnd + 1u);
 				}
 
-				// Mild bonus for Gait Transition clips when eligible (fromGait matches actual speed &
-				// toGait matches desired gait) so explicit Walk<->Run<->Sprint push-offs visibly play
-				// instead of skipping straight to the target Loop_F.
+				// Hoist all clip-constant scoring weights and base penalties outside the per-frame loop.
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
-
 				const bool isTurn180Entry = clip.isTurn && clip.isTurn180 && (static_cast<std::int32_t>(c) != a_currentClip);
 				const bool isStopEntry = clip.isStop && (static_cast<std::int32_t>(c) != a_currentClip) && (a_query.desiredSpeedXY < 0.15f);
+				const bool revEntry = isTurn180Entry && qCtx.sharpRev180;
+
+				const float tpScale = revEntry ? 0.35f : (isStopEntry ? 0.50f : 1.0f);
+				const bool  useTrajDir = !revEntry;
+				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 2.5f : 1.0f);
+				const float fvScale = revEntry ? 2.0f : 1.0f;
+
+				const float wTp0 = a_w.trajPos[0] * tpScale;
+				const float wTp1 = a_w.trajPos[1] * tpScale;
+				const float wTp2 = a_w.trajPos[2] * tpScale;
+				const float wTp3 = a_w.trajPos[3] * tpScale;
+				const float wFd = a_w.futureDisp * tpScale;
+				const float wFp = a_w.footPos * fpScale;
+				const float wFv = a_w.footVel * fvScale;
+				const float wHv = a_w.hipsVel;
+				const float wRs = a_w.rootSpeed;
+
+				float clipBasePenalty = 0.0f;
+				if (revEntry && clip.turnDir != 0 && qCtx.predTurnDir != 0 && clip.turnDir != qCtx.predTurnDir) {
+					clipBasePenalty += 8.0f;
+				}
+				if (a_query.desiredSpeedXY < 0.15f) {
+					if (a_query.smoothedSpeedXY < 0.30f && !clip.isLoop) {
+						clipBasePenalty += a_w.stationaryNonLoopPenalty;
+					} else if (a_query.smoothedSpeedXY >= 0.45f && clip.isLoop) {
+						clipBasePenalty += a_w.stoppingLoopPenalty;
+					}
+				} else if (!clip.isLoop) {
+					clipBasePenalty += 0.35f;
+				}
+
+				const bool checkSelfSkip = (static_cast<std::int32_t>(c) == a_currentClip);
+				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
 
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
-					if (static_cast<std::int32_t>(c) == a_currentClip &&
+					if (checkSelfSkip &&
 						std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
 						continue;
 					}
-					const std::uint32_t g = clip.startFrameIndex + f;
-					const float cost = std::max(0.0f, ScoreFrame(
-						a_db.frames[g], a_query, a_w, clip.isLoop,
-						isTurn180Entry, clip.turnDir, isStopEntry) + transitionBias);
+					const MmdbFrame& cand = clipFrames[f];
+
+					// Exact trajectory + speed partial cost first: all remaining foot/hips terms are >= 0,
+					// so rejecting when partial + transitionBias >= bestCost is 100% mathematically exact!
+					float partial = clipBasePenalty;
+					{
+						const float px0 = cand.trajPosXY[0][0] - a_query.trajPosXY[0][0];
+						const float py0 = cand.trajPosXY[0][1] - a_query.trajPosXY[0][1];
+						const float px1 = cand.trajPosXY[1][0] - a_query.trajPosXY[1][0];
+						const float py1 = cand.trajPosXY[1][1] - a_query.trajPosXY[1][1];
+						const float px2 = cand.trajPosXY[2][0] - a_query.trajPosXY[2][0];
+						const float py2 = cand.trajPosXY[2][1] - a_query.trajPosXY[2][1];
+						const float px3 = cand.trajPosXY[3][0] - a_query.trajPosXY[3][0];
+						const float py3 = cand.trajPosXY[3][1] - a_query.trajPosXY[3][1];
+						partial += wTp0 * (px0 * px0 + py0 * py0)
+						         + wTp1 * (px1 * px1 + py1 * py1)
+						         + wTp2 * (px2 * px2 + py2 * py2)
+						         + wTp3 * (px3 * px3 + py3 * py3);
+					}
+					if (useTrajDir) {
+						const float dx0 = cand.trajDirXY[0][0] - a_query.trajDirXY[0][0];
+						const float dy0 = cand.trajDirXY[0][1] - a_query.trajDirXY[0][1];
+						const float dx1 = cand.trajDirXY[1][0] - a_query.trajDirXY[1][0];
+						const float dy1 = cand.trajDirXY[1][1] - a_query.trajDirXY[1][1];
+						const float dx2 = cand.trajDirXY[2][0] - a_query.trajDirXY[2][0];
+						const float dy2 = cand.trajDirXY[2][1] - a_query.trajDirXY[2][1];
+						const float dx3 = cand.trajDirXY[3][0] - a_query.trajDirXY[3][0];
+						const float dy3 = cand.trajDirXY[3][1] - a_query.trajDirXY[3][1];
+						partial += a_w.trajDir[0] * (dx0 * dx0 + dy0 * dy0)
+						         + a_w.trajDir[1] * (dx1 * dx1 + dy1 * dy1)
+						         + a_w.trajDir[2] * (dx2 * dx2 + dy2 * dy2)
+						         + a_w.trajDir[3] * (dx3 * dx3 + dy3 * dy3);
+					}
+					{
+						const float ddx = (cand.trajPosXY[3][0] - cand.trajPosXY[2][0]) - qCtx.qDispX;
+						const float ddy = (cand.trajPosXY[3][1] - cand.trajPosXY[2][1]) - qCtx.qDispY;
+						partial += wFd * (ddx * ddx + ddy * ddy);
+					}
+					{
+						const float spdErr = cand.rootSpeedXY - a_query.smoothedSpeedXY;
+						partial += wRs * (spdErr * spdErr);
+					}
+
+					if (partial + transitionBias >= bestCost) {
+						continue;
+					}
+
+					auto sq3 = [](const float a[3], const float b[3]) noexcept {
+						const float dx = a[0] - b[0];
+						const float dy = a[1] - b[1];
+						const float dz = a[2] - b[2];
+						return dx * dx + dy * dy + dz * dz;
+					};
+					partial += wFp * (sq3(cand.lFootLocal, a_query.lFootLocal) + sq3(cand.rFootLocal, a_query.rFootLocal));
+					partial += wFv * (sq3(cand.lFootVel, a_query.lFootVel) + sq3(cand.rFootVel, a_query.rFootVel));
+					partial += wHv * sq3(cand.hipsVel, a_query.hipsVel);
+
+					const float cost = std::max(0.0f, partial + transitionBias);
 					if (cost < bestCost) {
+						const std::uint32_t g = clip.startFrameIndex + f;
 						bestCost = cost;
 						best.clipIndex = static_cast<std::uint16_t>(c);
 						best.localFrame = static_cast<std::uint16_t>(f);

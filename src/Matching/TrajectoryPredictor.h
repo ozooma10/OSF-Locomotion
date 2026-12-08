@@ -85,11 +85,13 @@ namespace OSF::Locomotion::Matching
 			_sharpCutSinceSec = -1.0;
 			_sharpCutSign = 0.0f;
 			_sharpCutPeakRad = 0.0f;
+			_pendingRollout = {};
 		}
 
-		// Record current frame's capsule world position & visual heading (OffsetRootBone world heading),
-		// and build actor-local trajectory aligned with UE 5.8 GASP's straight-line Mover dynamics.
-		void UpdateAndPredict(
+		// Updates capsule history, smoothed velocity, sustained 90-deg cut latch, and scalar query fields
+		// (runs every frame at low cost). Call PredictFuture() afterward only when a motion-matching search
+		// or Turn_180 cancellation check actually needs the 36-substep future trajectory rollout.
+		void UpdateHistory(
 			double         a_timeSec,
 			float          a_capX,
 			float          a_capY,
@@ -109,7 +111,7 @@ namespace OSF::Locomotion::Matching
 			if (_count > 0) {
 				const auto& prev = At(0);
 				const double dt = a_timeSec - prev.t;
-				const float  dist = std::hypot(a_capX - prev.x, a_capY - prev.y);
+				const float  dist = FastHypot(a_capX - prev.x, a_capY - prev.y);
 				if (dt < -0.05 || dt > 1.0 || dist > 2.5f) {
 					Reset();
 				}
@@ -117,22 +119,19 @@ namespace OSF::Locomotion::Matching
 
 			Push({ a_timeSec, a_capX, a_capY, a_headingRad });
 
-			// Compute jitter-free physical capsule velocity over a rolling ~80ms window.
+			// Compute jitter-free physical capsule velocity over a rolling ~55ms window.
 			Sample pastVel = SamplePast(a_timeSec - a_cfg.velWindowSec);
 			const double velDt = a_timeSec - pastVel.t;
 			if (velDt > 0.01) {
 				_velX = static_cast<float>((a_capX - pastVel.x) / velDt);
 				_velY = static_cast<float>((a_capY - pastVel.y) / velDt);
-				_speedXY = std::hypot(_velX, _velY);
+				_speedXY = FastHypot(_velX, _velY);
 			} else {
 				_velX = 0.0f;
 				_velY = 0.0f;
 				_speedXY = 0.0f;
 			}
 
-			// Smoothly scale trajectory positions/speeds into M_Relaxed mocap speed space so
-			// releasing Shift while stopping from 6.35 m/s sprint never creates a discontinuous jump
-			// and Sprint_Stop_F (5.85 -> 0 m/s) matches 1:1!
 			const bool effSprint = a_sprintHeld && !a_isCrouching;
 			const float sprintScale = a_cfg.sprintClipSpeedMps / std::max(a_cfg.sprintSpeedMps, 0.1f);
 			const float jogScale = a_cfg.jogClipSpeedMps / std::max(a_cfg.jogSpeedMps, 0.1f);
@@ -152,28 +151,8 @@ namespace OSF::Locomotion::Matching
 				mocapScale = jogScale + (sprintScale - jogScale) * tSpr;
 			}
 
-			const float cosH = std::cos(a_headingRad);
-			const float sinH = std::sin(a_headingRad);
-			const auto  worldDeltaToLocal = [cosH, sinH](float dx, float dy, float& outX, float& outY) noexcept {
-				outX = dx * cosH - dy * sinH;
-				outY = dx * sinH + dy * cosH;
-			};
-
-			// 1. Past trajectory point (-0.2s) from recorded capsule history (in mocap-speed scale).
-			const Sample past02 = SamplePast(a_timeSec + kTrajOffsetsSec[0]);
-			worldDeltaToLocal(
-				(past02.x - a_capX) * mocapScale,
-				(past02.y - a_capY) * mocapScale,
-				a_ioQuery.trajPosXY[0][0],
-				a_ioQuery.trajPosXY[0][1]);
-			{
-				const float pFwdX = std::sin(past02.heading);
-				const float pFwdY = std::cos(past02.heading);
-				worldDeltaToLocal(pFwdX, pFwdY, a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
-			}
-
-			// 2. Desired world velocity (mocap-space) from live input + camera yaw.
-			const float mag = std::min(1.0f, std::hypot(a_moveX, a_moveY));
+			// Desired world velocity (mocap-space) from live input + camera yaw.
+			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
 			float targetClipSpeed = 0.0f;
 			if (mag > 0.08f) {
 				const float maxClipSpd = a_isCrouching ? a_cfg.crouchClipSpeedMps :
@@ -187,8 +166,9 @@ namespace OSF::Locomotion::Matching
 			float desDirY = 0.0f;
 			float desiredWorldYaw = a_headingRad;
 			if (mag > 0.08f) {
-				const float nx = a_moveX / mag;
-				const float ny = a_moveY / mag;
+				const float invMag = 1.0f / mag;
+				const float nx = a_moveX * invMag;
+				const float ny = a_moveY * invMag;
 				desDirX = nx * cosC + ny * sinC;
 				desDirY = -nx * sinC + ny * cosC;
 				desiredWorldYaw = std::atan2(desDirX, desDirY);
@@ -213,8 +193,6 @@ namespace OSF::Locomotion::Matching
 			};
 
 			if (std::abs(a_committedTurnSign) > 0.5f) {
-				// Adopt SmoothMover's exact committed reversal sign directly so Turn_180 clip direction
-				// and capsule rotation can NEVER disagree (even after a stale pre-reversal key tap!).
 				_lastTurnSign = (a_committedTurnSign >= 0.0f) ? 1.0f : -1.0f;
 			} else if (mag > 0.08f) {
 				const float initErr = wrapPi(desiredWorldYaw - a_headingRad);
@@ -228,15 +206,6 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			// Track deliberate sharp 90-deg cuts across keyboard (including W->W+D->D overlaps and
-			// mouse-assisted turns), stick sweeps, and fast mouse flicks, while keeping smooth curves
-			// (<= 240 deg/s S-weaves), 45-deg diagonals, 50ms taps, and 100ms W+D->W+A counter-taps clean:
-			//   - Sprint momentum is 50% higher than jog, so cuts >= 62 deg (1.08 rad) enter tracking
-			//     (vs >= 80 deg / 1.40 rad in jog/walk).
-			//   - Resets only if the player reverses turn sign or straightens out below keepAngle —
-			//     turning camera/stick FURTHER in the same direction never cancels an active cut!
-			//   - Sharp cuts (>= 78 deg) latch in 65ms (Sprint) / 75ms (Jog/Walk); medium-sharp Sprint
-			//     cuts (62..78 deg) require 105ms so brief 100ms W+D->W+A counter-taps never stumble.
 			bool sustainedCut90 = false;
 			const bool slowGait = a_walkMode || a_isCrouching;
 			const float minCutSpeed = slowGait ? 0.85f : 1.0f;
@@ -244,8 +213,8 @@ namespace OSF::Locomotion::Matching
 				const float velYaw = std::atan2(_velX, _velY);
 				const float signedTurnCw = wrapPi(desiredWorldYaw - velYaw);
 				const float turnSign = (signedTurnCw >= 0.0f) ? 1.0f : -1.0f;
-				const float startAngle = effSprint ? 1.08f : 1.40f;   // 62 deg Sprint, 80 deg Jog/Walk/Crouch
-				const float keepAngle = slowGait ? 0.70f : 0.85f;     // 40 deg Walk/Crouch, 49 deg Jog/Sprint
+				const float startAngle = effSprint ? 1.08f : 1.40f;
+				const float keepAngle = slowGait ? 0.70f : 0.85f;
 				const float minEntrySpeed = slowGait ? 0.90f : 1.40f;
 				if (_sharpCutSinceSec < 0.0) {
 					if (_speedXY > minEntrySpeed && turnAngleRad >= startAngle) {
@@ -272,105 +241,22 @@ namespace OSF::Locomotion::Matching
 				_sharpCutPeakRad = 0.0f;
 			}
 
-			// 3. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps using the EXACT
-			//    SmoothMover 2D physics law (scaled into mocap speed space) so predicted starts,
-			//    90-deg arcs, 180-deg straight-line reversals, and stops match actual future motion 1:1!
-			constexpr float kStep = 1.0f / 60.0f;
-			const float     startAccelMps2 = a_cfg.maxStartAccelMps2 * mocapScale;
-			const float     exitAccelMps2 = a_cfg.maxExitAccelMps2 * mocapScale;
-			const float     latMaxDecelMps2 = a_cfg.maxLateralDecelMps2 * mocapScale;
-			const float     revBrakeDecelMps2 = a_cfg.reversalBrakeDecelMps2 * mocapScale;
-			const float     stopLinearDecelMps2 = a_cfg.stopLinearDecelMps2 * mocapScale;
-			const float     normalTurnRate = effSprint ? a_cfg.sprintTurnRateRadS : a_cfg.jogTurnRateRadS;
-
-			float simX = 0.0f;  // relative to a_capX/Y in mocap-scaled world meters
-			float simY = 0.0f;
-			float simVx = _velX * mocapScale;
-			float simVy = _velY * mocapScale;
-			float simHeading = a_headingRad;
-
-			float simT = 0.0f;
-			for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
-				const float targetT = kTrajOffsetsSec[s];
-				while (simT + 1e-4f < targetT) {
-					const float dt = std::min(kStep, targetT - simT);
-					if (targetClipSpeed <= 0.10f) {
-						const float sp = std::hypot(simVx, simVy);
-						if (sp > 0.05f) {
-							const float decel = sp * a_cfg.stopDragRate + stopLinearDecelMps2;
-							const float newSp = std::max(0.0f, sp - decel * dt);
-							const float sc = newSp / sp;
-							simVx *= sc;
-							simVy *= sc;
-						} else {
-							simVx = 0.0f;
-							simVy = 0.0f;
-						}
-					} else {
-						float vFwd = simVx * desDirX + simVy * desDirY;
-						float vLatX = simVx - desDirX * vFwd;
-						float vLatY = simVy - desDirY * vFwd;
-						const float vLatMag = std::hypot(vLatX, vLatY);
-						if (vLatMag > 1e-4f) {
-							const float expDrop = vLatMag * (1.0f - std::exp(-a_cfg.lateralFrictionRate * dt));
-							const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecelMps2 * dt));
-							const float sc = newLat / vLatMag;
-							vLatX *= sc;
-							vLatY *= sc;
-						} else {
-							vLatX = 0.0f;
-							vLatY = 0.0f;
-						}
-						if (vFwd < -0.05f) {
-							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * mocapScale) * 1.4f;
-							vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
-						} else if (vFwd < targetClipSpeed) {
-							float rawDv = (targetClipSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
-							float maxA = (reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
-							if (reversingNow) {
-								const float absFaceErr = std::abs(wrapPi(desiredWorldYaw - simHeading));
-								const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
-								rawDv *= faceAlign;
-								maxA *= faceAlign;
-							}
-							vFwd = std::min(targetClipSpeed, vFwd + std::min(rawDv, maxA * dt));
-						} else if (vFwd > targetClipSpeed) {
-							const float decel = (vFwd - targetClipSpeed) * a_cfg.stopDragRate + stopLinearDecelMps2 * 0.7f;
-							vFwd = std::max(targetClipSpeed, vFwd - decel * dt);
-						}
-						simVx = desDirX * vFwd + vLatX;
-						simVy = desDirY * vFwd + vLatY;
-					}
-
-					simX += simVx * dt;
-					simY += simVy * dt;
-					if (targetClipSpeed > 0.25f) {
-						const float sp = std::hypot(simVx, simVy);
-						const float simVelDot = (sp > 0.25f) ? ((simVx * desDirX + simVy * desDirY) / sp) : 1.0f;
-						float err = wrapPi(desiredWorldYaw - simHeading);
-						if (std::abs(err) > kPi - 0.12f) {
-							err = std::copysign(std::abs(err), _lastTurnSign);
-						} else if (reversingNow && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
-							err += _lastTurnSign * kTwoPi;
-						}
-						// Match SmoothMover reversal turn curve:
-						// ~3.6 rad/s while braking to apex, ~7.6 rad/s athletic apex pivot, preset rate normal.
-						float turnRate = normalTurnRate;
-						if (reversingNow) {
-							turnRate = (simVelDot < -0.1f && sp > 0.45f * mocapScale)
-								? a_cfg.brakeTurnRateRadS
-								: a_cfg.exitTurnRateRadS;
-						}
-						const float maxStep = turnRate * dt;
-						simHeading += std::clamp(err * std::min(1.0f, dt * a_cfg.yawGain), -maxStep, maxStep);
-					}
-					simT += dt;
-				}
-				worldDeltaToLocal(simX, simY,
-					a_ioQuery.trajPosXY[s][0], a_ioQuery.trajPosXY[s][1]);
-				worldDeltaToLocal(std::sin(simHeading), std::cos(simHeading),
-					a_ioQuery.trajDirXY[s][0], a_ioQuery.trajDirXY[s][1]);
-			}
+			// Cache lightweight parameters for deferred PredictFuture() rollout.
+			_pendingRollout = {
+				.timeSec = a_timeSec,
+				.capX = a_capX,
+				.capY = a_capY,
+				.headingRad = a_headingRad,
+				.mocapScale = mocapScale,
+				.targetClipSpeed = targetClipSpeed,
+				.desDirX = desDirX,
+				.desDirY = desDirY,
+				.desiredWorldYaw = desiredWorldYaw,
+				.effSprint = effSprint,
+				.reversingNow = reversingNow,
+				.cfg = a_cfg,
+				.valid = true,
+			};
 
 			a_ioQuery.smoothedSpeedXY = curClipSpeed;
 			a_ioQuery.actualSpeedXY = _speedXY;
@@ -385,11 +271,198 @@ namespace OSF::Locomotion::Matching
 			_wasReversing = reversingNow;
 		}
 
+		// Populates past (-0.2s) and future (+0.2s, +0.4s, +0.6s) trajectory points on a_ioQuery
+		// using the exact SmoothMover 2D physics law (hoisting loop-invariant exp() evaluations).
+		void PredictFuture(QueryFeatures& a_ioQuery) const noexcept
+		{
+			if (!_pendingRollout.valid) {
+				return;
+			}
+			const auto& p = _pendingRollout;
+			const auto& a_cfg = p.cfg;
+			const float cosH = std::cos(p.headingRad);
+			const float sinH = std::sin(p.headingRad);
+			const auto  worldDeltaToLocal = [cosH, sinH](float dx, float dy, float& outX, float& outY) noexcept {
+				outX = dx * cosH - dy * sinH;
+				outY = dx * sinH + dy * cosH;
+			};
+
+			// 1. Past trajectory point (-0.2s) from recorded capsule history (in mocap-speed scale).
+			const Sample past02 = SamplePast(p.timeSec + kTrajOffsetsSec[0]);
+			worldDeltaToLocal(
+				(past02.x - p.capX) * p.mocapScale,
+				(past02.y - p.capY) * p.mocapScale,
+				a_ioQuery.trajPosXY[0][0],
+				a_ioQuery.trajPosXY[0][1]);
+			{
+				const float pFwdX = std::sin(past02.heading);
+				const float pFwdY = std::cos(past02.heading);
+				worldDeltaToLocal(pFwdX, pFwdY, a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
+			}
+
+			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps.
+			constexpr float kPi = 3.14159265358979323846f;
+			constexpr float kTwoPi = 6.28318530717958647692f;
+			auto wrapPi = [](float a) noexcept {
+				float r = std::fmod(a + kPi, kTwoPi);
+				if (r < 0.0f) r += kTwoPi;
+				return r - kPi;
+			};
+
+			constexpr float kStep = 1.0f / 60.0f;
+			const float     startAccelMps2 = a_cfg.maxStartAccelMps2 * p.mocapScale;
+			const float     exitAccelMps2 = a_cfg.maxExitAccelMps2 * p.mocapScale;
+			const float     latMaxDecelMps2 = a_cfg.maxLateralDecelMps2 * p.mocapScale;
+			const float     revBrakeDecelMps2 = a_cfg.reversalBrakeDecelMps2 * p.mocapScale;
+			const float     stopLinearDecelMps2 = a_cfg.stopLinearDecelMps2 * p.mocapScale;
+			const float     normalTurnRate = p.effSprint ? a_cfg.sprintTurnRateRadS : a_cfg.jogTurnRateRadS;
+			// Hoist exp() invariants outside the 36-substep loop (saves 72 exp() calls per rollout!).
+			const float     latExpFullStep = 1.0f - std::exp(-a_cfg.lateralFrictionRate * kStep);
+			const float     accExpFullStep = 1.0f - std::exp(-a_cfg.accelRate * kStep);
+
+			float simX = 0.0f;
+			float simY = 0.0f;
+			float simVx = _velX * p.mocapScale;
+			float simVy = _velY * p.mocapScale;
+			float simHeading = p.headingRad;
+
+			float simT = 0.0f;
+			for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
+				const float targetT = kTrajOffsetsSec[s];
+				while (simT + 1e-4f < targetT) {
+					const float dt = std::min(kStep, targetT - simT);
+					const bool  fullStep = (std::abs(dt - kStep) < 1e-5f);
+					if (p.targetClipSpeed <= 0.10f) {
+						const float sp = FastHypot(simVx, simVy);
+						if (sp > 0.05f) {
+							const float decel = sp * a_cfg.stopDragRate + stopLinearDecelMps2;
+							const float newSp = std::max(0.0f, sp - decel * dt);
+							const float sc = newSp / sp;
+							simVx *= sc;
+							simVy *= sc;
+						} else {
+							simVx = 0.0f;
+							simVy = 0.0f;
+						}
+					} else {
+						float vFwd = simVx * p.desDirX + simVy * p.desDirY;
+						float vLatX = simVx - p.desDirX * vFwd;
+						float vLatY = simVy - p.desDirY * vFwd;
+						const float vLatMag = FastHypot(vLatX, vLatY);
+						if (vLatMag > 1e-4f) {
+							const float latExp = fullStep ? latExpFullStep : (1.0f - std::exp(-a_cfg.lateralFrictionRate * dt));
+							const float expDrop = vLatMag * latExp;
+							const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecelMps2 * dt));
+							const float sc = newLat / vLatMag;
+							vLatX *= sc;
+							vLatY *= sc;
+						} else {
+							vLatX = 0.0f;
+							vLatY = 0.0f;
+						}
+						if (vFwd < -0.05f) {
+							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * p.mocapScale) * 1.4f;
+							vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
+						} else if (vFwd < p.targetClipSpeed) {
+							const float accExp = fullStep ? accExpFullStep : (1.0f - std::exp(-a_cfg.accelRate * dt));
+							float rawDv = (p.targetClipSpeed - vFwd) * accExp;
+							float maxA = (p.reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
+							if (p.reversingNow) {
+								const float absFaceErr = std::abs(wrapPi(p.desiredWorldYaw - simHeading));
+								const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
+								rawDv *= faceAlign;
+								maxA *= faceAlign;
+							}
+							vFwd = std::min(p.targetClipSpeed, vFwd + std::min(rawDv, maxA * dt));
+						} else if (vFwd > p.targetClipSpeed) {
+							const float decel = (vFwd - p.targetClipSpeed) * a_cfg.stopDragRate + stopLinearDecelMps2 * 0.7f;
+							vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
+						}
+						simVx = p.desDirX * vFwd + vLatX;
+						simVy = p.desDirY * vFwd + vLatY;
+					}
+
+					simX += simVx * dt;
+					simY += simVy * dt;
+					if (p.targetClipSpeed > 0.25f) {
+						const float sp = FastHypot(simVx, simVy);
+						const float simVelDot = (sp > 0.25f) ? ((simVx * p.desDirX + simVy * p.desDirY) / sp) : 1.0f;
+						float err = wrapPi(p.desiredWorldYaw - simHeading);
+						if (std::abs(err) > kPi - 0.12f) {
+							err = std::copysign(std::abs(err), _lastTurnSign);
+						} else if (p.reversingNow && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
+							err += _lastTurnSign * kTwoPi;
+						}
+						float turnRate = normalTurnRate;
+						if (p.reversingNow) {
+							turnRate = (simVelDot < -0.1f && sp > 0.45f * p.mocapScale)
+								? a_cfg.brakeTurnRateRadS
+								: a_cfg.exitTurnRateRadS;
+						}
+						const float maxStep = turnRate * dt;
+						simHeading += std::clamp(err * std::min(1.0f, dt * a_cfg.yawGain), -maxStep, maxStep);
+					}
+					simT += dt;
+				}
+				worldDeltaToLocal(simX, simY,
+					a_ioQuery.trajPosXY[s][0], a_ioQuery.trajPosXY[s][1]);
+				worldDeltaToLocal(std::sin(simHeading), std::cos(simHeading),
+					a_ioQuery.trajDirXY[s][0], a_ioQuery.trajDirXY[s][1]);
+			}
+		}
+
+		// Record current frame's capsule world position & visual heading (OffsetRootBone world heading),
+		// and build actor-local trajectory aligned with UE 5.8 GASP's straight-line Mover dynamics.
+		void UpdateAndPredict(
+			double         a_timeSec,
+			float          a_capX,
+			float          a_capY,
+			float          a_headingRad,
+			float          a_camYawRad,
+			float          a_moveX,
+			float          a_moveY,
+			bool           a_sprintHeld,
+			bool           a_walkMode,
+			QueryFeatures& a_ioQuery,
+			const Config&  a_cfg = {},
+			bool           a_inReversalHint = false,
+			bool           a_isCrouching = false,
+			float          a_committedTurnSign = 0.0f) noexcept
+		{
+			UpdateHistory(
+				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
+				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
+				a_cfg, a_inReversalHint, a_isCrouching, a_committedTurnSign);
+			PredictFuture(a_ioQuery);
+		}
+
 		[[nodiscard]] float SmoothedVelX() const noexcept { return _velX; }
 		[[nodiscard]] float SmoothedVelY() const noexcept { return _velY; }
 		[[nodiscard]] float SmoothedSpeedXY() const noexcept { return _speedXY; }
 
 	private:
+		[[nodiscard]] static float FastHypot(float a_x, float a_y) noexcept
+		{
+			return std::sqrt(a_x * a_x + a_y * a_y);
+		}
+
+		struct PendingRollout
+		{
+			double timeSec = 0.0;
+			float  capX = 0.0f;
+			float  capY = 0.0f;
+			float  headingRad = 0.0f;
+			float  mocapScale = 1.0f;
+			float  targetClipSpeed = 0.0f;
+			float  desDirX = 0.0f;
+			float  desDirY = 0.0f;
+			float  desiredWorldYaw = 0.0f;
+			bool   effSprint = false;
+			bool   reversingNow = false;
+			Config cfg{};
+			bool   valid = false;
+		};
+
 		struct Sample
 		{
 			double t = 0.0;
@@ -452,5 +525,6 @@ namespace OSF::Locomotion::Matching
 		double                        _sharpCutSinceSec = -1.0;
 		float                         _sharpCutSign = 0.0f;
 		float                         _sharpCutPeakRad = 0.0f;
+		PendingRollout                _pendingRollout{};
 	};
 }

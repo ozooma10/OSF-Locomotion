@@ -93,6 +93,8 @@ namespace OSF::Locomotion::Matching
 		// Turn direction for moving Turn clips: -1 = left (_L_), +1 = right (_R_), 0 = non-turn.
 		std::int8_t   turnDir = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
+		// Precomputed braking-apex local frame (minimum rootSpeedXY in central plant window).
+		std::uint32_t apexFrame = 0;
 
 		[[nodiscard]] float DurationSec() const noexcept
 		{
@@ -136,6 +138,9 @@ namespace OSF::Locomotion::Matching
 		// Reverse lookup from global frame index -> (clipIndex, localFrameIndex).
 		std::vector<std::uint16_t> frameClipIndex;
 		std::vector<std::uint16_t> frameLocalIndex;
+		// Precomputed O(1) suffix sum of remaining authored CCW yaw (rad) from frame f to clip end.
+		std::vector<float>         frameRemainingYawCcw;
+		bool                       hasPrecomputedMeta = false;
 
 		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
 
@@ -145,6 +150,8 @@ namespace OSF::Locomotion::Matching
 			frames.clear();
 			frameClipIndex.clear();
 			frameLocalIndex.clear();
+			frameRemainingYawCcw.clear();
+			hasPrecomputedMeta = false;
 			rootDir = a_mmdbPath.parent_path();
 
 			std::ifstream in(a_mmdbPath, std::ios::binary);
@@ -188,6 +195,7 @@ namespace OSF::Locomotion::Matching
 			clips.reserve(hdr.clipCount);
 			frameClipIndex.assign(hdr.totalFrameCount, 0);
 			frameLocalIndex.assign(hdr.totalFrameCount, 0);
+			frameRemainingYawCcw.assign(hdr.totalFrameCount, 0.0f);
 
 			for (std::uint32_t c = 0; c < hdr.clipCount; ++c) {
 				const auto& dc = diskClips[c];
@@ -231,6 +239,32 @@ namespace OSF::Locomotion::Matching
 				}
 				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
 				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);
+
+				// Precompute braking apex frame (central plant window min rootSpeedXY) for O(1) lookup.
+				if (e.frameCount >= 4u) {
+					const std::uint32_t lo = std::min<std::uint32_t>(10u, e.frameCount - 1u);
+					const std::uint32_t hi = (e.frameCount > 20u) ? (e.frameCount - 10u) : e.frameCount;
+					std::uint32_t bestF = lo;
+					float bestSpd = 1e9f;
+					for (std::uint32_t f = lo; f < hi; ++f) {
+						const float s = frames[e.startFrameIndex + f].rootSpeedXY;
+						if (s < bestSpd) {
+							bestSpd = s;
+							bestF = f;
+						}
+					}
+					e.apexFrame = bestF;
+				}
+
+				// Precompute O(1) suffix sum of remaining authored CCW yaw (rad) to clip end.
+				const float invFps = 1.0f / e.fps;
+				float yawSum = 0.0f;
+				frameRemainingYawCcw[e.startFrameIndex + e.frameCount - 1u] = 0.0f;
+				for (std::uint32_t f = e.frameCount - 1u; f-- > 0u;) {
+					yawSum += frames[e.startFrameIndex + f].rootYawRate * invFps;
+					frameRemainingYawCcw[e.startFrameIndex + f] = yawSum;
+				}
+
 				clips.push_back(std::move(e));
 
 				for (std::uint32_t f = 0; f < dc.frameCount; ++f) {
@@ -239,6 +273,7 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
+			hasPrecomputedMeta = true;
 			return true;
 		}
 	};

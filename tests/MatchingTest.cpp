@@ -1977,6 +1977,128 @@ namespace
 			}
 		}
 	}
+	void TestPhaseBOptimizationEquivalence()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			Check(false, "Phase B test failed to load holstered.mmdb");
+			return;
+		}
+		Check(db.hasPrecomputedMeta && db.frameRemainingYawCcw.size() == db.frames.size(),
+			"MotionDatabase precomputes apexFrame and remainingYawCcw suffix sums on load");
+
+		// 1. Verify O(1) precomputed ApexFrame & RemainingYawCcw match brute-force loop to < 1e-4 rad.
+		MotionDatabase bruteDb = db;
+		bruteDb.hasPrecomputedMeta = false;
+		for (std::size_t c = 0; c < db.clips.size(); ++c) {
+			const auto& clip = db.clips[c];
+			if (!clip.isTurn) continue;
+			Check(TurnPhaseMatcher::ApexFrame(db, clip) == TurnPhaseMatcher::ApexFrame(bruteDb, clip),
+				"Precomputed ApexFrame matches brute-force scan");
+			for (float frac : { 0.0f, 0.27f, 0.53f, 0.89f, 1.0f }) {
+				const float t = clip.DurationSec() * frac;
+				const float fastYaw = TurnPhaseMatcher::RemainingYawCcw(db, clip, t);
+				const float bruteYaw = TurnPhaseMatcher::RemainingYawCcw(bruteDb, clip, t);
+				Check(Near(fastYaw, bruteYaw, 1e-4f), "O(1) RemainingYawCcw matches brute-force loop");
+			}
+		}
+
+		// 2. Verify TrajectoryPredictor::UpdateHistory + PredictFuture == UpdateAndPredict bit-for-bit.
+		TrajectoryPredictor tpCombined, tpSplit;
+		QueryFeatures qCombined{}, qSplit{};
+		for (int i = 0; i < 30; ++i) {
+			const double t = i / 60.0;
+			const float x = static_cast<float>(0.8 * t);
+			const float y = static_cast<float>(3.5 * t);
+			tpCombined.UpdateAndPredict(t, x, y, 0.2f, 0.5f, 0.7f, 0.7f, false, false, qCombined);
+			tpSplit.UpdateHistory(t, x, y, 0.2f, 0.5f, 0.7f, 0.7f, false, false, qSplit);
+		}
+		tpSplit.PredictFuture(qSplit);
+		for (std::uint32_t s = 0; s < kMmdbTrajSamples; ++s) {
+			Check(Near(qCombined.trajPosXY[s][0], qSplit.trajPosXY[s][0], 1e-6f) &&
+			      Near(qCombined.trajPosXY[s][1], qSplit.trajPosXY[s][1], 1e-6f) &&
+			      Near(qCombined.trajDirXY[s][0], qSplit.trajDirXY[s][0], 1e-6f) &&
+			      Near(qCombined.trajDirXY[s][1], qSplit.trajDirXY[s][1], 1e-6f),
+				"Split UpdateHistory + PredictFuture matches UpdateAndPredict");
+		}
+
+		// 3. Verify hoisted + early-out MotionMatcher::Search matches brute-force ScoreFrame exact winner.
+		const MatchWeights w{};
+		const auto bruteWinner = [&](const QueryFeatures& a_q) -> MatchResult {
+			MatchResult best{};
+			float bestCost = std::numeric_limits<float>::infinity();
+			for (std::size_t c = 0; c < db.clips.size(); ++c) {
+				const auto& clip = db.clips[c];
+				if (!MotionMatcher::IsClipAllowedForQuery(clip, a_q, false, 0u)) continue;
+				std::uint32_t startInc = 0u;
+				std::uint32_t endExc = clip.isLoop
+					? clip.frameCount
+					: (clip.frameCount > w.nonLoopEntryMarginFrames ? clip.frameCount - w.nonLoopEntryMarginFrames : 1u);
+				if (clip.isStart) endExc = std::min<std::uint32_t>(endExc, 15u);
+				if (clip.isTurn) {
+					std::uint32_t ts = 22u, te = clip.isTurn180 ? 34u : 41u;
+					if (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) {
+						ts = 36u; te = clip.isTurn180 ? 46u : 57u;
+					} else if (clip.gait == ClipGait::kSprint) {
+						ts = clip.isTurn180 ? 17u : 18u; te = clip.isTurn180 ? 31u : 36u;
+					}
+					startInc = std::min<std::uint32_t>(ts, endExc > 0u ? endExc - 1u : 0u);
+					endExc = std::min<std::uint32_t>(endExc, te);
+				}
+				if (clip.isStop) {
+					const std::uint32_t ss = (clip.gait == ClipGait::kWalk) ? 34u : ((clip.gait == ClipGait::kSprint) ? 18u : 22u);
+					const std::uint32_t se = (clip.gait == ClipGait::kWalk) ? 55u : ((clip.gait == ClipGait::kSprint) ? 40u : 43u);
+					startInc = std::min<std::uint32_t>(ss, endExc > 0u ? endExc - 1u : 0u);
+					endExc = std::min<std::uint32_t>(endExc, se);
+				}
+				if (clip.isTransition) {
+					std::uint32_t ts = 24u, te = 42u, tx = 50u;
+					MotionMatcher::TransitionWindow(clip, ts, te, tx);
+					startInc = std::min<std::uint32_t>(ts, endExc > 0u ? endExc - 1u : 0u);
+					endExc = std::min<std::uint32_t>(endExc, te + 1u);
+				}
+				const float tBias = clip.isTransition ? -0.85f : 0.0f;
+				const bool isRev = clip.isTurn && clip.isTurn180;
+				const bool isStop = clip.isStop && (a_q.desiredSpeedXY < 0.15f);
+				for (std::uint32_t f = startInc; f < endExc; ++f) {
+					const std::uint32_t g = clip.startFrameIndex + f;
+					const float cost = std::max(0.0f, MotionMatcher::ScoreFrame(
+						db.frames[g], a_q, w, clip.isLoop, isRev, clip.turnDir, isStop) + tBias);
+					if (cost < bestCost) {
+						bestCost = cost;
+						best.clipIndex = static_cast<std::uint16_t>(c);
+						best.localFrame = static_cast<std::uint16_t>(f);
+						best.globalFrame = g;
+						best.cost = cost;
+					}
+				}
+			}
+			return best;
+		};
+
+		// Test steady jog, stop, and 180-deg reversal queries.
+		QueryFeatures qStop = qCombined;
+		qStop.desiredSpeedXY = 0.0f;
+		qStop.smoothedSpeedXY = 3.2f;
+		qStop.actualSpeedXY = 3.6f;
+
+		QueryFeatures qRev = qCombined;
+		qRev.inReversal = true;
+		qRev.turnAngleRad = 3.0f;
+		qRev.turnDirHint = -1;
+		qRev.smoothedSpeedXY = 3.5f;
+		qRev.actualSpeedXY = 4.0f;
+
+		for (const auto& q : { qCombined, qStop, qRev }) {
+			const auto fastRes = MotionMatcher::Search(db, q, -1, 0, true, w);
+			const auto refRes = bruteWinner(q);
+			Check(fastRes.clipIndex == refRes.clipIndex &&
+			      fastRes.localFrame == refRes.localFrame &&
+			      Near(fastRes.cost, refRes.cost, 1e-4f),
+				"Hoisted early-out MotionMatcher::Search matches brute-force ScoreFrame exactly");
+		}
+	}
 }
 
 int main()
@@ -1984,6 +2106,7 @@ int main()
 	TestQuatMatrixRoundTrip();
 	TestInertializerContinuityAndDecay();
 	TestDatabaseClipLoadAndMatching();
+	TestPhaseBOptimizationEquivalence();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

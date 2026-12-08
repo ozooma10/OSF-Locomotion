@@ -90,7 +90,9 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Wall-proximity safety attenuation: fade lag down when indoor collision pulls camera close.
-			const float camDist = std::hypot(a_rawCamPos.x - a_playerPos.x, a_rawCamPos.y - a_playerPos.y);
+			const float camDx = a_rawCamPos.x - a_playerPos.x;
+			const float camDy = a_rawCamPos.y - a_playerPos.y;
+			const float camDist = std::sqrt(camDx * camDx + camDy * camDy);
 			const float wallScale = std::clamp(
 				(camDist - a_cfg.wallFadeNearM) / std::max(0.1f, a_cfg.wallFadeFarM - a_cfg.wallFadeNearM),
 				0.0f, 1.0f);

@@ -172,16 +172,18 @@ namespace OSF::Locomotion::Animation
 	// Exact analytical 2-bone leg IK solver. Modifies Thigh, Calf, and Foot local rotations
 	// in a_ioPose so the ankle lands on a_targetAnkleLocal (clamped to anatomical reach)
 	// while preserving the animated knee bend plane and applying optional terrain slope ankle tilt.
+	// Optional a_preFk reuses an already-evaluated LegFkSnapshot to avoid redundant FK chains.
 	inline bool SolveTwoBoneLeg(
 		std::vector<Matching::InertialPoseJoint>& a_ioPose,
 		const LegChainIndices&                    a_chain,
 		const RigMath::Vec3&                      a_targetAnkleLocal,
-		const float                               a_ankleTiltLocalQ[4] = nullptr) noexcept
+		const float                               a_ankleTiltLocalQ[4] = nullptr,
+		const LegFkSnapshot*                      a_preFk = nullptr) noexcept
 	{
 		if (!a_chain.Valid() || !a_targetAnkleLocal.IsFinite()) {
 			return false;
 		}
-		const LegFkSnapshot fk = ComputeLegFk(a_ioPose, a_chain);
+		const LegFkSnapshot fk = a_preFk ? *a_preFk : ComputeLegFk(a_ioPose, a_chain);
 		const float l1 = fk.upperLen;
 		const float l2 = fk.lowerLen;
 		if (l1 < 0.05f || l2 < 0.05f) {
@@ -326,6 +328,7 @@ namespace OSF::Locomotion::Animation
 
 		// Applies stride warping + world-space foot-lock IK + native Starfield terrain foot placement
 		// and ankle slope-normal alignment in a single unified 2-bone IK pass onto a_ioPose.
+		// Optional a_preFkL / a_preFkR reuse caller-computed leg FK (e.g. from TerrainProbe).
 		DebugState Apply(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const LegChainIndices&                    a_left,
@@ -338,7 +341,9 @@ namespace OSF::Locomotion::Animation
 			float                                     a_dt,
 			const Config&                             a_cfg = {},
 			const RigMath::Vec3&                      a_strideDirLocal = { 0.0f, 1.0f, 0.0f },
-			const TerrainInput&                       a_terrain = {}) noexcept
+			const TerrainInput&                       a_terrain = {},
+			const LegFkSnapshot*                      a_preFkL = nullptr,
+			const LegFkSnapshot*                      a_preFkR = nullptr) noexcept
 		{
 			DebugState dbg{};
 			if (!a_left.Valid() || !a_right.Valid() || !a_actorWorld.IsValid()) {
@@ -368,9 +373,9 @@ namespace OSF::Locomotion::Animation
 			}
 			const bool strideWarpActive = std::abs(_strideScale - 1.0f) > 0.015f;
 
-			// 1. Evaluate initial FK for both legs.
-			const LegFkSnapshot fkL = ComputeLegFk(a_ioPose, a_left);
-			const LegFkSnapshot fkR = ComputeLegFk(a_ioPose, a_right);
+			// 1. Evaluate initial FK for both legs (reuse caller snapshots when provided).
+			const LegFkSnapshot fkL = a_preFkL ? *a_preFkL : ComputeLegFk(a_ioPose, a_left);
+			const LegFkSnapshot fkR = a_preFkR ? *a_preFkR : ComputeLegFk(a_ioPose, a_right);
 
 			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
 			auto updateTerrain = [&](std::size_t a_idx, const TerrainFootSample& a_sample) noexcept {
@@ -386,7 +391,7 @@ namespace OSF::Locomotion::Animation
 					// Clamp surface normal tilt to maxAnkleTiltRad (~32 deg) so ankles stay anatomical.
 					const float cosMax = std::cos(a_cfg.maxAnkleTiltRad);
 					if (targetN.z < cosMax) {
-						const float xyLen = std::hypot(targetN.x, targetN.y);
+						const float xyLen = std::sqrt(targetN.x * targetN.x + targetN.y * targetN.y);
 						if (xyLen > 1e-5f) {
 							const float sinMax = std::sin(a_cfg.maxAnkleTiltRad);
 							targetN.x = (targetN.x / xyLen) * sinMax;
@@ -552,11 +557,26 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// 5. Solve analytical 2-bone leg IK in one unified pass for Foot-Lock + Stride + Terrain.
+			//    Reuse fkL / fkR shifted by -_pelvisDrop in Z (COM translation only shifts descendant Z).
 			if (shouldSolveL) {
-				SolveTwoBoneLeg(a_ioPose, a_left, targetL, hasTiltL ? ankleTiltQL : nullptr);
+				LegFkSnapshot fkLPost = fkL;
+				if (_pelvisDrop > 1e-4f) {
+					fkLPost.hipsPos.z -= _pelvisDrop;
+					fkLPost.thighPos.z -= _pelvisDrop;
+					fkLPost.calfPos.z -= _pelvisDrop;
+					fkLPost.footPos.z -= _pelvisDrop;
+				}
+				SolveTwoBoneLeg(a_ioPose, a_left, targetL, hasTiltL ? ankleTiltQL : nullptr, &fkLPost);
 			}
 			if (shouldSolveR) {
-				SolveTwoBoneLeg(a_ioPose, a_right, targetR, hasTiltR ? ankleTiltQR : nullptr);
+				LegFkSnapshot fkRPost = fkR;
+				if (_pelvisDrop > 1e-4f) {
+					fkRPost.hipsPos.z -= _pelvisDrop;
+					fkRPost.thighPos.z -= _pelvisDrop;
+					fkRPost.calfPos.z -= _pelvisDrop;
+					fkRPost.footPos.z -= _pelvisDrop;
+				}
+				SolveTwoBoneLeg(a_ioPose, a_right, targetR, hasTiltR ? ankleTiltQR : nullptr, &fkRPost);
 			}
 
 			dbg.lockWeightL = effWeightL;

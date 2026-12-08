@@ -12,9 +12,12 @@
 #include "ozz/base/maths/simd_math.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 
 namespace fastgltf
@@ -30,16 +33,28 @@ namespace OSF::Locomotion::Animation
 {
 	namespace
 	{
+		void ToLowerInto(std::string_view a_s, std::string& a_out)
+		{
+			a_out.resize(a_s.size());
+			for (std::size_t i = 0; i < a_s.size(); ++i) {
+				const char c = a_s[i];
+				a_out[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+			}
+		}
+
 		std::string ToLower(std::string_view a_s)
 		{
-			std::string out{ a_s };
-			for (auto& c : out) {
-				if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-			}
+			std::string out;
+			ToLowerInto(a_s, out);
 			return out;
 		}
 
-		bool LoadGltfAsset(const std::filesystem::path& a_path, fastgltf::Asset& a_out, std::string& a_err)
+		bool LoadGltfAsset(
+			const std::filesystem::path& a_path,
+			fastgltf::Parser&            a_parser,
+			std::vector<std::byte>&      a_fileBuf,
+			fastgltf::Asset&             a_out,
+			std::string&                 a_err)
 		{
 			std::ifstream f(a_path, std::ios::binary | std::ios::ate);
 			if (!f) {
@@ -51,22 +66,21 @@ namespace OSF::Locomotion::Animation
 				a_err = "invalid file size for " + a_path.string();
 				return false;
 			}
-			std::vector<std::byte> bytes(static_cast<std::size_t>(sz));
+			a_fileBuf.resize(static_cast<std::size_t>(sz));
 			f.seekg(0);
-			if (!f.read(reinterpret_cast<char*>(bytes.data()), sz)) {
+			if (!f.read(reinterpret_cast<char*>(a_fileBuf.data()), sz)) {
 				a_err = "failed to read " + a_path.string();
 				return false;
 			}
-			auto buf = fastgltf::GltfDataBuffer::FromBytes(bytes.data(), bytes.size());
+			auto buf = fastgltf::GltfDataBuffer::FromBytes(a_fileBuf.data(), a_fileBuf.size());
 			if (buf.error() != fastgltf::Error::None) {
 				a_err = "fastgltf buffer error";
 				return false;
 			}
-			fastgltf::Parser parser;
 			const auto opts = fastgltf::Options::LoadExternalBuffers | fastgltf::Options::DecomposeNodeMatrices;
 			const auto cats = fastgltf::Category::Animations | fastgltf::Category::Nodes |
 			                  fastgltf::Category::Buffers | fastgltf::Category::BufferViews | fastgltf::Category::Accessors;
-			auto parsed = parser.loadGltf(buf.get(), a_path.parent_path(), opts, cats);
+			auto parsed = a_parser.loadGltf(buf.get(), a_path.parent_path(), opts, cats);
 			if (parsed.error() != fastgltf::Error::None) {
 				a_err = "fastgltf parse error in " + a_path.filename().string();
 				return false;
@@ -128,23 +142,26 @@ namespace OSF::Locomotion::Animation
 		}
 
 		ozz::unique_ptr<ozz::animation::Animation> BuildAnimation(
-			const fastgltf::Asset& a_asset,
-			const ozz::animation::Skeleton& a_skel,
-			const std::unordered_map<std::string, int>& a_jointByLowerName)
+			const fastgltf::Asset&                         a_asset,
+			const std::vector<ozz::math::Transform>&       a_restTransforms,
+			const std::unordered_map<std::string, int>&    a_jointByLowerName,
+			std::string&                                   a_lowerScratch,
+			std::vector<float>&                            a_timesScratch)
 		{
 			if (a_asset.animations.empty()) return nullptr;
 			const auto& ganim = a_asset.animations[0];
 
-			const int numJoints = a_skel.num_joints();
+			const std::size_t numJoints = a_restTransforms.size();
 			ozz::animation::offline::RawAnimation raw;
-			raw.tracks.resize(static_cast<std::size_t>(numJoints));
+			raw.tracks.resize(numJoints);
 			raw.duration = 0.0f;
 
 			for (const auto& ch : ganim.channels) {
 				if (!ch.nodeIndex.has_value() || ch.nodeIndex.value() >= a_asset.nodes.size()) continue;
 				if (ch.samplerIndex >= ganim.samplers.size()) continue;
 				const auto& node = a_asset.nodes[ch.nodeIndex.value()];
-				const auto it = a_jointByLowerName.find(ToLower(node.name.c_str()));
+				ToLowerInto(node.name.c_str(), a_lowerScratch);
+				const auto it = a_jointByLowerName.find(a_lowerScratch);
 				if (it == a_jointByLowerName.end()) continue;
 
 				const auto& sampler = ganim.samplers[ch.samplerIndex];
@@ -152,26 +169,41 @@ namespace OSF::Locomotion::Animation
 					sampler.outputAccessor >= a_asset.accessors.size()) continue;
 				const auto& timeAcc = a_asset.accessors[sampler.inputAccessor];
 				const auto& dataAcc = a_asset.accessors[sampler.outputAccessor];
-				if (timeAcc.count != dataAcc.count) continue;
+				if (timeAcc.count != dataAcc.count || timeAcc.count == 0) continue;
+
+				const std::size_t keyCount = timeAcc.count;
+				a_timesScratch.resize(keyCount);
+				fastgltf::copyFromAccessor<float>(a_asset, timeAcc, a_timesScratch.data());
+				for (float t : a_timesScratch) {
+					if (t > raw.duration) raw.duration = t;
+				}
 
 				auto& track = raw.tracks[static_cast<std::size_t>(it->second)];
-				for (std::size_t k = 0; k < timeAcc.count; ++k) {
-					const float t = fastgltf::getAccessorElement<float>(a_asset, timeAcc, k);
-					if (t > raw.duration) raw.duration = t;
-					if (ch.path == fastgltf::AnimationPath::Rotation) {
-						track.rotations.push_back({ t, fastgltf::getAccessorElement<ozz::math::Quaternion>(a_asset, dataAcc, k) });
-					} else if (ch.path == fastgltf::AnimationPath::Translation) {
-						track.translations.push_back({ t, fastgltf::getAccessorElement<ozz::math::Float3>(a_asset, dataAcc, k) });
-					} else if (ch.path == fastgltf::AnimationPath::Scale) {
-						track.scales.push_back({ t, fastgltf::getAccessorElement<ozz::math::Float3>(a_asset, dataAcc, k) });
-					}
+				if (ch.path == fastgltf::AnimationPath::Rotation) {
+					track.rotations.reserve(track.rotations.size() + keyCount);
+					fastgltf::iterateAccessorWithIndex<ozz::math::Quaternion>(
+						a_asset, dataAcc, [&](const ozz::math::Quaternion& q, std::size_t k) {
+							track.rotations.push_back({ a_timesScratch[k], q });
+						});
+				} else if (ch.path == fastgltf::AnimationPath::Translation) {
+					track.translations.reserve(track.translations.size() + keyCount);
+					fastgltf::iterateAccessorWithIndex<ozz::math::Float3>(
+						a_asset, dataAcc, [&](const ozz::math::Float3& v, std::size_t k) {
+							track.translations.push_back({ a_timesScratch[k], v });
+						});
+				} else if (ch.path == fastgltf::AnimationPath::Scale) {
+					track.scales.reserve(track.scales.size() + keyCount);
+					fastgltf::iterateAccessorWithIndex<ozz::math::Float3>(
+						a_asset, dataAcc, [&](const ozz::math::Float3& v, std::size_t k) {
+							track.scales.push_back({ a_timesScratch[k], v });
+						});
 				}
 			}
 
 			if (raw.duration <= 0.0f) raw.duration = 1.0f / 30.0f;
-			for (int i = 0; i < numJoints; ++i) {
-				auto& track = raw.tracks[static_cast<std::size_t>(i)];
-				const auto rest = ozz::animation::GetJointLocalRestPose(a_skel, i);
+			for (std::size_t i = 0; i < numJoints; ++i) {
+				auto& track = raw.tracks[i];
+				const auto& rest = a_restTransforms[i];
 				if (track.rotations.empty()) track.rotations.push_back({ 0.0f, rest.rotation });
 				if (track.translations.empty()) track.translations.push_back({ 0.0f, rest.translation });
 				if (track.scales.empty()) track.scales.push_back({ 0.0f, rest.scale });
@@ -194,41 +226,116 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 
+		// 1. Load clip 0 synchronously to build the shared ozz skeleton, rest pose, and lookup map.
 		std::unordered_map<std::string, int> jointByLower;
-		a_out.animations.reserve(a_glbRelPaths.size());
+		std::vector<ozz::math::Transform> restTransforms;
+		const std::size_t clipCount = a_glbRelPaths.size();
+		a_out.animations.resize(clipCount);
 
-		for (std::size_t i = 0; i < a_glbRelPaths.size(); ++i) {
+		{
+			fastgltf::Parser parser;
+			std::vector<std::byte> fileBuf;
+			std::string lowerScratch;
+			std::vector<float> timesScratch;
 			fastgltf::Asset asset;
-			if (!LoadGltfAsset(a_rootDir / a_glbRelPaths[i], asset, a_outError)) {
+			if (!LoadGltfAsset(a_rootDir / a_glbRelPaths[0], parser, fileBuf, asset, a_outError)) {
 				return false;
 			}
+			a_out.skeleton = BuildSkeleton(asset);
 			if (!a_out.skeleton) {
-				a_out.skeleton = BuildSkeleton(asset);
-				if (!a_out.skeleton) {
-					a_outError = "failed to build ozz skeleton from " + a_glbRelPaths[i];
-					return false;
-				}
-				const auto names = a_out.skeleton->joint_names();
-				const int numJoints = a_out.skeleton->num_joints();
-				a_out.restPose.resize(static_cast<std::size_t>(numJoints));
-				for (int j = 0; j < numJoints; ++j) {
-					jointByLower[ToLower(names[j])] = j;
-					const auto rest = ozz::animation::GetJointLocalRestPose(*a_out.skeleton, j);
-					a_out.restPose[static_cast<std::size_t>(j)] = {
-						.pos = { rest.translation.x, rest.translation.y, rest.translation.z },
-						.rot = { rest.rotation.x, rest.rotation.y, rest.rotation.z, rest.rotation.w },
-					};
-				}
+				a_outError = "failed to build ozz skeleton from " + a_glbRelPaths[0];
+				return false;
+			}
+			const auto names = a_out.skeleton->joint_names();
+			const int numJoints = a_out.skeleton->num_joints();
+			a_out.restPose.resize(static_cast<std::size_t>(numJoints));
+			restTransforms.resize(static_cast<std::size_t>(numJoints));
+			jointByLower.reserve(static_cast<std::size_t>(numJoints) * 2u);
+			for (int j = 0; j < numJoints; ++j) {
+				jointByLower[ToLower(names[j])] = j;
+				const auto rest = ozz::animation::GetJointLocalRestPose(*a_out.skeleton, j);
+				restTransforms[static_cast<std::size_t>(j)] = rest;
+				a_out.restPose[static_cast<std::size_t>(j)] = {
+					.pos = { rest.translation.x, rest.translation.y, rest.translation.z },
+					.rot = { rest.rotation.x, rest.rotation.y, rest.rotation.z, rest.rotation.w },
+				};
 			}
 
-			auto anim = BuildAnimation(asset, *a_out.skeleton, jointByLower);
-			if (!anim) {
-				a_outError = "failed to build ozz animation from " + a_glbRelPaths[i];
+			a_out.animations[0] = BuildAnimation(asset, restTransforms, jointByLower, lowerScratch, timesScratch);
+			if (!a_out.animations[0]) {
+				a_outError = "failed to build ozz animation from " + a_glbRelPaths[0];
 				return false;
 			}
-			a_out.animations.push_back(std::move(anim));
 		}
 
+		if (clipCount == 1) {
+			return true;
+		}
+
+		// 2. Load & compile remaining GLBs in parallel (each worker owns its own parser & scratch buffers).
+		const unsigned hw = std::thread::hardware_concurrency();
+		const std::size_t workerCount = std::min<std::size_t>(
+			clipCount - 1,
+			std::max<std::size_t>(1, std::min<std::size_t>(hw > 0 ? hw : 4, 8)));
+
+		std::atomic<std::size_t> nextIndex{ 1 };
+		std::atomic_bool         failed{ false };
+		std::mutex               errLock;
+		std::string              firstErr;
+
+		auto workerFn = [&]() {
+			fastgltf::Parser       parser;
+			std::vector<std::byte> fileBuf;
+			fileBuf.reserve(512 * 1024);
+			std::string            lowerScratch;
+			lowerScratch.reserve(64);
+			std::vector<float>     timesScratch;
+			timesScratch.reserve(512);
+
+			while (!failed.load(std::memory_order_relaxed)) {
+				const std::size_t i = nextIndex.fetch_add(1, std::memory_order_relaxed);
+				if (i >= clipCount) {
+					break;
+				}
+				fastgltf::Asset asset;
+				std::string localErr;
+				if (!LoadGltfAsset(a_rootDir / a_glbRelPaths[i], parser, fileBuf, asset, localErr)) {
+					if (!failed.exchange(true, std::memory_order_acq_rel)) {
+						std::scoped_lock l{ errLock };
+						firstErr = std::move(localErr);
+					}
+					break;
+				}
+				auto anim = BuildAnimation(asset, restTransforms, jointByLower, lowerScratch, timesScratch);
+				if (!anim) {
+					if (!failed.exchange(true, std::memory_order_acq_rel)) {
+						std::scoped_lock l{ errLock };
+						firstErr = "failed to build ozz animation from " + a_glbRelPaths[i];
+					}
+					break;
+				}
+				a_out.animations[i] = std::move(anim);
+			}
+		};
+
+		if (workerCount <= 1) {
+			workerFn();
+		} else {
+			std::vector<std::thread> workers;
+			workers.reserve(workerCount);
+			for (std::size_t w = 0; w < workerCount; ++w) {
+				workers.emplace_back(workerFn);
+			}
+			for (auto& t : workers) {
+				t.join();
+			}
+		}
+
+		if (failed.load(std::memory_order_acquire)) {
+			a_out = {};
+			a_outError = std::move(firstErr);
+			return false;
+		}
 		return true;
 	}
 
@@ -237,31 +344,6 @@ namespace OSF::Locomotion::Animation
 		int                                         a_numJoints,
 		std::vector<JointTrs>&                      a_outTrs) noexcept
 	{
-		a_outTrs.resize(static_cast<std::size_t>(a_numJoints));
-		for (int i = 0; i < a_numJoints; i += 4) {
-			const auto& soa = a_soa[static_cast<std::size_t>(i / 4)];
-			alignas(16) float tx[4], ty[4], tz[4];
-			alignas(16) float rx[4], ry[4], rz[4], rw[4];
-			ozz::math::StorePtr(soa.translation.x, tx);
-			ozz::math::StorePtr(soa.translation.y, ty);
-			ozz::math::StorePtr(soa.translation.z, tz);
-			ozz::math::StorePtr(soa.rotation.x, rx);
-			ozz::math::StorePtr(soa.rotation.y, ry);
-			ozz::math::StorePtr(soa.rotation.z, rz);
-			ozz::math::StorePtr(soa.rotation.w, rw);
-
-			const int end = std::min(i + 4, a_numJoints);
-			for (int k = i; k < end; ++k) {
-				const int lane = k - i;
-				auto& dst = a_outTrs[static_cast<std::size_t>(k)];
-				dst.pos[0] = tx[lane];
-				dst.pos[1] = ty[lane];
-				dst.pos[2] = tz[lane];
-				dst.rot[0] = rx[lane];
-				dst.rot[1] = ry[lane];
-				dst.rot[2] = rz[lane];
-				dst.rot[3] = rw[lane];
-			}
-		}
+		UnpackSoaToAoS(a_soa, a_numJoints, a_outTrs);
 	}
 }

@@ -40,6 +40,11 @@ namespace OSF::Locomotion::Animation
 		inline constexpr float kTwoPi = 6.28318530717958647692f;
 		inline constexpr float kLn2 = 0.69314718056f;
 
+		[[nodiscard]] inline float FastHypot(float a_x, float a_y) noexcept
+		{
+			return std::sqrt(a_x * a_x + a_y * a_y);
+		}
+
 		[[nodiscard]] inline float WrapPi(float a_rad) noexcept
 		{
 			float r = std::fmod(a_rad + kPi, kTwoPi);
@@ -330,7 +335,7 @@ namespace OSF::Locomotion::Animation
 			_prevCapX = a_capX;
 			_prevCapY = a_capY;
 
-			const float capDist = std::hypot(dCapX, dCapY);
+			const float capDist = warp_detail::FastHypot(dCapX, dCapY);
 			// Guard against teleports / cell transitions (> 2.0 m in one frame).
 			if (!std::isfinite(capDist) || capDist > 2.0f) {
 				_worldPosOffX = 0.0f;
@@ -361,7 +366,7 @@ namespace OSF::Locomotion::Animation
 			// Radial C1-continuous soft-knee clamp so the visual root never wanders far from the Havok capsule
 			// and never jumps backward when crossing the knee boundary.
 			const float limit = a_allowWideLimit ? a_cfg.maxPosOffsetTurnM : a_cfg.maxPosOffsetNormalM;
-			const float mag = std::hypot(_worldPosOffX, _worldPosOffY);
+			const float mag = warp_detail::FastHypot(_worldPosOffX, _worldPosOffY);
 			if (mag > limit * 0.75f && mag > 1e-5f) {
 				const float clamped = warp_detail::SoftClampKnee(mag, limit * 0.75f, limit);
 				const float scale = clamped / mag;
@@ -369,13 +374,13 @@ namespace OSF::Locomotion::Animation
 				_worldPosOffY *= scale;
 				_worldPosVelX *= scale;
 				_worldPosVelY *= scale;
-			} else if (mag < 1e-4f && std::hypot(_worldPosVelX, _worldPosVelY) < 1e-3f) {
+			} else if (mag < 1e-4f && warp_detail::FastHypot(_worldPosVelX, _worldPosVelY) < 1e-3f) {
 				_worldPosOffX = 0.0f;
 				_worldPosOffY = 0.0f;
 				_worldPosVelX = 0.0f;
 				_worldPosVelY = 0.0f;
 			}
-			return std::hypot(_worldPosOffX, _worldPosOffY);
+			return warp_detail::FastHypot(_worldPosOffX, _worldPosOffY);
 		}
 
 		// Applies visual yaw offset to COM (before OrientationWarper so lower-body warp rotates around pelvis).
@@ -423,7 +428,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float VisualYawOffsetCw() const noexcept { return _visualYawOffsetCw; }
 		[[nodiscard]] float WorldPosOffsetX() const noexcept { return _worldPosOffX; }
 		[[nodiscard]] float WorldPosOffsetY() const noexcept { return _worldPosOffY; }
-		[[nodiscard]] float PosOffsetMagnitude() const noexcept { return std::hypot(_worldPosOffX, _worldPosOffY); }
+		[[nodiscard]] float PosOffsetMagnitude() const noexcept { return warp_detail::FastHypot(_worldPosOffX, _worldPosOffY); }
 
 		[[nodiscard]] float VisualWorldHeading(float a_capsuleHeadingRad) const noexcept
 		{
@@ -490,8 +495,8 @@ namespace OSF::Locomotion::Animation
 			const Config&                             a_cfg = {}) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float speed = std::hypot(a_actualVelX, a_actualVelY);
-			const float clipDisp = std::hypot(a_clipLocalVelX, a_clipLocalVelY);
+			const float speed = warp_detail::FastHypot(a_actualVelX, a_actualVelY);
+			const float clipDisp = warp_detail::FastHypot(a_clipLocalVelX, a_clipLocalVelY);
 
 			float targetWarpCw = 0.0f;
 			if (a_enableWeight > 0.01f && speed > a_cfg.minSpeedMps && clipDisp > 0.06f) {
@@ -885,7 +890,7 @@ namespace OSF::Locomotion::Animation
 			const AdditiveLeanLibrary*                a_leanLib = nullptr) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float speed = std::hypot(a_velX, a_velY);
+			const float speed = warp_detail::FastHypot(a_velX, a_velY);
 			const float fwdSpeed = a_velX * std::sin(a_visualWorldHeading) + a_velY * std::cos(a_visualWorldHeading);
 
 			float targetBank = 0.0f;
