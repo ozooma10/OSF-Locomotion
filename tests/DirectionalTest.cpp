@@ -407,8 +407,9 @@ namespace
 			SmoothMover sm;
 			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 5.50f);
 			float heading = 0.0f;
-			float sumPostGap = 0.0f;
-			int   postCount = 0;
+			float sumAlignedGap = 0.0f;
+			int   alignedCount = 0;
+			float maxSidewaysRatio = 0.0f;
 			for (int s = 0; s < 50; ++s) {
 				const bool postApex = (s >= 18);
 				const float rmSpd = !postApex
@@ -416,15 +417,21 @@ namespace
 					: std::min(5.20f, 0.08f + (static_cast<float>(s - 18) / 28.0f) * 5.12f);
 				const RootMotionDrive rm{ RootMotionMode::kTurn180, rmSpd, postApex };
 				const auto out = sm.Step(0.0f, -1.0f, true, false, 0.0f, heading, dt, {}, false, rm);
+				const float faceErr = std::abs(WrapPi(kPi - heading));
 				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
-				if (postApex && s >= 22 && s <= 44) {
-					sumPostGap += std::abs(out.speed - rmSpd);
-					++postCount;
+				if (postApex && faceErr > 1.15f && rmSpd > 0.50f) {
+					maxSidewaysRatio = std::max(maxSidewaysRatio, out.speed / rmSpd);
+				}
+				if (postApex && faceErr < 0.72f && s >= 22 && s <= 44) {
+					sumAlignedGap += std::abs(out.speed - rmSpd);
+					++alignedCount;
 				}
 			}
-			const float avgPostGap = (postCount > 0) ? (sumPostGap / static_cast<float>(postCount)) : 99.0f;
-			std::printf("  RootMotion Turn_180: avgPostApexGap=%.2f m/s endSpd=%.2f m/s\n", avgPostGap, sm.Speed());
-			Check(avgPostGap < 0.25f, "Root-motion Turn_180 push-off tracks clip rootSpeed within 0.25 m/s");
+			const float avgAlignedGap = (alignedCount > 0) ? (sumAlignedGap / static_cast<float>(alignedCount)) : 99.0f;
+			std::printf("  RootMotion Turn_180: avgAlignedGap=%.2f m/s maxSidewaysRatio=%.2f endSpd=%.2f m/s\n",
+				avgAlignedGap, maxSidewaysRatio, sm.Speed());
+			Check(maxSidewaysRatio < 0.65f, "Root-motion Turn_180 holds push-off while facing > 65 deg sideways");
+			Check(avgAlignedGap < 0.20f, "Root-motion Turn_180 push-off tracks clip rootSpeed within 0.20 m/s once aligned");
 			Check(sm.Speed() > 4.60f, "Root-motion Turn_180 exits smoothly near clip exit speed");
 
 			// Releasing movement input mid-Turn_180 immediately brakes instead of following Turn_180 speed.

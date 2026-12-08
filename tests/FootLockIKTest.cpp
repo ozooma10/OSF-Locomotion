@@ -190,6 +190,71 @@ namespace
 				}
 				Check(maxCruiseLag < 1e-4f, "OffsetRootBone Interpolate injects zero artificial yaw lag during mouse-steered cruise");
 
+				// 4a-bis. SoftClampKnee C1 continuity regression test: crossing the 0.75*limit knee
+				//         during fast 180-deg yaw or XY accumulation must NEVER snap backward!
+				{
+					// Direct math check: exact identity at knee and strictly monotonic with slope <= 1 past knee.
+					const float limit = 1.35f;
+					const float knee = limit * 0.75f;
+					Check(std::abs(warp_detail::SoftClampKnee(knee, knee, limit) - knee) < 1e-6f,
+						"SoftClampKnee is exact identity at knee boundary");
+					float prev = warp_detail::SoftClampKnee(knee - 0.05f, knee, limit);
+					float maxStepRatio = 0.0f;
+					for (int i = 1; i <= 200; ++i) {
+						const float x = (knee - 0.05f) + 0.005f * static_cast<float>(i);
+						const float y = warp_detail::SoftClampKnee(x, knee, limit);
+						Check(y >= prev - 1e-7f, "SoftClampKnee is strictly monotonic across knee (zero backward snap)");
+						maxStepRatio = std::max(maxStepRatio, (y - prev) / 0.005f);
+						prev = y;
+					}
+					Check(maxStepRatio <= 1.001f && prev < limit,
+						"SoftClampKnee has C1 slope <= 1 and asymptotically respects limit");
+
+					// Live OffsetRootBone yaw ramp across 58 deg knee (Sprint_Turn_180 apex regression):
+					OffsetRootBoneController orbYawKnee;
+					orbYawKnee.SyncCapsuleHeading(0.0f);
+					float hRamp = 0.0f;
+					float prevOff = 0.0f;
+					float worstBackSnapDeg = 0.0f;
+					constexpr float dt = 1.0f / 60.0f;
+					for (int s = 0; s < 30; ++s) {
+						hRamp += 7.6f * dt;  // Sprint_Turn_180 exitTurnRateRadS
+						const float off = orbYawKnee.Update(hRamp, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+						// Offset grows strictly negative (-CW lag); a backward snap would make off > prevOff!
+						if (s > 0 && off > prevOff) {
+							worstBackSnapDeg = std::max(worstBackSnapDeg, (off - prevOff) * 57.29578f);
+						}
+						prevOff = off;
+					}
+					std::printf("  OffsetRootBone yaw knee crossing: peak=%.1f deg, worstBackSnap=%.4f deg\n",
+						std::abs(prevOff) * 57.29578f, worstBackSnapDeg);
+					Check(std::abs(prevOff) > 1.05f && std::abs(prevOff) <= 1.351f,
+						"OffsetRootBone yaw ramps smoothly past 58 deg knee within 77 deg limit");
+					Check(worstBackSnapDeg < 0.01f,
+						"OffsetRootBone yaw has ZERO backward snap when crossing 0.75*limit knee");
+
+					// Live OffsetRootBone XY ramp across 16.5 cm knee:
+					OffsetRootBoneController orbPosKnee;
+					orbPosKnee.SyncCapsulePosition(0.0f, 0.0f);
+					float yRamp = 0.0f;
+					float prevMag = 0.0f;
+					float worstPosBackSnapMm = 0.0f;
+					for (int s = 0; s < 25; ++s) {
+						yRamp += 6.5f * dt;  // Sprint surge vs 2.0 m/s clip
+						const float mag = orbPosKnee.UpdateTranslation(0.0f, yRamp, 2.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+						if (s > 0 && mag < prevMag) {
+							worstPosBackSnapMm = std::max(worstPosBackSnapMm, (prevMag - mag) * 1000.0f);
+						}
+						prevMag = mag;
+					}
+					std::printf("  OffsetRootBone XY knee crossing: peak=%.1f cm, worstBackSnap=%.4f mm\n",
+						prevMag * 100.0f, worstPosBackSnapMm);
+					Check(prevMag > 0.17f && prevMag <= 0.221f,
+						"OffsetRootBone XY ramps smoothly past 16.5 cm knee within 22 cm limit");
+					Check(worstPosBackSnapMm < 0.05f,
+						"OffsetRootBone XY has ZERO backward snap when crossing 0.75*limit knee");
+				}
+
 				// 4b. OffsetRootBoneController XY translation decoupling tests:
 				//     - Absorbs capsule-vs-clip speed surge into bounded backward root offset
 				//     - Decays critically-damped to 0.000 m with zero overshoot in Interpolate mode

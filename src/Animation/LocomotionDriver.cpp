@@ -1494,19 +1494,24 @@ namespace OSF::Locomotion::Animation
 		// UE 5.8 GASP Stage 2a: OffsetRootBone XY Translation Decoupling
 		// Applied after OrientationWarper (so lower-body yaw warp pivots cleanly around pelvis center)
 		// and before TerrainProbe & FootLockIK (so terrain rays & foot pins track the exact visual feet).
+		// During root-motion-coupled Turn_180 pivots, switch XY translation to kInterpolate so braking
+		// lag never swings sideways across the 180-deg rotation or consumes FootLockIK's tether budget.
 		const float speedGapMps = std::abs(query.actualSpeedXY - clipRootSpeed * _impl->playRate);
+		const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 		const bool accumulatePosOffset =
-			effectiveReversal ||
-			activeClip.isTurn ||
-			activeClip.isStart ||
-			activeClip.isStop ||
-			activeClip.isTransition ||
-			(speedGapMps > 0.35f && query.actualSpeedXY > 0.25f);
+			!isTurn180 && (
+				effectiveReversal ||
+				activeClip.isTurn ||
+				activeClip.isStart ||
+				activeClip.isStop ||
+				activeClip.isTransition ||
+				(speedGapMps > 0.35f && query.actualSpeedXY > 0.25f));
 		const bool allowWidePosOffset =
-			effectiveReversal ||
-			activeClip.isTurn ||
-			activeClip.isStart ||
-			activeClip.isStop;
+			!isTurn180 && (
+				effectiveReversal ||
+				activeClip.isTurn ||
+				activeClip.isStart ||
+				activeClip.isStop);
 		const float offsetRootPosM = _impl->offsetRoot.UpdateTranslation(
 			a_ctx.capsulePos.x,
 			a_ctx.capsulePos.y,

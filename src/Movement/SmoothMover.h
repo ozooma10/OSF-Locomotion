@@ -330,9 +330,11 @@ namespace OSF::Locomotion::Movement
 				if (!a_rm.postApex) {
 					if (vFwd < 0.0f) {
 						// Monotonic pre-apex deceleration matched to clip's braking curve (never accelerates backwards).
+						// Higher catch-up ceiling (34 m/s^2) closes the initial Sprint 6.35 -> 4.17 m/s entry gap
+						// in ~2-3 frames while tracking 1:1 once matched.
 						const float targetVFwd = std::max(vFwd, -rmSpd);
 						float dv = (targetVFwd - vFwd) * trackAlpha;
-						dv = std::clamp(std::max(dv, 7.5f * dt), 0.0f, 26.0f * dt);
+						dv = std::clamp(std::max(dv, 7.5f * dt), 0.0f, 34.0f * dt);
 						vFwd = std::min(0.0f, vFwd + dv);
 					} else {
 						// Diagonal turn crossed vFwd == 0 before the clip's plant apex: hold near 0 until apex.
@@ -344,10 +346,12 @@ namespace OSF::Locomotion::Movement
 				} else {
 					if (vFwd < -0.05f) {
 						// Bleed any residual opposing momentum briskly once the clip enters post-apex push-off.
-						vFwd = std::min(0.0f, vFwd + 24.0f * dt);
+						vFwd = std::min(0.0f, vFwd + 26.0f * dt);
 					} else {
+						// Hold post-apex push-off closer to the pivot while |headingErr| > 40 deg so the
+						// capsule never wrenches the planted foot past FootLockIK's 22 cm horizontal tether.
 						const float absFaceErr = std::abs(headingErr);
-						const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.80f) / 1.50f, 0.55f, 1.0f);
+						const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.70f) / 1.05f, 0.30f, 1.0f);
 						const float targetExit = std::min(targetSpeed, rmSpd * faceAlign);
 						const float dv = std::clamp((targetExit - vFwd) * trackAlpha, -18.0f * dt, 18.0f * dt);
 						vFwd = std::clamp(vFwd + dv, 0.0f, targetSpeed);
