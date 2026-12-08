@@ -312,6 +312,32 @@ namespace
 			const auto& name = db.clips[res.clipIndex].name;
 			std::printf("  Jog stop query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
 			Check(Contains(name, "Stop"), "Stop release from 4.25 m/s jog selects a Stop clip");
+			Check(Contains(name, "Run_Stop"), "Stop release from 4.25 m/s jog specifically selects Run_Stop (not Sprint_Stop/Walk_Stop)");
+
+			// 3b. UE 5.8 Speed2D stop buckets:
+			//     - Micro-tap release (< 0.25 m/s) -> Stand_Idle_Loop directly (zero Stop skid!)
+			//     - Short-start release (1.20 m/s, even in Run gait) -> Walk_Stop_F (gentle step, not Run_Stop!)
+			//     - Jog release (3.50 m/s) -> Run_Stop_F
+			//     - Sprint release (5.50 m/s) -> Sprint_Stop_F
+			auto testStopBucket = [&](float a_speedMps, const char* a_expectedSubstr, const char* a_msg) {
+				TrajectoryPredictor tpB;
+				QueryFeatures qB{};
+				qB.lFootLocal[0] = -0.12f; qB.lFootLocal[1] =  0.10f; qB.lFootLocal[2] = 0.12f;
+				qB.rFootLocal[0] =  0.12f; qB.rFootLocal[1] = -0.10f; qB.rFootLocal[2] = 0.12f;
+				for (int i = 0; i < 30; ++i) {
+					const double ti = i / 60.0;
+					tpB.UpdateAndPredict(ti, 0.0f, static_cast<float>(a_speedMps * ti), 0.0f, 0.0f, 0.0f, 1.0f, false, false, qB);
+				}
+				const double tr = 30.0 / 60.0;
+				tpB.UpdateAndPredict(tr, 0.0f, static_cast<float>(a_speedMps * tr), 0.0f, 0.0f, 0.0f, 0.0f, false, false, qB);
+				const auto rB = MotionMatcher::Search(db, qB, -1, 0, true);
+				std::printf("  Stop bucket %.2f m/s -> %s (f=%u)\n", a_speedMps, db.clips[rB.clipIndex].name.c_str(), rB.localFrame);
+				Check(Contains(db.clips[rB.clipIndex].name, a_expectedSubstr), a_msg);
+			};
+			testStopBucket(0.18f, "Stand_Idle",  "Micro-tap release (< 0.25 m/s) settles straight into Stand_Idle_Loop");
+			testStopBucket(1.20f, "Walk_Stop",   "Low-speed release (1.20 m/s) selects Walk_Stop_F instead of Run_Stop_F");
+			testStopBucket(3.50f, "Run_Stop",    "Mid-speed release (3.50 m/s) selects Run_Stop_F");
+			testStopBucket(5.50f, "Sprint_Stop", "High-speed release (5.50 m/s) selects Sprint_Stop_F");
 		}
 
 		// 4. 180-degree reversal from 4.25 m/s forward jog (hold S) -> must select a 180-deg Run_Turn clip

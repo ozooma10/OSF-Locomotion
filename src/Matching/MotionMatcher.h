@@ -385,12 +385,12 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 3. Never enter StandTurn-in-place in Orient-to-Movement 360 mode, never Idle while moving,
-			//    and never skip Stop clips straight into Idle while still carrying >= 0.65 m/s momentum!
+			//    and never skip Stop clips straight into Idle while still carrying >= 0.35 m/s momentum!
 			if (a_clip.gait == ClipGait::kStandTurn) {
 				return false;
 			}
 			if (a_clip.gait == ClipGait::kIdle &&
-			    (activelyMoving || (!a_isCurrentClip && a_q.actualSpeedXY >= 0.65f))) {
+			    (activelyMoving || (!a_isCurrentClip && a_q.actualSpeedXY >= 0.35f))) {
 				return false;
 			}
 
@@ -441,10 +441,14 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop):
+			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop / Crouch_Stop):
 			//    - Never enter while actively holding movement input.
-			//    - When braking from sprint speed (>= 4.45 m/s), enforce Sprint_Stop_F over slower stops.
-			//    - Once entered, stay allowed through trailing-foot settle, then hand off cleanly to Stand_Idle_Loop!
+			//    - UE 5.8 CHT_PoseSearchDatabases_Relaxed Speed2D buckets (calibrated to Starfield 1.70/4.25/6.35 m/s):
+			//        < 0.25 m/s        -> Idle only (micro-taps settle cleanly without a Stop skid!)
+			//        0.25 .. 1.95 m/s  -> Walk_Stop_F (even if released early out of a brief Run_Start!)
+			//        1.95 .. 4.45 m/s  -> Run_Stop_F
+			//        >= 4.45 m/s       -> Sprint_Stop_F
+			//    - Once entered, stay allowed through trailing-foot settle, then hand off cleanly to Idle_Loop!
 			if (a_clip.isStop) {
 				if (activelyMoving) {
 					return false;
@@ -453,11 +457,24 @@ namespace OSF::Locomotion::Matching
 				    a_curFrame >= StopSettleFrame(a_clip)) {
 					return false;
 				}
-				if (!a_isCurrentClip && a_clip.gait != ClipGait::kSprint && a_q.actualSpeedXY >= 4.45f) {
-					return false;
-				}
-				if (!a_isCurrentClip && a_clip.gait == ClipGait::kWalk && a_q.actualSpeedXY >= 2.60f) {
-					return false;
+				if (!a_isCurrentClip) {
+					if (a_q.actualSpeedXY < 0.25f) {
+						return false;
+					}
+					if (!a_q.isCrouching) {
+						if (a_clip.gait == ClipGait::kSprint && a_q.actualSpeedXY < 4.45f) {
+							return false;
+						}
+						if (a_clip.gait != ClipGait::kSprint && a_q.actualSpeedXY >= 4.45f) {
+							return false;
+						}
+						if (a_clip.gait == ClipGait::kRunStop && a_q.actualSpeedXY < 1.95f) {
+							return false;
+						}
+						if (a_clip.gait == ClipGait::kWalk && a_q.actualSpeedXY >= 1.95f) {
+							return false;
+						}
+					}
 				}
 			}
 
