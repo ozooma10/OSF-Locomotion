@@ -1,5 +1,6 @@
 #include "Animation/AirborneController.h"
 #include "Animation/LowerBodyMask.h"
+#include "Animation/PoseWarping.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
@@ -220,8 +221,8 @@ namespace
 		}
 
 		std::size_t nIdle = 0, nStandTurn = 0, nStandTurnL = 0, nStandTurnR = 0, nCrouchTurn = 0;
-		std::size_t nWalkLoop = 0, nRunLoop = 0, nSprintLoop = 0, nCrouchLoop = 0;
-		std::size_t nPivot = 0, nStop = 0, nStart = 0, nJump = 0, nStance = 0;
+		std::size_t nWalkLoop = 0, nRunLoop = 0, nSprintLoop = 0, nCrouchLoop = 0, nBackwardSideLoops = 0;
+		std::size_t nPivot = 0, nBoxCut = 0, nStop = 0, nStart = 0, nJump = 0, nStance = 0, nGaitTrans = 0;
 		for (const auto& c : db.clips) {
 			if (c.gait == ClipGait::kIdle) ++nIdle;
 			if (c.isStandTurn) {
@@ -229,26 +230,34 @@ namespace
 				if (c.turnDir == -1) ++nStandTurnL;
 				if (c.turnDir == 1) ++nStandTurnR;
 				if (c.isCrouch) ++nCrouchTurn;
+				Check(c.standTurnSettleFrame >= 12 && c.standTurnSettleFrame <= 36,
+					"StandTurn/CrouchTurn precomputed settle frame is tight after replant");
 			}
 			if (c.isLoop && c.gait == ClipGait::kWalk) ++nWalkLoop;
 			if (c.isLoop && c.gait == ClipGait::kRunLoop) ++nRunLoop;
 			if (c.isLoop && c.gait == ClipGait::kSprint) ++nSprintLoop;
 			if (c.isLoop && c.gait == ClipGait::kCrouch) ++nCrouchLoop;
+			if (c.isLoop && (Contains(c.name, "_Loop_LR") || Contains(c.name, "_Loop_RR"))) ++nBackwardSideLoops;
 			if (c.isPivot) ++nPivot;
+			if (c.isBoxCut) ++nBoxCut;
 			if (c.isStop) ++nStop;
 			if (c.isStart) ++nStart;
 			if (c.isJump) ++nJump;
 			if (c.isStanceTransition) ++nStance;
+			if (c.isTransition && !c.isStanceTransition) ++nGaitTrans;
 		}
 
-		Check(db.clips.size() >= 200, "combat.mmdb has full 8-way combat clip set (>= 200 clips)");
+		Check(db.clips.size() >= 270, "combat.mmdb has full UE 5.8-aligned combat clip set (>= 270 clips)");
 		Check(nIdle == 2, "combat.mmdb has Stand + Crouch Idle loops");
-		Check(nStandTurn == 12 && nStandTurnL == 6 && nStandTurnR == 6 && nCrouchTurn == 4,
-			"combat.mmdb parses Stand_Turn + Crouch_Idle_Turn with exact L/R turnDir");
-		Check(nWalkLoop == 10 && nRunLoop == 10 && nCrouchLoop == 10 && nSprintLoop == 3,
-			"combat.mmdb has 10-way Walk/Run/Crouch loops + 3-way Sprint loops");
-		Check(nPivot >= 40 && nStop >= 54 && nStart >= 54, "combat.mmdb has full 8-way Pivots, Stops, and Starts");
-		Check(nJump == 29 && nStance == 2, "combat.mmdb has 29 Jump/Fall/Land clips and 2 Stance transitions");
+		Check(nStandTurn == 16 && nStandTurnL == 8 && nStandTurnR == 8 && nCrouchTurn == 8,
+			"combat.mmdb parses all 16 Stand_Turn + Crouch_Idle_Turn (045/090/135/180 L/R)");
+		Check(nWalkLoop == 8 && nRunLoop == 8 && nCrouchLoop == 8 && nSprintLoop == 3,
+			"combat.mmdb has clean 8-way forward-hip Walk/Run/Crouch loops + 3-way Sprint loops");
+		Check(nBackwardSideLoops == 0, "combat.mmdb excludes backward-twisted LR/RR side loops (UE 5.8 Sparse parity)");
+		Check(nPivot >= 40 && nBoxCut == 48 && nStop >= 54 && nStart >= 54,
+			"combat.mmdb has 180-deg Pivots, 48 90-deg Box cuts, Stops, and Starts");
+		Check(nJump == 29 && nStance == 2 && nGaitTrans == 8,
+			"combat.mmdb has 29 Jump clips, 2 Stance transitions, and 8 Walk<->Run<->Sprint transitions");
 
 		// Verify AirborneController configures cleanly on combat.mmdb.
 		AirborneController air;
@@ -433,31 +442,139 @@ namespace
 				"Standstill launch pressing A selects Run_Start_LL_*");
 		}
 
-		// 7. Test Stationary Turn-In-Place (Stand & Crouch, Left & Right).
+		// 7. Test 90-Deg Strafe Box Cuts (W->A, A->W, W->D, S->A) matching UE 5.8 PSD_Sparse_*_Pivots.
 		{
-			auto runTurnTest = [&](float a_yawRateCw, bool a_crouch, std::int8_t a_expectDir, const char* a_label) {
+			auto runBoxCutTest = [&](float oldMx, float oldMy, float spd, float newMx, float newMy, const char* expectSub, const char* label) {
 				pred.Reset();
 				QueryFeatures q{};
-				float h = 0.0f;
+				float x = 0.0f, y = 0.0f;
 				double t = 0.0;
 				constexpr float dt = 1.0f / 60.0f;
-				for (int i = 0; i < 15; ++i) {
-					pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, h, h, 0.0f, 0.0f, false, false, q, {}, a_crouch, true, 0.0f);
-					h += a_yawRateCw * dt;
+				for (int i = 0; i < 20; ++i) {
+					pred.UpdateAndPredictStrafe(t, x, y, 0.0f, 0.0f, oldMx, oldMy, false, false, q, {}, false, true, spd);
+					x += oldMx * spd * dt;
+					y += oldMy * spd * dt;
 					t += dt;
 				}
+				pred.UpdateAndPredictStrafe(t, x, y, 0.0f, 0.0f, newMx, newMy, false, false, q, {}, false, true, 3.6f);
+				Check(q.strafeCut90, "90-deg strafe cut sets strafeCut90");
 				const auto r = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 				const auto& c = db.clips[r.clipIndex];
-				const bool ok = c.isStandTurn && (c.isCrouch == a_crouch) && (c.turnDir == a_expectDir);
+				const bool ok = c.isBoxCut && Contains(c.name, expectSub);
 				if (!ok) {
-					std::fprintf(stderr, "  TurnInPlace %s picked unexpected '%s' (standTurn=%d, dir=%d)\n",
-						a_label, c.name.c_str(), c.isStandTurn ? 1 : 0, c.turnDir);
+					std::fprintf(stderr, "  BoxCut %s picked unexpected '%s'\n", label, c.name.c_str());
 				}
-				Check(ok, a_label);
+				Check(ok, label);
 			};
-			runTurnTest(+2.4f, false, +1, "Stationary CW camera turn selects Stand_Turn_*_R");
-			runTurnTest(-2.4f, false, -1, "Stationary CCW camera turn selects Stand_Turn_*_L");
-			runTurnTest(-2.4f, true,  -1, "Stationary Crouch CCW turn selects Crouch_Idle_Turn_*_L");
+			runBoxCutTest(0.0f, +1.0f, 4.6f, -1.0f, 0.0f, "Box_F_LL", "W -> A 90-deg cut selects Run_Box_F_LL_*");
+			runBoxCutTest(-1.0f, 0.0f, 3.5f, 0.0f, +1.0f, "Box_LL_F", "A -> W 90-deg cut selects Run_Box_LL_F_*");
+			runBoxCutTest(0.0f, +1.0f, 4.6f, +1.0f, 0.0f, "Box_F_RL", "W -> D 90-deg cut selects Run_Box_F_RL_*");
+			runBoxCutTest(0.0f, -1.0f, 3.0f, -1.0f, 0.0f, "Box_B_LL", "S -> A 90-deg cut selects Run_Box_B_LL_*");
+		}
+
+		// 8. Test Moving ADS <-> Hipfire Walk<->Run Transitions + Steady ADS Zero-Thrash Stability.
+		{
+			// Steady ADS forward strafing (nativeSpeed = 1.85 m/s) for 1.5s -> 0 switches after entry!
+			pred.Reset();
+			QueryFeatures q{};
+			float y = 0.0f;
+			double t = 0.0;
+			constexpr float dt = 1.0f / 60.0f;
+			for (int i = 0; i < 15; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 1.85f);
+				y += 1.85f * dt;
+				t += dt;
+			}
+			const auto initAds = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
+			Check(Contains(db.clips[initAds.clipIndex].name, "Walk_Loop_F"), "Steady ADS forward starts in Walk_Loop_F");
+			std::int32_t curC = initAds.clipIndex;
+			float curF = static_cast<float>(initAds.localFrame);
+			int adsSwitches = 0;
+			for (int i = 0; i < 90; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 1.85f);
+				y += 1.85f * dt;
+				t += dt;
+				curF = std::fmod(curF + dt * db.clips[curC].fps, static_cast<float>(db.clips[curC].frameCount));
+				if (i % 5 == 0) {
+					const auto stepR = MotionMatcher::SearchStrafe(db, q, curC, static_cast<std::int32_t>(curF), false);
+					if (stepR.switched) {
+						++adsSwitches;
+						curC = stepR.clipIndex;
+						curF = static_cast<float>(stepR.localFrame);
+					}
+				}
+			}
+			Check(adsSwitches == 0, "1.5s steady ADS forward strafing produces 0 clip switches");
+
+			// Releasing RMB (ADS -> Hipfire Run while moving forward at 1.9 m/s) picks Walk_to_Run transition!
+			pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 4.6f);
+			const auto rW2R = MotionMatcher::SearchStrafe(db, q, curC, static_cast<std::int32_t>(curF), true);
+			Check(db.clips[rW2R.clipIndex].isTransition && Contains(db.clips[rW2R.clipIndex].name, "Walk_to_Run"),
+				"Releasing ADS while running forward selects Transition_Walk_to_Run");
+
+			// Combat lower PlayRate floor (0.65f vs holstered 0.72f) for slow ADS backpedal.
+			Check(MotionMatcher::ComputePlayRate(1.05f, 1.53f, 0.65f) < 0.70f,
+				"Combat PlayRate allows 0.65f lower floor for slow ADS backpedal");
+			Check(std::abs(MotionMatcher::ComputePlayRate(1.05f, 1.53f) - 0.72f) < 1e-4f,
+				"Default Holstered PlayRate floor remains 0.72f");
+		}
+
+		// 9. Test UE 5.8 OffsetRootBone-Driven Stationary Turn-In-Place (Feet Glued -> Turn -> Replant Settle).
+		{
+			OffsetRootBoneController orb;
+			orb.Reset();
+			orb.SyncCapsuleHeading(0.0f);
+			pred.Reset();
+			QueryFeatures q{};
+			constexpr float dt = 1.0f / 60.0f;
+			double t = 0.0;
+			float heading = 0.0f;
+
+			// Gently rotate camera +55 deg CW over 0.6s while standing still -> feet stay glued in world space!
+			auto idleTurnCfg = OffsetRootBoneController::Config{};
+			idleTurnCfg.maxOffsetTurnRad = 1.15f;
+			idleTurnCfg.accumulateHalfLifeSec = 60.0f;
+			for (int i = 0; i < 36; ++i) {
+				heading += (0.96f / 36.0f);  // +55 deg CW total
+				const float offCw = orb.Update(heading, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, idleTurnCfg, false);
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, offCw);
+				t += dt;
+			}
+			Check(orb.VisualYawOffsetCw() < -0.80f, "OffsetRootBone holds planted feet glued (offset < -46 deg) during gentle camera turn");
+			const auto rTurn = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
+			const auto& turnClip = db.clips[rTurn.clipIndex];
+			Check(turnClip.isStandTurn && !turnClip.isCrouch && turnClip.turnDir == +1,
+				"Accumulated OffsetRootBone lag triggers Stand_Turn_*_R");
+
+			// Step through Stand_Turn clip integrating its authored rootYawRate into OffsetRootBone:
+			// offsetRootCw should unwind cleanly toward 0 deg in lockstep with the stepping feet!
+			auto execTurnCfg = OffsetRootBoneController::Config{};
+			execTurnCfg.maxOffsetTurnRad = 1.85f;
+			execTurnCfg.accumulateHalfLifeSec = 0.35f;
+			const float startLagAbs = std::abs(orb.VisualYawOffsetCw());
+			const std::uint32_t settleF = turnClip.standTurnSettleFrame;
+			for (std::uint32_t f = rTurn.localFrame; f < settleF; ++f) {
+				const float yawRateCcw = db.frames[turnClip.startFrameIndex + f].rootYawRate;
+				(void)orb.Update(heading, yawRateCcw, 1.0f, OffsetRootMode::kAccumulate, true, 1.0f / turnClip.fps, execTurnCfg, false);
+			}
+			Check(std::abs(orb.VisualYawOffsetCw()) < startLagAbs * 0.40f,
+				"Integrating Stand_Turn rootYawRate unwinds OffsetRootBone yaw toward 0 deg");
+			Check(!MotionMatcher::IsClipAllowedForStrafe(turnClip, q, /*a_isCurrentClip=*/true, settleF),
+				"Stand_Turn hands back to Idle cleanly at standTurnSettleFrame (skipping static tail)");
+
+			// Also verify Crouch CCW Turn-In-Place via camera velocity.
+			pred.Reset();
+			float h = 0.0f;
+			t = 0.0;
+			for (int i = 0; i < 15; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, h, h, 0.0f, 0.0f, false, false, q, {}, true, true, 0.0f, 0.0f);
+				h += (-2.4f) * dt;
+				t += dt;
+			}
+			const auto rCrouchTurn = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
+			const auto& cc = db.clips[rCrouchTurn.clipIndex];
+			Check(cc.isStandTurn && cc.isCrouch && cc.turnDir == -1,
+				"Stationary Crouch CCW turn selects Crouch_Idle_Turn_*_L");
 		}
 
 		std::printf("  [OK] combat.mmdb 8-way strafe matching (%zu clips, %zu frames)\n",

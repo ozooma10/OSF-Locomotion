@@ -99,6 +99,7 @@ namespace OSF::Locomotion::Matching
 		bool          isTurn180 = false;
 		bool          isStandTurn = false;
 		bool          isPivot = false;
+		bool          isBoxCut = false;
 		bool          isStart = false;
 		bool          isStop = false;
 		bool          isTransition = false;
@@ -121,6 +122,8 @@ namespace OSF::Locomotion::Matching
 		ClipGait      gait = ClipGait::kRunLoop;
 		// Precomputed braking-apex local frame (minimum rootSpeedXY in central plant window).
 		std::uint32_t apexFrame = 0;
+		// Precomputed Turn-In-Place settle frame (first double-foot replant after root yaw finishes).
+		std::uint16_t standTurnSettleFrame = 0;
 		// Authored UE 5.8 PoseSearchExcludeFromDatabase + PoseSearchBlockTransition valid entry range [start, end).
 		bool          hasBakedEntryWindow = false;
 		std::uint32_t entryStartFrame = 0;
@@ -142,7 +145,9 @@ namespace OSF::Locomotion::Matching
 			if (a_name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
 			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
 			if (a_name.find("Walk") != std::string::npos) return ClipGait::kWalk;
-			if (a_name.find("Run_Turn") != std::string::npos || a_name.find("Run_Pivot") != std::string::npos) {
+			if (a_name.find("Run_Turn") != std::string::npos ||
+			    a_name.find("Run_Pivot") != std::string::npos ||
+			    a_name.find("Run_Box") != std::string::npos) {
 				return ClipGait::kRunTurn;
 			}
 			if (a_name.find("Run_Stop") != std::string::npos) return ClipGait::kRunStop;
@@ -345,6 +350,8 @@ namespace OSF::Locomotion::Matching
 				                 (e.name.find("Idle_Turn") != std::string::npos));
 				e.isPivot = !e.isJump && !e.isTransition &&
 				            (e.name.find("_Pivot_") != std::string::npos);
+				e.isBoxCut = !e.isJump && !e.isTransition &&
+				             (e.name.find("_Box_") != std::string::npos);
 				e.isTurn = !e.isJump && !e.isTransition && !e.isStandTurn &&
 				           (e.name.find("_Turn_") != std::string::npos);
 				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
@@ -386,6 +393,25 @@ namespace OSF::Locomotion::Matching
 						}
 					}
 					e.apexFrame = bestF;
+				}
+
+				if (e.isStandTurn && e.frameCount >= 4u) {
+					std::uint32_t lastRot = 0u;
+					for (std::uint32_t f = 0u; f < e.frameCount; ++f) {
+						if (std::abs(frames[e.startFrameIndex + f].rootYawRate) > 0.175f) {
+							lastRot = f;
+						}
+					}
+					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
+					std::uint32_t settle = std::min<std::uint32_t>(endCap, lastRot + 8u);
+					for (std::uint32_t f = lastRot; f < e.frameCount; ++f) {
+						const auto& fr = frames[e.startFrameIndex + f];
+						if (fr.contactL >= 0.5f && fr.contactR >= 0.5f) {
+							settle = std::min<std::uint32_t>(endCap, f + 5u);
+							break;
+						}
+					}
+					e.standTurnSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(12u, settle));
 				}
 
 				// Precompute O(1) suffix sum of remaining authored CCW yaw (rad) to clip end.

@@ -46,7 +46,9 @@ namespace OSF::Locomotion::Matching
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
+		bool  strafeCut90 = false;     // sharp ~70..120 deg 90-deg strafe cut (W->A/D, A/D->W/S -> Box_*)
 		float headingYawRateCw = 0.0f; // smoothed actor heading angular velocity (CW rad/s: +right, -left)
+		float turnInPlaceDeltaCw = 0.0f; // needed CW foot rotation from OffsetRootBone lag + camera rate (rad)
 		float moveLocalX = 0.0f;       // desired movement unit vector in actor-local X (+right, -left)
 		float moveLocalY = 0.0f;       // desired movement unit vector in actor-local Y (+forward, -back)
 	};
@@ -527,7 +529,8 @@ namespace OSF::Locomotion::Matching
 			const Config&  a_cfg = {},
 			bool           a_isCrouching = false,
 			bool           a_hasNativeSpeed = false,
-			float          a_nativeSpeedMps = 0.0f) noexcept
+			float          a_nativeSpeedMps = 0.0f,
+			float          a_offsetRootYawCw = 0.0f) noexcept
 		{
 			if (_count > 0) {
 				const auto& prev = At(0);
@@ -646,6 +649,20 @@ namespace OSF::Locomotion::Matching
 			}
 			const float minPivotSpd = (a_isCrouching || walkOrAds) ? 1.05f : 1.45f;
 			const bool strafeReversal = isMoving && (_speedXY >= minPivotSpd) && (velDot < -0.50f);
+			const float minCutSpd = (a_isCrouching || walkOrAds) ? 1.00f : 1.45f;
+			const bool strafeCut90 = isMoving && !strafeReversal && (_speedXY >= minCutSpd) &&
+			                         (velDot >= -0.50f && velDot <= 0.35f);
+
+			// UE 5.8 ShouldTurnInPlace delta: combine accumulated stationary OffsetRootBone lag
+			// (-a_offsetRootYawCw) with live camera angular velocity lookahead.
+			float turnInPlaceDeltaCw = 0.0f;
+			if (!isMoving && _speedXY < 0.30f) {
+				const float lagCatchupCw = -a_offsetRootYawCw;
+				const float rateLookaheadCw = _smoothedHeadingYawRateCw * 0.25f;
+				const bool sameSign = (lagCatchupCw * rateLookaheadCw >= 0.0f) || (std::abs(lagCatchupCw) < 0.20f);
+				turnInPlaceDeltaCw = sameSign ? (lagCatchupCw + rateLookaheadCw) : lagCatchupCw;
+				turnInPlaceDeltaCw = std::clamp(turnInPlaceDeltaCw, -Math::kPi + 0.05f, Math::kPi - 0.05f);
+			}
 
 			_pendingStrafeRollout = {
 				.timeSec = a_timeSec,
@@ -653,6 +670,7 @@ namespace OSF::Locomotion::Matching
 				.capY = a_capY,
 				.headingRad = a_headingRad,
 				.headingYawRateCw = _smoothedHeadingYawRateCw,
+				.turnInPlaceDeltaCw = turnInPlaceDeltaCw,
 				.mocapScale = mocapScale,
 				.targetClipSpeed = targetClipSpeed,
 				.desDirX = desDirX,
@@ -673,10 +691,13 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.inReversal = strafeReversal;
 			a_ioQuery.isCircling = false;
 			a_ioQuery.isMoving = isMoving;
-			a_ioQuery.turnDirHint = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
+			const float turnRef = (std::abs(turnInPlaceDeltaCw) >= 0.25f) ? turnInPlaceDeltaCw : _smoothedHeadingYawRateCw;
+			a_ioQuery.turnDirHint = (turnRef >= 0.0f) ? 1 : -1;
 			a_ioQuery.strafeMode = true;
 			a_ioQuery.strafeReversal = strafeReversal;
+			a_ioQuery.strafeCut90 = strafeCut90;
 			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
+			a_ioQuery.turnInPlaceDeltaCw = turnInPlaceDeltaCw;
 			a_ioQuery.moveLocalX = moveLocalX;
 			a_ioQuery.moveLocalY = moveLocalY;
 		}
@@ -706,17 +727,20 @@ namespace OSF::Locomotion::Matching
 				a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
 
 			// 2. Stationary Turn-In-Place vs 8-way camera-facing strafe rollout.
-			const bool stationaryTurn = !p.isMoving && (_speedXY < 0.30f) && (std::abs(p.headingYawRateCw) >= 0.45f);
+			const bool stationaryTurn = !p.isMoving && (_speedXY < 0.30f) &&
+			                            (std::abs(p.turnInPlaceDeltaCw) >= 0.55f || std::abs(p.headingYawRateCw) >= 0.65f);
 			if (stationaryTurn) {
+				// Target total CW turn angle (calibrated to M_Neutral_Stand_Turn_{045,090,135,180}
+				// which complete ~90% of their rotation by t = +0.4s).
+				const float targetTurnCw = (std::abs(p.turnInPlaceDeltaCw) >= 0.65f)
+					? p.turnInPlaceDeltaCw
+					: std::clamp(p.headingYawRateCw * 0.55f, -Math::kPi + 0.05f, Math::kPi - 0.05f);
 				for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 					const float t = kTrajOffsetsSec[s];
 					a_ioQuery.trajPosXY[s][0] = 0.0f;
 					a_ioQuery.trajPosXY[s][1] = 0.0f;
-					// Smooth damped turn angle prediction (matches Stand_Turn_{045,090,135,180}_{L,R}).
-					constexpr float kTau = 0.55f;
-					const float dHeadingCw = std::clamp(
-						p.headingYawRateCw * kTau * (1.0f - std::exp(-t / kTau)),
-						-Math::kPi + 0.05f, Math::kPi - 0.05f);
+					const float frac = std::clamp(1.0f - std::exp(-t / 0.18f), 0.0f, 1.0f);
+					const float dHeadingCw = std::clamp(targetTurnCw * frac, -Math::kPi + 0.05f, Math::kPi - 0.05f);
 					a_ioQuery.trajDirXY[s][0] = std::sin(dHeadingCw);
 					a_ioQuery.trajDirXY[s][1] = std::cos(dHeadingCw);
 				}
@@ -810,12 +834,13 @@ namespace OSF::Locomotion::Matching
 			const Config&  a_cfg = {},
 			bool           a_isCrouching = false,
 			bool           a_hasNativeSpeed = false,
-			float          a_nativeSpeedMps = 0.0f) noexcept
+			float          a_nativeSpeedMps = 0.0f,
+			float          a_offsetRootYawCw = 0.0f) noexcept
 		{
 			UpdateHistoryStrafe(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
-				a_cfg, a_isCrouching, a_hasNativeSpeed, a_nativeSpeedMps);
+				a_cfg, a_isCrouching, a_hasNativeSpeed, a_nativeSpeedMps, a_offsetRootYawCw);
 			PredictFutureStrafe(a_ioQuery);
 		}
 
@@ -879,6 +904,7 @@ namespace OSF::Locomotion::Matching
 			float  capY = 0.0f;
 			float  headingRad = 0.0f;
 			float  headingYawRateCw = 0.0f;
+			float  turnInPlaceDeltaCw = 0.0f;
 			float  mocapScale = 1.0f;
 			float  targetClipSpeed = 0.0f;
 			float  desDirX = 0.0f;

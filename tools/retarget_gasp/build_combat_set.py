@@ -28,9 +28,12 @@ from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_combat"
 
-_STRAFE_LOOP_DIRS = ("F", "FL", "FR", "LL", "LR", "RL", "RR", "B", "BL", "BR")
+# Forward-facing-hip 8-way loops matching UE 5.8 PSD_Sparse_Stand_{Walk,Run}_Loops.
+# Deliberately excludes LR/RR (backward-twisted hips +37..+65 deg) so sideways strafing stays
+# aligned with weapon aim and all Start/Stop/Pivot/Box clips without 60-85 deg hip flips.
 _STRAFE_8_DIRS = ("F", "FL", "FR", "LL", "RL", "B", "BL", "BR")
 _STRAFE_8_PIVOTS = ("F_B", "B_F", "LL_RL", "RL_LL", "FL_BR", "BR_FL", "FR_BL", "BL_FR")
+_STRAFE_8_BOXES = ("F_LL", "F_RL", "LL_F", "RL_F", "B_LL", "B_RL", "LL_B", "RL_B")
 _CROUCH_4_PIVOTS = ("F_B", "B_F", "LL_RL", "RL_LL")
 _FEET = ("Lfoot", "Rfoot")
 
@@ -38,7 +41,7 @@ _FEET = ("Lfoot", "Rfoot")
 def _build_combat_clip_list() -> List[Tuple[str, bool]]:
     clips: List[Tuple[str, bool]] = []
 
-    # 1. Stand & Crouch Idles, Stance Transitions, & Turn-In-Place
+    # 1. Stand & Crouch Idles, Stance Transitions, & Full 4-Angle Turn-In-Place
     clips.extend([
         ("Idle/M_Neutral_Stand_Idle_Loop.uasset", True),
         ("Idle/M_Neutral_Crouch_Idle_Loop.uasset", True),
@@ -48,12 +51,10 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
     for deg in ("045", "090", "135", "180"):
         for side in ("L", "R"):
             clips.append((f"Idle/M_Neutral_Stand_Turn_{deg}_{side}.uasset", False))
-    for deg in ("090", "180"):
-        for side in ("L", "R"):
             clips.append((f"Crouch/M_Neutral_Crouch_Idle_Turn_{deg}_{side}.uasset", False))
 
-    # 2. Walk / ADS 8-Way Strafe (Loops, Starts, Stops, Pivots)
-    for d in _STRAFE_LOOP_DIRS:
+    # 2. Walk / ADS 8-Way Strafe (Loops, Starts, Stops, 180 Pivots, 90 Box Cuts, Run->Walk Trans)
+    for d in _STRAFE_8_DIRS:
         clips.append((f"Walk/M_Neutral_Walk_Loop_{d}.uasset", True))
     for d in _STRAFE_8_DIRS:
         for foot in _FEET:
@@ -64,9 +65,14 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
     for p in _STRAFE_8_PIVOTS:
         for foot in _FEET:
             clips.append((f"Walk/M_Neutral_Walk_Pivot_{p}_{foot}.uasset", False))
+    for b in _STRAFE_8_BOXES:
+        for foot in _FEET:
+            clips.append((f"Walk/M_Neutral_Walk_Box_{b}_{foot}.uasset", False))
+    for foot in _FEET:
+        clips.append((f"Walk/M_Neutral_Transition_Run_to_Walk_{foot}.uasset", False))
 
-    # 3. Run / Hipfire 8-Way Strafe (Loops, Starts, Stops, Pivots)
-    for d in _STRAFE_LOOP_DIRS:
+    # 3. Run / Hipfire 8-Way Strafe (Loops, Starts, Stops, 180 Pivots, 90 Box Cuts, Walk->Run Trans)
+    for d in _STRAFE_8_DIRS:
         clips.append((f"Run/M_Neutral_Run_Loop_{d}.uasset", True))
     for d in _STRAFE_8_DIRS:
         for foot in _FEET:
@@ -77,6 +83,11 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
     for p in _STRAFE_8_PIVOTS:
         for foot in _FEET:
             clips.append((f"Run/M_Neutral_Run_Pivot_{p}_{foot}.uasset", False))
+    for b in _STRAFE_8_BOXES:
+        for foot in _FEET:
+            clips.append((f"Run/M_Neutral_Run_Box_{b}_{foot}.uasset", False))
+    for foot in _FEET:
+        clips.append((f"Run/M_Neutral_Transition_Walk_to_Run_{foot}.uasset", False))
 
     # 4. Weapon-Drawn Tactical Sprint (F/FL/FR Loops, Starts, Stops, Run<->Sprint Transitions)
     for d in ("F", "FL", "FR"):
@@ -91,8 +102,8 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
         clips.append((f"Sprint/M_Neutral_Transition_Run_to_Sprint_{foot}.uasset", False))
         clips.append((f"Run/M_Neutral_Transition_Sprint_to_Run_{foot}.uasset", False))
 
-    # 5. Crouch / Sneak 8-Way Strafe (Loops, Starts, Stops, Pivots)
-    for d in _STRAFE_LOOP_DIRS:
+    # 5. Crouch / Sneak 8-Way Strafe (Loops, Starts, Stops, 180 Pivots, 90 Box Cuts)
+    for d in _STRAFE_8_DIRS:
         clips.append((f"Crouch/M_Neutral_Crouch_Loop_{d}.uasset", True))
     for d in _STRAFE_8_DIRS:
         for foot in _FEET:
@@ -109,6 +120,9 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
     for p in _CROUCH_4_PIVOTS:
         for foot in _FEET:
             clips.append((f"Crouch/M_Neutral_Crouch_Pivot_{p}_{foot}.uasset", False))
+    for b in _STRAFE_8_BOXES:
+        for foot in _FEET:
+            clips.append((f"Crouch/M_Neutral_Crouch_Box_{b}_{foot}.uasset", False))
 
     # 6. Weapon-Drawn Jump / Ledge Step-Off / Fall Loop / Light & Heavy Landings (29 clips)
     clips.extend([
@@ -193,6 +207,13 @@ def main() -> int:
     if missing:
         print(f"ERROR: {len(missing)} combat clips were missing!", file=sys.stderr)
         return 1
+
+    # Prune any stale GLB files left behind when clips are removed from the curated set.
+    if not args.mmdb_only:
+        expected_glbs = {Path(rel).name for _, rel in built}
+        for existing in clips_dir.glob("*.glb"):
+            if existing.name not in expected_glbs:
+                existing.unlink()
 
     mmdb_path = args.out / "combat.mmdb"
     json_path = args.out / "combat.mmdb.json"

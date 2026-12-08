@@ -953,8 +953,8 @@ namespace OSF::Locomotion::Matching
 				}
 				return;
 			}
-			if (a_clip.isPivot) {
-				// Use baked entry window when tight (Run_Pivot); otherwise center tightly around apexFrame
+			if (a_clip.isPivot || a_clip.isBoxCut) {
+				// Use baked entry window when tight (Run_Pivot / Run_Box); otherwise center tightly around apexFrame
 				// (Walk_Pivot / Crouch_Pivot have wide baked windows starting 60-80f before the braking plant).
 				if (a_clip.hasBakedEntryWindow &&
 				    a_clip.entryEndFrame > a_clip.entryStartFrame &&
@@ -1014,18 +1014,29 @@ namespace OSF::Locomotion::Matching
 			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
 
 			// 1. Stationary Turn-In-Place (Stand_Turn / Crouch_Idle_Turn):
+			//    Triggered by accumulated OffsetRootBone lag (~42+ deg) OR fast camera spin,
+			//    and hands back smoothly to Idle right after both feet replant (standTurnSettleFrame).
 			if (a_clip.isStandTurn) {
 				if (activelyMoving || a_q.actualSpeedXY >= 0.35f) {
 					return false;
 				}
-				if (!a_isCurrentClip) {
-					if (std::abs(a_q.headingYawRateCw) < 0.65f) {
-						return false;
-					}
-					const std::int8_t wantDir = (a_q.headingYawRateCw > 0.0f) ? 1 : -1;
-					if (a_clip.turnDir != 0 && a_clip.turnDir != wantDir) {
-						return false;
-					}
+				if (a_isCurrentClip) {
+					const std::uint32_t settleF = (a_clip.standTurnSettleFrame > 0u)
+						? static_cast<std::uint32_t>(a_clip.standTurnSettleFrame)
+						: 26u;
+					return a_curFrame < settleF;
+				}
+				const bool shouldTurn = (std::abs(a_q.turnInPlaceDeltaCw) >= 0.72f) ||
+				                        (std::abs(a_q.headingYawRateCw) >= 1.50f);
+				if (!shouldTurn) {
+					return false;
+				}
+				const float turnRef = (std::abs(a_q.turnInPlaceDeltaCw) >= 0.30f)
+					? a_q.turnInPlaceDeltaCw
+					: a_q.headingYawRateCw;
+				const std::int8_t wantDir = (turnRef > 0.0f) ? 1 : -1;
+				if (a_clip.turnDir != 0 && a_clip.turnDir != wantDir) {
+					return false;
 				}
 				return true;
 			}
@@ -1038,9 +1049,9 @@ namespace OSF::Locomotion::Matching
 				return true;
 			}
 
-			// 3. Gait Transitions (Run_to_Sprint / Sprint_to_Run):
+			// 3. Gait Transitions (Walk <-> Run for moving ADS toggle, Run <-> Sprint):
 			if (a_clip.isTransition) {
-				if (a_q.isCrouching || !activelyMoving || a_q.strafeReversal || a_q.moveLocalY <= 0.35f) {
+				if (a_q.isCrouching || !activelyMoving || a_q.strafeReversal || a_q.strafeCut90 || a_q.moveLocalY <= 0.35f) {
 					return false;
 				}
 				if (a_clip.transToGait != desiredGait) {
@@ -1050,6 +1061,9 @@ namespace OSF::Locomotion::Matching
 				TransitionWindow(a_clip, tStart, tEnd, tExit);
 				if (a_isCurrentClip) {
 					return a_curFrame < tExit;
+				}
+				if (a_clip.transFromGait == 1) {
+					return a_q.actualSpeedXY >= 0.70f && a_q.actualSpeedXY < 2.60f;
 				}
 				if (a_clip.transFromGait == 2) {
 					return a_q.actualSpeedXY >= 2.60f && a_q.actualSpeedXY < 5.35f;
@@ -1099,7 +1113,8 @@ namespace OSF::Locomotion::Matching
 				if (wantsRun && !clipIsRun) return false;
 			}
 
-			// 6. 8-Way Pivots (F_B, B_F, LL_RL, RL_LL, FL_BR, BR_FL, FR_BL, BL_FR):
+			// 6. 8-Way 180-deg Pivots (F_B, B_F, LL_RL, RL_LL, FL_BR, BR_FL, FR_BL, BL_FR)
+			//    & 90-deg Strafe Box Cuts (F_LL, F_RL, LL_F, RL_F, B_LL, B_RL, LL_B, RL_B):
 			if (a_clip.isPivot) {
 				if (a_isCurrentClip) {
 					return a_curFrame < StrafePivotExitFrame(a_clip);
@@ -1107,13 +1122,20 @@ namespace OSF::Locomotion::Matching
 				const float minPivotSpd = (a_q.isCrouching || wantsWalk) ? 1.05f : 1.45f;
 				return a_q.strafeReversal && (a_q.actualSpeedXY >= minPivotSpd);
 			}
+			if (a_clip.isBoxCut) {
+				if (a_isCurrentClip) {
+					return a_curFrame < StrafePivotExitFrame(a_clip);
+				}
+				const float minCutSpd = (a_q.isCrouching || wantsWalk) ? 1.00f : 1.45f;
+				return a_q.strafeCut90 && (a_q.actualSpeedXY >= minCutSpd);
+			}
 
 			// 7. 8-Way Starts: own low-speed launch from standstill up to loop handoff.
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
 					const bool slowGait = a_q.isCrouching || wantsWalk;
 					const float maxStartSpd = slowGait ? 1.10f : (wantsSprint ? 2.50f : 2.00f);
-					if (a_q.strafeReversal || a_q.actualSpeedXY >= maxStartSpd) {
+					if (a_q.strafeReversal || a_q.strafeCut90 || a_q.actualSpeedXY >= maxStartSpd) {
 						return false;
 					}
 				} else {
@@ -1156,7 +1178,8 @@ namespace OSF::Locomotion::Matching
 
 			const bool activelyMoving = a_query.isMoving && (a_query.desiredSpeedXY > 0.30f);
 			const bool stationaryTurn = !activelyMoving && (a_query.actualSpeedXY < 0.30f) &&
-			                            (std::abs(a_query.headingYawRateCw) >= 0.65f);
+			                            (std::abs(a_query.turnInPlaceDeltaCw) >= 0.72f ||
+			                             std::abs(a_query.headingYawRateCw) >= 1.50f);
 			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
 			const float qDispY = a_query.trajPosXY[3][1] - a_query.trajPosXY[2][1];
 
@@ -1169,9 +1192,10 @@ namespace OSF::Locomotion::Matching
 				};
 				const bool idlePoseOnly = (a_clip.gait == ClipGait::kIdle) && !activelyMoving &&
 				                          !stationaryTurn && (a_query.actualSpeedXY < 0.25f);
-				const float tpScale = idlePoseOnly ? 0.0f : (a_clip.isPivot && a_isEntry ? 0.85f : (a_clip.isStop && a_isEntry ? 0.65f : 1.15f));
+				const bool isCutOrPivotEntry = (a_clip.isPivot || a_clip.isBoxCut) && a_isEntry;
+				const float tpScale = idlePoseOnly ? 0.0f : (isCutOrPivotEntry ? 0.90f : (a_clip.isStop && a_isEntry ? 0.65f : 1.15f));
 				const float tdScale = stationaryTurn ? 4.5f : (idlePoseOnly ? 0.0f : 0.60f);
-				const float fpScale = (a_clip.isPivot && a_isEntry) ? 2.4f : ((a_clip.isStop && a_isEntry) ? 2.2f : 1.0f);
+				const float fpScale = isCutOrPivotEntry ? 2.2f : ((a_clip.isStop && a_isEntry) ? 2.2f : 1.0f);
 
 				float cost = 0.0f;
 				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
@@ -1203,7 +1227,7 @@ namespace OSF::Locomotion::Matching
 					} else if (a_query.actualSpeedXY >= 0.45f && a_clip.isLoop) {
 						cost += a_w.stoppingLoopPenalty;
 					}
-				} else if (!a_clip.isLoop && !a_clip.isPivot && !a_clip.isStart && !a_clip.isTransition) {
+				} else if (!a_clip.isLoop && !a_clip.isPivot && !a_clip.isBoxCut && !a_clip.isStart && !a_clip.isTransition) {
 					cost += 0.35f;
 				}
 				return cost;
@@ -1230,7 +1254,7 @@ namespace OSF::Locomotion::Matching
 					if (!a_forceImmediateSwitch) {
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
-						if (curClipPtr->isPivot && activelyMoving && clampedF < StrafePivotExitFrame(*curClipPtr)) {
+						if ((curClipPtr->isPivot || curClipPtr->isBoxCut) && activelyMoving && clampedF < StrafePivotExitFrame(*curClipPtr)) {
 							bonus = 0.55f;
 							margin = 2.50f;
 						} else if (curClipPtr->isStop && !activelyMoving &&
@@ -1258,7 +1282,7 @@ namespace OSF::Locomotion::Matching
 				(a_query.actualSpeedXY > 0.12f ||
 				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafeStopSettleFrame(*curClipPtr));
 			const bool currentIsActivePivot =
-				curClipPtr && curClipPtr->isPivot && activelyMoving &&
+				curClipPtr && (curClipPtr->isPivot || curClipPtr->isBoxCut) && activelyMoving &&
 				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafePivotExitFrame(*curClipPtr);
 			bool activePivotOpposesInput = false;
 			if (currentIsActivePivot && currentGlobal != UINT32_MAX) {
@@ -1315,6 +1339,8 @@ namespace OSF::Locomotion::Matching
 				float clipBias = 0.0f;
 				if (clip.isPivot && a_query.strafeReversal && isEntry) {
 					clipBias = -1.60f;
+				} else if (clip.isBoxCut && a_query.strafeCut90 && isEntry) {
+					clipBias = -1.25f;
 				} else if (clip.isTransition && isEntry) {
 					clipBias = -0.85f;
 				}
@@ -1344,12 +1370,16 @@ namespace OSF::Locomotion::Matching
 		}
 
 		// Speed warping multiplier so clip stride velocity tracks actual capsule velocity smoothly.
-		[[nodiscard]] static float ComputePlayRate(float a_actualSpeedMps, float a_clipRootSpeedMps) noexcept
+		[[nodiscard]] static float ComputePlayRate(
+			float a_actualSpeedMps,
+			float a_clipRootSpeedMps,
+			float a_minRate = 0.72f,
+			float a_maxRate = 1.18f) noexcept
 		{
 			if (a_clipRootSpeedMps < 0.35f) {
 				return 1.0f;
 			}
-			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 0.72f, 1.18f);
+			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, a_minRate, a_maxRate);
 		}
 	};
 }
