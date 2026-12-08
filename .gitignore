@@ -9,3 +9,6 @@ compile_commands.json
 # Generated GASP retarget binaries (rebuilt locally via tools/retarget_gasp/build_holstered_set.py)
 assets/gasp_holstered/clips/*.glb
 assets/gasp_holstered/*.mmdb
+
+# Live in-game test captures, screenshots, and watcher queue state
+artifacts/
