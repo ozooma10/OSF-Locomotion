@@ -163,7 +163,6 @@ namespace OSF::Locomotion::Animation
 		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;
 		OffsetRootBoneController       offsetRoot;
-		OrientationWarper              orientWarper;
 		AdditiveLeanLibrary            leanLib;
 		AdditiveLeanAndLookController  leanAndLook;
 		ArmClearanceController         armClearance;
@@ -522,14 +521,16 @@ namespace OSF::Locomotion::Animation
 
 		struct SampledFrame
 		{
-			float                            clipRootSpeed = 0.0f;
-			float                            clipYawRateCcw = 0.0f;
-			float                            clipDispX = 0.0f;
-			float                            clipDispY = 0.0f;
+			float                            clipRootSpeed = 0.0f;       // unscaled weighted mocap root speed
+			float                            effectiveRootSpeed = 0.0f;  // per-slot rate-scaled weighted root speed
+			float                            effectiveYawRateCcw = 0.0f; // per-slot rate & TurnPhase-scaled yaw rate
 			float                            contactL = 0.0f;
 			float                            contactR = 0.0f;
 			float                            enableWarping = 0.0f;
 			float                            disableAdditiveLeans = 0.0f;
+			float                            offsetRootCw = 0.0f;
+			float                            postVisualHeading = 0.0f;
+			float                            orientWarpCw = 0.0f;
 			float                            desiredWorldYaw = 0.0f;
 			bool                             effectiveReversal = false;
 			bool                             hasMoveInput = false;
@@ -704,7 +705,6 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.Reset();
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
-				orientWarper.Reset();
 				leanAndLook.Reset();
 				footLock.Reset();
 				turnPhase.Reset();
@@ -759,14 +759,15 @@ namespace OSF::Locomotion::Animation
 				ComputeLiveFootFeatures(a_modelNode, a_ctx, a_dt, a_query);
 			}
 
-			// 2. Advance all live BlendStack slots (primary + fading clips continue playing forward!).
+			// 2. Advance all live BlendStack slots using each slot's own independent playRate.
 			bool nearClipEnd = false;
 			std::int32_t curLocalFrame = 0;
 			if (mode == DriveMode::kActive && !blendStack.Empty()) {
-				blendStack.Advance(a_dt, playRate);
+				blendStack.AdvanceSlots(a_dt);
 				if (const auto* primary = blendStack.PrimarySlot()) {
 					currentClip = primary->clipIndex;
 					localTimeSec = primary->localTimeSec;
+					playRate = primary->playRate;
 					const auto& curClip = db.clips[static_cast<std::size_t>(currentClip)];
 					curLocalFrame = std::clamp<std::int32_t>(
 						static_cast<std::int32_t>(std::lround(localTimeSec * curClip.fps)),
@@ -932,10 +933,24 @@ namespace OSF::Locomotion::Animation
 						const float maxBlend = (nextClip.isTurn && nextClip.isTurn180) ? 0.21f : 0.45f;
 						blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
 					}
-					if (!(nextClip.isTurn && nextClip.isTurn180)) {
-						playRate = std::clamp(playRate, 0.72f, 1.18f);
-					}
-					blendStack.PushClip(currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(), playRate, blendDur);
+					const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
+					const float initRate = (nextClip.isTurn && nextClip.isTurn180)
+						? 1.0f
+						: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, entryMf.rootSpeedXY);
+					const float initOrientWeight = (nextClip.isTurn && nextClip.isTurn180)
+						? 0.0f
+						: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
+					const float initOrientWarpCw = entering
+						? 0.0f
+						: OrientationWarper::ComputeTargetWarpCw(
+							trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
+							a_preVisualHeading,
+							entryMf.trajPosXY[1][0], entryMf.trajPosXY[1][1],
+							initOrientWeight);
+					playRate = initRate;
+					blendStack.PushClip(
+						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
+						initRate, blendDur, initOrientWarpCw);
 				}
 			}
 
@@ -971,16 +986,27 @@ namespace OSF::Locomotion::Animation
 				return false;
 			}
 
-			// 5. Sample active BlendStack slots into per-slot SoA buffers and blend mocap features.
+			// 5. Sample active BlendStack slots into per-slot SoA buffers and extract per-slot mocap features.
 			const auto& activeClip = db.clips[static_cast<std::size_t>(currentClip)];
 			ozz::animation::BlendingJob::Layer blendLayers[BlendStack::kMaxSlots]{};
 			std::size_t singleSlotIdx = 0;
 			std::size_t sampledCount = 0;
 
+			struct SlotFeatures
+			{
+				bool  sampled = false;
+				float rootSpeed = 0.0f;
+				float yawRateCcw = 0.0f;
+				float dispX = 0.0f;
+				float dispY = 0.0f;
+				float enableWarping = 0.0f;
+			};
+			SlotFeatures slotFeat[BlendStack::kMaxSlots]{};
+
 			a_out = {};
 			float featureWeightSum = 0.0f;
 
-			const auto& slots = blendStack.Slots();
+			auto& slots = blendStack.MutableSlots();
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				const auto& slot = slots[slotIdx];
 				if (!slot.active || slot.weight <= 1e-4f) continue;
@@ -1003,33 +1029,27 @@ namespace OSF::Locomotion::Animation
 				const auto& m0 = db.frames[sc.startFrameIndex + sf0];
 				const auto& m1 = db.frames[sc.startFrameIndex + sf1];
 
+				auto& sf = slotFeat[slotIdx];
+				sf.sampled = true;
+				sf.rootSpeed = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * sfrac;
+				sf.yawRateCcw = m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * sfrac;
+				sf.dispX = m0.trajPosXY[1][0] + (m1.trajPosXY[1][0] - m0.trajPosXY[1][0]) * sfrac;
+				sf.dispY = m0.trajPosXY[1][1] + (m1.trajPosXY[1][1] - m0.trajPosXY[1][1]) * sfrac;
+				sf.enableWarping = m0.enableWarping + (m1.enableWarping - m0.enableWarping) * sfrac;
+
 				const float w = slot.weight;
-				a_out.clipRootSpeed += (m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * sfrac) * w;
-				a_out.clipYawRateCcw += (m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * sfrac) * w;
-				a_out.clipDispX += (m0.trajPosXY[1][0] + (m1.trajPosXY[1][0] - m0.trajPosXY[1][0]) * sfrac) * w;
-				a_out.clipDispY += (m0.trajPosXY[1][1] + (m1.trajPosXY[1][1] - m0.trajPosXY[1][1]) * sfrac) * w;
+				a_out.clipRootSpeed += sf.rootSpeed * w;
 				a_out.contactL += (m0.contactL + (m1.contactL - m0.contactL) * sfrac) * w;
 				a_out.contactR += (m0.contactR + (m1.contactR - m0.contactR) * sfrac) * w;
-				a_out.enableWarping += (m0.enableWarping + (m1.enableWarping - m0.enableWarping) * sfrac) * w;
+				a_out.enableWarping += sf.enableWarping * w;
 				a_out.disableAdditiveLeans += (m0.disableAdditiveLeans + (m1.disableAdditiveLeans - m0.disableAdditiveLeans) * sfrac) * w;
 				featureWeightSum += w;
 			}
 			if (sampledCount == 0) {
 				return false;
 			}
-			if (featureWeightSum > 1e-4f) {
-				const float invW = 1.0f / featureWeightSum;
-				a_out.clipRootSpeed *= invW;
-				a_out.clipYawRateCcw *= invW;
-				a_out.clipDispX *= invW;
-				a_out.clipDispY *= invW;
-				a_out.contactL *= invW;
-				a_out.contactR *= invW;
-				a_out.enableWarping *= invW;
-				a_out.disableAdditiveLeans *= invW;
-			}
 
-			// 6. TurnPhaseMatcher + PlayRate smoothing + SmoothMover root-motion publication.
+			// 6. TurnPhaseMatcher + Per-Slot Dynamic PlayRate + SmoothMover root-motion publication.
 			const bool hasMoveInput = hasMoveIntent;
 			const float desiredWorldYaw = hasMoveInput
 				? Math::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY))
@@ -1060,31 +1080,100 @@ namespace OSF::Locomotion::Animation
 				a_query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, a_dt, turnCfg);
 
 			const bool phaseMatchActive = a_out.turnMatch.active && activeClip.isTurn180;
-			const float targetRate = phaseMatchActive
-				? a_out.turnMatch.playRate
-				: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, a_out.clipRootSpeed);
-			playRate += (targetRate - playRate) * Math::ExpAlpha(a_dt, phaseMatchActive ? 0.045f : 0.080f);
+			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
+				if (!slotFeat[slotIdx].sampled) continue;
+				const bool useTurnRate = slots[slotIdx].isPrimary && phaseMatchActive;
+				const float slotTargetRate = useTurnRate
+					? a_out.turnMatch.playRate
+					: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed);
+				blendStack.UpdateSlotPlayRate(slotIdx, slotTargetRate, a_dt, useTurnRate ? 0.045f : 0.080f);
+				if (slots[slotIdx].isPrimary) {
+					playRate = slots[slotIdx].playRate;
+				}
+				const float w = slots[slotIdx].weight;
+				const float yawScale = (slots[slotIdx].isPrimary && activeClip.isTurn) ? a_out.turnMatch.yawScale : 1.0f;
+				a_out.effectiveRootSpeed += slotFeat[slotIdx].rootSpeed * slots[slotIdx].playRate * w;
+				a_out.effectiveYawRateCcw += slotFeat[slotIdx].yawRateCcw * yawScale * slots[slotIdx].playRate * w;
+			}
+			if (featureWeightSum > 1e-4f) {
+				const float invW = 1.0f / featureWeightSum;
+				a_out.clipRootSpeed *= invW;
+				a_out.effectiveRootSpeed *= invW;
+				a_out.effectiveYawRateCcw *= invW;
+				a_out.contactL *= invW;
+				a_out.contactR *= invW;
+				a_out.enableWarping *= invW;
+				a_out.disableAdditiveLeans *= invW;
+			}
 
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 			if (phaseMatchActive) {
 				const float curClipF = localTimeSec * activeClip.fps;
 				const bool clipPostApex = curClipF >= static_cast<float>(turnPhase.CachedApexFrame());
-				const float scaledClipYawCw = -(a_out.clipYawRateCcw * a_out.turnMatch.yawScale) * playRate;
+				const float scaledClipYawCw = -a_out.effectiveYawRateCcw;
 				dirCtrl.UpdateRootMotionDrive(
 					Movement::RootMotionMode::kTurn180,
-					a_out.clipRootSpeed * playRate,
+					a_out.effectiveRootSpeed,
 					clipPostApex,
 					scaledClipYawCw,
 					a_out.turnMatch.remainingClipYawRad >= 0.08f);
 			} else if (activeClip.isStop && !hasMoveInput) {
-				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.clipRootSpeed * playRate, false);
+				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.effectiveRootSpeed, false);
 			} else {
 				dirCtrl.ClearRootMotionDrive();
 			}
 
-			// 7. SIMD SoA blend + single AoS unpack + Dead Blending entry transition.
+			// 6b. Update OffsetRootBone rotation angle first so per-slot OrientationWarping runs BEFORE
+			//     ozz::BlendingJob using each slot's own `enable_warping` curve & authored displacement
+			//     (Z-axis COM yaw commutes identically with OffsetRootBone::ApplyToPose applied post-blend).
+			if (entering) {
+				offsetRoot.Reset();
+				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
+				a_out.offsetRootCw = 0.0f;
+			} else {
+				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) || activeClip.isStop;
+				const bool accumulateOffset =
+					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
+					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart;
+				const bool allowWideOffset =
+					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart;
+				a_out.offsetRootCw = offsetRoot.Update(
+					a_ctx.headingRad,
+					a_out.effectiveYawRateCcw,
+					1.0f,  // already scaled by each slot's independent playRate
+					accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					allowWideOffset,
+					a_dt,
+					a_feelCfg.offsetRoot,
+					isIdleOrStopping);
+			}
+			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
+
+			const int numJoints = clips.NumJoints();
+			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
+				if (!slotFeat[slotIdx].sampled) continue;
+				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
+				const float slotOrientWeight = (sc.isTurn && sc.isTurn180)
+					? 0.0f
+					: std::clamp(slotFeat[slotIdx].enableWarping, 0.0f, 1.0f);
+				const float slotWarpCw = OrientationWarper::StepWarpAngle(
+					slots[slotIdx].orientWarpCw,
+					trajVx, trajVy,
+					a_out.postVisualHeading,
+					slotFeat[slotIdx].dispX, slotFeat[slotIdx].dispY,
+					slotOrientWeight, a_dt);
+				if (std::abs(slotWarpCw) >= 1e-4f) {
+					ApplyOrientationWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw);
+				}
+				a_out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
+			}
+			if (featureWeightSum > 1e-4f) {
+				a_out.orientWarpCw /= featureWeightSum;
+			}
+
+			// 7. SIMD SoA blend of pre-warped slots + single AoS unpack + Dead Blending entry transition.
 			auto unpackBlendedInto = [&](std::vector<Matching::InertialPoseJoint>& a_dst) noexcept {
-				const int numJoints = clips.NumJoints();
 				if (sampledCount == 1) {
 					UnpackSoaToAoS(slotSoa[singleSlotIdx], numJoints, a_dst);
 					return;
@@ -1107,10 +1196,6 @@ namespace OSF::Locomotion::Animation
 					CaptureLivePose(a_localBuf);
 					inertializer.SeedDisplayed(livePose);
 				}
-				offsetRoot.Reset();
-				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
-				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
-				orientWarper.Reset();
 				leanAndLook.Reset();
 				idleBreak.Reset();
 				inertializer.TriggerTransition(targetPose, 0.22f);
@@ -1176,46 +1261,21 @@ namespace OSF::Locomotion::Animation
 				com.pos[2] = kSfAnkleZ + (com.pos[2] - kSfAnkleZ) * liveHeightScale;
 			}
 
-			// Stage 1: OffsetRootBone Rotation Decoupling (UE 5.8 Idle/Stop settle uses tighter idleHalfLifeSec).
+			// Stage 1: Apply OffsetRootBone Rotation Decoupling (updated before per-slot OrientationWarping
+			// in SelectAndSampleClips; commutes identically with Z-axis per-slot orientation warp).
 			const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
 			const bool isIdleOrStopping = isIdleClip || activeClip.isStop;
-			const bool accumulateOffset =
-				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-				activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart;
-			const bool allowWideOffset =
-				a_sampled.effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart;
-			const float effectiveClipYawRateCcw = activeClip.isTurn
-				? (a_sampled.clipYawRateCcw * a_sampled.turnMatch.yawScale)
-				: a_sampled.clipYawRateCcw;
-			const float offsetRootCw = offsetRoot.Update(
-				a_ctx.headingRad,
-				effectiveClipYawRateCcw,
-				playRate,
-				accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-				allowWideOffset,
-				a_dt,
-				a_feelCfg.offsetRoot,
-				isIdleOrStopping);
+			const float offsetRootCw = a_sampled.offsetRootCw;
+			const float postVisualHeading = a_sampled.postVisualHeading;
+			const float orientWarpCw = a_sampled.orientWarpCw;
 			if (comOzzIndex < displayedPose.size()) {
 				offsetRoot.ApplyToPose(displayedPose, static_cast<int>(comOzzIndex));
 			}
-			const float postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
-
-			// Stage 2: OrientationWarping (driven by UE 5.8 baked per-frame `enable_warping` curve so
-			// curved Reface_Start / Turn_090 / Turn_180 / Stop / Idle frames never twist legs sideways!).
-			const float orientWeight = (activeClip.isTurn && activeClip.isTurn180)
-				? 0.0f
-				: std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
-			const float orientWarpCw = orientWarper.UpdateAndApply(
-				displayedPose, spineChain,
-				trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-				postVisualHeading, a_sampled.clipDispX, a_sampled.clipDispY,
-				orientWeight, a_dt);
 
 			// Stage 2a: OffsetRootBone XY Translation Decoupling (UE 5.8 Get_OffsetRootTranslationHalfLife).
 			// Accumulate during active Stop braking (>= 0.20 m/s) to absorb braking speed mismatch, then
 			// switch to kInterpolate with crisp idle/stop half-life so stops settle dead-center on capsule.
-			const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.clipRootSpeed * playRate);
+			const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
 			const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 			const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
 			const bool accumulatePosOffset = !isTurn180 && (
@@ -1226,7 +1286,7 @@ namespace OSF::Locomotion::Animation
 				a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
 			const float offsetRootPosM = offsetRoot.UpdateTranslation(
 				a_ctx.capsulePos.x, a_ctx.capsulePos.y,
-				a_sampled.clipRootSpeed, playRate,
+				a_sampled.effectiveRootSpeed, 1.0f,  // already per-slot rate-scaled
 				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 				allowWidePosOffset, a_dt, a_feelCfg.offsetRoot,
 				isIdleOrStopping);
@@ -1346,7 +1406,7 @@ namespace OSF::Locomotion::Animation
 				ikDbg = footLock.Apply(
 					displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
 					a_sampled.contactL, a_sampled.contactR,
-					a_query.actualSpeedXY, a_sampled.clipRootSpeed * playRate,
+					a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
 					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR);
 			}
 
@@ -1523,7 +1583,6 @@ namespace OSF::Locomotion::Animation
 			_impl->restLegSpan = Impl::MeasureLegSpan(restJoints, _impl->leftLegChain);
 		}
 		_impl->offsetRoot.Reset();
-		_impl->orientWarper.Reset();
 		_impl->leanLib.Clear();
 		{
 			const auto leansPath = a_mmdbPath.parent_path() / "holstered_leans.mmlp";
@@ -1592,7 +1651,6 @@ namespace OSF::Locomotion::Animation
 		_impl->blendStack.Reset();
 		_impl->inertializer.Reset();
 		_impl->offsetRoot.Reset();
-		_impl->orientWarper.Reset();
 		_impl->leanAndLook.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();

@@ -31,6 +31,9 @@ namespace OSF::Locomotion::Animation
 		float fadeDuration = 0.20f;
 		float startWeight = 1.0f;
 		float weight = 0.0f;
+
+		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
+		float orientWarpCw = 0.0f;
 	};
 
 	class BlendStack
@@ -52,14 +55,15 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Starts a new primary clip. Existing active slots smoothly fade out over `a_blendDurationSec`
-		// while continuing to advance their local animation playback clock.
+		// while continuing to advance their own local clock, playRate, and OrientationWarper state.
 		void PushClip(
 			std::int32_t a_clipIndex,
 			float        a_startTimeSec,
 			bool         a_isLoop,
 			float        a_durationSec,
 			float        a_playRate,
-			float        a_blendDurationSec) noexcept
+			float        a_blendDurationSec,
+			float        a_initialOrientWarpCw = 0.0f) noexcept
 		{
 			const float blendDur = std::clamp(a_blendDurationSec, 0.04f, 0.45f);
 			const bool  wasEmpty = Empty();
@@ -99,19 +103,30 @@ namespace OSF::Locomotion::Animation
 			dst.fadeDuration = blendDur;
 			dst.startWeight = wasEmpty ? 1.0f : 0.0f;
 			dst.weight = wasEmpty ? 1.0f : 0.0f;
+			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
 
 			RecomputeWeights();
 		}
 
-		// Advances all active slots (both primary and fading-out clips!) and updates normalized weights.
-		void Advance(float a_dt, float a_primaryPlayRate) noexcept
+		// Smoothly updates an individual slot's playRate (both primary and fading-out slots track their own clip speed).
+		void UpdateSlotPlayRate(
+			std::size_t a_slotIdx,
+			float       a_targetRate,
+			float       a_dt,
+			float       a_halfLifeSec = 0.080f) noexcept
+		{
+			if (a_slotIdx >= kMaxSlots || !_slots[a_slotIdx].active) return;
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			auto& s = _slots[a_slotIdx];
+			s.playRate += (a_targetRate - s.playRate) * Math::ExpAlpha(dt, a_halfLifeSec);
+		}
+
+		// Advances all active slots using each slot's own independent playRate and updates normalized weights.
+		void AdvanceSlots(float a_dt) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			for (auto& s : _slots) {
 				if (!s.active) continue;
-				if (s.isPrimary) {
-					s.playRate = a_primaryPlayRate;
-				}
 				s.localTimeSec += dt * s.playRate;
 				if (s.isLoop) {
 					if (s.durationSec > 1e-4f) {
@@ -129,7 +144,20 @@ namespace OSF::Locomotion::Animation
 			RecomputeWeights();
 		}
 
+		// Legacy single-rate helper: sets primary slot playRate and advances all active slots.
+		void Advance(float a_dt, float a_primaryPlayRate) noexcept
+		{
+			for (auto& s : _slots) {
+				if (s.active && s.isPrimary) {
+					s.playRate = a_primaryPlayRate;
+					break;
+				}
+			}
+			AdvanceSlots(a_dt);
+		}
+
 		[[nodiscard]] const std::array<BlendStackSlot, kMaxSlots>& Slots() const noexcept { return _slots; }
+		[[nodiscard]] std::array<BlendStackSlot, kMaxSlots>& MutableSlots() noexcept { return _slots; }
 
 		[[nodiscard]] const BlendStackSlot* PrimarySlot() const noexcept
 		{

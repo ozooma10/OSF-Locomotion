@@ -4,6 +4,7 @@
 #include "Animation/PoseWarping.h"
 #include "Matching/MotionDatabase.h"
 
+#include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 
 #include <cmath>
@@ -416,6 +417,102 @@ namespace
 				Check(warpCw > 0.38f && warpCw <= 0.45f, "OrientationWarper warps lower body cleanly within tightened 25 deg cap");
 				Check(chestDelta < warpCw * 0.35f, "OrientationWarper counter-rotates Starfield spine chain cleanly in actor +Z");
 				Check(chestPitchDelta < 0.02f, "OrientationWarper pure +Z counter-rotation introduces zero forward/back torso pitch");
+
+				// 5b. UE 5.8 Per-Slot BlendStack OrientationWarping (SoA) & Independent PlayRate tests:
+				//     (i)  ApplyOrientationWarpToSoa matches AoS ApplyWarpAngleToPose bit-for-bit across all 97 joints.
+				//     (ii) Pre-blend OrientationWarp + post-blend OffsetRootBone commutes identically with reverse order.
+				//     (iii) Opposing crossfade (enable_warping=0 vs 1) keeps unwarped slot at 0 deg while warping moving slot.
+				//     (iv) Fading-out BlendStack slots update their own playRate independently rather than freezing.
+				{
+					auto soaWarped = soa;
+					ApplyOrientationWarpToSoa(soaWarped, lib.NumJoints(), spine, warpCw);
+					std::vector<InertialPoseJoint> fromSoa;
+					UnpackSoaToAoS(soaWarped, lib.NumJoints(), fromSoa);
+
+					auto fromAos = basePose;
+					OrientationWarper::ApplyWarpAngleToPose(fromAos, spine, warpCw);
+
+					float maxPosErr = 0.0f;
+					float maxRotErr = 0.0f;
+					for (std::size_t j = 0; j < fromAos.size(); ++j) {
+						for (int k = 0; k < 3; ++k) {
+							maxPosErr = std::max(maxPosErr, std::abs(fromSoa[j].pos[k] - fromAos[j].pos[k]));
+						}
+						const float dot = std::abs(
+							fromSoa[j].rot[0] * fromAos[j].rot[0] + fromSoa[j].rot[1] * fromAos[j].rot[1] +
+							fromSoa[j].rot[2] * fromAos[j].rot[2] + fromSoa[j].rot[3] * fromAos[j].rot[3]);
+						maxRotErr = std::max(maxRotErr, 1.0f - std::min(1.0f, dot));
+					}
+					Check(maxPosErr < 1e-5f && maxRotErr < 1e-5f,
+						"ApplyOrientationWarpToSoa matches AoS ApplyWarpAngleToPose identically across all 97 joints");
+
+					// Commutativity: (OrientWarp then OffsetRoot) == (OffsetRoot then OrientWarp).
+					OffsetRootBoneController orbA, orbB;
+					orbA.SyncCapsuleHeading(0.0f);
+					orbB.SyncCapsuleHeading(0.0f);
+					(void)orbA.Update(0.45f, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, 1.0f / 60.0f);
+					(void)orbB.Update(0.45f, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, 1.0f / 60.0f);
+
+					auto poseOrderAB = basePose;
+					orbA.ApplyToPose(poseOrderAB, spine.com);
+					OrientationWarper::ApplyWarpAngleToPose(poseOrderAB, spine, warpCw);
+
+					auto poseOrderBA = basePose;
+					OrientationWarper::ApplyWarpAngleToPose(poseOrderBA, spine, warpCw);
+					orbB.ApplyToPose(poseOrderBA, spine.com);
+
+					const Vec3 chestAB = computeChestFwd(poseOrderAB);
+					const Vec3 chestBA = computeChestFwd(poseOrderBA);
+					const float commChestErr = Length(chestAB - chestBA);
+					const float commComPosErr = Length(
+						Vec3{ poseOrderAB[spine.com].pos[0] - poseOrderBA[spine.com].pos[0],
+						      poseOrderAB[spine.com].pos[1] - poseOrderBA[spine.com].pos[1],
+						      poseOrderAB[spine.com].pos[2] - poseOrderBA[spine.com].pos[2] });
+					Check(commChestErr < 1e-4f && commComPosErr < 1e-5f,
+						"Pre-blend OrientationWarper + post-blend OffsetRootBone commutes identically with reverse order");
+
+					// Opposing crossfade: slot 0 = Reface_Start (enable_warping=0) fading out @ w=0.5,
+					// slot 1 = Run_Loop_F (enable_warping=1) fading in @ w=0.5.
+					BlendStack bs;
+					bs.PushClip(/*refaceStart=*/0, 0.10f, false, 1.0f, 1.12f, 0.20f, 0.0f);
+					const float runTargetWarp = OrientationWarper::ComputeTargetWarpCw(
+						std::sin(velAngle) * 4.5f, std::cos(velAngle) * 4.5f, 0.0f, 0.0f, 0.75f, 1.0f);
+					bs.PushClip(/*runLoop=*/1, 0.00f, true, 1.0f, 0.80f, 0.20f, runTargetWarp);
+
+					// Advance 0.10s (exact midpoint of 0.20s crossfade) with independent per-slot playRates!
+					const float dt = 1.0f / 60.0f;
+					for (int s = 0; s < 6; ++s) {
+						bs.AdvanceSlots(dt);
+						auto& sl = bs.MutableSlots();
+						for (std::size_t idx = 0; idx < BlendStack::kMaxSlots; ++idx) {
+							if (!sl[idx].active) continue;
+							if (sl[idx].clipIndex == 0) {
+								// Fading-out clip decelerates its own rate toward 0.72x & stays unwarped (0 deg).
+								bs.UpdateSlotPlayRate(idx, 0.72f, dt, 0.05f);
+								(void)OrientationWarper::StepWarpAngle(sl[idx].orientWarpCw,
+									std::sin(velAngle) * 4.5f, std::cos(velAngle) * 4.5f, 0.0f, 0.5f, 0.5f, 0.0f, dt);
+							} else {
+								// Primary Run_Loop tracks its own 1.08x rate & maintains its aligned target warp.
+								bs.UpdateSlotPlayRate(idx, 1.08f, dt, 0.05f);
+								(void)OrientationWarper::StepWarpAngle(sl[idx].orientWarpCw,
+									std::sin(velAngle) * 4.5f, std::cos(velAngle) * 4.5f, 0.0f, 0.0f, 0.75f, 1.0f, dt);
+							}
+						}
+					}
+					const auto& slConst = bs.Slots();
+					float fadingRate = 0.0f, primaryRate = 0.0f, fadingWarp = 99.0f, primaryWarp = 0.0f;
+					for (const auto& s : slConst) {
+						if (!s.active) continue;
+						if (s.clipIndex == 0) { fadingRate = s.playRate; fadingWarp = s.orientWarpCw; }
+						if (s.clipIndex == 1) { primaryRate = s.playRate; primaryWarp = s.orientWarpCw; }
+					}
+					std::printf("  Per-slot BlendStack @mid-fade: fadingRate=%.2fx (warp=%.1fd) | primaryRate=%.2fx (warp=%.1fd) | soaErr=%.5f\n",
+						fadingRate, fadingWarp * 57.29578f, primaryRate, primaryWarp * 57.29578f, maxPosErr);
+					Check(fadingRate < 0.88f && primaryRate > 0.96f,
+						"Fading-out and primary BlendStack slots track independent playRates (no frozen fading rate)");
+					Check(std::abs(fadingWarp) < 1e-4f && primaryWarp > 0.38f,
+						"Per-slot OrientationWarper keeps enable_warping=0 slot at 0 deg while aligning Run_Loop slot");
+				}
 			}
 
 			// 6. Unlocked mid-air swing leg preservation + calibrated 1.00x strideScale test:

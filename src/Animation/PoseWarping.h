@@ -358,6 +358,139 @@ namespace OSF::Locomotion::Animation
 			_warpAngleCw = 0.0f;
 		}
 
+		// Pure stateless target orientation-warp angle (CW rad) for a single clip slot.
+		[[nodiscard]] static float ComputeTargetWarpCw(
+			float         a_actualVelX,
+			float         a_actualVelY,
+			float         a_visualWorldHeading,
+			float         a_clipLocalVelX,
+			float         a_clipLocalVelY,
+			float         a_enableWeight,
+			const Config& a_cfg = {}) noexcept
+		{
+			const float speed = warp_detail::FastHypot(a_actualVelX, a_actualVelY);
+			const float clipDisp = warp_detail::FastHypot(a_clipLocalVelX, a_clipLocalVelY);
+			if (a_enableWeight <= 0.01f || speed <= a_cfg.minSpeedMps || clipDisp <= 0.06f) {
+				return 0.0f;
+			}
+			const float speedAlpha = std::clamp(
+				(speed - a_cfg.minSpeedMps) / std::max(0.05f, a_cfg.fullSpeedMps - a_cfg.minSpeedMps),
+				0.0f, 1.0f);
+			// Starfield CW heading of actual world velocity -> actor-local angle relative to visual facing.
+			const float actualVelYaw = std::atan2(a_actualVelX, a_actualVelY);
+			const float actualLocalCw = warp_detail::WrapPi(actualVelYaw - a_visualWorldHeading);
+			// Clip's authored travel direction in actor-local space (+X right, +Y forward => CW atan2(x, y)).
+			const float clipLocalCw = std::atan2(a_clipLocalVelX, a_clipLocalVelY);
+			const float rawErrCw = warp_detail::WrapPi(actualLocalCw - clipLocalCw);
+
+			// Fade out near exact +-180 deg opposing error so we never snap left/right across the seam.
+			const float absErr = std::abs(rawErrCw);
+			const float seamFade = (absErr > 2.2f)
+				? std::clamp((warp_detail::kPi - absErr) / (warp_detail::kPi - 2.2f), 0.0f, 1.0f)
+				: 1.0f;
+
+			return std::clamp(rawErrCw, -a_cfg.maxWarpRad, a_cfg.maxWarpRad) *
+			       speedAlpha * seamFade * std::clamp(a_enableWeight, 0.0f, 1.0f);
+		}
+
+		// Advances a per-slot orientation-warp angle smoothly toward ComputeTargetWarpCw().
+		static float StepWarpAngle(
+			float&        a_ioWarpAngleCw,
+			float         a_actualVelX,
+			float         a_actualVelY,
+			float         a_visualWorldHeading,
+			float         a_clipLocalVelX,
+			float         a_clipLocalVelY,
+			float         a_enableWeight,
+			float         a_dt,
+			const Config& a_cfg = {}) noexcept
+		{
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float targetWarpCw = ComputeTargetWarpCw(
+				a_actualVelX, a_actualVelY, a_visualWorldHeading,
+				a_clipLocalVelX, a_clipLocalVelY, a_enableWeight, a_cfg);
+			const float alpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.01f, a_cfg.interpHalfLifeSec));
+			a_ioWarpAngleCw += (targetWarpCw - a_ioWarpAngleCw) * alpha;
+			if (std::abs(a_ioWarpAngleCw) < 1e-4f) {
+				a_ioWarpAngleCw = 0.0f;
+			}
+			return a_ioWarpAngleCw;
+		}
+
+		// Applies a known orientation-warp angle directly to COM + spine chain joints (shared by AoS & SoA paths).
+		static void ApplyWarpAngleToChain(
+			Matching::InertialPoseJoint&       a_ioCom,
+			Matching::InertialPoseJoint* const a_ioSpines[],
+			int                                a_spineCount,
+			float                              a_warpAngleCw,
+			const Config&                      a_cfg = {}) noexcept
+		{
+			if (std::abs(a_warpAngleCw) < 1e-4f) {
+				return;
+			}
+
+			// Snapshot pre-warp actor-space world rotations along COM -> C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest.
+			// CRITICAL (Starfield skeleton_female.rig): C_Spine's parent is COM, NOT C_Hips!
+			// C_Hips is a sibling branch under COM with a 180-deg flipped bind pose pointing downward (-Z).
+			float comW[4];
+			for (int k = 0; k < 4; ++k) comW[k] = a_ioCom.rot[k];
+
+			float oldSpineW[4][4]{};
+			float curW[4]{ comW[0], comW[1], comW[2], comW[3] };
+			for (int i = 0; i < a_spineCount; ++i) {
+				Matching::detail::QuatMul(curW, a_ioSpines[i]->rot, oldSpineW[i]);
+				for (int k = 0; k < 4; ++k) curW[k] = oldSpineW[i][k];
+			}
+
+			// 1. Rotate COM (pelvis + legs) toward actual travel direction around actor +Z.
+			const float warpCcw = -a_warpAngleCw;
+			float qWarp[4];
+			warp_detail::QuatYawZ(warpCcw, qWarp);
+
+			warp_detail::RotateXY(warpCcw, a_ioCom.pos);
+			float newComW[4];
+			Matching::detail::QuatMul(qWarp, comW, newComW);
+			for (int k = 0; k < 4; ++k) a_ioCom.rot[k] = newComW[k];
+
+			// 2. Counter-rotate spine chain evenly in actor-space +Z so upper torso & head stay facing forward.
+			// After warping COM by `warpCcw`, each spine bone's desired actor-space world rotation is:
+			//   newSpineW[i] = q_z(warpCcw * (1 - spineCounterFraction * (i+1)/spineCount)) * oldSpineW[i]
+			// Because C_Spine's direct parent is COM, converting back via inv(newComW) applies exact +Z yaw!
+			float newParentW[4]{ newComW[0], newComW[1], newComW[2], newComW[3] };
+			for (int i = 0; i < a_spineCount; ++i) {
+				const float frac = static_cast<float>(i + 1) / static_cast<float>(a_spineCount);
+				const float residualCcw = warpCcw * (1.0f - a_cfg.spineCounterFraction * frac);
+				float qRes[4];
+				warp_detail::QuatYawZ(residualCcw, qRes);
+				float desiredW[4];
+				Matching::detail::QuatMul(qRes, oldSpineW[i], desiredW);
+
+				const float invParent[4]{ -newParentW[0], -newParentW[1], -newParentW[2], newParentW[3] };
+				Matching::detail::QuatMul(invParent, desiredW, a_ioSpines[i]->rot);
+				for (int k = 0; k < 4; ++k) newParentW[k] = desiredW[k];
+			}
+		}
+
+		static void ApplyWarpAngleToPose(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			const SpineChainIndices&                  a_chain,
+			float                                     a_warpAngleCw,
+			const Config&                             a_cfg = {}) noexcept
+		{
+			if (std::abs(a_warpAngleCw) < 1e-4f || !a_chain.Valid() ||
+			    static_cast<std::size_t>(a_chain.com) >= a_ioPose.size()) {
+				return;
+			}
+			Matching::InertialPoseJoint* spines[4]{};
+			int spineCount = 0;
+			for (int idx : a_chain.spine) {
+				if (idx >= 0 && static_cast<std::size_t>(idx) < a_ioPose.size()) {
+					spines[spineCount++] = &a_ioPose[static_cast<std::size_t>(idx)];
+				}
+			}
+			ApplyWarpAngleToChain(a_ioPose[static_cast<std::size_t>(a_chain.com)], spines, spineCount, a_warpAngleCw, a_cfg);
+		}
+
 		// Computes and applies lower-body orientation warping + actor-space Z spine counter-rotation.
 		//   a_actualVelX/Y       : smoothed world capsule velocity (m/s)
 		//   a_visualWorldHeading : capsuleHeading + OffsetRootBone::VisualYawOffsetCw()
@@ -375,95 +508,11 @@ namespace OSF::Locomotion::Animation
 			float                                     a_dt,
 			const Config&                             a_cfg = {}) noexcept
 		{
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float speed = warp_detail::FastHypot(a_actualVelX, a_actualVelY);
-			const float clipDisp = warp_detail::FastHypot(a_clipLocalVelX, a_clipLocalVelY);
-
-			float targetWarpCw = 0.0f;
-			if (a_enableWeight > 0.01f && speed > a_cfg.minSpeedMps && clipDisp > 0.06f) {
-				const float speedAlpha = std::clamp(
-					(speed - a_cfg.minSpeedMps) / std::max(0.05f, a_cfg.fullSpeedMps - a_cfg.minSpeedMps),
-					0.0f, 1.0f);
-				// Starfield CW heading of actual world velocity -> actor-local angle relative to visual facing.
-				const float actualVelYaw = std::atan2(a_actualVelX, a_actualVelY);
-				const float actualLocalCw = warp_detail::WrapPi(actualVelYaw - a_visualWorldHeading);
-				// Clip's authored travel direction in actor-local space (+X right, +Y forward => CW atan2(x, y)).
-				const float clipLocalCw = std::atan2(a_clipLocalVelX, a_clipLocalVelY);
-				const float rawErrCw = warp_detail::WrapPi(actualLocalCw - clipLocalCw);
-
-				// Fade out near exact +-180 deg opposing error so we never snap left/right across the seam.
-				const float absErr = std::abs(rawErrCw);
-				const float seamFade = (absErr > 2.2f)
-					? std::clamp((warp_detail::kPi - absErr) / (warp_detail::kPi - 2.2f), 0.0f, 1.0f)
-					: 1.0f;
-
-				targetWarpCw = std::clamp(rawErrCw, -a_cfg.maxWarpRad, a_cfg.maxWarpRad) *
-				               speedAlpha * seamFade * std::clamp(a_enableWeight, 0.0f, 1.0f);
-			}
-
-			const float alpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.01f, a_cfg.interpHalfLifeSec));
-			_warpAngleCw += (targetWarpCw - _warpAngleCw) * alpha;
-			if (std::abs(_warpAngleCw) < 1e-4f) {
-				_warpAngleCw = 0.0f;
-				return 0.0f;
-			}
-
-			if (!a_chain.Valid() || static_cast<std::size_t>(a_chain.com) >= a_ioPose.size()) {
-				return _warpAngleCw;
-			}
-
-			// Count valid spine bones in chain so counter-rotation distributes evenly across them.
-			int validSpines[4]{};
-			int spineCount = 0;
-			for (int idx : a_chain.spine) {
-				if (idx >= 0 && static_cast<std::size_t>(idx) < a_ioPose.size()) {
-					validSpines[spineCount++] = idx;
-				}
-			}
-
-			// Snapshot pre-warp actor-space world rotations along COM -> C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest.
-			// CRITICAL (Starfield skeleton_female.rig): C_Spine's parent is COM, NOT C_Hips!
-			// C_Hips is a sibling branch under COM with a 180-deg flipped bind pose pointing downward (-Z).
-			float comW[4];
-			for (int k = 0; k < 4; ++k) comW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
-
-			float oldSpineW[4][4]{};
-			float curW[4]{ comW[0], comW[1], comW[2], comW[3] };
-			for (int i = 0; i < spineCount; ++i) {
-				Matching::detail::QuatMul(curW, a_ioPose[static_cast<std::size_t>(validSpines[i])].rot, oldSpineW[i]);
-				for (int k = 0; k < 4; ++k) curW[k] = oldSpineW[i][k];
-			}
-
-			// 1. Rotate COM (pelvis + legs) toward actual travel direction around actor +Z.
-			const float warpCcw = -_warpAngleCw;
-			float qWarp[4];
-			warp_detail::QuatYawZ(warpCcw, qWarp);
-
-			auto& com = a_ioPose[static_cast<std::size_t>(a_chain.com)];
-			warp_detail::RotateXY(warpCcw, com.pos);
-			float newComW[4];
-			Matching::detail::QuatMul(qWarp, comW, newComW);
-			for (int k = 0; k < 4; ++k) com.rot[k] = newComW[k];
-
-			// 2. Counter-rotate spine chain evenly in actor-space +Z so upper torso & head stay facing forward.
-			// After warping COM by `warpCcw`, each spine bone's desired actor-space world rotation is:
-			//   newSpineW[i] = q_z(warpCcw * (1 - spineCounterFraction * (i+1)/spineCount)) * oldSpineW[i]
-			// Because C_Spine's direct parent is COM, converting back via inv(newComW) applies exact +Z yaw!
-			float newParentW[4]{ newComW[0], newComW[1], newComW[2], newComW[3] };
-			for (int i = 0; i < spineCount; ++i) {
-				const float frac = static_cast<float>(i + 1) / static_cast<float>(spineCount);
-				const float residualCcw = warpCcw * (1.0f - a_cfg.spineCounterFraction * frac);
-				float qRes[4];
-				warp_detail::QuatYawZ(residualCcw, qRes);
-				float desiredW[4];
-				Matching::detail::QuatMul(qRes, oldSpineW[i], desiredW);
-
-				const float invParent[4]{ -newParentW[0], -newParentW[1], -newParentW[2], newParentW[3] };
-				Matching::detail::QuatMul(invParent, desiredW, a_ioPose[static_cast<std::size_t>(validSpines[i])].rot);
-				for (int k = 0; k < 4; ++k) newParentW[k] = desiredW[k];
-			}
-
-			return _warpAngleCw;
+			const float w = StepWarpAngle(
+				_warpAngleCw, a_actualVelX, a_actualVelY, a_visualWorldHeading,
+				a_clipLocalVelX, a_clipLocalVelY, a_enableWeight, a_dt, a_cfg);
+			ApplyWarpAngleToPose(a_ioPose, a_chain, w, a_cfg);
+			return w;
 		}
 
 		[[nodiscard]] float WarpAngleCw() const noexcept { return _warpAngleCw; }

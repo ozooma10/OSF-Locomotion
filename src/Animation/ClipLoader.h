@@ -2,6 +2,7 @@
 
 // Engine-free GLB -> ozz skeleton + runtime animation loader for OSF Locomotion.
 
+#include "Animation/PoseWarping.h"
 #include "Math/LocomotionMath.h"
 
 #include "ozz/animation/runtime/animation.h"
@@ -71,6 +72,87 @@ namespace OSF::Locomotion::Animation
 				dst.rot[2] = rz[lane];
 				dst.rot[3] = rw[lane];
 			}
+		}
+	}
+
+	// Reads a single joint from an ozz SoaTransform buffer into an AoS joint (zero full-skeleton unpack).
+	template <typename JointT>
+	inline void ReadSoaJoint(
+		const std::vector<ozz::math::SoaTransform>& a_soa,
+		int                                         a_jointIdx,
+		JointT&                                     a_outJoint) noexcept
+	{
+		const std::size_t block = static_cast<std::size_t>(a_jointIdx / 4);
+		const int lane = a_jointIdx % 4;
+		if (block >= a_soa.size()) return;
+		const auto& soa = a_soa[block];
+		alignas(16) float v[4];
+		ozz::math::StorePtr(soa.translation.x, v); a_outJoint.pos[0] = v[lane];
+		ozz::math::StorePtr(soa.translation.y, v); a_outJoint.pos[1] = v[lane];
+		ozz::math::StorePtr(soa.translation.z, v); a_outJoint.pos[2] = v[lane];
+		ozz::math::StorePtr(soa.rotation.x, v);    a_outJoint.rot[0] = v[lane];
+		ozz::math::StorePtr(soa.rotation.y, v);    a_outJoint.rot[1] = v[lane];
+		ozz::math::StorePtr(soa.rotation.z, v);    a_outJoint.rot[2] = v[lane];
+		ozz::math::StorePtr(soa.rotation.w, v);    a_outJoint.rot[3] = v[lane];
+	}
+
+	// Writes a single AoS joint back into an ozz SoaTransform buffer (preserving the other 3 SIMD lanes).
+	template <typename JointT>
+	inline void WriteSoaJoint(
+		std::vector<ozz::math::SoaTransform>& a_soa,
+		int                                   a_jointIdx,
+		const JointT&                         a_joint,
+		bool                                  a_writePos = true) noexcept
+	{
+		const std::size_t block = static_cast<std::size_t>(a_jointIdx / 4);
+		const int lane = a_jointIdx % 4;
+		if (block >= a_soa.size()) return;
+		auto& soa = a_soa[block];
+		alignas(16) float v[4];
+		if (a_writePos) {
+			ozz::math::StorePtr(soa.translation.x, v); v[lane] = a_joint.pos[0]; soa.translation.x = ozz::math::simd_float4::LoadPtr(v);
+			ozz::math::StorePtr(soa.translation.y, v); v[lane] = a_joint.pos[1]; soa.translation.y = ozz::math::simd_float4::LoadPtr(v);
+			ozz::math::StorePtr(soa.translation.z, v); v[lane] = a_joint.pos[2]; soa.translation.z = ozz::math::simd_float4::LoadPtr(v);
+		}
+		ozz::math::StorePtr(soa.rotation.x, v); v[lane] = a_joint.rot[0]; soa.rotation.x = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.y, v); v[lane] = a_joint.rot[1]; soa.rotation.y = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.z, v); v[lane] = a_joint.rot[2]; soa.rotation.z = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.w, v); v[lane] = a_joint.rot[3]; soa.rotation.w = ozz::math::simd_float4::LoadPtr(v);
+	}
+
+	// Applies OrientationWarper directly onto a single BlendStack slot's ozz SoaTransform buffer
+	// (touches only COM + 4 spine joints so ozz SIMD BlendingJob blends pre-warped slots natively).
+	inline void ApplyOrientationWarpToSoa(
+		std::vector<ozz::math::SoaTransform>& a_ioSoa,
+		int                                   a_numJoints,
+		const SpineChainIndices&              a_chain,
+		float                                 a_warpAngleCw,
+		const OrientationWarper::Config&      a_cfg = {}) noexcept
+	{
+		if (std::abs(a_warpAngleCw) < 1e-4f || !a_chain.Valid() || a_chain.com >= a_numJoints) {
+			return;
+		}
+		Matching::InertialPoseJoint comJoint{};
+		ReadSoaJoint(a_ioSoa, a_chain.com, comJoint);
+
+		Matching::InertialPoseJoint spineJoints[4]{};
+		Matching::InertialPoseJoint* spinePtrs[4]{};
+		int validIdx[4]{};
+		int spineCount = 0;
+		for (int idx : a_chain.spine) {
+			if (idx >= 0 && idx < a_numJoints) {
+				ReadSoaJoint(a_ioSoa, idx, spineJoints[spineCount]);
+				spinePtrs[spineCount] = &spineJoints[spineCount];
+				validIdx[spineCount] = idx;
+				++spineCount;
+			}
+		}
+
+		OrientationWarper::ApplyWarpAngleToChain(comJoint, spinePtrs, spineCount, a_warpAngleCw, a_cfg);
+
+		WriteSoaJoint(a_ioSoa, a_chain.com, comJoint, /*a_writePos=*/true);
+		for (int i = 0; i < spineCount; ++i) {
+			WriteSoaJoint(a_ioSoa, validIdx[i], spineJoints[i], /*a_writePos=*/false);
 		}
 	}
 
