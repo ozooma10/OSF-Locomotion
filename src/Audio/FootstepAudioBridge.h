@@ -1,0 +1,41 @@
+#pragma once
+
+// Starfield 1.16.244.0 native Footstep Audio Bridge (Phase 2 / B4).
+// Hooks PlayerCharacter's BSTEventSink<BSAnimationGraphEvent> (vtable ID 452451, slot 1 = ID 100684)
+// to suppress desynced vanilla hidden-graph footsteps while OSF Locomotion owns the player and
+// dispatch native surface-material BGSFootstepManager events on GASP contact-edge strikes.
+// Toggleable via INI (`FootstepAudioBridge = true/false`) and live hotkey (`FootstepToggleKey = 0x79` / F10).
+
+#include "Audio/FootstepController.h"
+
+namespace RE
+{
+	class PlayerCharacter;
+}
+
+namespace OSF::Locomotion::Audio
+{
+	class FootstepAudioBridge
+	{
+	public:
+		static FootstepAudioBridge& GetSingleton();
+
+		void SetRawLayoutSupport(bool a_supported) noexcept;
+		bool InstallHook();
+
+		void SetEnabled(bool a_enabled) noexcept;
+		[[nodiscard]] bool IsEnabled() const noexcept;
+		[[nodiscard]] bool IsInstalled() const noexcept;
+
+		// Marks whether OSF Locomotion currently owns the player's grounded locomotion pose.
+		void SetLocomotionActive(bool a_active) noexcept;
+
+		// Dispatches a native Starfield BGSFootstepManager event on the player for the given GASP strike.
+		void EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept;
+
+		void OnWorldReset() noexcept;
+
+	private:
+		FootstepAudioBridge() = default;
+	};
+}

@@ -1,4 +1,5 @@
 #include "Animation/LocomotionDriver.h"
+#include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
@@ -51,7 +52,7 @@ namespace
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, toggleVK={:#x})",
+			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | FootstepBridge={} (vk={:#x})",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -59,18 +60,25 @@ namespace
 				feel.mover.jogTurnRateRadS * 57.29578f,
 				feel.mover.lateralFrictionRate,
 				feel.blendScale,
-				feel.presetToggleVk);
+				feel.presetToggleVk,
+				feel.footstepAudioBridge ? "ON" : "OFF",
+				feel.footstepToggleVk);
 
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(a_reason);
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().OnWorldReset();
+				OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Input::InputObserver::GetSingleton().ResetState();
 			});
 			REX::INFO("[Feature] Motion Database {}",
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase() ? "LOADED" : "UNAVAILABLE");
+			auto& footAudio = OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton();
+			footAudio.SetEnabled(feel.footstepAudioBridge);
+			REX::INFO("[Feature] Footstep Audio Bridge {}",
+				footAudio.InstallHook() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Directional 360 Controller {}",
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks() ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Compose/Telemetry Hook {}",
@@ -109,6 +117,15 @@ namespace
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: Feel -> ") + name + " (" + presetKeyName + ")");
 			});
+			const std::string footKeyName = FormatVkName(feelInit.footstepToggleVk);
+			input.SetFootstepToggleCallback(feelInit.footstepToggleVk, [footKeyName]() {
+				const bool next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().ToggleFootstepAudioBridge();
+				OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetEnabled(next);
+				REX::INFO("[Audio] Footstep Audio Bridge toggled -> {}", next ? "ON (GASP Synced)" : "OFF (Vanilla)");
+				OSF::Locomotion::State::InterOp::ShowHudNotice(
+					std::string("OSF Locomotion: Footstep Audio -> ") +
+					(next ? "GASP Synced (" : "Vanilla (") + footKeyName + ")");
+			});
 			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
 			break;
 		}
@@ -127,6 +144,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	const bool exactVersion = (runtime == kVerifiedGameVersion);
 	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(exactVersion);
+	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(exactVersion);
 
 	REX::INFO("[Boot] {} v{} loading — verified for Starfield {}, running on {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),

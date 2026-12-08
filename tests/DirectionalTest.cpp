@@ -606,6 +606,25 @@ namespace
 		(void)rt.TogglePreset();
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
 			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
+
+		// 6. Footstep Audio Bridge INI parsing + live toggle preservation across preset switches.
+		FeelProfile footCustom{};
+		Check(ParseIniText(
+			"[General]\nPreset = Smooth\nFootstepAudioBridge = false\nFootstepToggleKey = 0x7A\n",
+			footCustom), "ParseIniText accepts FootstepAudioBridge and FootstepToggleKey");
+		Check(!footCustom.footstepAudioBridge && footCustom.footstepToggleVk == 0x7A,
+			"INI FootstepAudioBridge=false and FootstepToggleKey=0x7A parse cleanly");
+
+		rt.SetFootstepAudioBridge(false);
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.footstepAudioBridge,
+			"RuntimeConfig::SetFootstepAudioBridge propagates via version bump");
+		(void)rt.TogglePreset();
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.footstepAudioBridge,
+			"Toggling Smooth <-> Responsive preserves FootstepAudioBridge toggle state");
+		Check(rt.ToggleFootstepAudioBridge() == true,
+			"RuntimeConfig::ToggleFootstepAudioBridge flips OFF -> ON");
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.footstepAudioBridge,
+			"RuntimeConfig::SnapshotIfChanged observes live FootstepAudioBridge toggle");
 		rt.SetPreset(FeelPreset::kSmooth);
 	}
 }

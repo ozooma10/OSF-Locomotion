@@ -39,7 +39,9 @@ namespace OSF::Locomotion::Config
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		float                                           blendScale = 1.30f;
-		std::int32_t                                    presetToggleVk = 0x77;  // F8 (0 = disabled)
+		std::int32_t                                    presetToggleVk = 0x77;    // F8 (0 = disabled)
+		bool                                            footstepAudioBridge = true;
+		std::int32_t                                    footstepToggleVk = 0x79;  // F10 (0 = disabled)
 
 		void SyncTrajectoryFromMover() noexcept
 		{
@@ -174,6 +176,20 @@ namespace OSF::Locomotion::Config
 				return false;
 			}
 		}
+
+		inline bool ParseBool(const std::string& a_val, bool& a_out) noexcept
+		{
+			const std::string lv = ToLower(a_val);
+			if (lv == "true" || lv == "1" || lv == "on" || lv == "yes") {
+				a_out = true;
+				return true;
+			}
+			if (lv == "false" || lv == "0" || lv == "off" || lv == "no") {
+				a_out = false;
+				return true;
+			}
+			return false;
+		}
 	}
 
 	// Parses an INI string or file into a FeelProfile. Starts from `Smooth` (or `Preset = ...`)
@@ -183,6 +199,8 @@ namespace OSF::Locomotion::Config
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
 		FeelPreset preset = FeelPreset::kSmooth;
 		std::int32_t toggleVk = 0x77;
+		bool footstepBridge = true;
+		std::int32_t footstepVk = 0x79;
 
 		auto forEachKV = [&](auto&& a_fn) {
 			std::istringstream iss(a_text);
@@ -223,12 +241,24 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
 						toggleVk = vk;
 					}
+				} else if (a_k == "footstepaudiobridge") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						footstepBridge = b;
+					}
+				} else if (a_k == "footsteptogglekey") {
+					std::int32_t vk = 0;
+					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+						footstepVk = vk;
+					}
 				}
 			}
 		});
 
 		FeelProfile prof = FeelProfile::MakePreset(preset);
 		prof.presetToggleVk = toggleVk;
+		prof.footstepAudioBridge = footstepBridge;
+		prof.footstepToggleVk = footstepVk;
 
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
@@ -291,6 +321,7 @@ namespace OSF::Locomotion::Config
 			std::scoped_lock l{ _lock };
 			_profile = loaded;
 			_baseToggleVk = loaded.presetToggleVk;
+			_baseFootstepToggleVk = loaded.footstepToggleVk;
 			_version.fetch_add(1u, std::memory_order_release);
 			return found;
 		}
@@ -321,8 +352,11 @@ namespace OSF::Locomotion::Config
 			const FeelPreset next = (_profile.preset == FeelPreset::kSmooth)
 				? FeelPreset::kResponsive
 				: FeelPreset::kSmooth;
+			const bool keepFootstep = _profile.footstepAudioBridge;
 			_profile = FeelProfile::MakePreset(next);
 			_profile.presetToggleVk = _baseToggleVk;
+			_profile.footstepAudioBridge = keepFootstep;
+			_profile.footstepToggleVk = _baseFootstepToggleVk;
 			_version.fetch_add(1u, std::memory_order_release);
 			return next;
 		}
@@ -330,8 +364,26 @@ namespace OSF::Locomotion::Config
 		void SetPreset(FeelPreset a_preset)
 		{
 			std::scoped_lock l{ _lock };
+			const bool keepFootstep = _profile.footstepAudioBridge;
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.presetToggleVk = _baseToggleVk;
+			_profile.footstepAudioBridge = keepFootstep;
+			_profile.footstepToggleVk = _baseFootstepToggleVk;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		[[nodiscard]] bool ToggleFootstepAudioBridge()
+		{
+			std::scoped_lock l{ _lock };
+			_profile.footstepAudioBridge = !_profile.footstepAudioBridge;
+			_version.fetch_add(1u, std::memory_order_release);
+			return _profile.footstepAudioBridge;
+		}
+
+		void SetFootstepAudioBridge(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.footstepAudioBridge = a_enabled;
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
@@ -341,5 +393,6 @@ namespace OSF::Locomotion::Config
 		std::atomic<std::uint32_t> _version{ 1u };
 		FeelProfile                _profile;
 		std::int32_t               _baseToggleVk = 0x77;
+		std::int32_t               _baseFootstepToggleVk = 0x79;
 	};
 }

@@ -2,6 +2,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
+#include "Audio/FootstepController.h"
 #include "Matching/MotionDatabase.h"
 
 #include "ozz/animation/runtime/blending_job.h"
@@ -1100,6 +1101,104 @@ namespace
 					}
 					Check(llAimSep.HeadLeanWeight() < 0.05f, "Active AimOffset automatically fades head lean weight to 0");
 				}
+			}
+
+			// 12. FootstepController (B4 Footstep Audio Bridge):
+			//     Verify Starfield FSTP tag filter, Schmitt hysteresis immunity to crossfade chatter,
+			//     and alternating real-clip footstep cadence across Idle / Run / Sprint / Crouch!
+			{
+				using OSF::Locomotion::Audio::FootstepController;
+				using OSF::Locomotion::Audio::FootstepKind;
+
+				// 12a. Exact Starfield FSTP locomotion tag classification (never suppress Jump/Weapon/Mantle!).
+				Check(FootstepController::IsLocomotionFootstepTag("FootLeft"), "Filter matches FootLeft");
+				Check(FootstepController::IsLocomotionFootstepTag("FootRight"), "Filter matches FootRight");
+				Check(FootstepController::IsLocomotionFootstepTag("FootSprintLeft"), "Filter matches FootSprintLeft");
+				Check(FootstepController::IsLocomotionFootstepTag("FootSprintRight"), "Filter matches FootSprintRight");
+				Check(FootstepController::IsLocomotionFootstepTag("FootSneakLeft"), "Filter matches FootSneakLeft");
+				Check(FootstepController::IsLocomotionFootstepTag("FootSneakRight"), "Filter matches FootSneakRight");
+				Check(!FootstepController::IsLocomotionFootstepTag("JumpLand"), "Filter preserves JumpLand");
+				Check(!FootstepController::IsLocomotionFootstepTag("JumpUp"), "Filter preserves JumpUp");
+				Check(!FootstepController::IsLocomotionFootstepTag("WeaponFire"), "Filter preserves WeaponFire");
+				Check(!FootstepController::IsLocomotionFootstepTag("MantleHands"), "Filter preserves MantleHands");
+				Check(!FootstepController::IsLocomotionFootstepTag("Slide"), "Filter preserves Slide");
+
+				// 12b. Zero phantom step on entry & immunity to 0.45 <-> 0.55 BlendStack crossfade chatter.
+				FootstepController fcNoise;
+				constexpr float dt60 = 1.0f / 60.0f;
+				Check(fcNoise.Update(1.0f, 1.0f, 4.0f, dt60, false, false) == FootstepKind::kNone,
+					"FootstepController seeds initial stance with zero phantom frame-0 step");
+				int noiseSteps = 0;
+				for (int i = 0; i < 60; ++i) {
+					const float cL = (i % 2 == 0) ? 0.45f : 0.55f;
+					const float cR = (i % 2 == 0) ? 0.55f : 0.45f;
+					if (fcNoise.Update(cL, cR, 4.0f, dt60, false, false) != FootstepKind::kNone) {
+						++noiseSteps;
+					}
+				}
+				Check(noiseSteps == 0, "Schmitt trigger hysteresis eliminates 0.45<->0.55 crossfade chatter");
+
+				// 12c. Real GASP holstered.mmdb cadence across Idle, Run_Loop_F, Sprint_Loop_F, Crouch_Loop_F!
+				auto countClipSteps = [&](const char* a_clipName, float a_speed, bool a_sneak, bool a_sprint,
+				                          bool a_idleSpecial, int& a_outL, int& a_outR, int& a_outWrongKind) {
+					a_outL = a_outR = a_outWrongKind = 0;
+					for (const auto& c : db.clips) {
+						if (c.name != a_clipName) continue;
+						FootstepController fc;
+						const int steps = static_cast<int>(c.DurationSec() * 60.0f);
+						for (int s = 0; s < steps; ++s) {
+							const float t = static_cast<float>(s) * dt60;
+							const float ef = t * c.fps;
+							const auto f0 = static_cast<std::uint32_t>(
+								std::clamp<int>(static_cast<int>(std::floor(ef)), 0, static_cast<int>(c.frameCount) - 1));
+							const auto f1 = c.isLoop ? ((f0 + 1u) % c.frameCount)
+							                         : std::min<std::uint32_t>(f0 + 1u, c.frameCount - 1u);
+							const float frac = std::clamp(ef - static_cast<float>(f0), 0.0f, 1.0f);
+							const auto& m0 = db.frames[c.startFrameIndex + f0];
+							const auto& m1 = db.frames[c.startFrameIndex + f1];
+							const float cL = m0.contactL + (m1.contactL - m0.contactL) * frac;
+							const float cR = m0.contactR + (m1.contactR - m0.contactR) * frac;
+							const auto k = fc.Update(cL, cR, a_speed, dt60, a_sneak, a_sprint, false, a_idleSpecial);
+							if (k == FootstepKind::kNone) continue;
+							if (a_sneak) {
+								if (k == FootstepKind::kSneakLeft) ++a_outL;
+								else if (k == FootstepKind::kSneakRight) ++a_outR;
+								else ++a_outWrongKind;
+							} else if (a_sprint) {
+								if (k == FootstepKind::kSprintLeft) ++a_outL;
+								else if (k == FootstepKind::kSprintRight) ++a_outR;
+								else ++a_outWrongKind;
+							} else {
+								if (k == FootstepKind::kLeft) ++a_outL;
+								else if (k == FootstepKind::kRight) ++a_outR;
+								else ++a_outWrongKind;
+							}
+						}
+						break;
+					}
+				};
+
+				int iL = 0, iR = 0, iW = 0;
+				countClipSteps("M_Relaxed_Stand_Idle_Loop", 0.0f, false, false, true, iL, iR, iW);
+				Check(iL == 0 && iR == 0, "Stand_Idle_Loop emits zero footsteps");
+
+				int rL = 0, rR = 0, rW = 0;
+				countClipSteps("M_Relaxed_Run_Loop_F", 4.25f, false, false, false, rL, rR, rW);
+				Check(rL >= 3 && rR >= 3 && std::abs(rL - rR) <= 1 && rW == 0,
+					"Run_Loop_F emits balanced alternating FootLeft/FootRight strikes");
+
+				int sL = 0, sR = 0, sW = 0;
+				countClipSteps("M_Relaxed_Sprint_Loop_F", 6.35f, false, true, false, sL, sR, sW);
+				Check(sL >= 3 && sR >= 3 && std::abs(sL - sR) <= 1 && sW == 0,
+					"Sprint_Loop_F emits balanced alternating FootSprintLeft/FootSprintRight strikes");
+
+				int cL = 0, cR = 0, cW = 0;
+				countClipSteps("M_Relaxed_Crouch_Loop_F", 2.00f, true, false, false, cL, cR, cW);
+				Check(cL >= 3 && cR >= 3 && std::abs(cL - cR) <= 1 && cW == 0,
+					"Crouch_Loop_F emits balanced alternating FootSneakLeft/FootSneakRight strikes");
+
+				std::printf("  FootstepController cadence: Idle=%d/%d Run=%d/%d Sprint=%d/%d Crouch=%d/%d\n",
+					iL, iR, rL, rR, sL, sR, cL, cR);
 			}
 		}
 	}

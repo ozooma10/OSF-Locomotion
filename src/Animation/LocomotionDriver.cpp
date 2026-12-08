@@ -5,6 +5,8 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/TerrainProbe.h"
+#include "Audio/FootstepAudioBridge.h"
+#include "Audio/FootstepController.h"
 #include "Config/LocomotionConfig.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
@@ -167,6 +169,7 @@ namespace OSF::Locomotion::Animation
 		AdditiveLeanAndLookController  leanAndLook;
 		ArmClearanceController         armClearance;
 		FootLockController             footLock;
+		Audio::FootstepController      footstepCtrl;
 		LegChainIndices                leftLegChain{};
 		LegChainIndices                rightLegChain{};
 		SpineChainIndices              spineChain{};
@@ -671,6 +674,8 @@ namespace OSF::Locomotion::Animation
 			DriverStatus&            a_status) noexcept
 		{
 			Movement::DirectionalController::GetSingleton().ClearRootMotionDrive();
+			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
+			footstepCtrl.Reset();
 			if (wasActiveLastFrame && yieldLogCount < 40) {
 				++yieldLogCount;
 				const char* reason =
@@ -1198,6 +1203,7 @@ namespace OSF::Locomotion::Animation
 				}
 				leanAndLook.Reset();
 				idleBreak.Reset();
+				footstepCtrl.Reset();
 				inertializer.TriggerTransition(targetPose, 0.22f);
 				mode = DriveMode::kActive;
 				inertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
@@ -1435,6 +1441,22 @@ namespace OSF::Locomotion::Animation
 				displayedPose, a_dt, binding.drivenOzzIndices.data(), binding.drivenOzzIndices.size());
 			wasActiveLastFrame = true;
 			StampDisplayedPose(a_modelNode, a_localBuf);
+
+			// Stage 4: GASP-synced native footstep audio dispatch (toggleable via INI / F10).
+			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
+			footAudio.SetLocomotionActive(true);
+			if (footAudio.IsEnabled() && a_ctx.player) {
+				const bool isSprintStep = (activeClip.gait == Matching::ClipGait::kSprint);
+				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isTurn;
+				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
+				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
+				const auto stepKind = footstepCtrl.Update(
+					a_sampled.contactL, a_sampled.contactR, a_query.actualSpeedXY, a_dt,
+					a_ctx.isSneaking, isSprintStep, isActionStep, isIdleSpecial);
+				if (stepKind != Audio::FootstepKind::kNone) {
+					footAudio.EmitFootstep(a_ctx.player, stepKind);
+				}
+			}
 		}
 	};
 
@@ -1604,6 +1626,7 @@ namespace OSF::Locomotion::Animation
 		_impl->leanAndLook.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
+		_impl->footstepCtrl.Reset();
 		_impl->turnPhase.Reset();
 		_impl->idleBreak.Configure(_impl->db, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
 		_impl->standToCrouchClip = -1;
@@ -1654,6 +1677,7 @@ namespace OSF::Locomotion::Animation
 		_impl->leanAndLook.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
+		_impl->footstepCtrl.Reset();
 		_impl->idleBreak.Reset();
 		_impl->mode = DriveMode::kInactive;
 		_impl->currentClip = -1;
@@ -1699,6 +1723,7 @@ namespace OSF::Locomotion::Animation
 		status.enabled = _impl->enabled.load(std::memory_order_relaxed);
 		if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
 			Movement::DirectionalController::GetSingleton().SetSmoothMoverAllowed(false);
+			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 			return status;
 		}
 
