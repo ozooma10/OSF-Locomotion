@@ -669,12 +669,14 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
     root_z_span = (max(root_zs) - min(root_zs)) if clip.num_frames > 1 else 0.0
     is_jump_clip = ("_Jump_" in clip.name)
     is_jump_land_clip = is_jump_clip and ("_Land_" in clip.name)
+    is_jump_start_clip = is_jump_clip and ("_Start_" in clip.name)
     is_slope_clip = (not is_jump_clip) and (root_z_span > 0.35)
     strip_root_z = is_slope_clip or is_jump_clip
 
     # Per-frame airborne mask for Jump/Fall/Land clips so airborne frames never get floor-clamped
     # or fake Foot-Lock IK contact pins, while grounded Land recovery frames stay cleanly planted.
     frame_in_air: List[bool] = [False] * clip.num_frames
+    jump_launch_f = 0
     if is_jump_clip and clip.num_frames > 0:
         if "Loop_Fall" in clip.name:
             frame_in_air = [True] * clip.num_frames
@@ -688,6 +690,7 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
             launch_f = clip.entry_window[0] if clip.entry_window is not None else next(
                 (i for i, z in enumerate(root_zs) if abs(z - root_zs[0]) > 0.03), 0
             )
+            jump_launch_f = launch_f
             z0 = root_zs[0]
             for f in range(clip.num_frames):
                 frame_in_air[f] = (f >= launch_f) or (abs(root_zs[f] - z0) > 0.03)
@@ -711,6 +714,20 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         pelvis_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_pelvis_idx], r_origin))
         lfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_lfoot_idx], r_origin))
         rfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_rfoot_idx], r_origin))
+
+        # UE 5.8 GASP Jump_F_Start_* clips animate rootZ on a synthetic +1.03m parabola that rises
+        # higher than the mocap actor's real jump, causing (pelvisZ - rootZ) to sag -35..-40 cm at apex
+        # and yo-yo +40 cm upward on descent. Level airborne pelvis Z gently toward the natural airborne
+        # reference height (0.84 m, matching Jump_Loop_Fall & Starfield's capsule) while shifting pelvis
+        # and both feet together so 100% of GASP's leg tuck & push-off angles stay unchanged!
+        if is_jump_start_clip and frame_in_air[f]:
+            ue_air_pelvis_ref = 0.84
+            ramp = min(1.0, max(0.0, (f - jump_launch_f + 1) / 4.0))
+            desired_pz = ue_air_pelvis_ref + (pelvis_rel[2] - ue_air_pelvis_ref) * 0.18
+            dz_corr = (desired_pz - pelvis_rel[2]) * ramp
+            pelvis_rel = (pelvis_rel[0], pelvis_rel[1], pelvis_rel[2] + dz_corr)
+            lfoot_rel = (lfoot_rel[0], lfoot_rel[1], lfoot_rel[2] + dz_corr)
+            rfoot_rel = (rfoot_rel[0], rfoot_rel[1], rfoot_rel[2] + dz_corr)
 
         # Compute target world rotations in hierarchy order.
         dst_wrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]

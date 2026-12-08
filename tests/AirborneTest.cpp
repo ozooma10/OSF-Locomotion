@@ -191,7 +191,7 @@ namespace
 
 		// 4. Advance landing recovery until clean handoff back to kGrounded
 		bool recovered = false;
-		for (int i = 0; i < 40; ++i) {
+		for (int i = 0; i < 45; ++i) {
 			t += dt;
 			curTime += dt;
 			AirborneInput in{};
@@ -212,7 +212,7 @@ namespace
 				break;
 			}
 		}
-		Check(recovered, "Standing light landing completes recovery within 0.65s");
+		Check(recovered, "Standing light landing completes smooth upright recovery within 0.75s");
 	}
 
 	void TestLedgeStepOffFallLoopHeavyRunLandAndBunnyHop(const MotionDatabase& a_db)

@@ -125,13 +125,14 @@ namespace OSF::Locomotion::Animation
 			float moddedBoostDeltaVzMps = 2.0f;
 			float moddedBoostPostApexVzMps = 2.2f;
 			float boostYieldCooldownSec = 0.18f;
-			// Predictive pre-land lead-in window before impact.
+			// Predictive pre-land lead-in window right before touchdown (enters directly at touchdown
+			// pose ew[0] with a smooth blend so knees cushion straight into impact with zero upward hitch).
 			bool  enablePredictivePreLand = true;
-			float preLandMaxTtiSec = 0.085f;
-			float preLandMaxDistM = 0.40f;
-			float preLandMinFallSpeedMps = 2.4f;
-			float preLandTimeoutSec = 0.18f;
-			std::uint32_t preLandLeadFrames = 2u;
+			float preLandMaxTtiSec = 0.055f;
+			float preLandMaxDistM = 0.36f;
+			float preLandMinFallSpeedMps = 2.6f;
+			float preLandTimeoutSec = 0.16f;
+			std::uint32_t preLandLeadFrames = 0u;
 			// Base 1G thresholds for Heavy vs Light landing.
 			// Calibrated to Starfield's native 0.91-1.0G jump parabola (~1.92m apex, ~7.8 m/s normal impact):
 			// flat jumps always land Light, while drops from roofs/ships/cliffs (>= ~3.6m / 9.8 m/s) land Heavy.
@@ -140,12 +141,14 @@ namespace OSF::Locomotion::Animation
 			// Minimum ground clearance required for non-native sustained-fall fallback (prevents downhill ramp false triggers).
 			float rampSafeMinGroundDistM = 0.55f;
 			// Landing absorption hold durations before handing back to grounded Motion Matching.
-			float lightLandStandHoldSec = 0.30f;
-			float lightLandStandMoveExitSec = 0.12f;
-			float lightLandMoveHoldSec = 0.24f;
-			float heavyLandStandHoldSec = 0.48f;
+			// Stand holds let the character smoothly rise back near standing height before blending to Idle,
+			// while movement input immediately exits early for snappy run-out responsiveness.
+			float lightLandStandHoldSec = 0.52f;
+			float lightLandStandMoveExitSec = 0.14f;
+			float lightLandMoveHoldSec = 0.26f;
+			float heavyLandStandHoldSec = 0.68f;
 			float heavyLandStandMoveExitSec = 0.26f;
-			float heavyLandMoveHoldSec = 0.36f;
+			float heavyLandMoveHoldSec = 0.38f;
 		};
 
 		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason a_reason) noexcept
@@ -478,7 +481,7 @@ namespace OSF::Locomotion::Animation
 				out.switchedClip = true;
 				out.clipIndex = clip;
 				out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-				out.blendDurationSec = 0.08f;
+				out.blendDurationSec = 0.13f;
 				out.playRate = ComputeTakeoffPlayRate(_effectiveGravityG);
 			};
 
@@ -519,7 +522,7 @@ namespace OSF::Locomotion::Animation
 				out.switchedClip = true;
 				out.clipIndex = _fallLoopClip;
 				out.entryTimeSec = 0.0f;
-				out.blendDurationSec = 0.22f;
+				out.blendDurationSec = 0.30f;
 				out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 			};
 
@@ -549,7 +552,7 @@ namespace OSF::Locomotion::Animation
 					out.switchedClip = true;
 					out.clipIndex = clip;
 					out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, a_cfg.preLandLeadFrames);
-					out.blendDurationSec = 0.08f;
+					out.blendDurationSec = 0.12f;
 					out.playRate = ComputeLandPlayRate(_effectiveGravityG, isHeavy);
 				} else {
 					const bool alreadyInPreLand = (_phase == AirbornePhase::kPreLand && a_currentClip == clip);
@@ -562,7 +565,7 @@ namespace OSF::Locomotion::Animation
 					if (!alreadyInPreLand) {
 						out.switchedClip = true;
 						out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-						out.blendDurationSec = 0.08f;
+						out.blendDurationSec = 0.12f;
 					}
 				}
 			};
@@ -607,10 +610,13 @@ namespace OSF::Locomotion::Animation
 					enterLanding(/*a_predictivePreLand=*/true);
 				} else if (_phase != AirbornePhase::kFallLoop) {
 					const float rem = currentClipRemainingSec();
-					const float fallLoopThresholdSec = (_phase == AirbornePhase::kStepOff) ? 0.55f : 0.85f;
+					// GASP Jump_F_Start_* clips include ~2.0-2.2s of smooth launch -> apex -> fall, so keep
+					// normal 1G jumps (~1.15s) in one continuous unbroken clip without splicing a brief FallLoop!
+					// Tall cliff falls and low-G moon arcs (> 1.35s) crossfade smoothly into Jump_Loop_Fall.
+					const float fallLoopThresholdSec = (_phase == AirbornePhase::kStepOff) ? 0.58f : 1.35f;
 					const bool longFall = (_airTimeSec >= fallLoopThresholdSec) && (_smoothedVz < -1.2f) &&
 					                      (!a_in.hasGroundDistance || a_in.groundDistanceM > 1.2f);
-					if (rem <= 0.24f || longFall) {
+					if (rem <= 0.30f || longFall) {
 						enterFallLoop();
 					} else {
 						out.clipIndex = _activeClip;

@@ -1799,8 +1799,8 @@
       "startFrame": 14549,
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
-      "minFootZ": -0.1347,
-      "maxFootZ": 0.4819,
+      "minFootZ": -0.0175,
+      "maxFootZ": 0.549,
       "entryWindow": [
         20,
         21
@@ -1815,8 +1815,8 @@
       "startFrame": 14635,
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
-      "minFootZ": -0.1667,
-      "maxFootZ": 0.4541,
+      "minFootZ": -0.0104,
+      "maxFootZ": 0.4918,
       "entryWindow": [
         19,
         20
@@ -1831,8 +1831,8 @@
       "startFrame": 14725,
       "isLoop": false,
       "peakRootSpeedMps": 2.08,
-      "minFootZ": -0.0022,
-      "maxFootZ": 0.493,
+      "minFootZ": 0.0078,
+      "maxFootZ": 0.5553,
       "entryWindow": [
         16,
         17
@@ -1847,8 +1847,8 @@
       "startFrame": 14806,
       "isLoop": false,
       "peakRootSpeedMps": 2.08,
-      "minFootZ": -0.0757,
-      "maxFootZ": 0.5338,
+      "minFootZ": -0.0005,
+      "maxFootZ": 0.5039,
       "entryWindow": [
         16,
         17
@@ -1863,8 +1863,8 @@
       "startFrame": 14888,
       "isLoop": false,
       "peakRootSpeedMps": 5.211,
-      "minFootZ": -0.2363,
-      "maxFootZ": 0.4974,
+      "minFootZ": 0.0173,
+      "maxFootZ": 0.5672,
       "entryWindow": [
         10,
         11
@@ -1879,8 +1879,8 @@
       "startFrame": 14968,
       "isLoop": false,
       "peakRootSpeedMps": 5.211,
-      "minFootZ": -0.1019,
-      "maxFootZ": 0.5163,
+      "minFootZ": 0.0759,
+      "maxFootZ": 0.6284,
       "entryWindow": [
         10,
         11
@@ -1895,7 +1895,7 @@
       "startFrame": 15045,
       "isLoop": false,
       "peakRootSpeedMps": 5.996,
-      "minFootZ": -0.1016,
+      "minFootZ": 0.0026,
       "maxFootZ": 0.7928,
       "entryWindow": [
         10,
@@ -1911,7 +1911,7 @@
       "startFrame": 15115,
       "isLoop": false,
       "peakRootSpeedMps": 6.02,
-      "minFootZ": -0.0853,
+      "minFootZ": -0.0251,
       "maxFootZ": 0.7178,
       "entryWindow": [
         10,

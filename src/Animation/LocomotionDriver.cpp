@@ -882,9 +882,12 @@ namespace OSF::Locomotion::Animation
 					playRate = a_airStep.playRate;
 					lastSwitchSec = a_ctx.nowSec;
 					switchedClip = true;
+					const float airBlend = entering
+						? 0.05f
+						: std::clamp(a_airStep.blendDurationSec * (0.85f + 0.15f * a_feelCfg.blendScale), 0.09f, 0.34f);
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-						a_airStep.playRate, entering ? 0.05f : a_airStep.blendDurationSec, 0.0f);
+						a_airStep.playRate, airBlend, 0.0f);
 					footLock.SoftReleasePins();
 					idleBreak.Reset();
 					turnPhase.Reset();
@@ -967,7 +970,7 @@ namespace OSF::Locomotion::Animation
 						if (entering) {
 							blendDur = 0.05f;
 						} else if (a_airStep.justFinishedLanding) {
-							blendDur = 0.18f;
+							blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.26f : 0.18f;
 						} else if (wasIdleBreak && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.45f;
 						} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {

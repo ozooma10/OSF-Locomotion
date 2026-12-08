@@ -244,13 +244,18 @@ class GaspIntegrationTests(unittest.TestCase):
         self.assertGreater(land_ret.features[16].contact_l, 0.9)
         self.assertAlmostEqual(land_ret.min_foot_z, 0.1154, places=2)
 
-        # 3. Jump_Start_Run: launch frame (ew[0]=10) and all airborne frames have zero foot contact.
+        # 3. Jump_Start_Run: launch frame (ew[0]=10) and all airborne frames have zero foot contact
+        #    and leveled airborne COM.z (eliminates UE5's synthetic -35cm rootZ parabola sag at apex).
         start_raw = load_gasp_clip(jump_dir / "M_Relaxed_Jump_F_Start_Run_Lfoot.uasset", sk)
         self.assertEqual(start_raw.entry_window, (10, 11))
         start_ret = retarget_clip(start_raw, sk, sf, is_loop=False)
+        com_idx = sf.name_to_idx["COM"]
         for f in range(10, start_ret.num_frames):
             self.assertEqual(start_ret.features[f].contact_l, 0.0)
             self.assertEqual(start_ret.features[f].contact_r, 0.0)
+        air_com_zs = [start_ret.sf_local_pos[f][com_idx][2] for f in range(13, start_ret.num_frames)]
+        self.assertGreater(min(air_com_zs), 0.90)
+        self.assertLess(max(air_com_zs), 1.06)
 
 
 if __name__ == "__main__":
