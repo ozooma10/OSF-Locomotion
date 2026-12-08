@@ -546,9 +546,52 @@ namespace
 
 		// 4. TrajectoryPredictor config stays synced to FeelProfile::mover & RuntimeConfig::SnapshotIfChanged is lock-free on steady frames.
 		Check(std::abs(smoothProf.trajectory.accelRate - smoothProf.mover.accelRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.walkAccelMps2 - smoothProf.mover.walkAccelMps2) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.sprintAccelMps2 - smoothProf.mover.sprintAccelMps2) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.gaitChangeDecelMps2 - smoothProf.mover.gaitChangeDecelMps2) < 1e-5f &&
 		      std::abs(smoothProf.trajectory.lateralFrictionRate - smoothProf.mover.lateralFrictionRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.sprintLateralFrictionRate - smoothProf.mover.sprintLateralFrictionRate) < 1e-5f &&
 		      std::abs(smoothProf.trajectory.jogTurnRateRadS - smoothProf.mover.jogTurnRateRadS) < 1e-5f,
-			"Smooth FeelProfile syncs TrajectoryPredictor physics 1:1 with SmoothMover");
+			"Smooth FeelProfile syncs gait-specific TrajectoryPredictor physics 1:1 with SmoothMover");
+
+		// 5. UE 5.8 BP_MovementMode_Walking gait-specific SmoothMover physics (Smooth preset):
+		//    - Walk launches gentler (5.0 m/s^2) than Run (7.8 m/s^2)
+		//    - Run -> Sprint top-end ramps smoothly (~3.6 m/s^2, not an instant snap)
+		//    - Sprint lateral carving (4.0) is wider/weightier than Run (5.8)
+		//    - Fast continuous 340 deg/s mouse circling engages circling guard without false reversal pivots!
+		{
+			SmoothMover smWalk, smRun, smSprRamp, smRunCut, smSprCut, smCircle;
+			const auto& smCfg = smoothProf.mover;
+			const auto w1 = smWalk.Step(0.0f, 1.0f, false, true,  0.0f, 0.0f, dt, smCfg);
+			const auto r1 = smRun.Step( 0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smCfg);
+			Check(w1.speed < r1.speed * 0.80f, "Walk start accelerates gentler than Run start (5.0 vs 7.8 m/s^2)");
+
+			smSprRamp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+			const auto sr1 = smSprRamp.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt, smCfg);
+			const float srAccel = (sr1.speed - 4.25f) / dt;
+			Check(srAccel > 2.0f && srAccel <= smCfg.sprintAccelMps2 + 0.1f,
+				"Run -> Sprint top-end ramp respects UE 5.8 sprintAccelMps2 ceiling (~3.6 m/s^2)");
+
+			smRunCut.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+			smSprCut.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+			const auto rc1 = smRunCut.Step(1.0f, 0.0f, false, false, 0.0f, 0.0f, dt, smCfg);
+			const auto sc1 = smSprCut.Step(1.0f, 0.0f, true,  false, 0.0f, 0.0f, dt, smCfg);
+			Check(sc1.velY > rc1.velY + 0.02f, "Sprint retains wider lateral momentum arc than Run (SprintTurnStrength 4 vs 8)");
+
+			// Fast 340 deg/s continuous mouse circling while holding W (1.5s): zero false reversal pivots!
+			smCircle.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+			float hC = 0.0f, camC = 0.0f;
+			int circleRevs = 0;
+			for (int s = 0; s < 90; ++s) {
+				camC = Wrap2Pi(camC + (340.0f * kPi / 180.0f) * dt);
+				const auto oc = smCircle.Step(0.0f, 1.0f, false, false, camC, hC, dt, smCfg);
+				hC = Wrap2Pi(hC + oc.yawVelRadS * dt);
+				if (oc.inReversalPivot) ++circleRevs;
+			}
+			std::printf("  UE5 gait physics: walk1=%.2f run1=%.2f sprRamp=%.2f m/s^2 | 340d/s circleRevs=%d\n",
+				w1.speed / dt, r1.speed / dt, srAccel, circleRevs);
+			Check(circleRevs == 0, "Sustained 340 deg/s continuous circling never false-trips SmoothMover reversal pivot");
+		}
 		Check(std::abs(custom.trajectory.jogTurnRateRadS - custom.mover.jogTurnRateRadS) < 1e-5f,
 			"INI [Tuning] overrides propagate into FeelProfile::trajectory");
 

@@ -49,10 +49,15 @@ namespace OSF::Locomotion::Config
 			trajectory.jogSpeedMps = mover.jogSpeedMps;
 			trajectory.sprintSpeedMps = mover.sprintSpeedMps;
 			trajectory.accelRate = mover.accelRate;
+			trajectory.walkAccelMps2 = mover.walkAccelMps2;
 			trajectory.maxStartAccelMps2 = mover.maxStartAccelMps2;
+			trajectory.sprintAccelMps2 = mover.sprintAccelMps2;
 			trajectory.maxExitAccelMps2 = mover.maxExitAccelMps2;
+			trajectory.gaitChangeDecelMps2 = mover.gaitChangeDecelMps2;
 			trajectory.lateralFrictionRate = mover.lateralFrictionRate;
 			trajectory.maxLateralDecelMps2 = mover.maxLateralDecelMps2;
+			trajectory.sprintLateralFrictionRate = mover.sprintLateralFrictionRate;
+			trajectory.sprintMaxLateralDecelMps2 = mover.sprintMaxLateralDecelMps2;
 			trajectory.reversalBrakeDecelMps2 = mover.reversalBrakeDecelMps2;
 			trajectory.stopDragRate = mover.stopDragRate;
 			trajectory.stopLinearDecelMps2 = mover.stopLinearDecelMps2;
@@ -83,14 +88,19 @@ namespace OSF::Locomotion::Config
 				return p;
 			}
 
-			// Smooth (UE 5.8 GASP weighty/cinematic flow):
+			// Smooth (UE 5.8 GASP weighty/cinematic flow — BP_MovementMode_Walking aligned):
 			p.mover = {};
 			p.mover.accelRate = 4.3f;
-			p.mover.maxStartAccelMps2 = 7.8f;
+			p.mover.walkAccelMps2 = 5.0f;              // UE 5.8 WalkAcceleration = 500 cm/s^2
+			p.mover.maxStartAccelMps2 = 7.8f;          // UE 5.8 RunAcceleration = 800 cm/s^2
+			p.mover.sprintAccelMps2 = 3.6f;            // UE 5.8 SprintAcceleration top-end ramp (Run -> Sprint)
 			p.mover.maxExitAccelMps2 = 9.0f;
-			p.mover.lateralFrictionRate = 5.8f;
+			p.mover.gaitChangeDecelMps2 = 3.2f;        // UE 5.8 GaitChangeDeceleration = 300 cm/s^2
+			p.mover.lateralFrictionRate = 5.8f;        // Walk/Run carving
 			p.mover.maxLateralDecelMps2 = 12.0f;
-			p.mover.jogTurnRateRadS = 4.5f;      // ~258 deg/s UE5 curve rate
+			p.mover.sprintLateralFrictionRate = 4.0f;  // UE 5.8 SprintTurnStrength = 4.0 (wider athletic sprint arcs)
+			p.mover.sprintMaxLateralDecelMps2 = 9.5f;
+			p.mover.jogTurnRateRadS = 4.5f;            // ~258 deg/s UE5 curve rate
 			p.mover.sprintTurnRateRadS = 3.9f;   // ~223 deg/s athletic sweeping sprint arcs
 			p.mover.startTurnRateRadS = 5.6f;    // ~320 deg/s fluid launch turn
 			p.mover.yawGain = 6.0f;

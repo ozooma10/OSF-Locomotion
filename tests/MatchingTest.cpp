@@ -476,6 +476,56 @@ namespace
 				stumbleSwitches, maxTurnDeg, db.clips[curClip].name.c_str());
 			Check(stumbleSwitches == 0, "Continuous mouse-steered W running stays 100% in Run_Loop_F with zero turn/stop/start stumbles");
 
+			// 5a-bis. Fast continuous 340 deg/s tight mouse circling (UE 5.8 Trj_CirclingTime guard):
+			//         Must engage isCircling and stay 100% locked in Run_Loop_F with ZERO false Turn_090/Turn_180!
+			{
+				OSF::Locomotion::Movement::SmoothMover smCirc;
+				TrajectoryPredictor tpCirc;
+				QueryFeatures qCirc{};
+				float xC = 0.0f, yC = 0.0f, hC = 0.0f, camC = 0.0f;
+				smCirc.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+				for (int i = 0; i < 20; ++i) {
+					const auto o = smCirc.Step(0.0f, 1.0f, false, false, camC, hC, dt);
+					hC = OSF::Locomotion::Movement::Wrap2Pi(hC + o.yawVelRadS * dt);
+					xC += o.velX * dt; yC += o.velY * dt;
+					tpCirc.UpdateAndPredict(i * dt, xC, yC, hC, camC, 0.0f, 1.0f, false, false, qCirc);
+				}
+				const auto startC = MotionMatcher::Search(db, qCirc, -1, 0, true);
+				std::int32_t cClip = startC.clipIndex;
+				float cTime = static_cast<float>(startC.localFrame) / db.clips[cClip].fps;
+				int circSwitches = 0;
+				bool sawCircling = false;
+				for (int step = 0; step < 90; ++step) {
+					camC = OSF::Locomotion::Movement::Wrap2Pi(camC + (340.0f * OSF::Locomotion::Movement::kPi / 180.0f) * dt);
+					const auto o = smCirc.Step(0.0f, 1.0f, false, false, camC, hC, dt);
+					hC = OSF::Locomotion::Movement::Wrap2Pi(hC + o.yawVelRadS * dt);
+					xC += o.velX * dt; yC += o.velY * dt;
+					const auto& clip = db.clips[cClip];
+					cTime = std::fmod(cTime + dt, clip.DurationSec());
+					const int cf = std::clamp<int>(static_cast<int>(std::lround(cTime * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1);
+					const auto& mf = db.frames[clip.startFrameIndex + cf];
+					std::memcpy(qCirc.lFootLocal, mf.lFootLocal, sizeof(qCirc.lFootLocal));
+					std::memcpy(qCirc.rFootLocal, mf.rFootLocal, sizeof(qCirc.rFootLocal));
+					std::memcpy(qCirc.lFootVel, mf.lFootVel, sizeof(qCirc.lFootVel));
+					std::memcpy(qCirc.rFootVel, mf.rFootVel, sizeof(qCirc.rFootVel));
+					std::memcpy(qCirc.hipsVel, mf.hipsVel, sizeof(qCirc.hipsVel));
+					tpCirc.UpdateAndPredict((20 + step) * dt, xC, yC, hC, camC, 0.0f, 1.0f, false, false, qCirc, {}, o.inReversalPivot);
+					if (qCirc.isCircling) sawCircling = true;
+					if (step % 5 == 0) {
+						const auto m = MotionMatcher::Search(db, qCirc, cClip, cf, false);
+						if (m.switched) {
+							++circSwitches;
+							cClip = m.clipIndex;
+							cTime = static_cast<float>(m.localFrame) / db.clips[cClip].fps;
+						}
+					}
+				}
+				std::printf("  Fast 340d/s tight mouse circle: sawCircling=%d switches=%d clip=%s\n",
+					sawCircling ? 1 : 0, circSwitches, db.clips[cClip].name.c_str());
+				Check(sawCircling, "Continuous 340 deg/s tight mouse circling activates Trj_CirclingTime guard");
+				Check(circSwitches == 0, "Continuous 340 deg/s tight mouse circling stays 100% in Run_Loop_F (zero pivot stumbles)");
+			}
+
 			// 5b. Deliberate 90-deg cut (W -> D held >= 83 ms with SmoothMover) selects Run_Turn_R_090
 			//     (never 180 or Stop), while a brief 50 ms W -> D -> W tap stays cleanly in Run_Loop_F!
 			{

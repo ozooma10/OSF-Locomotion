@@ -502,14 +502,15 @@ namespace OSF::Locomotion::Matching
 						// Entering a NEW Turn_180 requires actual opposing momentum (turnAngle >= 106 deg)
 						// so a lingering post-apex inReversal flag after Turn_180 exit can NEVER chain a
 						// second Turn_180 while already running straight in the desired direction!
-						if (!sharpRev180 || a_q.turnAngleRad < 1.85f) return false;
+						// While circling continuously (UE 5.8 Trj_CirclingTime), require a deep > 140 deg reverse.
+						if (!sharpRev180 || a_q.turnAngleRad < (a_q.isCircling ? 2.45f : 1.85f)) return false;
 						// Hard-gate Turn_180 direction against committed turn sign so a Left (_L_) clip
 						// can NEVER be picked for a Right (+1) reversal or vice versa!
 						if (a_q.turnDirHint != 0 && a_clip.turnDir != 0 && a_clip.turnDir != a_q.turnDirHint) {
 							return false;
 						}
 					} else {
-						if (!sharpCut90) return false;
+						if (!sharpCut90 || a_q.isCircling) return false;
 					}
 				}
 				const std::uint32_t exitFrame = TurnExitFrame(a_clip, a_q);

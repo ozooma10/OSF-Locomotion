@@ -54,14 +54,20 @@ namespace OSF::Locomotion::Movement
 			float jogSpeedMps = 4.25f;
 			float sprintSpeedMps = 6.35f;
 
-			// Forward acceleration (clamped exponential approach -> C1 smooth start & sprint transitions, zero kink).
+			// Forward acceleration (clamped exponential approach -> C1 smooth start & gait transitions, zero kink).
+			// Gait-differentiated to match UE 5.8 BP_MovementMode_Walking (Walk 5.0, Run 8.0, Sprint ramp 3.6, GaitDecel 3.2 m/s^2).
 			float accelRate = 5.5f;             // exponential convergence rate (1/s)
-			float maxStartAccelMps2 = 9.5f;     // matches M_Relaxed_Run_Start_F (0 -> 4.25 m/s in ~0.45 s)
+			float walkAccelMps2 = 6.2f;         // Walk/Crouch launch ceiling (Smooth preset = 5.0 m/s^2 UE5 exact)
+			float maxStartAccelMps2 = 9.5f;     // Run/Sprint initial launch (matches M_Relaxed_Run_Start_F)
+			float sprintAccelMps2 = 5.0f;       // Run -> Sprint top-end ramp above jog speed (Smooth = 3.6 m/s^2)
 			float maxExitAccelMps2 = 11.0f;     // crisp athletic push-off out of turns & 180-deg plant apex
+			float gaitChangeDecelMps2 = 4.2f;   // gentle Sprint -> Run / Run -> Walk coast-down (Smooth = 3.2 m/s^2)
 
-			// Ground-traction lateral decay on mouse curves & 45/90-deg turns (UE 5.8 RunTurnStrength equivalent).
-			float lateralFrictionRate = 8.5f;   // athletic carving on mouse turns without twitchy A/D tap snaps
-			float maxLateralDecelMps2 = 16.5f;  // natural human lateral traction ceiling (~1.7G)
+			// Ground-traction lateral decay on mouse curves & 45/90-deg turns (UE 5.8 Walk/Run=8 vs Sprint=4 TurnStrength).
+			float lateralFrictionRate = 8.5f;         // Walk/Run athletic carving on mouse turns
+			float maxLateralDecelMps2 = 16.5f;        // Walk/Run lateral traction ceiling (~1.7G)
+			float sprintLateralFrictionRate = 5.8f;   // wider, weightier Sprint carving arcs (Smooth = 4.0)
+			float sprintMaxLateralDecelMps2 = 13.0f;  // Sprint lateral traction ceiling (Smooth = 9.5 m/s^2)
 
 			// Straight-line 180-deg reversal braking to exact 0.00 m/s plant apex (~0.22 s from 4.25 m/s).
 			float reversalBrakeDecelMps2 = 19.5f;
@@ -101,6 +107,8 @@ namespace OSF::Locomotion::Movement
 			_turnSign = -1.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
+			_circlingTimeSec = 0.0f;
+			_circlingSign = 0.0f;
 			_inReversalPivot = false;
 			_reversalTargetYaw = 0.0f;
 			_reversalPivotElapsed = 0.0f;
@@ -121,6 +129,8 @@ namespace OSF::Locomotion::Movement
 			_emaProjRatio = 1.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
+			_circlingTimeSec = 0.0f;
+			_circlingSign = 0.0f;
 			_inReversalPivot = false;
 			_reversalPivotElapsed = 0.0f;
 		}
@@ -243,6 +253,8 @@ namespace OSF::Locomotion::Movement
 				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
 				_prevYawVel = 0.0f;
 				_smoothedYawVel = 0.0f;
+				_circlingTimeSec = 0.0f;
+				_circlingSign = 0.0f;
 				out.yawVelRadS = 0.0f;
 				out.inReversalBrake = false;
 				out.inReversalPivot = false;
@@ -267,7 +279,11 @@ namespace OSF::Locomotion::Movement
 			const float vLatMag = FastHypot2D(vLatX, vLatY);
 
 			// Detect straight-line 180-deg reversal (opposing momentum > ~117 deg at running/crouch speed).
+			// While sustained continuous circling is active (UE 5.8 Trj_CirclingTime >= 0.26s), require a much
+			// deeper reversal (velDot < -0.78, > 141 deg) so fast tight mouse circles never false-trip a 180 pivot!
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
+			const bool isCircling = (_circlingTimeSec >= 0.26f);
+			const float revDotThresh = isCircling ? -0.78f : -0.45f;
 			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
 			if (!_inReversalPivot) {
 				const bool wrappingOpposite =
@@ -275,7 +291,7 @@ namespace OSF::Locomotion::Movement
 					(headingErr * _turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
 				const float minRevSpeed = (a_crouchMode || a_walkMode) ? 1.25f : 2.35f;
-				if (speedBefore >= minRevSpeed && velDot < -0.45f) {
+				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;
 					_reversalPivotElapsed = 0.0f;
@@ -315,8 +331,11 @@ namespace OSF::Locomotion::Movement
 			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion!
 			//    - During pre-apex root-motion-coupled Turn_180, gently firm traction so diagonal turns plant cleanly at apex.
 			if (vLatMag > 1e-4f) {
-				const float latRate = (rmTurnCoupled && !a_rm.postApex) ? 11.5f : a_cfg.lateralFrictionRate;
-				const float latMaxDecel = (rmTurnCoupled && !a_rm.postApex) ? 20.0f : a_cfg.maxLateralDecelMps2;
+				const bool useSprintLat = a_sprintHeld && !a_crouchMode && !a_walkMode && !_inReversalPivot;
+				const float baseLatRate = useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate;
+				const float baseLatMax = useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2;
+				const float latRate = (rmTurnCoupled && !a_rm.postApex) ? 11.5f : baseLatRate;
+				const float latMaxDecel = (rmTurnCoupled && !a_rm.postApex) ? 20.0f : baseLatMax;
 				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
 				const float maxDrop = latMaxDecel * dt;
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, maxDrop));
@@ -378,9 +397,14 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
-				float maxAccel = (_inReversalPivot || vLatMag > 0.5f)
-					? a_cfg.maxExitAccelMps2
-					: a_cfg.maxStartAccelMps2;
+				float maxAccel = a_cfg.maxStartAccelMps2;
+				if (_inReversalPivot || vLatMag > 0.5f) {
+					maxAccel = a_cfg.maxExitAccelMps2;
+				} else if (a_walkMode || a_crouchMode) {
+					maxAccel = a_cfg.walkAccelMps2;
+				} else if (a_sprintHeld && vFwd >= a_cfg.jogSpeedMps * 0.90f) {
+					maxAccel = a_cfg.sprintAccelMps2;
+				}
 				if (_inReversalPivot) {
 					// Keep post-apex push-off aligned with body facing so the character pivots around
 					// the planted foot before driving hard out, instead of skating sideways at 90-115 deg!
@@ -392,7 +416,7 @@ namespace OSF::Locomotion::Movement
 				const float maxDv = maxAccel * dt;
 				vFwd = std::min(targetSpeed, vFwd + std::min(rawDv, maxDv));
 			} else if (vFwd > targetSpeed) {
-				const float decel = (vFwd - targetSpeed) * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2 * 0.7f;
+				const float decel = (vFwd - targetSpeed) * (a_cfg.stopDragRate * 0.5f) + a_cfg.gaitChangeDecelMps2;
 				vFwd = std::max(targetSpeed, vFwd - decel * dt);
 			}
 
@@ -503,6 +527,21 @@ namespace OSF::Locomotion::Movement
 				out.yawVelRadS = rawYawVel;
 			}
 			_prevYawVel = out.yawVelRadS;
+			// Track sustained continuous circling (UE 5.8 Trj_CirclingTime equivalent).
+			if (!_inReversalPivot && speedAfter > 1.2f && std::abs(out.yawVelRadS) >= 1.80f) {
+				const float sgn = (out.yawVelRadS >= 0.0f) ? 1.0f : -1.0f;
+				if (_circlingSign == sgn) {
+					_circlingTimeSec = std::min(2.0f, _circlingTimeSec + dt);
+				} else {
+					_circlingSign = sgn;
+					_circlingTimeSec = dt;
+				}
+			} else {
+				_circlingTimeSec = std::max(0.0f, _circlingTimeSec - dt * 3.5f);
+				if (_circlingTimeSec <= 0.0f) {
+					_circlingSign = 0.0f;
+				}
+			}
 			out.inReversalBrake = inRevBrake;
 			out.inReversalPivot = _inReversalPivot;
 			out.committedTurnSign = _inReversalPivot ? _turnSign : 0.0f;
@@ -532,6 +571,8 @@ namespace OSF::Locomotion::Movement
 		float _turnSign = -1.0f;
 		float _prevYawVel = 0.0f;
 		float _smoothedYawVel = 0.0f;
+		float _circlingTimeSec = 0.0f;
+		float _circlingSign = 0.0f;
 		bool  _inReversalPivot = false;
 		float _reversalTargetYaw = 0.0f;
 		float _reversalPivotElapsed = 0.0f;

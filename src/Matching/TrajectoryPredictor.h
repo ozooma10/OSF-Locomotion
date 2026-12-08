@@ -35,6 +35,8 @@ namespace OSF::Locomotion::Matching
 		bool  walkMode = false;
 		bool  isCrouching = false;
 		bool  inReversal = false;
+		// UE 5.8 Trj_CirclingTime: true during sustained continuous tight circling (suppresses false pivots).
+		bool  isCircling = false;
 		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
 		std::int8_t slopeState = 0;
 		// Committed 180-deg reversal turn sign synced with SmoothMover: -1 = left (_L_), +1 = right (_R_), 0 = auto.
@@ -60,10 +62,15 @@ namespace OSF::Locomotion::Matching
 
 			// Physics parameters synced to SmoothMover::Config (defaults match Responsive preset).
 			float accelRate = 5.5f;
+			float walkAccelMps2 = 6.2f;
 			float maxStartAccelMps2 = 9.5f;
+			float sprintAccelMps2 = 5.0f;
 			float maxExitAccelMps2 = 11.0f;
+			float gaitChangeDecelMps2 = 4.2f;
 			float lateralFrictionRate = 8.5f;
 			float maxLateralDecelMps2 = 16.5f;
+			float sprintLateralFrictionRate = 5.8f;
+			float sprintMaxLateralDecelMps2 = 13.0f;
 			float reversalBrakeDecelMps2 = 19.5f;
 			float stopDragRate = 1.9f;
 			float stopLinearDecelMps2 = 5.0f;
@@ -86,6 +93,8 @@ namespace OSF::Locomotion::Matching
 			_sharpCutSinceSec = -1.0;
 			_sharpCutSign = 0.0f;
 			_sharpCutPeakRad = 0.0f;
+			_circlingTimeSec = 0.0f;
+			_circlingSign = 0.0f;
 			_pendingRollout = {};
 		}
 
@@ -182,8 +191,37 @@ namespace OSF::Locomotion::Matching
 				velDot = std::clamp((_velX * desDirX + _velY * desDirY) / _speedXY, -1.0f, 1.0f);
 				turnAngleRad = std::acos(velDot);
 			}
+			// UE 5.8 Trj_CirclingTime equivalent: detect sustained continuous turning in one direction
+			// over the last ~0.22s so fast 240-360 deg/s mouse circles stay smoothly in Loop_F without
+			// false-tripping Turn_090 or Turn_180 pivots (abrupt 180/240 flicks start from straight runs!).
+			float frameDt = 0.0f;
+			if (_count >= 2) {
+				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
+			}
+			const Sample pastCirc = SamplePast(a_timeSec - 0.12);
+			const double circDt = a_timeSec - pastCirc.t;
+			const float recentAngVelCw = (circDt > 0.03)
+				? (Math::WrapPi(a_headingRad - pastCirc.heading) / static_cast<float>(circDt))
+				: 0.0f;
+			if (mag > 0.08f && _speedXY > 1.20f && !a_inReversalHint && std::abs(recentAngVelCw) >= 1.80f) {
+				const float cSign = (recentAngVelCw >= 0.0f) ? 1.0f : -1.0f;
+				if (_circlingSign == cSign) {
+					_circlingTimeSec = std::min(2.0f, _circlingTimeSec + frameDt);
+				} else {
+					_circlingSign = cSign;
+					_circlingTimeSec = frameDt;
+				}
+			} else if (frameDt > 0.0f) {
+				_circlingTimeSec = std::max(0.0f, _circlingTimeSec - frameDt * 3.5f);
+				if (_circlingTimeSec <= 0.0f) {
+					_circlingSign = 0.0f;
+				}
+			}
+			const bool isCircling = (_circlingTimeSec >= 0.26f);
+
 			const float minRevSpd = (a_isCrouching || a_walkMode) ? 1.20f : 2.30f;
-			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > minRevSpd && velDot < -0.45f);
+			const float revDotThresh = isCircling ? -0.78f : -0.45f;
+			const bool reversingNow = a_inReversalHint || (mag > 0.08f && _speedXY > minRevSpd && velDot < revDotThresh);
 
 			if (std::abs(a_committedTurnSign) > 0.5f) {
 				_lastTurnSign = (a_committedTurnSign >= 0.0f) ? 1.0f : -1.0f;
@@ -202,7 +240,7 @@ namespace OSF::Locomotion::Matching
 			bool sustainedCut90 = false;
 			const bool slowGait = a_walkMode || a_isCrouching;
 			const float minCutSpeed = slowGait ? 0.85f : 1.0f;
-			if (mag > 0.08f && !reversingNow && _speedXY > minCutSpeed) {
+			if (mag > 0.08f && !reversingNow && !isCircling && _speedXY > minCutSpeed) {
 				const float velYaw = std::atan2(_velX, _velY);
 				const float signedTurnCw = Math::WrapPi(desiredWorldYaw - velYaw);
 				const float turnSign = (signedTurnCw >= 0.0f) ? 1.0f : -1.0f;
@@ -246,6 +284,7 @@ namespace OSF::Locomotion::Matching
 				.desDirY = desDirY,
 				.desiredWorldYaw = desiredWorldYaw,
 				.effSprint = effSprint,
+				.slowGait = slowGait,
 				.reversingNow = reversingNow,
 				.cfg = a_cfg,
 				.valid = true,
@@ -260,6 +299,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.walkMode = a_walkMode;
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
+			a_ioQuery.isCircling = isCircling;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			_wasReversing = reversingNow;
 		}
@@ -291,14 +331,20 @@ namespace OSF::Locomotion::Matching
 
 			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps.
 			constexpr float kStep = 1.0f / 60.0f;
+			const float     walkAccelMps2 = a_cfg.walkAccelMps2 * p.mocapScale;
 			const float     startAccelMps2 = a_cfg.maxStartAccelMps2 * p.mocapScale;
+			const float     sprintAccelMps2 = a_cfg.sprintAccelMps2 * p.mocapScale;
 			const float     exitAccelMps2 = a_cfg.maxExitAccelMps2 * p.mocapScale;
-			const float     latMaxDecelMps2 = a_cfg.maxLateralDecelMps2 * p.mocapScale;
+			const float     gaitDecelMps2 = a_cfg.gaitChangeDecelMps2 * p.mocapScale;
+			const bool      useSprintLat = p.effSprint && !p.slowGait && !p.reversingNow;
+			const float     effLatRate = useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate;
+			const float     latMaxDecelMps2 = (useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2) * p.mocapScale;
 			const float     revBrakeDecelMps2 = a_cfg.reversalBrakeDecelMps2 * p.mocapScale;
 			const float     stopLinearDecelMps2 = a_cfg.stopLinearDecelMps2 * p.mocapScale;
+			const float     jogClipThresh = a_cfg.jogSpeedMps * 0.90f * p.mocapScale;
 			const float     normalTurnRate = p.effSprint ? a_cfg.sprintTurnRateRadS : a_cfg.jogTurnRateRadS;
 			// Hoist exp() invariants outside the 36-substep loop (saves 72 exp() calls per rollout!).
-			const float     latExpFullStep = 1.0f - std::exp(-a_cfg.lateralFrictionRate * kStep);
+			const float     latExpFullStep = 1.0f - std::exp(-effLatRate * kStep);
 			const float     accExpFullStep = 1.0f - std::exp(-a_cfg.accelRate * kStep);
 
 			float simX = 0.0f;
@@ -331,7 +377,7 @@ namespace OSF::Locomotion::Matching
 						float vLatY = simVy - p.desDirY * vFwd;
 						const float vLatMag = FastHypot(vLatX, vLatY);
 						if (vLatMag > 1e-4f) {
-							const float latExp = fullStep ? latExpFullStep : (1.0f - std::exp(-a_cfg.lateralFrictionRate * dt));
+							const float latExp = fullStep ? latExpFullStep : (1.0f - std::exp(-effLatRate * dt));
 							const float expDrop = vLatMag * latExp;
 							const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecelMps2 * dt));
 							const float sc = newLat / vLatMag;
@@ -347,7 +393,14 @@ namespace OSF::Locomotion::Matching
 						} else if (vFwd < p.targetClipSpeed) {
 							const float accExp = fullStep ? accExpFullStep : (1.0f - std::exp(-a_cfg.accelRate * dt));
 							float rawDv = (p.targetClipSpeed - vFwd) * accExp;
-							float maxA = (p.reversingNow || vLatMag > 0.4f) ? exitAccelMps2 : startAccelMps2;
+							float maxA = startAccelMps2;
+							if (p.reversingNow || vLatMag > 0.4f) {
+								maxA = exitAccelMps2;
+							} else if (p.slowGait) {
+								maxA = walkAccelMps2;
+							} else if (p.effSprint && vFwd >= jogClipThresh) {
+								maxA = sprintAccelMps2;
+							}
 							if (p.reversingNow) {
 								const float absFaceErr = std::abs(Math::WrapPi(p.desiredWorldYaw - simHeading));
 								const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
@@ -356,7 +409,7 @@ namespace OSF::Locomotion::Matching
 							}
 							vFwd = std::min(p.targetClipSpeed, vFwd + std::min(rawDv, maxA * dt));
 						} else if (vFwd > p.targetClipSpeed) {
-							const float decel = (vFwd - p.targetClipSpeed) * a_cfg.stopDragRate + stopLinearDecelMps2 * 0.7f;
+							const float decel = (vFwd - p.targetClipSpeed) * (a_cfg.stopDragRate * 0.5f) + gaitDecelMps2;
 							vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
 						}
 						simVx = p.desDirX * vFwd + vLatX;
@@ -439,6 +492,7 @@ namespace OSF::Locomotion::Matching
 			float  desDirY = 0.0f;
 			float  desiredWorldYaw = 0.0f;
 			bool   effSprint = false;
+			bool   slowGait = false;
 			bool   reversingNow = false;
 			Config cfg{};
 			bool   valid = false;
@@ -502,6 +556,8 @@ namespace OSF::Locomotion::Matching
 		double                        _sharpCutSinceSec = -1.0;
 		float                         _sharpCutSign = 0.0f;
 		float                         _sharpCutPeakRad = 0.0f;
+		float                         _circlingTimeSec = 0.0f;
+		float                         _circlingSign = 0.0f;
 		PendingRollout                _pendingRollout{};
 	};
 }
