@@ -23,37 +23,26 @@ from uasset_reader import GaspClip, Quat, UefnSkeleton, Vec3, q_conj, q_mul, q_n
 UEFN_TO_STARFIELD: Dict[str, str] = {
     "pelvis": "C_Hips",
     "spine_01": "C_Spine",
-    "spine_02": "C_Spine1",
-    "spine_03": "C_Spine2",
-    "spine_04": "C_Chest",
+    "spine_04": "C_Spine2",
+    "spine_05": "C_Chest",
     "neck_01": "C_Neck",
     "neck_02": "C_Neck1",
     "head": "C_Head",
     "thigh_l": "L_Thigh",
-    "thigh_twist_01_l": "L_Thigh_Twist",
     "calf_l": "L_Calf",
     "foot_l": "L_Foot",
     "ball_l": "L_Toe",
     "thigh_r": "R_Thigh",
-    "thigh_twist_01_r": "R_Thigh_Twist",
     "calf_r": "R_Calf",
     "foot_r": "R_Foot",
     "ball_r": "R_Toe",
     "clavicle_l": "L_Clavicle",
     "upperarm_l": "L_Biceps",
-    "upperarm_twist_01_l": "L_Biceps_Twist",
-    "upperarm_twist_02_l": "L_Biceps_Twist1",
     "lowerarm_l": "L_Forearm",
-    "lowerarm_twist_01_l": "L_Wrist_Twist",
-    "lowerarm_twist_02_l": "L_Wrist_Twist1",
     "hand_l": "L_Wrist",
     "clavicle_r": "R_Clavicle",
     "upperarm_r": "R_Biceps",
-    "upperarm_twist_01_r": "R_Biceps_Twist",
-    "upperarm_twist_02_r": "R_Biceps_Twist1",
     "lowerarm_r": "R_Forearm",
-    "lowerarm_twist_01_r": "R_Wrist_Twist",
-    "lowerarm_twist_02_r": "R_Wrist_Twist1",
     "hand_r": "R_Wrist",
     "thumb_01_l": "L_Thumb",
     "thumb_02_l": "L_Thumb1",
@@ -89,31 +78,120 @@ UEFN_TO_STARFIELD: Dict[str, str] = {
 
 STARFIELD_TO_UEFN: Dict[str, str] = {v: k for k, v in UEFN_TO_STARFIELD.items()}
 
-# Primary child pairs used to align A-pose / bind-pose limb directions automatically.
+# Primary child pairs used to align A-pose / bind-pose limb & finger directions automatically.
+# Note: L_Foot / R_Foot use YAW-ONLY alignment (below) so flat bind soles never pitch toes off the ground!
 LIMB_ALIGN_CHILDREN: Dict[str, Tuple[str, str]] = {
     "L_Thigh": ("thigh_l", "calf_l"),
     "L_Calf": ("calf_l", "foot_l"),
-    "L_Foot": ("foot_l", "ball_l"),
     "R_Thigh": ("thigh_r", "calf_r"),
     "R_Calf": ("calf_r", "foot_r"),
-    "R_Foot": ("foot_r", "ball_r"),
     "L_Biceps": ("upperarm_l", "lowerarm_l"),
     "L_Forearm": ("lowerarm_l", "hand_l"),
     "R_Biceps": ("upperarm_r", "lowerarm_r"),
     "R_Forearm": ("lowerarm_r", "hand_r"),
+    # Fingers (proximal & middle phalanges align bind curl so Starfield's pre-curled bind hands
+    # do not double-curl on top of UEFN's relaxed hand poses).
+    "L_Thumb": ("thumb_01_l", "thumb_02_l"),
+    "L_Thumb1": ("thumb_02_l", "thumb_03_l"),
+    "L_Index": ("index_01_l", "index_02_l"),
+    "L_Index1": ("index_02_l", "index_03_l"),
+    "L_Middle": ("middle_01_l", "middle_02_l"),
+    "L_Middle1": ("middle_02_l", "middle_03_l"),
+    "L_Ring": ("ring_01_l", "ring_02_l"),
+    "L_Ring1": ("ring_02_l", "ring_03_l"),
+    "L_Pinky": ("pinky_01_l", "pinky_02_l"),
+    "L_Pinky1": ("pinky_02_l", "pinky_03_l"),
+    "R_Thumb": ("thumb_01_r", "thumb_02_r"),
+    "R_Thumb1": ("thumb_02_r", "thumb_03_r"),
+    "R_Index": ("index_01_r", "index_02_r"),
+    "R_Index1": ("index_02_r", "index_03_r"),
+    "R_Middle": ("middle_01_r", "middle_02_r"),
+    "R_Middle1": ("middle_02_r", "middle_03_r"),
+    "R_Ring": ("ring_01_r", "ring_02_r"),
+    "R_Ring1": ("ring_02_r", "ring_03_r"),
+    "R_Pinky": ("pinky_01_r", "pinky_02_r"),
+    "R_Pinky1": ("pinky_02_r", "pinky_03_r"),
 }
 
 SF_ALIGN_CHILD: Dict[str, str] = {
     "L_Thigh": "L_Calf",
     "L_Calf": "L_Foot",
-    "L_Foot": "L_Toe",
     "R_Thigh": "R_Calf",
     "R_Calf": "R_Foot",
-    "R_Foot": "R_Toe",
     "L_Biceps": "L_Forearm",
     "L_Forearm": "L_Wrist",
     "R_Biceps": "R_Forearm",
     "R_Forearm": "R_Wrist",
+    "L_Thumb": "L_Thumb1",
+    "L_Thumb1": "L_Thumb2",
+    "L_Index": "L_Index1",
+    "L_Index1": "L_Index2",
+    "L_Middle": "L_Middle1",
+    "L_Middle1": "L_Middle2",
+    "L_Ring": "L_Ring1",
+    "L_Ring1": "L_Ring2",
+    "L_Pinky": "L_Pinky1",
+    "L_Pinky1": "L_Pinky2",
+    "R_Thumb": "R_Thumb1",
+    "R_Thumb1": "R_Thumb2",
+    "R_Index": "R_Index1",
+    "R_Index1": "R_Index2",
+    "R_Middle": "R_Middle1",
+    "R_Middle1": "R_Middle2",
+    "R_Ring": "R_Ring1",
+    "R_Ring1": "R_Ring2",
+    "R_Pinky": "R_Pinky1",
+    "R_Pinky1": "R_Pinky2",
+}
+
+# Leaf bones that inherit their parent's bind alignment quaternion so distal tips never kink back.
+INHERIT_ALIGN_PARENT: Dict[str, str] = {
+    "L_Toe": "L_Foot",
+    "R_Toe": "R_Foot",
+    "L_Thumb2": "L_Thumb1",
+    "L_Index2": "L_Index1",
+    "L_Middle2": "L_Middle1",
+    "L_Ring2": "L_Ring1",
+    "L_Pinky2": "L_Pinky1",
+    "R_Thumb2": "R_Thumb1",
+    "R_Index2": "R_Index1",
+    "R_Middle2": "R_Middle1",
+    "R_Ring2": "R_Ring1",
+    "R_Pinky2": "R_Pinky1",
+}
+
+# Clavicle partial bind alignment (70% toward UEFN relaxes Starfield's +3.1 cm upward shoulder shrug
+# while keeping safe clearance for bulky spacesuit pauldrons).
+PARTIAL_ALIGN_CHILDREN: Dict[str, Tuple[str, str, str, float]] = {
+    "L_Clavicle": ("clavicle_l", "upperarm_l", "L_Biceps", 0.70),
+    "R_Clavicle": ("clavicle_r", "upperarm_r", "R_Biceps", 0.70),
+}
+
+# Yaw-only bind alignment around +Z for feet: matches forward foot pointing direction without
+# pitching Starfield's flat bind sole upward to match UEFN's different ankle/ball pivot heights.
+YAW_ONLY_ALIGN_CHILDREN: Dict[str, Tuple[str, str, str]] = {
+    "L_Foot": ("foot_l", "ball_l", "L_Toe"),
+    "R_Foot": ("foot_r", "ball_r", "R_Toe"),
+}
+
+# Full 3D palm-basis alignment for wrists (aligns both hand forward axis and palm normal).
+HAND_BASIS_ALIGN: Dict[str, Tuple[str, str, str, str, str, str]] = {
+    # sf_wrist: (ue_hand, ue_mid, ue_idx, ue_pinky, sf_mid, sf_idx, sf_pinky) -> store as 6-tuple below
+    "L_Wrist": ("hand_l", "middle_01_l", "index_01_l", "pinky_01_l", "L_Middle", "L_Index"),
+    "R_Wrist": ("hand_r", "middle_01_r", "index_01_r", "pinky_01_r", "R_Middle", "R_Index"),
+}
+HAND_BASIS_SF_PINKY: Dict[str, str] = {"L_Wrist": "L_Pinky", "R_Wrist": "R_Pinky"}
+
+# Pure axial twist bones: driven purely around their parent Starfield limb axis (0.00 deg off-axis swing!)
+# by interpolating UEFN's axial twist angles to Starfield's exact longitudinal bone positions.
+AXIAL_TWIST_BONES = {
+    "L_Wrist_Twist", "L_Wrist_Twist1", "L_Wrist_Twist2",
+    "R_Wrist_Twist", "R_Wrist_Twist1", "R_Wrist_Twist2",
+    "L_Biceps_Twist", "L_Biceps_Twist1",
+    "R_Biceps_Twist", "R_Biceps_Twist1",
+    "L_Thigh_Twist", "L_Thigh_Twist1",
+    "R_Thigh_Twist", "R_Thigh_Twist1",
+    "C_Neck_Twist",
 }
 
 TRAJ_OFFSETS_SEC: Tuple[float, float, float, float] = (-0.2, 0.2, 0.4, 0.6)
@@ -164,14 +242,150 @@ def q_nlerp(a: Quat, b: Quat, t: float) -> Quat:
     ))
 
 
-# Synthesized Starfield helper bones derived from two mapped UEFN sources (not 1:1 in UEFN).
+# Synthesized Starfield bones derived by blending two UEFN spine/torso sources
+# (bridges UEFN's 5-bone spine cleanly onto Starfield's 4-bone spine + waist skinning helper).
 SYNTH_BLENDED_BONES = {
     "C_Waist": ("pelvis", "spine_01", 0.5),
-    "L_Thigh_Twist1": ("thigh_l", "thigh_twist_01_l", 0.5),
-    "R_Thigh_Twist1": ("thigh_r", "thigh_twist_01_r", 0.5),
-    "L_Wrist_Twist2": ("lowerarm_twist_02_l", "hand_l", 0.35),
-    "R_Wrist_Twist2": ("lowerarm_twist_02_r", "hand_r", 0.35),
+    "C_Spine1": ("spine_02", "spine_03", 0.5),
 }
+
+
+def q_axis_angle(axis: Vec3, angle_rad: float) -> Quat:
+    ax = v_norm(axis)
+    h = angle_rad * 0.5
+    s = math.sin(h)
+    return q_norm((ax[0] * s, ax[1] * s, ax[2] * s, math.cos(h)))
+
+
+def q_signed_twist(q: Quat, axis: Vec3) -> float:
+    """Signed axial rotation angle (rad) of quaternion q around unit axis."""
+    ax = v_norm(axis)
+    proj = q[0] * ax[0] + q[1] * ax[1] + q[2] * ax[2]
+    ang = 2.0 * math.atan2(proj, q[3])
+    return _wrap_angle(ang)
+
+
+def q_from_basis_align(sf_fwd: Vec3, sf_across: Vec3, ue_fwd: Vec3, ue_across: Vec3) -> Quat:
+    """Quaternion rotating orthonormal frame (sf_fwd, sf_across) onto (ue_fwd, ue_across)."""
+    def _ortho(f: Vec3, a: Vec3) -> Tuple[Vec3, Vec3, Vec3]:
+        e0 = v_norm(f)
+        proj = v_dot(a, e0)
+        a_perp = (a[0] - proj * e0[0], a[1] - proj * e0[1], a[2] - proj * e0[2])
+        e1 = v_norm(a_perp)
+        e2 = v_cross(e0, e1)
+        return e0, e1, e2
+
+    s0, s1, s2 = _ortho(sf_fwd, sf_across)
+    u0, u1, u2 = _ortho(ue_fwd, ue_across)
+    # Rotation matrix M = U * S^T maps s_k -> u_k
+    m = [[0.0, 0.0, 0.0] for _ in range(3)]
+    for r in range(3):
+        for c in range(3):
+            m[r][c] = u0[r] * s0[c] + u1[r] * s1[c] + u2[r] * s2[c]
+    tr = m[0][0] + m[1][1] + m[2][2]
+    if tr > 0.0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        return q_norm(((m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25 * s))
+    if m[0][0] > m[1][1] and m[0][0] > m[2][2]:
+        s = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2.0
+        return q_norm((0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s))
+    if m[1][1] > m[2][2]:
+        s = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2.0
+        return q_norm(((m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s))
+    s = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2.0
+    return q_norm(((m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s, (m[1][0] - m[0][1]) / s))
+
+
+def _solve_two_bone_leg_ik(
+    sf_parents: List[int],
+    dst_lpos: List[Vec3],
+    dst_lrot: List[Quat],
+    dst_wrot: List[Quat],
+    thigh_idx: int,
+    calf_idx: int,
+    foot_idx: int,
+    target_ankle: Vec3,
+) -> None:
+    """Analytic 2-bone leg IK in actor space preserving the FK knee bend plane and foot world orientation."""
+    wpos, wrot = compute_fk(sf_parents, dst_lpos, dst_lrot)
+    hip_p = wpos[thigh_idx]
+    knee_p = wpos[calf_idx]
+    ankle_p = wpos[foot_idx]
+    fk_foot_wrot = wrot[foot_idx]
+    fk_thigh_wrot = wrot[thigh_idx]
+    fk_calf_wrot = wrot[calf_idx]
+
+    v1 = v_sub(knee_p, hip_p)
+    v2 = v_sub(ankle_p, knee_p)
+    l1 = v_len(v1)
+    l2 = v_len(v2)
+    if l1 < 1e-4 or l2 < 1e-4:
+        return
+
+    to_tgt = v_sub(target_ankle, hip_p)
+    dist = v_len(to_tgt)
+    min_reach = max(abs(l1 - l2) + 0.02, 0.12)
+    max_reach = (l1 + l2) * 0.996
+    dist_clamped = max(min_reach, min(max_reach, dist))
+    dir_ht = v_norm(to_tgt) if dist > 1e-5 else (0.0, 0.0, -1.0)
+
+    # Extract knee bend pole vector from current FK pose (perpendicular to hip->ankle, toward knee).
+    old_ha = v_sub(ankle_p, hip_p)
+    old_ha_n = v_norm(old_ha) if v_len(old_ha) > 1e-5 else dir_ht
+    proj_k = v_dot(v1, old_ha_n)
+    pole = (v1[0] - proj_k * old_ha_n[0], v1[1] - proj_k * old_ha_n[1], v1[2] - proj_k * old_ha_n[2])
+    if v_len(pole) < 1e-4:
+        # Nearly straight leg: default pole points forward (+Y) perpendicular to target axis.
+        pole = (0.0, 1.0, 0.0)
+    # Rotate FK pole smoothly into the new hip->target frame so knee stays in exact UEFN bend plane.
+    q_ha_shift = q_from_vectors(old_ha_n, dir_ht)
+    pole_rot = q_rot(q_ha_shift, pole)
+    proj_p = v_dot(pole_rot, dir_ht)
+    pole_perp = (
+        pole_rot[0] - proj_p * dir_ht[0],
+        pole_rot[1] - proj_p * dir_ht[1],
+        pole_rot[2] - proj_p * dir_ht[2],
+    )
+    if v_len(pole_perp) < 1e-5:
+        pole_perp = (0.0, 1.0, 0.0)
+    pole_u = v_norm(pole_perp)
+
+    # Law of cosines for exact knee position in (dir_ht, pole_u) plane.
+    cos_a = max(-1.0, min(1.0, (l1 * l1 + dist_clamped * dist_clamped - l2 * l2) / (2.0 * l1 * dist_clamped)))
+    sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
+    new_knee_p = (
+        hip_p[0] + dir_ht[0] * (l1 * cos_a) + pole_u[0] * (l1 * sin_a),
+        hip_p[1] + dir_ht[1] * (l1 * cos_a) + pole_u[1] * (l1 * sin_a),
+        hip_p[2] + dir_ht[2] * (l1 * cos_a) + pole_u[2] * (l1 * sin_a),
+    )
+    clamped_ankle = (
+        hip_p[0] + dir_ht[0] * dist_clamped,
+        hip_p[1] + dir_ht[1] * dist_clamped,
+        hip_p[2] + dir_ht[2] * dist_clamped,
+    )
+
+    # Compute swing rotation for thigh (and keep thigh roll aligned to the knee plane).
+    old_t_dir = v_norm(v1)
+    new_t_dir = v_norm(v_sub(new_knee_p, hip_p))
+    q_t_swing = q_from_vectors(old_t_dir, new_t_dir)
+    new_thigh_wrot = q_mul(q_t_swing, fk_thigh_wrot)
+
+    # Compute calf world rotation from the rotated FK calf to the exact new calf direction.
+    old_c_dir_after_thigh = q_rot(q_t_swing, v_norm(v2))
+    new_c_dir = v_norm(v_sub(clamped_ankle, new_knee_p))
+    q_c_swing = q_from_vectors(old_c_dir_after_thigh, new_c_dir)
+    new_calf_wrot = q_mul(q_c_swing, q_mul(q_t_swing, fk_calf_wrot))
+
+    thigh_par = sf_parents[thigh_idx]
+    dst_wrot[thigh_idx] = new_thigh_wrot
+    dst_lrot[thigh_idx] = q_mul(q_conj(dst_wrot[thigh_par]), new_thigh_wrot) if thigh_par >= 0 else new_thigh_wrot
+
+    dst_wrot[calf_idx] = new_calf_wrot
+    dst_lrot[calf_idx] = q_mul(q_conj(new_thigh_wrot), new_calf_wrot)
+
+    # Preserve exact FK world foot orientation (flat sole / ankle roll / heading untouched!).
+    dst_wrot[foot_idx] = fk_foot_wrot
+    dst_lrot[foot_idx] = q_mul(q_conj(new_calf_wrot), fk_foot_wrot)
 
 
 def q_from_vectors(u: Vec3, v: Vec3) -> Quat:
@@ -335,8 +549,17 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
     leg_scale = sf_leg / max(ue_leg, 1e-4)
     ue_ankle_z = 0.5 * (ue_w("foot_l")[2] + ue_w("foot_r")[2])
     sf_ankle_z = 0.5 * (sf_w("L_Foot")[2] + sf_w("R_Foot")[2])
+    # Vertical hip-socket drop from COM/pelvis so COM.z maps hip-socket height accurately
+    # (Starfield's pelvis->thigh drop is 11.7 cm vs UEFN's 2.6 cm).
+    ue_hip_drop = ue_w("pelvis")[2] - 0.5 * (ue_w("thigh_l")[2] + ue_w("thigh_r")[2])
+    sf_hip_drop = sf_w("COM")[2] - 0.5 * (sf_w("L_Thigh")[2] + sf_w("R_Thigh")[2])
+    # Stance-width blend (65% toward UEFN's narrow athletic stance removes the +8.3 cm wide-hip waddle
+    # while retaining 35% of Starfield's wider pelvis clearance for bulky spacesuits).
+    ue_hip_half_x = 0.5 * abs(ue_w("thigh_r")[0] - ue_w("thigh_l")[0])
+    sf_hip_half_x = 0.5 * abs(sf_w("R_Thigh")[0] - sf_w("L_Thigh")[0])
+    stance_extra_half_x = max(0.0, sf_hip_half_x - ue_hip_half_x * leg_scale) * (1.0 - 0.65)
 
-    # 2. Compute per-limb bind-pose alignment quaternion Q_{T->S}.
+    # 2. Compute per-bone bind-pose alignment quaternion Q_{T->S}.
     align_q: Dict[str, Quat] = {}
     for sf_name, (ue_a, ue_b) in LIMB_ALIGN_CHILDREN.items():
         sf_child = SF_ALIGN_CHILD[sf_name]
@@ -344,14 +567,73 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         dir_dst = v_sub(sf_w(sf_child), sf_w(sf_name))
         align_q[sf_name] = q_from_vectors(dir_dst, dir_src)
 
+    for sf_name, (ue_a, ue_b, sf_child, weight) in PARTIAL_ALIGN_CHILDREN.items():
+        dir_src = v_sub(ue_w(ue_b), ue_w(ue_a))
+        dir_dst = v_sub(sf_w(sf_child), sf_w(sf_name))
+        q_full = q_from_vectors(dir_dst, dir_src)
+        align_q[sf_name] = q_nlerp((0.0, 0.0, 0.0, 1.0), q_full, weight)
+
+    for sf_name, (ue_a, ue_b, sf_child) in YAW_ONLY_ALIGN_CHILDREN.items():
+        dir_src = v_sub(ue_w(ue_b), ue_w(ue_a))
+        dir_dst = v_sub(sf_w(sf_child), sf_w(sf_name))
+        yaw_src = math.atan2(dir_src[1], dir_src[0])
+        yaw_dst = math.atan2(dir_dst[1], dir_dst[0])
+        align_q[sf_name] = q_yaw_z(_wrap_angle(yaw_src - yaw_dst))
+
+    for sf_wrist, (ue_h, ue_m, ue_i, ue_p, sf_m, sf_i) in HAND_BASIS_ALIGN.items():
+        sf_p = HAND_BASIS_SF_PINKY[sf_wrist]
+        align_q[sf_wrist] = q_from_basis_align(
+            v_sub(sf_w(sf_m), sf_w(sf_wrist)),
+            v_sub(sf_w(sf_i), sf_w(sf_p)),
+            v_sub(ue_w(ue_m), ue_w(ue_h)),
+            v_sub(ue_w(ue_i), ue_w(ue_p)),
+        )
+
+    for leaf_name, par_name in INHERIT_ALIGN_PARENT.items():
+        if par_name in align_q:
+            align_q[leaf_name] = align_q[par_name]
+
+    # Precompute unit bone axes for pure axial twist extraction & application.
+    def _ue_axis(child_name: str) -> Vec3:
+        return v_norm(uefn_sk.bones[uefn_sk.name_to_idx[child_name]].bind_pos_rh_m)
+
+    def _sf_axis(child_name: str) -> Vec3:
+        return v_norm(sf_rig.bones[sf_rig.name_to_idx[child_name]].bind_pos)
+
+    ue_axes = {
+        "lowerarm_l": _ue_axis("hand_l"),
+        "lowerarm_r": _ue_axis("hand_r"),
+        "upperarm_l": _ue_axis("lowerarm_l"),
+        "upperarm_r": _ue_axis("lowerarm_r"),
+        "thigh_l": _ue_axis("calf_l"),
+        "thigh_r": _ue_axis("calf_r"),
+    }
+    sf_axes = {
+        "L_Forearm": _sf_axis("L_Wrist"),
+        "R_Forearm": _sf_axis("R_Wrist"),
+        "L_Biceps": _sf_axis("L_Forearm"),
+        "R_Biceps": _sf_axis("R_Forearm"),
+        "L_Thigh": _sf_axis("L_Calf"),
+        "R_Thigh": _sf_axis("R_Calf"),
+        "C_Neck": _sf_axis("C_Neck1"),
+    }
+
     # 3. Retarget every frame.
     sf_count = len(sf_rig.bones)
     sf_parents = [b.parent for b in sf_rig.bones]
     com_idx = sf_rig.name_to_idx["COM"]
     hips_idx = sf_rig.name_to_idx["C_Hips"]
+    l_thigh_idx = sf_rig.name_to_idx["L_Thigh"]
+    l_calf_idx = sf_rig.name_to_idx["L_Calf"]
     l_foot_idx = sf_rig.name_to_idx["L_Foot"]
+    r_thigh_idx = sf_rig.name_to_idx["R_Thigh"]
+    r_calf_idx = sf_rig.name_to_idx["R_Calf"]
     r_foot_idx = sf_rig.name_to_idx["R_Foot"]
     ue_pelvis_idx = uefn_sk.name_to_idx["pelvis"]
+    ue_lfoot_idx = uefn_sk.name_to_idx["foot_l"]
+    ue_rfoot_idx = uefn_sk.name_to_idx["foot_r"]
+    cl_curve_raw = clip.curves.get("contact_l")
+    cr_curve_raw = clip.curves.get("contact_r")
 
     sf_local_pos: List[List[Vec3]] = []
     sf_local_rot: List[List[Quat]] = []
@@ -360,28 +642,30 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
     prev_rot: Optional[List[Quat]] = None
 
-    # First pass: retarget poses and record minimum planted ankle height for exact ground contact.
+    # First pass: retarget poses, apply offline 2-bone leg IK, pure axial twist, and gaze leveling.
     raw_sf_wpos: List[List[Vec3]] = []
     for f in range(clip.num_frames):
         ue_wpos, ue_wrot = compute_fk(ue_parents, clip.local_pos_rh_m[f], clip.local_rot_rh[f])
-        # Root world transform & yaw (stripped from skeleton pose, saved to trajectory).
+        # Root world transform & yaw (stripped from skeleton pose, saved to trajectory scaled by leg_scale).
         r_pos = ue_wpos[0]
         r_yaw = extract_yaw_z(ue_wrot[0])
-        root_pos_world.append(r_pos)
+        root_pos_world.append((r_pos[0] * leg_scale, r_pos[1] * leg_scale, r_pos[2] * leg_scale))
         root_yaw_world.append(r_yaw)
 
         inv_root_yaw = q_yaw_z(-r_yaw)
         # Transform source world rotations into root-yaw-removed actor space.
         ue_actor_wrot = [q_mul(inv_root_yaw, q) for q in ue_wrot]
         pelvis_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_pelvis_idx], (r_pos[0], r_pos[1], 0.0)))
+        lfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_lfoot_idx], (r_pos[0], r_pos[1], 0.0)))
+        rfoot_rel = q_rot(inv_root_yaw, v_sub(ue_wpos[ue_rfoot_idx], (r_pos[0], r_pos[1], 0.0)))
 
         # Compute target world rotations in hierarchy order.
         dst_wrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
         dst_lrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
         dst_lpos: List[Vec3] = [b.bind_pos for b in sf_rig.bones]
 
-        # Root stays identity; COM carries scaled pelvis translation (ground-calibrated below).
-        com_z = sf_ankle_z + (pelvis_rel[2] - ue_ankle_z) * leg_scale
+        # Root stays identity; COM maps scaled hip-socket height + pelvis horizontal offset accurately.
+        com_z = sf_ankle_z + (pelvis_rel[2] - ue_hip_drop - ue_ankle_z) * leg_scale + sf_hip_drop
         dst_lpos[com_idx] = (pelvis_rel[0] * leg_scale, pelvis_rel[1] * leg_scale, com_z)
 
         # Resolve target rotations top-down (Starfield rig is mostly parent-before-child; use memoized walk).
@@ -420,9 +704,64 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         for i in range(sf_count):
             resolve_rot(i)
 
+        # Offline 2-bone analytic leg IK (UE5 IK Retargeter equivalent): bridges Starfield's +17% longer
+        # thighs / -11.5% shorter calves / +49% wider hips so planted feet land cleanly at ground height
+        # and running strides match GASP's athletic trajectory while keeping FK foot & knee orientations.
+        l_tgt_z = sf_ankle_z + (lfoot_rel[2] - ue_ankle_z) * leg_scale
+        r_tgt_z = sf_ankle_z + (rfoot_rel[2] - ue_ankle_z) * leg_scale
+        if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
+            l_tgt_z = max(sf_ankle_z, l_tgt_z)
+        if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
+            r_tgt_z = max(sf_ankle_z, r_tgt_z)
+        l_target = (lfoot_rel[0] * leg_scale - stance_extra_half_x, lfoot_rel[1] * leg_scale, l_tgt_z)
+        r_target = (rfoot_rel[0] * leg_scale + stance_extra_half_x, rfoot_rel[1] * leg_scale, r_tgt_z)
+
+        _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, l_thigh_idx, l_calf_idx, l_foot_idx, l_target)
+        _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, r_thigh_idx, r_calf_idx, r_foot_idx, r_target)
+
+        # Pure axial twist distribution along Starfield parent limb axes (0.00 deg off-axis swing!).
+        # Runs AFTER leg IK so thigh twist bones automatically follow IK-adjusted thighs cleanly.
+        def _ue_twist_rad(ue_twist_name: str, ue_parent_key: str) -> float:
+            ti = uefn_sk.name_to_idx.get(ue_twist_name)
+            if ti is None:
+                return 0.0
+            qd = q_mul(clip.local_rot_rh[f][ti], q_conj(uefn_sk.bones[ti].bind_rot_rh))
+            return q_signed_twist(qd, ue_axes[ue_parent_key])
+
+        def _apply_sf_twist(sf_twist_name: str, sf_parent_key: str, angle_rad: float) -> None:
+            ti = sf_rig.name_to_idx.get(sf_twist_name)
+            if ti is None:
+                return
+            par = sf_parents[ti]
+            q_tw = q_axis_angle(sf_axes[sf_parent_key], angle_rad)
+            dst_lrot[ti] = q_mul(q_tw, sf_rig.bones[ti].bind_rot)
+            dst_wrot[ti] = q_mul(dst_wrot[par], dst_lrot[ti]) if par >= 0 else dst_lrot[ti]
+
+        for side_u, side_s in (("l", "L"), ("r", "R")):
+            # Forearm: UEFN lowerarm_twist_02 is at 43% (mid), lowerarm_twist_01 is at 80% (wrist).
+            # Starfield Wrist_Twist is at 15% (elbow), Twist1 at 54% (mid), Twist2 at 91% (wrist).
+            tw_f_mid = _ue_twist_rad(f"lowerarm_twist_02_{side_u}", f"lowerarm_{side_u}")
+            tw_f_wri = _ue_twist_rad(f"lowerarm_twist_01_{side_u}", f"lowerarm_{side_u}")
+            _apply_sf_twist(f"{side_s}_Wrist_Twist",  f"{side_s}_Forearm", 0.35 * tw_f_mid)
+            _apply_sf_twist(f"{side_s}_Wrist_Twist1", f"{side_s}_Forearm", 0.70 * tw_f_mid + 0.30 * tw_f_wri)
+            _apply_sf_twist(f"{side_s}_Wrist_Twist2", f"{side_s}_Forearm", 1.10 * tw_f_wri)
+
+            # Biceps: UEFN upperarm_twist_01 is at 0% (shoulder), upperarm_twist_02 is at 52% (mid).
+            # Starfield Biceps_Twist is at 7% (shoulder), Biceps_Twist1 is at 64% (lower).
+            tw_b_sho = _ue_twist_rad(f"upperarm_twist_01_{side_u}", f"upperarm_{side_u}")
+            tw_b_mid = _ue_twist_rad(f"upperarm_twist_02_{side_u}", f"upperarm_{side_u}")
+            _apply_sf_twist(f"{side_s}_Biceps_Twist",  f"{side_s}_Biceps", 0.87 * tw_b_sho + 0.13 * tw_b_mid)
+            _apply_sf_twist(f"{side_s}_Biceps_Twist1", f"{side_s}_Biceps", 0.75 * tw_b_mid)
+
+            # Thigh: UEFN thigh_twist_01 is at 55% (mid-thigh).
+            # Starfield Thigh_Twist is at 6% (near hip), Thigh_Twist1 is at 46% (mid-thigh).
+            tw_t_mid = _ue_twist_rad(f"thigh_twist_01_{side_u}", f"thigh_{side_u}")
+            _apply_sf_twist(f"{side_s}_Thigh_Twist",  f"{side_s}_Thigh", 1.35 * tw_t_mid)
+            _apply_sf_twist(f"{side_s}_Thigh_Twist1", f"{side_s}_Thigh", 0.95 * tw_t_mid)
+
         # Gentle horizon gaze-leveling (emulates UE5 GASP AimOffset): when forward torso lean pitches
         # the head downward > 4 deg, counter-pitch C_Neck / C_Neck1 / C_Head smoothly upward toward
-        # the horizon so the character looks where they are running instead of down at the ground.
+        # the horizon around the head's OWN horizontal right axis (zero sideways head roll on turns!).
         neck_idx = sf_rig.name_to_idx.get("C_Neck")
         neck1_idx = sf_rig.name_to_idx.get("C_Neck1")
         head_idx = sf_rig.name_to_idx.get("C_Head")
@@ -434,21 +773,25 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
                 excess = head_down_rad - math.radians(4.0)
                 if excess > 0.0:
                     lift = min(excess * 0.72, math.radians(32.0))
-                    # RH +X rotation pitches +Y (forward) upward toward +Z.
+                    # Head's horizontal right axis: cross(head_fwd_horiz, +Z) -> +RH angle pitches up!
+                    head_fwd_h = (head_fwd[0] / horiz, head_fwd[1] / horiz, 0.0)
+                    head_right_h = v_cross(head_fwd_h, (0.0, 0.0, 1.0))
                     for bi, w_frac in ((neck_idx, 0.40), (neck1_idx, 0.30), (head_idx, 0.30)):
-                        h = 0.5 * lift * w_frac
-                        q_lift = (math.sin(h), 0.0, 0.0, math.cos(h))
+                        q_lift = q_axis_angle(head_right_h, lift * w_frac)
                         par = sf_parents[bi]
                         new_w = q_mul(q_lift, dst_wrot[bi])
-                        # Propagate world delta down to children in this chain.
                         dst_wrot[bi] = new_w
                         dst_lrot[bi] = q_mul(q_conj(dst_wrot[par]), new_w) if par >= 0 else new_w
-                        # Re-propagate downstream neck1/head world rot after lifting parent
                         if bi == neck_idx:
                             dst_wrot[neck1_idx] = q_mul(dst_wrot[neck_idx], dst_lrot[neck1_idx])
                             dst_wrot[head_idx] = q_mul(dst_wrot[neck1_idx], dst_lrot[head_idx])
                         elif bi == neck1_idx:
                             dst_wrot[head_idx] = q_mul(dst_wrot[neck1_idx], dst_lrot[head_idx])
+
+            # C_Neck_Twist: distribute 35% of C_Neck1's axial yaw/twist cleanly along the neck axis.
+            neck1_delta = q_mul(dst_lrot[neck1_idx], q_conj(sf_rig.bones[neck1_idx].bind_rot))
+            neck_tw_rad = q_signed_twist(neck1_delta, sf_axes["C_Neck"])
+            _apply_sf_twist("C_Neck_Twist", "C_Neck", 0.35 * neck_tw_rad)
 
         # Hemisphere continuity so GLTF linear/slerp never flips 360 degrees.
         if prev_rot is not None:
@@ -464,11 +807,21 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         fwpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
         raw_sf_wpos.append(fwpos)
 
-    # 4. Clip-wide vertical ground alignment: ensure lowest foot ankle lands at exact Starfield standing ankle Z.
-    min_ankle_z = min(min(fp[l_foot_idx][2], fp[r_foot_idx][2]) for fp in raw_sf_wpos)
-    z_shift = sf_ankle_z - min_ankle_z
+    # 4. Clip-wide subtle ground-plane micro-alignment (only if no contact frame already lands on floor).
+    contact_zs: List[float] = []
+    for f in range(clip.num_frames):
+        if cl_curve_raw is not None and f < len(cl_curve_raw) and cl_curve_raw[f] >= 0.85:
+            contact_zs.append(raw_sf_wpos[f][l_foot_idx][2])
+        if cr_curve_raw is not None and f < len(cr_curve_raw) and cr_curve_raw[f] >= 0.85:
+            contact_zs.append(raw_sf_wpos[f][r_foot_idx][2])
+    if contact_zs:
+        contact_zs.sort()
+        ref_ankle_z = contact_zs[max(0, int(len(contact_zs) * 0.10))]
+    else:
+        ref_ankle_z = min(min(fp[l_foot_idx][2], fp[r_foot_idx][2]) for fp in raw_sf_wpos)
+    z_shift = sf_ankle_z - ref_ankle_z
     # Only apply small ground-seat correction (keeps jump/crouch variance intact while seating floor).
-    if abs(z_shift) < 0.25:
+    if abs(z_shift) < 0.12 and abs(z_shift) > 0.002:
         for f in range(clip.num_frames):
             cx, cy, cz = sf_local_pos[f][com_idx]
             sf_local_pos[f][com_idx] = (cx, cy, cz + z_shift)
@@ -767,10 +1120,10 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
     samplers.append({"input": time_acc, "interpolation": "LINEAR", "output": com_acc})
     channels.append({"sampler": len(samplers) - 1, "target": {"node": com_idx, "path": "translation"}})
 
-    # Rotation tracks for all mapped and synthesized helper bones (60 Hz spherical cubic).
+    # Rotation tracks for all mapped, synthesized, and pure-axial-twist bones (60 Hz spherical cubic).
     animated_indices = [
         bn.idx for bn in sf_rig.bones
-        if bn.name in STARFIELD_TO_UEFN or bn.name in SYNTH_BLENDED_BONES
+        if bn.name in STARFIELD_TO_UEFN or bn.name in SYNTH_BLENDED_BONES or bn.name in AXIAL_TWIST_BONES
     ]
     for b_idx in animated_indices:
         rot_raw = bytearray()
