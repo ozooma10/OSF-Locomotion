@@ -115,8 +115,17 @@ namespace OSF::Locomotion::Movement
 		// (0x1412b0681) and keeps only vanilla Run_Start's 0-yaw root motion. Returning true at THIS
 		// specific call site (0x1412b0614 -> ret 0x1412b061a) tells ApplyMovement to apply
 		// MovementController.angVel (0 when standing still, ±9.6 rad/s when turning) from frame 1.
+		//
+		// ApplyMovement + 0x899 -> 0x1412b0a09: direct CALL5 to CommitMovementDelta (0x1412afaf0, ID 82089).
+		// During Starfield's ~1.0s post-touchdown JumpLand graph state, ApplyMovement takes its motion-driven
+		// branch (0x1412b09a5) which bypasses MovementPostUpdateArbiter::SetDelta and commits vanilla 5.0 m/s
+		// straight-ahead delta directly into CommitMovementDelta. Hooking this CALL5 closes that ~1.0s blind
+		// spot so SmoothMover owns horizontal velocity seamlessly from frame 0 of landing (leaving airborne,
+		// boostpack, mantle, and vertical a_dPos[2] untouched).
 		constexpr REL::ID        kApplyMovementId{ 82091 };          // RVA 0x12b0170
 		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (FF 90 F0 0B 00 00)
+		constexpr REL::ID        kCommitMovementDeltaId{ 82089 };    // RVA 0x12afaf0
+		constexpr std::ptrdiff_t kApplyMoveCommitCallOff = 0x899;    // 0x1412b0a09 (E8 E2 F0 FF FF)
 
 		// PlayerCharacter + 0x38 BSTEventSink<BSTransformDeltaEvent> (RVA 0x4cbc418, ID 452443,
 		// COL +0x38, slot 1 = ApplyMovement) and MovementPostUpdateArbiter + 0x20 (RVA 0x4d938e0,
@@ -151,6 +160,7 @@ namespace OSF::Locomotion::Movement
 		using SetGraphVarFloat_t = bool(void*, const void*, float, bool);
 		using ApplyMovement_t = std::uint64_t(void*, void*);
 		using ArbiterSetDelta_t = void(void*, float*, const float*);
+		using CommitMovementDelta_t = void(void*, void*, float, float*, const float*, void*);
 
 		std::optional<REL::THookVFT<TpUpdate_t>>             g_tpUpdateHook;
 		std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> g_shouldTurnVftHook;
@@ -165,8 +175,10 @@ namespace OSF::Locomotion::Movement
 		std::optional<REL::THookVFT<FilterCanPickIdle_t>>    g_filterCanPickIdleVftHook;
 		std::optional<REL::THookVFT<ApplyMovement_t>>        g_applyMoveVftHook;
 		std::optional<REL::THookVFT<ArbiterSetDelta_t>>      g_arbiterSetDeltaVftHook;
+		std::optional<REL::THook<CommitMovementDelta_t>>     g_commitMoveDeltaCallHook;
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
 		thread_local bool                                    t_inPlayerApplyMove = false;
+		thread_local bool                                    t_appliedDeltaThisMove = false;
 
 		std::atomic_bool   g_rawLayoutSupported{ false };
 		std::atomic_bool   g_settingVerified{ false };
@@ -508,10 +520,12 @@ namespace OSF::Locomotion::Movement
 				 reinterpret_cast<const std::byte*>(player));
 			if (isPlayer) {
 				t_inPlayerApplyMove = true;
+				t_appliedDeltaThisMove = false;
 			}
 			const auto res = (*g_applyMoveVftHook)(a_thisPlus38, a_motionData);
 			if (isPlayer) {
 				t_inPlayerApplyMove = false;
+				t_appliedDeltaThisMove = false;
 			}
 			return res;
 		}
@@ -519,6 +533,7 @@ namespace OSF::Locomotion::Movement
 		void Hook_ArbiterSetDelta(void* a_arbiter, float* a_dPos, const float* a_dRot)
 		{
 			if (t_inPlayerApplyMove && a_dPos && a_dRot && g_active.load(std::memory_order_relaxed)) {
+				t_appliedDeltaThisMove = true;
 				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 				auto* player = RE::PlayerCharacter::GetSingleton();
@@ -559,6 +574,34 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 			(*g_arbiterSetDeltaVftHook)(a_arbiter, a_dPos, a_dRot);
+		}
+
+		void Hook_CommitMovementDelta(
+			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, const float* a_dRot, void* a_unk6)
+		{
+			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
+			    g_active.load(std::memory_order_relaxed)) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player && a_actor == static_cast<const void*>(player)) {
+					const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+					const bool specialInput = input.jumpHeld || input.activateHeld ||
+					                          g_nativeMovementOverride.load(std::memory_order_relaxed);
+					const bool useSmooth =
+						g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
+						g_smoothValid.load(std::memory_order_relaxed);
+					if (!specialInput && useSmooth) {
+						const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
+							? a_dt
+							: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+						const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
+						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
+						SmoothMover::WorldDeltaToActorLocal(
+							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+					}
+				}
+			}
+			(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 		}
 
 		bool Hook_FilterCanPickIdle(void* a_thisPlus6A0)
@@ -785,6 +828,8 @@ namespace OSF::Locomotion::Movement
 		const auto expectedSetGvFloat = REL::Relocation<std::uintptr_t>{ kSetGraphVarFloatId }.address();
 		const auto lookHeadingOffAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kLookHeadingOffsetCallOff }.address();
 		const auto lookHeadingAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kLookHeadingCallOff }.address();
+		const auto expectedCommitDelta = REL::Relocation<std::uintptr_t>{ kCommitMovementDeltaId }.address();
+		const auto commitDeltaCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveCommitCallOff }.address();
 
 		if (!IsCall5To(filterCallAddr, expectedShouldTurn) ||
 			!IsCall5To(smoothCallAddr, expectedShouldTurn) ||
@@ -792,7 +837,8 @@ namespace OSF::Locomotion::Movement
 			!IsCall5To(camNodeCallAddr, expectedShouldTurn) ||
 			!IsCall5To(graphVarsCallAddr, expectedShouldTurn) ||
 			!IsCall5To(lookHeadingOffAddr, expectedSetGvFloat) ||
-			!IsCall5To(lookHeadingAddr, expectedSetGvFloat)) {
+			!IsCall5To(lookHeadingAddr, expectedSetGvFloat) ||
+			!IsCall5To(commitDeltaCallAddr, expectedCommitDelta)) {
 			REX::ERROR("[Directional] Direct CALL5 verification failed — refusing hooks");
 			return false;
 		}
@@ -823,6 +869,8 @@ namespace OSF::Locomotion::Movement
 			kPlayerApplyMoveVtbl, 1, &Hook_PlayerApplyMovement);
 		g_arbiterSetDeltaVftHook.emplace("[Directional] MovementPostUpdateArbiter::SetDelta",
 			kArbiterSetDeltaVtbl, 1, &Hook_ArbiterSetDelta);
+		g_commitMoveDeltaCallHook.emplace("[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
+			kApplyMovementId, kApplyMoveCommitCallOff, &Hook_CommitMovementDelta);
 
 		auto disableAllHooks = []() {
 			auto disableOpt = [](auto& a_opt) {
@@ -843,6 +891,7 @@ namespace OSF::Locomotion::Movement
 			disableOpt(g_filterCanPickIdleVftHook);
 			disableOpt(g_applyMoveVftHook);
 			disableOpt(g_arbiterSetDeltaVftHook);
+			disableOpt(g_commitMoveDeltaCallHook);
 		};
 
 		if (!g_shouldTurnFilterCallHook->Init() ||
@@ -851,7 +900,8 @@ namespace OSF::Locomotion::Movement
 			!g_shouldTurnCamNodeCallHook->Init() ||
 			!g_shouldTurnGraphVarsCallHook->Init() ||
 			!g_lookHeadingOffsetCallHook->Init() ||
-			!g_lookHeadingCallHook->Init()) {
+			!g_lookHeadingCallHook->Init() ||
+			!g_commitMoveDeltaCallHook->Init()) {
 			REX::ERROR("[Directional] Failed to initialize CALL5 hooks");
 			return false;
 		}
@@ -868,7 +918,8 @@ namespace OSF::Locomotion::Movement
 			!g_filterMoveVftHook->Enable() ||
 			!g_filterCanPickIdleVftHook->Enable() ||
 			!g_applyMoveVftHook->Enable() ||
-			!g_arbiterSetDeltaVftHook->Enable()) {
+			!g_arbiterSetDeltaVftHook->Enable() ||
+			!g_commitMoveDeltaCallHook->Enable()) {
 			disableAllHooks();
 			REX::ERROR("[Directional] Failed to enable Phase 3 hooks (rolled back)");
 			return false;

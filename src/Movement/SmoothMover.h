@@ -31,6 +31,7 @@ namespace OSF::Locomotion::Movement
 		kNone = 0,
 		kStop = 1,
 		kTurn180 = 2,
+		kLandHold = 3,
 	};
 
 	struct RootMotionDrive
@@ -321,7 +322,9 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
+			const bool landHoldActive = (a_rm.mode == RootMotionMode::kLandHold);
 			const bool rmTurnCoupled =
+				!landHoldActive &&
 				(a_rm.mode == RootMotionMode::kTurn180) &&
 				std::isfinite(a_rm.speedMps) &&
 				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && std::abs(headingErr) < 0.85f));
@@ -329,13 +332,13 @@ namespace OSF::Locomotion::Movement
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
 			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
 			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion!
-			//    - During pre-apex root-motion-coupled Turn_180, gently firm traction so diagonal turns plant cleanly at apex.
+			//    - During pre-apex root-motion-coupled Turn_180 or standing-land absorption, firm traction plants cleanly.
 			if (vLatMag > 1e-4f) {
 				const bool useSprintLat = a_sprintHeld && !a_crouchMode && !a_walkMode && !_inReversalPivot;
 				const float baseLatRate = useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate;
 				const float baseLatMax = useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2;
-				const float latRate = (rmTurnCoupled && !a_rm.postApex) ? 11.5f : baseLatRate;
-				const float latMaxDecel = (rmTurnCoupled && !a_rm.postApex) ? 20.0f : baseLatMax;
+				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !a_rm.postApex) ? 11.5f : baseLatRate);
+				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !a_rm.postApex) ? 20.0f : baseLatMax);
 				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
 				const float maxDrop = latMaxDecel * dt;
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, maxDrop));
@@ -348,11 +351,22 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// 2. Advance along-desired velocity component (vFwd):
+			//    - During standing landing absorption (kLandHold): absorb residual drift cleanly onto planted
+			//      feet without accelerating across the 0 m/s Land_Stand squat while WASD is held.
 			//    - When root-motion-coupled during Turn_180: track the clip's exact rootSpeedXY * playRate
 			//      through pre-apex braking -> planted pivot apex -> post-apex push-off (1:1 foot/capsule lock!).
 			//    - Otherwise: C1-smooth fallback braking / clamped-exponential acceleration / sprint-to-jog drag.
 			const bool brakingOpposing = (vFwd < -0.05f);
-			if (rmTurnCoupled) {
+			if (landHoldActive) {
+				const float absFwd = std::abs(vFwd);
+				if (absFwd > a_cfg.stopSnapSpeedMps) {
+					const float decel = absFwd * 4.0f + 12.0f;
+					const float nextAbs = std::max(0.0f, absFwd - decel * dt);
+					vFwd = std::copysign(nextAbs, vFwd);
+				} else {
+					vFwd = 0.0f;
+				}
+			} else if (rmTurnCoupled) {
 				const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
 				const float trackAlpha = Math::ExpAlpha(dt, 0.012f);
 				if (!a_rm.postApex) {
@@ -405,11 +419,18 @@ namespace OSF::Locomotion::Movement
 				} else if (a_sprintHeld && vFwd >= a_cfg.jogSpeedMps * 0.90f) {
 					maxAccel = a_cfg.sprintAccelMps2;
 				}
+				const float absFaceErr = std::abs(headingErr);
 				if (_inReversalPivot) {
 					// Keep post-apex push-off aligned with body facing so the character pivots around
 					// the planted foot before driving hard out, instead of skating sideways at 90-115 deg!
-					const float absFaceErr = std::abs(headingErr);
 					const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
+					rawDv *= faceAlign;
+					maxAccel *= faceAlign;
+				} else if (absFaceErr > 0.95f) {
+					// Outside a 180-deg pivot (e.g. tight low-speed WASD circles or 110-180 deg reface
+					// starts), keep forward acceleration coupled to body facing so velocity never outruns
+					// capsule yaw by 130-145 deg and triggers backwards Stop/Reface skating!
+					const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.95f) / 1.25f, 0.18f, 1.0f);
 					rawDv *= faceAlign;
 					maxAccel *= faceAlign;
 				}
@@ -457,13 +478,15 @@ namespace OSF::Locomotion::Movement
 
 			const bool inRevBrake = _inReversalPivot && (vFwd < -0.45f);
 			float maxTurnRate = a_cfg.jogTurnRateRadS;
-			if (inRevBrake) {
+			if (landHoldActive) {
+				maxTurnRate = a_cfg.startTurnRateRadS * 0.65f;
+			} else if (inRevBrake) {
 				maxTurnRate = a_cfg.brakeTurnRateRadS;
 			} else if (_inReversalPivot) {
 				maxTurnRate = a_cfg.exitTurnRateRadS;
-			} else if (speedAfter < 1.0f) {
+			} else if (speedAfter < 1.0f || (speedAfter < 2.2f && absAimErr > 1.25f)) {
 				maxTurnRate = a_cfg.startTurnRateRadS;
-			} else if (a_sprintHeld) {
+			} else if (a_sprintHeld && speedAfter >= 2.2f) {
 				maxTurnRate = a_cfg.sprintTurnRateRadS;
 			}
 

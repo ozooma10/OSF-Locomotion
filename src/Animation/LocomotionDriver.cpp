@@ -1207,7 +1207,11 @@ namespace OSF::Locomotion::Animation
 			}
 
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			if (a_airStep.ownsPose) {
+			if (a_airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
+				// Standing / neutralized landing absorption: keep feet planted during the brief Land_Stand
+				// impact squat instead of accelerating across 0 m/s planted feet when WASD is held!
+				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kLandHold, 0.0f, false);
+			} else if (a_airStep.ownsPose) {
 				dirCtrl.ClearRootMotionDrive();
 			} else if (phaseMatchActive) {
 				const float curClipF = localTimeSec * activeClip.fps;
@@ -1481,6 +1485,7 @@ namespace OSF::Locomotion::Animation
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
 				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
+				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
 				if (isTurn180 || (a_airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
 					ikCfg.minStrideScale = 1.0f;
 					ikCfg.maxStrideScale = 1.0f;

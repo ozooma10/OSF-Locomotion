@@ -848,6 +848,142 @@ namespace
 		}
 	}
 
+	void TestMidAirNeutralizeContactFootAndAnkleFloor(const MotionDatabase& a_db)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Contact-foot Z matching on Sprint landing (165000.csv r=290 / r=365 repro):
+		//    Start_Sprint_Lfoot f=42 has LF LOW (0.033m) and RF HIGH (0.464m); landing selection
+		//    must pick Land_Sprint_Light_Lfoot (LF low/planted) instead of swapping high/low feet!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = 7.447f;
+			in.actualSpeedXY = 5.0f; in.hasMoveIntent = true; in.sprintHeld = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 0;
+			in.hasGravityScale = true; in.nativeGravityScale = 0.91f;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+			float z = 7.447f;
+			float vz = 5.9f;
+			std::string landedName;
+			for (int i = 0; i < 90; ++i) {
+				t += dt;
+				const float grav = (vz > 0.0f) ? (0.91f * 9.81f) : (0.91f * 9.81f * 1.45f);
+				vz -= grav * dt;
+				z += vz * dt;
+				curTime += dt;
+				in.nowSec = t; in.capsuleZ = std::max(7.37f, z);
+				in.syncJumpState = (z <= 7.447f && vz < 0.0f) ? 0 : (vz > 0.5f ? 1 : 2);
+				in.hasGroundDistance = true;
+				in.groundDistanceM = std::max(0.0f, z - 7.447f);
+				in.groundPenetrationM = std::clamp(7.447f - z, 0.0f, 0.18f);
+				// Supply exact Start_Sprint_Lfoot f=42 foot heights at touchdown!
+				in.hasLiveFeet3D = true;
+				in.liveLFootLocal[0] = -0.12f; in.liveLFootLocal[1] = -0.16f; in.liveLFootLocal[2] = 0.033f;
+				in.liveRFootLocal[0] =  0.09f; in.liveRFootLocal[1] = -0.22f; in.liveRFootLocal[2] = 0.464f;
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.justTouchedDown && st.clipIndex >= 0) {
+					landedName = a_db.clips[static_cast<std::size_t>(st.clipIndex)].name;
+					break;
+				}
+			}
+			Check(landedName == "M_Relaxed_Jump_F_Land_Sprint_Light_Lfoot",
+				"Sprint landing with low LF (0.033m) and high RF (0.464m) selects Land_Sprint_Light_Lfoot");
+
+			// Reversal during moving landing must hold past the 0.17s touchdown blend (~0.24s) instead of aborting at 0.15s.
+			float revExitSec = 0.0f;
+			for (int i = 0; i < 30; ++i) {
+				t += dt; curTime += dt; revExitSec += dt;
+				in.nowSec = t; in.capsuleZ = 7.447f; in.syncJumpState = 0;
+				in.inReversal = true;
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.justFinishedLanding) break;
+			}
+			Check(revExitSec >= 0.22f && revExitSec <= 0.28f,
+				"Moving landing reversal early exit completes 0.17s blend (~0.24s) instead of mid-crouch 0.15s abort");
+		}
+
+		// 2. Mid-air reversal neutralization (speed braked down to 1.1 m/s with opposing input still held):
+		//    must land into Land_Stand (gait 0) for planted kLandHold absorption instead of forward-striding Land_Walk!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = 7.447f;
+			in.actualSpeedXY = 4.5f; in.hasMoveIntent = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 0;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+			float z = 7.447f;
+			float vz = 5.5f;
+			std::uint8_t landedGait = 255u;
+			for (int i = 0; i < 90; ++i) {
+				t += dt;
+				vz -= 9.81f * dt;
+				z += vz * dt;
+				curTime += dt;
+				in.nowSec = t; in.capsuleZ = std::max(7.447f, z);
+				in.syncJumpState = (z <= 7.447f && vz < 0.0f) ? 0 : (vz > 0.5f ? 1 : 2);
+				// Near landing, player neutralized momentum down to 1.1 m/s by holding opposite key.
+				if (vz < 0.0f) {
+					in.actualSpeedXY = 1.10f;
+					in.inReversal = true;
+				}
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.justTouchedDown && st.clipIndex >= 0) {
+					landedGait = a_db.clips[static_cast<std::size_t>(st.clipIndex)].jumpTargetGait;
+					break;
+				}
+			}
+			Check(landedGait == 0u,
+				"Mid-air reversal neutralization to 1.1 m/s lands into Stand (gait 0) for clean kLandHold absorption");
+		}
+
+		// 3. FootLockIK grounded ankle floor-clearance guard during landing blends:
+		//    a low 0.025m ankle dipped underground during Jump->Land crossfade must be clamped >= 0.105m!
+		{
+			std::vector<InertialPoseJoint> pose(8);
+			for (auto& j : pose) { j.rot[3] = 1.0f; }
+			pose[0].pos[2] = 0.90f;   // COM
+			pose[1].pos[2] = 0.0f;    // Hips
+			pose[2].pos[0] = -0.10f;  // L_Thigh
+			pose[3].pos[2] = -0.44f;  // L_Calf
+			pose[4].pos[2] = -0.435f; // L_Foot -> z = 0.025m (9 cm underground!)
+			pose[5].pos[0] =  0.10f;  // R_Thigh
+			pose[6].pos[2] = -0.40f;  // R_Calf
+			pose[7].pos[2] = -0.25f;  // R_Foot -> z = 0.25m (airborne/high, untouched!)
+
+			const LegChainIndices leftC{ 0, 1, 2, 3, 4 };
+			const LegChainIndices rightC{ 0, 1, 5, 6, 7 };
+			OSF::Locomotion::RigMath::Transform root{};
+			root.row0 = { 1, 0, 0 }; root.row1 = { 0, 1, 0 }; root.row2 = { 0, 0, 1 };
+
+			FootLockController fl;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			cfg.clampAnkleFloor = true;
+			(void)fl.Apply(pose, leftC, rightC, root, 0.0f, 0.0f, 4.5f, 4.5f, dt, cfg);
+
+			const auto postL = ComputeLegFk(pose, leftC);
+			const auto postR = ComputeLegFk(pose, rightC);
+			Check(postL.footPos.z >= 0.105f,
+				"Landing clampAnkleFloor lifts underground 0.025m ankle cleanly onto >= 0.105m floor plane");
+			Check(std::abs(postR.footPos.z - 0.25f) < 0.005f,
+				"Landing clampAnkleFloor leaves elevated swing foot (0.25m) untouched");
+		}
+	}
+
 	void TestLandingFootstepGraceWindow()
 	{
 		FootstepController fc;
@@ -884,6 +1020,7 @@ int main()
 	TestYieldGuardsBoostMantleZeroGSlideAndReentry(db);
 	TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(db);
 	TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(db);
+	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestLandingFootstepGraceWindow();
 
 	if (g_failures > 0) {

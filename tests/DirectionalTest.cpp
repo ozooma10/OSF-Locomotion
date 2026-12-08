@@ -627,6 +627,65 @@ namespace
 			"RuntimeConfig::SnapshotIfChanged observes live FootstepAudioBridge toggle");
 		rt.SetPreset(FeelPreset::kSmooth);
 	}
+
+	void TestSmoothMoverLandHoldAndLowSpeedSlipGuard()
+	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 60.0f;
+		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kSmooth).mover;
+
+		// 1. Standing landing absorption (RootMotionMode::kLandHold):
+		//    Landing from a mid-air momentum neutralization at 0.85 m/s while STILL holding S
+		//    must brake smoothly toward 0 m/s onto planted feet instead of skating across Land_Stand,
+		//    while still rotating gently toward the desired launch direction; clearing kLandHold launches cleanly!
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 0.85f);
+			float heading = 0.0f;
+			const RootMotionDrive holdRm{ RootMotionMode::kLandHold, 0.0f, false };
+			for (int s = 0; s < 9; ++s) {  // 0.15 s Land_Stand absorption
+				const auto out = sm.Step(0.0f, -1.0f, true, false, 0.0f, heading, dt, smoothCfg, false, holdRm);
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+			}
+			const float absorbedSpd = sm.Speed();
+			const float rotatedDeg = std::abs(WrapPi(heading)) * (180.0f / kPi);
+			// Release kLandHold -> pivots smoothly with faceAlign during Reface_Start_180, then launches briskly!
+			float midPivotSpd = 0.0f;
+			for (int s = 0; s < 30; ++s) {
+				const auto out = sm.Step(0.0f, -1.0f, true, false, 0.0f, heading, dt, smoothCfg);
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+				if (s == 14) midPivotSpd = out.speed;
+			}
+			std::printf("  SmoothMover kLandHold: absorbedSpd=%.3f m/s rot=%.1f deg -> midPivot=%.2f m/s launchSpd=%.2f m/s\n",
+				absorbedSpd, rotatedDeg, midPivotSpd, sm.Speed());
+			Check(absorbedSpd < 0.12f, "kLandHold absorbs residual neutralized landing drift to < 0.12 m/s even with S held");
+			Check(rotatedDeg > 10.0f, "kLandHold still allows smooth facing pre-turn during standing land squat");
+			Check(midPivotSpd > 0.20f && midPivotSpd < 0.90f, "Post-LandHold 180-deg reface paces launch while turning body");
+			Check(sm.Speed() > 1.50f, "Clearing kLandHold accelerates cleanly once facing aligns");
+		}
+
+		// 2. High-slip guard during tight low-speed Smooth-preset sprint circling (165000.csv r=444..475 repro):
+		//    Heading must track velocity without falling 130-144 deg behind into backwards skating!
+		{
+			SmoothMover sm;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, 1.70f);
+			float heading = 0.0f;
+			float maxSlipDeg = 0.0f;
+			for (int s = 0; s < 45; ++s) {
+				// Rapidly sweep desired direction CCW ~125 deg ahead of current facing while sprinting.
+				const float desYaw = Wrap2Pi(-2.15f - static_cast<float>(s) * 0.045f);
+				const auto out = sm.Step(std::sin(desYaw), std::cos(desYaw), true, false, 0.0f, heading, dt, smoothCfg);
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+				if (out.speed > 0.85f) {
+					const float velYaw = Wrap2Pi(std::atan2(out.velX, out.velY));
+					const float slipDeg = std::abs(WrapPi(velYaw - heading)) * (180.0f / kPi);
+					maxSlipDeg = std::max(maxSlipDeg, slipDeg);
+				}
+			}
+			std::printf("  SmoothMover low-speed sprint circle slip guard: maxSlip=%.1f deg (was 144 deg)\n", maxSlipDeg);
+			Check(maxSlipDeg < 90.0f, "Low-speed sprint circling keeps velocity aligned within < 90 deg of facing");
+		}
+	}
 }
 
 int main()
@@ -640,6 +699,7 @@ int main()
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
+	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

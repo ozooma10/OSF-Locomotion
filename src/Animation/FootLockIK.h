@@ -283,6 +283,7 @@ namespace OSF::Locomotion::Animation
 			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 			bool  isSlopeClip = false;           // true for GASP Slope_up/down loops (replaces baked ramp Z instead of double-adding)
+			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane
 		};
 
 		struct DebugState
@@ -597,6 +598,22 @@ namespace OSF::Locomotion::Animation
 
 			applyTerrainToTarget(0, fkL, a_contactL, targetL, shouldSolveL, effTerrainDeltaL, proxL, ankleTiltQL, hasTiltL);
 			applyTerrainToTarget(1, fkR, a_contactR, targetR, shouldSolveR, effTerrainDeltaR, proxR, ankleTiltQR, hasTiltR);
+
+			// 3b. Grounded landing ankle floor-clearance guard: prevents Jump -> Land crossfades from
+			//     ever dragging a low ankle below Starfield's floor plane (kSfAnkleZ = 0.1154m).
+			if (a_cfg.clampAnkleFloor) {
+				constexpr float kMinGroundedAnkleZ = 0.108f;
+				const float minZL = kMinGroundedAnkleZ + _feet[0].terrainZ;
+				const float minZR = kMinGroundedAnkleZ + _feet[1].terrainZ;
+				if (targetL.z < minZL) {
+					targetL.z = minZL;
+					shouldSolveL = true;
+				}
+				if (targetR.z < minZR) {
+					targetR.z = minZR;
+					shouldSolveR = true;
+				}
+			}
 
 			// 4. Unified pelvis vertical drop: combines stair/uneven-terrain drop (so the lower foot on a
 			//    stair tread stays reachable with natural knee bend) + flat-ground stance-leg reach dip.

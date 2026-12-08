@@ -540,8 +540,8 @@ namespace OSF::Locomotion::Animation
 				a_outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
 				a_outGait = SelectLandGait(a_in);
 				const auto& tbl = a_outHeavy ? _landHeavyClips : _landLightClips;
-				const std::int32_t primary = SelectBestFootClip(a_db, tbl[a_outGait], a_in, a_leadFrames);
-				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames);
+				const std::int32_t primary = SelectBestFootClip(a_db, tbl[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
+				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
 			};
 
 			const auto enterLanding = [&](bool a_predictivePreLand) noexcept {
@@ -698,7 +698,13 @@ namespace OSF::Locomotion::Animation
 				if (standLand && a_in.hasMoveIntent) {
 					holdSec = _landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec;
 				} else if (!standLand && a_in.inReversal) {
-					holdSec = _landingIsHeavy ? 0.22f : 0.15f;
+					// Finish the 0.17s touchdown blend and start rising before handing off into Turn_180
+					// (SmoothMover already begins smooth deceleration from touchdown frame 0!).
+					holdSec = _landingIsHeavy ? 0.32f : 0.24f;
+				} else if (!standLand && !a_in.hasMoveIntent && a_in.actualSpeedXY < 0.45f) {
+					// Player released WASD on landing and SmoothMover already braked to near-stop:
+					// hand off cleanly to Stop/Idle instead of striding in place for the full moving hold.
+					holdSec = _landingIsHeavy ? 0.30f : 0.22f;
 				}
 
 				const float rem = currentClipRemainingSec();
@@ -752,8 +758,13 @@ namespace OSF::Locomotion::Animation
 
 		[[nodiscard]] static std::uint8_t SelectLandGait(const AirborneInput& a_in) noexcept
 		{
-			// Preserve momentum on running/walking jumps even if the player releases WASD right before touchdown.
-			if (a_in.actualSpeedXY < 0.55f || (!a_in.hasMoveIntent && a_in.actualSpeedXY < 1.35f)) return 0u;
+			// Preserve momentum on running/walking jumps even if the player releases WASD right before touchdown,
+			// while landing cleanly into Stand when the player neutralized or reversed momentum to low speed mid-air!
+			if (a_in.actualSpeedXY < 0.55f ||
+			    (!a_in.hasMoveIntent && a_in.actualSpeedXY < 1.35f) ||
+			    (a_in.inReversal && a_in.actualSpeedXY < 1.50f)) {
+				return 0u;
+			}
 			if (a_in.sprintHeld && a_in.actualSpeedXY >= 4.20f) return 3u;
 			if (a_in.walkMode || a_in.actualSpeedXY < 2.30f) return 1u;
 			return 2u;
@@ -804,7 +815,8 @@ namespace OSF::Locomotion::Animation
 			const Matching::MotionDatabase&     a_db,
 			const std::array<std::int32_t, 2>&  a_pair,
 			const AirborneInput&                a_in,
-			std::uint32_t                       a_leadFramesBeforeWindow) noexcept
+			std::uint32_t                       a_leadFramesBeforeWindow,
+			bool                                a_isLanding = false) noexcept
 		{
 			const std::int32_t c0 = a_pair[0];
 			const std::int32_t c1 = a_pair[1];
@@ -829,8 +841,19 @@ namespace OSF::Locomotion::Animation
 					const float drx = a_in.liveRFootLocal[0] - mf.rFootLocal[0];
 					const float dry = a_in.liveRFootLocal[1] - mf.rFootLocal[1];
 					const float drz = a_in.liveRFootLocal[2] - mf.rFootLocal[2];
-					return (dlx * dlx + 1.5f * dly * dly + dlz * dlz) +
-					       (drx * drx + 1.5f * dry * dry + drz * drz);
+					const float zWeight = a_isLanding ? 3.0f : 1.0f;
+					float cost = (dlx * dlx + 1.5f * dly * dly + zWeight * dlz * dlz) +
+					             (drx * drx + 1.5f * dry * dry + zWeight * drz * drz);
+					// On landings, prefer matching which foot is actually reaching lower toward the floor so
+					// a low trailing foot isn't swapped with a high tucked knee across the touchdown blend!
+					if (a_isLanding) {
+						const float liveDz = a_in.liveLFootLocal[2] - a_in.liveRFootLocal[2];
+						const float candDz = mf.lFootLocal[2] - mf.rFootLocal[2];
+						if (std::abs(liveDz) >= 0.12f && (liveDz * candDz) < -0.002f) {
+							cost += 0.60f;
+						}
+					}
+					return cost;
 				}
 				const float dly = a_in.liveLFootY - mf.lFootLocal[1];
 				const float dry = a_in.liveRFootY - mf.rFootLocal[1];
