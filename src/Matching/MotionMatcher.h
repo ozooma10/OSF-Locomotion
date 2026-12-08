@@ -347,7 +347,7 @@ namespace OSF::Locomotion::Matching
 			//    - Hand off cleanly to the corresponding Loop_F once accelerated.
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
-					const float maxStartSpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 1.00f : 1.85f;
+					const float maxStartSpeed = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 1.00f : 1.35f;
 					if (a_q.inReversal || a_q.smoothedSpeedXY >= maxStartSpeed) {
 						return false;
 					}
@@ -540,18 +540,17 @@ namespace OSF::Locomotion::Matching
 				if (clip.isStart && static_cast<std::int32_t>(c) != a_currentClip) {
 					endExclusive = std::min<std::uint32_t>(endExclusive, 15u);
 				}
-				// Only enter Turn clips in their brake/plant entry window (never the straight run-in/run-out tails).
-				// Sprint_Turn_180 begins braking at f=21 (6 frames earlier than Run_Turn_180), so f=17..35 covers
-				// the full sprint stride phase into brake entry; Sprint_Turn_090 uses f=18..35.
+				// Only enter Turn clips in their brake/plant entry window (never the straight run-in/run-out tails,
+				// and for Turn_180 strictly pre-apex so we never skip the braking plant or lose half the authored yaw!).
 				if (clip.isTurn && static_cast<std::int32_t>(c) != a_currentClip) {
 					std::uint32_t turnStart = 22u;
-					std::uint32_t turnEnd = 41u;
-					if (clip.gait == ClipGait::kWalk) {
+					std::uint32_t turnEnd = clip.isTurn180 ? 34u : 41u;
+					if (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) {
 						turnStart = 36u;
-						turnEnd = 57u;
+						turnEnd = clip.isTurn180 ? 46u : 57u;
 					} else if (clip.gait == ClipGait::kSprint) {
 						turnStart = clip.isTurn180 ? 17u : 18u;
-						turnEnd = 36u;
+						turnEnd = clip.isTurn180 ? 31u : 36u;
 					}
 					startInclusive = std::min<std::uint32_t>(turnStart, endExclusive > 0u ? endExclusive - 1u : 0u);
 					endExclusive = std::min<std::uint32_t>(endExclusive, turnEnd);

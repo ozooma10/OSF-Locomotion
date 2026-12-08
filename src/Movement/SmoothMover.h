@@ -452,10 +452,26 @@ namespace OSF::Locomotion::Movement
 			} else if (useRmYaw) {
 				// Follow clip's exact TurnPhaseMatcher-scaled rootYawRate (up to 9.5 rad/s = 544 deg/s for
 				// Sprint_Turn_180_L_Lfoot's late whip), clamped so the capsule never overshoots aimWorldYaw.
+				// If an abrupt mouse flick swept past 180 deg (absAimErr > pi), enforce at least
+				// brakeTurnRateRadS (3.6 rad/s) so the capsule never stalls during slow pre-apex frames.
 				const float maxStepRate = absAimErr / std::max(dt, 0.016f);
 				const float arriveRate = (absAimErr < 0.30f) ? (absAimErr * a_cfg.yawGain) : 9.5f;
 				const float capRate = std::min({ 9.5f, maxStepRate, arriveRate });
-				out.yawVelRadS = std::clamp(a_rm.yawRateCw, -capRate, capRate);
+				float rmYaw = a_rm.yawRateCw;
+				if (absAimErr > kPi) {
+					const float minCatchUp = std::min(a_cfg.brakeTurnRateRadS, capRate);
+					if (std::abs(rmYaw) < minCatchUp) {
+						rmYaw = std::copysign(minCatchUp, aimErr);
+					}
+				} else if (a_rm.postApex && vFwd > 2.5f && absAimErr > 2.45f) {
+					// If still > 140 deg backwards while already running > 2.5 m/s post-apex
+					// (e.g. > 240 deg abrupt mouse flick), boost turn rate so the character never runs backwards.
+					const float minExitCatchUp = std::min(5.8f, capRate);
+					if (std::abs(rmYaw) < minExitCatchUp) {
+						rmYaw = std::copysign(minExitCatchUp, aimErr);
+					}
+				}
+				out.yawVelRadS = std::clamp(rmYaw, -capRate, capRate);
 			} else {
 				out.yawVelRadS = std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
 			}

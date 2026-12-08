@@ -1643,6 +1643,101 @@ namespace
 								Check(picked.isTurn && picked.isTurn180 && picked.turnDir == 1,
 									"MotionMatcher hard-gates Turn_180 to RIGHT (_R_) clip (zero opposite-spin pick)");
 							}
+
+							// 21. Abrupt 240-deg back-diagonal mouse flick while jogging (093639.csv Turn 1 & Turn 5 regression):
+							//     SmoothMover + TurnPhaseMatcher + Run_Turn_L_180_Lfoot must scale up yawRate smoothly
+							//     so the player NEVER runs backwards at 3.5 m/s or stalls past 180 deg!
+							{
+								std::int32_t runL180Idx = -1;
+								for (std::size_t c = 0; c < db.clips.size(); ++c) {
+									if (db.clips[c].name == "M_Relaxed_Run_Turn_L_180_Lfoot") {
+										runL180Idx = static_cast<std::int32_t>(c);
+										break;
+									}
+								}
+								Check(runL180Idx >= 0, "Database contains M_Relaxed_Run_Turn_L_180_Lfoot");
+								if (runL180Idx >= 0) {
+									const auto& clipRL = db.clips[static_cast<std::size_t>(runL180Idx)];
+									const std::uint32_t apexRL = TurnPhaseMatcher::ApexFrame(db, clipRL);
+									OSF::Locomotion::Movement::SmoothMover sm240;
+									TurnPhaseMatcher tpm240;
+									OffsetRootBoneController orb240;
+									float hd240 = 0.0f;
+									sm240.SyncFromActual(0.0f, 0.0f, 0.0f, 4.10f);
+									orb240.SyncCapsuleHeading(0.0f);
+
+									const float target240 = -240.0f * OSF::Locomotion::Movement::kPi / 180.0f;
+									float ct240 = 28.0f / clipRL.fps;
+									float pr240 = 1.0f;
+									float lastYs240 = 1.0f;
+									bool  inRev240 = false;
+									float peakYs240 = 1.0f;
+									float maxHighSpdErrDeg = 0.0f;
+									TurnPhaseMatcher::Config rmCfg240{};
+									rmCfg240.minRate = 0.90f;
+									rmCfg240.maxRate = 1.30f;
+
+									for (int step = 0; step < 75; ++step) {
+										const float t = static_cast<float>(step) * dt;
+										const float cam = OSF::Locomotion::Movement::Wrap2Pi(
+											target240 * std::min(1.0f, t / 0.16f));
+										OSF::Locomotion::Movement::RootMotionDrive rm{};
+										if (inRev240 && (ct240 * clipRL.fps) < 54.0f) {
+											const auto f0 = static_cast<std::uint32_t>(std::clamp<int>(
+												static_cast<int>(std::floor(ct240 * clipRL.fps)), 0, static_cast<int>(clipRL.frameCount) - 1));
+											const auto f1 = std::min<std::uint32_t>(f0 + 1u, clipRL.frameCount - 1u);
+											const float fr = std::clamp(ct240 * clipRL.fps - static_cast<float>(f0), 0.0f, 1.0f);
+											const auto& m0 = db.frames[clipRL.startFrameIndex + f0];
+											const auto& m1 = db.frames[clipRL.startFrameIndex + f1];
+											const float rSpd = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * fr;
+											const float rYrCcw = m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * fr;
+											const float remYaw = std::abs(TurnPhaseMatcher::RemainingYawCcw(db, clipRL, ct240));
+											rm.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
+											rm.speedMps = rSpd * pr240;
+											rm.postApex = (ct240 * clipRL.fps) >= static_cast<float>(apexRL);
+											rm.yawRateCw = -(rYrCcw * lastYs240) * pr240;
+											rm.hasYawRate = (remYaw >= 0.08f);
+										}
+										const auto out = sm240.Step(0.0f, 1.0f, false, false, cam, hd240, dt, {}, false, rm);
+										hd240 = OSF::Locomotion::Movement::Wrap2Pi(hd240 + out.yawVelRadS * dt);
+										if (out.inReversalPivot) inRev240 = true;
+										if (!inRev240) {
+											orb240.SyncCapsuleHeading(hd240);
+											continue;
+										}
+										ct240 = std::min(clipRL.DurationSec(), ct240 + dt * pr240);
+										const float preVis = orb240.VisualWorldHeading(hd240);
+										const float vDot = (out.speed > 0.25f)
+											? std::clamp((out.velX * std::sin(cam) + out.velY * std::cos(cam)) / out.speed, -1.0f, 1.0f)
+											: 1.0f;
+										const auto tm = tpm240.Update(db, runL180Idx, clipRL, ct240, 54u,
+											out.speed * (3.75f / 4.25f), vDot,
+											OSF::Locomotion::Movement::WrapPi(cam - preVis), dt, rmCfg240);
+										lastYs240 = tm.yawScale;
+										peakYs240 = std::max(peakYs240, tm.yawScale);
+										const float tgtR = tm.active ? tm.playRate : 1.0f;
+										pr240 += (tgtR - pr240) * (1.0f - std::exp(-0.69314718f * dt / 0.045f));
+
+										const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
+											static_cast<int>(std::lround(ct240 * clipRL.fps)), 0, static_cast<int>(clipRL.frameCount) - 1));
+										(void)orb240.Update(hd240, db.frames[clipRL.startFrameIndex + fIdx].rootYawRate * tm.yawScale,
+											pr240, OffsetRootMode::kAccumulate, true, dt);
+										if (step >= 25 && out.speed > 2.8f) {
+											const float velYaw = OSF::Locomotion::Movement::Wrap2Pi(std::atan2(out.velX, out.velY));
+											const float errDeg = std::abs(OSF::Locomotion::Movement::WrapPi(velYaw - hd240)) *
+											                     (180.0f / OSF::Locomotion::Movement::kPi);
+											maxHighSpdErrDeg = std::max(maxHighSpdErrDeg, errDeg);
+										}
+									}
+									const float finalErr240 = std::abs(OSF::Locomotion::Movement::WrapPi(
+										OSF::Locomotion::Movement::Wrap2Pi(target240) - hd240)) * (180.0f / OSF::Locomotion::Movement::kPi);
+									std::printf("  Abrupt 240d jog mouse flick: peakYawScale=%.2f maxHighSpdErr=%.1f deg finalErr=%.1f deg\n",
+										peakYs240, maxHighSpdErrDeg, finalErr240);
+									Check(peakYs240 > 1.20f, "TurnPhaseMatcher scales yawRate > 1.20x on 240-deg back-diagonal mouse flick");
+									Check(maxHighSpdErrDeg < 80.0f, "240-deg back-diagonal flick never runs backwards at > 2.8 m/s");
+									Check(finalErr240 < 12.0f, "240-deg back-diagonal flick finishes cleanly aligned to camera");
+								}
+							}
 						}
 					}
 				}

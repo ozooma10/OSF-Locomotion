@@ -57,8 +57,8 @@ namespace OSF::Locomotion::Matching
 			float postApexVelDot = 0.25f;   // capsule moving >= 25% along new direction -> post-apex
 			float postApexMinSpeed = 0.30f; // mocap-space speed at which capsule is effectively at apex
 			float minYawScale = 0.0f;       // stop adding authored yaw once visual heading reaches/passes target
-			float maxYawScale = 1.25f;
-			float yawScaleHalfLifeSec = 0.05f;
+			float maxYawScale = 2.10f;      // scale up cleanly on >180-deg abrupt back-diagonal mouse flicks
+			float yawScaleHalfLifeSec = 0.04f;
 			float minRemainingClipYawRad = 0.25f;  // ~14 deg: finish the authored tail unscaled
 		};
 
@@ -202,8 +202,8 @@ namespace OSF::Locomotion::Matching
 			float targetScale = 1.0f;
 			if (std::abs(remClipCw) >= a_cfg.minRemainingClipYawRad) {
 				float remDes = a_remDesiredTurnCw;
-				if (remDes * remClipCw < 0.0f && std::abs(remDes) > 1.80f) {
-					remDes += (remClipCw > 0.0f ? 1.0f : -1.0f) * turn_detail::kTwoPi;  // +-180 mouse-sweep wrap
+				if (remDes * remClipCw < 0.0f && std::abs(remDes) > 1.35f) {
+					remDes += (remClipCw > 0.0f ? 1.0f : -1.0f) * turn_detail::kTwoPi;  // +-180 mouse-sweep wrap (matches SmoothMover)
 				}
 				targetScale = std::clamp(remDes / remClipCw, a_cfg.minYawScale, a_cfg.maxYawScale);
 			}
