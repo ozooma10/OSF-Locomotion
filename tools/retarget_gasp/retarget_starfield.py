@@ -159,20 +159,19 @@ INHERIT_ALIGN_PARENT: Dict[str, str] = {
     "R_Pinky2": "R_Pinky1",
 }
 
-# Clavicle partial bind alignment (35% toward UEFN gently relaxes Starfield's upward shoulder shrug
-# while preserving natural shoulder height and clearance for bulky spacesuit pauldrons).
+# Clavicle partial bind alignment (45% toward UEFN gently relaxes Starfield's upward shoulder shrug
+# for natural clothing posture; runtime ArmClearanceController adds extra lift for spacesuits).
 PARTIAL_ALIGN_CHILDREN: Dict[str, Tuple[str, str, str, float]] = {
-    "L_Clavicle": ("clavicle_l", "upperarm_l", "L_Biceps", 0.35),
-    "R_Clavicle": ("clavicle_r", "upperarm_r", "R_Biceps", 0.35),
+    "L_Clavicle": ("clavicle_l", "upperarm_l", "L_Biceps", 0.45),
+    "R_Clavicle": ("clavicle_r", "upperarm_r", "R_Biceps", 0.45),
 }
 
-# Smooth chest-space upper-arm abduction clearance: bridges UEFN Mannequin's slim unarmored
-# proportions (35.6 cm shoulders / 15.5 cm hips) to Starfield's rig (30.7 cm shoulders / 23.1 cm
-# hips + clothing/spacesuit thickness). Applies a constant +6.5 deg outward shoulder roll for
-# tight hanging poses (<= 16 deg, preserving 100% of organic Idle breathing & Walk sway) and
-# tapers smoothly to 0 deg by 44 deg so Run/Sprint swings stay athletic without chicken-winging.
+# Subtle chest-space upper-arm abduction clearance for clothing/outfits: bridges UEFN Mannequin's
+# slim proportions (35.6 cm shoulders / 15.5 cm hips) to Starfield's rig (30.7 cm shoulders /
+# 23.1 cm hips) without jutting arms outward in regular outfits. Runtime ArmClearanceController
+# smoothly adds extra clearance (+4.5 deg = +6.5 deg total) only when a spacesuit is visibly worn.
 # Elbow, forearm, wrist, and finger local rotations remain verbatim (0.0 deg elbow varus).
-ARM_CLEARANCE_BOOST_DEG: float = 6.5
+ARM_CLEARANCE_BOOST_DEG: float = 2.0
 ARM_CLEARANCE_TAPER_LO_DEG: float = 16.0
 ARM_CLEARANCE_TAPER_HI_DEG: float = 44.0
 

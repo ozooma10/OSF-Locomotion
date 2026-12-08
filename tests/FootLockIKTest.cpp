@@ -530,6 +530,98 @@ namespace
 						"Valid flat-ground terrain raycast leaves unlocked running swing legs 100% pure GASP FK");
 				}
 			}
+
+			// 10. ArmClearanceController adaptive spacesuit clearance on real Starfield rig:
+			{
+				auto findJoint = [&](const char* a_name) -> int {
+					const auto it = byName.find(ToLower(a_name));
+					return (it != byName.end()) ? it->second : -1;
+				};
+				ArmClearanceChainIndices armChain{};
+				armChain.com = findJoint("COM");
+				armChain.spine = { findJoint("C_Spine"), findJoint("C_Spine1"), findJoint("C_Spine2"), findJoint("C_Chest") };
+				armChain.lClavicle = findJoint("L_Clavicle");
+				armChain.lBiceps = findJoint("L_Biceps");
+				armChain.lForearm = findJoint("L_Forearm");
+				armChain.rClavicle = findJoint("R_Clavicle");
+				armChain.rBiceps = findJoint("R_Biceps");
+				armChain.rForearm = findJoint("R_Forearm");
+				const int lWrist = findJoint("L_Wrist");
+				const int rWrist = findJoint("R_Wrist");
+				Check(armChain.Valid() && lWrist >= 0 && rWrist >= 0, "Starfield rig resolves full L/R arm clearance chains");
+
+				// Compute actor-space C_Chest bind rotation from restPose.
+				float bindW[4]{ lib.restPose[armChain.com].rot[0], lib.restPose[armChain.com].rot[1],
+				                lib.restPose[armChain.com].rot[2], lib.restPose[armChain.com].rot[3] };
+				for (int idx : armChain.spine) {
+					float nw[4];
+					detail::QuatMul(bindW, lib.restPose[idx].rot, nw);
+					for (int k = 0; k < 4; ++k) bindW[k] = nw[k];
+				}
+				for (int k = 0; k < 4; ++k) armChain.chestBindW[k] = bindW[k];
+
+				auto evalArmElbowWristX = [&](const std::vector<InertialPoseJoint>& a_p,
+					float& a_outElSpan, float& a_outWrSpan) {
+					auto chainPos = [&](int a_clav, int a_bi, int a_fa, int a_wr, Vec3& a_elP, Vec3& a_wrP) {
+						Vec3 pos{ a_p[armChain.com].pos[0], a_p[armChain.com].pos[1], a_p[armChain.com].pos[2] };
+						float rot[4];
+						for (int k = 0; k < 4; ++k) rot[k] = a_p[armChain.com].rot[k];
+						auto step = [&](int j) {
+							const Vec3 lp{ a_p[j].pos[0], a_p[j].pos[1], a_p[j].pos[2] };
+							pos = pos + ik_detail::QuatRotate(rot, lp);
+							float nr[4];
+							detail::QuatMul(rot, a_p[j].rot, nr);
+							for (int k = 0; k < 4; ++k) rot[k] = nr[k];
+						};
+						for (int idx : armChain.spine) step(idx);
+						step(a_clav);
+						step(a_bi);
+						step(a_fa);
+						a_elP = pos;
+						step(a_wr);
+						a_wrP = pos;
+					};
+					Vec3 lEl{}, lWr{}, rEl{}, rWr{};
+					chainPos(armChain.lClavicle, armChain.lBiceps, armChain.lForearm, lWrist, lEl, lWr);
+					chainPos(armChain.rClavicle, armChain.rBiceps, armChain.rForearm, rWrist, rEl, rWr);
+					a_outElSpan = rEl.x - lEl.x;
+					a_outWrSpan = rWr.x - lWr.x;
+				};
+
+				float baseElSpan = 0.0f, baseWrSpan = 0.0f;
+				evalArmElbowWristX(basePose, baseElSpan, baseWrSpan);
+
+				// 10a. Clothing mode (isWearingSpacesuit=false): bit-exact no-op!
+				ArmClearanceController ac;
+				auto clothPose = basePose;
+				ac.UpdateAndApply(clothPose, armChain, false, 1.0f / 60.0f);
+				float clothElSpan = 0.0f, clothWrSpan = 0.0f;
+				evalArmElbowWristX(clothPose, clothElSpan, clothWrSpan);
+				Check(std::abs(clothElSpan - baseElSpan) < 1e-6f && std::abs(clothWrSpan - baseWrSpan) < 1e-6f,
+					"ArmClearanceController leaves clothing poses 100% untouched");
+
+				// 10b. Spacesuit mode (isWearingSpacesuit=true): smoothly widens elbow & wrist clearance
+				//      while leaving forearm local rotation 100% verbatim (0.0 deg elbow varus).
+				auto suitPose = basePose;
+				for (int s = 0; s < 45; ++s) {
+					suitPose = basePose;
+					ac.UpdateAndApply(suitPose, armChain, true, 1.0f / 60.0f);
+				}
+				float suitElSpan = 0.0f, suitWrSpan = 0.0f;
+				evalArmElbowWristX(suitPose, suitElSpan, suitWrSpan);
+				std::printf("  ArmClearance (Idle): clothing el=%.1fcm wr=%.1fcm -> spacesuit el=%.1fcm wr=%.1fcm (w=%.2f)\n",
+					baseElSpan * 100.0f, baseWrSpan * 100.0f, suitElSpan * 100.0f, suitWrSpan * 100.0f, ac.Weight());
+				Check(ac.Weight() > 0.98f, "ArmClearanceController ramps smoothly to full spacesuit weight");
+				Check((suitElSpan - baseElSpan) > 0.030f && (suitElSpan - baseElSpan) < 0.080f,
+					"Spacesuit mode widens elbow clearance by ~3.5-5 cm cleanly");
+				Check((suitWrSpan - baseWrSpan) > 0.050f && (suitWrSpan - baseWrSpan) < 0.110f,
+					"Spacesuit mode widens wrist clearance by ~6-8 cm cleanly");
+				float faDiff = 0.0f;
+				for (int k = 0; k < 4; ++k) {
+					faDiff += std::abs(suitPose[armChain.lForearm].rot[k] - basePose[armChain.lForearm].rot[k]);
+				}
+				Check(faDiff < 1e-6f, "ArmClearanceController preserves forearm local rotation 100% verbatim");
+			}
 		}
 	}
 }

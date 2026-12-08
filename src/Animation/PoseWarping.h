@@ -105,6 +105,42 @@ namespace OSF::Locomotion::Animation
 			if (a_limit <= 1e-4f) return 0.0f;
 			return a_limit * std::tanh(a_val / a_limit);
 		}
+
+		[[nodiscard]] inline float Smoothstep(float a_edge0, float a_edge1, float a_x) noexcept
+		{
+			if (a_edge1 <= a_edge0) return (a_x >= a_edge1) ? 1.0f : 0.0f;
+			const float t = std::clamp((a_x - a_edge0) / (a_edge1 - a_edge0), 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+
+		inline void QuatAxisAngle(const float a_axis[3], float a_angleRad, float a_out[4]) noexcept
+		{
+			const float len = std::sqrt(a_axis[0] * a_axis[0] + a_axis[1] * a_axis[1] + a_axis[2] * a_axis[2]);
+			if (len < 1e-6f || std::abs(a_angleRad) < 1e-7f) {
+				a_out[0] = 0.0f;
+				a_out[1] = 0.0f;
+				a_out[2] = 0.0f;
+				a_out[3] = 1.0f;
+				return;
+			}
+			const float inv = 1.0f / len;
+			const float h = 0.5f * a_angleRad;
+			const float s = std::sin(h);
+			a_out[0] = a_axis[0] * inv * s;
+			a_out[1] = a_axis[1] * inv * s;
+			a_out[2] = a_axis[2] * inv * s;
+			a_out[3] = std::cos(h);
+		}
+
+		inline void QuatRotVec(const float a_q[4], const float a_v[3], float a_out[3]) noexcept
+		{
+			const float tx = 2.0f * (a_q[1] * a_v[2] - a_q[2] * a_v[1]);
+			const float ty = 2.0f * (a_q[2] * a_v[0] - a_q[0] * a_v[2]);
+			const float tz = 2.0f * (a_q[0] * a_v[1] - a_q[1] * a_v[0]);
+			a_out[0] = a_v[0] + a_q[3] * tx + (a_q[1] * tz - a_q[2] * ty);
+			a_out[1] = a_v[1] + a_q[3] * ty + (a_q[2] * tx - a_q[0] * tz);
+			a_out[2] = a_v[2] + a_q[3] * tz + (a_q[0] * ty - a_q[1] * tx);
+		}
 	}
 
 	enum class OffsetRootMode : std::uint8_t
@@ -622,5 +658,170 @@ namespace OSF::Locomotion::Animation
 		float _prevHeading = 0.0f;
 		float _prevFwdSpeed = 0.0f;
 		bool  _hasPrev = false;
+	};
+
+	struct ArmClearanceChainIndices
+	{
+		int com = -1;
+		std::array<int, 4> spine{ -1, -1, -1, -1 };  // C_Spine, C_Spine1, C_Spine2, C_Chest
+		int lClavicle = -1;
+		int lBiceps = -1;
+		int lForearm = -1;
+		int rClavicle = -1;
+		int rBiceps = -1;
+		int rForearm = -1;
+		float chestBindW[4]{ 0.0f, 0.0f, 0.0f, 1.0f };  // actor-space bind world rotation of C_Chest
+
+		[[nodiscard]] bool Valid() const noexcept
+		{
+			return com >= 0 && spine[0] >= 0 &&
+			       lClavicle >= 0 && lBiceps >= 0 && lForearm >= 0 &&
+			       rClavicle >= 0 && rBiceps >= 0 && rForearm >= 0;
+		}
+	};
+
+	// Runtime adaptive spacesuit arm-clearance controller:
+	// Leaves regular clothing poses 100% untouched (weight = 0.0) while smoothly applying tapered
+	// chest-space shoulder abduction (+4.5 deg on top of the +2.0 deg offline clothing baseline =
+	// +6.5 deg total) and subtle pauldron clavicle lift when a spacesuit is visibly worn.
+	// Elbow/forearm/wrist/finger local rotations remain verbatim (0.0 deg elbow varus) and Run/Sprint
+	// swings taper smoothly back to 0 deg above 44 deg abduction so there is zero chicken-winging.
+	class ArmClearanceController
+	{
+	public:
+		struct Config
+		{
+			float extraAbductDeg = 4.5f;     // additional shoulder abduction for bulky spacesuits
+			float clavicleLiftDeg = 1.5f;    // gentle upward pauldron lift in spacesuits
+			float taperLoDeg = 16.0f;        // full boost below 16 deg (preserves 100% of Idle sway)
+			float taperHiDeg = 44.0f;        // fades smoothly to 0 deg by 44 deg (athletic Run/Sprint)
+			float blendHalfLifeSec = 0.10f;  // smooth transition on equip/hide-spacesuit toggle
+		};
+
+		void Reset() noexcept
+		{
+			_weight = 0.0f;
+			_initialized = false;
+		}
+
+		void UpdateAndApply(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			const ArmClearanceChainIndices&           a_chain,
+			bool                                      a_wearingSpacesuit,
+			float                                     a_dt,
+			const Config&                             a_cfg = {}) noexcept
+		{
+			const float target = a_wearingSpacesuit ? 1.0f : 0.0f;
+			if (!_initialized) {
+				_weight = target;
+				_initialized = true;
+			} else {
+				const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+				const float alpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.01f, a_cfg.blendHalfLifeSec));
+				_weight += (target - _weight) * alpha;
+				if (std::abs(_weight - target) < 1e-4f) {
+					_weight = target;
+				}
+			}
+
+			if (_weight < 1e-4f || !a_chain.Valid()) {
+				return;
+			}
+			const auto poseSize = a_ioPose.size();
+			if (static_cast<std::size_t>(a_chain.com) >= poseSize ||
+				static_cast<std::size_t>(a_chain.lForearm) >= poseSize ||
+				static_cast<std::size_t>(a_chain.rForearm) >= poseSize) {
+				return;
+			}
+
+			// Compute C_Chest current actor-space world rotation along COM -> C_Spine..C_Chest.
+			float chestW[4];
+			for (int k = 0; k < 4; ++k) chestW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
+			for (int idx : a_chain.spine) {
+				if (idx >= 0 && static_cast<std::size_t>(idx) < poseSize) {
+					float nextW[4];
+					Matching::detail::QuatMul(chestW, a_ioPose[static_cast<std::size_t>(idx)].rot, nextW);
+					for (int k = 0; k < 4; ++k) chestW[k] = nextW[k];
+				}
+			}
+
+			// Extract chest-local Right (+X), Forward (+Y), Down (-Z) axes in actor space.
+			const float invChestBind[4]{
+				-a_chain.chestBindW[0], -a_chain.chestBindW[1], -a_chain.chestBindW[2], a_chain.chestBindW[3]
+			};
+			float dChest[4];
+			Matching::detail::QuatMul(chestW, invChestBind, dChest);
+
+			constexpr float kAxisX[3]{ 1.0f, 0.0f, 0.0f };
+			constexpr float kAxisY[3]{ 0.0f, 1.0f, 0.0f };
+			constexpr float kAxisNegZ[3]{ 0.0f, 0.0f, -1.0f };
+			float cRight[3], cFwd[3], cDown[3];
+			warp_detail::QuatRotVec(dChest, kAxisX, cRight);
+			warp_detail::QuatRotVec(dChest, kAxisY, cFwd);
+			warp_detail::QuatRotVec(dChest, kAxisNegZ, cDown);
+
+			constexpr float kDegToRad = warp_detail::kPi / 180.0f;
+			constexpr float kRadToDeg = 180.0f / warp_detail::kPi;
+
+			const auto applySide = [&](int a_clavIdx, int a_biIdx, int a_faIdx, float a_sign) noexcept {
+				if (static_cast<std::size_t>(a_clavIdx) >= poseSize ||
+					static_cast<std::size_t>(a_biIdx) >= poseSize ||
+					static_cast<std::size_t>(a_faIdx) >= poseSize) {
+					return;
+				}
+				float clavW[4], biW[4];
+				Matching::detail::QuatMul(chestW, a_ioPose[static_cast<std::size_t>(a_clavIdx)].rot, clavW);
+				Matching::detail::QuatMul(clavW, a_ioPose[static_cast<std::size_t>(a_biIdx)].rot, biW);
+
+				// 1. Subtle upward clavicle lift for bulky spacesuit pauldrons.
+				float newClavW[4]{ clavW[0], clavW[1], clavW[2], clavW[3] };
+				const float liftRad = a_cfg.clavicleLiftDeg * _weight * kDegToRad;
+				if (liftRad > 1e-6f) {
+					float qLift[4];
+					warp_detail::QuatAxisAngle(cFwd, -a_sign * liftRad, qLift);
+					Matching::detail::QuatMul(qLift, clavW, newClavW);
+					const float invChestW[4]{ -chestW[0], -chestW[1], -chestW[2], chestW[3] };
+					Matching::detail::QuatMul(invChestW, newClavW, a_ioPose[static_cast<std::size_t>(a_clavIdx)].rot);
+				}
+
+				// 2. Measure current upper-arm abduction in chest space from actual live Forearm offset.
+				float uRaw[3];
+				warp_detail::QuatRotVec(biW, a_ioPose[static_cast<std::size_t>(a_faIdx)].pos, uRaw);
+				const float uLen = std::sqrt(uRaw[0] * uRaw[0] + uRaw[1] * uRaw[1] + uRaw[2] * uRaw[2]);
+				if (uLen < 1e-4f) {
+					return;
+				}
+				const float invLen = 1.0f / uLen;
+				const float u[3]{ uRaw[0] * invLen, uRaw[1] * invLen, uRaw[2] * invLen };
+
+				const float uOut = a_sign * (u[0] * cRight[0] + u[1] * cRight[1] + u[2] * cRight[2]);
+				const float uDn = u[0] * cDown[0] + u[1] * cDown[1] + u[2] * cDown[2];
+				const float dnGate = warp_detail::Smoothstep(0.15f, 0.60f, uDn);
+				const float abdDeg = std::atan2(uOut, std::max(1e-4f, uDn)) * kRadToDeg;
+				const float taper = 1.0f - warp_detail::Smoothstep(a_cfg.taperLoDeg, a_cfg.taperHiDeg, abdDeg);
+				const float boostRad = (a_cfg.extraAbductDeg * _weight * taper * dnGate) * kDegToRad;
+
+				float newBiW[4]{ biW[0], biW[1], biW[2], biW[3] };
+				if (boostRad > 1e-6f) {
+					float qAbd[4];
+					warp_detail::QuatAxisAngle(cFwd, -a_sign * boostRad, qAbd);
+					Matching::detail::QuatMul(qAbd, biW, newBiW);
+				}
+
+				// Convert final upper-arm world rotation back into newClavW-local frame.
+				// Forearm, wrist, and finger local rotations stay 100% verbatim!
+				const float invNewClav[4]{ -newClavW[0], -newClavW[1], -newClavW[2], newClavW[3] };
+				Matching::detail::QuatMul(invNewClav, newBiW, a_ioPose[static_cast<std::size_t>(a_biIdx)].rot);
+			};
+
+			applySide(a_chain.lClavicle, a_chain.lBiceps, a_chain.lForearm, -1.0f);
+			applySide(a_chain.rClavicle, a_chain.rBiceps, a_chain.rForearm, +1.0f);
+		}
+
+		[[nodiscard]] float Weight() const noexcept { return _weight; }
+
+	private:
+		float _weight = 0.0f;
+		bool  _initialized = false;
 	};
 }

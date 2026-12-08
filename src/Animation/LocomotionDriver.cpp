@@ -165,11 +165,13 @@ namespace OSF::Locomotion::Animation
 		OffsetRootBoneController       offsetRoot;
 		OrientationWarper              orientWarper;
 		AdditiveLeanAndLookController  leanAndLook;
+		ArmClearanceController         armClearance;
 		FootLockController             footLock;
 		LegChainIndices                leftLegChain{};
 		LegChainIndices                rightLegChain{};
 		SpineChainIndices              spineChain{};
 		UpperBodyChainIndices          upperBodyChain{};
+		ArmClearanceChainIndices       armClearanceChain{};
 		RigBinding                     binding;
 		DriveMode                      mode = DriveMode::kInactive;
 
@@ -635,6 +637,31 @@ namespace OSF::Locomotion::Animation
 				findJoint("c_head"),
 			},
 		};
+		_impl->armClearanceChain = {
+			.com = findJoint("com"),
+			.spine = _impl->spineChain.spine,
+			.lClavicle = findJoint("l_clavicle"),
+			.lBiceps = findJoint("l_biceps"),
+			.lForearm = findJoint("l_forearm"),
+			.rClavicle = findJoint("r_clavicle"),
+			.rBiceps = findJoint("r_biceps"),
+			.rForearm = findJoint("r_forearm"),
+		};
+		if (_impl->armClearanceChain.Valid()) {
+			float bindW[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			const auto comIdx = static_cast<std::size_t>(_impl->armClearanceChain.com);
+			if (comIdx < _impl->clips.restPose.size()) {
+				for (int k = 0; k < 4; ++k) bindW[k] = _impl->clips.restPose[comIdx].rot[k];
+			}
+			for (int idx : _impl->armClearanceChain.spine) {
+				if (idx >= 0 && static_cast<std::size_t>(idx) < _impl->clips.restPose.size()) {
+					float nextW[4];
+					Matching::detail::QuatMul(bindW, _impl->clips.restPose[static_cast<std::size_t>(idx)].rot, nextW);
+					for (int k = 0; k < 4; ++k) bindW[k] = nextW[k];
+				}
+			}
+			for (int k = 0; k < 4; ++k) _impl->armClearanceChain.chestBindW[k] = bindW[k];
+		}
 		_impl->restLegSpan = 0.0f;
 		if (_impl->leftLegChain.Valid()) {
 			std::vector<Matching::InertialPoseJoint> restJoints(_impl->clips.restPose.size());
@@ -647,6 +674,7 @@ namespace OSF::Locomotion::Animation
 		_impl->offsetRoot.Reset();
 		_impl->orientWarper.Reset();
 		_impl->leanAndLook.Reset();
+		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 
 		_impl->binding.Invalidate();
@@ -685,6 +713,7 @@ namespace OSF::Locomotion::Animation
 		_impl->offsetRoot.Reset();
 		_impl->orientWarper.Reset();
 		_impl->leanAndLook.Reset();
+		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 		_impl->mode = DriveMode::kInactive;
 		_impl->currentClip = -1;
@@ -1289,6 +1318,15 @@ namespace OSF::Locomotion::Animation
 			a_ctx.cameraPitchRad,
 			desiredWorldYaw,
 			hasMoveInput,
+			clampedDt);
+
+		// Stage 2c: Adaptive Spacesuit Arm Clearance (leaves clothing 100% at the natural +2.0 deg
+		// baseline while smoothly adding +4.5 deg tapered shoulder abduction + subtle pauldron lift
+		// whenever a spacesuit is visibly worn).
+		_impl->armClearance.UpdateAndApply(
+			_impl->displayedPose,
+			_impl->armClearanceChain,
+			a_ctx.isWearingSpacesuit,
 			clampedDt);
 
 		// UE 5.8 GASP Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield

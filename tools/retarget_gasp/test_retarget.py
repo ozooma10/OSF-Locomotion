@@ -132,9 +132,11 @@ class GaspIntegrationTests(unittest.TestCase):
             wr_spans.append(wpos[r_wr_i][0] - wpos[l_wr_i][0])
             l_el_xs.append(wpos[l_el_i][0] - wpos[l_sh_i][0])
 
-        # Elbows (>= 47 cm span) and wrists (>= 55 cm span) comfortably clear Starfield torso/hips.
-        self.assertGreater(min(el_spans), 0.47)
-        self.assertGreater(min(wr_spans), 0.55)
+        # Clothing baseline: elbows (>= 44 cm) and wrists (51..56 cm) clear clothing cleanly
+        # without jutting outward; spacesuits receive additional runtime abduction clearance.
+        self.assertGreater(min(el_spans), 0.44)
+        self.assertGreater(min(wr_spans), 0.50)
+        self.assertLess(max(wr_spans), 0.56)
         # Tapered shoulder clearance preserves Idle's organic lateral arm breathing sway (not pinned).
         self.assertGreater(max(l_el_xs) - min(l_el_xs), 0.015)
 

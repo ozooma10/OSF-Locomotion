@@ -37,6 +37,7 @@ namespace OSF::Locomotion::Animation
 		bool              isSneaking = false;
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
+		bool              isWearingSpacesuit = false;
 		bool              osfSceneActive = false;
 		bool              hasPreRoot = false;
 		bool              terrainProbeAllowed = false;

@@ -46,6 +46,20 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
 		std::atomic<std::uint32_t>           g_selfHealLogCount{ 0u };
 
+		struct SpacesuitProbeCache
+		{
+			std::mutex              lock;
+			const RE::BSFadeNode*   rootNode = nullptr;
+			const RE::BGSModelNode* modelNode = nullptr;
+			std::uint32_t           rigNodeCount = 0;
+			std::uint16_t           rootChildCount = 0;
+			std::uint64_t           lastProbeNs = 0;
+			bool                    hasResult = false;
+			bool                    wearingSpacesuit = false;
+			std::uint32_t           logCount = 0;
+		};
+		SpacesuitProbeCache g_spacesuitProbe;
+
 		struct BoneCache
 		{
 			const RE::BGSModelNode*      modelNode = nullptr;
@@ -97,6 +111,133 @@ namespace OSF::Locomotion::Telemetry
 			const auto live = *reinterpret_cast<const std::uintptr_t*>(a_obj);
 			const auto expected = REL::Relocation<std::uintptr_t>{ a_vtableId }.address();
 			return live == expected;
+		}
+
+		bool NameIndicatesVisibleSpacesuit(std::string_view a_name) noexcept
+		{
+			if (a_name.empty()) {
+				return false;
+			}
+			char lower[128];
+			const std::size_t n = std::min(a_name.size(), sizeof(lower) - 1);
+			for (std::size_t i = 0; i < n; ++i) {
+				const char c = a_name[i];
+				lower[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+			}
+			lower[n] = '\0';
+			const std::string_view sv(lower, n);
+
+			constexpr std::string_view kTokens[] = {
+				"spacesuit", "space_suit", "starborn", "boostpack",
+				"jetpack", "backpack", "exosuit", "mechsuit",
+				"pauldron", "suit_body", "suitbody", "mantis_body", "mark1_body",
+			};
+			for (const auto tok : kTokens) {
+				if (sv.find(tok) != std::string_view::npos) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Inspects Starfield's live visible 3D scene graph (runtime-proven NiNode::children +
+		// BGSModelNode::nodes) to detect whether a spacesuit is currently visibly rendered on the
+		// player — automatically respecting Starfield's "Hide Spacesuit in Settlements" setting!
+		bool ProbeVisibleSpacesuit(
+			const RE::BSFadeNode*   a_rootNode,
+			const RE::BGSModelNode* a_modelNode,
+			std::uint64_t           a_nowNs) noexcept
+		{
+			if (!a_rootNode || !a_modelNode) {
+				return false;
+			}
+			std::scoped_lock l{ g_spacesuitProbe.lock };
+			const std::uint32_t rigNodes = a_modelNode->nodes.size();
+			const std::uint16_t rootChildren = a_rootNode->childrenSize;
+			const bool structuralChange =
+				!g_spacesuitProbe.hasResult ||
+				g_spacesuitProbe.rootNode != a_rootNode ||
+				g_spacesuitProbe.modelNode != a_modelNode ||
+				g_spacesuitProbe.rigNodeCount != rigNodes ||
+				g_spacesuitProbe.rootChildCount != rootChildren;
+			const bool periodicDue = (a_nowNs >= g_spacesuitProbe.lastProbeNs + 500'000'000ull);
+			if (!structuralChange && !periodicDue) {
+				return g_spacesuitProbe.wearingSpacesuit;
+			}
+
+			bool detected = false;
+			std::string matchedName;
+			std::string sampleChildren;
+			std::uint32_t sampleCount = 0;
+
+			// 1. Inspect non-culled visible 3D meshes attached under rootNode (NiTObjectArray proven ID 497983).
+			const auto expectedArrVtbl = REL::Relocation<std::uintptr_t>{ REL::ID(497983) }.address();
+			const auto inspectNodeChildren = [&](const RE::NiNode* a_node, int a_depth, auto& a_self) -> void {
+				if (!a_node || !a_node->children) return;
+				if (reinterpret_cast<std::uintptr_t>(a_node->childrenVtbl) != expectedArrVtbl) return;
+				if (a_node->childrenSize > a_node->childrenMaxSize || a_node->childrenSize > 512u) return;
+
+				const std::uint16_t limit = std::min<std::uint16_t>(a_node->childrenSize, 128u);
+				for (std::uint16_t i = 0; i < limit; ++i) {
+					const auto* child = a_node->children[i];
+					if (!child) continue;
+					// Bit 0 of NiAVObject::flags = kAppCulled (hidden mesh).
+					if ((child->flags & 1ull) != 0ull) continue;
+
+					const char* rawName = child->name.c_str();
+					if (rawName && rawName[0] != '\0') {
+						if (a_depth == 0 && sampleCount < 14u) {
+							if (!sampleChildren.empty()) sampleChildren += ", ";
+							sampleChildren += rawName;
+							++sampleCount;
+						}
+						if (!detected && NameIndicatesVisibleSpacesuit(rawName)) {
+							detected = true;
+							matchedName = rawName;
+						}
+					}
+
+					if (!detected && a_depth == 0 &&
+						(VptrMatches(child, RE::VTABLE::NiNode[0]) || VptrMatches(child, RE::VTABLE::BSFadeNode[0]))) {
+						a_self(static_cast<const RE::NiNode*>(child), 1, a_self);
+					}
+				}
+			};
+			inspectNodeChildren(a_rootNode, 0, inspectNodeChildren);
+
+			// 2. Fallback scan of live BGSModelNode::nodes for spacesuit/boostpack attachment bones.
+			if (!detected) {
+				for (const auto& entry : a_modelNode->nodes) {
+					if (!entry.node) continue;
+					if ((entry.node->flags & 1ull) != 0ull) continue;
+					const char* rawName = entry.node->name.c_str();
+					if (rawName && NameIndicatesVisibleSpacesuit(rawName)) {
+						detected = true;
+						matchedName = rawName;
+						break;
+					}
+				}
+			}
+
+			const bool stateChanged = !g_spacesuitProbe.hasResult || (detected != g_spacesuitProbe.wearingSpacesuit);
+			g_spacesuitProbe.rootNode = a_rootNode;
+			g_spacesuitProbe.modelNode = a_modelNode;
+			g_spacesuitProbe.rigNodeCount = rigNodes;
+			g_spacesuitProbe.rootChildCount = rootChildren;
+			g_spacesuitProbe.lastProbeNs = a_nowNs;
+			g_spacesuitProbe.hasResult = true;
+			g_spacesuitProbe.wearingSpacesuit = detected;
+
+			if ((stateChanged || structuralChange) && g_spacesuitProbe.logCount < 30u) {
+				++g_spacesuitProbe.logCount;
+				REX::INFO("[Outfit] Visible spacesuit={} (hit='{}', rootChildren={}, rigNodes={}, sample=[{}])",
+					detected ? "YES" : "NO",
+					matchedName.empty() ? "-" : matchedName,
+					rootChildren,
+					rigNodes,
+					sampleChildren);
+			}
+			return detected;
 		}
 
 		std::filesystem::path ResolveCaptureDirectory()
@@ -365,6 +506,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isSneaking = isSneaking;
 				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
+				ctx.isWearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
 				ctx.osfSceneActive = osfSceneActive;
 				ctx.hasPreRoot = preRoot.has_value();
 				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
@@ -584,6 +726,12 @@ namespace OSF::Locomotion::Telemetry
 	{
 		g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
 		g_cachedPlayerOwnerHandle.store(0u, std::memory_order_relaxed);
+		std::scoped_lock l{ g_spacesuitProbe.lock };
+		g_spacesuitProbe.rootNode = nullptr;
+		g_spacesuitProbe.modelNode = nullptr;
+		g_spacesuitProbe.hasResult = false;
+		g_spacesuitProbe.wearingSpacesuit = false;
+		g_spacesuitProbe.logCount = 0;
 	}
 
 	void TelemetryObserver::ToggleRecording()
