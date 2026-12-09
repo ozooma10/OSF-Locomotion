@@ -129,7 +129,8 @@ namespace OSF::Locomotion::Animation
 			bool           a_allowWideLimit,
 			float          a_dt,
 			const Config&  a_cfg = {},
-			bool           a_isIdleOrStopping = false) noexcept
+			bool           a_isIdleOrStopping = false,
+			float          a_curveLagFraction = 0.0f) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -164,6 +165,12 @@ namespace OSF::Locomotion::Animation
 			} else if (dt > 1e-5f) {
 				// Cruise/stop/idle (Interpolate mode): bleed any residual post-pivot yaw offset cleanly
 				// back to capsule heading with C1 zero-overshoot critically damped inertia.
+				// Optional subtle curve-lag absorption (UE 5.8 continuous hip/root flow on mouse-steered
+				// arcs) lets visual hips trail ~6-12 deg organically into turns and glide back to 0 straight.
+				const float lagFrac = std::clamp(a_curveLagFraction, 0.0f, 0.50f);
+				if (lagFrac > 1e-4f && !a_isIdleOrStopping) {
+					_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw - dCapsuleCw * lagFrac);
+				}
 				const float hl = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
 				warp_detail::DecayCriticallyDamped(
 					_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, hl), dt);
@@ -1227,17 +1234,27 @@ namespace OSF::Locomotion::Animation
 		void Reset() noexcept
 		{
 			_bankRoll = 0.0f;
+			_bankRollVel = 0.0f;
 			_accelPitch = 0.0f;
+			_accelPitchVel = 0.0f;
 			_mocapLeanX = 0.0f;
+			_mocapLeanXVel = 0.0f;
 			_mocapLeanY = 0.0f;
+			_mocapLeanYVel = 0.0f;
 			_mocapGaitAlpha = 0.0f;
 			_lookYawCw = 0.0f;
+			_lookYawVel = 0.0f;
 			_lookPitch = 0.0f;
+			_lookPitchVel = 0.0f;
 			_aoYawDeg = 0.0f;
+			_aoYawVel = 0.0f;
 			_aoPitchDeg = 0.0f;
+			_aoPitchVel = 0.0f;
 			_aoWeight = 0.0f;
 			_aoCrouchAlpha = 0.0f;
 			_headLeanWeight = 1.0f;
+			_smoothedAngVelCw = 0.0f;
+			_smoothedFwdAccel = 0.0f;
 			_prevHeading = 0.0f;
 			_prevFwdSpeed = 0.0f;
 			_hasPrev = false;
@@ -1285,8 +1302,15 @@ namespace OSF::Locomotion::Animation
 
 			if (_hasPrev && dt > 1e-4f) {
 				const float dH = warp_detail::WrapPi(a_visualWorldHeading - _prevHeading);
-				const float angVelCw = std::clamp(dH / dt, -8.0f, 8.0f);
-				const float fwdAccel = std::clamp((fwdSpeed - _prevFwdSpeed) / dt, -14.0f, 14.0f);
+				const float rawAngVelCw = std::clamp(dH / dt, -8.0f, 8.0f);
+				const float rawFwdAccel = std::clamp((fwdSpeed - _prevFwdSpeed) / dt, -14.0f, 14.0f);
+				// Pre-filter raw 1-frame kinematics lightly (~25 ms) so frame-to-frame heading/speed
+				// quantization never kicks the upper-body lean spring.
+				const float derivAlpha = Math::ExpAlpha(dt, 0.025f);
+				_smoothedAngVelCw += (rawAngVelCw - _smoothedAngVelCw) * derivAlpha;
+				_smoothedFwdAccel += (rawFwdAccel - _smoothedFwdAccel) * derivAlpha;
+				const float angVelCw = _smoothedAngVelCw;
+				const float fwdAccel = _smoothedFwdAccel;
 
 				// 1. Centripetal banking lean into turns (scales smoothly with speed so standing turns never tilt).
 				const float speedFactor = std::clamp((speed - 0.8f) / 3.0f, 0.0f, 1.5f);
@@ -1425,20 +1449,25 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			const float leanAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, a_cfg.leanHalfLifeSec));
-			const float lookAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, a_cfg.lookHalfLifeSec));
-			const float aoHalfLife = (wrapFade < 0.99f) ? std::max(a_cfg.lookHalfLifeSec, 0.115f) : a_cfg.lookHalfLifeSec;
-			const float aoAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.015f, aoHalfLife));
+			// UE 5.8 FFloatSpringState: 2nd-order critically-damped springs for upper-body banking,
+			// acceleration pitch, and 2D AimOffset gaze (C1 S-curve entry/exit with zero velocity kink!).
+			const float leanHl = std::max(0.02f, a_cfg.leanHalfLifeSec);
+			const float lookHl = std::max(0.02f, a_cfg.lookHalfLifeSec);
+			const float aoHl = (wrapFade < 0.99f) ? std::max(lookHl, 0.115f) : lookHl;
+			const float leanAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / leanHl);
+			const float aoAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / aoHl);
 			const float crouchAlphaStep = 1.0f - std::exp(-warp_detail::kLn2 * dt / 0.14f);
-			_bankRoll += (targetBank - _bankRoll) * leanAlpha;
-			_accelPitch += (targetPitch - _accelPitch) * leanAlpha;
-			_mocapLeanX += (targetLeanX - _mocapLeanX) * leanAlpha;
-			_mocapLeanY += (targetLeanY - _mocapLeanY) * leanAlpha;
+			if (dt > 1e-5f) {
+				Math::ApproachCriticallyDamped(_bankRoll, _bankRollVel, targetBank, leanHl, dt);
+				Math::ApproachCriticallyDamped(_accelPitch, _accelPitchVel, targetPitch, leanHl, dt);
+				Math::ApproachCriticallyDamped(_mocapLeanX, _mocapLeanXVel, targetLeanX, leanHl, dt);
+				Math::ApproachCriticallyDamped(_mocapLeanY, _mocapLeanYVel, targetLeanY, leanHl, dt);
+				Math::ApproachCriticallyDamped(_lookYawCw, _lookYawVel, targetLookCw, lookHl, dt);
+				Math::ApproachCriticallyDamped(_lookPitch, _lookPitchVel, targetLookPitch, lookHl, dt);
+				Math::ApproachCriticallyDamped(_aoYawDeg, _aoYawVel, targetAoYawDeg, aoHl, dt);
+				Math::ApproachCriticallyDamped(_aoPitchDeg, _aoPitchVel, targetAoPitchDeg, aoHl, dt);
+			}
 			_mocapGaitAlpha += (targetGaitAlpha - _mocapGaitAlpha) * leanAlpha;
-			_lookYawCw += (targetLookCw - _lookYawCw) * lookAlpha;
-			_lookPitch += (targetLookPitch - _lookPitch) * lookAlpha;
-			_aoYawDeg += (targetAoYawDeg - _aoYawDeg) * aoAlpha;
-			_aoPitchDeg += (targetAoPitchDeg - _aoPitchDeg) * aoAlpha;
 			_aoWeight += (targetAoWeight - _aoWeight) * aoAlpha;
 			_aoCrouchAlpha += ((a_isCrouching ? 1.0f : 0.0f) - _aoCrouchAlpha) * crouchAlphaStep;
 
@@ -1563,17 +1592,27 @@ namespace OSF::Locomotion::Animation
 
 	private:
 		float _bankRoll = 0.0f;
+		float _bankRollVel = 0.0f;
 		float _accelPitch = 0.0f;
+		float _accelPitchVel = 0.0f;
 		float _mocapLeanX = 0.0f;
+		float _mocapLeanXVel = 0.0f;
 		float _mocapLeanY = 0.0f;
+		float _mocapLeanYVel = 0.0f;
 		float _mocapGaitAlpha = 0.0f;
 		float _lookYawCw = 0.0f;
+		float _lookYawVel = 0.0f;
 		float _lookPitch = 0.0f;
+		float _lookPitchVel = 0.0f;
 		float _aoYawDeg = 0.0f;
+		float _aoYawVel = 0.0f;
 		float _aoPitchDeg = 0.0f;
+		float _aoPitchVel = 0.0f;
 		float _aoWeight = 0.0f;
 		float _aoCrouchAlpha = 0.0f;
 		float _headLeanWeight = 1.0f;
+		float _smoothedAngVelCw = 0.0f;
+		float _smoothedFwdAccel = 0.0f;
 		float _prevHeading = 0.0f;
 		float _prevFwdSpeed = 0.0f;
 		bool  _hasPrev = false;

@@ -235,7 +235,8 @@ namespace OSF::Locomotion::Animation
 		Matching::TurnPhaseMatcher     turnPhase;
 		Matching::IdleBreakScheduler   idleBreak;
 		BlendStack                     blendStack;
-		Matching::Inertializer         inertializer;
+		Matching::Inertializer         inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
+		Matching::Inertializer         stackInertializer;  // pre-warp BlendStack slot-eviction Dead-Blending (never double-warps!)
 		UpperBodyReleaseBlender        upperBodyRelease;
 		OffsetRootBoneController       offsetRoot;
 		AdditiveLeanLibrary            leanLib;
@@ -402,16 +403,34 @@ namespace OSF::Locomotion::Animation
 			const std::uint32_t nodeCount = a_model->nodes.size();
 			const bool hipsSlotValid = (binding.hipsNodeIndex < nodeCount) &&
 			                           (a_model->nodes[binding.hipsNodeIndex].rigIndex == binding.hipsRig);
-			if (binding.modelNode == a_model &&
+			const bool sameRigBuffers =
+				binding.modelNode == a_model &&
 				binding.rig == rig &&
 				binding.localData == localData &&
 				binding.nodesData == nodesData &&
-				binding.nodeCount == nodeCount &&
 				binding.rigBoneCount == a_model->rigBoneCount &&
-				hipsSlotValid) {
+				hipsSlotValid;
+			if (sameRigBuffers && binding.nodeCount == nodeCount) {
 				return !binding.bones.empty();
 			}
+			if (sameRigBuffers && !binding.bones.empty()) {
+				// Trailing VFX nodes attached/detached without reallocating rig buffers: verify all bound slots stay intact.
+				bool allIntact = true;
+				for (const auto& b : binding.bones) {
+					if (b.nodeIndex >= nodeCount || a_model->nodes[b.nodeIndex].rigIndex != b.rigIndex) {
+						allIntact = false;
+						break;
+					}
+				}
+				if (allIntact) {
+					binding.nodeCount = nodeCount;
+					return true;
+				}
+			}
 
+			const RE::BGSModelNode* prevModelNode = binding.modelNode;
+			const std::uint16_t prevHipsRig = binding.hipsRig;
+			const std::size_t prevBoneCount = binding.bones.size();
 			binding.Invalidate();
 			binding.modelNode = a_model;
 			binding.rig = rig;
@@ -492,12 +511,15 @@ namespace OSF::Locomotion::Animation
 				}
 				REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={}, missing=[{}])",
 					binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig, missing);
-			} else if (rebindLogCount < 20) {
+			} else if (rebindLogCount < 20 &&
+			           (prevModelNode != a_model || binding.hipsRig != prevHipsRig || binding.bones.size() != prevBoneCount)) {
 				++rebindLogCount;
 				REX::INFO("[Locomotion] Rebound player rig #{} ({} driven bones, nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
 					rebindLogCount, binding.bones.size(), binding.nodeCount, binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
 			}
-			heightScaleComputed = false;
+			if (prevModelNode != a_model || !heightScaleComputed) {
+				heightScaleComputed = false;
+			}
 			return !binding.bones.empty();
 		}
 
@@ -972,6 +994,7 @@ namespace OSF::Locomotion::Animation
 				releaseBankMode = activeBankMode;
 				CaptureLivePose(a_localBuf);
 				inertializer.TriggerTransition(livePose, 0.14f);
+				stackInertializer.Reset();
 				upperBodyRelease.Reset();
 				blendStack.Reset();
 				offsetRoot.Reset();
@@ -1242,8 +1265,8 @@ namespace OSF::Locomotion::Animation
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 						a_slideStep.playRate, slideBlend, 0.0f,
 						BlendCurve::kResponsive, a_dt);
-					if (!entering && blendStack.LastEvictedWeight() >= 0.03f) {
-						inertializer.TriggerTransition(displayedPose, 0.09f);
+					if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
+						stackInertializer.TriggerTransition(displayedPose, 0.09f);
 					}
 					footLock.SoftReleasePins();
 					idleBreak.Reset();
@@ -1289,8 +1312,8 @@ namespace OSF::Locomotion::Animation
 						a_airStep.playRate, airBlend, 0.0f,
 						ballisticAir ? BlendCurve::kResponsive : BlendCurve::kQuintic,
 						ballisticAir ? a_dt : 0.0f);
-					if (!entering && blendStack.LastEvictedWeight() >= 0.03f) {
-						inertializer.TriggerTransition(displayedPose, 0.09f);
+					if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
+						stackInertializer.TriggerTransition(displayedPose, 0.09f);
 					}
 					footLock.SoftReleasePins();
 					idleBreak.Reset();
@@ -1356,19 +1379,29 @@ namespace OSF::Locomotion::Animation
 				                                     (curClipPtr->isPivot || curClipPtr->isBoxCut) && hasMoveIntent &&
 				                                     (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafePivotExitFrame(*curClipPtr)));
 
+				// Prevent rapid low-speed W<->S / A<->D key-mashing from bypassing hysteresis every 4 frames
+				// mid-Start (which thrashed Reface_Start clips and flooded BlendStack), while keeping genuine
+				// Idle launches and moving >1.35 m/s 180-deg reversals at 0 ms response!
+				const bool minStartHoldClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= 0.11);
+				const bool lowSpeedStart = curClipPtr && curClipPtr->isStart && (a_query.smoothedSpeedXY < 1.35f);
+				const bool allowInputForce = curIsIdleOrStand ||
+				                             (effectiveReversal && !curCommittedTurn180 &&
+				                              (!lowSpeedStart || minStartHoldClear));
 				forceImmediateSwitch =
 					entering || a_airStep.justFinishedLanding || a_slideStep.justFinished || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
 					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
 					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
 					(isMovingRisingEdge && curIsIdleOrStand) ||
-					(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
-				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= (a_combatMode ? 0.10 : 0.18));
+					(inputMoveChanged && allowInputForce);
+				// UE 5.8 GASP PoseSearch cadence (~28.5 Hz / 35 ms search, 100 ms holstered / 80 ms combat cooldown)
+				// so transitions land on the exact best matching foot phase without 80 ms polling stairsteps.
+				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= (a_combatMode ? 0.08 : 0.10));
 				const bool holdSpecialClip = (curIsIdleBreak || curIsStanceTrans) && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
 				const bool searchDue = !switchedClip && !holdSpecialClip && (
 					forceImmediateSwitch || inputMoveChanged || cut90Triggered ||
 					(!stopDebouncePending && cooldownClear &&
-					 (lastSearchSec < 0.0 || (a_ctx.nowSec - lastSearchSec) >= 0.08)));
+					 (lastSearchSec < 0.0 || (a_ctx.nowSec - lastSearchSec) >= 0.035)));
 
 				if (searchDue) {
 					if (!futurePredicted) {
@@ -1469,13 +1502,14 @@ namespace OSF::Locomotion::Animation
 						const float upperProfileScale = a_combatMode
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
+						const float initElapsed = entering ? 0.0f : std::min(a_dt, blendDur * 0.25f);
 						blendStack.PushClip(
 							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 							initRate, blendDur, initOrientWarpCw,
 							responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
-							0.0f, upperProfileScale);
-						if (!entering && blendStack.LastEvictedWeight() >= 0.03f) {
-							inertializer.TriggerTransition(displayedPose, 0.09f);
+							initElapsed, upperProfileScale);
+						if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
+							stackInertializer.TriggerTransition(displayedPose, 0.09f);
 						}
 					}
 				}
@@ -1789,11 +1823,17 @@ namespace OSF::Locomotion::Animation
 					/*a_isIdleOrStopping=*/true);
 			} else {
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) || activeClip.isStop || a_airStep.isLandingPose;
+				const bool curvingArc = activeClip.isArcLoop && a_out.hasMoveInput && (a_query.actualSpeedXY >= 1.0f);
 				const bool accumulateOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart);
+					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart || curvingArc);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart);
+				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise
+				// so the character flows fluidly into turns instead of feeling rigidly bolted to capsule heading.
+				const float curveLagFrac = (!accumulateOffset && !isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
+					? 0.28f
+					: 0.0f;
 				a_out.offsetRootCw = offsetRoot.Update(
 					a_ctx.headingRad,
 					a_out.effectiveYawRateCcw,
@@ -1802,7 +1842,8 @@ namespace OSF::Locomotion::Animation
 					allowWideOffset,
 					a_dt,
 					a_feelCfg.offsetRoot,
-					isIdleOrStopping);
+					isIdleOrStopping,
+					curveLagFrac);
 			}
 			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 
@@ -1855,6 +1896,7 @@ namespace OSF::Locomotion::Animation
 					CaptureLivePose(a_localBuf);
 					inertializer.SeedDisplayed(livePose);
 				}
+				stackInertializer.Reset();
 				leanAndLook.Reset();
 				idleBreak.Reset();
 				footstepCtrl.Reset();
@@ -1869,10 +1911,20 @@ namespace OSF::Locomotion::Animation
 				if (inertializer.IsActive()) {
 					unpackBlendedInto(targetPose);
 					inertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
+					stackInertializer.Reset();
+				} else if (stackInertializer.IsActive()) {
+					unpackBlendedInto(targetPose);
+					stackInertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
 				} else {
 					unpackBlendedInto(displayedPose);
 				}
 			}
+
+			// Record pure PRE-WARP displayedPose (exact unwarped .mmdb / BlendStack space) into
+			// stackInertializer so any BlendStack slot-#5 eviction Dead-Blend operates strictly in
+			// pre-warp space and NEVER double-applies OffsetRootBone / AdditiveLean / FootLockIK!
+			const auto& preWarpRecordIdx = a_combatMode ? binding.lowerAndWaistOzzIndices : binding.drivenOzzIndices;
+			stackInertializer.RecordFinalDisplayedPose(displayedPose, a_dt, preWarpRecordIdx.data(), preWarpRecordIdx.size());
 
 			// Record live post-BlendStack / post-Inertializer PoseHistory in exact unwarped .mmdb space
 			// (UE 5.8 AnimNode_PoseHistory equivalent) for next frame's MotionMatcher, Airborne, & Slide queries!
@@ -2248,10 +2300,24 @@ namespace OSF::Locomotion::Animation
 				}
 
 				RigMath::Vec3 strideDirLocal{ std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f };
-				if (a_query.actualSpeedXY > 0.35f) {
+				const float velBlend = Math::Smoothstep(0.25f, 0.85f, a_query.actualSpeedXY);
+				if (velBlend > 1e-4f) {
+					float vLx = 0.0f, vLy = 1.0f;
 					Math::WorldDeltaToActorLocal(
 						trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-						a_ctx.headingRad, strideDirLocal.x, strideDirLocal.y);
+						a_ctx.headingRad, vLx, vLy);
+					const float vLen = Math::FastHypot(vLx, vLy);
+					if (vLen > 1e-4f) {
+						vLx /= vLen;
+						vLy /= vLen;
+						// Hemisphere-align velocity axis to visual facing axis so braking reversals never pass through 0!
+						if (vLx * strideDirLocal.x + vLy * strideDirLocal.y < 0.0f) {
+							vLx = -vLx;
+							vLy = -vLy;
+						}
+						strideDirLocal.x += (vLx - strideDirLocal.x) * velBlend;
+						strideDirLocal.y += (vLy - strideDirLocal.y) * velBlend;
+					}
 				}
 
 				ikDbg = footLock.Apply(
@@ -2424,6 +2490,7 @@ namespace OSF::Locomotion::Animation
 		_impl->displayedPose.resize(static_cast<std::size_t>(numJoints));
 		_impl->blendStack.Reset();
 		_impl->inertializer.Resize(static_cast<std::size_t>(numJoints));
+		_impl->stackInertializer.Resize(static_cast<std::size_t>(numJoints));
 		_impl->upperBodyRelease.Reset();
 
 		_impl->ozzJointByLower.clear();
@@ -2738,6 +2805,7 @@ namespace OSF::Locomotion::Animation
 		_impl->turnPhase.Reset();
 		_impl->blendStack.Reset();
 		_impl->inertializer.Reset();
+		_impl->stackInertializer.Reset();
 		_impl->upperBodyRelease.Reset();
 		_impl->offsetRoot.Reset();
 		_impl->leanAndLook.Reset();
@@ -2862,6 +2930,7 @@ namespace OSF::Locomotion::Animation
 					// Starfield's live draw pose over 120ms while inertializing lower body into combatBank.
 					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.12f);
 					_impl->blendStack.Reset();
+					_impl->stackInertializer.Reset();
 					_impl->offsetRoot.Reset();
 					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
@@ -2886,6 +2955,7 @@ namespace OSF::Locomotion::Animation
 						}
 					}
 					_impl->inertializer.SeedDisplayed(_impl->livePose);
+					_impl->stackInertializer.Reset();
 					_impl->upperBodyRelease.Reset();
 					_impl->blendStack.Reset();
 					_impl->offsetRoot.Reset();

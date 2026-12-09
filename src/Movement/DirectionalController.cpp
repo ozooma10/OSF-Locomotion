@@ -478,6 +478,7 @@ namespace OSF::Locomotion::Movement
 
 			float               camDt = 1.0f / 60.0f;
 			float               rawCamDt = 1.0f / 60.0f;
+			float               springDt = 1.0f / 60.0f;
 			CameraFramingOutput framingOut{};
 			RE::NiPoint3        savedCamNodeLocal{};
 			RE::NiPoint3        savedTargetNodeLocal{};
@@ -560,11 +561,11 @@ namespace OSF::Locomotion::Movement
 							g_cameraFraming.ClearVelocities();
 							camDt = 0.0f;
 							rawCamDt = 0.0f;
+							springDt = 0.0f;
 						} else if (rawDt > 0.0005 && rawDt < 0.25) {
-							// Exact frame delta for CameraSpring FCriticalDamper so dPivot / rawCamDt
-							// equals exact true player velocity with zero VRR/stutter velocity spikes!
-							// Synchronize smoothed framing dt with Starfield's authoritative physics a_dt
-							// when fresh so SmoothMover, animation, and camera stay locked to one clock.
+							// Synchronize CameraSpring & framing dt to Starfield's authoritative physics a_dt
+							// (filterDt) whenever fresh so dPivot / springDt equals exact true SmoothMover velocity
+							// with zero QPC thread-wake jitter AND zero hitch spikes! Fall back to rawCamDt when stale.
 							rawCamDt = std::clamp(static_cast<float>(rawDt), 0.001f, 0.05f);
 							const auto filterQpc = g_lastFilterQpc.load(std::memory_order_relaxed);
 							const float filterDt = g_lastFilterDt.load(std::memory_order_relaxed);
@@ -573,12 +574,15 @@ namespace OSF::Locomotion::Movement
 								: 1.0;
 							if (filterAge >= -0.005 && filterAge <= 0.060 && filterDt > 0.001f && filterDt < 0.08f) {
 								camDt = filterDt;
+								springDt = filterDt;
 							} else {
 								camDt = (rawDt < 0.10) ? g_camDtSmoother.Smooth(static_cast<float>(rawDt)) : rawCamDt;
+								springDt = rawCamDt;
 							}
 						} else {
 							camDt = 0.0f;
 							rawCamDt = 0.0f;
+							springDt = 0.0f;
 						}
 					}
 					g_lastCamQpc = nowQpc.QuadPart;
@@ -795,7 +799,7 @@ namespace OSF::Locomotion::Movement
 						rawPos,
 						postCamWorldYaw,
 						camFollowActive,
-						rawCamDt,
+						springDt,
 						g_cachedFeelProfile.camera,
 						camCrouching,
 						postCamWorldPitch,

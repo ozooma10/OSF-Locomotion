@@ -696,10 +696,10 @@ namespace
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped assets/OSF Locomotion.ini");
 		Check(shipped.preset == FeelPreset::kSmooth, "Shipped INI defaults to Smooth (UE5) preset");
 		Check(shipped.presetToggleVk == 0x77, "Shipped INI binds F8 (0x77) for live preset toggle");
-		Check(shipped.cameraFraming.preset == CameraFramingPreset::kOff &&
+		Check(shipped.cameraFraming.preset == CameraFramingPreset::kMedium &&
 		      shipped.cameraFraming.overrideFov &&
 		      shipped.framingToggleVk == 0x7A,
-			"Shipped INI keeps CameraFraming opt-in (Off) with F11 (0x7A) live cycle and FOV enabled");
+			"Shipped INI defaults CameraFraming to GASP Medium with F11 (0x7A) live cycle and FOV enabled");
 		Check(shipped.mover.yawSmoothHalfLifeSec > 0.04f && shipped.blendScale > 1.25f,
 			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");
 

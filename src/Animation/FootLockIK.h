@@ -307,6 +307,8 @@ namespace OSF::Locomotion::Animation
 			_strideScale = 1.0f;
 			_pelvisDrop = 0.0f;
 			_pelvisDropVel = 0.0f;
+			_strideDirLocal = { 0.0f, 1.0f, 0.0f };
+			_hasStrideDir = false;
 		}
 
 		// Releases active ground locks smoothly (e.g. on clip switch) and blocks mid-stance
@@ -476,16 +478,39 @@ namespace OSF::Locomotion::Animation
 			}
 			_strideScale += (targetStride - _strideScale) * std::min(1.0f, dt * 10.0f);
 
-			// Normalize horizontal stride direction in actor-local space.
-			RigMath::Vec3 strideDir = a_strideDirLocal;
-			strideDir.z = 0.0f;
-			const float dirLen = RigMath::LengthXY(strideDir);
+			// Normalize & smoothly track horizontal stride direction in actor-local space.
+			// Because horizontal stride scaling along d is axis-symmetric (+d and -d define the exact same
+			// compression line: proj(foot, -d)*(-d) == proj(foot, +d)*(+d)), hemisphere-aligning incoming d
+			// to _strideDirLocal guarantees shortest-arc rotation <= 90 deg and zero 1-frame foot snaps!
+			RigMath::Vec3 targetDir = a_strideDirLocal;
+			targetDir.z = 0.0f;
+			const float dirLen = RigMath::LengthXY(targetDir);
 			if (dirLen > 1e-4f) {
-				strideDir.x /= dirLen;
-				strideDir.y /= dirLen;
+				targetDir.x /= dirLen;
+				targetDir.y /= dirLen;
 			} else {
-				strideDir = { 0.0f, 1.0f, 0.0f };
+				targetDir = { 0.0f, 1.0f, 0.0f };
 			}
+			if (!_hasStrideDir) {
+				_strideDirLocal = targetDir;
+				_hasStrideDir = true;
+			} else {
+				if ((targetDir.x * _strideDirLocal.x + targetDir.y * _strideDirLocal.y) < 0.0f) {
+					targetDir.x = -targetDir.x;
+					targetDir.y = -targetDir.y;
+				}
+				const float dirAlpha = Math::ExpAlpha(dt, 0.065f);
+				_strideDirLocal.x += (targetDir.x - _strideDirLocal.x) * dirAlpha;
+				_strideDirLocal.y += (targetDir.y - _strideDirLocal.y) * dirAlpha;
+				const float smLen = RigMath::LengthXY(_strideDirLocal);
+				if (smLen > 1e-4f) {
+					_strideDirLocal.x /= smLen;
+					_strideDirLocal.y /= smLen;
+				} else {
+					_strideDirLocal = targetDir;
+				}
+			}
+			const RigMath::Vec3 strideDir = _strideDirLocal;
 			const bool strideWarpActive = std::abs(_strideScale - 1.0f) > 0.015f;
 
 			// 1. Evaluate initial FK for both legs (reuse caller snapshots when provided).
@@ -885,5 +910,7 @@ namespace OSF::Locomotion::Animation
 		float                    _strideScale = 1.0f;
 		float                    _pelvisDrop = 0.0f;
 		float                    _pelvisDropVel = 0.0f;
+		RigMath::Vec3            _strideDirLocal{ 0.0f, 1.0f, 0.0f };
+		bool                     _hasStrideDir = false;
 	};
 }

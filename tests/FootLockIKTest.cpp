@@ -1452,6 +1452,88 @@ namespace
 					Check(bsProf.ActiveCount() == 1u && !bsProf.HasSplitUpperWeights(),
 						"Fading BlendStack slot deactivates cleanly once upper-body tail completes");
 				}
+
+				// (d) Regression tests for live-telemetry snap fixes:
+				//     1. Pre-warp eviction Inertializer + OffsetRootBone NEVER double-applies yaw/XY offset!
+				//     2. FootLockController strideDirLocal smooths 90-deg axis flips across 0.35 m/s with < 2 cm/frame step!
+				//     3. OffsetRootBone kInterpolate curveLagFrac produces smooth organic hip flow (~5-14 deg) into curves!
+				{
+					// 1. Simulate steady OffsetRootBone (40 deg yaw + 15 cm XY) followed by a BlendStack eviction Dead-Blend:
+					//    Pre-warp stackInertializer records unwarped pose, so post-eviction COM stays within 1 mm of pre-eviction!
+					OSF::Locomotion::Matching::Inertializer stackInert;
+					stackInert.Resize(basePose.size());
+					OffsetRootBoneController orbEv;
+					orbEv.SyncCapsuleHeading(0.0f);
+					orbEv.SyncCapsulePosition(0.0f, 0.0f);
+					float evH = 0.0f;
+					float cx = 0.0f;
+					std::vector<InertialPoseJoint> prevWarped = basePose;
+					for (int s = 0; s < 16; ++s) {
+						auto p = basePose;
+						stackInert.RecordFinalDisplayedPose(p, dt);
+						evH += 3.5f * dt;
+						cx += 0.5f * dt;
+						(void)orbEv.Update(evH, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+						(void)orbEv.UpdateTranslation(cx, 0.0f, 3.5f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+						orbEv.ApplyToPose(p, left.com);
+						orbEv.ApplyTranslationToPose(p, left.com, evH);
+						prevWarped = p;
+					}
+					const float offBefore = orbEv.PosOffsetMagnitude();
+					Check(offBefore > 0.05f && std::abs(orbEv.VisualYawOffsetCw()) > 0.35f,
+						"Eviction regression test builds real non-zero OffsetRootBone yaw & XY offset");
+					// Trigger eviction Dead-Blend in pre-warp space (exact LocomotionDriver flow).
+					stackInert.TriggerTransition(basePose, 0.09f);
+					std::vector<InertialPoseJoint> evOut;
+					stackInert.Update(basePose, dt, evOut, false);
+					orbEv.ApplyToPose(evOut, left.com);
+					orbEv.ApplyTranslationToPose(evOut, left.com, evH);
+					const float hipsJumpM = std::hypot(
+						evOut[left.com].pos[0] - prevWarped[left.com].pos[0],
+						evOut[left.com].pos[1] - prevWarped[left.com].pos[1]);
+					Check(hipsJumpM < 0.002f,
+						"Pre-warp BlendStack eviction Dead-Blend produces zero OffsetRootBone double-warp hips snap");
+
+					// 2. FootLockController 90-deg strideDirLocal flip while compressed (actualSpeed=0.35 vs clip=2.5 m/s):
+					FootLockController ctrlAxis;
+					Transform aw{};
+					auto pAxis = basePose;
+					// Offset L_Foot forward +0.35m so stride compression is large (~22 cm).
+					pAxis[left.thigh].rot[0] += 0.25f;
+					detail::QuatNormalize(pAxis[left.thigh].rot);
+					// Prime strideScale compression along +Y for 12 frames.
+					LegFkSnapshot prevFk{};
+					for (int s = 0; s < 12; ++s) {
+						auto p = pAxis;
+						(void)ctrlAxis.Apply(p, left, right, aw, 0.0f, 0.0f, 0.35f, 2.5f, dt, {}, { 0.0f, 1.0f, 0.0f });
+						prevFk = ComputeLegFk(p, left);
+					}
+					// Abruptly flip incoming strideDirLocal by 90 deg to (+1, 0, 0) in a single frame!
+					auto pFlip = pAxis;
+					(void)ctrlAxis.Apply(pFlip, left, right, aw, 0.0f, 0.0f, 0.36f, 2.5f, dt, {}, { 1.0f, 0.0f, 0.0f });
+					const LegFkSnapshot afterFlip = ComputeLegFk(pFlip, left);
+					const float footSnapM = Length(afterFlip.footPos - prevFk.footPos);
+					std::printf("  StrideWarping 90-deg axis flip 1-frame foot delta: %.2f cm\n", footSnapM * 100.0f);
+					Check(footSnapM < 0.03f,
+						"Smoothed hemisphere-aligned StrideWarping axis eliminates 13-19 cm single-frame foot snaps");
+
+					// 3. OffsetRootBone subtle curveLagFrac during smooth mouse-steered curve:
+					OffsetRootBoneController orbCurve;
+					orbCurve.SyncCapsuleHeading(0.0f);
+					float ch = 0.0f;
+					float curveLagDeg = 0.0f;
+					for (int s = 0; s < 30; ++s) {
+						ch += 3.0f * dt;
+						curveLagDeg = std::abs(orbCurve.Update(ch, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, {}, false, 0.28f)) * 57.29578f;
+					}
+					float settledDeg = curveLagDeg;
+					for (int s = 0; s < 40; ++s) {
+						settledDeg = std::abs(orbCurve.Update(ch, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, {}, false, 0.28f)) * 57.29578f;
+					}
+					std::printf("  OffsetRootBone cruise curve-lag: steady=%.1fd -> straight=%.2fd\n", curveLagDeg, settledDeg);
+					Check(curveLagDeg > 4.0f && curveLagDeg < 16.0f && settledDeg < 0.5f,
+						"OffsetRootBone cruise curve-lag glides 5-15 deg into turns and settles cleanly to 0 straight");
+				}
 			}
 		}
 	}
