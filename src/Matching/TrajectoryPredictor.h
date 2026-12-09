@@ -768,17 +768,35 @@ namespace OSF::Locomotion::Matching
 			// where our feet face (`visualHeadingRad`) and where the camera aims (`a_camYawRad`),
 			// plus a forward lead from live mouse velocity `_smoothedCamYawRateCw`.
 			// Completely immune to Starfield's -27 deg capsule counter-windup AND zero-lag on stop!
+			// Also respects OffsetRootBoneController::kMaxCombatComFromCapRad (+-52 deg around
+			// capsule heading): once visual feet are already pinned against the +-52 deg capsule
+			// envelope with < 17 deg of reachable headroom remaining, never re-trigger Stand_Turn
+			// in an infinite stepping-in-place loop against a stationary off-axis capsule!
+			constexpr float kMaxComFromCap = 0.91f;
+			constexpr float kMinTurnHeadroom = 0.30f;
+			const float offsetWrapped = Math::WrapPi(a_offsetRootYawCw);
+			const float capCamErrCw = Math::WrapPi(a_camYawRad - a_headingRad);
 			const float camErrCw = Math::WrapPi(a_camYawRad - visualHeadingRad);
+			const float camErrSign = (camErrCw >= 0.0f) ? 1.0f : -1.0f;
+			const float wallRoomRad = kMaxComFromCap - (offsetWrapped * camErrSign);
+			const bool  capsuleTurningTowardCam = (_smoothedHeadingYawRateCw * camErrSign) >= 0.35f;
 			float turnInPlaceDeltaCw = 0.0f;
 			if (!isMoving && _speedXY < 0.30f) {
+				const bool hasReachableHeadroom = capsuleTurningTowardCam || (wallRoomRad >= kMinTurnHeadroom);
 				const bool sameDirSpin = (camErrCw * _smoothedCamYawRateCw > 0.0f);
-				const bool triggerTurn =
+				const bool triggerTurn = hasReachableHeadroom && (
 					(std::abs(camErrCw) >= 0.56f) ||
 					(sameDirSpin && std::abs(camErrCw) >= 0.45f && std::abs(_smoothedCamYawRateCw) >= 1.50f) ||
-					(sameDirSpin && std::abs(camErrCw) >= 0.15f && std::abs(_smoothedCamYawRateCw) >= 3.20f);
+					(sameDirSpin && std::abs(camErrCw) >= 0.15f && std::abs(_smoothedCamYawRateCw) >= 3.20f));
 				if (triggerTurn) {
 					const float sameDirLead = sameDirSpin ? (_smoothedCamYawRateCw * 0.28f) : 0.0f;
-					turnInPlaceDeltaCw = std::clamp(camErrCw + sameDirLead, -3.05f, 3.05f);
+					float desiredDelta = camErrCw + sameDirLead;
+					if (!capsuleTurningTowardCam &&
+					    std::abs(capCamErrCw) > kMaxComFromCap &&
+					    std::abs(_smoothedCamYawRateCw) < 0.50f) {
+						desiredDelta = std::copysign(std::min(std::abs(desiredDelta), std::max(0.0f, wallRoomRad)), camErrCw);
+					}
+					turnInPlaceDeltaCw = std::clamp(desiredDelta, -3.05f, 3.05f);
 				}
 			}
 
@@ -848,8 +866,11 @@ namespace OSF::Locomotion::Matching
 				a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
 
 			// 2. Stationary Turn-In-Place vs 8-way camera-facing strafe rollout.
+			// Read turnInPlaceDeltaCw from a_ioQuery (kept in sync with UpdateHistoryStrafe and
+			// honors any caller-side stalled-turn suppression on the exact settle frame).
+			const float tipDeltaCw = a_ioQuery.turnInPlaceDeltaCw;
 			const bool stationaryTurn = !p.isMoving && (_speedXY < 0.30f) &&
-			                            (std::abs(p.turnInPlaceDeltaCw) >= 0.45f);
+			                            (std::abs(tipDeltaCw) >= 0.45f);
 			if (stationaryTurn) {
 				// Past direction at Stand_Turn entry f=0 is straight ahead (0, +1); future curve matches
 				// GASP's authored 045/090/135/180 root rotation (~0.16s exponential rise).
@@ -857,7 +878,7 @@ namespace OSF::Locomotion::Matching
 				a_ioQuery.trajPosXY[0][1] = 0.0f;
 				a_ioQuery.trajDirXY[0][0] = 0.0f;
 				a_ioQuery.trajDirXY[0][1] = 1.0f;
-				const float targetTurnCw = std::clamp(p.turnInPlaceDeltaCw, -3.05f, 3.05f);
+				const float targetTurnCw = std::clamp(tipDeltaCw, -3.05f, 3.05f);
 				for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 					const float t = kTrajOffsetsSec[s];
 					a_ioQuery.trajPosXY[s][0] = 0.0f;

@@ -68,6 +68,12 @@ namespace OSF::Locomotion::Animation
 	class OffsetRootBoneController
 	{
 	public:
+		// Hard capsule-relative COM yaw envelope in Combat Stationary mode (~52 deg):
+		// prevents unholstering or aiming 120-180 deg off-camera from twisting legs backwards
+		// relative to Starfield's upper body. Shared by UpdateCombatStationary,
+		// ClampCombatPelvisTwist, TrajectoryPredictor, and LocomotionDriver.
+		static constexpr float kMaxCombatComFromCapRad = 0.91f;
+
 		struct Config
 		{
 			float maxOffsetTurnRad = 1.35f;           // ~77 deg max visual yaw offset during 180-deg pivots
@@ -271,7 +277,6 @@ namespace OSF::Locomotion::Animation
 			// Hard safety clamp on COM twist |camYaw - visualWorldHeading| <= a_maxWaistTwistRad,
 			// plus a hard capsule-relative envelope (<= 52 deg) so unholstering from 120-180 deg
 			// off-camera can NEVER spin legs backwards or stretch torso skinning!
-			constexpr float kMaxComFromCap = 0.91f;
 			const float visHeading = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw);
 			const float camErrCw = warp_detail::WrapPi(a_camYawRad - visHeading);
 			const float maxTwist = std::clamp(a_maxWaistTwistRad, 0.70f, 1.55f);
@@ -279,7 +284,7 @@ namespace OSF::Locomotion::Animation
 				const float excess = camErrCw - std::copysign(maxTwist, camErrCw);
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
 			}
-			_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -kMaxComFromCap, kMaxComFromCap);
+			_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -kMaxCombatComFromCapRad, kMaxCombatComFromCapRad);
 			return _visualYawOffsetCw;
 		}
 
@@ -304,7 +309,7 @@ namespace OSF::Locomotion::Animation
 			}
 			// Hard capsule-relative pelvis guard: never let real pelvis spin > 52 deg (0.91 rad) away
 			// from Starfield's capsule/upper-body heading even if camera lags 120-180 deg off-axis!
-			const float maxCapTwist = std::max(maxTwist, 0.91f);
+			const float maxCapTwist = std::max(maxTwist, kMaxCombatComFromCapRad);
 			const float capRelPelvisCw = warp_detail::WrapPi(_visualYawOffsetCw + a_clipHipsYawCw);
 			if (std::abs(capRelPelvisCw) > maxCapTwist) {
 				const float capExcess = capRelPelvisCw - std::copysign(maxCapTwist, capRelPelvisCw);

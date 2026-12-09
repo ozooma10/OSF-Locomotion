@@ -141,6 +141,45 @@ namespace OSF::Locomotion::Movement
 		a_state.currentYaw = camWorldYaw;
 	}
 
+	// Stationary weapon-drawn ADS / weapon-draw heading catch-up (Starfield 1.16.244.0):
+	// While aiming (IronSights) or drawing a weapon (weaponState == 2), Starfield's
+	// ShouldTurnWithCamera() returns true every frame so ApplyMovement discards Havok's
+	// Turn-In-Place root rotation and uses ONLY FilterMovementData::outData.angVelZ.
+	// However, FilterMovementData scales its (currentYaw - heading) catch-up term by
+	// min(Actor::GetSpeed() / fSpeedNeededForMaxTurnOnSpotRotationPerFrame, 1.0) == 0.0
+	// at standstill, leaving player->data.angle.z permanently frozen behind cameraYaw if
+	// the player drew/aimed while facing away from the camera (e.g. exiting 360 mode) or
+	// pressed ADS mid-turn. Adding smooth catch-up angular velocity aligns the player cleanly
+	// toward cameraYaw without disturbing normal aligned mouse aiming.
+	[[nodiscard]] inline float ComputeCombatStationaryAimAngVel(
+		float a_camWorldYawRad,
+		float a_actorHeadingRad,
+		float a_vanillaAngVelZ,
+		float a_dt,
+		bool  a_isAimingOrDrawing,
+		bool  a_isFreeOrbiting,
+		float a_inputMag,
+		float a_speedMps) noexcept
+	{
+		if (!a_isAimingOrDrawing || a_isFreeOrbiting || a_inputMag > 0.08f || a_speedMps >= 1.25f ||
+		    !std::isfinite(a_camWorldYawRad) || !std::isfinite(a_actorHeadingRad) ||
+		    !std::isfinite(a_vanillaAngVelZ) || !std::isfinite(a_dt) || a_dt <= 1e-4f) {
+			return a_vanillaAngVelZ;
+		}
+		const float rawYawErr = WrapPi(a_camWorldYawRad - a_actorHeadingRad);
+		const float errSign = (rawYawErr >= 0.0f) ? 1.0f : -1.0f;
+		const float sameDirVanillaStep = std::max(0.0f, a_vanillaAngVelZ * a_dt * errSign);
+		const float uncoveredErr = std::abs(rawYawErr) - sameDirVanillaStep;
+		const float deadband = (std::abs(a_vanillaAngVelZ) < 0.25f) ? 0.035f : 0.18f;
+		if (uncoveredErr <= deadband) {
+			return a_vanillaAngVelZ;
+		}
+		constexpr float kMaxAimCatchUpRate = 8.0f;
+		const float maxNoOvershoot = uncoveredErr / std::max(a_dt, 0.004f);
+		const float catchUpMag = std::min({ uncoveredErr * 8.5f, kMaxAimCatchUpRate, maxNoOvershoot });
+		return a_vanillaAngVelZ + std::copysign(catchUpMag, rawYawErr);
+	}
+
 	// Normalizes Starfield's live SpeedMult ActorValue (base 100.0 = 1.0x; Amp +35 -> 135.0 = 1.35x;
 	// slowed 50.0 -> 0.50x) into a safe locomotion speed multiplier. Also tolerates 1.0-based mods.
 	[[nodiscard]] inline float NormalizeSpeedMult(

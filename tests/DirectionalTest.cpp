@@ -2198,6 +2198,86 @@ namespace
 				"DisarmScreenSpaceFreeRotation resolves freeRotX world yaw cleanly");
 		}
 	}
+
+	void TestCombatStationaryAimHeadingCatchUp()
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Exact locomotion_20261209_054300.csv scenario: stationary ADS with weapon drawn while
+		//    actor heading (0.1425 rad) lags camera yaw (3.6667 rad) by -2.759 rad (-158 deg) and
+		//    Starfield's speed-scaled FilterMovementData outputs vanillaAngVelZ == 0.0.
+		{
+			const float camYaw = 3.6667f;
+			float heading = 0.1425f;
+			const float initAngVel = ComputeCombatStationaryAimAngVel(
+				camYaw, heading, 0.0f, dt,
+				/*a_isAimingOrDrawing=*/true, /*a_isFreeOrbiting=*/false, 0.0f, 0.0f);
+			Check(initAngVel < -7.5f && initAngVel >= -8.01f,
+				"Stationary off-axis ADS emits strong shortest-arc CCW catch-up angVelZ (-8 rad/s)");
+
+			bool overshot = false;
+			float prevAbsErr = std::abs(WrapPi(camYaw - heading));
+			for (int i = 0; i < 60; ++i) {
+				const float w = ComputeCombatStationaryAimAngVel(
+					camYaw, heading, 0.0f, dt, true, false, 0.0f, 0.0f);
+				heading = Wrap2Pi(heading + w * dt);
+				const float err = WrapPi(camYaw - heading);
+				if (err > 0.01f) {
+					overshot = true;
+				}
+				Check(std::abs(err) <= prevAbsErr + 1e-5f,
+					"Stationary ADS heading catch-up converges monotonically without oscillation");
+				prevAbsErr = std::abs(err);
+			}
+			Check(!overshot, "Stationary ADS heading catch-up never overshoots camera yaw");
+			Check(std::abs(WrapPi(camYaw - heading)) <= 0.04f,
+				"Stationary ADS heading converges within ~2 deg of camera yaw in < 1.0 s");
+		}
+
+		// 2. Seam-wrapping CW catch-up across 2*pi -> 0 boundary.
+		{
+			const float camYaw = 1.20f;
+			float heading = 5.40f;  // err = WrapPi(1.20 - 5.40) = +2.083 rad CW
+			for (int i = 0; i < 50; ++i) {
+				const float w = ComputeCombatStationaryAimAngVel(
+					camYaw, heading, 0.0f, dt, true, false, 0.0f, 0.0f);
+				heading = Wrap2Pi(heading + w * dt);
+			}
+			Check(std::abs(WrapPi(camYaw - heading)) <= 0.04f,
+				"Stationary ADS catch-up wraps cleanly across the 0 / 2*pi seam");
+		}
+
+		// 3. Normal aligned mouse aiming & fast flicks: must NOT double-count vanillaAngVelZ.
+		{
+			const float stillInsideDeadband = ComputeCombatStationaryAimAngVel(
+				1.02f, 1.00f, 0.0f, dt, true, false, 0.0f, 0.0f);
+			Check(stillInsideDeadband == 0.0f,
+				"Stationary ADS within 2 deg deadband leaves vanillaAngVelZ untouched");
+
+			const float movingInsideDeadband = ComputeCombatStationaryAimAngVel(
+				1.12f, 1.00f, 2.5f, dt, true, false, 0.0f, 0.0f);
+			Check(std::abs(movingInsideDeadband - 2.5f) < 1e-5f,
+				"Active mouse pan within moving deadband passes through exact vanillaAngVelZ");
+
+			const float fastFlickAlreadyCovered = ComputeCombatStationaryAimAngVel(
+				1.30f, 1.00f, 20.0f, dt, true, false, 0.0f, 0.0f);
+			Check(std::abs(fastFlickAlreadyCovered - 20.0f) < 1e-5f,
+				"Fast 1-frame mouse flick already covered by vanillaAngVelZ*dt adds zero extra velocity");
+		}
+
+		// 4. Bypass/yield gates: hipfire idle, free-orbit, moving input, or running speed.
+		{
+			constexpr float kVanilla = 0.75f;
+			Check(ComputeCombatStationaryAimAngVel(3.0f, 0.0f, kVanilla, dt, false, false, 0.0f, 0.0f) == kVanilla,
+				"Non-aiming/non-drawing combat idle leaves vanillaAngVelZ untouched");
+			Check(ComputeCombatStationaryAimAngVel(3.0f, 0.0f, kVanilla, dt, true, true, 0.0f, 0.0f) == kVanilla,
+				"Free-orbit / vanity camera leaves vanillaAngVelZ untouched");
+			Check(ComputeCombatStationaryAimAngVel(3.0f, 0.0f, kVanilla, dt, true, false, 0.5f, 0.0f) == kVanilla,
+				"Active WASD/stick movement input leaves vanillaAngVelZ untouched");
+			Check(ComputeCombatStationaryAimAngVel(3.0f, 0.0f, kVanilla, dt, true, false, 0.0f, 1.5f) == kVanilla,
+				"Moving capsule speed >= 1.25 m/s leaves vanillaAngVelZ untouched");
+		}
+	}
 }
 
 int main()
@@ -2221,6 +2301,7 @@ int main()
 	TestSignedArmCarriageAndAntiClipFloor();
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
+	TestCombatStationaryAimHeadingCatchUp();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

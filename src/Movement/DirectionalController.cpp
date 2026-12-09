@@ -225,6 +225,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_combatSmoothActive{ false };
+		std::atomic_bool   g_combatAimCatchUpActive{ false };
 		std::atomic_bool   g_thirdPersonStateDirty{ false };
 		std::atomic_bool   g_scannerOpen{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
@@ -453,6 +454,7 @@ namespace OSF::Locomotion::Movement
 		{
 			g_active.store(false, std::memory_order_relaxed);
 			g_combatSmoothActive.store(false, std::memory_order_relaxed);
+			g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 			g_inReversalBrake.store(false, std::memory_order_relaxed);
 			g_inReversalPivot.store(false, std::memory_order_relaxed);
 			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
@@ -629,13 +631,15 @@ namespace OSF::Locomotion::Movement
 			bool isSittingOrSleeping = false;
 			bool isSprintingNow = false;
 			bool weaponDrawn = false;
+			std::uint8_t weaponState = 0u;
 			if (player) {
 				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
 				const auto  rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
 				isSprintingNow = (((rawState1 >> 8) & 1u) != 0u);
 				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
 				const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
-				weaponDrawn = ((rawWeapon & 0x7u) != 0u);
+				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+				weaponDrawn = (weaponState != 0u);
 			}
 
 			auto*       tpCamNode = *reinterpret_cast<RE::NiAVObject* const*>(bytes + kTpCameraNodeOffset);
@@ -926,7 +930,16 @@ namespace OSF::Locomotion::Movement
 				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 				g_hasCamWorldYaw.store(true, std::memory_order_release);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
-				g_cameraFreeOrbiting.store((freeRotEnabled != 0u) || (postVanityBlend >= 0.01f), std::memory_order_relaxed);
+				const bool  postFreeOrbit = (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
+				const bool  postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u);
+				g_cameraFreeOrbiting.store(postFreeOrbit, std::memory_order_relaxed);
+				const bool  aimCatchUpNow =
+					!activeNow && masterEnabled && weaponDrawn && !paused && !osfBlocksCamera &&
+					!isSittingOrSleeping && !postFreeOrbit && (postIsAiming || weaponState == 2u) &&
+					(combatLocomotionEnabled || enabledNow);
+				g_combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
+			} else {
+				g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 			}
 
 			// Pass B (post-collision): UE 5.8 GASP-style third-person camera follow, Pull=10 wall ease-out &
@@ -1199,7 +1212,8 @@ namespace OSF::Locomotion::Movement
 
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			if (!a_thisPlus6A0 || !a_outData || (!holsteredActive && !combatSmoothActive) || !IsInThirdPersonCameraNow()) {
+			const bool aimCatchUpActive = !holsteredActive && g_combatAimCatchUpActive.load(std::memory_order_relaxed);
+			if (!a_thisPlus6A0 || !a_outData || (!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !IsInThirdPersonCameraNow()) {
 				return;
 			}
 			if (a_dt <= 1e-4f || a_dt >= 0.25f) {
@@ -1248,6 +1262,21 @@ namespace OSF::Locomotion::Movement
 
 			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 			                            IsExternalMovementYielded();
+			if (!holsteredActive && !combatSmoothActive) {
+				if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
+					auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
+					*angVelZPtr = ComputeCombatStationaryAimAngVel(
+						camWorldYaw,
+						actorHeading,
+						*angVelZPtr,
+						a_dt,
+						/*a_isAimingOrDrawing=*/true,
+						g_cameraFreeOrbiting.load(std::memory_order_relaxed),
+						inputMag,
+						std::hypot(measuredVx, measuredVy));
+				}
+				return;
+			}
 			const bool smoothAllowed =
 				!osfDecision.blocksLocomotion &&
 				!nativeOverride &&
@@ -1386,6 +1415,17 @@ namespace OSF::Locomotion::Movement
 
 			if (holsteredActive && !nativeOverride) {
 				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
+			} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
+				auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
+				*angVelZPtr = ComputeCombatStationaryAimAngVel(
+					camWorldYaw,
+					actorHeading,
+					*angVelZPtr,
+					a_dt,
+					/*a_isAimingOrDrawing=*/true,
+					g_cameraFreeOrbiting.load(std::memory_order_relaxed),
+					inputMag,
+					std::hypot(measuredVx, measuredVy));
 			}
 
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
@@ -1855,6 +1895,7 @@ namespace OSF::Locomotion::Movement
 				g_thirdPersonStateDirty.load(std::memory_order_acquire) ||
 				g_active.load(std::memory_order_relaxed) ||
 				g_combatSmoothActive.load(std::memory_order_relaxed) ||
+				g_combatAimCatchUpActive.load(std::memory_order_relaxed) ||
 				g_fovOverrideOwnedAtomic.load(std::memory_order_relaxed);
 			if (needsDisarm) {
 				void* tpState = cam ? cam->cameraStates[RE::CameraState::kThirdPerson] : nullptr;
@@ -1899,6 +1940,7 @@ namespace OSF::Locomotion::Movement
 		g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		g_active.store(false, std::memory_order_relaxed);
 		g_combatSmoothActive.store(false, std::memory_order_relaxed);
+		g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 		g_scannerOpen.store(false, std::memory_order_relaxed);
 		g_osfMovementLocked.store(false, std::memory_order_relaxed);
 		g_nativeMovementOverride.store(false, std::memory_order_relaxed);

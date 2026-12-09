@@ -303,6 +303,11 @@ namespace OSF::Locomotion::Animation
 		bool          prevStrafeCut90 = false;
 		bool          prevIsMoving = false;
 		bool          loggedCombatEntry = false;
+		bool          standTurnStalled = false;
+		float         standTurnStartHeading = 0.0f;
+		float         standTurnStartVisualHeading = 0.0f;
+		float         standTurnStallHeading = 0.0f;
+		float         standTurnStallCamYaw = 0.0f;
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
 		struct ZSample
@@ -1100,6 +1105,7 @@ namespace OSF::Locomotion::Animation
 			prevStrafeReversal = false;
 			prevStrafeCut90 = false;
 			prevIsMoving = false;
+			standTurnStalled = false;
 			ComputeLiveFootFeatures(a_modelNode, a_ctx, a_dt, a_query);
 			offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 			offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
@@ -1458,19 +1464,44 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 
+				if (!a_combatMode || entering || hasMoveIntent || a_query.actualSpeedXY >= 0.30f) {
+					standTurnStalled = false;
+				} else if (standTurnStalled) {
+					if (std::abs(Math::WrapPi(a_ctx.headingRad - standTurnStallHeading)) >= 0.12f ||
+					    std::abs(Math::WrapPi(a_ctx.cameraYawRad - standTurnStallCamYaw)) >= 0.20f) {
+						standTurnStalled = false;
+					}
+				}
+
 				const bool curIsStandTurn = curClipPtr && curClipPtr->isStandTurn;
 				const std::int32_t curStandTurnSettle = (curIsStandTurn && curClipPtr->standTurnSettleFrame > 0u)
 					? static_cast<std::int32_t>(curClipPtr->standTurnSettleFrame)
 					: 24;
 				const bool standTurnSettled = a_combatMode && curIsStandTurn && (curLocalFrame >= curStandTurnSettle);
-				const bool standTurnRevCancel = a_combatMode && curIsStandTurn && !hasMoveIntent &&
+				if (standTurnSettled && !hasMoveIntent && a_query.actualSpeedXY < 0.30f) {
+					// Belt-and-suspenders stall guard: if a completed Stand_Turn made < ~8 deg of real
+					// visual heading progress AND capsule heading stayed stationary (e.g. pinned against
+					// the +-52 deg capsule envelope by an off-axis frozen heading), settle into Idle
+					// instead of re-chaining Stand_Turn in place!
+					const float turnCapDelta = std::abs(Math::WrapPi(a_ctx.headingRad - standTurnStartHeading));
+					const float turnVisDelta = std::abs(Math::WrapPi(a_preVisualHeading - standTurnStartVisualHeading));
+					if (turnCapDelta < 0.12f && turnVisDelta < 0.15f) {
+						standTurnStalled = true;
+						standTurnStallHeading = a_ctx.headingRad;
+						standTurnStallCamYaw = a_ctx.cameraYawRad;
+					}
+				}
+				if (standTurnStalled) {
+					a_query.turnInPlaceDeltaCw = 0.0f;
+				}
+				const bool standTurnRevCancel = a_combatMode && curIsStandTurn && !hasMoveIntent && !standTurnStalled &&
 				                                (std::abs(a_query.camErrCw) >= 0.66f) &&
 				                                (curClipPtr->turnDir != 0) &&
 				                                (((a_query.camErrCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
 				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && !hasMoveIntent &&
 				                                   (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafeStopSettleFrame(*curClipPtr)));
 				const bool wantStandTurn = a_combatMode && !hasMoveIntent && (a_query.actualSpeedXY < 0.30f) &&
-				                           !curIsStandTurn && !curIsActiveStopSettle &&
+				                           !curIsStandTurn && !curIsActiveStopSettle && !standTurnStalled &&
 				                           (std::abs(a_query.turnInPlaceDeltaCw) >= 0.45f);
 				const bool curCommittedStrafePivot = a_combatMode && curClipPtr &&
 				                                     (curClipPtr->isPivot || curClipPtr->isBoxCut) && hasMoveIntent &&
@@ -1535,6 +1566,10 @@ namespace OSF::Locomotion::Animation
 						localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
 						lastSwitchSec = a_ctx.nowSec;
 						switchedClip = true;
+						if (nextClip.isStandTurn) {
+							standTurnStartHeading = a_ctx.headingRad;
+							standTurnStartVisualHeading = a_preVisualHeading;
+						}
 
 						float blendDur = a_combatMode ? 0.20f : 0.27f;
 						if (entering) {
@@ -1790,7 +1825,16 @@ namespace OSF::Locomotion::Animation
 					static_cast<int>(std::lround(localTimeSec * activeClip.fps)),
 					0, static_cast<int>(activeClip.frameCount) - 1));
 				const float remClipCw = -db.frameRemainingYawCcw[activeClip.startFrameIndex + curF];
-				const float remCamCw = Math::WrapPi(a_ctx.cameraYawRad - a_preVisualHeading);
+				const float capCamErr = Math::WrapPi(a_ctx.cameraYawRad - a_ctx.headingRad);
+				const float targetYaw = (std::abs(capCamErr) > OffsetRootBoneController::kMaxCombatComFromCapRad &&
+				                         std::abs(a_query.headingYawRateCw) < 0.50f &&
+				                         std::abs(a_query.camYawRateCw) < 0.50f)
+					? Math::Wrap2Pi(a_ctx.headingRad + std::clamp(
+						capCamErr,
+						-OffsetRootBoneController::kMaxCombatComFromCapRad,
+						OffsetRootBoneController::kMaxCombatComFromCapRad))
+					: a_ctx.cameraYawRad;
+				const float remCamCw = Math::WrapPi(targetYaw - a_preVisualHeading);
 				if (std::abs(remClipCw) > 0.08f) {
 					if (remCamCw * remClipCw > 0.0f) {
 						standTurnYawScale = std::clamp(remCamCw / remClipCw, 0.65f, 1.30f);
@@ -2975,6 +3019,7 @@ namespace OSF::Locomotion::Animation
 		_impl->prevStrafeCut90 = false;
 		_impl->prevIsMoving = false;
 		_impl->loggedCombatEntry = false;
+		_impl->standTurnStalled = false;
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
 		_impl->hasEngineFrameStamp = false;
@@ -3173,6 +3218,7 @@ namespace OSF::Locomotion::Animation
 				_impl->lastSwitchSec = -1.0;
 				_impl->prevStrafeReversal = false;
 				_impl->prevStrafeCut90 = false;
+				_impl->standTurnStalled = false;
 			}
 
 			const bool inReversalPivot = !combatMode && dirCtrl.InReversalPivot();

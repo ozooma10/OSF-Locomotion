@@ -4,6 +4,7 @@
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
+#include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
 
 #include <cmath>
@@ -826,6 +827,126 @@ namespace
 				}
 				Check(std::abs(orbUnholster.VisualYawOffsetCw()) < 0.02f,
 					"Combat free-orbit / vanity camera decays OffsetRootBone cleanly back to 0 deg square with upper body");
+			}
+
+			// 9g. Frozen Off-Axis Stationary Aiming (Regression for locomotion_20261209_054300.csv!):
+			//     Even if capsule heading (0.1425 rad) stays frozen -158 deg behind camera yaw (3.6667 rad)
+			//     with speed == 0 and move == 0, Stand_Turn MUST NEVER infinitely loop against the +-0.91 rad
+			//     capsule envelope — it takes at most one step to the envelope, settles into Stand_Idle_Loop,
+			//     and stays idle until the capsule actually rotates toward camera yaw.
+			{
+				pred.Reset();
+				OffsetRootBoneController stallOrb;
+				stallOrb.Reset();
+				float sCapH = 0.1425f;
+				const float sCamY = 3.6667f;
+				stallOrb.SyncCapsuleHeading(sCapH);
+				double st = 0.0;
+				std::int32_t sCurC = 0;  // Stand_Idle_Loop
+				float sCurF = 0.0f;
+				int standTurnEntries = 0;
+				bool idleByFrame60 = false;
+				int idleAfterFrame60 = 0;
+
+				for (int i = 0; i < 240; ++i) {
+					const float preOff = stallOrb.AbsorbedYawOffsetCw(sCapH);
+					const float preVisH = Math::Wrap2Pi(sCapH + preOff);
+					pred.UpdateAndPredictStrafe(st, 0.0f, 0.0f, sCapH, sCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+
+					const auto& cEntry = db.clips[sCurC];
+					if (cEntry.isStandTurn) {
+						sCurF += dt * cEntry.fps;
+					} else {
+						sCurF = std::fmod(sCurF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount));
+					}
+
+					const bool settled = cEntry.isStandTurn && (static_cast<std::uint32_t>(sCurF) >= cEntry.standTurnSettleFrame);
+					const bool wantTurn = !cEntry.isStandTurn && (std::abs(q.turnInPlaceDeltaCw) >= 0.45f);
+					if (settled || wantTurn || (i % 5 == 0)) {
+						const auto stepR = MotionMatcher::SearchStrafe(db, q, sCurC, static_cast<std::int32_t>(sCurF), settled || wantTurn);
+						if (stepR.switched) {
+							if (db.clips[stepR.clipIndex].isStandTurn) {
+								++standTurnEntries;
+							}
+							sCurC = stepR.clipIndex;
+							sCurF = static_cast<float>(stepR.localFrame);
+						}
+					}
+
+					const auto& postClip = db.clips[sCurC];
+					float effYawCcw = 0.0f;
+					if (postClip.isStandTurn) {
+						const std::uint32_t fIdx = static_cast<std::uint32_t>(
+							std::clamp<int>(static_cast<int>(std::lround(sCurF)), 0, static_cast<int>(postClip.frameCount) - 1));
+						effYawCcw = db.frames[postClip.startFrameIndex + fIdx].rootYawRate;
+					}
+					(void)preVisH;
+					stallOrb.UpdateCombatStationary(sCapH, sCamY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt);
+					stallOrb.ClampCombatPelvisTwist(sCapH, sCamY, 0.0f, 0.84f);
+
+					if (i == 60) {
+						idleByFrame60 = (db.clips[sCurC].gait == ClipGait::kIdle);
+					}
+					if (i >= 60 && db.clips[sCurC].gait == ClipGait::kIdle) {
+						++idleAfterFrame60;
+					}
+					st += dt;
+				}
+				Check(standTurnEntries <= 1,
+					"Frozen off-axis ADS heading (-158 deg) triggers at most 1 Stand_Turn and NEVER loops infinitely");
+				Check(idleByFrame60 && idleAfterFrame60 == 180,
+					"Frozen off-axis ADS heading settles into Stand_Idle_Loop by 1.0 s and remains idle for full 3 s");
+
+				// Once capsule heading catches up to camera yaw (via ComputeCombatStationaryAimAngVel),
+				// feet smoothly align to camera yaw and finish squared in Stand_Idle_Loop.
+				for (int i = 0; i < 120; ++i) {
+					const float w = Movement::ComputeCombatStationaryAimAngVel(
+						sCamY, sCapH, 0.0f, dt, true, false, 0.0f, 0.0f);
+					sCapH = Math::Wrap2Pi(sCapH + w * dt);
+					const float preOff = stallOrb.AbsorbedYawOffsetCw(sCapH);
+					pred.UpdateAndPredictStrafe(st, 0.0f, 0.0f, sCapH, sCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+
+					const auto& cEntry = db.clips[sCurC];
+					if (cEntry.isStandTurn) {
+						sCurF += dt * cEntry.fps;
+					} else {
+						sCurF = std::fmod(sCurF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount));
+					}
+					const bool settled = cEntry.isStandTurn && (static_cast<std::uint32_t>(sCurF) >= cEntry.standTurnSettleFrame);
+					const bool wantTurn = !cEntry.isStandTurn && (std::abs(q.turnInPlaceDeltaCw) >= 0.45f);
+					if (settled || wantTurn || (i % 5 == 0)) {
+						const auto stepR = MotionMatcher::SearchStrafe(db, q, sCurC, static_cast<std::int32_t>(sCurF), settled || wantTurn);
+						if (stepR.switched) {
+							sCurC = stepR.clipIndex;
+							sCurF = static_cast<float>(stepR.localFrame);
+						}
+					}
+					const auto& postClip = db.clips[sCurC];
+					float effYawCcw = 0.0f;
+					if (postClip.isStandTurn) {
+						const std::uint32_t fIdx = static_cast<std::uint32_t>(
+							std::clamp<int>(static_cast<int>(std::lround(sCurF)), 0, static_cast<int>(postClip.frameCount) - 1));
+						effYawCcw = db.frames[postClip.startFrameIndex + fIdx].rootYawRate;
+					}
+					stallOrb.UpdateCombatStationary(sCapH, sCamY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt);
+					st += dt;
+				}
+				Check(db.clips[sCurC].gait == ClipGait::kIdle &&
+				      std::abs(Math::WrapPi(sCamY - stallOrb.VisualWorldHeading(sCapH))) < 0.08f,
+					"After stationary ADS heading catch-up, visual feet align cleanly to camera yaw in Stand_Idle_Loop");
+
+				// PredictFutureStrafe honors caller-zeroed turnInPlaceDeltaCw on the exact settle frame
+				// (belt-and-suspenders stalled-turn guard in LocomotionDriver).
+				pred.Reset();
+				QueryFeatures qStall{};
+				pred.UpdateHistoryStrafe(0.0, 0.0f, 0.0f, 0.0f, 1.40f, 0.0f, 0.0f, false, false, qStall, {}, false, true, 0.0f, 0.0f);
+				Check(std::abs(qStall.turnInPlaceDeltaCw) >= 0.45f,
+					"Unclamped off-axis standing query requests Stand_Turn before stall suppression");
+				qStall.turnInPlaceDeltaCw = 0.0f;
+				pred.PredictFutureStrafe(qStall);
+				const auto rSuppress = MotionMatcher::SearchStrafe(db, qStall, 8, 24, true);
+				Check(db.clips[rSuppress.clipIndex].gait == ClipGait::kIdle,
+					"Zeroing q.turnInPlaceDeltaCw before PredictFutureStrafe settles Stand_Turn cleanly into Idle");
 			}
 		}
 
