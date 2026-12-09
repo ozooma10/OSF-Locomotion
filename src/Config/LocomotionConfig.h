@@ -67,7 +67,10 @@ namespace OSF::Locomotion::Config
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		float                                           blendScale = 1.00f;
-		std::int32_t                                    presetToggleVk = 0x77;    // F8 (0 = disabled)
+		std::int32_t                                    locomotionToggleVk = 0x75; // F6 (0 = disabled)
+		std::int32_t                                    recordToggleVk = 0x76;     // F7 (0 = disabled)
+		std::int32_t                                    markerVk = 0x77;           // F8 while recording (0 = disabled)
+		std::int32_t                                    presetToggleVk = 0x77;     // F8 (0 = disabled)
 		bool                                            footstepAudioBridge = true;
 		std::int32_t                                    footstepToggleVk = 0x79;  // F10 (0 = disabled)
 		std::int32_t                                    framingToggleVk = 0;      // 0 = disabled by default
@@ -286,6 +289,9 @@ namespace OSF::Locomotion::Config
 		bool scannerCameraFacing = false;
 		float walkSpeedMps = 1.70f;
 		float armCarriageDeg = 0.0f;
+		std::int32_t locoToggleVk = 0x75;
+		std::int32_t recordVk = 0x76;
+		std::int32_t markerVk = 0x77;
 		std::int32_t toggleVk = 0x77;
 		bool footstepBridge = true;
 		std::int32_t footstepVk = 0x79;
@@ -371,6 +377,21 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseFloat(a_v, f)) {
 						armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 					}
+				} else if (a_k == "locomotiontogglekey") {
+					std::int32_t vk = 0;
+					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+						locoToggleVk = vk;
+					}
+				} else if (a_k == "telemetryrecordkey") {
+					std::int32_t vk = 0;
+					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+						recordVk = vk;
+					}
+				} else if (a_k == "telemetrymarkerkey") {
+					std::int32_t vk = 0;
+					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+						markerVk = vk;
+					}
 				} else if (a_k == "presettogglekey") {
 					std::int32_t vk = 0;
 					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
@@ -444,6 +465,9 @@ namespace OSF::Locomotion::Config
 		prof.scannerCameraFacing = scannerCameraFacing;
 		prof.walkSpeedMps = walkSpeedMps;
 		prof.armCarriageDeg = armCarriageDeg;
+		prof.locomotionToggleVk = locoToggleVk;
+		prof.recordToggleVk = recordVk;
+		prof.markerVk = markerVk;
 		prof.presetToggleVk = toggleVk;
 		prof.footstepAudioBridge = footstepBridge;
 		prof.footstepToggleVk = footstepVk;
@@ -575,6 +599,9 @@ namespace OSF::Locomotion::Config
 			const bool found = LoadFromFile(a_path, loaded);
 			std::scoped_lock l{ _lock };
 			_profile = loaded;
+			_baseLocomotionToggleVk = loaded.locomotionToggleVk;
+			_baseRecordToggleVk = loaded.recordToggleVk;
+			_baseMarkerVk = loaded.markerVk;
 			_baseToggleVk = loaded.presetToggleVk;
 			_baseFootstepToggleVk = loaded.footstepToggleVk;
 			_baseFramingToggleVk = loaded.framingToggleVk;
@@ -776,6 +803,9 @@ namespace OSF::Locomotion::Config
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.SyncTrajectoryFromMover();
+			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
+			_profile.recordToggleVk = _baseRecordToggleVk;
+			_profile.markerVk = _baseMarkerVk;
 			_profile.presetToggleVk = _baseToggleVk;
 			_profile.footstepAudioBridge = keepFootstep;
 			_profile.footstepToggleVk = _baseFootstepToggleVk;
@@ -812,6 +842,9 @@ namespace OSF::Locomotion::Config
 		mutable std::mutex         _lock;
 		std::atomic<std::uint32_t> _version{ 1u };
 		FeelProfile                _profile;
+		std::int32_t               _baseLocomotionToggleVk = 0x75;
+		std::int32_t               _baseRecordToggleVk = 0x76;
+		std::int32_t               _baseMarkerVk = 0x77;
 		std::int32_t               _baseToggleVk = 0x77;
 		std::int32_t               _baseFootstepToggleVk = 0x79;
 		std::int32_t               _baseFramingToggleVk = 0;

@@ -48,6 +48,9 @@ namespace OSF::Locomotion::Input
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
 		std::atomic<std::uint32_t> g_markerId{ 0 };
+		std::atomic<std::int32_t>  g_locoToggleVk{ kVkF6 };
+		std::atomic<std::int32_t>  g_recordToggleVk{ kVkF7 };
+		std::atomic<std::int32_t>  g_markerVk{ kVkF8 };
 		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
 		std::atomic<std::int32_t>  g_footstepToggleVk{ kVkF10 };
 		std::atomic<std::int32_t>  g_framingToggleVk{ 0 };
@@ -237,43 +240,35 @@ namespace OSF::Locomotion::Input
 						}
 					}
 
-					if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
-						switch (btn->idCode) {
-						case kVkF6:
-							if (pressEdge) toggleLoco = true;
-							break;
-						case kVkF7:
-							if (pressEdge) toggleRecord = true;
-							break;
-						case kVkF8:
-							if (pressEdge) {
-								const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
-								const bool recording = Telemetry::TelemetryObserver::GetSingleton().IsRecording();
-								if (recording || presetVk != kVkF8) {
-									if (recording) {
-										newMarker = g_markerId.fetch_add(1, std::memory_order_relaxed) + 1;
-										bumpedMarker = true;
-									}
-								}
-							}
-							break;
-						default:
-							break;
+					if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard && pressEdge) {
+						const auto locoVk = g_locoToggleVk.load(std::memory_order_relaxed);
+						if (locoVk > 0 && btn->idCode == locoVk) {
+							toggleLoco = true;
+						}
+						const auto recordVk = g_recordToggleVk.load(std::memory_order_relaxed);
+						if (recordVk > 0 && btn->idCode == recordVk) {
+							toggleRecord = true;
+						}
+						const auto markerVk = g_markerVk.load(std::memory_order_relaxed);
+						if (markerVk > 0 && btn->idCode == markerVk &&
+						    Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+							newMarker = g_markerId.fetch_add(1, std::memory_order_relaxed) + 1;
+							bumpedMarker = true;
 						}
 						const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
-						if (pressEdge && presetVk > 0 && btn->idCode == presetVk && !bumpedMarker) {
+						if (presetVk > 0 && btn->idCode == presetVk && !bumpedMarker) {
 							togglePreset = true;
 						}
 						const auto footstepVk = g_footstepToggleVk.load(std::memory_order_relaxed);
-						if (pressEdge && footstepVk > 0 && btn->idCode == footstepVk) {
+						if (footstepVk > 0 && btn->idCode == footstepVk) {
 							toggleFootstep = true;
 						}
 						const auto framingVk = g_framingToggleVk.load(std::memory_order_relaxed);
-						if (pressEdge && framingVk > 0 && btn->idCode == framingVk) {
+						if (framingVk > 0 && btn->idCode == framingVk) {
 							toggleFraming = true;
 						}
 						const auto shoulderVk = g_shoulderSwapVk.load(std::memory_order_relaxed);
-						if (pressEdge && shoulderVk > 0 && btn->idCode == shoulderVk) {
+						if (shoulderVk > 0 && btn->idCode == shoulderVk) {
 							swapShoulder = true;
 						}
 					}
@@ -403,20 +398,23 @@ namespace OSF::Locomotion::Input
 		return true;
 	}
 
-	void InputObserver::SetToggleLocomotionCallback(std::function<void()> a_cb)
+	void InputObserver::SetToggleLocomotionCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
 	{
+		g_locoToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_toggleLocoCb = std::move(a_cb);
 	}
 
-	void InputObserver::SetToggleRecordCallback(std::function<void()> a_cb)
+	void InputObserver::SetToggleRecordCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
 	{
+		g_recordToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_toggleRecordCb = std::move(a_cb);
 	}
 
-	void InputObserver::SetMarkerCallback(std::function<void(std::uint32_t)> a_cb)
+	void InputObserver::SetMarkerCallback(std::int32_t a_vkCode, std::function<void(std::uint32_t)> a_cb)
 	{
+		g_markerVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_markerCb = std::move(a_cb);
 	}

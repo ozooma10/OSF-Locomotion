@@ -867,6 +867,10 @@ namespace OSF::Locomotion::Animation
 				a_status.clipIndex = static_cast<std::int16_t>(currentClip);
 				a_status.localTimeSec = localTimeSec;
 				a_status.bankMode = ToPublicBankMode(activeBankMode);
+				a_status.lowerOwner = ActiveLowerOwnerName();
+				a_status.upperOwner = lastStampedUpperBody
+					? ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360")
+					: "vanilla";
 				const auto& activeDb = ActiveBank().db;
 				if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size()) {
 					a_status.localFrame = localTimeSec * activeDb.clips[static_cast<std::size_t>(currentClip)].fps;
@@ -1007,6 +1011,53 @@ namespace OSF::Locomotion::Animation
 			return slopeState;
 		}
 
+		const char* ComputeYieldReason(
+			const FrameContext&       a_ctx,
+			AirborneYieldReason       a_airYieldReason,
+			bool                      a_enabled) const noexcept
+		{
+			if (!a_enabled) return "disabled(F6)";
+			if (!cachedFeel.enableMotionMatching) return "motionMatchingOff";
+			if (a_ctx.cameraState != RE::CameraState::kThirdPerson) return "cameraState";
+			if (a_ctx.isFirstPerson) return "firstPerson";
+			if (a_ctx.weaponState != 0 && !cachedFeel.enableCombatLocomotion) return "combatLocomotionOff";
+			if (a_ctx.weaponState != 0 && !combatBank.loaded) return "weaponDrawn(noCombatBank)";
+			if (a_ctx.isSittingOrSleeping) return "sitting";
+			if (a_ctx.isFurnitureExit) return "furnitureExit";
+			if (a_ctx.isPairedAnim) return "pairedAnim";
+			if (a_ctx.isBleedingOut) return "bleedout";
+			if (a_ctx.isStaggered) return "staggered";
+			if (curInteractYield.fullBodyActionHeld) return "interactionHold";
+			if (curInteractYield.animObjHeld) return "animObjStationary";
+			if (a_ctx.weaponState == 0 && a_ctx.input.drawHeld) return "drawKey";
+			if (a_ctx.osfBlocksLocomotion) return "osfScene";
+			if ((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) return "externalFullBodyLease";
+			if (a_airYieldReason != AirborneYieldReason::kNone) return AirborneController::YieldReasonName(a_airYieldReason);
+			return "other";
+		}
+
+		[[nodiscard]] const char* ActiveLowerOwnerName() const noexcept
+		{
+			if (mode == DriveMode::kReleasing) return "releasing";
+			if (mode != DriveMode::kActive) return "vanilla";
+			switch (activeBankMode) {
+			case BankMode::kHolsteredFullBody:       return "gasp_360";
+			case BankMode::kHolsteredStrafeFullBody: return "gasp_strafe";
+			case BankMode::kCombatLowerBody:         return "gasp_combat";
+			default:                                 return "vanilla";
+			}
+		}
+
+		[[nodiscard]] const char* ActiveUpperOwnerName(const FrameContext& a_ctx, bool a_lowerBodyOnly) const noexcept
+		{
+			if (mode == DriveMode::kInactive) return "vanilla";
+			if ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) return "external_lease";
+			if (curInteractYield.animObjHeld) return "animObj_vanilla";
+			if (a_lowerBodyOnly) return "weapon_vanilla";
+			if (mode == DriveMode::kReleasing) return "releasing";
+			return (activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360";
+		}
+
 		void HandleYieldAndRelease(
 			const RE::BGSModelNode*   a_modelNode,
 			float*                    a_localBuf,
@@ -1028,29 +1079,12 @@ namespace OSF::Locomotion::Animation
 			holsteredBank.airborne.OnYielded(preserveYieldedAir);
 			combatBank.airborne.OnYielded(preserveYieldedAir);
 			prevLoggedAirPhase = AirbornePhase::kGrounded;
+			const char* const yieldReason = ComputeYieldReason(a_ctx, a_airYieldReason, a_status.enabled);
+			a_status.yieldReason = yieldReason;
 			if (wasActiveLastFrame && yieldLogCount < 40) {
 				++yieldLogCount;
-				const char* reason =
-					!a_status.enabled ? "disabled(F6)" :
-					!cachedFeel.enableMotionMatching ? "motionMatchingOff" :
-					(a_ctx.cameraState != RE::CameraState::kThirdPerson) ? "cameraState" :
-					a_ctx.isFirstPerson ? "firstPerson" :
-					(a_ctx.weaponState != 0 && !cachedFeel.enableCombatLocomotion) ? "combatLocomotionOff" :
-					(a_ctx.weaponState != 0 && !combatBank.loaded) ? "weaponDrawn(noCombatBank)" :
-					a_ctx.isSittingOrSleeping ? "sitting" :
-					a_ctx.isFurnitureExit ? "furnitureExit" :
-					a_ctx.isPairedAnim ? "pairedAnim" :
-					a_ctx.isBleedingOut ? "bleedout" :
-					a_ctx.isStaggered ? "staggered" :
-					curInteractYield.fullBodyActionHeld ? "interactionHold" :
-					curInteractYield.animObjHeld ? "animObjStationary" :
-					(a_ctx.weaponState == 0 && a_ctx.input.drawHeld) ? "drawKey" :
-					a_ctx.osfBlocksLocomotion ? "osfScene" :
-					((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) ? "externalFullBodyLease" :
-					(a_airYieldReason != AirborneYieldReason::kNone) ? AirborneController::YieldReasonName(a_airYieldReason) :
-					"other";
 				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, mode={}, cam={}, ws={}, js={}, g={:.2f}, capZ={:.2f})",
-					reason,
+					yieldReason,
 					(activeBankMode == BankMode::kCombatLowerBody)
 						? "combat"
 						: ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "holsteredStrafe" : "holstered"),
@@ -2909,11 +2943,12 @@ namespace OSF::Locomotion::Animation
 			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
 			const bool allowRigWarn = !a_ctx.isFirstPerson && (a_ctx.cameraState == RE::CameraState::kThirdPerson);
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
+				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 				dirCtrl.SetSmoothMoverAllowed(false);
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
-		dirCtrl.SetAirborneForCamera(false);
+				dirCtrl.SetAirborneForCamera(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -3207,6 +3242,7 @@ namespace OSF::Locomotion::Animation
 			status.groundDistanceM = airIn.hasGroundDistance ? airIn.groundDistanceM : -1.0f;
 			status.airbornePhase = static_cast<std::uint8_t>(airStep.phase);
 			status.inReversalPivot = inReversalPivot;
+			status.speedScale = liveSpeedScale;
 			if (a_ctx.isSneaking) {
 				status.gait = kOSFGait_Crouch;
 			} else if (!query.isMoving && query.actualSpeedXY < 0.25f) {
@@ -3265,6 +3301,8 @@ namespace OSF::Locomotion::Animation
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
 				status.bankMode = ToPublicBankMode(_impl->activeBankMode);
+				status.lowerOwner = _impl->ActiveLowerOwnerName();
+				status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, _impl->releaseBankMode == BankMode::kCombatLowerBody);
 			} else {
 				Impl::SampledFrame sampled{};
 				if (_impl->SelectAndSampleClips(
@@ -3280,6 +3318,9 @@ namespace OSF::Locomotion::Animation
 					status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
 					status.playRate = _impl->playRate;
 					status.bankMode = ToPublicBankMode(_impl->activeBankMode);
+					status.lowerOwner = _impl->ActiveLowerOwnerName();
+					status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, lowerBodyOnly);
+					status.yieldReason = "none";
 				}
 			}
 		}

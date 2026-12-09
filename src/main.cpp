@@ -124,27 +124,27 @@ namespace
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
 			auto& input = OSF::Locomotion::Input::InputObserver::GetSingleton();
-			input.SetToggleLocomotionCallback([]() {
+			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
+			const std::string locoKeyName = FormatVkName(feelInit.locomotionToggleVk);
+			input.SetToggleLocomotionCallback(feelInit.locomotionToggleVk, [locoKeyName]() {
 				auto& driver = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton();
 				const bool enable = !driver.IsEnabled();
 				driver.SetEnabled(enable);
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetMasterToggle(enable);
 
 				REX::INFO("[Locomotion] Master toggle {}", enable ? "ENABLED" : "DISABLED");
-				OSF::Locomotion::State::InterOp::ShowHudNotice(enable ?
-					"OSF Locomotion: ON (F6)" :
-					"OSF Locomotion: OFF (F6)");
+				OSF::Locomotion::State::InterOp::ShowHudNotice(
+					std::string("OSF Locomotion: ") + (enable ? "ON (" : "OFF (") + locoKeyName + ")");
 			});
-			input.SetToggleRecordCallback([]() {
+			input.SetToggleRecordCallback(feelInit.recordToggleVk, []() {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
 			});
-			input.SetMarkerCallback([](std::uint32_t a_marker) {
+			input.SetMarkerCallback(feelInit.markerVk, [](std::uint32_t a_marker) {
 				if (OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
 					REX::INFO("[Telemetry] Marker #{}", a_marker);
 					OSF::Locomotion::State::InterOp::ShowHudNotice("OSF Locomotion: Marker #" + std::to_string(a_marker));
 				}
 			});
-			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
 			const std::string presetKeyName = FormatVkName(feelInit.presetToggleVk);
 			input.SetPresetToggleCallback(feelInit.presetToggleVk, [presetKeyName]() {
 				const auto next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().TogglePreset();

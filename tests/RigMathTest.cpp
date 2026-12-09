@@ -125,11 +125,18 @@ namespace
 	void TestCsvColumnCountParity()
 	{
 		const std::string header{ kCsvHeader };
-		const std::string row = FormatCsvRow(TelemetryRow{});
+		TelemetryRow sample{};
+		sample.speedScale = 1.35f;
+		sample.mmLowerOwner = "gasp_360";
+		sample.mmUpperOwner = "animObj_vanilla";
+		sample.mmYieldReason = "none";
+		const std::string row = FormatCsvRow(sample);
 		const auto headerCols = std::count(header.begin(), header.end(), ',') + 1;
 		const auto rowCols = std::count(row.begin(), row.end(), ',') + 1;
 		Check(headerCols == rowCols, "CSV header and row have identical column count");
 		Check(!row.empty() && row.back() == '\n', "CSV row ends with newline");
+		Check(row.find("1.350,gasp_360,animObj_vanilla,none\n") != std::string::npos,
+			"CSV diagnostic ownership and speed_scale columns format cleanly");
 	}
 }
 

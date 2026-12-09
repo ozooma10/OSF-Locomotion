@@ -413,11 +413,15 @@ namespace OSF::Locomotion::RigMath
 		float         preFkErrL = -1.0f;
 		float         preFkErrR = -1.0f;
 
-		// Phase 1 motion-matching telemetry
+		// Phase 1 motion-matching telemetry & ownership diagnostics
 		std::uint8_t  mmActive = 0;
 		std::int16_t  mmClip = -1;
 		float         mmFrame = 0.0f;
 		float         mmRate = 1.0f;
+		float         speedScale = 1.0f;
+		const char*   mmLowerOwner = "vanilla";
+		const char*   mmUpperOwner = "vanilla";
+		const char*   mmYieldReason = "none";
 	};
 
 	inline constexpr const char* kCsvHeader =
@@ -429,11 +433,11 @@ namespace OSF::Locomotion::RigMath
 		"lf_wx,lf_wy,lf_wz,rf_wx,rf_wy,rf_wz,"
 		"lf_lx,lf_ly,lf_lz,rf_lx,rf_ly,rf_lz,hips_lx,hips_ly,hips_lz,"
 		"lf_spd_xy,rf_spd_xy,pre_fk_err_l,pre_fk_err_r,"
-		"mm_active,mm_clip,mm_frame,mm_rate\n";
+		"mm_active,mm_clip,mm_frame,mm_rate,speed_scale,mm_lower_owner,mm_upper_owner,mm_yield_reason\n";
 
 	inline std::string FormatCsvRow(const TelemetryRow& r)
 	{
-		char buf[1152];
+		char buf[1280];
 		const int n = std::snprintf(
 			buf, sizeof(buf),
 			"%u,%.6f,%.5f,%u,"
@@ -444,7 +448,7 @@ namespace OSF::Locomotion::RigMath
 			"%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
 			"%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
 			"%.4f,%.4f,%.5f,%.5f,"
-			"%u,%d,%.2f,%.3f\n",
+			"%u,%d,%.2f,%.3f,%.3f,%s,%s,%s\n",
 			r.frame, r.timeSec, r.dt, r.marker,
 			r.moveX, r.moveY, r.sprintHeld, r.jumpHeld, r.crouchHeld, r.activateHeld, r.drawHeld, r.msSinceInputChange,
 			r.cameraState, r.cameraYawRad, r.weaponState, r.osfSceneActive,
@@ -459,7 +463,11 @@ namespace OSF::Locomotion::RigMath
 			r.rFootLocal.x, r.rFootLocal.y, r.rFootLocal.z,
 			r.hipsLocal.x, r.hipsLocal.y, r.hipsLocal.z,
 			r.lFootSpeedXY, r.rFootSpeedXY, r.preFkErrL, r.preFkErrR,
-			r.mmActive, static_cast<int>(r.mmClip), r.mmFrame, r.mmRate);
+			r.mmActive, static_cast<int>(r.mmClip), r.mmFrame, r.mmRate,
+			r.speedScale,
+			r.mmLowerOwner ? r.mmLowerOwner : "vanilla",
+			r.mmUpperOwner ? r.mmUpperOwner : "vanilla",
+			r.mmYieldReason ? r.mmYieldReason : "none");
 		return n > 0 ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1)))) : std::string{};
 	}
 }

@@ -868,6 +868,10 @@ namespace OSF::Locomotion::Telemetry
 			row.mmClip = mmStatus.clipIndex;
 			row.mmFrame = mmStatus.localFrame;
 			row.mmRate = mmStatus.playRate;
+			row.speedScale = mmStatus.speedScale;
+			row.mmLowerOwner = mmStatus.lowerOwner;
+			row.mmUpperOwner = mmStatus.upperOwner;
+			row.mmYieldReason = mmStatus.yieldReason;
 
 			row.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
 			row.logicalPos = { player->data.location.x, player->data.location.y, player->data.location.z };

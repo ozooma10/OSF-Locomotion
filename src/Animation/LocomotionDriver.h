@@ -91,6 +91,10 @@ namespace OSF::Locomotion::Animation
 		std::uint8_t  airbornePhase = 0u;  // OSFLocomotionAirbornePhase
 		std::uint8_t  gait = 0u;           // OSFLocomotionGait
 		bool          inReversalPivot = false;
+		float         speedScale = 1.0f;
+		const char*   lowerOwner = "vanilla";
+		const char*   upperOwner = "vanilla";
+		const char*   yieldReason = "none";
 	};
 
 	class LocomotionDriver
