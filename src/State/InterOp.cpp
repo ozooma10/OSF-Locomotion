@@ -39,6 +39,9 @@ namespace OSF::Locomotion::State
 		std::atomic<GetActorPlaybackFlagsV1_t> g_osfPlaybackFlagsFn{ nullptr };
 		std::mutex                           g_resetLock;
 		std::function<void(const char*)>     g_onReset;
+		std::atomic_bool                     g_hasQueuedNotices{ false };
+		std::mutex                           g_noticeLock;
+		std::vector<std::string>             g_queuedNotices;
 
 		void DispatchReset(const char* a_reason)
 		{
@@ -206,5 +209,36 @@ namespace OSF::Locomotion::State
 				source->Notify(event);
 			}
 		} catch (...) {}
+	}
+
+	void InterOp::QueueHudNotice(std::string_view a_text) noexcept
+	{
+		try {
+			std::scoped_lock l{ g_noticeLock };
+			if (g_queuedNotices.size() < 4) {
+				g_queuedNotices.emplace_back(a_text);
+				g_hasQueuedNotices.store(true, std::memory_order_release);
+			}
+		} catch (...) {}
+	}
+
+	void InterOp::FlushQueuedHudNotices() noexcept
+	{
+		if (!g_hasQueuedNotices.load(std::memory_order_acquire)) {
+			return;
+		}
+		std::vector<std::string> pending;
+		{
+			std::scoped_lock l{ g_noticeLock };
+			if (g_queuedNotices.empty()) {
+				g_hasQueuedNotices.store(false, std::memory_order_release);
+				return;
+			}
+			pending.swap(g_queuedNotices);
+			g_hasQueuedNotices.store(false, std::memory_order_release);
+		}
+		for (const auto& msg : pending) {
+			ShowHudNotice(msg);
+		}
 	}
 }

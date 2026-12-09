@@ -29,5 +29,10 @@ namespace OSF::Locomotion::State
 
 		// Brief non-intrusive HUD notification.
 		static void ShowHudNotice(std::string_view a_text) noexcept;
+
+		// Queues a one-time HUD notice (e.g. startup version/database/skeleton fallback warning)
+		// to be shown once the player enters live gameplay and the HUD event source is ready.
+		static void QueueHudNotice(std::string_view a_text) noexcept;
+		static void FlushQueuedHudNotices() noexcept;
 	};
 }

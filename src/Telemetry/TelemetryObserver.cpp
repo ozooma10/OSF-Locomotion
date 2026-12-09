@@ -376,6 +376,7 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString isBleedingOut{ "bIsBleedingOut" };
 			RE::BSFixedString isStaggered{ "bIsStaggered" };
 			RE::BSFixedString isFurnitureExit{ "bIsFurnitureExit" };
+			RE::BSFixedString pairedLead{ "bPairedLead" };
 			RE::BSFixedString animObjActive{ "AnimObjActive" };
 			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
 			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
@@ -593,6 +594,7 @@ namespace OSF::Locomotion::Telemetry
 			bool isBleedingOut = false;
 			bool isStaggered = false;
 			bool isFurnitureExit = false;
+			bool isPairedAnim = false;
 			bool animObjActive = false;
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
@@ -673,6 +675,9 @@ namespace OSF::Locomotion::Telemetry
 				if (readFlag(vars.isFurnitureExit)) {
 					isFurnitureExit = true;
 				}
+				if (readFlag(vars.pairedLead)) {
+					isPairedAnim = true;
+				}
 				if (readFlag(vars.animObjActive) || readFlag(vars.hasAnimObjVisible)) {
 					animObjActive = true;
 				}
@@ -735,6 +740,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
 				ctx.isFurnitureExit = isFurnitureExit;
+				ctx.isPairedAnim = isPairedAnim;
 				ctx.isBleedingOut = isBleedingOut;
 				ctx.isStaggered = isStaggered;
 				ctx.animObjActive = animObjActive;
@@ -797,6 +803,7 @@ namespace OSF::Locomotion::Telemetry
 			bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb);
 			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb);
 
+			State::InterOp::FlushQueuedHudNotices();
 			if (!recording) {
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}

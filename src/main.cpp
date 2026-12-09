@@ -17,6 +17,7 @@
 namespace
 {
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
+	bool g_exactGameVersion = false;
 
 	std::string FormatVkName(std::int32_t a_vk)
 	{
@@ -94,14 +95,28 @@ namespace
 			});
 			REX::INFO("[Feature] Character Bus C-ABI v{}.{} EXPORTED (OSF_RequestLocomotionAPI)",
 				OSF_LOCOMOTION_API_MAJOR, OSF_LOCOMOTION_API_MINOR);
-			REX::INFO("[Feature] Motion Database {}",
-				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase() ? "LOADED" : "UNAVAILABLE");
+			bool dbLoaded = false;
+			if (!g_exactGameVersion) {
+				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().SetEnabled(false);
+				REX::WARN("[Boot] Starfield version mismatch — disabling locomotion hooks and reverting cleanly to vanilla");
+				OSF::Locomotion::State::InterOp::QueueHudNotice(
+					"OSF Locomotion: Unsupported Starfield version (requires 1.16.244.0) — reverted to vanilla");
+			} else {
+				dbLoaded = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase();
+				REX::INFO("[Feature] Motion Database {}", dbLoaded ? "LOADED" : "UNAVAILABLE");
+				if (!dbLoaded) {
+					OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().SetEnabled(false);
+					REX::ERROR("[Boot] Motion database missing (SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb) — reverting cleanly to vanilla");
+					OSF::Locomotion::State::InterOp::QueueHudNotice(
+						"OSF Locomotion: Missing motion database (holstered.mmdb) — reverted to vanilla");
+				}
+			}
 			auto& footAudio = OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton();
-			footAudio.SetEnabled(feel.footstepAudioBridge);
+			footAudio.SetEnabled(dbLoaded && feel.footstepAudioBridge);
 			REX::INFO("[Feature] Footstep Audio Bridge {}",
-				footAudio.InstallHook() ? "INSTALLED" : "UNAVAILABLE");
+				(dbLoaded && footAudio.InstallHook()) ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Directional 360 Controller {}",
-				OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks() ? "INSTALLED" : "UNAVAILABLE");
+				(dbLoaded && OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks()) ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Compose/Telemetry Hook {}",
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook() ? "INSTALLED" : "UNAVAILABLE");
 			break;
@@ -183,6 +198,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 
 	const auto runtime = a_sfse->RuntimeVersion();
 	const bool exactVersion = (runtime == kVerifiedGameVersion);
+	g_exactGameVersion = exactVersion;
 	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(exactVersion);

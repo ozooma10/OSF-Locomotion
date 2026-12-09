@@ -332,6 +332,11 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t           stanceLogCount = 0;
 		std::uint32_t           airborneLogCount = 0;
 		std::uint32_t           rebindLogCount = 0;
+		const RE::BGSModelNode* failedRigModel = nullptr;
+		std::uint32_t           failedRigBoneCount = 0;
+		bool                    warnedIncompatibleRig = false;
+		Movement::InteractionYieldGuard         interactionGuard;
+		Movement::InteractionYieldGuard::Output curInteractYield{};
 		AirbornePhase           prevLoggedAirPhase = AirbornePhase::kGrounded;
 		AirborneYieldReason     prevCameraYieldReason = AirborneYieldReason::kNone;
 		bool                    wasActiveLastFrame = false;
@@ -412,10 +417,13 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		bool EnsureBound(const RE::BGSModelNode* a_model)
+		bool EnsureBound(const RE::BGSModelNode* a_model, bool a_allowIncompatibleNotice)
 		{
 			if (!a_model || !a_model->rig || !a_model->rig->local || !a_model->rig->local->data) {
 				binding.Invalidate();
+				return false;
+			}
+			if (failedRigModel == a_model && failedRigBoneCount == a_model->rigBoneCount) {
 				return false;
 			}
 			const auto* rig = a_model->rig;
@@ -460,6 +468,10 @@ namespace OSF::Locomotion::Animation
 			binding.nodeCount = nodeCount;
 			binding.rigBoneCount = a_model->rigBoneCount;
 
+			bool hasLThigh = false;
+			bool hasLCalf = false;
+			bool hasRThigh = false;
+			bool hasRCalf = false;
 			for (std::uint32_t idx = 0; idx < nodeCount; ++idx) {
 				const auto& entry = a_model->nodes[idx];
 				if (!entry.node || entry.rigIndex >= a_model->rigBoneCount) {
@@ -470,6 +482,10 @@ namespace OSF::Locomotion::Animation
 				Math::ToLowerInto(rawName, lowerScratch);
 				if (lowerScratch == "l_foot") binding.lFootRig = entry.rigIndex;
 				else if (lowerScratch == "r_foot") binding.rFootRig = entry.rigIndex;
+				else if (lowerScratch == "l_thigh") hasLThigh = true;
+				else if (lowerScratch == "l_calf") hasLCalf = true;
+				else if (lowerScratch == "r_thigh") hasRThigh = true;
+				else if (lowerScratch == "r_calf") hasRCalf = true;
 				else if (lowerScratch == "c_hips") {
 					binding.hipsRig = entry.rigIndex;
 					binding.hipsNodeIndex = idx;
@@ -510,6 +526,43 @@ namespace OSF::Locomotion::Animation
 					binding.upperOnlyOzzIndices.push_back(it->second);
 				}
 			}
+
+			// Fail cleanly to vanilla if core locomotion bones are absent (never drive a half-bound rig!).
+			const bool hasCoreRig =
+				binding.comRig != UINT16_MAX &&
+				binding.hipsRig != UINT16_MAX &&
+				binding.lFootRig != UINT16_MAX &&
+				binding.rFootRig != UINT16_MAX &&
+				hasLThigh && hasLCalf && hasRThigh && hasRCalf;
+			if (!hasCoreRig) {
+				std::string missingCore;
+				auto addMiss = [&](const char* a_n, bool a_ok) {
+					if (!a_ok) {
+						if (!missingCore.empty()) missingCore += ", ";
+						missingCore += a_n;
+					}
+				};
+				addMiss("COM", binding.comRig != UINT16_MAX);
+				addMiss("C_Hips", binding.hipsRig != UINT16_MAX);
+				addMiss("L_Thigh", hasLThigh);
+				addMiss("L_Calf", hasLCalf);
+				addMiss("L_Foot", binding.lFootRig != UINT16_MAX);
+				addMiss("R_Thigh", hasRThigh);
+				addMiss("R_Calf", hasRCalf);
+				addMiss("R_Foot", binding.rFootRig != UINT16_MAX);
+				binding.Invalidate();
+				failedRigModel = a_model;
+				failedRigBoneCount = a_model->rigBoneCount;
+				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u && !warnedIncompatibleRig) {
+					warnedIncompatibleRig = true;
+					REX::ERROR("[Locomotion] Incomplete player skeleton (rigBones={}, missing core=[{}]) — reverting to vanilla",
+						a_model->rigBoneCount, missingCore);
+					State::InterOp::QueueHudNotice("OSF Locomotion: Incompatible player skeleton — reverted to vanilla");
+				}
+				return false;
+			}
+			failedRigModel = nullptr;
+			failedRigBoneCount = 0;
 
 			if (!loggedInitialBind) {
 				loggedInitialBind = true;
@@ -986,9 +1039,11 @@ namespace OSF::Locomotion::Animation
 					(a_ctx.weaponState != 0 && !combatBank.loaded) ? "weaponDrawn(noCombatBank)" :
 					a_ctx.isSittingOrSleeping ? "sitting" :
 					a_ctx.isFurnitureExit ? "furnitureExit" :
+					a_ctx.isPairedAnim ? "pairedAnim" :
 					a_ctx.isBleedingOut ? "bleedout" :
 					a_ctx.isStaggered ? "staggered" :
-					a_ctx.animObjActive ? "animObjStationary" :
+					curInteractYield.fullBodyActionHeld ? "interactionHold" :
+					curInteractYield.animObjHeld ? "animObjStationary" :
 					(a_ctx.weaponState == 0 && a_ctx.input.drawHeld) ? "drawKey" :
 					a_ctx.osfBlocksLocomotion ? "osfScene" :
 					((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) ? "externalFullBodyLease" :
@@ -1086,7 +1141,7 @@ namespace OSF::Locomotion::Animation
 				inertializer.Update(livePose, a_dt, displayedPose);
 				const bool stampUpper = (releaseBankMode != BankMode::kCombatLowerBody) &&
 				                        ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u) &&
-				                        !a_ctx.animObjActive;
+				                        !curInteractYield.animObjHeld;
 				const bool stampHeadNeck = !yieldHeadNeck;
 				if (!stampUpper) {
 					ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
@@ -2323,7 +2378,7 @@ namespace OSF::Locomotion::Animation
 			// (e.g. Player Helmet Animation, Player Aid Animations, Eat & Drink, handheld props)
 			// so GASP legs stay fluid while upper-body action mods play natively!
 			const bool externalUpperYield = ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) ||
-			                                a_ctx.animObjActive;
+			                                curInteractYield.animObjHeld;
 			const bool externalHeadNeckYield = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			bool stampUpperBody = !a_lowerBodyOnly && !externalUpperYield;
 			if (a_lowerBodyOnly || externalUpperYield) {
@@ -2824,6 +2879,10 @@ namespace OSF::Locomotion::Animation
 		_impl->prevLoggedAirPhase = AirbornePhase::kGrounded;
 		_impl->prevCameraYieldReason = AirborneYieldReason::kNone;
 		_impl->rebindLogCount = 0;
+		_impl->failedRigModel = nullptr;
+		_impl->failedRigBoneCount = 0;
+		_impl->interactionGuard.Reset();
+		_impl->curInteractYield = {};
 		_impl->loggedIdleDiag = false;
 		_impl->loggedRunDiag = false;
 		_impl->loggedTerrainDiag = false;
@@ -2848,7 +2907,8 @@ namespace OSF::Locomotion::Animation
 			std::scoped_lock l{ _impl->lock };
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
-			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
+			const bool allowRigWarn = !a_ctx.isFirstPerson && (a_ctx.cameraState == RE::CameraState::kThirdPerson);
+			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 				dirCtrl.SetSmoothMoverAllowed(false);
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
@@ -2875,8 +2935,19 @@ namespace OSF::Locomotion::Animation
 			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
 			const auto& feelCfg = _impl->cachedFeel;
 
+			const auto interactYield = _impl->interactionGuard.Update({
+				.nowSec = a_ctx.nowSec,
+				.animObjActive = a_ctx.animObjActive,
+				.furnitureExit = a_ctx.isFurnitureExit,
+				.pairedAnim = a_ctx.isPairedAnim,
+				.staggered = a_ctx.isStaggered,
+				.bleedingOut = a_ctx.isBleedingOut,
+				.holdSec = 0.20,
+			});
+			_impl->curInteractYield = interactYield;
+
 			const float rawMoveMag = Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
-			const bool stationaryAnimObj = a_ctx.animObjActive &&
+			const bool stationaryAnimObj = interactYield.animObjHeld &&
 			                               (rawMoveMag <= 0.08f) &&
 			                               (_impl->trajectory.SmoothedSpeedXY() < 0.25f);
 			const bool leaseYieldMovement = (a_ctx.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
@@ -2888,9 +2959,7 @@ namespace OSF::Locomotion::Animation
 				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
 				!a_ctx.isFirstPerson &&
 				!a_ctx.isSittingOrSleeping &&
-				!a_ctx.isFurnitureExit &&
-				!a_ctx.isBleedingOut &&
-				!a_ctx.isStaggered &&
+				!interactYield.fullBodyActionHeld &&
 				!stationaryAnimObj &&
 				!a_ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody;
@@ -3160,9 +3229,7 @@ namespace OSF::Locomotion::Animation
 				airStep.shouldYieldToVanilla ||
 				externalMoveYield ||
 				a_ctx.isSittingOrSleeping ||
-				a_ctx.isFurnitureExit ||
-				a_ctx.isBleedingOut ||
-				a_ctx.isStaggered ||
+				interactYield.fullBodyActionHeld ||
 				stationaryAnimObj ||
 				a_ctx.osfBlocksLocomotion ||
 				leaseYieldFullBody;

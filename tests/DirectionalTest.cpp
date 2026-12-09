@@ -2066,6 +2066,32 @@ namespace
 			Check(deg > 18.0f && deg < 19.0f, "ArmCarriage +4 deg stacks smoothly with +4.5 deg spacesuit clearance");
 		}
 	}
+
+	void TestInteractionYieldHysteresis()
+	{
+		InteractionYieldGuard guard;
+		// 1. Multi-stage AnimObj brief 3-frame drop (50ms) stays held continuously (no chatter!).
+		auto r1 = guard.Update({ .nowSec = 10.00, .animObjActive = true, .holdSec = 0.20 });
+		Check(r1.animObjHeld && !r1.fullBodyActionHeld, "AnimObjActive triggers animObjHeld immediately");
+		auto r2 = guard.Update({ .nowSec = 10.05, .animObjActive = false, .holdSec = 0.20 });
+		Check(r2.animObjHeld, "Brief 50ms AnimObjActive drop stays held across sub-animation handoff");
+		auto r3 = guard.Update({ .nowSec = 10.18, .animObjActive = false, .holdSec = 0.20 });
+		Check(r3.animObjHeld, "AnimObj hold stays active within 200ms debounce window");
+		auto r4 = guard.Update({ .nowSec = 10.22, .animObjActive = false, .holdSec = 0.20 });
+		Check(!r4.animObjHeld, "AnimObj hold releases cleanly after 200ms");
+
+		// 2. Furniture exit & paired animation hold across brief clear and reset on large time jump.
+		auto f1 = guard.Update({ .nowSec = 11.00, .furnitureExit = true, .holdSec = 0.20 });
+		Check(f1.fullBodyActionHeld, "FurnitureExit triggers fullBodyActionHeld immediately");
+		auto f2 = guard.Update({ .nowSec = 11.12, .furnitureExit = false, .holdSec = 0.20 });
+		Check(f2.fullBodyActionHeld, "FurnitureExit holds fullBodyActionHeld across 120ms exit settle");
+		auto f3 = guard.Update({ .nowSec = 11.25, .furnitureExit = false, .holdSec = 0.20 });
+		Check(!f3.fullBodyActionHeld, "FurnitureExit releases cleanly after 200ms");
+		auto p1 = guard.Update({ .nowSec = 12.00, .pairedAnim = true, .holdSec = 0.20 });
+		Check(p1.fullBodyActionHeld, "PairedAnim (bPairedLead) triggers fullBodyActionHeld");
+		auto pJump = guard.Update({ .nowSec = 30.00, .pairedAnim = false, .holdSec = 0.20 });
+		Check(!pJump.fullBodyActionHeld && !pJump.animObjHeld, "Large time jump resets hysteresis timers cleanly");
+	}
 }
 
 int main()
@@ -2087,6 +2113,7 @@ int main()
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();
+	TestInteractionYieldHysteresis();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

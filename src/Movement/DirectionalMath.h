@@ -253,6 +253,64 @@ namespace OSF::Locomotion::Movement
 		return HolsteredMotionPolicy::kFree360FullBody;
 	}
 
+	// Release-hysteresis guard for transient Starfield graph interaction flags
+	// (AnimObjActive, bIsFurnitureExit, bPairedLead, bIsStaggered, bIsBleedingOut).
+	// Prevents frame-to-frame pose chatter when multi-stage interactions or animation mods
+	// briefly drop a graph variable for 1-3 frames between sub-animations.
+	class InteractionYieldGuard
+	{
+	public:
+		struct Input
+		{
+			double nowSec = 0.0;
+			bool   animObjActive = false;
+			bool   furnitureExit = false;
+			bool   pairedAnim = false;
+			bool   staggered = false;
+			bool   bleedingOut = false;
+			double holdSec = 0.20;
+		};
+
+		struct Output
+		{
+			bool animObjHeld = false;
+			bool fullBodyActionHeld = false;
+		};
+
+		void Reset() noexcept
+		{
+			_animObjHoldUntil = -1.0;
+			_fullBodyHoldUntil = -1.0;
+			_lastNowSec = -1.0;
+		}
+
+		[[nodiscard]] Output Update(const Input& a_in) noexcept
+		{
+			const double hold = std::clamp(a_in.holdSec, 0.0, 1.0);
+			if (_lastNowSec >= 0.0 && (a_in.nowSec < _lastNowSec - 0.05 || a_in.nowSec - _lastNowSec > 10.0)) {
+				Reset();
+			}
+			_lastNowSec = a_in.nowSec;
+
+			if (a_in.animObjActive) {
+				_animObjHoldUntil = a_in.nowSec + hold;
+			}
+			const bool fullBodyNow = a_in.furnitureExit || a_in.pairedAnim || a_in.staggered || a_in.bleedingOut;
+			if (fullBodyNow) {
+				_fullBodyHoldUntil = a_in.nowSec + hold;
+			}
+			return {
+				.animObjHeld = a_in.animObjActive || (_animObjHoldUntil > 0.0 && a_in.nowSec < _animObjHoldUntil),
+				.fullBodyActionHeld = fullBodyNow || (_fullBodyHoldUntil > 0.0 && a_in.nowSec < _fullBodyHoldUntil),
+			};
+		}
+
+	private:
+		double _animObjHoldUntil = -1.0;
+		double _fullBodyHoldUntil = -1.0;
+		double _lastNowSec = -1.0;
+	};
+
 	// Returns true when an active OSF scene has locked player movement input (so FilterMovementData /
 	// ArbiterSetDelta must emit zero angular velocity and never rewrite root displacement even if raw
 	// WASD keys are observed in UI::PerformInputProcessing before OSF InputService filters them).
