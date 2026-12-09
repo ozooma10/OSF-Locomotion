@@ -1,12 +1,17 @@
 #pragma once
 
 // Engine-free core state machine for the OSF Locomotion Character Bus (v1).
-// Manages control leases (with TTL expiry & world-reset scoping), momentum-preserving
-// teleport carry windows, double-buffered player blackboard snapshots, and deterministic
-// ordered pre-compose pose layer registration.
+// Manages:
+//   - Control leases (TTL expiry & world-reset scoping)
+//   - Momentum-preserving teleport carry windows (Blink)
+//   - Prioritized, TTL-guarded external movement drives + exit-velocity carry (Parkour / Dodge)
+//   - Two-way pose handoff blend duration hints
+//   - Double-buffered player blackboard snapshots
+//   - Deterministic ordered pre-compose pose layers (ActionOverride / PostLocomotion / PreComposeFinal)
+//   - Lock-free-gated AnimGraph event listener registry
 //
 // Zero Starfield/Windows headers so `xmake test` covers every concurrency, ordering,
-// expiry, and reset invariant directly offline.
+// expiry, priority, and reset invariant directly offline.
 
 #include "OSF/LocomotionAPI.h"
 
@@ -30,11 +35,29 @@ namespace OSF::Locomotion::API
 		float velY = 0.0f;
 	};
 
+	struct ActiveMovementDriveSnapshot
+	{
+		bool          active = false;
+		std::uint32_t flags = 0u;
+		std::int32_t  priority = 0;
+		float         velWorld[3]{ 0.0f, 0.0f, 0.0f };
+		float         targetHeadingRad = 0.0f;
+		float         maxYawRateRadS = 12.0f;
+		float         yawRateRadS = 0.0f;
+	};
+
+	struct ExitVelocitySnapshot
+	{
+		bool  hasVelocity = false;
+		float velX = 0.0f;
+		float velY = 0.0f;
+	};
+
 	struct PoseLayerDispatchEntry
 	{
 		OSFPoseLayerHandle     handle = OSF_LOCOMOTION_INVALID_HANDLE;
-		uint32_t               stage = kOSFPoseStage_PostLocomotion;
-		int32_t                priority = 0;
+		std::uint32_t          stage = kOSFPoseStage_PostLocomotion;
+		std::int32_t           priority = 0;
 		OSFPoseLayerCallbackV1 callback = nullptr;
 		void*                  userData = nullptr;
 	};
@@ -42,21 +65,49 @@ namespace OSF::Locomotion::API
 	struct RegisteredPoseLayer
 	{
 		OSFPoseLayerHandle     handle = OSF_LOCOMOTION_INVALID_HANDLE;
-		uint32_t               stage = kOSFPoseStage_PostLocomotion;
-		int32_t                priority = 0;
+		std::uint32_t          stage = kOSFPoseStage_PostLocomotion;
+		std::int32_t           priority = 0;
 		OSFPoseLayerCallbackV1 callback = nullptr;
 		void*                  userData = nullptr;
 		std::string            ownerTag;
 	};
 
+	struct GraphEventDispatchEntry
+	{
+		OSFGraphEventHandle     handle = OSF_LOCOMOTION_INVALID_HANDLE;
+		std::uint32_t           sourceMask = 0u;
+		OSFGraphEventCallbackV1 callback = nullptr;
+		void*                   userData = nullptr;
+	};
+
+	struct RegisteredGraphEventListener
+	{
+		OSFGraphEventHandle     handle = OSF_LOCOMOTION_INVALID_HANDLE;
+		std::uint32_t           sourceMask = 0u;
+		OSFGraphEventCallbackV1 callback = nullptr;
+		void*                   userData = nullptr;
+		std::string             ownerTag;
+	};
+
 	class CharacterBusCore
 	{
 	public:
-		static constexpr std::size_t kMaxLeases = 64u;
-		static constexpr std::size_t kMaxPoseLayers = 32u;
+		static constexpr std::size_t   kMaxLeases = 64u;
+		static constexpr std::size_t   kMaxPoseLayers = 32u;
+		static constexpr std::size_t   kMaxMovementDrives = 16u;
+		static constexpr std::size_t   kMaxGraphEventListeners = 32u;
 		static constexpr std::uint32_t kMinTeleportCarryMs = 16u;
 		static constexpr std::uint32_t kMaxTeleportCarryMs = 1000u;
+		static constexpr std::uint32_t kMinMoveDriveTtlMs = 16u;
+		static constexpr std::uint32_t kMaxMoveDriveTtlMs = 2000u;
+		static constexpr std::uint32_t kMinHandoffBlendTtlMs = 50u;
+		static constexpr std::uint32_t kMaxHandoffBlendTtlMs = 10000u;
+		static constexpr float         kMaxMoveDriveVelXY = 35.0f;
+		static constexpr float         kMaxMoveDriveVelZ = 25.0f;
+		static constexpr float         kDefaultMaxYawRateRadS = 12.0f;
+		static constexpr float         kMaxYawRateRadS = 24.0f;
 
+		// --- 1. Control Leases ----------------------------------------------
 		OSFLocomotionLeaseHandle AcquireLease(
 			const char*   a_ownerTag,
 			std::uint32_t a_flags,
@@ -136,6 +187,7 @@ namespace OSF::Locomotion::API
 			return _leases.size();
 		}
 
+		// --- 2. Teleport Carry (Blink) --------------------------------------
 		void NotifyTeleportCarry(
 			float         a_velX,
 			float         a_velY,
@@ -160,9 +212,6 @@ namespace OSF::Locomotion::API
 			}
 		}
 
-		// Returns active teleport carry state. When a_consumeVelocity is true, the seeded
-		// velocity is returned at most once so subsequent frames within the window preserve
-		// teleport displacement without repeatedly re-overwriting SmoothMover's velocity.
 		[[nodiscard]] TeleportCarrySnapshot QueryTeleportCarry(
 			std::uint64_t a_nowNs,
 			bool          a_consumeVelocity = false) noexcept
@@ -188,6 +237,179 @@ namespace OSF::Locomotion::API
 			return out;
 		}
 
+		// --- 3. External Movement Drives (Parkour / Traversal / Dodge) ------
+		OSFMovementDriveHandle SubmitMovementDrive(
+			const char*               a_ownerTag,
+			const OSFMovementDriveV1* a_drive,
+			std::uint64_t             a_nowNs) noexcept
+		{
+			if (!ValidateMovementDriveInput(a_drive)) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+			std::scoped_lock lock{ _mutex };
+			PurgeExpiredLocked(a_nowNs);
+			if (_moveDrives.size() >= kMaxMovementDrives) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+			const OSFMovementDriveHandle handle = NextHandleLocked();
+			MovementDriveEntry entry{};
+			entry.handle = handle;
+			entry.ownerTag = SanitizeTag(a_ownerTag);
+			ApplyDriveFields(entry, *a_drive, a_nowNs, ++_driveUpdateSeq);
+			_moveDrives.push_back(std::move(entry));
+			_hasMovementDrives.store(true, std::memory_order_release);
+			_pendingExitVelHas = false;
+			_hasPendingExitVel.store(false, std::memory_order_release);
+			return handle;
+		}
+
+		bool UpdateMovementDrive(
+			OSFMovementDriveHandle    a_handle,
+			const OSFMovementDriveV1* a_drive,
+			std::uint64_t             a_nowNs) noexcept
+		{
+			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE || !ValidateMovementDriveInput(a_drive)) {
+				return false;
+			}
+			std::scoped_lock lock{ _mutex };
+			PurgeExpiredLocked(a_nowNs);
+			for (auto& d : _moveDrives) {
+				if (d.handle == a_handle) {
+					ApplyDriveFields(d, *a_drive, a_nowNs, ++_driveUpdateSeq);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		bool ReleaseMovementDrive(OSFMovementDriveHandle a_handle) noexcept
+		{
+			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
+				return false;
+			}
+			std::scoped_lock lock{ _mutex };
+			const auto it = std::find_if(_moveDrives.begin(), _moveDrives.end(),
+				[a_handle](const MovementDriveEntry& d) { return d.handle == a_handle; });
+			if (it == _moveDrives.end()) {
+				return false;
+			}
+			const MovementDriveEntry released = *it;
+			_moveDrives.erase(it);
+			_hasMovementDrives.store(!_moveDrives.empty(), std::memory_order_release);
+			if (_moveDrives.empty() &&
+			    (released.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
+			    (released.flags & kOSFMoveDrive_OverrideXY) != 0u) {
+				_pendingExitVelHas = true;
+				_pendingExitVelX = released.velWorld[0];
+				_pendingExitVelY = released.velWorld[1];
+				_hasPendingExitVel.store(true, std::memory_order_release);
+			}
+			return true;
+		}
+
+		[[nodiscard]] ActiveMovementDriveSnapshot QueryActiveMovementDrive(std::uint64_t a_nowNs) noexcept
+		{
+			if (!_hasMovementDrives.load(std::memory_order_acquire)) {
+				return {};
+			}
+			std::scoped_lock lock{ _mutex };
+			PurgeExpiredLocked(a_nowNs);
+			if (_moveDrives.empty()) {
+				return {};
+			}
+			const MovementDriveEntry* best = &_moveDrives[0];
+			for (std::size_t i = 1u; i < _moveDrives.size(); ++i) {
+				const auto& cur = _moveDrives[i];
+				if (cur.priority > best->priority ||
+				    (cur.priority == best->priority && cur.updateSeq > best->updateSeq)) {
+					best = &cur;
+				}
+			}
+			ActiveMovementDriveSnapshot out{};
+			out.active = true;
+			out.flags = best->flags;
+			out.priority = best->priority;
+			out.velWorld[0] = best->velWorld[0];
+			out.velWorld[1] = best->velWorld[1];
+			out.velWorld[2] = best->velWorld[2];
+			out.targetHeadingRad = best->targetHeadingRad;
+			out.maxYawRateRadS = best->maxYawRateRadS;
+			out.yawRateRadS = best->yawRateRadS;
+			return out;
+		}
+
+		[[nodiscard]] ExitVelocitySnapshot ConsumePendingExitVelocity() noexcept
+		{
+			if (!_hasPendingExitVel.load(std::memory_order_acquire)) {
+				return {};
+			}
+			std::scoped_lock lock{ _mutex };
+			if (!_pendingExitVelHas) {
+				_hasPendingExitVel.store(false, std::memory_order_release);
+				return {};
+			}
+			ExitVelocitySnapshot out{ true, _pendingExitVelX, _pendingExitVelY };
+			_pendingExitVelHas = false;
+			_pendingExitVelX = 0.0f;
+			_pendingExitVelY = 0.0f;
+			_hasPendingExitVel.store(false, std::memory_order_release);
+			return out;
+		}
+
+		// --- 4. Pose Handoff Blend Hints ------------------------------------
+		void SetPoseHandoffBlend(
+			float         a_entryBlendSec,
+			float         a_exitBlendSec,
+			std::uint32_t a_ttlMs,
+			std::uint64_t a_nowNs) noexcept
+		{
+			const std::uint32_t clampedMs = std::clamp(a_ttlMs, kMinHandoffBlendTtlMs, kMaxHandoffBlendTtlMs);
+			std::scoped_lock lock{ _mutex };
+			_handoffExpiresAtNs = a_nowNs + static_cast<std::uint64_t>(clampedMs) * 1'000'000ull;
+			if (std::isfinite(a_entryBlendSec) && a_entryBlendSec >= 0.0f) {
+				_hasEntryBlendHint = true;
+				_entryBlendHintSec = std::clamp(a_entryBlendSec, 0.0f, 0.50f);
+			}
+			if (std::isfinite(a_exitBlendSec) && a_exitBlendSec >= 0.0f) {
+				_hasExitBlendHint = true;
+				_exitBlendHintSec = std::clamp(a_exitBlendSec, 0.0f, 0.60f);
+			}
+			_hasHandoffHint.store(_hasEntryBlendHint || _hasExitBlendHint, std::memory_order_release);
+		}
+
+		bool ConsumeEntryBlendSec(std::uint64_t a_nowNs, float& a_outSec) noexcept
+		{
+			if (!_hasHandoffHint.load(std::memory_order_acquire)) {
+				return false;
+			}
+			std::scoped_lock lock{ _mutex };
+			PurgeExpiredLocked(a_nowNs);
+			if (!_hasEntryBlendHint) {
+				return false;
+			}
+			a_outSec = _entryBlendHintSec;
+			_hasEntryBlendHint = false;
+			_hasHandoffHint.store(_hasEntryBlendHint || _hasExitBlendHint, std::memory_order_release);
+			return true;
+		}
+
+		bool ConsumeExitBlendSec(std::uint64_t a_nowNs, float& a_outSec) noexcept
+		{
+			if (!_hasHandoffHint.load(std::memory_order_acquire)) {
+				return false;
+			}
+			std::scoped_lock lock{ _mutex };
+			PurgeExpiredLocked(a_nowNs);
+			if (!_hasExitBlendHint) {
+				return false;
+			}
+			a_outSec = _exitBlendHintSec;
+			_hasExitBlendHint = false;
+			_hasHandoffHint.store(_hasEntryBlendHint || _hasExitBlendHint, std::memory_order_release);
+			return true;
+		}
+
+		// --- 5. Blackboard --------------------------------------------------
 		void PublishBlackboard(const OSFLocomotionBlackboardV1& a_bb) noexcept
 		{
 			std::scoped_lock lock{ _mutex };
@@ -213,6 +435,7 @@ namespace OSF::Locomotion::API
 			return true;
 		}
 
+		// --- 6. Ordered Pre-Compose Pose Layers -----------------------------
 		OSFPoseLayerHandle RegisterPoseLayer(
 			const char*            a_ownerTag,
 			std::uint32_t          a_stage,
@@ -220,8 +443,7 @@ namespace OSF::Locomotion::API
 			OSFPoseLayerCallbackV1 a_callback,
 			void*                  a_userData) noexcept
 		{
-			if (!a_callback ||
-			    (a_stage != kOSFPoseStage_PostLocomotion && a_stage != kOSFPoseStage_PreComposeFinal)) {
+			if (!a_callback || StageBitFor(a_stage) == 0u) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
 			}
 			std::scoped_lock lock{ _mutex };
@@ -243,7 +465,7 @@ namespace OSF::Locomotion::API
 					if (a.priority != b.priority) return a.priority < b.priority;
 					return a.handle < b.handle;
 				});
-			_hasPoseLayers.store(!_poseLayers.empty(), std::memory_order_release);
+			RecomputePoseStageMaskLocked();
 			return handle;
 		}
 
@@ -259,22 +481,28 @@ namespace OSF::Locomotion::API
 				return false;
 			}
 			_poseLayers.erase(it);
-			_hasPoseLayers.store(!_poseLayers.empty(), std::memory_order_release);
+			RecomputePoseStageMaskLocked();
 			return true;
 		}
 
 		[[nodiscard]] bool HasPoseLayers() const noexcept
 		{
-			return _hasPoseLayers.load(std::memory_order_acquire);
+			return _poseStageMask.load(std::memory_order_acquire) != 0u;
+		}
+
+		[[nodiscard]] bool HasStageLayers(std::uint32_t a_stage) const noexcept
+		{
+			const std::uint32_t bit = StageBitFor(a_stage);
+			return bit != 0u && (_poseStageMask.load(std::memory_order_acquire) & bit) != 0u;
 		}
 
 		// Copies POD dispatch entries for a stage into a caller-provided stack buffer so
 		// callbacks execute with _mutex UNLOCKED and zero heap allocations per frame.
 		std::size_t SnapshotStageLayers(
-			std::uint32_t                                        a_stage,
-			std::array<PoseLayerDispatchEntry, kMaxPoseLayers>&  a_out) const noexcept
+			std::uint32_t                                       a_stage,
+			std::array<PoseLayerDispatchEntry, kMaxPoseLayers>& a_out) const noexcept
 		{
-			if (!_hasPoseLayers.load(std::memory_order_acquire)) {
+			if (!HasStageLayers(a_stage)) {
 				return 0u;
 			}
 			std::scoped_lock lock{ _mutex };
@@ -299,8 +527,80 @@ namespace OSF::Locomotion::API
 			return _poseLayers.size();
 		}
 
-		// Clears transient (non-persistent) leases, teleport carry state, and stale blackboard
-		// on SaveLoadEvent / TESLoadGameEvent while preserving persistent leases and pose layers.
+		// --- 7. AnimGraph Event Listeners -----------------------------------
+		OSFGraphEventHandle RegisterGraphEventListener(
+			const char*             a_ownerTag,
+			std::uint32_t           a_sourceMask,
+			OSFGraphEventCallbackV1 a_callback,
+			void*                   a_userData) noexcept
+		{
+			const std::uint32_t masked = a_sourceMask & kOSFGraphEvent_All;
+			if (!a_callback || masked == 0u) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+			std::scoped_lock lock{ _mutex };
+			if (_graphListeners.size() >= kMaxGraphEventListeners) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+			const OSFGraphEventHandle handle = NextHandleLocked();
+			RegisteredGraphEventListener entry{};
+			entry.handle = handle;
+			entry.sourceMask = masked;
+			entry.callback = a_callback;
+			entry.userData = a_userData;
+			entry.ownerTag = SanitizeTag(a_ownerTag);
+			_graphListeners.push_back(std::move(entry));
+			RecomputeGraphListenerMaskLocked();
+			return handle;
+		}
+
+		bool UnregisterGraphEventListener(OSFGraphEventHandle a_handle) noexcept
+		{
+			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
+				return false;
+			}
+			std::scoped_lock lock{ _mutex };
+			const auto it = std::find_if(_graphListeners.begin(), _graphListeners.end(),
+				[a_handle](const RegisteredGraphEventListener& l) { return l.handle == a_handle; });
+			if (it == _graphListeners.end()) {
+				return false;
+			}
+			_graphListeners.erase(it);
+			RecomputeGraphListenerMaskLocked();
+			return true;
+		}
+
+		[[nodiscard]] std::uint32_t GraphEventSourceMask() const noexcept
+		{
+			return _graphListenerMask.load(std::memory_order_acquire);
+		}
+
+		std::size_t SnapshotGraphEventListeners(
+			std::uint32_t                                                 a_sourceBit,
+			std::array<GraphEventDispatchEntry, kMaxGraphEventListeners>& a_out) const noexcept
+		{
+			if ((_graphListenerMask.load(std::memory_order_acquire) & a_sourceBit) == 0u) {
+				return 0u;
+			}
+			std::scoped_lock lock{ _mutex };
+			std::size_t count = 0u;
+			for (const auto& listener : _graphListeners) {
+				if ((listener.sourceMask & a_sourceBit) != 0u && count < a_out.size()) {
+					a_out[count++] = {
+						.handle = listener.handle,
+						.sourceMask = listener.sourceMask,
+						.callback = listener.callback,
+						.userData = listener.userData,
+					};
+				}
+			}
+			return count;
+		}
+
+		// --- 8. Lifecycle & Reset -------------------------------------------
+		// Clears transient (non-persistent) leases, active movement drives, teleport carry,
+		// pending exit velocity, pose handoff hints, and stale blackboard on SaveLoad / LoadGame
+		// while preserving persistent leases, pose layers, and graph event listeners.
 		void OnWorldReset() noexcept
 		{
 			std::scoped_lock lock{ _mutex };
@@ -311,6 +611,16 @@ namespace OSF::Locomotion::API
 					}),
 				_leases.end());
 			RecomputeMaskLocked();
+			_moveDrives.clear();
+			_hasMovementDrives.store(false, std::memory_order_release);
+			_pendingExitVelHas = false;
+			_pendingExitVelX = 0.0f;
+			_pendingExitVelY = 0.0f;
+			_hasPendingExitVel.store(false, std::memory_order_release);
+			_handoffExpiresAtNs = 0ull;
+			_hasEntryBlendHint = false;
+			_hasExitBlendHint = false;
+			_hasHandoffHint.store(false, std::memory_order_release);
 			_teleportCarryUntilNs = 0ull;
 			_teleportCarryHasVel = false;
 			_teleportCarryVelX = 0.0f;
@@ -326,11 +636,26 @@ namespace OSF::Locomotion::API
 			std::scoped_lock lock{ _mutex };
 			_leases.clear();
 			_poseLayers.clear();
+			_moveDrives.clear();
+			_graphListeners.clear();
 			_cachedLeaseMask = 0u;
 			_hasLeases.store(false, std::memory_order_release);
-			_hasPoseLayers.store(false, std::memory_order_release);
+			_poseStageMask.store(0u, std::memory_order_release);
+			_hasMovementDrives.store(false, std::memory_order_release);
+			_hasPendingExitVel.store(false, std::memory_order_release);
+			_hasHandoffHint.store(false, std::memory_order_release);
+			_graphListenerMask.store(0u, std::memory_order_release);
 			_hasTeleportCarry.store(false, std::memory_order_release);
 			_nextHandle = 1ull;
+			_driveUpdateSeq = 0ull;
+			_pendingExitVelHas = false;
+			_pendingExitVelX = 0.0f;
+			_pendingExitVelY = 0.0f;
+			_handoffExpiresAtNs = 0ull;
+			_hasEntryBlendHint = false;
+			_hasExitBlendHint = false;
+			_entryBlendHintSec = 0.0f;
+			_exitBlendHintSec = 0.0f;
 			_teleportCarryUntilNs = 0ull;
 			_teleportCarryHasVel = false;
 			_teleportCarryVelX = 0.0f;
@@ -350,6 +675,74 @@ namespace OSF::Locomotion::API
 			std::string              ownerTag;
 		};
 
+		struct MovementDriveEntry
+		{
+			OSFMovementDriveHandle handle = OSF_LOCOMOTION_INVALID_HANDLE;
+			std::uint32_t          flags = 0u;
+			std::int32_t           priority = 0;
+			std::uint64_t          expiresAtNs = 0ull;
+			std::uint64_t          updateSeq = 0ull;
+			float                  velWorld[3]{ 0.0f, 0.0f, 0.0f };
+			float                  targetHeadingRad = 0.0f;
+			float                  maxYawRateRadS = kDefaultMaxYawRateRadS;
+			float                  yawRateRadS = 0.0f;
+			std::string            ownerTag;
+		};
+
+		static constexpr std::uint32_t StageBitFor(std::uint32_t a_stage) noexcept
+		{
+			switch (a_stage) {
+			case kOSFPoseStage_ActionOverride:  return 1u << 0;
+			case kOSFPoseStage_PostLocomotion:  return 1u << 1;
+			case kOSFPoseStage_PreComposeFinal: return 1u << 2;
+			default:                            return 0u;
+			}
+		}
+
+		static bool ValidateMovementDriveInput(const OSFMovementDriveV1* a_drive) noexcept
+		{
+			if (!a_drive) {
+				return false;
+			}
+			if (a_drive->structSize != 0u && a_drive->structSize < sizeof(OSFMovementDriveV1)) {
+				return false;
+			}
+			if ((a_drive->flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
+			                       kOSFMoveDrive_AdditiveZ | kOSFMoveDrive_TargetHeading |
+			                       kOSFMoveDrive_YawRate)) == 0u) {
+				return false;
+			}
+			return true;
+		}
+
+		static void ApplyDriveFields(
+			MovementDriveEntry&       a_dst,
+			const OSFMovementDriveV1& a_src,
+			std::uint64_t             a_nowNs,
+			std::uint64_t             a_seq) noexcept
+		{
+			const std::uint32_t ttlMs = std::clamp(
+				(a_src.ttlMs == 0u) ? 100u : a_src.ttlMs,
+				kMinMoveDriveTtlMs,
+				kMaxMoveDriveTtlMs);
+			a_dst.flags = a_src.flags;
+			a_dst.priority = a_src.priority;
+			a_dst.expiresAtNs = a_nowNs + static_cast<std::uint64_t>(ttlMs) * 1'000'000ull;
+			a_dst.updateSeq = a_seq;
+			a_dst.velWorld[0] = std::isfinite(a_src.velWorld[0])
+				? std::clamp(a_src.velWorld[0], -kMaxMoveDriveVelXY, kMaxMoveDriveVelXY) : 0.0f;
+			a_dst.velWorld[1] = std::isfinite(a_src.velWorld[1])
+				? std::clamp(a_src.velWorld[1], -kMaxMoveDriveVelXY, kMaxMoveDriveVelXY) : 0.0f;
+			a_dst.velWorld[2] = std::isfinite(a_src.velWorld[2])
+				? std::clamp(a_src.velWorld[2], -kMaxMoveDriveVelZ, kMaxMoveDriveVelZ) : 0.0f;
+			a_dst.targetHeadingRad = std::isfinite(a_src.targetHeadingRad) ? a_src.targetHeadingRad : 0.0f;
+			a_dst.maxYawRateRadS = (std::isfinite(a_src.maxYawRateRadS) && a_src.maxYawRateRadS > 0.0f)
+				? std::clamp(a_src.maxYawRateRadS, 0.1f, kMaxYawRateRadS)
+				: kDefaultMaxYawRateRadS;
+			a_dst.yawRateRadS = std::isfinite(a_src.yawRateRadS)
+				? std::clamp(a_src.yawRateRadS, -kMaxYawRateRadS, kMaxYawRateRadS) : 0.0f;
+		}
+
 		static std::uint64_t ComputeExpiryNs(std::uint64_t a_nowNs, std::uint32_t a_ttlMs) noexcept
 		{
 			if (a_ttlMs == 0u) {
@@ -363,8 +756,7 @@ namespace OSF::Locomotion::API
 			if (!a_tag || a_tag[0] == '\0') {
 				return "anonymous";
 			}
-			std::string s(a_tag, strnlen(a_tag, 63u));
-			return s;
+			return std::string(a_tag, strnlen(a_tag, 63u));
 		}
 
 		std::uint64_t NextHandleLocked() noexcept
@@ -377,15 +769,53 @@ namespace OSF::Locomotion::API
 
 		void PurgeExpiredLocked(std::uint64_t a_nowNs) noexcept
 		{
-			const std::size_t before = _leases.size();
-			_leases.erase(
-				std::remove_if(_leases.begin(), _leases.end(),
-					[a_nowNs](const LeaseEntry& e) {
-						return e.expiresAtNs != 0ull && a_nowNs >= e.expiresAtNs;
-					}),
-				_leases.end());
-			if (_leases.size() != before) {
-				RecomputeMaskLocked();
+			if (!_leases.empty()) {
+				const std::size_t before = _leases.size();
+				_leases.erase(
+					std::remove_if(_leases.begin(), _leases.end(),
+						[a_nowNs](const LeaseEntry& e) {
+							return e.expiresAtNs != 0ull && a_nowNs >= e.expiresAtNs;
+						}),
+					_leases.end());
+				if (_leases.size() != before) {
+					RecomputeMaskLocked();
+				}
+			}
+			if (!_moveDrives.empty()) {
+				bool hadSeedCandidate = false;
+				MovementDriveEntry bestExpiredSeed{};
+				const std::size_t before = _moveDrives.size();
+				_moveDrives.erase(
+					std::remove_if(_moveDrives.begin(), _moveDrives.end(),
+						[&](const MovementDriveEntry& d) {
+							if (d.expiresAtNs != 0ull && a_nowNs >= d.expiresAtNs) {
+								if ((d.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
+								    (d.flags & kOSFMoveDrive_OverrideXY) != 0u &&
+								    (!hadSeedCandidate || d.priority > bestExpiredSeed.priority ||
+								     (d.priority == bestExpiredSeed.priority && d.updateSeq > bestExpiredSeed.updateSeq))) {
+									hadSeedCandidate = true;
+									bestExpiredSeed = d;
+								}
+								return true;
+							}
+							return false;
+						}),
+					_moveDrives.end());
+				if (_moveDrives.size() != before) {
+					_hasMovementDrives.store(!_moveDrives.empty(), std::memory_order_release);
+					if (_moveDrives.empty() && hadSeedCandidate) {
+						_pendingExitVelHas = true;
+						_pendingExitVelX = bestExpiredSeed.velWorld[0];
+						_pendingExitVelY = bestExpiredSeed.velWorld[1];
+						_hasPendingExitVel.store(true, std::memory_order_release);
+					}
+				}
+			}
+			if (_handoffExpiresAtNs != 0ull && a_nowNs >= _handoffExpiresAtNs) {
+				_handoffExpiresAtNs = 0ull;
+				_hasEntryBlendHint = false;
+				_hasExitBlendHint = false;
+				_hasHandoffHint.store(false, std::memory_order_release);
 			}
 			if (_teleportCarryUntilNs != 0ull && a_nowNs >= _teleportCarryUntilNs) {
 				_teleportCarryUntilNs = 0ull;
@@ -405,20 +835,59 @@ namespace OSF::Locomotion::API
 			_hasLeases.store(!_leases.empty(), std::memory_order_release);
 		}
 
-		mutable std::mutex               _mutex;
-		std::vector<LeaseEntry>          _leases;
-		std::vector<RegisteredPoseLayer> _poseLayers;
-		std::atomic_bool                 _hasLeases{ false };
-		std::atomic_bool                 _hasPoseLayers{ false };
-		std::atomic_bool                 _hasTeleportCarry{ false };
-		std::uint32_t                    _cachedLeaseMask = 0u;
-		std::uint64_t                    _nextHandle = 1ull;
-		std::uint64_t                    _teleportCarryUntilNs = 0ull;
-		bool                             _teleportCarryHasVel = false;
-		bool                             _teleportCarryVelConsumed = true;
-		float                            _teleportCarryVelX = 0.0f;
-		float                            _teleportCarryVelY = 0.0f;
-		OSFLocomotionBlackboardV1        _blackboard{};
-		bool                             _hasBlackboard = false;
+		void RecomputePoseStageMaskLocked() noexcept
+		{
+			std::uint32_t mask = 0u;
+			for (const auto& layer : _poseLayers) {
+				mask |= StageBitFor(layer.stage);
+			}
+			_poseStageMask.store(mask, std::memory_order_release);
+		}
+
+		void RecomputeGraphListenerMaskLocked() noexcept
+		{
+			std::uint32_t mask = 0u;
+			for (const auto& listener : _graphListeners) {
+				mask |= listener.sourceMask;
+			}
+			_graphListenerMask.store(mask, std::memory_order_release);
+		}
+
+		mutable std::mutex                        _mutex;
+		std::vector<LeaseEntry>                   _leases;
+		std::vector<RegisteredPoseLayer>          _poseLayers;
+		std::vector<MovementDriveEntry>           _moveDrives;
+		std::vector<RegisteredGraphEventListener> _graphListeners;
+
+		std::atomic_bool                          _hasLeases{ false };
+		std::atomic<std::uint32_t>                _poseStageMask{ 0u };
+		std::atomic_bool                          _hasMovementDrives{ false };
+		std::atomic_bool                          _hasPendingExitVel{ false };
+		std::atomic_bool                          _hasHandoffHint{ false };
+		std::atomic<std::uint32_t>                _graphListenerMask{ 0u };
+		std::atomic_bool                          _hasTeleportCarry{ false };
+
+		std::uint32_t                             _cachedLeaseMask = 0u;
+		std::uint64_t                             _nextHandle = 1ull;
+		std::uint64_t                             _driveUpdateSeq = 0ull;
+
+		bool                                      _pendingExitVelHas = false;
+		float                                     _pendingExitVelX = 0.0f;
+		float                                     _pendingExitVelY = 0.0f;
+
+		std::uint64_t                             _handoffExpiresAtNs = 0ull;
+		bool                                      _hasEntryBlendHint = false;
+		bool                                      _hasExitBlendHint = false;
+		float                                     _entryBlendHintSec = 0.0f;
+		float                                     _exitBlendHintSec = 0.0f;
+
+		std::uint64_t                             _teleportCarryUntilNs = 0ull;
+		bool                                      _teleportCarryHasVel = false;
+		bool                                      _teleportCarryVelConsumed = true;
+		float                                     _teleportCarryVelX = 0.0f;
+		float                                     _teleportCarryVelY = 0.0f;
+
+		OSFLocomotionBlackboardV1                 _blackboard{};
+		bool                                      _hasBlackboard = false;
 	};
 }

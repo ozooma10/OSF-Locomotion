@@ -710,6 +710,30 @@ namespace OSF::Locomotion::Movement
 
 		void Hook_ArbiterSetDelta(void* a_arbiter, float* a_dPos, const float* a_dRot)
 		{
+			if (t_inPlayerApplyMove && a_dPos && a_dRot) {
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
+					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+					if (extDrive.active &&
+					    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
+						t_appliedDeltaThisMove = true;
+						const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+						const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+						if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
+							SmoothMover::WorldDeltaToActorLocal(
+								extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, a_dPos[0], a_dPos[1]);
+						}
+						if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
+							a_dPos[2] = extDrive.velWorld[2] * dt;
+						} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
+							a_dPos[2] += extDrive.velWorld[2] * dt;
+						}
+						(*g_arbiterSetDeltaVftHook)(a_arbiter, a_dPos, a_dRot);
+						return;
+					}
+				}
+			}
+
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 			if (t_inPlayerApplyMove && a_dPos && a_dRot && (holsteredActive || combatSmoothActive) &&
@@ -767,6 +791,32 @@ namespace OSF::Locomotion::Movement
 		void Hook_CommitMovementDelta(
 			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, const float* a_dRot, void* a_unk6)
 		{
+			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
+			    !g_osfMovementLocked.load(std::memory_order_relaxed)) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player && a_actor == static_cast<const void*>(player)) {
+					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+					if (extDrive.active &&
+					    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
+						const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
+							? a_dt
+							: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+						const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+						if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
+							SmoothMover::WorldDeltaToActorLocal(
+								extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, a_dPos[0], a_dPos[1]);
+						}
+						if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
+							a_dPos[2] = extDrive.velWorld[2] * dt;
+						} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
+							a_dPos[2] += extDrive.velWorld[2] * dt;
+						}
+						(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
+						return;
+					}
+				}
+			}
+
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
@@ -813,13 +863,7 @@ namespace OSF::Locomotion::Movement
 		{
 			(*g_filterMoveVftHook)(a_thisPlus6A0, a_inData, a_outData, a_dt);
 
-			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
-			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			const bool aimCatchUpActive = !holsteredActive && g_combatAimCatchUpActive.load(std::memory_order_relaxed);
-			if (!a_thisPlus6A0 || !a_outData || (!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !IsInThirdPersonCameraNow()) {
-				return;
-			}
-			if (a_dt <= 1e-4f || a_dt >= 0.25f) {
+			if (!a_thisPlus6A0 || !a_outData || a_dt <= 1e-4f || a_dt >= 0.25f) {
 				return;
 			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -828,6 +872,18 @@ namespace OSF::Locomotion::Movement
 			}
 			const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
 			if (owner != reinterpret_cast<const std::byte*>(player)) {
+				return;
+			}
+
+			auto& bus = API::CharacterBus::GetSingleton();
+			const auto extDrive = bus.QueryActiveMovementDrive();
+			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
+			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
+			const bool aimCatchUpActive = !holsteredActive && g_combatAimCatchUpActive.load(std::memory_order_relaxed);
+			const bool inThirdPerson = IsInThirdPersonCameraNow();
+
+			// Always keep authoritative physics dt fresh when an external drive or 3P locomotion is active.
+			if (!extDrive.active && ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
 				return;
 			}
 
@@ -848,6 +904,44 @@ namespace OSF::Locomotion::Movement
 
 			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
 			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
+			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
+			const auto osfDecision = EvaluateOsfPlayback(
+				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying, vanillaOutSpeed);
+			const bool osfMoveLocked = osfDecision.locksMovement;
+			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
+
+			if (extDrive.active && !osfDecision.blocksLocomotion && !osfMoveLocked) {
+				float driveAngVelZ = 0.0f;
+				if (ComputeExternalDriveAngVelZ(
+						extDrive.flags,
+						extDrive.targetHeadingRad,
+						extDrive.maxYawRateRadS,
+						extDrive.yawRateRadS,
+						actorHeading,
+						a_dt,
+						driveAngVelZ)) {
+					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = driveAngVelZ;
+				}
+				const float capX = player->data.location.x;
+				const float capY = player->data.location.y;
+				const float seedVx = ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) ? extDrive.velWorld[0] : measuredVx;
+				const float seedVy = ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) ? extDrive.velWorld[1] : measuredVy;
+				{
+					std::scoped_lock l{ g_stateLock };
+					g_smoothMover.SyncFromActual(capX, capY, seedVx, seedVy);
+					g_wasSmoothDriving = false;
+				}
+				g_cmdVelX.store(seedVx, std::memory_order_relaxed);
+				g_cmdVelY.store(seedVy, std::memory_order_relaxed);
+				g_smoothValid.store(false, std::memory_order_relaxed);
+				g_inReversalBrake.store(false, std::memory_order_relaxed);
+				g_inReversalPivot.store(false, std::memory_order_relaxed);
+				return;
+			}
+			if ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson) {
+				return;
+			}
+
 			// Read Starfield's exact native ActorState::IsSprinting() flag (actor+0xF8 bit 8, statically proven
 			// on 1.16.244.0 via Actor.IsSprinting @ 0x141fd1430 -> ActorState::IsSprinting @ 0x1419acaa0).
 			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips!
@@ -856,12 +950,6 @@ namespace OSF::Locomotion::Movement
 			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
 			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
 			const bool sprinting = !sneaking && (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
-
-			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
-			const auto osfDecision = EvaluateOsfPlayback(
-				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying, vanillaOutSpeed);
-			const bool osfMoveLocked = osfDecision.locksMovement;
-			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
 
 			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 			                            IsExternalMovementYielded();
@@ -922,12 +1010,16 @@ namespace OSF::Locomotion::Movement
 				const float capX = player->data.location.x;
 				const float capY = player->data.location.y;
 
-				const auto teleportCarry = API::CharacterBus::GetSingleton().QueryTeleportCarry(true);
+				const auto teleportCarry = bus.QueryTeleportCarry(true);
+				const auto pendingExitVel = bus.ConsumePendingExitVelocity();
 				if (smoothAllowed) {
 					if (!g_wasSmoothDriving) {
 						g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					} else {
 						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt, teleportCarry.active);
+					}
+					if (pendingExitVel.hasVelocity) {
+						g_smoothMover.SeedVelocity(pendingExitVel.velX, pendingExitVel.velY);
 					}
 					if (teleportCarry.hasVelocity) {
 						g_smoothMover.SeedVelocity(teleportCarry.velX, teleportCarry.velY);

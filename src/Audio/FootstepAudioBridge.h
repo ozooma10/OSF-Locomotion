@@ -32,6 +32,13 @@ namespace OSF::Locomotion::Audio
 		// Dispatches a native Starfield BGSFootstepManager event on the player for the given GASP strike.
 		void EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept;
 
+		// Dispatches a Character Bus OSFFootstepSoundKind (FootLeft..FootSneakRight, JumpUp, JumpLand)
+		// safely through Starfield's player graph sink without triggering suppression or event recursion.
+		bool EmitBusSoundKind(RE::PlayerCharacter* a_player, std::uint32_t a_soundKind) noexcept;
+
+		// Sends an arbitrary native NotifyAnimationGraph event tag to the player's animation graph.
+		bool NotifyPlayerAnimGraph(RE::PlayerCharacter* a_player, const char* a_eventTag) noexcept;
+
 		// True while Starfield's combat slide (SlideStart -> SneakStart) is active on the player.
 		[[nodiscard]] bool IsCombatSlideActive() const noexcept;
 

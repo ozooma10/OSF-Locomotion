@@ -97,6 +97,8 @@ namespace OSF::Locomotion::Animation
 		bool          isHeavyLanding = false;
 		float         landingImpactSpeedMps = 0.0f;
 		float         speedScale = 1.0f;
+		float         groundNormal[3]{ 0.0f, 0.0f, 1.0f };
+		std::int8_t   slopeGrade = 0;
 		const char*   lowerOwner = "vanilla";
 		const char*   upperOwner = "vanilla";
 		const char*   yieldReason = "none";
@@ -122,6 +124,11 @@ namespace OSF::Locomotion::Animation
 		// Called inside BGSModelNode::Update on the player BEFORE original compose.
 		// Stamps rig->local->data in-place when active or smoothly releasing.
 		DriverStatus PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx);
+
+		// Captures an externally authored full-body pose from rig->local (e.g. from a
+		// PostLocomotion layer holding kOSFLease_YieldFullBodyPose) so releasing the lease
+		// dead-blends smoothly from that exact pose & foot phase back into GASP locomotion.
+		void CaptureExternalHandbackPose(RE::BGSModelNode* a_modelNode, double a_nowSec, float a_dt) noexcept;
 
 	private:
 		LocomotionDriver();

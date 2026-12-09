@@ -18,16 +18,26 @@
 //   }
 //
 // Design principles:
-//   1. Shared Read-Only Blackboard: one per-frame player movement/pose snapshot
-//      so movement, aerial, facial/breathing, and headtracking mods do not each
-//      re-reverse Starfield offsets or poll stale vanilla graph variables.
-//   2. Priority-Free Bitmask Control Leases: any plugin can cleanly yield
-//      specific OSF Locomotion responsibilities (movement, airborne pose,
-//      full-body pose, upper body, head/neck, teleport velocity guard) with
-//      optional TTL auto-expiry and world-reset safety.
-//   3. Ordered Pre-Compose Pose Layers: deterministic single-pass evaluation
-//      inside OSF Locomotion's BGSModelNode::Update hook right BEFORE Starfield
-//      composes rig->world (0-frame lag, zero VFT hook fighting).
+//   1. Shared Read-Only Blackboard: one per-frame player movement, input, ground,
+//      and pose snapshot so parkour, camera, aerial, facial/breathing, and
+//      headtracking mods do not each re-reverse Starfield offsets or hooks.
+//   2. Priority-Free Bitmask Control Leases: cleanly yield specific OSF Locomotion
+//      responsibilities (movement, airborne pose, full-body pose, upper body,
+//      head/neck, teleport velocity guard) with TTL auto-expiry and load safety.
+//   3. Hook-Free External Movement Drive: submit prioritized, TTL-guarded 3D
+//      velocity and heading drives (slides, vaults, ledge climbs, wall-runs,
+//      dodge rolls) straight through OSF Locomotion's verified Havok movement
+//      hooks, with automatic exit-velocity carry back into SmoothMover.
+//   4. Ordered Pre-Compose Pose Layers + Two-Way Inertialized Handoff:
+//        - kOSFPoseStage_ActionOverride (50)  : full-body actions (Parkour/Dodge)
+//          with automatic Locomotion -> Action and Action -> Locomotion Dead
+//          Blending + exact foot-phase matching on return.
+//        - kOSFPoseStage_PostLocomotion (100) : breathing, headtracking, recoil,
+//          upper-body overlays (layer cleanly over BOTH Locomotion and Parkour).
+//        - kOSFPoseStage_PreComposeFinal (200): MetaHuman / final rig consumers.
+//   5. Shared World Raycast Probes & AnimGraph Event / Footstep Audio Bus:
+//      batch player-ignoring Havok raycasts, AnimGraph tag listeners, and native
+//      surface-material footstep/landing emission with zero duplicate engine hooks.
 // ============================================================================
 
 #include <stddef.h>
@@ -44,6 +54,8 @@ extern "C" {
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
+typedef uint64_t OSFMovementDriveHandle;
+typedef uint64_t OSFGraphEventHandle;
 
 #define OSF_LOCOMOTION_INVALID_HANDLE  0ull
 
@@ -57,10 +69,13 @@ enum OSFLocomotionLeaseFlags : uint32_t
 	// Yield OSF Locomotion's SmoothMover & built-in 360-degree facing redirection
 	// so the caller (e.g. Glide, Blink, Grav Dash, custom movement mode) owns
 	// capsule velocity/heading without fighting grounded movement hooks.
+	// Note: If you instead drive velocity through SubmitMovementDrive, you do NOT
+	// need to set kOSFLease_YieldMovement (active drives take precedence cleanly).
 	kOSFLease_YieldMovement        = 1u << 0,
 
-	// Yield OSF Locomotion's entire pose driver (triggers smooth ~140ms inertialized
-	// Dead Blending release back to live engine/external pose).
+	// Yield OSF Locomotion's entire pose driver (triggers smooth Dead Blending
+	// release into the engine or kOSFPoseStage_ActionOverride pose, and automatically
+	// caches the external pose + foot FK for zero-pop inertialized return when released).
 	kOSFLease_YieldFullBodyPose    = 1u << 1,
 
 	// Yield ONLY OSF Locomotion's AirborneController (JumpStart / StepOff / FallLoop /
@@ -79,7 +94,7 @@ enum OSFLocomotionLeaseFlags : uint32_t
 
 	// Reserve upper body above C_Spine1 for an external upper-body/action layer
 	// while keeping OSF Locomotion's lower-body motion matching + mathematically
-	// exact C_Spine/C_Spine1 waist bridge active.
+	// exact 4-bone C_Spine..C_Chest waist bridge active.
 	kOSFLease_YieldUpperBody       = 1u << 5,
 };
 
@@ -87,7 +102,7 @@ enum OSFLocomotionLeaseFlags : uint32_t
 enum OSFLocomotionLeaseOptions : uint32_t
 {
 	// Default: lease is automatically cleared on SaveLoadEvent / TESLoadGameEvent
-	// (safe default for transient abilities like Blink, Glide, Grav Dash).
+	// (safe default for transient abilities like Parkour maneuvers, Blink, Glide).
 	kOSFLeaseOpt_Default             = 0u,
 
 	// Keep the lease active across save/load transitions (recommended for always-on
@@ -156,47 +171,115 @@ enum OSFBlackboardExtFlags2 : uint32_t
 	kOSFBBExt2_HeavyLanding        = 1u << 2, // Heavy landing impact (set on touchdown and throughout kOSFAir_Landing)
 	kOSFBBExt2_ScannerOpen         = 1u << 3, // Hand Scanner (MonocleMenu / kMonocle) active
 	kOSFBBExt2_JustTouchedDown     = 1u << 4, // 1-frame rising-edge pulse on touchdown from airborne
+	kOSFBBExt2_ClimbingLadder      = 1u << 5, // Native ladder climb active (iLadderClimbState != 0)
+	kOSFBBExt2_Staggered           = 1u << 6, // Player staggered (bIsStaggered)
+	kOSFBBExt2_BleedingOut         = 1u << 7, // Player bleeding out (bIsBleedingOut || iState == 6)
+	kOSFBBExt2_AnimObjActive       = 1u << 8, // Native AnimObject active (aid/helmet/food/prop)
+	kOSFBBExt2_ExternalPoseActive  = 1u << 9, // External full-body pose lease (kOSFLease_YieldFullBodyPose) active
 };
 
-// Per-frame read-only player movement & animation state snapshot.
-// Always check structSize >= sizeof(OSFLocomotionBlackboardV1) if consuming
-// future minor revisions.
+enum OSFBlackboardInputFlags : uint32_t
+{
+	kOSFInput_None         = 0u,
+	kOSFInput_UsingGamepad = 1u << 0, // Analog left stick active
+	kOSFInput_SprintHeld   = 1u << 1, // Live ControlMap Sprint binding held
+	kOSFInput_JumpHeld     = 1u << 2, // Live ControlMap Jump binding held
+	kOSFInput_CrouchHeld   = 1u << 3, // Live ControlMap Sneak/Crouch binding held
+	kOSFInput_ActivateHeld = 1u << 4, // Live ControlMap Activate binding held
+	kOSFInput_DrawHeld     = 1u << 5, // Live ControlMap ReadyWeapon/Draw binding held
+};
+
+// Per-frame read-only player movement, input, ground & animation state snapshot.
+// Always set structSize = sizeof(OSFLocomotionBlackboardV1) before calling GetPlayerBlackboard.
 typedef struct OSFLocomotionBlackboardV1
 {
-	uint32_t structSize;           // sizeof(OSFLocomotionBlackboardV1)
-	uint32_t engineFrameStamp;     // Starfield BGSModelNode frame stamp
-	double   timestampSec;         // Monotonic steady clock seconds
+	uint32_t structSize;              // sizeof(OSFLocomotionBlackboardV1)
+	uint32_t engineFrameStamp;        // Starfield BGSModelNode frame stamp
+	double   timestampSec;            // Monotonic steady clock seconds
 
-	float    capsulePos[3];        // World XYZ (meters, Starfield RH Z-up)
-	float    capsuleVel[3];        // Smoothed world velocity XYZ (m/s)
-	float    horizontalSpeedMps;   // Measured horizontal speed (m/s)
-	float    desiredSpeedMps;      // Input-requested target horizontal speed (m/s)
+	float    capsulePos[3];           // World XYZ (meters, Starfield RH Z-up)
+	float    capsuleVel[3];           // Smoothed world velocity XYZ (m/s)
+	float    horizontalSpeedMps;      // Measured horizontal speed (m/s)
+	float    desiredSpeedMps;         // Input-requested target horizontal speed (m/s)
 
-	float    headingRad;           // Player world yaw (radians, CW from +Y)
-	float    cameraYawRad;         // World camera yaw (radians, CW from +Y)
-	float    cameraPitchRad;       // World camera pitch (+ up, - down)
-	float    gravityScaleG;        // Effective gravity in Earth G's (<= 0.02 = Zero-G)
-	float    groundDistanceM;      // Downward clearance (m), or -1.0f when not probed
+	float    headingRad;              // Player world yaw (radians, CW from +Y)
+	float    cameraYawRad;            // World camera yaw (radians, CW from +Y)
+	float    cameraPitchRad;          // World camera pitch (+ up, - down)
+	float    gravityScaleG;           // Effective gravity in Earth G's (<= 0.02 = Zero-G)
+	float    groundDistanceM;         // Downward clearance (m), or -1.0f when not probed
 
-	float    playRate;             // Active motion-matched clip play rate
-	float    localTimeSec;         // Active motion-matched clip local time (s)
-	int32_t  clipIndex;            // Active clip index in current bank, or -1
+	float    playRate;                // Active motion-matched clip play rate
+	float    localTimeSec;            // Active motion-matched clip local time (s)
+	int32_t  clipIndex;               // Active clip index in current bank, or -1
 
-	uint8_t  locomotionActive;     // 1 while OSF Locomotion is stamping or releasing pose
-	uint8_t  bankMode;             // OSFLocomotionBankMode
-	uint8_t  airbornePhase;        // OSFLocomotionAirbornePhase
-	uint8_t  gait;                 // OSFLocomotionGait
-	uint8_t  weaponState;          // 0 = holstered, >0 = weapon drawn/ready
-	uint8_t  cameraState;          // Starfield PlayerCamera state enum value
-	uint8_t  flags;                // OSFBlackboardFlags bitmask
-	uint8_t  extFlags;             // OSFBlackboardExtFlags bitmask
+	uint8_t  locomotionActive;        // 1 while OSF Locomotion is stamping or releasing pose
+	uint8_t  bankMode;                // OSFLocomotionBankMode
+	uint8_t  airbornePhase;           // OSFLocomotionAirbornePhase
+	uint8_t  gait;                    // OSFLocomotionGait
+	uint8_t  weaponState;             // 0 = holstered, >0 = weapon drawn/ready
+	uint8_t  cameraState;             // Starfield PlayerCamera state enum value
+	uint8_t  flags;                   // OSFBlackboardFlags bitmask
+	uint8_t  extFlags;                // OSFBlackboardExtFlags bitmask
 
-	uint32_t activeLeaseMask;      // Bitwise OR of all currently active external leases
-	float    simDtSec;             // Authoritative physics FilterMovementData dt (s), or 0.0f if unavailable
-	float    landingImpactSpeedMps;// Peak downward impact speed (m/s) on touchdown / kOSFAir_Landing, else 0.0f
-	uint32_t extFlags2;            // OSFBlackboardExtFlags2 bitmask
-	uint32_t reserved;             // Zero-filled for forward ABI compatibility
+	uint32_t activeLeaseMask;         // Bitwise OR of all currently active external leases
+	float    simDtSec;                // Authoritative physics FilterMovementData dt (s), or 0.0f if unavailable
+	float    landingImpactSpeedMps;   // Peak downward impact speed (m/s) on touchdown / kOSFAir_Landing, else 0.0f
+	uint32_t extFlags2;               // OSFBlackboardExtFlags2 bitmask
+
+	// Live player controls & ground context (eliminates duplicate InputObserver / TerrainProbe hooks)
+	float    inputMoveX;              // Normalized camera-relative strafe input [-1, +1] (+right)
+	float    inputMoveY;              // Normalized camera-relative forward input [-1, +1] (+forward)
+	uint32_t inputFlags;              // OSFBlackboardInputFlags bitmask
+	float    speedScale;              // Effective Starfield SpeedMult ratio (1.0 = normal, >1.0 = buffed)
+	float    groundNormal[3];         // Latest walkable world ground normal XYZ (defaults to {0, 0, 1})
+	int8_t   slopeGrade;              // Filtered travel slope grade (-1 downhill, 0 flat, +1 uphill)
+	uint8_t  externalMoveDriveActive; // 1 while an external SubmitMovementDrive override is active
+	uint8_t  reserved0[2];            // Zero-filled alignment padding
+	uint32_t reserved1;               // Zero-filled for forward ABI compatibility
+	uint32_t reserved2;               // Zero-filled for forward ABI compatibility
 } OSFLocomotionBlackboardV1;
+
+// ----------------------------------------------------------------------------
+// External Movement Drive (Hook-Free Parkour / Traversal / Dodge Velocity)
+// ----------------------------------------------------------------------------
+enum OSFMovementDriveFlags : uint32_t
+{
+	kOSFMoveDrive_None             = 0u,
+
+	// Replace actor horizontal XY velocity with velWorld[0..1] (m/s) inside
+	// Starfield's ApplyMovement / ArbiterSetDelta (preserves Havok world collision).
+	kOSFMoveDrive_OverrideXY       = 1u << 0,
+
+	// Replace actor vertical Z velocity with velWorld[2] (m/s) (vault arc, climb, wall-run).
+	kOSFMoveDrive_OverrideZ        = 1u << 1,
+
+	// Add velWorld[2] * dt onto Starfield's existing vertical delta instead of replacing it.
+	// Ignored if kOSFMoveDrive_OverrideZ is also set.
+	kOSFMoveDrive_AdditiveZ        = 1u << 2,
+
+	// Smoothly steer player yaw toward targetHeadingRad at up to maxYawRateRadS (rad/s).
+	kOSFMoveDrive_TargetHeading    = 1u << 3,
+
+	// Directly apply angular yaw velocity yawRateRadS (rad/s, CW positive).
+	// Takes precedence over kOSFMoveDrive_TargetHeading if both are set.
+	kOSFMoveDrive_YawRate          = 1u << 4,
+
+	// When this drive ends/releases, seed SmoothMover with the drive's final XY velocity
+	// so exiting a slide, vault, roll, or dash flows seamlessly into Sprint/Run.
+	kOSFMoveDrive_SeedExitVelocity = 1u << 5,
+};
+
+typedef struct OSFMovementDriveV1
+{
+	uint32_t structSize;        // sizeof(OSFMovementDriveV1)
+	uint32_t flags;             // OSFMovementDriveFlags bitmask
+	int32_t  priority;          // Higher priority wins when multiple drives are live
+	uint32_t ttlMs;             // Heartbeat expiry in ms (clamped to [16, 2000] ms; never infinite)
+	float    velWorld[3];       // World velocity XYZ (m/s; clamped to +-35 m/s XY, +-25 m/s Z)
+	float    targetHeadingRad;  // Desired world yaw (radians, CW from +Y) for TargetHeading
+	float    maxYawRateRadS;    // Max yaw speed (rad/s; <= 0 uses 12.0 rad/s) for TargetHeading
+	float    yawRateRadS;       // Direct angular velocity (rad/s, CW+) for YawRate
+} OSFMovementDriveV1;
 
 // ----------------------------------------------------------------------------
 // Ordered Pre-Compose Pose Layer Pipeline
@@ -205,9 +288,20 @@ typedef struct OSFLocomotionBlackboardV1
 // hook on the player actor RIGHT BEFORE Starfield composes rig->world.
 enum OSFPoseLayerStage : uint32_t
 {
-	// Runs immediately after OSF Locomotion stamps rig->local (or leaves engine
-	// base pose when yielded). Ideal for breathing additives, headtracking / neck
-	// look-at, recoil, or upper-body action overlays.
+	// Runs BEFORE OSF Locomotion's pose driver, immediately after Starfield's
+	// native AnimGraph writes base rig->local. Ideal for full-body Parkour,
+	// Dodge, or Traversal pose drivers holding kOSFLease_YieldFullBodyPose:
+	//   - On entry: OSF Locomotion automatically dead-blends FROM GASP INTO
+	//     your ActionOverride pose (configurable via SetPoseHandoffBlend).
+	//   - On exit:  OSF Locomotion automatically dead-blends FROM your final
+	//     ActionOverride pose back INTO the foot-phase-matched GASP clip
+	//     (zero 1-frame vanilla pop!).
+	//   - PostLocomotion layers (breathing/headtracking) still layer on top!
+	kOSFPoseStage_ActionOverride  = 50u,
+
+	// Runs immediately after OSF Locomotion stamps rig->local (or leaves engine /
+	// ActionOverride pose when yielded). Ideal for breathing additives,
+	// headtracking / neck look-at, procedural recoil, or upper-body overlays.
 	kOSFPoseStage_PostLocomotion  = 100u,
 
 	// Runs after all PostLocomotion layers, immediately before Starfield composes
@@ -224,12 +318,76 @@ typedef struct OSFPoseLayerContextV1
 	void*                            bgsModelNode;       // RE::BGSModelNode*
 	float*                           rigLocalTransforms; // rig->local->data (rigBoneCount * 16 floats)
 	uint16_t                         rigBoneCount;       // Number of 4x4 NiTransform slots in rigLocalTransforms
-	uint16_t                         reserved0;
+	uint8_t                          hasActorRootWorld;  // 1 if actorRootWorld contains the valid pre-compose root transform
+	uint8_t                          reserved0;
 	uint32_t                         reserved1;
 	const OSFLocomotionBlackboardV1* blackboard;         // Current frame's read-only blackboard
+	float                            actorRootWorld[16]; // Pre-compose actor root NiTransform ([0..11]=3x3 rows, [12..14]=XYZ, [15]=scale)
 } OSFPoseLayerContextV1;
 
 typedef void(__cdecl* OSFPoseLayerCallbackV1)(const OSFPoseLayerContextV1* a_ctx, void* a_userData);
+
+// ----------------------------------------------------------------------------
+// World / Obstacle Havok Raycast Probes (Player-Ignoring, Batch-Friendly)
+// ----------------------------------------------------------------------------
+enum OSFWorldRayFlags : uint32_t
+{
+	kOSFRay_None          = 0u,
+	// Enable Starfield's 8-point stair/ledge multi-ray fallback (best for downward
+	// ground or ledge-top probes; leave unset for crisp horizontal obstacle/wall rays).
+	kOSFRay_AllowMultiRay = 1u << 0,
+};
+
+typedef struct OSFWorldRayRequestV1
+{
+	float    startWorld[3];   // Ray start in world XYZ (meters, Starfield RH Z-up)
+	float    endWorld[3];     // Ray end in world XYZ (meters; segment length clamped to <= 32.0 m)
+	uint32_t flags;           // OSFWorldRayFlags bitmask
+	float    minNormalZ;      // Reject hits with hitNormal[2] < minNormalZ (-1.0f accepts all surfaces incl. walls/ceilings)
+} OSFWorldRayRequestV1;
+
+typedef struct OSFWorldRayHitV1
+{
+	uint8_t  hit;             // 1 if a valid hit satisfied minNormalZ, else 0
+	uint8_t  hitSingleRay;    // 1 if primary single ray hit, 0 if multi-ray fallback hit
+	uint8_t  reserved[2];
+	float    hitPos[3];       // World hit point XYZ (meters)
+	float    hitNormal[3];    // Unit world surface normal XYZ
+	float    distanceM;       // Distance from startWorld to hitPos (meters)
+	float    fraction;        // Normalized hit fraction along ray segment [0, 1]
+} OSFWorldRayHitV1;
+
+// ----------------------------------------------------------------------------
+// Shared AnimGraph Event Bus & Native Footstep / Surface Audio
+// ----------------------------------------------------------------------------
+enum OSFGraphEventSource : uint32_t
+{
+	kOSFGraphEvent_Notify = 1u << 0, // Incoming NotifyAnimationGraphImpl trigger sent to player
+	kOSFGraphEvent_Sink   = 1u << 1, // Outgoing BSAnimationGraphEvent emitted by player's graph
+	kOSFGraphEvent_All    = kOSFGraphEvent_Notify | kOSFGraphEvent_Sink,
+};
+
+typedef struct OSFGraphEventV1
+{
+	uint32_t    structSize;  // sizeof(OSFGraphEventV1)
+	uint32_t    source;      // kOSFGraphEvent_Notify or kOSFGraphEvent_Sink
+	const char* tag;         // Null-terminated event tag (e.g. "JumpStart", "JumpLand", "SlideStart")
+	const char* payload;     // Null-terminated payload (empty string "" if none)
+} OSFGraphEventV1;
+
+typedef void(__cdecl* OSFGraphEventCallbackV1)(const OSFGraphEventV1* a_event, void* a_userData);
+
+enum OSFFootstepSoundKind : uint32_t
+{
+	kOSFFootstep_Left        = 1u, // FootLeft
+	kOSFFootstep_Right       = 2u, // FootRight
+	kOSFFootstep_SprintLeft  = 3u, // FootSprintLeft (vault/wall-run heavy step)
+	kOSFFootstep_SprintRight = 4u, // FootSprintRight
+	kOSFFootstep_SneakLeft   = 5u, // FootSneakLeft (soft crouch/scuff)
+	kOSFFootstep_SneakRight  = 6u, // FootSneakRight
+	kOSFFootstep_JumpUp      = 7u, // JumpUp (vault push-off / wall-kick)
+	kOSFFootstep_JumpLand    = 8u, // JumpLand (vault land / roll impact)
+};
 
 // ----------------------------------------------------------------------------
 // Exported C Function Table (v1.0)
@@ -241,13 +399,13 @@ typedef struct OSFLocomotionAPIv1
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
-	// Caller should set a_out->structSize = sizeof(OSFLocomotionBlackboardV1).
+	// Caller must set a_out->structSize = sizeof(OSFLocomotionBlackboardV1).
 	// Returns 1 if a valid snapshot was copied, 0 before the first player frame.
 	uint8_t(__cdecl* GetPlayerBlackboard)(OSFLocomotionBlackboardV1* a_out);
 
 	// --- 2. Control Leases --------------------------------------------------
 	// Acquires a control lease with the requested OSFLocomotionLeaseFlags.
-	//   a_ownerTag : short ASCII owner label for diagnostics (e.g. "FlightFramework.Glide")
+	//   a_ownerTag : short ASCII owner label for diagnostics (e.g. "OSFParkour.Vault")
 	//   a_flags    : bitwise OR of OSFLocomotionLeaseFlags
 	//   a_ttlMs    : 0 = manual release only; >0 = auto-expire after a_ttlMs milliseconds
 	//   a_options  : OSFLocomotionLeaseOptions (0 = clear on save/load; bit 0 = persist)
@@ -271,7 +429,7 @@ typedef struct OSFLocomotionAPIv1
 	// Returns the current aggregate OSFLocomotionLeaseFlags mask across all live leases.
 	uint32_t(__cdecl* GetActiveLeaseMask)(void);
 
-	// --- 3. Blink / Momentum-Preserving Teleport Helper ---------------------
+	// --- 3. External Movement Drive & Teleport Carry ------------------------
 	// One-shot convenience for momentum-preserving teleports (e.g. Blink).
 	// For a_durationMs (clamped to [16, 1000] ms), suppresses SmoothMover's >2.0m
 	// teleport velocity reset and optionally seeds SmoothMover with (a_velX, a_velY)
@@ -282,10 +440,26 @@ typedef struct OSFLocomotionAPIv1
 		uint8_t  a_hasVelocity,
 		uint32_t a_durationMs);
 
-	// --- 4. Ordered Pre-Compose Pose Layers ---------------------------------
+	// Submits a prioritized, TTL-guarded movement drive routed through OSF Locomotion's
+	// verified ApplyMovement / ArbiterSetDelta / FilterMovementData hooks (zero hooks
+	// needed in the caller). Returns non-zero handle on success.
+	OSFMovementDriveHandle(__cdecl* SubmitMovementDrive)(
+		const char*               a_ownerTag,
+		const OSFMovementDriveV1* a_drive);
+
+	// Updates velocity, heading, flags, priority, and heartbeat TTL on an existing drive.
+	// Returns 1 if active and updated, 0 if expired/unknown.
+	uint8_t(__cdecl* UpdateMovementDrive)(
+		OSFMovementDriveHandle    a_handle,
+		const OSFMovementDriveV1* a_drive);
+
+	// Releases an active movement drive immediately (honoring kOSFMoveDrive_SeedExitVelocity).
+	void(__cdecl* ReleaseMovementDrive)(OSFMovementDriveHandle a_handle);
+
+	// --- 4. Ordered Pre-Compose Pose Layers & Inertialized Handoff ----------
 	// Registers a deterministic pre-compose callback on the player's BGSModelNode::Update.
-	//   a_ownerTag : short ASCII owner label for diagnostics (e.g. "OpenRigLogic.HeadTrack")
-	//   a_stage    : OSFPoseLayerStage (kOSFPoseStage_PostLocomotion or kOSFPoseStage_PreComposeFinal)
+	//   a_ownerTag : short ASCII owner label for diagnostics (e.g. "OSFParkour.Pose")
+	//   a_stage    : OSFPoseLayerStage (ActionOverride=50, PostLocomotion=100, PreComposeFinal=200)
 	//   a_priority : ascending tie-breaker within the same stage (smaller runs earlier)
 	//   a_callback : function pointer invoked synchronously before rig->world compose
 	//   a_userData : opaque caller pointer forwarded untouched to a_callback
@@ -300,10 +474,31 @@ typedef struct OSFLocomotionAPIv1
 	// Unregisters a pose layer. Must be called before the owning DLL unloads.
 	void(__cdecl* UnregisterPoseLayer)(OSFPoseLayerHandle a_handle);
 
+	// Optional hint configuring Dead-Blending inertialization durations for the next
+	// Locomotion -> External (entry) and External -> Locomotion (exit) full-body handoff.
+	//   a_entryBlendSec : [0.0, 0.50] s (0.0 = instant cut; < 0 = keep default 0.14s)
+	//   a_exitBlendSec  : [0.0, 0.60] s (0.0 = instant cut; < 0 = keep default 0.22s/0.16s)
+	//   a_ttlMs         : auto-expiry window in ms (clamped to [50, 10000] ms)
+	void(__cdecl* SetPoseHandoffBlend)(
+		float    a_entryBlendSec,
+		float    a_exitBlendSec,
+		uint32_t a_ttlMs);
+
 	// --- 5. Rig Helpers (no CommonLibSF/BGSModelNode layout needed) ---------
 	// Case-insensitive lookup of a bone's rigIndex inside a_bgsModelNode->nodes.
 	// Returns [0, rigBoneCount-1] on match, or -1 if not found.
 	int32_t(__cdecl* FindBoneRigIndex)(const void* a_bgsModelNode, const char* a_boneName);
+
+	// Returns the parent bone's rigIndex in [0, rigBoneCount-1], or -1 for root/invalid.
+	int32_t(__cdecl* GetBoneParentIndex)(const void* a_bgsModelNode, uint16_t a_rigIndex);
+
+	// Copies the null-terminated name of bone a_rigIndex into a_outName (up to a_outCapacity).
+	// Returns 1 on success, 0 if not found or invalid buffer.
+	uint8_t(__cdecl* GetBoneName)(
+		const void* a_bgsModelNode,
+		uint16_t    a_rigIndex,
+		char*       a_outName,
+		uint32_t    a_outCapacity);
 
 	// Copies the 3x3 rotation (and translation when a_copyTranslation != 0) from
 	// rig->local->data[a_rigIndex] into the matching NiAVObject::local so fallback
@@ -313,6 +508,38 @@ typedef struct OSFLocomotionAPIv1
 		void*    a_bgsModelNode,
 		uint16_t a_rigIndex,
 		uint8_t  a_copyTranslation);
+
+	// --- 6. World / Obstacle Havok Raycast Probes ---------------------------
+	// Casts up to 32 player-ignoring Havok world rays in a single batch (resolves
+	// bhkWorld* once per call; safe inside BGSModelNode::Update worker threads).
+	// Returns the number of rays in [0, a_count] that produced a valid hit.
+	uint32_t(__cdecl* CastWorldRays)(
+		const OSFWorldRayRequestV1* a_requests,
+		OSFWorldRayHitV1*           a_outHits,
+		uint32_t                    a_count);
+
+	// --- 7. Shared AnimGraph Event Bus & Native Footstep Audio --------------
+	// Subscribes to player AnimGraph events (NotifyAnimationGraphImpl and/or
+	// BSAnimationGraphEvent sink). Callbacks execute with internal mutexes unlocked.
+	//   a_sourceMask : bitwise OR of OSFGraphEventSource (Notify / Sink / All)
+	// Returns non-zero handle on success, or OSF_LOCOMOTION_INVALID_HANDLE on failure.
+	OSFGraphEventHandle(__cdecl* RegisterGraphEventListener)(
+		const char*             a_ownerTag,
+		uint32_t                a_sourceMask,
+		OSFGraphEventCallbackV1 a_callback,
+		void*                   a_userData);
+
+	// Unregisters a graph event listener. Must be called before the owning DLL unloads.
+	void(__cdecl* UnregisterGraphEventListener)(OSFGraphEventHandle a_handle);
+
+	// Emits a native surface-material Starfield footstep or jump/land sound event
+	// on the player (bypasses OSF Locomotion's vanilla-step suppressor safely).
+	// Returns 1 if dispatched, 0 if audio bridge is unavailable.
+	uint8_t(__cdecl* EmitFootstep)(uint32_t a_soundKind);
+
+	// Sends a native NotifyAnimationGraph event tag to the player's animation graph.
+	// Returns 1 if dispatched, 0 if unavailable or invalid tag.
+	uint8_t(__cdecl* NotifyPlayerAnimGraph)(const char* a_eventTag);
 } OSFLocomotionAPIv1;
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);

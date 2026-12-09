@@ -1,9 +1,12 @@
 #include "API/CharacterBus.h"
 
+#include "Animation/TerrainProbe.h"
+#include "Audio/FootstepAudioBridge.h"
 #include "RE/B/BGSModelNode.h"
 #include "RE/N/NiAVObject.h"
 #include "RE/P/PlayerCharacter.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -14,7 +17,11 @@ namespace OSF::Locomotion::API
 {
 	namespace
 	{
+		constexpr std::uint32_t kMaxWorldRaysPerCall = 32u;
+
+		std::atomic_bool           g_rawLayoutSupported{ false };
 		std::atomic<std::uint32_t> g_callbackErrorLogs{ 0u };
+		std::atomic<std::uint32_t> g_graphEventErrorLogs{ 0u };
 
 		bool EqualsIgnoreCaseAscii(const char* a_lhs, const char* a_rhs) noexcept
 		{
@@ -86,6 +93,35 @@ namespace OSF::Locomotion::API
 				a_velX, a_velY, a_hasVelocity != 0u, a_durationMs, CharacterBus::NowSteadyNs());
 		}
 
+		OSFMovementDriveHandle __cdecl ApiSubmitMovementDrive(
+			const char*               a_ownerTag,
+			const OSFMovementDriveV1* a_drive)
+		{
+			const auto handle = CharacterBus::GetSingleton().Core().SubmitMovementDrive(
+				a_ownerTag, a_drive, CharacterBus::NowSteadyNs());
+			if (handle != OSF_LOCOMOTION_INVALID_HANDLE && a_drive) {
+				REX::INFO("[Bus] MovementDrive #{} submitted by '{}' (flags={:#x}, prio={}, ttl={}ms)",
+					handle, (a_ownerTag && a_ownerTag[0]) ? a_ownerTag : "anonymous",
+					a_drive->flags, a_drive->priority, a_drive->ttlMs);
+			}
+			return handle;
+		}
+
+		uint8_t __cdecl ApiUpdateMovementDrive(
+			OSFMovementDriveHandle    a_handle,
+			const OSFMovementDriveV1* a_drive)
+		{
+			return CharacterBus::GetSingleton().Core().UpdateMovementDrive(
+				a_handle, a_drive, CharacterBus::NowSteadyNs()) ? 1u : 0u;
+		}
+
+		void __cdecl ApiReleaseMovementDrive(OSFMovementDriveHandle a_handle)
+		{
+			if (CharacterBus::GetSingleton().Core().ReleaseMovementDrive(a_handle)) {
+				REX::INFO("[Bus] MovementDrive #{} released", a_handle);
+			}
+		}
+
 		OSFPoseLayerHandle __cdecl ApiRegisterPoseLayer(
 			const char*            a_ownerTag,
 			uint32_t               a_stage,
@@ -109,6 +145,15 @@ namespace OSF::Locomotion::API
 			}
 		}
 
+		void __cdecl ApiSetPoseHandoffBlend(
+			float    a_entryBlendSec,
+			float    a_exitBlendSec,
+			uint32_t a_ttlMs)
+		{
+			CharacterBus::GetSingleton().Core().SetPoseHandoffBlend(
+				a_entryBlendSec, a_exitBlendSec, a_ttlMs, CharacterBus::NowSteadyNs());
+		}
+
 		int32_t __cdecl ApiFindBoneRigIndex(const void* a_bgsModelNode, const char* a_boneName)
 		{
 			if (!a_bgsModelNode || !a_boneName || a_boneName[0] == '\0') {
@@ -129,6 +174,56 @@ namespace OSF::Locomotion::API
 				}
 			}
 			return -1;
+		}
+
+		int32_t __cdecl ApiGetBoneParentIndex(const void* a_bgsModelNode, uint16_t a_rigIndex)
+		{
+			if (!a_bgsModelNode) {
+				return -1;
+			}
+			const auto* model = reinterpret_cast<const RE::BGSModelNode*>(a_bgsModelNode);
+			if (!model->rig || !model->rig->parents || a_rigIndex >= model->rigBoneCount) {
+				return -1;
+			}
+			const std::int16_t parent = model->rig->parents[a_rigIndex];
+			if (parent < 0 || static_cast<std::uint16_t>(parent) >= model->rigBoneCount) {
+				return -1;
+			}
+			return static_cast<int32_t>(parent);
+		}
+
+		uint8_t __cdecl ApiGetBoneName(
+			const void* a_bgsModelNode,
+			uint16_t    a_rigIndex,
+			char*       a_outName,
+			uint32_t    a_outCapacity)
+		{
+			if (!a_bgsModelNode || !a_outName || a_outCapacity == 0u) {
+				return 0u;
+			}
+			a_outName[0] = '\0';
+			const auto* model = reinterpret_cast<const RE::BGSModelNode*>(a_bgsModelNode);
+			if (!model->nodes.data() || a_rigIndex >= model->rigBoneCount) {
+				return 0u;
+			}
+			const std::uint32_t count = model->nodes.size();
+			for (std::uint32_t i = 0u; i < count; ++i) {
+				const auto& entry = model->nodes[i];
+				if (entry.rigIndex == a_rigIndex && entry.node) {
+					const char* src = entry.node->name.c_str();
+					if (!src) {
+						return 0u;
+					}
+					const std::size_t maxCopy = static_cast<std::size_t>(a_outCapacity - 1u);
+					const std::size_t copyLen = strnlen(src, maxCopy);
+					if (copyLen > 0u) {
+						std::memcpy(a_outName, src, copyLen);
+					}
+					a_outName[copyLen] = '\0';
+					return 1u;
+				}
+			}
+			return 0u;
 		}
 
 		uint8_t __cdecl ApiMirrorBoneLocalToNode(
@@ -163,6 +258,94 @@ namespace OSF::Locomotion::API
 			return 0u;
 		}
 
+		uint32_t __cdecl ApiCastWorldRays(
+			const OSFWorldRayRequestV1* a_requests,
+			OSFWorldRayHitV1*           a_outHits,
+			uint32_t                    a_count)
+		{
+			if (!a_requests || !a_outHits || a_count == 0u) {
+				return 0u;
+			}
+			const std::uint32_t clampedCount = std::min(a_count, kMaxWorldRaysPerCall);
+			std::memset(a_outHits, 0, static_cast<std::size_t>(clampedCount) * sizeof(OSFWorldRayHitV1));
+			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				return 0u;
+			}
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return 0u;
+			}
+			void* physicsWorld = Animation::StarfieldTerrainProbe::ResolvePhysicsWorld(player);
+			if (!physicsWorld) {
+				return 0u;
+			}
+
+			std::uint32_t hitCount = 0u;
+			for (std::uint32_t i = 0u; i < clampedCount; ++i) {
+				const auto& req = a_requests[i];
+				const RigMath::Vec3 start{ req.startWorld[0], req.startWorld[1], req.startWorld[2] };
+				const RigMath::Vec3 end{ req.endWorld[0], req.endWorld[1], req.endWorld[2] };
+				const bool allowMulti = (req.flags & kOSFRay_AllowMultiRay) != 0u;
+				const auto res = Animation::StarfieldTerrainProbe::CastWorldRay(
+					player, physicsWorld, start, end, allowMulti, req.minNormalZ);
+				if (res.valid) {
+					auto& out = a_outHits[i];
+					out.hit = 1u;
+					out.hitSingleRay = res.hitSingleRay ? 1u : 0u;
+					out.hitPos[0] = res.posWorld.x;
+					out.hitPos[1] = res.posWorld.y;
+					out.hitPos[2] = res.posWorld.z;
+					out.hitNormal[0] = res.normalWorld.x;
+					out.hitNormal[1] = res.normalWorld.y;
+					out.hitNormal[2] = res.normalWorld.z;
+					out.distanceM = res.distanceM;
+					out.fraction = res.fraction;
+					++hitCount;
+				}
+			}
+			return hitCount;
+		}
+
+		OSFGraphEventHandle __cdecl ApiRegisterGraphEventListener(
+			const char*             a_ownerTag,
+			uint32_t                a_sourceMask,
+			OSFGraphEventCallbackV1 a_callback,
+			void*                   a_userData)
+		{
+			const auto handle = CharacterBus::GetSingleton().Core().RegisterGraphEventListener(
+				a_ownerTag, a_sourceMask, a_callback, a_userData);
+			if (handle != OSF_LOCOMOTION_INVALID_HANDLE) {
+				REX::INFO("[Bus] GraphEventListener #{} registered by '{}' (sourceMask={:#x})",
+					handle, (a_ownerTag && a_ownerTag[0]) ? a_ownerTag : "anonymous", a_sourceMask);
+			}
+			return handle;
+		}
+
+		void __cdecl ApiUnregisterGraphEventListener(OSFGraphEventHandle a_handle)
+		{
+			if (CharacterBus::GetSingleton().Core().UnregisterGraphEventListener(a_handle)) {
+				REX::INFO("[Bus] GraphEventListener #{} unregistered", a_handle);
+			}
+		}
+
+		uint8_t __cdecl ApiEmitFootstep(uint32_t a_soundKind)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return 0u;
+			}
+			return Audio::FootstepAudioBridge::GetSingleton().EmitBusSoundKind(player, a_soundKind) ? 1u : 0u;
+		}
+
+		uint8_t __cdecl ApiNotifyPlayerAnimGraph(const char* a_eventTag)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !a_eventTag || a_eventTag[0] == '\0') {
+				return 0u;
+			}
+			return Audio::FootstepAudioBridge::GetSingleton().NotifyPlayerAnimGraph(player, a_eventTag) ? 1u : 0u;
+		}
+
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
 			.apiVersion = OSF_LOCOMOTION_API_VERSION_1,
@@ -172,10 +355,21 @@ namespace OSF::Locomotion::API
 			.ReleaseLease = &ApiReleaseLease,
 			.GetActiveLeaseMask = &ApiGetActiveLeaseMask,
 			.NotifyTeleportCarry = &ApiNotifyTeleportCarry,
+			.SubmitMovementDrive = &ApiSubmitMovementDrive,
+			.UpdateMovementDrive = &ApiUpdateMovementDrive,
+			.ReleaseMovementDrive = &ApiReleaseMovementDrive,
 			.RegisterPoseLayer = &ApiRegisterPoseLayer,
 			.UnregisterPoseLayer = &ApiUnregisterPoseLayer,
+			.SetPoseHandoffBlend = &ApiSetPoseHandoffBlend,
 			.FindBoneRigIndex = &ApiFindBoneRigIndex,
+			.GetBoneParentIndex = &ApiGetBoneParentIndex,
+			.GetBoneName = &ApiGetBoneName,
 			.MirrorBoneLocalToNode = &ApiMirrorBoneLocalToNode,
+			.CastWorldRays = &ApiCastWorldRays,
+			.RegisterGraphEventListener = &ApiRegisterGraphEventListener,
+			.UnregisterGraphEventListener = &ApiUnregisterGraphEventListener,
+			.EmitFootstep = &ApiEmitFootstep,
+			.NotifyPlayerAnimGraph = &ApiNotifyPlayerAnimGraph,
 		};
 	}
 
@@ -183,6 +377,11 @@ namespace OSF::Locomotion::API
 	{
 		static CharacterBus instance;
 		return instance;
+	}
+
+	void CharacterBus::SetRawLayoutSupport(bool a_supported) noexcept
+	{
+		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
 	}
 
 	std::uint64_t CharacterBus::NowSteadyNs() noexcept
@@ -203,6 +402,26 @@ namespace OSF::Locomotion::API
 		return _core.QueryTeleportCarry(NowSteadyNs(), a_consumeVelocity);
 	}
 
+	ActiveMovementDriveSnapshot CharacterBus::QueryActiveMovementDrive() noexcept
+	{
+		return _core.QueryActiveMovementDrive(NowSteadyNs());
+	}
+
+	ExitVelocitySnapshot CharacterBus::ConsumePendingExitVelocity() noexcept
+	{
+		return _core.ConsumePendingExitVelocity();
+	}
+
+	bool CharacterBus::ConsumeEntryBlendSec(float& a_outSec) noexcept
+	{
+		return _core.ConsumeEntryBlendSec(NowSteadyNs(), a_outSec);
+	}
+
+	bool CharacterBus::ConsumeExitBlendSec(float& a_outSec) noexcept
+	{
+		return _core.ConsumeExitBlendSec(NowSteadyNs(), a_outSec);
+	}
+
 	void CharacterBus::PublishBlackboard(const OSFLocomotionBlackboardV1& a_bb) noexcept
 	{
 		_core.PublishBlackboard(a_bb);
@@ -212,9 +431,10 @@ namespace OSF::Locomotion::API
 		std::uint32_t                    a_stage,
 		RE::PlayerCharacter*             a_player,
 		RE::BGSModelNode*                a_modelNode,
-		const OSFLocomotionBlackboardV1& a_blackboard) noexcept
+		const OSFLocomotionBlackboardV1& a_blackboard,
+		const float*                     a_actorRootWorld16) noexcept
 	{
-		if (!_core.HasPoseLayers() || !a_modelNode || !a_modelNode->rig ||
+		if (!_core.HasStageLayers(a_stage) || !a_modelNode || !a_modelNode->rig ||
 		    !a_modelNode->rig->local || !a_modelNode->rig->local->data ||
 		    a_modelNode->rigBoneCount == 0u) {
 			return;
@@ -234,6 +454,10 @@ namespace OSF::Locomotion::API
 		ctx.rigLocalTransforms = reinterpret_cast<float*>(a_modelNode->rig->local->data);
 		ctx.rigBoneCount = a_modelNode->rigBoneCount;
 		ctx.blackboard = &a_blackboard;
+		if (a_actorRootWorld16) {
+			ctx.hasActorRootWorld = 1u;
+			std::memcpy(ctx.actorRootWorld, a_actorRootWorld16, 16u * sizeof(float));
+		}
 
 		for (std::size_t i = 0u; i < count; ++i) {
 			const auto& entry = entries[i];
@@ -252,10 +476,48 @@ namespace OSF::Locomotion::API
 		}
 	}
 
+	void CharacterBus::DispatchGraphEvent(
+		std::uint32_t a_sourceBit,
+		const char*   a_tag,
+		const char*   a_payload) noexcept
+	{
+		if ((_core.GraphEventSourceMask() & a_sourceBit) == 0u || !a_tag) {
+			return;
+		}
+		std::array<GraphEventDispatchEntry, CharacterBusCore::kMaxGraphEventListeners> entries{};
+		const std::size_t count = _core.SnapshotGraphEventListeners(a_sourceBit, entries);
+		if (count == 0u) {
+			return;
+		}
+
+		OSFGraphEventV1 evt{};
+		evt.structSize = static_cast<uint32_t>(sizeof(OSFGraphEventV1));
+		evt.source = a_sourceBit;
+		evt.tag = a_tag;
+		evt.payload = a_payload ? a_payload : "";
+
+		for (std::size_t i = 0u; i < count; ++i) {
+			const auto& entry = entries[i];
+			if (!entry.callback) {
+				continue;
+			}
+			try {
+				entry.callback(&evt, entry.userData);
+			} catch (...) {
+				const auto errCount = g_graphEventErrorLogs.fetch_add(1u, std::memory_order_relaxed);
+				if (errCount < 8u) {
+					REX::WARN("[Bus] GraphEventListener #{} threw an exception on '{}' (suppressed)",
+						entry.handle, a_tag);
+				}
+			}
+		}
+	}
+
 	void CharacterBus::OnWorldReset() noexcept
 	{
 		_core.OnWorldReset();
 		g_callbackErrorLogs.store(0u, std::memory_order_relaxed);
+		g_graphEventErrorLogs.store(0u, std::memory_order_relaxed);
 	}
 }
 

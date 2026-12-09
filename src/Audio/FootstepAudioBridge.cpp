@@ -1,4 +1,5 @@
 #include "Audio/FootstepAudioBridge.h"
+#include "API/CharacterBus.h"
 
 #include "RE/B/BSFixedString.h"
 #include "RE/P/PlayerCharacter.h"
@@ -64,6 +65,7 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString slideStart{ "SlideStart" };
 			RE::BSFixedString sneakStart{ "SneakStart" };
 			RE::BSFixedString jumpStart{ "JumpStart" };
+			RE::BSFixedString jumpUp{ "JumpUp" };
 			RE::BSFixedString jumpLand{ "JumpLand" };
 			RE::BSFixedString gravDashShort{ "GravDashStart_Short" };
 			RE::BSFixedString gravDashMedium{ "GravDashStart_Medium" };
@@ -92,6 +94,21 @@ namespace OSF::Locomotion::Audio
 				case FootstepKind::kSneakLeft:   return &sneakLeft;
 				case FootstepKind::kSneakRight:  return &sneakRight;
 				default:                         return nullptr;
+				}
+			}
+
+			[[nodiscard]] const RE::BSFixedString* ForBusSoundKind(std::uint32_t a_soundKind) const noexcept
+			{
+				switch (a_soundKind) {
+				case kOSFFootstep_Left:        return &left;
+				case kOSFFootstep_Right:       return &right;
+				case kOSFFootstep_SprintLeft:  return &sprintLeft;
+				case kOSFFootstep_SprintRight: return &sprintRight;
+				case kOSFFootstep_SneakLeft:   return &sneakLeft;
+				case kOSFFootstep_SneakRight:  return &sneakRight;
+				case kOSFFootstep_JumpUp:      return &jumpUp;
+				case kOSFFootstep_JumpLand:    return &jumpLand;
+				default:                       return nullptr;
 				}
 			}
 		};
@@ -168,12 +185,16 @@ namespace OSF::Locomotion::Audio
 
 		std::uintptr_t NotifyAnimGraphThunk(void* a_holder, const RE::BSFixedString* a_eventName, std::uintptr_t a_flag)
 		{
-			if (a_holder && a_eventName && g_cachedTags) {
+			if (!g_inSyntheticDispatch && a_holder && a_eventName && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player &&
 				    reinterpret_cast<std::uintptr_t>(a_holder) ==
 				        reinterpret_cast<std::uintptr_t>(player) + static_cast<std::uintptr_t>(kGraphHolderOffset)) {
 					ObserveExternalTriggerTag(*a_eventName, "notify");
+					auto& bus = API::CharacterBus::GetSingleton();
+					if ((bus.Core().GraphEventSourceMask() & kOSFGraphEvent_Notify) != 0u) {
+						bus.DispatchGraphEvent(kOSFGraphEvent_Notify, a_eventName->c_str(), "");
+					}
 				}
 			}
 			const auto fn = reinterpret_cast<NotifyAnimGraph_t>(g_notifyGateway.load(std::memory_order_acquire));
@@ -223,6 +244,12 @@ namespace OSF::Locomotion::Audio
 				const auto  actorAddr = reinterpret_cast<std::uintptr_t>(a_sink) - static_cast<std::uintptr_t>(kGraphSinkOffset);
 				if (player && actorAddr == reinterpret_cast<std::uintptr_t>(player)) {
 					const auto* evt = reinterpret_cast<const BSAnimationGraphEventCompat*>(a_event);
+					{
+						auto& bus = API::CharacterBus::GetSingleton();
+						if ((bus.Core().GraphEventSourceMask() & kOSFGraphEvent_Sink) != 0u) {
+							bus.DispatchGraphEvent(kOSFGraphEvent_Sink, evt->tag.c_str(), evt->payload.c_str());
+						}
+					}
 					if (evt->tag == g_cachedTags->slideStart) {
 						g_slideActiveUntilNs.store(NowSteadyNs() + 950'000'000ull, std::memory_order_relaxed);
 					} else if (evt->tag == g_cachedTags->sneakStart || evt->tag == g_cachedTags->jumpStart) {
@@ -365,6 +392,55 @@ namespace OSF::Locomotion::Audio
 			REX::INFO("[Audio] Emitted GASP-synced native footstep '{}' (count={})", cachedTag->c_str(), n + 1u);
 		}
 #endif
+	}
+
+	bool FootstepAudioBridge::EmitBusSoundKind(RE::PlayerCharacter* a_player, std::uint32_t a_soundKind) noexcept
+	{
+		if (!a_player ||
+		    !g_installed.load(std::memory_order_acquire) ||
+		    !g_sinkHook ||
+		    !g_cachedTags ||
+		    !g_expectedVtblAddr) {
+			return false;
+		}
+		const RE::BSFixedString* cachedTag = g_cachedTags->ForBusSoundKind(a_soundKind);
+		if (!cachedTag || cachedTag->empty()) {
+			return false;
+		}
+
+		auto* sinkPtr = reinterpret_cast<void*>(
+			reinterpret_cast<std::uintptr_t>(a_player) + static_cast<std::uintptr_t>(kGraphSinkOffset));
+		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != g_expectedVtblAddr) {
+			return false;
+		}
+
+		BSAnimationGraphEventCompat evt{ a_player, *cachedTag, g_cachedTags->empty };
+		{
+			ScopedSyntheticGuard guard{};
+			(void)(*g_sinkHook)(sinkPtr, &evt, nullptr);
+		}
+		return true;
+	}
+
+	bool FootstepAudioBridge::NotifyPlayerAnimGraph(RE::PlayerCharacter* a_player, const char* a_eventTag) noexcept
+	{
+		if (!a_player || !a_eventTag || a_eventTag[0] == '\0' ||
+		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			return false;
+		}
+		const auto gateway = g_notifyGateway.load(std::memory_order_acquire);
+		const NotifyAnimGraph_t fn = gateway
+			? reinterpret_cast<NotifyAnimGraph_t>(gateway)
+			: REL::Relocation<NotifyAnimGraph_t>{ kNotifyAnimGraphImplId }.get();
+		if (!fn) {
+			return false;
+		}
+		void* holder = reinterpret_cast<void*>(
+			reinterpret_cast<std::uintptr_t>(a_player) + static_cast<std::uintptr_t>(kGraphHolderOffset));
+		const RE::BSFixedString tag{ a_eventTag };
+		ScopedSyntheticGuard guard{};
+		(void)fn(holder, &tag, 0u);
+		return true;
 	}
 
 	bool FootstepAudioBridge::IsCombatSlideActive() const noexcept

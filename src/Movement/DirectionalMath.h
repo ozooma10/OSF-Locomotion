@@ -179,6 +179,44 @@ namespace OSF::Locomotion::Movement
 		return a_vanillaAngVelZ + std::copysign(catchUpMag, rawYawErr);
 	}
 
+	// Computes angular yaw velocity (rad/s, CW positive) for an external Character Bus
+	// movement drive (kOSFMoveDrive_YawRate or kOSFMoveDrive_TargetHeading).
+	[[nodiscard]] inline bool ComputeExternalDriveAngVelZ(
+		std::uint32_t a_driveFlags,
+		float         a_targetHeadingRad,
+		float         a_maxYawRateRadS,
+		float         a_yawRateRadS,
+		float         a_actorHeadingRad,
+		float         a_dt,
+		float&        a_outAngVelZ) noexcept
+	{
+		if (!std::isfinite(a_dt) || a_dt <= 1e-4f || !std::isfinite(a_actorHeadingRad)) {
+			return false;
+		}
+		if ((a_driveFlags & 0x10u) != 0u) {  // kOSFMoveDrive_YawRate
+			a_outAngVelZ = std::isfinite(a_yawRateRadS) ? std::clamp(a_yawRateRadS, -24.0f, 24.0f) : 0.0f;
+			return true;
+		}
+		if ((a_driveFlags & 0x08u) != 0u) {  // kOSFMoveDrive_TargetHeading
+			if (!std::isfinite(a_targetHeadingRad)) {
+				return false;
+			}
+			const float err = WrapPi(a_targetHeadingRad - a_actorHeadingRad);
+			if (std::abs(err) <= 0.004f) {
+				a_outAngVelZ = 0.0f;
+				return true;
+			}
+			const float maxRate = (std::isfinite(a_maxYawRateRadS) && a_maxYawRateRadS > 0.0f)
+				? std::clamp(a_maxYawRateRadS, 0.1f, 24.0f)
+				: 12.0f;
+			const float noOvershoot = std::abs(err) / std::max(a_dt, 0.004f);
+			const float rate = std::min({ std::abs(err) * 14.0f, maxRate, noOvershoot });
+			a_outAngVelZ = std::copysign(rate, err);
+			return true;
+		}
+		return false;
+	}
+
 	// Normalizes Starfield's live SpeedMult ActorValue (base 100.0 = 1.0x; Amp +35 -> 135.0 = 1.35x;
 	// slowed 50.0 -> 0.50x) into a safe locomotion speed multiplier. Also tolerates 1.0-based mods.
 	[[nodiscard]] inline float NormalizeSpeedMult(

@@ -582,6 +582,21 @@ namespace OSF::Locomotion::Telemetry
 
 			if (isPaused) {
 				// Re-stamp cached pose while paused (zero time advance, zero vanilla flash in pause/overlays!).
+				const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
+				OSFLocomotionBlackboardV1 pauseBb{};
+				pauseBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+				(void)bus.Core().CopyBlackboard(&pauseBb);
+				pauseBb.engineFrameStamp = engineFrameStamp;
+				pauseBb.extFlags |= kOSFBBExt_Paused;
+				pauseBb.extFlags2 &= ~kOSFBBExt2_JustTouchedDown;
+				pauseBb.simDtSec = 0.0f;
+				pauseBb.activeLeaseMask = bus.ActiveLeaseMask();
+				if ((pauseBb.activeLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
+					pauseBb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
+				} else {
+					pauseBb.extFlags2 &= ~kOSFBBExt2_ExternalPoseActive;
+				}
+				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, pauseBb, actorRootPtr);
 				Animation::DriverStatus pauseStatus{};
 				if (driverLoaded) {
 					Animation::FrameContext pauseCtx{};
@@ -590,18 +605,11 @@ namespace OSF::Locomotion::Telemetry
 					pauseCtx.hasEngineFrameStamp = hasEngineFrameStamp;
 					pauseStatus = driver.PreComposeUpdate(a_this, pauseCtx);
 				}
-				OSFLocomotionBlackboardV1 pauseBb{};
-				pauseBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
-				(void)bus.Core().CopyBlackboard(&pauseBb);
-				pauseBb.engineFrameStamp = engineFrameStamp;
 				pauseBb.locomotionActive = pauseStatus.active ? 1u : 0u;
-				pauseBb.extFlags |= kOSFBBExt_Paused;
-				pauseBb.extFlags2 &= ~kOSFBBExt2_JustTouchedDown;
-				pauseBb.simDtSec = 0.0f;
 				pauseBb.activeLeaseMask = bus.ActiveLeaseMask();
 				bus.PublishBlackboard(pauseBb);
-				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, pauseBb);
-				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, pauseBb);
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, pauseBb, actorRootPtr);
+				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, pauseBb, actorRootPtr);
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
@@ -764,20 +772,94 @@ namespace OSF::Locomotion::Telemetry
 				footAudio.ClearExternalGlide();
 			}
 			const bool isExternalGlide = footAudio.IsExternalGlideActive();
-			const std::uint32_t externalLeaseMask = bus.ActiveLeaseMask();
+			std::uint32_t externalLeaseMask = bus.ActiveLeaseMask();
 			const bool wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
 			const bool scannerOpen = Movement::DirectionalController::GetSingleton().IsScannerOpen();
+			const auto authMotion = Movement::DirectionalController::GetSingleton().ReadAuthoritativeMotion();
+			const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
+			const double nowSec = static_cast<double>(nowNs) * 1e-9;
+
+			std::uint32_t inputFlags = kOSFInput_None;
+			if (input.usingGamepadStick) inputFlags |= kOSFInput_UsingGamepad;
+			if (input.sprintHeld)        inputFlags |= kOSFInput_SprintHeld;
+			if (input.jumpHeld)          inputFlags |= kOSFInput_JumpHeld;
+			if (input.crouchHeld)        inputFlags |= kOSFInput_CrouchHeld;
+			if (input.activateHeld)      inputFlags |= kOSFInput_ActivateHeld;
+			if (input.drawHeld)          inputFlags |= kOSFInput_DrawHeld;
+
+			auto populateCommonBb = [&](OSFLocomotionBlackboardV1& a_bb, std::uint32_t a_leaseMask) noexcept {
+				a_bb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+				a_bb.engineFrameStamp = engineFrameStamp;
+				a_bb.timestampSec = nowSec;
+				a_bb.capsulePos[0] = rootNode->world.translate.x;
+				a_bb.capsulePos[1] = rootNode->world.translate.y;
+				a_bb.capsulePos[2] = rootNode->world.translate.z;
+				a_bb.headingRad = player->data.angle.z;
+				a_bb.cameraYawRad = camYaw;
+				a_bb.cameraPitchRad = camPitch;
+				a_bb.weaponState = weaponState;
+				a_bb.cameraState = static_cast<std::uint8_t>(camState & 0xFFu);
+				a_bb.flags = 0u;
+				if (gvIsFirstPerson == 1) a_bb.flags |= kOSFBB_FirstPerson;
+				if (isSneaking)           a_bb.flags |= kOSFBB_Sneaking;
+				if (isSprinting)          a_bb.flags |= kOSFBB_Sprinting;
+				if (isInAir || (hasSyncJumpState && syncJumpState != 0)) a_bb.flags |= kOSFBB_InAir;
+				if (isZeroG)              a_bb.flags |= kOSFBB_ZeroG;
+				if (isSwimming)           a_bb.flags |= kOSFBB_Swimming;
+				if (isInCover)            a_bb.flags |= kOSFBB_InCover;
+				if (isMantling)           a_bb.flags |= kOSFBB_Mantling;
+				a_bb.extFlags = 0u;
+				if (isSliding)            a_bb.extFlags |= kOSFBBExt_Sliding;
+				if (isGravDashing)        a_bb.extFlags |= kOSFBBExt_GravDashing;
+				if (isExternalGlide)      a_bb.extFlags |= kOSFBBExt_ExternalGlide;
+				if (isSittingOrSleeping)  a_bb.extFlags |= kOSFBBExt_SittingOrSleep;
+				if (wearingSpacesuit)     a_bb.extFlags |= kOSFBBExt_WearingSpacesuit;
+				if (osfSceneActive)       a_bb.extFlags |= kOSFBBExt_OSFSceneActive;
+				a_bb.activeLeaseMask = a_leaseMask;
+				a_bb.simDtSec = authMotion.hasSimDt ? authMotion.simDt : 0.0f;
+				a_bb.inputMoveX = input.moveX;
+				a_bb.inputMoveY = input.moveY;
+				a_bb.inputFlags = inputFlags;
+				a_bb.externalMoveDriveActive = bus.QueryActiveMovementDrive().active ? 1u : 0u;
+				a_bb.extFlags2 = kOSFBBExt2_None;
+				if (bus.QueryTeleportCarry(false).active)             a_bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
+				if (scannerOpen)                                      a_bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
+				if (isClimbingLadder)                                 a_bb.extFlags2 |= kOSFBBExt2_ClimbingLadder;
+				if (isStaggered)                                      a_bb.extFlags2 |= kOSFBBExt2_Staggered;
+				if (isBleedingOut)                                    a_bb.extFlags2 |= kOSFBBExt2_BleedingOut;
+				if (animObjActive)                                    a_bb.extFlags2 |= kOSFBBExt2_AnimObjActive;
+				if ((a_leaseMask & kOSFLease_YieldFullBodyPose) != 0u) a_bb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
+			};
+
+			// Stage 50 (ActionOverride): runs BEFORE LocomotionDriver so full-body Parkour / Dodge
+			// plugins can inspect live inputs/geometry, acquire/release YieldFullBodyPose with 0-frame
+			// latency, and stamp their pose for automatic two-way Dead Blending with GASP locomotion.
+			if (bus.Core().HasStageLayers(kOSFPoseStage_ActionOverride)) {
+				OSFLocomotionBlackboardV1 preBb{};
+				preBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+				if (!bus.Core().CopyBlackboard(&preBb)) {
+					preBb.groundNormal[2] = 1.0f;
+					preBb.speedScale = 1.0f;
+					preBb.gravityScaleG = hasGravityScale ? nativeGravityScale : 1.0f;
+					preBb.groundDistanceM = -1.0f;
+					preBb.clipIndex = -1;
+				}
+				populateCommonBb(preBb, externalLeaseMask);
+				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, preBb, actorRootPtr);
+				// Refresh lease mask immediately so same-frame acquire/release has 0-frame latency!
+				externalLeaseMask = bus.ActiveLeaseMask();
+			}
 
 			std::optional<RigMath::Transform> preRoot;
 			if (a_parentTransform) {
-				preRoot = RigMath::ReadNiTransform(reinterpret_cast<const float*>(a_parentTransform));
+				preRoot = RigMath::ReadNiTransform(actorRootPtr);
 			}
 
 			// Phase 1 motion matching: evaluate & stamp rig->local BEFORE Starfield composes rig->world.
 			Animation::DriverStatus mmStatus{};
 			if (driverLoaded) {
 				Animation::FrameContext ctx{};
-				ctx.nowSec = static_cast<double>(nowNs) * 1e-9;
+				ctx.nowSec = nowSec;
 				ctx.engineFrameStamp = engineFrameStamp;
 				ctx.hasEngineFrameStamp = hasEngineFrameStamp;
 				ctx.isPaused = false;
@@ -831,20 +913,12 @@ namespace OSF::Locomotion::Telemetry
 			// Publish authoritative Character Bus blackboard and invoke deterministic pre-compose
 			// pose layers (PostLocomotion -> PreComposeFinal) right before Starfield composes rig->world.
 			OSFLocomotionBlackboardV1 bb{};
-			bb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
-			bb.engineFrameStamp = engineFrameStamp;
-			bb.timestampSec = static_cast<double>(nowNs) * 1e-9;
-			bb.capsulePos[0] = rootNode->world.translate.x;
-			bb.capsulePos[1] = rootNode->world.translate.y;
-			bb.capsulePos[2] = rootNode->world.translate.z;
+			populateCommonBb(bb, externalLeaseMask);
 			bb.capsuleVel[0] = mmStatus.smoothedVelX;
 			bb.capsuleVel[1] = mmStatus.smoothedVelY;
 			bb.capsuleVel[2] = mmStatus.verticalVelZ;
 			bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
 			bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
-			bb.headingRad = player->data.angle.z;
-			bb.cameraYawRad = camYaw;
-			bb.cameraPitchRad = camPitch;
 			bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
 			bb.groundDistanceM = mmStatus.groundDistanceM;
 			bb.playRate = mmStatus.playRate;
@@ -854,38 +928,27 @@ namespace OSF::Locomotion::Telemetry
 			bb.bankMode = mmStatus.bankMode;
 			bb.airbornePhase = mmStatus.airbornePhase;
 			bb.gait = mmStatus.gait;
-			bb.weaponState = weaponState;
-			bb.cameraState = static_cast<std::uint8_t>(camState & 0xFFu);
-			if (gvIsFirstPerson == 1) bb.flags |= kOSFBB_FirstPerson;
-			if (isSneaking)           bb.flags |= kOSFBB_Sneaking;
-			if (isSprinting)          bb.flags |= kOSFBB_Sprinting;
-			if (isInAir || (hasSyncJumpState && syncJumpState != 0)) bb.flags |= kOSFBB_InAir;
-			if (isZeroG)              bb.flags |= kOSFBB_ZeroG;
-			if (isSwimming)           bb.flags |= kOSFBB_Swimming;
-			if (isInCover)            bb.flags |= kOSFBB_InCover;
-			if (isMantling)           bb.flags |= kOSFBB_Mantling;
-			if (isSliding)            bb.extFlags |= kOSFBBExt_Sliding;
-			if (isGravDashing)        bb.extFlags |= kOSFBBExt_GravDashing;
-			if (isExternalGlide)      bb.extFlags |= kOSFBBExt_ExternalGlide;
-			if (isSittingOrSleeping)  bb.extFlags |= kOSFBBExt_SittingOrSleep;
-			if (wearingSpacesuit)     bb.extFlags |= kOSFBBExt_WearingSpacesuit;
 			if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
-			if (osfSceneActive)       bb.extFlags |= kOSFBBExt_OSFSceneActive;
-			bb.activeLeaseMask = externalLeaseMask;
-			const auto authMotion = Movement::DirectionalController::GetSingleton().ReadAuthoritativeMotion();
-			bb.simDtSec = authMotion.hasSimDt ? authMotion.simDt : 0.0f;
 			bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
+			bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
+			bb.groundNormal[0] = mmStatus.groundNormal[0];
+			bb.groundNormal[1] = mmStatus.groundNormal[1];
+			bb.groundNormal[2] = mmStatus.groundNormal[2];
+			bb.slopeGrade = mmStatus.slopeGrade;
 			const bool boostPackNow = driverLoaded
 				? mmStatus.boostPackActive
 				: (hasSyncJumpState && syncJumpState == 3);
-			if (boostPackNow)                             bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
-			if (bus.QueryTeleportCarry(false).active)     bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
-			if (mmStatus.isHeavyLanding)                  bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
-			if (scannerOpen)                              bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
-			if (mmStatus.justTouchedDown)                 bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
+			if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
+			if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
+			if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
 			bus.PublishBlackboard(bb);
-			bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb);
-			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb);
+			bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb, actorRootPtr);
+			if (driverLoaded && !mmStatus.active &&
+			    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u &&
+			    bus.Core().HasStageLayers(kOSFPoseStage_PostLocomotion)) {
+				driver.CaptureExternalHandbackPose(a_this, nowSec, bb.simDtSec);
+			}
+			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb, actorRootPtr);
 
 			State::InterOp::FlushQueuedHudNotices();
 #if !OSF_LOCOMOTION_DEV_TELEMETRY

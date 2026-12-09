@@ -1,4 +1,4 @@
-# OSF Locomotion — Character Bus v1.0 & Aerial Movement Integration Spec
+# OSF Locomotion — Character Bus v1.0 Integration Spec (Parkour, Aerial, Camera & Rig Extensions)
 
 **Target Runtime:** Starfield `1.16.244.0` (SFSE)  
 **Public Single-Header C-ABI:** [include/OSF/LocomotionAPI.h](../include/OSF/LocomotionAPI.h) (zero link dependency, zero CommonLibSF headers required)  
@@ -6,23 +6,23 @@
 
 ---
 
-## 1. What Already Works Automatically (Layer A — Zero Changes Required)
+## 1. Architecture Overview
 
-When `OSF Locomotion.dll` and `Aerial Movement Framework` (`GravDashMomentumFix.dll`) are loaded together:
+`OSF Locomotion` owns Starfield's core player hooks (`BGSModelNode::Update`, `FilterMovementData`, `ApplyMovement`/`ArbiterSetDelta`, `NotifyAnimationGraphImpl`, `BSAnimationGraphEvent`, and `CastFootIKRay`) once, and exposes them cleanly over a zero-dependency C-ABI so companion plugins (`OSF Parkour`, camera rigs, aerial/flight frameworks, dodge systems, facial/headtracking layers, and MetaHuman retargeters) can build on top with **zero duplicate engine hooks and 0-frame lag**:
 
-1. **Hook Separation:**
-   - `OSF Locomotion` owns grounded movement (`SmoothMover` / `ThirdPersonState` / `IMovementPlayerControlsFilter`) and `BGSModelNode::Update` posing.
-   - `GravDashMomentumFix.dll` owns `bhkCharProxyController` in `State 2` (`InAir`) and `State 6` (`Floating` / Boost / Zero-G).
-   - `OSF Locomotion` already yields all movement control during airborne jump/fall, boost, and Zero-G, and yields both movement and pose during boost and Zero-G.
-2. **Passive Graph-Event Yielding:**
-   - `GravDashStart_Short` / `GravDashStart_Medium` / `GravDashStart_Long` automatically trigger a clean movement + pose yield (`550 / 700 / 850 ms`) so grounded Grav Dash launches cleanly without `SmoothMover` fighting the dash impulse.
-   - `ORLFlightGlideOn` / `ORLFlightGlideOff` (plus grounded `JumpLand` / `iSyncJumpState == 0` safety clear) automatically yield `OSF Locomotion`'s airborne pose & movement while Glide is active.
-3. **High-Speed Touchdown Carry:**
-   - `SmoothMover::SyncFromActual` inherits carried landing speeds up to `±28 m/s` per axis and smoothly bleeds excess speed down into grounded run/sprint instead of clamping at `10 m/s`.
+1. **Shared Per-Frame Blackboard (`OSFLocomotionBlackboardV1`):** Authoritative velocity, heading, camera yaw/pitch, live `ControlMap` inputs (`inputMoveX/Y`, `inputFlags`), gravity, ground clearance, walkable ground normal, slope grade, `SpeedMult` scale, gait, airborne/landing phase, and state flags.
+2. **Bitmask Control Leases (`AcquireLease` / `RefreshLease` / `ReleaseLease`):** TTL-guarded, load-scoped ownership handoffs (`YieldMovement`, `YieldFullBodyPose`, `YieldAirbornePose`, `YieldUpperBody`, `YieldHeadNeck`, `PreserveTeleportVel`).
+3. **Hook-Free External Movement Drive (`SubmitMovementDrive` / `UpdateMovementDrive` / `ReleaseMovementDrive`):** Prioritized, TTL-guarded 3D velocity & heading drives routed straight through Havok `ApplyMovement`/`ArbiterSetDelta` (preserves full world collision & carries exit velocity straight back into `SmoothMover`).
+4. **3-Stage Ordered Pre-Compose Pose Pipeline + Two-Way Dead Blending:**
+   - `kOSFPoseStage_ActionOverride` (`50`) — Full-body Parkour / Traversal / Dodge overrides (automatic Locomotion → Action and Action → Locomotion Dead Blending + exact foot-phase matching on return).
+   - `kOSFPoseStage_PostLocomotion` (`100`) — Breathing, headtracking, procedural recoil, upper-body overlays (layers cleanly over both Locomotion and Parkour).
+   - `kOSFPoseStage_PreComposeFinal` (`200`) — MetaHuman / external rig consumers & final observers.
+5. **Batch World Raycasts (`CastWorldRays`):** Up to 32 player-ignoring Havok world rays per call (`bhkWorld*` resolved once per batch; safe inside `BGSModelNode::Update` worker threads).
+6. **Shared AnimGraph Event Bus & Native Audio (`RegisterGraphEventListener`, `EmitFootstep`, `NotifyPlayerAnimGraph`):** Subscribe to `NotifyAnimationGraphImpl` and `BSAnimationGraphEvent` tags, emit material-aware footsteps/jumps/landings, and trigger native graph tags without re-hooking player sinks.
 
 ---
 
-## 2. Explicit Interop via Character Bus v1.0 (Layer B)
+## 2. Runtime Discovery
 
 Drop [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) into your plugin and resolve the API after `SFSE::MessagingInterface::kPostDataLoad` (or lazily on first use):
 
@@ -43,113 +43,146 @@ static const OSFLocomotionAPIv1* ResolveOSFLocomotionAPI() noexcept
 }
 ```
 
-### Pattern 1 — Glide / Calm Fall / Custom Aerial Abilities (Control Leases)
+---
 
-Use a **Control Lease** whenever your plugin owns airborne movement or pose. Setting a short `ttlMs` heartbeat (e.g. `250 ms`) guarantees the lease auto-expires if an exit event is ever missed, and default options (`kOSFLeaseOpt_Default`) auto-clear on `SaveLoadEvent` / `TESLoadGameEvent`.
+## 3. Building `OSF Parkour` on Top (Zero Engine Hooks)
+
+A full Parkour plugin (vaults, dynamic mantles, ledge climbs, wall-runs, power slides, landing rolls) needs **zero** Starfield hooks of its own:
+
+### Step A — Register in `kOSFPoseStage_ActionOverride` & Subscribe to AnimGraph Events
 
 ```cpp
-// While Glide is active: yield movement + airborne pose (keeps grounded MM intact)
-constexpr uint32_t kGlideFlags = kOSFLease_YieldMovement | kOSFLease_YieldAirbornePose;
+auto g_poseLayer = api->RegisterPoseLayer(
+    "OSFParkour.Pose", kOSFPoseStage_ActionOverride, 0, &OnParkourPreCompose, nullptr);
+auto g_graphEvents = api->RegisterGraphEventListener(
+    "OSFParkour.Events", kOSFGraphEvent_All, &OnPlayerGraphEvent, nullptr);
+```
 
+### Step B — Batch Obstacle / Ledge / Wall-Run Probes (`CastWorldRays`)
+
+Inside `OnParkourPreCompose` (or a throttled detector), cast all obstacle probes in a single batch call (no CommonLibSF or `bhkWorld` offsets needed):
+
+```cpp
+const float fwdX = sinf(bb->headingRad);
+const float fwdY = cosf(bb->headingRad);
+
+OSFWorldRayRequestV1 reqs[3]{};
+// 1. Forward chest ray (detect vaultable obstacle or wall face; accept vertical walls with minNormalZ = -1)
+reqs[0] = { { bb->capsulePos[0], bb->capsulePos[1], bb->capsulePos[2] + 0.90f },
+            { bb->capsulePos[0] + fwdX * 1.15f, bb->capsulePos[1] + fwdY * 1.15f, bb->capsulePos[2] + 0.90f },
+            kOSFRay_None, -1.0f };
+// 2. Forward head ray (verify top clearance above obstacle)
+reqs[1] = { { bb->capsulePos[0], bb->capsulePos[1], bb->capsulePos[2] + 1.65f },
+            { bb->capsulePos[0] + fwdX * 1.25f, bb->capsulePos[1] + fwdY * 1.25f, bb->capsulePos[2] + 1.65f },
+            kOSFRay_None, -1.0f };
+// 3. Downward ledge-top ray (8-point stair/ledge fallback + walkable filter minNormalZ = 0.45)
+reqs[2] = { { bb->capsulePos[0] + fwdX * 0.90f, bb->capsulePos[1] + fwdY * 0.90f, bb->capsulePos[2] + 1.65f },
+            { bb->capsulePos[0] + fwdX * 0.90f, bb->capsulePos[1] + fwdY * 0.90f, bb->capsulePos[2] + 0.35f },
+            kOSFRay_AllowMultiRay, 0.45f };
+
+OSFWorldRayHitV1 hits[3]{};
+api->CastWorldRays(reqs, hits, 3);
+const bool canVault = hits[0].hit && !hits[1].hit && hits[2].hit;
+```
+
+### Step C — Enter Maneuver With 0-Frame Latency & Two-Way Dead Blending
+
+Because `TelemetryObserver` refreshes `ActiveLeaseMask()` immediately after `kOSFPoseStage_ActionOverride` returns, acquiring `kOSFLease_YieldFullBodyPose`, configuring blend durations, submitting a movement drive, and writing Frame 0 of your Parkour clip all take effect on the **same frame**:
+
+```cpp
+// Entering a Vault / Slide / Climb / Roll inside OnParkourPreCompose:
+api->SetPoseHandoffBlend(/*entryBlendSec=*/0.09f, /*exitBlendSec=*/0.18f, /*ttlMs=*/3000u);
+g_parkourLease = api->AcquireLease(
+    "OSFParkour.Vault", kOSFLease_YieldFullBodyPose, /*ttlMs=*/250u, kOSFLeaseOpt_Default);
+
+OSFMovementDriveV1 drive{};
+drive.structSize = sizeof(OSFMovementDriveV1);
+drive.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
+              kOSFMoveDrive_TargetHeading | kOSFMoveDrive_SeedExitVelocity;
+drive.priority = 100;
+drive.ttlMs = 150u;
+drive.velWorld[0] = fwdX * vaultSpeedXY;
+drive.velWorld[1] = fwdY * vaultSpeedXY;
+drive.velWorld[2] = vaultVelZ;
+drive.targetHeadingRad = vaultHeadingRad;
+drive.maxYawRateRadS = 14.0f;
+g_parkourDrive = api->SubmitMovementDrive("OSFParkour.Vault", &drive);
+
+// Write your sampled vault pose directly into ctx->rigLocalTransforms (using GetBoneName /
+// GetBoneParentIndex / ctx->actorRootWorld for optional ledge Hand-IK, and MirrorBoneLocalToNode).
+StampParkourClipIntoRig(ctx);
+api->EmitFootstep(kOSFFootstep_JumpUp); // native surface-material vault push-off audio
+```
+
+**What `OSF Locomotion` does automatically for you:**
+- **Entry (Locomotion → Parkour):** `LocomotionDriver` captures your Stage 50 Frame 0 pose and runs its Dead-Blending inertializer from GASP Sprint straight into your Vault/Slide clip over `entryBlendSec` (`0.09s`, or `0.0f` for instant cut).
+- **During Maneuver:** `DirectionalController` routes your 3D velocity & heading through Starfield's native Havok capsule collision (works even if the user disabled 360° or Combat Locomotion, and in 1P or 3P). `PostLocomotion` layers (breathing/headtracking) and `PreComposeFinal` (MetaHuman) continue layering cleanly on top of your Parkour pose.
+- **Exit (Parkour → Locomotion):** On the frame you call `ReleaseLease(g_parkourLease)` and `ReleaseMovementDrive(g_parkourDrive)`:
+  1. `SmoothMover` is automatically seeded with your drive's final XY velocity (`kOSFMoveDrive_SeedExitVelocity`) so landing out of a Vault, Slide, or Roll flows straight into Sprint/Run with zero speed drop.
+  2. `LocomotionDriver` feeds your **cached final Parkour foot positions & velocities** (in `.mmdb` space) into `MotionMatcher::Search` so it picks the exact matching landing foot phase.
+  3. `LocomotionDriver` dead-blends from **your final Parkour pose** (never Starfield's stale vanilla pose!) straight into the matched GASP clip over `exitBlendSec` (`0.18s`).
+
+### Step D — Safe Gameplay Yield Checks for Parkour Triggers
+
+Before triggering any Parkour maneuver, check the Blackboard's built-in yield bits:
+
+```cpp
+const bool blocked =
+    (bb->flags & (kOSFBB_ZeroG | kOSFBB_Swimming | kOSFBB_Mantling)) != 0u ||
+    (bb->extFlags & (kOSFBBExt_SittingOrSleep | kOSFBBExt_Paused | kOSFBBExt_OSFSceneActive | kOSFBBExt_GravDashing)) != 0u ||
+    (bb->extFlags2 & (kOSFBBExt2_ClimbingLadder | kOSFBBExt2_Staggered | kOSFBBExt2_BleedingOut | kOSFBBExt2_BoostPackActive)) != 0u;
+```
+
+---
+
+## 4. Sibling Integration Patterns (Aerial, Camera, Facial & MetaHuman)
+
+### Pattern 1 — Glide / Aerial Abilities (Control Leases + Passive Compat)
+
+When `OSF Locomotion.dll` and `Aerial Movement Framework` (`GravDashMomentumFix.dll`) are co-installed, `GravDashStart_Short/Medium/Long` and `ORLFlightGlideOn/Off` already yield automatically and `SmoothMover` carries landing velocities up to `±28 m/s`. For explicit interop:
+
+```cpp
+constexpr uint32_t kGlideFlags = kOSFLease_YieldMovement | kOSFLease_YieldAirbornePose;
 if (glideActive) {
-    if (g_glideLease == OSF_LOCOMOTION_INVALID_HANDLE) {
+    if (g_glideLease == OSF_LOCOMOTION_INVALID_HANDLE)
         g_glideLease = api->AcquireLease("FlightFramework.Glide", kGlideFlags, 250, kOSFLeaseOpt_Default);
-    } else {
+    else
         api->RefreshLease(g_glideLease, kGlideFlags, 250);
-    }
 } else if (g_glideLease != OSF_LOCOMOTION_INVALID_HANDLE) {
     api->ReleaseLease(g_glideLease);
     g_glideLease = OSF_LOCOMOTION_INVALID_HANDLE;
 }
 ```
 
-If an ability also plays a custom full-body animation (e.g., Blink 3P pull), combine `kOSFLease_YieldFullBodyPose` (triggers a smooth ~140 ms inertialized release) or `kOSFLease_YieldUpperBody` (keeps GASP legs moving underneath your upper-body anim with mathematically exact `C_Spine` + `C_Spine1` aim preservation).
-
 ### Pattern 2 — Momentum-Preserving Blink (`NotifyTeleportCarry`)
-
-`SmoothMover` normally zeroes velocity when capsule displacement exceeds `2.0 m` in a single frame (fast-travel / cell-load guard). Right before or on the frame Blink teleports the player:
 
 ```cpp
 // Suppresses SmoothMover's >2.0m teleport velocity wipe for 150ms and seeds exit XY velocity (m/s).
 api->NotifyTeleportCarry(exitVelX, exitVelY, /*hasVelocity=*/1, /*durationMs=*/150);
 ```
 
-If you only want to preserve whatever velocity `SmoothMover` already has without overriding it, pass `hasVelocity = 0` (or hold `kOSFLease_PreserveTeleportVel`).
+### Pattern 3 — Third-Person Camera Mods (Read-Only Blackboard)
 
-### Pattern 3 — Breathing, Headtracking & Facial Behavior Graph
+Read `simDtSec`, `capsulePos`, `capsuleVel`, `horizontalSpeedMps`, `gait`, `airbornePhase`, `landingImpactSpeedMps`, `externalMoveDriveActive`, and `extFlags2` (`BoostPackActive`, `TeleportCarryActive`, `HeavyLanding`, `ScannerOpen`, `JustTouchedDown`, `ExternalPoseActive`) via `GetPlayerBlackboard` with zero Starfield offsets.
 
-Systemic behavior plugins can read the shared per-frame **Blackboard**, claim `kOSFLease_YieldHeadNeck` across save/loads, and register into `kOSFPoseStage_PostLocomotion` so their chest/neck/head transforms layer deterministically **after** `OSF Locomotion` stamps the body and **before** Starfield composes `rig->world` (0-frame lag):
+### Pattern 4 — Breathing, Headtracking & MetaHuman Rig Consumers
 
-```cpp
-// 1. Persist head/neck ownership across save loads (OSF Locomotion keeps torso lean alive,
-//    disables its own head look-at, and stops overwriting C_Neck / C_Neck1 / C_Head).
-auto headLease = api->AcquireLease(
-    "OpenRigLogic.HeadTrack",
-    kOSFLease_YieldHeadNeck,
-    /*ttlMs=*/0,
-    kOSFLeaseOpt_PersistAcrossLoads);
-
-// 2. Register ordered pre-compose pose layers (lower priority runs earlier).
-//    Example: Breathing additive at priority 10 -> Headtracking at priority 20.
-auto breathLayer = api->RegisterPoseLayer(
-    "OpenRigLogic.Breathing", kOSFPoseStage_PostLocomotion, 10, &OnBreathingPose, nullptr);
-auto headLayer = api->RegisterPoseLayer(
-    "OpenRigLogic.HeadTrack", kOSFPoseStage_PostLocomotion, 20, &OnHeadTrackPose, nullptr);
-```
-
-Inside a pose-layer callback:
-
-```cpp
-void __cdecl OnHeadTrackPose(const OSFPoseLayerContextV1* ctx, void*)
-{
-    const auto* bb = ctx->blackboard;
-    if (!bb || (bb->flags & kOSFBB_FirstPerson)) return;
-
-    // Cache rigIndex per (ctx->bgsModelNode, ctx->rigBoneCount) in production.
-    const int32_t headIdx = g_api->FindBoneRigIndex(ctx->bgsModelNode, "C_Head");
-    if (headIdx < 0 || headIdx >= ctx->rigBoneCount) return;
-
-    // Modify 3x3 rotation in rigLocalTransforms[headIdx * 16 + 0..11] (preserve slot[15] scale!).
-    float* slot = ctx->rigLocalTransforms + static_cast<size_t>(headIdx) * 16;
-    ApplyHeadRotation3x3(slot, bb->cameraYawRad, bb->cameraPitchRad, bb->horizontalSpeedMps);
-
-    // Mirror into NiAVObject::local so fallback BSFadeNode::Update paths stay pop-free.
-    g_api->MirrorBoneLocalToNode(ctx->bgsModelNode, static_cast<uint16_t>(headIdx), /*copyTranslation=*/0);
-}
-```
-
-And from any thread (e.g., facial morph update or OSF UI panel), read the latest blackboard snapshot without touching Starfield offsets:
-
-```cpp
-OSFLocomotionBlackboardV1 bb{};
-bb.structSize = sizeof(OSFLocomotionBlackboardV1);
-if (api->GetPlayerBlackboard(&bb)) {
-    // bb.horizontalSpeedMps, bb.capsuleVel[0..2], bb.gait, bb.airbornePhase,
-    // bb.gravityScaleG, bb.groundDistanceM, bb.cameraYawRad, bb.cameraPitchRad, ...
-}
-```
-
-### Pattern 4 — MetaHuman / External Rig Consumer (`PreComposeFinal`)
-
-Register in `kOSFPoseStage_PreComposeFinal` to read the **single unified final pose** after Starfield AnimGraph → `OSF Locomotion` → `PostLocomotion` (breathing / headtracking / overlays) have all settled, immediately before `BGSModelNode::Update` composes `rig->world`:
-
-```cpp
-auto consumer = api->RegisterPoseLayer(
-    "OpenRigLogic.MetaHumanSink", kOSFPoseStage_PreComposeFinal, 0, &OnFinalPoseReady, nullptr);
-```
+Register persistent `kOSFLease_YieldHeadNeck` (`kOSFLeaseOpt_PersistAcrossLoads`), layer breathing/headtracking in `kOSFPoseStage_PostLocomotion` (`100`), and attach final rig consumers (MetaHuman IK retargeters) in `kOSFPoseStage_PreComposeFinal` (`200`). They automatically compose cleanly over both `OSF Locomotion` and `OSF Parkour`.
 
 ---
 
-## 3. Contract & Safety Rules
+## 5. Contract & Safety Rules
 
-- **Coordinate convention:** Starfield right-handed Z-up (`+X` right, `+Y` forward, `+Z` up). Headings (`headingRad`, `cameraYawRad`) are clockwise from `+Y` (`forward = (sin H, cos H)`).
-- **`rigLocalTransforms` layout:** Array of `rigBoneCount` 16-float `NiTransform` slots (`[0..11]` = 3×3 rotation rows padded to 4 floats each, `[12..14]` = local translation XYZ, `[15]` = uniform scale). Always preserve `slot[15]` so character scaling/morphs stay intact.
+- **Coordinate convention:** Starfield right-handed Z-up (`+X` right, `+Y` forward, `+Z` up). Headings (`headingRad`, `cameraYawRad`, `targetHeadingRad`) are clockwise from `+Y` (`forward = (sin H, cos H)`). Positive `yawRateRadS` rotates clockwise.
+- **`rigLocalTransforms` & `actorRootWorld` layout:** 16-float `NiTransform` slots (`[0..11]` = 3×3 rotation rows padded to 4 floats each, `[12..14]` = translation XYZ, `[15]` = uniform scale). Always preserve `slot[15]` so character scaling/morphs stay intact.
 - **Stage execution order per frame (synchronous on player `BGSModelNode::Update`):**
   1. Starfield native AnimGraph base pose
-  2. `OSF Locomotion` (`LocomotionDriver::PreComposeUpdate`)
-  3. `kOSFPoseStage_PostLocomotion` callbacks (ascending `priority`, then registration order)
-  4. `kOSFPoseStage_PreComposeFinal` callbacks (ascending `priority`, then registration order)
-  5. Original `BGSModelNode::Update` composes `rig->world`
-- **Re-entrancy & Locking:** All pose-layer callbacks run with internal bus mutexes unlocked—calling `GetPlayerBlackboard`, `RefreshLease`, or `FindBoneRigIndex` inside a callback is deadlock-free.
-- **Pause frames:** Callbacks also run when `kOSFBBExt_Paused` is set in `blackboard->extFlags` (using the frozen pose/blackboard) so Photo Mode and pause overlays never flash back to vanilla.
-- **Teardown:** Always call `UnregisterPoseLayer` before your DLL unloads (or if disabling a feature).
+  2. `kOSFPoseStage_ActionOverride` (`50`) callbacks (ascending `priority`, then registration order) → `ActiveLeaseMask()` refreshed immediately
+  3. `OSF Locomotion` (`LocomotionDriver::PreComposeUpdate`)
+  4. `kOSFPoseStage_PostLocomotion` (`100`) callbacks (ascending `priority`, then registration order)
+  5. `kOSFPoseStage_PreComposeFinal` (`200`) callbacks (ascending `priority`, then registration order)
+  6. Original `BGSModelNode::Update` composes `rig->world`
+- **Re-entrancy & Locking:** All pose-layer and graph-event callbacks execute with internal bus mutexes unlocked — calling `GetPlayerBlackboard`, `AcquireLease`, `SubmitMovementDrive`, `CastWorldRays`, `FindBoneRigIndex`, or `EmitFootstep` inside callbacks is deadlock-free.
+- **Safety expiry & save/load resets:** Movement drives enforce a mandatory heartbeat TTL (`[16, 2000] ms`) and auto-clear alongside transient leases, handoff blend hints, and teleport carry on `SaveLoadEvent` / `TESLoadGameEvent`.
+- **Pause / Photo Mode frames:** All 3 pose stages execute on pause frames (`kOSFBBExt_Paused` set) so frozen Parkour, Locomotion, and headtracking poses never snap back to vanilla in Photo Mode.
+- **Teardown:** Always call `UnregisterPoseLayer` and `UnregisterGraphEventListener` before your DLL unloads.
