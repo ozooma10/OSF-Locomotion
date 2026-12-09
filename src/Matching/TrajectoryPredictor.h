@@ -842,6 +842,7 @@ namespace OSF::Locomotion::Matching
 				.desDirY = desDirY,
 				.isMoving = isMoving,
 				.strafeReversal = strafeReversal,
+				.cfg = a_cfg,
 				.valid = true,
 			};
 
@@ -938,13 +939,15 @@ namespace OSF::Locomotion::Matching
 			}
 
 			constexpr float kStep = 1.0f / 60.0f;
-			const float stopLinDecel = 5.5f * p.mocapScale;
-			const float stopDrag = 2.2f;
-			const float revBrakeDecel = 16.0f * p.mocapScale;
-			const float accelMax = 10.5f * p.mocapScale;
-			const float latFriction = 9.0f;
+			const float stopLinDecel = std::max(5.5f, p.cfg.stopLinearDecelMps2) * p.mocapScale;
+			const float stopDrag = std::max(2.2f, p.cfg.stopDragRate);
+			const float revBrakeDecel = std::max(16.0f, p.cfg.reversalBrakeDecelMps2) * p.mocapScale;
+			const float accelMax = std::max(10.5f, p.cfg.maxStartAccelMps2) * p.mocapScale;
+			const float accRate = std::max(6.5f, p.cfg.accelRate);
+			const float gaitDecel = std::max(4.5f, p.cfg.gaitChangeDecelMps2) * p.mocapScale;
+			const float latFriction = std::max(9.0f, p.cfg.lateralFrictionRate);
 			const float latExpFull = 1.0f - std::exp(-latFriction * kStep);
-			const float accExpFull = 1.0f - std::exp(-6.5f * kStep);
+			const float accExpFull = 1.0f - std::exp(-accRate * kStep);
 
 			float simX = 0.0f;
 			float simY = 0.0f;
@@ -988,11 +991,11 @@ namespace OSF::Locomotion::Matching
 						if (vFwd < -0.05f) {
 							vFwd = std::min(0.0f, vFwd + revBrakeDecel * dt);
 						} else if (vFwd < p.targetClipSpeed) {
-							const float accExp = fullStep ? accExpFull : (1.0f - std::exp(-6.5f * dt));
+							const float accExp = fullStep ? accExpFull : (1.0f - std::exp(-accRate * dt));
 							const float dv = std::min((p.targetClipSpeed - vFwd) * accExp, accelMax * dt);
 							vFwd = std::min(p.targetClipSpeed, vFwd + dv);
 						} else if (vFwd > p.targetClipSpeed) {
-							const float decel = (vFwd - p.targetClipSpeed) * 2.0f + 4.5f * p.mocapScale;
+							const float decel = (vFwd - p.targetClipSpeed) * 2.0f + gaitDecel;
 							vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
 						}
 						simVx = p.desDirX * vFwd + vLatX;
@@ -1111,6 +1114,7 @@ namespace OSF::Locomotion::Matching
 			float  desDirY = 0.0f;
 			bool   isMoving = false;
 			bool   strafeReversal = false;
+			Config cfg{};
 			bool   valid = false;
 		};
 

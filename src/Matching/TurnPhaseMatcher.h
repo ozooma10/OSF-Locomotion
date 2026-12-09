@@ -47,6 +47,7 @@ namespace OSF::Locomotion::Matching
 		struct Config
 		{
 			float catchUpTauSec = 0.10f;    // converge clip phase onto capsule phase within ~100 ms
+			float baseRate = 1.0f;          // nominal playback rate (1.0=Smooth/Responsive, ~1.25=Snappy)
 			float minRate = 0.35f;          // clip ahead of capsule -> slow down (never reverse)
 			float maxRate = 2.40f;          // clip behind capsule -> catch up quickly through the plant
 			float postApexVelDot = 0.25f;   // capsule moving >= 25% along new direction -> post-apex
@@ -231,9 +232,10 @@ namespace OSF::Locomotion::Matching
 			     a_capMocapSpeed < a_cfg.postApexMinSpeed)) {
 				_postApex = true;
 			}
-			const float matched = MatchedTimeSec(a_db, a_clip, _apexFrame, a_exitFrame, a_capMocapSpeed, _postApex);
+			const float baseRate = std::isfinite(a_cfg.baseRate) ? std::clamp(a_cfg.baseRate, 0.50f, 2.00f) : 1.0f;
+			const float matched = MatchedTimeSec(a_db, a_clip, _apexFrame, a_exitFrame, a_capMocapSpeed / baseRate, _postApex);
 			const float err = matched - a_timeSec;
-			out.playRate = std::clamp(1.0f + err / std::max(0.02f, a_cfg.catchUpTauSec), a_cfg.minRate, a_cfg.maxRate);
+			out.playRate = std::clamp(baseRate + err / std::max(0.02f, a_cfg.catchUpTauSec), a_cfg.minRate, a_cfg.maxRate);
 			out.postApex = _postApex;
 			return out;
 		}

@@ -1829,7 +1829,7 @@ namespace OSF::Locomotion::Animation
 						const float initRate = nextClip.isStandTurn
 							? std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f)
 							: ((nextClip.isTurn && nextClip.isTurn180)
-								? 1.0f
+								? a_feelCfg.turn180SpeedScale
 								: (useDistMatchedStopEntry
 									? Matching::StopDistanceMatcher::ComputeCursorPlayRate(
 										db, nextClip, localTimeSec, a_dt,
@@ -2022,8 +2022,10 @@ namespace OSF::Locomotion::Animation
 			const float remDesiredTurnCw = Math::WrapPi(desiredWorldYaw - a_preVisualHeading);
 
 			Matching::TurnPhaseMatcher::Config turnCfg{};
-			turnCfg.minRate = 0.90f;
-			turnCfg.maxRate = 1.30f;
+			const float turnSpeedScale = std::clamp(a_feelCfg.turn180SpeedScale, 0.85f, 1.50f);
+			turnCfg.baseRate = turnSpeedScale;
+			turnCfg.minRate = 0.90f * turnSpeedScale;
+			turnCfg.maxRate = 1.30f * turnSpeedScale;
 			a_out.turnMatch = turnPhase.Update(
 				db, currentClip, activeClip, localTimeSec, turnExitFrame,
 				a_query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, a_dt, turnCfg);
@@ -2245,8 +2247,9 @@ namespace OSF::Locomotion::Animation
 					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart);
 				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise
 				// so the character flows fluidly into turns instead of feeling rigidly bolted to capsule heading.
+				// Tightened on Snappy for immediate visual turn tracking.
 				const float curveLagFrac = (!accumulateOffset && !isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
-					? 0.28f
+					? ((a_feelCfg.preset == Config::FeelPreset::kSnappy) ? 0.10f : 0.28f)
 					: 0.0f;
 				auto offRootCfg = a_feelCfg.offsetRoot;
 				if (a_lowerBodyOnly) {

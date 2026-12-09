@@ -1570,10 +1570,9 @@ namespace
 		// 7. Combat Strafe Distance-Matched Stop prediction vs SmoothMover::StepStrafe 2-piece braking
 		//    (verifies < 2 cm accuracy across 2.35 m/s crisp threshold + Combat Stop PlayRate never slow-mos).
 		{
-			auto checkStrafePred = [&](float initSpeed, bool crouch) {
+			auto checkStrafePred = [&](const SmoothMover::Config& cfg, float initSpeed, bool crouch) {
 				SmoothMover sm;
 				sm.SeedVelocity(0.0f, initSpeed);
-				const SmoothMover::Config cfg{};
 				const float pred = StopDistanceMatcher::PredictRemainingStopDistM({
 					.speedMps = initSpeed,
 					.speedScale = 1.0f,
@@ -1591,10 +1590,24 @@ namespace
 				}
 				Check(std::abs(pred - simDist) < 0.02f,
 					"Combat Strafe closed-form 2-piece stop distance matches StepStrafe within 2 cm");
+				return simDist;
 			};
-			checkStrafePred(4.25f, false);
-			checkStrafePred(1.85f, false);
-			checkStrafePred(2.00f, true);
+			const SmoothMover::Config defaultCfg{};
+			const auto respCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(
+				OSF::Locomotion::Config::FeelPreset::kResponsive).mover;
+			const auto snapCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(
+				OSF::Locomotion::Config::FeelPreset::kSnappy).mover;
+			(void)checkStrafePred(defaultCfg, 4.25f, false);
+			(void)checkStrafePred(defaultCfg, 1.85f, false);
+			(void)checkStrafePred(defaultCfg, 2.00f, true);
+			const float respRunStop = checkStrafePred(respCfg, 4.25f, false);
+			const float snapRunStop = checkStrafePred(snapCfg, 4.25f, false);
+			const float respAdsStop = checkStrafePred(respCfg, 1.85f, false);
+			const float snapAdsStop = checkStrafePred(snapCfg, 1.85f, false);
+			const float respCrStop  = checkStrafePred(respCfg, 2.00f, true);
+			const float snapCrStop  = checkStrafePred(snapCfg, 2.00f, true);
+			Check(snapRunStop < respRunStop * 0.70f && snapAdsStop < respAdsStop * 0.70f && snapCrStop < respCrStop * 0.70f,
+				"Snappy Combat Strafe stops are markedly shorter than Responsive across Run, Walk/ADS, and Crouch");
 
 			// Verify Combat Strafe ComputeGroundedPlayRate fallback on Stop never drops into 0.65x slow-mo!
 			const float combatBrakeRate = MotionMatcher::ComputeGroundedPlayRate(
@@ -1609,9 +1622,9 @@ namespace
 			MotionDatabase cdb;
 			std::string cErr;
 			if (cdb.LoadFromFile("assets/gasp_combat/combat.mmdb", cErr)) {
-				const auto prof = OSF::Locomotion::Config::FeelProfile::MakePreset(
-					OSF::Locomotion::Config::FeelPreset::kResponsive);
-				auto runStrafeStop = [&](const char* label, float moveX, float moveY, float targetSpd, bool sprint, bool walk, bool crouch) {
+				auto runStrafeStop = [&](const char* label, OSF::Locomotion::Config::FeelPreset preset,
+				                         float moveX, float moveY, float targetSpd, bool sprint, bool walk, bool crouch) {
+					const auto prof = OSF::Locomotion::Config::FeelProfile::MakePreset(preset);
 					SmoothMover sm;
 					TrajectoryPredictor tp;
 					QueryFeatures q{};
@@ -1667,17 +1680,23 @@ namespace
 						}
 					}
 					const float errF = std::abs(frameAtZero - static_cast<float>(sc.stopZeroSpeedFrame));
-					std::printf("    StrafeStop %-12s: clip=%-32s entryF=%2u zeroF=%2u at0=%.1f (err=%.1ff)\n",
+					std::printf("    StrafeStop %-16s: clip=%-32s entryF=%2u zeroF=%2u at0=%.1f (err=%.1ff)\n",
 						label, sc.name.c_str(), entry.localFrame, sc.stopZeroSpeedFrame, frameAtZero, errF);
 					Check(monotonic && frameAtZero >= 0.0f && errF <= 3.5f,
 						"Combat Strafe Distance-Matched Stop lands within <= 3.5f of stopZeroSpeedFrame at 0 m/s");
 				};
-				runStrafeStop("Run F",    0.0f,  1.0f, 4.25f, false, false, false);
-				runStrafeStop("Strafe L", -1.0f, 0.0f, 3.60f, false, false, false);
-				runStrafeStop("Back B",   0.0f, -1.0f, 3.10f, false, false, false);
-				runStrafeStop("Walk/ADS", 0.0f,  1.0f, 1.85f, false, true,  false);
-				runStrafeStop("Sprint F", 0.0f,  1.0f, 6.00f, true,  false, false);
-				runStrafeStop("Crouch F", 0.0f,  1.0f, 2.00f, false, false, true);
+				using OSF::Locomotion::Config::FeelPreset;
+				runStrafeStop("Resp Run F",    FeelPreset::kResponsive, 0.0f,  1.0f, 4.25f, false, false, false);
+				runStrafeStop("Resp Strafe L", FeelPreset::kResponsive, -1.0f, 0.0f, 3.60f, false, false, false);
+				runStrafeStop("Resp Back B",   FeelPreset::kResponsive, 0.0f, -1.0f, 3.10f, false, false, false);
+				runStrafeStop("Resp Walk/ADS", FeelPreset::kResponsive, 0.0f,  1.0f, 1.85f, false, true,  false);
+				runStrafeStop("Resp Sprint F", FeelPreset::kResponsive, 0.0f,  1.0f, 6.00f, true,  false, false);
+				runStrafeStop("Resp Crouch F", FeelPreset::kResponsive, 0.0f,  1.0f, 2.00f, false, false, true);
+				runStrafeStop("Snap Run F",    FeelPreset::kSnappy,     0.0f,  1.0f, 4.25f, false, false, false);
+				runStrafeStop("Snap Strafe L", FeelPreset::kSnappy,     -1.0f, 0.0f, 3.60f, false, false, false);
+				runStrafeStop("Snap Walk/ADS", FeelPreset::kSnappy,     0.0f,  1.0f, 1.85f, false, true,  false);
+				runStrafeStop("Snap Sprint F", FeelPreset::kSnappy,     0.0f,  1.0f, 6.00f, true,  false, false);
+				runStrafeStop("Snap Crouch F", FeelPreset::kSnappy,     0.0f,  1.0f, 2.00f, false, false, true);
 			}
 		}
 

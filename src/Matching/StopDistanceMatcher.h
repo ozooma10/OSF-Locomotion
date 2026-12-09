@@ -110,15 +110,15 @@ namespace OSF::Locomotion::Matching
 				return std::max(0.5f, 1.0f - 0.5f * a_c * dt);
 			};
 			if (a_in.combatStrafeMode) {
-				constexpr float kCrispDrag = 2.6f;
-				constexpr float kCrispLin = 6.8f;
+				const float crispDrag = std::max(2.6f, a_in.stopDragRate);
+				const float crispLin = std::max(6.8f, a_in.stopLinearDecelMps2);
 				if (a_in.isCrouching || v <= kStrafeCrispSpeedMps) {
-					return ComputeSegmentStopTimeSec(v, kStopSnapSpeedMps, kCrispDrag, kCrispLin) * eulerScale(kCrispDrag);
+					return ComputeSegmentStopTimeSec(v, kStopSnapSpeedMps, crispDrag, crispLin) * eulerScale(crispDrag);
 				}
 				const float hiDrag = std::max(0.0f, a_in.stopDragRate) + 0.3f;
 				const float hiLin = std::max(0.5f, a_in.stopLinearDecelMps2) + 0.8f;
 				return ComputeSegmentStopTimeSec(v, kStrafeCrispSpeedMps, hiDrag, hiLin) * eulerScale(hiDrag) +
-				       ComputeSegmentStopTimeSec(kStrafeCrispSpeedMps, kStopSnapSpeedMps, kCrispDrag, kCrispLin) * eulerScale(kCrispDrag);
+				       ComputeSegmentStopTimeSec(kStrafeCrispSpeedMps, kStopSnapSpeedMps, crispDrag, crispLin) * eulerScale(crispDrag);
 			}
 			const float effScale = std::isfinite(a_in.speedScale)
 				? std::clamp(a_in.speedScale, 0.0f, 2.25f)
@@ -144,16 +144,16 @@ namespace OSF::Locomotion::Matching
 			};
 			float dist = 0.0f;
 			if (a_in.combatStrafeMode) {
-				// Matches SmoothMover::StepStrafe lines 746-749 exactly (2-piece across 2.35 m/s).
-				constexpr float kCrispDrag = 2.6f;
-				constexpr float kCrispLin = 6.8f;
+				// Matches SmoothMover::StepStrafe 2-piece braking across 2.35 m/s exactly.
+				const float crispDrag = std::max(2.6f, a_in.stopDragRate);
+				const float crispLin = std::max(6.8f, a_in.stopLinearDecelMps2);
 				if (a_in.isCrouching || v <= kStrafeCrispSpeedMps) {
-					dist = ComputeSegmentStopDistM(v, 0.0f, kCrispDrag, kCrispLin) * eulerScale(kCrispDrag);
+					dist = ComputeSegmentStopDistM(v, 0.0f, crispDrag, crispLin) * eulerScale(crispDrag);
 				} else {
 					const float hiDrag = std::max(0.0f, a_in.stopDragRate) + 0.3f;
 					const float hiLin = std::max(0.5f, a_in.stopLinearDecelMps2) + 0.8f;
 					dist = ComputeSegmentStopDistM(v, kStrafeCrispSpeedMps, hiDrag, hiLin) * eulerScale(hiDrag) +
-					       ComputeSegmentStopDistM(kStrafeCrispSpeedMps, 0.0f, kCrispDrag, kCrispLin) * eulerScale(kCrispDrag);
+					       ComputeSegmentStopDistM(kStrafeCrispSpeedMps, 0.0f, crispDrag, crispLin) * eulerScale(crispDrag);
 				}
 			} else {
 				// Matches SmoothMover::Step lines 265 & 297 exactly.

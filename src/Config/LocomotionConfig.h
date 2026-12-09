@@ -1,12 +1,13 @@
 #pragma once
 
 // Engine-free locomotion feel configuration & INI parser for OSF Locomotion.
-// Ships two curated presets:
+// Ships three curated presets:
+//   - Snappy     (immediate starts/stops, ~0.29 m jog stops, tight 2.6G cuts, brisk 1.25x 180° pivots, low visual lag)
 //   - Responsive (default: crisp Starfield responsiveness, instant yaw response, tight 1.7G lateral grip,
-//     brisk ~0.56 m jog stops that won't overshoot terminals/doorways, brisk blends)
-//   - Smooth (UE 5.8 GASP weighty/cinematic flow: C1 angular inertia, gentler carving arcs, full ~0.92 m
-//     GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier banking inertia)
-// Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 A/B toggling.
+//                 restrained ~0.56 m jog stops that won't overshoot terminals/doorways, brisk blends)
+//   - Weighted   (UE 5.8 GASP weighty/cinematic flow [`kSmooth`]: C1 angular inertia, gentler carving arcs,
+//                 full ~0.92 m GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier banking inertia)
+// Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 cycling.
 
 #include "BuildConfig.h"
 #include "Animation/BodyDynamics.h"
@@ -29,8 +30,9 @@ namespace OSF::Locomotion::Config
 {
 	enum class FeelPreset : std::uint8_t
 	{
-		kSmooth = 0,     // UE 5.8 GASP weighty / cinematic flow
-		kResponsive = 1, // Crisp Starfield responsiveness (default)
+		kSmooth = 0,     // Weighted (UE 5.8 GASP weighty / cinematic flow)
+		kResponsive = 1, // Responsive (crisp Starfield responsiveness — default)
+		kSnappy = 2,     // Snappy (immediate starts/stops, tight cuts, brisk pivots, minimal inertia)
 	};
 
 	struct FeelProfile
@@ -58,6 +60,7 @@ namespace OSF::Locomotion::Config
 		static constexpr std::int32_t kDefaultPresetToggleVk     = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, unbound in release
 
 		float                                           blendScale = 1.00f;
+		float                                           turn180SpeedScale = 1.00f;
 		std::int32_t                                    locomotionToggleVk = kDefaultLocomotionToggleVk;
 		std::int32_t                                    recordToggleVk = kDefaultRecordToggleVk;
 		std::int32_t                                    markerVk = kDefaultMarkerVk;
@@ -96,13 +99,71 @@ namespace OSF::Locomotion::Config
 
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
 		{
-			return (a_preset == FeelPreset::kSmooth) ? "Smooth" : "Responsive";
+			switch (a_preset) {
+			case FeelPreset::kSmooth:
+				return "Weighted";
+			case FeelPreset::kSnappy:
+				return "Snappy";
+			case FeelPreset::kResponsive:
+			default:
+				return "Responsive";
+			}
 		}
 
 		[[nodiscard]] static FeelProfile MakePreset(FeelPreset a_preset) noexcept
 		{
 			FeelProfile p{};
 			p.preset = a_preset;
+			if (a_preset == FeelPreset::kSnappy) {
+				// Immediate, crisp action-RPG feel: ~0.29 m jog stops (~0.18 s), 0 ms start tap debounce,
+				// high 2.6G lateral traction, input-led facing, 1.25x foot-locked 180° pivots, and tight rig tracking.
+				p.mover = {};
+				p.mover.accelRate = 9.5f;
+				p.mover.walkAccelMps2 = 11.0f;
+				p.mover.maxStartAccelMps2 = 16.5f;
+				p.mover.sprintAccelMps2 = 9.0f;
+				p.mover.maxExitAccelMps2 = 18.5f;
+				p.mover.gaitChangeDecelMps2 = 8.0f;
+				p.mover.lateralFrictionRate = 14.5f;
+				p.mover.maxLateralDecelMps2 = 26.0f;
+				p.mover.sprintLateralFrictionRate = 10.5f;
+				p.mover.sprintMaxLateralDecelMps2 = 21.0f;
+				p.mover.reversalBrakeDecelMps2 = 26.0f;
+				p.mover.stopDragRate = 4.6f;
+				p.mover.stopLinearDecelMps2 = 14.5f;
+				p.mover.stopMinDecelMps2 = 14.5f;
+				p.mover.brakeTurnRateRadS = 5.0f;
+				p.mover.exitTurnRateRadS = 10.5f;
+				p.mover.startTurnRateRadS = 10.5f;
+				p.mover.jogTurnRateRadS = 9.5f;
+				p.mover.sprintTurnRateRadS = 8.0f;
+				p.mover.yawGain = 12.5f;
+				p.mover.aimDesiredBias = 0.60f;
+				p.stopDebounceSec = 0.042f;
+
+				p.offsetRoot = {};
+				p.offsetRoot.maxOffsetTurnRad = 1.05f;
+				p.offsetRoot.maxOffsetNormalRad = 0.45f;
+				p.offsetRoot.accumulateHalfLifeSec = 0.15f;
+				p.offsetRoot.interpolateHalfLifeSec = 0.065f;
+				p.offsetRoot.idleHalfLifeSec = 0.055f;
+				p.offsetRoot.maxPosOffsetTurnM = 0.13f;
+				p.offsetRoot.maxPosOffsetNormalM = 0.08f;
+				p.offsetRoot.maxPosOffsetIdleM = 0.05f;
+				p.offsetRoot.posAccumulateHalfLifeSec = 0.085f;
+				p.offsetRoot.posInterpolateHalfLifeSec = 0.055f;
+				p.offsetRoot.posIdleStopHalfLifeSec = 0.048f;
+
+				p.leanAndLook = {};
+				p.leanAndLook.leanHalfLifeSec = 0.068f;
+				p.leanAndLook.lookHalfLifeSec = 0.065f;
+
+				p.blendScale = 0.72f;
+				p.turn180SpeedScale = 1.25f;
+				p.trajectory.startTapDebounceSec = 0.0f;
+				p.SyncTrajectoryFromMover();
+				return p;
+			}
 			if (a_preset == FeelPreset::kResponsive) {
 				// Crisp, snappy Starfield responsiveness with restrained ~0.56 m jog stops
 				// (prevents overshooting terminals/doorways while keeping grounded foot plants).
@@ -114,6 +175,7 @@ namespace OSF::Locomotion::Config
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
+				p.turn180SpeedScale = 1.00f;
 				p.trajectory.startTapDebounceSec = 0.015f;
 				p.SyncTrajectoryFromMover();
 				return p;
@@ -156,6 +218,7 @@ namespace OSF::Locomotion::Config
 			p.leanAndLook.lookHalfLifeSec = 0.120f;
 
 			p.blendScale = 1.30f;
+			p.turn180SpeedScale = 1.00f;
 			p.trajectory.startTapDebounceSec = 0.040f;    // 40 ms accidental micro-tap filter from standstill Idle
 			p.SyncTrajectoryFromMover();
 			return p;
@@ -266,9 +329,11 @@ namespace OSF::Locomotion::Config
 			if (a_sec.empty() || a_sec == "general") {
 				if (a_k == "preset") {
 					const std::string lv = detail::ToLower(a_v);
-					if (lv == "responsive" || lv == "snappy" || lv == "1") {
+					if (lv == "snappy" || lv == "crisp" || lv == "arcade" || lv == "2") {
+						preset = FeelPreset::kSnappy;
+					} else if (lv == "responsive" || lv == "balanced" || lv == "1") {
 						preset = FeelPreset::kResponsive;
-					} else if (lv == "smooth" || lv == "weighted" || lv == "ue5" || lv == "0") {
+					} else if (lv == "weighted" || lv == "smooth" || lv == "ue5" || lv == "0") {
 						preset = FeelPreset::kSmooth;
 					}
 				} else if (a_k == "motionmatching") {
@@ -357,15 +422,15 @@ namespace OSF::Locomotion::Config
 			if (a_k == "turnsmoothhalflifesec") {
 				prof.mover.yawSmoothHalfLifeSec = std::clamp(f, 0.0f, 0.15f);
 			} else if (a_k == "jogturnratedegs") {
-				prof.mover.jogTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 10.0f);
+				prof.mover.jogTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
 			} else if (a_k == "sprintturnratedegs") {
-				prof.mover.sprintTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 10.0f);
+				prof.mover.sprintTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
 			} else if (a_k == "lateralfriction") {
-				prof.mover.lateralFrictionRate = std::clamp(f, 3.0f, 14.0f);
+				prof.mover.lateralFrictionRate = std::clamp(f, 3.0f, 18.0f);
 			} else if (a_k == "accelrate") {
-				prof.mover.accelRate = std::clamp(f, 2.0f, 10.0f);
+				prof.mover.accelRate = std::clamp(f, 2.0f, 14.0f);
 			} else if (a_k == "blenddurationscale") {
-				prof.blendScale = std::clamp(f, 0.65f, 1.80f);
+				prof.blendScale = std::clamp(f, 0.60f, 1.80f);
 			} else if (a_k == "armcarriagedeg") {
 				prof.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 			} else if (a_k == "leanhalflifesec") {
@@ -447,9 +512,19 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] FeelPreset TogglePreset()
 		{
 			std::scoped_lock l{ _lock };
-			const FeelPreset next = (_profile.preset == FeelPreset::kSmooth)
-				? FeelPreset::kResponsive
-				: FeelPreset::kSmooth;
+			FeelPreset next = FeelPreset::kResponsive;
+			switch (_profile.preset) {
+			case FeelPreset::kSmooth:
+				next = FeelPreset::kResponsive;
+				break;
+			case FeelPreset::kResponsive:
+				next = FeelPreset::kSnappy;
+				break;
+			case FeelPreset::kSnappy:
+			default:
+				next = FeelPreset::kSmooth;
+				break;
+			}
 			ApplyPresetPreservingUserSettingsLocked(next);
 			return next;
 		}

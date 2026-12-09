@@ -3811,8 +3811,10 @@ namespace
 				std::printf("  DistPred %-20s: pred=%.3fm sim=%.3fm err=%.1fmm\n", label, predicted, simDist, errM * 1000.0f);
 				Check(errM < 0.005f, "Closed-form stopping distance matches simulated SmoothMover within 5 mm");
 			};
+			verifyPrediction("Snappy Jog 4.25", FeelPreset::kSnappy, 4.25f, 1.0f);
 			verifyPrediction("Responsive Jog 4.25", FeelPreset::kResponsive, 4.25f, 1.0f);
 			verifyPrediction("Smooth Jog 4.25", FeelPreset::kSmooth, 4.25f, 1.0f);
+			verifyPrediction("Snappy Spr 6.35", FeelPreset::kSnappy, 6.35f, 1.0f);
 			verifyPrediction("Responsive Spr 6.35", FeelPreset::kResponsive, 6.35f, 1.0f);
 			verifyPrediction("Smooth Spr 6.35", FeelPreset::kSmooth, 6.35f, 1.0f);
 			verifyPrediction("Amp 1.35x Jog 5.74", FeelPreset::kResponsive, 5.74f, 1.35f);
@@ -3902,12 +3904,85 @@ namespace
 					"Distance-matched Stop playRate stays steady and athletic (zero 0.70x early freeze or rate yo-yo)");
 			};
 
+			runStopSim("Snappy Jog",       FeelPreset::kSnappy,     false, 1.00f, 35);
 			runStopSim("Responsive Jog",   FeelPreset::kResponsive, false, 1.00f, 45);
 			runStopSim("Smooth Jog",       FeelPreset::kSmooth,     false, 1.00f, 55);
+			runStopSim("Snappy Spr",       FeelPreset::kSnappy,     true,  1.00f, 45);
 			runStopSim("Responsive Spr",   FeelPreset::kResponsive, true,  1.00f, 55);
 			runStopSim("Smooth Spr",       FeelPreset::kSmooth,     true,  1.00f, 65);
 			runStopSim("Amp 1.35x Jog",    FeelPreset::kResponsive, false, 1.35f, 45);
 			runStopSim("Partial Start",    FeelPreset::kResponsive, false, 1.00f, 14);
+		}
+
+		// 3b. Snappy Turn_180 root-motion speed scaling: completes 180-deg jog pivot ~15-25% faster
+		//     than Responsive while staying 1:1 yaw- and speed-coupled with SmoothMover.
+		{
+			constexpr float dt = 1.0f / 60.0f;
+			int turn180Idx = -1;
+			for (int i = 0; i < static_cast<int>(db.clips.size()); ++i) {
+				if (db.clips[i].isTurn && db.clips[i].isTurn180 && db.clips[i].gait == ClipGait::kRunTurn) {
+					turn180Idx = i;
+					break;
+				}
+			}
+			Check(turn180Idx >= 0, "Found Run_Turn_180 clip for Snappy pivot timing check");
+			if (turn180Idx >= 0) {
+				const auto& tc = db.clips[turn180Idx];
+				QueryFeatures dummyQ{};
+				const auto apexF = TurnPhaseMatcher::ApexFrame(db, tc);
+				const auto exitF = MotionMatcher::TurnExitFrame(tc, dummyQ);
+				const float mocapScale = 3.75f / 4.25f;
+				auto simTurn180Frames = [&](FeelPreset preset, float& outAvgRate, float& outFinalYawErrDeg) {
+					const auto prof = FeelProfile::MakePreset(preset);
+					SmoothMover sm;
+					sm.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+					float heading = 0.0f;
+					TurnPhaseMatcher tpm;
+					TurnPhaseMatcher::Config tcfg{};
+					tcfg.baseRate = prof.turn180SpeedScale;
+					tcfg.minRate = 0.90f * prof.turn180SpeedScale;
+					tcfg.maxRate = 1.30f * prof.turn180SpeedScale;
+					float tSec = static_cast<float>(tc.entryStartFrame) / tc.fps;
+					float rate = prof.turn180SpeedScale;
+					float sumRate = 0.0f;
+					int frames = 0;
+					for (int step = 0; step < 120; ++step) {
+						const std::uint32_t fIdx = std::min<std::uint32_t>(
+							static_cast<std::uint32_t>(std::lround(tSec * tc.fps)), tc.frameCount - 1u);
+						const auto& mf = db.frames[tc.startFrameIndex + fIdx];
+						const float desiredYaw = OSF::Locomotion::Math::kPi;
+						const float remDesCw = OSF::Locomotion::Math::WrapPi(desiredYaw - heading);
+						const float curSpd = sm.Speed();
+						const float velDot = (curSpd > 0.25f) ? (-sm.VelY() / curSpd) : 1.0f;
+						const auto tm = tpm.Update(db, turn180Idx, tc, tSec, exitF,
+							curSpd * mocapScale, velDot, remDesCw, dt, tcfg);
+						rate += (tm.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.045f);
+						RootMotionDrive rm{};
+						rm.mode = RootMotionMode::kTurn180;
+						rm.speedMps = mf.rootSpeedXY * rate;
+						rm.postApex = fIdx >= apexF;
+						rm.yawRateCw = -mf.rootYawRate * tm.yawScale * rate;
+						rm.hasYawRate = tm.remainingClipYawRad >= 0.08f;
+						const auto so = sm.Step(0.0f, -1.0f, false, false, 0.0f, heading, dt, prof.mover, false, rm);
+						heading = OSF::Locomotion::Movement::Wrap2Pi(heading + so.yawVelRadS * dt);
+						tSec += dt * rate;
+						sumRate += rate;
+						++frames;
+						if (tSec * tc.fps >= static_cast<float>(exitF)) break;
+					}
+					outAvgRate = (frames > 0) ? (sumRate / static_cast<float>(frames)) : 1.0f;
+					outFinalYawErrDeg = std::abs(OSF::Locomotion::Math::WrapPi(OSF::Locomotion::Math::kPi - heading)) *
+					                    (180.0f / OSF::Locomotion::Math::kPi);
+					return frames;
+				};
+				float rateResp = 0.0f, rateSnap = 0.0f, errResp = 0.0f, errSnap = 0.0f;
+				const int fResp = simTurn180Frames(FeelPreset::kResponsive, rateResp, errResp);
+				const int fSnap = simTurn180Frames(FeelPreset::kSnappy, rateSnap, errSnap);
+				std::printf("  Turn180 Snappy vs Responsive: %df (%.2fx, err=%.1fd) vs %df (%.2fx, err=%.1fd)\n",
+					fSnap, rateSnap, errSnap, fResp, rateResp, errResp);
+				Check(fSnap < fResp && rateSnap > rateResp + 0.15f && errSnap <= errResp + 2.0f && errSnap < 20.0f,
+					"Snappy completes 180-deg Turn_180 pivot markedly faster than Responsive at steady ~1.25x with clean alignment");
+			}
 		}
 
 		// 4. Wall-impact safety guard: instantaneous 4.25 -> 0.0 m/s stop never rewinds or teleports.

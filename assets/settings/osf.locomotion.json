@@ -10,9 +10,10 @@
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Feel",
-        "hint": "Responsive has quick starts, tight turns, and short stops. Weighted adds inertia and longer stops.",
+        "hint": "Snappy has the fastest starts, tightest turns, and shortest stops. Responsive balances quick control with grounded weight. Weighted adds full inertia and longer stops.",
         "default": "responsive",
         "options": {
+          "snappy": "Snappy",
           "responsive": "Responsive",
           "smooth": "Weighted"
         }

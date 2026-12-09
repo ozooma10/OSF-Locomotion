@@ -32,10 +32,12 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			if (all || a_key == "locomotion.feelPreset") {
 				std::string opt;
 				if (g_client.GetEnum(kModId, "locomotion.feelPreset", opt) == Status::Ok) {
-					if (opt == "smooth") {
-						rt.SetPreset(FeelPreset::kSmooth);
+					if (opt == "snappy") {
+						rt.SetPreset(FeelPreset::kSnappy);
 					} else if (opt == "responsive") {
 						rt.SetPreset(FeelPreset::kResponsive);
+					} else if (opt == "smooth" || opt == "weighted") {
+						rt.SetPreset(FeelPreset::kSmooth);
 					}
 				}
 			}

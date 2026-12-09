@@ -87,6 +87,7 @@ namespace OSF::Locomotion::Movement
 			float jogTurnRateRadS = 6.2f;       // ~355 deg/s fluid UE5 velocity-aligned curve steering
 			float sprintTurnRateRadS = 5.4f;    // ~309 deg/s athletic high-speed carving
 			float yawGain = 8.0f;
+			float aimDesiredBias = 0.25f;         // velocity->desired facing blend on curves (0.25=Smooth/Resp, 0.60=Snappy)
 			float yawSmoothHalfLifeSec = 0.0f;    // 0 = crisp responsive; ~0.048s = smooth UE5 C1 angular inertia
 			float accelSmoothHalfLifeSec = 0.0f;  // 0 = instant accel; ~0.032s = UE5 Mover C2 S-curve jerk-limited accel
 			float inputDirHalfLifeSec = 0.0f;     // 0 = instant WASD steps; ~0.022s = analog-like keyboard turn slew
@@ -478,7 +479,8 @@ namespace OSF::Locomotion::Movement
 							faceAlign = std::clamp(1.0f - (absFaceErr - 0.70f) / 1.05f, 0.30f, 1.0f);
 						}
 						const float targetExit = std::min(targetSpeed, rmSpd * faceAlign);
-						const float dv = std::clamp((targetExit - vFwd) * trackAlpha, -18.0f * dt, 18.0f * dt);
+						const float maxExitRate = std::max(18.0f, a_cfg.maxExitAccelMps2 + 4.0f);
+						const float dv = std::clamp((targetExit - vFwd) * trackAlpha, -maxExitRate * dt, maxExitRate * dt);
 						vFwd = std::clamp(vFwd + dv, 0.0f, targetSpeed);
 					}
 				}
@@ -557,9 +559,10 @@ namespace OSF::Locomotion::Movement
 			if (!_inReversalPivot && speedAfter > 1.2f && vFwd > 0.1f) {
 				const float velYaw = Wrap2Pi(std::atan2(_vx, _vy));
 				const float velToDes = WrapPi(desiredWorldYaw - velYaw);
-				// Follow actual velocity arc cleanly like UE 5.8 bOrientRotationToMovement (75% actual
-				// velocity + 25% desired anticipation) so brief A/D taps glide subtly instead of whipping!
-				aimWorldYaw = Wrap2Pi(velYaw + velToDes * 0.25f);
+				// Follow actual velocity arc cleanly like UE 5.8 bOrientRotationToMovement (default 75% actual
+				// velocity + 25% desired anticipation; raised on Snappy for immediate input-aligned facing).
+				const float desBias = std::clamp(a_cfg.aimDesiredBias, 0.0f, 1.0f);
+				aimWorldYaw = Wrap2Pi(velYaw + velToDes * desBias);
 			}
 
 			float aimErr = WrapPi(aimWorldYaw - a_actorHeadingRad);
@@ -617,9 +620,10 @@ namespace OSF::Locomotion::Movement
 				// Sprint_Turn_180_L_Lfoot's late whip), clamped so the capsule never overshoots aimWorldYaw.
 				// If an abrupt mouse flick swept past 180 deg (absAimErr > pi), enforce at least
 				// brakeTurnRateRadS (3.6 rad/s) so the capsule never stalls during slow pre-apex frames.
+				const float maxRmYaw = std::max(9.5f, a_cfg.exitTurnRateRadS + 1.5f);
 				const float maxStepRate = absAimErr / std::max(dt, 0.016f);
-				const float arriveRate = (absAimErr < 0.30f) ? (absAimErr * a_cfg.yawGain) : 9.5f;
-				const float capRate = std::min({ 9.5f, maxStepRate, arriveRate });
+				const float arriveRate = (absAimErr < 0.30f) ? (absAimErr * a_cfg.yawGain) : maxRmYaw;
+				const float capRate = std::min({ maxRmYaw, maxStepRate, arriveRate });
 				float rmYaw = a_rm.yawRateCw;
 				if (absAimErr > kPi) {
 					const float minCatchUp = std::min(a_cfg.brakeTurnRateRadS, capRate);
@@ -744,8 +748,12 @@ namespace OSF::Locomotion::Movement
 						}
 					} else {
 						const bool crispStop = a_crouchMode || (speedBefore <= 2.35f);
-						const float linDecel = crispStop ? 6.8f : (a_cfg.stopLinearDecelMps2 + 0.8f);
-						const float drag = crispStop ? 2.6f : (a_cfg.stopDragRate + 0.3f);
+						const float linDecel = crispStop
+							? std::max(6.8f, a_cfg.stopLinearDecelMps2)
+							: (a_cfg.stopLinearDecelMps2 + 0.8f);
+						const float drag = crispStop
+							? std::max(2.6f, a_cfg.stopDragRate)
+							: (a_cfg.stopDragRate + 0.3f);
 						newSpeed = std::max(0.0f, speedBefore - (speedBefore * drag + linDecel) * dt);
 					}
 					const float scale = newSpeed / speedBefore;
@@ -777,8 +785,8 @@ namespace OSF::Locomotion::Movement
 
 			// 1. Crisp athletic ground-traction decay on perpendicular strafe velocity (90-deg Box Cuts).
 			if (vLatMag > 1e-4f) {
-				const float latRate = isSlowOrAds ? 12.5f : 10.0f;
-				const float latMaxDecel = isSlowOrAds ? 20.0f : 18.0f;
+				const float latRate = std::max(isSlowOrAds ? 12.5f : 10.0f, a_cfg.lateralFrictionRate);
+				const float latMaxDecel = std::max(isSlowOrAds ? 20.0f : 18.0f, a_cfg.maxLateralDecelMps2);
 				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecel * dt));
 				const float sc = newLat / vLatMag;
@@ -791,15 +799,17 @@ namespace OSF::Locomotion::Movement
 
 			// 2. Longitudinal acceleration, 180-deg pivot braking through 0 m/s, & ADS/gait coast-down.
 			if (vFwd < -0.05f) {
-				const float brakeDecel = (isSlowOrAds ? 18.0f : std::max(17.5f, a_cfg.reversalBrakeDecelMps2)) +
+				const float brakeDecel = std::max(isSlowOrAds ? 18.0f : 17.5f, a_cfg.reversalBrakeDecelMps2) +
 				                         std::max(0.0f, -vFwd - 3.6f) * 1.4f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
-				const float expRate = isSlowOrAds ? 7.2f : std::max(6.0f, a_cfg.accelRate);
+				const float expRate = std::max(isSlowOrAds ? 7.2f : 6.0f, a_cfg.accelRate);
 				const float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-expRate * dt));
-				float maxA = isSlowOrAds ? 7.8f : std::max(10.0f, a_cfg.maxStartAccelMps2);
+				float maxA = isSlowOrAds
+					? std::max(7.8f, a_cfg.walkAccelMps2)
+					: std::max(10.0f, a_cfg.maxStartAccelMps2);
 				if (vLatMag > 0.45f) {
-					maxA = std::max(maxA, 12.0f);
+					maxA = std::max({ maxA, 12.0f, a_cfg.maxExitAccelMps2 });
 				} else if (targetSpeed > 5.2f && vFwd >= 4.2f) {
 					maxA = std::max(5.5f, a_cfg.sprintAccelMps2);
 				}
@@ -807,7 +817,8 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::min(targetSpeed, vFwd + dv);
 			} else if (vFwd > targetSpeed) {
 				// Entering ADS mid-run or dropping out of Sprint -> smooth gait coast-down.
-				const float coastDecel = (vFwd - targetSpeed) * 2.5f + (isSlowOrAds ? 7.5f : std::max(4.8f, a_cfg.gaitChangeDecelMps2));
+				const float coastDecel = (vFwd - targetSpeed) * 2.5f +
+				                         std::max(isSlowOrAds ? 7.5f : 4.8f, a_cfg.gaitChangeDecelMps2);
 				vFwd = std::max(targetSpeed, vFwd - coastDecel * dt);
 			}
 

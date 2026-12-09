@@ -597,7 +597,90 @@ namespace
 			"RuntimeConfig::SnapshotIfChanged returns false on unchanged steady frames");
 		(void)rt.TogglePreset();
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
-			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
+			"RuntimeConfig::SnapshotIfChanged detects live Weighted -> Responsive toggle immediately");
+		(void)rt.TogglePreset();
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSnappy,
+			"RuntimeConfig::TogglePreset cycles Responsive -> Snappy");
+		(void)rt.TogglePreset();
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
+			"RuntimeConfig::TogglePreset cycles Snappy -> Weighted");
+
+		// 5b. Snappy preset parsing, naming, trajectory sync, and 3-tier ordering (Snappy < Responsive < Weighted inertia).
+		{
+			FeelProfile snappyIni{}, weightedIni{};
+			Check(ParseIniText("[General]\nPreset = Snappy\n", snappyIni) && snappyIni.preset == FeelPreset::kSnappy,
+				"ParseIniText parses Preset = Snappy");
+			Check(ParseIniText("[General]\nPreset = Weighted\n", weightedIni) && weightedIni.preset == FeelPreset::kSmooth,
+				"ParseIniText parses Preset = Weighted as kSmooth");
+			Check(std::string_view(FeelProfile::PresetName(FeelPreset::kSnappy)) == "Snappy" &&
+			      std::string_view(FeelProfile::PresetName(FeelPreset::kResponsive)) == "Responsive" &&
+			      std::string_view(FeelProfile::PresetName(FeelPreset::kSmooth)) == "Weighted",
+				"FeelProfile::PresetName maps all three tiers to Snappy / Responsive / Weighted");
+
+			const auto snapProf = FeelProfile::MakePreset(FeelPreset::kSnappy);
+			Check(std::abs(snapProf.trajectory.accelRate - snapProf.mover.accelRate) < 1e-5f &&
+			      std::abs(snapProf.trajectory.stopDragRate - snapProf.mover.stopDragRate) < 1e-5f &&
+			      std::abs(snapProf.trajectory.stopLinearDecelMps2 - snapProf.mover.stopLinearDecelMps2) < 1e-5f &&
+			      snapProf.trajectory.crispStops &&
+			      snapProf.trajectory.startTapDebounceSec <= 1e-4f &&
+			      snapProf.turn180SpeedScale > 1.15f &&
+			      snapProf.blendScale < respProf.blendScale,
+				"Snappy FeelProfile syncs mover/trajectory 1:1 with faster blends, 0ms tap debounce, and brisk 180 pivots");
+
+			// Compare 3-tier launch speed, 90-deg turn convergence, and jog stopping distance.
+			auto simStartFramesTo90Pct = [&](const SmoothMover::Config& c) {
+				SmoothMover sm;
+				for (int f = 1; f <= 60; ++f) {
+					const auto o = sm.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, c);
+					if (o.speed >= c.jogSpeedMps * 0.90f) return f;
+				}
+				return 61;
+			};
+			auto simStopDist = [&](const SmoothMover::Config& c) {
+				SmoothMover sm;
+				sm.SeedVelocity(0.0f, c.jogSpeedMps);
+				float d = 0.0f;
+				for (int f = 0; f < 90; ++f) {
+					const auto o = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, c);
+					d += o.speed * dt;
+					if (o.speed <= 1e-4f) break;
+				}
+				return d;
+			};
+			auto simCut90HeadingAt10Frames = [&](const SmoothMover::Config& c, float& maxOvershootDeg) {
+				SmoothMover sm;
+				sm.SyncFromActual(0.0f, 0.0f, 0.0f, c.jogSpeedMps);
+				float h = 0.0f;
+				float hAt10 = 0.0f;
+				maxOvershootDeg = 0.0f;
+				for (int f = 0; f < 45; ++f) {
+					const auto o = sm.Step(1.0f, 0.0f, false, false, 0.0f, h, dt, c);
+					h = Wrap2Pi(h + o.yawVelRadS * dt);
+					const float deg = h * (180.0f / kPi);
+					if (f == 9) hAt10 = deg;
+					if (deg > 90.0f) maxOvershootDeg = std::max(maxOvershootDeg, deg - 90.0f);
+				}
+				return hAt10;
+			};
+
+			const int startSnap = simStartFramesTo90Pct(snapProf.mover);
+			const int startResp = simStartFramesTo90Pct(respProf.mover);
+			const int startWgt  = simStartFramesTo90Pct(smoothProf.mover);
+			const float stopSnap = simStopDist(snapProf.mover);
+			const float stopResp = simStopDist(respProf.mover);
+			const float stopWgt  = simStopDist(smoothProf.mover);
+			float overSnap = 0.0f, overResp = 0.0f;
+			const float turnSnap = simCut90HeadingAt10Frames(snapProf.mover, overSnap);
+			const float turnResp = simCut90HeadingAt10Frames(respProf.mover, overResp);
+			std::printf("  3-tier feel: start90%%=%df/%df/%df | stopDist=%.2f/%.2f/%.2fm | cut90@10f=%.1f/%.1f deg (over=%.1f)\n",
+				startSnap, startResp, startWgt, stopSnap, stopResp, stopWgt, turnSnap, turnResp, overSnap);
+			Check(startSnap < startResp && startResp < startWgt,
+				"Start launch time is strictly ordered Snappy < Responsive < Weighted");
+			Check(stopSnap < 0.34f && stopSnap < stopResp * 0.65f && stopResp < stopWgt * 0.70f,
+				"Jog stopping distance is strictly ordered Snappy (~0.29m) < Responsive (~0.51m) < Weighted (~0.86m)");
+			Check(turnSnap > turnResp + 10.0f && overSnap < 1.5f,
+				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
+		}
 
 		// 6. DirectionalMovement, LoweredWeapon360 & ContextualGaze INI parsing & preservation across preset toggles.
 		FeelProfile dirCustom{};
