@@ -48,9 +48,14 @@ namespace OSF::Locomotion::Input
 		std::atomic_bool          g_crouch{ false };
 		std::atomic_bool          g_activate{ false };
 		std::atomic_bool          g_draw{ false };
+		std::atomic_bool          g_attack{ false };
+		std::atomic_bool          g_aim{ false };
+		std::atomic_bool          g_melee{ false };
+		std::atomic_bool          g_altAttack{ false };
 		std::atomic<float>        g_stickX{ 0.0f };
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
+		std::atomic<std::uint64_t> g_lastCombatInputNs{ 0 };
 		std::atomic<std::int32_t>  g_locoToggleVk{ kDefaultLocoToggleVk };
 		std::atomic<std::int32_t>  g_presetToggleVk{ kDefaultPresetToggleVk };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -92,6 +97,10 @@ namespace OSF::Locomotion::Input
 			g_crouch.store(g_heldTracker.IsHeld(Action::kSneak), std::memory_order_relaxed);
 			g_activate.store(g_heldTracker.IsHeld(Action::kActivate), std::memory_order_relaxed);
 			g_draw.store(g_heldTracker.IsHeld(Action::kDraw), std::memory_order_relaxed);
+			g_attack.store(g_heldTracker.IsHeld(Action::kPrimaryAttack), std::memory_order_relaxed);
+			g_aim.store(g_heldTracker.IsHeld(Action::kSecondaryAttack), std::memory_order_relaxed);
+			g_melee.store(g_heldTracker.IsHeld(Action::kMelee), std::memory_order_relaxed);
+			g_altAttack.store(g_heldTracker.IsHeld(Action::kAltAttack), std::memory_order_relaxed);
 		}
 
 		void SyncBindingsFromControlMap() noexcept
@@ -190,7 +199,13 @@ namespace OSF::Locomotion::Input
 					g_prevMenuOwned = false;
 				}
 				bool moveChanged = false;
+				bool combatPressed = false;
 				bool anyActionUpdated = false;
+				constexpr std::uint32_t kCombatActionMask =
+					ActionBit(Action::kPrimaryAttack) |
+					ActionBit(Action::kSecondaryAttack) |
+					ActionBit(Action::kMelee) |
+					ActionBit(Action::kAltAttack);
 				for (const auto* event = a_queueHead; event; event = event->next) {
 					const auto et = event->eventType;
 					if (et == RE::InputEvent::EventType::kDeviceConnect) {
@@ -234,6 +249,9 @@ namespace OSF::Locomotion::Input
 						const std::uint32_t mask = g_bindings.MatchButton(
 							bDev, static_cast<std::uint32_t>(btn->idCode), userEvt);
 						if (mask != 0u || !down) {
+							if (down && (mask & kCombatActionMask) != 0u) {
+								combatPressed = true;
+							}
 							if (g_heldTracker.Update(bDev, static_cast<std::uint32_t>(btn->idCode), mask, down)) {
 								moveChanged = true;
 							}
@@ -271,8 +289,14 @@ namespace OSF::Locomotion::Input
 				if (anyActionUpdated) {
 					PublishHeldActions();
 				}
-				if (moveChanged) {
-					g_lastChangeNs.store(NowNs(), std::memory_order_relaxed);
+				if (moveChanged || combatPressed) {
+					const auto now = NowNs();
+					if (moveChanged) {
+						g_lastChangeNs.store(now, std::memory_order_relaxed);
+					}
+					if (combatPressed) {
+						g_lastCombatInputNs.store(now, std::memory_order_relaxed);
+					}
 				}
 			}
 
@@ -439,7 +463,12 @@ namespace OSF::Locomotion::Input
 			.crouchHeld = g_crouch.load(std::memory_order_relaxed),
 			.activateHeld = g_activate.load(std::memory_order_relaxed),
 			.drawHeld = g_draw.load(std::memory_order_relaxed),
+			.attackHeld = g_attack.load(std::memory_order_relaxed),
+			.aimHeld = g_aim.load(std::memory_order_relaxed),
+			.meleeHeld = g_melee.load(std::memory_order_relaxed),
+			.altAttackHeld = g_altAttack.load(std::memory_order_relaxed),
 			.lastChangeNs = g_lastChangeNs.load(std::memory_order_relaxed),
+			.lastCombatInputNs = g_lastCombatInputNs.load(std::memory_order_relaxed),
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			.markerId = g_markerId.load(std::memory_order_relaxed),
 #else
@@ -451,6 +480,7 @@ namespace OSF::Locomotion::Input
 	void InputObserver::ResetState() noexcept
 	{
 		ClearHeld();
+		g_lastCombatInputNs.store(0, std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_markerId.store(0, std::memory_order_relaxed);
 #endif

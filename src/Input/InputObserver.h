@@ -15,8 +15,18 @@ namespace OSF::Locomotion::Input
 		bool          crouchHeld = false;
 		bool          activateHeld = false;
 		bool          drawHeld = false;
+		bool          attackHeld = false;
+		bool          aimHeld = false;
+		bool          meleeHeld = false;
+		bool          altAttackHeld = false;
 		std::uint64_t lastChangeNs = 0;
+		std::uint64_t lastCombatInputNs = 0;
 		std::uint32_t markerId = 0;
+
+		[[nodiscard]] bool AnyCombatInputHeld() const noexcept
+		{
+			return attackHeld || aimHeld || meleeHeld || altAttackHeld;
+		}
 	};
 
 	class InputObserver

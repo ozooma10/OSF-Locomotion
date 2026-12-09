@@ -64,6 +64,10 @@ namespace OSF::Locomotion::Audio
 		// Safety clear for passive Glide state on confirmed grounded touchdown.
 		void ClearExternalGlide() noexcept;
 
+		// True for a brief window (~450ms) after an observed weapon-raise / fire / ADS / reload /
+		// bash / throw graph event so Weapon-Lowered Free-360 snaps straight into 8-way combat strafe.
+		[[nodiscard]] bool IsCombatRaiseEventActive() const noexcept;
+
 		void OnWorldReset() noexcept;
 
 	private:

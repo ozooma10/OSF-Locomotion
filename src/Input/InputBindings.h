@@ -26,6 +26,10 @@ namespace OSF::Locomotion::Input
 		kSneak,
 		kActivate,
 		kDraw,
+		kPrimaryAttack,
+		kSecondaryAttack,
+		kMelee,
+		kAltAttack,
 		kCount
 	};
 
@@ -83,6 +87,22 @@ namespace OSF::Locomotion::Input
 		}
 		if (lower == "weaponreadyreload" || lower == "readyweapon" || lower == "ready weapon") {
 			a_out = Action::kDraw;
+			return true;
+		}
+		if (lower == "primaryattack" || lower == "rightattack" || lower == "fire") {
+			a_out = Action::kPrimaryAttack;
+			return true;
+		}
+		if (lower == "secondaryattack" || lower == "leftattack" || lower == "aim" || lower == "ironsights") {
+			a_out = Action::kSecondaryAttack;
+			return true;
+		}
+		if (lower == "melee" || lower == "bash" || lower == "powerattack") {
+			a_out = Action::kMelee;
+			return true;
+		}
+		if (lower == "altattack" || lower == "throw" || lower == "grenade") {
+			a_out = Action::kAltAttack;
 			return true;
 		}
 		return false;
@@ -151,6 +171,13 @@ namespace OSF::Locomotion::Input
 			t.AddDefault(BindingDevice::kKeyboard, Action::kSneak, 0x43u);        // C
 			t.AddDefault(BindingDevice::kKeyboard, Action::kActivate, 0x45u);     // E
 			t.AddDefault(BindingDevice::kKeyboard, Action::kDraw, 0x52u);         // R
+			t.AddDefault(BindingDevice::kKeyboard, Action::kMelee, 0x56u);        // V
+			t.AddDefault(BindingDevice::kKeyboard, Action::kAltAttack, 0x47u);    // G
+
+			// Mouse defaults (verified Starfield 1.16.244.0 ControlMap MainGameplay defaults)
+			t.AddDefault(BindingDevice::kMouse, Action::kPrimaryAttack, 0u);      // LMB
+			t.AddDefault(BindingDevice::kMouse, Action::kSecondaryAttack, 1u);    // RMB
+			t.AddDefault(BindingDevice::kMouse, Action::kAltAttack, 3u);          // Mouse4
 
 			// Gamepad defaults (Starfield XInput masks: Y=Jump, A=Activate — never conflated!)
 			t.AddDefault(BindingDevice::kGamepad, Action::kSprint, 0x0040u);      // LThumb
@@ -158,6 +185,10 @@ namespace OSF::Locomotion::Input
 			t.AddDefault(BindingDevice::kGamepad, Action::kActivate, 0x1000u);    // A
 			t.AddDefault(BindingDevice::kGamepad, Action::kSneak, 0x2000u);       // B
 			t.AddDefault(BindingDevice::kGamepad, Action::kDraw, 0x4000u);        // X
+			t.AddDefault(BindingDevice::kGamepad, Action::kPrimaryAttack, 0x000Au);   // RT
+			t.AddDefault(BindingDevice::kGamepad, Action::kSecondaryAttack, 0x0009u); // LT
+			t.AddDefault(BindingDevice::kGamepad, Action::kMelee, 0x0080u);           // RThumb
+			t.AddDefault(BindingDevice::kGamepad, Action::kAltAttack, 0x0200u);       // RB
 			return t;
 		}
 
@@ -208,13 +239,32 @@ namespace OSF::Locomotion::Input
 		}
 
 		// Fills any device/action missing from ControlMap with safe defaults, while respecting
-		// actions that ControlMap explicitly reported (including user remaps or explicit unbinds).
+		// actions that ControlMap explicitly reported (including user remaps or explicit unbinds)
+		// and never letting a fallback default collide with a keyCode ControlMap already assigned
+		// to another action on the same device.
 		void FinalizeWithDefaults(const ActionBindingTable& a_defaults) noexcept
 		{
 			for (std::size_t d = 0; d < kDeviceCount; ++d) {
 				for (std::size_t a = 0; a < kActionCount; ++a) {
 					if (!_devicePopulated[d] || !_slots[d][a].seenInControlMap) {
-						_slots[d][a] = a_defaults._slots[d][a];
+						CodeSlot filtered{};
+						const auto& defSlot = a_defaults._slots[d][a];
+						for (std::uint8_t i = 0; i < defSlot.count; ++i) {
+							const std::uint32_t code = defSlot.codes[i];
+							bool claimedByControlMap = false;
+							if (_devicePopulated[d]) {
+								for (std::size_t b = 0; b < kActionCount; ++b) {
+									if (_slots[d][b].seenInControlMap && _slots[d][b].Contains(code)) {
+										claimedByControlMap = true;
+										break;
+									}
+								}
+							}
+							if (!claimedByControlMap) {
+								filtered.AddCode(code);
+							}
+						}
+						_slots[d][a] = filtered;
 					}
 				}
 			}

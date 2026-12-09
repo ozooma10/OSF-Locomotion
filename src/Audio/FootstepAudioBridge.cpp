@@ -77,7 +77,49 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString castEnd{ "CastEnd" };
 			RE::BSFixedString orlGlideOn{ "ORLFlightGlideOn" };
 			RE::BSFixedString orlGlideOff{ "ORLFlightGlideOff" };
+			RE::BSFixedString sightedStart{ "SightedStart" };
+			RE::BSFixedString reloadStart{ "ReloadStart" };
+			RE::BSFixedString fireSingle{ "FireSingle" };
+			RE::BSFixedString fireAutoStart{ "FireAutoStart" };
+			RE::BSFixedString weaponFire{ "WeaponFire" };
+			RE::BSFixedString weaponFireLower{ "weaponFire" };
+			RE::BSFixedString meleeAttackBashStart{ "MeleeAttackBashStart" };
+			RE::BSFixedString bashStart{ "BashStart" };
+			RE::BSFixedString meleeAttack01{ "MeleeAttack01" };
+			RE::BSFixedString attackStart{ "attackStart" };
+			RE::BSFixedString weaponSwing{ "weaponSwing" };
+			RE::BSFixedString weaponLeftSwing{ "weaponLeftSwing" };
+			RE::BSFixedString attackWinStart{ "AttackWinStart" };
+			RE::BSFixedString preHitFrame{ "preHitFrame" };
+			RE::BSFixedString hitFrame{ "HitFrame" };
+			RE::BSFixedString partialCoverStart{ "PartialCoverStart" };
+			RE::BSFixedString throwStart{ "ThrowStart" };
+			RE::BSFixedString gunReady{ "GunReady" };
+			RE::BSFixedString gunAlert{ "GunAlert" };
 			RE::BSFixedString empty{ "" };
+
+			[[nodiscard]] bool IsCombatRaiseTag(const RE::BSFixedString& a_tag) const noexcept
+			{
+				return a_tag == sightedStart ||
+				       a_tag == reloadStart ||
+				       a_tag == fireSingle ||
+				       a_tag == fireAutoStart ||
+				       a_tag == weaponFire ||
+				       a_tag == weaponFireLower ||
+				       a_tag == meleeAttackBashStart ||
+				       a_tag == bashStart ||
+				       a_tag == meleeAttack01 ||
+				       a_tag == attackStart ||
+				       a_tag == weaponSwing ||
+				       a_tag == weaponLeftSwing ||
+				       a_tag == attackWinStart ||
+				       a_tag == preHitFrame ||
+				       a_tag == hitFrame ||
+				       a_tag == partialCoverStart ||
+				       a_tag == throwStart ||
+				       a_tag == gunReady ||
+				       a_tag == gunAlert;
+			}
 
 			[[nodiscard]] bool IsLocomotionTag(const RE::BSFixedString& a_tag) const noexcept
 			{
@@ -135,6 +177,7 @@ namespace OSF::Locomotion::Audio
 		std::atomic<std::uint64_t> g_powerTargetAimUntilNs{ 0 };
 		std::atomic_bool           g_powerTargetAimPendingFire{ false };
 		std::atomic_bool           g_externalGlideActive{ false };
+		std::atomic<std::uint64_t> g_combatRaiseEventUntilNs{ 0 };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
@@ -230,6 +273,8 @@ namespace OSF::Locomotion::Audio
 				    g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
 					REX::INFO("[Compat] Observed '{}' ({}) -> releasing Glide yield", a_tag.c_str(), a_source);
 				}
+			} else if (g_cachedTags->IsCombatRaiseTag(a_tag)) {
+				g_combatRaiseEventUntilNs.store(NowSteadyNs() + 450'000'000ull, std::memory_order_relaxed);
 			}
 		}
 
@@ -314,7 +359,8 @@ namespace OSF::Locomotion::Audio
 					           evt->tag == g_cachedTags->castEnd ||
 					           evt->tag == g_cachedTags->orlGlideOn ||
 					           evt->tag == g_cachedTags->orlGlideOff ||
-					           evt->tag == g_cachedTags->jumpLand) {
+					           evt->tag == g_cachedTags->jumpLand ||
+					           g_cachedTags->IsCombatRaiseTag(evt->tag)) {
 						ObserveExternalTriggerTag(evt->tag, "sink");
 					} else if (g_enabled.load(std::memory_order_relaxed) &&
 					           g_locomotionActive.load(std::memory_order_relaxed) &&
@@ -539,6 +585,12 @@ namespace OSF::Locomotion::Audio
 		g_externalGlideActive.store(false, std::memory_order_release);
 	}
 
+	bool FootstepAudioBridge::IsCombatRaiseEventActive() const noexcept
+	{
+		const auto until = g_combatRaiseEventUntilNs.load(std::memory_order_relaxed);
+		return until != 0ull && NowSteadyNs() < until;
+	}
+
 	void FootstepAudioBridge::OnWorldReset() noexcept
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
@@ -548,6 +600,7 @@ namespace OSF::Locomotion::Audio
 		g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
 		g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 		g_externalGlideActive.store(false, std::memory_order_release);
+		g_combatRaiseEventUntilNs.store(0ull, std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);
