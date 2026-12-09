@@ -261,8 +261,8 @@ namespace
 		Check(nWalkLoop == 8 && nRunLoop == 8 && nCrouchLoop == 8 && nSprintLoop == 3,
 			"combat.mmdb has clean 8-way forward-hip Walk/Run/Crouch loops + 3-way Sprint loops");
 		Check(nBackwardSideLoops == 0, "combat.mmdb excludes backward-twisted LR/RR side loops (UE 5.8 Sparse parity)");
-		Check(nPivot >= 40 && nBoxCut == 48 && nStop >= 54 && nStart >= 54,
-			"combat.mmdb has 180-deg Pivots, 48 90-deg Box cuts, Stops, and Starts");
+		Check(nPivot >= 48 && nBoxCut == 48 && nStop >= 54 && nStart >= 54,
+			"combat.mmdb has full 8-way Stand/Walk/Crouch 180-deg Pivots (48), 48 90-deg Box cuts, Stops, and Starts");
 		Check(nJump == 29 && nStance == 2 && nGaitTrans == 8,
 			"combat.mmdb has 29 Jump clips, 2 Stance transitions, and 8 Walk<->Run<->Sprint transitions");
 
@@ -403,6 +403,23 @@ namespace
 			const auto rPivFB = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			Check(db.clips[rPivFB.clipIndex].isPivot && Contains(db.clips[rPivFB.clipIndex].name, "Pivot_F_B"),
 				"W -> S flip selects M_Neutral_Run_Pivot_F_B_*");
+
+			// Diagonal Crouch Pivot (FL -> BR, i.e., W+A -> S+D while sneaking)!
+			pred.Reset();
+			float cx = 0.0f, cy = 0.0f;
+			t = 0.0;
+			for (int i = 0; i < 20; ++i) {
+				pred.UpdateAndPredictStrafe(t, cx, cy, 0.0f, 0.0f, -0.71f, +0.71f, false, false, q, {}, true, true, 2.0f);
+				cx -= 0.71f * 2.0f * dt;
+				cy += 0.71f * 2.0f * dt;
+				t += dt;
+			}
+			pred.UpdateAndPredictStrafe(t, cx, cy, 0.0f, 0.0f, +0.71f, -0.71f, false, false, q, {}, true, true, 1.8f);
+			Check(q.strafeReversal, "Crouch FL -> BR diagonal flip sets strafeReversal");
+			const auto rCrouchDiag = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
+			Check(db.clips[rCrouchDiag.clipIndex].isPivot && db.clips[rCrouchDiag.clipIndex].isCrouch &&
+			          Contains(db.clips[rCrouchDiag.clipIndex].name, "Crouch_Pivot_FL_BR"),
+				"Crouch FL -> BR diagonal reversal selects M_Neutral_Crouch_Pivot_FL_BR_*");
 		}
 
 		// 6. Test 8-Way Directional Stops & Standstill Starts.

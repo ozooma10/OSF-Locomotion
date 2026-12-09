@@ -34,7 +34,6 @@ DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_combat"
 _STRAFE_8_DIRS = ("F", "FL", "FR", "LL", "RL", "B", "BL", "BR")
 _STRAFE_8_PIVOTS = ("F_B", "B_F", "LL_RL", "RL_LL", "FL_BR", "BR_FL", "FR_BL", "BL_FR")
 _STRAFE_8_BOXES = ("F_LL", "F_RL", "LL_F", "RL_F", "B_LL", "B_RL", "LL_B", "RL_B")
-_CROUCH_4_PIVOTS = ("F_B", "B_F", "LL_RL", "RL_LL")
 _FEET = ("Lfoot", "Rfoot")
 
 
@@ -117,7 +116,7 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
                 else f"Crouch/M_Neutral_Crouch_Stop_{d}_{foot}.uasset"
             )
             clips.append((fname, False))
-    for p in _CROUCH_4_PIVOTS:
+    for p in _STRAFE_8_PIVOTS:
         for foot in _FEET:
             clips.append((f"Crouch/M_Neutral_Crouch_Pivot_{p}_{foot}.uasset", False))
     for b in _STRAFE_8_BOXES:

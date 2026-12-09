@@ -806,8 +806,13 @@ namespace OSF::Locomotion::Animation
 			Movement::DirectionalController::GetSingleton().ClearRootMotionDrive();
 			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 			footstepCtrl.Reset();
-			holsteredBank.airborne.OnYielded();
-			combatBank.airborne.OnYielded();
+			const bool preserveYieldedAir =
+				(a_airYieldReason == AirborneYieldReason::kBoostPack ||
+				 a_airYieldReason == AirborneYieldReason::kModdedJetpack ||
+				 a_airYieldReason == AirborneYieldReason::kGravDash ||
+				 a_airYieldReason == AirborneYieldReason::kExternalGlide);
+			holsteredBank.airborne.OnYielded(preserveYieldedAir);
+			combatBank.airborne.OnYielded(preserveYieldedAir);
 			prevLoggedAirPhase = AirbornePhase::kGrounded;
 			if (wasActiveLastFrame && yieldLogCount < 40) {
 				++yieldLogCount;
@@ -1678,10 +1683,38 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.ApplyToPose(displayedPose, static_cast<int>(comOzzIndex));
 			}
 
-			// Stage 2: Holstered-Only Pose Warping (OffsetRootBone XY, AdditiveLeanAndLook, ArmClearance).
-			// Skipped in Combat Lower-Body mode so cover/crosshair center and live upper-body aim stay exact!
+			// Stage 2: OffsetRootBone XY Translation (Holstered full budget; Combat tight & ADS-faded to 0cm
+			// so crosshair/cover stay exact while hipfire Starts/Stops/Pivots/BoxCuts stay grounded!)
+			// + Holstered-Only Upper-Body Pose Warping (AdditiveLeanAndLook, ArmClearance).
 			float offsetRootPosM = 0.0f;
-			if (!a_combatMode) {
+			if (a_combatMode) {
+				auto combatPosCfg = a_feelCfg.offsetRoot;
+				combatPosCfg.maxPosOffsetTurnM = 0.12f;
+				combatPosCfg.maxPosOffsetNormalM = 0.07f;
+				combatPosCfg.maxPosOffsetIdleM = 0.03f;
+				combatPosCfg.posAccumulateHalfLifeSec = 0.10f;
+				combatPosCfg.posInterpolateHalfLifeSec = 0.065f;
+				combatPosCfg.posIdleStopHalfLifeSec = 0.055f;
+
+				const bool adsOrAir = a_airStep.isAirbornePose || a_query.walkMode || activeClip.isStandTurn;
+				const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
+				const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
+				const bool accumulatePosOffset = !adsOrAir && !a_airStep.isLandingPose && (
+					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart ||
+					activeStopBrake || activeClip.isTransition ||
+					(speedGapMps > 0.45f && a_query.actualSpeedXY > 0.35f));
+				const bool allowWidePosOffset = !adsOrAir && !a_airStep.isLandingPose && (
+					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart || activeStopBrake);
+				offsetRootPosM = offsetRoot.UpdateTranslation(
+					a_ctx.capsulePos.x, a_ctx.capsulePos.y,
+					adsOrAir ? 0.0f : a_sampled.effectiveRootSpeed, 1.0f,
+					accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					allowWidePosOffset, a_dt, combatPosCfg,
+					adsOrAir || isIdleOrStopping || a_airStep.isLandingPose);
+				if (comOzzIndex < displayedPose.size() && offsetRootPosM > 1e-4f) {
+					offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
+				}
+			} else {
 
 				if (a_airStep.isAirbornePose) {
 					offsetRootPosM = offsetRoot.UpdateTranslation(
