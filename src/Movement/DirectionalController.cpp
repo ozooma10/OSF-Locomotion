@@ -1538,8 +1538,7 @@ namespace OSF::Locomotion::Movement
 		QueryPerformanceCounter(&nowQpc);
 		RootMotionSlot next{};
 		next.drive.mode = a_mode;
-		const float maxRmSpd = (a_mode == RootMotionMode::kSlide) ? 20.0f : 10.0f;
-		next.drive.speedMps = std::clamp(a_speedMps, 0.0f, maxRmSpd);
+		next.drive.speedMps = std::clamp(a_speedMps, 0.0f, 10.0f);
 		next.drive.postApex = a_postApex;
 		next.drive.yawRateCw = std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f;
 		next.drive.hasYawRate = a_hasYawRate && std::isfinite(a_yawRateCw);

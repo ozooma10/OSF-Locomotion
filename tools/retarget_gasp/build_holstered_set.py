@@ -204,24 +204,6 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Jump/M_Relaxed_Jump_F_Land_Sprint_Light_Rfoot.uasset", False),
     ("Jump/M_Relaxed_Jump_F_Land_Sprint_Heavy_Lfoot.uasset", False),
     ("Jump/M_Relaxed_Jump_F_Land_Sprint_Heavy_Rfoot.uasset", False),
-    # Parkour Forward Landing Rolls & Heavy Stumbles (4 clips)
-    ("Jump/M_Neutral_Jump_F_Land_Roll_Lfoot.uasset", False),
-    ("Jump/M_Neutral_Jump_F_Land_Roll_Rfoot.uasset", False),
-    ("Jump/M_Neutral_Jump_F_Land_Stumble_Lfoot.uasset", False),
-    ("Jump/M_Neutral_Jump_F_Land_Stumble_Rfoot.uasset", False),
-
-    # Momentum Power Slides — FootOut Into / Loop / Out (11 clips, pure M_Relaxed)
-    ("Slide/M_Relaxed_Slide_FootOut_Into_Lfoot.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Into_Rfoot.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Into_Sprint_Lfoot.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Into_Sprint_Rfoot.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Loop.uasset", True),
-    ("Slide/M_Relaxed_Slide_FootOut_Out_Idle_Crouch.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Out_Idle_Stand.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Crouch.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Walk.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Run.uasset", False),
-    ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Sprint.uasset", False),
 
     # Curved-Arc Locomotion Loops (12 clips — continuous banked turning loops for Walk, Run, & Sprint curves!)
     ("Walk/M_Neutral_Walk_Arc_F_Wide_L.uasset", True),
@@ -368,16 +350,7 @@ def main() -> int:
             print(f"WARN: missing {src}, skipping", file=sys.stderr)
             continue
         raw = load_gasp_clip(src, uefn_sk)
-        # Preserve full somersault neck/shoulder tuck during parkour landing rolls.
-        is_roll = "Land_Roll" in rel_path
-        ret = retarget_clip(
-            raw,
-            uefn_sk,
-            sf_rig,
-            is_loop=is_loop,
-            apply_gaze_leveling=(not is_roll),
-            apply_arm_clearance=(not is_roll),
-        )
+        ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, args.out / glb_rel)

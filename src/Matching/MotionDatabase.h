@@ -75,7 +75,6 @@ namespace OSF::Locomotion::Matching
 		kTransition,
 		kCrouch,
 		kJump,
-		kSlide,
 	};
 
 	enum class JumpClipKind : std::uint8_t
@@ -86,22 +85,6 @@ namespace OSF::Locomotion::Matching
 		kFallLoop,
 		kLandLight,
 		kLandHeavy,
-		kLandRoll,
-		kLandStumble,
-	};
-
-	enum class SlideClipKind : std::uint8_t
-	{
-		kNone = 0,
-		kIntoRun,
-		kIntoSprint,
-		kLoop,
-		kOutIdleStand,
-		kOutIdleCrouch,
-		kOutMovingCrouch,
-		kOutMovingWalk,
-		kOutMovingRun,
-		kOutMovingSprint,
 	};
 
 	struct ClipEntry
@@ -125,16 +108,12 @@ namespace OSF::Locomotion::Matching
 		bool          isIdleBreak = false;
 		bool          isCrouch = false;
 		bool          isJump = false;
-		bool          isSlide = false;
 		bool          isArcLoop = false;
 		JumpClipKind  jumpKind = JumpClipKind::kNone;
-		SlideClipKind slideKind = SlideClipKind::kNone;
 		// Target gait for Jump Start/Off/Land clips: 0=Stand, 1=Walk, 2=Run, 3=Sprint.
 		std::uint8_t  jumpTargetGait = 0;
 		// Lead foot side for Jump Start/Off/Land clips: -1=Lfoot, +1=Rfoot, 0=Any.
 		std::int8_t   jumpFootSide = 0;
-		// Lead foot side for Slide Into clips: -1=Lfoot, +1=Rfoot, 0=Any.
-		std::int8_t   slideFootSide = 0;
 		// Gait IDs for Transition_* clips: 1 = Walk, 2 = Run, 3 = Sprint (0 = non-transition).
 		std::uint8_t  transFromGait = 0;
 		std::uint8_t  transToGait = 0;
@@ -167,7 +146,6 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
 		{
 			if (a_name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
-			if (a_name.find("_Slide_") != std::string::npos) return ClipGait::kSlide;
 			if (a_name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
 			if (a_name.find("Stand_Turn") != std::string::npos || a_name.find("Idle_Turn") != std::string::npos) {
 				return ClipGait::kStandTurn;
@@ -206,57 +184,15 @@ namespace OSF::Locomotion::Matching
 			} else if (a_name.find("_Off_") != std::string::npos) {
 				a_kind = JumpClipKind::kStepOff;
 			} else if (a_name.find("_Land_") != std::string::npos) {
-				if (a_name.find("_Roll") != std::string::npos) {
-					a_kind = JumpClipKind::kLandRoll;
-				} else if (a_name.find("_Stumble") != std::string::npos) {
-					a_kind = JumpClipKind::kLandStumble;
-				} else if (a_name.find("_Heavy") != std::string::npos) {
-					a_kind = JumpClipKind::kLandHeavy;
-				} else {
-					a_kind = JumpClipKind::kLandLight;
-				}
+				a_kind = (a_name.find("_Heavy") != std::string::npos)
+					? JumpClipKind::kLandHeavy
+					: JumpClipKind::kLandLight;
 			}
 
-			if (a_kind == JumpClipKind::kLandRoll) a_targetGait = 3;
-			else if (a_kind == JumpClipKind::kLandStumble) a_targetGait = 2;
-			else if (a_name.find("_Sprint") != std::string::npos) a_targetGait = 3;
+			if (a_name.find("_Sprint") != std::string::npos) a_targetGait = 3;
 			else if (a_name.find("_Run") != std::string::npos) a_targetGait = 2;
 			else if (a_name.find("_Walk") != std::string::npos) a_targetGait = 1;
 			else a_targetGait = 0;
-
-			if (a_name.find("_Lfoot") != std::string::npos) a_footSide = -1;
-			else if (a_name.find("_Rfoot") != std::string::npos) a_footSide = 1;
-		}
-
-		static void ParseSlideMeta(
-			const std::string& a_name,
-			SlideClipKind&     a_kind,
-			std::int8_t&       a_footSide) noexcept
-		{
-			a_kind = SlideClipKind::kNone;
-			a_footSide = 0;
-			if (a_name.find("_Slide_") == std::string::npos) {
-				return;
-			}
-			if (a_name.find("_Into_Sprint") != std::string::npos) {
-				a_kind = SlideClipKind::kIntoSprint;
-			} else if (a_name.find("_Into_") != std::string::npos) {
-				a_kind = SlideClipKind::kIntoRun;
-			} else if (a_name.find("_Loop") != std::string::npos) {
-				a_kind = SlideClipKind::kLoop;
-			} else if (a_name.find("_Out_Idle_Stand") != std::string::npos) {
-				a_kind = SlideClipKind::kOutIdleStand;
-			} else if (a_name.find("_Out_Idle_Crouch") != std::string::npos) {
-				a_kind = SlideClipKind::kOutIdleCrouch;
-			} else if (a_name.find("_Out_Moving_Crouch") != std::string::npos) {
-				a_kind = SlideClipKind::kOutMovingCrouch;
-			} else if (a_name.find("_Out_Moving_Walk") != std::string::npos) {
-				a_kind = SlideClipKind::kOutMovingWalk;
-			} else if (a_name.find("_Out_Moving_Run") != std::string::npos) {
-				a_kind = SlideClipKind::kOutMovingRun;
-			} else if (a_name.find("_Out_Moving_Sprint") != std::string::npos) {
-				a_kind = SlideClipKind::kOutMovingSprint;
-			}
 
 			if (a_name.find("_Lfoot") != std::string::npos) a_footSide = -1;
 			else if (a_name.find("_Rfoot") != std::string::npos) a_footSide = 1;
@@ -417,28 +353,26 @@ namespace OSF::Locomotion::Matching
 					e.entryEndFrame = std::clamp<std::uint32_t>((dc.flags >> 20) & 0xFFFu, e.entryStartFrame + 1u, e.frameCount);
 				}
 				e.isJump = (e.name.find("_Jump_") != std::string::npos);
-				e.isSlide = !e.isJump && (e.name.find("_Slide_") != std::string::npos);
-				const bool isSpecialState = e.isJump || e.isSlide;
-				e.isTransition = !isSpecialState && (e.name.find("Transition_") != std::string::npos);
+				e.isTransition = !e.isJump && (e.name.find("Transition_") != std::string::npos);
 				e.isStanceTransition =
-					!isSpecialState &&
+					!e.isJump &&
 					((e.name.find("Stand_to_Crouch") != std::string::npos) ||
 					 (e.name.find("Crouch_to_Stand") != std::string::npos));
-				e.isStandTurn = !isSpecialState && !e.isTransition &&
+				e.isStandTurn = !e.isJump && !e.isTransition &&
 				                ((e.name.find("Stand_Turn") != std::string::npos) ||
 				                 (e.name.find("Idle_Turn") != std::string::npos));
-				e.isPivot = !isSpecialState && !e.isTransition &&
+				e.isPivot = !e.isJump && !e.isTransition &&
 				            (e.name.find("_Pivot_") != std::string::npos);
-				e.isBoxCut = !isSpecialState && !e.isTransition &&
+				e.isBoxCut = !e.isJump && !e.isTransition &&
 				             (e.name.find("_Box_") != std::string::npos);
-				e.isTurn = !isSpecialState && !e.isTransition && !e.isStandTurn &&
+				e.isTurn = !e.isJump && !e.isTransition && !e.isStandTurn &&
 				           (e.name.find("_Turn_") != std::string::npos);
-				e.isTurn180 = !isSpecialState && (e.name.find("_180") != std::string::npos);
-				e.isStart = !isSpecialState && (e.name.find("_Start") != std::string::npos);
-				e.isStop = !isSpecialState && (e.name.find("_Stop") != std::string::npos);
-				e.isMicroStep = !isSpecialState && (e.name.find("avoid_idle_move_") != std::string::npos);
-				e.isIdleBreak = !isSpecialState && (e.name.find("Idle_Break") != std::string::npos);
-				e.isCrouch = !isSpecialState &&
+				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
+				e.isStart = !e.isJump && (e.name.find("_Start") != std::string::npos);
+				e.isStop = !e.isJump && (e.name.find("_Stop") != std::string::npos);
+				e.isMicroStep = !e.isJump && (e.name.find("avoid_idle_move_") != std::string::npos);
+				e.isIdleBreak = !e.isJump && (e.name.find("Idle_Break") != std::string::npos);
+				e.isCrouch = !e.isJump &&
 				             (e.name.find("Crouch") != std::string::npos) &&
 				             (e.name.find("Crouch_to_Stand") == std::string::npos);
 				if (e.name.find("_Slope_up_") != std::string::npos) {
@@ -446,7 +380,7 @@ namespace OSF::Locomotion::Matching
 				} else if (e.name.find("_Slope_down_") != std::string::npos) {
 					e.slopeDir = -1;
 				}
-				e.isArcLoop = !isSpecialState && (e.name.find("_Arc_") != std::string::npos);
+				e.isArcLoop = !e.isJump && (e.name.find("_Arc_") != std::string::npos);
 				if (e.isArcLoop) {
 					if (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0) {
 						e.arcDir = -1;
@@ -466,7 +400,6 @@ namespace OSF::Locomotion::Matching
 				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
 				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);
 				ClipEntry::ParseJumpMeta(e.name, e.jumpKind, e.jumpTargetGait, e.jumpFootSide);
-				ClipEntry::ParseSlideMeta(e.name, e.slideKind, e.slideFootSide);
 
 				// Precompute braking apex frame (central plant window min rootSpeedXY) for O(1) lookup.
 				if (e.frameCount >= 4u) {
