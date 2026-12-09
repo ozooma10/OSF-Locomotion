@@ -9,6 +9,7 @@
 // Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 A/B toggling.
 
 #include "BuildConfig.h"
+#include "Animation/BodyDynamics.h"
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/SmoothMover.h"
@@ -44,6 +45,7 @@ namespace OSF::Locomotion::Config
 		Matching::TrajectoryPredictor::Config           trajectory{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
+		Animation::GroundedBodyDynamicsController::Config bodyDynamics{};
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
 		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
 		static constexpr std::int32_t kDefaultMarkerVk           = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, disabled in release
@@ -341,6 +343,12 @@ namespace OSF::Locomotion::Config
 				prof.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 			} else if (a_k == "leanhalflifesec") {
 				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
+			} else if (a_k == "exertionbreathingscale") {
+				prof.bodyDynamics.exertionBreathingScale = std::clamp(f, 0.0f, 2.0f);
+			} else if (a_k == "gravityposturescale") {
+				prof.bodyDynamics.gravityPostureScale = std::clamp(f, 0.0f, 2.0f);
+			} else if (a_k == "slopeposturescale") {
+				prof.bodyDynamics.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
 			}
 		});
 
@@ -457,6 +465,7 @@ namespace OSF::Locomotion::Config
 			const bool keepCombat = _profile.enableCombatLocomotion;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
+			const auto  keepBodyDynamics = _profile.bodyDynamics;
 
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.enableDirectional = keepDirectional;
@@ -464,6 +473,7 @@ namespace OSF::Locomotion::Config
 			_profile.enableCombatLocomotion = keepCombat;
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
+			_profile.bodyDynamics = keepBodyDynamics;
 			_profile.SyncTrajectoryFromMover();
 			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
 			_profile.recordToggleVk = _baseRecordToggleVk;

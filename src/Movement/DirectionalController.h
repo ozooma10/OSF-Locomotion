@@ -86,6 +86,8 @@ namespace OSF::Locomotion::Movement
 		// Returns true when Starfield's ThirdPersonState is currently in free-orbit or vanity camera mode
 		// (camera yaw is detached from actor combat aim/facing).
 		[[nodiscard]] bool IsCameraFreeOrbiting() const noexcept;
+		// Returns Starfield's live O2/CO2 vital exertion score [0..1] (read on main thread in 3P).
+		[[nodiscard]] bool TryGetVitalExertion(float& a_outVitalExertion) const noexcept;
 
 		// Lightweight main-thread hook from InputObserver: disarms third-person directional
 		// ownership immediately when leaving 3rd-person (where ThirdPersonState::Update stops ticking).

@@ -5,6 +5,7 @@
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
 #include "Animation/BlendStack.h"
+#include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
@@ -267,6 +268,7 @@ namespace OSF::Locomotion::Animation
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
+		GroundedBodyDynamicsController groundedDynamics;
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
 		FootLockController             footLock;
@@ -276,6 +278,7 @@ namespace OSF::Locomotion::Animation
 		SpineChainIndices              spineChain{};
 		WaistBridgeIndices             waistBridge{};
 		UpperBodyChainIndices          upperBodyChain{};
+		GroundedBodyChainIndices       groundedBodyChain{};
 		AerialBodyChainIndices         aerialChain{};
 		ArmClearanceChainIndices       armClearanceChain{};
 		RigBinding                     binding;
@@ -1203,6 +1206,7 @@ namespace OSF::Locomotion::Animation
 					offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					leanAndLook.Reset();
+					groundedDynamics.Reset();
 					aerialDynamics.Reset();
 					armClearance.Reset();
 					footLock.Reset();
@@ -1306,6 +1310,27 @@ namespace OSF::Locomotion::Animation
 			airDynIn.yieldHeadNeck = yieldHeadNeck;
 			airDynIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
 			const AerialDynamicsOutput airDynOut = aerialDynamics.Update(airDynIn);
+
+			// Keep grounded exertion synced and fade grounded posture envelope cleanly to 0 while yielded
+			// so re-entering grounded locomotion (e.g. after a boostpack pulse or weapon holster) never pops!
+			{
+				GroundedBodyDynamicsInput gbdYieldIn{};
+				gbdYieldIn.dt = a_dt;
+				gbdYieldIn.groundedActive = false;
+				gbdYieldIn.airbornePose = (yieldAirMode != AerialDynamicsMode::kOff);
+				gbdYieldIn.speedXY = a_query.actualSpeedXY;
+				gbdYieldIn.velX = trajectory.SmoothedVelX();
+				gbdYieldIn.velY = trajectory.SmoothedVelY();
+				gbdYieldIn.visualWorldHeadingRad = a_ctx.headingRad;
+				gbdYieldIn.isSprinting = a_ctx.isSprinting;
+				gbdYieldIn.isSneaking = a_ctx.isSneaking;
+				gbdYieldIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
+				gbdYieldIn.effectiveGravityG = a_airStep.effectiveGravityG;
+				gbdYieldIn.hasVitalExertion = a_ctx.hasVitalExertion;
+				gbdYieldIn.vitalExertion = a_ctx.vitalExertion;
+				gbdYieldIn.yieldHeadNeck = yieldHeadNeck;
+				(void)groundedDynamics.Update(gbdYieldIn, cachedFeel.bodyDynamics);
+			}
 
 			if (mode == DriveMode::kReleasing) {
 				inertializer.Update(livePose, a_dt, displayedPose);
@@ -2511,6 +2536,57 @@ namespace OSF::Locomotion::Animation
 					a_ctx.isSneaking,
 					aoWeight);
 			}
+
+			// Stage 2a: Grounded Exertion Breathing + Planetary Gravity Carriage + Slope Upper-Body Modulation.
+			// Always updates exertion (even in combat lower-body or airborne) so holstering after a sprint
+			// or landing from a heavy drop transitions seamlessly into living post-effort respiration;
+			// applies rotations strictly above COM only when full-body upper pose is owned.
+			GroundedBodyDynamicsOutput gbdOut{};
+			{
+				const bool leaseYieldUpper = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
+				const bool externalUpperYield = leaseYieldUpper ||
+				                                curInteractYield.animObjHeld ||
+				                                curInteractYield.powerCastHeld;
+				const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
+
+				GroundedBodyDynamicsInput gbdIn{};
+				gbdIn.dt = a_dt;
+				gbdIn.groundedActive = !a_lowerBodyOnly && !externalUpperYield && !a_airStep.isAirbornePose;
+				gbdIn.airbornePose = a_airStep.isAirbornePose;
+				gbdIn.isLandingPose = a_airStep.isLandingPose;
+				gbdIn.justTouchedDown = a_airStep.justTouchedDown;
+				gbdIn.isHeavyLanding = a_airStep.isHeavyLanding;
+				gbdIn.landingImpactSpeedMps = a_airStep.peakImpactSpeedMps;
+				gbdIn.speedXY = a_query.actualSpeedXY;
+				gbdIn.velX = trajectory.SmoothedVelX();
+				gbdIn.velY = trajectory.SmoothedVelY();
+				gbdIn.visualWorldHeadingRad = postVisualHeading;
+				gbdIn.offsetRootYawCw = offsetRootCw;
+				gbdIn.isSprinting = a_query.sprintHeld || a_ctx.isSprinting;
+				gbdIn.isSneaking = a_ctx.isSneaking;
+				gbdIn.isIdleBreak = activeClip.isIdleBreak;
+				gbdIn.isTurn180 = activeClip.isTurn && activeClip.isTurn180;
+				gbdIn.isSlopeClip = (activeClip.slopeDir != 0);
+				gbdIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
+				gbdIn.effectiveGravityG = a_airStep.effectiveGravityG;
+				gbdIn.travelSlopeRad = smoothedSlopeRad;
+				gbdIn.hasGroundNormal = hasLastGroundNormal;
+				gbdIn.groundNormalWorld[0] = lastGroundNormalWorld.x;
+				gbdIn.groundNormalWorld[1] = lastGroundNormalWorld.y;
+				gbdIn.groundNormalWorld[2] = lastGroundNormalWorld.z;
+				gbdIn.contactL = a_sampled.contactL;
+				gbdIn.contactR = a_sampled.contactR;
+				gbdIn.hasVitalExertion = a_ctx.hasVitalExertion;
+				gbdIn.vitalExertion = a_ctx.vitalExertion;
+				gbdIn.yieldHeadNeck = yieldHeadNeck;
+
+				gbdOut = groundedDynamics.Update(gbdIn, a_feelCfg.bodyDynamics);
+				if (!a_lowerBodyOnly && !externalUpperYield && gbdOut.IsNonZero()) {
+					GroundedBodyDynamicsController::ApplyToPose(
+						displayedPose, groundedBodyChain, gbdOut, yieldHeadNeck, a_feelCfg.bodyDynamics);
+				}
+			}
+
 			if (!a_lowerBodyOnly) {
 				ArmClearanceController::Config armCfg{};
 				armCfg.userAbductDeg = a_feelCfg.armCarriageDeg;
@@ -2705,7 +2781,7 @@ namespace OSF::Locomotion::Animation
 				loggedRunDiag = true;
 				CaptureLivePose(a_localBuf);
 				LogPoseSnapshot("FirstSteadyRun", a_localBuf, a_modelNode);
-				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
+				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | BodyDyn: exert={:.2f} pitch={:+.2f}d roll={:+.2f}d breath={:+.2f}d | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
 					offsetRootCw * Math::kRadToDeg,
 					offsetRootPosM * 100.0f,
 					orientWarpCw * Math::kRadToDeg,
@@ -2714,6 +2790,10 @@ namespace OSF::Locomotion::Animation
 					leanAndLook.LookYawCwRad() * Math::kRadToDeg,
 					leanAndLook.LookPitchRad() * Math::kRadToDeg,
 					ikDbg.strideScale,
+					gbdOut.exertion,
+					gbdOut.postureFwdPitchRad * Math::kRadToDeg,
+					gbdOut.crossSlopeRollRad * Math::kRadToDeg,
+					gbdOut.breathChestPitchRad * Math::kRadToDeg,
 					ikDbg.lockWeightL, ikDbg.lockedL ? "L" : "U",
 					ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U",
 					ikDbg.pelvisDynZ * 1000.0f,
@@ -2987,6 +3067,16 @@ namespace OSF::Locomotion::Animation
 			}
 			for (int k = 0; k < 4; ++k) _impl->armClearanceChain.chestBindW[k] = bindW[k];
 		}
+		_impl->groundedBodyChain = {
+			.com = _impl->upperBodyChain.com,
+			.spine = _impl->upperBodyChain.spine,
+			.head = _impl->upperBodyChain.head,
+			.lClavicle = _impl->armClearanceChain.lClavicle,
+			.rClavicle = _impl->armClearanceChain.rClavicle,
+		};
+		for (int k = 0; k < 4; ++k) {
+			_impl->groundedBodyChain.chestBindW[k] = _impl->armClearanceChain.chestBindW[k];
+		}
 		_impl->restLegSpan = 0.0f;
 		if (_impl->leftLegChain.Valid()) {
 			std::vector<Matching::InertialPoseJoint> restJoints(hClips.restPose.size());
@@ -3031,6 +3121,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		_impl->leanAndLook.Reset();
+		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
@@ -3207,6 +3298,7 @@ namespace OSF::Locomotion::Animation
 		_impl->upperBodyRelease.Reset();
 		_impl->offsetRoot.Reset();
 		_impl->leanAndLook.Reset();
+		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
@@ -3618,7 +3710,8 @@ namespace OSF::Locomotion::Animation
 			const AirborneStepResult airStep = activeBank.airborne.Update(
 				activeDb, airIn, _impl->currentClip, projLocalTime);
 
-			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose || combatMode);
+			const std::int8_t rawSlopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);
+			query.slopeState = combatMode ? 0 : rawSlopeState;
 
 			const bool wantsActive = (targetBankMode != BankMode::kNone) && !airStep.shouldYieldToVanilla;
 			const bool holsteredSmoothActive =

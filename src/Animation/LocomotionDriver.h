@@ -66,6 +66,8 @@ namespace OSF::Locomotion::Animation
 		bool              isPowerTargetAim = false;// Aimed Starborn Power cast windup+fire window (CastTargetStart -> SpellFireLeftHand + follow-through)
 		bool              isScannerOpen = false;   // MonocleMenu / ControlMap kMonocle active
 		bool              isWearingSpacesuit = false;
+		bool              hasVitalExertion = false;
+		float             vitalExertion = 0.0f;    // [0..1] Starfield live O2/CO2 depletion score
 		bool              osfBlocksLocomotion = false;
 		bool              hasPreRoot = false;
 		bool              terrainProbeAllowed = false;

@@ -912,6 +912,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isPowerTargetAim = isPowerTargetAim;
 				ctx.isScannerOpen = scannerOpen;
 				ctx.isWearingSpacesuit = wearingSpacesuit;
+				ctx.hasVitalExertion = Movement::DirectionalController::GetSingleton().TryGetVitalExertion(ctx.vitalExertion);
 				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;
 				ctx.hasPreRoot = preRoot.has_value();
 				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
