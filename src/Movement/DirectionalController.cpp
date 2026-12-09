@@ -14,12 +14,15 @@
 #include "RE/A/ActorValueInfo.h"
 #include "RE/A/ActorValueOwner.h"
 #include "RE/A/ActorValues.h"
+#include "RE/B/BGSModelNode.h"
+#include "RE/B/BSFadeNode.h"
 #include "RE/B/BSFixedString.h"
 #include "RE/C/ControlMap.h"
 #include "RE/M/Main.h"
 #include "RE/N/NiNode.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
+#include "RE/P/ProcessLists.h"
 #include "RE/U/UI.h"
 #include "REL/ASM.h"
 #include "REL/THook.h"
@@ -270,6 +273,11 @@ namespace OSF::Locomotion::Movement
 		};
 		std::mutex         g_rmLock;
 		RootMotionSlot     g_rmSlot{};
+
+		std::mutex                 g_gazePoiLock;
+		Animation::GazePoiSnapshot g_gazePoiSnapshot{};
+		std::uint32_t              g_gazePoiGen = 0u;
+		double                     g_lastGazeProbeSec = -1.0;  // main-thread only (Hook_ThirdPersonUpdate)
 
 		std::mutex             g_stateLock;
 		std::uint32_t          g_cachedFeelVersion = 0;
@@ -597,6 +605,13 @@ namespace OSF::Locomotion::Movement
 				g_rmSlot.drive = {};
 				g_rmSlot.qpc = 0;
 			}
+			{
+				std::scoped_lock gl{ g_gazePoiLock };
+				g_gazePoiSnapshot = {};
+				if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
+				g_gazePoiSnapshot.generation = g_gazePoiGen;
+			}
+			g_lastGazeProbeSec = -1.0;
 
 			std::scoped_lock l{ g_stateLock };
 			g_math.Reset();
@@ -719,6 +734,190 @@ namespace OSF::Locomotion::Movement
 			return true;
 		}
 
+		bool EqualsIgnoreCaseAscii(const char* a_lhs, const char* a_rhs) noexcept
+		{
+			if (!a_lhs || !a_rhs) return false;
+			while (*a_lhs && *a_rhs) {
+				unsigned char c1 = static_cast<unsigned char>(*a_lhs++);
+				unsigned char c2 = static_cast<unsigned char>(*a_rhs++);
+				if (c1 >= 'A' && c1 <= 'Z') c1 = static_cast<unsigned char>(c1 - 'A' + 'a');
+				if (c2 >= 'A' && c2 <= 'Z') c2 = static_cast<unsigned char>(c2 - 'A' + 'a');
+				if (c1 != c2) return false;
+			}
+			return *a_lhs == '\0' && *a_rhs == '\0';
+		}
+
+		// Resolves an NPC's head world position on the main thread from its composed BGSModelNode
+		// (`C_Head` for humanoids, fallback `Head` for robots), falling back cleanly to capsule + eye height.
+		void ResolveActorHeadWorldPos(RE::Actor* a_actor, float a_outHead[3]) noexcept
+		{
+			const auto feet = a_actor->GetPosition();
+			a_outHead[0] = feet.x;
+			a_outHead[1] = feet.y;
+			a_outHead[2] = feet.z + 1.58f;
+
+			static const auto kExpectedFadeNodeVtbl =
+				REL::Relocation<std::uintptr_t>{ RE::VTABLE::BSFadeNode[0] }.address();
+			static const auto kExpectedModelNodeVtbl =
+				REL::Relocation<std::uintptr_t>{ RE::VTABLE::BGSModelNode[0] }.address();
+
+			auto loaded = a_actor->loadedData.LockRead();
+			if (!*loaded || !(*loaded)->data3D) {
+				return;
+			}
+			auto* data3D = (*loaded)->data3D.get();
+			if (*reinterpret_cast<const std::uintptr_t*>(data3D) != kExpectedFadeNodeVtbl) {
+				return;
+			}
+			auto* model = static_cast<RE::BSFadeNode*>(data3D)->bgsModelNode.get();
+			if (!model || *reinterpret_cast<const std::uintptr_t*>(model) != kExpectedModelNodeVtbl) {
+				return;
+			}
+			if (!model->nodes.data() || model->nodes.empty()) {
+				return;
+			}
+
+			const std::uint32_t count = std::min<std::uint32_t>(model->nodes.size(), 512u);
+			const RE::NiAVObject* fallbackHead = nullptr;
+			for (std::uint32_t i = 0u; i < count; ++i) {
+				const auto& entry = model->nodes[i];
+				if (!entry.node) continue;
+				const char* name = entry.node->name.c_str();
+				if (!name || name[0] == '\0') continue;
+				if (EqualsIgnoreCaseAscii(name, "C_Head")) {
+					const auto& p = entry.node->world.translate;
+					if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+						const float dx = p.x - feet.x;
+						const float dy = p.y - feet.y;
+						const float dz = p.z - feet.z;
+						if ((dx * dx + dy * dy) < (1.5f * 1.5f) && dz >= 0.35f && dz <= 2.80f) {
+							a_outHead[0] = p.x;
+							a_outHead[1] = p.y;
+							a_outHead[2] = p.z;
+							return;
+						}
+					}
+				} else if (!fallbackHead && EqualsIgnoreCaseAscii(name, "Head")) {
+					fallbackHead = entry.node;
+				}
+			}
+			if (fallbackHead) {
+				const auto& p = fallbackHead->world.translate;
+				if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+					const float dx = p.x - feet.x;
+					const float dy = p.y - feet.y;
+					const float dz = p.z - feet.z;
+					if ((dx * dx + dy * dy) < (1.5f * 1.5f) && dz >= 0.35f && dz <= 2.80f) {
+						a_outHead[0] = p.x;
+						a_outHead[1] = p.y;
+						a_outHead[2] = p.z;
+					}
+				}
+			}
+		}
+
+		// Main-thread ~6 Hz scan of ProcessLists::highActorHandles for nearby speaking NPCs & companions.
+		// All offsets/vtable slots verified on Starfield 1.16.244.0:
+		//   - ProcessLists Singleton ID 937584, VTABLE[0] ID 452618, highActorHandles +0x60
+		//   - BSPointerHandle::get() ID 35638
+		//   - Actor::boolBits +0x208 (kDead bit 11, kPlayerTeammate bit 26), combatController +0x250
+		//   - TESObjectREFR::IsTalking slot 0x68 (+0x340), IsDead slot 0x10D (+0x868)
+		void ProbeNearbyGazePoisMainThread(RE::PlayerCharacter* a_player, double a_nowSec, bool a_eligible) noexcept
+		{
+			if (!a_eligible || !a_player) {
+				if (g_lastGazeProbeSec >= 0.0) {
+					g_lastGazeProbeSec = -1.0;
+					std::scoped_lock gl{ g_gazePoiLock };
+					if (g_gazePoiSnapshot.count > 0u) {
+						g_gazePoiSnapshot = {};
+						if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
+						g_gazePoiSnapshot.generation = g_gazePoiGen;
+					}
+				}
+				return;
+			}
+			constexpr double kGazeProbeIntervalSec = 0.16;  // ~6.25 Hz
+			if (g_lastGazeProbeSec >= 0.0 && (a_nowSec - g_lastGazeProbeSec) < kGazeProbeIntervalSec) {
+				return;
+			}
+			g_lastGazeProbeSec = a_nowSec;
+
+			auto* pl = RE::ProcessLists::GetSingleton();
+			static const auto kExpectedProcessListsVtbl =
+				REL::Relocation<std::uintptr_t>{ RE::VTABLE::ProcessLists[0] }.address();
+			if (!pl || *reinterpret_cast<const std::uintptr_t*>(pl) != kExpectedProcessListsVtbl) {
+				return;
+			}
+
+			Animation::GazePoiSnapshot snap{};
+			std::array<float, Animation::GazePoiSnapshot::kMaxCandidates> bestScore{};
+			bestScore.fill(-1e9f);
+
+			const auto pPos = a_player->GetPosition();
+			if (std::isfinite(pPos.x) && std::isfinite(pPos.y) && std::isfinite(pPos.z) &&
+			    pl->highActorHandles.data() && !pl->highActorHandles.empty()) {
+				const std::uint32_t maxScan = std::min<std::uint32_t>(pl->highActorHandles.size(), 256u);
+				for (std::uint32_t i = 0u; i < maxScan; ++i) {
+					const auto& handle = pl->highActorHandles[i];
+					if (!handle) continue;
+					auto actorPtr = handle.get();
+					auto* actor = actorPtr.get();
+					if (!actor || actor == a_player || !actor->IsActor()) continue;
+					if (actor->IsDeleted() || actor->IsDisabled()) continue;
+					const auto formId = actor->GetFormID();
+					if (formId == 0u) continue;
+					if (actor->boolBits.all(RE::Actor::BOOL_BITS::kDead)) continue;
+					if (actor->combatController != nullptr) continue;  // skip combatants (avoids CLSF slot 0x16C shift)
+
+					const auto aPos = actor->GetPosition();
+					const float dx = aPos.x - pPos.x;
+					const float dy = aPos.y - pPos.y;
+					const float dz = aPos.z - pPos.z;
+					if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) continue;
+					const float distSq = dx * dx + dy * dy + dz * dz;
+					if (distSq > (6.5f * 6.5f) || distSq < (0.25f * 0.25f)) continue;
+
+					if (actor->IsDead()) continue;
+
+					const bool isCompanion = actor->boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate);
+					const bool isTalking = actor->IsTalking();
+					if (!isTalking && !isCompanion) continue;  // never track silent random crowd NPCs
+
+					const float dist = std::sqrt(distSq);
+					const float score = (isTalking ? 100.0f : 35.0f) + (isTalking && isCompanion ? 12.0f : 0.0f) - 6.0f * dist;
+
+					// Find insertion slot among top 4 candidates.
+					std::size_t slot = snap.count;
+					if (slot >= Animation::GazePoiSnapshot::kMaxCandidates) {
+						std::size_t worstIdx = 0u;
+						for (std::size_t k = 1u; k < Animation::GazePoiSnapshot::kMaxCandidates; ++k) {
+							if (bestScore[k] < bestScore[worstIdx]) worstIdx = k;
+						}
+						if (score <= bestScore[worstIdx]) {
+							continue;
+						}
+						slot = worstIdx;
+					} else {
+						++snap.count;
+					}
+
+					Animation::GazePoiCandidate cand{};
+					cand.formId = formId;
+					cand.isSpeaking = isTalking;
+					cand.isCompanion = isCompanion;
+					cand.valid = true;
+					ResolveActorHeadWorldPos(actor, cand.headWorld);
+					snap.candidates[slot] = cand;
+					bestScore[slot] = score;
+				}
+			}
+
+			std::scoped_lock gl{ g_gazePoiLock };
+			if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
+			snap.generation = g_gazePoiGen;
+			g_gazePoiSnapshot = snap;
+		}
+
 		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& a_feel) noexcept
 		{
 			return g_enabled.load(std::memory_order_relaxed) && a_feel.enableDirectional;
@@ -794,12 +993,14 @@ namespace OSF::Locomotion::Movement
 
 			bool enabledNow = false;
 			bool combatLocomotionEnabled = true;
+			bool contextualGazeEnabled = true;
 			LoweredWeapon360Controller::Output lowered360Out{};
 			{
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
 				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
+				contextualGazeEnabled = g_cachedFeelProfile.enableContextualGaze;
 				const bool loweredFeatureEnabled =
 					enabledNow &&
 					g_cachedFeelProfile.enableLoweredWeapon360 &&
@@ -826,6 +1027,10 @@ namespace OSF::Locomotion::Movement
 			}
 			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
 			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
+			const bool gazeProbeEligible =
+				player && inThirdPersonNow && !paused && holstered && !weaponDrawn &&
+				!isSittingOrSleeping && !osfScene && contextualGazeEnabled && enabledNow;
+			ProbeNearbyGazePoisMainThread(player, nowSec, gazeProbeEligible);
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = enabledNow,
 				.inThirdPersonState = inThirdPersonNow,
@@ -1869,6 +2074,12 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
+	Animation::GazePoiSnapshot DirectionalController::ReadGazePoiSnapshot() const noexcept
+	{
+		std::scoped_lock gl{ g_gazePoiLock };
+		return g_gazePoiSnapshot;
+	}
+
 	void DirectionalController::SyncMenuAndCameraState() noexcept
 	{
 		const bool scannerOpen = ProbeHandScannerOpenMainThread();
@@ -2018,6 +2229,12 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock rml{ g_rmLock };
 			g_rmSlot = {};
 		}
+		{
+			std::scoped_lock gl{ g_gazePoiLock };
+			g_gazePoiSnapshot = {};
+			g_gazePoiSnapshot.generation = ++g_gazePoiGen;
+		}
+		g_lastGazeProbeSec = -1.0;
 		std::scoped_lock l{ g_stateLock };
 		if (g_wasScreenSpaceApplied) {
 			WriteScreenSpaceSetting(false);

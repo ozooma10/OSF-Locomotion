@@ -12,7 +12,7 @@
 // Always yields immediately to active mouse look, jogging/sprinting, sharp turns, camera
 // front-orbit inspection, drawn/lowered weapons, airborne states, or head/neck leases.
 
-#include "Math/MathUtils.h"
+#include "Math/LocomotionMath.h"
 
 #include <algorithm>
 #include <array>
@@ -427,6 +427,7 @@ namespace OSF::Locomotion::Animation
 			if (tailIdx >= 0 && (bestIdx < 0 || !bestIsSpeaking)) {
 				_speakTailSec += dt;
 				if (_speakTailSec <= a_cfg.speakingTailSec && _activeDwellSec + dt <= a_cfg.maxSpeakingDwellSec) {
+					_activeDwellSec += dt;
 					hasGoal = true;
 					goalKind = GazePoiKind::kSpeakingNpc;
 					goalFormId = _activeFormId;
@@ -436,11 +437,26 @@ namespace OSF::Locomotion::Animation
 				} else {
 					// Natural end of a spoken line: suppress silent-companion stare immediately afterward,
 					// while still allowing a follow-up spoken line to re-acquire gaze immediately.
-					SetCooldown(_activeFormId, _simTimeSec + a_cfg.companionCooldownSec * 0.5f, false);
+					const std::uint32_t finishedFormId = _activeFormId;
+					SetCooldown(finishedFormId, _simTimeSec + a_cfg.companionCooldownSec * 0.5f, false);
+					if (bestIdx >= 0 && a_snapshot.candidates[static_cast<std::size_t>(bestIdx)].formId == finishedFormId) {
+						bestIdx = -1;
+					}
 					_activeKind = GazePoiKind::kNone;
 					_activeFormId = 0u;
 					_activeDwellSec = 0.0f;
 					_speakTailSec = 0.0f;
+				}
+			}
+
+			if (!hasGoal && bestIdx >= 0) {
+				const auto& best = a_snapshot.candidates[static_cast<std::size_t>(bestIdx)];
+				const GazePoiKind nextKind = best.isSpeaking ? GazePoiKind::kSpeakingNpc : GazePoiKind::kCompanion;
+				const bool sameTarget = (best.formId == _activeFormId &&
+				                         (_activeKind == nextKind ||
+				                          (_activeKind == GazePoiKind::kCompanion && nextKind == GazePoiKind::kSpeakingNpc)));
+				if (!sameTarget && IsOnCooldown(best.formId, best.isSpeaking)) {
+					bestIdx = -1;
 				}
 			}
 

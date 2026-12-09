@@ -7,6 +7,7 @@
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
+#include "Animation/ContextualGaze.h"
 #include "Animation/CorridorShoulderTuck.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
@@ -276,6 +277,9 @@ namespace OSF::Locomotion::Animation
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
+		ContextualGazeController       contextualGaze;
+		double                         lastLedgeProbeSec = -1.0;
+		LedgeProbeSample               cachedLedgeSample{};
 		GroundedBodyDynamicsController groundedDynamics;
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
@@ -1227,6 +1231,9 @@ namespace OSF::Locomotion::Animation
 					offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					leanAndLook.Reset();
+					contextualGaze.Reset();
+					lastLedgeProbeSec = -1.0;
+					cachedLedgeSample = {};
 					groundedDynamics.Reset();
 					aerialDynamics.Reset();
 					armClearance.Reset();
@@ -1263,6 +1270,9 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				leanAndLook.Reset();
+				contextualGaze.Reset();
+				lastLedgeProbeSec = -1.0;
+				cachedLedgeSample = {};
 				footLock.Reset();
 				hasPrevGroundedSpeed = false;
 				smoothedForwardDecelMps2 = 0.0f;
@@ -2329,6 +2339,9 @@ namespace OSF::Locomotion::Animation
 				hasExternalHandbackFeet = false;
 				stackInertializer.Reset();
 				leanAndLook.Reset();
+				contextualGaze.Reset();
+				lastLedgeProbeSec = -1.0;
+				cachedLedgeSample = {};
 				idleBreak.Reset();
 				footstepCtrl.Reset();
 				hasPoseHistory = false;
@@ -2572,6 +2585,9 @@ namespace OSF::Locomotion::Animation
 
 				if (a_lowerBodyOnly) {
 					leanAndLook.Reset();
+					contextualGaze.Reset();
+					lastLedgeProbeSec = -1.0;
+					cachedLedgeSample = {};
 				} else {
 					auto leanCfg = a_feelCfg.leanAndLook;
 					const bool leaseYieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
@@ -2615,6 +2631,70 @@ namespace OSF::Locomotion::Animation
 					const float aoWeight = leaseYieldHeadNeck
 						? 0.0f
 						: (a_airStep.isAirbornePose ? 0.45f : 1.0f);
+
+					// Contextual World POI Gaze (nearby speaking NPCs, companions, and grounded standstill cliff drop-offs).
+					const bool gazeEnabled = a_feelCfg.enableContextualGaze &&
+					                         !a_combatMode && !a_lowerBodyOnly &&
+					                         !leaseYieldHeadNeck &&
+					                         !a_airStep.isAirbornePose &&
+					                         !curInteractYield.animObjHeld &&
+					                         !curInteractYield.powerCastHeld;
+					const bool ledgeProbeEligible = gazeEnabled &&
+					                                !a_airStep.isLandingPose &&
+					                                a_query.actualSpeedXY < 0.25f &&
+					                                hasLastGroundNormal &&
+					                                a_ctx.hasPreRoot &&
+					                                a_ctx.terrainProbeAllowed &&
+					                                a_ctx.player;
+					if (!ledgeProbeEligible) {
+						cachedLedgeSample = {};
+						lastLedgeProbeSec = -1.0;
+					} else if (lastLedgeProbeSec < 0.0 || (a_ctx.nowSec - lastLedgeProbeSec) >= 0.25) {
+						lastLedgeProbeSec = a_ctx.nowSec;
+						if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
+							const float capArr[3]{ a_ctx.preRoot.pos.x, a_ctx.preRoot.pos.y, a_ctx.preRoot.pos.z };
+							const LedgeProbeRays rays = ContextualGazeController::BuildLedgeProbeRays(
+								capArr, postVisualHeading, a_ctx.isSneaking);
+							const RigMath::Vec3 fwdStart{ rays.forwardStart[0], rays.forwardStart[1], rays.forwardStart[2] };
+							const RigMath::Vec3 fwdEnd{ rays.forwardEnd[0], rays.forwardEnd[1], rays.forwardEnd[2] };
+							const WorldRayHit fwdHit = StarfieldTerrainProbe::CastWorldRay(
+								a_ctx.player, physWorld, fwdStart, fwdEnd, /*a_allowMultiRay=*/false, -1.0f);
+							WorldRayHit downHit{};
+							if (!fwdHit.valid) {
+								const RigMath::Vec3 dnStart{ rays.downStart[0], rays.downStart[1], rays.downStart[2] };
+								const RigMath::Vec3 dnEnd{ rays.downEnd[0], rays.downEnd[1], rays.downEnd[2] };
+								downHit = StarfieldTerrainProbe::CastWorldRay(
+									a_ctx.player, physWorld, dnStart, dnEnd, /*a_allowMultiRay=*/false, -1.0f);
+							}
+							cachedLedgeSample = ContextualGazeController::EvaluateLedgeProbe(
+								a_ctx.preRoot.pos.z, hasLastGroundNormal, a_ctx.isSneaking,
+								fwdHit.valid, downHit.valid, downHit.posWorld.z);
+						} else {
+							cachedLedgeSample = {};
+						}
+					}
+					const GazePoiSnapshot gazeSnap = gazeEnabled
+						? Movement::DirectionalController::GetSingleton().ReadGazePoiSnapshot()
+						: GazePoiSnapshot{};
+					ContextualGazeController::Input gazeIn{};
+					gazeIn.enabled = gazeEnabled;
+					gazeIn.yieldHeadNeck = leaseYieldHeadNeck;
+					gazeIn.weaponDrawnOrLowered = a_combatMode || a_lowerBodyOnly;
+					gazeIn.isAirborne = a_airStep.isAirbornePose;
+					gazeIn.grounded = !a_airStep.isAirbornePose && hasLastGroundNormal;
+					gazeIn.isCrouching = a_ctx.isSneaking;
+					gazeIn.hasMoveInput = a_sampled.hasMoveInput;
+					gazeIn.capsuleWorld[0] = a_ctx.capsulePos.x;
+					gazeIn.capsuleWorld[1] = a_ctx.capsulePos.y;
+					gazeIn.capsuleWorld[2] = a_ctx.capsulePos.z;
+					gazeIn.visualWorldHeading = postVisualHeading;
+					gazeIn.camWorldYaw = a_ctx.cameraYawRad;
+					gazeIn.camPitchRad = a_ctx.cameraPitchRad;
+					gazeIn.desiredWorldYaw = postDesiredWorldYaw;
+					gazeIn.speedXY = a_query.actualSpeedXY;
+					gazeIn.ledge = cachedLedgeSample;
+					const ContextualGazeController::Output gazeOut = contextualGaze.Update(gazeIn, gazeSnap, a_dt);
+
 					leanAndLook.UpdateAndApply(
 						displayedPose, upperBodyChain, postVisualHeading,
 						trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
@@ -2624,7 +2704,11 @@ namespace OSF::Locomotion::Animation
 						leanWeight,
 						aimOffsetLib.IsReady() ? &aimOffsetLib : nullptr,
 						a_ctx.isSneaking,
-						aoWeight);
+						aoWeight,
+						gazeOut.active,
+						gazeOut.yawDeg,
+						gazeOut.pitchDeg,
+						gazeOut.blendWeight);
 				}
 			}
 
@@ -3301,6 +3385,9 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		_impl->leanAndLook.Reset();
+		_impl->contextualGaze.Reset();
+		_impl->lastLedgeProbeSec = -1.0;
+		_impl->cachedLedgeSample = {};
 		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
@@ -3479,6 +3566,9 @@ namespace OSF::Locomotion::Animation
 		_impl->upperBodyRelease.Reset();
 		_impl->offsetRoot.Reset();
 		_impl->leanAndLook.Reset();
+		_impl->contextualGaze.Reset();
+		_impl->lastLedgeProbeSec = -1.0;
+		_impl->cachedLedgeSample = {};
 		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
@@ -3684,6 +3774,9 @@ namespace OSF::Locomotion::Animation
 					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					_impl->leanAndLook.Reset();
+					_impl->contextualGaze.Reset();
+					_impl->lastLedgeProbeSec = -1.0;
+					_impl->cachedLedgeSample = {};
 					_impl->armClearance.Reset();
 					_impl->corridorTuck.Reset();
 					_impl->turnPhase.Reset();
@@ -3732,6 +3825,9 @@ namespace OSF::Locomotion::Animation
 					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					_impl->leanAndLook.Reset();
+					_impl->contextualGaze.Reset();
+					_impl->lastLedgeProbeSec = -1.0;
+					_impl->cachedLedgeSample = {};
 					_impl->turnPhase.Reset();
 					_impl->idleBreak.Reset();
 					_impl->footLock.SoftReleasePins();
@@ -3764,6 +3860,9 @@ namespace OSF::Locomotion::Animation
 					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					_impl->leanAndLook.Reset();
+					_impl->contextualGaze.Reset();
+					_impl->lastLedgeProbeSec = -1.0;
+					_impl->cachedLedgeSample = {};
 					_impl->turnPhase.Reset();
 					_impl->idleBreak.Reset();
 					_impl->footLock.SoftReleasePins();

@@ -7,6 +7,7 @@
 //   - ThirdPersonState (VTABLE 459751) slot 12 (Update) & slot 22 (IsFreeRotationEnabled)
 //   - PlayerControls__MovementHandler (VTABLE 433596) slot 10 (Update)
 
+#include "Animation/ContextualGaze.h"
 #include "Movement/SmoothMover.h"
 
 #include <cstdint>
@@ -93,6 +94,8 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool IsCameraFreeOrbiting() const noexcept;
 		// Returns Starfield's live O2/CO2 vital exertion score [0..1] (read on main thread in 3P).
 		[[nodiscard]] bool TryGetVitalExertion(float& a_outVitalExertion) const noexcept;
+		// Returns the latest main-thread throttled snapshot of nearby speaking NPCs & companions.
+		[[nodiscard]] Animation::GazePoiSnapshot ReadGazePoiSnapshot() const noexcept;
 
 		// Lightweight main-thread hook from InputObserver: disarms third-person directional
 		// ownership immediately when leaving 3rd-person (where ThirdPersonState::Update stops ticking).
