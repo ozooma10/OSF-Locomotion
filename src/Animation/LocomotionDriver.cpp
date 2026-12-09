@@ -1245,7 +1245,7 @@ namespace OSF::Locomotion::Animation
 				                                (std::abs(a_query.camErrCw) >= 0.66f) &&
 				                                (curClipPtr->turnDir != 0) &&
 				                                (((a_query.camErrCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
-				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && curClipPtr->isStop && !hasMoveIntent &&
+				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && !hasMoveIntent &&
 				                                   (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafeStopSettleFrame(*curClipPtr)));
 				const bool wantStandTurn = a_combatMode && !hasMoveIntent && (a_query.actualSpeedXY < 0.30f) &&
 				                           !curIsStandTurn && !curIsActiveStopSettle &&
@@ -1321,7 +1321,7 @@ namespace OSF::Locomotion::Animation
 							blendDur = 0.20f;
 						} else if (nextClip.isTurn && nextClip.isTurn180) {
 							blendDur = 0.17f;
-						} else if (nextClip.isStop || nextClip.isTurn) {
+						} else if (nextClip.isStop || nextClip.isMicroStep || nextClip.isTurn) {
 							blendDur = 0.14f;
 						} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
 							blendDur = 0.16f;
@@ -1358,7 +1358,7 @@ namespace OSF::Locomotion::Animation
 								initOrientWeight, initOrientCfg);
 						playRate = initRate;
 						const bool responsivePlant =
-							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn;
+							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
 						blendStack.PushClip(
 							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 							initRate, blendDur, initOrientWarpCw,
@@ -1583,7 +1583,7 @@ namespace OSF::Locomotion::Animation
 					clipPostApex,
 					scaledClipYawCw,
 					a_out.turnMatch.remainingClipYawRad >= 0.08f);
-			} else if (activeClip.isStop && !hasMoveInput) {
+			} else if ((activeClip.isStop || activeClip.isMicroStep) && !hasMoveInput) {
 				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.effectiveRootSpeed, false);
 			} else {
 				dirCtrl.ClearRootMotionDrive();
@@ -1599,7 +1599,7 @@ namespace OSF::Locomotion::Animation
 				a_out.offsetRootCw = 0.0f;
 			} else if (a_combatMode) {
 				const bool stationaryGrounded = !hasMoveInput && (a_query.actualSpeedXY < 0.30f) &&
-				                                !a_airStep.ownsPose && !activeClip.isStop;
+				                                !a_airStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
 				if (stationaryGrounded) {
 					// World-space OffsetRootBone for Combat Turn-In-Place: masks Starfield's -27 deg
 					// capsule wind-up, integrates GASP Stand_Turn rootYawRate cleanly around planted
@@ -1789,10 +1789,10 @@ namespace OSF::Locomotion::Animation
 			// can NEVER stack on top of OffsetRootBone to twist the spine during fast 500-1000 deg/s spins!
 			// ApplyUpperBodyPreservation then analytically preserves 0.000 deg aim at C_Spine1..Weapon.
 			const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
-			const bool isIdleOrStopping = isIdleClip || activeClip.isStop;
+			const bool isIdleOrStopping = isIdleClip || activeClip.isStop || activeClip.isMicroStep;
 			float offsetRootCw = a_sampled.offsetRootCw;
 			if (a_combatMode && !a_airStep.ownsPose && !a_sampled.hasMoveInput && a_query.actualSpeedXY < 0.30f &&
-			    !activeClip.isStop && ActiveBank().hasIdleHipsRef &&
+			    !activeClip.isStop && !activeClip.isMicroStep && ActiveBank().hasIdleHipsRef &&
 			    waistBridge.com >= 0 && waistBridge.hips >= 0 &&
 			    static_cast<std::size_t>(waistBridge.com) < displayedPose.size() &&
 			    static_cast<std::size_t>(waistBridge.hips) < displayedPose.size()) {
@@ -1827,7 +1827,7 @@ namespace OSF::Locomotion::Animation
 
 				const bool adsOrAir = a_airStep.isAirbornePose || a_query.walkMode || activeClip.isStandTurn;
 				const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
-				const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
+				const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && a_query.actualSpeedXY >= 0.20f;
 				const bool accumulatePosOffset = !adsOrAir && !a_airStep.isLandingPose && (
 					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart ||
 					activeStopBrake || activeClip.isTransition ||
@@ -1858,7 +1858,7 @@ namespace OSF::Locomotion::Animation
 				} else {
 					const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
 					const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
-					const bool activeStopBrake = activeClip.isStop && a_query.actualSpeedXY >= 0.20f;
+					const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && a_query.actualSpeedXY >= 0.20f;
 					const bool isMovingLand = a_airStep.isLandingPose && activeClip.jumpTargetGait >= 1u;
 					const bool movingLandSettle = isMovingLand && (a_airStep.landingElapsedSec >= 0.06f);
 					const bool accumulatePosOffset = !isTurn180 && (!a_airStep.isLandingPose || movingLandSettle) && (
@@ -1971,7 +1971,7 @@ namespace OSF::Locomotion::Animation
 				} else if (a_airStep.isLandingPose) {
 					ikCfg.minStrideScale = 0.55f;
 					ikCfg.maxStrideScale = 1.18f;
-				} else if (activeClip.isStop || activeClip.isStanceTransition ||
+				} else if (activeClip.isStop || activeClip.isMicroStep || activeClip.isStanceTransition ||
 				           activeClip.gait == Matching::ClipGait::kIdle ||
 				           activeClip.gait == Matching::ClipGait::kStandTurn) {
 					ikCfg.maxStrideScale = 1.0f;
@@ -2126,14 +2126,14 @@ namespace OSF::Locomotion::Animation
 			if (footAudio.IsEnabled() && a_ctx.player) {
 				const bool isSprintStep = (activeClip.gait == Matching::ClipGait::kSprint) ||
 				                          (activeClip.isJump && activeClip.jumpTargetGait == 3u);
-				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isTurn ||
+				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn ||
 				                          activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn || a_airStep.isLandingPose;
 				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
 				return footstepCtrl.Update(
 					a_sampled.contactL, a_sampled.contactR, a_query.actualSpeedXY, a_dt,
 					a_ctx.isSneaking, isSprintStep, isActionStep, isIdleSpecial,
-					{}, /*a_allowStationary=*/activeClip.isStandTurn);
+					{}, /*a_allowStationary=*/activeClip.isStandTurn || activeClip.isMicroStep);
 			}
 			return Audio::FootstepKind::kNone;
 		}

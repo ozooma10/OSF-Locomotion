@@ -52,6 +52,18 @@ def _build_combat_clip_list() -> List[Tuple[str, bool]]:
             clips.append((f"Idle/M_Neutral_Stand_Turn_{deg}_{side}.uasset", False))
             clips.append((f"Crouch/M_Neutral_Crouch_Idle_Turn_{deg}_{side}.uasset", False))
 
+    # 1b. Avoidance 0.6m Sub-Step Micro-Moves from Standstill Idle (8 exact 8-way directions)
+    clips.extend([
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_F_Rfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_FL_Lfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_FR_Rfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_LL_Lfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_RR_Rfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_B_Lfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_BL_Lfoot.uasset", False),
+        ("Avoidance/M_Neutral_avoid_idle_move_0_6m_BR_Rfoot.uasset", False),
+    ])
+
     # 2. Walk / ADS 8-Way Strafe (Loops, Starts, Stops, 180 Pivots, 90 Box Cuts, Run->Walk Trans)
     for d in _STRAFE_8_DIRS:
         clips.append((f"Walk/M_Neutral_Walk_Loop_{d}.uasset", True))

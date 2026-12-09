@@ -227,7 +227,7 @@ namespace
 
 		std::size_t nIdle = 0, nStandTurn = 0, nStandTurnL = 0, nStandTurnR = 0, nCrouchTurn = 0;
 		std::size_t nWalkLoop = 0, nRunLoop = 0, nSprintLoop = 0, nCrouchLoop = 0, nBackwardSideLoops = 0;
-		std::size_t nPivot = 0, nBoxCut = 0, nStop = 0, nStart = 0, nJump = 0, nStance = 0, nGaitTrans = 0;
+		std::size_t nPivot = 0, nBoxCut = 0, nStop = 0, nStart = 0, nMicroStep = 0, nJump = 0, nStance = 0, nGaitTrans = 0;
 		for (const auto& c : db.clips) {
 			if (c.gait == ClipGait::kIdle) ++nIdle;
 			if (c.isStandTurn) {
@@ -250,6 +250,14 @@ namespace
 			if (c.isBoxCut) ++nBoxCut;
 			if (c.isStop) ++nStop;
 			if (c.isStart) ++nStart;
+			if (c.isMicroStep) {
+				++nMicroStep;
+				Check(c.microStepSettleFrame >= 20 && c.microStepSettleFrame < c.frameCount,
+					"Avoidance 0.6m micro-step has valid precomputed settle frame");
+				const auto& msf = db.frames[c.startFrameIndex + c.microStepSettleFrame];
+				Check(msf.contactL >= 0.5f && msf.contactR >= 0.5f && msf.rootSpeedXY <= 0.12f,
+					"Avoidance 0.6m micro-step has both feet replanted and zero speed at microStepSettleFrame");
+			}
 			if (c.isJump) ++nJump;
 			if (c.isStanceTransition) ++nStance;
 			if (c.isTransition && !c.isStanceTransition) ++nGaitTrans;
@@ -262,8 +270,8 @@ namespace
 		Check(nWalkLoop == 8 && nRunLoop == 8 && nCrouchLoop == 8 && nSprintLoop == 3,
 			"combat.mmdb has clean 8-way forward-hip Walk/Run/Crouch loops + 3-way Sprint loops");
 		Check(nBackwardSideLoops == 0, "combat.mmdb excludes backward-twisted LR/RR side loops (UE 5.8 Sparse parity)");
-		Check(nPivot >= 48 && nBoxCut == 48 && nStop >= 54 && nStart >= 54,
-			"combat.mmdb has full 8-way Stand/Walk/Crouch 180-deg Pivots (48), 48 90-deg Box cuts, Stops, and Starts");
+		Check(nPivot >= 48 && nBoxCut == 48 && nStop >= 54 && nStart >= 54 && nMicroStep == 8,
+			"combat.mmdb has full 8-way Stand/Walk/Crouch 180-deg Pivots (48), 48 90-deg Box cuts, Stops, Starts, and 8 Avoidance 0.6m micro-steps");
 		Check(nJump == 29 && nStance == 2 && nGaitTrans == 8,
 			"combat.mmdb has 29 Jump clips, 2 Stance transitions, and 8 Walk<->Run<->Sprint transitions");
 
@@ -753,6 +761,103 @@ namespace
 				Check(sp0Twist > 0.30f && sp0Twist < 0.46f,
 					"C_Spine splits -55 deg Stand_Turn_180 pelvis twist cleanly (~40/60) instead of following COM the wrong way");
 				Check(aimErr < 1e-4f, "C_Spine1 preserves exact 0.000 deg aim under 55 deg Stand_Turn_180 twist");
+			}
+		}
+
+		// 10. Avoidance 0.6m Micro-Steps (brief WASD sub-step taps released from standstill Idle/Start):
+		//     Must match the exact directional avoid_idle_move_0_6m_<DIR>, commit through stance replant
+		//     back into Idle, immediately break out on re-pressed WASD, and NEVER hijack sustained Walk_Loop stops!
+		{
+			constexpr float dt = 1.0f / 60.0f;
+			struct TapCase {
+				const char* label;
+				float       mx;
+				float       my;
+				const char* expectedSubstr;
+			};
+			const TapCase taps[] = {
+				{ "F",   0.0f,  1.0f, "0_6m_F_" },
+				{ "FL", -0.71f, 0.71f, "0_6m_FL_" },
+				{ "FR",  0.71f, 0.71f, "0_6m_FR_" },
+				{ "R",   1.0f,  0.0f, "0_6m_RR_" },
+				{ "L",  -1.0f,  0.0f, "0_6m_LL_" },
+				{ "B",   0.0f, -1.0f, "0_6m_B_" },
+				{ "BL", -0.71f,-0.71f, "0_6m_BL_" },
+				{ "BR",  0.71f,-0.71f, "0_6m_BR_" },
+			};
+			for (const auto& tc : taps) {
+				pred.Reset();
+				Movement::SmoothMover sm;
+				sm.Reset();
+				QueryFeatures q{};
+				double t = 0.0;
+				float px = 0.0f, py = 0.0f;
+				// Standing still for 0.3s, then brief 133ms (8-frame) WASD tap, then release!
+				for (int i = 0; i < 18; ++i) {
+					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+					t += dt;
+				}
+				for (int i = 0; i < 8; ++i) {
+					const auto so = sm.StepStrafe(tc.mx, tc.my, 3.60f, 0.0f, dt);
+					px += so.velX * dt;
+					py += so.velY * dt;
+					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, tc.mx, tc.my, false, false, q, {}, false, true, 3.60f);
+					t += dt;
+				}
+				const auto startMatch = MotionMatcher::SearchStrafe(db, q, 0, 0, true);
+				// Release key (1 frame later, still moving ~1.2-1.6 m/s from Start/Idle) -> must pick 0.6m micro-step!
+				const auto soRel = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt);
+				px += soRel.velX * dt;
+				py += soRel.velY * dt;
+				pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+				const auto relMatch = MotionMatcher::SearchStrafe(db, q, startMatch.clipIndex, startMatch.localFrame, true);
+				const auto& mc = db.clips[relMatch.clipIndex];
+				if (!mc.isMicroStep || !Contains(mc.name, tc.expectedSubstr)) {
+					std::fprintf(stderr, "  Micro-step tap %s picked '%s' (f=%u, spd=%.2f)\n",
+						tc.label, mc.name.c_str(), relMatch.localFrame, q.actualSpeedXY);
+				}
+				Check(mc.isMicroStep && Contains(mc.name, tc.expectedSubstr) && relMatch.localFrame < 12u,
+					"Brief WASD tap released from standstill selects exact directional Avoidance 0.6m micro-step");
+
+				// Re-pressing WASD mid-micro-step yields immediately into active movement!
+				pred.UpdateAndPredictStrafe(t + dt, px, py, 0.0f, 0.0f, tc.mx, tc.my, false, false, q, {}, false, true, 3.60f);
+				const auto resumeMatch = MotionMatcher::SearchStrafe(db, q, relMatch.clipIndex, 10, false);
+				Check(resumeMatch.switched && !db.clips[resumeMatch.clipIndex].isMicroStep,
+					"Re-pressing WASD mid-micro-step immediately yields to active strafe movement");
+
+				// Once settled past microStepSettleFrame at 0 m/s, hands cleanly back to Stand_Idle_Loop!
+				pred.Reset();
+				for (int i = 0; i < 15; ++i) {
+					pred.UpdateAndPredictStrafe(i * dt, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+				}
+				const auto settledMatch = MotionMatcher::SearchStrafe(db, q, relMatch.clipIndex, static_cast<std::int32_t>(mc.microStepSettleFrame) + 1, false);
+				Check(settledMatch.switched && db.clips[settledMatch.clipIndex].gait == ClipGait::kIdle,
+					"Settled Avoidance 0.6m micro-step hands cleanly back to Stand_Idle_Loop");
+			}
+
+			// Sustained Walk_Loop_F release must keep selecting Walk_Stop_F (never hijacked by micro-step!).
+			std::int32_t walkLoopF = -1;
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				if (db.clips[i].name == "M_Neutral_Walk_Loop_F") {
+					walkLoopF = static_cast<std::int32_t>(i);
+					break;
+				}
+			}
+			Check(walkLoopF >= 0, "Found M_Neutral_Walk_Loop_F in combat.mmdb");
+			if (walkLoopF >= 0) {
+				pred.Reset();
+				QueryFeatures q{};
+				double t = 0.0;
+				float py = 0.0f;
+				for (int i = 0; i < 30; ++i) {
+					py += 1.80f * dt;
+					pred.UpdateAndPredictStrafe(t, 0.0f, py, 0.0f, 0.0f, 0.0f, 1.0f, false, true, q, {}, false, true, 1.80f);
+					t += dt;
+				}
+				pred.UpdateAndPredictStrafe(t, 0.0f, py + 1.60f * dt, 0.0f, 0.0f, 0.0f, 0.0f, false, true, q, {}, false, true, 0.0f);
+				const auto stopRes = MotionMatcher::SearchStrafe(db, q, walkLoopF, 12, true);
+				Check(db.clips[stopRes.clipIndex].isStop && !db.clips[stopRes.clipIndex].isMicroStep,
+					"Releasing sustained Walk_Loop_F still selects Walk_Stop (never hijacked by micro-step)");
 			}
 		}
 

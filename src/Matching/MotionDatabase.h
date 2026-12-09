@@ -102,6 +102,7 @@ namespace OSF::Locomotion::Matching
 		bool          isBoxCut = false;
 		bool          isStart = false;
 		bool          isStop = false;
+		bool          isMicroStep = false;
 		bool          isTransition = false;
 		bool          isStanceTransition = false;
 		bool          isIdleBreak = false;
@@ -124,6 +125,11 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t apexFrame = 0;
 		// Precomputed Turn-In-Place settle frame (first double-foot replant after root yaw finishes).
 		std::uint16_t standTurnSettleFrame = 0;
+		// Precomputed Avoidance 0.6m micro-step settle frame (final stance replant into Neutral Idle)
+		// and unit actor-local travel direction (X right, Y forward) from frame 0 -> rest.
+		std::uint16_t microStepSettleFrame = 0;
+		float         microStepDirX = 0.0f;
+		float         microStepDirY = 0.0f;
 		// Authored UE 5.8 PoseSearchExcludeFromDatabase + PoseSearchBlockTransition valid entry range [start, end).
 		bool          hasBakedEntryWindow = false;
 		std::uint32_t entryStartFrame = 0;
@@ -141,6 +147,7 @@ namespace OSF::Locomotion::Matching
 			if (a_name.find("Stand_Turn") != std::string::npos || a_name.find("Idle_Turn") != std::string::npos) {
 				return ClipGait::kStandTurn;
 			}
+			if (a_name.find("avoid_idle_move_") != std::string::npos) return ClipGait::kWalk;
 			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
 			if (a_name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
 			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
@@ -214,6 +221,7 @@ namespace OSF::Locomotion::Matching
 		// Precomputed O(1) suffix sum of remaining authored CCW yaw (rad) from frame f to clip end.
 		std::vector<float>         frameRemainingYawCcw;
 		bool                       hasPrecomputedMeta = false;
+		bool                       hasMicroStepClips = false;
 
 		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
 
@@ -225,6 +233,7 @@ namespace OSF::Locomotion::Matching
 			frameLocalIndex.clear();
 			frameRemainingYawCcw.clear();
 			hasPrecomputedMeta = false;
+			hasMicroStepClips = false;
 			rootDir = a_mmdbPath.parent_path();
 
 			std::ifstream in(a_mmdbPath, std::ios::binary);
@@ -357,6 +366,7 @@ namespace OSF::Locomotion::Matching
 				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
 				e.isStart = !e.isJump && (e.name.find("_Start") != std::string::npos);
 				e.isStop = !e.isJump && (e.name.find("_Stop") != std::string::npos);
+				e.isMicroStep = !e.isJump && (e.name.find("avoid_idle_move_") != std::string::npos);
 				e.isIdleBreak = (e.name.find("Idle_Break") != std::string::npos);
 				e.isCrouch = !e.isJump &&
 				             (e.name.find("Crouch") != std::string::npos) &&
@@ -409,6 +419,30 @@ namespace OSF::Locomotion::Matching
 					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
 					const std::uint32_t settle = std::min<std::uint32_t>(endCap, lastActive + 5u);
 					e.standTurnSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(16u, settle));
+				}
+
+				if (e.isMicroStep && e.frameCount >= 4u) {
+					// Scan full clip for both initial 0.6m step velocity AND final combat-stance foot replant
+					// so handing off back to Stand_Idle_Loop aligns both feet cleanly with zero pop.
+					std::uint32_t lastActive = 0u;
+					for (std::uint32_t f = 0u; f < e.frameCount; ++f) {
+						const auto& fr = frames[e.startFrameIndex + f];
+						if (fr.rootSpeedXY > 0.12f || fr.contactL < 0.5f || fr.contactR < 0.5f) {
+							lastActive = f;
+						}
+					}
+					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
+					const std::uint32_t settle = std::min<std::uint32_t>(endCap, lastActive + 4u);
+					e.microStepSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(20u, settle));
+					const auto& f0 = frames[e.startFrameIndex];
+					const float dx = f0.trajPosXY[4][0];
+					const float dy = f0.trajPosXY[4][1];
+					const float dl = std::sqrt(dx * dx + dy * dy);
+					if (dl > 0.05f) {
+						e.microStepDirX = dx / dl;
+						e.microStepDirY = dy / dl;
+					}
+					hasMicroStepClips = true;
 				}
 
 				// Precompute O(1) suffix sum of remaining authored CCW yaw (rad) to clip end.
