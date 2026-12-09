@@ -106,6 +106,18 @@ namespace OSF::Locomotion::Math
 		a_v = e * (a_v - j1 * y * a_dt);
 	}
 
+	inline void ApproachCriticallyDamped(
+		float& a_x,
+		float& a_v,
+		float  a_target,
+		float  a_halfLifeSec,
+		float  a_dt) noexcept
+	{
+		float err = a_x - a_target;
+		DecayCriticallyDamped(err, a_v, a_halfLifeSec, a_dt);
+		a_x = a_target + err;
+	}
+
 	// Rotates a 2D world delta (dx, dy) into Starfield actor-local (+X right, +Y forward) given cos/sin(heading).
 	inline void WorldDeltaToActorLocal(
 		float  a_worldDx,

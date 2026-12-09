@@ -770,15 +770,17 @@ namespace
 			stairTerrain.left.valid = true; stairTerrain.left.groundLocalZ = -0.12f;
 			stairTerrain.right.valid = true; stairTerrain.right.groundLocalZ = 0.0f;
 
-			// Grounded on stair -> builds significant _pelvisDrop (~0.10m)
+			// Grounded on stair -> builds significant _pelvisDrop
+			auto pGrounded = pose;
 			for (int i = 0; i < 15; ++i) {
-				auto p = pose;
-				(void)fl.Apply(p, leftC, rightC, root, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0, 1, 0 }, stairTerrain);
+				pGrounded = pose;
+				(void)fl.Apply(pGrounded, leftC, rightC, root, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0, 1, 0 }, stairTerrain);
 			}
-			// Takeoff frame 0 via ApplyAirborneRelease: COM.z must stay smooth (not snap +10cm back to 1.02m in 1 frame!)
+			// Takeoff frame 0 via ApplyAirborneRelease: COM.z must release smoothly (< 3.5cm/frame, zero 1-frame snap to 1.02m!)
 			auto p0 = pose;
 			fl.ApplyAirborneRelease(p0, leftC, rightC, root, 1.0f / 60.0f);
-			Check(p0[0].pos[2] < 0.99f && p0[0].pos[2] > 0.91f,
+			const float takeoffDeltaZ = p0[0].pos[2] - pGrounded[0].pos[2];
+			Check(takeoffDeltaZ >= 0.0f && takeoffDeltaZ < 0.035f && p0[0].pos[2] < 0.99f,
 				"ApplyAirborneRelease decays stair pelvisDrop smoothly on takeoff frame 0 (no 1-frame snap)");
 
 			// After 20 airborne frames (~330ms), fully decayed to 0.0 -> COM.z untouched at 1.02m

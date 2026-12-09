@@ -187,9 +187,12 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const float minReach = std::abs(l1 - l2) + 0.04f;
-		// Keep a slight anatomical knee bend (prevents hyper-extension pop while allowing upright standing).
-		const float maxReach = (l1 + l2) * 0.985f;
-		const float d = std::clamp(rawDist, minReach, maxReach);
+		// UE 5.8 FootPlacement-style C1 soft knee-extension curve: exact 1:1 reach up to 96.8% of full
+		// extension, then smoothly softens via SoftClampKnee toward 99.2% to eliminate hyper-extension knee pop!
+		const float fullReach = l1 + l2;
+		const float softKneeReach = fullReach * 0.968f;
+		const float maxReach = fullReach * 0.992f;
+		const float d = std::max(minReach, Math::SoftClampKnee(rawDist, softKneeReach, maxReach));
 		const RigMath::Vec3 dir = hipToTarget * (1.0f / rawDist);
 		const RigMath::Vec3 clampedTarget = fk.thighPos + dir * d;
 
@@ -303,6 +306,7 @@ namespace OSF::Locomotion::Animation
 			_feet = {};
 			_strideScale = 1.0f;
 			_pelvisDrop = 0.0f;
+			_pelvisDropVel = 0.0f;
 		}
 
 		// Releases active ground locks smoothly (e.g. on clip switch) and blocks mid-stance
@@ -334,15 +338,20 @@ namespace OSF::Locomotion::Animation
 
 			const bool needAny =
 				_pelvisDrop > 1e-4f ||
+				std::abs(_pelvisDropVel) > 1e-3f ||
 				_feet[0].locked || _feet[1].locked ||
 				_feet[0].hasReleaseOffset || _feet[1].hasReleaseOffset ||
 				_feet[0].weight > 0.005f || _feet[1].weight > 0.005f ||
 				std::abs(_feet[0].terrainZ) > 0.0015f || std::abs(_feet[1].terrainZ) > 0.0015f ||
+				std::abs(_feet[0].terrainZVel) > 1e-3f || std::abs(_feet[1].terrainZVel) > 1e-3f ||
 				_feet[0].terrainNormal.z < 0.9995f || _feet[1].terrainNormal.z < 0.9995f;
 			if (!needAny) {
+				_pelvisDrop = 0.0f;
+				_pelvisDropVel = 0.0f;
 				for (auto& st : _feet) {
 					st.hasTerrain = true;
 					st.terrainZ = 0.0f;
+					st.terrainZVel = 0.0f;
 					st.terrainNormal = { 0.0f, 0.0f, 1.0f };
 					st.awaitingLift = false;
 					st.softReleasePending = false;
@@ -384,8 +393,11 @@ namespace OSF::Locomotion::Animation
 						st.hasReleaseOffset = false;
 					}
 				}
-				st.terrainZ *= decay;
-				if (std::abs(st.terrainZ) < 0.0015f) st.terrainZ = 0.0f;
+				Math::DecayCriticallyDamped(st.terrainZ, st.terrainZVel, 0.036f, dt);
+				if (std::abs(st.terrainZ) < 0.0015f && std::abs(st.terrainZVel) < 0.01f) {
+					st.terrainZ = 0.0f;
+					st.terrainZVel = 0.0f;
+				}
 				st.terrainNormal = ik_detail::Normalize({
 					st.terrainNormal.x * decay,
 					st.terrainNormal.y * decay,
@@ -393,10 +405,12 @@ namespace OSF::Locomotion::Animation
 				}, { 0.0f, 0.0f, 1.0f });
 			}
 
-			_pelvisDrop *= decay;
-			if (_pelvisDrop < 0.001f) {
+			Math::DecayCriticallyDamped(_pelvisDrop, _pelvisDropVel, 0.036f, dt);
+			if (_pelvisDrop < 0.001f && std::abs(_pelvisDropVel) < 0.01f) {
 				_pelvisDrop = 0.0f;
+				_pelvisDropVel = 0.0f;
 			}
+			_pelvisDrop = std::max(0.0f, _pelvisDrop);
 
 			if (!chainsValid) {
 				return;
@@ -481,7 +495,6 @@ namespace OSF::Locomotion::Animation
 			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
 			auto updateTerrain = [&](std::size_t a_idx, const TerrainFootSample& a_sample) noexcept {
 				auto& st = _feet[a_idx];
-				const float zAlpha = Math::ExpAlpha(dt, 0.032f);
 				const float nAlpha = Math::ExpAlpha(dt, 0.045f);
 				const float targetZ = a_sample.valid
 					? std::clamp(a_sample.groundLocalZ, -a_cfg.maxTerrainFootOffsetM, a_cfg.maxTerrainFootOffsetM)
@@ -503,10 +516,11 @@ namespace OSF::Locomotion::Animation
 				}
 				if (!st.hasTerrain && a_sample.valid) {
 					st.terrainZ = targetZ;
+					st.terrainZVel = 0.0f;
 					st.terrainNormal = targetN;
 					st.hasTerrain = true;
 				} else {
-					st.terrainZ += (targetZ - st.terrainZ) * zAlpha;
+					Math::ApproachCriticallyDamped(st.terrainZ, st.terrainZVel, targetZ, 0.038f, dt);
 					st.terrainNormal = ik_detail::Normalize({
 						st.terrainNormal.x + (targetN.x - st.terrainNormal.x) * nAlpha,
 						st.terrainNormal.y + (targetN.y - st.terrainNormal.y) * nAlpha,
@@ -642,9 +656,9 @@ namespace OSF::Locomotion::Animation
 				? std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM)
 				: a_cfg.maxPelvisDropM;
 			const float clampedDrop = std::max(terrainNeededDrop, std::min(reachDrop, maxReachDrop));
-			const float dropHalfLife = (terrainNeededDrop > 0.004f) ? 0.042f : 0.055f;
-			const float dropAlpha = Math::ExpAlpha(dt, dropHalfLife);
-			_pelvisDrop += (clampedDrop - _pelvisDrop) * dropAlpha;
+			const float dropHalfLife = (terrainNeededDrop > 0.004f) ? 0.048f : 0.060f;
+			Math::ApproachCriticallyDamped(_pelvisDrop, _pelvisDropVel, clampedDrop, dropHalfLife, dt);
+			_pelvisDrop = std::clamp(_pelvisDrop, 0.0f, maxReachDrop);
 			if (_pelvisDrop > 1e-4f) {
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] -= _pelvisDrop;
 				// Whenever COM drops (whether for uneven terrain OR flat-ground stance-leg reach),
@@ -718,6 +732,7 @@ namespace OSF::Locomotion::Animation
 			bool          hasTerrain = false;
 			float         weight = 0.0f;
 			float         terrainZ = 0.0f;
+			float         terrainZVel = 0.0f;
 			RigMath::Vec3 terrainNormal{ 0.0f, 0.0f, 1.0f };
 			RigMath::Vec3 worldPin{};
 			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band!)
@@ -869,5 +884,6 @@ namespace OSF::Locomotion::Animation
 		std::array<FootState, 2> _feet{};
 		float                    _strideScale = 1.0f;
 		float                    _pelvisDrop = 0.0f;
+		float                    _pelvisDropVel = 0.0f;
 	};
 }

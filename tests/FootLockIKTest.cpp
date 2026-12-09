@@ -1368,6 +1368,59 @@ namespace
 				std::printf("  FootstepController cadence: Idle=%d/%d Run=%d/%d Sprint=%d/%d Crouch=%d/%d\n",
 					iL, iR, rL, rR, sL, sR, cL, cR);
 			}
+
+			// 13. UE 5.8 AAA smoothness regression tests:
+			//     (a) Exiting wide-limit OffsetRootBone kAccumulate (75 deg) into kInterpolate (45 deg)
+			//         must contract smoothly with ZERO 30-deg single-frame snap!
+			//     (b) SolveTwoBoneLeg C1 soft knee-extension smoothly eases past 96.8% reach without
+			//         sudden hyper-extension knee pop.
+			{
+				OffsetRootBoneController orbExit;
+				orbExit.SyncCapsuleHeading(0.0f);
+				constexpr float dt = 1.0f / 60.0f;
+				float h = 0.0f;
+				float wideOff = 0.0f;
+				for (int s = 0; s < 28; ++s) {
+					h += 7.6f * dt;
+					wideOff = orbExit.Update(h, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+				}
+				Check(std::abs(wideOff) > 1.05f, "OffsetRootBone builds wide >60 deg turn offset before exit test");
+				// Switch abruptly to kInterpolate (allowWideLimit=false): first frame must NOT hard-clamp to 45 deg!
+				float prevOff = wideOff;
+				float worstStepDeg = 0.0f;
+				for (int s = 0; s < 45; ++s) {
+					const float cur = orbExit.Update(h, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt);
+					worstStepDeg = std::max(worstStepDeg, std::abs(cur - prevOff) * 57.29578f);
+					prevOff = cur;
+				}
+				std::printf("  OffsetRootBone wide->Interpolate exit: start=%.1fd max1fStep=%.2fd end=%.2fd\n",
+					std::abs(wideOff) * 57.29578f, worstStepDeg, std::abs(prevOff) * 57.29578f);
+				Check(worstStepDeg < 6.0f, "Exiting wide OffsetRootBone turn into kInterpolate has zero single-frame rotational snap");
+				Check(std::abs(prevOff) < 0.05f, "OffsetRootBone settles smoothly to 0 rad after wide exit");
+
+				// Soft knee-extension check: sweep ankle target from 94% -> 102% of full leg length
+				// and verify achieved reach rises strictly monotonically without hitting a hard 98.5% wall snap.
+				const LegFkSnapshot refFk = ComputeLegFk(basePose, left);
+				const float fullL = refFk.upperLen + refFk.lowerLen;
+				float prevDist = 0.0f;
+				float maxStretch = 0.0f;
+				for (int i = 0; i <= 16; ++i) {
+					auto pTest = basePose;
+					const float frac = 0.94f + 0.005f * static_cast<float>(i);
+					const Vec3 dir{ 0.0f, 0.0f, -1.0f };
+					const Vec3 tgt = refFk.thighPos + dir * (fullL * frac);
+					Check(SolveTwoBoneLeg(pTest, left, tgt), "Soft-knee SolveTwoBoneLeg succeeds across extension sweep");
+					const LegFkSnapshot post = ComputeLegFk(pTest, left);
+					const float gotDist = Length(post.footPos - post.thighPos);
+					if (i > 0) {
+						Check(gotDist >= prevDist - 1e-4f, "Soft-knee reach increases monotonically without snap");
+					}
+					prevDist = gotDist;
+					maxStretch = gotDist / fullL;
+				}
+				Check(maxStretch > 0.980f && maxStretch < 0.993f,
+					"Soft knee-extension smoothly saturates below 99.3% full leg length (no hyper-extension lock)");
+			}
 		}
 	}
 }

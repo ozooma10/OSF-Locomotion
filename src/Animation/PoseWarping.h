@@ -87,6 +87,8 @@ namespace OSF::Locomotion::Animation
 		void Reset() noexcept
 		{
 			_visualYawOffsetCw = 0.0f;
+			_visualYawVelCw = 0.0f;
+			_activeYawLimitRad = 0.0f;
 			_prevCapsuleHeading = 0.0f;
 			_hasPrevHeading = false;
 			_worldPosOffX = 0.0f;
@@ -143,6 +145,8 @@ namespace OSF::Locomotion::Animation
 			// Guard against sudden teleports / cutscene snaps (> 60 deg in one frame).
 			if (std::abs(dCapsuleCw) > 1.05f) {
 				_visualYawOffsetCw = 0.0f;
+				_visualYawVelCw = 0.0f;
+				_activeYawLimitRad = 0.0f;
 				return 0.0f;
 			}
 
@@ -150,22 +154,46 @@ namespace OSF::Locomotion::Animation
 			const float clipDeltaCw = -a_clipYawRateCcw * a_playRate * dt;
 
 			if (a_mode == OffsetRootMode::kAccumulate) {
-				// Absorb capsule turn and advance visual facing by the mocap clip's authored root yaw.
+				// Absorb capsule turn and advance visual facing by the mocap clip's authored root yaw,
+				// decaying elastically via a 2nd-order critically damped spring (exact UE 5.8 OffsetRootBone).
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + clipDeltaCw - dCapsuleCw);
-				const float decay = std::exp(-warp_detail::kLn2 * dt / std::max(0.02f, a_cfg.accumulateHalfLifeSec));
-				_visualYawOffsetCw *= decay;
-				const float limit = a_allowWideLimit ? a_cfg.maxOffsetTurnRad : a_cfg.maxOffsetNormalRad;
-				_visualYawOffsetCw = warp_detail::SoftClampKnee(_visualYawOffsetCw, limit * 0.75f, limit);
-			} else {
-				// Cruise/stop/idle (Interpolate mode): bleed any residual post-pivot yaw offset cleanly
-				// back to capsule heading, tightening half-life when idle/stopping so stops finish dead-square.
-				const float hl = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
-				const float decay = std::exp(-warp_detail::kLn2 * dt / std::max(0.02f, hl));
-				_visualYawOffsetCw *= decay;
-				_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -a_cfg.maxOffsetNormalRad, a_cfg.maxOffsetNormalRad);
-				if (std::abs(_visualYawOffsetCw) < 1e-4f) {
-					_visualYawOffsetCw = 0.0f;
+				if (dt > 1e-5f) {
+					warp_detail::DecayCriticallyDamped(
+						_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, a_cfg.accumulateHalfLifeSec), dt);
 				}
+			} else if (dt > 1e-5f) {
+				// Cruise/stop/idle (Interpolate mode): bleed any residual post-pivot yaw offset cleanly
+				// back to capsule heading with C1 zero-overshoot critically damped inertia.
+				const float hl = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
+				warp_detail::DecayCriticallyDamped(
+					_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, hl), dt);
+			}
+
+			// Smooth downward angular limit contraction + C1 SoftClampKnee:
+			// prevents a 32-deg single-frame snap when exiting wide-limit kAccumulate (77 deg) into kInterpolate (45 deg)!
+			const float targetLimit = (a_mode == OffsetRootMode::kAccumulate && a_allowWideLimit)
+				? a_cfg.maxOffsetTurnRad
+				: a_cfg.maxOffsetNormalRad;
+			if (_activeYawLimitRad <= 1e-4f || targetLimit >= _activeYawLimitRad) {
+				_activeYawLimitRad = targetLimit;
+			} else if (dt > 1e-5f) {
+				const float shrinkHl = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
+				_activeYawLimitRad += (targetLimit - _activeYawLimitRad) * Math::ExpAlpha(dt, std::max(0.04f, shrinkHl));
+			}
+			const float preClampAbs = std::abs(_visualYawOffsetCw);
+			const float knee = _activeYawLimitRad * 0.75f;
+			const float clamped = warp_detail::SoftClampKnee(_visualYawOffsetCw, knee, _activeYawLimitRad);
+			if (preClampAbs > knee && preClampAbs > 1e-5f) {
+				const float span = std::max(1e-4f, _activeYawLimitRad - knee);
+				const float tNorm = std::clamp((std::abs(clamped) - knee) / span, 0.0f, 0.999f);
+				const float slope = std::max(0.0f, 1.0f - tNorm * tNorm);  // exact d/dx SoftClampKnee = sech^2
+				_visualYawVelCw *= slope;
+			}
+			_visualYawOffsetCw = clamped;
+			if (a_mode == OffsetRootMode::kInterpolate &&
+			    std::abs(_visualYawOffsetCw) < 1e-4f && std::abs(_visualYawVelCw) < 1e-3f) {
+				_visualYawOffsetCw = 0.0f;
+				_visualYawVelCw = 0.0f;
 			}
 			return _visualYawOffsetCw;
 		}
@@ -234,9 +262,9 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Hard safety clamp on COM twist |camYaw - visualWorldHeading| <= a_maxWaistTwistRad,
-			// plus a hard capsule-relative envelope (<= 60 deg) so unholstering from 120-180 deg
-			// off-camera can NEVER spin legs backwards relative to Starfield's upper body!
-			constexpr float kMaxComFromCap = 1.05f;
+			// plus a hard capsule-relative envelope (<= 52 deg) so unholstering from 120-180 deg
+			// off-camera can NEVER spin legs backwards or stretch torso skinning!
+			constexpr float kMaxComFromCap = 0.91f;
 			const float visHeading = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw);
 			const float camErrCw = warp_detail::WrapPi(a_camYawRad - visHeading);
 			const float maxTwist = std::clamp(a_maxWaistTwistRad, 0.70f, 1.55f);
@@ -251,13 +279,13 @@ namespace OSF::Locomotion::Animation
 		// Pelvis-aware waist-twist clamp (call AFTER sampling displayedPose and BEFORE ApplyToPose):
 		// GASP Stand_Turn_135/180 clips bake up to -48..-69 deg of C_Hips trail behind COM while
 		// Foot 2 swings around. Clamping the ACTUAL world pelvis heading (heading + offset + clipHipsYawCw)
-		// to within +-a_maxPelvisTwistRad (~55 deg) of camYaw AND within +-62 deg of capsule heading
-		// guarantees the spine can NEVER over-twist on 800 deg/s spins OR 180 deg off-camera unholsters!
+		// to within +-a_maxPelvisTwistRad (~48 deg -> <= 12 deg per vertebra across 4-bone spine!)
+		// of camYaw AND within +-52 deg of capsule heading eliminates spacesuit/torso stretching!
 		float ClampCombatPelvisTwist(
 			float a_capsuleHeadingRad,
 			float a_camYawRad,
 			float a_clipHipsYawCw,
-			float a_maxPelvisTwistRad = 0.96f) noexcept
+			float a_maxPelvisTwistRad = 0.84f) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float maxTwist = std::clamp(a_maxPelvisTwistRad, 0.60f, 1.35f);
@@ -267,9 +295,9 @@ namespace OSF::Locomotion::Animation
 				const float excess = realWaistTwistCw - std::copysign(maxTwist, realWaistTwistCw);
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
 			}
-			// Hard capsule-relative pelvis guard: never let real pelvis spin > 62 deg (1.08 rad) away
+			// Hard capsule-relative pelvis guard: never let real pelvis spin > 52 deg (0.91 rad) away
 			// from Starfield's capsule/upper-body heading even if camera lags 120-180 deg off-axis!
-			const float maxCapTwist = std::max(maxTwist, 1.08f);
+			const float maxCapTwist = std::max(maxTwist, 0.91f);
 			const float capRelPelvisCw = warp_detail::WrapPi(_visualYawOffsetCw + a_clipHipsYawCw);
 			if (std::abs(capRelPelvisCw) > maxCapTwist) {
 				const float capExcess = capRelPelvisCw - std::copysign(maxCapTwist, capRelPelvisCw);
@@ -440,6 +468,8 @@ namespace OSF::Locomotion::Animation
 
 	private:
 		float _visualYawOffsetCw = 0.0f;
+		float _visualYawVelCw = 0.0f;
+		float _activeYawLimitRad = 0.0f;
 		float _prevCapsuleHeading = 0.0f;
 		bool  _hasPrevHeading = false;
 		float _worldPosOffX = 0.0f;
