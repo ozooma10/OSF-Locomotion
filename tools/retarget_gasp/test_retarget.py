@@ -281,6 +281,52 @@ class GaspIntegrationTests(unittest.TestCase):
         stand_r_ret = retarget_clip(stand_r_raw, sk, sf, is_loop=False)
         self.assertGreater(stand_r_ret.sf_local_pos[19][com_idx][2], 0.90)
 
+        # 5. Combat M_Neutral Jump Start & Land clips omit leading PoseSearchExcludeFromDatabase
+        #    notifies (leaving raw entry_window starting at 0); retarget_clip must normalize
+        #    Land clips to their exact touchdown frame (f=15 Light / f=30 Heavy) and Start clips
+        #    to their takeoff boundary so neither hovers mid-air nor bakes launch_f=0.
+        n_land_light = retarget_clip(
+            load_gasp_clip(jump_dir / "M_Neutral_Jump_F_Land_Stand_Light_Lfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        self.assertEqual(n_land_light.entry_window, (15, 16))
+        for f in range(15):
+            self.assertEqual(n_land_light.features[f].contact_l, 0.0)
+            self.assertEqual(n_land_light.features[f].contact_r, 0.0)
+        self.assertGreater(n_land_light.features[16].contact_l, 0.7)
+
+        n_land_walk_r = retarget_clip(
+            load_gasp_clip(jump_dir / "M_Neutral_Jump_F_Land_Walk_Light_Rfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        self.assertEqual(n_land_walk_r.entry_window, (15, 16))
+
+        n_land_heavy = retarget_clip(
+            load_gasp_clip(jump_dir / "M_Neutral_Jump_F_Land_Stand_Heavy_Lfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        self.assertEqual(n_land_heavy.entry_window, (30, 31))
+        for f in range(30):
+            self.assertEqual(n_land_heavy.features[f].contact_l, 0.0)
+            self.assertEqual(n_land_heavy.features[f].contact_r, 0.0)
+        self.assertGreater(n_land_heavy.features[30].contact_l, 0.7)
+
+        n_start_stand = retarget_clip(
+            load_gasp_clip(jump_dir / "M_Neutral_Jump_F_Start_Stand_Lfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        self.assertEqual(n_start_stand.entry_window, (9, 10))
+        self.assertGreater(n_start_stand.sf_local_pos[9][com_idx][2], 0.90)
+        self.assertEqual(n_start_stand.features[9].contact_l, 0.0)
+        self.assertEqual(n_start_stand.features[9].contact_r, 0.0)
+
+        n_start_walk = retarget_clip(
+            load_gasp_clip(jump_dir / "M_Neutral_Jump_F_Start_Walk_Lfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        self.assertEqual(n_start_walk.entry_window, (16, 17))
+        self.assertGreater(n_start_walk.sf_local_pos[16][com_idx][2], 0.90)
+
     def test_aim_offset_mmao_binary_format(self) -> None:
         mmao_path = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered" / "holstered_aimoffset.mmao"
         if not mmao_path.is_file():

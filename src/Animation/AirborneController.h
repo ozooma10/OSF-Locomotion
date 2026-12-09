@@ -868,8 +868,18 @@ namespace OSF::Locomotion::Animation
 			const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIndex)];
 			std::uint32_t frame = 0u;
 			if (c.hasBakedEntryWindow) {
-				frame = (c.entryStartFrame > a_leadFramesBeforeWindow)
-					? (c.entryStartFrame - a_leadFramesBeforeWindow)
+				std::uint32_t baseFrame = c.entryStartFrame;
+				// Defensive guard for legacy .mmdb files where an unexcluded leading range [0, N)
+				// left entryStartFrame == 0 on a Jump Start or Landing clip (the contact/launch
+				// boundary sits at the end of the range, entryEndFrame - 1).
+				if (baseFrame == 0u && c.entryEndFrame > 1u &&
+				    (c.jumpKind == Matching::JumpClipKind::kStart ||
+				     c.jumpKind == Matching::JumpClipKind::kLandLight ||
+				     c.jumpKind == Matching::JumpClipKind::kLandHeavy)) {
+					baseFrame = c.entryEndFrame - 1u;
+				}
+				frame = (baseFrame > a_leadFramesBeforeWindow)
+					? (baseFrame - a_leadFramesBeforeWindow)
 					: 0u;
 			} else if (c.jumpKind == Matching::JumpClipKind::kLandHeavy) {
 				frame = (30u > a_leadFramesBeforeWindow) ? (30u - a_leadFramesBeforeWindow) : 0u;

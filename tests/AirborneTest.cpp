@@ -1156,6 +1156,112 @@ namespace
 				"Flat grounded Grav Dash resumes directly in kGrounded without fake landing");
 		}
 	}
+
+	void TestCombatJumpStartAndLandingEntryFrames()
+	{
+		MotionDatabase combatDb;
+		std::string err;
+		if (!combatDb.LoadFromFile("assets/gasp_combat/combat.mmdb", err)) {
+			Check(false, "combat.mmdb loads cleanly for airborne entry-frame regression check");
+			return;
+		}
+
+		AirborneController ctrl;
+		ctrl.Configure(combatDb);
+		Check(ctrl.IsConfigured() && ctrl.JumpClipCount() == 29u,
+			"AirborneController configures all 29 combat jump/fall/land clips from combat.mmdb");
+
+		for (const auto& c : combatDb.clips) {
+			if (!c.isJump) continue;
+			if (c.jumpKind == JumpClipKind::kLandLight) {
+				Check(c.hasBakedEntryWindow && c.entryStartFrame >= 14u && c.entryStartFrame <= 16u,
+					"Combat Light Land clip entryStartFrame sits at touchdown (~f=14..16, never f=0)");
+			} else if (c.jumpKind == JumpClipKind::kLandHeavy) {
+				Check(c.hasBakedEntryWindow && c.entryStartFrame >= 29u && c.entryStartFrame <= 31u,
+					"Combat Heavy Land clip entryStartFrame sits at touchdown (~f=29..31, never f=0)");
+			} else if (c.jumpKind == JumpClipKind::kStart) {
+				Check(c.hasBakedEntryWindow && c.entryStartFrame >= 2u,
+					"Combat Jump Start clip entryStartFrame sits at launch boundary (never f=0)");
+			}
+		}
+
+		// Simulate a standing weapon-drawn 1G jump -> Light landing and verify BOTH takeoff and
+		// touchdown enter at non-zero launch/contact frames (feet immediately reach floor on touchdown).
+		constexpr float dt = 1.0f / 60.0f;
+		double t = 0.0;
+		float z = 0.0f;
+		float vz = 4.6f;
+		std::int32_t curClip = -1;
+		float curTime = 0.0f;
+
+		AirborneInput seed{};
+		seed.nowSec = t; seed.dt = dt; seed.capsuleZ = 0.0f;
+		seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+		seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
+		(void)ctrl.Update(combatDb, seed, -1, 0.0f);
+
+		t += dt; z += vz * dt;
+		AirborneInput tk = seed;
+		tk.nowSec = t; tk.capsuleZ = z; tk.syncJumpState = 1; tk.inJumpState = true;
+		tk.liveLFootY = 0.10f; tk.liveRFootY = -0.05f;
+		const auto tkSt = ctrl.Update(combatDb, tk, curClip, curTime);
+		Check(tkSt.phase == AirbornePhase::kJumpStart && tkSt.switchedClip && tkSt.entryTimeSec >= 0.05f,
+			"Combat standing jump enters Jump_Start at launch frame (not frame 0)");
+		curClip = tkSt.clipIndex;
+		curTime = tkSt.entryTimeSec;
+
+		bool combatLanded = false;
+		for (int i = 0; i < 90; ++i) {
+			t += dt; vz -= 9.81f * dt; z += vz * dt; curTime += dt;
+			const bool touched = (z <= 0.0f);
+			if (touched) { z = 0.0f; vz = 0.0f; }
+			AirborneInput in = seed;
+			in.nowSec = t; in.capsuleZ = z;
+			in.syncJumpState = touched ? 0 : (vz < 0.0f ? 2 : 1);
+			in.inJumpState = !touched; in.isInAir = !touched; in.isLandingGraph = touched;
+			in.hasGroundDistance = true; in.groundDistanceM = z;
+			const auto st = ctrl.Update(combatDb, in, curClip, curTime);
+			if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+			if (st.justTouchedDown) {
+				combatLanded = true;
+				Check(st.entryTimeSec >= 0.45f && st.entryTimeSec <= 0.56f,
+					"Combat Light landing enters directly at ~0.50s contact frame (not 0.00s mid-air)");
+				const auto& lc = combatDb.clips[static_cast<std::size_t>(st.clipIndex)];
+				const std::uint32_t ef = static_cast<std::uint32_t>(std::lround(st.entryTimeSec * lc.fps));
+				const auto& mfNext = combatDb.frames[lc.startFrameIndex + std::min(ef + 1u, lc.frameCount - 1u)];
+				Check(std::min(mfNext.lFootLocal[2], mfNext.rFootLocal[2]) <= 0.22f,
+					"Combat landing feet reach floor immediately on touchdown (no 0.5s mid-air hover)");
+				break;
+			}
+		}
+		Check(combatLanded, "Combat standing jump completes touchdown cleanly");
+
+		// Verify defensive ComputeEntryFrame guard against a legacy synthetic [0, 16) landing window.
+		MotionDatabase legacyDb = combatDb;
+		for (auto& c : legacyDb.clips) {
+			if (c.jumpKind == JumpClipKind::kLandLight) {
+				c.hasBakedEntryWindow = true;
+				c.entryStartFrame = 0u;
+				c.entryEndFrame = 16u;
+			}
+		}
+		AirborneController legCtrl;
+		legCtrl.Configure(legacyDb);
+		AirborneInput legSeed = seed;
+		legSeed.nowSec = 0.0; legSeed.capsuleZ = 1.5f; legSeed.syncJumpState = 2; legSeed.inJumpState = true;
+		(void)legCtrl.Update(legacyDb, legSeed, -1, 0.0f);
+		for (int i = 1; i <= 15; ++i) {
+			AirborneInput fIn = legSeed;
+			fIn.nowSec = i * dt; fIn.capsuleZ = std::max(0.0f, 1.5f - i * 0.12f);
+			fIn.syncJumpState = (fIn.capsuleZ <= 0.0f) ? 0 : 2;
+			const auto st = legCtrl.Update(legacyDb, fIn, -1, 0.0f);
+			if (st.justTouchedDown) {
+				Check(st.entryTimeSec >= 0.45f,
+					"Defensive AirborneController guard skips frame 0 on legacy [0, 16) landing windows");
+				break;
+			}
+		}
+	}
 }
 
 int main()
@@ -1179,6 +1285,7 @@ int main()
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestLandingFootstepGraceWindow();
 	TestPostBoostAndGravDashTouchdownHandoff(db);
+	TestCombatJumpStartAndLandingEntryFrames();
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);

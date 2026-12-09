@@ -681,6 +681,23 @@ def retarget_clip(
     is_slope_clip = (not is_jump_clip) and (root_z_span > 0.35)
     strip_root_z = is_slope_clip or is_jump_clip
 
+    # Normalize Jump Start/Land entry windows when the source UE5 asset omitted a leading
+    # PoseSearchExcludeFromDatabase notify (e.g. M_Neutral_Jump_F_{Start,Land}_* where
+    # PoseSearchBranchIn + PoseSearchBlockTransition left frames [0, contact/launch) unexcluded).
+    effective_entry_window = clip.entry_window
+    if is_jump_land_clip and clip.num_frames > 0:
+        td_f_kin = next((i for i, z in enumerate(root_zs) if z <= 0.05), 0)
+        if (
+            effective_entry_window is None
+            or (effective_entry_window[0] == 0 and td_f_kin > 0)
+            or root_zs[min(effective_entry_window[0], clip.num_frames - 1)] > 0.50
+        ):
+            effective_entry_window = (td_f_kin, min(clip.num_frames, td_f_kin + 1))
+    elif is_jump_start_clip and clip.num_frames > 0:
+        if effective_entry_window is not None and effective_entry_window[0] == 0 and effective_entry_window[1] > 1:
+            launch_f_norm = min(clip.num_frames - 1, effective_entry_window[1] - 1)
+            effective_entry_window = (launch_f_norm, min(clip.num_frames, launch_f_norm + 1))
+
     # Per-frame airborne mask for Jump/Fall/Land clips so airborne frames never get floor-clamped
     # or fake Foot-Lock IK contact pins, while grounded Land recovery frames stay cleanly planted.
     frame_in_air: List[bool] = [False] * clip.num_frames
@@ -689,13 +706,13 @@ def retarget_clip(
         if "Loop_Fall" in clip.name:
             frame_in_air = [True] * clip.num_frames
         elif is_jump_land_clip:
-            td_f = clip.entry_window[0] if clip.entry_window is not None else next(
+            td_f = effective_entry_window[0] if effective_entry_window is not None else next(
                 (i for i, z in enumerate(root_zs) if z <= 0.05), 0
             )
             for f in range(clip.num_frames):
                 frame_in_air[f] = (f < td_f) or (root_zs[f] > 0.05)
         else:
-            launch_f = clip.entry_window[0] if clip.entry_window is not None else next(
+            launch_f = effective_entry_window[0] if effective_entry_window is not None else next(
                 (i for i, z in enumerate(root_zs) if abs(z - root_zs[0]) > 0.03), 0
             )
             jump_launch_f = launch_f
@@ -1146,7 +1163,7 @@ def retarget_clip(
         min_foot_z=min_foot_z,
         max_foot_z=max_foot_z,
         peak_root_speed=peak_root_speed,
-        entry_window=clip.entry_window,
+        entry_window=effective_entry_window,
     )
 
 
