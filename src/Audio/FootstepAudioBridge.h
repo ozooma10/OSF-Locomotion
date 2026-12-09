@@ -45,6 +45,18 @@ namespace OSF::Locomotion::Audio
 		// True while Starfield's Grav Dash power burst (GravDashStart_Short/Medium/Long) is active.
 		[[nodiscard]] bool IsGravDashActive() const noexcept;
 
+		// True while a Starborn Power cast (CastSelfStart / CastTargetStart / BeginCastLeft -> CastEnd)
+		// is active on the player's animation graph.
+		[[nodiscard]] bool IsPowerCastingActive() const noexcept;
+
+		// True during the aimed windup + fire follow-through window of a targeted Starborn Power
+		// (CastTargetStart -> SpellFireLeftHand + follow-through / CastEnd) so 360-deg holstered
+		// locomotion can steer the player smoothly toward the camera crosshair before firing.
+		[[nodiscard]] bool IsPowerTargetAimActive() const noexcept;
+
+		// Safety clear for Starborn Power cast event state (e.g. on 1st-person cut or world reset).
+		void ClearPowerCastState() noexcept;
+
 		// True while Aerial Movement Framework's Glide pose (ORLFlightGlideOn -> ORLFlightGlideOff)
 		// is active on the player.
 		[[nodiscard]] bool IsExternalGlideActive() const noexcept;

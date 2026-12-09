@@ -208,6 +208,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_walkMode{ false };
 		std::atomic_bool   g_sprinting{ false };
 		std::atomic_bool   g_sneaking{ false };
+		std::atomic_bool   g_powerTargetAimActive{ false };
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_committedTurnSign{ 0.0f };
@@ -392,6 +393,7 @@ namespace OSF::Locomotion::Movement
 			g_active.store(false, std::memory_order_relaxed);
 			g_combatSmoothActive.store(false, std::memory_order_relaxed);
 			g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+			g_powerTargetAimActive.store(false, std::memory_order_relaxed);
 			g_inReversalBrake.store(false, std::memory_order_relaxed);
 			g_inReversalPivot.store(false, std::memory_order_relaxed);
 			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
@@ -953,6 +955,7 @@ namespace OSF::Locomotion::Movement
 
 			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 			                            IsExternalMovementYielded();
+			const bool powerTargetAim = holsteredActive && g_powerTargetAimActive.load(std::memory_order_relaxed);
 			if (!holsteredActive && !combatSmoothActive) {
 				if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 					auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
@@ -1040,7 +1043,21 @@ namespace OSF::Locomotion::Movement
 							rmDrive = rmSnap.drive;
 						}
 					}
-					if (holsteredActive) {
+					if (holsteredActive && powerTargetAim) {
+						// Aimed Starborn Power (CastTargetStart -> SpellFireLeftHand + follow-through)
+						// during holstered 360-deg play: keep SmoothMover velocity fluid in 8-way camera
+						// strafe while smoothly turning the player toward the crosshair before firing!
+						smoothOut = g_smoothMover.StepStrafe(
+							input.moveX,
+							input.moveY,
+							gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps,
+							camWorldYaw,
+							a_dt,
+							g_cachedFeelProfile.mover,
+							sneaking,
+							rmDrive);
+						smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, a_dt);
+					} else if (holsteredActive) {
 						smoothOut = g_smoothMover.Step(
 							input.moveX,
 							input.moveY,
@@ -1078,7 +1095,17 @@ namespace OSF::Locomotion::Movement
 						smoothOut.velX = measuredVx;
 						smoothOut.velY = measuredVy;
 						smoothOut.speed = std::hypot(measuredVx, measuredVy);
-						smoothOut.yawVelRadS = 0.0f;
+						smoothOut.yawVelRadS = (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded())
+							? ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, a_dt)
+							: 0.0f;
+						smoothOut.inReversalBrake = false;
+						smoothOut.inReversalPivot = false;
+					} else if (powerTargetAim) {
+						g_math.Reset();
+						smoothOut.velX = measuredVx;
+						smoothOut.velY = measuredVy;
+						smoothOut.speed = std::hypot(measuredVx, measuredVy);
+						smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, a_dt);
 						smoothOut.inReversalBrake = false;
 						smoothOut.inReversalPivot = false;
 					} else {
@@ -1108,7 +1135,7 @@ namespace OSF::Locomotion::Movement
 				(holsteredActive && inputMag > 0.08f) ? (gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps) : -1.0f,
 				std::memory_order_relaxed);
 
-			if (holsteredActive && !nativeOverride) {
+			if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
 				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 			} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 				auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
@@ -1418,6 +1445,11 @@ namespace OSF::Locomotion::Movement
 		g_sneaking.store(a_sneaking, std::memory_order_relaxed);
 	}
 
+	void DirectionalController::SetPowerTargetAimActive(bool a_active) noexcept
+	{
+		g_powerTargetAimActive.store(a_active, std::memory_order_relaxed);
+	}
+
 	void DirectionalController::UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept
 	{
 		g_velX.store(a_velX, std::memory_order_relaxed);
@@ -1566,6 +1598,7 @@ namespace OSF::Locomotion::Movement
 		g_walkMode.store(false, std::memory_order_relaxed);
 		g_sprinting.store(false, std::memory_order_relaxed);
 		g_sneaking.store(false, std::memory_order_relaxed);
+		g_powerTargetAimActive.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);

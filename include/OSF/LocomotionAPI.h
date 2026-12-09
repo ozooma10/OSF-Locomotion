@@ -176,6 +176,7 @@ enum OSFBlackboardExtFlags2 : uint32_t
 	kOSFBBExt2_BleedingOut         = 1u << 7, // Player bleeding out (bIsBleedingOut || iState == 6)
 	kOSFBBExt2_AnimObjActive       = 1u << 8, // Native AnimObject active (aid/helmet/food/prop)
 	kOSFBBExt2_ExternalPoseActive  = 1u << 9, // External full-body pose lease (kOSFLease_YieldFullBodyPose) active
+	kOSFBBExt2_PowerCasting        = 1u << 10,// Starborn Power cast active (bLeftHandCasting / CastSelf / CastTarget)
 };
 
 enum OSFBlackboardInputFlags : uint32_t

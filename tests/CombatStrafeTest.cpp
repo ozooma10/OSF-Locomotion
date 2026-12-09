@@ -249,6 +249,44 @@ namespace
 		Check(QuatAngleErrorRad(disp[5].rot, live[5].rot) < 1e-4f, "UpperBodyReleaseBlender lands on live vanilla pose");
 		Check(QuatAngleErrorRad(disp[2].rot, qSp0Target) < 1e-4f, "Waist bridge preserved after release completes");
 
+		// 4. Test UpperBodyReleaseBlender::StartReacquire smooth Vanilla Cast -> GASP Full-Body return
+		//    (leaves lower-body joints 0..1 completely untouched while blending upper-body & waist).
+		std::vector<Math::PoseJoint> castOutgoing(kJoints);
+		std::vector<Math::PoseJoint> gaspTarget(kJoints);
+		Math::QuatYawZ(-0.65f, castOutgoing[2].rot);   // Vanilla cast C_Spine
+		Math::QuatPitchX(-0.95f, castOutgoing[5].rot); // Raised left casting arm
+		Math::QuatYawZ(0.42f, gaspTarget[0].rot);      // Lower-body COM/hips (must stay untouched!)
+		Math::QuatYawZ(0.20f, gaspTarget[2].rot);      // GASP C_Spine target
+		Math::QuatPitchX(0.35f, gaspTarget[5].rot);    // GASP relaxed arm swing target
+		float qLowerOrig[4]{};
+		for (int k = 0; k < 4; ++k) qLowerOrig[k] = gaspTarget[0].rot[k];
+
+		blender.StartReacquire(castOutgoing, 0.16f);
+		Check(blender.IsActive() && blender.IsReacquiring() && !blender.IsReleasing(),
+			"UpperBodyReleaseBlender::StartReacquire enters Reacquire mode");
+
+		auto reacqDisp = gaspTarget;
+		Check(blender.UpdateReacquire(upperIdx, waist, 0.002f, reacqDisp),
+			"UpperBodyReacquire active right after start");
+		Check(QuatAngleErrorRad(reacqDisp[5].rot, castOutgoing[5].rot) < 0.02f,
+			"UpperBodyReacquire continuous at t~0 (upper body starts on live cast pose)");
+		Check(QuatAngleErrorRad(reacqDisp[2].rot, castOutgoing[2].rot) < 0.02f,
+			"UpperBodyReacquire continuous at t~0 (waist starts on live cast pose)");
+		Check(QuatAngleErrorRad(reacqDisp[0].rot, qLowerOrig) < 1e-6f,
+			"UpperBodyReacquire never modifies lower-body bones");
+
+		bool reacqActive = true;
+		for (int i = 0; i < 12; ++i) {
+			reacqDisp = gaspTarget;
+			reacqActive = blender.UpdateReacquire(upperIdx, waist, 0.016f, reacqDisp);
+		}
+		Check(!reacqActive && !blender.IsActive() && !blender.IsReacquiring(),
+			"UpperBodyReacquire finishes cleanly after 160ms");
+		Check(QuatAngleErrorRad(reacqDisp[5].rot, gaspTarget[5].rot) < 1e-4f,
+			"UpperBodyReacquire lands exactly on GASP full-body target");
+		Check(QuatAngleErrorRad(reacqDisp[0].rot, qLowerOrig) < 1e-6f,
+			"Lower-body bones remain 100% untouched after reacquire completes");
+
 		std::printf("  [OK] LowerBodyMask aim preservation (maxErr2Bone=%.2e rad, maxErr1Bone=%.2e rad)\n",
 			maxErr2Bone, maxErr1Bone);
 	}

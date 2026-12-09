@@ -372,15 +372,25 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// Smoothly releases upper-body bones from an outgoing Holstered Full-Body pose back into
-	// Starfield's live weapon-draw / combat upper-body animation over ~120ms so drawing a weapon
-	// mid-stride has zero 1-frame upper-body pop.
+	// Smoothly blends upper-body bones + waist bridge in BOTH directions without disturbing
+	// lower-body motion matching or Foot-Lock IK:
+	//   - Start()         : releases outgoing Holstered Full-Body pose -> live Starfield upper-body
+	//                       animation (weapon draw, Starborn Power cast, AnimObject) over ~90-120ms.
+	//   - StartReacquire(): blends outgoing live Starfield upper-body pose -> incoming GASP Full-Body
+	//                       pose when a Starborn Power cast, AnimObject, or upper-body lease finishes.
 	class UpperBodyReleaseBlender
 	{
 	public:
+		enum class Mode : std::uint8_t
+		{
+			kInactive = 0u,
+			kReleaseToVanilla = 1u,
+			kReacquireToLocomotion = 2u,
+		};
+
 		void Reset() noexcept
 		{
-			_active = false;
+			_mode = Mode::kInactive;
 			_elapsed = 0.0f;
 			_duration = 0.12f;
 		}
@@ -390,14 +400,24 @@ namespace OSF::Locomotion::Animation
 			_srcPose = a_outgoingFullPose;
 			_elapsed = 0.0f;
 			_duration = std::clamp(a_durationSec, 0.04f, 0.35f);
-			_active = !_srcPose.empty();
+			_mode = _srcPose.empty() ? Mode::kInactive : Mode::kReleaseToVanilla;
 		}
 
-		[[nodiscard]] bool IsActive() const noexcept { return _active; }
+		void StartReacquire(const std::vector<Math::PoseJoint>& a_outgoingVanillaPose, float a_durationSec = 0.16f)
+		{
+			_srcPose = a_outgoingVanillaPose;
+			_elapsed = 0.0f;
+			_duration = std::clamp(a_durationSec, 0.04f, 0.35f);
+			_mode = _srcPose.empty() ? Mode::kInactive : Mode::kReacquireToLocomotion;
+		}
 
-		// Advances release timer and writes smoothly blended upper-body joints (toward live vanilla)
-		// AND waist bridge joints C_Spine/C_Spine1 (toward their already-computed preserved rotations)
-		// into `a_ioDisplayedPose`. Returns true while upper-body bones must still be stamped this frame.
+		[[nodiscard]] bool IsActive() const noexcept { return _mode != Mode::kInactive; }
+		[[nodiscard]] bool IsReleasing() const noexcept { return _mode == Mode::kReleaseToVanilla; }
+		[[nodiscard]] bool IsReacquiring() const noexcept { return _mode == Mode::kReacquireToLocomotion; }
+
+		// Advances release timer (GASP -> live vanilla) and writes smoothly blended upper-body joints
+		// AND waist bridge joints (toward their already-computed preserved rotations) into `a_ioDisplayedPose`.
+		// Returns true while upper-body bones must still be stamped this frame.
 		bool UpdateAndBlend(
 			const std::vector<Math::PoseJoint>& a_liveVanillaPose,
 			const std::vector<std::uint16_t>&   a_upperOzzIndices,
@@ -405,7 +425,7 @@ namespace OSF::Locomotion::Animation
 			float                               a_dt,
 			std::vector<Math::PoseJoint>&       a_ioDisplayedPose) noexcept
 		{
-			if (!_active) {
+			if (_mode != Mode::kReleaseToVanilla) {
 				return false;
 			}
 			const std::size_t n = a_ioDisplayedPose.size();
@@ -421,7 +441,7 @@ namespace OSF::Locomotion::Animation
 						a_ioDisplayedPose[idx] = a_liveVanillaPose[idx];
 					}
 				}
-				_active = false;
+				_mode = Mode::kInactive;
 				return false;
 			}
 			const float alpha = Math::QuinticSmoothstep(u);
@@ -439,10 +459,48 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
+		// Advances reacquire timer (live vanilla -> GASP full-body) and slerps upper-body + waist bridge
+		// joints from `_srcPose` into `a_ioDisplayedPose` while leaving lower-body legs & Foot-Lock IK untouched.
+		// Returns true while the blend is still active.
+		bool UpdateReacquire(
+			const std::vector<std::uint16_t>& a_upperOzzIndices,
+			const WaistBridgeIndices&         a_waist,
+			float                             a_dt,
+			std::vector<Math::PoseJoint>&     a_ioDisplayedPose) noexcept
+		{
+			if (_mode != Mode::kReacquireToLocomotion) {
+				return false;
+			}
+			const std::size_t n = a_ioDisplayedPose.size();
+			if (_srcPose.size() != n) {
+				Reset();
+				return false;
+			}
+			_elapsed += std::clamp(a_dt, 0.0f, 0.1f);
+			const float u = std::clamp(_elapsed / std::max(0.01f, _duration), 0.0f, 1.0f);
+			if (u >= 0.9999f) {
+				_mode = Mode::kInactive;
+				return false;
+			}
+			const float alpha = Math::QuinticSmoothstep(u);
+			for (std::uint16_t idx : a_upperOzzIndices) {
+				if (idx >= n) continue;
+				Math::QuatSlerp(_srcPose[idx].rot, a_ioDisplayedPose[idx].rot, alpha, a_ioDisplayedPose[idx].rot);
+			}
+			const int bridgeIdx[] = { a_waist.spine0, a_waist.spine1, a_waist.spine2, a_waist.chest, a_waist.waist };
+			for (int bi : bridgeIdx) {
+				if (bi >= 0 && static_cast<std::size_t>(bi) < n) {
+					const auto si = static_cast<std::size_t>(bi);
+					Math::QuatSlerp(_srcPose[si].rot, a_ioDisplayedPose[si].rot, alpha, a_ioDisplayedPose[si].rot);
+				}
+			}
+			return true;
+		}
+
 	private:
 		std::vector<Math::PoseJoint> _srcPose;
 		float                        _elapsed = 0.0f;
 		float                        _duration = 0.12f;
-		bool                         _active = false;
+		Mode                         _mode = Mode::kInactive;
 	};
 }

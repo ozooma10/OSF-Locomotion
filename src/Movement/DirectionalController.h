@@ -49,6 +49,10 @@ namespace OSF::Locomotion::Movement
 		// Updates live player sneak/crouch stance (from Starfield's bIsSneaking graph variable)
 		// so SmoothMover caps crouch velocity cleanly to match GASP Crouch locomotion clips.
 		void SetSneaking(bool a_sneaking) noexcept;
+		// Enables temporary camera-crosshair aim-facing & 8-way strafe SmoothMover during holstered
+		// aimed Starborn Power casts (CastTargetStart -> SpellFireLeftHand + follow-through) without
+		// disarming ThirdPersonState or bUseScreenSpaceMovement.
+		void SetPowerTargetAimActive(bool a_active) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;

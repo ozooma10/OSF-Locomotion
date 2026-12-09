@@ -406,6 +406,8 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString pairedLead{ "bPairedLead" };
 			RE::BSFixedString animObjActive{ "AnimObjActive" };
 			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
+			RE::BSFixedString leftHandCasting{ "bLeftHandCasting" };
+			RE::BSFixedString rightHandCasting{ "bRightHandCasting" };
 			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
 			RE::BSFixedString syncActorStance{ "iSyncActorStance" };
 			RE::BSFixedString isGunDown{ "iIsGunDown" };
@@ -660,6 +662,7 @@ namespace OSF::Locomotion::Telemetry
 			bool isFurnitureExit = false;
 			bool isPairedAnim = false;
 			bool animObjActive = false;
+			bool gvIsCasting = false;
 			Animation::WeaponLoweredInput gunPosture{};
 			gunPosture.weaponState = weaponState;
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
@@ -747,6 +750,9 @@ namespace OSF::Locomotion::Telemetry
 				if (readFlag(vars.animObjActive) || readFlag(vars.hasAnimObjVisible)) {
 					animObjActive = true;
 				}
+				if (readFlag(vars.leftHandCasting) || readFlag(vars.rightHandCasting)) {
+					gvIsCasting = true;
+				}
 				if (weaponState != 0u) {
 					if (holder->GetGraphVariableImplInt(vars.isSighted, iv) && iv != 0) {
 						gunPosture.isSighted = true;
@@ -768,6 +774,8 @@ namespace OSF::Locomotion::Telemetry
 			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
 			const bool isSliding = footAudio.IsCombatSlideActive() || gvIsSliding;
 			const bool isGravDashing = footAudio.IsGravDashActive();
+			const bool isPowerCasting = !isGravDashing && (gvIsCasting || footAudio.IsPowerCastingActive());
+			const bool isPowerTargetAim = isPowerCasting && footAudio.IsPowerTargetAimActive();
 			if (hasSyncJumpState && syncJumpState == 0 && !isInAir && footAudio.IsExternalGlideActive()) {
 				footAudio.ClearExternalGlide();
 			}
@@ -829,6 +837,7 @@ namespace OSF::Locomotion::Telemetry
 				if (isBleedingOut)                                    a_bb.extFlags2 |= kOSFBBExt2_BleedingOut;
 				if (animObjActive)                                    a_bb.extFlags2 |= kOSFBBExt2_AnimObjActive;
 				if ((a_leaseMask & kOSFLease_YieldFullBodyPose) != 0u) a_bb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
+				if (isPowerCasting || isGravDashing)                  a_bb.extFlags2 |= kOSFBBExt2_PowerCasting;
 			};
 
 			// Stage 50 (ActionOverride): runs BEFORE LocomotionDriver so full-body Parkour / Dodge
@@ -899,6 +908,8 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isBleedingOut = isBleedingOut;
 				ctx.isStaggered = isStaggered;
 				ctx.animObjActive = animObjActive;
+				ctx.isPowerCasting = isPowerCasting;
+				ctx.isPowerTargetAim = isPowerTargetAim;
 				ctx.isScannerOpen = scannerOpen;
 				ctx.isWearingSpacesuit = wearingSpacesuit;
 				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;

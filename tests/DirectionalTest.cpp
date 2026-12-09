@@ -1071,7 +1071,38 @@ namespace
 		auto p1 = guard.Update({ .nowSec = 12.00, .pairedAnim = true, .holdSec = 0.20 });
 		Check(p1.fullBodyActionHeld, "PairedAnim (bPairedLead) triggers fullBodyActionHeld");
 		auto pJump = guard.Update({ .nowSec = 30.00, .pairedAnim = false, .holdSec = 0.20 });
-		Check(!pJump.fullBodyActionHeld && !pJump.animObjHeld, "Large time jump resets hysteresis timers cleanly");
+		Check(!pJump.fullBodyActionHeld && !pJump.animObjHeld && !pJump.powerCastHeld, "Large time jump resets hysteresis timers cleanly");
+
+		// 3. Starborn Power cast hysteresis (120ms debounce, independent of animObj & fullBodyAction).
+		auto c1 = guard.Update({ .nowSec = 31.00, .powerCastActive = true, .powerCastHoldSec = 0.12 });
+		Check(c1.powerCastHeld && !c1.animObjHeld && !c1.fullBodyActionHeld,
+			"Starborn powerCastActive triggers powerCastHeld without tripping animObj/fullBodyAction");
+		auto c2 = guard.Update({ .nowSec = 31.06, .powerCastActive = false, .powerCastHoldSec = 0.12 });
+		Check(c2.powerCastHeld, "Brief 60ms powerCast gap stays held inside 120ms hysteresis window");
+		auto c3 = guard.Update({ .nowSec = 31.14, .powerCastActive = false, .powerCastHoldSec = 0.12 });
+		Check(!c3.powerCastHeld, "Starborn powerCastHeld releases cleanly after 120ms");
+
+		// 4. Aimed Starborn Power (CastTarget) crosshair yaw steering (smooth, overshoot-free, converges <= 350ms).
+		Check(std::abs(ComputeTargetCastAimYawVel(1.20f, 1.205f, 1.0f / 60.0f)) < 1e-6f,
+			"ComputeTargetCastAimYawVel returns 0 inside deadband");
+		float heading = 3.14159265f;  // Facing South (180 deg opposite camera facing North)
+		const float camYaw = 0.0f;
+		const float dt = 1.0f / 60.0f;
+		bool overshot = false;
+		float prevAbsErr = std::abs(WrapPi(camYaw - heading));
+		for (int i = 0; i < 24; ++i) {  // 400ms
+			const float w = ComputeTargetCastAimYawVel(camYaw, heading, dt, 13.5f);
+			Check(std::abs(w) <= 13.501f, "ComputeTargetCastAimYawVel respects max angular velocity clamp");
+			heading = Wrap2Pi(heading + w * dt);
+			const float curAbsErr = std::abs(WrapPi(camYaw - heading));
+			if (curAbsErr > prevAbsErr + 1e-4f) {
+				overshot = true;
+			}
+			prevAbsErr = curAbsErr;
+		}
+		Check(!overshot, "ComputeTargetCastAimYawVel converges monotonically with zero overshoot");
+		Check(std::abs(WrapPi(camYaw - heading)) < 0.08f,
+			"ComputeTargetCastAimYawVel aligns even a 180-deg turnaround onto crosshair within 400ms");
 	}
 
 	void TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson()

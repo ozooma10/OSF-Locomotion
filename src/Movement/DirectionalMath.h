@@ -179,6 +179,30 @@ namespace OSF::Locomotion::Movement
 		return a_vanillaAngVelZ + std::copysign(catchUpMag, rawYawErr);
 	}
 
+	// Computes smooth, overshoot-free angular yaw velocity (rad/s, CW positive) to turn
+	// a holstered 360-deg player smoothly toward the camera crosshair when casting an aimed
+	// Starborn Power (CastTargetStart -> SpellFireLeftHand + follow-through), without touching
+	// ThirdPersonState or bUseScreenSpaceMovement.
+	[[nodiscard]] inline float ComputeTargetCastAimYawVel(
+		float a_camWorldYawRad,
+		float a_actorHeadingRad,
+		float a_dt,
+		float a_maxYawRateRadS = 13.5f) noexcept
+	{
+		if (!std::isfinite(a_camWorldYawRad) || !std::isfinite(a_actorHeadingRad) ||
+		    !std::isfinite(a_dt) || a_dt <= 1e-4f) {
+			return 0.0f;
+		}
+		const float err = WrapPi(a_camWorldYawRad - a_actorHeadingRad);
+		if (std::abs(err) <= 0.01f) {
+			return 0.0f;
+		}
+		const float maxRate = std::isfinite(a_maxYawRateRadS) ? std::clamp(a_maxYawRateRadS, 1.0f, 18.0f) : 13.5f;
+		const float noOvershoot = std::abs(err) / std::max(a_dt, 0.004f);
+		const float rate = std::min({ std::abs(err) * 14.0f, maxRate, noOvershoot });
+		return std::copysign(rate, err);
+	}
+
 	// Computes angular yaw velocity (rad/s, CW positive) for an external Character Bus
 	// movement drive (kOSFMoveDrive_YawRate or kOSFMoveDrive_TargetHeading).
 	[[nodiscard]] inline bool ComputeExternalDriveAngVelZ(
@@ -398,22 +422,26 @@ namespace OSF::Locomotion::Movement
 		{
 			double nowSec = 0.0;
 			bool   animObjActive = false;
+			bool   powerCastActive = false;
 			bool   furnitureExit = false;
 			bool   pairedAnim = false;
 			bool   staggered = false;
 			bool   bleedingOut = false;
 			double holdSec = 0.20;
+			double powerCastHoldSec = 0.12;
 		};
 
 		struct Output
 		{
 			bool animObjHeld = false;
+			bool powerCastHeld = false;
 			bool fullBodyActionHeld = false;
 		};
 
 		void Reset() noexcept
 		{
 			_animObjHoldUntil = -1.0;
+			_powerCastHoldUntil = -1.0;
 			_fullBodyHoldUntil = -1.0;
 			_lastNowSec = -1.0;
 		}
@@ -421,6 +449,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] Output Update(const Input& a_in) noexcept
 		{
 			const double hold = std::clamp(a_in.holdSec, 0.0, 1.0);
+			const double castHold = std::clamp(a_in.powerCastHoldSec, 0.0, 1.0);
 			if (_lastNowSec >= 0.0 && (a_in.nowSec < _lastNowSec - 0.05 || a_in.nowSec - _lastNowSec > 10.0)) {
 				Reset();
 			}
@@ -429,18 +458,23 @@ namespace OSF::Locomotion::Movement
 			if (a_in.animObjActive) {
 				_animObjHoldUntil = a_in.nowSec + hold;
 			}
+			if (a_in.powerCastActive) {
+				_powerCastHoldUntil = a_in.nowSec + castHold;
+			}
 			const bool fullBodyNow = a_in.furnitureExit || a_in.pairedAnim || a_in.staggered || a_in.bleedingOut;
 			if (fullBodyNow) {
 				_fullBodyHoldUntil = a_in.nowSec + hold;
 			}
 			return {
 				.animObjHeld = a_in.animObjActive || (_animObjHoldUntil > 0.0 && a_in.nowSec < _animObjHoldUntil),
+				.powerCastHeld = a_in.powerCastActive || (_powerCastHoldUntil > 0.0 && a_in.nowSec < _powerCastHoldUntil),
 				.fullBodyActionHeld = fullBodyNow || (_fullBodyHoldUntil > 0.0 && a_in.nowSec < _fullBodyHoldUntil),
 			};
 		}
 
 	private:
 		double _animObjHoldUntil = -1.0;
+		double _powerCastHoldUntil = -1.0;
 		double _fullBodyHoldUntil = -1.0;
 		double _lastNowSec = -1.0;
 	};

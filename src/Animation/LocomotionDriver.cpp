@@ -1107,6 +1107,7 @@ namespace OSF::Locomotion::Animation
 			if (a_ctx.isStaggered) return "staggered";
 			if (curInteractYield.fullBodyActionHeld) return "interactionHold";
 			if (curInteractYield.animObjHeld) return "animObjStationary";
+			if (curInteractYield.powerCastHeld) return "powerCastStationary";
 			if (a_ctx.weaponState == 0 && a_ctx.input.drawHeld) return "drawKey";
 			if (a_ctx.osfBlocksLocomotion) return "osfScene";
 			if ((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) return "externalFullBodyLease";
@@ -1130,6 +1131,7 @@ namespace OSF::Locomotion::Animation
 		{
 			if (mode == DriveMode::kInactive) return "vanilla";
 			if ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) return "external_lease";
+			if (curInteractYield.powerCastHeld) return "powerCast_vanilla";
 			if (curInteractYield.animObjHeld) return "animObj_vanilla";
 			if (a_lowerBodyOnly) return "weapon_vanilla";
 			if (mode == DriveMode::kReleasing) return "releasing";
@@ -1302,7 +1304,8 @@ namespace OSF::Locomotion::Animation
 				inertializer.Update(livePose, a_dt, displayedPose);
 				const bool stampUpper = (releaseBankMode != BankMode::kCombatLowerBody) &&
 				                        ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u) &&
-				                        !curInteractYield.animObjHeld;
+				                        !curInteractYield.animObjHeld &&
+				                        !curInteractYield.powerCastHeld;
 				const bool stampHeadNeck = !yieldHeadNeck;
 				if (!stampUpper) {
 					ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
@@ -2689,17 +2692,22 @@ namespace OSF::Locomotion::Animation
 			}
 #endif
 
-			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease) Exact Aim Preservation
-			// (C_Spine + C_Spine1) & Upper-Body Release Fade.
-			// Also yield upper body automatically whenever Starfield has an active AnimObject
-			// (e.g. Player Helmet Animation, Player Aid Animations, Eat & Drink, handheld props)
-			// so GASP legs stay fluid while upper-body action mods play natively!
-			const bool externalUpperYield = ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) ||
-			                                curInteractYield.animObjHeld;
+			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease / Starborn Power / AnimObject)
+			// Exact Aim Preservation (C_Spine..C_Chest) & Bidirectional Upper-Body Smooth Blending.
+			// Yield upper body automatically whenever Starfield plays an AnimObject (helmet/aid/food/prop)
+			// OR a Starborn Power cast (bLeftHandCasting / CastSelf / CastTarget) so GASP legs stay fluid
+			// underneath while Starfield's native cast animation plays cleanly on the upper body!
+			const bool leaseYieldUpper = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
+			const bool externalUpperYield = leaseYieldUpper ||
+			                                curInteractYield.animObjHeld ||
+			                                curInteractYield.powerCastHeld;
 			const bool externalHeadNeckYield = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			bool stampUpperBody = !a_lowerBodyOnly && !externalUpperYield;
 			if (a_lowerBodyOnly || externalUpperYield) {
-				const bool releasingUpper = a_lowerBodyOnly && !externalUpperYield && upperBodyRelease.IsActive();
+				if (upperBodyRelease.IsReacquiring()) {
+					upperBodyRelease.Reset();
+				}
+				const bool releasingUpper = !leaseYieldUpper && upperBodyRelease.IsReleasing();
 				if (releasingUpper) {
 					CaptureLivePose(a_localBuf);
 				} else {
@@ -2723,6 +2731,10 @@ namespace OSF::Locomotion::Animation
 							: (waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)"));
 				}
 #endif
+			} else if (upperBodyRelease.IsReacquiring()) {
+				(void)upperBodyRelease.UpdateReacquire(binding.upperOnlyOzzIndices, waistBridge, a_dt, displayedPose);
+			} else if (upperBodyRelease.IsReleasing()) {
+				upperBodyRelease.Reset();
 			}
 
 			const auto& recordIndices = stampUpperBody ? binding.drivenOzzIndices : binding.lowerAndWaistOzzIndices;
@@ -3144,6 +3156,7 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetSmoothMoverAllowed(false);
 		dirCtrl.SetCombatSmoothMoverAllowed(false);
 		dirCtrl.SetNativeMovementOverride(false);
+		dirCtrl.SetPowerTargetAimActive(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
 		_impl->turnPhase.Reset();
@@ -3244,6 +3257,7 @@ namespace OSF::Locomotion::Animation
 				dirCtrl.SetSmoothMoverAllowed(false);
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
+				dirCtrl.SetPowerTargetAimActive(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -3268,11 +3282,13 @@ namespace OSF::Locomotion::Animation
 			const auto interactYield = _impl->interactionGuard.Update({
 				.nowSec = a_ctx.nowSec,
 				.animObjActive = a_ctx.animObjActive,
+				.powerCastActive = a_ctx.isPowerCasting,
 				.furnitureExit = a_ctx.isFurnitureExit,
 				.pairedAnim = a_ctx.isPairedAnim,
 				.staggered = a_ctx.isStaggered,
 				.bleedingOut = a_ctx.isBleedingOut,
 				.holdSec = 0.20,
+				.powerCastHoldSec = 0.12,
 			});
 			_impl->curInteractYield = interactYield;
 
@@ -3280,6 +3296,14 @@ namespace OSF::Locomotion::Animation
 			const bool stationaryAnimObj = interactYield.animObjHeld &&
 			                               (rawMoveMag <= 0.08f) &&
 			                               (_impl->trajectory.SmoothedSpeedXY() < 0.25f);
+			// Player_Melee.agx (holstered) plays CastSelf/CastTarget full-body when Standing and
+			// UpperBody_BoneWeights-masked when moving. Yield full-body when holstered & stationary
+			// (covers full-body cast stances & Moon Form), while keeping combat lower-body legs steady
+			// when weapon-drawn (where GunActions/MeleeActions always layer casts on the upper body).
+			const bool stationaryPowerCast = (a_ctx.weaponState == 0) &&
+			                                 interactYield.powerCastHeld &&
+			                                 (rawMoveMag <= 0.08f) &&
+			                                 (_impl->trajectory.SmoothedSpeedXY() < 0.25f);
 			const bool leaseYieldMovement = (a_ctx.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
 			const bool leaseYieldFullBody = (a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
 			const bool leaseYieldAirborne = (a_ctx.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
@@ -3291,17 +3315,20 @@ namespace OSF::Locomotion::Animation
 				!a_ctx.isSittingOrSleeping &&
 				!interactYield.fullBodyActionHeld &&
 				!stationaryAnimObj &&
+				!stationaryPowerCast &&
 				!a_ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody;
 			const bool wantsHolstered = baseCommon && (a_ctx.weaponState == 0) && !a_ctx.input.drawHeld;
 			const bool wantsCombat = baseCommon && feelCfg.enableCombatLocomotion &&
 			                         (a_ctx.weaponState != 0) && _impl->combatBank.loaded;
+			const bool forceHolsteredTargetStrafe =
+				wantsHolstered && a_ctx.isPowerTargetAim && interactYield.powerCastHeld && _impl->combatBank.loaded;
 			BankMode targetBankMode = BankMode::kNone;
 			if (wantsCombat) {
 				targetBankMode = BankMode::kCombatLowerBody;
 			} else if (wantsHolstered) {
 				const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
-					dirCtrl.IsEnabled(),
+					dirCtrl.IsEnabled() && !forceHolsteredTargetStrafe,
 					_impl->combatBank.loaded);
 				if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
 					targetBankMode = BankMode::kHolsteredFullBody;
@@ -3311,6 +3338,8 @@ namespace OSF::Locomotion::Animation
 			}
 			const bool combatMode = IsStrafeBankMode(targetBankMode);
 			const bool lowerBodyOnly = (targetBankMode == BankMode::kCombatLowerBody);
+			const DriveMode prevMode = _impl->mode;
+			const bool prevStampedUpper = _impl->lastStampedUpperBody;
 
 			// Handle seamless Full-Body Holstered <-> Camera-Facing Holstered Strafe <-> Lower-Body Combat bank switches.
 			if (targetBankMode != BankMode::kNone && targetBankMode != _impl->activeBankMode) {
@@ -3360,9 +3389,19 @@ namespace OSF::Locomotion::Animation
 				           IsFullBodyBankMode(_impl->activeBankMode) &&
 				           IsFullBodyBankMode(targetBankMode)) {
 					// Switching live between 360-deg full-body and camera-facing 8-way strafe full-body
-					// (e.g. toggling 360 movement off):
-					// inertialize the full displayed pose cleanly with 0 pop!
-					_impl->inertializer.SeedDisplayed(_impl->displayedPose);
+					// (e.g. toggling 360 movement off OR entering/exiting holstered CastTarget aim-strafe):
+					// preserve composite on-screen pose when upper body was yielded to vanilla (Cast/AnimObj)!
+					if (!prevStampedUpper) {
+						_impl->CaptureLivePose(localBuf);
+						for (std::uint16_t idx : _impl->binding.lowerAndWaistOzzIndices) {
+							if (idx < _impl->livePose.size() && idx < _impl->displayedPose.size()) {
+								_impl->livePose[idx] = _impl->displayedPose[idx];
+							}
+						}
+						_impl->inertializer.SeedDisplayed(_impl->livePose);
+					} else {
+						_impl->inertializer.SeedDisplayed(_impl->displayedPose);
+					}
 					_impl->stackInertializer.Reset();
 					_impl->upperBodyRelease.Reset();
 					_impl->blendStack.Reset();
@@ -3394,6 +3433,21 @@ namespace OSF::Locomotion::Animation
 				_impl->prevStrafeReversal = false;
 				_impl->prevStrafeCut90 = false;
 				_impl->standTurnStalled = false;
+			}
+
+			// Start smooth upper-body transitions BEFORE SelectAndSampleClips overwrites displayedPose:
+			//   - Entering Starborn Power cast / AnimObj upper-body yield while active in full-body -> 90ms fade out.
+			//   - Exiting upper-body yield back into full-body while staying active -> 160ms fade back in.
+			if (targetBankMode != BankMode::kNone && !lowerBodyOnly && prevMode == DriveMode::kActive) {
+				const bool leaseYieldUpperNow = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
+				const bool vanillaUpperYieldNow = interactYield.animObjHeld || interactYield.powerCastHeld;
+				const bool wantsUpperYieldNow = leaseYieldUpperNow || vanillaUpperYieldNow;
+				if (!leaseYieldUpperNow && vanillaUpperYieldNow && prevStampedUpper && !_impl->upperBodyRelease.IsReleasing()) {
+					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.09f);
+				} else if (!wantsUpperYieldNow && !prevStampedUpper && !_impl->upperBodyRelease.IsReacquiring()) {
+					_impl->CaptureLivePose(localBuf);
+					_impl->upperBodyRelease.StartReacquire(_impl->livePose, 0.16f);
+				}
 			}
 
 			const bool inReversalPivot = !combatMode && dirCtrl.InReversalPivot();
@@ -3524,8 +3578,12 @@ namespace OSF::Locomotion::Animation
 			query.slopeState = _impl->UpdateSlopeGrade(a_ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose || combatMode);
 
 			const bool wantsActive = (targetBankMode != BankMode::kNone) && !airStep.shouldYieldToVanilla;
-			const bool holsteredActive = wantsActive && !combatMode;
-			const bool combatActive = wantsActive && combatMode;
+			const bool holsteredSmoothActive =
+				wantsActive &&
+				(targetBankMode == BankMode::kHolsteredFullBody ||
+				 (targetBankMode == BankMode::kHolsteredStrafeFullBody && dirCtrl.IsEnabled()));
+			const bool combatSmoothActive =
+				wantsActive && !holsteredSmoothActive && combatMode;
 			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 			const bool externalMoveYield = leaseYieldMovement || extDriveActive || a_ctx.isGravDashing || a_ctx.isExternalGlide;
 
@@ -3576,11 +3634,26 @@ namespace OSF::Locomotion::Animation
 				a_ctx.isSittingOrSleeping ||
 				interactYield.fullBodyActionHeld ||
 				stationaryAnimObj ||
+				stationaryPowerCast ||
 				a_ctx.osfBlocksLocomotion ||
 				leaseYieldFullBody;
+			const bool allowPowerTargetAim =
+				(a_ctx.weaponState == 0) &&
+				!a_ctx.isFirstPerson &&
+				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
+				!a_ctx.isSittingOrSleeping &&
+				!interactYield.fullBodyActionHeld &&
+				!a_ctx.osfBlocksLocomotion &&
+				!leaseYieldFullBody &&
+				!externalMoveYield &&
+				!airStep.isAirbornePose &&
+				!airStep.shouldYieldToVanilla &&
+				a_ctx.isPowerTargetAim &&
+				interactYield.powerCastHeld;
+			dirCtrl.SetPowerTargetAimActive(allowPowerTargetAim);
 			dirCtrl.SetNativeMovementOverride(realNativeOverride);
-			dirCtrl.SetSmoothMoverAllowed(holsteredActive && !airStep.isAirbornePose && !externalMoveYield);
-			dirCtrl.SetCombatSmoothMoverAllowed(combatActive && !airStep.isAirbornePose && !externalMoveYield);
+			dirCtrl.SetSmoothMoverAllowed(holsteredSmoothActive && !airStep.isAirbornePose && !externalMoveYield);
+			dirCtrl.SetCombatSmoothMoverAllowed(combatSmoothActive && !airStep.isAirbornePose && !externalMoveYield);
 
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);

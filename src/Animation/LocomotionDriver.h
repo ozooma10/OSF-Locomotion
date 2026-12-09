@@ -62,6 +62,8 @@ namespace OSF::Locomotion::Animation
 		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6
 		bool              isStaggered = false;     // bIsStaggered
 		bool              animObjActive = false;   // AnimObjActive != 0 || bHasAnimObjectVisible != 0 (aid/food/helmet/prop PlayIdles)
+		bool              isPowerCasting = false;  // Starborn Power cast active (bLeftHandCasting / CastSelfStart / CastTargetStart -> CastEnd)
+		bool              isPowerTargetAim = false;// Aimed Starborn Power cast windup+fire window (CastTargetStart -> SpellFireLeftHand + follow-through)
 		bool              isScannerOpen = false;   // MonocleMenu / ControlMap kMonocle active
 		bool              isWearingSpacesuit = false;
 		bool              osfBlocksLocomotion = false;

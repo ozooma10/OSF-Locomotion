@@ -70,6 +70,11 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString gravDashShort{ "GravDashStart_Short" };
 			RE::BSFixedString gravDashMedium{ "GravDashStart_Medium" };
 			RE::BSFixedString gravDashLong{ "GravDashStart_Long" };
+			RE::BSFixedString castSelfStart{ "CastSelfStart" };
+			RE::BSFixedString castTargetStart{ "CastTargetStart" };
+			RE::BSFixedString beginCastLeft{ "BeginCastLeft" };
+			RE::BSFixedString spellFireLeftHand{ "SpellFireLeftHand" };
+			RE::BSFixedString castEnd{ "CastEnd" };
 			RE::BSFixedString orlGlideOn{ "ORLFlightGlideOn" };
 			RE::BSFixedString orlGlideOff{ "ORLFlightGlideOff" };
 			RE::BSFixedString empty{ "" };
@@ -126,6 +131,9 @@ namespace OSF::Locomotion::Audio
 		std::atomic_bool           g_locomotionActive{ false };
 		std::atomic<std::uint64_t> g_slideActiveUntilNs{ 0 };
 		std::atomic<std::uint64_t> g_gravDashActiveUntilNs{ 0 };
+		std::atomic<std::uint64_t> g_powerCastActiveUntilNs{ 0 };
+		std::atomic<std::uint64_t> g_powerTargetAimUntilNs{ 0 };
+		std::atomic_bool           g_powerTargetAimPendingFire{ false };
 		std::atomic_bool           g_externalGlideActive{ false };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
@@ -157,19 +165,61 @@ namespace OSF::Locomotion::Audio
 			}
 			if (a_tag == g_cachedTags->gravDashShort) {
 				g_gravDashActiveUntilNs.store(NowSteadyNs() + 550'000'000ull, std::memory_order_relaxed);
+				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
 					REX::INFO("[Compat] Observed GravDashStart_Short ({}) -> yielding locomotion (550ms)", a_source);
 				}
 			} else if (a_tag == g_cachedTags->gravDashMedium) {
 				g_gravDashActiveUntilNs.store(NowSteadyNs() + 700'000'000ull, std::memory_order_relaxed);
+				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
 					REX::INFO("[Compat] Observed GravDashStart_Medium ({}) -> yielding locomotion (700ms)", a_source);
 				}
 			} else if (a_tag == g_cachedTags->gravDashLong) {
 				g_gravDashActiveUntilNs.store(NowSteadyNs() + 850'000'000ull, std::memory_order_relaxed);
+				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
 					REX::INFO("[Compat] Observed GravDashStart_Long ({}) -> yielding locomotion (850ms)", a_source);
 				}
+			} else if (a_tag == g_cachedTags->castSelfStart) {
+				// Arm short 350ms startup latch for 0-frame reaction before graph eval sets bLeftHandCasting
+				// / emits BeginCastLeft; expires harmlessly if blocked by stagger/mantle/insufficient power.
+				g_powerCastActiveUntilNs.store(NowSteadyNs() + 350'000'000ull, std::memory_order_relaxed);
+				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed CastSelfStart ({}) -> yielding upper-body/stationary pose for Starborn power", a_source);
+				}
+			} else if (a_tag == g_cachedTags->castTargetStart) {
+				const auto now = NowSteadyNs();
+				g_powerCastActiveUntilNs.store(now + 350'000'000ull, std::memory_order_relaxed);
+				g_powerTargetAimPendingFire.store(true, std::memory_order_release);
+				g_powerTargetAimUntilNs.store(now + 750'000'000ull, std::memory_order_relaxed);
+				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed CastTargetStart ({}) -> yielding upper-body/stationary pose + aim-facing for Starborn power", a_source);
+				}
+			} else if (a_tag == g_cachedTags->beginCastLeft) {
+				// Confirmed entry into MeleeActions/GunActions CastSelf or CastTarget node.
+				// Hold until CastEnd (with 2200ms safety ceiling; bLeftHandCasting also tracks live clip duration).
+				const auto now = NowSteadyNs();
+				g_powerCastActiveUntilNs.store(now + 2'200'000'000ull, std::memory_order_relaxed);
+				if (g_powerTargetAimPendingFire.load(std::memory_order_acquire)) {
+					// Extend target-aim ceiling under Phased Time slow-mo until SpellFireLeftHand fires.
+					g_powerTargetAimUntilNs.store(now + 1'800'000'000ull, std::memory_order_relaxed);
+				}
+			} else if (a_tag == g_cachedTags->spellFireLeftHand) {
+				if (g_powerTargetAimPendingFire.exchange(false, std::memory_order_acq_rel)) {
+					// Keep crosshair facing for ~400ms follow-through after launch, then restore 360 mobility.
+					g_powerTargetAimUntilNs.store(NowSteadyNs() + 400'000'000ull, std::memory_order_relaxed);
+				}
+			} else if (a_tag == g_cachedTags->castEnd) {
+				// Cleared on CastSelf / CastTarget / GravDash exit; leaves GravDash momentum window untouched.
+				g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
+				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 			} else if (a_tag == g_cachedTags->orlGlideOn) {
 				g_externalGlideActive.store(true, std::memory_order_release);
 				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
@@ -257,6 +307,11 @@ namespace OSF::Locomotion::Audio
 					} else if (evt->tag == g_cachedTags->gravDashShort ||
 					           evt->tag == g_cachedTags->gravDashMedium ||
 					           evt->tag == g_cachedTags->gravDashLong ||
+					           evt->tag == g_cachedTags->castSelfStart ||
+					           evt->tag == g_cachedTags->castTargetStart ||
+					           evt->tag == g_cachedTags->beginCastLeft ||
+					           evt->tag == g_cachedTags->spellFireLeftHand ||
+					           evt->tag == g_cachedTags->castEnd ||
 					           evt->tag == g_cachedTags->orlGlideOn ||
 					           evt->tag == g_cachedTags->orlGlideOff ||
 					           evt->tag == g_cachedTags->jumpLand) {
@@ -455,6 +510,25 @@ namespace OSF::Locomotion::Audio
 		return until != 0ull && NowSteadyNs() < until;
 	}
 
+	bool FootstepAudioBridge::IsPowerCastingActive() const noexcept
+	{
+		const auto until = g_powerCastActiveUntilNs.load(std::memory_order_relaxed);
+		return until != 0ull && NowSteadyNs() < until;
+	}
+
+	bool FootstepAudioBridge::IsPowerTargetAimActive() const noexcept
+	{
+		const auto until = g_powerTargetAimUntilNs.load(std::memory_order_relaxed);
+		return until != 0ull && NowSteadyNs() < until;
+	}
+
+	void FootstepAudioBridge::ClearPowerCastState() noexcept
+	{
+		g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
+		g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+		g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+	}
+
 	bool FootstepAudioBridge::IsExternalGlideActive() const noexcept
 	{
 		return g_externalGlideActive.load(std::memory_order_acquire);
@@ -470,6 +544,9 @@ namespace OSF::Locomotion::Audio
 		g_locomotionActive.store(false, std::memory_order_relaxed);
 		g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_gravDashActiveUntilNs.store(0ull, std::memory_order_relaxed);
+		g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
+		g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+		g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 		g_externalGlideActive.store(false, std::memory_order_release);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
