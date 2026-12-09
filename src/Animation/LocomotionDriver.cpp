@@ -2505,6 +2505,7 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetSmoothMoverAllowed(false);
 		dirCtrl.SetCombatSmoothMoverAllowed(false);
 		dirCtrl.SetNativeMovementOverride(false);
+		dirCtrl.SetAirborneForCamera(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
 		_impl->turnPhase.Reset();
@@ -2583,6 +2584,7 @@ namespace OSF::Locomotion::Animation
 				dirCtrl.SetSmoothMoverAllowed(false);
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
+		dirCtrl.SetAirborneForCamera(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -2838,6 +2840,7 @@ namespace OSF::Locomotion::Animation
 				(curYield == AirborneYieldReason::kBoostPack ||
 				 curYield == AirborneYieldReason::kModdedJetpack ||
 				 curYield == AirborneYieldReason::kGravDash);
+			dirCtrl.SetAirborneForCamera(airStep.isAirbornePose || isThrustNow);
 			const bool wasThrustPrev =
 				(_impl->prevCameraYieldReason == AirborneYieldReason::kBoostPack ||
 				 _impl->prevCameraYieldReason == AirborneYieldReason::kModdedJetpack ||

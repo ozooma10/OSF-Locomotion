@@ -53,7 +53,7 @@ namespace
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | CameraFollow={} (crouch={}, wallEase={} pull={:.1f}, W0={:.0f}/{:.0f}/{:.0f}) | CameraFraming={} (fov={} {:.0f}/{:.0f}d, vk={:#x}) | FootstepBridge={} (vk={:#x})",
+			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | CameraFollow={} (crouch={}, wallEase={} pull={:.1f}, W0={:.0f}/{:.0f}/{:.0f}) | CameraFraming={} (dyn={}, fov={} {:.0f}/{:.0f}d, vk={:#x}) | FootstepBridge={} (vk={:#x})",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -70,6 +70,7 @@ namespace
 				feel.camera.lateralDampingFactor,
 				feel.camera.verticalDampingFactor,
 				OSF::Locomotion::Movement::CameraFramingController::PresetName(feel.cameraFraming.preset),
+				feel.cameraFraming.enableDynamicFraming ? "ON" : "OFF",
 				feel.cameraFraming.overrideFov ? "ON" : "OFF",
 				feel.cameraFraming.worldFovDeg,
 				feel.cameraFraming.aimFovDeg,

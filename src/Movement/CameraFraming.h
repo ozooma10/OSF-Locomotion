@@ -61,6 +61,37 @@ namespace OSF::Locomotion::Movement
 		float               crouchBlendSec = 0.26f;
 		float               crouchDebounceSec = 0.06f;
 
+		// AAA Dynamic Framing Choreography (active whenever CameraFraming != Off):
+		//   1. Speed / Gait / Tactical / Airborne breathing (idle intimacy, sprint FOV kick + pull-back,
+		//      tactical weapon-drawn focus, expansive jump/boostpack open-up).
+		//   2. Pitch-aware look-up / look-down curve (prevents floor/thigh burial when looking up,
+		//      gives clear ledge/stairs visibility when looking down; disabled in ADS).
+		//   3. Corridor / tight-space shoulder tuck (prevents screen-edge clipping & doorway pumping).
+		bool                enableDynamicFraming = true;
+		float               idlePullInM = 0.14f;             // gentle intimacy pull-in at standstill/walk
+		float               sprintArmPullBackM = 0.32f;      // extra pre-collision arm pull-back at full sprint
+		float               sprintFovKickDeg = 5.5f;         // smooth FOV kick on sprint (80 -> 85.5 deg)
+		float               sprintHeightLiftM = 0.04f;       // subtle forward sightline lift while sprinting
+		float               weaponDrawnFovDeltaDeg = -4.0f;  // tactical hip-fire focus tighten (80 -> 76 deg)
+		float               airborneArmPullBackM = 0.34f;    // expansive pull-back while jumping/boostpacking
+		float               airborneFovKickDeg = 3.5f;       // expansive FOV boost while airborne
+		float               airborneHeightLiftM = 0.08f;     // clearer landing-spot sightline mid-air
+		float               maxDynamicFovBoostDeg = 7.5f;    // soft ceiling on combined sprint + airborne FOV boost
+		float               fovDamperW0 = 12.0f;             // silky ~0.32 s critical-damper FOV glides
+
+		float               pitchFramingScale = 1.0f;        // [0..1.5] master multiplier for pitch look-up/down curve
+		float               pitchUpArmShortenM = 0.44f;      // arm pull-in looking steeply up (avoids ground/thigh slam)
+		float               pitchUpHeightLiftM = 0.20f;      // heroic low-angle vertical pivot lift looking up
+		float               pitchUpRightBiasM = 0.07f;       // subtle rule-of-thirds lateral framing looking up
+		float               pitchDownArmExtendM = 0.34f;     // arm pull-back looking down (clears head/backpack)
+		float               pitchDownHeightLiftM = 0.10f;    // gentle vertical overview lift looking down
+
+		float               corridorTuckScale = 1.0f;        // [0..1.5] master multiplier for tight-space shoulder tuck
+		float               corridorStartDistM = 1.70f;      // wall-compressed arm distance where shoulder tuck begins
+		float               corridorFullTuckDistM = 0.95f;   // distance where shoulder tuck reaches max inward tuck
+		float               corridorMaxTuckFrac = 0.58f;     // max shoulder inward tuck fraction in Freecam/Strafe
+		float               corridorAimMaxTuckFrac = 0.22f;  // conservative ADS tuck so helmet never blocks crosshair
+
 		// Smooth C1 transition dynamics (analytical FCriticalDamper + QuinticSmoothstep enable blend).
 		float               enableBlendSec = 0.28f;      // Off <-> Active SmootherStep duration
 		float               styleDamperW0 = 11.0f;       // ~0.35 s critical-damper settle for preset/weapon transitions
@@ -75,6 +106,10 @@ namespace OSF::Locomotion::Movement
 		bool  weaponDrawn = false;       // weaponState != 0 (uses Strafe / Aim framing)
 		bool  isAiming = false;          // ThirdPersonState +0x290 live 3P ADS flag
 		bool  isCrouching = false;       // sneaking && !nativeMovementOverride
+		bool  isSprinting = false;       // ActorState::IsSprinting (bit 8 @ +0xF8)
+		bool  isAirborne = false;        // jump / fall / boostpack / grav-dash airborne state
+		float horizontalSpeedMps = 0.0f; // live smoothed horizontal capsule speed (m/s)
+		float prevWallArmDistM = 0.0f;   // previous frame's collision-resolved 3D arm distance (0 = unknown)
 		bool  isFarCamera = false;       // ThirdPersonState +0x28a (Starfield V-key Far 3P state)
 		float currentZoom = 0.0f;        // ThirdPersonState +0x228 [0.0..2.0]
 		float farDistSettingM = 2.20f;   // fFarCameraDistanceOffset:Camera
@@ -238,9 +273,19 @@ namespace OSF::Locomotion::Movement
 			_rightVel = 0.0f;
 			_heightM = 1.30f;
 			_heightVel = 0.0f;
+			_fovDeg = 80.0f;
+			_fovVel = 0.0f;
 			_crouchAlpha = 0.0f;
 			_crouchDebounceTimer = 0.0f;
 			_debouncedCrouch = false;
+			_idleAlpha = 0.0f;
+			_sprintAlpha = 0.0f;
+			_airAlpha = 0.0f;
+			_corridorTuck = 0.0f;
+			_discreteTransitionTimer = 0.0f;
+			_prevWeaponDrawn = false;
+			_prevAiming = false;
+			_prevEvalPreset = CameraFramingPreset::kMedium;
 			_lastActivePreset = CameraFramingPreset::kMedium;
 			_lastOut = {};
 		}
@@ -251,6 +296,7 @@ namespace OSF::Locomotion::Movement
 			_armVel = 0.0f;
 			_rightVel = 0.0f;
 			_heightVel = 0.0f;
+			_fovVel = 0.0f;
 		}
 
 		[[nodiscard]] CameraFramingOutput Step(
@@ -289,11 +335,20 @@ namespace OSF::Locomotion::Movement
 				_armDist = tgt.armDistM;
 				_rightM = tgt.rightOffsetM;
 				_heightM = tgt.heightM;
-				_armVel = _rightVel = _heightVel = 0.0f;
-				_enableAlpha = wantFraming ? 0.0f : 0.0f;  // always blend smoothly from vanilla on first enable
+				_fovDeg = std::clamp(a_cfg.worldFovDeg, 55.0f, 115.0f);
+				_armVel = _rightVel = _heightVel = _fovVel = 0.0f;
+				_enableAlpha = 0.0f;  // always blend smoothly from vanilla on first enable
 				_debouncedCrouch = wantFraming && a_cfg.enableCrouchOffset && a_in.isCrouching;
 				_crouchAlpha = _debouncedCrouch ? 1.0f : 0.0f;
 				_crouchDebounceTimer = 0.0f;
+				_idleAlpha = 0.0f;
+				_sprintAlpha = 0.0f;
+				_airAlpha = 0.0f;
+				_corridorTuck = 0.0f;
+				_discreteTransitionTimer = 0.0f;
+				_prevWeaponDrawn = a_in.weaponDrawn;
+				_prevAiming = a_in.isAiming;
+				_prevEvalPreset = evalPreset;
 				_initialized = true;
 			}
 
@@ -301,6 +356,17 @@ namespace OSF::Locomotion::Movement
 				CameraFramingOutput held = _lastOut;
 				held.followDampingScale = followScale;
 				return held;
+			}
+
+			// Track discrete stance/preset switches so `transitioning` suppresses wall ease-out false triggers
+			// ONLY during intentional preset/combat/ADS/crouch transitions (never during continuous sprint/pitch!).
+			if (evalPreset != _prevEvalPreset || a_in.weaponDrawn != _prevWeaponDrawn || a_in.isAiming != _prevAiming) {
+				_discreteTransitionTimer = a_in.isAiming ? 0.28f : 0.42f;
+				_prevEvalPreset = evalPreset;
+				_prevWeaponDrawn = a_in.weaponDrawn;
+				_prevAiming = a_in.isAiming;
+			} else if (_discreteTransitionTimer > 0.0f) {
+				_discreteTransitionTimer = std::max(0.0f, _discreteTransitionTimer - dt);
 			}
 
 			// Step QuinticSmoothstep enable/disable blend (Off <-> Active).
@@ -317,10 +383,16 @@ namespace OSF::Locomotion::Movement
 				_armDist = tgt.armDistM;
 				_rightM = tgt.rightOffsetM;
 				_heightM = tgt.heightM;
-				_armVel = _rightVel = _heightVel = 0.0f;
+				_fovDeg = std::clamp(a_cfg.worldFovDeg, 55.0f, 115.0f);
+				_armVel = _rightVel = _heightVel = _fovVel = 0.0f;
 				_debouncedCrouch = false;
 				_crouchAlpha = 0.0f;
 				_crouchDebounceTimer = 0.0f;
+				_idleAlpha = 0.0f;
+				_sprintAlpha = 0.0f;
+				_airAlpha = 0.0f;
+				_corridorTuck = 0.0f;
+				_discreteTransitionTimer = 0.0f;
 				CameraFramingOutput off{};
 				off.followDampingScale = followScale;
 				_lastOut = off;
@@ -346,23 +418,138 @@ namespace OSF::Locomotion::Movement
 			}
 			const float crouchW = Math::QuinticSmoothstep(_crouchAlpha);
 
-			// Apply UE 5.8 CameraRig_CrouchOffset (+40 cm closer, -30 cm Z) to target pose before damping.
-			const float crouchArm = std::max(a_cfg.minArmDistM, tgt.armDistM - a_cfg.crouchPullInM * crouchW);
-			const float crouchHeight = std::max(a_cfg.minHeightM, tgt.heightM - a_cfg.crouchDropM * crouchW);
+			// AAA Dynamic Framing Choreography (speed/sprint/airborne breathing, pitch curve, corridor shoulder tuck).
+			float dynArmDeltaM = 0.0f;
+			float dynHeightDeltaM = 0.0f;
+			float dynRightDeltaM = 0.0f;
+			float dynRightScale = 1.0f;
+			float dynFovDeltaDeg = 0.0f;
+
+			if (a_cfg.enableDynamicFraming) {
+				const float speed = std::isfinite(a_in.horizontalSpeedMps) ? std::max(0.0f, a_in.horizontalSpeedMps) : 0.0f;
+
+				// 1a. Calm Idle / Walk Intimacy (holstered, grounded, standing):
+				//     Slow gentle settle into idle (0.35 s), snappy release on jog launch (0.12 s).
+				const float idleTarget = (!a_in.weaponDrawn && !a_in.isAiming && !a_in.isAirborne && !_debouncedCrouch)
+					? (1.0f - SmoothstepRange(1.60f, 3.30f, speed))
+					: 0.0f;
+				if (prevEnableAlpha <= 1e-4f && wantFraming) {
+					_idleAlpha = idleTarget;
+				} else {
+					const float idleHl = (idleTarget > _idleAlpha) ? 0.35f : 0.12f;
+					_idleAlpha += (idleTarget - _idleAlpha) * Math::ExpAlpha(dt, idleHl);
+					if (_idleAlpha < 1e-4f && idleTarget <= 0.0f) _idleAlpha = 0.0f;
+				}
+
+				// 1b. Sprint Momentum (continuous speed + sprint flag, zero in ADS/crouch):
+				//     Snappy launch kick (0.14 s), lush unhurried settle when dropping back to jog/stop (0.30 s).
+				float sprintTarget = 0.0f;
+				if (!a_in.isAiming && !_debouncedCrouch) {
+					const float speedRamp = SmoothstepRange(4.55f, 6.15f, speed);
+					const float flagRamp = a_in.isSprinting ? (SmoothstepRange(3.40f, 5.20f, speed) * 0.85f) : 0.0f;
+					sprintTarget = std::max(speedRamp, flagRamp);
+				}
+				const float sprintHl = (sprintTarget > _sprintAlpha) ? 0.14f : 0.30f;
+				_sprintAlpha += (sprintTarget - _sprintAlpha) * Math::ExpAlpha(dt, sprintHl);
+				if (_sprintAlpha < 1e-4f && sprintTarget <= 0.0f) _sprintAlpha = 0.0f;
+
+				// 1c. Airborne / Jump / Boostpack Open-Up (zero in ADS):
+				const float airTarget = (a_in.isAirborne && !a_in.isAiming) ? 1.0f : 0.0f;
+				const float airHl = (airTarget > _airAlpha) ? 0.14f : 0.26f;
+				_airAlpha += (airTarget - _airAlpha) * Math::ExpAlpha(dt, airHl);
+				if (_airAlpha < 1e-4f && airTarget <= 0.0f) _airAlpha = 0.0f;
+
+				const float sprintCombatScale = a_in.weaponDrawn ? 0.58f : 1.0f;
+				dynArmDeltaM -= std::max(0.0f, a_cfg.idlePullInM) * _idleAlpha;
+				dynArmDeltaM += std::max(0.0f, a_cfg.sprintArmPullBackM) * _sprintAlpha * sprintCombatScale;
+				dynArmDeltaM += std::max(0.0f, a_cfg.airborneArmPullBackM) * _airAlpha;
+				dynHeightDeltaM += std::max(0.0f, a_cfg.sprintHeightLiftM) * _sprintAlpha * sprintCombatScale;
+				dynHeightDeltaM += std::max(0.0f, a_cfg.airborneHeightLiftM) * _airAlpha;
+
+				// Dynamic FOV choreography: tactical weapon-drawn tighten + soft-capped sprint/airborne boost.
+				const float rawBoostFov =
+					std::max(0.0f, a_cfg.sprintFovKickDeg) * _sprintAlpha * sprintCombatScale +
+					std::max(0.0f, a_cfg.airborneFovKickDeg) * _airAlpha;
+				const float maxBoostFov = std::max(0.0f, a_cfg.maxDynamicFovBoostDeg);
+				const float clampedBoostFov = (maxBoostFov > 1e-3f)
+					? Math::SoftClampKnee(rawBoostFov, maxBoostFov * 0.72f, maxBoostFov)
+					: 0.0f;
+				const float combatFocusFov = (a_in.weaponDrawn && !a_in.isAiming)
+					? (a_cfg.weaponDrawnFovDeltaDeg * (1.0f - 0.55f * _sprintAlpha))
+					: 0.0f;
+				dynFovDeltaDeg = combatFocusFov + clampedBoostFov;
+
+				// 2. Pitch-Aware Look-Up / Look-Down Framing Curve:
+				//    Creation Engine pitch: enginePitchRad < 0 looking UP toward sky; > 0 looking DOWN toward floor.
+				const float pitchScale = std::clamp(a_cfg.pitchFramingScale, 0.0f, 1.5f) *
+					(a_in.isAiming ? 0.0f : (a_in.weaponDrawn ? 0.45f : 1.0f));
+				if (pitchScale > 1e-4f && std::isfinite(a_in.enginePitchRad)) {
+					if (a_in.enginePitchRad < -0.10f) {
+						const float upT = Math::QuinticSmoothstep(
+							std::clamp((-a_in.enginePitchRad - 0.10f) / 0.95f, 0.0f, 1.0f));
+						dynArmDeltaM -= std::max(0.0f, a_cfg.pitchUpArmShortenM) * upT * pitchScale;
+						dynHeightDeltaM += std::max(0.0f, a_cfg.pitchUpHeightLiftM) * upT * pitchScale;
+						dynRightDeltaM += std::max(0.0f, a_cfg.pitchUpRightBiasM) * upT * pitchScale;
+					} else if (a_in.enginePitchRad > 0.10f) {
+						const float downT = Math::QuinticSmoothstep(
+							std::clamp((a_in.enginePitchRad - 0.10f) / 0.95f, 0.0f, 1.0f));
+						dynArmDeltaM += std::max(0.0f, a_cfg.pitchDownArmExtendM) * downT * pitchScale;
+						dynHeightDeltaM += std::max(0.0f, a_cfg.pitchDownHeightLiftM) * downT * pitchScale;
+					}
+				}
+
+				// 3. Tight-Space / Corridor Shoulder Tuck (asymmetric hysteresis prevents doorway pumping!):
+				//    Engages ONLY when Starfield's live wall collision genuinely compresses the arm below
+				//    both our desired arm distance AND corridorStartDistM, so open-air Close preset stays 0% tucked.
+				const float tuckScale = std::clamp(a_cfg.corridorTuckScale, 0.0f, 1.5f);
+				float tuckTarget = 0.0f;
+				if (tuckScale > 1e-4f && std::isfinite(a_in.prevWallArmDistM) && a_in.prevWallArmDistM > 0.25f) {
+					const float wallDeficit = std::max(0.0f, (_armDist - 0.12f) - a_in.prevWallArmDistM);
+					const float deficitT = SmoothstepRange(0.08f, 0.70f, wallDeficit);
+					const float tightT = SmoothstepRange(
+						std::max(a_cfg.corridorFullTuckDistM + 0.15f, a_cfg.corridorStartDistM),
+						std::max(0.55f, a_cfg.corridorFullTuckDistM),
+						a_in.prevWallArmDistM);
+					tuckTarget = std::clamp(deficitT * tightT * tuckScale, 0.0f, 1.0f);
+				}
+				const float tuckHl = (tuckTarget > _corridorTuck) ? 0.09f : 0.32f;
+				_corridorTuck += (tuckTarget - _corridorTuck) * Math::ExpAlpha(dt, tuckHl);
+				if (_corridorTuck < 1e-4f && tuckTarget <= 0.0f) _corridorTuck = 0.0f;
+
+				const float maxTuckFrac = a_in.isAiming
+					? std::clamp(a_cfg.corridorAimMaxTuckFrac, 0.0f, 0.45f)
+					: std::clamp(a_cfg.corridorMaxTuckFrac, 0.0f, 0.80f);
+				dynRightScale = 1.0f - maxTuckFrac * _corridorTuck;
+			} else {
+				_idleAlpha = 0.0f;
+				_sprintAlpha = 0.0f;
+				_airAlpha = 0.0f;
+				_corridorTuck = 0.0f;
+			}
+
+			// Apply UE 5.8 CameraRig_CrouchOffset (+40 cm closer, -30 cm Z) + AAA dynamic deltas before damping.
+			const float desiredArm = std::max(
+				a_cfg.minArmDistM, tgt.armDistM + dynArmDeltaM - a_cfg.crouchPullInM * crouchW);
+			const float desiredHeight = std::max(
+				a_cfg.minHeightM, tgt.heightM + dynHeightDeltaM - a_cfg.crouchDropM * crouchW);
+			const float desiredRight = (tgt.rightOffsetM + dynRightDeltaM) * dynRightScale;
+			const float desiredFov = std::clamp(a_cfg.worldFovDeg + dynFovDeltaDeg, 55.0f, 115.0f);
 
 			// On the very first frame transitioning from Off (prevEnableAlpha == 0) into Active,
 			// snap internal rig target to the requested preset so QuinticSmoothstep(enableAlpha)
 			// performs one single clean S-curve glide from vanilla -> preset (no double-ease!).
 			if (prevEnableAlpha <= 1e-4f && wantFraming) {
-				_armDist = crouchArm;
-				_rightM = tgt.rightOffsetM;
-				_heightM = crouchHeight;
-				_armVel = _rightVel = _heightVel = 0.0f;
+				_armDist = desiredArm;
+				_rightM = desiredRight;
+				_heightM = desiredHeight;
+				_fovDeg = desiredFov;
+				_armVel = _rightVel = _heightVel = _fovVel = 0.0f;
 			} else {
 				const float w0 = a_in.isAiming ? std::max(2.0f, a_cfg.aimDamperW0) : std::max(2.0f, a_cfg.styleDamperW0);
-				StepCriticalDamper(_armDist, _armVel, crouchArm, w0, dt);
-				StepCriticalDamper(_rightM, _rightVel, tgt.rightOffsetM, w0, dt);
-				StepCriticalDamper(_heightM, _heightVel, crouchHeight, w0, dt);
+				StepCriticalDamper(_armDist, _armVel, desiredArm, w0, dt);
+				StepCriticalDamper(_rightM, _rightVel, desiredRight, w0, dt);
+				StepCriticalDamper(_heightM, _heightVel, desiredHeight, w0, dt);
+				StepCriticalDamper(_fovDeg, _fovVel, desiredFov, std::max(4.0f, a_cfg.fovDamperW0), dt);
 			}
 
 			CameraFramingOutput out{};
@@ -370,8 +557,7 @@ namespace OSF::Locomotion::Movement
 			out.followDampingScale = followScale;
 			out.transitioning =
 				(std::abs(_enableAlpha - prevEnableAlpha) > 1e-4f) ||
-				(std::abs(_armDist - crouchArm) > 0.015f) ||
-				(std::abs(_armVel) > 0.12f) ||
+				(_discreteTransitionTimer > 0.0f) ||
 				(crouchW > 1e-3f && crouchW < 0.999f);
 
 			// Compute pre-collision Camera3rd (+0x1f8) & Camera3rdTarget (+0x200) local.translate overrides.
@@ -411,11 +597,12 @@ namespace OSF::Locomotion::Movement
 					std::isfinite(out.tgtX) && std::isfinite(out.tgtY) && std::isfinite(out.tgtZ);
 			}
 
-			// Smoothly blend 3P World FOV from user's vanilla baseline -> GASP 80 deg, and configure Aim FOV 70 deg / 0.20 s.
+			// Smoothly blend 3P World FOV from user's vanilla baseline -> damped dynamic GASP FOV,
+			// and configure Aim FOV 70 deg / 0.20 s.
 			if (a_cfg.overrideFov && std::isfinite(a_in.vanillaWorldFovDeg) &&
 			    a_in.vanillaWorldFovDeg >= 40.0f && a_in.vanillaWorldFovDeg <= 130.0f) {
-				const float targetFov = std::clamp(a_cfg.worldFovDeg, 55.0f, 115.0f);
-				const float targetAimFov = std::clamp(a_cfg.aimFovDeg, 35.0f, targetFov);
+				const float targetFov = std::clamp(_fovDeg, 55.0f, 115.0f);
+				const float targetAimFov = std::clamp(a_cfg.aimFovDeg, 35.0f, std::max(55.0f, a_cfg.worldFovDeg));
 				out.applyFovOverride = true;
 				out.worldFovDeg = a_in.vanillaWorldFovDeg + (targetFov - a_in.vanillaWorldFovDeg) * w;
 				out.aimFovDeg = targetAimFov;
@@ -436,7 +623,27 @@ namespace OSF::Locomotion::Movement
 			return _armDist;
 		}
 
+		[[nodiscard]] float CorridorTuckFactor() const noexcept
+		{
+			return _corridorTuck;
+		}
+
+		[[nodiscard]] float SprintBreathFactor() const noexcept
+		{
+			return _sprintAlpha;
+		}
+
 	private:
+		[[nodiscard]] static float SmoothstepRange(float a_edge0, float a_edge1, float a_x) noexcept
+		{
+			const float denom = a_edge1 - a_edge0;
+			if (std::abs(denom) < 1e-5f) {
+				return (a_x >= a_edge1) ? 1.0f : 0.0f;
+			}
+			const float t = std::clamp((a_x - a_edge0) / denom, 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+
 		static void StepCriticalDamper(float& a_val, float& a_vel, float a_target, float a_w0, float a_dt) noexcept
 		{
 			const float err = a_val - a_target;
@@ -458,9 +665,19 @@ namespace OSF::Locomotion::Movement
 		float               _rightVel = 0.0f;
 		float               _heightM = 1.30f;
 		float               _heightVel = 0.0f;
+		float               _fovDeg = 80.0f;
+		float               _fovVel = 0.0f;
 		float               _crouchAlpha = 0.0f;
 		float               _crouchDebounceTimer = 0.0f;
 		bool                _debouncedCrouch = false;
+		float               _idleAlpha = 0.0f;
+		float               _sprintAlpha = 0.0f;
+		float               _airAlpha = 0.0f;
+		float               _corridorTuck = 0.0f;
+		float               _discreteTransitionTimer = 0.0f;
+		bool                _prevWeaponDrawn = false;
+		bool                _prevAiming = false;
+		CameraFramingPreset _prevEvalPreset = CameraFramingPreset::kMedium;
 		CameraFramingPreset _lastActivePreset = CameraFramingPreset::kMedium;
 		CameraFramingOutput _lastOut{};
 	};

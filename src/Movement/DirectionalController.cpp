@@ -222,6 +222,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_walkMode{ false };
 		std::atomic_bool   g_sprinting{ false };
 		std::atomic_bool   g_sneaking{ false };
+		std::atomic_bool   g_airborneForCamera{ false };
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_committedTurnSign{ 0.0f };
@@ -446,10 +447,12 @@ namespace OSF::Locomotion::Movement
 			}
 
 			bool isSittingOrSleeping = false;
+			bool isSprintingNow = false;
 			bool weaponDrawn = false;
 			if (player) {
 				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
 				const auto  rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
+				isSprintingNow = (((rawState1 >> 8) & 1u) != 0u);
 				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
 				const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
 				weaponDrawn = ((rawWeapon & 0x7u) != 0u);
@@ -560,6 +563,12 @@ namespace OSF::Locomotion::Movement
 					framingIn.weaponDrawn = weaponDrawn;
 					framingIn.isAiming = isAiming;
 					framingIn.isCrouching = camCrouching;
+					framingIn.isSprinting = isSprintingNow;
+					framingIn.isAirborne = g_airborneForCamera.load(std::memory_order_relaxed);
+					framingIn.horizontalSpeedMps = std::hypot(
+						g_velX.load(std::memory_order_relaxed),
+						g_velY.load(std::memory_order_relaxed));
+					framingIn.prevWallArmDistM = g_cameraSpring.EasedArmDistanceM();
 					framingIn.isFarCamera = isFarCamera;
 					framingIn.currentZoom = std::isfinite(currentZoom) ? currentZoom : 0.0f;
 					if (g_farZoomSettingsVerified.load(std::memory_order_relaxed)) {
@@ -602,8 +611,9 @@ namespace OSF::Locomotion::Movement
 							const float engSubY = CameraFramingController::ComputeEngineFarZoomSubtraction(
 								framingIn.isFarCamera, framingIn.currentZoom,
 								framingIn.farDistSettingM, framingIn.pitchZoomScalar, framingIn.enginePitchRad);
-							REX::INFO("[Camera] GASP Framing settled ({}): vanillaCam=({:.2f},{:.2f},{:.2f}) vanillaTgt=({:.2f},{:.2f},{:.2f}) -> gaspCam=({:.2f},{:.2f},{:.2f}) gaspTgt=({:.2f},{:.2f},{:.2f}) effArm={:.2f}m far={} zoom={:.2f} fov={:.1f}->{:.1f}",
+							REX::INFO("[Camera] GASP Framing settled ({}, dyn={}): vanillaCam=({:.2f},{:.2f},{:.2f}) vanillaTgt=({:.2f},{:.2f},{:.2f}) -> gaspCam=({:.2f},{:.2f},{:.2f}) gaspTgt=({:.2f},{:.2f},{:.2f}) effArm={:.2f}m far={} zoom={:.2f} fov={:.1f}->{:.1f}",
 								CameraFramingController::PresetName(g_cachedFeelProfile.cameraFraming.preset),
+								g_cachedFeelProfile.cameraFraming.enableDynamicFraming ? "ON" : "OFF",
 								savedCamNodeLocal.x, savedCamNodeLocal.y, savedCamNodeLocal.z,
 								savedTargetNodeLocal.x, savedTargetNodeLocal.y, savedTargetNodeLocal.z,
 								framingOut.camX, framingOut.camY, framingOut.camZ,
@@ -704,6 +714,7 @@ namespace OSF::Locomotion::Movement
 			if (camRoot && player && !paused) {
 				CameraVec3 dampedPos{};
 				bool applyNudge = false;
+				float landingNodRad = 0.0f;
 				{
 					std::scoped_lock l{ g_stateLock };
 
@@ -748,16 +759,42 @@ namespace OSF::Locomotion::Movement
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
 					             std::isfinite(dampedPos.x) && std::isfinite(dampedPos.y) && std::isfinite(dampedPos.z);
+					if (!weaponDrawn && !isAiming) {
+						landingNodRad = g_cameraSpring.LandingPitchNodRad();
+					}
 				}
 
-				if (applyNudge) {
-					camRoot->local.translate.x = dampedPos.x;
-					camRoot->local.translate.y = dampedPos.y;
-					camRoot->local.translate.z = dampedPos.z;
-					auto* tpTrans = reinterpret_cast<float*>(bytes + kTpTranslationOffset);
-					tpTrans[0] = dampedPos.x;
-					tpTrans[1] = dampedPos.y;
-					tpTrans[2] = dampedPos.z;
+				const bool applyNod = std::isfinite(landingNodRad) && (std::abs(landingNodRad) > 1e-5f);
+				if (applyNudge || applyNod) {
+					if (applyNudge) {
+						camRoot->local.translate.x = dampedPos.x;
+						camRoot->local.translate.y = dampedPos.y;
+						camRoot->local.translate.z = dampedPos.z;
+						auto* tpTrans = reinterpret_cast<float*>(bytes + kTpTranslationOffset);
+						tpTrans[0] = dampedPos.x;
+						tpTrans[1] = dampedPos.y;
+						tpTrans[2] = dampedPos.z;
+					}
+					if (applyNod) {
+						CameraVec3 fwd{
+							camRoot->local.rotate.entry[1].x,
+							camRoot->local.rotate.entry[1].y,
+							camRoot->local.rotate.entry[1].z
+						};
+						CameraVec3 up{
+							camRoot->local.rotate.entry[2].x,
+							camRoot->local.rotate.entry[2].y,
+							camRoot->local.rotate.entry[2].z
+						};
+						if (CameraSpringController::ApplyLocalPitchNod(fwd, up, landingNodRad)) {
+							camRoot->local.rotate.entry[1].x = fwd.x;
+							camRoot->local.rotate.entry[1].y = fwd.y;
+							camRoot->local.rotate.entry[1].z = fwd.z;
+							camRoot->local.rotate.entry[2].x = up.x;
+							camRoot->local.rotate.entry[2].y = up.y;
+							camRoot->local.rotate.entry[2].z = up.z;
+						}
+					}
 					RE::NiUpdateData ud{};
 					ud.delta = 0.0f;
 					ud.flags = 0;
@@ -1342,6 +1379,11 @@ namespace OSF::Locomotion::Movement
 		g_sneaking.store(a_sneaking, std::memory_order_relaxed);
 	}
 
+	void DirectionalController::SetAirborneForCamera(bool a_airborne) noexcept
+	{
+		g_airborneForCamera.store(a_airborne, std::memory_order_relaxed);
+	}
+
 	void DirectionalController::UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept
 	{
 		g_velX.store(a_velX, std::memory_order_relaxed);
@@ -1464,6 +1506,7 @@ namespace OSF::Locomotion::Movement
 		g_walkMode.store(false, std::memory_order_relaxed);
 		g_sprinting.store(false, std::memory_order_relaxed);
 		g_sneaking.store(false, std::memory_order_relaxed);
+		g_airborneForCamera.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);

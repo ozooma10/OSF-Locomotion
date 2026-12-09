@@ -48,6 +48,7 @@ namespace OSF::Locomotion::Config
 		bool                                            cameraFollow = true;
 		bool                                            cameraCrouchOffset = true;
 		bool                                            cameraWallEaseOut = true;
+		bool                                            cameraDynamicFraming = true;
 
 		void SyncTrajectoryFromMover() noexcept
 		{
@@ -229,6 +230,7 @@ namespace OSF::Locomotion::Config
 		bool cameraFollow = true;
 		bool cameraCrouchOffset = true;
 		bool cameraWallEaseOut = true;
+		bool cameraDynamicFraming = true;
 		Movement::CameraFramingPreset cameraFramingPreset = Movement::CameraFramingPreset::kOff;
 		bool cameraFramingFov = true;
 
@@ -312,6 +314,11 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						cameraFramingFov = b;
 					}
+				} else if (a_k == "cameradynamicframing") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						cameraDynamicFraming = b;
+					}
 				} else if (a_k == "cameraframingtogglekey") {
 					std::int32_t vk = 0;
 					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
@@ -329,11 +336,13 @@ namespace OSF::Locomotion::Config
 		prof.cameraFollow = cameraFollow;
 		prof.cameraCrouchOffset = cameraCrouchOffset;
 		prof.cameraWallEaseOut = cameraWallEaseOut;
+		prof.cameraDynamicFraming = cameraDynamicFraming;
 		prof.camera.enableCrouchOffset = cameraCrouchOffset;
 		prof.camera.enableWallEaseOut = cameraWallEaseOut;
 		prof.cameraFraming.preset = cameraFramingPreset;
 		prof.cameraFraming.overrideFov = cameraFramingFov;
 		prof.cameraFraming.enableCrouchOffset = cameraCrouchOffset;
+		prof.cameraFraming.enableDynamicFraming = cameraDynamicFraming;
 
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
@@ -394,6 +403,16 @@ namespace OSF::Locomotion::Config
 				prof.cameraFraming.shoulderOffsetScale = std::clamp(f, 0.0f, 1.60f);
 			} else if (a_k == "cameraframingheightbiasm") {
 				prof.cameraFraming.heightBiasM = std::clamp(f, -0.30f, 0.30f);
+			} else if (a_k == "camerasprintfovkickdeg") {
+				prof.cameraFraming.sprintFovKickDeg = std::clamp(f, 0.0f, 15.0f);
+			} else if (a_k == "camerasprintarmpullm") {
+				prof.cameraFraming.sprintArmPullBackM = std::clamp(f, 0.0f, 0.80f);
+			} else if (a_k == "camerapitchframingscale") {
+				prof.cameraFraming.pitchFramingScale = std::clamp(f, 0.0f, 1.5f);
+			} else if (a_k == "cameracorridortuckscale") {
+				prof.cameraFraming.corridorTuckScale = std::clamp(f, 0.0f, 1.5f);
+			} else if (a_k == "cameralandingpitchnodscale") {
+				prof.camera.landingPitchNodScale = std::clamp(f, 0.0f, 1.5f);
 			} else if (a_k == "leanhalflifesec") {
 				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
 			}

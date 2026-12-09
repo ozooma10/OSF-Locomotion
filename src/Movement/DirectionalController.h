@@ -50,6 +50,8 @@ namespace OSF::Locomotion::Movement
 		// Updates live player sneak/crouch stance (from Starfield's bIsSneaking graph variable)
 		// so SmoothMover caps crouch velocity cleanly to match GASP Crouch locomotion clips.
 		void SetSneaking(bool a_sneaking) noexcept;
+		// Updates live jump/fall/boostpack airborne flag for AAA dynamic airborne camera open-up.
+		void SetAirborneForCamera(bool a_airborne) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;

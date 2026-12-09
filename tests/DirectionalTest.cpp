@@ -851,20 +851,28 @@ namespace
 		// 7. CameraFraming INI parsing, live F11 cycling, and preservation across Smooth <-> Responsive toggles.
 		FeelProfile framingCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nCameraFraming = Far\nCameraFramingFov = false\nCameraFramingToggleKey = 0x7B\n"
+			"[General]\nPreset = Smooth\nCameraFraming = Far\nCameraFramingFov = false\nCameraDynamicFraming = false\nCameraFramingToggleKey = 0x7B\n"
 			"[Tuning]\nCameraDampingFactor = 14.0\nCameraFramingFovDeg = 82.0\nCameraFramingAimFovDeg = 68.0\n"
-			"CameraFramingDistanceScale = 1.10\nCameraFramingShoulderScale = 0.85\nCameraFramingHeightBiasM = 0.08\n",
+			"CameraFramingDistanceScale = 1.10\nCameraFramingShoulderScale = 0.85\nCameraFramingHeightBiasM = 0.08\n"
+			"CameraSprintFovKickDeg = 7.0\nCameraSprintArmPullM = 0.40\nCameraPitchFramingScale = 0.75\n"
+			"CameraCorridorTuckScale = 0.60\nCameraLandingPitchNodScale = 0.50\n",
 			framingCustom), "ParseIniText accepts CameraFraming keys and [Tuning] overrides");
 		Check(framingCustom.cameraFraming.preset == CameraFramingPreset::kFar &&
 		      !framingCustom.cameraFraming.overrideFov &&
+		      !framingCustom.cameraFraming.enableDynamicFraming &&
 		      framingCustom.framingToggleVk == 0x7B &&
 		      Near(framingCustom.camera.forwardDampingFactor, 14.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.worldFovDeg, 82.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.aimFovDeg, 68.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.armDistanceScale, 1.10f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.shoulderOffsetScale, 0.85f, 1e-3f) &&
-		      Near(framingCustom.cameraFraming.heightBiasM, 0.08f, 1e-3f),
-			"CameraFraming INI settings and tuning overrides parse cleanly");
+		      Near(framingCustom.cameraFraming.heightBiasM, 0.08f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.sprintFovKickDeg, 7.0f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.sprintArmPullBackM, 0.40f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.pitchFramingScale, 0.75f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.corridorTuckScale, 0.60f, 1e-3f) &&
+		      Near(framingCustom.camera.landingPitchNodScale, 0.50f, 1e-3f),
+			"CameraFraming & AAA dynamic camera INI settings and tuning overrides parse cleanly");
 
 		rt.SetCameraFraming(CameraFramingPreset::kOff);
 		Check(rt.CycleCameraFraming() == CameraFramingPreset::kMedium, "CycleCameraFraming Off -> Medium");
@@ -883,9 +891,11 @@ namespace
 		constexpr float dt = 1.0f / 60.0f;
 
 		// 1. Opt-in Off mode leaves Starfield framing & FOV 100% untouched.
+		//    Verify exact static UE 5.8 base rig geometry first (dynamic choreography tested separately below).
 		CameraFramingController fc;
 		CameraFramingConfig cfg{};
 		cfg.preset = CameraFramingPreset::kOff;
+		cfg.enableDynamicFraming = false;
 		CameraFramingInput in{};
 		in.canApply = true;
 		in.hasValidNodes = true;
@@ -1184,6 +1194,191 @@ namespace
 			Check(maxOvershootY <= 1e-4f, "Blink whip-glide settles with exact zero forward overshoot");
 		}
 	}
+
+	void TestDynamicAAACameraChoreography()
+	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 60.0f;
+
+		CameraFramingController fc;
+		CameraFramingConfig cfg{};
+		cfg.preset = CameraFramingPreset::kMedium;
+		cfg.enableDynamicFraming = true;
+
+		CameraFramingInput in{};
+		in.canApply = true;
+		in.hasValidNodes = true;
+		in.vanillaCamX = 0.01f;
+		in.vanillaCamY = -1.18f;
+		in.vanillaCamZ = -0.02f;
+		in.vanillaTgtX = 0.56f;
+		in.vanillaTgtY = -0.43f;
+		in.vanillaTgtZ = 1.54f;
+		in.vanillaWorldFovDeg = 90.0f;
+		in.prevWallArmDistM = 2.20f;
+		in.dt = dt;
+
+		// 1. Idle / Walk intimacy (-2.06 m, 80.0 deg) -> Jog exact (-2.20 m, 80.0 deg) -> Sprint momentum (-2.52 m, 85.5 deg).
+		CameraFramingOutput idleOut{};
+		for (int i = 0; i < 60; ++i) idleOut = fc.Step(in, cfg);
+
+		in.horizontalSpeedMps = 4.0f;
+		CameraFramingOutput jogOut{};
+		for (int i = 0; i < 90; ++i) jogOut = fc.Step(in, cfg);
+
+		in.horizontalSpeedMps = 6.35f;
+		in.isSprinting = true;
+		CameraFramingOutput sprAt180ms{}, sprOut{};
+		for (int i = 0; i < 120; ++i) {
+			sprOut = fc.Step(in, cfg);
+			if (i == 10) sprAt180ms = sprOut;
+		}
+		Check(!sprOut.transitioning, "Continuous sprint breathing never raises discrete transitioning flag (keeps WallEaseOut armed)");
+
+		// Verify asymmetric sprint decay: slower unhurried ease-out on stop than fast ramp-in on launch!
+		in.horizontalSpeedMps = 4.0f;
+		in.isSprinting = false;
+		CameraFramingOutput decelAt180ms{};
+		for (int i = 0; i < 11; ++i) decelAt180ms = fc.Step(in, cfg);
+
+		std::printf("  AAA Gait Breathing: Idle=%.2fm Jog=%.2fm(%.1fd) Sprint=%.2fm(%.1fd)\n",
+			idleOut.camY, jogOut.camY, jogOut.worldFovDeg, sprOut.camY, sprOut.worldFovDeg);
+		Check(Near(idleOut.camY, -2.06f, 0.03f) && Near(idleOut.worldFovDeg, 80.0f, 0.1f),
+			"Idle/walk holstered framing eases gently closer (-2.06 m) for cinematic intimacy");
+		Check(Near(jogOut.camY, -2.20f, 0.03f) && Near(jogOut.worldFovDeg, 80.0f, 0.1f),
+			"Jog holstered framing settles at exact UE 5.8 GASP Medium (-2.20 m, 80 deg)");
+		Check(Near(sprOut.camY, -2.52f, 0.04f) && Near(sprOut.worldFovDeg, 85.5f, 0.25f),
+			"Full sprint smoothly pulls boom arm back (-2.52 m) and kicks FOV (+5.5 deg -> 85.5 deg)");
+		Check((sprAt180ms.worldFovDeg - 80.0f) > (85.5f - decelAt180ms.worldFovDeg),
+			"Sprint FOV kick ramps in faster on launch than it settles out on deceleration");
+
+		// 2. Tactical combat focus (weapon drawn narrows FOV 80 -> 76 deg) & Airborne open-up (+0.34 m, +3.5 deg).
+		in.horizontalSpeedMps = 4.0f;
+		in.isSprinting = false;
+		in.weaponDrawn = true;
+		CameraFramingOutput combatOut{};
+		for (int i = 0; i < 90; ++i) combatOut = fc.Step(in, cfg);
+		Check(Near(combatOut.worldFovDeg, 76.0f, 0.2f) && Near(combatOut.camY, -1.80f, 0.03f),
+			"Weapon-drawn Strafe tightens tactical focus FOV (80 -> 76 deg) at -1.80 m arm");
+
+		in.weaponDrawn = false;
+		in.isAirborne = true;
+		CameraFramingOutput airOut{};
+		for (int i = 0; i < 90; ++i) airOut = fc.Step(in, cfg);
+		std::printf("  AAA Tactical & Airborne: CombatFov=%.1fd | Airborne=%.2fm h=%.2fm fov=%.1fd\n",
+			combatOut.worldFovDeg, airOut.camY, airOut.tgtZ, airOut.worldFovDeg);
+		Check(airOut.camY < -2.48f && airOut.tgtZ > 1.35f && airOut.worldFovDeg > 83.0f,
+			"Airborne/boostpack state smoothly opens boom arm (+0.34 m), height (+0.08 m), and FOV (+3.5 deg)");
+
+		// 3. Pitch-aware Look-Up / Look-Down framing curve (disabled cleanly in ADS).
+		in.isAirborne = false;
+		in.horizontalSpeedMps = 4.0f;
+		in.enginePitchRad = -0.95f;  // steep look UP (~-54 deg)
+		CameraFramingOutput lookUpOut{};
+		for (int i = 0; i < 90; ++i) lookUpOut = fc.Step(in, cfg);
+
+		in.enginePitchRad = +0.95f;  // steep look DOWN (~+54 deg)
+		CameraFramingOutput lookDownOut{};
+		for (int i = 0; i < 90; ++i) lookDownOut = fc.Step(in, cfg);
+
+		in.weaponDrawn = true;
+		in.isAiming = true;
+		in.enginePitchRad = -0.95f;
+		CameraFramingOutput aimPitchOut{};
+		for (int i = 0; i < 70; ++i) aimPitchOut = fc.Step(in, cfg);
+
+		std::printf("  AAA Pitch Curve: Up(-54d) arm=%.2fm h=%.2fm right=%.2fm | Down(+54d) arm=%.2fm h=%.2fm | ADS arm=%.2fm\n",
+			lookUpOut.camY, lookUpOut.tgtZ, lookUpOut.tgtX, lookDownOut.camY, lookDownOut.tgtZ, aimPitchOut.camY);
+		Check(lookUpOut.camY > -1.85f && lookUpOut.tgtZ > 1.46f && lookUpOut.tgtX > 0.45f,
+			"Looking steeply UP shortens arm (avoids ground/thigh slam) and raises pivot heroically");
+		Check(lookDownOut.camY < -2.48f && lookDownOut.tgtZ > 1.38f,
+			"Looking steeply DOWN extends arm and raises pivot to clear character head/backpack");
+		Check(Near(aimPitchOut.camY, -1.60f, 0.02f) && Near(aimPitchOut.tgtZ, 1.40f, 0.02f),
+			"ADS suppresses pitch curve completely for rock-steady aiming");
+
+		// 4. Tight-space / Corridor Shoulder Tuck: 0% tuck in open-air Close, smooth inward tuck under wall squeeze,
+		//    asymmetric outward hysteresis prevents doorway pumping, and ADS keeps clear sightline!
+		in.weaponDrawn = false;
+		in.isAiming = false;
+		in.enginePitchRad = 0.0f;
+		cfg.preset = CameraFramingPreset::kClose;
+		in.prevWallArmDistM = 1.65f;  // open air Close preset (no wall squeeze!)
+		CameraFramingOutput closeOpenOut{};
+		for (int i = 0; i < 90; ++i) closeOpenOut = fc.Step(in, cfg);
+		Check(Near(closeOpenOut.tgtX, 0.40f, 0.01f) && fc.CorridorTuckFactor() < 0.02f,
+			"Open-air GASP Close (1.65 m) stays 0% corridor-tucked");
+
+		cfg.preset = CameraFramingPreset::kMedium;
+		in.prevWallArmDistM = 1.02f;  // Havok wall squeezed Medium arm tight in ship corridor!
+		CameraFramingOutput corridorOut{};
+		for (int i = 0; i < 90; ++i) corridorOut = fc.Step(in, cfg);
+		const float tuckedFactor = fc.CorridorTuckFactor();
+
+		// Brief 100 ms doorway gap: slow outward hysteresis keeps shoulder calm instead of pumping!
+		in.prevWallArmDistM = 2.20f;
+		for (int i = 0; i < 6; ++i) (void)fc.Step(in, cfg);
+		const float afterBriefGapFactor = fc.CorridorTuckFactor();
+
+		in.prevWallArmDistM = 1.02f;
+		in.weaponDrawn = true;
+		in.isAiming = true;
+		CameraFramingOutput adsCorridorOut{};
+		for (int i = 0; i < 90; ++i) adsCorridorOut = fc.Step(in, cfg);
+
+		std::printf("  AAA Corridor Tuck: OpenClose=+%.2fm | Corridor(1.02m)=+%.2fm (tuck=%.2f -> gap=%.2f) | ADS=+%.2fm\n",
+			closeOpenOut.tgtX, corridorOut.tgtX, tuckedFactor, afterBriefGapFactor, adsCorridorOut.tgtX);
+		Check(corridorOut.tgtX < 0.24f && tuckedFactor > 0.70f,
+			"Wall-compressed corridor smoothly tucks right shoulder inward to prevent screen-edge clipping");
+		Check(afterBriefGapFactor > tuckedFactor * 0.65f,
+			"Asymmetric corridor release hysteresis prevents doorway/pillar shoulder pumping");
+		Check(adsCorridorOut.tgtX >= 0.37f,
+			"ADS corridor tuck stays conservative so player helmet never blocks crosshair");
+
+		// 5. Holstered Landing Impact Pitch Nod + SO(3) NiMatrix3 basis rotation integrity.
+		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		const CameraVec3 p0{ 0.0f, 0.0f, 0.0f };
+		const CameraVec3 cam0{ 0.0f, -2.20f, 1.45f };
+		CameraSpringController csL, csH;
+		(void)csL.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+		(void)csH.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+		csL.TriggerLandingImpact(7.0f, false, false, smoothCam);
+		csH.TriggerLandingImpact(11.0f, true, true, smoothCam);
+
+		float minLightNodDeg = 0.0f, maxLightNodDeg = 0.0f;
+		float minHeavyNodDeg = 0.0f, maxHeavyNodDeg = 0.0f;
+		for (int i = 0; i < 45; ++i) {
+			(void)csL.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			(void)csH.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			const float lDeg = csL.LandingPitchNodRad() * (180.0f / kPi);
+			const float hDeg = csH.LandingPitchNodRad() * (180.0f / kPi);
+			minLightNodDeg = std::min(minLightNodDeg, lDeg);
+			maxLightNodDeg = std::max(maxLightNodDeg, lDeg);
+			minHeavyNodDeg = std::min(minHeavyNodDeg, hDeg);
+			maxHeavyNodDeg = std::max(maxHeavyNodDeg, hDeg);
+		}
+		std::printf("  AAA Landing Pitch Nod: Light=%.2f deg Heavy+Suit=%.2f deg overshoot=%.4f deg\n",
+			minLightNodDeg, minHeavyNodDeg, std::max(maxLightNodDeg, maxHeavyNodDeg));
+		Check(minLightNodDeg < -0.45f && minLightNodDeg > -1.25f, "Light landing dips pitch gently (-0.45..-1.25 deg)");
+		Check(minHeavyNodDeg < -1.65f && minHeavyNodDeg >= -2.21f, "Heavy spacesuit landing dips pitch weightily (-1.65..-2.2 deg)");
+		Check(maxLightNodDeg <= 1e-4f && maxHeavyNodDeg <= 1e-4f, "Landing pitch nod has exact zero upward bounce/overshoot");
+
+		// Verify exact SO(3) local pitch nod on row-vector (Forward, Up) basis & Zero-G inversion guard.
+		CameraVec3 fwd{ 0.0f, 1.0f, 0.0f };
+		CameraVec3 up{ 0.0f, 0.0f, 1.0f };
+		const float nodRad = -1.5f * (kPi / 180.0f);
+		Check(CameraSpringController::ApplyLocalPitchNod(fwd, up, nodRad), "ApplyLocalPitchNod accepts upright unit basis");
+		const float fwdLen = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+		const float upLen = std::sqrt(up.x * up.x + up.y * up.y + up.z * up.z);
+		const float dotFU = fwd.x * up.x + fwd.y * up.y + fwd.z * up.z;
+		Check(Near(fwdLen, 1.0f, 1e-5f) && Near(upLen, 1.0f, 1e-5f) && Near(dotFU, 0.0f, 1e-5f),
+			"ApplyLocalPitchNod preserves exact SO(3) orthonormality");
+		Check(Near(std::atan2(fwd.z, std::hypot(fwd.x, fwd.y)), nodRad, 1e-5f),
+			"Negative pitch nod tilts camera forward vector downward by exact delta angle");
+		CameraVec3 invFwd{ 0.0f, 1.0f, 0.0f };
+		CameraVec3 invUp{ 0.0f, 0.0f, -1.0f };
+		Check(!CameraSpringController::ApplyLocalPitchNod(invFwd, invUp, nodRad),
+			"ApplyLocalPitchNod safely rejects upside-down Zero-G camera basis");
+	}
 }
 
 int main()
@@ -1200,6 +1395,7 @@ int main()
 	TestCameraFramingAndCombatSpringModes();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestTactileAerialCameraFeelAndBlinkGlide();
+	TestDynamicAAACameraChoreography();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

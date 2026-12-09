@@ -88,12 +88,15 @@ namespace OSF::Locomotion::Movement
 			float disableFadeHalfLifeSec = 0.06f;
 
 			// AAA Tactile Aerial & High-Speed Camera Feel (zero-overshoot critically damped):
-			//   1. Landing impact cushion: downward dip synced to GASP knee compression (0 upward bounce).
+			//   1. Landing impact cushion: downward dip + micro head-weight pitch nod synced to GASP knee compression (0 bounce).
 			float landingDipLightM = 0.045f;     // ~4.5 cm cushioned dip on normal 1G jump landing
 			float landingDipHeavyM = 0.125f;     // ~12.5 cm weighty knee-compression dip on heavy drop
 			float landingLightW0 = 15.0f;        // trough @ ~67 ms, settles cleanly by ~280 ms
 			float landingHeavyW0 = 11.5f;        // trough @ ~87 ms, settles cleanly by ~380 ms
 			float landingSpacesuitScale = 1.18f; // extra perceived mass when wearing bulky spacesuit
+			float landingPitchNodScale = 1.0f;   // [0..1.5] master multiplier for holstered landing pitch nod (0 = off)
+			float landingPitchNodDegPerM = 16.0f;// ~-0.72 deg light / ~-2.00 deg heavy downward nod synced to _impactZ
+			float landingPitchNodMaxDeg = 2.2f;  // hard comfort ceiling (holstered only; strictly 0 deg in combat/ADS)
 
 			//   2. High-speed carry pull-back, boost/dash thrust kick & subtle FOV surge (above sprint > 6.8 m/s):
 			float carrySpeedStartMps = 6.8f;     // normal 6.35 m/s sprint stays 100% unchanged!
@@ -141,6 +144,7 @@ namespace OSF::Locomotion::Movement
 			_impactZ = 0.0f;
 			_impactVelZ = 0.0f;
 			_impactW0 = 15.0f;
+			_landingPitchNodRad = 0.0f;
 			_thrustFwd = 0.0f;
 			_thrustVel = 0.0f;
 			_blinkX = _blinkY = _blinkZ = 0.0f;
@@ -262,6 +266,7 @@ namespace OSF::Locomotion::Movement
 					_lagX = _lagY = _lagZ = 0.0f;
 					_velX = _velY = _velZ = 0.0f;
 					_impactZ = _impactVelZ = 0.0f;
+					_landingPitchNodRad = 0.0f;
 					_thrustFwd = _thrustVel = 0.0f;
 					_blinkX = _blinkY = _blinkZ = 0.0f;
 					_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
@@ -293,6 +298,7 @@ namespace OSF::Locomotion::Movement
 				_lagX = _lagY = _lagZ = 0.0f;
 				_velX = _velY = _velZ = 0.0f;
 				_impactZ = _impactVelZ = 0.0f;
+				_landingPitchNodRad = 0.0f;
 				_thrustFwd = _thrustVel = 0.0f;
 				_blinkX = _blinkY = _blinkZ = 0.0f;
 				_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
@@ -505,6 +511,11 @@ namespace OSF::Locomotion::Movement
 			const float outFwdLag = Math::SoftClampKnee(locFwd, fwdLimit * knee, fwdLimit) * effScale;
 			const float outZLag = Math::SoftClampKnee(locZ, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
 			const float outImpactZ = _impactZ * effScale;
+			const float maxNodDeg = std::max(0.0f, a_cfg.landingPitchNodMaxDeg);
+			const float nodDeg = std::clamp(
+				outImpactZ * std::max(0.0f, a_cfg.landingPitchNodDegPerM) * std::clamp(a_cfg.landingPitchNodScale, 0.0f, 1.5f),
+				-maxNodDeg, 0.0f);
+			_landingPitchNodRad = (std::abs(nodDeg) > 1e-4f) ? (nodDeg * Math::kDegToRad) : 0.0f;
 			const float outThrustFwd = _thrustFwd * effScale;
 			const float blinkScale = _blendAlpha * wallScale;
 			const float outBlinkX = _blinkX * blinkScale;
@@ -552,6 +563,47 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float LandingImpactOffsetZ() const noexcept
 		{
 			return _impactZ;
+		}
+
+		[[nodiscard]] float LandingPitchNodRad() const noexcept
+		{
+			return _landingPitchNodRad;
+		}
+
+		// Applies a local-Right-axis pitch delta (radians; < 0 dips camera nose downward) to an
+		// orthonormal Starfield row-vector NiMatrix3 basis (row1 = Forward, row2 = Up; row0 = Right invariant).
+		// Rejects non-unit or inverted (Zero-G) bases so orientation stays strictly rigid SO(3).
+		static bool ApplyLocalPitchNod(
+			CameraVec3& a_fwd,
+			CameraVec3& a_up,
+			float       a_pitchDeltaRad) noexcept
+		{
+			if (!std::isfinite(a_pitchDeltaRad) || std::abs(a_pitchDeltaRad) < 1e-5f) {
+				return false;
+			}
+			const float fwdLenSq = a_fwd.x * a_fwd.x + a_fwd.y * a_fwd.y + a_fwd.z * a_fwd.z;
+			const float upLenSq = a_up.x * a_up.x + a_up.y * a_up.y + a_up.z * a_up.z;
+			if (!std::isfinite(fwdLenSq) || !std::isfinite(upLenSq) ||
+			    fwdLenSq < 0.90f || fwdLenSq > 1.10f ||
+			    upLenSq < 0.90f || upLenSq > 1.10f ||
+			    a_up.z <= 0.10f) {
+				return false;
+			}
+			const float cp = std::cos(a_pitchDeltaRad);
+			const float sp = std::sin(a_pitchDeltaRad);
+			const CameraVec3 newFwd{
+				cp * a_fwd.x + sp * a_up.x,
+				cp * a_fwd.y + sp * a_up.y,
+				cp * a_fwd.z + sp * a_up.z
+			};
+			const CameraVec3 newUp{
+				-sp * a_fwd.x + cp * a_up.x,
+				-sp * a_fwd.y + cp * a_up.y,
+				-sp * a_fwd.z + cp * a_up.z
+			};
+			a_fwd = newFwd;
+			a_up = newUp;
+			return true;
 		}
 
 		[[nodiscard]] float CarryExtraLagM() const noexcept
@@ -645,6 +697,7 @@ namespace OSF::Locomotion::Movement
 		float      _impactZ = 0.0f;
 		float      _impactVelZ = 0.0f;
 		float      _impactW0 = 15.0f;
+		float      _landingPitchNodRad = 0.0f;
 		float      _thrustFwd = 0.0f;
 		float      _thrustVel = 0.0f;
 		float      _blinkX = 0.0f, _blinkY = 0.0f, _blinkZ = 0.0f;
