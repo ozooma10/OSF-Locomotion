@@ -37,6 +37,7 @@ namespace OSF::Locomotion::Config
 	{
 		FeelPreset                                      preset = FeelPreset::kResponsive;
 		bool                                            enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
+		bool                                            enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
 		bool                                            enableCorridorTuck = true;
@@ -223,6 +224,7 @@ namespace OSF::Locomotion::Config
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
 		FeelPreset preset = FeelPreset::kResponsive;
 		bool enableDirectional = true;
+		bool enableLoweredWeapon360 = true;
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
 		bool enableCorridorTuck = true;
@@ -277,6 +279,11 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						enableDirectional = b;
 					}
+				} else if (a_k == "loweredweapon360") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						enableLoweredWeapon360 = b;
+					}
 				} else if (a_k == "combatlocomotion") {
 					bool b = true;
 					if (detail::ParseBool(a_v, b)) {
@@ -323,6 +330,7 @@ namespace OSF::Locomotion::Config
 
 		FeelProfile prof = FeelProfile::MakePreset(preset);
 		prof.enableDirectional = enableDirectional;
+		prof.enableLoweredWeapon360 = enableLoweredWeapon360;
 		prof.enableMotionMatching = enableMotionMatching;
 		prof.enableCombatLocomotion = enableCombatLocomotion;
 		prof.enableCorridorTuck = enableCorridorTuck;
@@ -458,6 +466,13 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
+		void SetLoweredWeapon360Enabled(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.enableLoweredWeapon360 = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
 		void SetCombatLocomotionEnabled(bool a_enabled)
 		{
 			std::scoped_lock l{ _lock };
@@ -483,6 +498,7 @@ namespace OSF::Locomotion::Config
 		void ApplyPresetPreservingUserSettingsLocked(FeelPreset a_preset) noexcept
 		{
 			const bool keepDirectional = _profile.enableDirectional;
+			const bool keepLoweredWeapon360 = _profile.enableLoweredWeapon360;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
 			const bool keepCorridorTuck = _profile.enableCorridorTuck;
@@ -494,6 +510,7 @@ namespace OSF::Locomotion::Config
 
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.enableDirectional = keepDirectional;
+			_profile.enableLoweredWeapon360 = keepLoweredWeapon360;
 			_profile.enableMotionMatching = keepMM;
 			_profile.enableCombatLocomotion = keepCombat;
 			_profile.enableCorridorTuck = keepCorridorTuck;

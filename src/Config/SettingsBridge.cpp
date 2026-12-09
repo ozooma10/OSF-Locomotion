@@ -54,6 +54,13 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
+			if (all || a_key == "locomotion.loweredWeapon360") {
+				bool v = true;
+				if (g_client.GetBool(kModId, "locomotion.loweredWeapon360", &v) == Status::Ok) {
+					rt.SetLoweredWeapon360Enabled(v);
+				}
+			}
+
 			if (all || a_key == "locomotion.combatLocomotion") {
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.combatLocomotion", &v) == Status::Ok) {

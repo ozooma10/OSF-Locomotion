@@ -21,7 +21,14 @@
         "key": "locomotion.directional",
         "type": "bool",
         "label": "360 movement",
-        "hint": "Your character faces the way they move while the weapon is holstered. Off keeps them facing the camera.",
+        "hint": "Your character faces the way they move while exploring. Off keeps them facing the camera.",
+        "default": true
+      },
+      {
+        "key": "locomotion.loweredWeapon360",
+        "type": "bool",
+        "label": "360 movement with lowered weapon",
+        "hint": "Roam freely in 360° while carrying a relaxed/lowered weapon, and snap straight into 8-way combat strafe the moment you aim, raise, or fire. Requires 360 movement.",
         "default": true
       }
     ],
