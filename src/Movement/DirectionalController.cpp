@@ -2,6 +2,7 @@
 
 #include "API/CharacterBus.h"
 #include "Animation/BodyDynamics.h"
+#include "Animation/PoseWarping.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
@@ -13,13 +14,16 @@
 #include "RE/A/ActorValueInfo.h"
 #include "RE/A/ActorValueOwner.h"
 #include "RE/A/ActorValues.h"
+#include "RE/B/BSFixedString.h"
 #include "RE/C/ControlMap.h"
 #include "RE/M/Main.h"
 #include "RE/N/NiNode.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
 #include "RE/U/UI.h"
+#include "REL/ASM.h"
 #include "REL/THook.h"
+#include "REL/Trampoline.h"
 
 #include <Windows.h>
 #ifdef ERROR
@@ -28,6 +32,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <intrin.h>
@@ -163,6 +168,24 @@ namespace OSF::Locomotion::Movement
 
 		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;      // verified 1.16.244.0: bit 8 = ActorState::IsSprinting (0x1419acaa0)
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
+		constexpr std::ptrdiff_t kActorCurrentProcessOffset = 0x228;    // verified 1.16.244.0 @ 0x141a33922 / 0x141e95da1
+		constexpr std::ptrdiff_t kProcessMiddleHighOffset = 0x08;       // verified 1.16.244.0 @ 0x141a3392e / 0x141e95dad
+		constexpr std::ptrdiff_t kMiddleHighIronSightsOffset = 0x518;   // verified 1.16.244.0 @ 0x141a33937 / 0x141e95db6
+
+		// Verified 1.16.244.0 Actor::IsUsingScreenSpaceMovement (AddressLib ID 100943, RVA 0x1926970):
+		// Vanilla rejects weaponState in {2..5}. Returning true ONLY for the player while Lowered-Weapon
+		// Free-360° is active in kThirdPerson lets all 15 engine screen-space paths (ThirdPersonState
+		// free-orbit, FilterMovementData, SmoothScreenSpaceTurn) operate seamlessly with a lowered weapon.
+		// Entry prologue (9 bytes, 0 RIP-rel ops; first 6 bytes stolen into trampoline gateway):
+		//   40 53          push rbx
+		//   48 83 EC 20    sub  rsp, 0x20
+		//   48 8B D9       mov  rbx, rcx
+		constexpr REL::ID                     kIsUsingScreenSpaceMovementId{ 100943 };
+		constexpr std::array<std::uint8_t, 9> kIsUsingScreenSpacePrologue = {
+			0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9
+		};
+		constexpr std::size_t                 kIsUsingScreenSpaceStealLen = 6;
+		using IsUsingScreenSpace_t = bool (*)(void*);
 
 		using TpEnd_t = void(void*);
 		using TpUpdate_t = void(void*, void*);
@@ -189,6 +212,8 @@ namespace OSF::Locomotion::Movement
 		std::optional<REL::THookVFT<ApplyMovement_t>>        g_applyMoveVftHook;
 		std::optional<REL::THookVFT<ArbiterSetDelta_t>>      g_arbiterSetDeltaVftHook;
 		std::optional<REL::THook<CommitMovementDelta_t>>     g_commitMoveDeltaCallHook;
+		std::atomic<std::uintptr_t>                          g_isUsingScreenSpaceGateway{ 0 };
+		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
 		thread_local bool                                    t_inPlayerApplyMove = false;
 		thread_local bool                                    t_appliedDeltaThisMove = false;
@@ -198,8 +223,11 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_enabled{ true };
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
+		std::atomic_bool   g_loweredWeapon360Active{ false };
+		std::atomic_bool   g_lowered360Blocked{ false };
 		std::atomic_bool   g_combatSmoothActive{ false };
 		std::atomic_bool   g_combatAimCatchUpActive{ false };
+		std::atomic_bool   g_combatSnapAlignActive{ false };
 		std::atomic_bool   g_thirdPersonStateDirty{ false };
 		std::atomic_bool   g_scannerOpen{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
@@ -246,13 +274,109 @@ namespace OSF::Locomotion::Movement
 		std::mutex             g_stateLock;
 		std::uint32_t          g_cachedFeelVersion = 0;
 		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
-		DirectionalMath         g_math;
-		GaitSpeedResolver       g_gaitResolver;
-		SmoothMover             g_smoothMover;
-		double                  g_qpcInvFreq = 0.0;
-		bool                    g_wasScreenSpaceApplied = false;
-		bool                    g_wasHolsteredIn3P = false;
-		bool                    g_wasSmoothDriving = false;
+		DirectionalMath             g_math;
+		GaitSpeedResolver           g_gaitResolver;
+		SmoothMover                 g_smoothMover;
+		LoweredWeapon360Controller  g_lowered360Ctrl;
+		double                      g_qpcInvFreq = 0.0;
+		bool                        g_wasScreenSpaceApplied = false;
+		bool                        g_was360ActiveIn3P = false;
+		bool                        g_wasSmoothDriving = false;
+
+		std::uint64_t NowSteadyNs() noexcept
+		{
+			return static_cast<std::uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now().time_since_epoch())
+					.count());
+		}
+
+		struct LoweredPostureVars
+		{
+			RE::BSFixedString isSighted{ "iIsSighted" };
+			RE::BSFixedString sightedRequested{ "iSightedRequested" };
+			RE::BSFixedString isGunDown{ "iIsGunDown" };
+			RE::BSFixedString syncGunDown{ "iSyncGunDown" };
+			RE::BSFixedString syncRelaxedReadyAlert{ "iSyncRelaxedReadyAlert" };
+			RE::BSFixedString isReloading{ "bIsReloading" };
+			RE::BSFixedString isEquipping{ "bIsEquipping" };
+			RE::BSFixedString attackState{ "iAttackState" };
+			RE::BSFixedString isBlindFiring{ "iIsBlindFiring" };
+		};
+
+		const LoweredPostureVars& PostureVarNames()
+		{
+			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
+			static const auto* const instance = new LoweredPostureVars();
+			return *instance;
+		}
+
+		struct WeaponPostureProbe
+		{
+			bool isWeaponLowered = false;
+			bool combatGraphBusy = false;
+		};
+
+		bool ProbePlayerNativeAiming(const RE::PlayerCharacter* a_player) noexcept
+		{
+			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			const auto* pBytes = reinterpret_cast<const std::byte*>(a_player);
+			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
+			if (!curProc) {
+				return false;
+			}
+			const auto* midHigh = *reinterpret_cast<const std::byte* const*>(curProc + kProcessMiddleHighOffset);
+			if (!midHigh) {
+				return false;
+			}
+			return *reinterpret_cast<const std::int32_t*>(midHigh + kMiddleHighIronSightsOffset) != 0;
+		}
+
+		WeaponPostureProbe ProbePlayerWeaponPosture(
+			const RE::PlayerCharacter* a_player,
+			std::uint8_t               a_weaponState,
+			bool                       a_nativeAiming) noexcept
+		{
+			WeaponPostureProbe out{};
+			if (!a_player || a_weaponState == 0u) {
+				return out;
+			}
+			const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(a_player);
+			if (!holder) {
+				return out;
+			}
+			const auto& vars = PostureVarNames();
+			Animation::WeaponLoweredInput posture{};
+			posture.weaponState = a_weaponState;
+			std::int32_t iv = 0;
+			bool         bv = false;
+			if (a_nativeAiming ||
+			    (holder->GetGraphVariableImplInt(vars.isSighted, iv) && iv != 0) ||
+			    (holder->GetGraphVariableImplInt(vars.sightedRequested, iv) && iv != 0)) {
+				posture.isSighted = true;
+				out.combatGraphBusy = true;
+			}
+			if ((holder->GetGraphVariableImplBool(vars.isReloading, bv) && bv) ||
+			    (holder->GetGraphVariableImplBool(vars.isEquipping, bv) && bv) ||
+			    (holder->GetGraphVariableImplInt(vars.attackState, iv) && iv != 0) ||
+			    (holder->GetGraphVariableImplInt(vars.isBlindFiring, iv) && iv != 0)) {
+				out.combatGraphBusy = true;
+			}
+			if (!out.combatGraphBusy) {
+				if ((holder->GetGraphVariableImplInt(vars.isGunDown, iv) && iv > 0) ||
+				    (holder->GetGraphVariableImplInt(vars.syncGunDown, iv) && iv > 0)) {
+					posture.isGunDown = true;
+				}
+				if (holder->GetGraphVariableImplInt(vars.syncRelaxedReadyAlert, iv)) {
+					posture.hasRelaxedReadyAlert = true;
+					posture.relaxedReadyAlert = iv;
+				}
+				out.isWeaponLowered = Animation::IsWeaponLoweredPosture(posture);
+			}
+			return out;
+		}
 
 		bool HasVtableSubobjectOffset(REL::ID a_id, std::uint32_t a_expectedOffset) noexcept
 		{
@@ -278,6 +402,59 @@ namespace OSF::Locomotion::Movement
 		{
 			const auto* cam = RE::PlayerCamera::GetSingleton();
 			return cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+		}
+
+		bool Hook_IsUsingScreenSpaceMovement(void* a_actor)
+		{
+			if (a_actor &&
+			    g_loweredWeapon360Active.load(std::memory_order_relaxed) &&
+			    g_active.load(std::memory_order_relaxed) &&
+			    IsInThirdPersonCameraNow()) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player && a_actor == static_cast<const void*>(player)) {
+					return true;
+				}
+			}
+			const auto fn = reinterpret_cast<IsUsingScreenSpace_t>(
+				g_isUsingScreenSpaceGateway.load(std::memory_order_acquire));
+			return fn ? fn(a_actor) : false;
+		}
+
+		bool InstallIsUsingScreenSpaceHook()
+		{
+			if (g_isUsingScreenSpaceHooked.load(std::memory_order_acquire)) {
+				return true;
+			}
+			REL::Relocation<std::uintptr_t> entryReloc{ kIsUsingScreenSpaceMovementId };
+			const auto entryAddr = entryReloc.address();
+			if (!entryAddr) {
+				REX::WARN("[Directional] Failed to resolve Actor::IsUsingScreenSpaceMovement (ID 100943); Weapon-Lowered Free-360 disabled");
+				return false;
+			}
+			if (std::memcmp(reinterpret_cast<const void*>(entryAddr),
+			                kIsUsingScreenSpacePrologue.data(),
+			                kIsUsingScreenSpacePrologue.size()) != 0) {
+				REX::WARN("[Directional] Actor::IsUsingScreenSpaceMovement (ID 100943) prologue mismatch at {:#x}; Weapon-Lowered Free-360 disabled",
+					entryAddr);
+				return false;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			auto* gateway = static_cast<std::byte*>(
+				trampoline.allocate(kIsUsingScreenSpaceStealLen + sizeof(REL::ASM::JMP14)));
+			if (!gateway) {
+				REX::WARN("[Directional] Trampoline allocation failed for Actor::IsUsingScreenSpaceMovement; Weapon-Lowered Free-360 disabled");
+				return false;
+			}
+			std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kIsUsingScreenSpaceStealLen);
+			const REL::ASM::JMP14 jumpBack{ entryAddr + kIsUsingScreenSpaceStealLen };
+			std::memcpy(gateway + kIsUsingScreenSpaceStealLen, &jumpBack, sizeof(jumpBack));
+			g_isUsingScreenSpaceGateway.store(reinterpret_cast<std::uintptr_t>(gateway), std::memory_order_release);
+
+			entryReloc.write_jmp<5>(&Hook_IsUsingScreenSpaceMovement);
+			entryReloc.write_fill<5>(0x90, 1);
+			g_isUsingScreenSpaceHooked.store(true, std::memory_order_release);
+			REX::INFO("[Directional] Actor::IsUsingScreenSpaceMovement hook INSTALLED (ID 100943; Weapon-Lowered Free-360 ready)");
+			return true;
 		}
 
 		bool ShouldSuppressPlayerTurnWithCamera(const void* a_actor) noexcept
@@ -398,8 +575,10 @@ namespace OSF::Locomotion::Movement
 		void DisarmThirdPersonOwnership(void* a_tpState) noexcept
 		{
 			g_active.store(false, std::memory_order_relaxed);
+			g_loweredWeapon360Active.store(false, std::memory_order_relaxed);
 			g_combatSmoothActive.store(false, std::memory_order_relaxed);
 			g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+			g_combatSnapAlignActive.store(false, std::memory_order_relaxed);
 			g_powerTargetAimActive.store(false, std::memory_order_relaxed);
 			g_inReversalBrake.store(false, std::memory_order_relaxed);
 			g_inReversalPivot.store(false, std::memory_order_relaxed);
@@ -422,8 +601,9 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock l{ g_stateLock };
 			g_math.Reset();
 			g_gaitResolver.Reset();
+			g_lowered360Ctrl.Reset();
 
-			const bool hadOurOwnership = g_wasScreenSpaceApplied || g_wasHolsteredIn3P;
+			const bool hadOurOwnership = g_wasScreenSpaceApplied || g_was360ActiveIn3P;
 			if (g_wasScreenSpaceApplied) {
 				WriteScreenSpaceSetting(false);
 				g_wasScreenSpaceApplied = false;
@@ -434,7 +614,7 @@ namespace OSF::Locomotion::Movement
 				DisarmScreenSpaceFreeRotation(tpFreeRot);
 				WriteThirdPersonFreeRot(bytes, tpFreeRot);
 			}
-			g_wasHolsteredIn3P = false;
+			g_was360ActiveIn3P = false;
 			g_wasSmoothDriving = false;
 			g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		}
@@ -585,30 +765,6 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
-			bool enabledNow = false;
-			bool combatLocomotionEnabled = true;
-			{
-				std::scoped_lock l{ g_stateLock };
-				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
-				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
-			}
-			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
-			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
-			const auto gate = EvaluateDirectionalGate({
-				.enabled = enabledNow,
-				.inThirdPersonState = inThirdPersonNow,
-				.holstered = holstered,
-				.paused = paused,
-				.osfScenePlaying = osfScene,
-			});
-			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
-			const bool activeNow = gate.active;
-
-			if (!osfDecision.locksMovement && !osfScene) {
-				g_osfMovementLocked.store(false, std::memory_order_relaxed);
-			}
-
 			bool isSittingOrSleeping = false;
 			bool weaponDrawn = false;
 			std::uint8_t weaponState = 0u;
@@ -619,6 +775,71 @@ namespace OSF::Locomotion::Movement
 				const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
 				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
 				weaponDrawn = (weaponState != 0u);
+			}
+
+			const auto nowNs = NowSteadyNs();
+			const double nowSec = static_cast<double>(nowNs) * 1e-9;
+			const bool preIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
+			                         ProbePlayerNativeAiming(player);
+			const auto weaponPosture = weaponDrawn
+				? ProbePlayerWeaponPosture(player, weaponState, preIsAiming)
+				: WeaponPostureProbe{};
+			const bool recentCombatInput =
+				input.lastCombatInputNs != 0ull &&
+				nowNs >= input.lastCombatInputNs &&
+				(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
+			const auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
+			const bool combatEventNow = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
+			const bool powerTargetAimNow = footAudio.IsPowerTargetAimActive();
+
+			bool enabledNow = false;
+			bool combatLocomotionEnabled = true;
+			LoweredWeapon360Controller::Output lowered360Out{};
+			{
+				std::scoped_lock l{ g_stateLock };
+				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
+				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
+				const bool loweredFeatureEnabled =
+					enabledNow &&
+					g_cachedFeelProfile.enableLoweredWeapon360 &&
+					g_isUsingScreenSpaceHooked.load(std::memory_order_relaxed);
+				lowered360Out = g_lowered360Ctrl.Update({
+					.nowSec = nowSec,
+					.featureEnabled = loweredFeatureEnabled,
+					.inThirdPerson = inThirdPersonNow,
+					.paused = paused,
+					.weaponState = weaponState,
+					.isWeaponLowered = weaponPosture.isWeaponLowered,
+					.isAimingNative = preIsAiming,
+					.aimHeld = input.aimHeld,
+					.attackHeld = input.attackHeld,
+					.meleeHeld = input.meleeHeld,
+					.altAttackHeld = input.altAttackHeld,
+					.recentCombatInput = recentCombatInput,
+					.combatEventActive = combatEventNow,
+					.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed) || scannerOpen,
+					.powerTargetAim = powerTargetAimNow,
+					.isSittingOrSleeping = isSittingOrSleeping,
+					.osfBlocksLocomotion = osfBlocksCamera,
+				});
+			}
+			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
+			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
+			const auto gate = EvaluateDirectionalGate({
+				.enabled = enabledNow,
+				.inThirdPersonState = inThirdPersonNow,
+				.holstered = holstered,
+				.loweredWeapon360 = lowered360Out.active,
+				.paused = paused,
+				.osfScenePlaying = osfScene,
+			});
+			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
+			const bool activeNow = gate.active;
+			const bool lowered360ActiveNow = activeNow && !holstered && lowered360Out.active;
+
+			if (!osfDecision.locksMovement && !osfScene) {
+				g_osfMovementLocked.store(false, std::memory_order_relaxed);
 			}
 
 			const bool  holsteredCameraStrafeEligible = !weaponDrawn && !enabledNow;
@@ -643,27 +864,28 @@ namespace OSF::Locomotion::Movement
 						g_math.Reset();
 					}
 					g_wasScreenSpaceApplied = wantsSettingOn;
-				} else if (!activeNow && g_wasHolsteredIn3P) {
-					// Leaving Holstered 360 mode while staying in 3P (e.g. drawing weapon while standing still):
-					// clear our forced freeRotEnabled so Starfield immediately restores native combat aim lock
-					// instead of leaving camera stuck in free-orbit with a frozen actor heading!
+				} else if (!activeNow && g_was360ActiveIn3P) {
+					// Leaving Holstered or Weapon-Lowered 360 mode while staying in 3P (e.g. drawing weapon
+					// or aiming/firing from a lowered weapon): clear our forced freeRotEnabled so Starfield
+					// immediately restores native combat aim lock at the exact current camera world yaw!
 					DisarmScreenSpaceFreeRotation(tpFreeRot);
 					tpFreeRotModified = true;
 					g_math.Reset();
 				}
 
-				// When transitioning into holstered 360 mode (returning from 1st person, load, F6 ON,
-				// sheathing a weapon, or returning from kPCTransition), seed freeRotX with the current world
-				// camera yaw AND set isScreenSpaceFreeRot (+0x28F) = 1 alongside freeRotEnabled/prevFreeRotEnabled = 1:
+				// When transitioning into 360 mode (returning from 1st person, load, F6 ON, sheathing a
+				// weapon, lowering a weapon into Relaxed/GunDown, or returning from kPCTransition), seed
+				// freeRotX with the current world camera yaw AND set isScreenSpaceFreeRot (+0x28F) = 1
+				// alongside freeRotEnabled/prevFreeRotEnabled = 1:
 				//   - prevFreeRotEnabled = 1 prevents ThirdPersonState::Update (0x141e95818) from subtracting
 				//     actorHeading and popping the camera.
 				//   - isScreenSpaceFreeRot (+0x28F) = 1 prevents ThirdPersonState::SetFreeRotationMode (0x141e9a40c)
 				//     on the next frame from treating world-yaw freeRotX as a relative offset and executing
 				//     player->SetHeading(heading + freeRotX), which doubled heading (~180-deg turnaround when facing South).
-				if (activeNow && (!g_wasHolsteredIn3P || !tpFreeRot.freeRotEnabled || !tpFreeRot.isScreenSpaceFreeRot)) {
+				if (activeNow && (!g_was360ActiveIn3P || !tpFreeRot.freeRotEnabled || !tpFreeRot.isScreenSpaceFreeRot)) {
 					ArmScreenSpaceFreeRotation(tpFreeRot);
 					tpFreeRotModified = true;
-					if (!g_wasHolsteredIn3P) {
+					if (!g_was360ActiveIn3P) {
 						g_math.Reset();
 					}
 				}
@@ -674,7 +896,7 @@ namespace OSF::Locomotion::Movement
 				if (!activeNow && !combatSmoothGateNow) {
 					g_wasSmoothDriving = false;
 				}
-				g_wasHolsteredIn3P = activeNow;
+				g_was360ActiveIn3P = activeNow;
 			}
 
 			if (inThirdPersonNow && !g_hasCamWorldYaw.load(std::memory_order_relaxed)) {
@@ -682,6 +904,7 @@ namespace OSF::Locomotion::Movement
 				g_hasCamWorldYaw.store(true, std::memory_order_release);
 			}
 			g_active.store(activeNow, std::memory_order_relaxed);
+			g_loweredWeapon360Active.store(lowered360ActiveNow, std::memory_order_relaxed);
 			g_combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
 			g_thirdPersonStateDirty.store(inThirdPersonNow, std::memory_order_release);
 			if (!activeNow && !combatSmoothGateNow) {
@@ -717,15 +940,20 @@ namespace OSF::Locomotion::Movement
 				const bool  nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(a_this);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
 				const bool  postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
-				const bool  postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u);
+				const bool  postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
+				                           ProbePlayerNativeAiming(player);
 				g_cameraFreeOrbiting.store(postFreeOrbit, std::memory_order_relaxed);
 				const bool  aimCatchUpNow =
 					!activeNow && masterEnabled && weaponDrawn && !paused && !osfBlocksCamera &&
-					!isSittingOrSleeping && !postFreeOrbit && (postIsAiming || weaponState == 2u) &&
+					!isSittingOrSleeping && !postFreeOrbit &&
+					(postIsAiming || weaponState == 2u || lowered360Out.combatRaiseHeld || lowered360Out.combatSnapAlignActive) &&
 					(combatLocomotionEnabled || enabledNow);
+				const bool  combatSnapAlignNow = aimCatchUpNow && lowered360Out.combatSnapAlignActive;
 				g_combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
+				g_combatSnapAlignActive.store(combatSnapAlignNow, std::memory_order_relaxed);
 			} else {
 				g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+				g_combatSnapAlignActive.store(false, std::memory_order_relaxed);
 			}
 
 			if (auto* camRoot = cam ? cam->cameraRoot.get() : nullptr) {
@@ -1008,25 +1236,40 @@ namespace OSF::Locomotion::Movement
 			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips!
 			const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(
 				reinterpret_cast<const std::byte*>(player) + kActorState1Offset);
+			const auto rawWeaponNow = *reinterpret_cast<const std::uint32_t*>(
+				reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
+			const bool weaponDrawnNow = (rawWeaponNow & 0x7u) != 0u;
 			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
 			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
 			const bool sprinting = !sneaking && (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
 
 			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 			                            IsExternalMovementYielded();
-			const bool powerTargetAim = holsteredActive && g_powerTargetAimActive.load(std::memory_order_relaxed);
+			const bool powerTargetAim = holsteredActive && !weaponDrawnNow && g_powerTargetAimActive.load(std::memory_order_relaxed);
+			auto applyCombatAimCatchUp = [&]() noexcept {
+				bool snapAlignNow = g_combatSnapAlignActive.load(std::memory_order_relaxed);
+				if (snapAlignNow && std::abs(WrapPi(camWorldYaw - actorHeading)) <= 0.05f) {
+					std::scoped_lock l{ g_stateLock };
+					g_lowered360Ctrl.NotifySnapAligned();
+					g_combatSnapAlignActive.store(false, std::memory_order_relaxed);
+					snapAlignNow = false;
+				}
+				auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
+				*angVelZPtr = ComputeCombatStationaryAimAngVel(
+					camWorldYaw,
+					actorHeading,
+					*angVelZPtr,
+					a_dt,
+					/*a_isAimingOrDrawing=*/true,
+					g_cameraFreeOrbiting.load(std::memory_order_relaxed),
+					inputMag,
+					std::hypot(measuredVx, measuredVy),
+					/*a_allowMovingSnap=*/snapAlignNow,
+					/*a_maxCatchUpRateRadS=*/snapAlignNow ? 12.0f : 8.0f);
+			};
 			if (!holsteredActive && !combatSmoothActive) {
 				if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
-					auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
-					*angVelZPtr = ComputeCombatStationaryAimAngVel(
-						camWorldYaw,
-						actorHeading,
-						*angVelZPtr,
-						a_dt,
-						/*a_isAimingOrDrawing=*/true,
-						g_cameraFreeOrbiting.load(std::memory_order_relaxed),
-						inputMag,
-						std::hypot(measuredVx, measuredVy));
+					applyCombatAimCatchUp();
 				}
 				return;
 			}
@@ -1059,7 +1302,7 @@ namespace OSF::Locomotion::Movement
 					.usingGamepadStick = input.usingGamepadStick,
 					.sprinting = sprinting,
 					.sneaking = sneaking,
-					.holstered = holsteredActive,
+					.holstered = !weaponDrawnNow,
 					.vanillaOutSpeed = vanillaOutSpeed,
 					.speedScale = effectiveSpeedScale,
 					.walkSpeedMps = g_cachedFeelProfile.mover.walkSpeedMps,
@@ -1197,16 +1440,7 @@ namespace OSF::Locomotion::Movement
 			if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
 				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 			} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
-				auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
-				*angVelZPtr = ComputeCombatStationaryAimAngVel(
-					camWorldYaw,
-					actorHeading,
-					*angVelZPtr,
-					a_dt,
-					/*a_isAimingOrDrawing=*/true,
-					g_cameraFreeOrbiting.load(std::memory_order_relaxed),
-					inputMag,
-					std::hypot(measuredVx, measuredVy));
+				applyCombatAimCatchUp();
 			}
 
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
@@ -1390,6 +1624,7 @@ namespace OSF::Locomotion::Movement
 		}
 
 		g_enabled.store(true, std::memory_order_relaxed);
+		(void)InstallIsUsingScreenSpaceHook();
 
 		bool enableByDefault = false;
 		{
@@ -1425,6 +1660,16 @@ namespace OSF::Locomotion::Movement
 	bool DirectionalController::IsActive() const noexcept
 	{
 		return g_active.load(std::memory_order_relaxed);
+	}
+
+	bool DirectionalController::IsLoweredWeapon360Active() const noexcept
+	{
+		return g_loweredWeapon360Active.load(std::memory_order_relaxed);
+	}
+
+	bool DirectionalController::IsCombatSnapAlignActive() const noexcept
+	{
+		return g_combatSnapAlignActive.load(std::memory_order_relaxed);
 	}
 
 	bool DirectionalController::InReversalBrake() const noexcept
@@ -1507,6 +1752,11 @@ namespace OSF::Locomotion::Movement
 	void DirectionalController::SetPowerTargetAimActive(bool a_active) noexcept
 	{
 		g_powerTargetAimActive.store(a_active, std::memory_order_relaxed);
+	}
+
+	void DirectionalController::SetLoweredWeapon360Blocked(bool a_blocked) noexcept
+	{
+		g_lowered360Blocked.store(a_blocked, std::memory_order_relaxed);
 	}
 
 	void DirectionalController::UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept
@@ -1621,7 +1871,8 @@ namespace OSF::Locomotion::Movement
 
 	void DirectionalController::SyncMenuAndCameraState() noexcept
 	{
-		g_scannerOpen.store(ProbeHandScannerOpenMainThread(), std::memory_order_relaxed);
+		const bool scannerOpen = ProbeHandScannerOpenMainThread();
+		g_scannerOpen.store(scannerOpen, std::memory_order_relaxed);
 
 		auto* cam = RE::PlayerCamera::GetSingleton();
 		const bool inThirdPerson = (cam && cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
@@ -1629,12 +1880,135 @@ namespace OSF::Locomotion::Movement
 			const bool needsDisarm =
 				g_thirdPersonStateDirty.load(std::memory_order_acquire) ||
 				g_active.load(std::memory_order_relaxed) ||
+				g_loweredWeapon360Active.load(std::memory_order_relaxed) ||
 				g_combatSmoothActive.load(std::memory_order_relaxed) ||
 				g_combatAimCatchUpActive.load(std::memory_order_relaxed);
 			if (needsDisarm) {
 				void* tpState = cam ? cam->cameraStates[RE::CameraState::kThirdPerson] : nullptr;
 				DisarmThirdPersonOwnership(tpState);
 			}
+			return;
+		}
+
+		// Zero-frame pre-camera snap-out for Weapon-Lowered Free-360°:
+		// UI::PerformInputProcessing runs BEFORE PlayerCamera::Update (SetFreeRotationMode / UpdateRotation).
+		// Checking combat inputs/events & lowered posture here guarantees that clicking Aim/Fire/Melee/Throw
+		// disarms screen-space free-orbit BEFORE SetFreeRotationMode runs on the very same frame (0-frame lag,
+		// exact camera world yaw preserved with zero camera spin!).
+		if (!g_loweredWeapon360Active.load(std::memory_order_relaxed) ||
+		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			return;
+		}
+
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return;
+		}
+		const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
+		const auto  rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
+		const bool  isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
+		const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
+		const std::uint8_t weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+		if (weaponState == 0u) {
+			// Seamless handoff into holstered 360° handled in Hook_ThirdPersonUpdate without disarming camera.
+			return;
+		}
+
+		const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+		const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
+		const auto osfDecision = EvaluateOsfPlayback(
+			osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
+		const auto nowNs = NowSteadyNs();
+		const double nowSec = static_cast<double>(nowNs) * 1e-9;
+		const bool recentCombatInput =
+			input.lastCombatInputNs != 0ull &&
+			nowNs >= input.lastCombatInputNs &&
+			(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
+		void* tpState = cam ? cam->cameraStates[RE::CameraState::kThirdPerson] : nullptr;
+		const bool tpValid = IsValidThirdPersonState(tpState);
+		const bool preIsAiming =
+			(tpValid && (*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(tpState) + kTpIsAimingOffset) != 0u)) ||
+			ProbePlayerNativeAiming(player);
+		const auto weaponPosture = ProbePlayerWeaponPosture(player, weaponState, preIsAiming);
+		const auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
+
+		LoweredWeapon360Controller::Output out{};
+		bool  snappedOut = false;
+		bool  enabledNow = false;
+		bool  combatLocomotionEnabled = true;
+		float snappedCamWorldYaw = 0.0f;
+		bool  hasSnappedCamYaw = false;
+		bool  vanityBlending = false;
+		{
+			std::scoped_lock l{ g_stateLock };
+			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+			enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
+			combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
+			const bool loweredFeatureEnabled =
+				enabledNow &&
+				g_cachedFeelProfile.enableLoweredWeapon360 &&
+				g_isUsingScreenSpaceHooked.load(std::memory_order_relaxed);
+			out = g_lowered360Ctrl.Update({
+				.nowSec = nowSec,
+				.featureEnabled = loweredFeatureEnabled,
+				.inThirdPerson = true,
+				.paused = paused,
+				.weaponState = weaponState,
+				.isWeaponLowered = weaponPosture.isWeaponLowered,
+				.isAimingNative = preIsAiming,
+				.aimHeld = input.aimHeld,
+				.attackHeld = input.attackHeld,
+				.meleeHeld = input.meleeHeld,
+				.altAttackHeld = input.altAttackHeld,
+				.recentCombatInput = recentCombatInput,
+				.combatEventActive = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
+				.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed) || scannerOpen,
+				.powerTargetAim = footAudio.IsPowerTargetAimActive(),
+				.isSittingOrSleeping = isSittingOrSleeping,
+				.osfBlocksLocomotion = osfDecision.blocksLocomotion,
+			});
+			if (!out.active) {
+				snappedOut = true;
+				if (tpValid) {
+					auto* tpBytes = reinterpret_cast<std::byte*>(tpState);
+					vanityBlending = (*reinterpret_cast<const float*>(tpBytes + kTpVanityBlendOffset) >= 0.01f);
+					if (g_was360ActiveIn3P) {
+						auto tpFreeRot = ReadThirdPersonFreeRot(tpBytes);
+						DisarmScreenSpaceFreeRotation(tpFreeRot);
+						WriteThirdPersonFreeRot(tpBytes, tpFreeRot);
+						snappedCamWorldYaw = tpFreeRot.ResolveWorldYaw();
+						hasSnappedCamYaw = true;
+						g_math.Reset();
+					}
+				}
+				g_was360ActiveIn3P = false;
+			}
+		}
+		if (snappedOut) {
+			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
+			const bool combatSmoothNow =
+				masterEnabled && combatLocomotionEnabled && !paused && !osfDecision.blocksLocomotion &&
+				!isSittingOrSleeping && g_combatSmoothAllowed.load(std::memory_order_relaxed);
+			const bool aimCatchUpNow =
+				masterEnabled && !paused && !osfDecision.blocksLocomotion &&
+				!isSittingOrSleeping && !vanityBlending &&
+				(preIsAiming || weaponState == 2u || out.combatRaiseHeld || out.combatSnapAlignActive) &&
+				(combatLocomotionEnabled || enabledNow);
+			if (hasSnappedCamYaw) {
+				g_camWorldYaw.store(snappedCamWorldYaw, std::memory_order_relaxed);
+				g_hasCamWorldYaw.store(true, std::memory_order_release);
+			}
+			g_loweredWeapon360Active.store(false, std::memory_order_relaxed);
+			g_active.store(false, std::memory_order_relaxed);
+			g_cameraFreeOrbiting.store(vanityBlending, std::memory_order_relaxed);
+			g_combatSmoothActive.store(combatSmoothNow, std::memory_order_relaxed);
+			g_combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
+			g_combatSnapAlignActive.store(aimCatchUpNow && out.combatSnapAlignActive, std::memory_order_relaxed);
+			g_inReversalBrake.store(false, std::memory_order_relaxed);
+			g_inReversalPivot.store(false, std::memory_order_relaxed);
+			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+			g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 		}
 	}
 
@@ -1652,12 +2026,16 @@ namespace OSF::Locomotion::Movement
 		g_math.Reset();
 		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
-		g_wasHolsteredIn3P = false;
+		g_lowered360Ctrl.Reset();
+		g_was360ActiveIn3P = false;
 		g_wasSmoothDriving = false;
 		g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		g_active.store(false, std::memory_order_relaxed);
+		g_loweredWeapon360Active.store(false, std::memory_order_relaxed);
+		g_lowered360Blocked.store(false, std::memory_order_relaxed);
 		g_combatSmoothActive.store(false, std::memory_order_relaxed);
 		g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+		g_combatSnapAlignActive.store(false, std::memory_order_relaxed);
 		g_scannerOpen.store(false, std::memory_order_relaxed);
 		g_osfMovementLocked.store(false, std::memory_order_relaxed);
 		g_nativeMovementOverride.store(false, std::memory_order_relaxed);

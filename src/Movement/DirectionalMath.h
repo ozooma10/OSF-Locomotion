@@ -55,6 +55,7 @@ namespace OSF::Locomotion::Movement
 		bool enabled = false;
 		bool inThirdPersonState = false;  // PlayerCamera::currentState == kThirdPerson (false during kFreeFly / kPCTransition / 1P)
 		bool holstered = false;
+		bool loweredWeapon360 = false;    // weapon drawn in Relaxed/GunDown posture with LoweredWeapon360 active
 		bool paused = false;
 		bool osfScenePlaying = false;
 	};
@@ -73,7 +74,7 @@ namespace OSF::Locomotion::Movement
 	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& a_in) noexcept
 	{
 		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState;
-		const bool active = wantsSetting && a_in.holstered && !a_in.paused;
+		const bool active = wantsSetting && (a_in.holstered || a_in.loweredWeapon360) && !a_in.paused;
 		return {
 			.wantsScreenSpaceSetting = wantsSetting,
 			.active = active,
@@ -158,9 +159,12 @@ namespace OSF::Locomotion::Movement
 		bool  a_isAimingOrDrawing,
 		bool  a_isFreeOrbiting,
 		float a_inputMag,
-		float a_speedMps) noexcept
+		float a_speedMps,
+		bool  a_allowMovingSnap = false,
+		float a_maxCatchUpRateRadS = 8.0f) noexcept
 	{
-		if (!a_isAimingOrDrawing || a_isFreeOrbiting || a_inputMag > 0.08f || a_speedMps >= 1.25f ||
+		if (!a_isAimingOrDrawing || a_isFreeOrbiting ||
+		    (!a_allowMovingSnap && (a_inputMag > 0.08f || a_speedMps >= 1.25f)) ||
 		    !std::isfinite(a_camWorldYawRad) || !std::isfinite(a_actorHeadingRad) ||
 		    !std::isfinite(a_vanillaAngVelZ) || !std::isfinite(a_dt) || a_dt <= 1e-4f) {
 			return a_vanillaAngVelZ;
@@ -173,9 +177,12 @@ namespace OSF::Locomotion::Movement
 		if (uncoveredErr <= deadband) {
 			return a_vanillaAngVelZ;
 		}
-		constexpr float kMaxAimCatchUpRate = 8.0f;
+		const float maxCatchUpRate = std::isfinite(a_maxCatchUpRateRadS)
+			? std::clamp(a_maxCatchUpRateRadS, 4.0f, 16.0f)
+			: 8.0f;
+		const float gain = a_allowMovingSnap ? 11.5f : 8.5f;
 		const float maxNoOvershoot = uncoveredErr / std::max(a_dt, 0.004f);
-		const float catchUpMag = std::min({ uncoveredErr * 8.5f, kMaxAimCatchUpRate, maxNoOvershoot });
+		const float catchUpMag = std::min({ uncoveredErr * gain, maxCatchUpRate, maxNoOvershoot });
 		return a_vanillaAngVelZ + std::copysign(catchUpMag, rawYawErr);
 	}
 
@@ -410,6 +417,214 @@ namespace OSF::Locomotion::Movement
 		}
 		return HolsteredMotionPolicy::kFree360FullBody;
 	}
+
+	// Selects which lower-body locomotion bank owns weapon-drawn play:
+	//   - kLowered360LowerBody  : weapon lowered + LoweredWeapon360 active -> holsteredBank 360-deg legs
+	//                             under Starfield's live lowered-weapon upper body
+	//   - kCombatStrafeLowerBody: raised/aiming/firing/combat OR LoweredWeapon360 off -> combatBank 8-way strafe legs
+	//   - kYield                : CombatLocomotion disabled (or required bank unavailable)
+	enum class WeaponDrawnMotionPolicy : std::uint8_t
+	{
+		kYield = 0,
+		kCombatStrafeLowerBody,
+		kLowered360LowerBody,
+	};
+
+	[[nodiscard]] inline WeaponDrawnMotionPolicy ResolveWeaponDrawnMotionPolicy(
+		bool a_enableCombatLocomotion,
+		bool a_loweredWeapon360Active,
+		bool a_forceTargetStrafe,
+		bool a_hasHolsteredBank,
+		bool a_hasCombatBank) noexcept
+	{
+		if (!a_enableCombatLocomotion) {
+			return WeaponDrawnMotionPolicy::kYield;
+		}
+		if (a_loweredWeapon360Active && !a_forceTargetStrafe && a_hasHolsteredBank) {
+			return WeaponDrawnMotionPolicy::kLowered360LowerBody;
+		}
+		return a_hasCombatBank
+			? WeaponDrawnMotionPolicy::kCombatStrafeLowerBody
+			: WeaponDrawnMotionPolicy::kYield;
+	}
+
+	// Engine-free state machine for Weapon-Lowered Free-360° Exploration:
+	//   - Allows free 360° roaming while carrying a fully drawn (or sheathing) weapon in Starfield's
+	//     Relaxed / GunDown posture (`isWeaponLowered == true`).
+	//   - Snaps with 0-frame latency straight into 8-way combat strafe the moment the player aims,
+	//     fires, bashes/melees, throws a grenade, raises the weapon, enters cover/slide/Zero-G/swim/ladder,
+	//     or casts an aimed Starborn Power.
+	//   - Latches a brief raise hold (~450ms) on combat input/event taps so quick single-shot clicks
+	//     never flicker back to 360° before Starfield's Havok graph updates `iSyncRelaxedReadyAlert`.
+	//   - Arms a brief crosshair snap-alignment window (~450ms, cleared early once aligned) on every
+	//     Lowered360 -> Combat Strafe transition so firing/aiming while running toward the camera
+	//     whips the character crisply onto the crosshair with zero overshoot.
+	class LoweredWeapon360Controller
+	{
+	public:
+		struct Input
+		{
+			double       nowSec = 0.0;
+			bool         featureEnabled = false;       // DirectionalMovement && LoweredWeapon360 && masterEnabled && hookInstalled
+			bool         inThirdPerson = false;
+			bool         paused = false;
+			std::uint8_t weaponState = 0u;             // 0=holstered, 1/2=drawing, 3=drawn, 4/5=sheathing
+			bool         isWeaponLowered = false;      // Relaxed (iSyncRelaxedReadyAlert==0) or GunDown (>0), and !iIsSighted
+			bool         isAimingNative = false;       // middleHigh+0x518 != 0 or ThirdPersonState+0x290 != 0
+			bool         aimHeld = false;              // SecondaryAttack (RMB / LT)
+			bool         attackHeld = false;           // PrimaryAttack (LMB / RT)
+			bool         meleeHeld = false;            // Melee (V / RThumb)
+			bool         altAttackHeld = false;        // AltAttack (G / RB throwable)
+			bool         recentCombatInput = false;    // 1-frame tap guard via lastCombatInputNs
+			bool         combatEventActive = false;    // SightedStart / ReloadStart / WeaponFire / BashStart / ThrowStart / GunReady / GunAlert
+			bool         blockedBySpecialState = false;// cover, slide, Zero-G, swimming, ladder
+			bool         powerTargetAim = false;       // aimed Starborn Power cast window
+			bool         isSittingOrSleeping = false;
+			bool         osfBlocksLocomotion = false;
+			double       enterConfirmSec = 0.08;       // brief continuous-lowered confirmation on Raised -> Lowered360
+			double       combatRaiseHoldSec = 0.45;    // anti-flicker hold after combat input/event tap
+			double       snapAlignWindowSec = 0.45;    // post-exit crosshair snap alignment ceiling
+		};
+
+		struct Output
+		{
+			bool active = false;
+			bool justSnappedToCombat = false;
+			bool combatSnapAlignActive = false;
+			bool combatRaiseHeld = false;
+		};
+
+		void Reset() noexcept
+		{
+			_active = false;
+			_hasLoweredSince = false;
+			_loweredSinceSec = 0.0;
+			_hasRaiseHold = false;
+			_raiseHoldUntilSec = 0.0;
+			_hasSnapAlign = false;
+			_snapAlignUntilSec = 0.0;
+			_hasLastNow = false;
+			_lastNowSec = 0.0;
+		}
+
+		void NotifySnapAligned() noexcept
+		{
+			_hasSnapAlign = false;
+		}
+
+		[[nodiscard]] bool IsActive() const noexcept { return _active; }
+
+		[[nodiscard]] Output Update(const Input& a_in) noexcept
+		{
+			if (_hasLastNow && (a_in.nowSec < _lastNowSec - 0.05 || a_in.nowSec - _lastNowSec > 10.0)) {
+				Reset();
+			}
+			_hasLastNow = true;
+			_lastNowSec = a_in.nowSec;
+
+			const double confirmSec = std::clamp(a_in.enterConfirmSec, 0.0, 0.50);
+			const double raiseHoldSec = std::clamp(a_in.combatRaiseHoldSec, 0.0, 1.50);
+			const double snapAlignSec = std::clamp(a_in.snapAlignWindowSec, 0.0, 1.50);
+
+			const bool combatTriggerNow =
+				a_in.isAimingNative ||
+				a_in.aimHeld ||
+				a_in.attackHeld ||
+				a_in.meleeHeld ||
+				a_in.altAttackHeld ||
+				a_in.recentCombatInput ||
+				a_in.combatEventActive;
+
+			if (combatTriggerNow) {
+				_hasRaiseHold = true;
+				_raiseHoldUntilSec = a_in.nowSec + raiseHoldSec;
+			} else if (_hasRaiseHold && a_in.nowSec >= _raiseHoldUntilSec) {
+				_hasRaiseHold = false;
+			}
+			const bool combatRaiseHeld = combatTriggerNow || _hasRaiseHold;
+
+			// Holstered (weaponState == 0): clear cleanly without firing a combat snap.
+			if (a_in.weaponState == 0u) {
+				_active = false;
+				_hasLoweredSince = false;
+				_hasSnapAlign = false;
+				return {
+					.active = false,
+					.justSnappedToCombat = false,
+					.combatSnapAlignActive = false,
+					.combatRaiseHeld = combatRaiseHeld,
+				};
+			}
+
+			// Out of 3P, paused, disabled, sitting, or OSF-blocked: deactivate cleanly without combat snap.
+			if (!a_in.featureEnabled || !a_in.inThirdPerson || a_in.paused ||
+			    a_in.isSittingOrSleeping || a_in.osfBlocksLocomotion) {
+				_active = false;
+				_hasLoweredSince = false;
+				_hasSnapAlign = false;
+				return {
+					.active = false,
+					.justSnappedToCombat = false,
+					.combatSnapAlignActive = false,
+					.combatRaiseHeld = combatRaiseHeld,
+				};
+			}
+
+			// Fully drawn (3) with lowered posture enters/maintains Lowered-360°.
+			// Sheathing (4/5) preserves an ALREADY active Lowered-360° state smoothly into holster
+			// even if Havok clears iIsGunDown/iSyncRelaxedReadyAlert mid-holster, while preventing
+			// raised-combat sheathing or fresh draws (1/2) from flickering into 360°.
+			const bool isSheathing = (a_in.weaponState == 4u || a_in.weaponState == 5u);
+			const bool canStayWhileSheathing = _active && isSheathing;
+			const bool loweredEligible =
+				((a_in.weaponState == 3u && a_in.isWeaponLowered) || canStayWhileSheathing) &&
+				!combatRaiseHeld &&
+				!a_in.blockedBySpecialState &&
+				!a_in.powerTargetAim;
+
+			const bool wasActive = _active;
+			bool nextActive = false;
+			if (!loweredEligible) {
+				_hasLoweredSince = false;
+				nextActive = false;
+			} else if (wasActive) {
+				nextActive = true;
+			} else {
+				if (!_hasLoweredSince) {
+					_hasLoweredSince = true;
+					_loweredSinceSec = a_in.nowSec;
+				}
+				nextActive = ((a_in.nowSec - _loweredSinceSec) >= confirmSec);
+			}
+
+			const bool justSnappedToCombat = wasActive && !nextActive;
+			if (justSnappedToCombat) {
+				_hasSnapAlign = true;
+				_snapAlignUntilSec = a_in.nowSec + snapAlignSec;
+			} else if (nextActive || (_hasSnapAlign && a_in.nowSec >= _snapAlignUntilSec)) {
+				_hasSnapAlign = false;
+			}
+
+			_active = nextActive;
+			return {
+				.active = _active,
+				.justSnappedToCombat = justSnappedToCombat,
+				.combatSnapAlignActive = !_active && _hasSnapAlign,
+				.combatRaiseHeld = combatRaiseHeld,
+			};
+		}
+
+	private:
+		bool   _active = false;
+		bool   _hasLoweredSince = false;
+		double _loweredSinceSec = 0.0;
+		bool   _hasRaiseHold = false;
+		double _raiseHoldUntilSec = 0.0;
+		bool   _hasSnapAlign = false;
+		double _snapAlignUntilSec = 0.0;
+		bool   _hasLastNow = false;
+		double _lastNowSec = 0.0;
+	};
 
 	// Release-hysteresis guard for transient Starfield graph interaction flags
 	// (AnimObjActive, bIsFurnitureExit, bPairedLead, bIsStaggered, bIsBleedingOut).

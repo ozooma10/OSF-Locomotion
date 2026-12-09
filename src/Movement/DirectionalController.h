@@ -26,6 +26,8 @@ namespace OSF::Locomotion::Movement
 		void SetEnabled(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsActive() const noexcept;
+		[[nodiscard]] bool IsLoweredWeapon360Active() const noexcept;
+		[[nodiscard]] bool IsCombatSnapAlignActive() const noexcept;
 		[[nodiscard]] bool InReversalBrake() const noexcept;
 		[[nodiscard]] bool InReversalPivot() const noexcept;
 		[[nodiscard]] float CommittedTurnSign() const noexcept;
@@ -53,6 +55,9 @@ namespace OSF::Locomotion::Movement
 		// aimed Starborn Power casts (CastTargetStart -> SpellFireLeftHand + follow-through) without
 		// disarming ThirdPersonState or bUseScreenSpaceMovement.
 		void SetPowerTargetAimActive(bool a_active) noexcept;
+		// Blocks Weapon-Lowered Free-360° during special native states (cover, slide, Zero-G, swim, ladder)
+		// without blocking normal jumps while carrying a lowered weapon.
+		void SetLoweredWeapon360Blocked(bool a_blocked) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
