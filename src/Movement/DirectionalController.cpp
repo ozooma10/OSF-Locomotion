@@ -559,9 +559,14 @@ namespace OSF::Locomotion::Movement
 			const bool  tpCameraEligible =
 				masterEnabled && inThirdPersonNow && !paused && !osfBlocksCamera &&
 				!isSittingOrSleeping && (tpAnimCamNode == nullptr) && (vanityBlend < 0.01f);
+			const bool  holsteredCameraStrafeEligible =
+				!weaponDrawn &&
+				((scannerOpen && scannerCameraFacing) || (!enabledNow && !State::InterOp::IsStridePresent()));
+			const bool  strafeMovementEligible =
+				(weaponDrawn && combatLocomotionEnabled) || holsteredCameraStrafeEligible;
 			const bool  combatSmoothGateNow =
-				!activeNow && enabledNow && combatLocomotionEnabled && inThirdPersonNow && !paused && !osfBlocksCamera &&
-				!isSittingOrSleeping && weaponDrawn && g_combatSmoothAllowed.load(std::memory_order_relaxed);
+				!activeNow && masterEnabled && strafeMovementEligible && inThirdPersonNow && !paused && !osfBlocksCamera &&
+				!isSittingOrSleeping && g_combatSmoothAllowed.load(std::memory_order_relaxed);
 
 			float               camDt = 1.0f / 60.0f;
 			float               rawCamDt = 1.0f / 60.0f;

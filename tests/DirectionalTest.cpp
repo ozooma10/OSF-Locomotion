@@ -1787,21 +1787,53 @@ namespace
 			.holstered = true, .vanillaOutSpeed = 2.10f, .speedScale = 1.0f
 		});
 		Check(halfTilt.walkMode && halfTilt.targetSpeedMps > 1.30f && halfTilt.targetSpeedMps < 1.55f,
-			"Gamepad 50% stick stays in Walk mode with natural ~1.4 m/s pace (no double-scaling to 0.85 m/s)");
+			"Gamepad 50% stick stays in Walk mode with natural ~1.41 m/s pace (no double-scaling to 0.85 m/s)");
 
 		const auto highWalk = gr.Resolve({
 			.inputMag = 0.68f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 3.10f, .speedScale = 1.0f
 		});
-		Check(highWalk.walkMode && highWalk.targetSpeedMps > 1.55f && highWalk.targetSpeedMps <= 1.71f,
-			"Gamepad 68% stick stays smoothly inside generous Walk plateau up to 0.72 threshold");
+		Check(highWalk.walkMode && highWalk.targetSpeedMps > 1.70f && highWalk.targetSpeedMps < 2.05f,
+			"Gamepad 68% stick stays inside Walk gait hysteresis while ramping speed smoothly toward jog");
 
 		const auto enterJog = gr.Resolve({
 			.inputMag = 0.74f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 3.50f, .speedScale = 1.0f
 		});
-		Check(!enterJog.walkMode && enterJog.targetSpeedMps > 2.40f && enterJog.targetSpeedMps < 3.00f,
-			"Gamepad 74% stick enters Jog smoothly without a 2.5x jump");
+		Check(!enterJog.walkMode && enterJog.targetSpeedMps > 2.25f && enterJog.targetSpeedMps < 2.50f,
+			"Gamepad 74% stick enters Jog smoothly with zero step cliff across 0.72 latch");
+
+		// Sweep upward (0.09 -> 1.00) and downward (1.00 -> 0.09) in 0.01 steps: strictly monotonic & C0 continuous!
+		GaitSpeedResolver grSweep;
+		float prevSpd = 0.0f;
+		float maxJumpUp = 0.0f;
+		for (int i = 9; i <= 100; ++i) {
+			const float m = static_cast<float>(i) * 0.01f;
+			const auto s = grSweep.Resolve({
+				.inputMag = m, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+				.holstered = true, .vanillaOutSpeed = 4.25f * m, .speedScale = 1.0f
+			});
+			if (i > 9) {
+				Check(s.targetSpeedMps >= prevSpd - 1e-5f, "Gamepad analog speed is strictly non-decreasing upward");
+				maxJumpUp = std::max(maxJumpUp, std::abs(s.targetSpeedMps - prevSpd));
+			}
+			prevSpd = s.targetSpeedMps;
+		}
+		float maxJumpDown = 0.0f;
+		for (int i = 99; i >= 9; --i) {
+			const float m = static_cast<float>(i) * 0.01f;
+			const auto s = grSweep.Resolve({
+				.inputMag = m, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+				.holstered = true, .vanillaOutSpeed = 4.25f * m, .speedScale = 1.0f
+			});
+			Check(s.targetSpeedMps <= prevSpd + 1e-5f, "Gamepad analog speed is strictly non-increasing downward");
+			maxJumpDown = std::max(maxJumpDown, std::abs(s.targetSpeedMps - prevSpd));
+			prevSpd = s.targetSpeedMps;
+		}
+		Check(maxJumpUp < 0.085f && maxJumpDown < 0.085f,
+			"Gamepad analog speed curve has zero cliff across 0.58/0.72 gait hysteresis (C0 continuous)");
+		Check(prevSpd > 0.55f && prevSpd < 0.72f,
+			"Gamepad subtle stick tilt (0.09) provides fine ~0.61 m/s creep speed for tight interiors");
 
 		// Dip back to 0.64 -> hysteresis holds Jog without flickering back to Walk!
 		const auto hystHold = gr.Resolve({
@@ -1896,6 +1928,18 @@ namespace
 		});
 		Check(!scanGate.active && !scanGate.wantsScreenSpaceSetting,
 			"Optional scannerCameraFacing reverts to camera-facing cleanly when Hand Scanner is open");
+
+		// 6. Camera-facing holstered policy (DirectionalMode=Off without Stride OR ScannerCameraFacing active):
+		Check(ResolveHolsteredMotionPolicy(true, false, false, true) == HolsteredMotionPolicy::kFree360FullBody,
+			"Holstered 360 active uses Free360 full-body bank");
+		Check(ResolveHolsteredMotionPolicy(false, true, false, true) == HolsteredMotionPolicy::kFree360FullBody,
+			"Stride standby (DyMC owns 360) still uses Free360 full-body bank");
+		Check(ResolveHolsteredMotionPolicy(false, false, false, true) == HolsteredMotionPolicy::kCameraStrafeFullBody,
+			"DirectionalMode=Off without Stride uses full-body 8-way camera strafe bank (no forward-only backpedal)");
+		Check(ResolveHolsteredMotionPolicy(false, false, false, false) == HolsteredMotionPolicy::kYield,
+			"DirectionalMode=Off without Stride or strafe bank yields cleanly to vanilla");
+		Check(ResolveHolsteredMotionPolicy(true, false, true, true) == HolsteredMotionPolicy::kCameraStrafeFullBody,
+			"ScannerCameraFacing while Hand Scanner open routes holstered MM into 8-way camera strafe");
 	}
 
 	void TestControlMapBindingsAndGamepadSeparation()

@@ -19,6 +19,8 @@
 #include "Matching/TrajectoryPredictor.h"
 #include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalController.h"
+#include "Movement/DirectionalMath.h"
+#include "State/InterOp.h"
 
 #include "ozz/animation/runtime/blending_job.h"
 
@@ -113,7 +115,31 @@ namespace OSF::Locomotion::Animation
 			kNone = 0,
 			kHolsteredFullBody = 1,
 			kCombatLowerBody = 2,
+			kHolsteredStrafeFullBody = 3,
 		};
+
+		[[nodiscard]] static bool IsStrafeBankMode(BankMode a_mode) noexcept
+		{
+			return a_mode == BankMode::kCombatLowerBody || a_mode == BankMode::kHolsteredStrafeFullBody;
+		}
+
+		[[nodiscard]] static bool IsFullBodyBankMode(BankMode a_mode) noexcept
+		{
+			return a_mode == BankMode::kHolsteredFullBody || a_mode == BankMode::kHolsteredStrafeFullBody;
+		}
+
+		[[nodiscard]] static std::uint8_t ToPublicBankMode(BankMode a_mode) noexcept
+		{
+			switch (a_mode) {
+			case BankMode::kHolsteredFullBody:
+			case BankMode::kHolsteredStrafeFullBody:
+				return static_cast<std::uint8_t>(kOSFBank_HolsteredFull);
+			case BankMode::kCombatLowerBody:
+				return static_cast<std::uint8_t>(kOSFBank_CombatLowerBody);
+			default:
+				return static_cast<std::uint8_t>(kOSFBank_None);
+			}
+		}
 
 		struct LocomotionBank
 		{
@@ -205,14 +231,14 @@ namespace OSF::Locomotion::Animation
 
 		[[nodiscard]] LocomotionBank& ActiveBank() noexcept
 		{
-			return (activeBankMode == BankMode::kCombatLowerBody && combatBank.loaded)
+			return (IsStrafeBankMode(activeBankMode) && combatBank.loaded)
 				? combatBank
 				: holsteredBank;
 		}
 
 		[[nodiscard]] const LocomotionBank& ActiveBank() const noexcept
 		{
-			return (activeBankMode == BankMode::kCombatLowerBody && combatBank.loaded)
+			return (IsStrafeBankMode(activeBankMode) && combatBank.loaded)
 				? combatBank
 				: holsteredBank;
 		}
@@ -787,7 +813,7 @@ namespace OSF::Locomotion::Animation
 				a_status.active = true;
 				a_status.clipIndex = static_cast<std::int16_t>(currentClip);
 				a_status.localTimeSec = localTimeSec;
-				a_status.bankMode = static_cast<std::uint8_t>(activeBankMode);
+				a_status.bankMode = ToPublicBankMode(activeBankMode);
 				const auto& activeDb = ActiveBank().db;
 				if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size()) {
 					a_status.localFrame = localTimeSec * activeDb.clips[static_cast<std::size_t>(currentClip)].fps;
@@ -970,7 +996,9 @@ namespace OSF::Locomotion::Animation
 					"other";
 				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, mode={}, cam={}, ws={}, js={}, g={:.2f}, capZ={:.2f})",
 					reason,
-					(activeBankMode == BankMode::kCombatLowerBody) ? "combat" : "holstered",
+					(activeBankMode == BankMode::kCombatLowerBody)
+						? "combat"
+						: ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "holsteredStrafe" : "holstered"),
 					a_ctx.cameraState, a_ctx.weaponState,
 					a_ctx.hasSyncJumpState ? a_ctx.syncJumpState : -1,
 					ActiveBank().airborne.EffectiveGravityG(), a_ctx.capsulePos.z);
@@ -1874,7 +1902,9 @@ namespace OSF::Locomotion::Animation
 			// Record pure PRE-WARP displayedPose (exact unwarped .mmdb / BlendStack space) into
 			// stackInertializer so any BlendStack slot-#5 eviction Dead-Blend operates strictly in
 			// pre-warp space and NEVER double-applies OffsetRootBone / AdditiveLean / FootLockIK!
-			const auto& preWarpRecordIdx = a_combatMode ? binding.lowerAndWaistOzzIndices : binding.drivenOzzIndices;
+			const auto& preWarpRecordIdx = (activeBankMode == BankMode::kCombatLowerBody)
+				? binding.lowerAndWaistOzzIndices
+				: binding.drivenOzzIndices;
 			stackInertializer.RecordFinalDisplayedPose(displayedPose, a_dt, preWarpRecordIdx.data(), preWarpRecordIdx.size());
 
 			// Record live post-BlendStack / post-Inertializer PoseHistory in exact unwarped .mmdb space
@@ -1918,6 +1948,7 @@ namespace OSF::Locomotion::Animation
 			const FrameContext&            a_ctx,
 			float                          a_dt,
 			bool                           a_combatMode,
+			bool                           a_lowerBodyOnly,
 			const Config::FeelProfile&     a_feelCfg,
 			const AirborneStepResult&      a_airStep,
 			float                          a_impactPenetrationM,
@@ -2111,7 +2142,8 @@ namespace OSF::Locomotion::Animation
 					aimOffsetLib.IsReady() ? &aimOffsetLib : nullptr,
 					a_ctx.isSneaking,
 					aoWeight);
-
+			}
+			if (!a_lowerBodyOnly) {
 				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);
 			}
 
@@ -2130,14 +2162,14 @@ namespace OSF::Locomotion::Animation
 				airDynIn.velY = trajectory.SmoothedVelY();
 				airDynIn.velZ = a_airStep.verticalVelMps;
 				airDynIn.gravityScaleG = a_airStep.effectiveGravityG;
-				airDynIn.combatLowerOnly = a_combatMode;
+				airDynIn.combatLowerOnly = a_lowerBodyOnly;
 				airDynIn.yieldHeadNeck = yieldHeadNeck;
 				airDynIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
 				const AerialDynamicsOutput airDynOut = aerialDynamics.Update(airDynIn);
 				if (airDynOut.IsNonZero()) {
 					AerialBodyDynamicsController::ApplyToPose(
 						displayedPose, aerialChain, airDynOut,
-						/*a_combatLowerOnly=*/a_combatMode,
+						/*a_combatLowerOnly=*/a_lowerBodyOnly,
 						yieldHeadNeck,
 						/*a_applyLegTrail=*/a_airStep.isAirbornePose,
 						/*a_applyAdditiveGaze=*/false);
@@ -2291,9 +2323,9 @@ namespace OSF::Locomotion::Animation
 			const bool externalUpperYield = ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) ||
 			                                a_ctx.animObjActive;
 			const bool externalHeadNeckYield = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-			bool stampUpperBody = !a_combatMode && !externalUpperYield;
-			if (a_combatMode || externalUpperYield) {
-				const bool releasingUpper = a_combatMode && !externalUpperYield && upperBodyRelease.IsActive();
+			bool stampUpperBody = !a_lowerBodyOnly && !externalUpperYield;
+			if (a_lowerBodyOnly || externalUpperYield) {
+				const bool releasingUpper = a_lowerBodyOnly && !externalUpperYield && upperBodyRelease.IsActive();
 				if (releasingUpper) {
 					CaptureLivePose(a_localBuf);
 				} else {
@@ -2305,7 +2337,7 @@ namespace OSF::Locomotion::Animation
 						livePose, binding.upperOnlyOzzIndices, waistBridge, a_dt, displayedPose);
 				}
 
-				if (a_combatMode && !loggedCombatEntry) {
+				if (a_lowerBodyOnly && !loggedCombatEntry) {
 					loggedCombatEntry = true;
 					REX::INFO("[Locomotion] Combat Lower-Body active (ws={}, clip='{}', lowerBones={}, waistBound={})",
 						a_ctx.weaponState,
@@ -2863,17 +2895,30 @@ namespace OSF::Locomotion::Animation
 			const bool wantsHolstered = baseCommon && (a_ctx.weaponState == 0) && !a_ctx.input.drawHeld;
 			const bool wantsCombat = baseCommon && feelCfg.enableCombatLocomotion &&
 			                         (a_ctx.weaponState != 0) && _impl->combatBank.loaded;
-			const BankMode targetBankMode = wantsCombat
-				? BankMode::kCombatLowerBody
-				: (wantsHolstered ? BankMode::kHolsteredFullBody : BankMode::kNone);
-			const bool combatMode = (targetBankMode == BankMode::kCombatLowerBody);
+			BankMode targetBankMode = BankMode::kNone;
+			if (wantsCombat) {
+				targetBankMode = BankMode::kCombatLowerBody;
+			} else if (wantsHolstered) {
+				const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
+					dirCtrl.IsEnabled(),
+					State::InterOp::IsStridePresent(),
+					a_ctx.isScannerOpen && feelCfg.scannerCameraFacing,
+					_impl->combatBank.loaded);
+				if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
+					targetBankMode = BankMode::kHolsteredFullBody;
+				} else if (holsteredPolicy == Movement::HolsteredMotionPolicy::kCameraStrafeFullBody) {
+					targetBankMode = BankMode::kHolsteredStrafeFullBody;
+				}
+			}
+			const bool combatMode = IsStrafeBankMode(targetBankMode);
+			const bool lowerBodyOnly = (targetBankMode == BankMode::kCombatLowerBody);
 
-			// Handle seamless Full-Body Holstered <-> Lower-Body Combat bank switches BEFORE sampling/matching.
+			// Handle seamless Full-Body Holstered <-> Camera-Facing Holstered Strafe <-> Lower-Body Combat bank switches.
 			if (targetBankMode != BankMode::kNone && targetBankMode != _impl->activeBankMode) {
 				if (_impl->mode == DriveMode::kActive &&
-				    _impl->activeBankMode == BankMode::kHolsteredFullBody &&
+				    IsFullBodyBankMode(_impl->activeBankMode) &&
 				    targetBankMode == BankMode::kCombatLowerBody) {
-					// Drawing weapon while active in Holstered Full-Body: smoothly fade upper body into
+					// Drawing weapon while active in Full-Body: smoothly fade upper body into
 					// Starfield's live draw pose over 120ms while inertializing lower body into combatBank.
 					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.12f);
 					_impl->blendStack.Reset();
@@ -2887,11 +2932,12 @@ namespace OSF::Locomotion::Animation
 					_impl->idleBreak.Reset();
 					_impl->footLock.SoftReleasePins();
 					_impl->holsteredBank.airborne.OnYielded();
+					_impl->combatBank.airborne.OnYielded();
 					_impl->currentClip = -1;
 					_impl->mode = DriveMode::kReleasing;
 				} else if (_impl->mode == DriveMode::kActive &&
 				           _impl->activeBankMode == BankMode::kCombatLowerBody &&
-				           targetBankMode == BankMode::kHolsteredFullBody) {
+				           IsFullBodyBankMode(targetBankMode)) {
 					// Finished sheathing weapon: seed inertializer with exact composite on-screen pose
 					// (live vanilla upper body + displayed combat lower body & waist) so holstered entry has 0 pop!
 					_impl->CaptureLivePose(localBuf);
@@ -2911,8 +2957,29 @@ namespace OSF::Locomotion::Animation
 					_impl->combatBank.airborne.OnYielded();
 					_impl->currentClip = -1;
 					_impl->mode = DriveMode::kReleasing;
+				} else if (_impl->mode == DriveMode::kActive &&
+				           IsFullBodyBankMode(_impl->activeBankMode) &&
+				           IsFullBodyBankMode(targetBankMode)) {
+					// Switching live between 360-deg full-body and camera-facing 8-way strafe full-body
+					// (e.g. toggling DirectionalMode=Off or opening/closing Hand Scanner with ScannerCameraFacing):
+					// inertialize the full displayed pose cleanly with 0 pop!
+					_impl->inertializer.SeedDisplayed(_impl->displayedPose);
+					_impl->stackInertializer.Reset();
+					_impl->upperBodyRelease.Reset();
+					_impl->blendStack.Reset();
+					_impl->offsetRoot.Reset();
+					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
+					_impl->leanAndLook.Reset();
+					_impl->turnPhase.Reset();
+					_impl->idleBreak.Reset();
+					_impl->footLock.SoftReleasePins();
+					_impl->holsteredBank.airborne.OnYielded();
+					_impl->combatBank.airborne.OnYielded();
+					_impl->currentClip = -1;
+					_impl->mode = DriveMode::kReleasing;
 				} else if (_impl->mode == DriveMode::kReleasing &&
-				           _impl->releaseBankMode == BankMode::kHolsteredFullBody &&
+				           IsFullBodyBankMode(_impl->releaseBankMode) &&
 				           targetBankMode == BankMode::kCombatLowerBody) {
 					// Player tapped R to draw: brief 1-2 frame drawHeld release into weaponState != 0.
 					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.10f);
@@ -3128,7 +3195,7 @@ namespace OSF::Locomotion::Animation
 
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
-				status.bankMode = static_cast<std::uint8_t>(_impl->activeBankMode);
+				status.bankMode = ToPublicBankMode(_impl->activeBankMode);
 			} else {
 				Impl::SampledFrame sampled{};
 				if (_impl->SelectAndSampleClips(
@@ -3136,14 +3203,14 @@ namespace OSF::Locomotion::Animation
 						effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
 						combatMode, feelCfg, airStep, query, sampled)) {
 					pendingFootstep = _impl->ApplyPoseWarpingAndIK(
-						a_modelNode, localBuf, a_ctx, clampedDt, combatMode, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
+						a_modelNode, localBuf, a_ctx, clampedDt, combatMode, lowerBodyOnly, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
 
 					status.active = true;
 					status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
 					status.localTimeSec = _impl->localTimeSec;
 					status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
 					status.playRate = _impl->playRate;
-					status.bankMode = static_cast<std::uint8_t>(_impl->activeBankMode);
+					status.bankMode = ToPublicBankMode(_impl->activeBankMode);
 				}
 			}
 		}

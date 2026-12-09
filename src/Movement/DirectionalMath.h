@@ -202,14 +202,23 @@ namespace OSF::Locomotion::Movement
 
 			const float baseWalk = a_in.sneaking ? a_in.crouchWalkSpeedMps : a_in.walkSpeedMps;
 			const float baseJog = a_in.sneaking ? a_in.crouchSpeedMps : a_in.jogSpeedMps;
-			if (!_analogJogLatched) {
-				out.walkMode = true;
-				const float t = std::clamp((mag - 0.08f) / (0.72f - 0.08f), 0.0f, 1.0f);
-				out.targetSpeedMps = baseWalk * scale * (0.45f + 0.55f * t);
+			out.walkMode = !_analogJogLatched;
+			if (nativeCappedToWalk) {
+				// Over-encumbered / forced-walk cap: continuous fine crawl-to-walk speed across full stick travel.
+				const float t = std::clamp((mag - 0.08f) / (1.00f - 0.08f), 0.0f, 1.0f);
+				out.targetSpeedMps = baseWalk * scale * (0.35f + 0.65f * t);
 			} else {
-				out.walkMode = false;
-				const float t = std::clamp((mag - 0.58f) / (1.00f - 0.58f), 0.0f, 1.0f);
-				out.targetSpeedMps = (baseWalk + (baseJog - baseWalk) * t) * scale;
+				// Strictly C0-continuous monotonic speed curve across mag in [0.08, 1.00]:
+				//   [0.08, 0.65] -> 0.35*walk .. 1.00*walk (generous, stepless creep-to-NPC-walk range)
+				//   [0.65, 1.00] -> 1.00*walk .. 1.00*jog  (zero velocity jump across 0.58/0.72 gait hysteresis!)
+				constexpr float kWalkKnee = 0.65f;
+				if (mag <= kWalkKnee) {
+					const float t = std::clamp((mag - 0.08f) / (kWalkKnee - 0.08f), 0.0f, 1.0f);
+					out.targetSpeedMps = baseWalk * scale * (0.35f + 0.65f * t);
+				} else {
+					const float t = std::clamp((mag - kWalkKnee) / (1.00f - kWalkKnee), 0.0f, 1.0f);
+					out.targetSpeedMps = (baseWalk + (baseJog - baseWalk) * t) * scale;
+				}
 			}
 			return out;
 		}
@@ -219,6 +228,30 @@ namespace OSF::Locomotion::Movement
 	private:
 		bool _analogJogLatched = false;
 	};
+
+	// Selects which holstered locomotion bank matches the active camera/facing mode so
+	// camera-facing exploration (DirectionalMode=Off without Stride, or Hand Scanner camera-facing)
+	// uses 8-way strafe instead of playing forward-only 360-degree clips while backpedaling.
+	enum class HolsteredMotionPolicy : std::uint8_t
+	{
+		kYield = 0,
+		kFree360FullBody,
+		kCameraStrafeFullBody,
+	};
+
+	[[nodiscard]] inline HolsteredMotionPolicy ResolveHolsteredMotionPolicy(
+		bool a_directional360Active,
+		bool a_strideOwns360,
+		bool a_scannerCameraFacingActive,
+		bool a_hasStrafeBank) noexcept
+	{
+		if (a_scannerCameraFacingActive || (!a_directional360Active && !a_strideOwns360)) {
+			return a_hasStrafeBank
+				? HolsteredMotionPolicy::kCameraStrafeFullBody
+				: HolsteredMotionPolicy::kYield;
+		}
+		return HolsteredMotionPolicy::kFree360FullBody;
+	}
 
 	// Returns true when an active OSF scene has locked player movement input (so FilterMovementData /
 	// ArbiterSetDelta must emit zero angular velocity and never rewrite root displacement even if raw
