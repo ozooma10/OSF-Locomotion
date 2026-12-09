@@ -1743,11 +1743,426 @@ namespace
 			}
 		}
 	}
+
+	void TestPelvisDynamicsAndToeArticulation()
+	{
+		MotionDatabase db;
+		std::string err;
+		Check(db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err), "Load mmdb for pelvis/toe test");
+		if (db.Empty()) return;
+
+		auto findClip = [&](const char* a_name) -> int {
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				if (db.clips[i].name == a_name) return static_cast<int>(i);
+			}
+			return -1;
+		};
+
+		const int idleIdx = findClip("M_Relaxed_Stand_Idle_Loop");
+		const int walkIdx = findClip("M_Relaxed_Walk_Loop_F");
+		const int runIdx = findClip("M_Relaxed_Run_Loop_F");
+		Check(idleIdx >= 0 && walkIdx >= 0 && runIdx >= 0, "Locate Idle, Walk_Loop_F, and Run_Loop_F in holstered.mmdb");
+		if (idleIdx < 0 || walkIdx < 0 || runIdx < 0) return;
+
+		std::vector<std::string> rels{
+			db.clips[static_cast<std::size_t>(idleIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(walkIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(runIdx)].glbRelPath,
+		};
+		ClipLibrary lib;
+		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load Idle/Walk/Run GLBs for pelvis/toe test");
+		if (!lib.Valid()) return;
+
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) {
+			byName[ToLower(names[i])] = i;
+		}
+
+		const LegChainIndices left{
+			byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName["l_toe"]
+		};
+		const LegChainIndices right{
+			byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName["r_toe"]
+		};
+		Check(left.HasToe() && right.HasToe(), "Left & Right leg chains bind L_Toe and R_Toe on Starfield skeleton");
+
+		ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		auto samplePose = [&](std::size_t a_animIdx, float a_ratio) {
+			ozz::animation::SamplingJob job;
+			job.animation = lib.animations[a_animIdx].get();
+			job.context = &ctx;
+			job.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+			job.output = ozz::make_span(soa);
+			(void)job.Run();
+			std::vector<JointTrs> trs;
+			UnpackSoaToTrs(soa, lib.NumJoints(), trs);
+			std::vector<InertialPoseJoint> out(static_cast<std::size_t>(lib.NumJoints()));
+			for (int i = 0; i < lib.NumJoints(); ++i) {
+				for (int k = 0; k < 3; ++k) out[static_cast<std::size_t>(i)].pos[k] = trs[static_cast<std::size_t>(i)].pos[k];
+				for (int k = 0; k < 4; ++k) out[static_cast<std::size_t>(i)].rot[k] = trs[static_cast<std::size_t>(i)].rot[k];
+			}
+			return out;
+		};
+
+		auto computeToeState = [](const std::vector<InertialPoseJoint>& a_pose, const LegChainIndices& a_chain,
+		                          Vec3& a_outToePos, Vec3& a_outToeFwd) {
+			const LegFkSnapshot fk = ComputeLegFk(a_pose, a_chain);
+			const auto& jToe = a_pose[static_cast<std::size_t>(a_chain.toe)];
+			a_outToePos = fk.footPos + ik_detail::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
+			float toeW[4];
+			detail::QuatMul(fk.footRot, jToe.rot, toeW);
+			a_outToeFwd = ik_detail::Normalize(ik_detail::QuatRotate(toeW, { 1.0f, 0.0f, 0.0f }));
+		};
+
+		const auto idlePose = samplePose(0, 0.0f);
+		const LegFkSnapshot baseL = ComputeLegFk(idlePose, left);
+		const LegFkSnapshot baseR = ComputeLegFk(idlePose, right);
+		constexpr float dt = 1.0f / 60.0f;
+		const Transform aw{};
+
+		// 1. Secondary Pelvis Impact Spring: continuous impact scaling, zero overshoot, and floor-locked feet!
+		{
+			auto runLanding = [&](float a_impactSpd, float a_gravityG, bool a_suit, bool a_combat,
+			                      float& a_outPeakDipMm, int& a_outPeakFrame, float& a_outMaxFootErrMm,
+			                      float& a_outPeakFootErrMm, float& a_outMaxOvershootMm, float& a_outEndDipMm) {
+				FootLockController ctrl;
+				FootLockController::Config cfg{};
+				cfg.lockStrength = 0.0f;
+				a_outPeakDipMm = 0.0f;
+				a_outPeakFrame = 0;
+				a_outMaxFootErrMm = 0.0f;
+				a_outPeakFootErrMm = 0.0f;
+				a_outMaxOvershootMm = 0.0f;
+				a_outEndDipMm = 0.0f;
+				for (int s = 0; s < 45; ++s) {
+					auto p = idlePose;
+					PelvisDynamicsInput dyn{};
+					dyn.enabled = true;
+					dyn.gravityScaleG = a_gravityG;
+					dyn.justTouchedDown = (s == 0);
+					dyn.isLandingPose = (s < 24);
+					dyn.impactSpeedMps = a_impactSpd;
+					dyn.isHeavyLanding = (a_impactSpd >= 9.8f);
+					dyn.wearingSpacesuit = a_suit;
+					dyn.isCombatLowerOnly = a_combat;
+					const auto dbg = ctrl.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+					const float dipMm = -dbg.pelvisDynZ * 1000.0f;
+					const LegFkSnapshot fkL = ComputeLegFk(p, left);
+					const LegFkSnapshot fkR = ComputeLegFk(p, right);
+					const float curFootErr = std::max(
+						std::abs(fkL.footPos.z - baseL.footPos.z),
+						std::abs(fkR.footPos.z - baseR.footPos.z)) * 1000.0f;
+					if (dipMm > a_outPeakDipMm) {
+						a_outPeakDipMm = dipMm;
+						a_outPeakFrame = s;
+						a_outPeakFootErrMm = curFootErr;
+					}
+					a_outMaxOvershootMm = std::max(a_outMaxOvershootMm, dbg.pelvisDynZ * 1000.0f);
+					a_outEndDipMm = std::abs(dbg.pelvisDynZ) * 1000.0f;
+					a_outMaxFootErrMm = std::max(a_outMaxFootErrMm, curFootErr);
+					Check(fkL.calfPos.y > fkL.thighPos.y && fkR.calfPos.y > fkR.thighPos.y,
+						"Knees flex cleanly forward (+Y) during pelvis landing compression");
+				}
+			};
+
+			float hopMm = 0, jumpMm = 0, cliffMm = 0;
+			int hopF = 0, jumpF = 0, cliffF = 0;
+			float footErr = 0, peakFootErr = 0, overMm = 0, endMm = 0;
+			runLanding(3.0f, 1.0f, false, false, hopMm, hopF, footErr, peakFootErr, overMm, endMm);
+			runLanding(7.8f, 1.0f, false, false, jumpMm, jumpF, footErr, peakFootErr, overMm, endMm);
+			runLanding(11.0f, 1.0f, false, false, cliffMm, cliffF, footErr, peakFootErr, overMm, endMm);
+			std::printf("  PelvisImpact 1G: hop=%.1fmm@f%d, jump=%.1fmm@f%d, cliff=%.1fmm@f%d | peakFootErr=%.2fmm maxFootErr=%.2fmm over=%.2fmm end=%.2fmm\n",
+				hopMm, hopF, jumpMm, jumpF, cliffMm, cliffF, peakFootErr, footErr, overMm, endMm);
+			Check(hopMm > 4.0f && hopMm < jumpMm && jumpMm < cliffMm && cliffMm <= 68.0f,
+				"Landing pelvis compression scales strictly monotonically across hop < jump < cliff");
+			Check(jumpF >= 2 && jumpF <= 10, "1G landing impact reaches peak compression in ~35..170ms");
+			Check(peakFootErr < 0.5f && footErr < 3.5f,
+				"Planted feet stay welded to exact floor height at peak compression (0.0mm) and within soft-knee margin");
+			Check(overMm < 0.5f && endMm < 2.0f, "Critically-damped pelvis impact spring recovers smoothly with zero overshoot");
+
+			// Gravity differentiation (0.16G Luna vs 1.0G Earth vs 2.0G High-G) + spacesuit + combat attenuation:
+			float lunaMm = 0, earthMm = 0, highGMm = 0, suitMm = 0, combatMm = 0;
+			int lunaF = 0, earthF = 0, highGF = 0, dummyF = 0;
+			float d1 = 0, d1b = 0, d2 = 0, d3 = 0;
+			runLanding(7.5f, 0.16f, false, false, lunaMm, lunaF, d1, d1b, d2, d3);
+			runLanding(7.5f, 1.00f, false, false, earthMm, earthF, d1, d1b, d2, d3);
+			runLanding(7.5f, 2.00f, false, false, highGMm, highGF, d1, d1b, d2, d3);
+			runLanding(7.5f, 1.00f, true, false, suitMm, dummyF, d1, d1b, d2, d3);
+			runLanding(7.5f, 1.00f, false, true, combatMm, dummyF, d1, d1b, d2, d3);
+			std::printf("  PelvisImpact Gravity/Suit/Combat @7.5m/s: Luna=%.1fmm@f%d Earth=%.1fmm@f%d HighG=%.1fmm@f%d Suit=%.1fmm Combat=%.1fmm\n",
+				lunaMm, lunaF, earthMm, earthF, highGMm, highGF, suitMm, combatMm);
+			Check(lunaMm < earthMm && earthMm < highGMm, "High-G landings compress deeper than Earth, and Earth deeper than Luna");
+			Check(lunaF >= earthF, "Low-G moon landing spring peaks slower/floatier than 1G Earth");
+			Check(suitMm > earthMm * 1.05f, "Spacesuit adds subtle physical mass to landing compression");
+			Check(combatMm > 10.0f && combatMm < earthMm * 0.72f, "Combat lower-body mode attenuates impact dip to keep aim steady");
+		}
+
+		// 2. Hard-stop / 180-deg pivot braking weight drop & foot-strike micro-compression:
+		{
+			FootLockController ctrlBrake;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			float peakBrakeMm = 0.0f;
+			float maxBrakeFootErrMm = 0.0f;
+			for (int s = 0; s < 20; ++s) {
+				auto p = idlePose;
+				PelvisDynamicsInput dyn{};
+				dyn.enabled = true;
+				dyn.gravityScaleG = 1.0f;
+				dyn.inReversalBrake = true;
+				dyn.forwardDecelMps2 = 18.0f;
+				const auto dbg = ctrlBrake.Apply(p, left, right, aw, 1.0f, 1.0f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				peakBrakeMm = std::max(peakBrakeMm, -dbg.pelvisDynZ * 1000.0f);
+				const LegFkSnapshot fkL = ComputeLegFk(p, left);
+				maxBrakeFootErrMm = std::max(maxBrakeFootErrMm, std::abs(fkL.footPos.z - baseL.footPos.z) * 1000.0f);
+			}
+			float recoveredMm = 99.0f;
+			for (int s = 0; s < 40; ++s) {
+				auto p = idlePose;
+				PelvisDynamicsInput dyn{};
+				dyn.enabled = true;
+				dyn.gravityScaleG = 1.0f;
+				const auto dbg = ctrlBrake.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				recoveredMm = std::abs(dbg.pelvisDynZ) * 1000.0f;
+			}
+			std::printf("  PelvisBrake 18 m/s^2: peakDip=%.1fmm, footErr=%.2fmm, recovered=%.2fmm\n",
+				peakBrakeMm, maxBrakeFootErrMm, recoveredMm);
+			Check(peakBrakeMm > 10.0f && peakBrakeMm < 26.0f, "180-deg braking drops COM smoothly 1.0..2.6 cm into the plant");
+			Check(maxBrakeFootErrMm < 3.5f, "Braking dip keeps planted feet locked to floor Z within soft-knee margin");
+			Check(recoveredMm < 1.0f, "Braking dip recovers smoothly back to 0 when deceleration finishes");
+
+			// Foot-strike micro-compression: High-G sprint > Low-G sprint, and zero phantom dip at Idle!
+			auto measureStepPulse = [&](float a_speed, float a_gravityG) {
+				FootLockController ctrlStep;
+				FootLockController::Config scfg{};
+				scfg.lockStrength = 0.0f;
+				float peakMm = 0.0f;
+				for (int s = 0; s < 36; ++s) {
+					auto p = idlePose;
+					// Seed contact on s=0 (cL=1,cR=0), swing L on s=1..8, strike L on s=9..17, swing R -> strike R on s=22..30.
+					const float cL = (s == 0 || (s >= 9 && s <= 20)) ? 1.0f : 0.0f;
+					const float cR = (s >= 22) ? 1.0f : 0.0f;
+					PelvisDynamicsInput dyn{};
+					dyn.enabled = true;
+					dyn.gravityScaleG = a_gravityG;
+					const auto dbg = ctrlStep.Apply(p, left, right, aw, cL, cR, a_speed, a_speed, dt, scfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+					if (s == 0) {
+						Check(std::abs(dbg.pelvisDynZ) < 1e-4f, "Foot-strike detector never emits a phantom frame-0 pulse");
+					}
+					peakMm = std::max(peakMm, -dbg.pelvisDynZ * 1000.0f);
+				}
+				return peakMm;
+			};
+			const float idleStepMm = measureStepPulse(0.0f, 1.0f);
+			const float lunaStepMm = measureStepPulse(5.8f, 0.16f);
+			const float earthStepMm = measureStepPulse(5.8f, 1.0f);
+			const float highGStepMm = measureStepPulse(5.8f, 2.0f);
+			std::printf("  FootStrike micro-dip: idle=%.2fmm, Luna=%.2fmm, Earth=%.2fmm, HighG=%.2fmm\n",
+				idleStepMm, lunaStepMm, earthStepMm, highGStepMm);
+			Check(idleStepMm < 0.05f, "Idle produces zero foot-strike pelvis chatter");
+			Check(lunaStepMm < earthStepMm && earthStepMm < highGStepMm && highGStepMm < 17.0f,
+				"Sprint foot-strike micro-compression scales smoothly with planetary gravity (Luna < Earth < High-G)");
+		}
+
+		// 3. Airborne takeoff release mid-compression + stair flexion safety guard:
+		{
+			FootLockController ctrlAir;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			auto pImpact = idlePose;
+			for (int s = 0; s < 5; ++s) {
+				pImpact = idlePose;
+				PelvisDynamicsInput dyn{};
+				dyn.enabled = true;
+				dyn.justTouchedDown = (s == 0);
+				dyn.isLandingPose = true;
+				dyn.impactSpeedMps = 9.5f;
+				(void)ctrlAir.Apply(pImpact, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+			}
+			const float preTakeoffComZ = pImpact[static_cast<std::size_t>(left.com)].pos[2];
+			Check(preTakeoffComZ < idlePose[static_cast<std::size_t>(left.com)].pos[2] - 0.025f,
+				"Mid-landing compression lowers COM > 2.5 cm before bunny-hop takeoff");
+			auto pHop0 = idlePose;
+			ctrlAir.ApplyAirborneRelease(pHop0, left, right, aw, dt);
+			const float hopJumpZ = std::abs(pHop0[static_cast<std::size_t>(left.com)].pos[2] - preTakeoffComZ);
+			Check(hopJumpZ < 0.015f, "Bunny-hop takeoff decays dynamic pelvis compression smoothly without 1-frame snap");
+			auto pMid = idlePose;
+			for (int s = 0; s < 25; ++s) {
+				pMid = idlePose;
+				ctrlAir.ApplyAirborneRelease(pMid, left, right, aw, dt);
+			}
+			Check(std::abs(pMid[static_cast<std::size_t>(left.com)].pos[2] - idlePose[static_cast<std::size_t>(left.com)].pos[2]) < 1e-4f,
+				"ApplyAirborneRelease settles dynamic pelvis compression back to clean zero-offset no-op in mid-flight");
+		}
+
+		// 4. Mirrored L_Toe / R_Toe symmetry test (ApplyToeBendActorSpace):
+		{
+			auto pSym = idlePose;
+			Vec3 posL0, fwdL0, posR0, fwdR0;
+			computeToeState(pSym, left, posL0, fwdL0);
+			computeToeState(pSym, right, posR0, fwdR0);
+			const float pitchL0 = std::asin(std::clamp(fwdL0.z, -1.0f, 1.0f)) * 57.29578f;
+			const float pitchR0 = std::asin(std::clamp(fwdR0.z, -1.0f, 1.0f)) * 57.29578f;
+
+			Check(ApplyToeBendActorSpace(pSym, left, baseL.footRot, { 0.0f, 0.0f, 1.0f }, 20.0f * 0.0174532925f),
+				"ApplyToeBendActorSpace succeeds on L_Toe");
+			Check(ApplyToeBendActorSpace(pSym, right, baseR.footRot, { 0.0f, 0.0f, 1.0f }, 20.0f * 0.0174532925f),
+				"ApplyToeBendActorSpace succeeds on R_Toe");
+
+			Vec3 posL1, fwdL1, posR1, fwdR1;
+			computeToeState(pSym, left, posL1, fwdL1);
+			computeToeState(pSym, right, posR1, fwdR1);
+			const float dPitchL = std::asin(std::clamp(fwdL1.z, -1.0f, 1.0f)) * 57.29578f - pitchL0;
+			const float dPitchR = std::asin(std::clamp(fwdR1.z, -1.0f, 1.0f)) * 57.29578f - pitchR0;
+			std::printf("  ToeBend +20d symmetry: dPitchL=%+.2fd dPitchR=%+.2fd\n", dPitchL, dPitchR);
+			Check(std::abs(dPitchL - 20.0f) < 0.5f && std::abs(dPitchR - 20.0f) < 0.5f,
+				"ApplyToeBendActorSpace pitches BOTH mirrored Starfield L_Toe and R_Toe upward by exact +20 deg");
+		}
+
+		// 5. Flat Idle invariance: toe articulation leaves Stand_Idle_Loop 100% pure untouched FK!
+		{
+			FootLockController ctrlIdle;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			auto pIdle = idlePose;
+			const auto dbg = ctrlIdle.Apply(pIdle, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg);
+			Check(std::abs(dbg.toeBendDegL) < 0.05f && std::abs(dbg.toeBendDegR) < 0.05f,
+				"Flat Stand_Idle_Loop produces 0.0 deg toe articulation (leaves neutral flat sole untouched)");
+		}
+
+		// 6. Real retargeted Walk_Loop_F & Run_Loop_F push-off heel-to-toe roll articulation:
+		//    Verify raw FK toe tips penetrate below the floor during push-off, while ToeArticulation
+		//    smoothly dorsiflexes toes upward to keep tips above the floor, leaves heel-strike untouched,
+		//    and returns to 0.0 deg during high mid-air swing!
+		{
+			auto verifyGaitCycle = [&](std::size_t a_animIdx, int a_dbClipIdx, float a_speedMps, const char* a_label) {
+				const auto& clip = db.clips[static_cast<std::size_t>(a_dbClipIdx)];
+				FootLockController ctrl;
+				FootLockController::Config cfg{};
+				cfg.lockStrength = 0.0f;  // isolate pure toe articulation on exact mocap frames
+
+				float rawMinTipZ = 1.0f;
+				float artMinTipZ = 1.0f;
+				float peakBendDeg = 0.0f;
+				float heelStrikeBendDeg = 0.0f;
+				float maxHighSwingBendDeg = 0.0f;
+				int   highSwingFrames = 0;
+				const float dur = std::max(0.1f, clip.DurationSec());
+				const int totalSteps = std::min<int>(static_cast<int>(dur * 60.0f), 140);
+				for (int s = 0; s < totalSteps; ++s) {
+					const float tSec = static_cast<float>(s) * dt;
+					const float ratio = std::clamp(tSec / dur, 0.0f, 1.0f);
+					auto p = samplePose(a_animIdx, ratio);
+					const auto mfIdx = static_cast<std::uint32_t>(
+						std::clamp<int>(static_cast<int>(std::floor(tSec * clip.fps)), 0, static_cast<int>(clip.frameCount) - 1));
+					const auto& mf = db.frames[clip.startFrameIndex + mfIdx];
+
+					Vec3 rawToePos, rawToeFwd;
+					computeToeState(p, left, rawToePos, rawToeFwd);
+					const float rawTipZ = rawToePos.z + rawToeFwd.z * 0.105f;
+					if (rawToePos.z < 0.06f) {
+						rawMinTipZ = std::min(rawMinTipZ, rawTipZ);
+					}
+
+					const auto dbg = ctrl.Apply(p, left, right, aw, mf.contactL, mf.contactR, a_speedMps, a_speedMps, dt, cfg);
+
+					Vec3 artToePos, artToeFwd;
+					computeToeState(p, left, artToePos, artToeFwd);
+					const float artTipZ = artToePos.z + artToeFwd.z * 0.105f;
+					if (rawToePos.z < 0.06f) {
+						artMinTipZ = std::min(artMinTipZ, artTipZ);
+					}
+					peakBendDeg = std::max(peakBendDeg, dbg.toeBendDegL);
+					if (s == 0 && rawToeFwd.z > 0.35f) {
+						heelStrikeBendDeg = std::abs(dbg.toeBendDegL);
+					}
+					if (rawToePos.z > 0.22f) {
+						++highSwingFrames;
+						if (highSwingFrames >= 4) {
+							maxHighSwingBendDeg = std::max(maxHighSwingBendDeg, std::abs(dbg.toeBendDegL));
+						}
+					} else {
+						highSwingFrames = 0;
+					}
+				}
+				std::printf("  ToeArticulation %s: rawMinTipZ=%+.1fmm -> artMinTipZ=%+.1fmm, peakBend=%+.1fd, heelStrike=%.2fd, highSwing=%.2fd\n",
+					a_label, rawMinTipZ * 1000.0f, artMinTipZ * 1000.0f, peakBendDeg, heelStrikeBendDeg, maxHighSwingBendDeg);
+				Check(rawMinTipZ < 0.002f, "Raw GASP push-off toe tip dips to/below floor prior to toe articulation");
+				Check(peakBendDeg > 8.0f && peakBendDeg <= 46.5f, "Push-off heel-to-toe roll smoothly dorsiflexes L_Toe upward");
+				Check(artMinTipZ > rawMinTipZ + 0.006f && artMinTipZ >= 0.004f,
+					"Toe articulation lifts boot toe tip cleanly above the floor during push-off");
+				Check(heelStrikeBendDeg < 1.0f, "Heel-strike toes-up pose remains untouched");
+				Check(maxHighSwingBendDeg < 1.0f, "High mid-air swing decays cleanly back to pure GASP FK");
+			};
+
+			verifyGaitCycle(1, walkIdx, 1.70f, "Walk_Loop_F");
+			verifyGaitCycle(2, runIdx, 4.25f, "Run_Loop_F");
+		}
+
+		// 7. Uphill & Downhill 22-deg Ramp Toe Conformance + Airborne Toe Release:
+		{
+			const float rad22 = 22.0f * 0.0174532925f;
+			const Vec3 uphillN{ 0.0f, -std::sin(rad22), std::cos(rad22) };
+			const Vec3 downhillN{ 0.0f, +std::sin(rad22), std::cos(rad22) };
+
+			// 7a. Uphill 22-deg push-off (contact=0 -> partial ankle tilt, ball near ramp): toes must
+			//     dorsiflex upward along the ramp plane so tips never plunge into the uphill slope!
+			FootLockController ctrlUp;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			TerrainInput upRamp{};
+			upRamp.left = { true, 0.0f, uphillN };
+			upRamp.right = { true, 0.0f, uphillN };
+			FootLockController::DebugState dbgUp{};
+			auto pUp = idlePose;
+			// Lift foot into real Run_Loop_F push-off (t=0.15s: footZ=0.157m, toeZ=0.019m, toePitch=-12.1d).
+			const float runDur = std::max(0.1f, db.clips[static_cast<std::size_t>(runIdx)].DurationSec());
+			const auto runPushPose = samplePose(2, std::clamp(0.15f / runDur, 0.0f, 1.0f));
+			for (int s = 0; s < 16; ++s) {
+				pUp = runPushPose;
+				dbgUp = ctrlUp.Apply(pUp, left, right, aw, 0.10f, 0.10f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, upRamp);
+			}
+			std::printf("  ToeArticulation 22d uphill push-off: bendL=%+.1fd\n", dbgUp.toeBendDegL);
+			Check(dbgUp.toeBendDegL > 12.0f, "22-deg uphill ramp push-off dorsiflexes L_Toe strongly to clear slope");
+
+			// Airborne release from bent toe decays smoothly with zero 1-frame snap!
+			auto pRel = runPushPose;
+			Vec3 p0Pos, p0Fwd, p1Pos, p1Fwd;
+			computeToeState(pUp, left, p0Pos, p0Fwd);
+			ctrlUp.ApplyAirborneRelease(pRel, left, right, aw, dt);
+			computeToeState(pRel, left, p1Pos, p1Fwd);
+			const float relStepDeg = std::acos(std::clamp(Dot(p0Fwd, p1Fwd), -1.0f, 1.0f)) * 57.29578f;
+			Check(relStepDeg < 12.0f, "ApplyAirborneRelease decays bent toe smoothly without a single-frame snap");
+			for (int s = 0; s < 25; ++s) {
+				auto pMid = runPushPose;
+				ctrlUp.ApplyAirborneRelease(pMid, left, right, aw, dt);
+			}
+
+			// 7b. Downhill 22-deg planted stance with toes-up pose: gently conforms toes down toward slope plane.
+			FootLockController ctrlDn;
+			TerrainInput dnRamp{};
+			dnRamp.left = { true, 0.0f, downhillN };
+			dnRamp.right = { true, 0.0f, downhillN };
+			auto toeUpPose = idlePose;
+			(void)ApplyToeBendActorSpace(toeUpPose, left, baseL.footRot, { 0.0f, 0.0f, 1.0f }, 16.0f * 0.0174532925f);
+			FootLockController::DebugState dbgDn{};
+			for (int s = 0; s < 20; ++s) {
+				auto pDn = toeUpPose;
+				dbgDn = ctrlDn.Apply(pDn, left, right, aw, 1.0f, 1.0f, 1.0f, 1.0f, dt, cfg, { 0, 1, 0 }, dnRamp);
+			}
+			std::printf("  ToeArticulation 22d downhill planted: bendL=%+.1fd\n", dbgDn.toeBendDegL);
+			Check(dbgDn.toeBendDegL < -3.0f && dbgDn.toeBendDegL >= -13.0f,
+				"Downhill ramp gently conforms toes-up planted forefoot toward slope within anatomical plantarflex limit");
+		}
+	}
 }
 
 int main()
 {
 	TestTwoBoneExactReachAndFootLock();
+	TestPelvisDynamicsAndToeArticulation();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-footlock-test: PASS\n");
 	}

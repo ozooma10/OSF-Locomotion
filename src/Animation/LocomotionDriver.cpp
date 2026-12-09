@@ -361,6 +361,9 @@ namespace OSF::Locomotion::Animation
 #endif
 		float         smoothedSlopeRad = 0.0f;
 		std::int8_t   slopeState = 0;
+		float         prevGroundedSpeedXY = 0.0f;
+		float         smoothedForwardDecelMps2 = 0.0f;
+		bool          hasPrevGroundedSpeed = false;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
 		bool          hasLastGroundNormal = false;
 		float         liveHeightScale = 1.0f;
@@ -1203,6 +1206,8 @@ namespace OSF::Locomotion::Animation
 					aerialDynamics.Reset();
 					armClearance.Reset();
 					footLock.Reset();
+					hasPrevGroundedSpeed = false;
+					smoothedForwardDecelMps2 = 0.0f;
 					turnPhase.Reset();
 					idleBreak.Reset();
 					mode = DriveMode::kInactive;
@@ -1233,6 +1238,8 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				leanAndLook.Reset();
 				footLock.Reset();
+				hasPrevGroundedSpeed = false;
+				smoothedForwardDecelMps2 = 0.0f;
 				turnPhase.Reset();
 				idleBreak.Reset();
 				currentClip = -1;
@@ -2546,6 +2553,8 @@ namespace OSF::Locomotion::Animation
 			FootLockController::DebugState ikDbg{};
 #endif
 			if (a_airStep.isAirbornePose) {
+				hasPrevGroundedSpeed = false;
+				smoothedForwardDecelMps2 = 0.0f;
 				footLock.ApplyAirborneRelease(displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot, a_dt);
 			} else if (a_ctx.hasPreRoot && leftLegChain.Valid() && rightLegChain.Valid()) {
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
@@ -2655,12 +2664,37 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 
+				// Track lightly smoothed grounded horizontal deceleration for PelvisDynamics braking weight drop.
+				if (hasPrevGroundedSpeed && a_dt > 1e-4f) {
+					const float rawDecel = std::clamp((prevGroundedSpeedXY - a_query.actualSpeedXY) / a_dt, 0.0f, 24.0f);
+					smoothedForwardDecelMps2 += (rawDecel - smoothedForwardDecelMps2) * Math::ExpAlpha(a_dt, 0.030f);
+				} else {
+					smoothedForwardDecelMps2 = 0.0f;
+				}
+				prevGroundedSpeedXY = a_query.actualSpeedXY;
+				hasPrevGroundedSpeed = true;
+
+				PelvisDynamicsInput pelDyn{};
+				pelDyn.enabled = true;
+				pelDyn.gravityScaleG = a_airStep.effectiveGravityG;
+				pelDyn.justTouchedDown = a_airStep.justTouchedDown;
+				pelDyn.isLandingPose = a_airStep.isLandingPose;
+				pelDyn.impactSpeedMps = a_airStep.peakImpactSpeedMps;
+				pelDyn.isHeavyLanding = a_airStep.isHeavyLanding;
+				pelDyn.inReversalBrake = a_sampled.effectiveReversal || isTurn180 || activeClip.isPivot;
+				pelDyn.isStopping = activeClip.isStop || activeClip.isMicroStep ||
+				                    (!a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f);
+				pelDyn.forwardDecelMps2 = smoothedForwardDecelMps2;
+				pelDyn.isCrouching = a_ctx.isSneaking;
+				pelDyn.isCombatLowerOnly = a_lowerBodyOnly;
+				pelDyn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
+
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				ikDbg = footLock.Apply(
 					displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
 					a_sampled.contactL, a_sampled.contactR,
 					a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
-					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR);
+					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
 			}
 
 			if (!a_combatMode && !loggedIdleDiag && a_query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
@@ -2671,7 +2705,7 @@ namespace OSF::Locomotion::Animation
 				loggedRunDiag = true;
 				CaptureLivePose(a_localBuf);
 				LogPoseSnapshot("FirstSteadyRun", a_localBuf, a_modelNode);
-				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({})",
+				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
 					offsetRootCw * Math::kRadToDeg,
 					offsetRootPosM * 100.0f,
 					orientWarpCw * Math::kRadToDeg,
@@ -2681,14 +2715,17 @@ namespace OSF::Locomotion::Animation
 					leanAndLook.LookPitchRad() * Math::kRadToDeg,
 					ikDbg.strideScale,
 					ikDbg.lockWeightL, ikDbg.lockedL ? "L" : "U",
-					ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U");
+					ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U",
+					ikDbg.pelvisDynZ * 1000.0f,
+					ikDbg.toeBendDegL,
+					ikDbg.toeBendDegR);
 			}
 #else
 				(void)footLock.Apply(
 					displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
 					a_sampled.contactL, a_sampled.contactR,
 					a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
-					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR);
+					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
 			}
 #endif
 
@@ -2878,6 +2915,7 @@ namespace OSF::Locomotion::Animation
 			.thigh = findJoint("l_thigh"),
 			.calf = findJoint("l_calf"),
 			.foot = findJoint("l_foot"),
+			.toe = findJoint("l_toe"),
 		};
 		_impl->rightLegChain = {
 			.com = findJoint("com"),
@@ -2885,6 +2923,7 @@ namespace OSF::Locomotion::Animation
 			.thigh = findJoint("r_thigh"),
 			.calf = findJoint("r_calf"),
 			.foot = findJoint("r_foot"),
+			.toe = findJoint("r_toe"),
 		};
 		_impl->spineChain = {
 			.com = findJoint("com"),
@@ -2995,6 +3034,8 @@ namespace OSF::Locomotion::Animation
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
+		_impl->hasPrevGroundedSpeed = false;
+		_impl->smoothedForwardDecelMps2 = 0.0f;
 		_impl->footstepCtrl.Reset();
 		_impl->holsteredBank.airborne.Configure(hDb);
 		_impl->turnPhase.Reset();
@@ -3169,6 +3210,8 @@ namespace OSF::Locomotion::Animation
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
+		_impl->hasPrevGroundedSpeed = false;
+		_impl->smoothedForwardDecelMps2 = 0.0f;
 		_impl->footstepCtrl.Reset();
 		_impl->holsteredBank.airborne.Reset();
 		_impl->combatBank.airborne.Reset();
