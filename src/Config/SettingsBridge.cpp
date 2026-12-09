@@ -61,6 +61,13 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
+			if (all || a_key == "locomotion.corridorTuck") {
+				bool v = true;
+				if (g_client.GetBool(kModId, "locomotion.corridorTuck", &v) == Status::Ok) {
+					rt.SetCorridorTuckEnabled(v);
+				}
+			}
+
 			if (all || a_key == "locomotion.armCarriageDeg") {
 				double v = 0.0;
 				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {

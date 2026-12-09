@@ -7,6 +7,7 @@
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
+#include "Animation/CorridorShoulderTuck.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
@@ -271,6 +272,7 @@ namespace OSF::Locomotion::Animation
 		GroundedBodyDynamicsController groundedDynamics;
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
+		CorridorShoulderTuckController corridorTuck;
 		FootLockController             footLock;
 		Audio::FootstepController      footstepCtrl;
 		LegChainIndices                leftLegChain{};
@@ -281,6 +283,7 @@ namespace OSF::Locomotion::Animation
 		GroundedBodyChainIndices       groundedBodyChain{};
 		AerialBodyChainIndices         aerialChain{};
 		ArmClearanceChainIndices       armClearanceChain{};
+		CorridorTuckChainIndices       corridorTuckChain{};
 		RigBinding                     binding;
 		DriveMode                      mode = DriveMode::kInactive;
 
@@ -1209,6 +1212,7 @@ namespace OSF::Locomotion::Animation
 					groundedDynamics.Reset();
 					aerialDynamics.Reset();
 					armClearance.Reset();
+					corridorTuck.Reset();
 					footLock.Reset();
 					hasPrevGroundedSpeed = false;
 					smoothedForwardDecelMps2 = 0.0f;
@@ -1331,6 +1335,8 @@ namespace OSF::Locomotion::Animation
 				gbdYieldIn.yieldHeadNeck = yieldHeadNeck;
 				(void)groundedDynamics.Update(gbdYieldIn, cachedFeel.bodyDynamics);
 			}
+			corridorTuck.ClearTargets();
+			(void)corridorTuck.Update(a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, 0.0f);
 
 			if (mode == DriveMode::kReleasing) {
 				inertializer.Update(livePose, a_dt, displayedPose);
@@ -2600,6 +2606,49 @@ namespace OSF::Locomotion::Animation
 				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt, armCfg);
 			}
 
+			// Stage 2a-bis: Throttled Corridor Shoulder-Tuck (12 Hz moving / 8 Hz stationary single-ray
+			// Havok whiskers at chest height — zero per-frame clutter overhead, behind its own toggle).
+			{
+				const bool leaseYieldUpper = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
+				const bool externalUpperYield = leaseYieldUpper ||
+				                                curInteractYield.animObjHeld ||
+				                                curInteractYield.powerCastHeld;
+				const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
+				const bool corridorEligible = a_feelCfg.enableCorridorTuck &&
+				                              !a_combatMode && !a_lowerBodyOnly &&
+				                              !externalUpperYield &&
+				                              !a_airStep.isAirbornePose &&
+				                              !activeClip.isStanceTransition;
+				if (!corridorEligible) {
+					corridorTuck.ClearTargets();
+				} else if (a_ctx.hasPreRoot && a_ctx.terrainProbeAllowed && a_ctx.player &&
+				           corridorTuck.ShouldProbe(a_ctx.nowSec, a_query.actualSpeedXY, postVisualHeading)) {
+					if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
+						const CorridorWhiskerPair rays = CorridorShoulderTuckController::BuildWhiskerRays(
+							a_ctx.preRoot.pos, postVisualHeading, a_ctx.isSneaking);
+						const WorldRayHit wHitL = StarfieldTerrainProbe::CastWorldRay(
+							a_ctx.player, physWorld, rays.left.startWorld, rays.left.endWorld,
+							/*a_allowMultiRay=*/false, -1.0f);
+						const WorldRayHit wHitR = StarfieldTerrainProbe::CastWorldRay(
+							a_ctx.player, physWorld, rays.right.startWorld, rays.right.endWorld,
+							/*a_allowMultiRay=*/false, -1.0f);
+						const CorridorRaySample sL{ wHitL.valid, wHitL.distanceM, wHitL.normalWorld };
+						const CorridorRaySample sR{ wHitR.valid, wHitR.distanceM, wHitR.normalWorld };
+						corridorTuck.IngestProbeSample(
+							a_ctx.nowSec, postVisualHeading, rays, sL, sR, a_ctx.isWearingSpacesuit);
+					}
+				}
+				const float corridorWeight = corridorEligible
+					? (activeClip.isIdleBreak ? 0.35f : (a_airStep.isLandingPose ? 0.50f : 1.0f))
+					: 0.0f;
+				const CorridorTuckState tuckState = corridorTuck.Update(
+					a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, corridorWeight);
+				if (!a_lowerBodyOnly && !externalUpperYield && tuckState.IsNonZero()) {
+					CorridorShoulderTuckController::ApplyToPose(
+						displayedPose, corridorTuckChain, tuckState, a_ctx.isWearingSpacesuit, yieldHeadNeck);
+				}
+			}
+
 			// Stage 2b: AAA Mid-Air Velocity Banking, Aerodynamic Pitch & Secondary Trailing Leg Inertia
 			// (runs smoothly during GASP JumpStart / StepOff / FallLoop / PreLand and decays C1-continuously
 			// to 0 across touchdown so Foot-Lock IK locks feet solidly while the body levels out!).
@@ -3084,6 +3133,22 @@ namespace OSF::Locomotion::Animation
 		for (int k = 0; k < 4; ++k) {
 			_impl->groundedBodyChain.chestBindW[k] = _impl->armClearanceChain.chestBindW[k];
 		}
+		_impl->corridorTuckChain = {
+			.com = _impl->upperBodyChain.com,
+			.spine = _impl->spineChain.spine,
+			.head = _impl->upperBodyChain.head,
+			.lClavicle = _impl->armClearanceChain.lClavicle,
+			.lBiceps = _impl->armClearanceChain.lBiceps,
+			.lForearm = _impl->armClearanceChain.lForearm,
+			.lWrist = findJoint("l_wrist"),
+			.rClavicle = _impl->armClearanceChain.rClavicle,
+			.rBiceps = _impl->armClearanceChain.rBiceps,
+			.rForearm = _impl->armClearanceChain.rForearm,
+			.rWrist = findJoint("r_wrist"),
+		};
+		for (int k = 0; k < 4; ++k) {
+			_impl->corridorTuckChain.chestBindW[k] = _impl->armClearanceChain.chestBindW[k];
+		}
 		_impl->restLegSpan = 0.0f;
 		if (_impl->leftLegChain.Valid()) {
 			std::vector<Matching::InertialPoseJoint> restJoints(hClips.restPose.size());
@@ -3131,6 +3196,7 @@ namespace OSF::Locomotion::Animation
 		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
+		_impl->corridorTuck.Reset();
 		_impl->footLock.Reset();
 		_impl->hasPrevGroundedSpeed = false;
 		_impl->smoothedForwardDecelMps2 = 0.0f;
@@ -3308,6 +3374,7 @@ namespace OSF::Locomotion::Animation
 		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
+		_impl->corridorTuck.Reset();
 		_impl->footLock.Reset();
 		_impl->hasPrevGroundedSpeed = false;
 		_impl->smoothedForwardDecelMps2 = 0.0f;
@@ -3498,6 +3565,7 @@ namespace OSF::Locomotion::Animation
 					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					_impl->leanAndLook.Reset();
 					_impl->armClearance.Reset();
+					_impl->corridorTuck.Reset();
 					_impl->turnPhase.Reset();
 					_impl->idleBreak.Reset();
 					_impl->footLock.SoftReleasePins();

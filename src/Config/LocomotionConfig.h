@@ -38,6 +38,7 @@ namespace OSF::Locomotion::Config
 		bool                                            enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
+		bool                                            enableCorridorTuck = true;
 		float                                           walkSpeedMps = 1.70f;
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		float                                           stopDebounceSec = 0.072f;
@@ -221,6 +222,7 @@ namespace OSF::Locomotion::Config
 		bool enableDirectional = true;
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
+		bool enableCorridorTuck = true;
 		float walkSpeedMps = 1.70f;
 		float armCarriageDeg = 0.0f;
 		std::int32_t locoToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
@@ -277,6 +279,11 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						enableCombatLocomotion = b;
 					}
+				} else if (a_k == "corridorshouldertuck") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						enableCorridorTuck = b;
+					}
 				} else if (a_k == "walkspeedmps") {
 					float f = 1.70f;
 					if (detail::ParseFloat(a_v, f)) {
@@ -315,6 +322,7 @@ namespace OSF::Locomotion::Config
 		prof.enableDirectional = enableDirectional;
 		prof.enableMotionMatching = enableMotionMatching;
 		prof.enableCombatLocomotion = enableCombatLocomotion;
+		prof.enableCorridorTuck = enableCorridorTuck;
 		prof.walkSpeedMps = walkSpeedMps;
 		prof.armCarriageDeg = armCarriageDeg;
 		prof.locomotionToggleVk = locoToggleVk;
@@ -450,6 +458,13 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
+		void SetCorridorTuckEnabled(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.enableCorridorTuck = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
 		void SetArmCarriageDeg(float a_deg)
 		{
 			std::scoped_lock l{ _lock };
@@ -463,6 +478,7 @@ namespace OSF::Locomotion::Config
 			const bool keepDirectional = _profile.enableDirectional;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
+			const bool keepCorridorTuck = _profile.enableCorridorTuck;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
 			const auto  keepBodyDynamics = _profile.bodyDynamics;
@@ -471,6 +487,7 @@ namespace OSF::Locomotion::Config
 			_profile.enableDirectional = keepDirectional;
 			_profile.enableMotionMatching = keepMM;
 			_profile.enableCombatLocomotion = keepCombat;
+			_profile.enableCorridorTuck = keepCorridorTuck;
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.bodyDynamics = keepBodyDynamics;
