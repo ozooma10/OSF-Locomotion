@@ -324,7 +324,7 @@ namespace OSF::Locomotion::Animation
 		bool          heightScaleComputed = false;
 		std::string   lowerScratch;
 		std::uint32_t cachedFeelVersion = 0;
-		Config::FeelProfile cachedFeel = Config::FeelProfile::MakePreset(Config::FeelPreset::kSmooth);
+		Config::FeelProfile cachedFeel = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
 
 		static float MeasureLegSpan(
 			const std::vector<Matching::InertialPoseJoint>& a_pose,
@@ -953,12 +953,17 @@ namespace OSF::Locomotion::Animation
 				++yieldLogCount;
 				const char* reason =
 					!a_status.enabled ? "disabled(F6)" :
+					!cachedFeel.enableMotionMatching ? "motionMatchingOff" :
 					(a_ctx.cameraState != RE::CameraState::kThirdPerson) ? "cameraState" :
 					a_ctx.isFirstPerson ? "firstPerson" :
+					(a_ctx.weaponState != 0 && !cachedFeel.enableCombatLocomotion) ? "combatLocomotionOff" :
 					(a_ctx.weaponState != 0 && !combatBank.loaded) ? "weaponDrawn(noCombatBank)" :
 					a_ctx.isSittingOrSleeping ? "sitting" :
+					a_ctx.isFurnitureExit ? "furnitureExit" :
+					a_ctx.isBleedingOut ? "bleedout" :
+					a_ctx.isStaggered ? "staggered" :
+					a_ctx.animObjActive ? "animObjStationary" :
 					(a_ctx.weaponState == 0 && a_ctx.input.drawHeld) ? "drawKey" :
-					a_ctx.input.activateHeld ? "activateKey" :
 					a_ctx.osfBlocksLocomotion ? "osfScene" :
 					((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) ? "externalFullBodyLease" :
 					(a_airYieldReason != AirborneYieldReason::kNone) ? AirborneController::YieldReasonName(a_airYieldReason) :
@@ -1052,7 +1057,8 @@ namespace OSF::Locomotion::Animation
 			if (mode == DriveMode::kReleasing) {
 				inertializer.Update(livePose, a_dt, displayedPose);
 				const bool stampUpper = (releaseBankMode != BankMode::kCombatLowerBody) &&
-				                        ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u);
+				                        ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u) &&
+				                        !a_ctx.animObjActive;
 				const bool stampHeadNeck = !yieldHeadNeck;
 				if (!stampUpper) {
 					ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
@@ -1157,7 +1163,7 @@ namespace OSF::Locomotion::Animation
 			prevIsMoving = hasMoveIntent;
 
 			bool stopReady = false;
-			const double stopDebounceSec = a_combatMode ? 0.035 : 0.065;
+			const double stopDebounceSec = a_combatMode ? 0.035 : static_cast<double>(a_feelCfg.stopDebounceSec);
 			if (!hasMoveIntent && a_moveMag <= 0.08f) {
 				if (zeroInputSinceSec < 0.0) {
 					zeroInputSinceSec = a_ctx.nowSec;
@@ -1417,7 +1423,9 @@ namespace OSF::Locomotion::Animation
 							blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
 						}
 						const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
-						const float minPlayRate = a_combatMode ? 0.65f : 0.72f;
+						const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
+						const float minPlayRate = std::clamp(baseMinRate * std::min(1.0f, a_query.speedScale), 0.45f, baseMinRate);
+						const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_query.speedScale), 1.18f, 1.48f);
 						const float standTurnUrgency = std::max(
 							std::abs(a_query.camYawRateCw) / 2.20f,
 							std::abs(a_query.camErrCw) / 1.40f);
@@ -1425,7 +1433,8 @@ namespace OSF::Locomotion::Animation
 							? std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f)
 							: ((nextClip.isTurn && nextClip.isTurn180)
 								? 1.0f
-								: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, entryMf.rootSpeedXY, minPlayRate));
+								: Matching::MotionMatcher::ComputePlayRate(
+									a_query.actualSpeedXY, entryMf.rootSpeedXY, minPlayRate, maxPlayRate));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -1660,8 +1669,11 @@ namespace OSF::Locomotion::Animation
 					slotTargetRate = a_out.turnMatch.playRate;
 					slotSmoothHalfLife = 0.045f;
 				} else {
+					const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
+					const float minPlayRate = std::clamp(baseMinRate * std::min(1.0f, a_query.speedScale), 0.45f, baseMinRate);
+					const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_query.speedScale), 1.18f, 1.48f);
 					slotTargetRate = Matching::MotionMatcher::ComputePlayRate(
-						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_combatMode ? 0.65f : 0.72f);
+						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, minPlayRate, maxPlayRate);
 				}
 				blendStack.UpdateSlotPlayRate(slotIdx, slotTargetRate, a_dt, slotSmoothHalfLife);
 				if (slots[slotIdx].isPrimary) {
@@ -2273,7 +2285,11 @@ namespace OSF::Locomotion::Animation
 
 			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease) Exact Aim Preservation
 			// (C_Spine + C_Spine1) & Upper-Body Release Fade.
-			const bool externalUpperYield = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
+			// Also yield upper body automatically whenever Starfield has an active AnimObject
+			// (e.g. Player Helmet Animation, Player Aid Animations, Eat & Drink, handheld props)
+			// so GASP legs stay fluid while upper-body action mods play natively!
+			const bool externalUpperYield = ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) ||
+			                                a_ctx.animObjActive;
 			const bool externalHeadNeckYield = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			bool stampUpperBody = !a_combatMode && !externalUpperYield;
 			if (a_combatMode || externalUpperYield) {
@@ -2822,19 +2838,31 @@ namespace OSF::Locomotion::Animation
 				_impl->RestampCached(a_modelNode, localBuf, status);
 				return status;
 			}
+			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
+			const auto& feelCfg = _impl->cachedFeel;
+
+			const float rawMoveMag = Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
+			const bool stationaryAnimObj = a_ctx.animObjActive &&
+			                               (rawMoveMag <= 0.08f) &&
+			                               (_impl->trajectory.SmoothedSpeedXY() < 0.25f);
 			const bool leaseYieldMovement = (a_ctx.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
 			const bool leaseYieldFullBody = (a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
 			const bool leaseYieldAirborne = (a_ctx.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
 			const bool baseCommon =
 				status.enabled &&
+				feelCfg.enableMotionMatching &&
 				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
 				!a_ctx.isFirstPerson &&
 				!a_ctx.isSittingOrSleeping &&
-				!a_ctx.input.activateHeld &&
+				!a_ctx.isFurnitureExit &&
+				!a_ctx.isBleedingOut &&
+				!a_ctx.isStaggered &&
+				!stationaryAnimObj &&
 				!a_ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody;
 			const bool wantsHolstered = baseCommon && (a_ctx.weaponState == 0) && !a_ctx.input.drawHeld;
-			const bool wantsCombat = baseCommon && (a_ctx.weaponState != 0) && _impl->combatBank.loaded;
+			const bool wantsCombat = baseCommon && feelCfg.enableCombatLocomotion &&
+			                         (a_ctx.weaponState != 0) && _impl->combatBank.loaded;
 			const BankMode targetBankMode = wantsCombat
 				? BankMode::kCombatLowerBody
 				: (wantsHolstered ? BankMode::kHolsteredFullBody : BankMode::kNone);
@@ -2904,7 +2932,8 @@ namespace OSF::Locomotion::Animation
 			const bool inReversalPivot = !combatMode && dirCtrl.InReversalPivot();
 			const float committedTurnSign = !combatMode ? dirCtrl.CommittedTurnSign() : 0.0f;
 			const bool walkMode = dirCtrl.IsWalkMode();
-			const float rawMoveMag = Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
+			const float liveSpeedScale = feelCfg.scaleWithNativeSpeed ? dirCtrl.LiveSpeedScale() : 1.0f;
+			const float desiredPhysSpeed = dirCtrl.DesiredTargetSpeedMps();
 			const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
 			                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || (!combatMode && dirCtrl.IsSprinting()));
 			const bool likelyStationaryCombat = combatMode && (_impl->mode == DriveMode::kActive) &&
@@ -2920,9 +2949,6 @@ namespace OSF::Locomotion::Animation
 					? Math::Wrap2Pi(a_ctx.headingRad + combatPreOffsetCw)
 					: _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad))
 				: a_ctx.headingRad;
-
-			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
-			const auto& feelCfg = _impl->cachedFeel;
 
 			Matching::QueryFeatures query{};
 			if (combatMode) {
@@ -2940,7 +2966,8 @@ namespace OSF::Locomotion::Animation
 					preVisualHeading, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
 					inReversalPivot, a_ctx.isSneaking, committedTurnSign,
-					authMotion.hasVelocity, authMotion.velX, authMotion.velY);
+					authMotion.hasVelocity, authMotion.velX, authMotion.velY,
+					liveSpeedScale, desiredPhysSpeed);
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
@@ -3055,7 +3082,22 @@ namespace OSF::Locomotion::Animation
 			}
 
 			dirCtrl.SetSneaking(a_ctx.isSneaking);
-			dirCtrl.SetNativeMovementOverride(!wantsActive || airStep.isAirbornePose || airStep.shouldYieldToVanilla || externalMoveYield);
+			// Note: when MotionMatching is OFF while 360° directional is ON (3-way A/B test mode:
+			// "360° + vanilla anim"), SmoothMover yields so vanilla root-motion plays cleanly along
+			// 360° heading, while real native overrides (airborne/mantle/slide/cover/bleedout/sit)
+			// still yield 360° redirection cleanly.
+			const bool realNativeOverride =
+				airStep.isAirbornePose ||
+				airStep.shouldYieldToVanilla ||
+				externalMoveYield ||
+				a_ctx.isSittingOrSleeping ||
+				a_ctx.isFurnitureExit ||
+				a_ctx.isBleedingOut ||
+				a_ctx.isStaggered ||
+				stationaryAnimObj ||
+				a_ctx.osfBlocksLocomotion ||
+				leaseYieldFullBody;
+			dirCtrl.SetNativeMovementOverride(realNativeOverride);
 			dirCtrl.SetSmoothMoverAllowed(holsteredActive && !airStep.isAirbornePose && !externalMoveYield);
 			dirCtrl.SetCombatSmoothMoverAllowed(combatActive && !airStep.isAirbornePose && !externalMoveYield);
 

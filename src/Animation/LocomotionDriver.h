@@ -56,6 +56,11 @@ namespace OSF::Locomotion::Animation
 		bool              isSneaking = false;
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
+		bool              isFurnitureExit = false; // bIsFurnitureExit
+		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6
+		bool              isStaggered = false;     // bIsStaggered
+		bool              animObjActive = false;   // AnimObjActive != 0 || bHasAnimObjectVisible != 0 (aid/food/helmet/prop PlayIdles)
+		bool              isScannerOpen = false;   // MonocleMenu / ControlMap kMonocle active
 		bool              isWearingSpacesuit = false;
 		bool              osfBlocksLocomotion = false;
 		bool              hasPreRoot = false;

@@ -370,6 +370,14 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString syncSwimState{ "iSyncSwimState" };
 			RE::BSFixedString ladderClimbState{ "iLadderClimbState" };
 			RE::BSFixedString isInCover{ "bIsInCover" };
+			RE::BSFixedString isEnteringCover{ "bIsEnteringCover" };
+			RE::BSFixedString isExitingCover{ "bIsExitingCover" };
+			RE::BSFixedString isSliding{ "bIsSliding" };
+			RE::BSFixedString isBleedingOut{ "bIsBleedingOut" };
+			RE::BSFixedString isStaggered{ "bIsStaggered" };
+			RE::BSFixedString isFurnitureExit{ "bIsFurnitureExit" };
+			RE::BSFixedString animObjActive{ "AnimObjActive" };
+			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
 			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
 			RE::BSFixedString syncActorStance{ "iSyncActorStance" };
 		};
@@ -581,11 +589,27 @@ namespace OSF::Locomotion::Telemetry
 			bool isSwimming = false;
 			bool isClimbingLadder = false;
 			bool isInCover = false;
+			bool gvIsSliding = false;
+			bool isBleedingOut = false;
+			bool isStaggered = false;
+			bool isFurnitureExit = false;
+			bool animObjActive = false;
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 				const auto& vars = VarNames();
+				auto readFlag = [&](const RE::BSFixedString& a_var) noexcept -> bool {
+					bool b = false;
+					if (holder->GetGraphVariableImplBool(a_var, b)) {
+						return b;
+					}
+					std::int32_t i = 0;
+					if (holder->GetGraphVariableImplInt(a_var, i)) {
+						return i != 0;
+					}
+					return false;
+				};
 				bool bv = false;
 				std::int32_t iv = 0;
 				float fv = 0.0f;
@@ -624,6 +648,7 @@ namespace OSF::Locomotion::Telemetry
 					isZeroG = true;
 				}
 				if (holder->GetGraphVariableImplInt(vars.state, iv)) {
+					if (iv == 6) isBleedingOut = true;
 					if (iv == 7) isZeroG = true;
 					if (iv == 8) isSwimming = true;
 				}
@@ -633,15 +658,30 @@ namespace OSF::Locomotion::Telemetry
 				if (holder->GetGraphVariableImplInt(vars.ladderClimbState, iv) && iv != 0) {
 					isClimbingLadder = true;
 				}
-				if (holder->GetGraphVariableImplBool(vars.isInCover, bv)) {
-					isInCover = bv;
+				if (readFlag(vars.isInCover) || readFlag(vars.isEnteringCover) || readFlag(vars.isExitingCover)) {
+					isInCover = true;
+				}
+				if (readFlag(vars.isSliding)) {
+					gvIsSliding = true;
+				}
+				if (readFlag(vars.isBleedingOut)) {
+					isBleedingOut = true;
+				}
+				if (readFlag(vars.isStaggered)) {
+					isStaggered = true;
+				}
+				if (readFlag(vars.isFurnitureExit)) {
+					isFurnitureExit = true;
+				}
+				if (readFlag(vars.animObjActive) || readFlag(vars.hasAnimObjVisible)) {
+					animObjActive = true;
 				}
 				if (!g_hasCachedPlayerSneaking.load(std::memory_order_acquire)) {
 					isSneaking = QueryGraphSneakingFallback(holder);
 				}
 			}
 			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
-			const bool isSliding = footAudio.IsCombatSlideActive();
+			const bool isSliding = footAudio.IsCombatSlideActive() || gvIsSliding;
 			const bool isGravDashing = footAudio.IsGravDashActive();
 			if (hasSyncJumpState && syncJumpState == 0 && !isInAir && footAudio.IsExternalGlideActive()) {
 				footAudio.ClearExternalGlide();
@@ -649,6 +689,7 @@ namespace OSF::Locomotion::Telemetry
 			const bool isExternalGlide = footAudio.IsExternalGlideActive();
 			const std::uint32_t externalLeaseMask = bus.ActiveLeaseMask();
 			const bool wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
+			const bool scannerOpen = Movement::DirectionalController::GetSingleton().IsScannerOpen();
 
 			std::optional<RigMath::Transform> preRoot;
 			if (a_parentTransform) {
@@ -693,6 +734,11 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isSneaking = isSneaking;
 				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
+				ctx.isFurnitureExit = isFurnitureExit;
+				ctx.isBleedingOut = isBleedingOut;
+				ctx.isStaggered = isStaggered;
+				ctx.animObjActive = animObjActive;
+				ctx.isScannerOpen = scannerOpen;
 				ctx.isWearingSpacesuit = wearingSpacesuit;
 				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;
 				ctx.hasPreRoot = preRoot.has_value();
