@@ -93,9 +93,10 @@ namespace OSF::Locomotion::Config
 				p.mover = {};
 				p.camera = {};
 				p.cameraFraming = {};
-				p.cameraFraming.crouchBlendSec = 0.20f;
-				p.cameraFraming.enableBlendSec = 0.22f;
-				p.cameraFraming.styleDamperW0 = 14.0f;
+				p.cameraFraming.crouchBlendSec = 0.22f;
+				p.cameraFraming.enableBlendSec = 0.26f;
+				p.cameraFraming.styleDamperW0 = 13.5f;
+				p.cameraFraming.aimDamperW0 = 20.0f;
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
@@ -138,9 +139,10 @@ namespace OSF::Locomotion::Config
 			p.camera.wallPullDampingFactor = 10.0f; // UE 5.8 CameraRig_CollisionOffset PullInterpolator exact DampingFactor=10
 
 			p.cameraFraming = {};
-			p.cameraFraming.crouchBlendSec = 0.26f;
-			p.cameraFraming.enableBlendSec = 0.28f;
-			p.cameraFraming.styleDamperW0 = 11.0f;
+			p.cameraFraming.crouchBlendSec = 0.36f;
+			p.cameraFraming.enableBlendSec = 0.42f;
+			p.cameraFraming.styleDamperW0 = 9.0f;
+			p.cameraFraming.aimDamperW0 = 18.5f;
 
 			p.offsetRoot = {};
 			p.offsetRoot.accumulateHalfLifeSec = 0.30f;
@@ -413,6 +415,8 @@ namespace OSF::Locomotion::Config
 				prof.cameraFraming.corridorTuckScale = std::clamp(f, 0.0f, 1.5f);
 			} else if (a_k == "cameralandingpitchnodscale") {
 				prof.camera.landingPitchNodScale = std::clamp(f, 0.0f, 1.5f);
+			} else if (a_k == "cameraimpactshakescale") {
+				prof.camera.impactShakeScale = std::clamp(f, 0.0f, 1.5f);
 			} else if (a_k == "leanhalflifesec") {
 				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
 			}

@@ -855,7 +855,7 @@ namespace
 			"[Tuning]\nCameraDampingFactor = 14.0\nCameraFramingFovDeg = 82.0\nCameraFramingAimFovDeg = 68.0\n"
 			"CameraFramingDistanceScale = 1.10\nCameraFramingShoulderScale = 0.85\nCameraFramingHeightBiasM = 0.08\n"
 			"CameraSprintFovKickDeg = 7.0\nCameraSprintArmPullM = 0.40\nCameraPitchFramingScale = 0.75\n"
-			"CameraCorridorTuckScale = 0.60\nCameraLandingPitchNodScale = 0.50\n",
+			"CameraCorridorTuckScale = 0.60\nCameraLandingPitchNodScale = 0.50\nCameraImpactShakeScale = 0.40\n",
 			framingCustom), "ParseIniText accepts CameraFraming keys and [Tuning] overrides");
 		Check(framingCustom.cameraFraming.preset == CameraFramingPreset::kFar &&
 		      !framingCustom.cameraFraming.overrideFov &&
@@ -871,7 +871,8 @@ namespace
 		      Near(framingCustom.cameraFraming.sprintArmPullBackM, 0.40f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.pitchFramingScale, 0.75f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.corridorTuckScale, 0.60f, 1e-3f) &&
-		      Near(framingCustom.camera.landingPitchNodScale, 0.50f, 1e-3f),
+		      Near(framingCustom.camera.landingPitchNodScale, 0.50f, 1e-3f) &&
+		      Near(framingCustom.camera.impactShakeScale, 0.40f, 1e-3f),
 			"CameraFraming & AAA dynamic camera INI settings and tuning overrides parse cleanly");
 
 		rt.SetCameraFraming(CameraFramingPreset::kOff);
@@ -1458,6 +1459,61 @@ namespace
 				maxSteady * 100.0f, maxSteady - minSteady);
 			Check((maxSteady - minSteady) < 0.002f,
 				"Exact matched dt eliminates velocity-spike micro-judder across 8..24 ms frame-time jitter");
+		}
+
+		// 7. Exact UE 5.8 GASP Close/Far Combat rigs & CameraShake_Basic Perlin micro-rumble.
+		{
+			const auto closeStrafe = CameraFramingController::ResolveTargetRig(CameraFramingPreset::kClose, true, false, false, 0.0f);
+			const auto closeAim = CameraFramingController::ResolveTargetRig(CameraFramingPreset::kClose, true, true, false, 0.0f);
+			const auto farStrafe = CameraFramingController::ResolveTargetRig(CameraFramingPreset::kFar, true, false, false, 0.0f);
+			const auto farAim = CameraFramingController::ResolveTargetRig(CameraFramingPreset::kFar, true, true, false, 0.0f);
+			Check(Near(closeStrafe.armDistM, 1.40f, 1e-3f) && Near(closeStrafe.rightOffsetM, 0.40f, 1e-3f) && Near(closeStrafe.heightM, 1.50f, 1e-3f),
+				"Close_Strafe matches exact UE 5.8 GASP (-1.40 m, +0.40 m, 1.50 m)");
+			Check(Near(closeAim.armDistM, 1.25f, 1e-3f) && Near(closeAim.rightOffsetM, 0.40f, 1e-3f) && Near(closeAim.heightM, 1.50f, 1e-3f),
+				"Close_Aim matches UE 5.8 GASP (+0.40 m, 1.50 m) clamped at 1.25 m fade-safe arm");
+			Check(Near(farStrafe.armDistM, 2.50f, 1e-3f) && Near(farStrafe.rightOffsetM, 0.60f, 1e-3f) && Near(farStrafe.heightM, 1.40f, 1e-3f),
+				"Far_Strafe matches exact UE 5.8 GASP (-2.50 m, +0.60 m, 1.40 m)");
+			Check(Near(farAim.armDistM, 2.20f, 1e-3f) && Near(farAim.rightOffsetM, 0.60f, 1e-3f) && Near(farAim.heightM, 1.40f, 1e-3f),
+				"Far_Aim matches exact UE 5.8 GASP (-2.20 m, +0.60 m, 1.40 m)");
+
+			// Perlin impact shake: calm 1G hop = exact 0.0 deg; heavy slam = subtle bounded rumble settling to 0.0 deg.
+			CameraSpringController csHop, csSlam, csBoost;
+			(void)csHop.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			(void)csSlam.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			(void)csBoost.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			csHop.TriggerLandingImpact(3.5f, false, false, smoothCam);
+			csSlam.TriggerLandingImpact(11.0f, true, true, smoothCam);
+			csBoost.TriggerThrustKick(true, smoothCam);
+
+			float maxHopShake = 0.0f, maxSlamPitch = 0.0f, maxSlamRoll = 0.0f, maxBoostPitch = 0.0f;
+			for (int i = 0; i < 25; ++i) {
+				(void)csHop.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+				(void)csSlam.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+				(void)csBoost.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+				maxHopShake = std::max(maxHopShake, std::abs(csHop.ImpactShakePitchRad()) + std::abs(csHop.ImpactShakeRollRad()));
+				maxSlamPitch = std::max(maxSlamPitch, std::abs(csSlam.ImpactShakePitchRad()) * (180.0f / kPi));
+				maxSlamRoll = std::max(maxSlamRoll, std::abs(csSlam.ImpactShakeRollRad()) * (180.0f / kPi));
+				maxBoostPitch = std::max(maxBoostPitch, std::abs(csBoost.ImpactShakePitchRad()) * (180.0f / kPi));
+			}
+			std::printf("  UE5 GASP Perlin Shake: hop=%.4f | heavySlam=(P=%.2fd, R=%.2fd) end=%.4f | dashP=%.2fd\n",
+				maxHopShake, maxSlamPitch, maxSlamRoll,
+				std::abs(csSlam.ImpactShakePitchRad()) + std::abs(csSlam.ImpactShakeRollRad()), maxBoostPitch);
+			Check(maxHopShake < 1e-6f, "Normal light 1G hop stays completely calm (zero Perlin shake)");
+			Check(maxSlamPitch > 0.08f && maxSlamPitch <= 0.85f && maxSlamRoll > 0.05f && maxSlamRoll <= 0.65f,
+				"Heavy spacesuit slam triggers subtle bounded Perlin pitch/roll micro-rumble");
+			Check(std::abs(csSlam.ImpactShakePitchRad()) < 1e-6f && std::abs(csSlam.ImpactShakeRollRad()) < 1e-6f,
+				"Perlin impact shake decays cleanly back to exact 0.000 deg after 0.30 s");
+			Check(maxBoostPitch > 0.05f && maxBoostPitch <= 0.70f,
+				"Grav Dash ignition triggers crisp bounded Perlin micro-rumble");
+
+			// Combined SO(3) Pitch + Roll matrix integrity check.
+			CameraVec3 r{ 1.0f, 0.0f, 0.0f }, f{ 0.0f, 1.0f, 0.0f }, u{ 0.0f, 0.0f, 1.0f };
+			Check(CameraSpringController::ApplyLocalPitchAndRoll(r, f, u, -1.2f * (kPi / 180.0f), 0.5f * (kPi / 180.0f)),
+				"ApplyLocalPitchAndRoll accepts upright unit basis");
+			auto dot3 = [](const CameraVec3& a, const CameraVec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+			Check(Near(dot3(r, r), 1.0f, 1e-5f) && Near(dot3(f, f), 1.0f, 1e-5f) && Near(dot3(u, u), 1.0f, 1e-5f) &&
+			      Near(dot3(r, f), 0.0f, 1e-5f) && Near(dot3(f, u), 0.0f, 1e-5f) && Near(dot3(r, u), 0.0f, 1e-5f),
+				"ApplyLocalPitchAndRoll preserves exact SO(3) orthonormality across all 3 basis axes");
 		}
 	}
 }

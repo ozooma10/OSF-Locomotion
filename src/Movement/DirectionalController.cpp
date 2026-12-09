@@ -734,7 +734,8 @@ namespace OSF::Locomotion::Movement
 			if (camRoot && player && !paused) {
 				CameraVec3 dampedPos{};
 				bool applyNudge = false;
-				float landingNodRad = 0.0f;
+				float camPitchRotRad = 0.0f;
+				float camRollRotRad = 0.0f;
 				{
 					std::scoped_lock l{ g_stateLock };
 
@@ -784,12 +785,15 @@ namespace OSF::Locomotion::Movement
 					applyNudge = (diffSq > 1e-8f) &&
 					             std::isfinite(dampedPos.x) && std::isfinite(dampedPos.y) && std::isfinite(dampedPos.z);
 					if (!weaponDrawn && !isAiming) {
-						landingNodRad = g_cameraSpring.LandingPitchNodRad();
+						camPitchRotRad = g_cameraSpring.TotalPitchOffsetRad();
+						camRollRotRad = g_cameraSpring.ImpactShakeRollRad();
 					}
 				}
 
-				const bool applyNod = std::isfinite(landingNodRad) && (std::abs(landingNodRad) > 1e-5f);
-				if (applyNudge || applyNod) {
+				const bool applyRot =
+					(std::isfinite(camPitchRotRad) && std::abs(camPitchRotRad) > 1e-5f) ||
+					(std::isfinite(camRollRotRad) && std::abs(camRollRotRad) > 1e-5f);
+				if (applyNudge || applyRot) {
 					if (applyNudge) {
 						camRoot->local.translate.x = dampedPos.x;
 						camRoot->local.translate.y = dampedPos.y;
@@ -799,7 +803,12 @@ namespace OSF::Locomotion::Movement
 						tpTrans[1] = dampedPos.y;
 						tpTrans[2] = dampedPos.z;
 					}
-					if (applyNod) {
+					if (applyRot) {
+						CameraVec3 right{
+							camRoot->local.rotate.entry[0].x,
+							camRoot->local.rotate.entry[0].y,
+							camRoot->local.rotate.entry[0].z
+						};
 						CameraVec3 fwd{
 							camRoot->local.rotate.entry[1].x,
 							camRoot->local.rotate.entry[1].y,
@@ -810,7 +819,10 @@ namespace OSF::Locomotion::Movement
 							camRoot->local.rotate.entry[2].y,
 							camRoot->local.rotate.entry[2].z
 						};
-						if (CameraSpringController::ApplyLocalPitchNod(fwd, up, landingNodRad)) {
+						if (CameraSpringController::ApplyLocalPitchAndRoll(right, fwd, up, camPitchRotRad, camRollRotRad)) {
+							camRoot->local.rotate.entry[0].x = right.x;
+							camRoot->local.rotate.entry[0].y = right.y;
+							camRoot->local.rotate.entry[0].z = right.z;
 							camRoot->local.rotate.entry[1].x = fwd.x;
 							camRoot->local.rotate.entry[1].y = fwd.y;
 							camRoot->local.rotate.entry[1].z = fwd.z;

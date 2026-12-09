@@ -58,7 +58,7 @@ namespace OSF::Locomotion::Movement
 		bool                enableCrouchOffset = true;
 		float               crouchPullInM = 0.40f;       // UE 5.8 exact +40 cm closer on crouch
 		float               crouchDropM = 0.30f;         // UE 5.8 exact -30 cm Z drop on crouch
-		float               crouchBlendSec = 0.26f;
+		float               crouchBlendSec = 0.36f;      // UE 5.8 SmootherStep plush crouch glide
 		float               crouchDebounceSec = 0.06f;
 
 		// AAA Dynamic Framing Choreography (active whenever CameraFraming != Off):
@@ -92,10 +92,12 @@ namespace OSF::Locomotion::Movement
 		float               corridorMaxTuckFrac = 0.58f;     // max shoulder inward tuck fraction in Freecam/Strafe
 		float               corridorAimMaxTuckFrac = 0.22f;  // conservative ADS tuck so helmet never blocks crosshair
 
-		// Smooth C1 transition dynamics (analytical FCriticalDamper + QuinticSmoothstep enable blend).
-		float               enableBlendSec = 0.28f;      // Off <-> Active SmootherStep duration
-		float               styleDamperW0 = 11.0f;       // ~0.35 s critical-damper settle for preset/weapon transitions
-		float               aimDamperW0 = 17.5f;         // ~0.20 s crisp critical-damper settle for ADS transitions
+		// Smooth C1/C2 transition dynamics matching UE 5.8 CameraAsset_SandboxCharacter:
+		//   - Shared transitions (Close/Medium/Far, Freecam/Strafe): lush ~0.45-0.50 s glide
+		//   - Aim enter transitions: crisp ~0.20 s SmootherStep cadence
+		float               enableBlendSec = 0.42f;      // Off <-> Active SmootherStep duration
+		float               styleDamperW0 = 9.0f;        // ~0.45 s critical-damper settle for preset/weapon transitions
+		float               aimDamperW0 = 18.5f;         // ~0.20 s crisp critical-damper settle for ADS transitions
 		float               minArmDistM = 1.25f;         // stays safely clear of Starfield actor fade-out band
 		float               minHeightM = 0.92f;
 	};
@@ -203,12 +205,15 @@ namespace OSF::Locomotion::Movement
 			const float extraScrollM = a_isFarCamera ? (std::max(0.0f, zClamped - 1.0f) * 0.55f) : 0.0f;
 
 			if (a_isAiming) {
-				// UE 5.8 GASP CameraRig_Medium_Aim: BoomArm (0,0,100), Offset (-160, 50, 40 cm), FOV 70.
+				// Exact UE 5.8 GASP Aim rigs (Close_Aim -75 cm clamped at 1.25 m Starfield fade-safe floor):
+				//   Close_Aim:  BoomArm (0,0,120), Offset (-75->-125, 40, 30) -> arm 1.25 m, right 0.40 m, height 1.50 m
+				//   Medium_Aim: BoomArm (0,0,100), Offset (-160, 50, 40)      -> arm 1.60 m, right 0.50 m, height 1.40 m
+				//   Far_Aim:    BoomArm (0,0,100), Offset (-220, 60, 40)      -> arm 2.20 m, right 0.60 m, height 1.40 m
 				switch (a_preset) {
 				case CameraFramingPreset::kFar:
-					return { 1.70f, 0.50f, 1.40f };
+					return { 2.20f, 0.60f, 1.40f };
 				case CameraFramingPreset::kClose:
-					return { 1.40f, 0.50f, 1.42f };
+					return { 1.25f, 0.40f, 1.50f };
 				case CameraFramingPreset::kMedium:
 				default:
 					return { 1.60f, 0.50f, 1.40f };
@@ -216,12 +221,15 @@ namespace OSF::Locomotion::Movement
 			}
 
 			if (a_weaponDrawn) {
-				// UE 5.8 GASP CameraRig_Medium_Strafe: BoomArm (0,0,100), Offset (-180, 50, 40 cm), FOV 80.
+				// Exact UE 5.8 GASP Strafe rigs:
+				//   Close_Strafe:  BoomArm (0,0,120), Offset (-140, 40, 30) -> arm 1.40 m, right 0.40 m, height 1.50 m
+				//   Medium_Strafe: BoomArm (0,0,100), Offset (-180, 50, 40) -> arm 1.80 m, right 0.50 m, height 1.40 m
+				//   Far_Strafe:    BoomArm (0,0,100), Offset (-250, 60, 40) -> arm 2.50 m, right 0.60 m, height 1.40 m
 				switch (a_preset) {
 				case CameraFramingPreset::kFar:
-					return { 2.30f + extraScrollM * 0.5f, 0.50f, 1.45f };
+					return { 2.50f + extraScrollM * 0.5f, 0.60f, 1.40f };
 				case CameraFramingPreset::kClose:
-					return { 1.55f + extraScrollM * 0.5f, 0.50f, 1.45f };
+					return { 1.40f + extraScrollM * 0.5f, 0.40f, 1.50f };
 				case CameraFramingPreset::kMedium:
 				default:
 					return { 1.80f + extraScrollM * 0.5f, 0.50f, 1.40f };
@@ -361,7 +369,7 @@ namespace OSF::Locomotion::Movement
 			// Track discrete stance/preset switches so `transitioning` suppresses wall ease-out false triggers
 			// ONLY during intentional preset/combat/ADS/crouch transitions (never during continuous sprint/pitch!).
 			if (evalPreset != _prevEvalPreset || a_in.weaponDrawn != _prevWeaponDrawn || a_in.isAiming != _prevAiming) {
-				_discreteTransitionTimer = a_in.isAiming ? 0.28f : 0.42f;
+				_discreteTransitionTimer = a_in.isAiming ? 0.25f : 0.48f;
 				_prevEvalPreset = evalPreset;
 				_prevWeaponDrawn = a_in.weaponDrawn;
 				_prevAiming = a_in.isAiming;

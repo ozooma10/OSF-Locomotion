@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace OSF::Locomotion::Movement
 {
@@ -98,6 +99,14 @@ namespace OSF::Locomotion::Movement
 			float landingPitchNodDegPerM = 16.0f;// ~-0.72 deg light / ~-2.00 deg heavy downward nod synced to _impactZ
 			float landingPitchNodMaxDeg = 2.2f;  // hard comfort ceiling (holstered only; strictly 0 deg in combat/ADS)
 
+			//   1b. UE 5.8 GASP CameraShake_Basic (PerlinNoiseCameraShakePattern: 0.30 s, ~15 Hz):
+			//       Subtle damped rotational micro-rumble on heavy drops & Boostpack/Grav Dash ignition (0 in ADS/combat).
+			float impactShakeScale = 1.0f;       // [0..1.5] master multiplier (0 = off)
+			float impactShakePitchDeg = 0.65f;   // max Perlin pitch rumble amplitude on heavy slam
+			float impactShakeRollDeg = 0.45f;    // max Perlin roll rumble amplitude on heavy slam
+			float impactShakeFreqHz = 14.5f;     // UE 5.8 CameraShake_Basic ~15 Hz Perlin cadence
+			float impactShakeDurationSec = 0.30f;// UE 5.8 CameraShake_Basic exact 0.30 s duration
+
 			//   2. High-speed carry pull-back, boost/dash thrust kick & subtle FOV surge (above sprint > 6.8 m/s):
 			float carrySpeedStartMps = 6.8f;     // normal 6.35 m/s sprint stays 100% unchanged!
 			float carrySpeedFullMps = 15.0f;     // full carry pull-back & FOV surge at fast Grav Dash / Boost
@@ -145,6 +154,12 @@ namespace OSF::Locomotion::Movement
 			_impactVelZ = 0.0f;
 			_impactW0 = 15.0f;
 			_landingPitchNodRad = 0.0f;
+			_shakeElapsed = 0.0f;
+			_shakeDuration = 0.0f;
+			_shakePitchAmpDeg = 0.0f;
+			_shakeRollAmpDeg = 0.0f;
+			_shakePitchRad = 0.0f;
+			_shakeRollRad = 0.0f;
 			_thrustFwd = 0.0f;
 			_thrustVel = 0.0f;
 			_blinkX = _blinkY = _blinkZ = 0.0f;
@@ -178,6 +193,21 @@ namespace OSF::Locomotion::Movement
 			constexpr float kEulerE = 2.71828183f;
 			const float injectVel = -peakDip * kEulerE * _impactW0;
 			_impactVelZ = std::min(_impactVelZ, injectVel);
+
+			// UE 5.8 GASP CameraShake_Basic: trigger subtle Perlin micro-rumble ONLY on heavy drops / high impacts
+			// so normal 1G hops stay silky calm while heavy slams feel genuinely weighty.
+			if (a_isHeavyLanding || spd >= 5.5f) {
+				float shakeIntensity = a_isHeavyLanding
+					? (0.72f + 0.28f * norm)
+					: std::clamp((spd - 5.5f) / 5.5f, 0.0f, 1.0f) * 0.55f;
+				if (a_wearingSpacesuit) {
+					shakeIntensity = std::min(1.15f, shakeIntensity * 1.15f);
+				}
+				StartImpactShake(
+					a_cfg.impactShakePitchDeg * shakeIntensity,
+					a_cfg.impactShakeRollDeg * shakeIntensity,
+					a_cfg.impactShakeDurationSec);
+			}
 		}
 
 		// Triggers a zero-overshoot backward camera thrust impulse on Boostpack ignition or Grav Dash.
@@ -188,6 +218,13 @@ namespace OSF::Locomotion::Movement
 			constexpr float kEulerE = 2.71828183f;
 			const float injectVel = -peakBackM * kEulerE * w0;
 			_thrustVel = std::min(_thrustVel, injectVel);
+
+			const float shakeMul = a_isGravDash ? 0.90f : 0.55f;
+			const float shakeDur = a_isGravDash ? 0.28f : 0.22f;
+			StartImpactShake(
+				a_cfg.impactShakePitchDeg * shakeMul,
+				a_cfg.impactShakeRollDeg * shakeMul,
+				shakeDur);
 		}
 
 		// Steps exact UE 5.8 2nd-order FCriticalDamper camera pivot lag on `a_playerPos` in camera-local
@@ -268,6 +305,9 @@ namespace OSF::Locomotion::Movement
 					_velX = _velY = _velZ = 0.0f;
 					_impactZ = _impactVelZ = 0.0f;
 					_landingPitchNodRad = 0.0f;
+					_shakeElapsed = _shakeDuration = 0.0f;
+					_shakePitchAmpDeg = _shakeRollAmpDeg = 0.0f;
+					_shakePitchRad = _shakeRollRad = 0.0f;
 					_thrustFwd = _thrustVel = 0.0f;
 					_blinkX = _blinkY = _blinkZ = 0.0f;
 					_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
@@ -300,6 +340,9 @@ namespace OSF::Locomotion::Movement
 				_velX = _velY = _velZ = 0.0f;
 				_impactZ = _impactVelZ = 0.0f;
 				_landingPitchNodRad = 0.0f;
+				_shakeElapsed = _shakeDuration = 0.0f;
+				_shakePitchAmpDeg = _shakeRollAmpDeg = 0.0f;
+				_shakePitchRad = _shakeRollRad = 0.0f;
 				_thrustFwd = _thrustVel = 0.0f;
 				_blinkX = _blinkY = _blinkZ = 0.0f;
 				_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
@@ -548,6 +591,32 @@ namespace OSF::Locomotion::Movement
 				outImpactZ * std::max(0.0f, a_cfg.landingPitchNodDegPerM) * std::clamp(a_cfg.landingPitchNodScale, 0.0f, 1.5f),
 				-maxNodDeg, 0.0f);
 			_landingPitchNodRad = (std::abs(nodDeg) > 1e-4f) ? (nodDeg * Math::kDegToRad) : 0.0f;
+
+			// Advance UE 5.8 CameraShake_Basic damped Perlin micro-rumble (strictly holstered / non-ADS).
+			if (_shakeDuration > 0.0f && _shakeElapsed < _shakeDuration) {
+				_shakeElapsed += dt;
+				if (_shakeElapsed >= _shakeDuration) {
+					_shakeElapsed = 0.0f;
+					_shakeDuration = 0.0f;
+					_shakePitchAmpDeg = 0.0f;
+					_shakeRollAmpDeg = 0.0f;
+					_shakePitchRad = 0.0f;
+					_shakeRollRad = 0.0f;
+				} else {
+					const float shakeUserScale = std::clamp(a_cfg.impactShakeScale, 0.0f, 1.5f) * effScale;
+					const float envIn = Math::QuinticSmoothstep(std::clamp(_shakeElapsed / 0.03f, 0.0f, 1.0f));
+					const float rem = std::clamp(1.0f - (_shakeElapsed / _shakeDuration), 0.0f, 1.0f);
+					const float env = envIn * rem * rem * shakeUserScale;
+					const float freq = std::max(2.0f, a_cfg.impactShakeFreqHz);
+					const float pNoise = PerlinNoise1D(_shakePhase + _shakeElapsed * freq, 101u);
+					const float rNoise = PerlinNoise1D(_shakePhase * 1.37f + _shakeElapsed * (freq * 0.83f), 211u);
+					_shakePitchRad = _shakePitchAmpDeg * env * pNoise * Math::kDegToRad;
+					_shakeRollRad = _shakeRollAmpDeg * env * rNoise * Math::kDegToRad;
+				}
+			} else {
+				_shakePitchRad = 0.0f;
+				_shakeRollRad = 0.0f;
+			}
 			const float outThrustFwd = _thrustFwd * effScale;
 			const float blinkScale = _blendAlpha * wallScale;
 			const float outBlinkX = _blinkX * blinkScale;
@@ -602,6 +671,71 @@ namespace OSF::Locomotion::Movement
 			return _landingPitchNodRad;
 		}
 
+		[[nodiscard]] float ImpactShakePitchRad() const noexcept
+		{
+			return _shakePitchRad;
+		}
+
+		[[nodiscard]] float ImpactShakeRollRad() const noexcept
+		{
+			return _shakeRollRad;
+		}
+
+		[[nodiscard]] float TotalPitchOffsetRad() const noexcept
+		{
+			return _landingPitchNodRad + _shakePitchRad;
+		}
+
+		// Applies local Pitch (around Right) and Roll (around Forward) deltas (radians) to an orthonormal
+		// Starfield row-vector NiMatrix3 basis (row0 = Right, row1 = Forward, row2 = Up).
+		// Preserves exact SO(3) orthonormality and rejects non-unit or inverted (Zero-G) orientations.
+		static bool ApplyLocalPitchAndRoll(
+			CameraVec3& a_right,
+			CameraVec3& a_fwd,
+			CameraVec3& a_up,
+			float       a_pitchDeltaRad,
+			float       a_rollDeltaRad) noexcept
+		{
+			const bool hasPitch = std::isfinite(a_pitchDeltaRad) && (std::abs(a_pitchDeltaRad) >= 1e-5f);
+			const bool hasRoll = std::isfinite(a_rollDeltaRad) && (std::abs(a_rollDeltaRad) >= 1e-5f);
+			if (!hasPitch && !hasRoll) {
+				return false;
+			}
+			const float rightLenSq = a_right.x * a_right.x + a_right.y * a_right.y + a_right.z * a_right.z;
+			const float fwdLenSq = a_fwd.x * a_fwd.x + a_fwd.y * a_fwd.y + a_fwd.z * a_fwd.z;
+			const float upLenSq = a_up.x * a_up.x + a_up.y * a_up.y + a_up.z * a_up.z;
+			if (!std::isfinite(rightLenSq) || !std::isfinite(fwdLenSq) || !std::isfinite(upLenSq) ||
+			    rightLenSq < 0.90f || rightLenSq > 1.10f ||
+			    fwdLenSq < 0.90f || fwdLenSq > 1.10f ||
+			    upLenSq < 0.90f || upLenSq > 1.10f ||
+			    a_up.z <= 0.10f) {
+				return false;
+			}
+			CameraVec3 r = a_right;
+			CameraVec3 f = a_fwd;
+			CameraVec3 u = a_up;
+			if (hasPitch) {
+				const float cp = std::cos(a_pitchDeltaRad);
+				const float sp = std::sin(a_pitchDeltaRad);
+				const CameraVec3 nf{ cp * f.x + sp * u.x, cp * f.y + sp * u.y, cp * f.z + sp * u.z };
+				const CameraVec3 nu{ -sp * f.x + cp * u.x, -sp * f.y + cp * u.y, -sp * f.z + cp * u.z };
+				f = nf;
+				u = nu;
+			}
+			if (hasRoll) {
+				const float cr = std::cos(a_rollDeltaRad);
+				const float sr = std::sin(a_rollDeltaRad);
+				const CameraVec3 nr{ cr * r.x - sr * u.x, cr * r.y - sr * u.y, cr * r.z - sr * u.z };
+				const CameraVec3 nu{ sr * r.x + cr * u.x, sr * r.y + cr * u.y, sr * r.z + cr * u.z };
+				r = nr;
+				u = nu;
+			}
+			a_right = r;
+			a_fwd = f;
+			a_up = u;
+			return true;
+		}
+
 		// Applies a local-Right-axis pitch delta (radians; < 0 dips camera nose downward) to an
 		// orthonormal Starfield row-vector NiMatrix3 basis (row1 = Forward, row2 = Up; row0 = Right invariant).
 		// Rejects non-unit or inverted (Zero-G) bases so orientation stays strictly rigid SO(3).
@@ -610,32 +744,8 @@ namespace OSF::Locomotion::Movement
 			CameraVec3& a_up,
 			float       a_pitchDeltaRad) noexcept
 		{
-			if (!std::isfinite(a_pitchDeltaRad) || std::abs(a_pitchDeltaRad) < 1e-5f) {
-				return false;
-			}
-			const float fwdLenSq = a_fwd.x * a_fwd.x + a_fwd.y * a_fwd.y + a_fwd.z * a_fwd.z;
-			const float upLenSq = a_up.x * a_up.x + a_up.y * a_up.y + a_up.z * a_up.z;
-			if (!std::isfinite(fwdLenSq) || !std::isfinite(upLenSq) ||
-			    fwdLenSq < 0.90f || fwdLenSq > 1.10f ||
-			    upLenSq < 0.90f || upLenSq > 1.10f ||
-			    a_up.z <= 0.10f) {
-				return false;
-			}
-			const float cp = std::cos(a_pitchDeltaRad);
-			const float sp = std::sin(a_pitchDeltaRad);
-			const CameraVec3 newFwd{
-				cp * a_fwd.x + sp * a_up.x,
-				cp * a_fwd.y + sp * a_up.y,
-				cp * a_fwd.z + sp * a_up.z
-			};
-			const CameraVec3 newUp{
-				-sp * a_fwd.x + cp * a_up.x,
-				-sp * a_fwd.y + cp * a_up.y,
-				-sp * a_fwd.z + cp * a_up.z
-			};
-			a_fwd = newFwd;
-			a_up = newUp;
-			return true;
+			CameraVec3 dummyRight{ 1.0f, 0.0f, 0.0f };
+			return ApplyLocalPitchAndRoll(dummyRight, a_fwd, a_up, a_pitchDeltaRad, 0.0f);
 		}
 
 		[[nodiscard]] float CarryExtraLagM() const noexcept
@@ -710,6 +820,49 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
+		void StartImpactShake(float a_pitchDeg, float a_rollDeg, float a_durationSec) noexcept
+		{
+			const float p = std::clamp(a_pitchDeg, 0.0f, 1.8f);
+			const float r = std::clamp(a_rollDeg, 0.0f, 1.4f);
+			if (p < 0.02f && r < 0.02f) {
+				return;
+			}
+			const float dur = std::clamp(a_durationSec, 0.08f, 0.60f);
+			// Only override an active shake if the new impact is stronger (prevents tiny bounces cutting a heavy slam).
+			const float curRem = (_shakeDuration > 0.0f) ? std::max(0.0f, 1.0f - (_shakeElapsed / _shakeDuration)) : 0.0f;
+			if (p >= _shakePitchAmpDeg * curRem * curRem) {
+				_shakePitchAmpDeg = p;
+				_shakeRollAmpDeg = r;
+				_shakeDuration = dur;
+				_shakeElapsed = 0.0f;
+				_shakePhase += 3.71f;
+				if (_shakePhase > 1000.0f) {
+					_shakePhase = 0.0f;
+				}
+			}
+		}
+
+		// Deterministic C2-continuous 1D Perlin gradient noise in [-1, +1] (zero RNG jitter).
+		[[nodiscard]] static float PerlinNoise1D(float a_x, std::uint32_t a_seed) noexcept
+		{
+			const int xi = static_cast<int>(std::floor(a_x));
+			const float xf = a_x - static_cast<float>(xi);
+			auto hashGrad = [a_seed](int a_i) noexcept -> float {
+				std::uint32_t h = static_cast<std::uint32_t>(a_i) * 374761393u + a_seed * 668265263u;
+				h = (h ^ (h >> 13)) * 1274126177u;
+				h ^= (h >> 16);
+				const float sign = ((h & 1u) != 0u) ? 1.0f : -1.0f;
+				const float mag = 0.75f + 0.25f * (static_cast<float>((h >> 1) & 0x7FFFu) / 32767.0f);
+				return sign * mag;
+			};
+			const float g0 = hashGrad(xi);
+			const float g1 = hashGrad(xi + 1);
+			const float d0 = g0 * xf;
+			const float d1 = g1 * (xf - 1.0f);
+			const float u = Math::QuinticSmoothstep(xf);
+			return std::clamp((d0 + (d1 - d0) * u) * 2.4f, -1.0f, 1.0f);
+		}
+
 		bool       _initialized = false;
 		bool       _wasActive = false;
 		float      _lagX = 0.0f, _lagY = 0.0f, _lagZ = 0.0f;  // UE X0 = rawPivot - dampedPivot (world space)
@@ -730,6 +883,13 @@ namespace OSF::Locomotion::Movement
 		float      _impactVelZ = 0.0f;
 		float      _impactW0 = 15.0f;
 		float      _landingPitchNodRad = 0.0f;
+		float      _shakeElapsed = 0.0f;
+		float      _shakeDuration = 0.0f;
+		float      _shakePitchAmpDeg = 0.0f;
+		float      _shakeRollAmpDeg = 0.0f;
+		float      _shakePitchRad = 0.0f;
+		float      _shakeRollRad = 0.0f;
+		float      _shakePhase = 1.3f;
 		float      _thrustFwd = 0.0f;
 		float      _thrustVel = 0.0f;
 		float      _blinkX = 0.0f, _blinkY = 0.0f, _blinkZ = 0.0f;
