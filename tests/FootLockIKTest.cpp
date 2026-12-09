@@ -1197,6 +1197,32 @@ namespace
 				Check(cL >= 3 && cR >= 3 && std::abs(cL - cR) <= 1 && cW == 0,
 					"Crouch_Loop_F emits balanced alternating FootSneakLeft/FootSneakRight strikes");
 
+				// 12d. Stationary Stand_Turn (0.0 m/s) emits both L & R stepping foot plants when allowStationary=true!
+				{
+					FootstepController fcTurn;
+					int tL = 0, tR = 0;
+					for (const auto& c : db.clips) {
+						if (c.name != "M_Relaxed_Stand_Turn_090_L") continue;
+						const int steps = static_cast<int>(c.DurationSec() * 60.0f);
+						for (int s = 0; s < steps; ++s) {
+							const float ef = static_cast<float>(s) * dt60 * c.fps;
+							const auto f0 = static_cast<std::uint32_t>(
+								std::clamp<int>(static_cast<int>(std::floor(ef)), 0, static_cast<int>(c.frameCount) - 1));
+							const auto f1 = std::min<std::uint32_t>(f0 + 1u, c.frameCount - 1u);
+							const float frac = std::clamp(ef - static_cast<float>(f0), 0.0f, 1.0f);
+							const auto& m0 = db.frames[c.startFrameIndex + f0];
+							const auto& m1 = db.frames[c.startFrameIndex + f1];
+							const float cl = m0.contactL + (m1.contactL - m0.contactL) * frac;
+							const float cr = m0.contactR + (m1.contactR - m0.contactR) * frac;
+							const auto k = fcTurn.Update(cl, cr, 0.0f, dt60, false, false, true, false, {}, /*a_allowStationary=*/true);
+							if (k == FootstepKind::kLeft) ++tL;
+							else if (k == FootstepKind::kRight) ++tR;
+						}
+						break;
+					}
+					Check(tL >= 1 && tR >= 1, "Stationary Stand_Turn (0.0 m/s) emits both L & R stepping footstep events");
+				}
+
 				std::printf("  FootstepController cadence: Idle=%d/%d Run=%d/%d Sprint=%d/%d Crouch=%d/%d\n",
 					iL, iR, rL, rR, sL, sR, cL, cR);
 			}

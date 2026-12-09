@@ -97,6 +97,7 @@ namespace OSF::Locomotion::Audio
 		// Advances foot-contact edge detection by a_dt and returns the footstep kind to emit (if any).
 		//   a_isActionClip    : true for Start / Stop / Turn clips (allows lower-speed brake/pivot plants)
 		//   a_isIdleOrSpecial : true for Idle / Idle_Break / Stand<->Crouch (blocks stationary drift steps)
+		//   a_allowStationary : true for Stand_Turn / Crouch_Idle_Turn (emits both stepping foot plants at 0.0 m/s)
 		[[nodiscard]] FootstepKind Update(
 			float         a_contactL,
 			float         a_contactR,
@@ -106,7 +107,8 @@ namespace OSF::Locomotion::Audio
 			bool          a_isSprintClip,
 			bool          a_isActionClip = false,
 			bool          a_isIdleOrSpecial = false,
-			const Config& a_cfg = {}) noexcept
+			const Config& a_cfg = {},
+			bool          a_allowStationary = false) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			_sinceStrikeL = std::min(10.0f, _sinceStrikeL + dt);
@@ -159,10 +161,13 @@ namespace OSF::Locomotion::Audio
 				return FootstepKind::kNone;
 			}
 
-			// Gate out stationary Idle/IdleBreak/StanceTransition breathing shifts & micro-drift.
-			const float minSpeed = a_isIdleOrSpecial
-				? 0.25f
-				: (a_isActionClip ? a_cfg.minActionSpeedMps : a_cfg.minLoopSpeedMps);
+			// Gate out stationary Idle/IdleBreak/StanceTransition breathing shifts & micro-drift,
+			// while allowing deliberate 0.0 m/s Stand_Turn / Crouch_Idle_Turn stepping plants!
+			const float minSpeed = a_allowStationary
+				? 0.0f
+				: (a_isIdleOrSpecial
+					? 0.25f
+					: (a_isActionClip ? a_cfg.minActionSpeedMps : a_cfg.minLoopSpeedMps));
 			if (a_actualSpeedXY < minSpeed || _sinceAnyStrike < a_cfg.anyFootCooldownSec || _graceRemainingSec > 0.0f) {
 				return FootstepKind::kNone;
 			}

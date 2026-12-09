@@ -1221,9 +1221,12 @@ namespace OSF::Locomotion::Animation
 								entryMf.trajPosXY[1][0], entryMf.trajPosXY[1][1],
 								initOrientWeight, initOrientCfg);
 						playRate = initRate;
+						const bool responsivePlant =
+							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn;
 						blendStack.PushClip(
 							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-							initRate, blendDur, initOrientWarpCw);
+							initRate, blendDur, initOrientWarpCw,
+							responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic);
 					}
 				}
 
@@ -1932,7 +1935,8 @@ namespace OSF::Locomotion::Animation
 				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
 				return footstepCtrl.Update(
 					a_sampled.contactL, a_sampled.contactR, a_query.actualSpeedXY, a_dt,
-					a_ctx.isSneaking, isSprintStep, isActionStep, isIdleSpecial);
+					a_ctx.isSneaking, isSprintStep, isActionStep, isIdleSpecial,
+					{}, /*a_allowStationary=*/activeClip.isStandTurn);
 			}
 			return Audio::FootstepKind::kNone;
 		}
