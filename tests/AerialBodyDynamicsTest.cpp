@@ -1,0 +1,207 @@
+// Engine-free unit tests for AerialBodyDynamicsController (mid-air velocity banking,
+// high-speed forward pitch, trailing leg inertia, Boost/GravDash/Glide/Zero-G additive banking,
+// head horizon-leveling, and kOSFLease_YieldHeadNeck preservation).
+
+#include "Animation/AerialBodyDynamics.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+namespace
+{
+	int g_failures = 0;
+
+	void Check(bool a_cond, const char* a_msg, int a_line)
+	{
+		if (!a_cond) {
+			std::fprintf(stderr, "FAIL [line %d]: %s\n", a_line, a_msg);
+			++g_failures;
+		}
+	}
+
+#define EXPECT(cond) Check((cond), #cond, __LINE__)
+
+	using namespace OSF::Locomotion;
+	using namespace OSF::Locomotion::Animation;
+
+	struct TestRig
+	{
+		// Indices: 0=COM, 1=C_Hips, 2..5=C_Spine..C_Chest, 6..8=C_Neck..C_Head, 9=L_Thigh, 10=R_Thigh
+		std::vector<Matching::InertialPoseJoint> pose;
+		AerialBodyChainIndices                   chain;
+
+		TestRig()
+		{
+			pose.resize(11);
+			for (auto& j : pose) {
+				j.rot[0] = 0.0f; j.rot[1] = 0.0f; j.rot[2] = 0.0f; j.rot[3] = 1.0f;
+			}
+			chain.com = 0;
+			chain.hips = 1;
+			chain.spine = { 2, 3, 4, 5 };
+			chain.head = { 6, 7, 8 };
+			chain.lThigh = 9;
+			chain.rThigh = 10;
+		}
+
+		// Computes actor-space world rotation of chest (5), head (8), and left thigh (9).
+		void ComputeWorldRots(float a_chestW[4], float a_headW[4], float a_lThighW[4]) const noexcept
+		{
+			float cur[4]{ pose[0].rot[0], pose[0].rot[1], pose[0].rot[2], pose[0].rot[3] };
+			for (int i = 2; i <= 5; ++i) {
+				float next[4];
+				Math::QuatMul(cur, pose[i].rot, next);
+				for (int k = 0; k < 4; ++k) cur[k] = next[k];
+			}
+			for (int k = 0; k < 4; ++k) a_chestW[k] = cur[k];
+			for (int i = 6; i <= 8; ++i) {
+				float next[4];
+				Math::QuatMul(cur, pose[i].rot, next);
+				for (int k = 0; k < 4; ++k) cur[k] = next[k];
+			}
+			for (int k = 0; k < 4; ++k) a_headW[k] = cur[k];
+
+			float hipsW[4];
+			Math::QuatMul(pose[0].rot, pose[1].rot, hipsW);
+			Math::QuatMul(hipsW, pose[9].rot, a_lThighW);
+		}
+	};
+
+	void TestFreefallBankingForwardPitchAndTrailingLegs()
+	{
+		AerialBodyDynamicsController ctrl;
+		const float dt = 1.0f / 60.0f;
+
+		// Carve right (+X) while carrying fast forward momentum (+Y = 10 m/s, +X = 4 m/s).
+		AerialDynamicsOutput out{};
+		for (int i = 0; i < 30; ++i) {
+			AerialDynamicsInput in{};
+			in.mode = AerialDynamicsMode::kFreefall;
+			in.dt = dt;
+			in.headingRad = 0.0f;  // facing +Y
+			in.velX = 4.0f;        // moving right (+X)
+			in.velY = 10.0f;       // carrying fast forward (+Y)
+			in.velZ = -1.5f;
+			out = ctrl.Update(in);
+		}
+
+		EXPECT(out.blendAlpha > 0.95f);
+		EXPECT(out.bankRollRad > 0.05f);
+		EXPECT(out.bodyPitchRad > 0.08f);
+		EXPECT(out.legTrailPitchRad > 0.05f);
+		EXPECT(out.legTrailRollRad > 0.02f);
+
+		// Verify exact physical 3D bone directions on actor-space +Z (torso up) and -Z (hanging leg).
+		TestRig rig;
+		AerialBodyDynamicsController::ApplyToPose(rig.pose, rig.chain, out);
+
+		float chestW[4], headW[4], lThighW[4];
+		rig.ComputeWorldRots(chestW, headW, lThighW);
+
+		float upVec[3]{ 0.0f, 0.0f, 1.0f };
+		float chestUp[3], headUp[3];
+		Math::QuatRotVec(chestW, upVec, chestUp);
+		Math::QuatRotVec(headW, upVec, headUp);
+
+		// Chest leans RIGHT (+X) into the right air carve AND leans FORWARD (+Y) into fast carry.
+		EXPECT(chestUp[0] > 0.05f);
+		EXPECT(chestUp[1] > 0.08f);
+		// Head horizon-levels: significantly less roll and pitch than chest!
+		EXPECT(headUp[0] > 0.0f && headUp[0] < chestUp[0] * 0.55f);
+		EXPECT(headUp[1] > 0.0f && headUp[1] < chestUp[1] * 0.55f);
+
+		// Hanging leg vector (0, 0, -1) trails BACKWARD (-Y) and LEFT (-X) behind the carve!
+		float downVec[3]{ 0.0f, 0.0f, -1.0f };
+		float legDir[3];
+		Math::QuatRotVec(lThighW, downVec, legDir);
+		EXPECT(legDir[1] < -0.10f);  // trails backward (-Y)
+		EXPECT(legDir[0] < -0.05f);  // trails left (-X)
+	}
+
+	void TestBoostIgnitionKickZeroGAndHeadNeckLease()
+	{
+		AerialBodyDynamicsController ctrl;
+		const float dt = 1.0f / 60.0f;
+
+		// 1. Boost ignition produces crisp transient kick that decays smoothly.
+		AerialDynamicsInput in{};
+		in.mode = AerialDynamicsMode::kBoost;
+		in.dt = dt;
+		in.velX = -5.0f;  // banking left
+		in.velY = 9.0f;   // high forward boost
+		in.velZ = 6.0f;
+		const auto kick0 = ctrl.Update(in);
+		EXPECT(std::abs(kick0.thrustKickRad) > 0.01f);
+
+		AerialDynamicsOutput settledBoost{};
+		for (int i = 0; i < 45; ++i) {
+			settledBoost = ctrl.Update(in);
+		}
+		EXPECT(settledBoost.bankRollRad < -0.06f);
+		EXPECT(settledBoost.bodyPitchRad > 0.08f);
+		EXPECT(std::abs(settledBoost.thrustKickRad) < 0.015f);
+
+		// 2. YieldHeadNeck leaves C_Neck / C_Neck1 / C_Head local rotations 100% untouched!
+		TestRig rig;
+		AerialBodyDynamicsController::ApplyToPose(
+			rig.pose, rig.chain, settledBoost,
+			/*a_combatLowerOnly=*/false,
+			/*a_yieldHeadNeck=*/true,
+			/*a_applyLegTrail=*/false,
+			/*a_applyAdditiveGaze=*/true);
+		for (int h : rig.chain.head) {
+			EXPECT(std::abs(rig.pose[h].rot[0]) < 1e-6f);
+			EXPECT(std::abs(rig.pose[h].rot[1]) < 1e-6f);
+			EXPECT(std::abs(rig.pose[h].rot[2]) < 1e-6f);
+			EXPECT(std::abs(rig.pose[h].rot[3] - 1.0f) < 1e-6f);
+		}
+
+		// 3. Zero-G dive (velZ < 0) pitches smoothly nose-down (+bodyPitch), climb (velZ > 0) pitches back.
+		ctrl.Reset();
+		AerialDynamicsOutput diveOut{}, climbOut{};
+		for (int i = 0; i < 35; ++i) {
+			AerialDynamicsInput zg{};
+			zg.mode = AerialDynamicsMode::kZeroG;
+			zg.dt = dt;
+			zg.velZ = -5.0f;
+			zg.gravityScaleG = 0.0f;
+			diveOut = ctrl.Update(zg);
+		}
+		for (int i = 0; i < 55; ++i) {
+			AerialDynamicsInput zg{};
+			zg.mode = AerialDynamicsMode::kZeroG;
+			zg.dt = dt;
+			zg.velZ = +5.0f;
+			zg.gravityScaleG = 0.0f;
+			climbOut = ctrl.Update(zg);
+		}
+		EXPECT(diveOut.bodyPitchRad > 0.07f);
+		EXPECT(climbOut.bodyPitchRad < -0.07f);
+
+		// 4. Transition to kOff decays smoothly back to exact 0 without snaps.
+		AerialDynamicsOutput offOut{};
+		for (int i = 0; i < 60; ++i) {
+			AerialDynamicsInput off{};
+			off.mode = AerialDynamicsMode::kOff;
+			off.dt = dt;
+			offOut = ctrl.Update(off);
+		}
+		EXPECT(!offOut.IsNonZero());
+		EXPECT(offOut.blendAlpha < 0.01f);
+	}
+}
+
+int main()
+{
+	TestFreefallBankingForwardPitchAndTrailingLegs();
+	TestBoostIgnitionKickZeroGAndHeadNeckLease();
+
+	if (g_failures > 0) {
+		std::fprintf(stderr, "AerialBodyDynamicsTest FAILED (%d failure(s))\n", g_failures);
+		return EXIT_FAILURE;
+	}
+	std::printf("AerialBodyDynamicsTest PASSED (3D banking, pitch, trailing legs, boost kick, Zero-G, head lease)\n");
+	return EXIT_SUCCESS;
+}
