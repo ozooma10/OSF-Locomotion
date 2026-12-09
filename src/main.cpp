@@ -59,7 +59,7 @@ namespace
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			(void)OSF::Locomotion::Config::SettingsBridge::Install();
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Walk={:.2f}m/s",
+			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Gaze={} Walk={:.2f}m/s",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -73,6 +73,7 @@ namespace
 				feel.enableDirectional ? "ON" : "OFF",
 				feel.enableLoweredWeapon360 ? "ON" : "OFF",
 				feel.enableCombatLocomotion ? "ON" : "OFF",
+				feel.enableContextualGaze ? "ON" : "OFF",
 				feel.walkSpeedMps);
 
 			OSF::Locomotion::State::InterOp::Initialize();
