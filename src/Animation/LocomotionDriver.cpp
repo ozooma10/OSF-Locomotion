@@ -1841,7 +1841,8 @@ namespace OSF::Locomotion::Animation
 									? Matching::StopDistanceMatcher::ComputeCursorPlayRate(
 										db, nextClip, localTimeSec, a_dt,
 										a_query.actualSpeedXY, a_query.predictedStopDistM,
-										a_query.speedScale, a_query.crispStops, a_combatMode).playRate
+										a_query.speedScale, a_query.crispStops, a_combatMode,
+										a_query.predictedStopTimeSec).playRate
 									: Matching::MotionMatcher::ComputeGroundedPlayRate(
 										a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
 										a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
@@ -2101,13 +2102,15 @@ namespace OSF::Locomotion::Animation
 					slotSmoothHalfLife = 0.045f;
 				} else if (slots[slotIdx].isPrimary && sc.isStop && !sc.isMicroStep && !hasMoveInput &&
 				           a_query.predictedStopDistM >= 0.0f && sc.stopZeroSpeedFrame > 0u) {
-					// Distance-Matched Stops: advance cursor monotonically along remaining authored stop distance
-					// so Responsive, Smooth, Combat Strafe, partial starts, and Amp SpeedMult all plant cleanly at 0 m/s.
+					// Distance-Matched Stops: advance cursor at constant time-to-stop ratio (T_clip / T_phys)
+					// so Responsive, Smooth, Combat Strafe, partial starts, and Amp SpeedMult all plant cleanly
+					// at 0 m/s with zero slow-mo early freeze and zero mid-stop rate oscillation.
 					slotTargetRate = Matching::StopDistanceMatcher::ComputeCursorPlayRate(
 						db, sc, slots[slotIdx].localTimeSec, a_dt,
 						a_query.actualSpeedXY, a_query.predictedStopDistM,
-						a_query.speedScale, a_query.crispStops, a_combatMode).playRate;
-					slotSmoothHalfLife = 0.025f;
+						a_query.speedScale, a_query.crispStops, a_combatMode,
+						a_query.predictedStopTimeSec).playRate;
+					slotSmoothHalfLife = 0.045f;
 				} else {
 					slotTargetRate = Matching::MotionMatcher::ComputeGroundedPlayRate(
 						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,

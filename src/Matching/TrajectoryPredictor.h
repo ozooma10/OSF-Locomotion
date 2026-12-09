@@ -53,9 +53,10 @@ namespace OSF::Locomotion::Matching
 		// Responsive crisp-stop mode: keeps normal W jog/walk stops upright & light (Walk_Stop_F)
 		// and reserves heavy Run_Stop_F / Sprint_Stop_F lunges for high-speed / sprint halts.
 		bool  crispStops = false;
-		// Closed-form predicted remaining stopping distance (m) while decelerating to rest
+		// Closed-form predicted remaining stopping distance (m) & time (s) while decelerating to rest
 		// (< 0 when actively moving or not populated). Matches SmoothMover viscous+linear braking.
 		float predictedStopDistM = -1.0f;
+		float predictedStopTimeSec = -1.0f;
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
@@ -434,8 +435,8 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.crispStops = a_cfg.crispStops;
-			a_ioQuery.predictedStopDistM = (!isMoving && targetClipSpeed < 0.15f)
-				? StopDistanceMatcher::PredictRemainingStopDistM({
+			if (!isMoving && targetClipSpeed < 0.15f) {
+				const StopBrakingParams bp{
 					.speedMps = _speedXY,
 					.speedScale = effSpeedScale,
 					.stopDragRate = a_cfg.stopDragRate,
@@ -443,8 +444,13 @@ namespace OSF::Locomotion::Matching
 					.combatStrafeMode = false,
 					.isCrouching = a_isCrouching,
 					.discreteDtSec = (frameDt > 1e-4f) ? std::clamp(frameDt, 0.004f, 0.050f) : (1.0f / 60.0f),
-				})
-				: -1.0f;
+				};
+				a_ioQuery.predictedStopDistM = StopDistanceMatcher::PredictRemainingStopDistM(bp);
+				a_ioQuery.predictedStopTimeSec = StopDistanceMatcher::PredictRemainingStopTimeSec(bp);
+			} else {
+				a_ioQuery.predictedStopDistM = -1.0f;
+				a_ioQuery.predictedStopTimeSec = -1.0f;
+			}
 			_wasReversing = reversingNow;
 		}
 
@@ -854,8 +860,8 @@ namespace OSF::Locomotion::Matching
 			const float turnRef = (std::abs(turnInPlaceDeltaCw) >= 0.25f) ? turnInPlaceDeltaCw : camErrCw;
 			a_ioQuery.turnDirHint = (turnRef >= 0.0f) ? 1 : -1;
 			a_ioQuery.crispStops = a_cfg.crispStops;
-			a_ioQuery.predictedStopDistM = (!isMoving && targetClipSpeed < 0.15f)
-				? StopDistanceMatcher::PredictRemainingStopDistM({
+			if (!isMoving && targetClipSpeed < 0.15f) {
+				const StopBrakingParams bp{
 					.speedMps = _speedXY,
 					.speedScale = 1.0f,
 					.stopDragRate = a_cfg.stopDragRate,
@@ -863,8 +869,13 @@ namespace OSF::Locomotion::Matching
 					.combatStrafeMode = true,
 					.isCrouching = a_isCrouching,
 					.discreteDtSec = (frameDt > 1e-4f) ? std::clamp(frameDt, 0.004f, 0.050f) : (1.0f / 60.0f),
-				})
-				: -1.0f;
+				};
+				a_ioQuery.predictedStopDistM = StopDistanceMatcher::PredictRemainingStopDistM(bp);
+				a_ioQuery.predictedStopTimeSec = StopDistanceMatcher::PredictRemainingStopTimeSec(bp);
+			} else {
+				a_ioQuery.predictedStopDistM = -1.0f;
+				a_ioQuery.predictedStopTimeSec = -1.0f;
+			}
 			a_ioQuery.strafeMode = true;
 			a_ioQuery.strafeReversal = strafeReversal;
 			a_ioQuery.strafeCut90 = strafeCut90;

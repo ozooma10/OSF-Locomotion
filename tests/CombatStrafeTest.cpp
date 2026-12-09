@@ -1643,7 +1643,7 @@ namespace
 					float curTime = static_cast<float>(entry.localFrame) / sc.fps;
 					float rate = StopDistanceMatcher::ComputeCursorPlayRate(
 						cdb, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
-						1.0f, q.crispStops, true).playRate;
+						1.0f, q.crispStops, true, q.predictedStopTimeSec).playRate;
 					float frameAtZero = -1.0f;
 					bool monotonic = true;
 					for (int i = 0; i < 80; ++i) {
@@ -1656,8 +1656,8 @@ namespace
 
 						const auto stepOut = StopDistanceMatcher::ComputeCursorPlayRate(
 							cdb, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
-							1.0f, q.crispStops, true);
-						rate += (stepOut.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.025f);
+							1.0f, q.crispStops, true, q.predictedStopTimeSec);
+						rate += (stepOut.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.045f);
 						const float nextT = std::min(sc.DurationSec(), curTime + dt * rate);
 						if (nextT < curTime - 1e-6f) monotonic = false;
 						curTime = nextT;

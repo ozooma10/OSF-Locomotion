@@ -3861,7 +3861,7 @@ namespace
 				float curTime = static_cast<float>(entry.localFrame) / sc.fps;
 				float rate = StopDistanceMatcher::ComputeCursorPlayRate(
 					db, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
-					q.speedScale, q.crispStops, false).playRate;
+					q.speedScale, q.crispStops, false, q.predictedStopTimeSec).playRate;
 				bool monotonicCursor = true;
 				float frameAtZeroSpeed = -1.0f;
 				float minRateSeen = rate;
@@ -3876,8 +3876,8 @@ namespace
 
 					const auto stepOut = StopDistanceMatcher::ComputeCursorPlayRate(
 						db, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
-						q.speedScale, q.crispStops, false);
-					rate += (stepOut.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.025f);
+						q.speedScale, q.crispStops, false, q.predictedStopTimeSec);
+					rate += (stepOut.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.045f);
 					const float nextTime = std::min(sc.DurationSec(), curTime + dt * rate);
 					if (nextTime < curTime - 1e-6f) monotonicCursor = false;
 					curTime = nextTime;
@@ -3898,8 +3898,8 @@ namespace
 				Check(monotonicCursor, "Distance-matched Stop cursor advances strictly monotonically (zero rewinds)");
 				Check(frameAtZeroSpeed >= 0.0f && zeroErrFrames <= 3.5f,
 					"Distance-matched Stop hits stopZeroSpeedFrame within <= 3.5 frames of capsule reaching 0.0 m/s");
-				Check(minRateSeen >= 0.55f && maxRateSeen <= 2.30f,
-					"Distance-matched Stop playRate stays within natural athletic bounds");
+				Check(minRateSeen >= 0.85f && maxRateSeen <= 2.00f && (maxRateSeen - minRateSeen) <= 0.45f,
+					"Distance-matched Stop playRate stays steady and athletic (zero 0.70x early freeze or rate yo-yo)");
 			};
 
 			runStopSim("Responsive Jog",   FeelPreset::kResponsive, false, 1.00f, 45);

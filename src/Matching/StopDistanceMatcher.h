@@ -71,6 +71,64 @@ namespace OSF::Locomotion::Matching
 			return std::max(0.0f, dist);
 		}
 
+		// Closed-form stopping time (s) for dv/dt = -(c * v + a0) integrating speed from a_vHi down to a_vLo.
+		// Smoothly reduces to (vHi - vLo) / a0 when viscous drag c -> 0.
+		[[nodiscard]] static float ComputeSegmentStopTimeSec(
+			float a_vHi,
+			float a_vLo,
+			float a_dragRate,
+			float a_linearDecelMps2) noexcept
+		{
+			if (!std::isfinite(a_vHi) || !std::isfinite(a_vLo) || a_vHi <= a_vLo || a_vHi <= 0.0f) {
+				return 0.0f;
+			}
+			const float v1 = a_vHi;
+			const float v0 = std::max(0.0f, a_vLo);
+			const float c = std::isfinite(a_dragRate) ? std::max(0.0f, a_dragRate) : 0.0f;
+			const float a0 = std::isfinite(a_linearDecelMps2) ? std::max(0.0f, a_linearDecelMps2) : 0.0f;
+			if (a0 <= 1e-4f) {
+				return (c > 1e-4f && v0 > 1e-4f) ? (std::log(v1 / v0) / c) : 0.0f;
+			}
+			if (c <= 1e-4f || (c * v1 / a0) < 1e-3f) {
+				return (v1 - v0) / a0;
+			}
+			const float ratio = (c * v1 + a0) / (c * v0 + a0);
+			return std::max(0.0f, std::log(std::max(1.0f, ratio)) / c);
+		}
+
+		// Predicts exact remaining physical stopping time (s) matching SmoothMover::Step / StepStrafe.
+		[[nodiscard]] static float PredictRemainingStopTimeSec(const StopBrakingParams& a_in) noexcept
+		{
+			if (!std::isfinite(a_in.speedMps) || a_in.speedMps <= kStopSnapSpeedMps) {
+				return 0.0f;
+			}
+			const float v = std::clamp(a_in.speedMps, 0.0f, 14.0f);
+			const float dt = (std::isfinite(a_in.discreteDtSec) && a_in.discreteDtSec > 0.0f)
+				? std::clamp(a_in.discreteDtSec, 0.0f, 0.05f)
+				: 0.0f;
+			auto eulerScale = [dt](float a_c) noexcept {
+				return std::max(0.5f, 1.0f - 0.5f * a_c * dt);
+			};
+			if (a_in.combatStrafeMode) {
+				constexpr float kCrispDrag = 2.6f;
+				constexpr float kCrispLin = 6.8f;
+				if (a_in.isCrouching || v <= kStrafeCrispSpeedMps) {
+					return ComputeSegmentStopTimeSec(v, kStopSnapSpeedMps, kCrispDrag, kCrispLin) * eulerScale(kCrispDrag);
+				}
+				const float hiDrag = std::max(0.0f, a_in.stopDragRate) + 0.3f;
+				const float hiLin = std::max(0.5f, a_in.stopLinearDecelMps2) + 0.8f;
+				return ComputeSegmentStopTimeSec(v, kStrafeCrispSpeedMps, hiDrag, hiLin) * eulerScale(hiDrag) +
+				       ComputeSegmentStopTimeSec(kStrafeCrispSpeedMps, kStopSnapSpeedMps, kCrispDrag, kCrispLin) * eulerScale(kCrispDrag);
+			}
+			const float effScale = std::isfinite(a_in.speedScale)
+				? std::clamp(a_in.speedScale, 0.0f, 2.25f)
+				: 1.0f;
+			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
+			const float c = std::max(0.0f, a_in.stopDragRate);
+			const float a0 = std::max(0.5f, a_in.stopLinearDecelMps2) * accelScale;
+			return ComputeSegmentStopTimeSec(v, kStopSnapSpeedMps, c, a0) * eulerScale(c);
+		}
+
 		// Predicts exact remaining physical stopping distance (m) matching SmoothMover::Step / StepStrafe.
 		[[nodiscard]] static float PredictRemainingStopDistM(const StopBrakingParams& a_in) noexcept
 		{
@@ -162,6 +220,18 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
+			// 3. Conversely, if the baked window extends well past matchF into tiny-distance tail frames
+			//    (< 55% of predicted stopping distance), trim a_ioEnd near matchF + 4 while preserving at
+			//    least 10 frames for L/R foot-phase selection so stops never enter too late and stall!
+			const std::uint32_t curLast2 = (a_ioEnd > 0u) ? std::min<std::uint32_t>(a_ioEnd - 1u, a_clip.frameCount - 1u) : 0u;
+			if (a_predictedStopDistM >= 0.18f && a_ioEnd > matchF + 5u && rem[curLast2] < a_predictedStopDistM * 0.55f) {
+				const std::uint32_t minEndForPhase = std::min<std::uint32_t>(maxEndCap, a_ioStart + 10u);
+				const std::uint32_t desiredEnd = std::max<std::uint32_t>(minEndForPhase, std::min<std::uint32_t>(maxEndCap, matchF + 4u));
+				if (desiredEnd < a_ioEnd) {
+					a_ioEnd = desiredEnd;
+				}
+			}
+
 			// Ensure valid non-empty window [a_ioStart, a_ioEnd).
 			if (a_ioStart >= a_clip.frameCount) {
 				a_ioStart = a_clip.frameCount - 1u;
@@ -171,16 +241,17 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
-		// Monotonic, rate-clamped distance-matched playback rate for an active primary Stop clip:
+		// Monotonic, constant-rate time-to-stop cursor warping for an active primary Stop clip:
 		//   - Braking phase (localTime < stopZeroSpeedFrame/fps, speed > snap):
-		//       combines feedforward distance progression + smooth proportional catch-up toward the
-		//       exact clip time matching predictedRemainingDistM, clamped to athletic rate bounds
-		//       so walls/slopes never teleport or rewind feet while landing cleanly on stopZeroSpeedFrame
-		//       as capsule speed hits 0.0 m/s!
+		//       tracks the exact ODE time-to-stop invariant `T_clip / T_phys` where T_clip is
+		//       remaining clip time to stopZeroSpeedFrame and T_phys is SmoothMover's closed-form
+		//       remaining braking time. Unlike differentiating the nonlinear mocap root-speed tail,
+		//       T_clip / T_phys stays rock-steady from entry to 0.0 m/s with ZERO slow-motion early
+		//       freeze (minRate >= 0.88x) and ZERO mid-stop rate oscillation!
 		//   - Just-stopped catch-up (speed <= snap, localTime < stopZeroSpeedFrame/fps):
 		//       briskly finishes the braking stride into stopZeroSpeedFrame without sliding in place.
 		//   - Settle phase (localTime >= stopZeroSpeedFrame/fps):
-		//       plays the trailing-foot gather smoothly at ~1.00-1.12x (never drops into slow-mo!).
+		//       plays the trailing-foot gather smoothly at ~1.04-1.22x (never drags in slow-mo!).
 		[[nodiscard]] static StopDistanceCursorOutput ComputeCursorPlayRate(
 			const MotionDatabase& a_db,
 			const ClipEntry&      a_clip,
@@ -190,12 +261,15 @@ namespace OSF::Locomotion::Matching
 			float                 a_predictedRemainingDistM,
 			float                 a_speedScale = 1.0f,
 			bool                  a_crispStops = false,
-			bool                  a_combatMode = false) noexcept
+			bool                  a_combatMode = false,
+			float                 a_predictedRemainingTimeSec = -1.0f) noexcept
 		{
 			StopDistanceCursorOutput out{};
 			const float scale = std::isfinite(a_speedScale) ? std::clamp(a_speedScale, 0.50f, 2.00f) : 1.0f;
 			const float settleScale = std::clamp(scale, 0.85f, 1.20f);
-			const float settleRate = a_crispStops ? std::clamp(1.10f * settleScale, 0.90f, 1.24f) : std::clamp(1.00f * settleScale, 0.88f, 1.15f);
+			const float settleRate = a_crispStops
+				? std::clamp(1.22f * settleScale, 1.00f, 1.35f)
+				: std::clamp(1.04f * settleScale, 0.92f, 1.18f);
 
 			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
 			    a_clip.frameCount < 4u || a_clip.fps <= 0.0f ||
@@ -211,7 +285,7 @@ namespace OSF::Locomotion::Matching
 			const float dt = std::clamp(a_dt, 0.004f, 0.050f);
 			out.clipRemainingDistM = a_db.SampleRemainingStopDistM(a_clip, curTime);
 
-			// Regime C: already past braking zero-speed -> smooth trailing-foot settle into Idle.
+			// Regime C: already past braking zero-speed -> brisk trailing-foot settle into Idle.
 			if (curTime >= zeroTimeSec - 1e-4f) {
 				out.playRate = settleRate;
 				out.targetTimeSec = curTime + settleRate * dt;
@@ -220,36 +294,39 @@ namespace OSF::Locomotion::Matching
 			}
 
 			out.inBrakingPhase = true;
-			const float minRate = std::clamp((a_combatMode ? 0.68f : 0.70f) * std::min(1.0f, scale), 0.50f, 0.75f);
-			const float baseMaxRate = a_crispStops ? 1.85f : 1.65f;
-			const float maxRate = std::clamp(baseMaxRate * std::max(1.0f, scale), 1.65f, 2.25f);
-			const float remDist = std::isfinite(a_predictedRemainingDistM) ? std::max(0.0f, a_predictedRemainingDistM) : 0.0f;
+			// Tight athletic bounds: never dip into slow-mo early freeze (<0.88x) or frantic fast-forward!
+			const float minRate = std::clamp((a_combatMode ? 0.86f : 0.88f) * std::min(1.0f, scale), 0.72f, 0.90f);
+			const float baseMaxRate = a_crispStops ? 1.58f : 1.45f;
+			const float maxRate = std::clamp(baseMaxRate * std::max(1.0f, scale), 1.45f, 1.95f);
+
+			const float remClipTime = std::max(0.0f, zeroTimeSec - curTime);
 			const float spd = std::isfinite(a_actualSpeedMps) ? std::max(0.0f, a_actualSpeedMps) : 0.0f;
+			const float remDist = std::isfinite(a_predictedRemainingDistM) ? std::max(0.0f, a_predictedRemainingDistM) : 0.0f;
+			const float remPhysTime = (std::isfinite(a_predictedRemainingTimeSec) && a_predictedRemainingTimeSec >= 0.0f)
+				? a_predictedRemainingTimeSec
+				: ((spd > kStopSnapSpeedMps && remDist > 1e-4f) ? (2.0f * remDist / spd) : 0.0f);
 
 			// Regime B: capsule already hit 0 m/s (or wall-stopped) before clip reached stopZeroSpeedFrame.
-			if (spd <= kStopSnapSpeedMps || remDist <= 1e-3f) {
-				const float remTime = zeroTimeSec - curTime;
-				const float finishRate = std::clamp(remTime / std::max(dt, 0.060f), std::max(1.12f, settleRate), maxRate);
+			if (spd <= kStopSnapSpeedMps || remPhysTime <= 0.012f) {
+				const float finishRate = std::clamp(remClipTime / std::max(dt, 0.075f), settleRate, maxRate);
 				out.playRate = finishRate;
-				out.targetTimeSec = zeroTimeSec;
+				out.targetTimeSec = std::min(zeroTimeSec, curTime + finishRate * dt);
 				return out;
 			}
 
-			// Regime A: active braking -> track predicted remaining distance monotonically.
-			//   - tNow: clip time matching current predicted remaining distance (clamped >= curTime so never rewinds)
-			//   - tNext: clip time matching next-frame remaining distance (remDist - spd * dt)
-			//   - ffRate: natural distance-matched speed ratio along the clip curve
-			//   - errRate: smooth proportional pull over ~45 ms when clip lags behind capsule braking
-			const float tNow = a_db.FindStopTimeForRemainingDist(a_clip, remDist, curTime);
-			const float nextDist = std::max(0.0f, remDist - spd * dt);
-			const float tNext = a_db.FindStopTimeForRemainingDist(a_clip, nextDist, tNow);
-
-			const float ffRate = (tNext - tNow) / dt;
-			const float timeErr = std::max(0.0f, tNow - curTime);
-			const float errRate = timeErr / std::max(dt, 0.045f);
-
-			out.playRate = std::clamp(ffRate + errRate, minRate, maxRate);
-			out.targetTimeSec = tNext;
+			// Regime A: exact time-to-stop invariant (T_clip / T_phys) with smooth tail damping (< 65 ms)
+			// so the final 3 frames before 0 m/s glide cleanly into stopZeroSpeedFrame with zero 0/0 jitter.
+			float targetRate = settleRate;
+			if (remPhysTime >= 0.065f) {
+				targetRate = remClipTime / remPhysTime;
+			} else {
+				const float blend = std::clamp(remPhysTime / 0.065f, 0.0f, 1.0f);
+				const float ratioRate = remClipTime / std::max(remPhysTime, 0.045f);
+				const float tailRate = std::max(settleRate, remClipTime / 0.075f);
+				targetRate = tailRate + (ratioRate - tailRate) * blend;
+			}
+			out.playRate = std::clamp(targetRate, minRate, maxRate);
+			out.targetTimeSec = std::min(zeroTimeSec, curTime + out.playRate * dt);
 			return out;
 		}
 	};
