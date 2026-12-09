@@ -4,7 +4,6 @@
 // Hooks PlayerCharacter's BSTEventSink<BSAnimationGraphEvent> (vtable ID 452451, slot 1 = ID 100684)
 // to suppress desynced vanilla hidden-graph footsteps while OSF Locomotion owns the player and
 // dispatch native surface-material BGSFootstepManager events on GASP contact-edge strikes.
-// Toggleable via INI (`FootstepAudioBridge = true/false`) and live hotkey (`FootstepToggleKey = 0x79` / F10).
 
 #include "Audio/FootstepController.h"
 

@@ -1964,7 +1964,8 @@ namespace OSF::Locomotion::Animation
 				if (stationaryGrounded) {
 					// World-space OffsetRootBone for Combat Turn-In-Place: masks Starfield's -27 deg
 					// capsule wind-up, integrates GASP Stand_Turn rootYawRate cleanly around planted
-					// feet, and hard-clamps both aim & capsule twist (decays to 0 in free-orbit!).
+					// feet, and hard-clamps both aim & capsule twist (decays to 0 in free-orbit or
+					// lowered-weapon posture!).
 					a_out.offsetRootCw = offsetRoot.UpdateCombatStationary(
 						a_ctx.headingRad,
 						a_ctx.cameraYawRad,
@@ -3125,8 +3126,6 @@ namespace OSF::Locomotion::Animation
 			} else if (wantsHolstered) {
 				const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
 					dirCtrl.IsEnabled(),
-					State::InterOp::IsStridePresent(),
-					a_ctx.isScannerOpen && feelCfg.scannerCameraFacing,
 					_impl->combatBank.loaded);
 				if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
 					targetBankMode = BankMode::kHolsteredFullBody;
@@ -3185,7 +3184,7 @@ namespace OSF::Locomotion::Animation
 				           IsFullBodyBankMode(_impl->activeBankMode) &&
 				           IsFullBodyBankMode(targetBankMode)) {
 					// Switching live between 360-deg full-body and camera-facing 8-way strafe full-body
-					// (e.g. toggling DirectionalMode=Off or opening/closing Hand Scanner with ScannerCameraFacing):
+					// (e.g. toggling 360 movement off):
 					// inertialize the full displayed pose cleanly with 0 pop!
 					_impl->inertializer.SeedDisplayed(_impl->displayedPose);
 					_impl->stackInertializer.Reset();
@@ -3225,7 +3224,7 @@ namespace OSF::Locomotion::Animation
 			const float committedTurnSign = !combatMode ? dirCtrl.CommittedTurnSign() : 0.0f;
 			const float activeTurnSign = !combatMode ? dirCtrl.ActiveTurnSign() : 0.0f;
 			const bool walkMode = dirCtrl.IsWalkMode();
-			const float liveSpeedScale = feelCfg.scaleWithNativeSpeed ? dirCtrl.LiveSpeedScale() : 1.0f;
+			const float liveSpeedScale = dirCtrl.LiveSpeedScale();
 			const float desiredPhysSpeed = dirCtrl.DesiredTargetSpeedMps();
 			const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
 			                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || (!combatMode && dirCtrl.IsSprinting()));

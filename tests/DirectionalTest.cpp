@@ -712,13 +712,11 @@ namespace
 		Check(shipped.preset == FeelPreset::kResponsive, "Shipped INI defaults to Responsive preset");
 		Check(shipped.presetToggleVk == 0x77, "Shipped INI binds F8 (0x77) for live preset toggle");
 		Check(shipped.enableMotionMatching &&
-		      shipped.directionalMode == DirectionalMode::kAuto &&
+		      shipped.enableDirectional &&
 		      shipped.enableCombatLocomotion &&
-		      shipped.scaleWithNativeSpeed &&
 		      Near(shipped.walkSpeedMps, 1.70f, 1e-3f) &&
-		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f) &&
-		      !shipped.scannerCameraFacing,
-			"Shipped INI enables decoupled locomotion defaults with dynamic speed scaling, neutral arm carriage, and 1.70 m/s walk pace");
+		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f),
+			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and 1.70 m/s walk pace");
 		Check(!shipped.cameraFollow &&
 		      !shipped.cameraCrouchOffset &&
 		      !shipped.cameraWallEaseOut &&
@@ -853,18 +851,18 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
 			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
 
-		// 6. Footstep Audio Bridge + CameraFollow / CameraCrouchOffset INI parsing & preservation across preset toggles.
+		// 6. DirectionalMovement + CameraFollow / CameraCrouchOffset INI parsing & preservation across preset toggles.
 		FeelProfile footCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nFootstepAudioBridge = false\nFootstepToggleKey = 0x7A\n"
+			"[General]\nPreset = Smooth\nDirectionalMovement = false\n"
 			"CameraFollow = false\nCameraCrouchOffset = false\nCameraWallEaseOut = false\n"
 			"[Tuning]\nCameraVerticalHalfLifeSec = 0.095\nCameraMaxForwardLagM = 0.55\n"
 			"CameraMaxLateralLagM = 0.42\nCameraMaxVerticalLagM = 0.40\n"
 			"CameraCrouchForwardM = 0.30\nCameraCrouchVerticalM = -0.22\n"
 			"CameraWallPullDamping = 7.5\n",
-			footCustom), "ParseIniText accepts FootstepAudioBridge and CameraFollow / crouch / wallEase tuning keys");
-		Check(!footCustom.footstepAudioBridge && footCustom.footstepToggleVk == 0x7A,
-			"INI FootstepAudioBridge=false and FootstepToggleKey=0x7A parse cleanly");
+			footCustom), "ParseIniText accepts DirectionalMovement and CameraFollow / crouch / wallEase tuning keys");
+		Check(!footCustom.enableDirectional,
+			"INI DirectionalMovement=false parses cleanly");
 		Check(!footCustom.cameraFollow && !footCustom.cameraCrouchOffset && !footCustom.camera.enableCrouchOffset &&
 		      !footCustom.cameraWallEaseOut && !footCustom.camera.enableWallEaseOut,
 			"INI CameraFollow=false, CameraCrouchOffset=false, and CameraWallEaseOut=false parse cleanly");
@@ -877,16 +875,15 @@ namespace
 		      Near(footCustom.camera.wallPullDampingFactor, 7.5f, 1e-4f),
 			"INI camera [Tuning] overrides apply cleanly");
 
-		rt.SetFootstepAudioBridge(false);
-		Check(rt.SnapshotIfChanged(ver, cached) && !cached.footstepAudioBridge,
-			"RuntimeConfig::SetFootstepAudioBridge propagates via version bump");
+		rt.SetDirectionalEnabled(false);
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
+			"RuntimeConfig::SetDirectionalEnabled propagates via version bump");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && !cached.footstepAudioBridge,
-			"Toggling Smooth <-> Responsive preserves FootstepAudioBridge toggle state");
-		Check(rt.ToggleFootstepAudioBridge() == true,
-			"RuntimeConfig::ToggleFootstepAudioBridge flips OFF -> ON");
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.footstepAudioBridge,
-			"RuntimeConfig::SnapshotIfChanged observes live FootstepAudioBridge toggle");
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
+			"Toggling Smooth <-> Responsive preserves the 360 movement switch");
+		rt.SetDirectionalEnabled(true);
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional,
+			"RuntimeConfig::SnapshotIfChanged observes live 360 movement switch");
 		rt.SetPreset(FeelPreset::kSmooth);
 
 		// 7. CameraFraming INI parsing, live F11 cycling, and preservation across Smooth <-> Responsive toggles.
@@ -1928,30 +1925,13 @@ namespace
 		Check(!MotionMatcher::IsClipAllowedForQueryCtx(sprintStopClip, qAmpStop, qAmpStopCtx, false, 0),
 			"Amp jog release (5.65 m/s @ 1.35x) does NOT falsely trigger Sprint_Stop_F");
 
-		// 5. DirectionalMode Stride coexistence & Hand Scanner gate.
-		Check(ResolveDirectionalEnabled(DirectionalMode::kAuto, false), "DirectionalMode=Auto active when Stride absent");
-		Check(!ResolveDirectionalEnabled(DirectionalMode::kAuto, true), "DirectionalMode=Auto yields when Stride present");
-		Check(ResolveDirectionalEnabled(DirectionalMode::kEnabled, true), "DirectionalMode=On forces active even with Stride");
-		Check(!ResolveDirectionalEnabled(DirectionalMode::kDisabled, false), "DirectionalMode=Off disables directional independently");
-
-		const auto scanGate = EvaluateDirectionalGate({
-			.enabled = true, .inThirdPersonState = true, .holstered = true,
-			.paused = false, .osfScenePlaying = false, .scannerForcesCameraFacing = true
-		});
-		Check(!scanGate.active && !scanGate.wantsScreenSpaceSetting,
-			"Optional scannerCameraFacing reverts to camera-facing cleanly when Hand Scanner is open");
-
-		// 6. Camera-facing holstered policy (DirectionalMode=Off without Stride OR ScannerCameraFacing active):
-		Check(ResolveHolsteredMotionPolicy(true, false, false, true) == HolsteredMotionPolicy::kFree360FullBody,
+		// 5. Camera-facing holstered policy (360 movement off):
+		Check(ResolveHolsteredMotionPolicy(true, true) == HolsteredMotionPolicy::kFree360FullBody,
 			"Holstered 360 active uses Free360 full-body bank");
-		Check(ResolveHolsteredMotionPolicy(false, true, false, true) == HolsteredMotionPolicy::kFree360FullBody,
-			"Stride standby (DyMC owns 360) still uses Free360 full-body bank");
-		Check(ResolveHolsteredMotionPolicy(false, false, false, true) == HolsteredMotionPolicy::kCameraStrafeFullBody,
-			"DirectionalMode=Off without Stride uses full-body 8-way camera strafe bank (no forward-only backpedal)");
-		Check(ResolveHolsteredMotionPolicy(false, false, false, false) == HolsteredMotionPolicy::kYield,
-			"DirectionalMode=Off without Stride or strafe bank yields cleanly to vanilla");
-		Check(ResolveHolsteredMotionPolicy(true, false, true, true) == HolsteredMotionPolicy::kCameraStrafeFullBody,
-			"ScannerCameraFacing while Hand Scanner open routes holstered MM into 8-way camera strafe");
+		Check(ResolveHolsteredMotionPolicy(false, true) == HolsteredMotionPolicy::kCameraStrafeFullBody,
+			"360 movement off uses full-body 8-way camera strafe bank (no forward-only backpedal)");
+		Check(ResolveHolsteredMotionPolicy(false, false) == HolsteredMotionPolicy::kYield,
+			"360 movement off without a strafe bank yields cleanly to vanilla");
 	}
 
 	void TestControlMapBindingsAndGamepadSeparation()

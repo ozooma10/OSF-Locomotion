@@ -6,11 +6,6 @@
 // Hooks (all vtable-RTTI & exact-version guarded):
 //   - ThirdPersonState (VTABLE 459751) slot 12 (Update) & slot 22 (IsFreeRotationEnabled)
 //   - PlayerControls__MovementHandler (VTABLE 433596) slot 10 (Update)
-//
-// Coexistence:
-//   - If Stride (DyMC.dll) is detected at boot, starts in STANDBY (disabled) so it never
-//     fights Stride's camera hooks. Press F6 to toggle locomotion live, or disable Stride in MO2 to
-//     auto-enable OSF Locomotion's built-in 360-degree directional movement.
 
 #include "Movement/SmoothMover.h"
 
@@ -25,13 +20,10 @@ namespace OSF::Locomotion::Movement
 
 		void SetRawLayoutSupport(bool a_supported) noexcept;
 
-		// Installs the 1.16.244 hooks and sets initial enabled state (ON if Stride absent, STANDBY if Stride present).
+		// Installs the 1.16.244 hooks and sets initial enabled state from the DirectionalMovement setting.
 		bool InstallHooks();
 
 		void SetEnabled(bool a_enabled) noexcept;
-		// Explicit F6 master toggle override: when toggling ON while Stride is present in Auto mode,
-		// allows user to manually override standby until next restart or setting change.
-		void SetMasterToggle(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsActive() const noexcept;
 		[[nodiscard]] bool InReversalBrake() const noexcept;

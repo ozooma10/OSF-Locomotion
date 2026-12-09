@@ -57,7 +57,6 @@ namespace OSF::Locomotion::Movement
 		bool holstered = false;
 		bool paused = false;
 		bool osfScenePlaying = false;
-		bool scannerForcesCameraFacing = false;
 	};
 
 	struct DirectionalGateDecision
@@ -73,7 +72,7 @@ namespace OSF::Locomotion::Movement
 
 	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& a_in) noexcept
 	{
-		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState && !a_in.scannerForcesCameraFacing;
+		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState;
 		const bool active = wantsSetting && a_in.holstered && !a_in.paused;
 		return {
 			.wantsScreenSpaceSetting = wantsSetting,
@@ -328,9 +327,9 @@ namespace OSF::Locomotion::Movement
 		bool _analogJogLatched = false;
 	};
 
-	// Selects which holstered locomotion bank matches the active camera/facing mode so
-	// camera-facing exploration (DirectionalMode=Off without Stride, or Hand Scanner camera-facing)
-	// uses 8-way strafe instead of playing forward-only 360-degree clips while backpedaling.
+	// Selects which holstered locomotion bank matches the active facing mode so camera-facing
+	// exploration (360 movement off) uses 8-way strafe instead of playing forward-only
+	// 360-degree clips while backpedaling.
 	enum class HolsteredMotionPolicy : std::uint8_t
 	{
 		kYield = 0,
@@ -340,11 +339,9 @@ namespace OSF::Locomotion::Movement
 
 	[[nodiscard]] inline HolsteredMotionPolicy ResolveHolsteredMotionPolicy(
 		bool a_directional360Active,
-		bool a_strideOwns360,
-		bool a_scannerCameraFacingActive,
 		bool a_hasStrafeBank) noexcept
 	{
-		if (a_scannerCameraFacingActive || (!a_directional360Active && !a_strideOwns360)) {
+		if (!a_directional360Active) {
 			return a_hasStrafeBank
 				? HolsteredMotionPolicy::kCameraStrafeFullBody
 				: HolsteredMotionPolicy::kYield;

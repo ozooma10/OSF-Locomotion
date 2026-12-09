@@ -18,16 +18,11 @@
         }
       },
       {
-        "key": "locomotion.directionalMode",
-        "type": "enum",
+        "key": "locomotion.directional",
+        "type": "bool",
         "label": "360 movement",
-        "hint": "Your character faces the way they move while the weapon is holstered. Auto turns this off when Stride is installed.",
-        "default": "auto",
-        "options": {
-          "auto": "Auto",
-          "on": "On",
-          "off": "Off"
-        }
+        "hint": "Your character faces the way they move while the weapon is holstered. Off keeps them facing the camera.",
+        "default": true
       },
       {
         "key": "locomotion.walkSpeedMps",
@@ -38,20 +33,6 @@
         "min": 1.10,
         "max": 2.60,
         "step": 0.05
-      },
-      {
-        "key": "locomotion.scaleWithNativeSpeed",
-        "type": "bool",
-        "label": "Game speed effects",
-        "hint": "Amp, perks, debuffs, and encumbrance change your holstered walk, jog, and sprint speed.",
-        "default": true
-      },
-      {
-        "key": "locomotion.scannerCameraFacing",
-        "type": "bool",
-        "label": "Scanner faces camera",
-        "hint": "Your character faces where the camera points while the Hand Scanner is open.",
-        "default": false
       }
     ],
     "Animation": [
@@ -78,13 +59,6 @@
         "min": -6.0,
         "max": 6.0,
         "step": 0.5
-      },
-      {
-        "key": "audio.footstepBridge",
-        "type": "bool",
-        "label": "Synced footsteps",
-        "hint": "Footstep sounds follow the new animations' foot plants.",
-        "default": true
       }
     ],
     "Camera": [

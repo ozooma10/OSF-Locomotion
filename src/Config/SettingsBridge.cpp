@@ -1,6 +1,5 @@
 #include "Config/SettingsBridge.h"
 
-#include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
 #include "Config/OSFSettings.h"
 
@@ -48,16 +47,10 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
-			if (all || a_key == "locomotion.directionalMode") {
-				std::string opt;
-				if (g_client.GetEnum(kModId, "locomotion.directionalMode", opt) == Status::Ok) {
-					if (opt == "auto") {
-						rt.SetDirectionalMode(DirectionalMode::kAuto);
-					} else if (opt == "on") {
-						rt.SetDirectionalMode(DirectionalMode::kEnabled);
-					} else if (opt == "off") {
-						rt.SetDirectionalMode(DirectionalMode::kDisabled);
-					}
+			if (all || a_key == "locomotion.directional") {
+				bool v = true;
+				if (g_client.GetBool(kModId, "locomotion.directional", &v) == Status::Ok) {
+					rt.SetDirectionalEnabled(v);
 				}
 			}
 
@@ -65,13 +58,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.combatLocomotion", &v) == Status::Ok) {
 					rt.SetCombatLocomotionEnabled(v);
-				}
-			}
-
-			if (all || a_key == "locomotion.scaleWithNativeSpeed") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.scaleWithNativeSpeed", &v) == Status::Ok) {
-					rt.SetScaleWithNativeSpeed(v);
 				}
 			}
 
@@ -86,21 +72,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				double v = 0.0;
 				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {
 					rt.SetArmCarriageDeg(static_cast<float>(v));
-				}
-			}
-
-			if (all || a_key == "locomotion.scannerCameraFacing") {
-				bool v = false;
-				if (g_client.GetBool(kModId, "locomotion.scannerCameraFacing", &v) == Status::Ok) {
-					rt.SetScannerCameraFacing(v);
-				}
-			}
-
-			if (all || a_key == "audio.footstepBridge") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "audio.footstepBridge", &v) == Status::Ok) {
-					rt.SetFootstepAudioBridge(v);
-					Audio::FootstepAudioBridge::GetSingleton().SetEnabled(v);
 				}
 			}
 

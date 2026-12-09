@@ -59,7 +59,7 @@ namespace
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			(void)OSF::Locomotion::Config::SettingsBridge::Install();
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} DirMode={} Combat={} SpeedScale={} Walk={:.2f}m/s ScannerCam={} | CameraFollow={} (crouch={}, wallEase={}) | CameraFraming={} (dyn={}, fov={}) | FootstepBridge={}",
+			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Combat={} Walk={:.2f}m/s | CameraFollow={} (crouch={}, wallEase={}) | CameraFraming={} (dyn={}, fov={})",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -70,18 +70,15 @@ namespace
 				feel.blendScale,
 				feel.presetToggleVk,
 				feel.enableMotionMatching ? "ON" : "OFF",
-				OSF::Locomotion::Config::FeelProfile::DirectionalModeName(feel.directionalMode),
+				feel.enableDirectional ? "ON" : "OFF",
 				feel.enableCombatLocomotion ? "ON" : "OFF",
-				feel.scaleWithNativeSpeed ? "ON" : "OFF",
 				feel.walkSpeedMps,
-				feel.scannerCameraFacing ? "ON" : "OFF",
 				feel.cameraFollow ? "ON" : "OFF",
 				feel.cameraCrouchOffset ? "ON" : "OFF",
 				feel.cameraWallEaseOut ? "ON" : "OFF",
 				OSF::Locomotion::Movement::CameraFramingController::PresetName(feel.cameraFraming.preset),
 				feel.cameraFraming.enableDynamicFraming ? "ON" : "OFF",
-				feel.cameraFraming.overrideFov ? "ON" : "OFF",
-				feel.footstepAudioBridge ? "ON" : "OFF");
+				feel.cameraFraming.overrideFov ? "ON" : "OFF");
 
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
@@ -112,7 +109,7 @@ namespace
 				}
 			}
 			auto& footAudio = OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton();
-			footAudio.SetEnabled(dbLoaded && feel.footstepAudioBridge);
+			footAudio.SetEnabled(dbLoaded);
 			REX::INFO("[Feature] Footstep Audio Bridge {}",
 				(dbLoaded && footAudio.InstallHook()) ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Directional 360 Controller {}",
@@ -130,7 +127,7 @@ namespace
 				auto& driver = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton();
 				const bool enable = !driver.IsEnabled();
 				driver.SetEnabled(enable);
-				OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetMasterToggle(enable);
+				OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetEnabled(enable);
 
 				REX::INFO("[Locomotion] Master toggle {}", enable ? "ENABLED" : "DISABLED");
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
@@ -152,15 +149,6 @@ namespace
 				REX::INFO("[Config] Feel preset toggled -> {}", name);
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: Feel -> ") + name + " (" + presetKeyName + ")");
-			});
-			const std::string footKeyName = FormatVkName(feelInit.footstepToggleVk);
-			input.SetFootstepToggleCallback(feelInit.footstepToggleVk, [footKeyName]() {
-				const bool next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().ToggleFootstepAudioBridge();
-				OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetEnabled(next);
-				REX::INFO("[Audio] Footstep Audio Bridge toggled -> {}", next ? "ON (GASP Synced)" : "OFF (Vanilla)");
-				OSF::Locomotion::State::InterOp::ShowHudNotice(
-					std::string("OSF Locomotion: Footstep Audio -> ") +
-					(next ? "GASP Synced (" : "Vanilla (") + footKeyName + ")");
 			});
 			const std::string framingKeyName = FormatVkName(feelInit.framingToggleVk);
 			input.SetFramingToggleCallback(feelInit.framingToggleVk, [framingKeyName]() {

@@ -31,7 +31,6 @@ namespace OSF::Locomotion::Input
 		constexpr std::int32_t kVkF6 = 0x75;
 		constexpr std::int32_t kVkF7 = 0x76;
 		constexpr std::int32_t kVkF8 = 0x77;
-		constexpr std::int32_t kVkF10 = 0x79;
 		constexpr std::int32_t kVkF11 = 0x7A;
 
 		std::atomic_bool          g_rawLayoutSupported{ false };
@@ -52,7 +51,6 @@ namespace OSF::Locomotion::Input
 		std::atomic<std::int32_t>  g_recordToggleVk{ kVkF7 };
 		std::atomic<std::int32_t>  g_markerVk{ kVkF8 };
 		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
-		std::atomic<std::int32_t>  g_footstepToggleVk{ kVkF10 };
 		std::atomic<std::int32_t>  g_framingToggleVk{ 0 };
 		std::atomic<std::int32_t>  g_shoulderSwapVk{ 0 };
 
@@ -67,7 +65,6 @@ namespace OSF::Locomotion::Input
 		std::function<void()>                g_toggleRecordCb;
 		std::function<void(std::uint32_t)>   g_markerCb;
 		std::function<void()>                g_togglePresetCb;
-		std::function<void()>                g_toggleFootstepCb;
 		std::function<void()>                g_toggleFramingCb;
 		std::function<void()>                g_swapShoulderCb;
 
@@ -173,7 +170,6 @@ namespace OSF::Locomotion::Input
 			bool toggleRecord = false;
 			bool bumpedMarker = false;
 			bool togglePreset = false;
-			bool toggleFootstep = false;
 			bool toggleFraming = false;
 			bool swapShoulder = false;
 			std::uint32_t newMarker = 0;
@@ -259,10 +255,6 @@ namespace OSF::Locomotion::Input
 						if (presetVk > 0 && btn->idCode == presetVk && !bumpedMarker) {
 							togglePreset = true;
 						}
-						const auto footstepVk = g_footstepToggleVk.load(std::memory_order_relaxed);
-						if (footstepVk > 0 && btn->idCode == footstepVk) {
-							toggleFootstep = true;
-						}
 						const auto framingVk = g_framingToggleVk.load(std::memory_order_relaxed);
 						if (framingVk > 0 && btn->idCode == framingVk) {
 							toggleFraming = true;
@@ -309,14 +301,6 @@ namespace OSF::Locomotion::Input
 				{
 					std::scoped_lock l{ g_cbLock };
 					cb = g_togglePresetCb;
-				}
-				if (cb) cb();
-			}
-			if (toggleFootstep) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_toggleFootstepCb;
 				}
 				if (cb) cb();
 			}
@@ -394,7 +378,7 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings; F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings; F6=toggle locomotion, F7=record, F8=feel preset/marker)");
 		return true;
 	}
 
@@ -424,13 +408,6 @@ namespace OSF::Locomotion::Input
 		g_presetToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_togglePresetCb = std::move(a_cb);
-	}
-
-	void InputObserver::SetFootstepToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
-	{
-		g_footstepToggleVk.store(a_vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_toggleFootstepCb = std::move(a_cb);
 	}
 
 	void InputObserver::SetFramingToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)

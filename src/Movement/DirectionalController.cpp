@@ -219,8 +219,6 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_farZoomSettingsVerified{ false };
 		std::atomic_bool   g_fovOverrideOwnedAtomic{ false };
 		std::atomic<std::uint8_t> g_lastLoggedFramingPreset{ 0u };
-		std::atomic_bool   g_stridePresent{ false };
-		std::atomic_bool   g_masterToggleOverrideStride{ false };
 		std::atomic_bool   g_enabled{ true };
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
@@ -555,16 +553,7 @@ namespace OSF::Locomotion::Movement
 
 		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& a_feel) noexcept
 		{
-			if (!g_enabled.load(std::memory_order_relaxed)) {
-				return false;
-			}
-			if (a_feel.directionalMode == Config::DirectionalMode::kAuto &&
-			    g_masterToggleOverrideStride.load(std::memory_order_relaxed)) {
-				return true;
-			}
-			return Config::ResolveDirectionalEnabled(
-				a_feel.directionalMode,
-				g_stridePresent.load(std::memory_order_relaxed));
+			return g_enabled.load(std::memory_order_relaxed) && a_feel.enableDirectional;
 		}
 
 		bool IsPlayerHolstered(const RE::PlayerCharacter* a_player, const Input::Snapshot& a_input) noexcept
@@ -603,13 +592,11 @@ namespace OSF::Locomotion::Movement
 
 			bool enabledNow = false;
 			bool combatLocomotionEnabled = true;
-			bool scannerCameraFacing = false;
 			{
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
 				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
-				scannerCameraFacing = g_cachedFeelProfile.scannerCameraFacing;
 			}
 			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
 			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
@@ -619,7 +606,6 @@ namespace OSF::Locomotion::Movement
 				.holstered = holstered,
 				.paused = paused,
 				.osfScenePlaying = osfScene,
-				.scannerForcesCameraFacing = scannerOpen && scannerCameraFacing,
 			});
 			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 			const bool activeNow = gate.active;
@@ -653,9 +639,7 @@ namespace OSF::Locomotion::Movement
 			const bool  tpCameraEligible =
 				masterEnabled && inThirdPersonNow && !paused && !osfBlocksCamera &&
 				!isSittingOrSleeping && (tpAnimCamNode == nullptr) && (vanityBlend < 0.01f);
-			const bool  holsteredCameraStrafeEligible =
-				!weaponDrawn &&
-				((scannerOpen && scannerCameraFacing) || (!enabledNow && !State::InterOp::IsStridePresent()));
+			const bool  holsteredCameraStrafeEligible = !weaponDrawn && !enabledNow;
 			const bool  strafeMovementEligible =
 				(weaponDrawn && combatLocomotionEnabled) || holsteredCameraStrafeEligible;
 			const bool  combatSmoothGateNow =
@@ -1300,7 +1284,7 @@ namespace OSF::Locomotion::Movement
 			{
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-				const float effectiveSpeedScale = g_cachedFeelProfile.scaleWithNativeSpeed ? rawSpeedMultScale : 1.0f;
+				const float effectiveSpeedScale = rawSpeedMultScale;
 				gaitOut = g_gaitResolver.Resolve({
 					.inputMag = inputMag,
 					.usingGamepadStick = input.usingGamepadStick,
@@ -1623,17 +1607,12 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 
-		const bool stridePresent = State::InterOp::IsStridePresent();
-		g_stridePresent.store(stridePresent, std::memory_order_relaxed);
-		g_masterToggleOverrideStride.store(false, std::memory_order_relaxed);
 		g_enabled.store(true, std::memory_order_relaxed);
 
 		bool enableByDefault = false;
-		Config::DirectionalMode dirMode = Config::DirectionalMode::kAuto;
 		{
 			std::scoped_lock l{ g_stateLock };
 			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-			dirMode = g_cachedFeelProfile.directionalMode;
 			enableByDefault = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
 			// Never enable bUseScreenSpaceMovement:Controls at boot (before entering kThirdPerson):
 			// Actor::IsUsingScreenSpaceMovement (0x141926970) does not check kFirstPerson, so setting it
@@ -1643,14 +1622,10 @@ namespace OSF::Locomotion::Movement
 		}
 		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
 
-		if (!enableByDefault && stridePresent && dirMode == Config::DirectionalMode::kAuto) {
-			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, native 360 mode in STANDBY (DirectionalMode=Auto; disable Stride, set DirectionalMode=On, or press F6)");
-		} else if (!enableByDefault) {
-			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (DirectionalMode={})",
-				Config::FeelProfile::DirectionalModeName(dirMode));
+		if (!enableByDefault) {
+			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (DirectionalMovement=false)");
 		} else {
-			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover ACTIVE (DirectionalMode={})",
-				Config::FeelProfile::DirectionalModeName(dirMode));
+			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover ACTIVE");
 		}
 		return true;
 	}
@@ -1658,16 +1633,6 @@ namespace OSF::Locomotion::Movement
 	void DirectionalController::SetEnabled(bool a_enabled) noexcept
 	{
 		g_enabled.store(a_enabled, std::memory_order_relaxed);
-	}
-
-	void DirectionalController::SetMasterToggle(bool a_enabled) noexcept
-	{
-		g_enabled.store(a_enabled, std::memory_order_relaxed);
-		if (a_enabled && g_stridePresent.load(std::memory_order_relaxed)) {
-			g_masterToggleOverrideStride.store(true, std::memory_order_relaxed);
-		} else if (!a_enabled) {
-			g_masterToggleOverrideStride.store(false, std::memory_order_relaxed);
-		}
 	}
 
 	bool DirectionalController::IsEnabled() const noexcept

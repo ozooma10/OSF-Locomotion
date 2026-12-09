@@ -32,31 +32,12 @@ namespace OSF::Locomotion::Config
 		kResponsive = 1, // Crisp Starfield responsiveness (default)
 	};
 
-	enum class DirectionalMode : std::uint8_t
-	{
-		kAuto = 0,     // Active unless Stride (DyMC.dll) is detected
-		kEnabled = 1,  // Always enable OSF 360° directional + SmoothMover
-		kDisabled = 2, // Disable OSF 360° directional + SmoothMover (pose/camera remain independent)
-	};
-
-	[[nodiscard]] inline bool ResolveDirectionalEnabled(DirectionalMode a_mode, bool a_stridePresent) noexcept
-	{
-		switch (a_mode) {
-		case DirectionalMode::kEnabled:  return true;
-		case DirectionalMode::kDisabled: return false;
-		case DirectionalMode::kAuto:
-		default:                         return !a_stridePresent;
-		}
-	}
-
 	struct FeelProfile
 	{
 		FeelPreset                                      preset = FeelPreset::kResponsive;
-		DirectionalMode                                 directionalMode = DirectionalMode::kAuto;
+		bool                                            enableDirectional = true; // OSF 360° directional + SmoothMover (pose/camera remain independent)
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
-		bool                                            scaleWithNativeSpeed = true;
-		bool                                            scannerCameraFacing = false;
 		float                                           walkSpeedMps = 1.70f;
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		float                                           stopDebounceSec = 0.072f;
@@ -71,8 +52,6 @@ namespace OSF::Locomotion::Config
 		std::int32_t                                    recordToggleVk = 0x76;     // F7 (0 = disabled)
 		std::int32_t                                    markerVk = 0x77;           // F8 while recording (0 = disabled)
 		std::int32_t                                    presetToggleVk = 0x77;     // F8 (0 = disabled)
-		bool                                            footstepAudioBridge = true;
-		std::int32_t                                    footstepToggleVk = 0x79;  // F10 (0 = disabled)
 		std::int32_t                                    framingToggleVk = 0;      // 0 = disabled by default
 		std::int32_t                                    shoulderSwapVk = 0;       // 0 = disabled by default
 		bool                                            cameraFollow = false;
@@ -114,16 +93,6 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
 		{
 			return (a_preset == FeelPreset::kSmooth) ? "Smooth" : "Responsive";
-		}
-
-		[[nodiscard]] static const char* DirectionalModeName(DirectionalMode a_mode) noexcept
-		{
-			switch (a_mode) {
-			case DirectionalMode::kEnabled:  return "On";
-			case DirectionalMode::kDisabled: return "Off";
-			case DirectionalMode::kAuto:
-			default:                         return "Auto";
-			}
 		}
 
 		[[nodiscard]] static FeelProfile MakePreset(FeelPreset a_preset) noexcept
@@ -283,19 +252,15 @@ namespace OSF::Locomotion::Config
 	{
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
 		FeelPreset preset = FeelPreset::kResponsive;
-		DirectionalMode directionalMode = DirectionalMode::kAuto;
+		bool enableDirectional = true;
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
-		bool scaleWithNativeSpeed = true;
-		bool scannerCameraFacing = false;
 		float walkSpeedMps = 1.70f;
 		float armCarriageDeg = 0.0f;
 		std::int32_t locoToggleVk = 0x75;
 		std::int32_t recordVk = 0x76;
 		std::int32_t markerVk = 0x77;
 		std::int32_t toggleVk = 0x77;
-		bool footstepBridge = true;
-		std::int32_t footstepVk = 0x79;
 		std::int32_t framingVk = 0;
 		std::int32_t shoulderVk = 0;
 		bool cameraFollow = false;
@@ -344,29 +309,15 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						enableMotionMatching = b;
 					}
-				} else if (a_k == "directionalmode") {
-					const std::string lv = detail::ToLower(a_v);
-					if (lv == "auto" || lv == "0") {
-						directionalMode = DirectionalMode::kAuto;
-					} else if (lv == "on" || lv == "enabled" || lv == "true" || lv == "1") {
-						directionalMode = DirectionalMode::kEnabled;
-					} else if (lv == "off" || lv == "disabled" || lv == "false" || lv == "2") {
-						directionalMode = DirectionalMode::kDisabled;
+				} else if (a_k == "directionalmovement") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						enableDirectional = b;
 					}
 				} else if (a_k == "combatlocomotion") {
 					bool b = true;
 					if (detail::ParseBool(a_v, b)) {
 						enableCombatLocomotion = b;
-					}
-				} else if (a_k == "scalewithnativespeed") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						scaleWithNativeSpeed = b;
-					}
-				} else if (a_k == "scannercamerafacing") {
-					bool b = false;
-					if (detail::ParseBool(a_v, b)) {
-						scannerCameraFacing = b;
 					}
 				} else if (a_k == "walkspeedmps") {
 					float f = 1.70f;
@@ -397,16 +348,6 @@ namespace OSF::Locomotion::Config
 					std::int32_t vk = 0;
 					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
 						toggleVk = vk;
-					}
-				} else if (a_k == "footstepaudiobridge") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						footstepBridge = b;
-					}
-				} else if (a_k == "footsteptogglekey") {
-					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
-						footstepVk = vk;
 					}
 				} else if (a_k == "camerafollow") {
 					bool b = true;
@@ -459,19 +400,15 @@ namespace OSF::Locomotion::Config
 		});
 
 		FeelProfile prof = FeelProfile::MakePreset(preset);
-		prof.directionalMode = directionalMode;
+		prof.enableDirectional = enableDirectional;
 		prof.enableMotionMatching = enableMotionMatching;
 		prof.enableCombatLocomotion = enableCombatLocomotion;
-		prof.scaleWithNativeSpeed = scaleWithNativeSpeed;
-		prof.scannerCameraFacing = scannerCameraFacing;
 		prof.walkSpeedMps = walkSpeedMps;
 		prof.armCarriageDeg = armCarriageDeg;
 		prof.locomotionToggleVk = locoToggleVk;
 		prof.recordToggleVk = recordVk;
 		prof.markerVk = markerVk;
 		prof.presetToggleVk = toggleVk;
-		prof.footstepAudioBridge = footstepBridge;
-		prof.footstepToggleVk = footstepVk;
 		prof.framingToggleVk = framingVk;
 		prof.shoulderSwapVk = shoulderVk;
 		prof.cameraFollow = cameraFollow;
@@ -604,7 +541,6 @@ namespace OSF::Locomotion::Config
 			_baseRecordToggleVk = loaded.recordToggleVk;
 			_baseMarkerVk = loaded.markerVk;
 			_baseToggleVk = loaded.presetToggleVk;
-			_baseFootstepToggleVk = loaded.footstepToggleVk;
 			_baseFramingToggleVk = loaded.framingToggleVk;
 			_baseShoulderSwapVk = loaded.shoulderSwapVk;
 			_version.fetch_add(1u, std::memory_order_release);
@@ -671,21 +607,6 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		[[nodiscard]] bool ToggleFootstepAudioBridge()
-		{
-			std::scoped_lock l{ _lock };
-			_profile.footstepAudioBridge = !_profile.footstepAudioBridge;
-			_version.fetch_add(1u, std::memory_order_release);
-			return _profile.footstepAudioBridge;
-		}
-
-		void SetFootstepAudioBridge(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.footstepAudioBridge = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
 		void SetMotionMatchingEnabled(bool a_enabled)
 		{
 			std::scoped_lock l{ _lock };
@@ -693,10 +614,10 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetDirectionalMode(DirectionalMode a_mode)
+		void SetDirectionalEnabled(bool a_enabled)
 		{
 			std::scoped_lock l{ _lock };
-			_profile.directionalMode = a_mode;
+			_profile.enableDirectional = a_enabled;
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
@@ -704,20 +625,6 @@ namespace OSF::Locomotion::Config
 		{
 			std::scoped_lock l{ _lock };
 			_profile.enableCombatLocomotion = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
-		void SetScaleWithNativeSpeed(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.scaleWithNativeSpeed = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
-		void SetScannerCameraFacing(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.scannerCameraFacing = a_enabled;
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
@@ -778,14 +685,11 @@ namespace OSF::Locomotion::Config
 	private:
 		void ApplyPresetPreservingUserCameraLocked(FeelPreset a_preset) noexcept
 		{
-			const auto keepDirMode = _profile.directionalMode;
+			const bool keepDirectional = _profile.enableDirectional;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
-			const bool keepScaleSpeed = _profile.scaleWithNativeSpeed;
-			const bool keepScannerCam = _profile.scannerCameraFacing;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
-			const bool keepFootstep = _profile.footstepAudioBridge;
 			const bool keepCamFollow = _profile.cameraFollow;
 			const bool keepCamCrouch = _profile.cameraCrouchOffset;
 			const bool keepCamWallEase = _profile.cameraWallEaseOut;
@@ -796,11 +700,9 @@ namespace OSF::Locomotion::Config
 			const auto keepFraming = _profile.cameraFraming;
 
 			_profile = FeelProfile::MakePreset(a_preset);
-			_profile.directionalMode = keepDirMode;
+			_profile.enableDirectional = keepDirectional;
 			_profile.enableMotionMatching = keepMM;
 			_profile.enableCombatLocomotion = keepCombat;
-			_profile.scaleWithNativeSpeed = keepScaleSpeed;
-			_profile.scannerCameraFacing = keepScannerCam;
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.SyncTrajectoryFromMover();
@@ -808,8 +710,6 @@ namespace OSF::Locomotion::Config
 			_profile.recordToggleVk = _baseRecordToggleVk;
 			_profile.markerVk = _baseMarkerVk;
 			_profile.presetToggleVk = _baseToggleVk;
-			_profile.footstepAudioBridge = keepFootstep;
-			_profile.footstepToggleVk = _baseFootstepToggleVk;
 			_profile.framingToggleVk = _baseFramingToggleVk;
 			_profile.shoulderSwapVk = _baseShoulderSwapVk;
 			_profile.cameraFollow = keepCamFollow;
@@ -847,7 +747,6 @@ namespace OSF::Locomotion::Config
 		std::int32_t               _baseRecordToggleVk = 0x76;
 		std::int32_t               _baseMarkerVk = 0x77;
 		std::int32_t               _baseToggleVk = 0x77;
-		std::int32_t               _baseFootstepToggleVk = 0x79;
 		std::int32_t               _baseFramingToggleVk = 0;
 		std::int32_t               _baseShoulderSwapVk = 0;
 	};
