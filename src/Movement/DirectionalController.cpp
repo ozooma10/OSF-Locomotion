@@ -213,9 +213,11 @@ namespace OSF::Locomotion::Movement
 		std::atomic<std::uint8_t> g_lastLoggedFramingPreset{ 0u };
 		std::atomic_bool   g_enabled{ false };
 		std::atomic_bool   g_active{ false };
+		std::atomic_bool   g_combatSmoothActive{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
 		std::atomic_bool   g_nativeMovementOverride{ false };
 		std::atomic_bool   g_smoothMoverAllowed{ false };
+		std::atomic_bool   g_combatSmoothAllowed{ false };
 		std::atomic_bool   g_smoothValid{ false };
 		std::atomic_bool   g_walkMode{ false };
 		std::atomic_bool   g_sprinting{ false };
@@ -464,6 +466,9 @@ namespace OSF::Locomotion::Movement
 			const bool  tpCameraEligible =
 				enabledNow && inThirdPersonNow && !paused && !osfBlocksCamera &&
 				!isSittingOrSleeping && (tpAnimCamNode == nullptr) && (vanityBlend < 0.01f);
+			const bool  combatSmoothGateNow =
+				!activeNow && enabledNow && inThirdPersonNow && !paused && !osfBlocksCamera &&
+				!isSittingOrSleeping && weaponDrawn && g_combatSmoothAllowed.load(std::memory_order_relaxed);
 
 			float               camDt = 1.0f / 60.0f;
 			CameraFramingOutput framingOut{};
@@ -504,7 +509,7 @@ namespace OSF::Locomotion::Movement
 					currentYaw = 0.0f;
 					g_math.Reset();
 				}
-				if (!activeNow) {
+				if (!activeNow && !combatSmoothGateNow) {
 					g_wasSmoothDriving = false;
 				}
 				g_wasHolsteredIn3P = activeNow;
@@ -630,9 +635,11 @@ namespace OSF::Locomotion::Movement
 			}
 
 			g_active.store(activeNow, std::memory_order_relaxed);
-			if (!activeNow) {
+			g_combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
+			if (!activeNow && !combatSmoothGateNow) {
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
+				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
 				g_walkMode.store(false, std::memory_order_relaxed);
 				g_sprinting.store(false, std::memory_order_relaxed);
@@ -641,6 +648,10 @@ namespace OSF::Locomotion::Movement
 					g_rmSlot.drive = {};
 					g_rmSlot.qpc = 0;
 				}
+			} else if (!activeNow) {
+				g_inReversalBrake.store(false, std::memory_order_relaxed);
+				g_inReversalPivot.store(false, std::memory_order_relaxed);
+				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 			}
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
@@ -771,15 +782,17 @@ namespace OSF::Locomotion::Movement
 
 		void Hook_ArbiterSetDelta(void* a_arbiter, float* a_dPos, const float* a_dRot)
 		{
-			if (t_inPlayerApplyMove && a_dPos && a_dRot && g_active.load(std::memory_order_relaxed)) {
+			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
+			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
+			if (t_inPlayerApplyMove && a_dPos && a_dRot && (holsteredActive || combatSmoothActive)) {
 				t_appliedDeltaThisMove = true;
 				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				// Never yield SmoothMover on single-frame stair/curb a_dPos[2] bumps — rely on
-				// g_smoothMoverAllowed + g_nativeMovementOverride (which carry native iSyncJumpState,
-				// bIsMantling, boostpack, Zero-G, combat slide, and sustained falling) plus direct
-				// jump/activate keys and 0-frame external movement yields (Grav Dash / Glide / Bus lease)!
+				// g_smoothMoverAllowed / g_combatSmoothAllowed + g_nativeMovementOverride (which carry
+				// native iSyncJumpState, bIsMantling, boostpack, Zero-G, combat slide, and sustained
+				// falling) plus direct jump/activate keys and 0-frame external movement yields!
 				const bool specialInput = input.jumpHeld || input.activateHeld ||
 				                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 				                          IsExternalMovementYielded();
@@ -787,18 +800,21 @@ namespace OSF::Locomotion::Movement
 				if (player && !specialInput) {
 					const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
 					const bool useSmooth =
-						g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
+						(holsteredActive
+							? g_smoothMoverAllowed.load(std::memory_order_relaxed)
+							: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
 						g_smoothValid.load(std::memory_order_relaxed);
 
 					if (useSmooth) {
 						// UE 5.8 SmoothMover: write unified C1 2D world velocity straight into actor-local
-						// horizontal a_dPos[0..1] (0 ms startup lag, smooth 90-deg curves, straight-line
-						// 180-deg braking through 0 m/s, exact 1:1 stop braking, vertical a_dPos[2] untouched!).
+						// horizontal a_dPos[0..1] (0 ms startup lag, smooth 90-deg curves / box cuts,
+						// straight-line 180-deg braking through 0 m/s, exact 1:1 stop braking; vertical
+						// a_dPos[2] and combat a_dRot untouched!).
 						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
 						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
 						SmoothMover::WorldDeltaToActorLocal(
 							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
-					} else if (!g_osfMovementLocked.load(std::memory_order_relaxed)) {
+					} else if (holsteredActive && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
 						// Fallback (e.g. OSF followActor overlay or SmoothMover yielded): align vanilla root motion cleanly along desired 360-deg yaw.
 						const float stepDist = std::hypot(a_dPos[0], a_dPos[1]);
 						const float inputMag = std::hypot(input.moveX, input.moveY);
@@ -820,8 +836,10 @@ namespace OSF::Locomotion::Movement
 		void Hook_CommitMovementDelta(
 			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, const float* a_dRot, void* a_unk6)
 		{
+			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
+			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
-			    g_active.load(std::memory_order_relaxed)) {
+			    (holsteredActive || combatSmoothActive)) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && a_actor == static_cast<const void*>(player)) {
 					const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
@@ -829,7 +847,9 @@ namespace OSF::Locomotion::Movement
 					                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 					                          IsExternalMovementYielded();
 					const bool useSmooth =
-						g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
+						(holsteredActive
+							? g_smoothMoverAllowed.load(std::memory_order_relaxed)
+							: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
 						g_smoothValid.load(std::memory_order_relaxed);
 					if (!specialInput && useSmooth) {
 						const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
@@ -862,7 +882,9 @@ namespace OSF::Locomotion::Movement
 		{
 			(*g_filterMoveVftHook)(a_thisPlus6A0, a_inData, a_outData, a_dt);
 
-			if (!a_thisPlus6A0 || !a_outData || !g_active.load(std::memory_order_relaxed)) {
+			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
+			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
+			if (!a_thisPlus6A0 || !a_outData || (!holsteredActive && !combatSmoothActive)) {
 				return;
 			}
 			if (a_dt <= 1e-4f || a_dt >= 0.25f) {
@@ -895,10 +917,11 @@ namespace OSF::Locomotion::Movement
 			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
 			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
 			const bool sprinting = !sneaking && (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
+			const float standWalkCeiling = holsteredActive ? 2.75f : 2.45f;
 			const bool walkMode = (inputMag > 0.08f) && !sprinting &&
 				(sneaking
 					? (vanillaOutSpeed > 0.25f && vanillaOutSpeed < 1.55f)
-					: (vanillaOutSpeed > 0.35f && vanillaOutSpeed < 2.75f));
+					: (vanillaOutSpeed > 0.35f && vanillaOutSpeed < standWalkCeiling));
 			g_sprinting.store(sprinting, std::memory_order_relaxed);
 			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
@@ -913,7 +936,9 @@ namespace OSF::Locomotion::Movement
 			const bool smoothAllowed =
 				!osfDecision.blocksLocomotion &&
 				!nativeOverride &&
-				g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
+				(holsteredActive
+					? g_smoothMoverAllowed.load(std::memory_order_relaxed)
+					: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
 				!input.jumpHeld && !input.activateHeld;
 
 			// Read root-motion drive snapshot outside g_stateLock so locks never nest and reads never tear.
@@ -956,23 +981,38 @@ namespace OSF::Locomotion::Movement
 						}
 					}
 					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-					smoothOut = g_smoothMover.Step(
-						input.moveX,
-						input.moveY,
-						sprinting,
-						walkMode,
-						camWorldYaw,
-						actorHeading,
-						a_dt,
-						g_cachedFeelProfile.mover,
-						sneaking,
-						rmDrive);
+					if (holsteredActive) {
+						smoothOut = g_smoothMover.Step(
+							input.moveX,
+							input.moveY,
+							sprinting,
+							walkMode,
+							camWorldYaw,
+							actorHeading,
+							a_dt,
+							g_cachedFeelProfile.mover,
+							sneaking,
+							rmDrive);
+					} else {
+						// Combat / Weapon-Drawn 8-way Strafe SmoothMover (velocity-only): honors Starfield's
+						// exact vanillaOutSpeed (ADS, crouch, directional speed, sprint, buffs, movement locks)
+						// and never writes yawVelRadS so native combat facing & aiming remain 100% crisp.
+						smoothOut = g_smoothMover.StepStrafe(
+							input.moveX,
+							input.moveY,
+							vanillaOutSpeed,
+							camWorldYaw,
+							a_dt,
+							g_cachedFeelProfile.mover,
+							sneaking,
+							rmDrive);
+					}
 					g_wasSmoothDriving = true;
 				} else {
 					g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					g_wasSmoothDriving = false;
 
-					if (osfMoveLocked || nativeOverride) {
+					if (!holsteredActive || osfMoveLocked || nativeOverride) {
 						g_math.Reset();
 						smoothOut.velX = measuredVx;
 						smoothOut.velY = measuredVy;
@@ -1000,16 +1040,22 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
-			if (!nativeOverride) {
+			if (holsteredActive && !nativeOverride) {
 				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 			}
 
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
 			g_cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
 			g_smoothValid.store(smoothAllowed, std::memory_order_relaxed);
-			g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
-			g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
-			g_committedTurnSign.store(smoothOut.committedTurnSign, std::memory_order_relaxed);
+			if (holsteredActive) {
+				g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
+				g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
+				g_committedTurnSign.store(smoothOut.committedTurnSign, std::memory_order_relaxed);
+			} else {
+				g_inReversalBrake.store(false, std::memory_order_relaxed);
+				g_inReversalPivot.store(false, std::memory_order_relaxed);
+				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+			}
 		}
 	}
 
@@ -1247,7 +1293,16 @@ namespace OSF::Locomotion::Movement
 	void DirectionalController::SetSmoothMoverAllowed(bool a_allowed) noexcept
 	{
 		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
-		if (!a_allowed) {
+		if (!a_allowed && !g_combatSmoothAllowed.load(std::memory_order_relaxed)) {
+			g_smoothValid.store(false, std::memory_order_relaxed);
+			ClearRootMotionDrive();
+		}
+	}
+
+	void DirectionalController::SetCombatSmoothMoverAllowed(bool a_allowed) noexcept
+	{
+		g_combatSmoothAllowed.store(a_allowed, std::memory_order_relaxed);
+		if (!a_allowed && !g_smoothMoverAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
 			ClearRootMotionDrive();
 		}
@@ -1358,9 +1413,11 @@ namespace OSF::Locomotion::Movement
 		g_wasHolsteredIn3P = false;
 		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);
+		g_combatSmoothActive.store(false, std::memory_order_relaxed);
 		g_osfMovementLocked.store(false, std::memory_order_relaxed);
 		g_nativeMovementOverride.store(false, std::memory_order_relaxed);
 		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
+		g_combatSmoothAllowed.store(false, std::memory_order_relaxed);
 		g_smoothValid.store(false, std::memory_order_relaxed);
 		g_walkMode.store(false, std::memory_order_relaxed);
 		g_sprinting.store(false, std::memory_order_relaxed);

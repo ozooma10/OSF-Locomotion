@@ -40,6 +40,10 @@ namespace OSF::Locomotion::Movement
 		// Allows/disallows UE 5.8 SmoothMover 2D capsule velocity takeover (true only during grounded
 		// holstered 3P motion matching; false on jump/airborne/activate/weapon-drawn/F6-OFF).
 		void SetSmoothMoverAllowed(bool a_allowed) noexcept;
+		// Allows/disallows velocity-only UE 5.8 Combat Strafe SmoothMover physics during grounded
+		// weapon-drawn 3P motion matching (leaves Starfield's native combat facing, ADS speed, aim,
+		// recoil, and cover completely untouched).
+		void SetCombatSmoothMoverAllowed(bool a_allowed) noexcept;
 		// When true (airborne jump/fall, boostpack, mantling, Zero-G, swimming, ladder, cover, combat slide),
 		// yields BOTH SmoothMover AND the 360-degree fallback redirection so Havok owns air/mantle/boost natively.
 		void SetNativeMovementOverride(bool a_override) noexcept;

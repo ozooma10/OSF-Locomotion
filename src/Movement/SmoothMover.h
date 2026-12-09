@@ -596,6 +596,145 @@ namespace OSF::Locomotion::Movement
 			return out;
 		}
 
+		// UE 5.8 GASP Combat / Weapon-Drawn 8-Way Strafe velocity integrator (velocity-only):
+		// Produces C1-continuous 0 ms starts, straight-line 180-deg pivot braking through 0 m/s
+		// (A<->D, W<->S, diagonals), athletic 90-deg Box Cut lateral traction (W->A/D), and 1:1
+		// root-motion-coupled Stop & LandHold braking while honoring Starfield's live native target
+		// speed (ADS slow-down, crouch, backpedal/strafe scaling, sprint, encumbrance, buffs) and
+		// leaving Starfield's native combat facing/aiming untouched (yawVelRadS == 0).
+		[[nodiscard]] StepOutput StepStrafe(
+			float                  a_moveX,
+			float                  a_moveY,
+			float                  a_nativeTargetSpeedMps,
+			float                  a_camWorldYawRad,
+			float                  a_dt,
+			const Config&          a_cfg = {},
+			bool                   a_crouchMode = false,
+			const RootMotionDrive& a_rm = {}) noexcept
+		{
+			StepOutput out{};
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
+			const float speedBefore = FastHypot2D(_vx, _vy);
+
+			_inReversalPivot = false;
+			_reversalPivotElapsed = 0.0f;
+			_prevYawVel = 0.0f;
+			_smoothedYawVel = 0.0f;
+			_circlingTimeSec = 0.0f;
+			_circlingSign = 0.0f;
+
+			if (dt <= 1e-5f) {
+				out.velX = _vx;
+				out.velY = _vy;
+				out.speed = speedBefore;
+				return out;
+			}
+
+			const float clampedTarget = std::isfinite(a_nativeTargetSpeedMps)
+				? std::clamp(a_nativeTargetSpeedMps, 0.0f, 9.0f)
+				: 0.0f;
+			const bool landHoldActive = (a_rm.mode == RootMotionMode::kLandHold);
+
+			if (inputMag <= 0.08f || clampedTarget <= 0.05f || landHoldActive) {
+				if (speedBefore > a_cfg.stopSnapSpeedMps) {
+					float newSpeed = 0.0f;
+					if (landHoldActive) {
+						const float decel = speedBefore * 8.0f + 16.0f;
+						newSpeed = std::max(0.0f, speedBefore - decel * dt);
+						if (newSpeed <= 0.10f) newSpeed = 0.0f;
+					} else if (a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
+						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
+						const float targetSpd = std::min(speedBefore, rmSpd);
+						const float trackAlpha = Math::ExpAlpha(dt, 0.015f);
+						const float rawDrop = (speedBefore - targetSpd) * trackAlpha;
+						const float minDrop = (speedBefore > 0.15f) ? (2.2f * dt) : (3.4f * dt);
+						const float drop = std::clamp(std::max(rawDrop, minDrop), 0.0f, 28.0f * dt);
+						newSpeed = std::max(0.0f, speedBefore - drop);
+						if (rmSpd <= a_cfg.stopSnapSpeedMps && newSpeed <= 0.14f) {
+							newSpeed = 0.0f;
+						}
+					} else {
+						const bool crispStop = a_crouchMode || (speedBefore <= 2.35f);
+						const float linDecel = crispStop ? 6.8f : (a_cfg.stopLinearDecelMps2 + 0.8f);
+						const float drag = crispStop ? 2.6f : (a_cfg.stopDragRate + 0.3f);
+						newSpeed = std::max(0.0f, speedBefore - (speedBefore * drag + linDecel) * dt);
+					}
+					const float scale = newSpeed / speedBefore;
+					_vx *= scale;
+					_vy *= scale;
+				} else {
+					_vx = 0.0f;
+					_vy = 0.0f;
+				}
+				out.velX = _vx;
+				out.velY = _vy;
+				out.speed = FastHypot2D(_vx, _vy);
+				out.targetSpeed = 0.0f;
+				return out;
+			}
+
+			const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			const float desX = std::sin(desiredWorldYaw);
+			const float desY = std::cos(desiredWorldYaw);
+			const float targetSpeed = clampedTarget;
+			const bool isSlowOrAds = a_crouchMode || (targetSpeed <= 2.45f);
+
+			float vFwd = _vx * desX + _vy * desY;
+			float vLatX = _vx - desX * vFwd;
+			float vLatY = _vy - desY * vFwd;
+			const float vLatMag = FastHypot2D(vLatX, vLatY);
+
+			const bool inRevBrake = (vFwd < -0.10f) && (speedBefore >= (isSlowOrAds ? 0.90f : 1.30f));
+
+			// 1. Crisp athletic ground-traction decay on perpendicular strafe velocity (90-deg Box Cuts).
+			if (vLatMag > 1e-4f) {
+				const float latRate = isSlowOrAds ? 12.5f : 10.0f;
+				const float latMaxDecel = isSlowOrAds ? 20.0f : 18.0f;
+				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
+				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecel * dt));
+				const float sc = newLat / vLatMag;
+				vLatX *= sc;
+				vLatY *= sc;
+			} else {
+				vLatX = 0.0f;
+				vLatY = 0.0f;
+			}
+
+			// 2. Longitudinal acceleration, 180-deg pivot braking through 0 m/s, & ADS/gait coast-down.
+			if (vFwd < -0.05f) {
+				const float brakeDecel = (isSlowOrAds ? 18.0f : std::max(17.5f, a_cfg.reversalBrakeDecelMps2)) +
+				                         std::max(0.0f, -vFwd - 3.6f) * 1.4f;
+				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
+			} else if (vFwd < targetSpeed) {
+				const float expRate = isSlowOrAds ? 7.2f : std::max(6.0f, a_cfg.accelRate);
+				const float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-expRate * dt));
+				float maxA = isSlowOrAds ? 7.8f : std::max(10.0f, a_cfg.maxStartAccelMps2);
+				if (vLatMag > 0.45f) {
+					maxA = std::max(maxA, 12.0f);
+				} else if (targetSpeed > 5.2f && vFwd >= 4.2f) {
+					maxA = std::max(5.5f, a_cfg.sprintAccelMps2);
+				}
+				const float dv = std::min(rawDv, maxA * dt);
+				vFwd = std::min(targetSpeed, vFwd + dv);
+			} else if (vFwd > targetSpeed) {
+				// Entering ADS mid-run or dropping out of Sprint -> smooth gait coast-down.
+				const float coastDecel = (vFwd - targetSpeed) * 2.5f + (isSlowOrAds ? 7.5f : std::max(4.8f, a_cfg.gaitChangeDecelMps2));
+				vFwd = std::max(targetSpeed, vFwd - coastDecel * dt);
+			}
+
+			_vx = desX * vFwd + vLatX;
+			_vy = desY * vFwd + vLatY;
+
+			out.velX = _vx;
+			out.velY = _vy;
+			out.speed = FastHypot2D(_vx, _vy);
+			out.targetSpeed = targetSpeed;
+			out.inReversalBrake = inRevBrake;
+			out.inReversalPivot = inRevBrake;
+			return out;
+		}
+
 		// Converts world displacement (vx * dt, vy * dt) into Starfield actor-local a_dPos (+X right, +Y forward).
 		static void WorldDeltaToActorLocal(
 			float  a_worldDx,

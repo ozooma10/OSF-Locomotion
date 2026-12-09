@@ -4,6 +4,7 @@
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
+#include "Movement/SmoothMover.h"
 
 #include <cmath>
 #include <cstdio>
@@ -758,6 +759,101 @@ namespace
 		std::printf("  [OK] combat.mmdb 8-way strafe matching (%zu clips, %zu frames)\n",
 			db.clips.size(), db.frames.size());
 	}
+
+	void TestCombatStrafeSmoothMover()
+	{
+		using Movement::RootMotionDrive;
+		using Movement::RootMotionMode;
+		using Movement::SmoothMover;
+
+		constexpr float dt = 1.0f / 60.0f;
+		SmoothMover mover;
+		mover.Reset();
+
+		// 1. 0 ms C1 start from standstill strafing RIGHT (+X) with camYaw = 0:
+		//    Must accelerate immediately on frame 1, keep 0 Y drift, reach targetSpeed, and NEVER output yawVelRadS.
+		auto out1 = mover.StepStrafe(1.0f, 0.0f, 3.60f, 0.0f, dt);
+		Check(out1.velX > 0.12f && std::abs(out1.velY) < 1e-5f,
+			"StepStrafe: immediate C1 frame-1 acceleration along +X strafe with zero lateral drift");
+		Check(out1.yawVelRadS == 0.0f, "StepStrafe: yawVelRadS is strictly 0.0 on start");
+		for (int i = 0; i < 60; ++i) {
+			out1 = mover.StepStrafe(1.0f, 0.0f, 3.60f, 0.0f, dt);
+			Check(out1.yawVelRadS == 0.0f, "StepStrafe: yawVelRadS stays 0.0 during strafe cruise");
+		}
+		Check(std::abs(out1.velX - 3.60f) < 0.06f && std::abs(out1.velY) < 1e-4f,
+			"StepStrafe: converges cleanly to Starfield native strafe speed (3.60 m/s)");
+
+		// 2. 180-deg A<->D Combat Pivot (strafing RIGHT +3.60 m/s -> tap LEFT -X):
+		//    Must brake straight through 0 m/s with 0.000 m/s Y-axis U-turn drift, flag inReversalBrake,
+		//    and then accelerate smoothly to -3.60 m/s.
+		bool sawRevBrake = false;
+		bool crossedZeroCleanly = false;
+		float prevVx = out1.velX;
+		float maxYDrift = 0.0f;
+		for (int i = 0; i < 60; ++i) {
+			const auto o = mover.StepStrafe(-1.0f, 0.0f, 3.60f, 0.0f, dt);
+			if (o.inReversalBrake) sawRevBrake = true;
+			if (prevVx > 0.0f && o.velX <= 0.0f) crossedZeroCleanly = true;
+			prevVx = o.velX;
+			maxYDrift = std::max(maxYDrift, std::abs(o.velY));
+			Check(o.yawVelRadS == 0.0f, "StepStrafe: yawVelRadS stays 0.0 during 180-deg pivot");
+		}
+		Check(sawRevBrake && crossedZeroCleanly, "StepStrafe: 180-deg A<->D pivot brakes straight through 0 m/s");
+		Check(maxYDrift < 1e-4f, "StepStrafe: 180-deg A<->D pivot has 0.000 m/s perpendicular drift (no U-turn arc)");
+		Check(mover.VelX() < -3.30f, "StepStrafe: accelerates cleanly into opposite direction after 180-deg pivot");
+
+		// 3. 90-deg W->D Combat Box Cut (running forward +4.6 m/s -> snap RIGHT +X at 3.6 m/s):
+		//    Lateral (+Y) momentum decays briskly with athletic ground traction while +X builds smoothly.
+		mover.Reset();
+		mover.SeedVelocity(0.0f, 4.60f);
+		for (int i = 0; i < 18; ++i) {  // 300 ms
+			const auto o = mover.StepStrafe(1.0f, 0.0f, 3.60f, 0.0f, dt);
+			Check(o.yawVelRadS == 0.0f, "StepStrafe: yawVelRadS stays 0.0 during 90-deg box cut");
+		}
+		Check(mover.VelY() < 0.65f && mover.VelX() > 2.40f,
+			"StepStrafe: 90-deg W->D box cut sheds forward inertia briskly and builds crisp +X strafe speed");
+
+		// 4. Mid-run ADS coast-down (running forward 4.6 m/s -> RMB ADS native speed drops to 1.85 m/s):
+		//    Smooth deceleration with no instantaneous velocity cliff.
+		mover.Reset();
+		mover.SeedVelocity(0.0f, 4.60f);
+		const auto adsF1 = mover.StepStrafe(0.0f, 1.0f, 1.85f, 0.0f, dt);
+		Check(adsF1.velY < 4.60f && adsF1.velY > 4.20f,
+			"StepStrafe: entering ADS mid-run coasts down smoothly (no velocity snap)");
+		for (int i = 0; i < 30; ++i) {
+			(void)mover.StepStrafe(0.0f, 1.0f, 1.85f, 0.0f, dt);
+		}
+		Check(std::abs(mover.VelY() - 1.85f) < 0.05f,
+			"StepStrafe: ADS coast-down settles cleanly to exact native ADS speed (1.85 m/s)");
+
+		// 5. RootMotionMode::kStop and kLandHold 1:1 tracking to exact 0.0 m/s.
+		mover.Reset();
+		mover.SeedVelocity(0.0f, 3.80f);
+		for (int i = 0; i < 25; ++i) {
+			const float rmSpd = std::max(0.0f, 3.80f * (1.0f - static_cast<float>(i) / 18.0f));
+			RootMotionDrive rm{ .mode = RootMotionMode::kStop, .speedMps = rmSpd };
+			(void)mover.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt, {}, false, rm);
+		}
+		Check(mover.Speed() < 0.01f, "StepStrafe: kStop root-motion coupling settles cleanly to 0.0 m/s");
+
+		mover.Reset();
+		mover.SeedVelocity(2.50f, 0.0f);
+		for (int i = 0; i < 12; ++i) {
+			RootMotionDrive rm{ .mode = RootMotionMode::kLandHold, .speedMps = 0.0f };
+			(void)mover.StepStrafe(1.0f, 0.0f, 3.60f, 0.0f, dt, {}, false, rm);
+		}
+		Check(mover.Speed() < 0.05f, "StepStrafe: kLandHold pins planted Land_Stand feet even while WASD is held");
+
+		// 6. Native movement lock / stagger (vanillaOutSpeed == 0 while WASD held): brakes to 0.0 m/s.
+		mover.Reset();
+		mover.SeedVelocity(0.0f, 3.50f);
+		for (int i = 0; i < 40; ++i) {
+			(void)mover.StepStrafe(0.0f, 1.0f, 0.0f, 0.0f, dt);
+		}
+		Check(mover.Speed() < 0.01f, "StepStrafe: respects Starfield movement lock (vanillaOutSpeed == 0) despite WASD held");
+
+		std::printf("  [OK] Combat Strafe SmoothMover::StepStrafe physics (start, 180 pivot, 90 cut, ADS, stop, landHold)\n");
+	}
 }
 
 int main()
@@ -765,6 +861,7 @@ int main()
 	std::printf("Running OSF Locomotion Combat Strafe & Lower-Body Mask tests...\n");
 	TestLowerBodyAimPreservation();
 	TestCombatDatabaseAndMatcher();
+	TestCombatStrafeSmoothMover();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CombatStrafeTest FAILED (%d failure(s))\n", g_failures);
 		return 1;
