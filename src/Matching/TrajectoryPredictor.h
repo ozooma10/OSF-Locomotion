@@ -47,10 +47,12 @@ namespace OSF::Locomotion::Matching
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
 		bool  strafeCut90 = false;     // sharp ~70..120 deg 90-deg strafe cut (W->A/D, A/D->W/S -> Box_*)
-		float headingYawRateCw = 0.0f; // smoothed actor heading angular velocity (CW rad/s: +right, -left)
-		float turnInPlaceDeltaCw = 0.0f; // needed CW foot rotation from OffsetRootBone lag + camera rate (rad)
-		float moveLocalX = 0.0f;       // desired movement unit vector in actor-local X (+right, -left)
-		float moveLocalY = 0.0f;       // desired movement unit vector in actor-local Y (+forward, -back)
+		float headingYawRateCw = 0.0f;   // smoothed actor heading angular velocity (CW rad/s: +right, -left)
+		float camYawRateCw = 0.0f;       // smoothed camera yaw angular velocity (CW rad/s: +right, -left)
+		float camErrCw = 0.0f;           // WrapPi(camYaw - visualWorldHeading): true waist twist CW rad (+right, -left)
+		float turnInPlaceDeltaCw = 0.0f; // predicted CW Stand_Turn target angle when camErr crosses threshold (rad)
+		float moveLocalX = 0.0f;         // desired movement unit vector in actor-local X (+right, -left)
+		float moveLocalY = 0.0f;         // desired movement unit vector in actor-local Y (+forward, -back)
 	};
 
 	class TrajectoryPredictor
@@ -111,6 +113,9 @@ namespace OSF::Locomotion::Matching
 			_wasStationaryIdle = false;
 			_moveInputHeldSec = 0.0f;
 			_smoothedHeadingYawRateCw = 0.0f;
+			_prevCamYawRad = 0.0f;
+			_hasPrevCamYaw = false;
+			_smoothedCamYawRateCw = 0.0f;
 			_pendingRollout = {};
 			_pendingStrafeRollout = {};
 		}
@@ -541,7 +546,8 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			Push({ a_timeSec, a_capX, a_capY, a_headingRad });
+			const float visualHeadingRad = Math::Wrap2Pi(a_headingRad + a_offsetRootYawCw);
+			Push({ a_timeSec, a_capX, a_capY, visualHeadingRad });
 
 			const Sample pastVel = SamplePast(a_timeSec - a_cfg.velWindowSec);
 			const double velDt = a_timeSec - pastVel.t;
@@ -560,16 +566,25 @@ namespace OSF::Locomotion::Matching
 				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
 			}
 
-			// Measure smoothed clockwise actor heading yaw rate (for stationary Turn-In-Place).
+			// Measure smoothed clockwise visual heading yaw rate AND live camera yaw rate.
 			const Sample pastYaw = SamplePast(a_timeSec - 0.09);
 			const double yawDt = a_timeSec - pastYaw.t;
 			float rawYawRateCw = 0.0f;
 			if (yawDt > 0.02) {
-				rawYawRateCw = Math::WrapPi(a_headingRad - pastYaw.heading) / static_cast<float>(yawDt);
+				rawYawRateCw = Math::WrapPi(visualHeadingRad - pastYaw.heading) / static_cast<float>(yawDt);
 				rawYawRateCw = std::clamp(rawYawRateCw, -8.0f, 8.0f);
 			}
 			const float yawAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.05f) : 1.0f;
 			_smoothedHeadingYawRateCw += (rawYawRateCw - _smoothedHeadingYawRateCw) * yawAlpha;
+
+			float rawCamRateCw = 0.0f;
+			if (_hasPrevCamYaw && frameDt > 1e-4f) {
+				rawCamRateCw = std::clamp(Math::WrapPi(a_camYawRad - _prevCamYawRad) / frameDt, -10.0f, 10.0f);
+			}
+			_prevCamYawRad = a_camYawRad;
+			_hasPrevCamYaw = true;
+			const float camAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.045f) : 1.0f;
+			_smoothedCamYawRateCw += (rawCamRateCw - _smoothedCamYawRateCw) * camAlpha;
 
 			// Micro-tap hysteresis from standstill Idle (0 ms latency once already moving).
 			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
@@ -598,8 +613,8 @@ namespace OSF::Locomotion::Matching
 
 			const float cosC = std::cos(a_camYawRad);
 			const float sinC = std::sin(a_camYawRad);
-			const float cosH = std::cos(a_headingRad);
-			const float sinH = std::sin(a_headingRad);
+			const float cosH = std::cos(visualHeadingRad);
+			const float sinH = std::sin(visualHeadingRad);
 			float desDirX = 0.0f;
 			float desDirY = 0.0f;
 			float moveLocalX = 0.0f;
@@ -653,15 +668,21 @@ namespace OSF::Locomotion::Matching
 			const bool strafeCut90 = isMoving && !strafeReversal && (_speedXY >= minCutSpd) &&
 			                         (velDot >= -0.50f && velDot <= 0.35f);
 
-			// Stationary Turn-In-Place delta: driven directly by Starfield's live capsule heading
-			// rotation rate (Starfield natively holds H fixed for the first ~70 deg of AimOffset
-			// before rotating H, so we track H's actual rotation without stacking OffsetRootBone lag!).
+			// Stationary Turn-In-Place target: driven strictly by true world-space yaw gap between
+			// where our feet face (`visualHeadingRad`) and where the camera aims (`a_camYawRad`),
+			// plus a forward lead from live mouse velocity `_smoothedCamYawRateCw`.
+			// Completely immune to Starfield's -27 deg capsule counter-windup AND zero-lag on stop!
+			const float camErrCw = Math::WrapPi(a_camYawRad - visualHeadingRad);
 			float turnInPlaceDeltaCw = 0.0f;
 			if (!isMoving && _speedXY < 0.30f) {
-				if (std::abs(_smoothedHeadingYawRateCw) >= 0.70f) {
-					turnInPlaceDeltaCw = std::clamp(_smoothedHeadingYawRateCw * 0.42f, -2.50f, 2.50f);
-				} else if (std::abs(a_offsetRootYawCw) >= 0.75f) {
-					turnInPlaceDeltaCw = std::clamp(-a_offsetRootYawCw, -2.50f, 2.50f);
+				const bool sameDirSpin = (camErrCw * _smoothedCamYawRateCw > 0.0f);
+				const bool triggerTurn =
+					(std::abs(camErrCw) >= 0.56f) ||
+					(sameDirSpin && std::abs(camErrCw) >= 0.45f && std::abs(_smoothedCamYawRateCw) >= 1.50f) ||
+					(sameDirSpin && std::abs(camErrCw) >= 0.15f && std::abs(_smoothedCamYawRateCw) >= 3.20f);
+				if (triggerTurn) {
+					const float sameDirLead = sameDirSpin ? (_smoothedCamYawRateCw * 0.28f) : 0.0f;
+					turnInPlaceDeltaCw = std::clamp(camErrCw + sameDirLead, -3.05f, 3.05f);
 				}
 			}
 
@@ -669,7 +690,7 @@ namespace OSF::Locomotion::Matching
 				.timeSec = a_timeSec,
 				.capX = a_capX,
 				.capY = a_capY,
-				.headingRad = a_headingRad,
+				.headingRad = visualHeadingRad,
 				.headingYawRateCw = _smoothedHeadingYawRateCw,
 				.turnInPlaceDeltaCw = turnInPlaceDeltaCw,
 				.mocapScale = mocapScale,
@@ -692,12 +713,14 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.inReversal = strafeReversal;
 			a_ioQuery.isCircling = false;
 			a_ioQuery.isMoving = isMoving;
-			const float turnRef = (std::abs(turnInPlaceDeltaCw) >= 0.25f) ? turnInPlaceDeltaCw : _smoothedHeadingYawRateCw;
+			const float turnRef = (std::abs(turnInPlaceDeltaCw) >= 0.25f) ? turnInPlaceDeltaCw : camErrCw;
 			a_ioQuery.turnDirHint = (turnRef >= 0.0f) ? 1 : -1;
 			a_ioQuery.strafeMode = true;
 			a_ioQuery.strafeReversal = strafeReversal;
 			a_ioQuery.strafeCut90 = strafeCut90;
 			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
+			a_ioQuery.camYawRateCw = _smoothedCamYawRateCw;
+			a_ioQuery.camErrCw = camErrCw;
 			a_ioQuery.turnInPlaceDeltaCw = turnInPlaceDeltaCw;
 			a_ioQuery.moveLocalX = moveLocalX;
 			a_ioQuery.moveLocalY = moveLocalY;
@@ -729,18 +752,20 @@ namespace OSF::Locomotion::Matching
 
 			// 2. Stationary Turn-In-Place vs 8-way camera-facing strafe rollout.
 			const bool stationaryTurn = !p.isMoving && (_speedXY < 0.30f) &&
-			                            (std::abs(p.headingYawRateCw) >= 0.75f || std::abs(p.turnInPlaceDeltaCw) >= 0.55f);
+			                            (std::abs(p.turnInPlaceDeltaCw) >= 0.45f);
 			if (stationaryTurn) {
-				// Target total CW turn angle proportional to Starfield's live capsule rotation rate
-				// (0.8..1.6 rad/s -> 045, 1.6..3.3 rad/s -> 090, 3.3..5.0 rad/s -> 135, >5.0 -> 180).
-				const float targetTurnCw = (std::abs(p.turnInPlaceDeltaCw) >= 0.30f)
-					? p.turnInPlaceDeltaCw
-					: std::clamp(p.headingYawRateCw * 0.42f, -2.50f, 2.50f);
+				// Past direction at Stand_Turn entry f=0 is straight ahead (0, +1); future curve matches
+				// GASP's authored 045/090/135/180 root rotation (~0.16s exponential rise).
+				a_ioQuery.trajPosXY[0][0] = 0.0f;
+				a_ioQuery.trajPosXY[0][1] = 0.0f;
+				a_ioQuery.trajDirXY[0][0] = 0.0f;
+				a_ioQuery.trajDirXY[0][1] = 1.0f;
+				const float targetTurnCw = std::clamp(p.turnInPlaceDeltaCw, -3.05f, 3.05f);
 				for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 					const float t = kTrajOffsetsSec[s];
 					a_ioQuery.trajPosXY[s][0] = 0.0f;
 					a_ioQuery.trajPosXY[s][1] = 0.0f;
-					const float frac = std::clamp(1.0f - std::exp(-t / 0.18f), 0.0f, 1.0f);
+					const float frac = std::clamp(1.0f - std::exp(-t / 0.16f), 0.0f, 1.0f);
 					const float dHeadingCw = std::clamp(targetTurnCw * frac, -Math::kPi + 0.05f, Math::kPi - 0.05f);
 					a_ioQuery.trajDirXY[s][0] = std::sin(dHeadingCw);
 					a_ioQuery.trajDirXY[s][1] = std::cos(dHeadingCw);
@@ -978,6 +1003,9 @@ namespace OSF::Locomotion::Matching
 		bool                          _wasStationaryIdle = false;
 		float                         _moveInputHeldSec = 0.0f;
 		float                         _smoothedHeadingYawRateCw = 0.0f;
+		float                         _prevCamYawRad = 0.0f;
+		bool                          _hasPrevCamYaw = false;
+		float                         _smoothedCamYawRateCw = 0.0f;
 		PendingRollout                _pendingRollout{};
 		PendingStrafeRollout          _pendingStrafeRollout{};
 	};

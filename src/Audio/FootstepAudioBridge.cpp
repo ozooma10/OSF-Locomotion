@@ -2,8 +2,11 @@
 
 #include "RE/B/BSFixedString.h"
 #include "RE/P/PlayerCharacter.h"
+#include "REL/ASM.h"
 #include "REL/THook.h"
+#include "REL/Trampoline.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -26,6 +29,22 @@ namespace OSF::Locomotion::Audio
 			0x48, 0x89, 0x5C, 0x24, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54
 		};
 
+		// Verified Starfield 1.16.244.0 IAnimationGraphManagerHolder::NotifyAnimationGraphImpl:
+		//   AddressLib ID 73218 (RVA 0x0F09F60), player holder subobject at actor + 0x60.
+		//   Entry bytes: 48 89 5C 24 10 (mov [rsp+0x10], rbx — 5-byte entry-detour safe).
+		//   Hooking the concrete function entry (NOT vtable 0x4CBC2E8 slot 1) preserves
+		//   GravDashMomentumFix.dll's vtable slot integrity check while catching every incoming
+		//   GravDashStart_* and ORLFlightGlide* trigger sent to the player's animation graph.
+		constexpr REL::ID        kNotifyAnimGraphImplId{ 73218 };
+		constexpr std::ptrdiff_t kGraphHolderOffset = 0x60;
+		constexpr std::array<std::uint8_t, 5> kNotifyExpectedPrologue = {
+			0x48, 0x89, 0x5C, 0x24, 0x10
+		};
+
+		using NotifyAnimGraph_t = std::uintptr_t (*)(void*, const RE::BSFixedString*, std::uintptr_t);
+		std::atomic<std::uintptr_t> g_notifyGateway{ 0 };
+		std::atomic_bool            g_notifyInstalled{ false };
+
 		struct BSAnimationGraphEventCompat
 		{
 			RE::TESObjectREFR* holder = nullptr;  // +0x00
@@ -45,6 +64,12 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString slideStart{ "SlideStart" };
 			RE::BSFixedString sneakStart{ "SneakStart" };
 			RE::BSFixedString jumpStart{ "JumpStart" };
+			RE::BSFixedString jumpLand{ "JumpLand" };
+			RE::BSFixedString gravDashShort{ "GravDashStart_Short" };
+			RE::BSFixedString gravDashMedium{ "GravDashStart_Medium" };
+			RE::BSFixedString gravDashLong{ "GravDashStart_Long" };
+			RE::BSFixedString orlGlideOn{ "ORLFlightGlideOn" };
+			RE::BSFixedString orlGlideOff{ "ORLFlightGlideOff" };
 			RE::BSFixedString empty{ "" };
 
 			[[nodiscard]] bool IsLocomotionTag(const RE::BSFixedString& a_tag) const noexcept
@@ -83,8 +108,11 @@ namespace OSF::Locomotion::Audio
 		std::atomic_bool          g_enabled{ true };
 		std::atomic_bool           g_locomotionActive{ false };
 		std::atomic<std::uint64_t> g_slideActiveUntilNs{ 0 };
+		std::atomic<std::uint64_t> g_gravDashActiveUntilNs{ 0 };
+		std::atomic_bool           g_externalGlideActive{ false };
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
+		std::atomic<std::uint32_t> g_externalEventLogCount{ 0 };
 
 		std::uint64_t NowSteadyNs() noexcept
 		{
@@ -103,6 +131,89 @@ namespace OSF::Locomotion::Audio
 			~ScopedSyntheticGuard() noexcept { g_inSyntheticDispatch = prev; }
 		};
 
+		void ObserveExternalTriggerTag(const RE::BSFixedString& a_tag, const char* a_source) noexcept
+		{
+			if (!g_cachedTags) {
+				return;
+			}
+			if (a_tag == g_cachedTags->gravDashShort) {
+				g_gravDashActiveUntilNs.store(NowSteadyNs() + 550'000'000ull, std::memory_order_relaxed);
+				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed GravDashStart_Short ({}) -> yielding locomotion (550ms)", a_source);
+				}
+			} else if (a_tag == g_cachedTags->gravDashMedium) {
+				g_gravDashActiveUntilNs.store(NowSteadyNs() + 700'000'000ull, std::memory_order_relaxed);
+				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed GravDashStart_Medium ({}) -> yielding locomotion (700ms)", a_source);
+				}
+			} else if (a_tag == g_cachedTags->gravDashLong) {
+				g_gravDashActiveUntilNs.store(NowSteadyNs() + 850'000'000ull, std::memory_order_relaxed);
+				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed GravDashStart_Long ({}) -> yielding locomotion (850ms)", a_source);
+				}
+			} else if (a_tag == g_cachedTags->orlGlideOn) {
+				g_externalGlideActive.store(true, std::memory_order_release);
+				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed ORLFlightGlideOn ({}) -> yielding locomotion to Glide", a_source);
+				}
+			} else if (a_tag == g_cachedTags->orlGlideOff || a_tag == g_cachedTags->jumpLand) {
+				if (g_externalGlideActive.exchange(false, std::memory_order_acq_rel) &&
+				    g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+					REX::INFO("[Compat] Observed '{}' ({}) -> releasing Glide yield", a_tag.c_str(), a_source);
+				}
+			}
+		}
+
+		std::uintptr_t NotifyAnimGraphThunk(void* a_holder, const RE::BSFixedString* a_eventName, std::uintptr_t a_flag)
+		{
+			if (a_holder && a_eventName && g_cachedTags) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player &&
+				    reinterpret_cast<std::uintptr_t>(a_holder) ==
+				        reinterpret_cast<std::uintptr_t>(player) + static_cast<std::uintptr_t>(kGraphHolderOffset)) {
+					ObserveExternalTriggerTag(*a_eventName, "notify");
+				}
+			}
+			const auto fn = reinterpret_cast<NotifyAnimGraph_t>(g_notifyGateway.load(std::memory_order_acquire));
+			return fn ? fn(a_holder, a_eventName, a_flag) : 0u;
+		}
+
+		bool InstallNotifyObserver()
+		{
+			if (g_notifyInstalled.load(std::memory_order_acquire)) {
+				return true;
+			}
+			REL::Relocation<std::uintptr_t> entryReloc{ kNotifyAnimGraphImplId };
+			const auto entryAddr = entryReloc.address();
+			if (!entryAddr) {
+				REX::WARN("[Compat] Failed to resolve NotifyAnimationGraphImpl (ID 73218)");
+				return false;
+			}
+			if (std::memcmp(reinterpret_cast<const void*>(entryAddr),
+			                kNotifyExpectedPrologue.data(),
+			                kNotifyExpectedPrologue.size()) != 0) {
+				REX::WARN("[Compat] NotifyAnimationGraphImpl (ID 73218) prologue mismatch at {:#x}; skipping notify observer",
+					entryAddr);
+				return false;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			auto* gateway = static_cast<std::byte*>(
+				trampoline.allocate(kNotifyExpectedPrologue.size() + sizeof(REL::ASM::JMP14)));
+			if (!gateway) {
+				REX::WARN("[Compat] Trampoline allocation failed for NotifyAnimationGraphImpl observer");
+				return false;
+			}
+			std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kNotifyExpectedPrologue.size());
+			const REL::ASM::JMP14 jumpBack{ entryAddr + kNotifyExpectedPrologue.size() };
+			std::memcpy(gateway + kNotifyExpectedPrologue.size(), &jumpBack, sizeof(jumpBack));
+			g_notifyGateway.store(reinterpret_cast<std::uintptr_t>(gateway), std::memory_order_release);
+
+			entryReloc.write_jmp<5>(&NotifyAnimGraphThunk);
+			g_notifyInstalled.store(true, std::memory_order_release);
+			REX::INFO("[Compat] NotifyAnimationGraphImpl observer INSTALLED (ID 73218 entry detour; vt 0x4CBC2E8 untouched)");
+			return true;
+		}
+
 		std::uint32_t ProcessEventThunk(void* a_sink, const void* a_event, void* a_source)
 		{
 			if (!g_inSyntheticDispatch && a_sink && a_event && g_cachedTags) {
@@ -114,6 +225,13 @@ namespace OSF::Locomotion::Audio
 						g_slideActiveUntilNs.store(NowSteadyNs() + 950'000'000ull, std::memory_order_relaxed);
 					} else if (evt->tag == g_cachedTags->sneakStart || evt->tag == g_cachedTags->jumpStart) {
 						g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
+					} else if (evt->tag == g_cachedTags->gravDashShort ||
+					           evt->tag == g_cachedTags->gravDashMedium ||
+					           evt->tag == g_cachedTags->gravDashLong ||
+					           evt->tag == g_cachedTags->orlGlideOn ||
+					           evt->tag == g_cachedTags->orlGlideOff ||
+					           evt->tag == g_cachedTags->jumpLand) {
+						ObserveExternalTriggerTag(evt->tag, "sink");
 					} else if (g_enabled.load(std::memory_order_relaxed) &&
 					           g_locomotionActive.load(std::memory_order_relaxed) &&
 					           g_cachedTags->IsLocomotionTag(evt->tag)) {
@@ -182,6 +300,7 @@ namespace OSF::Locomotion::Audio
 		}
 
 		g_installed.store(true, std::memory_order_release);
+		(void)InstallNotifyObserver();
 		REX::INFO("[Audio] FootstepAudioBridge INSTALLED (vtable ID 452451 slot 1 -> ID 100684, state={})",
 			g_enabled.load(std::memory_order_relaxed) ? "ON" : "OFF");
 		return true;
@@ -248,11 +367,30 @@ namespace OSF::Locomotion::Audio
 		return until != 0ull && NowSteadyNs() < until;
 	}
 
+	bool FootstepAudioBridge::IsGravDashActive() const noexcept
+	{
+		const auto until = g_gravDashActiveUntilNs.load(std::memory_order_relaxed);
+		return until != 0ull && NowSteadyNs() < until;
+	}
+
+	bool FootstepAudioBridge::IsExternalGlideActive() const noexcept
+	{
+		return g_externalGlideActive.load(std::memory_order_acquire);
+	}
+
+	void FootstepAudioBridge::ClearExternalGlide() noexcept
+	{
+		g_externalGlideActive.store(false, std::memory_order_release);
+	}
+
 	void FootstepAudioBridge::OnWorldReset() noexcept
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
 		g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
+		g_gravDashActiveUntilNs.store(0ull, std::memory_order_relaxed);
+		g_externalGlideActive.store(false, std::memory_order_release);
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);
+		g_externalEventLogCount.store(0u, std::memory_order_relaxed);
 	}
 }

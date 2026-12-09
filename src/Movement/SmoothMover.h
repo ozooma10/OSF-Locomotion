@@ -120,10 +120,11 @@ namespace OSF::Locomotion::Movement
 		}
 
 		// Syncs internal velocity smoothly to live capsule velocity while yielded (airborne, crouched, drawn, 1P, F6 OFF).
+		// Allows up to +/-28 m/s per axis so high-speed Grav Dash / boost landings carry smoothly into grounded coastdown.
 		void SyncFromActual(float a_capX, float a_capY, float a_velX, float a_velY) noexcept
 		{
-			_vx = std::isfinite(a_velX) ? std::clamp(a_velX, -10.0f, 10.0f) : 0.0f;
-			_vy = std::isfinite(a_velY) ? std::clamp(a_velY, -10.0f, 10.0f) : 0.0f;
+			_vx = std::isfinite(a_velX) ? std::clamp(a_velX, -28.0f, 28.0f) : 0.0f;
+			_vy = std::isfinite(a_velY) ? std::clamp(a_velY, -28.0f, 28.0f) : 0.0f;
 			_prevCapX = a_capX;
 			_prevCapY = a_capY;
 			_hasPrevCap = true;
@@ -136,10 +137,28 @@ namespace OSF::Locomotion::Movement
 			_reversalPivotElapsed = 0.0f;
 		}
 
+		// Explicitly seeds 2D world velocity (e.g. from an external momentum-preserving Blink carry notification).
+		void SeedVelocity(float a_velX, float a_velY) noexcept
+		{
+			if (std::isfinite(a_velX) && std::isfinite(a_velY)) {
+				_vx = std::clamp(a_velX, -28.0f, 28.0f);
+				_vy = std::clamp(a_velY, -28.0f, 28.0f);
+				_emaProjRatio = 1.0f;
+				_inReversalPivot = false;
+				_reversalPivotElapsed = 0.0f;
+			}
+		}
+
 		// One-way wall-collision bleed: compares actual post-Havok capsule displacement against
 		// our previous commanded velocity and smoothly clamps momentum if blocked by solid geometry,
 		// without injecting Havok frame-pacing chatter on open ground or slopes.
-		void ObserveCapsulePosition(float a_capX, float a_capY, float a_dt) noexcept
+		// When a_preserveTeleportVelocity is true (e.g. momentum-preserving Blink), a >2.0m single-frame
+		// displacement updates the tracked capsule position without zeroing _vx/_vy.
+		void ObserveCapsulePosition(
+			float a_capX,
+			float a_capY,
+			float a_dt,
+			bool  a_preserveTeleportVelocity = false) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.002f, 0.1f);
 			if (!_hasPrevCap) {
@@ -155,6 +174,12 @@ namespace OSF::Locomotion::Movement
 
 			const float dist = FastHypot2D(dx, dy);
 			if (!std::isfinite(dist) || dist > 2.0f) {
+				if (a_preserveTeleportVelocity && std::isfinite(dist)) {
+					// Intentional momentum-preserving teleport (e.g. Blink): preserve _vx/_vy.
+					_emaProjRatio = 1.0f;
+					_inReversalPivot = false;
+					return;
+				}
 				// Teleport / cell transition -> zero momentum cleanly.
 				_vx = 0.0f;
 				_vy = 0.0f;

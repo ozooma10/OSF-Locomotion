@@ -34,6 +34,7 @@ namespace OSF::Locomotion::State
 
 		std::atomic_bool                       g_stridePresent{ false };
 		std::atomic_bool                       g_osfPresent{ false };
+		std::atomic_bool                       g_aerialPresent{ false };
 		std::atomic<IOSFSceneAPIPrefix*>       g_osfApi{ nullptr };
 		std::atomic<GetActorPlaybackFlagsV1_t> g_osfPlaybackFlagsFn{ nullptr };
 		std::mutex                           g_resetLock;
@@ -118,11 +119,15 @@ namespace OSF::Locomotion::State
 			}
 		}
 
-		REX::INFO("[Boot] Sibling check — Stride (DyMC.dll): {}, OSF Animation: {} (SceneAPI v2: {}, PlaybackFlagsV1: {})",
+		const auto aerialMod = REX::W32::GetModuleHandleW(L"GravDashMomentumFix.dll");
+		g_aerialPresent.store(aerialMod != nullptr, std::memory_order_relaxed);
+
+		REX::INFO("[Boot] Sibling check — Stride (DyMC.dll): {}, OSF Animation: {} (SceneAPI v2: {}, PlaybackFlagsV1: {}), AerialMovement (GravDashMomentumFix.dll): {}",
 			g_stridePresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT",
 			g_osfPresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT",
 			g_osfApi.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE",
-			g_osfPlaybackFlagsFn.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE");
+			g_osfPlaybackFlagsFn.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE",
+			g_aerialPresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT");
 	}
 
 	bool InterOp::IsStridePresent() noexcept
@@ -133,6 +138,11 @@ namespace OSF::Locomotion::State
 	bool InterOp::IsOSFAnimationPresent() noexcept
 	{
 		return g_osfPresent.load(std::memory_order_relaxed);
+	}
+
+	bool InterOp::IsAerialMovementPresent() noexcept
+	{
+		return g_aerialPresent.load(std::memory_order_relaxed);
 	}
 
 	OSFPlaybackQuery InterOp::QueryOSFPlaybackOn(RE::Actor* a_actor) noexcept

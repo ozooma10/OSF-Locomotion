@@ -18,6 +18,7 @@ namespace OSF::Locomotion::State
 		static void Initialize();
 		static bool IsStridePresent() noexcept;
 		static bool IsOSFAnimationPresent() noexcept;
+		static bool IsAerialMovementPresent() noexcept;
 
 		// Zero-link dynamic query to OSF Animation.dll (returns empty if absent or incompatible).
 		static OSFPlaybackQuery QueryOSFPlaybackOn(RE::Actor* a_actor) noexcept;

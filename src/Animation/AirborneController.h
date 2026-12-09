@@ -42,6 +42,9 @@ namespace OSF::Locomotion::Animation
 		kLadder,
 		kCover,
 		kSlide,
+		kGravDash,
+		kExternalGlide,
+		kExternalLease,
 		kUnconfiguredAirborne,
 	};
 
@@ -78,6 +81,9 @@ namespace OSF::Locomotion::Animation
 		bool         isClimbingLadder = false;
 		bool         isInCover = false;
 		bool         isSliding = false;
+		bool         isGravDashing = false;
+		bool         isExternalGlide = false;
+		bool         externalYieldAirborne = false;
 
 		// TerrainProbe downward distance below capsule origin (meters) & transient floor penetration depth
 		bool         hasGroundDistance = false;
@@ -170,6 +176,9 @@ namespace OSF::Locomotion::Animation
 			case AirborneYieldReason::kLadder:               return "ladder";
 			case AirborneYieldReason::kCover:                return "cover";
 			case AirborneYieldReason::kSlide:                return "combatSlide";
+			case AirborneYieldReason::kGravDash:             return "gravDash";
+			case AirborneYieldReason::kExternalGlide:        return "externalGlide";
+			case AirborneYieldReason::kExternalLease:        return "externalAirLease";
 			case AirborneYieldReason::kUnconfiguredAirborne: return "airborneNoClips";
 			default:                                         return "none";
 			}
@@ -414,6 +423,8 @@ namespace OSF::Locomotion::Animation
 			else if (a_in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
 			else if (a_in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
 			else if (a_in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
+			else if (a_in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
+			else if (a_in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
 			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
 			else if (nativeBoost || boostCooldown)      yieldReason = AirborneYieldReason::kBoostPack;
 
@@ -457,10 +468,12 @@ namespace OSF::Locomotion::Animation
 
 			_prevInJumpState = a_in.inJumpState;
 
-			if (!_configured) {
-				if (anyAirborneSignal) {
+			if (!_configured || a_in.externalYieldAirborne) {
+				if (anyAirborneSignal || _phase != AirbornePhase::kGrounded) {
 					OnYielded();
-					out.yieldReason = AirborneYieldReason::kUnconfiguredAirborne;
+					out.yieldReason = a_in.externalYieldAirborne
+						? AirborneYieldReason::kExternalLease
+						: AirborneYieldReason::kUnconfiguredAirborne;
 					out.shouldYieldToVanilla = true;
 				}
 				return out;

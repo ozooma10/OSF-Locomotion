@@ -36,6 +36,16 @@ namespace OSF::Locomotion::Audio
 		// True while Starfield's combat slide (SlideStart -> SneakStart) is active on the player.
 		[[nodiscard]] bool IsCombatSlideActive() const noexcept;
 
+		// True while Starfield's Grav Dash power burst (GravDashStart_Short/Medium/Long) is active.
+		[[nodiscard]] bool IsGravDashActive() const noexcept;
+
+		// True while Aerial Movement Framework's Glide pose (ORLFlightGlideOn -> ORLFlightGlideOff)
+		// is active on the player.
+		[[nodiscard]] bool IsExternalGlideActive() const noexcept;
+
+		// Safety clear for passive Glide state on confirmed grounded touchdown.
+		void ClearExternalGlide() noexcept;
+
 		void OnWorldReset() noexcept;
 
 	private:

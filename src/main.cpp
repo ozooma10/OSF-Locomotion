@@ -1,3 +1,4 @@
+#include "API/CharacterBus.h"
 #include "Animation/LocomotionDriver.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
@@ -84,7 +85,10 @@ namespace
 				OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Input::InputObserver::GetSingleton().ResetState();
+				OSF::Locomotion::API::CharacterBus::GetSingleton().OnWorldReset();
 			});
+			REX::INFO("[Feature] Character Bus C-ABI v{}.{} EXPORTED (OSF_RequestLocomotionAPI)",
+				OSF_LOCOMOTION_API_MAJOR, OSF_LOCOMOTION_API_MINOR);
 			REX::INFO("[Feature] Motion Database {}",
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase() ? "LOADED" : "UNAVAILABLE");
 			auto& footAudio = OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton();
@@ -158,7 +162,7 @@ namespace
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 {
-	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = 256 });
+	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = 512 });
 
 	const auto runtime = a_sfse->RuntimeVersion();
 	const bool exactVersion = (runtime == kVerifiedGameVersion);

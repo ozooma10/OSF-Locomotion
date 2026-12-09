@@ -234,8 +234,11 @@ namespace
 				if (c.turnDir == -1) ++nStandTurnL;
 				if (c.turnDir == 1) ++nStandTurnR;
 				if (c.isCrouch) ++nCrouchTurn;
-				Check(c.standTurnSettleFrame >= 12 && c.standTurnSettleFrame <= 36,
-					"StandTurn/CrouchTurn precomputed settle frame is tight after replant");
+				Check(c.standTurnSettleFrame >= 16 && c.standTurnSettleFrame <= 36,
+					"StandTurn/CrouchTurn precomputed settle frame covers both foot steps");
+				const auto& sf = db.frames[c.startFrameIndex + c.standTurnSettleFrame];
+				Check(sf.contactL >= 0.5f && sf.contactR >= 0.5f && std::abs(sf.rootYawRate) < 0.175f,
+					"StandTurn/CrouchTurn has both feet replanted and zero yaw rate at standTurnSettleFrame");
 			}
 			if (c.isLoop && c.gait == ClipGait::kWalk) ++nWalkLoop;
 			if (c.isLoop && c.gait == ClipGait::kRunLoop) ++nRunLoop;
@@ -523,75 +526,216 @@ namespace
 				"Default Holstered PlayRate floor remains 0.72f");
 		}
 
-		// 9. Test Stationary Turn-In-Place Commitment (Regression for locomotion_20261208_184449.csv 6f shuffle!).
+		// 9. Test Stationary Turn-In-Place with Starfield -27 deg Wind-Up, Full 2-Foot Settle,
+		//    Zero Phantom Post-Turn Step, Waist-Twist Cap, and Reversal (Regressions for 184449 & 192610!).
 		{
-			pred.Reset();
-			QueryFeatures q{};
 			constexpr float dt = 1.0f / 60.0f;
-			double t = 0.0;
-			float heading = 0.0f;
 
-			// Spin left continuously at -3.2 rad/s (same rate as capture 184449) with periodic 80ms searches.
-			for (int i = 0; i < 10; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
-				heading += (-3.2f) * dt;
+			// 9a. Starfield -27 deg capsule counter-windup while camera turns RIGHT:
+			//     Must hold visual feet steady at 0 deg (no wrong-way Stand_Turn_*_L!), then enter
+			//     Stand_Turn_045_R at exact f=0 when |camErrCw| crosses threshold.
+			pred.Reset();
+			OffsetRootBoneController orb;
+			orb.Reset();
+			orb.SyncCapsuleHeading(0.0f);
+			QueryFeatures q{};
+			double t = 0.0;
+			float capH = 0.0f;
+			float camY = 0.0f;
+			bool sawWrongWay = false;
+			MatchResult triggerRes{};
+			bool triggered = false;
+			for (int i = 0; i < 35; ++i) {
+				// Camera pans right smoothly from 0 -> +42 deg; right after cam crosses +25 deg,
+				// Starfield's vanilla TurnRight graph yanks capsule heading -27 deg LEFT!
+				camY += 1.35f * dt;
+				if (camY > 0.44f && capH > -0.47f) {
+					capH -= 4.2f * dt;
+				}
+				const float preOff = orb.AbsorbedYawOffsetCw(capH);
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, capH, camY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+				const float postOff = orb.UpdateCombatStationary(capH, camY, 0.0f, false, q.camYawRateCw, dt);
+				const float visH = orb.VisualWorldHeading(capH);
+				Check(std::abs(Math::WrapPi(visH - 0.0f)) < 0.02f,
+					"OffsetRootBone::UpdateCombatStationary hides Starfield -27 deg capsule wind-up (< 1 deg visual drift)");
+				(void)postOff;
+				if (std::abs(q.turnInPlaceDeltaCw) >= 0.45f && !triggered) {
+					triggerRes = MotionMatcher::SearchStrafe(db, q, 0, 10, true);
+					triggered = true;
+					if (db.clips[triggerRes.clipIndex].isStandTurn && db.clips[triggerRes.clipIndex].turnDir < 0) {
+						sawWrongWay = true;
+					}
+					break;
+				}
 				t += dt;
 			}
-			const auto rInit = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
-			Check(db.clips[rInit.clipIndex].isStandTurn && db.clips[rInit.clipIndex].turnDir == -1,
-				"Continuous CCW spin enters Stand_Turn_*_L");
+			Check(!sawWrongWay, "Starfield -27 deg capsule counter-windup NEVER triggers wrong-way Stand_Turn_*_L");
+			Check(triggered && db.clips[triggerRes.clipIndex].isStandTurn && db.clips[triggerRes.clipIndex].turnDir == +1 &&
+			          triggerRes.localFrame == 0,
+				"Camera turning right enters Stand_Turn_*_R at exact frame 0 despite -27 deg capsule wind-up");
 
-			std::int32_t curC = rInit.clipIndex;
-			float curF = static_cast<float>(rInit.localFrame);
+			// 9b. Continuous CCW camera spin with OffsetRootBone + proportional yaw-warp + stop settle:
+			pred.Reset();
+			orb.Reset();
+			orb.SyncCapsuleHeading(0.0f);
+			t = 0.0;
+			capH = 0.0f;
+			camY = 0.0f;
+			std::int32_t curC = 0;  // Stand_Idle_Loop
+			float curF = 0.0f;
 			int midStepAborts = 0;
 			int completedSteps = 0;
-			for (int i = 0; i < 120; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
-				heading += (-3.2f) * dt;
-				t += dt;
-				const float rate = std::clamp(std::abs(q.headingYawRateCw) / 2.20f, 0.90f, 1.45f);
-				curF += dt * db.clips[curC].fps * rate;
-				const std::uint32_t settleF = db.clips[curC].standTurnSettleFrame;
-				const bool settled = (static_cast<std::uint32_t>(curF) >= settleF);
-				if (settled || (i % 5 == 0)) {
-					const auto stepR = MotionMatcher::SearchStrafe(db, q, curC, static_cast<std::int32_t>(curF), settled);
+			bool anyNonZeroEntry = false;
+			float maxWaistTwistRad = 0.0f;
+
+			for (int i = 0; i < 160; ++i) {
+				// Spin camera left for first 1.5s, then STOP completely for last 1.15s!
+				const bool spinning = (i < 90);
+				if (spinning) {
+					camY = Math::Wrap2Pi(camY - 2.6f * dt);
+				}
+				// Simulate Starfield's laggy capsule heading catching up toward camY.
+				const float capErr = Math::WrapPi(camY - capH);
+				if (std::abs(capErr) > 0.02f) {
+					capH = Math::Wrap2Pi(capH + std::clamp(capErr * 4.5f, -4.0f, 4.0f) * dt);
+				}
+
+				const float preOff = orb.AbsorbedYawOffsetCw(capH);
+				const float preVisH = Math::Wrap2Pi(capH + preOff);
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, capH, camY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+
+				const auto& cEntry = db.clips[curC];
+				float rate = 1.0f;
+				if (cEntry.isStandTurn) {
+					const float urgency = std::max(std::abs(q.camYawRateCw) / 2.20f, std::abs(q.camErrCw) / 1.40f);
+					rate = std::clamp(0.95f + std::max(0.0f, urgency - 0.85f) * 0.40f, 0.95f, 1.40f);
+					curF += dt * cEntry.fps * rate;
+				} else {
+					curF = std::fmod(curF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount));
+				}
+
+				const bool settled = cEntry.isStandTurn && (static_cast<std::uint32_t>(curF) >= cEntry.standTurnSettleFrame);
+				const bool wantTurn = !cEntry.isStandTurn && (std::abs(q.turnInPlaceDeltaCw) >= 0.45f);
+				if (settled || wantTurn || (i % 5 == 0)) {
+					const auto stepR = MotionMatcher::SearchStrafe(db, q, curC, static_cast<std::int32_t>(curF), settled || wantTurn);
 					if (stepR.switched) {
-						if (!settled) {
+						if (cEntry.isStandTurn && !settled) {
 							++midStepAborts;
-						} else {
+						} else if (cEntry.isStandTurn && settled) {
 							++completedSteps;
+						}
+						if (db.clips[stepR.clipIndex].isStandTurn && stepR.localFrame != 0) {
+							anyNonZeroEntry = true;
 						}
 						curC = stepR.clipIndex;
 						curF = static_cast<float>(stepR.localFrame);
 					}
 				}
-			}
-			Check(midStepAborts == 0, "Continuous stationary spin has 0 mid-step Stand_Turn aborts (no 6-frame shuffle!)");
-			Check(completedSteps >= 2, "Continuous stationary spin completes full Stand_Turn steps cleanly");
 
-			// Reversing spin direction mid-step (+3.2 rad/s CW) immediately cancels into Stand_Turn_*_R!
-			for (int i = 0; i < 10; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
-				heading += (+3.2f) * dt;
+				const auto& postClip = db.clips[curC];
+				float effYawCcw = 0.0f;
+				if (postClip.isStandTurn) {
+					const std::uint32_t fIdx = static_cast<std::uint32_t>(
+						std::clamp<int>(static_cast<int>(std::lround(curF)), 0, static_cast<int>(postClip.frameCount) - 1));
+					const float remClipCw = -db.frameRemainingYawCcw[postClip.startFrameIndex + fIdx];
+					const float remCamCw = Math::WrapPi(camY - preVisH);
+					float yawScale = 1.0f;
+					if (std::abs(remClipCw) > 0.08f) {
+						yawScale = (remCamCw * remClipCw > 0.0f)
+							? std::clamp(remCamCw / remClipCw, 0.65f, 1.30f)
+							: 0.65f;
+					}
+					effYawCcw = db.frames[postClip.startFrameIndex + fIdx].rootYawRate * rate * yawScale;
+				}
+				orb.UpdateCombatStationary(capH, camY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt);
+				const float twist = std::abs(Math::WrapPi(camY - orb.VisualWorldHeading(capH)));
+				maxWaistTwistRad = std::max(maxWaistTwistRad, twist);
 				t += dt;
 			}
-			const auto rRev = MotionMatcher::SearchStrafe(db, q, curC, 4, false);
-			Check(rRev.switched && db.clips[rRev.clipIndex].isStandTurn && db.clips[rRev.clipIndex].turnDir == +1,
-				"Reversing spin direction mid-step immediately flips to Stand_Turn_*_R");
+			Check(midStepAborts == 0, "Continuous stationary spin has 0 mid-step Stand_Turn aborts");
+			Check(completedSteps >= 2, "Continuous stationary spin completes full 2-foot Stand_Turn steps cleanly");
+			Check(!anyNonZeroEntry, "Every Stand_Turn entry & self-chain starts cleanly at frame 0");
+			Check(maxWaistTwistRad <= 1.32f, "Combat waist twist |camYaw - visualHeading| stays strictly <= 75 deg");
+			Check(db.clips[curC].gait == ClipGait::kIdle,
+				"Stopping camera after Stand_Turn settles cleanly into Stand_Idle_Loop with zero phantom follow-up step");
 
-			// Verify Crouch CCW Turn-In-Place via camera velocity.
+			// 9c. Mid-step camera reversal (>= 38 deg opposite) immediately flips Stand_Turn_*_L -> Stand_Turn_*_R at f=0!
 			pred.Reset();
-			float h = 0.0f;
+			orb.Reset();
+			orb.SyncCapsuleHeading(0.0f);
 			t = 0.0;
-			for (int i = 0; i < 15; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, h, h, 0.0f, 0.0f, false, false, q, {}, true, true, 0.0f, 0.0f);
-				h += (-2.4f) * dt;
+			const auto initLeftClip = 8;  // M_Neutral_Stand_Turn_090_L
+			for (int i = 0; i < 10; ++i) {
+				const float revCam = 0.85f;  // +49 deg RIGHT while feet face 0 deg!
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, 0.0f, revCam, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
+				t += dt;
+			}
+			const auto rRev = MotionMatcher::SearchStrafe(db, q, initLeftClip, 6, false);
+			Check(rRev.switched && db.clips[rRev.clipIndex].isStandTurn && db.clips[rRev.clipIndex].turnDir == +1 &&
+			          rRev.localFrame == 0,
+				"Mid-step camera reversal immediately flips Stand_Turn_L -> Stand_Turn_R at frame 0");
+
+			// 9d. Stationary Crouch CCW turn via camErrCw selects Crouch_Idle_Turn_*_L at frame 0.
+			pred.Reset();
+			t = 0.0;
+			for (int i = 0; i < 10; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, 0.0f, -1.40f, 0.0f, 0.0f, false, false, q, {}, true, true, 0.0f, 0.0f);
 				t += dt;
 			}
 			const auto rCrouchTurn = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			const auto& cc = db.clips[rCrouchTurn.clipIndex];
-			Check(cc.isStandTurn && cc.isCrouch && cc.turnDir == -1,
-				"Stationary Crouch CCW turn selects Crouch_Idle_Turn_*_L");
+			Check(cc.isStandTurn && cc.isCrouch && cc.turnDir == -1 && rCrouchTurn.localFrame == 0,
+				"Stationary Crouch CCW turn selects Crouch_Idle_Turn_*_L at frame 0");
+
+			// 9e. Fast 800 deg/s continuous mouse spin with baked -69 deg Stand_Turn_180_R pelvis trail
+			//     (Regression for locomotion_20261208_194502.csv 164 deg Exorcist spine twist!):
+			//     ClampCombatPelvisTwist MUST keep real world pelvis within <= 55 deg of camYaw, AND
+			//     ApplyUpperBodyPreservation MUST split that 55 deg evenly across C_Spine/C_Spine1!
+			{
+				OffsetRootBoneController fastOrb;
+				fastOrb.Reset();
+				fastOrb.SyncCapsuleHeading(0.0f);
+				float fh = 0.0f;
+				float fc = 0.0f;
+				float maxRealPelvisTwist = 0.0f;
+				// Simulate Stand_Turn_180_R's -69 deg (-1.20 rad) baked C_Hips trail during 800 deg/s spin.
+				constexpr float kBakedHipsTrailCw = -1.20f;
+				for (int i = 0; i < 90; ++i) {
+					fc = Math::Wrap2Pi(fc + 14.0f * dt);  // ~800 deg/s CW spin
+					const float capErr = Math::WrapPi(fc - fh);
+					fh = Math::Wrap2Pi(fh + std::clamp(capErr * 5.0f, -10.0f, 10.0f) * dt);
+					fastOrb.UpdateCombatStationary(fh, fc, 0.0f, true, 14.0f, dt);
+					fastOrb.ClampCombatPelvisTwist(fh, fc, kBakedHipsTrailCw, 0.96f);
+					const float realPelvisH = Math::Wrap2Pi(fh + fastOrb.VisualYawOffsetCw() + kBakedHipsTrailCw);
+					const float realTwist = std::abs(Math::WrapPi(fc - realPelvisH));
+					maxRealPelvisTwist = std::max(maxRealPelvisTwist, realTwist);
+				}
+				Check(maxRealPelvisTwist <= 0.965f,
+					"800 deg/s fast spin with -69 deg Stand_Turn_180_R C_Hips trail stays strictly <= 55 deg pelvis twist");
+
+				// Verify ComputeClipHipsYawDeltaCw sign convention & even C_Spine/C_Spine1 split when
+				// COM leads +14 deg while C_Hips trails -69 deg (net -55 deg pelvis twist!).
+				float qId[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+				float qHipsTrail[4]{};
+				Math::QuatYawZ(+1.20f, qHipsTrail);  // +1.20 CCW == -1.20 CW (-69 deg trail)
+				const float measuredCw = ComputeClipHipsYawDeltaCw(qId, qHipsTrail, qId);
+				Check(std::abs(measuredCw - (-1.20f)) < 1e-4f, "ComputeClipHipsYawDeltaCw extracts exact CW pelvis trail");
+
+				std::vector<Math::PoseJoint> live(8), disp(8);
+				Math::QuatYawZ(-0.24f, disp[1].rot);  // COM = +14 deg CW
+				Math::QuatYawZ(+1.20f, disp[4].rot);  // C_Hips = -69 deg CW -> net -55 deg CW (+0.96 CCW)
+				const WaistBridgeIndices w{ .com = 1, .hips = 4, .spine0 = 2, .spine1 = 3 };
+				ApplyUpperBodyPreservation(disp, live, w, 0.30f);
+
+				float qSp0Out[4]{}, qSp1Out[4]{};
+				Math::QuatMul(disp[1].rot, disp[2].rot, qSp0Out);
+				Math::QuatMul(qSp0Out, disp[3].rot, qSp1Out);
+				const float sp0Twist = SignedTwistZRad(qSp0Out, qId);  // should be ~+0.38 rad (~+22 deg CCW toward pelvis!)
+				const float aimErr = QuatAngleErrorRad(qSp1Out, qId);
+				Check(sp0Twist > 0.30f && sp0Twist < 0.46f,
+					"C_Spine splits -55 deg Stand_Turn_180 pelvis twist cleanly (~40/60) instead of following COM the wrong way");
+				Check(aimErr < 1e-4f, "C_Spine1 preserves exact 0.000 deg aim under 55 deg Stand_Turn_180 twist");
+			}
 		}
 
 		std::printf("  [OK] combat.mmdb 8-way strafe matching (%zu clips, %zu frames)\n",

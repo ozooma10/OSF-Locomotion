@@ -50,6 +50,9 @@ namespace OSF::Locomotion::Animation
 		bool              isClimbingLadder = false;// iLadderClimbState != 0
 		bool              isInCover = false;       // bIsInCover
 		bool              isSliding = false;       // SlideStart -> SneakStart graph event
+		bool              isGravDashing = false;   // GravDashStart_Short/Medium/Long graph event
+		bool              isExternalGlide = false; // ORLFlightGlideOn -> ORLFlightGlideOff graph event
+		std::uint32_t     externalLeaseMask = 0u;  // OSFLocomotionLeaseFlags aggregate from CharacterBus
 		bool              isSneaking = false;
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
@@ -69,7 +72,19 @@ namespace OSF::Locomotion::Animation
 		bool          active = false;      // stamping MM pose (or inertialized release)
 		std::int16_t  clipIndex = -1;
 		float         localFrame = 0.0f;
+		float         localTimeSec = 0.0f;
 		float         playRate = 1.0f;
+		float         smoothedVelX = 0.0f;
+		float         smoothedVelY = 0.0f;
+		float         verticalVelZ = 0.0f;
+		float         horizontalSpeedMps = 0.0f;
+		float         desiredSpeedMps = 0.0f;
+		float         effectiveGravityG = 1.0f;
+		float         groundDistanceM = -1.0f;
+		std::uint8_t  bankMode = 0u;       // OSFLocomotionBankMode
+		std::uint8_t  airbornePhase = 0u;  // OSFLocomotionAirbornePhase
+		std::uint8_t  gait = 0u;           // OSFLocomotionGait
+		bool          inReversalPivot = false;
 	};
 
 	class LocomotionDriver

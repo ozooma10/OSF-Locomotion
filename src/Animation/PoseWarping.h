@@ -170,6 +170,90 @@ namespace OSF::Locomotion::Animation
 			return _visualYawOffsetCw;
 		}
 
+		// Combat Stationary / Turn-In-Place OffsetRootBone update:
+		// Starfield's native combat Turn-In-Place graph counter-rotates player->data.angle.z by 23-31 deg
+		// in the WRONG direction as a wind-up right when |cam - heading| crosses ~30 deg, then catches up
+		// at a different angular speed than GASP's Stand_Turn clip.
+		// Absorbing dCapsuleCw without decaying toward the erratic capsule keeps planted feet 100% locked
+		// in world space during Idle & Foot-2 replant, integrates GASP's exact authored rootYawRate during
+		// Foot-1 rotation, and hard-clamps |camYaw - visualWorldHeading| <= a_maxWaistTwistRad so spine
+		// double-twist is mathematically impossible even on instant 180-deg mouse whips.
+		float UpdateCombatStationary(
+			float a_capsuleHeadingRad,
+			float a_camYawRad,
+			float a_clipYawRateCcw,
+			bool  a_isStandTurn,
+			float a_camYawRateCw,
+			float a_dt,
+			float a_maxWaistTwistRad = 1.31f) noexcept
+		{
+			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			if (!_hasPrevHeading) {
+				_prevCapsuleHeading = curHeading;
+				_hasPrevHeading = true;
+				return _visualYawOffsetCw;
+			}
+
+			const float dCapsuleCw = warp_detail::WrapPi(curHeading - _prevCapsuleHeading);
+			_prevCapsuleHeading = curHeading;
+
+			// Guard against sudden teleports / cutscene snaps (> 60 deg in one frame).
+			if (std::abs(dCapsuleCw) > 1.05f) {
+				_visualYawOffsetCw = 0.0f;
+				return 0.0f;
+			}
+
+			// Absorb capsule heading delta (masks Starfield's -27 deg wind-up & catch-up speed mismatch).
+			const float clipDeltaCw = a_isStandTurn ? (-a_clipYawRateCcw * dt) : 0.0f;
+			_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + clipDeltaCw - dCapsuleCw);
+
+			// When completely settled in Idle (camera & capsule aligned and still), gently bleed any
+			// tiny residual offset (< 18 deg) back to 0 without ever pulling feet into a capsule wind-up.
+			if (!a_isStandTurn) {
+				const float camToCap = std::abs(warp_detail::WrapPi(a_camYawRad - curHeading));
+				if (camToCap < 0.14f && std::abs(a_camYawRateCw) < 0.25f && std::abs(_visualYawOffsetCw) < 0.32f) {
+					const float decay = std::exp(-warp_detail::kLn2 * dt / 0.18f);
+					_visualYawOffsetCw *= decay;
+					if (std::abs(_visualYawOffsetCw) < 1e-4f) {
+						_visualYawOffsetCw = 0.0f;
+					}
+				}
+			}
+
+			// Hard safety clamp on COM twist |camYaw - visualWorldHeading| <= a_maxWaistTwistRad.
+			const float visHeading = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw);
+			const float camErrCw = warp_detail::WrapPi(a_camYawRad - visHeading);
+			const float maxTwist = std::clamp(a_maxWaistTwistRad, 0.70f, 1.55f);
+			if (std::abs(camErrCw) > maxTwist) {
+				const float excess = camErrCw - std::copysign(maxTwist, camErrCw);
+				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
+			}
+			return _visualYawOffsetCw;
+		}
+
+		// Pelvis-aware waist-twist clamp (call AFTER sampling displayedPose and BEFORE ApplyToPose):
+		// GASP Stand_Turn_135/180 clips bake up to -48..-69 deg of C_Hips trail behind COM while
+		// Foot 2 swings around. Clamping the ACTUAL world pelvis heading (heading + offset + clipHipsYawCw)
+		// to within +-a_maxPelvisTwistRad (~55 deg) of camYaw guarantees the character's spine can NEVER
+		// over-twist even during 700-1000 deg/s mouse whips!
+		float ClampCombatPelvisTwist(
+			float a_capsuleHeadingRad,
+			float a_camYawRad,
+			float a_clipHipsYawCw,
+			float a_maxPelvisTwistRad = 0.96f) noexcept
+		{
+			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			const float realPelvisWorldYaw = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw + a_clipHipsYawCw);
+			const float realWaistTwistCw = warp_detail::WrapPi(a_camYawRad - realPelvisWorldYaw);
+			const float maxTwist = std::clamp(a_maxPelvisTwistRad, 0.60f, 1.35f);
+			if (std::abs(realWaistTwistCw) > maxTwist) {
+				const float excess = realWaistTwistCw - std::copysign(maxTwist, realWaistTwistCw);
+				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
+			}
+			return _visualYawOffsetCw;
+		}
+
 		// Advances world-space horizontal XY translation decoupling (UE 5.8 AnimNode_OffsetRootBone
 		// translation mode). Absorbs residual speed differences between capsule motion and clip root
 		// speed into a critically-damped world-space root offset so planted feet stay locked instead
@@ -313,6 +397,21 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float VisualWorldHeading(float a_capsuleHeadingRad) const noexcept
 		{
 			return warp_detail::Wrap2Pi(a_capsuleHeadingRad + _visualYawOffsetCw);
+		}
+
+		// Preview of stationary offset after absorbing current frame's capsule delta (zero 1-frame
+		// wind-up jitter when computing camErrCw before UpdateCombatStationary runs).
+		[[nodiscard]] float AbsorbedYawOffsetCw(float a_capsuleHeadingRad) const noexcept
+		{
+			if (!_hasPrevHeading) {
+				return _visualYawOffsetCw;
+			}
+			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			const float dCapsuleCw = warp_detail::WrapPi(curHeading - _prevCapsuleHeading);
+			if (std::abs(dCapsuleCw) > 1.05f) {
+				return 0.0f;
+			}
+			return warp_detail::WrapPi(_visualYawOffsetCw - dCapsuleCw);
 		}
 
 	private:

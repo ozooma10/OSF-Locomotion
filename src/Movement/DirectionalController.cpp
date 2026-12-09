@@ -1,5 +1,7 @@
 #include "Movement/DirectionalController.h"
 
+#include "API/CharacterBus.h"
+#include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
 #include "Movement/CameraFraming.h"
@@ -749,6 +751,15 @@ namespace OSF::Locomotion::Movement
 			return res;
 		}
 
+		[[nodiscard]] bool IsExternalMovementYielded() noexcept
+		{
+			if ((API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u) {
+				return true;
+			}
+			const auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
+			return footAudio.IsGravDashActive() || footAudio.IsExternalGlideActive();
+		}
+
 		void Hook_ArbiterSetDelta(void* a_arbiter, float* a_dPos, const float* a_dRot)
 		{
 			if (t_inPlayerApplyMove && a_dPos && a_dRot && g_active.load(std::memory_order_relaxed)) {
@@ -758,9 +769,11 @@ namespace OSF::Locomotion::Movement
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				// Never yield SmoothMover on single-frame stair/curb a_dPos[2] bumps — rely on
 				// g_smoothMoverAllowed + g_nativeMovementOverride (which carry native iSyncJumpState,
-				// bIsMantling, boostpack, Zero-G, combat slide, and sustained falling) plus direct jump/activate keys!
+				// bIsMantling, boostpack, Zero-G, combat slide, and sustained falling) plus direct
+				// jump/activate keys and 0-frame external movement yields (Grav Dash / Glide / Bus lease)!
 				const bool specialInput = input.jumpHeld || input.activateHeld ||
-				                          g_nativeMovementOverride.load(std::memory_order_relaxed);
+				                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
+				                          IsExternalMovementYielded();
 
 				if (player && !specialInput) {
 					const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
@@ -804,7 +817,8 @@ namespace OSF::Locomotion::Movement
 				if (player && a_actor == static_cast<const void*>(player)) {
 					const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 					const bool specialInput = input.jumpHeld || input.activateHeld ||
-					                          g_nativeMovementOverride.load(std::memory_order_relaxed);
+					                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
+					                          IsExternalMovementYielded();
 					const bool useSmooth =
 						g_smoothMoverAllowed.load(std::memory_order_relaxed) &&
 						g_smoothValid.load(std::memory_order_relaxed);
@@ -885,7 +899,8 @@ namespace OSF::Locomotion::Movement
 			const bool osfMoveLocked = osfDecision.locksMovement;
 			g_osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
 
-			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed);
+			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
+			                            IsExternalMovementYielded();
 			const bool smoothAllowed =
 				!osfDecision.blocksLocomotion &&
 				!nativeOverride &&
@@ -905,11 +920,15 @@ namespace OSF::Locomotion::Movement
 				const float capX = player->data.location.x;
 				const float capY = player->data.location.y;
 
+				const auto teleportCarry = API::CharacterBus::GetSingleton().QueryTeleportCarry(true);
 				if (smoothAllowed) {
 					if (!g_wasSmoothDriving) {
 						g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					} else {
-						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt);
+						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt, teleportCarry.active);
+					}
+					if (teleportCarry.hasVelocity) {
+						g_smoothMover.SeedVelocity(teleportCarry.velX, teleportCarry.velY);
 					}
 					RootMotionDrive rmDrive{};
 					if (rmSnap.drive.mode != RootMotionMode::kNone) {

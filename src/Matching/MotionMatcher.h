@@ -931,18 +931,23 @@ namespace OSF::Locomotion::Matching
 				: (a_clip.frameCount > a_w.nonLoopEntryMarginFrames
 					? a_clip.frameCount - a_w.nonLoopEntryMarginFrames
 					: 1u);
-			if (a_isCurrentClip || a_clip.frameCount == 0u) {
+			if (a_clip.frameCount == 0u) {
+				return;
+			}
+			if (a_clip.isStandTurn) {
+				// Always enter (or re-chain after settle) Stand_Turn / Crouch_Idle_Turn at frame 0
+				// (exact Idle stance, 100% of authored yaw!). Entering at f=4..5 skipped half of 045's
+				// root yaw and popped the feet sideways.
+				a_outStart = 0u;
+				a_outEnd = 1u;
+				return;
+			}
+			if (a_isCurrentClip) {
 				return;
 			}
 			const auto clampStart = [&](std::uint32_t s) noexcept {
 				return std::min<std::uint32_t>(s, a_outEnd > 0u ? a_outEnd - 1u : 0u);
 			};
-
-			if (a_clip.isStandTurn) {
-				a_outStart = 0u;
-				a_outEnd = std::min<std::uint32_t>(a_outEnd, 6u);
-				return;
-			}
 			if (a_clip.isStart) {
 				if (a_clip.hasBakedEntryWindow && (a_clip.entryEndFrame > a_clip.entryStartFrame)) {
 					a_outStart = std::min<std::uint32_t>(a_clip.entryStartFrame, a_clip.frameCount - 1u);
@@ -1014,8 +1019,9 @@ namespace OSF::Locomotion::Matching
 			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
 
 			// 1. Stationary Turn-In-Place (Stand_Turn / Crouch_Idle_Turn):
-			//    Triggered when Starfield actively rotates the capsule heading (|headingYawRateCw| >= 0.80 rad/s),
-			//    commits to complete its full step through standTurnSettleFrame, then hands cleanly to Idle.
+			//    Triggered strictly by true camera-to-visual-feet yaw gap (`turnInPlaceDeltaCw`,
+			//    immune to Starfield's -27 deg capsule counter-windup), commits through full 2-foot
+			//    standTurnSettleFrame, then hands cleanly to Idle with zero phantom extra steps.
 			if (a_clip.isStandTurn) {
 				if (activelyMoving || a_q.actualSpeedXY >= 0.35f) {
 					return false;
@@ -1023,18 +1029,13 @@ namespace OSF::Locomotion::Matching
 				if (a_isCurrentClip) {
 					const std::uint32_t settleF = (a_clip.standTurnSettleFrame > 0u)
 						? static_cast<std::uint32_t>(a_clip.standTurnSettleFrame)
-						: 22u;
+						: 24u;
 					return a_curFrame < settleF;
 				}
-				const bool shouldTurn = (std::abs(a_q.headingYawRateCw) >= 0.80f) ||
-				                        (std::abs(a_q.turnInPlaceDeltaCw) >= 0.72f);
-				if (!shouldTurn) {
+				if (std::abs(a_q.turnInPlaceDeltaCw) < 0.45f) {
 					return false;
 				}
-				const float turnRef = (std::abs(a_q.headingYawRateCw) >= 0.50f)
-					? a_q.headingYawRateCw
-					: a_q.turnInPlaceDeltaCw;
-				const std::int8_t wantDir = (turnRef > 0.0f) ? 1 : -1;
+				const std::int8_t wantDir = (a_q.turnInPlaceDeltaCw > 0.0f) ? 1 : -1;
 				if (a_clip.turnDir != 0 && a_clip.turnDir != wantDir) {
 					return false;
 				}
@@ -1178,8 +1179,7 @@ namespace OSF::Locomotion::Matching
 
 			const bool activelyMoving = a_query.isMoving && (a_query.desiredSpeedXY > 0.30f);
 			const bool stationaryTurn = !activelyMoving && (a_query.actualSpeedXY < 0.30f) &&
-			                            (std::abs(a_query.headingYawRateCw) >= 0.80f ||
-			                             std::abs(a_query.turnInPlaceDeltaCw) >= 0.72f);
+			                            (std::abs(a_query.turnInPlaceDeltaCw) >= 0.45f);
 			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
 			const float qDispY = a_query.trajPosXY[3][1] - a_query.trajPosXY[2][1];
 
@@ -1282,16 +1282,16 @@ namespace OSF::Locomotion::Matching
 				(a_query.actualSpeedXY > 0.12f ||
 				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafeStopSettleFrame(*curClipPtr));
 			const std::uint32_t curStandTurnSettle = (curClipPtr && curClipPtr->isStandTurn)
-				? (curClipPtr->standTurnSettleFrame > 0u ? static_cast<std::uint32_t>(curClipPtr->standTurnSettleFrame) : 22u)
+				? (curClipPtr->standTurnSettleFrame > 0u ? static_cast<std::uint32_t>(curClipPtr->standTurnSettleFrame) : 24u)
 				: 0u;
 			const bool currentIsActiveStandTurn =
 				curClipPtr && curClipPtr->isStandTurn && !activelyMoving &&
 				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < curStandTurnSettle;
 			const bool standTurnReversed =
 				currentIsActiveStandTurn &&
-				(std::abs(a_query.headingYawRateCw) >= 0.85f) &&
+				(std::abs(a_query.camErrCw) >= 0.66f) &&
 				(curClipPtr->turnDir != 0) &&
-				(((a_query.headingYawRateCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
+				(((a_query.camErrCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
 			const bool currentIsActivePivot =
 				curClipPtr && (curClipPtr->isPivot || curClipPtr->isBoxCut) && activelyMoving &&
 				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafePivotExitFrame(*curClipPtr);

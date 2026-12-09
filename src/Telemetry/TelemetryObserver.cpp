@@ -1,5 +1,6 @@
 #include "Telemetry/TelemetryObserver.h"
 
+#include "API/CharacterBus.h"
 #include "Animation/LocomotionDriver.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Input/InputObserver.h"
@@ -498,9 +499,7 @@ namespace OSF::Locomotion::Telemetry
 			const bool recording = g_recording.load(std::memory_order_relaxed);
 			auto& driver = Animation::LocomotionDriver::GetSingleton();
 			const bool driverLoaded = driver.IsLoaded();
-			if (!recording && !driverLoaded) {
-				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
-			}
+			auto& bus = API::CharacterBus::GetSingleton();
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			RE::BSFadeNode* rootNode = nullptr;
@@ -520,13 +519,24 @@ namespace OSF::Locomotion::Telemetry
 
 			if (isPaused) {
 				// Re-stamp cached pose while paused (zero time advance, zero vanilla flash in pause/overlays!).
+				Animation::DriverStatus pauseStatus{};
 				if (driverLoaded) {
 					Animation::FrameContext pauseCtx{};
 					pauseCtx.isPaused = true;
 					pauseCtx.engineFrameStamp = engineFrameStamp;
 					pauseCtx.hasEngineFrameStamp = hasEngineFrameStamp;
-					(void)driver.PreComposeUpdate(a_this, pauseCtx);
+					pauseStatus = driver.PreComposeUpdate(a_this, pauseCtx);
 				}
+				OSFLocomotionBlackboardV1 pauseBb{};
+				pauseBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+				(void)bus.Core().CopyBlackboard(&pauseBb);
+				pauseBb.engineFrameStamp = engineFrameStamp;
+				pauseBb.locomotionActive = pauseStatus.active ? 1u : 0u;
+				pauseBb.extFlags |= kOSFBBExt_Paused;
+				pauseBb.activeLeaseMask = bus.ActiveLeaseMask();
+				bus.PublishBlackboard(pauseBb);
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, pauseBb);
+				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, pauseBb);
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
@@ -630,7 +640,15 @@ namespace OSF::Locomotion::Telemetry
 					isSneaking = QueryGraphSneakingFallback(holder);
 				}
 			}
-			const bool isSliding = Audio::FootstepAudioBridge::GetSingleton().IsCombatSlideActive();
+			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
+			const bool isSliding = footAudio.IsCombatSlideActive();
+			const bool isGravDashing = footAudio.IsGravDashActive();
+			if (hasSyncJumpState && syncJumpState == 0 && !isInAir && footAudio.IsExternalGlideActive()) {
+				footAudio.ClearExternalGlide();
+			}
+			const bool isExternalGlide = footAudio.IsExternalGlideActive();
+			const std::uint32_t externalLeaseMask = bus.ActiveLeaseMask();
+			const bool wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
 
 			std::optional<RigMath::Transform> preRoot;
 			if (a_parentTransform) {
@@ -669,10 +687,13 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isClimbingLadder = isClimbingLadder;
 				ctx.isInCover = isInCover;
 				ctx.isSliding = isSliding;
+				ctx.isGravDashing = isGravDashing;
+				ctx.isExternalGlide = isExternalGlide;
+				ctx.externalLeaseMask = externalLeaseMask;
 				ctx.isSneaking = isSneaking;
 				ctx.isSprinting = isSprinting;
 				ctx.isSittingOrSleeping = isSittingOrSleeping;
-				ctx.isWearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
+				ctx.isWearingSpacesuit = wearingSpacesuit;
 				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;
 				ctx.hasPreRoot = preRoot.has_value();
 				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
@@ -681,6 +702,54 @@ namespace OSF::Locomotion::Telemetry
 				ctx.input = input;
 				mmStatus = driver.PreComposeUpdate(a_this, ctx);
 			}
+
+			// Publish authoritative Character Bus blackboard and invoke deterministic pre-compose
+			// pose layers (PostLocomotion -> PreComposeFinal) right before Starfield composes rig->world.
+			OSFLocomotionBlackboardV1 bb{};
+			bb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+			bb.engineFrameStamp = engineFrameStamp;
+			bb.timestampSec = static_cast<double>(nowNs) * 1e-9;
+			bb.capsulePos[0] = rootNode->world.translate.x;
+			bb.capsulePos[1] = rootNode->world.translate.y;
+			bb.capsulePos[2] = rootNode->world.translate.z;
+			bb.capsuleVel[0] = mmStatus.smoothedVelX;
+			bb.capsuleVel[1] = mmStatus.smoothedVelY;
+			bb.capsuleVel[2] = mmStatus.verticalVelZ;
+			bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
+			bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
+			bb.headingRad = player->data.angle.z;
+			bb.cameraYawRad = camYaw;
+			bb.cameraPitchRad = camPitch;
+			bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
+			bb.groundDistanceM = mmStatus.groundDistanceM;
+			bb.playRate = mmStatus.playRate;
+			bb.localTimeSec = mmStatus.localTimeSec;
+			bb.clipIndex = mmStatus.clipIndex;
+			bb.locomotionActive = mmStatus.active ? 1u : 0u;
+			bb.bankMode = mmStatus.bankMode;
+			bb.airbornePhase = mmStatus.airbornePhase;
+			bb.gait = mmStatus.gait;
+			bb.weaponState = weaponState;
+			bb.cameraState = static_cast<std::uint8_t>(camState & 0xFFu);
+			if (gvIsFirstPerson == 1) bb.flags |= kOSFBB_FirstPerson;
+			if (isSneaking)           bb.flags |= kOSFBB_Sneaking;
+			if (isSprinting)          bb.flags |= kOSFBB_Sprinting;
+			if (isInAir || (hasSyncJumpState && syncJumpState != 0)) bb.flags |= kOSFBB_InAir;
+			if (isZeroG)              bb.flags |= kOSFBB_ZeroG;
+			if (isSwimming)           bb.flags |= kOSFBB_Swimming;
+			if (isInCover)            bb.flags |= kOSFBB_InCover;
+			if (isMantling)           bb.flags |= kOSFBB_Mantling;
+			if (isSliding)            bb.extFlags |= kOSFBBExt_Sliding;
+			if (isGravDashing)        bb.extFlags |= kOSFBBExt_GravDashing;
+			if (isExternalGlide)      bb.extFlags |= kOSFBBExt_ExternalGlide;
+			if (isSittingOrSleeping)  bb.extFlags |= kOSFBBExt_SittingOrSleep;
+			if (wearingSpacesuit)     bb.extFlags |= kOSFBBExt_WearingSpacesuit;
+			if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
+			if (osfSceneActive)       bb.extFlags |= kOSFBBExt_OSFSceneActive;
+			bb.activeLeaseMask = externalLeaseMask;
+			bus.PublishBlackboard(bb);
+			bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb);
+			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb);
 
 			if (!recording) {
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);

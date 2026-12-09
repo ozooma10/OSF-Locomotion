@@ -396,22 +396,19 @@ namespace OSF::Locomotion::Matching
 				}
 
 				if (e.isStandTurn && e.frameCount >= 4u) {
-					std::uint32_t lastRot = 0u;
+					// Scan the ENTIRE clip for both root rotation AND both foot-lift steps
+					// (GASP Stand_Turn finishes rootYawRate around f=9..15 on Foot 1, pauses briefly
+					// in double-contact, then lifts Foot 2 around f=15..28 to square up the stance!).
+					std::uint32_t lastActive = 0u;
 					for (std::uint32_t f = 0u; f < e.frameCount; ++f) {
-						if (std::abs(frames[e.startFrameIndex + f].rootYawRate) > 0.175f) {
-							lastRot = f;
+						const auto& fr = frames[e.startFrameIndex + f];
+						if (std::abs(fr.rootYawRate) > 0.175f || fr.contactL < 0.5f || fr.contactR < 0.5f) {
+							lastActive = f;
 						}
 					}
 					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
-					std::uint32_t settle = std::min<std::uint32_t>(endCap, lastRot + 8u);
-					for (std::uint32_t f = lastRot; f < e.frameCount; ++f) {
-						const auto& fr = frames[e.startFrameIndex + f];
-						if (fr.contactL >= 0.5f && fr.contactR >= 0.5f) {
-							settle = std::min<std::uint32_t>(endCap, f + 5u);
-							break;
-						}
-					}
-					e.standTurnSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(12u, settle));
+					const std::uint32_t settle = std::min<std::uint32_t>(endCap, lastActive + 5u);
+					e.standTurnSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(16u, settle));
 				}
 
 				// Precompute O(1) suffix sum of remaining authored CCW yaw (rad) to clip end.

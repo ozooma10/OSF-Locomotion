@@ -86,6 +86,34 @@ namespace OSF::Locomotion::Animation
 		}
 	};
 
+	// Extracts pure vertical-Z signed rotation (CCW rad around +Z) of `a_q * inv(a_qRef)`.
+	[[nodiscard]] inline float SignedTwistZRad(const float a_q[4], const float a_qRef[4]) noexcept
+	{
+		float q[4]{ a_q[0], a_q[1], a_q[2], a_q[3] };
+		float r[4]{ a_qRef[0], a_qRef[1], a_qRef[2], a_qRef[3] };
+		Math::QuatNormalize(q);
+		Math::QuatNormalize(r);
+		const float invR[4]{ -r[0], -r[1], -r[2], r[3] };
+		float dq[4]{};
+		Math::QuatMul(q, invR, dq);
+		const float wAbs = (dq[3] >= 0.0f) ? dq[3] : -dq[3];
+		const float zSigned = (dq[3] >= 0.0f) ? dq[2] : -dq[2];
+		return 2.0f * std::atan2(zSigned, wAbs);
+	}
+
+	// Returns the sampled clip's baked CW pelvis yaw delta (rad, +right / -left) relative to a neutral
+	// Idle reference actor-space hips quaternion (`qComIdle * qHipsIdle`). Call BEFORE OffsetRootBone::ApplyToPose!
+	[[nodiscard]] inline float ComputeClipHipsYawDeltaCw(
+		const float a_comRot[4],
+		const float a_hipsRot[4],
+		const float a_idleHipsActorRef[4]) noexcept
+	{
+		float qHipsActor[4]{};
+		Math::QuatMul(a_comRot, a_hipsRot, qHipsActor);
+		// SignedTwistZRad is CCW (+Z); Starfield heading / OffsetRootBone CW yaw is -CCW.
+		return -SignedTwistZRad(qHipsActor, a_idleHipsActorRef);
+	}
+
 	// Computes exact C_Spine (and optionally C_Spine1) local rotations on `a_ioDisplayedPose`
 	// so that Starfield's live upper-body world orientation above C_Spine1 (or C_Spine when
 	// C_Spine1 is absent) is preserved with zero error despite arbitrary lower-body COM yaw,
@@ -202,20 +230,20 @@ namespace OSF::Locomotion::Animation
 			};
 			Math::QuatNormalize(qHipsVan);
 			Math::QuatNormalize(qHipsGasp);
-			float qHipsActorVan[4], qHipsActorGasp[4], dqActor[4];
+			float qHipsActorVan[4], qHipsActorGasp[4];
 			Math::QuatMul(qComVan, qHipsVan, qHipsActorVan);
 			Math::QuatMul(qComGasp, qHipsGasp, qHipsActorGasp);
-			const float invHipsActorVan[4]{
-				-qHipsActorVan[0], -qHipsActorVan[1], -qHipsActorVan[2], qHipsActorVan[3]
-			};
-			Math::QuatMul(qHipsActorGasp, invHipsActorVan, dqActor);
-			// Pure vertical-Z twist component in actor space (never injects pelvic pitch/roll into spine).
-			const float hipsYawDeltaZ = 2.0f * std::atan2(dqActor[2], (dqActor[3] >= 0.0f) ? dqActor[3] : -dqActor[3]);
-			const float signedTwistZ = (dqActor[3] >= 0.0f) ? hipsYawDeltaZ : -hipsYawDeltaZ;
-			const float featherYawZ = std::clamp(signedTwistZ * 0.22f, -0.18f, 0.18f);
-			if (std::abs(featherYawZ) > 1e-4f) {
+			// Distribute TOTAL actor-space pelvis Z-twist (combining OffsetRootBone COM yaw + baked
+			// C_Hips twist) evenly (~40/60, capped +-25 deg) across C_Spine and C_Spine1, correcting
+			// out any mismatched COM-vs-Hips pull from qSp0Follow so the belt never pinches or kinks
+			// during Stand_Turn_180 or diagonal strafing while preserving 0.000 deg aim at C_Spine1!
+			const float hipsDeltaZ = SignedTwistZRad(qHipsActorGasp, qHipsActorVan);
+			const float sp0CurrentZ = SignedTwistZRad(qSp0ActorTarget, qSp0ActorVan);
+			const float desiredSp0Z = std::clamp(hipsDeltaZ * 0.40f, -0.44f, 0.44f);
+			const float corrYawZ = desiredSp0Z - sp0CurrentZ;
+			if (std::abs(corrYawZ) > 1e-4f) {
 				float qTwist[4], qFeathered[4];
-				Math::QuatYawZ(featherYawZ, qTwist);
+				Math::QuatYawZ(corrYawZ, qTwist);
 				Math::QuatMul(qTwist, qSp0ActorTarget, qFeathered);
 				Math::QuatNormalize(qFeathered);
 				for (int k = 0; k < 4; ++k) {
