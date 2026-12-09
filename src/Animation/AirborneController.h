@@ -323,13 +323,18 @@ namespace OSF::Locomotion::Animation
 			_measuredGravityG = 1.0f;
 			_effectiveGravityG = 1.0f;
 			_boostYieldUntilSec = -1.0;
+			_wasYieldedAirborne = false;
+			_yieldedPeakZ = 0.0f;
+			_yieldedMinVz = 0.0f;
 			_zHistHead = 0;
 			_zHistCount = 0;
 		}
 
 		// Soft reset when yielding to vanilla (preserves Z history & gravity estimate so re-entry
 		// right after a boostpack pulse or brief pause stays smooth).
-		void OnYielded() noexcept
+		// Pass a_preserveYieldedKinematics=true when the yield came from an airborne ability
+		// (boostpack / Grav Dash / Glide) so touchdown still triggers cushioned GASP Landing!
+		void OnYielded(bool a_preserveYieldedKinematics = false) noexcept
 		{
 			_phase = AirbornePhase::kGrounded;
 			_activeClip = -1;
@@ -339,6 +344,11 @@ namespace OSF::Locomotion::Animation
 			_landingIsHeavy = false;
 			_reachedApex = false;
 			_minVz = 0.0f;
+			if (!a_preserveYieldedKinematics) {
+				_wasYieldedAirborne = false;
+				_yieldedPeakZ = 0.0f;
+				_yieldedMinVz = 0.0f;
+			}
 		}
 
 		[[nodiscard]] AirborneStepResult Update(
@@ -399,45 +409,9 @@ namespace OSF::Locomotion::Animation
 			out.effectiveGravityG = _effectiveGravityG;
 			out.verticalVelMps = _smoothedVz;
 
-			// 2. Check hard-yield predicates (states that Starfield / external mods must own natively).
-			const bool zeroGByScale = a_in.hasGravityScale && std::isfinite(a_in.nativeGravityScale) &&
-			                          (a_in.nativeGravityScale <= 0.02f);
-			bool moddedBoost = false;
-			if (inActiveAir && _airTimeSec >= a_cfg.moddedBoostMinAirSec) {
-				const float dvz = _smoothedVz - prevSmoothedVz;
-				if (dvz >= a_cfg.moddedBoostDeltaVzMps && _smoothedVz > 0.5f) {
-					moddedBoost = true;
-				} else if (_reachedApex && _smoothedVz >= a_cfg.moddedBoostPostApexVzMps) {
-					moddedBoost = true;
-				}
-			}
-			if (nativeBoost || moddedBoost) {
-				_boostYieldUntilSec = a_in.nowSec + static_cast<double>(a_cfg.boostYieldCooldownSec);
-			}
-			const bool boostCooldown = (a_in.nowSec < _boostYieldUntilSec);
-
-			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
-			if (a_in.isZeroG || zeroGByScale)           yieldReason = AirborneYieldReason::kZeroG;
-			else if (a_in.isSwimming)                   yieldReason = AirborneYieldReason::kSwimming;
-			else if (a_in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
-			else if (a_in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
-			else if (a_in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
-			else if (a_in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
-			else if (a_in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
-			else if (a_in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
-			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
-			else if (nativeBoost || boostCooldown)      yieldReason = AirborneYieldReason::kBoostPack;
-
-			if (yieldReason != AirborneYieldReason::kNone) {
-				OnYielded();
-				_prevInJumpState = a_in.inJumpState;
-				out.yieldReason = yieldReason;
-				out.shouldYieldToVanilla = true;
-				out.phase = AirbornePhase::kGrounded;
-				return out;
-			}
-
-			// 3. Determine live airborne / takeoff / touchdown predicates.
+			// 2. Determine live airborne / takeoff / touchdown predicates (read-only) before yield gates
+			//    so boost cooldown can release immediately on floor touchdown and aerial yields can track
+			//    true apex height + descent impact speed across boost/Grav Dash/Glide handoffs.
 			// When Starfield's authoritative `iSyncJumpState` is present (0=JumpLand, 1=JumpStart,
 			// 2=JumpFall, 3=JumpBoost), trust it exclusively and NEVER OR it with stale/unset
 			// fallback booleans (bInJumpState / bIsInAir / bIsTouchingGround / bIsLanding can remain
@@ -466,11 +440,90 @@ namespace OSF::Locomotion::Animation
 				(!a_in.hasGroundDistance || a_in.groundDistanceM >= a_cfg.rampSafeMinGroundDistM);
 			const bool anyAirborneSignal = nativeJumpStart || nativeJumpFall || safeSustainedFall;
 
+			// 3. Check hard-yield predicates (states that Starfield / external mods must own natively).
+			const bool zeroGByScale = a_in.hasGravityScale && std::isfinite(a_in.nativeGravityScale) &&
+			                          (a_in.nativeGravityScale <= 0.02f);
+			bool moddedBoost = false;
+			if (inActiveAir && _airTimeSec >= a_cfg.moddedBoostMinAirSec) {
+				const float dvz = _smoothedVz - prevSmoothedVz;
+				if (dvz >= a_cfg.moddedBoostDeltaVzMps && _smoothedVz > 0.5f) {
+					moddedBoost = true;
+				} else if (_reachedApex && _smoothedVz >= a_cfg.moddedBoostPostApexVzMps) {
+					moddedBoost = true;
+				}
+			}
+			if (nativeBoost || moddedBoost) {
+				_boostYieldUntilSec = a_in.nowSec + static_cast<double>(a_cfg.boostYieldCooldownSec);
+			}
+			const bool rawBoostCooldown = (a_in.nowSec < _boostYieldUntilSec);
+			// Immediately release boost cooldown on confirmed touchdown so post-boost landings always
+			// trigger cushioned GASP landing compression + Foot-Lock IK instead of 180ms stiff vanilla!
+			const bool boostTouchdownExit =
+				rawBoostCooldown && !nativeBoost && !moddedBoost &&
+				(nativeTouchdown || (a_in.hasGroundDistance && a_in.groundDistanceM <= 0.12f && _smoothedVz <= 0.4f));
+			if (boostTouchdownExit) {
+				_boostYieldUntilSec = -1.0;
+			}
+			const bool boostCooldown = (a_in.nowSec < _boostYieldUntilSec);
+
+			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
+			if (a_in.isZeroG || zeroGByScale)           yieldReason = AirborneYieldReason::kZeroG;
+			else if (a_in.isSwimming)                   yieldReason = AirborneYieldReason::kSwimming;
+			else if (a_in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
+			else if (a_in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
+			else if (a_in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
+			else if (a_in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
+			else if (a_in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
+			else if (a_in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
+			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
+			else if (nativeBoost || boostCooldown)      yieldReason = AirborneYieldReason::kBoostPack;
+
+			if (yieldReason != AirborneYieldReason::kNone) {
+				const bool trackAerialYield =
+					(yieldReason == AirborneYieldReason::kBoostPack ||
+					 yieldReason == AirborneYieldReason::kModdedJetpack ||
+					 yieldReason == AirborneYieldReason::kGravDash ||
+					 yieldReason == AirborneYieldReason::kExternalGlide);
+				if (trackAerialYield) {
+					const bool offGround =
+						nativeBoost || moddedBoost || a_in.isExternalGlide || anyAirborneSignal ||
+						a_in.isInAir || (a_in.hasGroundDistance && a_in.groundDistanceM > 0.25f) ||
+						_phase != AirbornePhase::kGrounded;
+					if (offGround) {
+						if (!_wasYieldedAirborne) {
+							_yieldedPeakZ = (_phase != AirbornePhase::kGrounded)
+								? std::max(_peakZ, a_in.capsuleZ)
+								: a_in.capsuleZ;
+							_yieldedMinVz = (_phase != AirbornePhase::kGrounded)
+								? std::min(_minVz, _smoothedVz)
+								: std::min(0.0f, _smoothedVz);
+						} else if ((nativeBoost || moddedBoost) && _smoothedVz > -0.5f) {
+							// Active boost thrust arrested the fall: reset drop peak to current apex
+							// so cushioning a cliff drop with a boostpack lands Light instead of Heavy!
+							_yieldedPeakZ = a_in.capsuleZ;
+							_yieldedMinVz = std::min(0.0f, _smoothedVz);
+						} else {
+							_yieldedPeakZ = std::max(_yieldedPeakZ, a_in.capsuleZ);
+							_yieldedMinVz = std::min(_yieldedMinVz, _smoothedVz);
+						}
+						_wasYieldedAirborne = true;
+					}
+					OnYielded(/*a_preserveYieldedKinematics=*/true);
+				} else {
+					OnYielded(/*a_preserveYieldedKinematics=*/false);
+				}
+				_prevInJumpState = a_in.inJumpState;
+				out.yieldReason = yieldReason;
+				out.shouldYieldToVanilla = true;
+				out.phase = AirbornePhase::kGrounded;
+				return out;
+			}
+
 			_prevInJumpState = a_in.inJumpState;
 
 			if (!_configured || a_in.externalYieldAirborne) {
 				if (anyAirborneSignal || _phase != AirbornePhase::kGrounded) {
-					OnYielded();
+					OnYielded(/*a_preserveYieldedKinematics=*/false);
 					out.yieldReason = a_in.externalYieldAirborne
 						? AirborneYieldReason::kExternalLease
 						: AirborneYieldReason::kUnconfiguredAirborne;
@@ -506,14 +559,16 @@ namespace OSF::Locomotion::Animation
 			};
 
 			const auto enterStepOffOrFall = [&](bool a_forceFallLoop) noexcept {
-				_airTimeSec = 0.0f;
+				const bool fromAerialYield = _wasYieldedAirborne;
+				_airTimeSec = fromAerialYield ? a_cfg.minAirTimeBeforeLandSec : 0.0f;
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
-				_peakZ = a_in.capsuleZ;
-				_minVz = std::min(0.0f, _smoothedVz);
+				_peakZ = fromAerialYield ? std::max(_yieldedPeakZ, a_in.capsuleZ) : a_in.capsuleZ;
+				_minVz = fromAerialYield ? std::min(_yieldedMinVz, _smoothedVz) : std::min(0.0f, _smoothedVz);
+				_wasYieldedAirborne = false;
 				_reachedApex = true;
 
-				if (a_forceFallLoop || a_in.enteringFromYield || a_in.actualSpeedXY < 0.55f || _stepOffClips[1][0] < 0) {
+				if (a_forceFallLoop || fromAerialYield || a_in.enteringFromYield || a_in.actualSpeedXY < 0.55f || _stepOffClips[1][0] < 0) {
 					_phase = AirbornePhase::kFallLoop;
 					_activeClip = _fallLoopClip;
 					out.switchedClip = true;
@@ -594,9 +649,24 @@ namespace OSF::Locomotion::Animation
 			switch (_phase) {
 			case AirbornePhase::kGrounded:
 				if (nativeJumpStart) {
+					_wasYieldedAirborne = false;
 					enterJumpStart();
 				} else if (nativeJumpFall || safeSustainedFall) {
 					enterStepOffOrFall(/*a_forceFallLoop=*/false);
+				} else if (_wasYieldedAirborne) {
+					const float yieldDropM = std::max(0.0f, _yieldedPeakZ - a_in.capsuleZ);
+					const float yieldImpactSpd = std::max(-_yieldedMinVz, -_smoothedVz);
+					const bool landedFromAir =
+						(nativeTouchdown || a_in.isLandingGraph) &&
+						(yieldDropM >= 0.35f || yieldImpactSpd >= 1.8f);
+					if (landedFromAir) {
+						_peakZ = std::max(_yieldedPeakZ, a_in.capsuleZ);
+						_minVz = std::min(_yieldedMinVz, _smoothedVz);
+						_wasYieldedAirborne = false;
+						enterLanding(/*a_predictivePreLand=*/false);
+					} else {
+						_wasYieldedAirborne = false;
+					}
 				}
 				break;
 
@@ -929,6 +999,9 @@ namespace OSF::Locomotion::Animation
 		float                   _measuredGravityG = 1.0f;
 		float                   _effectiveGravityG = 1.0f;
 		double                  _boostYieldUntilSec = -1.0;
+		bool                    _wasYieldedAirborne = false;
+		float                   _yieldedPeakZ = 0.0f;
+		float                   _yieldedMinVz = 0.0f;
 		std::array<ZSample, 32> _zHistory{};
 		std::size_t             _zHistHead = 0;
 		std::size_t             _zHistCount = 0;

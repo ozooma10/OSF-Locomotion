@@ -1000,6 +1000,160 @@ namespace
 		Check(step == FootstepKind::kRight,
 			"Post-grace recovery foot strike emits FootRight cleanly");
 	}
+
+	void TestPostBoostAndGravDashTouchdownHandoff(const MotionDatabase& a_db)
+	{
+		AirborneController ctrl;
+		ctrl.Configure(a_db);
+		const float dt = 1.0f / 60.0f;
+		double t = 0.0;
+
+		// 1. Boost straight into ground touchdown (3 -> 0 inside 180ms cooldown window):
+		//    Should immediately cancel boost cooldown and trigger cushioned GASP Landing!
+		float z = 0.0f;
+		for (int i = 0; i < 20; ++i) {
+			t += dt;
+			z += 4.5f * dt;  // climbing during boost to ~1.5m
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = z;
+			in.actualSpeedXY = 5.5f;
+			in.hasMoveIntent = true;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 3;  // JumpBoost
+			in.isInAir = true;
+			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(r.shouldYieldToVanilla && r.yieldReason == AirborneYieldReason::kBoostPack,
+				"Active boost yields with kBoostPack");
+		}
+		// Descend briefly while still in boost state, then touch down directly (3 -> 0)
+		for (int i = 0; i < 18; ++i) {
+			t += dt;
+			z = std::max(0.0f, z - 4.8f * dt);
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = z;
+			in.actualSpeedXY = 6.0f;
+			in.hasMoveIntent = true;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 3;
+			in.isInAir = true;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+		}
+		{
+			t += dt;
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = 0.0f;
+			in.actualSpeedXY = 6.5f;
+			in.hasMoveIntent = true;
+			in.sprintHeld = true;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 0;  // Touchdown right after boost (inside 180ms cooldown!)
+			in.isInAir = false;
+			in.isTouchingGround = true;
+			in.hasIsTouchingGround = true;
+			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kLanding && r.justTouchedDown,
+				"Post-boost 3->0 touchdown cancels cooldown immediately and enters cushioned GASP Landing");
+			Check(!r.isHeavyLanding,
+				"Moderate 1.5m post-boost touchdown lands Light (not Heavy)");
+		}
+
+		// 2. Boost-cushioned 8m cliff drop: boost arrests descent near 0.9m -> Light landing!
+		ctrl.Reset();
+		t = 10.0;
+		z = 8.0f;
+		for (int i = 0; i < 35; ++i) {
+			t += dt;
+			z -= 10.0f * dt;  // falling fast from 8m down toward ~2.1m
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = z;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 2;  // JumpFall
+			in.isInAir = true;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+		}
+		// Fire boostpack to arrest fall around z=1.0m (vz rises positive)
+		for (int i = 0; i < 15; ++i) {
+			t += dt;
+			z += 1.5f * dt;
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = z;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 3;  // JumpBoost arrests fall
+			in.isInAir = true;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+		}
+		// Drop gently onto floor at 3.0 m/s from ~2.5m (still Light < 3.6m / 9.8 m/s!).
+		while (z > 0.05f) {
+			t += dt;
+			z = std::max(0.0f, z - 3.0f * dt);
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = z;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 2;
+			in.isInAir = true;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+		}
+		{
+			t += dt;
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = 0.0f;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 0;
+			in.isTouchingGround = true;
+			in.hasIsTouchingGround = true;
+			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kLanding && !r.isHeavyLanding,
+				"Boost-cushioned 8m cliff drop resets peak and lands Light instead of Heavy");
+		}
+
+		// 3. Grounded Grav Dash stays on floor -> no fake landing on exit!
+		ctrl.Reset();
+		t = 20.0;
+		for (int i = 0; i < 15; ++i) {
+			t += dt;
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = 0.0f;
+			in.actualSpeedXY = 12.0f;
+			in.hasMoveIntent = true;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 0;
+			in.isGravDashing = true;
+			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(r.shouldYieldToVanilla && r.yieldReason == AirborneYieldReason::kGravDash,
+				"Grounded Grav Dash yields cleanly with kGravDash");
+		}
+		{
+			t += dt;
+			AirborneInput in{};
+			in.nowSec = t;
+			in.dt = dt;
+			in.capsuleZ = 0.0f;
+			in.actualSpeedXY = 11.0f;
+			in.hasMoveIntent = true;
+			in.hasSyncJumpState = true;
+			in.syncJumpState = 0;
+			in.isGravDashing = false;
+			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kGrounded,
+				"Flat grounded Grav Dash resumes directly in kGrounded without fake landing");
+		}
+	}
 }
 
 int main()
@@ -1022,6 +1176,7 @@ int main()
 	TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(db);
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestLandingFootstepGraceWindow();
+	TestPostBoostAndGravDashTouchdownHandoff(db);
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);
