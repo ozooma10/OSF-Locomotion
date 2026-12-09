@@ -88,6 +88,7 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kTpFreeRotEnabledOffset = 0x288;
 		constexpr std::ptrdiff_t kTpPrevFreeRotEnabledOffset = 0x289;
 		constexpr std::ptrdiff_t kTpIsFarCameraOffset = 0x28A;       // Starfield V-key Close 3P (0) vs Far 3P (1) (0x141e9ba48)
+		constexpr std::ptrdiff_t kTpScreenSpaceFreeRotOffset = 0x28F;// verified 0x141e94ccc / 0x141e94d81 / 0x141e9a40c / 0x141e9a4a6
 		constexpr std::ptrdiff_t kTpIsAimingOffset = 0x290;          // native 3P ADS flag (0x141e95dce / 0x141e95ef9)
 
 		// PlayerCharacter primary vtable (RVA 0x4cbc448, ID 452447, COL subobject offset 0),
@@ -421,6 +422,30 @@ namespace OSF::Locomotion::Movement
 			return stateId == RE::CameraState::kThirdPerson;
 		}
 
+		ThirdPersonFreeRotState ReadThirdPersonFreeRot(const std::byte* a_bytes) noexcept
+		{
+			return {
+				.freeRotX = *reinterpret_cast<const float*>(a_bytes + kTpFreeRotXOffset),
+				.prevFreeRotX = *reinterpret_cast<const float*>(a_bytes + kTpPrevFreeRotXOffset),
+				.targetYaw = *reinterpret_cast<const float*>(a_bytes + kTpTargetYawOffset),
+				.currentYaw = *reinterpret_cast<const float*>(a_bytes + kTpCurrentYawOffset),
+				.freeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(a_bytes + kTpFreeRotEnabledOffset) != 0u),
+				.prevFreeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(a_bytes + kTpPrevFreeRotEnabledOffset) != 0u),
+				.isScreenSpaceFreeRot = (*reinterpret_cast<const std::uint8_t*>(a_bytes + kTpScreenSpaceFreeRotOffset) != 0u),
+			};
+		}
+
+		void WriteThirdPersonFreeRot(std::byte* a_bytes, const ThirdPersonFreeRotState& a_state) noexcept
+		{
+			*reinterpret_cast<float*>(a_bytes + kTpFreeRotXOffset) = a_state.freeRotX;
+			*reinterpret_cast<float*>(a_bytes + kTpPrevFreeRotXOffset) = a_state.prevFreeRotX;
+			*reinterpret_cast<float*>(a_bytes + kTpTargetYawOffset) = a_state.targetYaw;
+			*reinterpret_cast<float*>(a_bytes + kTpCurrentYawOffset) = a_state.currentYaw;
+			*reinterpret_cast<std::uint8_t*>(a_bytes + kTpFreeRotEnabledOffset) = a_state.freeRotEnabled ? 1u : 0u;
+			*reinterpret_cast<std::uint8_t*>(a_bytes + kTpPrevFreeRotEnabledOffset) = a_state.prevFreeRotEnabled ? 1u : 0u;
+			*reinterpret_cast<std::uint8_t*>(a_bytes + kTpScreenSpaceFreeRotOffset) = a_state.isScreenSpaceFreeRot ? 1u : 0u;
+		}
+
 		// Immediately disarms ALL third-person directional, SmoothMover, screen-space setting,
 		// free-orbit, FOV, and camera-framing ownership whenever leaving kThirdPerson (e.g. switching
 		// to 1st person, dialogue, furniture, auto-vanity, flight, photo mode, or PCTransition).
@@ -462,19 +487,9 @@ namespace OSF::Locomotion::Movement
 			}
 			if (hadOurOwnership && g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_tpState)) {
 				auto* bytes = reinterpret_cast<std::byte*>(a_tpState);
-				auto& freeRotX = *reinterpret_cast<float*>(bytes + kTpFreeRotXOffset);
-				auto& targetYaw = *reinterpret_cast<float*>(bytes + kTpTargetYawOffset);
-				auto& currentYaw = *reinterpret_cast<float*>(bytes + kTpCurrentYawOffset);
-				auto& prevFreeRotX = *reinterpret_cast<float*>(bytes + kTpPrevFreeRotXOffset);
-				auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
-				auto& prevFreeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset);
-				const float camWorldYaw = std::isfinite(currentYaw) ? Wrap2Pi(currentYaw) : 0.0f;
-				freeRotX = 0.0f;
-				prevFreeRotX = 0.0f;
-				freeRotEnabled = 0;
-				prevFreeRotEnabled = 0;
-				targetYaw = camWorldYaw;
-				currentYaw = camWorldYaw;
+				auto  tpFreeRot = ReadThirdPersonFreeRot(bytes);
+				DisarmScreenSpaceFreeRotation(tpFreeRot);
+				WriteThirdPersonFreeRot(bytes, tpFreeRot);
 			}
 			g_wasHolsteredIn3P = false;
 			g_wasSmoothDriving = false;
@@ -568,12 +583,8 @@ namespace OSF::Locomotion::Movement
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* bytes = reinterpret_cast<std::byte*>(a_this);
-			auto& freeRotX = *reinterpret_cast<float*>(bytes + kTpFreeRotXOffset);
-			auto& targetYaw = *reinterpret_cast<float*>(bytes + kTpTargetYawOffset);
 			auto& currentYaw = *reinterpret_cast<float*>(bytes + kTpCurrentYawOffset);
-			auto& prevFreeRotX = *reinterpret_cast<float*>(bytes + kTpPrevFreeRotXOffset);
 			auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
-			auto& prevFreeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset);
 
 			auto* cam = RE::PlayerCamera::GetSingleton();
 			const bool inThirdPersonNow = cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
@@ -655,20 +666,18 @@ namespace OSF::Locomotion::Movement
 			RE::NiPoint3        savedTargetNodeLocal{};
 			bool                modifiedCameraNodes = false;
 
+			float               preCamWorldYaw = 0.0f;
 			{
 				std::scoped_lock l{ g_stateLock };
+				auto tpFreeRot = ReadThirdPersonFreeRot(bytes);
+				bool tpFreeRotModified = false;
 
 				if (wantsSettingOn != g_wasScreenSpaceApplied) {
 					WriteScreenSpaceSetting(wantsSettingOn);
 					if (!wantsSettingOn) {
 						// Pop-free handback when disabling via F6 or leaving kThirdPerson (e.g. kPCTransition).
-						const float camWorldYaw = Wrap2Pi(currentYaw);
-						freeRotX = 0.0f;
-						prevFreeRotX = 0.0f;
-						freeRotEnabled = 0;
-						prevFreeRotEnabled = 0;
-						targetYaw = camWorldYaw;
-						currentYaw = camWorldYaw;
+						DisarmScreenSpaceFreeRotation(tpFreeRot);
+						tpFreeRotModified = true;
 						g_math.Reset();
 					}
 					g_wasScreenSpaceApplied = wantsSettingOn;
@@ -676,30 +685,30 @@ namespace OSF::Locomotion::Movement
 					// Leaving Holstered 360 mode while staying in 3P (e.g. drawing weapon while standing still):
 					// clear our forced freeRotEnabled so Starfield immediately restores native combat aim lock
 					// instead of leaving camera stuck in free-orbit with a frozen actor heading!
-					const float camWorldYaw = Wrap2Pi(currentYaw);
-					freeRotX = 0.0f;
-					prevFreeRotX = 0.0f;
-					freeRotEnabled = 0;
-					prevFreeRotEnabled = 0;
-					targetYaw = camWorldYaw;
-					currentYaw = camWorldYaw;
+					DisarmScreenSpaceFreeRotation(tpFreeRot);
+					tpFreeRotModified = true;
 					g_math.Reset();
 				}
 
-				// When transitioning into holstered 360 mode while already in 3rd person (on load, F6 ON,
+				// When transitioning into holstered 360 mode (returning from 1st person, load, F6 ON,
 				// sheathing a weapon, or returning from kPCTransition), seed freeRotX with the current world
-				// camera yaw and mark prevFreeRotEnabled = 1 so ThirdPersonState::Update (0x141e95818) does
-				// not subtract actorHeading and pop the camera.
-				if (activeNow && (!g_wasHolsteredIn3P || freeRotEnabled == 0)) {
-					const float camWorldYaw = Wrap2Pi(currentYaw);
-					freeRotX = WrapPi(camWorldYaw);
-					prevFreeRotX = freeRotX;
-					freeRotEnabled = 1;
-					prevFreeRotEnabled = 1;
-					targetYaw = 0.0f;
-					currentYaw = 0.0f;
-					g_math.Reset();
+				// camera yaw AND set isScreenSpaceFreeRot (+0x28F) = 1 alongside freeRotEnabled/prevFreeRotEnabled = 1:
+				//   - prevFreeRotEnabled = 1 prevents ThirdPersonState::Update (0x141e95818) from subtracting
+				//     actorHeading and popping the camera.
+				//   - isScreenSpaceFreeRot (+0x28F) = 1 prevents ThirdPersonState::SetFreeRotationMode (0x141e9a40c)
+				//     on the next frame from treating world-yaw freeRotX as a relative offset and executing
+				//     player->SetHeading(heading + freeRotX), which doubled heading (~180-deg turnaround when facing South).
+				if (activeNow && (!g_wasHolsteredIn3P || !tpFreeRot.freeRotEnabled || !tpFreeRot.isScreenSpaceFreeRot)) {
+					ArmScreenSpaceFreeRotation(tpFreeRot);
+					tpFreeRotModified = true;
+					if (!g_wasHolsteredIn3P) {
+						g_math.Reset();
+					}
 				}
+				if (tpFreeRotModified) {
+					WriteThirdPersonFreeRot(bytes, tpFreeRot);
+				}
+				preCamWorldYaw = tpFreeRot.ResolveWorldYaw();
 				if (!activeNow && !combatSmoothGateNow) {
 					g_wasSmoothDriving = false;
 				}
@@ -780,9 +789,9 @@ namespace OSF::Locomotion::Movement
 					const float liveCamVy = useAuthCamVel
 						? g_cmdVelY.load(std::memory_order_relaxed)
 						: g_velY.load(std::memory_order_relaxed);
-					const float preCamYaw = g_hasCamWorldYaw.load(std::memory_order_relaxed)
+					const float preCamYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
 						? g_camWorldYaw.load(std::memory_order_relaxed)
-						: Wrap2Pi(currentYaw);
+						: preCamWorldYaw;
 					framingIn.horizontalSpeedMps = std::hypot(liveCamVx, liveCamVy);
 					framingIn.cameraLateralSpeedMps = liveCamVx * std::cos(preCamYaw) - liveCamVy * std::sin(preCamYaw);
 					framingIn.prevWallArmDistM = g_cameraSpring.EasedArmDistanceM();
@@ -875,6 +884,10 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
+			if (inThirdPersonNow && !g_hasCamWorldYaw.load(std::memory_order_relaxed)) {
+				g_camWorldYaw.store(preCamWorldYaw, std::memory_order_relaxed);
+				g_hasCamWorldYaw.store(true, std::memory_order_release);
+			}
 			g_active.store(activeNow, std::memory_order_relaxed);
 			g_combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
 			g_thirdPersonStateDirty.store(inThirdPersonNow, std::memory_order_release);
@@ -911,7 +924,7 @@ namespace OSF::Locomotion::Movement
 			const float postCamWorldYaw = Wrap2Pi(currentYaw);
 			if (inThirdPersonNow) {
 				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
-				g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
+				g_hasCamWorldYaw.store(true, std::memory_order_release);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
 				g_cameraFreeOrbiting.store((freeRotEnabled != 0u) || (postVanityBlend >= 0.01f), std::memory_order_relaxed);
 			}
@@ -1119,7 +1132,9 @@ namespace OSF::Locomotion::Movement
 						const float stepDist = std::hypot(a_dPos[0], a_dPos[1]);
 						const float inputMag = std::hypot(input.moveX, input.moveY);
 						if (inputMag > 0.08f && stepDist > 1e-6f) {
-							const float camWorldYaw = g_camWorldYaw.load(std::memory_order_relaxed);
+							const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
+								? g_camWorldYaw.load(std::memory_order_relaxed)
+								: actorHeading;
 							const float desiredWorldYaw = Wrap2Pi(camWorldYaw + std::atan2(input.moveX, input.moveY));
 							const float headingErr = WrapPi(desiredWorldYaw - actorHeading);
 							if (std::abs(headingErr) > 0.005f) {
@@ -1200,8 +1215,10 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-			const float camWorldYaw = g_camWorldYaw.load(std::memory_order_relaxed);
 			const float actorHeading = Wrap2Pi(player->data.angle.z);
+			const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
+				? g_camWorldYaw.load(std::memory_order_relaxed)
+				: actorHeading;
 			const float measuredVx = g_velX.load(std::memory_order_relaxed);
 			const float measuredVy = g_velY.load(std::memory_order_relaxed);
 			const float inputMag = std::hypot(input.moveX, input.moveY);
@@ -1806,7 +1823,7 @@ namespace OSF::Locomotion::Movement
 
 	bool DirectionalController::TryGetCameraWorldYaw(float& a_outYawRad) const noexcept
 	{
-		if (!g_hasCamWorldYaw.load(std::memory_order_relaxed)) {
+		if (!g_hasCamWorldYaw.load(std::memory_order_acquire)) {
 			return false;
 		}
 		a_outYawRad = g_camWorldYaw.load(std::memory_order_relaxed);

@@ -81,6 +81,66 @@ namespace OSF::Locomotion::Movement
 		};
 	}
 
+	// Mirrors Starfield 1.16.244.0 ThirdPersonState free-rotation / screen-space yaw fields:
+	//   +0x1E4 freeRotX             (relative offset when isScreenSpaceFreeRot==0; world yaw when ==1)
+	//   +0x22C targetYaw
+	//   +0x230 currentYaw
+	//   +0x248 prevFreeRotX
+	//   +0x288 freeRotEnabled
+	//   +0x289 prevFreeRotEnabled
+	//   +0x28F isScreenSpaceFreeRot (checked by ThirdPersonState::SetFreeRotationMode @ 0x141e9a40c;
+	//                                when 0 during a freeRotEnabled 1->0 transition, Starfield assumes
+	//                                freeRotX is a vanilla relative offset and executes
+	//                                player->SetHeading(heading + freeRotX), turning the player around)
+	struct ThirdPersonFreeRotState
+	{
+		float freeRotX = 0.0f;
+		float prevFreeRotX = 0.0f;
+		float targetYaw = 0.0f;
+		float currentYaw = 0.0f;
+		bool  freeRotEnabled = false;
+		bool  prevFreeRotEnabled = false;
+		bool  isScreenSpaceFreeRot = false;
+
+		[[nodiscard]] float ResolveWorldYaw() const noexcept
+		{
+			if (isScreenSpaceFreeRot && freeRotEnabled && std::isfinite(freeRotX)) {
+				return Wrap2Pi(freeRotX);
+			}
+			return std::isfinite(currentYaw) ? Wrap2Pi(currentYaw) : 0.0f;
+		}
+	};
+
+	// Transitions ThirdPersonState cleanly into screen-space 360-degree free-orbit mode.
+	// Always sets isScreenSpaceFreeRot (+0x28F) = true alongside freeRotEnabled = true so Starfield's
+	// ThirdPersonState::SetFreeRotationMode (0x141e9a300) never misinterprets world-yaw freeRotX as a
+	// relative heading delta after returning from 1st person, weapon draw, menus, or F6 toggle.
+	inline void ArmScreenSpaceFreeRotation(ThirdPersonFreeRotState& a_state) noexcept
+	{
+		const float camWorldYaw = a_state.ResolveWorldYaw();
+		a_state.freeRotX = WrapPi(camWorldYaw);
+		a_state.prevFreeRotX = a_state.freeRotX;
+		a_state.freeRotEnabled = true;
+		a_state.prevFreeRotEnabled = true;
+		a_state.isScreenSpaceFreeRot = true;
+		a_state.targetYaw = 0.0f;
+		a_state.currentYaw = 0.0f;
+	}
+
+	// Pop-free handback from screen-space 360-degree mode to vanilla ThirdPersonState ownership
+	// (leaving kThirdPerson for 1st person / dialogue / furniture, weapon draw, F6 OFF, or pause).
+	inline void DisarmScreenSpaceFreeRotation(ThirdPersonFreeRotState& a_state) noexcept
+	{
+		const float camWorldYaw = a_state.ResolveWorldYaw();
+		a_state.freeRotX = 0.0f;
+		a_state.prevFreeRotX = 0.0f;
+		a_state.freeRotEnabled = false;
+		a_state.prevFreeRotEnabled = false;
+		a_state.isScreenSpaceFreeRot = false;
+		a_state.targetYaw = camWorldYaw;
+		a_state.currentYaw = camWorldYaw;
+	}
+
 	// Normalizes Starfield's live SpeedMult ActorValue (base 100.0 = 1.0x; Amp +35 -> 135.0 = 1.35x;
 	// slowed 50.0 -> 0.50x) into a safe locomotion speed multiplier. Also tolerates 1.0-based mods.
 	[[nodiscard]] inline float NormalizeSpeedMult(

@@ -2103,6 +2103,101 @@ namespace
 		auto pJump = guard.Update({ .nowSec = 30.00, .pairedAnim = false, .holdSec = 0.20 });
 		Check(!pJump.fullBodyActionHeld && !pJump.animObjHeld, "Large time jump resets hysteresis timers cleanly");
 	}
+
+	void TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson()
+	{
+		// Exact model of Starfield 1.16.244.0 ThirdPersonState::SetFreeRotationMode (0x141e9a300),
+		// called by PlayerCamera::Update (0x141e8bfec) every frame before ThirdPersonState::Update:
+		// when freeRotEnabled flips 1 -> 0 while isScreenSpaceFreeRot (+0x28F) == 0, Starfield treats
+		// freeRotX as a vanilla relative offset and executes player->SetHeading(heading + freeRotX).
+		auto runEngineSetFreeRotationMode = [](ThirdPersonFreeRotState& tp, float& playerHeading, bool enableFreeRot,
+			bool snapHeading, bool usingScreenSpace, bool isMoving) {
+			const bool desiredFreeRot = enableFreeRot && (!isMoving || usingScreenSpace);
+			if (tp.freeRotEnabled != desiredFreeRot) {
+				if (snapHeading && !tp.isScreenSpaceFreeRot && (isMoving || !enableFreeRot)) {
+					playerHeading = Wrap2Pi(playerHeading + tp.freeRotX);
+				}
+				if (usingScreenSpace) {
+					tp.freeRotX = tp.currentYaw;
+					tp.freeRotEnabled = desiredFreeRot;
+				} else {
+					tp.freeRotX = 0.0f;
+					tp.freeRotEnabled = desiredFreeRot;
+				}
+			}
+			tp.isScreenSpaceFreeRot = usingScreenSpace;
+		};
+
+		// Exact model of ThirdPersonState::UpdateRotation (0x141e99a4a) when freeRotEnabled && usingScreenSpace.
+		auto runEngineUpdateRotation = [](ThirdPersonFreeRotState& tp, bool usingScreenSpace) {
+			if (tp.freeRotEnabled && usingScreenSpace) {
+				tp.targetYaw = tp.freeRotX;
+				tp.currentYaw = Wrap2Pi(tp.freeRotX);
+			}
+		};
+
+		// 1. Reproduce locomotion_20261209_012900.csv (frames 85..88): exiting 1P -> 3P while sprinting
+		//    South at heading = 3.0672 rad (~175.7 deg), plus all 4 cardinal headings.
+		for (const float initialHeading : { 0.0f, 1.5708f, 3.0672f, 4.7124f }) {
+			float playerHeading = initialHeading;
+			// ThirdPersonState::Begin (0x141e94cb0) when bUseScreenSpaceMovement == 0 (disarmed in 1P):
+			// clears +0x28F = 0, sets targetYaw = currentYaw = playerHeading, freeRotEnabled = 0.
+			ThirdPersonFreeRotState tp{};
+			tp.targetYaw = playerHeading;
+			tp.currentYaw = playerHeading;
+			tp.freeRotEnabled = false;
+			tp.prevFreeRotEnabled = false;
+			tp.isScreenSpaceFreeRot = false;
+
+			// Frame 1 of 3P: SetFreeRotationMode runs while bUseScreenSpaceMovement is still 0 (no-op),
+			// then Hook_ThirdPersonUpdate enables screen-space mode and arms free rotation.
+			runEngineSetFreeRotationMode(tp, playerHeading, false, true, false, true);
+			ArmScreenSpaceFreeRotation(tp);
+			Check(tp.freeRotEnabled && tp.prevFreeRotEnabled && tp.isScreenSpaceFreeRot,
+				"ArmScreenSpaceFreeRotation sets +0x288, +0x289, AND +0x28F together");
+			Check(std::abs(WrapPi(tp.ResolveWorldYaw() - initialHeading)) < 1e-4f,
+				"ArmScreenSpaceFreeRotation preserves exact world yaw before UpdateRotation runs");
+			runEngineUpdateRotation(tp, true);
+
+			// Frame 2 of 3P: PlayerCamera::Update calls SetFreeRotationMode(0, 1) BEFORE Hook_ThirdPersonUpdate.
+			// Because +0x28F == 1, Starfield MUST NOT add freeRotX to playerHeading!
+			runEngineSetFreeRotationMode(tp, playerHeading, false, true, true, true);
+			Check(std::abs(WrapPi(playerHeading - initialHeading)) < 1e-4f,
+				"Exiting 1P -> 3P never doubles player heading or turns player around");
+
+			// Steady-state re-arm on Frame 2 preserves exact world yaw.
+			ArmScreenSpaceFreeRotation(tp);
+			runEngineUpdateRotation(tp, true);
+			Check(std::abs(WrapPi(tp.currentYaw - initialHeading)) < 1e-4f,
+				"Steady-state 3P re-arm preserves exact camera world yaw");
+
+			// Weapon draw in 3P: IsUsingScreenSpaceMovement flips to false; +0x28F was 1 so no snap.
+			runEngineSetFreeRotationMode(tp, playerHeading, false, true, false, true);
+			Check(std::abs(WrapPi(playerHeading - initialHeading)) < 1e-4f,
+				"Drawing weapon in 3P after 1P exit never snaps player heading");
+			DisarmScreenSpaceFreeRotation(tp);
+			Check(!tp.freeRotEnabled && !tp.prevFreeRotEnabled && !tp.isScreenSpaceFreeRot &&
+			      tp.freeRotX == 0.0f && std::abs(WrapPi(tp.currentYaw - initialHeading)) < 1e-4f,
+				"DisarmScreenSpaceFreeRotation clears +0x28F and hands back exact camera world yaw");
+		}
+
+		// 2. If ThirdPersonState::Begin already took its screen-space branch (+0x28F=1, freeRotEnabled=1,
+		//    freeRotX=heading, currentYaw=0.0f), ArmScreenSpaceFreeRotation must keep freeRotX (not 0.0f!).
+		{
+			ThirdPersonFreeRotState tp{};
+			tp.freeRotX = 3.0672f;
+			tp.freeRotEnabled = true;
+			tp.isScreenSpaceFreeRot = true;
+			tp.targetYaw = 0.0f;
+			tp.currentYaw = 0.0f;
+			ArmScreenSpaceFreeRotation(tp);
+			Check(std::abs(WrapPi(tp.freeRotX - 3.0672f)) < 1e-4f,
+				"ArmScreenSpaceFreeRotation preserves world yaw when Begin already zeroed currentYaw");
+			DisarmScreenSpaceFreeRotation(tp);
+			Check(std::abs(WrapPi(tp.currentYaw - 3.0672f)) < 1e-4f && !tp.isScreenSpaceFreeRot,
+				"DisarmScreenSpaceFreeRotation resolves freeRotX world yaw cleanly");
+		}
+	}
 }
 
 int main()
@@ -2125,6 +2220,7 @@ int main()
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();
 	TestInteractionYieldHysteresis();
+	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}
