@@ -279,6 +279,7 @@ namespace OSF::Locomotion::Animation
 		AdditiveLeanAndLookController  leanAndLook;
 		ContextualGazeController       contextualGaze;
 		double                         lastLedgeProbeSec = -1.0;
+		float                          lastLedgeProbeHeading = 0.0f;
 		LedgeProbeSample               cachedLedgeSample{};
 		GroundedBodyDynamicsController groundedDynamics;
 		AerialBodyDynamicsController   aerialDynamics;
@@ -2637,6 +2638,7 @@ namespace OSF::Locomotion::Animation
 					                         !a_combatMode && !a_lowerBodyOnly &&
 					                         !leaseYieldHeadNeck &&
 					                         !a_airStep.isAirbornePose &&
+					                         !a_ctx.isScannerOpen &&
 					                         !curInteractYield.animObjHeld &&
 					                         !curInteractYield.powerCastHeld;
 					const bool ledgeProbeEligible = gazeEnabled &&
@@ -2646,11 +2648,15 @@ namespace OSF::Locomotion::Animation
 					                                a_ctx.hasPreRoot &&
 					                                a_ctx.terrainProbeAllowed &&
 					                                a_ctx.player;
+					const bool ledgeHeadingTurned =
+						lastLedgeProbeSec >= 0.0 &&
+						std::abs(Math::WrapPi(postVisualHeading - lastLedgeProbeHeading)) > 0.26f;
 					if (!ledgeProbeEligible) {
 						cachedLedgeSample = {};
 						lastLedgeProbeSec = -1.0;
-					} else if (lastLedgeProbeSec < 0.0 || (a_ctx.nowSec - lastLedgeProbeSec) >= 0.25) {
+					} else if (lastLedgeProbeSec < 0.0 || ledgeHeadingTurned || (a_ctx.nowSec - lastLedgeProbeSec) >= 0.25) {
 						lastLedgeProbeSec = a_ctx.nowSec;
+						lastLedgeProbeHeading = postVisualHeading;
 						if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
 							const float capArr[3]{ a_ctx.preRoot.pos.x, a_ctx.preRoot.pos.y, a_ctx.preRoot.pos.z };
 							const LedgeProbeRays rays = ContextualGazeController::BuildLedgeProbeRays(

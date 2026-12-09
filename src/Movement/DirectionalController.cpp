@@ -277,7 +277,7 @@ namespace OSF::Locomotion::Movement
 		std::mutex                 g_gazePoiLock;
 		Animation::GazePoiSnapshot g_gazePoiSnapshot{};
 		std::uint32_t              g_gazePoiGen = 0u;
-		double                     g_lastGazeProbeSec = -1.0;  // main-thread only (Hook_ThirdPersonUpdate)
+		double                     g_lastGazeProbeSec = -1.0;  // protected by g_gazePoiLock
 
 		std::mutex             g_stateLock;
 		std::uint32_t          g_cachedFeelVersion = 0;
@@ -610,8 +610,8 @@ namespace OSF::Locomotion::Movement
 				g_gazePoiSnapshot = {};
 				if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
 				g_gazePoiSnapshot.generation = g_gazePoiGen;
+				g_lastGazeProbeSec = -1.0;
 			}
-			g_lastGazeProbeSec = -1.0;
 
 			std::scoped_lock l{ g_stateLock };
 			g_math.Reset();
@@ -824,23 +824,24 @@ namespace OSF::Locomotion::Movement
 		//   - TESObjectREFR::IsTalking slot 0x68 (+0x340), IsDead slot 0x10D (+0x868)
 		void ProbeNearbyGazePoisMainThread(RE::PlayerCharacter* a_player, double a_nowSec, bool a_eligible) noexcept
 		{
+			constexpr double kGazeProbeIntervalSec = 0.16;  // ~6.25 Hz
 			if (!a_eligible || !a_player) {
-				if (g_lastGazeProbeSec >= 0.0) {
+				std::scoped_lock gl{ g_gazePoiLock };
+				if (g_lastGazeProbeSec >= 0.0 || g_gazePoiSnapshot.count > 0u) {
 					g_lastGazeProbeSec = -1.0;
-					std::scoped_lock gl{ g_gazePoiLock };
-					if (g_gazePoiSnapshot.count > 0u) {
-						g_gazePoiSnapshot = {};
-						if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
-						g_gazePoiSnapshot.generation = g_gazePoiGen;
-					}
+					g_gazePoiSnapshot = {};
+					if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
+					g_gazePoiSnapshot.generation = g_gazePoiGen;
 				}
 				return;
 			}
-			constexpr double kGazeProbeIntervalSec = 0.16;  // ~6.25 Hz
-			if (g_lastGazeProbeSec >= 0.0 && (a_nowSec - g_lastGazeProbeSec) < kGazeProbeIntervalSec) {
-				return;
+			{
+				std::scoped_lock gl{ g_gazePoiLock };
+				if (g_lastGazeProbeSec >= 0.0 && (a_nowSec - g_lastGazeProbeSec) < kGazeProbeIntervalSec) {
+					return;
+				}
+				g_lastGazeProbeSec = a_nowSec;
 			}
-			g_lastGazeProbeSec = a_nowSec;
 
 			auto* pl = RE::ProcessLists::GetSingleton();
 			static const auto kExpectedProcessListsVtbl =
@@ -854,7 +855,11 @@ namespace OSF::Locomotion::Movement
 			bestScore.fill(-1e9f);
 
 			const auto pPos = a_player->GetPosition();
+			const float playerHeading = WrapPi(a_player->GetAngleZ());
+			constexpr float kFrontPreFilterRad = 115.0f * (3.14159265f / 180.0f);
+			constexpr float kRadToDeg = 180.0f / 3.14159265f;
 			if (std::isfinite(pPos.x) && std::isfinite(pPos.y) && std::isfinite(pPos.z) &&
+			    std::isfinite(playerHeading) &&
 			    pl->highActorHandles.data() && !pl->highActorHandles.empty()) {
 				const std::uint32_t maxScan = std::min<std::uint32_t>(pl->highActorHandles.size(), 256u);
 				for (std::uint32_t i = 0u; i < maxScan; ++i) {
@@ -877,6 +882,11 @@ namespace OSF::Locomotion::Movement
 					const float distSq = dx * dx + dy * dy + dz * dz;
 					if (distSq > (6.5f * 6.5f) || distSq < (0.25f * 0.25f)) continue;
 
+					// Pre-filter actors well behind the player (+-115 deg margin absorbs OffsetRootBone yaw lag)
+					// so crowd NPCs behind our back never displace speaking NPCs in front of our eyes.
+					const float absYawRad = std::abs(WrapPi(std::atan2(dx, dy) - playerHeading));
+					if (absYawRad > kFrontPreFilterRad) continue;
+
 					if (actor->IsDead()) continue;
 
 					const bool isCompanion = actor->boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate);
@@ -884,7 +894,10 @@ namespace OSF::Locomotion::Movement
 					if (!isTalking && !isCompanion) continue;  // never track silent random crowd NPCs
 
 					const float dist = std::sqrt(distSq);
-					const float score = (isTalking ? 100.0f : 35.0f) + (isTalking && isCompanion ? 12.0f : 0.0f) - 6.0f * dist;
+					const float score = (isTalking ? 100.0f : 35.0f) +
+					                    (isTalking && isCompanion ? 12.0f : 0.0f) -
+					                    6.0f * dist -
+					                    0.18f * (absYawRad * kRadToDeg);
 
 					// Find insertion slot among top 4 candidates.
 					std::size_t slot = snap.count;
@@ -1029,7 +1042,7 @@ namespace OSF::Locomotion::Movement
 			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
 			const bool gazeProbeEligible =
 				player && inThirdPersonNow && !paused && holstered && !weaponDrawn &&
-				!isSittingOrSleeping && !osfScene && contextualGazeEnabled && enabledNow;
+				!isSittingOrSleeping && !osfScene && !scannerOpen && contextualGazeEnabled && enabledNow;
 			ProbeNearbyGazePoisMainThread(player, nowSec, gazeProbeEligible);
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = enabledNow,
@@ -2232,9 +2245,10 @@ namespace OSF::Locomotion::Movement
 		{
 			std::scoped_lock gl{ g_gazePoiLock };
 			g_gazePoiSnapshot = {};
-			g_gazePoiSnapshot.generation = ++g_gazePoiGen;
+			if (++g_gazePoiGen == 0u) ++g_gazePoiGen;
+			g_gazePoiSnapshot.generation = g_gazePoiGen;
+			g_lastGazeProbeSec = -1.0;
 		}
-		g_lastGazeProbeSec = -1.0;
 		std::scoped_lock l{ g_stateLock };
 		if (g_wasScreenSpaceApplied) {
 			WriteScreenSpaceSetting(false);

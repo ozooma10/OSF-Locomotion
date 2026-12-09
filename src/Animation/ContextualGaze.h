@@ -228,6 +228,8 @@ namespace OSF::Locomotion::Animation
 			_hasPrevCam = false;
 			_prevCamYaw = 0.0f;
 			_prevCamPitch = 0.0f;
+			_smoothedCamYawRate = 0.0f;
+			_smoothedCamPitchRate = 0.0f;
 			_mouseQuietTimer = 0.0f;
 			_lastSnapshotGen = 0u;
 			_snapshotAgeSec = 0.0f;
@@ -270,11 +272,22 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Detect active mouse look (player camera intent always takes immediate priority).
+			// Lightly EMA-filter angular rates (~28 ms) so single-frame high-FPS camera spring
+			// micro-jitter never falsely latches _mouseQuietTimer, while fast flicks (>2 deg/frame)
+			// or sustained mouse pans cancel POI gaze immediately.
 			bool mousePanningNow = false;
 			if (_hasPrevCam && dt > 1e-4f && std::isfinite(a_in.camWorldYaw) && std::isfinite(a_in.camPitchRad)) {
-				const float yawRate = std::abs(Math::WrapPi(a_in.camWorldYaw - _prevCamYaw)) / dt;
-				const float pitchRate = std::abs(a_in.camPitchRad - _prevCamPitch) / dt;
-				if (yawRate > a_cfg.mousePanYawRateRadS || pitchRate > a_cfg.mousePanPitchRateRadS) {
+				const float dYaw = std::abs(Math::WrapPi(a_in.camWorldYaw - _prevCamYaw));
+				const float dPitch = std::abs(a_in.camPitchRad - _prevCamPitch);
+				const float rawYawRate = std::min(dYaw / dt, 15.0f);
+				const float rawPitchRate = std::min(dPitch / dt, 15.0f);
+				const float rateAlpha = Math::ExpAlpha(dt, 0.028f);
+				_smoothedCamYawRate += (rawYawRate - _smoothedCamYawRate) * rateAlpha;
+				_smoothedCamPitchRate += (rawPitchRate - _smoothedCamPitchRate) * rateAlpha;
+				constexpr float kInstantFlickRad = 0.035f;  // ~2.0 deg single-frame flick
+				if (_smoothedCamYawRate > a_cfg.mousePanYawRateRadS ||
+				    _smoothedCamPitchRate > a_cfg.mousePanPitchRateRadS ||
+				    dYaw > kInstantFlickRad || dPitch > kInstantFlickRad) {
 					mousePanningNow = true;
 					_mouseQuietTimer = a_cfg.mousePanCooldownSec;
 				}
@@ -325,7 +338,7 @@ namespace OSF::Locomotion::Animation
 				_ledgeConfirmSec = 0.0f;
 
 				const bool fastCancel = !a_in.enabled || a_in.yieldHeadNeck || a_in.weaponDrawnOrLowered ||
-				                        mousePanningNow || a_in.speedXY > a_cfg.maxActiveSpeedMps;
+				                        mousePanningNow || frontOrbitBlocked || a_in.speedXY > a_cfg.maxActiveSpeedMps;
 				const float hl = fastCancel ? a_cfg.fastCancelHalfLifeSec : a_cfg.blendOutHalfLifeSec;
 				_blendWeight += (0.0f - _blendWeight) * Math::ExpAlpha(dt, hl);
 				if (_blendWeight < 1e-3f) {
@@ -648,6 +661,8 @@ namespace OSF::Locomotion::Animation
 		bool          _hasPrevCam = false;
 		float         _prevCamYaw = 0.0f;
 		float         _prevCamPitch = 0.0f;
+		float         _smoothedCamYawRate = 0.0f;
+		float         _smoothedCamPitchRate = 0.0f;
 		float         _mouseQuietTimer = 0.0f;
 		std::uint32_t _lastSnapshotGen = 0u;
 		float         _snapshotAgeSec = 0.0f;

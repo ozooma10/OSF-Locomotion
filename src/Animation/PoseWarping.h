@@ -1230,6 +1230,10 @@ namespace OSF::Locomotion::Animation
 			if (!IsReady() || a_comOzzIndex < 0 || static_cast<std::size_t>(a_comOzzIndex) >= a_ioPose.size()) {
 				return;
 			}
+			if (!std::isfinite(a_torsoYawDeg) || !std::isfinite(a_torsoPitchDeg) ||
+			    !std::isfinite(a_headYawDeg) || !std::isfinite(a_headPitchDeg)) {
+				return;
+			}
 			const float wAll = std::clamp(a_weight, 0.0f, 1.0f);
 			if (wAll < 1e-4f ||
 			    (std::abs(a_torsoYawDeg) < 0.05f && std::abs(a_torsoPitchDeg) < 0.05f &&

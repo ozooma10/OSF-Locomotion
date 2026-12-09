@@ -2374,7 +2374,8 @@ namespace
 			Check(!out.active && out.kind == GazePoiKind::kNone,
 				"Silent crowd NPCs, behind-back speakers, and other-floor actors are all ignored");
 
-			// Valid speaking NPC, then active mouse pan immediately yields!
+			// Valid speaking NPC, then verify 1-frame 120 FPS camera micro-jitter (0.2 deg) does NOT
+			// falsely suppress POI gaze, while genuine mouse pan cancels immediately!
 			snap.count = 1u;
 			snap.candidates[0] = { 0x5004u, { 1.6f, 2.0f, 1.56f }, true, false, true };
 			for (int i = 0; i < 40; ++i) {
@@ -2382,6 +2383,12 @@ namespace
 				out = gaze.Update(in, snap, dt, cfg);
 			}
 			Check(out.active && out.blendWeight > 0.70f, "Valid front-cone speaker acquired with fresh snapshot");
+
+			// Inject a 1-frame 0.004 rad (0.23 deg) camera micro-tick at 120 FPS (dt=1/120 -> raw 0.48 rad/s):
+			in.camWorldYaw += 0.004f;
+			out = gaze.Update(in, snap, 1.0f / 120.0f, cfg);
+			Check(out.active && out.kind == GazePoiKind::kSpeakingNpc && out.blendWeight > 0.70f,
+				"Single-frame 120 FPS camera spring micro-jitter does not falsely suppress POI gaze");
 
 			// Pan mouse right at 1.5 rad/s (> 0.45 rad/s threshold) -> rapid blend-out!
 			for (int i = 0; i < 18; ++i) {
