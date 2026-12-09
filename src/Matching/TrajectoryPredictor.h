@@ -37,6 +37,9 @@ namespace OSF::Locomotion::Matching
 		bool  inReversal = false;
 		// UE 5.8 Trj_CirclingTime: true during sustained continuous tight circling (suppresses false pivots).
 		bool  isCircling = false;
+		// Sustained continuous curve direction (-1 left, +1 right, 0 none) held >= 0.20s at >= 0.65 rad/s
+		// (gates curved _Arc_ loops cleanly without triggering on 100ms A/D micro-taps or ramp-up chatter!).
+		std::int8_t sustainedCurveDir = 0;
 		// UE 5.8 IsMoving (hysteresis-filtered movement intent: suppresses accidental 1-2 frame micro-taps from Idle).
 		bool  isMoving = false;
 		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
@@ -110,6 +113,8 @@ namespace OSF::Locomotion::Matching
 			_sharpCutPeakRad = 0.0f;
 			_circlingTimeSec = 0.0f;
 			_circlingSign = 0.0f;
+			_curveHoldSec = 0.0f;
+			_curveHoldSign = 0;
 			_wasStationaryIdle = false;
 			_moveInputHeldSec = 0.0f;
 			_smoothedHeadingYawRateCw = 0.0f;
@@ -270,8 +275,10 @@ namespace OSF::Locomotion::Matching
 			const Sample pastCirc = SamplePast(a_timeSec - 0.12);
 			const double circDt = a_timeSec - pastCirc.t;
 			const float recentAngVelCw = (circDt > 0.03)
-				? (Math::WrapPi(a_headingRad - pastCirc.heading) / static_cast<float>(circDt))
+				? std::clamp(Math::WrapPi(a_headingRad - pastCirc.heading) / static_cast<float>(circDt), -8.0f, 8.0f)
 				: 0.0f;
+			const float headYawAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.050f) : 1.0f;
+			_smoothedHeadingYawRateCw += (recentAngVelCw - _smoothedHeadingYawRateCw) * headYawAlpha;
 			if (isMoving && _speedXY > 1.20f && !a_inReversalHint && std::abs(recentAngVelCw) >= 1.80f) {
 				const float cSign = (recentAngVelCw >= 0.0f) ? 1.0f : -1.0f;
 				if (_circlingSign == cSign) {
@@ -287,6 +294,26 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 			const bool isCircling = (_circlingTimeSec >= 0.26f);
+
+			// Sustained curve direction latch for curved-arc locomotion loops (Walk_Arc / Run_Arc):
+			// requires turning consistently in one direction (>= 0.65 rad/s for >= 0.20s, releasing < 0.28 rad/s).
+			if (isMoving && _speedXY > 0.85f && !a_inReversalHint && std::abs(_smoothedHeadingYawRateCw) >= 0.65f) {
+				const std::int8_t cDir = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
+				if (_curveHoldSign == cDir) {
+					_curveHoldSec = std::min(2.0f, _curveHoldSec + frameDt);
+				} else {
+					_curveHoldSign = cDir;
+					_curveHoldSec = frameDt;
+				}
+			} else if (isMoving && _curveHoldSign != 0 &&
+			           (_smoothedHeadingYawRateCw * static_cast<float>(_curveHoldSign)) >= 0.28f &&
+			           _curveHoldSec >= 0.20f) {
+				// Hysteresis hold while curve eases gently down from 0.65 -> 0.28 rad/s.
+			} else {
+				_curveHoldSec = 0.0f;
+				_curveHoldSign = 0;
+			}
+			const std::int8_t sustainedCurveDir = (_curveHoldSec >= 0.20f) ? _curveHoldSign : 0;
 
 			const float minRevSpd = (a_isCrouching || a_walkMode) ? 1.20f : 2.30f;
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
@@ -369,7 +396,9 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
 			a_ioQuery.isCircling = isCircling;
+			a_ioQuery.sustainedCurveDir = sustainedCurveDir;
 			a_ioQuery.isMoving = isMoving;
+			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			_wasReversing = reversingNow;
 		}
@@ -1044,6 +1073,8 @@ namespace OSF::Locomotion::Matching
 		float                         _sharpCutPeakRad = 0.0f;
 		float                         _circlingTimeSec = 0.0f;
 		float                         _circlingSign = 0.0f;
+		float                         _curveHoldSec = 0.0f;
+		std::int8_t                   _curveHoldSign = 0;
 		bool                          _wasStationaryIdle = false;
 		float                         _moveInputHeldSec = 0.0f;
 		float                         _smoothedHeadingYawRateCw = 0.0f;

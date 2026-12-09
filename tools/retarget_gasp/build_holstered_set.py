@@ -222,6 +222,20 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Walk.uasset", False),
     ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Run.uasset", False),
     ("Slide/M_Relaxed_Slide_FootOut_Out_Moving_Sprint.uasset", False),
+
+    # Curved-Arc Locomotion Loops (12 clips — continuous banked turning loops for Walk, Run, & Sprint curves!)
+    ("Walk/M_Neutral_Walk_Arc_F_Wide_L.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Wide_R.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Tight_L.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Tight_R.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Small_L.uasset", True),
+    ("Walk/M_Neutral_Walk_Arc_F_Small_R.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Wide_L.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Wide_R.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Tight_L.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Tight_R.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Small_L.uasset", True),
+    ("Run/M_Neutral_Run_Arc_Small_R.uasset", True),
 ]
 
 # UE 5.8 GASP AAT_RotationOffsetMeshSpace additive lean pose sets (BS_Relaxed_{Walk,Run}_Leans).

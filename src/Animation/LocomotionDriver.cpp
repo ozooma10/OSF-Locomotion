@@ -2091,6 +2091,9 @@ namespace OSF::Locomotion::Animation
 					leanWeight *= 0.35f;
 				} else if (a_airStep.isLandingPose) {
 					leanWeight *= 0.35f;
+				} else if (activeClip.isArcLoop) {
+					// Curved-arc mocap loops already bake inward curve bank; add subtle 40% speed-coupled lean.
+					leanWeight *= 0.40f;
 				} else if (activeClip.isTurn) {
 					const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
 					const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
@@ -2591,10 +2594,14 @@ namespace OSF::Locomotion::Animation
 		_impl->currentClip = -1;
 		_impl->loaded.store(true, std::memory_order_release);
 
-		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks, {} jump/fall/land, {} slides], {} frames, {} joints)",
+		std::size_t arcLoopCount = 0;
+		for (const auto& c : hDb.clips) {
+			if (c.isArcLoop) ++arcLoopCount;
+		}
+		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks, {} jump/fall/land, {} slides, {} curved arcs], {} frames, {} joints)",
 			a_mmdbPath.string(), hDb.clips.size(), _impl->idleBreak.BreakClipCount(),
 			_impl->holsteredBank.airborne.JumpClipCount(), _impl->holsteredBank.slide.SlideClipCount(),
-			hDb.frames.size(), numJoints);
+			arcLoopCount, hDb.frames.size(), numJoints);
 		return true;
 	}
 

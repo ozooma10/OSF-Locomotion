@@ -425,7 +425,7 @@ namespace OSF::Locomotion::Matching
 			if (wantsWalk && (a_clip.gait == ClipGait::kRunLoop || a_clip.gait == ClipGait::kRunStart || a_clip.gait == ClipGait::kRunTurn)) {
 				return false;
 			}
-			if (wantsSprint && a_clip.gait == ClipGait::kRunLoop) {
+			if (wantsSprint && a_clip.gait == ClipGait::kRunLoop && !a_clip.isArcLoop) {
 				return false;
 			}
 
@@ -456,6 +456,29 @@ namespace OSF::Locomotion::Matching
 					? (slowGaitLoop ? 0.45f : (sprintLoop ? 1.35f : 1.15f))
 					: (slowGaitLoop ? 0.80f : (sprintLoop ? 2.10f : 1.85f));
 				if (a_q.smoothedSpeedXY < minLoopSpeed) {
+					return false;
+				}
+			}
+
+			// 4d. Curved-Arc Locomotion Loops (M_Neutral_{Walk,Run}_Arc_*_{L,R}):
+			//     - Only active while genuinely carving a sustained left/right curve on flat ground
+			//       (sustainedCurveDir held >= 0.20s in one direction -> zero 100ms A/D tap flicker and
+			//       zero Wide->Tight->Small ramp-up hops, while excluding crouch, slopes, reversals & pivots).
+			//     - M_Neutral_Run_Arc_* (5.11..5.86 m/s) serves BOTH Run and Sprint curves seamlessly.
+			if (a_clip.isArcLoop) {
+				if (!activelyMoving || a_q.isCrouching || a_q.inReversal || sharpCut90 || sharpRev180 ||
+				    a_q.slopeState != 0 || a_q.turnAngleRad >= 0.75f) {
+					return false;
+				}
+				if (wantsSprint && a_q.actualSpeedXY < 4.20f) {
+					return false;
+				}
+				if (a_clip.arcDir == 0 || a_q.sustainedCurveDir != a_clip.arcDir) {
+					return false;
+				}
+				const float predDirX = a_q.trajDirXY[2][0];
+				const float minPred = a_isCurrentClip ? -0.04f : 0.08f;
+				if ((predDirX * static_cast<float>(a_clip.arcDir)) < minPred) {
 					return false;
 				}
 			}
@@ -1014,7 +1037,7 @@ namespace OSF::Locomotion::Matching
 			bool                 a_isCurrentClip = false,
 			std::uint32_t        a_curFrame = 0) noexcept
 		{
-			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isSlide || a_clip.isTurn) {
+			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isSlide || a_clip.isArcLoop || a_clip.isTurn) {
 				return false;
 			}
 			if (a_clip.isCrouch != a_q.isCrouching) {

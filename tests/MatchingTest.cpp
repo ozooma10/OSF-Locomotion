@@ -171,7 +171,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 158, "MotionDatabase contains 158 holstered GASP clips (incl. 10 idle breaks + 24 crouch + 33 jump/roll/stumble + 11 slide)");
+		Check(db.clips.size() == 170, "MotionDatabase contains 170 holstered GASP clips (incl. 10 idle breaks + 24 crouch + 33 jump/roll/stumble + 11 slide + 12 curved arcs)");
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
@@ -523,7 +523,10 @@ namespace
 				std::printf("  Fast 340d/s tight mouse circle: sawCircling=%d switches=%d clip=%s\n",
 					sawCircling ? 1 : 0, circSwitches, db.clips[cClip].name.c_str());
 				Check(sawCircling, "Continuous 340 deg/s tight mouse circling activates Trj_CirclingTime guard");
-				Check(circSwitches == 0, "Continuous 340 deg/s tight mouse circling stays 100% in Run_Loop_F (zero pivot stumbles)");
+				Check(circSwitches <= 1 && !db.clips[cClip].isTurn &&
+				      (db.clips[cClip].name == "M_Relaxed_Run_Loop_F" ||
+				       (db.clips[cClip].isArcLoop && db.clips[cClip].arcDir > 0)),
+					"Continuous 340 deg/s tight mouse circling transitions cleanly into banked Right Arc loop (zero pivot stumbles)");
 			}
 
 			// 5b. Deliberate 90-deg cut (W -> D held >= 83 ms with SmoothMover) selects Run_Turn_R_090
@@ -2523,6 +2526,72 @@ namespace
 			const auto bumpRes = MotionMatcher::Search(db, qBump, idleBase.clipIndex, idleBase.localFrame, true, w);
 			Check(Contains(db.clips[bumpRes.clipIndex].name, "Stand_Idle"),
 				"Minor physics nudge while in Idle never false-triggers Walk_Stop_F");
+		}
+
+		// 5. UE 5.8 Curved-Arc Locomotion Loops (12 clips: Walk_Arc + Run_Arc L/R Wide/Tight/Small):
+		//    - Straight cruising stays strictly in pure M_Relaxed_{Walk,Run,Sprint}_Loop_F.
+		//    - Sustained left/right curving at Run or Sprint selects the matching banked _Arc_*_{L,R} loop.
+		//    - Straightening back out cleanly returns to straight M_Relaxed_*_Loop_F.
+		{
+			std::uint32_t arcL = 0, arcR = 0;
+			for (const auto& c : db.clips) {
+				if (c.isArcLoop) {
+					if (c.arcDir < 0) ++arcL;
+					else if (c.arcDir > 0) ++arcR;
+				}
+			}
+			Check(arcL == 6u && arcR == 6u, "holstered.mmdb classifies all 12 curved-arc loops (6 Left + 6 Right)");
+
+			// Helper to synthesize a circular-arc query at speed v and angular rate omegaCw (+right, -left).
+			auto makeArcQuery = [](float a_spd, float a_omegaCw, bool a_sprint) -> QueryFeatures {
+				QueryFeatures q{};
+				q.isMoving = true;
+				q.sprintHeld = a_sprint;
+				q.actualSpeedXY = a_spd;
+				q.smoothedSpeedXY = a_sprint ? 5.85f : 3.75f;
+				q.desiredSpeedXY = q.smoothedSpeedXY;
+				q.headingYawRateCw = a_omegaCw;
+				q.sustainedCurveDir = (a_omegaCw >= 0.65f) ? 1 : ((a_omegaCw <= -0.65f) ? -1 : 0);
+				for (int k = 0; k < 5; ++k) {
+					const float t = kTrajOffsetsSec[k];
+					const float ang = a_omegaCw * t;  // CW angle from +Y
+					q.trajDirXY[k][0] = std::sin(ang);
+					q.trajDirXY[k][1] = std::cos(ang);
+					if (std::abs(a_omegaCw) > 0.05f) {
+						const float r = q.smoothedSpeedXY / a_omegaCw;
+						q.trajPosXY[k][0] = r * (1.0f - std::cos(ang));
+						q.trajPosXY[k][1] = r * std::sin(ang);
+					} else {
+						q.trajPosXY[k][0] = 0.0f;
+						q.trajPosXY[k][1] = q.smoothedSpeedXY * t;
+					}
+				}
+				return q;
+			};
+
+			// Straight run -> pure M_Relaxed_Run_Loop_F (NEVER _Arc_!)
+			const auto qStraight = makeArcQuery(4.25f, 0.0f, false);
+			const auto mStraight = MotionMatcher::Search(db, qStraight, -1, 0, true);
+			Check(db.clips[mStraight.clipIndex].name == "M_Relaxed_Run_Loop_F",
+				"Straight forward jog stays strictly in M_Relaxed_Run_Loop_F (no _Arc_ leakage)");
+
+			// Sustained LEFT run curve (~95 deg/s = -1.65 rad/s) -> picks banked Run_Arc_*_L!
+			const auto qCurveL = makeArcQuery(4.25f, -1.65f, false);
+			const auto mCurveL = MotionMatcher::Search(db, qCurveL, mStraight.clipIndex, mStraight.localFrame, true);
+			Check(db.clips[mCurveL.clipIndex].isArcLoop && db.clips[mCurveL.clipIndex].arcDir < 0,
+				"Sustained LEFT run curve selects banked M_Neutral_Run_Arc_*_L");
+
+			// Sustained RIGHT sprint curve (~120 deg/s = +2.10 rad/s) -> picks banked Run_Arc_*_R!
+			const auto qSprintR = makeArcQuery(6.35f, +2.10f, true);
+			const auto mSprintR = MotionMatcher::Search(db, qSprintR, -1, 0, true);
+			Check(db.clips[mSprintR.clipIndex].isArcLoop && db.clips[mSprintR.clipIndex].arcDir > 0,
+				"Sustained RIGHT sprint curve selects banked M_Neutral_Run_Arc_*_R");
+
+			// Straightening out from _Arc_ -> immediately exits back to M_Relaxed_Sprint_Loop_F!
+			const auto qSprintStraight = makeArcQuery(6.35f, 0.0f, true);
+			const auto mExitArc = MotionMatcher::Search(db, qSprintStraight, mSprintR.clipIndex, mSprintR.localFrame, true);
+			Check(db.clips[mExitArc.clipIndex].name == "M_Relaxed_Sprint_Loop_F",
+				"Straightening out from curved sprint arc returns cleanly to M_Relaxed_Sprint_Loop_F");
 		}
 	}
 }

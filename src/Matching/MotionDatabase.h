@@ -126,6 +126,7 @@ namespace OSF::Locomotion::Matching
 		bool          isCrouch = false;
 		bool          isJump = false;
 		bool          isSlide = false;
+		bool          isArcLoop = false;
 		JumpClipKind  jumpKind = JumpClipKind::kNone;
 		SlideClipKind slideKind = SlideClipKind::kNone;
 		// Target gait for Jump Start/Off/Land clips: 0=Stand, 1=Walk, 2=Run, 3=Sprint.
@@ -141,6 +142,8 @@ namespace OSF::Locomotion::Matching
 		std::int8_t   slopeDir = 0;
 		// Turn direction for moving Turn clips: -1 = left (_L_), +1 = right (_R_), 0 = non-turn.
 		std::int8_t   turnDir = 0;
+		// Curved-arc loop direction (_Arc_*_L / _R): -1 = left, +1 = right, 0 = straight.
+		std::int8_t   arcDir = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
 		// Precomputed braking-apex local frame (minimum rootSpeedXY in central plant window).
 		std::uint32_t apexFrame = 0;
@@ -442,6 +445,14 @@ namespace OSF::Locomotion::Matching
 					e.slopeDir = 1;
 				} else if (e.name.find("_Slope_down_") != std::string::npos) {
 					e.slopeDir = -1;
+				}
+				e.isArcLoop = !isSpecialState && (e.name.find("_Arc_") != std::string::npos);
+				if (e.isArcLoop) {
+					if (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0) {
+						e.arcDir = -1;
+					} else if (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_R") == 0) {
+						e.arcDir = 1;
+					}
 				}
 				if (e.isTurn || e.isStandTurn) {
 					if (e.name.find("_L_") != std::string::npos ||
