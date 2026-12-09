@@ -599,23 +599,29 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
 			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
 
-		// 6. DirectionalMovement INI parsing & preservation across preset toggles.
+		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles.
 		FeelProfile dirCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nDirectionalMovement = false\n",
-			dirCustom), "ParseIniText accepts DirectionalMovement key");
+			"[General]\nPreset = Smooth\nDirectionalMovement = false\nLoweredWeapon360 = false\n",
+			dirCustom), "ParseIniText accepts DirectionalMovement and LoweredWeapon360 keys");
 		Check(!dirCustom.enableDirectional,
 			"INI DirectionalMovement=false parses cleanly");
+		Check(!dirCustom.enableLoweredWeapon360,
+			"INI LoweredWeapon360=false parses cleanly");
 
 		rt.SetDirectionalEnabled(false);
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
 			"RuntimeConfig::SetDirectionalEnabled propagates via version bump");
+		rt.SetLoweredWeapon360Enabled(false);
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableLoweredWeapon360,
+			"RuntimeConfig::SetLoweredWeapon360Enabled propagates via version bump");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
-			"Toggling Smooth <-> Responsive preserves the 360 movement switch");
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360,
+			"Toggling Smooth <-> Responsive preserves 360 movement and LoweredWeapon360 switches");
 		rt.SetDirectionalEnabled(true);
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional,
-			"RuntimeConfig::SnapshotIfChanged observes live 360 movement switch");
+		rt.SetLoweredWeapon360Enabled(true);
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360,
+			"RuntimeConfig::SnapshotIfChanged observes live 360 movement & LoweredWeapon360 switches");
 		rt.SetPreset(FeelPreset::kSmooth);
 	}
 
@@ -1279,6 +1285,231 @@ namespace
 				"Moving capsule speed >= 1.25 m/s leaves vanillaAngVelZ untouched");
 		}
 	}
+
+	void TestWeaponLoweredFree360Exploration()
+	{
+		using namespace OSF::Locomotion::Input;
+
+		// 1. DirectionalGate accepts loweredWeapon360 in 3P only when enabled & unpaused.
+		{
+			const auto lowered3P = EvaluateDirectionalGate({
+				.enabled = true,
+				.inThirdPersonState = true,
+				.holstered = false,
+				.loweredWeapon360 = true,
+				.paused = false,
+				.osfScenePlaying = false,
+			});
+			Check(lowered3P.wantsScreenSpaceSetting && lowered3P.active,
+				"EvaluateDirectionalGate activates 360 mode for loweredWeapon360 in 3rd person");
+
+			const auto lowered1P = EvaluateDirectionalGate({
+				.enabled = true,
+				.inThirdPersonState = false,
+				.holstered = false,
+				.loweredWeapon360 = true,
+				.paused = false,
+				.osfScenePlaying = false,
+			});
+			Check(!lowered1P.wantsScreenSpaceSetting && !lowered1P.active,
+				"EvaluateDirectionalGate disarms loweredWeapon360 outside 3rd person (1st person)");
+
+			const auto loweredOff = EvaluateDirectionalGate({
+				.enabled = false,
+				.inThirdPersonState = true,
+				.holstered = false,
+				.loweredWeapon360 = true,
+				.paused = false,
+				.osfScenePlaying = false,
+			});
+			Check(!loweredOff.wantsScreenSpaceSetting && !loweredOff.active,
+				"EvaluateDirectionalGate respects DirectionalMovement=false even if loweredWeapon360 is set");
+		}
+
+		// 2. WeaponDrawnMotionPolicy bank selection truth table.
+		{
+			Check(ResolveWeaponDrawnMotionPolicy(true, true, false, true, true) == WeaponDrawnMotionPolicy::kLowered360LowerBody,
+				"Lowered-weapon 360 active selects kLowered360LowerBody (holsteredBank legs)");
+			Check(ResolveWeaponDrawnMotionPolicy(true, true, false, true, false) == WeaponDrawnMotionPolicy::kLowered360LowerBody,
+				"Lowered-weapon 360 uses holsteredBank even when optional combatBank is absent");
+			Check(ResolveWeaponDrawnMotionPolicy(true, true, true, true, true) == WeaponDrawnMotionPolicy::kCombatStrafeLowerBody,
+				"Aimed Starborn Power cast forces 8-way combat strafe even when lowered360 is active");
+			Check(ResolveWeaponDrawnMotionPolicy(true, false, false, true, true) == WeaponDrawnMotionPolicy::kCombatStrafeLowerBody,
+				"Raised weapon or LoweredWeapon360=false selects 8-way kCombatStrafeLowerBody");
+			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, true) == WeaponDrawnMotionPolicy::kYield,
+				"CombatLocomotion=false yields drawn legs to vanilla even while lowered360 is active");
+		}
+
+		// 3. LoweredWeapon360Controller full lifecycle:
+		//    drawing -> raised -> lowered confirmation -> active 360 -> 0-frame fire/aim/melee/throw snap-out
+		//    -> 450ms anti-flicker tap latch -> re-lower -> sheathing continuity -> clean holster.
+		{
+			LoweredWeapon360Controller ctrl;
+			auto makeBase = [](double t) {
+				LoweredWeapon360Controller::Input in{};
+				in.nowSec = t;
+				in.featureEnabled = true;
+				in.inThirdPerson = true;
+				in.weaponState = 3u;
+				in.isWeaponLowered = true;
+				return in;
+			};
+
+			// Weapon drawing (weaponState == 2): NEVER activates lowered-360 even if isWeaponLowered==true.
+			auto drawIn = makeBase(1.00);
+			drawIn.weaponState = 2u;
+			auto rDraw = ctrl.Update(drawIn);
+			Check(!rDraw.active && !rDraw.justSnappedToCombat && !rDraw.combatSnapAlignActive,
+				"Weapon drawing (weaponState==2) never enters Lowered-Weapon 360");
+
+			// Raised weapon (weaponState == 3, isWeaponLowered == false): stays in 8-way combat strafe.
+			auto raisedIn = makeBase(1.05);
+			raisedIn.isWeaponLowered = false;
+			auto rRaised = ctrl.Update(raisedIn);
+			Check(!rRaised.active && !rRaised.justSnappedToCombat,
+				"Raised weapon stays in 8-way combat strafe");
+
+			// Lowered weapon confirmation window (80ms): brief 40ms dip must NOT chatter into 360.
+			auto rLow0 = ctrl.Update(makeBase(2.00));
+			auto rLow1 = ctrl.Update(makeBase(2.04));
+			Check(!rLow0.active && !rLow1.active,
+				"LoweredWeapon360Controller waits through 80ms confirmation window before entering 360");
+
+			auto rLow2 = ctrl.Update(makeBase(2.09));
+			Check(rLow2.active && !rLow2.justSnappedToCombat && !rLow2.combatSnapAlignActive,
+				"Continuous lowered posture enters Lowered-Weapon Free-360 cleanly after 80ms");
+
+			// Quick 1-frame LMB fire tap: 0-frame snap-out + arms snapAlign + holds 450ms anti-flicker latch!
+			auto fireTap = makeBase(2.50);
+			fireTap.attackHeld = true;
+			auto rFire = ctrl.Update(fireTap);
+			Check(!rFire.active && rFire.justSnappedToCombat && rFire.combatSnapAlignActive && rFire.combatRaiseHeld,
+				"Fire input snaps out of Lowered-Weapon 360 on frame 0 and arms crosshair snap alignment");
+
+			// Frame after release (before Havok graph updates iSyncRelaxedReadyAlert): MUST NOT flicker back!
+			auto rAfterTap1 = ctrl.Update(makeBase(2.55));
+			auto rAfterTap2 = ctrl.Update(makeBase(2.85));
+			Check(!rAfterTap1.active && rAfterTap1.combatRaiseHeld && !rAfterTap2.active && rAfterTap2.combatRaiseHeld,
+				"Quick fire tap latch keeps 8-way combat strafe locked for 450ms with zero 360 flicker");
+
+			// Early alignment notification disarms moving snap alignment immediately.
+			ctrl.NotifySnapAligned();
+			auto rAligned = ctrl.Update(makeBase(2.90));
+			Check(!rAligned.combatSnapAlignActive,
+				"NotifySnapAligned disarms moving crosshair snap-alignment immediately once aligned");
+
+			// After 450ms latch expires + 80ms lowered confirmation, re-enters Lowered-360 smoothly.
+			auto rRe0 = ctrl.Update(makeBase(2.96));
+			auto rRe1 = ctrl.Update(makeBase(3.05));
+			Check(!rRe0.active && rRe1.active,
+				"Re-enters Lowered-Weapon Free-360 smoothly once raise latch expires and lowered posture holds");
+
+			// Test every instant snap-out trigger from active Lowered-360:
+			auto verifyInstantSnap = [&](const char* a_label, auto&& a_mutate) {
+				// Re-enter active state cleanly.
+				ctrl.Reset();
+				(void)ctrl.Update(makeBase(10.00));
+				const auto entered = ctrl.Update(makeBase(10.10));
+				Check(entered.active, a_label);
+				auto trig = makeBase(10.20);
+				a_mutate(trig);
+				const auto snapped = ctrl.Update(trig);
+				Check(!snapped.active && snapped.justSnappedToCombat && snapped.combatSnapAlignActive, a_label);
+			};
+			verifyInstantSnap("RMB/LT Aim snaps out of Lowered-360 on frame 0", [](auto& i) { i.aimHeld = true; });
+			verifyInstantSnap("Native ADS (middleHigh+0x518 / tp+0x290) snaps out on frame 0", [](auto& i) { i.isAimingNative = true; });
+			verifyInstantSnap("Melee/Bash input snaps out on frame 0", [](auto& i) { i.meleeHeld = true; });
+			verifyInstantSnap("AltAttack/Grenade input snaps out on frame 0", [](auto& i) { i.altAttackHeld = true; });
+			verifyInstantSnap("1-frame combat tap pulse (recentCombatInput) snaps out on frame 0", [](auto& i) { i.recentCombatInput = true; });
+			verifyInstantSnap("AnimGraph combat event (Sighted/Reload/Fire) snaps out on frame 0", [](auto& i) { i.combatEventActive = true; });
+			verifyInstantSnap("Weapon raised (isWeaponLowered=false) snaps out on frame 0", [](auto& i) { i.isWeaponLowered = false; });
+			verifyInstantSnap("Cover/Slide/Zero-G/Swim/Ladder special state exits Lowered-360 on frame 0", [](auto& i) { i.blockedBySpecialState = true; });
+			verifyInstantSnap("Aimed Starborn Power cast exits Lowered-360 on frame 0", [](auto& i) { i.powerTargetAim = true; });
+
+			// Sheathing (weaponState 3 -> 4 -> 5 -> 0) stays continuous in 360 even if Havok clears
+			// isWeaponLowered mid-holster, and holsters cleanly WITHOUT a spurious combat snap!
+			ctrl.Reset();
+			(void)ctrl.Update(makeBase(20.00));
+			Check(ctrl.Update(makeBase(20.10)).active, "Active lowered-360 before sheathing");
+			auto sh4 = makeBase(20.20); sh4.weaponState = 4u; sh4.isWeaponLowered = false;
+			auto sh5 = makeBase(20.30); sh5.weaponState = 5u; sh5.isWeaponLowered = false;
+			auto hol0 = makeBase(20.50); hol0.weaponState = 0u; hol0.isWeaponLowered = false;
+			Check(ctrl.Update(sh4).active && ctrl.Update(sh5).active,
+				"Sheathing a lowered weapon (weaponState 4/5) stays seamlessly in 360 even if isWeaponLowered drops mid-holster");
+			const auto rHol = ctrl.Update(hol0);
+			Check(!rHol.active && !rHol.justSnappedToCombat && !rHol.combatSnapAlignActive,
+				"Completing holster (weaponState==0) clears Lowered-360 cleanly with zero spurious combat snap");
+
+			// Raised combat -> sheathing must NOT flicker into Lowered-360 mid-sheathe, and
+			// firing/aiming mid-sheathe from Lowered-360 still snaps immediately to combat.
+			ctrl.Reset();
+			auto shRaised = makeBase(21.00); shRaised.weaponState = 4u; shRaised.isWeaponLowered = true;
+			(void)ctrl.Update(shRaised);
+			shRaised.nowSec = 21.20;
+			Check(!ctrl.Update(shRaised).active,
+				"Sheathing from raised combat never flickers into Lowered-360 mid-sheathe");
+
+			ctrl.Reset();
+			(void)ctrl.Update(makeBase(22.00));
+			Check(ctrl.Update(makeBase(22.10)).active, "Active lowered-360 before mid-sheathe combat cancel");
+			auto shCancel = makeBase(22.20); shCancel.weaponState = 4u; shCancel.isWeaponLowered = false; shCancel.aimHeld = true;
+			const auto rCancel = ctrl.Update(shCancel);
+			Check(!rCancel.active && rCancel.justSnappedToCombat && rCancel.combatSnapAlignActive,
+				"Aiming/firing mid-sheathe cancels Lowered-360 on frame 0 and snaps to combat");
+		}
+
+		// 4. Moving crosshair snap-alignment after exiting Lowered-360 while running toward camera (180 deg off-axis):
+		{
+			constexpr float dt = 1.0f / 60.0f;
+			const float camYaw = 0.0f;
+			float heading = kPi;  // Facing South (running toward camera)
+			bool overshot = false;
+			float prevAbsErr = std::abs(WrapPi(camYaw - heading));
+			for (int i = 0; i < 24; ++i) {  // 400ms
+				const float w = ComputeCombatStationaryAimAngVel(
+					camYaw, heading, /*a_vanillaAngVelZ=*/0.0f, dt,
+					/*a_isAimingOrDrawing=*/true, /*a_isFreeOrbiting=*/false,
+					/*a_inputMag=*/1.0f, /*a_speedMps=*/4.25f,
+					/*a_allowMovingSnap=*/true, /*a_maxCatchUpRateRadS=*/12.0f);
+				Check(std::abs(w) <= 12.001f, "Moving combat snap catch-up respects 12 rad/s cap");
+				heading = Wrap2Pi(heading + w * dt);
+				const float absErr = std::abs(WrapPi(camYaw - heading));
+				if (absErr > prevAbsErr + 1e-4f) overshot = true;
+				prevAbsErr = absErr;
+			}
+			Check(!overshot, "Moving 180-deg Lowered-360 -> Combat snap converges monotonically with zero overshoot");
+			Check(std::abs(WrapPi(camYaw - heading)) < 0.06f,
+				"Moving 180-deg Lowered-360 -> Combat snap aligns character onto crosshair within 400ms");
+		}
+
+		// 5. ControlMap combat input defaults & separation from movement-change notifications.
+		{
+			const auto defs = ActionBindingTable::MakeDefaults();
+			Check(defs.MatchButton(BindingDevice::kMouse, 0u) == ActionBit(Action::kPrimaryAttack),
+				"Default Mouse LMB (0) maps to PrimaryAttack");
+			Check(defs.MatchButton(BindingDevice::kMouse, 1u) == ActionBit(Action::kSecondaryAttack),
+				"Default Mouse RMB (1) maps to SecondaryAttack");
+			Check(defs.MatchButton(BindingDevice::kKeyboard, 0x56u) == ActionBit(Action::kMelee),
+				"Default Keyboard V (0x56) maps to Melee");
+			Check(defs.MatchButton(BindingDevice::kKeyboard, 0x47u) == ActionBit(Action::kAltAttack),
+				"Default Keyboard G (0x47) maps to AltAttack");
+			Check(defs.MatchButton(BindingDevice::kGamepad, 0x000Au) == ActionBit(Action::kPrimaryAttack),
+				"Default Gamepad RT (0x000A) maps to PrimaryAttack");
+			Check(defs.MatchButton(BindingDevice::kGamepad, 0x0009u) == ActionBit(Action::kSecondaryAttack),
+				"Default Gamepad LT (0x0009) maps to SecondaryAttack");
+			Check(defs.MatchButton(BindingDevice::kGamepad, 0x0080u) == ActionBit(Action::kMelee),
+				"Default Gamepad RThumb (0x0080) maps to Melee");
+			Check(defs.MatchButton(BindingDevice::kGamepad, 0x0200u) == ActionBit(Action::kAltAttack),
+				"Default Gamepad RB (0x0200) maps to AltAttack");
+
+			HeldActionTracker tracker;
+			Check(!tracker.Update(BindingDevice::kMouse, 1u, ActionBit(Action::kSecondaryAttack), true),
+				"Pressing SecondaryAttack (Aim) updates held state without falsely marking WASD moveChanged");
+			Check(tracker.IsHeld(Action::kSecondaryAttack), "SecondaryAttack reports held while pressed");
+			(void)tracker.Update(BindingDevice::kMouse, 1u, ActionBit(Action::kSecondaryAttack), false);
+			Check(!tracker.IsHeld(Action::kSecondaryAttack), "Releasing SecondaryAttack clears held state cleanly");
+		}
+	}
 }
 
 int main()
@@ -1299,6 +1530,7 @@ int main()
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	TestCombatStationaryAimHeadingCatchUp();
+	TestWeaponLoweredFree360Exploration();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}
