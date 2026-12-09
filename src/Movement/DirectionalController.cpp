@@ -234,6 +234,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_committedTurnSign{ 0.0f };
+		std::atomic<float> g_activeTurnSign{ 0.0f };
 		std::atomic<float> g_liveSpeedScale{ 1.0f };
 		std::atomic<float> g_desiredTargetSpeed{ -1.0f };
 		std::atomic<float> g_velX{ 0.0f };
@@ -802,6 +803,7 @@ namespace OSF::Locomotion::Movement
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+				g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
 				g_walkMode.store(false, std::memory_order_relaxed);
 				g_sprinting.store(false, std::memory_order_relaxed);
@@ -814,6 +816,7 @@ namespace OSF::Locomotion::Movement
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+				g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 			}
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
@@ -1293,10 +1296,12 @@ namespace OSF::Locomotion::Movement
 				g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
 				g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
 				g_committedTurnSign.store(smoothOut.committedTurnSign, std::memory_order_relaxed);
+				g_activeTurnSign.store(smoothOut.activeTurnSign, std::memory_order_relaxed);
 			} else {
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+				g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 			}
 		}
 	}
@@ -1550,6 +1555,11 @@ namespace OSF::Locomotion::Movement
 		return g_committedTurnSign.load(std::memory_order_relaxed);
 	}
 
+	float DirectionalController::ActiveTurnSign() const noexcept
+	{
+		return g_activeTurnSign.load(std::memory_order_relaxed);
+	}
+
 	bool DirectionalController::IsWalkMode() const noexcept
 	{
 		return g_walkMode.load(std::memory_order_relaxed);
@@ -1786,6 +1796,7 @@ namespace OSF::Locomotion::Movement
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+		g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 		g_liveSpeedScale.store(1.0f, std::memory_order_relaxed);
 		g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);

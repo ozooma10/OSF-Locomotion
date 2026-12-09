@@ -1279,12 +1279,16 @@ namespace OSF::Locomotion::Animation
 			const bool isMovingRisingEdge = hasMoveIntent && !prevIsMoving;
 			prevIsMoving = hasMoveIntent;
 
+			const bool curValid = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size());
+			const Matching::ClipEntry* curClipPtr = curValid ? &db.clips[static_cast<std::size_t>(currentClip)] : nullptr;
+			const bool curIsTurn180 = curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180;
+
 			bool stopReady = false;
 			const double stopDebounceSec = a_combatMode ? 0.035 : static_cast<double>(a_feelCfg.stopDebounceSec);
 			if (!hasMoveIntent && a_moveMag <= 0.08f) {
 				if (zeroInputSinceSec < 0.0) {
 					zeroInputSinceSec = a_ctx.nowSec;
-					if (a_query.actualSpeedXY > 0.85f) {
+					if (a_query.actualSpeedXY > 0.25f || curIsTurn180) {
 						stopDebouncePending = true;
 					}
 				}
@@ -1311,8 +1315,6 @@ namespace OSF::Locomotion::Animation
 				prevWalkMode = false;
 			}
 
-			const bool curValid = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size());
-			const Matching::ClipEntry* curClipPtr = curValid ? &db.clips[static_cast<std::size_t>(currentClip)] : nullptr;
 			const bool curIsIdleLoop = curClipPtr &&
 			                           (curClipPtr->gait == Matching::ClipGait::kIdle) &&
 			                           curClipPtr->isLoop && !curClipPtr->isIdleBreak;
@@ -1322,7 +1324,6 @@ namespace OSF::Locomotion::Animation
 				(curClipPtr->gait == Matching::ClipGait::kIdle ||
 				 curClipPtr->gait == Matching::ClipGait::kStandTurn ||
 				 curIsStanceTrans);
-			const bool curIsTurn180 = curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180;
 
 			std::uint32_t curTurn180LockEnd = 0u;
 			if (curIsTurn180) {
@@ -1454,8 +1455,11 @@ namespace OSF::Locomotion::Animation
 				// Idle launches and moving >1.35 m/s 180-deg reversals at 0 ms response!
 				const bool minStartHoldClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= 0.11);
 				const bool lowSpeedStart = curClipPtr && curClipPtr->isStart && (a_query.smoothedSpeedXY < 1.35f);
+				const bool sameDirRefaceStart = curClipPtr && curClipPtr->isStart && curClipPtr->turnDir != 0 &&
+				                                (a_query.capsuleTurnDir == 0 || curClipPtr->turnDir == a_query.capsuleTurnDir) &&
+				                                curLocalFrame < 14;
 				const bool allowInputForce = curIsIdleOrStand ||
-				                             (effectiveReversal && !curCommittedTurn180 &&
+				                             (effectiveReversal && !curCommittedTurn180 && !sameDirRefaceStart &&
 				                              (!lowSpeedStart || minStartHoldClear));
 				forceImmediateSwitch =
 					entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
@@ -1498,7 +1502,6 @@ namespace OSF::Locomotion::Animation
 							/*a_forceImmediateSwitch=*/forceImmediateSwitch);
 
 					if (entering || match.switched) {
-						const bool wasIdle = !entering && curIsIdleOrStand;
 						const bool wasIdleBreak = !entering && curIsIdleBreak;
 						const bool wasStanceTrans = !entering && curIsStanceTrans;
 						currentClip = static_cast<std::int32_t>(match.clipIndex);
@@ -1528,7 +1531,7 @@ namespace OSF::Locomotion::Animation
 							blendDur = 0.17f;
 						} else if (nextClip.isStop || nextClip.isMicroStep || nextClip.isTurn) {
 							blendDur = 0.14f;
-						} else if (nextClip.isTransition || (wasIdle && nextClip.isStart)) {
+						} else if (nextClip.isTransition || nextClip.isStart) {
 							blendDur = 0.16f;
 						} else if (forceImmediateSwitch) {
 							blendDur = a_combatMode ? 0.16f : 0.20f;
@@ -1540,9 +1543,16 @@ namespace OSF::Locomotion::Animation
 							blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
 						}
 						const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
-						const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
-						const float minPlayRate = std::clamp(baseMinRate * std::min(1.0f, a_query.speedScale), 0.45f, baseMinRate);
-						const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_query.speedScale), 1.18f, 1.48f);
+						float entryVelDot = 1.0f;
+						if (!a_combatMode && nextClip.isStart && hasMoveIntent) {
+							const float tVx = trajectory.SmoothedVelX();
+							const float tVy = trajectory.SmoothedVelY();
+							const float tSpd = Math::FastHypot(tVx, tVy);
+							if (tSpd > 0.25f) {
+								const float desYaw = Math::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY));
+								entryVelDot = std::clamp((tVx * std::sin(desYaw) + tVy * std::cos(desYaw)) / tSpd, -1.0f, 1.0f);
+							}
+						}
 						const float standTurnUrgency = std::max(
 							std::abs(a_query.camYawRateCw) / 2.20f,
 							std::abs(a_query.camErrCw) / 1.40f);
@@ -1550,8 +1560,9 @@ namespace OSF::Locomotion::Animation
 							? std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f)
 							: ((nextClip.isTurn && nextClip.isTurn180)
 								? 1.0f
-								: Matching::MotionMatcher::ComputePlayRate(
-									a_query.actualSpeedXY, entryMf.rootSpeedXY, minPlayRate, maxPlayRate));
+								: Matching::MotionMatcher::ComputeGroundedPlayRate(
+									a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
+									a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -1758,9 +1769,18 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+			float primaryYawRateCcw = 0.0f;
+			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
+				if (slotFeat[slotIdx].sampled && slots[slotIdx].isPrimary) {
+					primaryYawRateCcw = slotFeat[slotIdx].yawRateCcw;
+					break;
+				}
+			}
+
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotFeat[slotIdx].sampled) continue;
 				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
+				const bool isFadingOut = !slots[slotIdx].isPrimary;
 				const bool useTurnRate = slots[slotIdx].isPrimary && phaseMatchActive;
 				float slotTargetRate = 1.0f;
 				float slotSmoothHalfLife = 0.080f;
@@ -1786,11 +1806,12 @@ namespace OSF::Locomotion::Animation
 					slotTargetRate = a_out.turnMatch.playRate;
 					slotSmoothHalfLife = 0.045f;
 				} else {
-					const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
-					const float minPlayRate = std::clamp(baseMinRate * std::min(1.0f, a_query.speedScale), 0.45f, baseMinRate);
-					const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_query.speedScale), 1.18f, 1.48f);
-					slotTargetRate = Matching::MotionMatcher::ComputePlayRate(
-						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, minPlayRate, maxPlayRate);
+					slotTargetRate = Matching::MotionMatcher::ComputeGroundedPlayRate(
+						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,
+						a_combatMode, sc.isStart, sc.isLoop, hasMoveInput, velDotDesired, isFadingOut);
+					if (isFadingOut && slotTargetRate < slots[slotIdx].playRate) {
+						slotSmoothHalfLife = 0.035f;
+					}
 				}
 				blendStack.UpdateSlotPlayRate(slotIdx, slotTargetRate, a_dt, slotSmoothHalfLife);
 				if (slots[slotIdx].isPrimary) {
@@ -1801,7 +1822,20 @@ namespace OSF::Locomotion::Animation
 					? a_out.turnMatch.yawScale
 					: ((slots[slotIdx].isPrimary && activeClip.isStandTurn) ? standTurnYawScale : 1.0f);
 				a_out.effectiveRootSpeed += slotFeat[slotIdx].rootSpeed * slots[slotIdx].playRate * w;
-				a_out.effectiveYawRateCcw += slotFeat[slotIdx].yawRateCcw * yawScale * slots[slotIdx].playRate * w;
+				// Never let a fading-out opposite-direction clip (e.g. outgoing Run_Turn_R_180 or
+				// Reface_Start_180_R) inject stale opposite-sign root yaw into OffsetRootBone after
+				// switching into a new direction or straight loop!
+				float slotYawCcw = slotFeat[slotIdx].yawRateCcw * yawScale * slots[slotIdx].playRate;
+				if (!a_combatMode && isFadingOut && std::abs(slotYawCcw) > 0.10f) {
+					const bool opposesCapsule = (a_query.capsuleTurnDir != 0) &&
+					                            ((-slotYawCcw) * static_cast<float>(a_query.capsuleTurnDir) < 0.0f);
+					const bool opposesPrimary = (std::abs(primaryYawRateCcw) > 0.35f) &&
+					                            (slotYawCcw * primaryYawRateCcw < 0.0f);
+					if (opposesCapsule || opposesPrimary) {
+						slotYawCcw = 0.0f;
+					}
+				}
+				a_out.effectiveYawRateCcw += slotYawCcw * w;
 			}
 			if (featureWeightSum > 1e-4f) {
 				const float invW = 1.0f / featureWeightSum;
@@ -1971,8 +2005,8 @@ namespace OSF::Locomotion::Animation
 				mode = DriveMode::kActive;
 				inertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
 			} else {
-				if (switchedClip && (forceImmediateSwitch || activeClip.isTurn || activeClip.isPivot ||
-				                     activeClip.isBoxCut || activeClip.isStandTurn ||
+				if (switchedClip && (forceImmediateSwitch || activeClip.isTurn || activeClip.isStart ||
+				                     activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 				                     activeClip.gait == Matching::ClipGait::kIdle)) {
 					footLock.SoftReleasePins();
 				}
@@ -2278,6 +2312,7 @@ namespace OSF::Locomotion::Animation
 				FootLockController::Config ikCfg{};
 				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
+				ikCfg.minAnkleFloorZ = (activeClip.slopeDir == 0) ? 0.095f : 0.0f;
 				if (isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 				    (a_airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
 					ikCfg.minStrideScale = 1.0f;
@@ -3104,6 +3139,7 @@ namespace OSF::Locomotion::Animation
 
 			const bool inReversalPivot = !combatMode && dirCtrl.InReversalPivot();
 			const float committedTurnSign = !combatMode ? dirCtrl.CommittedTurnSign() : 0.0f;
+			const float activeTurnSign = !combatMode ? dirCtrl.ActiveTurnSign() : 0.0f;
 			const bool walkMode = dirCtrl.IsWalkMode();
 			const float liveSpeedScale = feelCfg.scaleWithNativeSpeed ? dirCtrl.LiveSpeedScale() : 1.0f;
 			const float desiredPhysSpeed = dirCtrl.DesiredTargetSpeedMps();
@@ -3140,7 +3176,7 @@ namespace OSF::Locomotion::Animation
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
 					inReversalPivot, a_ctx.isSneaking, committedTurnSign,
 					authMotion.hasVelocity, authMotion.velX, authMotion.velY,
-					liveSpeedScale, desiredPhysSpeed);
+					liveSpeedScale, desiredPhysSpeed, activeTurnSign);
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 

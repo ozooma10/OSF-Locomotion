@@ -274,9 +274,10 @@ namespace OSF::Locomotion::Animation
 			float releaseThreshold = 0.42f;      // prompt unpin on push-off before swing lift
 			float liftUnlockHeightZ = 0.175f;    // immediately release pin once animated ankle lifts into swing
 			float lockAcquireRate = 18.0f;       // smooth ~55ms C1 lock-in on plant (no sharp knee snap)
-			float lockReleaseHalfLife = 0.045f;  // smooth actor-local release decay when slow/idle
-			float runReleaseHalfLife = 0.034f;   // crisp actor-local release decay during running push-off (zero swing rubber-band!)
-			float maxHorizontalDriftM = 0.22f;   // tether limit before smooth release (keeps pins solid without over-stretch)
+			float lockReleaseHalfLife = 0.045f;      // smooth actor-local release decay when slow/idle
+			float runReleaseHalfLife = 0.034f;       // crisp actor-local release decay during running push-off (zero swing rubber-band!)
+			float groundedTetherHalfLife = 0.075f;   // gentle floor ease-off when a still-planted foot breaks tether (prevents 4 m/s slingshot)
+			float maxHorizontalDriftM = 0.25f;       // tether limit before smooth release (keeps pins solid without over-stretch)
 			float maxReachFraction = 1.015f;     // allow natural heel-strike/standing reach while releasing before hyper-extension
 			float maxPelvisDropM = 0.035f;       // subtle flat-ground pelvis dip so locked stance legs keep a soft athletic bend
 			float maxTerrainPelvisDropM = 0.28f; // pelvis drop budget for stairs, curbs, and steep uneven terrain
@@ -286,7 +287,8 @@ namespace OSF::Locomotion::Animation
 			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 			bool  isSlopeClip = false;           // true for GASP Slope_up/down loops (replaces baked ramp Z instead of double-adding)
-			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane
+			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
+			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
 		};
 
 		struct DebugState
@@ -311,15 +313,18 @@ namespace OSF::Locomotion::Animation
 			_hasStrideDir = false;
 		}
 
-		// Releases active ground locks smoothly (e.g. on clip switch) and blocks mid-stance
-		// re-pinning until either the foot lifts or the pin finishes blending back to FK.
+		// Releases active ground locks smoothly (e.g. on clip switch) so the old clip's world pin
+		// decays cleanly to FK and the incoming clip's planted foot can acquire a fresh world pin
+		// once the release settles (instead of staying locked out until the next swing lift!).
 		void SoftReleasePins() noexcept
 		{
 			for (auto& f : _feet) {
 				if (f.locked || f.weight > 0.02f) {
 					f.softReleasePending = true;
-					f.awaitingLift = true;
 				}
+				// A clip switch starts a fresh stance phase: never carry a stale tether-break
+				// awaitingLift lockout from the previous clip into the incoming clip's planted foot!
+				f.awaitingLift = false;
 			}
 		}
 
@@ -638,12 +643,12 @@ namespace OSF::Locomotion::Animation
 			applyTerrainToTarget(0, fkL, a_contactL, targetL, shouldSolveL, effTerrainDeltaL, proxL, ankleTiltQL, hasTiltL);
 			applyTerrainToTarget(1, fkR, a_contactR, targetR, shouldSolveR, effTerrainDeltaR, proxR, ankleTiltQR, hasTiltR);
 
-			// 3b. Grounded landing ankle floor-clearance guard: prevents Jump -> Land crossfades from
-			//     ever dragging a low ankle below Starfield's floor plane (kSfAnkleZ = 0.1154m).
-			if (a_cfg.clampAnkleFloor) {
-				constexpr float kMinGroundedAnkleZ = 0.108f;
-				const float minZL = kMinGroundedAnkleZ + _feet[0].terrainZ;
-				const float minZR = kMinGroundedAnkleZ + _feet[1].terrainZ;
+			// 3b. Grounded ankle floor-clearance guard: prevents Jump -> Land and rapid multi-clip
+			//     SLERP crossfades from dragging a low ankle below Starfield's floor plane.
+			const float minFloorZ = a_cfg.clampAnkleFloor ? 0.108f : a_cfg.minAnkleFloorZ;
+			if (minFloorZ > 0.0f) {
+				const float minZL = minFloorZ + _feet[0].terrainZ;
+				const float minZR = minFloorZ + _feet[1].terrainZ;
 				if (targetL.z < minZL) {
 					targetL.z = minZL;
 					shouldSolveL = true;
@@ -780,10 +785,17 @@ namespace OSF::Locomotion::Animation
 			a_outEffWeight = 0.0f;
 			a_outShouldSolve = false;
 
-			// Ground-weighted horizontal Stride Warping: only adjusts feet near the floor (footZ < 0.20 m)
-			// so high mid-air heel-kick swing legs are NEVER pulled backward or straightened by 2-bone IK!
+			// Ground-weighted horizontal Stride Warping: keeps normal-speed mid-air swing legs pure
+			// bent-knee GASP FK, while extending horizontal compression smoothly into the swing arc
+			// during heavy low-speed mismatch (back-and-forth spam / wall-blocked) so legs don't kick
+			// full 4 m/s running strides in place and yank inward at floor contact!
 			const float groundProximity = std::clamp((0.20f - a_fk.footPos.z) / 0.10f, 0.0f, 1.0f);
-			const float effStrideDelta = a_strideWarpActive ? ((_strideScale - 1.0f) * groundProximity) : 0.0f;
+			float strideWeight = groundProximity;
+			if (_strideScale < 1.0f) {
+				const float swingCompress = (1.0f - Math::Smoothstep(0.50f, 0.88f, _strideScale)) * 0.75f;
+				strideWeight = std::max(groundProximity, swingCompress);
+			}
+			const float effStrideDelta = a_strideWarpActive ? ((_strideScale - 1.0f) * strideWeight) : 0.0f;
 			RigMath::Vec3 baseLocal = a_fk.footPos;
 			if (std::abs(effStrideDelta) > 0.008f) {
 				const float dx = a_fk.footPos.x - a_fk.hipsPos.x;
@@ -831,6 +843,10 @@ namespace OSF::Locomotion::Animation
 					0.0f,
 				};
 				st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
+				if (!st.hasReleaseOffset) {
+					st.releaseLocalOffset = {};
+					st.weight = 0.0f;
+				}
 				st.locked = false;
 				st.hasWorldPin = false;
 				st.softReleasePending = false;
@@ -864,9 +880,9 @@ namespace OSF::Locomotion::Animation
 				const float legReach = a_fk.upperLen + a_fk.lowerLen;
 				const float maxReach = legReach * a_cfg.maxReachFraction;
 
-				if (st.softReleasePending || errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach) {
+				if (errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach) {
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/true);
-				} else if (lifted || maxLockW < 0.05f) {
+				} else if (st.softReleasePending || lifted || maxLockW < 0.05f) {
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/false);
 				} else {
 					if (st.weight < maxLockW) {
@@ -882,14 +898,19 @@ namespace OSF::Locomotion::Animation
 			st.softReleasePending = false;
 
 			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame!
-			const float halfLife = (a_actualSpeedMps > 0.80f) ? a_cfg.runReleaseHalfLife : a_cfg.lockReleaseHalfLife;
+			// When a still-planted foot breaks its tether (!lifted && awaitingLift), ease off gently
+			// along the ground instead of slingshotting 25 cm forward at 4 m/s; switch immediately to
+			// crisp swing decay the instant the foot lifts.
+			const float halfLife = (!lifted && st.awaitingLift)
+				? a_cfg.groundedTetherHalfLife
+				: ((a_actualSpeedMps > 0.80f) ? a_cfg.runReleaseHalfLife : a_cfg.lockReleaseHalfLife);
 			const float decay = Math::ExpDecay(a_dt, halfLife);
 			st.weight *= decay;
 			if (st.hasReleaseOffset) {
 				st.releaseLocalOffset.x *= decay;
 				st.releaseLocalOffset.y *= decay;
 				st.releaseLocalOffset.z = 0.0f;
-				if (RigMath::LengthXY(st.releaseLocalOffset) < 0.002f || st.weight < 0.005f) {
+				if (RigMath::LengthXY(st.releaseLocalOffset) < 0.004f || st.weight < 0.005f) {
 					st.releaseLocalOffset = {};
 					st.hasReleaseOffset = false;
 					st.weight = 0.0f;

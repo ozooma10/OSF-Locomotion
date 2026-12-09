@@ -1619,6 +1619,109 @@ namespace
 						Check(stopIdleErrL < 0.002f && stopIdleErrR < 0.002f,
 							"Stop->Idle settles cleanly to exact GASP Idle feet instead of retaining Stop_F pins");
 					}
+
+					// 5. Clip-switch SoftReleasePins re-acquire, low-speed swing stride compression, & grounded floor clamp
+					//    (regressions for locomotion_20261208_233301.csv back-and-forth spamming & skating):
+					{
+						// (a) Clip switch SoftReleasePins() during moving stance: old pin decays smoothly and the
+						//     incoming clip's continuously-planted foot (contact=1.0) MUST re-acquire a fresh pin
+						//     within ~8 frames instead of skating unlocked for the entire stance!
+						FootLockController ctrlSw;
+						Transform awSw{};
+						for (int s = 0; s < 5; ++s) {
+							auto p = basePose;
+							awSw.pos = { 0.0f, 0.025f * static_cast<float>(s), 0.0f };
+							(void)ctrlSw.Apply(p, left, right, awSw, 1.0f, 0.0f, 1.5f, 1.5f, dt);
+						}
+						ctrlSw.SoftReleasePins();
+						bool reacquired = false;
+						int reacquireFrame = -1;
+						for (int s = 0; s < 12; ++s) {
+							auto p = basePose;
+							awSw.pos.y += 0.025f;
+							const auto dbgSw = ctrlSw.Apply(p, left, right, awSw, 1.0f, 0.0f, 1.5f, 1.5f, dt);
+							if (dbgSw.lockedL) {
+								reacquired = true;
+								reacquireFrame = s;
+								break;
+							}
+						}
+						std::printf("  SoftReleasePins moving re-acquire: reacquired=%d frame=%d\n",
+							reacquired ? 1 : 0, reacquireFrame);
+						Check(reacquired && reacquireFrame <= 9,
+							"SoftReleasePins allows incoming clip's planted foot to re-acquire a fresh world pin smoothly");
+
+						// (b) Low-speed swing-arc stride compression: when actualSpeed (0.20 m/s) << clipSpeed (2.50 m/s),
+						//     a lifted mid-air swing foot (z > 0.25m, y = -0.45m) MUST compress horizontally toward the hips
+						//     so rapid A/D spam doesn't kick full 4 m/s strides in mid-air and yank at floor contact!
+						auto swingPose = basePose;
+						// Raise left foot to a lifted running swing pose (y = -0.45m behind hips, z = 0.28m).
+						const LegFkSnapshot baseL = ComputeLegFk(swingPose, left);
+						const Vec3 liftedSwingTgt{ baseL.footPos.x, baseL.hipsPos.y - 0.42f, 0.28f };
+						Check(SolveTwoBoneLeg(swingPose, left, liftedSwingTgt), "Build synthetic lifted swing pose");
+						const LegFkSnapshot swingBefore = ComputeLegFk(swingPose, left);
+
+						// At calibrated 4.25 vs 4.25 m/s -> 1.00x stride -> mid-air swing leg stays 100% pure FK!
+						FootLockController ctrlCalSwing;
+						Transform awCal{};
+						auto pCal = swingPose;
+						(void)ctrlCalSwing.Apply(pCal, left, right, awCal, 0.0f, 0.0f, 4.25f, 4.25f, dt);
+						const LegFkSnapshot swingCalAfter = ComputeLegFk(pCal, left);
+						Check(Length(swingCalAfter.footPos - swingBefore.footPos) < 1e-4f,
+							"Calibrated 1.00x running keeps lifted mid-air swing foot 100% untouched GASP FK");
+
+						// At heavy compression (0.20 vs 2.50 m/s) -> swing arc compresses smoothly toward hips!
+						FootLockController ctrlCompSwing;
+						auto pComp = swingPose;
+						for (int s = 0; s < 25; ++s) {
+							pComp = swingPose;
+							(void)ctrlCompSwing.Apply(pComp, left, right, awCal, 0.0f, 0.0f, 0.20f, 2.50f, dt);
+						}
+						const LegFkSnapshot swingCompAfter = ComputeLegFk(pComp, left);
+						const float origExtent = std::abs(swingBefore.footPos.y - swingBefore.hipsPos.y);
+						const float compExtent = std::abs(swingCompAfter.footPos.y - swingCompAfter.hipsPos.y);
+						std::printf("  Low-speed swing stride compression: %.2fm -> %.2fm (ratio=%.2fx)\n",
+							origExtent, compExtent, compExtent / std::max(0.01f, origExtent));
+						Check(compExtent < origExtent * 0.70f,
+							"Severe low-speed mismatch compresses mid-air swing arc horizontally (no running-in-place strides)");
+
+						// (c) Grounded minAnkleFloorZ floor-clearance guard catches SLERP crossfade ankle dip (< 0.095m).
+						auto dippedPose = basePose;
+						const Vec3 lowDipTgt{ baseL.footPos.x, baseL.footPos.y, 0.068f };
+						Check(SolveTwoBoneLeg(dippedPose, left, lowDipTgt), "Build synthetic SLERP-dipped pose");
+						FootLockController ctrlFloor;
+						FootLockController::Config floorCfg{};
+						floorCfg.minAnkleFloorZ = 0.095f;
+						floorCfg.lockStrength = 0.0f;
+						(void)ctrlFloor.Apply(dippedPose, left, right, awCal, 0.0f, 0.0f, 1.0f, 1.0f, dt, floorCfg);
+						const LegFkSnapshot floorAfter = ComputeLegFk(dippedPose, left);
+						Check(floorAfter.footPos.z >= 0.094f,
+							"Grounded minAnkleFloorZ prevents SLERP crossfade ankle dips from penetrating below the floor");
+
+						// (d) SoftReleasePins clears stale tether-break awaitingLift lockout from previous clip so
+						//     incoming clip's planted foot re-acquires cleanly once release offset settles.
+						FootLockController ctrlStale;
+						Transform awStale{};
+						for (int s = 0; s < 16; ++s) {
+							auto p = basePose;
+							awStale.pos = { 0.0f, 0.03f * static_cast<float>(s), 0.0f };
+							(void)ctrlStale.Apply(p, left, right, awStale, 1.0f, 0.0f, 3.0f, 3.0f, dt);
+						}
+						// Now simulate clip switch while foot stays continuously planted (c=1.0) and capsule slows:
+						ctrlStale.SoftReleasePins();
+						bool reacquiredAfterStale = false;
+						for (int s = 0; s < 25; ++s) {
+							auto p = basePose;
+							awStale.pos.y += 0.008f;
+							const auto d = ctrlStale.Apply(p, left, right, awStale, 1.0f, 0.0f, 0.50f, 0.50f, dt);
+							if (d.lockedL) {
+								reacquiredAfterStale = true;
+								break;
+							}
+						}
+						Check(reacquiredAfterStale,
+							"SoftReleasePins clears stale previous-clip awaitingLift so incoming planted foot re-acquires cleanly");
+					}
 				}
 			}
 		}

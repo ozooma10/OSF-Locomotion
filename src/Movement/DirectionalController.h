@@ -37,6 +37,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool InReversalBrake() const noexcept;
 		[[nodiscard]] bool InReversalPivot() const noexcept;
 		[[nodiscard]] float CommittedTurnSign() const noexcept;
+		[[nodiscard]] float ActiveTurnSign() const noexcept;
 		[[nodiscard]] bool IsWalkMode() const noexcept;
 		[[nodiscard]] bool IsSprinting() const noexcept;
 		[[nodiscard]] float LiveSpeedScale() const noexcept;

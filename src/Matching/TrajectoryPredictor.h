@@ -47,6 +47,8 @@ namespace OSF::Locomotion::Matching
 		std::int8_t slopeState = 0;
 		// Committed 180-deg reversal turn sign synced with SmoothMover: -1 = left (_L_), +1 = right (_R_), 0 = auto.
 		std::int8_t turnDirHint = 0;
+		// Live capsule turn direction from SmoothMover (including low-speed Reface_Start turns): -1 = left, +1 = right, 0 = straight/auto.
+		std::int8_t capsuleTurnDir = 0;
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
@@ -148,7 +150,8 @@ namespace OSF::Locomotion::Matching
 			float          a_authVelX = 0.0f,
 			float          a_authVelY = 0.0f,
 			float          a_speedScale = 1.0f,
-			float          a_desiredPhysSpeedMps = -1.0f) noexcept
+			float          a_desiredPhysSpeedMps = -1.0f,
+			float          a_capsuleTurnSign = 0.0f) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -307,8 +310,12 @@ namespace OSF::Locomotion::Matching
 			const bool isCircling = (_circlingTimeSec >= 0.26f);
 
 			// Sustained curve direction latch for curved-arc locomotion loops (Walk_Arc / Run_Arc):
-			// requires turning consistently in one direction (>= 0.65 rad/s for >= 0.20s, releasing < 0.28 rad/s).
-			if (isMoving && _speedXY > 0.85f && !a_inReversalHint && std::abs(_smoothedHeadingYawRateCw) >= 0.65f) {
+			// requires cruising along heading (turnAngle < 43 deg, speed above curve floor) and turning
+			// consistently in one direction (>= 0.65 rad/s for >= 0.20s, releasing < 0.28 rad/s) so
+			// low-speed Reface_Start spinning never charges _curveHoldSec into 1-3 frame Run_Arc flickers!
+			const float minCurveSpd = (a_walkMode || a_isCrouching) ? 0.85f : 1.75f;
+			if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < 0.75f &&
+			    std::abs(_smoothedHeadingYawRateCw) >= 0.65f) {
 				const std::int8_t cDir = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
 				if (_curveHoldSign == cDir) {
 					_curveHoldSec = std::min(2.0f, _curveHoldSec + frameDt);
@@ -316,7 +323,8 @@ namespace OSF::Locomotion::Matching
 					_curveHoldSign = cDir;
 					_curveHoldSec = frameDt;
 				}
-			} else if (isMoving && _curveHoldSign != 0 &&
+			} else if (isMoving && _speedXY > minCurveSpd * 0.85f && turnAngleRad < 0.75f &&
+			           _curveHoldSign != 0 &&
 			           (_smoothedHeadingYawRateCw * static_cast<float>(_curveHoldSign)) >= 0.28f &&
 			           _curveHoldSec >= 0.20f) {
 				// Hysteresis hold while curve eases gently down from 0.65 -> 0.28 rad/s.
@@ -330,8 +338,11 @@ namespace OSF::Locomotion::Matching
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
 			const bool reversingNow = a_inReversalHint || (isMoving && _speedXY > minRevSpd && velDot < revDotThresh);
 
-			if (std::abs(a_committedTurnSign) > 0.5f) {
-				_lastTurnSign = (a_committedTurnSign >= 0.0f) ? 1.0f : -1.0f;
+			const float extTurnSign = (std::abs(a_committedTurnSign) > 0.5f)
+				? a_committedTurnSign
+				: ((std::abs(a_capsuleTurnSign) > 0.5f) ? a_capsuleTurnSign : 0.0f);
+			if (std::abs(extTurnSign) > 0.5f) {
+				_lastTurnSign = (extTurnSign >= 0.0f) ? 1.0f : -1.0f;
 			} else if (isMoving) {
 				const float initErr = Math::WrapPi(desiredWorldYaw - a_headingRad);
 				const bool keepCommittedSign =
@@ -393,6 +404,7 @@ namespace OSF::Locomotion::Matching
 				.effSprint = effSprint,
 				.slowGait = slowGait,
 				.reversingNow = reversingNow,
+				.capsuleTurnSign = extTurnSign,
 				.cfg = a_cfg,
 				.valid = true,
 			};
@@ -412,6 +424,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.isMoving = isMoving;
 			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
+			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
 			_wasReversing = reversingNow;
 		}
 
@@ -533,9 +546,10 @@ namespace OSF::Locomotion::Matching
 						const float sp = FastHypot(simVx, simVy);
 						const float simVelDot = (sp > 0.25f) ? ((simVx * p.desDirX + simVy * p.desDirY) / sp) : 1.0f;
 						float err = Math::WrapPi(p.desiredWorldYaw - simHeading);
+						const bool hasTurnSign = p.reversingNow || (std::abs(p.capsuleTurnSign) > 0.5f);
 						if (std::abs(err) > Math::kPi - 0.12f) {
 							err = std::copysign(std::abs(err), _lastTurnSign);
-						} else if (p.reversingNow && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
+						} else if (hasTurnSign && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
 							err += _lastTurnSign * Math::kTwoPi;
 						}
 						float turnRate = normalTurnRate;
@@ -971,13 +985,14 @@ namespace OSF::Locomotion::Matching
 			float          a_committedTurnSign = 0.0f,
 			bool           a_hasAuthVel = false,
 			float          a_authVelX = 0.0f,
-			float          a_authVelY = 0.0f) noexcept
+			float          a_authVelY = 0.0f,
+			float          a_capsuleTurnSign = 0.0f) noexcept
 		{
 			UpdateHistory(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
 				a_cfg, a_inReversalHint, a_isCrouching, a_committedTurnSign,
-				a_hasAuthVel, a_authVelX, a_authVelY);
+				a_hasAuthVel, a_authVelX, a_authVelY, 1.0f, -1.0f, a_capsuleTurnSign);
 			PredictFuture(a_ioQuery);
 		}
 
@@ -1005,6 +1020,7 @@ namespace OSF::Locomotion::Matching
 			bool   effSprint = false;
 			bool   slowGait = false;
 			bool   reversingNow = false;
+			float  capsuleTurnSign = 0.0f;
 			Config cfg{};
 			bool   valid = false;
 		};

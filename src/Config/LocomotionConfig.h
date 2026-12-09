@@ -59,7 +59,7 @@ namespace OSF::Locomotion::Config
 		bool                                            scannerCameraFacing = false;
 		float                                           walkSpeedMps = 1.70f;
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
-		float                                           stopDebounceSec = 0.040f;
+		float                                           stopDebounceSec = 0.072f;
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
 		Movement::CameraSpringController::Config        camera{};
@@ -144,7 +144,7 @@ namespace OSF::Locomotion::Config
 				p.mover.stopDragRate = 3.0f;
 				p.mover.stopLinearDecelMps2 = 8.2f;
 				p.mover.stopMinDecelMps2 = 8.2f;
-				p.stopDebounceSec = 0.040f;
+				p.stopDebounceSec = 0.072f;
 				p.cameraFraming.crouchBlendSec = 0.22f;
 				p.cameraFraming.enableBlendSec = 0.26f;
 				p.cameraFraming.styleDamperW0 = 13.5f;
@@ -172,7 +172,7 @@ namespace OSF::Locomotion::Config
 			p.mover.stopDragRate = 1.9f;               // Full UE 5.8 M_Relaxed_Run_Stop_F (~0.49 s / ~0.92 m)
 			p.mover.stopLinearDecelMps2 = 5.0f;
 			p.mover.stopMinDecelMps2 = 1.8f;
-			p.stopDebounceSec = 0.065f;
+			p.stopDebounceSec = 0.085f;
 			p.mover.jogTurnRateRadS = 4.5f;            // ~258 deg/s UE5 curve rate
 			p.mover.sprintTurnRateRadS = 3.9f;         // ~223 deg/s athletic sweeping sprint arcs
 			p.mover.startTurnRateRadS = 5.6f;          // ~320 deg/s fluid launch turn

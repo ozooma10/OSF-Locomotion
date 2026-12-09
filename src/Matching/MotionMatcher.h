@@ -284,7 +284,7 @@ namespace OSF::Locomotion::Matching
 				if (!a_q.inReversal && a_q.trajPosXY[2][1] < -0.10f) {
 					return true;
 				}
-			} else {
+			} else if (a_curFrame < a_clip.apexFrame) {
 				if (!a_q.inReversal && a_q.actualSpeedXY > 0.75f && a_q.turnAngleRad < 0.70f) {
 					return true;
 				}
@@ -456,7 +456,7 @@ namespace OSF::Locomotion::Matching
 				const bool sprintLoop = (a_clip.gait == ClipGait::kSprint);
 				const float minLoopSpeed = a_isCurrentClip
 					? (slowGaitLoop ? 0.45f : (sprintLoop ? 1.35f : 1.15f))
-					: (slowGaitLoop ? 0.80f : (sprintLoop ? 2.10f : 1.85f));
+					: (slowGaitLoop ? 0.80f : (sprintLoop ? 2.10f : 1.60f));
 				if (a_q.smoothedSpeedXY < minLoopSpeed) {
 					return false;
 				}
@@ -473,6 +473,9 @@ namespace OSF::Locomotion::Matching
 					return false;
 				}
 				if (wantsSprint && a_q.actualSpeedXY < 4.20f) {
+					return false;
+				}
+				if (a_clip.gait == ClipGait::kRunLoop && a_q.actualSpeedXY < (a_isCurrentClip ? 2.20f : 2.80f)) {
 					return false;
 				}
 				if (a_clip.arcDir == 0 || a_q.sustainedCurveDir != a_clip.arcDir) {
@@ -570,11 +573,24 @@ namespace OSF::Locomotion::Matching
 			//    - Hand off cleanly to the corresponding Loop_F once accelerated.
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
+					// Hard-gate Reface_Start turn direction against the capsule's live turn sign so a Left
+					// (_L_) clip can NEVER fight a Right (+1) capsule turn (or vice versa) when OffsetRootBone
+					// lags behind capsule heading during rapid back-and-forth spamming!
+					if (a_clip.turnDir != 0) {
+						const std::int8_t wantTurn = (a_q.capsuleTurnDir != 0)
+							? a_q.capsuleTurnDir
+							: ((std::abs(a_q.trajDirXY[1][0]) > 0.35f) ? ((a_q.trajDirXY[1][0] > 0.0f) ? 1 : -1) : 0);
+						if (wantTurn != 0 && a_clip.turnDir != wantTurn) {
+							return false;
+						}
+					}
 					const bool slowGaitStart = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
 					const float maxStartSpeed = slowGaitStart
 						? 1.05f
 						: ((a_clip.gait == ClipGait::kSprint) ? 2.35f : 2.05f);
-					const float minRevBlockSpeed = slowGaitStart ? 0.70f : 2.05f;
+					const float minRevBlockSpeed = slowGaitStart
+						? 0.70f
+						: ((a_clip.gait == ClipGait::kSprint) ? 2.10f : 2.05f);
 					if (a_q.smoothedSpeedXY >= maxStartSpeed ||
 					    (a_q.inReversal && a_q.smoothedSpeedXY >= minRevBlockSpeed)) {
 						return false;
@@ -722,9 +738,10 @@ namespace OSF::Locomotion::Matching
 				else if (curClipPtr->gait == ClipGait::kSprint) curLoopGait = 3u;
 			}
 
-			// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F) during a steady
-			// launch, while releasing immediately when the player flips direction (rapid A<->D) or the
-			// Start clip's authored root speed outruns actual capsule speed (e.g. oscillating in place).
+			// Prevent double-start hopping (e.g. Reface_Start_180 -> Reface_Start_090 -> Start_F, or
+			// Rfoot <-> Lfoot ping-pong mid-turn) during a steady launch or same-direction turn, while
+			// releasing immediately when the player flips turn direction or a near-stationary character's
+			// Start clip genuinely outruns them past frame 12.
 			bool lockOtherStarts = false;
 			if (currentIsStart && !a_forceImmediateSwitch && currentGlobal != UINT32_MAX && a_currentFrame < 24) {
 				const auto& cf = a_db.frames[currentGlobal];
@@ -736,10 +753,26 @@ namespace OSF::Locomotion::Matching
 				const float qLen = std::sqrt(qTx * qTx + qTy * qTy);
 				const bool trajAligned = (cLen < 0.08f || qLen < 0.08f) ||
 					(((cTx * qTx + cTy * qTy) / (cLen * qLen)) >= 0.45f);
-				const bool speedInSync = (cf.rootSpeedXY <= a_query.smoothedSpeedXY + 1.05f);
-				lockOtherStarts = trajAligned && speedInSync && (a_query.turnAngleRad < 1.35f);
+				const bool speedInSync = (a_query.smoothedSpeedXY >= 0.85f) ||
+					(a_currentFrame < 12) ||
+					(cf.rootSpeedXY <= a_query.smoothedSpeedXY + 1.45f);
+				const bool turnDirMatches =
+					(curClipPtr->turnDir == 0) ||
+					(a_query.capsuleTurnDir == 0) ||
+					(curClipPtr->turnDir == a_query.capsuleTurnDir);
+				const bool angleOk = (curClipPtr->turnDir != 0)
+					? turnDirMatches
+					: (a_query.turnAngleRad < 1.35f);
+				const bool trajOk = trajAligned || (curClipPtr->turnDir != 0 && turnDirMatches && a_currentFrame < 14);
+				lockOtherStarts = trajOk && speedInSync && angleOk;
 			}
-			const bool allowSelfStartReset = currentIsStart && !lockOtherStarts && currentGlobal != UINT32_MAX;
+			// Only rewind an active Start clip back into its standstill entry window when the capsule is
+			// genuinely near-stationary (< 0.85 mocap speed) AND the clip has outrun it — NEVER rewind a
+			// moving 1.2..2.1 m/s character back to frame 0..2 standstill!
+			const bool allowSelfStartReset =
+				currentIsStart && !lockOtherStarts && currentGlobal != UINT32_MAX &&
+				(a_query.smoothedSpeedXY < 0.85f) &&
+				(a_db.frames[currentGlobal].rootSpeedXY > a_query.smoothedSpeedXY + 0.90f);
 
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
@@ -774,6 +807,12 @@ namespace OSF::Locomotion::Matching
 				}
 				// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F) during steady launches.
 				if (lockOtherStarts && clip.isStart && static_cast<std::int32_t>(c) != a_currentClip) {
+					continue;
+				}
+				// Never let a standstill Start/Reface_Start clip hijack an active Cruise Loop while still
+				// moving above the loop's sustain floor (eliminates 1.8..2.2 m/s Run_Loop -> Reface_Start snaps).
+				if (curLoopGait != 0u && !a_forceImmediateSwitch && !a_query.inReversal &&
+				    clip.isStart && currentGlobal != UINT32_MAX) {
 					continue;
 				}
 				// Prevent transition-to-transition hopping on the same gait switch.
@@ -1472,6 +1511,40 @@ namespace OSF::Locomotion::Matching
 				return 1.0f;
 			}
 			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, a_minRate, a_maxRate);
+		}
+
+		// Grounded dynamic PlayRate shared by clip entry and per-frame slot updates:
+		//   - For forward-launching holstered Start/Reface_Start clips, matches forward-aligned speed
+		//     so opposing braking momentum never boosts a Start clip to 1.18x while slowing to 0 m/s.
+		//   - During severe low-speed mismatch (rapid back-and-forth spam / wall-blocked), smoothly
+		//     relaxes the minPlayRate floor from 0.72x down to 0.48x on primary Start/Loop clips,
+		//     and down to 0.20x on fading-out BlendStack slots so outgoing high-speed clips never
+		//     keep churning strides forward after the capsule has braked into a Start or Stop!
+		[[nodiscard]] static float ComputeGroundedPlayRate(
+			float a_actualSpeedMps,
+			float a_clipRootSpeedMps,
+			float a_speedScale,
+			bool  a_combatMode,
+			bool  a_isStart,
+			bool  a_isLoop,
+			bool  a_hasMoveIntent,
+			float a_velDotDesired,
+			bool  a_isFadingOut = false) noexcept
+		{
+			const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
+			const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_speedScale), 1.18f, 1.48f);
+			const float matchSpeed = (!a_combatMode && a_isStart && a_hasMoveIntent)
+				? (a_actualSpeedMps * std::clamp((a_velDotDesired + 0.15f) / 0.65f, 0.0f, 1.0f))
+				: a_actualSpeedMps;
+			float minPlayRate = std::clamp(baseMinRate * std::min(1.0f, a_speedScale), 0.45f, baseMinRate);
+			if (!a_combatMode && a_isFadingOut && a_clipRootSpeedMps > 0.80f) {
+				const float mismatchT = 1.0f - Math::Smoothstep(0.20f, 0.65f, matchSpeed / a_clipRootSpeedMps);
+				minPlayRate = std::min(minPlayRate, std::max(0.20f, baseMinRate - mismatchT * (baseMinRate - 0.20f)));
+			} else if (!a_combatMode && (a_isStart || a_isLoop) && a_clipRootSpeedMps > 0.90f) {
+				const float mismatchT = 1.0f - Math::Smoothstep(0.30f, 0.65f, matchSpeed / a_clipRootSpeedMps);
+				minPlayRate = std::min(minPlayRate, std::max(0.45f, baseMinRate - mismatchT * 0.24f));
+			}
+			return ComputePlayRate(matchSpeed, a_clipRootSpeedMps, minPlayRate, maxPlayRate);
 		}
 	};
 }

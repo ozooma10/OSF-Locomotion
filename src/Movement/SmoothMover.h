@@ -102,6 +102,7 @@ namespace OSF::Locomotion::Movement
 			bool  inReversalBrake = false;
 			bool  inReversalPivot = false;
 			float committedTurnSign = 0.0f; // +1 right (CW), -1 left (CCW) while inReversalPivot, 0 otherwise
+			float activeTurnSign = 0.0f;    // +1 right (CW), -1 left (CCW) whenever turning or reversing, 0 when straight/idle
 		};
 
 		void Reset() noexcept
@@ -113,6 +114,7 @@ namespace OSF::Locomotion::Movement
 			_hasSmoothedDir = false;
 			_smoothedDirYaw = 0.0f;
 			_turnSign = -1.0f;
+			_activeTurnSign = 0.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
 			_circlingTimeSec = 0.0f;
@@ -141,6 +143,7 @@ namespace OSF::Locomotion::Movement
 			_emaProjRatio = 1.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
+			_activeTurnSign = 0.0f;
 			_circlingTimeSec = 0.0f;
 			_circlingSign = 0.0f;
 			_inReversalPivot = false;
@@ -311,6 +314,7 @@ namespace OSF::Locomotion::Movement
 				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
 				_prevYawVel = 0.0f;
 				_smoothedYawVel = 0.0f;
+				_activeTurnSign = 0.0f;
 				_circlingTimeSec = 0.0f;
 				_circlingSign = 0.0f;
 				out.yawVelRadS = 0.0f;
@@ -665,9 +669,17 @@ namespace OSF::Locomotion::Movement
 					_circlingSign = 0.0f;
 				}
 			}
+			if (_inReversalPivot) {
+				_activeTurnSign = _turnSign;
+			} else if (std::abs(out.yawVelRadS) > 0.65f || absAimErr > 0.45f) {
+				_activeTurnSign = (aimErr >= 0.0f) ? 1.0f : -1.0f;
+			} else {
+				_activeTurnSign = 0.0f;
+			}
 			out.inReversalBrake = inRevBrake;
 			out.inReversalPivot = _inReversalPivot;
 			out.committedTurnSign = _inReversalPivot ? _turnSign : 0.0f;
+			out.activeTurnSign = _activeTurnSign;
 			return out;
 		}
 
@@ -696,6 +708,7 @@ namespace OSF::Locomotion::Movement
 			_reversalPivotElapsed = 0.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
+			_activeTurnSign = 0.0f;
 			_circlingTimeSec = 0.0f;
 			_circlingSign = 0.0f;
 
@@ -826,6 +839,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float Speed() const noexcept { return FastHypot2D(_vx, _vy); }
 		[[nodiscard]] bool  InReversalPivot() const noexcept { return _inReversalPivot; }
 		[[nodiscard]] float CommittedTurnSign() const noexcept { return _inReversalPivot ? _turnSign : 0.0f; }
+		[[nodiscard]] float ActiveTurnSign() const noexcept { return _activeTurnSign; }
 
 	private:
 		float _vx = 0.0f;
@@ -835,6 +849,7 @@ namespace OSF::Locomotion::Movement
 		bool  _hasSmoothedDir = false;
 		float _smoothedDirYaw = 0.0f;
 		float _turnSign = -1.0f;
+		float _activeTurnSign = 0.0f;
 		float _prevYawVel = 0.0f;
 		float _smoothedYawVel = 0.0f;
 		float _circlingTimeSec = 0.0f;

@@ -388,7 +388,7 @@ namespace OSF::Locomotion::Matching
 						e.arcDir = 1;
 					}
 				}
-				if (e.isTurn || e.isStandTurn) {
+				if (e.isTurn || e.isStandTurn || e.isStart) {
 					if (e.name.find("_L_") != std::string::npos ||
 					    (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0)) {
 						e.turnDir = -1;
