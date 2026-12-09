@@ -19,6 +19,7 @@ from retarget_starfield import (
     LEAN_POSE_SLOTS,
     RetargetedClip,
     aim_offset_pose_filename,
+    apply_mesh_space_upper_body_deltas,
     compute_mesh_space_lean_deltas,
     load_starfield_rig,
     retarget_clip,
@@ -225,6 +226,17 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Run/M_Neutral_Run_Arc_Tight_R.uasset", True),
     ("Run/M_Neutral_Run_Arc_Small_L.uasset", True),
     ("Run/M_Neutral_Run_Arc_Small_R.uasset", True),
+
+    # Holstered 0.6m Precision Micro-Steps (8 clips — style-aligned upper-body from Neutral -> Relaxed Idle
+    # so brief standstill WASD/stick nudges near terminals/loot take one crisp weighted step and settle cleanly!)
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_F_Rfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_FL_Lfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_FR_Rfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_LL_Lfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_RR_Rfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_B_Lfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_BL_Lfoot.uasset", False),
+    ("Avoidance/M_Neutral_avoid_idle_move_0_6m_BR_Rfoot.uasset", False),
 ]
 
 # UE 5.8 GASP AAT_RotationOffsetMeshSpace additive lean pose sets (BS_Relaxed_{Walk,Run}_Leans).
@@ -350,6 +362,20 @@ def main() -> int:
     clips_dir = args.out / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
 
+    # Precompute upper-body mesh-space style deltas (M_Neutral_Stand_Idle -> M_Relaxed_Stand_Idle)
+    # so holstered Avoidance 0.6m micro-steps start and settle in exact Relaxed arm/torso carriage.
+    neutral_to_relaxed_deltas = None
+    relaxed_idle_src = args.vault / "Animations" / "Idle" / "M_Relaxed_Stand_Idle_Loop.uasset"
+    neutral_idle_src = args.vault / "Animations" / "Idle" / "M_Neutral_Stand_Idle_Loop.uasset"
+    if relaxed_idle_src.is_file() and neutral_idle_src.is_file():
+        relaxed_idle_sf = retarget_clip(
+            load_gasp_clip(relaxed_idle_src, uefn_sk), uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=False
+        )
+        neutral_idle_sf = retarget_clip(
+            load_gasp_clip(neutral_idle_src, uefn_sk), uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=False
+        )
+        neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(relaxed_idle_sf, neutral_idle_sf, sf_rig)
+
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in HOLSTERED_CLIPS:
         src = args.vault / "Animations" / rel_path
@@ -360,7 +386,12 @@ def main() -> int:
         # Preserve 100% of UE 5.8 GASP's authored upright standing idle head nods & look-down break gestures
         # (horizon gaze-leveling is only needed to counter forward torso lean on moving/crouch clips).
         is_stand_idle = ("Stand_Idle_" in rel_path)
-        ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop, apply_gaze_leveling=not is_stand_idle)
+        is_avoid_micro = ("avoid_idle_move_" in rel_path)
+        ret = retarget_clip(
+            raw, uefn_sk, sf_rig, is_loop=is_loop, apply_gaze_leveling=not (is_stand_idle or is_avoid_micro)
+        )
+        if is_avoid_micro and neutral_to_relaxed_deltas is not None:
+            apply_mesh_space_upper_body_deltas(ret, neutral_to_relaxed_deltas, sf_rig)
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, args.out / glb_rel)

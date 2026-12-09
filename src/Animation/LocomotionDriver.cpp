@@ -1460,7 +1460,12 @@ namespace OSF::Locomotion::Animation
 			const bool curIsTurn180 = curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180;
 
 			bool stopReady = false;
-			const double stopDebounceSec = a_combatMode ? 0.035 : static_cast<double>(a_feelCfg.stopDebounceSec);
+			const bool curFromStandOrStart = !curClipPtr ||
+			                                 (curClipPtr->gait == Matching::ClipGait::kIdle) ||
+			                                 curClipPtr->isStart;
+			const double stopDebounceSec = (a_combatMode || (!a_ctx.isSneaking && curFromStandOrStart && db.hasMicroStepClips))
+				? std::min(0.035, static_cast<double>(a_feelCfg.stopDebounceSec))
+				: static_cast<double>(a_feelCfg.stopDebounceSec);
 			const bool stoppingInput = (!hasMoveIntent && a_moveMag <= 0.08f) || (!a_combatMode && a_query.desiredSpeedXY < 0.15f);
 			if (stoppingInput) {
 				if (zeroInputSinceSec < 0.0) {
@@ -1500,6 +1505,7 @@ namespace OSF::Locomotion::Animation
 			const bool curIsIdleOrStand = curClipPtr &&
 				(curClipPtr->gait == Matching::ClipGait::kIdle ||
 				 curClipPtr->gait == Matching::ClipGait::kStandTurn ||
+				 curClipPtr->isMicroStep ||
 				 curIsStanceTrans);
 
 			std::uint32_t curTurn180LockEnd = 0u;
@@ -1734,7 +1740,7 @@ namespace OSF::Locomotion::Animation
 							blendDur = 0.45f;
 						} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.32f;
-						} else if (curClipPtr && curClipPtr->isStop && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+						} else if (curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.32f;
 						} else if (stanceChanged) {
 							blendDur = 0.28f;
@@ -1782,7 +1788,7 @@ namespace OSF::Locomotion::Animation
 								: Matching::MotionMatcher::ComputeGroundedPlayRate(
 									a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
 									a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
-									/*a_isFadingOut=*/false, nextClip.isStop, a_query.crispStops));
+									/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -2040,7 +2046,7 @@ namespace OSF::Locomotion::Animation
 					slotTargetRate = Matching::MotionMatcher::ComputeGroundedPlayRate(
 						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,
 						a_combatMode, sc.isStart, sc.isLoop, hasMoveInput, velDotDesired,
-						isFadingOut, sc.isStop, a_query.crispStops);
+						isFadingOut, sc.isStop || sc.isMicroStep, a_query.crispStops);
 					if (isFadingOut && slotTargetRate < slots[slotIdx].playRate) {
 						slotSmoothHalfLife = 0.035f;
 					}
@@ -2161,7 +2167,8 @@ namespace OSF::Locomotion::Animation
 					a_feelCfg.offsetRoot,
 					/*a_isIdleOrStopping=*/true);
 			} else {
-				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) || activeClip.isStop || a_airStep.isLandingPose;
+				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
+				                              activeClip.isStop || activeClip.isMicroStep || a_airStep.isLandingPose;
 				const bool curvingArc = activeClip.isArcLoop && a_out.hasMoveInput && (a_query.actualSpeedXY >= 1.0f);
 				const bool accumulateOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
@@ -2661,7 +2668,7 @@ namespace OSF::Locomotion::Animation
 					ikCfg.lockStrength = 0.0f;
 				} else if (a_airStep.isLandingPose) {
 					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
-				} else if ((activeClip.isStop || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
+				} else if ((activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 				}
 

@@ -1506,6 +1506,35 @@ def compute_mesh_space_lean_deltas(
     return deltas
 
 
+def apply_mesh_space_upper_body_deltas(
+    clip: RetargetedClip,
+    deltas: List[Quat],
+    sf_rig: StarfieldRig,
+) -> None:
+    """Applies mesh-space upper-body style deltas (LEAN_BONE_SPEC) in-place across all frames of clip.
+
+    Used to adapt M_Neutral_avoid_idle_move_0_6m_* upper-body idle carriage cleanly onto
+    M_Relaxed_Stand_Idle_Loop for holstered micro-steps while keeping COM, C_Hips, legs, feet,
+    contacts, and root trajectory 100% untouched.
+    """
+    if len(deltas) != len(LEAN_BONE_SPEC):
+        raise ValueError(f"Expected {len(LEAN_BONE_SPEC)} upper-body deltas, got {len(deltas)}")
+    bone_indices = [sf_rig.name_to_idx[name] for name, _pe in LEAN_BONE_SPEC]
+    for f in range(clip.num_frames):
+        old_wr = _fk_world_rotations(clip.sf_local_rot[f], sf_rig)
+        new_wr = list(old_wr)
+        for bi, dq in zip(bone_indices, deltas):
+            pi = sf_rig.bones[bi].parent
+            nw = q_norm(q_mul(dq, old_wr[bi]))
+            new_wr[bi] = nw
+            lr = nw if pi < 0 else q_norm(q_mul(q_conj(new_wr[pi]), nw))
+            if f > 0:
+                prev = clip.sf_local_rot[f - 1][bi]
+                if prev[0] * lr[0] + prev[1] * lr[1] + prev[2] * lr[2] + prev[3] * lr[3] < 0.0:
+                    lr = (-lr[0], -lr[1], -lr[2], -lr[3])
+            clip.sf_local_rot[f][bi] = lr
+
+
 def write_lean_poses_mmlp(
     pose_deltas: Dict[str, List[Quat]],
     out_mmlp: Path,

@@ -178,7 +178,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 162, "MotionDatabase contains 162 holstered GASP clips (incl. 12 stand + 5 crouch idle breaks + 29 jump/fall/land + 12 curved arcs)");
+		Check(db.clips.size() == 170, "MotionDatabase contains 170 holstered GASP clips (incl. 12 stand + 5 crouch idle breaks + 29 jump/fall/land + 12 curved arcs + 8 0.6m micro-steps)");
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
@@ -3544,6 +3544,179 @@ namespace
 			slipTracker.Right().maxWindowDriftM * 100.0f, slipTracker.Right().peakSlipSpeedMps);
 		return 0;
 	}
+	void TestHolsteredMicroSteps()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			Check(false, "Holstered micro-step test failed to load holstered.mmdb");
+			return;
+		}
+		Check(db.hasMicroStepClips, "holstered.mmdb enables hasMicroStepClips");
+
+		std::size_t nMicro = 0;
+		std::int32_t idleClip = -1;
+		std::int32_t walkStartClip = -1;
+		std::int32_t walkLoopClip = -1;
+		std::int32_t runLoopClip = -1;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			const auto& c = db.clips[i];
+			if (c.isMicroStep) {
+				++nMicro;
+				Check(c.microStepSettleFrame >= 20u && c.microStepSettleFrame < c.frameCount,
+					"Holstered 0.6m micro-step has valid precomputed microStepSettleFrame");
+				const auto& sf = db.frames[c.startFrameIndex + c.microStepSettleFrame];
+				Check(sf.contactL >= 0.5f && sf.contactR >= 0.5f && sf.rootSpeedXY < 0.15f,
+					"Holstered 0.6m micro-step settles with both feet planted at rest");
+				const float dLen = std::sqrt(c.microStepDirX * c.microStepDirX + c.microStepDirY * c.microStepDirY);
+				Check(Near(dLen, 1.0f, 0.02f), "Holstered 0.6m micro-step has unit actor-local travel direction");
+			}
+			if (c.name == "M_Relaxed_Stand_Idle_Loop") idleClip = static_cast<std::int32_t>(i);
+			if (c.name == "M_Relaxed_Walk_Start_F_Rfoot") walkStartClip = static_cast<std::int32_t>(i);
+			if (c.name == "M_Relaxed_Walk_Loop_F") walkLoopClip = static_cast<std::int32_t>(i);
+			if (c.name == "M_Relaxed_Run_Loop_F") runLoopClip = static_cast<std::int32_t>(i);
+		}
+		Check(nMicro == 8u, "holstered.mmdb classifies all 8 Avoidance 0.6m micro-step clips");
+		Check(idleClip >= 0 && walkStartClip >= 0 && walkLoopClip >= 0 && runLoopClip >= 0,
+			"Found Idle, Walk_Start, Walk_Loop, and Run_Loop in holstered.mmdb");
+		if (nMicro != 8u || idleClip < 0 || walkStartClip < 0 || walkLoopClip < 0 || runLoopClip < 0) {
+			return;
+		}
+
+		// 1. All 8 actor-local tap directions released from Start select exact directional 0.6m micro-step,
+		//    stay committed through settle, immediately break out on re-input, and return cleanly to Idle.
+		struct TapDir {
+			const char* label;
+			float       vx;
+			float       vy;
+			const char* expectedSubstr;
+		};
+		const TapDir dirs[] = {
+			{ "F",   0.00f,  1.20f, "0_6m_F_" },
+			{ "FL", -0.85f,  0.85f, "0_6m_FL_" },
+			{ "FR",  0.85f,  0.85f, "0_6m_FR_" },
+			{ "LL", -1.20f,  0.00f, "0_6m_LL_" },
+			{ "RR",  1.20f,  0.00f, "0_6m_RR_" },
+			{ "B",   0.00f, -1.20f, "0_6m_B_" },
+			{ "BL", -0.85f, -0.85f, "0_6m_BL_" },
+			{ "BR",  0.85f, -0.85f, "0_6m_BR_" },
+		};
+		for (const auto& d : dirs) {
+			QueryFeatures q{};
+			q.isMoving = false;
+			q.desiredSpeedXY = 0.0f;
+			q.actualSpeedXY = 1.20f;
+			q.smoothedSpeedXY = 1.20f;
+			q.speedScale = 1.0f;
+			q.lFootLocal[0] = -0.16f; q.lFootLocal[1] =  0.05f; q.lFootLocal[2] = 0.115f;
+			q.rFootLocal[0] =  0.16f; q.rFootLocal[1] = -0.05f; q.rFootLocal[2] = 0.115f;
+			// Actor-local past (-0.2s) -> future (+0.2..+1.0s) short decelerating tap displacement.
+			q.trajPosXY[0][0] = -d.vx * 0.14f; q.trajPosXY[0][1] = -d.vy * 0.14f;
+			q.trajPosXY[1][0] =  d.vx * 0.18f; q.trajPosXY[1][1] =  d.vy * 0.18f;
+			q.trajPosXY[2][0] =  d.vx * 0.32f; q.trajPosXY[2][1] =  d.vy * 0.32f;
+			q.trajPosXY[3][0] =  d.vx * 0.40f; q.trajPosXY[3][1] =  d.vy * 0.40f;
+			q.trajPosXY[4][0] =  d.vx * 0.42f; q.trajPosXY[4][1] =  d.vy * 0.42f;
+			for (int k = 0; k < 5; ++k) {
+				q.trajDirXY[k][0] = 0.0f;
+				q.trajDirXY[k][1] = 1.0f;
+			}
+
+			const auto res = MotionMatcher::Search(db, q, walkStartClip, 6, true);
+			const auto& mc = db.clips[res.clipIndex];
+			if (!mc.isMicroStep || !Contains(mc.name, d.expectedSubstr)) {
+				std::fprintf(stderr, "  Holstered micro-step %s picked '%s' (f=%u)\n",
+					d.label, mc.name.c_str(), res.localFrame);
+			}
+			Check(mc.isMicroStep && Contains(mc.name, d.expectedSubstr) && res.localFrame < 12u,
+				"Holstered brief tap release selects exact directional 0.6m micro-step");
+
+			// Mid-micro-step settling (0 m/s before settle frame) stays committed (no premature Idle pop).
+			QueryFeatures qSettle{};
+			qSettle.isMoving = false;
+			qSettle.desiredSpeedXY = 0.0f;
+			qSettle.actualSpeedXY = 0.05f;
+			qSettle.smoothedSpeedXY = 0.05f;
+			qSettle.speedScale = 1.0f;
+			qSettle.lFootLocal[0] = -0.18f; qSettle.lFootLocal[1] =  0.10f; qSettle.lFootLocal[2] = 0.115f;
+			qSettle.rFootLocal[0] =  0.15f; qSettle.rFootLocal[1] = -0.15f; qSettle.rFootLocal[2] = 0.115f;
+			for (int k = 0; k < 5; ++k) { qSettle.trajDirXY[k][1] = 1.0f; }
+			const auto midHold = MotionMatcher::Search(db, qSettle, res.clipIndex, 14, false);
+			Check(!midHold.switched && midHold.clipIndex == res.clipIndex,
+				"Active holstered micro-step commits cleanly through foot replant");
+
+			// Once past microStepSettleFrame at 0 m/s, hands cleanly back to Stand_Idle_Loop.
+			const auto doneRes = MotionMatcher::Search(
+				db, qSettle, res.clipIndex, static_cast<std::int32_t>(mc.microStepSettleFrame) + 1, false);
+			Check(doneRes.switched && db.clips[doneRes.clipIndex].gait == ClipGait::kIdle,
+				"Settled holstered micro-step hands cleanly back to Stand_Idle_Loop");
+
+			// Re-pressing movement input mid-micro-step yields immediately on frame 0!
+			QueryFeatures qResume = q;
+			qResume.isMoving = true;
+			qResume.desiredSpeedXY = 4.25f;
+			qResume.trajPosXY[2][1] = 1.20f;
+			qResume.trajPosXY[3][1] = 2.00f;
+			qResume.trajPosXY[4][1] = 3.60f;
+			const auto resumeRes = MotionMatcher::Search(db, qResume, res.clipIndex, 10, true);
+			Check(resumeRes.switched && !db.clips[resumeRes.clipIndex].isMicroStep,
+				"Re-pressing movement mid-micro-step immediately breaks out into active locomotion");
+		}
+
+		// 2. Sustained Walk_Loop_F release still selects Walk_Stop_F (NEVER hijacked by micro-step!).
+		{
+			TrajectoryPredictor tp;
+			QueryFeatures q{};
+			q.lFootLocal[0] = -0.12f; q.lFootLocal[1] =  0.12f; q.lFootLocal[2] = 0.115f;
+			q.rFootLocal[0] =  0.12f; q.rFootLocal[1] = -0.12f; q.rFootLocal[2] = 0.115f;
+			for (int i = 0; i < 30; ++i) {
+				const double ti = i / 60.0;
+				tp.UpdateAndPredict(ti, 0.0f, static_cast<float>(1.65 * ti), 0.0f, 0.0f, 0.0f, 1.0f, false, true, q);
+			}
+			tp.UpdateAndPredict(30.0 / 60.0, 0.0f, 1.65f * 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, false, true, q);
+			const auto stopRes = MotionMatcher::Search(db, q, walkLoopClip, 15, true);
+			Check(db.clips[stopRes.clipIndex].isStop && !db.clips[stopRes.clipIndex].isMicroStep &&
+			      Contains(db.clips[stopRes.clipIndex].name, "Walk_Stop"),
+				"Sustained Walk_Loop_F release still selects Walk_Stop_F (never hijacked by micro-step)");
+		}
+
+		// 3. Real SmoothMover 100ms holstered W-tap from Idle (Responsive preset) enters 0_6m_F micro-step!
+		{
+			using namespace OSF::Locomotion::Config;
+			using namespace OSF::Locomotion::Movement;
+			const auto prof = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			SmoothMover sm;
+			TrajectoryPredictor tp;
+			QueryFeatures q{};
+			q.lFootLocal[0] = -0.16f; q.lFootLocal[1] =  0.01f; q.lFootLocal[2] = 0.115f;
+			q.rFootLocal[0] =  0.16f; q.rFootLocal[1] = -0.09f; q.rFootLocal[2] = 0.115f;
+			constexpr float dt = 1.0f / 60.0f;
+			double t = 0.0;
+			float px = 0.0f, py = 0.0f, hdg = 0.0f;
+			for (int i = 0; i < 12; ++i) {
+				tp.UpdateAndPredict(t, px, py, hdg, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory);
+				t += dt;
+			}
+			// 7-frame (~117 ms) tap forward
+			for (int i = 0; i < 7; ++i) {
+				const auto so = sm.Step(0.0f, 1.0f, false, false, 0.0f, hdg, dt, prof.mover);
+				px += so.velX * dt; py += so.velY * dt;
+				tp.UpdateAndPredict(t, px, py, hdg, 0.0f, 0.0f, 1.0f, false, false, q, prof.trajectory);
+				t += dt;
+			}
+			const auto launchRes = MotionMatcher::Search(db, q, idleClip, 0, true);
+			// Release + 2 frames (~33 ms stop debounce)
+			for (int i = 0; i < 2; ++i) {
+				const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, hdg, dt, prof.mover);
+				px += so.velX * dt; py += so.velY * dt;
+				tp.UpdateAndPredict(t, px, py, hdg, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory);
+				t += dt;
+			}
+			const auto tapRel = MotionMatcher::Search(db, q, launchRes.clipIndex, launchRes.localFrame, true);
+			Check(db.clips[tapRel.clipIndex].isMicroStep && Contains(db.clips[tapRel.clipIndex].name, "0_6m_F_"),
+				"Real 117ms Responsive W-tap from Idle enters M_Neutral_avoid_idle_move_0_6m_F_Rfoot cleanly");
+		}
+		std::printf("  [OK] Holstered 0.6m precision micro-steps (all 8 dirs + SmoothMover tap + Walk_Stop guard)\n");
+	}
 }
 
 int main(int argc, char** argv)
@@ -3558,6 +3731,7 @@ int main(int argc, char** argv)
 	TestPhaseBOptimizationEquivalence();
 	TestBackAndForthSpamRegressions();
 	TestStopFeelAndPhaseContinuity();
+	TestHolsteredMicroSteps();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

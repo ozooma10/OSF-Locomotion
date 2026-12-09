@@ -16,6 +16,7 @@ from retarget_starfield import (
     MMDB_VERSION,
     MMLP_MAGIC,
     MMLP_VERSION,
+    apply_mesh_space_upper_body_deltas,
     compute_fk,
     compute_mesh_space_lean_deltas,
     extract_yaw_z,
@@ -305,6 +306,44 @@ class GaspIntegrationTests(unittest.TestCase):
                 self.assertAlmostEqual(qy, 0.0, places=5)
                 self.assertAlmostEqual(qz, 0.0, places=5)
                 self.assertAlmostEqual(qw, 1.0, places=5)
+
+    def test_avoid_micro_step_relaxed_style_alignment(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        sf_parents = [b.parent for b in sf.bones]
+
+        relaxed_idle = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Idle" / "M_Relaxed_Stand_Idle_Loop.uasset", sk),
+            sk, sf, is_loop=True, apply_gaze_leveling=False,
+        )
+        neutral_idle = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Idle" / "M_Neutral_Stand_Idle_Loop.uasset", sk),
+            sk, sf, is_loop=True, apply_gaze_leveling=False,
+        )
+        avoid_f = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Avoidance" / "M_Neutral_avoid_idle_move_0_6m_F_Rfoot.uasset", sk),
+            sk, sf, is_loop=False, apply_gaze_leveling=False,
+        )
+        pre_hip_rot = list(avoid_f.sf_local_rot[0][sf.name_to_idx["C_Hips"]])
+        pre_lfoot_rot = list(avoid_f.sf_local_rot[10][sf.name_to_idx["L_Foot"]])
+
+        deltas = compute_mesh_space_lean_deltas(relaxed_idle, neutral_idle, sf)
+        apply_mesh_space_upper_body_deltas(avoid_f, deltas, sf)
+
+        # Lower-body & hips stay 100% untouched.
+        self.assertEqual(list(avoid_f.sf_local_rot[0][sf.name_to_idx["C_Hips"]]), pre_hip_rot)
+        self.assertEqual(list(avoid_f.sf_local_rot[10][sf.name_to_idx["L_Foot"]]), pre_lfoot_rot)
+
+        # Frame 0 and final frame upper-body world rotations must match M_Relaxed_Stand_Idle_Loop!
+        _, rel_w0 = compute_fk(sf_parents, relaxed_idle.sf_local_pos[0], relaxed_idle.sf_local_rot[0])
+        for f in (0, avoid_f.num_frames - 1):
+            wp, wr = compute_fk(sf_parents, avoid_f.sf_local_pos[f], avoid_f.sf_local_rot[f])
+            for bname, _pe in LEAN_BONE_SPEC:
+                bi = sf.name_to_idx[bname]
+                dot = abs(sum(a * b for a, b in zip(rel_w0[bi], wr[bi])))
+                self.assertGreater(dot, 0.9999, f"Bone {bname} frame {f} world rot mismatch vs Relaxed Idle")
+            el_span = wp[sf.name_to_idx["R_Forearm"]][0] - wp[sf.name_to_idx["L_Forearm"]][0]
+            self.assertGreater(el_span, 0.43)
 
 
 if __name__ == "__main__":

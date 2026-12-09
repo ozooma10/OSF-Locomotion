@@ -141,6 +141,11 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] static std::uint32_t StopSettleFrame(const ClipEntry& a_clip) noexcept
 		{
+			if (a_clip.isMicroStep) {
+				return (a_clip.microStepSettleFrame > 0u)
+					? static_cast<std::uint32_t>(a_clip.microStepSettleFrame)
+					: 32u;
+			}
 			if (a_clip.gait == ClipGait::kCrouch) return 96u;  // Crouch_Stop_F hits 0 m/s @ f=70, settles pelZ=0.43m @ f=95
 			if (a_clip.stopSettleFrame > 0u) return static_cast<std::uint32_t>(a_clip.stopSettleFrame);
 			if (a_clip.gait == ClipGait::kWalk) return 60u;
@@ -217,6 +222,11 @@ namespace OSF::Locomotion::Matching
 					? a_clip.frameCount - a_w.nonLoopEntryMarginFrames
 					: 1u);
 			if (a_isCurrentClip) {
+				return;
+			}
+			if (a_clip.isMicroStep) {
+				a_outStart = 0u;
+				a_outEnd = std::min<std::uint32_t>(a_outEnd, 12u);
 				return;
 			}
 			if (a_clip.hasBakedEntryWindow && a_clip.frameCount > 0u) {
@@ -349,7 +359,7 @@ namespace OSF::Locomotion::Matching
 			bool                    a_isCurrentClip = false,
 			std::uint32_t           a_curFrame = 0) noexcept
 		{
-			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isMicroStep) {
+			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump) {
 				return false;
 			}
 			if (a_clip.isCrouch != a_q.isCrouching) {
@@ -496,6 +506,19 @@ namespace OSF::Locomotion::Matching
 				if ((predDirX * static_cast<float>(a_clip.arcDir)) < minPred) {
 					return false;
 				}
+			}
+
+			// 4e. Holstered 0.6m Precision Micro-Steps (brief WASD/stick nudges released from Idle/Start):
+			//     - Immediately yield on active movement input or crouch.
+			//     - Once entered, stay committed cleanly through microStepSettleFrame replant, then hand to Idle!
+			if (a_clip.isMicroStep) {
+				if (activelyMoving || a_q.isCrouching) {
+					return false;
+				}
+				if (a_isCurrentClip) {
+					return a_q.actualSpeedXY > 0.12f || a_curFrame < StopSettleFrame(a_clip);
+				}
+				return normSpd >= 0.25f && normSpd <= 2.35f;
 			}
 
 			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop / Crouch_Stop):
@@ -677,10 +700,10 @@ namespace OSF::Locomotion::Matching
 								margin = 3.50f;
 							}
 						}
-						// Stop commitment: once decelerating in a Stop clip (Sprint_Stop / Run_Stop / Walk_Stop),
+						// Stop / Micro-Step commitment: once decelerating in a Stop or 0.6m Micro-Step clip,
 						// stay committed cleanly through the trailing-foot weight-recovery settle frame so the
-						// stop animation visibly lands & settles before crossfading smoothly to Stand_Idle_Loop!
-						if (clip.isStop && a_query.desiredSpeedXY < 0.15f &&
+						// clip visibly lands & settles before crossfading smoothly to Stand_Idle_Loop!
+						if ((clip.isStop || clip.isMicroStep) && a_query.desiredSpeedXY < 0.15f &&
 						    (a_query.actualSpeedXY > 0.12f || clampedF < StopSettleFrame(clip))) {
 							bonus = 0.50f;
 							margin = 3.00f;
@@ -710,7 +733,7 @@ namespace OSF::Locomotion::Matching
 			const bool currentIsIdle = curClipPtr && (curClipPtr->gait == ClipGait::kIdle);
 			const bool currentIsStart = curClipPtr && curClipPtr->isStart;
 			const bool currentIsActiveStop =
-				curClipPtr && curClipPtr->isStop &&
+				curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) &&
 				a_query.desiredSpeedXY < 0.15f &&
 				(a_query.actualSpeedXY > 0.12f ||
 				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StopSettleFrame(*curClipPtr));
@@ -786,6 +809,18 @@ namespace OSF::Locomotion::Matching
 				(a_query.smoothedSpeedXY < 0.85f) &&
 				(a_db.frames[currentGlobal].rootSpeedXY > a_query.smoothedSpeedXY + 0.90f);
 
+			const float normSpd = a_query.actualSpeedXY / std::max(0.30f, a_query.speedScale);
+			const float tapVx = a_query.trajPosXY[1][0] - a_query.trajPosXY[0][0];
+			const float tapVy = a_query.trajPosXY[1][1] - a_query.trajPosXY[0][1];
+			const float tapVLen = std::sqrt(tapVx * tapVx + tapVy * tapVy);
+			// Holstered 0.6m micro-steps fire ONLY for genuine standstill/Start tap releases with real
+			// horizontal travel (never for stationary Idle physics bumps or sustained Walk/Run loops!).
+			const bool tapQualifiesFromIdle = currentIsIdle && (normSpd >= 0.40f) && (tapVLen >= 0.10f);
+			const bool tapQualifiesFromStart = currentIsStart && (normSpd >= 0.25f) && (tapVLen >= 0.06f);
+			const bool useMicroStepTap = a_db.hasMicroStepClips && !qCtx.activelyMoving && !a_query.isCrouching &&
+			                             (tapQualifiesFromIdle || tapQualifiesFromStart) &&
+			                             (normSpd <= 2.35f);
+
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
 				if (!IsClipAllowedForQueryCtx(clip, a_query, qCtx, /*a_isCurrentClip=*/false, 0u)) {
@@ -806,15 +841,29 @@ namespace OSF::Locomotion::Matching
 						continue;
 					}
 				}
+				float microStepDirPenalty = 0.0f;
+				if (clip.isMicroStep && static_cast<std::int32_t>(c) != a_currentClip) {
+					if (!useMicroStepTap) {
+						continue;
+					}
+					const float dirDot = (tapVx * clip.microStepDirX + tapVy * clip.microStepDirY) / tapVLen;
+					if (dirDot < 0.70f) {
+						continue;
+					}
+					microStepDirPenalty = (1.0f - dirDot) * 16.0f;
+				}
+				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip && useMicroStepTap) {
+					continue;
+				}
 				// Never enter a Stop skid directly out of stationary Idle on a micro-tap / bump.
 				if (currentIsIdle && clip.isStop && a_query.actualSpeedXY < 0.85f) {
 					continue;
 				}
 				// Prevent mid-stop clip hopping (e.g. Sprint_Stop -> Run_Stop -> Walk_Stop -> premature Idle):
-				// finish the committed stop clip smoothly through braking AND trailing-foot settle.
+				// finish the committed stop or micro-step clip smoothly through braking AND trailing-foot settle.
 				if (currentIsActiveStop && !a_forceImmediateSwitch &&
 				    static_cast<std::int32_t>(c) != a_currentClip &&
-				    (clip.isStop || clip.gait == ClipGait::kIdle)) {
+				    (clip.isStop || clip.isMicroStep || clip.gait == ClipGait::kIdle)) {
 					continue;
 				}
 				// Prevent double-start hopping (e.g. Reface_Start_090 -> Start_F -> Loop_F) during steady launches.
@@ -848,16 +897,17 @@ namespace OSF::Locomotion::Matching
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
 				const bool isTurn180Entry = clip.isTurn && clip.isTurn180 && (static_cast<std::int32_t>(c) != a_currentClip);
 				const bool isStopEntry = clip.isStop && (static_cast<std::int32_t>(c) != a_currentClip) && (a_query.desiredSpeedXY < 0.15f);
+				const bool isMicroStepEntry = clip.isMicroStep && (static_cast<std::int32_t>(c) != a_currentClip) && (a_query.desiredSpeedXY < 0.15f);
 				const bool isStartEntry = clip.isStart && (static_cast<std::int32_t>(c) != a_currentClip || selfStartRewind);
 				const bool revEntry = isTurn180Entry && qCtx.sharpRev180;
 				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && (a_query.desiredSpeedXY < 0.15f) && (a_query.actualSpeedXY < 0.25f);
 				const bool startTrajBoost = isStartEntry && (a_query.desiredSpeedXY > 0.5f);
 
-				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.22f : (startTrajBoost ? 1.35f : 1.0f)));
-				const bool  useTrajDir = !revEntry && !idlePoseOnly;
-				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 4.2f : 1.0f);
-				const float fvScale = revEntry ? 2.0f : (isStopEntry ? 2.2f : 1.0f);
-				const float rsScale = isStopEntry ? 0.20f : 1.0f;
+				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.22f : (isMicroStepEntry ? 0.65f : (startTrajBoost ? 1.35f : 1.0f))));
+				const bool  useTrajDir = !revEntry && !idlePoseOnly && !isMicroStepEntry;
+				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 4.2f : (isMicroStepEntry ? 2.2f : 1.0f));
+				const float fvScale = revEntry ? 2.0f : (isStopEntry ? 2.2f : (isMicroStepEntry ? 1.5f : 1.0f));
+				const float rsScale = isStopEntry ? 0.20f : (isMicroStepEntry ? 0.50f : 1.0f);
 
 				const float wTp0 = a_w.trajPos[0] * tpScale;
 				const float wTp1 = a_w.trajPos[1] * tpScale;
@@ -870,12 +920,12 @@ namespace OSF::Locomotion::Matching
 				const float wHv = a_w.hipsVel;
 				const float wRs = a_w.rootSpeed * rsScale;
 
-				float clipBasePenalty = 0.0f;
+				float clipBasePenalty = microStepDirPenalty;
 				if (revEntry && clip.turnDir != 0 && qCtx.predTurnDir != 0 && clip.turnDir != qCtx.predTurnDir) {
 					clipBasePenalty += 8.0f;
 				}
 				if (a_query.desiredSpeedXY < 0.15f) {
-					if (a_query.smoothedSpeedXY < 0.30f && !clip.isLoop) {
+					if (a_query.smoothedSpeedXY < 0.30f && !clip.isLoop && !clip.isMicroStep) {
 						clipBasePenalty += a_w.stationaryNonLoopPenalty;
 					} else if (a_query.smoothedSpeedXY >= 0.45f && clip.isLoop) {
 						clipBasePenalty += a_w.stoppingLoopPenalty;
