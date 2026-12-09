@@ -56,6 +56,19 @@ namespace OSF::Locomotion::Movement
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
 
+		// Lock-free snapshot of SmoothMover's noiseless analytical 2D velocity and Starfield's
+		// authoritative physics simulation delta (shared across SmoothMover, LocomotionDriver,
+		// and CameraSpring to eliminate 3-clock beat judder and 55ms velocity finite-difference lag).
+		struct AuthoritativeMotionSample
+		{
+			bool  hasVelocity = false;
+			float velX = 0.0f;
+			float velY = 0.0f;
+			bool  hasSimDt = false;
+			float simDt = 0.0f;
+		};
+		[[nodiscard]] AuthoritativeMotionSample ReadAuthoritativeMotion() const noexcept;
+
 		// Triggers zero-overshoot critically damped tactile camera responses:
 		//   - NotifyLandingImpact: downward cushion synced to GASP landing knee compression.
 		//   - NotifyThrustKick: brief elastic pull-back on Boostpack ignition or Grav Dash launch.

@@ -1,4 +1,5 @@
 #include "Config/LocomotionConfig.h"
+#include "Matching/TrajectoryPredictor.h"
 #include "Movement/CameraFraming.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
@@ -772,16 +773,24 @@ namespace
 			Check(w1.speed < r1.speed * 0.80f, "Walk start accelerates gentler than Run start (5.0 vs 7.8 m/s^2)");
 
 			smSprRamp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
-			const auto sr1 = smSprRamp.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt, smCfg);
-			const float srAccel = (sr1.speed - 4.25f) / dt;
+			float srPrev = 4.25f;
+			float srAccel = 0.0f;
+			for (int k = 0; k < 6; ++k) {
+				const auto sr = smSprRamp.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt, smCfg);
+				srAccel = (sr.speed - srPrev) / dt;
+				srPrev = sr.speed;
+			}
 			Check(srAccel > 2.0f && srAccel <= smCfg.sprintAccelMps2 + 0.1f,
 				"Run -> Sprint top-end ramp respects UE 5.8 sprintAccelMps2 ceiling (~3.6 m/s^2)");
 
 			smRunCut.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
 			smSprCut.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
-			const auto rc1 = smRunCut.Step(1.0f, 0.0f, false, false, 0.0f, 0.0f, dt, smCfg);
-			const auto sc1 = smSprCut.Step(1.0f, 0.0f, true,  false, 0.0f, 0.0f, dt, smCfg);
-			Check(sc1.velY > rc1.velY + 0.02f, "Sprint retains wider lateral momentum arc than Run (SprintTurnStrength 4 vs 8)");
+			SmoothMover::StepOutput rc1{}, sc1{};
+			for (int k = 0; k < 6; ++k) {
+				rc1 = smRunCut.Step(1.0f, 0.0f, false, false, 0.0f, 0.0f, dt, smCfg);
+				sc1 = smSprCut.Step(1.0f, 0.0f, true,  false, 0.0f, 0.0f, dt, smCfg);
+			}
+			Check(sc1.velY > rc1.velY + 0.05f, "Sprint retains wider lateral momentum arc than Run (SprintTurnStrength 4 vs 8)");
 
 			// Fast 340 deg/s continuous mouse circling while holding W (1.5s): zero false reversal pivots!
 			smCircle.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
@@ -1516,6 +1525,62 @@ namespace
 				"ApplyLocalPitchAndRoll preserves exact SO(3) orthonormality across all 3 basis axes");
 		}
 	}
+
+	void TestSmoothMoverSCurveAccelAndAuthoritativeVelocity()
+	{
+		using namespace OSF::Locomotion::Config;
+		using namespace OSF::Locomotion::Matching;
+		constexpr float dt = 1.0f / 60.0f;
+
+		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kSmooth).mover;
+		const auto respCfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+
+		// 1. C2 S-curve acceleration ramp: Smooth preset ramps initial frame-0 acceleration smoothly
+		//    (< 55% of Responsive's step jump) while converging cleanly to 4.25 m/s with 0 overshoot!
+		SmoothMover smSmooth, smResp;
+		const auto s0 = smSmooth.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
+		const auto r0 = smResp.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, respCfg);
+		const float accSmooth0 = s0.speed / dt;
+		const float accResp0 = r0.speed / dt;
+		Check(accSmooth0 > 0.5f && accSmooth0 < accResp0 * 0.55f,
+			"Smooth preset S-curve accel eliminates infinite-jerk frame-0 acceleration jump");
+
+		float maxSmoothSpd = s0.speed;
+		for (int i = 0; i < 65; ++i) {
+			const auto out = smSmooth.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
+			maxSmoothSpd = std::max(maxSmoothSpd, out.speed);
+		}
+		Check(smSmooth.Speed() > 4.05f && maxSmoothSpd <= 4.26f,
+			"Smooth preset S-curve accel converges cleanly to 4.25 m/s jog speed with zero overshoot");
+
+		// 2. Smooth keyboard 180-deg reversal (W -> S) bypasses inputDir slew for 0ms reversal trigger & 0 lateral drift!
+		const auto rev0 = smSmooth.Step(0.0f, -1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
+		Check(rev0.inReversalPivot && std::abs(rev0.velX) < 1e-4f,
+			"Smooth preset 180-deg reversal triggers on frame 0 with exact 0.000 m/s lateral drift");
+
+		// 3. TrajectoryPredictor authoritative velocity feed: 0ms lag when unobstructed + wall-honesty bleed when pinned!
+		TrajectoryPredictor tp;
+		QueryFeatures q{};
+		double t = 0.0;
+		float capY = 0.0f;
+		for (int i = 0; i < 6; ++i) {
+			t += dt;
+			capY += 4.25f * dt;
+			tp.UpdateHistory(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, false, 0.0f,
+				/*a_hasAuthVel=*/true, 0.0f, 4.25f);
+		}
+		Check(Near(tp.SmoothedVelY(), 4.25f, 1e-3f),
+			"TrajectoryPredictor uses authoritative SmoothMover velocity at 0ms phase lag when unobstructed");
+
+		// Simulate wall block (capsule stops moving for 6 frames while SmoothMover hasn't bled yet):
+		for (int i = 0; i < 6; ++i) {
+			t += dt;
+			tp.UpdateHistory(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, false, 0.0f,
+				/*a_hasAuthVel=*/true, 0.0f, 4.25f);
+		}
+		Check(tp.SmoothedVelY() < 2.5f,
+			"TrajectoryPredictor wall-honesty guard blends down when physical capsule is pinned against a wall");
+	}
 }
 
 int main()
@@ -1533,6 +1598,7 @@ int main()
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestTactileAerialCameraFeelAndBlinkGlide();
 	TestDynamicAAACameraChoreography();
+	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

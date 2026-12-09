@@ -120,7 +120,9 @@ namespace OSF::Locomotion::Config
 			p.mover.sprintTurnRateRadS = 3.9f;   // ~223 deg/s athletic sweeping sprint arcs
 			p.mover.startTurnRateRadS = 5.6f;    // ~320 deg/s fluid launch turn
 			p.mover.yawGain = 6.0f;
-			p.mover.yawSmoothHalfLifeSec = 0.048f;  // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
+			p.mover.yawSmoothHalfLifeSec = 0.048f;    // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
+			p.mover.accelSmoothHalfLifeSec = 0.032f;  // ~32 ms C2 S-curve linear accel ramp (weighted Mover 2.0 feel!)
+			p.mover.inputDirHalfLifeSec = 0.022f;     // ~22 ms analog-like keyboard turn slew (0ms on starts/180s)
 
 			p.camera = {};
 			p.camera.forwardDampingFactor = 16.0f;  // UE 5.8 FCriticalDamper W0 (53 cm jog / ~76 cm sprint pull-away!)

@@ -137,7 +137,10 @@ namespace OSF::Locomotion::Matching
 			const Config&  a_cfg = {},
 			bool           a_inReversalHint = false,
 			bool           a_isCrouching = false,
-			float          a_committedTurnSign = 0.0f) noexcept
+			float          a_committedTurnSign = 0.0f,
+			bool           a_hasAuthVel = false,
+			float          a_authVelX = 0.0f,
+			float          a_authVelY = 0.0f) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -151,17 +154,33 @@ namespace OSF::Locomotion::Matching
 
 			Push({ a_timeSec, a_capX, a_capY, a_headingRad });
 
-			// Compute jitter-free physical capsule velocity over a rolling ~55ms window.
+			// Compute physical capsule velocity over rolling ~55ms window, then prefer SmoothMover's
+			// noiseless 0ms-lag analytical velocity when active and consistent with unobstructed capsule motion.
 			Sample pastVel = SamplePast(a_timeSec - a_cfg.velWindowSec);
 			const double velDt = a_timeSec - pastVel.t;
+			float rawVelX = 0.0f;
+			float rawVelY = 0.0f;
+			float rawSpd = 0.0f;
 			if (velDt > 0.01) {
-				_velX = static_cast<float>((a_capX - pastVel.x) / velDt);
-				_velY = static_cast<float>((a_capY - pastVel.y) / velDt);
+				rawVelX = static_cast<float>((a_capX - pastVel.x) / velDt);
+				rawVelY = static_cast<float>((a_capY - pastVel.y) / velDt);
+				rawSpd = FastHypot(rawVelX, rawVelY);
+			}
+			if (a_hasAuthVel && std::isfinite(a_authVelX) && std::isfinite(a_authVelY)) {
+				const float authSpd = FastHypot(a_authVelX, a_authVelY);
+				if (velDt > 0.03 && rawSpd < authSpd * 0.50f && (authSpd - rawSpd) > 1.50f) {
+					// Wall/elevator collision override: blend toward measured physical displacement so feet never skate.
+					_velX = 0.5f * (a_authVelX + rawVelX);
+					_velY = 0.5f * (a_authVelY + rawVelY);
+				} else {
+					_velX = a_authVelX;
+					_velY = a_authVelY;
+				}
 				_speedXY = FastHypot(_velX, _velY);
 			} else {
-				_velX = 0.0f;
-				_velY = 0.0f;
-				_speedXY = 0.0f;
+				_velX = rawVelX;
+				_velY = rawVelY;
+				_speedXY = rawSpd;
 			}
 
 			const bool effSprint = a_sprintHeld && !a_isCrouching;
@@ -535,7 +554,10 @@ namespace OSF::Locomotion::Matching
 			bool           a_isCrouching = false,
 			bool           a_hasNativeSpeed = false,
 			float          a_nativeSpeedMps = 0.0f,
-			float          a_offsetRootYawCw = 0.0f) noexcept
+			float          a_offsetRootYawCw = 0.0f,
+			bool           a_hasAuthVel = false,
+			float          a_authVelX = 0.0f,
+			float          a_authVelY = 0.0f) noexcept
 		{
 			if (_count > 0) {
 				const auto& prev = At(0);
@@ -551,14 +573,28 @@ namespace OSF::Locomotion::Matching
 
 			const Sample pastVel = SamplePast(a_timeSec - a_cfg.velWindowSec);
 			const double velDt = a_timeSec - pastVel.t;
+			float rawVelX = 0.0f;
+			float rawVelY = 0.0f;
+			float rawSpd = 0.0f;
 			if (velDt > 0.01) {
-				_velX = static_cast<float>((a_capX - pastVel.x) / velDt);
-				_velY = static_cast<float>((a_capY - pastVel.y) / velDt);
+				rawVelX = static_cast<float>((a_capX - pastVel.x) / velDt);
+				rawVelY = static_cast<float>((a_capY - pastVel.y) / velDt);
+				rawSpd = FastHypot(rawVelX, rawVelY);
+			}
+			if (a_hasAuthVel && std::isfinite(a_authVelX) && std::isfinite(a_authVelY)) {
+				const float authSpd = FastHypot(a_authVelX, a_authVelY);
+				if (velDt > 0.03 && rawSpd < authSpd * 0.50f && (authSpd - rawSpd) > 1.50f) {
+					_velX = 0.5f * (a_authVelX + rawVelX);
+					_velY = 0.5f * (a_authVelY + rawVelY);
+				} else {
+					_velX = a_authVelX;
+					_velY = a_authVelY;
+				}
 				_speedXY = FastHypot(_velX, _velY);
 			} else {
-				_velX = 0.0f;
-				_velY = 0.0f;
-				_speedXY = 0.0f;
+				_velX = rawVelX;
+				_velY = rawVelY;
+				_speedXY = rawSpd;
 			}
 
 			float frameDt = 0.0f;
@@ -861,12 +897,16 @@ namespace OSF::Locomotion::Matching
 			bool           a_isCrouching = false,
 			bool           a_hasNativeSpeed = false,
 			float          a_nativeSpeedMps = 0.0f,
-			float          a_offsetRootYawCw = 0.0f) noexcept
+			float          a_offsetRootYawCw = 0.0f,
+			bool           a_hasAuthVel = false,
+			float          a_authVelX = 0.0f,
+			float          a_authVelY = 0.0f) noexcept
 		{
 			UpdateHistoryStrafe(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
-				a_cfg, a_isCrouching, a_hasNativeSpeed, a_nativeSpeedMps, a_offsetRootYawCw);
+				a_cfg, a_isCrouching, a_hasNativeSpeed, a_nativeSpeedMps, a_offsetRootYawCw,
+				a_hasAuthVel, a_authVelX, a_authVelY);
 			PredictFutureStrafe(a_ioQuery);
 		}
 
@@ -886,12 +926,16 @@ namespace OSF::Locomotion::Matching
 			const Config&  a_cfg = {},
 			bool           a_inReversalHint = false,
 			bool           a_isCrouching = false,
-			float          a_committedTurnSign = 0.0f) noexcept
+			float          a_committedTurnSign = 0.0f,
+			bool           a_hasAuthVel = false,
+			float          a_authVelX = 0.0f,
+			float          a_authVelY = 0.0f) noexcept
 		{
 			UpdateHistory(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
-				a_cfg, a_inReversalHint, a_isCrouching, a_committedTurnSign);
+				a_cfg, a_inReversalHint, a_isCrouching, a_committedTurnSign,
+				a_hasAuthVel, a_authVelX, a_authVelY);
 			PredictFuture(a_ioQuery);
 		}
 

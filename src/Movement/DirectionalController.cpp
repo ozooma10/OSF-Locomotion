@@ -235,7 +235,9 @@ namespace OSF::Locomotion::Movement
 		std::atomic<float> g_camWorldPitch{ 0.0f };
 		std::atomic_bool   g_hasCamWorldPitch{ false };
 		std::atomic_bool   g_cameraFreeOrbiting{ false };
-		std::atomic<float> g_lastFilterDt{ 1.0f / 60.0f };
+		std::atomic<float>        g_lastFilterDt{ 1.0f / 60.0f };
+		std::atomic<std::int64_t> g_lastFilterQpc{ 0 };
+		std::atomic<double>       g_qpcInvFreqAtomic{ 0.0 };
 
 		struct RootMotionSlot
 		{
@@ -546,6 +548,7 @@ namespace OSF::Locomotion::Movement
 						LARGE_INTEGER freq{};
 						QueryPerformanceFrequency(&freq);
 						g_qpcInvFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
+						g_qpcInvFreqAtomic.store(g_qpcInvFreq, std::memory_order_relaxed);
 					}
 					if (g_lastCamQpc != 0 && g_qpcInvFreq > 0.0) {
 						const double rawDt = static_cast<double>(nowQpc.QuadPart - g_lastCamQpc) * g_qpcInvFreq;
@@ -560,8 +563,19 @@ namespace OSF::Locomotion::Movement
 						} else if (rawDt > 0.0005 && rawDt < 0.25) {
 							// Exact frame delta for CameraSpring FCriticalDamper so dPivot / rawCamDt
 							// equals exact true player velocity with zero VRR/stutter velocity spikes!
+							// Synchronize smoothed framing dt with Starfield's authoritative physics a_dt
+							// when fresh so SmoothMover, animation, and camera stay locked to one clock.
 							rawCamDt = std::clamp(static_cast<float>(rawDt), 0.001f, 0.05f);
-							camDt = (rawDt < 0.10) ? g_camDtSmoother.Smooth(static_cast<float>(rawDt)) : rawCamDt;
+							const auto filterQpc = g_lastFilterQpc.load(std::memory_order_relaxed);
+							const float filterDt = g_lastFilterDt.load(std::memory_order_relaxed);
+							const double filterAge = (filterQpc != 0 && g_qpcInvFreq > 0.0)
+								? static_cast<double>(nowQpc.QuadPart - filterQpc) * g_qpcInvFreq
+								: 1.0;
+							if (filterAge >= -0.005 && filterAge <= 0.060 && filterDt > 0.001f && filterDt < 0.08f) {
+								camDt = filterDt;
+							} else {
+								camDt = (rawDt < 0.10) ? g_camDtSmoother.Smooth(static_cast<float>(rawDt)) : rawCamDt;
+							}
 						} else {
 							camDt = 0.0f;
 							rawCamDt = 0.0f;
@@ -583,9 +597,15 @@ namespace OSF::Locomotion::Movement
 					framingIn.isCrouching = camCrouching;
 					framingIn.isSprinting = isSprintingNow;
 					framingIn.isAirborne = g_airborneForCamera.load(std::memory_order_relaxed);
-					framingIn.horizontalSpeedMps = std::hypot(
-						g_velX.load(std::memory_order_relaxed),
-						g_velY.load(std::memory_order_relaxed));
+					const bool useAuthCamVel = g_smoothValid.load(std::memory_order_relaxed) &&
+					                           !g_nativeMovementOverride.load(std::memory_order_relaxed);
+					framingIn.horizontalSpeedMps = useAuthCamVel
+						? std::hypot(
+							g_cmdVelX.load(std::memory_order_relaxed),
+							g_cmdVelY.load(std::memory_order_relaxed))
+						: std::hypot(
+							g_velX.load(std::memory_order_relaxed),
+							g_velY.load(std::memory_order_relaxed));
 					framingIn.prevWallArmDistM = g_cameraSpring.EasedArmDistanceM();
 					framingIn.isFarCamera = isFarCamera;
 					framingIn.currentZoom = std::isfinite(currentZoom) ? currentZoom : 0.0f;
@@ -999,6 +1019,11 @@ namespace OSF::Locomotion::Movement
 			const float measuredVy = g_velY.load(std::memory_order_relaxed);
 			const float inputMag = std::hypot(input.moveX, input.moveY);
 			g_lastFilterDt.store(a_dt, std::memory_order_relaxed);
+			{
+				LARGE_INTEGER nowFilterQpc{};
+				QueryPerformanceCounter(&nowFilterQpc);
+				g_lastFilterQpc.store(nowFilterQpc.QuadPart, std::memory_order_relaxed);
+			}
 
 			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
 			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
@@ -1426,6 +1451,46 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(a_velY, std::memory_order_relaxed);
 	}
 
+	DirectionalController::AuthoritativeMotionSample DirectionalController::ReadAuthoritativeMotion() const noexcept
+	{
+		AuthoritativeMotionSample out{};
+		double invFreq = g_qpcInvFreqAtomic.load(std::memory_order_relaxed);
+		if (invFreq <= 0.0) {
+			LARGE_INTEGER freq{};
+			QueryPerformanceFrequency(&freq);
+			invFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
+			if (invFreq > 0.0) {
+				g_qpcInvFreqAtomic.store(invFreq, std::memory_order_relaxed);
+			}
+		}
+		const auto lastQpc = g_lastFilterQpc.load(std::memory_order_relaxed);
+		if (lastQpc == 0 || invFreq <= 0.0) {
+			return out;
+		}
+		LARGE_INTEGER nowQpc{};
+		QueryPerformanceCounter(&nowQpc);
+		const double ageSec = static_cast<double>(nowQpc.QuadPart - lastQpc) * invFreq;
+		if (ageSec < -0.005 || ageSec > 0.065) {
+			return out;
+		}
+		const float dt = g_lastFilterDt.load(std::memory_order_relaxed);
+		if (std::isfinite(dt) && dt > 0.001f && dt < 0.08f) {
+			out.hasSimDt = true;
+			out.simDt = dt;
+		}
+		if (g_smoothValid.load(std::memory_order_relaxed) &&
+		    !g_nativeMovementOverride.load(std::memory_order_relaxed)) {
+			const float vx = g_cmdVelX.load(std::memory_order_relaxed);
+			const float vy = g_cmdVelY.load(std::memory_order_relaxed);
+			if (std::isfinite(vx) && std::isfinite(vy)) {
+				out.hasVelocity = true;
+				out.velX = vx;
+				out.velY = vy;
+			}
+		}
+		return out;
+	}
+
 	void DirectionalController::NotifyLandingImpact(
 		float a_impactSpeedMps,
 		bool  a_isHeavyLanding,
@@ -1463,7 +1528,8 @@ namespace OSF::Locomotion::Movement
 		QueryPerformanceCounter(&nowQpc);
 		RootMotionSlot next{};
 		next.drive.mode = a_mode;
-		next.drive.speedMps = std::clamp(a_speedMps, 0.0f, 10.0f);
+		const float maxRmSpd = (a_mode == RootMotionMode::kSlide) ? 20.0f : 10.0f;
+		next.drive.speedMps = std::clamp(a_speedMps, 0.0f, maxRmSpd);
 		next.drive.postApex = a_postApex;
 		next.drive.yawRateCw = std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f;
 		next.drive.hasYawRate = a_hasYawRate && std::isfinite(a_yawRateCw);
@@ -1555,6 +1621,7 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelX.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
+		g_lastFilterQpc.store(0, std::memory_order_relaxed);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
 		g_cameraFreeOrbiting.store(false, std::memory_order_relaxed);

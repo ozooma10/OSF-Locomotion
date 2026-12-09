@@ -87,7 +87,9 @@ namespace OSF::Locomotion::Movement
 			float jogTurnRateRadS = 6.2f;       // ~355 deg/s fluid UE5 velocity-aligned curve steering
 			float sprintTurnRateRadS = 5.4f;    // ~309 deg/s athletic high-speed carving
 			float yawGain = 8.0f;
-			float yawSmoothHalfLifeSec = 0.0f;  // 0 = crisp responsive; ~0.048s = smooth UE5 C1 angular inertia
+			float yawSmoothHalfLifeSec = 0.0f;    // 0 = crisp responsive; ~0.048s = smooth UE5 C1 angular inertia
+			float accelSmoothHalfLifeSec = 0.0f;  // 0 = instant accel; ~0.032s = UE5 Mover C2 S-curve jerk-limited accel
+			float inputDirHalfLifeSec = 0.0f;     // 0 = instant WASD steps; ~0.022s = analog-like keyboard turn slew
 		};
 
 		struct StepOutput
@@ -106,6 +108,10 @@ namespace OSF::Locomotion::Movement
 		{
 			_vx = 0.0f;
 			_vy = 0.0f;
+			_smoothedAccelX = 0.0f;
+			_smoothedAccelY = 0.0f;
+			_hasSmoothedDir = false;
+			_smoothedDirYaw = 0.0f;
 			_turnSign = -1.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
@@ -126,6 +132,9 @@ namespace OSF::Locomotion::Movement
 		{
 			_vx = std::isfinite(a_velX) ? std::clamp(a_velX, -28.0f, 28.0f) : 0.0f;
 			_vy = std::isfinite(a_velY) ? std::clamp(a_velY, -28.0f, 28.0f) : 0.0f;
+			_smoothedAccelX = 0.0f;
+			_smoothedAccelY = 0.0f;
+			_hasSmoothedDir = false;
 			_prevCapX = a_capX;
 			_prevCapY = a_capY;
 			_hasPrevCap = true;
@@ -144,6 +153,9 @@ namespace OSF::Locomotion::Movement
 			if (std::isfinite(a_velX) && std::isfinite(a_velY)) {
 				_vx = std::clamp(a_velX, -28.0f, 28.0f);
 				_vy = std::clamp(a_velY, -28.0f, 28.0f);
+				_smoothedAccelX = 0.0f;
+				_smoothedAccelY = 0.0f;
+				_hasSmoothedDir = false;
 				_emaProjRatio = 1.0f;
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
@@ -257,6 +269,9 @@ namespace OSF::Locomotion::Movement
 				}
 				_vx = std::sin(slideYaw) * slideSpd;
 				_vy = std::cos(slideYaw) * slideSpd;
+				_smoothedAccelX = 0.0f;
+				_smoothedAccelY = 0.0f;
+				_hasSmoothedDir = false;
 				_prevYawVel = yawVel;
 				_smoothedYawVel = yawVel;
 				out.velX = _vx;
@@ -274,6 +289,9 @@ namespace OSF::Locomotion::Movement
 				// falling back to viscous + linear kinetic friction during the 65ms debounce window).
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
+				_hasSmoothedDir = false;
+				const float prevVx = _vx;
+				const float prevVy = _vy;
 				if (speedBefore > a_cfg.stopSnapSpeedMps) {
 					float newSpeed = 0.0f;
 					if (a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
@@ -301,6 +319,8 @@ namespace OSF::Locomotion::Movement
 					_vx = 0.0f;
 					_vy = 0.0f;
 				}
+				_smoothedAccelX = (_vx - prevVx) / dt;
+				_smoothedAccelY = (_vy - prevVy) / dt;
 
 				out.velX = _vx;
 				out.velY = _vy;
@@ -318,7 +338,23 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Desired world direction & target gait speed.
-			const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			// Optional subtle keyboard WASD slew (Smooth preset only, ~22ms) softens binary 45/90-deg key jumps
+			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap!
+			const float rawDesiredYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			float desiredWorldYaw = rawDesiredYaw;
+			if (a_cfg.inputDirHalfLifeSec > 1e-4f && speedBefore > 1.0f && !_inReversalPivot && _hasSmoothedDir) {
+				const float dYaw = WrapPi(rawDesiredYaw - _smoothedDirYaw);
+				if (std::abs(dYaw) < 2.00f) {
+					const float dirAlpha = Math::ExpAlpha(dt, a_cfg.inputDirHalfLifeSec, 1e-4f);
+					_smoothedDirYaw = Wrap2Pi(_smoothedDirYaw + dYaw * dirAlpha);
+					desiredWorldYaw = _smoothedDirYaw;
+				} else {
+					_smoothedDirYaw = rawDesiredYaw;
+				}
+			} else {
+				_smoothedDirYaw = rawDesiredYaw;
+				_hasSmoothedDir = true;
+			}
 			const float desX = std::sin(desiredWorldYaw);
 			const float desY = std::cos(desiredWorldYaw);
 			const float maxGaitSpeed = a_crouchMode
@@ -496,8 +532,33 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::max(targetSpeed, vFwd - decel * dt);
 			}
 
-			_vx = desX * vFwd + vLatX;
-			_vy = desY * vFwd + vLatY;
+			const float rawNextVx = desX * vFwd + vLatX;
+			const float rawNextVy = desY * vFwd + vLatY;
+			if (a_cfg.accelSmoothHalfLifeSec > 1e-4f && !rmTurnCoupled && !landHoldActive) {
+				// UE 5.8 Mover C2 jerk-limited S-curve acceleration ramp: eliminates infinite-jerk acceleration
+				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s!
+				const float rawAx = (rawNextVx - _vx) / dt;
+				const float rawAy = (rawNextVy - _vy) / dt;
+				const float accAlpha = Math::ExpAlpha(dt, a_cfg.accelSmoothHalfLifeSec, 1e-4f);
+				_smoothedAccelX += (rawAx - _smoothedAccelX) * accAlpha;
+				_smoothedAccelY += (rawAy - _smoothedAccelY) * accAlpha;
+				float candVx = _vx + _smoothedAccelX * dt;
+				float candVy = _vy + _smoothedAccelY * dt;
+				const float maxAllowedSpd = std::max({ speedBefore, FastHypot2D(rawNextVx, rawNextVy), targetSpeed });
+				const float candSpd = FastHypot2D(candVx, candVy);
+				if (candSpd > maxAllowedSpd && candSpd > 1e-4f) {
+					const float sc = maxAllowedSpd / candSpd;
+					candVx *= sc;
+					candVy *= sc;
+				}
+				_vx = candVx;
+				_vy = candVy;
+			} else {
+				_smoothedAccelX = (rawNextVx - _vx) / dt;
+				_smoothedAccelY = (rawNextVy - _vy) / dt;
+				_vx = rawNextVx;
+				_vy = rawNextVy;
+			}
 			const float speedAfter = FastHypot2D(_vx, _vy);
 
 			// 3. Compute UE 5.8 GASP-matched athletic facing angular velocity (rad/s):
@@ -785,6 +846,10 @@ namespace OSF::Locomotion::Movement
 	private:
 		float _vx = 0.0f;
 		float _vy = 0.0f;
+		float _smoothedAccelX = 0.0f;
+		float _smoothedAccelY = 0.0f;
+		bool  _hasSmoothedDir = false;
+		float _smoothedDirYaw = 0.0f;
 		float _turnSign = -1.0f;
 		float _prevYawVel = 0.0f;
 		float _smoothedYawVel = 0.0f;

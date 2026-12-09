@@ -780,9 +780,13 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Returns false if this compose is a duplicate same-frame shadow/reflection pass or out-of-order timestamp.
+		// When Starfield's authoritative physics simDt is fresh (from Hook_FilterMovementData), uses it
+		// directly so animation clocks stay phase-locked to SmoothMover & native Phased Time scaling!
 		bool AdvanceClockAndZHistory(
 			const FrameContext& a_ctx,
-			float&              a_outDt) noexcept
+			float&              a_outDt,
+			bool                a_hasAuthSimDt = false,
+			float               a_authSimDt = 0.0f) noexcept
 		{
 			const bool sameEngineFrame =
 				a_ctx.hasEngineFrameStamp && hasEngineFrameStamp &&
@@ -800,7 +804,10 @@ namespace OSF::Locomotion::Animation
 				lastEngineFrameStamp = a_ctx.engineFrameStamp;
 				hasEngineFrameStamp = true;
 			}
-			a_outDt = dtSmoother.Smooth(rawDt);
+			const float smoothedWallDt = dtSmoother.Smooth(rawDt);
+			a_outDt = (a_hasAuthSimDt && a_authSimDt > 0.001f && a_authSimDt < 0.08f)
+				? a_authSimDt
+				: smoothedWallDt;
 
 			if (zHistCount > 0) {
 				const std::size_t prevIdx = (zHistHead + zHistory.size() - 1) % zHistory.size();
@@ -2813,13 +2820,14 @@ namespace OSF::Locomotion::Animation
 				return status;
 			}
 
+			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+			const auto authMotion = dirCtrl.ReadAuthoritativeMotion();
+
 			float clampedDt = 1.0f / 60.0f;
-			if (!_impl->AdvanceClockAndZHistory(a_ctx, clampedDt)) {
+			if (!_impl->AdvanceClockAndZHistory(a_ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt)) {
 				_impl->RestampCached(a_modelNode, localBuf, status);
 				return status;
 			}
-
-			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 			const bool leaseYieldMovement = (a_ctx.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
 			const bool leaseYieldFullBody = (a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
 			const bool leaseYieldAirborne = (a_ctx.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
@@ -2929,13 +2937,15 @@ namespace OSF::Locomotion::Animation
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 					a_ctx.headingRad, strafeCamYaw, a_ctx.input.moveX, a_ctx.input.moveY,
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
-					a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, combatPreOffsetCw);
+					a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, combatPreOffsetCw,
+					authMotion.hasVelocity, authMotion.velX, authMotion.velY);
 			} else {
 				_impl->trajectory.UpdateHistory(
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 					preVisualHeading, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
-					inReversalPivot, a_ctx.isSneaking, committedTurnSign);
+					inReversalPivot, a_ctx.isSneaking, committedTurnSign,
+					authMotion.hasVelocity, authMotion.velX, authMotion.velY);
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
