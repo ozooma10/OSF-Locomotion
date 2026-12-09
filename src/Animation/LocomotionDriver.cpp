@@ -1491,17 +1491,22 @@ namespace OSF::Locomotion::Animation
 						standTurnStallCamYaw = a_ctx.cameraYawRad;
 					}
 				}
-				if (standTurnStalled) {
+				const bool combatNoBodyTwist =
+					a_combatMode &&
+					(Movement::DirectionalController::GetSingleton().IsCameraFreeOrbiting() ||
+					 ((a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered));
+				if (standTurnStalled || (combatNoBodyTwist && !hasMoveIntent && a_query.actualSpeedXY < 0.30f)) {
 					a_query.turnInPlaceDeltaCw = 0.0f;
 				}
-				const bool standTurnRevCancel = a_combatMode && curIsStandTurn && !hasMoveIntent && !standTurnStalled &&
+				const bool standTurnNoTwistExit = a_combatMode && curIsStandTurn && combatNoBodyTwist && !hasMoveIntent;
+				const bool standTurnRevCancel = a_combatMode && curIsStandTurn && !hasMoveIntent && !standTurnStalled && !combatNoBodyTwist &&
 				                                (std::abs(a_query.camErrCw) >= 0.66f) &&
 				                                (curClipPtr->turnDir != 0) &&
 				                                (((a_query.camErrCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
 				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && !hasMoveIntent &&
 				                                   (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafeStopSettleFrame(*curClipPtr)));
 				const bool wantStandTurn = a_combatMode && !hasMoveIntent && (a_query.actualSpeedXY < 0.30f) &&
-				                           !curIsStandTurn && !curIsActiveStopSettle && !standTurnStalled &&
+				                           !curIsStandTurn && !curIsActiveStopSettle && !standTurnStalled && !combatNoBodyTwist &&
 				                           (std::abs(a_query.turnInPlaceDeltaCw) >= 0.45f);
 				const bool curCommittedStrafePivot = a_combatMode && curClipPtr &&
 				                                     (curClipPtr->isPivot || curClipPtr->isBoxCut) && hasMoveIntent &&
@@ -1520,7 +1525,7 @@ namespace OSF::Locomotion::Animation
 				                              (!lowSpeedStart || minStartHoldClear));
 				forceImmediateSwitch =
 					entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
-					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnRevCancel || wantStandTurn ||
+					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
 					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
 					(isMovingRisingEdge && curIsIdleOrStand) ||
@@ -1950,9 +1955,15 @@ namespace OSF::Locomotion::Animation
 			// 6b. Update OffsetRootBone rotation angle first so per-slot OrientationWarping runs BEFORE
 			//     ozz::BlendingJob using each slot's own `enable_warping` curve & authored displacement
 			//     (Z-axis COM yaw commutes identically with OffsetRootBone::ApplyToPose applied post-blend).
-			const bool combatFreeOrbit = a_combatMode && dirCtrl.IsCameraFreeOrbiting();
+			//     When free-orbiting OR when the unholstered weapon is in Starfield's lowered / "down"
+			//     posture (Relaxed or GunDown, not ADS), vanilla Starfield keeps the upper body square
+			//     with capsule heading without twisting toward cameraYaw — decay OffsetRootBone to 0 deg
+			//     and skip pelvis twist clamping so looking backwards never twists the body.
+			const bool combatNoBodyTwist =
+				a_combatMode &&
+				(dirCtrl.IsCameraFreeOrbiting() || ((a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered));
 			a_out.entering = entering;
-			a_out.combatFreeOrbit = combatFreeOrbit;
+			a_out.combatFreeOrbit = combatNoBodyTwist;
 			if (entering) {
 				offsetRoot.Reset();
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
@@ -1974,7 +1985,7 @@ namespace OSF::Locomotion::Animation
 						a_query.camYawRateCw,
 						a_dt,
 						1.31f,
-						combatFreeOrbit);
+						combatNoBodyTwist);
 				} else {
 					auto moveCfg = a_feelCfg.offsetRoot;
 					moveCfg.idleHalfLifeSec = 0.075f;
@@ -3244,8 +3255,9 @@ namespace OSF::Locomotion::Animation
 
 			Matching::QueryFeatures query{};
 			if (combatMode) {
-				const bool combatFreeOrbit = dirCtrl.IsCameraFreeOrbiting();
-				const float strafeCamYaw = (combatFreeOrbit && rawMoveMag <= 0.08f) ? a_ctx.headingRad : a_ctx.cameraYawRad;
+				const bool combatNoBodyTwist =
+					dirCtrl.IsCameraFreeOrbiting() || ((a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered);
+				const float strafeCamYaw = (combatNoBodyTwist && rawMoveMag <= 0.08f) ? a_ctx.headingRad : a_ctx.cameraYawRad;
 				_impl->trajectory.UpdateHistoryStrafe(
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 					a_ctx.headingRad, strafeCamYaw, a_ctx.input.moveX, a_ctx.input.moveY,

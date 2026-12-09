@@ -59,6 +59,31 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	// Classifies whether a weapon-drawn actor is currently in Starfield's lowered / "down" posture
+	// (Relaxed: iSyncRelaxedReadyAlert == 0, or GunDown: iIsGunDown > 0 / iSyncGunDown > 0) while
+	// not actively aiming down sights (iIsSighted == 0). In this posture vanilla Starfield keeps
+	// the upper body square with capsule heading without twisting toward cameraYaw, so stationary
+	// combat lower-body must decay OffsetRootBone to 0 deg and skip Stand_Turn / pelvis twist clamps.
+	struct WeaponLoweredInput
+	{
+		std::uint8_t weaponState = 0u;
+		bool         isSighted = false;
+		bool         isGunDown = false;
+		bool         hasRelaxedReadyAlert = false;
+		std::int32_t relaxedReadyAlert = 1;  // 0=Relaxed (down), 1=Ready (up), 2=Alert (up)
+	};
+
+	[[nodiscard]] inline bool IsWeaponLoweredPosture(const WeaponLoweredInput& a_in) noexcept
+	{
+		if (a_in.weaponState == 0u || a_in.isSighted) {
+			return false;
+		}
+		if (a_in.isGunDown) {
+			return true;
+		}
+		return a_in.hasRelaxedReadyAlert && (a_in.relaxedReadyAlert == 0);
+	}
+
 	enum class OffsetRootMode : std::uint8_t
 	{
 		kInterpolate = 0,  // Cruise/stop: smoothly bleed offset back toward capsule heading

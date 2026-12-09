@@ -2,6 +2,7 @@
 
 #include "API/CharacterBus.h"
 #include "Animation/LocomotionDriver.h"
+#include "Animation/PoseWarping.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
@@ -381,6 +382,10 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
 			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
 			RE::BSFixedString syncActorStance{ "iSyncActorStance" };
+			RE::BSFixedString isGunDown{ "iIsGunDown" };
+			RE::BSFixedString syncGunDown{ "iSyncGunDown" };
+			RE::BSFixedString syncRelaxedReadyAlert{ "iSyncRelaxedReadyAlert" };
+			RE::BSFixedString isSighted{ "iIsSighted" };
 		};
 
 		const GraphVarNames& VarNames()
@@ -611,6 +616,8 @@ namespace OSF::Locomotion::Telemetry
 			bool isFurnitureExit = false;
 			bool isPairedAnim = false;
 			bool animObjActive = false;
+			Animation::WeaponLoweredInput gunPosture{};
+			gunPosture.weaponState = weaponState;
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
@@ -696,10 +703,24 @@ namespace OSF::Locomotion::Telemetry
 				if (readFlag(vars.animObjActive) || readFlag(vars.hasAnimObjVisible)) {
 					animObjActive = true;
 				}
+				if (weaponState != 0u) {
+					if (holder->GetGraphVariableImplInt(vars.isSighted, iv) && iv != 0) {
+						gunPosture.isSighted = true;
+					}
+					if ((holder->GetGraphVariableImplInt(vars.isGunDown, iv) && iv > 0) ||
+					    (holder->GetGraphVariableImplInt(vars.syncGunDown, iv) && iv > 0)) {
+						gunPosture.isGunDown = true;
+					}
+					if (holder->GetGraphVariableImplInt(vars.syncRelaxedReadyAlert, iv)) {
+						gunPosture.hasRelaxedReadyAlert = true;
+						gunPosture.relaxedReadyAlert = iv;
+					}
+				}
 				if (!g_hasCachedPlayerSneaking.load(std::memory_order_acquire)) {
 					isSneaking = QueryGraphSneakingFallback(holder);
 				}
 			}
+			const bool isWeaponLowered = Animation::IsWeaponLoweredPosture(gunPosture);
 			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
 			const bool isSliding = footAudio.IsCombatSlideActive() || gvIsSliding;
 			const bool isGravDashing = footAudio.IsGravDashActive();
@@ -730,6 +751,7 @@ namespace OSF::Locomotion::Telemetry
 				ctx.cameraPitchRad = camPitch;
 				ctx.cameraState = camState;
 				ctx.weaponState = weaponState;
+				ctx.isWeaponLowered = isWeaponLowered;
 				ctx.isFirstPerson = (gvIsFirstPerson == 1);
 				ctx.inJumpState = inJumpState;
 				ctx.hasSyncJumpState = hasSyncJumpState;

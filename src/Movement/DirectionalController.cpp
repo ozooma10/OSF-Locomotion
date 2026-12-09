@@ -72,6 +72,7 @@ namespace OSF::Locomotion::Movement
 		constexpr REL::ID        kThirdPersonStateVtbl{ 459751 };
 		constexpr std::size_t    kThirdPersonEndSlot = 11;           // +0x58 = 0x141e951b0 (verified 1.16.244.0)
 		constexpr std::size_t    kThirdPersonUpdateSlot = 12;        // +0x60 = 0x141e954a0 (verified 1.16.244.0)
+		constexpr std::size_t    kThirdPersonIsFreeRotSlot = 22;     // +0xB0 = 0x141e95320 (verified 1.16.244.0)
 		constexpr std::size_t    kNiNodeUpdateUpwardSlot = 93;       // +0x2e8 verified in 0x141e96413 -> 0x142bd2990
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpTranslationOffset = 0x190;       // verified 0x141e9588b / 0x141e96331
@@ -913,8 +914,11 @@ namespace OSF::Locomotion::Movement
 			if (inThirdPersonNow) {
 				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 				g_hasCamWorldYaw.store(true, std::memory_order_release);
+				using IsFreeRotFn = bool (*)(const void*);
+				const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(a_this);
+				const bool  nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(a_this);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
-				const bool  postFreeOrbit = (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
+				const bool  postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
 				const bool  postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u);
 				g_cameraFreeOrbiting.store(postFreeOrbit, std::memory_order_relaxed);
 				const bool  aimCatchUpNow =

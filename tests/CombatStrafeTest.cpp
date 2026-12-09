@@ -948,6 +948,84 @@ namespace
 				Check(db.clips[rSuppress.clipIndex].gait == ClipGait::kIdle,
 					"Zeroing q.turnInPlaceDeltaCw before PredictFutureStrafe settles Stand_Turn cleanly into Idle");
 			}
+
+			// 9h. Unholstered Weapon in Lowered / "Down" Posture (Relaxed or GunDown) Looking Backwards:
+			//     In Starfield's Relaxed (iSyncRelaxedReadyAlert == 0) or GunDown (iIsGunDown > 0) states,
+			//     vanilla keeps the upper body square with capsule heading without twisting toward cameraYaw.
+			//     Verify IsWeaponLoweredPosture classifies every state accurately AND looking 180 deg
+			//     backwards produces 0.0 deg lower-body twist and 0 Stand_Turn entries.
+			{
+				Check(!IsWeaponLoweredPosture({ .weaponState = 0u, .isSighted = false, .isGunDown = true, .hasRelaxedReadyAlert = true, .relaxedReadyAlert = 0 }),
+					"Holstered weaponState==0 is never classified as lowered combat weapon (preserves holstered strafe)");
+				Check(IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = false, .isGunDown = false, .hasRelaxedReadyAlert = true, .relaxedReadyAlert = 0 }),
+					"Unholstered Relaxed (iSyncRelaxedReadyAlert==0, not ADS) is classified as lowered");
+				Check(IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = false, .isGunDown = true, .hasRelaxedReadyAlert = true, .relaxedReadyAlert = 1 }),
+					"Unholstered GunDown (iIsGunDown>0, not ADS) is classified as lowered");
+				Check(!IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = false, .isGunDown = false, .hasRelaxedReadyAlert = true, .relaxedReadyAlert = 1 }),
+					"Unholstered Ready (iSyncRelaxedReadyAlert==1, not GunDown) is NOT lowered");
+				Check(!IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = false, .isGunDown = false, .hasRelaxedReadyAlert = true, .relaxedReadyAlert = 2 }),
+					"Unholstered Alert (iSyncRelaxedReadyAlert==2, not GunDown) is NOT lowered");
+				Check(!IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = true, .isGunDown = true, .hasRelaxedReadyAlert = true, .relaxedReadyAlert = 0 }),
+					"Active ADS (iIsSighted!=0) overrides lowered posture immediately");
+				Check(!IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = false, .isGunDown = false, .hasRelaxedReadyAlert = false, .relaxedReadyAlert = 0 }),
+					"Missing iSyncRelaxedReadyAlert without GunDown defaults safely to NOT lowered");
+
+				// Sweep camera a full 180 deg behind a stationary character with lowered weapon:
+				// OffsetRootBone must stay at 0.0 deg (zero waist twist) and Stand_Turn must never fire.
+				pred.Reset();
+				OffsetRootBoneController loweredOrb;
+				loweredOrb.Reset();
+				loweredOrb.SyncCapsuleHeading(0.0f);
+				double lt = 0.0;
+				std::int32_t lCurC = 0;
+				float lCurF = 0.0f;
+				int loweredTurnEntries = 0;
+				float maxLoweredOffset = 0.0f;
+				for (int i = 0; i < 120; ++i) {
+					const float lookBackCam = Math::Wrap2Pi(static_cast<float>(i) * (3.14159265f / 60.0f));  // 0 -> 360 deg
+					const bool noBodyTwist = IsWeaponLoweredPosture({
+						.weaponState = 3u, .isSighted = false, .isGunDown = false,
+						.hasRelaxedReadyAlert = true, .relaxedReadyAlert = 0 });
+					const float preOff = loweredOrb.AbsorbedYawOffsetCw(0.0f);
+					const float strafeCam = noBodyTwist ? 0.0f : lookBackCam;
+					pred.UpdateAndPredictStrafe(lt, 0.0f, 0.0f, 0.0f, strafeCam, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					lCurF = std::fmod(lCurF + dt * db.clips[lCurC].fps, static_cast<float>(db.clips[lCurC].frameCount));
+					if (i % 5 == 0) {
+						const auto r = MotionMatcher::SearchStrafe(db, q, lCurC, static_cast<std::int32_t>(lCurF), false);
+						if (r.switched) {
+							if (db.clips[r.clipIndex].isStandTurn) {
+								++loweredTurnEntries;
+							}
+							lCurC = r.clipIndex;
+							lCurF = static_cast<float>(r.localFrame);
+						}
+					}
+					loweredOrb.UpdateCombatStationary(0.0f, lookBackCam, 0.0f, false, 3.14f, dt, 1.31f, /*a_freeOrbit=*/noBodyTwist);
+					maxLoweredOffset = std::max(maxLoweredOffset, std::abs(loweredOrb.VisualYawOffsetCw()));
+					lt += dt;
+				}
+				Check(loweredTurnEntries == 0 && db.clips[lCurC].gait == ClipGait::kIdle,
+					"Looking 180 deg backwards with lowered weapon triggers 0 Stand_Turn steps and stays in Idle");
+				Check(maxLoweredOffset < 0.001f,
+					"Looking 180 deg backwards with lowered weapon keeps OffsetRootBone at exact 0.0 deg (zero body twist)");
+
+				// Transitioning Ready (with residual +35 deg hip offset) -> Lowered while looking backwards
+				// decays hip offset cleanly back to 0.0 deg with zero pop.
+				OffsetRootBoneController relaxOrb;
+				relaxOrb.Reset();
+				relaxOrb.SyncCapsuleHeading(0.0f);
+				// Build +0.60 rad offset in Ready state while looking right at +1.45 rad.
+				for (int i = 0; i < 24; ++i) {
+					relaxOrb.UpdateCombatStationary(0.0f, 1.45f, -1.5f, true, 0.0f, dt, 1.31f, /*a_freeOrbit=*/false);
+				}
+				Check(std::abs(relaxOrb.VisualYawOffsetCw()) > 0.30f,
+					"Ready state accumulates expected hip offset before lowering weapon");
+				for (int i = 0; i < 45; ++i) {
+					relaxOrb.UpdateCombatStationary(0.0f, 3.14f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/true);
+				}
+				Check(std::abs(relaxOrb.VisualYawOffsetCw()) < 0.01f,
+					"Lowering weapon smoothly unwinds any residual Ready hip offset back to 0.0 deg while looking backwards");
+			}
 		}
 
 		// 10. Avoidance 0.6m Micro-Steps (brief WASD sub-step taps released from standstill Idle/Start):
