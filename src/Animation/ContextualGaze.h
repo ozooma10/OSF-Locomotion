@@ -1,16 +1,17 @@
 #pragma once
 
-// Engine-free Contextual World POI Gaze controller for OSF Locomotion.
-// Feeds two high-signal, low-noise exploration gaze cues into AdditiveLeanAndLookController
+// Engine-free Contextual World NPC Gaze controller for OSF Locomotion.
+// Feeds high-signal, low-noise NPC exploration gaze cues into AdditiveLeanAndLookController
 // (which drives UE 5.8 .mmao AdditiveAimOffsetLibrary with cascaded Head->Chest lead-lag):
-//   1. Nearby speaking NPCs & companions (head/eye-level target, front hemisphere, with
-//      strict saliency hysteresis, natural dwell limits, and per-target cooldowns so the
-//      player never creepily stares or ping-pongs in crowds).
-//   2. Cliff / balcony / ledge drop-off peek when standing still directly in front of a
-//      verified drop >= 1.8 m (two-ray clear-sight + downward drop check so walls, stairs,
-//      and curbs never false-trigger).
-// Always yields immediately to active mouse look, jogging/sprinting, sharp turns, camera
-// front-orbit inspection, drawn/lowered weapons, airborne states, or head/neck leases.
+//   1. Nearby speaking NPCs (highest priority, idle & walking up to 2.15 m/s, front +-80 deg).
+//   2. Nearby companions (warm ~3.0 s glance with natural 10 s cooldown, immediately
+//      interrupted if they start speaking).
+//   3. Close face-to-face friendly NPCs ONLY when standing still or creeping slowly
+//      (<= 0.45 m/s, <= 3.2 m, +-62 deg) with a brief ~2.2 s acknowledgment glance and
+//      long 16 s cooldown so walking through crowds never causes ping-pong.
+// Always yields cleanly to deliberate mouse look-around, jogging/sprinting, sharp turns,
+// hand scanner, drawn/lowered weapons, airborne states, or external head/neck leases,
+// while staying active when orbiting the camera to inspect your character's face.
 
 #include "Math/LocomotionMath.h"
 
@@ -39,30 +40,12 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t                                generation = 0u;
 	};
 
-	struct LedgeProbeRays
-	{
-		// Forward clear-sight ray at chest height (rejects walls/doors/pillars directly ahead).
-		float forwardStart[3]{ 0.0f, 0.0f, 0.0f };
-		float forwardEnd[3]{ 0.0f, 0.0f, 0.0f };
-		// Vertical drop ray at probe point ahead (only meaningful when forward ray does not hit).
-		float downStart[3]{ 0.0f, 0.0f, 0.0f };
-		float downEnd[3]{ 0.0f, 0.0f, 0.0f };
-		float probeXY[2]{ 0.0f, 0.0f };
-	};
-
-	struct LedgeProbeSample
-	{
-		bool  detected = false;
-		float dropDepthM = 0.0f;
-		float targetPitchDeg = 0.0f;
-	};
-
 	enum class GazePoiKind : std::uint8_t
 	{
 		kNone = 0u,
 		kSpeakingNpc = 1u,
 		kCompanion = 2u,
-		kLedgePeek = 3u,
+		kNearbyNpc = 3u,
 	};
 
 	class ContextualGazeController
@@ -71,69 +54,61 @@ namespace OSF::Locomotion::Animation
 		struct Config
 		{
 			// Exploration speed & camera suppression thresholds:
-			float maxActiveSpeedMps = 1.85f;      // idle + relaxed walk only; jog/sprint suppresses POI gaze
-			float ledgeMaxSpeedMps = 0.25f;       // ledge peek strictly from grounded standstill
-			float maxCamFrontOrbitDeg = 115.0f;   // yield to AimOffset wrap-back when inspecting front face
-			float mousePanYawRateRadS = 0.45f;    // ~26 deg/s mouse pan immediately yields to player intent
-			float mousePanPitchRateRadS = 0.35f;  // ~20 deg/s vertical mouse pan immediately yields
-			float mousePanCooldownSec = 0.85f;    // quiet window after mouse stops before POI resumes
-			float activeTurnYieldRad = 0.65f;     // ~37 deg desired turn error yields to turn look-ahead
+			float maxActiveSpeedMps = 2.15f;      // idle + full walking (incl. mild SpeedMult); jog/sprint suppresses
+			float nearbyNpcMaxSpeedMps = 0.45f;   // silent non-companion NPCs only when standing/creeping face-to-face
+			float mousePanYawRateRadS = 0.75f;    // ~43 deg/s deliberate mouse pan yields to player intent
+			float mousePanPitchRateRadS = 0.55f;  // ~32 deg/s vertical mouse pan yields to player intent
+			float mousePanCooldownSec = 0.40f;    // crisp quiet window before POI resumes after mouse stops
+			float activeTurnYieldRad = 0.70f;     // ~40 deg desired turn error yields to turn look-ahead
 			float snapshotStaleSec = 0.65f;       // drop NPC candidates if main-thread probe hasn't ticked
 
 			// NPC / companion geometry & salience bounds:
-			float minNpcDistM = 0.65f;
-			float maxSpeakingDistM = 6.00f;
-			float maxCompanionDistM = 4.20f;
-			float maxNpcYawDeg = 78.0f;           // acquisition front cone (+-78 deg)
-			float holdNpcYawDeg = 86.0f;          // release hysteresis cone (+-86 deg)
+			float minNpcDistM = 0.60f;
+			float maxSpeakingDistM = 6.50f;
+			float maxCompanionDistM = 4.80f;
+			float maxNearbyNpcDistM = 3.20f;
+			float maxNpcYawDeg = 82.0f;           // acquisition front cone (+-82 deg) for speakers & companions
+			float holdNpcYawDeg = 90.0f;          // release hysteresis cone (+-90 deg)
+			float maxNearbyNpcYawDeg = 62.0f;     // tighter face-to-face cone for silent non-companion NPCs
 			float maxNpcPitchDeg = 44.0f;         // reject actors directly above/below on other floors
 			float maxOutYawDeg = 72.0f;           // comfortable anatomical POI yaw ceiling
 			float maxOutPitchUpDeg = 34.0f;
-			float maxOutPitchDownDeg = 40.0f;
+			float maxOutPitchDownDeg = 38.0f;
 
 			// Dwell timers & cooldowns (prevents creepy staring and crowd ping-pong):
-			float maxSpeakingDwellSec = 5.50f;    // look naturally during dialogue/barks, then glance away briefly
-			float speakingTailSec = 0.55f;        // hold briefly after NPC finishes a line
-			float speakingCooldownSec = 5.00f;    // cooldown before re-acquiring same speaker after max dwell
-			float maxCompanionDwellSec = 2.25f;   // warm ~2.25s glance at quiet nearby companion
-			float companionCooldownSec = 16.00f;  // long cooldown so you don't stare at your companion
-
-			// Ledge drop-off peek thresholds:
-			float ledgeProbeAheadM = 0.85f;
-			float ledgeClearHeightM = 1.12f;      // chest height clears low balcony railings, hits solid walls
-			float ledgeMaxCastDepthM = 4.50f;
-			float ledgeMinDropM = 1.80f;          // strictly greater than stairs/curbs/porches
-			float ledgeConfirmSec = 0.35f;        // require steady standing presence at the edge
-			float maxLedgeDwellSec = 3.20f;       // glance down over the drop, then lift back to the vista
-			float ledgeCooldownSec = 12.00f;      // cooldown at same spot (resets if player walks >1.2m away)
-			float ledgeResetMoveDistM = 1.20f;
+			float maxSpeakingDwellSec = 6.00f;    // look naturally during dialogue/barks, then glance away briefly
+			float speakingTailSec = 0.65f;        // hold briefly after NPC finishes a line
+			float speakingCooldownSec = 4.50f;    // cooldown before re-acquiring same speaker after max dwell
+			float maxCompanionDwellSec = 3.00f;   // warm ~3.0 s glance at quiet nearby companion
+			float companionCooldownSec = 10.00f;  // natural cooldown before glancing at same quiet companion again
+			float maxNearbyNpcDwellSec = 2.20f;   // brief ~2.2 s face-to-face acknowledgment glance
+			float nearbyNpcCooldownSec = 16.00f;  // long cooldown so standing near a vendor never feels stalkerish
 
 			// Output smoothing & peak blend weights:
-			float speakingBlendWeight = 0.88f;
-			float companionBlendWeight = 0.72f;
-			float ledgeBlendWeight = 0.80f;
-			float blendInHalfLifeSec = 0.14f;
+			float speakingBlendWeight = 0.94f;
+			float companionBlendWeight = 0.80f;
+			float nearbyNpcBlendWeight = 0.74f;
+			float blendInHalfLifeSec = 0.12f;
 			float blendOutHalfLifeSec = 0.12f;
 			float fastCancelHalfLifeSec = 0.065f;
-			float angleSmoothHalfLifeSec = 0.055f;
+			float angleSmoothHalfLifeSec = 0.050f;
 		};
 
 		struct Input
 		{
-			bool            enabled = true;
-			bool            yieldHeadNeck = false;
-			bool            weaponDrawnOrLowered = false;
-			bool            isAirborne = false;
-			bool            grounded = true;
-			bool            isCrouching = false;
-			bool            hasMoveInput = false;
-			float           capsuleWorld[3]{ 0.0f, 0.0f, 0.0f };
-			float           visualWorldHeading = 0.0f;
-			float           camWorldYaw = 0.0f;
-			float           camPitchRad = 0.0f;
-			float           desiredWorldYaw = 0.0f;
-			float           speedXY = 0.0f;
-			LedgeProbeSample ledge{};
+			bool  enabled = true;
+			bool  yieldHeadNeck = false;
+			bool  weaponDrawnOrLowered = false;
+			bool  isAirborne = false;
+			bool  grounded = true;
+			bool  isCrouching = false;
+			bool  hasMoveInput = false;
+			float capsuleWorld[3]{ 0.0f, 0.0f, 0.0f };
+			float visualWorldHeading = 0.0f;
+			float camWorldYaw = 0.0f;
+			float camPitchRad = 0.0f;
+			float desiredWorldYaw = 0.0f;
+			float speedXY = 0.0f;
 		};
 
 		struct Output
@@ -145,82 +120,6 @@ namespace OSF::Locomotion::Animation
 			float         pitchDeg = 0.0f;
 			float         blendWeight = 0.0f;
 		};
-
-		// Builds the two-ray ledge probe (forward clear-sight + downward drop ray) in Starfield world space.
-		[[nodiscard]] static LedgeProbeRays BuildLedgeProbeRays(
-			const float a_capsuleWorld[3],
-			float       a_visualWorldHeading,
-			bool        a_isCrouching,
-			const Config& a_cfg = {}) noexcept
-		{
-			LedgeProbeRays r{};
-			const float fwdX = std::sin(a_visualWorldHeading);
-			const float fwdY = std::cos(a_visualWorldHeading);
-			const float clearH = a_isCrouching ? std::min(a_cfg.ledgeClearHeightM, 0.82f) : a_cfg.ledgeClearHeightM;
-			const float ahead = std::clamp(a_cfg.ledgeProbeAheadM, 0.55f, 1.25f);
-
-			r.forwardStart[0] = a_capsuleWorld[0] + fwdX * 0.18f;
-			r.forwardStart[1] = a_capsuleWorld[1] + fwdY * 0.18f;
-			r.forwardStart[2] = a_capsuleWorld[2] + clearH;
-
-			r.forwardEnd[0] = a_capsuleWorld[0] + fwdX * (ahead + 0.06f);
-			r.forwardEnd[1] = a_capsuleWorld[1] + fwdY * (ahead + 0.06f);
-			r.forwardEnd[2] = a_capsuleWorld[2] + clearH;
-
-			r.probeXY[0] = a_capsuleWorld[0] + fwdX * ahead;
-			r.probeXY[1] = a_capsuleWorld[1] + fwdY * ahead;
-
-			r.downStart[0] = r.probeXY[0];
-			r.downStart[1] = r.probeXY[1];
-			r.downStart[2] = a_capsuleWorld[2] + clearH;
-
-			r.downEnd[0] = r.probeXY[0];
-			r.downEnd[1] = r.probeXY[1];
-			r.downEnd[2] = a_capsuleWorld[2] - std::max(a_cfg.ledgeMaxCastDepthM, a_cfg.ledgeMinDropM + 1.0f);
-			return r;
-		}
-
-		// Evaluates the two-ray physics result into a LedgeProbeSample.
-		//   a_forwardBlocked : true if the forward chest-height ray hit a wall/obstacle
-		//   a_downHitValid   : true if the downward ray hit geometry
-		//   a_downHitWorldZ  : Z coordinate of the downward hit (when a_downHitValid)
-		[[nodiscard]] static LedgeProbeSample EvaluateLedgeProbe(
-			float         a_capsuleZ,
-			bool          a_hasGroundUnderFeet,
-			bool          a_isCrouching,
-			bool          a_forwardBlocked,
-			bool          a_downHitValid,
-			float         a_downHitWorldZ,
-			const Config& a_cfg = {}) noexcept
-		{
-			LedgeProbeSample out{};
-			if (!a_hasGroundUnderFeet || a_forwardBlocked || !std::isfinite(a_capsuleZ)) {
-				return out;
-			}
-			float dropDepth = 0.0f;
-			if (a_downHitValid) {
-				if (!std::isfinite(a_downHitWorldZ)) {
-					return out;
-				}
-				dropDepth = a_capsuleZ - a_downHitWorldZ;
-			} else {
-				// Open-air miss over a confirmed floor under feet => drop exceeds cast depth.
-				dropDepth = a_cfg.ledgeMaxCastDepthM;
-			}
-			if (dropDepth < a_cfg.ledgeMinDropM) {
-				return out;
-			}
-			out.detected = true;
-			out.dropDepthM = dropDepth;
-			// Aim gently over the drop-off edge (not straight between the character's shoes).
-			const float eyeH = a_isCrouching ? 1.05f : 1.56f;
-			const float clampedDrop = std::clamp(dropDepth, a_cfg.ledgeMinDropM, 4.5f);
-			const float targetDz = -(eyeH + clampedDrop * 0.42f);
-			const float targetHoriz = std::max(a_cfg.ledgeProbeAheadM * 2.1f, 1.55f);
-			const float pitchDeg = std::atan2(targetDz, targetHoriz) * Math::kRadToDeg;
-			out.targetPitchDeg = std::clamp(pitchDeg, -40.0f, -24.0f);
-			return out;
-		}
 
 		void Reset() noexcept
 		{
@@ -237,11 +136,6 @@ namespace OSF::Locomotion::Animation
 			_activeFormId = 0u;
 			_activeDwellSec = 0.0f;
 			_speakTailSec = 0.0f;
-			_ledgeConfirmSec = 0.0f;
-			_ledgeCooldownUntilSec = 0.0f;
-			_hasLedgeCooldownPos = false;
-			_ledgeCooldownPos[0] = 0.0f;
-			_ledgeCooldownPos[1] = 0.0f;
 			_outYawDeg = 0.0f;
 			_outPitchDeg = 0.0f;
 			_blendWeight = 0.0f;
@@ -271,9 +165,9 @@ namespace OSF::Locomotion::Animation
 				_snapshotAgeSec += dt;
 			}
 
-			// Detect active mouse look (player camera intent always takes immediate priority).
+			// Detect deliberate mouse look (player camera intent takes immediate priority).
 			// Lightly EMA-filter angular rates (~28 ms) so single-frame high-FPS camera spring
-			// micro-jitter never falsely latches _mouseQuietTimer, while fast flicks (>2 deg/frame)
+			// micro-jitter never falsely latches _mouseQuietTimer, while fast flicks (>2.5 deg/frame)
 			// or sustained mouse pans cancel POI gaze immediately.
 			bool mousePanningNow = false;
 			if (_hasPrevCam && dt > 1e-4f && std::isfinite(a_in.camWorldYaw) && std::isfinite(a_in.camPitchRad)) {
@@ -284,7 +178,7 @@ namespace OSF::Locomotion::Animation
 				const float rateAlpha = Math::ExpAlpha(dt, 0.028f);
 				_smoothedCamYawRate += (rawYawRate - _smoothedCamYawRate) * rateAlpha;
 				_smoothedCamPitchRate += (rawPitchRate - _smoothedCamPitchRate) * rateAlpha;
-				constexpr float kInstantFlickRad = 0.035f;  // ~2.0 deg single-frame flick
+				constexpr float kInstantFlickRad = 0.045f;  // ~2.6 deg single-frame flick
 				if (_smoothedCamYawRate > a_cfg.mousePanYawRateRadS ||
 				    _smoothedCamPitchRate > a_cfg.mousePanPitchRateRadS ||
 				    dYaw > kInstantFlickRad || dPitch > kInstantFlickRad) {
@@ -301,21 +195,9 @@ namespace OSF::Locomotion::Animation
 				_mouseQuietTimer = std::max(0.0f, _mouseQuietTimer - dt);
 			}
 
-			// Clear ledge-spot cooldown once the player walks away to a different vantage point.
-			if (_hasLedgeCooldownPos && _simTimeSec < _ledgeCooldownUntilSec) {
-				const float dx = a_in.capsuleWorld[0] - _ledgeCooldownPos[0];
-				const float dy = a_in.capsuleWorld[1] - _ledgeCooldownPos[1];
-				if (dx * dx + dy * dy >= a_cfg.ledgeResetMoveDistM * a_cfg.ledgeResetMoveDistM) {
-					_ledgeCooldownUntilSec = 0.0f;
-					_hasLedgeCooldownPos = false;
-				}
-			}
-
-			// Hard suppression gates.
-			const float camErrDeg = std::isfinite(a_in.camWorldYaw)
-				? (Math::WrapPi(a_in.camWorldYaw - a_in.visualWorldHeading) * Math::kRadToDeg)
-				: 0.0f;
-			const bool frontOrbitBlocked = std::abs(camErrDeg) > a_cfg.maxCamFrontOrbitDeg;
+			// Hard suppression gates (note: camera front-orbit does NOT suppress NPC gaze because
+			// all NPC candidates are strictly within the character's front hemisphere, so orbiting
+			// around to view your character's face naturally shows them looking at the NPC!).
 			const bool activeTurnBlocked = a_in.hasMoveInput &&
 			                               std::abs(Math::WrapPi(a_in.desiredWorldYaw - a_in.visualWorldHeading)) > a_cfg.activeTurnYieldRad;
 			const bool hardSuppressed = !a_in.enabled ||
@@ -323,22 +205,26 @@ namespace OSF::Locomotion::Animation
 			                            a_in.weaponDrawnOrLowered ||
 			                            a_in.isAirborne ||
 			                            a_in.speedXY > a_cfg.maxActiveSpeedMps ||
-			                            frontOrbitBlocked ||
 			                            activeTurnBlocked ||
 			                            _mouseQuietTimer > 0.0f;
 
 			if (hardSuppressed) {
-				if (_activeKind == GazePoiKind::kCompanion && _activeFormId != 0u && _activeDwellSec >= 0.45f) {
-					SetCooldown(_activeFormId, _simTimeSec + a_cfg.companionCooldownSec * 0.5f, false);
+				// Only apply cooldown if a quiet gaze already completed a substantial dwell (>= 1.6 s),
+				// NOT when the player merely nudges the mouse while walking up to an NPC/companion!
+				if (_activeFormId != 0u && _activeDwellSec >= 1.60f &&
+				    (_activeKind == GazePoiKind::kCompanion || _activeKind == GazePoiKind::kNearbyNpc)) {
+					const float cd = (_activeKind == GazePoiKind::kCompanion)
+						? (a_cfg.companionCooldownSec * 0.6f)
+						: (a_cfg.nearbyNpcCooldownSec * 0.6f);
+					SetCooldown(_activeFormId, _simTimeSec + cd, false);
 				}
 				_activeKind = GazePoiKind::kNone;
 				_activeFormId = 0u;
 				_activeDwellSec = 0.0f;
 				_speakTailSec = 0.0f;
-				_ledgeConfirmSec = 0.0f;
 
 				const bool fastCancel = !a_in.enabled || a_in.yieldHeadNeck || a_in.weaponDrawnOrLowered ||
-				                        mousePanningNow || frontOrbitBlocked || a_in.speedXY > a_cfg.maxActiveSpeedMps;
+				                        mousePanningNow || a_in.speedXY > a_cfg.maxActiveSpeedMps;
 				const float hl = fastCancel ? a_cfg.fastCancelHalfLifeSec : a_cfg.blendOutHalfLifeSec;
 				_blendWeight += (0.0f - _blendWeight) * Math::ExpAlpha(dt, hl);
 				if (_blendWeight < 1e-3f) {
@@ -357,12 +243,13 @@ namespace OSF::Locomotion::Animation
 			const std::size_t candCount = snapshotFresh
 				? std::min<std::size_t>(a_snapshot.count, GazePoiSnapshot::kMaxCandidates)
 				: 0u;
+			const bool allowSilentNearbyNpc = a_in.grounded && (a_in.speedXY <= a_cfg.nearbyNpcMaxSpeedMps);
 
-			int   bestIdx = -1;
-			float bestScore = -1e9f;
-			float bestYawDeg = 0.0f;
-			float bestPitchDeg = 0.0f;
-			bool  bestIsSpeaking = false;
+			int         bestIdx = -1;
+			GazePoiKind bestKind = GazePoiKind::kNone;
+			float       bestScore = -1e9f;
+			float       bestYawDeg = 0.0f;
+			float       bestPitchDeg = 0.0f;
 
 			// Also check if our currently tracked speaking NPC is still in cone for a brief post-speech tail.
 			int   tailIdx = -1;
@@ -386,23 +273,38 @@ namespace OSF::Locomotion::Animation
 
 				const float yawDeg = Math::WrapPi(std::atan2(dx, dy) - a_in.visualWorldHeading) * Math::kRadToDeg;
 				const float pitchDeg = std::atan2(dz, std::max(distXY, 0.35f)) * Math::kRadToDeg;
-				const float coneLimit = isCurrent ? a_cfg.holdNpcYawDeg : a_cfg.maxNpcYawDeg;
-				if (std::abs(yawDeg) > coneLimit || std::abs(pitchDeg) > a_cfg.maxNpcPitchDeg) {
+				if (std::abs(pitchDeg) > a_cfg.maxNpcPitchDeg) {
 					continue;
 				}
 
+				const float holdCone = isCurrent ? a_cfg.holdNpcYawDeg : a_cfg.maxNpcYawDeg;
 				if (isCurrent && _activeKind == GazePoiKind::kSpeakingNpc && !c.isSpeaking &&
-				    dist3D <= a_cfg.maxSpeakingDistM + 0.5f) {
+				    std::abs(yawDeg) <= holdCone && dist3D <= a_cfg.maxSpeakingDistM + 0.5f) {
 					tailIdx = static_cast<int>(i);
 					tailYawDeg = yawDeg;
 					tailPitchDeg = pitchDeg;
 				}
 
-				if (!c.isSpeaking && !c.isCompanion) {
+				GazePoiKind candKind = GazePoiKind::kNone;
+				float maxDist = 0.0f;
+				float coneLimit = holdCone;
+				if (c.isSpeaking) {
+					candKind = GazePoiKind::kSpeakingNpc;
+					maxDist = a_cfg.maxSpeakingDistM;
+				} else if (c.isCompanion) {
+					candKind = GazePoiKind::kCompanion;
+					maxDist = a_cfg.maxCompanionDistM;
+				} else if (allowSilentNearbyNpc) {
+					candKind = GazePoiKind::kNearbyNpc;
+					maxDist = a_cfg.maxNearbyNpcDistM;
+					coneLimit = isCurrent ? (a_cfg.maxNearbyNpcYawDeg + 8.0f) : a_cfg.maxNearbyNpcYawDeg;
+				} else {
 					continue;
 				}
 
-				const float maxDist = c.isSpeaking ? a_cfg.maxSpeakingDistM : a_cfg.maxCompanionDistM;
+				if (std::abs(yawDeg) > coneLimit) {
+					continue;
+				}
 				const float effMaxDist = isCurrent ? (maxDist + 0.45f) : maxDist;
 				if (dist3D > effMaxDist) continue;
 
@@ -410,7 +312,9 @@ namespace OSF::Locomotion::Animation
 					continue;
 				}
 
-				float score = c.isSpeaking ? 100.0f : 35.0f;
+				float score = (candKind == GazePoiKind::kSpeakingNpc)
+					? 100.0f
+					: ((candKind == GazePoiKind::kCompanion) ? 40.0f : 15.0f);
 				if (c.isSpeaking && c.isCompanion) {
 					score += 12.0f;
 				}
@@ -423,21 +327,21 @@ namespace OSF::Locomotion::Animation
 				if (score > bestScore) {
 					bestScore = score;
 					bestIdx = static_cast<int>(i);
+					bestKind = candKind;
 					bestYawDeg = yawDeg;
 					bestPitchDeg = pitchDeg;
-					bestIsSpeaking = c.isSpeaking;
 				}
 			}
 
-			bool        hasGoal = false;
-			GazePoiKind goalKind = GazePoiKind::kNone;
+			bool          hasGoal = false;
+			GazePoiKind   goalKind = GazePoiKind::kNone;
 			std::uint32_t goalFormId = 0u;
-			float       goalYawDeg = 0.0f;
-			float       goalPitchDeg = 0.0f;
-			float       goalWeight = 0.0f;
+			float         goalYawDeg = 0.0f;
+			float         goalPitchDeg = 0.0f;
+			float         goalWeight = 0.0f;
 
 			// Handle speaking-NPC brief post-line tail if no other speaker is overriding.
-			if (tailIdx >= 0 && (bestIdx < 0 || !bestIsSpeaking)) {
+			if (tailIdx >= 0 && (bestIdx < 0 || bestKind != GazePoiKind::kSpeakingNpc)) {
 				_speakTailSec += dt;
 				if (_speakTailSec <= a_cfg.speakingTailSec && _activeDwellSec + dt <= a_cfg.maxSpeakingDwellSec) {
 					_activeDwellSec += dt;
@@ -448,7 +352,7 @@ namespace OSF::Locomotion::Animation
 					goalPitchDeg = tailPitchDeg;
 					goalWeight = a_cfg.speakingBlendWeight;
 				} else {
-					// Natural end of a spoken line: suppress silent-companion stare immediately afterward,
+					// Natural end of a spoken line: suppress immediate silent stare afterward,
 					// while still allowing a follow-up spoken line to re-acquire gaze immediately.
 					const std::uint32_t finishedFormId = _activeFormId;
 					SetCooldown(finishedFormId, _simTimeSec + a_cfg.companionCooldownSec * 0.5f, false);
@@ -464,10 +368,9 @@ namespace OSF::Locomotion::Animation
 
 			if (!hasGoal && bestIdx >= 0) {
 				const auto& best = a_snapshot.candidates[static_cast<std::size_t>(bestIdx)];
-				const GazePoiKind nextKind = best.isSpeaking ? GazePoiKind::kSpeakingNpc : GazePoiKind::kCompanion;
 				const bool sameTarget = (best.formId == _activeFormId &&
-				                         (_activeKind == nextKind ||
-				                          (_activeKind == GazePoiKind::kCompanion && nextKind == GazePoiKind::kSpeakingNpc)));
+				                         (_activeKind == bestKind ||
+				                          bestKind == GazePoiKind::kSpeakingNpc));
 				if (!sameTarget && IsOnCooldown(best.formId, best.isSpeaking)) {
 					bestIdx = -1;
 				}
@@ -475,107 +378,62 @@ namespace OSF::Locomotion::Animation
 
 			if (!hasGoal && bestIdx >= 0) {
 				const auto& best = a_snapshot.candidates[static_cast<std::size_t>(bestIdx)];
-				const GazePoiKind nextKind = best.isSpeaking ? GazePoiKind::kSpeakingNpc : GazePoiKind::kCompanion;
 				const bool sameTarget = (best.formId == _activeFormId &&
-				                         (_activeKind == nextKind ||
-				                          (_activeKind == GazePoiKind::kCompanion && nextKind == GazePoiKind::kSpeakingNpc)));
+				                         (_activeKind == bestKind ||
+				                          bestKind == GazePoiKind::kSpeakingNpc));
 				if (!sameTarget) {
-					// If we were watching a previous companion for a meaningful glance, give them a brief cooldown.
-					if (_activeKind == GazePoiKind::kCompanion && _activeFormId != 0u && _activeDwellSec >= 0.45f) {
-						SetCooldown(_activeFormId, _simTimeSec + a_cfg.companionCooldownSec * 0.5f, false);
+					if (_activeFormId != 0u && _activeDwellSec >= 1.0f &&
+					    (_activeKind == GazePoiKind::kCompanion || _activeKind == GazePoiKind::kNearbyNpc)) {
+						const float cd = (_activeKind == GazePoiKind::kCompanion)
+							? (a_cfg.companionCooldownSec * 0.5f)
+							: (a_cfg.nearbyNpcCooldownSec * 0.5f);
+						SetCooldown(_activeFormId, _simTimeSec + cd, false);
 					}
-					_activeKind = nextKind;
+					_activeKind = bestKind;
 					_activeFormId = best.formId;
 					_activeDwellSec = 0.0f;
 					_speakTailSec = 0.0f;
 				} else {
-					_activeKind = nextKind;  // upgrade companion -> speaking cleanly
+					_activeKind = bestKind;  // upgrade companion/nearby -> speaking cleanly
 					_speakTailSec = 0.0f;
 				}
 
 				_activeDwellSec += dt;
-				const float maxDwell = (nextKind == GazePoiKind::kSpeakingNpc)
+				const float maxDwell = (bestKind == GazePoiKind::kSpeakingNpc)
 					? a_cfg.maxSpeakingDwellSec
-					: a_cfg.maxCompanionDwellSec;
+					: ((bestKind == GazePoiKind::kCompanion) ? a_cfg.maxCompanionDwellSec : a_cfg.maxNearbyNpcDwellSec);
 				if (_activeDwellSec > maxDwell) {
-					const float cd = (nextKind == GazePoiKind::kSpeakingNpc)
+					const float cd = (bestKind == GazePoiKind::kSpeakingNpc)
 						? a_cfg.speakingCooldownSec
-						: a_cfg.companionCooldownSec;
-					SetCooldown(best.formId, _simTimeSec + cd, nextKind == GazePoiKind::kSpeakingNpc);
+						: ((bestKind == GazePoiKind::kCompanion) ? a_cfg.companionCooldownSec : a_cfg.nearbyNpcCooldownSec);
+					SetCooldown(best.formId, _simTimeSec + cd, bestKind == GazePoiKind::kSpeakingNpc);
 					_activeKind = GazePoiKind::kNone;
 					_activeFormId = 0u;
 					_activeDwellSec = 0.0f;
 				} else {
 					hasGoal = true;
-					goalKind = nextKind;
+					goalKind = bestKind;
 					goalFormId = best.formId;
 					goalYawDeg = bestYawDeg;
 					goalPitchDeg = bestPitchDeg;
-					goalWeight = (nextKind == GazePoiKind::kSpeakingNpc)
+					goalWeight = (bestKind == GazePoiKind::kSpeakingNpc)
 						? a_cfg.speakingBlendWeight
-						: a_cfg.companionBlendWeight;
+						: ((bestKind == GazePoiKind::kCompanion) ? a_cfg.companionBlendWeight : a_cfg.nearbyNpcBlendWeight);
 				}
 			}
 
-			// Fallback: grounded standstill ledge / balcony drop-off peek when no NPC POI is active.
-			if (!hasGoal) {
-				if (_activeKind == GazePoiKind::kSpeakingNpc || _activeKind == GazePoiKind::kCompanion) {
-					if (_activeFormId != 0u && _activeDwellSec >= 0.45f) {
-						const bool wasSpeak = (_activeKind == GazePoiKind::kSpeakingNpc);
-						SetCooldown(_activeFormId,
-							_simTimeSec + (wasSpeak ? a_cfg.speakingCooldownSec * 0.6f : a_cfg.companionCooldownSec * 0.5f),
-							wasSpeak);
-					}
-					_activeKind = GazePoiKind::kNone;
-					_activeFormId = 0u;
-					_activeDwellSec = 0.0f;
-					_speakTailSec = 0.0f;
+			if (!hasGoal && _activeKind != GazePoiKind::kNone) {
+				if (_activeFormId != 0u && _activeDwellSec >= 1.0f) {
+					const bool wasSpeak = (_activeKind == GazePoiKind::kSpeakingNpc);
+					const float cd = wasSpeak
+						? (a_cfg.speakingCooldownSec * 0.6f)
+						: ((_activeKind == GazePoiKind::kCompanion) ? (a_cfg.companionCooldownSec * 0.5f) : (a_cfg.nearbyNpcCooldownSec * 0.5f));
+					SetCooldown(_activeFormId, _simTimeSec + cd, wasSpeak);
 				}
-
-				const bool ledgeEligible = a_in.grounded &&
-				                           a_in.speedXY < a_cfg.ledgeMaxSpeedMps &&
-				                           a_in.ledge.detected &&
-				                           (_simTimeSec >= _ledgeCooldownUntilSec);
-				if (ledgeEligible) {
-					if (_activeKind == GazePoiKind::kLedgePeek) {
-						_activeDwellSec += dt;
-						if (_activeDwellSec > a_cfg.maxLedgeDwellSec) {
-							_ledgeCooldownUntilSec = _simTimeSec + a_cfg.ledgeCooldownSec;
-							_ledgeCooldownPos[0] = a_in.capsuleWorld[0];
-							_ledgeCooldownPos[1] = a_in.capsuleWorld[1];
-							_hasLedgeCooldownPos = true;
-							_activeKind = GazePoiKind::kNone;
-							_activeDwellSec = 0.0f;
-							_ledgeConfirmSec = 0.0f;
-						} else {
-							hasGoal = true;
-							goalKind = GazePoiKind::kLedgePeek;
-							goalYawDeg = std::clamp(camErrDeg * 0.22f, -18.0f, 18.0f);
-							goalPitchDeg = a_in.ledge.targetPitchDeg;
-							goalWeight = a_cfg.ledgeBlendWeight;
-						}
-					} else {
-						_ledgeConfirmSec += dt;
-						if (_ledgeConfirmSec >= a_cfg.ledgeConfirmSec) {
-							_activeKind = GazePoiKind::kLedgePeek;
-							_activeFormId = 0u;
-							_activeDwellSec = 0.0f;
-							hasGoal = true;
-							goalKind = GazePoiKind::kLedgePeek;
-							goalYawDeg = std::clamp(camErrDeg * 0.22f, -18.0f, 18.0f);
-							goalPitchDeg = a_in.ledge.targetPitchDeg;
-							goalWeight = a_cfg.ledgeBlendWeight;
-						}
-					}
-				} else {
-					_ledgeConfirmSec = 0.0f;
-					if (_activeKind == GazePoiKind::kLedgePeek) {
-						_activeKind = GazePoiKind::kNone;
-						_activeDwellSec = 0.0f;
-					}
-				}
-			} else {
-				_ledgeConfirmSec = 0.0f;
+				_activeKind = GazePoiKind::kNone;
+				_activeFormId = 0u;
+				_activeDwellSec = 0.0f;
+				_speakTailSec = 0.0f;
 			}
 
 			// Smooth output angles (6 Hz NPC snapshots -> silky 120 FPS) and blend envelope.
@@ -625,7 +483,7 @@ namespace OSF::Locomotion::Animation
 		{
 			for (const auto& e : _cooldowns) {
 				if (e.formId == a_formId && _simTimeSec < e.untilSec) {
-					// If a quiet companion we previously glanced at starts talking, interrupt the companion cooldown!
+					// If an NPC/companion we previously glanced at starts talking, interrupt the silent cooldown!
 					if (a_isSpeakingNow && !e.wasSpeaking) {
 						return false;
 					}
@@ -671,11 +529,6 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t _activeFormId = 0u;
 		float         _activeDwellSec = 0.0f;
 		float         _speakTailSec = 0.0f;
-
-		float         _ledgeConfirmSec = 0.0f;
-		float         _ledgeCooldownUntilSec = 0.0f;
-		bool          _hasLedgeCooldownPos = false;
-		float         _ledgeCooldownPos[2]{ 0.0f, 0.0f };
 
 		float         _outYawDeg = 0.0f;
 		float         _outPitchDeg = 0.0f;

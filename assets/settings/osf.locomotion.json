@@ -57,8 +57,8 @@
       {
         "key": "locomotion.contextualGaze",
         "type": "bool",
-        "label": "Contextual world gaze",
-        "hint": "Subtly glances toward nearby speaking NPCs, companions, and cliff drop-offs while holstered and exploring slowly. Yields immediately to mouse movement and faster movement.",
+        "label": "Contextual NPC gaze",
+        "hint": "Subtly glances toward nearby speaking NPCs, companions, and close face-to-face NPCs while holstered and exploring slowly. Yields to mouse movement and faster movement.",
         "default": true
       },
       {

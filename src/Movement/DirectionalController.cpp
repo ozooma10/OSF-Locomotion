@@ -891,10 +891,16 @@ namespace OSF::Locomotion::Movement
 
 					const bool isCompanion = actor->boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate);
 					const bool isTalking = actor->IsTalking();
-					if (!isTalking && !isCompanion) continue;  // never track silent random crowd NPCs
+					// Include speaking NPCs (<= 6.5m), companions (<= 5.2m), and close front-facing friendly NPCs
+					// (<= 3.5m, +-75 deg) for standstill face-to-face eye contact (ContextualGazeController gates
+					// silent non-companion NPCs strictly to speed <= 0.45 m/s so crowds never ping-pong).
+					constexpr float kNearbyNpcPreFilterRad = 75.0f * (3.14159265f / 180.0f);
+					const bool closeFriendly = (distSq <= (3.5f * 3.5f)) && (absYawRad <= kNearbyNpcPreFilterRad);
+					if (!isTalking && !isCompanion && !closeFriendly) continue;
 
 					const float dist = std::sqrt(distSq);
-					const float score = (isTalking ? 100.0f : 35.0f) +
+					const float baseScore = isTalking ? 100.0f : (isCompanion ? 40.0f : 15.0f);
+					const float score = baseScore +
 					                    (isTalking && isCompanion ? 12.0f : 0.0f) -
 					                    6.0f * dist -
 					                    0.18f * (absYawRad * kRadToDeg);
