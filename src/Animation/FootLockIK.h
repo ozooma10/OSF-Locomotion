@@ -369,7 +369,8 @@ namespace OSF::Locomotion::Animation
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
-			float maxDynamicPelvisDipM = 0.068f; // max secondary downward pelvis compression (6.8 cm ceiling)
+			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
+			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
 			float maxToeDorsiflexRad = 0.80f;    // ~45.8 deg max upward toe bend during athletic push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
@@ -967,7 +968,11 @@ namespace OSF::Locomotion::Animation
 				st.strikeCooldownSec = std::min(5.0f, st.strikeCooldownSec + a_dt);
 			}
 
-			if (!a_dyn.enabled || a_cfg.maxDynamicPelvisDipM <= 1e-4f) {
+			const float dynScale = std::isfinite(a_cfg.pelvisDynamicsScale)
+				? std::clamp(a_cfg.pelvisDynamicsScale, 0.0f, 2.0f)
+				: 1.0f;
+			const float effMaxDipM = std::min(0.125f, a_cfg.maxDynamicPelvisDipM * std::max(1.0f, dynScale));
+			if (!a_dyn.enabled || dynScale <= 1e-4f || effMaxDipM <= 1e-4f) {
 				if (std::abs(_dynPelvisZ) > 1e-4f || std::abs(_dynPelvisVel) > 1e-3f) {
 					Math::DecayCriticallyDamped(_dynPelvisZ, _dynPelvisVel, 0.050f, a_dt);
 					if (std::abs(_dynPelvisZ) < 0.0005f && std::abs(_dynPelvisVel) < 0.005f) {
@@ -982,7 +987,7 @@ namespace OSF::Locomotion::Animation
 			const float gravWeight = std::clamp(std::pow(g, 0.30f), 0.70f, 1.38f);
 			const float suitScale = a_dyn.wearingSpacesuit ? 1.12f : 1.0f;
 			const float stanceScale = (a_dyn.isCrouching ? 0.50f : 1.0f) *
-			                          (a_dyn.isCombatLowerOnly ? 0.58f : 1.0f);
+			                          (a_dyn.isCombatLowerOnly ? 0.62f : 1.0f);
 			// Floatier cushioned spring in Low-G (0.138s on Luna), taut athletic spring in 1G/High-G.
 			const float baseSpringHl = std::clamp(0.105f / std::pow(g, 0.15f), 0.088f, 0.140f) *
 			                           (a_dyn.wearingSpacesuit ? 1.06f : 1.0f);
@@ -993,8 +998,8 @@ namespace OSF::Locomotion::Animation
 			if (a_dyn.justTouchedDown) {
 				const float impSpd = std::isfinite(a_dyn.impactSpeedMps) ? std::max(0.0f, a_dyn.impactSpeedMps) : 0.0f;
 				const float impNorm = Math::Smoothstep(1.8f, 11.0f, impSpd);
-				const float baseDip = 0.005f + 0.045f * impNorm;
-				const float targetDip = Math::SoftClamp(baseDip * gravWeight * suitScale * stanceScale, a_cfg.maxDynamicPelvisDipM);
+				const float baseDip = 0.008f + 0.068f * impNorm;
+				const float targetDip = Math::SoftClamp(baseDip * gravWeight * suitScale * stanceScale * dynScale, effMaxDipM);
 				const float y = (2.0f * Math::kLn2) / std::max(0.02f, baseSpringHl);
 				const float vKick = targetDip * kEulerE * y;
 				_dynPelvisVel = std::min(_dynPelvisVel, 0.0f) - vKick;
@@ -1033,12 +1038,13 @@ namespace OSF::Locomotion::Animation
 			    a_actualSpeedMps >= 0.85f) {
 				const float spdNorm = Math::Smoothstep(0.85f, 6.2f, a_actualSpeedMps);
 				const float stepGrav = std::clamp(std::pow(g, 0.72f), 0.22f, 1.85f);
-				const float combatAtten = a_dyn.isCombatLowerOnly ? 0.50f : 1.0f;
+				const float combatAtten = a_dyn.isCombatLowerOnly ? 0.55f : 1.0f;
 				// Prevent rapid consecutive steps from ratcheting COM downward while already compressed.
-				const float depthAtten = std::clamp(1.0f + _dynPelvisZ / 0.035f, 0.0f, 1.0f);
+				const float depthAtten = std::clamp(1.0f + _dynPelvisZ / 0.045f, 0.0f, 1.0f);
+				const float stepCap = std::min(0.032f, 0.022f * std::max(1.0f, dynScale));
 				const float stepDip = Math::SoftClamp(
-					(0.0015f + 0.0065f * spdNorm) * stepGrav * suitScale * combatAtten * depthAtten,
-					0.016f);
+					(0.0022f + 0.0095f * spdNorm) * stepGrav * suitScale * combatAtten * depthAtten * dynScale,
+					stepCap);
 				if (stepDip > 0.0005f) {
 					const float stepHl = std::max(0.055f, baseSpringHl * 0.75f);
 					const float yStep = (2.0f * Math::kLn2) / stepHl;
@@ -1053,8 +1059,9 @@ namespace OSF::Locomotion::Animation
 				const float decel = std::isfinite(a_dyn.forwardDecelMps2) ? std::max(0.0f, a_dyn.forwardDecelMps2) : 0.0f;
 				const float decelExcess = std::max(0.0f, decel - 3.5f);
 				if (decelExcess > 0.05f) {
-					const float rawBrakeDip = Math::SoftClamp(decelExcess * 0.0018f, 0.022f);
-					eqZ = -Math::SoftClamp(rawBrakeDip * gravWeight * suitScale * stanceScale, 0.028f);
+					const float rawBrakeDip = Math::SoftClamp(decelExcess * 0.0027f, 0.032f);
+					const float brakeCap = std::min(0.060f, 0.040f * std::max(1.0f, dynScale));
+					eqZ = -Math::SoftClamp(rawBrakeDip * gravWeight * suitScale * stanceScale * dynScale, brakeCap);
 				}
 			}
 
@@ -1062,7 +1069,7 @@ namespace OSF::Locomotion::Animation
 			if (a_dt > 1e-5f) {
 				Math::ApproachCriticallyDamped(_dynPelvisZ, _dynPelvisVel, eqZ, baseSpringHl, a_dt);
 			}
-			_dynPelvisZ = std::clamp(_dynPelvisZ, -a_cfg.maxDynamicPelvisDipM, 0.015f);
+			_dynPelvisZ = std::clamp(_dynPelvisZ, -effMaxDipM, 0.015f);
 			if (std::abs(eqZ) < 1e-4f && std::abs(_dynPelvisZ) < 0.0004f && std::abs(_dynPelvisVel) < 0.004f) {
 				_dynPelvisZ = 0.0f;
 				_dynPelvisVel = 0.0f;
@@ -1077,7 +1084,7 @@ namespace OSF::Locomotion::Animation
 				const float distR = RigMath::Length(a_targetR - a_fkR.thighPos);
 				const float availL = std::max(0.0f, (distL - minReachL) - _pelvisDrop);
 				const float availR = std::max(0.0f, (distR - minReachR) - _pelvisDrop);
-				const float safeMaxDip = std::min(a_cfg.maxDynamicPelvisDipM, std::min(availL, availR));
+				const float safeMaxDip = std::min(effMaxDipM, std::min(availL, availR));
 				return std::max(_dynPelvisZ, -safeMaxDip);
 			}
 			return _dynPelvisZ;

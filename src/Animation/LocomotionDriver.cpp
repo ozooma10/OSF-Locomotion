@@ -1342,7 +1342,7 @@ namespace OSF::Locomotion::Animation
 				(void)groundedDynamics.Update(gbdYieldIn, cachedFeel.bodyDynamics);
 			}
 			corridorTuck.ClearTargets();
-			(void)corridorTuck.Update(a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, 0.0f);
+			(void)corridorTuck.Update(a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, 0.0f, cachedFeel.corridorTuck);
 
 			if (mode == DriveMode::kReleasing) {
 				inertializer.Update(livePose, a_dt, displayedPose);
@@ -2646,6 +2646,7 @@ namespace OSF::Locomotion::Animation
 				                                curInteractYield.powerCastHeld;
 				const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 				const bool corridorEligible = a_feelCfg.enableCorridorTuck &&
+				                              (a_feelCfg.corridorTuck.strengthScale > 1e-4f) &&
 				                              !a_combatMode && !a_lowerBodyOnly &&
 				                              !externalUpperYield &&
 				                              !a_airStep.isAirbornePose &&
@@ -2653,10 +2654,10 @@ namespace OSF::Locomotion::Animation
 				if (!corridorEligible) {
 					corridorTuck.ClearTargets();
 				} else if (a_ctx.hasPreRoot && a_ctx.terrainProbeAllowed && a_ctx.player &&
-				           corridorTuck.ShouldProbe(a_ctx.nowSec, a_query.actualSpeedXY, postVisualHeading)) {
+				           corridorTuck.ShouldProbe(a_ctx.nowSec, a_query.actualSpeedXY, postVisualHeading, a_feelCfg.corridorTuck)) {
 					if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
 						const CorridorWhiskerPair rays = CorridorShoulderTuckController::BuildWhiskerRays(
-							a_ctx.preRoot.pos, postVisualHeading, a_ctx.isSneaking);
+							a_ctx.preRoot.pos, postVisualHeading, a_ctx.isSneaking, a_feelCfg.corridorTuck);
 						const WorldRayHit wHitL = StarfieldTerrainProbe::CastWorldRay(
 							a_ctx.player, physWorld, rays.left.startWorld, rays.left.endWorld,
 							/*a_allowMultiRay=*/false, -1.0f);
@@ -2666,21 +2667,21 @@ namespace OSF::Locomotion::Animation
 						const CorridorRaySample sL{ wHitL.valid, wHitL.distanceM, wHitL.normalWorld };
 						const CorridorRaySample sR{ wHitR.valid, wHitR.distanceM, wHitR.normalWorld };
 						corridorTuck.IngestProbeSample(
-							a_ctx.nowSec, postVisualHeading, rays, sL, sR, a_ctx.isWearingSpacesuit);
+							a_ctx.nowSec, postVisualHeading, rays, sL, sR, a_ctx.isWearingSpacesuit, a_feelCfg.corridorTuck);
 					}
 				}
 				const float corridorWeight = corridorEligible
 					? (activeClip.isIdleBreak ? 0.35f : (a_airStep.isLandingPose ? 0.50f : 1.0f))
 					: 0.0f;
 				const CorridorTuckState tuckState = corridorTuck.Update(
-					a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, corridorWeight);
+					a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, corridorWeight, a_feelCfg.corridorTuck);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				secondaryDbg.tuckProxLeft = tuckState.rawProxLeft;
 				secondaryDbg.tuckProxRight = tuckState.rawProxRight;
 #endif
 				if (!a_lowerBodyOnly && !externalUpperYield && tuckState.IsNonZero()) {
 					CorridorShoulderTuckController::ApplyToPose(
-						displayedPose, corridorTuckChain, tuckState, a_ctx.isWearingSpacesuit, yieldHeadNeck);
+						displayedPose, corridorTuckChain, tuckState, a_ctx.isWearingSpacesuit, yieldHeadNeck, a_feelCfg.corridorTuck);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 					secondaryDbg.tuckLeft = tuckState.tuckLeft;
 					secondaryDbg.tuckRight = tuckState.tuckRight;
@@ -2732,6 +2733,7 @@ namespace OSF::Locomotion::Animation
 			} else if (a_ctx.hasPreRoot && leftLegChain.Valid() && rightLegChain.Valid()) {
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
+				ikCfg.pelvisDynamicsScale = a_feelCfg.pelvisDynamicsScale;
 				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
 				ikCfg.minAnkleFloorZ = (activeClip.slopeDir == 0) ? 0.095f : 0.0f;

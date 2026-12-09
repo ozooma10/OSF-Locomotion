@@ -240,8 +240,8 @@ namespace
 		}
 		Check(stR.tuckRight > 0.92f && stR.tuckLeft < 1e-4f,
 			"Right wall engages right tuck cleanly while keeping left arm untouched");
-		Check(stR.torsoYawCwRad > 0.08f && stR.torsoRollRad < -0.04f,
-			"Right wall pulls right shoulder back (+CW yaw) and leans torso slightly left (-roll)");
+		Check(stR.torsoYawCwRad > 0.18f && stR.torsoRollRad < -0.08f,
+			"Right wall pulls right shoulder back (+CW yaw ~12.9 deg) and leans torso left (-roll ~6.0 deg)");
 
 		// 2. Left bulkhead only -> exact mirror!
 		CorridorShoulderTuckController ctrlL;
@@ -270,13 +270,13 @@ namespace
 		Check(std::abs(stBoth.torsoYawCwRad) < 1e-3f && std::abs(stBoth.torsoRollRad) < 1e-3f,
 			"Symmetric hatchway cancels torso yaw/roll cleanly with zero oscillation");
 
-		// 4. Stopping next to a wall retains ~55% tuck (no snap back into bulkhead); disabling decays cleanly to 0!
+		// 4. Stopping next to a wall retains ~65% tuck (no snap back into bulkhead); disabling decays cleanly to 0!
 		CorridorTuckState stIdle{};
 		for (int i = 0; i < 60; ++i) {
 			stIdle = ctrlR.Update(dt, 0.0f, false, 1.0f, cfg);
 		}
-		Check(stIdle.tuckRight > 0.50f && stIdle.tuckRight < 0.62f,
-			"Stopping next to a wall retains gentle ~55% tuck without snapping arm into bulkhead");
+		Check(stIdle.tuckRight > 0.58f && stIdle.tuckRight < 0.72f,
+			"Stopping next to a wall retains readable ~65% tuck without snapping arm into bulkhead");
 
 		ctrlR.ClearTargets();
 		CorridorTuckState stOff{};
@@ -292,8 +292,8 @@ namespace
 		const CorridorTuckState rightTuck{
 			.tuckLeft = 0.0f,
 			.tuckRight = 1.0f,
-			.torsoYawCwRad = 0.115f,
-			.torsoRollRad = -0.056f,
+			.torsoYawCwRad = 0.225f,
+			.torsoRollRad = -0.105f,
 		};
 
 		// 1. Apply right-wall tuck onto neutral clothing pose (12 deg arm spread):
@@ -327,7 +327,7 @@ namespace
 		Math::QuatRotVec(fkTuck.rot[8], fwdAxis, headFwd);
 		const float chestYawCw = std::atan2(chestFwd[0], chestFwd[1]);
 		const float headYawCw = std::atan2(headFwd[0], headFwd[1]);
-		Check(chestYawCw > 0.09f, "Chest rotates clockwise (~6.6 deg) pulling right shoulder back");
+		Check(chestYawCw > 0.18f, "Chest rotates clockwise (~12.9 deg) pulling right shoulder back");
 		Check(std::abs(headYawCw) < std::abs(chestYawCw) * 0.25f,
 			"Head counter-rotates cleanly to stay locked straight down the corridor");
 
@@ -343,14 +343,45 @@ namespace
 		}
 
 		// 3. Anti-clipping floor: when wearing a spacesuit with arm already at 7.0 deg (< 7.5 deg suit floor),
-		//    inward adduction clamps to 0 deg so arms never clip into the spacesuit torso!
+		//    inward adduction clamps to 0 deg even at 2.0x ShoulderTuckScale so arms never clip into torso!
 		auto tightSuit = MakeNeutralPose(7.0f);
 		CorridorTuckState armOnlyTuck{ .tuckLeft = 0.0f, .tuckRight = 1.0f, .torsoYawCwRad = 0.0f, .torsoRollRad = 0.0f };
+		CorridorShoulderTuckController::Config cfg2x{};
+		cfg2x.strengthScale = 2.0f;
 		const float preAbd = MeasureRightAbductDeg(tightSuit);
-		CorridorShoulderTuckController::ApplyToPose(tightSuit, chain, armOnlyTuck, /*wearingSpacesuit=*/true, false);
+		CorridorShoulderTuckController::ApplyToPose(tightSuit, chain, armOnlyTuck, /*wearingSpacesuit=*/true, false, cfg2x);
 		const float postAbd = MeasureRightAbductDeg(tightSuit);
 		Check(postAbd >= preAbd - 0.5f,
-			"Spacesuit anti-clip floor prevents inward adduction from pushing arms into torso");
+			"Spacesuit anti-clip floor prevents inward adduction from pushing arms into torso even at 2.0x scale");
+
+		// 4. Strength scaling: 0.0 cleanly disables; 2.0 scales torso yaw/roll & forward tuck visibly stronger.
+		{
+			constexpr float dt = 1.0f / 60.0f;
+			const auto rays = CorridorShoulderTuckController::BuildWhiskerRays({ 0.0f, 0.0f, 0.0f }, 0.0f, false);
+			const CorridorRaySample rightWall{ true, 0.36f, { -1.0f, 0.0f, 0.0f } };
+
+			CorridorShoulderTuckController::Config cfg0{};
+			cfg0.strengthScale = 0.0f;
+			CorridorShoulderTuckController ctrl0;
+			ctrl0.IngestProbeSample(0.00, 0.0f, rays, {}, rightWall, false, cfg0);
+			ctrl0.IngestProbeSample(0.09, 0.0f, rays, {}, rightWall, false, cfg0);
+			CorridorTuckState st0{};
+			for (int i = 0; i < 45; ++i) st0 = ctrl0.Update(dt, 3.0f, false, 1.0f, cfg0);
+			Check(!st0.IsNonZero(), "ShoulderTuckScale = 0.0 disables corridor tuck cleanly");
+
+			CorridorShoulderTuckController ctrl1, ctrl2;
+			ctrl1.IngestProbeSample(0.00, 0.0f, rays, {}, rightWall, false);
+			ctrl1.IngestProbeSample(0.09, 0.0f, rays, {}, rightWall, false);
+			ctrl2.IngestProbeSample(0.00, 0.0f, rays, {}, rightWall, false, cfg2x);
+			ctrl2.IngestProbeSample(0.09, 0.0f, rays, {}, rightWall, false, cfg2x);
+			CorridorTuckState st1{}, st2{};
+			for (int i = 0; i < 45; ++i) {
+				st1 = ctrl1.Update(dt, 3.0f, false, 1.0f);
+				st2 = ctrl2.Update(dt, 3.0f, false, 1.0f, cfg2x);
+			}
+			Check(st2.torsoYawCwRad > st1.torsoYawCwRad * 1.75f && st2.torsoYawCwRad <= 0.49f,
+				"ShoulderTuckScale = 2.0 scales torso yaw strongly within safe anatomical ceiling");
+		}
 
 		// All output quaternions remain unit length & finite.
 		for (const auto& j : tucked) {
@@ -365,10 +396,22 @@ namespace
 		Check(pDefault.enableCorridorTuck, "CorridorShoulderTuck defaults to enabled");
 
 		FeelProfile pOff{};
-		Check(ParseIniText("[General]\nPreset = Smooth\nCorridorShoulderTuck = false\n", pOff),
-			"ParseIniText parses CorridorShoulderTuck = false");
+		Check(ParseIniText(
+			"[General]\nPreset = Smooth\nCorridorShoulderTuck = false\n"
+			"[Tuning]\nShoulderTuckScale = 1.6\nPelvisDynamicsScale = 1.4\n", pOff),
+			"ParseIniText parses CorridorShoulderTuck + ShoulderTuckScale + PelvisDynamicsScale");
 		Check(pOff.preset == FeelPreset::kSmooth && !pOff.enableCorridorTuck,
 			"CorridorShoulderTuck = false applies cleanly alongside Smooth preset");
+		Check(Near(pOff.corridorTuck.strengthScale, 1.6f, 1e-3f) &&
+		      Near(pOff.pelvisDynamicsScale, 1.4f, 1e-3f),
+			"ParseIniText parses [Tuning] ShoulderTuckScale and PelvisDynamicsScale accurately");
+
+		FeelProfile pClamp{};
+		Check(ParseIniText("[Tuning]\nShoulderTuckScale = 9.0\nPelvisDynamicsScale = -1.0\n", pClamp),
+			"ParseIniText clamps out-of-range ShoulderTuckScale / PelvisDynamicsScale cleanly");
+		Check(Near(pClamp.corridorTuck.strengthScale, 2.0f, 1e-4f) &&
+		      Near(pClamp.pelvisDynamicsScale, 0.0f, 1e-4f),
+			"ShoulderTuckScale and PelvisDynamicsScale clamp strictly to [0.0, 2.0]");
 
 		auto& rt = RuntimeConfig::GetSingleton();
 		rt.SetCorridorTuckEnabled(false);

@@ -10,6 +10,7 @@
 
 #include "BuildConfig.h"
 #include "Animation/BodyDynamics.h"
+#include "Animation/CorridorShoulderTuck.h"
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/SmoothMover.h"
@@ -47,6 +48,8 @@ namespace OSF::Locomotion::Config
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		Animation::GroundedBodyDynamicsController::Config bodyDynamics{};
+		Animation::CorridorShoulderTuckController::Config corridorTuck{};
+		float                                           pelvisDynamicsScale = 1.0f;
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
 		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
 		static constexpr std::int32_t kDefaultMarkerVk           = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, disabled in release
@@ -357,6 +360,10 @@ namespace OSF::Locomotion::Config
 				prof.bodyDynamics.gravityPostureScale = std::clamp(f, 0.0f, 2.0f);
 			} else if (a_k == "slopeposturescale") {
 				prof.bodyDynamics.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
+			} else if (a_k == "pelvisdynamicsscale") {
+				prof.pelvisDynamicsScale = std::clamp(f, 0.0f, 2.0f);
+			} else if (a_k == "shouldertuckscale") {
+				prof.corridorTuck.strengthScale = std::clamp(f, 0.0f, 2.0f);
 			}
 		});
 
@@ -482,6 +489,8 @@ namespace OSF::Locomotion::Config
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
 			const auto  keepBodyDynamics = _profile.bodyDynamics;
+			const auto  keepCorridorTuckCfg = _profile.corridorTuck;
+			const float keepPelvisDynScale = _profile.pelvisDynamicsScale;
 
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.enableDirectional = keepDirectional;
@@ -491,6 +500,8 @@ namespace OSF::Locomotion::Config
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.bodyDynamics = keepBodyDynamics;
+			_profile.corridorTuck = keepCorridorTuckCfg;
+			_profile.pelvisDynamicsScale = keepPelvisDynScale;
 			_profile.SyncTrajectoryFromMover();
 			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
 			_profile.recordToggleVk = _baseRecordToggleVk;

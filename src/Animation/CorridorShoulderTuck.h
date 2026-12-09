@@ -124,21 +124,24 @@ namespace OSF::Locomotion::Animation
 			// Clutter rejection: first fresh hit applies gentle onset weight until confirmed by next probe
 			float firstHitOnsetScale = 0.35f;
 
+			// User / INI tuning scale ([0..2], 0 disables cleanly, 1.0 = default).
+			float strengthScale = 1.0f;
+
 			// Stationary idle tuck retention (prevents shoulder snapping back INTO a wall upon stopping)
-			float stationaryScale = 0.55f;
+			float stationaryScale = 0.65f;
 			float crouchScale = 0.75f;
 
-			// Biomechanical posture targets (deliberately restrained & natural)
-			float maxTorsoYawRad = 0.115f;      // ~6.6 deg shoulder-slip yaw away from single-side wall
-			float maxTorsoRollRad = 0.056f;     // ~3.2 deg subtle torso lean away from single-side wall
+			// Biomechanical posture targets (clearly readable in 3rd-person while staying natural)
+			float maxTorsoYawRad = 0.225f;      // ~12.9 deg shoulder-slip yaw away from single-side wall
+			float maxTorsoRollRad = 0.105f;     // ~6.0 deg torso lean away from single-side wall
 			float headCounterYawFrac = 0.85f;   // keeps head looking straight down the corridor
 			float headCounterRollFrac = 0.75f;  // keeps horizon level
 
 			// Arm/shoulder tuck magnitudes
-			float maxClavicleProtractDeg = 4.5f;   // subtle inward/forward shoulder narrowing
-			float maxArmInwardDeg = 7.0f;          // inward upper-arm adduction (clamped by anti-clip floor!)
-			float maxArmForwardDeg = 6.5f;         // gentle protective forward-guard tuck
-			float maxForearmFlexDeg = 7.0f;        // slight elbow flex so hand clears jambs naturally
+			float maxClavicleProtractDeg = 8.5f;   // visible inward/forward shoulder narrowing
+			float maxArmInwardDeg = 10.0f;         // inward upper-arm adduction (clamped by anti-clip floor!)
+			float maxArmForwardDeg = 13.0f;        // protective forward-guard tuck (clip-free)
+			float maxForearmFlexDeg = 16.0f;       // natural elbow flex so hand clears jambs visibly
 			float minSafeAbductClothDeg = 4.0f;    // anti-clipping floor for regular outfits
 			float minSafeAbductSuitDeg = 7.5f;     // anti-clipping floor for bulky spacesuits
 			float armTaperLoDeg = 18.0f;
@@ -326,10 +329,13 @@ namespace OSF::Locomotion::Animation
 			const Config& a_cfg = {}) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float gate = std::clamp(a_enableWeight, 0.0f, 1.0f);
+			const float strength = std::isfinite(a_cfg.strengthScale)
+				? std::clamp(a_cfg.strengthScale, 0.0f, 2.0f)
+				: 1.0f;
+			const float gate = (strength <= 1e-4f) ? 0.0f : std::clamp(a_enableWeight, 0.0f, 1.0f);
 
 			// Modulate by movement speed (full tuck while walking/jogging/sprinting past walls,
-			// gentle 55% retention when stopped right beside a bulkhead so shoulder never snaps into wall).
+			// gentle retention when stopped right beside a bulkhead so shoulder never snaps into wall).
 			const float speedBlend = Math::Smoothstep(0.12f, 0.85f, a_speedXY);
 			const float moveScale = a_cfg.stationaryScale + (1.0f - a_cfg.stationaryScale) * speedBlend;
 			const float stanceScale = a_isCrouching ? a_cfg.crouchScale : 1.0f;
@@ -338,11 +344,11 @@ namespace OSF::Locomotion::Animation
 			const float wantL = std::clamp(_targetProxL * totalScale, 0.0f, 1.0f);
 			const float wantR = std::clamp(_targetProxR * totalScale, 0.0f, 1.0f);
 
-			// Asymmetric wall proximity drives shoulder-slip torso yaw & subtle lean away from the closer wall;
+			// Asymmetric wall proximity drives shoulder-slip torso yaw & lean away from the closer wall;
 			// symmetric doorway squeezes naturally cancel yaw/roll toward 0 while keeping both arms tucked!
 			const float asym = wantR - wantL;  // + = wall on right, - = wall on left
-			const float wantYawCw = asym * a_cfg.maxTorsoYawRad;
-			const float wantRoll = -asym * a_cfg.maxTorsoRollRad;
+			const float wantYawCw = std::clamp(asym * a_cfg.maxTorsoYawRad * strength, -0.48f, 0.48f);
+			const float wantRoll = std::clamp(-asym * a_cfg.maxTorsoRollRad * strength, -0.22f, 0.22f);
 
 			if (dt > 1e-5f) {
 				const float hlL = (wantL >= _tuckL) ? a_cfg.engageHalfLifeSec : a_cfg.releaseHalfLifeSec;
@@ -384,7 +390,10 @@ namespace OSF::Locomotion::Animation
 			bool                                      a_yieldHeadNeck = false,
 			const Config&                             a_cfg = {}) noexcept
 		{
-			if (!a_state.IsNonZero() || !a_chain.Valid()) {
+			const float strength = std::isfinite(a_cfg.strengthScale)
+				? std::clamp(a_cfg.strengthScale, 0.0f, 2.0f)
+				: 1.0f;
+			if (!a_state.IsNonZero() || !a_chain.Valid() || strength <= 1e-4f) {
 				return;
 			}
 			const std::size_t n = a_ioPose.size();
@@ -493,6 +502,16 @@ namespace OSF::Locomotion::Animation
 			Math::QuatRotVec(dChest, kAxisY, cFwd);
 			Math::QuatRotVec(dChest, kAxisNegZ, cDown);
 
+			// Un-yaw cRight by the applied torso shoulder-slip yaw so forward-guard arm swing and
+			// forearm flex pull the hand cleanly straight down the corridor instead of poking outward
+			// along the wall-facing rotated chest normal!
+			float guardRight[3]{ cRight[0], cRight[1], cRight[2] };
+			if (std::abs(a_state.torsoYawCwRad) > 1e-4f) {
+				float qUnYaw[4];
+				Math::QuatYawZ(a_state.torsoYawCwRad, qUnYaw);
+				Math::QuatRotVec(qUnYaw, cRight, guardRight);
+			}
+
 			const float minSafeAbdDeg = a_wearingSpacesuit ? a_cfg.minSafeAbductSuitDeg : a_cfg.minSafeAbductClothDeg;
 
 			const auto applyArmSide = [&](int a_clavIdx, int a_biIdx, int a_faIdx, int a_wrIdx,
@@ -512,9 +531,9 @@ namespace OSF::Locomotion::Animation
 				Math::QuatMul(biW, a_ioPose[static_cast<std::size_t>(a_faIdx)].rot, faW);
 				Math::QuatNormalize(faW);
 
-				// 2a. Subtle clavicle forward/inward narrowing around chest vertical axis.
+				// 2a. Clavicle forward/inward narrowing around chest vertical axis.
 				float newClavW[4]{ clavW[0], clavW[1], clavW[2], clavW[3] };
-				const float protractRad = a_cfg.maxClavicleProtractDeg * a_tuck * Math::kDegToRad;
+				const float protractRad = std::min(18.0f, a_cfg.maxClavicleProtractDeg * a_tuck * strength) * Math::kDegToRad;
 				if (protractRad > 1e-5f) {
 					// Rotating around cDown (-Z) by (-a_sideSign * theta) == (+a_sideSign * theta) around +Z:
 					// pulls right shoulder (+X) forward toward +Y and left shoulder (-X) forward toward +Y.
@@ -548,9 +567,9 @@ namespace OSF::Locomotion::Animation
 				// does not rigidly swing the hanging arm back outward toward the wall.
 				const float leanAwayRollDeg = std::max(0.0f, -a_sideSign * a_state.torsoRollRad * Math::kRadToDeg);
 				const float maxInwardAvail = std::max(0.0f, abdDeg - minSafeAbdDeg);
-				const float wantInwardDeg = (a_cfg.maxArmInwardDeg * a_tuck + leanAwayRollDeg) * taper * dnGate;
+				const float wantInwardDeg = (a_cfg.maxArmInwardDeg * a_tuck * strength + leanAwayRollDeg) * taper * dnGate;
 				const float inwardDeg = std::min(wantInwardDeg, maxInwardAvail);
-				const float fwdDeg = a_cfg.maxArmForwardDeg * a_tuck * dnGate;
+				const float fwdDeg = std::min(28.0f, a_cfg.maxArmForwardDeg * a_tuck * strength) * dnGate;
 
 				float qArmAdd[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 				if (inwardDeg > 1e-4f) {
@@ -558,9 +577,9 @@ namespace OSF::Locomotion::Animation
 					Math::QuatAxisAngle(cFwd, a_sideSign * inwardDeg * Math::kDegToRad, qArmAdd);
 				}
 				if (fwdDeg > 1e-4f) {
-					// +theta around cRight swings downward-hanging upper arm forward (+Y) in protective guard.
+					// +theta around guardRight swings downward-hanging upper arm cleanly forward down the corridor.
 					float qFwd[4], qComb[4];
-					Math::QuatAxisAngle(cRight, fwdDeg * Math::kDegToRad, qFwd);
+					Math::QuatAxisAngle(guardRight, fwdDeg * Math::kDegToRad, qFwd);
 					Math::QuatMul(qFwd, qArmAdd, qComb);
 					Math::QuatNormalize(qComb);
 					for (int k = 0; k < 4; ++k) qArmAdd[k] = qComb[k];
@@ -574,15 +593,15 @@ namespace OSF::Locomotion::Animation
 				Math::QuatMul(invNewClav, newBiW, a_ioPose[static_cast<std::size_t>(a_biIdx)].rot);
 				Math::QuatNormalize(a_ioPose[static_cast<std::size_t>(a_biIdx)].rot);
 
-				// 2c. Gentle protective forearm flex so the hand pulls cleanly in front of the hip past jambs.
-				const float flexDeg = a_cfg.maxForearmFlexDeg * a_tuck * dnGate;
+				// 2c. Protective forearm flex so the hand pulls cleanly in front of the hip past jambs.
+				const float flexDeg = std::min(35.0f, a_cfg.maxForearmFlexDeg * a_tuck * strength) * dnGate;
 				if (flexDeg > 1e-4f && a_wrIdx >= 0 && static_cast<std::size_t>(a_wrIdx) < n) {
 					float newFaBaseW[4];
 					Math::QuatMul(newBiW, a_ioPose[static_cast<std::size_t>(a_faIdx)].rot, newFaBaseW);
 					Math::QuatNormalize(newFaBaseW);
 
 					float qFlex[4], newFaW[4];
-					Math::QuatAxisAngle(cRight, flexDeg * Math::kDegToRad, qFlex);
+					Math::QuatAxisAngle(guardRight, flexDeg * Math::kDegToRad, qFlex);
 					Math::QuatMul(qFlex, newFaBaseW, newFaW);
 					Math::QuatNormalize(newFaW);
 

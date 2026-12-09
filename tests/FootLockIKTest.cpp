@@ -1875,8 +1875,8 @@ namespace
 			runLanding(11.0f, 1.0f, false, false, cliffMm, cliffF, footErr, peakFootErr, overMm, endMm);
 			std::printf("  PelvisImpact 1G: hop=%.1fmm@f%d, jump=%.1fmm@f%d, cliff=%.1fmm@f%d | peakFootErr=%.2fmm maxFootErr=%.2fmm over=%.2fmm end=%.2fmm\n",
 				hopMm, hopF, jumpMm, jumpF, cliffMm, cliffF, peakFootErr, footErr, overMm, endMm);
-			Check(hopMm > 4.0f && hopMm < jumpMm && jumpMm < cliffMm && cliffMm <= 68.0f,
-				"Landing pelvis compression scales strictly monotonically across hop < jump < cliff");
+			Check(hopMm > 6.0f && hopMm < jumpMm && jumpMm > 38.0f && jumpMm < cliffMm && cliffMm <= 95.0f,
+				"Landing pelvis compression scales strictly monotonically across hop < jump < cliff at raised defaults");
 			Check(jumpF >= 2 && jumpF <= 10, "1G landing impact reaches peak compression in ~35..170ms");
 			Check(peakFootErr < 0.5f && footErr < 3.5f,
 				"Planted feet stay welded to exact floor height at peak compression (0.0mm) and within soft-knee margin");
@@ -1896,7 +1896,45 @@ namespace
 			Check(lunaMm < earthMm && earthMm < highGMm, "High-G landings compress deeper than Earth, and Earth deeper than Luna");
 			Check(lunaF >= earthF, "Low-G moon landing spring peaks slower/floatier than 1G Earth");
 			Check(suitMm > earthMm * 1.05f, "Spacesuit adds subtle physical mass to landing compression");
-			Check(combatMm > 10.0f && combatMm < earthMm * 0.72f, "Combat lower-body mode attenuates impact dip to keep aim steady");
+			Check(combatMm > 15.0f && combatMm < earthMm * 0.72f, "Combat lower-body mode attenuates impact dip to keep aim steady");
+
+			// PelvisDynamicsScale tuning check: 0.0 disables cleanly; 2.0 scales visibly stronger while keeping feet welded.
+			{
+				auto runScaled = [&](float a_scale, float& a_outPeakMm, float& a_outFootErrMm) {
+					FootLockController ctrl;
+					FootLockController::Config cfg{};
+					cfg.lockStrength = 0.0f;
+					cfg.pelvisDynamicsScale = a_scale;
+					a_outPeakMm = 0.0f;
+					a_outFootErrMm = 0.0f;
+					for (int s = 0; s < 40; ++s) {
+						auto p = idlePose;
+						PelvisDynamicsInput dyn{};
+						dyn.enabled = true;
+						dyn.gravityScaleG = 1.0f;
+						dyn.justTouchedDown = (s == 0);
+						dyn.isLandingPose = (s < 24);
+						dyn.impactSpeedMps = 6.6f;
+						const auto dbg = ctrl.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+						a_outPeakMm = std::max(a_outPeakMm, -dbg.pelvisDynZ * 1000.0f);
+						const LegFkSnapshot fkL = ComputeLegFk(p, left);
+						const LegFkSnapshot fkR = ComputeLegFk(p, right);
+						a_outFootErrMm = std::max(a_outFootErrMm,
+							std::max(std::abs(fkL.footPos.z - baseL.footPos.z),
+							         std::abs(fkR.footPos.z - baseR.footPos.z)) * 1000.0f);
+					}
+				};
+				float dip0 = 0, dip1 = 0, dip2 = 0, err0 = 0, err1 = 0, err2 = 0;
+				runScaled(0.0f, dip0, err0);
+				runScaled(1.0f, dip1, err1);
+				runScaled(2.0f, dip2, err2);
+				std::printf("  PelvisDynamicsScale @6.6m/s: 0.0x=%.1fmm, 1.0x=%.1fmm, 2.0x=%.1fmm (footErr2x=%.2fmm)\n",
+					dip0, dip1, dip2, err2);
+				Check(dip0 < 0.05f, "PelvisDynamicsScale = 0.0 disables pelvis spring cleanly");
+				Check(dip1 > 36.0f && dip2 > dip1 * 1.45f && dip2 <= 125.0f,
+					"PelvisDynamicsScale = 2.0 scales landing dip stronger within safe ceiling");
+				Check(err2 < 3.5f, "PelvisDynamicsScale = 2.0 keeps planted feet locked to floor Z");
+			}
 		}
 
 		// 2. Hard-stop / 180-deg pivot braking weight drop & foot-strike micro-compression:
@@ -1929,7 +1967,7 @@ namespace
 			}
 			std::printf("  PelvisBrake 18 m/s^2: peakDip=%.1fmm, footErr=%.2fmm, recovered=%.2fmm\n",
 				peakBrakeMm, maxBrakeFootErrMm, recoveredMm);
-			Check(peakBrakeMm > 10.0f && peakBrakeMm < 26.0f, "180-deg braking drops COM smoothly 1.0..2.6 cm into the plant");
+			Check(peakBrakeMm > 16.0f && peakBrakeMm < 40.0f, "180-deg braking drops COM smoothly 1.6..4.0 cm into the plant");
 			Check(maxBrakeFootErrMm < 3.5f, "Braking dip keeps planted feet locked to floor Z within soft-knee margin");
 			Check(recoveredMm < 1.0f, "Braking dip recovers smoothly back to 0 when deceleration finishes");
 
@@ -1962,7 +2000,7 @@ namespace
 			std::printf("  FootStrike micro-dip: idle=%.2fmm, Luna=%.2fmm, Earth=%.2fmm, HighG=%.2fmm\n",
 				idleStepMm, lunaStepMm, earthStepMm, highGStepMm);
 			Check(idleStepMm < 0.05f, "Idle produces zero foot-strike pelvis chatter");
-			Check(lunaStepMm < earthStepMm && earthStepMm < highGStepMm && highGStepMm < 17.0f,
+			Check(lunaStepMm < earthStepMm && earthStepMm < highGStepMm && highGStepMm < 23.0f,
 				"Sprint foot-strike micro-compression scales smoothly with planetary gravity (Luna < Earth < High-G)");
 		}
 
