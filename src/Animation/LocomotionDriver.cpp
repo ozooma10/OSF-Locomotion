@@ -2144,7 +2144,9 @@ namespace OSF::Locomotion::Animation
 					aoWeight);
 			}
 			if (!a_lowerBodyOnly) {
-				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);
+				ArmClearanceController::Config armCfg{};
+				armCfg.userAbductDeg = a_feelCfg.armCarriageDeg;
+				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt, armCfg);
 			}
 
 			// Stage 2b: AAA Mid-Air Velocity Banking, Aerodynamic Pitch & Secondary Trailing Leg Inertia

@@ -705,8 +705,9 @@ namespace
 		      shipped.enableCombatLocomotion &&
 		      shipped.scaleWithNativeSpeed &&
 		      Near(shipped.walkSpeedMps, 1.70f, 1e-3f) &&
+		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f) &&
 		      !shipped.scannerCameraFacing,
-			"Shipped INI enables decoupled locomotion defaults with dynamic speed scaling and 1.70 m/s walk pace");
+			"Shipped INI enables decoupled locomotion defaults with dynamic speed scaling, neutral arm carriage, and 1.70 m/s walk pace");
 		Check(!shipped.cameraFollow &&
 		      !shipped.cameraCrouchOffset &&
 		      !shipped.cameraWallEaseOut &&
@@ -1994,6 +1995,77 @@ namespace
 		(void)tracker.Update(BindingDevice::kKeyboard, 0x43u, 0u, false); // simulate key-up after unbind
 		Check(!tracker.IsHeld(Action::kSneak), "Releasing key after remap/unbind clears Sneak without sticking");
 	}
+
+	void TestSignedArmCarriageAndAntiClipFloor()
+	{
+		using namespace OSF::Locomotion::Animation;
+		using namespace OSF::Locomotion::Matching;
+
+		// Build a minimal 8-joint chest/clavicle/biceps/forearm hierarchy in actor-space identity bind.
+		// 0=COM, 1=Chest, 2=L_Clav, 3=L_Bi, 4=L_Fa, 5=R_Clav, 6=R_Bi, 7=R_Fa
+		ArmClearanceChainIndices chain{};
+		chain.com = 0;
+		chain.spine = { 1, -1, -1, -1 };
+		chain.lClavicle = 2; chain.lBiceps = 3; chain.lForearm = 4;
+		chain.rClavicle = 5; chain.rBiceps = 6; chain.rForearm = 7;
+
+		auto makePose = [](float a_baseAbductDeg) {
+			std::vector<InertialPoseJoint> pose(8);
+			const float rad = a_baseAbductDeg * (OSF::Locomotion::Math::kPi / 180.0f);
+			// Forearm local vector points downward and outward at a_baseAbductDeg from -Z.
+			pose[4].pos[0] = -std::sin(rad) * 0.30f; pose[4].pos[1] = 0.0f; pose[4].pos[2] = -std::cos(rad) * 0.30f;
+			pose[7].pos[0] = +std::sin(rad) * 0.30f; pose[7].pos[1] = 0.0f; pose[7].pos[2] = -std::cos(rad) * 0.30f;
+			return pose;
+		};
+
+		auto measureRightAbductDeg = [](const std::vector<InertialPoseJoint>& a_p) {
+			float clavW[4], biW[4], u[3];
+			detail::QuatMul(a_p[1].rot, a_p[5].rot, clavW);
+			detail::QuatMul(clavW, a_p[6].rot, biW);
+			warp_detail::QuatRotVec(biW, a_p[7].pos, u);
+			return std::atan2(u[0], -u[2]) * (180.0f / OSF::Locomotion::Math::kPi);
+		};
+
+		// 1. Neutral (0 deg, civilian) leaves pose untouched.
+		{
+			auto p = makePose(12.0f);
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = 0.0f;
+			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
+			Check(Near(measureRightAbductDeg(p), 12.0f, 0.05f), "ArmCarriage 0 deg civilian leaves arm angle unchanged");
+		}
+		// 2. Narrow (-5 deg, civilian) pulls arms symmetrically inward (12 deg -> ~7 deg).
+		{
+			auto p = makePose(12.0f);
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = -5.0f;
+			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
+			const float deg = measureRightAbductDeg(p);
+			Check(deg > 6.5f && deg < 7.5f, "ArmCarriage -5 deg tucks wide arms inward cleanly (~7 deg)");
+		}
+		// 3. Anti-clipping floor: base 5 deg + -6 deg user offset clamps safely at >= 3.5 deg (never clips torso!).
+		{
+			auto p = makePose(5.0f);
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = -6.0f;
+			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
+			const float deg = measureRightAbductDeg(p);
+			Check(deg >= 3.4f && deg <= 3.7f, "ArmCarriage anti-clipping floor stops inward tuck at >= 3.5 deg");
+		}
+		// 4. Wide (+4 deg) stacks cleanly with spacesuit clearance (+4.5 deg).
+		{
+			auto p = makePose(10.0f);
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = 4.0f;
+			ctrl.UpdateAndApply(p, chain, true, 1.0f / 60.0f, cfg);
+			const float deg = measureRightAbductDeg(p);
+			Check(deg > 18.0f && deg < 19.0f, "ArmCarriage +4 deg stacks smoothly with +4.5 deg spacesuit clearance");
+		}
+	}
 }
 
 int main()
@@ -2014,6 +2086,7 @@ int main()
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
+	TestSignedArmCarriageAndAntiClipFloor();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

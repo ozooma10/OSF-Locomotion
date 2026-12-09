@@ -1649,16 +1649,19 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct Config
 		{
+			float userAbductDeg = 0.0f;      // signed user Arm Carriage offset (-6..+6 deg; negative = narrower, positive = wider)
 			float extraAbductDeg = 4.5f;     // additional shoulder abduction for bulky spacesuits
 			float clavicleLiftDeg = 1.5f;    // gentle upward pauldron lift in spacesuits
+			float minSafeAbductDeg = 3.5f;   // anti-clipping floor so negative Arm Carriage never pushes arms into torso
 			float taperLoDeg = 16.0f;        // full boost below 16 deg (preserves 100% of Idle sway)
 			float taperHiDeg = 44.0f;        // fades smoothly to 0 deg by 44 deg (athletic Run/Sprint)
-			float blendHalfLifeSec = 0.10f;  // smooth transition on equip/hide-spacesuit toggle
+			float blendHalfLifeSec = 0.10f;  // smooth transition on equip/hide-spacesuit or live slider change
 		};
 
 		void Reset() noexcept
 		{
 			_weight = 0.0f;
+			_smoothedUserDeg = 0.0f;
 			_initialized = false;
 		}
 
@@ -1670,8 +1673,12 @@ namespace OSF::Locomotion::Animation
 			const Config&                             a_cfg = {}) noexcept
 		{
 			const float target = a_wearingSpacesuit ? 1.0f : 0.0f;
+			const float targetUserDeg = std::isfinite(a_cfg.userAbductDeg)
+				? std::clamp(a_cfg.userAbductDeg, -6.0f, 6.0f)
+				: 0.0f;
 			if (!_initialized) {
 				_weight = target;
+				_smoothedUserDeg = targetUserDeg;
 				_initialized = true;
 			} else {
 				const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -1680,9 +1687,17 @@ namespace OSF::Locomotion::Animation
 				if (std::abs(_weight - target) < 1e-4f) {
 					_weight = target;
 				}
+				_smoothedUserDeg += (targetUserDeg - _smoothedUserDeg) * alpha;
+				if (std::abs(_smoothedUserDeg - targetUserDeg) < 1e-3f) {
+					_smoothedUserDeg = targetUserDeg;
+				}
 			}
 
-			if (_weight < 1e-4f || !a_chain.Valid()) {
+			const float totalAbductDeg = _smoothedUserDeg + a_cfg.extraAbductDeg * _weight;
+			const float totalClavLiftDeg = std::clamp(_smoothedUserDeg * 0.25f, -1.5f, 1.5f) +
+			                               a_cfg.clavicleLiftDeg * _weight;
+
+			if ((std::abs(totalAbductDeg) < 1e-3f && std::abs(totalClavLiftDeg) < 1e-3f) || !a_chain.Valid()) {
 				return;
 			}
 			const auto poseSize = a_ioPose.size();
@@ -1731,10 +1746,10 @@ namespace OSF::Locomotion::Animation
 				Matching::detail::QuatMul(chestW, a_ioPose[static_cast<std::size_t>(a_clavIdx)].rot, clavW);
 				Matching::detail::QuatMul(clavW, a_ioPose[static_cast<std::size_t>(a_biIdx)].rot, biW);
 
-				// 1. Subtle upward clavicle lift for bulky spacesuit pauldrons.
+				// 1. Subtle signed clavicle lift/relax matching user Arm Carriage + spacesuit pauldrons.
 				float newClavW[4]{ clavW[0], clavW[1], clavW[2], clavW[3] };
-				const float liftRad = a_cfg.clavicleLiftDeg * _weight * kDegToRad;
-				if (liftRad > 1e-6f) {
+				const float liftRad = totalClavLiftDeg * kDegToRad;
+				if (std::abs(liftRad) > 1e-6f) {
 					float qLift[4];
 					warp_detail::QuatAxisAngle(cFwd, -a_sign * liftRad, qLift);
 					Matching::detail::QuatMul(qLift, clavW, newClavW);
@@ -1757,10 +1772,15 @@ namespace OSF::Locomotion::Animation
 				const float dnGate = warp_detail::Smoothstep(0.15f, 0.60f, uDn);
 				const float abdDeg = std::atan2(uOut, std::max(1e-4f, uDn)) * kRadToDeg;
 				const float taper = 1.0f - warp_detail::Smoothstep(a_cfg.taperLoDeg, a_cfg.taperHiDeg, abdDeg);
-				const float boostRad = (a_cfg.extraAbductDeg * _weight * taper * dnGate) * kDegToRad;
+				float boostDeg = totalAbductDeg * taper * dnGate;
+				if (boostDeg < 0.0f) {
+					const float maxInward = std::max(0.0f, abdDeg - a_cfg.minSafeAbductDeg);
+					boostDeg = -std::min(-boostDeg, maxInward);
+				}
+				const float boostRad = boostDeg * kDegToRad;
 
 				float newBiW[4]{ biW[0], biW[1], biW[2], biW[3] };
-				if (boostRad > 1e-6f) {
+				if (std::abs(boostRad) > 1e-6f) {
 					float qAbd[4];
 					warp_detail::QuatAxisAngle(cFwd, -a_sign * boostRad, qAbd);
 					Matching::detail::QuatMul(qAbd, biW, newBiW);
@@ -1777,9 +1797,11 @@ namespace OSF::Locomotion::Animation
 		}
 
 		[[nodiscard]] float Weight() const noexcept { return _weight; }
+		[[nodiscard]] float SmoothedUserAbductDeg() const noexcept { return _smoothedUserDeg; }
 
 	private:
 		float _weight = 0.0f;
+		float _smoothedUserDeg = 0.0f;
 		bool  _initialized = false;
 	};
 }

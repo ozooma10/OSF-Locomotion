@@ -82,6 +82,13 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
+			if (all || a_key == "locomotion.armCarriageDeg") {
+				double v = 0.0;
+				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {
+					rt.SetArmCarriageDeg(static_cast<float>(v));
+				}
+			}
+
 			if (all || a_key == "locomotion.scannerCameraFacing") {
 				bool v = false;
 				if (g_client.GetBool(kModId, "locomotion.scannerCameraFacing", &v) == Status::Ok) {

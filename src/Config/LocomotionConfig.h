@@ -58,6 +58,7 @@ namespace OSF::Locomotion::Config
 		bool                                            scaleWithNativeSpeed = true;
 		bool                                            scannerCameraFacing = false;
 		float                                           walkSpeedMps = 1.70f;
+		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		float                                           stopDebounceSec = 0.040f;
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
@@ -284,6 +285,7 @@ namespace OSF::Locomotion::Config
 		bool scaleWithNativeSpeed = true;
 		bool scannerCameraFacing = false;
 		float walkSpeedMps = 1.70f;
+		float armCarriageDeg = 0.0f;
 		std::int32_t toggleVk = 0x77;
 		bool footstepBridge = true;
 		std::int32_t footstepVk = 0x79;
@@ -364,6 +366,11 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseFloat(a_v, f)) {
 						walkSpeedMps = std::clamp(f, 1.10f, 2.60f);
 					}
+				} else if (a_k == "armcarriagedeg") {
+					float f = 0.0f;
+					if (detail::ParseFloat(a_v, f)) {
+						armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
+					}
 				} else if (a_k == "presettogglekey") {
 					std::int32_t vk = 0;
 					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
@@ -436,6 +443,7 @@ namespace OSF::Locomotion::Config
 		prof.scaleWithNativeSpeed = scaleWithNativeSpeed;
 		prof.scannerCameraFacing = scannerCameraFacing;
 		prof.walkSpeedMps = walkSpeedMps;
+		prof.armCarriageDeg = armCarriageDeg;
 		prof.presetToggleVk = toggleVk;
 		prof.footstepAudioBridge = footstepBridge;
 		prof.footstepToggleVk = footstepVk;
@@ -469,6 +477,8 @@ namespace OSF::Locomotion::Config
 				prof.mover.accelRate = std::clamp(f, 2.0f, 10.0f);
 			} else if (a_k == "blenddurationscale") {
 				prof.blendScale = std::clamp(f, 0.65f, 1.80f);
+			} else if (a_k == "armcarriagedeg") {
+				prof.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 			} else if (a_k == "cameradampingfactor") {
 				const float w0 = std::clamp(f, 6.0f, 45.0f);
 				prof.camera.forwardDampingFactor = w0;
@@ -691,6 +701,13 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
+		void SetArmCarriageDeg(float a_deg)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.armCarriageDeg = std::clamp(a_deg, -6.0f, 6.0f);
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
 		void SetCameraFollow(bool a_enabled)
 		{
 			std::scoped_lock l{ _lock };
@@ -739,6 +756,7 @@ namespace OSF::Locomotion::Config
 			const bool keepScaleSpeed = _profile.scaleWithNativeSpeed;
 			const bool keepScannerCam = _profile.scannerCameraFacing;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
+			const float keepArmCarriage = _profile.armCarriageDeg;
 			const bool keepFootstep = _profile.footstepAudioBridge;
 			const bool keepCamFollow = _profile.cameraFollow;
 			const bool keepCamCrouch = _profile.cameraCrouchOffset;
@@ -756,6 +774,7 @@ namespace OSF::Locomotion::Config
 			_profile.scaleWithNativeSpeed = keepScaleSpeed;
 			_profile.scannerCameraFacing = keepScannerCam;
 			_profile.walkSpeedMps = keepWalkSpeed;
+			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.SyncTrajectoryFromMover();
 			_profile.presetToggleVk = _baseToggleVk;
 			_profile.footstepAudioBridge = keepFootstep;
