@@ -1378,6 +1378,87 @@ namespace
 		CameraVec3 invUp{ 0.0f, 0.0f, -1.0f };
 		Check(!CameraSpringController::ApplyLocalPitchNod(invFwd, invUp, nodRad),
 			"ApplyLocalPitchNod safely rejects upside-down Zero-G camera basis");
+
+		// 6. UE 5.8 Fluidity Parity:
+		//    (a) 3D CameraPose basis: fast 60-deg mouse pitch flick during sprint injects ZERO phantom spike!
+		{
+			CameraSpringController csPitch;
+			CameraVec3 pp{ 0.0f, 0.0f, 0.0f };
+			for (int i = 0; i < 40; ++i) {
+				pp.y += 6.35f * dt;
+				const CameraVec3 rawCam{ pp.x, pp.y - 2.20f, 1.45f };
+				(void)csPitch.ComputeLagOffset(pp, rawCam, 0.0f, true, dt, smoothCam, false, 0.0f);
+			}
+			const float magBefore = csPitch.OffsetMagnitudeM();
+			pp.y += 6.35f * dt;
+			const CameraVec3 pitchedCam{ pp.x, pp.y - 1.10f, 1.45f + 1.90f };
+			(void)csPitch.ComputeLagOffset(pp, pitchedCam, 0.0f, true, dt, smoothCam, false, -60.0f * (kPi / 180.0f));
+			const float magAfter = csPitch.OffsetMagnitudeM();
+			Check(std::abs(magAfter - magBefore) < 0.08f,
+				"Fast 60-deg mouse pitch flick during sprint preserves 3D damper state with zero phantom spike");
+		}
+
+		//    (b) True W0 frequency scaling in Combat Strafe (0.67 -> 1.49x W0): settles strictly faster on abrupt stop!
+		{
+			CameraSpringController csFree, csStrafe;
+			CameraVec3 pf{ 0.0f, 0.0f, 0.0f }, ps{ 0.0f, 0.0f, 0.0f };
+			for (int i = 0; i < 60; ++i) {
+				pf.y += 4.25f * dt;
+				ps.y += 4.25f * dt;
+				(void)csFree.ComputeLagOffset(pf, { pf.x, pf.y - 2.20f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f);
+				(void)csStrafe.ComputeLagOffset(ps, { ps.x, ps.y - 1.80f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 0.67f);
+			}
+			const float freeStart = csFree.OffsetMagnitudeM();
+			const float strafeStart = csStrafe.OffsetMagnitudeM();
+			for (int i = 0; i < 9; ++i) {  // 150 ms after abrupt stop
+				(void)csFree.ComputeLagOffset(pf, { pf.x, pf.y - 2.20f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f);
+				(void)csStrafe.ComputeLagOffset(ps, { ps.x, ps.y - 1.80f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 0.67f);
+			}
+			const float freeRemainRatio = csFree.OffsetMagnitudeM() / std::max(1e-4f, freeStart);
+			const float strafeRemainRatio = csStrafe.OffsetMagnitudeM() / std::max(1e-4f, strafeStart);
+			std::printf("  UE5 True-W0 Strafe Stop Decay @150ms: Freecam=%.1f%% vs Strafe(1.49x W0)=%.1f%%\n",
+				freeRemainRatio * 100.0f, strafeRemainRatio * 100.0f);
+			Check(strafeRemainRatio < freeRemainRatio * 0.68f,
+				"True W0 frequency shift makes Combat Strafe settle strictly faster than Freecam on abrupt stops");
+		}
+
+		//    (c) Exact expectedArmDistM catches gentle slow oblique wall grazing in GASP Medium (2.24m -> 1.80m)!
+		{
+			CameraSpringController csWall;
+			const CameraVec3 pw{ 0.0f, 0.0f, 0.0f };
+			const float expectedDist = 2.24f;
+			(void)csWall.ComputeLagOffset(pw, { 0.0f, -2.24f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, expectedDist);
+			// Slowly graze a wall at 0.8 m/s down to 1.80 m (never hitting wallFadeFarM=1.55m or 2.5 m/s rate!).
+			for (int i = 1; i <= 33; ++i) {
+				const float d = 2.24f - 0.44f * (static_cast<float>(i) / 33.0f);
+				(void)csWall.ComputeLagOffset(pw, { 0.0f, -d, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, expectedDist);
+			}
+			// Now step past corner -> raw camera snaps back out to 2.24 m; Wall Pull=10 must ease it out smoothly!
+			const auto rel = csWall.ComputeLagOffset(pw, { 0.0f, -2.24f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, expectedDist);
+			Check(csWall.IsWallEasingOut() && rel.y > 0.30f,
+				"Known expectedArmDistM arms Wall Pull=10 ease-out even on slow oblique grazing (> 1.55 m)");
+		}
+
+		//    (d) Exact rawDt frame-time jitter immunity: varying dt [8ms..24ms] with matching dPivot=v*dt has <2mm ripple!
+		{
+			CameraSpringController csJit;
+			CameraVec3 pj{ 0.0f, 0.0f, 0.0f };
+			constexpr float kJitDts[] = { 0.008f, 0.024f, 0.011f, 0.019f, 0.009f, 0.022f };
+			float minSteady = 99.0f, maxSteady = 0.0f;
+			for (int i = 0; i < 90; ++i) {
+				const float jdt = kJitDts[i % 6];
+				pj.y += 4.25f * jdt;
+				const auto off = csJit.ComputeLagOffset(pj, { 0.0f, pj.y - 2.20f, 1.45f }, 0.0f, true, jdt, smoothCam);
+				if (i >= 60) {
+					minSteady = std::min(minSteady, -off.y);
+					maxSteady = std::max(maxSteady, -off.y);
+				}
+			}
+			std::printf("  UE5 Exact-dt Jitter Immunity (8..24ms): steady=%.1fcm ripple=%.4fm\n",
+				maxSteady * 100.0f, maxSteady - minSteady);
+			Check((maxSteady - minSteady) < 0.002f,
+				"Exact matched dt eliminates velocity-spike micro-judder across 8..24 ms frame-time jitter");
+		}
 	}
 }
 

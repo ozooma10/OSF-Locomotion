@@ -475,6 +475,7 @@ namespace OSF::Locomotion::Movement
 				!isSittingOrSleeping && weaponDrawn && g_combatSmoothAllowed.load(std::memory_order_relaxed);
 
 			float               camDt = 1.0f / 60.0f;
+			float               rawCamDt = 1.0f / 60.0f;
 			CameraFramingOutput framingOut{};
 			RE::NiPoint3        savedCamNodeLocal{};
 			RE::NiPoint3        savedTargetNodeLocal{};
@@ -554,12 +555,16 @@ namespace OSF::Locomotion::Movement
 							g_cameraSpring.Reset();
 							g_camDtSmoother.Reset();
 							g_cameraFraming.ClearVelocities();
-						} else if (rawDt > 0.002 && rawDt < 0.10) {
-							camDt = g_camDtSmoother.Smooth(static_cast<float>(rawDt));
-						} else if (rawDt >= 0.10 && rawDt < 0.25) {
-							camDt = static_cast<float>(rawDt);
-						} else if (rawDt <= 0.002) {
 							camDt = 0.0f;
+							rawCamDt = 0.0f;
+						} else if (rawDt > 0.0005 && rawDt < 0.25) {
+							// Exact frame delta for CameraSpring FCriticalDamper so dPivot / rawCamDt
+							// equals exact true player velocity with zero VRR/stutter velocity spikes!
+							rawCamDt = std::clamp(static_cast<float>(rawDt), 0.001f, 0.05f);
+							camDt = (rawDt < 0.10) ? g_camDtSmoother.Smooth(static_cast<float>(rawDt)) : rawCamDt;
+						} else {
+							camDt = 0.0f;
+							rawCamDt = 0.0f;
 						}
 					}
 					g_lastCamQpc = nowQpc.QuadPart;
@@ -756,12 +761,15 @@ namespace OSF::Locomotion::Movement
 						g_velX.load(std::memory_order_relaxed),
 						g_velY.load(std::memory_order_relaxed));
 					const bool allowBlinkGlide = API::CharacterBus::GetSingleton().QueryTeleportCarry(false).active;
+					const float expectedArmDistM = (framingOut.framingWeight >= 0.98f && !framingOut.transitioning)
+						? g_cameraFraming.ExpectedCamDist3D()
+						: 0.0f;
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
 						playerPos,
 						rawPos,
 						postCamWorldYaw,
 						camFollowActive,
-						camDt,
+						rawCamDt,
 						g_cachedFeelProfile.camera,
 						camCrouching,
 						postCamWorldPitch,
@@ -769,7 +777,8 @@ namespace OSF::Locomotion::Movement
 						framingOut.followDampingScale,
 						postCrouchScale,
 						carrySpeedMps,
-						allowBlinkGlide);
+						allowBlinkGlide,
+						expectedArmDistM);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&

@@ -210,7 +210,8 @@ namespace OSF::Locomotion::Movement
 			float             a_followScale = 1.0f,
 			float             a_crouchScale = 1.0f,
 			float             a_carrySpeedMps = 0.0f,
-			bool              a_allowBlinkGlide = false) noexcept
+			bool              a_allowBlinkGlide = false,
+			float             a_expectedArmDistM = 0.0f) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (!_initialized) {
@@ -361,19 +362,29 @@ namespace OSF::Locomotion::Movement
 				const float rawRate = rawDelta / std::max(dt, 0.004f);
 				_prevRawArmDist = camDist3D;
 
+				const bool knownWallCompression =
+					std::isfinite(a_expectedArmDistM) && (a_expectedArmDistM > 0.5f) &&
+					(camDist3D < a_expectedArmDistM - 0.14f);
+				const bool wasKnownWallCompressed =
+					std::isfinite(a_expectedArmDistM) && (a_expectedArmDistM > 0.5f) &&
+					(_armDist < a_expectedArmDistM - 0.14f);
+
 				if (camDist3D <= _armDist) {
 					// Instant inward compliance so walls never clip through the camera.
 					_armDist = camDist3D;
 					_armVel = 0.0f;
 					if (!a_userZooming &&
-					    (rawDelta < -a_cfg.wallPushEngageStepM ||
+					    (knownWallCompression ||
+					     rawDelta < -a_cfg.wallPushEngageStepM ||
 					     rawRate < -a_cfg.wallPushEngageRateMps ||
 					     camDist3D < a_cfg.wallFadeFarM)) {
 						_wallEaseActive = true;
 					}
 				} else {
 					if (!_wallEaseActive && !a_userZooming &&
-					    (rawDelta > a_cfg.wallReleaseSnapStepM || rawRate > a_cfg.wallReleaseSnapRateMps)) {
+					    (wasKnownWallCompressed ||
+					     rawDelta > a_cfg.wallReleaseSnapStepM ||
+					     rawRate > a_cfg.wallReleaseSnapRateMps)) {
 						_wallEaseActive = true;
 					}
 					if (_wallEaseActive) {
@@ -413,27 +424,39 @@ namespace OSF::Locomotion::Movement
 				effArmDist = camDist3D - pullDist;
 			}
 
-			// Smoothly scale follow lag across Freecam (1.0), Combat Strafe (0.67), and ADS Aim (0.0)
-			// so weapon draw / ADS transitions never snap existing follow lag and never disarm wall ease-out.
+			// True UE 5.8 W0 frequency modulation across Freecam (1.0), Combat Strafe (0.67 -> 1.49x W0,
+			// matching UE 5.8 GASP W0=30 vs 20 for BOTH tighter lag AND 1.5x faster stop settling!),
+			// Close (0.65 -> 1.54x W0), and ADS Aim (0.0 -> 3.0x W0 + smooth output taper to exact 0.0).
 			const float targetFollowScale = std::clamp(a_followScale, 0.0f, 1.0f);
 			_followScaleSmooth += (targetFollowScale - _followScaleSmooth) * Math::ExpAlpha(dt, 0.045f, 0.015f);
 			if (_followScaleSmooth < 1e-4f && targetFollowScale <= 0.0f) {
 				_followScaleSmooth = 0.0f;
 			}
+			const float w0Multiplier = 1.0f / std::max(0.333f, _followScaleSmooth);
+			const float adsT = std::clamp(_followScaleSmooth / 0.35f, 0.0f, 1.0f);
+			const float adsFade = adsT * adsT * (3.0f - 2.0f * adsT);
 
 			// Scale follow lag & crouch clearance by the live eased arm distance so follow lag swells
 			// back in smoothly in lockstep with the camera emerging from a wall instead of popping on frame 1!
 			const float wallScale = std::clamp(
 				(effArmDist - a_cfg.wallFadeNearM) / std::max(0.1f, a_cfg.wallFadeFarM - a_cfg.wallFadeNearM),
 				0.0f, 1.0f);
-			const float effScale = _blendAlpha * wallScale * _followScaleSmooth;
+			const float effScale = _blendAlpha * wallScale * adsFade;
 
-			// Exact UE 5.8 GameplayCameras FDampenPositionCameraNodeEvaluator + FCriticalDamper:
-			// Rotate persistent world-space lag vector (_lag = rawPivot - dampedPivot) and its
-			// derivative (_vel) + player displacement dPivot into camera-local (Right, Forward, Up)
-			// axes so mouse yaw rotation preserves physical momentum with ZERO phantom ForcedMovement spikes!
+			// Exact UE 5.8 GameplayCameras FDampenPositionCameraNodeEvaluator (ECameraNodeSpace::CameraPose):
+			// Project persistent world-space lag (_lag = rawPivot - dampedPivot), derivative (_vel), and
+			// frame displacement dPivot onto the full 3D pitched camera basis (Right, Forward, Up).
+			// Storing (_lag, _vel) in world space guarantees fast mouse yaw/pitch flicks inject ZERO phantom spikes!
 			const float c = std::cos(a_camWorldYawRad);
 			const float s = std::sin(a_camWorldYawRad);
+			const float pitchClamped = std::isfinite(a_camWorldPitchRad)
+				? std::clamp(a_camWorldPitchRad, -1.48f, 1.48f)
+				: 0.0f;
+			const float cp = std::cos(pitchClamped);
+			const float sp = std::sin(pitchClamped);
+			const float rx = c,       ry = -s;
+			const float fx = s * cp,  fy = c * cp,  fz = sp;
+			const float ux = -s * sp, uy = -c * sp, uz = cp;
 
 			// On an intentional Blink glide frame, dPivot is already captured in _blinkX/Y/Z so do not
 			// double-inject that 6m jump into the regular follow damper!
@@ -443,20 +466,23 @@ namespace OSF::Locomotion::Movement
 			const float stepDy = blinkFrame ? 0.0f : dPivotY;
 			const float stepDz = blinkFrame ? 0.0f : dPivotZ;
 
-			float xLat = 0.0f, xFwd = 0.0f;
-			float vLat = 0.0f, vFwd = 0.0f;
-			float dLat = 0.0f, dFwd = 0.0f;
-			Math::WorldDeltaToActorLocal(_lagX, _lagY, c, s, xLat, xFwd);
-			Math::WorldDeltaToActorLocal(_velX, _velY, c, s, vLat, vFwd);
-			Math::WorldDeltaToActorLocal(stepDx, stepDy, c, s, dLat, dFwd);
+			float xLat = _lagX * rx + _lagY * ry;
+			float xFwd = _lagX * fx + _lagY * fy + _lagZ * fz;
+			float xUp  = _lagX * ux + _lagY * uy + _lagZ * uz;
+			float vLat = _velX * rx + _velY * ry;
+			float vFwd = _velX * fx + _velY * fy + _velZ * fz;
+			float vUp  = _velX * ux + _velY * uy + _velZ * uz;
+			const float dLat = stepDx * rx + stepDy * ry;
+			const float dFwd = stepDx * fx + stepDy * fy + stepDz * fz;
+			const float dUp  = stepDx * ux + stepDy * uy + stepDz * uz;
 
-			const float wFwd = std::max(2.0f, a_cfg.forwardDampingFactor);
-			const float wLat = std::max(2.0f, a_cfg.lateralDampingFactor);
-			const float wVert = std::max(2.0f, a_cfg.verticalDampingFactor);
+			const float wFwd = std::max(2.0f, a_cfg.forwardDampingFactor * w0Multiplier);
+			const float wLat = std::max(2.0f, a_cfg.lateralDampingFactor * w0Multiplier);
+			const float wVert = std::max(2.0f, a_cfg.verticalDampingFactor * w0Multiplier);
 
 			StepDrivenCriticalDamper(xLat, vLat, dLat, wLat, dt);
 			StepDrivenCriticalDamper(xFwd, vFwd, dFwd, wFwd, dt);
-			StepDrivenCriticalDamper(_lagZ, _velZ, stepDz, wVert, dt);
+			StepDrivenCriticalDamper(xUp, vUp, dUp, wVert, dt);
 
 			// Advance zero-overshoot tactile dampers: landing impact dip, thrust kickback & Blink whip-glide.
 			StepFreeCriticalDamper(_impactZ, _impactVelZ, _impactW0, dt);
@@ -476,7 +502,7 @@ namespace OSF::Locomotion::Movement
 			if (_carryExtraLagM < 1e-4f && carrySmooth <= 0.0f) {
 				_carryExtraLagM = 0.0f;
 			}
-			const float targetFovSurge = carrySmooth * std::max(0.0f, a_cfg.maxCarryFovSurgeDeg) * _blendAlpha * _followScaleSmooth;
+			const float targetFovSurge = carrySmooth * std::max(0.0f, a_cfg.maxCarryFovSurgeDeg) * _blendAlpha * adsFade;
 			_speedFovSurgeDeg += (targetFovSurge - _speedFovSurgeDeg) * carryAlpha;
 			if (_speedFovSurgeDeg < 1e-3f && targetFovSurge <= 0.0f) {
 				_speedFovSurgeDeg = 0.0f;
@@ -487,18 +513,20 @@ namespace OSF::Locomotion::Movement
 			const float maxFwdWindup = std::max(effMaxFwdLag, a_cfg.maxApproachLagM) * 3.0f;
 			xLat = std::clamp(xLat, -a_cfg.maxLateralLagM * 3.0f, a_cfg.maxLateralLagM * 3.0f);
 			xFwd = std::clamp(xFwd, -maxFwdWindup, maxFwdWindup);
-			_lagZ = std::clamp(_lagZ, -a_cfg.maxVerticalLagM * 3.0f, a_cfg.maxVerticalLagM * 3.0f);
+			xUp  = std::clamp(xUp, -a_cfg.maxVerticalLagM * 3.0f, a_cfg.maxVerticalLagM * 3.0f);
 
-			// Store un-clamped internal damper state in world space so steady-state sprint never hits sawtooth clipping.
-			_lagX = xLat * c + xFwd * s;
-			_lagY = -xLat * s + xFwd * c;
-			_velX = vLat * c + vFwd * s;
-			_velY = -vLat * s + vFwd * c;
+			// Store un-clamped internal damper state in world space via exact M^T so steady-state sprint never clips.
+			_lagX = xLat * rx + xFwd * fx + xUp * ux;
+			_lagY = xLat * ry + xFwd * fy + xUp * uy;
+			_lagZ =             xFwd * fz + xUp * uz;
+			_velX = vLat * rx + vFwd * fx + vUp * ux;
+			_velY = vLat * ry + vFwd * fy + vUp * uy;
+			_velZ =             vFwd * fz + vUp * uz;
 
 			// Convert UE lag (X0 = rawPivot - dampedPivot) to applied offset (dampedPivot - rawPivot = -X0).
 			const float locLat = -xLat;
 			const float locFwd = -xFwd;
-			const float locZ = -_lagZ;
+			const float locUp  = -xUp;
 
 			// Apply C2-continuous SoftClampKnee strictly on the returned output offset so normal speeds
 			// track UE 5.8 FCriticalDamper 1:1 up to 72% of ceiling while extremes saturate smoothly.
@@ -509,7 +537,11 @@ namespace OSF::Locomotion::Movement
 
 			const float outLat = Math::SoftClampKnee(locLat, a_cfg.maxLateralLagM * knee, a_cfg.maxLateralLagM) * effScale;
 			const float outFwdLag = Math::SoftClampKnee(locFwd, fwdLimit * knee, fwdLimit) * effScale;
-			const float outZLag = Math::SoftClampKnee(locZ, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
+			const float outUpLag = Math::SoftClampKnee(locUp, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
+			const float lagWorldX = outLat * rx + outFwdLag * fx + outUpLag * ux;
+			const float lagWorldY = outLat * ry + outFwdLag * fy + outUpLag * uy;
+			const float lagWorldZ =               outFwdLag * fz + outUpLag * uz;
+
 			const float outImpactZ = _impactZ * effScale;
 			const float maxNodDeg = std::max(0.0f, a_cfg.landingPitchNodMaxDeg);
 			const float nodDeg = std::clamp(
@@ -535,8 +567,8 @@ namespace OSF::Locomotion::Movement
 				outCrouchZ = a_cfg.crouchVerticalM * crouchWeight * _blendAlpha * crouchZWallScale * crouchScale;
 			}
 
-			const float totalFwd = outFwdLag + outThrustFwd + outCrouchFwd;
-			float totalZ = wallPullZ + outZLag + outImpactZ + outCrouchZ + outBlinkZ;
+			const float extraHorizFwd = outThrustFwd + outCrouchFwd;
+			float totalZ = wallPullZ + lagWorldZ + outImpactZ + outCrouchZ + outBlinkZ;
 
 			// Floor-clearance guard: downward camera lag/impact/crouch never pushes below feet + minFloorClearanceM.
 			if (totalZ < 0.0f) {
@@ -547,8 +579,8 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const CameraVec3 result{
-				wallPullX + outBlinkX + outLat * c + totalFwd * s,
-				wallPullY + outBlinkY - outLat * s + totalFwd * c,
+				wallPullX + outBlinkX + lagWorldX + extraHorizFwd * s,
+				wallPullY + outBlinkY + lagWorldY + extraHorizFwd * c,
 				totalZ,
 			};
 			_lastOut = result;

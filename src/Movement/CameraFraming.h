@@ -623,6 +623,11 @@ namespace OSF::Locomotion::Movement
 			return _armDist;
 		}
 
+		[[nodiscard]] float ExpectedCamDist3D() const noexcept
+		{
+			return (_enableAlpha > 0.01f) ? std::hypot(_armDist, _rightM) : 0.0f;
+		}
+
 		[[nodiscard]] float CorridorTuckFactor() const noexcept
 		{
 			return _corridorTuck;
