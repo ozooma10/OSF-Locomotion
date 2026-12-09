@@ -3,7 +3,9 @@
 // Engine-free binary v1/v2/v3 Motion-Matching Database (.mmdb) reader.
 // Matches OSF Locomotion/tools/retarget_gasp/retarget_starfield.py byte-for-byte.
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -130,6 +132,9 @@ namespace OSF::Locomotion::Matching
 		std::uint16_t standTurnSettleFrame = 0;
 		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
 		std::uint16_t stopSettleFrame = 0;
+		// Precomputed Stop zero-speed frame (first frame after entryStart where rootSpeedXY < 0.05 m/s;
+		// computed for both standing and crouching Stops for distance-matched cursor warping).
+		std::uint16_t stopZeroSpeedFrame = 0;
 		// Precomputed Avoidance 0.6m micro-step settle frame (first solid double-foot plant after
 		// root travel reaches 0 m/s), zero-speed transition frame (end of 0.6m forward stride),
 		// and unit actor-local travel direction (X right, Y forward) from frame 0 -> rest.
@@ -227,10 +232,75 @@ namespace OSF::Locomotion::Matching
 		std::vector<std::uint16_t> frameLocalIndex;
 		// Precomputed O(1) suffix sum of remaining authored CCW yaw (rad) from frame f to clip end.
 		std::vector<float>         frameRemainingYawCcw;
+		// Precomputed O(1) suffix integral of remaining authored root travel distance (m) from frame f
+		// to stopZeroSpeedFrame for every Stop clip (monotonically non-increasing to 0.0 m; 0.0 elsewhere).
+		std::vector<float>         frameRemainingStopDistM;
 		bool                       hasPrecomputedMeta = false;
 		bool                       hasMicroStepClips = false;
 
 		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
+
+		// Returns linearly interpolated remaining authored stopping distance (m) at a_localTimeSec.
+		[[nodiscard]] float SampleRemainingStopDistM(const ClipEntry& a_clip, float a_localTimeSec) const noexcept
+		{
+			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
+			    a_clip.frameCount == 0u || a_clip.fps <= 0.0f ||
+			    frameRemainingStopDistM.size() < a_clip.startFrameIndex + a_clip.frameCount) {
+				return 0.0f;
+			}
+			const float maxF = static_cast<float>(std::min<std::uint32_t>(a_clip.stopZeroSpeedFrame, a_clip.frameCount - 1u));
+			const float fFloat = std::clamp(a_localTimeSec * a_clip.fps, 0.0f, maxF);
+			const std::uint32_t f0 = static_cast<std::uint32_t>(std::floor(fFloat));
+			const std::uint32_t f1 = std::min<std::uint32_t>(f0 + 1u, static_cast<std::uint32_t>(maxF));
+			const float frac = fFloat - static_cast<float>(f0);
+			const float d0 = frameRemainingStopDistM[a_clip.startFrameIndex + f0];
+			const float d1 = frameRemainingStopDistM[a_clip.startFrameIndex + f1];
+			return d0 + (d1 - d0) * frac;
+		}
+
+		// Inverse distance-matching lookup: finds the exact linearly-interpolated local time (s) in
+		// [a_minTimeSec, stopZeroSpeedFrame / fps] where remaining clip travel distance matches a_targetDistM.
+		// Because frameRemainingStopDistM is monotonically non-increasing over [0, stopZeroSpeedFrame],
+		// binary search runs in O(log N) (~6 iterations) with zero runtime scanning.
+		[[nodiscard]] float FindStopTimeForRemainingDist(
+			const ClipEntry& a_clip,
+			float            a_targetDistM,
+			float            a_minTimeSec = 0.0f) const noexcept
+		{
+			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
+			    a_clip.frameCount == 0u || a_clip.fps <= 0.0f ||
+			    frameRemainingStopDistM.size() < a_clip.startFrameIndex + a_clip.frameCount) {
+				return std::max(0.0f, a_minTimeSec);
+			}
+			const std::uint32_t zeroF = std::min<std::uint32_t>(a_clip.stopZeroSpeedFrame, a_clip.frameCount - 1u);
+			const float invFps = 1.0f / a_clip.fps;
+			const float zeroTimeSec = static_cast<float>(zeroF) * invFps;
+			const float minTime = std::clamp(a_minTimeSec, 0.0f, zeroTimeSec);
+			if (!std::isfinite(a_targetDistM) || a_targetDistM <= 1e-4f) {
+				return zeroTimeSec;
+			}
+			const float* const rem = frameRemainingStopDistM.data() + a_clip.startFrameIndex;
+			if (a_targetDistM >= rem[0]) {
+				return minTime;
+			}
+			// Binary search for largest lo in [0, zeroF - 1] such that rem[lo] >= a_targetDistM > rem[lo + 1].
+			std::uint32_t lo = 0u;
+			std::uint32_t hi = zeroF;
+			while (lo + 1u < hi) {
+				const std::uint32_t mid = lo + ((hi - lo) >> 1u);
+				if (rem[mid] >= a_targetDistM) {
+					lo = mid;
+				} else {
+					hi = mid;
+				}
+			}
+			const float dLo = rem[lo];
+			const float dHi = rem[lo + 1u];
+			const float span = dLo - dHi;
+			const float frac = (span > 1e-6f) ? std::clamp((dLo - a_targetDistM) / span, 0.0f, 1.0f) : 0.0f;
+			const float matchedTime = (static_cast<float>(lo) + frac) * invFps;
+			return std::clamp(matchedTime, minTime, zeroTimeSec);
+		}
 
 		bool LoadFromFile(const std::filesystem::path& a_mmdbPath, std::string& a_outError)
 		{
@@ -239,6 +309,7 @@ namespace OSF::Locomotion::Matching
 			frameClipIndex.clear();
 			frameLocalIndex.clear();
 			frameRemainingYawCcw.clear();
+			frameRemainingStopDistM.clear();
 			hasPrecomputedMeta = false;
 			hasMicroStepClips = false;
 			rootDir = a_mmdbPath.parent_path();
@@ -337,6 +408,7 @@ namespace OSF::Locomotion::Matching
 			frameClipIndex.assign(hdr.totalFrameCount, 0);
 			frameLocalIndex.assign(hdr.totalFrameCount, 0);
 			frameRemainingYawCcw.assign(hdr.totalFrameCount, 0.0f);
+			frameRemainingStopDistM.assign(hdr.totalFrameCount, 0.0f);
 
 			for (std::uint32_t c = 0; c < hdr.clipCount; ++c) {
 				const auto& dc = diskClips[c];
@@ -485,34 +557,53 @@ namespace OSF::Locomotion::Matching
 					hasMicroStepClips = true;
 				}
 
-				if (e.isStop && !e.isCrouch && e.frameCount >= 4u) {
-					// Precompute first solid double-foot-plant settle frame after braking reaches ~0 m/s
-					// (feet grounded & gathered <= 0.28 m apart) so Stops hand off cleanly to Idle without
-					// lingering 0.5-0.8 s in stationary recovery shuffles.
+				const float invFps = 1.0f / e.fps;
+				if (e.isStop && !e.isMicroStep && e.frameCount >= 4u) {
+					// Precompute stopZeroSpeedFrame (both standing and crouching Stops) + O(1) suffix
+					// integral of remaining authored travel distance to 0 m/s for Distance-Matched Stops,
+					// plus first solid double-foot-plant settle frame for standing Stops.
 					const std::uint32_t startScan = e.hasBakedEntryWindow
-						? e.entryStartFrame
+						? std::min<std::uint32_t>(e.entryStartFrame, e.frameCount - 1u)
 						: std::min<std::uint32_t>(10u, e.frameCount - 1u);
 					std::uint32_t zeroF = e.frameCount;
+					std::uint32_t minSpdF = startScan;
+					float minSpd = frames[e.startFrameIndex + startScan].rootSpeedXY;
 					for (std::uint32_t f = startScan; f < e.frameCount; ++f) {
-						if (frames[e.startFrameIndex + f].rootSpeedXY < 0.05f) {
+						const float spd = frames[e.startFrameIndex + f].rootSpeedXY;
+						if (spd < minSpd) {
+							minSpd = spd;
+							minSpdF = f;
+						}
+						if (spd < 0.05f) {
 							zeroF = f;
 							break;
 						}
 					}
-					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
-					for (std::uint32_t f = zeroF; f < endCap; ++f) {
-						const auto& fr = frames[e.startFrameIndex + f];
-						if (fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
-						    std::abs(fr.lFootLocal[1] - fr.rFootLocal[1]) <= 0.28f &&
-						    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f) {
-							e.stopSettleFrame = static_cast<std::uint16_t>(std::min<std::uint32_t>(endCap, f + 1u));
-							break;
+					const std::uint32_t clampedZeroF = (zeroF < e.frameCount) ? zeroF : minSpdF;
+					e.stopZeroSpeedFrame = static_cast<std::uint16_t>(clampedZeroF);
+					float remDistM = 0.0f;
+					frameRemainingStopDistM[e.startFrameIndex + clampedZeroF] = 0.0f;
+					for (std::uint32_t f = clampedZeroF; f-- > 0u;) {
+						const float v0 = std::max(0.0f, frames[e.startFrameIndex + f].rootSpeedXY);
+						const float v1 = std::max(0.0f, frames[e.startFrameIndex + f + 1u].rootSpeedXY);
+						remDistM += 0.5f * (v0 + v1) * invFps;
+						frameRemainingStopDistM[e.startFrameIndex + f] = remDistM;
+					}
+					if (!e.isCrouch && zeroF < e.frameCount) {
+						const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
+						for (std::uint32_t f = zeroF; f < endCap; ++f) {
+							const auto& fr = frames[e.startFrameIndex + f];
+							if (fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
+							    std::abs(fr.lFootLocal[1] - fr.rFootLocal[1]) <= 0.28f &&
+							    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f) {
+								e.stopSettleFrame = static_cast<std::uint16_t>(std::min<std::uint32_t>(endCap, f + 1u));
+								break;
+							}
 						}
 					}
 				}
 
 				// Precompute O(1) suffix sum of remaining authored CCW yaw (rad) to clip end.
-				const float invFps = 1.0f / e.fps;
 				float yawSum = 0.0f;
 				frameRemainingYawCcw[e.startFrameIndex + e.frameCount - 1u] = 0.0f;
 				for (std::uint32_t f = e.frameCount - 1u; f-- > 0u;) {
