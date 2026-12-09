@@ -1681,8 +1681,10 @@ namespace OSF::Locomotion::Animation
 				                                (std::abs(a_query.camErrCw) >= 0.66f) &&
 				                                (curClipPtr->turnDir != 0) &&
 				                                (((a_query.camErrCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
-				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && !hasMoveIntent &&
-				                                   (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafeStopSettleFrame(*curClipPtr)));
+				const std::uint32_t curLocalFrameU = static_cast<std::uint32_t>(std::max(0, curLocalFrame));
+				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && !hasMoveIntent &&
+				                                   ((curClipPtr->isStop && curLocalFrameU < Matching::MotionMatcher::StrafeStopSettleFrame(*curClipPtr)) ||
+				                                    (curClipPtr->isMicroStep && Matching::MotionMatcher::IsMicroStepStillCommitted(*curClipPtr, a_query, curLocalFrameU, /*a_strafeMode=*/true)));
 				const bool wantStandTurn = a_combatMode && !hasMoveIntent && (a_query.actualSpeedXY < 0.30f) &&
 				                           !curIsStandTurn && !curIsActiveStopSettle && !standTurnStalled && !combatNoBodyTwist &&
 				                           (std::abs(a_query.turnInPlaceDeltaCw) >= 0.45f);

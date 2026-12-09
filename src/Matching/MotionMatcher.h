@@ -144,13 +144,31 @@ namespace OSF::Locomotion::Matching
 			if (a_clip.isMicroStep) {
 				return (a_clip.microStepSettleFrame > 0u)
 					? static_cast<std::uint32_t>(a_clip.microStepSettleFrame)
-					: 32u;
+					: 24u;
 			}
 			if (a_clip.gait == ClipGait::kCrouch) return 96u;  // Crouch_Stop_F hits 0 m/s @ f=70, settles pelZ=0.43m @ f=95
 			if (a_clip.stopSettleFrame > 0u) return static_cast<std::uint32_t>(a_clip.stopSettleFrame);
 			if (a_clip.gait == ClipGait::kWalk) return 60u;
 			if (a_clip.gait == ClipGait::kSprint) return 60u;
 			return 62u;
+		}
+
+		// Returns true while an active 0.6m micro-step clip should stay committed.
+		// Once the capsule has come to rest (actualSpeedXY <= 0.12 m/s), only stay committed
+		// if the clip has already finished its forward travel stride (>= microStepZeroSpeedFrame)
+		// and is merely planting its trailing foot — never swing a 0.6m step in place on a stopped capsule!
+		[[nodiscard]] static bool IsMicroStepStillCommitted(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			std::uint32_t        a_curFrame,
+			bool                 a_strafeMode = false) noexcept
+		{
+			const std::uint32_t settleF = a_strafeMode ? StrafeStopSettleFrame(a_clip) : StopSettleFrame(a_clip);
+			if (a_q.actualSpeedXY > 0.12f) {
+				return true;
+			}
+			const std::uint32_t zeroF = a_clip.microStepZeroSpeedFrame;
+			return (a_curFrame >= zeroF) && (a_curFrame < settleF);
 		}
 
 		static void TransitionWindow(const ClipEntry& a_clip, std::uint32_t& a_entryStart, std::uint32_t& a_entryEnd, std::uint32_t& a_exitFrame) noexcept
@@ -234,9 +252,12 @@ namespace OSF::Locomotion::Matching
 				a_outEnd = std::clamp<std::uint32_t>(a_clip.entryEndFrame, a_outStart + 1u, a_clip.frameCount);
 				if (a_crispStops && a_clip.isStop && a_clip.gait == ClipGait::kWalk &&
 				    a_outEnd > a_outStart + 6u) {
-					// Trim earliest steady-cruise walk prefix so Responsive stops step directly into
-					// the braking plant instead of taking an extra 1.7 m/s walk stride at 0 m/s!
-					a_outStart = a_outEnd - 6u;
+					// Trim earliest steady-cruise walk prefix and extend slightly into the final
+					// braking plant so Responsive / brief-tap stops enter directly at the matching
+					// remaining travel distance instead of taking an extra 1.7 m/s walk stride at 0 m/s!
+					const std::uint32_t origEnd = a_outEnd;
+					a_outStart = origEnd - 6u;
+					a_outEnd = std::min<std::uint32_t>(a_clip.frameCount, origEnd + 6u);
 				}
 				return;
 			}
@@ -276,6 +297,48 @@ namespace OSF::Locomotion::Matching
 				TransitionWindow(a_clip, tStart, tEnd, tExit);
 				a_outStart = clampStart(tStart);
 				a_outEnd = std::min<std::uint32_t>(a_outEnd, tEnd + 1u);
+			}
+		}
+
+		// When falling back to a normal Stop clip on a brief tap (low remaining coast < 0.20 m and
+		// low capsule speed), advance entry past the high-speed cruise prefix of the stop clip right
+		// to the speed-matched deceleration plant so the character never takes an extra 1.7-2.0 m/s
+		// stride in place on an already-stopping capsule.
+		static void AdvanceShortStopEntryWindow(
+			const MotionDatabase& a_db,
+			const ClipEntry&      a_clip,
+			const QueryFeatures&  a_q,
+			float                 a_futureStopDist,
+			bool                  a_strafeMode,
+			std::uint32_t&        a_ioStart,
+			std::uint32_t&        a_ioEnd) noexcept
+		{
+			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.frameCount == 0u ||
+			    a_q.desiredSpeedXY >= 0.15f || a_futureStopDist >= 0.20f) {
+				return;
+			}
+			const float maxEntrySpd = std::max(0.30f, a_q.actualSpeedXY * 1.15f);
+			if (maxEntrySpd >= 1.50f) {
+				return;
+			}
+			const std::uint32_t settleF = std::min<std::uint32_t>(
+				a_strafeMode ? StrafeStopSettleFrame(a_clip) : StopSettleFrame(a_clip),
+				a_clip.frameCount - 1u);
+			if (a_ioStart >= settleF) {
+				return;
+			}
+			const MmdbFrame* const frames = a_db.frames.data() + a_clip.startFrameIndex;
+			if (frames[a_ioStart].rootSpeedXY <= maxEntrySpd) {
+				return;
+			}
+			std::uint32_t matched = a_ioStart;
+			while (matched < settleF && frames[matched].rootSpeedXY > maxEntrySpd) {
+				++matched;
+			}
+			a_ioStart = std::min<std::uint32_t>(matched, settleF > 0u ? settleF - 1u : 0u);
+			a_ioEnd = std::max<std::uint32_t>(a_ioEnd, std::min<std::uint32_t>(a_clip.frameCount, a_ioStart + 6u));
+			if (a_ioEnd <= a_ioStart) {
+				a_ioEnd = std::min<std::uint32_t>(a_clip.frameCount, a_ioStart + 1u);
 			}
 		}
 
@@ -510,13 +573,14 @@ namespace OSF::Locomotion::Matching
 
 			// 4e. Holstered 0.6m Precision Micro-Steps (brief WASD/stick nudges released from Idle/Start):
 			//     - Immediately yield on active movement input or crouch.
-			//     - Once entered, stay committed cleanly through microStepSettleFrame replant, then hand to Idle!
+			//     - Once entered, stay committed only while still moving OR already in the post-travel
+			//       settle tail (>= microStepZeroSpeedFrame); never step 0.6m in place on a stopped capsule!
 			if (a_clip.isMicroStep) {
 				if (activelyMoving || a_q.isCrouching) {
 					return false;
 				}
 				if (a_isCurrentClip) {
-					return a_q.actualSpeedXY > 0.12f || a_curFrame < StopSettleFrame(a_clip);
+					return IsMicroStepStillCommitted(a_clip, a_q, a_curFrame, /*a_strafeMode=*/false);
 				}
 				return normSpd >= 0.25f && normSpd <= 2.35f;
 			}
@@ -703,8 +767,10 @@ namespace OSF::Locomotion::Matching
 						// Stop / Micro-Step commitment: once decelerating in a Stop or 0.6m Micro-Step clip,
 						// stay committed cleanly through the trailing-foot weight-recovery settle frame so the
 						// clip visibly lands & settles before crossfading smoothly to Stand_Idle_Loop!
-						if ((clip.isStop || clip.isMicroStep) && a_query.desiredSpeedXY < 0.15f &&
-						    (a_query.actualSpeedXY > 0.12f || clampedF < StopSettleFrame(clip))) {
+						const bool commitStopOrMicro =
+							(clip.isStop && (a_query.actualSpeedXY > 0.12f || clampedF < StopSettleFrame(clip))) ||
+							(clip.isMicroStep && IsMicroStepStillCommitted(clip, a_query, clampedF, /*a_strafeMode=*/false));
+						if (commitStopOrMicro && a_query.desiredSpeedXY < 0.15f) {
 							bonus = 0.50f;
 							margin = 3.00f;
 						}
@@ -732,11 +798,11 @@ namespace OSF::Locomotion::Matching
 					: nullptr;
 			const bool currentIsIdle = curClipPtr && (curClipPtr->gait == ClipGait::kIdle);
 			const bool currentIsStart = curClipPtr && curClipPtr->isStart;
+			const std::uint32_t curFrameU = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
 			const bool currentIsActiveStop =
-				curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) &&
-				a_query.desiredSpeedXY < 0.15f &&
-				(a_query.actualSpeedXY > 0.12f ||
-				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StopSettleFrame(*curClipPtr));
+				curClipPtr && a_query.desiredSpeedXY < 0.15f &&
+				((curClipPtr->isStop && (a_query.actualSpeedXY > 0.12f || curFrameU < StopSettleFrame(*curClipPtr))) ||
+				 (curClipPtr->isMicroStep && IsMicroStepStillCommitted(*curClipPtr, a_query, curFrameU, /*a_strafeMode=*/false)));
 			const bool currentIsTransition = curClipPtr && curClipPtr->isTransition;
 			// Once committed into a 180-deg reversal apex (Walk/Run/Sprint_Turn_180), finish the turn
 			// cleanly without mid-pivot swapping to another Turn_180 variant or aborting at 0 m/s!
@@ -813,13 +879,17 @@ namespace OSF::Locomotion::Matching
 			const float tapVx = a_query.trajPosXY[1][0] - a_query.trajPosXY[0][0];
 			const float tapVy = a_query.trajPosXY[1][1] - a_query.trajPosXY[0][1];
 			const float tapVLen = std::sqrt(tapVx * tapVx + tapVy * tapVy);
-			// Holstered 0.6m micro-steps fire ONLY for genuine standstill/Start tap releases with real
-			// horizontal travel (never for stationary Idle physics bumps or sustained Walk/Run loops!).
+			const float futureStopDist = std::sqrt(
+				a_query.trajPosXY[4][0] * a_query.trajPosXY[4][0] +
+				a_query.trajPosXY[4][1] * a_query.trajPosXY[4][1]);
+			// Holstered 0.6m micro-steps fire ONLY when the capsule genuinely still has >= 0.20 m
+			// of remaining stopping coast (never on quick Responsive taps that stop within 2-9 cm,
+			// which fall back cleanly to normal Walk_Stop / Idle instead of stepping 0.6m in place!).
 			const bool tapQualifiesFromIdle = currentIsIdle && (normSpd >= 0.40f) && (tapVLen >= 0.10f);
 			const bool tapQualifiesFromStart = currentIsStart && (normSpd >= 0.25f) && (tapVLen >= 0.06f);
 			const bool useMicroStepTap = a_db.hasMicroStepClips && !qCtx.activelyMoving && !a_query.isCrouching &&
 			                             (tapQualifiesFromIdle || tapQualifiesFromStart) &&
-			                             (normSpd <= 2.35f);
+			                             (normSpd <= 2.35f) && (futureStopDist >= 0.20f);
 
 			for (std::size_t c = 0; c < numClips; ++c) {
 				const auto& clip = a_db.clips[c];
@@ -892,6 +962,9 @@ namespace OSF::Locomotion::Matching
 				std::uint32_t startInclusive = 0u;
 				std::uint32_t endExclusive = 0u;
 				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip) && !selfStartRewind, a_w, startInclusive, endExclusive, a_query.crispStops);
+				if (static_cast<std::int32_t>(c) != a_currentClip) {
+					AdvanceShortStopEntryWindow(a_db, clip, a_query, futureStopDist, /*a_strafeMode=*/false, startInclusive, endExclusive);
+				}
 
 				// Hoist all clip-constant scoring weights and base penalties outside the per-frame loop.
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
@@ -1213,13 +1286,14 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 4a. Avoidance 0.6m Micro-Steps (brief WASD sub-step taps released from standstill Idle/Start):
-			//     Never hijack sustained movement (yield immediately on WASD); settle cleanly into Idle!
+			//     Never hijack sustained movement (yield immediately on WASD); never step in place once
+			//     stopped before the clip finishes its forward travel stride!
 			if (a_clip.isMicroStep) {
 				if (activelyMoving || a_q.isCrouching) {
 					return false;
 				}
 				if (a_isCurrentClip) {
-					return a_q.actualSpeedXY > 0.12f || a_curFrame < StrafeStopSettleFrame(a_clip);
+					return IsMicroStepStillCommitted(a_clip, a_q, a_curFrame, /*a_strafeMode=*/true);
 				}
 				return a_q.actualSpeedXY >= 0.28f && a_q.actualSpeedXY <= 2.35f;
 			}
@@ -1407,8 +1481,9 @@ namespace OSF::Locomotion::Matching
 						if ((curClipPtr->isPivot || curClipPtr->isBoxCut) && activelyMoving && clampedF < StrafePivotExitFrame(*curClipPtr)) {
 							bonus = 0.55f;
 							margin = 2.50f;
-						} else if ((curClipPtr->isStop || curClipPtr->isMicroStep) && !activelyMoving &&
-						           (a_query.actualSpeedXY > 0.12f || clampedF < StrafeStopSettleFrame(*curClipPtr))) {
+						} else if (!activelyMoving &&
+						           ((curClipPtr->isStop && (a_query.actualSpeedXY > 0.12f || clampedF < StrafeStopSettleFrame(*curClipPtr))) ||
+						            (curClipPtr->isMicroStep && IsMicroStepStillCommitted(*curClipPtr, a_query, clampedF, /*a_strafeMode=*/true)))) {
 							bonus = 0.50f;
 							margin = 3.00f;
 						} else if (curClipPtr->isStandTurn && !activelyMoving) {
@@ -1427,10 +1502,11 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const bool currentIsIdle = curClipPtr && (curClipPtr->gait == ClipGait::kIdle);
+			const std::uint32_t curStrafeFrameU = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
 			const bool currentIsActiveStop =
-				curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && !activelyMoving &&
-				(a_query.actualSpeedXY > 0.12f ||
-				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafeStopSettleFrame(*curClipPtr));
+				curClipPtr && !activelyMoving &&
+				((curClipPtr->isStop && (a_query.actualSpeedXY > 0.12f || curStrafeFrameU < StrafeStopSettleFrame(*curClipPtr))) ||
+				 (curClipPtr->isMicroStep && IsMicroStepStillCommitted(*curClipPtr, a_query, curStrafeFrameU, /*a_strafeMode=*/true)));
 			const std::uint32_t curStandTurnSettle = (curClipPtr && curClipPtr->isStandTurn)
 				? (curClipPtr->standTurnSettleFrame > 0u ? static_cast<std::uint32_t>(curClipPtr->standTurnSettleFrame) : 24u)
 				: 0u;
@@ -1474,9 +1550,16 @@ namespace OSF::Locomotion::Matching
 					}
 				}
 				const bool curFromStandOrStart = !curClipPtr || currentIsIdle || curClipPtr->isStart;
+				const float strafeFutureStopDist = std::sqrt(
+					a_query.trajPosXY[4][0] * a_query.trajPosXY[4][0] +
+					a_query.trajPosXY[4][1] * a_query.trajPosXY[4][1]);
+				// Only enter a 0.6m Avoidance micro-step when the capsule still has >= 0.20 m of
+				// remaining stopping coast; short/already-stopped taps fall back cleanly to 8-way
+				// Walk_Stop or Stand_Idle_Loop instead of stepping 0.6m in place!
 				const bool useMicroStepTap = a_db.hasMicroStepClips && !activelyMoving && !a_query.isCrouching &&
 				                             curFromStandOrStart &&
-				                             a_query.actualSpeedXY >= 0.28f && a_query.actualSpeedXY <= 2.35f;
+				                             a_query.actualSpeedXY >= 0.28f && a_query.actualSpeedXY <= 2.35f &&
+				                             strafeFutureStopDist >= 0.20f;
 				float microStepDirPenalty = 0.0f;
 				if (clip.isMicroStep && static_cast<std::int32_t>(c) != a_currentClip) {
 					if (!useMicroStepTap) {
@@ -1527,6 +1610,9 @@ namespace OSF::Locomotion::Matching
 				std::uint32_t startInclusive = 0u;
 				std::uint32_t endExclusive = 0u;
 				StrafeEntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip), a_w, startInclusive, endExclusive);
+				if (static_cast<std::int32_t>(c) != a_currentClip) {
+					AdvanceShortStopEntryWindow(a_db, clip, a_query, strafeFutureStopDist, /*a_strafeMode=*/true, startInclusive, endExclusive);
+				}
 
 				const bool isEntry = (static_cast<std::int32_t>(c) != a_currentClip);
 				float clipBias = 0.0f;

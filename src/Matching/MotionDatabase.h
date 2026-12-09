@@ -130,9 +130,11 @@ namespace OSF::Locomotion::Matching
 		std::uint16_t standTurnSettleFrame = 0;
 		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
 		std::uint16_t stopSettleFrame = 0;
-		// Precomputed Avoidance 0.6m micro-step settle frame (final stance replant into Neutral Idle)
+		// Precomputed Avoidance 0.6m micro-step settle frame (first solid double-foot plant after
+		// root travel reaches 0 m/s), zero-speed transition frame (end of 0.6m forward stride),
 		// and unit actor-local travel direction (X right, Y forward) from frame 0 -> rest.
 		std::uint16_t microStepSettleFrame = 0;
+		std::uint16_t microStepZeroSpeedFrame = 0;
 		float         microStepDirX = 0.0f;
 		float         microStepDirY = 0.0f;
 		// Authored UE 5.8 PoseSearchExcludeFromDatabase + PoseSearchBlockTransition valid entry range [start, end).
@@ -436,18 +438,42 @@ namespace OSF::Locomotion::Matching
 				}
 
 				if (e.isMicroStep && e.frameCount >= 4u) {
-					// Scan full clip for both initial 0.6m step velocity AND final combat-stance foot replant
-					// so handing off back to Stand_Idle_Loop aligns both feet cleanly with zero pop.
-					std::uint32_t lastActive = 0u;
+					// Find peak root travel speed, then:
+					//   1) microStepZeroSpeedFrame: first frame after peak where root travel finishes (< 0.35 m/s)
+					//   2) microStepSettleFrame: FIRST solid double-foot plant after root hits < 0.12 m/s
+					//      (avoids committing through late 0.4-1.0s stationary combat-stance rear-foot shuffles!).
+					std::uint32_t peakF = 0u;
+					float peakSpd = -1.0f;
 					for (std::uint32_t f = 0u; f < e.frameCount; ++f) {
-						const auto& fr = frames[e.startFrameIndex + f];
-						if (fr.rootSpeedXY > 0.12f || fr.contactL < 0.5f || fr.contactR < 0.5f) {
-							lastActive = f;
+						const float s = frames[e.startFrameIndex + f].rootSpeedXY;
+						if (s > peakSpd) {
+							peakSpd = s;
+							peakF = f;
 						}
 					}
 					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
-					const std::uint32_t settle = std::min<std::uint32_t>(endCap, lastActive + 4u);
-					e.microStepSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(20u, settle));
+					std::uint32_t decelF = endCap;
+					std::uint32_t zeroF = endCap;
+					for (std::uint32_t f = peakF; f < e.frameCount; ++f) {
+						const float s = frames[e.startFrameIndex + f].rootSpeedXY;
+						if (decelF == endCap && s < 0.35f) {
+							decelF = f;
+						}
+						if (s < 0.12f) {
+							zeroF = f;
+							break;
+						}
+					}
+					std::uint32_t settle = endCap;
+					for (std::uint32_t f = zeroF; f < endCap; ++f) {
+						const auto& fr = frames[e.startFrameIndex + f];
+						if (fr.contactL >= 0.75f && fr.contactR >= 0.75f) {
+							settle = std::min<std::uint32_t>(endCap, f + 1u);
+							break;
+						}
+					}
+					e.microStepZeroSpeedFrame = static_cast<std::uint16_t>(std::min<std::uint32_t>(decelF, endCap));
+					e.microStepSettleFrame = static_cast<std::uint16_t>(std::max<std::uint32_t>(16u, settle));
 					const auto& f0 = frames[e.startFrameIndex];
 					const float dx = f0.trajPosXY[4][0];
 					const float dy = f0.trajPosXY[4][1];

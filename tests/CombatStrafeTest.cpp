@@ -330,8 +330,10 @@ namespace
 			if (c.isStart) ++nStart;
 			if (c.isMicroStep) {
 				++nMicroStep;
-				Check(c.microStepSettleFrame >= 20 && c.microStepSettleFrame < c.frameCount,
-					"Avoidance 0.6m micro-step has valid precomputed settle frame");
+				Check(c.microStepSettleFrame >= 16u && c.microStepSettleFrame <= 28u && c.microStepSettleFrame < c.frameCount,
+					"Avoidance 0.6m micro-step has valid first-plant precomputed settle frame");
+				Check(c.microStepZeroSpeedFrame >= 10u && c.microStepZeroSpeedFrame <= c.microStepSettleFrame,
+					"Avoidance 0.6m micro-step has valid precomputed zero-speed frame");
 				const auto& msf = db.frames[c.startFrameIndex + c.microStepSettleFrame];
 				Check(msf.contactL >= 0.5f && msf.contactR >= 0.5f && msf.rootSpeedXY <= 0.12f,
 					"Avoidance 0.6m micro-step has both feet replanted and zero speed at microStepSettleFrame");
@@ -1333,9 +1335,12 @@ namespace
 			}
 		}
 
-		// 10. Avoidance 0.6m Micro-Steps (brief WASD sub-step taps released from standstill Idle/Start):
-		//     Must match the exact directional avoid_idle_move_0_6m_<DIR>, commit through stance replant
-		//     back into Idle, immediately break out on re-pressed WASD, and NEVER hijack sustained Walk_Loop stops!
+		// 10. Avoidance 0.6m Micro-Steps (combat):
+		//     - Short 133ms WASD taps with tiny remaining coast (< 0.20 m) must NOT trigger a 0.6m
+		//       micro-step in place — fall back cleanly to 8-way Walk_Stop or Stand_Idle_Loop!
+		//     - Genuine longer coasting releases (>= 0.20 m remaining) select exact directional
+		//       avoid_idle_move_0_6m_<DIR>, abort early if stopped before microStepZeroSpeedFrame,
+		//       break out immediately on WASD, and settle cleanly back into Idle!
 		{
 			constexpr float dt = 1.0f / 60.0f;
 			struct TapCase {
@@ -1354,52 +1359,87 @@ namespace
 				{ "BL", -0.71f,-0.71f, "0_6m_BL_" },
 				{ "BR",  0.71f,-0.71f, "0_6m_BR_" },
 			};
-			for (const auto& tc : taps) {
+			// 10a. Brief 133ms combat tap (< 10 cm remaining coast) falls back to Walk_Stop / Idle (no 0.6m step in place).
+			{
 				pred.Reset();
 				Movement::SmoothMover sm;
 				sm.Reset();
 				QueryFeatures q{};
 				double t = 0.0;
 				float px = 0.0f, py = 0.0f;
-				// Standing still for 0.3s, then brief 133ms (8-frame) WASD tap, then release!
 				for (int i = 0; i < 18; ++i) {
 					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
 					t += dt;
 				}
 				for (int i = 0; i < 8; ++i) {
-					const auto so = sm.StepStrafe(tc.mx, tc.my, 3.60f, 0.0f, dt);
-					px += so.velX * dt;
-					py += so.velY * dt;
-					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, tc.mx, tc.my, false, false, q, {}, false, true, 3.60f);
+					const auto so = sm.StepStrafe(0.0f, 1.0f, 3.60f, 0.0f, dt);
+					px += so.velX * dt; py += so.velY * dt;
+					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 3.60f);
 					t += dt;
 				}
 				const auto startMatch = MotionMatcher::SearchStrafe(db, q, 0, 0, true);
-				// Release key (1 frame later, still moving ~1.2-1.6 m/s from Start/Idle) -> must pick 0.6m micro-step!
 				const auto soRel = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt);
-				px += soRel.velX * dt;
-				py += soRel.velY * dt;
+				px += soRel.velX * dt; py += soRel.velY * dt;
 				pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
-				const auto relMatch = MotionMatcher::SearchStrafe(db, q, startMatch.clipIndex, startMatch.localFrame, true);
+				const auto shortRel = MotionMatcher::SearchStrafe(db, q, startMatch.clipIndex, startMatch.localFrame, true);
+				const auto& sc = db.clips[shortRel.clipIndex];
+				Check(!sc.isMicroStep && (sc.isStop || sc.gait == ClipGait::kIdle),
+					"Brief 133ms combat tap (< 20cm remaining coast) falls back to Walk_Stop / Idle instead of 0.6m micro-step");
+			}
+			// 10b. Genuine >= 20cm coasting micro-step release selects exact 8-way clip, aborts if stopped
+			//      early, breaks out on WASD, and settles cleanly at first double-foot plant.
+			for (const auto& tc : taps) {
+				QueryFeatures q{};
+				q.strafeMode = true;
+				q.isMoving = false;
+				q.desiredSpeedXY = 0.0f;
+				q.actualSpeedXY = 1.40f;
+				q.smoothedSpeedXY = 1.40f;
+				q.lFootLocal[0] = -0.18f; q.lFootLocal[1] =  0.10f; q.lFootLocal[2] = 0.115f;
+				q.rFootLocal[0] =  0.15f; q.rFootLocal[1] = -0.15f; q.rFootLocal[2] = 0.115f;
+				q.trajPosXY[0][0] = -tc.mx * 0.18f; q.trajPosXY[0][1] = -tc.my * 0.18f;
+				q.trajPosXY[1][0] =  tc.mx * 0.20f; q.trajPosXY[1][1] =  tc.my * 0.20f;
+				q.trajPosXY[2][0] =  tc.mx * 0.32f; q.trajPosXY[2][1] =  tc.my * 0.32f;
+				q.trajPosXY[3][0] =  tc.mx * 0.38f; q.trajPosXY[3][1] =  tc.my * 0.38f;
+				q.trajPosXY[4][0] =  tc.mx * 0.40f; q.trajPosXY[4][1] =  tc.my * 0.40f;
+				for (int k = 0; k < 5; ++k) { q.trajDirXY[k][1] = 1.0f; }
+
+				const auto relMatch = MotionMatcher::SearchStrafe(db, q, 0, 0, true);
 				const auto& mc = db.clips[relMatch.clipIndex];
 				if (!mc.isMicroStep || !Contains(mc.name, tc.expectedSubstr)) {
 					std::fprintf(stderr, "  Micro-step tap %s picked '%s' (f=%u, spd=%.2f)\n",
 						tc.label, mc.name.c_str(), relMatch.localFrame, q.actualSpeedXY);
 				}
 				Check(mc.isMicroStep && Contains(mc.name, tc.expectedSubstr) && relMatch.localFrame < 12u,
-					"Brief WASD tap released from standstill selects exact directional Avoidance 0.6m micro-step");
+					"Coasting combat tap (>= 20cm remaining) selects exact directional Avoidance 0.6m micro-step");
+
+				// Early stationary abort during travel phase (f < microStepZeroSpeedFrame) -> Stand_Idle_Loop!
+				QueryFeatures qStopped{};
+				qStopped.strafeMode = true;
+				qStopped.isMoving = false;
+				qStopped.actualSpeedXY = 0.04f;
+				qStopped.smoothedSpeedXY = 0.04f;
+				for (int k = 0; k < 5; ++k) { qStopped.trajDirXY[k][1] = 1.0f; }
+				const auto abortMatch = MotionMatcher::SearchStrafe(db, qStopped, relMatch.clipIndex, 4, false);
+				Check(abortMatch.switched && db.clips[abortMatch.clipIndex].gait == ClipGait::kIdle,
+					"Stationary capsule aborts combat micro-step travel phase to Idle (no stepping in place)");
 
 				// Re-pressing WASD mid-micro-step yields immediately into active movement!
-				pred.UpdateAndPredictStrafe(t + dt, px, py, 0.0f, 0.0f, tc.mx, tc.my, false, false, q, {}, false, true, 3.60f);
-				const auto resumeMatch = MotionMatcher::SearchStrafe(db, q, relMatch.clipIndex, 10, false);
+				QueryFeatures qResume = q;
+				qResume.isMoving = true;
+				qResume.desiredSpeedXY = 3.60f;
+				qResume.moveLocalX = tc.mx;
+				qResume.moveLocalY = tc.my;
+				qResume.trajPosXY[2][0] = tc.mx * 1.1f; qResume.trajPosXY[2][1] = tc.my * 1.1f;
+				qResume.trajPosXY[3][0] = tc.mx * 1.8f; qResume.trajPosXY[3][1] = tc.my * 1.8f;
+				qResume.trajPosXY[4][0] = tc.mx * 3.0f; qResume.trajPosXY[4][1] = tc.my * 3.0f;
+				const auto resumeMatch = MotionMatcher::SearchStrafe(db, qResume, relMatch.clipIndex, 10, false);
 				Check(resumeMatch.switched && !db.clips[resumeMatch.clipIndex].isMicroStep,
 					"Re-pressing WASD mid-micro-step immediately yields to active strafe movement");
 
 				// Once settled past microStepSettleFrame at 0 m/s, hands cleanly back to Stand_Idle_Loop!
-				pred.Reset();
-				for (int i = 0; i < 15; ++i) {
-					pred.UpdateAndPredictStrafe(i * dt, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
-				}
-				const auto settledMatch = MotionMatcher::SearchStrafe(db, q, relMatch.clipIndex, static_cast<std::int32_t>(mc.microStepSettleFrame) + 1, false);
+				const auto settledMatch = MotionMatcher::SearchStrafe(
+					db, qStopped, relMatch.clipIndex, static_cast<std::int32_t>(mc.microStepSettleFrame) + 1, false);
 				Check(settledMatch.switched && db.clips[settledMatch.clipIndex].gait == ClipGait::kIdle,
 					"Settled Avoidance 0.6m micro-step hands cleanly back to Stand_Idle_Loop");
 			}

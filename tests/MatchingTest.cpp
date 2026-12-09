@@ -3563,8 +3563,10 @@ namespace
 			const auto& c = db.clips[i];
 			if (c.isMicroStep) {
 				++nMicro;
-				Check(c.microStepSettleFrame >= 20u && c.microStepSettleFrame < c.frameCount,
-					"Holstered 0.6m micro-step has valid precomputed microStepSettleFrame");
+				Check(c.microStepSettleFrame >= 16u && c.microStepSettleFrame <= 28u && c.microStepSettleFrame < c.frameCount,
+					"Holstered 0.6m micro-step settles at first double-foot plant (no late backward stance shuffle)");
+				Check(c.microStepZeroSpeedFrame >= 10u && c.microStepZeroSpeedFrame <= c.microStepSettleFrame,
+					"Holstered 0.6m micro-step has valid precomputed microStepZeroSpeedFrame");
 				const auto& sf = db.frames[c.startFrameIndex + c.microStepSettleFrame];
 				Check(sf.contactL >= 0.5f && sf.contactR >= 0.5f && sf.rootSpeedXY < 0.15f,
 					"Holstered 0.6m micro-step settles with both feet planted at rest");
@@ -3630,7 +3632,9 @@ namespace
 			Check(mc.isMicroStep && Contains(mc.name, d.expectedSubstr) && res.localFrame < 12u,
 				"Holstered brief tap release selects exact directional 0.6m micro-step");
 
-			// Mid-micro-step settling (0 m/s before settle frame) stays committed (no premature Idle pop).
+			// Stationary early-abort: if capsule already stopped (0.05 m/s) while clip is still in its
+			// 0.6m travel phase (f < microStepZeroSpeedFrame), yield immediately to Stand_Idle_Loop instead
+			// of stepping 0.6m in place!
 			QueryFeatures qSettle{};
 			qSettle.isMoving = false;
 			qSettle.desiredSpeedXY = 0.0f;
@@ -3640,9 +3644,18 @@ namespace
 			qSettle.lFootLocal[0] = -0.18f; qSettle.lFootLocal[1] =  0.10f; qSettle.lFootLocal[2] = 0.115f;
 			qSettle.rFootLocal[0] =  0.15f; qSettle.rFootLocal[1] = -0.15f; qSettle.rFootLocal[2] = 0.115f;
 			for (int k = 0; k < 5; ++k) { qSettle.trajDirXY[k][1] = 1.0f; }
-			const auto midHold = MotionMatcher::Search(db, qSettle, res.clipIndex, 14, false);
-			Check(!midHold.switched && midHold.clipIndex == res.clipIndex,
-				"Active holstered micro-step commits cleanly through foot replant");
+			const auto earlyAbort = MotionMatcher::Search(db, qSettle, res.clipIndex, 4, false);
+			Check(earlyAbort.switched && db.clips[earlyAbort.clipIndex].gait == ClipGait::kIdle,
+				"Stationary capsule aborts holstered micro-step travel phase to Idle (no stepping in place)");
+
+			// Once already in the settle tail (>= microStepZeroSpeedFrame, < microStepSettleFrame),
+			// stay committed cleanly through the trailing-foot plant.
+			if (mc.microStepZeroSpeedFrame < mc.microStepSettleFrame) {
+				const auto midHold = MotionMatcher::Search(
+					db, qSettle, res.clipIndex, static_cast<std::int32_t>(mc.microStepZeroSpeedFrame), false);
+				Check(!midHold.switched && midHold.clipIndex == res.clipIndex,
+					"Active holstered micro-step settle tail commits cleanly through foot replant");
+			}
 
 			// Once past microStepSettleFrame at 0 m/s, hands cleanly back to Stand_Idle_Loop.
 			const auto doneRes = MotionMatcher::Search(
@@ -3679,7 +3692,9 @@ namespace
 				"Sustained Walk_Loop_F release still selects Walk_Stop_F (never hijacked by micro-step)");
 		}
 
-		// 3. Real SmoothMover 100ms holstered W-tap from Idle (Responsive preset) enters 0_6m_F micro-step!
+		// 3. Real SmoothMover 117ms holstered W-tap from Idle (Responsive preset): capsule stops within
+		//    ~3 cm (futureStopDist < 0.20 m), so it must NOT trigger a 0.6m micro-step in place —
+		//    fall back cleanly to Walk_Stop_F (entering near braking plant) or Stand_Idle_Loop!
 		{
 			using namespace OSF::Locomotion::Config;
 			using namespace OSF::Locomotion::Movement;
@@ -3712,8 +3727,12 @@ namespace
 				t += dt;
 			}
 			const auto tapRel = MotionMatcher::Search(db, q, launchRes.clipIndex, launchRes.localFrame, true);
-			Check(db.clips[tapRel.clipIndex].isMicroStep && Contains(db.clips[tapRel.clipIndex].name, "0_6m_F_"),
-				"Real 117ms Responsive W-tap from Idle enters M_Neutral_avoid_idle_move_0_6m_F_Rfoot cleanly");
+			const auto& relClip = db.clips[tapRel.clipIndex];
+			const auto& relFrame = db.frames[relClip.startFrameIndex + tapRel.localFrame];
+			Check(!relClip.isMicroStep && (relClip.isStop || relClip.gait == ClipGait::kIdle),
+				"Short Responsive W-tap with < 20cm remaining coast falls back to Walk_Stop / Idle (no 0.6m step in place)");
+			Check(relFrame.rootSpeedXY <= std::max(0.50f, q.actualSpeedXY * 1.20f),
+				"Short-tap Walk_Stop fallback enters past the 1.7 m/s cruise prefix at a speed-matched braking frame");
 		}
 		std::printf("  [OK] Holstered 0.6m precision micro-steps (all 8 dirs + SmoothMover tap + Walk_Stop guard)\n");
 	}
