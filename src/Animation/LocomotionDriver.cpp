@@ -119,6 +119,7 @@ namespace OSF::Locomotion::Animation
 			kHolsteredFullBody = 1,
 			kCombatLowerBody = 2,
 			kHolsteredStrafeFullBody = 3,
+			kWeaponLowered360LowerBody = 4,
 		};
 
 		[[nodiscard]] static bool IsStrafeBankMode(BankMode a_mode) noexcept
@@ -131,6 +132,11 @@ namespace OSF::Locomotion::Animation
 			return a_mode == BankMode::kHolsteredFullBody || a_mode == BankMode::kHolsteredStrafeFullBody;
 		}
 
+		[[nodiscard]] static bool IsLowerBodyOnlyBankMode(BankMode a_mode) noexcept
+		{
+			return a_mode == BankMode::kCombatLowerBody || a_mode == BankMode::kWeaponLowered360LowerBody;
+		}
+
 		[[nodiscard]] static std::uint8_t ToPublicBankMode(BankMode a_mode) noexcept
 		{
 			switch (a_mode) {
@@ -138,6 +144,7 @@ namespace OSF::Locomotion::Animation
 			case BankMode::kHolsteredStrafeFullBody:
 				return static_cast<std::uint8_t>(kOSFBank_HolsteredFull);
 			case BankMode::kCombatLowerBody:
+			case BankMode::kWeaponLowered360LowerBody:
 				return static_cast<std::uint8_t>(kOSFBank_CombatLowerBody);
 			default:
 				return static_cast<std::uint8_t>(kOSFBank_None);
@@ -959,7 +966,7 @@ namespace OSF::Locomotion::Animation
 				a_status.lowerOwner = ActiveLowerOwnerName();
 				a_status.upperOwner = lastStampedUpperBody
 					? ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360")
-					: "vanilla";
+					: (IsLowerBodyOnlyBankMode(activeBankMode) ? "weapon_vanilla" : "vanilla");
 				a_status.secondary = secondaryDbg;
 #endif
 				const auto& activeDb = ActiveBank().db;
@@ -1113,7 +1120,9 @@ namespace OSF::Locomotion::Animation
 			if (a_ctx.cameraState != RE::CameraState::kThirdPerson) return "cameraState";
 			if (a_ctx.isFirstPerson) return "firstPerson";
 			if (a_ctx.weaponState != 0 && !cachedFeel.enableCombatLocomotion) return "combatLocomotionOff";
-			if (a_ctx.weaponState != 0 && !combatBank.loaded) return "weaponDrawn(noCombatBank)";
+			if (a_ctx.weaponState != 0 &&
+			    !Movement::DirectionalController::GetSingleton().IsLoweredWeapon360Active() &&
+			    !combatBank.loaded) return "weaponDrawn(noCombatBank)";
 			if (a_ctx.isSittingOrSleeping) return "sitting";
 			if (a_ctx.isFurnitureExit) return "furnitureExit";
 			if (a_ctx.isPairedAnim) return "pairedAnim";
@@ -1134,10 +1143,11 @@ namespace OSF::Locomotion::Animation
 			if (mode == DriveMode::kReleasing) return "releasing";
 			if (mode != DriveMode::kActive) return "vanilla";
 			switch (activeBankMode) {
-			case BankMode::kHolsteredFullBody:       return "gasp_360";
-			case BankMode::kHolsteredStrafeFullBody: return "gasp_strafe";
-			case BankMode::kCombatLowerBody:         return "gasp_combat";
-			default:                                 return "vanilla";
+			case BankMode::kHolsteredFullBody:         return "gasp_360";
+			case BankMode::kHolsteredStrafeFullBody:   return "gasp_strafe";
+			case BankMode::kCombatLowerBody:           return "gasp_combat";
+			case BankMode::kWeaponLowered360LowerBody: return "gasp_360_lowered";
+			default:                                   return "vanilla";
 			}
 		}
 
@@ -1183,7 +1193,9 @@ namespace OSF::Locomotion::Animation
 					yieldReason,
 					(activeBankMode == BankMode::kCombatLowerBody)
 						? "combat"
-						: ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "holsteredStrafe" : "holstered"),
+						: ((activeBankMode == BankMode::kWeaponLowered360LowerBody)
+							? "lowered360"
+							: ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "holsteredStrafe" : "holstered")),
 					a_ctx.cameraState, a_ctx.weaponState,
 					a_ctx.hasSyncJumpState ? a_ctx.syncJumpState : -1,
 					ActiveBank().airborne.EffectiveGravityG(), a_ctx.capsulePos.z);
@@ -1346,7 +1358,7 @@ namespace OSF::Locomotion::Animation
 
 			if (mode == DriveMode::kReleasing) {
 				inertializer.Update(livePose, a_dt, displayedPose);
-				const bool stampUpper = (releaseBankMode != BankMode::kCombatLowerBody) &&
+				const bool stampUpper = !IsLowerBodyOnlyBankMode(releaseBankMode) &&
 				                        ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u) &&
 				                        !curInteractYield.animObjHeld &&
 				                        !curInteractYield.powerCastHeld;
@@ -1389,6 +1401,7 @@ namespace OSF::Locomotion::Animation
 			bool                       a_inReversalPivot,
 			float                      a_preVisualHeading,
 			bool                       a_combatMode,
+			bool                       a_lowerBodyOnly,
 			const Config::FeelProfile& a_feelCfg,
 			const AirborneStepResult&  a_airStep,
 			Matching::QueryFeatures&   a_query,
@@ -1832,7 +1845,7 @@ namespace OSF::Locomotion::Animation
 						// UE 5.8 Per-Bone Blend Profile (holstered full-body grounded transitions):
 						// legs/hips commit crisply at 1.0x while upper torso/shoulders/arms/head glide
 						// smoothly over 1.38x (1.22x on 180-deg pivots) to eliminate upper-body whip!
-						const float upperProfileScale = a_combatMode
+						const float upperProfileScale = (a_combatMode || a_lowerBodyOnly)
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
 						const float initElapsed = entering ? 0.0f : std::min(a_dt, blendDur * 0.25f);
@@ -1865,7 +1878,7 @@ namespace OSF::Locomotion::Animation
 				}
 #endif
 
-				if (!a_combatMode && !entering && !switchedClip) {
+				if (!a_combatMode && !a_lowerBodyOnly && !entering && !switchedClip) {
 					std::int32_t breakClip = -1;
 					const bool curCrouchIdle = curClipPtr && curClipPtr->isCrouch;
 					if (idleBreak.Tick(curIsIdleLoop, hasMoveIntent, a_query.actualSpeedXY, a_dt, breakClip, {}, curCrouchIdle)) {
@@ -1905,7 +1918,7 @@ namespace OSF::Locomotion::Animation
 			float featureWeightSum = 0.0f;
 
 			auto& slots = blendStack.MutableSlots();
-			const bool useBlendProfile = !a_combatMode && blendStack.HasSplitUpperWeights() &&
+			const bool useBlendProfile = !a_combatMode && !a_lowerBodyOnly && blendStack.HasSplitUpperWeights() &&
 			                             (ozzJointBlendTier.size() == static_cast<std::size_t>(clips.NumJoints()));
 			const std::size_t numSoaJoints = static_cast<std::size_t>(clips.skeleton->num_soa_joints());
 			const int totalJoints = clips.NumJoints();
@@ -2149,7 +2162,8 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				a_out.offsetRootCw = 0.0f;
 			} else if (a_combatMode) {
-				const bool stationaryGrounded = !hasMoveInput && (a_query.actualSpeedXY < 0.30f) &&
+				const bool combatSnapAlign = dirCtrl.IsCombatSnapAlignActive();
+				const bool stationaryGrounded = !combatSnapAlign && !hasMoveInput && (a_query.actualSpeedXY < 0.30f) &&
 				                                !a_airStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
 				if (stationaryGrounded) {
 					// World-space OffsetRootBone for Combat Turn-In-Place: masks Starfield's -27 deg
@@ -2203,6 +2217,13 @@ namespace OSF::Locomotion::Animation
 				const float curveLagFrac = (!accumulateOffset && !isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
 					? 0.28f
 					: 0.0f;
+				auto offRootCfg = a_feelCfg.offsetRoot;
+				if (a_lowerBodyOnly) {
+					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope
+					// relative to Starfield's live lowered-weapon chest (prevents torso shear on 180° pivots).
+					offRootCfg.maxOffsetTurnRad = std::min(offRootCfg.maxOffsetTurnRad, 0.88f);
+					offRootCfg.maxOffsetNormalRad = std::min(offRootCfg.maxOffsetNormalRad, 0.62f);
+				}
 				a_out.offsetRootCw = offsetRoot.Update(
 					a_ctx.headingRad,
 					a_out.effectiveYawRateCcw,
@@ -2210,7 +2231,7 @@ namespace OSF::Locomotion::Animation
 					accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 					allowWideOffset,
 					a_dt,
-					a_feelCfg.offsetRoot,
+					offRootCfg,
 					isIdleOrStopping,
 					curveLagFrac);
 			}
@@ -2219,6 +2240,7 @@ namespace OSF::Locomotion::Animation
 			const int numJoints = clips.NumJoints();
 			OrientationWarper::Config slotOrientCfg{};
 			if (a_combatMode) slotOrientCfg.maxWarpRad = 0.26f;
+			else if (a_lowerBodyOnly) slotOrientCfg.maxWarpRad = 0.45f;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotFeat[slotIdx].sampled) continue;
 				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
@@ -2315,7 +2337,7 @@ namespace OSF::Locomotion::Animation
 			// Record pure PRE-WARP displayedPose (exact unwarped .mmdb / BlendStack space) into
 			// stackInertializer so any BlendStack slot-#5 eviction Dead-Blend operates strictly in
 			// pre-warp space and NEVER double-applies OffsetRootBone / AdditiveLean / FootLockIK!
-			const auto& preWarpRecordIdx = (activeBankMode == BankMode::kCombatLowerBody)
+			const auto& preWarpRecordIdx = IsLowerBodyOnlyBankMode(activeBankMode)
 				? binding.lowerAndWaistOzzIndices
 				: binding.drivenOzzIndices;
 			stackInertializer.RecordFinalDisplayedPose(displayedPose, a_dt, preWarpRecordIdx.data(), preWarpRecordIdx.size());
@@ -2424,7 +2446,9 @@ namespace OSF::Locomotion::Animation
 			const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
 			const bool isIdleOrStopping = isIdleClip || activeClip.isStop || activeClip.isMicroStep;
 			float offsetRootCw = a_sampled.offsetRootCw;
-			if (a_combatMode && !a_sampled.entering && !a_sampled.combatFreeOrbit &&
+			const bool combatSnapAlign =
+				a_combatMode && Movement::DirectionalController::GetSingleton().IsCombatSnapAlignActive();
+			if (a_combatMode && !combatSnapAlign && !a_sampled.entering && !a_sampled.combatFreeOrbit &&
 			    !a_airStep.ownsPose && !a_sampled.hasMoveInput && a_query.actualSpeedXY < 0.30f &&
 			    !activeClip.isStop && !activeClip.isMicroStep && ActiveBank().hasIdleHipsRef &&
 			    waistBridge.com >= 0 && waistBridge.hips >= 0 &&
@@ -2505,69 +2529,79 @@ namespace OSF::Locomotion::Animation
 						(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
 					const bool allowWidePosOffset = !isTurn180 && !a_airStep.isLandingPose && (
 						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
+					auto posOffCfg = a_feelCfg.offsetRoot;
+					if (a_lowerBodyOnly) {
+						posOffCfg.maxPosOffsetTurnM = std::min(posOffCfg.maxPosOffsetTurnM, 0.16f);
+						posOffCfg.maxPosOffsetNormalM = std::min(posOffCfg.maxPosOffsetNormalM, 0.10f);
+						posOffCfg.maxPosOffsetIdleM = std::min(posOffCfg.maxPosOffsetIdleM, 0.05f);
+					}
 					offsetRootPosM = offsetRoot.UpdateTranslation(
 						a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 						a_sampled.effectiveRootSpeed, 1.0f,
 						accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-						allowWidePosOffset, a_dt, a_feelCfg.offsetRoot,
+						allowWidePosOffset, a_dt, posOffCfg,
 						isIdleOrStopping || (a_airStep.isLandingPose && !isMovingLand));
 					if (comOzzIndex < displayedPose.size()) {
 						offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
 					}
 				}
 
-				auto leanCfg = a_feelCfg.leanAndLook;
-				const bool leaseYieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-				if (leaseYieldHeadNeck) {
-					// Preserve torso banking/pitch while letting an external headtracking / facial
-					// behavior graph (or vanilla dialogue look-at) own C_Neck/C_Head cleanly.
-					leanCfg.maxLookYawRad = 0.0f;
-					leanCfg.maxLookPitchUpRad = 0.0f;
-					leanCfg.maxLookPitchDownRad = 0.0f;
-					leanCfg.lookPitchGain = 0.0f;
+				if (a_lowerBodyOnly) {
+					leanAndLook.Reset();
+				} else {
+					auto leanCfg = a_feelCfg.leanAndLook;
+					const bool leaseYieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
+					if (leaseYieldHeadNeck) {
+						// Preserve torso banking/pitch while letting an external headtracking / facial
+						// behavior graph (or vanilla dialogue look-at) own C_Neck/C_Head cleanly.
+						leanCfg.maxLookYawRad = 0.0f;
+						leanCfg.maxLookPitchUpRad = 0.0f;
+						leanCfg.maxLookPitchDownRad = 0.0f;
+						leanCfg.lookPitchGain = 0.0f;
+					}
+					if (a_ctx.isSneaking) {
+						constexpr float kCrouchLeanScale = 0.25f;
+						leanCfg.maxBankRollRad *= kCrouchLeanScale;
+						leanCfg.maxAccelPitchRad *= kCrouchLeanScale;
+						leanCfg.maxBrakePitchRad *= kCrouchLeanScale;
+						leanCfg.mocapLatBaseGain *= kCrouchLeanScale;
+						leanCfg.mocapLatSpeedGain *= kCrouchLeanScale;
+						leanCfg.mocapLonAccelGain *= kCrouchLeanScale;
+					}
+					float leanWeight = std::clamp(1.0f - a_sampled.disableAdditiveLeans, 0.0f, 1.0f);
+					if (a_airStep.isAirbornePose) {
+						leanWeight = 0.0f;
+					} else if (a_airStep.isLandingPose) {
+						leanWeight *= 0.35f;
+					} else if (activeClip.isStop || activeClip.isMicroStep ||
+					           (!a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f)) {
+						// Stop clips already author full braking body mechanics; suppress additive braking lean
+						// during stop deceleration and stop clips so Responsive's -10..-15 m/s^2 braking never
+						// stacks an extra backward whip on top of Walk_Stop / Run_Stop / Sprint_Stop!
+						leanWeight = 0.0f;
+					} else if (activeClip.isArcLoop) {
+						// Curved-arc mocap loops already bake inward curve bank; add subtle 40% speed-coupled lean.
+						leanWeight *= 0.40f;
+					} else if (activeClip.isTurn) {
+						const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
+						const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
+						leanWeight = std::min(leanWeight, turnCap);
+					}
+					const float postDesiredWorldYaw = a_sampled.hasMoveInput ? a_sampled.desiredWorldYaw : postVisualHeading;
+					const float aoWeight = leaseYieldHeadNeck
+						? 0.0f
+						: (a_airStep.isAirbornePose ? 0.45f : 1.0f);
+					leanAndLook.UpdateAndApply(
+						displayedPose, upperBodyChain, postVisualHeading,
+						trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
+						a_ctx.cameraYawRad, a_ctx.cameraPitchRad, postDesiredWorldYaw,
+						a_sampled.hasMoveInput, a_dt, leanCfg,
+						leanLib.IsReady() ? &leanLib : nullptr,
+						leanWeight,
+						aimOffsetLib.IsReady() ? &aimOffsetLib : nullptr,
+						a_ctx.isSneaking,
+						aoWeight);
 				}
-				if (a_ctx.isSneaking) {
-					constexpr float kCrouchLeanScale = 0.25f;
-					leanCfg.maxBankRollRad *= kCrouchLeanScale;
-					leanCfg.maxAccelPitchRad *= kCrouchLeanScale;
-					leanCfg.maxBrakePitchRad *= kCrouchLeanScale;
-					leanCfg.mocapLatBaseGain *= kCrouchLeanScale;
-					leanCfg.mocapLatSpeedGain *= kCrouchLeanScale;
-					leanCfg.mocapLonAccelGain *= kCrouchLeanScale;
-				}
-				float leanWeight = std::clamp(1.0f - a_sampled.disableAdditiveLeans, 0.0f, 1.0f);
-				if (a_airStep.isAirbornePose) {
-					leanWeight = 0.0f;
-				} else if (a_airStep.isLandingPose) {
-					leanWeight *= 0.35f;
-				} else if (activeClip.isStop || activeClip.isMicroStep ||
-				           (!a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f)) {
-					// Stop clips already author full braking body mechanics; suppress additive braking lean
-					// during stop deceleration and stop clips so Responsive's -10..-15 m/s^2 braking never
-					// stacks an extra backward whip on top of Walk_Stop / Run_Stop / Sprint_Stop!
-					leanWeight = 0.0f;
-				} else if (activeClip.isArcLoop) {
-					// Curved-arc mocap loops already bake inward curve bank; add subtle 40% speed-coupled lean.
-					leanWeight *= 0.40f;
-				} else if (activeClip.isTurn) {
-					const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
-					const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(a_sampled.enableWarping, 0.0f, 1.0f);
-					leanWeight = std::min(leanWeight, turnCap);
-				}
-				const float postDesiredWorldYaw = a_sampled.hasMoveInput ? a_sampled.desiredWorldYaw : postVisualHeading;
-				const float aoWeight = leaseYieldHeadNeck
-					? 0.0f
-					: (a_airStep.isAirbornePose ? 0.45f : 1.0f);
-				leanAndLook.UpdateAndApply(
-					displayedPose, upperBodyChain, postVisualHeading,
-					trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-					a_ctx.cameraYawRad, a_ctx.cameraPitchRad, postDesiredWorldYaw,
-					a_sampled.hasMoveInput, a_dt, leanCfg,
-					leanLib.IsReady() ? &leanLib : nullptr,
-					leanWeight,
-					aimOffsetLib.IsReady() ? &aimOffsetLib : nullptr,
-					a_ctx.isSneaking,
-					aoWeight);
 			}
 
 			// Stage 2a: Grounded Exertion Breathing + Planetary Gravity Carriage + Slope Upper-Body Modulation.
@@ -2872,11 +2906,11 @@ namespace OSF::Locomotion::Animation
 					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
 			}
 
-			if (!a_combatMode && !loggedIdleDiag && a_query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
+			if (!a_combatMode && !a_lowerBodyOnly && !loggedIdleDiag && a_query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
 				loggedIdleDiag = true;
 				CaptureLivePose(a_localBuf);
 				LogPoseSnapshot("FirstSteadyIdle", a_localBuf, a_modelNode);
-			} else if (!a_combatMode && !loggedRunDiag && a_query.actualSpeedXY > 3.2f) {
+			} else if (!a_combatMode && !a_lowerBodyOnly && !loggedRunDiag && a_query.actualSpeedXY > 3.2f) {
 				loggedRunDiag = true;
 				CaptureLivePose(a_localBuf);
 				LogPoseSnapshot("FirstSteadyRun", a_localBuf, a_modelNode);
@@ -3518,6 +3552,7 @@ namespace OSF::Locomotion::Animation
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
 				dirCtrl.SetPowerTargetAimActive(false);
+				dirCtrl.SetLoweredWeapon360Blocked(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -3579,14 +3614,23 @@ namespace OSF::Locomotion::Animation
 				!a_ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody;
 			const bool wantsHolstered = baseCommon && (a_ctx.weaponState == 0) && !a_ctx.input.drawHeld;
-			const bool wantsCombat = baseCommon && feelCfg.enableCombatLocomotion &&
-			                         (a_ctx.weaponState != 0) && _impl->combatBank.loaded;
-			const bool forceHolsteredTargetStrafe =
-				wantsHolstered && a_ctx.isPowerTargetAim && interactYield.powerCastHeld && _impl->combatBank.loaded;
+			const bool loweredWeapon360Active = (a_ctx.weaponState != 0) && dirCtrl.IsLoweredWeapon360Active();
+			const bool forceTargetStrafe = a_ctx.isPowerTargetAim && interactYield.powerCastHeld;
 			BankMode targetBankMode = BankMode::kNone;
-			if (wantsCombat) {
-				targetBankMode = BankMode::kCombatLowerBody;
+			if (baseCommon && a_ctx.weaponState != 0) {
+				const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
+					feelCfg.enableCombatLocomotion,
+					loweredWeapon360Active,
+					forceTargetStrafe,
+					_impl->holsteredBank.loaded,
+					_impl->combatBank.loaded);
+				if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
+					targetBankMode = BankMode::kWeaponLowered360LowerBody;
+				} else if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
+					targetBankMode = BankMode::kCombatLowerBody;
+				}
 			} else if (wantsHolstered) {
+				const bool forceHolsteredTargetStrafe = forceTargetStrafe && _impl->combatBank.loaded;
 				const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
 					dirCtrl.IsEnabled() && !forceHolsteredTargetStrafe,
 					_impl->combatBank.loaded);
@@ -3597,17 +3641,18 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			const bool combatMode = IsStrafeBankMode(targetBankMode);
-			const bool lowerBodyOnly = (targetBankMode == BankMode::kCombatLowerBody);
+			const bool lowerBodyOnly = IsLowerBodyOnlyBankMode(targetBankMode);
 			const DriveMode prevMode = _impl->mode;
 			const bool prevStampedUpper = _impl->lastStampedUpperBody;
 
-			// Handle seamless Full-Body Holstered <-> Camera-Facing Holstered Strafe <-> Lower-Body Combat bank switches.
+			// Handle seamless Full-Body Holstered <-> Camera-Facing Holstered Strafe <->
+			// Weapon-Lowered Free-360° Lower-Body <-> 8-Way Combat Lower-Body bank switches.
 			if (targetBankMode != BankMode::kNone && targetBankMode != _impl->activeBankMode) {
 				if (_impl->mode == DriveMode::kActive &&
 				    IsFullBodyBankMode(_impl->activeBankMode) &&
-				    targetBankMode == BankMode::kCombatLowerBody) {
+				    IsLowerBodyOnlyBankMode(targetBankMode)) {
 					// Drawing weapon while active in Full-Body: smoothly fade upper body into
-					// Starfield's live draw pose over 120ms while inertializing lower body into combatBank.
+					// Starfield's live draw pose over 120ms while inertializing lower body into the weapon bank.
 					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.12f);
 					_impl->blendStack.Reset();
 					_impl->stackInertializer.Reset();
@@ -3623,12 +3668,13 @@ namespace OSF::Locomotion::Animation
 					_impl->holsteredBank.airborne.OnYielded();
 					_impl->combatBank.airborne.OnYielded();
 					_impl->currentClip = -1;
+					_impl->releaseBankMode = _impl->activeBankMode;
 					_impl->mode = DriveMode::kReleasing;
 				} else if (_impl->mode == DriveMode::kActive &&
-				           _impl->activeBankMode == BankMode::kCombatLowerBody &&
+				           IsLowerBodyOnlyBankMode(_impl->activeBankMode) &&
 				           IsFullBodyBankMode(targetBankMode)) {
 					// Finished sheathing weapon: seed inertializer with exact composite on-screen pose
-					// (live vanilla upper body + displayed combat lower body & waist) so holstered entry has 0 pop!
+					// (live vanilla upper body + displayed lower body & waist) so holstered entry has 0 pop!
 					_impl->CaptureLivePose(localBuf);
 					for (std::uint16_t idx : _impl->binding.lowerAndWaistOzzIndices) {
 						if (idx < _impl->livePose.size() && idx < _impl->displayedPose.size()) {
@@ -3643,8 +3689,32 @@ namespace OSF::Locomotion::Animation
 					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					_impl->footLock.SoftReleasePins();
+					_impl->holsteredBank.airborne.OnYielded();
 					_impl->combatBank.airborne.OnYielded();
 					_impl->currentClip = -1;
+					_impl->releaseBankMode = _impl->activeBankMode;
+					_impl->mode = DriveMode::kReleasing;
+				} else if (_impl->mode == DriveMode::kActive &&
+				           IsLowerBodyOnlyBankMode(_impl->activeBankMode) &&
+				           IsLowerBodyOnlyBankMode(targetBankMode)) {
+					// Weapon-Lowered Free-360° <-> 8-Way Combat Strafe lower-body bank switch:
+					// Starfield already owns the upper body in both modes; inertialize lower body + waist
+					// seamlessly from the exact on-screen pose with 0-frame aim disruption!
+					_impl->inertializer.SeedDisplayed(_impl->displayedPose);
+					_impl->stackInertializer.Reset();
+					_impl->upperBodyRelease.Reset();
+					_impl->blendStack.Reset();
+					_impl->offsetRoot.Reset();
+					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
+					_impl->leanAndLook.Reset();
+					_impl->turnPhase.Reset();
+					_impl->idleBreak.Reset();
+					_impl->footLock.SoftReleasePins();
+					_impl->holsteredBank.airborne.OnYielded();
+					_impl->combatBank.airborne.OnYielded();
+					_impl->currentClip = -1;
+					_impl->releaseBankMode = _impl->activeBankMode;
 					_impl->mode = DriveMode::kReleasing;
 				} else if (_impl->mode == DriveMode::kActive &&
 				           IsFullBodyBankMode(_impl->activeBankMode) &&
@@ -3676,10 +3746,11 @@ namespace OSF::Locomotion::Animation
 					_impl->holsteredBank.airborne.OnYielded();
 					_impl->combatBank.airborne.OnYielded();
 					_impl->currentClip = -1;
+					_impl->releaseBankMode = _impl->activeBankMode;
 					_impl->mode = DriveMode::kReleasing;
 				} else if (_impl->mode == DriveMode::kReleasing &&
 				           IsFullBodyBankMode(_impl->releaseBankMode) &&
-				           targetBankMode == BankMode::kCombatLowerBody) {
+				           IsLowerBodyOnlyBankMode(targetBankMode)) {
 					// Player tapped R to draw: brief 1-2 frame drawHeld release into weaponState != 0.
 					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.10f);
 					_impl->currentClip = -1;
@@ -3844,6 +3915,7 @@ namespace OSF::Locomotion::Animation
 			const bool holsteredSmoothActive =
 				wantsActive &&
 				(targetBankMode == BankMode::kHolsteredFullBody ||
+				 targetBankMode == BankMode::kWeaponLowered360LowerBody ||
 				 (targetBankMode == BankMode::kHolsteredStrafeFullBody && dirCtrl.IsEnabled()));
 			const bool combatSmoothActive =
 				wantsActive && !holsteredSmoothActive && combatMode;
@@ -3913,24 +3985,46 @@ namespace OSF::Locomotion::Animation
 				!airStep.shouldYieldToVanilla &&
 				a_ctx.isPowerTargetAim &&
 				interactYield.powerCastHeld;
+			const bool isBoostOrGlide =
+				(a_ctx.hasSyncJumpState && a_ctx.syncJumpState == 3) ||
+				a_ctx.isExternalGlide ||
+				airStep.yieldReason == AirborneYieldReason::kBoostPack ||
+				airStep.yieldReason == AirborneYieldReason::kModdedJetpack ||
+				airStep.yieldReason == AirborneYieldReason::kExternalGlide;
+			const bool blockLowered360Special =
+				a_ctx.isInCover || a_ctx.isSliding || a_ctx.isZeroG || a_ctx.isSwimming ||
+				a_ctx.isClimbingLadder || a_ctx.isMantling || a_ctx.isGravDashing ||
+				isBoostOrGlide || a_ctx.isFurnitureExit || a_ctx.isPairedAnim ||
+				a_ctx.isStaggered || a_ctx.isBleedingOut || interactYield.fullBodyActionHeld;
+			dirCtrl.SetLoweredWeapon360Blocked(blockLowered360Special);
 			dirCtrl.SetPowerTargetAimActive(allowPowerTargetAim);
 			dirCtrl.SetNativeMovementOverride(realNativeOverride);
-			dirCtrl.SetSmoothMoverAllowed(holsteredSmoothActive && !airStep.isAirbornePose && !externalMoveYield);
-			dirCtrl.SetCombatSmoothMoverAllowed(combatSmoothActive && !airStep.isAirbornePose && !externalMoveYield);
+			// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so Frame-0 transitions
+			// between Weapon-Lowered Free-360° and 8-Way Combat Strafe carry velocity with zero 1-frame gap.
+			const bool allow360Smooth =
+				(holsteredSmoothActive ||
+				 (wantsActive && targetBankMode == BankMode::kCombatLowerBody && _impl->holsteredBank.loaded)) &&
+				!airStep.isAirbornePose && !externalMoveYield;
+			const bool allowCombatSmooth =
+				(combatSmoothActive ||
+				 (wantsActive && targetBankMode == BankMode::kWeaponLowered360LowerBody && _impl->combatBank.loaded)) &&
+				!airStep.isAirbornePose && !externalMoveYield;
+			dirCtrl.SetSmoothMoverAllowed(allow360Smooth);
+			dirCtrl.SetCombatSmoothMoverAllowed(allowCombatSmooth);
 
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
 				status.bankMode = ToPublicBankMode(_impl->activeBankMode);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				status.lowerOwner = _impl->ActiveLowerOwnerName();
-				status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, _impl->releaseBankMode == BankMode::kCombatLowerBody);
+				status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, IsLowerBodyOnlyBankMode(_impl->releaseBankMode));
 #endif
 			} else {
 				Impl::SampledFrame sampled{};
 				if (_impl->SelectAndSampleClips(
 						a_modelNode, localBuf, a_ctx, clampedDt, rawMoveMag,
 						effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
-						combatMode, feelCfg, airStep, query, sampled)) {
+						combatMode, lowerBodyOnly, feelCfg, airStep, query, sampled)) {
 					pendingFootstep = _impl->ApplyPoseWarpingAndIK(
 						a_modelNode, localBuf, a_ctx, clampedDt, combatMode, lowerBodyOnly, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
 
