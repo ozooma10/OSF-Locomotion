@@ -784,8 +784,16 @@ namespace OSF::Locomotion::Matching
 			if (!isMoving && _speedXY < 0.30f) {
 				const bool hasReachableHeadroom = capsuleTurningTowardCam || (wallRoomRad >= kMinTurnHeadroom);
 				const bool sameDirSpin = (camErrCw * _smoothedCamYawRateCw > 0.0f);
+				// Also trigger a clean Stand_Turn_045 when Starfield's capsule has already rotated >= 26 deg
+				// past our planted visual feet toward cameraYaw (e.g. a slow 28-31 deg lowered-weapon turn
+				// past Starfield's ~25 deg native Turn-In-Place threshold) so feet step instead of gliding.
+				const bool capsuleRotatedPastFeet =
+					(std::abs(offsetWrapped) >= 0.45f) &&
+					(camErrCw * offsetWrapped < 0.0f) &&
+					(std::abs(camErrCw) >= 0.45f);
 				const bool triggerTurn = hasReachableHeadroom && (
 					(std::abs(camErrCw) >= 0.56f) ||
+					capsuleRotatedPastFeet ||
 					(sameDirSpin && std::abs(camErrCw) >= 0.45f && std::abs(_smoothedCamYawRateCw) >= 1.50f) ||
 					(sameDirSpin && std::abs(camErrCw) >= 0.15f && std::abs(_smoothedCamYawRateCw) >= 3.20f));
 				if (triggerTurn) {

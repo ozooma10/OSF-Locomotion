@@ -62,8 +62,9 @@ namespace OSF::Locomotion::Animation
 	// Classifies whether a weapon-drawn actor is currently in Starfield's lowered / "down" posture
 	// (Relaxed: iSyncRelaxedReadyAlert == 0, or GunDown: iIsGunDown > 0 / iSyncGunDown > 0) while
 	// not actively aiming down sights (iIsSighted == 0). In this posture vanilla Starfield keeps
-	// the upper body square with capsule heading without twisting toward cameraYaw, so stationary
-	// combat lower-body must decay OffsetRootBone to 0 deg and skip Stand_Turn / pelvis twist clamps.
+	// the upper body square with capsule heading until |cam - heading| crosses ~25 deg and native
+	// Turn-In-Place rotates the capsule; CombatStationaryTurnGate uses this flag to suppress twist
+	// only while the capsule stays stationary and open immediately once the capsule turns.
 	struct WeaponLoweredInput
 	{
 		std::uint8_t weaponState = 0u;
@@ -83,6 +84,91 @@ namespace OSF::Locomotion::Animation
 		}
 		return a_in.hasRelaxedReadyAlert && (a_in.relaxedReadyAlert == 0);
 	}
+
+	// Decides whether stationary weapon-drawn combat locomotion should suppress Stand_Turn and
+	// decay OffsetRootBone to 0 deg ("no body twist" mode):
+	//   - Free-orbit / vanity camera (`a_isFreeOrbiting`): ALWAYS suppress (camera detached from actor).
+	//   - Raised weapon (`!a_isWeaponLowered`: Ready / Alert / ADS, or holstered strafe): NEVER suppress.
+	//   - Lowered weapon (`a_isWeaponLowered`: Relaxed / GunDown, not ADS) in normal 3P camera:
+	//       Starfield keeps the upper body square with capsule heading until |cam - heading| crosses
+	//       ~25 deg, at which point Starfield's native Turn-In-Place rotates capsule heading to face
+	//       cameraYaw (starting with a ~15-20 deg counter-windup, then turning to match cameraYaw).
+	//       Suppressing twist ONLY while capsule heading remains stationary preserves 0-deg twist when
+	//       looking behind a stationary lowered character, while opening with 0-frame latency the instant
+	//       Starfield rotates the capsule so Stand_Turn + OffsetRootBone step cleanly instead of gliding!
+	class CombatStationaryTurnGate
+	{
+	public:
+		static constexpr float kMinCapsuleTurnRateRadS = 0.12f;  // ~7 deg/s (framerate-independent)
+		static constexpr float kTeleportDeltaRad = 1.05f;        // ~60 deg/frame teleport guard
+		static constexpr float kTurnSustainSec = 0.45f;          // bridges brief pauses between native turn cycles
+
+		void Reset() noexcept
+		{
+			_prevHeading = 0.0f;
+			_hasPrevHeading = false;
+			_sustainSec = 0.0f;
+		}
+
+		void SyncHeading(float a_capsuleHeadingRad) noexcept
+		{
+			_prevHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			_hasPrevHeading = true;
+			_sustainSec = 0.0f;
+		}
+
+		[[nodiscard]] bool UpdateSuppressTwist(
+			float a_capsuleHeadingRad,
+			float a_dt,
+			bool  a_isFreeOrbiting,
+			bool  a_isWeaponLowered,
+			bool  a_isStationaryGrounded,
+			bool  a_isActiveStandTurn) noexcept
+		{
+			const float curH = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			float capYawRateAbs = 0.0f;
+			if (!_hasPrevHeading) {
+				_prevHeading = curH;
+				_hasPrevHeading = true;
+			} else {
+				const float dH = warp_detail::WrapPi(curH - _prevHeading);
+				_prevHeading = curH;
+				if (std::abs(dH) > kTeleportDeltaRad) {
+					_sustainSec = 0.0f;
+				} else if (dt > 1e-4f) {
+					capYawRateAbs = std::abs(dH) / dt;
+				}
+			}
+
+			if (a_isFreeOrbiting) {
+				_sustainSec = 0.0f;
+				return true;
+			}
+			if (!a_isWeaponLowered || !a_isStationaryGrounded) {
+				_sustainSec = 0.0f;
+				return false;
+			}
+
+			if (capYawRateAbs >= kMinCapsuleTurnRateRadS) {
+				_sustainSec = kTurnSustainSec;
+			} else if (a_isActiveStandTurn) {
+				// Keep a short sustain tail across Stand_Turn settle so multi-step spins chain
+				// cleanly when Starfield pauses briefly between native turn-in-place cycles.
+				_sustainSec = std::max(_sustainSec, 0.15f);
+			} else {
+				_sustainSec = std::max(0.0f, _sustainSec - dt);
+			}
+			return !a_isActiveStandTurn && (_sustainSec <= 0.0f);
+		}
+
+		[[nodiscard]] bool IsTurnSustained() const noexcept { return _sustainSec > 0.0f; }
+
+	private:
+		float _prevHeading = 0.0f;
+		bool  _hasPrevHeading = false;
+		float _sustainSec = 0.0f;
+	};
 
 	enum class OffsetRootMode : std::uint8_t
 	{
@@ -252,7 +338,8 @@ namespace OSF::Locomotion::Animation
 			float a_camYawRateCw,
 			float a_dt,
 			float a_maxWaistTwistRad = 1.31f,
-			bool  a_freeOrbit = false) noexcept
+			bool  a_freeOrbit = false,
+			bool  a_useHeadingTwistRef = false) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -271,8 +358,8 @@ namespace OSF::Locomotion::Animation
 				return 0.0f;
 			}
 
-			// In vanity / free-orbit camera mode, camera yaw is detached from actor combat aim;
-			// decay feet cleanly square with capsule heading so legs never spin while inspecting.
+			// In vanity / free-orbit camera mode (or lowered weapon while capsule is stationary),
+			// decay feet cleanly square with capsule heading so legs never twist while inspecting.
 			if (a_freeOrbit) {
 				const float decay = std::exp(-warp_detail::kLn2 * dt / 0.10f);
 				_visualYawOffsetCw *= decay;
@@ -299,14 +386,17 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// Hard safety clamp on COM twist |camYaw - visualWorldHeading| <= a_maxWaistTwistRad,
+			// Hard safety clamp on COM twist |upperRefYaw - visualWorldHeading| <= a_maxWaistTwistRad,
 			// plus a hard capsule-relative envelope (<= 52 deg) so unholstering from 120-180 deg
 			// off-camera can NEVER spin legs backwards or stretch torso skinning!
+			// When weapon is lowered (a_useHeadingTwistRef), Starfield's chest tracks capsule heading
+			// rather than cameraYaw, so clamp relative to curHeading instead of pulling toward camYaw.
 			const float visHeading = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw);
-			const float camErrCw = warp_detail::WrapPi(a_camYawRad - visHeading);
+			const float twistRefYaw = a_useHeadingTwistRef ? curHeading : a_camYawRad;
+			const float twistErrCw = warp_detail::WrapPi(twistRefYaw - visHeading);
 			const float maxTwist = std::clamp(a_maxWaistTwistRad, 0.70f, 1.55f);
-			if (std::abs(camErrCw) > maxTwist) {
-				const float excess = camErrCw - std::copysign(maxTwist, camErrCw);
+			if (std::abs(twistErrCw) > maxTwist) {
+				const float excess = twistErrCw - std::copysign(maxTwist, twistErrCw);
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
 			}
 			_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -kMaxCombatComFromCapRad, kMaxCombatComFromCapRad);

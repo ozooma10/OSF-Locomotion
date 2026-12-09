@@ -312,11 +312,12 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		bool          loggedCombatEntry = false;
 #endif
-		bool          standTurnStalled = false;
-		float         standTurnStartHeading = 0.0f;
-		float         standTurnStartVisualHeading = 0.0f;
-		float         standTurnStallHeading = 0.0f;
-		float         standTurnStallCamYaw = 0.0f;
+		bool                     standTurnStalled = false;
+		float                    standTurnStartHeading = 0.0f;
+		float                    standTurnStartVisualHeading = 0.0f;
+		float                    standTurnStallHeading = 0.0f;
+		float                    standTurnStallCamYaw = 0.0f;
+		CombatStationaryTurnGate combatTurnGate;
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
 		struct ZSample
@@ -1193,6 +1194,7 @@ namespace OSF::Locomotion::Animation
 			prevStrafeCut90 = false;
 			prevIsMoving = false;
 			standTurnStalled = false;
+			combatTurnGate.Reset();
 			ComputeLiveFootFeatures(a_modelNode, a_ctx, a_dt, a_query);
 			offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 			offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
@@ -1550,6 +1552,22 @@ namespace OSF::Locomotion::Animation
 			const bool cancelIdleBreak = curIsIdleBreak && (hasMoveIntent || a_query.actualSpeedXY >= 0.25f || stanceChanged);
 			const bool cancelStanceTrans = curIsStanceTrans && (hasMoveIntent || a_query.actualSpeedXY >= 0.30f || stanceChanged);
 
+			const bool curIsStandTurn = curClipPtr && curClipPtr->isStandTurn;
+			const bool loweredWeapon = (a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered;
+			const bool stationaryGroundedForGate =
+				!hasMoveIntent && (a_query.actualSpeedXY < 0.30f) && !a_airStep.ownsPose &&
+				!(curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep));
+			if (entering) {
+				combatTurnGate.SyncHeading(a_ctx.headingRad);
+			}
+			const bool combatNoBodyTwist = a_combatMode && combatTurnGate.UpdateSuppressTwist(
+				a_ctx.headingRad,
+				a_dt,
+				Movement::DirectionalController::GetSingleton().IsCameraFreeOrbiting(),
+				loweredWeapon,
+				stationaryGroundedForGate,
+				curIsStandTurn);
+
 			// 4. Airborne Jump/Fall/Land ownership OR grounded Stand<->Crouch + MotionMatcher::Search + IdleBreak.
 			bool switchedClip = false;
 			bool forceImmediateSwitch = false;
@@ -1634,7 +1652,6 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 
-				const bool curIsStandTurn = curClipPtr && curClipPtr->isStandTurn;
 				const std::int32_t curStandTurnSettle = (curIsStandTurn && curClipPtr->standTurnSettleFrame > 0u)
 					? static_cast<std::int32_t>(curClipPtr->standTurnSettleFrame)
 					: 24;
@@ -1652,10 +1669,6 @@ namespace OSF::Locomotion::Animation
 						standTurnStallCamYaw = a_ctx.cameraYawRad;
 					}
 				}
-				const bool combatNoBodyTwist =
-					a_combatMode &&
-					(Movement::DirectionalController::GetSingleton().IsCameraFreeOrbiting() ||
-					 ((a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered));
 				if (standTurnStalled || (combatNoBodyTwist && !hasMoveIntent && a_query.actualSpeedXY < 0.30f)) {
 					a_query.turnInPlaceDeltaCw = 0.0f;
 				}
@@ -2118,13 +2131,10 @@ namespace OSF::Locomotion::Animation
 			// 6b. Update OffsetRootBone rotation angle first so per-slot OrientationWarping runs BEFORE
 			//     ozz::BlendingJob using each slot's own `enable_warping` curve & authored displacement
 			//     (Z-axis COM yaw commutes identically with OffsetRootBone::ApplyToPose applied post-blend).
-			//     When free-orbiting OR when the unholstered weapon is in Starfield's lowered / "down"
-			//     posture (Relaxed or GunDown, not ADS), vanilla Starfield keeps the upper body square
-			//     with capsule heading without twisting toward cameraYaw — decay OffsetRootBone to 0 deg
-			//     and skip pelvis twist clamping so looking backwards never twists the body.
-			const bool combatNoBodyTwist =
-				a_combatMode &&
-				(dirCtrl.IsCameraFreeOrbiting() || ((a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered));
+			//     When free-orbiting OR when the unholstered weapon is lowered while the capsule stays
+			//     stationary, decay OffsetRootBone to 0 deg and skip pelvis twist clamping; once Starfield
+			//     rotates the capsule (native Turn-In-Place), engage OffsetRootBone + Stand_Turn cleanly
+			//     with lowered-weapon twist clamped relative to capsule heading!
 			a_out.entering = entering;
 			a_out.combatFreeOrbit = combatNoBodyTwist;
 			if (entering) {
@@ -2139,7 +2149,7 @@ namespace OSF::Locomotion::Animation
 					// World-space OffsetRootBone for Combat Turn-In-Place: masks Starfield's -27 deg
 					// capsule wind-up, integrates GASP Stand_Turn rootYawRate cleanly around planted
 					// feet, and hard-clamps both aim & capsule twist (decays to 0 in free-orbit or
-					// lowered-weapon posture!).
+					// lowered-weapon stationary look-back!).
 					a_out.offsetRootCw = offsetRoot.UpdateCombatStationary(
 						a_ctx.headingRad,
 						a_ctx.cameraYawRad,
@@ -2148,7 +2158,8 @@ namespace OSF::Locomotion::Animation
 						a_query.camYawRateCw,
 						a_dt,
 						1.31f,
-						combatNoBodyTwist);
+						combatNoBodyTwist,
+						loweredWeapon);
 				} else {
 					auto moveCfg = a_feelCfg.offsetRoot;
 					moveCfg.idleHalfLifeSec = 0.075f;
@@ -2420,8 +2431,11 @@ namespace OSF::Locomotion::Animation
 					displayedPose[static_cast<std::size_t>(waistBridge.com)].rot,
 					displayedPose[static_cast<std::size_t>(waistBridge.hips)].rot,
 					idleHipsRef);
+				const float pelvisRefYaw = (a_ctx.weaponState != 0u && a_ctx.isWeaponLowered)
+					? a_ctx.headingRad
+					: a_ctx.cameraYawRad;
 				offsetRootCw = offsetRoot.ClampCombatPelvisTwist(
-					a_ctx.headingRad, a_ctx.cameraYawRad, clipHipsYawCw, /*a_maxPelvisTwistRad=*/0.84f);
+					a_ctx.headingRad, pelvisRefYaw, clipHipsYawCw, /*a_maxPelvisTwistRad=*/0.84f);
 			}
 			const float postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -3159,6 +3173,7 @@ namespace OSF::Locomotion::Animation
 			_impl->restLegSpan = Impl::MeasureLegSpan(restJoints, _impl->leftLegChain);
 		}
 		_impl->offsetRoot.Reset();
+		_impl->combatTurnGate.Reset();
 		std::vector<std::string> ozzNames;
 		ozzNames.reserve(static_cast<std::size_t>(numJoints));
 		for (int i = 0; i < numJoints; ++i) {
@@ -3406,6 +3421,7 @@ namespace OSF::Locomotion::Animation
 		_impl->prevStrafeCut90 = false;
 		_impl->prevIsMoving = false;
 		_impl->standTurnStalled = false;
+		_impl->combatTurnGate.Reset();
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
 		_impl->hasEngineFrameStamp = false;
@@ -3643,6 +3659,7 @@ namespace OSF::Locomotion::Animation
 				_impl->prevStrafeReversal = false;
 				_impl->prevStrafeCut90 = false;
 				_impl->standTurnStalled = false;
+				_impl->combatTurnGate.SyncHeading(a_ctx.headingRad);
 			}
 
 			// Start smooth upper-body transitions BEFORE SelectAndSampleClips overwrites displayedPose:
@@ -3684,12 +3701,12 @@ namespace OSF::Locomotion::Animation
 
 			Matching::QueryFeatures query{};
 			if (combatMode) {
-				const bool combatNoBodyTwist =
-					dirCtrl.IsCameraFreeOrbiting() || ((a_ctx.weaponState != 0u) && a_ctx.isWeaponLowered);
-				const float strafeCamYaw = (combatNoBodyTwist && rawMoveMag <= 0.08f) ? a_ctx.headingRad : a_ctx.cameraYawRad;
+				// Always feed live cameraYawRad so TrajectoryPredictor::_smoothedCamYawRateCw stays
+				// continuous (zero artificial velocity spike when combatTurnGate opens on frame 1 of a
+				// lowered-weapon turn or when leaving free-orbit); suppression zeroes turnInPlaceDeltaCw.
 				_impl->trajectory.UpdateHistoryStrafe(
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
-					a_ctx.headingRad, strafeCamYaw, a_ctx.input.moveX, a_ctx.input.moveY,
+					a_ctx.headingRad, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
 					a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, combatPreOffsetCw,
 					authMotion.hasVelocity, authMotion.velX, authMotion.velY);

@@ -1008,25 +1008,38 @@ namespace
 				Check(!IsWeaponLoweredPosture({ .weaponState = 3u, .isSighted = false, .isGunDown = false, .hasRelaxedReadyAlert = false, .relaxedReadyAlert = 0 }),
 					"Missing iSyncRelaxedReadyAlert without GunDown defaults safely to NOT lowered");
 
-				// Sweep camera a full 180 deg behind a stationary character with lowered weapon:
-				// OffsetRootBone must stay at 0.0 deg (zero waist twist) and Stand_Turn must never fire.
+				// Sweep camera a full 360 deg around a stationary character with lowered weapon while
+				// capsule heading stays motionless: CombatStationaryTurnGate must keep suppress==true,
+				// OffsetRootBone must stay at 0.0 deg (zero waist twist), and Stand_Turn must never fire.
 				pred.Reset();
 				OffsetRootBoneController loweredOrb;
 				loweredOrb.Reset();
 				loweredOrb.SyncCapsuleHeading(0.0f);
+				CombatStationaryTurnGate loweredGate;
+				loweredGate.SyncHeading(0.0f);
 				double lt = 0.0;
 				std::int32_t lCurC = 0;
 				float lCurF = 0.0f;
 				int loweredTurnEntries = 0;
+				int unexpectedGateOpens = 0;
 				float maxLoweredOffset = 0.0f;
 				for (int i = 0; i < 120; ++i) {
 					const float lookBackCam = Math::Wrap2Pi(static_cast<float>(i) * (3.14159265f / 60.0f));  // 0 -> 360 deg
-					const bool noBodyTwist = IsWeaponLoweredPosture({
+					const bool lowered = IsWeaponLoweredPosture({
 						.weaponState = 3u, .isSighted = false, .isGunDown = false,
 						.hasRelaxedReadyAlert = true, .relaxedReadyAlert = 0 });
+					const bool noBodyTwist = loweredGate.UpdateSuppressTwist(
+						0.0f, dt, /*a_isFreeOrbiting=*/false, lowered,
+						/*a_isStationaryGrounded=*/true, db.clips[lCurC].isStandTurn);
+					if (!noBodyTwist) {
+						++unexpectedGateOpens;
+					}
 					const float preOff = loweredOrb.AbsorbedYawOffsetCw(0.0f);
-					const float strafeCam = noBodyTwist ? 0.0f : lookBackCam;
-					pred.UpdateAndPredictStrafe(lt, 0.0f, 0.0f, 0.0f, strafeCam, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					pred.UpdateHistoryStrafe(lt, 0.0f, 0.0f, 0.0f, lookBackCam, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					if (noBodyTwist) {
+						q.turnInPlaceDeltaCw = 0.0f;
+					}
+					pred.PredictFutureStrafe(q);
 					lCurF = std::fmod(lCurF + dt * db.clips[lCurC].fps, static_cast<float>(db.clips[lCurC].frameCount));
 					if (i % 5 == 0) {
 						const auto r = MotionMatcher::SearchStrafe(db, q, lCurC, static_cast<std::int32_t>(lCurF), false);
@@ -1038,14 +1051,28 @@ namespace
 							lCurF = static_cast<float>(r.localFrame);
 						}
 					}
-					loweredOrb.UpdateCombatStationary(0.0f, lookBackCam, 0.0f, false, 3.14f, dt, 1.31f, /*a_freeOrbit=*/noBodyTwist);
+					loweredOrb.UpdateCombatStationary(
+						0.0f, lookBackCam, 0.0f, false, 3.14f, dt, 1.31f,
+						/*a_freeOrbit=*/noBodyTwist, /*a_useHeadingTwistRef=*/lowered);
 					maxLoweredOffset = std::max(maxLoweredOffset, std::abs(loweredOrb.VisualYawOffsetCw()));
 					lt += dt;
 				}
+				Check(unexpectedGateOpens == 0,
+					"CombatStationaryTurnGate stays suppressed for lowered weapon while capsule heading is motionless");
 				Check(loweredTurnEntries == 0 && db.clips[lCurC].gait == ClipGait::kIdle,
-					"Looking 180 deg backwards with lowered weapon triggers 0 Stand_Turn steps and stays in Idle");
+					"Looking 360 deg around a stationary lowered-weapon actor triggers 0 Stand_Turn steps and stays in Idle");
 				Check(maxLoweredOffset < 0.001f,
-					"Looking 180 deg backwards with lowered weapon keeps OffsetRootBone at exact 0.0 deg (zero body twist)");
+					"Looking 360 deg around a stationary lowered-weapon actor keeps OffsetRootBone at exact 0.0 deg (zero body twist)");
+
+				// Heading-referenced waist twist clamp: when lowered and camera is 160 deg off-axis,
+				// a_useHeadingTwistRef=true clamps against capsule heading (0 deg) instead of pulling feet toward camYaw.
+				OffsetRootBoneController refOrb;
+				refOrb.Reset();
+				refOrb.SyncCapsuleHeading(0.0f);
+				const float loweredRefOff = refOrb.UpdateCombatStationary(
+					0.0f, 2.79f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/false, /*a_useHeadingTwistRef=*/true);
+				Check(std::abs(loweredRefOff) < 1e-4f,
+					"UpdateCombatStationary(a_useHeadingTwistRef=true) does not pull lowered feet toward off-axis cameraYaw");
 
 				// Transitioning Ready (with residual +35 deg hip offset) -> Lowered while looking backwards
 				// decays hip offset cleanly back to 0.0 deg with zero pop.
@@ -1054,15 +1081,255 @@ namespace
 				relaxOrb.SyncCapsuleHeading(0.0f);
 				// Build +0.60 rad offset in Ready state while looking right at +1.45 rad.
 				for (int i = 0; i < 24; ++i) {
-					relaxOrb.UpdateCombatStationary(0.0f, 1.45f, -1.5f, true, 0.0f, dt, 1.31f, /*a_freeOrbit=*/false);
+					relaxOrb.UpdateCombatStationary(0.0f, 1.45f, -1.5f, true, 0.0f, dt, 1.31f, /*a_freeOrbit=*/false, /*a_useHeadingTwistRef=*/false);
 				}
 				Check(std::abs(relaxOrb.VisualYawOffsetCw()) > 0.30f,
 					"Ready state accumulates expected hip offset before lowering weapon");
 				for (int i = 0; i < 45; ++i) {
-					relaxOrb.UpdateCombatStationary(0.0f, 3.14f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/true);
+					relaxOrb.UpdateCombatStationary(0.0f, 3.14f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/true, /*a_useHeadingTwistRef=*/true);
 				}
 				Check(std::abs(relaxOrb.VisualYawOffsetCw()) < 0.01f,
 					"Lowering weapon smoothly unwinds any residual Ready hip offset back to 0.0 deg while looking backwards");
+			}
+
+			// 9i. Lowered-Weapon Turning Regression (locomotion_20261209_102533.csv):
+			//     In normal 3P camera with unholstered Relaxed/GunDown weapon, Starfield's native Turn-In-Place
+			//     rotates the capsule once |cam - heading| crosses ~25 deg (with a ~15-21 deg counter-windup,
+			//     then turning to face camYaw). CombatStationaryTurnGate must open with 0-frame latency when the
+			//     capsule rotates so OffsetRootBone absorbs the wind-up and Stand_Turn steps the feet cleanly
+			//     instead of gliding in Stand_Idle_Loop, while free-orbit still interrupts immediately.
+			{
+				// (a) Full 360 deg left spin in Relaxed posture with multi-cycle Starfield native Turn-In-Place:
+				pred.Reset();
+				OffsetRootBoneController spinOrb;
+				spinOrb.Reset();
+				spinOrb.SyncCapsuleHeading(0.0f);
+				CombatStationaryTurnGate spinGate;
+				spinGate.SyncHeading(0.0f);
+
+				float spinCapH = 0.0f;
+				float spinCamY = 0.0f;
+				std::int32_t sCurC = 0;
+				float sCurF = 0.0f;
+				double st = 0.0;
+
+				enum class NativeTipPhase { kIdle, kWindup, kTurn, kCooldown };
+				NativeTipPhase tipPhase = NativeTipPhase::kIdle;
+				int tipTimer = 0;
+				float tipDir = 0.0f;
+
+				bool gateOpenedOnFirstCapMove = false;
+				bool sawCapMove = false;
+				int turnEntries = 0;
+				bool allTurnEntriesAtFrame0 = true;
+				float maxAbsOffset = 0.0f;
+				float maxWindupVisualDrift = 0.0f;
+				bool enteredFirstTurn = false;
+
+				for (int i = 0; i < 320; ++i) {
+					// Spin camera left 360 deg over first 210 frames (~103 deg/s), then hold still to settle.
+					if (i < 210) {
+						spinCamY = Math::Wrap2Pi(spinCamY - (2.0f * 3.14159265f / 210.0f));
+					}
+					const float prevCapH = spinCapH;
+					const float camToCap = Math::WrapPi(spinCamY - spinCapH);
+					if (tipPhase == NativeTipPhase::kIdle) {
+						if (std::abs(camToCap) >= 0.445f) {  // Starfield's ~25.5 deg native threshold
+							tipDir = (camToCap >= 0.0f) ? 1.0f : -1.0f;
+							tipPhase = NativeTipPhase::kWindup;
+							tipTimer = 12;  // 0.20s wrong-way wind-up (~+18 deg)
+						}
+					} else if (tipPhase == NativeTipPhase::kWindup) {
+						spinCapH = Math::Wrap2Pi(spinCapH - tipDir * 1.57f * dt);
+						if (--tipTimer <= 0) {
+							tipPhase = NativeTipPhase::kTurn;
+						}
+					} else if (tipPhase == NativeTipPhase::kTurn) {
+						const float rem = Math::WrapPi(spinCamY - spinCapH);
+						const float step = 3.49f * dt;  // ~200 deg/s native turn catch-up
+						if (std::abs(rem) <= step) {
+							spinCapH = spinCamY;
+							tipPhase = NativeTipPhase::kCooldown;
+							tipTimer = 12;  // 0.20s pause between Starfield native turn cycles
+						} else {
+							spinCapH = Math::Wrap2Pi(spinCapH + std::copysign(step, rem));
+						}
+					} else if (tipPhase == NativeTipPhase::kCooldown) {
+						if (--tipTimer <= 0) {
+							tipPhase = NativeTipPhase::kIdle;
+						}
+					}
+
+					const bool capMovedNow = std::abs(Math::WrapPi(spinCapH - prevCapH)) > 1e-4f;
+					const auto& cEntry = db.clips[sCurC];
+					const bool combatNoBodyTwist = spinGate.UpdateSuppressTwist(
+						spinCapH, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
+						/*a_isStationaryGrounded=*/true, cEntry.isStandTurn);
+					if (capMovedNow && !sawCapMove) {
+						sawCapMove = true;
+						gateOpenedOnFirstCapMove = !combatNoBodyTwist;
+					}
+
+					const float preOff = spinOrb.AbsorbedYawOffsetCw(spinCapH);
+					pred.UpdateHistoryStrafe(st, 0.0f, 0.0f, spinCapH, spinCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					if (combatNoBodyTwist) {
+						q.turnInPlaceDeltaCw = 0.0f;
+					}
+					pred.PredictFutureStrafe(q);
+
+					if (cEntry.isStandTurn) {
+						sCurF = std::min(sCurF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount - 1));
+					} else {
+						sCurF = std::fmod(sCurF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount));
+					}
+					const bool settled = cEntry.isStandTurn && (static_cast<std::uint32_t>(sCurF) >= cEntry.standTurnSettleFrame);
+					const bool wantTurn = !cEntry.isStandTurn && !combatNoBodyTwist && (std::abs(q.turnInPlaceDeltaCw) >= 0.45f);
+					if (settled || wantTurn || (i % 5 == 0)) {
+						const auto r = MotionMatcher::SearchStrafe(db, q, sCurC, static_cast<std::int32_t>(sCurF), settled || wantTurn);
+						if (r.switched) {
+							if (db.clips[r.clipIndex].isStandTurn) {
+								++turnEntries;
+								enteredFirstTurn = true;
+								if (r.localFrame != 0) {
+									allTurnEntriesAtFrame0 = false;
+								}
+							}
+							sCurC = r.clipIndex;
+							sCurF = static_cast<float>(r.localFrame);
+						}
+					}
+
+					const auto& postClip = db.clips[sCurC];
+					float effYawCcw = 0.0f;
+					if (postClip.isStandTurn) {
+						const std::uint32_t fIdx = static_cast<std::uint32_t>(
+							std::clamp<int>(static_cast<int>(std::lround(sCurF)), 0, static_cast<int>(postClip.frameCount) - 1));
+						effYawCcw = db.frames[postClip.startFrameIndex + fIdx].rootYawRate;
+					}
+					spinOrb.UpdateCombatStationary(
+						spinCapH, spinCamY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt, 1.31f,
+						/*a_freeOrbit=*/combatNoBodyTwist, /*a_useHeadingTwistRef=*/true);
+					maxAbsOffset = std::max(maxAbsOffset, std::abs(spinOrb.VisualYawOffsetCw()));
+					if (sawCapMove && !enteredFirstTurn) {
+						maxWindupVisualDrift = std::max(maxWindupVisualDrift, std::abs(Math::WrapPi(spinOrb.VisualWorldHeading(spinCapH))));
+					}
+					st += dt;
+				}
+				Check(gateOpenedOnFirstCapMove,
+					"CombatStationaryTurnGate opens with 0-frame latency on frame 1 of lowered-weapon capsule rotation");
+				Check(turnEntries >= 3 && allTurnEntriesAtFrame0,
+					"Lowered-weapon 360 deg turn chains >= 3 Stand_Turn steps from frame 0 instead of gliding in Stand_Idle_Loop");
+				Check(maxWindupVisualDrift < 0.05f,
+					"OffsetRootBone absorbs Starfield's lowered-weapon counter-windup before Stand_Turn fires");
+				Check(maxAbsOffset <= OffsetRootBoneController::kMaxCombatComFromCapRad + 1e-4f,
+					"Lowered-weapon OffsetRootBone twist stays strictly inside +-52 deg capsule envelope");
+				const bool settledGateSuppressed = spinGate.UpdateSuppressTwist(
+					spinCapH, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
+					/*a_isStationaryGrounded=*/true, db.clips[sCurC].isStandTurn);
+				Check(db.clips[sCurC].gait == ClipGait::kIdle && settledGateSuppressed &&
+				      std::abs(spinOrb.VisualYawOffsetCw()) < 0.02f,
+					"After lowered-weapon 360 deg spin finishes, Stand_Turn settles into Idle and OffsetRootBone decays to 0 deg");
+
+				// (b) Slow 29 deg lowered-weapon turn past Starfield's ~25 deg native threshold:
+				//     capsuleRotatedPastFeet must fire Stand_Turn_045_L instead of leaving feet gliding/twisted.
+				pred.Reset();
+				OffsetRootBoneController slowOrb;
+				slowOrb.Reset();
+				slowOrb.SyncCapsuleHeading(0.0f);
+				CombatStationaryTurnGate slowGate;
+				slowGate.SyncHeading(0.0f);
+
+				float slowCapH = 0.0f;
+				float slowCamY = 0.0f;
+				std::int32_t slCurC = 0;
+				float slCurF = 0.0f;
+				double slt = 0.0;
+				int slowTurnEntries = 0;
+				bool slowTipStarted = false;
+				int slowWindupFrames = 0;
+				bool slowTurnDone = false;
+
+				for (int i = 0; i < 200; ++i) {
+					// Slowly pan left to -29 deg (-0.506 rad) over 45 frames (~39 deg/s), then hold.
+					if (i < 45) {
+						slowCamY = Math::Wrap2Pi(-0.506f * (static_cast<float>(i + 1) / 45.0f));
+					}
+					if (!slowTipStarted && std::abs(Math::WrapPi(slowCamY - slowCapH)) >= 0.445f) {
+						slowTipStarted = true;
+						slowWindupFrames = 10;
+					}
+					if (slowTipStarted && !slowTurnDone) {
+						if (slowWindupFrames > 0) {
+							slowCapH = Math::Wrap2Pi(slowCapH + 1.50f * dt);
+							--slowWindupFrames;
+						} else {
+							const float rem = Math::WrapPi(slowCamY - slowCapH);
+							const float step = 3.20f * dt;
+							if (std::abs(rem) <= step) {
+								slowCapH = slowCamY;
+								slowTurnDone = true;
+							} else {
+								slowCapH = Math::Wrap2Pi(slowCapH + std::copysign(step, rem));
+							}
+						}
+					}
+
+					const auto& cEntry = db.clips[slCurC];
+					const bool noTwist = slowGate.UpdateSuppressTwist(
+						slowCapH, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
+						/*a_isStationaryGrounded=*/true, cEntry.isStandTurn);
+					const float preOff = slowOrb.AbsorbedYawOffsetCw(slowCapH);
+					pred.UpdateHistoryStrafe(slt, 0.0f, 0.0f, slowCapH, slowCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					if (noTwist) {
+						q.turnInPlaceDeltaCw = 0.0f;
+					}
+					pred.PredictFutureStrafe(q);
+					if (cEntry.isStandTurn) {
+						slCurF = std::min(slCurF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount - 1));
+					} else {
+						slCurF = std::fmod(slCurF + dt * cEntry.fps, static_cast<float>(cEntry.frameCount));
+					}
+					const bool settled = cEntry.isStandTurn && (static_cast<std::uint32_t>(slCurF) >= cEntry.standTurnSettleFrame);
+					const bool wantTurn = !cEntry.isStandTurn && !noTwist && (std::abs(q.turnInPlaceDeltaCw) >= 0.45f);
+					if (settled || wantTurn || (i % 5 == 0)) {
+						const auto r = MotionMatcher::SearchStrafe(db, q, slCurC, static_cast<std::int32_t>(slCurF), settled || wantTurn);
+						if (r.switched) {
+							if (db.clips[r.clipIndex].isStandTurn) {
+								++slowTurnEntries;
+							}
+							slCurC = r.clipIndex;
+							slCurF = static_cast<float>(r.localFrame);
+						}
+					}
+					const auto& postClip = db.clips[slCurC];
+					float effYawCcw = 0.0f;
+					if (postClip.isStandTurn) {
+						const std::uint32_t fIdx = static_cast<std::uint32_t>(
+							std::clamp<int>(static_cast<int>(std::lround(slCurF)), 0, static_cast<int>(postClip.frameCount) - 1));
+						effYawCcw = db.frames[postClip.startFrameIndex + fIdx].rootYawRate;
+					}
+					slowOrb.UpdateCombatStationary(
+						slowCapH, slowCamY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt, 1.31f,
+						/*a_freeOrbit=*/noTwist, /*a_useHeadingTwistRef=*/true);
+					slt += dt;
+				}
+				Check(slowTurnEntries >= 1,
+					"Slow 29 deg lowered-weapon turn triggers Stand_Turn_045 via capsuleRotatedPastFeet");
+				Check(db.clips[slCurC].gait == ClipGait::kIdle &&
+				      std::abs(Math::WrapPi(slowCamY - slowOrb.VisualWorldHeading(slowCapH))) < 0.03f,
+					"Slow 29 deg lowered-weapon turn settles cleanly into Idle aligned with target heading");
+
+				// (c) Entering free-orbit mid-Stand_Turn overrides capsule turn sustain immediately.
+				CombatStationaryTurnGate foGate;
+				foGate.SyncHeading(0.0f);
+				const bool openWhileTurning = !foGate.UpdateSuppressTwist(
+					0.08f, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
+					/*a_isStationaryGrounded=*/true, /*a_isActiveStandTurn=*/true);
+				const bool suppressedOnFreeOrbit = foGate.UpdateSuppressTwist(
+					0.16f, dt, /*a_isFreeOrbiting=*/true, /*a_isWeaponLowered=*/true,
+					/*a_isStationaryGrounded=*/true, /*a_isActiveStandTurn=*/true);
+				Check(openWhileTurning && suppressedOnFreeOrbit && !foGate.IsTurnSustained(),
+					"Entering free-orbit mid-Stand_Turn immediately suppresses twist and clears turn sustain");
 			}
 		}
 
