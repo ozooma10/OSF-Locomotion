@@ -1104,6 +1104,31 @@ namespace OSF::Locomotion::Animation
 			offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 			offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 
+			const bool immediateVanillaCut =
+				a_ctx.isFirstPerson || (a_ctx.cameraState == RE::CameraState::kFirstPerson);
+			if (immediateVanillaCut) {
+				if (mode != DriveMode::kInactive) {
+					inertializer.Reset();
+					stackInertializer.Reset();
+					upperBodyRelease.Reset();
+					blendStack.Reset();
+					offsetRoot.Reset();
+					offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
+					offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
+					leanAndLook.Reset();
+					aerialDynamics.Reset();
+					armClearance.Reset();
+					footLock.Reset();
+					turnPhase.Reset();
+					idleBreak.Reset();
+					mode = DriveMode::kInactive;
+					activeBankMode = BankMode::kNone;
+					releaseBankMode = BankMode::kNone;
+					currentClip = -1;
+				}
+				return;
+			}
+
 			if (mode == DriveMode::kActive) {
 				// Pop-free Dead Blending release back to vanilla Starfield pose (~140ms).
 				releaseBankMode = activeBankMode;

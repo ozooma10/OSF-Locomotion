@@ -43,15 +43,15 @@ namespace OSF::Locomotion::Movement
 		//
 		// Starfield 1.16.244.0 contains a complete native 360-degree camera-relative orient-to-movement
 		// subsystem gated by Actor::IsUsingScreenSpaceMovement (0x141926970), which checks:
-		//   - not first-person
+		//   - not furniture camera (0x141e8f590 checks cameraStates[21] kFurniture; does NOT check kFirstPerson!)
 		//   - weapon holstered (weaponState not in {2..5}) and not in combat/aim
 		//   - bUseScreenSpaceMovement:Controls Setting bool at AddressLib ID 923352 (0x145f44850) + 0x08.
-		// When enabled, all 15 engine sites cooperate natively:
-		//   - ThirdPersonState decouples freeRotationX (world camera yaw) from player->data.angle.z
-		//   - PlayerControls::GetMovementInput (0x1412c91b0) computes camera-relative desired heading
-		//     and angular velocity while keeping local movement forward and never turning on mouse orbit
-		//   - MovementHandlerAgentPlayerControls converges Havok capsule yaw cleanly
-		//   - Drawing a weapon or switching to 1st person natively reverts to crosshair-aligned control.
+		// Because Actor::IsUsingScreenSpaceMovement does NOT check kFirstPerson and ThirdPersonState::Update
+		// stops ticking the moment PlayerCamera leaves kThirdPerson, OSF Locomotion MUST:
+		//   1. Never enable bUseScreenSpaceMovement:Controls at boot or while outside kThirdPerson
+		//   2. Immediately disarm all 360/SmoothMover state & clear bUseScreenSpaceMovement:Controls in
+		//      ThirdPersonState::End (vtable slot 11), SyncMenuAndCameraState, and OnWorldReset
+		//   3. Guard every movement/look/graph-var hook live on PlayerCamera::currentState == kThirdPerson.
 		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };  // RVA 0x5f44850
 		constexpr std::ptrdiff_t kSettingValueOffset = 0x08;
 		constexpr std::ptrdiff_t kSettingNamePtrOffset = 0x18;
@@ -70,7 +70,8 @@ namespace OSF::Locomotion::Movement
 		constexpr const char*    kExpectedPitchFarZoomName = "fPitchFarCameraZoomScalar:Camera";
 
 		constexpr REL::ID        kThirdPersonStateVtbl{ 459751 };
-		constexpr std::size_t    kThirdPersonUpdateSlot = 12;
+		constexpr std::size_t    kThirdPersonEndSlot = 11;           // +0x58 = 0x141e951b0 (verified 1.16.244.0)
+		constexpr std::size_t    kThirdPersonUpdateSlot = 12;        // +0x60 = 0x141e954a0 (verified 1.16.244.0)
 		constexpr std::size_t    kNiNodeUpdateUpwardSlot = 93;       // +0x2e8 verified in 0x141e96413 -> 0x142bd2990
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpTranslationOffset = 0x190;       // verified 0x141e9588b / 0x141e96331
@@ -182,6 +183,7 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;      // verified 1.16.244.0: bit 8 = ActorState::IsSprinting (0x1419acaa0)
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
 
+		using TpEnd_t = void(void*);
 		using TpUpdate_t = void(void*, void*);
 		using ShouldTurnWithCamera_t = bool(void*);
 		using FilterMovementData_t = void(void*, const void*, void*, float);
@@ -191,6 +193,7 @@ namespace OSF::Locomotion::Movement
 		using ArbiterSetDelta_t = void(void*, float*, const float*);
 		using CommitMovementDelta_t = void(void*, void*, float, float*, const float*, void*);
 
+		std::optional<REL::THookVFT<TpEnd_t>>                g_tpEndHook;
 		std::optional<REL::THookVFT<TpUpdate_t>>             g_tpUpdateHook;
 		std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> g_shouldTurnVftHook;
 		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnFilterCallHook;
@@ -221,6 +224,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_combatSmoothActive{ false };
+		std::atomic_bool   g_thirdPersonStateDirty{ false };
 		std::atomic_bool   g_scannerOpen{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
 		std::atomic_bool   g_nativeMovementOverride{ false };
@@ -297,9 +301,15 @@ namespace OSF::Locomotion::Movement
 			return actualTarget == a_expectedTarget;
 		}
 
+		bool IsInThirdPersonCameraNow() noexcept
+		{
+			const auto* cam = RE::PlayerCamera::GetSingleton();
+			return cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+		}
+
 		bool ShouldSuppressPlayerTurnWithCamera(const void* a_actor) noexcept
 		{
-			if (!g_active.load(std::memory_order_relaxed)) {
+			if (!g_active.load(std::memory_order_relaxed) || !IsInThirdPersonCameraNow()) {
 				return false;
 			}
 			const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -329,7 +339,7 @@ namespace OSF::Locomotion::Movement
 
 		bool Hook_SetLookHeadingOffset(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
 		{
-			if (a_graphHolder && g_active.load(std::memory_order_relaxed)) {
+			if (a_graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
@@ -341,7 +351,7 @@ namespace OSF::Locomotion::Movement
 
 		bool Hook_SetLookHeading(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
 		{
-			if (a_graphHolder && g_active.load(std::memory_order_relaxed)) {
+			if (a_graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
@@ -409,6 +419,74 @@ namespace OSF::Locomotion::Movement
 			const auto stateId = *reinterpret_cast<const std::uint32_t*>(
 				reinterpret_cast<const std::byte*>(a_tp) + kTpStateIdOffset);
 			return stateId == RE::CameraState::kThirdPerson;
+		}
+
+		// Immediately disarms ALL third-person directional, SmoothMover, screen-space setting,
+		// free-orbit, FOV, and camera-framing ownership whenever leaving kThirdPerson (e.g. switching
+		// to 1st person, dialogue, furniture, auto-vanity, flight, photo mode, or PCTransition).
+		void DisarmThirdPersonOwnership(void* a_tpState) noexcept
+		{
+			g_active.store(false, std::memory_order_relaxed);
+			g_combatSmoothActive.store(false, std::memory_order_relaxed);
+			g_inReversalBrake.store(false, std::memory_order_relaxed);
+			g_inReversalPivot.store(false, std::memory_order_relaxed);
+			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+			g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
+			g_smoothValid.store(false, std::memory_order_relaxed);
+			g_walkMode.store(false, std::memory_order_relaxed);
+			g_sprinting.store(false, std::memory_order_relaxed);
+			g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
+			g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
+			g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
+			g_cameraFreeOrbiting.store(false, std::memory_order_relaxed);
+
+			{
+				std::scoped_lock rml{ g_rmLock };
+				g_rmSlot.drive = {};
+				g_rmSlot.qpc = 0;
+			}
+
+			std::scoped_lock l{ g_stateLock };
+			RestoreVanillaFovSettingsLocked();
+			g_cameraFraming.Reset();
+			g_cameraSpring.Reset();
+			g_camDtSmoother.Reset();
+			g_math.Reset();
+			g_gaitResolver.Reset();
+			g_lastCamQpc = 0;
+
+			const bool hadOurOwnership = g_wasScreenSpaceApplied || g_wasHolsteredIn3P;
+			if (g_wasScreenSpaceApplied) {
+				WriteScreenSpaceSetting(false);
+				g_wasScreenSpaceApplied = false;
+			}
+			if (hadOurOwnership && g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_tpState)) {
+				auto* bytes = reinterpret_cast<std::byte*>(a_tpState);
+				auto& freeRotX = *reinterpret_cast<float*>(bytes + kTpFreeRotXOffset);
+				auto& targetYaw = *reinterpret_cast<float*>(bytes + kTpTargetYawOffset);
+				auto& currentYaw = *reinterpret_cast<float*>(bytes + kTpCurrentYawOffset);
+				auto& prevFreeRotX = *reinterpret_cast<float*>(bytes + kTpPrevFreeRotXOffset);
+				auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
+				auto& prevFreeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset);
+				const float camWorldYaw = std::isfinite(currentYaw) ? Wrap2Pi(currentYaw) : 0.0f;
+				freeRotX = 0.0f;
+				prevFreeRotX = 0.0f;
+				freeRotEnabled = 0;
+				prevFreeRotEnabled = 0;
+				targetYaw = camWorldYaw;
+				currentYaw = camWorldYaw;
+			}
+			g_wasHolsteredIn3P = false;
+			g_wasSmoothDriving = false;
+			g_thirdPersonStateDirty.store(false, std::memory_order_release);
+		}
+
+		void Hook_ThirdPersonEnd(void* a_this)
+		{
+			if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_this)) {
+				DisarmThirdPersonOwnership(a_this);
+			}
+			(*g_tpEndHook)(a_this);
 		}
 
 		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
@@ -799,6 +877,7 @@ namespace OSF::Locomotion::Movement
 
 			g_active.store(activeNow, std::memory_order_relaxed);
 			g_combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
+			g_thirdPersonStateDirty.store(inThirdPersonNow, std::memory_order_release);
 			if (!activeNow && !combatSmoothGateNow) {
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
@@ -830,10 +909,12 @@ namespace OSF::Locomotion::Movement
 			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
 			// (Wrap2Pi(freeRotX) in screen-space mode, or vanilla camera yaw when disabled).
 			const float postCamWorldYaw = Wrap2Pi(currentYaw);
-			g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
-			g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
-			const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
-			g_cameraFreeOrbiting.store((freeRotEnabled != 0u) || (postVanityBlend >= 0.01f), std::memory_order_relaxed);
+			if (inThirdPersonNow) {
+				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
+				g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
+				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
+				g_cameraFreeOrbiting.store((freeRotEnabled != 0u) || (postVanityBlend >= 0.01f), std::memory_order_relaxed);
+			}
 
 			// Pass B (post-collision): UE 5.8 GASP-style third-person camera follow, Pull=10 wall ease-out &
 			// crouch offset on cameraRoot->local.translate ONLY — mouse yaw/pitch stay 100% crisp zero-lag,
@@ -854,7 +935,7 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
-			if (camRoot && player && !paused) {
+			if (inThirdPersonNow && camRoot && player && !paused) {
 				CameraVec3 dampedPos{};
 				bool applyNudge = false;
 				float camPitchRotRad = 0.0f;
@@ -1002,7 +1083,8 @@ namespace OSF::Locomotion::Movement
 		{
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			if (t_inPlayerApplyMove && a_dPos && a_dRot && (holsteredActive || combatSmoothActive)) {
+			if (t_inPlayerApplyMove && a_dPos && a_dRot && (holsteredActive || combatSmoothActive) &&
+			    IsInThirdPersonCameraNow()) {
 				t_appliedDeltaThisMove = true;
 				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
@@ -1057,7 +1139,7 @@ namespace OSF::Locomotion::Movement
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
-			    (holsteredActive || combatSmoothActive)) {
+			    (holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && a_actor == static_cast<const void*>(player)) {
 					const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
@@ -1086,7 +1168,7 @@ namespace OSF::Locomotion::Movement
 
 		bool Hook_FilterCanPickIdle(void* a_thisPlus6A0)
 		{
-			if (a_thisPlus6A0 && g_active.load(std::memory_order_relaxed)) {
+			if (a_thisPlus6A0 && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
@@ -1102,7 +1184,7 @@ namespace OSF::Locomotion::Movement
 
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			if (!a_thisPlus6A0 || !a_outData || (!holsteredActive && !combatSmoothActive)) {
+			if (!a_thisPlus6A0 || !a_outData || (!holsteredActive && !combatSmoothActive) || !IsInThirdPersonCameraNow()) {
 				return;
 			}
 			if (a_dt <= 1e-4f || a_dt >= 0.25f) {
@@ -1398,6 +1480,8 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 
+		g_tpEndHook.emplace("[Directional] ThirdPersonState::End",
+			kThirdPersonStateVtbl, kThirdPersonEndSlot, &Hook_ThirdPersonEnd);
 		g_tpUpdateHook.emplace("[Directional] ThirdPersonState::Update",
 			kThirdPersonStateVtbl, kThirdPersonUpdateSlot, &Hook_ThirdPersonUpdate);
 		g_shouldTurnVftHook.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
@@ -1433,6 +1517,7 @@ namespace OSF::Locomotion::Movement
 					a_opt->Disable();
 				}
 			};
+			disableOpt(g_tpEndHook);
 			disableOpt(g_tpUpdateHook);
 			disableOpt(g_shouldTurnVftHook);
 			disableOpt(g_shouldTurnFilterCallHook);
@@ -1461,7 +1546,8 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 
-		if (!g_tpUpdateHook->Enable() ||
+		if (!g_tpEndHook->Enable() ||
+			!g_tpUpdateHook->Enable() ||
 			!g_shouldTurnVftHook->Enable() ||
 			!g_shouldTurnFilterCallHook->Enable() ||
 			!g_shouldTurnSmoothCallHook->Enable() ||
@@ -1492,14 +1578,11 @@ namespace OSF::Locomotion::Movement
 			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 			dirMode = g_cachedFeelProfile.directionalMode;
 			enableByDefault = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
-			// Only touch Starfield's shared bUseScreenSpaceMovement:Controls setting when OSF actively
-			// owns directional movement (never clobber Stride's setting while starting in STANDBY!).
-			if (enableByDefault) {
-				WriteScreenSpaceSetting(true);
-				g_wasScreenSpaceApplied = true;
-			} else {
-				g_wasScreenSpaceApplied = false;
-			}
+			// Never enable bUseScreenSpaceMovement:Controls at boot (before entering kThirdPerson):
+			// Actor::IsUsingScreenSpaceMovement (0x141926970) does not check kFirstPerson, so setting it
+			// before 3rd person breaks saves loaded directly into 1st person. Hook_ThirdPersonUpdate enables
+			// it on frame 1 of kThirdPerson, and Hook_ThirdPersonEnd / SyncMenuAndCameraState clear it on exit.
+			g_wasScreenSpaceApplied = false;
 		}
 		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
 
@@ -1747,21 +1830,32 @@ namespace OSF::Locomotion::Movement
 	void DirectionalController::SyncMenuAndCameraState() noexcept
 	{
 		g_scannerOpen.store(ProbeHandScannerOpenMainThread(), std::memory_order_relaxed);
+
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		const bool inThirdPerson = (cam && cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+		if (!inThirdPerson) {
+			const bool needsDisarm =
+				g_thirdPersonStateDirty.load(std::memory_order_acquire) ||
+				g_active.load(std::memory_order_relaxed) ||
+				g_combatSmoothActive.load(std::memory_order_relaxed) ||
+				g_fovOverrideOwnedAtomic.load(std::memory_order_relaxed);
+			if (needsDisarm) {
+				void* tpState = cam ? cam->cameraStates[RE::CameraState::kThirdPerson] : nullptr;
+				DisarmThirdPersonOwnership(tpState);
+			}
+			return;
+		}
+
 		if (!g_fovOverrideOwnedAtomic.load(std::memory_order_relaxed)) {
 			return;
 		}
 		auto* main = RE::Main::GetSingleton();
-		auto* cam = RE::PlayerCamera::GetSingleton();
 		const bool paused = (main && main->isGameMenuPaused);
-		const bool inThirdPerson = (cam && cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
-		if (!paused && inThirdPerson) {
+		if (!paused) {
 			return;
 		}
 		std::scoped_lock l{ g_stateLock };
 		RestoreVanillaFovSettingsLocked();
-		if (!inThirdPerson) {
-			g_cameraFraming.Reset();
-		}
 	}
 
 	void DirectionalController::OnWorldReset()
@@ -1772,6 +1866,10 @@ namespace OSF::Locomotion::Movement
 		}
 		std::scoped_lock l{ g_stateLock };
 		RestoreVanillaFovSettingsLocked();
+		if (g_wasScreenSpaceApplied) {
+			WriteScreenSpaceSetting(false);
+			g_wasScreenSpaceApplied = false;
+		}
 		g_math.Reset();
 		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
@@ -1781,6 +1879,7 @@ namespace OSF::Locomotion::Movement
 		g_camDtSmoother.Reset();
 		g_wasHolsteredIn3P = false;
 		g_wasSmoothDriving = false;
+		g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		g_active.store(false, std::memory_order_relaxed);
 		g_combatSmoothActive.store(false, std::memory_order_relaxed);
 		g_scannerOpen.store(false, std::memory_order_relaxed);

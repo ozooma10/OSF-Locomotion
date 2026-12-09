@@ -436,17 +436,28 @@ namespace
 		Check(overlay.wantsScreenSpaceSetting && overlay.active,
 			"Third-person OSF overlay scene keeps 360 screen-space mode active (no camera-lock rotation snap)");
 
-		// 2. OSF orbit-camera / kPCTransition exit glide (currentState != kThirdPerson):
-		//    yields screen-space mode cleanly so OSF exit glide preserves exact yaw.
-		const auto exitGlide = EvaluateDirectionalGate({
+		// 2. First-person, kAutoVanity, kFreeFly, or kPCTransition (currentState != kThirdPerson):
+		//    yields BOTH bUseScreenSpaceMovement:Controls and active directional overrides cleanly
+		//    (critical because Starfield's Actor::IsUsingScreenSpaceMovement does not check kFirstPerson).
+		const auto firstPersonHolstered = EvaluateDirectionalGate({
 			.enabled = true,
 			.inThirdPersonState = false,
 			.holstered = true,
 			.paused = false,
 			.osfScenePlaying = false,
 		});
-		Check(!exitGlide.wantsScreenSpaceSetting && !exitGlide.active,
-			"Non-3P camera states (kFreeFly/kPCTransition) yield screen-space setting cleanly");
+		Check(!firstPersonHolstered.wantsScreenSpaceSetting && !firstPersonHolstered.active,
+			"Non-3P camera states (1st person/kFreeFly/kPCTransition) yield screen-space setting and overrides");
+
+		const auto firstPersonDrawn = EvaluateDirectionalGate({
+			.enabled = true,
+			.inThirdPersonState = false,
+			.holstered = false,
+			.paused = false,
+			.osfScenePlaying = false,
+		});
+		Check(!firstPersonDrawn.wantsScreenSpaceSetting && !firstPersonDrawn.active,
+			"Weapon drawn outside 3P keeps screen-space setting off so holstering in 1P stays vanilla");
 
 		// 3. Weapon drawn in 3P: keeps setting on (engine natively ignores it while drawn), active=false.
 		const auto drawn = EvaluateDirectionalGate({

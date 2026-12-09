@@ -452,6 +452,15 @@ namespace OSF::Locomotion::Telemetry
 			if (dirCtrl.TryGetCameraWorldYaw(a_outYaw)) {
 				return;
 			}
+			if (a_outState != RE::CameraState::kThirdPerson) {
+				if (const auto* camRoot = cam->cameraRoot.get()) {
+					const auto& fwd = camRoot->world.rotate.entry[1];
+					if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::hypot(fwd.x, fwd.y) > 1e-4f) {
+						a_outYaw = Movement::Wrap2Pi(std::atan2(fwd.x, fwd.y));
+						return;
+					}
+				}
+			}
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				void* tp = cam->cameraStates[RE::CameraState::kThirdPerson];
 				if (tp && VptrMatches(tp, RE::VTABLE::ThirdPersonState[0])) {
@@ -486,6 +495,8 @@ namespace OSF::Locomotion::Telemetry
 			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
 			bool maybePlayer = (a_this == cachedModel);
+			bool matchedByOwnerHandle = false;
+			std::uint32_t matchedOwnerHandle = 0u;
 			if (!maybePlayer && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				const auto playerHandle = g_cachedPlayerOwnerHandle.load(std::memory_order_relaxed);
 				if (playerHandle != 0u) {
@@ -493,11 +504,8 @@ namespace OSF::Locomotion::Telemetry
 						reinterpret_cast<const std::byte*>(a_this) + kModelNodeOwnerHandleOffset);
 					if (nodeHandle == playerHandle) {
 						maybePlayer = true;
-						g_cachedPlayerModelNode.store(a_this, std::memory_order_release);
-						if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
-							REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
-								static_cast<const void*>(cachedModel), static_cast<const void*>(a_this), playerHandle);
-						}
+						matchedByOwnerHandle = true;
+						matchedOwnerHandle = playerHandle;
 					}
 				}
 			}
@@ -515,6 +523,13 @@ namespace OSF::Locomotion::Telemetry
 			auto* playerModel = ResolvePlayerModelNode(player, &rootNode);
 			if (!player || !rootNode || playerModel != a_this) {
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+			if (matchedByOwnerHandle) {
+				g_cachedPlayerModelNode.store(a_this, std::memory_order_release);
+				if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
+					REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
+						static_cast<const void*>(cachedModel), static_cast<const void*>(a_this), matchedOwnerHandle);
+				}
 			}
 
 			const bool isPaused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
