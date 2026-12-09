@@ -2,10 +2,11 @@
 
 // Engine-free locomotion feel configuration & INI parser for OSF Locomotion.
 // Ships two curated presets:
-//   - Smooth (default, UE 5.8 GASP weighty/cinematic flow: C1 angular inertia, gentler carving arcs,
-//     silky 0.21-0.34s BlendStack crossfades, creamier camera spring & banking inertia)
-//   - Responsive (snappy Starfield feel: instant yaw response, tight 1.7G lateral grip, brisk blends)
-// Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini` and live F8 A/B toggling.
+//   - Responsive (default: crisp Starfield responsiveness, instant yaw response, tight 1.7G lateral grip,
+//     brisk ~0.56 m jog stops that won't overshoot terminals/doorways, brisk blends)
+//   - Smooth (UE 5.8 GASP weighty/cinematic flow: C1 angular inertia, gentler carving arcs, full ~0.92 m
+//     GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier camera spring & banking inertia)
+// Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 A/B toggling.
 
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
@@ -27,35 +28,60 @@ namespace OSF::Locomotion::Config
 {
 	enum class FeelPreset : std::uint8_t
 	{
-		kSmooth = 0,     // UE 5.8 GASP weighty / cinematic flow (default)
-		kResponsive = 1, // Snappy Starfield responsiveness
+		kSmooth = 0,     // UE 5.8 GASP weighty / cinematic flow
+		kResponsive = 1, // Crisp Starfield responsiveness (default)
 	};
+
+	enum class DirectionalMode : std::uint8_t
+	{
+		kAuto = 0,     // Active unless Stride (DyMC.dll) is detected
+		kEnabled = 1,  // Always enable OSF 360° directional + SmoothMover
+		kDisabled = 2, // Disable OSF 360° directional + SmoothMover (pose/camera remain independent)
+	};
+
+	[[nodiscard]] inline bool ResolveDirectionalEnabled(DirectionalMode a_mode, bool a_stridePresent) noexcept
+	{
+		switch (a_mode) {
+		case DirectionalMode::kEnabled:  return true;
+		case DirectionalMode::kDisabled: return false;
+		case DirectionalMode::kAuto:
+		default:                         return !a_stridePresent;
+		}
+	}
 
 	struct FeelProfile
 	{
-		FeelPreset                                      preset = FeelPreset::kSmooth;
+		FeelPreset                                      preset = FeelPreset::kResponsive;
+		DirectionalMode                                 directionalMode = DirectionalMode::kAuto;
+		bool                                            enableMotionMatching = true;
+		bool                                            enableCombatLocomotion = true;
+		bool                                            scaleWithNativeSpeed = true;
+		bool                                            scannerCameraFacing = false;
+		float                                           walkSpeedMps = 1.70f;
+		float                                           stopDebounceSec = 0.040f;
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
 		Movement::CameraSpringController::Config        camera{};
 		Movement::CameraFramingConfig                   cameraFraming{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
-		float                                           blendScale = 1.30f;
+		float                                           blendScale = 1.00f;
 		std::int32_t                                    presetToggleVk = 0x77;    // F8 (0 = disabled)
 		bool                                            footstepAudioBridge = true;
 		std::int32_t                                    footstepToggleVk = 0x79;  // F10 (0 = disabled)
-		std::int32_t                                    framingToggleVk = 0x7A;   // F11 (0 = disabled)
-		std::int32_t                                    shoulderSwapVk = 0x48;    // H (0 = disabled)
-		bool                                            cameraFollow = true;
-		bool                                            cameraCrouchOffset = true;
-		bool                                            cameraWallEaseOut = true;
-		bool                                            cameraDynamicFraming = true;
+		std::int32_t                                    framingToggleVk = 0;      // 0 = disabled by default
+		std::int32_t                                    shoulderSwapVk = 0;       // 0 = disabled by default
+		bool                                            cameraFollow = false;
+		bool                                            cameraCrouchOffset = false;
+		bool                                            cameraWallEaseOut = false;
+		bool                                            cameraDynamicFraming = false;
 
 		void SyncTrajectoryFromMover() noexcept
 		{
 			const float savedTapDebounce = trajectory.startTapDebounceSec;
 			trajectory = {};
 			trajectory.startTapDebounceSec = savedTapDebounce;
+			mover.walkSpeedMps = std::clamp(walkSpeedMps, 1.10f, 2.60f);
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
 			trajectory.jogSpeedMps = mover.jogSpeedMps;
@@ -85,15 +111,36 @@ namespace OSF::Locomotion::Config
 			return (a_preset == FeelPreset::kSmooth) ? "Smooth" : "Responsive";
 		}
 
+		[[nodiscard]] static const char* DirectionalModeName(DirectionalMode a_mode) noexcept
+		{
+			switch (a_mode) {
+			case DirectionalMode::kEnabled:  return "On";
+			case DirectionalMode::kDisabled: return "Off";
+			case DirectionalMode::kAuto:
+			default:                         return "Auto";
+			}
+		}
+
 		[[nodiscard]] static FeelProfile MakePreset(FeelPreset a_preset) noexcept
 		{
 			FeelProfile p{};
 			p.preset = a_preset;
+			// Camera options always default OFF in C++ fallback to match shipped INI and avoid
+			// fighting external camera mods when the INI is absent or trimmed.
+			p.camera.enableCrouchOffset = false;
+			p.camera.enableWallEaseOut = false;
+			p.cameraFraming.preset = Movement::CameraFramingPreset::kOff;
+			p.cameraFraming.overrideFov = false;
+			p.cameraFraming.enableCrouchOffset = false;
+			p.cameraFraming.enableDynamicFraming = false;
 			if (a_preset == FeelPreset::kResponsive) {
-				// Crisp, snappy Starfield responsiveness (original calibrated defaults).
+				// Crisp, snappy Starfield responsiveness with restrained ~0.56 m jog stops
+				// (prevents overshooting terminals/doorways while keeping grounded foot plants).
 				p.mover = {};
-				p.camera = {};
-				p.cameraFraming = {};
+				p.mover.stopDragRate = 3.0f;
+				p.mover.stopLinearDecelMps2 = 8.2f;
+				p.mover.stopMinDecelMps2 = 8.2f;
+				p.stopDebounceSec = 0.040f;
 				p.cameraFraming.crouchBlendSec = 0.22f;
 				p.cameraFraming.enableBlendSec = 0.26f;
 				p.cameraFraming.styleDamperW0 = 13.5f;
@@ -101,6 +148,7 @@ namespace OSF::Locomotion::Config
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
+				p.trajectory.startTapDebounceSec = 0.015f;
 				p.SyncTrajectoryFromMover();
 				return p;
 			}
@@ -117,15 +165,18 @@ namespace OSF::Locomotion::Config
 			p.mover.maxLateralDecelMps2 = 12.0f;
 			p.mover.sprintLateralFrictionRate = 4.0f;  // UE 5.8 SprintTurnStrength = 4.0 (wider athletic sprint arcs)
 			p.mover.sprintMaxLateralDecelMps2 = 9.5f;
+			p.mover.stopDragRate = 1.9f;               // Full UE 5.8 M_Relaxed_Run_Stop_F (~0.49 s / ~0.92 m)
+			p.mover.stopLinearDecelMps2 = 5.0f;
+			p.mover.stopMinDecelMps2 = 1.8f;
+			p.stopDebounceSec = 0.065f;
 			p.mover.jogTurnRateRadS = 4.5f;            // ~258 deg/s UE5 curve rate
-			p.mover.sprintTurnRateRadS = 3.9f;   // ~223 deg/s athletic sweeping sprint arcs
-			p.mover.startTurnRateRadS = 5.6f;    // ~320 deg/s fluid launch turn
+			p.mover.sprintTurnRateRadS = 3.9f;         // ~223 deg/s athletic sweeping sprint arcs
+			p.mover.startTurnRateRadS = 5.6f;          // ~320 deg/s fluid launch turn
 			p.mover.yawGain = 6.0f;
-			p.mover.yawSmoothHalfLifeSec = 0.048f;    // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
-			p.mover.accelSmoothHalfLifeSec = 0.032f;  // ~32 ms C2 S-curve linear accel ramp (weighted Mover 2.0 feel!)
-			p.mover.inputDirHalfLifeSec = 0.022f;     // ~22 ms analog-like keyboard turn slew (0ms on starts/180s)
+			p.mover.yawSmoothHalfLifeSec = 0.048f;     // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
+			p.mover.accelSmoothHalfLifeSec = 0.032f;   // ~32 ms C2 S-curve linear accel ramp (weighted Mover 2.0 feel!)
+			p.mover.inputDirHalfLifeSec = 0.022f;      // ~22 ms analog-like keyboard turn slew (0ms on starts/180s)
 
-			p.camera = {};
 			p.camera.forwardDampingFactor = 16.0f;  // UE 5.8 FCriticalDamper W0 (53 cm jog / ~76 cm sprint pull-away!)
 			p.camera.lateralDampingFactor = 15.0f;  // UE 5.8 FCriticalDamper W0 (57 cm jog lateral sweep!)
 			p.camera.verticalDampingFactor = 16.0f; // UE 5.8 FCriticalDamper W0 (plush jump/land absorption)
@@ -141,7 +192,6 @@ namespace OSF::Locomotion::Config
 			p.camera.crouchBlendSec = 0.26f;        // SmootherStep crouch blend duration
 			p.camera.wallPullDampingFactor = 10.0f; // UE 5.8 CameraRig_CollisionOffset PullInterpolator exact DampingFactor=10
 
-			p.cameraFraming = {};
 			p.cameraFraming.crouchBlendSec = 0.36f;
 			p.cameraFraming.enableBlendSec = 0.42f;
 			p.cameraFraming.styleDamperW0 = 9.0f;
@@ -222,23 +272,29 @@ namespace OSF::Locomotion::Config
 		}
 	}
 
-	// Parses an INI string or file into a FeelProfile. Starts from `Smooth` (or `Preset = ...`)
+	// Parses an INI string or file into a FeelProfile. Starts from `Responsive` (or `Preset = ...`)
 	// and applies any explicit `[Tuning]` overrides on top.
 	inline bool ParseIniText(const std::string& a_text, FeelProfile& a_outProfile)
 	{
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
-		FeelPreset preset = FeelPreset::kSmooth;
+		FeelPreset preset = FeelPreset::kResponsive;
+		DirectionalMode directionalMode = DirectionalMode::kAuto;
+		bool enableMotionMatching = true;
+		bool enableCombatLocomotion = true;
+		bool scaleWithNativeSpeed = true;
+		bool scannerCameraFacing = false;
+		float walkSpeedMps = 1.70f;
 		std::int32_t toggleVk = 0x77;
 		bool footstepBridge = true;
 		std::int32_t footstepVk = 0x79;
-		std::int32_t framingVk = 0x7A;
-		std::int32_t shoulderVk = 0x48;
-		bool cameraFollow = true;
-		bool cameraCrouchOffset = true;
-		bool cameraWallEaseOut = true;
-		bool cameraDynamicFraming = true;
+		std::int32_t framingVk = 0;
+		std::int32_t shoulderVk = 0;
+		bool cameraFollow = false;
+		bool cameraCrouchOffset = false;
+		bool cameraWallEaseOut = false;
+		bool cameraDynamicFraming = false;
 		Movement::CameraFramingPreset cameraFramingPreset = Movement::CameraFramingPreset::kOff;
-		bool cameraFramingFov = true;
+		bool cameraFramingFov = false;
 
 		auto forEachKV = [&](auto&& a_fn) {
 			std::istringstream iss(a_text);
@@ -271,8 +327,42 @@ namespace OSF::Locomotion::Config
 					const std::string lv = detail::ToLower(a_v);
 					if (lv == "responsive" || lv == "snappy" || lv == "1") {
 						preset = FeelPreset::kResponsive;
-					} else if (lv == "smooth" || lv == "ue5" || lv == "0") {
+					} else if (lv == "smooth" || lv == "weighted" || lv == "ue5" || lv == "0") {
 						preset = FeelPreset::kSmooth;
+					}
+				} else if (a_k == "motionmatching") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						enableMotionMatching = b;
+					}
+				} else if (a_k == "directionalmode") {
+					const std::string lv = detail::ToLower(a_v);
+					if (lv == "auto" || lv == "0") {
+						directionalMode = DirectionalMode::kAuto;
+					} else if (lv == "on" || lv == "enabled" || lv == "true" || lv == "1") {
+						directionalMode = DirectionalMode::kEnabled;
+					} else if (lv == "off" || lv == "disabled" || lv == "false" || lv == "2") {
+						directionalMode = DirectionalMode::kDisabled;
+					}
+				} else if (a_k == "combatlocomotion") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						enableCombatLocomotion = b;
+					}
+				} else if (a_k == "scalewithnativespeed") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						scaleWithNativeSpeed = b;
+					}
+				} else if (a_k == "scannercamerafacing") {
+					bool b = false;
+					if (detail::ParseBool(a_v, b)) {
+						scannerCameraFacing = b;
+					}
+				} else if (a_k == "walkspeedmps") {
+					float f = 1.70f;
+					if (detail::ParseFloat(a_v, f)) {
+						walkSpeedMps = std::clamp(f, 1.10f, 2.60f);
 					}
 				} else if (a_k == "presettogglekey") {
 					std::int32_t vk = 0;
@@ -340,6 +430,12 @@ namespace OSF::Locomotion::Config
 		});
 
 		FeelProfile prof = FeelProfile::MakePreset(preset);
+		prof.directionalMode = directionalMode;
+		prof.enableMotionMatching = enableMotionMatching;
+		prof.enableCombatLocomotion = enableCombatLocomotion;
+		prof.scaleWithNativeSpeed = scaleWithNativeSpeed;
+		prof.scannerCameraFacing = scannerCameraFacing;
+		prof.walkSpeedMps = walkSpeedMps;
 		prof.presetToggleVk = toggleVk;
 		prof.footstepAudioBridge = footstepBridge;
 		prof.footstepToggleVk = footstepVk;
@@ -445,7 +541,7 @@ namespace OSF::Locomotion::Config
 	{
 		std::ifstream in(a_path);
 		if (!in) {
-			a_outProfile = FeelProfile::MakePreset(FeelPreset::kSmooth);
+			a_outProfile = FeelProfile::MakePreset(FeelPreset::kResponsive);
 			return false;
 		}
 		std::ostringstream oss;
@@ -552,9 +648,97 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
+		void SetMotionMatchingEnabled(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.enableMotionMatching = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetDirectionalMode(DirectionalMode a_mode)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.directionalMode = a_mode;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetCombatLocomotionEnabled(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.enableCombatLocomotion = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetScaleWithNativeSpeed(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.scaleWithNativeSpeed = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetScannerCameraFacing(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.scannerCameraFacing = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetWalkSpeedMps(float a_walkSpeedMps)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.walkSpeedMps = std::clamp(a_walkSpeedMps, 1.10f, 2.60f);
+			_profile.SyncTrajectoryFromMover();
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetCameraFollow(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.cameraFollow = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetCameraCrouchOffset(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.cameraCrouchOffset = a_enabled;
+			_profile.camera.enableCrouchOffset = a_enabled;
+			_profile.cameraFraming.enableCrouchOffset = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetCameraWallEaseOut(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.cameraWallEaseOut = a_enabled;
+			_profile.camera.enableWallEaseOut = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetCameraDynamicFraming(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.cameraDynamicFraming = a_enabled;
+			_profile.cameraFraming.enableDynamicFraming = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		void SetCameraFramingFov(bool a_enabled)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.cameraFraming.overrideFov = a_enabled;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
 	private:
 		void ApplyPresetPreservingUserCameraLocked(FeelPreset a_preset) noexcept
 		{
+			const auto keepDirMode = _profile.directionalMode;
+			const bool keepMM = _profile.enableMotionMatching;
+			const bool keepCombat = _profile.enableCombatLocomotion;
+			const bool keepScaleSpeed = _profile.scaleWithNativeSpeed;
+			const bool keepScannerCam = _profile.scannerCameraFacing;
+			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const bool keepFootstep = _profile.footstepAudioBridge;
 			const bool keepCamFollow = _profile.cameraFollow;
 			const bool keepCamCrouch = _profile.cameraCrouchOffset;
@@ -566,6 +750,13 @@ namespace OSF::Locomotion::Config
 			const auto keepFraming = _profile.cameraFraming;
 
 			_profile = FeelProfile::MakePreset(a_preset);
+			_profile.directionalMode = keepDirMode;
+			_profile.enableMotionMatching = keepMM;
+			_profile.enableCombatLocomotion = keepCombat;
+			_profile.scaleWithNativeSpeed = keepScaleSpeed;
+			_profile.scannerCameraFacing = keepScannerCam;
+			_profile.walkSpeedMps = keepWalkSpeed;
+			_profile.SyncTrajectoryFromMover();
 			_profile.presetToggleVk = _baseToggleVk;
 			_profile.footstepAudioBridge = keepFootstep;
 			_profile.footstepToggleVk = _baseFootstepToggleVk;
@@ -598,13 +789,13 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		RuntimeConfig() : _profile(FeelProfile::MakePreset(FeelPreset::kSmooth)) {}
+		RuntimeConfig() : _profile(FeelProfile::MakePreset(FeelPreset::kResponsive)) {}
 		mutable std::mutex         _lock;
 		std::atomic<std::uint32_t> _version{ 1u };
 		FeelProfile                _profile;
 		std::int32_t               _baseToggleVk = 0x77;
 		std::int32_t               _baseFootstepToggleVk = 0x79;
-		std::int32_t               _baseFramingToggleVk = 0x7A;
-		std::int32_t               _baseShoulderSwapVk = 0x48;
+		std::int32_t               _baseFramingToggleVk = 0;
+		std::int32_t               _baseShoulderSwapVk = 0;
 	};
 }

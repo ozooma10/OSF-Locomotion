@@ -29,6 +29,9 @@ namespace OSF::Locomotion::Movement
 		bool InstallHooks();
 
 		void SetEnabled(bool a_enabled) noexcept;
+		// Explicit F6 master toggle override: when toggling ON while Stride is present in Auto mode,
+		// allows user to manually override standby until next restart or setting change.
+		void SetMasterToggle(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsActive() const noexcept;
 		[[nodiscard]] bool InReversalBrake() const noexcept;
@@ -36,6 +39,9 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float CommittedTurnSign() const noexcept;
 		[[nodiscard]] bool IsWalkMode() const noexcept;
 		[[nodiscard]] bool IsSprinting() const noexcept;
+		[[nodiscard]] float LiveSpeedScale() const noexcept;
+		[[nodiscard]] float DesiredTargetSpeedMps() const noexcept;
+		[[nodiscard]] bool IsScannerOpen() const noexcept;
 
 		// Allows/disallows UE 5.8 SmoothMover 2D capsule velocity takeover (true only during grounded
 		// holstered 3P motion matching; false on jump/airborne/activate/weapon-drawn/F6-OFF).

@@ -356,6 +356,8 @@ namespace OSF::Locomotion::Matching
 			const bool sharpRev180 = a_ctx.sharpRev180;
 			const bool cruisingForward = a_ctx.cruisingForward;
 
+			const float normSpd = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
+
 			// 1. Gait Transitions (Walk <-> Run <-> Sprint):
 			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band!
 			//    - Immediately yield on stop, turn, reversal, or once the transition handoff frame completes.
@@ -371,28 +373,28 @@ namespace OSF::Locomotion::Matching
 				if (a_isCurrentClip) {
 					return a_curFrame < tExit;
 				}
-				// Entry requires actual physical speed to match the source gait band (never interrupts steady gait!).
+				// Entry requires speed-normalized physical speed to match the source gait band (Amp/debuff safe!).
 				if (a_clip.transFromGait == 1) {
-					return a_q.actualSpeedXY >= 0.70f && a_q.actualSpeedXY < 2.60f;
+					return normSpd >= 0.70f && normSpd < 2.60f;
 				}
 				if (a_clip.transFromGait == 2) {
-					return a_q.actualSpeedXY >= 2.60f && a_q.actualSpeedXY < 5.35f;
+					return normSpd >= 2.60f && normSpd < 5.35f;
 				}
 				if (a_clip.transFromGait == 3) {
-					return a_q.actualSpeedXY >= 5.35f;
+					return normSpd >= 5.35f;
 				}
 				return false;
 			}
 
 			// 2. Sprint clips (Loop / Start / RefaceStart / Turn / Stop):
-			//    - Sprint_Stop_F triggers when decelerating from sprint speed (>= 4.45 m/s) even after Shift release.
+			//    - Sprint_Stop_F triggers when decelerating from sprint speed (>= 4.45 m/s normalized) even after Shift release.
 			//    - Active Sprint_Turn_180 stays allowed through its brake/pivot exit even if Starfield clears
 			//      ActorState::IsSprinting near 0 m/s apex speed or Shift is released mid-pivot.
 			//    - Sprint_Turn_* entry / Sprint_Loop / Sprint_Start require sprintHeld.
 			if (a_clip.gait == ClipGait::kSprint) {
 				if (a_clip.isStop) {
 					const bool stoppingFromSprint = (a_q.desiredSpeedXY < 0.15f) &&
-					                                (a_isCurrentClip || a_q.actualSpeedXY >= 4.45f);
+					                                (a_isCurrentClip || normSpd >= 4.45f);
 					if (!stoppingFromSprint) {
 						return false;
 					}
@@ -500,20 +502,20 @@ namespace OSF::Locomotion::Matching
 					return false;
 				}
 				if (!a_isCurrentClip) {
-					if (a_q.actualSpeedXY < 0.25f) {
+					if (normSpd < 0.25f) {
 						return false;
 					}
 					if (!a_q.isCrouching) {
-						if (a_clip.gait == ClipGait::kSprint && a_q.actualSpeedXY < 4.45f) {
+						if (a_clip.gait == ClipGait::kSprint && normSpd < 4.45f) {
 							return false;
 						}
-						if (a_clip.gait != ClipGait::kSprint && a_q.actualSpeedXY >= 4.45f) {
+						if (a_clip.gait != ClipGait::kSprint && normSpd >= 4.45f) {
 							return false;
 						}
-						if (a_clip.gait == ClipGait::kRunStop && a_q.actualSpeedXY < 1.95f) {
+						if (a_clip.gait == ClipGait::kRunStop && normSpd < 1.95f) {
 							return false;
 						}
-						if (a_clip.gait == ClipGait::kWalk && a_q.actualSpeedXY >= 1.95f) {
+						if (a_clip.gait == ClipGait::kWalk && normSpd >= 1.95f) {
 							return false;
 						}
 					}
@@ -527,7 +529,7 @@ namespace OSF::Locomotion::Matching
 			//    - Gait-matched so Sprint uses Sprint_Turn_*, Run uses Run_Turn_*, Walk uses Walk_Turn_*!
 			if (a_clip.isTurn) {
 				if (!a_isCurrentClip) {
-					const bool sprintSpeedTurn = wantsSprint && a_q.actualSpeedXY >= 2.20f;
+					const bool sprintSpeedTurn = wantsSprint && normSpd >= 2.20f;
 					if (a_clip.gait == ClipGait::kSprint && !sprintSpeedTurn) {
 						return false;
 					}

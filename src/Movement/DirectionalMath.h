@@ -57,6 +57,7 @@ namespace OSF::Locomotion::Movement
 		bool holstered = false;
 		bool paused = false;
 		bool osfScenePlaying = false;
+		bool scannerForcesCameraFacing = false;
 	};
 
 	struct DirectionalGateDecision
@@ -72,13 +73,152 @@ namespace OSF::Locomotion::Movement
 
 	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& a_in) noexcept
 	{
-		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState;
+		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState && !a_in.scannerForcesCameraFacing;
 		const bool active = wantsSetting && a_in.holstered && !a_in.paused;
 		return {
 			.wantsScreenSpaceSetting = wantsSetting,
 			.active = active,
 		};
 	}
+
+	// Normalizes Starfield's live SpeedMult ActorValue (base 100.0 = 1.0x; Amp +35 -> 135.0 = 1.35x;
+	// slowed 50.0 -> 0.50x) into a safe locomotion speed multiplier. Also tolerates 1.0-based mods.
+	[[nodiscard]] inline float NormalizeSpeedMult(
+		float a_currentSpeedMult,
+		float a_baseSpeedMult = 100.0f) noexcept
+	{
+		if (!std::isfinite(a_currentSpeedMult)) {
+			return 1.0f;
+		}
+		const float denom = (std::isfinite(a_baseSpeedMult) && a_baseSpeedMult >= 10.0f)
+			? 100.0f
+			: ((a_currentSpeedMult > 10.0f) ? 100.0f : 1.0f);
+		const float ratio = a_currentSpeedMult / denom;
+		if (ratio <= 0.01f) {
+			return 0.0f;
+		}
+		return std::clamp(ratio, 0.30f, 2.25f);
+	}
+
+	// Engine-free keyboard + gamepad analog gait & speed resolver.
+	// Fixes two controller pain points simultaneously:
+	//   1. Eliminates double-scaling (vanillaOutSpeed < 2.75 tripping walkMode AND SmoothMover multiplying by inputMag again).
+	//   2. Provides a wide, predictable gamepad walk plateau (0.08..0.72 stick) with Schmitt-trigger
+	//      hysteresis (enter jog >= 0.72, drop to walk <= 0.58) and zero velocity cliff at the boundary.
+	class GaitSpeedResolver
+	{
+	public:
+		struct Input
+		{
+			float inputMag = 0.0f;
+			bool  usingGamepadStick = false;
+			bool  sprinting = false;
+			bool  sneaking = false;
+			bool  holstered = true;
+			float vanillaOutSpeed = 0.0f;
+			float speedScale = 1.0f;         // live Starfield SpeedMult ratio (1.0 when disabled)
+			float walkSpeedMps = 1.70f;
+			float crouchSpeedMps = 2.00f;
+			float crouchWalkSpeedMps = 1.35f;
+			float jogSpeedMps = 4.25f;
+			float sprintSpeedMps = 6.35f;
+		};
+
+		struct Output
+		{
+			bool  walkMode = false;
+			bool  movementLocked = false;
+			float effectiveSpeedScale = 1.0f;
+			float targetSpeedMps = 0.0f;
+		};
+
+		void Reset() noexcept
+		{
+			_analogJogLatched = false;
+		}
+
+		[[nodiscard]] Output Resolve(const Input& a_in) noexcept
+		{
+			Output out{};
+			const float mag = std::clamp(a_in.inputMag, 0.0f, 1.0f);
+			const float scale = (std::isfinite(a_in.speedScale) && a_in.speedScale > 0.01f)
+				? std::clamp(a_in.speedScale, 0.30f, 2.25f)
+				: (a_in.speedScale <= 0.01f ? 0.0f : 1.0f);
+			out.effectiveSpeedScale = scale;
+
+			if (mag <= 0.08f) {
+				_analogJogLatched = false;
+				return out;
+			}
+
+			// Honor explicit engine movement locks (scripted freeze, dialogue lock, OSF lock).
+			if ((a_in.vanillaOutSpeed <= 0.01f && mag > 0.12f) || scale <= 0.01f) {
+				_analogJogLatched = false;
+				out.movementLocked = true;
+				out.targetSpeedMps = 0.0f;
+				return out;
+			}
+
+			const float walkCeiling = (a_in.sneaking ? 1.55f : (a_in.holstered ? 2.75f : 2.45f)) *
+			                          std::max(0.35f, scale);
+
+			if (!a_in.usingGamepadStick) {
+				_analogJogLatched = false;
+				out.walkMode = !a_in.sprinting &&
+				               (a_in.vanillaOutSpeed > 0.25f && a_in.vanillaOutSpeed < walkCeiling);
+				const float baseMax = a_in.sneaking
+					? (out.walkMode ? a_in.crouchWalkSpeedMps : a_in.crouchSpeedMps)
+					: (a_in.sprinting
+						? a_in.sprintSpeedMps
+						: (out.walkMode ? a_in.walkSpeedMps : a_in.jogSpeedMps));
+				out.targetSpeedMps = baseMax * scale * mag;
+				return out;
+			}
+
+			// Gamepad analog left-stick curve:
+			// Check for Starfield native speed cap (e.g. over-encumbrance forced walk) at high stick deflection.
+			const float fullStickNative = a_in.vanillaOutSpeed / std::max(mag, 0.15f);
+			const bool nativeCappedToWalk = !a_in.sprinting && (mag >= 0.85f) &&
+			                                (fullStickNative > 0.25f && fullStickNative < walkCeiling);
+
+			if (a_in.sprinting && !a_in.sneaking && !nativeCappedToWalk) {
+				_analogJogLatched = true;
+				out.walkMode = false;
+				out.targetSpeedMps = a_in.sprintSpeedMps * scale * std::clamp(mag, 0.75f, 1.0f);
+				return out;
+			}
+
+			if (nativeCappedToWalk) {
+				_analogJogLatched = false;
+			} else if (!_analogJogLatched) {
+				if (mag >= 0.72f) {
+					_analogJogLatched = true;
+				}
+			} else {
+				if (mag <= 0.58f) {
+					_analogJogLatched = false;
+				}
+			}
+
+			const float baseWalk = a_in.sneaking ? a_in.crouchWalkSpeedMps : a_in.walkSpeedMps;
+			const float baseJog = a_in.sneaking ? a_in.crouchSpeedMps : a_in.jogSpeedMps;
+			if (!_analogJogLatched) {
+				out.walkMode = true;
+				const float t = std::clamp((mag - 0.08f) / (0.72f - 0.08f), 0.0f, 1.0f);
+				out.targetSpeedMps = baseWalk * scale * (0.45f + 0.55f * t);
+			} else {
+				out.walkMode = false;
+				const float t = std::clamp((mag - 0.58f) / (1.00f - 0.58f), 0.0f, 1.0f);
+				out.targetSpeedMps = (baseWalk + (baseJog - baseWalk) * t) * scale;
+			}
+			return out;
+		}
+
+		[[nodiscard]] bool IsAnalogJogLatched() const noexcept { return _analogJogLatched; }
+
+	private:
+		bool _analogJogLatched = false;
+	};
 
 	// Returns true when an active OSF scene has locked player movement input (so FilterMovementData /
 	// ArbiterSetDelta must emit zero angular velocity and never rewrite root displacement even if raw

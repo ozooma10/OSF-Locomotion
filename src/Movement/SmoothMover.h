@@ -73,10 +73,11 @@ namespace OSF::Locomotion::Movement
 			// Straight-line 180-deg reversal braking to exact 0.00 m/s plant apex (~0.22 s from 4.25 m/s).
 			float reversalBrakeDecelMps2 = 19.5f;
 
-			// Release-to-stop braking (linear + viscous drag -> 4.25 -> 0.00 m/s in ~0.49 s, ~0.92 m slide,
-			// matching M_Relaxed_Run_Stop_F f=27..42 1:1).
+			// Release-to-stop braking (Smooth: 1.9 / 5.0 -> ~0.49 s, ~0.92 m UE5 GASP slide;
+			// Responsive: 3.0 / 8.2 -> ~0.31 s, ~0.56 m crisp stop without overshooting terminals).
 			float stopDragRate = 1.9f;
 			float stopLinearDecelMps2 = 5.0f;
+			float stopMinDecelMps2 = 1.8f;      // min decel floor during kStop root-motion coupling
 			float stopSnapSpeedMps = 0.06f;
 
 			// UE 5.8 athletic character facing turn rates (rad/s).
@@ -224,8 +225,10 @@ namespace OSF::Locomotion::Movement
 		}
 
 		// Advances unified 2D world velocity and athletic facing turn rate by a_dt.
-		//   a_walkMode : true if walk toggle / slow analog is active (target = walkSpeedMps)
-		//   a_rm       : optional live clip root-motion speed target for 1:1 Turn_180 & Stop coupling
+		//   a_walkMode               : true if walk toggle / analog walk band is active
+		//   a_rm                     : optional live clip root-motion speed target for 1:1 Turn_180 & Stop coupling
+		//   a_speedScale             : live Starfield SpeedMult ratio (1.0 normal, >1.0 Amp, <1.0 slowed)
+		//   a_targetSpeedOverrideMps : optional explicit target speed (>= 0) from GaitSpeedResolver (eliminates gamepad double-scaling)
 		[[nodiscard]] StepOutput Step(
 			float                  a_moveX,
 			float                  a_moveY,
@@ -236,7 +239,9 @@ namespace OSF::Locomotion::Movement
 			float                  a_dt,
 			const Config&          a_cfg = {},
 			bool                   a_crouchMode = false,
-			const RootMotionDrive& a_rm = {}) noexcept
+			const RootMotionDrive& a_rm = {},
+			float                  a_speedScale = 1.0f,
+			float                  a_targetSpeedOverrideMps = -1.0f) noexcept
 		{
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -251,9 +256,16 @@ namespace OSF::Locomotion::Movement
 				return out;
 			}
 
-			if (inputMag <= 0.08f) {
+			const float effScale = std::isfinite(a_speedScale)
+				? std::clamp(a_speedScale, 0.0f, 2.25f)
+				: 1.0f;
+			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
+			const bool movementLocked = (a_targetSpeedOverrideMps >= 0.0f && a_targetSpeedOverrideMps <= 0.01f) ||
+			                            (effScale <= 0.01f);
+
+			if (inputMag <= 0.08f || movementLocked) {
 				// Smooth release-to-stop braking (root-motion-coupled 1:1 to Stop_F when active,
-				// falling back to viscous + linear kinetic friction during the 65ms debounce window).
+				// falling back to viscous + linear kinetic friction during the debounce window).
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
 				_hasSmoothedDir = false;
@@ -261,22 +273,25 @@ namespace OSF::Locomotion::Movement
 				const float prevVy = _vy;
 				if (speedBefore > a_cfg.stopSnapSpeedMps) {
 					float newSpeed = 0.0f;
-					if (a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
+					if (!movementLocked && a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
 						// Strictly non-increasing tracking toward clip rootSpeedXY * playRate so stopping
-						// never surges forward, with a gentle deceleration floor so flat prefix frames never stall.
-						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 10.0f);
+						// never surges forward, with a preset-aware deceleration floor so flat prefix frames never stall.
+						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 12.0f);
 						const float targetSpd = std::min(speedBefore, rmSpd);
 						const float trackAlpha = Math::ExpAlpha(dt, 0.015f);
 						const float rawDrop = (speedBefore - targetSpd) * trackAlpha;
-						const float minDrop = (speedBefore > 0.15f) ? (1.8f * dt) : (3.0f * dt);
-						const float maxDrop = 28.0f * dt;
+						const bool crispStopFloor = (a_cfg.stopMinDecelMps2 > 2.5f);
+						const float minDrop = crispStopFloor
+							? ((speedBefore * a_cfg.stopDragRate + a_cfg.stopMinDecelMps2 * accelScale) * dt)
+							: (((speedBefore > 0.15f) ? (std::max(1.8f, a_cfg.stopMinDecelMps2) * accelScale) : 3.0f) * dt);
+						const float maxDrop = 32.0f * dt;
 						const float drop = std::clamp(std::max(rawDrop, minDrop), 0.0f, maxDrop);
 						newSpeed = std::max(0.0f, speedBefore - drop);
 						if (rmSpd <= a_cfg.stopSnapSpeedMps && newSpeed <= 0.14f) {
 							newSpeed = 0.0f;
 						}
 					} else {
-						const float decel = speedBefore * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2;
+						const float decel = speedBefore * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2 * accelScale;
 						newSpeed = std::max(0.0f, speedBefore - decel * dt);
 					}
 					const float scale = newSpeed / speedBefore;
@@ -324,12 +339,14 @@ namespace OSF::Locomotion::Movement
 			}
 			const float desX = std::sin(desiredWorldYaw);
 			const float desY = std::cos(desiredWorldYaw);
-			const float maxGaitSpeed = a_crouchMode
+			const float maxGaitSpeed = (a_crouchMode
 				? (a_walkMode ? a_cfg.crouchWalkSpeedMps : a_cfg.crouchSpeedMps)
 				: (a_sprintHeld
 					? a_cfg.sprintSpeedMps
-					: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps));
-			const float targetSpeed = maxGaitSpeed * inputMag;
+					: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps))) * effScale;
+			const float targetSpeed = (a_targetSpeedOverrideMps >= 0.0f && std::isfinite(a_targetSpeedOverrideMps))
+				? std::clamp(a_targetSpeedOverrideMps, 0.0f, 16.0f)
+				: (maxGaitSpeed * inputMag);
 
 			// Decompose current 2D velocity into along-desired (vFwd) and perpendicular (vLat) components.
 			float vFwd = _vx * desX + _vy * desY;
@@ -349,7 +366,7 @@ namespace OSF::Locomotion::Movement
 					(std::abs(_prevYawVel) > 2.5f) &&
 					(headingErr * _turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
-				const float minRevSpeed = (a_crouchMode || a_walkMode) ? 1.25f : 2.35f;
+				const float minRevSpeed = ((a_crouchMode || a_walkMode) ? 1.25f : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
 				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;
@@ -469,13 +486,13 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
-				float maxAccel = a_cfg.maxStartAccelMps2;
+				float maxAccel = a_cfg.maxStartAccelMps2 * accelScale;
 				if (_inReversalPivot || vLatMag > 0.5f) {
-					maxAccel = a_cfg.maxExitAccelMps2;
+					maxAccel = a_cfg.maxExitAccelMps2 * accelScale;
 				} else if (a_walkMode || a_crouchMode) {
-					maxAccel = a_cfg.walkAccelMps2;
-				} else if (a_sprintHeld && vFwd >= a_cfg.jogSpeedMps * 0.90f) {
-					maxAccel = a_cfg.sprintAccelMps2;
+					maxAccel = a_cfg.walkAccelMps2 * accelScale;
+				} else if (a_sprintHeld && vFwd >= a_cfg.jogSpeedMps * effScale * 0.90f) {
+					maxAccel = a_cfg.sprintAccelMps2 * accelScale;
 				}
 				const float absFaceErr = std::abs(headingErr);
 				if (_inReversalPivot) {
@@ -495,7 +512,7 @@ namespace OSF::Locomotion::Movement
 				const float maxDv = maxAccel * dt;
 				vFwd = std::min(targetSpeed, vFwd + std::min(rawDv, maxDv));
 			} else if (vFwd > targetSpeed) {
-				const float decel = (vFwd - targetSpeed) * (a_cfg.stopDragRate * 0.5f) + a_cfg.gaitChangeDecelMps2;
+				const float decel = (vFwd - targetSpeed) * (a_cfg.stopDragRate * 0.5f) + a_cfg.gaitChangeDecelMps2 * accelScale;
 				vFwd = std::max(targetSpeed, vFwd - decel * dt);
 			}
 

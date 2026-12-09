@@ -11,11 +11,15 @@
 #include "State/InterOp.h"
 #include "Telemetry/TelemetryObserver.h"
 
+#include "RE/A/ActorValueOwner.h"
+#include "RE/A/ActorValues.h"
+#include "RE/C/ControlMap.h"
 #include "RE/M/Main.h"
 #include "RE/N/NiNode.h"
 #include "RE/N/NiUpdateData.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
+#include "RE/U/UI.h"
 #include "REL/THook.h"
 
 #include <Windows.h>
@@ -211,9 +215,13 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_farZoomSettingsVerified{ false };
 		std::atomic_bool   g_fovOverrideOwnedAtomic{ false };
 		std::atomic<std::uint8_t> g_lastLoggedFramingPreset{ 0u };
-		std::atomic_bool   g_enabled{ false };
+		std::atomic_bool   g_stridePresent{ false };
+		std::atomic_bool   g_masterToggleOverrideStride{ false };
+		std::atomic_bool   g_enabled{ true };
+		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_combatSmoothActive{ false };
+		std::atomic_bool   g_scannerOpen{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
 		std::atomic_bool   g_nativeMovementOverride{ false };
 		std::atomic_bool   g_smoothMoverAllowed{ false };
@@ -226,6 +234,8 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_committedTurnSign{ 0.0f };
+		std::atomic<float> g_liveSpeedScale{ 1.0f };
+		std::atomic<float> g_desiredTargetSpeed{ -1.0f };
 		std::atomic<float> g_velX{ 0.0f };
 		std::atomic<float> g_velY{ 0.0f };
 		std::atomic<float> g_cmdVelX{ 0.0f };
@@ -249,8 +259,9 @@ namespace OSF::Locomotion::Movement
 
 		std::mutex             g_stateLock;
 		std::uint32_t          g_cachedFeelVersion = 0;
-		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kSmooth);
+		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
 		DirectionalMath         g_math;
+		GaitSpeedResolver       g_gaitResolver;
 		SmoothMover             g_smoothMover;
 		CameraSpringController  g_cameraSpring;
 		CameraFramingController g_cameraFraming;
@@ -399,6 +410,67 @@ namespace OSF::Locomotion::Movement
 			return stateId == RE::CameraState::kThirdPerson;
 		}
 
+		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
+		constexpr REL::ID kControlMapVtbl{ 469954 };
+
+		bool ProbeHandScannerOpenMainThread() noexcept
+		{
+			if (auto* ui = RE::UI::GetSingleton()) {
+				static const auto* const monocleMenu = new RE::BSFixedString("MonocleMenu");
+				if (ui->IsMenuOpen(*monocleMenu)) {
+					return true;
+				}
+			}
+			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				if (const auto* cm = RE::ControlMap::GetSingleton()) {
+					const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(cm);
+					const auto expectedVptr = REL::Relocation<std::uintptr_t>{ kControlMapVtbl }.address();
+					if (liveVptr == expectedVptr) {
+						const auto active = cm->GetActiveInputContexts();
+						if (active.size() <= 64u) {
+							for (const auto& entry : active) {
+								if (entry.inputContextID == RE::UserEvents::INPUT_CONTEXT_ID::kMonocle) {
+									return true;
+								}
+							}
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		// Reads Starfield's live SpeedMult ActorValue (ActorValue::GetSingleton() ID 43134, speedMult +0x270,
+		// ActorValueOwner subobject at TESObjectREFR +0x70 — verified 1.16.244.0).
+		float ReadPlayerSpeedMultScale(RE::PlayerCharacter* a_player) noexcept
+		{
+			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				return 1.0f;
+			}
+			const auto* avs = RE::ActorValue::GetSingleton();
+			if (!avs || !avs->speedMult) {
+				return 1.0f;
+			}
+			auto& avOwner = static_cast<RE::ActorValueOwner&>(static_cast<RE::TESObjectREFR&>(*a_player));
+			const float cur = avOwner.GetActorValue(*avs->speedMult);
+			const float base = avOwner.GetBaseActorValue(*avs->speedMult);
+			return NormalizeSpeedMult(cur, base);
+		}
+
+		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& a_feel) noexcept
+		{
+			if (!g_enabled.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			if (a_feel.directionalMode == Config::DirectionalMode::kAuto &&
+			    g_masterToggleOverrideStride.load(std::memory_order_relaxed)) {
+				return true;
+			}
+			return Config::ResolveDirectionalEnabled(
+				a_feel.directionalMode,
+				g_stridePresent.load(std::memory_order_relaxed));
+		}
+
 		bool IsPlayerHolstered(const RE::PlayerCharacter* a_player, const Input::Snapshot& a_input) noexcept
 		{
 			if (!a_player) return false;
@@ -434,13 +506,28 @@ namespace OSF::Locomotion::Movement
 			const bool osfScene = osfDecision.playing;
 			const bool osfBlocksCamera = osfDecision.blocksLocomotion;
 			const bool holstered = player && IsPlayerHolstered(player, input);
-			const bool enabledNow = g_enabled.load(std::memory_order_relaxed);
+			const bool scannerOpen = ProbeHandScannerOpenMainThread();
+			g_scannerOpen.store(scannerOpen, std::memory_order_relaxed);
+
+			bool enabledNow = false;
+			bool combatLocomotionEnabled = true;
+			bool scannerCameraFacing = false;
+			{
+				std::scoped_lock l{ g_stateLock };
+				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
+				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
+				scannerCameraFacing = g_cachedFeelProfile.scannerCameraFacing;
+			}
+			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
+			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = enabledNow,
 				.inThirdPersonState = inThirdPersonNow,
 				.holstered = holstered,
 				.paused = paused,
 				.osfScenePlaying = osfScene,
+				.scannerForcesCameraFacing = scannerOpen && scannerCameraFacing,
 			});
 			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 			const bool activeNow = gate.active;
@@ -470,10 +557,10 @@ namespace OSF::Locomotion::Movement
 			const float targetZoom = *reinterpret_cast<const float*>(bytes + kTpTargetZoomOffset);
 			const float currentZoom = *reinterpret_cast<const float*>(bytes + kTpCurrentZoomOffset);
 			const bool  tpCameraEligible =
-				enabledNow && inThirdPersonNow && !paused && !osfBlocksCamera &&
+				masterEnabled && inThirdPersonNow && !paused && !osfBlocksCamera &&
 				!isSittingOrSleeping && (tpAnimCamNode == nullptr) && (vanityBlend < 0.01f);
 			const bool  combatSmoothGateNow =
-				!activeNow && enabledNow && inThirdPersonNow && !paused && !osfBlocksCamera &&
+				!activeNow && enabledNow && combatLocomotionEnabled && inThirdPersonNow && !paused && !osfBlocksCamera &&
 				!isSittingOrSleeping && weaponDrawn && g_combatSmoothAllowed.load(std::memory_order_relaxed);
 
 			float               camDt = 1.0f / 60.0f;
@@ -781,7 +868,7 @@ namespace OSF::Locomotion::Movement
 						(std::isfinite(targetZoom) && std::isfinite(currentZoom) &&
 						 (std::abs(targetZoom - currentZoom) > 0.008f)) ||
 						framingOut.transitioning;
-					const bool camFollowActive = tpCameraEligible && g_cachedFeelProfile.cameraFollow;
+					const bool camFollowActive = tpCameraEligible && g_cachedFeelProfile.cameraFollow && !scannerOpen;
 					const bool camCrouching = g_sneaking.load(std::memory_order_relaxed) &&
 					                          !g_nativeMovementOverride.load(std::memory_order_relaxed);
 					// When pre-collision GASP framing owns crouch offset, blend out post-collision crouch to avoid doubling.
@@ -793,7 +880,7 @@ namespace OSF::Locomotion::Movement
 					const float expectedArmDistM = (framingOut.framingWeight >= 0.98f && !framingOut.transitioning)
 						? g_cameraFraming.ExpectedCamDist3D()
 						: 0.0f;
-					const bool allowCurveRoll = !weaponDrawn && !isAiming;
+					const bool allowCurveRoll = !weaponDrawn && !isAiming && !scannerOpen;
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
 						playerPos,
 						rawPos,
@@ -916,7 +1003,7 @@ namespace OSF::Locomotion::Movement
 				// g_smoothMoverAllowed / g_combatSmoothAllowed + g_nativeMovementOverride (which carry
 				// native iSyncJumpState, bIsMantling, boostpack, Zero-G, combat slide, and sustained
 				// falling) plus direct jump/activate keys and 0-frame external movement yields!
-				const bool specialInput = input.jumpHeld || input.activateHeld ||
+				const bool specialInput = input.jumpHeld ||
 				                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 				                          IsExternalMovementYielded();
 
@@ -966,7 +1053,7 @@ namespace OSF::Locomotion::Movement
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && a_actor == static_cast<const void*>(player)) {
 					const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-					const bool specialInput = input.jumpHeld || input.activateHeld ||
+					const bool specialInput = input.jumpHeld ||
 					                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 					                          IsExternalMovementYielded();
 					const bool useSmooth =
@@ -1045,13 +1132,6 @@ namespace OSF::Locomotion::Movement
 			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
 			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
 			const bool sprinting = !sneaking && (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
-			const float standWalkCeiling = holsteredActive ? 2.75f : 2.45f;
-			const bool walkMode = (inputMag > 0.08f) && !sprinting &&
-				(sneaking
-					? (vanillaOutSpeed > 0.25f && vanillaOutSpeed < 1.55f)
-					: (vanillaOutSpeed > 0.35f && vanillaOutSpeed < standWalkCeiling));
-			g_sprinting.store(sprinting, std::memory_order_relaxed);
-			g_walkMode.store(walkMode, std::memory_order_relaxed);
 
 			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 			const auto osfDecision = EvaluateOsfPlayback(
@@ -1067,7 +1147,7 @@ namespace OSF::Locomotion::Movement
 				(holsteredActive
 					? g_smoothMoverAllowed.load(std::memory_order_relaxed)
 					: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
-				!input.jumpHeld && !input.activateHeld;
+				!input.jumpHeld;
 
 			// Read root-motion drive snapshot outside g_stateLock so locks never nest and reads never tear.
 			RootMotionSlot rmSnap{};
@@ -1076,9 +1156,30 @@ namespace OSF::Locomotion::Movement
 				rmSnap = g_rmSlot;
 			}
 
+			// Read Starfield's live SpeedMult ActorValue outside g_stateLock.
+			const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
+
 			SmoothMover::StepOutput smoothOut{};
+			GaitSpeedResolver::Output gaitOut{};
 			{
 				std::scoped_lock l{ g_stateLock };
+				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+				const float effectiveSpeedScale = g_cachedFeelProfile.scaleWithNativeSpeed ? rawSpeedMultScale : 1.0f;
+				gaitOut = g_gaitResolver.Resolve({
+					.inputMag = inputMag,
+					.usingGamepadStick = input.usingGamepadStick,
+					.sprinting = sprinting,
+					.sneaking = sneaking,
+					.holstered = holsteredActive,
+					.vanillaOutSpeed = vanillaOutSpeed,
+					.speedScale = effectiveSpeedScale,
+					.walkSpeedMps = g_cachedFeelProfile.mover.walkSpeedMps,
+					.crouchSpeedMps = g_cachedFeelProfile.mover.crouchSpeedMps,
+					.crouchWalkSpeedMps = g_cachedFeelProfile.mover.crouchWalkSpeedMps,
+					.jogSpeedMps = g_cachedFeelProfile.mover.jogSpeedMps,
+					.sprintSpeedMps = g_cachedFeelProfile.mover.sprintSpeedMps,
+				});
+
 				const float capX = player->data.location.x;
 				const float capY = player->data.location.y;
 
@@ -1108,19 +1209,20 @@ namespace OSF::Locomotion::Movement
 							rmDrive = rmSnap.drive;
 						}
 					}
-					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 					if (holsteredActive) {
 						smoothOut = g_smoothMover.Step(
 							input.moveX,
 							input.moveY,
 							sprinting,
-							walkMode,
+							gaitOut.walkMode,
 							camWorldYaw,
 							actorHeading,
 							a_dt,
 							g_cachedFeelProfile.mover,
 							sneaking,
-							rmDrive);
+							rmDrive,
+							gaitOut.effectiveSpeedScale,
+							gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps);
 					} else {
 						// Combat / Weapon-Drawn 8-way Strafe SmoothMover (velocity-only): honors Starfield's
 						// exact vanillaOutSpeed (ADS, crouch, directional speed, sprint, buffs, movement locks)
@@ -1167,6 +1269,13 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
+
+			g_sprinting.store(sprinting, std::memory_order_relaxed);
+			g_walkMode.store(gaitOut.walkMode, std::memory_order_relaxed);
+			g_liveSpeedScale.store(gaitOut.effectiveSpeedScale, std::memory_order_relaxed);
+			g_desiredTargetSpeed.store(
+				(holsteredActive && inputMag > 0.08f) ? (gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps) : -1.0f,
+				std::memory_order_relaxed);
 
 			if (holsteredActive && !nativeOverride) {
 				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
@@ -1362,18 +1471,36 @@ namespace OSF::Locomotion::Movement
 		}
 
 		const bool stridePresent = State::InterOp::IsStridePresent();
-		const bool enableByDefault = !stridePresent;
-		g_enabled.store(enableByDefault, std::memory_order_relaxed);
+		g_stridePresent.store(stridePresent, std::memory_order_relaxed);
+		g_masterToggleOverrideStride.store(false, std::memory_order_relaxed);
+		g_enabled.store(true, std::memory_order_relaxed);
+
+		bool enableByDefault = false;
+		Config::DirectionalMode dirMode = Config::DirectionalMode::kAuto;
 		{
 			std::scoped_lock l{ g_stateLock };
-			WriteScreenSpaceSetting(enableByDefault);
-			g_wasScreenSpaceApplied = enableByDefault;
+			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+			dirMode = g_cachedFeelProfile.directionalMode;
+			enableByDefault = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
+			// Only touch Starfield's shared bUseScreenSpaceMovement:Controls setting when OSF actively
+			// owns directional movement (never clobber Stride's setting while starting in STANDBY!).
+			if (enableByDefault) {
+				WriteScreenSpaceSetting(true);
+				g_wasScreenSpaceApplied = true;
+			} else {
+				g_wasScreenSpaceApplied = false;
+			}
 		}
+		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
 
-		if (stridePresent) {
-			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, native 360 mode in STANDBY (disable Stride in MO2 or press F6 to toggle locomotion)");
+		if (!enableByDefault && stridePresent && dirMode == Config::DirectionalMode::kAuto) {
+			REX::INFO("[Directional] Hooks INSTALLED — Stride (DyMC.dll) detected, native 360 mode in STANDBY (DirectionalMode=Auto; disable Stride, set DirectionalMode=On, or press F6)");
+		} else if (!enableByDefault) {
+			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (DirectionalMode={})",
+				Config::FeelProfile::DirectionalModeName(dirMode));
 		} else {
-			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + reversal braking ACTIVE (F6 to toggle locomotion)");
+			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover ACTIVE (DirectionalMode={})",
+				Config::FeelProfile::DirectionalModeName(dirMode));
 		}
 		return true;
 	}
@@ -1383,9 +1510,19 @@ namespace OSF::Locomotion::Movement
 		g_enabled.store(a_enabled, std::memory_order_relaxed);
 	}
 
+	void DirectionalController::SetMasterToggle(bool a_enabled) noexcept
+	{
+		g_enabled.store(a_enabled, std::memory_order_relaxed);
+		if (a_enabled && g_stridePresent.load(std::memory_order_relaxed)) {
+			g_masterToggleOverrideStride.store(true, std::memory_order_relaxed);
+		} else if (!a_enabled) {
+			g_masterToggleOverrideStride.store(false, std::memory_order_relaxed);
+		}
+	}
+
 	bool DirectionalController::IsEnabled() const noexcept
 	{
-		return g_enabled.load(std::memory_order_relaxed);
+		return g_effectiveDirectionalEnabled.load(std::memory_order_relaxed);
 	}
 
 	bool DirectionalController::IsActive() const noexcept
@@ -1416,6 +1553,21 @@ namespace OSF::Locomotion::Movement
 	bool DirectionalController::IsSprinting() const noexcept
 	{
 		return g_sprinting.load(std::memory_order_relaxed);
+	}
+
+	float DirectionalController::LiveSpeedScale() const noexcept
+	{
+		return g_liveSpeedScale.load(std::memory_order_relaxed);
+	}
+
+	float DirectionalController::DesiredTargetSpeedMps() const noexcept
+	{
+		return g_desiredTargetSpeed.load(std::memory_order_relaxed);
+	}
+
+	bool DirectionalController::IsScannerOpen() const noexcept
+	{
+		return g_scannerOpen.load(std::memory_order_relaxed);
 	}
 
 	void DirectionalController::SetSmoothMoverAllowed(bool a_allowed) noexcept
@@ -1579,6 +1731,7 @@ namespace OSF::Locomotion::Movement
 
 	void DirectionalController::SyncMenuAndCameraState() noexcept
 	{
+		g_scannerOpen.store(ProbeHandScannerOpenMainThread(), std::memory_order_relaxed);
 		if (!g_fovOverrideOwnedAtomic.load(std::memory_order_relaxed)) {
 			return;
 		}
@@ -1605,6 +1758,7 @@ namespace OSF::Locomotion::Movement
 		std::scoped_lock l{ g_stateLock };
 		RestoreVanillaFovSettingsLocked();
 		g_math.Reset();
+		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
 		g_cameraSpring.Reset();
 		g_cameraFraming.Reset();
@@ -1614,6 +1768,7 @@ namespace OSF::Locomotion::Movement
 		g_wasSmoothDriving = false;
 		g_active.store(false, std::memory_order_relaxed);
 		g_combatSmoothActive.store(false, std::memory_order_relaxed);
+		g_scannerOpen.store(false, std::memory_order_relaxed);
 		g_osfMovementLocked.store(false, std::memory_order_relaxed);
 		g_nativeMovementOverride.store(false, std::memory_order_relaxed);
 		g_smoothMoverAllowed.store(false, std::memory_order_relaxed);
@@ -1626,6 +1781,8 @@ namespace OSF::Locomotion::Movement
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
+		g_liveSpeedScale.store(1.0f, std::memory_order_relaxed);
+		g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);
 		g_velY.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelX.store(0.0f, std::memory_order_relaxed);

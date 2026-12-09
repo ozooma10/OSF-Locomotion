@@ -29,6 +29,7 @@ namespace OSF::Locomotion::Matching
 		float smoothedSpeedXY = 0.0f;  // mocap-space speed for database matching
 		float actualSpeedXY = 0.0f;    // true physical Starfield capsule speed (m/s)
 		float desiredSpeedXY = 0.0f;   // mocap-space desired speed
+		float speedScale = 1.0f;       // live Starfield SpeedMult ratio (1.0 normal, >1.0 Amp, <1.0 slowed)
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
 		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
 		bool  sprintHeld = false;
@@ -145,7 +146,9 @@ namespace OSF::Locomotion::Matching
 			float          a_committedTurnSign = 0.0f,
 			bool           a_hasAuthVel = false,
 			float          a_authVelX = 0.0f,
-			float          a_authVelY = 0.0f) noexcept
+			float          a_authVelY = 0.0f,
+			float          a_speedScale = 1.0f,
+			float          a_desiredPhysSpeedMps = -1.0f) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -189,10 +192,13 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const bool effSprint = a_sprintHeld && !a_isCrouching;
-			const float sprintScale = a_cfg.sprintClipSpeedMps / std::max(a_cfg.sprintSpeedMps, 0.1f);
-			const float jogScale = a_cfg.jogClipSpeedMps / std::max(a_cfg.jogSpeedMps, 0.1f);
-			const float walkScale = a_cfg.walkClipSpeedMps / std::max(a_cfg.walkSpeedMps, 0.1f);
-			const float crouchScale = a_cfg.crouchClipSpeedMps / std::max(a_cfg.crouchSpeedMps, 0.1f);
+			const float effSpeedScale = (std::isfinite(a_speedScale) && a_speedScale > 0.01f)
+				? std::clamp(a_speedScale, 0.30f, 2.25f)
+				: 1.0f;
+			const float sprintScale = a_cfg.sprintClipSpeedMps / std::max(a_cfg.sprintSpeedMps * effSpeedScale, 0.1f);
+			const float jogScale = a_cfg.jogClipSpeedMps / std::max(a_cfg.jogSpeedMps * effSpeedScale, 0.1f);
+			const float walkScale = a_cfg.walkClipSpeedMps / std::max(a_cfg.walkSpeedMps * effSpeedScale, 0.1f);
+			const float crouchScale = a_cfg.crouchClipSpeedMps / std::max(a_cfg.crouchSpeedMps * effSpeedScale, 0.1f);
 			float mocapScale = jogScale;
 			if (a_isCrouching) {
 				mocapScale = crouchScale;
@@ -200,9 +206,10 @@ namespace OSF::Locomotion::Matching
 				mocapScale = sprintScale;
 			} else if (a_walkMode) {
 				mocapScale = walkScale;
-			} else if (_speedXY > a_cfg.jogSpeedMps) {
+			} else if (_speedXY > a_cfg.jogSpeedMps * effSpeedScale) {
 				const float tSpr = std::clamp(
-					(_speedXY - a_cfg.jogSpeedMps) / std::max(0.25f, a_cfg.sprintSpeedMps - a_cfg.jogSpeedMps),
+					(_speedXY - a_cfg.jogSpeedMps * effSpeedScale) /
+					std::max(0.25f, (a_cfg.sprintSpeedMps - a_cfg.jogSpeedMps) * effSpeedScale),
 					0.0f, 1.0f);
 				mocapScale = jogScale + (sprintScale - jogScale) * tSpr;
 			}
@@ -243,10 +250,14 @@ namespace OSF::Locomotion::Matching
 			// Desired world velocity (mocap-space) from hysteresis-filtered input + camera yaw.
 			float targetClipSpeed = 0.0f;
 			if (isMoving) {
-				const float maxClipSpd = a_isCrouching ? a_cfg.crouchClipSpeedMps :
-				                         (effSprint ? a_cfg.sprintClipSpeedMps :
-				                         (a_walkMode ? a_cfg.walkClipSpeedMps : a_cfg.jogClipSpeedMps));
-				targetClipSpeed = maxClipSpd * mag;
+				if (a_desiredPhysSpeedMps >= 0.0f && std::isfinite(a_desiredPhysSpeedMps)) {
+					targetClipSpeed = a_desiredPhysSpeedMps * mocapScale;
+				} else {
+					const float maxClipSpd = a_isCrouching ? a_cfg.crouchClipSpeedMps :
+					                         (effSprint ? a_cfg.sprintClipSpeedMps :
+					                         (a_walkMode ? a_cfg.walkClipSpeedMps : a_cfg.jogClipSpeedMps));
+					targetClipSpeed = maxClipSpd * mag;
+				}
 			}
 			const float cosC = std::cos(a_camYawRad);
 			const float sinC = std::sin(a_camYawRad);
@@ -389,6 +400,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.smoothedSpeedXY = curClipSpeed;
 			a_ioQuery.actualSpeedXY = _speedXY;
 			a_ioQuery.desiredSpeedXY = targetClipSpeed;
+			a_ioQuery.speedScale = effSpeedScale;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = sustainedCut90;
 			a_ioQuery.sprintHeld = effSprint;
@@ -770,6 +782,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.smoothedSpeedXY = curClipSpeed;
 			a_ioQuery.actualSpeedXY = _speedXY;
 			a_ioQuery.desiredSpeedXY = targetClipSpeed;
+			a_ioQuery.speedScale = 1.0f;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = false;
 			a_ioQuery.sprintHeld = effSprint;

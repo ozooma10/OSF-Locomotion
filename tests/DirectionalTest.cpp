@@ -1,5 +1,6 @@
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
+#include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/CameraFraming.h"
 #include "Movement/CameraSpring.h"
@@ -95,7 +96,9 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 		constexpr float dt = 1.0f / 60.0f;
-		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		smoothCam.enableCrouchOffset = true;
+		smoothCam.enableWallEaseOut = true;
 
 		CameraSpringController cs;
 		// 1. Standing still while orbiting camera 360 deg at 3m radius -> ZERO mouse orbit lag!
@@ -692,11 +695,18 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 
-		// 1. Default shipped assets/OSF Locomotion.ini loads Smooth (UE5) preset with F8 toggle!
+		// 1. Default shipped assets/OSF Locomotion.ini loads Responsive preset with F8 toggle!
 		FeelProfile shipped{};
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped assets/OSF Locomotion.ini");
-		Check(shipped.preset == FeelPreset::kSmooth, "Shipped INI defaults to Smooth (UE5) preset");
+		Check(shipped.preset == FeelPreset::kResponsive, "Shipped INI defaults to Responsive preset");
 		Check(shipped.presetToggleVk == 0x77, "Shipped INI binds F8 (0x77) for live preset toggle");
+		Check(shipped.enableMotionMatching &&
+		      shipped.directionalMode == DirectionalMode::kAuto &&
+		      shipped.enableCombatLocomotion &&
+		      shipped.scaleWithNativeSpeed &&
+		      Near(shipped.walkSpeedMps, 1.70f, 1e-3f) &&
+		      !shipped.scannerCameraFacing,
+			"Shipped INI enables decoupled locomotion defaults with dynamic speed scaling and 1.70 m/s walk pace");
 		Check(!shipped.cameraFollow &&
 		      !shipped.cameraCrouchOffset &&
 		      !shipped.cameraWallEaseOut &&
@@ -706,8 +716,12 @@ namespace
 		      shipped.framingToggleVk == 0 &&
 		      shipped.shoulderSwapVk == 0,
 			"Shipped INI keeps all camera follow, framing, FOV, dynamic effects, and camera hotkeys disabled for now");
-		Check(shipped.mover.yawSmoothHalfLifeSec > 0.04f && shipped.blendScale > 1.25f,
+		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kSmooth);
+		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && smoothPresetCheck.blendScale > 1.25f,
 			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");
+		Check(!smoothPresetCheck.cameraFollow && !smoothPresetCheck.cameraCrouchOffset &&
+		      !smoothPresetCheck.cameraWallEaseOut && smoothPresetCheck.cameraFraming.preset == CameraFramingPreset::kOff,
+			"C++ fallback camera defaults match shipped INI (OFF) even without an INI file");
 
 		// 2. INI parsing supports Responsive preset + explicit [Tuning] overrides + comments.
 		FeelProfile custom{};
@@ -1035,7 +1049,9 @@ namespace
 
 		// 6. Combat CameraSpring modes: Strafe tighter follow (0.67x), ADS exact 0 lag with wall ease-out preserved,
 		//    and postCrouchScale=0 avoids double-crouching when GASP framing owns crouch!
-		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		smoothCam.enableCrouchOffset = true;
+		smoothCam.enableWallEaseOut = true;
 		CameraSpringController csFree, csStrafe, csAim;
 		CameraVec3 pF{ 0.0f, 0.0f, 0.0f }, pS{ 0.0f, 0.0f, 0.0f }, pA{ 0.0f, 0.0f, 0.0f };
 		float peakFree = 0.0f, peakStrafe = 0.0f, aimLagEnd = 99.0f;
@@ -1132,7 +1148,9 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 		constexpr float dt = 1.0f / 60.0f;
-		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		smoothCam.enableCrouchOffset = true;
+		smoothCam.enableWallEaseOut = true;
 		const CameraVec3 p0{ 0.0f, 0.0f, 0.0f };
 		const CameraVec3 cam0{ 0.0f, -2.20f, 1.45f };
 
@@ -1359,7 +1377,9 @@ namespace
 			"ADS corridor tuck stays conservative so player helmet never blocks crosshair");
 
 		// 5. Holstered Landing Impact Pitch Nod + SO(3) NiMatrix3 basis rotation integrity.
-		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		smoothCam.enableCrouchOffset = true;
+		smoothCam.enableWallEaseOut = true;
 		const CameraVec3 p0{ 0.0f, 0.0f, 0.0f };
 		const CameraVec3 cam0{ 0.0f, -2.20f, 1.45f };
 		CameraSpringController csL, csH;
@@ -1715,6 +1735,169 @@ namespace
 			"TrajectoryPredictor wall-honesty guard blends down when physical capsule is pinned against a wall");
 	}
 
+	void TestResponsiveTightStopsDynamicSpeedAndGamepadWalk()
+	{
+		using namespace OSF::Locomotion::Config;
+		using namespace OSF::Locomotion::Matching;
+		constexpr float dt = 1.0f / 60.0f;
+
+		const auto respProf = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
+
+		// 1. Responsive preset stops ~35-45% shorter from 4.25 m/s jog than Smooth (~0.56 m vs ~0.92 m)
+		//    so players don't overshoot terminals or doorways, both free-braking and with kStop root motion.
+		SmoothMover smResp, smSmooth, smRespRm;
+		smResp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+		smRespRm.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+		float distResp = 0.0f, distSmooth = 0.0f, distRespRm = 0.0f;
+		for (int i = 0; i < 45; ++i) {
+			const auto oR = smResp.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respProf.mover);
+			const auto oS = smSmooth.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, smoothProf.mover);
+			// Simulate Run_Stop_F flat early prefix + decay (4.2 -> 0 over 0.48s)
+			const float clipSpd = std::max(0.0f, 4.25f * (1.0f - static_cast<float>(i) / 28.0f));
+			const RootMotionDrive rmStop{ RootMotionMode::kStop, clipSpd, false, 0.0f, false };
+			const auto oRm = smRespRm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respProf.mover, false, rmStop);
+			distResp += oR.speed * dt;
+			distSmooth += oS.speed * dt;
+			distRespRm += oRm.speed * dt;
+		}
+		std::printf("  Stop distance (4.25 m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
+			distResp, distRespRm, distSmooth);
+		Check(distResp >= 0.42f && distResp <= 0.65f,
+			"Responsive jog stop lands crisply in ~0.42-0.65 m (no terminal overshoot)");
+		Check(distRespRm >= 0.42f && distRespRm <= 0.68f,
+			"Responsive root-motion-coupled jog stop stays tight (< 0.68 m)");
+		Check(distSmooth >= 0.80f && distSmooth <= 1.05f,
+			"Smooth preset preserves full UE 5.8 GASP weighted ~0.92 m stop settle");
+		Check(respProf.stopDebounceSec < smoothProf.stopDebounceSec,
+			"Responsive preset uses shorter stop debounce than Smooth");
+
+		// 2. SpeedMult normalization covers Starfield 100%-based values, Amp buffs, debuffs, freeze, and 1.0-based mods.
+		Check(Near(NormalizeSpeedMult(100.0f, 100.0f), 1.0f, 1e-4f), "SpeedMult 100 -> 1.0x");
+		Check(Near(NormalizeSpeedMult(135.0f, 100.0f), 1.35f, 1e-4f), "SpeedMult 135 (Amp) -> 1.35x");
+		Check(Near(NormalizeSpeedMult(50.0f, 100.0f), 0.50f, 1e-4f), "SpeedMult 50 (slowed) -> 0.50x");
+		Check(Near(NormalizeSpeedMult(0.0f, 100.0f), 0.0f, 1e-4f), "SpeedMult 0 (frozen) -> 0.0x");
+		Check(Near(NormalizeSpeedMult(1.25f, 1.0f), 1.25f, 1e-4f), "1.0-based SpeedMult 1.25 -> 1.25x");
+
+		// 3. Gamepad analog walk plateau + hysteresis (ZERO double-scaling & ZERO gait cliff!)
+		GaitSpeedResolver gr;
+		const auto halfTilt = gr.Resolve({
+			.inputMag = 0.50f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 2.10f, .speedScale = 1.0f
+		});
+		Check(halfTilt.walkMode && halfTilt.targetSpeedMps > 1.30f && halfTilt.targetSpeedMps < 1.55f,
+			"Gamepad 50% stick stays in Walk mode with natural ~1.4 m/s pace (no double-scaling to 0.85 m/s)");
+
+		const auto highWalk = gr.Resolve({
+			.inputMag = 0.68f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 3.10f, .speedScale = 1.0f
+		});
+		Check(highWalk.walkMode && highWalk.targetSpeedMps > 1.55f && highWalk.targetSpeedMps <= 1.71f,
+			"Gamepad 68% stick stays smoothly inside generous Walk plateau up to 0.72 threshold");
+
+		const auto enterJog = gr.Resolve({
+			.inputMag = 0.74f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 3.50f, .speedScale = 1.0f
+		});
+		Check(!enterJog.walkMode && enterJog.targetSpeedMps > 2.40f && enterJog.targetSpeedMps < 3.00f,
+			"Gamepad 74% stick enters Jog smoothly without a 2.5x jump");
+
+		// Dip back to 0.64 -> hysteresis holds Jog without flickering back to Walk!
+		const auto hystHold = gr.Resolve({
+			.inputMag = 0.64f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 2.60f, .speedScale = 1.0f
+		});
+		Check(!hystHold.walkMode, "Gamepad hysteresis holds Jog at 64% stick (no walk/jog flicker)");
+
+		// Drop below 0.58 -> returns cleanly to Walk!
+		const auto backToWalk = gr.Resolve({
+			.inputMag = 0.55f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 2.20f, .speedScale = 1.0f
+		});
+		Check(backToWalk.walkMode, "Gamepad drops cleanly back to Walk below 58% stick");
+
+		// Over-encumbered gamepad full stick (vanillaOutSpeed capped to ~1.5 m/s) stays Walk!
+		const auto encumberedPad = gr.Resolve({
+			.inputMag = 1.0f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 1.55f, .speedScale = 1.0f
+		});
+		Check(encumberedPad.walkMode && Near(encumberedPad.targetSpeedMps, 1.70f, 0.05f),
+			"Over-encumbered full stick honors Starfield walk cap cleanly");
+
+		// 4. Keyboard dynamic SpeedMult scaling: Amp (+35%) & slowed (50%) classify walk vs jog accurately
+		//    and SmoothMover + TrajectoryPredictor + MotionMatcher stay in Run gait (never false Sprint_Stop!).
+		const auto ampJogKb = gr.Resolve({
+			.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 6.50f, .speedScale = 1.35f
+		});
+		Check(!ampJogKb.walkMode && Near(ampJogKb.targetSpeedMps, 4.25f * 1.35f, 0.02f),
+			"Amp (+35%) keyboard jog scales SmoothMover target to 5.74 m/s");
+
+		const auto slowedJogKb = gr.Resolve({
+			.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 2.25f, .speedScale = 0.50f
+		});
+		Check(!slowedJogKb.walkMode && Near(slowedJogKb.targetSpeedMps, 4.25f * 0.50f, 0.02f),
+			"Slowed (50% SpeedMult) keyboard jog is NOT misclassified as walk or double-slowed");
+
+		const auto lockedMove = gr.Resolve({
+			.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false, .sneaking = false,
+			.holstered = true, .vanillaOutSpeed = 0.0f, .speedScale = 1.0f
+		});
+		Check(lockedMove.movementLocked && Near(lockedMove.targetSpeedMps, 0.0f, 1e-4f),
+			"Explicit vanillaOutSpeed==0 movement lock zeroes target speed cleanly");
+
+		// Verify SmoothMover reaches 5.74 m/s on Amp and TrajectoryPredictor normalizes mocap speed to ~3.75 m/s!
+		SmoothMover smAmp;
+		TrajectoryPredictor tpAmp;
+		QueryFeatures qAmp{};
+		float yAmp = 0.0f;
+		double tAmp = 0.0;
+		for (int i = 0; i < 60; ++i) {
+			const auto out = smAmp.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, respProf.mover, false, {}, 1.35f, ampJogKb.targetSpeedMps);
+			tAmp += dt;
+			yAmp += out.velY * dt;
+			tpAmp.UpdateHistory(tAmp, 0.0f, yAmp, 0.0f, 0.0f, 0.0f, 1.0f, false, false, qAmp,
+				respProf.trajectory, false, false, 0.0f, true, out.velX, out.velY, 1.35f, ampJogKb.targetSpeedMps);
+		}
+		Check(smAmp.Speed() > 5.50f && smAmp.Speed() <= 5.76f,
+			"SmoothMover reaches 5.74 m/s jog speed under Amp (+35% SpeedMult)");
+		Check(Near(qAmp.speedScale, 1.35f, 1e-3f) && qAmp.smoothedSpeedXY > 3.55f && qAmp.smoothedSpeedXY < 3.90f,
+			"TrajectoryPredictor keeps Amp jog in exact Run mocap space (~3.75 m/s) while actualSpeedXY=5.74 m/s");
+
+		// Verify MotionMatcher stop eligibility normalizes Amp jog (5.74 m/s / 1.35 = 4.25 m/s) into RunStop, NOT SprintStop!
+		ClipEntry runStopClip{};
+		runStopClip.isStop = true;
+		runStopClip.gait = ClipGait::kRunStop;
+		ClipEntry sprintStopClip{};
+		sprintStopClip.isStop = true;
+		sprintStopClip.gait = ClipGait::kSprint;
+		QueryFeatures qAmpStop{};
+		qAmpStop.actualSpeedXY = 5.65f;
+		qAmpStop.speedScale = 1.35f;
+		qAmpStop.desiredSpeedXY = 0.0f;
+		qAmpStop.isMoving = false;
+		const auto qAmpStopCtx = MotionMatcher::QueryEvalContext::Build(qAmpStop);
+		Check(MotionMatcher::IsClipAllowedForQueryCtx(runStopClip, qAmpStop, qAmpStopCtx, false, 0),
+			"Amp jog release (5.65 m/s @ 1.35x) selects Run_Stop_F");
+		Check(!MotionMatcher::IsClipAllowedForQueryCtx(sprintStopClip, qAmpStop, qAmpStopCtx, false, 0),
+			"Amp jog release (5.65 m/s @ 1.35x) does NOT falsely trigger Sprint_Stop_F");
+
+		// 5. DirectionalMode Stride coexistence & Hand Scanner gate.
+		Check(ResolveDirectionalEnabled(DirectionalMode::kAuto, false), "DirectionalMode=Auto active when Stride absent");
+		Check(!ResolveDirectionalEnabled(DirectionalMode::kAuto, true), "DirectionalMode=Auto yields when Stride present");
+		Check(ResolveDirectionalEnabled(DirectionalMode::kEnabled, true), "DirectionalMode=On forces active even with Stride");
+		Check(!ResolveDirectionalEnabled(DirectionalMode::kDisabled, false), "DirectionalMode=Off disables directional independently");
+
+		const auto scanGate = EvaluateDirectionalGate({
+			.enabled = true, .inThirdPersonState = true, .holstered = true,
+			.paused = false, .osfScenePlaying = false, .scannerForcesCameraFacing = true
+		});
+		Check(!scanGate.active && !scanGate.wantsScreenSpaceSetting,
+			"Optional scannerCameraFacing reverts to camera-facing cleanly when Hand Scanner is open");
+	}
+
 	void TestControlMapBindingsAndGamepadSeparation()
 	{
 		using namespace OSF::Locomotion::Input;
@@ -1785,6 +1968,7 @@ int main()
 	TestTactileAerialCameraFeelAndBlinkGlide();
 	TestDynamicAAACameraChoreography();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
+	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");

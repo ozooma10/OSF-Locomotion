@@ -56,30 +56,29 @@ namespace
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | CameraFollow={} (crouch={}, wallEase={} pull={:.1f}, W0={:.0f}/{:.0f}/{:.0f}) | CameraFraming={} (dyn={}, fov={} {:.0f}/{:.0f}d, vk={:#x}) | FootstepBridge={} (vk={:#x})",
+			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} DirMode={} Combat={} SpeedScale={} Walk={:.2f}m/s ScannerCam={} | CameraFollow={} (crouch={}, wallEase={}) | CameraFraming={} (dyn={}, fov={}) | FootstepBridge={}",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
+				feel.stopDebounceSec * 1000.0f,
 				feel.mover.yawSmoothHalfLifeSec * 1000.0f,
 				feel.mover.jogTurnRateRadS * 57.29578f,
 				feel.mover.lateralFrictionRate,
 				feel.blendScale,
 				feel.presetToggleVk,
+				feel.enableMotionMatching ? "ON" : "OFF",
+				OSF::Locomotion::Config::FeelProfile::DirectionalModeName(feel.directionalMode),
+				feel.enableCombatLocomotion ? "ON" : "OFF",
+				feel.scaleWithNativeSpeed ? "ON" : "OFF",
+				feel.walkSpeedMps,
+				feel.scannerCameraFacing ? "ON" : "OFF",
 				feel.cameraFollow ? "ON" : "OFF",
 				feel.cameraCrouchOffset ? "ON" : "OFF",
 				feel.cameraWallEaseOut ? "ON" : "OFF",
-				feel.camera.wallPullDampingFactor,
-				feel.camera.forwardDampingFactor,
-				feel.camera.lateralDampingFactor,
-				feel.camera.verticalDampingFactor,
 				OSF::Locomotion::Movement::CameraFramingController::PresetName(feel.cameraFraming.preset),
 				feel.cameraFraming.enableDynamicFraming ? "ON" : "OFF",
 				feel.cameraFraming.overrideFov ? "ON" : "OFF",
-				feel.cameraFraming.worldFovDeg,
-				feel.cameraFraming.aimFovDeg,
-				feel.framingToggleVk,
-				feel.footstepAudioBridge ? "ON" : "OFF",
-				feel.footstepToggleVk);
+				feel.footstepAudioBridge ? "ON" : "OFF");
 
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
@@ -112,12 +111,12 @@ namespace
 				auto& driver = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton();
 				const bool enable = !driver.IsEnabled();
 				driver.SetEnabled(enable);
-				OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetEnabled(enable);
+				OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetMasterToggle(enable);
 
-				REX::INFO("[Locomotion] Motion Matching and Built-in 360 {}", enable ? "ENABLED" : "DISABLED");
+				REX::INFO("[Locomotion] Master toggle {}", enable ? "ENABLED" : "DISABLED");
 				OSF::Locomotion::State::InterOp::ShowHudNotice(enable ?
-					"OSF Locomotion: Motion Matching + 360 ON (F6)" :
-					"OSF Locomotion: Motion Matching + 360 OFF (F6)");
+					"OSF Locomotion: ON (F6)" :
+					"OSF Locomotion: OFF (F6)");
 			});
 			input.SetToggleRecordCallback([]() {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
