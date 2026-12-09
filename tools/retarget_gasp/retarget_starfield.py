@@ -583,11 +583,11 @@ def retarget_clip(
     # (Starfield's pelvis->thigh drop is 11.7 cm vs UEFN's 2.6 cm).
     ue_hip_drop = ue_w("pelvis")[2] - 0.5 * (ue_w("thigh_l")[2] + ue_w("thigh_r")[2])
     sf_hip_drop = sf_w("COM")[2] - 0.5 * (sf_w("L_Thigh")[2] + sf_w("R_Thigh")[2])
-    # Stance-width blend (65% toward UEFN's narrow athletic stance removes the +8.3 cm wide-hip waddle
-    # while retaining 35% of Starfield's wider pelvis clearance for bulky spacesuits).
+    # Stance-width blend (85% toward UEFN's narrow athletic stance matches UE 5.8 GASP's foot placement
+    # within ~1 cm while retaining 15% of Starfield's wider pelvis clearance for spacesuit boots).
     ue_hip_half_x = 0.5 * abs(ue_w("thigh_r")[0] - ue_w("thigh_l")[0])
     sf_hip_half_x = 0.5 * abs(sf_w("R_Thigh")[0] - sf_w("L_Thigh")[0])
-    stance_extra_half_x = max(0.0, sf_hip_half_x - ue_hip_half_x * leg_scale) * (1.0 - 0.65)
+    stance_extra_half_x = max(0.0, sf_hip_half_x - ue_hip_half_x * leg_scale) * (1.0 - 0.85)
 
     # 2. Compute per-bone bind-pose alignment quaternion Q_{T->S}.
     align_q: Dict[str, Quat] = {}

@@ -1190,9 +1190,9 @@ namespace OSF::Locomotion::Animation
 
 			const bool curValid = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size());
 			const Matching::ClipEntry* curClipPtr = curValid ? &db.clips[static_cast<std::size_t>(currentClip)] : nullptr;
-			const bool curIsStandIdleLoop = curClipPtr && !curClipPtr->isCrouch &&
-			                                (curClipPtr->gait == Matching::ClipGait::kIdle) &&
-			                                curClipPtr->isLoop && !curClipPtr->isIdleBreak;
+			const bool curIsIdleLoop = curClipPtr &&
+			                           (curClipPtr->gait == Matching::ClipGait::kIdle) &&
+			                           curClipPtr->isLoop && !curClipPtr->isIdleBreak;
 			const bool curIsIdleBreak = curClipPtr && curClipPtr->isIdleBreak;
 			const bool curIsStanceTrans = curClipPtr && curClipPtr->isStanceTransition;
 			const bool curIsIdleOrStand = curClipPtr &&
@@ -1477,7 +1477,8 @@ namespace OSF::Locomotion::Animation
 
 				if (!a_combatMode && !entering && !switchedClip) {
 					std::int32_t breakClip = -1;
-					if (idleBreak.Tick(curIsStandIdleLoop, hasMoveIntent, a_query.actualSpeedXY, a_dt, breakClip)) {
+					const bool curCrouchIdle = curClipPtr && curClipPtr->isCrouch;
+					if (idleBreak.Tick(curIsIdleLoop, hasMoveIntent, a_query.actualSpeedXY, a_dt, breakClip, {}, curCrouchIdle)) {
 						currentClip = breakClip;
 						localTimeSec = 0.0f;
 						lastSwitchSec = a_ctx.nowSec;
@@ -1841,7 +1842,9 @@ namespace OSF::Locomotion::Animation
 				mode = DriveMode::kActive;
 				inertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
 			} else {
-				if (switchedClip && (forceImmediateSwitch || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn)) {
+				if (switchedClip && (forceImmediateSwitch || activeClip.isTurn || activeClip.isPivot ||
+				                     activeClip.isBoxCut || activeClip.isStandTurn ||
+				                     activeClip.gait == Matching::ClipGait::kIdle)) {
 					footLock.SoftReleasePins();
 				}
 				if (inertializer.IsActive()) {
@@ -2155,7 +2158,11 @@ namespace OSF::Locomotion::Animation
 				const bool turningInPlace = activeClip.isStandTurn ||
 				                            (!a_combatMode && !a_sampled.hasMoveInput && a_query.actualSpeedXY < 0.30f &&
 				                             std::abs(a_query.headingYawRateCw) >= 0.55f);
-				if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace) {
+				const bool idleSettlingOrStill = isIdleClip &&
+				                                 (blendStack.ActiveCount() > 1u || stackInertializer.IsActive() ||
+				                                  a_query.actualSpeedXY < 0.08f);
+				if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace ||
+				    inertializer.IsActive() || idleSettlingOrStill) {
 					ikCfg.lockStrength = 0.0f;
 				} else if (a_airStep.isLandingPose) {
 					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
@@ -2580,8 +2587,9 @@ namespace OSF::Locomotion::Animation
 		for (const auto& c : hDb.clips) {
 			if (c.isArcLoop) ++arcLoopCount;
 		}
-		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks, {} jump/fall/land, {} curved arcs], {} frames, {} joints)",
+		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks ({} stand + {} crouch), {} jump/fall/land, {} curved arcs], {} frames, {} joints)",
 			a_mmdbPath.string(), hDb.clips.size(), _impl->idleBreak.BreakClipCount(),
+			_impl->idleBreak.StandBreakClipCount(), _impl->idleBreak.CrouchBreakClipCount(),
 			_impl->holsteredBank.airborne.JumpClipCount(),
 			arcLoopCount, hDb.frames.size(), numJoints);
 		return true;

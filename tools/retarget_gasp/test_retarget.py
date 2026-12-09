@@ -148,22 +148,32 @@ class GaspIntegrationTests(unittest.TestCase):
         sf_parents = [b.parent for b in sf.bones]
 
         raw = load_gasp_clip(VAULT / "Animations" / "Idle" / "M_Relaxed_Stand_Idle_Loop.uasset", sk)
-        ret = retarget_clip(raw, sk, sf, is_loop=True)
+        ret = retarget_clip(raw, sk, sf, is_loop=True, apply_gaze_leveling=False)
+
+        # Tightened 85% UEFN stance blend keeps Idle foot width within ~1.5 cm of UE5's scaled 30.9 cm stance.
+        f0 = ret.features[0]
+        idle_foot_width = f0.r_foot_local[0] - f0.l_foot_local[0]
+        self.assertGreater(idle_foot_width, 0.305)
+        self.assertLess(idle_foot_width, 0.325)
 
         l_el_i = sf.name_to_idx["L_Forearm"]
         r_el_i = sf.name_to_idx["R_Forearm"]
         l_wr_i = sf.name_to_idx["L_Wrist"]
         r_wr_i = sf.name_to_idx["R_Wrist"]
         l_sh_i = sf.name_to_idx["L_Biceps"]
+        hd_i = sf.name_to_idx["C_Head"]
 
         el_spans = []
         wr_spans = []
         l_el_xs = []
+        head_pitches = []
         for f in range(ret.num_frames):
-            wpos, _ = compute_fk(sf_parents, ret.sf_local_pos[f], ret.sf_local_rot[f])
+            wpos, wrot = compute_fk(sf_parents, ret.sf_local_pos[f], ret.sf_local_rot[f])
             el_spans.append(wpos[r_el_i][0] - wpos[l_el_i][0])
             wr_spans.append(wpos[r_wr_i][0] - wpos[l_wr_i][0])
             l_el_xs.append(wpos[l_el_i][0] - wpos[l_sh_i][0])
+            hfwd = q_rot(wrot[hd_i], (0.0, 1.0, 0.0))
+            head_pitches.append(math.degrees(math.atan2(hfwd[2], math.hypot(hfwd[0], hfwd[1]))))
 
         # Clothing baseline: elbows (>= 44 cm) and wrists (51..56 cm) clear clothing cleanly
         # without jutting outward; spacesuits receive additional runtime abduction clearance.
@@ -172,6 +182,8 @@ class GaspIntegrationTests(unittest.TestCase):
         self.assertLess(max(wr_spans), 0.56)
         # Tapered shoulder clearance preserves Idle's organic lateral arm breathing sway (not pinned).
         self.assertGreater(max(l_el_xs) - min(l_el_xs), 0.015)
+        # Un-damped standing idle preserves UE5's full ~10.5 deg authored head nod motion.
+        self.assertGreater(max(head_pitches) - min(head_pitches), 9.0)
 
     def test_pose_lean_mesh_space_deltas_and_mmlp(self) -> None:
         sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")

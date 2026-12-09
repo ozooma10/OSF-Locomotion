@@ -1,8 +1,9 @@
 #pragma once
 
 // Engine-free UE 5.8 GASP-style Idle Break scheduler.
-// Plays subtle non-repeating Stand_Idle_Break clips on a randomized stationary cooldown
-// while standing in Stand_Idle_Loop, with zero motion-matching search overhead and
+// Plays non-repeating Stand_Idle_Break & Crouch_Idle_Break clips on a randomized stationary
+// cooldown (calibrated to UE 5.8 Mover ABP's 3.0 s Idle Loop -> Idle Break threshold) while
+// standing or crouching in an Idle_Loop, with zero motion-matching search overhead and
 // instant frame-0 cancellation on movement or gameplay interrupts.
 
 #include "Matching/MotionDatabase.h"
@@ -19,21 +20,30 @@ namespace OSF::Locomotion::Matching
 	public:
 		struct Config
 		{
-			float minIntervalSec = 6.0f;   // minimum steady idle time before next break
-			float maxIntervalSec = 12.0f;  // maximum steady idle time before next break
+			float minIntervalSec = 3.0f;   // UE 5.8 GASP Mover ABP Idle Loop -> Idle Break threshold (3.0 s)
+			float maxIntervalSec = 5.5f;   // gentle randomized ceiling so consecutive breaks feel organic
 			float maxIdleSpeedMps = 0.12f; // speed ceiling to consider character stationary
 		};
 
 		void Configure(const MotionDatabase& a_db, std::uint32_t a_seed = 0x5A17E3C1u)
 		{
-			_breakClips.clear();
-			_bag.clear();
+			_standBreakClips.clear();
+			_crouchBreakClips.clear();
+			_standBag.clear();
+			_crouchBag.clear();
+			_lastPlayedStandClip = -1;
+			_lastPlayedCrouchClip = -1;
 			_lastPlayedClip = -1;
+			_lastTickCrouching = false;
 			_rngState = (a_seed != 0u) ? a_seed : 0x5A17E3C1u;
 
 			for (std::size_t i = 0; i < a_db.clips.size(); ++i) {
 				if (a_db.clips[i].isIdleBreak) {
-					_breakClips.push_back(static_cast<std::int32_t>(i));
+					if (a_db.clips[i].isCrouch) {
+						_crouchBreakClips.push_back(static_cast<std::int32_t>(i));
+					} else {
+						_standBreakClips.push_back(static_cast<std::int32_t>(i));
+					}
 				}
 			}
 			Reset();
@@ -50,20 +60,27 @@ namespace OSF::Locomotion::Matching
 			_nextIntervalSec = RollInterval(a_cfg);
 		}
 
-		// Advances the stationary idle timer. Returns true and outputs the chosen break clip
-		// index when an idle break should start from frame 0.
+		// Advances the stationary idle timer for the active stance (standing or crouching).
+		// Returns true and outputs the chosen break clip index when an idle break should start from frame 0.
 		bool Tick(
 			bool          a_inIdleLoop,
 			bool          a_hasMoveInput,
 			float         a_actualSpeedXY,
 			float         a_dt,
 			std::int32_t& a_outBreakClip,
-			const Config& a_cfg = {})
+			const Config& a_cfg = {},
+			bool          a_isCrouching = false)
 		{
 			a_outBreakClip = -1;
-			if (_breakClips.empty() || !a_inIdleLoop || a_hasMoveInput || a_actualSpeedXY > a_cfg.maxIdleSpeedMps) {
+			const auto& pool = a_isCrouching ? _crouchBreakClips : _standBreakClips;
+			if (pool.empty() || !a_inIdleLoop || a_hasMoveInput || a_actualSpeedXY > a_cfg.maxIdleSpeedMps) {
 				_idleElapsedSec = 0.0f;
+				_lastTickCrouching = a_isCrouching;
 				return false;
+			}
+			if (a_isCrouching != _lastTickCrouching) {
+				_idleElapsedSec = 0.0f;
+				_lastTickCrouching = a_isCrouching;
 			}
 
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -72,13 +89,18 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 
-			a_outBreakClip = PickNextClip();
+			a_outBreakClip = a_isCrouching
+				? PickNextClip(_crouchBreakClips, _crouchBag, _lastPlayedCrouchClip)
+				: PickNextClip(_standBreakClips, _standBag, _lastPlayedStandClip);
+			_lastPlayedClip = a_outBreakClip;
 			_idleElapsedSec = 0.0f;
 			_nextIntervalSec = RollInterval(a_cfg);
 			return a_outBreakClip >= 0;
 		}
 
-		[[nodiscard]] std::size_t BreakClipCount() const noexcept { return _breakClips.size(); }
+		[[nodiscard]] std::size_t BreakClipCount() const noexcept { return _standBreakClips.size() + _crouchBreakClips.size(); }
+		[[nodiscard]] std::size_t StandBreakClipCount() const noexcept { return _standBreakClips.size(); }
+		[[nodiscard]] std::size_t CrouchBreakClipCount() const noexcept { return _crouchBreakClips.size(); }
 		[[nodiscard]] float IdleElapsedSec() const noexcept { return _idleElapsedSec; }
 		[[nodiscard]] float NextIntervalSec() const noexcept { return _nextIntervalSec; }
 		[[nodiscard]] std::int32_t LastPlayedClip() const noexcept { return _lastPlayedClip; }
@@ -106,34 +128,42 @@ namespace OSF::Locomotion::Matching
 			return lo + (hi - lo) * NextRandUnit();
 		}
 
-		std::int32_t PickNextClip()
+		std::int32_t PickNextClip(
+			const std::vector<std::int32_t>& a_pool,
+			std::vector<std::int32_t>&       a_bag,
+			std::int32_t&                    a_lastPlayed)
 		{
-			if (_breakClips.empty()) {
+			if (a_pool.empty()) {
 				return -1;
 			}
-			if (_bag.empty()) {
-				_bag = _breakClips;
+			if (a_bag.empty()) {
+				a_bag = a_pool;
 				// Fisher-Yates shuffle so every break plays once per cycle.
-				for (std::size_t i = _bag.size(); i > 1; --i) {
+				for (std::size_t i = a_bag.size(); i > 1; --i) {
 					const std::size_t j = static_cast<std::size_t>(NextRandU32()) % i;
-					std::swap(_bag[i - 1], _bag[j]);
+					std::swap(a_bag[i - 1], a_bag[j]);
 				}
 				// Avoid repeating the previous cycle's last clip back-to-back across bag boundaries.
-				if (_bag.size() > 1 && _bag.back() == _lastPlayedClip) {
-					std::swap(_bag.back(), _bag.front());
+				if (a_bag.size() > 1 && a_bag.back() == a_lastPlayed) {
+					std::swap(a_bag.back(), a_bag.front());
 				}
 			}
-			const std::int32_t chosen = _bag.back();
-			_bag.pop_back();
-			_lastPlayedClip = chosen;
+			const std::int32_t chosen = a_bag.back();
+			a_bag.pop_back();
+			a_lastPlayed = chosen;
 			return chosen;
 		}
 
-		std::vector<std::int32_t> _breakClips;
-		std::vector<std::int32_t> _bag;
+		std::vector<std::int32_t> _standBreakClips;
+		std::vector<std::int32_t> _crouchBreakClips;
+		std::vector<std::int32_t> _standBag;
+		std::vector<std::int32_t> _crouchBag;
+		std::int32_t              _lastPlayedStandClip = -1;
+		std::int32_t              _lastPlayedCrouchClip = -1;
 		std::int32_t              _lastPlayedClip = -1;
+		bool                      _lastTickCrouching = false;
 		std::uint32_t             _rngState = 0x5A17E3C1u;
 		float                     _idleElapsedSec = 0.0f;
-		float                     _nextIntervalSec = 8.0f;
+		float                     _nextIntervalSec = 4.0f;
 	};
 }

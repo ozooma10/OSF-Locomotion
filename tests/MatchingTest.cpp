@@ -171,7 +171,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 155, "MotionDatabase contains 155 holstered GASP clips (incl. 10 idle breaks + 24 crouch + 29 jump/fall/land + 12 curved arcs)");
+		Check(db.clips.size() == 162, "MotionDatabase contains 162 holstered GASP clips (incl. 12 stand + 5 crouch idle breaks + 29 jump/fall/land + 12 curved arcs)");
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
@@ -1095,11 +1095,13 @@ namespace
 				Check(sw == 0, "Sprint W+D(200ms)->W+A(100ms)->W counter-tap stays locked in Sprint_Loop_F");
 			}
 
-			// 14. UE 5.8 GASP Idle Break scheduling, matcher exclusion, & frame-0 movement interrupt:
+			// 14. UE 5.8 GASP Idle Break scheduling (Stand + Crouch), matcher exclusion, & frame-0 movement interrupt:
 			{
 				IdleBreakScheduler sched;
 				sched.Configure(db, 0x12345678u);
-				Check(sched.BreakClipCount() == 10, "IdleBreakScheduler indexes all 10 Stand_Idle_Break clips");
+				Check(sched.StandBreakClipCount() == 12, "IdleBreakScheduler indexes all 12 Stand_Idle_Break clips");
+				Check(sched.CrouchBreakClipCount() == 5, "IdleBreakScheduler indexes all 5 Crouch_Idle_Break clips");
+				Check(sched.BreakClipCount() == 17, "IdleBreakScheduler tracks 17 total Idle_Break clips");
 
 				// MotionMatcher must NEVER select an idle break clip directly during normal idle search.
 				QueryFeatures idleQ{};
@@ -1116,42 +1118,78 @@ namespace
 				}
 				Check(sched.IdleElapsedSec() == 0.0f, "Movement input resets idle-break elapsed timer");
 
-				// Stationary in Stand_Idle_Loop must cycle all 10 distinct breaks with zero back-to-back repeats.
+				// Stationary in Stand_Idle_Loop must cycle all 12 distinct stand breaks with zero back-to-back repeats
+				// at UE 5.8 GASP's brisk [3.0, 5.5]s cadence.
 				std::vector<int> seen(db.clips.size(), 0);
 				std::int32_t prevBreak = -1;
-				int distinctInFirst10 = 0;
+				int distinctInFirst12 = 0;
 				bool backToBackRepeat = false;
+				bool wrongStance = false;
 				float minFireSec = 999.0f;
 				float maxFireSec = 0.0f;
 
-				for (int cycle = 0; cycle < 25; ++cycle) {
+				for (int cycle = 0; cycle < 28; ++cycle) {
 					float waited = 0.0f;
 					bool fired = false;
-					for (int step = 0; step < 900; ++step) {
+					for (int step = 0; step < 600; ++step) {
 						waited += 1.0f / 60.0f;
-						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip)) {
+						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip, {}, /*a_isCrouching=*/false)) {
 							fired = true;
 							break;
 						}
 					}
 					Check(fired && outClip >= 0 && db.clips[static_cast<std::size_t>(outClip)].isIdleBreak,
-						"IdleBreakScheduler fires a valid Idle_Break clip within stationary cooldown");
+						"IdleBreakScheduler fires a valid Stand_Idle_Break clip within stationary cooldown");
 					if (fired && outClip >= 0) {
+						if (db.clips[static_cast<std::size_t>(outClip)].isCrouch) wrongStance = true;
 						minFireSec = std::min(minFireSec, waited);
 						maxFireSec = std::max(maxFireSec, waited);
 						if (outClip == prevBreak) backToBackRepeat = true;
 						prevBreak = outClip;
-						if (cycle < 10 && seen[static_cast<std::size_t>(outClip)] == 0) {
-							++distinctInFirst10;
+						if (cycle < 12 && seen[static_cast<std::size_t>(outClip)] == 0) {
+							++distinctInFirst12;
 						}
 						++seen[static_cast<std::size_t>(outClip)];
 					}
 				}
-				std::printf("  IdleBreaks: count=%zu, first10Distinct=%d, interval=[%.2f, %.2f]s, backToBack=%d\n",
-					sched.BreakClipCount(), distinctInFirst10, minFireSec, maxFireSec, backToBackRepeat ? 1 : 0);
-				Check(distinctInFirst10 == 10, "Shuffled bag plays all 10 distinct Idle_Break clips before repeating");
-				Check(!backToBackRepeat, "Shuffled bag never plays the same Idle_Break clip twice in a row");
-				Check(minFireSec >= 5.95f && maxFireSec <= 12.10f, "IdleBreak interval stays within [6.0, 12.0]s");
+				std::printf("  IdleBreaks (Stand): count=%zu, first12Distinct=%d, interval=[%.2f, %.2f]s, backToBack=%d\n",
+					sched.StandBreakClipCount(), distinctInFirst12, minFireSec, maxFireSec, backToBackRepeat ? 1 : 0);
+				Check(distinctInFirst12 == 12, "Shuffled bag plays all 12 distinct Stand_Idle_Break clips before repeating");
+				Check(!backToBackRepeat, "Shuffled bag never plays the same Stand_Idle_Break clip twice in a row");
+				Check(!wrongStance, "Standing idle breaks never select a Crouch_Idle_Break clip");
+				Check(minFireSec >= 2.95f && maxFireSec <= 5.60f, "IdleBreak interval stays within UE 5.8 [3.0, 5.5]s cadence");
+
+				// Stationary in Crouch_Idle_Loop must cycle all 5 distinct crouch breaks cleanly without mixing stand clips.
+				std::vector<int> seenCrouch(db.clips.size(), 0);
+				std::int32_t prevCrouchBreak = -1;
+				int distinctCrouch = 0;
+				bool crouchRepeat = false;
+				bool crouchWrongStance = false;
+				for (int cycle = 0; cycle < 12; ++cycle) {
+					bool fired = false;
+					for (int step = 0; step < 600; ++step) {
+						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip, {}, /*a_isCrouching=*/true)) {
+							fired = true;
+							break;
+						}
+					}
+					Check(fired && outClip >= 0 && db.clips[static_cast<std::size_t>(outClip)].isIdleBreak,
+						"IdleBreakScheduler fires a valid Crouch_Idle_Break clip when crouched");
+					if (fired && outClip >= 0) {
+						if (!db.clips[static_cast<std::size_t>(outClip)].isCrouch) crouchWrongStance = true;
+						if (outClip == prevCrouchBreak) crouchRepeat = true;
+						prevCrouchBreak = outClip;
+						if (cycle < 5 && seenCrouch[static_cast<std::size_t>(outClip)] == 0) {
+							++distinctCrouch;
+						}
+						++seenCrouch[static_cast<std::size_t>(outClip)];
+					}
+				}
+				std::printf("  IdleBreaks (Crouch): count=%zu, first5Distinct=%d, backToBack=%d\n",
+					sched.CrouchBreakClipCount(), distinctCrouch, crouchRepeat ? 1 : 0);
+				Check(distinctCrouch == 5, "Shuffled bag plays all 5 distinct Crouch_Idle_Break clips before repeating");
+				Check(!crouchRepeat, "Shuffled bag never plays the same Crouch_Idle_Break clip twice in a row");
+				Check(!crouchWrongStance, "Crouch idle breaks never select a Stand_Idle_Break clip");
 
 				// Holding W mid-break past micro-tap debounce (33ms >= 25ms) switches immediately out of the break clip into Run_Start_F!
 				TrajectoryPredictor tpBreak;
@@ -1177,7 +1215,7 @@ namespace
 					if (c.isCrouch) ++crouchClipCount;
 					if (c.isStanceTransition) ++stanceTransCount;
 				}
-				Check(crouchClipCount == 23, "MotionDatabase flags 23 crouch clips (incl. Stand_to_Crouch)");
+				Check(crouchClipCount == 28, "MotionDatabase flags 28 crouch clips (incl. 5 Crouch_Idle_Break + Stand_to_Crouch)");
 				Check(stanceTransCount == 2, "MotionDatabase flags Stand_to_Crouch and Crouch_to_Stand stance transitions");
 
 				// 15a. Crouched idle -> M_Neutral_Crouch_Idle_Loop (never Stand_Idle or stance transition).

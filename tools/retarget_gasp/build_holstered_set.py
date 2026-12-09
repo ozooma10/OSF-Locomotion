@@ -46,7 +46,7 @@ DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
 # and Sprint so posture, torso lean, and arm cadence stay seamlessly consistent across all transitions.
 # Runtime Stride Warping + moderate PlayRate bridge M_Relaxed's 3.75 m/s run to Starfield's 5.15 m/s jog.
 HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
-    # Idle, idle breaks (spacesuit-safe v01..v10), & turn-in-place
+    # Idle, idle breaks (spacesuit-safe v01..v12), & turn-in-place
     ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", True),
     ("Idle/M_Relaxed_Stand_Idle_Break_v01.uasset", False),
     ("Idle/M_Relaxed_Stand_Idle_Break_v02.uasset", False),
@@ -58,6 +58,8 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Idle/M_Relaxed_Stand_Idle_Break_v08.uasset", False),
     ("Idle/M_Relaxed_Stand_Idle_Break_v09.uasset", False),
     ("Idle/M_Relaxed_Stand_Idle_Break_v10.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v11.uasset", False),
+    ("Idle/M_Relaxed_Stand_Idle_Break_v12.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_090_L.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_090_R.uasset", False),
     ("Idle/M_Relaxed_Stand_Turn_180_L.uasset", False),
@@ -148,8 +150,13 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Run/M_Relaxed_Run_Slope_up_Loop_F.uasset", True),
     ("Run/M_Relaxed_Run_Slope_down_Loop_F.uasset", True),
 
-    # Crouch / Sneak Locomotion (Idle + Stand<->Crouch Transitions + Forward Loop/Starts/Stops/Turns)
+    # Crouch / Sneak Locomotion (Idle + 5 Crouch Idle Breaks + Stand<->Crouch Transitions + Forward Loop/Starts/Stops/Turns)
     ("Idle/M_Neutral_Crouch_Idle_Loop.uasset", True),
+    ("Idle/M_Neutral_Crouch_Idle_Break_v01.uasset", False),
+    ("Idle/M_Neutral_Crouch_Idle_Break_v02.uasset", False),
+    ("Idle/M_Neutral_Crouch_Idle_Break_v03.uasset", False),
+    ("Idle/M_Neutral_Crouch_Idle_Break_v04.uasset", False),
+    ("Idle/M_Neutral_Crouch_Idle_Break_v05.uasset", False),
     ("Crouch/M_Relaxed_Transition_Stand_to_Crouch.uasset", False),
     ("Crouch/M_Relaxed_Transition_Crouch_to_Stand.uasset", False),
     ("Crouch/M_Relaxed_Crouch_Loop_F.uasset", True),
@@ -350,7 +357,10 @@ def main() -> int:
             print(f"WARN: missing {src}, skipping", file=sys.stderr)
             continue
         raw = load_gasp_clip(src, uefn_sk)
-        ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)
+        # Preserve 100% of UE 5.8 GASP's authored upright standing idle head nods & look-down break gestures
+        # (horizon gaze-leveling is only needed to counter forward torso lean on moving/crouch clips).
+        is_stand_idle = ("Stand_Idle_" in rel_path)
+        ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop, apply_gaze_leveling=not is_stand_idle)
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, args.out / glb_rel)

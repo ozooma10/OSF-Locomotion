@@ -627,7 +627,10 @@ namespace
 					evalUpperFk(p, cUp, hFwd, hUp);
 					const float dYawDeg = warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
 					const float dPitchDeg = std::abs(std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
-					const float dRollDeg = std::abs(hUp.x - baseHeadUp.x) * 57.29578f;
+					const float hYaw = std::atan2(hFwd.x, hFwd.y);
+					const float baseRollRad = std::asin(std::clamp(baseHeadUp.x * std::cos(baseHeadYaw) - baseHeadUp.y * std::sin(baseHeadYaw), -1.0f, 1.0f));
+					const float curRollRad = std::asin(std::clamp(hUp.x * std::cos(hYaw) - hUp.y * std::sin(hYaw), -1.0f, 1.0f));
+					const float dRollDeg = std::abs(curRollRad - baseRollRad) * 57.29578f;
 					std::printf("  Idle glance (+60d cam): head dYaw=%+.1f deg, dPitch=%.2f deg, dRoll=%.2f deg\n",
 						dYawDeg, dPitchDeg, dRollDeg);
 					Check(dYawDeg > 20.0f && dYawDeg < 32.0f, "Idle glance turns C_Head horizontally RIGHT (+yaw)");
@@ -1533,6 +1536,89 @@ namespace
 					std::printf("  OffsetRootBone cruise curve-lag: steady=%.1fd -> straight=%.2fd\n", curveLagDeg, settledDeg);
 					Check(curveLagDeg > 4.0f && curveLagDeg < 16.0f && settledDeg < 0.5f,
 						"OffsetRootBone cruise curve-lag glides 5-15 deg into turns and settles cleanly to 0 straight");
+
+					// 4. Idle entry & Stop->Idle FootLockIK regression test:
+					//    (a) Entering Idle via Inertializer from an offset vanilla Starfield pose (-14 cm Y)
+					//        with lockStrength=0 must NOT weld both feet to vanilla coordinates; feet settle
+					//        within 1 mm of exact GASP Idle stance while TerrainProbe stair IK stays 100% active!
+					//    (b) Switching from an active Stop_F world pin (+9 cm foot offset) into Idle with
+					//        SoftReleasePins() + lockStrength=0 decays smoothly to exact GASP Idle feet with
+					//        zero single-frame teleport.
+					{
+						const LegFkSnapshot gaspIdleL = ComputeLegFk(basePose, left);
+						const LegFkSnapshot gaspIdleR = ComputeLegFk(basePose, right);
+
+						// (a) Vanilla -> GASP entry inertialization + uneven stair terrain at lockStrength=0:
+						auto vanillaPose = basePose;
+						vanillaPose[left.com].pos[1] -= 0.14f;  // Starfield vanilla COM -14 cm behind GASP
+						vanillaPose[left.com].pos[2] -= 0.05f;
+						Inertializer idleInert;
+						idleInert.Resize(basePose.size());
+						idleInert.SeedDisplayed(vanillaPose);
+						idleInert.TriggerTransition(basePose, 0.22f);
+
+						FootLockController ctrlIdleEntry;
+						FootLockController::Config idleCfg{};
+						idleCfg.lockStrength = 0.0f;
+						TerrainInput flat{};
+						Transform awIdle{};
+						std::vector<InertialPoseJoint> disp;
+						for (int s = 0; s < 40; ++s) {
+							idleInert.Update(basePose, dt, disp, false);
+							(void)ctrlIdleEntry.Apply(disp, left, right, awIdle, 1.0f, 1.0f, 0.0f, 0.0f, dt, idleCfg, { 0.0f, 1.0f, 0.0f }, flat);
+						}
+						const LegFkSnapshot settledL = ComputeLegFk(disp, left);
+						const LegFkSnapshot settledR = ComputeLegFk(disp, right);
+						const float idleErrL = LengthXY(settledL.footPos - gaspIdleL.footPos);
+						const float idleErrR = LengthXY(settledR.footPos - gaspIdleR.footPos);
+						std::printf("  Idle entry from -14cm vanilla pose: final foot err L=%.2f mm, R=%.2f mm\n",
+							idleErrL * 1000.0f, idleErrR * 1000.0f);
+						Check(idleErrL < 0.001f && idleErrR < 0.001f,
+							"Idle entry with lockStrength=0 settles cleanly to exact GASP feet (never welded to vanilla stance)");
+
+						// Verify TerrainProbe stair drop still works at lockStrength=0 during settled Idle!
+						TerrainInput stairIdle{};
+						stairIdle.left = { true, +0.02f, { 0.0f, 0.0f, 1.0f } };
+						stairIdle.right = { true, -0.18f, { 0.0f, 0.0f, 1.0f } };
+						FootLockController::DebugState dbgStairIdle{};
+						for (int s = 0; s < 30; ++s) {
+							disp = basePose;
+							dbgStairIdle = ctrlIdleEntry.Apply(disp, left, right, awIdle, 1.0f, 1.0f, 0.0f, 0.0f, dt, idleCfg, { 0.0f, 1.0f, 0.0f }, stairIdle);
+						}
+						const LegFkSnapshot stairR = ComputeLegFk(disp, right);
+						Check(dbgStairIdle.pelvisDrop > 0.14f && std::abs(stairR.footPos.z - (gaspIdleR.footPos.z - 0.18f)) < 0.004f,
+							"Settled Idle with lockStrength=0 preserves full TerrainProbe stair pelvis drop & foot Z");
+
+						// (b) Stop_F -> Idle_Loop pin release continuity (9 cm offset stop pin -> exact GASP Idle):
+						FootLockController ctrlStopIdle;
+						Transform awStop{};
+						auto stopPose = basePose;
+						// Shift COM +9 cm forward during Stop_F so both feet acquire a +9 cm world pin.
+						stopPose[left.com].pos[1] += 0.09f;
+						for (int s = 0; s < 6; ++s) {
+							auto p = stopPose;
+							(void)ctrlStopIdle.Apply(p, left, right, awStop, 1.0f, 1.0f, 0.15f, 0.15f, dt);
+						}
+						ctrlStopIdle.SoftReleasePins();
+						LegFkSnapshot prevRel = ComputeLegFk(stopPose, left);
+						float worstRelStep = 0.0f;
+						LegFkSnapshot finalRelL{}, finalRelR{};
+						for (int s = 0; s < 30; ++s) {
+							auto p = basePose;
+							(void)ctrlStopIdle.Apply(p, left, right, awStop, 1.0f, 1.0f, 0.0f, 0.0f, dt, idleCfg);
+							finalRelL = ComputeLegFk(p, left);
+							finalRelR = ComputeLegFk(p, right);
+							worstRelStep = std::max(worstRelStep, LengthXY(finalRelL.footPos - prevRel.footPos));
+							prevRel = finalRelL;
+						}
+						const float stopIdleErrL = LengthXY(finalRelL.footPos - gaspIdleL.footPos);
+						const float stopIdleErrR = LengthXY(finalRelR.footPos - gaspIdleR.footPos);
+						std::printf("  Stop->Idle pin release (9cm offset): max1fStep=%.2f cm, finalErr=(%.2f, %.2f) mm\n",
+							worstRelStep * 100.0f, stopIdleErrL * 1000.0f, stopIdleErrR * 1000.0f);
+						Check(worstRelStep < 0.030f, "Stop->Idle SoftReleasePins decays smoothly with zero single-frame foot snap");
+						Check(stopIdleErrL < 0.002f && stopIdleErrR < 0.002f,
+							"Stop->Idle settles cleanly to exact GASP Idle feet instead of retaining Stop_F pins");
+					}
 				}
 			}
 		}
