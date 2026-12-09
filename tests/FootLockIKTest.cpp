@@ -1245,6 +1245,54 @@ namespace
 					}
 					Check(llAo.AimOffsetWeight() < 0.05f, "a_aimOffsetWeight=0 yields AimOffset cleanly for external head/neck leases");
 				}
+
+				// Cascaded Head->Chest Lead-Lag: head spring reaches 50% of a +80 deg turn ~80 ms ahead of
+				// torso spring, C_Head real-FK world yaw leads C_Chest cleanly, and both converge without overshoot.
+				{
+					AdditiveLeanAndLookController llCas;
+					constexpr float dt = 1.0f / 60.0f;
+					int headHalfFrame = -1;
+					int torsoHalfFrame = -1;
+					float headYawAt100ms = 0.0f;
+					float torsoYawAt100ms = 0.0f;
+					float maxHeadYaw = 0.0f;
+					float maxTorsoYaw = 0.0f;
+					auto pAt100ms = basePose;
+					for (int s = 1; s <= 60; ++s) {
+						auto pStep = basePose;
+						llCas.UpdateAndApply(pStep, ub, 0.0f, 0.0f, 0.0f,
+							80.0f * (3.14159265f / 180.0f), 0.0f, 0.0f, false, dt,
+							{}, &leanLib, 1.0f, &aoLib, false, 1.0f);
+						const float hy = llCas.AimOffsetHeadYawDeg();
+						const float ty = llCas.AimOffsetYawDeg();
+						maxHeadYaw = std::max(maxHeadYaw, hy);
+						maxTorsoYaw = std::max(maxTorsoYaw, ty);
+						if (headHalfFrame < 0 && hy >= 40.0f) headHalfFrame = s;
+						if (torsoHalfFrame < 0 && ty >= 40.0f) torsoHalfFrame = s;
+						if (s == 6) {  // 100 ms
+							headYawAt100ms = hy;
+							torsoYawAt100ms = ty;
+							pAt100ms = pStep;
+						}
+					}
+					const float leadMs = (headHalfFrame > 0 && torsoHalfFrame > 0)
+						? static_cast<float>(torsoHalfFrame - headHalfFrame) * (1000.0f / 60.0f)
+						: 0.0f;
+					Check(headHalfFrame > 0 && torsoHalfFrame > headHalfFrame && leadMs >= 50.0f && leadMs <= 130.0f,
+						"Cascaded Head->Chest lead-lag: head crosses 50% ~80-100ms before torso");
+					Check(headYawAt100ms > torsoYawAt100ms + 15.0f,
+						"Cascaded Head->Chest lead-lag: at 100ms head leads torso by > 15 deg");
+					Check(maxHeadYaw <= 80.5f && maxTorsoYaw <= 80.5f,
+						"Cascaded Head->Chest springs converge with zero overshoot");
+
+					float leadHeadW[4], leadChestW[4];
+					evalBoneW(pAt100ms, headChain, leadHeadW);
+					evalBoneW(pAt100ms, chestChain, leadChestW);
+					const float headRot100 = angleDegBetween(baseHeadW, leadHeadW);
+					const float chestRot100 = angleDegBetween(baseChestW, leadChestW);
+					Check(headRot100 > chestRot100 * 1.35f,
+						"Cascaded .mmao real FK: C_Head turns ahead of C_Chest at 100ms");
+				}
 				}
 			}
 

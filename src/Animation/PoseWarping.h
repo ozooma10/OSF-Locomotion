@@ -1044,6 +1044,7 @@ namespace OSF::Locomotion::Animation
 			std::int32_t parentEntry = -1;  // -1 => direct child of COM; otherwise index into _bones
 			int          ozzIndex = -1;     // resolved runtime skeleton index
 			bool         isHead = false;    // true for C_Neck, C_Neck1, C_Head
+			float        cascadeAlpha = 0.0f; // 0=torso spring, 0.45=C_Neck, 0.78=C_Neck1, 1.0=C_Head
 		};
 
 		void Clear() noexcept
@@ -1161,6 +1162,15 @@ namespace OSF::Locomotion::Animation
 				b.ozzIndex = -1;
 				const std::string want = Math::ToLower(b.name);
 				b.isHead = (want == "c_neck" || want == "c_neck1" || want == "c_head");
+				if (want == "c_head") {
+					b.cascadeAlpha = 1.0f;
+				} else if (want == "c_neck1") {
+					b.cascadeAlpha = 0.78f;
+				} else if (want == "c_neck") {
+					b.cascadeAlpha = 0.45f;
+				} else {
+					b.cascadeAlpha = 0.0f;
+				}
 				for (std::size_t i = 0; i < a_jointNames.size(); ++i) {
 					if (Math::ToLower(a_jointNames[i]) == want) {
 						b.ozzIndex = static_cast<int>(i);
@@ -1196,11 +1206,34 @@ namespace OSF::Locomotion::Animation
 			float                                     a_weight = 1.0f,
 			float                                     a_headWeight = 1.0f) const noexcept
 		{
+			ApplyToPoseCascaded(
+				a_ioPose, a_comOzzIndex,
+				a_yawDeg, a_pitchDeg,
+				a_yawDeg, a_pitchDeg,
+				a_crouchAlpha, a_weight, a_headWeight);
+		}
+
+		// Cascaded Head->Chest Lead-Lag variant: samples torso/clavicle/arm bones at (a_torsoYawDeg, a_torsoPitchDeg)
+		// and distributes cervical lead smoothly across C_Neck (45%), C_Neck1 (78%), and C_Head (100%)
+		// toward (a_headYawDeg, a_headPitchDeg) in mesh space so the head leads turns by ~80-100 ms with zero crease.
+		void ApplyToPoseCascaded(
+			std::vector<Matching::InertialPoseJoint>& a_ioPose,
+			int                                       a_comOzzIndex,
+			float                                     a_torsoYawDeg,
+			float                                     a_torsoPitchDeg,
+			float                                     a_headYawDeg,
+			float                                     a_headPitchDeg,
+			float                                     a_crouchAlpha = 0.0f,
+			float                                     a_weight = 1.0f,
+			float                                     a_headWeight = 1.0f) const noexcept
+		{
 			if (!IsReady() || a_comOzzIndex < 0 || static_cast<std::size_t>(a_comOzzIndex) >= a_ioPose.size()) {
 				return;
 			}
 			const float wAll = std::clamp(a_weight, 0.0f, 1.0f);
-			if (wAll < 1e-4f || (std::abs(a_yawDeg) < 0.05f && std::abs(a_pitchDeg) < 0.05f)) {
+			if (wAll < 1e-4f ||
+			    (std::abs(a_torsoYawDeg) < 0.05f && std::abs(a_torsoPitchDeg) < 0.05f &&
+			     std::abs(a_headYawDeg) < 0.05f && std::abs(a_headPitchDeg) < 0.05f)) {
 				return;
 			}
 			const std::size_t n = _bones.size();
@@ -1233,25 +1266,66 @@ namespace OSF::Locomotion::Animation
 				a_t = 0.0f;
 			};
 
-			std::size_t y0 = 0, y1 = 0, p0 = 0, p1 = 0;
-			float ty = 0.0f, tp = 0.0f;
-			findBracket(_yawDeg, a_yawDeg, y0, y1, ty);
-			findBracket(_pitchDeg, a_pitchDeg, p0, p1, tp);
-
 			const std::size_t yc = _yawDeg.size();
 			const std::size_t pc = _pitchDeg.size();
 			const float crouchA = (_stanceCount >= 2u) ? std::clamp(a_crouchAlpha, 0.0f, 1.0f) : 0.0f;
 			const float headW = std::clamp(a_headWeight, 0.0f, 1.0f);
 
-			auto sampleStanceBone = [&](std::size_t a_stance, std::size_t a_boneIdx, float a_outQ[4]) noexcept {
-				const std::size_t base00 = ((a_stance * pc + p0) * yc + y0) * n + a_boneIdx;
-				const std::size_t base01 = ((a_stance * pc + p0) * yc + y1) * n + a_boneIdx;
-				const std::size_t base10 = ((a_stance * pc + p1) * yc + y0) * n + a_boneIdx;
-				const std::size_t base11 = ((a_stance * pc + p1) * yc + y1) * n + a_boneIdx;
-				float row0[4], row1[4];
-				warp_detail::QuatSlerpShort(_deltas[base00].data(), _deltas[base01].data(), ty, row0);
-				warp_detail::QuatSlerpShort(_deltas[base10].data(), _deltas[base11].data(), ty, row1);
-				warp_detail::QuatSlerpShort(row0, row1, tp, a_outQ);
+			auto sampleBoneAt = [&](std::size_t a_boneIdx, float a_yaw, float a_pitch, float a_outQ[4]) noexcept {
+				std::size_t y0 = 0, y1 = 0, p0 = 0, p1 = 0;
+				float ty = 0.0f, tp = 0.0f;
+				findBracket(_yawDeg, a_yaw, y0, y1, ty);
+				findBracket(_pitchDeg, a_pitch, p0, p1, tp);
+				auto sampleStance = [&](std::size_t a_stance, float a_dst[4]) noexcept {
+					const std::size_t base00 = ((a_stance * pc + p0) * yc + y0) * n + a_boneIdx;
+					const std::size_t base01 = ((a_stance * pc + p0) * yc + y1) * n + a_boneIdx;
+					const std::size_t base10 = ((a_stance * pc + p1) * yc + y0) * n + a_boneIdx;
+					const std::size_t base11 = ((a_stance * pc + p1) * yc + y1) * n + a_boneIdx;
+					float row0[4], row1[4];
+					warp_detail::QuatSlerpShort(_deltas[base00].data(), _deltas[base01].data(), ty, row0);
+					warp_detail::QuatSlerpShort(_deltas[base10].data(), _deltas[base11].data(), ty, row1);
+					warp_detail::QuatSlerpShort(row0, row1, tp, a_dst);
+				};
+				float qStand[4];
+				sampleStance(0, qStand);
+				if (crouchA > 1e-4f) {
+					float qCrouch[4];
+					sampleStance(1, qCrouch);
+					warp_detail::QuatSlerpShort(qStand, qCrouch, crouchA, a_outQ);
+				} else {
+					for (int k = 0; k < 4; ++k) a_outQ[k] = qStand[k];
+				}
+			};
+
+			// Precompute torso bracket once so all ~13 non-head bones skip redundant bracket lookups.
+			std::size_t ty0 = 0, ty1 = 0, tp0 = 0, tp1 = 0;
+			float tty = 0.0f, ttp = 0.0f;
+			findBracket(_yawDeg, a_torsoYawDeg, ty0, ty1, tty);
+			findBracket(_pitchDeg, a_torsoPitchDeg, tp0, tp1, ttp);
+			const bool hasCascadeDelta =
+				(std::abs(a_headYawDeg - a_torsoYawDeg) > 0.05f) ||
+				(std::abs(a_headPitchDeg - a_torsoPitchDeg) > 0.05f);
+
+			auto sampleTorsoBone = [&](std::size_t a_boneIdx, float a_outQ[4]) noexcept {
+				auto sampleStance = [&](std::size_t a_stance, float a_dst[4]) noexcept {
+					const std::size_t base00 = ((a_stance * pc + tp0) * yc + ty0) * n + a_boneIdx;
+					const std::size_t base01 = ((a_stance * pc + tp0) * yc + ty1) * n + a_boneIdx;
+					const std::size_t base10 = ((a_stance * pc + tp1) * yc + ty0) * n + a_boneIdx;
+					const std::size_t base11 = ((a_stance * pc + tp1) * yc + ty1) * n + a_boneIdx;
+					float row0[4], row1[4];
+					warp_detail::QuatSlerpShort(_deltas[base00].data(), _deltas[base01].data(), tty, row0);
+					warp_detail::QuatSlerpShort(_deltas[base10].data(), _deltas[base11].data(), tty, row1);
+					warp_detail::QuatSlerpShort(row0, row1, ttp, a_dst);
+				};
+				float qStand[4];
+				sampleStance(0, qStand);
+				if (crouchA > 1e-4f) {
+					float qCrouch[4];
+					sampleStance(1, qCrouch);
+					warp_detail::QuatSlerpShort(qStand, qCrouch, crouchA, a_outQ);
+				} else {
+					for (int k = 0; k < 4; ++k) a_outQ[k] = qStand[k];
+				}
 			};
 
 			constexpr float kIdent[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -1281,15 +1355,13 @@ namespace OSF::Locomotion::Animation
 				if (boneW < 1e-4f) {
 					for (int k = 0; k < 4; ++k) newW[i][k] = oldW[i][k];
 				} else {
-					float qStand[4];
-					sampleStanceBone(0, i, qStand);
 					float qCell[4];
-					if (crouchA > 1e-4f) {
-						float qCrouch[4];
-						sampleStanceBone(1, i, qCrouch);
-						warp_detail::QuatSlerpShort(qStand, qCrouch, crouchA, qCell);
+					if (hasCascadeDelta && b.cascadeAlpha > 1e-4f) {
+						const float bYaw = a_torsoYawDeg + (a_headYawDeg - a_torsoYawDeg) * b.cascadeAlpha;
+						const float bPitch = a_torsoPitchDeg + (a_headPitchDeg - a_torsoPitchDeg) * b.cascadeAlpha;
+						sampleBoneAt(i, bYaw, bPitch, qCell);
 					} else {
-						for (int k = 0; k < 4; ++k) qCell[k] = qStand[k];
+						sampleTorsoBone(i, qCell);
 					}
 					float dqMesh[4];
 					warp_detail::QuatSlerpShort(kIdent, qCell, boneW, dqMesh);
@@ -1343,6 +1415,10 @@ namespace OSF::Locomotion::Animation
 			float lookPitchGain = 0.85f;         // camera pitch tracking gain before smooth soft-clamp
 			float leanHalfLifeSec = 0.095f;      // silky spring inertia on banking & pitch
 			float lookHalfLifeSec = 0.090f;      // responsive yet natural head gaze anticipation
+			float headLeadHalfLifeScale = 0.50f; // fast C_Neck..C_Head spring (~45ms Resp / ~60ms Smooth)
+			float torsoLagHalfLifeScale = 1.25f; // slower C_Spine..C_Chest spring (~112ms Resp / ~150ms Smooth -> ~80-105ms lead)
+			float maxHeadLeadYawDeg = 42.0f;     // soft anatomical cap on |headYaw - torsoYaw| during fast flicks
+			float maxHeadLeadPitchDeg = 28.0f;   // soft anatomical cap on |headPitch - torsoPitch|
 			float headCounterRollFrac = 0.50f;   // keeps head horizon-level while torso banks (BS_Relaxed_Lean_Head)
 			// UE 5.8 mocap additive lean blendspace scaling (used when AdditiveLeanLibrary is bound):
 			float mocapLatBaseGain = 0.28f;      // Walk-speed lateral turn sensitivity (rad/s -> BlendSpace X)
@@ -1366,10 +1442,18 @@ namespace OSF::Locomotion::Animation
 			_lookYawVel = 0.0f;
 			_lookPitch = 0.0f;
 			_lookPitchVel = 0.0f;
+			_headLookYawCw = 0.0f;
+			_headLookYawVel = 0.0f;
+			_headLookPitch = 0.0f;
+			_headLookPitchVel = 0.0f;
 			_aoYawDeg = 0.0f;
 			_aoYawVel = 0.0f;
 			_aoPitchDeg = 0.0f;
 			_aoPitchVel = 0.0f;
+			_aoHeadYawDeg = 0.0f;
+			_aoHeadYawVel = 0.0f;
+			_aoHeadPitchDeg = 0.0f;
+			_aoHeadPitchVel = 0.0f;
 			_aoWeight = 0.0f;
 			_aoCrouchAlpha = 0.0f;
 			_headLeanWeight = 1.0f;
@@ -1570,10 +1654,15 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// UE 5.8 FFloatSpringState: 2nd-order critically-damped springs for upper-body banking,
-			// acceleration pitch, and 2D AimOffset gaze (C1 S-curve entry/exit with zero velocity kink!).
+			// acceleration pitch, and cascaded Head->Chest 2D AimOffset gaze (C_Neck..C_Head leads
+			// C_Spine..C_Chest by ~80-100 ms with zero velocity kink or overshoot!).
 			const float leanHl = std::max(0.02f, a_cfg.leanHalfLifeSec);
 			const float lookHl = std::max(0.02f, a_cfg.lookHalfLifeSec);
 			const float aoHl = (wrapFade < 0.99f) ? std::max(lookHl, 0.115f) : lookHl;
+			const float headLookHl = std::clamp(lookHl * a_cfg.headLeadHalfLifeScale, 0.028f, 0.085f);
+			const float torsoLookHl = std::clamp(lookHl * a_cfg.torsoLagHalfLifeScale, headLookHl + 0.045f, 0.220f);
+			const float headAoHl = std::clamp(aoHl * a_cfg.headLeadHalfLifeScale, 0.030f, 0.095f);
+			const float torsoAoHl = std::clamp(aoHl * a_cfg.torsoLagHalfLifeScale, headAoHl + 0.045f, 0.240f);
 			const float leanAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / leanHl);
 			const float aoAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / aoHl);
 			const float crouchAlphaStep = 1.0f - std::exp(-warp_detail::kLn2 * dt / 0.14f);
@@ -1582,11 +1671,26 @@ namespace OSF::Locomotion::Animation
 				Math::ApproachCriticallyDamped(_accelPitch, _accelPitchVel, targetPitch, leanHl, dt);
 				Math::ApproachCriticallyDamped(_mocapLeanX, _mocapLeanXVel, targetLeanX, leanHl, dt);
 				Math::ApproachCriticallyDamped(_mocapLeanY, _mocapLeanYVel, targetLeanY, leanHl, dt);
-				Math::ApproachCriticallyDamped(_lookYawCw, _lookYawVel, targetLookCw, lookHl, dt);
-				Math::ApproachCriticallyDamped(_lookPitch, _lookPitchVel, targetLookPitch, lookHl, dt);
-				Math::ApproachCriticallyDamped(_aoYawDeg, _aoYawVel, targetAoYawDeg, aoHl, dt);
-				Math::ApproachCriticallyDamped(_aoPitchDeg, _aoPitchVel, targetAoPitchDeg, aoHl, dt);
+				Math::ApproachCriticallyDamped(_lookYawCw, _lookYawVel, targetLookCw, torsoLookHl, dt);
+				Math::ApproachCriticallyDamped(_lookPitch, _lookPitchVel, targetLookPitch, torsoLookHl, dt);
+				Math::ApproachCriticallyDamped(_headLookYawCw, _headLookYawVel, targetLookCw, headLookHl, dt);
+				Math::ApproachCriticallyDamped(_headLookPitch, _headLookPitchVel, targetLookPitch, headLookHl, dt);
+				Math::ApproachCriticallyDamped(_aoYawDeg, _aoYawVel, targetAoYawDeg, torsoAoHl, dt);
+				Math::ApproachCriticallyDamped(_aoPitchDeg, _aoPitchVel, targetAoPitchDeg, torsoAoHl, dt);
+				Math::ApproachCriticallyDamped(_aoHeadYawDeg, _aoHeadYawVel, targetAoYawDeg, headAoHl, dt);
+				Math::ApproachCriticallyDamped(_aoHeadPitchDeg, _aoHeadPitchVel, targetAoPitchDeg, headAoHl, dt);
 			}
+			// Enforce soft anatomical head-vs-torso lead cap so fast 180-deg flicks never over-twist C_Neck.
+			const float maxLeadYawDeg = std::clamp(a_cfg.maxHeadLeadYawDeg, 10.0f, 60.0f);
+			const float maxLeadPitchDeg = std::clamp(a_cfg.maxHeadLeadPitchDeg, 8.0f, 45.0f);
+			const float appliedAoHeadYawDeg =
+				_aoYawDeg + std::clamp(_aoHeadYawDeg - _aoYawDeg, -maxLeadYawDeg, maxLeadYawDeg);
+			const float appliedAoHeadPitchDeg =
+				_aoPitchDeg + std::clamp(_aoHeadPitchDeg - _aoPitchDeg, -maxLeadPitchDeg, maxLeadPitchDeg);
+			const float appliedHeadLookYawCw =
+				_lookYawCw + std::clamp(_headLookYawCw - _lookYawCw, -maxLeadYawDeg * kDegToRad, maxLeadYawDeg * kDegToRad);
+			const float appliedHeadLookPitch =
+				_lookPitch + std::clamp(_headLookPitch - _lookPitch, -maxLeadPitchDeg * kDegToRad, maxLeadPitchDeg * kDegToRad);
 			_mocapGaitAlpha += (targetGaitAlpha - _mocapGaitAlpha) * leanAlpha;
 			_aoWeight += (targetAoWeight - _aoWeight) * aoAlpha;
 			_aoCrouchAlpha += ((a_isCrouching ? 1.0f : 0.0f) - _aoCrouchAlpha) * crouchAlphaStep;
@@ -1599,8 +1703,12 @@ namespace OSF::Locomotion::Animation
 			const bool useMocapAimOffset = (a_aimOffsetLib != nullptr) && a_aimOffsetLib->IsReady();
 
 			// UE 5.8 ABP: separate head lean from AimOffset so active yaw/pitch look-ahead never double-rotates C_Head!
-			const float activeYawRad = useMocapAimOffset ? (std::abs(_aoYawDeg) * kDegToRad * _aoWeight) : std::abs(_lookYawCw);
-			const float activePitchRad = useMocapAimOffset ? (std::abs(_aoPitchDeg) * kDegToRad * _aoWeight) : std::abs(_lookPitch);
+			const float activeYawRad = useMocapAimOffset
+				? (std::max(std::abs(_aoYawDeg), std::abs(appliedAoHeadYawDeg)) * kDegToRad * _aoWeight)
+				: std::max(std::abs(_lookYawCw), std::abs(appliedHeadLookYawCw));
+			const float activePitchRad = useMocapAimOffset
+				? (std::max(std::abs(_aoPitchDeg), std::abs(appliedAoHeadPitchDeg)) * kDegToRad * _aoWeight)
+				: std::max(std::abs(_lookPitch), std::abs(appliedHeadLookPitch));
 			const float aimActivity = std::clamp(
 				std::max(activeYawRad / 0.22f, activePitchRad / 0.22f),
 				0.0f, 1.0f);
@@ -1610,15 +1718,22 @@ namespace OSF::Locomotion::Animation
 				a_leanLib->ApplyToPose(a_ioPose, a_chain.com, _mocapLeanX, _mocapLeanY, _mocapGaitAlpha, _headLeanWeight);
 			}
 			if (useMocapAimOffset) {
-				a_aimOffsetLib->ApplyToPose(a_ioPose, a_chain.com, _aoYawDeg, _aoPitchDeg, _aoCrouchAlpha, _aoWeight, 1.0f);
+				a_aimOffsetLib->ApplyToPoseCascaded(
+					a_ioPose, a_chain.com,
+					_aoYawDeg, _aoPitchDeg,
+					appliedAoHeadYawDeg, appliedAoHeadPitchDeg,
+					_aoCrouchAlpha, _aoWeight, 1.0f);
 			}
 
 			const float effBankRoll = useMocapLeans ? 0.0f : _bankRoll;
 			const float effAccelPitch = useMocapLeans ? 0.0f : _accelPitch;
 			const float effLookYawCw = useMocapAimOffset ? 0.0f : _lookYawCw;
 			const float effLookPitch = useMocapAimOffset ? 0.0f : _lookPitch;
+			const float effHeadLookYawCw = useMocapAimOffset ? 0.0f : appliedHeadLookYawCw;
+			const float effHeadLookPitch = useMocapAimOffset ? 0.0f : appliedHeadLookPitch;
 			if (std::abs(effBankRoll) < 1e-4f && std::abs(effAccelPitch) < 1e-4f &&
-			    std::abs(effLookYawCw) < 1e-4f && std::abs(effLookPitch) < 1e-4f) {
+			    std::abs(effLookYawCw) < 1e-4f && std::abs(effLookPitch) < 1e-4f &&
+			    std::abs(effHeadLookYawCw) < 1e-4f && std::abs(effHeadLookPitch) < 1e-4f) {
 				return;
 			}
 
@@ -1678,10 +1793,13 @@ namespace OSF::Locomotion::Animation
 			const float effHeadCounterRoll = a_cfg.headCounterRollFrac + (1.0f - a_cfg.headCounterRollFrac) * aimActivity;
 			const float effHeadCounterPitch = 0.55f + 0.45f * aimActivity;
 			for (int i = 0; i < count; ++i) {
+				const float cascadeT = headCounterFrac[i];  // 0 for spine, 0.35/0.70/1.0 for neck/neck1/head
+				const float boneLookYawCw = effLookYawCw + (effHeadLookYawCw - effLookYawCw) * cascadeT;
+				const float boneLookPitch = effLookPitch + (effHeadLookPitch - effLookPitch) * cascadeT;
 				const float roll = effBankRoll * (spineFrac[i] - effHeadCounterRoll * headCounterFrac[i]);
 				const float pitch = -effAccelPitch * (spineFrac[i] - effHeadCounterPitch * headCounterFrac[i]) +
-				                    effLookPitch * pitchLookFrac[i];
-				const float yawCcw = -effLookYawCw * lookFrac[i];
+				                    boneLookPitch * pitchLookFrac[i];
+				const float yawCcw = -boneLookYawCw * lookFrac[i];
 
 				float qRoll[4], qPitch[4], qYaw[4], qRP[4], qAdd[4];
 				warp_detail::QuatRollY(roll, qRoll);
@@ -1705,8 +1823,12 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float MocapLeanY() const noexcept { return _mocapLeanY; }
 		[[nodiscard]] float LookYawCwRad() const noexcept { return _lookYawCw; }
 		[[nodiscard]] float LookPitchRad() const noexcept { return _lookPitch; }
+		[[nodiscard]] float HeadLookYawCwRad() const noexcept { return _headLookYawCw; }
+		[[nodiscard]] float HeadLookPitchRad() const noexcept { return _headLookPitch; }
 		[[nodiscard]] float AimOffsetYawDeg() const noexcept { return _aoYawDeg; }
 		[[nodiscard]] float AimOffsetPitchDeg() const noexcept { return _aoPitchDeg; }
+		[[nodiscard]] float AimOffsetHeadYawDeg() const noexcept { return _aoHeadYawDeg; }
+		[[nodiscard]] float AimOffsetHeadPitchDeg() const noexcept { return _aoHeadPitchDeg; }
 		[[nodiscard]] float AimOffsetWeight() const noexcept { return _aoWeight; }
 		[[nodiscard]] float HeadLeanWeight() const noexcept { return _headLeanWeight; }
 
@@ -1724,10 +1846,18 @@ namespace OSF::Locomotion::Animation
 		float _lookYawVel = 0.0f;
 		float _lookPitch = 0.0f;
 		float _lookPitchVel = 0.0f;
+		float _headLookYawCw = 0.0f;
+		float _headLookYawVel = 0.0f;
+		float _headLookPitch = 0.0f;
+		float _headLookPitchVel = 0.0f;
 		float _aoYawDeg = 0.0f;
 		float _aoYawVel = 0.0f;
 		float _aoPitchDeg = 0.0f;
 		float _aoPitchVel = 0.0f;
+		float _aoHeadYawDeg = 0.0f;
+		float _aoHeadYawVel = 0.0f;
+		float _aoHeadPitchDeg = 0.0f;
+		float _aoHeadPitchVel = 0.0f;
 		float _aoWeight = 0.0f;
 		float _aoCrouchAlpha = 0.0f;
 		float _headLeanWeight = 1.0f;
