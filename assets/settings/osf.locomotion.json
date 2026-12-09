@@ -1,0 +1,129 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/dev/sdk/osf-settings.schema.json",
+  "schemaVersion": 1,
+  "title": "OSF Locomotion",
+  "description": "Native third-person motion-matched locomotion, Foot-Lock IK, and 360-degree directional exploration.",
+  "version": "0.1.0",
+  "groups": {
+    "Locomotion": [
+      {
+        "key": "locomotion.feelPreset",
+        "type": "enum",
+        "label": "Movement feel",
+        "hint": "Responsive prioritizes crisp starts, tight turns, and short stops so you do not overshoot terminals or doorways. Weighted uses full UE5 GASP inertia and longer settling stops.",
+        "default": "responsive",
+        "options": {
+          "responsive": "Responsive (Default)",
+          "smooth": "Weighted (UE5 GASP)"
+        }
+      },
+      {
+        "key": "locomotion.directionalMode",
+        "type": "enum",
+        "label": "360-degree exploration movement",
+        "hint": "Character faces direction of travel while weapon is holstered. Auto yields cleanly if Stride (DyMC.dll) is installed.",
+        "default": "auto",
+        "options": {
+          "auto": "Auto (Yield to Stride)",
+          "on": "Always On",
+          "off": "Off (Vanilla / External)"
+        }
+      },
+      {
+        "key": "locomotion.motionMatching",
+        "type": "bool",
+        "label": "Motion-matched animations",
+        "hint": "Drives third-person starts, turns, stops, slopes, and Foot-Lock IK. Turn off to compare 360-degree movement with vanilla animations.",
+        "default": true
+      },
+      {
+        "key": "locomotion.combatLocomotion",
+        "type": "bool",
+        "label": "Weapon-drawn lower-body locomotion",
+        "hint": "Uses aim-facing 8-way strafe legs under native upper-body aiming and recoil. Turn off to use vanilla animations whenever a weapon is drawn.",
+        "default": true
+      },
+      {
+        "key": "locomotion.scaleWithNativeSpeed",
+        "type": "bool",
+        "label": "Scale with game speed modifiers",
+        "hint": "Scales holstered walk, jog, and sprint speeds with Starfield's live SpeedMult (Amp, perks, debuffs, and encumbrance).",
+        "default": true
+      },
+      {
+        "key": "locomotion.walkSpeedMps",
+        "type": "float",
+        "label": "Walking pace (m/s)",
+        "hint": "Base holstered walking speed and gamepad walk ceiling. 1.70 m/s closely matches NPC walking pace.",
+        "default": 1.70,
+        "min": 1.10,
+        "max": 2.60,
+        "step": 0.05
+      },
+      {
+        "key": "locomotion.scannerCameraFacing",
+        "type": "bool",
+        "label": "Face camera in Hand Scanner",
+        "hint": "Switch to camera-facing movement while the Hand Scanner is open. Camera lag and curve roll always yield during scanning.",
+        "default": false
+      },
+      {
+        "key": "audio.footstepBridge",
+        "type": "bool",
+        "label": "Synced footstep audio",
+        "hint": "Triggers Starfield's native surface footsteps on motion-matched foot plants and suppresses desynced vanilla graph steps.",
+        "default": true
+      }
+    ],
+    "Camera (Opt-In)": [
+      {
+        "key": "camera.follow",
+        "type": "bool",
+        "label": "Elastic camera follow",
+        "hint": "Subtle UE5-style camera follow lag during exploration (zero mouse-orbit lag, disabled in ADS and Hand Scanner). Keep off if using another camera mod.",
+        "default": false
+      },
+      {
+        "key": "camera.crouchOffset",
+        "type": "bool",
+        "label": "Smooth crouch drop",
+        "hint": "Gently lowers and pulls in the camera when crouching.",
+        "default": false
+      },
+      {
+        "key": "camera.wallEaseOut",
+        "type": "bool",
+        "label": "Smooth wall collision pull-out",
+        "hint": "Instant inward compliance near walls with smooth damped ease-out after clearing doorways.",
+        "default": false
+      },
+      {
+        "key": "camera.framing",
+        "type": "enum",
+        "label": "Third-person camera framing",
+        "hint": "Optional GASP boom-arm framing presets that preserve Starfield's native wall collision.",
+        "default": "off",
+        "options": {
+          "off": "Off (Vanilla)",
+          "close": "Close",
+          "medium": "Medium (GASP)",
+          "far": "Far"
+        }
+      },
+      {
+        "key": "camera.framingFov",
+        "type": "bool",
+        "label": "Override third-person FOV",
+        "hint": "Apply GASP 80-degree exploration and 70-degree aim FOV when camera framing is enabled.",
+        "default": false
+      },
+      {
+        "key": "camera.dynamicFraming",
+        "type": "bool",
+        "label": "Dynamic framing choreography",
+        "hint": "Walk pull-in, sprint pull-back, pitch framing curve, and corridor shoulder tuck when camera framing is enabled.",
+        "default": false
+      }
+    ]
+  }
+}

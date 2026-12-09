@@ -38,6 +38,7 @@ target("OSF Locomotion")
     set_pcxxheader("src/pch.h")
 
     add_installfiles("assets/OSF Locomotion.ini", { prefixdir = "SFSE/Plugins" })
+    add_installfiles("assets/settings/osf.locomotion.json", { prefixdir = "SFSE/Plugins/OSF/Settings/schemas" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb.json", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
     add_installfiles("assets/gasp_holstered/holstered_leans.mmlp", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })

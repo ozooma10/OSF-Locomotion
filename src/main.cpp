@@ -2,6 +2,7 @@
 #include "Animation/LocomotionDriver.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
+#include "Config/SettingsBridge.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
@@ -55,6 +56,7 @@ namespace
 		case SFSE::MessagingInterface::kPostDataLoad: {
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
+			(void)OSF::Locomotion::Config::SettingsBridge::Install();
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
 			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} DirMode={} Combat={} SpeedScale={} Walk={:.2f}m/s ScannerCam={} | CameraFollow={} (crouch={}, wallEase={}) | CameraFraming={} (dyn={}, fov={}) | FootstepBridge={}",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
