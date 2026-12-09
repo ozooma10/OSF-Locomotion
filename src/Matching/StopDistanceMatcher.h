@@ -131,7 +131,7 @@ namespace OSF::Locomotion::Matching
 			const std::uint32_t zeroF = std::min<std::uint32_t>(a_clip.stopZeroSpeedFrame, a_clip.frameCount - 1u);
 			const std::uint32_t maxEndCap = std::min<std::uint32_t>(
 				a_clip.frameCount,
-				std::max<std::uint32_t>(zeroF + 1u, std::min<std::uint32_t>(a_settleFrame, a_clip.frameCount)));
+				std::min<std::uint32_t>(zeroF + 1u, std::max<std::uint32_t>(1u, a_settleFrame)));
 			if (maxEndCap <= 1u) {
 				return;
 			}
@@ -144,10 +144,11 @@ namespace OSF::Locomotion::Matching
 
 			// 1. If the baked window ends BEFORE the clip slows down to a_predictedStopDistM
 			//    (e.g. Sprint_Stop_F baked [13,22) still has 1.89 m left while Responsive sprint stops in 1.01 m),
-			//    extend a_ioEnd past matchF so MotionMatcher can enter at the matching distance + foot phase.
+			//    extend a_ioEnd past matchF (never past stopZeroSpeedFrame) so MotionMatcher can enter at the
+			//    matching remaining distance + foot phase without slipping into static post-zero frames.
 			const std::uint32_t curLast = (a_ioEnd > 0u) ? std::min<std::uint32_t>(a_ioEnd - 1u, a_clip.frameCount - 1u) : 0u;
 			if (rem[curLast] > a_predictedStopDistM + 0.12f && matchF >= a_ioEnd) {
-				const std::uint32_t targetEnd = std::min<std::uint32_t>(maxEndCap, matchF + 5u);
+				const std::uint32_t targetEnd = std::min<std::uint32_t>(maxEndCap, matchF + 4u);
 				a_ioEnd = std::max<std::uint32_t>(a_ioEnd, targetEnd);
 			}
 
