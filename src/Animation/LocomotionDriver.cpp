@@ -223,6 +223,8 @@ namespace OSF::Locomotion::Animation
 		// and blends active BlendStack slots directly in SIMD SoA before a single AoS unpack!).
 		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>      samplingCtxs;
 		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>      slotSoa;
+		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>        slotJointWeights;
+		std::vector<std::uint8_t>                                                    ozzJointBlendTier;  // 0=lower, 1=spine feather, 2=upper
 		std::vector<ozz::math::SoaTransform>                                         blendedSoa;
 		std::vector<Matching::InertialPoseJoint>                                     livePose;
 		std::vector<Matching::InertialPoseJoint>                                     targetPose;
@@ -292,6 +294,15 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3           prevLiveLFoot{};
 		RigMath::Vec3           prevLiveRFoot{};
 		RigMath::Vec3           prevLiveHips{};
+		// UE 5.8 AnimNode_PoseHistory equivalent: real post-BlendStack/Inertializer FK feet & hips
+		// in exact unwarped actor-local space (matches .mmdb feature space across multi-clip blends!).
+		bool                    hasPoseHistory = false;
+		RigMath::Vec3           poseHistLFoot{};
+		RigMath::Vec3           poseHistRFoot{};
+		RigMath::Vec3           poseHistHips{};
+		RigMath::Vec3           poseHistLFootVel{};
+		RigMath::Vec3           poseHistRFootVel{};
+		RigMath::Vec3           poseHistHipsVel{};
 		std::uint32_t           yieldLogCount = 0;
 		std::uint32_t           stanceLogCount = 0;
 		std::uint32_t           airborneLogCount = 0;
@@ -938,6 +949,7 @@ namespace OSF::Locomotion::Animation
 					ActiveBank().airborne.EffectiveGravityG(), a_ctx.capsulePos.z);
 			}
 			wasActiveLastFrame = false;
+			hasPoseHistory = false;
 			prevIsSneaking = a_ctx.isSneaking;
 			prevSustainedCut90 = false;
 			prevEffectiveReversal = false;
@@ -1068,8 +1080,17 @@ namespace OSF::Locomotion::Animation
 			const auto& clips = bank.clips;
 
 			// 1. Populate foot/hips pose features for the motion matcher.
-			if (mode == DriveMode::kActive && currentClip >= 0 &&
-			    static_cast<std::size_t>(currentClip) < db.clips.size()) {
+			//    Prefer real live PoseHistory (post-BlendStack + DeadBlending FK in exact .mmdb space)
+			//    so multi-clip crossfades and post-Land/Roll/Slide exits match the actual rendered legs!
+			if (mode == DriveMode::kActive && hasPoseHistory) {
+				a_query.lFootLocal[0] = poseHistLFoot.x; a_query.lFootLocal[1] = poseHistLFoot.y; a_query.lFootLocal[2] = poseHistLFoot.z;
+				a_query.rFootLocal[0] = poseHistRFoot.x; a_query.rFootLocal[1] = poseHistRFoot.y; a_query.rFootLocal[2] = poseHistRFoot.z;
+				a_query.lFootVel[0] = poseHistLFootVel.x; a_query.lFootVel[1] = poseHistLFootVel.y; a_query.lFootVel[2] = poseHistLFootVel.z;
+				a_query.rFootVel[0] = poseHistRFootVel.x; a_query.rFootVel[1] = poseHistRFootVel.y; a_query.rFootVel[2] = poseHistRFootVel.z;
+				a_query.hipsVel[0] = poseHistHipsVel.x; a_query.hipsVel[1] = poseHistHipsVel.y; a_query.hipsVel[2] = poseHistHipsVel.z;
+				hasPrevLiveFk = false;
+			} else if (mode == DriveMode::kActive && currentClip >= 0 &&
+			           static_cast<std::size_t>(currentClip) < db.clips.size()) {
 				const auto& curClip = db.clips[static_cast<std::size_t>(currentClip)];
 				const std::uint32_t curF = static_cast<std::uint32_t>(std::clamp<int>(
 					static_cast<int>(std::lround(localTimeSec * curClip.fps)),
@@ -1214,6 +1235,9 @@ namespace OSF::Locomotion::Animation
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 						a_slideStep.playRate, slideBlend, 0.0f,
 						BlendCurve::kResponsive, a_dt);
+					if (!entering && blendStack.LastEvictedWeight() >= 0.03f) {
+						inertializer.TriggerTransition(displayedPose, 0.09f);
+					}
 					footLock.SoftReleasePins();
 					idleBreak.Reset();
 					turnPhase.Reset();
@@ -1258,6 +1282,9 @@ namespace OSF::Locomotion::Animation
 						a_airStep.playRate, airBlend, 0.0f,
 						ballisticAir ? BlendCurve::kResponsive : BlendCurve::kQuintic,
 						ballisticAir ? a_dt : 0.0f);
+					if (!entering && blendStack.LastEvictedWeight() >= 0.03f) {
+						inertializer.TriggerTransition(displayedPose, 0.09f);
+					}
 					footLock.SoftReleasePins();
 					idleBreak.Reset();
 					turnPhase.Reset();
@@ -1429,10 +1456,20 @@ namespace OSF::Locomotion::Animation
 						playRate = initRate;
 						const bool responsivePlant =
 							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
+						// UE 5.8 Per-Bone Blend Profile (holstered full-body grounded transitions):
+						// legs/hips commit crisply at 1.0x while upper torso/shoulders/arms/head glide
+						// smoothly over 1.38x (1.22x on 180-deg pivots) to eliminate upper-body whip!
+						const float upperProfileScale = a_combatMode
+							? 1.0f
+							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
 						blendStack.PushClip(
 							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 							initRate, blendDur, initOrientWarpCw,
-							responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic);
+							responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+							0.0f, upperProfileScale);
+						if (!entering && blendStack.LastEvictedWeight() >= 0.03f) {
+							inertializer.TriggerTransition(displayedPose, 0.09f);
+						}
 					}
 				}
 
@@ -1491,14 +1528,39 @@ namespace OSF::Locomotion::Animation
 			float featureWeightSum = 0.0f;
 
 			auto& slots = blendStack.MutableSlots();
+			const bool useBlendProfile = !a_combatMode && blendStack.HasSplitUpperWeights() &&
+			                             (ozzJointBlendTier.size() == static_cast<std::size_t>(clips.NumJoints()));
+			const std::size_t numSoaJoints = static_cast<std::size_t>(clips.skeleton->num_soa_joints());
+			const int totalJoints = clips.NumJoints();
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				const auto& slot = slots[slotIdx];
-				if (!slot.active || slot.weight <= 1e-4f) continue;
+				if (!slot.active || std::max(slot.weight, slot.upperWeight) <= 1e-4f) continue;
 				if (!SampleClipIntoSoa(slotIdx, slot.clipIndex, slot.localTimeSec, slotSoa[slotIdx])) {
 					continue;
 				}
 				blendLayers[sampledCount].transform = ozz::make_span(slotSoa[slotIdx]);
-				blendLayers[sampledCount].weight = slot.weight;
+				if (useBlendProfile) {
+					const float wLow = std::max(0.0f, slot.weight);
+					const float wUp = std::max(0.0f, slot.upperWeight);
+					const float wMid = 0.5f * (wLow + wUp);
+					auto& jw = slotJointWeights[slotIdx];
+					for (std::size_t soaI = 0; soaI < numSoaJoints; ++soaI) {
+						float lanes[4]{ wLow, wLow, wLow, wLow };
+						for (std::size_t lane = 0; lane < 4; ++lane) {
+							const int j = static_cast<int>(soaI * 4 + lane);
+							if (j < totalJoints) {
+								const std::uint8_t tier = ozzJointBlendTier[static_cast<std::size_t>(j)];
+								lanes[lane] = (tier == 2u) ? wUp : ((tier == 1u) ? wMid : wLow);
+							}
+						}
+						jw[soaI] = ozz::math::simd_float4::Load(lanes[0], lanes[1], lanes[2], lanes[3]);
+					}
+					blendLayers[sampledCount].weight = 1.0f;
+					blendLayers[sampledCount].joint_weights = ozz::make_span(jw);
+				} else {
+					blendLayers[sampledCount].weight = slot.weight;
+					blendLayers[sampledCount].joint_weights = {};
+				}
 				singleSlotIdx = slotIdx;
 				++sampledCount;
 
@@ -1789,6 +1851,7 @@ namespace OSF::Locomotion::Animation
 				leanAndLook.Reset();
 				idleBreak.Reset();
 				footstepCtrl.Reset();
+				hasPoseHistory = false;
 				inertializer.TriggerTransition(targetPose, a_combatMode ? 0.16f : 0.22f);
 				mode = DriveMode::kActive;
 				inertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
@@ -1802,6 +1865,35 @@ namespace OSF::Locomotion::Animation
 				} else {
 					unpackBlendedInto(displayedPose);
 				}
+			}
+
+			// Record live post-BlendStack / post-Inertializer PoseHistory in exact unwarped .mmdb space
+			// (UE 5.8 AnimNode_PoseHistory equivalent) for next frame's MotionMatcher, Airborne, & Slide queries!
+			if (leftLegChain.Valid() && rightLegChain.Valid()) {
+				const LegFkSnapshot histL = ComputeLegFk(displayedPose, leftLegChain);
+				const LegFkSnapshot histR = ComputeLegFk(displayedPose, rightLegChain);
+				if (hasPoseHistory && a_dt > 1e-3f && a_dt < 0.25f) {
+					const float invDt = 1.0f / a_dt;
+					auto blendVel = [&](RigMath::Vec3& a_vel, const RigMath::Vec3& a_cur, const RigMath::Vec3& a_prev) noexcept {
+						const float vx = std::clamp((a_cur.x - a_prev.x) * invDt, -8.0f, 8.0f);
+						const float vy = std::clamp((a_cur.y - a_prev.y) * invDt, -8.0f, 8.0f);
+						const float vz = std::clamp((a_cur.z - a_prev.z) * invDt, -8.0f, 8.0f);
+						a_vel.x += (vx - a_vel.x) * 0.70f;
+						a_vel.y += (vy - a_vel.y) * 0.70f;
+						a_vel.z += (vz - a_vel.z) * 0.70f;
+					};
+					blendVel(poseHistLFootVel, histL.footPos, poseHistLFoot);
+					blendVel(poseHistRFootVel, histR.footPos, poseHistRFoot);
+					blendVel(poseHistHipsVel, histL.hipsPos, poseHistHips);
+				} else {
+					poseHistLFootVel = {};
+					poseHistRFootVel = {};
+					poseHistHipsVel = {};
+				}
+				poseHistLFoot = histL.footPos;
+				poseHistRFoot = histR.footPos;
+				poseHistHips = histL.hipsPos;
+				hasPoseHistory = true;
 			}
 			return true;
 		}
@@ -2314,6 +2406,8 @@ namespace OSF::Locomotion::Animation
 		const auto numSoaJoints = static_cast<std::size_t>(hClips.skeleton->num_soa_joints());
 		for (auto& ctx : _impl->samplingCtxs) ctx.Resize(numJoints);
 		for (auto& soa : _impl->slotSoa) soa.resize(numSoaJoints);
+		for (auto& jw : _impl->slotJointWeights) jw.assign(numSoaJoints, ozz::math::simd_float4::one());
+		_impl->ozzJointBlendTier.assign(static_cast<std::size_t>(numJoints), 0u);
 		_impl->blendedSoa.resize(numSoaJoints);
 		_impl->livePose.resize(static_cast<std::size_t>(numJoints));
 		_impl->targetPose.resize(static_cast<std::size_t>(numJoints));
@@ -2330,6 +2424,13 @@ namespace OSF::Locomotion::Animation
 			_impl->ozzJointByLower[lower] = static_cast<std::uint16_t>(i);
 			if (lower == "com") {
 				_impl->comOzzIndex = static_cast<std::uint16_t>(i);
+			}
+			if (lower == "root" || IsLowerBodyBoneName(lower)) {
+				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 0u;
+			} else if (lower == "c_waist" || lower == "c_spine" || lower == "c_spine1" || lower == "c_spine2") {
+				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 1u;
+			} else {
+				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 2u;
 			}
 		}
 
@@ -2662,6 +2763,7 @@ namespace OSF::Locomotion::Animation
 		_impl->zHistHead = 0;
 		_impl->hasEngineFrameStamp = false;
 		_impl->hasPrevLiveFk = false;
+		_impl->hasPoseHistory = false;
 		_impl->wasActiveLastFrame = false;
 		_impl->yieldLogCount = 0;
 		_impl->airborneLogCount = 0;
@@ -2789,6 +2891,7 @@ namespace OSF::Locomotion::Animation
 					_impl->currentClip = -1;
 				}
 				_impl->activeBankMode = targetBankMode;
+				_impl->hasPoseHistory = false;
 				_impl->lastSearchSec = -1.0;
 				_impl->lastSwitchSec = -1.0;
 				_impl->prevStrafeReversal = false;
@@ -2840,12 +2943,17 @@ namespace OSF::Locomotion::Animation
 			const auto& activeDb = activeBank.db;
 
 			// Gather current 3D actor-local foot positions for exact Lfoot/Rfoot pose matching against .mmdb.
+			// Prefer real live PoseHistory (post-BlendStack + DeadBlending FK) over unblended primary clip rows!
 			float liveLFoot[3]{ _impl->prevLiveLFoot.x, _impl->prevLiveLFoot.y, _impl->prevLiveLFoot.z };
 			float liveRFoot[3]{ _impl->prevLiveRFoot.x, _impl->prevLiveRFoot.y, _impl->prevLiveRFoot.z };
 			bool  hasLiveFeet3D = _impl->hasPrevLiveFk;
-			if (_impl->mode == DriveMode::kActive &&
-			    _impl->currentClip >= 0 &&
-			    static_cast<std::size_t>(_impl->currentClip) < activeDb.clips.size()) {
+			if (_impl->mode == DriveMode::kActive && _impl->hasPoseHistory) {
+				liveLFoot[0] = _impl->poseHistLFoot.x; liveLFoot[1] = _impl->poseHistLFoot.y; liveLFoot[2] = _impl->poseHistLFoot.z;
+				liveRFoot[0] = _impl->poseHistRFoot.x; liveRFoot[1] = _impl->poseHistRFoot.y; liveRFoot[2] = _impl->poseHistRFoot.z;
+				hasLiveFeet3D = true;
+			} else if (_impl->mode == DriveMode::kActive &&
+			           _impl->currentClip >= 0 &&
+			           static_cast<std::size_t>(_impl->currentClip) < activeDb.clips.size()) {
 				const auto& curC = activeDb.clips[static_cast<std::size_t>(_impl->currentClip)];
 				float sampleT = _impl->localTimeSec + clampedDt * _impl->playRate;
 				const float dur = curC.DurationSec();

@@ -1420,6 +1420,38 @@ namespace
 				}
 				Check(maxStretch > 0.980f && maxStretch < 0.993f,
 					"Soft knee-extension smoothly saturates below 99.3% full leg length (no hyper-extension lock)");
+
+				// (c) 5-slot BlendStack capacity, eviction weight reporting & Per-Bone Blend Profiles:
+				{
+					BlendStack bs5;
+					for (int c = 0; c < 5; ++c) {
+						bs5.PushClip(c, 0.0f, true, 1.0f, 1.0f, 0.30f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.40f);
+						bs5.AdvanceSlots(0.03f);
+					}
+					Check(bs5.ActiveCount() == 5u && bs5.LastEvictedWeight() == 0.0f,
+						"5-slot BlendStack holds 5 concurrent live clips with zero eviction");
+					bs5.PushClip(5, 0.0f, true, 1.0f, 1.0f, 0.30f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.40f);
+					Check(bs5.ActiveCount() == 5u && bs5.LastEvictedWeight() > 0.0f,
+						"Pushing 6th concurrent clip reports evicted slot weight for DeadBlending catch");
+
+					// Verify lower-body finishes at 0.20s while upper-body glides smoothly over 0.28s (1.40x).
+					BlendStack bsProf;
+					bsProf.PushClip(0, 0.0f, true, 1.0f, 1.0f, 0.20f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.40f);
+					bsProf.PushClip(1, 0.0f, true, 1.0f, 1.0f, 0.20f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.40f);
+					for (int i = 0; i < 12; ++i) bsProf.AdvanceSlots(1.0f / 60.0f);  // exactly 0.20s
+					const auto* prim = bsProf.PrimarySlot();
+					float sumLow = 0.0f, sumUp = 0.0f;
+					for (const auto& sl : bsProf.Slots()) {
+						if (sl.active) { sumLow += sl.weight; sumUp += sl.upperWeight; }
+					}
+					Check(prim && prim->weight > 0.99f && prim->upperWeight > 0.65f && prim->upperWeight < 0.95f,
+						"Per-Bone Blend Profile commits lower body at 1.0x while upper body glides smoothly at 1.4x");
+					Check(bsProf.HasSplitUpperWeights() && std::abs(sumLow - 1.0f) < 1e-4f && std::abs(sumUp - 1.0f) < 1e-4f,
+						"Lower-body and upper-body BlendStack weights normalize independently to exact 1.0");
+					for (int i = 0; i < 6; ++i) bsProf.AdvanceSlots(1.0f / 60.0f);  // past 0.28s
+					Check(bsProf.ActiveCount() == 1u && !bsProf.HasSplitUpperWeights(),
+						"Fading BlendStack slot deactivates cleanly once upper-body tail completes");
+				}
 			}
 		}
 	}

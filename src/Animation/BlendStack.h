@@ -31,13 +31,16 @@ namespace OSF::Locomotion::Animation
 		float        playRate = 1.0f;
 		bool         isLoop = false;
 
-		// Blend envelope state
+		// Blend envelope state (lower-body primary + optional silky upper-body lag profile)
 		bool       isPrimary = false;
 		BlendCurve curve = BlendCurve::kQuintic;
 		float      fadeElapsed = 0.0f;
 		float      fadeDuration = 0.20f;
+		float      upperFadeDuration = 0.20f;
 		float      startWeight = 1.0f;
+		float      startUpperWeight = 1.0f;
 		float      weight = 0.0f;
+		float      upperWeight = 0.0f;
 
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
@@ -46,11 +49,13 @@ namespace OSF::Locomotion::Animation
 	class BlendStack
 	{
 	public:
-		static constexpr std::size_t kMaxSlots = 3;
+		// Matches UE 5.8 GASP FAnimNode_BlendStack default MaxActiveBlends = 5.
+		static constexpr std::size_t kMaxSlots = 5;
 
 		void Reset() noexcept
 		{
 			_slots = {};
+			_lastEvictedWeight = 0.0f;
 		}
 
 		[[nodiscard]] bool Empty() const noexcept
@@ -63,6 +68,8 @@ namespace OSF::Locomotion::Animation
 
 		// Starts a new primary clip. Existing active slots smoothly fade out over `a_blendDurationSec`
 		// while continuing to advance their own local clock, playRate, and OrientationWarper state.
+		// `a_upperBlendScale` (> 1.0, e.g. 1.38x) gives UE 5.8 Per-Bone Blend Profile upper-body lag
+		// so spine/shoulders/arms glide like silk while legs/hips commit crisply.
 		void PushClip(
 			std::int32_t a_clipIndex,
 			float        a_startTimeSec,
@@ -72,9 +79,11 @@ namespace OSF::Locomotion::Animation
 			float        a_blendDurationSec,
 			float        a_initialOrientWarpCw = 0.0f,
 			BlendCurve   a_curve = BlendCurve::kQuintic,
-			float        a_initialElapsedSec = 0.0f) noexcept
+			float        a_initialElapsedSec = 0.0f,
+			float        a_upperBlendScale = 1.0f) noexcept
 		{
 			const float blendDur = std::clamp(a_blendDurationSec, 0.04f, 0.45f);
+			const float upperDur = std::clamp(blendDur * std::clamp(a_upperBlendScale, 0.5f, 2.0f), 0.04f, 0.65f);
 			const float initElapsed = std::clamp(a_initialElapsedSec, 0.0f, blendDur);
 			const bool  wasEmpty = Empty();
 
@@ -83,12 +92,14 @@ namespace OSF::Locomotion::Animation
 				if (!s.active) continue;
 				s.isPrimary = false;
 				s.curve = a_curve;
-				s.startWeight = std::max(s.weight, 1e-4f);
+				s.startWeight = std::max(s.weight, 0.0f);
+				s.startUpperWeight = std::max(s.upperWeight, 0.0f);
 				s.fadeElapsed = initElapsed;
 				s.fadeDuration = blendDur;
+				s.upperFadeDuration = upperDur;
 			}
 
-			// Choose a free slot, or evict the lowest-weight fading slot.
+			// Choose a free slot, or evict the lowest-weight fading slot (recording evicted weight for DeadBlend catch).
 			std::size_t dstIdx = 0;
 			float minW = 2.0f;
 			for (std::size_t i = 0; i < kMaxSlots; ++i) {
@@ -96,13 +107,15 @@ namespace OSF::Locomotion::Animation
 					dstIdx = i;
 					break;
 				}
-				if (_slots[i].weight < minW) {
-					minW = _slots[i].weight;
+				const float slotW = std::max(_slots[i].weight, _slots[i].upperWeight);
+				if (slotW < minW) {
+					minW = slotW;
 					dstIdx = i;
 				}
 			}
 
 			auto& dst = _slots[dstIdx];
+			_lastEvictedWeight = dst.active ? std::max(dst.weight, dst.upperWeight) : 0.0f;
 			dst.active = true;
 			dst.clipIndex = a_clipIndex;
 			dst.localTimeSec = std::clamp(a_startTimeSec, 0.0f, std::max(0.0f, a_durationSec));
@@ -111,13 +124,28 @@ namespace OSF::Locomotion::Animation
 			dst.isLoop = a_isLoop;
 			dst.isPrimary = true;
 			dst.curve = a_curve;
-			dst.fadeElapsed = wasEmpty ? blendDur : initElapsed;
+			dst.fadeElapsed = wasEmpty ? std::max(blendDur, upperDur) : initElapsed;
 			dst.fadeDuration = blendDur;
+			dst.upperFadeDuration = upperDur;
 			dst.startWeight = wasEmpty ? 1.0f : 0.0f;
+			dst.startUpperWeight = wasEmpty ? 1.0f : 0.0f;
 			dst.weight = wasEmpty ? 1.0f : 0.0f;
+			dst.upperWeight = wasEmpty ? 1.0f : 0.0f;
 			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
 
 			RecomputeWeights();
+		}
+
+		[[nodiscard]] float LastEvictedWeight() const noexcept { return _lastEvictedWeight; }
+
+		[[nodiscard]] bool HasSplitUpperWeights() const noexcept
+		{
+			for (const auto& s : _slots) {
+				if (s.active && std::abs(s.weight - s.upperWeight) > 1e-4f) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		// Smoothly updates an individual slot's playRate (both primary and fading-out slots track their own clip speed).
@@ -149,8 +177,9 @@ namespace OSF::Locomotion::Animation
 					s.localTimeSec = s.durationSec;
 				}
 
-				if (s.fadeElapsed < s.fadeDuration) {
-					s.fadeElapsed = std::min(s.fadeDuration, s.fadeElapsed + dt);
+				const float maxDur = std::max(s.fadeDuration, s.upperFadeDuration);
+				if (s.fadeElapsed < maxDur) {
+					s.fadeElapsed = std::min(maxDur, s.fadeElapsed + dt);
 				}
 			}
 			RecomputeWeights();
@@ -229,31 +258,41 @@ namespace OSF::Locomotion::Animation
 	private:
 		void RecomputeWeights() noexcept
 		{
-			float primaryRaw = 0.0f;
-			float fadingRawSum = 0.0f;
+			float primaryLower = 0.0f;
+			float fadingLowerSum = 0.0f;
+			float primaryUpper = 0.0f;
+			float fadingUpperSum = 0.0f;
 			for (auto& s : _slots) {
 				if (!s.active) continue;
-				const float u = (s.fadeDuration > 1e-5f) ? (s.fadeElapsed / s.fadeDuration) : 1.0f;
-				const float k = (s.curve == BlendCurve::kResponsive)
-					? Math::Smoothstep(0.0f, 1.0f, u)
-					: Math::QuinticSmoothstep(u);
+				const float uLower = (s.fadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.fadeDuration, 0.0f, 1.0f) : 1.0f;
+				const float uUpper = (s.upperFadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.upperFadeDuration, 0.0f, 1.0f) : 1.0f;
+				const float kLower = (s.curve == BlendCurve::kResponsive)
+					? Math::Smoothstep(0.0f, 1.0f, uLower)
+					: Math::QuinticSmoothstep(uLower);
+				const float kUpper = (s.curve == BlendCurve::kResponsive)
+					? Math::Smoothstep(0.0f, 1.0f, uUpper)
+					: Math::QuinticSmoothstep(uUpper);
 				if (s.isPrimary) {
-					s.weight = k;
-					primaryRaw = k;
+					s.weight = kLower;
+					s.upperWeight = kUpper;
+					primaryLower = kLower;
+					primaryUpper = kUpper;
 				} else {
-					s.weight = s.startWeight * (1.0f - k);
-					if (s.weight < 0.001f || u >= 1.0f) {
+					s.weight = (uLower >= 1.0f) ? 0.0f : (s.startWeight * (1.0f - kLower));
+					s.upperWeight = (uUpper >= 1.0f) ? 0.0f : (s.startUpperWeight * (1.0f - kUpper));
+					if ((s.weight < 0.001f && s.upperWeight < 0.001f) || (uLower >= 1.0f && uUpper >= 1.0f)) {
 						s = {};
 					} else {
-						fadingRawSum += s.weight;
+						fadingLowerSum += s.weight;
+						fadingUpperSum += s.upperWeight;
 					}
 				}
 			}
 
-			// Normalize so primary + fading sum to exactly 1.0 (zero brightness/scale drift).
-			const float total = primaryRaw + fadingRawSum;
-			if (total > 1e-5f) {
-				const float inv = 1.0f / total;
+			// Normalize lower-body and upper-body weights independently so each region sums to exact 1.0.
+			const float totalLower = primaryLower + fadingLowerSum;
+			if (totalLower > 1e-5f) {
+				const float inv = 1.0f / totalLower;
 				for (auto& s : _slots) {
 					if (s.active) s.weight *= inv;
 				}
@@ -262,8 +301,21 @@ namespace OSF::Locomotion::Animation
 					if (s.active && s.isPrimary) s.weight = 1.0f;
 				}
 			}
+
+			const float totalUpper = primaryUpper + fadingUpperSum;
+			if (totalUpper > 1e-5f) {
+				const float inv = 1.0f / totalUpper;
+				for (auto& s : _slots) {
+					if (s.active) s.upperWeight *= inv;
+				}
+			} else {
+				for (auto& s : _slots) {
+					if (s.active && s.isPrimary) s.upperWeight = 1.0f;
+				}
+			}
 		}
 
 		std::array<BlendStackSlot, kMaxSlots> _slots{};
+		float                                 _lastEvictedWeight = 0.0f;
 	};
 }
