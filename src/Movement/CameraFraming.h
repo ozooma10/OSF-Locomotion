@@ -53,6 +53,7 @@ namespace OSF::Locomotion::Movement
 		float               armDistanceScale = 1.0f;     // user multiplier on preset arm distance [0.70..1.40]
 		float               shoulderOffsetScale = 1.0f;  // user multiplier on preset +X right offset [0.0..1.60]
 		float               heightBiasM = 0.0f;          // user vertical framing offset [-0.30..+0.30 m]
+		bool                leftShoulder = false;        // false = Right shoulder (+X), true = Left shoulder (-X)
 
 		// UE 5.8 CameraRig_CrouchOffset applied cleanly pre-collision when framing is active.
 		bool                enableCrouchOffset = true;
@@ -92,6 +93,9 @@ namespace OSF::Locomotion::Movement
 		float               corridorMaxTuckFrac = 0.58f;     // max shoulder inward tuck fraction in Freecam/Strafe
 		float               corridorAimMaxTuckFrac = 0.22f;  // conservative ADS tuck so helmet never blocks crosshair
 
+		float               lateralLeadScale = 1.0f;         // [0..1.5] holstered cross-screen directional lead (0 = off)
+		float               lateralLeadMaxM = 0.22f;         // max lateral camera lead toward travel direction (+22 cm)
+
 		// Smooth C1/C2 transition dynamics matching UE 5.8 CameraAsset_SandboxCharacter:
 		//   - Shared transitions (Close/Medium/Far, Freecam/Strafe): lush ~0.45-0.50 s glide
 		//   - Aim enter transitions: crisp ~0.20 s SmootherStep cadence
@@ -110,8 +114,9 @@ namespace OSF::Locomotion::Movement
 		bool  isCrouching = false;       // sneaking && !nativeMovementOverride
 		bool  isSprinting = false;       // ActorState::IsSprinting (bit 8 @ +0xF8)
 		bool  isAirborne = false;        // jump / fall / boostpack / grav-dash airborne state
-		float horizontalSpeedMps = 0.0f; // live smoothed horizontal capsule speed (m/s)
-		float prevWallArmDistM = 0.0f;   // previous frame's collision-resolved 3D arm distance (0 = unknown)
+		float horizontalSpeedMps = 0.0f;    // live smoothed horizontal capsule speed (m/s)
+		float cameraLateralSpeedMps = 0.0f; // signed player speed along camera Right (+ = screen right, - = screen left)
+		float prevWallArmDistM = 0.0f;      // previous frame's collision-resolved 3D arm distance (0 = unknown)
 		bool  isFarCamera = false;       // ThirdPersonState +0x28a (Starfield V-key Far 3P state)
 		float currentZoom = 0.0f;        // ThirdPersonState +0x228 [0.0..2.0]
 		float farDistSettingM = 2.20f;   // fFarCameraDistanceOffset:Camera
@@ -290,9 +295,11 @@ namespace OSF::Locomotion::Movement
 			_sprintAlpha = 0.0f;
 			_airAlpha = 0.0f;
 			_corridorTuck = 0.0f;
+			_lateralLeadM = 0.0f;
 			_discreteTransitionTimer = 0.0f;
 			_prevWeaponDrawn = false;
 			_prevAiming = false;
+			_prevLeftShoulder = false;
 			_prevEvalPreset = CameraFramingPreset::kMedium;
 			_lastActivePreset = CameraFramingPreset::kMedium;
 			_lastOut = {};
@@ -320,11 +327,12 @@ namespace OSF::Locomotion::Movement
 			const CameraFramingPreset evalPreset =
 				(a_cfg.preset != CameraFramingPreset::kOff) ? a_cfg.preset : _lastActivePreset;
 
-			// Compute desired GASP rig pose (with user scale overrides).
+			// Compute desired GASP rig pose (with user scale overrides and Left/Right shoulder side).
+			const float shoulderSign = a_cfg.leftShoulder ? -1.0f : 1.0f;
 			CameraRigPose tgt = ResolveTargetRig(
 				evalPreset, a_in.weaponDrawn, a_in.isAiming, a_in.isFarCamera, a_in.currentZoom);
 			tgt.armDistM = std::max(a_cfg.minArmDistM, tgt.armDistM * std::clamp(a_cfg.armDistanceScale, 0.70f, 1.40f));
-			tgt.rightOffsetM *= std::clamp(a_cfg.shoulderOffsetScale, 0.0f, 1.60f);
+			tgt.rightOffsetM *= std::clamp(a_cfg.shoulderOffsetScale, 0.0f, 1.60f) * shoulderSign;
 			tgt.heightM = std::max(a_cfg.minHeightM, tgt.heightM + std::clamp(a_cfg.heightBiasM, -0.30f, 0.30f));
 
 			// Compute follow damping multiplier regardless of framing on/off:
@@ -353,9 +361,11 @@ namespace OSF::Locomotion::Movement
 				_sprintAlpha = 0.0f;
 				_airAlpha = 0.0f;
 				_corridorTuck = 0.0f;
+				_lateralLeadM = 0.0f;
 				_discreteTransitionTimer = 0.0f;
 				_prevWeaponDrawn = a_in.weaponDrawn;
 				_prevAiming = a_in.isAiming;
+				_prevLeftShoulder = a_cfg.leftShoulder;
 				_prevEvalPreset = evalPreset;
 				_initialized = true;
 			}
@@ -366,13 +376,15 @@ namespace OSF::Locomotion::Movement
 				return held;
 			}
 
-			// Track discrete stance/preset switches so `transitioning` suppresses wall ease-out false triggers
-			// ONLY during intentional preset/combat/ADS/crouch transitions (never during continuous sprint/pitch!).
-			if (evalPreset != _prevEvalPreset || a_in.weaponDrawn != _prevWeaponDrawn || a_in.isAiming != _prevAiming) {
+			// Track discrete stance/preset/shoulder switches so `transitioning` suppresses wall ease-out
+			// ONLY during intentional preset/combat/ADS/shoulder/crouch transitions (never continuous sprint/pitch!).
+			if (evalPreset != _prevEvalPreset || a_in.weaponDrawn != _prevWeaponDrawn ||
+			    a_in.isAiming != _prevAiming || a_cfg.leftShoulder != _prevLeftShoulder) {
 				_discreteTransitionTimer = a_in.isAiming ? 0.25f : 0.48f;
 				_prevEvalPreset = evalPreset;
 				_prevWeaponDrawn = a_in.weaponDrawn;
 				_prevAiming = a_in.isAiming;
+				_prevLeftShoulder = a_cfg.leftShoulder;
 			} else if (_discreteTransitionTimer > 0.0f) {
 				_discreteTransitionTimer = std::max(0.0f, _discreteTransitionTimer - dt);
 			}
@@ -400,6 +412,7 @@ namespace OSF::Locomotion::Movement
 				_sprintAlpha = 0.0f;
 				_airAlpha = 0.0f;
 				_corridorTuck = 0.0f;
+				_lateralLeadM = 0.0f;
 				_discreteTransitionTimer = 0.0f;
 				CameraFramingOutput off{};
 				off.followDampingScale = followScale;
@@ -497,7 +510,7 @@ namespace OSF::Locomotion::Movement
 							std::clamp((-a_in.enginePitchRad - 0.10f) / 0.95f, 0.0f, 1.0f));
 						dynArmDeltaM -= std::max(0.0f, a_cfg.pitchUpArmShortenM) * upT * pitchScale;
 						dynHeightDeltaM += std::max(0.0f, a_cfg.pitchUpHeightLiftM) * upT * pitchScale;
-						dynRightDeltaM += std::max(0.0f, a_cfg.pitchUpRightBiasM) * upT * pitchScale;
+						dynRightDeltaM += std::max(0.0f, a_cfg.pitchUpRightBiasM) * upT * pitchScale * shoulderSign;
 					} else if (a_in.enginePitchRad > 0.10f) {
 						const float downT = Math::QuinticSmoothstep(
 							std::clamp((a_in.enginePitchRad - 0.10f) / 0.95f, 0.0f, 1.0f));
@@ -528,11 +541,32 @@ namespace OSF::Locomotion::Movement
 					? std::clamp(a_cfg.corridorAimMaxTuckFrac, 0.0f, 0.45f)
 					: std::clamp(a_cfg.corridorMaxTuckFrac, 0.0f, 0.80f);
 				dynRightScale = 1.0f - maxTuckFrac * _corridorTuck;
+
+				// 4. Dynamic Lateral Framing Lead (holstered Freecam only; 0 in combat/ADS):
+				//    Smoothly shifts camera framing toward horizontal travel direction so you always see
+				//    into left/right turns instead of crowding the screen edge.
+				const float leadScale = std::clamp(a_cfg.lateralLeadScale, 0.0f, 1.5f);
+				float leadTargetM = 0.0f;
+				if (!a_in.weaponDrawn && !a_in.isAiming && leadScale > 1e-4f && std::isfinite(a_in.cameraLateralSpeedMps)) {
+					const float absLat = std::abs(a_in.cameraLateralSpeedMps);
+					const float latT = SmoothstepRange(0.75f, 4.50f, absLat);
+					const float latSign = (a_in.cameraLateralSpeedMps >= 0.0f) ? 1.0f : -1.0f;
+					leadTargetM = latSign * latT * std::clamp(a_cfg.lateralLeadMaxM * leadScale, 0.0f, 0.38f);
+				}
+				const bool growingLead = (std::abs(leadTargetM) > std::abs(_lateralLeadM)) &&
+				                         (leadTargetM * _lateralLeadM >= 0.0f);
+				const float leadHl = growingLead ? 0.22f : 0.34f;
+				_lateralLeadM += (leadTargetM - _lateralLeadM) * Math::ExpAlpha(dt, leadHl);
+				if (std::abs(_lateralLeadM) < 1e-4f && std::abs(leadTargetM) <= 1e-4f) {
+					_lateralLeadM = 0.0f;
+				}
+				dynRightDeltaM += _lateralLeadM;
 			} else {
 				_idleAlpha = 0.0f;
 				_sprintAlpha = 0.0f;
 				_airAlpha = 0.0f;
 				_corridorTuck = 0.0f;
+				_lateralLeadM = 0.0f;
 			}
 
 			// Apply UE 5.8 CameraRig_CrouchOffset (+40 cm closer, -30 cm Z) + AAA dynamic deltas before damping.
@@ -646,6 +680,11 @@ namespace OSF::Locomotion::Movement
 			return _sprintAlpha;
 		}
 
+		[[nodiscard]] float LateralLeadM() const noexcept
+		{
+			return _lateralLeadM;
+		}
+
 	private:
 		[[nodiscard]] static float SmoothstepRange(float a_edge0, float a_edge1, float a_x) noexcept
 		{
@@ -687,9 +726,11 @@ namespace OSF::Locomotion::Movement
 		float               _sprintAlpha = 0.0f;
 		float               _airAlpha = 0.0f;
 		float               _corridorTuck = 0.0f;
+		float               _lateralLeadM = 0.0f;
 		float               _discreteTransitionTimer = 0.0f;
 		bool                _prevWeaponDrawn = false;
 		bool                _prevAiming = false;
+		bool                _prevLeftShoulder = false;
 		CameraFramingPreset _prevEvalPreset = CameraFramingPreset::kMedium;
 		CameraFramingPreset _lastActivePreset = CameraFramingPreset::kMedium;
 		CameraFramingOutput _lastOut{};

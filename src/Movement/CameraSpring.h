@@ -107,6 +107,11 @@ namespace OSF::Locomotion::Movement
 			float impactShakeFreqHz = 14.5f;     // UE 5.8 CameraShake_Basic ~15 Hz Perlin cadence
 			float impactShakeDurationSec = 0.30f;// UE 5.8 CameraShake_Basic exact 0.30 s duration
 
+			//   1c. Steadicam Curve Roll Banking (holstered curves & 180-deg pivots ONLY; 0.0 deg in combat/ADS):
+			float curveRollScale = 1.0f;         // [0..1.5] master multiplier (0 = off)
+			float curveRollMaxDeg = 1.45f;       // subtle tasteful ceiling (+/-1.45 deg lean into turns)
+			float curveRollDamperW0 = 9.5f;      // silky ~0.35 s zero-overshoot critical damper
+
 			//   2. High-speed carry pull-back, boost/dash thrust kick & subtle FOV surge (above sprint > 6.8 m/s):
 			float carrySpeedStartMps = 6.8f;     // normal 6.35 m/s sprint stays 100% unchanged!
 			float carrySpeedFullMps = 15.0f;     // full carry pull-back & FOV surge at fast Grav Dash / Boost
@@ -160,6 +165,11 @@ namespace OSF::Locomotion::Movement
 			_shakeRollAmpDeg = 0.0f;
 			_shakePitchRad = 0.0f;
 			_shakeRollRad = 0.0f;
+			_curveRollDeg = 0.0f;
+			_curveRollVel = 0.0f;
+			_curveRollRad = 0.0f;
+			_prevCamYawRad = 0.0f;
+			_hasPrevCamYaw = false;
 			_thrustFwd = 0.0f;
 			_thrustVel = 0.0f;
 			_blinkX = _blinkY = _blinkZ = 0.0f;
@@ -248,7 +258,8 @@ namespace OSF::Locomotion::Movement
 			float             a_crouchScale = 1.0f,
 			float             a_carrySpeedMps = 0.0f,
 			bool              a_allowBlinkGlide = false,
-			float             a_expectedArmDistM = 0.0f) noexcept
+			float             a_expectedArmDistM = 0.0f,
+			bool              a_allowCurveRoll = true) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (!_initialized) {
@@ -271,6 +282,8 @@ namespace OSF::Locomotion::Movement
 				_prevRawArmDist = _armDist;
 				_armVel = 0.0f;
 				_wallEaseActive = false;
+				_prevCamYawRad = a_camWorldYawRad;
+				_hasPrevCamYaw = true;
 				_initialized = true;
 				return {};
 			}
@@ -308,6 +321,9 @@ namespace OSF::Locomotion::Movement
 					_shakeElapsed = _shakeDuration = 0.0f;
 					_shakePitchAmpDeg = _shakeRollAmpDeg = 0.0f;
 					_shakePitchRad = _shakeRollRad = 0.0f;
+					_curveRollDeg = _curveRollVel = _curveRollRad = 0.0f;
+					_prevCamYawRad = a_camWorldYawRad;
+					_hasPrevCamYaw = true;
 					_thrustFwd = _thrustVel = 0.0f;
 					_blinkX = _blinkY = _blinkZ = 0.0f;
 					_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
@@ -343,6 +359,9 @@ namespace OSF::Locomotion::Movement
 				_shakeElapsed = _shakeDuration = 0.0f;
 				_shakePitchAmpDeg = _shakeRollAmpDeg = 0.0f;
 				_shakePitchRad = _shakeRollRad = 0.0f;
+				_curveRollDeg = _curveRollVel = _curveRollRad = 0.0f;
+				_prevCamYawRad = a_camWorldYawRad;
+				_hasPrevCamYaw = true;
 				_thrustFwd = _thrustVel = 0.0f;
 				_blinkX = _blinkY = _blinkZ = 0.0f;
 				_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
@@ -617,6 +636,29 @@ namespace OSF::Locomotion::Movement
 				_shakePitchRad = 0.0f;
 				_shakeRollRad = 0.0f;
 			}
+
+			// Steadicam Curve Roll Banking (holstered curves & 180-deg pivots ONLY; 0.0 deg when standing/combat/ADS).
+			const float dYaw = _hasPrevCamYaw ? Math::WrapPi(a_camWorldYawRad - _prevCamYawRad) : 0.0f;
+			_prevCamYawRad = a_camWorldYawRad;
+			_hasPrevCamYaw = true;
+			float targetCurveRollDeg = 0.0f;
+			const float rollUserScale = std::clamp(a_cfg.curveRollScale, 0.0f, 1.5f);
+			if (a_active && a_allowCurveRoll && !blinkFrame && rollUserScale > 1e-4f && a_cfg.curveRollMaxDeg > 1e-3f) {
+				const float horizSpd = std::hypot(stepDx, stepDy) / dt;
+				const float latVel = dLat / dt;
+				const float spdT = std::clamp((horizSpd - 1.60f) / 2.80f, 0.0f, 1.0f);
+				const float speedWeight = spdT * spdT * (3.0f - 2.0f * spdT);
+				// Ignore instant single-frame mouse snap spikes (> 34 deg in one frame).
+				const float yawRate = (std::abs(dYaw) <= 0.60f) ? std::clamp(dYaw / dt, -3.0f, 3.0f) : 0.0f;
+				const float latBank = std::clamp(latVel / 5.5f, -1.0f, 1.0f) * 0.72f;
+				const float turnBank = std::clamp(yawRate / 2.6f, -1.0f, 1.0f) * speedWeight * 0.68f;
+				const float bankNorm = Math::SoftClampKnee(latBank + turnBank, 0.72f, 1.0f);
+				targetCurveRollDeg = bankNorm * a_cfg.curveRollMaxDeg * rollUserScale * effScale;
+			}
+			StepTargetCriticalDamper(
+				_curveRollDeg, _curveRollVel, targetCurveRollDeg, std::max(3.0f, a_cfg.curveRollDamperW0), dt);
+			_curveRollRad = (std::abs(_curveRollDeg) > 1e-4f) ? (_curveRollDeg * Math::kDegToRad) : 0.0f;
+
 			const float outThrustFwd = _thrustFwd * effScale;
 			const float blinkScale = _blendAlpha * wallScale;
 			const float outBlinkX = _blinkX * blinkScale;
@@ -681,9 +723,19 @@ namespace OSF::Locomotion::Movement
 			return _shakeRollRad;
 		}
 
+		[[nodiscard]] float CurveRollRad() const noexcept
+		{
+			return _curveRollRad;
+		}
+
 		[[nodiscard]] float TotalPitchOffsetRad() const noexcept
 		{
 			return _landingPitchNodRad + _shakePitchRad;
+		}
+
+		[[nodiscard]] float TotalRollOffsetRad() const noexcept
+		{
+			return _curveRollRad + _shakeRollRad;
 		}
 
 		// Applies local Pitch (around Right) and Roll (around Forward) deltas (radians) to an orthonormal
@@ -803,6 +855,20 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
+		static void StepTargetCriticalDamper(
+			float& a_val, float& a_vel, float a_target, float a_w0, float a_dt) noexcept
+		{
+			const float err = a_val - a_target;
+			const float j1 = a_vel + err * a_w0;
+			const float e = std::exp(-a_w0 * a_dt);
+			a_val = a_target + e * (err + j1 * a_dt);
+			a_vel = e * (a_vel - j1 * a_w0 * a_dt);
+			if (std::abs(a_val - a_target) < 1e-4f && std::abs(a_vel) < 1e-3f) {
+				a_val = a_target;
+				a_vel = 0.0f;
+			}
+		}
+
 		static void StepFreeCriticalDamper(float& a_x0, float& a_v0, float a_w0, float a_dt) noexcept
 		{
 			if (std::abs(a_x0) <= 1e-5f && std::abs(a_v0) <= 1e-5f) {
@@ -890,6 +956,11 @@ namespace OSF::Locomotion::Movement
 		float      _shakePitchRad = 0.0f;
 		float      _shakeRollRad = 0.0f;
 		float      _shakePhase = 1.3f;
+		float      _curveRollDeg = 0.0f;
+		float      _curveRollVel = 0.0f;
+		float      _curveRollRad = 0.0f;
+		float      _prevCamYawRad = 0.0f;
+		bool       _hasPrevCamYaw = false;
 		float      _thrustFwd = 0.0f;
 		float      _thrustVel = 0.0f;
 		float      _blinkX = 0.0f, _blinkY = 0.0f, _blinkZ = 0.0f;

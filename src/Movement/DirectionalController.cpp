@@ -599,13 +599,17 @@ namespace OSF::Locomotion::Movement
 					framingIn.isAirborne = g_airborneForCamera.load(std::memory_order_relaxed);
 					const bool useAuthCamVel = g_smoothValid.load(std::memory_order_relaxed) &&
 					                           !g_nativeMovementOverride.load(std::memory_order_relaxed);
-					framingIn.horizontalSpeedMps = useAuthCamVel
-						? std::hypot(
-							g_cmdVelX.load(std::memory_order_relaxed),
-							g_cmdVelY.load(std::memory_order_relaxed))
-						: std::hypot(
-							g_velX.load(std::memory_order_relaxed),
-							g_velY.load(std::memory_order_relaxed));
+					const float liveCamVx = useAuthCamVel
+						? g_cmdVelX.load(std::memory_order_relaxed)
+						: g_velX.load(std::memory_order_relaxed);
+					const float liveCamVy = useAuthCamVel
+						? g_cmdVelY.load(std::memory_order_relaxed)
+						: g_velY.load(std::memory_order_relaxed);
+					const float preCamYaw = g_hasCamWorldYaw.load(std::memory_order_relaxed)
+						? g_camWorldYaw.load(std::memory_order_relaxed)
+						: Wrap2Pi(currentYaw);
+					framingIn.horizontalSpeedMps = std::hypot(liveCamVx, liveCamVy);
+					framingIn.cameraLateralSpeedMps = liveCamVx * std::cos(preCamYaw) - liveCamVy * std::sin(preCamYaw);
 					framingIn.prevWallArmDistM = g_cameraSpring.EasedArmDistanceM();
 					framingIn.isFarCamera = isFarCamera;
 					framingIn.currentZoom = std::isfinite(currentZoom) ? currentZoom : 0.0f;
@@ -785,6 +789,7 @@ namespace OSF::Locomotion::Movement
 					const float expectedArmDistM = (framingOut.framingWeight >= 0.98f && !framingOut.transitioning)
 						? g_cameraFraming.ExpectedCamDist3D()
 						: 0.0f;
+					const bool allowCurveRoll = !weaponDrawn && !isAiming;
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
 						playerPos,
 						rawPos,
@@ -799,14 +804,15 @@ namespace OSF::Locomotion::Movement
 						postCrouchScale,
 						carrySpeedMps,
 						allowBlinkGlide,
-						expectedArmDistM);
+						expectedArmDistM,
+						allowCurveRoll);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
 					             std::isfinite(dampedPos.x) && std::isfinite(dampedPos.y) && std::isfinite(dampedPos.z);
 					if (!weaponDrawn && !isAiming) {
 						camPitchRotRad = g_cameraSpring.TotalPitchOffsetRad();
-						camRollRotRad = g_cameraSpring.ImpactShakeRollRad();
+						camRollRotRad = g_cameraSpring.TotalRollOffsetRad();
 					}
 				}
 

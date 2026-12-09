@@ -64,6 +64,7 @@ namespace OSF::Locomotion::Input
 		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
 		std::atomic<std::int32_t>  g_footstepToggleVk{ kVkF10 };
 		std::atomic<std::int32_t>  g_framingToggleVk{ kVkF11 };
+		std::atomic<std::int32_t>  g_shoulderSwapVk{ 0x48 };  // H key (unbound on foot in Starfield)
 
 		std::mutex                           g_cbLock;
 		std::function<void()>                g_toggleLocoCb;
@@ -72,6 +73,7 @@ namespace OSF::Locomotion::Input
 		std::function<void()>                g_togglePresetCb;
 		std::function<void()>                g_toggleFootstepCb;
 		std::function<void()>                g_toggleFramingCb;
+		std::function<void()>                g_swapShoulderCb;
 
 		std::uint64_t NowNs() noexcept
 		{
@@ -116,6 +118,7 @@ namespace OSF::Locomotion::Input
 			bool togglePreset = false;
 			bool toggleFootstep = false;
 			bool toggleFraming = false;
+			bool swapShoulder = false;
 			std::uint32_t newMarker = 0;
 
 			const bool menuOwns = MenuOwnsInput();
@@ -216,6 +219,10 @@ namespace OSF::Locomotion::Input
 						if (pressEdge && framingVk > 0 && btn->idCode == framingVk) {
 							toggleFraming = true;
 						}
+						const auto shoulderVk = g_shoulderSwapVk.load(std::memory_order_relaxed);
+						if (pressEdge && shoulderVk > 0 && btn->idCode == shoulderVk) {
+							swapShoulder = true;
+						}
 					} else if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						switch (btn->idCode) {
 						case kPadLThumb:
@@ -288,6 +295,14 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb();
 			}
+			if (swapShoulder) {
+				std::function<void()> cb;
+				{
+					std::scoped_lock l{ g_cbLock };
+					cb = g_swapShoulderCb;
+				}
+				if (cb) cb();
+			}
 			if (bumpedMarker) {
 				std::function<void(std::uint32_t)> cb;
 				{
@@ -335,7 +350,7 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio, F11=camera framing)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio, F11=camera framing, H=shoulder swap)");
 		return true;
 	}
 
@@ -376,6 +391,13 @@ namespace OSF::Locomotion::Input
 		g_framingToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_toggleFramingCb = std::move(a_cb);
+	}
+
+	void InputObserver::SetShoulderSwapCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
+	{
+		g_shoulderSwapVk.store(a_vkCode, std::memory_order_relaxed);
+		std::scoped_lock l{ g_cbLock };
+		g_swapShoulderCb = std::move(a_cb);
 	}
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept

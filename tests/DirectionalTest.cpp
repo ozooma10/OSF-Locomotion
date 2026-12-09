@@ -860,16 +860,18 @@ namespace
 		// 7. CameraFraming INI parsing, live F11 cycling, and preservation across Smooth <-> Responsive toggles.
 		FeelProfile framingCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nCameraFraming = Far\nCameraFramingFov = false\nCameraDynamicFraming = false\nCameraFramingToggleKey = 0x7B\n"
+			"[General]\nPreset = Smooth\nCameraFraming = Far\nCameraFramingFov = false\nCameraDynamicFraming = false\nCameraFramingToggleKey = 0x7B\nCameraShoulderSwapKey = 0x58\n"
 			"[Tuning]\nCameraDampingFactor = 14.0\nCameraFramingFovDeg = 82.0\nCameraFramingAimFovDeg = 68.0\n"
 			"CameraFramingDistanceScale = 1.10\nCameraFramingShoulderScale = 0.85\nCameraFramingHeightBiasM = 0.08\n"
 			"CameraSprintFovKickDeg = 7.0\nCameraSprintArmPullM = 0.40\nCameraPitchFramingScale = 0.75\n"
-			"CameraCorridorTuckScale = 0.60\nCameraLandingPitchNodScale = 0.50\nCameraImpactShakeScale = 0.40\n",
+			"CameraCorridorTuckScale = 0.60\nCameraLandingPitchNodScale = 0.50\nCameraImpactShakeScale = 0.40\n"
+			"CameraLateralLeadScale = 0.70\nCameraCurveRollScale = 0.80\n",
 			framingCustom), "ParseIniText accepts CameraFraming keys and [Tuning] overrides");
 		Check(framingCustom.cameraFraming.preset == CameraFramingPreset::kFar &&
 		      !framingCustom.cameraFraming.overrideFov &&
 		      !framingCustom.cameraFraming.enableDynamicFraming &&
 		      framingCustom.framingToggleVk == 0x7B &&
+		      framingCustom.shoulderSwapVk == 0x58 &&
 		      Near(framingCustom.camera.forwardDampingFactor, 14.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.worldFovDeg, 82.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.aimFovDeg, 68.0f, 1e-3f) &&
@@ -880,16 +882,22 @@ namespace
 		      Near(framingCustom.cameraFraming.sprintArmPullBackM, 0.40f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.pitchFramingScale, 0.75f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.corridorTuckScale, 0.60f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.lateralLeadScale, 0.70f, 1e-3f) &&
 		      Near(framingCustom.camera.landingPitchNodScale, 0.50f, 1e-3f) &&
-		      Near(framingCustom.camera.impactShakeScale, 0.40f, 1e-3f),
+		      Near(framingCustom.camera.impactShakeScale, 0.40f, 1e-3f) &&
+		      Near(framingCustom.camera.curveRollScale, 0.80f, 1e-3f),
 			"CameraFraming & AAA dynamic camera INI settings and tuning overrides parse cleanly");
 
 		rt.SetCameraFraming(CameraFramingPreset::kOff);
 		Check(rt.CycleCameraFraming() == CameraFramingPreset::kMedium, "CycleCameraFraming Off -> Medium");
 		Check(rt.CycleCameraFraming() == CameraFramingPreset::kFar, "CycleCameraFraming Medium -> Far");
+		Check(rt.ToggleCameraShoulder() == true, "ToggleCameraShoulder Right -> Left");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.cameraFraming.preset == CameraFramingPreset::kFar,
-			"Toggling Smooth <-> Responsive preserves active CameraFraming preset");
+		Check(rt.SnapshotIfChanged(ver, cached) &&
+		      cached.cameraFraming.preset == CameraFramingPreset::kFar &&
+		      cached.cameraFraming.leftShoulder == true,
+			"Toggling Smooth <-> Responsive preserves active CameraFraming preset and Left/Right shoulder");
+		Check(rt.ToggleCameraShoulder() == false, "ToggleCameraShoulder Left -> Right");
 		Check(rt.CycleCameraFraming() == CameraFramingPreset::kClose, "CycleCameraFraming Far -> Close");
 		Check(rt.CycleCameraFraming() == CameraFramingPreset::kOff, "CycleCameraFraming Close -> Off");
 		rt.SetPreset(FeelPreset::kSmooth);
@@ -1523,6 +1531,125 @@ namespace
 			Check(Near(dot3(r, r), 1.0f, 1e-5f) && Near(dot3(f, f), 1.0f, 1e-5f) && Near(dot3(u, u), 1.0f, 1e-5f) &&
 			      Near(dot3(r, f), 0.0f, 1e-5f) && Near(dot3(f, u), 0.0f, 1e-5f) && Near(dot3(r, u), 0.0f, 1e-5f),
 				"ApplyLocalPitchAndRoll preserves exact SO(3) orthonormality across all 3 basis axes");
+		}
+
+		// 8. Dynamic Lateral Framing Lead, Smooth Left/Right Shoulder Swap, and Steadicam Curve Roll Banking.
+		{
+			// (a) Dynamic Lateral Lead: running screen-left opens left view; running screen-right opens right view;
+			//     combat/ADS cleanly anchors back to chosen shoulder.
+			CameraFramingController fcLead;
+			CameraFramingConfig cfgLead{};
+			cfgLead.preset = CameraFramingPreset::kMedium;
+			cfgLead.enableDynamicFraming = true;
+			CameraFramingInput inLead = in;
+			inLead.weaponDrawn = false;
+			inLead.isAiming = false;
+			inLead.enginePitchRad = 0.0f;
+			inLead.prevWallArmDistM = 2.20f;
+			inLead.horizontalSpeedMps = 4.25f;
+
+			inLead.cameraLateralSpeedMps = -4.25f;  // carving LEFT across screen
+			CameraFramingOutput leadLeftOut{};
+			for (int i = 0; i < 120; ++i) leadLeftOut = fcLead.Step(inLead, cfgLead);
+
+			inLead.cameraLateralSpeedMps = +4.25f;  // carving RIGHT across screen
+			CameraFramingOutput leadRightOut{};
+			for (int i = 0; i < 120; ++i) leadRightOut = fcLead.Step(inLead, cfgLead);
+
+			inLead.weaponDrawn = true;              // combat Strafe cancels lateral lead cleanly
+			CameraFramingOutput leadCombatOut{};
+			for (int i = 0; i < 120; ++i) leadCombatOut = fcLead.Step(inLead, cfgLead);
+
+			// (b) Smooth Left Shoulder Swap: flips +0.40/-0.40 (Freecam) & +0.50/-0.50 (ADS) with 0 yaw skew!
+			inLead.weaponDrawn = false;
+			inLead.cameraLateralSpeedMps = 0.0f;
+			cfgLead.leftShoulder = true;
+			CameraFramingOutput leftFreeOut{};
+			for (int i = 0; i < 100; ++i) leftFreeOut = fcLead.Step(inLead, cfgLead);
+
+			inLead.weaponDrawn = true;
+			inLead.isAiming = true;
+			CameraFramingOutput leftAdsOut{};
+			for (int i = 0; i < 60; ++i) leftAdsOut = fcLead.Step(inLead, cfgLead);
+
+			inLead.weaponDrawn = false;
+			inLead.isAiming = false;
+			inLead.prevWallArmDistM = 1.02f;        // Left-shoulder corridor tuck stays symmetric!
+			CameraFramingOutput leftCorridorOut{};
+			for (int i = 0; i < 100; ++i) leftCorridorOut = fcLead.Step(inLead, cfgLead);
+
+			std::printf("  AAA Lateral Lead & Shoulder Swap: LeftCarve=+%.2fm RightCarve=+%.2fm Combat=+%.2fm | LeftFree=%.2fm LeftADS=%.2fm LeftCorr=%.2fm\n",
+				leadLeftOut.tgtX, leadRightOut.tgtX, leadCombatOut.tgtX,
+				leftFreeOut.tgtX, leftAdsOut.tgtX, leftCorridorOut.tgtX);
+			Check(leadLeftOut.tgtX < 0.23f && leadLeftOut.tgtX > 0.14f,
+				"Carving screen-LEFT shifts framing left (+0.40 -> ~+0.19 m) to see into the turn");
+			Check(leadRightOut.tgtX > 0.57f && leadRightOut.tgtX < 0.65f,
+				"Carving screen-RIGHT shifts framing right (+0.40 -> ~+0.61 m) to see into the turn");
+			Check(Near(leadCombatOut.tgtX, 0.50f, 0.02f),
+				"Weapon-drawn combat relaxes lateral lead back to exact +0.50 m shoulder anchor");
+			Check(Near(leftFreeOut.camX, 0.0f, 1e-4f) && Near(leftFreeOut.tgtX, -0.40f, 0.02f),
+				"Left shoulder swap smoothly mirrors Freecam to -0.40 m with exact 0 crosshair yaw skew");
+			Check(Near(leftAdsOut.camX, 0.0f, 1e-4f) && Near(leftAdsOut.tgtX, -0.50f, 0.02f),
+				"Left shoulder swap mirrors ADS to -0.50 m with exact 0 crosshair yaw skew");
+			Check(leftCorridorOut.tgtX > -0.24f && leftCorridorOut.tgtX < -0.10f,
+				"Left shoulder corridor tuck mirrors symmetrically toward center");
+
+			// (c) Steadicam Curve Roll Banking: 0 deg standing mouse spin, subtle +/-0.7..1.45 deg carving,
+			//     zero twitch on fast 90-deg snap, and 0 deg in combat/ADS!
+			CameraSpringController csRoll;
+			CameraVec3 pr{ 0.0f, 0.0f, 0.0f };
+			float yaw = 0.0f;
+			// Standing still while spinning mouse at 2.0 rad/s -> exact 0.0000 deg roll!
+			float maxStandRollDeg = 0.0f;
+			for (int i = 0; i < 45; ++i) {
+				yaw += 2.0f * dt;
+				const CameraVec3 rCam{ pr.x - 2.20f * std::sin(yaw), pr.y - 2.20f * std::cos(yaw), 1.45f };
+				(void)csRoll.ComputeLagOffset(pr, rCam, yaw, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, 0.0f, true);
+				maxStandRollDeg = std::max(maxStandRollDeg, std::abs(csRoll.CurveRollRad()) * (180.0f / kPi));
+			}
+			// Holstered right curve: moving screen-right + turning right -> positive clockwise bank!
+			yaw = 0.0f;
+			csRoll.Reset();
+			for (int i = 0; i < 60; ++i) {
+				yaw += 1.5f * dt;
+				const float rx = std::cos(yaw), ry = -std::sin(yaw);
+				const float fx = std::sin(yaw), fy = std::cos(yaw);
+				pr.x += (fx * 4.5f + rx * 2.5f) * dt;
+				pr.y += (fy * 4.5f + ry * 2.5f) * dt;
+				const CameraVec3 rCam{ pr.x - 2.20f * fx, pr.y - 2.20f * fy, 1.45f };
+				(void)csRoll.ComputeLagOffset(pr, rCam, yaw, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, 0.0f, true);
+			}
+			const float rightCurveDeg = csRoll.CurveRollRad() * (180.0f / kPi);
+
+			// Combat draw (allowCurveRoll = false) settles smoothly back to exact 0.000 deg!
+			for (int i = 0; i < 45; ++i) {
+				yaw += 1.5f * dt;
+				const float fx = std::sin(yaw), fy = std::cos(yaw);
+				pr.x += fx * 4.5f * dt;
+				pr.y += fy * 4.5f * dt;
+				const CameraVec3 rCam{ pr.x - 2.20f * fx, pr.y - 2.20f * fy, 1.45f };
+				(void)csRoll.ComputeLagOffset(pr, rCam, yaw, true, dt, smoothCam, false, 0.0f, false, 0.67f, 1.0f, 0.0f, false, 0.0f, false);
+			}
+			const float combatRollDeg = csRoll.CurveRollRad() * (180.0f / kPi);
+
+			// Single-frame 90-deg mouse snap while running straight forward injects ZERO roll twitch!
+			csRoll.Reset();
+			pr = { 0.0f, 0.0f, 0.0f };
+			for (int i = 0; i < 20; ++i) {
+				pr.y += 5.0f * dt;
+				(void)csRoll.ComputeLagOffset(pr, { 0.0f, pr.y - 2.20f, 1.45f }, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, 0.0f, true);
+			}
+			pr.y += 5.0f * dt;
+			(void)csRoll.ComputeLagOffset(pr, { -2.20f, pr.y, 1.45f }, kPi * 0.5f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false, 0.0f, true);
+			const float snapRollDeg = std::abs(csRoll.CurveRollRad()) * (180.0f / kPi);
+
+			std::printf("  AAA Steadicam Curve Roll: StandSpin=%.4fd | RightCurve=+%.2fd | Combat=%.4fd | 90dSnap=%.4fd\n",
+				maxStandRollDeg, rightCurveDeg, combatRollDeg, snapRollDeg);
+			Check(maxStandRollDeg < 1e-4f, "Standing mouse spin produces exact 0.000 deg curve roll");
+			Check(rightCurveDeg > 0.70f && rightCurveDeg <= 1.46f,
+				"Holstered right curve banks smoothly right (+0.70..+1.45 deg)");
+			Check(std::abs(combatRollDeg) < 0.02f, "Weapon-drawn combat settles Steadicam curve roll cleanly back to 0 deg");
+			Check(snapRollDeg < 0.05f, "Instant 90-deg mouse snap injects zero horizon roll twitch");
 		}
 	}
 

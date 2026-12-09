@@ -22,6 +22,9 @@ namespace
 		if (a_vk >= 0x70 && a_vk <= 0x87) {
 			return "F" + std::to_string(a_vk - 0x6F);
 		}
+		if ((a_vk >= 'A' && a_vk <= 'Z') || (a_vk >= '0' && a_vk <= '9')) {
+			return std::string(1, static_cast<char>(a_vk));
+		}
 		char buf[16]{};
 		std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(a_vk & 0xFF));
 		return std::string(buf);
@@ -150,6 +153,18 @@ namespace
 				REX::INFO("[Camera] Camera Framing cycled -> {}", name);
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: Camera Framing -> ") + name + " (" + framingKeyName + ")");
+			});
+			const std::string shoulderKeyName = FormatVkName(feelInit.shoulderSwapVk);
+			input.SetShoulderSwapCallback(feelInit.shoulderSwapVk, [shoulderKeyName, framingKeyName]() {
+				const bool left = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().ToggleCameraShoulder();
+				const auto snap = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
+				const char* side = left ? "Left" : "Right";
+				REX::INFO("[Camera] Camera Shoulder swapped -> {}", side);
+				std::string msg = std::string("OSF Locomotion: Shoulder -> ") + side + " (" + shoulderKeyName + ")";
+				if (snap.cameraFraming.preset == OSF::Locomotion::Movement::CameraFramingPreset::kOff) {
+					msg += " [Press " + framingKeyName + " for GASP Framing]";
+				}
+				OSF::Locomotion::State::InterOp::ShowHudNotice(msg);
 			});
 			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
 			break;
