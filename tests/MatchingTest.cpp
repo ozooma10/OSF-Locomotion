@@ -3736,6 +3736,204 @@ namespace
 		}
 		std::printf("  [OK] Holstered 0.6m precision micro-steps (all 8 dirs + SmoothMover tap + Walk_Stop guard)\n");
 	}
+
+	void TestDistanceMatchedStops()
+	{
+		using namespace OSF::Locomotion::Config;
+		using namespace OSF::Locomotion::Movement;
+
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			std::fprintf(stderr, "FAIL: cannot load holstered.mmdb for TestDistanceMatchedStops: %s\n", err.c_str());
+			++g_failures;
+			return;
+		}
+
+		// 1. Precomputed frameRemainingStopDistM invariants on every Stop clip (stand + crouch).
+		std::size_t stopCount = 0;
+		for (const auto& c : db.clips) {
+			if (!c.isStop || c.isMicroStep) continue;
+			++stopCount;
+			Check(c.stopZeroSpeedFrame > 0u && c.stopZeroSpeedFrame < c.frameCount,
+				"Every Stop clip (stand + crouch) precomputes a valid stopZeroSpeedFrame");
+			const float d0 = db.frameRemainingStopDistM[c.startFrameIndex];
+			const float dZero = db.frameRemainingStopDistM[c.startFrameIndex + c.stopZeroSpeedFrame];
+			Check(d0 > 0.25f && dZero == 0.0f,
+				"Stop clip remaining distance starts > 0.25 m and reaches exact 0.0 m at stopZeroSpeedFrame");
+			bool monotonic = true;
+			for (std::uint32_t f = 1u; f <= c.stopZeroSpeedFrame; ++f) {
+				if (db.frameRemainingStopDistM[c.startFrameIndex + f] >
+				    db.frameRemainingStopDistM[c.startFrameIndex + f - 1u] + 1e-6f) {
+					monotonic = false;
+					break;
+				}
+			}
+			Check(monotonic, "frameRemainingStopDistM is strictly non-increasing to stopZeroSpeedFrame");
+
+			// Round-trip SampleRemainingStopDistM(FindStopTimeForRemainingDist(d)) == d.
+			const float probeD = d0 * 0.42f;
+			const float tMatch = db.FindStopTimeForRemainingDist(c, probeD, 0.0f);
+			const float sampledD = db.SampleRemainingStopDistM(c, tMatch);
+			Check(std::abs(sampledD - probeD) < 1e-3f,
+				"FindStopTimeForRemainingDist round-trips SampleRemainingStopDistM within 1 mm");
+		}
+		Check(stopCount >= 6u, "Loaded all standing and crouching holstered Stop clips");
+
+		// 2. Closed-form viscous+linear stopping distance vs actual SmoothMover::Step simulation
+		//    across Responsive, Smooth, Amp 1.35x, Sprint, and constant-decel (c->0 -> v^2/2a) limit.
+		{
+			const float pureConst = StopDistanceMatcher::ComputeSegmentStopDistM(4.0f, 0.0f, 0.0f, 8.0f);
+			Check(std::abs(pureConst - 1.0f) < 1e-5f,
+				"ComputeSegmentStopDistM reduces to exact v^2 / (2a) when drag == 0");
+
+			constexpr float dt = 1.0f / 60.0f;
+			auto verifyPrediction = [&](const char* label, FeelPreset preset, float initSpeed, float speedScale) {
+				const auto prof = FeelProfile::MakePreset(preset);
+				SmoothMover sm;
+				sm.SeedVelocity(0.0f, initSpeed);
+				const float predicted = StopDistanceMatcher::PredictRemainingStopDistM({
+					.speedMps = initSpeed,
+					.speedScale = speedScale,
+					.stopDragRate = prof.mover.stopDragRate,
+					.stopLinearDecelMps2 = prof.mover.stopLinearDecelMps2,
+					.combatStrafeMode = false,
+					.isCrouching = false,
+					.discreteDtSec = dt,
+				});
+				float simDist = 0.0f;
+				for (int i = 0; i < 120; ++i) {
+					const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale);
+					simDist += so.speed * dt;
+					if (so.speed <= 1e-4f) break;
+				}
+				const float errM = std::abs(predicted - simDist);
+				std::printf("  DistPred %-20s: pred=%.3fm sim=%.3fm err=%.1fmm\n", label, predicted, simDist, errM * 1000.0f);
+				Check(errM < 0.005f, "Closed-form stopping distance matches simulated SmoothMover within 5 mm");
+			};
+			verifyPrediction("Responsive Jog 4.25", FeelPreset::kResponsive, 4.25f, 1.0f);
+			verifyPrediction("Smooth Jog 4.25", FeelPreset::kSmooth, 4.25f, 1.0f);
+			verifyPrediction("Responsive Spr 6.35", FeelPreset::kResponsive, 6.35f, 1.0f);
+			verifyPrediction("Smooth Spr 6.35", FeelPreset::kSmooth, 6.35f, 1.0f);
+			verifyPrediction("Amp 1.35x Jog 5.74", FeelPreset::kResponsive, 5.74f, 1.35f);
+			verifyPrediction("Partial Start 2.20", FeelPreset::kResponsive, 2.20f, 1.0f);
+		}
+
+		// 3. End-to-end 60 Hz closed-loop Stop simulation: Responsive Jog, Smooth Jog, Responsive Sprint,
+		//    Amp 1.35x Jog, and Partial Start — verify cursor hits stopZeroSpeedFrame tightly as v -> 0.0 m/s
+		//    with strictly monotonic forward progression (zero rewinds) and brisk trailing-foot settle!
+		{
+			constexpr float dt = 1.0f / 60.0f;
+			auto runStopSim = [&](const char* label, FeelPreset preset, bool sprint, float speedScale, int accelFrames) {
+				const auto prof = FeelProfile::MakePreset(preset);
+				SmoothMover sm;
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				// Seed realistic running stance feet
+				q.lFootLocal[0] = -0.14f; q.lFootLocal[1] =  0.22f; q.lFootLocal[2] = 0.12f;
+				q.rFootLocal[0] =  0.14f; q.rFootLocal[1] = -0.24f; q.rFootLocal[2] = 0.14f;
+				float px = 0.0f, py = 0.0f;
+				double t = 0.0;
+				const float targetSpd = (sprint ? prof.mover.sprintSpeedMps : prof.mover.jogSpeedMps) * speedScale;
+				for (int i = 0; i < accelFrames; ++i) {
+					const auto so = sm.Step(0.0f, 1.0f, sprint, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale, targetSpd);
+					px += so.velX * dt; py += so.velY * dt;
+					tp.UpdateHistory(t, px, py, 0.0f, 0.0f, 0.0f, 1.0f, sprint, false, q, prof.trajectory,
+						false, false, 0.0f, true, so.velX, so.velY, speedScale, targetSpd);
+					tp.PredictFuture(q);
+					t += dt;
+				}
+				const float releaseSpd = sm.Speed();
+				// 3-frame (~50 ms) stop debounce before Stop clip entry
+				for (int i = 0; i < 3; ++i) {
+					const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale);
+					px += so.velX * dt; py += so.velY * dt;
+					tp.UpdateHistory(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
+						false, false, 0.0f, true, so.velX, so.velY, speedScale);
+					tp.PredictFuture(q);
+					t += dt;
+				}
+				const auto entry = MotionMatcher::Search(db, q, -1, 0, true);
+				const auto& sc = db.clips[entry.clipIndex];
+				Check(sc.isStop && !sc.isMicroStep, "End-to-end stop simulation enters a valid Stop clip");
+				if (!sc.isStop) return;
+
+				float curTime = static_cast<float>(entry.localFrame) / sc.fps;
+				float rate = StopDistanceMatcher::ComputeCursorPlayRate(
+					db, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
+					q.speedScale, q.crispStops, false).playRate;
+				bool monotonicCursor = true;
+				float frameAtZeroSpeed = -1.0f;
+				float minRateSeen = rate;
+				float maxRateSeen = rate;
+				for (int i = 0; i < 80; ++i) {
+					const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale);
+					px += so.velX * dt; py += so.velY * dt;
+					tp.UpdateHistory(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
+						false, false, 0.0f, true, so.velX, so.velY, speedScale);
+					tp.PredictFuture(q);
+					t += dt;
+
+					const auto stepOut = StopDistanceMatcher::ComputeCursorPlayRate(
+						db, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
+						q.speedScale, q.crispStops, false);
+					rate += (stepOut.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.025f);
+					const float nextTime = std::min(sc.DurationSec(), curTime + dt * rate);
+					if (nextTime < curTime - 1e-6f) monotonicCursor = false;
+					curTime = nextTime;
+					minRateSeen = std::min(minRateSeen, rate);
+					maxRateSeen = std::max(maxRateSeen, rate);
+
+					if (frameAtZeroSpeed < 0.0f && so.speed <= 0.04f) {
+						frameAtZeroSpeed = curTime * sc.fps;
+					}
+					if (frameAtZeroSpeed >= 0.0f && curTime * sc.fps >= static_cast<float>(MotionMatcher::StopSettleFrame(sc))) {
+						break;
+					}
+				}
+				const float zeroErrFrames = std::abs(frameAtZeroSpeed - static_cast<float>(sc.stopZeroSpeedFrame));
+				std::printf("  DistStop %-18s: relSpd=%.2f clip=%-28s entryF=%2u zeroF=%2u at0=%.1f (err=%.1ff) rate=[%.2f,%.2f]\n",
+					label, releaseSpd, sc.name.c_str(), entry.localFrame, sc.stopZeroSpeedFrame,
+					frameAtZeroSpeed, zeroErrFrames, minRateSeen, maxRateSeen);
+				Check(monotonicCursor, "Distance-matched Stop cursor advances strictly monotonically (zero rewinds)");
+				Check(frameAtZeroSpeed >= 0.0f && zeroErrFrames <= 3.5f,
+					"Distance-matched Stop hits stopZeroSpeedFrame within <= 3.5 frames of capsule reaching 0.0 m/s");
+				Check(minRateSeen >= 0.55f && maxRateSeen <= 2.30f,
+					"Distance-matched Stop playRate stays within natural athletic bounds");
+			};
+
+			runStopSim("Responsive Jog",   FeelPreset::kResponsive, false, 1.00f, 45);
+			runStopSim("Smooth Jog",       FeelPreset::kSmooth,     false, 1.00f, 55);
+			runStopSim("Responsive Spr",   FeelPreset::kResponsive, true,  1.00f, 55);
+			runStopSim("Smooth Spr",       FeelPreset::kSmooth,     true,  1.00f, 65);
+			runStopSim("Amp 1.35x Jog",    FeelPreset::kResponsive, false, 1.35f, 45);
+			runStopSim("Partial Start",    FeelPreset::kResponsive, false, 1.00f, 14);
+		}
+
+		// 4. Wall-impact safety guard: instantaneous 4.25 -> 0.0 m/s stop never rewinds or teleports.
+		{
+			const ClipEntry* runStop = nullptr;
+			for (const auto& c : db.clips) {
+				if (c.isStop && Contains(c.name, "Run_Stop_F")) { runStop = &c; break; }
+			}
+			Check(runStop != nullptr, "Found Run_Stop_F clip for wall-impact test");
+			if (runStop) {
+				const float entryT = static_cast<float>(runStop->entryStartFrame) / runStop->fps;
+				const auto wallOut = StopDistanceMatcher::ComputeCursorPlayRate(
+					db, *runStop, entryT, 1.0f / 60.0f, /*actualSpeed=*/0.0f, /*remDist=*/0.0f,
+					1.0f, /*crispStops=*/true, false);
+				Check(wallOut.playRate >= 1.12f && wallOut.playRate <= 1.90f,
+					"Sudden wall-stop clamps cursor acceleration cleanly instead of teleporting feet");
+				const float postZeroT = static_cast<float>(runStop->stopZeroSpeedFrame + 2u) / runStop->fps;
+				const auto settleOut = StopDistanceMatcher::ComputeCursorPlayRate(
+					db, *runStop, postZeroT, 1.0f / 60.0f, 0.0f, 0.0f, 1.0f, true, false);
+				Check(!settleOut.inBrakingPhase && settleOut.playRate >= 1.05f && settleOut.playRate <= 1.25f,
+					"Post-zero trailing-foot settle finishes briskly without slow-motion stall");
+			}
+		}
+
+		std::printf("  [OK] Distance-Matched Stops (precomputed curves, closed-form braking, 60 Hz closed-loop alignment)\n");
+	}
 }
 
 int main(int argc, char** argv)
@@ -3751,6 +3949,7 @@ int main(int argc, char** argv)
 	TestBackAndForthSpamRegressions();
 	TestStopFeelAndPhaseContinuity();
 	TestHolsteredMicroSteps();
+	TestDistanceMatchedStops();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

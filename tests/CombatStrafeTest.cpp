@@ -1566,7 +1566,45 @@ namespace
 		}
 		Check(mover.Speed() < 0.01f, "StepStrafe: respects Starfield movement lock (vanillaOutSpeed == 0) despite WASD held");
 
-		std::printf("  [OK] Combat Strafe SmoothMover::StepStrafe physics (start, 180 pivot, 90 cut, ADS, stop, landHold)\n");
+		// 7. Combat Strafe Distance-Matched Stop prediction vs SmoothMover::StepStrafe 2-piece braking
+		//    (verifies < 2 cm accuracy across 2.35 m/s crisp threshold + Combat Stop PlayRate never slow-mos).
+		{
+			auto checkStrafePred = [&](float initSpeed, bool crouch) {
+				SmoothMover sm;
+				sm.SeedVelocity(0.0f, initSpeed);
+				const SmoothMover::Config cfg{};
+				const float pred = StopDistanceMatcher::PredictRemainingStopDistM({
+					.speedMps = initSpeed,
+					.speedScale = 1.0f,
+					.stopDragRate = cfg.stopDragRate,
+					.stopLinearDecelMps2 = cfg.stopLinearDecelMps2,
+					.combatStrafeMode = true,
+					.isCrouching = crouch,
+					.discreteDtSec = dt,
+				});
+				float simDist = 0.0f;
+				for (int i = 0; i < 120; ++i) {
+					const auto so = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt, cfg, crouch);
+					simDist += so.speed * dt;
+					if (so.speed <= 1e-4f) break;
+				}
+				Check(std::abs(pred - simDist) < 0.02f,
+					"Combat Strafe closed-form 2-piece stop distance matches StepStrafe within 2 cm");
+			};
+			checkStrafePred(4.25f, false);
+			checkStrafePred(1.85f, false);
+			checkStrafePred(2.00f, true);
+
+			// Verify Combat Strafe ComputeGroundedPlayRate fallback on Stop never drops into 0.65x slow-mo!
+			const float combatBrakeRate = MotionMatcher::ComputeGroundedPlayRate(
+				/*actualSpeed=*/0.40f, /*clipRootSpeed=*/2.00f, 1.0f,
+				/*combatMode=*/true, false, false, false, 1.0f,
+				/*fadingOut=*/false, /*isStop=*/true, /*crispStops=*/true);
+			Check(combatBrakeRate >= 1.15f,
+				"Combat Strafe Stop fallback playRate accelerates to catch up instead of dropping to 0.65x slow-mo");
+		}
+
+		std::printf("  [OK] Combat Strafe SmoothMover::StepStrafe physics (start, 180 pivot, 90 cut, ADS, stop, landHold, dist-stop)\n");
 	}
 }
 
