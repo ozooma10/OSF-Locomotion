@@ -134,6 +134,10 @@ namespace
 		pub.horizontalSpeedMps = 6.35f;
 		pub.gait = kOSFGait_Sprint;
 		pub.locomotionActive = 1u;
+		pub.simDtSec = 1.0f / 60.0f;
+		pub.landingImpactSpeedMps = 9.4f;
+		pub.extFlags2 = kOSFBBExt2_BoostPackActive | kOSFBBExt2_TeleportCarryActive |
+		                kOSFBBExt2_HeavyLanding | kOSFBBExt2_ScannerOpen | kOSFBBExt2_JustTouchedDown;
 		bus.PublishBlackboard(pub);
 
 		// Reject undersized structSize.
@@ -145,6 +149,11 @@ namespace
 		EXPECT(readBack.engineFrameStamp == 4242u);
 		EXPECT(readBack.gait == kOSFGait_Sprint);
 		EXPECT(std::abs(readBack.horizontalSpeedMps - 6.35f) < 1e-4f);
+		EXPECT(std::abs(readBack.simDtSec - (1.0f / 60.0f)) < 1e-5f);
+		EXPECT(std::abs(readBack.landingImpactSpeedMps - 9.4f) < 1e-4f);
+		EXPECT(readBack.extFlags2 ==
+		       (kOSFBBExt2_BoostPackActive | kOSFBBExt2_TeleportCarryActive |
+		        kOSFBBExt2_HeavyLanding | kOSFBBExt2_ScannerOpen | kOSFBBExt2_JustTouchedDown));
 
 		// Pose layer ordering & re-entrancy test.
 		struct TraceState

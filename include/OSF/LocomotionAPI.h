@@ -148,6 +148,16 @@ enum OSFBlackboardExtFlags : uint8_t
 	kOSFBBExt_OSFSceneActive  = 1u << 7,
 };
 
+enum OSFBlackboardExtFlags2 : uint32_t
+{
+	kOSFBBExt2_None                = 0u,
+	kOSFBBExt2_BoostPackActive     = 1u << 0, // Native boostpack or modded jetpack thrust active
+	kOSFBBExt2_TeleportCarryActive = 1u << 1, // Active NotifyTeleportCarry (Blink) window or PreserveTeleportVel lease
+	kOSFBBExt2_HeavyLanding        = 1u << 2, // Heavy landing impact (set on touchdown and throughout kOSFAir_Landing)
+	kOSFBBExt2_ScannerOpen         = 1u << 3, // Hand Scanner (MonocleMenu / kMonocle) active
+	kOSFBBExt2_JustTouchedDown     = 1u << 4, // 1-frame rising-edge pulse on touchdown from airborne
+};
+
 // Per-frame read-only player movement & animation state snapshot.
 // Always check structSize >= sizeof(OSFLocomotionBlackboardV1) if consuming
 // future minor revisions.
@@ -182,7 +192,10 @@ typedef struct OSFLocomotionBlackboardV1
 	uint8_t  extFlags;             // OSFBlackboardExtFlags bitmask
 
 	uint32_t activeLeaseMask;      // Bitwise OR of all currently active external leases
-	uint32_t reserved[4];          // Zero-filled for forward ABI compatibility
+	float    simDtSec;             // Authoritative physics FilterMovementData dt (s), or 0.0f if unavailable
+	float    landingImpactSpeedMps;// Peak downward impact speed (m/s) on touchdown / kOSFAir_Landing, else 0.0f
+	uint32_t extFlags2;            // OSFBlackboardExtFlags2 bitmask
+	uint32_t reserved;             // Zero-filled for forward ABI compatibility
 } OSFLocomotionBlackboardV1;
 
 // ----------------------------------------------------------------------------

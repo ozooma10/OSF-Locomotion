@@ -596,6 +596,8 @@ namespace OSF::Locomotion::Telemetry
 				pauseBb.engineFrameStamp = engineFrameStamp;
 				pauseBb.locomotionActive = pauseStatus.active ? 1u : 0u;
 				pauseBb.extFlags |= kOSFBBExt_Paused;
+				pauseBb.extFlags2 &= ~kOSFBBExt2_JustTouchedDown;
+				pauseBb.simDtSec = 0.0f;
 				pauseBb.activeLeaseMask = bus.ActiveLeaseMask();
 				bus.PublishBlackboard(pauseBb);
 				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, pauseBb);
@@ -870,6 +872,17 @@ namespace OSF::Locomotion::Telemetry
 			if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
 			if (osfSceneActive)       bb.extFlags |= kOSFBBExt_OSFSceneActive;
 			bb.activeLeaseMask = externalLeaseMask;
+			const auto authMotion = Movement::DirectionalController::GetSingleton().ReadAuthoritativeMotion();
+			bb.simDtSec = authMotion.hasSimDt ? authMotion.simDt : 0.0f;
+			bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
+			const bool boostPackNow = driverLoaded
+				? mmStatus.boostPackActive
+				: (hasSyncJumpState && syncJumpState == 3);
+			if (boostPackNow)                             bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
+			if (bus.QueryTeleportCarry(false).active)     bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
+			if (mmStatus.isHeavyLanding)                  bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
+			if (scannerOpen)                              bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
+			if (mmStatus.justTouchedDown)                 bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
 			bus.PublishBlackboard(bb);
 			bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb);
 			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb);

@@ -92,6 +92,10 @@ namespace OSF::Locomotion::Animation
 		std::uint8_t  airbornePhase = 0u;  // OSFLocomotionAirbornePhase
 		std::uint8_t  gait = 0u;           // OSFLocomotionGait
 		bool          inReversalPivot = false;
+		bool          boostPackActive = false;
+		bool          justTouchedDown = false;
+		bool          isHeavyLanding = false;
+		float         landingImpactSpeedMps = 0.0f;
 		float         speedScale = 1.0f;
 		const char*   lowerOwner = "vanilla";
 		const char*   upperOwner = "vanilla";

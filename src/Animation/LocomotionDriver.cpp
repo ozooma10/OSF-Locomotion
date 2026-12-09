@@ -3410,6 +3410,12 @@ namespace OSF::Locomotion::Animation
 			status.groundDistanceM = airIn.hasGroundDistance ? airIn.groundDistanceM : -1.0f;
 			status.airbornePhase = static_cast<std::uint8_t>(airStep.phase);
 			status.inReversalPivot = inReversalPivot;
+			status.boostPackActive = airStep.shouldYieldToVanilla &&
+				(airStep.yieldReason == AirborneYieldReason::kBoostPack ||
+				 airStep.yieldReason == AirborneYieldReason::kModdedJetpack);
+			status.justTouchedDown = airStep.justTouchedDown;
+			status.isHeavyLanding = (airStep.justTouchedDown || airStep.isLandingPose) && airStep.isHeavyLanding;
+			status.landingImpactSpeedMps = (airStep.justTouchedDown || airStep.isLandingPose) ? airStep.peakImpactSpeedMps : 0.0f;
 			status.speedScale = liveSpeedScale;
 			if (a_ctx.isSneaking) {
 				status.gait = kOSFGait_Crouch;
