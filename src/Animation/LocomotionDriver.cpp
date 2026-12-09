@@ -1819,14 +1819,22 @@ namespace OSF::Locomotion::Animation
 						const float standTurnUrgency = std::max(
 							std::abs(a_query.camYawRateCw) / 2.20f,
 							std::abs(a_query.camErrCw) / 1.40f);
+						const bool useDistMatchedStopEntry =
+							nextClip.isStop && !nextClip.isMicroStep && !hasMoveIntent &&
+							a_query.predictedStopDistM >= 0.0f && nextClip.stopZeroSpeedFrame > 0u;
 						const float initRate = nextClip.isStandTurn
 							? std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f)
 							: ((nextClip.isTurn && nextClip.isTurn180)
 								? 1.0f
-								: Matching::MotionMatcher::ComputeGroundedPlayRate(
-									a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
-									a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
-									/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops));
+								: (useDistMatchedStopEntry
+									? Matching::StopDistanceMatcher::ComputeCursorPlayRate(
+										db, nextClip, localTimeSec, a_dt,
+										a_query.actualSpeedXY, a_query.predictedStopDistM,
+										a_query.speedScale, a_query.crispStops, a_combatMode).playRate
+									: Matching::MotionMatcher::ComputeGroundedPlayRate(
+										a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
+										a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
+										/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops)));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -2080,6 +2088,15 @@ namespace OSF::Locomotion::Animation
 				} else if (useTurnRate) {
 					slotTargetRate = a_out.turnMatch.playRate;
 					slotSmoothHalfLife = 0.045f;
+				} else if (slots[slotIdx].isPrimary && sc.isStop && !sc.isMicroStep && !hasMoveInput &&
+				           a_query.predictedStopDistM >= 0.0f && sc.stopZeroSpeedFrame > 0u) {
+					// Distance-Matched Stops: advance cursor monotonically along remaining authored stop distance
+					// so Responsive, Smooth, Combat Strafe, partial starts, and Amp SpeedMult all plant cleanly at 0 m/s.
+					slotTargetRate = Matching::StopDistanceMatcher::ComputeCursorPlayRate(
+						db, sc, slots[slotIdx].localTimeSec, a_dt,
+						a_query.actualSpeedXY, a_query.predictedStopDistM,
+						a_query.speedScale, a_query.crispStops, a_combatMode).playRate;
+					slotSmoothHalfLife = 0.025f;
 				} else {
 					slotTargetRate = Matching::MotionMatcher::ComputeGroundedPlayRate(
 						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,
@@ -2141,9 +2158,16 @@ namespace OSF::Locomotion::Animation
 					clipPostApex,
 					scaledClipYawCw,
 					a_out.turnMatch.remainingClipYawRad >= 0.08f);
-			} else if ((activeClip.isStop || activeClip.isMicroStep) && !hasMoveInput) {
+			} else if (activeClip.isMicroStep && !hasMoveInput) {
+				// Micro-steps are 0.6 m authored impulse steps; keep root-motion coupling active.
+				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.effectiveRootSpeed, false);
+			} else if (activeClip.isStop && !hasMoveInput &&
+			           (activeClip.stopZeroSpeedFrame == 0u || a_query.predictedStopDistM < 0.0f)) {
+				// Fallback when a Stop clip lacks distance-matching metadata.
 				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.effectiveRootSpeed, false);
 			} else {
+				// Normal distance-matched Stops use one-way deterministic SmoothMover viscous+linear braking
+				// (no circular animation <-> physics kStop feedback loop) while StopDistanceMatcher warps the clip!
 				dirCtrl.ClearRootMotionDrive();
 			}
 

@@ -3,6 +3,7 @@
 // Engine-free flat motion-matching search over MotionDatabase (~0.03 ms for 3k frames).
 
 #include "Matching/MotionDatabase.h"
+#include "Matching/StopDistanceMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 
 #include <algorithm>
@@ -21,6 +22,8 @@ namespace OSF::Locomotion::Matching
 		float footPos = 1.8f;          // meters^2 (std ~0.3m) -> picks Lfoot vs Rfoot cleanly
 		float footVel = 0.06f;         // (m/s)^2 (std ~3.5m/s) -> variance-normalized so swing speed never overrides trajectory
 		float hipsVel = 0.20f;         // (m/s)^2 (std ~0.8m/s)
+		float stopDist = 3.5f;         // m^2 weight matching Stop entry remaining distance to predictedStopDistM
+		float strafeStopDist = 2.8f;   // m^2 weight for 8-way Combat Strafe Stop entry distance matching
 		// Prefer looping Idle over the static tail of non-looping Stop clips once stationary.
 		float stationaryNonLoopPenalty = 0.5f;
 		// Penalize endless Loop clips when the player has released input and is decelerating to rest.
@@ -963,6 +966,10 @@ namespace OSF::Locomotion::Matching
 				std::uint32_t endExclusive = 0u;
 				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip) && !selfStartRewind, a_w, startInclusive, endExclusive, a_query.crispStops);
 				if (static_cast<std::int32_t>(c) != a_currentClip) {
+					if (clip.isStop && !clip.isMicroStep && a_query.desiredSpeedXY < 0.15f && a_query.predictedStopDistM >= 0.0f) {
+						StopDistanceMatcher::AdjustStopEntryWindowForDistance(
+							a_db, clip, a_query.predictedStopDistM, StopSettleFrame(clip), startInclusive, endExclusive);
+					}
 					AdvanceShortStopEntryWindow(a_db, clip, a_query, futureStopDist, /*a_strafeMode=*/false, startInclusive, endExclusive);
 				}
 
@@ -1009,6 +1016,13 @@ namespace OSF::Locomotion::Matching
 
 				const bool checkSelfSkip = (static_cast<std::int32_t>(c) == a_currentClip);
 				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
+				const bool useStopDistCost =
+					isStopEntry && !clip.isMicroStep && a_query.predictedStopDistM >= 0.0f &&
+					clip.stopZeroSpeedFrame > 0u &&
+					a_db.frameRemainingStopDistM.size() >= clip.startFrameIndex + clip.frameCount;
+				const float* const clipRemStopDist = useStopDistCost
+					? (a_db.frameRemainingStopDistM.data() + clip.startFrameIndex)
+					: nullptr;
 
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
 					if (checkSelfSkip) {
@@ -1067,6 +1081,10 @@ namespace OSF::Locomotion::Matching
 					{
 						const float spdErr = cand.rootSpeedXY - a_query.smoothedSpeedXY;
 						partial += wRs * (spdErr * spdErr);
+					}
+					if (clipRemStopDist) {
+						const float distErr = clipRemStopDist[f] - a_query.predictedStopDistM;
+						partial += a_w.stopDist * (distErr * distErr);
 					}
 
 					if (partial + transitionBias >= bestCost) {
@@ -1406,7 +1424,7 @@ namespace OSF::Locomotion::Matching
 			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
 			const float qDispY = a_query.trajPosXY[3][1] - a_query.trajPosXY[2][1];
 
-			auto scoreStrafeFrame = [&](const MmdbFrame& a_cand, const ClipEntry& a_clip, bool a_isEntry) noexcept {
+			auto scoreStrafeFrame = [&](const MmdbFrame& a_cand, const ClipEntry& a_clip, std::uint32_t a_localFrame, bool a_isEntry) noexcept {
 				auto sq3 = [](const float a[3], const float b[3]) noexcept {
 					const float dx = a[0] - b[0];
 					const float dy = a[1] - b[1];
@@ -1441,6 +1459,12 @@ namespace OSF::Locomotion::Matching
 				}
 				const float spdErr = a_cand.rootSpeedXY - a_query.smoothedSpeedXY;
 				cost += a_w.rootSpeed * (spdErr * spdErr);
+				if (a_clip.isStop && !a_clip.isMicroStep && a_isEntry &&
+				    a_query.predictedStopDistM >= 0.0f && a_clip.stopZeroSpeedFrame > 0u &&
+				    a_db.frameRemainingStopDistM.size() >= a_clip.startFrameIndex + a_clip.frameCount) {
+					const float distErr = a_db.frameRemainingStopDistM[a_clip.startFrameIndex + a_localFrame] - a_query.predictedStopDistM;
+					cost += a_w.strafeStopDist * (distErr * distErr);
+				}
 				cost += (a_w.footPos * fpScale) * (sq3(a_cand.lFootLocal, a_query.lFootLocal) + sq3(a_cand.rFootLocal, a_query.rFootLocal));
 				cost += a_w.footVel * (sq3(a_cand.lFootVel, a_query.lFootVel) + sq3(a_cand.rFootVel, a_query.rFootVel));
 				cost += a_w.hipsVel * sq3(a_cand.hipsVel, a_query.hipsVel);
@@ -1474,7 +1498,7 @@ namespace OSF::Locomotion::Matching
 				const bool stillAllowed = IsClipAllowedForStrafe(*curClipPtr, a_query, /*a_isCurrentClip=*/true, clampedF);
 				if (!nearEnd && stillAllowed) {
 					currentGlobal = curClipPtr->startFrameIndex + clampedF;
-					float curCost = scoreStrafeFrame(a_db.frames[currentGlobal], *curClipPtr, /*a_isEntry=*/false);
+					float curCost = scoreStrafeFrame(a_db.frames[currentGlobal], *curClipPtr, clampedF, /*a_isEntry=*/false);
 					if (!a_forceImmediateSwitch) {
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
@@ -1611,6 +1635,10 @@ namespace OSF::Locomotion::Matching
 				std::uint32_t endExclusive = 0u;
 				StrafeEntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip), a_w, startInclusive, endExclusive);
 				if (static_cast<std::int32_t>(c) != a_currentClip) {
+					if (clip.isStop && !clip.isMicroStep && !activelyMoving && a_query.predictedStopDistM >= 0.0f) {
+						StopDistanceMatcher::AdjustStopEntryWindowForDistance(
+							a_db, clip, a_query.predictedStopDistM, StrafeStopSettleFrame(clip), startInclusive, endExclusive);
+					}
 					AdvanceShortStopEntryWindow(a_db, clip, a_query, strafeFutureStopDist, /*a_strafeMode=*/true, startInclusive, endExclusive);
 				}
 
@@ -1632,7 +1660,7 @@ namespace OSF::Locomotion::Matching
 					if (checkSelfSkip && std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
 						continue;
 					}
-					const float rawCost = scoreStrafeFrame(clipFrames[f], clip, isEntry);
+					const float rawCost = scoreStrafeFrame(clipFrames[f], clip, f, isEntry);
 					const float cost = std::max(0.0f, rawCost + clipBias);
 					if (cost < bestCost) {
 						const std::uint32_t g = clip.startFrameIndex + f;
@@ -1682,7 +1710,7 @@ namespace OSF::Locomotion::Matching
 			bool  a_isStop = false,
 			bool  a_crispStops = false) noexcept
 		{
-			if (!a_combatMode && a_isStop && !a_isFadingOut) {
+			if (a_isStop && !a_isFadingOut) {
 				// On a Stop clip rootSpeedXY decreases monotonically toward 0:
 				//   - Never drop into 0.72x slow-motion when the capsule has already braked faster than the clip!
 				//   - If the capsule is ahead in braking (actualSpeed < clipRootSpeed), accelerate playRate up to
