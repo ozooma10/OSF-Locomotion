@@ -9,6 +9,7 @@
 
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
+#include "Movement/CameraFraming.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/SmoothMover.h"
 
@@ -36,12 +37,14 @@ namespace OSF::Locomotion::Config
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
 		Movement::CameraSpringController::Config        camera{};
+		Movement::CameraFramingConfig                   cameraFraming{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		float                                           blendScale = 1.30f;
 		std::int32_t                                    presetToggleVk = 0x77;    // F8 (0 = disabled)
 		bool                                            footstepAudioBridge = true;
 		std::int32_t                                    footstepToggleVk = 0x79;  // F10 (0 = disabled)
+		std::int32_t                                    framingToggleVk = 0x7A;   // F11 (0 = disabled)
 		bool                                            cameraFollow = true;
 		bool                                            cameraCrouchOffset = true;
 		bool                                            cameraWallEaseOut = true;
@@ -88,6 +91,10 @@ namespace OSF::Locomotion::Config
 				// Crisp, snappy Starfield responsiveness (original calibrated defaults).
 				p.mover = {};
 				p.camera = {};
+				p.cameraFraming = {};
+				p.cameraFraming.crouchBlendSec = 0.20f;
+				p.cameraFraming.enableBlendSec = 0.22f;
+				p.cameraFraming.styleDamperW0 = 14.0f;
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
@@ -125,6 +132,11 @@ namespace OSF::Locomotion::Config
 			p.camera.crouchVerticalM = -0.16f;      // UE 5.8 CameraRig_CrouchOffset smooth drop
 			p.camera.crouchBlendSec = 0.26f;        // SmootherStep crouch blend duration
 			p.camera.wallPullDampingFactor = 10.0f; // UE 5.8 CameraRig_CollisionOffset PullInterpolator exact DampingFactor=10
+
+			p.cameraFraming = {};
+			p.cameraFraming.crouchBlendSec = 0.26f;
+			p.cameraFraming.enableBlendSec = 0.28f;
+			p.cameraFraming.styleDamperW0 = 11.0f;
 
 			p.offsetRoot = {};
 			p.offsetRoot.accumulateHalfLifeSec = 0.30f;
@@ -210,9 +222,12 @@ namespace OSF::Locomotion::Config
 		std::int32_t toggleVk = 0x77;
 		bool footstepBridge = true;
 		std::int32_t footstepVk = 0x79;
+		std::int32_t framingVk = 0x7A;
 		bool cameraFollow = true;
 		bool cameraCrouchOffset = true;
 		bool cameraWallEaseOut = true;
+		Movement::CameraFramingPreset cameraFramingPreset = Movement::CameraFramingPreset::kOff;
+		bool cameraFramingFov = true;
 
 		auto forEachKV = [&](auto&& a_fn) {
 			std::istringstream iss(a_text);
@@ -278,6 +293,27 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						cameraWallEaseOut = b;
 					}
+				} else if (a_k == "cameraframing") {
+					const std::string lv = detail::ToLower(a_v);
+					if (lv == "off" || lv == "vanilla" || lv == "false" || lv == "0") {
+						cameraFramingPreset = Movement::CameraFramingPreset::kOff;
+					} else if (lv == "medium" || lv == "med" || lv == "gasp" || lv == "on" || lv == "true" || lv == "1") {
+						cameraFramingPreset = Movement::CameraFramingPreset::kMedium;
+					} else if (lv == "far" || lv == "wide" || lv == "2") {
+						cameraFramingPreset = Movement::CameraFramingPreset::kFar;
+					} else if (lv == "close" || lv == "near" || lv == "3") {
+						cameraFramingPreset = Movement::CameraFramingPreset::kClose;
+					}
+				} else if (a_k == "cameraframingfov") {
+					bool b = true;
+					if (detail::ParseBool(a_v, b)) {
+						cameraFramingFov = b;
+					}
+				} else if (a_k == "cameraframingtogglekey") {
+					std::int32_t vk = 0;
+					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+						framingVk = vk;
+					}
 				}
 			}
 		});
@@ -286,11 +322,15 @@ namespace OSF::Locomotion::Config
 		prof.presetToggleVk = toggleVk;
 		prof.footstepAudioBridge = footstepBridge;
 		prof.footstepToggleVk = footstepVk;
+		prof.framingToggleVk = framingVk;
 		prof.cameraFollow = cameraFollow;
 		prof.cameraCrouchOffset = cameraCrouchOffset;
 		prof.cameraWallEaseOut = cameraWallEaseOut;
 		prof.camera.enableCrouchOffset = cameraCrouchOffset;
 		prof.camera.enableWallEaseOut = cameraWallEaseOut;
+		prof.cameraFraming.preset = cameraFramingPreset;
+		prof.cameraFraming.overrideFov = cameraFramingFov;
+		prof.cameraFraming.enableCrouchOffset = cameraCrouchOffset;
 
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
@@ -328,6 +368,16 @@ namespace OSF::Locomotion::Config
 				prof.camera.crouchVerticalM = std::clamp(f, -0.40f, 0.0f);
 			} else if (a_k == "camerawallpulldamping") {
 				prof.camera.wallPullDampingFactor = std::clamp(f, 3.0f, 30.0f);
+			} else if (a_k == "cameraframingfovdeg") {
+				prof.cameraFraming.worldFovDeg = std::clamp(f, 55.0f, 115.0f);
+			} else if (a_k == "cameraframingaimfovdeg") {
+				prof.cameraFraming.aimFovDeg = std::clamp(f, 35.0f, 110.0f);
+			} else if (a_k == "cameraframingdistancescale") {
+				prof.cameraFraming.armDistanceScale = std::clamp(f, 0.70f, 1.40f);
+			} else if (a_k == "cameraframingshoulderscale") {
+				prof.cameraFraming.shoulderOffsetScale = std::clamp(f, 0.0f, 1.60f);
+			} else if (a_k == "cameraframingheightbiasm") {
+				prof.cameraFraming.heightBiasM = std::clamp(f, -0.30f, 0.30f);
 			} else if (a_k == "leanhalflifesec") {
 				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
 			}
@@ -368,6 +418,7 @@ namespace OSF::Locomotion::Config
 			_profile = loaded;
 			_baseToggleVk = loaded.presetToggleVk;
 			_baseFootstepToggleVk = loaded.footstepToggleVk;
+			_baseFramingToggleVk = loaded.framingToggleVk;
 			_version.fetch_add(1u, std::memory_order_release);
 			return found;
 		}
@@ -402,15 +453,25 @@ namespace OSF::Locomotion::Config
 			const bool keepCamFollow = _profile.cameraFollow;
 			const bool keepCamCrouch = _profile.cameraCrouchOffset;
 			const bool keepCamWallEase = _profile.cameraWallEaseOut;
+			const auto keepFraming = _profile.cameraFraming;
 			_profile = FeelProfile::MakePreset(next);
 			_profile.presetToggleVk = _baseToggleVk;
 			_profile.footstepAudioBridge = keepFootstep;
 			_profile.footstepToggleVk = _baseFootstepToggleVk;
+			_profile.framingToggleVk = _baseFramingToggleVk;
 			_profile.cameraFollow = keepCamFollow;
 			_profile.cameraCrouchOffset = keepCamCrouch;
 			_profile.cameraWallEaseOut = keepCamWallEase;
 			_profile.camera.enableCrouchOffset = keepCamCrouch;
 			_profile.camera.enableWallEaseOut = keepCamWallEase;
+			_profile.cameraFraming.preset = keepFraming.preset;
+			_profile.cameraFraming.overrideFov = keepFraming.overrideFov;
+			_profile.cameraFraming.worldFovDeg = keepFraming.worldFovDeg;
+			_profile.cameraFraming.aimFovDeg = keepFraming.aimFovDeg;
+			_profile.cameraFraming.armDistanceScale = keepFraming.armDistanceScale;
+			_profile.cameraFraming.shoulderOffsetScale = keepFraming.shoulderOffsetScale;
+			_profile.cameraFraming.heightBiasM = keepFraming.heightBiasM;
+			_profile.cameraFraming.enableCrouchOffset = keepCamCrouch;
 			_version.fetch_add(1u, std::memory_order_release);
 			return next;
 		}
@@ -422,15 +483,41 @@ namespace OSF::Locomotion::Config
 			const bool keepCamFollow = _profile.cameraFollow;
 			const bool keepCamCrouch = _profile.cameraCrouchOffset;
 			const bool keepCamWallEase = _profile.cameraWallEaseOut;
+			const auto keepFraming = _profile.cameraFraming;
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.presetToggleVk = _baseToggleVk;
 			_profile.footstepAudioBridge = keepFootstep;
 			_profile.footstepToggleVk = _baseFootstepToggleVk;
+			_profile.framingToggleVk = _baseFramingToggleVk;
 			_profile.cameraFollow = keepCamFollow;
 			_profile.cameraCrouchOffset = keepCamCrouch;
 			_profile.cameraWallEaseOut = keepCamWallEase;
 			_profile.camera.enableCrouchOffset = keepCamCrouch;
 			_profile.camera.enableWallEaseOut = keepCamWallEase;
+			_profile.cameraFraming.preset = keepFraming.preset;
+			_profile.cameraFraming.overrideFov = keepFraming.overrideFov;
+			_profile.cameraFraming.worldFovDeg = keepFraming.worldFovDeg;
+			_profile.cameraFraming.aimFovDeg = keepFraming.aimFovDeg;
+			_profile.cameraFraming.armDistanceScale = keepFraming.armDistanceScale;
+			_profile.cameraFraming.shoulderOffsetScale = keepFraming.shoulderOffsetScale;
+			_profile.cameraFraming.heightBiasM = keepFraming.heightBiasM;
+			_profile.cameraFraming.enableCrouchOffset = keepCamCrouch;
+			_version.fetch_add(1u, std::memory_order_release);
+		}
+
+		[[nodiscard]] Movement::CameraFramingPreset CycleCameraFraming()
+		{
+			std::scoped_lock l{ _lock };
+			const auto next = Movement::CameraFramingController::NextPreset(_profile.cameraFraming.preset);
+			_profile.cameraFraming.preset = next;
+			_version.fetch_add(1u, std::memory_order_release);
+			return next;
+		}
+
+		void SetCameraFraming(Movement::CameraFramingPreset a_preset)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.cameraFraming.preset = a_preset;
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
@@ -456,5 +543,6 @@ namespace OSF::Locomotion::Config
 		FeelProfile                _profile;
 		std::int32_t               _baseToggleVk = 0x77;
 		std::int32_t               _baseFootstepToggleVk = 0x79;
+		std::int32_t               _baseFramingToggleVk = 0x7A;
 	};
 }

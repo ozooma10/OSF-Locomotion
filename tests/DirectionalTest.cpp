@@ -1,4 +1,5 @@
 #include "Config/LocomotionConfig.h"
+#include "Movement/CameraFraming.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
@@ -674,6 +675,10 @@ namespace
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped assets/OSF Locomotion.ini");
 		Check(shipped.preset == FeelPreset::kSmooth, "Shipped INI defaults to Smooth (UE5) preset");
 		Check(shipped.presetToggleVk == 0x77, "Shipped INI binds F8 (0x77) for live preset toggle");
+		Check(shipped.cameraFraming.preset == CameraFramingPreset::kOff &&
+		      shipped.cameraFraming.overrideFov &&
+		      shipped.framingToggleVk == 0x7A,
+			"Shipped INI keeps CameraFraming opt-in (Off) with F11 (0x7A) live cycle and FOV enabled");
 		Check(shipped.mover.yawSmoothHalfLifeSec > 0.04f && shipped.blendScale > 1.25f,
 			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");
 
@@ -822,6 +827,179 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.footstepAudioBridge,
 			"RuntimeConfig::SnapshotIfChanged observes live FootstepAudioBridge toggle");
 		rt.SetPreset(FeelPreset::kSmooth);
+
+		// 7. CameraFraming INI parsing, live F11 cycling, and preservation across Smooth <-> Responsive toggles.
+		FeelProfile framingCustom{};
+		Check(ParseIniText(
+			"[General]\nPreset = Smooth\nCameraFraming = Far\nCameraFramingFov = false\nCameraFramingToggleKey = 0x7B\n"
+			"[Tuning]\nCameraFramingFovDeg = 82.0\nCameraFramingAimFovDeg = 68.0\n"
+			"CameraFramingDistanceScale = 1.10\nCameraFramingShoulderScale = 0.85\nCameraFramingHeightBiasM = 0.08\n",
+			framingCustom), "ParseIniText accepts CameraFraming keys and [Tuning] overrides");
+		Check(framingCustom.cameraFraming.preset == CameraFramingPreset::kFar &&
+		      !framingCustom.cameraFraming.overrideFov &&
+		      framingCustom.framingToggleVk == 0x7B &&
+		      Near(framingCustom.cameraFraming.worldFovDeg, 82.0f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.aimFovDeg, 68.0f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.armDistanceScale, 1.10f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.shoulderOffsetScale, 0.85f, 1e-3f) &&
+		      Near(framingCustom.cameraFraming.heightBiasM, 0.08f, 1e-3f),
+			"CameraFraming INI settings and tuning overrides parse cleanly");
+
+		rt.SetCameraFraming(CameraFramingPreset::kOff);
+		Check(rt.CycleCameraFraming() == CameraFramingPreset::kMedium, "CycleCameraFraming Off -> Medium");
+		Check(rt.CycleCameraFraming() == CameraFramingPreset::kFar, "CycleCameraFraming Medium -> Far");
+		(void)rt.TogglePreset();
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.cameraFraming.preset == CameraFramingPreset::kFar,
+			"Toggling Smooth <-> Responsive preserves active CameraFraming preset");
+		Check(rt.CycleCameraFraming() == CameraFramingPreset::kClose, "CycleCameraFraming Far -> Close");
+		Check(rt.CycleCameraFraming() == CameraFramingPreset::kOff, "CycleCameraFraming Close -> Off");
+		rt.SetPreset(FeelPreset::kSmooth);
+	}
+
+	void TestCameraFramingAndCombatSpringModes()
+	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Opt-in Off mode leaves Starfield framing & FOV 100% untouched.
+		CameraFramingController fc;
+		CameraFramingConfig cfg{};
+		cfg.preset = CameraFramingPreset::kOff;
+		CameraFramingInput in{};
+		in.canApply = true;
+		in.hasValidNodes = true;
+		in.vanillaCamX = 0.20f;
+		in.vanillaCamY = -1.70f;
+		in.vanillaCamZ = -0.05f;
+		in.vanillaTgtX = 0.20f;
+		in.vanillaTgtY = 0.0f;
+		in.vanillaTgtZ = 1.55f;  // inferredPivotH = 1.55 - (-0.05) = 1.60 m
+		in.vanillaWorldFovDeg = 90.0f;
+		in.dt = dt;
+		const auto offOut = fc.Step(in, cfg);
+		Check(!offOut.applyNodeOverride && !offOut.applyFovOverride && Near(offOut.framingWeight, 0.0f, 1e-5f),
+			"CameraFraming Off produces zero node or FOV overrides");
+
+		// 2. Opt-in Medium Freecam glides monotonically via SmootherStep to exact UE 5.8 GASP Medium
+		//    (-2.20 m arm, +0.40 m right, 1.30 m height, 80 deg world FOV, 70 deg / 0.20 s Aim FOV)
+		//    with zero crosshair yaw skew (camX == 0) and exact level horizon (tgtZ == inferredPivotH + camZ)!
+		cfg.preset = CameraFramingPreset::kMedium;
+		CameraFramingOutput medOut{};
+		float prevW = 0.0f;
+		for (int i = 0; i < 40; ++i) {
+			medOut = fc.Step(in, cfg);
+			Check(medOut.framingWeight >= prevW - 1e-5f, "CameraFraming enable blend rises monotonically");
+			prevW = medOut.framingWeight;
+		}
+		const float inferredH = in.vanillaTgtZ - in.vanillaCamZ;
+		std::printf("  GASP Medium settled: cam=(%.2f, %.2f, %.2f) tgt=(%.2f, %.2f, %.2f) fov=%.1f aim=%.1f\n",
+			medOut.camX, medOut.camY, medOut.camZ, medOut.tgtX, medOut.tgtY, medOut.tgtZ,
+			medOut.worldFovDeg, medOut.aimFovDeg);
+		Check(medOut.applyNodeOverride && medOut.applyFovOverride && Near(medOut.framingWeight, 1.0f, 1e-4f),
+			"GASP Medium engages node and FOV overrides cleanly");
+		Check(Near(medOut.camX, 0.0f, 1e-3f) && Near(medOut.camY, -2.20f, 0.01f) &&
+		      Near(medOut.tgtX, 0.40f, 0.01f) && Near(medOut.tgtZ, 1.30f, 0.01f),
+			"GASP Medium converges to exact UE 5.8 Medium_Freecam (-2.20 m, +0.40 m, 1.30 m) with 0 yaw skew");
+		Check(Near(medOut.tgtZ - (inferredH + medOut.camZ), 0.0f, 1e-4f),
+			"GASP Medium preserves exact level horizon (zero unintended pitch tilt)");
+		Check(Near(medOut.worldFovDeg, 80.0f, 0.05f) && Near(medOut.aimFovDeg, 70.0f, 0.05f) &&
+		      Near(medOut.aimFovBlendSec, 0.20f, 1e-3f),
+			"GASP Medium sets UE 5.8 80 deg 3P FOV and 70 deg / 0.20 s Aim FOV");
+
+		// 3. Starfield V-key Far 3P (isFarCamera=true, zoom=1.0) while in GASP Medium:
+		//    Counter-compensates Starfield's pitch-scaled 2.20 m zoom subtraction so effective rendered arm
+		//    equals exact UE 5.8 GASP Far (-3.00 m) even when looking upward (enginePitchRad = -0.30)!
+		in.isFarCamera = true;
+		in.currentZoom = 1.0f;
+		in.enginePitchRad = -0.30f;
+		CameraFramingOutput far3pOut{};
+		for (int i = 0; i < 60; ++i) {
+			far3pOut = fc.Step(in, cfg);
+		}
+		const float engineSubY = CameraFramingController::ComputeEngineFarZoomSubtraction(
+			in.isFarCamera, in.currentZoom, in.farDistSettingM, in.pitchZoomScalar, in.enginePitchRad);
+		const float effectiveArmY = far3pOut.camY - engineSubY;
+		std::printf("  GASP Medium V-Far3P (pitch=-0.30): engineSubY=%.2f rawCamY=%.2f -> effArmY=%.2f m\n",
+			engineSubY, far3pOut.camY, effectiveArmY);
+		Check(Near(effectiveArmY, -3.00f, 0.02f) && Near(far3pOut.tgtZ, 1.50f, 0.02f),
+			"Starfield V-key Far 3P in GASP Medium maps cleanly to exact UE 5.8 Far_Freecam (-3.00 m, 1.50 m)");
+
+		// 4. Weapon Drawn Hip-Fire (Strafe) and ADS (Aim) transitions + follow damping scales!
+		in.isFarCamera = false;
+		in.currentZoom = 0.0f;
+		in.enginePitchRad = 0.0f;
+		in.weaponDrawn = true;
+		in.isAiming = false;
+		CameraFramingOutput strafeOut{};
+		for (int i = 0; i < 60; ++i) {
+			strafeOut = fc.Step(in, cfg);
+		}
+		Check(Near(strafeOut.camY, -1.80f, 0.02f) && Near(strafeOut.tgtX, 0.50f, 0.01f) &&
+		      Near(strafeOut.tgtZ, 1.40f, 0.02f) && Near(strafeOut.followDampingScale, 0.67f, 0.01f),
+			"Combat Hip-Fire glides to exact UE 5.8 Medium_Strafe (-1.80 m, +0.50 m, 1.40 m, 0.67x Strafe follow)");
+
+		in.isAiming = true;
+		CameraFramingOutput aimOut{};
+		for (int i = 0; i < 45; ++i) {
+			aimOut = fc.Step(in, cfg);
+		}
+		Check(Near(aimOut.camY, -1.60f, 0.02f) && Near(aimOut.tgtX, 0.50f, 0.01f) &&
+		      Near(aimOut.tgtZ, 1.40f, 0.02f) && Near(aimOut.followDampingScale, 0.0f, 1e-4f),
+			"Combat ADS glides to exact UE 5.8 Medium_Aim (-1.60 m, +0.50 m, 1.40 m, 0.0x aim-ray-safe follow)");
+
+		// 5. Pre-collision crouch applies UE 5.8 (+0.40 m, -0.30 m) cleanly & F11 -> Off disarms completely!
+		in.weaponDrawn = false;
+		in.isAiming = false;
+		in.isCrouching = true;
+		CameraFramingOutput crouchOut{};
+		for (int i = 0; i < 70; ++i) {
+			crouchOut = fc.Step(in, cfg);
+		}
+		Check(Near(crouchOut.camY, -1.80f, 0.02f) && Near(crouchOut.tgtZ, 1.00f, 0.05f),
+			"Pre-collision crouch applies UE 5.8 (+0.40 m pull-in, -0.30 m drop) cleanly");
+
+		cfg.preset = CameraFramingPreset::kOff;
+		CameraFramingOutput disarmed{};
+		for (int i = 0; i < 40; ++i) {
+			disarmed = fc.Step(in, cfg);
+		}
+		Check(!disarmed.applyNodeOverride && !disarmed.applyFovOverride && Near(disarmed.framingWeight, 0.0f, 1e-4f),
+			"Cycling CameraFraming back to Off glides smoothly to vanilla and disarms node/FOV overrides");
+
+		// 6. Combat CameraSpring modes: Strafe tighter follow (0.67x), ADS exact 0 lag with wall ease-out preserved,
+		//    and postCrouchScale=0 avoids double-crouching when GASP framing owns crouch!
+		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		CameraSpringController csFree, csStrafe, csAim;
+		CameraVec3 pF{ 0.0f, 0.0f, 0.0f }, pS{ 0.0f, 0.0f, 0.0f }, pA{ 0.0f, 0.0f, 0.0f };
+		float peakFree = 0.0f, peakStrafe = 0.0f, aimLagEnd = 99.0f;
+		for (int i = 0; i < 45; ++i) {
+			pF.y += 4.25f * dt;
+			pS.y += 4.25f * dt;
+			pA.y += 4.25f * dt;
+			const CameraVec3 camF{ pF.x, pF.y - 2.20f, 1.45f };
+			const CameraVec3 camS{ pS.x, pS.y - 1.80f, 1.45f };
+			const CameraVec3 camA{ pA.x, pA.y - 1.60f, 1.45f };
+			const auto lF = csFree.ComputeLagOffset(pF, camF, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f);
+			const auto lS = csStrafe.ComputeLagOffset(pS, camS, 0.0f, true, dt, smoothCam, false, 0.0f, false, 0.67f, 1.0f);
+			const auto lA = csAim.ComputeLagOffset(pA, camA, 0.0f, true, dt, smoothCam, true, 0.0f, false, 0.0f, 0.0f);
+			peakFree = std::max(peakFree, -lF.y);
+			peakStrafe = std::max(peakStrafe, -lS.y);
+			aimLagEnd = std::abs(lA.y) + std::abs(lA.z);
+		}
+		std::printf("  Combat CameraSpring: Freecam=%.1fcm Strafe(0.67x)=%.1fcm ADS(0.0x,noPostCrouch)=%.4fm\n",
+			peakFree * 100.0f, peakStrafe * 100.0f, aimLagEnd);
+		Check(peakStrafe > 0.16f && peakStrafe < peakFree * 0.78f,
+			"Combat Strafe (0.67x) delivers tighter follow lag than Freecam");
+		Check(aimLagEnd < 1e-4f,
+			"Combat ADS (0.0x follow, 0.0x post-crouch) produces exact zero follow/crouch sway");
+
+		// Wall ease-out still works while ADS (followScale = 0.0) so backing out of cover stays silky!
+		const CameraVec3 tightAds{ pA.x, pA.y - 1.00f, 1.45f };
+		const CameraVec3 openAds{ pA.x, pA.y - 1.80f, 1.45f };
+		(void)csAim.ComputeLagOffset(pA, tightAds, 0.0f, true, dt, smoothCam, false, 0.0f, false, 0.0f, 0.0f);
+		const auto adsWallRelease = csAim.ComputeLagOffset(pA, openAds, 0.0f, true, dt, smoothCam, false, 0.0f, false, 0.0f, 0.0f);
+		Check(csAim.IsWallEasingOut() && adsWallRelease.y > 0.50f,
+			"Wall Pull=10 ease-out remains active during ADS even with zero follow lag");
 	}
 
 	void TestSmoothMoverLandHoldAndLowSpeedSlipGuard()
@@ -895,6 +1073,7 @@ int main()
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
+	TestCameraFramingAndCombatSpringModes();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");

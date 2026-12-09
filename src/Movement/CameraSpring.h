@@ -81,6 +81,7 @@ namespace OSF::Locomotion::Movement
 			_prevPivot = {};
 			_lastOut = {};
 			_blendAlpha = 0.0f;
+			_followScaleSmooth = 1.0f;
 			_debouncedCrouch = false;
 			_crouchDebounceTimer = 0.0f;
 			_crouchAlpha = 0.0f;
@@ -94,6 +95,9 @@ namespace OSF::Locomotion::Movement
 		// forward, up) axes, UE 5.8 GASP Pull=10 wall-collision ease-out along Starfield's verified
 		// arm vector, and SmootherStep crouch framing offset, returning the world-space offset to add
 		// onto `a_rawCamPos`.
+		// `a_followScale` modulates follow lag smoothly across Freecam (1.0), Combat Strafe (0.67),
+		// Close Freecam (0.35), and ADS Aim (0.0) without disarming wall ease-out.
+		// `a_crouchScale` blends out post-collision crouch offset when pre-collision GASP framing owns crouch.
 		// Because SoftClampKnee applies strictly to the output (never mutating internal damper state)
 		// and there is no 2nd-order velocity term on follow lag, high-speed 6.35 m/s sprint stops &
 		// 180-deg reversals settle C1 monotonically with ZERO sawtooth clipping and ZERO overshoot.
@@ -106,7 +110,9 @@ namespace OSF::Locomotion::Movement
 			const Config&     a_cfg = {},
 			bool              a_crouching = false,
 			float             a_camWorldPitchRad = 0.0f,
-			bool              a_userZooming = false) noexcept
+			bool              a_userZooming = false,
+			float             a_followScale = 1.0f,
+			float             a_crouchScale = 1.0f) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (!_initialized) {
@@ -119,6 +125,7 @@ namespace OSF::Locomotion::Movement
 				_offX = _offY = _offZ = 0.0f;
 				_lastOut = {};
 				_blendAlpha = a_active ? 1.0f : 0.0f;
+				_followScaleSmooth = std::clamp(a_followScale, 0.0f, 1.0f);
 				_wasActive = a_active;
 				_debouncedCrouch = a_active && a_cfg.enableCrouchOffset && a_crouching;
 				_crouchDebounceTimer = 0.0f;
@@ -280,12 +287,20 @@ namespace OSF::Locomotion::Movement
 				effArmDist = camDist3D - pullDist;
 			}
 
+			// Smoothly scale follow lag across Freecam (1.0), Combat Strafe (0.67), and ADS Aim (0.0)
+			// so weapon draw / ADS transitions never snap existing follow lag and never disarm wall ease-out.
+			const float targetFollowScale = std::clamp(a_followScale, 0.0f, 1.0f);
+			_followScaleSmooth += (targetFollowScale - _followScaleSmooth) * Math::ExpAlpha(dt, 0.045f, 0.015f);
+			if (_followScaleSmooth < 1e-4f && targetFollowScale <= 0.0f) {
+				_followScaleSmooth = 0.0f;
+			}
+
 			// Scale follow lag & crouch clearance by the live eased arm distance so follow lag swells
 			// back in smoothly in lockstep with the camera emerging from a wall instead of popping on frame 1!
 			const float wallScale = std::clamp(
 				(effArmDist - a_cfg.wallFadeNearM) / std::max(0.1f, a_cfg.wallFadeFarM - a_cfg.wallFadeNearM),
 				0.0f, 1.0f);
-			const float effScale = _blendAlpha * wallScale;
+			const float effScale = _blendAlpha * wallScale * _followScaleSmooth;
 
 			// Maintain lag offset = dampedPivot - rawPivot in world space:
 			// When player moves by dPivot, the damped pivot trails by -dPivot and decays exponentially to 0.
@@ -327,14 +342,16 @@ namespace OSF::Locomotion::Movement
 			const float outZLag = Math::SoftClampKnee(_offZ, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
 
 			// Smooth GASP crouch offset (closer along horizontal camera forward, gently lower in Z).
+			// Scaled by a_crouchScale so pre-collision GASP framing can own crouch cleanly with zero double-offset.
+			const float crouchScale = std::clamp(a_crouchScale, 0.0f, 1.0f);
 			float outCrouchFwd = 0.0f;
 			float outCrouchZ = 0.0f;
-			if (crouchWeight > 1e-4f) {
+			if (crouchWeight > 1e-4f && crouchScale > 1e-4f) {
 				const float pitchCos = std::clamp(std::cos(a_camWorldPitchRad), 0.0f, 1.0f);
 				const float remPullRoom = std::max(0.0f, approachHeadroom - std::max(0.0f, outFwdLag));
-				outCrouchFwd = std::min(std::max(0.0f, a_cfg.crouchForwardM) * pitchCos * crouchWeight * _blendAlpha, remPullRoom);
+				outCrouchFwd = std::min(std::max(0.0f, a_cfg.crouchForwardM) * pitchCos * crouchWeight * _blendAlpha * crouchScale, remPullRoom);
 				const float crouchZWallScale = std::clamp((effArmDist - 0.75f) / 0.45f, 0.0f, 1.0f);
-				outCrouchZ = a_cfg.crouchVerticalM * crouchWeight * _blendAlpha * crouchZWallScale;
+				outCrouchZ = a_cfg.crouchVerticalM * crouchWeight * _blendAlpha * crouchZWallScale * crouchScale;
 			}
 
 			const float totalFwd = outFwdLag + outCrouchFwd;
@@ -384,6 +401,7 @@ namespace OSF::Locomotion::Movement
 		CameraVec3 _prevPivot{};
 		CameraVec3 _lastOut{};
 		float      _blendAlpha = 0.0f;
+		float      _followScaleSmooth = 1.0f;
 		bool       _debouncedCrouch = false;
 		float      _crouchDebounceTimer = 0.0f;
 		float      _crouchAlpha = 0.0f;

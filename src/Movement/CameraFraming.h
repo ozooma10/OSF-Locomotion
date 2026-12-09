@@ -1,0 +1,479 @@
+#pragma once
+
+// Engine-free UE 5.8 GASP Third-Person Camera Framing & FOV Controller
+// (CameraRigPrefab_ThirdPerson + CameraRig_{Close,Medium,Far}_Freecam +
+//  CameraRig_Medium_Strafe + CameraRig_Medium_Aim + CameraRig_CrouchOffset).
+//
+// Designed to drive Starfield 1.16.244.0's native pre-collision ThirdPersonState
+// camera rig (Camera3rd +0x1f8 & Camera3rdTarget +0x200) and fTPWorldFOV /
+// f3rdPersonAimFOV so that:
+//   - Starfield's native Havok sphere-cast wall collision & water-surface clamp
+//     validate the exact GASP boom-arm with zero wall clipping.
+//   - Camera3rd.x = 0 and Camera3rdTarget.x = +rightOffsetM keeps the look-at ray
+//     100% parallel to the crosshair forward ray with zero yaw parallax skew.
+//   - Camera3rd.z and Camera3rdTarget.z shift in lockstep around Starfield's live
+//     inferred eye/pivot height so level pitch stays exact 0 deg across standing,
+//     crouching, and actor scales.
+//   - Starfield's native V-key Close 3P <-> Far 3P and mouse-wheel zoom stay
+//     functional without blowing out arm distance (Medium Close 3P = -2.20 m ->
+//     Far 3P = -3.00 m exact GASP Medium <-> Far!).
+//   - Opt-in (defaults to Off): when Off, framingWeight settles smoothly to 0.0
+//     and vanilla Starfield framing + FOV remain 100% untouched.
+
+#include "Math/LocomotionMath.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace OSF::Locomotion::Movement
+{
+	enum class CameraFramingPreset : std::uint8_t
+	{
+		kOff = 0,     // Opt-in OFF: 100% vanilla Starfield framing & FOV
+		kMedium = 1,  // UE 5.8 GASP Medium (Freecam -2.20 m / Far-3P -3.00 m, Strafe -1.80 m, Aim -1.60 m, FOV 80/70)
+		kFar = 2,     // UE 5.8 GASP Far (Freecam -3.00 m / Far-3P -3.60 m, Strafe -2.30 m, Aim -1.70 m, FOV 80/70)
+		kClose = 3,   // UE 5.8 GASP Close (Freecam -1.65 m / Far-3P -2.20 m, Strafe -1.55 m, Aim -1.40 m, FOV 80/70)
+	};
+
+	struct CameraRigPose
+	{
+		float armDistM = 2.20f;      // positive distance behind pivot along camera -Y
+		float rightOffsetM = 0.40f;  // +X over right shoulder
+		float heightM = 1.35f;       // height above actor feet at level pitch
+	};
+
+	struct CameraFramingConfig
+	{
+		CameraFramingPreset preset = CameraFramingPreset::kOff;
+		bool                overrideFov = true;          // drive 3P World FOV (80 deg) & Aim FOV (70 deg, 0.20 s)
+		float               worldFovDeg = 80.0f;         // UE 5.8 GASP Freecam/Strafe horizontal 16:9 FOV
+		float               aimFovDeg = 70.0f;           // UE 5.8 GASP CameraRig_Medium_Aim FOV
+		float               aimFovBlendSec = 0.20f;      // UE 5.8 GASP Aim SmootherStep duration
+		float               armDistanceScale = 1.0f;     // user multiplier on preset arm distance [0.70..1.40]
+		float               shoulderOffsetScale = 1.0f;  // user multiplier on preset +X right offset [0.0..1.60]
+		float               heightBiasM = 0.0f;          // user vertical framing offset [-0.30..+0.30 m]
+
+		// UE 5.8 CameraRig_CrouchOffset applied cleanly pre-collision when framing is active.
+		bool                enableCrouchOffset = true;
+		float               crouchPullInM = 0.40f;       // UE 5.8 exact +40 cm closer on crouch
+		float               crouchDropM = 0.30f;         // UE 5.8 exact -30 cm Z drop on crouch
+		float               crouchBlendSec = 0.26f;
+		float               crouchDebounceSec = 0.06f;
+
+		// Smooth C1 transition dynamics (analytical FCriticalDamper + QuinticSmoothstep enable blend).
+		float               enableBlendSec = 0.28f;      // Off <-> Active SmootherStep duration
+		float               styleDamperW0 = 11.0f;       // ~0.35 s critical-damper settle for preset/weapon transitions
+		float               aimDamperW0 = 17.5f;         // ~0.20 s crisp critical-damper settle for ADS transitions
+		float               minArmDistM = 1.25f;         // stays safely clear of Starfield actor fade-out band
+		float               minHeightM = 0.92f;
+	};
+
+	struct CameraFramingInput
+	{
+		bool  canApply = false;          // enabled && in 3P && !paused && !osfBlocks && !vanity && !animCamOverride
+		bool  weaponDrawn = false;       // weaponState != 0 (uses Strafe / Aim framing)
+		bool  isAiming = false;          // ThirdPersonState +0x290 live 3P ADS flag
+		bool  isCrouching = false;       // sneaking && !nativeMovementOverride
+		bool  isFarCamera = false;       // ThirdPersonState +0x28a (Starfield V-key Far 3P state)
+		float currentZoom = 0.0f;        // ThirdPersonState +0x228 [0.0..2.0]
+		float farDistSettingM = 2.20f;   // fFarCameraDistanceOffset:Camera
+		float pitchZoomScalar = 0.60f;   // fPitchFarCameraZoomScalar:Camera
+		float enginePitchRad = 0.0f;     // Creation Engine pitch (player->data.angle.x: < 0 = looking up, > 0 = looking down)
+		float dt = 1.0f / 60.0f;
+
+		// Live vanilla Camera3rd (+0x1f8) and Camera3rdTarget (+0x200) local.translate values.
+		float vanillaCamX = 0.0f;
+		float vanillaCamY = -1.75f;
+		float vanillaCamZ = 0.0f;
+		float vanillaTgtX = 0.0f;
+		float vanillaTgtY = 0.0f;
+		float vanillaTgtZ = 1.55f;
+		bool  hasValidNodes = false;
+
+		// User's original vanilla fTPWorldFOV:Camera baseline (for smooth FOV blend in/out).
+		float vanillaWorldFovDeg = 90.0f;
+	};
+
+	struct CameraFramingOutput
+	{
+		bool  applyNodeOverride = false;
+		float camX = 0.0f;
+		float camY = 0.0f;
+		float camZ = 0.0f;
+		float tgtX = 0.0f;
+		float tgtY = 0.0f;
+		float tgtZ = 0.0f;
+
+		bool  applyFovOverride = false;
+		float worldFovDeg = 90.0f;
+		float aimFovDeg = 50.0f;
+		float aimFovBlendSec = 0.15f;
+
+		// Inform CameraSpring so it avoids double-crouching and never false-triggers wall ease-out
+		// during intentional framing/preset/ADS/weapon transitions.
+		float framingWeight = 0.0f;      // [0..1] live QuinticSmoothstep blend weight
+		bool  transitioning = false;     // true while arm distance is actively gliding
+		float followDampingScale = 1.0f; // 1.0 = Medium/Far Freecam, 0.35 = Close, 0.67 = Strafe, 0.0 = Aim
+	};
+
+	class CameraFramingController
+	{
+	public:
+		[[nodiscard]] static const char* PresetName(CameraFramingPreset a_preset) noexcept
+		{
+			switch (a_preset) {
+			case CameraFramingPreset::kMedium: return "GASP Medium";
+			case CameraFramingPreset::kFar:    return "GASP Far";
+			case CameraFramingPreset::kClose:  return "GASP Close";
+			case CameraFramingPreset::kOff:
+			default:                           return "Off";
+			}
+		}
+
+		[[nodiscard]] static const char* IniName(CameraFramingPreset a_preset) noexcept
+		{
+			switch (a_preset) {
+			case CameraFramingPreset::kMedium: return "Medium";
+			case CameraFramingPreset::kFar:    return "Far";
+			case CameraFramingPreset::kClose:  return "Close";
+			case CameraFramingPreset::kOff:
+			default:                           return "Off";
+			}
+		}
+
+		[[nodiscard]] static CameraFramingPreset NextPreset(CameraFramingPreset a_preset) noexcept
+		{
+			switch (a_preset) {
+			case CameraFramingPreset::kOff:    return CameraFramingPreset::kMedium;
+			case CameraFramingPreset::kMedium: return CameraFramingPreset::kFar;
+			case CameraFramingPreset::kFar:    return CameraFramingPreset::kClose;
+			case CameraFramingPreset::kClose:
+			default:                           return CameraFramingPreset::kOff;
+			}
+		}
+
+		// Returns exact UE 5.8 GASP rig geometry for the requested preset, combat stance, and Starfield zoom state.
+		[[nodiscard]] static CameraRigPose ResolveTargetRig(
+			CameraFramingPreset a_preset,
+			bool                a_weaponDrawn,
+			bool                a_isAiming,
+			bool                a_isFarCamera,
+			float               a_currentZoom) noexcept
+		{
+			// Starfield V-key Close 3P -> Far 3P maps cleanly to GASP's next zoom tier,
+			// while mouse-wheel scroll beyond 1.0 adds a bounded extra pull-back (+0.55 m at zoom=2.0).
+			const float zClamped = std::clamp(a_currentZoom, 0.0f, 2.0f);
+			const float farBlend = a_isFarCamera ? std::clamp(zClamped, 0.0f, 1.0f) : 0.0f;
+			const float extraScrollM = a_isFarCamera ? (std::max(0.0f, zClamped - 1.0f) * 0.55f) : 0.0f;
+
+			if (a_isAiming) {
+				// UE 5.8 GASP CameraRig_Medium_Aim: BoomArm (0,0,100), Offset (-160, 50, 40 cm), FOV 70.
+				switch (a_preset) {
+				case CameraFramingPreset::kFar:
+					return { 1.70f, 0.50f, 1.40f };
+				case CameraFramingPreset::kClose:
+					return { 1.40f, 0.50f, 1.42f };
+				case CameraFramingPreset::kMedium:
+				default:
+					return { 1.60f, 0.50f, 1.40f };
+				}
+			}
+
+			if (a_weaponDrawn) {
+				// UE 5.8 GASP CameraRig_Medium_Strafe: BoomArm (0,0,100), Offset (-180, 50, 40 cm), FOV 80.
+				switch (a_preset) {
+				case CameraFramingPreset::kFar:
+					return { 2.30f + farBlend * 0.45f + extraScrollM * 0.5f, 0.50f, 1.45f };
+				case CameraFramingPreset::kClose:
+					return { 1.55f + farBlend * 0.25f + extraScrollM * 0.5f, 0.50f, 1.45f };
+				case CameraFramingPreset::kMedium:
+				default:
+					return { 1.80f + farBlend * 0.45f + extraScrollM * 0.5f, 0.50f, 1.40f };
+				}
+			}
+
+			// Holstered Freecam rigs (exact UE 5.8 GASP values):
+			//   Close_Freecam:  BoomArm (0,0,120), Offset (-165, 40, 30) -> arm 1.65 m, right 0.40 m, height 1.50 m
+			//   Medium_Freecam: BoomArm (0,0,100), Offset (-220, 40, 30) -> arm 2.20 m, right 0.40 m, height 1.30 m
+			//   Far_Freecam:    BoomArm (0,0,100), Offset (-300, 40, 50) -> arm 3.00 m, right 0.40 m, height 1.50 m
+			switch (a_preset) {
+			case CameraFramingPreset::kFar:
+				return {
+					3.00f + farBlend * 0.60f + extraScrollM,
+					0.40f,
+					1.50f + farBlend * 0.08f
+				};
+			case CameraFramingPreset::kClose:
+				return {
+					1.65f + farBlend * 0.55f + extraScrollM,
+					0.40f,
+					1.50f + farBlend * (1.30f - 1.50f)
+				};
+			case CameraFramingPreset::kMedium:
+			default:
+				return {
+					2.20f + farBlend * 0.80f + extraScrollM,
+					0.40f,
+					1.30f + farBlend * 0.20f
+				};
+			}
+		}
+
+		// Computes Starfield's exact 0x141e9ba48 pitch-scaled far-camera distance subtraction so we can
+		// neutralize it cleanly and drive the exact GASP arm distance without 4.4 m zoom blowouts.
+		// Matches Creation Engine pitch sign (a_enginePitchRad < 0 when looking up toward sky).
+		[[nodiscard]] static float ComputeEngineFarZoomSubtraction(
+			bool  a_isFarCamera,
+			float a_currentZoom,
+			float a_farDistSettingM,
+			float a_pitchZoomScalar,
+			float a_enginePitchRad) noexcept
+		{
+			if (!a_isFarCamera || !std::isfinite(a_currentZoom) || !std::isfinite(a_farDistSettingM)) {
+				return 0.0f;
+			}
+			float pitchFactor = 1.0f;
+			if (a_enginePitchRad < 0.0f && std::isfinite(a_pitchZoomScalar) && a_pitchZoomScalar > 1e-4f) {
+				pitchFactor = std::max(0.0f, (a_enginePitchRad + a_pitchZoomScalar) / a_pitchZoomScalar);
+			}
+			return pitchFactor * a_farDistSettingM * a_currentZoom;
+		}
+
+		void Reset() noexcept
+		{
+			_initialized = false;
+			_enableAlpha = 0.0f;
+			_armDist = 2.20f;
+			_armVel = 0.0f;
+			_rightM = 0.40f;
+			_rightVel = 0.0f;
+			_heightM = 1.30f;
+			_heightVel = 0.0f;
+			_crouchAlpha = 0.0f;
+			_crouchDebounceTimer = 0.0f;
+			_debouncedCrouch = false;
+			_lastActivePreset = CameraFramingPreset::kMedium;
+			_lastOut = {};
+		}
+
+		// Clears damper velocities across pause/resume gaps without restarting the enable S-curve.
+		void ClearVelocities() noexcept
+		{
+			_armVel = 0.0f;
+			_rightVel = 0.0f;
+			_heightVel = 0.0f;
+		}
+
+		[[nodiscard]] CameraFramingOutput Step(
+			const CameraFramingInput&  a_in,
+			const CameraFramingConfig& a_cfg) noexcept
+		{
+			const float dt = std::clamp(a_in.dt, 0.0f, 0.1f);
+			const bool wantFraming = a_in.canApply && (a_cfg.preset != CameraFramingPreset::kOff);
+
+			if (a_cfg.preset != CameraFramingPreset::kOff) {
+				_lastActivePreset = a_cfg.preset;
+			}
+			const CameraFramingPreset evalPreset =
+				(a_cfg.preset != CameraFramingPreset::kOff) ? a_cfg.preset : _lastActivePreset;
+
+			// Compute desired GASP rig pose (with user scale overrides).
+			CameraRigPose tgt = ResolveTargetRig(
+				evalPreset, a_in.weaponDrawn, a_in.isAiming, a_in.isFarCamera, a_in.currentZoom);
+			tgt.armDistM = std::max(a_cfg.minArmDistM, tgt.armDistM * std::clamp(a_cfg.armDistanceScale, 0.70f, 1.40f));
+			tgt.rightOffsetM *= std::clamp(a_cfg.shoulderOffsetScale, 0.0f, 1.60f);
+			tgt.heightM = std::max(a_cfg.minHeightM, tgt.heightM + std::clamp(a_cfg.heightBiasM, -0.30f, 0.30f));
+
+			// Compute follow damping multiplier regardless of framing on/off:
+			//   Aim = 0.0 (surgical aim ray), Strafe = 0.67 (UE 5.8 Damping 30 vs 20),
+			//   Close Freecam (when framing ON) = 0.35, Medium/Far Freecam = 1.0.
+			float followScale = 1.0f;
+			if (a_in.isAiming) {
+				followScale = 0.0f;
+			} else if (a_in.weaponDrawn) {
+				followScale = 0.67f;
+			} else if (wantFraming && evalPreset == CameraFramingPreset::kClose) {
+				followScale = 0.35f;
+			}
+
+			if (!_initialized) {
+				_armDist = tgt.armDistM;
+				_rightM = tgt.rightOffsetM;
+				_heightM = tgt.heightM;
+				_armVel = _rightVel = _heightVel = 0.0f;
+				_enableAlpha = wantFraming ? 0.0f : 0.0f;  // always blend smoothly from vanilla on first enable
+				_debouncedCrouch = wantFraming && a_cfg.enableCrouchOffset && a_in.isCrouching;
+				_crouchAlpha = _debouncedCrouch ? 1.0f : 0.0f;
+				_crouchDebounceTimer = 0.0f;
+				_initialized = true;
+			}
+
+			if (dt <= 1e-5f) {
+				CameraFramingOutput held = _lastOut;
+				held.followDampingScale = followScale;
+				return held;
+			}
+
+			// Step QuinticSmoothstep enable/disable blend (Off <-> Active).
+			const float enableRate = dt / std::max(0.05f, a_cfg.enableBlendSec);
+			const float prevEnableAlpha = _enableAlpha;
+			if (wantFraming) {
+				_enableAlpha = std::min(1.0f, _enableAlpha + enableRate);
+			} else {
+				_enableAlpha = std::max(0.0f, _enableAlpha - enableRate);
+			}
+			const float w = Math::QuinticSmoothstep(_enableAlpha);
+
+			if (w <= 1e-4f && !wantFraming) {
+				_armDist = tgt.armDistM;
+				_rightM = tgt.rightOffsetM;
+				_heightM = tgt.heightM;
+				_armVel = _rightVel = _heightVel = 0.0f;
+				_debouncedCrouch = false;
+				_crouchAlpha = 0.0f;
+				_crouchDebounceTimer = 0.0f;
+				CameraFramingOutput off{};
+				off.followDampingScale = followScale;
+				_lastOut = off;
+				return off;
+			}
+
+			// Debounced UE 5.8 SmootherStep crouch offset (pre-collision!).
+			const bool wantCrouch = wantFraming && a_cfg.enableCrouchOffset && a_in.isCrouching;
+			if (wantCrouch != _debouncedCrouch) {
+				_crouchDebounceTimer += dt;
+				if (_crouchDebounceTimer >= std::max(0.0f, a_cfg.crouchDebounceSec)) {
+					_debouncedCrouch = wantCrouch;
+					_crouchDebounceTimer = 0.0f;
+				}
+			} else {
+				_crouchDebounceTimer = 0.0f;
+			}
+			const float crouchRate = dt / std::max(0.04f, a_cfg.crouchBlendSec);
+			if (_debouncedCrouch) {
+				_crouchAlpha = std::min(1.0f, _crouchAlpha + crouchRate);
+			} else {
+				_crouchAlpha = std::max(0.0f, _crouchAlpha - crouchRate);
+			}
+			const float crouchW = Math::QuinticSmoothstep(_crouchAlpha);
+
+			// Apply UE 5.8 CameraRig_CrouchOffset (+40 cm closer, -30 cm Z) to target pose before damping.
+			const float crouchArm = std::max(a_cfg.minArmDistM, tgt.armDistM - a_cfg.crouchPullInM * crouchW);
+			const float crouchHeight = std::max(a_cfg.minHeightM, tgt.heightM - a_cfg.crouchDropM * crouchW);
+
+			// On the very first frame transitioning from Off (prevEnableAlpha == 0) into Active,
+			// snap internal rig target to the requested preset so QuinticSmoothstep(enableAlpha)
+			// performs one single clean S-curve glide from vanilla -> preset (no double-ease!).
+			if (prevEnableAlpha <= 1e-4f && wantFraming) {
+				_armDist = crouchArm;
+				_rightM = tgt.rightOffsetM;
+				_heightM = crouchHeight;
+				_armVel = _rightVel = _heightVel = 0.0f;
+			} else {
+				const float w0 = a_in.isAiming ? std::max(2.0f, a_cfg.aimDamperW0) : std::max(2.0f, a_cfg.styleDamperW0);
+				StepCriticalDamper(_armDist, _armVel, crouchArm, w0, dt);
+				StepCriticalDamper(_rightM, _rightVel, tgt.rightOffsetM, w0, dt);
+				StepCriticalDamper(_heightM, _heightVel, crouchHeight, w0, dt);
+			}
+
+			CameraFramingOutput out{};
+			out.framingWeight = w;
+			out.followDampingScale = followScale;
+			out.transitioning =
+				(std::abs(_enableAlpha - prevEnableAlpha) > 1e-4f) ||
+				(std::abs(_armDist - crouchArm) > 0.015f) ||
+				(std::abs(_armVel) > 0.12f) ||
+				(crouchW > 1e-3f && crouchW < 0.999f);
+
+			// Compute pre-collision Camera3rd (+0x1f8) & Camera3rdTarget (+0x200) local.translate overrides.
+			const bool vanillaNodesSafe =
+				a_in.hasValidNodes &&
+				std::isfinite(a_in.vanillaCamX) && std::isfinite(a_in.vanillaCamY) && std::isfinite(a_in.vanillaCamZ) &&
+				std::isfinite(a_in.vanillaTgtX) && std::isfinite(a_in.vanillaTgtY) && std::isfinite(a_in.vanillaTgtZ) &&
+				a_in.vanillaCamY < -0.10f &&
+				a_in.vanillaTgtZ > 0.30f;
+
+			if (vanillaNodesSafe) {
+				// Infer Starfield's live eye/pivot height H added by ThirdPersonState::UpdatePositionAndCollision
+				// (0x141e96827): at level pitch, worldTarget.z == uncollidedPos.z => H == vTgtZ - vCamZ.
+				const float inferredPivotH = std::clamp(a_in.vanillaTgtZ - a_in.vanillaCamZ, 0.70f, 2.15f);
+				const float engineZoomSubY = ComputeEngineFarZoomSubtraction(
+					a_in.isFarCamera, a_in.currentZoom, a_in.farDistSettingM, a_in.pitchZoomScalar, a_in.enginePitchRad);
+
+				// Exact GASP targets in Starfield's Camera3rd / Camera3rdTarget space:
+				//   - camX = 0, tgtX = +_rightM -> lookDir dx = tgtX - (camX + tgtX) = 0 (zero crosshair yaw skew!)
+				//   - camY = -_armDist + engineZoomSubY -> after Starfield subtracts engineZoomSubY, exact -_armDist!
+				//   - tgtZ = _heightM, camZ = clamp(_heightM - inferredPivotH, -0.65, +0.55) -> exact level horizon!
+				const float gaspCamX = 0.0f;
+				const float gaspCamY = -_armDist + engineZoomSubY;
+				const float gaspCamZ = std::clamp(_heightM - inferredPivotH, -0.65f, 0.55f);
+				const float gaspTgtX = _rightM;
+				const float gaspTgtY = 0.0f;
+				const float gaspTgtZ = inferredPivotH + gaspCamZ;
+
+				out.camX = a_in.vanillaCamX + (gaspCamX - a_in.vanillaCamX) * w;
+				out.camY = a_in.vanillaCamY + (gaspCamY - a_in.vanillaCamY) * w;
+				out.camZ = a_in.vanillaCamZ + (gaspCamZ - a_in.vanillaCamZ) * w;
+				out.tgtX = a_in.vanillaTgtX + (gaspTgtX - a_in.vanillaTgtX) * w;
+				out.tgtY = a_in.vanillaTgtY + (gaspTgtY - a_in.vanillaTgtY) * w;
+				out.tgtZ = a_in.vanillaTgtZ + (gaspTgtZ - a_in.vanillaTgtZ) * w;
+				out.applyNodeOverride =
+					std::isfinite(out.camX) && std::isfinite(out.camY) && std::isfinite(out.camZ) &&
+					std::isfinite(out.tgtX) && std::isfinite(out.tgtY) && std::isfinite(out.tgtZ);
+			}
+
+			// Smoothly blend 3P World FOV from user's vanilla baseline -> GASP 80 deg, and configure Aim FOV 70 deg / 0.20 s.
+			if (a_cfg.overrideFov && std::isfinite(a_in.vanillaWorldFovDeg) &&
+			    a_in.vanillaWorldFovDeg >= 40.0f && a_in.vanillaWorldFovDeg <= 130.0f) {
+				const float targetFov = std::clamp(a_cfg.worldFovDeg, 55.0f, 115.0f);
+				const float targetAimFov = std::clamp(a_cfg.aimFovDeg, 35.0f, targetFov);
+				out.applyFovOverride = true;
+				out.worldFovDeg = a_in.vanillaWorldFovDeg + (targetFov - a_in.vanillaWorldFovDeg) * w;
+				out.aimFovDeg = targetAimFov;
+				out.aimFovBlendSec = std::clamp(a_cfg.aimFovBlendSec, 0.05f, 0.60f);
+			}
+
+			_lastOut = out;
+			return out;
+		}
+
+		[[nodiscard]] float EnableWeight() const noexcept
+		{
+			return Math::QuinticSmoothstep(_enableAlpha);
+		}
+
+		[[nodiscard]] float CurrentArmDistM() const noexcept
+		{
+			return _armDist;
+		}
+
+	private:
+		static void StepCriticalDamper(float& a_val, float& a_vel, float a_target, float a_w0, float a_dt) noexcept
+		{
+			const float err = a_val - a_target;
+			const float j1 = a_vel + err * a_w0;
+			const float e = std::exp(-a_w0 * a_dt);
+			a_val = a_target + e * (err + j1 * a_dt);
+			a_vel = e * (a_vel - j1 * a_w0 * a_dt);
+			if (std::abs(a_val - a_target) < 1e-4f && std::abs(a_vel) < 1e-3f) {
+				a_val = a_target;
+				a_vel = 0.0f;
+			}
+		}
+
+		bool                _initialized = false;
+		float               _enableAlpha = 0.0f;
+		float               _armDist = 2.20f;
+		float               _armVel = 0.0f;
+		float               _rightM = 0.40f;
+		float               _rightVel = 0.0f;
+		float               _heightM = 1.30f;
+		float               _heightVel = 0.0f;
+		float               _crouchAlpha = 0.0f;
+		float               _crouchDebounceTimer = 0.0f;
+		bool                _debouncedCrouch = false;
+		CameraFramingPreset _lastActivePreset = CameraFramingPreset::kMedium;
+		CameraFramingOutput _lastOut{};
+	};
+}

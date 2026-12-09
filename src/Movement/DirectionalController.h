@@ -64,6 +64,10 @@ namespace OSF::Locomotion::Movement
 		// Returns exact camera vertical pitch (+ = looking up, - = looking down) from cameraRoot if valid.
 		[[nodiscard]] bool TryGetCameraWorldPitch(float& a_outPitchRad) const noexcept;
 
+		// Lightweight main-thread hook from InputObserver: restores vanilla FOV immediately when
+		// entering menus or leaving 3rd-person (where ThirdPersonState::Update stops ticking).
+		void SyncMenuAndCameraState() noexcept;
+
 		void OnWorldReset();
 
 	private:

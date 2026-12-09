@@ -1,4 +1,5 @@
 #include "Input/InputObserver.h"
+#include "Movement/DirectionalController.h"
 #include "Telemetry/TelemetryObserver.h"
 
 #include "RE/B/BSInputEventReceiver.h"
@@ -39,6 +40,7 @@ namespace OSF::Locomotion::Input
 		constexpr std::int32_t kVkF7 = 0x76;
 		constexpr std::int32_t kVkF8 = 0x77;
 		constexpr std::int32_t kVkF10 = 0x79;
+		constexpr std::int32_t kVkF11 = 0x7A;
 
 		// Gamepad button masks (XInput masks reported by Starfield ButtonEvent::idCode).
 		constexpr std::int32_t kPadLThumb = 0x0040;   // sprint
@@ -61,6 +63,7 @@ namespace OSF::Locomotion::Input
 		std::atomic<std::uint32_t> g_markerId{ 0 };
 		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
 		std::atomic<std::int32_t>  g_footstepToggleVk{ kVkF10 };
+		std::atomic<std::int32_t>  g_framingToggleVk{ kVkF11 };
 
 		std::mutex                           g_cbLock;
 		std::function<void()>                g_toggleLocoCb;
@@ -68,6 +71,7 @@ namespace OSF::Locomotion::Input
 		std::function<void(std::uint32_t)>   g_markerCb;
 		std::function<void()>                g_togglePresetCb;
 		std::function<void()>                g_toggleFootstepCb;
+		std::function<void()>                g_toggleFramingCb;
 
 		std::uint64_t NowNs() noexcept
 		{
@@ -111,6 +115,7 @@ namespace OSF::Locomotion::Input
 			bool bumpedMarker = false;
 			bool togglePreset = false;
 			bool toggleFootstep = false;
+			bool toggleFraming = false;
 			std::uint32_t newMarker = 0;
 
 			const bool menuOwns = MenuOwnsInput();
@@ -207,6 +212,10 @@ namespace OSF::Locomotion::Input
 						if (pressEdge && footstepVk > 0 && btn->idCode == footstepVk) {
 							toggleFootstep = true;
 						}
+						const auto framingVk = g_framingToggleVk.load(std::memory_order_relaxed);
+						if (pressEdge && framingVk > 0 && btn->idCode == framingVk) {
+							toggleFraming = true;
+						}
 					} else if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
 						switch (btn->idCode) {
 						case kPadLThumb:
@@ -237,6 +246,7 @@ namespace OSF::Locomotion::Input
 
 			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
 			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
+			Movement::DirectionalController::GetSingleton().SyncMenuAndCameraState();
 
 			if (toggleLoco) {
 				std::function<void()> cb;
@@ -267,6 +277,14 @@ namespace OSF::Locomotion::Input
 				{
 					std::scoped_lock l{ g_cbLock };
 					cb = g_toggleFootstepCb;
+				}
+				if (cb) cb();
+			}
+			if (toggleFraming) {
+				std::function<void()> cb;
+				{
+					std::scoped_lock l{ g_cbLock };
+					cb = g_toggleFramingCb;
 				}
 				if (cb) cb();
 			}
@@ -317,7 +335,7 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio, F11=camera framing)");
 		return true;
 	}
 
@@ -351,6 +369,13 @@ namespace OSF::Locomotion::Input
 		g_footstepToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_toggleFootstepCb = std::move(a_cb);
+	}
+
+	void InputObserver::SetFramingToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
+	{
+		g_framingToggleVk.store(a_vkCode, std::memory_order_relaxed);
+		std::scoped_lock l{ g_cbLock };
+		g_toggleFramingCb = std::move(a_cb);
 	}
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept

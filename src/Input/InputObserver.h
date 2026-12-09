@@ -29,6 +29,7 @@ namespace OSF::Locomotion::Input
 		void SetMarkerCallback(std::function<void(std::uint32_t)> a_cb);
 		void SetPresetToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
 		void SetFootstepToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
+		void SetFramingToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
 
 		[[nodiscard]] Snapshot ReadSnapshot() const noexcept;
 		void                   ResetState() noexcept;

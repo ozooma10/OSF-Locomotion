@@ -52,7 +52,7 @@ namespace
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | CameraFollow={} (crouch={}, wallEase={} pull={:.1f}, hl={:.0f}/{:.0f}/{:.0f}ms) | FootstepBridge={} (vk={:#x})",
+			REX::INFO("[Config] {} '{}' -> Preset={} (yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | CameraFollow={} (crouch={}, wallEase={} pull={:.1f}, hl={:.0f}/{:.0f}/{:.0f}ms) | CameraFraming={} (fov={} {:.0f}/{:.0f}d, vk={:#x}) | FootstepBridge={} (vk={:#x})",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -68,6 +68,11 @@ namespace
 				feel.camera.forwardHalfLifeSec * 1000.0f,
 				feel.camera.lateralHalfLifeSec * 1000.0f,
 				feel.camera.verticalHalfLifeSec * 1000.0f,
+				OSF::Locomotion::Movement::CameraFramingController::PresetName(feel.cameraFraming.preset),
+				feel.cameraFraming.overrideFov ? "ON" : "OFF",
+				feel.cameraFraming.worldFovDeg,
+				feel.cameraFraming.aimFovDeg,
+				feel.framingToggleVk,
 				feel.footstepAudioBridge ? "ON" : "OFF",
 				feel.footstepToggleVk);
 
@@ -132,6 +137,14 @@ namespace
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: Footstep Audio -> ") +
 					(next ? "GASP Synced (" : "Vanilla (") + footKeyName + ")");
+			});
+			const std::string framingKeyName = FormatVkName(feelInit.framingToggleVk);
+			input.SetFramingToggleCallback(feelInit.framingToggleVk, [framingKeyName]() {
+				const auto next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().CycleCameraFraming();
+				const char* name = OSF::Locomotion::Movement::CameraFramingController::PresetName(next);
+				REX::INFO("[Camera] Camera Framing cycled -> {}", name);
+				OSF::Locomotion::State::InterOp::ShowHudNotice(
+					std::string("OSF Locomotion: Camera Framing -> ") + name + " (" + framingKeyName + ")");
 			});
 			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
 			break;

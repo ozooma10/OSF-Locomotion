@@ -2,6 +2,7 @@
 
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
+#include "Movement/CameraFraming.h"
 #include "Movement/CameraSpring.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
@@ -46,21 +47,41 @@ namespace OSF::Locomotion::Movement
 		//   - MovementHandlerAgentPlayerControls converges Havok capsule yaw cleanly
 		//   - Drawing a weapon or switching to 1st person natively reverts to crosshair-aligned control.
 		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };  // RVA 0x5f44850
-		constexpr std::ptrdiff_t kSettingBoolValueOffset = 0x08;
+		constexpr std::ptrdiff_t kSettingValueOffset = 0x08;
 		constexpr std::ptrdiff_t kSettingNamePtrOffset = 0x18;
 		constexpr const char*    kExpectedSettingName = "bUseScreenSpaceMovement:Controls";
 
+		// Verified 1.16.244.0 camera framing & FOV Setting globals (each verified via +0x18 Setting::name at init).
+		constexpr REL::ID        kTpWorldFovSettingId{ 915728 };     // RVA 0x5f27468 ("fTPWorldFOV:Camera")
+		constexpr REL::ID        kAimFovSettingId{ 912659 };         // RVA 0x5f06dd8 ("f3rdPersonAimFOV:ThirdPersonCam")
+		constexpr REL::ID        kAimFovSecSettingId{ 912662 };      // RVA 0x5f06df8 ("f3rdPersonAimFOVAnimateSec:ThirdPersonCam")
+		constexpr REL::ID        kFarCamDistSettingId{ 926257 };     // RVA 0x5f561f8 ("fFarCameraDistanceOffset:Camera")
+		constexpr REL::ID        kPitchFarZoomSettingId{ 926260 };   // RVA 0x5f56218 ("fPitchFarCameraZoomScalar:Camera")
+		constexpr const char*    kExpectedTpWorldFovName = "fTPWorldFOV:Camera";
+		constexpr const char*    kExpectedAimFovName = "f3rdPersonAimFOV:ThirdPersonCam";
+		constexpr const char*    kExpectedAimFovSecName = "f3rdPersonAimFOVAnimateSec:ThirdPersonCam";
+		constexpr const char*    kExpectedFarCamDistName = "fFarCameraDistanceOffset:Camera";
+		constexpr const char*    kExpectedPitchFarZoomName = "fPitchFarCameraZoomScalar:Camera";
+
 		constexpr REL::ID        kThirdPersonStateVtbl{ 459751 };
 		constexpr std::size_t    kThirdPersonUpdateSlot = 12;
+		constexpr std::size_t    kNiNodeUpdateUpwardSlot = 93;       // +0x2e8 verified in 0x141e96413 -> 0x142bd2990
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
+		constexpr std::ptrdiff_t kTpTranslationOffset = 0x190;       // verified 0x141e9588b / 0x141e96331
 		constexpr std::ptrdiff_t kTpFreeRotXOffset = 0x1E4;
+		constexpr std::ptrdiff_t kTpCameraNodeOffset = 0x1F8;        // Camera3rd NiAVObject* (0x141e9b92f)
+		constexpr std::ptrdiff_t kTpCameraTargetNodeOffset = 0x200;  // Camera3rdTarget NiAVObject* (0x141e9b93f / 0x141e957f0)
+		constexpr std::ptrdiff_t kTpAnimatedCamNodeOffset = 0x210;   // cutscene/furniture camera node override (0x141e9b959)
 		constexpr std::ptrdiff_t kTpTargetZoomOffset = 0x224;
 		constexpr std::ptrdiff_t kTpCurrentZoomOffset = 0x228;
 		constexpr std::ptrdiff_t kTpTargetYawOffset = 0x22C;
 		constexpr std::ptrdiff_t kTpCurrentYawOffset = 0x230;
 		constexpr std::ptrdiff_t kTpPrevFreeRotXOffset = 0x248;
+		constexpr std::ptrdiff_t kTpVanityBlendOffset = 0x264;       // vanity camera blend [0..1] (0x141e959b0)
 		constexpr std::ptrdiff_t kTpFreeRotEnabledOffset = 0x288;
 		constexpr std::ptrdiff_t kTpPrevFreeRotEnabledOffset = 0x289;
+		constexpr std::ptrdiff_t kTpIsFarCameraOffset = 0x28A;       // Starfield V-key Close 3P (0) vs Far 3P (1) (0x141e9ba48)
+		constexpr std::ptrdiff_t kTpIsAimingOffset = 0x290;          // native 3P ADS flag (0x141e95dce / 0x141e95ef9)
 
 		// PlayerCharacter primary vtable (RVA 0x4cbc448, ID 452447, COL subobject offset 0),
 		// slot 382 (+0xBF0) = ShouldTurnWithCamera (0x141a338b0, ID 102676).
@@ -184,6 +205,10 @@ namespace OSF::Locomotion::Movement
 
 		std::atomic_bool   g_rawLayoutSupported{ false };
 		std::atomic_bool   g_settingVerified{ false };
+		std::atomic_bool   g_fovSettingsVerified{ false };
+		std::atomic_bool   g_farZoomSettingsVerified{ false };
+		std::atomic_bool   g_fovOverrideOwnedAtomic{ false };
+		std::atomic_bool   g_loggedFramingDiag{ false };
 		std::atomic_bool   g_enabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
@@ -217,9 +242,14 @@ namespace OSF::Locomotion::Movement
 		std::mutex             g_stateLock;
 		std::uint32_t          g_cachedFeelVersion = 0;
 		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kSmooth);
-		DirectionalMath        g_math;
-		SmoothMover            g_smoothMover;
-		CameraSpringController g_cameraSpring;
+		DirectionalMath         g_math;
+		SmoothMover             g_smoothMover;
+		CameraSpringController  g_cameraSpring;
+		CameraFramingController g_cameraFraming;
+		bool                    g_fovOverrideOwned = false;
+		float                   g_savedTpWorldFov = 90.0f;
+		float                   g_savedAimFov = 50.0f;
+		float                   g_savedAimFovSec = 0.15f;
 		std::int64_t                g_lastCamQpc = 0;
 		double                      g_qpcInvFreq = 0.0;
 		Math::RollingDtSmoother<4>  g_camDtSmoother;
@@ -301,12 +331,43 @@ namespace OSF::Locomotion::Movement
 			return (*g_lookHeadingCallHook)(a_graphHolder, a_varName, a_value, a_flag);
 		}
 
-		bool VerifyScreenSpaceSetting() noexcept
+		bool VerifyNamedSetting(REL::ID a_id, const char* a_expectedName) noexcept
 		{
-			const auto  addr = REL::Relocation<std::uintptr_t>{ kScreenSpaceSettingId }.address();
+			const auto  addr = REL::Relocation<std::uintptr_t>{ a_id }.address();
 			const auto* bytes = reinterpret_cast<const std::byte*>(addr);
 			const auto* name = *reinterpret_cast<const char* const*>(bytes + kSettingNamePtrOffset);
-			return name && std::strcmp(name, kExpectedSettingName) == 0;
+			return name && std::strcmp(name, a_expectedName) == 0;
+		}
+
+		float ReadFloatSetting(REL::ID a_id) noexcept
+		{
+			const auto addr = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			return *reinterpret_cast<const float*>(addr + kSettingValueOffset);
+		}
+
+		void WriteFloatSetting(REL::ID a_id, float a_value) noexcept
+		{
+			const auto addr = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			*reinterpret_cast<float*>(addr + kSettingValueOffset) = a_value;
+		}
+
+		void RestoreVanillaFovSettingsLocked() noexcept
+		{
+			if (!g_fovOverrideOwned) {
+				return;
+			}
+			if (g_fovSettingsVerified.load(std::memory_order_relaxed)) {
+				WriteFloatSetting(kTpWorldFovSettingId, g_savedTpWorldFov);
+				WriteFloatSetting(kAimFovSettingId, g_savedAimFov);
+				WriteFloatSetting(kAimFovSecSettingId, g_savedAimFovSec);
+			}
+			g_fovOverrideOwned = false;
+			g_fovOverrideOwnedAtomic.store(false, std::memory_order_relaxed);
+		}
+
+		bool VerifyScreenSpaceSetting() noexcept
+		{
+			return VerifyNamedSetting(kScreenSpaceSettingId, kExpectedSettingName);
 		}
 
 		void WriteScreenSpaceSetting(bool a_enable) noexcept
@@ -315,7 +376,7 @@ namespace OSF::Locomotion::Movement
 				return;
 			}
 			const auto addr = REL::Relocation<std::uintptr_t>{ kScreenSpaceSettingId }.address();
-			auto*      valPtr = reinterpret_cast<std::uint8_t*>(addr + kSettingBoolValueOffset);
+			auto*      valPtr = reinterpret_cast<std::uint8_t*>(addr + kSettingValueOffset);
 			*valPtr = a_enable ? 1u : 0u;
 		}
 
@@ -363,9 +424,11 @@ namespace OSF::Locomotion::Movement
 			const auto osfDecision = EvaluateOsfPlayback(
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
 			const bool osfScene = osfDecision.playing;
+			const bool osfBlocksCamera = osfDecision.blocksLocomotion;
 			const bool holstered = player && IsPlayerHolstered(player, input);
+			const bool enabledNow = g_enabled.load(std::memory_order_relaxed);
 			const auto gate = EvaluateDirectionalGate({
-				.enabled = g_enabled.load(std::memory_order_relaxed),
+				.enabled = enabledNow,
 				.inThirdPersonState = inThirdPersonNow,
 				.holstered = holstered,
 				.paused = paused,
@@ -377,6 +440,34 @@ namespace OSF::Locomotion::Movement
 			if (!osfDecision.locksMovement && !osfScene) {
 				g_osfMovementLocked.store(false, std::memory_order_relaxed);
 			}
+
+			bool isSittingOrSleeping = false;
+			bool weaponDrawn = false;
+			if (player) {
+				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
+				const auto  rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
+				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
+				const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
+				weaponDrawn = ((rawWeapon & 0x7u) != 0u);
+			}
+
+			auto*       tpCamNode = *reinterpret_cast<RE::NiAVObject* const*>(bytes + kTpCameraNodeOffset);
+			auto*       tpTargetNode = *reinterpret_cast<RE::NiAVObject* const*>(bytes + kTpCameraTargetNodeOffset);
+			const auto* tpAnimCamNode = *reinterpret_cast<const RE::NiAVObject* const*>(bytes + kTpAnimatedCamNodeOffset);
+			const float vanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
+			const bool  isFarCamera = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsFarCameraOffset) != 0u);
+			const bool  isAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u);
+			const float targetZoom = *reinterpret_cast<const float*>(bytes + kTpTargetZoomOffset);
+			const float currentZoom = *reinterpret_cast<const float*>(bytes + kTpCurrentZoomOffset);
+			const bool  tpCameraEligible =
+				enabledNow && inThirdPersonNow && !paused && !osfBlocksCamera &&
+				!isSittingOrSleeping && (tpAnimCamNode == nullptr) && (vanityBlend < 0.01f);
+
+			float               camDt = 1.0f / 60.0f;
+			CameraFramingOutput framingOut{};
+			RE::NiPoint3        savedCamNodeLocal{};
+			RE::NiPoint3        savedTargetNodeLocal{};
+			bool                modifiedCameraNodes = false;
 
 			{
 				std::scoped_lock l{ g_stateLock };
@@ -415,6 +506,116 @@ namespace OSF::Locomotion::Movement
 					g_wasSmoothDriving = false;
 				}
 				g_wasHolsteredIn3P = activeNow;
+
+				// Unified simulation dt for pre-collision GASP framing & post-collision CameraSpring.
+				if (paused || !inThirdPersonNow) {
+					// Restore user's exact vanilla FOV settings while paused/in Settings menu or outside 3P
+					// so Starfield's FOV slider displays & edits the true baseline cleanly.
+					RestoreVanillaFovSettingsLocked();
+					if (!inThirdPersonNow) {
+						g_cameraFraming.Reset();
+					}
+				} else if (player) {
+					LARGE_INTEGER nowQpc{};
+					QueryPerformanceCounter(&nowQpc);
+					if (g_qpcInvFreq <= 0.0) {
+						LARGE_INTEGER freq{};
+						QueryPerformanceFrequency(&freq);
+						g_qpcInvFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
+					}
+					if (g_lastCamQpc != 0 && g_qpcInvFreq > 0.0) {
+						const double rawDt = static_cast<double>(nowQpc.QuadPart - g_lastCamQpc) * g_qpcInvFreq;
+						if (rawDt >= 0.25) {
+							// Returning from 1st-person, dialogue, pilot seat, menu, or loading screen:
+							// re-seed camera spring & clear framing damper velocity cleanly.
+							g_cameraSpring.Reset();
+							g_camDtSmoother.Reset();
+							g_cameraFraming.ClearVelocities();
+						} else if (rawDt > 0.002 && rawDt < 0.10) {
+							camDt = g_camDtSmoother.Smooth(static_cast<float>(rawDt));
+						} else if (rawDt >= 0.10 && rawDt < 0.25) {
+							camDt = static_cast<float>(rawDt);
+						} else if (rawDt <= 0.002) {
+							camDt = 0.0f;
+						}
+					}
+					g_lastCamQpc = nowQpc.QuadPart;
+
+					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
+
+					// Pass A (pre-collision): Opt-in UE 5.8 GASP Camera Framing & FOV on Starfield's native
+					// Camera3rd (+0x1f8) / Camera3rdTarget (+0x200) rig so Starfield's native Havok sphere-cast
+					// wall collision & water clamp validate the exact GASP boom-arm with zero wall clipping.
+					const bool camCrouching = g_sneaking.load(std::memory_order_relaxed) &&
+					                          !g_nativeMovementOverride.load(std::memory_order_relaxed);
+					CameraFramingInput framingIn{};
+					framingIn.canApply = tpCameraEligible;
+					framingIn.weaponDrawn = weaponDrawn;
+					framingIn.isAiming = isAiming;
+					framingIn.isCrouching = camCrouching;
+					framingIn.isFarCamera = isFarCamera;
+					framingIn.currentZoom = std::isfinite(currentZoom) ? currentZoom : 0.0f;
+					if (g_farZoomSettingsVerified.load(std::memory_order_relaxed)) {
+						framingIn.farDistSettingM = ReadFloatSetting(kFarCamDistSettingId);
+						framingIn.pitchZoomScalar = ReadFloatSetting(kPitchFarZoomSettingId);
+					}
+					framingIn.enginePitchRad = std::isfinite(player->data.angle.x) ? player->data.angle.x : 0.0f;
+					framingIn.dt = camDt;
+					if (tpCamNode && tpTargetNode) {
+						framingIn.hasValidNodes = true;
+						framingIn.vanillaCamX = tpCamNode->local.translate.x;
+						framingIn.vanillaCamY = tpCamNode->local.translate.y;
+						framingIn.vanillaCamZ = tpCamNode->local.translate.z;
+						framingIn.vanillaTgtX = tpTargetNode->local.translate.x;
+						framingIn.vanillaTgtY = tpTargetNode->local.translate.y;
+						framingIn.vanillaTgtZ = tpTargetNode->local.translate.z;
+					}
+					if (g_fovSettingsVerified.load(std::memory_order_relaxed)) {
+						framingIn.vanillaWorldFovDeg = g_fovOverrideOwned
+							? g_savedTpWorldFov
+							: ReadFloatSetting(kTpWorldFovSettingId);
+					}
+
+					framingOut = g_cameraFraming.Step(framingIn, g_cachedFeelProfile.cameraFraming);
+
+					if (framingOut.applyNodeOverride && tpCamNode && tpTargetNode) {
+						savedCamNodeLocal = tpCamNode->local.translate;
+						savedTargetNodeLocal = tpTargetNode->local.translate;
+						tpCamNode->local.translate.x = framingOut.camX;
+						tpCamNode->local.translate.y = framingOut.camY;
+						tpCamNode->local.translate.z = framingOut.camZ;
+						tpTargetNode->local.translate.x = framingOut.tgtX;
+						tpTargetNode->local.translate.y = framingOut.tgtY;
+						tpTargetNode->local.translate.z = framingOut.tgtZ;
+						modifiedCameraNodes = true;
+						if (!g_loggedFramingDiag.exchange(true, std::memory_order_relaxed)) {
+							REX::INFO("[Camera] GASP Framing active ({}): vanillaCam=({:.2f},{:.2f},{:.2f}) vanillaTgt=({:.2f},{:.2f},{:.2f}) -> gaspCam=({:.2f},{:.2f},{:.2f}) gaspTgt=({:.2f},{:.2f},{:.2f}) far={} zoom={:.2f} fov={:.1f}->{:.1f}",
+								CameraFramingController::PresetName(g_cachedFeelProfile.cameraFraming.preset),
+								savedCamNodeLocal.x, savedCamNodeLocal.y, savedCamNodeLocal.z,
+								savedTargetNodeLocal.x, savedTargetNodeLocal.y, savedTargetNodeLocal.z,
+								framingOut.camX, framingOut.camY, framingOut.camZ,
+								framingOut.tgtX, framingOut.tgtY, framingOut.tgtZ,
+								isFarCamera ? 1 : 0, framingIn.currentZoom,
+								framingIn.vanillaWorldFovDeg,
+								framingOut.applyFovOverride ? framingOut.worldFovDeg : framingIn.vanillaWorldFovDeg);
+						}
+					}
+
+					if (framingOut.applyFovOverride && g_fovSettingsVerified.load(std::memory_order_relaxed)) {
+						if (!g_fovOverrideOwned) {
+							g_savedTpWorldFov = ReadFloatSetting(kTpWorldFovSettingId);
+							g_savedAimFov = ReadFloatSetting(kAimFovSettingId);
+							g_savedAimFovSec = ReadFloatSetting(kAimFovSecSettingId);
+							g_fovOverrideOwned = true;
+							g_fovOverrideOwnedAtomic.store(true, std::memory_order_relaxed);
+						}
+						WriteFloatSetting(kTpWorldFovSettingId, framingOut.worldFovDeg);
+						WriteFloatSetting(kAimFovSettingId, framingOut.aimFovDeg);
+						WriteFloatSetting(kAimFovSecSettingId, framingOut.aimFovBlendSec);
+					} else if (g_fovOverrideOwned) {
+						RestoreVanillaFovSettingsLocked();
+					}
+				}
 			}
 
 			g_active.store(activeNow, std::memory_order_relaxed);
@@ -433,17 +634,22 @@ namespace OSF::Locomotion::Movement
 
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
 
+			// Restore Starfield's skeleton Camera3rd / Camera3rdTarget bones immediately so Havok never sees mutated local transforms.
+			if (modifiedCameraNodes) {
+				tpCamNode->local.translate = savedCamNodeLocal;
+				tpTargetNode->local.translate = savedTargetNodeLocal;
+			}
+
 			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
 			// (Wrap2Pi(freeRotX) in screen-space mode, or vanilla camera yaw when disabled).
 			const float postCamWorldYaw = Wrap2Pi(currentYaw);
 			g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 			g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
 
-			// Pass B: UE 5.8 GASP-style third-person camera follow & crouch offset (CameraRigPrefab_ThirdPerson
-			// Forward/Lateral/Vertical damping + CameraRig_CrouchOffset) on cameraRoot->local.translate ONLY —
-			// mouse yaw/pitch stay 100% crisp zero-lag, 3D wall proximity auto-fades lag to 0, and
-			// weapon draw / 1P / seats / pauses / teleports settle or snap cleanly.
-			auto* main = RE::Main::GetSingleton();
+			// Pass B (post-collision): UE 5.8 GASP-style third-person camera follow, Pull=10 wall ease-out &
+			// crouch offset on cameraRoot->local.translate ONLY — mouse yaw/pitch stay 100% crisp zero-lag,
+			// combat hip-fire uses tighter Strafe damping (30), ADS uses exact 0 follow lag (aim-ray safe),
+			// and 1P / seats / pauses / teleports / F6 OFF settle or snap cleanly.
 			auto* camRoot = cam ? cam->cameraRoot.get() : nullptr;
 			float postCamWorldPitch = g_camWorldPitch.load(std::memory_order_relaxed);
 			if (camRoot) {
@@ -459,35 +665,11 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
-			if (camRoot && player && (!main || !main->isGameMenuPaused)) {
-				LARGE_INTEGER nowQpc{};
-				QueryPerformanceCounter(&nowQpc);
-				float camDt = 1.0f / 60.0f;
+			if (camRoot && player && !paused) {
 				CameraVec3 dampedPos{};
 				bool applyNudge = false;
 				{
 					std::scoped_lock l{ g_stateLock };
-					if (g_qpcInvFreq <= 0.0) {
-						LARGE_INTEGER freq{};
-						QueryPerformanceFrequency(&freq);
-						g_qpcInvFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
-					}
-					if (g_lastCamQpc != 0 && g_qpcInvFreq > 0.0) {
-						const double rawDt = static_cast<double>(nowQpc.QuadPart - g_lastCamQpc) * g_qpcInvFreq;
-						if (rawDt >= 0.25) {
-							// Returning from 1st-person, dialogue, pilot seat, menu, or loading screen:
-							// re-seed camera spring & wall ease-out cleanly to avoid stale-state jumps.
-							g_cameraSpring.Reset();
-							g_camDtSmoother.Reset();
-						} else if (rawDt > 0.002 && rawDt < 0.10) {
-							camDt = g_camDtSmoother.Smooth(static_cast<float>(rawDt));
-						} else if (rawDt >= 0.10 && rawDt < 0.25) {
-							camDt = static_cast<float>(rawDt);
-						} else if (rawDt <= 0.002) {
-							camDt = 0.0f;
-						}
-					}
-					g_lastCamQpc = nowQpc.QuadPart;
 
 					const CameraVec3 rawPos{
 						camRoot->local.translate.x,
@@ -499,14 +681,15 @@ namespace OSF::Locomotion::Movement
 						player->data.location.y,
 						player->data.location.z
 					};
-					const float targetZoom = *reinterpret_cast<const float*>(bytes + kTpTargetZoomOffset);
-					const float currentZoom = *reinterpret_cast<const float*>(bytes + kTpCurrentZoomOffset);
-					const bool userZooming = std::isfinite(targetZoom) && std::isfinite(currentZoom) &&
-					                         (std::abs(targetZoom - currentZoom) > 0.008f);
-					Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-					const bool camFollowActive = activeNow && g_cachedFeelProfile.cameraFollow;
+					const bool userZooming =
+						(std::isfinite(targetZoom) && std::isfinite(currentZoom) &&
+						 (std::abs(targetZoom - currentZoom) > 0.008f)) ||
+						framingOut.transitioning;
+					const bool camFollowActive = tpCameraEligible && g_cachedFeelProfile.cameraFollow;
 					const bool camCrouching = g_sneaking.load(std::memory_order_relaxed) &&
 					                          !g_nativeMovementOverride.load(std::memory_order_relaxed);
+					// When pre-collision GASP framing owns crouch offset, blend out post-collision crouch to avoid doubling.
+					const float postCrouchScale = 1.0f - framingOut.framingWeight;
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
 						playerPos,
 						rawPos,
@@ -516,7 +699,9 @@ namespace OSF::Locomotion::Movement
 						g_cachedFeelProfile.camera,
 						camCrouching,
 						postCamWorldPitch,
-						userZooming);
+						userZooming,
+						framingOut.followDampingScale,
+						postCrouchScale);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
@@ -527,12 +712,21 @@ namespace OSF::Locomotion::Movement
 					camRoot->local.translate.x = dampedPos.x;
 					camRoot->local.translate.y = dampedPos.y;
 					camRoot->local.translate.z = dampedPos.z;
+					auto* tpTrans = reinterpret_cast<float*>(bytes + kTpTranslationOffset);
+					tpTrans[0] = dampedPos.x;
+					tpTrans[1] = dampedPos.y;
+					tpTrans[2] = dampedPos.z;
 					RE::NiUpdateData ud{};
 					ud.delta = 0.0f;
 					ud.flags = 0;
-					ud.flags2 = 4;
+					ud.flags2 = 0;
 					ud.flags3 = 0;
 					camRoot->Update(&ud);
+					if (camRoot->parent) {
+						using UpdateUpwardPass_t = void (*)(RE::NiNode*, RE::NiUpdateData*);
+						const auto parentVtbl = *reinterpret_cast<const std::uintptr_t* const*>(camRoot->parent);
+						reinterpret_cast<UpdateUpwardPass_t>(parentVtbl[kNiNodeUpdateUpwardSlot])(camRoot->parent, &ud);
+					}
 				}
 			}
 		}
@@ -815,6 +1009,21 @@ namespace OSF::Locomotion::Movement
 		}
 		g_settingVerified.store(true, std::memory_order_relaxed);
 
+		const bool fovVerified =
+			VerifyNamedSetting(kTpWorldFovSettingId, kExpectedTpWorldFovName) &&
+			VerifyNamedSetting(kAimFovSettingId, kExpectedAimFovName) &&
+			VerifyNamedSetting(kAimFovSecSettingId, kExpectedAimFovSecName);
+		g_fovSettingsVerified.store(fovVerified, std::memory_order_relaxed);
+
+		const bool farZoomVerified =
+			VerifyNamedSetting(kFarCamDistSettingId, kExpectedFarCamDistName) &&
+			VerifyNamedSetting(kPitchFarZoomSettingId, kExpectedPitchFarZoomName);
+		g_farZoomSettingsVerified.store(farZoomVerified, std::memory_order_relaxed);
+
+		REX::INFO("[Camera] Native framing seams — FOV settings: {}, FarZoom settings: {}",
+			fovVerified ? "VERIFIED" : "UNAVAILABLE",
+			farZoomVerified ? "VERIFIED" : "UNAVAILABLE");
+
 		if (!HasVtableSubobjectOffset(kThirdPersonStateVtbl, 0)) {
 			REX::ERROR("[Directional] AddressLib ID {} is not ThirdPersonState primary vtable — refusing hooks",
 				kThirdPersonStateVtbl.id());
@@ -1085,6 +1294,25 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
+	void DirectionalController::SyncMenuAndCameraState() noexcept
+	{
+		if (!g_fovOverrideOwnedAtomic.load(std::memory_order_relaxed)) {
+			return;
+		}
+		auto* main = RE::Main::GetSingleton();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		const bool paused = (main && main->isGameMenuPaused);
+		const bool inThirdPerson = (cam && cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+		if (!paused && inThirdPerson) {
+			return;
+		}
+		std::scoped_lock l{ g_stateLock };
+		RestoreVanillaFovSettingsLocked();
+		if (!inThirdPerson) {
+			g_cameraFraming.Reset();
+		}
+	}
+
 	void DirectionalController::OnWorldReset()
 	{
 		{
@@ -1092,9 +1320,11 @@ namespace OSF::Locomotion::Movement
 			g_rmSlot = {};
 		}
 		std::scoped_lock l{ g_stateLock };
+		RestoreVanillaFovSettingsLocked();
 		g_math.Reset();
 		g_smoothMover.Reset();
 		g_cameraSpring.Reset();
+		g_cameraFraming.Reset();
 		g_lastCamQpc = 0;
 		g_camDtSmoother.Reset();
 		g_wasHolsteredIn3P = false;
