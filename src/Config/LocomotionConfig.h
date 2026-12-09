@@ -103,6 +103,7 @@ namespace OSF::Locomotion::Config
 			trajectory.reversalBrakeDecelMps2 = mover.reversalBrakeDecelMps2;
 			trajectory.stopDragRate = mover.stopDragRate;
 			trajectory.stopLinearDecelMps2 = mover.stopLinearDecelMps2;
+			trajectory.crispStops = (mover.stopMinDecelMps2 > 2.5f);
 			trajectory.brakeTurnRateRadS = mover.brakeTurnRateRadS;
 			trajectory.exitTurnRateRadS = mover.exitTurnRateRadS;
 			trajectory.jogTurnRateRadS = mover.jogTurnRateRadS;

@@ -2395,7 +2395,7 @@ namespace
 				const auto& clip = db.clips[c];
 				if (!MotionMatcher::IsClipAllowedForQuery(clip, a_q, false, 0u)) continue;
 				std::uint32_t startInc = 0u, endExc = 0u;
-				MotionMatcher::EntryFrameWindow(clip, /*a_isCurrentClip=*/false, w, startInc, endExc);
+				MotionMatcher::EntryFrameWindow(clip, /*a_isCurrentClip=*/false, w, startInc, endExc, a_q.crispStops);
 				const float tBias = clip.isTransition ? -0.85f : 0.0f;
 				const bool isRev = clip.isTurn && clip.isTurn180;
 				const bool isStop = clip.isStop && (a_q.desiredSpeedXY < 0.15f);
@@ -2427,6 +2427,11 @@ namespace
 		qStop.smoothedSpeedXY = 3.2f;
 		qStop.actualSpeedXY = 3.6f;
 
+		QueryFeatures qStopCrisp = qStop;
+		qStopCrisp.crispStops = true;
+		qStopCrisp.smoothedSpeedXY = 2.15f;
+		qStopCrisp.actualSpeedXY = 2.45f;
+
 		QueryFeatures qRev = qCombined;
 		qRev.inReversal = true;
 		qRev.turnAngleRad = 3.0f;
@@ -2439,7 +2444,7 @@ namespace
 		qIdle.smoothedSpeedXY = 0.05f;
 		qIdle.actualSpeedXY = 0.05f;
 
-		for (const auto& q : { qCombined, qStart, qStop, qRev, qIdle }) {
+		for (const auto& q : { qCombined, qStart, qStop, qStopCrisp, qRev, qIdle }) {
 			const auto fastRes = MotionMatcher::Search(db, q, -1, 0, true, w);
 			const auto refRes = bruteWinner(q);
 			Check(fastRes.clipIndex == refRes.clipIndex &&
@@ -2921,6 +2926,166 @@ namespace
 		}
 	}
 
+	void TestStopFeelAndPhaseContinuity()
+	{
+		std::printf("Testing stop feel, foot-phase continuity, settle timing, and lean suppression...\n");
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			std::fprintf(stderr, "FAIL: Could not load holstered.mmdb: %s\n", err.c_str());
+			++g_failures;
+			return;
+		}
+
+		// 1. Verify precomputed stopSettleFrame on all 6 standing Stop clips:
+		//    must sit at ~0 m/s with both feet firmly planted & gathered, strictly tighter than legacy 66/70/72.
+		int checkedStandingStops = 0;
+		for (const auto& c : db.clips) {
+			if (!c.isStop || c.isCrouch) continue;
+			++checkedStandingStops;
+			const std::uint32_t sf = MotionMatcher::StopSettleFrame(c);
+			Check(c.stopSettleFrame > 0u && sf <= 62u,
+				"Standing Stop clip precomputes tight double-foot-plant stopSettleFrame (<= 62)");
+			const auto& fr = db.frames[c.startFrameIndex + std::min<std::uint32_t>(sf, c.frameCount - 1u)];
+			Check(fr.rootSpeedXY < 0.05f && fr.contactL >= 0.75f && fr.contactR >= 0.75f,
+				"Precomputed stopSettleFrame sits at 0 m/s with both feet firmly planted");
+			std::printf("  stopSettleFrame: %-30s -> f=%u (spd=%.2f, cL=%.2f, cR=%.2f)\n",
+				c.name.c_str(), sf, fr.rootSpeedXY, fr.contactL, fr.contactR);
+		}
+		Check(checkedStandingStops == 6, "Verified precomputed stopSettleFrame across all 6 standing Stop clips");
+
+		// 2. Verify Responsive (crispStops=true) vs Smooth (crispStops=false) Stop gait & foot-phase continuity!
+		//    Use exact Run_Loop_F f=24 pose (L foot planted behind LFy=-0.16, R foot high in swing RFy=-0.49 z=0.54):
+		//    - Smooth Weighted stop at 2.4 m/s -> Run_Stop_F_Rfoot (exact matching leg, NEVER opposite Lfoot f=34!)
+		//    - Responsive crisp stop from normal W jog (~2.45 m/s post-debounce) -> upright Walk_Stop_F (NOT deep Run_Stop lunge!)
+		//    - Responsive sprint stop (~4.35 m/s post-debounce) -> Sprint_Stop_F (earned athletic halt!)
+		std::int32_t runLoopIdx = -1;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			if (db.clips[i].name == "M_Relaxed_Run_Loop_F") {
+				runLoopIdx = static_cast<std::int32_t>(i);
+				break;
+			}
+		}
+		Check(runLoopIdx >= 0, "Found M_Relaxed_Run_Loop_F");
+		if (runLoopIdx >= 0) {
+			const auto respCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive);
+			const auto smoothCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kSmooth);
+			Check(respCfg.trajectory.crispStops && !smoothCfg.trajectory.crispStops,
+				"Responsive enables crispStops while Smooth preserves weighted UE5 GASP stops");
+
+			const auto& rl24 = db.frames[db.clips[static_cast<std::size_t>(runLoopIdx)].startFrameIndex + 24u];
+			constexpr float dt = 1.0f / 60.0f;
+
+			// 2a. Smooth Weighted jog stop from Run_Loop f=24 (even after braking down to 2.5 m/s):
+			//     must match Rfoot (not opposite-leg Lfoot 60cm away!).
+			{
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				float y = 0.0f;
+				for (int i = 0; i < 20; ++i) {
+					y += 2.60f * dt;
+					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, smoothCfg.trajectory);
+				}
+				std::memcpy(q.lFootLocal, rl24.lFootLocal, sizeof(q.lFootLocal));
+				std::memcpy(q.rFootLocal, rl24.rFootLocal, sizeof(q.rFootLocal));
+				std::memcpy(q.lFootVel, rl24.lFootVel, sizeof(q.lFootVel));
+				std::memcpy(q.rFootVel, rl24.rFootVel, sizeof(q.rFootVel));
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*a_forceImmediateSwitch=*/true);
+				const auto& chosen = db.clips[res.clipIndex];
+				const auto& cFr = db.frames[chosen.startFrameIndex + res.localFrame];
+				const float lfErr = std::hypot(cFr.lFootLocal[0] - rl24.lFootLocal[0], cFr.lFootLocal[1] - rl24.lFootLocal[1]);
+				std::printf("  Smooth stop @ Run_Loop f=24 -> %s f=%u (LF_err=%.2fm)\n",
+					chosen.name.c_str(), res.localFrame, lfErr);
+				Check(Contains(chosen.name, "Run_Stop_F_Rfoot") && lfErr < 0.35f,
+					"Smooth Weighted stop matches live foot phase (Run_Stop_F_Rfoot, zero 60cm opposite-foot slam)");
+			}
+
+			// 2b. Responsive normal W jog stop (4.25 m/s -> 72ms debounce -> ~2.5 m/s):
+			//     must pick upright Walk_Stop_F in the trimmed braking window (no deep 19cm Run_Stop lunge!).
+			{
+				OSF::Locomotion::Movement::SmoothMover sm;
+				TrajectoryPredictor tp;
+				sm.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+				QueryFeatures q{};
+				float capY = 0.0f;
+				for (int i = 0; i < 5; ++i) {
+					const auto o = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respCfg.mover);
+					capY += o.velY * dt;
+					tp.UpdateAndPredict(i * dt, 0.0f, capY, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q,
+						respCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY);
+				}
+				std::memcpy(q.lFootLocal, rl24.lFootLocal, sizeof(q.lFootLocal));
+				std::memcpy(q.rFootLocal, rl24.rFootLocal, sizeof(q.rFootLocal));
+				std::memcpy(q.lFootVel, rl24.lFootVel, sizeof(q.lFootVel));
+				std::memcpy(q.rFootVel, rl24.rFootVel, sizeof(q.rFootVel));
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*a_forceImmediateSwitch=*/true);
+				const auto& chosen = db.clips[res.clipIndex];
+				std::printf("  Responsive W-jog stop (spd=%.2f) -> %s f=%u (settle=%u)\n",
+					q.actualSpeedXY, chosen.name.c_str(), res.localFrame, MotionMatcher::StopSettleFrame(chosen));
+				Check(Contains(chosen.name, "Walk_Stop_F") && res.localFrame >= 35u,
+					"Responsive normal W jog stop selects crisp upright Walk_Stop_F in braking window (no deep lunge)");
+			}
+
+			// 2c. Responsive Sprint stop (6.35 m/s -> 72ms debounce -> ~4.35 m/s):
+			//     must still select Sprint_Stop_F (never downgraded to Walk_Stop!).
+			{
+				OSF::Locomotion::Movement::SmoothMover sm;
+				TrajectoryPredictor tp;
+				sm.SyncFromActual(0.0f, 0.0f, 0.0f, 6.35f);
+				QueryFeatures q{};
+				float capY = 0.0f;
+				for (int i = 0; i < 5; ++i) {
+					const auto o = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respCfg.mover);
+					capY += o.velY * dt;
+					tp.UpdateAndPredict(i * dt, 0.0f, capY, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q,
+						respCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY);
+				}
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*a_forceImmediateSwitch=*/true);
+				std::printf("  Responsive Sprint stop (spd=%.2f) -> %s f=%u\n",
+					q.actualSpeedXY, db.clips[res.clipIndex].name.c_str(), res.localFrame);
+				Check(Contains(db.clips[res.clipIndex].name, "Sprint_Stop_F"),
+					"Responsive sprint stop (6.35 m/s) preserves earned Sprint_Stop_F");
+			}
+		}
+
+		// 3. ComputeGroundedPlayRate on primary Stop clips: never drops into 0.72x slow-mo when capsule brakes ahead!
+		{
+			const float rateRespBrake = MotionMatcher::ComputeGroundedPlayRate(
+				/*actual=*/0.15f, /*clipRoot=*/1.60f, 1.0f, false, false, false, false, 1.0f,
+				/*fadingOut=*/false, /*isStop=*/true, /*crispStops=*/true);
+			const float rateRespSettle = MotionMatcher::ComputeGroundedPlayRate(
+				/*actual=*/0.0f, /*clipRoot=*/0.02f, 1.0f, false, false, false, false, 1.0f,
+				/*fadingOut=*/false, /*isStop=*/true, /*crispStops=*/true);
+			const float rateSmoothBrake = MotionMatcher::ComputeGroundedPlayRate(
+				/*actual=*/0.20f, /*clipRoot=*/1.40f, 1.0f, false, false, false, false, 1.0f,
+				/*fadingOut=*/false, /*isStop=*/true, /*crispStops=*/false);
+			std::printf("  Stop PlayRate: respBrake=%.2fx respSettle=%.2fx smoothBrake=%.2fx\n",
+				rateRespBrake, rateRespSettle, rateSmoothBrake);
+			Check(rateRespBrake >= 1.20f && rateRespBrake <= 1.35f,
+				"Responsive primary Stop accelerates smoothly (1.20..1.35x) to catch up to stopped capsule");
+			Check(rateRespSettle >= 1.05f && rateRespSettle <= 1.15f,
+				"Responsive Stop settle plays briskly (~1.08x) without sluggish slow-mo");
+			Check(rateSmoothBrake >= 1.00f && rateSmoothBrake <= 1.15f,
+				"Smooth primary Stop never drops into < 1.0x slow-motion");
+		}
+
+		// 4. AdditiveLeanAndLookController with leanWeight=0.0f during abrupt -14 m/s^2 stop produces zero brake whip.
+		{
+			AdditiveLeanAndLookController lean;
+			UpperBodyChainIndices emptyChain{};
+			std::vector<InertialPoseJoint> dummyPose;
+			constexpr float dt = 1.0f / 60.0f;
+			float v = 4.25f;
+			for (int i = 0; i < 20; ++i) {
+				v = std::max(0.0f, v - 14.0f * dt);
+				lean.UpdateAndApply(dummyPose, emptyChain, 0.0f, 0.0f, v, 0.0f, 0.0f, 0.0f,
+					/*hasMoveInput=*/false, dt, {}, nullptr, /*leanWeight=*/0.0f);
+			}
+			Check(std::abs(lean.MocapLeanY()) < 1e-4f && std::abs(lean.AccelPitchRad()) < 1e-4f,
+				"Suppressing leanWeight=0 during stop braking yields exact 0.0 additive backward lean");
+		}
+	}
+
 	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose = false)
 	{
 		MotionDatabase db;
@@ -3081,7 +3246,8 @@ namespace
 
 			const bool curIsT180 = (curC >= 0) && db.clips[curC].isTurn && db.clips[curC].isTurn180;
 			bool stopReady = false;
-			if (!q.isMoving && mag <= 0.08f) {
+			const bool stoppingInput = (!q.isMoving && mag <= 0.08f) || (q.desiredSpeedXY < 0.15f);
+			if (stoppingInput) {
 				if (zeroInSince < 0.0) {
 					zeroInSince = now;
 					if (q.actualSpeedXY > 0.25f || curIsT180) stopDebPending = true;
@@ -3144,8 +3310,10 @@ namespace
 					lastSwitchSec = now;
 					float bDur = 0.27f;
 					if (entering) bDur = 0.05f;
+					else if (curC >= 0 && db.clips[curC].isStop && mag <= 0.08f && nc.gait == ClipGait::kIdle) bDur = 0.32f;
 					else if (nc.isTurn && nc.isTurn180) bDur = 0.17f;
-					else if (nc.isStop || nc.isTurn) bDur = 0.14f;
+					else if (nc.isStop) bDur = 0.16f;
+					else if (nc.isTurn) bDur = 0.14f;
 					else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 					else if (forceSw) bDur = 0.20f;
 					const auto& eMf = db.frames[nc.startFrameIndex + m.localFrame];
@@ -3155,7 +3323,7 @@ namespace
 						vDot = std::clamp((out.velX * std::sin(dy) + out.velY * std::cos(dy)) / out.speed, -1.0f, 1.0f);
 					}
 					const float iRate = (nc.isTurn && nc.isTurn180) ? 1.0f
-						: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false, nc.isStart, nc.isLoop, q.isMoving, vDot);
+						: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false, nc.isStart, nc.isLoop, q.isMoving, vDot, false, nc.isStop, q.crispStops);
 					bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f));
 					if (i > 0 && (forceSw || nc.isTurn || nc.isStart || nc.gait == ClipGait::kIdle)) {
 						footLock.SoftReleasePins();
@@ -3202,7 +3370,7 @@ namespace
 				const bool isFading = !slots[si].isPrimary;
 				const float tRate = (slots[si].isPrimary && tm.active && actClip.isTurn180)
 					? tm.playRate
-					: MotionMatcher::ComputeGroundedPlayRate(out.speed, smf.rootSpeedXY, 1.0f, false, sc.isStart, sc.isLoop, q.isMoving, vDot, isFading);
+					: MotionMatcher::ComputeGroundedPlayRate(out.speed, smf.rootSpeedXY, 1.0f, false, sc.isStart, sc.isLoop, q.isMoving, vDot, isFading, sc.isStop, q.crispStops);
 				const float rateHl = (slots[si].isPrimary && tm.active && actClip.isTurn180)
 					? 0.045f
 					: ((isFading && tRate < slots[si].playRate) ? 0.035f : 0.080f);
@@ -3389,6 +3557,7 @@ int main(int argc, char** argv)
 	TestDatabaseClipLoadAndMatching();
 	TestPhaseBOptimizationEquivalence();
 	TestBackAndForthSpamRegressions();
+	TestStopFeelAndPhaseContinuity();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

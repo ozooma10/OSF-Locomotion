@@ -75,10 +75,11 @@ namespace OSF::Locomotion::Matching
 			const bool revEntry = a_candIsTurn180Entry && (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
 			const bool idlePoseOnly = a_candIsIdle && (a_q.desiredSpeedXY < 0.15f) && (a_q.actualSpeedXY < 0.25f);
 			const bool startTrajBoost = a_candIsStartEntry && (a_q.desiredSpeedXY > 0.5f);
-			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (a_candIsStopEntry ? 0.50f : (startTrajBoost ? 1.35f : 1.0f)));
+			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (a_candIsStopEntry ? 0.22f : (startTrajBoost ? 1.35f : 1.0f)));
 			const float tdScale = (revEntry || idlePoseOnly) ? 0.0f : 1.0f;
-			const float fpScale = revEntry ? 3.5f : (a_candIsStopEntry ? 2.5f : 1.0f);
-			const float fvScale = revEntry ? 2.0f : 1.0f;
+			const float fpScale = revEntry ? 3.5f : (a_candIsStopEntry ? 4.2f : 1.0f);
+			const float fvScale = revEntry ? 2.0f : (a_candIsStopEntry ? 2.2f : 1.0f);
+			const float rsScale = a_candIsStopEntry ? 0.20f : 1.0f;
 
 			float cost = 0.0f;
 			for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
@@ -118,7 +119,7 @@ namespace OSF::Locomotion::Matching
 			cost += (a_w.futureDisp * tpScale) * (ddx * ddx + ddy * ddy);
 
 			const float spdErr = a_cand.rootSpeedXY - a_q.smoothedSpeedXY;
-			cost += a_w.rootSpeed * (spdErr * spdErr);
+			cost += (a_w.rootSpeed * rsScale) * (spdErr * spdErr);
 
 			cost += (a_w.footPos * fpScale) * (sq3(a_cand.lFootLocal, a_q.lFootLocal) + sq3(a_cand.rFootLocal, a_q.rFootLocal));
 			cost += (a_w.footVel * fvScale) * (sq3(a_cand.lFootVel, a_q.lFootVel) + sq3(a_cand.rFootVel, a_q.rFootVel));
@@ -141,9 +142,10 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static std::uint32_t StopSettleFrame(const ClipEntry& a_clip) noexcept
 		{
 			if (a_clip.gait == ClipGait::kCrouch) return 96u;  // Crouch_Stop_F hits 0 m/s @ f=70, settles pelZ=0.43m @ f=95
-			if (a_clip.gait == ClipGait::kWalk) return 72u;
-			if (a_clip.gait == ClipGait::kSprint) return 70u;
-			return 66u;  // Run_Stop_F hits 0 m/s @ f=51 and finishes trailing-foot weight recovery by f=66
+			if (a_clip.stopSettleFrame > 0u) return static_cast<std::uint32_t>(a_clip.stopSettleFrame);
+			if (a_clip.gait == ClipGait::kWalk) return 60u;
+			if (a_clip.gait == ClipGait::kSprint) return 60u;
+			return 62u;
 		}
 
 		static void TransitionWindow(const ClipEntry& a_clip, std::uint32_t& a_entryStart, std::uint32_t& a_entryEnd, std::uint32_t& a_exitFrame) noexcept
@@ -205,7 +207,8 @@ namespace OSF::Locomotion::Matching
 			bool                a_isCurrentClip,
 			const MatchWeights& a_w,
 			std::uint32_t&      a_outStart,
-			std::uint32_t&      a_outEnd) noexcept
+			std::uint32_t&      a_outEnd,
+			bool                a_crispStops = false) noexcept
 		{
 			a_outStart = 0u;
 			a_outEnd = a_clip.isLoop
@@ -219,6 +222,12 @@ namespace OSF::Locomotion::Matching
 			if (a_clip.hasBakedEntryWindow && a_clip.frameCount > 0u) {
 				a_outStart = std::min<std::uint32_t>(a_clip.entryStartFrame, a_clip.frameCount - 1u);
 				a_outEnd = std::clamp<std::uint32_t>(a_clip.entryEndFrame, a_outStart + 1u, a_clip.frameCount);
+				if (a_crispStops && a_clip.isStop && a_clip.gait == ClipGait::kWalk &&
+				    a_outEnd > a_outStart + 6u) {
+					// Trim earliest steady-cruise walk prefix so Responsive stops step directly into
+					// the braking plant instead of taking an extra 1.7 m/s walk stride at 0 m/s!
+					a_outStart = a_outEnd - 6u;
+				}
 				return;
 			}
 			const auto clampStart = [&](std::uint32_t s) noexcept {
@@ -393,8 +402,9 @@ namespace OSF::Locomotion::Matching
 			//    - Sprint_Turn_* entry / Sprint_Loop / Sprint_Start require sprintHeld.
 			if (a_clip.gait == ClipGait::kSprint) {
 				if (a_clip.isStop) {
+					const float sprintStopMin = a_q.crispStops ? 4.20f : 4.45f;
 					const bool stoppingFromSprint = (a_q.desiredSpeedXY < 0.15f) &&
-					                                (a_isCurrentClip || normSpd >= 4.45f);
+					                                (a_isCurrentClip || normSpd >= sprintStopMin);
 					if (!stoppingFromSprint) {
 						return false;
 					}
@@ -509,16 +519,18 @@ namespace OSF::Locomotion::Matching
 						return false;
 					}
 					if (!a_q.isCrouching) {
-						if (a_clip.gait == ClipGait::kSprint && normSpd < 4.45f) {
+						const float sprintStopMin = a_q.crispStops ? 4.20f : 4.45f;
+						const float runStopMin = a_q.crispStops ? 3.10f : 2.30f;
+						if (a_clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 							return false;
 						}
-						if (a_clip.gait != ClipGait::kSprint && normSpd >= 4.45f) {
+						if (a_clip.gait != ClipGait::kSprint && normSpd >= sprintStopMin) {
 							return false;
 						}
-						if (a_clip.gait == ClipGait::kRunStop && normSpd < 1.95f) {
+						if (a_clip.gait == ClipGait::kRunStop && normSpd < runStopMin) {
 							return false;
 						}
-						if (a_clip.gait == ClipGait::kWalk && normSpd >= 1.95f) {
+						if (a_clip.gait == ClipGait::kWalk && normSpd >= runStopMin) {
 							return false;
 						}
 					}
@@ -830,7 +842,7 @@ namespace OSF::Locomotion::Matching
 				}
 				std::uint32_t startInclusive = 0u;
 				std::uint32_t endExclusive = 0u;
-				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip) && !selfStartRewind, a_w, startInclusive, endExclusive);
+				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip) && !selfStartRewind, a_w, startInclusive, endExclusive, a_query.crispStops);
 
 				// Hoist all clip-constant scoring weights and base penalties outside the per-frame loop.
 				const float transitionBias = clip.isTransition ? -0.85f : 0.0f;
@@ -841,10 +853,11 @@ namespace OSF::Locomotion::Matching
 				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && (a_query.desiredSpeedXY < 0.15f) && (a_query.actualSpeedXY < 0.25f);
 				const bool startTrajBoost = isStartEntry && (a_query.desiredSpeedXY > 0.5f);
 
-				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.50f : (startTrajBoost ? 1.35f : 1.0f)));
+				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.22f : (startTrajBoost ? 1.35f : 1.0f)));
 				const bool  useTrajDir = !revEntry && !idlePoseOnly;
-				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 2.5f : 1.0f);
-				const float fvScale = revEntry ? 2.0f : 1.0f;
+				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 4.2f : 1.0f);
+				const float fvScale = revEntry ? 2.0f : (isStopEntry ? 2.2f : 1.0f);
+				const float rsScale = isStopEntry ? 0.20f : 1.0f;
 
 				const float wTp0 = a_w.trajPos[0] * tpScale;
 				const float wTp1 = a_w.trajPos[1] * tpScale;
@@ -855,7 +868,7 @@ namespace OSF::Locomotion::Matching
 				const float wFp = a_w.footPos * fpScale;
 				const float wFv = a_w.footVel * fvScale;
 				const float wHv = a_w.hipsVel;
-				const float wRs = a_w.rootSpeed;
+				const float wRs = a_w.rootSpeed * rsScale;
 
 				float clipBasePenalty = 0.0f;
 				if (revEntry && clip.turnDir != 0 && qCtx.predTurnDir != 0 && clip.turnDir != qCtx.predTurnDir) {
@@ -1529,8 +1542,28 @@ namespace OSF::Locomotion::Matching
 			bool  a_isLoop,
 			bool  a_hasMoveIntent,
 			float a_velDotDesired,
-			bool  a_isFadingOut = false) noexcept
+			bool  a_isFadingOut = false,
+			bool  a_isStop = false,
+			bool  a_crispStops = false) noexcept
 		{
+			if (!a_combatMode && a_isStop && !a_isFadingOut) {
+				// On a Stop clip rootSpeedXY decreases monotonically toward 0:
+				//   - Never drop into 0.72x slow-motion when the capsule has already braked faster than the clip!
+				//   - If the capsule is ahead in braking (actualSpeed < clipRootSpeed), accelerate playRate up to
+				//     1.32x (Responsive) / 1.12x (Smooth) so the braking plant catches up to the stopped capsule
+				//     instead of walking/lunging in place at 0 m/s.
+				const float scaleLo = std::clamp(a_speedScale, 0.75f, 1.25f);
+				const float maxStopRate = std::clamp((a_crispStops ? 1.32f : 1.18f) * std::max(1.0f, a_speedScale), 1.18f, 1.50f);
+				if (a_clipRootSpeedMps < 0.35f) {
+					return a_crispStops ? std::clamp(1.08f * scaleLo, 0.85f, 1.20f) : 1.0f;
+				}
+				if (a_actualSpeedMps < a_clipRootSpeedMps) {
+					const float lagT = 1.0f - Math::Smoothstep(0.15f, 0.85f, a_actualSpeedMps / a_clipRootSpeedMps);
+					const float catchUp = a_crispStops ? (1.06f + 0.26f * lagT) : (1.00f + 0.10f * lagT);
+					return std::clamp(catchUp * std::min(1.0f, a_speedScale), 0.85f, maxStopRate);
+				}
+				return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 1.00f, maxStopRate);
+			}
 			const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
 			const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_speedScale), 1.18f, 1.48f);
 			const float matchSpeed = (!a_combatMode && a_isStart && a_hasMoveIntent)

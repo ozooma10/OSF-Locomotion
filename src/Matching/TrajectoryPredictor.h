@@ -49,6 +49,9 @@ namespace OSF::Locomotion::Matching
 		std::int8_t turnDirHint = 0;
 		// Live capsule turn direction from SmoothMover (including low-speed Reface_Start turns): -1 = left, +1 = right, 0 = straight/auto.
 		std::int8_t capsuleTurnDir = 0;
+		// Responsive crisp-stop mode: keeps normal W jog/walk stops upright & light (Walk_Stop_F)
+		// and reserves heavy Run_Stop_F / Sprint_Stop_F lunges for high-speed / sprint halts.
+		bool  crispStops = false;
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
@@ -92,6 +95,7 @@ namespace OSF::Locomotion::Matching
 			float reversalBrakeDecelMps2 = 19.5f;
 			float stopDragRate = 1.9f;
 			float stopLinearDecelMps2 = 5.0f;
+			bool  crispStops = false;
 			float brakeTurnRateRadS = 3.6f;
 			float exitTurnRateRadS = 7.6f;
 			float jogTurnRateRadS = 6.5f;
@@ -425,6 +429,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
+			a_ioQuery.crispStops = a_cfg.crispStops;
 			_wasReversing = reversingNow;
 		}
 

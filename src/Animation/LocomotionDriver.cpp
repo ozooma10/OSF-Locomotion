@@ -1310,7 +1310,8 @@ namespace OSF::Locomotion::Animation
 
 			bool stopReady = false;
 			const double stopDebounceSec = a_combatMode ? 0.035 : static_cast<double>(a_feelCfg.stopDebounceSec);
-			if (!hasMoveIntent && a_moveMag <= 0.08f) {
+			const bool stoppingInput = (!hasMoveIntent && a_moveMag <= 0.08f) || (!a_combatMode && a_query.desiredSpeedXY < 0.15f);
+			if (stoppingInput) {
 				if (zeroInputSinceSec < 0.0) {
 					zeroInputSinceSec = a_ctx.nowSec;
 					if (a_query.actualSpeedXY > 0.25f || curIsTurn180) {
@@ -1544,6 +1545,8 @@ namespace OSF::Locomotion::Animation
 							blendDur = 0.45f;
 						} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.32f;
+						} else if (curClipPtr && curClipPtr->isStop && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+							blendDur = 0.32f;
 						} else if (stanceChanged) {
 							blendDur = 0.28f;
 						} else if (nextClip.isPivot || nextClip.isBoxCut) {
@@ -1554,7 +1557,9 @@ namespace OSF::Locomotion::Animation
 							blendDur = 0.20f;
 						} else if (nextClip.isTurn && nextClip.isTurn180) {
 							blendDur = 0.17f;
-						} else if (nextClip.isStop || nextClip.isMicroStep || nextClip.isTurn) {
+						} else if (nextClip.isStop) {
+							blendDur = a_combatMode ? 0.14f : 0.16f;
+						} else if (nextClip.isMicroStep || nextClip.isTurn) {
 							blendDur = 0.14f;
 						} else if (nextClip.isTransition || nextClip.isStart) {
 							blendDur = 0.16f;
@@ -1587,7 +1592,8 @@ namespace OSF::Locomotion::Animation
 								? 1.0f
 								: Matching::MotionMatcher::ComputeGroundedPlayRate(
 									a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
-									a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot));
+									a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
+									/*a_isFadingOut=*/false, nextClip.isStop, a_query.crispStops));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -1833,7 +1839,8 @@ namespace OSF::Locomotion::Animation
 				} else {
 					slotTargetRate = Matching::MotionMatcher::ComputeGroundedPlayRate(
 						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,
-						a_combatMode, sc.isStart, sc.isLoop, hasMoveInput, velDotDesired, isFadingOut);
+						a_combatMode, sc.isStart, sc.isLoop, hasMoveInput, velDotDesired,
+						isFadingOut, sc.isStop, a_query.crispStops);
 					if (isFadingOut && slotTargetRate < slots[slotIdx].playRate) {
 						slotSmoothHalfLife = 0.035f;
 					}
@@ -2268,6 +2275,12 @@ namespace OSF::Locomotion::Animation
 					leanWeight = 0.0f;
 				} else if (a_airStep.isLandingPose) {
 					leanWeight *= 0.35f;
+				} else if (activeClip.isStop || activeClip.isMicroStep ||
+				           (!a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f)) {
+					// Stop clips already author full braking body mechanics; suppress additive braking lean
+					// during stop deceleration and stop clips so Responsive's -10..-15 m/s^2 braking never
+					// stacks an extra backward whip on top of Walk_Stop / Run_Stop / Sprint_Stop!
+					leanWeight = 0.0f;
 				} else if (activeClip.isArcLoop) {
 					// Curved-arc mocap loops already bake inward curve bank; add subtle 40% speed-coupled lean.
 					leanWeight *= 0.40f;

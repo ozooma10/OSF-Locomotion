@@ -128,6 +128,8 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t apexFrame = 0;
 		// Precomputed Turn-In-Place settle frame (first double-foot replant after root yaw finishes).
 		std::uint16_t standTurnSettleFrame = 0;
+		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
+		std::uint16_t stopSettleFrame = 0;
 		// Precomputed Avoidance 0.6m micro-step settle frame (final stance replant into Neutral Idle)
 		// and unit actor-local travel direction (X right, Y forward) from frame 0 -> rest.
 		std::uint16_t microStepSettleFrame = 0;
@@ -455,6 +457,32 @@ namespace OSF::Locomotion::Matching
 						e.microStepDirY = dy / dl;
 					}
 					hasMicroStepClips = true;
+				}
+
+				if (e.isStop && !e.isCrouch && e.frameCount >= 4u) {
+					// Precompute first solid double-foot-plant settle frame after braking reaches ~0 m/s
+					// (feet grounded & gathered <= 0.28 m apart) so Stops hand off cleanly to Idle without
+					// lingering 0.5-0.8 s in stationary recovery shuffles.
+					const std::uint32_t startScan = e.hasBakedEntryWindow
+						? e.entryStartFrame
+						: std::min<std::uint32_t>(10u, e.frameCount - 1u);
+					std::uint32_t zeroF = e.frameCount;
+					for (std::uint32_t f = startScan; f < e.frameCount; ++f) {
+						if (frames[e.startFrameIndex + f].rootSpeedXY < 0.05f) {
+							zeroF = f;
+							break;
+						}
+					}
+					const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
+					for (std::uint32_t f = zeroF; f < endCap; ++f) {
+						const auto& fr = frames[e.startFrameIndex + f];
+						if (fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
+						    std::abs(fr.lFootLocal[1] - fr.rFootLocal[1]) <= 0.28f &&
+						    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f) {
+							e.stopSettleFrame = static_cast<std::uint16_t>(std::min<std::uint32_t>(endCap, f + 1u));
+							break;
+						}
+					}
 				}
 
 				// Precompute O(1) suffix sum of remaining authored CCW yaw (rad) to clip end.
