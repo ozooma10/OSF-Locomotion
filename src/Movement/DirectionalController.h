@@ -75,6 +75,9 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] bool TryGetCameraWorldYaw(float& a_outYawRad) const noexcept;
 		// Returns exact camera vertical pitch (+ = looking up, - = looking down) from cameraRoot if valid.
 		[[nodiscard]] bool TryGetCameraWorldPitch(float& a_outPitchRad) const noexcept;
+		// Returns true when Starfield's ThirdPersonState is currently in free-orbit or vanity camera mode
+		// (camera yaw is detached from actor combat aim/facing).
+		[[nodiscard]] bool IsCameraFreeOrbiting() const noexcept;
 
 		// Lightweight main-thread hook from InputObserver: restores vanilla FOV immediately when
 		// entering menus or leaving 3rd-person (where ThirdPersonState::Update stops ticking).

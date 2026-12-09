@@ -234,6 +234,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_hasCamWorldYaw{ false };
 		std::atomic<float> g_camWorldPitch{ 0.0f };
 		std::atomic_bool   g_hasCamWorldPitch{ false };
+		std::atomic_bool   g_cameraFreeOrbiting{ false };
 		std::atomic<float> g_lastFilterDt{ 1.0f / 60.0f };
 
 		struct RootMotionSlot
@@ -496,6 +497,18 @@ namespace OSF::Locomotion::Movement
 						g_math.Reset();
 					}
 					g_wasScreenSpaceApplied = wantsSettingOn;
+				} else if (!activeNow && g_wasHolsteredIn3P) {
+					// Leaving Holstered 360 mode while staying in 3P (e.g. drawing weapon while standing still):
+					// clear our forced freeRotEnabled so Starfield immediately restores native combat aim lock
+					// instead of leaving camera stuck in free-orbit with a frozen actor heading!
+					const float camWorldYaw = Wrap2Pi(currentYaw);
+					freeRotX = 0.0f;
+					prevFreeRotX = 0.0f;
+					freeRotEnabled = 0;
+					prevFreeRotEnabled = 0;
+					targetYaw = camWorldYaw;
+					currentYaw = camWorldYaw;
+					g_math.Reset();
 				}
 
 				// When transitioning into holstered 360 mode while already in 3rd person (on load, F6 ON,
@@ -691,6 +704,8 @@ namespace OSF::Locomotion::Movement
 			const float postCamWorldYaw = Wrap2Pi(currentYaw);
 			g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 			g_hasCamWorldYaw.store(true, std::memory_order_relaxed);
+			const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
+			g_cameraFreeOrbiting.store((freeRotEnabled != 0u) || (postVanityBlend >= 0.01f), std::memory_order_relaxed);
 
 			// Pass B (post-collision): UE 5.8 GASP-style third-person camera follow, Pull=10 wall ease-out &
 			// crouch offset on cameraRoot->local.translate ONLY — mouse yaw/pitch stay 100% crisp zero-lag,
@@ -1461,6 +1476,11 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
+	bool DirectionalController::IsCameraFreeOrbiting() const noexcept
+	{
+		return g_cameraFreeOrbiting.load(std::memory_order_relaxed);
+	}
+
 	void DirectionalController::SyncMenuAndCameraState() noexcept
 	{
 		if (!g_fovOverrideOwnedAtomic.load(std::memory_order_relaxed)) {
@@ -1516,5 +1536,6 @@ namespace OSF::Locomotion::Movement
 		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
+		g_cameraFreeOrbiting.store(false, std::memory_order_relaxed);
 	}
 }

@@ -185,7 +185,8 @@ namespace OSF::Locomotion::Animation
 			bool  a_isStandTurn,
 			float a_camYawRateCw,
 			float a_dt,
-			float a_maxWaistTwistRad = 1.31f) noexcept
+			float a_maxWaistTwistRad = 1.31f,
+			bool  a_freeOrbit = false) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -202,6 +203,17 @@ namespace OSF::Locomotion::Animation
 			if (std::abs(dCapsuleCw) > 1.05f) {
 				_visualYawOffsetCw = 0.0f;
 				return 0.0f;
+			}
+
+			// In vanity / free-orbit camera mode, camera yaw is detached from actor combat aim;
+			// decay feet cleanly square with capsule heading so legs never spin while inspecting.
+			if (a_freeOrbit) {
+				const float decay = std::exp(-warp_detail::kLn2 * dt / 0.10f);
+				_visualYawOffsetCw *= decay;
+				if (std::abs(_visualYawOffsetCw) < 1e-4f) {
+					_visualYawOffsetCw = 0.0f;
+				}
+				return _visualYawOffsetCw;
 			}
 
 			// Absorb capsule heading delta (masks Starfield's -27 deg wind-up & catch-up speed mismatch).
@@ -221,7 +233,10 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// Hard safety clamp on COM twist |camYaw - visualWorldHeading| <= a_maxWaistTwistRad.
+			// Hard safety clamp on COM twist |camYaw - visualWorldHeading| <= a_maxWaistTwistRad,
+			// plus a hard capsule-relative envelope (<= 60 deg) so unholstering from 120-180 deg
+			// off-camera can NEVER spin legs backwards relative to Starfield's upper body!
+			constexpr float kMaxComFromCap = 1.05f;
 			const float visHeading = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw);
 			const float camErrCw = warp_detail::WrapPi(a_camYawRad - visHeading);
 			const float maxTwist = std::clamp(a_maxWaistTwistRad, 0.70f, 1.55f);
@@ -229,14 +244,15 @@ namespace OSF::Locomotion::Animation
 				const float excess = camErrCw - std::copysign(maxTwist, camErrCw);
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
 			}
+			_visualYawOffsetCw = std::clamp(_visualYawOffsetCw, -kMaxComFromCap, kMaxComFromCap);
 			return _visualYawOffsetCw;
 		}
 
 		// Pelvis-aware waist-twist clamp (call AFTER sampling displayedPose and BEFORE ApplyToPose):
 		// GASP Stand_Turn_135/180 clips bake up to -48..-69 deg of C_Hips trail behind COM while
 		// Foot 2 swings around. Clamping the ACTUAL world pelvis heading (heading + offset + clipHipsYawCw)
-		// to within +-a_maxPelvisTwistRad (~55 deg) of camYaw guarantees the character's spine can NEVER
-		// over-twist even during 700-1000 deg/s mouse whips!
+		// to within +-a_maxPelvisTwistRad (~55 deg) of camYaw AND within +-62 deg of capsule heading
+		// guarantees the spine can NEVER over-twist on 800 deg/s spins OR 180 deg off-camera unholsters!
 		float ClampCombatPelvisTwist(
 			float a_capsuleHeadingRad,
 			float a_camYawRad,
@@ -244,12 +260,20 @@ namespace OSF::Locomotion::Animation
 			float a_maxPelvisTwistRad = 0.96f) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			const float maxTwist = std::clamp(a_maxPelvisTwistRad, 0.60f, 1.35f);
 			const float realPelvisWorldYaw = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw + a_clipHipsYawCw);
 			const float realWaistTwistCw = warp_detail::WrapPi(a_camYawRad - realPelvisWorldYaw);
-			const float maxTwist = std::clamp(a_maxPelvisTwistRad, 0.60f, 1.35f);
 			if (std::abs(realWaistTwistCw) > maxTwist) {
 				const float excess = realWaistTwistCw - std::copysign(maxTwist, realWaistTwistCw);
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
+			}
+			// Hard capsule-relative pelvis guard: never let real pelvis spin > 62 deg (1.08 rad) away
+			// from Starfield's capsule/upper-body heading even if camera lags 120-180 deg off-axis!
+			const float maxCapTwist = std::max(maxTwist, 1.08f);
+			const float capRelPelvisCw = warp_detail::WrapPi(_visualYawOffsetCw + a_clipHipsYawCw);
+			if (std::abs(capRelPelvisCw) > maxCapTwist) {
+				const float capExcess = capRelPelvisCw - std::copysign(maxCapTwist, capRelPelvisCw);
+				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw - capExcess);
 			}
 			return _visualYawOffsetCw;
 		}

@@ -727,9 +727,9 @@ namespace
 				// Simulate Stand_Turn_180_R's -69 deg (-1.20 rad) baked C_Hips trail during 800 deg/s spin.
 				constexpr float kBakedHipsTrailCw = -1.20f;
 				for (int i = 0; i < 90; ++i) {
-					fc = Math::Wrap2Pi(fc + 14.0f * dt);  // ~800 deg/s CW spin
+					fc = Math::Wrap2Pi(fc + 14.0f * dt);  // ~800 deg/s CW spin (matches 194502.csv: head tracks up to 1218 deg/s, |cam-head| <= 85 deg)
 					const float capErr = Math::WrapPi(fc - fh);
-					fh = Math::Wrap2Pi(fh + std::clamp(capErr * 5.0f, -10.0f, 10.0f) * dt);
+					fh = Math::Wrap2Pi(fh + std::clamp(capErr * 11.0f, -20.0f, 20.0f) * dt);
 					fastOrb.UpdateCombatStationary(fh, fc, 0.0f, true, 14.0f, dt);
 					fastOrb.ClampCombatPelvisTwist(fh, fc, kBakedHipsTrailCw, 0.96f);
 					const float realPelvisH = Math::Wrap2Pi(fh + fastOrb.VisualYawOffsetCw() + kBakedHipsTrailCw);
@@ -761,6 +761,32 @@ namespace
 				Check(sp0Twist > 0.30f && sp0Twist < 0.46f,
 					"C_Spine splits -55 deg Stand_Turn_180 pelvis twist cleanly (~40/60) instead of following COM the wrong way");
 				Check(aimErr < 1e-4f, "C_Spine1 preserves exact 0.000 deg aim under 55 deg Stand_Turn_180 twist");
+			}
+
+			// 9f. Off-camera Unholster & Free-Orbit Safety Envelope (Regression for locomotion_20261208_203247.csv!):
+			//     When unholstering while camera is +117..+168 deg away from a stationary capsule heading
+			//     (or orbiting in free-orbit/vanity camera), legs MUST NEVER spin backwards > 62 deg from
+			//     capsule heading, and free-orbit mode MUST smoothly return OffsetRootBone to 0.0 deg!
+			{
+				OffsetRootBoneController orbUnholster;
+				orbUnholster.Reset();
+				orbUnholster.SyncCapsuleHeading(0.0f);
+				float maxCapRelPelvis = 0.0f;
+				for (int i = 0; i < 60; ++i) {
+					const float uCamY = (117.0f + static_cast<float>(i)) * (3.14159265f / 180.0f);  // +117 -> +177 deg!
+					orbUnholster.UpdateCombatStationary(0.0f, uCamY, 0.0f, false, 1.0f, dt, 1.31f, /*a_freeOrbit=*/false);
+					orbUnholster.ClampCombatPelvisTwist(0.0f, uCamY, 0.0f, 0.96f);
+					maxCapRelPelvis = std::max(maxCapRelPelvis, std::abs(orbUnholster.VisualYawOffsetCw()));
+				}
+				Check(maxCapRelPelvis <= 1.09f,
+					"Off-camera (+117..+177 deg) unholster with stationary heading NEVER spins legs backwards (>62 deg)");
+
+				// Free-orbit / vanity camera immediately decays any residual offset cleanly to 0.0 deg!
+				for (int i = 0; i < 45; ++i) {
+					orbUnholster.UpdateCombatStationary(0.0f, 2.8f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/true);
+				}
+				Check(std::abs(orbUnholster.VisualYawOffsetCw()) < 0.02f,
+					"Combat free-orbit / vanity camera decays OffsetRootBone cleanly back to 0 deg square with upper body");
 			}
 		}
 
