@@ -13,11 +13,16 @@ from pathlib import Path
 from typing import List, Tuple
 
 from retarget_starfield import (
+    AIM_OFFSET_PITCH_DEGS,
+    AIM_OFFSET_STANCES,
+    AIM_OFFSET_YAW_DEGS,
     LEAN_POSE_SLOTS,
     RetargetedClip,
+    aim_offset_pose_filename,
     compute_mesh_space_lean_deltas,
     load_starfield_rig,
     retarget_clip,
+    write_aim_offset_mmao,
     write_glb,
     write_lean_poses_mmlp,
     write_mmdb,
@@ -249,12 +254,58 @@ def build_lean_library(vault: Path, uefn_sk, sf_rig, out_mmlp: Path) -> bool:
     return True
 
 
+def build_aim_offset_library(vault: Path, uefn_sk, sf_rig, out_mmao: Path) -> bool:
+    ao_dir = vault / "Animations" / "AimOffset"
+    grid_deltas = {}
+    for stance in AIM_OFFSET_STANCES:
+        center_path = ao_dir / aim_offset_pose_filename(stance, 0.0, 0.0)
+        if not center_path.is_file():
+            print(f"WARN: missing AimOffset center {center_path}, skipping MMAO", file=sys.stderr)
+            return False
+        center_sf = retarget_clip(
+            load_gasp_clip(center_path, uefn_sk),
+            uefn_sk,
+            sf_rig,
+            is_loop=False,
+            apply_gaze_leveling=False,
+            apply_arm_clearance=False,
+        )
+        for pitch_deg in AIM_OFFSET_PITCH_DEGS:
+            for yaw_deg in AIM_OFFSET_YAW_DEGS:
+                if yaw_deg == 0.0 and pitch_deg == 0.0:
+                    pose_sf = center_sf
+                else:
+                    pose_path = ao_dir / aim_offset_pose_filename(stance, yaw_deg, pitch_deg)
+                    if not pose_path.is_file():
+                        print(f"WARN: missing AimOffset pose {pose_path}, skipping MMAO", file=sys.stderr)
+                        return False
+                    pose_sf = retarget_clip(
+                        load_gasp_clip(pose_path, uefn_sk),
+                        uefn_sk,
+                        sf_rig,
+                        is_loop=False,
+                        apply_gaze_leveling=False,
+                        apply_arm_clearance=False,
+                    )
+                grid_deltas[(stance, yaw_deg, pitch_deg)] = compute_mesh_space_lean_deltas(
+                    pose_sf, center_sf, sf_rig
+                )
+    write_aim_offset_mmao(grid_deltas, out_mmao)
+    print(
+        f"Built {len(grid_deltas)} 2D AimOffset poses ({len(AIM_OFFSET_STANCES)}x"
+        f"{len(AIM_OFFSET_YAW_DEGS)}x{len(AIM_OFFSET_PITCH_DEGS)}) -> {out_mmao} "
+        f"({out_mmao.stat().st_size} bytes)"
+    )
+    return True
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build Starfield GLB + .mmdb + .mmlp from Epic GASP VaultCache.")
+    ap = argparse.ArgumentParser(description="Build Starfield GLB + .mmdb + .mmlp + .mmao from Epic GASP VaultCache.")
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
     ap.add_argument("--rig", type=Path, default=DEFAULT_RIG)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--leans-only", action="store_true", help="Only build holstered_leans.mmlp (skip .glb/.mmdb)")
+    ap.add_argument("--aimoffset-only", action="store_true", help="Only build holstered_aimoffset.mmao (skip .glb/.mmdb)")
     ap.add_argument("--mmdb-only", action="store_true", help="Rebuild holstered.mmdb (+ json) without rewriting .glb/.mmlp")
     args = ap.parse_args()
 
@@ -272,6 +323,8 @@ def main() -> int:
 
     if args.leans_only:
         return 0 if build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp") else 1
+    if args.aimoffset_only:
+        return 0 if build_aim_offset_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_aimoffset.mmao") else 1
 
     clips_dir = args.out / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
@@ -307,6 +360,7 @@ def main() -> int:
     )
     if not args.mmdb_only:
         build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp")
+        build_aim_offset_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_aimoffset.mmao")
     return 0
 
 

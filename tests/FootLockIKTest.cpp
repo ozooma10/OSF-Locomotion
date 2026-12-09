@@ -1101,6 +1101,148 @@ namespace
 					}
 					Check(llAimSep.HeadLeanWeight() < 0.05f, "Active AimOffset automatically fades head lean weight to 0");
 				}
+
+				// 11d. UE 5.8 2D AimOffset Grid (assets/gasp_holstered/holstered_aimoffset.mmao):
+				//      Loads all 42 M_Neutral_AO_{Stand,Crouch} poses, verifies (0,0) no-op, +-90 deg
+				//      over-the-shoulder look (head + chest + clavicles), full +-90 deg pitch without
+				//      gaze-leveling loss, behind-the-back wrap-back, 0.0000 mm foot drift, and head yield!
+				const auto aoPath = db.rootDir / "holstered_aimoffset.mmao";
+				if (std::filesystem::exists(aoPath)) {
+					AdditiveAimOffsetLibrary aoLib;
+					std::string aoErr;
+					Check(aoLib.LoadFromFile(aoPath, aoErr), "AdditiveAimOffsetLibrary loads holstered_aimoffset.mmao");
+					Check(aoLib.StanceCount() == 2 && aoLib.YawCount() == 7 && aoLib.PitchCount() == 3 && aoLib.PoseCount() == 42,
+						"MMAO contains all 42 poses (2 stances x 7 yaws x 3 pitches)");
+					const std::size_t aoBound = aoLib.BindSkeleton(skelNames);
+					Check(aoBound == 16 && aoLib.IsReady(), "AdditiveAimOffsetLibrary binds all 16 upper-body bones");
+
+				const UpperBodyChainIndices ub{
+					byName["com"], byName["c_hips"],
+					{ byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] },
+					{ byName["c_neck"], byName["c_neck1"], byName["c_head"] }
+				};
+				auto evalBoneW = [&](const std::vector<InertialPoseJoint>& a_p, const std::vector<int>& a_chain, float a_outW[4]) {
+					for (int k = 0; k < 4; ++k) a_outW[k] = a_p[ub.com].rot[k];
+					for (int j : a_chain) {
+						float next[4];
+						detail::QuatMul(a_outW, a_p[j].rot, next);
+						for (int k = 0; k < 4; ++k) a_outW[k] = next[k];
+					}
+				};
+				auto angleDegBetween = [](const float a_q1[4], const float a_q2[4]) {
+					const float d = std::clamp(std::abs(a_q1[0] * a_q2[0] + a_q1[1] * a_q2[1] +
+					                                    a_q1[2] * a_q2[2] + a_q1[3] * a_q2[3]), 0.0f, 1.0f);
+					return 2.0f * std::acos(d) * (180.0f / 3.14159265f);
+				};
+
+				const std::vector<int> headChain{ ub.spine[0], ub.spine[1], ub.spine[2], ub.spine[3], ub.head[0], ub.head[1], ub.head[2] };
+				const std::vector<int> chestChain{ ub.spine[0], ub.spine[1], ub.spine[2], ub.spine[3] };
+				const std::vector<int> rClavChain{ ub.spine[0], ub.spine[1], ub.spine[2], ub.spine[3], byName["r_clavicle"] };
+				float baseHeadW[4], baseChestW[4], baseRClavW[4];
+				evalBoneW(basePose, headChain, baseHeadW);
+				evalBoneW(basePose, chestChain, baseChestW);
+				evalBoneW(basePose, rClavChain, baseRClavW);
+				const LegFkSnapshot baseL = ComputeLegFk(basePose, left);
+				const LegFkSnapshot baseR = ComputeLegFk(basePose, right);
+
+				// (0, 0) exact no-op
+				{
+					auto p0 = basePose;
+					aoLib.ApplyToPose(p0, byName["com"], 0.0f, 0.0f, 0.0f, 1.0f);
+					float maxDiff = 0.0f;
+					for (std::size_t i = 0; i < p0.size(); ++i) {
+						for (int k = 0; k < 4; ++k) maxDiff = std::max(maxDiff, std::abs(p0[i].rot[k] - basePose[i].rot[k]));
+					}
+					Check(maxDiff < 1e-6f, "AdditiveAimOffsetLibrary (0,0) leaves pose bit-exact untouched");
+				}
+
+				// Stand +90 deg CW over-the-shoulder look: head, chest, and clavicle follow; feet 0.0000 mm!
+				{
+					auto pR = basePose;
+					aoLib.ApplyToPose(pR, byName["com"], +90.0f, 0.0f, 0.0f, 1.0f);
+					float headW[4], chestW[4], rClavW[4];
+					evalBoneW(pR, headChain, headW);
+					evalBoneW(pR, chestChain, chestW);
+					evalBoneW(pR, rClavChain, rClavW);
+					const float headDeg = angleDegBetween(baseHeadW, headW);
+					const float chestDeg = angleDegBetween(baseChestW, chestW);
+					const float rClavDeg = angleDegBetween(baseRClavW, rClavW);
+					const LegFkSnapshot curL = ComputeLegFk(pR, left);
+					const LegFkSnapshot curR = ComputeLegFk(pR, right);
+					const float footMm = std::max(Length(curL.footPos - baseL.footPos), Length(curR.footPos - baseR.footPos)) * 1000.0f;
+					std::printf("  2D AimOffset Stand (+90,0): head=%.1f deg, chest=%.1f deg, R_Clav=%.1f deg, footDrift=%.4f mm\n",
+						headDeg, chestDeg, rClavDeg, footMm);
+					Check(headDeg > 75.0f && headDeg < 105.0f, "Stand (+90,0) AimOffset turns C_Head ~90 deg right");
+					Check(chestDeg > 10.0f && rClavDeg > 15.0f, "Stand (+90,0) AimOffset engages C_Chest and R_Clavicle");
+					Check(footMm < 1e-3f, "2D AimOffset leaves L/R feet 0.0000 mm untouched");
+
+					// Crouch (+90,0) engages larger upper-torso rotation than Stand (+90,0).
+					auto pC = basePose;
+					aoLib.ApplyToPose(pC, byName["com"], +90.0f, 0.0f, 1.0f, 1.0f);
+					float cChestW[4];
+					evalBoneW(pC, chestChain, cChestW);
+					Check(angleDegBetween(baseChestW, cChestW) > chestDeg + 5.0f,
+						"Crouch (+90,0) AimOffset engages deeper torso twist than Stand");
+				}
+
+				// Pure pitch up (+90) & pitch down (-90) without gaze-leveling loss!
+				{
+					auto pUp = basePose, pDn = basePose;
+					aoLib.ApplyToPose(pUp, byName["com"], 0.0f, +90.0f, 0.0f, 1.0f);
+					aoLib.ApplyToPose(pDn, byName["com"], 0.0f, -90.0f, 0.0f, 1.0f);
+					float upW[4], dnW[4];
+					evalBoneW(pUp, headChain, upW);
+					evalBoneW(pDn, headChain, dnW);
+					const float upDeg = angleDegBetween(baseHeadW, upW);
+					const float dnDeg = angleDegBetween(baseHeadW, dnW);
+					Check(upDeg > 40.0f, "Stand (0,+90) AimOffset pitches C_Head cleanly upward (>40 deg)");
+					Check(dnDeg > 45.0f, "Stand (0,-90) AimOffset preserves full downward pitch (>45 deg, no gaze-leveling clip)");
+				}
+
+				// headWeight = 0 preserves C_Head world orientation while clavicles/chest still rotate.
+				{
+					auto pNoHead = basePose;
+					aoLib.ApplyToPose(pNoHead, byName["com"], +90.0f, 0.0f, 0.0f, 1.0f, /*a_headWeight=*/0.0f);
+					float nhHeadW[4], nhChestW[4];
+					evalBoneW(pNoHead, headChain, nhHeadW);
+					evalBoneW(pNoHead, chestChain, nhChestW);
+					Check(angleDegBetween(baseHeadW, nhHeadW) < 0.05f, "headWeight=0 keeps C_Head world orientation untouched");
+					Check(angleDegBetween(baseChestW, nhChestW) > 10.0f, "headWeight=0 still allows torso/clavicle follow");
+				}
+
+				// Behind-the-back wrap-back: camera at +95 deg looks over right shoulder; orbiting to +170 deg
+				// (facing character's front) smoothly unwinds AimOffsetYawDeg back near 0 deg (zero owl-neck!).
+				{
+					AdditiveLeanAndLookController llAo;
+					auto pIdle = basePose;
+					for (int s = 0; s < 45; ++s) {
+						pIdle = basePose;
+						llAo.UpdateAndApply(pIdle, ub, 0.0f, 0.0f, 0.0f,
+							95.0f * (3.14159265f / 180.0f), 0.0f, 0.0f, false, 1.0f / 60.0f,
+							{}, &leanLib, 1.0f, &aoLib, false, 1.0f);
+					}
+					Check(llAo.AimOffsetYawDeg() > 75.0f && llAo.AimOffsetWeight() > 0.80f,
+						"Idle camera at +95 deg tracks over-the-shoulder AimOffset smoothly");
+
+					for (int s = 0; s < 65; ++s) {
+						pIdle = basePose;
+						llAo.UpdateAndApply(pIdle, ub, 0.0f, 0.0f, 0.0f,
+							170.0f * (3.14159265f / 180.0f), 0.0f, 0.0f, false, 1.0f / 60.0f,
+							{}, &leanLib, 1.0f, &aoLib, false, 1.0f);
+					}
+					Check(std::abs(llAo.AimOffsetYawDeg()) < 6.0f,
+						"Orbiting camera to front face (+170 deg) wraps AimOffset smoothly back to 0 deg");
+
+					// External head/neck yield (a_aimOffsetWeight = 0) drives AimOffsetWeight to 0.
+					for (int s = 0; s < 45; ++s) {
+						pIdle = basePose;
+						llAo.UpdateAndApply(pIdle, ub, 0.0f, 0.0f, 0.0f,
+							95.0f * (3.14159265f / 180.0f), 0.0f, 0.0f, false, 1.0f / 60.0f,
+							{}, &leanLib, 1.0f, &aoLib, false, /*a_aimOffsetWeight=*/0.0f);
+					}
+					Check(llAo.AimOffsetWeight() < 0.05f, "a_aimOffsetWeight=0 yields AimOffset cleanly for external head/neck leases");
+				}
+				}
 			}
 
 			// 12. FootstepController (B4 Footstep Audio Bridge):

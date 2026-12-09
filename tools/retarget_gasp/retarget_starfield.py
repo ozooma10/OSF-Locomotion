@@ -551,7 +551,15 @@ class RetargetedClip:
     entry_window: Optional[Tuple[int, int]] = None
 
 
-def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, is_loop: bool = False) -> RetargetedClip:
+def retarget_clip(
+    clip: GaspClip,
+    uefn_sk: UefnSkeleton,
+    sf_rig: StarfieldRig,
+    is_loop: bool = False,
+    *,
+    apply_gaze_leveling: bool = True,
+    apply_arm_clearance: bool = True,
+) -> RetargetedClip:
     # 1. Compute UEFN RH world bind pose & limb-length scale.
     ue_parents = [b.parent for b in uefn_sk.bones]
     ue_bind_wpos, ue_bind_wrot = compute_fk(
@@ -796,7 +804,7 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
 
         # Chest-space tapered shoulder abduction clearance (preserves 100% of Idle sway & elbow/wrist anatomy).
         chest_idx = sf_rig.name_to_idx.get("C_Chest")
-        if chest_idx is not None and ARM_CLEARANCE_BOOST_DEG > 0.0:
+        if apply_arm_clearance and chest_idx is not None and ARM_CLEARANCE_BOOST_DEG > 0.0:
             arm_wpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
             d_chest_arm = q_mul(dst_wrot[chest_idx], q_conj(sf_rig.world_bind_rot[chest_idx]))
             c_right = q_rot(d_chest_arm, (1.0, 0.0, 0.0))
@@ -891,7 +899,7 @@ def retarget_clip(clip: GaspClip, uefn_sk: UefnSkeleton, sf_rig: StarfieldRig, i
         # Gentle horizon gaze-leveling (emulates UE5 GASP AimOffset): when forward torso lean pitches
         # the head downward > 4 deg, counter-pitch C_Neck / C_Neck1 / C_Head smoothly upward toward
         # the horizon around the head's OWN horizontal right axis (zero sideways head roll on turns!).
-        if neck_idx is not None and neck1_idx is not None and head_idx is not None:
+        if apply_gaze_leveling and neck_idx is not None and neck1_idx is not None and head_idx is not None:
             head_fwd = q_rot(dst_wrot[head_idx], (0.0, 1.0, 0.0))
             horiz = math.hypot(head_fwd[0], head_fwd[1])
             if horiz > 1e-4:
@@ -1520,3 +1528,65 @@ def write_lean_poses_mmlp(
         for dq in pose_deltas[slot]:
             buf.extend(struct.pack("<4f", dq[0], dq[1], dq[2], dq[3]))
     out_mmlp.write_bytes(buf)
+
+
+# ---------------------------------------------------------------------------
+# UE 5.8 AAT_RotationOffsetMeshSpace 2D AimOffset Grid (.mmao v1)
+# ---------------------------------------------------------------------------
+
+MMAO_MAGIC = b"MMAO"
+MMAO_VERSION = 1
+
+AIM_OFFSET_STANCES: Tuple[str, ...] = ("Stand", "Crouch")
+AIM_OFFSET_YAW_DEGS: Tuple[float, ...] = (-135.0, -90.0, -45.0, 0.0, 45.0, 90.0, 135.0)
+AIM_OFFSET_PITCH_DEGS: Tuple[float, ...] = (-90.0, 0.0, 90.0)
+
+
+def aim_offset_pose_filename(stance: str, yaw_deg: float, pitch_deg: float) -> str:
+    def _fmt(v: float) -> str:
+        iv = int(round(v))
+        if iv == 0:
+            return "0"
+        return f"+{iv}" if iv > 0 else f"{iv}"
+    return f"M_Neutral_AO_{stance}_X{_fmt(yaw_deg)}_Y{_fmt(pitch_deg)}.uasset"
+
+
+def write_aim_offset_mmao(
+    grid_deltas: Dict[Tuple[str, float, float], List[Quat]],
+    out_mmao: Path,
+) -> None:
+    """Writes MMAO v1 binary 2D AimOffset grid (2 stances x 3 pitches x 7 yaws x 16 upper-body bones)."""
+    out_mmao = Path(out_mmao)
+    out_mmao.parent.mkdir(parents=True, exist_ok=True)
+    stance_count = len(AIM_OFFSET_STANCES)
+    yaw_count = len(AIM_OFFSET_YAW_DEGS)
+    pitch_count = len(AIM_OFFSET_PITCH_DEGS)
+    bone_count = len(LEAN_BONE_SPEC)
+
+    buf = bytearray()
+    buf.extend(
+        struct.pack(
+            "<4sIIIII",
+            MMAO_MAGIC,
+            MMAO_VERSION,
+            stance_count,
+            yaw_count,
+            pitch_count,
+            bone_count,
+        )
+    )
+    buf.extend(struct.pack(f"<{yaw_count}f", *AIM_OFFSET_YAW_DEGS))
+    buf.extend(struct.pack(f"<{pitch_count}f", *AIM_OFFSET_PITCH_DEGS))
+    for bone_name, parent_entry in LEAN_BONE_SPEC:
+        buf.extend(_fixed_ascii(bone_name, 32))
+        buf.extend(struct.pack("<i", parent_entry))
+
+    for stance in AIM_OFFSET_STANCES:
+        for pitch_deg in AIM_OFFSET_PITCH_DEGS:
+            for yaw_deg in AIM_OFFSET_YAW_DEGS:
+                key = (stance, yaw_deg, pitch_deg)
+                if key not in grid_deltas or len(grid_deltas[key]) != bone_count:
+                    raise ValueError(f"MMAO missing or invalid grid cell {key}")
+                for dq in grid_deltas[key]:
+                    buf.extend(struct.pack("<4f", dq[0], dq[1], dq[2], dq[3]))
+    out_mmao.write_bytes(buf)

@@ -229,6 +229,7 @@ namespace OSF::Locomotion::Animation
 		UpperBodyReleaseBlender        upperBodyRelease;
 		OffsetRootBoneController       offsetRoot;
 		AdditiveLeanLibrary            leanLib;
+		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
@@ -1907,13 +1908,19 @@ namespace OSF::Locomotion::Animation
 					leanWeight = std::min(leanWeight, turnCap);
 				}
 				const float postDesiredWorldYaw = a_sampled.hasMoveInput ? a_sampled.desiredWorldYaw : postVisualHeading;
+				const float aoWeight = leaseYieldHeadNeck
+					? 0.0f
+					: (a_airStep.isAirbornePose ? 0.45f : 1.0f);
 				leanAndLook.UpdateAndApply(
 					displayedPose, upperBodyChain, postVisualHeading,
 					trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
 					a_ctx.cameraYawRad, a_ctx.cameraPitchRad, postDesiredWorldYaw,
 					a_sampled.hasMoveInput, a_dt, leanCfg,
 					leanLib.IsReady() ? &leanLib : nullptr,
-					leanWeight);
+					leanWeight,
+					aimOffsetLib.IsReady() ? &aimOffsetLib : nullptr,
+					a_ctx.isSneaking,
+					aoWeight);
 
 				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);
 			}
@@ -2305,22 +2312,37 @@ namespace OSF::Locomotion::Animation
 			_impl->restLegSpan = Impl::MeasureLegSpan(restJoints, _impl->leftLegChain);
 		}
 		_impl->offsetRoot.Reset();
+		std::vector<std::string> ozzNames;
+		ozzNames.reserve(static_cast<std::size_t>(numJoints));
+		for (int i = 0; i < numJoints; ++i) {
+			ozzNames.emplace_back(names[i]);
+		}
 		_impl->leanLib.Clear();
 		{
 			const auto leansPath = a_mmdbPath.parent_path() / "holstered_leans.mmlp";
 			std::string leanErr;
 			if (_impl->leanLib.LoadFromFile(leansPath, leanErr)) {
-				std::vector<std::string> ozzNames;
-				ozzNames.reserve(static_cast<std::size_t>(numJoints));
-				for (int i = 0; i < numJoints; ++i) {
-					ozzNames.emplace_back(names[i]);
-				}
 				const auto bound = _impl->leanLib.BindSkeleton(ozzNames);
 				REX::INFO("[Locomotion] Loaded additive leans '{}' ({} poses, {}/{} upper-body bones bound)",
 					leansPath.filename().string(), AdditiveLeanLibrary::kPoseCount, bound, _impl->leanLib.BoneCount());
 			} else {
 				REX::INFO("[Locomotion] Additive lean poses '{}' not loaded ({}); using procedural banking fallback",
 					leansPath.filename().string(), leanErr);
+			}
+		}
+		_impl->aimOffsetLib.Clear();
+		{
+			const auto aoPath = a_mmdbPath.parent_path() / "holstered_aimoffset.mmao";
+			std::string aoErr;
+			if (_impl->aimOffsetLib.LoadFromFile(aoPath, aoErr)) {
+				const auto bound = _impl->aimOffsetLib.BindSkeleton(ozzNames);
+				REX::INFO("[Locomotion] Loaded 2D AimOffset '{}' ({} stances x {}x{} = {} poses, {}/{} upper-body bones bound)",
+					aoPath.filename().string(), _impl->aimOffsetLib.StanceCount(),
+					_impl->aimOffsetLib.YawCount(), _impl->aimOffsetLib.PitchCount(),
+					_impl->aimOffsetLib.PoseCount(), bound, _impl->aimOffsetLib.BoneCount());
+			} else {
+				REX::INFO("[Locomotion] 2D AimOffset '{}' not loaded ({}); using procedural look-ahead fallback",
+					aoPath.filename().string(), aoErr);
 			}
 		}
 		_impl->leanAndLook.Reset();
