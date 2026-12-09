@@ -61,13 +61,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
-			if (all || a_key == "locomotion.walkSpeedMps") {
-				double v = 1.70;
-				if (g_client.GetFloat(kModId, "locomotion.walkSpeedMps", &v) == Status::Ok) {
-					rt.SetWalkSpeedMps(static_cast<float>(v));
-				}
-			}
-
 			if (all || a_key == "locomotion.armCarriageDeg") {
 				double v = 0.0;
 				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {

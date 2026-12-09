@@ -23,16 +23,6 @@
         "label": "360 movement",
         "hint": "Your character faces the way they move while the weapon is holstered. Off keeps them facing the camera.",
         "default": true
-      },
-      {
-        "key": "locomotion.walkSpeedMps",
-        "type": "float",
-        "label": "Walk speed (m/s)",
-        "hint": "Holstered walk speed. 1.70 matches NPC walking pace.",
-        "default": 1.70,
-        "min": 1.10,
-        "max": 2.60,
-        "step": 0.05
       }
     ],
     "Animation": [

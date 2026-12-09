@@ -628,14 +628,6 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetWalkSpeedMps(float a_walkSpeedMps)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.walkSpeedMps = std::clamp(a_walkSpeedMps, 1.10f, 2.60f);
-			_profile.SyncTrajectoryFromMover();
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
 		void SetArmCarriageDeg(float a_deg)
 		{
 			std::scoped_lock l{ _lock };
