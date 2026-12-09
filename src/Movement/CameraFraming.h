@@ -153,7 +153,10 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
-		// Returns exact UE 5.8 GASP rig geometry for the requested preset, combat stance, and Starfield zoom state.
+		// Returns exact UE 5.8 GASP rig geometry for the requested preset and combat stance.
+		// Explicit presets (Close / Medium / Far) ALWAYS target exact UE 5.8 GASP distances
+		// (-1.65 m / -2.20 m / -3.00 m) regardless of whether Starfield is in Close 3P (far=0, zoom=0)
+		// or Far 3P (far=1, zoom=1), while scrolling mouse wheel past zoom=1.0 adds a gentle extra pull-back.
 		[[nodiscard]] static CameraRigPose ResolveTargetRig(
 			CameraFramingPreset a_preset,
 			bool                a_weaponDrawn,
@@ -161,10 +164,7 @@ namespace OSF::Locomotion::Movement
 			bool                a_isFarCamera,
 			float               a_currentZoom) noexcept
 		{
-			// Starfield V-key Close 3P -> Far 3P maps cleanly to GASP's next zoom tier,
-			// while mouse-wheel scroll beyond 1.0 adds a bounded extra pull-back (+0.55 m at zoom=2.0).
 			const float zClamped = std::clamp(a_currentZoom, 0.0f, 2.0f);
-			const float farBlend = a_isFarCamera ? std::clamp(zClamped, 0.0f, 1.0f) : 0.0f;
 			const float extraScrollM = a_isFarCamera ? (std::max(0.0f, zClamped - 1.0f) * 0.55f) : 0.0f;
 
 			if (a_isAiming) {
@@ -184,39 +184,27 @@ namespace OSF::Locomotion::Movement
 				// UE 5.8 GASP CameraRig_Medium_Strafe: BoomArm (0,0,100), Offset (-180, 50, 40 cm), FOV 80.
 				switch (a_preset) {
 				case CameraFramingPreset::kFar:
-					return { 2.30f + farBlend * 0.45f + extraScrollM * 0.5f, 0.50f, 1.45f };
+					return { 2.30f + extraScrollM * 0.5f, 0.50f, 1.45f };
 				case CameraFramingPreset::kClose:
-					return { 1.55f + farBlend * 0.25f + extraScrollM * 0.5f, 0.50f, 1.45f };
+					return { 1.55f + extraScrollM * 0.5f, 0.50f, 1.45f };
 				case CameraFramingPreset::kMedium:
 				default:
-					return { 1.80f + farBlend * 0.45f + extraScrollM * 0.5f, 0.50f, 1.40f };
+					return { 1.80f + extraScrollM * 0.5f, 0.50f, 1.40f };
 				}
 			}
 
-			// Holstered Freecam rigs (exact UE 5.8 GASP values):
+			// Exact UE 5.8 GASP Holstered Freecam rigs:
 			//   Close_Freecam:  BoomArm (0,0,120), Offset (-165, 40, 30) -> arm 1.65 m, right 0.40 m, height 1.50 m
 			//   Medium_Freecam: BoomArm (0,0,100), Offset (-220, 40, 30) -> arm 2.20 m, right 0.40 m, height 1.30 m
 			//   Far_Freecam:    BoomArm (0,0,100), Offset (-300, 40, 50) -> arm 3.00 m, right 0.40 m, height 1.50 m
 			switch (a_preset) {
 			case CameraFramingPreset::kFar:
-				return {
-					3.00f + farBlend * 0.60f + extraScrollM,
-					0.40f,
-					1.50f + farBlend * 0.08f
-				};
+				return { 3.00f + extraScrollM, 0.40f, 1.50f };
 			case CameraFramingPreset::kClose:
-				return {
-					1.65f + farBlend * 0.55f + extraScrollM,
-					0.40f,
-					1.50f + farBlend * (1.30f - 1.50f)
-				};
+				return { 1.65f + extraScrollM, 0.40f, 1.50f };
 			case CameraFramingPreset::kMedium:
 			default:
-				return {
-					2.20f + farBlend * 0.80f + extraScrollM,
-					0.40f,
-					1.30f + farBlend * 0.20f
-				};
+				return { 2.20f + extraScrollM, 0.40f, 1.30f };
 			}
 		}
 
@@ -287,14 +275,14 @@ namespace OSF::Locomotion::Movement
 
 			// Compute follow damping multiplier regardless of framing on/off:
 			//   Aim = 0.0 (surgical aim ray), Strafe = 0.67 (UE 5.8 Damping 30 vs 20),
-			//   Close Freecam (when framing ON) = 0.35, Medium/Far Freecam = 1.0.
+			//   Close Freecam (when framing ON) = 0.65 (still elastic, slightly tighter), Medium/Far Freecam = 1.0.
 			float followScale = 1.0f;
 			if (a_in.isAiming) {
 				followScale = 0.0f;
 			} else if (a_in.weaponDrawn) {
 				followScale = 0.67f;
 			} else if (wantFraming && evalPreset == CameraFramingPreset::kClose) {
-				followScale = 0.35f;
+				followScale = 0.65f;
 			}
 
 			if (!_initialized) {

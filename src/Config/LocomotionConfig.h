@@ -121,13 +121,16 @@ namespace OSF::Locomotion::Config
 			p.mover.yawSmoothHalfLifeSec = 0.048f;  // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
 
 			p.camera = {};
-			p.camera.forwardHalfLifeSec = 0.068f;   // UE 5.8 GASP Medium/Far ForwardDampingFactor=20 (~0.098 s tau)
-			p.camera.lateralHalfLifeSec = 0.066f;   // UE 5.8 GASP LateralDampingFactor=20 (~0.095 s tau)
-			p.camera.verticalHalfLifeSec = 0.072f;  // UE 5.8 GASP VerticalDampingFactor=20 (~0.104 s tau)
-			p.camera.maxForwardLagM = 0.48f;        // elastic sprint/run pull-back ceiling
-			p.camera.maxApproachLagM = 0.28f;       // toward-camera ceiling (stays clear of Starfield actor fade)
-			p.camera.maxLateralLagM = 0.36f;        // silky lateral parallax on curves & 180-deg pivots
-			p.camera.maxVerticalLagM = 0.34f;       // plush jump takeoff, landing thud & stair absorption
+			p.camera.forwardDampingFactor = 16.0f;  // UE 5.8 FCriticalDamper W0 (53 cm jog / ~76 cm sprint pull-away!)
+			p.camera.lateralDampingFactor = 15.0f;  // UE 5.8 FCriticalDamper W0 (57 cm jog lateral sweep!)
+			p.camera.verticalDampingFactor = 16.0f; // UE 5.8 FCriticalDamper W0 (plush jump/land absorption)
+			p.camera.forwardHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(16.0f);
+			p.camera.lateralHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(15.0f);
+			p.camera.verticalHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(16.0f);
+			p.camera.maxForwardLagM = 0.78f;        // elastic sprint/run pull-away ceiling
+			p.camera.maxApproachLagM = 0.42f;       // toward-camera ceiling (stays clear of Starfield actor fade)
+			p.camera.maxLateralLagM = 0.62f;        // dramatic lateral sweep on curves & 180-deg pivots
+			p.camera.maxVerticalLagM = 0.46f;       // plush jump takeoff, landing thud & stair absorption
 			p.camera.crouchForwardM = 0.24f;        // UE 5.8 CameraRig_CrouchOffset gentle pull-in
 			p.camera.crouchVerticalM = -0.16f;      // UE 5.8 CameraRig_CrouchOffset smooth drop
 			p.camera.crouchBlendSec = 0.26f;        // SmootherStep crouch blend duration
@@ -349,19 +352,32 @@ namespace OSF::Locomotion::Config
 				prof.mover.accelRate = std::clamp(f, 2.0f, 10.0f);
 			} else if (a_k == "blenddurationscale") {
 				prof.blendScale = std::clamp(f, 0.65f, 1.80f);
+			} else if (a_k == "cameradampingfactor") {
+				const float w0 = std::clamp(f, 6.0f, 45.0f);
+				prof.camera.forwardDampingFactor = w0;
+				prof.camera.lateralDampingFactor = std::max(6.0f, w0 * 0.94f);
+				prof.camera.verticalDampingFactor = w0;
+				prof.camera.forwardHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(prof.camera.forwardDampingFactor);
+				prof.camera.lateralHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(prof.camera.lateralDampingFactor);
+				prof.camera.verticalHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(prof.camera.verticalDampingFactor);
 			} else if (a_k == "cameralaghalflifesec") {
-				const float c = std::clamp(f, 0.010f, 0.160f);
+				const float c = std::clamp(f, 0.015f, 0.220f);
 				prof.camera.forwardHalfLifeSec = c;
-				prof.camera.lateralHalfLifeSec = c * 0.97f;
-				prof.camera.verticalHalfLifeSec = c * 1.06f;
+				prof.camera.lateralHalfLifeSec = c * 1.06f;
+				prof.camera.verticalHalfLifeSec = c;
+				prof.camera.forwardDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(prof.camera.forwardHalfLifeSec);
+				prof.camera.lateralDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(prof.camera.lateralHalfLifeSec);
+				prof.camera.verticalDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(prof.camera.verticalHalfLifeSec);
 			} else if (a_k == "cameraverticalhalflifesec") {
-				prof.camera.verticalHalfLifeSec = std::clamp(f, 0.010f, 0.200f);
+				const float v = std::clamp(f, 0.015f, 0.240f);
+				prof.camera.verticalHalfLifeSec = v;
+				prof.camera.verticalDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(v);
 			} else if (a_k == "cameramaxforwardlagm") {
-				prof.camera.maxForwardLagM = std::clamp(f, 0.05f, 0.80f);
+				prof.camera.maxForwardLagM = std::clamp(f, 0.05f, 1.20f);
 			} else if (a_k == "cameramaxlaterallagm") {
-				prof.camera.maxLateralLagM = std::clamp(f, 0.05f, 0.60f);
+				prof.camera.maxLateralLagM = std::clamp(f, 0.05f, 1.00f);
 			} else if (a_k == "cameramaxverticallagm") {
-				prof.camera.maxVerticalLagM = std::clamp(f, 0.02f, 0.60f);
+				prof.camera.maxVerticalLagM = std::clamp(f, 0.02f, 0.80f);
 			} else if (a_k == "cameracrouchforwardm") {
 				prof.camera.crouchForwardM = std::clamp(f, 0.0f, 0.50f);
 			} else if (a_k == "cameracrouchverticalm") {

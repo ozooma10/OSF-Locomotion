@@ -210,7 +210,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_fovSettingsVerified{ false };
 		std::atomic_bool   g_farZoomSettingsVerified{ false };
 		std::atomic_bool   g_fovOverrideOwnedAtomic{ false };
-		std::atomic_bool   g_loggedFramingDiag{ false };
+		std::atomic<std::uint8_t> g_lastLoggedFramingPreset{ 0u };
 		std::atomic_bool   g_enabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_osfMovementLocked{ false };
@@ -590,17 +590,26 @@ namespace OSF::Locomotion::Movement
 						tpTargetNode->local.translate.y = framingOut.tgtY;
 						tpTargetNode->local.translate.z = framingOut.tgtZ;
 						modifiedCameraNodes = true;
-						if (!g_loggedFramingDiag.exchange(true, std::memory_order_relaxed)) {
-							REX::INFO("[Camera] GASP Framing active ({}): vanillaCam=({:.2f},{:.2f},{:.2f}) vanillaTgt=({:.2f},{:.2f},{:.2f}) -> gaspCam=({:.2f},{:.2f},{:.2f}) gaspTgt=({:.2f},{:.2f},{:.2f}) far={} zoom={:.2f} fov={:.1f}->{:.1f}",
+						const auto presetByte = static_cast<std::uint8_t>(g_cachedFeelProfile.cameraFraming.preset);
+						if (presetByte != 0u && framingOut.framingWeight >= 0.98f && !framingOut.transitioning &&
+						    g_lastLoggedFramingPreset.load(std::memory_order_relaxed) != presetByte) {
+							g_lastLoggedFramingPreset.store(presetByte, std::memory_order_relaxed);
+							const float engSubY = CameraFramingController::ComputeEngineFarZoomSubtraction(
+								framingIn.isFarCamera, framingIn.currentZoom,
+								framingIn.farDistSettingM, framingIn.pitchZoomScalar, framingIn.enginePitchRad);
+							REX::INFO("[Camera] GASP Framing settled ({}): vanillaCam=({:.2f},{:.2f},{:.2f}) vanillaTgt=({:.2f},{:.2f},{:.2f}) -> gaspCam=({:.2f},{:.2f},{:.2f}) gaspTgt=({:.2f},{:.2f},{:.2f}) effArm={:.2f}m far={} zoom={:.2f} fov={:.1f}->{:.1f}",
 								CameraFramingController::PresetName(g_cachedFeelProfile.cameraFraming.preset),
 								savedCamNodeLocal.x, savedCamNodeLocal.y, savedCamNodeLocal.z,
 								savedTargetNodeLocal.x, savedTargetNodeLocal.y, savedTargetNodeLocal.z,
 								framingOut.camX, framingOut.camY, framingOut.camZ,
 								framingOut.tgtX, framingOut.tgtY, framingOut.tgtZ,
+								framingOut.camY - engSubY,
 								isFarCamera ? 1 : 0, framingIn.currentZoom,
 								framingIn.vanillaWorldFovDeg,
 								framingOut.applyFovOverride ? framingOut.worldFovDeg : framingIn.vanillaWorldFovDeg);
 						}
+					} else if (g_cachedFeelProfile.cameraFraming.preset == CameraFramingPreset::kOff) {
+						g_lastLoggedFramingPreset.store(0u, std::memory_order_relaxed);
 					}
 
 					if (framingOut.applyFovOverride && g_fovSettingsVerified.load(std::memory_order_relaxed)) {

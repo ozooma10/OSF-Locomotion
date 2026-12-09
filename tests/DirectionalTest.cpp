@@ -120,19 +120,19 @@ namespace
 			Check(std::abs(lag.y) <= smoothCam.maxForwardLagM + 1e-4f, "CameraSpring forward lag stays within maxForwardLagM");
 		}
 		std::printf("  CameraSpring Smooth 4.25 m/s run (1.85m zoom, -45d pitch) pull-back = %.1f cm\n", peakRunLag * 100.0f);
-		Check(peakRunLag >= 0.32f && peakRunLag <= 0.46f,
-			"Smooth CameraSpring produces full GASP-grade (~35-42 cm) run pull-back at 1.85 m pitched zoom");
+		Check(peakRunLag >= 0.48f && peakRunLag <= 0.60f,
+			"Smooth 2nd-order FCriticalDamper produces elastic GASP (~53 cm) run pull-away at 1.85 m pitched zoom");
 
 		// Duplicate sub-millisecond update (dt = 0) holds last offset cleanly instead of snapping to 0!
 		const CameraVec3 heldCam{ p.x, p.y - 1.31f, p.z + 1.45f + 1.31f };
 		const CameraVec3 heldLag = cs.ComputeLagOffset(p, heldCam, 0.0f, true, 0.0f, smoothCam, false, pitchDown45);
-		Check(heldLag.y < -0.30f, "CameraSpring holds previous offset across duplicate dt=0 ticks without flicker");
+		Check(heldLag.y < -0.45f, "CameraSpring holds previous offset across duplicate dt=0 ticks without flicker");
 
 		// 3. Abrupt stop from 6.35 m/s sprint must settle monotonically with ZERO forward overshoot!
 		CameraSpringController csSpr;
 		CameraVec3 pSpr = p0;
 		float peakSprintLag = 0.0f;
-		for (int i = 0; i < 60; ++i) {
+		for (int i = 0; i < 90; ++i) {
 			pSpr.y += 6.35f / 120.0f;
 			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 2.2f, 1.5f };
 			const CameraVec3 lag = csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f, smoothCam);
@@ -140,17 +140,36 @@ namespace
 		}
 		float prevLagY = -999.0f;
 		float maxOvershootY = 0.0f;
-		for (int i = 0; i < 60; ++i) {
+		for (int i = 0; i < 90; ++i) {
 			const CameraVec3 rawCam{ pSpr.x, pSpr.y - 2.2f, 1.5f };
 			const CameraVec3 lag = csSpr.ComputeLagOffset(pSpr, rawCam, 0.0f, true, 1.0f / 120.0f, smoothCam);
-			Check(lag.y >= prevLagY - 1e-5f, "CameraSpring settles monotonically on abrupt sprint stop");
+			Check(lag.y >= prevLagY - 1e-5f, "FCriticalDamper settles monotonically on abrupt sprint stop");
 			maxOvershootY = std::max(maxOvershootY, lag.y);
 			prevLagY = lag.y;
 		}
 		std::printf("  CameraSpring Smooth sprint peak=%.1f cm maxOvershoot=%.4f m\n", peakSprintLag * 100.0f, maxOvershootY);
-		Check(peakSprintLag >= 0.40f && peakSprintLag <= smoothCam.maxForwardLagM + 1e-4f,
-			"Smooth CameraSpring produces elastic sprint pull-back (~44-48 cm)");
-		Check(maxOvershootY <= 1e-4f, "CameraSpring has zero forward lunge/overshoot on abrupt sprint stop");
+		Check(peakSprintLag >= 0.68f && peakSprintLag <= smoothCam.maxForwardLagM + 1e-4f,
+			"Smooth FCriticalDamper produces dramatic elastic sprint pull-away (~70-78 cm)");
+		Check(maxOvershootY <= 1e-4f, "FCriticalDamper has zero forward lunge/overshoot on abrupt sprint stop");
+
+		// Fast 90-deg mouse flick while sprinting must NOT inject phantom ForcedMovement spikes!
+		{
+			CameraSpringController csFlick;
+			CameraVec3 pf = p0;
+			for (int i = 0; i < 40; ++i) {
+				pf.y += 6.35f * dt;
+				const CameraVec3 rawCam{ pf.x, pf.y - 2.2f, 1.5f };
+				(void)csFlick.ComputeLagOffset(pf, rawCam, 0.0f, true, dt, smoothCam);
+			}
+			const float magBefore = csFlick.OffsetMagnitudeM();
+			// Snap camera yaw +90 deg in a single frame with player still moving +Y.
+			pf.y += 6.35f * dt;
+			const CameraVec3 flickCam{ pf.x - 2.2f, pf.y, 1.5f };
+			(void)csFlick.ComputeLagOffset(pf, flickCam, kPi * 0.5f, true, dt, smoothCam);
+			const float magAfter = csFlick.OffsetMagnitudeM();
+			Check(std::abs(magAfter - magBefore) < 0.08f,
+				"Fast 90-deg mouse flick during sprint preserves damper state with zero phantom spike");
+		}
 
 		// 4. Running TOWARD the camera at 6.35 m/s in 1.85 m close 3P stays capped by maxApproachLagM (no actor fade!).
 		CameraSpringController csApp;
@@ -162,21 +181,22 @@ namespace
 			const CameraVec3 lag = csApp.ComputeLagOffset(pApp, rawCam, 0.0f, true, dt, smoothCam);
 			peakApproachLag = std::max(peakApproachLag, lag.y);
 		}
-		Check(peakApproachLag > 0.18f && peakApproachLag <= smoothCam.maxApproachLagM + 1e-4f,
+		Check(peakApproachLag > 0.25f && peakApproachLag <= smoothCam.maxApproachLagM + 1e-4f,
 			"Toward-camera sprint lag stays bounded by maxApproachLagM to avoid Starfield actor fade-out");
 
-		// 5. Lateral 4.25 m/s run across screen yields smooth GASP lateral parallax (~28-36 cm).
+		// 5. Lateral 4.25 m/s run across screen yields dramatic UE 5.8 FCriticalDamper lateral sweep (~50-60 cm).
 		CameraSpringController csLat;
 		CameraVec3 pLat = p0;
 		float peakLatLag = 0.0f;
-		for (int i = 0; i < 40; ++i) {
+		for (int i = 0; i < 45; ++i) {
 			pLat.x += 4.25f * dt;
-			const CameraVec3 rawCam{ pLat.x, pLat.y - 2.0f, 1.5f };
+			const CameraVec3 rawCam{ pLat.x, pLat.y - 2.2f, 1.5f };
 			const CameraVec3 lag = csLat.ComputeLagOffset(pLat, rawCam, 0.0f, true, dt, smoothCam);
 			peakLatLag = std::max(peakLatLag, -lag.x);
 		}
-		Check(peakLatLag >= 0.26f && peakLatLag <= smoothCam.maxLateralLagM + 1e-4f,
-			"Smooth CameraSpring delivers GASP lateral parallax on cross-screen runs");
+		std::printf("  CameraSpring Smooth 4.25 m/s lateral sweep = %.1f cm\n", peakLatLag * 100.0f);
+		Check(peakLatLag >= 0.48f && peakLatLag <= smoothCam.maxLateralLagM + 1e-4f,
+			"Smooth FCriticalDamper delivers dramatic GASP lateral sweep on cross-screen runs");
 
 		// 6. Vertical jump takeoff & landing absorption + floor-clearance guard!
 		CameraSpringController csVert;
@@ -832,12 +852,13 @@ namespace
 		FeelProfile framingCustom{};
 		Check(ParseIniText(
 			"[General]\nPreset = Smooth\nCameraFraming = Far\nCameraFramingFov = false\nCameraFramingToggleKey = 0x7B\n"
-			"[Tuning]\nCameraFramingFovDeg = 82.0\nCameraFramingAimFovDeg = 68.0\n"
+			"[Tuning]\nCameraDampingFactor = 14.0\nCameraFramingFovDeg = 82.0\nCameraFramingAimFovDeg = 68.0\n"
 			"CameraFramingDistanceScale = 1.10\nCameraFramingShoulderScale = 0.85\nCameraFramingHeightBiasM = 0.08\n",
 			framingCustom), "ParseIniText accepts CameraFraming keys and [Tuning] overrides");
 		Check(framingCustom.cameraFraming.preset == CameraFramingPreset::kFar &&
 		      !framingCustom.cameraFraming.overrideFov &&
 		      framingCustom.framingToggleVk == 0x7B &&
+		      Near(framingCustom.camera.forwardDampingFactor, 14.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.worldFovDeg, 82.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.aimFovDeg, 68.0f, 1e-3f) &&
 		      Near(framingCustom.cameraFraming.armDistanceScale, 1.10f, 1e-3f) &&
@@ -906,23 +927,35 @@ namespace
 		      Near(medOut.aimFovBlendSec, 0.20f, 1e-3f),
 			"GASP Medium sets UE 5.8 80 deg 3P FOV and 70 deg / 0.20 s Aim FOV");
 
-		// 3. Starfield V-key Far 3P (isFarCamera=true, zoom=1.0) while in GASP Medium:
-		//    Counter-compensates Starfield's pitch-scaled 2.20 m zoom subtraction so effective rendered arm
-		//    equals exact UE 5.8 GASP Far (-3.00 m) even when looking upward (enginePitchRad = -0.30)!
+		// 3. Even when Starfield is in Far 3P (isFarCamera=true, zoom=1.0), explicit F11 presets ALWAYS
+		//    deliver exact UE 5.8 GASP distances (Medium=-2.20 m, Far=-3.00 m, Close=-1.65 m)
+		//    by counter-compensating Starfield's pitch-scaled 2.20 m zoom subtraction!
 		in.isFarCamera = true;
 		in.currentZoom = 1.0f;
 		in.enginePitchRad = -0.30f;
-		CameraFramingOutput far3pOut{};
+		CameraFramingOutput far3pMed{}, far3pFar{}, far3pClose{};
 		for (int i = 0; i < 60; ++i) {
-			far3pOut = fc.Step(in, cfg);
+			far3pMed = fc.Step(in, cfg);
 		}
 		const float engineSubY = CameraFramingController::ComputeEngineFarZoomSubtraction(
 			in.isFarCamera, in.currentZoom, in.farDistSettingM, in.pitchZoomScalar, in.enginePitchRad);
-		const float effectiveArmY = far3pOut.camY - engineSubY;
-		std::printf("  GASP Medium V-Far3P (pitch=-0.30): engineSubY=%.2f rawCamY=%.2f -> effArmY=%.2f m\n",
-			engineSubY, far3pOut.camY, effectiveArmY);
-		Check(Near(effectiveArmY, -3.00f, 0.02f) && Near(far3pOut.tgtZ, 1.50f, 0.02f),
-			"Starfield V-key Far 3P in GASP Medium maps cleanly to exact UE 5.8 Far_Freecam (-3.00 m, 1.50 m)");
+		const float effMedY = far3pMed.camY - engineSubY;
+
+		cfg.preset = CameraFramingPreset::kFar;
+		for (int i = 0; i < 60; ++i) far3pFar = fc.Step(in, cfg);
+		const float effFarY = far3pFar.camY - engineSubY;
+
+		cfg.preset = CameraFramingPreset::kClose;
+		for (int i = 0; i < 60; ++i) far3pClose = fc.Step(in, cfg);
+		const float effCloseY = far3pClose.camY - engineSubY;
+
+		cfg.preset = CameraFramingPreset::kMedium;
+		for (int i = 0; i < 60; ++i) (void)fc.Step(in, cfg);
+
+		std::printf("  GASP F11 in Starfield Far3P (pitch=-0.30): Close=%.2fm Medium=%.2fm Far=%.2fm\n",
+			effCloseY, effMedY, effFarY);
+		Check(Near(effCloseY, -1.65f, 0.02f) && Near(effMedY, -2.20f, 0.02f) && Near(effFarY, -3.00f, 0.02f),
+			"F11 presets deliver exact UE 5.8 Close (-1.65 m), Medium (-2.20 m), Far (-3.00 m) even in Starfield Far 3P");
 
 		// 4. Weapon Drawn Hip-Fire (Strafe) and ADS (Aim) transitions + follow damping scales!
 		in.isFarCamera = false;

@@ -5,16 +5,22 @@
 //
 // Operates strictly on world-space camera translation (leaving mouse yaw/pitch 100% crisp
 // and zero-lag!), with:
-//   - Independent Forward (asymmetric pull-back vs. approach), Lateral, and Vertical exponential
-//     damping with C2-continuous SoftClampKnee saturation (zero overshoot on sprint stops/180s).
+//   - Exact UE 5.8 analytical 2nd-order driven FCriticalDamper (from GameplayCameras CriticalDamper.cpp)
+//     on independent Forward (asymmetric pull-back vs. approach), Lateral, and Vertical camera axes:
+//       * Zero initial catch-up velocity on launch -> visible elastic pull-away when accelerating!
+//       * Real C1 momentum carry across 90-deg cuts, 180-deg pivots, and sprint stops -> sweeps
+//         dramatically across the frame and decelerates monotonically with ZERO overshoot!
+//       * Rotates damper (lag, velocity) state smoothly into live camera axes so fast mouse
+//         flicks never inject phantom ForcedMovement spikes.
+//       * High-knee C2 SoftClampKnee (72% pure 1:1 linear damper) protects walls & actor fade.
 //   - UE 5.8 GASP CameraRig_CollisionOffset asymmetric wall-collision ease-out: instant inward
 //     compliance (zero wall clipping) + critically-damped outward glide (Pull DampingFactor = 10)
 //     along Starfield's collision-verified arm segment, automatically skipped during mouse-wheel zoom.
-//   - Pitch-invariant 3D pivot-distance wall attenuation (full feel at Starfield's ~1.85 m close
-//     3P zoom and steep pitch angles; fades smoothly to 0 when walls squeeze camera in).
+//   - Pitch-invariant 3D pivot-distance wall attenuation (100% full feel at GASP Close 1.65 m and
+//     vanilla 1.62 m close 3P; fades smoothly to 0 when walls squeeze camera in).
 //   - Smooth UE 5.8 SmootherStep (quintic) crouch pull-in & vertical drop with stance-blip debounce,
 //     actor-fade headroom guard, and floor-clearance guard.
-//   - Smooth enable/disable fade (weapon draw, 1P, dialogue/seats, F6 OFF) and instant teleport reset.
+//   - Smooth enable/disable fade (1P, dialogue/seats, F6 OFF), Strafe/ADS follow scaling, and teleport reset.
 
 #include "Math/LocomotionMath.h"
 
@@ -35,16 +41,25 @@ namespace OSF::Locomotion::Movement
 	public:
 		struct Config
 		{
-			// Pivot follow damping (Responsive defaults; Smooth preset aligns with UE 5.8 GASP
-			// Medium/Far_Freecam DampenPositionCameraNode DampingFactor = 20 -> ~0.10 s tau).
-			float forwardHalfLifeSec = 0.036f;   // Smooth = 0.068 s (~0.098 s tau)
-			float lateralHalfLifeSec = 0.034f;   // Smooth = 0.066 s (~0.095 s tau)
-			float verticalHalfLifeSec = 0.044f;  // Smooth = 0.072 s (~0.104 s tau)
-			float maxForwardLagM = 0.30f;        // backward pull-back ceiling when moving away from camera (Smooth = 0.48 m)
-			float maxApproachLagM = 0.20f;       // approach ceiling when moving toward camera (Smooth = 0.28 m)
-			float maxLateralLagM = 0.22f;        // camera left/right parallax ceiling (Smooth = 0.36 m)
-			float maxVerticalLagM = 0.18f;       // jump/land/stair vertical absorption ceiling (Smooth = 0.34 m)
-			float softClampKneeRatio = 0.55f;    // exact 1:1 linear spring up to 55% of ceiling, C2 tanh above
+			// Exact UE 5.8 DampenPositionCameraNode FCriticalDamper angular frequency W0 (rad/s).
+			// Steady-state lag at speed v is exact 2*v / W0:
+			//   - Smooth (16/15/16): Jog 4.25 m/s -> 53 cm back / 57 cm lat; Sprint 6.35 m/s -> ~76 cm back
+			//     (calibrates UE 5.8 GASP W0=20 @ 5.0/7.0 m/s to Starfield's 4.25/6.35 m/s speeds!).
+			//   - Responsive (26/25/24): Jog -> 33 cm; Sprint -> ~48 cm (crisp elastic feel).
+			float forwardDampingFactor = 26.0f;  // Smooth = 16.0
+			float lateralDampingFactor = 25.0f;  // Smooth = 15.0
+			float verticalDampingFactor = 24.0f; // Smooth = 16.0
+
+			// Legacy half-life fields retained for telemetry/logging display (synced by FeelProfile / INI).
+			float forwardHalfLifeSec = 0.053f;   // Smooth = 0.087 s (~2*ln2 / 16)
+			float lateralHalfLifeSec = 0.055f;   // Smooth = 0.092 s (~2*ln2 / 15)
+			float verticalHalfLifeSec = 0.058f;  // Smooth = 0.087 s (~2*ln2 / 16)
+
+			float maxForwardLagM = 0.52f;        // backward pull-back ceiling when moving away from camera (Smooth = 0.78 m)
+			float maxApproachLagM = 0.28f;       // approach ceiling when moving toward camera (Smooth = 0.42 m)
+			float maxLateralLagM = 0.40f;        // camera left/right sweep ceiling (Smooth = 0.62 m)
+			float maxVerticalLagM = 0.30f;       // jump/land/stair vertical absorption ceiling (Smooth = 0.46 m)
+			float softClampKneeRatio = 0.72f;    // exact 1:1 linear FCriticalDamper up to 72% of ceiling, C2 tanh above
 
 			// Smooth UE 5.8 GASP CameraRig_CrouchOffset equivalent (SmootherStep blend on crouch).
 			bool  enableCrouchOffset = true;
@@ -65,19 +80,32 @@ namespace OSF::Locomotion::Movement
 			// Pitch-invariant 3D pivot wall-proximity & floor/fade safety guards.
 			float pivotHeightStandM = 1.45f;     // chest/shoulder orbit pivot height above feet when standing
 			float pivotHeightCrouchM = 1.05f;    // chest/shoulder orbit pivot height above feet when crouched
-			float wallFadeNearM = 1.05f;         // 3D pivot distance where follow lag fades to 0 (wall squeeze)
-			float wallFadeFarM = 1.65f;          // 3D pivot distance where follow lag reaches 100% (open 3P framing)
+			float wallFadeNearM = 1.02f;         // 3D pivot distance where follow lag fades to 0 (wall squeeze)
+			float wallFadeFarM = 1.55f;          // 3D pivot distance where follow lag reaches 100% (full feel at Close 1.65 m!)
 			float minSafeCamDistM = 1.15f;       // minimum 3D pivot clearance for approach/crouch pull-in (avoids actor fade)
 			float minFloorClearanceM = 0.38f;    // minimum camera height above feet for downward Z offsets
 			float teleportDistM = 2.5f;          // instant reset on fast-travel / cell change
 			float disableFadeHalfLifeSec = 0.06f;
 		};
 
+		// Exact conversion between 1st-order half-life and equivalent steady-state UE 5.8 FCriticalDamper W0:
+		//   2*v / W0 == v * halfLife / ln(2)  =>  W0 = 2*ln(2) / halfLife.
+		[[nodiscard]] static constexpr float HalfLifeToDampingFactor(float a_halfLifeSec) noexcept
+		{
+			return 1.38629436f / (a_halfLifeSec > 0.005f ? a_halfLifeSec : 0.005f);
+		}
+
+		[[nodiscard]] static constexpr float DampingFactorToHalfLife(float a_w0) noexcept
+		{
+			return 1.38629436f / (a_w0 > 1.0f ? a_w0 : 1.0f);
+		}
+
 		void Reset() noexcept
 		{
 			_initialized = false;
 			_wasActive = false;
-			_offX = _offY = _offZ = 0.0f;
+			_lagX = _lagY = _lagZ = 0.0f;
+			_velX = _velY = _velZ = 0.0f;
 			_prevPivot = {};
 			_lastOut = {};
 			_blendAlpha = 0.0f;
@@ -91,16 +119,13 @@ namespace OSF::Locomotion::Movement
 			_wallEaseActive = false;
 		}
 
-		// Steps zero-overshoot exponential camera pivot lag on `a_playerPos` in camera-local (right,
-		// forward, up) axes, UE 5.8 GASP Pull=10 wall-collision ease-out along Starfield's verified
+		// Steps exact UE 5.8 2nd-order FCriticalDamper camera pivot lag on `a_playerPos` in camera-local
+		// (right, forward, up) axes, UE 5.8 GASP Pull=10 wall-collision ease-out along Starfield's verified
 		// arm vector, and SmootherStep crouch framing offset, returning the world-space offset to add
 		// onto `a_rawCamPos`.
 		// `a_followScale` modulates follow lag smoothly across Freecam (1.0), Combat Strafe (0.67),
-		// Close Freecam (0.35), and ADS Aim (0.0) without disarming wall ease-out.
+		// Close Freecam (0.65), and ADS Aim (0.0) without disarming wall ease-out.
 		// `a_crouchScale` blends out post-collision crouch offset when pre-collision GASP framing owns crouch.
-		// Because SoftClampKnee applies strictly to the output (never mutating internal damper state)
-		// and there is no 2nd-order velocity term on follow lag, high-speed 6.35 m/s sprint stops &
-		// 180-deg reversals settle C1 monotonically with ZERO sawtooth clipping and ZERO overshoot.
 		[[nodiscard]] CameraVec3 ComputeLagOffset(
 			const CameraVec3& a_playerPos,
 			const CameraVec3& a_rawCamPos,
@@ -122,7 +147,8 @@ namespace OSF::Locomotion::Movement
 				const float idz = a_rawCamPos.z - initPivotZ;
 				const float initDist = std::sqrt(idx * idx + idy * idy + idz * idz);
 				_prevPivot = a_playerPos;
-				_offX = _offY = _offZ = 0.0f;
+				_lagX = _lagY = _lagZ = 0.0f;
+				_velX = _velY = _velZ = 0.0f;
 				_lastOut = {};
 				_blendAlpha = a_active ? 1.0f : 0.0f;
 				_followScaleSmooth = std::clamp(a_followScale, 0.0f, 1.0f);
@@ -154,7 +180,8 @@ namespace OSF::Locomotion::Movement
 				const float rdy = a_rawCamPos.y - a_playerPos.y;
 				const float rdz = a_rawCamPos.z - rstPivotZ;
 				const float rstDist = std::sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
-				_offX = _offY = _offZ = 0.0f;
+				_lagX = _lagY = _lagZ = 0.0f;
+				_velX = _velY = _velZ = 0.0f;
 				_lastOut = {};
 				_wasActive = a_active;
 				_debouncedCrouch = a_active && a_cfg.enableCrouchOffset && a_crouching;
@@ -167,7 +194,7 @@ namespace OSF::Locomotion::Movement
 				return {};
 			}
 
-			// Smoothly fade lag, wall ease-out & crouch offset out when disabled (drawing weapon, 1P, seats, F6 OFF).
+			// Smoothly fade lag, wall ease-out & crouch offset out when disabled (1P, seats, F6 OFF).
 			const float targetAlpha = a_active ? 1.0f : 0.0f;
 			_blendAlpha += (targetAlpha - _blendAlpha) * Math::ExpAlpha(dt, a_cfg.disableFadeHalfLifeSec, 0.02f);
 
@@ -177,7 +204,8 @@ namespace OSF::Locomotion::Movement
 				const float ody = a_rawCamPos.y - a_playerPos.y;
 				const float odz = a_rawCamPos.z - offPivotZ;
 				const float offDist = std::sqrt(odx * odx + ody * ody + odz * odz);
-				_offX = _offY = _offZ = 0.0f;
+				_lagX = _lagY = _lagZ = 0.0f;
+				_velX = _velY = _velZ = 0.0f;
 				_lastOut = {};
 				_blendAlpha = 0.0f;
 				_wasActive = false;
@@ -222,7 +250,7 @@ namespace OSF::Locomotion::Movement
 			//   - On inward wall push: snap immediately to camDist3D (0 wall clipping!).
 			//   - On outward wall release: glide smoothly back out via exact FCriticalDamper (Pull = 10)
 			//     along Starfield's verified [pivot -> rawCamPos] segment (guaranteed obstacle-free!).
-			//   - Re-entering active mode or scrolling mouse-wheel zoom bypasses false triggers cleanly.
+			//   - Re-entering active mode, scrolling zoom, or cycling framing bypasses false triggers cleanly.
 			const bool justActivated = a_active && !_wasActive;
 			_wasActive = a_active;
 			if (!a_cfg.enableWallEaseOut || !std::isfinite(camDist3D) || camDist3D <= 1e-3f || justActivated) {
@@ -302,36 +330,47 @@ namespace OSF::Locomotion::Movement
 				0.0f, 1.0f);
 			const float effScale = _blendAlpha * wallScale * _followScaleSmooth;
 
-			// Maintain lag offset = dampedPivot - rawPivot in world space:
-			// When player moves by dPivot, the damped pivot trails by -dPivot and decays exponentially to 0.
-			_offX -= dPivotX;
-			_offY -= dPivotY;
-			_offZ -= dPivotZ;
-
-			// Rotate offset into camera-local axes (Right = (cosY, -sinY), Forward = (sinY, cosY)).
+			// Exact UE 5.8 GameplayCameras FDampenPositionCameraNodeEvaluator + FCriticalDamper:
+			// Rotate persistent world-space lag vector (_lag = rawPivot - dampedPivot) and its
+			// derivative (_vel) + player displacement dPivot into camera-local (Right, Forward, Up)
+			// axes so mouse yaw rotation preserves physical momentum with ZERO phantom ForcedMovement spikes!
 			const float c = std::cos(a_camWorldYawRad);
 			const float s = std::sin(a_camWorldYawRad);
 
-			float locLat = 0.0f, locFwd = 0.0f;
-			Math::WorldDeltaToActorLocal(_offX, _offY, c, s, locLat, locFwd);
+			float xLat = 0.0f, xFwd = 0.0f;
+			float vLat = 0.0f, vFwd = 0.0f;
+			float dLat = 0.0f, dFwd = 0.0f;
+			Math::WorldDeltaToActorLocal(_lagX, _lagY, c, s, xLat, xFwd);
+			Math::WorldDeltaToActorLocal(_velX, _velY, c, s, vLat, vFwd);
+			Math::WorldDeltaToActorLocal(dPivotX, dPivotY, c, s, dLat, dFwd);
 
-			// Exact zero-overshoot exponential decay on each independent GASP camera axis.
-			locLat *= Math::ExpDecay(dt, a_cfg.lateralHalfLifeSec);
-			locFwd *= Math::ExpDecay(dt, a_cfg.forwardHalfLifeSec);
-			_offZ *= Math::ExpDecay(dt, a_cfg.verticalHalfLifeSec);
+			const float wFwd = std::max(2.0f, a_cfg.forwardDampingFactor);
+			const float wLat = std::max(2.0f, a_cfg.lateralDampingFactor);
+			const float wVert = std::max(2.0f, a_cfg.verticalDampingFactor);
+
+			StepDrivenCriticalDamper(xLat, vLat, dLat, wLat, dt);
+			StepDrivenCriticalDamper(xFwd, vFwd, dFwd, wFwd, dt);
+			StepDrivenCriticalDamper(_lagZ, _velZ, dPivotZ, wVert, dt);
 
 			// Guard only against pathological wind-up far beyond steady-state sprint/fall lag.
 			const float maxFwdWindup = std::max(a_cfg.maxForwardLagM, a_cfg.maxApproachLagM) * 3.0f;
-			locLat = std::clamp(locLat, -a_cfg.maxLateralLagM * 3.0f, a_cfg.maxLateralLagM * 3.0f);
-			locFwd = std::clamp(locFwd, -maxFwdWindup, maxFwdWindup);
-			_offZ = std::clamp(_offZ, -a_cfg.maxVerticalLagM * 3.0f, a_cfg.maxVerticalLagM * 3.0f);
+			xLat = std::clamp(xLat, -a_cfg.maxLateralLagM * 3.0f, a_cfg.maxLateralLagM * 3.0f);
+			xFwd = std::clamp(xFwd, -maxFwdWindup, maxFwdWindup);
+			_lagZ = std::clamp(_lagZ, -a_cfg.maxVerticalLagM * 3.0f, a_cfg.maxVerticalLagM * 3.0f);
 
-			// Store un-clamped internal state in world space so steady-state sprint never hits sawtooth clipping.
-			_offX = locLat * c + locFwd * s;
-			_offY = -locLat * s + locFwd * c;
+			// Store un-clamped internal damper state in world space so steady-state sprint never hits sawtooth clipping.
+			_lagX = xLat * c + xFwd * s;
+			_lagY = -xLat * s + xFwd * c;
+			_velX = vLat * c + vFwd * s;
+			_velY = -vLat * s + vFwd * c;
+
+			// Convert UE lag (X0 = rawPivot - dampedPivot) to applied offset (dampedPivot - rawPivot = -X0).
+			const float locLat = -xLat;
+			const float locFwd = -xFwd;
+			const float locZ = -_lagZ;
 
 			// Apply C2-continuous SoftClampKnee strictly on the returned output offset so normal speeds
-			// track UE 5.8 GASP 1:1 while extremes saturate smoothly without clipping walls or fading the actor.
+			// track UE 5.8 FCriticalDamper 1:1 up to 72% of ceiling while extremes saturate smoothly.
 			const float knee = std::clamp(a_cfg.softClampKneeRatio, 0.0f, 0.90f);
 			const float approachHeadroom = std::max(0.0f, effArmDist - a_cfg.minSafeCamDistM);
 			const float effApproachMax = std::min(a_cfg.maxApproachLagM, approachHeadroom);
@@ -339,7 +378,7 @@ namespace OSF::Locomotion::Movement
 
 			const float outLat = Math::SoftClampKnee(locLat, a_cfg.maxLateralLagM * knee, a_cfg.maxLateralLagM) * effScale;
 			const float outFwdLag = Math::SoftClampKnee(locFwd, fwdLimit * knee, fwdLimit) * effScale;
-			const float outZLag = Math::SoftClampKnee(_offZ, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
+			const float outZLag = Math::SoftClampKnee(locZ, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
 
 			// Smooth GASP crouch offset (closer along horizontal camera forward, gently lower in Z).
 			// Scaled by a_crouchScale so pre-collision GASP framing can own crouch cleanly with zero double-offset.
@@ -376,7 +415,7 @@ namespace OSF::Locomotion::Movement
 
 		[[nodiscard]] float OffsetMagnitudeM() const noexcept
 		{
-			return std::sqrt(_offX * _offX + _offY * _offY + _offZ * _offZ);
+			return std::sqrt(_lagX * _lagX + _lagY * _lagY + _lagZ * _lagZ);
 		}
 
 		[[nodiscard]] float CrouchWeight() const noexcept
@@ -395,9 +434,34 @@ namespace OSF::Locomotion::Movement
 		}
 
 	private:
+		// Exact analytical UE 5.8 GameplayCameras FCriticalDamper::InternalUpdate (CriticalDamper.cpp):
+		// Solves the driven non-homogeneous critically damped ODE:
+		//   x'' + 2*w0*x' + w0^2*x = -w0^2 * Dv * t,  where Dv = ForcedMovement / dt.
+		// Steady-state lag behind constant speed v is exact P0 = 2*v / w0 with x' = -v,
+		// and stopping to Dv = 0 settles strictly monotonically with ZERO overshoot!
+		static void StepDrivenCriticalDamper(
+			float& a_x0, float& a_v0, float a_forcedMovement, float a_w0, float a_dt) noexcept
+		{
+			const float dv = (a_forcedMovement != 0.0f) ? (a_forcedMovement / a_dt) : 0.0f;
+			const float p0 = 2.0f * dv / a_w0;
+			const float p1 = -dv;
+			const float expW0Dt = std::exp(-a_w0 * a_dt);
+			const float A = a_x0 - p0;
+			const float B = a_v0 + a_w0 * A - p1;
+			const float xt = (A + B * a_dt) * expW0Dt + p0 + p1 * a_dt;
+			const float vt = (-a_w0 * A + B - a_w0 * B * a_dt) * expW0Dt + p1;
+			a_x0 = xt + a_forcedMovement;
+			a_v0 = vt;
+			if (std::abs(a_x0) <= 1e-5f && std::abs(a_v0) <= 1e-5f) {
+				a_x0 = 0.0f;
+				a_v0 = 0.0f;
+			}
+		}
+
 		bool       _initialized = false;
 		bool       _wasActive = false;
-		float      _offX = 0.0f, _offY = 0.0f, _offZ = 0.0f;
+		float      _lagX = 0.0f, _lagY = 0.0f, _lagZ = 0.0f;  // UE X0 = rawPivot - dampedPivot (world space)
+		float      _velX = 0.0f, _velY = 0.0f, _velZ = 0.0f;  // UE X0Derivative (world space)
 		CameraVec3 _prevPivot{};
 		CameraVec3 _lastOut{};
 		float      _blendAlpha = 0.0f;
