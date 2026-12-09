@@ -2,7 +2,8 @@
 
 // Engine-free GASP contact-edge footstep detector & Starfield FSTP tag bridge (Phase 2/B4).
 // Converts UE 5.8 baked contact_l / contact_r curves into crisp, double-step-free native
-// Starfield footstep graph events ("FootLeft", "FootRight", "FootSprintLeft/Right", "FootSneakLeft/Right").
+// Starfield footstep graph events ("FootLeft", "FootRight", "FootSprintLeft", "FootSprintRight")
+// matching Starfield's FSTDefaultFootstepSet buckets.
 
 #include <algorithm>
 #include <cctype>
@@ -33,7 +34,6 @@ namespace OSF::Locomotion::Audio
 			float anyFootCooldownSec = 0.09f;    // minimum L<->R spacing (allows Stop double-plants, blocks 1-frame glitches)
 			float minLoopSpeedMps = 0.18f;       // minimum speed for steady-loop steps
 			float minActionSpeedMps = 0.08f;     // minimum speed for Start/Stop/Turn settle plants
-			float sprintSpeedMps = 4.95f;        // speed threshold promoting Run->Sprint transition steps to FootSprint*
 		};
 
 		void Reset() noexcept
@@ -95,16 +95,18 @@ namespace OSF::Locomotion::Audio
 		}
 
 		// Advances foot-contact edge detection by a_dt and returns the footstep kind to emit (if any).
-		//   a_isActionClip    : true for Start / Stop / Turn clips (allows lower-speed brake/pivot plants)
-		//   a_isIdleOrSpecial : true for Idle / Idle_Break / Stand<->Crouch (blocks stationary drift steps)
-		//   a_allowStationary : true for Stand_Turn / Crouch_Idle_Turn (emits both stepping foot plants at 0.0 m/s)
+		//   a_isSneaking        : native Actor::IsSneaking (BGSImpactManager bucket 3 -> FootLeft/FootRight)
+		//   a_isNativeSprinting : native ActorState::IsSprinting (actor+0xF8 bit 8; BGSImpactManager bucket 2 -> FootSprint*)
+		//   a_isActionClip      : true for Start / Stop / Turn clips (allows lower-speed brake/pivot plants)
+		//   a_isIdleOrSpecial   : true for Idle / Idle_Break / Stand<->Crouch (blocks stationary drift steps)
+		//   a_allowStationary   : true for Stand_Turn / Crouch_Idle_Turn (emits both stepping foot plants at 0.0 m/s)
 		[[nodiscard]] FootstepKind Update(
 			float         a_contactL,
 			float         a_contactR,
 			float         a_actualSpeedXY,
 			float         a_dt,
 			bool          a_isSneaking,
-			bool          a_isSprintClip,
+			bool          a_isNativeSprinting,
 			bool          a_isActionClip = false,
 			bool          a_isIdleOrSpecial = false,
 			const Config& a_cfg = {},
@@ -201,11 +203,13 @@ namespace OSF::Locomotion::Audio
 			_sinceAnyStrike = 0.0f;
 			_lastFootLeft = emitLeft;
 
-			const bool useSprint = !a_isSneaking && (a_isSprintClip || a_actualSpeedXY >= a_cfg.sprintSpeedMps);
-			if (a_isSneaking) {
-				return emitLeft ? FootstepKind::kSneakLeft : FootstepKind::kSneakRight;
-			}
-			if (useSprint) {
+			// Mirror Starfield's BGSImpactManager::ProcessEvent (1.16.244.0 @ 0x141873e94..0x141873f90)
+			// bucket selection order on FSTDefaultFootstepSet / FSTBarefootFootstepSet:
+			//   - Bucket 3 (Sneak) uses "FootLeft" / "FootRight" (NOT "FootSneakLeft/Right", which are
+			//     only on NPCBipedA creature sets and match zero entries on human footstep sets).
+			//   - Bucket 2 (Sprint, ActorState::IsSprinting bit 8) uses ONLY "FootSprintLeft/Right".
+			//   - Buckets 0/1 (Walk/Run) use "FootLeft" / "FootRight".
+			if (!a_isSneaking && a_isNativeSprinting) {
 				return emitLeft ? FootstepKind::kSprintLeft : FootstepKind::kSprintRight;
 			}
 			return emitLeft ? FootstepKind::kLeft : FootstepKind::kRight;

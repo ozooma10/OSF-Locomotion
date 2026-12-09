@@ -1305,11 +1305,7 @@ namespace
 							const float cR = m0.contactR + (m1.contactR - m0.contactR) * frac;
 							const auto k = fc.Update(cL, cR, a_speed, dt60, a_sneak, a_sprint, false, a_idleSpecial);
 							if (k == FootstepKind::kNone) continue;
-							if (a_sneak) {
-								if (k == FootstepKind::kSneakLeft) ++a_outL;
-								else if (k == FootstepKind::kSneakRight) ++a_outR;
-								else ++a_outWrongKind;
-							} else if (a_sprint) {
+							if (!a_sneak && a_sprint) {
 								if (k == FootstepKind::kSprintLeft) ++a_outL;
 								else if (k == FootstepKind::kSprintRight) ++a_outR;
 								else ++a_outWrongKind;
@@ -1340,7 +1336,28 @@ namespace
 				int cL = 0, cR = 0, cW = 0;
 				countClipSteps("M_Relaxed_Crouch_Loop_F", 2.00f, true, false, false, cL, cR, cW);
 				Check(cL >= 3 && cR >= 3 && std::abs(cL - cR) <= 1 && cW == 0,
-					"Crouch_Loop_F emits balanced alternating FootSneakLeft/FootSneakRight strikes");
+					"Crouch_Loop_F emits balanced alternating FootLeft/FootRight (matching FSTDefaultFootstepSet Sneak bucket)");
+
+				// 12c-bis. Native Starfield bucket alignment:
+				//   - High-speed non-sprint (e.g. SpeedMult/Amp jog > 4.95 m/s) MUST emit FootLeft/FootRight.
+				//   - Low-speed native sprint (e.g. sprint ramp-up / curve < 4.95 m/s) MUST emit FootSprintLeft/Right.
+				//   - Sneak takes precedence over sprint and MUST emit FootLeft/FootRight.
+				{
+					FootstepController fcAmpJog;
+					(void)fcAmpJog.Update(0.0f, 1.0f, 5.80f, dt60, false, false);
+					Check(fcAmpJog.Update(1.0f, 0.0f, 5.80f, dt60, false, false) == FootstepKind::kLeft,
+						"High-speed non-sprint (5.8 m/s, isSprinting=false) emits FootLeft (Run bucket)");
+
+					FootstepController fcSprintStart;
+					(void)fcSprintStart.Update(0.0f, 1.0f, 3.20f, dt60, false, true);
+					Check(fcSprintStart.Update(1.0f, 0.0f, 3.20f, dt60, false, true) == FootstepKind::kSprintLeft,
+						"Low-speed native sprint (3.2 m/s, isSprinting=true) emits FootSprintLeft (Sprint bucket)");
+
+					FootstepController fcSneakWins;
+					(void)fcSneakWins.Update(0.0f, 1.0f, 5.50f, dt60, true, true);
+					Check(fcSneakWins.Update(1.0f, 0.0f, 5.50f, dt60, true, true) == FootstepKind::kLeft,
+						"Sneak takes precedence over sprint and emits FootLeft (Sneak bucket)");
+				}
 
 				// 12d. Stationary Stand_Turn (0.0 m/s) emits both L & R stepping foot plants when allowStationary=true!
 				{

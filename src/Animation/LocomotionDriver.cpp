@@ -2591,15 +2591,13 @@ namespace OSF::Locomotion::Animation
 				return Audio::FootstepKind::kNone;
 			}
 			if (footAudio.IsEnabled() && a_ctx.player) {
-				const bool isSprintStep = (activeClip.gait == Matching::ClipGait::kSprint) ||
-				                          (activeClip.isJump && activeClip.jumpTargetGait == 3u);
 				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn ||
 				                          activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn || a_airStep.isLandingPose;
 				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
 				return footstepCtrl.Update(
 					a_sampled.contactL, a_sampled.contactR, a_query.actualSpeedXY, a_dt,
-					a_ctx.isSneaking, isSprintStep, isActionStep, isIdleSpecial,
+					a_ctx.isSneaking, a_ctx.isSprinting, isActionStep, isIdleSpecial,
 					{}, /*a_allowStationary=*/activeClip.isStandTurn || activeClip.isMicroStep);
 			}
 			return Audio::FootstepKind::kNone;
