@@ -1,6 +1,7 @@
 #include "Animation/LocomotionDriver.h"
 
 #include "OSF/LocomotionAPI.h"
+#include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
 #include "Animation/BlendStack.h"
 #include "Animation/ClipLoader.h"
@@ -229,6 +230,7 @@ namespace OSF::Locomotion::Animation
 		OffsetRootBoneController       offsetRoot;
 		AdditiveLeanLibrary            leanLib;
 		AdditiveLeanAndLookController  leanAndLook;
+		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
 		FootLockController             footLock;
 		Audio::FootstepController      footstepCtrl;
@@ -237,6 +239,7 @@ namespace OSF::Locomotion::Animation
 		SpineChainIndices              spineChain{};
 		WaistBridgeIndices             waistBridge{};
 		UpperBodyChainIndices          upperBodyChain{};
+		AerialBodyChainIndices         aerialChain{};
 		ArmClearanceChainIndices       armClearanceChain{};
 		RigBinding                     binding;
 		DriveMode                      mode = DriveMode::kInactive;
@@ -583,6 +586,78 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		// Captures live rotations for the 8-bone aerial additive chain (COM -> C_Spine..C_Chest -> C_Neck..C_Head)
+		// from Starfield's live rig->local buffer, applies smooth additive banking/pitch/gaze, and writes ONLY
+		// those modified rotations back into rig->local + NiAVObject::local (leaving arms/legs/VFX/scale untouched).
+		void ApplyAdditiveAerialOverlayToLiveRig(
+			const RE::BGSModelNode*      a_model,
+			float*                       a_localBuf,
+			const AerialDynamicsOutput&  a_out,
+			bool                         a_yieldHeadNeck) noexcept
+		{
+			if (!a_model || !a_localBuf || !a_out.IsNonZero() || !aerialChain.HasSpine()) {
+				return;
+			}
+			const int n = holsteredBank.clips.NumJoints();
+			if (static_cast<int>(livePose.size()) != n) {
+				livePose.resize(static_cast<std::size_t>(n));
+			}
+
+			auto isAerialAdditiveOzz = [&](std::uint16_t a_ozzIdx) noexcept -> bool {
+				const int idx = static_cast<int>(a_ozzIdx);
+				if (idx == aerialChain.com) return true;
+				for (int s : aerialChain.spine) {
+					if (s >= 0 && idx == s) return true;
+				}
+				if (!a_yieldHeadNeck) {
+					for (int h : aerialChain.head) {
+						if (h >= 0 && idx == h) return true;
+					}
+				}
+				return false;
+			};
+
+			// Read live Starfield rotations for the aerial chain.
+			for (const auto& b : binding.bones) {
+				if (!isAerialAdditiveOzz(b.ozzIndex) || b.rigIndex >= binding.rigBoneCount) {
+					continue;
+				}
+				const float* slot = a_localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
+				auto& dst = livePose[b.ozzIndex];
+				dst.pos[0] = slot[12];
+				dst.pos[1] = slot[13];
+				dst.pos[2] = slot[14];
+				RigMath::MatrixToUnitQuat(slot, dst.rot);
+			}
+
+			AerialBodyDynamicsController::ApplyToPose(
+				livePose, aerialChain, a_out,
+				/*a_combatLowerOnly=*/false,
+				a_yieldHeadNeck,
+				/*a_applyLegTrail=*/false,
+				/*a_applyAdditiveGaze=*/true);
+
+			// Stamp ONLY the modified aerial chain rotations back into rig->local and NiAVObject::local.
+			const std::uint32_t nodeCount = a_model->nodes.size();
+			for (const auto& b : binding.bones) {
+				if (!isAerialAdditiveOzz(b.ozzIndex) || b.rigIndex >= binding.rigBoneCount) {
+					continue;
+				}
+				const auto& src = livePose[b.ozzIndex];
+				float* slot = a_localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
+				RigMath::QuatToMatrix3x3(src.rot, slot);
+				slot[3] = 0.0f;
+				slot[7] = 0.0f;
+				slot[11] = 0.0f;
+				if (b.nodeIndex < nodeCount) {
+					if (auto* node = a_model->nodes[b.nodeIndex].node) {
+						float* nodeLocal = reinterpret_cast<float*>(&node->local);
+						std::memcpy(nodeLocal, slot, 12 * sizeof(float));
+					}
+				}
+			}
+		}
+
 		bool ComputeLiveFootFeatures(
 			const RE::BGSModelNode* a_model,
 			const FrameContext&     a_ctx,
@@ -795,14 +870,15 @@ namespace OSF::Locomotion::Animation
 		}
 
 		void HandleYieldAndRelease(
-			const RE::BGSModelNode*  a_modelNode,
-			float*                   a_localBuf,
-			const FrameContext&      a_ctx,
-			float                    a_dt,
-			AirborneYieldReason      a_airYieldReason,
-			Matching::QueryFeatures& a_query,
-			DriverStatus&            a_status) noexcept
+			const RE::BGSModelNode*   a_modelNode,
+			float*                    a_localBuf,
+			const FrameContext&       a_ctx,
+			float                     a_dt,
+			const AirborneStepResult& a_airStep,
+			Matching::QueryFeatures&  a_query,
+			DriverStatus&             a_status) noexcept
 		{
+			const AirborneYieldReason a_airYieldReason = a_airStep.yieldReason;
 			Movement::DirectionalController::GetSingleton().ClearRootMotionDrive();
 			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 			footstepCtrl.Reset();
@@ -865,13 +941,65 @@ namespace OSF::Locomotion::Animation
 			} else if (mode == DriveMode::kReleasing) {
 				CaptureLivePose(a_localBuf);
 			}
+			// Update continuous AerialBodyDynamics during yielded flight (Boostpack / Grav Dash / Glide / Zero-G)
+			// so holstered 3P flight gets smooth additive 3D banking, thrust-ignition kick & Zero-G climb/dive pitch
+			// while keeping Starfield's native thruster VFX, Zero-G hands, and Dr.p's Glide pose intact!
+			const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
+			const bool additiveFlightEligible =
+				a_status.enabled &&
+				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
+				!a_ctx.isFirstPerson &&
+				a_ctx.weaponState == 0 &&
+				!a_ctx.isSittingOrSleeping &&
+				!a_ctx.osfBlocksLocomotion &&
+				((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) == 0u);
+			AerialDynamicsMode yieldAirMode = AerialDynamicsMode::kOff;
+			if (additiveFlightEligible) {
+				switch (a_airYieldReason) {
+				case AirborneYieldReason::kBoostPack:
+				case AirborneYieldReason::kModdedJetpack:
+					yieldAirMode = AerialDynamicsMode::kBoost;
+					break;
+				case AirborneYieldReason::kGravDash:
+					yieldAirMode = AerialDynamicsMode::kGravDash;
+					break;
+				case AirborneYieldReason::kExternalGlide:
+					yieldAirMode = AerialDynamicsMode::kGlide;
+					break;
+				case AirborneYieldReason::kZeroG:
+					yieldAirMode = AerialDynamicsMode::kZeroG;
+					break;
+				default:
+					break;
+				}
+			}
+			AerialDynamicsInput airDynIn{};
+			airDynIn.mode = yieldAirMode;
+			airDynIn.dt = a_dt;
+			airDynIn.headingRad = a_ctx.headingRad;
+			airDynIn.cameraYawRad = a_ctx.cameraYawRad;
+			airDynIn.cameraPitchRad = a_ctx.cameraPitchRad;
+			airDynIn.velX = trajectory.SmoothedVelX();
+			airDynIn.velY = trajectory.SmoothedVelY();
+			airDynIn.velZ = a_airStep.verticalVelMps;
+			airDynIn.gravityScaleG = a_airStep.effectiveGravityG;
+			airDynIn.combatLowerOnly = false;
+			airDynIn.yieldHeadNeck = yieldHeadNeck;
+			airDynIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
+			const AerialDynamicsOutput airDynOut = aerialDynamics.Update(airDynIn);
+
 			if (mode == DriveMode::kReleasing) {
 				inertializer.Update(livePose, a_dt, displayedPose);
 				const bool stampUpper = (releaseBankMode != BankMode::kCombatLowerBody) &&
 				                        ((a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u);
-				const bool stampHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) == 0u;
+				const bool stampHeadNeck = !yieldHeadNeck;
 				if (!stampUpper) {
 					ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
+				} else if (additiveFlightEligible && airDynOut.IsNonZero()) {
+					AerialBodyDynamicsController::ApplyToPose(
+						displayedPose, aerialChain, airDynOut,
+						/*a_combatLowerOnly=*/false, yieldHeadNeck,
+						/*a_applyLegTrail=*/false, /*a_applyAdditiveGaze=*/true);
 				}
 				lastStampedUpperBody = stampUpper;
 				lastStampedHeadNeck = stampHeadNeck;
@@ -884,6 +1012,8 @@ namespace OSF::Locomotion::Animation
 				} else {
 					a_status.active = true;
 				}
+			} else if (additiveFlightEligible && airDynOut.IsNonZero()) {
+				ApplyAdditiveAerialOverlayToLiveRig(a_modelNode, a_localBuf, airDynOut, yieldHeadNeck);
 			}
 		}
 
@@ -1436,9 +1566,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			if (a_combatMode) {
-				dirCtrl.ClearRootMotionDrive();
-			} else if (a_airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
+			if (a_airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
 				// Standing / neutralized landing absorption: keep feet planted during the brief Land_Stand
 				// impact squat instead of accelerating across 0 m/s planted feet when WASD is held!
 				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kLandHold, 0.0f, false);
@@ -1790,6 +1918,35 @@ namespace OSF::Locomotion::Animation
 				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt);
 			}
 
+			// Stage 2b: AAA Mid-Air Velocity Banking, Aerodynamic Pitch & Secondary Trailing Leg Inertia
+			// (runs smoothly during GASP JumpStart / StepOff / FallLoop / PreLand and decays C1-continuously
+			// to 0 across touchdown so Foot-Lock IK locks feet solidly while the body levels out!).
+			{
+				const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
+				AerialDynamicsInput airDynIn{};
+				airDynIn.mode = a_airStep.isAirbornePose ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
+				airDynIn.dt = a_dt;
+				airDynIn.headingRad = a_combatMode ? a_ctx.headingRad : postVisualHeading;
+				airDynIn.cameraYawRad = a_ctx.cameraYawRad;
+				airDynIn.cameraPitchRad = a_ctx.cameraPitchRad;
+				airDynIn.velX = trajectory.SmoothedVelX();
+				airDynIn.velY = trajectory.SmoothedVelY();
+				airDynIn.velZ = a_airStep.verticalVelMps;
+				airDynIn.gravityScaleG = a_airStep.effectiveGravityG;
+				airDynIn.combatLowerOnly = a_combatMode;
+				airDynIn.yieldHeadNeck = yieldHeadNeck;
+				airDynIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
+				const AerialDynamicsOutput airDynOut = aerialDynamics.Update(airDynIn);
+				if (airDynOut.IsNonZero()) {
+					AerialBodyDynamicsController::ApplyToPose(
+						displayedPose, aerialChain, airDynOut,
+						/*a_combatLowerOnly=*/a_combatMode,
+						yieldHeadNeck,
+						/*a_applyLegTrail=*/a_airStep.isAirbornePose,
+						/*a_applyAdditiveGaze=*/false);
+				}
+			}
+
 			// Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield TerrainProbe.
 			// Active in BOTH Holstered Full-Body and Combat Lower-Body modes!
 			FootLockController::DebugState ikDbg{};
@@ -2105,6 +2262,14 @@ namespace OSF::Locomotion::Animation
 				findJoint("c_head"),
 			},
 		};
+		_impl->aerialChain = {
+			.com = _impl->upperBodyChain.com,
+			.hips = _impl->upperBodyChain.hips,
+			.spine = _impl->upperBodyChain.spine,
+			.head = _impl->upperBodyChain.head,
+			.lThigh = _impl->leftLegChain.thigh,
+			.rThigh = _impl->rightLegChain.thigh,
+		};
 		_impl->armClearanceChain = {
 			.com = findJoint("com"),
 			.spine = _impl->spineChain.spine,
@@ -2159,6 +2324,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		_impl->leanAndLook.Reset();
+		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 		_impl->footstepCtrl.Reset();
@@ -2314,6 +2480,7 @@ namespace OSF::Locomotion::Animation
 		std::scoped_lock l{ _impl->lock };
 		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 		dirCtrl.SetSmoothMoverAllowed(false);
+		dirCtrl.SetCombatSmoothMoverAllowed(false);
 		dirCtrl.SetNativeMovementOverride(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
@@ -2323,6 +2490,7 @@ namespace OSF::Locomotion::Animation
 		_impl->upperBodyRelease.Reset();
 		_impl->offsetRoot.Reset();
 		_impl->leanAndLook.Reset();
+		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
 		_impl->footLock.Reset();
 		_impl->footstepCtrl.Reset();
@@ -2384,6 +2552,7 @@ namespace OSF::Locomotion::Animation
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode)) {
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 				dirCtrl.SetSmoothMoverAllowed(false);
+				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
@@ -2597,6 +2766,7 @@ namespace OSF::Locomotion::Animation
 
 			const bool wantsActive = (targetBankMode != BankMode::kNone) && !airStep.shouldYieldToVanilla;
 			const bool holsteredActive = wantsActive && !combatMode;
+			const bool combatActive = wantsActive && combatMode;
 			const bool externalMoveYield = leaseYieldMovement || a_ctx.isGravDashing || a_ctx.isExternalGlide;
 
 			// Populate authoritative blackboard telemetry regardless of active/yielded state.
@@ -2622,11 +2792,12 @@ namespace OSF::Locomotion::Animation
 			}
 
 			dirCtrl.SetSneaking(a_ctx.isSneaking);
-			dirCtrl.SetNativeMovementOverride(!holsteredActive || airStep.isAirbornePose || airStep.shouldYieldToVanilla || externalMoveYield);
+			dirCtrl.SetNativeMovementOverride(!wantsActive || airStep.isAirbornePose || airStep.shouldYieldToVanilla || externalMoveYield);
 			dirCtrl.SetSmoothMoverAllowed(holsteredActive && !airStep.isAirbornePose && !externalMoveYield);
+			dirCtrl.SetCombatSmoothMoverAllowed(combatActive && !airStep.isAirbornePose && !externalMoveYield);
 
 			if (!wantsActive) {
-				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep.yieldReason, query, status);
+				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
 				status.bankMode = static_cast<std::uint8_t>(_impl->activeBankMode);
 				return status;
 			}
