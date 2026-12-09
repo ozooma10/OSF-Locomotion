@@ -2,136 +2,138 @@
   "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/dev/sdk/osf-settings.schema.json",
   "schemaVersion": 1,
   "title": "OSF Locomotion",
-  "description": "Native third-person motion-matched locomotion, Foot-Lock IK, and 360-degree directional exploration.",
+  "description": "Third-person movement, animations, and camera.",
   "version": "0.1.0",
   "groups": {
-    "Locomotion": [
+    "Movement": [
       {
         "key": "locomotion.feelPreset",
         "type": "enum",
-        "label": "Movement feel",
-        "hint": "Responsive prioritizes crisp starts, tight turns, and short stops so you do not overshoot terminals or doorways. Weighted uses full UE5 GASP inertia and longer settling stops.",
+        "label": "Feel",
+        "hint": "Responsive has quick starts, tight turns, and short stops. Weighted adds inertia and longer stops.",
         "default": "responsive",
         "options": {
-          "responsive": "Responsive (Default)",
-          "smooth": "Weighted (UE5 GASP)"
+          "responsive": "Responsive",
+          "smooth": "Weighted"
         }
       },
       {
         "key": "locomotion.directionalMode",
         "type": "enum",
-        "label": "360-degree exploration movement",
-        "hint": "Character faces direction of travel while weapon is holstered. Auto yields cleanly if Stride (DyMC.dll) is installed.",
+        "label": "360 movement",
+        "hint": "Your character faces the way they move while the weapon is holstered. Auto turns this off when Stride is installed.",
         "default": "auto",
         "options": {
-          "auto": "Auto (Yield to Stride)",
-          "on": "Always On",
-          "off": "Off (Vanilla / External)"
+          "auto": "Auto",
+          "on": "On",
+          "off": "Off"
         }
-      },
-      {
-        "key": "locomotion.motionMatching",
-        "type": "bool",
-        "label": "Motion-matched animations",
-        "hint": "Drives third-person starts, turns, stops, slopes, and Foot-Lock IK. Turn off to compare 360-degree movement with vanilla animations.",
-        "default": true
-      },
-      {
-        "key": "locomotion.combatLocomotion",
-        "type": "bool",
-        "label": "Weapon-drawn lower-body locomotion",
-        "hint": "Uses aim-facing 8-way strafe legs under native upper-body aiming and recoil. Turn off to use vanilla animations whenever a weapon is drawn.",
-        "default": true
-      },
-      {
-        "key": "locomotion.scaleWithNativeSpeed",
-        "type": "bool",
-        "label": "Scale with game speed modifiers",
-        "hint": "Scales holstered walk, jog, and sprint speeds with Starfield's live SpeedMult (Amp, perks, debuffs, and encumbrance).",
-        "default": true
       },
       {
         "key": "locomotion.walkSpeedMps",
         "type": "float",
-        "label": "Walking pace (m/s)",
-        "hint": "Base holstered walking speed and gamepad walk ceiling. 1.70 m/s closely matches NPC walking pace.",
+        "label": "Walk speed (m/s)",
+        "hint": "Holstered walk speed. 1.70 matches NPC walking pace.",
         "default": 1.70,
         "min": 1.10,
         "max": 2.60,
         "step": 0.05
       },
       {
+        "key": "locomotion.scaleWithNativeSpeed",
+        "type": "bool",
+        "label": "Game speed effects",
+        "hint": "Amp, perks, debuffs, and encumbrance change your holstered walk, jog, and sprint speed.",
+        "default": true
+      },
+      {
+        "key": "locomotion.scannerCameraFacing",
+        "type": "bool",
+        "label": "Scanner faces camera",
+        "hint": "Your character faces where the camera points while the Hand Scanner is open.",
+        "default": false
+      }
+    ],
+    "Animation": [
+      {
+        "key": "locomotion.motionMatching",
+        "type": "bool",
+        "label": "Motion matching",
+        "hint": "New start, turn, stop, and slope animations with foot planting. Off uses vanilla animations.",
+        "default": true
+      },
+      {
+        "key": "locomotion.combatLocomotion",
+        "type": "bool",
+        "label": "Weapon-drawn movement",
+        "hint": "New leg animations while a weapon is drawn. Aiming and recoil stay vanilla. Off uses vanilla animations.",
+        "default": true
+      },
+      {
         "key": "locomotion.armCarriageDeg",
         "type": "float",
-        "label": "Arm carriage spread (deg)",
-        "hint": "Adjust how close or wide arms hang at the sides while holstered. Negative values tuck arms closer for slimmer builds; positive values widen for broad builds. Spacesuit clearance adds automatically.",
+        "label": "Arm spread (deg)",
+        "hint": "How far the arms hang from the body while holstered. Lower for slim builds, higher for broad ones. Spacesuit clearance is added automatically.",
         "default": 0.0,
         "min": -6.0,
         "max": 6.0,
         "step": 0.5
       },
       {
-        "key": "locomotion.scannerCameraFacing",
-        "type": "bool",
-        "label": "Face camera in Hand Scanner",
-        "hint": "Switch to camera-facing movement while the Hand Scanner is open. Camera lag and curve roll always yield during scanning.",
-        "default": false
-      },
-      {
         "key": "audio.footstepBridge",
         "type": "bool",
-        "label": "Synced footstep audio",
-        "hint": "Triggers Starfield's native surface footsteps on motion-matched foot plants and suppresses desynced vanilla graph steps.",
+        "label": "Synced footsteps",
+        "hint": "Footstep sounds follow the new animations' foot plants.",
         "default": true
       }
     ],
-    "Camera (Opt-In)": [
+    "Camera": [
       {
         "key": "camera.follow",
         "type": "bool",
-        "label": "Elastic camera follow",
-        "hint": "Subtle UE5-style camera follow lag during exploration (zero mouse-orbit lag, disabled in ADS and Hand Scanner). Keep off if using another camera mod.",
+        "label": "Camera lag",
+        "hint": "The camera trails slightly behind as you move. Leave off if you use another camera mod.",
         "default": false
       },
       {
         "key": "camera.crouchOffset",
         "type": "bool",
-        "label": "Smooth crouch drop",
-        "hint": "Gently lowers and pulls in the camera when crouching.",
+        "label": "Crouch drop",
+        "hint": "Lowers and pulls in the camera when you crouch. Needs Camera lag or a Framing preset.",
         "default": false
       },
       {
         "key": "camera.wallEaseOut",
         "type": "bool",
-        "label": "Smooth wall collision pull-out",
-        "hint": "Instant inward compliance near walls with smooth damped ease-out after clearing doorways.",
+        "label": "Wall ease-out",
+        "hint": "The camera eases back out after walls and doorways instead of snapping.",
         "default": false
       },
       {
         "key": "camera.framing",
         "type": "enum",
-        "label": "Third-person camera framing",
-        "hint": "Optional GASP boom-arm framing presets that preserve Starfield's native wall collision.",
+        "label": "Framing",
+        "hint": "Camera distance and shoulder position. Off keeps vanilla.",
         "default": "off",
         "options": {
-          "off": "Off (Vanilla)",
+          "off": "Off",
           "close": "Close",
-          "medium": "Medium (GASP)",
+          "medium": "Medium",
           "far": "Far"
         }
       },
       {
         "key": "camera.framingFov",
         "type": "bool",
-        "label": "Override third-person FOV",
-        "hint": "Apply GASP 80-degree exploration and 70-degree aim FOV when camera framing is enabled.",
+        "label": "Framing FOV",
+        "hint": "Uses 80 FOV, 70 when aiming. Needs a Framing preset.",
         "default": false
       },
       {
         "key": "camera.dynamicFraming",
         "type": "bool",
-        "label": "Dynamic framing choreography",
-        "hint": "Walk pull-in, sprint pull-back, pitch framing curve, and corridor shoulder tuck when camera framing is enabled.",
+        "label": "Dynamic framing",
+        "hint": "Framing shifts with speed, camera pitch, and tight spaces. Needs a Framing preset.",
         "default": false
       }
     ]
