@@ -493,6 +493,7 @@ namespace OSF::Locomotion::Animation
 				RigMath::MatrixToUnitQuat(slot, dst.rot);
 			};
 			readOne(waistBridge.com, binding.comRig);
+			readOne(waistBridge.hips, binding.hipsRig);
 			readOne(waistBridge.spine0, binding.spine0Rig);
 			readOne(waistBridge.spine1, binding.spine1Rig);
 		}
@@ -1077,16 +1078,26 @@ namespace OSF::Locomotion::Animation
 				const bool curIsStandTurn = curClipPtr && curClipPtr->isStandTurn;
 				const std::int32_t curStandTurnSettle = (curIsStandTurn && curClipPtr->standTurnSettleFrame > 0u)
 					? static_cast<std::int32_t>(curClipPtr->standTurnSettleFrame)
-					: 26;
+					: 22;
 				const bool standTurnSettled = a_combatMode && curIsStandTurn && (curLocalFrame >= curStandTurnSettle);
-				const bool wantStandTurn = a_combatMode && !hasMoveIntent && (a_query.actualSpeedXY < 0.30f) && !curIsStandTurn &&
-				                           ((std::abs(a_query.turnInPlaceDeltaCw) >= 0.72f) ||
-				                            (std::abs(a_query.headingYawRateCw) >= 1.50f));
+				const bool standTurnRevCancel = a_combatMode && curIsStandTurn && !hasMoveIntent &&
+				                                (std::abs(a_query.headingYawRateCw) >= 0.85f) &&
+				                                (curClipPtr->turnDir != 0) &&
+				                                (((a_query.headingYawRateCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
+				const bool curIsActiveStopSettle = a_combatMode && curClipPtr && curClipPtr->isStop && !hasMoveIntent &&
+				                                   (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafeStopSettleFrame(*curClipPtr)));
+				const bool wantStandTurn = a_combatMode && !hasMoveIntent && (a_query.actualSpeedXY < 0.30f) &&
+				                           !curIsStandTurn && !curIsActiveStopSettle &&
+				                           (std::abs(a_query.headingYawRateCw) >= 0.80f);
+				const bool curCommittedStrafePivot = a_combatMode && curClipPtr &&
+				                                     (curClipPtr->isPivot || curClipPtr->isBoxCut) && hasMoveIntent &&
+				                                     (curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafePivotExitFrame(*curClipPtr)));
 
 				forceImmediateSwitch =
 					entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
-					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || wantStandTurn ||
-					(!curCommittedTurn180 && (gaitChanged || reversalTriggered || strafeRevTriggered || strafeCut90Triggered)) ||
+					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnRevCancel || wantStandTurn ||
+					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
+					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
 					(isMovingRisingEdge && curIsIdleOrStand) ||
 					(inputMoveChanged && (curIsIdleOrStand || (effectiveReversal && !curCommittedTurn180)));
 				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= (a_combatMode ? 0.10 : 0.18));
@@ -1144,7 +1155,9 @@ namespace OSF::Locomotion::Animation
 						} else if (nextClip.isPivot || nextClip.isBoxCut) {
 							blendDur = 0.14f;
 						} else if (nextClip.isStandTurn) {
-							blendDur = 0.16f;
+							blendDur = 0.18f;
+						} else if (curIsStandTurn && nextClip.gait == Matching::ClipGait::kIdle) {
+							blendDur = 0.22f;
 						} else if (nextClip.isTurn && nextClip.isTurn180) {
 							blendDur = 0.17f;
 						} else if (nextClip.isStop || nextClip.isTurn) {
@@ -1160,19 +1173,23 @@ namespace OSF::Locomotion::Animation
 						}
 						const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
 						const float minPlayRate = a_combatMode ? 0.65f : 0.72f;
-						const float initRate = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isStandTurn)
-							? 1.0f
-							: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, entryMf.rootSpeedXY, minPlayRate);
+						const float initRate = nextClip.isStandTurn
+							? std::clamp(std::abs(a_query.headingYawRateCw) / 2.20f, 0.90f, 1.45f)
+							: ((nextClip.isTurn && nextClip.isTurn180)
+								? 1.0f
+								: Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, entryMf.rootSpeedXY, minPlayRate));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
+						OrientationWarper::Config initOrientCfg{};
+						if (a_combatMode) initOrientCfg.maxWarpRad = 0.26f;
 						const float initOrientWarpCw = entering
 							? 0.0f
 							: OrientationWarper::ComputeTargetWarpCw(
 								trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
 								a_preVisualHeading,
 								entryMf.trajPosXY[1][0], entryMf.trajPosXY[1][1],
-								initOrientWeight);
+								initOrientWeight, initOrientCfg);
 						playRate = initRate;
 						blendStack.PushClip(
 							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
@@ -1327,7 +1344,7 @@ namespace OSF::Locomotion::Animation
 					}
 					slotSmoothHalfLife = 0.050f;
 				} else if (sc.isStandTurn) {
-					slotTargetRate = 1.0f;
+					slotTargetRate = std::clamp(std::abs(a_query.headingYawRateCw) / 2.20f, 0.90f, 1.45f);
 					slotSmoothHalfLife = 0.060f;
 				} else if (useTurnRate) {
 					slotTargetRate = a_out.turnMatch.playRate;
@@ -1384,46 +1401,14 @@ namespace OSF::Locomotion::Animation
 			// 6b. Update OffsetRootBone rotation angle first so per-slot OrientationWarping runs BEFORE
 			//     ozz::BlendingJob using each slot's own `enable_warping` curve & authored displacement
 			//     (Z-axis COM yaw commutes identically with OffsetRootBone::ApplyToPose applied post-blend).
-			if (entering) {
+			if (a_combatMode || entering) {
+				// In Starfield Combat mode, the engine natively holds actor heading H fixed for the first
+				// ~70 deg of AimOffset before rotating H. Keeping OffsetRootBone at 0 deg prevents stacking
+				// extra COM lag on top of Starfield's already-twisted upper body!
 				offsetRoot.Reset();
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				a_out.offsetRootCw = 0.0f;
-			} else if (a_combatMode) {
-				const bool stationaryGrounded = !hasMoveInput && (a_query.actualSpeedXY < 0.30f) && !a_airStep.ownsPose;
-				if (stationaryGrounded) {
-					// UE 5.8 Strafe Turn-In-Place OffsetRootBone (Accumulate):
-					// - While Idle: hold feet glued in world space (near-zero decay) while camera/upper body
-					//   rotate up to ~65 deg (ApplyUpperBodyPreservation keeps weapon dead-locked to crosshair!).
-					// - During Stand_Turn / Crouch_Idle_Turn: integrate authored rootYawRate so legs step cleanly
-					//   back to 0 deg offset in exact lockstep with the clip's stepping feet!
-					auto orbTurnCfg = a_feelCfg.offsetRoot;
-					orbTurnCfg.maxOffsetTurnRad = activeClip.isStandTurn ? 1.85f : 1.15f;
-					orbTurnCfg.accumulateHalfLifeSec = activeClip.isStandTurn ? 0.35f : 60.0f;
-					a_out.offsetRootCw = offsetRoot.Update(
-						a_ctx.headingRad,
-						activeClip.isStandTurn ? a_out.effectiveYawRateCcw : 0.0f,
-						1.0f,
-						OffsetRootMode::kAccumulate,
-						/*a_allowWideLimit=*/true,
-						a_dt,
-						orbTurnCfg,
-						/*a_isIdleOrStopping=*/false);
-				} else {
-					// Moving / starting / stopping / airborne in Combat: briskly bleed any residual
-					// Turn-In-Place yaw offset back to 0 deg so strafe facing aligns with capsule cleanly.
-					auto moveCfg = a_feelCfg.offsetRoot;
-					moveCfg.idleHalfLifeSec = 0.075f;
-					a_out.offsetRootCw = offsetRoot.Update(
-						a_ctx.headingRad,
-						0.0f,
-						1.0f,
-						OffsetRootMode::kInterpolate,
-						false,
-						a_dt,
-						moveCfg,
-						/*a_isIdleOrStopping=*/true);
-				}
 			} else if (a_airStep.isAirbornePose) {
 				a_out.offsetRootCw = offsetRoot.Update(
 					a_ctx.headingRad,
@@ -1454,6 +1439,8 @@ namespace OSF::Locomotion::Animation
 			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 
 			const int numJoints = clips.NumJoints();
+			OrientationWarper::Config slotOrientCfg{};
+			if (a_combatMode) slotOrientCfg.maxWarpRad = 0.26f;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotFeat[slotIdx].sampled) continue;
 				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
@@ -1465,7 +1452,7 @@ namespace OSF::Locomotion::Animation
 					trajVx, trajVy,
 					a_out.postVisualHeading,
 					slotFeat[slotIdx].dispX, slotFeat[slotIdx].dispY,
-					slotOrientWeight, a_dt);
+					slotOrientWeight, a_dt, slotOrientCfg);
 				if (std::abs(slotWarpCw) >= 1e-4f) {
 					ApplyOrientationWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw);
 				}
@@ -1684,7 +1671,10 @@ namespace OSF::Locomotion::Animation
 				           activeClip.gait == Matching::ClipGait::kStandTurn) {
 					ikCfg.maxStrideScale = 1.0f;
 				}
-				if (activeClip.isIdleBreak || activeClip.isStanceTransition) {
+				const bool turningInPlace = activeClip.isStandTurn ||
+				                            (!a_sampled.hasMoveInput && a_query.actualSpeedXY < 0.30f &&
+				                             std::abs(a_query.headingYawRateCw) >= 0.55f);
+				if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace) {
 					ikCfg.lockStrength = 0.0f;
 				} else if (a_airStep.isLandingPose) {
 					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
@@ -1955,6 +1945,7 @@ namespace OSF::Locomotion::Animation
 		};
 		_impl->waistBridge = {
 			.com = findJoint("com"),
+			.hips = findJoint("c_hips"),
 			.spine0 = findJoint("c_spine"),
 			.spine1 = findJoint("c_spine1"),
 		};
@@ -2317,14 +2308,11 @@ namespace OSF::Locomotion::Animation
 
 			Matching::QueryFeatures query{};
 			if (combatMode) {
-				const float combatOffsetYawCw = (_impl->mode == DriveMode::kActive)
-					? _impl->offsetRoot.VisualYawOffsetCw()
-					: 0.0f;
 				_impl->trajectory.UpdateHistoryStrafe(
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 					a_ctx.headingRad, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
-					a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, combatOffsetYawCw);
+					a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, 0.0f);
 			} else {
 				_impl->trajectory.UpdateHistory(
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,

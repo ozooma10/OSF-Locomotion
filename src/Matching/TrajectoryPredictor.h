@@ -653,15 +653,16 @@ namespace OSF::Locomotion::Matching
 			const bool strafeCut90 = isMoving && !strafeReversal && (_speedXY >= minCutSpd) &&
 			                         (velDot >= -0.50f && velDot <= 0.35f);
 
-			// UE 5.8 ShouldTurnInPlace delta: combine accumulated stationary OffsetRootBone lag
-			// (-a_offsetRootYawCw) with live camera angular velocity lookahead.
+			// Stationary Turn-In-Place delta: driven directly by Starfield's live capsule heading
+			// rotation rate (Starfield natively holds H fixed for the first ~70 deg of AimOffset
+			// before rotating H, so we track H's actual rotation without stacking OffsetRootBone lag!).
 			float turnInPlaceDeltaCw = 0.0f;
 			if (!isMoving && _speedXY < 0.30f) {
-				const float lagCatchupCw = -a_offsetRootYawCw;
-				const float rateLookaheadCw = _smoothedHeadingYawRateCw * 0.25f;
-				const bool sameSign = (lagCatchupCw * rateLookaheadCw >= 0.0f) || (std::abs(lagCatchupCw) < 0.20f);
-				turnInPlaceDeltaCw = sameSign ? (lagCatchupCw + rateLookaheadCw) : lagCatchupCw;
-				turnInPlaceDeltaCw = std::clamp(turnInPlaceDeltaCw, -Math::kPi + 0.05f, Math::kPi - 0.05f);
+				if (std::abs(_smoothedHeadingYawRateCw) >= 0.70f) {
+					turnInPlaceDeltaCw = std::clamp(_smoothedHeadingYawRateCw * 0.42f, -2.50f, 2.50f);
+				} else if (std::abs(a_offsetRootYawCw) >= 0.75f) {
+					turnInPlaceDeltaCw = std::clamp(-a_offsetRootYawCw, -2.50f, 2.50f);
+				}
 			}
 
 			_pendingStrafeRollout = {
@@ -728,13 +729,13 @@ namespace OSF::Locomotion::Matching
 
 			// 2. Stationary Turn-In-Place vs 8-way camera-facing strafe rollout.
 			const bool stationaryTurn = !p.isMoving && (_speedXY < 0.30f) &&
-			                            (std::abs(p.turnInPlaceDeltaCw) >= 0.55f || std::abs(p.headingYawRateCw) >= 0.65f);
+			                            (std::abs(p.headingYawRateCw) >= 0.75f || std::abs(p.turnInPlaceDeltaCw) >= 0.55f);
 			if (stationaryTurn) {
-				// Target total CW turn angle (calibrated to M_Neutral_Stand_Turn_{045,090,135,180}
-				// which complete ~90% of their rotation by t = +0.4s).
-				const float targetTurnCw = (std::abs(p.turnInPlaceDeltaCw) >= 0.65f)
+				// Target total CW turn angle proportional to Starfield's live capsule rotation rate
+				// (0.8..1.6 rad/s -> 045, 1.6..3.3 rad/s -> 090, 3.3..5.0 rad/s -> 135, >5.0 -> 180).
+				const float targetTurnCw = (std::abs(p.turnInPlaceDeltaCw) >= 0.30f)
 					? p.turnInPlaceDeltaCw
-					: std::clamp(p.headingYawRateCw * 0.55f, -Math::kPi + 0.05f, Math::kPi - 0.05f);
+					: std::clamp(p.headingYawRateCw * 0.42f, -2.50f, 2.50f);
 				for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 					const float t = kTrajOffsetsSec[s];
 					a_ioQuery.trajPosXY[s][0] = 0.0f;

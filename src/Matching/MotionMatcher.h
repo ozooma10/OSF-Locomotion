@@ -1014,8 +1014,8 @@ namespace OSF::Locomotion::Matching
 			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
 
 			// 1. Stationary Turn-In-Place (Stand_Turn / Crouch_Idle_Turn):
-			//    Triggered by accumulated OffsetRootBone lag (~42+ deg) OR fast camera spin,
-			//    and hands back smoothly to Idle right after both feet replant (standTurnSettleFrame).
+			//    Triggered when Starfield actively rotates the capsule heading (|headingYawRateCw| >= 0.80 rad/s),
+			//    commits to complete its full step through standTurnSettleFrame, then hands cleanly to Idle.
 			if (a_clip.isStandTurn) {
 				if (activelyMoving || a_q.actualSpeedXY >= 0.35f) {
 					return false;
@@ -1023,17 +1023,17 @@ namespace OSF::Locomotion::Matching
 				if (a_isCurrentClip) {
 					const std::uint32_t settleF = (a_clip.standTurnSettleFrame > 0u)
 						? static_cast<std::uint32_t>(a_clip.standTurnSettleFrame)
-						: 26u;
+						: 22u;
 					return a_curFrame < settleF;
 				}
-				const bool shouldTurn = (std::abs(a_q.turnInPlaceDeltaCw) >= 0.72f) ||
-				                        (std::abs(a_q.headingYawRateCw) >= 1.50f);
+				const bool shouldTurn = (std::abs(a_q.headingYawRateCw) >= 0.80f) ||
+				                        (std::abs(a_q.turnInPlaceDeltaCw) >= 0.72f);
 				if (!shouldTurn) {
 					return false;
 				}
-				const float turnRef = (std::abs(a_q.turnInPlaceDeltaCw) >= 0.30f)
-					? a_q.turnInPlaceDeltaCw
-					: a_q.headingYawRateCw;
+				const float turnRef = (std::abs(a_q.headingYawRateCw) >= 0.50f)
+					? a_q.headingYawRateCw
+					: a_q.turnInPlaceDeltaCw;
 				const std::int8_t wantDir = (turnRef > 0.0f) ? 1 : -1;
 				if (a_clip.turnDir != 0 && a_clip.turnDir != wantDir) {
 					return false;
@@ -1178,8 +1178,8 @@ namespace OSF::Locomotion::Matching
 
 			const bool activelyMoving = a_query.isMoving && (a_query.desiredSpeedXY > 0.30f);
 			const bool stationaryTurn = !activelyMoving && (a_query.actualSpeedXY < 0.30f) &&
-			                            (std::abs(a_query.turnInPlaceDeltaCw) >= 0.72f ||
-			                             std::abs(a_query.headingYawRateCw) >= 1.50f);
+			                            (std::abs(a_query.headingYawRateCw) >= 0.80f ||
+			                             std::abs(a_query.turnInPlaceDeltaCw) >= 0.72f);
 			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
 			const float qDispY = a_query.trajPosXY[3][1] - a_query.trajPosXY[2][1];
 
@@ -1281,6 +1281,17 @@ namespace OSF::Locomotion::Matching
 				curClipPtr && curClipPtr->isStop && !activelyMoving &&
 				(a_query.actualSpeedXY > 0.12f ||
 				 static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafeStopSettleFrame(*curClipPtr));
+			const std::uint32_t curStandTurnSettle = (curClipPtr && curClipPtr->isStandTurn)
+				? (curClipPtr->standTurnSettleFrame > 0u ? static_cast<std::uint32_t>(curClipPtr->standTurnSettleFrame) : 22u)
+				: 0u;
+			const bool currentIsActiveStandTurn =
+				curClipPtr && curClipPtr->isStandTurn && !activelyMoving &&
+				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < curStandTurnSettle;
+			const bool standTurnReversed =
+				currentIsActiveStandTurn &&
+				(std::abs(a_query.headingYawRateCw) >= 0.85f) &&
+				(curClipPtr->turnDir != 0) &&
+				(((a_query.headingYawRateCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
 			const bool currentIsActivePivot =
 				curClipPtr && (curClipPtr->isPivot || curClipPtr->isBoxCut) && activelyMoving &&
 				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafePivotExitFrame(*curClipPtr);
@@ -1320,7 +1331,14 @@ namespace OSF::Locomotion::Matching
 				    (clip.isStop || clip.gait == ClipGait::kIdle)) {
 					continue;
 				}
-				// Commit cleanly through an active strafe Pivot plant unless the player flips input away
+				// Commit cleanly through an active Stand_Turn / Crouch_Idle_Turn step through standTurnSettleFrame
+				// (prevents 6-frame Turn_135 <-> Turn_180 foot shuffling!). Releases immediately on WASD or reversal.
+				if (currentIsActiveStandTurn && !a_forceImmediateSwitch && !standTurnReversed &&
+				    static_cast<std::int32_t>(c) != a_currentClip &&
+				    currentGlobal != UINT32_MAX) {
+					continue;
+				}
+				// Commit cleanly through an active strafe Pivot/BoxCut plant unless the player flips input away
 				// from the pivot's exit direction (activePivotOpposesInput).
 				if (currentIsActivePivot && !a_forceImmediateSwitch && !activePivotOpposesInput &&
 				    static_cast<std::int32_t>(c) != a_currentClip &&

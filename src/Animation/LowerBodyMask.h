@@ -71,6 +71,7 @@ namespace OSF::Locomotion::Animation
 	struct WaistBridgeIndices
 	{
 		int com = -1;
+		int hips = -1;    // C_Hips (optional: gently feathers pure-Z pelvic strafe yaw into C_Spine)
 		int spine0 = -1;  // C_Spine
 		int spine1 = -1;  // C_Spine1
 
@@ -174,7 +175,9 @@ namespace OSF::Locomotion::Animation
 		Math::QuatNormalize(qSp1ActorVan);
 
 		// Feathered C_Spine target orientation: blends `feather` fraction toward rigid COM follow,
-		// then C_Spine1 absorbs the exact remainder so Q_com_gasp * qSp0New * qSp1New == Q_sp1_van.
+		// plus bounded pure-Z actor-space C_Hips yaw feathering (+-10 deg max) so diagonal strafe
+		// pelvis angles transition smoothly through the belt/waist without pinching skinning.
+		// C_Spine1 then absorbs the exact remainder so Q_com_gasp * qSp0New * qSp1New == Q_sp1_van!
 		float qSp0Follow[4];
 		Math::QuatMul(qComGasp, qSp0Van, qSp0Follow);
 		Math::QuatNormalize(qSp0Follow);
@@ -182,6 +185,44 @@ namespace OSF::Locomotion::Animation
 		float qSp0ActorTarget[4];
 		Math::QuatSlerp(qSp0ActorVan, qSp0Follow, feather, qSp0ActorTarget);
 		Math::QuatNormalize(qSp0ActorTarget);
+
+		if (a_waist.hips >= 0 && static_cast<std::size_t>(a_waist.hips) < n) {
+			const auto hipsIdx = static_cast<std::size_t>(a_waist.hips);
+			float qHipsVan[4]{
+				a_liveVanillaPose[hipsIdx].rot[0],
+				a_liveVanillaPose[hipsIdx].rot[1],
+				a_liveVanillaPose[hipsIdx].rot[2],
+				a_liveVanillaPose[hipsIdx].rot[3],
+			};
+			float qHipsGasp[4]{
+				a_ioDisplayedPose[hipsIdx].rot[0],
+				a_ioDisplayedPose[hipsIdx].rot[1],
+				a_ioDisplayedPose[hipsIdx].rot[2],
+				a_ioDisplayedPose[hipsIdx].rot[3],
+			};
+			Math::QuatNormalize(qHipsVan);
+			Math::QuatNormalize(qHipsGasp);
+			float qHipsActorVan[4], qHipsActorGasp[4], dqActor[4];
+			Math::QuatMul(qComVan, qHipsVan, qHipsActorVan);
+			Math::QuatMul(qComGasp, qHipsGasp, qHipsActorGasp);
+			const float invHipsActorVan[4]{
+				-qHipsActorVan[0], -qHipsActorVan[1], -qHipsActorVan[2], qHipsActorVan[3]
+			};
+			Math::QuatMul(qHipsActorGasp, invHipsActorVan, dqActor);
+			// Pure vertical-Z twist component in actor space (never injects pelvic pitch/roll into spine).
+			const float hipsYawDeltaZ = 2.0f * std::atan2(dqActor[2], (dqActor[3] >= 0.0f) ? dqActor[3] : -dqActor[3]);
+			const float signedTwistZ = (dqActor[3] >= 0.0f) ? hipsYawDeltaZ : -hipsYawDeltaZ;
+			const float featherYawZ = std::clamp(signedTwistZ * 0.22f, -0.18f, 0.18f);
+			if (std::abs(featherYawZ) > 1e-4f) {
+				float qTwist[4], qFeathered[4];
+				Math::QuatYawZ(featherYawZ, qTwist);
+				Math::QuatMul(qTwist, qSp0ActorTarget, qFeathered);
+				Math::QuatNormalize(qFeathered);
+				for (int k = 0; k < 4; ++k) {
+					qSp0ActorTarget[k] = qFeathered[k];
+				}
+			}
+		}
 
 		float qSp0New[4];
 		Math::QuatMul(invComGasp, qSp0ActorTarget, qSp0New);

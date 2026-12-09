@@ -87,7 +87,7 @@ namespace
 	void TestLowerBodyAimPreservation()
 	{
 		constexpr std::size_t kJoints = 8;
-		const WaistBridgeIndices waist{ .com = 1, .spine0 = 2, .spine1 = 3 };
+		const WaistBridgeIndices waist{ .com = 1, .hips = 4, .spine0 = 2, .spine1 = 3 };
 
 		// Sweep arbitrary vanilla weapon-aim orientations & aggressive lower-body COM yaw/pitch/roll.
 		const float testComYaws[] = { -0.60f, -0.35f, 0.0f, 0.28f, 0.58f };
@@ -120,6 +120,10 @@ namespace
 					Math::QuatRollY(0.09f, qTmp);
 					Math::QuatMul(qvSp1, qTmp, live[3].rot);
 					Math::QuatNormalize(live[3].rot);
+
+					// Vanilla bladed hips vs diagonal GASP strafe hips (+45 deg yaw delta!).
+					Math::QuatYawZ(-0.15f, live[4].rot);
+					Math::QuatYawZ(+0.65f, disp[4].rot);
 
 					// GASP lower-body COM orientation (e.g., side strafe + OrientationWarping + crouch lean).
 					float qgY[4], qgP[4], qgR[4], qgYP[4];
@@ -156,7 +160,7 @@ namespace
 					}
 
 					// 2. Test 1-bone fallback mode (spine1 = -1).
-					const WaistBridgeIndices waist1{ .com = 1, .spine0 = 2, .spine1 = -1 };
+					const WaistBridgeIndices waist1{ .com = 1, .hips = 4, .spine0 = 2, .spine1 = -1 };
 					std::vector<Math::PoseJoint> disp1 = disp;
 					ApplyUpperBodyPreservation(disp1, live, waist1, 0.30f);
 					float qSp0Out1[4];
@@ -519,50 +523,63 @@ namespace
 				"Default Holstered PlayRate floor remains 0.72f");
 		}
 
-		// 9. Test UE 5.8 OffsetRootBone-Driven Stationary Turn-In-Place (Feet Glued -> Turn -> Replant Settle).
+		// 9. Test Stationary Turn-In-Place Commitment (Regression for locomotion_20261208_184449.csv 6f shuffle!).
 		{
-			OffsetRootBoneController orb;
-			orb.Reset();
-			orb.SyncCapsuleHeading(0.0f);
 			pred.Reset();
 			QueryFeatures q{};
 			constexpr float dt = 1.0f / 60.0f;
 			double t = 0.0;
 			float heading = 0.0f;
 
-			// Gently rotate camera +55 deg CW over 0.6s while standing still -> feet stay glued in world space!
-			auto idleTurnCfg = OffsetRootBoneController::Config{};
-			idleTurnCfg.maxOffsetTurnRad = 1.15f;
-			idleTurnCfg.accumulateHalfLifeSec = 60.0f;
-			for (int i = 0; i < 36; ++i) {
-				heading += (0.96f / 36.0f);  // +55 deg CW total
-				const float offCw = orb.Update(heading, 0.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, idleTurnCfg, false);
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, offCw);
+			// Spin left continuously at -3.2 rad/s (same rate as capture 184449) with periodic 80ms searches.
+			for (int i = 0; i < 10; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
+				heading += (-3.2f) * dt;
 				t += dt;
 			}
-			Check(orb.VisualYawOffsetCw() < -0.80f, "OffsetRootBone holds planted feet glued (offset < -46 deg) during gentle camera turn");
-			const auto rTurn = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
-			const auto& turnClip = db.clips[rTurn.clipIndex];
-			Check(turnClip.isStandTurn && !turnClip.isCrouch && turnClip.turnDir == +1,
-				"Accumulated OffsetRootBone lag triggers Stand_Turn_*_R");
+			const auto rInit = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
+			Check(db.clips[rInit.clipIndex].isStandTurn && db.clips[rInit.clipIndex].turnDir == -1,
+				"Continuous CCW spin enters Stand_Turn_*_L");
 
-			// Step through Stand_Turn clip integrating its authored rootYawRate into OffsetRootBone:
-			// offsetRootCw should unwind cleanly toward 0 deg in lockstep with the stepping feet!
-			auto execTurnCfg = OffsetRootBoneController::Config{};
-			execTurnCfg.maxOffsetTurnRad = 1.85f;
-			execTurnCfg.accumulateHalfLifeSec = 0.35f;
-			const float startLagAbs = std::abs(orb.VisualYawOffsetCw());
-			const std::uint32_t settleF = turnClip.standTurnSettleFrame;
-			for (std::uint32_t f = rTurn.localFrame; f < settleF; ++f) {
-				const float yawRateCcw = db.frames[turnClip.startFrameIndex + f].rootYawRate;
-				(void)orb.Update(heading, yawRateCcw, 1.0f, OffsetRootMode::kAccumulate, true, 1.0f / turnClip.fps, execTurnCfg, false);
+			std::int32_t curC = rInit.clipIndex;
+			float curF = static_cast<float>(rInit.localFrame);
+			int midStepAborts = 0;
+			int completedSteps = 0;
+			for (int i = 0; i < 120; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
+				heading += (-3.2f) * dt;
+				t += dt;
+				const float rate = std::clamp(std::abs(q.headingYawRateCw) / 2.20f, 0.90f, 1.45f);
+				curF += dt * db.clips[curC].fps * rate;
+				const std::uint32_t settleF = db.clips[curC].standTurnSettleFrame;
+				const bool settled = (static_cast<std::uint32_t>(curF) >= settleF);
+				if (settled || (i % 5 == 0)) {
+					const auto stepR = MotionMatcher::SearchStrafe(db, q, curC, static_cast<std::int32_t>(curF), settled);
+					if (stepR.switched) {
+						if (!settled) {
+							++midStepAborts;
+						} else {
+							++completedSteps;
+						}
+						curC = stepR.clipIndex;
+						curF = static_cast<float>(stepR.localFrame);
+					}
+				}
 			}
-			Check(std::abs(orb.VisualYawOffsetCw()) < startLagAbs * 0.40f,
-				"Integrating Stand_Turn rootYawRate unwinds OffsetRootBone yaw toward 0 deg");
-			Check(!MotionMatcher::IsClipAllowedForStrafe(turnClip, q, /*a_isCurrentClip=*/true, settleF),
-				"Stand_Turn hands back to Idle cleanly at standTurnSettleFrame (skipping static tail)");
+			Check(midStepAborts == 0, "Continuous stationary spin has 0 mid-step Stand_Turn aborts (no 6-frame shuffle!)");
+			Check(completedSteps >= 2, "Continuous stationary spin completes full Stand_Turn steps cleanly");
 
-			// Also verify Crouch CCW Turn-In-Place via camera velocity.
+			// Reversing spin direction mid-step (+3.2 rad/s CW) immediately cancels into Stand_Turn_*_R!
+			for (int i = 0; i < 10; ++i) {
+				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, heading, heading, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
+				heading += (+3.2f) * dt;
+				t += dt;
+			}
+			const auto rRev = MotionMatcher::SearchStrafe(db, q, curC, 4, false);
+			Check(rRev.switched && db.clips[rRev.clipIndex].isStandTurn && db.clips[rRev.clipIndex].turnDir == +1,
+				"Reversing spin direction mid-step immediately flips to Stand_Turn_*_R");
+
+			// Verify Crouch CCW Turn-In-Place via camera velocity.
 			pred.Reset();
 			float h = 0.0f;
 			t = 0.0;
