@@ -1,10 +1,12 @@
 #include "Input/InputObserver.h"
+#include "Input/InputBindings.h"
 #include "Movement/DirectionalController.h"
 #include "Telemetry/TelemetryObserver.h"
 
 #include "RE/B/BSInputEventReceiver.h"
 #include "RE/B/BSInputEventUser.h"
 #include "RE/C/Console.h"
+#include "RE/C/ControlMap.h"
 #include "RE/M/Main.h"
 #include "RE/U/UI.h"
 #include "REL/THook.h"
@@ -18,36 +20,21 @@ namespace OSF::Locomotion::Input
 
 		// Verified 1.16.244 UI::BSInputEventReceiver subobject vtable (same as OSF Animation InputService).
 		constexpr REL::ID        kReceiverVtbl{ 475439 };
+		// Verified 1.16.244 ControlMap vtable (platform.control_map.json).
+		constexpr REL::ID        kControlMapVtbl{ 469954 };
 		constexpr std::ptrdiff_t kThumbstickIdOffset = 0x30;
 		constexpr std::ptrdiff_t kThumbstickXOffset = 0x38;
 		constexpr std::ptrdiff_t kThumbstickYOffset = 0x3C;
 		constexpr std::int32_t   kLeftThumbstickId = 0x0B;
 
-		// Win32 virtual keys (Starfield keyboard ButtonEvent::idCode uses VK codes).
-		constexpr std::int32_t kVkW = 0x57;
-		constexpr std::int32_t kVkA = 0x41;
-		constexpr std::int32_t kVkS = 0x53;
-		constexpr std::int32_t kVkD = 0x44;
-		constexpr std::int32_t kVkShift = 0x10;
-		constexpr std::int32_t kVkLShift = 0xA0;
-		constexpr std::int32_t kVkSpace = 0x20;
-		constexpr std::int32_t kVkCtrl = 0x11;
-		constexpr std::int32_t kVkLCtrl = 0xA2;
-		constexpr std::int32_t kVkC = 0x43;
-		constexpr std::int32_t kVkE = 0x45;
-		constexpr std::int32_t kVkR = 0x52;
+		// Diagnostic / toggle hotkey defaults (Win32 VK codes).
 		constexpr std::int32_t kVkF6 = 0x75;
 		constexpr std::int32_t kVkF7 = 0x76;
 		constexpr std::int32_t kVkF8 = 0x77;
 		constexpr std::int32_t kVkF10 = 0x79;
 		constexpr std::int32_t kVkF11 = 0x7A;
 
-		// Gamepad button masks (XInput masks reported by Starfield ButtonEvent::idCode).
-		constexpr std::int32_t kPadLThumb = 0x0040;   // sprint
-		constexpr std::int32_t kPadA = 0x1000;        // jump / activate
-		constexpr std::int32_t kPadB = 0x2000;        // crouch
-		constexpr std::int32_t kPadX = 0x4000;        // draw / reload
-
+		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_keyW{ false };
 		std::atomic_bool          g_keyA{ false };
 		std::atomic_bool          g_keyS{ false };
@@ -63,8 +50,14 @@ namespace OSF::Locomotion::Input
 		std::atomic<std::uint32_t> g_markerId{ 0 };
 		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
 		std::atomic<std::int32_t>  g_footstepToggleVk{ kVkF10 };
-		std::atomic<std::int32_t>  g_framingToggleVk{ kVkF11 };
-		std::atomic<std::int32_t>  g_shoulderSwapVk{ 0x48 };  // H key (unbound on foot in Starfield)
+		std::atomic<std::int32_t>  g_framingToggleVk{ 0 };
+		std::atomic<std::int32_t>  g_shoulderSwapVk{ 0 };
+
+		// Main-thread owned ControlMap binding cache & held-key tracker.
+		ActionBindingTable        g_bindings = ActionBindingTable::MakeDefaults();
+		HeldActionTracker         g_heldTracker{};
+		bool                      g_prevMenuOwned = false;
+		bool                      g_loggedBindingsLoaded = false;
 
 		std::mutex                           g_cbLock;
 		std::function<void()>                g_toggleLocoCb;
@@ -83,6 +76,71 @@ namespace OSF::Locomotion::Input
 					.count());
 		}
 
+		void PublishHeldActions() noexcept
+		{
+			g_keyW.store(g_heldTracker.IsHeld(Action::kForward), std::memory_order_relaxed);
+			g_keyA.store(g_heldTracker.IsHeld(Action::kStrafeLeft), std::memory_order_relaxed);
+			g_keyS.store(g_heldTracker.IsHeld(Action::kBack), std::memory_order_relaxed);
+			g_keyD.store(g_heldTracker.IsHeld(Action::kStrafeRight), std::memory_order_relaxed);
+			g_sprint.store(g_heldTracker.IsHeld(Action::kSprint), std::memory_order_relaxed);
+			g_jump.store(g_heldTracker.IsHeld(Action::kJump), std::memory_order_relaxed);
+			g_crouch.store(g_heldTracker.IsHeld(Action::kSneak), std::memory_order_relaxed);
+			g_activate.store(g_heldTracker.IsHeld(Action::kActivate), std::memory_order_relaxed);
+			g_draw.store(g_heldTracker.IsHeld(Action::kDraw), std::memory_order_relaxed);
+		}
+
+		void SyncBindingsFromControlMap() noexcept
+		{
+			const auto defaults = ActionBindingTable::MakeDefaults();
+			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				g_bindings = defaults;
+				return;
+			}
+			const auto* cm = RE::ControlMap::GetSingleton();
+			if (!cm) {
+				g_bindings = defaults;
+				return;
+			}
+			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(cm);
+			const auto expectedVptr = REL::Relocation<std::uintptr_t>{ kControlMapVtbl }.address();
+			if (liveVptr != expectedVptr) {
+				g_bindings = defaults;
+				return;
+			}
+
+			ActionBindingTable next{};
+			auto ingestDevice = [&](RE::InputEvent::DeviceType a_reDev, BindingDevice a_bDev) noexcept {
+				const auto mappings = cm->GetMappings(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay, a_reDev);
+				if (mappings.size() > 2048u) {
+					return;
+				}
+				for (const auto& rec : mappings) {
+					const char* rawName = rec.eventID.c_str();
+					if (!rawName || rawName[0] == '\0') {
+						continue;
+					}
+					const bool isUnbound = (rec.bindingSlot == RE::ControlMap::BindingSlot::kUnbound);
+					next.RegisterControlMapRecord(a_bDev, rawName, rec.keyCode, isUnbound);
+				}
+			};
+			ingestDevice(RE::InputEvent::DeviceType::kKeyboard, BindingDevice::kKeyboard);
+			ingestDevice(RE::InputEvent::DeviceType::kMouse, BindingDevice::kMouse);
+			ingestDevice(RE::InputEvent::DeviceType::kGamepad, BindingDevice::kGamepad);
+			next.FinalizeWithDefaults(defaults);
+			g_bindings = next;
+
+			if (!g_loggedBindingsLoaded) {
+				g_loggedBindingsLoaded = true;
+				const auto& fwd = g_bindings.Slot(BindingDevice::kKeyboard, Action::kForward);
+				const auto& padJmp = g_bindings.Slot(BindingDevice::kGamepad, Action::kJump);
+				const auto& padAct = g_bindings.Slot(BindingDevice::kGamepad, Action::kActivate);
+				REX::INFO("[Input] Synced live ControlMap MainGameplay bindings (KB Forward={:#x}, Pad Jump={:#x}, Pad Activate={:#x})",
+					fwd.count > 0 ? fwd.codes[0] : 0xFFu,
+					padJmp.count > 0 ? padJmp.codes[0] : 0xFFu,
+					padAct.count > 0 ? padAct.codes[0] : 0xFFu);
+			}
+		}
+
 		bool MenuOwnsInput() noexcept
 		{
 			if (auto* main = RE::Main::GetSingleton(); main && main->isGameMenuPaused) {
@@ -90,22 +148,18 @@ namespace OSF::Locomotion::Input
 			}
 			if (auto* ui = RE::UI::GetSingleton()) {
 				static const auto* const consoleMenu = new RE::BSFixedString(RE::Console::MENU_NAME);
-				return ui->IsMenuOpen(*consoleMenu);
+				static const auto* const favoritesMenu = new RE::BSFixedString("FavoritesMenu");
+				if (ui->IsMenuOpen(*consoleMenu) || ui->IsMenuOpen(*favoritesMenu)) {
+					return true;
+				}
 			}
 			return false;
 		}
 
 		void ClearHeld() noexcept
 		{
-			g_keyW.store(false, std::memory_order_relaxed);
-			g_keyA.store(false, std::memory_order_relaxed);
-			g_keyS.store(false, std::memory_order_relaxed);
-			g_keyD.store(false, std::memory_order_relaxed);
-			g_sprint.store(false, std::memory_order_relaxed);
-			g_jump.store(false, std::memory_order_relaxed);
-			g_crouch.store(false, std::memory_order_relaxed);
-			g_activate.store(false, std::memory_order_relaxed);
-			g_draw.store(false, std::memory_order_relaxed);
+			g_heldTracker.Clear();
+			PublishHeldActions();
 			g_stickX.store(0.0f, std::memory_order_relaxed);
 			g_stickY.store(0.0f, std::memory_order_relaxed);
 		}
@@ -124,8 +178,15 @@ namespace OSF::Locomotion::Input
 			const bool menuOwns = MenuOwnsInput();
 			if (menuOwns) {
 				ClearHeld();
+				g_prevMenuOwned = true;
 			} else {
+				if (g_prevMenuOwned) {
+					// Resuming from Pause/Controls/Favorites: re-read ControlMap so any remaps take effect immediately!
+					SyncBindingsFromControlMap();
+					g_prevMenuOwned = false;
+				}
 				bool moveChanged = false;
+				bool anyActionUpdated = false;
 				for (const auto* event = a_queueHead; event; event = event->next) {
 					const auto et = event->eventType;
 					if (et == RE::InputEvent::EventType::kDeviceConnect) {
@@ -154,38 +215,30 @@ namespace OSF::Locomotion::Input
 					const bool  down = btn->value > 0.0f;
 					const bool  pressEdge = down && btn->heldDownSecs == 0.0f;
 
+					BindingDevice bDev = BindingDevice::kCount;
+					if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
+						bDev = BindingDevice::kKeyboard;
+					} else if (btn->deviceType == RE::InputEvent::DeviceType::kMouse) {
+						bDev = BindingDevice::kMouse;
+					} else if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
+						bDev = BindingDevice::kGamepad;
+					}
+
+					if (bDev != BindingDevice::kCount && btn->idCode >= 0) {
+						const char* rawUserEvt = btn->strUserEvent.c_str();
+						const std::string_view userEvt = rawUserEvt ? std::string_view{ rawUserEvt } : std::string_view{};
+						const std::uint32_t mask = g_bindings.MatchButton(
+							bDev, static_cast<std::uint32_t>(btn->idCode), userEvt);
+						if (mask != 0u || !down) {
+							if (g_heldTracker.Update(bDev, static_cast<std::uint32_t>(btn->idCode), mask, down)) {
+								moveChanged = true;
+							}
+							anyActionUpdated = true;
+						}
+					}
+
 					if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard) {
 						switch (btn->idCode) {
-						case kVkW:
-							if (g_keyW.exchange(down, std::memory_order_relaxed) != down) moveChanged = true;
-							break;
-						case kVkA:
-							if (g_keyA.exchange(down, std::memory_order_relaxed) != down) moveChanged = true;
-							break;
-						case kVkS:
-							if (g_keyS.exchange(down, std::memory_order_relaxed) != down) moveChanged = true;
-							break;
-						case kVkD:
-							if (g_keyD.exchange(down, std::memory_order_relaxed) != down) moveChanged = true;
-							break;
-						case kVkShift:
-						case kVkLShift:
-							g_sprint.store(down, std::memory_order_relaxed);
-							break;
-						case kVkSpace:
-							g_jump.store(down, std::memory_order_relaxed);
-							break;
-						case kVkCtrl:
-						case kVkLCtrl:
-						case kVkC:
-							g_crouch.store(down, std::memory_order_relaxed);
-							break;
-						case kVkE:
-							g_activate.store(down, std::memory_order_relaxed);
-							break;
-						case kVkR:
-							g_draw.store(down, std::memory_order_relaxed);
-							break;
 						case kVkF6:
 							if (pressEdge) toggleLoco = true;
 							break;
@@ -223,25 +276,10 @@ namespace OSF::Locomotion::Input
 						if (pressEdge && shoulderVk > 0 && btn->idCode == shoulderVk) {
 							swapShoulder = true;
 						}
-					} else if (btn->deviceType == RE::InputEvent::DeviceType::kGamepad) {
-						switch (btn->idCode) {
-						case kPadLThumb:
-							g_sprint.store(down, std::memory_order_relaxed);
-							break;
-						case kPadA:
-							g_jump.store(down, std::memory_order_relaxed);
-							g_activate.store(down, std::memory_order_relaxed);
-							break;
-						case kPadB:
-							g_crouch.store(down, std::memory_order_relaxed);
-							break;
-						case kPadX:
-							g_draw.store(down, std::memory_order_relaxed);
-							break;
-						default:
-							break;
-						}
 					}
+				}
+				if (anyActionUpdated) {
+					PublishHeldActions();
 				}
 				if (moveChanged) {
 					g_lastChangeNs.store(NowNs(), std::memory_order_relaxed);
@@ -338,6 +376,16 @@ namespace OSF::Locomotion::Input
 		return instance;
 	}
 
+	void InputObserver::SetRawLayoutSupport(bool a_supported) noexcept
+	{
+		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
+	}
+
+	void InputObserver::RefreshControlMapBindings() noexcept
+	{
+		SyncBindingsFromControlMap();
+	}
+
 	bool InputObserver::Install()
 	{
 		if (g_inputHook && g_inputHook->GetEnabled()) {
@@ -346,11 +394,12 @@ namespace OSF::Locomotion::Input
 		if (!VerifyUiLayout()) {
 			return false;
 		}
+		SyncBindingsFromControlMap();
 		g_inputHook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio, F11=camera framing, H=shoulder swap)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings; F6=toggle locomotion, F7=record, F8=feel preset/marker, F10=footstep audio)");
 		return true;
 	}
 
@@ -409,6 +458,8 @@ namespace OSF::Locomotion::Input
 		const float sx = g_stickX.load(std::memory_order_relaxed);
 		const float sy = g_stickY.load(std::memory_order_relaxed);
 		const bool  useKb = (kbX != 0.0f || kbY != 0.0f);
+		const float stickMag = std::hypot(sx, sy);
+		const bool  useStick = !useKb && (stickMag > 0.08f);
 		float       mx = useKb ? kbX : sx;
 		float       my = useKb ? kbY : sy;
 		const float mag = std::hypot(mx, my);
@@ -419,6 +470,7 @@ namespace OSF::Locomotion::Input
 		return {
 			.moveX = mx,
 			.moveY = my,
+			.usingGamepadStick = useStick,
 			.sprintHeld = g_sprint.load(std::memory_order_relaxed),
 			.jumpHeld = g_jump.load(std::memory_order_relaxed),
 			.crouchHeld = g_crouch.load(std::memory_order_relaxed),
@@ -433,5 +485,7 @@ namespace OSF::Locomotion::Input
 	{
 		ClearHeld();
 		g_markerId.store(0, std::memory_order_relaxed);
+		g_prevMenuOwned = false;
+		SyncBindingsFromControlMap();
 	}
 }

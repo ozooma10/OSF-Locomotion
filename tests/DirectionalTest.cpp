@@ -1,4 +1,5 @@
 #include "Config/LocomotionConfig.h"
+#include "Input/InputBindings.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/CameraFraming.h"
 #include "Movement/CameraSpring.h"
@@ -1713,6 +1714,59 @@ namespace
 		Check(tp.SmoothedVelY() < 2.5f,
 			"TrajectoryPredictor wall-honesty guard blends down when physical capsule is pinned against a wall");
 	}
+
+	void TestControlMapBindingsAndGamepadSeparation()
+	{
+		using namespace OSF::Locomotion::Input;
+
+		// 1. Starfield defaults separate Gamepad Jump (Y=0x8000) from Activate (A=0x1000) — never conflated!
+		const auto defs = ActionBindingTable::MakeDefaults();
+		Check(defs.MatchButton(BindingDevice::kGamepad, 0x8000u) == ActionBit(Action::kJump),
+			"Default gamepad Y (0x8000) triggers ONLY Jump (never Activate)");
+		Check(defs.MatchButton(BindingDevice::kGamepad, 0x1000u) == ActionBit(Action::kActivate),
+			"Default gamepad A (0x1000) triggers ONLY Activate (never Jump)");
+
+		// 2. Remapped ESDF keyboard, mouse-bound Sprint, swapped gamepad Jump/Activate, and explicitly unbound Draw.
+		ActionBindingTable remapped{};
+		remapped.RegisterControlMapRecord(BindingDevice::kKeyboard, "Forward", 0x45u);       // E
+		remapped.RegisterControlMapRecord(BindingDevice::kKeyboard, "Back", 0x44u);          // D
+		remapped.RegisterControlMapRecord(BindingDevice::kKeyboard, "StrafeLeft", 0x53u);    // S
+		remapped.RegisterControlMapRecord(BindingDevice::kKeyboard, "StrafeRight", 0x46u);   // F
+		remapped.RegisterControlMapRecord(BindingDevice::kKeyboard, "Activate", 0x52u);      // R
+		remapped.RegisterControlMapRecord(BindingDevice::kKeyboard, "WeaponReadyReload", 0xFFu, true); // explicitly cleared
+		remapped.RegisterControlMapRecord(BindingDevice::kMouse, "Sprint", 3u);              // Mouse X1
+		remapped.RegisterControlMapRecord(BindingDevice::kGamepad, "Jump", 0x1000u);         // swapped to A
+		remapped.RegisterControlMapRecord(BindingDevice::kGamepad, "Activate", 0x8000u);     // swapped to Y
+		remapped.FinalizeWithDefaults(defs);
+
+		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x45u) == ActionBit(Action::kForward),
+			"ESDF remap: E triggers Forward (not Activate)");
+		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x57u) == 0u,
+			"ESDF remap: old W binding no longer triggers Forward");
+		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x52u) == ActionBit(Action::kActivate),
+			"ESDF remap: R triggers Activate and cleared WeaponReadyReload does not fall back");
+		Check(remapped.MatchButton(BindingDevice::kMouse, 3u) == ActionBit(Action::kSprint),
+			"Mouse button bound to Sprint resolves cleanly");
+		Check(remapped.MatchButton(BindingDevice::kGamepad, 0x1000u) == ActionBit(Action::kJump),
+			"Swapped gamepad Jump=A triggers ONLY Jump");
+		Check(remapped.MatchButton(BindingDevice::kGamepad, 0x8000u) == ActionBit(Action::kActivate),
+			"Swapped gamepad Activate=Y triggers ONLY Activate");
+		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x99u, "Jump") == ActionBit(Action::kJump),
+			"Starfield strUserEvent takes precedence over raw keyCode");
+
+		// 3. HeldActionTracker: holding both primary & alternate crouch keys and releasing one keeps Sneak held,
+		//    and releasing a key after a remap still clears it cleanly without sticking!
+		HeldActionTracker tracker;
+		Check(tracker.Update(BindingDevice::kKeyboard, 0x45u, ActionBit(Action::kForward), true),
+			"Pressing Forward reports movement change");
+		Check(tracker.IsHeld(Action::kForward), "Forward held");
+		(void)tracker.Update(BindingDevice::kKeyboard, 0xA2u, ActionBit(Action::kSneak), true);
+		(void)tracker.Update(BindingDevice::kKeyboard, 0x43u, ActionBit(Action::kSneak), true);
+		(void)tracker.Update(BindingDevice::kKeyboard, 0xA2u, ActionBit(Action::kSneak), false);
+		Check(tracker.IsHeld(Action::kSneak), "Releasing LCtrl while C still held keeps Sneak active");
+		(void)tracker.Update(BindingDevice::kKeyboard, 0x43u, 0u, false); // simulate key-up after unbind
+		Check(!tracker.IsHeld(Action::kSneak), "Releasing key after remap/unbind clears Sneak without sticking");
+	}
 }
 
 int main()
@@ -1731,6 +1785,7 @@ int main()
 	TestTactileAerialCameraFeelAndBlinkGlide();
 	TestDynamicAAACameraChoreography();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
+	TestControlMapBindingsAndGamepadSeparation();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

@@ -9,6 +9,7 @@ namespace OSF::Locomotion::Input
 	{
 		float         moveX = 0.0f;
 		float         moveY = 0.0f;
+		bool          usingGamepadStick = false;
 		bool          sprintHeld = false;
 		bool          jumpHeld = false;
 		bool          crouchHeld = false;
@@ -32,6 +33,8 @@ namespace OSF::Locomotion::Input
 		void SetFramingToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
 		void SetShoulderSwapCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
 
+		void SetRawLayoutSupport(bool a_supported) noexcept;
+		void RefreshControlMapBindings() noexcept;
 		[[nodiscard]] Snapshot ReadSnapshot() const noexcept;
 		void                   ResetState() noexcept;
 

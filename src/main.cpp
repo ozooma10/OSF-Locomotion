@@ -185,6 +185,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(exactVersion);
+	OSF::Locomotion::Input::InputObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 
 	REX::INFO("[Boot] {} v{} loading — verified for Starfield {}, running on {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
