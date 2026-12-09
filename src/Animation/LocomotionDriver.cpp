@@ -153,8 +153,11 @@ namespace OSF::Locomotion::Animation
 			std::uint16_t                rFootRig = UINT16_MAX;
 			std::uint16_t                hipsRig = UINT16_MAX;
 			std::uint16_t                comRig = UINT16_MAX;
+			std::uint16_t                waistRig = UINT16_MAX;
 			std::uint16_t                spine0Rig = UINT16_MAX;
 			std::uint16_t                spine1Rig = UINT16_MAX;
+			std::uint16_t                spine2Rig = UINT16_MAX;
+			std::uint16_t                chestRig = UINT16_MAX;
 			std::vector<BoundBone>       bones;
 			std::vector<std::uint16_t>   drivenOzzIndices;
 			std::vector<std::uint16_t>   lowerAndWaistOzzIndices;
@@ -173,8 +176,11 @@ namespace OSF::Locomotion::Animation
 				rFootRig = UINT16_MAX;
 				hipsRig = UINT16_MAX;
 				comRig = UINT16_MAX;
+				waistRig = UINT16_MAX;
 				spine0Rig = UINT16_MAX;
 				spine1Rig = UINT16_MAX;
+				spine2Rig = UINT16_MAX;
+				chestRig = UINT16_MAX;
 				bones.clear();
 				drivenOzzIndices.clear();
 				lowerAndWaistOzzIndices.clear();
@@ -418,10 +424,16 @@ namespace OSF::Locomotion::Animation
 					binding.hipsNodeIndex = idx;
 				} else if (lowerScratch == "com") {
 					binding.comRig = entry.rigIndex;
+				} else if (lowerScratch == "c_waist") {
+					binding.waistRig = entry.rigIndex;
 				} else if (lowerScratch == "c_spine") {
 					binding.spine0Rig = entry.rigIndex;
 				} else if (lowerScratch == "c_spine1") {
 					binding.spine1Rig = entry.rigIndex;
+				} else if (lowerScratch == "c_spine2") {
+					binding.spine2Rig = entry.rigIndex;
+				} else if (lowerScratch == "c_chest") {
+					binding.chestRig = entry.rigIndex;
 				}
 
 				if (!IsDrivenBoneName(lowerScratch)) {
@@ -519,8 +531,11 @@ namespace OSF::Locomotion::Animation
 			};
 			readOne(waistBridge.com, binding.comRig);
 			readOne(waistBridge.hips, binding.hipsRig);
+			readOne(waistBridge.waist, binding.waistRig);
 			readOne(waistBridge.spine0, binding.spine0Rig);
 			readOne(waistBridge.spine1, binding.spine1Rig);
+			readOne(waistBridge.spine2, binding.spine2Rig);
+			readOne(waistBridge.chest, binding.chestRig);
 		}
 
 		bool SampleClipIntoSoa(
@@ -1876,7 +1891,7 @@ namespace OSF::Locomotion::Animation
 					displayedPose[static_cast<std::size_t>(waistBridge.hips)].rot,
 					idleHipsRef);
 				offsetRootCw = offsetRoot.ClampCombatPelvisTwist(
-					a_ctx.headingRad, a_ctx.cameraYawRad, clipHipsYawCw, /*a_maxPelvisTwistRad=*/0.96f);
+					a_ctx.headingRad, a_ctx.cameraYawRad, clipHipsYawCw, /*a_maxPelvisTwistRad=*/0.84f);
 			}
 			const float postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 			const float orientWarpCw = a_sampled.orientWarpCw;
@@ -2189,7 +2204,9 @@ namespace OSF::Locomotion::Animation
 						a_ctx.weaponState,
 						activeClip.name,
 						binding.lowerAndWaistOzzIndices.size(),
-						waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)");
+						waistBridge.HasFullFourBoneSpine()
+							? "4-bone(C_Spine..C_Chest)"
+							: (waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)"));
 				}
 			}
 
@@ -2347,8 +2364,11 @@ namespace OSF::Locomotion::Animation
 		_impl->waistBridge = {
 			.com = findJoint("com"),
 			.hips = findJoint("c_hips"),
+			.waist = findJoint("c_waist"),
 			.spine0 = findJoint("c_spine"),
 			.spine1 = findJoint("c_spine1"),
+			.spine2 = findJoint("c_spine2"),
+			.chest = findJoint("c_chest"),
 		};
 		_impl->upperBodyChain = {
 			.com = findJoint("com"),

@@ -54,7 +54,9 @@ namespace OSF::Locomotion::Animation
 
 	[[nodiscard]] inline bool IsWaistBridgeBoneName(std::string_view a_lower) noexcept
 	{
-		return a_lower == "c_spine" || a_lower == "c_spine1";
+		return a_lower == "c_spine" || a_lower == "c_spine1" ||
+		       a_lower == "c_spine2" || a_lower == "c_chest" ||
+		       a_lower == "c_waist";
 	}
 
 	[[nodiscard]] inline BoneRegion ClassifyDrivenBoneRegion(std::string_view a_lower) noexcept
@@ -71,9 +73,12 @@ namespace OSF::Locomotion::Animation
 	struct WaistBridgeIndices
 	{
 		int com = -1;
-		int hips = -1;    // C_Hips (optional: gently feathers pure-Z pelvic strafe yaw into C_Spine)
+		int hips = -1;    // C_Hips (reads total actor-space pelvis Z-twist for even spine distribution)
+		int waist = -1;   // C_Waist (optional direct sibling of C_Spine under COM; tracks C_Spine cleanly)
 		int spine0 = -1;  // C_Spine
 		int spine1 = -1;  // C_Spine1
+		int spine2 = -1;  // C_Spine2
+		int chest = -1;   // C_Chest (top of 4-bone bridge; Clavicles/Arms/Weapon/Head attach here!)
 
 		[[nodiscard]] bool HasComAndSpine0() const noexcept
 		{
@@ -83,6 +88,11 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool HasFullTwoBoneWaist() const noexcept
 		{
 			return com >= 0 && spine0 >= 0 && spine1 >= 0;
+		}
+
+		[[nodiscard]] bool HasFullFourBoneSpine() const noexcept
+		{
+			return com >= 0 && spine0 >= 0 && spine1 >= 0 && spine2 >= 0 && chest >= 0;
 		}
 	};
 
@@ -169,9 +179,13 @@ namespace OSF::Locomotion::Animation
 
 		const bool hasSpine1 = a_waist.HasFullTwoBoneWaist() &&
 		                       static_cast<std::size_t>(a_waist.spine1) < n;
-		const float feather = hasSpine1 ? std::clamp(a_featherWeight, 0.0f, 0.50f) : 0.0f;
+		const bool hasFourBone = a_waist.HasFullFourBoneSpine() &&
+		                         static_cast<std::size_t>(a_waist.spine1) < n &&
+		                         static_cast<std::size_t>(a_waist.spine2) < n &&
+		                         static_cast<std::size_t>(a_waist.chest) < n;
+		const float feather = (hasSpine1 || hasFourBone) ? std::clamp(a_featherWeight, 0.0f, 0.50f) : 0.0f;
 
-		if (!hasSpine1 || feather <= 1e-4f) {
+		if ((!hasSpine1 && !hasFourBone) || feather <= 1e-4f) {
 			// Exact 1-bone compensation on C_Spine: qComGasp * qSp0New == qComVan * qSp0Van.
 			float qSp0New[4];
 			Math::QuatMul(invComGasp, qSp0ActorVan, qSp0New);
@@ -179,41 +193,22 @@ namespace OSF::Locomotion::Animation
 			for (int k = 0; k < 4; ++k) {
 				a_ioDisplayedPose[sp0Idx].rot[k] = qSp0New[k];
 			}
-			if (hasSpine1) {
-				const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
-				for (int k = 0; k < 4; ++k) {
-					a_ioDisplayedPose[sp1Idx].rot[k] = a_liveVanillaPose[sp1Idx].rot[k];
+			const int passthrough[] = { a_waist.spine1, a_waist.spine2, a_waist.chest };
+			for (int idx : passthrough) {
+				if (idx >= 0 && static_cast<std::size_t>(idx) < n) {
+					for (int k = 0; k < 4; ++k) {
+						a_ioDisplayedPose[static_cast<std::size_t>(idx)].rot[k] =
+							a_liveVanillaPose[static_cast<std::size_t>(idx)].rot[k];
+					}
 				}
 			}
 			return;
 		}
 
-		const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
-		float qSp1Van[4]{
-			a_liveVanillaPose[sp1Idx].rot[0],
-			a_liveVanillaPose[sp1Idx].rot[1],
-			a_liveVanillaPose[sp1Idx].rot[2],
-			a_liveVanillaPose[sp1Idx].rot[3],
-		};
-		Math::QuatNormalize(qSp1Van);
-
-		// Vanilla actor-space orientation of C_Spine1: Q_sp1_van = Q_sp0_van * qSp1Van.
-		float qSp1ActorVan[4];
-		Math::QuatMul(qSp0ActorVan, qSp1Van, qSp1ActorVan);
-		Math::QuatNormalize(qSp1ActorVan);
-
-		// Feathered C_Spine target orientation: blends `feather` fraction toward rigid COM follow,
-		// plus bounded pure-Z actor-space C_Hips yaw feathering (+-10 deg max) so diagonal strafe
-		// pelvis angles transition smoothly through the belt/waist without pinching skinning.
-		// C_Spine1 then absorbs the exact remainder so Q_com_gasp * qSp0New * qSp1New == Q_sp1_van!
-		float qSp0Follow[4];
-		Math::QuatMul(qComGasp, qSp0Van, qSp0Follow);
-		Math::QuatNormalize(qSp0Follow);
-
-		float qSp0ActorTarget[4];
-		Math::QuatSlerp(qSp0ActorVan, qSp0Follow, feather, qSp0ActorTarget);
-		Math::QuatNormalize(qSp0ActorTarget);
-
+		// Compute total actor-space pelvis Z-twist (combining OffsetRootBone COM yaw + baked C_Hips twist)
+		// relative to Starfield's live vanilla pelvis so twist distributes monotonically up the spine.
+		float hipsDeltaZ = SignedTwistZRad(qComGasp, qComVan);
+		bool hasHipsTwist = false;
 		if (a_waist.hips >= 0 && static_cast<std::size_t>(a_waist.hips) < n) {
 			const auto hipsIdx = static_cast<std::size_t>(a_waist.hips);
 			float qHipsVan[4]{
@@ -233,11 +228,119 @@ namespace OSF::Locomotion::Animation
 			float qHipsActorVan[4], qHipsActorGasp[4];
 			Math::QuatMul(qComVan, qHipsVan, qHipsActorVan);
 			Math::QuatMul(qComGasp, qHipsGasp, qHipsActorGasp);
-			// Distribute TOTAL actor-space pelvis Z-twist (combining OffsetRootBone COM yaw + baked
-			// C_Hips twist) evenly (~40/60, capped +-25 deg) across C_Spine and C_Spine1, correcting
-			// out any mismatched COM-vs-Hips pull from qSp0Follow so the belt never pinches or kinks
-			// during Stand_Turn_180 or diagonal strafing while preserving 0.000 deg aim at C_Spine1!
-			const float hipsDeltaZ = SignedTwistZRad(qHipsActorGasp, qHipsActorVan);
+			hipsDeltaZ = SignedTwistZRad(qHipsActorGasp, qHipsActorVan);
+			hasHipsTwist = true;
+		}
+
+		// Full 4-bone anatomical spine bridge (C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest, 17.0 cm):
+		// Spreads pelvis-to-aim Z-twist in 4 equal 25% quartiles (75% -> 50% -> 25% -> 0%), cutting
+		// per-vertebra spacesuit/skin shear by ~2.5x vs a 2-bone waist while preserving exact 0.000 deg
+		// orientation at C_Chest (where Clavicles, Arms, Weapon, DirectAt, and Head attach!).
+		if (hasFourBone) {
+			const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
+			const auto sp2Idx = static_cast<std::size_t>(a_waist.spine2);
+			const auto chIdx = static_cast<std::size_t>(a_waist.chest);
+			float qSp1Van[4]{ a_liveVanillaPose[sp1Idx].rot[0], a_liveVanillaPose[sp1Idx].rot[1], a_liveVanillaPose[sp1Idx].rot[2], a_liveVanillaPose[sp1Idx].rot[3] };
+			float qSp2Van[4]{ a_liveVanillaPose[sp2Idx].rot[0], a_liveVanillaPose[sp2Idx].rot[1], a_liveVanillaPose[sp2Idx].rot[2], a_liveVanillaPose[sp2Idx].rot[3] };
+			float qChVan[4]{ a_liveVanillaPose[chIdx].rot[0], a_liveVanillaPose[chIdx].rot[1], a_liveVanillaPose[chIdx].rot[2], a_liveVanillaPose[chIdx].rot[3] };
+			Math::QuatNormalize(qSp1Van);
+			Math::QuatNormalize(qSp2Van);
+			Math::QuatNormalize(qChVan);
+
+			float qSp1ActorVan[4], qSp2ActorVan[4], qChActorVan[4];
+			Math::QuatMul(qSp0ActorVan, qSp1Van, qSp1ActorVan);
+			Math::QuatNormalize(qSp1ActorVan);
+			Math::QuatMul(qSp1ActorVan, qSp2Van, qSp2ActorVan);
+			Math::QuatNormalize(qSp2ActorVan);
+			Math::QuatMul(qSp2ActorVan, qChVan, qChActorVan);
+			Math::QuatNormalize(qChActorVan);
+
+			// Pure COM pitch/roll tilt delta (Z-yaw stripped) blended gently across lower spine.
+			float qComDelta[4];
+			const float invComVan[4]{ -qComVan[0], -qComVan[1], -qComVan[2], qComVan[3] };
+			Math::QuatMul(qComGasp, invComVan, qComDelta);
+			Math::QuatNormalize(qComDelta);
+			const float comYawZ = SignedTwistZRad(qComGasp, qComVan);
+			float qUnYaw[4], qComTilt[4];
+			Math::QuatYawZ(-comYawZ, qUnYaw);
+			Math::QuatMul(qUnYaw, qComDelta, qComTilt);
+			Math::QuatNormalize(qComTilt);
+
+			auto buildTarget = [&](const float a_vanActor[4], float a_tiltW, float a_yawFrac, float a_maxYawRad, float a_outActor[4]) noexcept {
+				float qTiltFollow[4], qTilted[4];
+				Math::QuatMul(qComTilt, a_vanActor, qTiltFollow);
+				Math::QuatNormalize(qTiltFollow);
+				Math::QuatSlerp(a_vanActor, qTiltFollow, a_tiltW, qTilted);
+				Math::QuatNormalize(qTilted);
+				const float curZ = SignedTwistZRad(qTilted, a_vanActor);
+				const float wantZ = std::clamp(hipsDeltaZ * a_yawFrac, -a_maxYawRad, a_maxYawRad);
+				const float corrZ = wantZ - curZ;
+				if (std::abs(corrZ) > 1e-4f) {
+					float qTw[4];
+					Math::QuatYawZ(corrZ, qTw);
+					Math::QuatMul(qTw, qTilted, a_outActor);
+					Math::QuatNormalize(a_outActor);
+				} else {
+					for (int k = 0; k < 4; ++k) a_outActor[k] = qTilted[k];
+				}
+			};
+
+			float qSp0Tgt[4], qSp1Tgt[4], qSp2Tgt[4];
+			buildTarget(qSp0ActorVan, feather * 0.85f, 0.75f, 0.70f, qSp0Tgt);
+			buildTarget(qSp1ActorVan, feather * 0.45f, 0.50f, 0.48f, qSp1Tgt);
+			buildTarget(qSp2ActorVan, feather * 0.15f, 0.25f, 0.25f, qSp2Tgt);
+
+			auto writeLocal = [&](std::size_t a_dstIdx, const float a_parentActor[4], const float a_childActor[4]) noexcept {
+				const float invP[4]{ -a_parentActor[0], -a_parentActor[1], -a_parentActor[2], a_parentActor[3] };
+				float qLoc[4];
+				Math::QuatMul(invP, a_childActor, qLoc);
+				Math::QuatNormalize(qLoc);
+				for (int k = 0; k < 4; ++k) a_ioDisplayedPose[a_dstIdx].rot[k] = qLoc[k];
+			};
+
+			writeLocal(sp0Idx, qComGasp, qSp0Tgt);
+			writeLocal(sp1Idx, qSp0Tgt, qSp1Tgt);
+			writeLocal(sp2Idx, qSp1Tgt, qSp2Tgt);
+			writeLocal(chIdx, qSp2Tgt, qChActorVan);  // Exact 0.000 deg aim preservation at C_Chest!
+
+			// If outfit/rig binds C_Waist (direct sibling of C_Spine under COM), align it cleanly with C_Spine.
+			if (a_waist.waist >= 0 && static_cast<std::size_t>(a_waist.waist) < n) {
+				const auto wIdx = static_cast<std::size_t>(a_waist.waist);
+				float qWVan[4]{ a_liveVanillaPose[wIdx].rot[0], a_liveVanillaPose[wIdx].rot[1], a_liveVanillaPose[wIdx].rot[2], a_liveVanillaPose[wIdx].rot[3] };
+				Math::QuatNormalize(qWVan);
+				float qWActorVan[4], qWTgt[4];
+				Math::QuatMul(qComVan, qWVan, qWActorVan);
+				Math::QuatNormalize(qWActorVan);
+				buildTarget(qWActorVan, feather * 0.85f, 0.75f, 0.70f, qWTgt);
+				writeLocal(wIdx, qComGasp, qWTgt);
+			}
+			return;
+		}
+
+		const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
+		float qSp1Van[4]{
+			a_liveVanillaPose[sp1Idx].rot[0],
+			a_liveVanillaPose[sp1Idx].rot[1],
+			a_liveVanillaPose[sp1Idx].rot[2],
+			a_liveVanillaPose[sp1Idx].rot[3],
+		};
+		Math::QuatNormalize(qSp1Van);
+
+		// Vanilla actor-space orientation of C_Spine1: Q_sp1_van = Q_sp0_van * qSp1Van.
+		float qSp1ActorVan[4];
+		Math::QuatMul(qSp0ActorVan, qSp1Van, qSp1ActorVan);
+		Math::QuatNormalize(qSp1ActorVan);
+
+		// 2-bone fallback (C_Spine + C_Spine1): preserves exact Q_sp1_van when C_Spine2/C_Chest are absent.
+		float qSp0Follow[4];
+		Math::QuatMul(qComGasp, qSp0Van, qSp0Follow);
+		Math::QuatNormalize(qSp0Follow);
+
+		float qSp0ActorTarget[4];
+		Math::QuatSlerp(qSp0ActorVan, qSp0Follow, feather, qSp0ActorTarget);
+		Math::QuatNormalize(qSp0ActorTarget);
+
+		if (hasHipsTwist) {
 			const float sp0CurrentZ = SignedTwistZRad(qSp0ActorTarget, qSp0ActorVan);
 			const float desiredSp0Z = std::clamp(hipsDeltaZ * 0.40f, -0.44f, 0.44f);
 			const float corrYawZ = desiredSp0Z - sp0CurrentZ;
@@ -326,13 +429,12 @@ namespace OSF::Locomotion::Animation
 				if (idx >= n) continue;
 				Math::QuatSlerp(_srcPose[idx].rot, a_liveVanillaPose[idx].rot, alpha, a_ioDisplayedPose[idx].rot);
 			}
-			if (a_waist.spine0 >= 0 && static_cast<std::size_t>(a_waist.spine0) < n) {
-				const auto s0 = static_cast<std::size_t>(a_waist.spine0);
-				Math::QuatSlerp(_srcPose[s0].rot, a_ioDisplayedPose[s0].rot, alpha, a_ioDisplayedPose[s0].rot);
-			}
-			if (a_waist.spine1 >= 0 && static_cast<std::size_t>(a_waist.spine1) < n) {
-				const auto s1 = static_cast<std::size_t>(a_waist.spine1);
-				Math::QuatSlerp(_srcPose[s1].rot, a_ioDisplayedPose[s1].rot, alpha, a_ioDisplayedPose[s1].rot);
+			const int bridgeIdx[] = { a_waist.spine0, a_waist.spine1, a_waist.spine2, a_waist.chest, a_waist.waist };
+			for (int bi : bridgeIdx) {
+				if (bi >= 0 && static_cast<std::size_t>(bi) < n) {
+					const auto si = static_cast<std::size_t>(bi);
+					Math::QuatSlerp(_srcPose[si].rot, a_ioDisplayedPose[si].rot, alpha, a_ioDisplayedPose[si].rot);
+				}
 			}
 			return true;
 		}

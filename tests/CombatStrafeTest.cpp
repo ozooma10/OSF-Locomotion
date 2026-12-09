@@ -176,6 +176,45 @@ namespace
 		Check(maxErr1Bone < 1e-4f, "1-bone fallback ApplyUpperBodyPreservation preserves exact C_Spine aim (< 1e-4 rad)");
 		Check(sawFeatherSplit, "2-bone waist distributes ~30% organic feather twist across C_Spine/C_Spine1");
 
+		// 2b. Test 4-bone full anatomical spine bridge (C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest + C_Waist):
+		//     Must spread a 48-deg pelvis turn in 4 equal 12-deg quartiles across all 4 vertebrae
+		//     (eliminating waist/spacesuit mesh stretching!) while keeping 0.000 deg aim error at C_Chest!
+		{
+			std::vector<Math::PoseJoint> live4(10), disp4(10);
+			const WaistBridgeIndices waist4{
+				.com = 1, .hips = 2, .waist = 3, .spine0 = 4, .spine1 = 5, .spine2 = 6, .chest = 7
+			};
+			// Non-trivial vanilla combat upper-body aim pose across all 4 spine bones.
+			Math::QuatYawZ(0.15f, live4[1].rot);
+			Math::QuatPitchX(0.08f, live4[4].rot);
+			Math::QuatPitchX(0.05f, live4[5].rot);
+			Math::QuatYawZ(-0.10f, live4[6].rot);
+			Math::QuatRollY(0.07f, live4[7].rot);
+			// GASP lower body rotated -48 deg CW (+0.84 rad CCW) from vanilla pelvis!
+			Math::QuatYawZ(0.15f + 0.84f, disp4[1].rot);
+			float qSp0V[4], qSp1V[4], qSp2V[4], qChV[4];
+			Math::QuatMul(live4[1].rot, live4[4].rot, qSp0V);
+			Math::QuatMul(qSp0V, live4[5].rot, qSp1V);
+			Math::QuatMul(qSp1V, live4[6].rot, qSp2V);
+			Math::QuatMul(qSp2V, live4[7].rot, qChV);
+
+			ApplyUpperBodyPreservation(disp4, live4, waist4, 0.30f);
+
+			float qSp0O[4], qSp1O[4], qSp2O[4], qChO[4];
+			Math::QuatMul(disp4[1].rot, disp4[4].rot, qSp0O);
+			Math::QuatMul(qSp0O, disp4[5].rot, qSp1O);
+			Math::QuatMul(qSp1O, disp4[6].rot, qSp2O);
+			Math::QuatMul(qSp2O, disp4[7].rot, qChO);
+			const float err4 = QuatAngleErrorRad(qChO, qChV);
+			const float t0 = SignedTwistZRad(qSp0O, qSp0V);  // ~75% of 0.84 = 0.63 rad
+			const float t1 = SignedTwistZRad(qSp1O, qSp1V);  // ~50% of 0.84 = 0.42 rad
+			const float t2 = SignedTwistZRad(qSp2O, qSp2V);  // ~25% of 0.84 = 0.21 rad
+			const float t3 = SignedTwistZRad(qChO, qChV);    //   0%         = 0.00 rad
+			const float maxStep = std::max({ std::abs(0.84f - t0), std::abs(t0 - t1), std::abs(t1 - t2), std::abs(t2 - t3) });
+			Check(err4 < 1e-4f, "4-bone ApplyUpperBodyPreservation preserves exact 0.000 deg aim at C_Chest (< 1e-4 rad)");
+			Check(maxStep <= 0.24f, "4-bone spine splits 48-deg turn into <= 13.7 deg per vertebra (zero belt shear!)");
+		}
+
 		// 3. Test UpperBodyReleaseBlender smooth Full-Body -> Combat handoff.
 		std::vector<Math::PoseJoint> outgoing(kJoints);
 		std::vector<Math::PoseJoint> live(kJoints);
@@ -731,13 +770,13 @@ namespace
 					const float capErr = Math::WrapPi(fc - fh);
 					fh = Math::Wrap2Pi(fh + std::clamp(capErr * 11.0f, -20.0f, 20.0f) * dt);
 					fastOrb.UpdateCombatStationary(fh, fc, 0.0f, true, 14.0f, dt);
-					fastOrb.ClampCombatPelvisTwist(fh, fc, kBakedHipsTrailCw, 0.96f);
+					fastOrb.ClampCombatPelvisTwist(fh, fc, kBakedHipsTrailCw, 0.84f);
 					const float realPelvisH = Math::Wrap2Pi(fh + fastOrb.VisualYawOffsetCw() + kBakedHipsTrailCw);
 					const float realTwist = std::abs(Math::WrapPi(fc - realPelvisH));
 					maxRealPelvisTwist = std::max(maxRealPelvisTwist, realTwist);
 				}
-				Check(maxRealPelvisTwist <= 0.965f,
-					"800 deg/s fast spin with -69 deg Stand_Turn_180_R C_Hips trail stays strictly <= 55 deg pelvis twist");
+				Check(maxRealPelvisTwist <= 0.85f,
+					"800 deg/s fast spin with -69 deg Stand_Turn_180_R C_Hips trail stays strictly <= 48 deg pelvis twist");
 
 				// Verify ComputeClipHipsYawDeltaCw sign convention & even C_Spine/C_Spine1 split when
 				// COM leads +14 deg while C_Hips trails -69 deg (net -55 deg pelvis twist!).
@@ -775,11 +814,11 @@ namespace
 				for (int i = 0; i < 60; ++i) {
 					const float uCamY = (117.0f + static_cast<float>(i)) * (3.14159265f / 180.0f);  // +117 -> +177 deg!
 					orbUnholster.UpdateCombatStationary(0.0f, uCamY, 0.0f, false, 1.0f, dt, 1.31f, /*a_freeOrbit=*/false);
-					orbUnholster.ClampCombatPelvisTwist(0.0f, uCamY, 0.0f, 0.96f);
+					orbUnholster.ClampCombatPelvisTwist(0.0f, uCamY, 0.0f, 0.84f);
 					maxCapRelPelvis = std::max(maxCapRelPelvis, std::abs(orbUnholster.VisualYawOffsetCw()));
 				}
-				Check(maxCapRelPelvis <= 1.09f,
-					"Off-camera (+117..+177 deg) unholster with stationary heading NEVER spins legs backwards (>62 deg)");
+				Check(maxCapRelPelvis <= 0.92f,
+					"Off-camera (+117..+177 deg) unholster with stationary heading NEVER spins legs backwards (>52 deg)");
 
 				// Free-orbit / vanity camera immediately decays any residual offset cleanly to 0.0 deg!
 				for (int i = 0; i < 45; ++i) {
