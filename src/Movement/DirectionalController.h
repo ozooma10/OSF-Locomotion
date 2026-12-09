@@ -54,6 +54,12 @@ namespace OSF::Locomotion::Movement
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
 
+		// Triggers zero-overshoot critically damped tactile camera responses:
+		//   - NotifyLandingImpact: downward cushion synced to GASP landing knee compression.
+		//   - NotifyThrustKick: brief elastic pull-back on Boostpack ignition or Grav Dash launch.
+		void NotifyLandingImpact(float a_impactSpeedMps, bool a_isHeavyLanding, bool a_wearingSpacesuit) noexcept;
+		void NotifyThrustKick(bool a_isGravDash) noexcept;
+
 		// Publishes live clip root-motion speed, apex phase, and scaled CW yaw rate for 1:1 SmoothMover Turn_180 / Stop coupling.
 		void UpdateRootMotionDrive(
 			RootMotionMode a_mode,

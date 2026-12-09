@@ -86,6 +86,27 @@ namespace OSF::Locomotion::Movement
 			float minFloorClearanceM = 0.38f;    // minimum camera height above feet for downward Z offsets
 			float teleportDistM = 2.5f;          // instant reset on fast-travel / cell change
 			float disableFadeHalfLifeSec = 0.06f;
+
+			// AAA Tactile Aerial & High-Speed Camera Feel (zero-overshoot critically damped):
+			//   1. Landing impact cushion: downward dip synced to GASP knee compression (0 upward bounce).
+			float landingDipLightM = 0.045f;     // ~4.5 cm cushioned dip on normal 1G jump landing
+			float landingDipHeavyM = 0.125f;     // ~12.5 cm weighty knee-compression dip on heavy drop
+			float landingLightW0 = 15.0f;        // trough @ ~67 ms, settles cleanly by ~280 ms
+			float landingHeavyW0 = 11.5f;        // trough @ ~87 ms, settles cleanly by ~380 ms
+			float landingSpacesuitScale = 1.18f; // extra perceived mass when wearing bulky spacesuit
+
+			//   2. High-speed carry pull-back, boost/dash thrust kick & subtle FOV surge (above sprint > 6.8 m/s):
+			float carrySpeedStartMps = 6.8f;     // normal 6.35 m/s sprint stays 100% unchanged!
+			float carrySpeedFullMps = 15.0f;     // full carry pull-back & FOV surge at fast Grav Dash / Boost
+			float maxCarryExtraLagM = 0.36f;     // extra backward pull-back allowance at >= 15 m/s
+			float maxCarryFovSurgeDeg = 6.0f;    // subtle speed-rush FOV expansion (+6 deg at >= 15 m/s)
+			float thrustKickBoostM = 0.14f;      // crisp backward kick on Boostpack ignition
+			float thrustKickDashM = 0.22f;       // stronger elastic pull on Grav Dash launch
+			float thrustKickW0 = 12.5f;          // trough @ ~80 ms, glides smoothly back as you coast
+
+			//   3. Blink elastic whip-glide (when NotifyTeleportCarry / kOSFLease_PreserveTeleportVel active):
+			float maxBlinkGlideDistM = 18.0f;    // teleports > 18 m (fast travel) still hard-snap cleanly
+			float blinkGlideW0 = 24.0f;          // glides ~90% across a 6m Blink in ~140 ms with 0 overshoot
 		};
 
 		// Exact conversion between 1st-order half-life and equivalent steady-state UE 5.8 FCriticalDamper W0:
@@ -117,6 +138,52 @@ namespace OSF::Locomotion::Movement
 			_armVel = 0.0f;
 			_prevRawArmDist = 0.0f;
 			_wallEaseActive = false;
+			_impactZ = 0.0f;
+			_impactVelZ = 0.0f;
+			_impactW0 = 15.0f;
+			_thrustFwd = 0.0f;
+			_thrustVel = 0.0f;
+			_blinkX = _blinkY = _blinkZ = 0.0f;
+			_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
+			_carryExtraLagM = 0.0f;
+			_speedFovSurgeDeg = 0.0f;
+		}
+
+		// Triggers a zero-overshoot critically damped downward landing cushion synced to knee impact.
+		// Exact impulse response: x(t) = -v0 * t * exp(-w0 * t) reaches peak dip at t = 1/w0 with 0 bounce!
+		void TriggerLandingImpact(
+			float         a_impactSpeedMps,
+			bool          a_isHeavyLanding,
+			bool          a_wearingSpacesuit = false,
+			const Config& a_cfg = {}) noexcept
+		{
+			const float spd = std::isfinite(a_impactSpeedMps) ? std::max(0.0f, a_impactSpeedMps) : 0.0f;
+			if (spd < 1.6f && !a_isHeavyLanding) {
+				return;
+			}
+			const float norm = std::clamp((spd - 1.6f) / 8.4f, 0.0f, 1.0f);
+			float peakDip = a_isHeavyLanding
+				? (a_cfg.landingDipHeavyM * (0.82f + 0.18f * norm))
+				: (a_cfg.landingDipLightM * (0.45f + 0.85f * norm));
+			if (a_wearingSpacesuit) {
+				peakDip *= a_cfg.landingSpacesuitScale;
+			}
+			peakDip = std::clamp(peakDip, 0.0f, 0.18f);
+			const float w0 = a_isHeavyLanding ? a_cfg.landingHeavyW0 : a_cfg.landingLightW0;
+			_impactW0 = std::max(4.0f, w0);
+			constexpr float kEulerE = 2.71828183f;
+			const float injectVel = -peakDip * kEulerE * _impactW0;
+			_impactVelZ = std::min(_impactVelZ, injectVel);
+		}
+
+		// Triggers a zero-overshoot backward camera thrust impulse on Boostpack ignition or Grav Dash.
+		void TriggerThrustKick(bool a_isGravDash, const Config& a_cfg = {}) noexcept
+		{
+			const float peakBackM = a_isGravDash ? a_cfg.thrustKickDashM : a_cfg.thrustKickBoostM;
+			const float w0 = std::max(4.0f, a_cfg.thrustKickW0);
+			constexpr float kEulerE = 2.71828183f;
+			const float injectVel = -peakBackM * kEulerE * w0;
+			_thrustVel = std::min(_thrustVel, injectVel);
 		}
 
 		// Steps exact UE 5.8 2nd-order FCriticalDamper camera pivot lag on `a_playerPos` in camera-local
@@ -137,7 +204,9 @@ namespace OSF::Locomotion::Movement
 			float             a_camWorldPitchRad = 0.0f,
 			bool              a_userZooming = false,
 			float             a_followScale = 1.0f,
-			float             a_crouchScale = 1.0f) noexcept
+			float             a_crouchScale = 1.0f,
+			float             a_carrySpeedMps = 0.0f,
+			bool              a_allowBlinkGlide = false) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (!_initialized) {
@@ -175,23 +244,40 @@ namespace OSF::Locomotion::Movement
 			_prevPivot = a_playerPos;
 
 			if (!std::isfinite(jumpDist) || jumpDist > a_cfg.teleportDistM) {
-				const float rstPivotZ = a_playerPos.z + (a_crouching ? a_cfg.pivotHeightCrouchM : a_cfg.pivotHeightStandM);
-				const float rdx = a_rawCamPos.x - a_playerPos.x;
-				const float rdy = a_rawCamPos.y - a_playerPos.y;
-				const float rdz = a_rawCamPos.z - rstPivotZ;
-				const float rstDist = std::sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
-				_lagX = _lagY = _lagZ = 0.0f;
-				_velX = _velY = _velZ = 0.0f;
-				_lastOut = {};
-				_wasActive = a_active;
-				_debouncedCrouch = a_active && a_cfg.enableCrouchOffset && a_crouching;
-				_crouchDebounceTimer = 0.0f;
-				_crouchAlpha = _debouncedCrouch ? 1.0f : 0.0f;
-				_armDist = std::isfinite(rstDist) ? rstDist : 0.0f;
-				_prevRawArmDist = _armDist;
-				_armVel = 0.0f;
-				_wallEaseActive = false;
-				return {};
+				if (a_allowBlinkGlide && a_active && std::isfinite(jumpDist) && jumpDist <= a_cfg.maxBlinkGlideDistM) {
+					// Intentional momentum-preserving Blink: inject the jump vector into our critically damped
+					// whip-glide residual so the camera glides cleanly across the Blink in ~140 ms with 0 overshoot!
+					_blinkX = std::clamp(_blinkX - dPivotX, -a_cfg.maxBlinkGlideDistM, a_cfg.maxBlinkGlideDistM);
+					_blinkY = std::clamp(_blinkY - dPivotY, -a_cfg.maxBlinkGlideDistM, a_cfg.maxBlinkGlideDistM);
+					_blinkZ = std::clamp(_blinkZ - dPivotZ, -a_cfg.maxBlinkGlideDistM, a_cfg.maxBlinkGlideDistM);
+					_blinkVelX = 0.0f;
+					_blinkVelY = 0.0f;
+					_blinkVelZ = 0.0f;
+				} else {
+					const float rstPivotZ = a_playerPos.z + (a_crouching ? a_cfg.pivotHeightCrouchM : a_cfg.pivotHeightStandM);
+					const float rdx = a_rawCamPos.x - a_playerPos.x;
+					const float rdy = a_rawCamPos.y - a_playerPos.y;
+					const float rdz = a_rawCamPos.z - rstPivotZ;
+					const float rstDist = std::sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
+					_lagX = _lagY = _lagZ = 0.0f;
+					_velX = _velY = _velZ = 0.0f;
+					_impactZ = _impactVelZ = 0.0f;
+					_thrustFwd = _thrustVel = 0.0f;
+					_blinkX = _blinkY = _blinkZ = 0.0f;
+					_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
+					_carryExtraLagM = 0.0f;
+					_speedFovSurgeDeg = 0.0f;
+					_lastOut = {};
+					_wasActive = a_active;
+					_debouncedCrouch = a_active && a_cfg.enableCrouchOffset && a_crouching;
+					_crouchDebounceTimer = 0.0f;
+					_crouchAlpha = _debouncedCrouch ? 1.0f : 0.0f;
+					_armDist = std::isfinite(rstDist) ? rstDist : 0.0f;
+					_prevRawArmDist = _armDist;
+					_armVel = 0.0f;
+					_wallEaseActive = false;
+					return {};
+				}
 			}
 
 			// Smoothly fade lag, wall ease-out & crouch offset out when disabled (1P, seats, F6 OFF).
@@ -206,6 +292,12 @@ namespace OSF::Locomotion::Movement
 				const float offDist = std::sqrt(odx * odx + ody * ody + odz * odz);
 				_lagX = _lagY = _lagZ = 0.0f;
 				_velX = _velY = _velZ = 0.0f;
+				_impactZ = _impactVelZ = 0.0f;
+				_thrustFwd = _thrustVel = 0.0f;
+				_blinkX = _blinkY = _blinkZ = 0.0f;
+				_blinkVelX = _blinkVelY = _blinkVelZ = 0.0f;
+				_carryExtraLagM = 0.0f;
+				_speedFovSurgeDeg = 0.0f;
 				_lastOut = {};
 				_blendAlpha = 0.0f;
 				_wasActive = false;
@@ -337,12 +429,20 @@ namespace OSF::Locomotion::Movement
 			const float c = std::cos(a_camWorldYawRad);
 			const float s = std::sin(a_camWorldYawRad);
 
+			// On an intentional Blink glide frame, dPivot is already captured in _blinkX/Y/Z so do not
+			// double-inject that 6m jump into the regular follow damper!
+			const bool blinkFrame = a_allowBlinkGlide && a_active && std::isfinite(jumpDist) &&
+			                        (jumpDist > a_cfg.teleportDistM) && (jumpDist <= a_cfg.maxBlinkGlideDistM);
+			const float stepDx = blinkFrame ? 0.0f : dPivotX;
+			const float stepDy = blinkFrame ? 0.0f : dPivotY;
+			const float stepDz = blinkFrame ? 0.0f : dPivotZ;
+
 			float xLat = 0.0f, xFwd = 0.0f;
 			float vLat = 0.0f, vFwd = 0.0f;
 			float dLat = 0.0f, dFwd = 0.0f;
 			Math::WorldDeltaToActorLocal(_lagX, _lagY, c, s, xLat, xFwd);
 			Math::WorldDeltaToActorLocal(_velX, _velY, c, s, vLat, vFwd);
-			Math::WorldDeltaToActorLocal(dPivotX, dPivotY, c, s, dLat, dFwd);
+			Math::WorldDeltaToActorLocal(stepDx, stepDy, c, s, dLat, dFwd);
 
 			const float wFwd = std::max(2.0f, a_cfg.forwardDampingFactor);
 			const float wLat = std::max(2.0f, a_cfg.lateralDampingFactor);
@@ -350,10 +450,35 @@ namespace OSF::Locomotion::Movement
 
 			StepDrivenCriticalDamper(xLat, vLat, dLat, wLat, dt);
 			StepDrivenCriticalDamper(xFwd, vFwd, dFwd, wFwd, dt);
-			StepDrivenCriticalDamper(_lagZ, _velZ, dPivotZ, wVert, dt);
+			StepDrivenCriticalDamper(_lagZ, _velZ, stepDz, wVert, dt);
+
+			// Advance zero-overshoot tactile dampers: landing impact dip, thrust kickback & Blink whip-glide.
+			StepFreeCriticalDamper(_impactZ, _impactVelZ, _impactW0, dt);
+			StepFreeCriticalDamper(_thrustFwd, _thrustVel, std::max(4.0f, a_cfg.thrustKickW0), dt);
+			const float blinkW0 = std::max(6.0f, a_cfg.blinkGlideW0);
+			StepFreeCriticalDamper(_blinkX, _blinkVelX, blinkW0, dt);
+			StepFreeCriticalDamper(_blinkY, _blinkVelY, blinkW0, dt);
+			StepFreeCriticalDamper(_blinkZ, _blinkVelZ, blinkW0, dt);
+
+			// Smooth high-speed carry extra pull-back & FOV surge (strictly 0.0 at normal <= 6.8 m/s sprint!).
+			const float carrySpd = (a_active && std::isfinite(a_carrySpeedMps)) ? a_carrySpeedMps : 0.0f;
+			const float carryDenom = std::max(0.5f, a_cfg.carrySpeedFullMps - a_cfg.carrySpeedStartMps);
+			const float carryNorm = std::clamp((carrySpd - a_cfg.carrySpeedStartMps) / carryDenom, 0.0f, 1.0f);
+			const float carrySmooth = carryNorm * carryNorm * (3.0f - 2.0f * carryNorm);
+			const float carryAlpha = Math::ExpAlpha(dt, 0.085f);
+			_carryExtraLagM += (carrySmooth * std::max(0.0f, a_cfg.maxCarryExtraLagM) - _carryExtraLagM) * carryAlpha;
+			if (_carryExtraLagM < 1e-4f && carrySmooth <= 0.0f) {
+				_carryExtraLagM = 0.0f;
+			}
+			const float targetFovSurge = carrySmooth * std::max(0.0f, a_cfg.maxCarryFovSurgeDeg) * _blendAlpha * _followScaleSmooth;
+			_speedFovSurgeDeg += (targetFovSurge - _speedFovSurgeDeg) * carryAlpha;
+			if (_speedFovSurgeDeg < 1e-3f && targetFovSurge <= 0.0f) {
+				_speedFovSurgeDeg = 0.0f;
+			}
 
 			// Guard only against pathological wind-up far beyond steady-state sprint/fall lag.
-			const float maxFwdWindup = std::max(a_cfg.maxForwardLagM, a_cfg.maxApproachLagM) * 3.0f;
+			const float effMaxFwdLag = a_cfg.maxForwardLagM + _carryExtraLagM;
+			const float maxFwdWindup = std::max(effMaxFwdLag, a_cfg.maxApproachLagM) * 3.0f;
 			xLat = std::clamp(xLat, -a_cfg.maxLateralLagM * 3.0f, a_cfg.maxLateralLagM * 3.0f);
 			xFwd = std::clamp(xFwd, -maxFwdWindup, maxFwdWindup);
 			_lagZ = std::clamp(_lagZ, -a_cfg.maxVerticalLagM * 3.0f, a_cfg.maxVerticalLagM * 3.0f);
@@ -374,11 +499,17 @@ namespace OSF::Locomotion::Movement
 			const float knee = std::clamp(a_cfg.softClampKneeRatio, 0.0f, 0.90f);
 			const float approachHeadroom = std::max(0.0f, effArmDist - a_cfg.minSafeCamDistM);
 			const float effApproachMax = std::min(a_cfg.maxApproachLagM, approachHeadroom);
-			const float fwdLimit = (locFwd < 0.0f) ? a_cfg.maxForwardLagM : effApproachMax;
+			const float fwdLimit = (locFwd < 0.0f) ? effMaxFwdLag : effApproachMax;
 
 			const float outLat = Math::SoftClampKnee(locLat, a_cfg.maxLateralLagM * knee, a_cfg.maxLateralLagM) * effScale;
 			const float outFwdLag = Math::SoftClampKnee(locFwd, fwdLimit * knee, fwdLimit) * effScale;
 			const float outZLag = Math::SoftClampKnee(locZ, a_cfg.maxVerticalLagM * knee, a_cfg.maxVerticalLagM) * effScale;
+			const float outImpactZ = _impactZ * effScale;
+			const float outThrustFwd = _thrustFwd * effScale;
+			const float blinkScale = _blendAlpha * wallScale;
+			const float outBlinkX = _blinkX * blinkScale;
+			const float outBlinkY = _blinkY * blinkScale;
+			const float outBlinkZ = _blinkZ * blinkScale;
 
 			// Smooth GASP crouch offset (closer along horizontal camera forward, gently lower in Z).
 			// Scaled by a_crouchScale so pre-collision GASP framing can own crouch cleanly with zero double-offset.
@@ -393,10 +524,10 @@ namespace OSF::Locomotion::Movement
 				outCrouchZ = a_cfg.crouchVerticalM * crouchWeight * _blendAlpha * crouchZWallScale * crouchScale;
 			}
 
-			const float totalFwd = outFwdLag + outCrouchFwd;
-			float totalZ = wallPullZ + outZLag + outCrouchZ;
+			const float totalFwd = outFwdLag + outThrustFwd + outCrouchFwd;
+			float totalZ = wallPullZ + outZLag + outImpactZ + outCrouchZ + outBlinkZ;
 
-			// Floor-clearance guard: downward camera lag/crouch never pushes below feet + minFloorClearanceM.
+			// Floor-clearance guard: downward camera lag/impact/crouch never pushes below feet + minFloorClearanceM.
 			if (totalZ < 0.0f) {
 				const float maxDown = std::max(0.0f, (a_rawCamPos.z - a_playerPos.z) - a_cfg.minFloorClearanceM);
 				if (-totalZ > maxDown) {
@@ -405,12 +536,32 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const CameraVec3 result{
-				wallPullX + outLat * c + totalFwd * s,
-				wallPullY - outLat * s + totalFwd * c,
+				wallPullX + outBlinkX + outLat * c + totalFwd * s,
+				wallPullY + outBlinkY - outLat * s + totalFwd * c,
 				totalZ,
 			};
 			_lastOut = result;
 			return result;
+		}
+
+		[[nodiscard]] float SpeedFovSurgeDeg() const noexcept
+		{
+			return _speedFovSurgeDeg;
+		}
+
+		[[nodiscard]] float LandingImpactOffsetZ() const noexcept
+		{
+			return _impactZ;
+		}
+
+		[[nodiscard]] float CarryExtraLagM() const noexcept
+		{
+			return _carryExtraLagM;
+		}
+
+		[[nodiscard]] bool IsBlinkGliding() const noexcept
+		{
+			return (_blinkX * _blinkX + _blinkY * _blinkY + _blinkZ * _blinkZ) > 1e-4f;
 		}
 
 		[[nodiscard]] float OffsetMagnitudeM() const noexcept
@@ -458,6 +609,23 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
+		static void StepFreeCriticalDamper(float& a_x0, float& a_v0, float a_w0, float a_dt) noexcept
+		{
+			if (std::abs(a_x0) <= 1e-5f && std::abs(a_v0) <= 1e-5f) {
+				a_x0 = 0.0f;
+				a_v0 = 0.0f;
+				return;
+			}
+			const float expW0Dt = std::exp(-a_w0 * a_dt);
+			const float B = a_v0 + a_w0 * a_x0;
+			a_x0 = (a_x0 + B * a_dt) * expW0Dt;
+			a_v0 = (-a_w0 * a_x0 + B * expW0Dt);
+			if (std::abs(a_x0) <= 1e-5f && std::abs(a_v0) <= 1e-5f) {
+				a_x0 = 0.0f;
+				a_v0 = 0.0f;
+			}
+		}
+
 		bool       _initialized = false;
 		bool       _wasActive = false;
 		float      _lagX = 0.0f, _lagY = 0.0f, _lagZ = 0.0f;  // UE X0 = rawPivot - dampedPivot (world space)
@@ -473,5 +641,15 @@ namespace OSF::Locomotion::Movement
 		float      _armVel = 0.0f;
 		float      _prevRawArmDist = 0.0f;
 		bool       _wallEaseActive = false;
+		// Zero-overshoot tactile impulses & Blink glide residual:
+		float      _impactZ = 0.0f;
+		float      _impactVelZ = 0.0f;
+		float      _impactW0 = 15.0f;
+		float      _thrustFwd = 0.0f;
+		float      _thrustVel = 0.0f;
+		float      _blinkX = 0.0f, _blinkY = 0.0f, _blinkZ = 0.0f;
+		float      _blinkVelX = 0.0f, _blinkVelY = 0.0f, _blinkVelZ = 0.0f;
+		float      _carryExtraLagM = 0.0f;
+		float      _speedFovSurgeDeg = 0.0f;
 	};
 }

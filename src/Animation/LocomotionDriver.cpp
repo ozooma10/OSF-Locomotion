@@ -289,6 +289,7 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t           airborneLogCount = 0;
 		std::uint32_t           rebindLogCount = 0;
 		AirbornePhase           prevLoggedAirPhase = AirbornePhase::kGrounded;
+		AirborneYieldReason     prevCameraYieldReason = AirborneYieldReason::kNone;
 		bool                    wasActiveLastFrame = false;
 
 		bool          loggedInitialBind = false;
@@ -2551,6 +2552,7 @@ namespace OSF::Locomotion::Animation
 		_impl->yieldLogCount = 0;
 		_impl->airborneLogCount = 0;
 		_impl->prevLoggedAirPhase = AirbornePhase::kGrounded;
+		_impl->prevCameraYieldReason = AirborneYieldReason::kNone;
 		_impl->rebindLogCount = 0;
 		_impl->loggedIdleDiag = false;
 		_impl->loggedRunDiag = false;
@@ -2567,6 +2569,11 @@ namespace OSF::Locomotion::Animation
 	{
 		DriverStatus status{};
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
+		bool  pendingLandingImpact = false;
+		float pendingImpactSpd = 0.0f;
+		bool  pendingImpactHeavy = false;
+		bool  pendingThrustKick = false;
+		bool  pendingThrustIsDash = false;
 		{
 			std::scoped_lock l{ _impl->lock };
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
@@ -2818,33 +2825,61 @@ namespace OSF::Locomotion::Animation
 			dirCtrl.SetSmoothMoverAllowed(holsteredActive && !airStep.isAirbornePose && !externalMoveYield);
 			dirCtrl.SetCombatSmoothMoverAllowed(combatActive && !airStep.isAirbornePose && !externalMoveYield);
 
+			// Detect rising edges for tactile camera feedback (dispatched after releasing _impl->lock).
+			if (airStep.justTouchedDown) {
+				pendingLandingImpact = true;
+				pendingImpactSpd = airStep.peakImpactSpeedMps;
+				pendingImpactHeavy = airStep.isHeavyLanding;
+			}
+			const AirborneYieldReason curYield = airStep.shouldYieldToVanilla
+				? airStep.yieldReason
+				: AirborneYieldReason::kNone;
+			const bool isThrustNow =
+				(curYield == AirborneYieldReason::kBoostPack ||
+				 curYield == AirborneYieldReason::kModdedJetpack ||
+				 curYield == AirborneYieldReason::kGravDash);
+			const bool wasThrustPrev =
+				(_impl->prevCameraYieldReason == AirborneYieldReason::kBoostPack ||
+				 _impl->prevCameraYieldReason == AirborneYieldReason::kModdedJetpack ||
+				 _impl->prevCameraYieldReason == AirborneYieldReason::kGravDash);
+			if (isThrustNow && !wasThrustPrev && status.enabled &&
+			    a_ctx.cameraState == RE::CameraState::kThirdPerson && !a_ctx.isFirstPerson) {
+				pendingThrustKick = true;
+				pendingThrustIsDash = (curYield == AirborneYieldReason::kGravDash);
+			}
+			_impl->prevCameraYieldReason = curYield;
+
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
 				status.bankMode = static_cast<std::uint8_t>(_impl->activeBankMode);
-				return status;
+			} else {
+				Impl::SampledFrame sampled{};
+				if (_impl->SelectAndSampleClips(
+						a_modelNode, localBuf, a_ctx, clampedDt, rawMoveMag,
+						effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
+						combatMode, feelCfg, airStep, query, sampled)) {
+					pendingFootstep = _impl->ApplyPoseWarpingAndIK(
+						a_modelNode, localBuf, a_ctx, clampedDt, combatMode, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
+
+					status.active = true;
+					status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
+					status.localTimeSec = _impl->localTimeSec;
+					status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
+					status.playRate = _impl->playRate;
+					status.bankMode = static_cast<std::uint8_t>(_impl->activeBankMode);
+				}
 			}
-
-			Impl::SampledFrame sampled{};
-			if (!_impl->SelectAndSampleClips(
-					a_modelNode, localBuf, a_ctx, clampedDt, rawMoveMag,
-					effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
-					combatMode, feelCfg, airStep, query, sampled)) {
-				return status;
-			}
-
-			pendingFootstep = _impl->ApplyPoseWarpingAndIK(
-				a_modelNode, localBuf, a_ctx, clampedDt, combatMode, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
-
-			status.active = true;
-			status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
-			status.localTimeSec = _impl->localTimeSec;
-			status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
-			status.playRate = _impl->playRate;
-			status.bankMode = static_cast<std::uint8_t>(_impl->activeBankMode);
 		}
 
-		// Dispatch native BGSFootstepManager event outside _impl->lock so our mutex is never held
-		// across Starfield's audio/decal systems or at risk of lock-order inversion.
+		// Dispatch native BGSFootstepManager & tactile camera feedback outside _impl->lock so our
+		// mutex is never held across Starfield systems or nested with DirectionalController's lock.
+		if (pendingLandingImpact) {
+			Movement::DirectionalController::GetSingleton().NotifyLandingImpact(
+				pendingImpactSpd, pendingImpactHeavy, a_ctx.isWearingSpacesuit);
+		}
+		if (pendingThrustKick) {
+			Movement::DirectionalController::GetSingleton().NotifyThrustKick(pendingThrustIsDash);
+		}
 		if (pendingFootstep != Audio::FootstepKind::kNone && a_ctx.player) {
 			Audio::FootstepAudioBridge::GetSingleton().EmitFootstep(a_ctx.player, pendingFootstep);
 		}

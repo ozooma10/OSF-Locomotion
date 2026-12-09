@@ -1093,6 +1093,97 @@ namespace
 			Check(maxSlipDeg < 90.0f, "Low-speed sprint circling keeps velocity aligned within < 90 deg of facing");
 		}
 	}
+
+	void TestTactileAerialCameraFeelAndBlinkGlide()
+	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 60.0f;
+		const auto smoothCam = FeelProfile::MakePreset(FeelPreset::kSmooth).camera;
+		const CameraVec3 p0{ 0.0f, 0.0f, 0.0f };
+		const CameraVec3 cam0{ 0.0f, -2.20f, 1.45f };
+
+		// 1. Landing impact cushion: Light vs Heavy+Spacesuit dip with exact 0 upward overshoot.
+		{
+			CameraSpringController csL, csH;
+			(void)csL.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			(void)csH.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			csL.TriggerLandingImpact(7.0f, false, false, smoothCam);
+			csH.TriggerLandingImpact(11.0f, true, true, smoothCam);
+
+			float minLightZ = 0.0f, maxLightZ = 0.0f;
+			float minHeavyZ = 0.0f, maxHeavyZ = 0.0f;
+			for (int i = 0; i < 45; ++i) {
+				const auto lL = csL.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+				const auto lH = csH.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+				minLightZ = std::min(minLightZ, lL.z);
+				maxLightZ = std::max(maxLightZ, lL.z);
+				minHeavyZ = std::min(minHeavyZ, lH.z);
+				maxHeavyZ = std::max(maxHeavyZ, lH.z);
+			}
+			const auto endH = csH.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			std::printf("  Tactile Landing Dip: Light=%.1fcm Heavy+Suit=%.1fcm overshoot=%.4fm end=%.4fm\n",
+				minLightZ * 100.0f, minHeavyZ * 100.0f, std::max(maxLightZ, maxHeavyZ), endH.z);
+			Check(minLightZ < -0.030f && minLightZ > -0.075f, "Light landing dips 3-7.5 cm smoothly");
+			Check(minHeavyZ < -0.105f && minHeavyZ > -0.185f, "Heavy spacesuit landing dips deeper (10.5-18.5 cm)");
+			Check(maxLightZ <= 1e-4f && maxHeavyZ <= 1e-4f, "Landing dip settles with zero upward overshoot");
+			Check(std::abs(endH.z) < 0.005f, "Landing dip settles cleanly back to neutral within 0.75 s");
+		}
+
+		// 2. Boost/GravDash thrust kick + high-speed carry extra lag & FOV surge (strictly 0 at 6.35 m/s sprint!).
+		{
+			CameraSpringController cs;
+			CameraVec3 p{ 0.0f, 0.0f, 0.0f };
+			for (int i = 0; i < 30; ++i) {
+				p.y += 6.35f * dt;
+				const CameraVec3 cam{ p.x, p.y - 2.20f, 1.45f };
+				(void)cs.ComputeLagOffset(p, cam, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 6.35f);
+			}
+			Check(cs.CarryExtraLagM() == 0.0f && cs.SpeedFovSurgeDeg() == 0.0f,
+				"Normal 6.35 m/s sprint leaves carry extra lag and FOV surge at exact 0");
+
+			cs.TriggerThrustKick(/*a_isGravDash=*/true, smoothCam);
+			float peakBackM = 0.0f;
+			for (int i = 0; i < 35; ++i) {
+				p.y += 14.5f * dt;
+				const CameraVec3 cam{ p.x, p.y - 2.20f, 1.45f };
+				const auto off = cs.ComputeLagOffset(p, cam, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 14.5f);
+				peakBackM = std::max(peakBackM, -off.y);
+			}
+			const float highFovSurge = cs.SpeedFovSurgeDeg();
+			const float highCarryLag = cs.CarryExtraLagM();
+			std::printf("  High-Speed Carry (14.5 m/s + Dash): peakBack=%.1fcm extraLag=+%.1fcm fovSurge=+%.2f deg\n",
+				peakBackM * 100.0f, highCarryLag * 100.0f, highFovSurge);
+			Check(highCarryLag > 0.28f, "14.5 m/s carry smoothly opens >28 cm extra backward pull-back allowance");
+			Check(highFovSurge > 4.5f && highFovSurge <= 6.1f, "14.5 m/s carry smoothly ramps FOV surge (+4.5..6.0 deg)");
+			Check(peakBackM > 0.90f, "Grav Dash thrust kick + high-speed carry extends pull-back beyond normal 78 cm sprint cap");
+		}
+
+		// 3. Blink 6m elastic whip-glide vs normal fast-travel snap.
+		{
+			CameraSpringController csBlink, csSnap;
+			(void)csBlink.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+			(void)csSnap.ComputeLagOffset(p0, cam0, 0.0f, true, dt, smoothCam);
+
+			const CameraVec3 pBlink{ 0.0f, 6.0f, 0.0f };
+			const CameraVec3 camBlink{ 0.0f, 6.0f - 2.20f, 1.45f };
+			const auto snapOff = csSnap.ComputeLagOffset(pBlink, camBlink, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false);
+			Check(std::abs(snapOff.y) < 1e-4f, "Normal >2.5m teleport with allowBlinkGlide=false still hard-snaps to 0");
+
+			const auto f0 = csBlink.ComputeLagOffset(pBlink, camBlink, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, true);
+			float maxOvershootY = 0.0f;
+			CameraVec3 at150ms{};
+			for (int i = 1; i <= 15; ++i) {
+				const auto off = csBlink.ComputeLagOffset(pBlink, camBlink, 0.0f, true, dt, smoothCam, false, 0.0f, false, 1.0f, 1.0f, 0.0f, false);
+				maxOvershootY = std::max(maxOvershootY, off.y);
+				if (i == 9) at150ms = off;  // ~150 ms
+			}
+			std::printf("  Blink 6m Whip-Glide: f0=%.2fm @150ms=%.2fm overshoot=%.4fm\n",
+				f0.y, at150ms.y, maxOvershootY);
+			Check(f0.y < -4.5f && f0.y > -6.0f, "Blink frame 0 holds camera smoothly behind 6m jump instead of hard-cutting");
+			Check(std::abs(at150ms.y) < 1.15f, "Blink whip-glide closes >80% of 6m jump within 150 ms");
+			Check(maxOvershootY <= 1e-4f, "Blink whip-glide settles with exact zero forward overshoot");
+		}
+	}
 }
 
 int main()
@@ -1108,6 +1199,7 @@ int main()
 	TestFeelPresetsAndSmoothYawInertia();
 	TestCameraFramingAndCombatSpringModes();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
+	TestTactileAerialCameraFeelAndBlinkGlide();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

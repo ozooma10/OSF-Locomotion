@@ -617,6 +617,10 @@ namespace OSF::Locomotion::Movement
 						g_lastLoggedFramingPreset.store(0u, std::memory_order_relaxed);
 					}
 
+					const float speedFovSurge =
+						(tpCameraEligible && g_cachedFeelProfile.cameraFollow && !framingIn.isAiming)
+						? g_cameraSpring.SpeedFovSurgeDeg()
+						: 0.0f;
 					if (framingOut.applyFovOverride && g_fovSettingsVerified.load(std::memory_order_relaxed)) {
 						if (!g_fovOverrideOwned) {
 							g_savedTpWorldFov = ReadFloatSetting(kTpWorldFovSettingId);
@@ -625,9 +629,19 @@ namespace OSF::Locomotion::Movement
 							g_fovOverrideOwned = true;
 							g_fovOverrideOwnedAtomic.store(true, std::memory_order_relaxed);
 						}
-						WriteFloatSetting(kTpWorldFovSettingId, framingOut.worldFovDeg);
+						const float targetWorldFov = std::min(115.0f, framingOut.worldFovDeg + speedFovSurge);
+						WriteFloatSetting(kTpWorldFovSettingId, targetWorldFov);
 						WriteFloatSetting(kAimFovSettingId, framingOut.aimFovDeg);
 						WriteFloatSetting(kAimFovSecSettingId, framingOut.aimFovBlendSec);
+					} else if (speedFovSurge > 0.02f && g_fovSettingsVerified.load(std::memory_order_relaxed)) {
+						if (!g_fovOverrideOwned) {
+							g_savedTpWorldFov = ReadFloatSetting(kTpWorldFovSettingId);
+							g_savedAimFov = ReadFloatSetting(kAimFovSettingId);
+							g_savedAimFovSec = ReadFloatSetting(kAimFovSecSettingId);
+							g_fovOverrideOwned = true;
+							g_fovOverrideOwnedAtomic.store(true, std::memory_order_relaxed);
+						}
+						WriteFloatSetting(kTpWorldFovSettingId, std::min(115.0f, g_savedTpWorldFov + speedFovSurge));
 					} else if (g_fovOverrideOwned) {
 						RestoreVanillaFovSettingsLocked();
 					}
@@ -712,6 +726,10 @@ namespace OSF::Locomotion::Movement
 					                          !g_nativeMovementOverride.load(std::memory_order_relaxed);
 					// When pre-collision GASP framing owns crouch offset, blend out post-collision crouch to avoid doubling.
 					const float postCrouchScale = 1.0f - framingOut.framingWeight;
+					const float carrySpeedMps = std::hypot(
+						g_velX.load(std::memory_order_relaxed),
+						g_velY.load(std::memory_order_relaxed));
+					const bool allowBlinkGlide = API::CharacterBus::GetSingleton().QueryTeleportCarry(false).active;
 					const CameraVec3 lagOff = g_cameraSpring.ComputeLagOffset(
 						playerPos,
 						rawPos,
@@ -723,7 +741,9 @@ namespace OSF::Locomotion::Movement
 						postCamWorldPitch,
 						userZooming,
 						framingOut.followDampingScale,
-						postCrouchScale);
+						postCrouchScale,
+						carrySpeedMps,
+						allowBlinkGlide);
 					dampedPos = { rawPos.x + lagOff.x, rawPos.y + lagOff.y, rawPos.z + lagOff.z };
 					const float diffSq = lagOff.x * lagOff.x + lagOff.y * lagOff.y + lagOff.z * lagOff.z;
 					applyNudge = (diffSq > 1e-8f) &&
@@ -1326,6 +1346,28 @@ namespace OSF::Locomotion::Movement
 	{
 		g_velX.store(a_velX, std::memory_order_relaxed);
 		g_velY.store(a_velY, std::memory_order_relaxed);
+	}
+
+	void DirectionalController::NotifyLandingImpact(
+		float a_impactSpeedMps,
+		bool  a_isHeavyLanding,
+		bool  a_wearingSpacesuit) noexcept
+	{
+		std::scoped_lock l{ g_stateLock };
+		if (!g_cachedFeelProfile.cameraFollow) {
+			return;
+		}
+		g_cameraSpring.TriggerLandingImpact(
+			a_impactSpeedMps, a_isHeavyLanding, a_wearingSpacesuit, g_cachedFeelProfile.camera);
+	}
+
+	void DirectionalController::NotifyThrustKick(bool a_isGravDash) noexcept
+	{
+		std::scoped_lock l{ g_stateLock };
+		if (!g_cachedFeelProfile.cameraFollow) {
+			return;
+		}
+		g_cameraSpring.TriggerThrustKick(a_isGravDash, g_cachedFeelProfile.camera);
 	}
 
 	void DirectionalController::UpdateRootMotionDrive(
