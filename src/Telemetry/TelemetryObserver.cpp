@@ -1035,6 +1035,24 @@ namespace OSF::Locomotion::Telemetry
 			row.mmUpperOwner = mmStatus.upperOwner;
 			row.mmYieldReason = mmStatus.yieldReason;
 
+			row.gravityG = mmStatus.effectiveGravityG;
+			row.landImpactMps = mmStatus.landingImpactSpeedMps;
+			row.pelvisDynMm = mmStatus.secondary.pelvisDynMm;
+			row.toeBendDegL = mmStatus.secondary.toeBendDegL;
+			row.toeBendDegR = mmStatus.secondary.toeBendDegR;
+			row.exertion = mmStatus.secondary.exertion;
+			row.breathDeg = mmStatus.secondary.breathChestPitchDeg;
+			row.posturePitchDeg = mmStatus.secondary.posturePitchDeg;
+			row.slopeRollDeg = mmStatus.secondary.slopeRollDeg;
+			row.clavicleLiftDeg = mmStatus.secondary.clavicleLiftDeg;
+			row.tuckLeft = mmStatus.secondary.tuckLeft;
+			row.tuckRight = mmStatus.secondary.tuckRight;
+			row.tuckProxLeft = mmStatus.secondary.tuckProxLeft;
+			row.tuckProxRight = mmStatus.secondary.tuckProxRight;
+			row.tuckYawDeg = mmStatus.secondary.tuckYawDeg;
+			row.tuckRollDeg = mmStatus.secondary.tuckRollDeg;
+			row.mmMicroStep = mmStatus.secondary.isMicroStep ? 1u : 0u;
+
 			row.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
 			row.logicalPos = { player->data.location.x, player->data.location.y, player->data.location.z };
 			row.headingRad = player->data.angle.z;

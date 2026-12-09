@@ -422,6 +422,25 @@ namespace OSF::Locomotion::RigMath
 		const char*   mmLowerOwner = "vanilla";
 		const char*   mmUpperOwner = "vanilla";
 		const char*   mmYieldReason = "none";
+
+		// Secondary-motion layers (appended after the string columns so older parsers keep working)
+		float         gravityG = 1.0f;
+		float         landImpactMps = 0.0f;
+		float         pelvisDynMm = 0.0f;
+		float         toeBendDegL = 0.0f;
+		float         toeBendDegR = 0.0f;
+		float         exertion = 0.0f;
+		float         breathDeg = 0.0f;
+		float         posturePitchDeg = 0.0f;
+		float         slopeRollDeg = 0.0f;
+		float         clavicleLiftDeg = 0.0f;
+		float         tuckLeft = 0.0f;
+		float         tuckRight = 0.0f;
+		float         tuckProxLeft = 0.0f;
+		float         tuckProxRight = 0.0f;
+		float         tuckYawDeg = 0.0f;
+		float         tuckRollDeg = 0.0f;
+		std::uint8_t  mmMicroStep = 0;
 	};
 
 	inline constexpr const char* kCsvHeader =
@@ -433,11 +452,14 @@ namespace OSF::Locomotion::RigMath
 		"lf_wx,lf_wy,lf_wz,rf_wx,rf_wy,rf_wz,"
 		"lf_lx,lf_ly,lf_lz,rf_lx,rf_ly,rf_lz,hips_lx,hips_ly,hips_lz,"
 		"lf_spd_xy,rf_spd_xy,pre_fk_err_l,pre_fk_err_r,"
-		"mm_active,mm_clip,mm_frame,mm_rate,speed_scale,mm_lower_owner,mm_upper_owner,mm_yield_reason\n";
+		"mm_active,mm_clip,mm_frame,mm_rate,speed_scale,mm_lower_owner,mm_upper_owner,mm_yield_reason,"
+		"gravity_g,land_impact_mps,pel_dyn_mm,toe_l_deg,toe_r_deg,"
+		"exertion,breath_deg,posture_pitch_deg,slope_roll_deg,clav_lift_deg,"
+		"tuck_l,tuck_r,tuck_prox_l,tuck_prox_r,tuck_yaw_deg,tuck_roll_deg,mm_micro\n";
 
 	inline std::string FormatCsvRow(const TelemetryRow& r)
 	{
-		char buf[1280];
+		char buf[1792];
 		const int n = std::snprintf(
 			buf, sizeof(buf),
 			"%u,%.6f,%.5f,%u,"
@@ -448,7 +470,10 @@ namespace OSF::Locomotion::RigMath
 			"%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
 			"%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
 			"%.4f,%.4f,%.5f,%.5f,"
-			"%u,%d,%.2f,%.3f,%.3f,%s,%s,%s\n",
+			"%u,%d,%.2f,%.3f,%.3f,%s,%s,%s,"
+			"%.3f,%.3f,%.2f,%.2f,%.2f,"
+			"%.3f,%.3f,%.3f,%.3f,%.3f,"
+			"%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u\n",
 			r.frame, r.timeSec, r.dt, r.marker,
 			r.moveX, r.moveY, r.sprintHeld, r.jumpHeld, r.crouchHeld, r.activateHeld, r.drawHeld, r.msSinceInputChange,
 			r.cameraState, r.cameraYawRad, r.weaponState, r.osfSceneActive,
@@ -467,7 +492,11 @@ namespace OSF::Locomotion::RigMath
 			r.speedScale,
 			r.mmLowerOwner ? r.mmLowerOwner : "vanilla",
 			r.mmUpperOwner ? r.mmUpperOwner : "vanilla",
-			r.mmYieldReason ? r.mmYieldReason : "none");
+			r.mmYieldReason ? r.mmYieldReason : "none",
+			r.gravityG, r.landImpactMps, r.pelvisDynMm, r.toeBendDegL, r.toeBendDegR,
+			r.exertion, r.breathDeg, r.posturePitchDeg, r.slopeRollDeg, r.clavicleLiftDeg,
+			r.tuckLeft, r.tuckRight, r.tuckProxLeft, r.tuckProxRight, r.tuckYawDeg, r.tuckRollDeg,
+			r.mmMicroStep);
 		return n > 0 ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1)))) : std::string{};
 	}
 }

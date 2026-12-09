@@ -76,6 +76,27 @@ namespace OSF::Locomotion::Animation
 		Input::Snapshot   input{};
 	};
 
+	// Per-frame secondary-motion diagnostics for CSV telemetry (dev builds only; all zero in release
+	// and on frames where the layer was not applied to the stamped pose).
+	struct SecondaryMotionDebug
+	{
+		float pelvisDynMm = 0.0f;          // secondary pelvis impact spring offset (mm, negative = dip)
+		float toeBendDegL = 0.0f;          // applied toe articulation (+ = dorsiflex up)
+		float toeBendDegR = 0.0f;
+		float exertion = 0.0f;             // [0..1] smoothed exertion (tracked even while the pose layer yields)
+		float breathChestPitchDeg = 0.0f;  // applied breathing chest pitch (+ = inhale)
+		float posturePitchDeg = 0.0f;      // applied gravity/slope/fatigue forward torso pitch
+		float slopeRollDeg = 0.0f;         // applied cross-slope torso roll
+		float clavicleLiftDeg = 0.0f;      // applied shoulder rise (+) / sag (-)
+		float tuckLeft = 0.0f;             // [0..1] applied corridor tuck intensity per side
+		float tuckRight = 0.0f;
+		float tuckProxLeft = 0.0f;         // [0..1] latest filtered wall proximity per side (pre-smoothing)
+		float tuckProxRight = 0.0f;
+		float tuckYawDeg = 0.0f;           // applied corridor torso yaw (+CW)
+		float tuckRollDeg = 0.0f;          // applied corridor torso roll
+		bool  isMicroStep = false;         // active clip is a 0.6 m precision micro-step
+	};
+
 	struct DriverStatus
 	{
 		bool          loaded = false;
@@ -106,6 +127,7 @@ namespace OSF::Locomotion::Animation
 		const char*   lowerOwner = "vanilla";
 		const char*   upperOwner = "vanilla";
 		const char*   yieldReason = "none";
+		SecondaryMotionDebug secondary{};
 	};
 
 	class LocomotionDriver

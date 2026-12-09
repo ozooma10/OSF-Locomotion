@@ -25,11 +25,21 @@ def ang_diff_deg(a: float, b: float) -> float:
     return deg(wrap_pi(a - b))
 
 
+# Secondary-motion columns (pelvis spring, toes, breathing/posture, corridor tuck, micro-steps).
+# Optional: captures from builds before these columns existed simply skip the summary.
+SECONDARY_COLS = (
+    "gravity_g", "land_impact_mps", "pel_dyn_mm", "toe_l_deg", "toe_r_deg",
+    "exertion", "breath_deg", "posture_pitch_deg", "slope_roll_deg", "clav_lift_deg",
+    "tuck_l", "tuck_r", "tuck_prox_l", "tuck_prox_r", "tuck_yaw_deg", "tuck_roll_deg", "mm_micro",
+)
+
+
 def load_rows(path: Path) -> list[dict]:
     rows = []
     with path.open("r", newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
-            rows.append({
+            secondary = {c: float(r[c]) for c in SECONDARY_COLS if r.get(c) not in (None, "")}
+            rows.append(secondary | {
                 "frame": int(r["frame"]),
                 "time_s": float(r["time_s"]),
                 "dt": float(r["dt"]),
@@ -65,12 +75,84 @@ def max_deviation_deg(angles: list[float], ref: float) -> float:
     return max((abs(ang_diff_deg(a, ref)) for a in angles), default=0.0)
 
 
+def rising_edges(values: list[float], threshold: float) -> int:
+    return sum(1 for a, b in zip(values, values[1:]) if a <= threshold < b)
+
+
+def sign_flips(values: list[float], deadband: float) -> int:
+    """Counts sign changes ignoring samples inside +/-deadband (spring bounce / flicker indicator)."""
+    signs = [1 if v > 0.0 else -1 for v in values if abs(v) >= deadband]
+    return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+
+
+def print_secondary_summary(by_marker: dict[int, list[dict]]) -> bool:
+    """Informational per-marker stats for the secondary-motion layers. Never affects PASS/FAIL."""
+    if not any(all(c in r for c in SECONDARY_COLS) for seg in by_marker.values() for r in seg[:1]):
+        print("Secondary motion: columns not present in this capture (older build) - skipped")
+        return False
+
+    print("Secondary motion (informational, per marker):")
+    for marker in sorted(by_marker.keys()):
+        seg = [r for r in by_marker[marker] if all(c in r for c in SECONDARY_COLS)]
+        if len(seg) < 2:
+            continue
+        dur = seg[-1]["time_s"] - seg[0]["time_s"]
+        active_pct = 100.0 * sum(1 for r in seg if r["mm_active"]) / len(seg)
+        grav = sorted(r["gravity_g"] for r in seg)[len(seg) // 2]
+        print(f"  marker {marker}: frames={len(seg)} dur={dur:.1f}s mm_active={active_pct:.0f}% gravity={grav:.2f}G")
+
+        pel = [r["pel_dyn_mm"] for r in seg]
+        impacts = [r["land_impact_mps"] for r in seg]
+        print(f"    pelvis spring : deepest dip={min(pel):+.1f} mm, peak rebound={max(pel):+.1f} mm, "
+              f"sign flips(>1mm)={sign_flips(pel, 1.0)} | landings={rising_edges(impacts, 0.0)} "
+              f"peak impact={max(impacts):.2f} m/s")
+
+        toe_l = [r["toe_l_deg"] for r in seg]
+        toe_r = [r["toe_r_deg"] for r in seg]
+        print(f"    toe bend      : L {min(toe_l):+.1f}..{max(toe_l):+.1f} deg, R {min(toe_r):+.1f}..{max(toe_r):+.1f} deg")
+
+        ex = [r["exertion"] for r in seg]
+        breath = [r["breath_deg"] for r in seg]
+        breath_mean = sum(breath) / len(breath)
+        inhale_times = [b["time_s"] for a, b in zip(seg, seg[1:])
+                        if a["breath_deg"] <= breath_mean < b["breath_deg"]]
+        rate = (60.0 * (len(inhale_times) - 1) / (inhale_times[-1] - inhale_times[0])
+                if len(inhale_times) >= 2 and inhale_times[-1] > inhale_times[0] else 0.0)
+        print(f"    breathing     : exertion start={ex[0]:.2f} peak={max(ex):.2f} end={ex[-1]:.2f} | "
+              f"chest swing={max(breath) - min(breath):.2f} deg, ~{rate:.0f} breaths/min")
+
+        pitch = [r["posture_pitch_deg"] for r in seg]
+        roll = [r["slope_roll_deg"] for r in seg]
+        clav = [r["clav_lift_deg"] for r in seg]
+        print(f"    posture       : pitch {min(pitch):+.2f}..{max(pitch):+.2f} deg, slope roll {min(roll):+.2f}..{max(roll):+.2f} deg, "
+              f"clavicle {min(clav):+.2f}..{max(clav):+.2f} deg")
+
+        for side, key, prox in (("L", "tuck_l", "tuck_prox_l"), ("R", "tuck_r", "tuck_prox_r")):
+            tuck = [r[key] for r in seg]
+            tucked_pct = 100.0 * sum(1 for t in tuck if t > 0.05) / len(tuck)
+            max_rate = max((abs(b[key] - a[key]) / max(b["dt"], 1e-4) for a, b in zip(seg, seg[1:])), default=0.0)
+            print(f"    corridor tuck {side}: peak={max(tuck):.2f} tucked={tucked_pct:.0f}% of frames, "
+                  f"engages={rising_edges(tuck, 0.05)}, fastest change={max_rate:.1f}/s, "
+                  f"peak wall proximity={max(r[prox] for r in seg):.2f}")
+        yaw = [r["tuck_yaw_deg"] for r in seg]
+        troll = [r["tuck_roll_deg"] for r in seg]
+        print(f"    corridor torso: yaw {min(yaw):+.2f}..{max(yaw):+.2f} deg (flips={sign_flips(yaw, 0.5)}), "
+              f"roll {min(troll):+.2f}..{max(troll):+.2f} deg")
+
+        micro = [r["mm_micro"] for r in seg]
+        print(f"    micro-steps   : activations={rising_edges(micro, 0.5)} frames={sum(1 for m in micro if m > 0.5)}")
+    print()
+    return True
+
+
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("Usage: analyze_locomotion_run.py <locomotion_*.csv>", file=sys.stderr)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    secondary_only = "--secondary-only" in sys.argv[1:]
+    if not args:
+        print("Usage: analyze_locomotion_run.py [--secondary-only] <locomotion_*.csv>", file=sys.stderr)
         return 2
 
-    csv_path = Path(sys.argv[1])
+    csv_path = Path(args[0])
     rows = load_rows(csv_path)
     if not rows:
         print(f"FAIL: empty CSV {csv_path}")
@@ -82,6 +164,10 @@ def main() -> int:
 
     cam_states = sorted({r["cam_state"] for r in rows})
     print(f"CSV: {csv_path.name} | frames={len(rows)} | dur={rows[-1]['time_s'] - rows[0]['time_s']:.2f}s | cam_states={cam_states} | markers={sorted(by_marker.keys())}")
+
+    has_secondary = print_secondary_summary(by_marker)
+    if secondary_only:
+        return 0 if has_secondary else 1
 
     failures = []
 

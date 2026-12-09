@@ -273,6 +273,9 @@ namespace OSF::Locomotion::Animation
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
 		CorridorShoulderTuckController corridorTuck;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		SecondaryMotionDebug           secondaryDbg{};  // last stamped frame's secondary-motion CSV diagnostics
+#endif
 		FootLockController             footLock;
 		Audio::FootstepController      footstepCtrl;
 		LegChainIndices                leftLegChain{};
@@ -957,6 +960,7 @@ namespace OSF::Locomotion::Animation
 				a_status.upperOwner = lastStampedUpperBody
 					? ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360")
 					: "vanilla";
+				a_status.secondary = secondaryDbg;
 #endif
 				const auto& activeDb = ActiveBank().db;
 				if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size()) {
@@ -2608,9 +2612,20 @@ namespace OSF::Locomotion::Animation
 				gbdIn.yieldHeadNeck = yieldHeadNeck;
 
 				gbdOut = groundedDynamics.Update(gbdIn, a_feelCfg.bodyDynamics);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				secondaryDbg = {};
+				secondaryDbg.isMicroStep = activeClip.isMicroStep;
+				secondaryDbg.exertion = gbdOut.exertion;
+#endif
 				if (!a_lowerBodyOnly && !externalUpperYield && gbdOut.IsNonZero()) {
 					GroundedBodyDynamicsController::ApplyToPose(
 						displayedPose, groundedBodyChain, gbdOut, yieldHeadNeck, a_feelCfg.bodyDynamics);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+					secondaryDbg.breathChestPitchDeg = gbdOut.breathChestPitchRad * Math::kRadToDeg;
+					secondaryDbg.posturePitchDeg = gbdOut.postureFwdPitchRad * Math::kRadToDeg;
+					secondaryDbg.slopeRollDeg = gbdOut.crossSlopeRollRad * Math::kRadToDeg;
+					secondaryDbg.clavicleLiftDeg = gbdOut.clavicleLiftRad * Math::kRadToDeg;
+#endif
 				}
 			}
 
@@ -2657,9 +2672,19 @@ namespace OSF::Locomotion::Animation
 					: 0.0f;
 				const CorridorTuckState tuckState = corridorTuck.Update(
 					a_dt, a_query.actualSpeedXY, a_ctx.isSneaking, corridorWeight);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				secondaryDbg.tuckProxLeft = tuckState.rawProxLeft;
+				secondaryDbg.tuckProxRight = tuckState.rawProxRight;
+#endif
 				if (!a_lowerBodyOnly && !externalUpperYield && tuckState.IsNonZero()) {
 					CorridorShoulderTuckController::ApplyToPose(
 						displayedPose, corridorTuckChain, tuckState, a_ctx.isWearingSpacesuit, yieldHeadNeck);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+					secondaryDbg.tuckLeft = tuckState.tuckLeft;
+					secondaryDbg.tuckRight = tuckState.tuckRight;
+					secondaryDbg.tuckYawDeg = tuckState.torsoYawCwRad * Math::kRadToDeg;
+					secondaryDbg.tuckRollDeg = tuckState.torsoRollRad * Math::kRadToDeg;
+#endif
 				}
 			}
 
@@ -2877,6 +2902,12 @@ namespace OSF::Locomotion::Animation
 					a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
 					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
 			}
+#endif
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			// ikDbg stays zeroed on airborne frames and when the leg chains are unbound.
+			secondaryDbg.pelvisDynMm = ikDbg.pelvisDynZ * 1000.0f;
+			secondaryDbg.toeBendDegL = ikDbg.toeBendDegL;
+			secondaryDbg.toeBendDegR = ikDbg.toeBendDegR;
 #endif
 
 			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease / Starborn Power / AnimObject)
@@ -3909,6 +3940,7 @@ namespace OSF::Locomotion::Animation
 					status.lowerOwner = _impl->ActiveLowerOwnerName();
 					status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, lowerBodyOnly);
 					status.yieldReason = "none";
+					status.secondary = _impl->secondaryDbg;
 #endif
 				}
 			}
