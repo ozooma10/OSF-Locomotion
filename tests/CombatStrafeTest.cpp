@@ -1,6 +1,7 @@
 #include "Animation/AirborneController.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
+#include "Config/LocomotionConfig.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
@@ -1602,6 +1603,82 @@ namespace
 				/*fadingOut=*/false, /*isStop=*/true, /*crispStops=*/true);
 			Check(combatBrakeRate >= 1.15f,
 				"Combat Strafe Stop fallback playRate accelerates to catch up instead of dropping to 0.65x slow-mo");
+
+			// End-to-end 60 Hz closed-loop Combat Strafe Distance-Matched Stop simulation across
+			// Forward Run, Left Strafe, Backpedal, Walk/ADS, Sprint, and Crouch stops in combat.mmdb!
+			MotionDatabase cdb;
+			std::string cErr;
+			if (cdb.LoadFromFile("assets/gasp_combat/combat.mmdb", cErr)) {
+				const auto prof = OSF::Locomotion::Config::FeelProfile::MakePreset(
+					OSF::Locomotion::Config::FeelPreset::kResponsive);
+				auto runStrafeStop = [&](const char* label, float moveX, float moveY, float targetSpd, bool sprint, bool walk, bool crouch) {
+					SmoothMover sm;
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					q.lFootLocal[0] = -0.14f; q.lFootLocal[1] =  0.18f; q.lFootLocal[2] = 0.12f;
+					q.rFootLocal[0] =  0.14f; q.rFootLocal[1] = -0.18f; q.rFootLocal[2] = 0.13f;
+					float px = 0.0f, py = 0.0f;
+					double t = 0.0;
+					for (int i = 0; i < 40; ++i) {
+						const auto so = sm.StepStrafe(moveX, moveY, targetSpd, 0.0f, dt, prof.mover, crouch);
+						px += so.velX * dt; py += so.velY * dt;
+						tp.UpdateHistoryStrafe(t, px, py, 0.0f, 0.0f, moveX, moveY, sprint, walk, q, prof.trajectory,
+							crouch, true, targetSpd, 0.0f, true, so.velX, so.velY);
+						tp.PredictFutureStrafe(q);
+						t += dt;
+					}
+					for (int i = 0; i < 2; ++i) {
+						const auto so = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt, prof.mover, crouch);
+						px += so.velX * dt; py += so.velY * dt;
+						tp.UpdateHistoryStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
+							crouch, true, 0.0f, 0.0f, true, so.velX, so.velY);
+						tp.PredictFutureStrafe(q);
+						t += dt;
+					}
+					const auto entry = MotionMatcher::SearchStrafe(cdb, q, -1, 0, true);
+					const auto& sc = cdb.clips[entry.clipIndex];
+					Check(sc.isStop && !sc.isMicroStep, "Combat Strafe stop sim enters a valid Stop clip");
+					if (!sc.isStop || sc.isMicroStep) return;
+
+					float curTime = static_cast<float>(entry.localFrame) / sc.fps;
+					float rate = StopDistanceMatcher::ComputeCursorPlayRate(
+						cdb, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
+						1.0f, q.crispStops, true).playRate;
+					float frameAtZero = -1.0f;
+					bool monotonic = true;
+					for (int i = 0; i < 80; ++i) {
+						const auto so = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt, prof.mover, crouch);
+						px += so.velX * dt; py += so.velY * dt;
+						tp.UpdateHistoryStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
+							crouch, true, 0.0f, 0.0f, true, so.velX, so.velY);
+						tp.PredictFutureStrafe(q);
+						t += dt;
+
+						const auto stepOut = StopDistanceMatcher::ComputeCursorPlayRate(
+							cdb, sc, curTime, dt, q.actualSpeedXY, q.predictedStopDistM,
+							1.0f, q.crispStops, true);
+						rate += (stepOut.playRate - rate) * OSF::Locomotion::Math::ExpAlpha(dt, 0.025f);
+						const float nextT = std::min(sc.DurationSec(), curTime + dt * rate);
+						if (nextT < curTime - 1e-6f) monotonic = false;
+						curTime = nextT;
+						if (frameAtZero < 0.0f && so.speed <= 0.04f) {
+							frameAtZero = curTime * sc.fps;
+							break;
+						}
+					}
+					const float errF = std::abs(frameAtZero - static_cast<float>(sc.stopZeroSpeedFrame));
+					std::printf("    StrafeStop %-12s: clip=%-32s entryF=%2u zeroF=%2u at0=%.1f (err=%.1ff)\n",
+						label, sc.name.c_str(), entry.localFrame, sc.stopZeroSpeedFrame, frameAtZero, errF);
+					Check(monotonic && frameAtZero >= 0.0f && errF <= 3.5f,
+						"Combat Strafe Distance-Matched Stop lands within <= 3.5f of stopZeroSpeedFrame at 0 m/s");
+				};
+				runStrafeStop("Run F",    0.0f,  1.0f, 4.25f, false, false, false);
+				runStrafeStop("Strafe L", -1.0f, 0.0f, 3.60f, false, false, false);
+				runStrafeStop("Back B",   0.0f, -1.0f, 3.10f, false, false, false);
+				runStrafeStop("Walk/ADS", 0.0f,  1.0f, 1.85f, false, true,  false);
+				runStrafeStop("Sprint F", 0.0f,  1.0f, 6.00f, true,  false, false);
+				runStrafeStop("Crouch F", 0.0f,  1.0f, 2.00f, false, false, true);
+			}
 		}
 
 		std::printf("  [OK] Combat Strafe SmoothMover::StepStrafe physics (start, 180 pivot, 90 cut, ADS, stop, landHold, dist-stop)\n");
