@@ -1,5 +1,6 @@
 #include "Animation/BlendStack.h"
 #include "Animation/ClipLoader.h"
+#include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
 #include "Audio/FootstepController.h"
@@ -2243,12 +2244,299 @@ namespace
 				"Downhill ramp gently conforms toes-up planted forefoot toward slope within anatomical plantarflex limit");
 		}
 	}
+
+	void TestContextualGazeAndCascadedPoi()
+	{
+		constexpr float dt = 1.0f / 60.0f;
+		constexpr float kRadToDeg = 57.2957795f;
+		const ContextualGazeController::Config cfg{};
+
+		// 1. Speaking NPC priority + accurate world eye-level yaw & pitch:
+		//    Player stands at origin facing +Y (heading = 0, eyeZ = 1.56 m).
+		//    Silent companion stands closer on the left (-25 deg, 2.0 m); speaking NPC stands on
+		//    the right (+42 deg, 3.2 m, slightly taller at headZ = 1.85 m).
+		{
+			ContextualGazeController gaze;
+			GazePoiSnapshot snap{};
+			snap.count = 2u;
+			snap.generation = 0u;  // static unit-test snapshot
+			snap.candidates[0] = { 0x1001u, { -0.845f, 1.813f, 1.56f }, false, true, true };
+			snap.candidates[1] = { 0x2002u, {  2.141f, 2.378f, 1.85f }, true, false, true };
+
+			ContextualGazeController::Input in{};
+			in.enabled = true;
+			in.grounded = true;
+			in.visualWorldHeading = 0.0f;
+			in.camWorldYaw = 0.0f;
+			in.camPitchRad = 0.0f;
+			in.speedXY = 0.0f;
+
+			ContextualGazeController::Output out{};
+			for (int i = 0; i < 45; ++i) {
+				out = gaze.Update(in, snap, dt, cfg);
+			}
+			std::printf("  ContextualGaze speaker priority: kind=%u id=%#x yaw=%+.1fd pitch=%+.1fd w=%.2f\n",
+				static_cast<unsigned>(out.kind), out.targetFormId, out.yawDeg, out.pitchDeg, out.blendWeight);
+			Check(out.active && out.kind == GazePoiKind::kSpeakingNpc && out.targetFormId == 0x2002u,
+				"Speaking NPC takes priority over closer silent companion");
+			Check(out.yawDeg > 38.0f && out.yawDeg < 46.0f && out.pitchDeg > 3.0f && out.pitchDeg < 10.0f,
+				"Speaking NPC eye-level yaw (+42 deg right) and subtle upward pitch match world geometry");
+			Check(out.blendWeight > 0.75f && out.blendWeight <= cfg.speakingBlendWeight + 0.01f,
+				"Speaking NPC blend weight ramps smoothly toward speakingBlendWeight");
+		}
+
+		// 2. Silent companion dwell limit + 16 s cooldown (no creepy staring), interrupted if they speak:
+		{
+			ContextualGazeController gaze;
+			GazePoiSnapshot snap{};
+			snap.count = 1u;
+			snap.candidates[0] = { 0x3003u, { 1.5f, 2.0f, 1.56f }, false, true, true };
+
+			ContextualGazeController::Input in{};
+			in.enabled = true;
+			in.grounded = true;
+
+			// Ramp in and hold for 1.5 s -> active companion glance.
+			ContextualGazeController::Output midOut{};
+			for (int i = 0; i < 90; ++i) midOut = gaze.Update(in, snap, dt, cfg);
+			Check(midOut.active && midOut.kind == GazePoiKind::kCompanion && midOut.blendWeight > 0.55f,
+				"Silent nearby companion triggers warm companion glance");
+
+			// Continue past maxCompanionDwellSec (2.25 s) -> must release and enter 16 s cooldown.
+			ContextualGazeController::Output afterDwell{};
+			for (int i = 0; i < 120; ++i) afterDwell = gaze.Update(in, snap, dt, cfg);
+			Check(afterDwell.kind == GazePoiKind::kNone && afterDwell.blendWeight < 0.05f,
+				"Silent companion glance releases cleanly after ~2.25s dwell and does not re-acquire during cooldown");
+
+			// Companion starts speaking during silent cooldown -> immediately interrupts cooldown!
+			snap.candidates[0].isSpeaking = true;
+			ContextualGazeController::Output speakInterrupt{};
+			for (int i = 0; i < 30; ++i) speakInterrupt = gaze.Update(in, snap, dt, cfg);
+			Check(speakInterrupt.active && speakInterrupt.kind == GazePoiKind::kSpeakingNpc && speakInterrupt.blendWeight > 0.65f,
+				"Companion starting to speak immediately interrupts silent-companion cooldown");
+		}
+
+		// 3. Speaking companion line finish -> brief 0.55 s tail -> clean release WITHOUT silent-companion
+		//    re-acquire on that frame, while allowing a follow-up spoken line to re-acquire immediately!
+		{
+			ContextualGazeController gaze;
+			GazePoiSnapshot snap{};
+			snap.count = 1u;
+			snap.candidates[0] = { 0x4004u, { -1.4f, 2.2f, 1.60f }, true, true, true };
+			ContextualGazeController::Input in{};
+
+			for (int i = 0; i < 60; ++i) (void)gaze.Update(in, snap, dt, cfg);
+			Check(gaze.ActiveKind() == GazePoiKind::kSpeakingNpc, "Speaking companion acquired");
+
+			// Stops speaking (still a companion): holds briefly during 0.55 s tail.
+			snap.candidates[0].isSpeaking = false;
+			ContextualGazeController::Output inTail{};
+			for (int i = 0; i < 15; ++i) inTail = gaze.Update(in, snap, dt, cfg);
+			Check(inTail.kind == GazePoiKind::kSpeakingNpc && inTail.blendWeight > 0.70f,
+				"Speaking companion holds naturally during 0.55s post-line tail");
+
+			// After tail expires, must NOT immediately restart silent-companion stare!
+			bool reacquiredSilent = false;
+			ContextualGazeController::Output postTail{};
+			for (int i = 0; i < 90; ++i) {
+				postTail = gaze.Update(in, snap, dt, cfg);
+				if (postTail.kind == GazePoiKind::kCompanion) {
+					reacquiredSilent = true;
+				}
+			}
+			Check(!reacquiredSilent && postTail.blendWeight < 0.05f,
+				"Post-speech tail expiry does not fall through into immediate silent-companion staring");
+
+			// Follow-up spoken line 1 s later re-acquires immediately!
+			snap.candidates[0].isSpeaking = true;
+			ContextualGazeController::Output line2{};
+			for (int i = 0; i < 24; ++i) line2 = gaze.Update(in, snap, dt, cfg);
+			Check(line2.active && line2.kind == GazePoiKind::kSpeakingNpc && line2.blendWeight > 0.55f,
+				"Follow-up spoken dialogue line re-acquires gaze immediately after brief pause");
+		}
+
+		// 4. Crowd / cone / vertical-floor filtering + mouse-pan / jog / front-orbit / stale-snapshot suppression:
+		{
+			ContextualGazeController gaze;
+			GazePoiSnapshot snap{};
+			snap.count = 3u;
+			snap.generation = 1u;
+			// Silent non-companion right in front (must be ignored!)
+			snap.candidates[0] = { 0x5001u, { 0.0f, 1.5f, 1.56f }, false, false, true };
+			// Speaking NPC behind player (-140 deg, must be ignored!)
+			snap.candidates[1] = { 0x5002u, { -1.2f, -1.8f, 1.56f }, true, false, true };
+			// Speaking NPC directly on floor above (+65 deg pitch, must be ignored!)
+			snap.candidates[2] = { 0x5003u, { 0.0f, 1.0f, 4.20f }, true, false, true };
+			ContextualGazeController::Input in{};
+
+			ContextualGazeController::Output out{};
+			for (int i = 0; i < 30; ++i) out = gaze.Update(in, snap, dt, cfg);
+			Check(!out.active && out.kind == GazePoiKind::kNone,
+				"Silent crowd NPCs, behind-back speakers, and other-floor actors are all ignored");
+
+			// Valid speaking NPC, then active mouse pan immediately yields!
+			snap.count = 1u;
+			snap.candidates[0] = { 0x5004u, { 1.6f, 2.0f, 1.56f }, true, false, true };
+			for (int i = 0; i < 40; ++i) {
+				if (i % 8 == 0) ++snap.generation;
+				out = gaze.Update(in, snap, dt, cfg);
+			}
+			Check(out.active && out.blendWeight > 0.70f, "Valid front-cone speaker acquired with fresh snapshot");
+
+			// Pan mouse right at 1.5 rad/s (> 0.45 rad/s threshold) -> rapid blend-out!
+			for (int i = 0; i < 18; ++i) {
+				in.camWorldYaw += 1.5f * dt;
+				if (i % 8 == 0) ++snap.generation;
+				out = gaze.Update(in, snap, dt, cfg);
+			}
+			Check(out.kind == GazePoiKind::kNone && out.blendWeight < 0.15f,
+				"Active mouse look immediately cancels POI gaze");
+
+			// Keep mouse still for > mousePanCooldownSec (0.85 s), then verify jog speed (> 1.85 m/s) suppresses!
+			for (int i = 0; i < 80; ++i) {
+				if (i % 8 == 0) ++snap.generation;
+				out = gaze.Update(in, snap, dt, cfg);
+			}
+			Check(out.active && out.kind == GazePoiKind::kSpeakingNpc,
+				"POI gaze resumes smoothly after mouse-pan quiet window");
+
+			in.speedXY = 3.6f;  // jogging
+			for (int i = 0; i < 20; ++i) {
+				if (i % 8 == 0) ++snap.generation;
+				out = gaze.Update(in, snap, dt, cfg);
+			}
+			Check(out.kind == GazePoiKind::kNone && out.blendWeight < 0.10f,
+				"Jog/sprint speed (>1.85 m/s) suppresses POI gaze");
+
+			// Stale snapshot test: stop advancing generation > snapshotStaleSec (0.65 s).
+			in.speedXY = 0.0f;
+			++snap.generation;
+			for (int i = 0; i < 20; ++i) out = gaze.Update(in, snap, dt, cfg);
+			Check(out.active && out.kind == GazePoiKind::kSpeakingNpc, "Fresh generation re-acquires speaker");
+			for (int i = 0; i < 75; ++i) out = gaze.Update(in, snap, dt, cfg);  // 1.25 s stale
+			Check(out.kind == GazePoiKind::kNone && out.blendWeight < 0.05f,
+				"Stale main-thread NPC snapshot expires cleanly after snapshotStaleSec");
+		}
+
+		// 5. Two-ray Ledge-Peek Probe (reject walls & stairs, confirm genuine drop >= 1.8m, dwell & move reset):
+		{
+			const float cap[3]{ 0.0f, 0.0f, 10.0f };
+			const auto rays = ContextualGazeController::BuildLedgeProbeRays(cap, 0.0f, false, cfg);
+			Check(rays.forwardEnd[1] > rays.forwardStart[1] && rays.downStart[1] > 0.7f && rays.downEnd[2] < cap[2] - 4.0f,
+				"BuildLedgeProbeRays builds forward clear-sight ray and downward drop ray ahead of heading");
+
+			// Wall on 5th-floor balcony (forwardBlocked = true) -> NEVER triggers!
+			const auto wallRes = ContextualGazeController::EvaluateLedgeProbe(10.0f, true, false, true, false, 0.0f, cfg);
+			Check(!wallRes.detected, "Ledge probe rejects solid wall directly in front of player");
+
+			// Stairs / curb (drop = 0.90 m < 1.80 m) -> NEVER triggers!
+			const auto stairRes = ContextualGazeController::EvaluateLedgeProbe(10.0f, true, false, false, true, 9.10f, cfg);
+			Check(!stairRes.detected, "Ledge probe rejects stairs and curbs (<1.80 m drop)");
+
+			// Genuine cliff / balcony (3.2 m drop, clear sight, grounded) -> detects gentle downward peek!
+			const auto cliffRes = ContextualGazeController::EvaluateLedgeProbe(10.0f, true, false, false, true, 6.80f, cfg);
+			std::printf("  ContextualGaze cliff peek (3.2m drop): detected=%d pitch=%+.1fd\n",
+				cliffRes.detected ? 1 : 0, cliffRes.targetPitchDeg);
+			Check(cliffRes.detected && cliffRes.targetPitchDeg <= -24.0f && cliffRes.targetPitchDeg >= -40.0f,
+				"Ledge probe detects genuine >=1.8m drop-off with restrained downward peek angle (-24..-40 deg)");
+
+			// Controller confirmation (0.35 s standstill), dwell expiry (3.2 s), and distance cooldown reset (>1.2 m):
+			ContextualGazeController gaze;
+			GazePoiSnapshot emptySnap{};
+			ContextualGazeController::Input in{};
+			in.capsuleWorld[0] = cap[0];
+			in.capsuleWorld[1] = cap[1];
+			in.capsuleWorld[2] = cap[2];
+			in.grounded = true;
+			in.speedXY = 0.0f;
+			in.ledge = cliffRes;
+
+			// Before 0.35 s confirm window -> not yet active.
+			ContextualGazeController::Output earlyOut{};
+			for (int i = 0; i < 12; ++i) earlyOut = gaze.Update(in, emptySnap, dt, cfg);
+			Check(earlyOut.kind == GazePoiKind::kNone, "Ledge peek waits for 0.35s standstill confirmation");
+
+			// After 0.9 s -> active ledge peek looking gently down.
+			ContextualGazeController::Output peekOut{};
+			for (int i = 0; i < 45; ++i) peekOut = gaze.Update(in, emptySnap, dt, cfg);
+			Check(peekOut.active && peekOut.kind == GazePoiKind::kLedgePeek && peekOut.pitchDeg < -22.0f && peekOut.blendWeight > 0.55f,
+				"Confirmed cliff edge triggers gentle downward ledge peek");
+
+			// Dwell past 3.2 s -> naturally looks back up to the horizon and enters spot cooldown.
+			ContextualGazeController::Output afterLedgeDwell{};
+			for (int i = 0; i < 240; ++i) afterLedgeDwell = gaze.Update(in, emptySnap, dt, cfg);
+			Check(afterLedgeDwell.kind == GazePoiKind::kNone && afterLedgeDwell.blendWeight < 0.05f,
+				"Ledge peek lifts gaze naturally back to horizon after ~3.2s dwell");
+
+			// Walk > 1.2 m away to a new cliff vantage -> clears ledge cooldown and triggers fresh!
+			in.capsuleWorld[0] += 1.6f;
+			ContextualGazeController::Output newSpot{};
+			for (int i = 0; i < 55; ++i) newSpot = gaze.Update(in, emptySnap, dt, cfg);
+			Check(newSpot.active && newSpot.kind == GazePoiKind::kLedgePeek,
+				"Walking >1.2m to a new cliff vantage clears ledge cooldown cleanly");
+
+			// Starting to walk (>= 0.25 m/s) cancels ledge peek immediately!
+			in.speedXY = 1.2f;
+			ContextualGazeController::Output walkCancel{};
+			for (int i = 0; i < 20; ++i) walkCancel = gaze.Update(in, emptySnap, dt, cfg);
+			Check(walkCancel.kind == GazePoiKind::kNone && walkCancel.blendWeight < 0.15f,
+				"Walking cancels ledge peek immediately");
+		}
+
+		// 6. End-to-end ContextualGaze -> AdditiveLeanAndLookController with Cascaded Head->Chest Lead-Lag:
+		{
+			AdditiveLeanAndLookController ll;
+			UpperBodyChainIndices emptyChain{};  // exercises exact spring targets + cascaded lead-lag
+			std::vector<InertialPoseJoint> dummyPose;
+			ContextualGazeController gaze;
+
+			GazePoiSnapshot snap{};
+			snap.count = 1u;
+			snap.candidates[0] = { 0x6006u, { 2.0f, 2.0f, 1.70f }, true, false, true };  // +45 deg right speaking NPC
+			ContextualGazeController::Input gIn{};
+			gIn.grounded = true;
+			gIn.visualWorldHeading = 0.0f;
+			gIn.camWorldYaw = 0.0f;
+
+			float headAt100ms = 0.0f;
+			float torsoAt100ms = 0.0f;
+			for (int i = 1; i <= 60; ++i) {
+				const auto gOut = gaze.Update(gIn, snap, dt, cfg);
+				ll.UpdateAndApply(
+					dummyPose, emptyChain, 0.0f, 0.0f, 0.0f,
+					0.0f, 0.0f, 0.0f, false, dt, {},
+					nullptr, 1.0f, nullptr, false, 1.0f,
+					gOut.active, gOut.yawDeg, gOut.pitchDeg, gOut.blendWeight);
+				if (i == 6) {
+					headAt100ms = ll.AimOffsetHeadYawDeg();
+					torsoAt100ms = ll.AimOffsetYawDeg();
+				}
+			}
+			std::printf("  POI->Cascaded AimOffset @100ms: head=%+.1fd torso=%+.1fd | settled: head=%+.1fd torso=%+.1fd\n",
+				headAt100ms, torsoAt100ms, ll.AimOffsetHeadYawDeg(), ll.AimOffsetYawDeg());
+			Check(headAt100ms > torsoAt100ms + 3.0f && ll.AimOffsetHeadYawDeg() > 32.0f && ll.AimOffsetYawDeg() > 32.0f,
+				"POI gaze feeds cleanly into AdditiveLeanAndLookController with Head leading Chest");
+
+			// Respecting yieldHeadNeck (a_aimOffsetWeight = 0) must zero POI gaze completely!
+			AdditiveLeanAndLookController llYield;
+			for (int i = 0; i < 30; ++i) {
+				llYield.UpdateAndApply(
+					dummyPose, emptyChain, 0.0f, 0.0f, 0.0f,
+					0.0f, 0.0f, 0.0f, false, dt, {},
+					nullptr, 1.0f, nullptr, false, /*a_aimOffsetWeight=*/0.0f,
+					true, 45.0f, -15.0f, 0.9f);
+			}
+			Check(std::abs(llYield.AimOffsetHeadYawDeg()) < 1e-4f && std::abs(llYield.HeadLookYawCwRad() * kRadToDeg) < 1e-4f,
+				"POI gaze strictly yields to zero when a_aimOffsetWeight == 0 (kOSFLease_YieldHeadNeck)");
+		}
+	}
 }
 
 int main()
 {
 	TestTwoBoneExactReachAndFootLock();
 	TestPelvisDynamicsAndToeArticulation();
+	TestContextualGazeAndCascadedPoi();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-footlock-test: PASS\n");
 	}

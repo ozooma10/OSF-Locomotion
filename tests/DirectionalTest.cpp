@@ -599,15 +599,17 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
 			"RuntimeConfig::SnapshotIfChanged detects live preset toggle immediately");
 
-		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles.
+		// 6. DirectionalMovement, LoweredWeapon360 & ContextualGaze INI parsing & preservation across preset toggles.
 		FeelProfile dirCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nDirectionalMovement = false\nLoweredWeapon360 = false\n",
-			dirCustom), "ParseIniText accepts DirectionalMovement and LoweredWeapon360 keys");
+			"[General]\nPreset = Smooth\nDirectionalMovement = false\nLoweredWeapon360 = false\nContextualGaze = false\n",
+			dirCustom), "ParseIniText accepts DirectionalMovement, LoweredWeapon360, and ContextualGaze keys");
 		Check(!dirCustom.enableDirectional,
 			"INI DirectionalMovement=false parses cleanly");
 		Check(!dirCustom.enableLoweredWeapon360,
 			"INI LoweredWeapon360=false parses cleanly");
+		Check(!dirCustom.enableContextualGaze,
+			"INI ContextualGaze=false parses cleanly");
 
 		rt.SetDirectionalEnabled(false);
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
@@ -615,13 +617,17 @@ namespace
 		rt.SetLoweredWeapon360Enabled(false);
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableLoweredWeapon360,
 			"RuntimeConfig::SetLoweredWeapon360Enabled propagates via version bump");
+		rt.SetContextualGazeEnabled(false);
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableContextualGaze,
+			"RuntimeConfig::SetContextualGazeEnabled propagates via version bump");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360,
-			"Toggling Smooth <-> Responsive preserves 360 movement and LoweredWeapon360 switches");
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360 && !cached.enableContextualGaze,
+			"Toggling Smooth <-> Responsive preserves 360 movement, LoweredWeapon360, and ContextualGaze switches");
 		rt.SetDirectionalEnabled(true);
 		rt.SetLoweredWeapon360Enabled(true);
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360,
-			"RuntimeConfig::SnapshotIfChanged observes live 360 movement & LoweredWeapon360 switches");
+		rt.SetContextualGazeEnabled(true);
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360 && cached.enableContextualGaze,
+			"RuntimeConfig::SnapshotIfChanged observes live 360 movement, LoweredWeapon360, and ContextualGaze switches");
 		rt.SetPreset(FeelPreset::kSmooth);
 	}
 
