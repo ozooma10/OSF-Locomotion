@@ -1,9 +1,11 @@
 #include "Animation/AirborneController.h"
 #include "Animation/BlendStack.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/SlideController.h"
 #include "Audio/FootstepController.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
+#include "Movement/SmoothMover.h"
 
 #include <cmath>
 #include <cstdio>
@@ -38,19 +40,31 @@ namespace
 		std::uint32_t fallCnt = 0;
 		std::uint32_t landLightCnt = 0;
 		std::uint32_t landHeavyCnt = 0;
+		std::uint32_t landRollCnt = 0;
+		std::uint32_t landStumbleCnt = 0;
+		std::uint32_t slideCnt = 0;
 
 		for (const auto& c : a_db.clips) {
+			if (c.isSlide) {
+				++slideCnt;
+				Check(c.gait == ClipGait::kSlide, "Slide clip classifies as ClipGait::kSlide");
+				Check(!c.isJump && !c.isStart && !c.isStop && !c.isTurn && !c.isTransition && !c.isCrouch,
+					"Slide clip does not set jump or grounded Start/Stop/Turn/Transition/Crouch flags");
+				continue;
+			}
 			if (!c.isJump) continue;
 			Check(c.gait == ClipGait::kJump, "Jump clip classifies as ClipGait::kJump");
-			Check(!c.isStart && !c.isStop && !c.isTurn && !c.isTransition && !c.isCrouch,
-				"Jump clip does not set grounded Start/Stop/Turn/Transition/Crouch flags");
+			Check(!c.isStart && !c.isStop && !c.isTurn && !c.isTransition && !c.isCrouch && !c.isSlide,
+				"Jump clip does not set grounded Start/Stop/Turn/Transition/Crouch/Slide flags");
 
 			switch (c.jumpKind) {
-			case JumpClipKind::kStart:     ++startCnt; break;
-			case JumpClipKind::kStepOff:   ++offCnt; break;
-			case JumpClipKind::kFallLoop:  ++fallCnt; break;
-			case JumpClipKind::kLandLight: ++landLightCnt; break;
-			case JumpClipKind::kLandHeavy: ++landHeavyCnt; break;
+			case JumpClipKind::kStart:       ++startCnt; break;
+			case JumpClipKind::kStepOff:     ++offCnt; break;
+			case JumpClipKind::kFallLoop:    ++fallCnt; break;
+			case JumpClipKind::kLandLight:   ++landLightCnt; break;
+			case JumpClipKind::kLandHeavy:   ++landHeavyCnt; break;
+			case JumpClipKind::kLandRoll:    ++landRollCnt; break;
+			case JumpClipKind::kLandStumble: ++landStumbleCnt; break;
 			default: break;
 			}
 		}
@@ -60,8 +74,11 @@ namespace
 		Check(fallCnt == 1u, "Database has 1 M_Relaxed Jump_Loop_Fall clip");
 		Check(landLightCnt == 8u, "Database has 8 M_Relaxed Jump_F_Land Light clips");
 		Check(landHeavyCnt == 8u, "Database has 8 M_Relaxed Jump_F_Land Heavy clips");
+		Check(landRollCnt == 2u, "Database has 2 Parkour Jump_F_Land_Roll clips (L/R)");
+		Check(landStumbleCnt == 2u, "Database has 2 Heavy Jump_F_Land_Stumble clips (L/R)");
+		Check(slideCnt == 11u, "Database has 11 M_Relaxed Slide_FootOut clips (Into/Loop/Out)");
 
-		// Verify grounded MotionMatcher NEVER selects any jump clip across all gaits/stances.
+		// Verify grounded MotionMatcher NEVER selects any jump or slide clip across all gaits/stances.
 		for (int mode = 0; mode < 5; ++mode) {
 			QueryFeatures q{};
 			q.isCrouching = (mode == 4);
@@ -76,8 +93,8 @@ namespace
 				q.trajPosXY[k][1] = q.desiredSpeedXY * (k * 0.2f);
 			}
 			const auto res = MotionMatcher::Search(a_db, q, -1, 0, true);
-			Check(res.clipIndex < a_db.clips.size() && !a_db.clips[res.clipIndex].isJump,
-				"Grounded MotionMatcher::Search never picks a jump clip");
+			Check(res.clipIndex < a_db.clips.size() && !a_db.clips[res.clipIndex].isJump && !a_db.clips[res.clipIndex].isSlide,
+				"Grounded MotionMatcher::Search never picks a jump or slide clip");
 		}
 	}
 
@@ -86,7 +103,7 @@ namespace
 		AirborneController ctrl;
 		ctrl.Configure(a_db);
 		Check(ctrl.IsConfigured(), "AirborneController configures cleanly from holstered.mmdb");
-		Check(ctrl.JumpClipCount() == 29u, "AirborneController indexes all 29 jump/fall/land clips");
+		Check(ctrl.JumpClipCount() == 33u, "AirborneController indexes all 33 jump/fall/land/roll/stumble clips");
 
 		constexpr float dt = 1.0f / 60.0f;
 		double t = 0.0;
@@ -1154,6 +1171,193 @@ namespace
 				"Flat grounded Grav Dash resumes directly in kGrounded without fake landing");
 		}
 	}
+
+	void TestParkourLandingRollStumbleAndPowerSlide(const MotionDatabase& a_db)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// Helper to simulate a fall from dropHeightM at given horizontal speed / flags and return touchdown result.
+		auto simulateDrop = [&](float a_dropM, float a_speedXY, bool a_sprint, bool a_sneak) -> AirborneStepResult {
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = a_dropM;
+			float vz = 0.0f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			AirborneInput seed{};
+			seed.nowSec = t; seed.dt = dt; seed.capsuleZ = z;
+			seed.actualSpeedXY = a_speedXY; seed.hasMoveIntent = (a_speedXY > 0.5f);
+			seed.sprintHeld = a_sprint; seed.isSneaking = a_sneak;
+			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+			seed.hasIsTouchingGround = true; seed.isTouchingGround = true;
+			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, seed, curClip, curTime);
+
+			for (int i = 0; i < 160; ++i) {
+				t += dt;
+				vz -= 9.81f * dt;
+				z += vz * dt;
+				const bool touched = (z <= 0.0f);
+				if (touched) { z = 0.0f; vz = 0.0f; }
+
+				AirborneInput in = seed;
+				in.nowSec = t; in.capsuleZ = z;
+				in.inJumpState = !touched;
+				in.syncJumpState = touched ? 0 : 2;
+				in.isTouchingGround = touched;
+				in.isInAir = !touched;
+				in.isLandingGraph = touched;
+				in.hasGroundDistance = true;
+				in.groundDistanceM = z;
+
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				curTime += dt * st.playRate;
+				if (st.justTouchedDown) {
+					return st;
+				}
+			}
+			return {};
+		};
+
+		// 1. Heavy 4.2m drop while sprinting -> Parkour Forward Landing Roll at exact f=29 impact (~0.97s)!
+		{
+			const auto st = simulateDrop(4.2f, 6.0f, /*a_sprint=*/true, /*a_sneak=*/false);
+			Check(st.justTouchedDown && st.isLandingRoll && st.isHeavyLanding && !st.isLandingStumble,
+				"4.2m heavy sprint drop triggers Parkour Forward Landing Roll");
+			Check(st.clipIndex >= 0 && Contains(a_db.clips[static_cast<std::size_t>(st.clipIndex)].name, "Land_Roll_"),
+				"Parkour Landing Roll selects M_Neutral_Jump_F_Land_Roll_{Lfoot,Rfoot}");
+			Check(st.entryTimeSec >= 0.90f && st.entryTimeSec <= 1.02f,
+				"Parkour Landing Roll enters at f=29 ground impact (~0.97s), skipping airborne lead-in");
+		}
+
+		// 2. High-speed Grav Dash / Boost carry dive (2.5m drop at 9.2 m/s) -> Parkour Forward Landing Roll!
+		{
+			const auto st = simulateDrop(2.5f, 9.2f, /*a_sprint=*/false, /*a_sneak=*/false);
+			Check(st.justTouchedDown && st.isLandingRoll,
+				"High-speed 9.2 m/s Grav Dash/Boost carry dive (>= 2.2m) triggers Parkour Landing Roll");
+		}
+
+		// 3. Holding Crouch on a high-speed carry dive -> skips Roll AND launches Power Slide straight on touchdown!
+		{
+			const auto landSt = simulateDrop(2.5f, 9.5f, /*a_sprint=*/false, /*a_sneak=*/true);
+			Check(landSt.justTouchedDown && !landSt.isLandingRoll,
+				"Holding Crouch on high-speed landing suppresses Roll so player can launch Power Slide");
+
+			SlideController slide;
+			slide.Configure(a_db);
+			Check(slide.IsConfigured() && slide.SlideClipCount() == 11u,
+				"SlideController configures all 11 M_Relaxed_Slide_FootOut clips");
+
+			SlideInput sIn{};
+			sIn.nowSec = 1.0;
+			sIn.dt = dt;
+			sIn.actualSpeedXY = 9.5f;
+			sIn.hasMoveIntent = true;
+			sIn.isSneaking = true;
+			sIn.justTouchedDown = true;
+			sIn.justLandedRecently = true;
+			const auto sOut = slide.Update(a_db, sIn);
+			Check(sOut.justStarted && sOut.phase == SlidePhase::kInto && sOut.driveSlidePhysics && sOut.isSlidingLow,
+				"Hold-crouch touchdown at 9.5 m/s launches GASP Momentum Power Slide immediately");
+			Check(sOut.slideSpeedMps >= 9.4f,
+				"High-speed landing Power Slide preserves full 9.5 m/s carry velocity");
+			Check(sOut.clipIndex >= 0 && Contains(a_db.clips[static_cast<std::size_t>(sOut.clipIndex)].name, "Slide_FootOut_Into_Sprint_"),
+				"High-speed slide selects M_Relaxed_Slide_FootOut_Into_Sprint_*");
+
+			// Verify SmoothMover::Step with RootMotionMode::kSlide keeps gliding even with WASD released, and carves with A/D.
+			OSF::Locomotion::Movement::SmoothMover mover;
+			mover.SeedVelocity(0.0f, 9.5f);
+			OSF::Locomotion::Movement::RootMotionDrive rm{};
+			rm.mode = OSF::Locomotion::Movement::RootMotionMode::kSlide;
+			rm.speedMps = sOut.slideSpeedMps;
+			const auto glideOut = mover.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, {}, true, rm);
+			Check(glideOut.speed >= 9.4f && std::abs(glideOut.yawVelRadS) < 1e-4f,
+				"SmoothMover::kSlide glides straight at full carry speed even when W is released mid-slide");
+			const auto carveOut = mover.Step(1.0f, 0.5f, false, false, 0.0f, 0.0f, dt, {}, true, rm);
+			Check(carveOut.speed >= 9.4f && carveOut.yawVelRadS > 0.5f && carveOut.yawVelRadS <= 1.66f,
+				"SmoothMover::kSlide carves smoothly along held lateral input within athletic yaw ceiling");
+		}
+
+		// 4. Extreme 6.0m cliff drop while jogging (non-sprint) -> Heavy Stumble Recovery!
+		{
+			const auto st = simulateDrop(6.0f, 3.2f, /*a_sprint=*/false, /*a_sneak=*/false);
+			Check(st.justTouchedDown && st.isLandingStumble && !st.isLandingRoll && st.isHeavyLanding,
+				"Extreme 6.0m moving non-sprint drop triggers Heavy Stumble Recovery");
+			Check(st.clipIndex >= 0 && Contains(a_db.clips[static_cast<std::size_t>(st.clipIndex)].name, "Land_Stumble_"),
+				"Heavy Stumble selects M_Neutral_Jump_F_Land_Stumble_{Lfoot,Rfoot}");
+		}
+
+		// 5. SlideController full lifecycle: downhill vs uphill carry, Into->Loop->Out_Moving_Sprint, and jump-cancel!
+		{
+			auto runSlopeSlide = [&](std::int8_t a_slope) -> float {
+				SlideController sc;
+				sc.Configure(a_db);
+				double t = 1.0;
+				float lowDur = 0.0f;
+				for (int i = 0; i < 180; ++i) {
+					t += dt;
+					SlideInput in{};
+					in.nowSec = t; in.dt = dt;
+					in.actualSpeedXY = 6.2f;
+					in.hasMoveIntent = true;
+					in.isSneaking = true;
+					in.crouchPressedEdge = (i == 0);
+					in.slopeState = a_slope;
+					const auto res = sc.Update(a_db, in);
+					if (res.isSlidingLow) lowDur += dt;
+					if (res.phase == SlidePhase::kExiting) break;
+				}
+				return lowDur;
+			};
+			const float durDown = runSlopeSlide(-1);
+			const float durFlat = runSlopeSlide(0);
+			const float durUp = runSlopeSlide(+1);
+			Check(durDown > durFlat + 0.15f && durFlat > durUp + 0.10f,
+				"Power Slide deck physics carry noticeably longer downhill than flat, and shorter uphill");
+
+			// Sprint pop-out -> Out_Moving_Sprint, and jump-cancel -> immediate kInactive!
+			SlideController sc;
+			sc.Configure(a_db);
+			double t = 2.0;
+			bool sawLoop = false;
+			bool exitedToSprint = false;
+			for (int i = 0; i < 60; ++i) {
+				t += dt;
+				SlideInput in{};
+				in.nowSec = t; in.dt = dt;
+				in.actualSpeedXY = 6.3f;
+				in.hasMoveIntent = true;
+				in.isSneaking = (i < 40);
+				in.crouchPressedEdge = (i == 0);
+				in.sprintHeld = (i >= 40);
+				const auto res = sc.Update(a_db, in);
+				if (res.phase == SlidePhase::kLoop) sawLoop = true;
+				if (res.phase == SlidePhase::kExiting && res.switchedClip && res.clipIndex >= 0) {
+					exitedToSprint = Contains(a_db.clips[static_cast<std::size_t>(res.clipIndex)].name, "Out_Moving_Sprint");
+					break;
+				}
+			}
+			Check(sawLoop, "Sustained sprint slide transitions smoothly from kInto into kLoop");
+			Check(exitedToSprint, "Pressing Sprint mid-slide pops cleanly into M_Relaxed_Slide_FootOut_Out_Moving_Sprint");
+
+			// Instant Slide-Jump cancellation!
+			SlideController jumpSc;
+			jumpSc.Configure(a_db);
+			SlideInput startIn{};
+			startIn.nowSec = 5.0; startIn.dt = dt; startIn.actualSpeedXY = 6.2f;
+			startIn.hasMoveIntent = true; startIn.isSneaking = true; startIn.crouchPressedEdge = true;
+			const auto s0 = jumpSc.Update(a_db, startIn);
+			Check(s0.phase == SlidePhase::kInto, "Sprint crouch-edge launches slide before jump-cancel test");
+			SlideInput jmpIn = startIn;
+			jmpIn.nowSec = 5.0 + dt; jmpIn.crouchPressedEdge = false; jmpIn.jumpInterrupt = true;
+			const auto s1 = jumpSc.Update(a_db, jmpIn);
+			Check(s1.phase == SlidePhase::kInactive && s1.justFinished && !s1.ownsPose,
+				"Jump input immediately cancels active Power Slide for Apex-style Slide-Jump");
+		}
+	}
 }
 
 int main()
@@ -1165,7 +1369,7 @@ int main()
 		std::fprintf(stderr, "FAIL: Could not load %s: %s\n", mmdbPath.string().c_str(), err.c_str());
 		return 1;
 	}
-	Check(db.clips.size() == 143u, "holstered.mmdb contains all 143 clips (114 grounded + 29 jump/fall/land)");
+	Check(db.clips.size() == 158u, "holstered.mmdb contains all 158 clips (114 grounded + 33 jump/roll/stumble + 11 slide)");
 
 	TestDatabaseJumpClassificationAndGroundedExclusion(db);
 	TestStandard1GStandJumpAndLightLanding(db);
@@ -1177,11 +1381,12 @@ int main()
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestLandingFootstepGraceWindow();
 	TestPostBoostAndGravDashTouchdownHandoff(db);
+	TestParkourLandingRollStumbleAndPowerSlide(db);
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);
 		return 1;
 	}
-	std::printf("AirborneTest PASSED (143 clips, 29 jump/fall/land, gravity scaling & yield gates verified)\n");
+	std::printf("AirborneTest PASSED (158 clips, 33 jump/roll/stumble, 11 power slides, gravity scaling & yield gates verified)\n");
 	return 0;
 }

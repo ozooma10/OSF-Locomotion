@@ -32,6 +32,7 @@ namespace OSF::Locomotion::Movement
 		kStop = 1,
 		kTurn180 = 2,
 		kLandHold = 3,
+		kSlide = 4,
 	};
 
 	struct RootMotionDrive
@@ -236,6 +237,35 @@ namespace OSF::Locomotion::Movement
 				out.velY = _vy;
 				out.speed = speedBefore;
 				out.inReversalPivot = _inReversalPivot;
+				return out;
+			}
+
+			if (a_rm.mode == RootMotionMode::kSlide && std::isfinite(a_rm.speedMps)) {
+				// Momentum Power Slide glide: track SlideController's slope-aware deck speed along
+				// heading with gentle directional carving (works even if W is released mid-slide!).
+				_inReversalPivot = false;
+				_reversalPivotElapsed = 0.0f;
+				const float slideSpd = std::clamp(a_rm.speedMps, 0.0f, 20.0f);
+				float slideYaw = a_actorHeadingRad;
+				float yawVel = 0.0f;
+				if (inputMag > 0.08f) {
+					const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+					const float err = WrapPi(desiredWorldYaw - a_actorHeadingRad);
+					// Gentle +/-95 deg/s athletic slide carving without spinning sideways on sharp taps.
+					yawVel = std::clamp(err * 3.0f, -1.65f, 1.65f);
+					slideYaw = Wrap2Pi(a_actorHeadingRad + yawVel * dt);
+				}
+				_vx = std::sin(slideYaw) * slideSpd;
+				_vy = std::cos(slideYaw) * slideSpd;
+				_prevYawVel = yawVel;
+				_smoothedYawVel = yawVel;
+				out.velX = _vx;
+				out.velY = _vy;
+				out.speed = slideSpd;
+				out.targetSpeed = slideSpd;
+				out.yawVelRadS = yawVel;
+				out.inReversalBrake = false;
+				out.inReversalPivot = false;
 				return out;
 			}
 

@@ -171,7 +171,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 143, "MotionDatabase contains 143 holstered GASP clips (incl. 10 idle breaks + 24 crouch + 29 jump/fall/land)");
+		Check(db.clips.size() == 158, "MotionDatabase contains 158 holstered GASP clips (incl. 10 idle breaks + 24 crouch + 33 jump/roll/stumble + 11 slide)");
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 

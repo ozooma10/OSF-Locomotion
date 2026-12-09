@@ -110,6 +110,8 @@ namespace OSF::Locomotion::Animation
 		bool                justFinishedLanding = false;
 		bool                justTouchedDown = false;
 		bool                isHeavyLanding = false;
+		bool                isLandingRoll = false;
+		bool                isLandingStumble = false;
 		std::int32_t        clipIndex = -1;
 		float               entryTimeSec = 0.0f;
 		float               blendDurationSec = 0.12f;
@@ -163,6 +165,15 @@ namespace OSF::Locomotion::Animation
 			float heavyLandStandHoldSec = 0.68f;
 			float heavyLandStandMoveExitSec = 0.26f;
 			float heavyLandMoveHoldSec = 0.54f;
+			// Parkour forward landing roll & extreme-drop stumble recovery thresholds/durations.
+			float rollMinSprintSpeedMps = 5.2f;     // heavy drop + sprint/fast speed -> shoulder roll!
+			float rollCarrySpeedMps = 8.2f;         // Grav Dash / Boost carry dive speed (> normal sprint!) -> roll on >= 2.2m drop!
+			float rollCarryMinDropM = 2.2f;
+			float rollCarryMinImpactMps = 8.2f;
+			float rollHoldSec = 1.05f;              // f29 -> f61 full dive-tuck-roll-rise into Sprint
+			float stumbleDropMultiplier = 1.45f;    // >= 5.2m (1G) moving non-sprint drop -> athletic stumble
+			float stumbleImpactMultiplier = 1.25f;  // >= 12.2 m/s (1G) moving non-sprint impact -> stumble
+			float stumbleHoldSec = 0.78f;           // f29 -> f53 stumble recovery into Run
 		};
 
 		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason a_reason) noexcept
@@ -262,10 +273,22 @@ namespace OSF::Locomotion::Animation
 					_landHeavyClips[g][f] = idx;
 					++_jumpClipCount;
 					break;
+				case Matching::JumpClipKind::kLandRoll:
+					_landRollClips[f] = idx;
+					++_jumpClipCount;
+					break;
+				case Matching::JumpClipKind::kLandStumble:
+					_landStumbleClips[f] = idx;
+					++_jumpClipCount;
+					break;
 				default:
 					break;
 				}
 			}
+			if (_landRollClips[0] < 0) _landRollClips[0] = _landRollClips[1];
+			if (_landRollClips[1] < 0) _landRollClips[1] = _landRollClips[0];
+			if (_landStumbleClips[0] < 0) _landStumbleClips[0] = _landStumbleClips[1];
+			if (_landStumbleClips[1] < 0) _landStumbleClips[1] = _landStumbleClips[0];
 
 			// Fill missing gait/foot fallbacks so lookup is always O(1) and safe.
 			auto fillTable = [](std::array<std::array<std::int32_t, 2>, 4>& tbl) noexcept {
@@ -311,6 +334,8 @@ namespace OSF::Locomotion::Animation
 			_preLandTimeSec = 0.0f;
 			_landingTimeSec = 0.0f;
 			_landingIsHeavy = false;
+			_landingIsRoll = false;
+			_landingIsStumble = false;
 			_landingGait = 0;
 			_peakZ = 0.0f;
 			_minVz = 0.0f;
@@ -342,6 +367,8 @@ namespace OSF::Locomotion::Animation
 			_preLandTimeSec = 0.0f;
 			_landingTimeSec = 0.0f;
 			_landingIsHeavy = false;
+			_landingIsRoll = false;
+			_landingIsStumble = false;
 			_reachedApex = false;
 			_minVz = 0.0f;
 			if (!a_preserveYieldedKinematics) {
@@ -600,13 +627,52 @@ namespace OSF::Locomotion::Animation
 				out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 			};
 
-			const auto selectLandingClip = [&](bool& a_outHeavy, std::uint8_t& a_outGait, std::uint32_t a_leadFrames) noexcept -> std::int32_t {
+			const auto selectLandingClip = [&](
+				bool          a_predictivePreLand,
+				bool&         a_outHeavy,
+				bool&         a_outRoll,
+				bool&         a_outStumble,
+				std::uint8_t& a_outGait,
+				std::uint32_t a_leadFrames) noexcept -> std::int32_t {
 				const float impactSpd = std::max(-_minVz, -_smoothedVz);
 				const float dropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
 				const float heavySpdThresh = ComputeHeavyImpactSpeedThresh(_effectiveGravityG, a_cfg);
 				const float heavyDropThresh = ComputeHeavyFallDropThresh(_effectiveGravityG, a_cfg);
 				a_outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
+				a_outRoll = false;
+				a_outStumble = false;
 				a_outGait = SelectLandGait(a_in);
+
+				// 1. Parkour Forward Landing Roll (holstered bank only):
+				//    - Heavy drop while sprinting / carrying >= 5.2 m/s forward, OR
+				//    - High-speed Grav Dash / Boost carry dive (>= 7.2 m/s on >= 1.6 m / 6.8 m/s drop).
+				//    Holding Crouch skips Roll so the player can intentionally launch a GASP Power Slide instead!
+				const bool hasRoll = (_landRollClips[0] >= 0);
+				const bool heavySprintRoll = a_outHeavy && (a_in.sprintHeld || a_in.actualSpeedXY >= a_cfg.rollMinSprintSpeedMps);
+				const bool carryDiveRoll =
+					(a_in.actualSpeedXY >= a_cfg.rollCarrySpeedMps) &&
+					(dropM >= a_cfg.rollCarryMinDropM || impactSpd >= a_cfg.rollCarryMinImpactMps);
+				if (hasRoll && !a_predictivePreLand && a_in.hasMoveIntent && !a_in.inReversal && !a_in.isSneaking &&
+				    (heavySprintRoll || carryDiveRoll)) {
+					a_outHeavy = true;
+					a_outRoll = true;
+					a_outGait = 3u;
+					return SelectBestFootClip(a_db, _landRollClips, a_in, a_leadFrames, /*a_isLanding=*/true);
+				}
+
+				// 2. Extreme-Drop Athletic Stumble Recovery (holstered bank only):
+				//    Tall cliff drops (>= 1.45x heavy drop or 1.25x heavy impact) while moving without rolling.
+				const bool hasStumble = (_landStumbleClips[0] >= 0);
+				const bool extremeDrop =
+					(dropM >= heavyDropThresh * a_cfg.stumbleDropMultiplier) ||
+					(impactSpd >= heavySpdThresh * a_cfg.stumbleImpactMultiplier);
+				if (hasStumble && !a_predictivePreLand && extremeDrop && !a_in.isSneaking && a_in.actualSpeedXY >= 1.8f) {
+					a_outHeavy = true;
+					a_outStumble = true;
+					a_outGait = 2u;
+					return SelectBestFootClip(a_db, _landStumbleClips, a_in, a_leadFrames, /*a_isLanding=*/true);
+				}
+
 				const auto& tbl = a_outHeavy ? _landHeavyClips : _landLightClips;
 				const std::int32_t primary = SelectBestFootClip(a_db, tbl[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
 				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
@@ -614,10 +680,14 @@ namespace OSF::Locomotion::Animation
 
 			const auto enterLanding = [&](bool a_predictivePreLand) noexcept {
 				bool isHeavy = false;
+				bool isRoll = false;
+				bool isStumble = false;
 				std::uint8_t gait = 0;
 				const std::uint32_t leadFrames = a_predictivePreLand ? a_cfg.preLandLeadFrames : 0u;
-				const std::int32_t clip = selectLandingClip(isHeavy, gait, leadFrames);
+				const std::int32_t clip = selectLandingClip(a_predictivePreLand, isHeavy, isRoll, isStumble, gait, leadFrames);
 				_landingIsHeavy = isHeavy;
+				_landingIsRoll = isRoll;
+				_landingIsStumble = isStumble;
 				_landingGait = gait;
 				_activeClip = clip;
 
@@ -635,12 +705,16 @@ namespace OSF::Locomotion::Animation
 					_landingTimeSec = 0.0f;
 					out.justTouchedDown = true;
 					out.isHeavyLanding = isHeavy;
+					out.isLandingRoll = isRoll;
+					out.isLandingStumble = isStumble;
 					out.clipIndex = clip;
-					out.playRate = ComputeLandPlayRate(_effectiveGravityG, isHeavy);
+					out.playRate = isRoll
+						? std::clamp(ComputeLandPlayRate(_effectiveGravityG, false) * 1.06f, 0.92f, 1.18f)
+						: ComputeLandPlayRate(_effectiveGravityG, isHeavy);
 					if (!alreadyInPreLand) {
 						out.switchedClip = true;
 						out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-						out.blendDurationSec = 0.17f;  // UE 5.8 GASP cushioned landing blend (~0.18-0.20s)
+						out.blendDurationSec = isRoll ? 0.12f : 0.17f;  // Crisp dive-in for roll, cushioned for squat
 					}
 				}
 			};
@@ -760,11 +834,16 @@ namespace OSF::Locomotion::Animation
 			case AirbornePhase::kLanding: {
 				_landingTimeSec += dt;
 				out.isHeavyLanding = _landingIsHeavy;
+				out.isLandingRoll = _landingIsRoll;
+				out.isLandingStumble = _landingIsStumble;
 				out.clipIndex = _activeClip;
-				out.playRate = ComputeLandPlayRate(_effectiveGravityG, _landingIsHeavy);
+				out.playRate = _landingIsRoll
+					? std::clamp(ComputeLandPlayRate(_effectiveGravityG, false) * 1.06f, 0.92f, 1.18f)
+					: ComputeLandPlayRate(_effectiveGravityG, _landingIsHeavy);
 
-				// Immediate bunny-hop / re-jump out of landing!
-				if (nativeJumpStart && _landingTimeSec >= 0.05f) {
+				// Immediate bunny-hop / re-jump out of landing (allow jump-cancel out of roll once back on feet ~0.60s).
+				const float minJumpCancelSec = _landingIsRoll ? 0.60f : 0.05f;
+				if (nativeJumpStart && _landingTimeSec >= minJumpCancelSec) {
 					enterJumpStart();
 					break;
 				}
@@ -775,25 +854,34 @@ namespace OSF::Locomotion::Animation
 				}
 
 				const bool standLand = (_landingGait == 0);
-				float holdSec = _landingIsHeavy
-					? (standLand ? a_cfg.heavyLandStandHoldSec : a_cfg.heavyLandMoveHoldSec)
-					: (standLand ? a_cfg.lightLandStandHoldSec : a_cfg.lightLandMoveHoldSec);
-				if (standLand && a_in.hasMoveIntent) {
-					holdSec = _landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec;
-				} else if (!standLand && a_in.inReversal) {
-					// Finish the 0.17s touchdown blend and start rising before handing off into Turn_180
-					// (SmoothMover already begins smooth deceleration from touchdown frame 0!).
-					holdSec = _landingIsHeavy ? 0.32f : 0.24f;
-				} else if (!standLand && !a_in.hasMoveIntent && a_in.actualSpeedXY < 0.45f) {
-					// Player released WASD on landing and SmoothMover already braked to near-stop:
-					// hand off cleanly to Stop/Idle instead of striding in place for the full moving hold.
-					holdSec = _landingIsHeavy ? 0.30f : 0.22f;
+				float holdSec = _landingIsRoll
+					? a_cfg.rollHoldSec
+					: (_landingIsStumble
+						? a_cfg.stumbleHoldSec
+						: (_landingIsHeavy
+							? (standLand ? a_cfg.heavyLandStandHoldSec : a_cfg.heavyLandMoveHoldSec)
+							: (standLand ? a_cfg.lightLandStandHoldSec : a_cfg.lightLandMoveHoldSec)));
+				if (!_landingIsRoll && !_landingIsStumble) {
+					if (standLand && a_in.hasMoveIntent) {
+						holdSec = _landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec;
+					} else if (!standLand && a_in.inReversal) {
+						// Finish the 0.17s touchdown blend and start rising before handing off into Turn_180
+						// (SmoothMover already begins smooth deceleration from touchdown frame 0!).
+						holdSec = _landingIsHeavy ? 0.32f : 0.24f;
+					} else if (!standLand && !a_in.hasMoveIntent && a_in.actualSpeedXY < 0.45f) {
+						// Player released WASD on landing and SmoothMover already braked to near-stop:
+						// hand off cleanly to Stop/Idle instead of striding in place for the full moving hold.
+						holdSec = _landingIsHeavy ? 0.30f : 0.22f;
+					}
 				}
 
 				const float rem = currentClipRemainingSec();
-				if (_landingTimeSec >= holdSec || rem <= 0.12f || a_in.isSneaking) {
+				const bool crouchExit = a_in.isSneaking && (!_landingIsRoll || _landingTimeSec >= 0.72f);
+				if (_landingTimeSec >= holdSec || rem <= 0.12f || crouchExit) {
 					_phase = AirbornePhase::kGrounded;
 					_activeClip = -1;
+					_landingIsRoll = false;
+					_landingIsStumble = false;
 					out.justFinishedLanding = true;
 				}
 				break;
@@ -826,6 +914,8 @@ namespace OSF::Locomotion::Animation
 			for (auto& row : _stepOffClips) row = { -1, -1 };
 			for (auto& row : _landLightClips) row = { -1, -1 };
 			for (auto& row : _landHeavyClips) row = { -1, -1 };
+			_landRollClips = { -1, -1 };
+			_landStumbleClips = { -1, -1 };
 			_fallLoopClip = -1;
 			_jumpClipCount = 0;
 			_configured = false;
@@ -863,7 +953,14 @@ namespace OSF::Locomotion::Animation
 			}
 			const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIndex)];
 			std::uint32_t frame = 0u;
-			if (c.hasBakedEntryWindow) {
+			if (c.jumpKind == Matching::JumpClipKind::kLandRoll ||
+			    c.jumpKind == Matching::JumpClipKind::kLandStumble) {
+				// UE 5.8 Land_Roll / Land_Stumble carry 0..29 airborne lead-in frames; exact ground impact is f=29!
+				const std::uint32_t impactF = (c.hasBakedEntryWindow && c.entryEndFrame > 1u)
+					? (c.entryEndFrame - 1u)
+					: 29u;
+				frame = (impactF > a_leadFramesBeforeWindow) ? (impactF - a_leadFramesBeforeWindow) : 0u;
+			} else if (c.hasBakedEntryWindow) {
 				frame = (c.entryStartFrame > a_leadFramesBeforeWindow)
 					? (c.entryStartFrame - a_leadFramesBeforeWindow)
 					: 0u;
@@ -976,6 +1073,8 @@ namespace OSF::Locomotion::Animation
 		std::array<std::array<std::int32_t, 2>, 4> _stepOffClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
 		std::array<std::array<std::int32_t, 2>, 4> _landLightClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
 		std::array<std::array<std::int32_t, 2>, 4> _landHeavyClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
+		std::array<std::int32_t, 2>                _landRollClips{ -1, -1 };
+		std::array<std::int32_t, 2>                _landStumbleClips{ -1, -1 };
 		std::int32_t                               _fallLoopClip = -1;
 		std::uint32_t                              _jumpClipCount = 0;
 		bool                                       _configured = false;
@@ -987,6 +1086,8 @@ namespace OSF::Locomotion::Animation
 		float                   _preLandTimeSec = 0.0f;
 		float                   _landingTimeSec = 0.0f;
 		bool                    _landingIsHeavy = false;
+		bool                    _landingIsRoll = false;
+		bool                    _landingIsStumble = false;
 		std::uint8_t            _landingGait = 0;
 		float                   _peakZ = 0.0f;
 		float                   _minVz = 0.0f;
