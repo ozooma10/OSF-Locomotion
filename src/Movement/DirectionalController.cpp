@@ -219,7 +219,9 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_fovSettingsVerified{ false };
 		std::atomic_bool   g_farZoomSettingsVerified{ false };
 		std::atomic_bool   g_fovOverrideOwnedAtomic{ false };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint8_t> g_lastLoggedFramingPreset{ 0u };
+#endif
 		std::atomic_bool   g_enabled{ true };
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
@@ -819,6 +821,7 @@ namespace OSF::Locomotion::Movement
 						tpTargetNode->local.translate.y = framingOut.tgtY;
 						tpTargetNode->local.translate.z = framingOut.tgtZ;
 						modifiedCameraNodes = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						const auto presetByte = static_cast<std::uint8_t>(g_cachedFeelProfile.cameraFraming.preset);
 						if (presetByte != 0u && framingOut.framingWeight >= 0.98f && !framingOut.transitioning &&
 						    g_lastLoggedFramingPreset.load(std::memory_order_relaxed) != presetByte) {
@@ -841,6 +844,9 @@ namespace OSF::Locomotion::Movement
 					} else if (g_cachedFeelProfile.cameraFraming.preset == CameraFramingPreset::kOff) {
 						g_lastLoggedFramingPreset.store(0u, std::memory_order_relaxed);
 					}
+#else
+					}
+#endif
 
 					const float speedFovSurge =
 						(tpCameraEligible && g_cachedFeelProfile.cameraFollow && !framingIn.isAiming)

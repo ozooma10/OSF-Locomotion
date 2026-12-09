@@ -8,6 +8,7 @@
 //     GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier camera spring & banking inertia)
 // Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 A/B toggling.
 
+#include "BuildConfig.h"
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/CameraFraming.h"
@@ -47,11 +48,16 @@ namespace OSF::Locomotion::Config
 		Movement::CameraFramingConfig                   cameraFraming{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
+		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
+		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
+		static constexpr std::int32_t kDefaultMarkerVk           = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, disabled in release
+		static constexpr std::int32_t kDefaultPresetToggleVk     = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, unbound in release
+
 		float                                           blendScale = 1.00f;
-		std::int32_t                                    locomotionToggleVk = 0x75; // F6 (0 = disabled)
-		std::int32_t                                    recordToggleVk = 0x76;     // F7 (0 = disabled)
-		std::int32_t                                    markerVk = 0x77;           // F8 while recording (0 = disabled)
-		std::int32_t                                    presetToggleVk = 0x77;     // F8 (0 = disabled)
+		std::int32_t                                    locomotionToggleVk = kDefaultLocomotionToggleVk;
+		std::int32_t                                    recordToggleVk = kDefaultRecordToggleVk;
+		std::int32_t                                    markerVk = kDefaultMarkerVk;
+		std::int32_t                                    presetToggleVk = kDefaultPresetToggleVk;
 		std::int32_t                                    framingToggleVk = 0;      // 0 = disabled by default
 		std::int32_t                                    shoulderSwapVk = 0;       // 0 = disabled by default
 		bool                                            cameraFollow = false;
@@ -257,10 +263,10 @@ namespace OSF::Locomotion::Config
 		bool enableCombatLocomotion = true;
 		float walkSpeedMps = 1.70f;
 		float armCarriageDeg = 0.0f;
-		std::int32_t locoToggleVk = 0x75;
-		std::int32_t recordVk = 0x76;
-		std::int32_t markerVk = 0x77;
-		std::int32_t toggleVk = 0x77;
+		std::int32_t locoToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
+		std::int32_t recordVk = FeelProfile::kDefaultRecordToggleVk;
+		std::int32_t markerVk = FeelProfile::kDefaultMarkerVk;
+		std::int32_t toggleVk = FeelProfile::kDefaultPresetToggleVk;
 		std::int32_t framingVk = 0;
 		std::int32_t shoulderVk = 0;
 		bool cameraFollow = false;
@@ -735,10 +741,10 @@ namespace OSF::Locomotion::Config
 		mutable std::mutex         _lock;
 		std::atomic<std::uint32_t> _version{ 1u };
 		FeelProfile                _profile;
-		std::int32_t               _baseLocomotionToggleVk = 0x75;
-		std::int32_t               _baseRecordToggleVk = 0x76;
-		std::int32_t               _baseMarkerVk = 0x77;
-		std::int32_t               _baseToggleVk = 0x77;
+		std::int32_t               _baseLocomotionToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
+		std::int32_t               _baseRecordToggleVk = FeelProfile::kDefaultRecordToggleVk;
+		std::int32_t               _baseMarkerVk = FeelProfile::kDefaultMarkerVk;
+		std::int32_t               _baseToggleVk = FeelProfile::kDefaultPresetToggleVk;
 		std::int32_t               _baseFramingToggleVk = 0;
 		std::int32_t               _baseShoulderSwapVk = 0;
 	};

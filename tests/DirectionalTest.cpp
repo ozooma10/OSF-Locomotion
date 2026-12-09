@@ -706,11 +706,15 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 
-		// 1. Default shipped assets/OSF Locomotion.ini loads Responsive preset with F8 toggle!
+		// 1a. Shipped release assets/OSF Locomotion.ini loads Responsive preset with all dev/toggle hotkeys unbound.
 		FeelProfile shipped{};
-		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped assets/OSF Locomotion.ini");
-		Check(shipped.preset == FeelPreset::kResponsive, "Shipped INI defaults to Responsive preset");
-		Check(shipped.presetToggleVk == 0x77, "Shipped INI binds F8 (0x77) for live preset toggle");
+		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped release assets/OSF Locomotion.ini");
+		Check(shipped.preset == FeelPreset::kResponsive, "Shipped release INI defaults to Responsive preset");
+		Check(shipped.locomotionToggleVk == 0 &&
+		      shipped.recordToggleVk == 0 &&
+		      shipped.markerVk == 0 &&
+		      shipped.presetToggleVk == 0,
+			"Shipped release INI leaves dev/telemetry and toggle hotkeys unbound by default");
 		Check(shipped.enableMotionMatching &&
 		      shipped.enableDirectional &&
 		      shipped.enableCombatLocomotion &&
@@ -726,6 +730,16 @@ namespace
 		      shipped.framingToggleVk == 0 &&
 		      shipped.shoulderSwapVk == 0,
 			"Shipped INI keeps all camera follow, framing, FOV, dynamic effects, and camera hotkeys disabled for now");
+
+		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8 bound for day-to-day live debugging & telemetry.
+		FeelProfile devIni{};
+		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
+		Check(devIni.preset == FeelPreset::kResponsive &&
+		      devIni.locomotionToggleVk == 0x75 &&
+		      devIni.recordToggleVk == 0x76 &&
+		      devIni.markerVk == 0x77 &&
+		      devIni.presetToggleVk == 0x77,
+			"Dev INI binds F6 (toggle), F7 (record), and F8 (marker / preset toggle)");
 		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kSmooth);
 		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && smoothPresetCheck.blendScale > 1.25f,
 			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");

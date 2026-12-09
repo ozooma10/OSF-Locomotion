@@ -110,8 +110,10 @@ namespace OSF::Locomotion::Audio
 		std::atomic<std::uint64_t> g_slideActiveUntilNs{ 0 };
 		std::atomic<std::uint64_t> g_gravDashActiveUntilNs{ 0 };
 		std::atomic_bool           g_externalGlideActive{ false };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
+#endif
 		std::atomic<std::uint32_t> g_externalEventLogCount{ 0 };
 
 		std::uint64_t NowSteadyNs() noexcept
@@ -235,10 +237,12 @@ namespace OSF::Locomotion::Audio
 					} else if (g_enabled.load(std::memory_order_relaxed) &&
 					           g_locomotionActive.load(std::memory_order_relaxed) &&
 					           g_cachedTags->IsLocomotionTag(evt->tag)) {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						const auto n = g_suppressedLogCount.fetch_add(1u, std::memory_order_relaxed);
 						if (n < 6u) {
 							REX::INFO("[Audio] Suppressed vanilla graph footstep '{}' (count={})", evt->tag.c_str(), n + 1u);
 						}
+#endif
 						return 0u;  // RE::BSEventNotifyControl::kContinue
 					}
 				}
@@ -355,10 +359,12 @@ namespace OSF::Locomotion::Audio
 			(void)(*g_sinkHook)(sinkPtr, &evt, nullptr);
 		}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		const auto n = g_emittedLogCount.fetch_add(1u, std::memory_order_relaxed);
 		if (n < 6u) {
 			REX::INFO("[Audio] Emitted GASP-synced native footstep '{}' (count={})", cachedTag->c_str(), n + 1u);
 		}
+#endif
 	}
 
 	bool FootstepAudioBridge::IsCombatSlideActive() const noexcept
@@ -389,8 +395,10 @@ namespace OSF::Locomotion::Audio
 		g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_gravDashActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_externalGlideActive.store(false, std::memory_order_release);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);
+#endif
 		g_externalEventLogCount.store(0u, std::memory_order_relaxed);
 	}
 }

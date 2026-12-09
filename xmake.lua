@@ -2,7 +2,8 @@ includes("lib/commonlibsf")
 
 rule("commonlib.plugin")
     after_build(function (target)
-        if target:installdir() then
+        local install = target:values("commonlib.plugin.install")
+        if (install == nil or install) and target:installdir() then
             import("core.project.task")
             task.run("install", {target = target:name()})
         end
@@ -21,14 +22,14 @@ add_requires("ozz-animation 0.16.0")
 add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 
-target("OSF Locomotion")
-    add_rules("commonlibsf.plugin", {
-        name = "OSF Locomotion",
-        author = "ozooma10",
-        description = "OSF Locomotion - native third-person motion-matched locomotion for Starfield",
-        email = "98544147+ozooma10@users.noreply.github.com"
-    })
+local kPluginMeta = {
+    name = "OSF Locomotion",
+    author = "ozooma10",
+    description = "OSF Locomotion - native third-person motion-matched locomotion for Starfield",
+    email = "98544147+ozooma10@users.noreply.github.com"
+}
 
+local function add_common_plugin_config()
     add_packages("fastgltf", "ozz-animation")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
     add_syslinks("shell32", "ole32")
@@ -36,8 +37,18 @@ target("OSF Locomotion")
     add_headerfiles("src/**.h", "include/**.h")
     add_includedirs("src", "include")
     set_pcxxheader("src/pch.h")
+end
 
-    add_installfiles("assets/OSF Locomotion.ini", { prefixdir = "SFSE/Plugins" })
+-- Day-to-day Debug / Dev build (default):
+--   Full CSV telemetry capture, F6/F7/F8 dev hotkeys, [PoseDiag]/[Outfit]/transition logs,
+--   and .pdb symbols auto-deployed to MO2\mods\OSF Locomotion.
+target("OSF Locomotion")
+    set_default(true)
+    add_rules("commonlibsf.plugin", kPluginMeta)
+    add_common_plugin_config()
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1")
+
+    add_installfiles("assets/dev/OSF Locomotion.ini", { prefixdir = "SFSE/Plugins" })
     add_installfiles("assets/settings/osf.locomotion.json", { prefixdir = "SFSE/Plugins/OSF/Settings/schemas" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb.json", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
@@ -48,5 +59,134 @@ target("OSF Locomotion")
     add_installfiles("assets/gasp_combat/combat.mmdb.json", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_combat" })
     add_installfiles("assets/gasp_combat/clips/*.glb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_combat/clips" })
 target_end()
+
+-- Clean Distribution Release build (`xmake release` or `xmake build "OSF Locomotion Release"`):
+--   Zero CSV telemetry capture, dev hotkeys unbound by default, quiet production logs,
+--   clean release INI, no .pdb or .mmdb.json in the packaged payload (matching .pdb saved separately).
+target("OSF Locomotion Release")
+    set_default(false)
+    set_basename("OSF Locomotion")
+    set_targetdir("$(builddir)/release/bin")
+    set_values("commonlib.plugin.install", false)
+    add_rules("commonlibsf.plugin", kPluginMeta)
+    add_common_plugin_config()
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0")
+target_end()
+
+task("dev")
+    set_menu {
+        usage = "xmake dev",
+        description = "Build and deploy the day-to-day Debug/Dev build (with telemetry & PDB) to MO2."
+    }
+    on_run(function ()
+        import("core.base.task")
+        task.run("build", {target = "OSF Locomotion"})
+    end)
+task_end()
+
+task("release")
+    set_menu {
+        usage = "xmake release [options]",
+        description = "Build and stage the clean distribution Release build (no debug telemetry).",
+        options = {
+            {nil, "deploy", "k", nil, "Also deploy the staged release tree to MO2\\mods\\OSF Locomotion Release."},
+            {nil, "no-zip", "k", nil, "Skip creating the distribution .zip archive."}
+        }
+    }
+    on_run(function ()
+        import("core.base.option")
+        import("core.base.task")
+        import("core.project.config")
+        import("core.project.project")
+        import("utils.archive")
+
+        config.load()
+        task.run("build", {target = "OSF Locomotion Release"})
+
+        local reltarget = project.target("OSF Locomotion Release")
+        local version = project.version() or "0.0.0"
+        local builddir = config.builddir()
+        local relroot = path.join(builddir, "release")
+        local distdir = path.join(relroot, "dist")
+        local symboldir = path.join(relroot, "symbols")
+
+        local function copy_if_changed(src, dst)
+            if not os.isfile(src) then
+                raise("Missing required release file: %s", src)
+            end
+            os.mkdir(path.directory(dst))
+            if (not os.isfile(dst)) or os.filesize(src) ~= os.filesize(dst) or os.mtime(src) > os.mtime(dst) then
+                os.cp(src, dst)
+                return true
+            end
+            return false
+        end
+
+        local function stage_tree(root)
+            os.tryrm(path.join(root, "SFSE", "Plugins", "OSF Locomotion.pdb"))
+            os.tryrm(path.join(root, "SFSE", "Plugins", "OSF", "Locomotion", "gasp_holstered", "holstered.mmdb.json"))
+            os.tryrm(path.join(root, "SFSE", "Plugins", "OSF", "Locomotion", "gasp_combat", "combat.mmdb.json"))
+
+            local single_files = {
+                { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
+                { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
+                { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
+                { "assets/gasp_holstered/holstered.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb" },
+                { "assets/gasp_holstered/holstered_leans.mmlp", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_leans.mmlp" },
+                { "assets/gasp_holstered/holstered_aimoffset.mmao", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_aimoffset.mmao" },
+                { "assets/gasp_combat/combat.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/combat.mmdb" },
+            }
+            for _, entry in ipairs(single_files) do
+                copy_if_changed(entry[1], path.join(root, entry[2]))
+            end
+
+            local clip_dirs = {
+                { "assets/gasp_holstered/clips/*.glb", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/clips" },
+                { "assets/gasp_combat/clips/*.glb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/clips" },
+            }
+            for _, entry in ipairs(clip_dirs) do
+                local files = os.files(entry[1])
+                if #files == 0 then
+                    raise("No clip files matched: %s", entry[1])
+                end
+                local dstdir = path.join(root, entry[2])
+                os.mkdir(dstdir)
+                for _, f in ipairs(files) do
+                    copy_if_changed(f, path.join(dstdir, path.filename(f)))
+                end
+            end
+        end
+
+        stage_tree(distdir)
+        cprint("${color.success}[release] Staged clean distribution tree -> %s", path.absolute(distdir))
+
+        local pdbsrc = reltarget:symbolfile()
+        if os.isfile(pdbsrc) then
+            local pdbdst = path.join(symboldir, "OSF Locomotion-" .. version .. ".pdb")
+            copy_if_changed(pdbsrc, pdbdst)
+            cprint("${dim}[release] Saved private symbols -> %s", path.absolute(pdbdst))
+        end
+
+        if option.get("deploy") then
+            local modspath = os.getenv("XSE_SF_MODS_PATH")
+            if not modspath then
+                raise("XSE_SF_MODS_PATH is not set; cannot --deploy to MO2.")
+            end
+            local mo2rel = path.join(modspath, "OSF Locomotion Release")
+            stage_tree(mo2rel)
+            cprint("${color.success}[release] Deployed clean release mod -> %s", mo2rel)
+        end
+
+        if not option.get("no-zip") then
+            local zipfile = path.absolute(path.join(relroot, "OSF Locomotion-" .. version .. ".zip"))
+            os.tryrm(zipfile)
+            local olddir = os.cd(distdir)
+            local files = os.files("**")
+            os.cd(olddir)
+            archive.archive(zipfile, files, { curdir = distdir })
+            cprint("${color.success}[release] Packaged archive -> %s", zipfile)
+        end
+    end)
+task_end()
 
 includes("tests")

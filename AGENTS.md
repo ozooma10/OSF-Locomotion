@@ -6,10 +6,19 @@ See [docs/PLAN.md](docs/PLAN.md) for the full architecture and phased roadmap.
 
 ## Build & Test
 
-- **Configure & build (auto-deploys to `MO2\mods\OSF Locomotion` via `XSE_SF_MODS_PATH`):**
+- **Configure (one-time):**
   ```powershell
   xmake f -m releasedbg
-  xmake
+  ```
+- **Debug / Dev build (default — includes CSV telemetry, F6/F7/F8 hotkeys, `[PoseDiag]`/`[Outfit]` diagnostics, and `.pdb`; auto-deploys to `MO2\mods\OSF Locomotion` via `XSE_SF_MODS_PATH`):**
+  ```powershell
+  xmake          # or: xmake dev
+  ```
+- **Release / Distribution build (`OSF_LOCOMOTION_DEV_TELEMETRY=0` — strips CSV telemetry, dev hotkeys, and verbose diagnostics; stages `build/release/dist/`, archives `build/release/OSF Locomotion-<ver>.zip` without `.pdb`/`.mmdb.json`, and saves private symbols to `build/release/symbols/`):**
+  ```powershell
+  xmake release            # build + stage + zip
+  xmake release --deploy   # also deploy clean release mod to MO2\mods\OSF Locomotion Release
+  xmake release --no-zip   # build + stage only
   ```
 - **Engine-free C++ unit tests:**
   ```powershell

@@ -28,10 +28,15 @@ namespace OSF::Locomotion::Input
 		constexpr std::int32_t   kLeftThumbstickId = 0x0B;
 
 		// Diagnostic / toggle hotkey defaults (Win32 VK codes).
-		constexpr std::int32_t kVkF6 = 0x75;
-		constexpr std::int32_t kVkF7 = 0x76;
-		constexpr std::int32_t kVkF8 = 0x77;
-		constexpr std::int32_t kVkF11 = 0x7A;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		constexpr std::int32_t kDefaultLocoToggleVk = 0x75;   // F6
+		constexpr std::int32_t kDefaultRecordToggleVk = 0x76; // F7
+		constexpr std::int32_t kDefaultMarkerVk = 0x77;       // F8
+		constexpr std::int32_t kDefaultPresetToggleVk = 0x77; // F8
+#else
+		constexpr std::int32_t kDefaultLocoToggleVk = 0;
+		constexpr std::int32_t kDefaultPresetToggleVk = 0;
+#endif
 
 		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_keyW{ false };
@@ -46,13 +51,15 @@ namespace OSF::Locomotion::Input
 		std::atomic<float>        g_stickX{ 0.0f };
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
-		std::atomic<std::uint32_t> g_markerId{ 0 };
-		std::atomic<std::int32_t>  g_locoToggleVk{ kVkF6 };
-		std::atomic<std::int32_t>  g_recordToggleVk{ kVkF7 };
-		std::atomic<std::int32_t>  g_markerVk{ kVkF8 };
-		std::atomic<std::int32_t>  g_presetToggleVk{ kVkF8 };
+		std::atomic<std::int32_t>  g_locoToggleVk{ kDefaultLocoToggleVk };
+		std::atomic<std::int32_t>  g_presetToggleVk{ kDefaultPresetToggleVk };
 		std::atomic<std::int32_t>  g_framingToggleVk{ 0 };
 		std::atomic<std::int32_t>  g_shoulderSwapVk{ 0 };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		std::atomic<std::uint32_t> g_markerId{ 0 };
+		std::atomic<std::int32_t>  g_recordToggleVk{ kDefaultRecordToggleVk };
+		std::atomic<std::int32_t>  g_markerVk{ kDefaultMarkerVk };
+#endif
 
 		// Main-thread owned ControlMap binding cache & held-key tracker.
 		ActionBindingTable        g_bindings = ActionBindingTable::MakeDefaults();
@@ -62,8 +69,10 @@ namespace OSF::Locomotion::Input
 
 		std::mutex                           g_cbLock;
 		std::function<void()>                g_toggleLocoCb;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::function<void()>                g_toggleRecordCb;
 		std::function<void(std::uint32_t)>   g_markerCb;
+#endif
 		std::function<void()>                g_togglePresetCb;
 		std::function<void()>                g_toggleFramingCb;
 		std::function<void()>                g_swapShoulderCb;
@@ -167,12 +176,14 @@ namespace OSF::Locomotion::Input
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
 			bool toggleLoco = false;
-			bool toggleRecord = false;
-			bool bumpedMarker = false;
 			bool togglePreset = false;
 			bool toggleFraming = false;
 			bool swapShoulder = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			bool toggleRecord = false;
+			bool bumpedMarker = false;
 			std::uint32_t newMarker = 0;
+#endif
 
 			const bool menuOwns = MenuOwnsInput();
 			if (menuOwns) {
@@ -241,6 +252,7 @@ namespace OSF::Locomotion::Input
 						if (locoVk > 0 && btn->idCode == locoVk) {
 							toggleLoco = true;
 						}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						const auto recordVk = g_recordToggleVk.load(std::memory_order_relaxed);
 						if (recordVk > 0 && btn->idCode == recordVk) {
 							toggleRecord = true;
@@ -251,8 +263,13 @@ namespace OSF::Locomotion::Input
 							newMarker = g_markerId.fetch_add(1, std::memory_order_relaxed) + 1;
 							bumpedMarker = true;
 						}
+#endif
 						const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
-						if (presetVk > 0 && btn->idCode == presetVk && !bumpedMarker) {
+						if (presetVk > 0 && btn->idCode == presetVk
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+						    && !bumpedMarker
+#endif
+						) {
 							togglePreset = true;
 						}
 						const auto framingVk = g_framingToggleVk.load(std::memory_order_relaxed);
@@ -288,6 +305,7 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb();
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			if (toggleRecord) {
 				std::function<void()> cb;
 				{
@@ -296,6 +314,7 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb();
 			}
+#endif
 			if (togglePreset) {
 				std::function<void()> cb;
 				{
@@ -320,6 +339,7 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb();
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			if (bumpedMarker) {
 				std::function<void(std::uint32_t)> cb;
 				{
@@ -328,6 +348,7 @@ namespace OSF::Locomotion::Input
 				}
 				if (cb) cb(newMarker);
 			}
+#endif
 		}
 
 		bool VerifyUiLayout()
@@ -378,7 +399,8 @@ namespace OSF::Locomotion::Input
 		if (!g_inputHook->Enable()) {
 			return false;
 		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings; F6=toggle locomotion, F7=record, F8=feel preset/marker)");
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
+			Build::kDevTelemetry ? "; dev telemetry enabled" : "");
 		return true;
 	}
 
@@ -391,16 +413,26 @@ namespace OSF::Locomotion::Input
 
 	void InputObserver::SetToggleRecordCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
 	{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_recordToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_toggleRecordCb = std::move(a_cb);
+#else
+		(void)a_vkCode;
+		(void)a_cb;
+#endif
 	}
 
 	void InputObserver::SetMarkerCallback(std::int32_t a_vkCode, std::function<void(std::uint32_t)> a_cb)
 	{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_markerVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_markerCb = std::move(a_cb);
+#else
+		(void)a_vkCode;
+		(void)a_cb;
+#endif
 	}
 
 	void InputObserver::SetPresetToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
@@ -452,14 +484,20 @@ namespace OSF::Locomotion::Input
 			.activateHeld = g_activate.load(std::memory_order_relaxed),
 			.drawHeld = g_draw.load(std::memory_order_relaxed),
 			.lastChangeNs = g_lastChangeNs.load(std::memory_order_relaxed),
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			.markerId = g_markerId.load(std::memory_order_relaxed),
+#else
+			.markerId = 0u,
+#endif
 		};
 	}
 
 	void InputObserver::ResetState() noexcept
 	{
 		ClearHeld();
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_markerId.store(0, std::memory_order_relaxed);
+#endif
 		g_prevMenuOwned = false;
 		SyncBindingsFromControlMap();
 	}

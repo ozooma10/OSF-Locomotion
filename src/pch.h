@@ -1,5 +1,7 @@
 #pragma once
 
+#include "BuildConfig.h"
+
 #include "RE/Starfield.h"
 #include "SFSE/SFSE.h"
 

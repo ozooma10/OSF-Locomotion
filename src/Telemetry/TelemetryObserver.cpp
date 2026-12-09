@@ -17,11 +17,13 @@
 #include "RE/P/ThirdPersonState.h"
 #include "REL/THook.h"
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 #include <ShlObj.h>
 #ifdef ERROR
 #undef ERROR
 #endif
 #include <ctime>
+#endif
 
 namespace OSF::Locomotion::Telemetry
 {
@@ -38,8 +40,10 @@ namespace OSF::Locomotion::Telemetry
 		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
 		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
 		constexpr std::ptrdiff_t kModelNodeOwnerHandleOffset = 0x88;  // verified 1.16.244.0 @ 0x14064e7c7
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		constexpr std::size_t    kInitialRowReserve = 16384;
 		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
+#endif
 
 		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
 		constexpr std::uint8_t   kActorIsSneakingPrologue[39] = {
@@ -58,10 +62,12 @@ namespace OSF::Locomotion::Telemetry
 		using ActorIsSneaking_t = bool (*)(RE::Actor*);
 
 		std::atomic_bool                     g_rawLayoutSupported{ false };
-		std::atomic_bool                     g_recording{ false };
 		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		std::atomic_bool                     g_recording{ false };
 		std::atomic<std::uint32_t>           g_selfHealLogCount{ 0u };
+#endif
 		std::atomic<ActorIsSneaking_t>       g_nativeIsSneakingFn{ nullptr };
 		std::atomic_bool                     g_cachedPlayerSneaking{ false };
 		std::atomic_bool                     g_hasCachedPlayerSneaking{ false };
@@ -83,10 +89,13 @@ namespace OSF::Locomotion::Telemetry
 			std::uint64_t                       lastProbeNs = 0;
 			bool                                hasResult = false;
 			bool                                wearingSpacesuit = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::uint32_t                       logCount = 0;
+#endif
 		};
 		SpacesuitProbeCache g_spacesuitProbe;
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		struct BoneCache
 		{
 			const RE::BGSModelNode*      modelNode = nullptr;
@@ -114,6 +123,7 @@ namespace OSF::Locomotion::Telemetry
 		};
 
 		CaptureSession g_session;
+#endif
 
 		std::uint64_t NowNs() noexcept
 		{
@@ -203,9 +213,11 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			bool detected = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::string matchedName;
 			std::string sampleChildren;
 			std::uint32_t sampleCount = 0;
+#endif
 
 			// 1. Inspect non-culled visible 3D meshes attached under rootNode (NiTObjectArray proven ID 497983).
 			const auto expectedArrVtbl = REL::Relocation<std::uintptr_t>{ REL::ID(497983) }.address();
@@ -223,14 +235,18 @@ namespace OSF::Locomotion::Telemetry
 
 					const char* rawName = child->name.c_str();
 					if (rawName && rawName[0] != '\0') {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						if (a_depth == 0 && sampleCount < 14u) {
 							if (!sampleChildren.empty()) sampleChildren += ", ";
 							sampleChildren += rawName;
 							++sampleCount;
 						}
+#endif
 						if (!detected && NameIndicatesVisibleSpacesuit(rawName)) {
 							detected = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 							matchedName = rawName;
+#endif
 						}
 					}
 
@@ -250,13 +266,17 @@ namespace OSF::Locomotion::Telemetry
 					const char* rawName = entry.node->name.c_str();
 					if (rawName && NameIndicatesVisibleSpacesuit(rawName)) {
 						detected = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						matchedName = rawName;
+#endif
 						break;
 					}
 				}
 			}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			const bool stateChanged = !g_spacesuitProbe.hasResult || (detected != g_spacesuitProbe.wearingSpacesuit);
+#endif
 			g_spacesuitProbe.rootNode = a_rootNode;
 			g_spacesuitProbe.modelNode = a_modelNode;
 			g_spacesuitProbe.rigNodeCount = rigNodes;
@@ -272,6 +292,7 @@ namespace OSF::Locomotion::Telemetry
 			g_spacesuitProbe.fastWearing.store(detected, std::memory_order_relaxed);
 			g_spacesuitProbe.fastValid.store(true, std::memory_order_release);
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			if ((stateChanged || structuralChange) && g_spacesuitProbe.logCount < 30u) {
 				++g_spacesuitProbe.logCount;
 				REX::INFO("[Outfit] Visible spacesuit={} (hit='{}', rootChildren={}, rigNodes={}, sample=[{}])",
@@ -281,9 +302,11 @@ namespace OSF::Locomotion::Telemetry
 					rigNodes,
 					sampleChildren);
 			}
+#endif
 			return detected;
 		}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::filesystem::path ResolveCaptureDirectory()
 		{
 			PWSTR docsPath = nullptr;
@@ -349,15 +372,18 @@ namespace OSF::Locomotion::Telemetry
 			REX::DEBUG("[Telemetry] bound player rig (nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
 				a_cache.nodeCount, a_cache.rigBoneCount, a_cache.lFoot, a_cache.rFoot, a_cache.cHips);
 		}
+#endif
 
 		struct GraphVarNames
 		{
 			RE::BSFixedString speed{ "Speed" };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			RE::BSFixedString currentSpeed{ "CurrentSpeed" };
 			RE::BSFixedString direction{ "Direction" };
 			RE::BSFixedString directionSmoothed{ "DirectionSmoothed" };
 			RE::BSFixedString sprintState{ "iSyncSprintState" };
 			RE::BSFixedString idleLocomotion{ "iSyncIdleLocomotion" };
+#endif
 			RE::BSFixedString isFirstPerson{ "bIsFirstPerson" };
 			RE::BSFixedString inJumpState{ "bInJumpState" };
 			RE::BSFixedString syncJumpState{ "iSyncJumpState" };
@@ -501,7 +527,9 @@ namespace OSF::Locomotion::Telemetry
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
 			bool maybePlayer = (a_this == cachedModel);
 			bool matchedByOwnerHandle = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::uint32_t matchedOwnerHandle = 0u;
+#endif
 			if (!maybePlayer && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				const auto playerHandle = g_cachedPlayerOwnerHandle.load(std::memory_order_relaxed);
 				if (playerHandle != 0u) {
@@ -510,7 +538,9 @@ namespace OSF::Locomotion::Telemetry
 					if (nodeHandle == playerHandle) {
 						maybePlayer = true;
 						matchedByOwnerHandle = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						matchedOwnerHandle = playerHandle;
+#endif
 					}
 				}
 			}
@@ -518,7 +548,9 @@ namespace OSF::Locomotion::Telemetry
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			const bool recording = g_recording.load(std::memory_order_relaxed);
+#endif
 			auto& driver = Animation::LocomotionDriver::GetSingleton();
 			const bool driverLoaded = driver.IsLoaded();
 			auto& bus = API::CharacterBus::GetSingleton();
@@ -531,10 +563,12 @@ namespace OSF::Locomotion::Telemetry
 			}
 			if (matchedByOwnerHandle) {
 				g_cachedPlayerModelNode.store(a_this, std::memory_order_release);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
 					REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
 						static_cast<const void*>(cachedModel), static_cast<const void*>(a_this), matchedOwnerHandle);
 				}
+#endif
 			}
 
 			const bool isPaused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
@@ -841,6 +875,9 @@ namespace OSF::Locomotion::Telemetry
 			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb);
 
 			State::InterOp::FlushQueuedHudNotices();
+#if !OSF_LOCOMOTION_DEV_TELEMETRY
+			return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+#else
 			if (!recording) {
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
@@ -989,6 +1026,7 @@ namespace OSF::Locomotion::Telemetry
 				TelemetryObserver::GetSingleton().StopAndFlush("max-row-cap");
 			}
 			return result;
+#endif
 		}
 	}
 
@@ -1026,7 +1064,8 @@ namespace OSF::Locomotion::Telemetry
 			REX::WARN("[Telemetry] native Actor::IsSneaking worker (ID {}) unavailable — falling back to iSyncRelaxReadySneak/iSyncActorStance",
 				kActorIsSneakingId.id());
 		}
-		REX::INFO("[Telemetry] installed BGSModelNode::Update compose/telemetry hook");
+		REX::INFO("[Compose] installed BGSModelNode::Update {} hook",
+			Build::kDevTelemetry ? "compose/telemetry" : "pose compose");
 		return true;
 	}
 
@@ -1037,7 +1076,11 @@ namespace OSF::Locomotion::Telemetry
 
 	bool TelemetryObserver::IsRecording() const noexcept
 	{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		return g_recording.load(std::memory_order_relaxed);
+#else
+		return false;
+#endif
 	}
 
 	void TelemetryObserver::RefreshPlayerModelCache() noexcept
@@ -1085,11 +1128,14 @@ namespace OSF::Locomotion::Telemetry
 		g_spacesuitProbe.modelNode = nullptr;
 		g_spacesuitProbe.hasResult = false;
 		g_spacesuitProbe.wearingSpacesuit = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_spacesuitProbe.logCount = 0;
+#endif
 	}
 
 	void TelemetryObserver::ToggleRecording()
 	{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (g_recording.load(std::memory_order_relaxed)) {
 			StopAndFlush("F7-toggle");
 			return;
@@ -1110,10 +1156,12 @@ namespace OSF::Locomotion::Telemetry
 			State::InterOp::IsStridePresent() ? "yes" : "no",
 			State::InterOp::IsOSFAnimationPresent() ? "yes" : "no");
 		State::InterOp::ShowHudNotice("OSF Locomotion: Recording started (F7 stop, F8 marker)");
+#endif
 	}
 
 	void TelemetryObserver::StopAndFlush(const char* a_reason)
 	{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!g_recording.exchange(false, std::memory_order_acq_rel)) {
 			return;
 		}
@@ -1160,5 +1208,8 @@ namespace OSF::Locomotion::Telemetry
 			right.plantedFrames, right.contactWindows, right.maxWindowDriftM * 100.0f, right.peakSlipSpeedMps);
 
 		State::InterOp::ShowHudNotice("OSF Locomotion: Capture saved");
+#else
+		(void)a_reason;
+#endif
 	}
 }

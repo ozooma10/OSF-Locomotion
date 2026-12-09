@@ -302,7 +302,9 @@ namespace OSF::Locomotion::Animation
 		bool          prevStrafeReversal = false;
 		bool          prevStrafeCut90 = false;
 		bool          prevIsMoving = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		bool          loggedCombatEntry = false;
+#endif
 		bool          standTurnStalled = false;
 		float         standTurnStartHeading = 0.0f;
 		float         standTurnStartVisualHeading = 0.0f;
@@ -333,24 +335,30 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3           poseHistLFootVel{};
 		RigMath::Vec3           poseHistRFootVel{};
 		RigMath::Vec3           poseHistHipsVel{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::uint32_t           yieldLogCount = 0;
 		std::uint32_t           stanceLogCount = 0;
 		std::uint32_t           airborneLogCount = 0;
 		std::uint32_t           rebindLogCount = 0;
+#endif
 		const RE::BGSModelNode* failedRigModel = nullptr;
 		std::uint32_t           failedRigBoneCount = 0;
 		bool                    warnedIncompatibleRig = false;
 		Movement::InteractionYieldGuard         interactionGuard;
 		Movement::InteractionYieldGuard::Output curInteractYield{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		AirbornePhase           prevLoggedAirPhase = AirbornePhase::kGrounded;
+#endif
 		AirborneYieldReason     prevCameraYieldReason = AirborneYieldReason::kNone;
 		bool                    wasActiveLastFrame = false;
 
 		bool          loggedInitialBind = false;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		bool          loggedLegCalib = false;
 		bool          loggedIdleDiag = false;
 		bool          loggedRunDiag = false;
 		bool          loggedTerrainDiag = false;
+#endif
 		float         smoothedSlopeRad = 0.0f;
 		std::int8_t   slopeState = 0;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
@@ -377,6 +385,7 @@ namespace OSF::Locomotion::Animation
 			return std::abs(jThigh.pos[0]) + len3(jCalf.pos) + len3(jFoot.pos);
 		}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		void LogPoseSnapshot(const char* a_tag, const float* a_localBuf, const RE::BGSModelNode* a_model) const
 		{
 			if (!a_localBuf || !a_model) return;
@@ -421,6 +430,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 		}
+#endif
 
 		bool EnsureBound(const RE::BGSModelNode* a_model, bool a_allowIncompatibleNotice)
 		{
@@ -463,8 +473,10 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const RE::BGSModelNode* prevModelNode = binding.modelNode;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			const std::uint16_t prevHipsRig = binding.hipsRig;
 			const std::size_t prevBoneCount = binding.bones.size();
+#endif
 			binding.Invalidate();
 			binding.modelNode = a_model;
 			binding.rig = rig;
@@ -590,11 +602,13 @@ namespace OSF::Locomotion::Animation
 				}
 				REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={}, missing=[{}])",
 					binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig, missing);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			} else if (rebindLogCount < 20 &&
 			           (prevModelNode != a_model || binding.hipsRig != prevHipsRig || binding.bones.size() != prevBoneCount)) {
 				++rebindLogCount;
 				REX::INFO("[Locomotion] Rebound player rig #{} ({} driven bones, nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
 					rebindLogCount, binding.bones.size(), binding.nodeCount, binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
+#endif
 			}
 			if (prevModelNode != a_model || !heightScaleComputed) {
 				heightScaleComputed = false;
@@ -872,10 +886,12 @@ namespace OSF::Locomotion::Animation
 				a_status.clipIndex = static_cast<std::int16_t>(currentClip);
 				a_status.localTimeSec = localTimeSec;
 				a_status.bankMode = ToPublicBankMode(activeBankMode);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				a_status.lowerOwner = ActiveLowerOwnerName();
 				a_status.upperOwner = lastStampedUpperBody
 					? ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360")
 					: "vanilla";
+#endif
 				const auto& activeDb = ActiveBank().db;
 				if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size()) {
 					a_status.localFrame = localTimeSec * activeDb.clips[static_cast<std::size_t>(currentClip)].fps;
@@ -1016,6 +1032,7 @@ namespace OSF::Locomotion::Animation
 			return slopeState;
 		}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		const char* ComputeYieldReason(
 			const FrameContext&       a_ctx,
 			AirborneYieldReason       a_airYieldReason,
@@ -1062,6 +1079,7 @@ namespace OSF::Locomotion::Animation
 			if (mode == DriveMode::kReleasing) return "releasing";
 			return (activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360";
 		}
+#endif
 
 		void HandleYieldAndRelease(
 			const RE::BGSModelNode*   a_modelNode,
@@ -1083,6 +1101,7 @@ namespace OSF::Locomotion::Animation
 				 a_airYieldReason == AirborneYieldReason::kExternalGlide);
 			holsteredBank.airborne.OnYielded(preserveYieldedAir);
 			combatBank.airborne.OnYielded(preserveYieldedAir);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			prevLoggedAirPhase = AirbornePhase::kGrounded;
 			const char* const yieldReason = ComputeYieldReason(a_ctx, a_airYieldReason, a_status.enabled);
 			a_status.yieldReason = yieldReason;
@@ -1097,6 +1116,7 @@ namespace OSF::Locomotion::Animation
 					a_ctx.hasSyncJumpState ? a_ctx.syncJumpState : -1,
 					ActiveBank().airborne.EffectiveGravityG(), a_ctx.capsulePos.z);
 			}
+#endif
 			wasActiveLastFrame = false;
 			hasPoseHistory = false;
 			prevIsSneaking = a_ctx.isSneaking;
@@ -1426,6 +1446,7 @@ namespace OSF::Locomotion::Animation
 					idleBreak.Reset();
 					turnPhase.Reset();
 				}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (a_airStep.phase != prevLoggedAirPhase && airborneLogCount < 24u) {
 					++airborneLogCount;
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
@@ -1449,6 +1470,9 @@ namespace OSF::Locomotion::Animation
 				prevLoggedAirPhase = a_airStep.phase;
 			} else {
 				prevLoggedAirPhase = AirbornePhase::kGrounded;
+#else
+			} else {
+#endif
 
 				if (stanceChanged && !hasMoveIntent && a_query.actualSpeedXY < 0.35f) {
 					const std::int32_t transIdx = a_ctx.isSneaking ? bank.standToCrouchClip : bank.crouchToStandClip;
@@ -1667,6 +1691,7 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (stanceChanged && stanceLogCount < 12) {
 					++stanceLogCount;
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
@@ -1682,6 +1707,7 @@ namespace OSF::Locomotion::Animation
 						clipName,
 						clipFrame);
 				}
+#endif
 
 				if (!a_combatMode && !entering && !switchedClip) {
 					std::int32_t breakClip = -1;
@@ -2186,11 +2212,13 @@ namespace OSF::Locomotion::Animation
 				if (restLegSpan > 0.2f && liveSpan > 0.2f) {
 					liveHeightScale = std::clamp(liveSpan / restLegSpan, 0.85f, 1.15f);
 					heightScaleComputed = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 					if (!loggedLegCalib) {
 						loggedLegCalib = true;
 						REX::INFO("[PoseDiag] Leg span calibration: live={:.4f}m rest={:.4f}m -> heightScale={:.4f}",
 							liveSpan, restLegSpan, liveHeightScale);
 					}
+#endif
 				}
 			}
 			if (comOzzIndex < displayedPose.size() && std::abs(liveHeightScale - 1.0f) > 0.002f) {
@@ -2237,7 +2265,9 @@ namespace OSF::Locomotion::Animation
 					a_ctx.headingRad, a_ctx.cameraYawRad, clipHipsYawCw, /*a_maxPelvisTwistRad=*/0.84f);
 			}
 			const float postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			const float orientWarpCw = a_sampled.orientWarpCw;
+#endif
 			if (comOzzIndex < displayedPose.size()) {
 				offsetRoot.ApplyToPose(displayedPose, static_cast<int>(comOzzIndex));
 			}
@@ -2398,7 +2428,9 @@ namespace OSF::Locomotion::Animation
 			// Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield TerrainProbe.
 			// Active in BOTH Holstered Full-Body and Combat Lower-Body modes!
 			// Explicitly disabled during airborne phases so IK never pulls mid-air feet toward the ground.
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			FootLockController::DebugState ikDbg{};
+#endif
 			if (a_airStep.isAirbornePose) {
 				footLock.ApplyAirborneRelease(displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot, a_dt);
 			} else if (a_ctx.hasPreRoot && leftLegChain.Valid() && rightLegChain.Valid()) {
@@ -2475,6 +2507,7 @@ namespace OSF::Locomotion::Animation
 							hasLastGroundNormal = true;
 						}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 						if (!loggedTerrainDiag && (hitL.valid || hitR.valid)) {
 							loggedTerrainDiag = true;
 							REX::INFO("[TerrainIK] Native Starfield CastFootIKRay active (L={:.3f}m nZ={:.2f}, R={:.3f}m nZ={:.2f})",
@@ -2483,6 +2516,7 @@ namespace OSF::Locomotion::Animation
 								terrain.right.valid ? terrain.right.groundLocalZ : 0.0f,
 								terrain.right.valid ? terrain.right.normalLocal.z : 1.0f);
 						}
+#endif
 					}
 				}
 
@@ -2507,6 +2541,7 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				ikDbg = footLock.Apply(
 					displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
 					a_sampled.contactL, a_sampled.contactR,
@@ -2534,6 +2569,14 @@ namespace OSF::Locomotion::Animation
 					ikDbg.lockWeightL, ikDbg.lockedL ? "L" : "U",
 					ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U");
 			}
+#else
+				(void)footLock.Apply(
+					displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
+					a_sampled.contactL, a_sampled.contactR,
+					a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
+					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR);
+			}
+#endif
 
 			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease) Exact Aim Preservation
 			// (C_Spine + C_Spine1) & Upper-Body Release Fade.
@@ -2557,6 +2600,7 @@ namespace OSF::Locomotion::Animation
 						livePose, binding.upperOnlyOzzIndices, waistBridge, a_dt, displayedPose);
 				}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (a_lowerBodyOnly && !loggedCombatEntry) {
 					loggedCombatEntry = true;
 					REX::INFO("[Locomotion] Combat Lower-Body active (ws={}, clip='{}', lowerBones={}, waistBound={})",
@@ -2567,6 +2611,7 @@ namespace OSF::Locomotion::Animation
 							? "4-bone(C_Spine..C_Chest)"
 							: (waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)"));
 				}
+#endif
 			}
 
 			const auto& recordIndices = stampUpperBody ? binding.drivenOzzIndices : binding.lowerAndWaistOzzIndices;
@@ -3028,7 +3073,6 @@ namespace OSF::Locomotion::Animation
 		_impl->prevStrafeReversal = false;
 		_impl->prevStrafeCut90 = false;
 		_impl->prevIsMoving = false;
-		_impl->loggedCombatEntry = false;
 		_impl->standTurnStalled = false;
 		_impl->zHistCount = 0;
 		_impl->zHistHead = 0;
@@ -3036,18 +3080,22 @@ namespace OSF::Locomotion::Animation
 		_impl->hasPrevLiveFk = false;
 		_impl->hasPoseHistory = false;
 		_impl->wasActiveLastFrame = false;
-		_impl->yieldLogCount = 0;
-		_impl->airborneLogCount = 0;
-		_impl->prevLoggedAirPhase = AirbornePhase::kGrounded;
 		_impl->prevCameraYieldReason = AirborneYieldReason::kNone;
-		_impl->rebindLogCount = 0;
 		_impl->failedRigModel = nullptr;
 		_impl->failedRigBoneCount = 0;
 		_impl->interactionGuard.Reset();
 		_impl->curInteractYield = {};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		_impl->loggedCombatEntry = false;
+		_impl->yieldLogCount = 0;
+		_impl->stanceLogCount = 0;
+		_impl->airborneLogCount = 0;
+		_impl->prevLoggedAirPhase = AirbornePhase::kGrounded;
+		_impl->rebindLogCount = 0;
 		_impl->loggedIdleDiag = false;
 		_impl->loggedRunDiag = false;
 		_impl->loggedTerrainDiag = false;
+#endif
 		_impl->smoothedSlopeRad = 0.0f;
 		_impl->slopeState = 0;
 		_impl->lastGroundNormalWorld = { 0.0f, 0.0f, 1.0f };
@@ -3430,8 +3478,10 @@ namespace OSF::Locomotion::Animation
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
 				status.bankMode = ToPublicBankMode(_impl->activeBankMode);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				status.lowerOwner = _impl->ActiveLowerOwnerName();
 				status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, _impl->releaseBankMode == BankMode::kCombatLowerBody);
+#endif
 			} else {
 				Impl::SampledFrame sampled{};
 				if (_impl->SelectAndSampleClips(
@@ -3447,9 +3497,11 @@ namespace OSF::Locomotion::Animation
 					status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
 					status.playRate = _impl->playRate;
 					status.bankMode = ToPublicBankMode(_impl->activeBankMode);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 					status.lowerOwner = _impl->ActiveLowerOwnerName();
 					status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, lowerBodyOnly);
 					status.yieldReason = "none";
+#endif
 				}
 			}
 		}

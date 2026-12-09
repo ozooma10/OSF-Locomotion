@@ -83,7 +83,11 @@ namespace
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(a_reason);
+#else
+				(void)a_reason;
+#endif
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Movement::DirectionalController::GetSingleton().OnWorldReset();
@@ -114,7 +118,8 @@ namespace
 				(dbLoaded && footAudio.InstallHook()) ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] Directional 360 Controller {}",
 				(dbLoaded && OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks()) ? "INSTALLED" : "UNAVAILABLE");
-			REX::INFO("[Feature] Compose/Telemetry Hook {}",
+			REX::INFO("[Feature] {} {}",
+				OSF::Locomotion::Build::kDevTelemetry ? "Compose/Telemetry Hook" : "Pose Compose Hook",
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook() ? "INSTALLED" : "UNAVAILABLE");
 			break;
 		}
@@ -133,6 +138,7 @@ namespace
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: ") + (enable ? "ON (" : "OFF (") + locoKeyName + ")");
 			});
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			input.SetToggleRecordCallback(feelInit.recordToggleVk, []() {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
 			});
@@ -142,6 +148,7 @@ namespace
 					OSF::Locomotion::State::InterOp::ShowHudNotice("OSF Locomotion: Marker #" + std::to_string(a_marker));
 				}
 			});
+#endif
 			const std::string presetKeyName = FormatVkName(feelInit.presetToggleVk);
 			input.SetPresetToggleCallback(feelInit.presetToggleVk, [presetKeyName]() {
 				const auto next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().TogglePreset();
@@ -192,8 +199,9 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Input::InputObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 
-	REX::INFO("[Boot] {} v{} loading — verified for Starfield {}, running on {}",
+	REX::INFO("[Boot] {} v{}{} loading — verified for Starfield {}, running on {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
+		OSF::Locomotion::Build::kDevTelemetry ? " [DEV]" : "",
 		kVerifiedGameVersion.string(), runtime.string());
 	if (!exactVersion) {
 		REX::WARN("[Boot] Game version mismatch: raw-offset camera yaw & weapon-state reads disabled");
