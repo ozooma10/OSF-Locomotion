@@ -67,56 +67,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 					rt.SetArmCarriageDeg(static_cast<float>(v));
 				}
 			}
-
-			if (all || a_key == "camera.follow") {
-				bool v = false;
-				if (g_client.GetBool(kModId, "camera.follow", &v) == Status::Ok) {
-					rt.SetCameraFollow(v);
-				}
-			}
-
-			if (all || a_key == "camera.crouchOffset") {
-				bool v = false;
-				if (g_client.GetBool(kModId, "camera.crouchOffset", &v) == Status::Ok) {
-					rt.SetCameraCrouchOffset(v);
-				}
-			}
-
-			if (all || a_key == "camera.wallEaseOut") {
-				bool v = false;
-				if (g_client.GetBool(kModId, "camera.wallEaseOut", &v) == Status::Ok) {
-					rt.SetCameraWallEaseOut(v);
-				}
-			}
-
-			if (all || a_key == "camera.framing") {
-				std::string opt;
-				if (g_client.GetEnum(kModId, "camera.framing", opt) == Status::Ok) {
-					if (opt == "off") {
-						rt.SetCameraFraming(Movement::CameraFramingPreset::kOff);
-					} else if (opt == "close") {
-						rt.SetCameraFraming(Movement::CameraFramingPreset::kClose);
-					} else if (opt == "medium") {
-						rt.SetCameraFraming(Movement::CameraFramingPreset::kMedium);
-					} else if (opt == "far") {
-						rt.SetCameraFraming(Movement::CameraFramingPreset::kFar);
-					}
-				}
-			}
-
-			if (all || a_key == "camera.framingFov") {
-				bool v = false;
-				if (g_client.GetBool(kModId, "camera.framingFov", &v) == Status::Ok) {
-					rt.SetCameraFramingFov(v);
-				}
-			}
-
-			if (all || a_key == "camera.dynamicFraming") {
-				bool v = false;
-				if (g_client.GetBool(kModId, "camera.dynamicFraming", &v) == Status::Ok) {
-					rt.SetCameraDynamicFraming(v);
-				}
-			}
 		}
 
 		void OnSettingChanged(const char*, const char* a_key, void*) noexcept

@@ -349,7 +349,6 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		AirbornePhase           prevLoggedAirPhase = AirbornePhase::kGrounded;
 #endif
-		AirborneYieldReason     prevCameraYieldReason = AirborneYieldReason::kNone;
 		bool                    wasActiveLastFrame = false;
 
 		bool          loggedInitialBind = false;
@@ -3033,7 +3032,6 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetSmoothMoverAllowed(false);
 		dirCtrl.SetCombatSmoothMoverAllowed(false);
 		dirCtrl.SetNativeMovementOverride(false);
-		dirCtrl.SetAirborneForCamera(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
 		_impl->turnPhase.Reset();
@@ -3080,7 +3078,6 @@ namespace OSF::Locomotion::Animation
 		_impl->hasPrevLiveFk = false;
 		_impl->hasPoseHistory = false;
 		_impl->wasActiveLastFrame = false;
-		_impl->prevCameraYieldReason = AirborneYieldReason::kNone;
 		_impl->failedRigModel = nullptr;
 		_impl->failedRigBoneCount = 0;
 		_impl->interactionGuard.Reset();
@@ -3108,11 +3105,6 @@ namespace OSF::Locomotion::Animation
 	{
 		DriverStatus status{};
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
-		bool  pendingLandingImpact = false;
-		float pendingImpactSpd = 0.0f;
-		bool  pendingImpactHeavy = false;
-		bool  pendingThrustKick = false;
-		bool  pendingThrustIsDash = false;
 		{
 			std::scoped_lock l{ _impl->lock };
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
@@ -3124,7 +3116,6 @@ namespace OSF::Locomotion::Animation
 				dirCtrl.SetSmoothMoverAllowed(false);
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
-				dirCtrl.SetAirborneForCamera(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -3450,31 +3441,6 @@ namespace OSF::Locomotion::Animation
 			dirCtrl.SetSmoothMoverAllowed(holsteredActive && !airStep.isAirbornePose && !externalMoveYield);
 			dirCtrl.SetCombatSmoothMoverAllowed(combatActive && !airStep.isAirbornePose && !externalMoveYield);
 
-			// Detect rising edges for tactile camera feedback (dispatched after releasing _impl->lock).
-			if (airStep.justTouchedDown) {
-				pendingLandingImpact = true;
-				pendingImpactSpd = airStep.peakImpactSpeedMps;
-				pendingImpactHeavy = airStep.isHeavyLanding;
-			}
-			const AirborneYieldReason curYield = airStep.shouldYieldToVanilla
-				? airStep.yieldReason
-				: AirborneYieldReason::kNone;
-			const bool isThrustNow =
-				(curYield == AirborneYieldReason::kBoostPack ||
-				 curYield == AirborneYieldReason::kModdedJetpack ||
-				 curYield == AirborneYieldReason::kGravDash);
-			dirCtrl.SetAirborneForCamera(airStep.isAirbornePose || isThrustNow);
-			const bool wasThrustPrev =
-				(_impl->prevCameraYieldReason == AirborneYieldReason::kBoostPack ||
-				 _impl->prevCameraYieldReason == AirborneYieldReason::kModdedJetpack ||
-				 _impl->prevCameraYieldReason == AirborneYieldReason::kGravDash);
-			if (isThrustNow && !wasThrustPrev && status.enabled &&
-			    a_ctx.cameraState == RE::CameraState::kThirdPerson && !a_ctx.isFirstPerson) {
-				pendingThrustKick = true;
-				pendingThrustIsDash = (curYield == AirborneYieldReason::kGravDash);
-			}
-			_impl->prevCameraYieldReason = curYield;
-
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);
 				status.bankMode = ToPublicBankMode(_impl->activeBankMode);
@@ -3506,15 +3472,8 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		// Dispatch native BGSFootstepManager & tactile camera feedback outside _impl->lock so our
-		// mutex is never held across Starfield systems or nested with DirectionalController's lock.
-		if (pendingLandingImpact) {
-			Movement::DirectionalController::GetSingleton().NotifyLandingImpact(
-				pendingImpactSpd, pendingImpactHeavy, a_ctx.isWearingSpacesuit);
-		}
-		if (pendingThrustKick) {
-			Movement::DirectionalController::GetSingleton().NotifyThrustKick(pendingThrustIsDash);
-		}
+		// Dispatch native BGSFootstepManager outside _impl->lock so our
+		// mutex is never held across Starfield systems.
 		if (pendingFootstep != Audio::FootstepKind::kNone && a_ctx.player) {
 			Audio::FootstepAudioBridge::GetSingleton().EmitFootstep(a_ctx.player, pendingFootstep);
 		}

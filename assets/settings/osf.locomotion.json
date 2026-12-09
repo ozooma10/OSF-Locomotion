@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/dev/sdk/osf-settings.schema.json",
   "schemaVersion": 1,
   "title": "OSF Locomotion",
-  "description": "Third-person movement, animations, and camera.",
+  "description": "Third-person movement and animations.",
   "version": "0.1.0",
   "groups": {
     "Movement": [
@@ -36,7 +36,7 @@
       {
         "key": "locomotion.combatLocomotion",
         "type": "bool",
-        "label": "Weapon-drawn movement",
+        "label": "Combat footwork",
         "hint": "New leg animations while a weapon is drawn. Aiming and recoil stay vanilla. Off uses vanilla animations.",
         "default": true
       },
@@ -49,56 +49,6 @@
         "min": -6.0,
         "max": 6.0,
         "step": 0.5
-      }
-    ],
-    "Camera": [
-      {
-        "key": "camera.follow",
-        "type": "bool",
-        "label": "Camera lag",
-        "hint": "The camera trails slightly behind as you move. Leave off if you use another camera mod.",
-        "default": false
-      },
-      {
-        "key": "camera.crouchOffset",
-        "type": "bool",
-        "label": "Crouch drop",
-        "hint": "Lowers and pulls in the camera when you crouch. Needs Camera lag or a Framing preset.",
-        "default": false
-      },
-      {
-        "key": "camera.wallEaseOut",
-        "type": "bool",
-        "label": "Wall ease-out",
-        "hint": "The camera eases back out after walls and doorways instead of snapping.",
-        "default": false
-      },
-      {
-        "key": "camera.framing",
-        "type": "enum",
-        "label": "Framing",
-        "hint": "Camera distance and shoulder position. Off keeps vanilla.",
-        "default": "off",
-        "options": {
-          "off": "Off",
-          "close": "Close",
-          "medium": "Medium",
-          "far": "Far"
-        }
-      },
-      {
-        "key": "camera.framingFov",
-        "type": "bool",
-        "label": "Framing FOV",
-        "hint": "Uses 80 FOV, 70 when aiming. Needs a Framing preset.",
-        "default": false
-      },
-      {
-        "key": "camera.dynamicFraming",
-        "type": "bool",
-        "label": "Dynamic framing",
-        "hint": "Framing shifts with speed, camera pitch, and tight spaces. Needs a Framing preset.",
-        "default": false
       }
     ]
   }

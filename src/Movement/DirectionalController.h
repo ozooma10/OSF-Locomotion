@@ -49,15 +49,13 @@ namespace OSF::Locomotion::Movement
 		// Updates live player sneak/crouch stance (from Starfield's bIsSneaking graph variable)
 		// so SmoothMover caps crouch velocity cleanly to match GASP Crouch locomotion clips.
 		void SetSneaking(bool a_sneaking) noexcept;
-		// Updates live jump/fall/boostpack airborne flag for AAA dynamic airborne camera open-up.
-		void SetAirborneForCamera(bool a_airborne) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
 
 		// Lock-free snapshot of SmoothMover's noiseless analytical 2D velocity and Starfield's
-		// authoritative physics simulation delta (shared across SmoothMover, LocomotionDriver,
-		// and CameraSpring to eliminate 3-clock beat judder and 55ms velocity finite-difference lag).
+		// authoritative physics simulation delta (shared between SmoothMover and LocomotionDriver
+		// to eliminate clock beat judder and velocity finite-difference lag).
 		struct AuthoritativeMotionSample
 		{
 			bool  hasVelocity = false;
@@ -67,12 +65,6 @@ namespace OSF::Locomotion::Movement
 			float simDt = 0.0f;
 		};
 		[[nodiscard]] AuthoritativeMotionSample ReadAuthoritativeMotion() const noexcept;
-
-		// Triggers zero-overshoot critically damped tactile camera responses:
-		//   - NotifyLandingImpact: downward cushion synced to GASP landing knee compression.
-		//   - NotifyThrustKick: brief elastic pull-back on Boostpack ignition or Grav Dash launch.
-		void NotifyLandingImpact(float a_impactSpeedMps, bool a_isHeavyLanding, bool a_wearingSpacesuit) noexcept;
-		void NotifyThrustKick(bool a_isGravDash) noexcept;
 
 		// Publishes live clip root-motion speed, apex phase, and scaled CW yaw rate for 1:1 SmoothMover Turn_180 / Stop coupling.
 		void UpdateRootMotionDrive(
@@ -91,8 +83,8 @@ namespace OSF::Locomotion::Movement
 		// (camera yaw is detached from actor combat aim/facing).
 		[[nodiscard]] bool IsCameraFreeOrbiting() const noexcept;
 
-		// Lightweight main-thread hook from InputObserver: restores vanilla FOV immediately when
-		// entering menus or leaving 3rd-person (where ThirdPersonState::Update stops ticking).
+		// Lightweight main-thread hook from InputObserver: disarms third-person directional
+		// ownership immediately when leaving 3rd-person (where ThirdPersonState::Update stops ticking).
 		void SyncMenuAndCameraState() noexcept;
 
 		void OnWorldReset();

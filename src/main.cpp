@@ -59,7 +59,7 @@ namespace
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			(void)OSF::Locomotion::Config::SettingsBridge::Install();
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Combat={} Walk={:.2f}m/s | CameraFollow={} (crouch={}, wallEase={}) | CameraFraming={} (dyn={}, fov={})",
+			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Combat={} Walk={:.2f}m/s",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
@@ -72,13 +72,7 @@ namespace
 				feel.enableMotionMatching ? "ON" : "OFF",
 				feel.enableDirectional ? "ON" : "OFF",
 				feel.enableCombatLocomotion ? "ON" : "OFF",
-				feel.walkSpeedMps,
-				feel.cameraFollow ? "ON" : "OFF",
-				feel.cameraCrouchOffset ? "ON" : "OFF",
-				feel.cameraWallEaseOut ? "ON" : "OFF",
-				OSF::Locomotion::Movement::CameraFramingController::PresetName(feel.cameraFraming.preset),
-				feel.cameraFraming.enableDynamicFraming ? "ON" : "OFF",
-				feel.cameraFraming.overrideFov ? "ON" : "OFF");
+				feel.walkSpeedMps);
 
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
@@ -156,26 +150,6 @@ namespace
 				REX::INFO("[Config] Feel preset toggled -> {}", name);
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: Feel -> ") + name + " (" + presetKeyName + ")");
-			});
-			const std::string framingKeyName = FormatVkName(feelInit.framingToggleVk);
-			input.SetFramingToggleCallback(feelInit.framingToggleVk, [framingKeyName]() {
-				const auto next = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().CycleCameraFraming();
-				const char* name = OSF::Locomotion::Movement::CameraFramingController::PresetName(next);
-				REX::INFO("[Camera] Camera Framing cycled -> {}", name);
-				OSF::Locomotion::State::InterOp::ShowHudNotice(
-					std::string("OSF Locomotion: Camera Framing -> ") + name + " (" + framingKeyName + ")");
-			});
-			const std::string shoulderKeyName = FormatVkName(feelInit.shoulderSwapVk);
-			input.SetShoulderSwapCallback(feelInit.shoulderSwapVk, [shoulderKeyName, framingKeyName]() {
-				const bool left = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().ToggleCameraShoulder();
-				const auto snap = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-				const char* side = left ? "Left" : "Right";
-				REX::INFO("[Camera] Camera Shoulder swapped -> {}", side);
-				std::string msg = std::string("OSF Locomotion: Shoulder -> ") + side + " (" + shoulderKeyName + ")";
-				if (snap.cameraFraming.preset == OSF::Locomotion::Movement::CameraFramingPreset::kOff) {
-					msg += " [Press " + framingKeyName + " for GASP Framing]";
-				}
-				OSF::Locomotion::State::InterOp::ShowHudNotice(msg);
 			});
 			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
 			break;

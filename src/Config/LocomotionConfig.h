@@ -5,14 +5,12 @@
 //   - Responsive (default: crisp Starfield responsiveness, instant yaw response, tight 1.7G lateral grip,
 //     brisk ~0.56 m jog stops that won't overshoot terminals/doorways, brisk blends)
 //   - Smooth (UE 5.8 GASP weighty/cinematic flow: C1 angular inertia, gentler carving arcs, full ~0.92 m
-//     GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier camera spring & banking inertia)
+//     GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier banking inertia)
 // Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 A/B toggling.
 
 #include "BuildConfig.h"
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
-#include "Movement/CameraFraming.h"
-#include "Movement/CameraSpring.h"
 #include "Movement/SmoothMover.h"
 
 #include <algorithm>
@@ -36,7 +34,7 @@ namespace OSF::Locomotion::Config
 	struct FeelProfile
 	{
 		FeelPreset                                      preset = FeelPreset::kResponsive;
-		bool                                            enableDirectional = true; // OSF 360° directional + SmoothMover (pose/camera remain independent)
+		bool                                            enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
 		float                                           walkSpeedMps = 1.70f;
@@ -44,8 +42,6 @@ namespace OSF::Locomotion::Config
 		float                                           stopDebounceSec = 0.072f;
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
-		Movement::CameraSpringController::Config        camera{};
-		Movement::CameraFramingConfig                   cameraFraming{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
@@ -58,12 +54,6 @@ namespace OSF::Locomotion::Config
 		std::int32_t                                    recordToggleVk = kDefaultRecordToggleVk;
 		std::int32_t                                    markerVk = kDefaultMarkerVk;
 		std::int32_t                                    presetToggleVk = kDefaultPresetToggleVk;
-		std::int32_t                                    framingToggleVk = 0;      // 0 = disabled by default
-		std::int32_t                                    shoulderSwapVk = 0;       // 0 = disabled by default
-		bool                                            cameraFollow = false;
-		bool                                            cameraCrouchOffset = false;
-		bool                                            cameraWallEaseOut = false;
-		bool                                            cameraDynamicFraming = false;
 
 		void SyncTrajectoryFromMover() noexcept
 		{
@@ -105,14 +95,6 @@ namespace OSF::Locomotion::Config
 		{
 			FeelProfile p{};
 			p.preset = a_preset;
-			// Camera options always default OFF in C++ fallback to match shipped INI and avoid
-			// fighting external camera mods when the INI is absent or trimmed.
-			p.camera.enableCrouchOffset = false;
-			p.camera.enableWallEaseOut = false;
-			p.cameraFraming.preset = Movement::CameraFramingPreset::kOff;
-			p.cameraFraming.overrideFov = false;
-			p.cameraFraming.enableCrouchOffset = false;
-			p.cameraFraming.enableDynamicFraming = false;
 			if (a_preset == FeelPreset::kResponsive) {
 				// Crisp, snappy Starfield responsiveness with restrained ~0.56 m jog stops
 				// (prevents overshooting terminals/doorways while keeping grounded foot plants).
@@ -121,10 +103,6 @@ namespace OSF::Locomotion::Config
 				p.mover.stopLinearDecelMps2 = 8.2f;
 				p.mover.stopMinDecelMps2 = 8.2f;
 				p.stopDebounceSec = 0.072f;
-				p.cameraFraming.crouchBlendSec = 0.22f;
-				p.cameraFraming.enableBlendSec = 0.26f;
-				p.cameraFraming.styleDamperW0 = 13.5f;
-				p.cameraFraming.aimDamperW0 = 20.0f;
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
@@ -156,26 +134,6 @@ namespace OSF::Locomotion::Config
 			p.mover.yawSmoothHalfLifeSec = 0.048f;     // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
 			p.mover.accelSmoothHalfLifeSec = 0.032f;   // ~32 ms C2 S-curve linear accel ramp (weighted Mover 2.0 feel!)
 			p.mover.inputDirHalfLifeSec = 0.022f;      // ~22 ms analog-like keyboard turn slew (0ms on starts/180s)
-
-			p.camera.forwardDampingFactor = 16.0f;  // UE 5.8 FCriticalDamper W0 (53 cm jog / ~76 cm sprint pull-away!)
-			p.camera.lateralDampingFactor = 15.0f;  // UE 5.8 FCriticalDamper W0 (57 cm jog lateral sweep!)
-			p.camera.verticalDampingFactor = 16.0f; // UE 5.8 FCriticalDamper W0 (plush jump/land absorption)
-			p.camera.forwardHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(16.0f);
-			p.camera.lateralHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(15.0f);
-			p.camera.verticalHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(16.0f);
-			p.camera.maxForwardLagM = 0.78f;        // elastic sprint/run pull-away ceiling
-			p.camera.maxApproachLagM = 0.42f;       // toward-camera ceiling (stays clear of Starfield actor fade)
-			p.camera.maxLateralLagM = 0.62f;        // dramatic lateral sweep on curves & 180-deg pivots
-			p.camera.maxVerticalLagM = 0.46f;       // plush jump takeoff, landing thud & stair absorption
-			p.camera.crouchForwardM = 0.24f;        // UE 5.8 CameraRig_CrouchOffset gentle pull-in
-			p.camera.crouchVerticalM = -0.16f;      // UE 5.8 CameraRig_CrouchOffset smooth drop
-			p.camera.crouchBlendSec = 0.26f;        // SmootherStep crouch blend duration
-			p.camera.wallPullDampingFactor = 10.0f; // UE 5.8 CameraRig_CollisionOffset PullInterpolator exact DampingFactor=10
-
-			p.cameraFraming.crouchBlendSec = 0.36f;
-			p.cameraFraming.enableBlendSec = 0.42f;
-			p.cameraFraming.styleDamperW0 = 9.0f;
-			p.cameraFraming.aimDamperW0 = 18.5f;
 
 			p.offsetRoot = {};
 			p.offsetRoot.accumulateHalfLifeSec = 0.30f;
@@ -267,14 +225,6 @@ namespace OSF::Locomotion::Config
 		std::int32_t recordVk = FeelProfile::kDefaultRecordToggleVk;
 		std::int32_t markerVk = FeelProfile::kDefaultMarkerVk;
 		std::int32_t toggleVk = FeelProfile::kDefaultPresetToggleVk;
-		std::int32_t framingVk = 0;
-		std::int32_t shoulderVk = 0;
-		bool cameraFollow = false;
-		bool cameraCrouchOffset = false;
-		bool cameraWallEaseOut = false;
-		bool cameraDynamicFraming = false;
-		Movement::CameraFramingPreset cameraFramingPreset = Movement::CameraFramingPreset::kOff;
-		bool cameraFramingFov = false;
 
 		auto forEachKV = [&](auto&& a_fn) {
 			std::istringstream iss(a_text);
@@ -355,52 +305,6 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
 						toggleVk = vk;
 					}
-				} else if (a_k == "camerafollow") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						cameraFollow = b;
-					}
-				} else if (a_k == "cameracrouchoffset") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						cameraCrouchOffset = b;
-					}
-				} else if (a_k == "camerawalleaseout") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						cameraWallEaseOut = b;
-					}
-				} else if (a_k == "cameraframing") {
-					const std::string lv = detail::ToLower(a_v);
-					if (lv == "off" || lv == "vanilla" || lv == "false" || lv == "0") {
-						cameraFramingPreset = Movement::CameraFramingPreset::kOff;
-					} else if (lv == "medium" || lv == "med" || lv == "gasp" || lv == "on" || lv == "true" || lv == "1") {
-						cameraFramingPreset = Movement::CameraFramingPreset::kMedium;
-					} else if (lv == "far" || lv == "wide" || lv == "2") {
-						cameraFramingPreset = Movement::CameraFramingPreset::kFar;
-					} else if (lv == "close" || lv == "near" || lv == "3") {
-						cameraFramingPreset = Movement::CameraFramingPreset::kClose;
-					}
-				} else if (a_k == "cameraframingfov") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						cameraFramingFov = b;
-					}
-				} else if (a_k == "cameradynamicframing") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						cameraDynamicFraming = b;
-					}
-				} else if (a_k == "cameraframingtogglekey") {
-					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
-						framingVk = vk;
-					}
-				} else if (a_k == "camerashoulderswapkey") {
-					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
-						shoulderVk = vk;
-					}
 				}
 			}
 		});
@@ -415,18 +319,6 @@ namespace OSF::Locomotion::Config
 		prof.recordToggleVk = recordVk;
 		prof.markerVk = markerVk;
 		prof.presetToggleVk = toggleVk;
-		prof.framingToggleVk = framingVk;
-		prof.shoulderSwapVk = shoulderVk;
-		prof.cameraFollow = cameraFollow;
-		prof.cameraCrouchOffset = cameraCrouchOffset;
-		prof.cameraWallEaseOut = cameraWallEaseOut;
-		prof.cameraDynamicFraming = cameraDynamicFraming;
-		prof.camera.enableCrouchOffset = cameraCrouchOffset;
-		prof.camera.enableWallEaseOut = cameraWallEaseOut;
-		prof.cameraFraming.preset = cameraFramingPreset;
-		prof.cameraFraming.overrideFov = cameraFramingFov;
-		prof.cameraFraming.enableCrouchOffset = cameraCrouchOffset;
-		prof.cameraFraming.enableDynamicFraming = cameraDynamicFraming;
 
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
@@ -447,64 +339,6 @@ namespace OSF::Locomotion::Config
 				prof.blendScale = std::clamp(f, 0.65f, 1.80f);
 			} else if (a_k == "armcarriagedeg") {
 				prof.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
-			} else if (a_k == "cameradampingfactor") {
-				const float w0 = std::clamp(f, 6.0f, 45.0f);
-				prof.camera.forwardDampingFactor = w0;
-				prof.camera.lateralDampingFactor = std::max(6.0f, w0 * 0.94f);
-				prof.camera.verticalDampingFactor = w0;
-				prof.camera.forwardHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(prof.camera.forwardDampingFactor);
-				prof.camera.lateralHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(prof.camera.lateralDampingFactor);
-				prof.camera.verticalHalfLifeSec = Movement::CameraSpringController::DampingFactorToHalfLife(prof.camera.verticalDampingFactor);
-			} else if (a_k == "cameralaghalflifesec") {
-				const float c = std::clamp(f, 0.015f, 0.220f);
-				prof.camera.forwardHalfLifeSec = c;
-				prof.camera.lateralHalfLifeSec = c * 1.06f;
-				prof.camera.verticalHalfLifeSec = c;
-				prof.camera.forwardDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(prof.camera.forwardHalfLifeSec);
-				prof.camera.lateralDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(prof.camera.lateralHalfLifeSec);
-				prof.camera.verticalDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(prof.camera.verticalHalfLifeSec);
-			} else if (a_k == "cameraverticalhalflifesec") {
-				const float v = std::clamp(f, 0.015f, 0.240f);
-				prof.camera.verticalHalfLifeSec = v;
-				prof.camera.verticalDampingFactor = Movement::CameraSpringController::HalfLifeToDampingFactor(v);
-			} else if (a_k == "cameramaxforwardlagm") {
-				prof.camera.maxForwardLagM = std::clamp(f, 0.05f, 1.20f);
-			} else if (a_k == "cameramaxlaterallagm") {
-				prof.camera.maxLateralLagM = std::clamp(f, 0.05f, 1.00f);
-			} else if (a_k == "cameramaxverticallagm") {
-				prof.camera.maxVerticalLagM = std::clamp(f, 0.02f, 0.80f);
-			} else if (a_k == "cameracrouchforwardm") {
-				prof.camera.crouchForwardM = std::clamp(f, 0.0f, 0.50f);
-			} else if (a_k == "cameracrouchverticalm") {
-				prof.camera.crouchVerticalM = std::clamp(f, -0.40f, 0.0f);
-			} else if (a_k == "camerawallpulldamping") {
-				prof.camera.wallPullDampingFactor = std::clamp(f, 3.0f, 30.0f);
-			} else if (a_k == "cameraframingfovdeg") {
-				prof.cameraFraming.worldFovDeg = std::clamp(f, 55.0f, 115.0f);
-			} else if (a_k == "cameraframingaimfovdeg") {
-				prof.cameraFraming.aimFovDeg = std::clamp(f, 35.0f, 110.0f);
-			} else if (a_k == "cameraframingdistancescale") {
-				prof.cameraFraming.armDistanceScale = std::clamp(f, 0.70f, 1.40f);
-			} else if (a_k == "cameraframingshoulderscale") {
-				prof.cameraFraming.shoulderOffsetScale = std::clamp(f, 0.0f, 1.60f);
-			} else if (a_k == "cameraframingheightbiasm") {
-				prof.cameraFraming.heightBiasM = std::clamp(f, -0.30f, 0.30f);
-			} else if (a_k == "camerasprintfovkickdeg") {
-				prof.cameraFraming.sprintFovKickDeg = std::clamp(f, 0.0f, 15.0f);
-			} else if (a_k == "camerasprintarmpullm") {
-				prof.cameraFraming.sprintArmPullBackM = std::clamp(f, 0.0f, 0.80f);
-			} else if (a_k == "camerapitchframingscale") {
-				prof.cameraFraming.pitchFramingScale = std::clamp(f, 0.0f, 1.5f);
-			} else if (a_k == "cameracorridortuckscale") {
-				prof.cameraFraming.corridorTuckScale = std::clamp(f, 0.0f, 1.5f);
-			} else if (a_k == "cameralandingpitchnodscale") {
-				prof.camera.landingPitchNodScale = std::clamp(f, 0.0f, 1.5f);
-			} else if (a_k == "cameraimpactshakescale") {
-				prof.camera.impactShakeScale = std::clamp(f, 0.0f, 1.5f);
-			} else if (a_k == "cameralateralleadscale") {
-				prof.cameraFraming.lateralLeadScale = std::clamp(f, 0.0f, 1.5f);
-			} else if (a_k == "cameracurverollscale") {
-				prof.camera.curveRollScale = std::clamp(f, 0.0f, 1.5f);
 			} else if (a_k == "leanhalflifesec") {
 				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
 			}
@@ -547,8 +381,6 @@ namespace OSF::Locomotion::Config
 			_baseRecordToggleVk = loaded.recordToggleVk;
 			_baseMarkerVk = loaded.markerVk;
 			_baseToggleVk = loaded.presetToggleVk;
-			_baseFramingToggleVk = loaded.framingToggleVk;
-			_baseShoulderSwapVk = loaded.shoulderSwapVk;
 			_version.fetch_add(1u, std::memory_order_release);
 			return found;
 		}
@@ -579,38 +411,14 @@ namespace OSF::Locomotion::Config
 			const FeelPreset next = (_profile.preset == FeelPreset::kSmooth)
 				? FeelPreset::kResponsive
 				: FeelPreset::kSmooth;
-			ApplyPresetPreservingUserCameraLocked(next);
+			ApplyPresetPreservingUserSettingsLocked(next);
 			return next;
 		}
 
 		void SetPreset(FeelPreset a_preset)
 		{
 			std::scoped_lock l{ _lock };
-			ApplyPresetPreservingUserCameraLocked(a_preset);
-		}
-
-		[[nodiscard]] bool ToggleCameraShoulder()
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraFraming.leftShoulder = !_profile.cameraFraming.leftShoulder;
-			_version.fetch_add(1u, std::memory_order_release);
-			return _profile.cameraFraming.leftShoulder;
-		}
-
-		[[nodiscard]] Movement::CameraFramingPreset CycleCameraFraming()
-		{
-			std::scoped_lock l{ _lock };
-			const auto next = Movement::CameraFramingController::NextPreset(_profile.cameraFraming.preset);
-			_profile.cameraFraming.preset = next;
-			_version.fetch_add(1u, std::memory_order_release);
-			return next;
-		}
-
-		void SetCameraFraming(Movement::CameraFramingPreset a_preset)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraFraming.preset = a_preset;
-			_version.fetch_add(1u, std::memory_order_release);
+			ApplyPresetPreservingUserSettingsLocked(a_preset);
 		}
 
 		void SetMotionMatchingEnabled(bool a_enabled)
@@ -641,61 +449,14 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetCameraFollow(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraFollow = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
-		void SetCameraCrouchOffset(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraCrouchOffset = a_enabled;
-			_profile.camera.enableCrouchOffset = a_enabled;
-			_profile.cameraFraming.enableCrouchOffset = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
-		void SetCameraWallEaseOut(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraWallEaseOut = a_enabled;
-			_profile.camera.enableWallEaseOut = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
-		void SetCameraDynamicFraming(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraDynamicFraming = a_enabled;
-			_profile.cameraFraming.enableDynamicFraming = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
-		void SetCameraFramingFov(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.cameraFraming.overrideFov = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
 	private:
-		void ApplyPresetPreservingUserCameraLocked(FeelPreset a_preset) noexcept
+		void ApplyPresetPreservingUserSettingsLocked(FeelPreset a_preset) noexcept
 		{
 			const bool keepDirectional = _profile.enableDirectional;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
-			const bool keepCamFollow = _profile.cameraFollow;
-			const bool keepCamCrouch = _profile.cameraCrouchOffset;
-			const bool keepCamWallEase = _profile.cameraWallEaseOut;
-			const bool keepCamDyn = _profile.cameraDynamicFraming;
-			const float keepNodScale = _profile.camera.landingPitchNodScale;
-			const float keepShakeScale = _profile.camera.impactShakeScale;
-			const float keepRollScale = _profile.camera.curveRollScale;
-			const auto keepFraming = _profile.cameraFraming;
 
 			_profile = FeelProfile::MakePreset(a_preset);
 			_profile.enableDirectional = keepDirectional;
@@ -708,32 +469,6 @@ namespace OSF::Locomotion::Config
 			_profile.recordToggleVk = _baseRecordToggleVk;
 			_profile.markerVk = _baseMarkerVk;
 			_profile.presetToggleVk = _baseToggleVk;
-			_profile.framingToggleVk = _baseFramingToggleVk;
-			_profile.shoulderSwapVk = _baseShoulderSwapVk;
-			_profile.cameraFollow = keepCamFollow;
-			_profile.cameraCrouchOffset = keepCamCrouch;
-			_profile.cameraWallEaseOut = keepCamWallEase;
-			_profile.cameraDynamicFraming = keepCamDyn;
-			_profile.camera.enableCrouchOffset = keepCamCrouch;
-			_profile.camera.enableWallEaseOut = keepCamWallEase;
-			_profile.camera.landingPitchNodScale = keepNodScale;
-			_profile.camera.impactShakeScale = keepShakeScale;
-			_profile.camera.curveRollScale = keepRollScale;
-			_profile.cameraFraming.preset = keepFraming.preset;
-			_profile.cameraFraming.overrideFov = keepFraming.overrideFov;
-			_profile.cameraFraming.enableDynamicFraming = keepCamDyn;
-			_profile.cameraFraming.leftShoulder = keepFraming.leftShoulder;
-			_profile.cameraFraming.worldFovDeg = keepFraming.worldFovDeg;
-			_profile.cameraFraming.aimFovDeg = keepFraming.aimFovDeg;
-			_profile.cameraFraming.armDistanceScale = keepFraming.armDistanceScale;
-			_profile.cameraFraming.shoulderOffsetScale = keepFraming.shoulderOffsetScale;
-			_profile.cameraFraming.heightBiasM = keepFraming.heightBiasM;
-			_profile.cameraFraming.sprintFovKickDeg = keepFraming.sprintFovKickDeg;
-			_profile.cameraFraming.sprintArmPullBackM = keepFraming.sprintArmPullBackM;
-			_profile.cameraFraming.pitchFramingScale = keepFraming.pitchFramingScale;
-			_profile.cameraFraming.corridorTuckScale = keepFraming.corridorTuckScale;
-			_profile.cameraFraming.lateralLeadScale = keepFraming.lateralLeadScale;
-			_profile.cameraFraming.enableCrouchOffset = keepCamCrouch;
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
@@ -745,7 +480,5 @@ namespace OSF::Locomotion::Config
 		std::int32_t               _baseRecordToggleVk = FeelProfile::kDefaultRecordToggleVk;
 		std::int32_t               _baseMarkerVk = FeelProfile::kDefaultMarkerVk;
 		std::int32_t               _baseToggleVk = FeelProfile::kDefaultPresetToggleVk;
-		std::int32_t               _baseFramingToggleVk = 0;
-		std::int32_t               _baseShoulderSwapVk = 0;
 	};
 }

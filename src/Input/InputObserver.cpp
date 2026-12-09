@@ -53,8 +53,6 @@ namespace OSF::Locomotion::Input
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
 		std::atomic<std::int32_t>  g_locoToggleVk{ kDefaultLocoToggleVk };
 		std::atomic<std::int32_t>  g_presetToggleVk{ kDefaultPresetToggleVk };
-		std::atomic<std::int32_t>  g_framingToggleVk{ 0 };
-		std::atomic<std::int32_t>  g_shoulderSwapVk{ 0 };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_markerId{ 0 };
 		std::atomic<std::int32_t>  g_recordToggleVk{ kDefaultRecordToggleVk };
@@ -74,8 +72,6 @@ namespace OSF::Locomotion::Input
 		std::function<void(std::uint32_t)>   g_markerCb;
 #endif
 		std::function<void()>                g_togglePresetCb;
-		std::function<void()>                g_toggleFramingCb;
-		std::function<void()>                g_swapShoulderCb;
 
 		std::uint64_t NowNs() noexcept
 		{
@@ -177,8 +173,6 @@ namespace OSF::Locomotion::Input
 		{
 			bool toggleLoco = false;
 			bool togglePreset = false;
-			bool toggleFraming = false;
-			bool swapShoulder = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			bool toggleRecord = false;
 			bool bumpedMarker = false;
@@ -272,14 +266,6 @@ namespace OSF::Locomotion::Input
 						) {
 							togglePreset = true;
 						}
-						const auto framingVk = g_framingToggleVk.load(std::memory_order_relaxed);
-						if (framingVk > 0 && btn->idCode == framingVk) {
-							toggleFraming = true;
-						}
-						const auto shoulderVk = g_shoulderSwapVk.load(std::memory_order_relaxed);
-						if (shoulderVk > 0 && btn->idCode == shoulderVk) {
-							swapShoulder = true;
-						}
 					}
 				}
 				if (anyActionUpdated) {
@@ -320,22 +306,6 @@ namespace OSF::Locomotion::Input
 				{
 					std::scoped_lock l{ g_cbLock };
 					cb = g_togglePresetCb;
-				}
-				if (cb) cb();
-			}
-			if (toggleFraming) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_toggleFramingCb;
-				}
-				if (cb) cb();
-			}
-			if (swapShoulder) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_swapShoulderCb;
 				}
 				if (cb) cb();
 			}
@@ -440,20 +410,6 @@ namespace OSF::Locomotion::Input
 		g_presetToggleVk.store(a_vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
 		g_togglePresetCb = std::move(a_cb);
-	}
-
-	void InputObserver::SetFramingToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
-	{
-		g_framingToggleVk.store(a_vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_toggleFramingCb = std::move(a_cb);
-	}
-
-	void InputObserver::SetShoulderSwapCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
-	{
-		g_shoulderSwapVk.store(a_vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_swapShoulderCb = std::move(a_cb);
 	}
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept
