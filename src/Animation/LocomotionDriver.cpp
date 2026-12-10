@@ -2848,7 +2848,9 @@ namespace OSF::Locomotion::Animation
 				ikCfg.pelvisDynamicsScale = a_feelCfg.pelvisDynamicsScale;
 				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
-				ikCfg.minAnkleFloorZ = (activeClip.slopeDir == 0) ? 0.095f : 0.0f;
+				// Always guard against ankle floor penetration relative to live terrainZ (minFloorZ + terrainZ),
+				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps!
+				ikCfg.minAnkleFloorZ = 0.095f;
 				if (isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 				    (a_airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
 					ikCfg.minStrideScale = 1.0f;

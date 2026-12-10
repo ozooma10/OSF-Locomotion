@@ -790,9 +790,15 @@ namespace OSF::Locomotion::Animation
 
 			// 4. Unified pelvis vertical drop: combines stair/uneven-terrain drop (so the lower foot on a
 			//    stair tread stays reachable with natural knee bend) + flat-ground stance-leg reach dip.
+			//    On authored Slope loops (isSlopeClip), effTerrainDelta includes subtracting the clip's
+			//    baked 30-deg ramp foot Z (+0.33 m at front heel-strike), which is negative on milder
+			//    ramps even when the live ground is ABOVE the capsule! Use actual live terrainZ below
+			//    the capsule on slope clips (with reachDrop handling any true extension need smoothly).
 			float terrainNeededDrop = 0.0f;
 			if (hasTerrainZ) {
-				const float minFootDelta = std::min(effTerrainDeltaL, effTerrainDeltaR);
+				const float minFootDelta = a_cfg.isSlopeClip
+					? std::min(_feet[0].terrainZ * proxL, _feet[1].terrainZ * proxR)
+					: std::min(effTerrainDeltaL, effTerrainDeltaR);
 				if (minFootDelta < -0.004f) {
 					terrainNeededDrop = std::min(-minFootDelta, a_cfg.maxTerrainPelvisDropM);
 				}
@@ -811,9 +817,12 @@ namespace OSF::Locomotion::Animation
 					reachDrop = std::max(reachDrop, (dist - softLimit) * tgtPair.second);
 				}
 			}
-			const float maxReachDrop = (terrainNeededDrop > 0.004f)
-				? std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM)
-				: a_cfg.maxPelvisDropM;
+			// Continuous pelvis-drop ceiling: flat-ground reach budget (3.5 cm) plus live downward
+			// terrainNeededDrop (capped at maxTerrainPelvisDropM), eliminating the discontinuous 8x
+			// step jump (3.5 cm -> 28 cm) whenever terrainNeededDrop crosses 4 mm on bumps or mild ramps!
+			const float maxReachDrop = std::min(
+				std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM),
+				a_cfg.maxPelvisDropM + terrainNeededDrop);
 			const float clampedDrop = std::max(terrainNeededDrop, std::min(reachDrop, maxReachDrop));
 			// Asymmetric stair/uneven-terrain shock smoothing: crisp 48ms downward catch-up so legs
 			// never stretch on step-downs, with speed-scaled 48..76ms upward rebound filtering while

@@ -1787,6 +1787,39 @@ namespace
 						}
 						Check(reacquiredAfterStale,
 							"SoftReleasePins clears stale previous-clip awaitingLift so incoming planted foot re-acquires cleanly");
+
+						// (e) Slope-loop (isSlopeClip) mild-ramp pelvis plunge & floor-clearance regression
+						//     (locomotion_20261209_170534.csv: Run_Slope_up baked +0.33 m front foot on a mild
+						//     +0.05 m ramp must NOT drive a phantom 20 cm pelvis plunge or let trailing foot clip floor).
+						FootLockController ctrlSlope;
+						FootLockController::Config slopeCfg{};
+						slopeCfg.isSlopeClip = true;
+						slopeCfg.minAnkleFloorZ = 0.095f;
+						slopeCfg.lockStrength = 0.0f;
+						auto slopePose = basePose;
+						const LegFkSnapshot baseR = ComputeLegFk(basePose, right);
+						Check(SolveTwoBoneLeg(slopePose, left, { baseL.footPos.x, baseL.footPos.y + 0.25f, 0.33f }),
+							"Build synthetic uphill slope front heel-strike (+0.33m)");
+						Check(SolveTwoBoneLeg(slopePose, right, { baseR.footPos.x, baseR.footPos.y - 0.20f, 0.03f }),
+							"Build synthetic uphill slope trailing foot (+0.03m)");
+						TerrainInput mildRamp{};
+						mildRamp.left = { true, +0.05f, { 0.0f, -0.20f, 0.98f } };
+						mildRamp.right = { true, -0.02f, { 0.0f, -0.20f, 0.98f } };
+						float maxSlopePelvisDrop = 0.0f;
+						float minTrailZ = 9.0f;
+						for (int s = 0; s < 15; ++s) {
+							auto p = slopePose;
+							const auto d = ctrlSlope.Apply(p, left, right, awStale, 1.0f, 0.0f, 3.8f, 3.8f, dt, slopeCfg,
+								{ 0.0f, 1.0f, 0.0f }, mildRamp);
+							maxSlopePelvisDrop = std::max(maxSlopePelvisDrop, d.pelvisDrop);
+							minTrailZ = std::min(minTrailZ, ComputeLegFk(p, right).footPos.z);
+						}
+						std::printf("  SlopeClip mild ramp: maxPelvisDrop=%.1f cm, minTrailZ=%.3f m\n",
+							maxSlopePelvisDrop * 100.0f, minTrailZ);
+						Check(maxSlopePelvisDrop < 0.058f,
+							"Slope clip on mild uphill ramp does NOT trigger phantom 15-25 cm pelvis plunge");
+						Check(minTrailZ >= (0.095f - 0.02f) - 0.005f,
+							"Slope clip enforces terrain-relative minAnkleFloorZ so trailing foot never clips ramp");
 					}
 				}
 			}
