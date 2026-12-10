@@ -1809,7 +1809,7 @@ namespace OSF::Locomotion::Animation
 						} else if (nextClip.isTurn && nextClip.isTurn180) {
 							blendDur = 0.17f;
 						} else if (nextClip.isStop) {
-							blendDur = a_combatMode ? 0.14f : 0.16f;
+							blendDur = a_combatMode ? 0.16f : 0.25f;
 						} else if (nextClip.isMicroStep || nextClip.isTurn) {
 							blendDur = 0.14f;
 						} else if (nextClip.isTransition || nextClip.isStart) {
@@ -2871,13 +2871,14 @@ namespace OSF::Locomotion::Animation
 				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps!
 				ikCfg.minAnkleFloorZ = 0.095f;
 				if (isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
+				    activeClip.isStop ||
 				    (a_airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
 					ikCfg.minStrideScale = 1.0f;
 					ikCfg.maxStrideScale = 1.0f;
 				} else if (a_airStep.isLandingPose) {
 					ikCfg.minStrideScale = 0.55f;
 					ikCfg.maxStrideScale = 1.18f;
-				} else if (activeClip.isStop || activeClip.isMicroStep || activeClip.isStanceTransition ||
+				} else if (activeClip.isMicroStep || activeClip.isStanceTransition ||
 				           activeClip.gait == Matching::ClipGait::kIdle ||
 				           activeClip.gait == Matching::ClipGait::kStandTurn) {
 					ikCfg.maxStrideScale = 1.0f;
@@ -2902,15 +2903,17 @@ namespace OSF::Locomotion::Animation
 					}
 				} else if (activeClip.isStop) {
 					// Wait for the Stop entry BlendStack crossfade to settle before pinning the braking
-					// foot in world space, and ramp smoothly as capsule speed drops into plant range so
-					// FootLockIK never locks a half-blended Run_Loop foot and drags it behind the Stop pose!
+					// foot in world space, ramp smoothly as capsule speed drops into plant range, and
+					// melt cleanly back to pure untouched GASP settle mocap once the capsule comes to rest
+					// (< 0.14 m/s) so FootLockIK never freezes a descending settle foot early and snaps it!
 					const auto* primSlot = blendStack.PrimarySlot();
 					const float primW = primSlot ? primSlot->weight : 1.0f;
-					const float blendGate = Math::Smoothstep(0.25f, 0.65f, primW);
-					const float speedGate = (a_query.actualSpeedXY > 1.40f)
+					const float blendGate = Math::Smoothstep(0.65f, 0.95f, primW);
+					const float highSpeedGate = (a_query.actualSpeedXY > 1.40f)
 						? std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f)
 						: 1.0f;
-					ikCfg.lockStrength = blendGate * speedGate;
+					const float lowSpeedGate = Math::Smoothstep(0.03f, 0.14f, a_query.actualSpeedXY);
+					ikCfg.lockStrength = blendGate * highSpeedGate * lowSpeedGate;
 				} else if ((activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 				}

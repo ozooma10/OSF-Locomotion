@@ -3357,7 +3357,7 @@ namespace
 					if (entering) bDur = 0.05f;
 					else if (prevC >= 0 && db.clips[prevC].isStop && mag <= 0.08f && nc.gait == ClipGait::kIdle) bDur = 0.32f;
 					else if (nc.isTurn && nc.isTurn180) bDur = 0.17f;
-					else if (nc.isStop) bDur = 0.16f;
+					else if (nc.isStop) bDur = 0.25f;
 					else if (nc.isTurn) bDur = 0.14f;
 					else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 					else if (forceSw) bDur = 0.20f;
@@ -3522,14 +3522,15 @@ namespace
 
 			FootLockController::Config ikCfg{};
 			ikCfg.minAnkleFloorZ = 0.095f;
-			if (isT180) { ikCfg.minStrideScale = 1.0f; ikCfg.maxStrideScale = 1.0f; }
+			if (isT180 || actClip.isStop) { ikCfg.minStrideScale = 1.0f; ikCfg.maxStrideScale = 1.0f; }
 			if ((actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || out.speed < 0.08f))) ikCfg.lockStrength = 0.0f;
 			else if (actClip.isStop) {
 				const auto* ps = bs.PrimarySlot();
 				const float pw = ps ? ps->weight : 1.0f;
-				const float bGate = OSF::Locomotion::Math::Smoothstep(0.25f, 0.65f, pw);
+				const float bGate = OSF::Locomotion::Math::Smoothstep(0.65f, 0.95f, pw);
 				const float sGate = (out.speed > 1.40f) ? std::clamp((2.80f - out.speed) / 1.40f, 0.0f, 1.0f) : 1.0f;
-				ikCfg.lockStrength = bGate * sGate;
+				const float lGate = OSF::Locomotion::Math::Smoothstep(0.03f, 0.14f, out.speed);
+				ikCfg.lockStrength = bGate * sGate * lGate;
 			}
 			else if (actClip.isTurn && out.speed > 1.40f) ikCfg.lockStrength = std::clamp((2.80f - out.speed) / 1.40f, 0.0f, 1.0f);
 			const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg, { std::sin(offCw), std::cos(offCw), 0.0f });
@@ -4157,6 +4158,15 @@ namespace
 			std::uint32_t stopEntryF = 0u;
 			float worstStopToIdleFootSpd = 0.0f;
 			float worstBrakingFootSpd = 0.0f;
+			float worstStopRate = 0.0f;
+			float worstStopFootStepCm = 0.0f;
+			float worstStopHipsStepCm = 0.0f;
+			float worstStop2ndFootCm = 0.0f;
+			float worstStop2ndHipsCm = 0.0f;
+			float worstSettleAnyFootSpd = 0.0f;
+			int   worstDdFrame = -1;
+			float worstDdSpd = 0.0f, worstDdRate = 0.0f, worstDdLockL = 0.0f, worstDdLockR = 0.0f;
+			float worstDdPreFkCm = 0.0f;
 			float worstPelDynMm = 0.0f;
 			float worstSettlePelDynMm = 0.0f;
 			float maxStopOrbOffsetM = 0.0f;
@@ -4166,22 +4176,20 @@ namespace
 			int hipsYDir = 0;
 			bool hasHipsYAnchor = false;
 			bool hasPrevWF = false;
+			bool hasPrevPrevL = false;
 			Vec3 prevWL{}, prevWR{};
+			Vec3 prevLocalL{}, prevLocalR{}, prevLocalH{};
+			Vec3 prevStepL{}, prevStepR{}, prevStepH{};
 			int idleFramesAfterStop = 0;
 
-			for (int step = 0; step < cruiseFrames + 150; ++step) {
+			for (int step = 0; step < cruiseFrames + 170; ++step) {
 				const bool holdingW = (step < cruiseFrames);
 				const float my = holdingW ? 1.0f : 0.0f;
 				const float targetSpd = holdingW ? initSpd : 0.0f;
 
+				// Mirror live LocomotionDriver.cpp:2187-2195: normal distance-matched Stops use pure
+				// one-way SmoothMover viscous+linear braking (no RootMotionMode::kStop feedback loop!).
 				RootMotionDrive rm{};
-				if (curC >= 0 && !holdingW && db.clips[curC].isStop) {
-					const auto& cRef = db.clips[curC];
-					const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
-						static_cast<int>(std::lround(curT * cRef.fps)), 0, static_cast<int>(cRef.frameCount) - 1));
-					rm.mode = RootMotionMode::kStop;
-					rm.speedMps = db.frames[cRef.startFrameIndex + fIdx].rootSpeedXY * playR;
-				}
 				const auto out = sm.Step(0.0f, my, false, walkMode, 0.0f, hdg, dt, feel.mover, false, rm, 1.0f, targetSpd);
 				capX += out.velX * dt;
 				capY += out.velY * dt;
@@ -4243,7 +4251,7 @@ namespace
 						float bDur = 0.27f;
 						if (prevC < 0) bDur = 0.05f;
 						else if (db.clips[prevC].isStop && !holdingW && nc.gait == ClipGait::kIdle) bDur = 0.32f;
-						else if (nc.isStop) bDur = 0.16f;
+						else if (nc.isStop) bDur = 0.25f;
 						else if (forceSw) bDur = 0.20f;
 						if (prevC >= 0) bDur = std::clamp(bDur * feel.blendScale, 0.08f, 0.45f);
 						const bool useDist = nc.isStop && !nc.isMicroStep && !holdingW &&
@@ -4358,14 +4366,19 @@ namespace
 
 				FootLockController::Config ikCfg{};
 				ikCfg.minAnkleFloorZ = 0.095f;
+				if (actClip.isStop) {
+					ikCfg.minStrideScale = 1.0f;
+					ikCfg.maxStrideScale = 1.0f;
+				}
 				if (actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || out.speed < 0.08f)) {
 					ikCfg.lockStrength = 0.0f;
 				} else if (actClip.isStop) {
 					const auto* ps = bs.PrimarySlot();
 					const float pw = ps ? ps->weight : 1.0f;
-					const float bGate = OSF::Locomotion::Math::Smoothstep(0.25f, 0.65f, pw);
+					const float bGate = OSF::Locomotion::Math::Smoothstep(0.65f, 0.95f, pw);
 					const float sGate = (out.speed > 1.40f) ? std::clamp((2.80f - out.speed) / 1.40f, 0.0f, 1.0f) : 1.0f;
-					ikCfg.lockStrength = bGate * sGate;
+					const float lGate = OSF::Locomotion::Math::Smoothstep(0.03f, 0.14f, out.speed);
+					ikCfg.lockStrength = bGate * sGate * lGate;
 				}
 				PelvisDynamicsInput pelDyn{};
 				pelDyn.enabled = true;
@@ -4382,6 +4395,31 @@ namespace
 				if (!holdingW && hasPrevWF) {
 					const float vL = LengthXY(curWL - prevWL) / dt;
 					const float vR = LengthXY(curWR - prevWR) / dt;
+					const Vec3 dL = postL.footPos - prevLocalL;
+					const Vec3 dR = postR.footPos - prevLocalR;
+					const Vec3 dH = postL.hipsPos - prevLocalH;
+					if (actClip.isStop) {
+						worstStopRate = std::max(worstStopRate, playR);
+						const float stepW = std::max(LengthXY(curWL - prevWL), LengthXY(curWR - prevWR)) * 100.0f;
+						worstStopFootStepCm = std::max(worstStopFootStepCm, stepW);
+						worstStopHipsStepCm = std::max(worstStopHipsStepCm, Length(dH) * 100.0f);
+						if (hasPrevPrevL) {
+							const float ddFNow = std::max(Length(dL - prevStepL), Length(dR - prevStepR)) * 100.0f;
+							if (ddFNow > worstStop2ndFootCm) {
+								worstStop2ndFootCm = ddFNow;
+								worstDdFrame = cf;
+								worstDdSpd = out.speed;
+								worstDdRate = playR;
+								worstDdLockL = ikDbg.lockWeightL;
+								worstDdLockR = ikDbg.lockWeightR;
+								worstDdPreFkCm = std::max(Length(hL.footPos - prevLocalL), Length(hR.footPos - prevLocalR)) * 100.0f;
+							}
+							worstStop2ndHipsCm = std::max(worstStop2ndHipsCm, Length(dH - prevStepH) * 100.0f);
+						}
+						if (out.speed <= 0.03f && cf >= static_cast<std::int32_t>(actClip.stopZeroSpeedFrame + 6u)) {
+							worstSettleAnyFootSpd = std::max({ worstSettleAnyFootSpd, vL, vR });
+						}
+					}
 					if (enteredIdleAfterStop) {
 						worstStopToIdleFootSpd = std::max({ worstStopToIdleFootSpd, vL, vR });
 					} else if (actClip.isStop && out.speed <= 0.08f) {
@@ -4414,18 +4452,36 @@ namespace
 							else if (hy - hipsYAnchor > 0.025f) { ++hipsYReversals; hipsYDir = +1; hipsYAnchor = hy; }
 						}
 					}
+					prevStepL = dL; prevStepR = dR; prevStepH = dH; hasPrevPrevL = true;
+				} else if (hasPrevWF) {
+					prevStepL = postL.footPos - prevLocalL;
+					prevStepR = postR.footPos - prevLocalR;
+					prevStepH = postL.hipsPos - prevLocalH;
+					hasPrevPrevL = true;
 				}
-				prevWL = curWL; prevWR = curWR; hasPrevWF = true;
+				prevWL = curWL; prevWR = curWR;
+				prevLocalL = postL.footPos; prevLocalR = postR.footPos; prevLocalH = postL.hipsPos;
+				hasPrevWF = true;
 				now += dt;
 				if (enteredIdleAfterStop && ++idleFramesAfterStop >= 35) break;
 			}
 
-			std::printf("  FullStop %-20s: clip=%-28s(f%2u) stopToIdleSpd=%.2fm/s postZeroSlip=%.2fm/s pelDyn=%.1f/%.1fmm orb=%.1fcm hipsY=[%+.3f,%+.3f] rev=%d\n",
-				label, stopClipName.c_str(), stopEntryF, worstStopToIdleFootSpd, worstBrakingFootSpd,
-				worstPelDynMm, worstSettlePelDynMm, maxStopOrbOffsetM * 100.0f, minStopHipsY, maxStopHipsY, hipsYReversals);
+			std::printf("  FullStop %-14s: %-26s(f%2u) rMax=%.2f step(F=%.1f,H=%.1f)cm dd(F=%.2f@f%d r=%.2f spd=%.2f lk=%.2f/%.2f, H=%.2f)cm idleSpd=%.2f setlSpd=%.2f\n",
+				label, stopClipName.c_str(), stopEntryF, worstStopRate,
+				worstStopFootStepCm, worstStopHipsStepCm,
+				worstStop2ndFootCm, worstDdFrame, worstDdRate, worstDdSpd, worstDdLockL, worstDdLockR,
+				worstStop2ndHipsCm, worstStopToIdleFootSpd, worstSettleAnyFootSpd);
 			Check(enteredStop && enteredIdleAfterStop, "Full-body stop cleanly enters Stop clip and settles into Stand_Idle_Loop");
-			Check(worstStopToIdleFootSpd < 0.45f,
-				"Stop -> Idle transition has ZERO planted-foot slingshot (< 0.45 m/s vs legacy 3.07 m/s)");
+			Check(worstStopToIdleFootSpd < 0.30f,
+				"Stop -> Idle transition has ZERO planted-foot slingshot (< 0.30 m/s vs legacy 3.07 m/s)");
+			Check(worstStopRate <= (preset == FeelPreset::kSnappy ? 1.35f : 1.20f),
+				"Stop clip playRate stays natural and athletic (no 1.58x fast-forward blur on Run_Stop)");
+			Check(worstStop2ndHipsCm < 1.25f,
+				"Stop entry hips 2nd-derivative stays smooth (< 1.25 cm/f^2 vs legacy 2.03 cm/f^2)");
+			if (walkMode) {
+				Check(worstSettleAnyFootSpd < 1.00f,
+					"Stationary Walk_Stop settle releases FootLockIK cleanly (< 1.00 m/s vs legacy 1.83 m/s snap)");
+			}
 			Check(worstPelDynMm > -12.5f && worstSettlePelDynMm > -6.5f,
 				"PelvisDynamics attenuates redundant braking sag during authored Stop clips (> -6.5 mm at settle vs legacy -21.7 mm)");
 			Check(maxStopOrbOffsetM < 0.025f && hipsYReversals <= 3,

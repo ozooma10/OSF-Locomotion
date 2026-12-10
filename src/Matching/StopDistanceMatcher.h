@@ -213,7 +213,8 @@ namespace OSF::Locomotion::Matching
 			// 2. If the start of the window has vastly more authored distance than the capsule will travel
 			//    (e.g. Responsive ~0.41 m or short-tap ~0.08 m stop entering a cruise prefix), trim the
 			//    earliest cruise frames while preserving enough pre-matchF phase frames (5 for jog/sprint
-			//    stops, 2-3 for short < 0.25 m stops so taps never enter 3x too early and run in place!).
+			//    stops so MotionMatcher always matches the exact live foot phase without opposite-leg
+			//    crossfades, 2-3 for short < 0.25 m stops so taps never enter 3x too early!).
 			const float startTrimThresh = (a_predictedStopDistM < 0.20f)
 				? std::max(0.14f, a_predictedStopDistM * 1.85f + 0.08f)
 				: std::max(0.38f, a_predictedStopDistM * 1.85f + 0.16f);
@@ -275,8 +276,8 @@ namespace OSF::Locomotion::Matching
 			const float scale = std::isfinite(a_speedScale) ? std::clamp(a_speedScale, 0.50f, 2.00f) : 1.0f;
 			const float settleScale = std::clamp(scale, 0.85f, 1.20f);
 			const float settleRate = a_crispStops
-				? std::clamp(1.16f * settleScale, 1.00f, 1.30f)
-				: std::clamp(1.03f * settleScale, 0.92f, 1.16f);
+				? std::clamp(1.08f * settleScale, 0.98f, 1.22f)
+				: std::clamp(1.02f * settleScale, 0.92f, 1.14f);
 
 			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
 			    a_clip.frameCount < 4u || a_clip.fps <= 0.0f ||
@@ -301,10 +302,15 @@ namespace OSF::Locomotion::Matching
 			}
 
 			out.inBrakingPhase = true;
-			// Tight athletic bounds: never dip into slow-mo early freeze (<0.88x) or frantic fast-forward!
+			// Tight natural athletic bounds: high-speed Run/Sprint stops already swing legs at 5.5-6.2 m/s
+			// at 1.0x, so fast-forwarding them past ~1.18x stacks with the Loop->Stop crossfade into a
+			// flickery whip, whereas slower Walk/Crouch stops remain silky up to 1.32x (for Snappy).
 			const float minRate = std::clamp((a_combatMode ? 0.86f : 0.88f) * std::min(1.0f, scale), 0.72f, 0.90f);
-			const float baseMaxRate = a_crispStops ? 1.58f : 1.45f;
-			const float maxRate = std::clamp(baseMaxRate * std::max(1.0f, scale), 1.45f, 1.95f);
+			const bool highSpeedStop = (a_clip.gait == ClipGait::kRunStop || a_clip.gait == ClipGait::kSprint);
+			const float baseMaxRate = highSpeedStop
+				? (a_crispStops ? 1.18f : 1.15f)
+				: (a_crispStops ? 1.32f : 1.20f);
+			const float maxRate = std::clamp(baseMaxRate * std::max(1.0f, scale), 1.15f, 1.75f);
 
 			const float remClipTime = std::max(0.0f, zeroTimeSec - curTime);
 			const float spd = std::isfinite(a_actualSpeedMps) ? std::max(0.0f, a_actualSpeedMps) : 0.0f;
