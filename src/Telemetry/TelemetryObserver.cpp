@@ -795,7 +795,10 @@ namespace OSF::Locomotion::Telemetry
 			if (input.activateHeld)      inputFlags |= kOSFInput_ActivateHeld;
 			if (input.drawHeld)          inputFlags |= kOSFInput_DrawHeld;
 
-			auto populateCommonBb = [&](OSFLocomotionBlackboardV1& a_bb, std::uint32_t a_leaseMask) noexcept {
+			auto populateCommonBb = [&](OSFLocomotionBlackboardV1& a_bb, std::uint32_t a_leaseMask, bool a_preservePostDriverBits) noexcept {
+				const std::uint32_t priorPostBits = a_preservePostDriverBits
+					? (a_bb.extFlags2 & (kOSFBBExt2_BoostPackActive | kOSFBBExt2_HeavyLanding | kOSFBBExt2_JustTouchedDown))
+					: 0u;
 				a_bb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
 				a_bb.engineFrameStamp = engineFrameStamp;
 				a_bb.timestampSec = nowSec;
@@ -829,7 +832,8 @@ namespace OSF::Locomotion::Telemetry
 				a_bb.inputMoveY = input.moveY;
 				a_bb.inputFlags = inputFlags;
 				a_bb.externalMoveDriveActive = bus.QueryActiveMovementDrive().active ? 1u : 0u;
-				a_bb.extFlags2 = kOSFBBExt2_None;
+				a_bb.extFlags2 = priorPostBits;
+				if (hasSyncJumpState && syncJumpState == 3)           a_bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
 				if (bus.QueryTeleportCarry(false).active)             a_bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
 				if (scannerOpen)                                      a_bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
 				if (isClimbingLadder)                                 a_bb.extFlags2 |= kOSFBBExt2_ClimbingLadder;
@@ -838,6 +842,9 @@ namespace OSF::Locomotion::Telemetry
 				if (animObjActive)                                    a_bb.extFlags2 |= kOSFBBExt2_AnimObjActive;
 				if ((a_leaseMask & kOSFLease_YieldFullBodyPose) != 0u) a_bb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
 				if (isPowerCasting || isGravDashing)                  a_bb.extFlags2 |= kOSFBBExt2_PowerCasting;
+				if (isFurnitureExit)                                  a_bb.extFlags2 |= kOSFBBExt2_FurnitureExit;
+				if (isPairedAnim)                                     a_bb.extFlags2 |= kOSFBBExt2_PairedAnim;
+				if (isWeaponLowered)                                  a_bb.extFlags2 |= kOSFBBExt2_WeaponLowered;
 			};
 
 			// Stage 50 (ActionOverride): runs BEFORE LocomotionDriver so full-body Parkour / Dodge
@@ -853,11 +860,15 @@ namespace OSF::Locomotion::Telemetry
 					preBb.groundDistanceM = -1.0f;
 					preBb.clipIndex = -1;
 				}
-				populateCommonBb(preBb, externalLeaseMask);
+				populateCommonBb(preBb, externalLeaseMask, /*a_preservePostDriverBits=*/true);
 				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, preBb, actorRootPtr);
 				// Refresh lease mask immediately so same-frame acquire/release has 0-frame latency!
 				externalLeaseMask = bus.ActiveLeaseMask();
 			}
+			const bool extSuppressSteps =
+				((externalLeaseMask & kOSFLease_SuppressVanillaFootsteps) != 0u) ||
+				(((externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) && bus.QueryActiveMovementDrive().active);
+			footAudio.SetExternalStepSuppression(extSuppressSteps);
 
 			std::optional<RigMath::Transform> preRoot;
 			if (a_parentTransform) {
@@ -925,7 +936,7 @@ namespace OSF::Locomotion::Telemetry
 			// Publish authoritative Character Bus blackboard and invoke deterministic pre-compose
 			// pose layers (PostLocomotion -> PreComposeFinal) right before Starfield composes rig->world.
 			OSFLocomotionBlackboardV1 bb{};
-			populateCommonBb(bb, externalLeaseMask);
+			populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
 			bb.capsuleVel[0] = mmStatus.smoothedVelX;
 			bb.capsuleVel[1] = mmStatus.smoothedVelY;
 			bb.capsuleVel[2] = mmStatus.verticalVelZ;

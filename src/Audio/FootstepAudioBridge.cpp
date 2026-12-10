@@ -171,6 +171,7 @@ namespace OSF::Locomotion::Audio
 		std::atomic_bool          g_installed{ false };
 		std::atomic_bool          g_enabled{ true };
 		std::atomic_bool           g_locomotionActive{ false };
+		std::atomic_bool           g_externalStepSuppression{ false };
 		std::atomic<std::uint64_t> g_slideActiveUntilNs{ 0 };
 		std::atomic<std::uint64_t> g_gravDashActiveUntilNs{ 0 };
 		std::atomic<std::uint64_t> g_powerCastActiveUntilNs{ 0 };
@@ -363,7 +364,8 @@ namespace OSF::Locomotion::Audio
 					           g_cachedTags->IsCombatRaiseTag(evt->tag)) {
 						ObserveExternalTriggerTag(evt->tag, "sink");
 					} else if (g_enabled.load(std::memory_order_relaxed) &&
-					           g_locomotionActive.load(std::memory_order_relaxed) &&
+					           (g_locomotionActive.load(std::memory_order_relaxed) ||
+					            g_externalStepSuppression.load(std::memory_order_relaxed)) &&
 					           g_cachedTags->IsLocomotionTag(evt->tag)) {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 						const auto n = g_suppressedLogCount.fetch_add(1u, std::memory_order_relaxed);
@@ -456,6 +458,11 @@ namespace OSF::Locomotion::Audio
 	void FootstepAudioBridge::SetLocomotionActive(bool a_active) noexcept
 	{
 		g_locomotionActive.store(a_active, std::memory_order_relaxed);
+	}
+
+	void FootstepAudioBridge::SetExternalStepSuppression(bool a_suppress) noexcept
+	{
+		g_externalStepSuppression.store(a_suppress, std::memory_order_relaxed);
 	}
 
 	void FootstepAudioBridge::EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept
@@ -594,6 +601,7 @@ namespace OSF::Locomotion::Audio
 	void FootstepAudioBridge::OnWorldReset() noexcept
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
+		g_externalStepSuppression.store(false, std::memory_order_relaxed);
 		g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_gravDashActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);

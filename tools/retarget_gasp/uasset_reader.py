@@ -127,12 +127,16 @@ def load_uasset(path: str | Path) -> UAssetPackage:
     tag, legacy, _ue3, _ue4, ue5, _lic = struct.unpack_from("<Iiiiii", d, 0)
     if tag != 0x9E2A83C1:
         raise ValueError(f"{path.name}: invalid UE package tag {tag:#x}")
-    if legacy != -9:
-        raise ValueError(f"{path.name}: expected UE 5.x legacy=-9, got {legacy} (ue5={ue5})")
-
-    pos = 24 + 20 + 4  # skip header + SavedHash(20) + TotalHeaderSize(4)
-    cv_count = struct.unpack_from("<I", d, pos)[0]
-    pos += 4 + cv_count * 20
+    if legacy == -9:
+        pos = 24 + 20 + 4  # skip header + SavedHash(20) + TotalHeaderSize(4)
+        cv_count = struct.unpack_from("<I", d, pos)[0]
+        pos += 4 + cv_count * 20
+    elif legacy == -8:
+        pos = 24
+        cv_count = struct.unpack_from("<I", d, pos)[0]
+        pos += 4 + cv_count * 20 + 4  # CustomVersions + TotalHeaderSize(4)
+    else:
+        raise ValueError(f"{path.name}: expected UE 5.x legacy=-8/-9, got {legacy} (ue5={ue5})")
     pkg_name, pos = _read_fstring(d, pos)
     pos += 4  # PackageFlags
     name_cnt, name_off = struct.unpack_from("<II", d, pos); pos += 8
@@ -287,17 +291,15 @@ def _parse_float_channel(buf: bytes) -> FloatChannel:
 def _parse_tagged_array_structs(
     blob: bytes, names: List[str], n2i: Dict[str, int], array_prop_name: str
 ) -> List[Tuple[str, Dict[str, Dict[int, FloatChannel]]]]:
-    if array_prop_name not in n2i:
+    if array_prop_name not in n2i or "ArrayProperty" not in n2i:
         return []
-    arr_pos = blob.find(struct.pack("<II", n2i[array_prop_name], 0))
+    pat = struct.pack("<IIII", n2i[array_prop_name], 0, n2i["ArrayProperty"], 0)
+    arr_pos = blob.find(pat)
     if arr_pos < 0:
         return []
 
     # Parse UE 5.8 ArrayProperty header cleanly.
-    cur = arr_pos + 8  # past array property name
-    ti, _tn = struct.unpack_from("<II", blob, cur); cur += 8
-    if names[ti] != "ArrayProperty":
-        return []
+    cur = arr_pos + 16  # past array property name (8) + "ArrayProperty" type FName (8)
     cur = _skip_type_params(blob, cur)
     arr_size = struct.unpack_from("<i", blob, cur)[0]; cur += 4
     flags = blob[cur]; cur += 1

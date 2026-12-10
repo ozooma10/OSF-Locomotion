@@ -29,6 +29,10 @@ namespace OSF::Locomotion::Audio
 		// Marks whether OSF Locomotion currently owns the player's grounded locomotion pose.
 		void SetLocomotionActive(bool a_active) noexcept;
 
+		// Suppresses vanilla locomotion footstep tags while an external ActionOverride plugin
+		// (e.g. OSF Parkour) owns full-body pose/movement and emits its own cues via EmitFootstep.
+		void SetExternalStepSuppression(bool a_suppress) noexcept;
+
 		// Dispatches a native Starfield BGSFootstepManager event on the player for the given GASP strike.
 		void EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept;
 

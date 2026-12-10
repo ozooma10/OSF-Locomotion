@@ -95,7 +95,12 @@ enum OSFLocomotionLeaseFlags : uint32_t
 	// Reserve upper body above C_Spine1 for an external upper-body/action layer
 	// while keeping OSF Locomotion's lower-body motion matching + mathematically
 	// exact 4-bone C_Spine..C_Chest waist bridge active.
-	kOSFLease_YieldUpperBody       = 1u << 5,
+	kOSFLease_YieldUpperBody          = 1u << 5,
+
+	// Keep Starfield's hidden native AnimGraph footsteps suppressed while this lease is
+	// held (e.g. during OSF Parkour vaults/mantles/slides/rolls that emit their own
+	// Foley-timed footsteps via EmitFootstep).
+	kOSFLease_SuppressVanillaFootsteps = 1u << 6,
 };
 
 // Optional lease lifecycle flags.
@@ -177,7 +182,13 @@ enum OSFBlackboardExtFlags2 : uint32_t
 	kOSFBBExt2_AnimObjActive       = 1u << 8, // Native AnimObject active (aid/helmet/food/prop)
 	kOSFBBExt2_ExternalPoseActive  = 1u << 9, // External full-body pose lease (kOSFLease_YieldFullBodyPose) active
 	kOSFBBExt2_PowerCasting        = 1u << 10,// Starborn Power cast active (bLeftHandCasting / CastSelf / CastTarget)
+	kOSFBBExt2_FurnitureExit       = 1u << 11,// Native furniture exit transition active (bIsFurnitureExit)
+	kOSFBBExt2_PairedAnim          = 1u << 12,// Native paired animation active (bPairedLead)
+	kOSFBBExt2_WeaponLowered       = 1u << 13,// Weapon is drawn but in relaxed/lowered gun-down posture
 };
+
+// Starfield 1.16.244+ PlayerCamera::CameraState constant for standard third-person gameplay.
+#define OSF_CAMERA_STATE_THIRD_PERSON  20u
 
 enum OSFBlackboardInputFlags : uint32_t
 {
