@@ -64,6 +64,47 @@ namespace OSF::Locomotion::Matching
 	};
 	static_assert(sizeof(MmdbFrame) == 164);
 
+	// Cache-friendly 3-tier 4-wide SSE2 AoSoA blocks built once at load time for MotionMatcher.
+	// Hot trajectory/speed block is scanned first so rejected 4-frame blocks never touch the
+	// direction or foot/hips pose cache lines.
+	struct alignas(16) SoaTrajBlock4
+	{
+		float trajPosX[kMmdbTrajSamples][4]{};
+		float trajPosY[kMmdbTrajSamples][4]{};
+		float futDispX[4]{};
+		float futDispY[4]{};
+		float rootSpeedXY[4]{};
+		float remStopDistM[4]{};
+	};
+	static_assert(sizeof(SoaTrajBlock4) == 224 && alignof(SoaTrajBlock4) == 16);
+
+	struct alignas(16) SoaDirBlock4
+	{
+		float trajDirX[kMmdbTrajSamples][4]{};
+		float trajDirY[kMmdbTrajSamples][4]{};
+	};
+	static_assert(sizeof(SoaDirBlock4) == 160 && alignof(SoaDirBlock4) == 16);
+
+	struct alignas(16) SoaPoseBlock4
+	{
+		float lFootX[4]{};
+		float lFootY[4]{};
+		float lFootZ[4]{};
+		float rFootX[4]{};
+		float rFootY[4]{};
+		float rFootZ[4]{};
+		float lFootVelX[4]{};
+		float lFootVelY[4]{};
+		float lFootVelZ[4]{};
+		float rFootVelX[4]{};
+		float rFootVelY[4]{};
+		float rFootVelZ[4]{};
+		float hipsVelX[4]{};
+		float hipsVelY[4]{};
+		float hipsVelZ[4]{};
+	};
+	static_assert(sizeof(SoaPoseBlock4) == 240 && alignof(SoaPoseBlock4) == 16);
+
 	enum class ClipGait : std::uint8_t
 	{
 		kIdle = 0,
@@ -146,6 +187,8 @@ namespace OSF::Locomotion::Matching
 		bool          hasBakedEntryWindow = false;
 		std::uint32_t entryStartFrame = 0;
 		std::uint32_t entryEndFrame = 0;
+		// First 4-frame AoSoA block index in MotionDatabase::soa*Blocks (built by BuildSearchIndex).
+		std::uint32_t soaBlockStart = 0;
 
 		[[nodiscard]] float DurationSec() const noexcept
 		{
@@ -235,8 +278,149 @@ namespace OSF::Locomotion::Matching
 		// Precomputed O(1) suffix integral of remaining authored root travel distance (m) from frame f
 		// to stopZeroSpeedFrame for every Stop clip (monotonically non-increasing to 0.0 m; 0.0 elsewhere).
 		std::vector<float>         frameRemainingStopDistM;
+		// 3-tier 4-wide SIMD AoSoA feature blocks (indexed by clip.soaBlockStart + (localFrame >> 2)).
+		std::vector<SoaTrajBlock4> soaTrajBlocks;
+		std::vector<SoaDirBlock4>  soaDirBlocks;
+		std::vector<SoaPoseBlock4> soaPoseBlocks;
+		// Pre-bucketed clip index lists for O(bucket) filtering in MotionMatcher::Search / SearchStrafe.
+		std::vector<std::uint16_t> holsteredStandClips;
+		std::vector<std::uint16_t> holsteredStandMovingClips;
+		std::vector<std::uint16_t> holsteredCrouchClips;
+		std::vector<std::uint16_t> holsteredCrouchMovingClips;
+		std::vector<std::uint16_t> strafeStandIdleStopClips;
+		std::vector<std::uint16_t> strafeStandMovingByGait[4];  // [1]=Walk, [2]=Run, [3]=Sprint
+		std::vector<std::uint16_t> strafeCrouchIdleStopClips;
+		std::vector<std::uint16_t> strafeCrouchMovingClips;
 		bool                       hasPrecomputedMeta = false;
+		bool                       hasSearchIndex = false;
 		bool                       hasMicroStepClips = false;
+
+		void BuildSearchIndex()
+		{
+			soaTrajBlocks.clear();
+			soaDirBlocks.clear();
+			soaPoseBlocks.clear();
+			holsteredStandClips.clear();
+			holsteredStandMovingClips.clear();
+			holsteredCrouchClips.clear();
+			holsteredCrouchMovingClips.clear();
+			strafeStandIdleStopClips.clear();
+			for (auto& bucket : strafeStandMovingByGait) {
+				bucket.clear();
+			}
+			strafeCrouchIdleStopClips.clear();
+			strafeCrouchMovingClips.clear();
+			hasSearchIndex = false;
+
+			if (clips.empty() || frames.empty()) {
+				return;
+			}
+
+			std::size_t totalBlocks = 0;
+			for (const auto& c : clips) {
+				totalBlocks += static_cast<std::size_t>((c.frameCount + 3u) >> 2u);
+			}
+			soaTrajBlocks.resize(totalBlocks);
+			soaDirBlocks.resize(totalBlocks);
+			soaPoseBlocks.resize(totalBlocks);
+
+			const bool hasRemStop = (frameRemainingStopDistM.size() == frames.size());
+			std::uint32_t blockCursor = 0;
+
+			for (std::size_t ci = 0; ci < clips.size(); ++ci) {
+				auto& e = clips[ci];
+				e.soaBlockStart = blockCursor;
+				const std::uint32_t clipBlocks = (e.frameCount + 3u) >> 2u;
+				const std::uint32_t baseG = e.startFrameIndex;
+
+				for (std::uint32_t b = 0; b < clipBlocks; ++b) {
+					auto& tb = soaTrajBlocks[blockCursor + b];
+					auto& db = soaDirBlocks[blockCursor + b];
+					auto& pb = soaPoseBlocks[blockCursor + b];
+					const std::uint32_t fBase = b << 2u;
+					for (std::uint32_t lane = 0; lane < 4u; ++lane) {
+						const std::uint32_t lf = fBase + lane;
+						if (lf < e.frameCount && (baseG + lf) < frames.size()) {
+							const MmdbFrame& src = frames[baseG + lf];
+							for (std::uint32_t s = 0; s < kMmdbTrajSamples; ++s) {
+								tb.trajPosX[s][lane] = src.trajPosXY[s][0];
+								tb.trajPosY[s][lane] = src.trajPosXY[s][1];
+								db.trajDirX[s][lane] = src.trajDirXY[s][0];
+								db.trajDirY[s][lane] = src.trajDirXY[s][1];
+							}
+							tb.futDispX[lane] = src.trajPosXY[3][0] - src.trajPosXY[2][0];
+							tb.futDispY[lane] = src.trajPosXY[3][1] - src.trajPosXY[2][1];
+							tb.rootSpeedXY[lane] = src.rootSpeedXY;
+							tb.remStopDistM[lane] = hasRemStop ? frameRemainingStopDistM[baseG + lf] : 0.0f;
+
+							pb.lFootX[lane] = src.lFootLocal[0];
+							pb.lFootY[lane] = src.lFootLocal[1];
+							pb.lFootZ[lane] = src.lFootLocal[2];
+							pb.rFootX[lane] = src.rFootLocal[0];
+							pb.rFootY[lane] = src.rFootLocal[1];
+							pb.rFootZ[lane] = src.rFootLocal[2];
+							pb.lFootVelX[lane] = src.lFootVel[0];
+							pb.lFootVelY[lane] = src.lFootVel[1];
+							pb.lFootVelZ[lane] = src.lFootVel[2];
+							pb.rFootVelX[lane] = src.rFootVel[0];
+							pb.rFootVelY[lane] = src.rFootVel[1];
+							pb.rFootVelZ[lane] = src.rFootVel[2];
+							pb.hipsVelX[lane] = src.hipsVel[0];
+							pb.hipsVelY[lane] = src.hipsVel[1];
+							pb.hipsVelZ[lane] = src.hipsVel[2];
+						}
+					}
+				}
+				blockCursor += clipBlocks;
+
+				const auto idx16 = static_cast<std::uint16_t>(ci);
+				// Holstered buckets (exact mirror of unconditional exclusions in IsClipAllowedForQueryCtx).
+				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && e.gait != ClipGait::kStandTurn) {
+					if (e.isCrouch) {
+						holsteredCrouchClips.push_back(idx16);
+						if (!e.isTransition && e.gait != ClipGait::kIdle && !e.isMicroStep && !e.isStop) {
+							holsteredCrouchMovingClips.push_back(idx16);
+						} else if (e.isTransition) {
+							holsteredCrouchMovingClips.push_back(idx16);
+						}
+					} else {
+						holsteredStandClips.push_back(idx16);
+						if (e.isTransition || (e.gait != ClipGait::kIdle && !e.isMicroStep && !e.isStop)) {
+							holsteredStandMovingClips.push_back(idx16);
+						}
+					}
+				}
+
+				// Combat / Strafe buckets (1-to-1 mirror of IsClipAllowedForStrafe branches).
+				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && !e.isArcLoop && !e.isTurn) {
+					if (e.isStandTurn || e.gait == ClipGait::kIdle) {
+						(e.isCrouch ? strafeCrouchIdleStopClips : strafeStandIdleStopClips).push_back(idx16);
+					} else if (e.isTransition) {
+						if (!e.isCrouch && e.transToGait >= 1u && e.transToGait <= 3u) {
+							strafeStandMovingByGait[e.transToGait].push_back(idx16);
+						}
+					} else if (e.isMicroStep) {
+						if (!e.isCrouch) {
+							strafeStandIdleStopClips.push_back(idx16);
+						}
+					} else if (e.isStop) {
+						(e.isCrouch ? strafeCrouchIdleStopClips : strafeStandIdleStopClips).push_back(idx16);
+					} else if (e.isCrouch) {
+						strafeCrouchMovingClips.push_back(idx16);
+					} else {
+						if (e.gait == ClipGait::kWalk) {
+							strafeStandMovingByGait[1].push_back(idx16);
+						} else if (e.gait == ClipGait::kRunLoop || e.gait == ClipGait::kRunStart || e.gait == ClipGait::kRunTurn) {
+							strafeStandMovingByGait[2].push_back(idx16);
+						} else if (e.gait == ClipGait::kSprint) {
+							strafeStandMovingByGait[3].push_back(idx16);
+						}
+					}
+				}
+			}
+
+			hasSearchIndex = true;
+		}
 
 		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
 
@@ -310,7 +494,21 @@ namespace OSF::Locomotion::Matching
 			frameLocalIndex.clear();
 			frameRemainingYawCcw.clear();
 			frameRemainingStopDistM.clear();
+			soaTrajBlocks.clear();
+			soaDirBlocks.clear();
+			soaPoseBlocks.clear();
+			holsteredStandClips.clear();
+			holsteredStandMovingClips.clear();
+			holsteredCrouchClips.clear();
+			holsteredCrouchMovingClips.clear();
+			strafeStandIdleStopClips.clear();
+			for (auto& bucket : strafeStandMovingByGait) {
+				bucket.clear();
+			}
+			strafeCrouchIdleStopClips.clear();
+			strafeCrouchMovingClips.clear();
 			hasPrecomputedMeta = false;
+			hasSearchIndex = false;
 			hasMicroStepClips = false;
 			rootDir = a_mmdbPath.parent_path();
 
@@ -649,6 +847,7 @@ namespace OSF::Locomotion::Matching
 			}
 
 			hasPrecomputedMeta = true;
+			BuildSearchIndex();
 			return true;
 		}
 	};

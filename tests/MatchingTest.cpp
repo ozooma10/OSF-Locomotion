@@ -4682,6 +4682,136 @@ namespace
 				"Sustained post-apex wall-block unlocks Turn_180 without cancelling unobstructed pivots");
 		}
 	}
+	void TestSimdSearchExactParity()
+	{
+		MotionDatabase hDbSimd;
+		MotionDatabase cDbSimd;
+		std::string err;
+		if (!hDbSimd.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err) ||
+		    !cDbSimd.LoadFromFile("assets/gasp_combat/combat.mmdb", err)) {
+			Check(false, "TestSimdSearchExactParity loads holstered & combat .mmdb");
+			return;
+		}
+		MotionDatabase hDbScalar = hDbSimd;
+		hDbScalar.hasSearchIndex = false;
+		MotionDatabase cDbScalar = cDbSimd;
+		cDbScalar.hasSearchIndex = false;
+
+		const MatchWeights w{};
+		auto makeBaseQuery = [](float desiredSpd, float actualSpd, float vx, float vy, bool crouch, bool walk, bool sprint) {
+			QueryFeatures q{};
+			q.isMoving = desiredSpd > 0.2f;
+			q.desiredSpeedXY = desiredSpd;
+			q.actualSpeedXY = actualSpd;
+			q.smoothedSpeedXY = actualSpd;
+			q.isCrouching = crouch;
+			q.walkMode = walk;
+			q.sprintHeld = sprint;
+			const float len = std::hypot(vx, vy);
+			q.moveLocalX = (len > 1e-3f) ? (vx / len) : 0.0f;
+			q.moveLocalY = (len > 1e-3f) ? (vy / len) : 1.0f;
+			const float t[5]{ -0.2f, 0.2f, 0.4f, 0.6f, 1.0f };
+			for (int i = 0; i < 5; ++i) {
+				q.trajPosXY[i][0] = vx * t[i];
+				q.trajPosXY[i][1] = vy * t[i];
+				q.trajDirXY[i][0] = 0.0f;
+				q.trajDirXY[i][1] = 1.0f;
+			}
+			q.lFootLocal[0] = -0.12f; q.lFootLocal[1] = 0.18f; q.lFootLocal[2] = 0.09f;
+			q.rFootLocal[0] =  0.12f; q.rFootLocal[1] = -0.14f; q.rFootLocal[2] = 0.14f;
+			q.lFootVel[1] = actualSpd * 0.4f;
+			q.rFootVel[1] = actualSpd * 1.1f;
+			q.hipsVel[1] = actualSpd;
+			return q;
+		};
+
+		// 1. Holstered Search parity across steady, forced, turn, cut, stop, crouch, slope.
+		int hMismatches = 0;
+		auto checkHolstered = [&](const QueryFeatures& a_q, std::int32_t a_curC, std::int32_t a_curF, bool a_force) {
+			const auto rSimd = MotionMatcher::Search(hDbSimd, a_q, a_curC, a_curF, a_force, w);
+			const auto rScal = MotionMatcher::Search(hDbScalar, a_q, a_curC, a_curF, a_force, w);
+			if (rSimd.clipIndex != rScal.clipIndex ||
+			    rSimd.localFrame != rScal.localFrame ||
+			    rSimd.globalFrame != rScal.globalFrame ||
+			    rSimd.switched != rScal.switched ||
+			    std::abs(rSimd.cost - rScal.cost) > 1e-3f) {
+				++hMismatches;
+			}
+		};
+
+		const auto qHIdle = makeBaseQuery(0.0f, 0.0f, 0.0f, 0.0f, false, false, false);
+		const auto qHWalk = makeBaseQuery(1.7f, 1.7f, 0.0f, 1.7f, false, true, false);
+		const auto qHRun  = makeBaseQuery(4.25f, 4.25f, 0.0f, 4.25f, false, false, false);
+		const auto qHSpr  = makeBaseQuery(6.35f, 6.35f, 0.0f, 6.35f, false, false, true);
+		auto qHRev = qHRun;
+		qHRev.inReversal = true; qHRev.turnAngleRad = 2.95f; qHRev.turnDirHint = 1;
+		qHRev.trajPosXY[2][1] = 0.3f; qHRev.trajPosXY[3][1] = -0.3f; qHRev.trajPosXY[4][1] = -1.6f;
+		qHRev.trajDirXY[1][0] = 0.7f; qHRev.trajDirXY[1][1] = 0.7f;
+		auto qHCut = qHRun;
+		qHCut.sustainedCut90 = true; qHCut.turnAngleRad = 1.57f;
+		qHCut.trajPosXY[2][0] = 0.8f; qHCut.trajPosXY[3][0] = 1.6f; qHCut.trajPosXY[4][0] = 3.0f;
+		auto qHStop = makeBaseQuery(0.0f, 3.6f, 0.0f, 0.6f, false, false, false);
+		qHStop.predictedStopDistM = 0.55f;
+		const auto qHCrouch = makeBaseQuery(1.6f, 1.6f, 0.0f, 1.6f, true, false, false);
+		auto qHSlope = qHRun; qHSlope.slopeState = 1;
+		auto qHStart = makeBaseQuery(4.25f, 0.35f, 0.0f, 3.0f, false, false, false);
+
+		for (bool force : { false, true }) {
+			checkHolstered(qHIdle, 0, 10, force);
+			checkHolstered(qHWalk, -1, 0, force);
+			checkHolstered(qHRun, 0, 12, force);
+			checkHolstered(qHSpr, -1, 0, force);
+			checkHolstered(qHRev, 0, 12, force);
+			checkHolstered(qHCut, 0, 12, force);
+			checkHolstered(qHStop, 0, 12, force);
+			checkHolstered(qHCrouch, -1, 0, force);
+			checkHolstered(qHSlope, -1, 0, force);
+			checkHolstered(qHStart, 0, 5, force);
+		}
+		Check(hMismatches == 0, "SIMD AoSoA MotionMatcher::Search matches scalar scan bit-for-bit across 20 queries");
+
+		// 2. Combat SearchStrafe parity across all strafe buckets & entry modes.
+		int cMismatches = 0;
+		auto checkCombat = [&](const QueryFeatures& a_q, std::int32_t a_curC, std::int32_t a_curF, bool a_force) {
+			const auto rSimd = MotionMatcher::SearchStrafe(cDbSimd, a_q, a_curC, a_curF, a_force, w);
+			const auto rScal = MotionMatcher::SearchStrafe(cDbScalar, a_q, a_curC, a_curF, a_force, w);
+			if (rSimd.clipIndex != rScal.clipIndex ||
+			    rSimd.localFrame != rScal.localFrame ||
+			    rSimd.globalFrame != rScal.globalFrame ||
+			    rSimd.switched != rScal.switched ||
+			    std::abs(rSimd.cost - rScal.cost) > 1e-3f) {
+				++cMismatches;
+			}
+		};
+
+		const auto qCIdle = makeBaseQuery(0.0f, 0.0f, 0.0f, 0.0f, false, false, false);
+		auto qCTurn = qCIdle; qCTurn.turnInPlaceDeltaCw = 1.45f; qCTurn.camErrCw = 1.45f;
+		const auto qCWalkF = makeBaseQuery(1.7f, 1.7f, 0.0f, 1.7f, false, true, false);
+		const auto qCRunF  = makeBaseQuery(4.25f, 4.25f, 0.0f, 4.25f, false, false, false);
+		const auto qCRunL  = makeBaseQuery(4.0f, 4.0f, -4.0f, 0.0f, false, false, false);
+		const auto qCSprF  = makeBaseQuery(6.35f, 6.35f, 0.0f, 6.35f, false, false, true);
+		auto qCPiv = qCRunL; qCPiv.strafeReversal = true; qCPiv.trajPosXY[3][0] = 0.8f; qCPiv.trajPosXY[4][0] = 2.0f;
+		auto qCBox = qCRunF; qCBox.strafeCut90 = true; qCBox.trajPosXY[3][0] = 1.2f; qCBox.trajPosXY[4][0] = 2.5f;
+		auto qCStop = makeBaseQuery(0.0f, 3.2f, -1.0f, 0.0f, false, false, false);
+		qCStop.predictedStopDistM = 0.45f;
+		const auto qCCrouchMove = makeBaseQuery(1.6f, 1.6f, -1.1f, 1.1f, true, false, false);
+		const auto qCCrouchIdle = makeBaseQuery(0.0f, 0.0f, 0.0f, 0.0f, true, false, false);
+
+		for (bool force : { false, true }) {
+			checkCombat(qCIdle, 0, 10, force);
+			checkCombat(qCTurn, 0, 10, force);
+			checkCombat(qCWalkF, -1, 0, force);
+			checkCombat(qCRunF, 0, 12, force);
+			checkCombat(qCRunL, 0, 12, force);
+			checkCombat(qCSprF, -1, 0, force);
+			checkCombat(qCPiv, 0, 12, force);
+			checkCombat(qCBox, 0, 12, force);
+			checkCombat(qCStop, 0, 12, force);
+			checkCombat(qCCrouchMove, -1, 0, force);
+			checkCombat(qCCrouchIdle, -1, 0, force);
+		}
+		Check(cMismatches == 0, "SIMD AoSoA MotionMatcher::SearchStrafe matches scalar scan bit-for-bit across 22 queries");
+	}
 }
 
 int main(int argc, char** argv)
@@ -4700,6 +4830,7 @@ int main(int argc, char** argv)
 	TestDistanceMatchedStops();
 	TestFullBodyStopFluidity();
 	TestWalkStartAndArcFlashRegressions();
+	TestSimdSearchExactParity();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <immintrin.h>
 #include <limits>
 
 namespace OSF::Locomotion::Matching
@@ -85,16 +86,27 @@ namespace OSF::Locomotion::Matching
 			const float rsScale = a_candIsStopEntry ? 0.20f : 1.0f;
 
 			float cost = 0.0f;
-			for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
-				const float px = a_cand.trajPosXY[i][0] - a_q.trajPosXY[i][0];
-				const float py = a_cand.trajPosXY[i][1] - a_q.trajPosXY[i][1];
-				cost += (a_w.trajPos[i] * tpScale) * (px * px + py * py);
-
-				if (tdScale > 0.0f) {
+			if (tpScale > 0.0f) {
+				float trajPosCost = 0.0f;
+				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
+					const float px = a_cand.trajPosXY[i][0] - a_q.trajPosXY[i][0];
+					const float py = a_cand.trajPosXY[i][1] - a_q.trajPosXY[i][1];
+					trajPosCost += a_w.trajPos[i] * (px * px + py * py);
+				}
+				// Future displacement between +0.4s and +0.6s cleanly distinguishes stopping vs steady walk/run loops.
+				const float ddx = (a_cand.trajPosXY[3][0] - a_cand.trajPosXY[2][0]) - (a_q.trajPosXY[3][0] - a_q.trajPosXY[2][0]);
+				const float ddy = (a_cand.trajPosXY[3][1] - a_cand.trajPosXY[2][1]) - (a_q.trajPosXY[3][1] - a_q.trajPosXY[2][1]);
+				trajPosCost += a_w.futureDisp * (ddx * ddx + ddy * ddy);
+				cost += tpScale * trajPosCost;
+			}
+			if (tdScale > 0.0f) {
+				float trajDirCost = 0.0f;
+				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
 					const float dx = a_cand.trajDirXY[i][0] - a_q.trajDirXY[i][0];
 					const float dy = a_cand.trajDirXY[i][1] - a_q.trajDirXY[i][1];
-					cost += (a_w.trajDir[i] * tdScale) * (dx * dx + dy * dy);
+					trajDirCost += a_w.trajDir[i] * (dx * dx + dy * dy);
 				}
+				cost += tdScale * trajDirCost;
 			}
 
 			// Preserve turn-sign consistency (Left _L_ vs Right _R_) with TrajectoryPredictor/SmoothMover
@@ -111,15 +123,6 @@ namespace OSF::Locomotion::Matching
 					}
 				}
 			}
-
-			// Future displacement between +0.4s and +0.6s cleanly distinguishes stopping vs steady walk/run loops.
-			const float cDispX = a_cand.trajPosXY[3][0] - a_cand.trajPosXY[2][0];
-			const float cDispY = a_cand.trajPosXY[3][1] - a_cand.trajPosXY[2][1];
-			const float qDispX = a_q.trajPosXY[3][0] - a_q.trajPosXY[2][0];
-			const float qDispY = a_q.trajPosXY[3][1] - a_q.trajPosXY[2][1];
-			const float ddx = cDispX - qDispX;
-			const float ddy = cDispY - qDispY;
-			cost += (a_w.futureDisp * tpScale) * (ddx * ddx + ddy * ddy);
 
 			const float spdErr = a_cand.rootSpeedXY - a_q.smoothedSpeedXY;
 			cost += (a_w.rootSpeed * rsScale) * (spdErr * spdErr);
@@ -745,6 +748,241 @@ namespace OSF::Locomotion::Matching
 			return IsClipAllowedForQueryCtx(a_clip, a_q, QueryEvalContext::Build(a_q), a_isCurrentClip, a_curFrame);
 		}
 
+		struct QuerySimd4
+		{
+			__m128 trajPosX[kMmdbTrajSamples];
+			__m128 trajPosY[kMmdbTrajSamples];
+			__m128 trajDirX[kMmdbTrajSamples];
+			__m128 trajDirY[kMmdbTrajSamples];
+			__m128 futDispX;
+			__m128 futDispY;
+			__m128 smoothedSpeedXY;
+			__m128 predictedStopDistM;
+			__m128 lFootX, lFootY, lFootZ;
+			__m128 rFootX, rFootY, rFootZ;
+			__m128 lFootVelX, lFootVelY, lFootVelZ;
+			__m128 rFootVelX, rFootVelY, rFootVelZ;
+			__m128 hipsVelX, hipsVelY, hipsVelZ;
+
+			[[nodiscard]] static QuerySimd4 Build(const QueryFeatures& a_q, float a_qDispX, float a_qDispY) noexcept
+			{
+				QuerySimd4 qs{};
+				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
+					qs.trajPosX[i] = _mm_set1_ps(a_q.trajPosXY[i][0]);
+					qs.trajPosY[i] = _mm_set1_ps(a_q.trajPosXY[i][1]);
+					qs.trajDirX[i] = _mm_set1_ps(a_q.trajDirXY[i][0]);
+					qs.trajDirY[i] = _mm_set1_ps(a_q.trajDirXY[i][1]);
+				}
+				qs.futDispX = _mm_set1_ps(a_qDispX);
+				qs.futDispY = _mm_set1_ps(a_qDispY);
+				qs.smoothedSpeedXY = _mm_set1_ps(a_q.smoothedSpeedXY);
+				qs.predictedStopDistM = _mm_set1_ps(a_q.predictedStopDistM);
+				qs.lFootX = _mm_set1_ps(a_q.lFootLocal[0]);
+				qs.lFootY = _mm_set1_ps(a_q.lFootLocal[1]);
+				qs.lFootZ = _mm_set1_ps(a_q.lFootLocal[2]);
+				qs.rFootX = _mm_set1_ps(a_q.rFootLocal[0]);
+				qs.rFootY = _mm_set1_ps(a_q.rFootLocal[1]);
+				qs.rFootZ = _mm_set1_ps(a_q.rFootLocal[2]);
+				qs.lFootVelX = _mm_set1_ps(a_q.lFootVel[0]);
+				qs.lFootVelY = _mm_set1_ps(a_q.lFootVel[1]);
+				qs.lFootVelZ = _mm_set1_ps(a_q.lFootVel[2]);
+				qs.rFootVelX = _mm_set1_ps(a_q.rFootVel[0]);
+				qs.rFootVelY = _mm_set1_ps(a_q.rFootVel[1]);
+				qs.rFootVelZ = _mm_set1_ps(a_q.rFootVel[2]);
+				qs.hipsVelX = _mm_set1_ps(a_q.hipsVel[0]);
+				qs.hipsVelY = _mm_set1_ps(a_q.hipsVel[1]);
+				qs.hipsVelZ = _mm_set1_ps(a_q.hipsVel[2]);
+				return qs;
+			}
+		};
+
+		struct ClipScoreParams
+		{
+			float basePlusBias = 0.0f;
+			float wTp[kMmdbTrajSamples]{};
+			float wTd[kMmdbTrajSamples]{};
+			float wFd = 0.0f;
+			float wRs = 0.0f;
+			float wStopDist = 0.0f;
+			float wFp = 0.0f;
+			float wFv = 0.0f;
+			float wHv = 0.0f;
+			bool  useTrajPos = true;
+			bool  useTrajDir = true;
+			bool  useStopDist = false;
+		};
+
+		// Shared 4-wide SSE2 AoSoA clip window scorer with 3-tier exact branchless early-out.
+		// Preserves exact ascending (clip, frame) strict-'<' tie-breaking identical to the scalar loop.
+		static void ScoreClipWindowSimd4(
+			const MotionDatabase&  a_db,
+			std::size_t            a_clipIdx,
+			const ClipEntry&       a_clip,
+			const QuerySimd4&      a_q,
+			const ClipScoreParams& a_p,
+			std::uint32_t          a_startInclusive,
+			std::uint32_t          a_endExclusive,
+			bool                   a_checkSelfSkip,
+			bool                   a_selfStartRewind,
+			std::int32_t           a_currentFrame,
+			std::int32_t           a_sameClipMinJumpFrames,
+			std::uint32_t          a_currentGlobal,
+			float&                 a_ioBestCost,
+			MatchResult&           a_ioBest) noexcept
+		{
+			if (a_startInclusive >= a_endExclusive || a_ioBestCost <= 0.0f) {
+				return;
+			}
+
+			const SoaTrajBlock4* const trajBase = a_db.soaTrajBlocks.data() + a_clip.soaBlockStart;
+			const SoaDirBlock4* const  dirBase  = a_db.soaDirBlocks.data() + a_clip.soaBlockStart;
+			const SoaPoseBlock4* const poseBase = a_db.soaPoseBlocks.data() + a_clip.soaBlockStart;
+
+			const __m128 vBase = _mm_set1_ps(a_p.basePlusBias);
+			const __m128 vZero = _mm_setzero_ps();
+			__m128       vBest = _mm_set1_ps(a_ioBestCost);
+
+			const __m128 vWTp0 = _mm_set1_ps(a_p.wTp[0]);
+			const __m128 vWTp1 = _mm_set1_ps(a_p.wTp[1]);
+			const __m128 vWTp2 = _mm_set1_ps(a_p.wTp[2]);
+			const __m128 vWTp3 = _mm_set1_ps(a_p.wTp[3]);
+			const __m128 vWTp4 = _mm_set1_ps(a_p.wTp[4]);
+			const __m128 vWFd  = _mm_set1_ps(a_p.wFd);
+			const __m128 vWRs  = _mm_set1_ps(a_p.wRs);
+			const __m128 vWStopDist = _mm_set1_ps(a_p.wStopDist);
+
+			const __m128 vWTd0 = _mm_set1_ps(a_p.wTd[0]);
+			const __m128 vWTd1 = _mm_set1_ps(a_p.wTd[1]);
+			const __m128 vWTd2 = _mm_set1_ps(a_p.wTd[2]);
+			const __m128 vWTd3 = _mm_set1_ps(a_p.wTd[3]);
+			const __m128 vWTd4 = _mm_set1_ps(a_p.wTd[4]);
+
+			const __m128 vWFp = _mm_set1_ps(a_p.wFp);
+			const __m128 vWFv = _mm_set1_ps(a_p.wFv);
+			const __m128 vWHv = _mm_set1_ps(a_p.wHv);
+
+			auto sqDiff1 = [](__m128 a, __m128 b) noexcept {
+				const __m128 d = _mm_sub_ps(a, b);
+				return _mm_mul_ps(d, d);
+			};
+			auto sqDiff2 = [](__m128 ax, __m128 ay, __m128 bx, __m128 by) noexcept {
+				const __m128 dx = _mm_sub_ps(ax, bx);
+				const __m128 dy = _mm_sub_ps(ay, by);
+				return _mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy));
+			};
+			auto sqDiff3 = [](__m128 ax, __m128 ay, __m128 az, __m128 bx, __m128 by, __m128 bz) noexcept {
+				const __m128 dx = _mm_sub_ps(ax, bx);
+				const __m128 dy = _mm_sub_ps(ay, by);
+				const __m128 dz = _mm_sub_ps(az, bz);
+				return _mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy)), _mm_mul_ps(dz, dz));
+			};
+
+			const std::uint32_t bStart = a_startInclusive >> 2u;
+			const std::uint32_t bEnd = (a_endExclusive + 3u) >> 2u;
+
+			for (std::uint32_t b = bStart; b < bEnd; ++b) {
+				const std::uint32_t f0 = b << 2u;
+				int validMask = 0xF;
+				if (f0 < a_startInclusive) {
+					validMask &= (0xF << (a_startInclusive - f0)) & 0xF;
+				}
+				if (f0 + 4u > a_endExclusive) {
+					validMask &= (1 << (a_endExclusive - f0)) - 1;
+				}
+				if (a_checkSelfSkip) {
+					for (int lane = 0; lane < 4; ++lane) {
+						if (validMask & (1 << lane)) {
+							const std::int32_t fi = static_cast<std::int32_t>(f0 + static_cast<std::uint32_t>(lane));
+							const bool skip = a_selfStartRewind
+								? (fi >= a_currentFrame - 1)
+								: (std::abs(fi - a_currentFrame) <= a_sameClipMinJumpFrames);
+							if (skip) {
+								validMask &= ~(1 << lane);
+							}
+						}
+					}
+					if (validMask == 0) {
+						continue;
+					}
+				}
+
+				const SoaTrajBlock4& tb = trajBase[b];
+				__m128 acc = vBase;
+				if (a_p.useTrajPos) {
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTp0, sqDiff2(_mm_load_ps(tb.trajPosX[0]), _mm_load_ps(tb.trajPosY[0]), a_q.trajPosX[0], a_q.trajPosY[0])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTp1, sqDiff2(_mm_load_ps(tb.trajPosX[1]), _mm_load_ps(tb.trajPosY[1]), a_q.trajPosX[1], a_q.trajPosY[1])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTp2, sqDiff2(_mm_load_ps(tb.trajPosX[2]), _mm_load_ps(tb.trajPosY[2]), a_q.trajPosX[2], a_q.trajPosY[2])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTp3, sqDiff2(_mm_load_ps(tb.trajPosX[3]), _mm_load_ps(tb.trajPosY[3]), a_q.trajPosX[3], a_q.trajPosY[3])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTp4, sqDiff2(_mm_load_ps(tb.trajPosX[4]), _mm_load_ps(tb.trajPosY[4]), a_q.trajPosX[4], a_q.trajPosY[4])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWFd, sqDiff2(_mm_load_ps(tb.futDispX), _mm_load_ps(tb.futDispY), a_q.futDispX, a_q.futDispY)));
+				}
+				acc = _mm_add_ps(acc, _mm_mul_ps(vWRs, sqDiff1(_mm_load_ps(tb.rootSpeedXY), a_q.smoothedSpeedXY)));
+				if (a_p.useStopDist) {
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWStopDist, sqDiff1(_mm_load_ps(tb.remStopDistM), a_q.predictedStopDistM)));
+				}
+
+				// Exact Early-Out #1: skip SoaDirBlock4 + SoaPoseBlock4 cache lines if all 4 lanes already >= bestCost.
+				int alive = _mm_movemask_ps(_mm_cmplt_ps(acc, vBest)) & validMask;
+				if (alive == 0) {
+					continue;
+				}
+
+				if (a_p.useTrajDir) {
+					const SoaDirBlock4& db = dirBase[b];
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTd0, sqDiff2(_mm_load_ps(db.trajDirX[0]), _mm_load_ps(db.trajDirY[0]), a_q.trajDirX[0], a_q.trajDirY[0])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTd1, sqDiff2(_mm_load_ps(db.trajDirX[1]), _mm_load_ps(db.trajDirY[1]), a_q.trajDirX[1], a_q.trajDirY[1])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTd2, sqDiff2(_mm_load_ps(db.trajDirX[2]), _mm_load_ps(db.trajDirY[2]), a_q.trajDirX[2], a_q.trajDirY[2])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTd3, sqDiff2(_mm_load_ps(db.trajDirX[3]), _mm_load_ps(db.trajDirY[3]), a_q.trajDirX[3], a_q.trajDirY[3])));
+					acc = _mm_add_ps(acc, _mm_mul_ps(vWTd4, sqDiff2(_mm_load_ps(db.trajDirX[4]), _mm_load_ps(db.trajDirY[4]), a_q.trajDirX[4], a_q.trajDirY[4])));
+					// Exact Early-Out #2: skip SoaPoseBlock4 cache lines if all surviving lanes now >= bestCost.
+					alive &= _mm_movemask_ps(_mm_cmplt_ps(acc, vBest));
+					if (alive == 0) {
+						continue;
+					}
+				}
+
+				const SoaPoseBlock4& pb = poseBase[b];
+				const __m128 lFootSq = sqDiff3(_mm_load_ps(pb.lFootX), _mm_load_ps(pb.lFootY), _mm_load_ps(pb.lFootZ), a_q.lFootX, a_q.lFootY, a_q.lFootZ);
+				const __m128 rFootSq = sqDiff3(_mm_load_ps(pb.rFootX), _mm_load_ps(pb.rFootY), _mm_load_ps(pb.rFootZ), a_q.rFootX, a_q.rFootY, a_q.rFootZ);
+				acc = _mm_add_ps(acc, _mm_mul_ps(vWFp, _mm_add_ps(lFootSq, rFootSq)));
+
+				// Exact Early-Out #3: skip footVel + hipsVel if footPos alone eliminated all lanes.
+				alive &= _mm_movemask_ps(_mm_cmplt_ps(acc, vBest));
+				if (alive == 0) {
+					continue;
+				}
+
+				const __m128 lVelSq = sqDiff3(_mm_load_ps(pb.lFootVelX), _mm_load_ps(pb.lFootVelY), _mm_load_ps(pb.lFootVelZ), a_q.lFootVelX, a_q.lFootVelY, a_q.lFootVelZ);
+				const __m128 rVelSq = sqDiff3(_mm_load_ps(pb.rFootVelX), _mm_load_ps(pb.rFootVelY), _mm_load_ps(pb.rFootVelZ), a_q.rFootVelX, a_q.rFootVelY, a_q.rFootVelZ);
+				const __m128 hVelSq = sqDiff3(_mm_load_ps(pb.hipsVelX), _mm_load_ps(pb.hipsVelY), _mm_load_ps(pb.hipsVelZ), a_q.hipsVelX, a_q.hipsVelY, a_q.hipsVelZ);
+				acc = _mm_add_ps(acc, _mm_mul_ps(vWFv, _mm_add_ps(lVelSq, rVelSq)));
+				acc = _mm_add_ps(acc, _mm_mul_ps(vWHv, hVelSq));
+
+				const __m128 final4 = _mm_max_ps(vZero, acc);
+				const int winMask = _mm_movemask_ps(_mm_cmplt_ps(final4, vBest)) & alive;
+				if (winMask != 0) {
+					alignas(16) float c4[4];
+					_mm_store_ps(c4, final4);
+					for (int lane = 0; lane < 4; ++lane) {
+						if ((winMask & (1 << lane)) && c4[lane] < a_ioBestCost) {
+							const std::uint32_t f = f0 + static_cast<std::uint32_t>(lane);
+							const std::uint32_t g = a_clip.startFrameIndex + f;
+							a_ioBestCost = c4[lane];
+							a_ioBest.clipIndex = static_cast<std::uint16_t>(a_clipIdx);
+							a_ioBest.localFrame = static_cast<std::uint16_t>(f);
+							a_ioBest.globalFrame = g;
+							a_ioBest.cost = a_ioBestCost;
+							a_ioBest.switched = (g != a_currentGlobal);
+							vBest = _mm_set1_ps(a_ioBestCost);
+							if (a_ioBestCost <= 0.0f) {
+								return;
+							}
+						}
+					}
+				}
+			}
+		}
+
 		[[nodiscard]] static MatchResult Search(
 			const MotionDatabase& a_db,
 			const QueryFeatures&  a_query,
@@ -816,6 +1054,11 @@ namespace OSF::Locomotion::Matching
 					best.globalFrame = currentGlobal;
 					best.cost = currentCost;
 					best.switched = false;
+					// Every candidate cost is clamped to >= 0.0f and tested with strict '<';
+					// when continuation hysteresis already yields 0.0f, no candidate can beat it.
+					if (bestCost <= 0.0f) {
+						return best;
+					}
 				}
 			}
 
@@ -841,6 +1084,9 @@ namespace OSF::Locomotion::Matching
 				Turn180LockWindow(*curClipPtr, a_query, lockStart, lockEnd);
 				currentIsLockedTurn180 = (cf >= lockStart && cf <= lockEnd) &&
 				                         !IsTurn180Cancelled(*curClipPtr, a_query, cf);
+				if (currentIsLockedTurn180 && !a_forceImmediateSwitch && currentGlobal != UINT32_MAX) {
+					return best;
+				}
 			}
 			// Prevent same-direction 90-deg turn variant hopping mid-plant (e.g. Sprint_Turn_090_R_Lfoot ->
 			// Sprint_Turn_090_R_Rfoot when steering with mouse during a right cut), while still allowing
@@ -919,7 +1165,22 @@ namespace OSF::Locomotion::Matching
 			                             (tapQualifiesFromIdle || tapQualifiesFromStart) &&
 			                             (normSpd <= 2.35f) && (futureStopDist >= 0.20f);
 
-			for (std::size_t c = 0; c < numClips; ++c) {
+			const bool useSimdIndex = a_db.hasSearchIndex && !a_db.soaTrajBlocks.empty();
+			const std::vector<std::uint16_t>* clipBucket = nullptr;
+			if (useSimdIndex) {
+				if (a_query.isCrouching) {
+					clipBucket = qCtx.activelyMoving ? &a_db.holsteredCrouchMovingClips : &a_db.holsteredCrouchClips;
+				} else {
+					clipBucket = qCtx.activelyMoving ? &a_db.holsteredStandMovingClips : &a_db.holsteredStandClips;
+				}
+			}
+			const QuerySimd4 qSimd = useSimdIndex
+				? QuerySimd4::Build(a_query, qCtx.qDispX, qCtx.qDispY)
+				: QuerySimd4{};
+			const std::size_t iterCount = clipBucket ? clipBucket->size() : numClips;
+
+			for (std::size_t idx = 0; idx < iterCount; ++idx) {
+				const std::size_t c = clipBucket ? static_cast<std::size_t>((*clipBucket)[idx]) : idx;
 				const auto& clip = a_db.clips[c];
 				if (!IsClipAllowedForQueryCtx(clip, a_query, qCtx, /*a_isCurrentClip=*/false, 0u)) {
 					continue;
@@ -1044,11 +1305,47 @@ namespace OSF::Locomotion::Matching
 				}
 
 				const bool checkSelfSkip = (static_cast<std::int32_t>(c) == a_currentClip);
-				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
 				const bool useStopDistCost =
 					isStopEntry && !clip.isMicroStep && a_query.predictedStopDistM >= 0.0f &&
 					clip.stopZeroSpeedFrame > 0u &&
 					a_db.frameRemainingStopDistM.size() >= clip.startFrameIndex + clip.frameCount;
+
+				if (useSimdIndex) {
+					ClipScoreParams sp{};
+					sp.basePlusBias = clipBasePenalty + transitionBias;
+					sp.wTp[0] = wTp0;
+					sp.wTp[1] = wTp1;
+					sp.wTp[2] = wTp2;
+					sp.wTp[3] = wTp3;
+					sp.wTp[4] = wTp4;
+					sp.wTd[0] = a_w.trajDir[0];
+					sp.wTd[1] = a_w.trajDir[1];
+					sp.wTd[2] = a_w.trajDir[2];
+					sp.wTd[3] = a_w.trajDir[3];
+					sp.wTd[4] = a_w.trajDir[4];
+					sp.wFd = wFd;
+					sp.wRs = wRs;
+					sp.wStopDist = a_w.stopDist;
+					sp.wFp = wFp;
+					sp.wFv = wFv;
+					sp.wHv = wHv;
+					sp.useTrajPos = (tpScale > 0.0f);
+					sp.useTrajDir = useTrajDir;
+					sp.useStopDist = useStopDistCost;
+
+					ScoreClipWindowSimd4(
+						a_db, c, clip, qSimd, sp,
+						startInclusive, endExclusive,
+						checkSelfSkip, selfStartRewind,
+						a_currentFrame, a_w.sameClipMinJumpFrames,
+						currentGlobal, bestCost, best);
+					if (bestCost <= 0.0f) {
+						return best;
+					}
+					continue;
+				}
+
+				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
 				const float* const clipRemStopDist = useStopDistCost
 					? (a_db.frameRemainingStopDistM.data() + clip.startFrameIndex)
 					: nullptr;
@@ -1255,11 +1552,38 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
-		[[nodiscard]] static bool IsClipAllowedForStrafe(
-			const ClipEntry&     a_clip,
-			const QueryFeatures& a_q,
-			bool                 a_isCurrentClip = false,
-			std::uint32_t        a_curFrame = 0) noexcept
+		struct StrafeEvalContext
+		{
+			bool         activelyMoving = false;
+			bool         wantsSprint = false;
+			bool         wantsWalk = false;
+			bool         wantsRun = false;
+			std::uint8_t desiredGait = 0u;
+			bool         stationaryTurn = false;
+			std::int8_t  wantTurnDir = 0;
+
+			[[nodiscard]] static StrafeEvalContext Build(const QueryFeatures& a_q) noexcept
+			{
+				StrafeEvalContext ctx{};
+				ctx.activelyMoving = a_q.isMoving && (a_q.desiredSpeedXY > 0.30f);
+				ctx.wantsSprint = !a_q.isCrouching && ctx.activelyMoving && a_q.sprintHeld && (a_q.moveLocalY > 0.25f);
+				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && !ctx.wantsSprint &&
+				                (a_q.walkMode || a_q.desiredSpeedXY <= 2.35f);
+				ctx.wantsRun = !a_q.isCrouching && ctx.activelyMoving && !ctx.wantsSprint && !ctx.wantsWalk;
+				ctx.desiredGait = !ctx.activelyMoving ? 0u : (ctx.wantsWalk ? 1u : (ctx.wantsSprint ? 3u : 2u));
+				ctx.stationaryTurn = !ctx.activelyMoving && (a_q.actualSpeedXY < 0.30f) &&
+				                     (std::abs(a_q.turnInPlaceDeltaCw) >= 0.45f);
+				ctx.wantTurnDir = (a_q.turnInPlaceDeltaCw > 0.0f) ? 1 : -1;
+				return ctx;
+			}
+		};
+
+		[[nodiscard]] static bool IsClipAllowedForStrafeCtx(
+			const ClipEntry&         a_clip,
+			const QueryFeatures&     a_q,
+			const StrafeEvalContext& a_ctx,
+			bool                     a_isCurrentClip = false,
+			std::uint32_t            a_curFrame = 0) noexcept
 		{
 			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isArcLoop || a_clip.isTurn) {
 				return false;
@@ -1268,12 +1592,11 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 
-			const bool activelyMoving = a_q.isMoving && (a_q.desiredSpeedXY > 0.30f);
-			const bool wantsSprint = !a_q.isCrouching && activelyMoving && a_q.sprintHeld && (a_q.moveLocalY > 0.25f);
-			const bool wantsWalk = !a_q.isCrouching && activelyMoving && !wantsSprint &&
-			                       (a_q.walkMode || a_q.desiredSpeedXY <= 2.35f);
-			const bool wantsRun = !a_q.isCrouching && activelyMoving && !wantsSprint && !wantsWalk;
-			const std::uint8_t desiredGait = !activelyMoving ? 0u : (wantsWalk ? 1u : (wantsSprint ? 3u : 2u));
+			const bool activelyMoving = a_ctx.activelyMoving;
+			const bool wantsSprint = a_ctx.wantsSprint;
+			const bool wantsWalk = a_ctx.wantsWalk;
+			const bool wantsRun = a_ctx.wantsRun;
+			const std::uint8_t desiredGait = a_ctx.desiredGait;
 
 			// 1. Stationary Turn-In-Place (Stand_Turn / Crouch_Idle_Turn):
 			//    Triggered strictly by true camera-to-visual-feet yaw gap (`turnInPlaceDeltaCw`,
@@ -1292,8 +1615,7 @@ namespace OSF::Locomotion::Matching
 				if (std::abs(a_q.turnInPlaceDeltaCw) < 0.45f) {
 					return false;
 				}
-				const std::int8_t wantDir = (a_q.turnInPlaceDeltaCw > 0.0f) ? 1 : -1;
-				if (a_clip.turnDir != 0 && a_clip.turnDir != wantDir) {
+				if (a_clip.turnDir != 0 && a_clip.turnDir != a_ctx.wantTurnDir) {
 					return false;
 				}
 				return true;
@@ -1434,6 +1756,15 @@ namespace OSF::Locomotion::Matching
 			return true;
 		}
 
+		[[nodiscard]] static bool IsClipAllowedForStrafe(
+			const ClipEntry&     a_clip,
+			const QueryFeatures& a_q,
+			bool                 a_isCurrentClip = false,
+			std::uint32_t        a_curFrame = 0) noexcept
+		{
+			return IsClipAllowedForStrafeCtx(a_clip, a_q, StrafeEvalContext::Build(a_q), a_isCurrentClip, a_curFrame);
+		}
+
 		[[nodiscard]] static MatchResult SearchStrafe(
 			const MotionDatabase& a_db,
 			const QueryFeatures&  a_query,
@@ -1447,54 +1778,50 @@ namespace OSF::Locomotion::Matching
 				return best;
 			}
 
-			const bool activelyMoving = a_query.isMoving && (a_query.desiredSpeedXY > 0.30f);
-			const bool stationaryTurn = !activelyMoving && (a_query.actualSpeedXY < 0.30f) &&
-			                            (std::abs(a_query.turnInPlaceDeltaCw) >= 0.45f);
+			const StrafeEvalContext sCtx = StrafeEvalContext::Build(a_query);
+			const bool activelyMoving = sCtx.activelyMoving;
+			const bool stationaryTurn = sCtx.stationaryTurn;
 			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
 			const float qDispY = a_query.trajPosXY[3][1] - a_query.trajPosXY[2][1];
 
-			auto scoreStrafeFrame = [&](const MmdbFrame& a_cand, const ClipEntry& a_clip, std::uint32_t a_localFrame, bool a_isEntry) noexcept {
-				auto sq3 = [](const float a[3], const float b[3]) noexcept {
-					const float dx = a[0] - b[0];
-					const float dy = a[1] - b[1];
-					const float dz = a[2] - b[2];
-					return dx * dx + dy * dy + dz * dz;
-				};
+			auto sq3 = [](const float a[3], const float b[3]) noexcept {
+				const float dx = a[0] - b[0];
+				const float dy = a[1] - b[1];
+				const float dz = a[2] - b[2];
+				return dx * dx + dy * dy + dz * dz;
+			};
+
+			auto scoreStrafeCurrent = [&](const MmdbFrame& a_cand, const ClipEntry& a_clip) noexcept {
 				const bool idlePoseOnly = (a_clip.gait == ClipGait::kIdle) && !activelyMoving &&
 				                          !stationaryTurn && (a_query.actualSpeedXY < 0.25f);
-				const bool isCutOrPivotEntry = (a_clip.isPivot || a_clip.isBoxCut) && a_isEntry;
-				const bool isStopLikeEntry = (a_clip.isStop || a_clip.isMicroStep) && a_isEntry;
-				const float tpScale = idlePoseOnly ? 0.0f : (isCutOrPivotEntry ? 0.90f : (isStopLikeEntry ? 0.65f : 1.15f));
+				const float tpScale = idlePoseOnly ? 0.0f : 1.15f;
 				const float tdScale = stationaryTurn ? 4.5f : (idlePoseOnly ? 0.0f : 0.60f);
-				const float fpScale = isCutOrPivotEntry ? 2.2f : (isStopLikeEntry ? 2.2f : 1.0f);
 
 				float cost = 0.0f;
-				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
-					if (tpScale > 0.0f) {
+				if (tpScale > 0.0f) {
+					float tp = 0.0f;
+					for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
 						const float px = a_cand.trajPosXY[i][0] - a_query.trajPosXY[i][0];
 						const float py = a_cand.trajPosXY[i][1] - a_query.trajPosXY[i][1];
-						cost += (a_w.trajPos[i] * tpScale) * (px * px + py * py);
+						tp += a_w.trajPos[i] * (px * px + py * py);
 					}
-					if (tdScale > 0.0f) {
-						const float dx = a_cand.trajDirXY[i][0] - a_query.trajDirXY[i][0];
-						const float dy = a_cand.trajDirXY[i][1] - a_query.trajDirXY[i][1];
-						cost += (a_w.trajDir[i] * tdScale) * (dx * dx + dy * dy);
-					}
-				}
-				if (tpScale > 0.0f) {
 					const float ddx = (a_cand.trajPosXY[3][0] - a_cand.trajPosXY[2][0]) - qDispX;
 					const float ddy = (a_cand.trajPosXY[3][1] - a_cand.trajPosXY[2][1]) - qDispY;
-					cost += (a_w.futureDisp * tpScale) * (ddx * ddx + ddy * ddy);
+					tp += a_w.futureDisp * (ddx * ddx + ddy * ddy);
+					cost += tp * tpScale;
+				}
+				if (tdScale > 0.0f) {
+					float td = 0.0f;
+					for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
+						const float dx = a_cand.trajDirXY[i][0] - a_query.trajDirXY[i][0];
+						const float dy = a_cand.trajDirXY[i][1] - a_query.trajDirXY[i][1];
+						td += a_w.trajDir[i] * (dx * dx + dy * dy);
+					}
+					cost += td * tdScale;
 				}
 				const float spdErr = a_cand.rootSpeedXY - a_query.smoothedSpeedXY;
 				cost += a_w.rootSpeed * (spdErr * spdErr);
-				if (a_clip.isStop && !a_clip.isMicroStep && a_isEntry &&
-				    a_query.predictedStopDistM >= 0.0f && a_clip.stopZeroSpeedFrame > 0u &&
-				    a_db.frameRemainingStopDistM.size() >= a_clip.startFrameIndex + a_clip.frameCount) {
-					const float distErr = a_db.frameRemainingStopDistM[a_clip.startFrameIndex + a_localFrame] - a_query.predictedStopDistM;
-					cost += a_w.strafeStopDist * (distErr * distErr);
-				}
-				cost += (a_w.footPos * fpScale) * (sq3(a_cand.lFootLocal, a_query.lFootLocal) + sq3(a_cand.rFootLocal, a_query.rFootLocal));
+				cost += a_w.footPos * (sq3(a_cand.lFootLocal, a_query.lFootLocal) + sq3(a_cand.rFootLocal, a_query.rFootLocal));
 				cost += a_w.footVel * (sq3(a_cand.lFootVel, a_query.lFootVel) + sq3(a_cand.rFootVel, a_query.rFootVel));
 				cost += a_w.hipsVel * sq3(a_cand.hipsVel, a_query.hipsVel);
 
@@ -1524,10 +1851,10 @@ namespace OSF::Locomotion::Matching
 					std::clamp<std::int32_t>(a_currentFrame, 0, static_cast<std::int32_t>(curClipPtr->frameCount) - 1));
 				const bool nearEnd = !curClipPtr->isLoop &&
 				                     (clampedF + a_w.nonLoopEndMarginFrames >= curClipPtr->frameCount);
-				const bool stillAllowed = IsClipAllowedForStrafe(*curClipPtr, a_query, /*a_isCurrentClip=*/true, clampedF);
+				const bool stillAllowed = IsClipAllowedForStrafeCtx(*curClipPtr, a_query, sCtx, /*a_isCurrentClip=*/true, clampedF);
 				if (!nearEnd && stillAllowed) {
 					currentGlobal = curClipPtr->startFrameIndex + clampedF;
-					float curCost = scoreStrafeFrame(a_db.frames[currentGlobal], *curClipPtr, clampedF, /*a_isEntry=*/false);
+					float curCost = scoreStrafeCurrent(a_db.frames[currentGlobal], *curClipPtr);
 					if (!a_forceImmediateSwitch) {
 						float bonus = a_w.continuationBonus;
 						float margin = a_w.continuationMargin;
@@ -1551,6 +1878,9 @@ namespace OSF::Locomotion::Matching
 					best.globalFrame = currentGlobal;
 					best.cost = curCost;
 					best.switched = false;
+					if (bestCost <= 0.0f) {
+						return best;
+					}
 				}
 			}
 
@@ -1565,15 +1895,18 @@ namespace OSF::Locomotion::Matching
 				: 0u;
 			const bool currentIsActiveStandTurn =
 				curClipPtr && curClipPtr->isStandTurn && !activelyMoving &&
-				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < curStandTurnSettle;
+				curStrafeFrameU < curStandTurnSettle;
 			const bool standTurnReversed =
 				currentIsActiveStandTurn &&
 				(std::abs(a_query.camErrCw) >= 0.66f) &&
 				(curClipPtr->turnDir != 0) &&
 				(((a_query.camErrCw > 0.0f) ? 1 : -1) != curClipPtr->turnDir);
+			if (currentIsActiveStandTurn && !a_forceImmediateSwitch && !standTurnReversed && currentGlobal != UINT32_MAX) {
+				return best;
+			}
 			const bool currentIsActivePivot =
 				curClipPtr && (curClipPtr->isPivot || curClipPtr->isBoxCut) && activelyMoving &&
-				static_cast<std::uint32_t>(std::max(0, a_currentFrame)) < StrafePivotExitFrame(*curClipPtr);
+				curStrafeFrameU < StrafePivotExitFrame(*curClipPtr);
 			bool activePivotOpposesInput = false;
 			if (currentIsActivePivot && currentGlobal != UINT32_MAX) {
 				const auto& cf = a_db.frames[currentGlobal];
@@ -1584,6 +1917,9 @@ namespace OSF::Locomotion::Matching
 					const float dot = (cExX * a_query.moveLocalX + cExY * a_query.moveLocalY) / cExLen;
 					activePivotOpposesInput = (dot < -0.25f);
 				}
+				if (!a_forceImmediateSwitch && !activePivotOpposesInput) {
+					return best;
+				}
 			}
 			std::uint8_t curLoopGait = 0u;
 			if (curClipPtr && curClipPtr->isLoop) {
@@ -1592,78 +1928,93 @@ namespace OSF::Locomotion::Matching
 				else if (curClipPtr->gait == ClipGait::kSprint) curLoopGait = 3u;
 			}
 
-			for (std::size_t c = 0; c < numClips; ++c) {
+			// Hoist query-constant stop/micro-step metrics once outside the clip loop.
+			const bool curFromStandOrStart = !curClipPtr || currentIsIdle || curClipPtr->isStart;
+			const float strafeFutureStopDist = std::sqrt(
+				a_query.trajPosXY[4][0] * a_query.trajPosXY[4][0] +
+				a_query.trajPosXY[4][1] * a_query.trajPosXY[4][1]);
+			// Only enter a 0.6m Avoidance micro-step when the capsule still has >= 0.20 m of
+			// remaining stopping coast; short/already-stopped taps fall back cleanly to 8-way
+			// Walk_Stop or Stand_Idle_Loop instead of stepping 0.6m in place!
+			const bool useMicroStepTap = a_db.hasMicroStepClips && !activelyMoving && !a_query.isCrouching &&
+			                             curFromStandOrStart &&
+			                             a_query.actualSpeedXY >= 0.28f && a_query.actualSpeedXY <= 2.35f &&
+			                             strafeFutureStopDist >= 0.20f;
+			float tapVx = 0.0f;
+			float tapVy = 0.0f;
+			float tapVLen = 0.0f;
+			float invTapVLen = 0.0f;
+			if (useMicroStepTap) {
+				tapVx = a_query.trajPosXY[1][0] - a_query.trajPosXY[0][0];
+				tapVy = a_query.trajPosXY[1][1] - a_query.trajPosXY[0][1];
+				tapVLen = std::sqrt(tapVx * tapVx + tapVy * tapVy);
+				if (tapVLen > 0.02f) {
+					invTapVLen = 1.0f / tapVLen;
+				}
+			}
+
+			const bool useSimdIndex = a_db.hasSearchIndex && !a_db.soaTrajBlocks.empty();
+			const std::vector<std::uint16_t>* clipBucket = nullptr;
+			if (useSimdIndex) {
+				if (a_query.isCrouching) {
+					clipBucket = activelyMoving ? &a_db.strafeCrouchMovingClips : &a_db.strafeCrouchIdleStopClips;
+				} else if (!activelyMoving) {
+					clipBucket = &a_db.strafeStandIdleStopClips;
+				} else {
+					clipBucket = &a_db.strafeStandMovingByGait[sCtx.desiredGait];
+				}
+			}
+			const QuerySimd4 qSimd = useSimdIndex
+				? QuerySimd4::Build(a_query, qDispX, qDispY)
+				: QuerySimd4{};
+			const std::size_t iterCount = clipBucket ? clipBucket->size() : numClips;
+
+			for (std::size_t idx = 0; idx < iterCount; ++idx) {
+				const std::size_t c = clipBucket ? static_cast<std::size_t>((*clipBucket)[idx]) : idx;
 				const auto& clip = a_db.clips[c];
-				if (!IsClipAllowedForStrafe(clip, a_query, /*a_isCurrentClip=*/false, 0u)) {
+				if (!IsClipAllowedForStrafeCtx(clip, a_query, sCtx, /*a_isCurrentClip=*/false, 0u)) {
 					continue;
 				}
-				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
+				const bool isCurrent = (static_cast<std::int32_t>(c) == a_currentClip);
+				if (clip.isTransition && !isCurrent) {
 					if (curClipPtr && curLoopGait != clip.transFromGait) {
 						continue;
 					}
 				}
-				const bool curFromStandOrStart = !curClipPtr || currentIsIdle || curClipPtr->isStart;
-				const float strafeFutureStopDist = std::sqrt(
-					a_query.trajPosXY[4][0] * a_query.trajPosXY[4][0] +
-					a_query.trajPosXY[4][1] * a_query.trajPosXY[4][1]);
-				// Only enter a 0.6m Avoidance micro-step when the capsule still has >= 0.20 m of
-				// remaining stopping coast; short/already-stopped taps fall back cleanly to 8-way
-				// Walk_Stop or Stand_Idle_Loop instead of stepping 0.6m in place!
-				const bool useMicroStepTap = a_db.hasMicroStepClips && !activelyMoving && !a_query.isCrouching &&
-				                             curFromStandOrStart &&
-				                             a_query.actualSpeedXY >= 0.28f && a_query.actualSpeedXY <= 2.35f &&
-				                             strafeFutureStopDist >= 0.20f;
 				float microStepDirPenalty = 0.0f;
-				if (clip.isMicroStep && static_cast<std::int32_t>(c) != a_currentClip) {
+				if (clip.isMicroStep && !isCurrent) {
 					if (!useMicroStepTap) {
 						continue;
 					}
 					// Match exact 8-way tap velocity direction via (traj[+0.2s] - traj[-0.2s]) so
 					// lateral/diagonal micro-taps never get pulled into an orthogonal clip by foot pose!
-					const float vx = a_query.trajPosXY[1][0] - a_query.trajPosXY[0][0];
-					const float vy = a_query.trajPosXY[1][1] - a_query.trajPosXY[0][1];
-					const float vLen = std::sqrt(vx * vx + vy * vy);
-					if (vLen > 0.02f) {
-						const float dirDot = (vx * clip.microStepDirX + vy * clip.microStepDirY) / vLen;
+					if (invTapVLen > 0.0f) {
+						const float dirDot = (tapVx * clip.microStepDirX + tapVy * clip.microStepDirY) * invTapVLen;
 						if (dirDot < 0.70f) {
 							continue;
 						}
 						microStepDirPenalty = (1.0f - dirDot) * 16.0f;
 					}
 				}
-				if (clip.isStop && static_cast<std::int32_t>(c) != a_currentClip && useMicroStepTap) {
+				if (clip.isStop && !isCurrent && useMicroStepTap) {
 					continue;
 				}
 				if (currentIsIdle && clip.isStop && a_query.actualSpeedXY < 0.70f) {
 					continue;
 				}
 				if (currentIsActiveStop && !a_forceImmediateSwitch &&
-				    static_cast<std::int32_t>(c) != a_currentClip &&
+				    !isCurrent &&
 				    (clip.isStop || clip.isMicroStep || clip.gait == ClipGait::kIdle)) {
 					continue;
 				}
-				// Commit cleanly through an active Stand_Turn / Crouch_Idle_Turn step through standTurnSettleFrame
-				// (prevents 6-frame Turn_135 <-> Turn_180 foot shuffling!). Releases immediately on WASD or reversal.
-				if (currentIsActiveStandTurn && !a_forceImmediateSwitch && !standTurnReversed &&
-				    static_cast<std::int32_t>(c) != a_currentClip &&
-				    currentGlobal != UINT32_MAX) {
-					continue;
-				}
-				// Commit cleanly through an active strafe Pivot/BoxCut plant unless the player flips input away
-				// from the pivot's exit direction (activePivotOpposesInput).
-				if (currentIsActivePivot && !a_forceImmediateSwitch && !activePivotOpposesInput &&
-				    static_cast<std::int32_t>(c) != a_currentClip &&
-				    currentGlobal != UINT32_MAX) {
-					continue;
-				}
-				if (!a_forceImmediateSwitch && static_cast<std::int32_t>(c) == a_currentClip && currentGlobal != UINT32_MAX) {
+				if (!a_forceImmediateSwitch && isCurrent && currentGlobal != UINT32_MAX) {
 					continue;
 				}
 
 				std::uint32_t startInclusive = 0u;
 				std::uint32_t endExclusive = 0u;
-				StrafeEntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip), a_w, startInclusive, endExclusive);
-				if (static_cast<std::int32_t>(c) != a_currentClip) {
+				StrafeEntryFrameWindow(clip, isCurrent, a_w, startInclusive, endExclusive);
+				if (!isCurrent) {
 					if (clip.isStop && !clip.isMicroStep && !activelyMoving && a_query.predictedStopDistM >= 0.0f) {
 						StopDistanceMatcher::AdjustStopEntryWindowForDistance(
 							a_db, clip, a_query.predictedStopDistM, StrafeStopSettleFrame(clip), startInclusive, endExclusive);
@@ -1671,7 +2022,7 @@ namespace OSF::Locomotion::Matching
 					AdvanceShortStopEntryWindow(a_db, clip, a_query, strafeFutureStopDist, /*a_strafeMode=*/true, startInclusive, endExclusive);
 				}
 
-				const bool isEntry = (static_cast<std::int32_t>(c) != a_currentClip);
+				const bool isEntry = !isCurrent;
 				float clipBias = 0.0f;
 				if (clip.isPivot && a_query.strafeReversal && isEntry) {
 					clipBias = -1.60f;
@@ -1682,15 +2033,143 @@ namespace OSF::Locomotion::Matching
 				}
 				clipBias += microStepDirPenalty;
 
+				// Hoist all clip-constant scoring scales and base penalties once outside the frame loop.
+				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && !activelyMoving &&
+				                          !stationaryTurn && (a_query.actualSpeedXY < 0.25f);
+				const bool isCutOrPivotEntry = (clip.isPivot || clip.isBoxCut) && isEntry;
+				const bool isStopLikeEntry = (clip.isStop || clip.isMicroStep) && isEntry;
+				const float tpScale = idlePoseOnly ? 0.0f : (isCutOrPivotEntry ? 0.90f : (isStopLikeEntry ? 0.65f : 1.15f));
+				const float tdScale = stationaryTurn ? 4.5f : (idlePoseOnly ? 0.0f : 0.60f);
+				const float fpScale = (isCutOrPivotEntry || isStopLikeEntry) ? 2.2f : 1.0f;
+
+				float clipBasePenalty = 0.0f;
+				if (!activelyMoving) {
+					if (!stationaryTurn && a_query.actualSpeedXY < 0.30f && !clip.isLoop && !clip.isMicroStep) {
+						clipBasePenalty = a_w.stationaryNonLoopPenalty;
+					} else if (a_query.actualSpeedXY >= 0.45f && clip.isLoop) {
+						clipBasePenalty = a_w.stoppingLoopPenalty;
+					}
+				} else if (!clip.isLoop && !clip.isPivot && !clip.isBoxCut && !clip.isStart && !clip.isTransition) {
+					clipBasePenalty = 0.35f;
+				}
+
+				const bool useStopDistCost =
+					clip.isStop && !clip.isMicroStep && isEntry &&
+					a_query.predictedStopDistM >= 0.0f && clip.stopZeroSpeedFrame > 0u &&
+					a_db.frameRemainingStopDistM.size() >= clip.startFrameIndex + clip.frameCount;
+
+				if (useSimdIndex) {
+					ClipScoreParams sp{};
+					sp.basePlusBias = clipBasePenalty + clipBias;
+					for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
+						sp.wTp[i] = a_w.trajPos[i] * tpScale;
+						sp.wTd[i] = a_w.trajDir[i] * tdScale;
+					}
+					sp.wFd = a_w.futureDisp * tpScale;
+					sp.wRs = a_w.rootSpeed;
+					sp.wStopDist = a_w.strafeStopDist;
+					sp.wFp = a_w.footPos * fpScale;
+					sp.wFv = a_w.footVel;
+					sp.wHv = a_w.hipsVel;
+					sp.useTrajPos = (tpScale > 0.0f);
+					sp.useTrajDir = (tdScale > 0.0f);
+					sp.useStopDist = useStopDistCost;
+
+					ScoreClipWindowSimd4(
+						a_db, c, clip, qSimd, sp,
+						startInclusive, endExclusive,
+						isCurrent, /*a_selfStartRewind=*/false,
+						a_currentFrame, a_w.sameClipMinJumpFrames,
+						currentGlobal, bestCost, best);
+					if (bestCost <= 0.0f) {
+						return best;
+					}
+					continue;
+				}
+
+				// Scalar fallback for synthetic in-memory databases without BuildSearchIndex().
+				const float wTp0 = a_w.trajPos[0] * tpScale;
+				const float wTp1 = a_w.trajPos[1] * tpScale;
+				const float wTp2 = a_w.trajPos[2] * tpScale;
+				const float wTp3 = a_w.trajPos[3] * tpScale;
+				const float wTp4 = a_w.trajPos[4] * tpScale;
+				const float wTd0 = a_w.trajDir[0] * tdScale;
+				const float wTd1 = a_w.trajDir[1] * tdScale;
+				const float wTd2 = a_w.trajDir[2] * tdScale;
+				const float wTd3 = a_w.trajDir[3] * tdScale;
+				const float wTd4 = a_w.trajDir[4] * tdScale;
+				const float wFd = a_w.futureDisp * tpScale;
+				const float wFp = a_w.footPos * fpScale;
+				const float basePlusBias = clipBasePenalty + clipBias;
+
 				const MmdbFrame* const clipFrames = a_db.frames.data() + clip.startFrameIndex;
-				const bool checkSelfSkip = (static_cast<std::int32_t>(c) == a_currentClip);
+				const float* const clipRemStopDist = useStopDistCost
+					? (a_db.frameRemainingStopDistM.data() + clip.startFrameIndex)
+					: nullptr;
 
 				for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
-					if (checkSelfSkip && std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
+					if (isCurrent && std::abs(static_cast<std::int32_t>(f) - a_currentFrame) <= a_w.sameClipMinJumpFrames) {
 						continue;
 					}
-					const float rawCost = scoreStrafeFrame(clipFrames[f], clip, f, isEntry);
-					const float cost = std::max(0.0f, rawCost + clipBias);
+					const MmdbFrame& cand = clipFrames[f];
+					float partial = basePlusBias;
+					if (tpScale > 0.0f) {
+						const float px0 = cand.trajPosXY[0][0] - a_query.trajPosXY[0][0];
+						const float py0 = cand.trajPosXY[0][1] - a_query.trajPosXY[0][1];
+						const float px1 = cand.trajPosXY[1][0] - a_query.trajPosXY[1][0];
+						const float py1 = cand.trajPosXY[1][1] - a_query.trajPosXY[1][1];
+						const float px2 = cand.trajPosXY[2][0] - a_query.trajPosXY[2][0];
+						const float py2 = cand.trajPosXY[2][1] - a_query.trajPosXY[2][1];
+						const float px3 = cand.trajPosXY[3][0] - a_query.trajPosXY[3][0];
+						const float py3 = cand.trajPosXY[3][1] - a_query.trajPosXY[3][1];
+						const float px4 = cand.trajPosXY[4][0] - a_query.trajPosXY[4][0];
+						const float py4 = cand.trajPosXY[4][1] - a_query.trajPosXY[4][1];
+						const float ddx = (cand.trajPosXY[3][0] - cand.trajPosXY[2][0]) - qDispX;
+						const float ddy = (cand.trajPosXY[3][1] - cand.trajPosXY[2][1]) - qDispY;
+						partial += wTp0 * (px0 * px0 + py0 * py0)
+						         + wTp1 * (px1 * px1 + py1 * py1)
+						         + wTp2 * (px2 * px2 + py2 * py2)
+						         + wTp3 * (px3 * px3 + py3 * py3)
+						         + wTp4 * (px4 * px4 + py4 * py4)
+						         + wFd * (ddx * ddx + ddy * ddy);
+					}
+					const float spdErr = cand.rootSpeedXY - a_query.smoothedSpeedXY;
+					partial += a_w.rootSpeed * (spdErr * spdErr);
+					if (clipRemStopDist) {
+						const float distErr = clipRemStopDist[f] - a_query.predictedStopDistM;
+						partial += a_w.strafeStopDist * (distErr * distErr);
+					}
+					if (partial >= bestCost) {
+						continue;
+					}
+					if (tdScale > 0.0f) {
+						const float dx0 = cand.trajDirXY[0][0] - a_query.trajDirXY[0][0];
+						const float dy0 = cand.trajDirXY[0][1] - a_query.trajDirXY[0][1];
+						const float dx1 = cand.trajDirXY[1][0] - a_query.trajDirXY[1][0];
+						const float dy1 = cand.trajDirXY[1][1] - a_query.trajDirXY[1][1];
+						const float dx2 = cand.trajDirXY[2][0] - a_query.trajDirXY[2][0];
+						const float dy2 = cand.trajDirXY[2][1] - a_query.trajDirXY[2][1];
+						const float dx3 = cand.trajDirXY[3][0] - a_query.trajDirXY[3][0];
+						const float dy3 = cand.trajDirXY[3][1] - a_query.trajDirXY[3][1];
+						const float dx4 = cand.trajDirXY[4][0] - a_query.trajDirXY[4][0];
+						const float dy4 = cand.trajDirXY[4][1] - a_query.trajDirXY[4][1];
+						partial += wTd0 * (dx0 * dx0 + dy0 * dy0)
+						         + wTd1 * (dx1 * dx1 + dy1 * dy1)
+						         + wTd2 * (dx2 * dx2 + dy2 * dy2)
+						         + wTd3 * (dx3 * dx3 + dy3 * dy3)
+						         + wTd4 * (dx4 * dx4 + dy4 * dy4);
+						if (partial >= bestCost) {
+							continue;
+						}
+					}
+					partial += wFp * (sq3(cand.lFootLocal, a_query.lFootLocal) + sq3(cand.rFootLocal, a_query.rFootLocal));
+					if (partial >= bestCost) {
+						continue;
+					}
+					partial += a_w.footVel * (sq3(cand.lFootVel, a_query.lFootVel) + sq3(cand.rFootVel, a_query.rFootVel));
+					partial += a_w.hipsVel * sq3(cand.hipsVel, a_query.hipsVel);
+
+					const float cost = std::max(0.0f, partial);
 					if (cost < bestCost) {
 						const std::uint32_t g = clip.startFrameIndex + f;
 						bestCost = cost;
@@ -1699,6 +2178,9 @@ namespace OSF::Locomotion::Matching
 						best.globalFrame = g;
 						best.cost = cost;
 						best.switched = (g != currentGlobal);
+						if (bestCost <= 0.0f) {
+							return best;
+						}
 					}
 				}
 			}
