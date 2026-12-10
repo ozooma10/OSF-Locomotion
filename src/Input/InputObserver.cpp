@@ -1,6 +1,7 @@
 #include "Input/InputObserver.h"
 #include "Input/InputBindings.h"
 #include "Movement/DirectionalController.h"
+#include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
 
 #include "RE/B/BSInputEventReceiver.h"
@@ -180,6 +181,7 @@ namespace OSF::Locomotion::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			bool toggleLoco = false;
 			bool togglePreset = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY

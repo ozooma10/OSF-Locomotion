@@ -1,5 +1,6 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "API/CharacterBus.h"
+#include "Telemetry/RuntimeProfiler.h"
 
 #include "RE/B/BSFixedString.h"
 #include "RE/P/PlayerCharacter.h"
@@ -335,6 +336,7 @@ namespace OSF::Locomotion::Audio
 
 		std::uint32_t ProcessEventThunk(void* a_sink, const void* a_event, void* a_source)
 		{
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookFootstepProcessEvent);
 			if (!g_inSyntheticDispatch && a_sink && a_event && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto  actorAddr = reinterpret_cast<std::uintptr_t>(a_sink) - static_cast<std::uintptr_t>(kGraphSinkOffset);

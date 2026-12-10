@@ -9,6 +9,7 @@
 #include "Movement/DirectionalMath.h"
 #include "State/InterOp.h"
 #include "Telemetry/RigMath.h"
+#include "Telemetry/RuntimeProfiler.h"
 
 #include "RE/B/BGSModelNode.h"
 #include "RE/M/Main.h"
@@ -522,7 +523,14 @@ namespace OSF::Locomotion::Telemetry
 			// Starfield's parallel worker threads): check cached BGSModelNode* AND verified owner handle
 			// (+0x88, 0x14064e7c7) so mid-frame player 3D reallocations self-heal on frame 0 with zero
 			// 1-frame vanilla flash and zero player->loadedData.LockRead() cross-core contention!
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			const bool perfOn = RuntimeProfiler::GetSingleton().IsActive();
+			const std::int64_t hookStartTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
+#endif
 			if (!a_this) {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
+#endif
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
@@ -546,6 +554,9 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 			if (!maybePlayer) {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
+#endif
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
@@ -668,6 +679,7 @@ namespace OSF::Locomotion::Telemetry
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+				OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
 				const auto& vars = VarNames();
 				auto readFlag = [&](const RE::BSFixedString& a_var) noexcept -> bool {
 					bool b = false;
@@ -780,7 +792,11 @@ namespace OSF::Locomotion::Telemetry
 			}
 			const bool isExternalGlide = footAudio.IsExternalGlideActive();
 			std::uint32_t externalLeaseMask = bus.ActiveLeaseMask();
-			const bool wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
+			bool wearingSpacesuit = false;
+			{
+				OSF_PERF_SCOPE(PerfStage::kComposeSpacesuitProbe);
+				wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
+			}
 			const bool scannerOpen = Movement::DirectionalController::GetSingleton().IsScannerOpen();
 			const auto authMotion = Movement::DirectionalController::GetSingleton().ReadAuthoritativeMotion();
 			const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
@@ -935,56 +951,70 @@ namespace OSF::Locomotion::Telemetry
 				ctx.player = player;
 				if (preRoot) ctx.preRoot = *preRoot;
 				ctx.input = input;
-				mmStatus = driver.PreComposeUpdate(a_this, ctx);
+				{
+					OSF_PERF_SCOPE(PerfStage::kComposeDriverUpdate);
+					mmStatus = driver.PreComposeUpdate(a_this, ctx);
+				}
 			}
 
 			// Publish authoritative Character Bus blackboard and invoke deterministic pre-compose
 			// pose layers (PostLocomotion -> PreComposeFinal) right before Starfield composes rig->world.
-			OSFLocomotionBlackboardV1 bb{};
-			populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
-			bb.capsuleVel[0] = mmStatus.smoothedVelX;
-			bb.capsuleVel[1] = mmStatus.smoothedVelY;
-			bb.capsuleVel[2] = mmStatus.verticalVelZ;
-			bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
-			bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
-			bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
-			bb.groundDistanceM = mmStatus.groundDistanceM;
-			bb.playRate = mmStatus.playRate;
-			bb.localTimeSec = mmStatus.localTimeSec;
-			bb.clipIndex = mmStatus.clipIndex;
-			bb.locomotionActive = mmStatus.active ? 1u : 0u;
-			bb.bankMode = mmStatus.bankMode;
-			bb.airbornePhase = mmStatus.airbornePhase;
-			bb.gait = mmStatus.gait;
-			if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
-			bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
-			bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
-			bb.groundNormal[0] = mmStatus.groundNormal[0];
-			bb.groundNormal[1] = mmStatus.groundNormal[1];
-			bb.groundNormal[2] = mmStatus.groundNormal[2];
-			bb.slopeGrade = mmStatus.slopeGrade;
-			const bool boostPackNow = driverLoaded
-				? mmStatus.boostPackActive
-				: (hasSyncJumpState && syncJumpState == 3);
-			if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
-			if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
-			if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
-			bus.PublishBlackboard(bb);
-			bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb, actorRootPtr);
-			if (driverLoaded && !mmStatus.active &&
-			    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u &&
-			    bus.Core().HasStageLayers(kOSFPoseStage_PostLocomotion)) {
-				driver.CaptureExternalHandbackPose(a_this, nowSec, bb.simDtSec);
+			{
+				OSF_PERF_SCOPE(PerfStage::kComposeCharacterBus);
+				OSFLocomotionBlackboardV1 bb{};
+				populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
+				bb.capsuleVel[0] = mmStatus.smoothedVelX;
+				bb.capsuleVel[1] = mmStatus.smoothedVelY;
+				bb.capsuleVel[2] = mmStatus.verticalVelZ;
+				bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
+				bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
+				bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
+				bb.groundDistanceM = mmStatus.groundDistanceM;
+				bb.playRate = mmStatus.playRate;
+				bb.localTimeSec = mmStatus.localTimeSec;
+				bb.clipIndex = mmStatus.clipIndex;
+				bb.locomotionActive = mmStatus.active ? 1u : 0u;
+				bb.bankMode = mmStatus.bankMode;
+				bb.airbornePhase = mmStatus.airbornePhase;
+				bb.gait = mmStatus.gait;
+				if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
+				bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
+				bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
+				bb.groundNormal[0] = mmStatus.groundNormal[0];
+				bb.groundNormal[1] = mmStatus.groundNormal[1];
+				bb.groundNormal[2] = mmStatus.groundNormal[2];
+				bb.slopeGrade = mmStatus.slopeGrade;
+				const bool boostPackNow = driverLoaded
+					? mmStatus.boostPackActive
+					: (hasSyncJumpState && syncJumpState == 3);
+				if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
+				if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
+				if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
+				bus.PublishBlackboard(bb);
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb, actorRootPtr);
+				if (driverLoaded && !mmStatus.active &&
+				    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u &&
+				    bus.Core().HasStageLayers(kOSFPoseStage_PostLocomotion)) {
+					driver.CaptureExternalHandbackPose(a_this, nowSec, bb.simDtSec);
+				}
+				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb, actorRootPtr);
 			}
-			bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb, actorRootPtr);
 
 			State::InterOp::FlushQueuedHudNotices();
 #if !OSF_LOCOMOTION_DEV_TELEMETRY
 			return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 #else
+			if (perfOn) {
+				RuntimeProfiler::GetSingleton().RecordTicks(
+					PerfStage::kHookModelNodePlayerTotal,
+					RuntimeProfiler::NowTicks() - hookStartTicks);
+			}
 			if (!recording) {
+				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
+
+			const std::int64_t telemPreTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
 
 			std::optional<RigMath::Transform> preLFootFk;
 			std::optional<RigMath::Transform> preRFootFk;
@@ -1017,11 +1047,19 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			// Run Starfield's unmodified compose so rig->world is freshly populated from rig->local.
+			const std::int64_t origStart = perfOn ? RuntimeProfiler::NowTicks() : 0;
+			if (perfOn) {
+				RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kComposeTelemetryCapture, origStart - telemPreTicks);
+			}
 			const auto result = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			if (perfOn) {
+				RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeOrigCompose, RuntimeProfiler::NowTicks() - origStart);
+			}
 
 			if (!g_recording.load(std::memory_order_relaxed)) {
 				return result;
 			}
+			OSF_PERF_SCOPE(PerfStage::kComposeTelemetryCapture);
 
 			RigMath::TelemetryRow row{};
 			row.marker = input.markerId;
@@ -1273,11 +1311,12 @@ namespace OSF::Locomotion::Telemetry
 			g_session.bones = {};
 		}
 		Input::InputObserver::GetSingleton().ResetState();
+		RuntimeProfiler::GetSingleton().StartSession();
 		g_recording.store(true, std::memory_order_release);
-		REX::INFO("[Telemetry] Recording STARTED (Stride={}, OSFAnimation={})",
+		REX::INFO("[Telemetry] Recording + RuntimePerfProfiler STARTED (Stride={}, OSFAnimation={})",
 			State::InterOp::IsStridePresent() ? "yes" : "no",
 			State::InterOp::IsOSFAnimationPresent() ? "yes" : "no");
-		State::InterOp::ShowHudNotice("OSF Locomotion: Recording started (F7 stop, F8 marker)");
+		State::InterOp::ShowHudNotice("OSF Locomotion: Recording + PerfAudit started (F7 stop, F8 marker)");
 #endif
 	}
 
@@ -1287,6 +1326,7 @@ namespace OSF::Locomotion::Telemetry
 		if (!g_recording.exchange(false, std::memory_order_acq_rel)) {
 			return;
 		}
+		const auto perfSnap = RuntimeProfiler::GetSingleton().StopAndSnapshot();
 
 		std::vector<RigMath::TelemetryRow> captured;
 		RigMath::FootSlipTracker           stats;
@@ -1315,6 +1355,28 @@ namespace OSF::Locomotion::Telemetry
 			out << RigMath::FormatCsvRow(row);
 		}
 		out.flush();
+
+		if (perfSnap.playerFrames > 0u || !perfSnap.stages.empty()) {
+			auto perfPath = path;
+			std::string stem = perfPath.stem().string();
+			if (stem.starts_with("locomotion_")) {
+				stem = "perf_" + stem.substr(11);
+			} else {
+				stem += "_perf";
+			}
+			perfPath.replace_filename(stem + ".json");
+			if (RuntimeProfiler::WriteJson(perfSnap, perfPath)) {
+				REX::INFO("[PerfAudit] Saved runtime profile -> '{}'", perfPath.string());
+			}
+			const std::string summary = RuntimeProfiler::FormatLogSummary(perfSnap);
+			std::istringstream iss(summary);
+			std::string line;
+			while (std::getline(iss, line)) {
+				if (!line.empty()) {
+					REX::INFO("{}", line);
+				}
+			}
+		}
 
 		const auto left = stats.Left();
 		const auto right = stats.Right();

@@ -9,6 +9,7 @@
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
 #include "State/InterOp.h"
+#include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
 
 #include "RE/A/ActorValueInfo.h"
@@ -1082,6 +1083,7 @@ namespace OSF::Locomotion::Movement
 
 		void Hook_ThirdPersonUpdate(void* a_this, void* a_cameraNode)
 		{
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(a_this)) {
 				(*g_tpUpdateHook)(a_this, a_cameraNode);
 				return;
@@ -1334,6 +1336,7 @@ namespace OSF::Locomotion::Movement
 
 		std::uint64_t Hook_PlayerApplyMovement(void* a_thisPlus38, void* a_motionData)
 		{
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
 			const auto* player = RE::PlayerCharacter::GetSingleton();
 			const bool isPlayer = player && a_thisPlus38 &&
 				(reinterpret_cast<const std::byte*>(a_thisPlus38) - kPlayerApplyMoveSubobjOffset ==
@@ -1442,6 +1445,7 @@ namespace OSF::Locomotion::Movement
 		void Hook_CommitMovementDelta(
 			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, float* a_dRot, void* a_unk6)
 		{
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCommitMoveDelta);
 			if (t_inPlayerApplyMove && a_dPos && a_dRot &&
 			    !g_osfMovementLocked.load(std::memory_order_relaxed)) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1631,7 +1635,10 @@ namespace OSF::Locomotion::Movement
 		template <auto& HookOpt>
 		std::uint32_t Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
 		{
-			ApplyExternal3DMoveState(a_ctrl, a_moveInput);
+			{
+				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
+				ApplyExternal3DMoveState(a_ctrl, a_moveInput);
+			}
 			return (*HookOpt)(a_ctrl, a_moveInput);
 		}
 
@@ -1713,6 +1720,7 @@ namespace OSF::Locomotion::Movement
 		{
 			(*g_filterMoveVftHook)(a_thisPlus6A0, a_inData, a_outData, a_dt);
 
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
 			if (!a_thisPlus6A0 || !a_outData || a_dt <= 1e-4f || a_dt >= 0.25f) {
 				return;
 			}

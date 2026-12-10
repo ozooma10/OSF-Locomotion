@@ -24,6 +24,15 @@ See [docs/PLAN.md](docs/PLAN.md) for the full architecture and phased roadmap.
   ```powershell
   xmake test
   ```
+- **Performance profiling bench (offline micro/macro/E2E/ablation on real `.mmdb`/`.glb` assets + before/after diff CLI):**
+  ```powershell
+  xmake bench --json=build/perf_baseline.json                # full audit across all 10 suites
+  xmake bench --quick --suite=matching,pipeline_e2e          # fast targeted iteration
+  xmake bench --baseline=build/perf_baseline.json            # inline before/after delta table
+  python tools/analyze_perf_bench.py report build/perf_baseline.json
+  python tools/analyze_perf_bench.py diff build/perf_before.json build/perf_after.json
+  python tools/analyze_perf_bench.py ingame "<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\perf_<timestamp>.json"
+  ```
 - **Offline GASP retargeting & `.mmdb` pipeline tests:**
   ```powershell
   python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
