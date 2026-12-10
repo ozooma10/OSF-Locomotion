@@ -3071,6 +3071,186 @@ namespace
 			}
 		}
 	}
+
+	void TestCrouchAndMildSlopeToeRegressions()
+	{
+		std::printf("Testing combat crouch COM lift, kneeling headroom, mild-slope swing cap, and stair toe limit...\n");
+		MotionDatabase db;
+		std::string err;
+		Check(db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err), "Load holstered.mmdb for crouch/slope/toe tests");
+		if (db.clips.empty()) return;
+
+		int crouchIdleIdx = -1;
+		int slopeUpIdx = -1;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			if (db.clips[i].name == "M_Neutral_Crouch_Idle_Loop") crouchIdleIdx = static_cast<int>(i);
+			if (db.clips[i].name == "M_Relaxed_Walk_Slope_up_Loop_F") slopeUpIdx = static_cast<int>(i);
+		}
+		Check(crouchIdleIdx >= 0 && slopeUpIdx >= 0, "Find M_Neutral_Crouch_Idle_Loop and M_Relaxed_Walk_Slope_up_Loop_F");
+		if (crouchIdleIdx < 0 || slopeUpIdx < 0) return;
+
+		ClipLibrary lib;
+		Check(LoadClipLibrary(db.rootDir, {
+			db.clips[static_cast<std::size_t>(crouchIdleIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(slopeUpIdx)].glbRelPath,
+		}, lib, err), "Load crouch idle and slope-up GLBs");
+		if (!lib.Valid()) return;
+
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) {
+			byName[ToLower(names[i])] = i;
+		}
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName["l_toe"] };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName["r_toe"] };
+		Check(left.Valid() && right.Valid() && left.HasToe() && right.HasToe(), "Leg+toe chains valid for crouch/slope tests");
+
+		ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		std::vector<JointTrs> trs;
+		auto samplePose = [&](std::size_t a_animIdx, float a_ratio, std::vector<InertialPoseJoint>& a_out) {
+			ozz::animation::SamplingJob job;
+			job.animation = lib.animations[a_animIdx].get();
+			job.context = &ctx;
+			job.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+			job.output = ozz::make_span(soa);
+			(void)job.Run();
+			UnpackSoaToTrs(soa, lib.NumJoints(), trs);
+			a_out.resize(static_cast<std::size_t>(lib.NumJoints()));
+			for (int j = 0; j < lib.NumJoints(); ++j) {
+				for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+				for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+			}
+		};
+
+		// 1. Combat Lower-Body crouch COM height lift on real M_Neutral_Crouch_Idle_Loop.glb:
+		//    Lifts kneeling COM.z (~0.55 m) up to Starfield's live combat crouch COM (~0.78 m) while
+		//    keeping both boots analytically pinned to their exact original floor coordinates (< 2 mm).
+		{
+			std::vector<InertialPoseJoint> crouchPose;
+			samplePose(0, 0.0f, crouchPose);
+			const float rawComZ = crouchPose[static_cast<std::size_t>(left.com)].pos[2];
+			const LegFkSnapshot origL = ComputeLegFk(crouchPose, left);
+			const LegFkSnapshot origR = ComputeLegFk(crouchPose, right);
+			Check(rawComZ < 0.62f && origR.calfPos.z < 0.15f,
+				"Raw GASP M_Neutral_Crouch_Idle_Loop kneels deeply (COM < 0.62m, RKnee < 0.15m)");
+
+			auto halfPose = crouchPose;
+			const float halfLift = ApplyCombatCrouchComHeightLift(halfPose, left, right, 0.78f, 0.5f);
+			const float fullLift = ApplyCombatCrouchComHeightLift(crouchPose, left, right, 0.78f, 1.0f);
+			const float postComZ = crouchPose[static_cast<std::size_t>(left.com)].pos[2];
+			const LegFkSnapshot postL = ComputeLegFk(crouchPose, left);
+			const LegFkSnapshot postR = ComputeLegFk(crouchPose, right);
+			const float errL = Length(postL.footPos - origL.footPos);
+			const float errR = Length(postR.footPos - origR.footPos);
+			const float noopLift = ApplyCombatCrouchComHeightLift(crouchPose, left, right, 0.78f, 1.0f);
+			std::printf("  CombatCrouchLift: rawCom=%.3fm -> postCom=%.3fm (lift=+%.3fm, half=+%.3fm), RKnee=%.3f->%.3fm, footErr=(%.2f,%.2f)mm\n",
+				rawComZ, postComZ, fullLift, halfLift, origR.calfPos.z, postR.calfPos.z, errL * 1000.0f, errR * 1000.0f);
+			Check(fullLift > 0.18f && postComZ >= 0.76f && postComZ <= 0.80f,
+				"ApplyCombatCrouchComHeightLift lifts kneeling COM smoothly to ~0.78m");
+			Check(halfLift > 0.08f && halfLift < fullLift - 0.05f,
+				"Partial blendWeight scales crouch lift smoothly for draw/holster transitions");
+			Check(errL < 0.002f && errR < 0.002f,
+				"Both boots stay analytically locked to original floor position (< 2 mm)");
+			Check(postR.calfPos.z > 0.25f,
+				"Kneeling right knee lifts cleanly off the ground into tactical combat crouch (> 0.25m)");
+			Check(noopLift == 0.0f,
+				"Already-lifted crouch pose is a 0.0m no-op");
+		}
+
+		// 2. Holstered kneeling crouch headroom guard & stationary toe guard on uneven ground:
+		{
+			FootLockController fl;
+			FootLockController::Config cfg{};
+			cfg.isCrouching = true;
+			cfg.lockStrength = 0.0f;
+			cfg.minAnkleFloorZ = 0.095f;
+			Transform aw{};
+			aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+			TerrainInput stepTerr{};
+			stepTerr.left.valid = true;  stepTerr.left.groundLocalZ = +0.02f;
+			stepTerr.right.valid = true; stepTerr.right.groundLocalZ = -0.18f;
+
+			float maxDrop = 0.0f;
+			float minRKneeZ = 99.0f;
+			float maxIdleToeDeg = 0.0f;
+			for (int s = 0; s < 30; ++s) {
+				std::vector<InertialPoseJoint> p;
+				samplePose(0, 0.0f, p);
+				const auto dbg = fl.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, cfg, { 0, 1, 0 }, stepTerr);
+				const LegFkSnapshot postR = ComputeLegFk(p, right);
+				maxDrop = std::max(maxDrop, dbg.pelvisDrop);
+				minRKneeZ = std::min(minRKneeZ, postR.calfPos.z);
+				maxIdleToeDeg = std::max(maxIdleToeDeg, std::max(std::abs(dbg.toeBendDegL), std::abs(dbg.toeBendDegR)));
+			}
+			std::printf("  KneelingCrouchStep: maxDrop=%.3fm minRKneeZ=%.3fm maxIdleToe=%.2fd\n",
+				maxDrop, minRKneeZ, maxIdleToeDeg);
+			Check(maxDrop < 0.035f && minRKneeZ > 0.06f,
+				"Crouching headroom guard prevents plunging kneeling knee underground on uneven step");
+			Check(maxIdleToeDeg < 1.0f,
+				"Stationary kneeling crouch idle suppresses awkward toe curling (< 1.0 deg)");
+		}
+
+		// 3. Mild-ramp Walk_Slope_up swing-height ceiling & stair toe dorsiflexion cap:
+		{
+			const auto& sc = db.clips[static_cast<std::size_t>(slopeUpIdx)];
+			auto runSlopeCase = [&](float a_grade, float a_zLim, float& a_outMaxFootZ, float& a_outMaxToeDeg) {
+				FootLockController fl;
+				FootLockController::Config cfg{};
+				cfg.slopeClipWeight = 1.0f;
+				cfg.minAnkleFloorZ = 0.095f;
+				float capY = 0.0f, capZ = 0.0f, clipT = 0.0f;
+				constexpr float dt = 1.0f / 60.0f;
+				a_outMaxFootZ = -99.0f;
+				a_outMaxToeDeg = 0.0f;
+				for (int s = 0; s < 65; ++s) {
+					const float dur = std::max(sc.DurationSec(), 1e-4f);
+					const float tWrap = std::fmod(clipT, dur);
+					std::vector<InertialPoseJoint> p;
+					samplePose(1, tWrap / dur, p);
+					const float fEx = tWrap * sc.fps;
+					const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fEx), sc.frameCount - 1u);
+					const std::uint32_t f1 = (f0 + 1u) % sc.frameCount;
+					const float frac = std::clamp(fEx - static_cast<float>(f0), 0.0f, 1.0f);
+					const auto& mf0 = db.frames[sc.startFrameIndex + f0];
+					const auto& mf1 = db.frames[sc.startFrameIndex + f1];
+					const float cL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
+					const float cR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+					const float cSpd = mf0.rootSpeedXY + (mf1.rootSpeedXY - mf0.rootSpeedXY) * frac;
+
+					const LegFkSnapshot preL = ComputeLegFk(p, left);
+					const LegFkSnapshot preR = ComputeLegFk(p, right);
+					TerrainInput terr{};
+					terr.left.valid = true;
+					terr.left.groundLocalZ = std::clamp(preL.footPos.y * a_grade, -a_zLim, a_zLim);
+					terr.right.valid = true;
+					terr.right.groundLocalZ = std::clamp(preR.footPos.y * a_grade, -a_zLim, a_zLim);
+
+					capY += 1.46f * dt;
+					capZ += 1.46f * a_grade * dt;
+					Transform aw{};
+					aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+					aw.pos = { 0.0f, capY, capZ };
+					const auto dbg = fl.Apply(p, left, right, aw, cL, cR, 1.46f, cSpd, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR);
+					const LegFkSnapshot postL = ComputeLegFk(p, left);
+					const LegFkSnapshot postR = ComputeLegFk(p, right);
+					a_outMaxFootZ = std::max(a_outMaxFootZ, std::max(postL.footPos.z, postR.footPos.z));
+					a_outMaxToeDeg = std::max(a_outMaxToeDeg, std::max(std::abs(dbg.toeBendDegL), std::abs(dbg.toeBendDegR)));
+					clipT += dt * 1.10f;
+				}
+			};
+			float mildMaxFootZ = 0.0f, mildMaxToeDeg = 0.0f;
+			float stairMaxFootZ = 0.0f, stairMaxToeDeg = 0.0f;
+			runSlopeCase(0.25f, 0.08f, mildMaxFootZ, mildMaxToeDeg);
+			runSlopeCase(0.65f, 0.28f, stairMaxFootZ, stairMaxToeDeg);
+			std::printf("  SlopeSwingAndToe: mild(maxFootZ=%.3fm, maxToe=%.1fd) stair(maxFootZ=%.3fm, maxToe=%.1fd)\n",
+				mildMaxFootZ, mildMaxToeDeg, stairMaxFootZ, stairMaxToeDeg);
+			Check(mildMaxFootZ <= 0.44f,
+				"Mild ramp Walk_Slope_up clamps 30-deg baked swing height (<= 0.44m, eliminates +0.50m high-knee march)");
+			Check(mildMaxToeDeg <= 36.5f && stairMaxToeDeg <= 36.5f,
+				"Slope/stair toe dorsiflexion stays <= 36.5 deg (never slams to legacy 45.8 deg curl)");
+		}
+	}
 }
 
 int main()
@@ -3080,6 +3260,7 @@ int main()
 	TestContextualGazeAndCascadedPoi();
 	TestRunStartTrailingFootSoftTether();
 	TestUnevenTerrainReboundAndSprintPelvisDynamicsFluidity();
+	TestCrouchAndMildSlopeToeRegressions();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-footlock-test: PASS\n");
 	}

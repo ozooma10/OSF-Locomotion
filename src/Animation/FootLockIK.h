@@ -343,6 +343,64 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
+	// Raises a deep kneeling crouch lower-body COM (e.g. GASP M_Neutral_Crouch_Idle_Loop at 0.55 m)
+	// smoothly up to match Starfield's crouched weapon-drawn upper-body COM height (~0.72..0.82 m)
+	// while re-solving both legs via 2-bone IK back to their exact original floor-planted ankle
+	// positions so boots stay locked to the ground, the kneeling knee lifts off the floor into a
+	// tactical combat crouch, and starting/stopping crouch-strafing has zero 23 cm vertical bob!
+	// Returns the applied upward COM lift in meters (0.0 if already at/above target height).
+	inline float ApplyCombatCrouchComHeightLift(
+		std::vector<Matching::InertialPoseJoint>& a_ioPose,
+		const LegChainIndices&                    a_left,
+		const LegChainIndices&                    a_right,
+		float                                     a_liveComZ,
+		float                                     a_blendWeight = 1.0f) noexcept
+	{
+		const float blendW = std::clamp(a_blendWeight, 0.0f, 1.0f);
+		if (blendW <= 1e-4f || !a_left.Valid() || !a_right.Valid() ||
+		    static_cast<std::size_t>(a_left.com) >= a_ioPose.size() ||
+		    !std::isfinite(a_liveComZ) || a_liveComZ < 0.45f || a_liveComZ > 1.30f) {
+			return 0.0f;
+		}
+		auto& comJoint = a_ioPose[static_cast<std::size_t>(a_left.com)];
+		const float curComZ = comJoint.pos[2];
+		const float targetComZ = std::clamp(a_liveComZ, 0.72f, 0.82f);
+		float liftZ = (targetComZ - curComZ) * blendW;
+		if (liftZ <= 0.002f) {
+			return 0.0f;
+		}
+
+		const LegFkSnapshot origL = ComputeLegFk(a_ioPose, a_left);
+		const LegFkSnapshot origR = ComputeLegFk(a_ioPose, a_right);
+
+		// Bound liftZ so neither planted leg exceeds 90% of anatomical full reach (keeps natural crouch bend).
+		auto capLiftForLeg = [&](const LegFkSnapshot& a_fk) noexcept -> float {
+			const float maxD = (a_fk.upperLen + a_fk.lowerLen) * 0.90f;
+			const float dx = a_fk.footPos.x - a_fk.thighPos.x;
+			const float dy = a_fk.footPos.y - a_fk.thighPos.y;
+			const float horizSq = dx * dx + dy * dy;
+			if (horizSq >= maxD * maxD) {
+				return 0.0f;
+			}
+			const float maxDz = std::sqrt(maxD * maxD - horizSq);
+			const float curDz = std::max(0.0f, a_fk.thighPos.z - a_fk.footPos.z);
+			return std::max(0.0f, maxDz - curDz);
+		};
+		liftZ = std::min(liftZ, std::min(capLiftForLeg(origL), capLiftForLeg(origR)));
+		if (liftZ <= 0.002f) {
+			return 0.0f;
+		}
+
+		comJoint.pos[2] += liftZ;
+		LegFkSnapshot liftedL = origL;
+		LegFkSnapshot liftedR = origR;
+		liftedL.hipsPos.z += liftZ; liftedL.thighPos.z += liftZ; liftedL.calfPos.z += liftZ; liftedL.footPos.z += liftZ;
+		liftedR.hipsPos.z += liftZ; liftedR.thighPos.z += liftZ; liftedR.calfPos.z += liftZ; liftedR.footPos.z += liftZ;
+		(void)SolveTwoBoneLeg(a_ioPose, a_left, origL.footPos, nullptr, &liftedL);
+		(void)SolveTwoBoneLeg(a_ioPose, a_right, origR.footPos, nullptr, &liftedR);
+		return liftZ;
+	}
+
 	// Stateful world-space Foot-Lock + Stride Warping controller (Phase 2).
 	class FootLockController
 	{
@@ -367,13 +425,14 @@ namespace OSF::Locomotion::Animation
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 			bool  isSlopeClip = false;           // legacy boolean alias (sets slopeClipWeight = 1.0 when slopeClipWeight == 0)
 			float slopeClipWeight = 0.0f;        // [0..1] continuous BlendStack weight of active Slope_up/down clips (prevents crossfade Z pops!)
+			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
-			float maxToeDorsiflexRad = 0.80f;    // ~45.8 deg max upward toe bend during athletic push-off / uphill ramps
+			float maxToeDorsiflexRad = 0.62f;    // ~35.5 deg realistic max upward boot-toe flex during push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
 		};
 
@@ -767,7 +826,10 @@ namespace OSF::Locomotion::Animation
 				float slopeDesiredZ = a_ioTarget.z;
 				if (effSlopeW > 1e-3f) {
 					const float livePlantZ = kSfAnkleZ + st.terrainZ;
-					slopeDesiredZ = a_ioTarget.z + (livePlantZ - a_ioTarget.z) * c;
+					// Cap 30-deg baked swing lift to natural ~24 cm clearance above the live tread/ramp
+					// so milder ramps/stairs don't high-knee march at +0.50 m while steep steps still clear cleanly.
+					const float slopeSwingZ = std::min(a_ioTarget.z, livePlantZ + 0.24f);
+					slopeDesiredZ = slopeSwingZ + (livePlantZ - slopeSwingZ) * c;
 					if (st.terrainZ > 0.02f) {
 						slopeDesiredZ = std::max(slopeDesiredZ, livePlantZ);
 					}
@@ -858,19 +920,22 @@ namespace OSF::Locomotion::Animation
 				a_cfg.maxPelvisDropM + terrainNeededDrop);
 			float maxAnatomicalDrop = absMaxPelvisDrop;
 			{
+				const float minAnatFloor = a_cfg.isCrouching ? 0.0f : a_cfg.maxPelvisDropM;
+				const float crouchFrac = a_cfg.isCrouching ? 0.34f : 0.60f;
+				const float crouchPad = a_cfg.isCrouching ? 0.14f : 0.26f;
 				const float legReachL = fkL.upperLen + fkL.lowerLen;
 				const float legReachR = fkR.upperLen + fkR.lowerLen;
 				if (footProxL > 0.05f && legReachL > 0.20f) {
-					const float minLenL = std::max(std::abs(fkL.upperLen - fkL.lowerLen) + 0.26f, legReachL * 0.60f);
+					const float minLenL = std::max(std::abs(fkL.upperLen - fkL.lowerLen) + crouchPad, legReachL * crouchFrac);
 					const float availL = std::max(0.0f, (fkL.thighPos.z - targetL.z) - minLenL);
 					const float limL = absMaxPelvisDrop + (availL - absMaxPelvisDrop) * footProxL;
-					maxAnatomicalDrop = std::min(maxAnatomicalDrop, std::max(a_cfg.maxPelvisDropM, limL));
+					maxAnatomicalDrop = std::min(maxAnatomicalDrop, std::max(minAnatFloor, limL));
 				}
 				if (footProxR > 0.05f && legReachR > 0.20f) {
-					const float minLenR = std::max(std::abs(fkR.upperLen - fkR.lowerLen) + 0.26f, legReachR * 0.60f);
+					const float minLenR = std::max(std::abs(fkR.upperLen - fkR.lowerLen) + crouchPad, legReachR * crouchFrac);
 					const float availR = std::max(0.0f, (fkR.thighPos.z - targetR.z) - minLenR);
 					const float limR = absMaxPelvisDrop + (availR - absMaxPelvisDrop) * footProxR;
-					maxAnatomicalDrop = std::min(maxAnatomicalDrop, std::max(a_cfg.maxPelvisDropM, limR));
+					maxAnatomicalDrop = std::min(maxAnatomicalDrop, std::max(minAnatFloor, limR));
 				}
 			}
 			const float clampedDrop = std::min(
@@ -979,9 +1044,9 @@ namespace OSF::Locomotion::Animation
 			//    and keeps forefeet flush on slopes/stairs while leaving flat Idle, heel-strike, and
 			//    high mid-air swing legs 100% pure untouched FK.
 			const float toeDegL = UpdateAndApplyToeArticulation(
-				0, a_ioPose, a_left, finalFootPosL, finalFootRotL, a_contactL, dt, a_cfg);
+				0, a_ioPose, a_left, finalFootPosL, finalFootRotL, a_contactL, a_actualSpeedMps, dt, a_cfg);
 			const float toeDegR = UpdateAndApplyToeArticulation(
-				1, a_ioPose, a_right, finalFootPosR, finalFootRotR, a_contactR, dt, a_cfg);
+				1, a_ioPose, a_right, finalFootPosR, finalFootRotR, a_contactR, a_actualSpeedMps, dt, a_cfg);
 
 			dbg.lockWeightL = effWeightL;
 			dbg.lockWeightR = effWeightR;
@@ -1184,6 +1249,7 @@ namespace OSF::Locomotion::Animation
 			const RigMath::Vec3&                      a_footPos,
 			const float                               a_footWRot[4],
 			float                                     a_contact,
+			float                                     a_actualSpeedMps,
 			float                                     a_dt,
 			const Config&                             a_cfg) noexcept
 		{
@@ -1194,7 +1260,10 @@ namespace OSF::Locomotion::Animation
 			}
 
 			float targetBendRad = 0.0f;
-			if (a_cfg.enableToeArticulation) {
+			// Stationary kneeling Crouch_Idle_Loop rests its trailing knee & toes naturally on the floor;
+			// skip aggressive push-off/tip-clearance curling while crouched and still.
+			const bool stationaryCrouchIdle = a_cfg.isCrouching && (a_actualSpeedMps < 0.25f);
+			if (a_cfg.enableToeArticulation && !stationaryCrouchIdle) {
 				constexpr float kSfAnkleZ = 0.1154f;
 				constexpr float kToeLenM = 0.105f;          // Starfield boot forefoot length (ball -> toe tip)
 				constexpr float kMinTipClearanceM = 0.0115f;// floor sole thickness margin (leaves flat Idle 0.00 deg untouched)
@@ -1221,10 +1290,12 @@ namespace OSF::Locomotion::Animation
 
 				// 1. Floor/Ramp tip-clearance clamp: prevents toe tip from stabbing below flat floors or
 				//    uphill ramps during push-off and ramp entry/exit, fading cleanly to 0 in mid-air swing.
+				//    Cap upward surface margin at +0.15 (~+8.6 deg above ground) so discrete stair risers or
+				//    transient negative ankle clearances never curl boot tips 45+ deg straight up!
 				const float nearGround = 1.0f - Math::Smoothstep(0.055f, 0.115f, ballClearance);
 				float desiredPitch = curPitch;
 				if (nearGround > 1e-3f) {
-					const float minTipSin = std::clamp((kMinTipClearanceM - ballClearance) / kToeLenM, -0.95f, 0.35f);
+					const float minTipSin = std::clamp((kMinTipClearanceM - ballClearance) / kToeLenM, -0.95f, 0.15f);
 					const float minTipPitch = std::asin(minTipSin);
 					if (curPitch < minTipPitch) {
 						desiredPitch = std::max(desiredPitch, curPitch + (minTipPitch - curPitch) * nearGround);

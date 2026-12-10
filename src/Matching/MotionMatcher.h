@@ -564,11 +564,24 @@ namespace OSF::Locomotion::Matching
 				if (a_clip.gait == ClipGait::kRunLoop && a_q.actualSpeedXY < (a_isCurrentClip ? 2.20f : 2.80f)) {
 					return false;
 				}
+				if (a_clip.gait == ClipGait::kWalk && a_q.actualSpeedXY < (a_isCurrentClip ? 1.15f : 1.40f)) {
+					return false;
+				}
 				if (a_clip.arcDir == 0 || a_q.sustainedCurveDir != a_clip.arcDir) {
 					return false;
 				}
+				// Require active live turning yaw rate in the arc direction so lingering sustainedCurveDir
+				// from a completed standstill Reface_Start_180 pivot never flashes Walk_Arc while walking straight.
+				const float minYawRate = (a_clip.gait == ClipGait::kWalk)
+					? (a_isCurrentClip ? 0.45f : 0.90f)
+					: (a_isCurrentClip ? 0.35f : 0.65f);
+				if ((a_q.headingYawRateCw * static_cast<float>(a_clip.arcDir)) < minYawRate) {
+					return false;
+				}
 				const float predDirX = a_q.trajDirXY[2][0];
-				const float minPred = a_isCurrentClip ? -0.04f : 0.08f;
+				const float minPred = (a_clip.gait == ClipGait::kWalk && !a_isCurrentClip)
+					? 0.18f
+					: (a_isCurrentClip ? -0.04f : 0.08f);
 				if ((predDirX * static_cast<float>(a_clip.arcDir)) < minPred) {
 					return false;
 				}
@@ -1718,7 +1731,8 @@ namespace OSF::Locomotion::Matching
 			float a_velDotDesired,
 			bool  a_isFadingOut = false,
 			bool  a_isStop = false,
-			bool  a_crispStops = false) noexcept
+			bool  a_crispStops = false,
+			bool  a_isRefacePivot = false) noexcept
 		{
 			if (a_isStop && !a_isFadingOut) {
 				// On a Stop clip rootSpeedXY decreases monotonically toward 0:
@@ -1747,6 +1761,11 @@ namespace OSF::Locomotion::Matching
 			if (!a_combatMode && a_isFadingOut && a_clipRootSpeedMps > 0.80f) {
 				const float mismatchT = 1.0f - Math::Smoothstep(0.20f, 0.65f, matchSpeed / a_clipRootSpeedMps);
 				minPlayRate = std::min(minPlayRate, std::max(0.20f, baseMinRate - mismatchT * (baseMinRate - 0.20f)));
+			} else if (!a_combatMode && a_isStart && a_isRefacePivot && a_hasMoveIntent && a_velDotDesired >= 0.35f) {
+				// Active standstill 90/180-deg Reface_Start turnaround: capsule horizontal speed is
+				// naturally low (0.2..0.6 m/s) while pivoting before accelerating out; keep a crisp
+				// ~0.85x floor so turn-around starts never stall into 0.57x slow-motion!
+				minPlayRate = std::max(minPlayRate, std::clamp(0.85f * std::min(1.0f, a_speedScale), 0.70f, 0.85f));
 			} else if (!a_combatMode && (a_isStart || a_isLoop) && a_clipRootSpeedMps > 0.90f) {
 				const float mismatchT = 1.0f - Math::Smoothstep(0.30f, 0.65f, matchSpeed / a_clipRootSpeedMps);
 				minPlayRate = std::min(minPlayRate, std::max(0.45f, baseMinRate - mismatchT * 0.24f));

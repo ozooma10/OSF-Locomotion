@@ -4554,6 +4554,92 @@ namespace
 		runFullStop("Snappy Jog",    FeelPreset::kSnappy,     false, 45);
 		runFullStop("Weighted Jog",  FeelPreset::kSmooth,     false, 55);
 	}
+
+	void TestWalkStartAndArcFlashRegressions()
+	{
+		std::printf("Testing walk-start Reface playRate floor and post-Reface Walk_Arc flash guard...\n");
+		MotionDatabase db;
+		std::string err;
+		Check(db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err), "Load holstered.mmdb for walk-start/arc tests");
+		if (db.clips.empty()) return;
+
+		// 1. Active standstill 180-deg Walk_Reface_Start turnaround must keep a crisp >= 0.85x playRate
+		//    instead of stalling into 0.57x slow-motion while capsule horizontal speed ramps from 0.25 m/s.
+		const float refacePivotRate = MotionMatcher::ComputeGroundedPlayRate(
+			/*actualSpeed=*/0.35f, /*clipRootSpeed=*/1.30f, /*speedScale=*/1.0f,
+			/*combatMode=*/false, /*isStart=*/true, /*isLoop=*/false,
+			/*hasMoveIntent=*/true, /*velDot=*/0.80f,
+			/*isFadingOut=*/false, /*isStop=*/false, /*crispStops=*/true,
+			/*isRefacePivot=*/true);
+		const float nonRefaceLowRate = MotionMatcher::ComputeGroundedPlayRate(
+			0.35f, 1.30f, 1.0f, false, true, false, true, 0.80f, false, false, true, false);
+		const float opposingRefaceRate = MotionMatcher::ComputeGroundedPlayRate(
+			0.35f, 1.30f, 1.0f, false, true, false, true, -0.60f, false, false, true, true);
+		const float fadingRefaceRate = MotionMatcher::ComputeGroundedPlayRate(
+			0.35f, 1.30f, 1.0f, false, true, false, true, 0.80f, true, false, true, true);
+		std::printf("  WalkRefacePlayRate: pivot=%.2fx nonPivot=%.2fx opposing=%.2fx fading=%.2fx\n",
+			refacePivotRate, nonRefaceLowRate, opposingRefaceRate, fadingRefaceRate);
+		Check(refacePivotRate >= 0.84f,
+			"Active standstill Reface_Start turnaround maintains >= 0.84x playRate (no 0.57x slow-mo)");
+		Check(nonRefaceLowRate <= 0.55f,
+			"Non-reface low-speed Start retains existing low-speed mismatch protection");
+		Check(opposingRefaceRate <= 0.55f && fadingRefaceRate <= 0.30f,
+			"Opposing momentum or fading-out Reface_Start still decelerates cleanly");
+
+		// 2. Lingering sustainedCurveDir from a completed Walk_Reface_Start_180_L_Rfoot must NOT flash
+		//    M_Neutral_Walk_Arc_F_Small_L once headingYawRateCw has straightened out (repro of 235512.csv f=100).
+		int refaceWalkIdx = -1;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			if (db.clips[i].name == "M_Relaxed_Walk_Reface_Start_180_L_Rfoot") {
+				refaceWalkIdx = static_cast<int>(i);
+				break;
+			}
+		}
+		Check(refaceWalkIdx >= 0, "Found M_Relaxed_Walk_Reface_Start_180_L_Rfoot in holstered.mmdb");
+		if (refaceWalkIdx >= 0) {
+			auto makeWalkQuery = [&](float a_actualSpd, float a_smoothSpd, float a_omegaCw, int a_sustainedDir) {
+				QueryFeatures q{};
+				q.walkMode = true;
+				q.actualSpeedXY = a_actualSpd;
+				q.smoothedSpeedXY = a_smoothSpd;
+				q.desiredSpeedXY = 1.70f;
+				q.headingYawRateCw = a_omegaCw;
+				q.sustainedCurveDir = static_cast<std::int8_t>(a_sustainedDir);
+				for (int k = 0; k < 5; ++k) {
+					const float t = kTrajOffsetsSec[k];
+					const float ang = a_omegaCw * t;
+					q.trajDirXY[k][0] = std::sin(ang);
+					q.trajDirXY[k][1] = std::cos(ang);
+					q.trajPosXY[k][0] = a_smoothSpd * t * std::sin(ang * 0.5f);
+					q.trajPosXY[k][1] = a_smoothSpd * t * std::cos(ang * 0.5f);
+				}
+				return q;
+			};
+
+			// Frame 100 exact repro: exiting Reface_Start_180 at 1.05 m/s, straightened out (-0.20 rad/s),
+			// stale sustainedCurveDir = -1 -> must pick M_Relaxed_Walk_Loop_F (NEVER Walk_Arc!).
+			const auto qPostReface = makeWalkQuery(1.05f, 1.35f, -0.20f, -1);
+			const auto mPostReface = MotionMatcher::Search(db, qPostReface, refaceWalkIdx, 45u, true);
+			Check(!db.clips[mPostReface.clipIndex].isArcLoop,
+				"Exiting Walk_Reface_Start_180 into straight walk never flashes M_Neutral_Walk_Arc");
+
+			// Even at cruising walk speed (1.65 m/s), straightened yaw rate (-0.25 rad/s) blocks Walk_Arc.
+			const auto qCruiseStraight = makeWalkQuery(1.65f, 1.65f, -0.25f, -1);
+			const auto mCruiseStraight = MotionMatcher::Search(db, qCruiseStraight, -1, 0, true);
+			Check(!db.clips[mCruiseStraight.clipIndex].isArcLoop,
+				"Straightened cruising walk with lingering sustainedCurveDir stays in flat Walk_Loop_F");
+
+			// Genuine tight sustained walk curve at cruising speed (1.65 m/s, -1.45 rad/s) still permits Walk_Arc.
+			const auto qRealWalkCurve = makeWalkQuery(1.65f, 1.65f, -1.45f, -1);
+			const auto mRealWalkCurve = MotionMatcher::Search(db, qRealWalkCurve, -1, 0, true);
+			std::printf("  WalkArcGuard: postReface='%s', cruiseStraight='%s', realWalkCurve='%s'\n",
+				db.clips[mPostReface.clipIndex].name.c_str(),
+				db.clips[mCruiseStraight.clipIndex].name.c_str(),
+				db.clips[mRealWalkCurve.clipIndex].name.c_str());
+			Check(db.clips[mRealWalkCurve.clipIndex].isArcLoop && db.clips[mRealWalkCurve.clipIndex].arcDir < 0,
+				"Genuine tight sustained cruising walk curve still selects M_Neutral_Walk_Arc_*_L");
+		}
+	}
 }
 
 int main(int argc, char** argv)
@@ -4571,6 +4657,7 @@ int main(int argc, char** argv)
 	TestHolsteredMicroSteps();
 	TestDistanceMatchedStops();
 	TestFullBodyStopFluidity();
+	TestWalkStartAndArcFlashRegressions();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

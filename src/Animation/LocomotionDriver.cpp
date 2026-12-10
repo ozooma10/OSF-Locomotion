@@ -383,6 +383,7 @@ namespace OSF::Locomotion::Animation
 		float         prevGroundedSpeedXY = 0.0f;
 		float         smoothedForwardDecelMps2 = 0.0f;
 		bool          hasPrevGroundedSpeed = false;
+		float         combatCrouchLiftAlpha = 0.0f;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
 		bool          hasLastGroundNormal = false;
 		float         liveHeightScale = 1.0f;
@@ -1107,13 +1108,16 @@ namespace OSF::Locomotion::Animation
 				 (slopeState < 0 && rawSlopeRad > smoothedSlopeRad));
 			const float slopeHl = decayingOutOfSlope ? 0.26f : 0.16f;
 			smoothedSlopeRad += (rawSlopeRad - smoothedSlopeRad) * Math::ExpAlpha(a_dt, slopeHl);
+			// Require steeper real ramps/stairs (>= ~14.3 deg entry / <= ~8.6 deg exit) before switching
+			// into GASP's 30-deg baked Slope_up/down loops; gentler inclines stay upright in flat Walk/Run
+			// with native CastFootIKRay + BodyDynamics slope lean instead of high-knee marching.
 			if (slopeState == 0) {
-				if (smoothedSlopeRad >= 0.19f) slopeState = 1;
-				else if (smoothedSlopeRad <= -0.19f) slopeState = -1;
+				if (smoothedSlopeRad >= 0.25f) slopeState = 1;
+				else if (smoothedSlopeRad <= -0.25f) slopeState = -1;
 			} else if (slopeState > 0) {
-				if (smoothedSlopeRad <= 0.11f) slopeState = 0;
+				if (smoothedSlopeRad <= 0.15f) slopeState = 0;
 			} else {
-				if (smoothedSlopeRad >= -0.11f) slopeState = 0;
+				if (smoothedSlopeRad >= -0.15f) slopeState = 0;
 			}
 			return slopeState;
 		}
@@ -1244,6 +1248,7 @@ namespace OSF::Locomotion::Animation
 					footLock.Reset();
 					hasPrevGroundedSpeed = false;
 					smoothedForwardDecelMps2 = 0.0f;
+					combatCrouchLiftAlpha = 0.0f;
 					turnPhase.Reset();
 					idleBreak.Reset();
 					mode = DriveMode::kInactive;
@@ -1277,6 +1282,7 @@ namespace OSF::Locomotion::Animation
 				footLock.Reset();
 				hasPrevGroundedSpeed = false;
 				smoothedForwardDecelMps2 = 0.0f;
+				combatCrouchLiftAlpha = 0.0f;
 				turnPhase.Reset();
 				idleBreak.Reset();
 				currentClip = -1;
@@ -1847,6 +1853,13 @@ namespace OSF::Locomotion::Animation
 						const bool useDistMatchedStopEntry =
 							nextClip.isStop && !nextClip.isMicroStep && !hasMoveIntent &&
 							a_query.predictedStopDistM >= 0.0f && nextClip.stopZeroSpeedFrame > 0u;
+						const float entryDesYaw = hasMoveIntent
+							? Math::Wrap2Pi(a_ctx.cameraYawRad + std::atan2(a_ctx.input.moveX, a_ctx.input.moveY))
+							: a_preVisualHeading;
+						const float entryRemTurnCw = Math::WrapPi(entryDesYaw - a_preVisualHeading);
+						const bool entryIsRefacePivot =
+							nextClip.isStart && nextClip.turnDir != 0 &&
+							(std::abs(entryRemTurnCw) > 0.30f || (match.localFrame < 14u && a_query.actualSpeedXY >= 0.08f));
 						const float initRate = nextClip.isStandTurn
 							? std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f)
 							: ((nextClip.isTurn && nextClip.isTurn180)
@@ -1860,7 +1873,8 @@ namespace OSF::Locomotion::Animation
 									: Matching::MotionMatcher::ComputeGroundedPlayRate(
 										a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
 										a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
-										/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops)));
+										/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops,
+										entryIsRefacePivot)));
 						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -2128,10 +2142,15 @@ namespace OSF::Locomotion::Animation
 						a_query.predictedStopTimeSec).playRate;
 					slotSmoothHalfLife = 0.045f;
 				} else {
+					const float slotF = slots[slotIdx].localTimeSec * sc.fps;
+					const bool slotIsRefacePivot =
+						sc.isStart && sc.turnDir != 0 &&
+						(std::abs(remDesiredTurnCw) > 0.30f || (slotF < 14.0f && a_query.actualSpeedXY >= 0.08f));
 					slotTargetRate = Matching::MotionMatcher::ComputeGroundedPlayRate(
 						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,
 						a_combatMode, sc.isStart, sc.isLoop, hasMoveInput, velDotDesired,
-						isFadingOut, sc.isStop || sc.isMicroStep, a_query.crispStops);
+						isFadingOut, sc.isStop || sc.isMicroStep, a_query.crispStops,
+						slotIsRefacePivot);
 					if (isFadingOut && slotTargetRate < slots[slotIdx].playRate) {
 						slotSmoothHalfLife = 0.035f;
 					}
@@ -2894,6 +2913,7 @@ namespace OSF::Locomotion::Animation
 				}
 				ikCfg.slopeClipWeight = slopeClipWeight;
 				ikCfg.isSlopeClip = false;
+				ikCfg.isCrouching = a_ctx.isSneaking;
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
 				// Always guard against ankle floor penetration relative to live terrainZ (minFloorZ + terrainZ),
 				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps!
@@ -2944,6 +2964,26 @@ namespace OSF::Locomotion::Animation
 					ikCfg.lockStrength = blendGate * highSpeedGate * lowSpeedGate;
 				} else if ((activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
+				}
+
+				// In Combat Lower-Body crouch, GASP's M_Neutral_Crouch_Idle_Loop kneels deeply at COM.z = 0.55 m
+				// while Starfield's native weapon-drawn crouched upper body (and GASP Crouch_Loop_*) sit at
+				// ~0.78..0.82 m. Smoothly lift COM.z to match Starfield's live crouched COM height and re-solve
+				// both legs to their exact floor-planted ankles (eliminates double-crouch & 23 cm vertical bob).
+				const float wantCombatCrouchLift = (a_lowerBodyOnly && a_ctx.isSneaking) ? 1.0f : 0.0f;
+				if (a_sampled.entering) {
+					combatCrouchLiftAlpha = wantCombatCrouchLift;
+				} else {
+					combatCrouchLiftAlpha += (wantCombatCrouchLift - combatCrouchLiftAlpha) * Math::ExpAlpha(a_dt, 0.045f);
+					if (combatCrouchLiftAlpha < 1e-3f && wantCombatCrouchLift == 0.0f) {
+						combatCrouchLiftAlpha = 0.0f;
+					}
+				}
+				if (combatCrouchLiftAlpha > 1e-3f && a_ctx.isSneaking && a_localBuf &&
+				    binding.comRig < binding.rigBoneCount) {
+					const float liveComZ = a_localBuf[static_cast<std::size_t>(binding.comRig) * 16u + 14u];
+					(void)ApplyCombatCrouchComHeightLift(
+						displayedPose, leftLegChain, rightLegChain, liveComZ, combatCrouchLiftAlpha);
 				}
 
 				const LegFkSnapshot preL = ComputeLegFk(displayedPose, leftLegChain);
@@ -3439,6 +3479,7 @@ namespace OSF::Locomotion::Animation
 		_impl->footLock.Reset();
 		_impl->hasPrevGroundedSpeed = false;
 		_impl->smoothedForwardDecelMps2 = 0.0f;
+		_impl->combatCrouchLiftAlpha = 0.0f;
 		_impl->footstepCtrl.Reset();
 		_impl->holsteredBank.airborne.Configure(hDb);
 		_impl->turnPhase.Reset();
@@ -3618,6 +3659,7 @@ namespace OSF::Locomotion::Animation
 		_impl->footLock.Reset();
 		_impl->hasPrevGroundedSpeed = false;
 		_impl->smoothedForwardDecelMps2 = 0.0f;
+		_impl->combatCrouchLiftAlpha = 0.0f;
 		_impl->footstepCtrl.Reset();
 		_impl->holsteredBank.airborne.Reset();
 		_impl->combatBank.airborne.Reset();
