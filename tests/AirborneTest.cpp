@@ -1280,6 +1280,220 @@ namespace
 		}
 	}
 
+	void TestPostParkourFallLoopNoMidAirStepOffBounce(const MotionDatabase& a_db)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Post-Parkour release (enteringFromYield=true, js=2) with a transient kinematic arrest
+		//    while iSyncJumpState==2 STILL active (repro of 19:32:42.357..493):
+		//    Must stay smoothly in kFallLoop (NEVER bounce FALL_LOOP -> kGrounded -> STEP_OFF), then land cleanly.
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 2.00f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			// Frame 0: Parkour lease just released mid-air
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+			in.actualSpeedXY = 3.6f; in.hasMoveIntent = true;
+			in.enteringFromYield = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 2;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			in.hasGroundDistance = true; in.groundDistanceM = 0.18f;
+			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			Check(st.phase == AirbornePhase::kFallLoop && st.switchedClip,
+				"Post-Parkour aerial release enters kFallLoop");
+			curClip = st.clipIndex; curTime = st.entryTimeSec;
+
+			bool sawStepOff = false;
+			bool sawPrematureGrounded = false;
+			bool landedCleanly = false;
+			// Frames 1..11 (~183 ms): dip briefly to -1.9 m/s then arrest to -0.1 m/s near vault rail while js stays 2
+			for (int i = 1; i <= 11; ++i) {
+				t += dt;
+				const float vzStep = (i <= 9) ? -1.95f : -0.10f;
+				z += vzStep * dt;
+				curTime += dt;
+				in.nowSec = t; in.capsuleZ = z;
+				in.enteringFromYield = false;
+				in.syncJumpState = 2;
+				in.groundDistanceM = 0.12f;
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.phase == AirbornePhase::kStepOff) sawStepOff = true;
+				if (st.phase == AirbornePhase::kGrounded) sawPrematureGrounded = true;
+			}
+			// Continue falling 1.15m to ground impact -> must transition directly FALL_LOOP -> LANDING!
+			float vz = -0.35f;
+			for (int i = 0; i < 40; ++i) {
+				t += dt;
+				vz -= 14.0f * dt;
+				z += vz * dt;
+				curTime += dt;
+				const bool touched = (z <= 0.55f);
+				if (touched) { z = 0.55f; }
+				in.nowSec = t; in.capsuleZ = z;
+				in.syncJumpState = touched ? 0 : 2;
+				in.groundDistanceM = std::max(0.0f, z - 0.55f);
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.phase == AirbornePhase::kStepOff) sawStepOff = true;
+				if (touched && st.phase == AirbornePhase::kLanding && st.justTouchedDown) {
+					landedCleanly = true;
+					break;
+				}
+			}
+			Check(!sawPrematureGrounded && !sawStepOff,
+				"Post-Parkour FALL_LOOP with transient kinematic arrest while js==2 never bounces to kGrounded/kStepOff");
+			Check(landedCleanly,
+				"Post-Parkour FALL_LOOP proceeds cleanly to kLanding at actual floor touchdown");
+		}
+
+		// 2. Post-Parkour FALL_LOOP with a 1-frame vault-lip js:2->0->2 flicker at 120ms:
+		//    Must hold kFallLoop across the 1-frame flicker (zero STEP_OFF bounce) and land cleanly.
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 2.00f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+			in.actualSpeedXY = 3.8f; in.hasMoveIntent = true;
+			in.enteringFromYield = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 2;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			curClip = st.clipIndex; curTime = st.entryTimeSec;
+
+			bool sawStepOff = false;
+			for (int i = 1; i <= 14; ++i) {
+				t += dt;
+				z -= 0.55f * dt;
+				curTime += dt;
+				in.nowSec = t; in.capsuleZ = z;
+				in.enteringFromYield = false;
+				// 1-frame rail-lip skim at i == 8 (~133 ms)
+				in.syncJumpState = (i == 8) ? 0 : 2;
+				in.isLandingGraph = (i >= 8);
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.phase == AirbornePhase::kStepOff) sawStepOff = true;
+			}
+			Check(!sawStepOff && st.phase == AirbornePhase::kFallLoop,
+				"Post-Parkour FALL_LOOP ignores 1-frame js:2->0->2 vault-lip flicker without bouncing to STEP_OFF");
+		}
+
+		// 3. Post-Parkour FALL_LOOP landing solidly ON a roof (js:2->0 and stays 0, drop < 0.45m, moving):
+		//    Must confirm grounded within ~4 frames and flow to kGrounded without a 0.40s landing squat.
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 2.00f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+			in.actualSpeedXY = 3.4f; in.hasMoveIntent = true;
+			in.enteringFromYield = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 2;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			curClip = st.clipIndex; curTime = st.entryTimeSec;
+
+			for (int i = 1; i <= 7; ++i) {
+				t += dt; z -= 0.4f * dt; curTime += dt;
+				in.nowSec = t; in.capsuleZ = z; in.enteringFromYield = false; in.syncJumpState = 2;
+				st = ctrl.Update(a_db, in, curClip, curTime);
+			}
+			bool exitedToGrounded = false;
+			bool enteredLandingSquat = false;
+			for (int i = 0; i < 6; ++i) {
+				t += dt; curTime += dt;
+				in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 0;
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.phase == AirbornePhase::kLanding) enteredLandingSquat = true;
+				if (st.phase == AirbornePhase::kGrounded && st.justFinishedLanding) {
+					exitedToGrounded = true;
+					break;
+				}
+			}
+			Check(exitedToGrounded && !enteredLandingSquat,
+				"Post-Parkour FALL_LOOP landing solidly on a roof flows cleanly to kGrounded without landing squat");
+		}
+
+		// 4. Stale iSyncJumpState==2 past 120ms while standing/running on flat ground during kLanding
+		//    must NOT bounce LANDING -> STEP_OFF, while genuinely falling off a second ledge DOES.
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 2.0f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+			in.actualSpeedXY = 4.0f; in.hasMoveIntent = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 2;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			in.hasGroundDistance = true; in.groundDistanceM = 2.0f;
+			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			curClip = st.clipIndex; curTime = st.entryTimeSec;
+
+			float vz = -5.5f;
+			for (int i = 0; i < 40; ++i) {
+				t += dt; z = std::max(0.0f, z + vz * dt); curTime += dt;
+				in.nowSec = t; in.capsuleZ = z;
+				in.syncJumpState = 2;  // deliberately stale!
+				in.groundDistanceM = z;
+				in.groundPenetrationM = (z <= 0.0f) ? 0.02f : 0.0f;
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.phase == AirbornePhase::kLanding) break;
+			}
+			Check(st.phase == AirbornePhase::kLanding, "Entered kLanding via floorContactImpact while js==2");
+
+			bool bouncedOnFlatGround = false;
+			for (int i = 0; i < 12; ++i) {
+				t += dt; curTime += dt;
+				in.nowSec = t; in.capsuleZ = 0.0f;
+				in.syncJumpState = 2;  // STILL stale for 200 ms on flat ground!
+				in.groundDistanceM = 0.02f;
+				in.groundPenetrationM = 0.0f;
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.phase == AirbornePhase::kStepOff || st.phase == AirbornePhase::kFallLoop) {
+					bouncedOnFlatGround = true;
+				}
+			}
+			Check(!bouncedOnFlatGround && st.phase == AirbornePhase::kLanding,
+				"Stale js==2 on flat ground past 120ms during kLanding never bounces into STEP_OFF");
+
+			// Now genuinely run off a second ledge (groundDistanceM=1.2m, vz=-2.5 m/s) -> must enter kStepOff!
+			bool enteredSecondLedge = false;
+			for (int i = 0; i < 5; ++i) {
+				t += dt; z -= 2.5f * dt; curTime += dt;
+				in.nowSec = t; in.capsuleZ = z;
+				in.syncJumpState = 2;
+				in.groundDistanceM = 1.2f;
+				st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.phase == AirbornePhase::kStepOff) {
+					enteredSecondLedge = true;
+					break;
+				}
+			}
+			Check(enteredSecondLedge,
+				"Genuine second-ledge drop mid-landing (groundDist=1.2m, vz=-2.5) still transitions to kStepOff");
+		}
+	}
+
 	void TestCombatJumpStartAndLandingEntryFrames()
 	{
 		MotionDatabase combatDb;
@@ -1409,6 +1623,7 @@ int main()
 	TestLandingFootstepGraceWindow();
 	TestPostBoostAndGravDashTouchdownHandoff(db);
 	TestLowDropCurbStepOffAndSmoothTouchdown(db);
+	TestPostParkourFallLoopNoMidAirStepOffBounce(db);
 	TestCombatJumpStartAndLandingEntryFrames();
 
 	if (g_failures > 0) {

@@ -319,6 +319,8 @@ namespace OSF::Locomotion::Animation
 			_landingTimeSec = 0.0f;
 			_landingIsHeavy = false;
 			_lowStepOffLand = false;
+			_fallLoopGroundConfirmSec = 0.0f;
+			_lastFallLoopFastExitSec = -10.0;
 			_landingGait = 0;
 			_peakZ = 0.0f;
 			_minVz = 0.0f;
@@ -351,6 +353,8 @@ namespace OSF::Locomotion::Animation
 			_landingTimeSec = 0.0f;
 			_landingIsHeavy = false;
 			_lowStepOffLand = false;
+			_fallLoopGroundConfirmSec = 0.0f;
+			_lastFallLoopFastExitSec = -10.0;
 			_reachedApex = false;
 			_minVz = 0.0f;
 			if (!a_preserveYieldedKinematics) {
@@ -557,6 +561,7 @@ namespace OSF::Locomotion::Animation
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
 				_lowStepOffLand = false;
+				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = a_in.capsuleZ;
 				_minVz = std::min(0.0f, _smoothedVz);
 				_reachedApex = false;
@@ -574,6 +579,7 @@ namespace OSF::Locomotion::Animation
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
 				_lowStepOffLand = false;
+				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = fromAerialYield ? std::max(_yieldedPeakZ, a_in.capsuleZ) : a_in.capsuleZ;
 				_minVz = fromAerialYield ? std::min(_yieldedMinVz, _smoothedVz) : std::min(0.0f, _smoothedVz);
 				_wasYieldedAirborne = false;
@@ -668,7 +674,11 @@ namespace OSF::Locomotion::Animation
 					_wasYieldedAirborne = false;
 					enterJumpStart();
 				} else if (nativeJumpFall || safeSustainedFall) {
-					enterStepOffOrFall(/*a_forceFallLoop=*/false);
+					const bool recentFallLoopExit =
+						(_lastFallLoopFastExitSec > -1.0) &&
+						((a_in.nowSec - _lastFallLoopFastExitSec) >= 0.0) &&
+						((a_in.nowSec - _lastFallLoopFastExitSec) < 0.18);
+					enterStepOffOrFall(/*a_forceFallLoop=*/recentFallLoopExit);
 				} else if (_wasYieldedAirborne) {
 					const float yieldDropM = std::max(0.0f, _yieldedPeakZ - a_in.capsuleZ);
 					const float yieldImpactSpd = std::max(-_yieldedMinVz, -_smoothedVz);
@@ -728,15 +738,43 @@ namespace OSF::Locomotion::Animation
 						 (_phase == AirbornePhase::kFallLoop && _airTimeSec < 0.45f)) &&
 						(dropM < a_cfg.lowStepOffMaxDropM) &&
 						(impactSpd < a_cfg.lowStepOffMaxImpactSpeedMps);
-					if (isLowCurbStepOff && (a_in.hasMoveIntent || a_in.actualSpeedXY >= 0.65f)) {
-						// Moving low-drop curb step-off: flow straight back into grounded locomotion
-						// without a 0.40s landing squat (PelvisDynamics still absorbs the gentle dip).
-						_phase = AirbornePhase::kGrounded;
-						_activeClip = -1;
-						_lowStepOffLand = false;
-						out.justTouchedDown = true;
-						out.justFinishedLanding = true;
+					const bool wantsFastGroundedExit =
+						isLowCurbStepOff && (a_in.hasMoveIntent || a_in.actualSpeedXY >= 0.65f);
+					if (wantsFastGroundedExit) {
+						if (nativeTouchdown && !nativeJumpFall) {
+							// For kFallLoop (e.g. post-Parkour aerial release), require ~2-3 consecutive
+							// grounded frames (35 ms) so a 1-frame vault-lip js:2->0->2 skim never bounces
+							// FALL_LOOP -> kGrounded -> STEP_OFF mid-air.
+							const bool confirmReady =
+								(_phase != AirbornePhase::kFallLoop) ||
+								(_fallLoopGroundConfirmSec >= 0.035f);
+							if (confirmReady) {
+								if (_phase == AirbornePhase::kFallLoop) {
+									_lastFallLoopFastExitSec = a_in.nowSec;
+								}
+								// Moving low-drop curb step-off: flow straight back into grounded locomotion
+								// without a 0.40s landing squat (PelvisDynamics still absorbs the gentle dip).
+								_phase = AirbornePhase::kGrounded;
+								_activeClip = -1;
+								_lowStepOffLand = false;
+								_fallLoopGroundConfirmSec = 0.0f;
+								out.justTouchedDown = true;
+								out.justFinishedLanding = true;
+							} else {
+								_fallLoopGroundConfirmSec += dt;
+								out.clipIndex = _fallLoopClip;
+								out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+							}
+						} else {
+							// Transient kinematic arrest while Starfield's authoritative iSyncJumpState==2
+							// is still active: keep the current airborne clip instead of dropping to
+							// kGrounded and immediately re-entering kStepOff on the very next frame.
+							_fallLoopGroundConfirmSec = 0.0f;
+							out.clipIndex = (_phase == AirbornePhase::kFallLoop) ? _fallLoopClip : _activeClip;
+							out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+						}
 					} else {
+						_fallLoopGroundConfirmSec = 0.0f;
 						enterLanding(/*a_predictivePreLand=*/false, isLowCurbStepOff);
 					}
 				} else if (a_cfg.enablePredictivePreLand &&
@@ -746,8 +784,10 @@ namespace OSF::Locomotion::Animation
 				           a_in.groundDistanceM > 0.04f &&
 				           a_in.groundDistanceM <= a_cfg.preLandMaxDistM &&
 				           (a_in.groundDistanceM / std::max(0.5f, -_smoothedVz)) <= a_cfg.preLandMaxTtiSec) {
+					_fallLoopGroundConfirmSec = 0.0f;
 					enterLanding(/*a_predictivePreLand=*/true);
 				} else if (_phase != AirbornePhase::kFallLoop) {
+					_fallLoopGroundConfirmSec = 0.0f;
 					const float rem = currentClipRemainingSec();
 					// GASP Jump_F_Start_* clips include ~2.0-2.2s of smooth launch -> apex -> fall, so keep
 					// normal 1G jumps (~1.15s) in one continuous unbroken clip without splicing a brief FallLoop!
@@ -764,6 +804,7 @@ namespace OSF::Locomotion::Animation
 							: ComputeAirPlayRate(_effectiveGravityG);
 					}
 				} else {
+					_fallLoopGroundConfirmSec = 0.0f;
 					out.clipIndex = _fallLoopClip;
 					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 				}
@@ -801,8 +842,16 @@ namespace OSF::Locomotion::Animation
 					enterJumpStart();
 					break;
 				}
-				// Fell off another ledge mid-landing!
-				if ((nativeJumpFall || safeSustainedFall) && _landingTimeSec >= 0.12f) {
+				// Fell off another ledge mid-landing! Require genuine downward motion or ground
+				// clearance when terrain probe is available so a stale iSyncJumpState==2 after
+				// kinematicTouchdown on flat ground never bounces LANDING -> STEP_OFF.
+				const bool genuinelyFallingFromLanding =
+					safeSustainedFall ||
+					(nativeJumpFall &&
+					 (_smoothedVz < -1.0f ||
+					  !a_in.hasGroundDistance ||
+					  a_in.groundDistanceM > 0.30f));
+				if (genuinelyFallingFromLanding && _landingTimeSec >= 0.12f) {
 					enterStepOffOrFall(/*a_forceFallLoop=*/false);
 					break;
 				}
@@ -1036,6 +1085,8 @@ namespace OSF::Locomotion::Animation
 		float                   _landingTimeSec = 0.0f;
 		bool                    _landingIsHeavy = false;
 		bool                    _lowStepOffLand = false;
+		float                   _fallLoopGroundConfirmSec = 0.0f;
+		double                  _lastFallLoopFastExitSec = -10.0;
 		std::uint8_t            _landingGait = 0;
 		float                   _peakZ = 0.0f;
 		float                   _minVz = 0.0f;
