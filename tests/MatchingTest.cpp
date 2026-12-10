@@ -4639,6 +4639,48 @@ namespace
 			Check(db.clips[mRealWalkCurve.clipIndex].isArcLoop && db.clips[mRealWalkCurve.clipIndex].arcDir < 0,
 				"Genuine tight sustained cruising walk curve still selects M_Neutral_Walk_Arc_*_L");
 		}
+
+		// 3. Wall-blocked post-apex Turn_180 (repro of 065521.csv f=132..151):
+		//    When pinned at 0.01 m/s against a cliff/wall well past apex, TurnPhaseMatcher relaxes
+		//    minRate down from 0.90x so feet don't churn full-speed in place, and IsTurn180Cancelled unlocks.
+		int runTurn180Idx = -1;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			if (db.clips[i].name == "M_Relaxed_Run_Turn_R_180_Lfoot") {
+				runTurn180Idx = static_cast<int>(i);
+				break;
+			}
+		}
+		Check(runTurn180Idx >= 0, "Found M_Relaxed_Run_Turn_R_180_Lfoot for wall-block test");
+		if (runTurn180Idx >= 0) {
+			const auto& turnClip = db.clips[static_cast<std::size_t>(runTurn180Idx)];
+			TurnPhaseMatcher tpm;
+			TurnPhaseMatcher::Config cfg{};
+			cfg.baseRate = 1.0f;
+			cfg.minRate = 0.90f;
+			cfg.maxRate = 1.30f;
+			const float postApexT = static_cast<float>(turnClip.apexFrame + 8u) / turnClip.fps;
+			const auto outBlocked = tpm.Update(db, runTurn180Idx, turnClip, postApexT, 54u, 0.02f, 1.0f, 0.1f, 1.0f / 60.0f, cfg);
+			const auto outNormal = tpm.Update(db, runTurn180Idx, turnClip, postApexT, 54u, 2.50f, 1.0f, 0.1f, 1.0f / 60.0f, cfg);
+
+			QueryFeatures qBlocked{};
+			qBlocked.desiredSpeedXY = 4.25f;
+			qBlocked.actualSpeedXY = 0.02f;
+			qBlocked.smoothedSpeedXY = 0.08f;
+			qBlocked.inReversal = false;
+			qBlocked.trajPosXY[2][1] = 0.50f;
+			auto qNormal = qBlocked;
+			qNormal.actualSpeedXY = 2.00f;
+			qNormal.smoothedSpeedXY = 2.00f;
+			const std::uint32_t checkF = turnClip.apexFrame + 10u;
+			const bool cancelBlocked = MotionMatcher::IsTurn180Cancelled(turnClip, qBlocked, checkF);
+			const bool cancelNormal = MotionMatcher::IsTurn180Cancelled(turnClip, qNormal, checkF);
+			std::printf("  Turn180WallBlock: rate(blocked=%.2fx, normal=%.2fx) cancel(blocked=%d, normal=%d)\n",
+				outBlocked.playRate, outNormal.playRate, cancelBlocked ? 1 : 0, cancelNormal ? 1 : 0);
+			Check(outBlocked.playRate <= 0.45f && outNormal.playRate >= 0.90f,
+				"Wall-blocked post-apex Turn_180 slows cleanly (<= 0.45x) while normal push-off stays >= 0.90x");
+			Check(cancelBlocked && !cancelNormal,
+				"Sustained post-apex wall-block unlocks Turn_180 without cancelling unobstructed pivots");
+		}
 	}
 }
 

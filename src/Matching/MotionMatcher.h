@@ -369,6 +369,12 @@ namespace OSF::Locomotion::Matching
 				if (!a_q.inReversal && a_q.trajPosXY[2][1] < -0.10f) {
 					return true;
 				}
+				// Sustained post-apex wall-block: clip is well past apex trying to sprint away,
+				// yet capsule is pinned against a wall/cliff (< 0.20 m/s smoothed, < 0.10 m/s actual).
+				if (!a_q.inReversal && a_curFrame >= postApexStart + 5u &&
+				    a_q.smoothedSpeedXY < 0.20f && a_q.actualSpeedXY < 0.10f) {
+					return true;
+				}
 			} else if (a_curFrame < a_clip.apexFrame) {
 				if (!a_q.inReversal && a_q.actualSpeedXY > 0.75f && a_q.turnAngleRad < 0.70f) {
 					return true;

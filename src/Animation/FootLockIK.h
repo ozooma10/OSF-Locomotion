@@ -419,6 +419,9 @@ namespace OSF::Locomotion::Animation
 			float maxPelvisDropM = 0.035f;       // subtle flat-ground pelvis dip so locked stance legs keep a soft athletic bend
 			float maxTerrainPelvisDropM = 0.24f; // pelvis drop budget for stairs, curbs, and uneven terrain (anatomical flexion-guarded)
 			float maxTerrainFootOffsetM = 0.42f; // clamp single-foot terrain ray offset so cliff edges never stretch legs
+			float maxWalkableDropOffM = 0.28f;   // downward ray depth beyond a normal stair/curb riser begins fading as a cliff overhang
+			float cliffDropOffFadeEndM = 0.44f;  // ray deeper than this beneath capsule fades smoothly to 0 (no cliff-edge squat or ray-miss snap!)
+			float rapidDescentBlend = 0.0f;      // [0..1] when capsule slides rapidly down a steep edge (attenuates downward terrain plunge)
 			float maxAnkleTiltRad = 0.56f;       // ~32 deg max ankle pitch/roll alignment to terrain surface normal
 			float minStrideScale = 0.35f;        // compress horizontal stride smoothly when actualSpeed << clipSpeed (UE5 StrideWarping)
 			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
@@ -487,6 +490,13 @@ namespace OSF::Locomotion::Animation
 			for (auto& f : _feet) {
 				f.awaitingLift = false;
 			}
+		}
+
+		// Current smoothed local terrain Z offset for foot 0 (left) or 1 (right), used to start
+		// downward terrain rays above ledges the foot is already standing on (prevents hollow-mesh back-face clipping).
+		[[nodiscard]] float FootTerrainZ(std::size_t a_idx) const noexcept
+		{
+			return (a_idx < 2u) ? _feet[a_idx].terrainZ : 0.0f;
 		}
 
 		// Smoothly releases active world foot pins, pelvis drop, and terrain offsets when launching
@@ -723,15 +733,40 @@ namespace OSF::Locomotion::Animation
 			const LegFkSnapshot fkR = a_preFkR ? *a_preFkR : ComputeLegFk(a_ioPose, a_right);
 
 			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
+			const float rapidDesc = std::clamp(a_cfg.rapidDescentBlend, 0.0f, 1.0f);
 			auto updateTerrain = [&](std::size_t a_idx, const TerrainFootSample& a_sample) noexcept {
 				auto& st = _feet[a_idx];
 				const float nAlpha = Math::ExpAlpha(dt, 0.045f);
-				const float targetZ = a_sample.valid
-					? std::clamp(a_sample.groundLocalZ, -a_cfg.maxTerrainFootOffsetM, a_cfg.maxTerrainFootOffsetM)
-					: 0.0f;
+				float targetZ = 0.0f;
+				float cliffSupport = 1.0f;
+				if (a_sample.valid) {
+					const float rawZ = a_sample.groundLocalZ;
+					if (rawZ < -a_cfg.maxWalkableDropOffM) {
+						// Foot overhanging a cliff/dropoff deeper than a walkable stair/curb (> 28 cm):
+						// smoothly fade downward pull & normal tilt toward neutral before the ray misses at -0.65 m
+						// so edges never crush the pelvis to 0.60 m, drag feet below the capsule, or snap on ray miss!
+						cliffSupport = 1.0f - Math::Smoothstep(a_cfg.maxWalkableDropOffM, a_cfg.cliffDropOffFadeEndM, -rawZ);
+						targetZ = std::max(rawZ, -a_cfg.maxWalkableDropOffM) * cliffSupport;
+					} else {
+						targetZ = std::clamp(rawZ, -a_cfg.maxTerrainFootOffsetM, a_cfg.maxTerrainFootOffsetM);
+					}
+					// While the capsule itself is actively sliding/dropping down a steep edge (vz < -1.6 m/s),
+					// attenuate negative (downward) terrain pull so the leading foot never dives beneath the
+					// descending capsule, while keeping positive (uphill ledge-clearance) hits fully active!
+					if (targetZ < 0.0f && rapidDesc > 1e-3f) {
+						targetZ *= (1.0f - 0.85f * rapidDesc);
+					}
+				}
 				RigMath::Vec3 targetN{ 0.0f, 0.0f, 1.0f };
 				if (a_sample.valid && a_sample.normalLocal.IsFinite() && a_sample.normalLocal.z > 0.45f) {
 					targetN = ik_detail::Normalize(a_sample.normalLocal, { 0.0f, 0.0f, 1.0f });
+					if (cliffSupport < 0.999f) {
+						targetN = ik_detail::Normalize({
+							targetN.x * cliffSupport,
+							targetN.y * cliffSupport,
+							1.0f + (targetN.z - 1.0f) * cliffSupport,
+						}, { 0.0f, 0.0f, 1.0f });
+					}
 					// Clamp surface normal tilt to maxAnkleTiltRad (~32 deg) so ankles stay anatomical.
 					const float cosMax = std::cos(a_cfg.maxAnkleTiltRad);
 					if (targetN.z < cosMax) {
@@ -1169,12 +1204,16 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 			}
+			// Never stack redundant step-strike or braking PelvisDynamics dips on top of an already-deep
+			// terrain pelvis drop (e.g. stairs or steep cliff lip where _pelvisDrop is 12..24 cm).
+			const float terrainDynRoom = 1.0f - Math::Smoothstep(0.06f, 0.18f, _pelvisDrop);
 			if (stepStruck &&
 			    !a_dyn.justTouchedDown &&
 			    !a_dyn.isLandingPose &&
 			    !(a_dyn.isStopping && !a_dyn.inReversalBrake) &&
 			    _stepStrikeGraceSec <= 0.0f &&
 			    !a_dyn.isCrouching &&
+			    terrainDynRoom > 0.05f &&
 			    a_actualSpeedMps >= 0.85f) {
 				const float spdNorm = Math::Smoothstep(0.85f, 6.2f, a_actualSpeedMps);
 				const float stepGrav = std::clamp(std::pow(g, 0.72f), 0.22f, 1.85f);
@@ -1183,7 +1222,7 @@ namespace OSF::Locomotion::Animation
 				const float depthAtten = std::clamp(1.0f + _dynPelvisZ / 0.045f, 0.0f, 1.0f);
 				const float stepCap = std::min(0.032f, 0.022f * std::max(1.0f, dynScale));
 				const float stepDip = Math::SoftClamp(
-					(0.0022f + 0.0095f * spdNorm) * stepGrav * suitScale * combatAtten * depthAtten * dynScale,
+					(0.0022f + 0.0095f * spdNorm) * stepGrav * suitScale * combatAtten * depthAtten * terrainDynRoom * dynScale,
 					stepCap);
 				if (stepDip > 0.0005f) {
 					const float stepHl = std::max(0.055f, baseSpringHl * 0.75f);
@@ -1197,7 +1236,7 @@ namespace OSF::Locomotion::Animation
 			//    procedural braking drop during straight stops to avoid stacking a redundant -22 mm sag-and-bounce
 			//    on top of Walk_Stop / Run_Stop / Sprint_Stop (keep full drop on 180-deg reversal pivots).
 			float eqZ = 0.0f;
-			if (!a_dyn.isLandingPose &&
+			if (!a_dyn.isLandingPose && terrainDynRoom > 0.05f &&
 			    (a_dyn.inReversalBrake || a_dyn.isStopping || a_dyn.forwardDecelMps2 > 4.0f)) {
 				const float decel = std::isfinite(a_dyn.forwardDecelMps2) ? std::max(0.0f, a_dyn.forwardDecelMps2) : 0.0f;
 				const float decelExcess = std::max(0.0f, decel - 3.5f);
@@ -1205,7 +1244,7 @@ namespace OSF::Locomotion::Animation
 					const float stopAtten = (a_dyn.isStopping && !a_dyn.inReversalBrake) ? 0.20f : 1.0f;
 					const float rawBrakeDip = Math::SoftClamp(decelExcess * 0.0027f * stopAtten, 0.032f);
 					const float brakeCap = std::min(0.060f, 0.040f * std::max(1.0f, dynScale));
-					eqZ = -Math::SoftClamp(rawBrakeDip * gravWeight * suitScale * stanceScale * dynScale, brakeCap);
+					eqZ = -Math::SoftClamp(rawBrakeDip * gravWeight * suitScale * stanceScale * terrainDynRoom * dynScale, brakeCap);
 				}
 			}
 

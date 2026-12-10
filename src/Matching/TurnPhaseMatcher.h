@@ -235,7 +235,15 @@ namespace OSF::Locomotion::Matching
 			const float baseRate = std::isfinite(a_cfg.baseRate) ? std::clamp(a_cfg.baseRate, 0.50f, 2.00f) : 1.0f;
 			const float matched = MatchedTimeSec(a_db, a_clip, _apexFrame, a_exitFrame, a_capMocapSpeed / baseRate, _postApex);
 			const float err = matched - a_timeSec;
-			out.playRate = std::clamp(baseRate + err / std::max(0.02f, a_cfg.catchUpTauSec), a_cfg.minRate, a_cfg.maxRate);
+			// If post-apex push-off is wall-blocked (clip well past apex trying to accelerate out, yet
+			// capsule stays pinned < 0.45 m/s against a cliff/wall), relax minRate smoothly down to 0.35x
+			// so Turn_180 never churns full-speed strides in place at 0.90x against solid geometry!
+			float effMinRate = a_cfg.minRate;
+			if (_postApex && curFrame >= static_cast<float>(_apexFrame) + 5.0f && a_capMocapSpeed < 0.45f) {
+				const float blockT = 1.0f - Math::Smoothstep(0.10f, 0.45f, a_capMocapSpeed);
+				effMinRate = std::min(effMinRate, a_cfg.minRate + (0.35f - a_cfg.minRate) * blockT);
+			}
+			out.playRate = std::clamp(baseRate + err / std::max(0.02f, a_cfg.catchUpTauSec), effMinRate, a_cfg.maxRate);
 			out.postApex = _postApex;
 			return out;
 		}

@@ -2914,6 +2914,7 @@ namespace OSF::Locomotion::Animation
 				ikCfg.slopeClipWeight = slopeClipWeight;
 				ikCfg.isSlopeClip = false;
 				ikCfg.isCrouching = a_ctx.isSneaking;
+				ikCfg.rapidDescentBlend = Math::Smoothstep(1.6f, 3.6f, -a_airStep.verticalVelMps);
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
 				// Always guard against ankle floor penetration relative to live terrainZ (minFloorZ + terrainZ),
 				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps!
@@ -2996,8 +2997,17 @@ namespace OSF::Locomotion::Animation
 						const RigMath::Vec3 footWR = RigMath::TransformPoint(a_ctx.preRoot, preR.footPos);
 						const RigMath::Vec3 probeL{ footWL.x, footWL.y, a_ctx.preRoot.pos.z };
 						const RigMath::Vec3 probeR{ footWR.x, footWR.y, a_ctx.preRoot.pos.z };
-						const TerrainProbeHit hitL = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeL);
-						const TerrainProbeHit hitR = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeR);
+						// Start each foot ray high enough above any ledge/cliff edge the foot is already perched on
+						// so hollow/single-sided ramp & cliff meshes don't back-face miss when the capsule slides
+						// down an edge, while keeping flat-ground rayUp at 0.50 m (won't snap onto 0.78 m tables).
+						const float rayUpL = std::clamp(
+							std::max({ 0.50f, preL.footPos.z + 0.28f, footLock.FootTerrainZ(0) + 0.45f }),
+							0.50f, 0.92f);
+						const float rayUpR = std::clamp(
+							std::max({ 0.50f, preR.footPos.z + 0.28f, footLock.FootTerrainZ(1) + 0.45f }),
+							0.50f, 0.92f);
+						const TerrainProbeHit hitL = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeL, rayUpL);
+						const TerrainProbeHit hitR = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeR, rayUpR);
 
 						// On steep uphill staircases with open/floating treads, a trailing-foot ray passing
 						// through the air gap between risers can hit the floor 40+ cm beneath the stairs;

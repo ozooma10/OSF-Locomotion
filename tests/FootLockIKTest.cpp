@@ -3250,6 +3250,116 @@ namespace
 			Check(mildMaxToeDeg <= 36.5f && stairMaxToeDeg <= 36.5f,
 				"Slope/stair toe dorsiflexion stays <= 36.5 deg (never slams to legacy 45.8 deg curl)");
 		}
+
+		// 4. Cliff/dropoff edge overhang & rapid-descent protection (repro of 065521.csv f=92..112):
+		//    - One foot hanging over a -0.55 m cliff dropoff must fade smoothly toward neutral instead of
+		//      pulling the foot to -0.17 m, collapsing hips to 0.60 m, or snapping on ray miss.
+		//    - Rapid edge descent (rapidDescentBlend = 1.0) keeps uphill ledge-lip clearance active while
+		//      blocking downward plunge beneath the descending capsule and PelvisDynamics double-stacking.
+		{
+			int standIdleIdx = -1;
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				if (db.clips[i].gait == ClipGait::kIdle && !db.clips[i].isCrouch && !db.clips[i].isIdleBreak) {
+					standIdleIdx = static_cast<int>(i);
+					break;
+				}
+			}
+			Check(standIdleIdx >= 0, "Find standing idle clip for cliff-edge test");
+			if (standIdleIdx >= 0) {
+				ClipLibrary cliffLib;
+				std::string cErr;
+				Check(LoadClipLibrary(db.rootDir, { db.clips[static_cast<std::size_t>(standIdleIdx)].glbRelPath }, cliffLib, cErr),
+					"Load Stand_Idle_Loop GLB for cliff-edge test");
+				if (cliffLib.Valid()) {
+					ozz::animation::SamplingJob::Context cCtx(cliffLib.NumJoints());
+					std::vector<ozz::math::SoaTransform> cSoa(static_cast<std::size_t>(cliffLib.skeleton->num_soa_joints()));
+					std::vector<JointTrs> cTrs;
+					std::vector<InertialPoseJoint> standPose;
+					{
+						ozz::animation::SamplingJob job;
+						job.animation = cliffLib.animations[0].get();
+						job.context = &cCtx;
+						job.ratio = 0.0f;
+						job.output = ozz::make_span(cSoa);
+						(void)job.Run();
+						UnpackSoaToTrs(cSoa, cliffLib.NumJoints(), cTrs);
+						standPose.resize(static_cast<std::size_t>(cliffLib.NumJoints()));
+						for (int j = 0; j < cliffLib.NumJoints(); ++j) {
+							for (int k = 0; k < 3; ++k) standPose[static_cast<std::size_t>(j)].pos[k] = cTrs[static_cast<std::size_t>(j)].pos[k];
+							for (int k = 0; k < 4; ++k) standPose[static_cast<std::size_t>(j)].rot[k] = cTrs[static_cast<std::size_t>(j)].rot[k];
+						}
+					}
+
+					// 4a. Standing at cliff lip: left foot on ledge (0.0m), right foot overhanging -0.55m cliff,
+					//     then right ray misses completely (valid=false).
+					FootLockController flCliff;
+					FootLockController::Config cCfg{};
+					cCfg.lockStrength = 0.0f;
+					cCfg.minAnkleFloorZ = 0.095f;
+					Transform aw{};
+					aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+
+					float maxCliffDrop = 0.0f;
+					float minOverhangFootZ = 99.0f;
+					float maxMissStepZ = 0.0f;
+					float prevRz = 0.0f;
+					for (int s = 0; s < 35; ++s) {
+						auto p = standPose;
+						TerrainInput t{};
+						t.left.valid = true;  t.left.groundLocalZ = 0.0f;
+						if (s < 25) {
+							t.right.valid = true;
+							t.right.groundLocalZ = -0.55f;
+							t.right.normalLocal = { 0.55f, 0.0f, 0.835f };
+						} else {
+							t.right.valid = false;
+						}
+						const auto dbg = flCliff.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, cCfg, { 0, 1, 0 }, t);
+						const LegFkSnapshot postR = ComputeLegFk(p, right);
+						maxCliffDrop = std::max(maxCliffDrop, dbg.pelvisDrop);
+						minOverhangFootZ = std::min(minOverhangFootZ, postR.footPos.z);
+						if (s == 25) {
+							maxMissStepZ = std::abs(postR.footPos.z - prevRz);
+						}
+						prevRz = postR.footPos.z;
+					}
+					std::printf("  CliffOverhang: maxDrop=%.3fm minFootZ=%.3fm missSnap=%.2fmm terrZ_R=%.3fm\n",
+						maxCliffDrop, minOverhangFootZ, maxMissStepZ * 1000.0f, flCliff.FootTerrainZ(1));
+					Check(maxCliffDrop < 0.045f && minOverhangFootZ > 0.08f,
+						"Deep -55cm cliff overhang never collapses pelvis or drags foot beneath capsule");
+					Check(maxMissStepZ < 0.010f && std::abs(flCliff.FootTerrainZ(1)) < 0.02f,
+						"Transitioning from -55cm cliff overhang to ray miss has zero pop (< 10 mm)");
+
+					// 4b. Rapid descent off cliff lip: uphill right foot (+0.35m) stays lifted above ledge
+					//     (keeps FootTerrainZ(1) positive for dynamic rayUp!) while downhill left foot (-0.26m)
+					//     and braking PelvisDynamics never collapse hips below 0.80 m.
+					FootLockController flDesc;
+					FootLockController::Config dCfg{};
+					dCfg.rapidDescentBlend = 1.0f;
+					dCfg.minAnkleFloorZ = 0.095f;
+					PelvisDynamicsInput brakeDyn{};
+					brakeDyn.enabled = true;
+					brakeDyn.inReversalBrake = true;
+					brakeDyn.forwardDecelMps2 = 18.0f;
+					float minDescHipsZ = 99.0f;
+					for (int s = 0; s < 30; ++s) {
+						auto p = standPose;
+						TerrainInput t{};
+						t.left.valid = true;  t.left.groundLocalZ = -0.26f;
+						t.right.valid = true; t.right.groundLocalZ = +0.35f;
+						(void)flDesc.Apply(p, left, right, aw, 1.0f, 1.0f, 2.0f, 2.0f, 1.0f / 60.0f, dCfg, { 0, 1, 0 }, t, nullptr, nullptr, brakeDyn);
+						const LegFkSnapshot postL = ComputeLegFk(p, left);
+						minDescHipsZ = std::min(minDescHipsZ, postL.hipsPos.z);
+					}
+					std::printf("  RapidCliffDescent: terrZ=(L=%.3f, R=%.3f)m minHipsZ=%.3fm\n",
+						flDesc.FootTerrainZ(0), flDesc.FootTerrainZ(1), minDescHipsZ);
+					Check(flDesc.FootTerrainZ(1) > 0.28f,
+						"Rapid edge descent preserves positive uphill cliff-lip clearance (prevents hollow-mesh back-face miss)");
+					Check(flDesc.FootTerrainZ(0) > -0.06f && minDescHipsZ > 0.80f,
+						"Rapid edge descent prevents downhill foot plunge & 0.60m cliff squat");
+				}
+			}
+		}
 	}
 }
 
