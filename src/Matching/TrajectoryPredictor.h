@@ -160,7 +160,8 @@ namespace OSF::Locomotion::Matching
 			float          a_authVelY = 0.0f,
 			float          a_speedScale = 1.0f,
 			float          a_desiredPhysSpeedMps = -1.0f,
-			float          a_capsuleTurnSign = 0.0f) noexcept
+			float          a_capsuleTurnSign = 0.0f,
+			float          a_simDtSec = -1.0f) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -227,7 +228,9 @@ namespace OSF::Locomotion::Matching
 			}
 
 			float frameDt = 0.0f;
-			if (_count >= 2) {
+			if (a_simDtSec > 1e-4f && std::isfinite(a_simDtSec)) {
+				frameDt = std::clamp(a_simDtSec, 0.004f, 0.1f);
+			} else if (_count >= 2) {
 				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
 			}
 
@@ -638,7 +641,8 @@ namespace OSF::Locomotion::Matching
 			float          a_offsetRootYawCw = 0.0f,
 			bool           a_hasAuthVel = false,
 			float          a_authVelX = 0.0f,
-			float          a_authVelY = 0.0f) noexcept
+			float          a_authVelY = 0.0f,
+			float          a_simDtSec = -1.0f) noexcept
 		{
 			if (_count > 0) {
 				const auto& prev = At(0);
@@ -679,7 +683,9 @@ namespace OSF::Locomotion::Matching
 			}
 
 			float frameDt = 0.0f;
-			if (_count >= 2) {
+			if (a_simDtSec > 1e-4f && std::isfinite(a_simDtSec)) {
+				frameDt = std::clamp(a_simDtSec, 0.004f, 0.1f);
+			} else if (_count >= 2) {
 				frameDt = std::clamp(static_cast<float>(At(0).t - At(1).t), 0.0f, 0.1f);
 			}
 
@@ -1031,13 +1037,14 @@ namespace OSF::Locomotion::Matching
 			float          a_offsetRootYawCw = 0.0f,
 			bool           a_hasAuthVel = false,
 			float          a_authVelX = 0.0f,
-			float          a_authVelY = 0.0f) noexcept
+			float          a_authVelY = 0.0f,
+			float          a_simDtSec = -1.0f) noexcept
 		{
 			UpdateHistoryStrafe(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
 				a_cfg, a_isCrouching, a_hasNativeSpeed, a_nativeSpeedMps, a_offsetRootYawCw,
-				a_hasAuthVel, a_authVelX, a_authVelY);
+				a_hasAuthVel, a_authVelX, a_authVelY, a_simDtSec);
 			PredictFutureStrafe(a_ioQuery);
 		}
 
@@ -1061,13 +1068,14 @@ namespace OSF::Locomotion::Matching
 			bool           a_hasAuthVel = false,
 			float          a_authVelX = 0.0f,
 			float          a_authVelY = 0.0f,
-			float          a_capsuleTurnSign = 0.0f) noexcept
+			float          a_capsuleTurnSign = 0.0f,
+			float          a_simDtSec = -1.0f) noexcept
 		{
 			UpdateHistory(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
 				a_cfg, a_inReversalHint, a_isCrouching, a_committedTurnSign,
-				a_hasAuthVel, a_authVelX, a_authVelY, 1.0f, -1.0f, a_capsuleTurnSign);
+				a_hasAuthVel, a_authVelX, a_authVelY, 1.0f, -1.0f, a_capsuleTurnSign, a_simDtSec);
 			PredictFuture(a_ioQuery);
 		}
 

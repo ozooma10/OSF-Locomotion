@@ -4081,6 +4081,63 @@ namespace
 			}
 		}
 
+		// 4. Wall-clock arrival jitter (alternating 8.3 ms / 19.4 ms) with smooth simDt (13.89 ms @ 72 Hz):
+		//    Passing a_simDtSec into UpdateHistory / UpdateHistoryStrafe eliminates alternating ~2.5 cm
+		//    sawtooth oscillations in predictedStopDistM and predictedStopTimeSec!
+		{
+			TrajectoryPredictor tpFree, tpStrafe, tpRef;
+			TrajectoryPredictor::Config cfg{};
+			cfg.stopDragRate = 4.2f;
+			cfg.stopLinearDecelMps2 = 6.5f;
+			constexpr float simDt = 1.0f / 72.0f;
+			double tJitter = 0.0;
+			double tConst = 0.0;
+			float y = 0.0f;
+			float v = 4.25f;
+			float prevDistFree = 99.0f;
+			float prevTimeFree = 99.0f;
+			float prevDistStrafe = 99.0f;
+			float maxRefErrM = 0.0f;
+			bool monoFree = true;
+			bool monoStrafe = true;
+
+			for (int i = 0; i < 24; ++i) {
+				const double wallDt = (i % 2 == 0) ? 0.0083 : 0.0195;
+				tJitter += wallDt;
+				tConst += simDt;
+				const bool braking = (i >= 4);
+				if (braking) {
+					const float decel = v * cfg.stopDragRate + cfg.stopLinearDecelMps2;
+					v = std::max(0.0f, v - decel * simDt);
+				}
+				y += v * simDt;
+				const float my = braking ? 0.0f : 1.0f;
+
+				QueryFeatures qFree{}, qStrafe{}, qRef{};
+				tpFree.UpdateHistory(tJitter, 0.0f, y, 0.0f, 0.0f, 0.0f, my, false, false, qFree, cfg,
+					false, false, 0.0f, true, 0.0f, v, 1.0f, -1.0f, 0.0f, simDt);
+				tpStrafe.UpdateHistoryStrafe(tJitter, 0.0f, y, 0.0f, 0.0f, 0.0f, my, false, false, qStrafe, cfg,
+					false, false, 0.0f, 0.0f, true, 0.0f, v, simDt);
+				tpRef.UpdateHistory(tConst, 0.0f, y, 0.0f, 0.0f, 0.0f, my, false, false, qRef, cfg,
+					false, false, 0.0f, true, 0.0f, v, 1.0f, -1.0f, 0.0f, simDt);
+
+				if (braking && v > 0.10f) {
+					if (qFree.predictedStopDistM > prevDistFree + 1e-5f || qFree.predictedStopTimeSec > prevTimeFree + 1e-5f) {
+						monoFree = false;
+					}
+					if (qStrafe.predictedStopDistM > prevDistStrafe + 1e-5f) {
+						monoStrafe = false;
+					}
+					maxRefErrM = std::max(maxRefErrM, std::abs(qFree.predictedStopDistM - qRef.predictedStopDistM));
+					prevDistFree = qFree.predictedStopDistM;
+					prevTimeFree = qFree.predictedStopTimeSec;
+					prevDistStrafe = qStrafe.predictedStopDistM;
+				}
+			}
+			Check(monoFree && monoStrafe && maxRefErrM < 1e-4f,
+				"SimDt-fed TrajectoryPredictor eliminates alternating 8.3/19.5ms wall-clock sawtooth in stop prediction");
+		}
+
 		std::printf("  [OK] Distance-Matched Stops (precomputed curves, closed-form braking, 60 Hz closed-loop alignment)\n");
 	}
 

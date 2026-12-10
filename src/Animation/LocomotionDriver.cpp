@@ -3940,7 +3940,7 @@ namespace OSF::Locomotion::Animation
 					a_ctx.headingRad, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
 					a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, combatPreOffsetCw,
-					authMotion.hasVelocity, authMotion.velX, authMotion.velY);
+					authMotion.hasVelocity, authMotion.velX, authMotion.velY, clampedDt);
 			} else {
 				_impl->trajectory.UpdateHistory(
 					a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
@@ -3948,7 +3948,7 @@ namespace OSF::Locomotion::Animation
 					effectiveSprint, walkMode, query, feelCfg.trajectory,
 					inReversalPivot, a_ctx.isSneaking, committedTurnSign,
 					authMotion.hasVelocity, authMotion.velX, authMotion.velY,
-					liveSpeedScale, desiredPhysSpeed, activeTurnSign);
+					liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt);
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
 
