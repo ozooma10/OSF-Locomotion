@@ -850,27 +850,50 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// 1. Rotate COM (pelvis + legs) toward actual travel direction around actor +Z.
+			//    Reuse half-angle sin/cos directly via double-angle identity for XY rotation (zero extra trig)
+			//    and specialized pure-Z left quaternion multiply `(0, 0, sz, cw) * q`.
 			const float warpCcw = -a_warpAngleCw;
-			float qWarp[4];
-			warp_detail::QuatYawZ(warpCcw, qWarp);
-
-			warp_detail::RotateXY(warpCcw, a_ioCom.pos);
+			const float halfWarp = 0.5f * warpCcw;
+			const float wz = std::sin(halfWarp);
+			const float ww = std::cos(halfWarp);
+			{
+				const float c = ww * ww - wz * wz;
+				const float s = 2.0f * ww * wz;
+				const float x = a_ioCom.pos[0];
+				const float y = a_ioCom.pos[1];
+				a_ioCom.pos[0] = x * c - y * s;
+				a_ioCom.pos[1] = x * s + y * c;
+			}
+			auto mulYawZLeft = [](float a_sz, float a_cw, const float a_q[4], float a_out[4]) noexcept {
+				a_out[0] = a_cw * a_q[0] - a_sz * a_q[1];
+				a_out[1] = a_cw * a_q[1] + a_sz * a_q[0];
+				a_out[2] = a_cw * a_q[2] + a_sz * a_q[3];
+				a_out[3] = a_cw * a_q[3] - a_sz * a_q[2];
+			};
 			float newComW[4];
-			Matching::detail::QuatMul(qWarp, comW, newComW);
+			mulYawZLeft(wz, ww, comW, newComW);
 			for (int k = 0; k < 4; ++k) a_ioCom.rot[k] = newComW[k];
 
 			// 2. Counter-rotate spine chain evenly in actor-space +Z so upper torso & head stay facing forward.
-			// After warping COM by `warpCcw`, each spine bone's desired actor-space world rotation is:
-			//   newSpineW[i] = q_z(warpCcw * (1 - spineCounterFraction * (i+1)/spineCount)) * oldSpineW[i]
-			// Because C_Spine's direct parent is COM, converting back via inv(newComW) applies exact +Z yaw!
+			//    Step residual yaw incrementally via complex multiply (1 sin/cos for the entire chain instead of 4!).
+			if (a_spineCount <= 0) {
+				return;
+			}
+			const float halfStep = -0.5f * warpCcw * (a_cfg.spineCounterFraction / static_cast<float>(a_spineCount));
+			const float stepZ = std::sin(halfStep);
+			const float stepW = std::cos(halfStep);
+			float resZ = wz;
+			float resW = ww;
+
 			float newParentW[4]{ newComW[0], newComW[1], newComW[2], newComW[3] };
 			for (int i = 0; i < a_spineCount; ++i) {
-				const float frac = static_cast<float>(i + 1) / static_cast<float>(a_spineCount);
-				const float residualCcw = warpCcw * (1.0f - a_cfg.spineCounterFraction * frac);
-				float qRes[4];
-				warp_detail::QuatYawZ(residualCcw, qRes);
+				const float nextZ = resZ * stepW + resW * stepZ;
+				const float nextW = resW * stepW - resZ * stepZ;
+				resZ = nextZ;
+				resW = nextW;
+
 				float desiredW[4];
-				Matching::detail::QuatMul(qRes, oldSpineW[i], desiredW);
+				mulYawZLeft(resZ, resW, oldSpineW[i], desiredW);
 
 				const float invParent[4]{ -newParentW[0], -newParentW[1], -newParentW[2], newParentW[3] };
 				Matching::detail::QuatMul(invParent, desiredW, a_ioSpines[i]->rot);

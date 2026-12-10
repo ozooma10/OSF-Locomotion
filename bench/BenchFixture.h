@@ -60,6 +60,7 @@ namespace OSF::Locomotion::Bench
 		std::unordered_map<std::string, int> ozzJointByLower;
 		std::vector<std::string>             ozzNames;
 		std::vector<std::uint8_t>            ozzJointBlendTier;
+		std::vector<ozz::math::SimdFloat4>   ozzBlendTierFactor;
 		std::vector<std::uint16_t>           drivenOzzIndices;
 		std::vector<std::uint16_t>           lowerAndWaistOzzIndices;
 		std::vector<std::uint16_t>           upperOnlyOzzIndices;
@@ -297,6 +298,7 @@ namespace OSF::Locomotion::Bench
 					}
 				}
 			}
+			Animation::BuildBlendTierFactors(ozzJointBlendTier, numSoaJoints, ozzBlendTierFactor);
 
 			auto findJ = [&](const char* a_name) -> int {
 				const auto it = ozzJointByLower.find(a_name);

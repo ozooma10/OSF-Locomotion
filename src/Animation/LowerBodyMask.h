@@ -207,7 +207,15 @@ namespace OSF::Locomotion::Animation
 
 		// Compute total actor-space pelvis Z-twist (combining OffsetRootBone COM yaw + baked C_Hips twist)
 		// relative to Starfield's live vanilla pelvis so twist distributes monotonically up the spine.
-		float hipsDeltaZ = SignedTwistZRad(qComGasp, qComVan);
+		auto signedTwistZUnit = [](const float a_q[4], const float a_r[4]) noexcept {
+			// Only the z and w components of (a_q * inv(a_r)) are needed for Z twist!
+			const float dz = a_q[2] * a_r[3] - a_q[3] * a_r[2] - a_q[0] * a_r[1] + a_q[1] * a_r[0];
+			const float dw = a_q[3] * a_r[3] + a_q[0] * a_r[0] + a_q[1] * a_r[1] + a_q[2] * a_r[2];
+			const float wAbs = (dw >= 0.0f) ? dw : -dw;
+			const float zSigned = (dw >= 0.0f) ? dz : -dz;
+			return 2.0f * std::atan2(zSigned, wAbs);
+		};
+		float hipsDeltaZ = 0.0f;
 		bool hasHipsTwist = false;
 		if (a_waist.hips >= 0 && static_cast<std::size_t>(a_waist.hips) < n) {
 			const auto hipsIdx = static_cast<std::size_t>(a_waist.hips);
@@ -228,8 +236,10 @@ namespace OSF::Locomotion::Animation
 			float qHipsActorVan[4], qHipsActorGasp[4];
 			Math::QuatMul(qComVan, qHipsVan, qHipsActorVan);
 			Math::QuatMul(qComGasp, qHipsGasp, qHipsActorGasp);
-			hipsDeltaZ = SignedTwistZRad(qHipsActorGasp, qHipsActorVan);
+			hipsDeltaZ = signedTwistZUnit(qHipsActorGasp, qHipsActorVan);
 			hasHipsTwist = true;
+		} else {
+			hipsDeltaZ = signedTwistZUnit(qComGasp, qComVan);
 		}
 
 		// Full 4-bone anatomical spine bridge (C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest, 17.0 cm):
@@ -249,46 +259,80 @@ namespace OSF::Locomotion::Animation
 
 			float qSp1ActorVan[4], qSp2ActorVan[4], qChActorVan[4];
 			Math::QuatMul(qSp0ActorVan, qSp1Van, qSp1ActorVan);
-			Math::QuatNormalize(qSp1ActorVan);
 			Math::QuatMul(qSp1ActorVan, qSp2Van, qSp2ActorVan);
-			Math::QuatNormalize(qSp2ActorVan);
 			Math::QuatMul(qSp2ActorVan, qChVan, qChActorVan);
-			Math::QuatNormalize(qChActorVan);
 
-			// Pure COM pitch/roll tilt delta (Z-yaw stripped) blended gently across lower spine.
+			// Exact zero-trig swing-twist decomposition of qComDelta = qComGasp * inv(qComVan):
+			// qUnYaw = (0, 0, -dz/r, dw/r) strips Z-twist identically (qComTilt.z == 0), so
+			// slerp(a_vanActor, qComTilt * a_vanActor, w) == (qComTilt^w) * a_vanActor with
+			// identically zero Z-twist (curZ == 0) by quaternion group right-invariance!
 			float qComDelta[4];
 			const float invComVan[4]{ -qComVan[0], -qComVan[1], -qComVan[2], qComVan[3] };
 			Math::QuatMul(qComGasp, invComVan, qComDelta);
-			Math::QuatNormalize(qComDelta);
-			const float comYawZ = SignedTwistZRad(qComGasp, qComVan);
-			float qUnYaw[4], qComTilt[4];
-			Math::QuatYawZ(-comYawZ, qUnYaw);
-			Math::QuatMul(qUnYaw, qComDelta, qComTilt);
-			Math::QuatNormalize(qComTilt);
+			if (qComDelta[3] < 0.0f) {
+				qComDelta[0] = -qComDelta[0];
+				qComDelta[1] = -qComDelta[1];
+				qComDelta[2] = -qComDelta[2];
+				qComDelta[3] = -qComDelta[3];
+			}
+			const float dz = qComDelta[2];
+			const float dw = qComDelta[3];
+			const float r = std::sqrt(dz * dz + dw * dw);
+			float tx = qComDelta[0];
+			float ty = qComDelta[1];
+			float tw = 0.0f;
+			if (r > 1e-6f) {
+				const float invR = 1.0f / r;
+				const float cz = dw * invR;
+				const float sz = -dz * invR;
+				tx = cz * qComDelta[0] - sz * qComDelta[1];
+				ty = cz * qComDelta[1] + sz * qComDelta[0];
+				tw = r;
+			}
+			const float tiltSinHalf = std::sqrt(tx * tx + ty * ty);
+			float tiltAxisX = 0.0f;
+			float tiltAxisY = 0.0f;
+			float tiltHalfAngle = 0.0f;
+			if (tiltSinHalf > 1e-6f) {
+				const float invS = 1.0f / tiltSinHalf;
+				tiltAxisX = tx * invS;
+				tiltAxisY = ty * invS;
+				tiltHalfAngle = std::atan2(tiltSinHalf, tw);
+			}
 
-			auto buildTarget = [&](const float a_vanActor[4], float a_tiltW, float a_yawFrac, float a_maxYawRad, float a_outActor[4]) noexcept {
-				float qTiltFollow[4], qTilted[4];
-				Math::QuatMul(qComTilt, a_vanActor, qTiltFollow);
-				Math::QuatNormalize(qTiltFollow);
-				Math::QuatSlerp(a_vanActor, qTiltFollow, a_tiltW, qTilted);
-				Math::QuatNormalize(qTilted);
-				const float curZ = SignedTwistZRad(qTilted, a_vanActor);
+			auto buildDelta = [&](float a_tiltW, float a_yawFrac, float a_maxYawRad, float a_outDelta[4]) noexcept {
 				const float wantZ = std::clamp(hipsDeltaZ * a_yawFrac, -a_maxYawRad, a_maxYawRad);
-				const float corrZ = wantZ - curZ;
-				if (std::abs(corrZ) > 1e-4f) {
-					float qTw[4];
-					Math::QuatYawZ(corrZ, qTw);
-					Math::QuatMul(qTw, qTilted, a_outActor);
-					Math::QuatNormalize(a_outActor);
+				const float halfZ = 0.5f * wantZ;
+				const float sz = std::sin(halfZ);
+				const float cz = std::cos(halfZ);
+				if (tiltHalfAngle > 1e-6f && a_tiltW > 1e-6f) {
+					const float th = tiltHalfAngle * a_tiltW;
+					const float st = std::sin(th);
+					const float ct = std::cos(th);
+					const float ax = tiltAxisX * st;
+					const float ay = tiltAxisY * st;
+					// (0, 0, sz, cz) * (ax, ay, 0, ct)
+					a_outDelta[0] = cz * ax - sz * ay;
+					a_outDelta[1] = cz * ay + sz * ax;
+					a_outDelta[2] = sz * ct;
+					a_outDelta[3] = cz * ct;
 				} else {
-					for (int k = 0; k < 4; ++k) a_outActor[k] = qTilted[k];
+					a_outDelta[0] = 0.0f;
+					a_outDelta[1] = 0.0f;
+					a_outDelta[2] = sz;
+					a_outDelta[3] = cz;
 				}
 			};
 
+			float qDelta0[4], qDelta1[4], qDelta2[4];
+			buildDelta(feather * 0.85f, 0.75f, 0.70f, qDelta0);
+			buildDelta(feather * 0.45f, 0.50f, 0.48f, qDelta1);
+			buildDelta(feather * 0.15f, 0.25f, 0.25f, qDelta2);
+
 			float qSp0Tgt[4], qSp1Tgt[4], qSp2Tgt[4];
-			buildTarget(qSp0ActorVan, feather * 0.85f, 0.75f, 0.70f, qSp0Tgt);
-			buildTarget(qSp1ActorVan, feather * 0.45f, 0.50f, 0.48f, qSp1Tgt);
-			buildTarget(qSp2ActorVan, feather * 0.15f, 0.25f, 0.25f, qSp2Tgt);
+			Math::QuatMul(qDelta0, qSp0ActorVan, qSp0Tgt);
+			Math::QuatMul(qDelta1, qSp1ActorVan, qSp1Tgt);
+			Math::QuatMul(qDelta2, qSp2ActorVan, qSp2Tgt);
 
 			auto writeLocal = [&](std::size_t a_dstIdx, const float a_parentActor[4], const float a_childActor[4]) noexcept {
 				const float invP[4]{ -a_parentActor[0], -a_parentActor[1], -a_parentActor[2], a_parentActor[3] };
@@ -303,15 +347,15 @@ namespace OSF::Locomotion::Animation
 			writeLocal(sp2Idx, qSp1Tgt, qSp2Tgt);
 			writeLocal(chIdx, qSp2Tgt, qChActorVan);  // Exact 0.000 deg aim preservation at C_Chest!
 
-			// If outfit/rig binds C_Waist (direct sibling of C_Spine under COM), align it cleanly with C_Spine.
+			// If outfit/rig binds C_Waist (direct sibling of C_Spine under COM), align it cleanly with C_Spine
+			// reusing qDelta0 directly (identical feather & yaw fraction, zero extra trig).
 			if (a_waist.waist >= 0 && static_cast<std::size_t>(a_waist.waist) < n) {
 				const auto wIdx = static_cast<std::size_t>(a_waist.waist);
 				float qWVan[4]{ a_liveVanillaPose[wIdx].rot[0], a_liveVanillaPose[wIdx].rot[1], a_liveVanillaPose[wIdx].rot[2], a_liveVanillaPose[wIdx].rot[3] };
 				Math::QuatNormalize(qWVan);
 				float qWActorVan[4], qWTgt[4];
 				Math::QuatMul(qComVan, qWVan, qWActorVan);
-				Math::QuatNormalize(qWActorVan);
-				buildTarget(qWActorVan, feather * 0.85f, 0.75f, 0.70f, qWTgt);
+				Math::QuatMul(qDelta0, qWActorVan, qWTgt);
 				writeLocal(wIdx, qComGasp, qWTgt);
 			}
 			return;

@@ -386,7 +386,6 @@ namespace OSF::Locomotion::Bench
 
 				auto& slots = _blendStack.MutableSlots();
 				const int totalJoints = _clips.NumJoints();
-				const std::size_t numSoa = static_cast<std::size_t>(_clips.skeleton->num_soa_joints());
 				const bool useBlendProfile = !_combatMode && _blendStack.HasSplitUpperWeights();
 
 				for (std::size_t s = 0; s < BlendStack::kMaxSlots; ++s) {
@@ -405,19 +404,8 @@ namespace OSF::Locomotion::Bench
 					if (useBlendProfile) {
 						const float wLow = std::max(0.0f, sl.weight);
 						const float wUp = std::max(0.0f, sl.upperWeight);
-						const float wMid = 0.5f * (wLow + wUp);
 						auto& jw = _slotJointWeights[s];
-						for (std::size_t soaI = 0; soaI < numSoa; ++soaI) {
-							float lanes[4]{ wLow, wLow, wLow, wLow };
-							for (std::size_t lane = 0; lane < 4; ++lane) {
-								const int j = static_cast<int>(soaI * 4 + lane);
-								if (j < totalJoints) {
-									const std::uint8_t tier = _fx.ozzJointBlendTier[static_cast<std::size_t>(j)];
-									lanes[lane] = (tier == 2u) ? wUp : ((tier == 1u) ? wMid : wLow);
-								}
-							}
-							jw[soaI] = ozz::math::simd_float4::Load(lanes[0], lanes[1], lanes[2], lanes[3]);
-						}
+						FillSplitJointWeights(_fx.ozzBlendTierFactor, wLow, wUp, jw);
 						blendLayers[sampledCount].weight = 1.0f;
 						blendLayers[sampledCount].joint_weights = ozz::make_span(jw);
 					} else {

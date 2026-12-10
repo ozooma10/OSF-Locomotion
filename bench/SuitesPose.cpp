@@ -139,23 +139,12 @@ namespace OSF::Locomotion::Bench
 			ozz::animation::BlendingJob::Layer layers[BlendStack::kMaxSlots]{};
 			const float wLow = 1.0f / static_cast<float>(a_slots);
 			const float wUp = wLow * 0.85f;
-			const float wMid = 0.5f * (wLow + wUp);
 			a_runner.Measure("sampling_blend", a_name, [&]() {
 				for (std::size_t s = 0; s < a_slots; ++s) {
 					layers[s].transform = ozz::make_span(slotSoa[s]);
 					if (a_splitWeights) {
 						auto& jw = slotJw[s];
-						for (std::size_t soaI = 0; soaI < numSoa; ++soaI) {
-							float lanes[4]{ wLow, wLow, wLow, wLow };
-							for (std::size_t lane = 0; lane < 4; ++lane) {
-								const int j = static_cast<int>(soaI * 4 + lane);
-								if (j < numJoints) {
-									const std::uint8_t tier = a_fx.ozzJointBlendTier[static_cast<std::size_t>(j)];
-									lanes[lane] = (tier == 2u) ? wUp : ((tier == 1u) ? wMid : wLow);
-								}
-							}
-							jw[soaI] = ozz::math::simd_float4::Load(lanes[0], lanes[1], lanes[2], lanes[3]);
-						}
+						FillSplitJointWeights(a_fx.ozzBlendTierFactor, wLow, wUp, jw);
 						layers[s].weight = 1.0f;
 						layers[s].joint_weights = ozz::make_span(jw);
 					} else {

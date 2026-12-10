@@ -260,7 +260,8 @@ namespace OSF::Locomotion::Animation
 		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>      samplingCtxs;
 		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>      slotSoa;
 		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>        slotJointWeights;
-		std::vector<std::uint8_t>                                                    ozzJointBlendTier;  // 0=lower, 1=spine feather, 2=upper
+		std::vector<std::uint8_t>                                                    ozzJointBlendTier;   // 0=lower, 1=spine feather, 2=upper
+		std::vector<ozz::math::SimdFloat4>                                           ozzBlendTierFactor;  // precomputed SIMD (0.0, 0.5, 1.0) per 4 joints
 		std::vector<ozz::math::SoaTransform>                                         blendedSoa;
 		std::vector<Matching::InertialPoseJoint>                                     livePose;
 		std::vector<Matching::InertialPoseJoint>                                     targetPose;
@@ -1974,9 +1975,7 @@ namespace OSF::Locomotion::Animation
 
 			auto& slots = blendStack.MutableSlots();
 			const bool useBlendProfile = !a_combatMode && !a_lowerBodyOnly && blendStack.HasSplitUpperWeights() &&
-			                             (ozzJointBlendTier.size() == static_cast<std::size_t>(clips.NumJoints()));
-			const std::size_t numSoaJoints = static_cast<std::size_t>(clips.skeleton->num_soa_joints());
-			const int totalJoints = clips.NumJoints();
+			                             (ozzBlendTierFactor.size() == static_cast<std::size_t>(clips.skeleton->num_soa_joints()));
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverOzzSampleSlots);
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
@@ -1989,19 +1988,8 @@ namespace OSF::Locomotion::Animation
 					if (useBlendProfile) {
 						const float wLow = std::max(0.0f, slot.weight);
 						const float wUp = std::max(0.0f, slot.upperWeight);
-						const float wMid = 0.5f * (wLow + wUp);
 						auto& jw = slotJointWeights[slotIdx];
-						for (std::size_t soaI = 0; soaI < numSoaJoints; ++soaI) {
-							float lanes[4]{ wLow, wLow, wLow, wLow };
-							for (std::size_t lane = 0; lane < 4; ++lane) {
-								const int j = static_cast<int>(soaI * 4 + lane);
-								if (j < totalJoints) {
-									const std::uint8_t tier = ozzJointBlendTier[static_cast<std::size_t>(j)];
-									lanes[lane] = (tier == 2u) ? wUp : ((tier == 1u) ? wMid : wLow);
-								}
-							}
-							jw[soaI] = ozz::math::simd_float4::Load(lanes[0], lanes[1], lanes[2], lanes[3]);
-						}
+						FillSplitJointWeights(ozzBlendTierFactor, wLow, wUp, jw);
 						blendLayers[sampledCount].weight = 1.0f;
 						blendLayers[sampledCount].joint_weights = ozz::make_span(jw);
 					} else {
@@ -3375,6 +3363,7 @@ namespace OSF::Locomotion::Animation
 				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 2u;
 			}
 		}
+		BuildBlendTierFactors(_impl->ozzJointBlendTier, numSoaJoints, _impl->ozzBlendTierFactor);
 
 		auto findJoint = [&](const char* a_name) -> int {
 			const auto it = _impl->ozzJointByLower.find(a_name);
