@@ -1538,6 +1538,22 @@ namespace OSF::Locomotion::Movement
 			       ((extDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
 		}
 
+		// True across the ENTIRE external traversal lifetime (including post-OverrideZ deck stand-up
+		// and landing recovery while an external plugin still owns MovementDrive or full-body pose).
+		// Used by JumpHandler and Jetpack IsMantling guards so releasing OverrideZ on top of a ledge
+		// cannot unblock a mid-climb native Starfield jump impulse (+7.75 m/s hop on deck!).
+		bool IsExternalTraversalOwned() noexcept
+		{
+			if (g_osfMovementLocked.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			auto& bus = API::CharacterBus::GetSingleton();
+			if (bus.QueryActiveMovementDrive().active) {
+				return true;
+			}
+			return (bus.ActiveLeaseMask() & kOSFLease_YieldFullBodyPose) != 0u;
+		}
+
 		void ApplyExternal3DMoveState(void* a_ctrl, void* a_moveInput) noexcept
 		{
 			if (!t_inPlayerApplyMove || !a_ctrl || !a_moveInput) {
@@ -1619,10 +1635,11 @@ namespace OSF::Locomotion::Movement
 			return (*HookOpt)(a_ctrl, a_moveInput);
 		}
 
-		template <auto& HookOpt>
+		template <auto& HookOpt, bool Require3DVel>
 		bool Hook_HasGraphFlag_ExternalMantle(void* a_graphHolder, std::uint64_t a_flagMask)
 		{
-			if (a_flagMask == kGraphFlagIsMantling && a_graphHolder && IsExternal3DTraversalActive()) {
+			const bool active = Require3DVel ? IsExternal3DTraversalActive() : IsExternalTraversalOwned();
+			if (a_flagMask == kGraphFlagIsMantling && a_graphHolder && active) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player &&
 				    reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset ==
@@ -2142,15 +2159,15 @@ namespace OSF::Locomotion::Movement
 		g_tryStartMantleCallHook.emplace("[Directional] PlayerCharacter::TryStartMantle (CALL5)",
 			kTryStartMantleCallerId, kTryStartMantleCallOff, &Hook_TryStartMantle);
 		g_mantleFlagSyncCallHook.emplace("[Directional] UpdateMantleState::HasGraphFlag(IsMantling) (CALL5)",
-			kTryStartMantleCallerId, kMantleFlagSyncCallOff, &Hook_HasGraphFlag_ExternalMantle<g_mantleFlagSyncCallHook>);
+			kTryStartMantleCallerId, kMantleFlagSyncCallOff, &Hook_HasGraphFlag_ExternalMantle<g_mantleFlagSyncCallHook, true>);
 		g_inAirGuard3DCallHook.emplace("[Directional] InAir::update::GetCharState(Guard3D) (CALL5)",
 			kInAirUpdateId, kInAirPostClearStateCallOff, &Hook_InAirGetCharState_Guard3D);
 		g_jumpMantleGuardCallHook.emplace("[Directional] JumpHandler::HasGraphFlag(IsMantling) (CALL5)",
-			kJumpHandlerId, kJumpHandlerMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jumpMantleGuardCallHook>);
+			kJumpHandlerId, kJumpHandlerMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jumpMantleGuardCallHook, false>);
 		g_jetpackActiveMantleGuardHook.emplace("[Directional] JetpackSM::Active::HasGraphFlag(IsMantling) (CALL5)",
-			kJetpackStateActiveId, kJetpackActiveMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackActiveMantleGuardHook>);
+			kJetpackStateActiveId, kJetpackActiveMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackActiveMantleGuardHook, false>);
 		g_jetpackEffectMantleGuardHook.emplace("[Directional] JetpackEffect::HasGraphFlag(IsMantling) (CALL5)",
-			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackEffectMantleGuardHook>);
+			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackEffectMantleGuardHook, false>);
 
 		auto disableAllHooks = []() {
 			auto disableOpt = [](auto& a_opt) {
