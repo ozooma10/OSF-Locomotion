@@ -1266,7 +1266,14 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Clear awaitingLift once the foot actually lifts into swing, OR once stationary & fully released.
-			const bool lifted = (effContact < a_cfg.releaseThreshold || a_fk.footPos.z > a_cfg.liftUnlockHeightZ);
+			// During athletic running/sprinting ball-of-foot push-off, the ankle pivots up to ~0.205-0.215 m
+			// while the forefoot is still firmly planted (effContact >= 0.85). Honor strong authored contact
+			// up to +4.2 cm above liftUnlockHeightZ so FootLockIK doesn't snap-unlock mid-push-off every stride,
+			// while keeping fresh pin acquisition strictly <= liftUnlockHeightZ (0.175 m) and instant unlock
+			// the moment contact drops on toe-off!
+			const float pushOffMargin = Math::Smoothstep(0.65f, 0.90f, effContact) * 0.042f;
+			const float effLiftUnlockZ = a_cfg.liftUnlockHeightZ + pushOffMargin;
+			const bool lifted = (effContact < a_cfg.releaseThreshold || a_fk.footPos.z > effLiftUnlockZ);
 			if (st.awaitingLift) {
 				if (lifted || (a_actualSpeedMps < 0.20f && st.weight <= 0.01f && !st.hasReleaseOffset)) {
 					st.awaitingLift = false;

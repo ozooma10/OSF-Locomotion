@@ -1820,6 +1820,25 @@ namespace
 							"Slope clip on mild uphill ramp does NOT trigger phantom 15-25 cm pelvis plunge");
 						Check(minTrailZ >= (0.095f - 0.02f) - 0.005f,
 							"Slope clip enforces terrain-relative minAnkleFloorZ so trailing foot never clips ramp");
+
+						// (f) Running ball-of-foot push-off stays smoothly locked up to z=0.20m when contact=0.98
+						//     (prevents per-stride 3..4.8 m/s mid-push-off slip in Run_Loop_F / Run_Start_F),
+						//     then unlocks immediately when contact drops on toe-off (c=0.22).
+						FootLockController ctrlPush;
+						Transform awPush{};
+						for (int s = 0; s < 4; ++s) {
+							auto p = basePose;
+							(void)ctrlPush.Apply(p, left, right, awPush, 1.0f, 0.0f, 4.0f, 4.0f, dt);
+						}
+						auto pushOffPose = basePose;
+						Check(SolveTwoBoneLeg(pushOffPose, left, { baseL.footPos.x, baseL.footPos.y - 0.08f, 0.195f }),
+							"Build synthetic ball-of-foot push-off pose (ankle z=0.195m)");
+						auto pHold = pushOffPose;
+						const auto dbgHold = ctrlPush.Apply(pHold, left, right, awPush, 0.98f, 0.0f, 4.0f, 4.0f, dt);
+						auto pToeOff = pushOffPose;
+						const auto dbgToeOff = ctrlPush.Apply(pToeOff, left, right, awPush, 0.22f, 0.0f, 4.0f, 4.0f, dt);
+						Check(dbgHold.lockedL && !dbgToeOff.lockedL,
+							"Ball-of-foot push-off (z=0.195m, c=0.98) stays locked and unlocks promptly on toe-off (c=0.22)");
 					}
 				}
 			}
