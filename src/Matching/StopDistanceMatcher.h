@@ -211,11 +211,17 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 2. If the start of the window has vastly more authored distance than the capsule will travel
-			//    (e.g. Responsive ~0.41 m or partial-start ~0.20 m stop entering a 1.2..1.5 m cruise prefix),
-			//    trim the earliest cruise frames while preserving >= 5 frames before matchF (10+ frames across
-			//    Lfoot/Rfoot pairs) for exact L/R foot-phase selection without 1.6x+ fast-forward!
-			if (a_ioStart < matchF && rem[a_ioStart] > std::max(0.38f, a_predictedStopDistM * 1.85f + 0.16f)) {
-				const std::uint32_t trimmedStart = (matchF > 5u) ? (matchF - 5u) : 0u;
+			//    (e.g. Responsive ~0.41 m or short-tap ~0.08 m stop entering a cruise prefix), trim the
+			//    earliest cruise frames while preserving enough pre-matchF phase frames (5 for jog/sprint
+			//    stops, 2-3 for short < 0.25 m stops so taps never enter 3x too early and run in place!).
+			const float startTrimThresh = (a_predictedStopDistM < 0.20f)
+				? std::max(0.14f, a_predictedStopDistM * 1.85f + 0.08f)
+				: std::max(0.38f, a_predictedStopDistM * 1.85f + 0.16f);
+			const std::uint32_t backMargin = (a_predictedStopDistM < 0.12f)
+				? 2u
+				: ((a_predictedStopDistM < 0.25f) ? 3u : 5u);
+			if (a_ioStart < matchF && rem[a_ioStart] > startTrimThresh) {
+				const std::uint32_t trimmedStart = (matchF > backMargin) ? (matchF - backMargin) : 0u;
 				if (trimmedStart > a_ioStart) {
 					a_ioStart = std::min<std::uint32_t>(trimmedStart, (a_ioEnd > 1u) ? (a_ioEnd - 1u) : 0u);
 				}

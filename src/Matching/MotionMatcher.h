@@ -321,7 +321,7 @@ namespace OSF::Locomotion::Matching
 				return;
 			}
 			const float maxEntrySpd = std::max(0.30f, a_q.actualSpeedXY * 1.15f);
-			if (maxEntrySpd >= 1.50f) {
+			if (maxEntrySpd >= 1.85f) {
 				return;
 			}
 			const std::uint32_t settleF = std::min<std::uint32_t>(
@@ -989,10 +989,14 @@ namespace OSF::Locomotion::Matching
 				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && (a_query.desiredSpeedXY < 0.15f) && (a_query.actualSpeedXY < 0.25f);
 				const bool startTrajBoost = isStartEntry && (a_query.desiredSpeedXY > 0.5f);
 
+				const bool shortOrStartStop = isStopEntry && (currentIsStart || a_query.actualSpeedXY < 1.80f);
 				const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.22f : (isMicroStepEntry ? 0.65f : (startTrajBoost ? 1.35f : 1.0f))));
 				const bool  useTrajDir = !revEntry && !idlePoseOnly && !isMicroStepEntry;
-				const float fpScale = revEntry ? 3.5f : (isStopEntry ? 4.2f : (isMicroStepEntry ? 2.2f : 1.0f));
-				const float fvScale = revEntry ? 2.0f : (isStopEntry ? 2.2f : (isMicroStepEntry ? 1.5f : 1.0f));
+				const float fpScale = revEntry ? 3.5f : (shortOrStartStop ? 5.5f : (isStopEntry ? 4.2f : (isMicroStepEntry ? 2.2f : 1.0f)));
+				// During short Start -> Stop releases, foot velocities are about to decelerate/plant rather
+				// than continue accelerating; prioritize foot position continuity so MotionMatcher never
+				// picks the opposite leg 40 cm away just to match outgoing Start swing velocity!
+				const float fvScale = revEntry ? 2.0f : (shortOrStartStop ? 0.60f : (isStopEntry ? 2.2f : (isMicroStepEntry ? 1.5f : 1.0f)));
 				const float rsScale = isStopEntry ? 0.20f : (isMicroStepEntry ? 0.50f : 1.0f);
 
 				const float wTp0 = a_w.trajPos[0] * tpScale;
