@@ -147,20 +147,28 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kApplyMoveCommitCallOff = 0x899;    // 0x1412b0a09 (E8 E2 F0 FF FF)
 
 		// Verified 1.16.244.0 bhkCharacterController 3D velocity override & native mantle suppression:
+		//   - Actor::UpdateCharacterControllerMove (ID 1016717, RVA 0x1912c20):
+		//       + 0x79D -> 0x1419133bd: primary human/player CALL5 to bhkCharacterController::Move (ID 125747, RVA 0x23ad990)
+		//       + 0xB2E -> 0x14191374e: secondary CALL5 to bhkCharacterController::Move
+		//     CommitMovementDelta (0x1412afaf0) dispatches human actors (no ECS body at 0x1412afc5a)
+		//     via PlayerCharacter::vtable[+0x6A0] (0x1418eae50) -> 0x141912c20, which zeroes
+		//     moveInput+0x2A at 0x141913181 before calling bhkCharacterController::Move!
 		//   - CommitMovementDeltaHelper (ID 57401, RVA 0x0938cb0) + 0x9DA -> 0x14093968a:
-		//     CALL5 to bhkCharacterController::Move (ID 125747, RVA 0x23ad990).
-		//     Normally 0x140939661 sets moveInput+0x2a = 0 and bhkCharacterController+0x4b4 = 0, causing
-		//     bhkCharacterController::Move (0x1423ae35e..0x1423ae373) to zero vel.z and StateInAir/StateJumping
-		//     (0x1423f1825 / 0x1423f1ddd) to run gravity + weak air control. When moveInput+0x2a = 1 AND
-		//     bhkCharacterController+0x4b4 = 1 during an active kOSFMoveDrive_OverrideZ/AdditiveZ drive,
-		//     OnGround (0x1423f0c16), Jumping (0x1423f1ddd), and InAir (0x1423f1825) all route the exact
-		//     3D desiredVelocity straight into outVelocity while preserving full Havok capsule collision.
+		//     ECS-body CALL5 to bhkCharacterController::Move (also clears moveInput+0x2A at 0x140939661).
+		//     When moveInput+0x2A = 1 AND bhkCharacterController+0x4B4 = 1 during an active
+		//     kOSFMoveDrive_OverrideZ/AdditiveZ drive, bhkCharacterController::Move (0x1423ae352..0x1423ae373)
+		//     preserves vel.z and OnGround (0x1423f0c16), Jumping (0x1423f1ddd), and InAir (0x1423f1825)
+		//     all route the exact 3D desiredVelocity straight into outVelocity while preserving full
+		//     Havok capsule collision.
 		//   - TryStartMantleCaller (ID 101218, RVA 0x1953f60) + 0x49D -> 0x1419543fd:
 		//     Sole direct CALL5 to PlayerCharacter::TryStartMantle (ID 102663, RVA 0x1a2ed80).
 		//     Suppressed strictly while an external full-body traversal lease or MovementDrive owns
 		//     the player (plus a brief 250ms post-traversal grace window) so Starfield's native mantle
 		//     cannot hijack custom parkour climbs/catches mid-maneuver.
-		constexpr REL::ID        kCommitMoveHelperId{ 57401 };       // RVA 0x0938cb0
+		constexpr REL::ID        kActorCharMoveId{ 1016717 };        // RVA 0x1912c20 (human/player path!)
+		constexpr std::ptrdiff_t kActorCharMovePrimaryCallOff = 0x79D;   // 0x1419133bd (E8 CE A5 A9 00)
+		constexpr std::ptrdiff_t kActorCharMoveSecondaryCallOff = 0xB2E; // 0x14191374e (E8 3D A2 A9 00)
+		constexpr REL::ID        kCommitMoveHelperId{ 57401 };       // RVA 0x0938cb0 (ECS path)
 		constexpr std::ptrdiff_t kCommitMoveBhkMoveCallOff = 0x9DA;  // 0x14093968a (E8 01 43 A7 01)
 		constexpr REL::ID        kBhkCharCtrlMoveId{ 125747 };       // RVA 0x23ad990
 		constexpr std::ptrdiff_t kMoveInputAllowVerticalOffset = 0x2A;
@@ -224,7 +232,7 @@ namespace OSF::Locomotion::Movement
 		using ApplyMovement_t = std::uint64_t(void*, void*);
 		using ArbiterSetDelta_t = void(void*, float*, const float*);
 		using CommitMovementDelta_t = void(void*, void*, float, float*, float*, void*);
-		using BhkCharCtrlMove_t = void(void*, void*);
+		using BhkCharCtrlMove_t = std::uint32_t(void*, void*);
 		using TryStartMantle_t = void(void*);
 
 		std::optional<REL::THookVFT<TpEnd_t>>                g_tpEndHook;
@@ -242,13 +250,18 @@ namespace OSF::Locomotion::Movement
 		std::optional<REL::THookVFT<ApplyMovement_t>>        g_applyMoveVftHook;
 		std::optional<REL::THookVFT<ArbiterSetDelta_t>>      g_arbiterSetDeltaVftHook;
 		std::optional<REL::THook<CommitMovementDelta_t>>     g_commitMoveDeltaCallHook;
-		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveCallHook;
+		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMovePrimaryHook;
+		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveSecondaryHook;
+		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveEcsHook;
 		std::optional<REL::THook<TryStartMantle_t>>          g_tryStartMantleCallHook;
 		std::atomic<std::uintptr_t>                          g_isUsingScreenSpaceGateway{ 0 };
 		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
 		std::atomic_bool                                     g_extDrive3DActive{ false };
 		std::atomic<std::uint64_t>                           g_lastExtDriveActiveNs{ 0 };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		std::atomic<std::uint32_t>                           g_ext3DDriveLogCount{ 0u };
+#endif
 		thread_local bool                                    t_inPlayerApplyMove = false;
 		thread_local bool                                    t_appliedDeltaThisMove = false;
 
@@ -1382,7 +1395,7 @@ namespace OSF::Locomotion::Movement
 		void Hook_CommitMovementDelta(
 			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, float* a_dRot, void* a_unk6)
 		{
-			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
+			if (t_inPlayerApplyMove && a_dPos && a_dRot &&
 			    !g_osfMovementLocked.load(std::memory_order_relaxed)) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && a_actor == static_cast<const void*>(player)) {
@@ -1451,32 +1464,51 @@ namespace OSF::Locomotion::Movement
 			(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 		}
 
-		void Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
+		void ApplyExternal3DMoveState(void* a_ctrl, void* a_moveInput) noexcept
 		{
-			if (t_inPlayerApplyMove && a_ctrl && a_moveInput) {
-				auto& bus = API::CharacterBus::GetSingleton();
-				const auto extDrive = bus.QueryActiveMovementDrive();
-				const bool wants3D =
-					!g_osfMovementLocked.load(std::memory_order_relaxed) &&
-					extDrive.active &&
-					((extDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
-				auto* ctrlBytes = reinterpret_cast<std::byte*>(a_ctrl);
-				auto* inputBytes = reinterpret_cast<std::byte*>(a_moveInput);
-				if (wants3D) {
-					*reinterpret_cast<std::uint8_t*>(inputBytes + kMoveInputAllowVerticalOffset) = 1u;
-					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
-					g_extDrive3DActive.store(true, std::memory_order_release);
+			if (!t_inPlayerApplyMove || !a_ctrl || !a_moveInput) {
+				return;
+			}
+			auto& bus = API::CharacterBus::GetSingleton();
+			const auto extDrive = bus.QueryActiveMovementDrive();
+			const bool wants3D =
+				!g_osfMovementLocked.load(std::memory_order_relaxed) &&
+				extDrive.active &&
+				((extDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
+			auto* ctrlBytes = reinterpret_cast<std::byte*>(a_ctrl);
+			auto* inputBytes = reinterpret_cast<std::byte*>(a_moveInput);
+			if (wants3D) {
+				*reinterpret_cast<std::uint8_t*>(inputBytes + kMoveInputAllowVerticalOffset) = 1u;
+				*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
+				const bool rising = !g_extDrive3DActive.exchange(true, std::memory_order_acq_rel);
+				g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (rising && g_ext3DDriveLogCount.fetch_add(1u, std::memory_order_relaxed) < 12u) {
+					const auto* dPos = reinterpret_cast<const float*>(inputBytes + 0x10);
+					const float moveDt = *reinterpret_cast<const float*>(inputBytes + 0x20);
+					const auto  useFixed = *reinterpret_cast<const std::uint8_t*>(inputBytes + 0x29);
+					REX::INFO("[Directional] 3D Havok drive ENGAGED: vel=({:+.2f},{:+.2f},{:+.2f}) dPos=({:+.3f},{:+.3f},{:+.3f}) dt={:.4f} fixed={}",
+						extDrive.velWorld[0], extDrive.velWorld[1], extDrive.velWorld[2],
+						dPos[0], dPos[1], dPos[2], moveDt, useFixed);
+				}
+#else
+				(void)rising;
+#endif
+			} else {
+				if (extDrive.active) {
 					g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
-				} else {
-					if (extDrive.active) {
-						g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
-					}
-					if (g_extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
-						*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 0u;
-					}
+				}
+				if (g_extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
+					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 0u;
 				}
 			}
-			(*g_bhkCharMoveCallHook)(a_ctrl, a_moveInput);
+		}
+
+		template <auto& HookOpt>
+		std::uint32_t Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
+		{
+			ApplyExternal3DMoveState(a_ctrl, a_moveInput);
+			return (*HookOpt)(a_ctrl, a_moveInput);
 		}
 
 		void Hook_TryStartMantle(void* a_player)
@@ -1891,7 +1923,9 @@ namespace OSF::Locomotion::Movement
 		const auto expectedCommitDelta = REL::Relocation<std::uintptr_t>{ kCommitMovementDeltaId }.address();
 		const auto commitDeltaCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveCommitCallOff }.address();
 		const auto expectedBhkCharMove = REL::Relocation<std::uintptr_t>{ kBhkCharCtrlMoveId }.address();
-		const auto bhkCharMoveCallAddr = REL::Relocation<std::uintptr_t>{ kCommitMoveHelperId, kCommitMoveBhkMoveCallOff }.address();
+		const auto bhkCharMovePrimaryAddr = REL::Relocation<std::uintptr_t>{ kActorCharMoveId, kActorCharMovePrimaryCallOff }.address();
+		const auto bhkCharMoveSecondaryAddr = REL::Relocation<std::uintptr_t>{ kActorCharMoveId, kActorCharMoveSecondaryCallOff }.address();
+		const auto bhkCharMoveEcsAddr = REL::Relocation<std::uintptr_t>{ kCommitMoveHelperId, kCommitMoveBhkMoveCallOff }.address();
 		const auto expectedTryStartMantle = REL::Relocation<std::uintptr_t>{ kTryStartMantleId }.address();
 		const auto tryStartMantleCallAddr = REL::Relocation<std::uintptr_t>{ kTryStartMantleCallerId, kTryStartMantleCallOff }.address();
 
@@ -1903,7 +1937,9 @@ namespace OSF::Locomotion::Movement
 			!IsCall5To(lookHeadingOffAddr, expectedSetGvFloat) ||
 			!IsCall5To(lookHeadingAddr, expectedSetGvFloat) ||
 			!IsCall5To(commitDeltaCallAddr, expectedCommitDelta) ||
-			!IsCall5To(bhkCharMoveCallAddr, expectedBhkCharMove) ||
+			!IsCall5To(bhkCharMovePrimaryAddr, expectedBhkCharMove) ||
+			!IsCall5To(bhkCharMoveSecondaryAddr, expectedBhkCharMove) ||
+			!IsCall5To(bhkCharMoveEcsAddr, expectedBhkCharMove) ||
 			!IsCall5To(tryStartMantleCallAddr, expectedTryStartMantle)) {
 			REX::ERROR("[Directional] Direct CALL5 verification failed — refusing hooks");
 			return false;
@@ -1939,8 +1975,12 @@ namespace OSF::Locomotion::Movement
 			kArbiterSetDeltaVtbl, 1, &Hook_ArbiterSetDelta);
 		g_commitMoveDeltaCallHook.emplace("[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
 			kApplyMovementId, kApplyMoveCommitCallOff, &Hook_CommitMovementDelta);
-		g_bhkCharMoveCallHook.emplace("[Directional] CommitMovementDelta::BhkCharCtrlMove (CALL5)",
-			kCommitMoveHelperId, kCommitMoveBhkMoveCallOff, &Hook_BhkCharacterControllerMove);
+		g_bhkCharMovePrimaryHook.emplace("[Directional] ActorCharMove::BhkCharCtrlMove primary (CALL5)",
+			kActorCharMoveId, kActorCharMovePrimaryCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMovePrimaryHook>);
+		g_bhkCharMoveSecondaryHook.emplace("[Directional] ActorCharMove::BhkCharCtrlMove secondary (CALL5)",
+			kActorCharMoveId, kActorCharMoveSecondaryCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMoveSecondaryHook>);
+		g_bhkCharMoveEcsHook.emplace("[Directional] CommitMovementDelta::BhkCharCtrlMove ECS (CALL5)",
+			kCommitMoveHelperId, kCommitMoveBhkMoveCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMoveEcsHook>);
 		g_tryStartMantleCallHook.emplace("[Directional] PlayerCharacter::TryStartMantle (CALL5)",
 			kTryStartMantleCallerId, kTryStartMantleCallOff, &Hook_TryStartMantle);
 
@@ -1965,7 +2005,9 @@ namespace OSF::Locomotion::Movement
 			disableOpt(g_applyMoveVftHook);
 			disableOpt(g_arbiterSetDeltaVftHook);
 			disableOpt(g_commitMoveDeltaCallHook);
-			disableOpt(g_bhkCharMoveCallHook);
+			disableOpt(g_bhkCharMovePrimaryHook);
+			disableOpt(g_bhkCharMoveSecondaryHook);
+			disableOpt(g_bhkCharMoveEcsHook);
 			disableOpt(g_tryStartMantleCallHook);
 		};
 
@@ -1977,7 +2019,9 @@ namespace OSF::Locomotion::Movement
 			!g_lookHeadingOffsetCallHook->Init() ||
 			!g_lookHeadingCallHook->Init() ||
 			!g_commitMoveDeltaCallHook->Init() ||
-			!g_bhkCharMoveCallHook->Init() ||
+			!g_bhkCharMovePrimaryHook->Init() ||
+			!g_bhkCharMoveSecondaryHook->Init() ||
+			!g_bhkCharMoveEcsHook->Init() ||
 			!g_tryStartMantleCallHook->Init()) {
 			REX::ERROR("[Directional] Failed to initialize CALL5 hooks");
 			return false;
@@ -1998,7 +2042,9 @@ namespace OSF::Locomotion::Movement
 			!g_applyMoveVftHook->Enable() ||
 			!g_arbiterSetDeltaVftHook->Enable() ||
 			!g_commitMoveDeltaCallHook->Enable() ||
-			!g_bhkCharMoveCallHook->Enable() ||
+			!g_bhkCharMovePrimaryHook->Enable() ||
+			!g_bhkCharMoveSecondaryHook->Enable() ||
+			!g_bhkCharMoveEcsHook->Enable() ||
 			!g_tryStartMantleCallHook->Enable()) {
 			disableAllHooks();
 			REX::ERROR("[Directional] Failed to enable Phase 3 hooks (rolled back)");
@@ -2022,9 +2068,9 @@ namespace OSF::Locomotion::Movement
 		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
 
 		if (!enableByDefault) {
-			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (DirectionalMovement=false)");
+			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (DirectionalMovement=false; 3D Havok Drive + MantleGuard ACTIVE)");
 		} else {
-			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover ACTIVE");
+			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover + 3D Havok Drive + MantleGuard ACTIVE");
 		}
 		return true;
 	}
