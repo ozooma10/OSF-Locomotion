@@ -1,0 +1,100 @@
+; OSF Locomotion dev test script - unlock all 24 Starborn Powers (FormIDs verified against Starfield.esm 1.16.244.0)
+; Usage in Starfield console (~):  bat "data\osf_powers"
+; Run once for Rank I on all 24 powers; re-run up to 10x to upgrade all powers to Rank X
+; (useful for testing GravDashStart_Short / _Medium / _Long tiers).
+
+; Alien Reanimation
+player.addspell 002C538F
+player.addperk 0025E19D
+
+; Anti-Gravity Field
+player.addspell 002BACBA
+player.addperk 0025E19C
+
+; Create Vacuum
+player.addspell 002C5390
+player.addperk 0025E19B
+
+; Creators' Peace
+player.addspell 002C538D
+player.addperk 0025E19A
+
+; Earthbound
+player.addspell 002BACB5
+player.addperk 0025E199
+
+; Elemental Pull (ArtifactPowerElementalBlast)
+player.addspell 002C5391
+player.addperk 0025E198
+
+; Eternal Harvest
+player.addspell 002BACB4
+player.addperk 0025E197
+
+; Grav Dash
+player.addspell 002C538C
+player.addperk 0025E196
+
+; Gravity Wave
+player.addspell 002C5A62
+player.addperk 0025E195
+
+; Gravity Well
+player.addspell 002BACB7
+player.addperk 0025E193
+
+; Inner Demon
+player.addspell 002C5399
+player.addperk 0025E192
+
+; Life Forced
+player.addspell 002C538B
+player.addperk 0025E191
+
+; Moon Form
+player.addspell 002C5A4E
+player.addperk 0025E190
+
+; Parallel Self
+player.addspell 002C5A67
+player.addperk 0025E18E
+
+; Particle Beam
+player.addspell 002C5A66
+player.addperk 0025E18D
+
+; Personal Atmosphere
+player.addspell 002C5389
+player.addperk 0025E18C
+
+; Phased Time
+player.addspell 002C5A63
+player.addperk 0025E18B
+
+; Precognition
+player.addspell 002C538A
+player.addperk 0025E18F
+
+; Reactive Shield
+player.addspell 002BACB6
+player.addperk 0025E19E
+
+; Sense Star Stuff
+player.addspell 002C5A54
+player.addperk 0025E18A
+
+; Solar Flare
+player.addspell 002C5A59
+player.addperk 0025E189
+
+; Sunless Space
+player.addspell 002C5388
+player.addperk 0025E188
+
+; Supernova
+player.addspell 002C5387
+player.addperk 0025E187
+
+; Void Form
+player.addspell 002C5A53
+player.addperk 0025E186

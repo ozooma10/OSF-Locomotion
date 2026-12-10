@@ -1,0 +1,27 @@
+; OSF Locomotion dev test script - unlock all movement/locomotion skills to Rank 4
+; FormIDs verified against Starfield.esm 1.16.244.0
+; Usage in Starfield console (~):  bat "data\osf_loco_skills"
+
+; Gymnastics (Rank 1-4: Combat Slide, Zero-G speed/stability, Mantle O2 & speed boost, jump height)
+player.addperk 0028AE29
+player.addperk 0028AE29
+player.addperk 0028AE29
+player.addperk 0028AE29
+
+; Boost Pack Training (Rank 1-4: Boost Pack activation + max fuel/recharge)
+player.addperk 00146C2C
+player.addperk 00146C2C
+player.addperk 00146C2C
+player.addperk 00146C2C
+
+; Boost Assault Training (Rank 1-4: Boost blast/knockdown, mid-air ADS Hover, 70% hover slow-mo)
+player.addperk 0008C3EE
+player.addperk 0008C3EE
+player.addperk 0008C3EE
+player.addperk 0008C3EE
+
+; Fitness (Rank 1-4: Max O2 for sprint/slide testing)
+player.addperk 002CE2DD
+player.addperk 002CE2DD
+player.addperk 002CE2DD
+player.addperk 002CE2DD

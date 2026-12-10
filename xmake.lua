@@ -49,6 +49,8 @@ target("OSF Locomotion")
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1")
 
     add_installfiles("assets/dev/OSF Locomotion.ini", { prefixdir = "SFSE/Plugins" })
+    add_installfiles("assets/dev/osf_powers.txt", { prefixdir = "." })
+    add_installfiles("assets/dev/osf_loco_skills.txt", { prefixdir = "." })
     add_installfiles("assets/settings/osf.locomotion.json", { prefixdir = "SFSE/Plugins/OSF/Settings/schemas" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
     add_installfiles("assets/gasp_holstered/holstered.mmdb.json", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_holstered" })
