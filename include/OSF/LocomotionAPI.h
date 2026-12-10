@@ -49,8 +49,9 @@ extern "C" {
 
 // Semantic version encoded as (major << 16) | minor.
 #define OSF_LOCOMOTION_API_MAJOR       1u
-#define OSF_LOCOMOTION_API_MINOR       0u
-#define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | OSF_LOCOMOTION_API_MINOR)
+#define OSF_LOCOMOTION_API_MINOR       1u
+#define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | 0u)
+#define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | OSF_LOCOMOTION_API_MINOR)
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
@@ -101,6 +102,12 @@ enum OSFLocomotionLeaseFlags : uint32_t
 	// held (e.g. during OSF Parkour vaults/mantles/slides/rolls that emit their own
 	// Foley-timed footsteps via EmitFootstep).
 	kOSFLease_SuppressVanillaFootsteps = 1u << 6,
+
+	// Take over Starfield's native PlayerCharacter::TryStartMantle trigger while held
+	// (recommended as a persistent lease for an active parkour/traversal plugin so there
+	// is one unified traversal system instead of competing vanilla mantle triggers; when
+	// released or disabled, vanilla mantle immediately resumes untouched).
+	kOSFLease_TakeOverVanillaMantle    = 1u << 7,
 };
 
 // Optional lease lifecycle flags.
@@ -246,9 +253,12 @@ typedef struct OSFLocomotionBlackboardV1
 	float    groundNormal[3];         // Latest walkable world ground normal XYZ (defaults to {0, 0, 1})
 	int8_t   slopeGrade;              // Filtered travel slope grade (-1 downhill, 0 flat, +1 uphill)
 	uint8_t  externalMoveDriveActive; // 1 while an external SubmitMovementDrive override is active
-	uint8_t  reserved0[2];            // Zero-filled alignment padding
-	uint32_t reserved1;               // Zero-filled for forward ABI compatibility
+	uint8_t  havokWallContact;        // v1.1: 1 when bhkCharacterController+0x4B3 wall-contact/mantle flag is set
+	uint8_t  reserved0;               // Zero-filled alignment padding
+	float    havokCapsuleRadiusM;     // v1.1: live bhkCharacterController+0x3B0 capsule radius (m; default 0.35f)
 	uint32_t reserved2;               // Zero-filled for forward ABI compatibility
+	float    havokWallNormal[3];      // v1.1 tail: outward world wall normal from bhkCharacterController+0x120 (unit XYZ, or {0,0,0})
+	float    reserved3;               // Zero-filled alignment padding
 } OSFLocomotionBlackboardV1;
 
 // ----------------------------------------------------------------------------
@@ -368,6 +378,40 @@ typedef struct OSFWorldRayHitV1
 	float    distanceM;       // Distance from startWorld to hitPos (meters)
 	float    fraction;        // Normalized hit fraction along ray segment [0, 1]
 } OSFWorldRayHitV1;
+
+// Native Havok sphere-sweep probes (v1.1) — backed by Starfield's hknpWorld::castShape
+// with vanilla TryStartMantle's player-ignoring collision filter so obstacle clearance and
+// ledge-top landings validate the real 3D Havok capsule volume instead of thin 1D rays.
+enum OSFWorldSweepFlags : uint32_t
+{
+	kOSFSweep_None                  = 0u,
+	// Accept only static or keyframed bodies ((body+0x54) & 5), matching vanilla TryStartMantle
+	// so loose clutter props cannot trigger climbs or ledges.
+	kOSFSweep_StaticOrKeyframedOnly = 1u << 0,
+};
+
+typedef struct OSFWorldSphereSweepRequestV1
+{
+	float    startWorld[3];   // Sphere center start in world XYZ (meters, RH Z-up)
+	float    endWorld[3];     // Sphere center end in world XYZ (meters; segment length clamped to <= 16.0 m)
+	float    radiusM;         // Sphere radius (meters; clamped to [0.05, 0.75]; <= 0 uses live player capsule radius)
+	float    minNormalZ;      // Reject non-penetrating hits with hitNormal[2] < minNormalZ (-1.0f accepts all surfaces)
+	uint32_t flags;           // OSFWorldSweepFlags bitmask
+	uint32_t reserved;        // Zero-filled
+} OSFWorldSphereSweepRequestV1;
+
+typedef struct OSFWorldSphereSweepHitV1
+{
+	uint8_t  hit;                 // 1 if sweep hit a valid surface (or started penetrating), else 0
+	uint8_t  initialPenetration;  // 1 if sphere started already intersecting solid geometry (fraction <= 0)
+	uint8_t  isStaticOrKeyframed; // 1 if hit Havok body is static or keyframed ((body+0x54) & 5)
+	uint8_t  reserved;
+	float    hitPos[3];           // Contact point on obstacle surface (world XYZ, meters)
+	float    hitNormal[3];        // Unit outward surface normal XYZ
+	float    centerAtHit[3];      // Sphere center position at contact (start + delta * fraction)
+	float    distanceM;           // Traveled distance from startWorld to centerAtHit (meters)
+	float    fraction;            // Normalized hit fraction along segment [0, 1]
+} OSFWorldSphereSweepHitV1;
 
 // ----------------------------------------------------------------------------
 // Shared AnimGraph Event Bus & Native Footstep / Surface Audio
@@ -552,6 +596,15 @@ typedef struct OSFLocomotionAPIv1
 	// Sends a native NotifyAnimationGraph event tag to the player's animation graph.
 	// Returns 1 if dispatched, 0 if unavailable or invalid tag.
 	uint8_t(__cdecl* NotifyPlayerAnimGraph)(const char* a_eventTag);
+
+	// --- 8. Native Havok Sphere Sweeps (v1.1; guard with structSize check) --
+	// Sweeps up to 32 player-ignoring Havok spheres in a single batch using
+	// Starfield's exact hknpWorld::castShape + TryStartMantle collision filter.
+	// Returns the number of sweeps in [0, a_count] that produced a hit.
+	uint32_t(__cdecl* SweepWorldSpheres)(
+		const OSFWorldSphereSweepRequestV1* a_requests,
+		OSFWorldSphereSweepHitV1*           a_outHits,
+		uint32_t                            a_count);
 } OSFLocomotionAPIv1;
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);

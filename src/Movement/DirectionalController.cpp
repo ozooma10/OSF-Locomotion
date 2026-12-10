@@ -172,20 +172,48 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kCommitMoveBhkMoveCallOff = 0x9DA;  // 0x14093968a (E8 01 43 A7 01)
 		constexpr REL::ID        kBhkCharCtrlMoveId{ 125747 };       // RVA 0x23ad990
 		constexpr std::ptrdiff_t kMoveInputAllowVerticalOffset = 0x2A;
+		constexpr std::ptrdiff_t kCharCtrlWallNormalOffset = 0x120;  // outward world wall contact normal (float[4]; negated @ 0x141a2ee1c)
+		constexpr std::ptrdiff_t kCharCtrlContextOffset = 0x2C0;     // hkpCharacterContext subobject (@ 0x141954131 / 0x1423f17cd)
 		constexpr std::ptrdiff_t kCharCtrlStateOffset = 0x2E8;       // hkpCharacterContext::m_currentState (0=OnGround, 2=InAir; @ 0x1402b5f30)
 		constexpr std::ptrdiff_t kCharCtrlFlagsOffset = 0x320;       // bhkCharacterController flags (bit 8 / 0x100 = isSupported; @ 0x1423b2656)
 		constexpr std::ptrdiff_t kCharCtrlDesiredStateOffset = 0x328;// queued state transition (0=OnGround, 2=InAir, 0xB=none; @ 0x1423ad7b6)
 		constexpr std::ptrdiff_t kCharCtrlFallTimeOffset = 0x34C;    // airborne fall timer (zeroed on controlled 3D climb; @ 0x1423f17a8)
-		constexpr std::ptrdiff_t kCharCtrlUseFull3DVelOffset = 0x4B4;
+		constexpr std::ptrdiff_t kCharCtrlRadiusOffset = 0x3B0;      // live Havok capsule radius in meters (@ 0x141a2efb9)
+		constexpr std::ptrdiff_t kCharCtrlWallContactOffset = 0x4B3; // native Havok wall-contact/mantle-ready byte (@ 0x1419543b3 / 0x1423d67af)
+		constexpr std::ptrdiff_t kCharCtrlUseFull3DVelOffset = 0x4B4;// native IsMantling / full-3D-velocity byte (@ 0x14195412a / 0x1423ae35e)
 		constexpr std::ptrdiff_t kMiddleHighCharCtrlOffset = 0x458;  // verified @ 0x141a2ee00
 		constexpr std::uint32_t  kCharStateOnGround = 0u;
 		constexpr std::uint32_t  kCharStateInAir = 2u;
 		constexpr std::uint32_t  kCharStateNone = 0xBu;
 		constexpr std::uint32_t  kCharFlagSupported = 0x100u;
+		constexpr std::uint64_t  kGraphFlagIsMantling = 0x400000000ull;
 
+		// Verified 1.16.244.0 vanilla Mantle takeover & ctrl+0x4B4 source ownership:
+		//   1. Actor::ProcessEvent(BSTransformDeltaEvent) (ID 101218, RVA 0x1953f60):
+		//        + 0x1C5 -> 0x141954125: CALL5 to HasGraphFlag (ID 73240, RVA 0x0f0c480) with bit 34 (IsMantling).
+		//          The very next instruction (`0x14195412a: mov [r14+0x4b4], al`) overwrites bhkCharacterController+0x4B4
+		//          every single frame! Returning true here during active external 3D traversal keeps ctrl+0x4B4 = 1
+		//          continuously instead of fighting Havok gravity at 72 Hz.
+		//        + 0x49D -> 0x1419543fd: Sole direct CALL5 to PlayerCharacter::TryStartMantle (ID 102663, RVA 0x1a2ed80).
+		//   2. InAir::update (ID 126402, RVA 0x23f1690) + 0x14B -> 0x1423f17db: CALL5 to GetCharState (ID 35615, RVA 0x02b5f30)
+		//      immediately after `0x1423f17c7: mov byte ptr [rdi+0x4b4], 0` and before calling OnGround::update!
+		//      Restoring ctrl+0x4B4 = 1 here prevents stray ledge touches from snapping the capsule to ground mid-climb.
+		//   3. PlayerControls::JumpHandler (ID 82233 + 0x81), JetpackSM::JetpackState<Active> (ID 96532 + 0x113), and
+		//      JetpackEffect (ID 96558 + 0x14C): exact vanilla IsMantling CALL5 guards suppressing jump/boostpack conflicts.
 		constexpr REL::ID        kTryStartMantleCallerId{ 101218 };  // RVA 0x1953f60
-		constexpr std::ptrdiff_t kTryStartMantleCallOff = 0x49D;     // 0x1419543fd (E8 7E A9 0D 00)
+		constexpr std::ptrdiff_t kMantleFlagSyncCallOff = 0x1C5;     // 0x141954125 -> HasGraphFlag
+		constexpr std::ptrdiff_t kTryStartMantleCallOff = 0x49D;     // 0x1419543fd -> TryStartMantle
 		constexpr REL::ID        kTryStartMantleId{ 102663 };        // RVA 0x1a2ed80
+		constexpr REL::ID        kHasGraphFlagId{ 73240 };           // RVA 0x0f0c480
+		constexpr REL::ID        kGetCharStateId{ 35615 };           // RVA 0x02b5f30
+		constexpr REL::ID        kInAirUpdateId{ 126402 };           // RVA 0x23f1690
+		constexpr std::ptrdiff_t kInAirPostClearStateCallOff = 0x14B;// 0x1423f17db -> GetCharState
+		constexpr REL::ID        kJumpHandlerId{ 82233 };            // RVA 0x12bc2f0
+		constexpr std::ptrdiff_t kJumpHandlerMantleCallOff = 0x81;   // 0x1412bc371 -> HasGraphFlag
+		constexpr REL::ID        kJetpackStateActiveId{ 96532 };     // RVA 0x17518f0
+		constexpr std::ptrdiff_t kJetpackActiveMantleCallOff = 0x113;// 0x141751a03 -> HasGraphFlag
+		constexpr REL::ID        kJetpackEffectId{ 96558 };          // RVA 0x1752d20
+		constexpr std::ptrdiff_t kJetpackEffectMantleCallOff = 0x14C;// 0x141752e6c -> HasGraphFlag
 
 		// PlayerCharacter + 0x38 BSTEventSink<BSTransformDeltaEvent> (RVA 0x4cbc418, ID 452443,
 		// COL +0x38, slot 1 = ApplyMovement) and MovementPostUpdateArbiter + 0x20 (RVA 0x4d938e0,
@@ -242,6 +270,8 @@ namespace OSF::Locomotion::Movement
 		using CommitMovementDelta_t = void(void*, void*, float, float*, float*, void*);
 		using BhkCharCtrlMove_t = std::uint32_t(void*, void*);
 		using TryStartMantle_t = void(void*);
+		using HasGraphFlag_t = bool(void*, std::uint64_t);
+		using GetCharState_t = std::uint32_t(void*);
 
 		std::optional<REL::THookVFT<TpEnd_t>>                g_tpEndHook;
 		std::optional<REL::THookVFT<TpUpdate_t>>             g_tpUpdateHook;
@@ -262,11 +292,17 @@ namespace OSF::Locomotion::Movement
 		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveSecondaryHook;
 		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveEcsHook;
 		std::optional<REL::THook<TryStartMantle_t>>          g_tryStartMantleCallHook;
+		std::optional<REL::THook<HasGraphFlag_t>>            g_mantleFlagSyncCallHook;
+		std::optional<REL::THook<GetCharState_t>>            g_inAirGuard3DCallHook;
+		std::optional<REL::THook<HasGraphFlag_t>>            g_jumpMantleGuardCallHook;
+		std::optional<REL::THook<HasGraphFlag_t>>            g_jetpackActiveMantleGuardHook;
+		std::optional<REL::THook<HasGraphFlag_t>>            g_jetpackEffectMantleGuardHook;
 		std::atomic<std::uintptr_t>                          g_isUsingScreenSpaceGateway{ 0 };
 		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
 		std::atomic_bool                                     g_extDrive3DActive{ false };
 		std::atomic<std::uint64_t>                           g_lastExtDriveActiveNs{ 0 };
+		std::atomic<void*>                                   g_cachedPlayerCharCtrl{ nullptr };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t>                           g_ext3DDriveLogCount{ 0u };
 #endif
@@ -1472,11 +1508,39 @@ namespace OSF::Locomotion::Movement
 			(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 		}
 
+		void* ReadPlayerCharController(const RE::PlayerCharacter* a_player) noexcept
+		{
+			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				return nullptr;
+			}
+			const auto* pBytes = reinterpret_cast<const std::byte*>(a_player);
+			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
+			if (!curProc) {
+				return nullptr;
+			}
+			const auto* midHigh = *reinterpret_cast<const std::byte* const*>(curProc + kProcessMiddleHighOffset);
+			if (!midHigh) {
+				return nullptr;
+			}
+			return *reinterpret_cast<void* const*>(midHigh + kMiddleHighCharCtrlOffset);
+		}
+
+		bool IsExternal3DTraversalActive() noexcept
+		{
+			if (g_osfMovementLocked.load(std::memory_order_relaxed)) {
+				return false;
+			}
+			const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+			return extDrive.active &&
+			       ((extDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
+		}
+
 		void ApplyExternal3DMoveState(void* a_ctrl, void* a_moveInput) noexcept
 		{
 			if (!t_inPlayerApplyMove || !a_ctrl || !a_moveInput) {
 				return;
 			}
+			g_cachedPlayerCharCtrl.store(a_ctrl, std::memory_order_relaxed);
 			auto& bus = API::CharacterBus::GetSingleton();
 			const auto extDrive = bus.QueryActiveMovementDrive();
 			const bool wants3D =
@@ -1537,14 +1601,52 @@ namespace OSF::Locomotion::Movement
 			return (*HookOpt)(a_ctrl, a_moveInput);
 		}
 
+		template <auto& HookOpt>
+		bool Hook_HasGraphFlag_ExternalMantle(void* a_graphHolder, std::uint64_t a_flagMask)
+		{
+			if (a_flagMask == kGraphFlagIsMantling && a_graphHolder && IsExternal3DTraversalActive()) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player &&
+				    reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset ==
+				        reinterpret_cast<const std::byte*>(player)) {
+					return true;
+				}
+			}
+			return (*HookOpt)(a_graphHolder, a_flagMask);
+		}
+
+		std::uint32_t Hook_InAirGetCharState_Guard3D(void* a_charContext)
+		{
+			if (a_charContext && IsExternal3DTraversalActive()) {
+				auto* ctrlBytes = reinterpret_cast<std::byte*>(a_charContext) - kCharCtrlContextOffset;
+				void* playerCtrl = g_cachedPlayerCharCtrl.load(std::memory_order_relaxed);
+				if (!playerCtrl) {
+					playerCtrl = ReadPlayerCharController(RE::PlayerCharacter::GetSingleton());
+					if (playerCtrl) {
+						g_cachedPlayerCharCtrl.store(playerCtrl, std::memory_order_relaxed);
+					}
+				}
+				if (playerCtrl && static_cast<void*>(ctrlBytes) == playerCtrl) {
+					// Counteract InAir::update @ 0x1423f17c7 (`mov byte ptr [rdi+0x4b4], 0`) immediately
+					// before OnGround::update executes so stray ledge brushes never snap the capsule!
+					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
+				}
+			}
+			return (*g_inAirGuard3DCallHook)(a_charContext);
+		}
+
 		void Hook_TryStartMantle(void* a_player)
 		{
 			const auto* player = RE::PlayerCharacter::GetSingleton();
 			if (player && a_player == static_cast<const void*>(player)) {
 				auto& bus = API::CharacterBus::GetSingleton();
+				const std::uint32_t leaseMask = bus.ActiveLeaseMask();
+				if ((leaseMask & kOSFLease_TakeOverVanillaMantle) != 0u) {
+					return;
+				}
 				const bool hasExternalTraversal =
 					bus.QueryActiveMovementDrive().active ||
-					((bus.ActiveLeaseMask() & kOSFLease_YieldFullBodyPose) != 0u);
+					((leaseMask & kOSFLease_YieldFullBodyPose) != 0u);
 				if (hasExternalTraversal) {
 					g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
 					return;
@@ -1954,6 +2056,13 @@ namespace OSF::Locomotion::Movement
 		const auto bhkCharMoveEcsAddr = REL::Relocation<std::uintptr_t>{ kCommitMoveHelperId, kCommitMoveBhkMoveCallOff }.address();
 		const auto expectedTryStartMantle = REL::Relocation<std::uintptr_t>{ kTryStartMantleId }.address();
 		const auto tryStartMantleCallAddr = REL::Relocation<std::uintptr_t>{ kTryStartMantleCallerId, kTryStartMantleCallOff }.address();
+		const auto expectedHasGraphFlag = REL::Relocation<std::uintptr_t>{ kHasGraphFlagId }.address();
+		const auto expectedGetCharState = REL::Relocation<std::uintptr_t>{ kGetCharStateId }.address();
+		const auto mantleFlagSyncCallAddr = REL::Relocation<std::uintptr_t>{ kTryStartMantleCallerId, kMantleFlagSyncCallOff }.address();
+		const auto inAirGuard3DCallAddr = REL::Relocation<std::uintptr_t>{ kInAirUpdateId, kInAirPostClearStateCallOff }.address();
+		const auto jumpMantleCallAddr = REL::Relocation<std::uintptr_t>{ kJumpHandlerId, kJumpHandlerMantleCallOff }.address();
+		const auto jetpackActiveMantleCallAddr = REL::Relocation<std::uintptr_t>{ kJetpackStateActiveId, kJetpackActiveMantleCallOff }.address();
+		const auto jetpackEffectMantleCallAddr = REL::Relocation<std::uintptr_t>{ kJetpackEffectId, kJetpackEffectMantleCallOff }.address();
 
 		if (!IsCall5To(filterCallAddr, expectedShouldTurn) ||
 			!IsCall5To(smoothCallAddr, expectedShouldTurn) ||
@@ -1966,7 +2075,12 @@ namespace OSF::Locomotion::Movement
 			!IsCall5To(bhkCharMovePrimaryAddr, expectedBhkCharMove) ||
 			!IsCall5To(bhkCharMoveSecondaryAddr, expectedBhkCharMove) ||
 			!IsCall5To(bhkCharMoveEcsAddr, expectedBhkCharMove) ||
-			!IsCall5To(tryStartMantleCallAddr, expectedTryStartMantle)) {
+			!IsCall5To(tryStartMantleCallAddr, expectedTryStartMantle) ||
+			!IsCall5To(mantleFlagSyncCallAddr, expectedHasGraphFlag) ||
+			!IsCall5To(inAirGuard3DCallAddr, expectedGetCharState) ||
+			!IsCall5To(jumpMantleCallAddr, expectedHasGraphFlag) ||
+			!IsCall5To(jetpackActiveMantleCallAddr, expectedHasGraphFlag) ||
+			!IsCall5To(jetpackEffectMantleCallAddr, expectedHasGraphFlag)) {
 			REX::ERROR("[Directional] Direct CALL5 verification failed — refusing hooks");
 			return false;
 		}
@@ -2009,6 +2123,16 @@ namespace OSF::Locomotion::Movement
 			kCommitMoveHelperId, kCommitMoveBhkMoveCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMoveEcsHook>);
 		g_tryStartMantleCallHook.emplace("[Directional] PlayerCharacter::TryStartMantle (CALL5)",
 			kTryStartMantleCallerId, kTryStartMantleCallOff, &Hook_TryStartMantle);
+		g_mantleFlagSyncCallHook.emplace("[Directional] UpdateMantleState::HasGraphFlag(IsMantling) (CALL5)",
+			kTryStartMantleCallerId, kMantleFlagSyncCallOff, &Hook_HasGraphFlag_ExternalMantle<g_mantleFlagSyncCallHook>);
+		g_inAirGuard3DCallHook.emplace("[Directional] InAir::update::GetCharState(Guard3D) (CALL5)",
+			kInAirUpdateId, kInAirPostClearStateCallOff, &Hook_InAirGetCharState_Guard3D);
+		g_jumpMantleGuardCallHook.emplace("[Directional] JumpHandler::HasGraphFlag(IsMantling) (CALL5)",
+			kJumpHandlerId, kJumpHandlerMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jumpMantleGuardCallHook>);
+		g_jetpackActiveMantleGuardHook.emplace("[Directional] JetpackSM::Active::HasGraphFlag(IsMantling) (CALL5)",
+			kJetpackStateActiveId, kJetpackActiveMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackActiveMantleGuardHook>);
+		g_jetpackEffectMantleGuardHook.emplace("[Directional] JetpackEffect::HasGraphFlag(IsMantling) (CALL5)",
+			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackEffectMantleGuardHook>);
 
 		auto disableAllHooks = []() {
 			auto disableOpt = [](auto& a_opt) {
@@ -2035,6 +2159,11 @@ namespace OSF::Locomotion::Movement
 			disableOpt(g_bhkCharMoveSecondaryHook);
 			disableOpt(g_bhkCharMoveEcsHook);
 			disableOpt(g_tryStartMantleCallHook);
+			disableOpt(g_mantleFlagSyncCallHook);
+			disableOpt(g_inAirGuard3DCallHook);
+			disableOpt(g_jumpMantleGuardCallHook);
+			disableOpt(g_jetpackActiveMantleGuardHook);
+			disableOpt(g_jetpackEffectMantleGuardHook);
 		};
 
 		if (!g_shouldTurnFilterCallHook->Init() ||
@@ -2048,7 +2177,12 @@ namespace OSF::Locomotion::Movement
 			!g_bhkCharMovePrimaryHook->Init() ||
 			!g_bhkCharMoveSecondaryHook->Init() ||
 			!g_bhkCharMoveEcsHook->Init() ||
-			!g_tryStartMantleCallHook->Init()) {
+			!g_tryStartMantleCallHook->Init() ||
+			!g_mantleFlagSyncCallHook->Init() ||
+			!g_inAirGuard3DCallHook->Init() ||
+			!g_jumpMantleGuardCallHook->Init() ||
+			!g_jetpackActiveMantleGuardHook->Init() ||
+			!g_jetpackEffectMantleGuardHook->Init()) {
 			REX::ERROR("[Directional] Failed to initialize CALL5 hooks");
 			return false;
 		}
@@ -2071,7 +2205,12 @@ namespace OSF::Locomotion::Movement
 			!g_bhkCharMovePrimaryHook->Enable() ||
 			!g_bhkCharMoveSecondaryHook->Enable() ||
 			!g_bhkCharMoveEcsHook->Enable() ||
-			!g_tryStartMantleCallHook->Enable()) {
+			!g_tryStartMantleCallHook->Enable() ||
+			!g_mantleFlagSyncCallHook->Enable() ||
+			!g_inAirGuard3DCallHook->Enable() ||
+			!g_jumpMantleGuardCallHook->Enable() ||
+			!g_jetpackActiveMantleGuardHook->Enable() ||
+			!g_jetpackEffectMantleGuardHook->Enable()) {
 			disableAllHooks();
 			REX::ERROR("[Directional] Failed to enable Phase 3 hooks (rolled back)");
 			return false;
@@ -2472,6 +2611,33 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
+	DirectionalController::HavokContactSnapshot DirectionalController::ReadPlayerHavokContact() const noexcept
+	{
+		HavokContactSnapshot out{};
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		void* ctrl = ReadPlayerCharController(player);
+		if (!ctrl) {
+			return out;
+		}
+		g_cachedPlayerCharCtrl.store(ctrl, std::memory_order_relaxed);
+		const auto* ctrlBytes = reinterpret_cast<const std::byte*>(ctrl);
+		out.valid = true;
+		out.wallContact = (*reinterpret_cast<const std::uint8_t*>(ctrlBytes + kCharCtrlWallContactOffset) != 0u);
+		const float rad = *reinterpret_cast<const float*>(ctrlBytes + kCharCtrlRadiusOffset);
+		out.capsuleRadiusM = (std::isfinite(rad) && rad >= 0.12f && rad <= 0.75f) ? rad : 0.35f;
+		const auto* wn = reinterpret_cast<const float*>(ctrlBytes + kCharCtrlWallNormalOffset);
+		if (std::isfinite(wn[0]) && std::isfinite(wn[1]) && std::isfinite(wn[2])) {
+			const float lenSq = wn[0] * wn[0] + wn[1] * wn[1] + wn[2] * wn[2];
+			if (lenSq > 1e-4f && lenSq < 4.0f) {
+				const float invLen = 1.0f / std::sqrt(lenSq);
+				out.wallNormal[0] = wn[0] * invLen;
+				out.wallNormal[1] = wn[1] * invLen;
+				out.wallNormal[2] = wn[2] * invLen;
+			}
+		}
+		return out;
+	}
+
 	void DirectionalController::OnWorldReset()
 	{
 		{
@@ -2529,6 +2695,7 @@ namespace OSF::Locomotion::Movement
 		g_cameraFreeOrbiting.store(false, std::memory_order_relaxed);
 		g_extDrive3DActive.store(false, std::memory_order_relaxed);
 		g_lastExtDriveActiveNs.store(0, std::memory_order_relaxed);
+		g_cachedPlayerCharCtrl.store(nullptr, std::memory_order_relaxed);
 		g_vitalExertion.store(0.0f, std::memory_order_relaxed);
 		g_hasVitalExertion.store(false, std::memory_order_release);
 	}

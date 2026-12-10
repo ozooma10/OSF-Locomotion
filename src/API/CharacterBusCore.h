@@ -423,15 +423,20 @@ namespace OSF::Locomotion::API
 			if (!a_out) {
 				return false;
 			}
+			constexpr std::size_t kMinV10Size = offsetof(OSFLocomotionBlackboardV1, havokWallNormal);
 			const std::uint32_t callerSize = a_out->structSize;
-			if (callerSize != 0u && callerSize < sizeof(OSFLocomotionBlackboardV1)) {
+			if (callerSize != 0u && callerSize < kMinV10Size) {
 				return false;
 			}
 			std::scoped_lock lock{ _mutex };
 			if (!_hasBlackboard) {
 				return false;
 			}
-			*a_out = _blackboard;
+			const std::size_t copyBytes = (callerSize == 0u)
+				? sizeof(OSFLocomotionBlackboardV1)
+				: std::min<std::size_t>(callerSize, sizeof(OSFLocomotionBlackboardV1));
+			std::memcpy(a_out, &_blackboard, copyBytes);
+			a_out->structSize = static_cast<std::uint32_t>(copyBytes);
 			return true;
 		}
 

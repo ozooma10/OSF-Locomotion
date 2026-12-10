@@ -496,6 +496,61 @@ namespace
 		EXPECT(res.shouldYieldToVanilla);
 		EXPECT(res.yieldReason == Animation::AirborneYieldReason::kExternalLease);
 	}
+
+	void TestV11MantleTakeoverAndBlackboardCompat()
+	{
+		API::CharacterBusCore bus;
+		constexpr std::uint64_t t0 = 5'000'000'000ull;
+
+		// 1. Persistent kOSFLease_TakeOverVanillaMantle survives OnWorldReset and clears cleanly on release.
+		const auto hMantle = bus.AcquireLease(
+			"OSFParkour.MantleTakeover",
+			kOSFLease_TakeOverVanillaMantle,
+			0u,
+			kOSFLeaseOpt_PersistAcrossLoads,
+			t0);
+		EXPECT(hMantle != OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT((bus.ActiveLeaseMask(t0) & kOSFLease_TakeOverVanillaMantle) != 0u);
+		bus.OnWorldReset();
+		EXPECT((bus.ActiveLeaseMask(t0 + 1'000'000ull) & kOSFLease_TakeOverVanillaMantle) != 0u);
+		EXPECT(bus.ReleaseLease(hMantle));
+		EXPECT((bus.ActiveLeaseMask(t0 + 2'000'000ull) & kOSFLease_TakeOverVanillaMantle) == 0u);
+
+		// 2. Blackboard v1.1 Havok contact fields + v1.0 prefix backward-compatibility.
+		OSFLocomotionBlackboardV1 bb{};
+		bb.engineFrameStamp = 777u;
+		bb.havokWallContact = 1u;
+		bb.havokCapsuleRadiusM = 0.34f;
+		bb.havokWallNormal[0] = 0.0f;
+		bb.havokWallNormal[1] = -1.0f;
+		bb.havokWallNormal[2] = 0.0f;
+		bus.PublishBlackboard(bb);
+
+		// v1.1 full copy:
+		OSFLocomotionBlackboardV1 fullOut{};
+		fullOut.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+		EXPECT(bus.CopyBlackboard(&fullOut));
+		EXPECT(fullOut.structSize == sizeof(OSFLocomotionBlackboardV1));
+		EXPECT(fullOut.engineFrameStamp == 777u);
+		EXPECT(fullOut.havokWallContact == 1u);
+		EXPECT(std::abs(fullOut.havokCapsuleRadiusM - 0.34f) < 1e-4f);
+		EXPECT(std::abs(fullOut.havokWallNormal[1] - (-1.0f)) < 1e-4f);
+
+		// v1.0 caller prefix copy (smaller structSize):
+		OSFLocomotionBlackboardV1 v10Out{};
+		constexpr std::uint32_t kV10Size = static_cast<std::uint32_t>(offsetof(OSFLocomotionBlackboardV1, havokWallNormal));
+		v10Out.structSize = kV10Size;
+		v10Out.havokWallNormal[1] = 42.0f;  // sentinel past v1.0 boundary must NOT be overwritten
+		EXPECT(bus.CopyBlackboard(&v10Out));
+		EXPECT(v10Out.structSize == kV10Size);
+		EXPECT(v10Out.engineFrameStamp == 777u);
+		EXPECT(std::abs(v10Out.havokWallNormal[1] - 42.0f) < 1e-4f);
+
+		// Too-small structSize rejected:
+		OSFLocomotionBlackboardV1 badOut{};
+		badOut.structSize = 16u;
+		EXPECT(!bus.CopyBlackboard(&badOut));
+	}
 }
 
 int main()
@@ -507,11 +562,12 @@ int main()
 	TestBlackboardAndThreeStagePoseLayers();
 	TestGraphEventListeners();
 	TestAirborneAerialCompatYields();
+	TestV11MantleTakeoverAndBlackboardCompat();
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CharacterBusTest FAILED (%d failure(s))\n", g_failures);
 		return EXIT_FAILURE;
 	}
-	std::printf("CharacterBusTest PASSED (leases, blink carry, movement drives, pose handoff, 3-stage pose layers, graph events, aerial yields)\n");
+	std::printf("CharacterBusTest PASSED (leases, blink carry, movement drives, pose handoff, 3-stage pose layers, graph events, aerial yields, v1.1 mantle takeover & compat)\n");
 	return EXIT_SUCCESS;
 }

@@ -97,6 +97,17 @@ namespace OSF::Locomotion::Movement
 		// Returns the latest main-thread throttled snapshot of nearby speaking NPCs & companions.
 		[[nodiscard]] Animation::GazePoiSnapshot ReadGazePoiSnapshot() const noexcept;
 
+		// Live snapshot of Starfield's bhkCharacterController wall-contact / capsule radius state
+		// (verified 1.16.244.0 @ 0x141a2ee00..0x141a2efb9: +0x120 outward wall normal, +0x3B0 radius, +0x4B3 wall contact).
+		struct HavokContactSnapshot
+		{
+			bool  valid = false;
+			bool  wallContact = false;
+			float capsuleRadiusM = 0.35f;
+			float wallNormal[3]{ 0.0f, 0.0f, 0.0f };
+		};
+		[[nodiscard]] HavokContactSnapshot ReadPlayerHavokContact() const noexcept;
+
 		// Lightweight main-thread hook from InputObserver: disarms third-person directional
 		// ownership immediately when leaving 3rd-person (where ThirdPersonState::Update stops ticking).
 		void SyncMenuAndCameraState() noexcept;

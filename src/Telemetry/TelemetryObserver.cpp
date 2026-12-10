@@ -831,6 +831,12 @@ namespace OSF::Locomotion::Telemetry
 				a_bb.inputMoveY = input.moveY;
 				a_bb.inputFlags = inputFlags;
 				a_bb.externalMoveDriveActive = bus.QueryActiveMovementDrive().active ? 1u : 0u;
+				const auto havokContact = Movement::DirectionalController::GetSingleton().ReadPlayerHavokContact();
+				a_bb.havokWallContact = (havokContact.valid && havokContact.wallContact) ? 1u : 0u;
+				a_bb.havokCapsuleRadiusM = havokContact.valid ? havokContact.capsuleRadiusM : 0.35f;
+				a_bb.havokWallNormal[0] = havokContact.wallNormal[0];
+				a_bb.havokWallNormal[1] = havokContact.wallNormal[1];
+				a_bb.havokWallNormal[2] = havokContact.wallNormal[2];
 				a_bb.extFlags2 = priorPostBits;
 				if (hasSyncJumpState && syncJumpState == 3)           a_bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
 				if (bus.QueryTeleportCarry(false).active)             a_bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;

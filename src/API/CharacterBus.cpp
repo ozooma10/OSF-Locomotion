@@ -2,6 +2,7 @@
 
 #include "Animation/TerrainProbe.h"
 #include "Audio/FootstepAudioBridge.h"
+#include "Movement/DirectionalController.h"
 #include "RE/B/BGSModelNode.h"
 #include "RE/N/NiAVObject.h"
 #include "RE/P/PlayerCharacter.h"
@@ -346,9 +347,64 @@ namespace OSF::Locomotion::API
 			return Audio::FootstepAudioBridge::GetSingleton().NotifyPlayerAnimGraph(player, a_eventTag) ? 1u : 0u;
 		}
 
+		uint32_t __cdecl ApiSweepWorldSpheres(
+			const OSFWorldSphereSweepRequestV1* a_requests,
+			OSFWorldSphereSweepHitV1*           a_outHits,
+			uint32_t                            a_count)
+		{
+			if (!a_requests || !a_outHits || a_count == 0u) {
+				return 0u;
+			}
+			const std::uint32_t clampedCount = std::min(a_count, kMaxWorldRaysPerCall);
+			std::memset(a_outHits, 0, static_cast<std::size_t>(clampedCount) * sizeof(OSFWorldSphereSweepHitV1));
+			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+				return 0u;
+			}
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return 0u;
+			}
+			void* physicsWorld = Animation::StarfieldTerrainProbe::ResolvePhysicsWorld(player);
+			if (!physicsWorld) {
+				return 0u;
+			}
+			const auto contact = Movement::DirectionalController::GetSingleton().ReadPlayerHavokContact();
+			const float defaultRadius = contact.valid ? contact.capsuleRadiusM : 0.35f;
+
+			std::uint32_t hitCount = 0u;
+			for (std::uint32_t i = 0u; i < clampedCount; ++i) {
+				const auto& req = a_requests[i];
+				const RigMath::Vec3 start{ req.startWorld[0], req.startWorld[1], req.startWorld[2] };
+				const RigMath::Vec3 end{ req.endWorld[0], req.endWorld[1], req.endWorld[2] };
+				const float rad = (std::isfinite(req.radiusM) && req.radiusM > 0.0f) ? req.radiusM : defaultRadius;
+				const bool staticOnly = (req.flags & kOSFSweep_StaticOrKeyframedOnly) != 0u;
+				const auto res = Animation::StarfieldTerrainProbe::SweepWorldSphere(
+					physicsWorld, start, end, rad, req.minNormalZ, staticOnly);
+				if (res.valid) {
+					auto& out = a_outHits[i];
+					out.hit = 1u;
+					out.initialPenetration = res.initialPenetration ? 1u : 0u;
+					out.isStaticOrKeyframed = res.isStaticOrKeyframed ? 1u : 0u;
+					out.hitPos[0] = res.posWorld.x;
+					out.hitPos[1] = res.posWorld.y;
+					out.hitPos[2] = res.posWorld.z;
+					out.hitNormal[0] = res.normalWorld.x;
+					out.hitNormal[1] = res.normalWorld.y;
+					out.hitNormal[2] = res.normalWorld.z;
+					out.centerAtHit[0] = res.centerAtHit.x;
+					out.centerAtHit[1] = res.centerAtHit.y;
+					out.centerAtHit[2] = res.centerAtHit.z;
+					out.distanceM = res.distanceM;
+					out.fraction = res.fraction;
+					++hitCount;
+				}
+			}
+			return hitCount;
+		}
+
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
-			.apiVersion = OSF_LOCOMOTION_API_VERSION_1,
+			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_1,
 			.GetPlayerBlackboard = &ApiGetPlayerBlackboard,
 			.AcquireLease = &ApiAcquireLease,
 			.RefreshLease = &ApiRefreshLease,
@@ -370,6 +426,7 @@ namespace OSF::Locomotion::API
 			.UnregisterGraphEventListener = &ApiUnregisterGraphEventListener,
 			.EmitFootstep = &ApiEmitFootstep,
 			.NotifyPlayerAnimGraph = &ApiNotifyPlayerAnimGraph,
+			.SweepWorldSpheres = &ApiSweepWorldSpheres,
 		};
 	}
 
