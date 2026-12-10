@@ -3376,8 +3376,14 @@ namespace
 								1.0f, q.crispStops, false, q.predictedStopTimeSec).playRate
 							: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false, nc.isStart, nc.isLoop, q.isMoving, vDot, false, nc.isStop, q.crispStops));
 					bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f));
-					if (i > 0 && (forceSw || nc.isTurn || nc.isStart || nc.gait == ClipGait::kIdle)) {
-						footLock.SoftReleasePins();
+					const bool relPins = stopReady || t180Canc || (!curCommitT180 && revTrig) ||
+						nc.isTurn || nc.isStart || nc.isStop || nc.isMicroStep || nc.gait == ClipGait::kIdle;
+					if (i > 0) {
+						if (relPins) {
+							footLock.SoftReleasePins();
+						} else {
+							footLock.ClearAwaitingLift();
+						}
 					}
 					tpm.Reset();
 				}

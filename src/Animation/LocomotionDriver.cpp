@@ -1592,6 +1592,7 @@ namespace OSF::Locomotion::Animation
 			// 4. Airborne Jump/Fall/Land ownership OR grounded Stand<->Crouch + MotionMatcher::Search + IdleBreak.
 			bool switchedClip = false;
 			bool forceImmediateSwitch = false;
+			bool releasePinsOnSwitch = false;
 			if (a_airStep.ownsPose) {
 				if (a_airStep.switchedClip &&
 				    a_airStep.clipIndex >= 0 &&
@@ -1730,6 +1731,16 @@ namespace OSF::Locomotion::Animation
 					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
 					(isMovingRisingEdge && curIsIdleOrStand) ||
 					(inputMoveChanged && allowInputForce);
+				// Soft-release FootLockIK pins only on stance/direction/stop discontinuities — NEVER on
+				// phase-matched continuous stride switches (gaitChanged, nearClipEnd->Loop, justFinishedLanding->Loop,
+				// or smooth steering inputMoveChanged), where MotionMatcher explicitly preserves the planted stance foot.
+				releasePinsOnSwitch =
+					entering || stopReady || stanceChanged || stanceTransDone ||
+					cancelIdleBreak || cancelStanceTrans || turn180Cancelled ||
+					standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
+					(!curCommittedTurn180 && reversalTriggered) ||
+					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
+					(isMovingRisingEdge && curIsIdleOrStand);
 				// UE 5.8 GASP PoseSearch cadence (~28.5 Hz / 35 ms search, 100 ms holstered / 80 ms combat cooldown)
 				// so transitions land on the exact best matching foot phase without 80 ms polling stairsteps.
 				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= (a_combatMode ? 0.08 : 0.10));
@@ -2357,10 +2368,15 @@ namespace OSF::Locomotion::Animation
 					inertializer.Update(targetPose, a_dt, displayedPose, /*a_recordHistory=*/false);
 				}
 			} else {
-				if (switchedClip && (forceImmediateSwitch || activeClip.isTurn || activeClip.isStart ||
-				                     activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
-				                     activeClip.gait == Matching::ClipGait::kIdle)) {
-					footLock.SoftReleasePins();
+				if (switchedClip) {
+					if (releasePinsOnSwitch || activeClip.isTurn || activeClip.isStart ||
+					    activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
+					    activeClip.isStop || activeClip.isMicroStep ||
+					    activeClip.gait == Matching::ClipGait::kIdle) {
+						footLock.SoftReleasePins();
+					} else {
+						footLock.ClearAwaitingLift();
+					}
 				}
 				if (inertializer.IsActive()) {
 					unpackBlendedInto(targetPose);

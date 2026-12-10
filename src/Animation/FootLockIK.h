@@ -419,6 +419,16 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		// Clears stale tether-break awaitingLift lockouts on phase-matched continuous stride switches
+		// (e.g. Start->Loop, Walk<->Run<->Sprint, Loop->ArcLoop, Land_Run->Run_Loop) WITHOUT dropping
+		// an actively locked planted stance foot!
+		void ClearAwaitingLift() noexcept
+		{
+			for (auto& f : _feet) {
+				f.awaitingLift = false;
+			}
+		}
+
 		// Smoothly releases active world foot pins, pelvis drop, and terrain offsets when launching
 		// airborne (prevents single-frame hip/foot teleport pops on takeoff from flat ground or stairs,
 		// and leaves `hasTerrain = true` at 0.0f so touchdown never cold-snaps onto a 1-frame Havok

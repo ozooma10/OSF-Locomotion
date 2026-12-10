@@ -31,16 +31,16 @@ namespace OSF::Locomotion::Animation
 		float        playRate = 1.0f;
 		bool         isLoop = false;
 
-		// Blend envelope state (lower-body primary + optional silky upper-body lag profile)
-		bool       isPrimary = false;
-		BlendCurve curve = BlendCurve::kQuintic;
-		float      fadeElapsed = 0.0f;
-		float      fadeDuration = 0.20f;
-		float      upperFadeDuration = 0.20f;
-		float      startWeight = 1.0f;
-		float      startUpperWeight = 1.0f;
-		float      weight = 0.0f;
-		float      upperWeight = 0.0f;
+		// Blend envelope state (UE 5.8 hierarchical FAnimNode_BlendStack: each slot advances its own
+		// independent blend-in curve `alpha`, with optional Per-Bone Blend Profile upper-body lag).
+		bool          isPrimary = false;
+		BlendCurve    curve = BlendCurve::kQuintic;
+		float         fadeElapsed = 0.0f;
+		float         fadeDuration = 0.20f;
+		float         upperFadeDuration = 0.20f;
+		float         weight = 0.0f;
+		float         upperWeight = 0.0f;
+		std::uint64_t pushOrder = 0;
 
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
@@ -56,6 +56,7 @@ namespace OSF::Locomotion::Animation
 		{
 			_slots = {};
 			_lastEvictedWeight = 0.0f;
+			_nextPushOrder = 0;
 		}
 
 		[[nodiscard]] bool Empty() const noexcept
@@ -85,21 +86,26 @@ namespace OSF::Locomotion::Animation
 			const float blendDur = std::clamp(a_blendDurationSec, 0.04f, 0.45f);
 			const float upperDur = std::clamp(blendDur * std::clamp(a_upperBlendScale, 0.5f, 2.0f), 0.04f, 0.65f);
 			const float initElapsed = std::clamp(a_initialElapsedSec, 0.0f, blendDur);
-			const bool  wasEmpty = Empty();
+			const std::size_t prevActiveCount = ActiveCount();
+			const bool wasEmpty = (prevActiveCount == 0);
 
-			// Demote all currently active slots into smooth fade-out.
+			// Demote existing primary without disturbing any active slot's ongoing blend clock:
+			// in hierarchical BlendStack evaluation `w_k = alpha_k * prod_{j > k}(1 - alpha_j)`,
+			// older slots continue fading out with exact C0/C1/C2 continuity instead of stalling
+			// back on kQuintic(0) whenever a new clip triggers mid-blend!
+			// Drop any non-sole slot that never became visible yet (0% weight on same-frame re-push).
+			std::size_t remainingActive = prevActiveCount;
 			for (auto& s : _slots) {
 				if (!s.active) continue;
 				s.isPrimary = false;
-				s.curve = a_curve;
-				s.startWeight = std::max(s.weight, 0.0f);
-				s.startUpperWeight = std::max(s.upperWeight, 0.0f);
-				s.fadeElapsed = initElapsed;
-				s.fadeDuration = blendDur;
-				s.upperFadeDuration = upperDur;
+				if (remainingActive > 1u && s.weight < 1e-4f && s.upperWeight < 1e-4f) {
+					s = {};
+					--remainingActive;
+				}
 			}
 
-			// Choose a free slot, or evict the lowest-weight fading slot (recording evicted weight for DeadBlend catch).
+			// Choose a free slot, or evict the lowest-weight slot (recording evicted weight for DeadBlend catch).
+			// Slots remain at stable array indices so external ozz SamplingJob::Context cursors never thrash.
 			std::size_t dstIdx = 0;
 			float minW = 2.0f;
 			for (std::size_t i = 0; i < kMaxSlots; ++i) {
@@ -127,10 +133,9 @@ namespace OSF::Locomotion::Animation
 			dst.fadeElapsed = wasEmpty ? std::max(blendDur, upperDur) : initElapsed;
 			dst.fadeDuration = blendDur;
 			dst.upperFadeDuration = upperDur;
-			dst.startWeight = wasEmpty ? 1.0f : 0.0f;
-			dst.startUpperWeight = wasEmpty ? 1.0f : 0.0f;
 			dst.weight = wasEmpty ? 1.0f : 0.0f;
 			dst.upperWeight = wasEmpty ? 1.0f : 0.0f;
+			dst.pushOrder = ++_nextPushOrder;
 			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
 
 			RecomputeWeights();
@@ -258,64 +263,95 @@ namespace OSF::Locomotion::Animation
 	private:
 		void RecomputeWeights() noexcept
 		{
-			float primaryLower = 0.0f;
-			float fadingLowerSum = 0.0f;
-			float primaryUpper = 0.0f;
-			float fadingUpperSum = 0.0f;
-			for (auto& s : _slots) {
-				if (!s.active) continue;
-				const float uLower = (s.fadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.fadeDuration, 0.0f, 1.0f) : 1.0f;
-				const float uUpper = (s.upperFadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.upperFadeDuration, 0.0f, 1.0f) : 1.0f;
-				const float kLower = (s.curve == BlendCurve::kResponsive)
-					? Math::Smoothstep(0.0f, 1.0f, uLower)
-					: Math::QuinticSmoothstep(uLower);
-				const float kUpper = (s.curve == BlendCurve::kResponsive)
-					? Math::Smoothstep(0.0f, 1.0f, uUpper)
-					: Math::QuinticSmoothstep(uUpper);
-				if (s.isPrimary) {
-					s.weight = kLower;
-					s.upperWeight = kUpper;
-					primaryLower = kLower;
-					primaryUpper = kUpper;
+			// Collect active slots sorted newest (highest pushOrder) -> oldest so we evaluate the exact
+			// UE 5.8 hierarchical stack: w_r = rem * alpha_r, rem *= (1 - alpha_r), oldest receives rem.
+			std::size_t order[kMaxSlots]{};
+			std::size_t nActive = 0;
+			for (std::size_t i = 0; i < kMaxSlots; ++i) {
+				if (_slots[i].active) {
+					order[nActive++] = i;
+				}
+			}
+			if (nActive == 0) {
+				return;
+			}
+			for (std::size_t i = 1; i < nActive; ++i) {
+				const std::size_t key = order[i];
+				std::size_t j = i;
+				while (j > 0 && _slots[order[j - 1]].pushOrder < _slots[key].pushOrder) {
+					order[j] = order[j - 1];
+					--j;
+				}
+				order[j] = key;
+			}
+
+			float remLower = 1.0f;
+			float remUpper = 1.0f;
+			bool prunedAny = false;
+			for (std::size_t r = 0; r < nActive; ++r) {
+				auto& s = _slots[order[r]];
+				if (r > 0 && remLower < 0.001f && remUpper < 0.001f) {
+					s = {};
+					prunedAny = true;
+					continue;
+				}
+				const bool isOldest = (r + 1u == nActive);
+				if (isOldest) {
+					s.weight = remLower;
+					s.upperWeight = remUpper;
+					remLower = 0.0f;
+					remUpper = 0.0f;
 				} else {
-					s.weight = (uLower >= 1.0f) ? 0.0f : (s.startWeight * (1.0f - kLower));
-					s.upperWeight = (uUpper >= 1.0f) ? 0.0f : (s.startUpperWeight * (1.0f - kUpper));
-					if ((s.weight < 0.001f && s.upperWeight < 0.001f) || (uLower >= 1.0f && uUpper >= 1.0f)) {
-						s = {};
-					} else {
-						fadingLowerSum += s.weight;
-						fadingUpperSum += s.upperWeight;
+					const float uLower = (s.fadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.fadeDuration, 0.0f, 1.0f) : 1.0f;
+					const float uUpper = (s.upperFadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.upperFadeDuration, 0.0f, 1.0f) : 1.0f;
+					const float kLower = (s.curve == BlendCurve::kResponsive)
+						? Math::Smoothstep(0.0f, 1.0f, uLower)
+						: Math::QuinticSmoothstep(uLower);
+					const float kUpper = (s.curve == BlendCurve::kResponsive)
+						? Math::Smoothstep(0.0f, 1.0f, uUpper)
+						: Math::QuinticSmoothstep(uUpper);
+					s.weight = remLower * kLower;
+					s.upperWeight = remUpper * kUpper;
+					remLower *= (1.0f - kLower);
+					remUpper *= (1.0f - kUpper);
+				}
+			}
+
+			// Re-normalize when occluded trailing slots (< 0.001 residual) were pruned so each region sums to exact 1.0.
+			if (prunedAny) {
+				float totalLower = 0.0f;
+				float totalUpper = 0.0f;
+				for (const auto& s : _slots) {
+					if (s.active) {
+						totalLower += s.weight;
+						totalUpper += s.upperWeight;
 					}
 				}
-			}
-
-			// Normalize lower-body and upper-body weights independently so each region sums to exact 1.0.
-			const float totalLower = primaryLower + fadingLowerSum;
-			if (totalLower > 1e-5f) {
-				const float inv = 1.0f / totalLower;
-				for (auto& s : _slots) {
-					if (s.active) s.weight *= inv;
+				if (totalLower > 1e-5f) {
+					const float inv = 1.0f / totalLower;
+					for (auto& s : _slots) {
+						if (s.active) s.weight *= inv;
+					}
+				} else {
+					for (auto& s : _slots) {
+						if (s.active && s.isPrimary) s.weight = 1.0f;
+					}
 				}
-			} else {
-				for (auto& s : _slots) {
-					if (s.active && s.isPrimary) s.weight = 1.0f;
-				}
-			}
-
-			const float totalUpper = primaryUpper + fadingUpperSum;
-			if (totalUpper > 1e-5f) {
-				const float inv = 1.0f / totalUpper;
-				for (auto& s : _slots) {
-					if (s.active) s.upperWeight *= inv;
-				}
-			} else {
-				for (auto& s : _slots) {
-					if (s.active && s.isPrimary) s.upperWeight = 1.0f;
+				if (totalUpper > 1e-5f) {
+					const float inv = 1.0f / totalUpper;
+					for (auto& s : _slots) {
+						if (s.active) s.upperWeight *= inv;
+					}
+				} else {
+					for (auto& s : _slots) {
+						if (s.active && s.isPrimary) s.upperWeight = 1.0f;
+					}
 				}
 			}
 		}
 
 		std::array<BlendStackSlot, kMaxSlots> _slots{};
 		float                                 _lastEvictedWeight = 0.0f;
+		std::uint64_t                         _nextPushOrder = 0;
 	};
 }

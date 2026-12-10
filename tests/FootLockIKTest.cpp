@@ -1520,6 +1520,39 @@ namespace
 					for (int i = 0; i < 6; ++i) bsProf.AdvanceSlots(1.0f / 60.0f);  // past 0.28s
 					Check(bsProf.ActiveCount() == 1u && !bsProf.HasSplitUpperWeights(),
 						"Fading BlendStack slot deactivates cleanly once upper-body tail completes");
+
+					// Verify hierarchical mid-fade re-trigger continuity (Fix #6):
+					// When clip 2 is pushed at the midpoint (0.10s) of 0 -> 1 (0.20s blend),
+					// clip 0 MUST continue fading monotonically with zero velocity stall and prune
+					// on clip 1's original 0.20s schedule, while weights stay C0/C1 smooth and sum to 1.0!
+					BlendStack bsMid;
+					bsMid.PushClip(0, 0.0f, true, 1.0f, 1.0f, 0.20f);
+					bsMid.PushClip(1, 0.0f, true, 1.0f, 1.0f, 0.20f);
+					for (int i = 0; i < 6; ++i) bsMid.AdvanceSlots(1.0f / 60.0f);  // t = 0.10s: w0=0.5, w1=0.5
+					auto weightOf = [](const BlendStack& a_bs, std::int32_t a_clip) -> float {
+						for (const auto& sl : a_bs.Slots()) {
+							if (sl.active && sl.clipIndex == a_clip) return sl.weight;
+						}
+						return 0.0f;
+					};
+					const float w0Pre = weightOf(bsMid, 0);
+					const float w1Pre = weightOf(bsMid, 1);
+					bsMid.PushClip(2, 0.0f, true, 1.0f, 1.0f, 0.20f);
+					const float w0AtPush = weightOf(bsMid, 0);
+					const float w1AtPush = weightOf(bsMid, 1);
+					const float w2AtPush = weightOf(bsMid, 2);
+					Check(std::abs(w0AtPush - w0Pre) < 1e-4f && std::abs(w1AtPush - w1Pre) < 1e-4f && w2AtPush < 1e-4f,
+						"Hierarchical BlendStack push mid-fade preserves exact C0 weights on existing slots");
+					bsMid.AdvanceSlots(1.0f / 60.0f);  // 1 frame later: clip 0 must drop significantly (not stall at k'(0)=0!)
+					const float w0Next = weightOf(bsMid, 0);
+					const float dropRate = (w0AtPush - w0Next) * 60.0f;  // ~9.3/s (exact quintic midpoint slope!)
+					Check(dropRate > 6.5f,
+						"Already-fading clip keeps fading smoothly on mid-fade re-trigger (zero quintic plateau stall)");
+					for (int i = 0; i < 5; ++i) bsMid.AdvanceSlots(1.0f / 60.0f);  // t = 0.20s: clip 0 finishes right on schedule!
+					float sumAt20 = 0.0f;
+					for (const auto& sl : bsMid.Slots()) if (sl.active) sumAt20 += sl.weight;
+					Check(weightOf(bsMid, 0) == 0.0f && bsMid.ActiveCount() == 2u && std::abs(sumAt20 - 1.0f) < 1e-4f,
+						"Already-fading clip prunes right on original 0.20s schedule without lingering across re-triggers");
 				}
 
 				// (d) Regression tests for live-telemetry snap fixes:
@@ -1839,6 +1872,42 @@ namespace
 						const auto dbgToeOff = ctrlPush.Apply(pToeOff, left, right, awPush, 0.22f, 0.0f, 4.0f, 4.0f, dt);
 						Check(dbgHold.lockedL && !dbgToeOff.lockedL,
 							"Ball-of-foot push-off (z=0.195m, c=0.98) stays locked and unlocks promptly on toe-off (c=0.22)");
+
+						// (g) Phase-matched continuous stride switch (ClearAwaitingLift):
+						//     Keeps an actively locked stance foot locked seamlessly across Start->Loop / Walk<->Run<->Sprint
+						//     while clearing stale tether-break awaitingLift lockouts on the other foot!
+						FootLockController ctrlPhase;
+						Transform awPhase{};
+						for (int s = 0; s < 4; ++s) {
+							auto p = basePose;
+							(void)ctrlPhase.Apply(p, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+						}
+						// Break both tethers with a 35 cm jump -> both feet enter awaitingLift.
+						awPhase.pos = { 0.0f, 0.35f, 0.0f };
+						{
+							auto p = basePose;
+							(void)ctrlPhase.Apply(p, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+						}
+						// Lift left briefly to clear left's awaitingLift and decay both release weights below 0.05,
+						// while keeping right continuously planted (c=1.0) so right stays blocked by awaitingLift!
+						for (int s = 0; s < 45; ++s) {
+							auto p = basePose;
+							(void)ctrlPhase.Apply(p, left, right, awPhase, 0.0f, 1.0f, 3.0f, 3.0f, dt);
+						}
+						FootLockController::DebugState dbgPre{};
+						for (int s = 0; s < 5; ++s) {
+							auto p = basePose;
+							dbgPre = ctrlPhase.Apply(p, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+						}
+						Check(dbgPre.lockedL && dbgPre.lockWeightL >= 0.85f && !dbgPre.lockedR,
+							"Before ClearAwaitingLift: left is locked while right remains blocked by stale awaitingLift");
+						// Now simulate phase-matched continuous gait switch: left MUST stay locked immediately
+						// while right immediately unblocks and acquires a fresh pin!
+						ctrlPhase.ClearAwaitingLift();
+						auto pKeep = basePose;
+						const auto dbgKeep = ctrlPhase.Apply(pKeep, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+						Check(dbgKeep.lockedL && dbgKeep.lockWeightL >= 0.85f && dbgKeep.lockedR,
+							"ClearAwaitingLift preserves active planted stance lock while unblocking stale awaitingLift foot");
 					}
 				}
 			}
