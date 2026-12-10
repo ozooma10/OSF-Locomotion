@@ -1368,6 +1368,25 @@ namespace
 					const float chestRot100 = angleDegBetween(baseChestW, leadChestW);
 					Check(headRot100 > chestRot100 * 1.35f,
 						"Cascaded .mmao real FK: C_Head turns ahead of C_Chest at 100ms");
+
+					// Verify fused single-FK ApplyCombinedWithLean matches sequential ApplyToPose + ApplyToPoseCascaded!
+					auto pSeq = basePose;
+					auto pFused = basePose;
+					leanLib.ApplyToPose(pSeq, byName["com"], 0.72f, -0.35f, 0.85f, 0.30f);
+					aoLib.ApplyToPoseCascaded(pSeq, byName["com"], 52.0f, -18.0f, 76.0f, -24.0f, 0.35f, 0.82f, 0.90f);
+					aoLib.ApplyCombinedWithLean(
+						pFused, byName["com"],
+						leanLib, 0.72f, -0.35f, 0.85f, 0.30f,
+						52.0f, -18.0f, 76.0f, -24.0f, 0.35f, 0.82f, 0.90f);
+					float maxFusedErr = 0.0f;
+					for (std::size_t j = 0; j < pSeq.size(); ++j) {
+						const float dot = std::abs(
+							pSeq[j].rot[0] * pFused[j].rot[0] + pSeq[j].rot[1] * pFused[j].rot[1] +
+							pSeq[j].rot[2] * pFused[j].rot[2] + pSeq[j].rot[3] * pFused[j].rot[3]);
+						maxFusedErr = std::max(maxFusedErr, 1.0f - std::min(1.0f, dot));
+					}
+					Check(aoLib.MatchesLeanTopology(leanLib) && maxFusedErr < 1e-5f,
+						"Fused ApplyCombinedWithLean matches sequential Lean+AimOffset to < 1e-5");
 				}
 				}
 			}

@@ -182,7 +182,9 @@ namespace OSF::Locomotion::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
-			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
+#if OSF_LOCOMOTION_PROFILING
+			Telemetry::RuntimeProfiler::ScopedTimer inputPreScope(Telemetry::PerfStage::kHookInputPerformProcessing);
+#endif
 			bool toggleLoco = false;
 			bool togglePreset = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -303,9 +305,13 @@ namespace OSF::Locomotion::Input
 				}
 			}
 
-			// Strictly read-only: always forward the untouched input queue.
+			// Strictly read-only: always forward the untouched input queue (outside plugin perf timer).
+#if OSF_LOCOMOTION_PROFILING
+			inputPreScope.FinishNow();
+#endif
 			(*g_inputHook)(a_this, a_queueHead);
 
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
 			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
 			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();

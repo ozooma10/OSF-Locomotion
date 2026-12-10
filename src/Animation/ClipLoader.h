@@ -13,15 +13,53 @@
 #include "ozz/base/memory/unique_ptr.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
 {
 	using JointTrs = Math::PoseJoint;
+
+	// Exact Starfield human rig locomotion bones driven by GASP retargeting (71 bones).
+	// Everything outside this allowlist (Root, face, eyes, hair, cloth, weapons, IK targets) stays
+	// engine-driven and never needs animated tracks in runtime ozz clips or `.ozzcache`.
+	inline constexpr std::array<std::string_view, 71> kDrivenLocomotionBones = {
+		"com",
+		"c_hips", "c_waist", "c_spine", "c_spine1", "c_spine2", "c_chest",
+		"c_neck", "c_neck_twist", "c_neck1", "c_head",
+		"l_thigh", "l_thigh_twist", "l_thigh_twist1", "l_calf", "l_foot", "l_toe",
+		"r_thigh", "r_thigh_twist", "r_thigh_twist1", "r_calf", "r_foot", "r_toe",
+		"l_clavicle", "l_biceps", "l_biceps_twist", "l_biceps_twist1",
+		"l_forearm", "l_wrist_twist", "l_wrist_twist1", "l_wrist_twist2", "l_wrist",
+		"r_clavicle", "r_biceps", "r_biceps_twist", "r_biceps_twist1",
+		"r_forearm", "r_wrist_twist", "r_wrist_twist1", "r_wrist_twist2", "r_wrist",
+		"l_thumb", "l_thumb1", "l_thumb2",
+		"l_index", "l_index1", "l_index2",
+		"l_middle", "l_middle1", "l_middle2",
+		"l_ring", "l_ring1", "l_ring2",
+		"l_pinky", "l_pinky1", "l_pinky2",
+		"r_thumb", "r_thumb1", "r_thumb2",
+		"r_index", "r_index1", "r_index2",
+		"r_middle", "r_middle1", "r_middle2",
+		"r_ring", "r_ring1", "r_ring2",
+		"r_pinky", "r_pinky1", "r_pinky2",
+	};
+
+	[[nodiscard]] inline bool IsDrivenLocomotionBoneName(std::string_view a_lowerName) noexcept
+	{
+		for (const auto& name : kDrivenLocomotionBones) {
+			if (a_lowerName == name) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	struct ClipLibrary
 	{
@@ -43,7 +81,8 @@ namespace OSF::Locomotion::Animation
 		ClipLibrary&                     a_out,
 		std::string&                     a_outError,
 		const std::filesystem::path&     a_cachePath = {},
-		bool*                            a_outCacheHit = nullptr);
+		bool*                            a_outCacheHit = nullptr,
+		bool                             a_stripUndrivenTracks = true);
 
 	// Precomputes per-SoA-block SIMD blend factors (0.0=lower, 0.5=mid spine, 1.0=upper) once on skeleton load
 	// so per-slot split upper/lower weights pack in 1 SIMD multiply-add per 4 joints with zero branches.

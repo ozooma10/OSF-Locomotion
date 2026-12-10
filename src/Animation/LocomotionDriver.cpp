@@ -36,6 +36,7 @@
 #ifdef ERROR
 #undef ERROR
 #endif
+#include <immintrin.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -48,40 +49,6 @@ namespace OSF::Locomotion::Animation
 {
 	namespace
 	{
-		// Exact Starfield human rig locomotion bones driven by GASP retargeting.
-		// Includes C_Neck / C_Neck1 / C_Head so GASP's counter-pitch & horizon leveling keep
-		// the head looking forward over the leaning chest instead of staring down at the floor.
-		// Everything NOT in this allowlist (Root, face, eyes, hair, cloth, weapons, IK targets) stays engine-driven!
-		constexpr std::string_view kDrivenBones[] = {
-			"com",
-			"c_hips", "c_waist", "c_spine", "c_spine1", "c_spine2", "c_chest",
-			"c_neck", "c_neck_twist", "c_neck1", "c_head",
-			"l_thigh", "l_thigh_twist", "l_thigh_twist1", "l_calf", "l_foot", "l_toe",
-			"r_thigh", "r_thigh_twist", "r_thigh_twist1", "r_calf", "r_foot", "r_toe",
-			"l_clavicle", "l_biceps", "l_biceps_twist", "l_biceps_twist1",
-			"l_forearm", "l_wrist_twist", "l_wrist_twist1", "l_wrist_twist2", "l_wrist",
-			"r_clavicle", "r_biceps", "r_biceps_twist", "r_biceps_twist1",
-			"r_forearm", "r_wrist_twist", "r_wrist_twist1", "r_wrist_twist2", "r_wrist",
-			"l_thumb", "l_thumb1", "l_thumb2",
-			"l_index", "l_index1", "l_index2",
-			"l_middle", "l_middle1", "l_middle2",
-			"l_ring", "l_ring1", "l_ring2",
-			"l_pinky", "l_pinky1", "l_pinky2",
-			"r_thumb", "r_thumb1", "r_thumb2",
-			"r_index", "r_index1", "r_index2",
-			"r_middle", "r_middle1", "r_middle2",
-			"r_ring", "r_ring1", "r_ring2",
-			"r_pinky", "r_pinky1", "r_pinky2",
-		};
-
-		bool IsDrivenBoneName(const std::string& a_lower) noexcept
-		{
-			for (const auto& name : kDrivenBones) {
-				if (a_lower == name) return true;
-			}
-			return false;
-		}
-
 		bool IsHeadNeckBoneName(const std::string& a_lower) noexcept
 		{
 			return a_lower == "c_neck" ||
@@ -223,6 +190,8 @@ namespace OSF::Locomotion::Animation
 			std::uint16_t                spine2Rig = UINT16_MAX;
 			std::uint16_t                chestRig = UINT16_MAX;
 			std::vector<BoundBone>       bones;
+			std::size_t                  lowerWaistEnd = 0;  // [0..lowerWaistEnd) = lower + waist
+			std::size_t                  bodyUpperEnd = 0;   // [lowerWaistEnd..bodyUpperEnd) = upper non-head
 			std::vector<std::uint16_t>   drivenOzzIndices;
 			std::vector<std::uint16_t>   lowerAndWaistOzzIndices;
 			std::vector<std::uint16_t>   upperOnlyOzzIndices;
@@ -246,6 +215,8 @@ namespace OSF::Locomotion::Animation
 				spine2Rig = UINT16_MAX;
 				chestRig = UINT16_MAX;
 				bones.clear();
+				lowerWaistEnd = 0;
+				bodyUpperEnd = 0;
 				drivenOzzIndices.clear();
 				lowerAndWaistOzzIndices.clear();
 				upperOnlyOzzIndices.clear();
@@ -414,6 +385,16 @@ namespace OSF::Locomotion::Animation
 		float         combatCrouchLiftAlpha = 0.0f;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
 		bool          hasLastGroundNormal = false;
+		struct FootRayCacheEntry
+		{
+			bool            valid = false;
+			void*           physWorld = nullptr;
+			double          timeSec = -1.0;
+			RigMath::Vec3   probeWorld{};
+			float           rayUp = 0.0f;
+			TerrainProbeHit hit{};
+		};
+		std::array<FootRayCacheEntry, 2> footRayCache{};
 		float         liveHeightScale = 1.0f;
 		float         restLegSpan = 0.0f;
 		bool          heightScaleComputed = false;
@@ -587,7 +568,7 @@ namespace OSF::Locomotion::Animation
 					binding.chestRig = entry.rigIndex;
 				}
 
-				if (!IsDrivenBoneName(lowerScratch)) {
+				if (!IsDrivenLocomotionBoneName(lowerScratch)) {
 					continue;
 				}
 				const auto it = ozzJointByLower.find(lowerScratch);
@@ -609,6 +590,26 @@ namespace OSF::Locomotion::Animation
 				} else {
 					binding.upperOnlyOzzIndices.push_back(it->second);
 				}
+			}
+
+			// Partition bound bones into [lower+waist | upper non-head | head+neck] ordered by rigIndex
+			// so StampDisplayedPose runs a single branchless prefix loop with linear rig->local access.
+			auto boneTier = [](const BoundBone& a_b) noexcept -> std::uint8_t {
+				if (a_b.region != BoneRegion::kUpperBody) return 0u;
+				return a_b.isHeadNeck ? 2u : 1u;
+			};
+			std::sort(binding.bones.begin(), binding.bones.end(), [&](const BoundBone& a_lhs, const BoundBone& a_rhs) {
+				const std::uint8_t tl = boneTier(a_lhs);
+				const std::uint8_t tr = boneTier(a_rhs);
+				if (tl != tr) return tl < tr;
+				return a_lhs.rigIndex < a_rhs.rigIndex;
+			});
+			binding.lowerWaistEnd = 0;
+			binding.bodyUpperEnd = 0;
+			for (const auto& b : binding.bones) {
+				const std::uint8_t t = boneTier(b);
+				if (t == 0u) ++binding.lowerWaistEnd;
+				if (t <= 1u) ++binding.bodyUpperEnd;
 			}
 
 			// Fail cleanly to vanilla if core locomotion bones are absent (never drive a half-bound rig!).
@@ -651,7 +652,7 @@ namespace OSF::Locomotion::Animation
 			if (!loggedInitialBind) {
 				loggedInitialBind = true;
 				std::string missing;
-				for (const auto& name : kDrivenBones) {
+				for (const auto& name : kDrivenLocomotionBones) {
 					bool found = false;
 					const auto ozzIt = ozzJointByLower.find(std::string(name));
 					if (ozzIt != ozzJointByLower.end()) {
@@ -804,16 +805,37 @@ namespace OSF::Locomotion::Animation
 			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(holsteredBank.clips.NumJoints())) {
 				return;
 			}
+			const std::size_t stampEnd = !a_stampUpperBody
+				? binding.lowerWaistEnd
+				: (a_stampHeadNeck ? binding.bones.size() : binding.bodyUpperEnd);
+			if (stampEnd == 0u) {
+				return;
+			}
 			const std::uint32_t nodeCount = a_model->nodes.size();
-			for (const auto& b : binding.bones) {
-				if (!a_stampUpperBody && b.region == BoneRegion::kUpperBody) {
-					continue;
+			const auto* const nodesPtr = a_model->nodes.data();
+			const auto* const bonesPtr = binding.bones.data();
+			const auto* const posePtr = displayedPose.data();
+			constexpr std::size_t kPrefetchAhead = 4u;
+			for (std::size_t p = 0u; p < kPrefetchAhead && p < stampEnd; ++p) {
+				const std::uint32_t ni = bonesPtr[p].nodeIndex;
+				if (ni < nodeCount) {
+					if (const auto* n = nodesPtr[ni].node) {
+						_mm_prefetch(reinterpret_cast<const char*>(&n->local), _MM_HINT_T0);
+					}
 				}
-				if (!a_stampHeadNeck && b.isHeadNeck) {
-					continue;
+			}
+			for (std::size_t i = 0u; i < stampEnd; ++i) {
+				if (i + kPrefetchAhead < stampEnd) {
+					const std::uint32_t ni = bonesPtr[i + kPrefetchAhead].nodeIndex;
+					if (ni < nodeCount) {
+						if (const auto* n = nodesPtr[ni].node) {
+							_mm_prefetch(reinterpret_cast<const char*>(&n->local), _MM_HINT_T0);
+						}
+					}
 				}
-				const auto& src = displayedPose[b.ozzIndex];
-				float* slot = a_localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
+				const auto& b = bonesPtr[i];
+				const auto& src = posePtr[b.ozzIndex];
+				float* slot = a_localBuf + static_cast<std::size_t>(b.rigIndex) * 16u;
 				RigMath::QuatToMatrix3x3(src.rot, slot);
 				slot[3] = 0.0f;
 				slot[7] = 0.0f;
@@ -828,7 +850,7 @@ namespace OSF::Locomotion::Animation
 				// and slot-1 rig rebuilds (0x14064e6b0) compose our exact GASP pose instead of
 				// flashing back to the stale vanilla/rest pose for 1 frame!
 				if (b.nodeIndex < nodeCount) {
-					if (auto* node = a_model->nodes[b.nodeIndex].node) {
+					if (auto* node = nodesPtr[b.nodeIndex].node) {
 						float* nodeLocal = reinterpret_cast<float*>(&node->local);
 						std::memcpy(nodeLocal, slot, 12 * sizeof(float));
 						if (b.writeTranslation) {
@@ -2008,7 +2030,8 @@ namespace OSF::Locomotion::Animation
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverOzzSampleSlots);
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 					const auto& slot = slots[slotIdx];
-					if (!slot.active || std::max(slot.weight, slot.upperWeight) <= 1e-4f) continue;
+					const float effectiveSlotWeight = useBlendProfile ? std::max(slot.weight, slot.upperWeight) : slot.weight;
+					if (!slot.active || effectiveSlotWeight <= 1e-4f) continue;
 					if (!SampleClipIntoSoa(slotIdx, slot.clipIndex, slot.localTimeSec, slotSoa[slotIdx])) {
 						continue;
 					}
@@ -2981,8 +3004,33 @@ namespace OSF::Locomotion::Animation
 						const float rayUpR = std::clamp(
 							std::max({ 0.50f, preR.footPos.z + 0.28f, footLock.FootTerrainZ(1) + 0.45f }),
 							0.50f, 0.92f);
-						const TerrainProbeHit hitL = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeL, rayUpL);
-						const TerrainProbeHit hitR = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeR, rayUpR);
+						const bool allowFootRayCache = !a_airStep.isAirbornePose && !a_airStep.isLandingPose;
+						auto probeFootCached = [&](std::size_t a_footIdx, const RigMath::Vec3& a_probeW, float a_rayUp) noexcept -> TerrainProbeHit {
+							auto& entry = footRayCache[a_footIdx];
+							if (allowFootRayCache && entry.valid && entry.hit.valid && entry.physWorld == physWorld) {
+								const double age = a_ctx.nowSec - entry.timeSec;
+								if (age >= 0.0 && age < 0.12) {
+									const float dx = a_probeW.x - entry.probeWorld.x;
+									const float dy = a_probeW.y - entry.probeWorld.y;
+									const float dz = std::abs(a_probeW.z - entry.probeWorld.z);
+									if ((dx * dx + dy * dy) < (0.015f * 0.015f) &&
+									    dz < 0.005f &&
+									    std::abs(a_rayUp - entry.rayUp) < 0.04f) {
+										return entry.hit;
+									}
+								}
+							}
+							const TerrainProbeHit hit = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, a_probeW, a_rayUp);
+							entry.valid = hit.valid;
+							entry.physWorld = physWorld;
+							entry.timeSec = a_ctx.nowSec;
+							entry.probeWorld = a_probeW;
+							entry.rayUp = a_rayUp;
+							entry.hit = hit;
+							return hit;
+						};
+						const TerrainProbeHit hitL = probeFootCached(0u, probeL, rayUpL);
+						const TerrainProbeHit hitR = probeFootCached(1u, probeR, rayUpR);
 
 						// On steep uphill staircases with open/floating treads, a trailing-foot ray passing
 						// through the air gap between risers can hit the floor 40+ cm beneath the stairs;
@@ -3029,6 +3077,9 @@ namespace OSF::Locomotion::Animation
 						}
 #endif
 					}
+				} else {
+					footRayCache[0].valid = false;
+					footRayCache[1].valid = false;
 				}
 
 				RigMath::Vec3 strideDirLocal{ std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f };
@@ -3114,11 +3165,14 @@ namespace OSF::Locomotion::Animation
 					ikDbg.toeBendDegR);
 			}
 #else
-				(void)footLock.Apply(
-					displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
-					a_sampled.contactL, a_sampled.contactR,
-					a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
-					a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
+				{
+					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootLockIK);
+					(void)footLock.Apply(
+						displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
+						a_sampled.contactL, a_sampled.contactR,
+						a_query.actualSpeedXY, a_sampled.effectiveRootSpeed,
+						a_dt, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
+				}
 			}
 #endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -3717,6 +3771,8 @@ namespace OSF::Locomotion::Animation
 		_impl->slopeState = 0;
 		_impl->lastGroundNormalWorld = { 0.0f, 0.0f, 1.0f };
 		_impl->hasLastGroundNormal = false;
+		_impl->footRayCache[0].valid = false;
+		_impl->footRayCache[1].valid = false;
 		_impl->heightScaleComputed = false;
 		_impl->liveHeightScale = 1.0f;
 		_impl->externalHandbackPose.clear();

@@ -1032,11 +1032,13 @@ namespace OSF::Locomotion::Movement
 
 		void Hook_ThirdPersonUpdate(void* a_this, void* a_cameraNode)
 		{
-			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(a_this)) {
 				(*g_tpUpdateHook)(a_this, a_cameraNode);
 				return;
 			}
+#if OSF_LOCOMOTION_PROFILING
+			Telemetry::RuntimeProfiler::ScopedTimer tpPreScope(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
+#endif
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* bytes = reinterpret_cast<std::byte*>(a_this);
@@ -1235,8 +1237,12 @@ namespace OSF::Locomotion::Movement
 				g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 			}
 
+#if OSF_LOCOMOTION_PROFILING
+			tpPreScope.FinishNow();
+#endif
 			(*g_tpUpdateHook)(a_this, a_cameraNode);
 
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
 			// (Wrap2Pi(freeRotX) in screen-space mode, or vanilla camera yaw when disabled).
 			const float postCamWorldYaw = Wrap2Pi(currentYaw);
@@ -1280,12 +1286,15 @@ namespace OSF::Locomotion::Movement
 
 		std::uint64_t Hook_PlayerApplyMovement(void* a_thisPlus38, void* a_motionData)
 		{
-			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
-			const auto* player = RE::PlayerCharacter::GetSingleton();
-			const bool isPlayer = player && a_thisPlus38 &&
-				(reinterpret_cast<const std::byte*>(a_thisPlus38) - kPlayerApplyMoveSubobjOffset ==
-				 reinterpret_cast<const std::byte*>(player));
+			bool isPlayer = false;
+			{
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				isPlayer = player && a_thisPlus38 &&
+					(reinterpret_cast<const std::byte*>(a_thisPlus38) - kPlayerApplyMoveSubobjOffset ==
+					 reinterpret_cast<const std::byte*>(player));
+			}
 			if (isPlayer) {
+				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
 				t_inPlayerApplyMove = true;
 				t_appliedDeltaThisMove = false;
 			}
@@ -1389,70 +1398,77 @@ namespace OSF::Locomotion::Movement
 		void Hook_CommitMovementDelta(
 			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, float* a_dRot, void* a_unk6)
 		{
-			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCommitMoveDelta);
-			if (t_inPlayerApplyMove && a_dPos && a_dRot &&
-			    !g_osfMovementLocked.load(std::memory_order_relaxed)) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && a_actor == static_cast<const void*>(player)) {
-					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
-					if (extDrive.active &&
-					    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
-					                        kOSFMoveDrive_AdditiveZ | kOSFMoveDrive_TargetHeading |
-					                        kOSFMoveDrive_YawRate)) != 0u)) {
-						const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
-							? a_dt
-							: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-						float driveAngVelZ = 0.0f;
-						if (ComputeExternalDriveAngVelZ(
-								extDrive.flags,
-								extDrive.targetHeadingRad,
-								extDrive.maxYawRateRadS,
-								extDrive.yawRateRadS,
-								Wrap2Pi(player->data.angle.z),
-								dt,
-								driveAngVelZ)) {
-							a_dRot[2] = driveAngVelZ * dt;
+			// Ultra-fast non-player pass-through: never touch profiler/trace ring on 500k+ NPC physics ticks!
+			if (!t_inPlayerApplyMove || !a_dPos || !a_dRot) {
+				(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
+				return;
+			}
+			{
+				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCommitMoveDelta);
+				bool handledExternalDrive = false;
+				if (!g_osfMovementLocked.load(std::memory_order_relaxed)) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && a_actor == static_cast<const void*>(player)) {
+						const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+						if (extDrive.active &&
+						    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
+						                        kOSFMoveDrive_AdditiveZ | kOSFMoveDrive_TargetHeading |
+						                        kOSFMoveDrive_YawRate)) != 0u)) {
+							const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
+								? a_dt
+								: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+							float driveAngVelZ = 0.0f;
+							if (ComputeExternalDriveAngVelZ(
+									extDrive.flags,
+									extDrive.targetHeadingRad,
+									extDrive.maxYawRateRadS,
+									extDrive.yawRateRadS,
+									Wrap2Pi(player->data.angle.z),
+									dt,
+									driveAngVelZ)) {
+								a_dRot[2] = driveAngVelZ * dt;
+							}
+							const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+							if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
+								SmoothMover::WorldDeltaToActorLocal(
+									extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, a_dPos[0], a_dPos[1]);
+							}
+							if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
+								a_dPos[2] = extDrive.velWorld[2] * dt;
+							} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
+								a_dPos[2] += extDrive.velWorld[2] * dt;
+							}
+							handledExternalDrive = true;
 						}
-						const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
-						if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
-							SmoothMover::WorldDeltaToActorLocal(
-								extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, a_dPos[0], a_dPos[1]);
-						}
-						if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
-							a_dPos[2] = extDrive.velWorld[2] * dt;
-						} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
-							a_dPos[2] += extDrive.velWorld[2] * dt;
-						}
-						(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
-						return;
 					}
 				}
-			}
 
-			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
-			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			if (t_inPlayerApplyMove && !t_appliedDeltaThisMove && a_dPos && a_dRot &&
-			    (holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && a_actor == static_cast<const void*>(player)) {
-					const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-					const bool specialInput = input.jumpHeld ||
-					                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
-					                          IsExternalMovementYielded();
-					const bool useSmooth =
-						(holsteredActive
-							? g_smoothMoverAllowed.load(std::memory_order_relaxed)
-							: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
-						g_smoothValid.load(std::memory_order_relaxed);
-					if (!specialInput && useSmooth) {
-						const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
-							? a_dt
-							: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-						const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
-						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
-						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
-						SmoothMover::WorldDeltaToActorLocal(
-							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+				if (!handledExternalDrive && !t_appliedDeltaThisMove) {
+					const bool holsteredActive = g_active.load(std::memory_order_relaxed);
+					const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
+					if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
+						const auto* player = RE::PlayerCharacter::GetSingleton();
+						if (player && a_actor == static_cast<const void*>(player)) {
+							const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+							const bool specialInput = input.jumpHeld ||
+							                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
+							                          IsExternalMovementYielded();
+							const bool useSmooth =
+								(holsteredActive
+									? g_smoothMoverAllowed.load(std::memory_order_relaxed)
+									: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
+								g_smoothValid.load(std::memory_order_relaxed);
+							if (!specialInput && useSmooth) {
+								const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
+									? a_dt
+									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+								const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+								const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
+								const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
+								SmoothMover::WorldDeltaToActorLocal(
+									cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+							}
+						}
 					}
 				}
 			}
@@ -1579,7 +1595,7 @@ namespace OSF::Locomotion::Movement
 		template <auto& HookOpt>
 		std::uint32_t Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
 		{
-			{
+			if (t_inPlayerApplyMove) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
 				ApplyExternal3DMoveState(a_ctrl, a_moveInput);
 			}

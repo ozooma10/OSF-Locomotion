@@ -218,8 +218,9 @@ namespace
 		if (!loadedClips) {
 			std::fprintf(stderr, "ClipLibrary load error: %s\n", err.c_str());
 		}
-		Check(loadedClips, "LoadClipLibrary loads all 80 GLBs into ozz");
-		Check(lib.NumJoints() == 97, "Shared ozz skeleton has 97 Starfield joints");
+		Check(loadedClips, "LoadClipLibrary loads all GLBs into ozz");
+		Check(lib.NumJoints() >= 71 && lib.NumJoints() <= 76,
+			"Pruned ozz skeleton keeps all 71 driven bones + required ancestors (drops undriven leaf joints)");
 		Check(lib.animations.size() == db.clips.size(), "Animation count matches clip count");
 
 		// Sample clip 0 at mid-duration and verify finite TRS output.
@@ -234,7 +235,7 @@ namespace
 			Check(job.Run(), "ozz SamplingJob succeeds on clip 0");
 			std::vector<JointTrs> trs;
 			UnpackSoaToTrs(soa, lib.NumJoints(), trs);
-			Check(trs.size() == 97, "UnpackSoaToTrs returns 97 joints");
+			Check(trs.size() == static_cast<std::size_t>(lib.NumJoints()), "UnpackSoaToTrs returns exact pruned joint count");
 			bool allFinite = true;
 			for (const auto& j : trs) {
 				for (float v : j.pos) if (!std::isfinite(v)) allFinite = false;

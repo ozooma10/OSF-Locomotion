@@ -89,6 +89,7 @@ namespace OSF::Locomotion::Telemetry
 		// Pre-compose engine reads & bus dispatch (TelemetryObserver)
 		kComposeGraphVarReads,
 		kComposeSpacesuitProbe,
+		kComposeBusActionOverride,
 		kComposeCharacterBus,
 		kComposeDriverUpdate,
 		kComposeTelemetryCapture,
@@ -149,6 +150,7 @@ namespace OSF::Locomotion::Telemetry
 
 		{ "Compose_GraphVarReads",           "compose" },
 		{ "Compose_SpacesuitProbe",          "compose" },
+		{ "Compose_BusActionOverride",       "bus_ext" },
 		{ "Compose_CharacterBus",            "compose" },
 		{ "Compose_DriverUpdate",            "compose" },
 		{ "Compose_TelemetryCapture",        "dev_overhead" },

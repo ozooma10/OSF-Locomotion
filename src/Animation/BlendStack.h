@@ -290,7 +290,9 @@ namespace OSF::Locomotion::Animation
 			bool prunedAny = false;
 			for (std::size_t r = 0; r < nActive; ++r) {
 				auto& s = _slots[order[r]];
-				if (r > 0 && remLower < 0.001f && remUpper < 0.001f) {
+				// Prune imperceptible (< 0.5%) residual trailing slots so rapid transitions don't
+				// keep sampling 3-5 concurrent ozz clips across the flat quintic tail.
+				if (r > 0 && remLower < 0.005f && remUpper < 0.005f) {
 					s = {};
 					prunedAny = true;
 					continue;

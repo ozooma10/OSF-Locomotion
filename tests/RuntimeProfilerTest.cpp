@@ -1,3 +1,4 @@
+#include "Telemetry/GraphVarCache.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <chrono>
@@ -213,6 +214,73 @@ namespace
 			"Lock-free trace ring preserved all 4000 non-reject slices with zero loss");
 		Check(snap.traceMeta.tornEvents == 0u, "Zero torn trace slots after synchronized stop");
 	}
+	void TestGraphVarCacheTypeAndBackoff()
+	{
+		struct MockHolder
+		{
+			mutable int boolCalls = 0;
+			mutable int intCalls = 0;
+			mutable int floatCalls = 0;
+			bool hasBoolFlag = true;
+			bool boolVal = false;
+			bool hasIntFlag = true;
+			std::int32_t intVal = 1;
+			bool hasSubGraphFlag = false;
+			bool subGraphVal = false;
+
+			bool GetGraphVariableImplBool(int a_id, bool& a_out) const noexcept
+			{
+				++boolCalls;
+				if (a_id == 0 && hasBoolFlag) { a_out = boolVal; return true; }
+				if (a_id == 2 && hasSubGraphFlag) { a_out = subGraphVal; return true; }
+				return false;
+			}
+			bool GetGraphVariableImplInt(int a_id, std::int32_t& a_out) const noexcept
+			{
+				++intCalls;
+				if (a_id == 1 && hasIntFlag) { a_out = intVal; return true; }
+				return false;
+			}
+			bool GetGraphVariableImplFloat(int a_id, float& a_out) const noexcept
+			{
+				++floatCalls;
+				if (a_id == 3) { a_out = 0.5f; return true; }
+				return false;
+			}
+		};
+
+		MockHolder h{};
+		GraphVarCache<4> cache{};
+		cache.Reset();
+
+		// Frame 0: discovers types (slot 0 -> Bool, slot 1 -> Int, slot 2 -> Absent).
+		Check(!cache.ReadFlag(0, h, 0, 0), "Slot 0 Bool reads false");
+		Check(cache.SlotKind(0) == GraphVarKind::kBool, "Slot 0 cached as kBool");
+		Check(cache.ReadFlag(1, h, 1, 0), "Slot 1 Int reads true");
+		Check(cache.SlotKind(1) == GraphVarKind::kInt, "Slot 1 cached as kInt");
+		Check(!cache.ReadFlag(2, h, 2, 0), "Slot 2 Absent reads false");
+		Check(cache.SlotKind(2) == GraphVarKind::kAbsent, "Slot 2 cached as kAbsent");
+
+		const int bAfterInit = h.boolCalls;
+		const int iAfterInit = h.intCalls;
+
+		// Frames 1..10: slot 0 makes 1 Bool call, slot 1 makes 1 Int call (0 wasted Bool calls!),
+		// slot 2 (Absent, period 16) makes 0 calls!
+		h.boolVal = true;
+		for (std::uint32_t f = 1; f <= 10; ++f) {
+			Check(cache.ReadFlag(0, h, 0, f), "Slot 0 tracks live bool flip on frame 1");
+			Check(cache.ReadFlag(1, h, 1, f), "Slot 1 tracks live int directly");
+			Check(!cache.ReadFlag(2, h, 2, f, /*a_forceProbe=*/false, 16u), "Slot 2 skipped during backoff");
+		}
+		Check((h.boolCalls - bAfterInit) == 10, "Zero wasted Bool probes for kInt or kAbsent slots");
+		Check((h.intCalls - iAfterInit) == 10, "Zero wasted Int probes for kBool or kAbsent slots");
+
+		// Sub-graph attaches mid-game and forceProbe wakes slot 2 immediately on frame 0!
+		h.hasSubGraphFlag = true;
+		h.subGraphVal = true;
+		Check(cache.ReadFlag(2, h, 2, 11, /*a_forceProbe=*/true, 16u), "forceProbe wakes kAbsent slot on frame 0");
+		Check(cache.SlotKind(2) == GraphVarKind::kBool, "Woken slot promoted to kBool");
+	}
 }
 
 int main()
@@ -220,6 +288,7 @@ int main()
 	TestBasicPercentilesHistogramAndJsonV2();
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();
+	TestGraphVarCacheTypeAndBackoff();
 	if (g_failures == 0) {
 		std::printf("RuntimeProfilerTest: ALL PASSED\n");
 		return 0;

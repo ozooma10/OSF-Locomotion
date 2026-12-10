@@ -215,7 +215,7 @@ def build_ingame_findings(data: dict[str, Any], budget_us: float) -> list[dict[s
     if meta.get("alloc_hooks"):
         hot_alloc_stages = [
             st for st in stages
-            if st.get("group") not in ("dev_overhead", "engine")
+            if st.get("group") not in ("dev_overhead", "engine", "bus_ext")
             and float(st.get("self_allocs_per_frame", 0.0)) > 0.01
         ]
         if hot_alloc_stages:
@@ -490,7 +490,7 @@ def cmd_ingame(args: argparse.Namespace) -> int:
     for st in filtered_stages:
         groups[st.get("group", "other")].append(st)
 
-    for grp in ("hook", "compose", "driver_ray", "driver", "dev_overhead", "engine"):
+    for grp in ("hook", "compose", "bus_ext", "driver_ray", "driver", "dev_overhead", "engine"):
         rows = groups.get(grp, [])
         if not rows:
             continue
@@ -776,7 +776,7 @@ def run_diff_ingame(
         aa = float(a.get("self_allocs_per_frame", 0.0))
         delta, pct, speedup, d_alloc, status = classify_delta(bv, av, ba, aa, threshold)
         # Don't count Starfield engine or dev telemetry overhead as plugin regression.
-        is_plugin_stage = a.get("group") not in ("engine", "dev_overhead")
+        is_plugin_stage = a.get("group") not in ("engine", "dev_overhead", "bus_ext")
         if is_plugin_stage:
             if status == "FASTER":
                 wins.append((pct, k, bv, av, delta, speedup))
@@ -1194,7 +1194,7 @@ def build_dashboard_payload(
         # Self-time waterfall chart
         plugin_stages = [
             s for s in data.get("stages", [])
-            if s.get("group") not in ("engine", "dev_overhead")
+            if s.get("group") not in ("engine", "dev_overhead", "bus_ext")
             and s["name"] != "Hook_ModelNode_NonPlayerReject"
         ]
         plugin_stages.sort(key=lambda x: float(x.get("self_mean_per_frame_us", x["mean_per_frame_us"])), reverse=True)

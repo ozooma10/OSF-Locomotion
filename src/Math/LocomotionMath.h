@@ -9,6 +9,8 @@
 //       forward(H) = (sin H, cos H),  right(H) = (cos H, -sin H).
 //   - Unit quaternions use (x, y, z, w) layout matching ozz / glTF.
 
+#include <immintrin.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -180,17 +182,23 @@ namespace OSF::Locomotion::Math
 
 	inline void QuatNormalize(float a_q[4]) noexcept
 	{
-		const float n2 = a_q[0] * a_q[0] + a_q[1] * a_q[1] + a_q[2] * a_q[2] + a_q[3] * a_q[3];
+		const __m128 q = _mm_loadu_ps(a_q);
+		const __m128 p = _mm_mul_ps(q, q);
+		const __m128 s = _mm_add_ps(p, _mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 3, 0, 1)));
+		const __m128 n2v = _mm_add_ps(s, _mm_shuffle_ps(s, s, _MM_SHUFFLE(1, 0, 3, 2)));
+		const float n2 = _mm_cvtss_f32(n2v);
 		if (n2 <= 1e-12f || !std::isfinite(n2)) {
 			a_q[0] = a_q[1] = a_q[2] = 0.0f;
 			a_q[3] = 1.0f;
 			return;
 		}
-		const float inv = 1.0f / std::sqrt(n2);
-		a_q[0] *= inv;
-		a_q[1] *= inv;
-		a_q[2] *= inv;
-		a_q[3] *= inv;
+		const __m128 r = _mm_rsqrt_ps(n2v);
+		const __m128 inv = _mm_mul_ps(
+			r,
+			_mm_sub_ps(
+				_mm_set1_ps(1.5f),
+				_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), n2v), _mm_mul_ps(r, r))));
+		_mm_storeu_ps(a_q, _mm_mul_ps(q, inv));
 	}
 
 	inline void QuatConj(const float a_q[4], float a_out[4]) noexcept
@@ -203,15 +211,41 @@ namespace OSF::Locomotion::Math
 
 	inline void QuatMul(const float a_a[4], const float a_b[4], float a_out[4]) noexcept
 	{
-		const float x = a_a[3] * a_b[0] + a_a[0] * a_b[3] + a_a[1] * a_b[2] - a_a[2] * a_b[1];
-		const float y = a_a[3] * a_b[1] - a_a[0] * a_b[2] + a_a[1] * a_b[3] + a_a[2] * a_b[0];
-		const float z = a_a[3] * a_b[2] + a_a[0] * a_b[1] - a_a[1] * a_b[0] + a_a[2] * a_b[3];
-		const float w = a_a[3] * a_b[3] - a_a[0] * a_b[0] - a_a[1] * a_b[1] - a_a[2] * a_b[2];
-		a_out[0] = x;
-		a_out[1] = y;
-		a_out[2] = z;
-		a_out[3] = w;
-		QuatNormalize(a_out);
+		const __m128 a = _mm_loadu_ps(a_a);
+		const __m128 b = _mm_loadu_ps(a_b);
+		const __m128 aW = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 3, 3, 3));
+		const __m128 aX = _mm_shuffle_ps(a, a, _MM_SHUFFLE(0, 0, 0, 0));
+		const __m128 aY = _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1));
+		const __m128 aZ = _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2));
+
+		const __m128 t0 = _mm_mul_ps(aW, b);
+		const __m128 t1 = _mm_xor_ps(
+			_mm_mul_ps(aX, _mm_shuffle_ps(b, b, _MM_SHUFFLE(0, 1, 2, 3))),
+			_mm_setr_ps(0.0f, -0.0f, 0.0f, -0.0f));
+		const __m128 t2 = _mm_xor_ps(
+			_mm_mul_ps(aY, _mm_shuffle_ps(b, b, _MM_SHUFFLE(1, 0, 3, 2))),
+			_mm_setr_ps(0.0f, 0.0f, -0.0f, -0.0f));
+		const __m128 t3 = _mm_xor_ps(
+			_mm_mul_ps(aZ, _mm_shuffle_ps(b, b, _MM_SHUFFLE(2, 3, 0, 1))),
+			_mm_setr_ps(-0.0f, 0.0f, 0.0f, -0.0f));
+		const __m128 prod = _mm_add_ps(_mm_add_ps(t0, t1), _mm_add_ps(t2, t3));
+
+		const __m128 p = _mm_mul_ps(prod, prod);
+		const __m128 s = _mm_add_ps(p, _mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 3, 0, 1)));
+		const __m128 n2v = _mm_add_ps(s, _mm_shuffle_ps(s, s, _MM_SHUFFLE(1, 0, 3, 2)));
+		const float n2 = _mm_cvtss_f32(n2v);
+		if (n2 <= 1e-12f || !std::isfinite(n2)) {
+			a_out[0] = a_out[1] = a_out[2] = 0.0f;
+			a_out[3] = 1.0f;
+			return;
+		}
+		const __m128 r = _mm_rsqrt_ps(n2v);
+		const __m128 inv = _mm_mul_ps(
+			r,
+			_mm_sub_ps(
+				_mm_set1_ps(1.5f),
+				_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), n2v), _mm_mul_ps(r, r))));
+		_mm_storeu_ps(a_out, _mm_mul_ps(prod, inv));
 	}
 
 	// Shortest-arc unit quaternion slerp (exact nlerp fallback when angle < ~1.8 deg).

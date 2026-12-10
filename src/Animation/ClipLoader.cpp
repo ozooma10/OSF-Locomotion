@@ -50,7 +50,7 @@ namespace OSF::Locomotion::Animation
 	namespace
 	{
 		inline constexpr char          kOzzCacheMagic[4] = { 'O', 'Z', 'Z', 'C' };
-		inline constexpr std::uint32_t kOzzCacheVersion = 3u;
+		inline constexpr std::uint32_t kOzzCacheVersion = 5u;
 
 		struct OzzCacheHeader
 		{
@@ -643,9 +643,9 @@ namespace OSF::Locomotion::Animation
 				quats.reserve(512);
 				vec3s.reserve(512);
 				raw.tracks.resize(a_numJoints);
-				// Conservative 0.5 mm max hierarchical end-effector tolerance (half of ozz's 1 mm
-				// quality-first default) + 0.5 s IFrames so random clip-switch seeks never scan linearly.
-				optimizer.setting = ozz::animation::offline::AnimationOptimizer::Setting(5e-4f, 1e-1f);
+				// Quality-first 1.0 mm hierarchical end-effector tolerance (ozz default) + 0.5 s IFrames:
+				// visually identical to 0.5 mm while cutting clip working-set and keeping random clip-switch seeks fast.
+				optimizer.setting = ozz::animation::offline::AnimationOptimizer::Setting(1e-3f, 1e-1f);
 				builder.iframe_interval = 0.5f;
 			}
 		};
@@ -702,7 +702,35 @@ namespace OSF::Locomotion::Animation
 			return t;
 		}
 
-		ozz::unique_ptr<ozz::animation::Skeleton> BuildSkeleton(const fastgltf::Asset& a_asset)
+		[[nodiscard]] bool IsInDrivenBoneAllowlist(std::string_view a_lowerName) noexcept
+		{
+			for (const auto& name : kDrivenLocomotionBones) {
+				if (a_lowerName == name) return true;
+			}
+			return false;
+		}
+
+		bool PruneUndrivenJointSubtree(ozz::animation::offline::RawSkeleton::Joint& a_joint)
+		{
+			bool keep = IsInDrivenBoneAllowlist(Math::ToLower(a_joint.name));
+			auto& ch = a_joint.children;
+			std::size_t write = 0;
+			for (std::size_t i = 0; i < ch.size(); ++i) {
+				if (PruneUndrivenJointSubtree(ch[i])) {
+					if (write != i) {
+						ch[write] = std::move(ch[i]);
+					}
+					++write;
+					keep = true;
+				}
+			}
+			ch.resize(write);
+			return keep;
+		}
+
+		ozz::unique_ptr<ozz::animation::Skeleton> BuildSkeleton(
+			const fastgltf::Asset& a_asset,
+			bool                   a_pruneUndrivenJoints)
 		{
 			const auto& nodes = a_asset.nodes;
 			std::vector<bool> isChild(nodes.size(), false);
@@ -737,9 +765,61 @@ namespace OSF::Locomotion::Animation
 					if (*it < nodes.size()) stack.push_back({ *it, &j.children });
 				}
 			}
+			if (a_pruneUndrivenJoints && !raw.roots.empty()) {
+				// Only prune when the skeleton actually matches the Starfield human locomotion rig
+				// (so synthetic test rigs with arbitrary joint names stay untouched).
+				bool hasDriven = false;
+				for (const auto& n : nodes) {
+					if (IsInDrivenBoneAllowlist(Math::ToLower(n.name.c_str()))) {
+						hasDriven = true;
+						break;
+					}
+				}
+				if (hasDriven) {
+					std::size_t write = 0;
+					for (std::size_t i = 0; i < raw.roots.size(); ++i) {
+						if (PruneUndrivenJointSubtree(raw.roots[i])) {
+							if (write != i) {
+								raw.roots[write] = std::move(raw.roots[i]);
+							}
+							++write;
+						}
+					}
+					raw.roots.resize(write);
+				}
+			}
 			if (!raw.Validate()) return nullptr;
 			ozz::animation::offline::SkeletonBuilder builder;
 			return builder(raw);
+		}
+
+		struct JointTrackPolicy
+		{
+			std::vector<std::uint8_t> allowRot;
+			std::vector<std::uint8_t> allowTrans;
+		};
+
+		JointTrackPolicy BuildJointTrackPolicy(
+			const ozz::animation::Skeleton& a_skeleton,
+			bool                            a_stripUndrivenTracks)
+		{
+			const int numJoints = a_skeleton.num_joints();
+			const auto names = a_skeleton.joint_names();
+			JointTrackPolicy pol{};
+			pol.allowRot.assign(static_cast<std::size_t>(numJoints), 1u);
+			pol.allowTrans.assign(static_cast<std::size_t>(numJoints), 1u);
+			if (!a_stripUndrivenTracks) {
+				return pol;
+			}
+			for (int j = 0; j < numJoints; ++j) {
+				const std::string lower = Math::ToLower(names[j]);
+				const bool driven = IsInDrivenBoneAllowlist(lower);
+				pol.allowRot[static_cast<std::size_t>(j)] = driven ? 1u : 0u;
+				// Only COM (and C_Hips for safety) carry animated translations; all other joints
+				// use exact rest-pose bone offsets (and live rig->local offsets in Starfield).
+				pol.allowTrans[static_cast<std::size_t>(j)] = (lower == "com" || lower == "c_hips") ? 1u : 0u;
+			}
+			return pol;
 		}
 
 		ozz::unique_ptr<ozz::animation::Animation> BuildAnimation(
@@ -747,6 +827,8 @@ namespace OSF::Locomotion::Animation
 			const ozz::animation::Skeleton&                a_skeleton,
 			const std::vector<ozz::math::Transform>&       a_restTransforms,
 			const std::unordered_map<std::string, int>&    a_jointByLowerName,
+			const JointTrackPolicy&                        a_trackPolicy,
+			bool                                           a_stripScale,
 			AnimBuildScratch&                              a_scratch)
 		{
 			if (a_asset.animations.empty()) return nullptr;
@@ -771,6 +853,7 @@ namespace OSF::Locomotion::Animation
 			for (const auto& ch : ganim.channels) {
 				if (!ch.nodeIndex.has_value() || ch.nodeIndex.value() >= a_asset.nodes.size()) continue;
 				if (ch.samplerIndex >= ganim.samplers.size()) continue;
+				if (a_stripScale && ch.path == fastgltf::AnimationPath::Scale) continue;
 
 				const std::size_t nodeIdx = ch.nodeIndex.value();
 				int jointIdx = a_scratch.nodeToJoint[nodeIdx];
@@ -781,6 +864,10 @@ namespace OSF::Locomotion::Animation
 					a_scratch.nodeToJoint[nodeIdx] = jointIdx;
 				}
 				if (jointIdx < 0) continue;
+
+				const auto jIdx = static_cast<std::size_t>(jointIdx);
+				if (ch.path == fastgltf::AnimationPath::Rotation && !a_trackPolicy.allowRot[jIdx]) continue;
+				if (ch.path == fastgltf::AnimationPath::Translation && !a_trackPolicy.allowTrans[jIdx]) continue;
 
 				const auto& sampler = ganim.samplers[ch.samplerIndex];
 				if (sampler.inputAccessor >= a_asset.accessors.size() ||
@@ -800,7 +887,7 @@ namespace OSF::Locomotion::Animation
 				}
 				const float* const times = a_scratch.times.data();
 
-				auto& track = raw.tracks[static_cast<std::size_t>(jointIdx)];
+				auto& track = raw.tracks[jIdx];
 				if (ch.path == fastgltf::AnimationPath::Rotation) {
 					a_scratch.quats.resize(keyCount);
 					fastgltf::copyFromAccessor<ozz::math::Quaternion>(a_asset, dataAcc, a_scratch.quats.data());
@@ -856,7 +943,8 @@ namespace OSF::Locomotion::Animation
 		ClipLibrary&                    a_out,
 		std::string&                    a_outError,
 		const std::filesystem::path&    a_cachePath,
-		bool*                           a_outCacheHit)
+		bool*                           a_outCacheHit,
+		bool                            a_stripUndrivenTracks)
 	{
 		a_out = {};
 		if (a_outCacheHit) {
@@ -874,17 +962,22 @@ namespace OSF::Locomotion::Animation
 		bool hasFingerprint = false;
 		if (!a_cachePath.empty()) {
 			hasFingerprint = ComputeGlbFingerprint(a_rootDir, a_glbRelPaths, sourceFingerprint);
-			if (hasFingerprint && TryLoadOzzCache(a_cachePath, clipCount, sourceFingerprint, a_out)) {
-				if (a_outCacheHit) {
-					*a_outCacheHit = true;
+			if (hasFingerprint) {
+				const std::uint8_t stripByte = a_stripUndrivenTracks ? 1u : 0u;
+				sourceFingerprint = Fnv1a64Update(sourceFingerprint, &stripByte, sizeof(stripByte));
+				if (TryLoadOzzCache(a_cachePath, clipCount, sourceFingerprint, a_out)) {
+					if (a_outCacheHit) {
+						*a_outCacheHit = true;
+					}
+					return true;
 				}
-				return true;
 			}
 		}
 
 		// 1. Load clip 0 synchronously to build the shared ozz skeleton, rest pose, and lookup map.
 		std::unordered_map<std::string, int> jointByLower;
 		std::vector<ozz::math::Transform> restTransforms;
+		JointTrackPolicy trackPolicy{};
 		a_out.animations.resize(clipCount);
 
 		{
@@ -894,7 +987,7 @@ namespace OSF::Locomotion::Animation
 			if (!LoadGltfAsset(a_rootDir / a_glbRelPaths[0], parser, fileBuf, asset, a_outError)) {
 				return false;
 			}
-			a_out.skeleton = BuildSkeleton(asset);
+			a_out.skeleton = BuildSkeleton(asset, a_stripUndrivenTracks);
 			if (!a_out.skeleton) {
 				a_outError = "failed to build ozz skeleton from " + a_glbRelPaths[0];
 				return false;
@@ -906,10 +999,12 @@ namespace OSF::Locomotion::Animation
 			for (int j = 0; j < numJoints; ++j) {
 				jointByLower[Math::ToLower(names[j])] = j;
 			}
+			trackPolicy = BuildJointTrackPolicy(*a_out.skeleton, a_stripUndrivenTracks);
 
 			AnimBuildScratch scratch;
 			scratch.Prepare(static_cast<std::size_t>(numJoints));
-			a_out.animations[0] = BuildAnimation(asset, *a_out.skeleton, restTransforms, jointByLower, scratch);
+			a_out.animations[0] = BuildAnimation(
+				asset, *a_out.skeleton, restTransforms, jointByLower, trackPolicy, a_stripUndrivenTracks, scratch);
 			if (!a_out.animations[0]) {
 				a_outError = "failed to build ozz animation from " + a_glbRelPaths[0];
 				return false;
@@ -950,7 +1045,8 @@ namespace OSF::Locomotion::Animation
 						}
 						break;
 					}
-					auto anim = BuildAnimation(asset, *a_out.skeleton, restTransforms, jointByLower, scratch);
+					auto anim = BuildAnimation(
+						asset, *a_out.skeleton, restTransforms, jointByLower, trackPolicy, a_stripUndrivenTracks, scratch);
 					if (!anim) {
 						if (!failed.exchange(true, std::memory_order_acq_rel)) {
 							std::scoped_lock l{ errLock };
