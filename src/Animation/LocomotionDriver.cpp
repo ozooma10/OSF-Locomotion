@@ -380,6 +380,7 @@ namespace OSF::Locomotion::Animation
 		bool          loggedIdleDiag = false;
 		bool          loggedRunDiag = false;
 		bool          loggedTerrainDiag = false;
+		bool          loggedCorridorTuckDiag = false;
 #endif
 		float         smoothedSlopeRad = 0.0f;
 		std::int8_t   slopeState = 0;
@@ -2826,6 +2827,21 @@ namespace OSF::Locomotion::Animation
 						const CorridorRaySample sR{ wHitR.valid, wHitR.distanceM, wHitR.normalWorld };
 						corridorTuck.IngestProbeSample(
 							a_ctx.nowSec, postVisualHeading, rays, sL, sR, a_ctx.isWearingSpacesuit, a_feelCfg.corridorTuck);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+						if (!loggedCorridorTuckDiag && (wHitL.valid || wHitR.valid)) {
+							const float pL = CorridorShoulderTuckController::EvaluateWallProximity(
+								rays.left, sL, a_ctx.isWearingSpacesuit, a_feelCfg.corridorTuck);
+							const float pR = CorridorShoulderTuckController::EvaluateWallProximity(
+								rays.right, sR, a_ctx.isWearingSpacesuit, a_feelCfg.corridorTuck);
+							if (pL > 0.05f || pR > 0.05f) {
+								loggedCorridorTuckDiag = true;
+								REX::INFO("[CorridorTuck] Wall proximity active (suit={}, L: hit={} d={:.2f}m nZ={:+.2f} prox={:.2f} | R: hit={} d={:.2f}m nZ={:+.2f} prox={:.2f})",
+									a_ctx.isWearingSpacesuit ? 1 : 0,
+									wHitL.valid ? 1 : 0, wHitL.distanceM, wHitL.normalWorld.z, pL,
+									wHitR.valid ? 1 : 0, wHitR.distanceM, wHitR.normalWorld.z, pR);
+							}
+						}
+#endif
 					}
 				}
 				const float corridorWeight = corridorEligible
