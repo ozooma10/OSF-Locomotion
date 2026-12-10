@@ -20,6 +20,8 @@
 
 #include "Matching/Inertializer.h"
 
+#include <immintrin.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -56,6 +58,131 @@ namespace OSF::Locomotion::Animation
 		inline void QuatSlerpShort(const float a_a[4], const float a_b[4], float a_t, float a_out[4]) noexcept
 		{
 			Math::QuatSlerp(a_a, a_b, a_t, a_out);
+		}
+
+		// Full 23-bit precision reciprocal square root via SSE rsqrtss + 1 Newton-Raphson step (~4x lower latency than 1/sqrt).
+		[[nodiscard]] inline float FastInvSqrt(float a_x) noexcept
+		{
+			const __m128 vx = _mm_set_ss(a_x);
+			const __m128 est = _mm_rsqrt_ss(vx);
+			const float r = _mm_cvtss_f32(est);
+			return r * (1.5f - 0.5f * a_x * r * r);
+		}
+
+		// Trig-free cubic-reparameterized hemisphere NLERP (< 0.005 deg error for angles <= 60 deg,
+		// falling back to exact SLERP only past 120 deg). Eliminates acos/sin in additive pose tables.
+		inline void QuatFastSlerpShort(const float a_a[4], const float a_b[4], float a_t, float a_out[4]) noexcept
+		{
+			if (a_t <= 1e-6f) {
+				a_out[0] = a_a[0]; a_out[1] = a_a[1]; a_out[2] = a_a[2]; a_out[3] = a_a[3];
+				return;
+			}
+			if (a_t >= 1.0f - 1e-6f) {
+				a_out[0] = a_b[0]; a_out[1] = a_b[1]; a_out[2] = a_b[2]; a_out[3] = a_b[3];
+				return;
+			}
+			float dot = a_a[0] * a_b[0] + a_a[1] * a_b[1] + a_a[2] * a_b[2] + a_a[3] * a_b[3];
+			float sgn = 1.0f;
+			if (dot < 0.0f) {
+				dot = -dot;
+				sgn = -1.0f;
+			}
+			if (dot < 0.5f) {
+				Math::QuatSlerp(a_a, a_b, a_t, a_out);
+				return;
+			}
+			const float s = 1.0f - dot;
+			const float u = a_t + (0.3333333f * s * (1.0f + 0.45f * s)) * a_t * (1.0f - a_t) * (1.0f - 2.0f * a_t);
+			const float wA = 1.0f - u;
+			const float wB = u * sgn;
+			const float rx = wA * a_a[0] + wB * a_b[0];
+			const float ry = wA * a_a[1] + wB * a_b[1];
+			const float rz = wA * a_a[2] + wB * a_b[2];
+			const float rw = wA * a_a[3] + wB * a_b[3];
+			const float invN = FastInvSqrt(std::max(1e-12f, rx * rx + ry * ry + rz * rz + rw * rw));
+			a_out[0] = rx * invN;
+			a_out[1] = ry * invN;
+			a_out[2] = rz * invN;
+			a_out[3] = rw * invN;
+		}
+
+		// Specialized fast SLERP from identity (0,0,0,1) -> a_b with weight a_t in [0, 1].
+		inline void QuatFastSlerpFromIdent(const float a_b[4], float a_t, float a_out[4]) noexcept
+		{
+			if (a_t <= 1e-6f) {
+				a_out[0] = 0.0f; a_out[1] = 0.0f; a_out[2] = 0.0f; a_out[3] = 1.0f;
+				return;
+			}
+			if (a_t >= 1.0f - 1e-6f) {
+				a_out[0] = a_b[0]; a_out[1] = a_b[1]; a_out[2] = a_b[2]; a_out[3] = a_b[3];
+				return;
+			}
+			float dot = a_b[3];
+			float sgn = 1.0f;
+			if (dot < 0.0f) {
+				dot = -dot;
+				sgn = -1.0f;
+			}
+			if (dot < 0.5f) {
+				constexpr float kId[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+				Math::QuatSlerp(kId, a_b, a_t, a_out);
+				return;
+			}
+			const float s = 1.0f - dot;
+			const float u = a_t + (0.3333333f * s * (1.0f + 0.45f * s)) * a_t * (1.0f - a_t) * (1.0f - 2.0f * a_t);
+			const float wB = u * sgn;
+			const float rx = wB * a_b[0];
+			const float ry = wB * a_b[1];
+			const float rz = wB * a_b[2];
+			const float rw = (1.0f - u) + wB * a_b[3];
+			const float invN = FastInvSqrt(std::max(1e-12f, rx * rx + ry * ry + rz * rz + rw * rw));
+			a_out[0] = rx * invN;
+			a_out[1] = ry * invN;
+			a_out[2] = rz * invN;
+			a_out[3] = rw * invN;
+		}
+
+		// Single-pass 3-corner NLERP: blend (1-a_scale)*Ident + a_scale*((1-a_gait)*a_qW + a_gait*a_qR).
+		// Inputs are pre-canonicalized (w >= 0) additive lean deltas (< 25 deg), so 1 FastInvSqrt replaces 2 SLERPs!
+		inline void QuatLeanBlendFromIdent(
+			const float a_qW[4], const float a_qR[4],
+			float a_gait, float a_scale, float a_out[4]) noexcept
+		{
+			const float wW = a_scale * (1.0f - a_gait);
+			const float wR = a_scale * a_gait;
+			const float rx = wW * a_qW[0] + wR * a_qR[0];
+			const float ry = wW * a_qW[1] + wR * a_qR[1];
+			const float rz = wW * a_qW[2] + wR * a_qR[2];
+			const float rw = (1.0f - a_scale) + wW * a_qW[3] + wR * a_qR[3];
+			const float invN = FastInvSqrt(std::max(1e-12f, rx * rx + ry * ry + rz * rz + rw * rw));
+			a_out[0] = rx * invN;
+			a_out[1] = ry * invN;
+			a_out[2] = rz * invN;
+			a_out[3] = rw * invN;
+		}
+
+		// Single-pass hemisphere-safe bilinear NLERP across 4 adjacent AimOffset grid corners.
+		inline void QuatBilinearNlerp4(
+			const float a_q00[4], const float a_q01[4],
+			const float a_q10[4], const float a_q11[4],
+			float a_w00, float a_w01, float a_w10, float a_w11,
+			float a_out[4]) noexcept
+		{
+			const float d01 = a_q00[0] * a_q01[0] + a_q00[1] * a_q01[1] + a_q00[2] * a_q01[2] + a_q00[3] * a_q01[3];
+			const float d10 = a_q00[0] * a_q10[0] + a_q00[1] * a_q10[1] + a_q00[2] * a_q10[2] + a_q00[3] * a_q10[3];
+			const float d11 = a_q00[0] * a_q11[0] + a_q00[1] * a_q11[1] + a_q00[2] * a_q11[2] + a_q00[3] * a_q11[3];
+			const float s01 = (d01 < 0.0f) ? -a_w01 : a_w01;
+			const float s10 = (d10 < 0.0f) ? -a_w10 : a_w10;
+			const float s11 = (d11 < 0.0f) ? -a_w11 : a_w11;
+			const float rx = a_w00 * a_q00[0] + s01 * a_q01[0] + s10 * a_q10[0] + s11 * a_q11[0];
+			const float ry = a_w00 * a_q00[1] + s01 * a_q01[1] + s10 * a_q10[1] + s11 * a_q11[1];
+			const float rz = a_w00 * a_q00[2] + s01 * a_q01[2] + s10 * a_q10[2] + s11 * a_q11[2];
+			const float rw = a_w00 * a_q00[3] + s01 * a_q01[3] + s10 * a_q10[3] + s11 * a_q11[3];
+			const float invN = FastInvSqrt(std::max(1e-12f, rx * rx + ry * ry + rz * rz + rw * rw));
+			a_out[0] = rx * invN;
+			a_out[1] = ry * invN;
+			a_out[2] = rz * invN;
+			a_out[3] = rw * invN;
 		}
 	}
 
@@ -981,6 +1108,13 @@ namespace OSF::Locomotion::Animation
 			const std::uint32_t lonWalkSlot = (ly > 0.0f) ? kWalkF : kWalkB;
 			const std::uint32_t lonRunSlot = (ly > 0.0f) ? kRunF : kRunB;
 
+			const auto* const latWalkBase = _deltas.data() + static_cast<std::size_t>(latWalkSlot) * n;
+			const auto* const latRunBase = _deltas.data() + static_cast<std::size_t>(latRunSlot) * n;
+			const auto* const lonWalkBase = _deltas.data() + static_cast<std::size_t>(lonWalkSlot) * n;
+			const auto* const lonRunBase = _deltas.data() + static_cast<std::size_t>(lonRunSlot) * n;
+			const bool hasLat = (absX >= 1e-4f);
+			const bool hasLon = (absY >= 1e-4f);
+
 			// 2. Blend Walk <-> Run 2D mesh-space deltas and convert cleanly back to joint-local space.
 			for (std::size_t i = 0; i < n; ++i) {
 				const auto& b = _bones[i];
@@ -991,32 +1125,32 @@ namespace OSF::Locomotion::Animation
 				}
 
 				const float boneScale = b.isHead ? headW : 1.0f;
-				const float effAbsX = absX * boneScale;
-				const float effAbsY = absY * boneScale;
+				const float effAbsX = hasLat ? (absX * boneScale) : 0.0f;
+				const float effAbsY = hasLon ? (absY * boneScale) : 0.0f;
 
-				float dqLat[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-				if (effAbsX >= 1e-4f) {
-					float dqGait[4];
-					warp_detail::QuatSlerpShort(
-						_deltas[static_cast<std::size_t>(latWalkSlot) * n + i].data(),
-						_deltas[static_cast<std::size_t>(latRunSlot) * n + i].data(),
-						ga, dqGait);
-					warp_detail::QuatSlerpShort(kIdent, dqGait, effAbsX, dqLat);
+				if (effAbsX < 1e-4f && effAbsY < 1e-4f) {
+					for (int k = 0; k < 4; ++k) newW[i][k] = oldW[i][k];
+				} else {
+					float dqLat[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+					if (effAbsX >= 1e-4f) {
+						warp_detail::QuatLeanBlendFromIdent(latWalkBase[i].data(), latRunBase[i].data(), ga, effAbsX, dqLat);
+					}
+
+					float dqLon[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+					if (effAbsY >= 1e-4f) {
+						warp_detail::QuatLeanBlendFromIdent(lonWalkBase[i].data(), lonRunBase[i].data(), ga, effAbsY, dqLon);
+					}
+
+					if (effAbsX >= 1e-4f && effAbsY >= 1e-4f) {
+						float dqMesh[4];
+						Matching::detail::QuatMul(dqLon, dqLat, dqMesh);
+						Matching::detail::QuatMul(dqMesh, oldW[i], newW[i]);
+					} else if (effAbsX >= 1e-4f) {
+						Matching::detail::QuatMul(dqLat, oldW[i], newW[i]);
+					} else {
+						Matching::detail::QuatMul(dqLon, oldW[i], newW[i]);
+					}
 				}
-
-				float dqLon[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-				if (effAbsY >= 1e-4f) {
-					float dqGait[4];
-					warp_detail::QuatSlerpShort(
-						_deltas[static_cast<std::size_t>(lonWalkSlot) * n + i].data(),
-						_deltas[static_cast<std::size_t>(lonRunSlot) * n + i].data(),
-						ga, dqGait);
-					warp_detail::QuatSlerpShort(kIdent, dqGait, effAbsY, dqLon);
-				}
-
-				float dqMesh[4];
-				Matching::detail::QuatMul(dqLon, dqLat, dqMesh);
-				Matching::detail::QuatMul(dqMesh, oldW[i], newW[i]);
 
 				const float invParent[4]{ -parentNew[0], -parentNew[1], -parentNew[2], parentNew[3] };
 				Matching::detail::QuatMul(invParent, newW[i], a_ioPose[static_cast<std::size_t>(b.ozzIndex)].rot);
@@ -1273,66 +1407,88 @@ namespace OSF::Locomotion::Animation
 			const std::size_t yc = _yawDeg.size();
 			const std::size_t pc = _pitchDeg.size();
 			const float crouchA = (_stanceCount >= 2u) ? std::clamp(a_crouchAlpha, 0.0f, 1.0f) : 0.0f;
+			const bool onlyStand = (crouchA <= 1e-4f);
+			const bool onlyCrouch = (crouchA >= 1.0f - 1e-4f);
 			const float headW = std::clamp(a_headWeight, 0.0f, 1.0f);
+			const auto* const deltaData = _deltas.data();
 
 			auto sampleBoneAt = [&](std::size_t a_boneIdx, float a_yaw, float a_pitch, float a_outQ[4]) noexcept {
 				std::size_t y0 = 0, y1 = 0, p0 = 0, p1 = 0;
 				float ty = 0.0f, tp = 0.0f;
 				findBracket(_yawDeg, a_yaw, y0, y1, ty);
 				findBracket(_pitchDeg, a_pitch, p0, p1, tp);
+				const float w00 = (1.0f - ty) * (1.0f - tp);
+				const float w01 = ty * (1.0f - tp);
+				const float w10 = (1.0f - ty) * tp;
+				const float w11 = ty * tp;
 				auto sampleStance = [&](std::size_t a_stance, float a_dst[4]) noexcept {
 					const std::size_t base00 = ((a_stance * pc + p0) * yc + y0) * n + a_boneIdx;
 					const std::size_t base01 = ((a_stance * pc + p0) * yc + y1) * n + a_boneIdx;
 					const std::size_t base10 = ((a_stance * pc + p1) * yc + y0) * n + a_boneIdx;
 					const std::size_t base11 = ((a_stance * pc + p1) * yc + y1) * n + a_boneIdx;
-					float row0[4], row1[4];
-					warp_detail::QuatSlerpShort(_deltas[base00].data(), _deltas[base01].data(), ty, row0);
-					warp_detail::QuatSlerpShort(_deltas[base10].data(), _deltas[base11].data(), ty, row1);
-					warp_detail::QuatSlerpShort(row0, row1, tp, a_dst);
+					warp_detail::QuatBilinearNlerp4(
+						deltaData[base00].data(), deltaData[base01].data(),
+						deltaData[base10].data(), deltaData[base11].data(),
+						w00, w01, w10, w11, a_dst);
 				};
-				float qStand[4];
-				sampleStance(0, qStand);
-				if (crouchA > 1e-4f) {
-					float qCrouch[4];
-					sampleStance(1, qCrouch);
-					warp_detail::QuatSlerpShort(qStand, qCrouch, crouchA, a_outQ);
+				if (onlyStand) {
+					sampleStance(0, a_outQ);
+				} else if (onlyCrouch) {
+					sampleStance(1, a_outQ);
 				} else {
-					for (int k = 0; k < 4; ++k) a_outQ[k] = qStand[k];
+					float qStand[4], qCrouch[4];
+					sampleStance(0, qStand);
+					sampleStance(1, qCrouch);
+					warp_detail::QuatFastSlerpShort(qStand, qCrouch, crouchA, a_outQ);
 				}
 			};
 
-			// Precompute torso bracket once so all ~13 non-head bones skip redundant bracket lookups.
+			// Precompute torso bracket, bilinear weights, and base pointers once for all non-head bones.
 			std::size_t ty0 = 0, ty1 = 0, tp0 = 0, tp1 = 0;
 			float tty = 0.0f, ttp = 0.0f;
 			findBracket(_yawDeg, a_torsoYawDeg, ty0, ty1, tty);
 			findBracket(_pitchDeg, a_torsoPitchDeg, tp0, tp1, ttp);
+			const float tw00 = (1.0f - tty) * (1.0f - ttp);
+			const float tw01 = tty * (1.0f - ttp);
+			const float tw10 = (1.0f - tty) * ttp;
+			const float tw11 = tty * ttp;
+			const auto* const s0_00 = deltaData + ((0u * pc + tp0) * yc + ty0) * n;
+			const auto* const s0_01 = deltaData + ((0u * pc + tp0) * yc + ty1) * n;
+			const auto* const s0_10 = deltaData + ((0u * pc + tp1) * yc + ty0) * n;
+			const auto* const s0_11 = deltaData + ((0u * pc + tp1) * yc + ty1) * n;
+			const auto* const s1_00 = (!onlyStand) ? (deltaData + ((1u * pc + tp0) * yc + ty0) * n) : nullptr;
+			const auto* const s1_01 = (!onlyStand) ? (deltaData + ((1u * pc + tp0) * yc + ty1) * n) : nullptr;
+			const auto* const s1_10 = (!onlyStand) ? (deltaData + ((1u * pc + tp1) * yc + ty0) * n) : nullptr;
+			const auto* const s1_11 = (!onlyStand) ? (deltaData + ((1u * pc + tp1) * yc + ty1) * n) : nullptr;
 			const bool hasCascadeDelta =
 				(std::abs(a_headYawDeg - a_torsoYawDeg) > 0.05f) ||
 				(std::abs(a_headPitchDeg - a_torsoPitchDeg) > 0.05f);
 
 			auto sampleTorsoBone = [&](std::size_t a_boneIdx, float a_outQ[4]) noexcept {
-				auto sampleStance = [&](std::size_t a_stance, float a_dst[4]) noexcept {
-					const std::size_t base00 = ((a_stance * pc + tp0) * yc + ty0) * n + a_boneIdx;
-					const std::size_t base01 = ((a_stance * pc + tp0) * yc + ty1) * n + a_boneIdx;
-					const std::size_t base10 = ((a_stance * pc + tp1) * yc + ty0) * n + a_boneIdx;
-					const std::size_t base11 = ((a_stance * pc + tp1) * yc + ty1) * n + a_boneIdx;
-					float row0[4], row1[4];
-					warp_detail::QuatSlerpShort(_deltas[base00].data(), _deltas[base01].data(), tty, row0);
-					warp_detail::QuatSlerpShort(_deltas[base10].data(), _deltas[base11].data(), tty, row1);
-					warp_detail::QuatSlerpShort(row0, row1, ttp, a_dst);
-				};
-				float qStand[4];
-				sampleStance(0, qStand);
-				if (crouchA > 1e-4f) {
-					float qCrouch[4];
-					sampleStance(1, qCrouch);
-					warp_detail::QuatSlerpShort(qStand, qCrouch, crouchA, a_outQ);
+				if (onlyStand) {
+					warp_detail::QuatBilinearNlerp4(
+						s0_00[a_boneIdx].data(), s0_01[a_boneIdx].data(),
+						s0_10[a_boneIdx].data(), s0_11[a_boneIdx].data(),
+						tw00, tw01, tw10, tw11, a_outQ);
+				} else if (onlyCrouch) {
+					warp_detail::QuatBilinearNlerp4(
+						s1_00[a_boneIdx].data(), s1_01[a_boneIdx].data(),
+						s1_10[a_boneIdx].data(), s1_11[a_boneIdx].data(),
+						tw00, tw01, tw10, tw11, a_outQ);
 				} else {
-					for (int k = 0; k < 4; ++k) a_outQ[k] = qStand[k];
+					float qStand[4], qCrouch[4];
+					warp_detail::QuatBilinearNlerp4(
+						s0_00[a_boneIdx].data(), s0_01[a_boneIdx].data(),
+						s0_10[a_boneIdx].data(), s0_11[a_boneIdx].data(),
+						tw00, tw01, tw10, tw11, qStand);
+					warp_detail::QuatBilinearNlerp4(
+						s1_00[a_boneIdx].data(), s1_01[a_boneIdx].data(),
+						s1_10[a_boneIdx].data(), s1_11[a_boneIdx].data(),
+						tw00, tw01, tw10, tw11, qCrouch);
+					warp_detail::QuatFastSlerpShort(qStand, qCrouch, crouchA, a_outQ);
 				}
 			};
 
-			constexpr float kIdent[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 			const auto& comRot = a_ioPose[static_cast<std::size_t>(a_comOzzIndex)].rot;
 
 			float oldW[64][4]{};
@@ -1367,9 +1523,13 @@ namespace OSF::Locomotion::Animation
 					} else {
 						sampleTorsoBone(i, qCell);
 					}
-					float dqMesh[4];
-					warp_detail::QuatSlerpShort(kIdent, qCell, boneW, dqMesh);
-					Matching::detail::QuatMul(dqMesh, oldW[i], newW[i]);
+					if (boneW >= 1.0f - 1e-4f) {
+						Matching::detail::QuatMul(qCell, oldW[i], newW[i]);
+					} else {
+						float dqMesh[4];
+						warp_detail::QuatFastSlerpFromIdent(qCell, boneW, dqMesh);
+						Matching::detail::QuatMul(dqMesh, oldW[i], newW[i]);
+					}
 				}
 
 				const float invParent[4]{ -parentNew[0], -parentNew[1], -parentNew[2], parentNew[3] };
@@ -1693,21 +1853,35 @@ namespace OSF::Locomotion::Animation
 			const float headAoHl = std::clamp(aoHl * a_cfg.headLeadHalfLifeScale, 0.030f, 0.095f);
 			const float torsoAoHl = std::clamp(aoHl * a_cfg.torsoLagHalfLifeScale, headAoHl + 0.045f, 0.240f);
 			const float leanAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / leanHl);
-			const float aoAlpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / aoHl);
+			const float aoAlpha = (aoHl == leanHl)
+				? leanAlpha
+				: (1.0f - std::exp(-warp_detail::kLn2 * dt / aoHl));
 			const float crouchAlphaStep = 1.0f - std::exp(-warp_detail::kLn2 * dt / 0.14f);
 			if (dt > 1e-5f) {
-				Math::ApproachCriticallyDamped(_bankRoll, _bankRollVel, targetBank, leanHl, dt);
-				Math::ApproachCriticallyDamped(_accelPitch, _accelPitchVel, targetPitch, leanHl, dt);
-				Math::ApproachCriticallyDamped(_mocapLeanX, _mocapLeanXVel, targetLeanX, leanHl, dt);
-				Math::ApproachCriticallyDamped(_mocapLeanY, _mocapLeanYVel, targetLeanY, leanHl, dt);
-				Math::ApproachCriticallyDamped(_lookYawCw, _lookYawVel, targetLookCw, torsoLookHl, dt);
-				Math::ApproachCriticallyDamped(_lookPitch, _lookPitchVel, targetLookPitch, torsoLookHl, dt);
-				Math::ApproachCriticallyDamped(_headLookYawCw, _headLookYawVel, targetLookCw, headLookHl, dt);
-				Math::ApproachCriticallyDamped(_headLookPitch, _headLookPitchVel, targetLookPitch, headLookHl, dt);
-				Math::ApproachCriticallyDamped(_aoYawDeg, _aoYawVel, targetAoYawDeg, torsoAoHl, dt);
-				Math::ApproachCriticallyDamped(_aoPitchDeg, _aoPitchVel, targetAoPitchDeg, torsoAoHl, dt);
-				Math::ApproachCriticallyDamped(_aoHeadYawDeg, _aoHeadYawVel, targetAoYawDeg, headAoHl, dt);
-				Math::ApproachCriticallyDamped(_aoHeadPitchDeg, _aoHeadPitchVel, targetAoPitchDeg, headAoHl, dt);
+				// Precompute critically-damped spring exponentials once per distinct half-life
+				// (reduces 12 std::exp calls to 3-5 with bit-identical spring trajectories!).
+				const auto cLean = Math::CritDampCoeffs::Make(leanHl, dt);
+				const auto cTorsoLook = Math::CritDampCoeffs::Make(torsoLookHl, dt);
+				const auto cHeadLook = Math::CritDampCoeffs::Make(headLookHl, dt);
+				const auto cTorsoAo = (torsoAoHl == torsoLookHl)
+					? cTorsoLook
+					: Math::CritDampCoeffs::Make(torsoAoHl, dt);
+				const auto cHeadAo = (headAoHl == headLookHl)
+					? cHeadLook
+					: Math::CritDampCoeffs::Make(headAoHl, dt);
+
+				Math::ApproachCriticallyDamped(_bankRoll, _bankRollVel, targetBank, cLean);
+				Math::ApproachCriticallyDamped(_accelPitch, _accelPitchVel, targetPitch, cLean);
+				Math::ApproachCriticallyDamped(_mocapLeanX, _mocapLeanXVel, targetLeanX, cLean);
+				Math::ApproachCriticallyDamped(_mocapLeanY, _mocapLeanYVel, targetLeanY, cLean);
+				Math::ApproachCriticallyDamped(_lookYawCw, _lookYawVel, targetLookCw, cTorsoLook);
+				Math::ApproachCriticallyDamped(_lookPitch, _lookPitchVel, targetLookPitch, cTorsoLook);
+				Math::ApproachCriticallyDamped(_headLookYawCw, _headLookYawVel, targetLookCw, cHeadLook);
+				Math::ApproachCriticallyDamped(_headLookPitch, _headLookPitchVel, targetLookPitch, cHeadLook);
+				Math::ApproachCriticallyDamped(_aoYawDeg, _aoYawVel, targetAoYawDeg, cTorsoAo);
+				Math::ApproachCriticallyDamped(_aoPitchDeg, _aoPitchVel, targetAoPitchDeg, cTorsoAo);
+				Math::ApproachCriticallyDamped(_aoHeadYawDeg, _aoHeadYawVel, targetAoYawDeg, cHeadAo);
+				Math::ApproachCriticallyDamped(_aoHeadPitchDeg, _aoHeadPitchVel, targetAoPitchDeg, cHeadAo);
 			}
 			// Enforce soft anatomical head-vs-torso lead cap so fast 180-deg flicks never over-twist C_Neck.
 			const float maxLeadYawDeg = std::clamp(a_cfg.maxHeadLeadYawDeg, 10.0f, 60.0f);

@@ -97,6 +97,21 @@ namespace OSF::Locomotion::Math
 		return u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
 	}
 
+	struct CritDampCoeffs
+	{
+		float y = 0.0f;
+		float e = 1.0f;
+		float yDt = 0.0f;
+		float dt = 0.0f;
+
+		[[nodiscard]] static CritDampCoeffs Make(float a_halfLifeSec, float a_dt) noexcept
+		{
+			const float yVal = (2.0f * kLn2) / std::max(0.01f, a_halfLifeSec);
+			const float yDtVal = yVal * a_dt;
+			return { yVal, std::exp(-yDtVal), yDtVal, a_dt };
+		}
+	};
+
 	inline void DecayCriticallyDamped(float& a_x, float& a_v, float a_halfLifeSec, float a_dt) noexcept
 	{
 		const float y = (2.0f * kLn2) / std::max(0.01f, a_halfLifeSec);
@@ -116,6 +131,18 @@ namespace OSF::Locomotion::Math
 		float err = a_x - a_target;
 		DecayCriticallyDamped(err, a_v, a_halfLifeSec, a_dt);
 		a_x = a_target + err;
+	}
+
+	inline void ApproachCriticallyDamped(
+		float&                a_x,
+		float&                a_v,
+		float                 a_target,
+		const CritDampCoeffs& a_c) noexcept
+	{
+		const float err = a_x - a_target;
+		const float j1 = a_v + err * a_c.y;
+		a_x = a_target + a_c.e * (err + j1 * a_c.dt);
+		a_v = a_c.e * (a_v - j1 * a_c.yDt);
 	}
 
 	// Rotates a 2D world delta (dx, dy) into Starfield actor-local (+X right, +Y forward) given cos/sin(heading).
