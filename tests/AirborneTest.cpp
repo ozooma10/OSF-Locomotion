@@ -1157,6 +1157,129 @@ namespace
 		}
 	}
 
+	void TestLowDropCurbStepOffAndSmoothTouchdown(const MotionDatabase& a_db)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Moving low-drop curb step-off (0.30 m drop, ~2.3 m/s impact):
+		//    Must flow straight back to kGrounded with justTouchedDown + justFinishedLanding
+		//    instead of forcing a 0.40s full landing squat!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 1.00f;
+			AirborneInput seed{};
+			seed.nowSec = t; seed.dt = dt; seed.capsuleZ = z;
+			seed.actualSpeedXY = 3.2f; seed.hasMoveIntent = true;
+			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, seed, -1, 0.0f);
+
+			// Step off 0.30 m curb for ~0.24 s (vz reaches ~-2.35 m/s)
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+			float vz = 0.0f;
+			bool enteredStepOff = false;
+			bool flowedStraightToGrounded = false;
+			for (int i = 0; i < 25; ++i) {
+				t += dt;
+				vz -= 9.81f * dt;
+				z += vz * dt;
+				curTime += dt;
+				const bool touched = (z <= 0.70f);
+				if (touched) { z = 0.70f; }
+				AirborneInput in = seed;
+				in.nowSec = t; in.capsuleZ = z;
+				in.syncJumpState = touched ? 0 : 2;
+				in.isInAir = !touched;
+				in.hasIsTouchingGround = true;
+				in.isTouchingGround = touched;
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.phase == AirbornePhase::kStepOff) enteredStepOff = true;
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (touched) {
+					flowedStraightToGrounded =
+						(st.phase == AirbornePhase::kGrounded) &&
+						st.justTouchedDown &&
+						st.justFinishedLanding &&
+						!st.isLandingPose &&
+						(st.fallDropM < 0.45f) &&
+						(st.peakImpactSpeedMps > 1.5f && st.peakImpactSpeedMps < 2.8f);
+					break;
+				}
+			}
+			Check(enteredStepOff, "Walking/running off 30cm curb enters kStepOff");
+			Check(flowedStraightToGrounded,
+				"Moving 30cm curb step-off flows directly to kGrounded with justTouchedDown (no 0.40s landing squat)");
+		}
+
+		// 2. Stationary low-drop curb step-off (player releases WASD mid-step, 0.30 m drop, ~2.3 m/s impact):
+		//    Enters a soft 0.22s blend Land_Stand settle that exits in ~0.22s instead of 0.52s.
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 1.00f;
+			AirborneInput seed{};
+			seed.nowSec = t; seed.dt = dt; seed.capsuleZ = z;
+			seed.actualSpeedXY = 1.4f; seed.hasMoveIntent = true;
+			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
+			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, seed, -1, 0.0f);
+
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+			float vz = 0.0f;
+			bool softTouchdown = false;
+			for (int i = 0; i < 25; ++i) {
+				t += dt;
+				vz -= 9.81f * dt;
+				z += vz * dt;
+				curTime += dt;
+				const bool touched = (z <= 0.70f);
+				if (touched) { z = 0.70f; }
+				AirborneInput in = seed;
+				in.nowSec = t; in.capsuleZ = z;
+				in.actualSpeedXY = touched ? 0.0f : 1.0f;
+				in.hasMoveIntent = false;
+				in.syncJumpState = touched ? 0 : 2;
+				in.isInAir = !touched;
+				in.hasIsTouchingGround = true;
+				in.isTouchingGround = touched;
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (touched) {
+					softTouchdown =
+						(st.phase == AirbornePhase::kLanding) &&
+						st.justTouchedDown &&
+						!st.isHeavyLanding &&
+						(st.blendDurationSec >= 0.21f);
+					break;
+				}
+			}
+			Check(softTouchdown,
+				"Stationary 30cm curb step-off enters soft Land_Stand settle with gentle 0.22s blend");
+
+			float holdDur = 0.0f;
+			bool finished = false;
+			for (int i = 0; i < 30; ++i) {
+				t += dt; curTime += dt; holdDur += dt;
+				AirborneInput in = seed;
+				in.nowSec = t; in.capsuleZ = 0.70f;
+				in.actualSpeedXY = 0.0f; in.hasMoveIntent = false;
+				in.syncJumpState = 0;
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.justFinishedLanding) {
+					finished = true;
+					break;
+				}
+			}
+			Check(finished && holdDur >= 0.20f && holdDur <= 0.26f,
+				"Stationary 30cm curb step-off exits soft settle in ~0.22s instead of full 0.52s stand hold");
+		}
+	}
+
 	void TestCombatJumpStartAndLandingEntryFrames()
 	{
 		MotionDatabase combatDb;
@@ -1285,6 +1408,7 @@ int main()
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestLandingFootstepGraceWindow();
 	TestPostBoostAndGravDashTouchdownHandoff(db);
+	TestLowDropCurbStepOffAndSmoothTouchdown(db);
 	TestCombatJumpStartAndLandingEntryFrames();
 
 	if (g_failures > 0) {

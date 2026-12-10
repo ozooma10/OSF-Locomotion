@@ -163,6 +163,13 @@ namespace OSF::Locomotion::Animation
 			float heavyLandStandHoldSec = 0.68f;
 			float heavyLandStandMoveExitSec = 0.26f;
 			float heavyLandMoveHoldSec = 0.54f;
+			// Low-drop curb step-off handling (< 45 cm drop & < 2.8 m/s impact):
+			// when moving, return straight to grounded locomotion (PelvisDynamics absorbs the small step dip)
+			// instead of forcing a 0.40s landing squat; when stationary, play a brief soft settle.
+			float lowStepOffMaxDropM = 0.45f;
+			float lowStepOffMaxImpactSpeedMps = 2.8f;
+			float lowStepOffStandHoldSec = 0.22f;
+			float lowStepOffStandMoveExitSec = 0.10f;
 		};
 
 		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason a_reason) noexcept
@@ -311,6 +318,7 @@ namespace OSF::Locomotion::Animation
 			_preLandTimeSec = 0.0f;
 			_landingTimeSec = 0.0f;
 			_landingIsHeavy = false;
+			_lowStepOffLand = false;
 			_landingGait = 0;
 			_peakZ = 0.0f;
 			_minVz = 0.0f;
@@ -342,6 +350,7 @@ namespace OSF::Locomotion::Animation
 			_preLandTimeSec = 0.0f;
 			_landingTimeSec = 0.0f;
 			_landingIsHeavy = false;
+			_lowStepOffLand = false;
 			_reachedApex = false;
 			_minVz = 0.0f;
 			if (!a_preserveYieldedKinematics) {
@@ -547,6 +556,7 @@ namespace OSF::Locomotion::Animation
 				_airTimeSec = 0.0f;
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
+				_lowStepOffLand = false;
 				_peakZ = a_in.capsuleZ;
 				_minVz = std::min(0.0f, _smoothedVz);
 				_reachedApex = false;
@@ -563,6 +573,7 @@ namespace OSF::Locomotion::Animation
 				_airTimeSec = fromAerialYield ? a_cfg.minAirTimeBeforeLandSec : 0.0f;
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
+				_lowStepOffLand = false;
 				_peakZ = fromAerialYield ? std::max(_yieldedPeakZ, a_in.capsuleZ) : a_in.capsuleZ;
 				_minVz = fromAerialYield ? std::min(_yieldedMinVz, _smoothedVz) : std::min(0.0f, _smoothedVz);
 				_wasYieldedAirborne = false;
@@ -616,12 +627,13 @@ namespace OSF::Locomotion::Animation
 				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
 			};
 
-			const auto enterLanding = [&](bool a_predictivePreLand) noexcept {
+			const auto enterLanding = [&](bool a_predictivePreLand, bool a_lowStepOff = false) noexcept {
 				bool isHeavy = false;
 				std::uint8_t gait = 0;
 				const std::uint32_t leadFrames = a_predictivePreLand ? a_cfg.preLandLeadFrames : 0u;
 				const std::int32_t clip = selectLandingClip(isHeavy, gait, leadFrames);
 				_landingIsHeavy = isHeavy;
+				_lowStepOffLand = !a_predictivePreLand && a_lowStepOff && !isHeavy;
 				_landingGait = gait;
 				_activeClip = clip;
 
@@ -644,7 +656,7 @@ namespace OSF::Locomotion::Animation
 					if (!alreadyInPreLand) {
 						out.switchedClip = true;
 						out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-						out.blendDurationSec = 0.17f;
+						out.blendDurationSec = _lowStepOffLand ? 0.22f : 0.17f;
 					}
 				}
 			};
@@ -709,7 +721,24 @@ namespace OSF::Locomotion::Animation
 					 (a_in.groundDistanceM < 0.22f));
 
 				if (minAirMet && notRapidlyClimbing && (nativeTouchdown || kinematicTouchdown)) {
-					enterLanding(/*a_predictivePreLand=*/false);
+					const float dropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
+					const float impactSpd = std::max(-_minVz, -_smoothedVz);
+					const bool isLowCurbStepOff =
+						(_phase == AirbornePhase::kStepOff ||
+						 (_phase == AirbornePhase::kFallLoop && _airTimeSec < 0.45f)) &&
+						(dropM < a_cfg.lowStepOffMaxDropM) &&
+						(impactSpd < a_cfg.lowStepOffMaxImpactSpeedMps);
+					if (isLowCurbStepOff && (a_in.hasMoveIntent || a_in.actualSpeedXY >= 0.65f)) {
+						// Moving low-drop curb step-off: flow straight back into grounded locomotion
+						// without a 0.40s landing squat (PelvisDynamics still absorbs the gentle dip).
+						_phase = AirbornePhase::kGrounded;
+						_activeClip = -1;
+						_lowStepOffLand = false;
+						out.justTouchedDown = true;
+						out.justFinishedLanding = true;
+					} else {
+						enterLanding(/*a_predictivePreLand=*/false, isLowCurbStepOff);
+					}
 				} else if (a_cfg.enablePredictivePreLand &&
 				           _airTimeSec >= 0.16f &&
 				           _smoothedVz <= -a_cfg.preLandMinFallSpeedMps &&
@@ -779,11 +808,15 @@ namespace OSF::Locomotion::Animation
 				}
 
 				const bool standLand = (_landingGait == 0);
-				float holdSec = _landingIsHeavy
-					? (standLand ? a_cfg.heavyLandStandHoldSec : a_cfg.heavyLandMoveHoldSec)
-					: (standLand ? a_cfg.lightLandStandHoldSec : a_cfg.lightLandMoveHoldSec);
+				float holdSec = _lowStepOffLand
+					? a_cfg.lowStepOffStandHoldSec
+					: (_landingIsHeavy
+						? (standLand ? a_cfg.heavyLandStandHoldSec : a_cfg.heavyLandMoveHoldSec)
+						: (standLand ? a_cfg.lightLandStandHoldSec : a_cfg.lightLandMoveHoldSec));
 				if (standLand && a_in.hasMoveIntent) {
-					holdSec = _landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec;
+					holdSec = _lowStepOffLand
+						? a_cfg.lowStepOffStandMoveExitSec
+						: (_landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec);
 				} else if (!standLand && a_in.inReversal) {
 					// Finish the 0.17s touchdown blend and start rising before handing off into Turn_180
 					// (SmoothMover already begins smooth deceleration from touchdown frame 0!).
@@ -798,6 +831,7 @@ namespace OSF::Locomotion::Animation
 				if (_landingTimeSec >= holdSec || rem <= 0.12f || a_in.isSneaking) {
 					_phase = AirbornePhase::kGrounded;
 					_activeClip = -1;
+					_lowStepOffLand = false;
 					out.justFinishedLanding = true;
 				}
 				break;
@@ -1001,6 +1035,7 @@ namespace OSF::Locomotion::Animation
 		float                   _preLandTimeSec = 0.0f;
 		float                   _landingTimeSec = 0.0f;
 		bool                    _landingIsHeavy = false;
+		bool                    _lowStepOffLand = false;
 		std::uint8_t            _landingGait = 0;
 		float                   _peakZ = 0.0f;
 		float                   _minVz = 0.0f;

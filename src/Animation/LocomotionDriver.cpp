@@ -1602,19 +1602,22 @@ namespace OSF::Locomotion::Animation
 					playRate = a_airStep.playRate;
 					lastSwitchSec = a_ctx.nowSec;
 					switchedClip = true;
-					const bool ballisticAir =
+					// Takeoff, StepOff, and PreLand keep crisp C1 frame-0 response (`kResponsive` + `a_dt`).
+					// Touchdown (`kLanding`) stacks on top of PelvisDynamics's frame-0 vertical velocity impulse
+					// and enters `Land_*`'s steepest downward squat, so use C2 `kQuintic` (`initialElapsed = 0`)
+					// to eliminate the frame-0 pelvis acceleration jolt while still blending cleanly over ~170 ms.
+					const bool ballisticTakeoff =
 						(a_airStep.phase == AirbornePhase::kJumpStart) ||
 						(a_airStep.phase == AirbornePhase::kStepOff) ||
-						(a_airStep.phase == AirbornePhase::kPreLand) ||
-						(a_airStep.phase == AirbornePhase::kLanding);
+						(a_airStep.phase == AirbornePhase::kPreLand);
 					const float airBlend = entering
 						? 0.05f
 						: std::clamp(a_airStep.blendDurationSec * (0.90f + 0.10f * a_feelCfg.blendScale), 0.08f, 0.42f);
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 						a_airStep.playRate, airBlend, 0.0f,
-						ballisticAir ? BlendCurve::kResponsive : BlendCurve::kQuintic,
-						ballisticAir ? a_dt : 0.0f);
+						ballisticTakeoff ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+						ballisticTakeoff ? a_dt : 0.0f);
 					if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 						stackInertializer.TriggerTransition(displayedPose, 0.09f);
 					}
@@ -2873,7 +2876,14 @@ namespace OSF::Locomotion::Animation
 				    inertializer.IsActive() || idleSettlingOrStill) {
 					ikCfg.lockStrength = 0.0f;
 				} else if (a_airStep.isLandingPose) {
-					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
+					if (activeClip.jumpTargetGait == 0u) {
+						// Stationary Land_Stand: pin boots early (25..80 ms) so crossfading from
+						// StepOff/Fall -> Land_Stand doesn't drag planted feet across the floor at 0 m/s!
+						ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.025f) / 0.055f, 0.0f, 1.0f);
+					} else {
+						// Moving Land_Run / Land_Sprint: allow touchdown stride step to plant first (60..140 ms).
+						ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
+					}
 				} else if (activeClip.isStop) {
 					// Wait for the Stop entry BlendStack crossfade to settle before pinning the braking
 					// foot in world space, and ramp smoothly as capsule speed drops into plant range so
