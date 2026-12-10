@@ -15,9 +15,11 @@
 #include "Math/LocomotionMath.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace OSF::Locomotion::Matching
@@ -49,37 +51,51 @@ namespace OSF::Locomotion::Matching
 			_srcPose.assign(a_jointCount, {});
 			_srcVelPos.assign(a_jointCount, {});
 			_srcVelRot.assign(a_jointCount, {});
-			_prevDisplayed.assign(a_jointCount, {});
-			_prevVelPos.assign(a_jointCount, {});
-			_prevVelRot.assign(a_jointCount, {});
+			_poseRing[0].assign(a_jointCount, {});
+			_poseRing[1].assign(a_jointCount, {});
+			_curSlot = 0u;
 			_blendElapsed = 0.0f;
 			_blendDuration = 0.20f;
+			_lastRecordDt = 0.0f;
+			_lastDrivenCount = 0u;
 			_hasPrev = false;
+			_hasPrevPrev = false;
+			_ringSynced = false;
 			_active = false;
 		}
 
 		void Reset() noexcept
 		{
+			_curSlot = 0u;
 			_blendElapsed = 0.0f;
+			_lastRecordDt = 0.0f;
+			_lastDrivenCount = 0u;
 			_hasPrev = false;
+			_hasPrevPrev = false;
+			_ringSynced = false;
 			_active = false;
 		}
 
 		// Seed outgoing pose directly from a captured live engine pose (for smooth vanilla -> MM entry).
 		void SeedDisplayed(const std::vector<InertialPoseJoint>& a_livePose) noexcept
 		{
-			if (a_livePose.size() != _prevDisplayed.size()) return;
-			_prevDisplayed = a_livePose;
-			for (auto& vp : _prevVelPos) vp = {};
-			for (auto& vr : _prevVelRot) vr = {};
+			const std::size_t n = a_livePose.size();
+			if (n != _poseRing[0].size()) return;
+			if (n > 0u) {
+				std::memcpy(_poseRing[0].data(), a_livePose.data(), n * sizeof(InertialPoseJoint));
+			}
+			_curSlot = 0u;
+			_lastRecordDt = 0.0f;
+			_lastDrivenCount = 0u;
 			_hasPrev = true;
+			_hasPrevPrev = false;
+			_ringSynced = false;
 		}
 
 		// Records the FINAL post-warped rendered pose (after OffsetRootBone, OrientationWarper,
-		// AdditiveLeanAndLook, and FootLockIK) so any future TriggerTransition back to vanilla starts
-		// from the exact on-screen pose with zero 1-frame warp snap.
-		// Optional a_drivenIndices restricts per-frame velocity updates to driven bones only once
-		// _prevDisplayed has been initialized.
+		// AdditiveLeanAndLook, and FootLockIK) into a 2-frame pose ring so any future
+		// TriggerTransition computes exact outgoing linear & angular velocities lazily on demand
+		// (eliminating 71+ per-frame quaternion log-maps on non-transition frames!).
 		void RecordFinalDisplayedPose(
 			const std::vector<InertialPoseJoint>& a_finalPose,
 			float                                 a_dt,
@@ -87,44 +103,41 @@ namespace OSF::Locomotion::Matching
 			std::size_t                           a_drivenCount = 0) noexcept
 		{
 			const std::size_t n = a_finalPose.size();
-			if (n != _prevDisplayed.size()) return;
+			if (n != _poseRing[0].size() || n == 0u) return;
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (_hasPrev && dt > 1e-4f) {
-				const float invDt = 1.0f / dt;
-				auto recordJoint = [&](std::size_t i) noexcept {
-					const auto& out = a_finalPose[i];
-					const auto& prev = _prevDisplayed[i];
-					for (int k = 0; k < 3; ++k) {
-						_prevVelPos[i].v[k] = std::clamp((out.pos[k] - prev.pos[k]) * invDt, -10.0f, 10.0f);
+				const std::uint8_t nextSlot = _curSlot ^ 1u;
+				InertialPoseJoint* const dst = _poseRing[nextSlot].data();
+				const InertialPoseJoint* const src = a_finalPose.data();
+				if (a_drivenIndices && a_drivenCount > 0u) {
+					if (!_ringSynced || _lastDrivenCount != a_drivenCount) {
+						std::memcpy(dst, _poseRing[_curSlot].data(), n * sizeof(InertialPoseJoint));
+						_ringSynced = true;
+						_lastDrivenCount = a_drivenCount;
 					}
-					const float invPrev[4]{ -prev.rot[0], -prev.rot[1], -prev.rot[2], prev.rot[3] };
-					float dq[4];
-					detail::QuatMul(out.rot, invPrev, dq);
-					float ang[3];
-					detail::QuatToScaledAngleAxis(dq, ang);
-					for (int k = 0; k < 3; ++k) {
-						_prevVelRot[i].v[k] = std::clamp(ang[k] * invDt, -25.0f, 25.0f);
-					}
-					_prevDisplayed[i] = out;
-				};
-				if (a_drivenIndices && a_drivenCount > 0) {
 					for (std::size_t idx = 0; idx < a_drivenCount; ++idx) {
 						const std::size_t j = a_drivenIndices[idx];
 						if (j < n) {
-							recordJoint(j);
+							dst[j] = src[j];
 						}
 					}
 				} else {
-					for (std::size_t i = 0; i < n; ++i) {
-						recordJoint(i);
-					}
+					std::memcpy(dst, src, n * sizeof(InertialPoseJoint));
+					_ringSynced = false;
+					_lastDrivenCount = 0u;
 				}
+				_curSlot = nextSlot;
+				_lastRecordDt = dt;
+				_hasPrevPrev = true;
 			} else {
-				_prevDisplayed = a_finalPose;
-				for (auto& vp : _prevVelPos) vp = {};
-				for (auto& vr : _prevVelRot) vr = {};
+				std::memcpy(_poseRing[0].data(), a_finalPose.data(), n * sizeof(InertialPoseJoint));
+				_curSlot = 0u;
+				_lastRecordDt = 0.0f;
+				_lastDrivenCount = 0u;
+				_hasPrev = true;
+				_hasPrevPrev = false;
+				_ringSynced = false;
 			}
-			_hasPrev = true;
 		}
 
 		// Starts a UE 5.8 Dead Blending transition from the current displayed pose & velocity
@@ -135,40 +148,75 @@ namespace OSF::Locomotion::Matching
 			float                                 a_blendDurationSec,
 			const DeadBlendConfig&                a_cfg = {}) noexcept
 		{
-			if (!_hasPrev || _prevDisplayed.size() != _srcPose.size()) {
+			const std::size_t n = _srcPose.size();
+			if (!_hasPrev || _poseRing[0].size() != n || n == 0u) {
 				return;
 			}
 			_blendDuration = std::clamp(a_blendDurationSec, 0.05f, 0.45f);
 			_blendElapsed = 0.0f;
 			_extrapHalfLife = std::max(0.015f, a_cfg.extrapHalfLifeSec);
 
-			for (std::size_t i = 0; i < _srcPose.size(); ++i) {
-				_srcPose[i] = _prevDisplayed[i];
+			const InertialPoseJoint* const cur = _poseRing[_curSlot].data();
+			std::memcpy(_srcPose.data(), cur, n * sizeof(InertialPoseJoint));
 
-				// Clamp outgoing linear & angular velocity magnitudes (preserving direction).
-				const auto& vp = _prevVelPos[i].v;
-				const float vpMag = std::sqrt(vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2]);
-				const float vpScale = (vpMag > a_cfg.maxTransVelMps && vpMag > 1e-5f)
-					? (a_cfg.maxTransVelMps / vpMag) : 1.0f;
-				for (int k = 0; k < 3; ++k) {
-					_srcVelPos[i].v[k] = vp[k] * vpScale;
-				}
+			if (_hasPrevPrev && _lastRecordDt > 1e-4f) {
+				const InertialPoseJoint* const prev = _poseRing[_curSlot ^ 1u].data();
+				const float invDt = 1.0f / _lastRecordDt;
+				const float maxTransSq = a_cfg.maxTransVelMps * a_cfg.maxTransVelMps;
+				const float maxRotSq = a_cfg.maxRotVelRadPerSec * a_cfg.maxRotVelRadPerSec;
 
-				const auto& vr = _prevVelRot[i].v;
-				const float vrMag = std::sqrt(vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2]);
-				const float vrScale = (vrMag > a_cfg.maxRotVelRadPerSec && vrMag > 1e-5f)
-					? (a_cfg.maxRotVelRadPerSec / vrMag) : 1.0f;
-				for (int k = 0; k < 3; ++k) {
-					_srcVelRot[i].v[k] = vr[k] * vrScale;
+				for (std::size_t i = 0; i < n; ++i) {
+					const auto& c = cur[i];
+					const auto& p = prev[i];
+
+					float vp[3]{
+						std::clamp((c.pos[0] - p.pos[0]) * invDt, -10.0f, 10.0f),
+						std::clamp((c.pos[1] - p.pos[1]) * invDt, -10.0f, 10.0f),
+						std::clamp((c.pos[2] - p.pos[2]) * invDt, -10.0f, 10.0f),
+					};
+					const float vpSq = vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2];
+					if (vpSq > maxTransSq && vpSq > 1e-10f) {
+						const float vpScale = a_cfg.maxTransVelMps / std::sqrt(vpSq);
+						vp[0] *= vpScale; vp[1] *= vpScale; vp[2] *= vpScale;
+					}
+					_srcVelPos[i].v[0] = vp[0];
+					_srcVelPos[i].v[1] = vp[1];
+					_srcVelPos[i].v[2] = vp[2];
+
+					const float dot = c.rot[0] * p.rot[0] + c.rot[1] * p.rot[1] + c.rot[2] * p.rot[2] + c.rot[3] * p.rot[3];
+					if (std::abs(dot) >= 0.9999995f) {
+						_srcVelRot[i] = {};
+					} else {
+						const float invPrev[4]{ -p.rot[0], -p.rot[1], -p.rot[2], p.rot[3] };
+						float dq[4];
+						detail::QuatMul(c.rot, invPrev, dq);
+						float ang[3];
+						detail::QuatToScaledAngleAxis(dq, ang);
+						float vr[3]{
+							std::clamp(ang[0] * invDt, -25.0f, 25.0f),
+							std::clamp(ang[1] * invDt, -25.0f, 25.0f),
+							std::clamp(ang[2] * invDt, -25.0f, 25.0f),
+						};
+						const float vrSq = vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2];
+						if (vrSq > maxRotSq && vrSq > 1e-10f) {
+							const float vrScale = a_cfg.maxRotVelRadPerSec / std::sqrt(vrSq);
+							vr[0] *= vrScale; vr[1] *= vrScale; vr[2] *= vrScale;
+						}
+						_srcVelRot[i].v[0] = vr[0];
+						_srcVelRot[i].v[1] = vr[1];
+						_srcVelRot[i].v[2] = vr[2];
+					}
 				}
+			} else {
+				std::memset(_srcVelPos.data(), 0, n * sizeof(Vec3Arr));
+				std::memset(_srcVelRot.data(), 0, n * sizeof(Vec3Arr));
 			}
 			_active = true;
 		}
 
 		// Advances Dead Blending extrapolation + C2 quintic crossfade by a_dt and outputs displayed pose.
 		// Pass a_recordHistory = false when the caller will invoke RecordFinalDisplayedPose() later
-		// on the same frame after applying pose warping/IK (avoids overwriting _prevDisplayed with the
-		// pre-warp pose and eliminates duplicate per-joint quaternion log-maps).
+		// on the same frame after applying pose warping/IK.
 		void Update(
 			const std::vector<InertialPoseJoint>& a_targetPose,
 			float                                 a_dt,
@@ -199,70 +247,86 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const bool blending = _active && alpha < 0.9999f;
-			if (!blending && !a_recordHistory) {
-				a_outDisplayed = a_targetPose;
-				if (_active && _blendElapsed >= _blendDuration) {
-					_active = false;
+			if (!blending) {
+				if (n > 0u) {
+					std::memcpy(a_outDisplayed.data(), a_targetPose.data(), n * sizeof(InertialPoseJoint));
 				}
-				return;
-			}
-
-			const float invDt = (dt > 1e-4f) ? (1.0f / dt) : 0.0f;
-			for (std::size_t i = 0; i < n; ++i) {
-				const auto& tgt = a_targetPose[i];
-				auto&       out = a_outDisplayed[i];
-
-				if (blending) {
-					auto& src = _srcPose[i];
-					auto& vp = _srcVelPos[i].v;
-					auto& vr = _srcVelRot[i].v;
+			} else {
+				const InertialPoseJoint* const tgtArr = a_targetPose.data();
+				InertialPoseJoint* const outArr = a_outDisplayed.data();
+				for (std::size_t i = 0; i < n; ++i) {
+					const auto& tgt = tgtArr[i];
+					auto&       out = outArr[i];
+					auto&       src = _srcPose[i];
+					auto&       vp = _srcVelPos[i].v;
+					auto&       vr = _srcVelRot[i].v;
 
 					// Extrapolate outgoing pose smoothly along decaying momentum.
 					if (extrapInt > 0.0f) {
-						for (int k = 0; k < 3; ++k) {
-							src.pos[k] += vp[k] * extrapInt;
-							vp[k] *= velDecay;
+						src.pos[0] += vp[0] * extrapInt; vp[0] *= velDecay;
+						src.pos[1] += vp[1] * extrapInt; vp[1] *= velDecay;
+						src.pos[2] += vp[2] * extrapInt; vp[2] *= velDecay;
+
+						const float vrSq = vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2];
+						if (vrSq > 1e-10f) {
+							const float dAng[3]{ vr[0] * extrapInt, vr[1] * extrapInt, vr[2] * extrapInt };
+							float dq[4];
+							detail::ScaledAngleAxisToQuat(dAng, dq);
+							float nextSrcRot[4];
+							detail::QuatMul(dq, src.rot, nextSrcRot);
+							src.rot[0] = nextSrcRot[0];
+							src.rot[1] = nextSrcRot[1];
+							src.rot[2] = nextSrcRot[2];
+							src.rot[3] = nextSrcRot[3];
+							vr[0] *= velDecay; vr[1] *= velDecay; vr[2] *= velDecay;
 						}
-						const float dAng[3]{ vr[0] * extrapInt, vr[1] * extrapInt, vr[2] * extrapInt };
-						float dq[4];
-						detail::ScaledAngleAxisToQuat(dAng, dq);
-						float nextSrcRot[4];
-						detail::QuatMul(dq, src.rot, nextSrcRot);
-						for (int k = 0; k < 4; ++k) src.rot[k] = nextSrcRot[k];
-						for (int k = 0; k < 3; ++k) vr[k] *= velDecay;
 					}
 
 					// Crossfade extrapolated outgoing pose -> incoming target pose.
-					for (int k = 0; k < 3; ++k) {
-						out.pos[k] = src.pos[k] + (tgt.pos[k] - src.pos[k]) * alpha;
+					out.pos[0] = src.pos[0] + (tgt.pos[0] - src.pos[0]) * alpha;
+					out.pos[1] = src.pos[1] + (tgt.pos[1] - src.pos[1]) * alpha;
+					out.pos[2] = src.pos[2] + (tgt.pos[2] - src.pos[2]) * alpha;
+
+					// Fast hemisphere NLERP when angle < ~11 deg (< 0.002 deg error), exact SLERP otherwise.
+					float dot = src.rot[0] * tgt.rot[0] + src.rot[1] * tgt.rot[1] +
+					            src.rot[2] * tgt.rot[2] + src.rot[3] * tgt.rot[3];
+					if (std::abs(dot) >= 0.995f) {
+						const float sgn = (dot < 0.0f) ? -1.0f : 1.0f;
+						const float oneMinus = 1.0f - alpha;
+						const float bScale = alpha * sgn;
+						out.rot[0] = oneMinus * src.rot[0] + bScale * tgt.rot[0];
+						out.rot[1] = oneMinus * src.rot[1] + bScale * tgt.rot[1];
+						out.rot[2] = oneMinus * src.rot[2] + bScale * tgt.rot[2];
+						out.rot[3] = oneMinus * src.rot[3] + bScale * tgt.rot[3];
+						detail::QuatNormalize(out.rot);
+					} else {
+						detail::QuatSlerp(src.rot, tgt.rot, alpha, out.rot);
 					}
-					detail::QuatSlerp(src.rot, tgt.rot, alpha, out.rot);
+				}
+			}
+
+			if (a_recordHistory && n > 0u) {
+				if (_hasPrev && dt > 1e-4f) {
+					const std::uint8_t nextSlot = _curSlot ^ 1u;
+					std::memcpy(_poseRing[nextSlot].data(), a_outDisplayed.data(), n * sizeof(InertialPoseJoint));
+					_curSlot = nextSlot;
+					_lastRecordDt = dt;
+					_hasPrevPrev = true;
+					_ringSynced = false;
+					_lastDrivenCount = 0u;
+				} else if (!_hasPrev) {
+					std::memcpy(_poseRing[0].data(), a_outDisplayed.data(), n * sizeof(InertialPoseJoint));
+					_curSlot = 0u;
+					_lastRecordDt = 0.0f;
+					_lastDrivenCount = 0u;
+					_hasPrev = true;
+					_hasPrevPrev = false;
+					_ringSynced = false;
 				} else {
-					out = tgt;
-				}
-
-				if (a_recordHistory) {
-					if (_hasPrev && invDt > 0.0f) {
-						const auto& prev = _prevDisplayed[i];
-						for (int k = 0; k < 3; ++k) {
-							_prevVelPos[i].v[k] = std::clamp((out.pos[k] - prev.pos[k]) * invDt, -10.0f, 10.0f);
-						}
-						const float invPrev[4]{ -prev.rot[0], -prev.rot[1], -prev.rot[2], prev.rot[3] };
-						float       dq[4];
-						detail::QuatMul(out.rot, invPrev, dq);
-						float ang[3];
-						detail::QuatToScaledAngleAxis(dq, ang);
-						for (int k = 0; k < 3; ++k) {
-							_prevVelRot[i].v[k] = std::clamp(ang[k] * invDt, -25.0f, 25.0f);
-						}
-					}
-					_prevDisplayed[i] = out;
+					std::memcpy(_poseRing[_curSlot].data(), a_outDisplayed.data(), n * sizeof(InertialPoseJoint));
 				}
 			}
 
-			if (a_recordHistory) {
-				_hasPrev = true;
-			}
 			if (_active && _blendElapsed >= _blendDuration) {
 				_active = false;
 			}
@@ -273,16 +337,19 @@ namespace OSF::Locomotion::Matching
 	private:
 		struct Vec3Arr { float v[3]{ 0.0f, 0.0f, 0.0f }; };
 
-		std::vector<InertialPoseJoint> _srcPose;
-		std::vector<Vec3Arr>           _srcVelPos;
-		std::vector<Vec3Arr>           _srcVelRot;
-		std::vector<InertialPoseJoint> _prevDisplayed;
-		std::vector<Vec3Arr>           _prevVelPos;
-		std::vector<Vec3Arr>           _prevVelRot;
-		float                          _blendElapsed = 0.0f;
-		float                          _blendDuration = 0.20f;
-		float                          _extrapHalfLife = 0.055f;
-		bool                           _hasPrev = false;
-		bool                           _active = false;
+		std::vector<InertialPoseJoint>                _srcPose;
+		std::vector<Vec3Arr>                          _srcVelPos;
+		std::vector<Vec3Arr>                          _srcVelRot;
+		std::array<std::vector<InertialPoseJoint>, 2> _poseRing;
+		std::uint8_t                                  _curSlot = 0u;
+		float                                         _blendElapsed = 0.0f;
+		float                                         _blendDuration = 0.20f;
+		float                                         _extrapHalfLife = 0.055f;
+		float                                         _lastRecordDt = 0.0f;
+		std::size_t                                   _lastDrivenCount = 0u;
+		bool                                          _hasPrev = false;
+		bool                                          _hasPrevPrev = false;
+		bool                                          _ringSynced = false;
+		bool                                          _active = false;
 	};
 }
