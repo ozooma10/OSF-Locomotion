@@ -872,23 +872,25 @@ namespace
 				}
 			}
 
-			// 10. ArmClearanceController adaptive spacesuit clearance on real Starfield rig:
+			// 10. ArmClearanceController natural arm carriage & spacesuit clearance on real Starfield rig:
 			{
 				auto findJoint = [&](const char* a_name) -> int {
 					const auto it = byName.find(ToLower(a_name));
 					return (it != byName.end()) ? it->second : -1;
 				};
+				const int lWrist = findJoint("L_Wrist");
+				const int rWrist = findJoint("R_Wrist");
 				ArmClearanceChainIndices armChain{};
 				armChain.com = findJoint("COM");
 				armChain.spine = { findJoint("C_Spine"), findJoint("C_Spine1"), findJoint("C_Spine2"), findJoint("C_Chest") };
 				armChain.lClavicle = findJoint("L_Clavicle");
 				armChain.lBiceps = findJoint("L_Biceps");
 				armChain.lForearm = findJoint("L_Forearm");
+				armChain.lWrist = lWrist;
 				armChain.rClavicle = findJoint("R_Clavicle");
 				armChain.rBiceps = findJoint("R_Biceps");
 				armChain.rForearm = findJoint("R_Forearm");
-				const int lWrist = findJoint("L_Wrist");
-				const int rWrist = findJoint("R_Wrist");
+				armChain.rWrist = rWrist;
 				Check(armChain.Valid() && lWrist >= 0 && rWrist >= 0, "Starfield rig resolves full L/R arm clearance chains");
 
 				// Compute actor-space C_Chest bind rotation from restPose.
@@ -932,17 +934,20 @@ namespace
 				float baseElSpan = 0.0f, baseWrSpan = 0.0f;
 				evalArmElbowWristX(basePose, baseElSpan, baseWrSpan);
 
-				// 10a. Clothing mode (isWearingSpacesuit=false): bit-exact no-op!
+				// 10a. Clothing mode (isWearingSpacesuit=false): softly tucks GASP's overly wide Idle arms
+				//      inward into natural torso-hugging carriage while staying clear of the torso (>= 39 cm).
 				ArmClearanceController ac;
 				auto clothPose = basePose;
 				ac.UpdateAndApply(clothPose, armChain, false, 1.0f / 60.0f);
 				float clothElSpan = 0.0f, clothWrSpan = 0.0f;
 				evalArmElbowWristX(clothPose, clothElSpan, clothWrSpan);
-				Check(std::abs(clothElSpan - baseElSpan) < 1e-6f && std::abs(clothWrSpan - baseWrSpan) < 1e-6f,
-					"ArmClearanceController leaves clothing poses 100% untouched");
+				Check(clothElSpan < baseElSpan - 0.020f && clothElSpan > 0.390f,
+					"Clothing mode tucks overly wide raw GASP idle elbows inward cleanly without clipping");
+				Check(clothWrSpan < baseWrSpan - 0.040f && clothWrSpan > 0.420f,
+					"Clothing mode tucks overly wide raw GASP idle wrists inward cleanly");
 
-				// 10b. Spacesuit mode (isWearingSpacesuit=true): smoothly widens elbow & wrist clearance
-				//      while leaving forearm local rotation 100% verbatim (0.0 deg elbow varus).
+				// 10b. Spacesuit mode (isWearingSpacesuit=true): smoothly widens above clothing for bulky
+				//      suit clearance without over-flaring, while leaving forearm local rotation verbatim!
 				auto suitPose = basePose;
 				for (int s = 0; s < 45; ++s) {
 					suitPose = basePose;
@@ -950,18 +955,88 @@ namespace
 				}
 				float suitElSpan = 0.0f, suitWrSpan = 0.0f;
 				evalArmElbowWristX(suitPose, suitElSpan, suitWrSpan);
-				std::printf("  ArmClearance (Idle): clothing el=%.1fcm wr=%.1fcm -> spacesuit el=%.1fcm wr=%.1fcm (w=%.2f)\n",
-					baseElSpan * 100.0f, baseWrSpan * 100.0f, suitElSpan * 100.0f, suitWrSpan * 100.0f, ac.Weight());
+				std::printf("  ArmClearance (Idle): raw el=%.1fcm wr=%.1fcm | cloth el=%.1fcm wr=%.1fcm | suit el=%.1fcm wr=%.1fcm (w=%.2f)\n",
+					baseElSpan * 100.0f, baseWrSpan * 100.0f,
+					clothElSpan * 100.0f, clothWrSpan * 100.0f,
+					suitElSpan * 100.0f, suitWrSpan * 100.0f, ac.Weight());
 				Check(ac.Weight() > 0.98f, "ArmClearanceController ramps smoothly to full spacesuit weight");
-				Check((suitElSpan - baseElSpan) > 0.030f && (suitElSpan - baseElSpan) < 0.080f,
-					"Spacesuit mode widens elbow clearance by ~3.5-5 cm cleanly");
-				Check((suitWrSpan - baseWrSpan) > 0.050f && (suitWrSpan - baseWrSpan) < 0.110f,
-					"Spacesuit mode widens wrist clearance by ~6-8 cm cleanly");
+				Check((suitElSpan - clothElSpan) > 0.018f && (suitElSpan - clothElSpan) < 0.045f,
+					"Spacesuit mode adds ~2-3 cm elbow clearance above clothing cleanly");
+				Check((suitWrSpan - clothWrSpan) > 0.030f && (suitWrSpan - clothWrSpan) < 0.065f,
+					"Spacesuit mode adds ~3.5-5 cm wrist clearance above clothing without gorilla flare");
 				float faDiff = 0.0f;
 				for (int k = 0; k < 4; ++k) {
 					faDiff += std::abs(suitPose[armChain.lForearm].rot[k] - basePose[armChain.lForearm].rot[k]);
 				}
 				Check(faDiff < 1e-6f, "ArmClearanceController preserves forearm local rotation 100% verbatim");
+
+				// 10c. Real Walk_Loop_F vs Run_Loop_F verification: tucks Walk's wide 29 deg hanging-arm
+				//      splay cleanly in both clothing and spacesuit while leaving bent Run arms untouched!
+				std::string walkRel, runRel;
+				for (const auto& c : db.clips) {
+					if (c.name == "M_Relaxed_Walk_Loop_F") walkRel = c.glbRelPath;
+					if (c.name == "M_Relaxed_Run_Loop_F") runRel = c.glbRelPath;
+				}
+				if (!walkRel.empty() && !runRel.empty()) {
+					ClipLibrary wrLib;
+					std::string wrErr;
+					if (LoadClipLibrary(db.rootDir, { walkRel, runRel }, wrLib, wrErr) && wrLib.Valid()) {
+						auto sampleClip = [&](std::size_t a_ci, float a_ratio) {
+							ozz::animation::SamplingJob::Context c(wrLib.NumJoints());
+							std::vector<ozz::math::SoaTransform> s(static_cast<std::size_t>(wrLib.skeleton->num_soa_joints()));
+							ozz::animation::SamplingJob j;
+							j.animation = wrLib.animations[a_ci].get();
+							j.context = &c;
+							j.ratio = a_ratio;
+							j.output = ozz::make_span(s);
+							(void)j.Run();
+							std::vector<JointTrs> tr;
+							UnpackSoaToTrs(s, wrLib.NumJoints(), tr);
+							std::vector<InertialPoseJoint> out(static_cast<std::size_t>(wrLib.NumJoints()));
+							for (int k = 0; k < wrLib.NumJoints(); ++k) {
+								for (int a = 0; a < 3; ++a) out[static_cast<std::size_t>(k)].pos[a] = tr[static_cast<std::size_t>(k)].pos[a];
+								for (int a = 0; a < 4; ++a) out[static_cast<std::size_t>(k)].rot[a] = tr[static_cast<std::size_t>(k)].rot[a];
+							}
+							return out;
+						};
+
+						// Frame 0 of M_Relaxed_Walk_Loop_F is peak wide right-arm flare (~29.7 deg raw!).
+						const auto walkRaw = sampleClip(0, 0.0f);
+						float wRawEl = 0.0f, wRawWr = 0.0f;
+						evalArmElbowWristX(walkRaw, wRawEl, wRawWr);
+
+						ArmClearanceController acWalkSuit;
+						auto walkSuit = walkRaw;
+						acWalkSuit.UpdateAndApply(walkSuit, armChain, true, 1.0f / 60.0f);
+						float wSuitEl = 0.0f, wSuitWr = 0.0f;
+						evalArmElbowWristX(walkSuit, wSuitEl, wSuitWr);
+
+						ArmClearanceController acWalkCloth;
+						auto walkCloth = walkRaw;
+						acWalkCloth.UpdateAndApply(walkCloth, armChain, false, 1.0f / 60.0f);
+						float wClothEl = 0.0f, wClothWr = 0.0f;
+						evalArmElbowWristX(walkCloth, wClothEl, wClothWr);
+
+						std::printf("  ArmClearance (Walk f0): raw wr=%.1fcm -> cloth wr=%.1fcm | suit wr=%.1fcm (el=%.1fcm)\n",
+							wRawWr * 100.0f, wClothWr * 100.0f, wSuitWr * 100.0f, wSuitEl * 100.0f);
+						Check(wClothWr < wRawWr - 0.070f && wClothEl > 0.390f,
+							"Walk_Loop_F clothing tucks wide splayed walk wrists inward by > 7 cm without clipping");
+						Check(wSuitWr < wRawWr - 0.035f && wSuitEl > 0.420f && wSuitEl < 0.460f,
+							"Walk_Loop_F spacesuit stays narrower than raw wide splay while clearing bulky suit torso");
+
+						// Bent-elbow Run_Loop_F must stay virtually untouched!
+						const auto runRaw = sampleClip(1, 0.25f);
+						float rRawEl = 0.0f, rRawWr = 0.0f;
+						evalArmElbowWristX(runRaw, rRawEl, rRawWr);
+						ArmClearanceController acRun;
+						auto runSuit = runRaw;
+						acRun.UpdateAndApply(runSuit, armChain, true, 1.0f / 60.0f);
+						float rSuitEl = 0.0f, rSuitWr = 0.0f;
+						evalArmElbowWristX(runSuit, rSuitEl, rSuitWr);
+						Check(std::abs(rSuitEl - rRawEl) < 0.008f && std::abs(rSuitWr - rRawWr) < 0.010f,
+							"Bent-elbow Run_Loop_F stays untouched by hanging-arm splay tuck");
+					}
+				}
 			}
 
 			// 11. UE 5.8 M_Relaxed_{Walk,Run}_Pose_Lean_{Base,L,R,F,B} real MMLP additive library test:

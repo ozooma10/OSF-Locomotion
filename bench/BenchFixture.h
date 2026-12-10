@@ -355,9 +355,11 @@ namespace OSF::Locomotion::Bench
 				.lClavicle = findJ("l_clavicle"),
 				.lBiceps = findJ("l_biceps"),
 				.lForearm = findJ("l_forearm"),
+				.lWrist = findJ("l_wrist"),
 				.rClavicle = findJ("r_clavicle"),
 				.rBiceps = findJ("r_biceps"),
 				.rForearm = findJ("r_forearm"),
+				.rWrist = findJ("r_wrist"),
 			};
 			if (armClearanceChain.Valid()) {
 				float bindW[4]{ 0.0f, 0.0f, 0.0f, 1.0f };

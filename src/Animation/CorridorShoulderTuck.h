@@ -97,8 +97,9 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct Config
 		{
-			// Throttled probe cadence (strictly caps Havok raycast overhead in dense clutter)
-			float movingProbeIntervalSec = 1.0f / 12.0f;     // ~83 ms (12 Hz while moving)
+			// Throttled probe cadence (strictly caps Havok raycast overhead in dense clutter while
+			// sampling briskly enough at jog/sprint speeds to catch narrow ship doorway jambs)
+			float movingProbeIntervalSec = 1.0f / 20.0f;     // ~50 ms (20 Hz while moving)
 			float stationaryProbeIntervalSec = 1.0f / 8.0f;  // ~125 ms (8 Hz while idle)
 			float headingReprobeRad = 0.42f;                 // ~24 deg turn triggers immediate refresh
 			float movingSpeedThreshMps = 0.20f;
@@ -109,20 +110,24 @@ namespace OSF::Locomotion::Animation
 			float forwardOriginLeadM = 0.06f;
 			float forwardSweepCos = 0.92718f;   // cos(22 deg) lateral component
 			float forwardSweepSin = 0.37461f;   // sin(22 deg) forward anticipation component
-			float rayLengthM = 0.72f;
+			float rayLengthM = 1.05f;           // ~0.97 m lateral reach (catches 1.4-1.6 m ship hatchways)
 
-			// Wall surface filter (vertical walls & doorframe jambs only — rejects floors, stairs, ceilings)
-			float maxWallNormalAbsZ = 0.32f;    // <= ~18.5 deg off vertical
-			float maxHitDotRay = -0.35f;        // hit normal must oppose ray direction
+			// Wall surface filter (vertical walls & chamfered ship bulkhead/doorway jambs;
+			// rejects walkable floors/ramps/stairs nZ >= 0.55, flat ceilings, and nose-on front walls)
+			float maxWallNormalAbsZ = 0.50f;    // <= 30 deg off vertical (catches octagonal ship jambs)
+			float maxHitDotRay = -0.48f;        // rejects flat front walls (-0.375), keeps side & 45-deg bulkheads
 
-			// Clearance envelope (lateral distance from chest centerline to wall surface)
-			float outerClearanceClothM = 0.60f;
-			float innerClearanceClothM = 0.34f;
-			float outerClearanceSuitM = 0.66f;
-			float innerClearanceSuitM = 0.38f;
+			// Clearance envelope (lateral distance from chest centerline to wall surface;
+			// inner edge calibrated above Starfield's 0.35 m Havok capsule + wall margin so brushing
+			// a bulkhead actually reaches 1.0x proximity, and outer edge catches 1.4-1.6 m hatchways!)
+			float outerClearanceClothM = 0.86f;
+			float innerClearanceClothM = 0.46f;
+			float outerClearanceSuitM = 0.94f;
+			float innerClearanceSuitM = 0.50f;
 
-			// Clutter rejection: first fresh hit applies gentle onset weight until confirmed by next probe
-			float firstHitOnsetScale = 0.35f;
+			// Clutter/doorway responsiveness: first hit engages 70% cleanly through the critically-damped
+			// spring so brief doorway jamb passes at jog speed trigger immediately; 2nd hit confirms 100%.
+			float firstHitOnsetScale = 0.70f;
 
 			// User / INI tuning scale ([0..2], 0 disables cleanly, 1.0 = default).
 			float strengthScale = 1.0f;
@@ -132,23 +137,23 @@ namespace OSF::Locomotion::Animation
 			float crouchScale = 0.75f;
 
 			// Biomechanical posture targets (clearly readable in 3rd-person while staying natural)
-			float maxTorsoYawRad = 0.225f;      // ~12.9 deg shoulder-slip yaw away from single-side wall
-			float maxTorsoRollRad = 0.105f;     // ~6.0 deg torso lean away from single-side wall
+			float maxTorsoYawRad = 0.262f;      // ~15.0 deg shoulder-slip yaw away from single-side wall
+			float maxTorsoRollRad = 0.122f;     // ~7.0 deg torso lean away from single-side wall
 			float headCounterYawFrac = 0.85f;   // keeps head looking straight down the corridor
 			float headCounterRollFrac = 0.75f;  // keeps horizon level
 
 			// Arm/shoulder tuck magnitudes
-			float maxClavicleProtractDeg = 8.5f;   // visible inward/forward shoulder narrowing
-			float maxArmInwardDeg = 10.0f;         // inward upper-arm adduction (clamped by anti-clip floor!)
-			float maxArmForwardDeg = 13.0f;        // protective forward-guard tuck (clip-free)
-			float maxForearmFlexDeg = 16.0f;       // natural elbow flex so hand clears jambs visibly
+			float maxClavicleProtractDeg = 10.0f;  // visible inward/forward shoulder narrowing
+			float maxArmInwardDeg = 11.0f;         // inward upper-arm adduction (clamped by anti-clip floor!)
+			float maxArmForwardDeg = 16.0f;        // protective forward-guard tuck (clip-free)
+			float maxForearmFlexDeg = 22.0f;       // natural elbow flex so hand clears jambs visibly
 			float minSafeAbductClothDeg = 4.0f;    // anti-clipping floor for regular outfits
 			float minSafeAbductSuitDeg = 7.5f;     // anti-clipping floor for bulky spacesuits
 			float armTaperLoDeg = 18.0f;
 			float armTaperHiDeg = 46.0f;
 
 			// Critically damped 2nd-order spring half-lives (C1 smooth, zero overshoot/jitter)
-			float engageHalfLifeSec = 0.085f;
+			float engageHalfLifeSec = 0.065f;
 			float releaseHalfLifeSec = 0.135f;
 		};
 
@@ -347,8 +352,8 @@ namespace OSF::Locomotion::Animation
 			// Asymmetric wall proximity drives shoulder-slip torso yaw & lean away from the closer wall;
 			// symmetric doorway squeezes naturally cancel yaw/roll toward 0 while keeping both arms tucked!
 			const float asym = wantR - wantL;  // + = wall on right, - = wall on left
-			const float wantYawCw = std::clamp(asym * a_cfg.maxTorsoYawRad * strength, -0.48f, 0.48f);
-			const float wantRoll = std::clamp(-asym * a_cfg.maxTorsoRollRad * strength, -0.22f, 0.22f);
+			const float wantYawCw = std::clamp(asym * a_cfg.maxTorsoYawRad * strength, -0.52f, 0.52f);
+			const float wantRoll = std::clamp(-asym * a_cfg.maxTorsoRollRad * strength, -0.25f, 0.25f);
 
 			if (dt > 1e-5f) {
 				const float hlL = (wantL >= _tuckL) ? a_cfg.engageHalfLifeSec : a_cfg.releaseHalfLifeSec;

@@ -152,11 +152,11 @@ namespace
 		Check(Near(crouchRays.left.startWorld.z, cfg.crouchChestHeightM, 1e-4f),
 			"Crouching whisker rays drop to crouch chest height");
 
-		// Ingest sample at t=10.000 -> next 4 frames (~66 ms) must NOT reprobe when moving straight (12 Hz cap).
+		// Ingest sample at t=10.000 -> next ~40 ms must NOT reprobe when moving straight (20 Hz / 50 ms cap).
 		ctrl.IngestProbeSample(10.000, 0.0f, rays, {}, {}, false, cfg);
 		Check(!ctrl.ShouldProbe(10.016, 3.0f, 0.0f, cfg), "Throttled: skips probe 16 ms after last sample");
-		Check(!ctrl.ShouldProbe(10.066, 3.0f, 0.0f, cfg), "Throttled: skips probe 66 ms after last sample");
-		Check(ctrl.ShouldProbe(10.085, 3.0f, 0.0f, cfg), "Fires moving probe after 83 ms (12 Hz)");
+		Check(!ctrl.ShouldProbe(10.042, 3.0f, 0.0f, cfg), "Throttled: skips probe 42 ms after last sample");
+		Check(ctrl.ShouldProbe(10.052, 3.0f, 0.0f, cfg), "Fires moving probe after 50 ms (20 Hz)");
 
 		// Stationary cadence is slower (8 Hz / 125 ms).
 		Check(!ctrl.ShouldProbe(10.100, 0.05f, 0.0f, cfg), "Stationary throttle skips at 100 ms");
@@ -173,50 +173,62 @@ namespace
 		const CorridorShoulderTuckController::Config cfg{};
 		const auto rays = CorridorShoulderTuckController::BuildWhiskerRays({ 0.0f, 0.0f, 0.0f }, 0.0f, false, cfg);
 
-		// Reject floor (n.z = 1.0), sloped ramp/stair (n.z = 0.55), ceiling (n.z = -1.0), and backface.
+		// Reject floor (n.z = 1.0), sloped ramp/stair (n.z = 0.55), ceiling (n.z = -1.0), backface, and flat front wall.
 		Check(CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.38f, { 0.0f, 0.0f, 1.0f } }, false, cfg) == 0.0f,
+			rays.right, { true, 0.50f, { 0.0f, 0.0f, 1.0f } }, false, cfg) == 0.0f,
 			"Floor normal (nZ=1.0) is rejected");
 		Check(CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.38f, { -0.83f, 0.0f, 0.55f } }, false, cfg) == 0.0f,
+			rays.right, { true, 0.50f, { -0.83f, 0.0f, 0.55f } }, false, cfg) == 0.0f,
 			"Steep ramp/stair normal (nZ=0.55) is rejected");
 		Check(CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.38f, { 0.0f, 0.0f, -1.0f } }, false, cfg) == 0.0f,
+			rays.right, { true, 0.50f, { 0.0f, 0.0f, -1.0f } }, false, cfg) == 0.0f,
 			"Ceiling normal (nZ=-1.0) is rejected");
 		Check(CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.38f, { +1.0f, 0.0f, 0.0f } }, false, cfg) == 0.0f,
+			rays.right, { true, 0.50f, { +1.0f, 0.0f, 0.0f } }, false, cfg) == 0.0f,
 			"Backfacing wall normal (+X along +X ray) is rejected");
+		Check(CorridorShoulderTuckController::EvaluateWallProximity(
+			rays.right, { true, 0.55f, { 0.0f, -1.0f, 0.0f } }, false, cfg) == 0.0f,
+			"Perpendicular nose-on front wall normal (-Y) is rejected");
 
-		// Accept genuine vertical right bulkhead (normal = -X, lateral clearance ~0.35 m -> near 1.0).
+		// Accept Starfield chamfered / octagonal ship bulkhead (tilted ~24 deg off vertical, nZ = 0.40).
+		const float proxChamfer = CorridorShoulderTuckController::EvaluateWallProximity(
+			rays.right, { true, 0.56f, { -0.916f, 0.0f, 0.40f } }, true, cfg);
+		Check(proxChamfer > 0.85f, "Chamfered octagonal ship bulkhead (nZ=0.40) triggers strong tuck");
+
+		// Accept genuine vertical right bulkhead (normal = -X, lateral clearance ~0.46 m -> near 1.0)
+		// and reject wide corridors (> 0.94 m lateral clearance).
 		const float proxTight = CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.38f, { -1.0f, 0.0f, 0.0f } }, false, cfg);
+			rays.right, { true, 0.49f, { -1.0f, 0.0f, 0.0f } }, false, cfg);
+		const float proxHatchSuit = CorridorShoulderTuckController::EvaluateWallProximity(
+			rays.right, { true, 0.78f, { -1.0f, 0.0f, 0.0f } }, true, cfg);
 		const float proxFar = CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.70f, { -1.0f, 0.0f, 0.0f } }, false, cfg);
-		Check(proxTight > 0.90f, "Close vertical bulkhead produces strong proximity (>0.90)");
-		Check(proxFar == 0.0f, "Wall beyond outerClearance produces 0.0 proximity");
+			rays.right, { true, 1.04f, { -1.0f, 0.0f, 0.0f } }, true, cfg);
+		Check(proxTight > 0.95f, "Brushing vertical bulkhead (~0.45 m lateral) reaches full proximity (>0.95)");
+		Check(proxHatchSuit > 0.40f, "Passing center of a ~1.45 m ship hatchway triggers readable spacesuit tuck");
+		Check(proxFar == 0.0f, "Wide corridor beyond outerClearance produces 0.0 proximity");
 
-		// Spacesuit has wider outer clearance (0.66 m vs 0.60 m) so bulky pauldrons tuck slightly earlier.
+		// Spacesuit has wider outer clearance (0.94 m vs 0.86 m) so bulky pauldrons tuck slightly earlier.
 		const float midCloth = CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.66f, { -1.0f, 0.0f, 0.0f } }, false, cfg);
+			rays.right, { true, 0.94f, { -1.0f, 0.0f, 0.0f } }, false, cfg);
 		const float midSuit = CorridorShoulderTuckController::EvaluateWallProximity(
-			rays.right, { true, 0.66f, { -1.0f, 0.0f, 0.0f } }, true, cfg);
+			rays.right, { true, 0.94f, { -1.0f, 0.0f, 0.0f } }, true, cfg);
 		Check(midCloth == 0.0f && midSuit > 0.05f,
 			"Spacesuit triggers gentle earlier clearance tuck than slim clothing");
 
-		// Clutter rejection streak: 1st hit applies damped 0.35x onset; 2nd consecutive hit reaches full 1.0x!
-		const CorridorRaySample wallHit{ true, 0.36f, { -1.0f, 0.0f, 0.0f } };
+		// Doorway-friendly consensus streak: 1st hit applies responsive 0.70x onset; 2nd consecutive hit reaches 1.0x!
+		const CorridorRaySample wallHit{ true, 0.48f, { -1.0f, 0.0f, 0.0f } };
 		ctrl.IngestProbeSample(1.00, 0.0f, rays, {}, wallHit, false, cfg);
 		const auto s1 = ctrl.Update(1.0f / 60.0f, 2.5f, false, 1.0f, cfg);
-		Check(s1.rawProxRight > 0.30f && s1.rawProxRight <= 0.36f,
-			"First single-frame clutter hit is damped to ~0.35x onset");
+		Check(s1.rawProxRight > 0.65f && s1.rawProxRight <= 0.72f,
+			"First doorway/wall hit engages responsive ~0.70x onset immediately");
 
-		ctrl.IngestProbeSample(1.09, 0.0f, rays, {}, wallHit, false, cfg);
+		ctrl.IngestProbeSample(1.06, 0.0f, rays, {}, wallHit, false, cfg);
 		const auto s2 = ctrl.Update(1.0f / 60.0f, 2.5f, false, 1.0f, cfg);
 		Check(s2.rawProxRight > 0.95f,
 			"Second consecutive wall hit confirms full 1.0x proximity");
 
 		// Miss resets streak cleanly.
-		ctrl.IngestProbeSample(1.18, 0.0f, rays, {}, {}, false, cfg);
+		ctrl.IngestProbeSample(1.12, 0.0f, rays, {}, {}, false, cfg);
 		const auto s3 = ctrl.Update(1.0f / 60.0f, 2.5f, false, 1.0f, cfg);
 		Check(s3.rawProxRight == 0.0f, "Clearing wall resets proximity target to 0");
 	}
@@ -379,7 +391,7 @@ namespace
 				st1 = ctrl1.Update(dt, 3.0f, false, 1.0f);
 				st2 = ctrl2.Update(dt, 3.0f, false, 1.0f, cfg2x);
 			}
-			Check(st2.torsoYawCwRad > st1.torsoYawCwRad * 1.75f && st2.torsoYawCwRad <= 0.49f,
+			Check(st2.torsoYawCwRad > st1.torsoYawCwRad * 1.75f && st2.torsoYawCwRad <= 0.53f,
 				"ShoulderTuckScale = 2.0 scales torso yaw strongly within safe anatomical ceiling");
 		}
 

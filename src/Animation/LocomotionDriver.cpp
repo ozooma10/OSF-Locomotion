@@ -3410,9 +3410,11 @@ namespace OSF::Locomotion::Animation
 			.lClavicle = findJoint("l_clavicle"),
 			.lBiceps = findJoint("l_biceps"),
 			.lForearm = findJoint("l_forearm"),
+			.lWrist = findJoint("l_wrist"),
 			.rClavicle = findJoint("r_clavicle"),
 			.rBiceps = findJoint("r_biceps"),
 			.rForearm = findJoint("r_forearm"),
+			.rWrist = findJoint("r_wrist"),
 		};
 		if (_impl->armClearanceChain.Valid()) {
 			float bindW[4]{ 0.0f, 0.0f, 0.0f, 1.0f };

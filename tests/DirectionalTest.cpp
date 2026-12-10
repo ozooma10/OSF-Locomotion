@@ -1081,41 +1081,59 @@ namespace
 		using namespace OSF::Locomotion::Animation;
 		using namespace OSF::Locomotion::Matching;
 
-		// Build a minimal 8-joint chest/clavicle/biceps/forearm hierarchy in actor-space identity bind.
-		// 0=COM, 1=Chest, 2=L_Clav, 3=L_Bi, 4=L_Fa, 5=R_Clav, 6=R_Bi, 7=R_Fa
+		// Build a minimal 10-joint chest/clavicle/biceps/forearm/wrist hierarchy in actor-space identity bind.
+		// 0=COM, 1=Chest, 2=L_Clav, 3=L_Bi, 4=L_Fa, 5=L_Wr, 6=R_Clav, 7=R_Bi, 8=R_Fa, 9=R_Wr
 		ArmClearanceChainIndices chain{};
 		chain.com = 0;
 		chain.spine = { 1, -1, -1, -1 };
-		chain.lClavicle = 2; chain.lBiceps = 3; chain.lForearm = 4;
-		chain.rClavicle = 5; chain.rBiceps = 6; chain.rForearm = 7;
+		chain.lClavicle = 2; chain.lBiceps = 3; chain.lForearm = 4; chain.lWrist = 5;
+		chain.rClavicle = 6; chain.rBiceps = 7; chain.rForearm = 8; chain.rWrist = 9;
 
-		auto makePose = [](float a_baseAbductDeg) {
-			std::vector<InertialPoseJoint> pose(8);
+		auto makePose = [](float a_baseAbductDeg, float a_elbowFlexDeg = 20.0f) {
+			std::vector<InertialPoseJoint> pose(10);
 			const float rad = a_baseAbductDeg * (OSF::Locomotion::Math::kPi / 180.0f);
+			const float flex = a_elbowFlexDeg * (OSF::Locomotion::Math::kPi / 180.0f);
 			// Forearm local vector points downward and outward at a_baseAbductDeg from -Z.
 			pose[4].pos[0] = -std::sin(rad) * 0.30f; pose[4].pos[1] = 0.0f; pose[4].pos[2] = -std::cos(rad) * 0.30f;
-			pose[7].pos[0] = +std::sin(rad) * 0.30f; pose[7].pos[1] = 0.0f; pose[7].pos[2] = -std::cos(rad) * 0.30f;
+			pose[8].pos[0] = +std::sin(rad) * 0.30f; pose[8].pos[1] = 0.0f; pose[8].pos[2] = -std::cos(rad) * 0.30f;
+			// Wrist vector bends forward (+Y) by a_elbowFlexDeg from the upper-arm direction.
+			pose[5].pos[0] = -std::sin(rad) * std::cos(flex) * 0.25f;
+			pose[5].pos[1] = std::sin(flex) * 0.25f;
+			pose[5].pos[2] = -std::cos(rad) * std::cos(flex) * 0.25f;
+			pose[9].pos[0] = +std::sin(rad) * std::cos(flex) * 0.25f;
+			pose[9].pos[1] = std::sin(flex) * 0.25f;
+			pose[9].pos[2] = -std::cos(rad) * std::cos(flex) * 0.25f;
 			return pose;
 		};
 
 		auto measureRightAbductDeg = [](const std::vector<InertialPoseJoint>& a_p) {
 			float clavW[4], biW[4], u[3];
-			detail::QuatMul(a_p[1].rot, a_p[5].rot, clavW);
-			detail::QuatMul(clavW, a_p[6].rot, biW);
-			warp_detail::QuatRotVec(biW, a_p[7].pos, u);
+			detail::QuatMul(a_p[1].rot, a_p[6].rot, clavW);
+			detail::QuatMul(clavW, a_p[7].rot, biW);
+			warp_detail::QuatRotVec(biW, a_p[8].pos, u);
 			return std::atan2(u[0], -u[2]) * (180.0f / OSF::Locomotion::Math::kPi);
 		};
 
-		// 1. Neutral (0 deg, civilian) leaves pose untouched.
+		// 1. Narrow hanging arm (6 deg, civilian, 0 deg user) stays below splay knee (untouched).
 		{
-			auto p = makePose(12.0f);
+			auto p = makePose(6.0f);
 			ArmClearanceController ctrl;
 			ArmClearanceController::Config cfg{};
 			cfg.userAbductDeg = 0.0f;
 			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
-			Check(Near(measureRightAbductDeg(p), 12.0f, 0.05f), "ArmCarriage 0 deg civilian leaves arm angle unchanged");
+			Check(Near(measureRightAbductDeg(p), 6.0f, 0.05f), "ArmCarriage narrow 6 deg civilian stays untouched");
 		}
-		// 2. Narrow (-5 deg, civilian) pulls arms symmetrically inward (12 deg -> ~7 deg).
+		// 2. Wide splayed hanging walk arm (24 deg, civilian) compresses naturally inward (~12-14 deg).
+		{
+			auto p = makePose(24.0f, 25.0f);
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = 0.0f;
+			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
+			const float deg = measureRightAbductDeg(p);
+			Check(deg > 11.5f && deg < 14.0f, "Wide 24 deg hanging walk arm tucks naturally inward (~12.8 deg)");
+		}
+		// 3. Narrow user offset (-5 deg, civilian) pulls arms further inward cleanly (~4.5 deg from 12 deg).
 		{
 			auto p = makePose(12.0f);
 			ArmClearanceController ctrl;
@@ -1123,19 +1141,27 @@ namespace
 			cfg.userAbductDeg = -5.0f;
 			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
 			const float deg = measureRightAbductDeg(p);
-			Check(deg > 6.5f && deg < 7.5f, "ArmCarriage -5 deg tucks wide arms inward cleanly (~7 deg)");
+			Check(deg > 4.0f && deg < 5.5f, "ArmCarriage -5 deg tucks hanging arms closer cleanly");
 		}
-		// 3. Anti-clipping floor: base 5 deg + -6 deg user offset clamps safely at >= 3.5 deg (never clips torso!).
+		// 4. Anti-clipping floors: civilian clamps >= 3.5 deg, spacesuit clamps >= 8.0 deg.
 		{
-			auto p = makePose(5.0f);
-			ArmClearanceController ctrl;
-			ArmClearanceController::Config cfg{};
-			cfg.userAbductDeg = -6.0f;
-			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
-			const float deg = measureRightAbductDeg(p);
-			Check(deg >= 3.4f && deg <= 3.7f, "ArmCarriage anti-clipping floor stops inward tuck at >= 3.5 deg");
+			auto pCloth = makePose(5.0f);
+			ArmClearanceController ctrlC;
+			ArmClearanceController::Config cfgC{};
+			cfgC.userAbductDeg = -6.0f;
+			ctrlC.UpdateAndApply(pCloth, chain, false, 1.0f / 60.0f, cfgC);
+			const float degC = measureRightAbductDeg(pCloth);
+			Check(degC >= 3.4f && degC <= 3.7f, "ArmCarriage clothing anti-clipping floor stops inward tuck at >= 3.5 deg");
+
+			auto pSuit = makePose(10.0f);
+			ArmClearanceController ctrlS;
+			ArmClearanceController::Config cfgS{};
+			cfgS.userAbductDeg = -6.0f;
+			ctrlS.UpdateAndApply(pSuit, chain, true, 1.0f / 60.0f, cfgS);
+			const float degS = measureRightAbductDeg(pSuit);
+			Check(degS >= 7.9f && degS <= 8.2f, "ArmCarriage spacesuit anti-clipping floor stops inward tuck at >= 8.0 deg");
 		}
-		// 4. Wide (+4 deg) stacks cleanly with spacesuit clearance (+4.5 deg).
+		// 5. Wide (+4 deg) stacks smoothly with spacesuit clearance on narrow pose (10 deg -> ~15-16.5 deg).
 		{
 			auto p = makePose(10.0f);
 			ArmClearanceController ctrl;
@@ -1143,7 +1169,17 @@ namespace
 			cfg.userAbductDeg = 4.0f;
 			ctrl.UpdateAndApply(p, chain, true, 1.0f / 60.0f, cfg);
 			const float deg = measureRightAbductDeg(p);
-			Check(deg > 18.0f && deg < 19.0f, "ArmCarriage +4 deg stacks smoothly with +4.5 deg spacesuit clearance");
+			Check(deg > 14.5f && deg < 17.0f, "ArmCarriage +4 deg widens spacesuit arm carriage smoothly");
+		}
+		// 6. Athletic bent-elbow Run/Sprint arm (26 deg abduct, 90 deg elbow flex) stays 100% untouched!
+		{
+			auto p = makePose(26.0f, 90.0f);
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = 0.0f;
+			ctrl.UpdateAndApply(p, chain, true, 1.0f / 60.0f, cfg);
+			Check(Near(measureRightAbductDeg(p), 26.0f, 0.05f),
+				"Bent-elbow Run/Sprint arm (90 deg flex) bypasses hanging-arm splay tuck & spacesuit flare");
 		}
 	}
 
