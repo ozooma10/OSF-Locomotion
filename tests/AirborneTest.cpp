@@ -362,8 +362,8 @@ namespace
 		rejump.hasGravityScale = true;
 		rejump.nativeGravityScale = 1.0f;
 		const auto reSt = ctrl.Update(a_db, rejump, curClip, curTime);
-		Check(reSt.phase == AirbornePhase::kJumpStart && reSt.switchedClip,
-			"Immediate bunny-hop re-jump interrupts kLanding cleanly");
+		Check(reSt.phase == AirbornePhase::kJumpStart && reSt.switchedClip && !reSt.isHeavyLanding,
+			"Immediate bunny-hop re-jump interrupts Heavy kLanding cleanly without leaking isHeavyLanding=true");
 	}
 
 	void TestLowGAndHighGGravityScaling(const MotionDatabase& a_db)
@@ -1182,13 +1182,15 @@ namespace
 			float vz = 0.0f;
 			bool enteredStepOff = false;
 			bool flowedStraightToGrounded = false;
-			for (int i = 0; i < 25; ++i) {
+			bool enteredLandingSquat = false;
+			int groundedFrames = 0;
+			for (int i = 0; i < 30; ++i) {
 				t += dt;
 				vz -= 9.81f * dt;
 				z += vz * dt;
 				curTime += dt;
 				const bool touched = (z <= 0.70f);
-				if (touched) { z = 0.70f; }
+				if (touched) { z = 0.70f; vz = 0.0f; }
 				AirborneInput in = seed;
 				in.nowSec = t; in.capsuleZ = z;
 				in.syncJumpState = touched ? 0 : 2;
@@ -1197,16 +1199,19 @@ namespace
 				in.isTouchingGround = touched;
 				const auto st = ctrl.Update(a_db, in, curClip, curTime);
 				if (st.phase == AirbornePhase::kStepOff) enteredStepOff = true;
+				if (st.phase == AirbornePhase::kLanding) enteredLandingSquat = true;
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (touched) {
-					flowedStraightToGrounded =
-						(st.phase == AirbornePhase::kGrounded) &&
-						st.justTouchedDown &&
-						st.justFinishedLanding &&
-						!st.isLandingPose &&
-						(st.fallDropM < 0.45f) &&
-						(st.peakImpactSpeedMps > 1.5f && st.peakImpactSpeedMps < 2.8f);
-					break;
+					++groundedFrames;
+					if (st.phase == AirbornePhase::kGrounded && st.justTouchedDown && st.justFinishedLanding) {
+						flowedStraightToGrounded =
+							!enteredLandingSquat &&
+							!st.isLandingPose &&
+							(groundedFrames <= 4) &&
+							(st.fallDropM < 0.45f) &&
+							(st.peakImpactSpeedMps > 1.5f && st.peakImpactSpeedMps < 2.8f);
+						break;
+					}
 				}
 			}
 			Check(enteredStepOff, "Walking/running off 30cm curb enters kStepOff");
@@ -1491,6 +1496,79 @@ namespace
 			}
 			Check(enteredSecondLedge,
 				"Genuine second-ledge drop mid-landing (groundDist=1.2m, vz=-2.5) still transitions to kStepOff");
+		}
+
+		// 5. Post-yield / time-gap vertical velocity reset (repro of 20:03:56.449 vz=+11.54 and 20:04:07.401 vz=-8.28):
+		//    After a 1.6 s mantle / Parkour climb (+1.8 m) or drop (-1.5 m), resuming Update() must reset
+		//    _smoothedVz cleanly to 0 instead of dividing the whole 1.6 s displacement by a single 16 ms frame!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+
+			AirborneInput before{};
+			before.nowSec = 10.0; before.dt = dt; before.capsuleZ = 0.27f;
+			before.actualSpeedXY = 4.0f; before.hasMoveIntent = true;
+			before.hasSyncJumpState = true; before.syncJumpState = 0;
+			before.hasGravityScale = true; before.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, before, -1, 0.0f);
+
+			// Yield during a 1.6s mantle climb (+1.8m) without calling Update()
+			ctrl.OnYielded(/*a_preserveYieldedKinematics=*/false);
+			AirborneInput afterClimb = before;
+			afterClimb.nowSec = 11.6;
+			afterClimb.capsuleZ = 2.07f;
+			afterClimb.syncJumpState = 2;
+			const auto stClimb = ctrl.Update(a_db, afterClimb, -1, 0.0f);
+			Check(std::abs(stClimb.verticalVelMps) < 0.01f && stClimb.peakImpactSpeedMps < 0.01f,
+				"Resuming after 1.6s +1.8m mantle/Parkour yield does not spike vz to +11.5 m/s");
+
+			// Even WITHOUT an explicit OnYielded() call, a 1.2s time gap with -1.5m drop must NOT inject -8.3 m/s impact!
+			AirborneInput afterDrop = afterClimb;
+			afterDrop.nowSec = 12.8;
+			afterDrop.capsuleZ = 0.57f;
+			afterDrop.syncJumpState = 2;
+			const auto stDrop = ctrl.Update(a_db, afterDrop, -1, 0.0f);
+			Check(std::abs(stDrop.verticalVelMps) < 0.01f && stDrop.peakImpactSpeedMps < 0.01f,
+				"1.2s update time gap with -1.5m Z shift resets vertical velocity instead of latching false -8.3 m/s impact");
+		}
+
+		// 6. kStepOff 1-frame ledge-lip js:2->0->2 skim (repro of 20:04:16.315 -> .453 double STEP_OFF):
+		//    Must hold kStepOff continuously with zero mid-air restart!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 3.00f;
+			std::int32_t curClip = -1;
+			float curTime = 0.0f;
+
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+			in.actualSpeedXY = 3.8f; in.hasMoveIntent = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 0;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, in, curClip, curTime);
+
+			int stepOffSwitches = 0;
+			bool sawGroundedBounce = false;
+			for (int i = 1; i <= 14; ++i) {
+				t += dt;
+				z -= 0.70f * dt;
+				curTime += dt;
+				in.nowSec = t; in.capsuleZ = z;
+				// 1-frame ledge-lip skim at i == 8 (~133 ms)
+				in.syncJumpState = (i == 8) ? 0 : 2;
+				in.isLandingGraph = (i >= 8);
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) {
+					curClip = st.clipIndex;
+					curTime = st.entryTimeSec;
+					if (st.phase == AirbornePhase::kStepOff) ++stepOffSwitches;
+				}
+				if (st.phase == AirbornePhase::kGrounded) sawGroundedBounce = true;
+			}
+			Check(stepOffSwitches == 1 && !sawGroundedBounce,
+				"kStepOff ignores 1-frame ledge-lip js:2->0->2 skim without restarting STEP_OFF mid-air");
 		}
 	}
 

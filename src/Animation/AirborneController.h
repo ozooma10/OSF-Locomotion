@@ -327,6 +327,7 @@ namespace OSF::Locomotion::Animation
 			_reachedApex = false;
 			_hasPrevZ = false;
 			_prevZ = 0.0f;
+			_lastUpdateSec = -1.0;
 			_smoothedVz = 0.0f;
 			_prevSmoothedVz = 0.0f;
 			_prevInJumpState = false;
@@ -361,6 +362,13 @@ namespace OSF::Locomotion::Animation
 				_wasYieldedAirborne = false;
 				_yieldedPeakZ = 0.0f;
 				_yieldedMinVz = 0.0f;
+				// Clear pre-yield Z & vertical velocity so resuming after a 1-2s mantle / Parkour
+				// traversal never divides the whole climb/drop by a single frame dt!
+				_hasPrevZ = false;
+				_lastUpdateSec = -1.0;
+				_smoothedVz = 0.0f;
+				_prevSmoothedVz = 0.0f;
+				_zHistCount = 0;
 			}
 		}
 
@@ -375,15 +383,19 @@ namespace OSF::Locomotion::Animation
 			const float dt = std::clamp(a_in.dt, 0.001f, 0.1f);
 
 			// 1. Update vertical kinematics & rolling Z history (always runs, even when yielding).
-			const float prevSmoothedVz = _smoothedVz;
+			float prevSmoothedVz = _smoothedVz;
 			float rawVz = 0.0f;
-			if (_hasPrevZ) {
+			const bool timeGap =
+				(_lastUpdateSec >= 0.0) &&
+				((a_in.nowSec - _lastUpdateSec) > 0.15 || (a_in.nowSec - _lastUpdateSec) < -0.05);
+			if (_hasPrevZ && !timeGap) {
 				const float dz = a_in.capsuleZ - _prevZ;
 				if (std::abs(dz) > 3.5f) {
 					// Teleport / cell load guard.
 					_zHistCount = 0;
 					_smoothedVz = 0.0f;
 					_prevSmoothedVz = 0.0f;
+					prevSmoothedVz = 0.0f;
 					_peakZ = a_in.capsuleZ;
 				} else {
 					rawVz = dz / dt;
@@ -391,9 +403,14 @@ namespace OSF::Locomotion::Animation
 					_smoothedVz += (rawVz - _smoothedVz) * alpha;
 				}
 			} else {
+				_zHistCount = 0;
+				_smoothedVz = 0.0f;
+				_prevSmoothedVz = 0.0f;
+				prevSmoothedVz = 0.0f;
 				_peakZ = a_in.capsuleZ;
 			}
 			_prevZ = a_in.capsuleZ;
+			_lastUpdateSec = a_in.nowSec;
 			_hasPrevZ = true;
 			_prevSmoothedVz = prevSmoothedVz;
 
@@ -560,6 +577,7 @@ namespace OSF::Locomotion::Animation
 				_airTimeSec = 0.0f;
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
+				_landingIsHeavy = false;
 				_lowStepOffLand = false;
 				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = a_in.capsuleZ;
@@ -567,6 +585,7 @@ namespace OSF::Locomotion::Animation
 				_reachedApex = false;
 
 				out.switchedClip = true;
+				out.isHeavyLanding = false;
 				out.clipIndex = clip;
 				out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
 				out.blendDurationSec = 0.15f;  // Matches UE 5.8 GASP Get_MMBlendTime (0.15s takeoff)
@@ -578,12 +597,14 @@ namespace OSF::Locomotion::Animation
 				_airTimeSec = fromAerialYield ? a_cfg.minAirTimeBeforeLandSec : 0.0f;
 				_preLandTimeSec = 0.0f;
 				_landingTimeSec = 0.0f;
+				_landingIsHeavy = false;
 				_lowStepOffLand = false;
 				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = fromAerialYield ? std::max(_yieldedPeakZ, a_in.capsuleZ) : a_in.capsuleZ;
 				_minVz = fromAerialYield ? std::min(_yieldedMinVz, _smoothedVz) : std::min(0.0f, _smoothedVz);
 				_wasYieldedAirborne = false;
 				_reachedApex = true;
+				out.isHeavyLanding = false;
 
 				if (a_forceFallLoop || fromAerialYield || a_in.enteringFromYield || a_in.actualSpeedXY < 0.55f || _stepOffClips[1][0] < 0) {
 					_phase = AirbornePhase::kFallLoop;
@@ -742,12 +763,11 @@ namespace OSF::Locomotion::Animation
 						isLowCurbStepOff && (a_in.hasMoveIntent || a_in.actualSpeedXY >= 0.65f);
 					if (wantsFastGroundedExit) {
 						if (nativeTouchdown && !nativeJumpFall) {
-							// For kFallLoop (e.g. post-Parkour aerial release), require ~2-3 consecutive
-							// grounded frames (35 ms) so a 1-frame vault-lip js:2->0->2 skim never bounces
-							// FALL_LOOP -> kGrounded -> STEP_OFF mid-air.
-							const bool confirmReady =
-								(_phase != AirbornePhase::kFallLoop) ||
-								(_fallLoopGroundConfirmSec >= 0.035f);
+							// Require ~2-3 consecutive grounded frames (~28 ms for kStepOff, 35 ms for kFallLoop)
+							// so 1-frame ledge-lip / vault-rail js:2->0->2 skims never bounce STEP_OFF -> kGrounded
+							// -> STEP_OFF or FALL_LOOP -> kGrounded -> STEP_OFF mid-air.
+							const float reqConfirmSec = (_phase == AirbornePhase::kFallLoop) ? 0.035f : 0.028f;
+							const bool confirmReady = (_fallLoopGroundConfirmSec >= reqConfirmSec);
 							if (confirmReady) {
 								if (_phase == AirbornePhase::kFallLoop) {
 									_lastFallLoopFastExitSec = a_in.nowSec;
@@ -762,7 +782,7 @@ namespace OSF::Locomotion::Animation
 								out.justFinishedLanding = true;
 							} else {
 								_fallLoopGroundConfirmSec += dt;
-								out.clipIndex = _fallLoopClip;
+								out.clipIndex = (_phase == AirbornePhase::kFallLoop) ? _fallLoopClip : _activeClip;
 								out.playRate = ComputeAirPlayRate(_effectiveGravityG);
 							}
 						} else {
@@ -1093,6 +1113,7 @@ namespace OSF::Locomotion::Animation
 		bool                    _reachedApex = false;
 		bool                    _hasPrevZ = false;
 		float                   _prevZ = 0.0f;
+		double                  _lastUpdateSec = -1.0;
 		float                   _smoothedVz = 0.0f;
 		float                   _prevSmoothedVz = 0.0f;
 		bool                    _prevInJumpState = false;
