@@ -4826,9 +4826,10 @@ namespace
 			rels.push_back(db.clips[i].glbRelPath);
 		}
 
-		const auto cachePath = std::filesystem::temp_directory_path() / "osf_locomotion_test_clips.ozzcache";
+		const auto cacheRoot = std::filesystem::temp_directory_path() / "osf_locomotion_test_cache_dir";
+		const auto cachePath = cacheRoot / "nested" / "osf_locomotion_test_clips.ozzcache";
 		std::error_code ec;
-		std::filesystem::remove(cachePath, ec);
+		std::filesystem::remove_all(cacheRoot, ec);
 
 		// 1. Cold build populates cache file on disk.
 		ClipLibrary coldLib;
@@ -4905,7 +4906,7 @@ namespace
 		      resizedLib.animations.size() == 2u,
 			"Changed clip list invalidates stale .ozzcache and rebuilds cleanly");
 
-		std::filesystem::remove(cachePath, ec);
+		std::filesystem::remove_all(cacheRoot, ec);
 	}
 }
 

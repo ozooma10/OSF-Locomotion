@@ -3,6 +3,7 @@
 // head horizon-leveling, and kOSFLease_YieldHeadNeck preservation).
 
 #include "Animation/AerialBodyDynamics.h"
+#include "OSF/LocomotionAPI.h"
 
 #include <cmath>
 #include <cstdio>
@@ -191,17 +192,66 @@ namespace
 		EXPECT(!offOut.IsNonZero());
 		EXPECT(offOut.blendAlpha < 0.01f);
 	}
+
+	void TestAdditiveFlightEligibilityGate()
+	{
+		constexpr std::uint32_t kBlockingLeases =
+			kOSFLease_YieldFullBodyPose | kOSFLease_YieldAirbornePose | kOSFLease_YieldUpperBody;
+
+		AdditiveFlightEligibilityInput base{};
+		base.masterEnabled = true;
+		base.motionMatchingEnabled = true;
+		base.isThirdPerson = true;
+		base.blockingLeaseMask = kBlockingLeases;
+		EXPECT(IsAdditiveFlightEligible(base));
+
+		// Turning Motion Matching OFF in Settings/INI must disable additive aerial rig writes.
+		{
+			auto in = base;
+			in.motionMatchingEnabled = false;
+			EXPECT(!IsAdditiveFlightEligible(in));
+		}
+		// Airborne, upper-body, and full-body external leases must all block live-rig aerial writes.
+		for (std::uint32_t lease : { kOSFLease_YieldFullBodyPose, kOSFLease_YieldAirbornePose, kOSFLease_YieldUpperBody }) {
+			auto in = base;
+			in.externalLeaseMask = lease;
+			EXPECT(!IsAdditiveFlightEligible(in));
+		}
+		// Head/neck or movement-only leases do not block torso banking (ApplyToPose respects yieldHeadNeck).
+		{
+			auto in = base;
+			in.externalLeaseMask = kOSFLease_YieldHeadNeck | kOSFLease_YieldMovement;
+			EXPECT(IsAdditiveFlightEligible(in));
+		}
+		// Non-locomotion gameplay states must not have additive flight overlay stamped over them.
+		{
+			auto in = base;
+			in.animObjHeld = true;
+			EXPECT(!IsAdditiveFlightEligible(in));
+		}
+		{
+			auto in = base;
+			in.powerCastHeld = true;
+			EXPECT(!IsAdditiveFlightEligible(in));
+		}
+		{
+			auto in = base;
+			in.isPairedAnim = true;
+			EXPECT(!IsAdditiveFlightEligible(in));
+		}
+	}
 }
 
 int main()
 {
 	TestFreefallBankingForwardPitchAndTrailingLegs();
 	TestBoostIgnitionKickZeroGAndHeadNeckLease();
+	TestAdditiveFlightEligibilityGate();
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "AerialBodyDynamicsTest FAILED (%d failure(s))\n", g_failures);
 		return EXIT_FAILURE;
 	}
-	std::printf("AerialBodyDynamicsTest PASSED (3D banking, pitch, trailing legs, boost kick, Zero-G, head lease)\n");
+	std::printf("AerialBodyDynamicsTest PASSED (3D banking, pitch, trailing legs, boost kick, Zero-G, head lease, eligibility gate)\n");
 	return EXIT_SUCCESS;
 }

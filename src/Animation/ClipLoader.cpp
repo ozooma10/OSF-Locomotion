@@ -596,6 +596,11 @@ namespace OSF::Locomotion::Animation
 			hdr.payloadHash = FastHash64(raw.data() + sizeof(OzzCacheHeader), payloadBytes);
 			std::memcpy(raw.data(), &hdr, sizeof(hdr));
 
+			if (const auto parent = a_cachePath.parent_path(); !parent.empty()) {
+				std::error_code dirEc;
+				std::filesystem::create_directories(parent, dirEc);
+			}
+
 			auto tmpPath = a_cachePath;
 			tmpPath += ".tmp";
 			{

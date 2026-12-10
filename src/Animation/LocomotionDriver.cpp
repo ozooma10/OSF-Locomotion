@@ -32,6 +32,7 @@
 #include "RE/P/PlayerCamera.h"
 
 #include <Windows.h>
+#include <ShlObj.h>
 #ifdef ERROR
 #undef ERROR
 #endif
@@ -105,6 +106,33 @@ namespace OSF::Locomotion::Animation
 				return {};
 			}
 			return std::filesystem::path(buf, buf + len).parent_path();
+		}
+
+		// Store compiled runtime `.ozzcache` packs under %LOCALAPPDATA%\OSF Locomotion\cache\ so
+		// MO2 Overwrite stays clean, OneDrive Documents sync cannot lock cache files, and read-only
+		// game directories still get warm ~30-55 ms startups.
+		std::filesystem::path ResolveOzzCachePath(const std::filesystem::path& a_mmdbPath)
+		{
+			const auto stem = a_mmdbPath.stem();
+			if (!stem.empty()) {
+				PWSTR localAppData = nullptr;
+				const HRESULT hr = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localAppData);
+				if (SUCCEEDED(hr) && localAppData) {
+					std::filesystem::path cachePath(localAppData);
+					CoTaskMemFree(localAppData);
+					cachePath /= L"OSF Locomotion";
+					cachePath /= L"cache";
+					cachePath /= stem;
+					cachePath += L".ozzcache";
+					return cachePath;
+				}
+				if (localAppData) {
+					CoTaskMemFree(localAppData);
+				}
+			}
+			auto fallback = a_mmdbPath;
+			fallback.replace_extension(".ozzcache");
+			return fallback;
 		}
 
 		enum class DriveMode : std::uint8_t
@@ -1307,14 +1335,24 @@ namespace OSF::Locomotion::Animation
 			// so holstered 3P flight gets smooth additive 3D banking, thrust-ignition kick & Zero-G climb/dive pitch
 			// while keeping Starfield's native thruster VFX, Zero-G hands, and Dr.p's Glide pose intact!
 			const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-			const bool additiveFlightEligible =
-				a_status.enabled &&
-				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
-				!a_ctx.isFirstPerson &&
-				a_ctx.weaponState == 0 &&
-				!a_ctx.isSittingOrSleeping &&
-				!a_ctx.osfBlocksLocomotion &&
-				((a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) == 0u);
+			const bool additiveFlightEligible = IsAdditiveFlightEligible({
+				.masterEnabled = a_status.enabled,
+				.motionMatchingEnabled = cachedFeel.enableMotionMatching,
+				.isThirdPerson = (a_ctx.cameraState == RE::CameraState::kThirdPerson),
+				.isFirstPerson = a_ctx.isFirstPerson,
+				.weaponDrawn = (a_ctx.weaponState != 0),
+				.isSittingOrSleeping = a_ctx.isSittingOrSleeping,
+				.isFurnitureExit = a_ctx.isFurnitureExit,
+				.isPairedAnim = a_ctx.isPairedAnim,
+				.isBleedingOut = a_ctx.isBleedingOut,
+				.isStaggered = a_ctx.isStaggered,
+				.fullBodyActionHeld = curInteractYield.fullBodyActionHeld,
+				.animObjHeld = curInteractYield.animObjHeld,
+				.powerCastHeld = curInteractYield.powerCastHeld,
+				.osfBlocksLocomotion = a_ctx.osfBlocksLocomotion,
+				.externalLeaseMask = a_ctx.externalLeaseMask,
+				.blockingLeaseMask = kOSFLease_YieldFullBodyPose | kOSFLease_YieldAirbornePose | kOSFLease_YieldUpperBody,
+			});
 			AerialDynamicsMode yieldAirMode = AerialDynamicsMode::kOff;
 			if (additiveFlightEligible) {
 				switch (a_airYieldReason) {
@@ -3233,8 +3271,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		ClipLibrary newClips;
-		auto cachePath = a_mmdbPath;
-		cachePath.replace_extension(".ozzcache");
+		const auto cachePath = ResolveOzzCachePath(a_mmdbPath);
 		bool hCacheHit = false;
 		const auto tGlb0 = OSF_PERF_NOW_TICKS();
 		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err, cachePath, &hCacheHit)) {
@@ -3484,8 +3521,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		ClipLibrary newClips;
-		auto combatCachePath = a_mmdbPath;
-		combatCachePath.replace_extension(".ozzcache");
+		const auto combatCachePath = ResolveOzzCachePath(a_mmdbPath);
 		bool cCacheHit = false;
 		const auto tCglb0 = OSF_PERF_NOW_TICKS();
 		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err, combatCachePath, &cCacheHit)) {

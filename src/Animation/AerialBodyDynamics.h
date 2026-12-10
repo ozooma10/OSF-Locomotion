@@ -95,6 +95,48 @@ namespace OSF::Locomotion::Animation
 		}
 	};
 
+	// Gate for applying additive aerial overlay onto Starfield's live rig during yielded flight
+	// (Boostpack / Grav Dash / passive Glide / Zero-G). Respects MotionMatching toggle,
+	// non-locomotion interaction/power/AnimObj states, and full-body/airborne/upper-body leases.
+	struct AdditiveFlightEligibilityInput
+	{
+		bool          masterEnabled = false;
+		bool          motionMatchingEnabled = false;
+		bool          isThirdPerson = false;
+		bool          isFirstPerson = false;
+		bool          weaponDrawn = false;
+		bool          isSittingOrSleeping = false;
+		bool          isFurnitureExit = false;
+		bool          isPairedAnim = false;
+		bool          isBleedingOut = false;
+		bool          isStaggered = false;
+		bool          fullBodyActionHeld = false;
+		bool          animObjHeld = false;
+		bool          powerCastHeld = false;
+		bool          osfBlocksLocomotion = false;
+		std::uint32_t externalLeaseMask = 0u;
+		std::uint32_t blockingLeaseMask = 0u;
+	};
+
+	[[nodiscard]] inline bool IsAdditiveFlightEligible(const AdditiveFlightEligibilityInput& a_in) noexcept
+	{
+		return a_in.masterEnabled &&
+		       a_in.motionMatchingEnabled &&
+		       a_in.isThirdPerson &&
+		       !a_in.isFirstPerson &&
+		       !a_in.weaponDrawn &&
+		       !a_in.isSittingOrSleeping &&
+		       !a_in.isFurnitureExit &&
+		       !a_in.isPairedAnim &&
+		       !a_in.isBleedingOut &&
+		       !a_in.isStaggered &&
+		       !a_in.fullBodyActionHeld &&
+		       !a_in.animObjHeld &&
+		       !a_in.powerCastHeld &&
+		       !a_in.osfBlocksLocomotion &&
+		       ((a_in.externalLeaseMask & a_in.blockingLeaseMask) == 0u);
+	}
+
 	class AerialBodyDynamicsController
 	{
 	public:
