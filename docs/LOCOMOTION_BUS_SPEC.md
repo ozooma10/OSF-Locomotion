@@ -1,4 +1,4 @@
-# OSF Locomotion — Character Bus v1.0 Integration Spec (Parkour, Aerial, Camera & Rig Extensions)
+# OSF Locomotion — Character Bus v1.1 Integration Spec (Parkour, Aerial, Camera & Rig Extensions)
 
 **Target Runtime:** Starfield `1.16.244.0` (SFSE)  
 **Public Single-Header C-ABI:** [include/OSF/LocomotionAPI.h](../include/OSF/LocomotionAPI.h) (zero link dependency, zero CommonLibSF headers required)  
@@ -10,15 +10,15 @@
 
 `OSF Locomotion` owns Starfield's core player hooks (`BGSModelNode::Update`, `FilterMovementData`, `ApplyMovement`/`ArbiterSetDelta`, `NotifyAnimationGraphImpl`, `BSAnimationGraphEvent`, and `CastFootIKRay`) once, and exposes them cleanly over a zero-dependency C-ABI so companion plugins (`OSF Parkour`, camera rigs, aerial/flight frameworks, dodge systems, facial/headtracking layers, and MetaHuman retargeters) can build on top with **zero duplicate engine hooks and 0-frame lag**:
 
-1. **Shared Per-Frame Blackboard (`OSFLocomotionBlackboardV1`):** Authoritative velocity, heading, camera yaw/pitch, live `ControlMap` inputs (`inputMoveX/Y`, `inputFlags`), gravity, ground clearance, walkable ground normal, slope grade, `SpeedMult` scale, gait, airborne/landing phase, and state flags.
-2. **Bitmask Control Leases (`AcquireLease` / `RefreshLease` / `ReleaseLease`):** TTL-guarded, load-scoped ownership handoffs (`YieldMovement`, `YieldFullBodyPose`, `YieldAirbornePose`, `YieldUpperBody`, `YieldHeadNeck`, `PreserveTeleportVel`).
-3. **Hook-Free External Movement Drive (`SubmitMovementDrive` / `UpdateMovementDrive` / `ReleaseMovementDrive`):** Prioritized, TTL-guarded 3D velocity & heading drives routed straight through Havok `ApplyMovement`/`ArbiterSetDelta` (preserves full world collision & carries exit velocity straight back into `SmoothMover`).
+1. **Shared Per-Frame Blackboard (`OSFLocomotionBlackboardV1`):** Authoritative velocity, heading, camera yaw/pitch, live `ControlMap` inputs (`inputMoveX/Y`, `inputFlags`), gravity, ground clearance, walkable ground normal, slope grade, `SpeedMult` scale, gait, airborne/landing phase, state flags (`flags`, `extFlags`, `extFlags2` incl. `PowerCasting`, `FurnitureExit`, `PairedAnim`, `WeaponLowered`), and v1.1 Havok wall-contact telemetry (`havokWallContact`, `havokCapsuleRadiusM`, `havokWallNormal`).
+2. **Bitmask Control Leases (`AcquireLease` / `RefreshLease` / `ReleaseLease`):** TTL-guarded, load-scoped ownership handoffs (`YieldMovement`, `YieldFullBodyPose`, `YieldAirbornePose`, `YieldUpperBody`, `YieldHeadNeck`, `PreserveTeleportVel`, `SuppressVanillaFootsteps`, and v1.1 `TakeOverVanillaMantle`).
+3. **Hook-Free External Movement Drive (`SubmitMovementDrive` / `UpdateMovementDrive` / `ReleaseMovementDrive`):** Prioritized, TTL-guarded 3D velocity & heading drives routed straight through Havok `ApplyMovement`/`ArbiterSetDelta`/`bhkCharacterController::Move` (preserves full world collision, keeps Havok in `InAir` and suppresses native `JumpHandler`/Jetpack across full 3D `OverrideZ` arcs, and carries exit velocity straight back into `SmoothMover`).
 4. **3-Stage Ordered Pre-Compose Pose Pipeline + Two-Way Dead Blending:**
    - `kOSFPoseStage_ActionOverride` (`50`) — Full-body Parkour / Traversal / Dodge overrides (automatic Locomotion → Action and Action → Locomotion Dead Blending + exact foot-phase matching on return).
    - `kOSFPoseStage_PostLocomotion` (`100`) — Breathing, headtracking, procedural recoil, upper-body overlays (layers cleanly over both Locomotion and Parkour).
    - `kOSFPoseStage_PreComposeFinal` (`200`) — MetaHuman / external rig consumers & final observers.
-5. **Batch World Raycasts (`CastWorldRays`):** Up to 32 player-ignoring Havok world rays per call (`bhkWorld*` resolved once per batch; safe inside `BGSModelNode::Update` worker threads).
-6. **Shared AnimGraph Event Bus & Native Audio (`RegisterGraphEventListener`, `EmitFootstep`, `NotifyPlayerAnimGraph`):** Subscribe to `NotifyAnimationGraphImpl` and `BSAnimationGraphEvent` tags, emit material-aware footsteps/jumps/landings, and trigger native graph tags without re-hooking player sinks.
+5. **Batch World Raycasts & Native Havok Sphere Sweeps (`CastWorldRays`, v1.1 `SweepWorldSpheres`):** Up to 32 player-ignoring Havok world rays or `hknpWorld::castShape` sphere sweeps per call (with vanilla `TryStartMantle`'s static/keyframed filter `kOSFSweep_StaticOrKeyframedOnly`; `bhkWorld*` resolved once per batch and safe inside `BGSModelNode::Update` worker threads).
+6. **Shared AnimGraph Event Bus & Native Audio (`RegisterGraphEventListener`, `EmitFootstep`, `NotifyPlayerAnimGraph`):** Subscribe to `NotifyAnimationGraphImpl` and `BSAnimationGraphEvent` tags, emit material-aware footsteps/jumps/landings (while suppressing native footsteps via `kOSFLease_SuppressVanillaFootsteps`), and trigger native graph tags without re-hooking player sinks.
 
 ---
 
@@ -37,11 +37,13 @@ static const OSFLocomotionAPIv1* ResolveOSFLocomotionAPI() noexcept
     auto req = reinterpret_cast<OSF_RequestLocomotionAPI_t>(
         GetProcAddress(mod, "OSF_RequestLocomotionAPI"));
     if (!req) return nullptr;
-    const auto* api = req(OSF_LOCOMOTION_API_VERSION_1);
+    const auto* api = req(OSF_LOCOMOTION_API_VERSION_1_1);
     if (!api || (api->apiVersion >> 16) != OSF_LOCOMOTION_API_MAJOR) return nullptr;
     return api;
 }
 ```
+
+> **v1.1 Feature Guard:** `OSF_RequestLocomotionAPI` returns the v1.1 table for any v1.x request. Before calling `SweepWorldSpheres`, guard on `api->structSize >= offsetof(OSFLocomotionAPIv1, SweepWorldSpheres) + sizeof(api->SweepWorldSpheres) && api->SweepWorldSpheres != nullptr`. Similarly, v1.1 blackboard tail fields (`havokWallContact`, `havokCapsuleRadiusM`, `havokWallNormal`) are populated automatically when `bb.structSize == sizeof(OSFLocomotionBlackboardV1)`.
 
 ---
 
@@ -56,11 +58,14 @@ auto g_poseLayer = api->RegisterPoseLayer(
     "OSFParkour.Pose", kOSFPoseStage_ActionOverride, 0, &OnParkourPreCompose, nullptr);
 auto g_graphEvents = api->RegisterGraphEventListener(
     "OSFParkour.Events", kOSFGraphEvent_All, &OnPlayerGraphEvent, nullptr);
+// Optional persistent takeover of Starfield's native TryStartMantle so one traversal system owns mantling:
+auto g_mantleTakeover = api->AcquireLease(
+    "OSFParkour.Mantle", kOSFLease_TakeOverVanillaMantle, 0u, kOSFLeaseOpt_PersistAcrossLoads);
 ```
 
-### Step B — Batch Obstacle / Ledge / Wall-Run Probes (`CastWorldRays`)
+### Step B — Batch Obstacle / Ledge / Wall-Run Probes (`CastWorldRays` & v1.1 `SweepWorldSpheres`)
 
-Inside `OnParkourPreCompose` (or a throttled detector), cast all obstacle probes in a single batch call (no CommonLibSF or `bhkWorld` offsets needed):
+Inside `OnParkourPreCompose` (or a throttled detector), cast rays (`CastWorldRays`) or 3D Havok capsule-radius sphere sweeps (`SweepWorldSpheres`, v1.1) in a single batch call (no CommonLibSF or `bhkWorld` offsets needed). Use `kOSFSweep_StaticOrKeyframedOnly` to ignore loose clutter props, and read `bb->havokWallContact` / `bb->havokWallNormal` / `bb->havokCapsuleRadiusM` directly from the blackboard:
 
 ```cpp
 const float fwdX = sinf(bb->headingRad);
@@ -93,7 +98,10 @@ Because `TelemetryObserver` refreshes `ActiveLeaseMask()` immediately after `kOS
 // Entering a Vault / Slide / Climb / Roll inside OnParkourPreCompose:
 api->SetPoseHandoffBlend(/*entryBlendSec=*/0.09f, /*exitBlendSec=*/0.18f, /*ttlMs=*/3000u);
 g_parkourLease = api->AcquireLease(
-    "OSFParkour.Vault", kOSFLease_YieldFullBodyPose, /*ttlMs=*/250u, kOSFLeaseOpt_Default);
+    "OSFParkour.Vault",
+    kOSFLease_YieldFullBodyPose | kOSFLease_SuppressVanillaFootsteps,
+    /*ttlMs=*/250u,
+    kOSFLeaseOpt_Default);
 
 OSFMovementDriveV1 drive{};
 drive.structSize = sizeof(OSFMovementDriveV1);

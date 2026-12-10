@@ -38,17 +38,18 @@ See [docs/PLAN.md](docs/PLAN.md) for the full architecture and phased roadmap.
   python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
   ```
 
-## Current Stage: Phase 3 — Motion Matching + Foot-Lock IK + Built-In 360° Directional Movement
+## Current Stage: Phase 4 — Full Gameplay Coverage, Performance & Ship Readiness
 
-The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb` + 34 `.glb` clips), runs continuous motion matching with overshoot-free spring inertialization, simulation-`dt` smoothing, 45 ms stop-debounce, stride warping, and world-space analytical 2-bone Foot-Lock IK inside `BGSModelNode::Update` before compose, plus built-in 360° directional facing & velocity-coupled reversal braking (`ThirdPersonState` + `PlayerControls::MovementHandler`), yielding cleanly on weapon draw, jump/airborne, crouch, activate, 1st-person camera, menus, or active `OSF Animation` scenes.
+The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb` — 170 `.glb` clips, 20,440 frames, plus `holstered_leans.mmlp` and `holstered_aimoffset.mmao`) and combat library (`gasp_combat/combat.mmdb` — 296 `.glb` clips, 32,902 frames), caching compiled ozz runtime packs in `%LOCALAPPDATA%\OSF Locomotion\cache\`. It runs continuous SSE2-indexed motion matching, SIMD BlendStack crossfades, lazy Dead-Blending inertialization, distance-matched stops, stride/orientation warping, slope posture & aerial body dynamics, contextual NPC gaze, adjustable arm clearance, native material-aware footstep audio sync, and world-space analytical 2-bone Foot-Lock IK inside `BGSModelNode::Update` before compose. Built-in 360° directional movement (`Snappy` / `Responsive` [default] / `Weighted` presets) supports holstered 360° exploration, holstered 8-way strafe (when 360° is off), weapon-lowered free-360° lower-body, and 8-way combat lower-body strafe, plus optional live `OSF Settings` (`osf.locomotion.json`) and the exported **Character Bus C-ABI v1.1** (`include/OSF/LocomotionAPI.h`), yielding cleanly across gameplay boundaries, `OSF Animation` scenes, and external Bus leases.
 
 - **Stride (`DyMC.dll`):** Not special-cased. Built-in 360° movement is a plain on/off setting (`DirectionalMovement` in the INI, **360 movement** in OSF Settings) and no longer yields when `DyMC.dll` is loaded. Stride's presence is only logged at boot and in telemetry.
 - **Log file:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion.log`
-- **CSV captures:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\locomotion_<timestamp>.csv`
-- **In-game hotkeys:**
-  - **`F6`** — Toggle the locomotion system (motion matching, foot-lock IK, built-in 360° movement, and reversal braking) ON / OFF together. If motion matching is on, F6 turns both off. If it is off, F6 turns both on (360° movement still follows its own setting). Works mid-recording for same-session A/B comparison.
-  - **`F7`** — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; includes `mm_active,mm_clip,mm_frame,mm_rate`, plus per-frame secondary-motion columns `gravity_g,land_impact_mps,pel_dyn_mm,toe_*_deg,posture_pitch_deg,slope_roll_deg,mm_micro`; summarize them per marker with `python tools/analyze_locomotion_run.py --secondary-only <csv>`).
-  - **`F8`** — Increment the `marker` column to tag corridor maneuvers live during a capture.
+- **Runtime clip cache:** `%LOCALAPPDATA%\OSF Locomotion\cache\*.ozzcache` (self-invalidating on source GLB changes)
+- **CSV captures (dev build):** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\locomotion_<timestamp>.csv`
+- **In-game hotkeys (dev build defaults; unbound by default in release builds, configurable via INI):**
+  - **`F6`** (`LocomotionToggleKey`) — Master ON / OFF toggle for motion matching and built-in 360° directional movement together. Works mid-recording for same-session A/B comparison.
+  - **`F7`** (`TelemetryRecordKey`, dev only) — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; summarize secondary-motion columns with `python tools/analyze_locomotion_run.py --secondary-only <csv>`).
+  - **`F8`** (`TelemetryMarkerKey` / `PresetToggleKey`) — Increment the `marker` column while recording (dev) / cycle feel presets `Weighted -> Responsive -> Snappy`.
 
 ## Conventions
 

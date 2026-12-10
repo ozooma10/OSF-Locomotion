@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================================
-// OSF Locomotion — Public Zero-Dependency C-ABI Interop Header (v1.0)
+// OSF Locomotion — Public Zero-Dependency C-ABI Interop Header (v1.1)
 // ============================================================================
 // Drop this single header into any Starfield 1.16.244+ SFSE plugin (zero build
 // or link dependency on OSF Locomotion or CommonLibSF).
@@ -446,12 +446,12 @@ enum OSFFootstepSoundKind : uint32_t
 };
 
 // ----------------------------------------------------------------------------
-// Exported C Function Table (v1.0)
+// Exported C Function Table (v1.1)
 // ----------------------------------------------------------------------------
 typedef struct OSFLocomotionAPIv1
 {
 	uint32_t structSize;   // sizeof(OSFLocomotionAPIv1)
-	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1
+	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_1
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
