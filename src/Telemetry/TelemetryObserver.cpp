@@ -190,11 +190,11 @@ namespace OSF::Locomotion::Telemetry
 			}
 			const std::uint32_t rigNodes = a_modelNode->nodes.size();
 			const std::uint16_t rootChildren = a_rootNode->childrenSize;
-			// Lock-free hot-path hit (~97% of frames): skip mutex completely when structure & 500ms interval unchanged.
+			// Lock-free hot-path hit (~99% of frames): skip mutex completely when root/model/children & 500ms interval unchanged.
+			// Ignore transient VFX/attachment rigNodes jitter (e.g. 320 <-> 323); periodic 500ms probes catch bone-only changes.
 			if (g_spacesuitProbe.fastValid.load(std::memory_order_acquire) &&
 				g_spacesuitProbe.fastRoot.load(std::memory_order_relaxed) == a_rootNode &&
 				g_spacesuitProbe.fastModel.load(std::memory_order_relaxed) == a_modelNode &&
-				g_spacesuitProbe.fastRigNodes.load(std::memory_order_relaxed) == rigNodes &&
 				g_spacesuitProbe.fastRootChildren.load(std::memory_order_relaxed) == rootChildren &&
 				a_nowNs < g_spacesuitProbe.fastNextProbeNs.load(std::memory_order_relaxed)) {
 				return g_spacesuitProbe.fastWearing.load(std::memory_order_relaxed);
@@ -205,7 +205,6 @@ namespace OSF::Locomotion::Telemetry
 				!g_spacesuitProbe.hasResult ||
 				g_spacesuitProbe.rootNode != a_rootNode ||
 				g_spacesuitProbe.modelNode != a_modelNode ||
-				g_spacesuitProbe.rigNodeCount != rigNodes ||
 				g_spacesuitProbe.rootChildCount != rootChildren;
 			const bool periodicDue = (a_nowNs >= g_spacesuitProbe.lastProbeNs + 500'000'000ull);
 			if (!structuralChange && !periodicDue) {
@@ -293,7 +292,7 @@ namespace OSF::Locomotion::Telemetry
 			g_spacesuitProbe.fastValid.store(true, std::memory_order_release);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			if ((stateChanged || structuralChange) && g_spacesuitProbe.logCount < 30u) {
+			if (stateChanged && g_spacesuitProbe.logCount < 30u) {
 				++g_spacesuitProbe.logCount;
 				REX::INFO("[Outfit] Visible spacesuit={} (hit='{}', rootChildren={}, rigNodes={}, sample=[{}])",
 					detected ? "YES" : "NO",
