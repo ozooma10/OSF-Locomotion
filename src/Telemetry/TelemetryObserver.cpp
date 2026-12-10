@@ -1095,12 +1095,6 @@ namespace OSF::Locomotion::Telemetry
 			row.toeBendDegR = mmStatus.secondary.toeBendDegR;
 			row.posturePitchDeg = mmStatus.secondary.posturePitchDeg;
 			row.slopeRollDeg = mmStatus.secondary.slopeRollDeg;
-			row.tuckLeft = mmStatus.secondary.tuckLeft;
-			row.tuckRight = mmStatus.secondary.tuckRight;
-			row.tuckProxLeft = mmStatus.secondary.tuckProxLeft;
-			row.tuckProxRight = mmStatus.secondary.tuckProxRight;
-			row.tuckYawDeg = mmStatus.secondary.tuckYawDeg;
-			row.tuckRollDeg = mmStatus.secondary.tuckRollDeg;
 			row.mmMicroStep = mmStatus.secondary.isMicroStep ? 1u : 0u;
 
 			row.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };

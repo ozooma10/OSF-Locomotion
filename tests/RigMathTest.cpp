@@ -132,7 +132,7 @@ namespace
 		sample.mmYieldReason = "none";
 		sample.gravityG = 1.5f;
 		sample.pelvisDynMm = -12.25f;
-		sample.tuckRollDeg = 2.5f;
+		sample.slopeRollDeg = 2.5f;
 		sample.mmMicroStep = 1;
 		const std::string row = FormatCsvRow(sample);
 		const auto headerCols = std::count(header.begin(), header.end(), ',') + 1;
@@ -141,7 +141,7 @@ namespace
 		Check(!row.empty() && row.back() == '\n', "CSV row ends with newline");
 		Check(row.find("1.350,gasp_360,animObj_vanilla,none,1.500,0.000,-12.25,") != std::string::npos,
 			"CSV diagnostic ownership and speed_scale columns format cleanly");
-		Check(header.ends_with(",tuck_roll_deg,mm_micro\n") && row.ends_with(",2.500,1\n"),
+		Check(header.ends_with(",slope_roll_deg,mm_micro\n") && row.ends_with(",2.500,1\n"),
 			"CSV secondary-motion columns are appended last and format cleanly");
 	}
 }

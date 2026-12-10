@@ -25,12 +25,11 @@ def ang_diff_deg(a: float, b: float) -> float:
     return deg(wrap_pi(a - b))
 
 
-# Secondary-motion columns (pelvis spring, toes, slope posture, corridor tuck, micro-steps).
+# Secondary-motion columns (pelvis spring, toes, slope posture, micro-steps).
 # Optional: captures from builds before these columns existed simply skip the summary.
 SECONDARY_COLS = (
     "gravity_g", "land_impact_mps", "pel_dyn_mm", "toe_l_deg", "toe_r_deg",
-    "posture_pitch_deg", "slope_roll_deg",
-    "tuck_l", "tuck_r", "tuck_prox_l", "tuck_prox_r", "tuck_yaw_deg", "tuck_roll_deg", "mm_micro",
+    "posture_pitch_deg", "slope_roll_deg", "mm_micro",
 )
 
 
@@ -114,18 +113,6 @@ def print_secondary_summary(by_marker: dict[int, list[dict]]) -> bool:
         pitch = [r["posture_pitch_deg"] for r in seg]
         roll = [r["slope_roll_deg"] for r in seg]
         print(f"    slope posture : pitch {min(pitch):+.2f}..{max(pitch):+.2f} deg, slope roll {min(roll):+.2f}..{max(roll):+.2f} deg")
-
-        for side, key, prox in (("L", "tuck_l", "tuck_prox_l"), ("R", "tuck_r", "tuck_prox_r")):
-            tuck = [r[key] for r in seg]
-            tucked_pct = 100.0 * sum(1 for t in tuck if t > 0.05) / len(tuck)
-            max_rate = max((abs(b[key] - a[key]) / max(b["dt"], 1e-4) for a, b in zip(seg, seg[1:])), default=0.0)
-            print(f"    corridor tuck {side}: peak={max(tuck):.2f} tucked={tucked_pct:.0f}% of frames, "
-                  f"engages={rising_edges(tuck, 0.05)}, fastest change={max_rate:.1f}/s, "
-                  f"peak wall proximity={max(r[prox] for r in seg):.2f}")
-        yaw = [r["tuck_yaw_deg"] for r in seg]
-        troll = [r["tuck_roll_deg"] for r in seg]
-        print(f"    corridor torso: yaw {min(yaw):+.2f}..{max(yaw):+.2f} deg (flips={sign_flips(yaw, 0.5)}), "
-              f"roll {min(troll):+.2f}..{max(troll):+.2f} deg")
 
         micro = [r["mm_micro"] for r in seg]
         print(f"    micro-steps   : activations={rising_edges(micro, 0.5)} frames={sum(1 for m in micro if m > 0.5)}")

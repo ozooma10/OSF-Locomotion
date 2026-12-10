@@ -6,7 +6,6 @@
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/ContextualGaze.h"
-#include "Animation/CorridorShoulderTuck.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
@@ -53,7 +52,6 @@ namespace OSF::Locomotion::Bench
 			bool contextualGaze = true;
 			bool groundedBodyDyn = true;
 			bool armClearance = true;
-			bool corridorTuck = true;
 			bool footLockIK = true;
 			bool inertializerHistory = true;
 			bool rigStamp = true;
@@ -75,7 +73,7 @@ namespace OSF::Locomotion::Bench
 			kPoseHistoryFk,
 			kAdditiveLeanAndGaze,
 			kGroundedBodyDyn,
-			kArmClearanceAndTuck,
+			kArmClearance,
 			kAerialBodyDyn,
 			kFootLockIK,
 			kWaistBridge,
@@ -100,7 +98,7 @@ namespace OSF::Locomotion::Bench
 			"11_PoseHistoryFk",
 			"12_AdditiveLeanAndGaze",
 			"13_GroundedBodyDynamics",
-			"14_ArmClearanceAndTuck",
+			"14_ArmClearance",
 			"15_AerialBodyDynamics",
 			"16_FootLockIK",
 			"17_LowerBodyWaistBridge",
@@ -142,7 +140,6 @@ namespace OSF::Locomotion::Bench
 			bool  spacesuit = false;
 			bool  inAir = false;
 			bool  isLanding = false;
-			bool  corridorWalls = false;
 			bool  slopedTerrain = false;
 			float capsuleZ = 0.0f;
 			float groundDistM = 0.0f;
@@ -200,7 +197,6 @@ namespace OSF::Locomotion::Bench
 				_groundedDyn.Reset();
 				_aerialDyn.Reset();
 				_armClearance.Reset();
-				_corridorTuck.Reset();
 				_footLock.Reset();
 				_footstep.Reset();
 				_airborne.Reset();
@@ -629,30 +625,13 @@ namespace OSF::Locomotion::Bench
 					a_col.Record(E2EStage::kGroundedBodyDyn, mark() - t0, usPerTick);
 				}
 
-				// Stage 14: ArmClearance + CorridorShoulderTuck
-				if (!_combatMode && (a_flags.armClearance || a_flags.corridorTuck)) {
+				// Stage 14: ArmClearance
+				if (!_combatMode && a_flags.armClearance) {
 					t0 = mark();
-					if (a_flags.armClearance) {
-						ArmClearanceController::Config armCfg{};
-						armCfg.userAbductDeg = feel.armCarriageDeg;
-						_armClearance.UpdateAndApply(_displayedPose, _fx.armClearanceChain, a_in.spacesuit, a_dt, armCfg);
-					}
-					if (a_flags.corridorTuck) {
-						if (a_in.corridorWalls && _corridorTuck.ShouldProbe(_nowSec, query.actualSpeedXY, postVisualHeading, feel.corridorTuck)) {
-							const auto rays = CorridorShoulderTuckController::BuildWhiskerRays(
-								{ _capX, _capY, a_in.capsuleZ }, postVisualHeading, a_in.crouch, feel.corridorTuck);
-							const CorridorRaySample sL{ true, 0.36f, { -1.0f, 0.0f, 0.0f } };
-							const CorridorRaySample sR{ true, 0.44f, { 1.0f, 0.0f, 0.0f } };
-							_corridorTuck.IngestProbeSample(_nowSec, postVisualHeading, rays, sL, sR, a_in.spacesuit, feel.corridorTuck);
-						} else if (!a_in.corridorWalls) {
-							_corridorTuck.ClearTargets();
-						}
-						const auto tuckSt = _corridorTuck.Update(a_dt, query.actualSpeedXY, a_in.crouch, a_in.inAir ? 0.0f : 1.0f, feel.corridorTuck);
-						if (tuckSt.IsNonZero()) {
-							CorridorShoulderTuckController::ApplyToPose(_displayedPose, _fx.corridorTuckChain, tuckSt, a_in.spacesuit, false, feel.corridorTuck);
-						}
-					}
-					a_col.Record(E2EStage::kArmClearanceAndTuck, mark() - t0, usPerTick);
+					ArmClearanceController::Config armCfg{};
+					armCfg.userAbductDeg = feel.armCarriageDeg;
+					_armClearance.UpdateAndApply(_displayedPose, _fx.armClearanceChain, a_in.spacesuit, a_dt, armCfg);
+					a_col.Record(E2EStage::kArmClearance, mark() - t0, usPerTick);
 				}
 
 				// Stage 15: AerialBodyDynamics
@@ -791,7 +770,6 @@ namespace OSF::Locomotion::Bench
 			GroundedBodyDynamicsController _groundedDyn;
 			AerialBodyDynamicsController   _aerialDyn;
 			ArmClearanceController         _armClearance;
-			CorridorShoulderTuckController _corridorTuck;
 			FootLockController             _footLock;
 			FootstepController             _footstep;
 			AirborneController             _airborne;
@@ -832,11 +810,10 @@ namespace OSF::Locomotion::Bench
 					s.moveY = 1.0f;
 					s.camYaw = cam;
 				} else if (f < 220) {
-					// S-curve + corridor walls
+					// S-curve carving
 					s.moveY = 1.0f;
 					cam = Math::Wrap2Pi(cam + std::sin(static_cast<float>(f - 120) * 0.08f) * 0.045f);
 					s.camYaw = cam;
-					s.corridorWalls = true;
 				} else if (f < 280) {
 					// 180-deg reversal pivot!
 					s.moveY = -1.0f;
@@ -855,11 +832,10 @@ namespace OSF::Locomotion::Bench
 					s.camYaw = cam;
 					if (f == 360) s.forceSearch = true;
 				} else if (f < 480) {
-					// Crouch walk + corridor
+					// Crouch walk
 					s.moveY = 1.0f;
 					s.moveX = 0.35f;
 					s.crouch = true;
-					s.corridorWalls = true;
 					s.camYaw = cam;
 				} else if (f < 520) {
 					// Jump -> Fall loop
@@ -1005,7 +981,6 @@ namespace OSF::Locomotion::Bench
 			SimFrameInput runIn{};
 			runIn.moveY = 1.0f;
 			runIn.slopedTerrain = true;
-			runIn.corridorWalls = true;
 			runIn.spacesuit = true;
 			for (int i = 0; i < 40; ++i) sim.StepFrame(runIn, allOn, noStageCol);
 
@@ -1035,7 +1010,7 @@ namespace OSF::Locomotion::Bench
 					revIn.moveY = -revIn.moveY;
 					sim.StepFrame(revIn, allOn, noStageCol);
 				},
-				15, 180, 1.0, "frame", "reversal+search+multi-slot+IK+tuck");
+				15, 180, 1.0, "frame", "reversal+search+multi-slot+IK");
 		}
 
 		{
@@ -1148,7 +1123,6 @@ namespace OSF::Locomotion::Bench
 				{ "Rig Local Stamp (66 bones)",   without(&FeatureFlags::rigStamp) },
 				{ "OrientationWarper (SoA)",      without(&FeatureFlags::orientWarp) },
 				{ "GroundedBodyDynamics",         without(&FeatureFlags::groundedBodyDyn) },
-				{ "CorridorShoulderTuck",         without(&FeatureFlags::corridorTuck) },
 				{ "ArmClearance",                 without(&FeatureFlags::armClearance) },
 				{ "ContextualGaze (4 POIs)",      without(&FeatureFlags::contextualGaze) },
 				{ "OffsetRootBone (Rot+XY)",      without(&FeatureFlags::offsetRoot) },

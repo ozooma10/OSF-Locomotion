@@ -10,7 +10,6 @@
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/ContextualGaze.h"
-#include "Animation/CorridorShoulderTuck.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
@@ -73,7 +72,6 @@ namespace OSF::Locomotion::Bench
 		Animation::GroundedBodyChainIndices  groundedBodyChain{};
 		Animation::AerialBodyChainIndices    aerialChain{};
 		Animation::ArmClearanceChainIndices  armClearanceChain{};
-		Animation::CorridorTuckChainIndices  corridorTuckChain{};
 
 		// Representative clip indices discovered from the real databases
 		std::int32_t idxIdle = 0;
@@ -381,21 +379,6 @@ namespace OSF::Locomotion::Bench
 				.spine = upperBodyChain.spine,
 				.head = upperBodyChain.head,
 			};
-
-			corridorTuckChain = {
-				.com = upperBodyChain.com,
-				.spine = spineChain.spine,
-				.head = upperBodyChain.head,
-				.lClavicle = armClearanceChain.lClavicle,
-				.lBiceps = armClearanceChain.lBiceps,
-				.lForearm = armClearanceChain.lForearm,
-				.lWrist = findJ("l_wrist"),
-				.rClavicle = armClearanceChain.rClavicle,
-				.rBiceps = armClearanceChain.rBiceps,
-				.rForearm = armClearanceChain.rForearm,
-				.rWrist = findJ("r_wrist"),
-			};
-			for (int k = 0; k < 4; ++k) corridorTuckChain.chestBindW[k] = armClearanceChain.chestBindW[k];
 		}
 
 		void DiscoverClipIndices()

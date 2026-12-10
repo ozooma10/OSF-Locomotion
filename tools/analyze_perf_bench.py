@@ -243,7 +243,7 @@ def cmd_ingame(args: argparse.Namespace) -> int:
     ray_rows = groups.get("driver_ray", [])
     if ray_rows:
         ray_sum = sum(r["mean_per_frame_us"] for r in ray_rows)
-        print(f"\n  [Insight] Total Havok Raycasts (Foot + Corridor + Airborne): {ray_sum:.2f} us/frame")
+        print(f"\n  [Insight] Total Havok Raycasts (Foot + Airborne): {ray_sum:.2f} us/frame")
     npc_rows = [r for r in stages if r["name"] == "Hook_ModelNode_NonPlayerReject"]
     if npc_rows:
         npc = npc_rows[0]

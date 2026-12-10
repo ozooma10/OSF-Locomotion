@@ -7,7 +7,6 @@
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/ContextualGaze.h"
-#include "Animation/CorridorShoulderTuck.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
@@ -366,12 +365,12 @@ namespace OSF::Locomotion::Bench
 	}
 
 	// =========================================================================
-	// Suite 7: Secondary Motion (BodyDynamics, AerialDynamics, CorridorTuck, ContextualGaze)
+	// Suite 7: Secondary Motion (BodyDynamics, AerialDynamics, ContextualGaze)
 	// =========================================================================
 	void RunSuiteSecondaryMotion(BenchRunner& a_runner, const BenchFixture& a_fx)
 	{
 		if (!a_runner.ShouldRunSuite("secondary_motion")) return;
-		a_runner.BeginSuite("secondary_motion", "GroundedBodyDynamics, AerialBodyDynamics, CorridorShoulderTuck & ContextualGaze");
+		a_runner.BeginSuite("secondary_motion", "GroundedBodyDynamics, AerialBodyDynamics & ContextualGaze");
 
 		const float dt = 1.0f / 60.0f;
 		auto pose = a_fx.poseRunA;
@@ -432,37 +431,7 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.aerialChain.lThigh)].rot[3]);
 		}, 1.0, "frame", "freefall bank + leg trail");
 
-		// 3. CorridorShoulderTuckController
-		CorridorShoulderTuckController tuck;
-		const auto rays = CorridorShoulderTuckController::BuildWhiskerRays(
-			{ 0.0f, 0.0f, 0.0f }, 0.0f, false, a_fx.feelProfile.corridorTuck);
-		const CorridorRaySample hitTight{ true, 0.34f, { -1.0f, 0.0f, 0.0f } };
-		const CorridorRaySample hitRight{ true, 0.42f, { 1.0f, 0.0f, 0.0f } };
-		for (int i = 0; i < 6; ++i) {
-			tuck.IngestProbeSample(static_cast<double>(i) * 0.1, 0.0f, rays, hitTight, hitRight, true, a_fx.feelProfile.corridorTuck);
-		}
-		for (int i = 0; i < 20; ++i) {
-			(void)tuck.Update(dt, 2.5f, false, 1.0f, a_fx.feelProfile.corridorTuck);
-		}
-
-		a_runner.Measure("secondary_motion", "CorridorTuck::BuildRays+IngestSample", [&]() {
-			const auto r = CorridorShoulderTuckController::BuildWhiskerRays(
-				{ 1.0f, 2.0f, 0.0f }, 0.3f, false, a_fx.feelProfile.corridorTuck);
-			tuck.IngestProbeSample(10.0, 0.3f, r, hitTight, hitRight, true, a_fx.feelProfile.corridorTuck);
-			DoNotOptimize(r.left.endWorld.x);
-		}, 1.0, "probe", "12 Hz ray math (excl. Havok)");
-
-		a_runner.Measure("secondary_motion", "CorridorTuck::Update+Apply(DualWall)", [&]() {
-			pose = a_fx.poseRunA;
-			const auto st = tuck.Update(dt, 2.5f, false, 1.0f, a_fx.feelProfile.corridorTuck);
-			if (st.IsNonZero()) {
-				CorridorShoulderTuckController::ApplyToPose(
-					pose, a_fx.corridorTuckChain, st, true, false, a_fx.feelProfile.corridorTuck);
-			}
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.corridorTuckChain.lForearm)].rot[3]);
-		}, 1.0, "frame", "spine + both arms tucked");
-
-		// 4. ContextualGazeController
+		// 3. ContextualGazeController
 		ContextualGazeController gaze;
 		ContextualGazeController::Input gazeIn{};
 		gazeIn.enabled = true;

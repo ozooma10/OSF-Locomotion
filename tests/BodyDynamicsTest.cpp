@@ -241,18 +241,27 @@ namespace
 		EXPECT(airOut.blendAlpha < 0.01f);
 		EXPECT(!airOut.IsNonZero());
 
-		// 3. INI [Tuning] parsing for SlopePostureScale (and graceful ignore of removed legacy keys).
+		// 3. INI [Tuning] parsing for SlopePostureScale / PelvisDynamicsScale (and graceful ignore of removed legacy keys).
 		Config::FeelProfile prof{};
 		const std::string iniText = R"(
 [General]
 Preset = Responsive
+CorridorShoulderTuck = false
 [Tuning]
 ExertionBreathingScale = 0.0
 GravityPostureScale = 1.5
+ShoulderTuckScale = 1.6
 SlopePostureScale = 0.75
+PelvisDynamicsScale = 1.4
 )";
 		EXPECT(Config::ParseIniText(iniText, prof));
 		EXPECT(std::abs(prof.bodyDynamics.slopePostureScale - 0.75f) < 1e-5f);
+		EXPECT(std::abs(prof.pelvisDynamicsScale - 1.4f) < 1e-5f);
+
+		Config::FeelProfile profClamp{};
+		EXPECT(Config::ParseIniText("[Tuning]\nPelvisDynamicsScale = -1.0\nSlopePostureScale = 9.0\n", profClamp));
+		EXPECT(std::abs(profClamp.pelvisDynamicsScale - 0.0f) < 1e-5f);
+		EXPECT(std::abs(profClamp.bodyDynamics.slopePostureScale - 2.0f) < 1e-5f);
 
 		// Zeroing slopePostureScale produces exact zero output (no-op).
 		GroundedBodyDynamicsController zeroCtrl;

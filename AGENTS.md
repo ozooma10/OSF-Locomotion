@@ -47,7 +47,7 @@ The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomo
 - **CSV captures:** `<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\locomotion_<timestamp>.csv`
 - **In-game hotkeys:**
   - **`F6`** — Toggle the locomotion system (motion matching, foot-lock IK, built-in 360° movement, and reversal braking) ON / OFF together. If motion matching is on, F6 turns both off. If it is off, F6 turns both on (360° movement still follows its own setting). Works mid-recording for same-session A/B comparison.
-  - **`F7`** — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; includes `mm_active,mm_clip,mm_frame,mm_rate`, plus per-frame secondary-motion columns `gravity_g,land_impact_mps,pel_dyn_mm,toe_*_deg,posture_pitch_deg,slope_roll_deg,tuck_*,mm_micro`; summarize them per marker with `python tools/analyze_locomotion_run.py --secondary-only <csv>`).
+  - **`F7`** — Start / stop CSV recording (prints frame count, peak speed, pre-FK vs. post-compose error, and L/R planted-foot drift on stop; includes `mm_active,mm_clip,mm_frame,mm_rate`, plus per-frame secondary-motion columns `gravity_g,land_impact_mps,pel_dyn_mm,toe_*_deg,posture_pitch_deg,slope_roll_deg,mm_micro`; summarize them per marker with `python tools/analyze_locomotion_run.py --secondary-only <csv>`).
   - **`F8`** — Increment the `marker` column to tag corridor maneuvers live during a capture.
 
 ## Conventions

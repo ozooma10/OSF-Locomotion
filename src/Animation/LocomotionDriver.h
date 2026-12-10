@@ -83,12 +83,6 @@ namespace OSF::Locomotion::Animation
 		float toeBendDegR = 0.0f;
 		float posturePitchDeg = 0.0f;      // applied slope forward/downhill torso pitch
 		float slopeRollDeg = 0.0f;         // applied cross-slope torso roll
-		float tuckLeft = 0.0f;             // [0..1] applied corridor tuck intensity per side
-		float tuckRight = 0.0f;
-		float tuckProxLeft = 0.0f;         // [0..1] latest filtered wall proximity per side (pre-smoothing)
-		float tuckProxRight = 0.0f;
-		float tuckYawDeg = 0.0f;           // applied corridor torso yaw (+CW)
-		float tuckRollDeg = 0.0f;          // applied corridor torso roll
 		bool  isMicroStep = false;         // active clip is a 0.6 m precision micro-step
 	};
 

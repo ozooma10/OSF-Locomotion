@@ -70,13 +70,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
-			if (all || a_key == "locomotion.corridorTuck") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.corridorTuck", &v) == Status::Ok) {
-					rt.SetCorridorTuckEnabled(v);
-				}
-			}
-
 			if (all || a_key == "locomotion.contextualGaze") {
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.contextualGaze", &v) == Status::Ok) {

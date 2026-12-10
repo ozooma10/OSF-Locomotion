@@ -49,13 +49,6 @@
         "default": true
       },
       {
-        "key": "locomotion.corridorTuck",
-        "type": "bool",
-        "label": "Corridor shoulder tuck",
-        "hint": "Tucks the near shoulder and arm slightly when passing close to ship bulkheads, walls, and narrow doorways while holstered.",
-        "default": true
-      },
-      {
         "key": "locomotion.contextualGaze",
         "type": "bool",
         "label": "Contextual NPC gaze",

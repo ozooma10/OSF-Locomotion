@@ -11,7 +11,6 @@
 
 #include "BuildConfig.h"
 #include "Animation/BodyDynamics.h"
-#include "Animation/CorridorShoulderTuck.h"
 #include "Animation/PoseWarping.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/SmoothMover.h"
@@ -42,7 +41,6 @@ namespace OSF::Locomotion::Config
 		bool                                            enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
-		bool                                            enableCorridorTuck = true;
 		bool                                            enableContextualGaze = true;
 		float                                           walkSpeedMps = 1.70f;
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
@@ -52,7 +50,6 @@ namespace OSF::Locomotion::Config
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		Animation::GroundedBodyDynamicsController::Config bodyDynamics{};
-		Animation::CorridorShoulderTuckController::Config corridorTuck{};
 		float                                           pelvisDynamicsScale = 1.0f;
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
 		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
@@ -294,7 +291,6 @@ namespace OSF::Locomotion::Config
 		bool enableLoweredWeapon360 = true;
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
-		bool enableCorridorTuck = true;
 		bool enableContextualGaze = true;
 		float walkSpeedMps = 1.70f;
 		float armCarriageDeg = 0.0f;
@@ -359,11 +355,6 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						enableCombatLocomotion = b;
 					}
-				} else if (a_k == "corridorshouldertuck") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						enableCorridorTuck = b;
-					}
 				} else if (a_k == "contextualgaze") {
 					bool b = true;
 					if (detail::ParseBool(a_v, b)) {
@@ -408,7 +399,6 @@ namespace OSF::Locomotion::Config
 		prof.enableLoweredWeapon360 = enableLoweredWeapon360;
 		prof.enableMotionMatching = enableMotionMatching;
 		prof.enableCombatLocomotion = enableCombatLocomotion;
-		prof.enableCorridorTuck = enableCorridorTuck;
 		prof.enableContextualGaze = enableContextualGaze;
 		prof.walkSpeedMps = walkSpeedMps;
 		prof.armCarriageDeg = armCarriageDeg;
@@ -442,8 +432,6 @@ namespace OSF::Locomotion::Config
 				prof.bodyDynamics.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
 			} else if (a_k == "pelvisdynamicsscale") {
 				prof.pelvisDynamicsScale = std::clamp(f, 0.0f, 2.0f);
-			} else if (a_k == "shouldertuckscale") {
-				prof.corridorTuck.strengthScale = std::clamp(f, 0.0f, 2.0f);
 			}
 		});
 
@@ -562,13 +550,6 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetCorridorTuckEnabled(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.enableCorridorTuck = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
 		void SetContextualGazeEnabled(bool a_enabled)
 		{
 			std::scoped_lock l{ _lock };
@@ -590,12 +571,10 @@ namespace OSF::Locomotion::Config
 			const bool keepLoweredWeapon360 = _profile.enableLoweredWeapon360;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
-			const bool keepCorridorTuck = _profile.enableCorridorTuck;
 			const bool keepContextualGaze = _profile.enableContextualGaze;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
 			const auto  keepBodyDynamics = _profile.bodyDynamics;
-			const auto  keepCorridorTuckCfg = _profile.corridorTuck;
 			const float keepPelvisDynScale = _profile.pelvisDynamicsScale;
 
 			_profile = FeelProfile::MakePreset(a_preset);
@@ -603,12 +582,10 @@ namespace OSF::Locomotion::Config
 			_profile.enableLoweredWeapon360 = keepLoweredWeapon360;
 			_profile.enableMotionMatching = keepMM;
 			_profile.enableCombatLocomotion = keepCombat;
-			_profile.enableCorridorTuck = keepCorridorTuck;
 			_profile.enableContextualGaze = keepContextualGaze;
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.bodyDynamics = keepBodyDynamics;
-			_profile.corridorTuck = keepCorridorTuckCfg;
 			_profile.pelvisDynamicsScale = keepPelvisDynScale;
 			_profile.SyncTrajectoryFromMover();
 			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
