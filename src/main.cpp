@@ -6,6 +6,8 @@
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
+#include "Telemetry/ProfilerHost.h"
+#include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
 
 #include <Windows.h>
@@ -17,7 +19,8 @@
 namespace
 {
 	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
-	bool g_exactGameVersion = false;
+	bool        g_exactGameVersion = false;
+	std::string g_runtimeVersionStr;
 
 	std::string FormatVkName(std::int32_t a_vk)
 	{
@@ -77,8 +80,11 @@ namespace
 				feel.walkSpeedMps);
 
 			OSF::Locomotion::State::InterOp::Initialize();
+			OSF::Locomotion::Telemetry::ProfilerHost::GetSingleton().Initialize(
+				SFSE::GetPluginVersion().string(), g_runtimeVersionStr);
 			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
+				OSF::Locomotion::Telemetry::ProfilerHost::GetSingleton().OnWorldReset(a_reason);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(a_reason);
 #else
@@ -139,7 +145,9 @@ namespace
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
 			});
 			input.SetMarkerCallback(feelInit.markerVk, [](std::uint32_t a_marker) {
-				if (OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+				if (OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().IsRecording() ||
+				    OSF::Locomotion::Telemetry::RuntimeProfiler::GetSingleton().IsActive()) {
+					OSF_PERF_MARK("F8-marker-#" + std::to_string(a_marker));
 					REX::INFO("[Telemetry] Marker #{}", a_marker);
 					OSF::Locomotion::State::InterOp::ShowHudNotice("OSF Locomotion: Marker #" + std::to_string(a_marker));
 				}
@@ -170,16 +178,20 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	const auto runtime = a_sfse->RuntimeVersion();
 	const bool exactVersion = (runtime == kVerifiedGameVersion);
 	g_exactGameVersion = exactVersion;
+	g_runtimeVersionStr = runtime.string();
 	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::Input::InputObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
 	OSF::Locomotion::API::CharacterBus::GetSingleton().SetRawLayoutSupport(exactVersion);
 
+	const char* buildFlavorTag = OSF::Locomotion::Build::kDevTelemetry
+		? " [DEV]"
+		: (OSF::Locomotion::Build::kProfiling ? " [PROFILING]" : "");
 	REX::INFO("[Boot] {} v{}{} loading — verified for Starfield {}, running on {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
-		OSF::Locomotion::Build::kDevTelemetry ? " [DEV]" : "",
-		kVerifiedGameVersion.string(), runtime.string());
+		buildFlavorTag,
+		kVerifiedGameVersion.string(), g_runtimeVersionStr);
 	if (!exactVersion) {
 		REX::WARN("[Boot] Game version mismatch: raw-offset camera yaw & weapon-state reads disabled");
 	}

@@ -12,26 +12,67 @@ namespace
 {
 	using namespace OSF::Locomotion::Bench;
 
+	std::uint64_t MeasureMmdbCoreBytes(const OSF::Locomotion::Matching::MotionDatabase& a_db) noexcept
+	{
+		using namespace OSF::Locomotion::Matching;
+		std::uint64_t bytes = 0;
+		bytes += a_db.frames.size() * sizeof(MmdbFrame);
+		bytes += a_db.clips.size() * sizeof(ClipEntry);
+		bytes += a_db.frameClipIndex.size() * sizeof(std::uint16_t);
+		bytes += a_db.frameLocalIndex.size() * sizeof(std::uint16_t);
+		bytes += a_db.frameRemainingYawCcw.size() * sizeof(float);
+		bytes += a_db.frameRemainingStopDistM.size() * sizeof(float);
+		return bytes;
+	}
+
+	std::uint64_t MeasureMmdbSoaBytes(const OSF::Locomotion::Matching::MotionDatabase& a_db) noexcept
+	{
+		using namespace OSF::Locomotion::Matching;
+		std::uint64_t bytes = 0;
+		bytes += a_db.soaTrajBlocks.size() * sizeof(SoaTrajBlock4);
+		bytes += a_db.soaDirBlocks.size() * sizeof(SoaDirBlock4);
+		bytes += a_db.soaPoseBlocks.size() * sizeof(SoaPoseBlock4);
+		return bytes;
+	}
+
+	std::uint64_t MeasureClipLibraryOzzBytes(const OSF::Locomotion::Animation::ClipLibrary& a_lib) noexcept
+	{
+		std::uint64_t bytes = 0;
+		if (a_lib.skeleton) {
+			bytes += sizeof(ozz::animation::Skeleton);
+			bytes += static_cast<std::uint64_t>(a_lib.skeleton->num_soa_joints()) * sizeof(ozz::math::SoaTransform);
+			bytes += static_cast<std::uint64_t>(a_lib.skeleton->num_joints()) * (sizeof(std::int16_t) + sizeof(const char*));
+		}
+		for (const auto& anim : a_lib.animations) {
+			if (anim) bytes += anim->size();
+		}
+		bytes += a_lib.restPose.size() * sizeof(OSF::Locomotion::Animation::JointTrs);
+		return bytes;
+	}
+
 	void PrintUsage()
 	{
 		std::printf(
 			"OSF Locomotion — Comprehensive Performance Profiling Bench\n"
 			"Usage: osf-locomotion-perf-bench [options]\n\n"
 			"Options:\n"
-			"  --suite=<list>      Comma-separated suites to run (default: all)\n"
-			"                      Suites: startup, math_rig, matching, movement, sampling_blend,\n"
-			"                              pose_warping, secondary_motion, foot_ik, airborne_bus, pipeline_e2e\n"
-			"  --filter=<substr>   Case-insensitive substring filter on suite/name\n"
-			"  --quick             Fast pass (~5s, fewer batches)\n"
-			"  --full              Thorough pass (more samples + full 466-GLB startup bench)\n"
-			"  --include-startup   Include full 170+296 GLB bank load benchmarks in startup suite\n"
-			"  --budget-us=<num>   Frame budget in microseconds (default: 300.0 us = 0.30 ms)\n"
-			"  --json=<path>       Export structured JSON report\n"
-			"  --csv=<path>        Export flat CSV report\n"
-			"  --baseline=<json>   Compare live results inline against a saved JSON baseline\n"
-			"  --no-pin            Do not pin thread affinity to core 0\n"
-			"  --list              List all suites and benchmarks without running\n"
-			"  --help, -h          Show this help message\n");
+			"  --suite=<list>        Comma-separated suites to run (default: all)\n"
+			"                        Suites: startup, math_rig, matching, movement, sampling_blend,\n"
+			"                                pose_warping, secondary_motion, foot_ik, airborne_bus, pipeline_e2e\n"
+			"  --filter=<substr>     Case-insensitive substring filter on suite/name\n"
+			"  --quick               Fast pass (~5s, fewer batches)\n"
+			"  --full                Thorough pass (more samples + full 466-GLB startup bench)\n"
+			"  --include-startup     Include full 170+296 GLB bank load benchmarks in startup suite\n"
+			"  --budget-us=<num>     Frame budget in microseconds (default: 300.0 us = 0.30 ms)\n"
+			"  --label=<text>        Optional run label saved in report metadata\n"
+			"  --json=<path>         Export structured schema v2 JSON report\n"
+			"  --csv=<path>          Export flat CSV report\n"
+			"  --baseline=<json>     Compare live results inline against a saved JSON baseline\n"
+			"  --threshold=<pct>     Significance/regression threshold percent (default: 5.0)\n"
+			"  --fail-on-regression  Exit with non-zero code if any benchmark regresses vs --baseline\n"
+			"  --no-pin              Do not pin thread affinity to core 0\n"
+			"  --list                List all suites and benchmarks without running\n"
+			"  --help, -h            Show this help message\n");
 	}
 
 	bool ParseArgs(int argc, char** argv, BenchOptions& a_out)
@@ -48,6 +89,8 @@ namespace
 				a_out.full = true;
 			} else if (arg == "--include-startup") {
 				a_out.includeFullStartup = true;
+			} else if (arg == "--fail-on-regression") {
+				a_out.failOnRegression = true;
 			} else if (arg == "--list") {
 				a_out.listOnly = true;
 			} else if (arg == "--no-pin") {
@@ -66,6 +109,8 @@ namespace
 				}
 			} else if (arg.starts_with("--filter=")) {
 				a_out.filter = std::string(arg.substr(9));
+			} else if (arg.starts_with("--label=")) {
+				a_out.label = std::string(arg.substr(8));
 			} else if (arg.starts_with("--json=")) {
 				a_out.jsonOutPath = std::string(arg.substr(7));
 			} else if (arg.starts_with("--csv=")) {
@@ -75,6 +120,9 @@ namespace
 			} else if (arg.starts_with("--budget-us=")) {
 				const double b = std::atof(std::string(arg.substr(12)).c_str());
 				if (b > 1.0) a_out.budgetUs = b;
+			} else if (arg.starts_with("--threshold=")) {
+				const double t = std::atof(std::string(arg.substr(12)).c_str());
+				if (t > 0.0) a_out.regressionThresholdPct = t;
 			} else {
 				std::fprintf(stderr, "Unknown option: %.*s\n\n", static_cast<int>(arg.size()), arg.data());
 				PrintUsage();
@@ -105,7 +153,7 @@ int main(int argc, char** argv)
 
 	BenchFixture fx;
 	if (!opts.listOnly) {
-		std::printf("OSF Locomotion Performance Profiling Bench\n");
+		std::printf("OSF Locomotion Performance Profiling Bench (Schema v2 — Timing + Allocations + Memory)\n");
 		std::printf("Loading real assets (holstered.mmdb, combat.mmdb, GLB clips, .mmlp, .mmao)...\n");
 	}
 	if (!fx.Load(needsCombatClips)) {
@@ -126,6 +174,10 @@ int main(int argc, char** argv)
 #endif
 	meta.cpuBrand = DetectCpuBrand();
 	meta.qpcFreqMHz = detail::QpcFreqHz() * 1e-6;
+	meta.timestampUtc = detail::UtcNowIso();
+	meta.label = opts.label;
+	meta.gitCommit = detail::RunShortCommand("git rev-parse --short HEAD 2>NUL");
+	meta.gitDirty = !detail::RunShortCommand("git status --porcelain 2>NUL").empty();
 	meta.holsteredClips = static_cast<std::uint32_t>(fx.holsteredDb.clips.size());
 	meta.holsteredFrames = static_cast<std::uint32_t>(fx.holsteredDb.frames.size());
 	meta.combatClips = static_cast<std::uint32_t>(fx.combatDb.clips.size());
@@ -133,21 +185,42 @@ int main(int argc, char** argv)
 	meta.skeletonJoints = static_cast<std::uint32_t>(fx.numJoints);
 	meta.drivenBones = static_cast<std::uint32_t>(fx.drivenOzzIndices.size());
 
+	meta.memory.holsteredMmdbBytes = MeasureMmdbCoreBytes(fx.holsteredDb);
+	meta.memory.holsteredSoaIndexBytes = MeasureMmdbSoaBytes(fx.holsteredDb);
+	meta.memory.holsteredOzzBytes = MeasureClipLibraryOzzBytes(fx.holsteredClips);
+	meta.memory.combatMmdbBytes = MeasureMmdbCoreBytes(fx.combatDb);
+	meta.memory.combatSoaIndexBytes = MeasureMmdbSoaBytes(fx.combatDb);
+	meta.memory.combatOzzBytes = MeasureClipLibraryOzzBytes(fx.combatClips);
+	PopulateProcessMemory(meta.memory);
+
 	if (!opts.listOnly) {
-		std::printf("  Build    : %s | %s\n", meta.buildConfig.c_str(), meta.compiler.c_str());
+		constexpr double kInvMb = 1.0 / (1024.0 * 1024.0);
+		std::printf("  Build    : %s | %s | Git %s%s | AllocHooks=%s\n",
+			meta.buildConfig.c_str(), meta.compiler.c_str(),
+			meta.gitCommit.empty() ? "?" : meta.gitCommit.c_str(),
+			meta.gitDirty ? " (dirty)" : "",
+			meta.allocHooksEnabled ? "ON" : "OFF");
 		std::printf("  CPU      : %s (QPC %.2f MHz)\n", meta.cpuBrand.c_str(), meta.qpcFreqMHz);
-		std::printf("  Assets   : Holstered %u clips / %u frames (mmdb %.1f ms, glbs %.1f ms)\n",
-			meta.holsteredClips, meta.holsteredFrames, fx.holsteredMmdbLoadMs, fx.holsteredClipsLoadMs);
-		std::printf("             Combat    %u clips / %u frames (mmdb %.1f ms, glbs %.1f ms)\n",
-			meta.combatClips, meta.combatFrames, fx.combatMmdbLoadMs, fx.combatClipsLoadMs);
+		std::printf("  Assets   : Holstered %u clips / %u frames (mmdb %.1f ms, glbs %.1f ms | %.2f MB mmdb+idx, %.2f MB ozz)\n",
+			meta.holsteredClips, meta.holsteredFrames, fx.holsteredMmdbLoadMs, fx.holsteredClipsLoadMs,
+			static_cast<double>(meta.memory.holsteredMmdbBytes + meta.memory.holsteredSoaIndexBytes) * kInvMb,
+			static_cast<double>(meta.memory.holsteredOzzBytes) * kInvMb);
+		std::printf("             Combat    %u clips / %u frames (mmdb %.1f ms, glbs %.1f ms | %.2f MB mmdb+idx, %.2f MB ozz)\n",
+			meta.combatClips, meta.combatFrames, fx.combatMmdbLoadMs, fx.combatClipsLoadMs,
+			static_cast<double>(meta.memory.combatMmdbBytes + meta.memory.combatSoaIndexBytes) * kInvMb,
+			static_cast<double>(meta.memory.combatOzzBytes) * kInvMb);
+		std::printf("  Memory   : WorkingSet %.1f MB (Peak %.1f MB) | Private %.1f MB\n",
+			meta.memory.workingSetMb, meta.memory.peakWorkingSetMb, meta.memory.privateBytesMb);
 		std::printf("  Skeleton : %u ozz joints, %u driven bones (%zu lower+waist, %zu upper), Leans=%s, AimOffset=%s\n",
 			meta.skeletonJoints, meta.drivenBones,
 			fx.lowerAndWaistOzzIndices.size(), fx.upperOnlyOzzIndices.size(),
 			fx.leanLib.IsReady() ? "ready" : "missing",
 			fx.aimOffsetLib.IsReady() ? "ready" : "missing");
-		std::printf("  Budget   : %.0f us/frame (%.2f ms) | Mode: %s\n",
+		std::printf("  Budget   : %.0f us/frame (%.2f ms) | Mode: %s%s%s\n",
 			runner.Options().budgetUs, runner.Options().budgetUs / 1000.0,
-			opts.quick ? "quick" : (opts.full ? "full" : "standard"));
+			opts.quick ? "quick" : (opts.full ? "full" : "standard"),
+			meta.label.empty() ? "" : " | Label: ",
+			meta.label.empty() ? "" : meta.label.c_str());
 #ifndef NDEBUG
 		std::printf("\n  [WARNING] Running in DEBUG mode! Switch to `xmake f -m releasedbg` for accurate timings.\n");
 #endif
@@ -164,6 +237,7 @@ int main(int argc, char** argv)
 	RunSuiteAirborneAndBus(runner, fx);
 	RunSuitePipelineE2E(runner, fx);
 
+	PopulateProcessMemory(meta.memory);
 	runner.PrintSummaryLeaderboard(15);
 
 	if (!opts.jsonOutPath.empty() && !opts.listOnly) {
@@ -181,6 +255,12 @@ int main(int argc, char** argv)
 			std::fprintf(stderr, "[Export] ERROR: Failed to write CSV report -> %s\n", opts.csvOutPath.c_str());
 			return 2;
 		}
+	}
+
+	if (opts.failOnRegression && runner.HasRegressions()) {
+		std::fprintf(stderr, "\n[Gate] FAIL: %zu regression(s) exceeded +/-%.1f%% threshold vs baseline.\n",
+			runner.RegressionCount(), opts.regressionThresholdPct);
+		return 3;
 	}
 
 	return 0;

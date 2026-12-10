@@ -1,8 +1,11 @@
 #pragma once
 
 // Engine-free high-resolution statistical micro/macro benchmark harness for OSF Locomotion.
-// Uses Windows QPC + RDTSC with compiler barriers, adaptive batching, percentile reporting,
-// frame-budget accounting, inline baseline diffing, and JSON/CSV export.
+// Uses Windows QPC + RDTSC with compiler barriers, adaptive batching, exact per-op heap
+// allocation counting, percentile reporting, frame-budget accounting, memory footprint
+// telemetry, inline baseline diffing + regression gating, and schema v2 JSON/CSV export.
+
+#include "Telemetry/AllocationHooks.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -11,13 +14,17 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
+#include <Psapi.h>
 #include <intrin.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -56,6 +63,20 @@ namespace OSF::Locomotion::Bench
 			return __rdtsc();
 		}
 
+		inline std::string UtcNowIso()
+		{
+			const auto now = std::chrono::system_clock::now();
+			const auto secs = std::chrono::time_point_cast<std::chrono::seconds>(now);
+			const std::time_t tt = std::chrono::system_clock::to_time_t(secs);
+			std::tm utc{};
+			gmtime_s(&utc, &tt);
+			char buf[32]{};
+			std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
+				utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+				utc.tm_hour, utc.tm_min, utc.tm_sec);
+			return buf;
+		}
+
 		inline std::string ToLower(std::string_view a_s)
 		{
 			std::string out(a_s);
@@ -92,6 +113,22 @@ namespace OSF::Locomotion::Bench
 			const double frac = idx - static_cast<double>(lo);
 			return a_sorted[lo] + (a_sorted[hi] - a_sorted[lo]) * frac;
 		}
+
+		inline std::string RunShortCommand(const char* a_cmd)
+		{
+			std::string out;
+			FILE* pipe = _popen(a_cmd, "r");
+			if (!pipe) return out;
+			char buf[256]{};
+			while (std::fgets(buf, sizeof(buf), pipe)) {
+				out += buf;
+			}
+			_pclose(pipe);
+			while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ' || out.back() == '\t')) {
+				out.pop_back();
+			}
+			return out;
+		}
 	}
 
 	// Prevents MSVC from optimizing away computed values or hoisting pure calls out of loops.
@@ -116,6 +153,8 @@ namespace OSF::Locomotion::Bench
 		double                   minBatchUs = 250.0;      // Target duration per sample batch for microbenchmarks
 		std::size_t              warmupBatches = 4;
 		std::size_t              measuredBatches = 41;
+		double                   regressionThresholdPct = 5.0;
+		bool                     failOnRegression = false;
 		bool                     quick = false;
 		bool                     full = false;
 		bool                     includeFullStartup = false;
@@ -123,6 +162,7 @@ namespace OSF::Locomotion::Bench
 		bool                     pinCore = true;
 		std::vector<std::string> suites;
 		std::string              filter;
+		std::string              label;
 		std::string              jsonOutPath;
 		std::string              csvOutPath;
 		std::string              baselineJsonPath;
@@ -161,6 +201,10 @@ namespace OSF::Locomotion::Bench
 		double        maxUs = 0.0;
 		double        stddevUs = 0.0;
 		double        cyclesPerOp = 0.0;
+		double        allocsPerOp = 0.0;
+		double        allocBytesPerOp = 0.0;
+		std::uint64_t totalAllocs = 0;
+		std::uint64_t totalAllocBytes = 0;
 		bool          isStartup = false;
 
 		[[nodiscard]] std::string Id() const { return suite + "/" + name; }
@@ -180,6 +224,10 @@ namespace OSF::Locomotion::Bench
 		double        p99CallUs = 0.0;
 		double        maxCallUs = 0.0;
 		double        pctOfTotal = 0.0;
+		std::uint64_t totalAllocs = 0;
+		std::uint64_t totalAllocBytes = 0;
+		double        allocsPerFrame = 0.0;
+		double        allocBytesPerFrame = 0.0;
 	};
 
 	struct AblationEntry
@@ -190,26 +238,48 @@ namespace OSF::Locomotion::Bench
 		double      p99FrameUs = 0.0;
 		double      deltaUs = 0.0;      // baseline - withoutFeature (positive = cost of this feature)
 		double      deltaPct = 0.0;
+		double      allocsPerFrame = 0.0;
+		double      allocBytesPerFrame = 0.0;
 	};
 
 	struct BaselinePoint
 	{
 		double p50Us = 0.0;
 		double p99Us = 0.0;
+		double allocsPerOp = 0.0;
+	};
+
+	struct MemoryFootprint
+	{
+		std::uint64_t holsteredMmdbBytes = 0;
+		std::uint64_t holsteredSoaIndexBytes = 0;
+		std::uint64_t holsteredOzzBytes = 0;
+		std::uint64_t combatMmdbBytes = 0;
+		std::uint64_t combatSoaIndexBytes = 0;
+		std::uint64_t combatOzzBytes = 0;
+		double        workingSetMb = 0.0;
+		double        peakWorkingSetMb = 0.0;
+		double        privateBytesMb = 0.0;
 	};
 
 	struct BenchMetadata
 	{
-		std::string   buildConfig = "unknown";
-		std::string   compiler = "unknown";
-		std::string   cpuBrand = "unknown";
-		double        qpcFreqMHz = 0.0;
-		std::uint32_t holsteredClips = 0;
-		std::uint32_t holsteredFrames = 0;
-		std::uint32_t combatClips = 0;
-		std::uint32_t combatFrames = 0;
-		std::uint32_t skeletonJoints = 0;
-		std::uint32_t drivenBones = 0;
+		std::string     buildConfig = "unknown";
+		std::string     compiler = "unknown";
+		std::string     cpuBrand = "unknown";
+		std::string     gitCommit;
+		bool            gitDirty = false;
+		std::string     timestampUtc;
+		std::string     label;
+		bool            allocHooksEnabled = Build::kProfilingAllocHooks;
+		double          qpcFreqMHz = 0.0;
+		std::uint32_t   holsteredClips = 0;
+		std::uint32_t   holsteredFrames = 0;
+		std::uint32_t   combatClips = 0;
+		std::uint32_t   combatFrames = 0;
+		std::uint32_t   skeletonJoints = 0;
+		std::uint32_t   drivenBones = 0;
+		MemoryFootprint memory{};
 	};
 
 	inline std::string DetectCpuBrand()
@@ -232,10 +302,23 @@ namespace OSF::Locomotion::Bench
 		return s;
 	}
 
-	inline bool LoadBaselineJson(
-		const std::filesystem::path&                      a_path,
-		std::unordered_map<std::string, BaselinePoint>&   a_out)
+	inline void PopulateProcessMemory(MemoryFootprint& a_mem) noexcept
 	{
+		PROCESS_MEMORY_COUNTERS_EX pmc{};
+		pmc.cb = sizeof(pmc);
+		if (::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+			constexpr double kInvMb = 1.0 / (1024.0 * 1024.0);
+			a_mem.workingSetMb = static_cast<double>(pmc.WorkingSetSize) * kInvMb;
+			a_mem.peakWorkingSetMb = static_cast<double>(pmc.PeakWorkingSetSize) * kInvMb;
+			a_mem.privateBytesMb = static_cast<double>(pmc.PrivateUsage) * kInvMb;
+		}
+	}
+
+	inline bool LoadBaselineJson(
+		const std::filesystem::path&                    a_path,
+		std::unordered_map<std::string, BaselinePoint>& a_out)
+	{
+		Telemetry::ScopedAllocIgnore ignoreAlloc{};
 		std::ifstream in(a_path);
 		if (!in) return false;
 		std::ostringstream ss;
@@ -243,7 +326,7 @@ namespace OSF::Locomotion::Bench
 		const std::string text = ss.str();
 
 		// Lightweight scan of benchmark result objects in our own JSON schema:
-		// looks for `"id": "..."` followed within the same object by `"p50_us": <num>` and `"p99_us": <num>`.
+		// looks for `"id": "..."` followed within the same object by `"p50_us"`, `"p99_us"`, `"allocs_per_op"`.
 		std::size_t pos = 0;
 		while ((pos = text.find("\"id\":", pos)) != std::string::npos) {
 			const auto q1 = text.find('"', pos + 5);
@@ -269,6 +352,7 @@ namespace OSF::Locomotion::Bench
 			BaselinePoint bp{};
 			if (extractDouble("\"p50_us\"", bp.p50Us)) {
 				(void)extractDouble("\"p99_us\"", bp.p99Us);
+				(void)extractDouble("\"allocs_per_op\"", bp.allocsPerOp);
 				a_out[id] = bp;
 			}
 			pos = objEnd + 1;
@@ -291,6 +375,8 @@ namespace OSF::Locomotion::Bench
 		[[nodiscard]] const BenchOptions& Options() const noexcept { return _opts; }
 		[[nodiscard]] BenchMetadata& Metadata() noexcept { return _meta; }
 		[[nodiscard]] const BenchMetadata& Metadata() const noexcept { return _meta; }
+		[[nodiscard]] std::size_t RegressionCount() const noexcept { return _regressions.size(); }
+		[[nodiscard]] bool HasRegressions() const noexcept { return !_regressions.empty(); }
 
 		[[nodiscard]] bool ShouldRunSuite(std::string_view a_suite) const
 		{
@@ -319,22 +405,22 @@ namespace OSF::Locomotion::Bench
 					static_cast<int>(a_title.size()), a_title.data());
 				return;
 			}
-			std::printf("\n================================================================================================================\n");
+			std::printf("\n========================================================================================================================\n");
 			std::printf("  SUITE: %.*s  (%.*s)\n",
 				static_cast<int>(a_suite.size()), a_suite.data(),
 				static_cast<int>(a_title.size()), a_title.data());
-			std::printf("================================================================================================================\n");
+			std::printf("========================================================================================================================\n");
 			if (_hasBaseline) {
-				std::printf("  %-48s %9s %9s %9s %9s %8s %11s  %s\n",
-					"Benchmark", "p50 (us)", "mean (us)", "p95 (us)", "p99 (us)", "Budget%", "vs Base", "Notes");
+				std::printf("  %-46s %9s %9s %9s %9s %8s %8s %11s  %s\n",
+					"Benchmark", "p50 (us)", "mean (us)", "p95 (us)", "p99 (us)", "Alloc/op", "Budget%", "vs Base", "Notes");
 			} else {
-				std::printf("  %-48s %9s %9s %9s %9s %9s %8s  %s\n",
-					"Benchmark", "p50 (us)", "mean (us)", "p95 (us)", "p99 (us)", "max (us)", "Budget%", "Notes");
+				std::printf("  %-46s %9s %9s %9s %9s %9s %8s %8s  %s\n",
+					"Benchmark", "p50 (us)", "mean (us)", "p95 (us)", "p99 (us)", "max (us)", "Alloc/op", "Budget%", "Notes");
 			}
-			std::printf("  --------------------------------------------------------------------------------------------------------------\n");
+			std::printf("  ----------------------------------------------------------------------------------------------------------------------\n");
 		}
 
-		// Adaptive batched timing for sub-microsecond to multi-hundred-microsecond kernels.
+		// Adaptive batched timing + exact per-op heap allocation measurement.
 		template <typename Fn>
 		void Measure(
 			std::string_view a_suite,
@@ -389,13 +475,16 @@ namespace OSF::Locomotion::Bench
 				}
 			}
 
-			// 3. Measured batches.
+			// 3. Measured batches (pre-reserve outside alloc window so harness allocs are never counted).
 			std::vector<double> perOpUs;
 			perOpUs.reserve(_opts.measuredBatches);
 			double totalCycles = 0.0;
+			std::uint64_t totalAllocs = 0;
+			std::uint64_t totalAllocBytes = 0;
 			const double invBatch = 1.0 / static_cast<double>(batchIters);
 
 			for (std::size_t s = 0; s < _opts.measuredBatches; ++s) {
+				const auto a0 = Telemetry::CurrentThreadAllocs();
 				const auto t0 = detail::NowQpc();
 				const auto c0 = detail::NowRdtsc();
 				for (std::uint32_t i = 0; i < batchIters; ++i) {
@@ -403,13 +492,18 @@ namespace OSF::Locomotion::Bench
 				}
 				const auto c1 = detail::NowRdtsc();
 				const auto t1 = detail::NowQpc();
+				const auto a1 = Telemetry::CurrentThreadAllocs();
+
 				perOpUs.push_back(static_cast<double>(t1 - t0) * usPerTick * invBatch);
 				totalCycles += static_cast<double>(c1 - c0) * invBatch;
+				totalAllocs += (a1.allocs >= a0.allocs) ? (a1.allocs - a0.allocs) : 0u;
+				totalAllocBytes += (a1.bytes >= a0.bytes) ? (a1.bytes - a0.bytes) : 0u;
 			}
 
 			RecordAndPrint(
 				a_suite, a_name, a_detail, a_unitLabel, a_workUnits,
-				perOpUs, batchIters, totalCycles / static_cast<double>(perOpUs.size()), a_isStartup);
+				perOpUs, batchIters, totalCycles / static_cast<double>(perOpUs.size()),
+				totalAllocs, totalAllocBytes, a_isStartup);
 		}
 
 		// Direct per-call timing (batchIters == 1) for macro operations, full frames, and startup loads
@@ -447,20 +541,28 @@ namespace OSF::Locomotion::Bench
 			std::vector<double> samplesUs;
 			samplesUs.reserve(meas);
 			double totalCycles = 0.0;
+			std::uint64_t totalAllocs = 0;
+			std::uint64_t totalAllocBytes = 0;
 
 			for (std::size_t s = 0; s < meas; ++s) {
+				const auto a0 = Telemetry::CurrentThreadAllocs();
 				const auto t0 = detail::NowQpc();
 				const auto c0 = detail::NowRdtsc();
 				a_fn();
 				const auto c1 = detail::NowRdtsc();
 				const auto t1 = detail::NowQpc();
+				const auto a1 = Telemetry::CurrentThreadAllocs();
+
 				samplesUs.push_back(static_cast<double>(t1 - t0) * usPerTick);
 				totalCycles += static_cast<double>(c1 - c0);
+				totalAllocs += (a1.allocs >= a0.allocs) ? (a1.allocs - a0.allocs) : 0u;
+				totalAllocBytes += (a1.bytes >= a0.bytes) ? (a1.bytes - a0.bytes) : 0u;
 			}
 
 			RecordAndPrint(
 				a_suite, a_name, a_detail, a_unitLabel, a_workUnits,
-				samplesUs, 1u, totalCycles / static_cast<double>(samplesUs.size()), a_isStartup);
+				samplesUs, 1u, totalCycles / static_cast<double>(samplesUs.size()),
+				totalAllocs, totalAllocBytes, a_isStartup);
 		}
 
 		void AddPipelineStages(std::vector<PipelineStageSummary> a_stages)
@@ -482,32 +584,60 @@ namespace OSF::Locomotion::Bench
 			if (_opts.listOnly || _results.empty()) return;
 
 			std::vector<const BenchResult*> perFrame;
+			std::vector<const BenchResult*> allocating;
 			for (const auto& r : _results) {
-				if (!r.isStartup) perFrame.push_back(&r);
+				if (!r.isStartup) {
+					perFrame.push_back(&r);
+					if (r.allocsPerOp > 0.005) {
+						allocating.push_back(&r);
+					}
+				}
 			}
 			std::sort(perFrame.begin(), perFrame.end(), [](const BenchResult* a, const BenchResult* b) {
 				return a->p50Us > b->p50Us;
 			});
 
-			std::printf("\n================================================================================================================\n");
-			std::printf("  TOP %zu PER-FRAME HOTSPOTS (by p50 latency, budget = %.0f us = 0.30 ms)\n",
-				std::min(a_topN, perFrame.size()), _opts.budgetUs);
-			std::printf("================================================================================================================\n");
-			std::printf("  %-4s %-56s %10s %10s %10s %9s  %s\n",
-				"#", "Suite / Benchmark", "p50 (us)", "p95 (us)", "p99 (us)", "Budget%", "Status");
-			std::printf("  ------------------------------------------------------------------------------------------------------------------\n");
+			std::printf("\n========================================================================================================================\n");
+			std::printf("  TOP %zu PER-FRAME HOTSPOTS (by p50 latency, budget = %.0f us = %.2f ms)\n",
+				std::min(a_topN, perFrame.size()), _opts.budgetUs, _opts.budgetUs / 1000.0);
+			std::printf("========================================================================================================================\n");
+			std::printf("  %-4s %-52s %10s %10s %10s %9s %8s  %s\n",
+				"#", "Suite / Benchmark", "p50 (us)", "p95 (us)", "p99 (us)", "Alloc/op", "Budget%", "Status");
+			std::printf("  ----------------------------------------------------------------------------------------------------------------------\n");
 			const std::size_t n = std::min(a_topN, perFrame.size());
 			for (std::size_t i = 0; i < n; ++i) {
 				const auto* r = perFrame[i];
 				const double pct = (r->p50Us / _opts.budgetUs) * 100.0;
 				const char* status = pct >= 35.0 ? "HOT" : (pct >= 15.0 ? "WARN" : "OK");
-				std::printf("  %-4zu %-56s %10.3f %10.3f %10.3f %8.1f%%  %s\n",
-					i + 1, r->Id().c_str(), r->p50Us, r->p95Us, r->p99Us, pct, status);
+				std::printf("  %-4zu %-52s %10.3f %10.3f %10.3f %9.2f %7.1f%%  %s\n",
+					i + 1, r->Id().c_str(), r->p50Us, r->p95Us, r->p99Us, r->allocsPerOp, pct, status);
+			}
+
+			if (!allocating.empty()) {
+				std::sort(allocating.begin(), allocating.end(), [](const BenchResult* a, const BenchResult* b) {
+					return a->allocsPerOp > b->allocsPerOp;
+				});
+				std::printf("\n  [AllocAudit] %zu per-frame benchmark(s) performed heap allocations:\n", allocating.size());
+				for (const auto* r : allocating) {
+					std::printf("    ! %-52s  %.2f allocs/op  (%.0f B/op)\n",
+						r->Id().c_str(), r->allocsPerOp, r->allocBytesPerOp);
+				}
+			} else if (_meta.allocHooksEnabled) {
+				std::printf("\n  [AllocAudit] CLEAN — 0 heap allocations across all %zu per-frame benchmarks!\n", perFrame.size());
+			}
+
+			if (_hasBaseline) {
+				std::printf("\n  [BaselineDiff] Faster (>=%.1f%%): %zu | Slower/Regressed: %zu | Unchanged: %zu\n",
+					_opts.regressionThresholdPct, _fasterCount, _regressions.size(), _sameCount);
+				for (const auto& reg : _regressions) {
+					std::printf("    ! REGRESSION: %s\n", reg.c_str());
+				}
 			}
 		}
 
 		bool WriteJson(const std::filesystem::path& a_path) const
 		{
+			Telemetry::ScopedAllocIgnore ignoreAlloc{};
 			if (a_path.has_parent_path()) {
 				std::error_code ec;
 				std::filesystem::create_directories(a_path.parent_path(), ec);
@@ -516,19 +646,36 @@ namespace OSF::Locomotion::Bench
 			if (!out) return false;
 
 			out << "{\n";
-			out << "  \"schema_version\": 1,\n";
+			out << "  \"schema_version\": 2,\n";
+			out << "  \"kind\": \"offline_perf_bench\",\n";
 			out << "  \"budget_us\": " << std::fixed << std::setprecision(2) << _opts.budgetUs << ",\n";
 			out << "  \"metadata\": {\n";
 			out << "    \"build_config\": \"" << detail::EscapeJson(_meta.buildConfig) << "\",\n";
 			out << "    \"compiler\": \"" << detail::EscapeJson(_meta.compiler) << "\",\n";
 			out << "    \"cpu_brand\": \"" << detail::EscapeJson(_meta.cpuBrand) << "\",\n";
+			out << "    \"git_commit\": \"" << detail::EscapeJson(_meta.gitCommit) << "\",\n";
+			out << "    \"git_dirty\": " << (_meta.gitDirty ? "true" : "false") << ",\n";
+			out << "    \"timestamp_utc\": \"" << detail::EscapeJson(_meta.timestampUtc) << "\",\n";
+			out << "    \"label\": \"" << detail::EscapeJson(_meta.label) << "\",\n";
+			out << "    \"alloc_hooks\": " << (_meta.allocHooksEnabled ? "true" : "false") << ",\n";
 			out << "    \"qpc_freq_mhz\": " << std::setprecision(3) << _meta.qpcFreqMHz << ",\n";
 			out << "    \"holstered_clips\": " << _meta.holsteredClips << ",\n";
 			out << "    \"holstered_frames\": " << _meta.holsteredFrames << ",\n";
 			out << "    \"combat_clips\": " << _meta.combatClips << ",\n";
 			out << "    \"combat_frames\": " << _meta.combatFrames << ",\n";
 			out << "    \"skeleton_joints\": " << _meta.skeletonJoints << ",\n";
-			out << "    \"driven_bones\": " << _meta.drivenBones << "\n";
+			out << "    \"driven_bones\": " << _meta.drivenBones << ",\n";
+			out << "    \"memory\": {\n";
+			out << "      \"holstered_mmdb_bytes\": " << _meta.memory.holsteredMmdbBytes << ",\n";
+			out << "      \"holstered_soa_index_bytes\": " << _meta.memory.holsteredSoaIndexBytes << ",\n";
+			out << "      \"holstered_ozz_bytes\": " << _meta.memory.holsteredOzzBytes << ",\n";
+			out << "      \"combat_mmdb_bytes\": " << _meta.memory.combatMmdbBytes << ",\n";
+			out << "      \"combat_soa_index_bytes\": " << _meta.memory.combatSoaIndexBytes << ",\n";
+			out << "      \"combat_ozz_bytes\": " << _meta.memory.combatOzzBytes << ",\n";
+			out << "      \"working_set_mb\": " << std::setprecision(2) << _meta.memory.workingSetMb << ",\n";
+			out << "      \"peak_working_set_mb\": " << _meta.memory.peakWorkingSetMb << ",\n";
+			out << "      \"private_bytes_mb\": " << _meta.memory.privateBytesMb << "\n";
+			out << "    }\n";
 			out << "  },\n";
 
 			out << "  \"benchmarks\": [\n";
@@ -556,7 +703,11 @@ namespace OSF::Locomotion::Bench
 				    << "\"max_us\": " << r.maxUs << ", "
 				    << "\"stddev_us\": " << r.stddevUs << ", "
 				    << "\"cycles_per_op\": " << std::setprecision(1) << r.cyclesPerOp << ", "
-				    << "\"ops_per_sec\": " << opsPerSec << ", "
+				    << "\"allocs_per_op\": " << std::setprecision(4) << r.allocsPerOp << ", "
+				    << "\"alloc_bytes_per_op\": " << std::setprecision(2) << r.allocBytesPerOp << ", "
+				    << "\"total_allocs\": " << r.totalAllocs << ", "
+				    << "\"total_alloc_bytes\": " << r.totalAllocBytes << ", "
+				    << "\"ops_per_sec\": " << std::setprecision(1) << opsPerSec << ", "
 				    << "\"ns_per_unit\": " << std::setprecision(3) << nsPerUnit << ", "
 				    << "\"budget_pct\": " << std::setprecision(2) << budgetPct << ", "
 				    << "\"detail\": \"" << detail::EscapeJson(r.detail) << "\""
@@ -579,7 +730,11 @@ namespace OSF::Locomotion::Bench
 				    << "\"p95_call_us\": " << s.p95CallUs << ", "
 				    << "\"p99_call_us\": " << s.p99CallUs << ", "
 				    << "\"max_call_us\": " << s.maxCallUs << ", "
-				    << "\"pct_of_total\": " << std::setprecision(2) << s.pctOfTotal
+				    << "\"pct_of_total\": " << std::setprecision(2) << s.pctOfTotal << ", "
+				    << "\"total_allocs\": " << s.totalAllocs << ", "
+				    << "\"total_alloc_bytes\": " << s.totalAllocBytes << ", "
+				    << "\"allocs_per_frame\": " << std::setprecision(4) << s.allocsPerFrame << ", "
+				    << "\"alloc_bytes_per_frame\": " << std::setprecision(2) << s.allocBytesPerFrame
 				    << "}" << (i + 1 < _pipelineStages.size() ? "," : "") << "\n";
 			}
 			out << "  ],\n";
@@ -593,7 +748,9 @@ namespace OSF::Locomotion::Bench
 				    << "\"p95_frame_us\": " << a.p95FrameUs << ", "
 				    << "\"p99_frame_us\": " << a.p99FrameUs << ", "
 				    << "\"delta_us\": " << a.deltaUs << ", "
-				    << "\"delta_pct\": " << std::setprecision(2) << a.deltaPct
+				    << "\"delta_pct\": " << std::setprecision(2) << a.deltaPct << ", "
+				    << "\"allocs_per_frame\": " << std::setprecision(4) << a.allocsPerFrame << ", "
+				    << "\"alloc_bytes_per_frame\": " << std::setprecision(2) << a.allocBytesPerFrame
 				    << "}" << (i + 1 < _ablation.size() ? "," : "") << "\n";
 			}
 			out << "  ]\n";
@@ -603,6 +760,7 @@ namespace OSF::Locomotion::Bench
 
 		bool WriteCsv(const std::filesystem::path& a_path) const
 		{
+			Telemetry::ScopedAllocIgnore ignoreAlloc{};
 			if (a_path.has_parent_path()) {
 				std::error_code ec;
 				std::filesystem::create_directories(a_path.parent_path(), ec);
@@ -610,7 +768,8 @@ namespace OSF::Locomotion::Bench
 			std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
 			if (!out) return false;
 			out << "suite,name,is_startup,samples,batch_iters,work_units,unit_label,"
-			       "min_us,p50_us,mean_us,p90_us,p95_us,p99_us,max_us,stddev_us,cycles_per_op,budget_pct,detail\n";
+			       "min_us,p50_us,mean_us,p90_us,p95_us,p99_us,max_us,stddev_us,cycles_per_op,"
+			       "allocs_per_op,alloc_bytes_per_op,budget_pct,detail\n";
 			for (const auto& r : _results) {
 				const double budgetPct = r.isStartup ? 0.0 : ((r.p50Us / _opts.budgetUs) * 100.0);
 				out << r.suite << ',' << r.name << ',' << (r.isStartup ? 1 : 0) << ','
@@ -621,7 +780,9 @@ namespace OSF::Locomotion::Bench
 				    << r.p90Us << ',' << r.p95Us << ',' << r.p99Us << ','
 				    << r.maxUs << ',' << r.stddevUs << ','
 				    << std::setprecision(1) << r.cyclesPerOp << ','
-				    << std::setprecision(2) << budgetPct << ",\"" << r.detail << "\"\n";
+				    << std::setprecision(4) << r.allocsPerOp << ','
+				    << std::setprecision(2) << r.allocBytesPerOp << ','
+				    << budgetPct << ",\"" << r.detail << "\"\n";
 			}
 			return out.good();
 		}
@@ -630,15 +791,17 @@ namespace OSF::Locomotion::Bench
 
 	private:
 		void RecordAndPrint(
-			std::string_view           a_suite,
-			std::string_view           a_name,
-			std::string_view           a_detail,
-			std::string_view           a_unitLabel,
-			double                     a_workUnits,
-			std::vector<double>&       a_samplesUs,
-			std::uint32_t              a_batchIters,
-			double                     a_cyclesPerOp,
-			bool                       a_isStartup)
+			std::string_view     a_suite,
+			std::string_view     a_name,
+			std::string_view     a_detail,
+			std::string_view     a_unitLabel,
+			double               a_workUnits,
+			std::vector<double>& a_samplesUs,
+			std::uint32_t        a_batchIters,
+			double               a_cyclesPerOp,
+			std::uint64_t        a_totalAllocs,
+			std::uint64_t        a_totalAllocBytes,
+			bool                 a_isStartup)
 		{
 			std::sort(a_samplesUs.begin(), a_samplesUs.end());
 			double sum = 0.0;
@@ -669,6 +832,11 @@ namespace OSF::Locomotion::Bench
 			r.maxUs = a_samplesUs.back();
 			r.stddevUs = stddev;
 			r.cyclesPerOp = a_cyclesPerOp;
+			r.totalAllocs = a_totalAllocs;
+			r.totalAllocBytes = a_totalAllocBytes;
+			const double denom = static_cast<double>(std::max<std::uint64_t>(1u, r.totalIters));
+			r.allocsPerOp = static_cast<double>(a_totalAllocs) / denom;
+			r.allocBytesPerOp = static_cast<double>(a_totalAllocBytes) / denom;
 			r.isStartup = a_isStartup;
 
 			char budgetBuf[16]{};
@@ -679,6 +847,13 @@ namespace OSF::Locomotion::Bench
 				std::snprintf(budgetBuf, sizeof(budgetBuf), "%6.2f%%", pct);
 			}
 
+			char allocBuf[16]{};
+			if (r.allocsPerOp > 0.005) {
+				std::snprintf(allocBuf, sizeof(allocBuf), "%7.2f", r.allocsPerOp);
+			} else {
+				std::snprintf(allocBuf, sizeof(allocBuf), "      0");
+			}
+
 			std::string note = r.detail;
 			if (!r.unitLabel.empty() && r.workUnits > 1.0) {
 				char unitBuf[64]{};
@@ -687,22 +862,42 @@ namespace OSF::Locomotion::Bench
 				if (!note.empty()) note += " | ";
 				note += unitBuf;
 			}
+			if (r.allocBytesPerOp >= 1.0) {
+				char bBuf[32]{};
+				std::snprintf(bBuf, sizeof(bBuf), "%.0f B/op", r.allocBytesPerOp);
+				if (!note.empty()) note += " | ";
+				note += bBuf;
+			}
 
 			if (_hasBaseline) {
 				char diffBuf[24]{};
 				const auto it = _baseline.find(r.Id());
 				if (it != _baseline.end() && it->second.p50Us > 1e-6) {
-					const double pct = ((r.p50Us - it->second.p50Us) / it->second.p50Us) * 100.0;
-					const char* tag = (pct <= -3.0) ? "-" : ((pct >= 3.0) ? "+" : "~");
-					std::snprintf(diffBuf, sizeof(diffBuf), "%s%+6.1f%%", tag, pct);
+					const double deltaUs = r.p50Us - it->second.p50Us;
+					const double pct = (deltaUs / it->second.p50Us) * 100.0;
+					const double dAlloc = r.allocsPerOp - it->second.allocsPerOp;
+					const bool meaningful = (std::abs(deltaUs) >= 0.05) || (std::abs(dAlloc) >= 0.05);
+					if (meaningful && (pct <= -_opts.regressionThresholdPct || dAlloc <= -0.5)) {
+						++_fasterCount;
+						std::snprintf(diffBuf, sizeof(diffBuf), "-%+6.1f%%", pct);
+					} else if (meaningful && (pct >= _opts.regressionThresholdPct || dAlloc >= 0.5)) {
+						char regMsg[200]{};
+						std::snprintf(regMsg, sizeof(regMsg), "%s: %.3f -> %.3f us (%+.1f%%), allocs %.2f -> %.2f",
+							r.Id().c_str(), it->second.p50Us, r.p50Us, pct, it->second.allocsPerOp, r.allocsPerOp);
+						_regressions.emplace_back(regMsg);
+						std::snprintf(diffBuf, sizeof(diffBuf), "+%+6.1f%%", pct);
+					} else {
+						++_sameCount;
+						std::snprintf(diffBuf, sizeof(diffBuf), "~%+6.1f%%", pct);
+					}
 				} else {
 					std::snprintf(diffBuf, sizeof(diffBuf), "    new");
 				}
-				std::printf("  %-48s %9.3f %9.3f %9.3f %9.3f %8s %11s  %s\n",
-					r.name.c_str(), r.p50Us, r.meanUs, r.p95Us, r.p99Us, budgetBuf, diffBuf, note.c_str());
+				std::printf("  %-46s %9.3f %9.3f %9.3f %9.3f %8s %8s %11s  %s\n",
+					r.name.c_str(), r.p50Us, r.meanUs, r.p95Us, r.p99Us, allocBuf, budgetBuf, diffBuf, note.c_str());
 			} else {
-				std::printf("  %-48s %9.3f %9.3f %9.3f %9.3f %9.3f %8s  %s\n",
-					r.name.c_str(), r.p50Us, r.meanUs, r.p95Us, r.p99Us, r.maxUs, budgetBuf, note.c_str());
+				std::printf("  %-46s %9.3f %9.3f %9.3f %9.3f %9.3f %8s %8s  %s\n",
+					r.name.c_str(), r.p50Us, r.meanUs, r.p95Us, r.p99Us, r.maxUs, allocBuf, budgetBuf, note.c_str());
 			}
 
 			_results.push_back(std::move(r));
@@ -712,6 +907,9 @@ namespace OSF::Locomotion::Bench
 		BenchMetadata                                   _meta;
 		bool                                            _hasBaseline = false;
 		std::unordered_map<std::string, BaselinePoint>  _baseline;
+		std::size_t                                     _fasterCount = 0;
+		std::size_t                                     _sameCount = 0;
+		std::vector<std::string>                        _regressions;
 		std::vector<BenchResult>                        _results;
 		std::vector<PipelineStageSummary>               _pipelineStages;
 		std::vector<AblationEntry>                      _ablation;

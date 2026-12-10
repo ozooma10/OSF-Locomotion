@@ -1,6 +1,7 @@
 #include "Input/InputObserver.h"
 #include "Input/InputBindings.h"
 #include "Movement/DirectionalController.h"
+#include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
 
@@ -306,6 +307,7 @@ namespace OSF::Locomotion::Input
 			(*g_inputHook)(a_this, a_queueHead);
 
 			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
+			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
 			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 			Movement::DirectionalController::GetSingleton().SyncMenuAndCameraState();
 

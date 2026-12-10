@@ -24,14 +24,17 @@ See [docs/PLAN.md](docs/PLAN.md) for the full architecture and phased roadmap.
   ```powershell
   xmake test
   ```
-- **Performance profiling bench (offline micro/macro/E2E/ablation on real `.mmdb`/`.glb` assets + before/after diff CLI):**
+- **Performance profiling stack (offline micro/macro/E2E/ablation + clean in-game override + Perfetto traces + HTML dashboards — see [docs/PROFILING.md](docs/PROFILING.md)):**
   ```powershell
-  xmake bench --json=build/perf_baseline.json                # full audit across all 10 suites
-  xmake bench --quick --suite=matching,pipeline_e2e          # fast targeted iteration
-  xmake bench --baseline=build/perf_baseline.json            # inline before/after delta table
-  python tools/analyze_perf_bench.py report build/perf_baseline.json
-  python tools/analyze_perf_bench.py diff build/perf_before.json build/perf_after.json
-  python tools/analyze_perf_bench.py ingame "<Documents>\My Games\Starfield\SFSE\Logs\OSF Locomotion\perf_<timestamp>.json"
+  pwsh tools/profiling/Run-AuditBench.ps1 -SaveBaseline before                 # offline baseline + HTML dashboard
+  pwsh tools/profiling/Run-AuditBench.ps1 -Compare before -OpenHtml            # offline A/B diff + interactive HTML
+  pwsh tools/profiling/Build-ProfilingOverride.ps1                             # clean release-speed MO2 profiling override
+  pwsh tools/profiling/Invoke-Profiler.ps1 -Command start -Mode trace -Label s # live stats + Perfetto trace capture
+  pwsh tools/profiling/Invoke-Profiler.ps1 -Command dump -Stop -Show -OpenHtml # async dump + live audit/A/B diff
+  pwsh tools/profiling/Show-ProfileStats.ps1 -Compare live-before -OpenHtml    # inspect/diff newest live perf_*.json
+  pwsh tools/profiling/Capture-Cpu.ps1 -Label scenario                         # elevated WPR/WPA whole-game CPU trace
+  xmake bench --quick --suite=matching,pipeline_e2e                            # direct fast CLI iteration
+  python tools/analyze_perf_bench.py diff before.json after.json --html=out.html
   ```
 - **Offline GASP retargeting & `.mmdb` pipeline tests:**
   ```powershell

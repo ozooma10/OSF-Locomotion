@@ -32,7 +32,7 @@ local kPluginMeta = {
 local function add_common_plugin_config()
     add_packages("fastgltf", "ozz-animation")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
-    add_syslinks("shell32", "ole32")
+    add_syslinks("shell32", "ole32", "psapi")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h", "include/**.h")
     add_includedirs("src", "include")
@@ -40,13 +40,13 @@ local function add_common_plugin_config()
 end
 
 -- Day-to-day Debug / Dev build (default):
---   Full CSV telemetry capture, F6/F7/F8 dev hotkeys, [PoseDiag]/[Outfit]/transition logs,
---   and .pdb symbols auto-deployed to MO2\mods\OSF Locomotion.
+--   Full CSV telemetry capture, F6/F7/F8 dev hotkeys, RuntimeProfiler + live IPC,
+--   [PoseDiag]/[Outfit]/transition logs, and .pdb symbols auto-deployed to MO2\mods\OSF Locomotion.
 target("OSF Locomotion")
     set_default(true)
     add_rules("commonlibsf.plugin", kPluginMeta)
     add_common_plugin_config()
-    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1")
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
 
     add_installfiles("assets/dev/OSF Locomotion.ini", { prefixdir = "SFSE/Plugins" })
     add_installfiles("assets/dev/osf_powers.txt", { prefixdir = "." })
@@ -63,8 +63,8 @@ target("OSF Locomotion")
 target_end()
 
 -- Clean Distribution Release build (`xmake release` or `xmake build "OSF Locomotion Release"`):
---   Zero CSV telemetry capture, dev hotkeys unbound by default, quiet production logs,
---   clean release INI, no .pdb or .mmdb.json in the packaged payload (matching .pdb saved separately).
+--   Zero CSV telemetry capture, zero profiling instrumentation, dev hotkeys unbound by default,
+--   quiet production logs, clean release INI, no .pdb or .mmdb.json in the packaged payload.
 target("OSF Locomotion Release")
     set_default(false)
     set_basename("OSF Locomotion")
@@ -72,8 +72,59 @@ target("OSF Locomotion Release")
     set_values("commonlib.plugin.install", false)
     add_rules("commonlibsf.plugin", kPluginMeta)
     add_common_plugin_config()
-    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0")
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
 target_end()
+
+-- Clean Release-Speed Profiling Override (`xmake profiling` or `tools/profiling/Build-ProfilingOverride.ps1`):
+--   Zero CSV telemetry / [PoseDiag] log noise, full RuntimeProfiler (stats + Perfetto trace ring +
+--   per-stage heap allocation hooks + remote command.json IPC). Never packaged by `xmake release`.
+target("OSF Locomotion Profiling")
+    set_default(false)
+    set_basename("OSF Locomotion")
+    set_targetdir("$(builddir)/profiling/bin")
+    set_values("commonlib.plugin.install", false)
+    add_rules("commonlibsf.plugin", kPluginMeta)
+    add_common_plugin_config()
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=1")
+target_end()
+
+task("profiling")
+    set_menu {
+        usage = "xmake profiling [options]",
+        description = "Build the clean release-speed Profiling Override DLL (zero CSV telemetry, full profiler + alloc hooks).",
+        options = {
+            {nil, "deploy", "k", nil, "Deploy the profiling DLL + PDB to MO2\\mods\\OSF Locomotion Profiling."}
+        }
+    }
+    on_run(function ()
+        import("core.base.option")
+        import("core.base.task")
+        import("core.project.config")
+        import("core.project.project")
+
+        config.load()
+        task.run("build", {target = "OSF Locomotion Profiling"})
+
+        local proftarget = project.target("OSF Locomotion Profiling")
+        cprint("${color.success}[profiling] Built clean profiling DLL -> %s", path.absolute(proftarget:targetfile()))
+
+        if option.get("deploy") then
+            local modspath = os.getenv("XSE_SF_MODS_PATH")
+            if not modspath then
+                raise("XSE_SF_MODS_PATH is not set; cannot --deploy to MO2.")
+            end
+            local dstdir = path.join(modspath, "OSF Locomotion Profiling", "SFSE", "Plugins")
+            os.mkdir(dstdir)
+            os.cp(proftarget:targetfile(), path.join(dstdir, "OSF Locomotion.dll"))
+            local pdbsrc = proftarget:symbolfile()
+            if os.isfile(pdbsrc) then
+                os.cp(pdbsrc, path.join(dstdir, "OSF Locomotion.pdb"))
+            end
+            cprint("${color.success}[profiling] Deployed override mod -> %s", path.join(modspath, "OSF Locomotion Profiling"))
+            cprint("${dim}[profiling] Enable 'OSF Locomotion Profiling' above 'OSF Locomotion' in MO2 while profiling, then disable when done.")
+        end
+    end)
+task_end()
 
 task("dev")
     set_menu {
@@ -106,6 +157,10 @@ task("release")
         task.run("build", {target = "OSF Locomotion Release"})
 
         local reltarget = project.target("OSF Locomotion Release")
+        local dllbytes = io.readfile(reltarget:targetfile(), {encoding = "binary"})
+        if dllbytes and dllbytes:find("OSFLocomotionProfilingBuild", 1, true) then
+            raise("SAFETY ABORT: Release DLL contains OSFLocomotionProfilingBuild marker! Refusing to package.")
+        end
         local version = project.version() or "0.0.0"
         local builddir = config.builddir()
         local relroot = path.join(builddir, "release")
@@ -205,6 +260,10 @@ task("bench")
             {nil, "json", "kv", nil, "Write structured JSON benchmark report to path."},
             {nil, "csv", "kv", nil, "Write flat CSV benchmark report to path."},
             {nil, "baseline", "kv", nil, "Compare inline against a previously saved JSON baseline."},
+            {nil, "label", "kv", nil, "Optional scenario/commit label recorded in report metadata."},
+            {nil, "threshold", "kv", nil, "Regression/improvement threshold percentage (default: 5.0)."},
+            {nil, "fail-on-regression", "k", nil, "Exit non-zero if any benchmark regresses vs --baseline."},
+            {nil, "no-pin", "k", nil, "Do not pin benchmark thread affinity to core 0."},
             {nil, "list", "k", nil, "List all suites and benchmarks without executing."}
         }
     }
@@ -227,6 +286,10 @@ task("bench")
         if option.get("json") then table.insert(args, "--json=" .. option.get("json")) end
         if option.get("csv") then table.insert(args, "--csv=" .. option.get("csv")) end
         if option.get("baseline") then table.insert(args, "--baseline=" .. option.get("baseline")) end
+        if option.get("label") then table.insert(args, "--label=" .. option.get("label")) end
+        if option.get("threshold") then table.insert(args, "--threshold=" .. option.get("threshold")) end
+        if option.get("fail-on-regression") then table.insert(args, "--fail-on-regression") end
+        if option.get("no-pin") then table.insert(args, "--no-pin") end
         if option.get("list") then table.insert(args, "--list") end
 
         local target = project.target("osf-locomotion-perf-bench")

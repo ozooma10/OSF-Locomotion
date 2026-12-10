@@ -8,6 +8,7 @@
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
 #include "State/InterOp.h"
+#include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RigMath.h"
 #include "Telemetry/RuntimeProfiler.h"
 
@@ -523,12 +524,12 @@ namespace OSF::Locomotion::Telemetry
 			// Starfield's parallel worker threads): check cached BGSModelNode* AND verified owner handle
 			// (+0x88, 0x14064e7c7) so mid-frame player 3D reallocations self-heal on frame 0 with zero
 			// 1-frame vanilla flash and zero player->loadedData.LockRead() cross-core contention!
-#if OSF_LOCOMOTION_DEV_TELEMETRY
+#if OSF_LOCOMOTION_PROFILING
 			const bool perfOn = RuntimeProfiler::GetSingleton().IsActive();
 			const std::int64_t hookStartTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
 #endif
 			if (!a_this) {
-#if OSF_LOCOMOTION_DEV_TELEMETRY
+#if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
@@ -554,7 +555,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 			if (!maybePlayer) {
-#if OSF_LOCOMOTION_DEV_TELEMETRY
+#if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
@@ -571,8 +572,14 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFadeNode* rootNode = nullptr;
 			auto* playerModel = ResolvePlayerModelNode(player, &rootNode);
 			if (!player || !rootNode || playerModel != a_this) {
+#if OSF_LOCOMOTION_PROFILING
+				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
+#endif
 				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
+#if OSF_LOCOMOTION_PROFILING
+			RuntimeProfiler::ScopedTimer playerHookScope(PerfStage::kHookModelNodePlayerTotal);
+#endif
 			if (matchedByOwnerHandle) {
 				g_cachedPlayerModelNode.store(a_this, std::memory_order_release);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -1000,17 +1007,36 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			State::InterOp::FlushQueuedHudNotices();
+#if OSF_LOCOMOTION_PROFILING
+			playerHookScope.FinishNow();
+#endif
 #if !OSF_LOCOMOTION_DEV_TELEMETRY
-			return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
-#else
-			if (perfOn) {
-				RuntimeProfiler::GetSingleton().RecordTicks(
-					PerfStage::kHookModelNodePlayerTotal,
-					RuntimeProfiler::NowTicks() - hookStartTicks);
-			}
-			if (!recording) {
+#if OSF_LOCOMOTION_PROFILING
+			const std::int64_t origStart = perfOn ? RuntimeProfiler::NowTicks() : 0;
+			std::uint64_t origResult = 0;
+			{
 				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				origResult = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+			if (perfOn) {
+				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
+			}
+			return origResult;
+#else
+			return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+#endif
+#else
+			if (!recording) {
+				const std::int64_t origStart = perfOn ? RuntimeProfiler::NowTicks() : 0;
+				std::uint64_t origResult = 0;
+				{
+					OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
+					origResult = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				}
+				if (perfOn) {
+					RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
+				}
+				return origResult;
 			}
 
 			const std::int64_t telemPreTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
@@ -1050,9 +1076,13 @@ namespace OSF::Locomotion::Telemetry
 			if (perfOn) {
 				RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kComposeTelemetryCapture, origStart - telemPreTicks);
 			}
-			const auto result = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			std::uint64_t result = 0;
+			{
+				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
+				result = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
 			if (perfOn) {
-				RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeOrigCompose, RuntimeProfiler::NowTicks() - origStart);
+				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
 			}
 
 			if (!g_recording.load(std::memory_order_relaxed)) {
@@ -1301,7 +1331,9 @@ namespace OSF::Locomotion::Telemetry
 			g_session.bones = {};
 		}
 		Input::InputObserver::GetSingleton().ResetState();
-		RuntimeProfiler::GetSingleton().StartSession();
+		if (!ProfilerHost::GetSingleton().IsIpcManagedSession()) {
+			RuntimeProfiler::GetSingleton().StartSession(ProfilerMode::kStats, "f7-session");
+		}
 		g_recording.store(true, std::memory_order_release);
 		REX::INFO("[Telemetry] Recording + RuntimePerfProfiler STARTED (Stride={}, OSFAnimation={})",
 			State::InterOp::IsStridePresent() ? "yes" : "no",
@@ -1316,7 +1348,9 @@ namespace OSF::Locomotion::Telemetry
 		if (!g_recording.exchange(false, std::memory_order_acq_rel)) {
 			return;
 		}
-		const auto perfSnap = RuntimeProfiler::GetSingleton().StopAndSnapshot();
+		const PerfSnapshot perfSnap = ProfilerHost::GetSingleton().IsIpcManagedSession()
+			? RuntimeProfiler::GetSingleton().Snapshot(/*a_stopSession=*/false, a_reason ? a_reason : "f7-stop")
+			: RuntimeProfiler::GetSingleton().StopAndSnapshot(a_reason ? a_reason : "f7-stop");
 
 		std::vector<RigMath::TelemetryRow> captured;
 		RigMath::FootSlipTracker           stats;

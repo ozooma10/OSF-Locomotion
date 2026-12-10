@@ -3425,6 +3425,7 @@ namespace OSF::Locomotion::Animation
 		for (int i = 0; i < numJoints; ++i) {
 			ozzNames.emplace_back(names[i]);
 		}
+		const auto tAdd0 = OSF_PERF_NOW_TICKS();
 		_impl->leanLib.Clear();
 		{
 			const auto leansPath = a_mmdbPath.parent_path() / "holstered_leans.mmlp";
@@ -3453,6 +3454,7 @@ namespace OSF::Locomotion::Animation
 					aoPath.filename().string(), aoErr);
 			}
 		}
+		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kAdditiveTables, tAdd0);
 		_impl->leanAndLook.Reset();
 		_impl->contextualGaze.Reset();
 		_impl->groundedDynamics.Reset();
@@ -3529,13 +3531,14 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kCombatGlbs, tCglb0);
-#if OSF_LOCOMOTION_DEV_TELEMETRY
+#if OSF_LOCOMOTION_PROFILING
 		{
 			const auto& prof = Telemetry::RuntimeProfiler::GetSingleton();
-			REX::INFO("[PerfBoot] holstered.mmdb={:.1f}ms holstered_clips={:.1f}ms({}) combat.mmdb={:.1f}ms combat_clips={:.1f}ms({})",
+			REX::INFO("[PerfBoot] holstered.mmdb={:.1f}ms holstered_clips={:.1f}ms({}) additive={:.1f}ms combat.mmdb={:.1f}ms combat_clips={:.1f}ms({})",
 				prof.BootMs(Telemetry::BootStage::kHolsteredMmdb),
 				prof.BootMs(Telemetry::BootStage::kHolsteredGlbs),
 				_impl->holsteredBank.loadedFromCache ? "ozzcache" : "cold_glb",
+				prof.BootMs(Telemetry::BootStage::kAdditiveTables),
 				prof.BootMs(Telemetry::BootStage::kCombatMmdb),
 				prof.BootMs(Telemetry::BootStage::kCombatGlbs),
 				cCacheHit ? "ozzcache" : "cold_glb");

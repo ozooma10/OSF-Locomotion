@@ -107,24 +107,55 @@ namespace OSF::Locomotion::Bench
 			"20_FootstepController",
 		};
 
+		struct StageDelta
+		{
+			std::int64_t  ticks = 0;
+			std::uint64_t allocs = 0;
+			std::uint64_t allocBytes = 0;
+		};
+
+		struct StageStamp
+		{
+			std::int64_t             ticks = 0;
+			Telemetry::AllocCounters allocs{};
+
+			[[nodiscard]] StageDelta operator-(const StageStamp& a_rhs) const noexcept
+			{
+				return StageDelta{
+					ticks - a_rhs.ticks,
+					allocs.allocs >= a_rhs.allocs.allocs ? (allocs.allocs - a_rhs.allocs.allocs) : 0u,
+					allocs.bytes >= a_rhs.allocs.bytes ? (allocs.bytes - a_rhs.allocs.bytes) : 0u
+				};
+			}
+		};
+
 		struct StageCollector
 		{
 			std::array<std::vector<double>, static_cast<std::size_t>(E2EStage::kCount)> samples;
+			std::array<std::uint64_t, static_cast<std::size_t>(E2EStage::kCount)>       allocs{};
+			std::array<std::uint64_t, static_cast<std::size_t>(E2EStage::kCount)>       allocBytes{};
 			bool enabled = false;
 
 			void Reset(bool a_enable, std::size_t a_reserveFrames)
 			{
+				Telemetry::ScopedAllocIgnore ignoreAlloc{};
 				enabled = a_enable;
+				allocs.fill(0u);
+				allocBytes.fill(0u);
 				for (auto& v : samples) {
 					v.clear();
 					if (a_enable) v.reserve(a_reserveFrames);
 				}
 			}
 
-			void Record(E2EStage a_stage, std::int64_t a_dtTicks, double a_usPerTick)
+			void Record(E2EStage a_stage, StageDelta a_delta, double a_usPerTick)
 			{
 				if (!enabled) return;
-				samples[static_cast<std::size_t>(a_stage)].push_back(static_cast<double>(a_dtTicks) * a_usPerTick);
+				Telemetry::ScopedAllocIgnore ignoreAlloc{};
+				const auto idx = static_cast<std::size_t>(a_stage);
+				samples[idx].push_back(static_cast<double>(a_delta.ticks) * a_usPerTick);
+				allocs[idx] += a_delta.allocs;
+				allocBytes[idx] += a_delta.allocBytes;
 			}
 		};
 
@@ -226,8 +257,9 @@ namespace OSF::Locomotion::Bench
 				float                a_dt = 1.0f / 60.0f)
 			{
 				const double usPerTick = 1.0e6 / detail::QpcFreqHz();
-				auto mark = [&]() noexcept -> std::int64_t {
-					return a_col.enabled ? detail::NowQpc() : 0;
+				auto mark = [&]() noexcept -> StageStamp {
+					if (!a_col.enabled) return {};
+					return StageStamp{ detail::NowQpc(), Telemetry::CurrentThreadAllocs() };
 				};
 
 				_nowSec += a_dt;
@@ -923,12 +955,13 @@ namespace OSF::Locomotion::Bench
 
 			std::printf("\n  --- Per-Stage Breakdown: %s (%u frames, sum = %.2f us/frame = %.1f%% of %.0f us budget) ---\n",
 				a_workloadName, a_totalFrames, meanFrameUs, (meanFrameUs / budgetUs) * 100.0, budgetUs);
-			std::printf("  %-28s %6s %10s %10s %10s %10s %10s %8s\n",
-				"Stage", "Calls", "Mean/Fr", "Mean/Call", "p95/Call", "p99/Call", "Max/Call", "Share%");
+			std::printf("  %-28s %6s %10s %10s %10s %10s %8s %8s\n",
+				"Stage", "Calls", "Mean/Fr", "Mean/Call", "p95/Call", "p99/Call", "Alloc/Fr", "Share%");
 			std::printf("  ----------------------------------------------------------------------------------------------------------\n");
 
 			std::vector<PipelineStageSummary> rows;
 			rows.reserve(static_cast<std::size_t>(E2EStage::kCount));
+			const double invFrames = 1.0 / static_cast<double>(std::max<std::uint32_t>(1u, a_totalFrames));
 			for (std::size_t i = 0; i < static_cast<std::size_t>(E2EStage::kCount); ++i) {
 				auto& v = a_col.samples[i];
 				if (v.empty()) continue;
@@ -941,13 +974,17 @@ namespace OSF::Locomotion::Bench
 				s.calls = static_cast<std::uint32_t>(v.size());
 				s.totalFrames = a_totalFrames;
 				s.totalUs = sum;
-				s.meanPerFrameUs = sum / static_cast<double>(a_totalFrames);
+				s.meanPerFrameUs = sum * invFrames;
 				s.meanPerCallUs = sum / static_cast<double>(v.size());
 				s.p50CallUs = detail::Percentile(v, 0.50);
 				s.p95CallUs = detail::Percentile(v, 0.95);
 				s.p99CallUs = detail::Percentile(v, 0.99);
 				s.maxCallUs = v.back();
 				s.pctOfTotal = (grandTotalUs > 1e-6) ? (sum / grandTotalUs) * 100.0 : 0.0;
+				s.totalAllocs = a_col.allocs[i];
+				s.totalAllocBytes = a_col.allocBytes[i];
+				s.allocsPerFrame = static_cast<double>(s.totalAllocs) * invFrames;
+				s.allocBytesPerFrame = static_cast<double>(s.totalAllocBytes) * invFrames;
 				rows.push_back(s);
 			}
 
@@ -956,9 +993,9 @@ namespace OSF::Locomotion::Bench
 				return a.meanPerFrameUs > b.meanPerFrameUs;
 			});
 			for (const auto& s : rows) {
-				std::printf("  %-28s %6u %9.3fus %9.3fus %9.3fus %9.3fus %9.3fus %7.1f%%\n",
+				std::printf("  %-28s %6u %9.3fus %9.3fus %9.3fus %9.3fus %8.2f %7.1f%%\n",
 					s.stage.c_str(), s.calls, s.meanPerFrameUs, s.meanPerCallUs,
-					s.p95CallUs, s.p99CallUs, s.maxCallUs, s.pctOfTotal);
+					s.p95CallUs, s.p99CallUs, s.allocsPerFrame, s.pctOfTotal);
 			}
 			a_runner.AddPipelineStages(std::move(rows));
 		}
@@ -1076,7 +1113,7 @@ namespace OSF::Locomotion::Bench
 			const double usPerTick = 1.0e6 / detail::QpcFreqHz();
 			const std::size_t passes = a_runner.Options().quick ? 1u : 3u;
 
-			auto runAblationWorkload = [&](const FeatureFlags& a_flags, double& a_meanUs, double& a_p95Us, double& a_p99Us) {
+			auto runAblationWorkload = [&](const FeatureFlags& a_flags, double& a_meanUs, double& a_p95Us, double& a_p99Us, double& a_allocsFr, double& a_bytesFr) {
 				PipelineSimulator sim(a_fx, false);
 				StageCollector off{};
 				// Warmup
@@ -1084,25 +1121,34 @@ namespace OSF::Locomotion::Bench
 
 				std::vector<double> frameUs;
 				frameUs.reserve(hScript.size() * passes);
+				std::uint64_t totalAllocs = 0;
+				std::uint64_t totalBytes = 0;
 				for (std::size_t p = 0; p < passes; ++p) {
 					sim.Reset();
 					for (const auto& f : hScript) {
+						const auto a0 = Telemetry::CurrentThreadAllocs();
 						const auto t0 = detail::NowQpc();
 						sim.StepFrame(f, a_flags, off);
 						const auto t1 = detail::NowQpc();
+						const auto a1 = Telemetry::CurrentThreadAllocs();
 						frameUs.push_back(static_cast<double>(t1 - t0) * usPerTick);
+						totalAllocs += a1.allocs >= a0.allocs ? (a1.allocs - a0.allocs) : 0u;
+						totalBytes += a1.bytes >= a0.bytes ? (a1.bytes - a0.bytes) : 0u;
 					}
 				}
 				std::sort(frameUs.begin(), frameUs.end());
 				double sum = 0.0;
 				for (double x : frameUs) sum += x;
-				a_meanUs = sum / static_cast<double>(frameUs.size());
+				const double invN = 1.0 / static_cast<double>(std::max<std::size_t>(1u, frameUs.size()));
+				a_meanUs = sum * invN;
 				a_p95Us = detail::Percentile(frameUs, 0.95);
 				a_p99Us = detail::Percentile(frameUs, 0.99);
+				a_allocsFr = static_cast<double>(totalAllocs) * invN;
+				a_bytesFr = static_cast<double>(totalBytes) * invN;
 			};
 
-			double baseMean = 0.0, baseP95 = 0.0, baseP99 = 0.0;
-			runAblationWorkload(allOn, baseMean, baseP95, baseP99);
+			double baseMean = 0.0, baseP95 = 0.0, baseP99 = 0.0, baseAllocs = 0.0, baseBytes = 0.0;
+			runAblationWorkload(allOn, baseMean, baseP95, baseP99, baseAllocs, baseBytes);
 
 			struct ToggleCase
 			{
@@ -1129,15 +1175,15 @@ namespace OSF::Locomotion::Bench
 			};
 
 			std::vector<AblationEntry> entries;
-			entries.push_back({ "BASELINE (All Features ON)", baseMean, baseP95, baseP99, 0.0, 0.0 });
+			entries.push_back({ "BASELINE (All Features ON)", baseMean, baseP95, baseP99, 0.0, 0.0, baseAllocs, baseBytes });
 
 			std::vector<AblationEntry> deltas;
 			for (const auto& tc : cases) {
-				double m = 0.0, p95 = 0.0, p99 = 0.0;
-				runAblationWorkload(tc.flags, m, p95, p99);
+				double m = 0.0, p95 = 0.0, p99 = 0.0, af = 0.0, bf = 0.0;
+				runAblationWorkload(tc.flags, m, p95, p99, af, bf);
 				const double delta = baseMean - m;
 				const double pct = (baseMean > 1e-6) ? (delta / baseMean) * 100.0 : 0.0;
-				deltas.push_back({ tc.label, m, p95, p99, delta, pct });
+				deltas.push_back({ tc.label, m, p95, p99, delta, pct, af, bf });
 			}
 			std::sort(deltas.begin(), deltas.end(), [](const AblationEntry& a, const AblationEntry& b) {
 				return a.deltaUs > b.deltaUs;
