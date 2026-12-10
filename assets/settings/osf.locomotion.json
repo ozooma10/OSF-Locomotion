@@ -1,9 +1,9 @@
 {
-  "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/dev/sdk/osf-settings.schema.json",
+  "$schema": "https://raw.githubusercontent.com/ozooma10/osf-settings/main/sdk/osf-settings.schema.json",
   "schemaVersion": 1,
   "title": "OSF Locomotion",
   "description": "Third-person movement and animations.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "groups": {
     "Movement": [
       {

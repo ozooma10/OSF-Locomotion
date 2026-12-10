@@ -11,7 +11,7 @@ rule("commonlib.plugin")
 rule_end()
 
 set_project("OSF Locomotion")
-set_version("0.1.0")
+set_version("1.0.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
