@@ -2746,6 +2746,187 @@ namespace
 		Check(maxDdRf < 0.022f,
 			"Run_Start trailing foot soft-taper + C1 release keeps peak 2nd-diff jerk < 2.2 cm/f^2");
 	}
+
+	void TestUnevenTerrainReboundAndSprintPelvisDynamicsFluidity()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			Check(false, "Load holstered.mmdb for uneven-terrain / sprint pelvis fluidity test");
+			return;
+		}
+		int idleIdx = 0;
+		int sprintIdx = -1;
+		for (int i = 0; i < static_cast<int>(db.clips.size()); ++i) {
+			if (db.clips[static_cast<std::size_t>(i)].name == "M_Relaxed_Sprint_Loop_F") {
+				sprintIdx = i;
+				break;
+			}
+		}
+		Check(sprintIdx >= 0, "Found M_Relaxed_Sprint_Loop_F in holstered.mmdb");
+		if (sprintIdx < 0) return;
+
+		ClipLibrary lib;
+		Check(LoadClipLibrary(db.rootDir, {
+			db.clips[static_cast<std::size_t>(idleIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(sprintIdx)].glbRelPath,
+		}, lib, err), "Load Idle & Sprint_Loop_F GLBs");
+		if (!lib.Valid()) return;
+
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) {
+			byName[ToLower(names[i])] = i;
+		}
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName["l_toe"] };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName["r_toe"] };
+		Check(left.Valid() && right.Valid(), "Leg chains valid for uneven-terrain & sprint pelvis tests");
+
+		ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		std::vector<JointTrs> trs;
+		auto samplePose = [&](std::size_t a_animIdx, float a_ratio, std::vector<InertialPoseJoint>& a_out) {
+			ozz::animation::SamplingJob job;
+			job.animation = lib.animations[a_animIdx].get();
+			job.context = &ctx;
+			job.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+			job.output = ozz::make_span(soa);
+			(void)job.Run();
+			UnpackSoaToTrs(soa, lib.NumJoints(), trs);
+			a_out.resize(static_cast<std::size_t>(lib.NumJoints()));
+			for (int j = 0; j < lib.NumJoints(); ++j) {
+				for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+				for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+			}
+		};
+
+		constexpr float dt = 1.0f / 60.0f;
+		Transform aw{};
+		aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+
+		// 1. Stepping off a -20 cm stair/rock onto flat 0 cm ground must rebound smoothly via
+		//    ApproachCriticallyDamped (< 3.5 cm/frame), NEVER snapping straight down to 3.5 cm in 1 frame!
+		{
+			std::vector<InertialPoseJoint> idlePose;
+			samplePose(0, 0.0f, idlePose);
+
+			FootLockController fl;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+
+			TerrainInput stair{};
+			stair.left.valid = true;  stair.left.groundLocalZ = 0.0f;
+			stair.right.valid = true; stair.right.groundLocalZ = -0.20f;
+
+			FootLockController::DebugState dbg{};
+			for (int s = 0; s < 25; ++s) {
+				auto p = idlePose;
+				dbg = fl.Apply(p, left, right, aw, 1.0f, 1.0f, 3.0f, 3.0f, dt, cfg, { 0, 1, 0 }, stair);
+			}
+			const float dropOnStair = dbg.pelvisDrop;
+			Check(dropOnStair > 0.16f, "Stair split builds ~20 cm pelvisDrop before step-off");
+
+			// Step onto flat 0 cm ground (terrainNeededDrop instantly drops to 0.0)
+			TerrainInput flat{};
+			flat.left.valid = true;  flat.left.groundLocalZ = 0.0f;
+			flat.right.valid = true; flat.right.groundLocalZ = 0.0f;
+
+			float prevDrop = dropOnStair;
+			float max1fRebound = 0.0f;
+			for (int s = 0; s < 35; ++s) {
+				auto p = idlePose;
+				dbg = fl.Apply(p, left, right, aw, 1.0f, 1.0f, 3.0f, 3.0f, dt, cfg, { 0, 1, 0 }, flat);
+				max1fRebound = std::max(max1fRebound, std::abs(prevDrop - dbg.pelvisDrop));
+				prevDrop = dbg.pelvisDrop;
+			}
+			std::printf("  Stair step-off rebound: start=%.1fcm max1fStep=%.2fcm end=%.2fcm\n",
+				dropOnStair * 100.0f, max1fRebound * 100.0f, dbg.pelvisDrop * 100.0f);
+			Check(max1fRebound < 0.032f && dbg.pelvisDrop < 0.015f,
+				"Stepping off -20cm stair/rock glides pelvis up smoothly (< 3.2 cm/f, zero 1-frame snap)");
+
+			// Mid-air swinging foot (z > 0.30m, contact=0) passing over a -18 cm rocky crevice must NOT pump pelvisDrop!
+			FootLockController flCrevice;
+			auto swingPose = idlePose;
+			const LegFkSnapshot baseR = ComputeLegFk(swingPose, right);
+			Check(SolveTwoBoneLeg(swingPose, right, { baseR.footPos.x, baseR.footPos.y - 0.25f, 0.36f }),
+				"Build mid-air swing foot pose for rocky crevice test");
+			TerrainInput crevice{};
+			crevice.left.valid = true;  crevice.left.groundLocalZ = 0.0f;
+			crevice.right.valid = true; crevice.right.groundLocalZ = -0.18f;
+			float maxCreviceDrop = 0.0f;
+			for (int s = 0; s < 15; ++s) {
+				auto p = swingPose;
+				const auto d = flCrevice.Apply(p, left, right, aw, 1.0f, 0.0f, 4.2f, 4.2f, dt, cfg, { 0, 1, 0 }, crevice);
+				maxCreviceDrop = std::max(maxCreviceDrop, d.pelvisDrop);
+			}
+			Check(maxCreviceDrop < 0.005f,
+				"Mid-air swing foot passing over -18cm rocky dip does not pump pelvisDrop");
+		}
+
+		// 2. Real M_Relaxed_Sprint_Loop_F PelvisDynamics fluidity (repro of 170024.csv f=391..418):
+		//    Tucked mid-air swing heel (z=0.76m) must NEVER hard-clamp pelvisDynZ to 0mm mid-stride!
+		{
+			const auto& sc = db.clips[static_cast<std::size_t>(sprintIdx)];
+			FootLockController fl;
+			FootLockController::Config cfg{};
+			PelvisDynamicsInput dyn{};
+			dyn.enabled = true;
+			dyn.gravityScaleG = 1.0f;
+
+			float capY = 0.0f;
+			float clipTime = 0.0f;
+			float prevPelDyn = 0.0f;
+			float max1fUpDelta = 0.0f;
+			float max1fDownDelta = 0.0f;
+			float minPelDyn = 0.0f;
+			float minPelDynDuringHighTuck = 0.0f;
+			int   highTuckFrames = 0;
+			bool  hasPrev = false;
+
+			for (int s = 0; s < 90; ++s) {
+				const float dur = std::max(sc.DurationSec(), 1e-4f);
+				const float tWrapped = std::fmod(clipTime, dur);
+				std::vector<InertialPoseJoint> pose;
+				samplePose(1, tWrapped / dur, pose);
+				const LegFkSnapshot fkL = ComputeLegFk(pose, left);
+				const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+				const bool highTuck = (fkL.footPos.z > 0.55f || fkR.footPos.z > 0.55f);
+
+				const float fExact = tWrapped * sc.fps;
+				const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fExact), sc.frameCount - 1u);
+				const std::uint32_t f1 = (f0 + 1u) % sc.frameCount;
+				const float frac = std::clamp(fExact - static_cast<float>(f0), 0.0f, 1.0f);
+				const auto& mf0 = db.frames[sc.startFrameIndex + f0];
+				const auto& mf1 = db.frames[sc.startFrameIndex + f1];
+				const float cL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
+				const float cR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+				const float cSpd = mf0.rootSpeedXY + (mf1.rootSpeedXY - mf0.rootSpeedXY) * frac;
+
+				capY += 6.35f * dt;
+				aw.pos = { 0.0f, capY, 0.0f };
+				const auto dbg = fl.Apply(pose, left, right, aw, cL, cR, 6.35f, cSpd, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				minPelDyn = std::min(minPelDyn, dbg.pelvisDynZ);
+				if (highTuck) {
+					++highTuckFrames;
+					minPelDynDuringHighTuck = std::min(minPelDynDuringHighTuck, dbg.pelvisDynZ);
+				}
+				if (hasPrev) {
+					const float d = dbg.pelvisDynZ - prevPelDyn;
+					if (d > 0.0f) max1fUpDelta = std::max(max1fUpDelta, d);
+					else          max1fDownDelta = std::max(max1fDownDelta, -d);
+				}
+				prevPelDyn = dbg.pelvisDynZ;
+				hasPrev = true;
+				clipTime += dt;
+			}
+			std::printf("  Sprint_Loop_F PelvisDynamics: peakDip=%.2fmm highTuckDip=%.2fmm (%df) maxUp=%.2fmm maxDown=%.2fmm\n",
+				-minPelDyn * 1000.0f, -minPelDynDuringHighTuck * 1000.0f, highTuckFrames,
+				max1fUpDelta * 1000.0f, max1fDownDelta * 1000.0f);
+			Check(minPelDyn < -0.006f && highTuckFrames > 0 && minPelDynDuringHighTuck < -0.004f &&
+			      max1fUpDelta < 0.0035f && max1fDownDelta < 0.0080f,
+				"Sprint_Loop_F PelvisDynamics stays smooth during high-tuck swing (zero mid-air heel clamp pop)");
+		}
+	}
 }
 
 int main()
@@ -2754,6 +2935,7 @@ int main()
 	TestPelvisDynamicsAndToeArticulation();
 	TestContextualGazeAndCascadedPoi();
 	TestRunStartTrailingFootSoftTether();
+	TestUnevenTerrainReboundAndSprintPelvisDynamicsFluidity();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-footlock-test: PASS\n");
 	}

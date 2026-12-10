@@ -805,11 +805,20 @@ namespace OSF::Locomotion::Animation
 			//    baked 30-deg ramp foot Z (+0.33 m at front heel-strike), which is negative on milder
 			//    ramps even when the live ground is ABOVE the capsule! Use actual live terrainZ below
 			//    the capsule on slope clips (with reachDrop handling any true extension need smoothly).
+			const float footProxL = std::max(
+				std::clamp(a_contactL, 0.0f, 1.0f),
+				std::clamp((0.26f - fkL.footPos.z) / 0.14f, 0.0f, 1.0f));
+			const float footProxR = std::max(
+				std::clamp(a_contactR, 0.0f, 1.0f),
+				std::clamp((0.26f - fkR.footPos.z) / 0.14f, 0.0f, 1.0f));
+
 			float terrainNeededDrop = 0.0f;
 			if (hasTerrainZ) {
-				const float minFootDelta = a_cfg.isSlopeClip
-					? std::min(_feet[0].terrainZ * proxL, _feet[1].terrainZ * proxR)
-					: std::min(effTerrainDeltaL, effTerrainDeltaR);
+				// Only grounded / ground-approaching feet should pull the pelvis down over dips/stairs:
+				// weight by footProx so a mid-air swinging foot passing over a crevice never pumps COM!
+				const float effDownL = a_cfg.isSlopeClip ? (_feet[0].terrainZ * proxL) : (effTerrainDeltaL * footProxL);
+				const float effDownR = a_cfg.isSlopeClip ? (_feet[1].terrainZ * proxR) : (effTerrainDeltaR * footProxR);
+				const float minFootDelta = std::min(effDownL, effDownR);
 				if (minFootDelta < -0.004f) {
 					terrainNeededDrop = std::min(-minFootDelta, a_cfg.maxTerrainPelvisDropM);
 				}
@@ -828,11 +837,11 @@ namespace OSF::Locomotion::Animation
 					reachDrop = std::max(reachDrop, (dist - softLimit) * tgtPair.second);
 				}
 			}
-			// Continuous pelvis-drop ceiling: flat-ground reach budget (3.5 cm) plus live downward
-			// terrainNeededDrop (capped at maxTerrainPelvisDropM), eliminating the discontinuous 8x
-			// step jump (3.5 cm -> 28 cm) whenever terrainNeededDrop crosses 4 mm on bumps or mild ramps!
+			// Continuous pelvis-drop ceiling for target selection: flat-ground reach budget (3.5 cm) plus
+			// live downward terrainNeededDrop (capped at maxTerrainPelvisDropM).
+			const float absMaxPelvisDrop = std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM);
 			const float maxReachDrop = std::min(
-				std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM),
+				absMaxPelvisDrop,
 				a_cfg.maxPelvisDropM + terrainNeededDrop);
 			const float clampedDrop = std::max(terrainNeededDrop, std::min(reachDrop, maxReachDrop));
 			// Asymmetric stair/uneven-terrain shock smoothing: crisp 48ms downward catch-up so legs
@@ -848,14 +857,18 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			Math::ApproachCriticallyDamped(_pelvisDrop, _pelvisDropVel, clampedDrop, dropHalfLife, dt);
-			_pelvisDrop = std::clamp(_pelvisDrop, 0.0f, maxReachDrop);
+			// Clamp only to the constant anatomical ceiling (NEVER the instantaneous unsmoothed maxReachDrop)
+			// so stepping off a stair, curb, or rocky bump glides smoothly back up instead of snapping +10..24 cm
+			// upward in a single frame!
+			_pelvisDrop = std::clamp(_pelvisDrop, 0.0f, absMaxPelvisDrop);
 
 			// 4b. Secondary Pelvis Impact Dynamics Spring (continuous impact-speed & gravity-scaled
 			//     landing absorption, hard-stop / 180-deg pivot braking weight drop, and gravity-scaled
 			//     foot-strike micro-compression). Fed into the exact same COM Z shift + leg IK pass so
 			//     planted feet stay 100% locked to the floor while the knees flex naturally to absorb load!
 			const float appliedDynZ = UpdatePelvisDynamics(
-				a_dyn, a_contactL, a_contactR, a_actualSpeedMps, dt, a_cfg, fkL, fkR, targetL, targetR);
+				a_dyn, a_contactL, a_contactR, a_actualSpeedMps, dt, a_cfg, fkL, fkR, targetL, targetR,
+				footProxL, footProxR);
 
 			const float totalComShiftZ = -_pelvisDrop + appliedDynZ;
 			const float absComShiftZ = std::abs(totalComShiftZ);
@@ -980,7 +993,9 @@ namespace OSF::Locomotion::Animation
 			const LegFkSnapshot&       a_fkL,
 			const LegFkSnapshot&       a_fkR,
 			const RigMath::Vec3&       a_targetL,
-			const RigMath::Vec3&       a_targetR) noexcept
+			const RigMath::Vec3&       a_targetR,
+			float                      a_groundProxL,
+			float                      a_groundProxR) noexcept
 		{
 			if (_stepStrikeGraceSec > 0.0f) {
 				_stepStrikeGraceSec = std::max(0.0f, _stepStrikeGraceSec - a_dt);
@@ -1101,15 +1116,21 @@ namespace OSF::Locomotion::Animation
 				_dynPelvisVel = 0.0f;
 			}
 
-			// 5. Anatomical knee-flexion headroom guard: never fold knees past safe squat limits
-			//    when stacking dynamic dip on top of a deep stair drop or crouch pose.
+			// 5. Anatomical knee-flexion headroom guard: never fold grounded/IK-constrained knees past
+			//    safe squat limits when stacking dynamic dip on top of a deep stair drop or crouch pose.
+			//    Mid-air tucked swing legs (a_groundProx == 0, e.g. Sprint_Loop_F heel tucked to 0.76 m)
+			//    translate rigidly with COM and never fold, so they MUST NOT clamp COM dip to zero!
 			if (_dynPelvisZ < -1e-4f) {
 				const float minReachL = std::abs(a_fkL.upperLen - a_fkL.lowerLen) + 0.16f;
 				const float minReachR = std::abs(a_fkR.upperLen - a_fkR.lowerLen) + 0.16f;
 				const float distL = RigMath::Length(a_targetL - a_fkL.thighPos);
 				const float distR = RigMath::Length(a_targetR - a_fkR.thighPos);
-				const float availL = std::max(0.0f, (distL - minReachL) - _pelvisDrop);
-				const float availR = std::max(0.0f, (distR - minReachR) - _pelvisDrop);
+				const float rawAvailL = std::max(0.0f, (distL - minReachL) - _pelvisDrop);
+				const float rawAvailR = std::max(0.0f, (distR - minReachR) - _pelvisDrop);
+				const float pL = std::clamp(a_groundProxL, 0.0f, 1.0f);
+				const float pR = std::clamp(a_groundProxR, 0.0f, 1.0f);
+				const float availL = effMaxDipM + (std::min(effMaxDipM, rawAvailL) - effMaxDipM) * pL;
+				const float availR = effMaxDipM + (std::min(effMaxDipM, rawAvailR) - effMaxDipM) * pR;
 				const float safeMaxDip = std::min(effMaxDipM, std::min(availL, availR));
 				return std::max(_dynPelvisZ, -safeMaxDip);
 			}
@@ -1203,9 +1224,9 @@ namespace OSF::Locomotion::Animation
 					a_cfg.maxToeDorsiflexRad);
 			}
 
-			// Asymmetric attack/release smoother: crisp 8ms upward dorsiflexion attack so fast
-			// Run/Sprint push-offs never clip through floors/ramps; silky 24ms release into swing.
-			const float toeHl = (targetBendRad > st.toeBendRad) ? 0.008f : 0.024f;
+			// Asymmetric attack/release smoother: responsive 15ms upward dorsiflexion attack clears
+			// floors/ramps cleanly without 10-17 deg single-frame snaps; silky 26ms release into swing.
+			const float toeHl = (targetBendRad > st.toeBendRad) ? 0.015f : 0.026f;
 			const float smoothAlpha = (a_dt > 1e-5f) ? Math::ExpAlpha(a_dt, toeHl) : 1.0f;
 			st.toeBendRad += (targetBendRad - st.toeBendRad) * smoothAlpha;
 			if (std::abs(st.toeBendRad) < 0.002f && std::abs(targetBendRad) < 0.002f) {
