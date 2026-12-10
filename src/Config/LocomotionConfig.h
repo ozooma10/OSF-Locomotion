@@ -4,7 +4,7 @@
 // Ships three curated presets:
 //   - Snappy     (immediate starts/stops, ~0.29 m jog stops, tight 2.6G cuts, brisk 1.25x 180° pivots, low visual lag)
 //   - Responsive (default: crisp Starfield responsiveness, instant yaw response, tight 1.7G lateral grip,
-//                 restrained ~0.56 m jog stops that won't overshoot terminals/doorways, brisk blends)
+//                 fluid ~0.59 m jog stops that won't overshoot terminals/doorways, brisk blends)
 //   - Weighted   (UE 5.8 GASP weighty/cinematic flow [`kSmooth`]: C1 angular inertia, gentler carving arcs,
 //                 full ~0.92 m GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier banking inertia)
 // Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 cycling.
@@ -46,7 +46,7 @@ namespace OSF::Locomotion::Config
 		bool                                            enableContextualGaze = true;
 		float                                           walkSpeedMps = 1.70f;
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
-		float                                           stopDebounceSec = 0.072f;
+		float                                           stopDebounceSec = 0.045f;
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
@@ -139,7 +139,7 @@ namespace OSF::Locomotion::Config
 				p.mover.sprintTurnRateRadS = 8.0f;
 				p.mover.yawGain = 12.5f;
 				p.mover.aimDesiredBias = 0.60f;
-				p.stopDebounceSec = 0.042f;
+				p.stopDebounceSec = 0.035f;
 
 				p.offsetRoot = {};
 				p.offsetRoot.maxOffsetTurnRad = 1.05f;
@@ -165,13 +165,13 @@ namespace OSF::Locomotion::Config
 				return p;
 			}
 			if (a_preset == FeelPreset::kResponsive) {
-				// Crisp, snappy Starfield responsiveness with restrained ~0.56 m jog stops
-				// (prevents overshooting terminals/doorways while keeping grounded foot plants).
+				// Crisp, fluid Starfield responsiveness with ~0.59 m jog stops (~0.35 s, 45 ms debounce)
+				// so W-release blends smoothly into Run_Stop_F without harsh abrupt braking or terminal overshoot.
 				p.mover = {};
-				p.mover.stopDragRate = 3.0f;
-				p.mover.stopLinearDecelMps2 = 8.2f;
-				p.mover.stopMinDecelMps2 = 8.2f;
-				p.stopDebounceSec = 0.072f;
+				p.mover.stopDragRate = 2.65f;
+				p.mover.stopLinearDecelMps2 = 7.1f;
+				p.mover.stopMinDecelMps2 = 7.1f;
+				p.stopDebounceSec = 0.045f;
 				p.offsetRoot = {};
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
@@ -196,7 +196,7 @@ namespace OSF::Locomotion::Config
 			p.mover.stopDragRate = 1.9f;               // Full UE 5.8 M_Relaxed_Run_Stop_F (~0.49 s / ~0.92 m)
 			p.mover.stopLinearDecelMps2 = 5.0f;
 			p.mover.stopMinDecelMps2 = 1.8f;
-			p.stopDebounceSec = 0.085f;
+			p.stopDebounceSec = 0.055f;
 			p.mover.jogTurnRateRadS = 4.5f;            // ~258 deg/s UE5 curve rate
 			p.mover.sprintTurnRateRadS = 3.9f;         // ~223 deg/s athletic sweeping sprint arcs
 			p.mover.startTurnRateRadS = 5.6f;          // ~320 deg/s fluid launch turn

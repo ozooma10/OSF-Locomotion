@@ -590,14 +590,43 @@ namespace OSF::Locomotion::Matching
 						frameRemainingStopDistM[e.startFrameIndex + f] = remDistM;
 					}
 					if (!e.isCrouch && zeroF < e.frameCount) {
+						// GASP standing Stop clips settle in two stages after reaching 0 m/s:
+						// first the trailing foot plants next to the forward braking foot, then the
+						// braking foot lifts cleanly and steps back into exact Stand_Idle_Loop stance.
+						// Wait until AFTER the final post-zero foot lift finishes planting & coming to
+						// horizontal rest so Stop -> Idle never cuts mid-stance 14..25 cm off Idle!
 						const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
+						std::uint32_t lastLiftF = zeroF;
+						bool sawPostZeroLift = false;
 						for (std::uint32_t f = zeroF; f < endCap; ++f) {
 							const auto& fr = frames[e.startFrameIndex + f];
+							if (fr.contactL < 0.65f || fr.contactR < 0.65f) {
+								lastLiftF = f;
+								sawPostZeroLift = true;
+							}
+						}
+						const std::uint32_t settleScanStart = sawPostZeroLift
+							? std::min<std::uint32_t>(endCap, lastLiftF + 1u)
+							: zeroF;
+						for (std::uint32_t f = settleScanStart; f < endCap; ++f) {
+							const auto& fr = frames[e.startFrameIndex + f];
+							const float vL = std::hypot(fr.lFootVel[0], fr.lFootVel[1]);
+							const float vR = std::hypot(fr.rFootVel[0], fr.rFootVel[1]);
 							if (fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
-							    std::abs(fr.lFootLocal[1] - fr.rFootLocal[1]) <= 0.28f &&
-							    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f) {
+							    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f &&
+							    vL <= 0.20f && vR <= 0.20f) {
 								e.stopSettleFrame = static_cast<std::uint16_t>(std::min<std::uint32_t>(endCap, f + 1u));
 								break;
+							}
+						}
+						if (e.stopSettleFrame == 0u) {
+							for (std::uint32_t f = settleScanStart; f < endCap; ++f) {
+								const auto& fr = frames[e.startFrameIndex + f];
+								if (fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
+								    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f) {
+									e.stopSettleFrame = static_cast<std::uint16_t>(std::min<std::uint32_t>(endCap, f + 1u));
+									break;
+								}
 							}
 						}
 					}

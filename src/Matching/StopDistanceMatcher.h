@@ -211,10 +211,11 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 2. If the start of the window has vastly more authored distance than the capsule will travel
-			//    (e.g. partial start stopping in 0.25 m entering a 1.40 m cruise prefix), trim the earliest
-			//    cruise frames while preserving >= 8 frames before matchF for exact L/R foot-phase selection.
-			if (a_ioStart < matchF && rem[a_ioStart] > std::max(0.45f, a_predictedStopDistM * 2.2f + 0.25f)) {
-				const std::uint32_t trimmedStart = (matchF > 8u) ? (matchF - 8u) : 0u;
+			//    (e.g. Responsive ~0.41 m or partial-start ~0.20 m stop entering a 1.2..1.5 m cruise prefix),
+			//    trim the earliest cruise frames while preserving >= 5 frames before matchF (10+ frames across
+			//    Lfoot/Rfoot pairs) for exact L/R foot-phase selection without 1.6x+ fast-forward!
+			if (a_ioStart < matchF && rem[a_ioStart] > std::max(0.38f, a_predictedStopDistM * 1.85f + 0.16f)) {
+				const std::uint32_t trimmedStart = (matchF > 5u) ? (matchF - 5u) : 0u;
 				if (trimmedStart > a_ioStart) {
 					a_ioStart = std::min<std::uint32_t>(trimmedStart, (a_ioEnd > 1u) ? (a_ioEnd - 1u) : 0u);
 				}
@@ -268,8 +269,8 @@ namespace OSF::Locomotion::Matching
 			const float scale = std::isfinite(a_speedScale) ? std::clamp(a_speedScale, 0.50f, 2.00f) : 1.0f;
 			const float settleScale = std::clamp(scale, 0.85f, 1.20f);
 			const float settleRate = a_crispStops
-				? std::clamp(1.22f * settleScale, 1.00f, 1.35f)
-				: std::clamp(1.04f * settleScale, 0.92f, 1.18f);
+				? std::clamp(1.16f * settleScale, 1.00f, 1.30f)
+				: std::clamp(1.03f * settleScale, 0.92f, 1.16f);
 
 			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
 			    a_clip.frameCount < 4u || a_clip.fps <= 0.0f ||

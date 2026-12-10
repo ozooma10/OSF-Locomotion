@@ -1033,6 +1033,7 @@ namespace OSF::Locomotion::Animation
 			if (stepStruck &&
 			    !a_dyn.justTouchedDown &&
 			    !a_dyn.isLandingPose &&
+			    !(a_dyn.isStopping && !a_dyn.inReversalBrake) &&
 			    _stepStrikeGraceSec <= 0.0f &&
 			    !a_dyn.isCrouching &&
 			    a_actualSpeedMps >= 0.85f) {
@@ -1053,13 +1054,17 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// 3. Hard-stop / 180-deg pivot braking weight drop (equilibrium target of the damped spring).
+			//    Authored Stop clips already bake their own braking knee-bend dip (-7..-19 cm), so attenuate
+			//    procedural braking drop during straight stops to avoid stacking a redundant -22 mm sag-and-bounce
+			//    on top of Walk_Stop / Run_Stop / Sprint_Stop (keep full drop on 180-deg reversal pivots).
 			float eqZ = 0.0f;
 			if (!a_dyn.isLandingPose &&
 			    (a_dyn.inReversalBrake || a_dyn.isStopping || a_dyn.forwardDecelMps2 > 4.0f)) {
 				const float decel = std::isfinite(a_dyn.forwardDecelMps2) ? std::max(0.0f, a_dyn.forwardDecelMps2) : 0.0f;
 				const float decelExcess = std::max(0.0f, decel - 3.5f);
 				if (decelExcess > 0.05f) {
-					const float rawBrakeDip = Math::SoftClamp(decelExcess * 0.0027f, 0.032f);
+					const float stopAtten = (a_dyn.isStopping && !a_dyn.inReversalBrake) ? 0.20f : 1.0f;
+					const float rawBrakeDip = Math::SoftClamp(decelExcess * 0.0027f * stopAtten, 0.032f);
 					const float brakeCap = std::min(0.060f, 0.040f * std::max(1.0f, dynScale));
 					eqZ = -Math::SoftClamp(rawBrakeDip * gravWeight * suitScale * stanceScale * dynScale, brakeCap);
 				}
@@ -1324,11 +1329,17 @@ namespace OSF::Locomotion::Animation
 
 			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame!
 			// When a still-planted foot breaks its tether (!lifted && awaitingLift), ease off gently
-			// along the ground instead of slingshotting 25 cm forward at 4 m/s; switch immediately to
-			// crisp swing decay the instant the foot lifts.
+			// along the ground instead of slingshotting 25 cm forward at 4 m/s; similarly, when releasing
+			// a still-planted foot into stationary Idle (maxLockW < 0.05), use a gentle 85 ms half-life
+			// so Stop -> Idle never whips a planted foot across the floor, while switching immediately
+			// to crisp swing decay the instant the foot lifts.
 			const float halfLife = (!lifted && st.awaitingLift)
 				? a_cfg.groundedTetherHalfLife
-				: ((a_actualSpeedMps > 0.80f) ? a_cfg.runReleaseHalfLife : a_cfg.lockReleaseHalfLife);
+				: ((a_actualSpeedMps > 0.80f)
+					? a_cfg.runReleaseHalfLife
+					: ((!lifted && maxLockW < 0.05f)
+						? std::max(a_cfg.lockReleaseHalfLife, 0.085f)
+						: a_cfg.lockReleaseHalfLife));
 			const float decay = Math::ExpDecay(a_dt, halfLife);
 			st.weight *= decay;
 			if (st.hasReleaseOffset) {

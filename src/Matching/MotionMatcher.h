@@ -610,17 +610,23 @@ namespace OSF::Locomotion::Matching
 					}
 					if (!a_q.isCrouching) {
 						const float sprintStopMin = a_q.crispStops ? 4.20f : 4.45f;
-						const float runStopMin = a_q.crispStops ? 3.10f : 2.30f;
+						const float runStopMin = a_q.crispStops ? 2.70f : 2.30f;
+						// Framerate-independent stop-distance check: ultra-short Snappy / partial-start stops (< 0.25 m
+						// remaining) stay on crisp upright Walk_Stop_F across all framerates (30..240 Hz), while full
+						// Responsive (~0.41 m) and Weighted (~0.61 m) jog stops enter Run_Stop_F cleanly from Run_Loop_F.
+						const bool crispShortStop = a_q.crispStops &&
+							a_q.predictedStopDistM >= 0.0f && a_q.predictedStopDistM < 0.25f;
+						const bool wantRunStop = (normSpd >= runStopMin) && !crispShortStop;
 						if (a_clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 							return false;
 						}
 						if (a_clip.gait != ClipGait::kSprint && normSpd >= sprintStopMin) {
 							return false;
 						}
-						if (a_clip.gait == ClipGait::kRunStop && normSpd < runStopMin) {
+						if (a_clip.gait == ClipGait::kRunStop && !wantRunStop) {
 							return false;
 						}
-						if (a_clip.gait == ClipGait::kWalk && normSpd >= runStopMin) {
+						if (a_clip.gait == ClipGait::kWalk && wantRunStop) {
 							return false;
 						}
 					}

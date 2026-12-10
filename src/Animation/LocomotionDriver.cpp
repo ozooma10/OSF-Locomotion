@@ -2555,15 +2555,21 @@ namespace OSF::Locomotion::Animation
 				} else {
 					const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
 					const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
-					const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && a_query.actualSpeedXY >= 0.20f;
+					const bool stoppingDecel = !a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f && !activeClip.isMicroStep;
+					const bool activeMicroBrake = activeClip.isMicroStep && a_query.actualSpeedXY >= 0.20f;
 					const bool isMovingLand = a_airStep.isLandingPose && activeClip.jumpTargetGait >= 1u;
 					const bool movingLandSettle = isMovingLand && (a_airStep.landingElapsedSec >= 0.06f);
-					const bool accumulatePosOffset = !isTurn180 && (!a_airStep.isLandingPose || movingLandSettle) && (
+					// Never run translation kAccumulate during zero-input stop-debounce or distance-matched
+					// Stop clips: StopDistanceMatcher already aligns braking travel to SmoothMover, whereas
+					// accumulating opposite-sign translation offsets across debounce -> braking -> settle
+					// caused a 4-direction pelvis fore-aft yo-yo!
+					const bool accumulatePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
+						(!a_airStep.isLandingPose || movingLandSettle) && (
 						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
-						activeStopBrake || activeClip.isTransition || movingLandSettle ||
+						activeMicroBrake || activeClip.isTransition || movingLandSettle ||
 						(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
-					const bool allowWidePosOffset = !isTurn180 && !a_airStep.isLandingPose && (
-						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeStopBrake);
+					const bool allowWidePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop && !a_airStep.isLandingPose && (
+						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeMicroBrake);
 					auto posOffCfg = a_feelCfg.offsetRoot;
 					if (a_lowerBodyOnly) {
 						posOffCfg.maxPosOffsetTurnM = std::min(posOffCfg.maxPosOffsetTurnM, 0.16f);
@@ -2575,7 +2581,7 @@ namespace OSF::Locomotion::Animation
 						a_sampled.effectiveRootSpeed, 1.0f,
 						accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 						allowWidePosOffset, a_dt, posOffCfg,
-						isIdleOrStopping || (a_airStep.isLandingPose && !isMovingLand));
+						isIdleOrStopping || stoppingDecel || (a_airStep.isLandingPose && !isMovingLand));
 					if (comOzzIndex < displayedPose.size()) {
 						offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
 					}
@@ -2864,7 +2870,18 @@ namespace OSF::Locomotion::Animation
 					ikCfg.lockStrength = 0.0f;
 				} else if (a_airStep.isLandingPose) {
 					ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
-				} else if ((activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
+				} else if (activeClip.isStop) {
+					// Wait for the Stop entry BlendStack crossfade to settle before pinning the braking
+					// foot in world space, and ramp smoothly as capsule speed drops into plant range so
+					// FootLockIK never locks a half-blended Run_Loop foot and drags it behind the Stop pose!
+					const auto* primSlot = blendStack.PrimarySlot();
+					const float primW = primSlot ? primSlot->weight : 1.0f;
+					const float blendGate = Math::Smoothstep(0.25f, 0.65f, primW);
+					const float speedGate = (a_query.actualSpeedXY > 1.40f)
+						? std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f)
+						: 1.0f;
+					ikCfg.lockStrength = blendGate * speedGate;
+				} else if ((activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 				}
 
