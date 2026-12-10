@@ -301,6 +301,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
 		std::atomic_bool                                     g_extDrive3DActive{ false };
+		std::atomic_bool                                     g_extDriveLeftGround{ false };
 		std::atomic<std::uint64_t>                           g_lastExtDriveActiveNs{ 0 };
 		std::atomic<void*>                                   g_cachedPlayerCharCtrl{ nullptr };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -706,6 +707,7 @@ namespace OSF::Locomotion::Movement
 			if (g_extDrive3DActive.load(std::memory_order_acquire) &&
 			    !API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active) {
 				if (g_extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
+					g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 					ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter::GetSingleton());
 				}
 			}
@@ -1108,6 +1110,7 @@ namespace OSF::Locomotion::Movement
 					const bool wants3DNow = liveDrive.active &&
 						((liveDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
 					if (!wants3DNow && g_extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
+						g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 						ClearPlayerCharCtrl3DVelFlag(player);
 					}
 				}
@@ -1556,21 +1559,35 @@ namespace OSF::Locomotion::Movement
 				// (climbing up a ledge must never accumulate fall damage; released vaults accumulate naturally).
 				*reinterpret_cast<float*>(ctrlBytes + kCharCtrlFallTimeOffset) = 0.0f;
 
+				const bool rising = !g_extDrive3DActive.exchange(true, std::memory_order_acq_rel);
+				if (rising) {
+					g_extDriveLeftGround.store(false, std::memory_order_relaxed);
+				}
+
 				// Prevent Havok's OnGround floor-glue (< 4.0 m/s), automatic +35cm stair step-up,
-				// -45cm down-snap, and InAir::update (0x1423f17c7) clearing +0x4B4 on wall seams!
+				// -45cm down-snap, hurdle-top OnGround chatter (0/1/0/1 when velZ crosses ~0),
+				// OnGround swallowing negative BackFloor landing velocities (-1..-9 m/s), and
+				// InAir::update (0x1423f17c7) clearing +0x4B4 on wall seams!
+				// Keep kCharStateOnGround ONLY during initial flat grounded approach before takeoff;
+				// once the maneuver leaves the ground, stay in kCharStateInAir until overrideZ releases!
 				const auto curState = *reinterpret_cast<const std::uint32_t*>(ctrlBytes + kCharCtrlStateOffset);
-				if (curState == kCharStateOnGround && extDrive.velWorld[2] > 0.18f) {
-					*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlDesiredStateOffset) = kCharStateInAir;
+				bool leftGround = g_extDriveLeftGround.load(std::memory_order_relaxed);
+				if (!leftGround && ((curState == kCharStateInAir) || (std::abs(extDrive.velWorld[2]) > 0.05f))) {
+					leftGround = true;
+					g_extDriveLeftGround.store(true, std::memory_order_relaxed);
+				}
+				if (leftGround) {
 					*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlFlagsOffset) &= ~kCharFlagSupported;
-				} else if (curState == kCharStateInAir && extDrive.velWorld[2] > -0.25f) {
-					*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlFlagsOffset) &= ~kCharFlagSupported;
-					auto* desiredState = reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlDesiredStateOffset);
-					if (*desiredState == kCharStateOnGround) {
-						*desiredState = kCharStateNone;
+					if (curState != kCharStateInAir) {
+						*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlDesiredStateOffset) = kCharStateInAir;
+					} else {
+						auto* desiredState = reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlDesiredStateOffset);
+						if (*desiredState == kCharStateOnGround) {
+							*desiredState = kCharStateNone;
+						}
 					}
 				}
 
-				const bool rising = !g_extDrive3DActive.exchange(true, std::memory_order_acq_rel);
 				g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (rising && g_ext3DDriveLogCount.fetch_add(1u, std::memory_order_relaxed) < 12u) {
@@ -1589,6 +1606,7 @@ namespace OSF::Locomotion::Movement
 					g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
 				}
 				if (g_extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
+					g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 0u;
 				}
 			}
@@ -2694,6 +2712,7 @@ namespace OSF::Locomotion::Movement
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
 		g_cameraFreeOrbiting.store(false, std::memory_order_relaxed);
 		g_extDrive3DActive.store(false, std::memory_order_relaxed);
+		g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 		g_lastExtDriveActiveNs.store(0, std::memory_order_relaxed);
 		g_cachedPlayerCharCtrl.store(nullptr, std::memory_order_relaxed);
 		g_vitalExertion.store(0.0f, std::memory_order_relaxed);
