@@ -166,11 +166,14 @@ namespace OSF::Locomotion::Config
 			}
 			if (a_preset == FeelPreset::kResponsive) {
 				// Crisp, fluid Starfield responsiveness with ~0.59 m jog stops (~0.35 s, 45 ms debounce)
-				// so W-release blends smoothly into Run_Stop_F without harsh abrupt braking or terminal overshoot.
+				// and light C1/C2 yaw/accel/input smoothing so WASD presses & diagonals feel silky rather than step-jerky.
 				p.mover = {};
 				p.mover.stopDragRate = 2.65f;
 				p.mover.stopLinearDecelMps2 = 7.1f;
 				p.mover.stopMinDecelMps2 = 7.1f;
+				p.mover.yawSmoothHalfLifeSec = 0.018f;    // crisp ~18 ms C1 angular inertia (eliminates 0 -> 412 deg/s step snap!)
+				p.mover.accelSmoothHalfLifeSec = 0.016f;  // crisp ~16 ms C2 S-curve acceleration ramp (eliminates infinite-jerk edges!)
+				p.mover.inputDirHalfLifeSec = 0.012f;     // subtle ~12 ms WASD diagonal turn slew (0 ms on starts & 180s)
 				p.stopDebounceSec = 0.045f;
 				p.offsetRoot = {};
 				p.leanAndLook = {};

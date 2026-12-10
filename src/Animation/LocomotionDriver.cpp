@@ -2239,10 +2239,12 @@ namespace OSF::Locomotion::Animation
 			} else {
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                              activeClip.isStop || activeClip.isMicroStep || a_airStep.isLandingPose;
+				const bool idleStartDebounce = (activeClip.gait == Matching::ClipGait::kIdle) && (a_moveMag > 0.08f);
 				const bool curvingArc = activeClip.isArcLoop && a_out.hasMoveInput && (a_query.actualSpeedXY >= 1.0f);
 				const bool accumulateOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart || curvingArc);
+					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart || curvingArc ||
+					idleStartDebounce);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart);
 				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise

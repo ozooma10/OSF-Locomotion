@@ -525,6 +525,10 @@ namespace
 			f1SmoothYaw * 57.29578f, f1RespYaw * 57.29578f, maxHSmDeg);
 		Check(f1SmoothYaw > 0.1f && f1SmoothYaw < f1RespYaw * 0.45f,
 			"Smooth preset eliminates 1-frame keyboard step-turn snap vs Responsive");
+		Check(respProf.mover.yawSmoothHalfLifeSec > 0.010f && respProf.mover.yawSmoothHalfLifeSec < smoothProf.mover.yawSmoothHalfLifeSec &&
+		      respProf.mover.accelSmoothHalfLifeSec > 0.010f && respProf.mover.accelSmoothHalfLifeSec < smoothProf.mover.accelSmoothHalfLifeSec &&
+		      respProf.mover.inputDirHalfLifeSec > 0.005f && respProf.mover.inputDirHalfLifeSec < smoothProf.mover.inputDirHalfLifeSec,
+			"Responsive applies light C1/C2 yaw/accel/input smoothing strictly between Snappy (0ms) and Weighted");
 		Check(maxHSmDeg < 92.0f && std::abs(hSm - kPi * 0.5f) < 0.05f,
 			"Smooth preset converges cleanly to 90 deg with zero overshoot");
 
