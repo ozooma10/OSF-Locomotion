@@ -172,8 +172,16 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kCommitMoveBhkMoveCallOff = 0x9DA;  // 0x14093968a (E8 01 43 A7 01)
 		constexpr REL::ID        kBhkCharCtrlMoveId{ 125747 };       // RVA 0x23ad990
 		constexpr std::ptrdiff_t kMoveInputAllowVerticalOffset = 0x2A;
+		constexpr std::ptrdiff_t kCharCtrlStateOffset = 0x2E8;       // hkpCharacterContext::m_currentState (0=OnGround, 2=InAir; @ 0x1402b5f30)
+		constexpr std::ptrdiff_t kCharCtrlFlagsOffset = 0x320;       // bhkCharacterController flags (bit 8 / 0x100 = isSupported; @ 0x1423b2656)
+		constexpr std::ptrdiff_t kCharCtrlDesiredStateOffset = 0x328;// queued state transition (0=OnGround, 2=InAir, 0xB=none; @ 0x1423ad7b6)
+		constexpr std::ptrdiff_t kCharCtrlFallTimeOffset = 0x34C;    // airborne fall timer (zeroed on controlled 3D climb; @ 0x1423f17a8)
 		constexpr std::ptrdiff_t kCharCtrlUseFull3DVelOffset = 0x4B4;
 		constexpr std::ptrdiff_t kMiddleHighCharCtrlOffset = 0x458;  // verified @ 0x141a2ee00
+		constexpr std::uint32_t  kCharStateOnGround = 0u;
+		constexpr std::uint32_t  kCharStateInAir = 2u;
+		constexpr std::uint32_t  kCharStateNone = 0xBu;
+		constexpr std::uint32_t  kCharFlagSupported = 0x100u;
 
 		constexpr REL::ID        kTryStartMantleCallerId{ 101218 };  // RVA 0x1953f60
 		constexpr std::ptrdiff_t kTryStartMantleCallOff = 0x49D;     // 0x1419543fd (E8 7E A9 0D 00)
@@ -1480,6 +1488,24 @@ namespace OSF::Locomotion::Movement
 			if (wants3D) {
 				*reinterpret_cast<std::uint8_t*>(inputBytes + kMoveInputAllowVerticalOffset) = 1u;
 				*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
+				// Suppress fall-time accumulation while controlled 3D traversal owns vertical motion
+				// (climbing up a ledge must never accumulate fall damage; released vaults accumulate naturally).
+				*reinterpret_cast<float*>(ctrlBytes + kCharCtrlFallTimeOffset) = 0.0f;
+
+				// Prevent Havok's OnGround floor-glue (< 4.0 m/s), automatic +35cm stair step-up,
+				// -45cm down-snap, and InAir::update (0x1423f17c7) clearing +0x4B4 on wall seams!
+				const auto curState = *reinterpret_cast<const std::uint32_t*>(ctrlBytes + kCharCtrlStateOffset);
+				if (curState == kCharStateOnGround && extDrive.velWorld[2] > 0.18f) {
+					*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlDesiredStateOffset) = kCharStateInAir;
+					*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlFlagsOffset) &= ~kCharFlagSupported;
+				} else if (curState == kCharStateInAir && extDrive.velWorld[2] > -0.25f) {
+					*reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlFlagsOffset) &= ~kCharFlagSupported;
+					auto* desiredState = reinterpret_cast<std::uint32_t*>(ctrlBytes + kCharCtrlDesiredStateOffset);
+					if (*desiredState == kCharStateOnGround) {
+						*desiredState = kCharStateNone;
+					}
+				}
+
 				const bool rising = !g_extDrive3DActive.exchange(true, std::memory_order_acq_rel);
 				g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -1487,9 +1513,9 @@ namespace OSF::Locomotion::Movement
 					const auto* dPos = reinterpret_cast<const float*>(inputBytes + 0x10);
 					const float moveDt = *reinterpret_cast<const float*>(inputBytes + 0x20);
 					const auto  useFixed = *reinterpret_cast<const std::uint8_t*>(inputBytes + 0x29);
-					REX::INFO("[Directional] 3D Havok drive ENGAGED: vel=({:+.2f},{:+.2f},{:+.2f}) dPos=({:+.3f},{:+.3f},{:+.3f}) dt={:.4f} fixed={}",
+					REX::INFO("[Directional] 3D Havok drive ENGAGED: vel=({:+.2f},{:+.2f},{:+.2f}) dPos=({:+.3f},{:+.3f},{:+.3f}) dt={:.4f} fixed={} st={}",
 						extDrive.velWorld[0], extDrive.velWorld[1], extDrive.velWorld[2],
-						dPos[0], dPos[1], dPos[2], moveDt, useFixed);
+						dPos[0], dPos[1], dPos[2], moveDt, useFixed, curState);
 				}
 #else
 				(void)rising;
