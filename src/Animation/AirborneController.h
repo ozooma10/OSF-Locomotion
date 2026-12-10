@@ -163,11 +163,11 @@ namespace OSF::Locomotion::Animation
 			float heavyLandStandHoldSec = 0.68f;
 			float heavyLandStandMoveExitSec = 0.26f;
 			float heavyLandMoveHoldSec = 0.54f;
-			// Low-drop curb step-off handling (< 45 cm drop & < 2.8 m/s impact):
+			// Low-drop curb step-off handling (< 45 cm drop & < 3.4 m/s impact under Starfield's ~14 m/s^2 descent):
 			// when moving, return straight to grounded locomotion (PelvisDynamics absorbs the small step dip)
 			// instead of forcing a 0.40s landing squat; when stationary, play a brief soft settle.
 			float lowStepOffMaxDropM = 0.45f;
-			float lowStepOffMaxImpactSpeedMps = 2.8f;
+			float lowStepOffMaxImpactSpeedMps = 3.4f;
 			float lowStepOffStandHoldSec = 0.22f;
 			float lowStepOffStandMoveExitSec = 0.10f;
 		};
@@ -399,6 +399,14 @@ namespace OSF::Locomotion::Animation
 					_peakZ = a_in.capsuleZ;
 				} else {
 					rawVz = dz / dt;
+					// Ignore discrete 1-frame Havok stair step-ups (+35cm -> +25 m/s) and down-snaps
+					// (-45cm -> -32 m/s) while grounded so geometric step snaps never spike _smoothedVz
+					// into +13 m/s STEP_OFF or -6 m/s JUMP_START artifacts.
+					if (_phase == AirbornePhase::kGrounded && std::abs(rawVz) > 10.0f) {
+						rawVz = 0.0f;
+					} else {
+						rawVz = std::clamp(rawVz, -28.0f, 20.0f);
+					}
 					const float alpha = 1.0f - std::exp(-dt / 0.025f);
 					_smoothedVz += (rawVz - _smoothedVz) * alpha;
 				}
@@ -581,7 +589,8 @@ namespace OSF::Locomotion::Animation
 				_lowStepOffLand = false;
 				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = a_in.capsuleZ;
-				_minVz = std::min(0.0f, _smoothedVz);
+				// Never carry pre-takeoff downhill/step-snap velocity into jump impact tracking!
+				_minVz = 0.0f;
 				_reachedApex = false;
 
 				out.switchedClip = true;
@@ -601,7 +610,9 @@ namespace OSF::Locomotion::Animation
 				_lowStepOffLand = false;
 				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = fromAerialYield ? std::max(_yieldedPeakZ, a_in.capsuleZ) : a_in.capsuleZ;
-				_minVz = fromAerialYield ? std::min(_yieldedMinVz, _smoothedVz) : std::min(0.0f, _smoothedVz);
+				_minVz = fromAerialYield
+					? std::min(_yieldedMinVz, _smoothedVz)
+					: std::clamp(_smoothedVz, -3.0f, 0.0f);
 				_wasYieldedAirborne = false;
 				_reachedApex = true;
 				out.isHeavyLanding = false;

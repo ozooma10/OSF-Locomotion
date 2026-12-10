@@ -1570,6 +1570,68 @@ namespace
 			Check(stepOffSwitches == 1 && !sawGroundedBounce,
 				"kStepOff ignores 1-frame ledge-lip js:2->0->2 skim without restarting STEP_OFF mid-air");
 		}
+
+		// 7. Grounded 1-frame Havok step-up (+0.35m) / down-snap (-0.25m) must NOT spike _smoothedVz
+		//    into +13 m/s STEP_OFF or latch pre-takeoff _minVz into JUMP_START; and a 30cm curb at
+		//    Starfield's ~14.2 m/s^2 descent (~3.0 m/s impact) must flow cleanly back to kGrounded!
+		{
+			AirborneController ctrl;
+			ctrl.Configure(a_db);
+			double t = 0.0;
+			float z = 1.00f;
+
+			AirborneInput in{};
+			in.nowSec = t; in.dt = dt; in.capsuleZ = z;
+			in.actualSpeedXY = 4.0f; in.hasMoveIntent = true;
+			in.hasSyncJumpState = true; in.syncJumpState = 0;
+			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
+			(void)ctrl.Update(a_db, in, -1, 0.0f);
+
+			// 1-frame Havok +0.35m step-up right as js becomes 2 -> vz must NOT explode to +13 m/s!
+			t += dt; z += 0.35f;
+			in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 2;
+			const auto stStep = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(stStep.phase == AirbornePhase::kStepOff && std::abs(stStep.verticalVelMps) < 0.5f,
+				"Grounded 1-frame Havok +35cm step-up does not spike STEP_OFF vz to +13 m/s");
+
+			// Continue falling 0.30m at Starfield's 14.2 m/s^2 descent (~2.95 m/s impact) -> flows to kGrounded!
+			float vz = 0.0f;
+			std::int32_t curClip = stStep.clipIndex;
+			float curTime = stStep.entryTimeSec;
+			bool enteredLanding = false;
+			bool exitedGrounded = false;
+			for (int i = 0; i < 24; ++i) {
+				t += dt;
+				vz -= 14.2f * dt;
+				z += vz * dt;
+				curTime += dt;
+				const bool touched = (z <= 1.05f);  // 0.30m drop from 1.35m
+				if (touched) { z = 1.05f; vz = 0.0f; }
+				in.nowSec = t; in.capsuleZ = z;
+				in.syncJumpState = touched ? 0 : 2;
+				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
+				if (st.phase == AirbornePhase::kLanding) enteredLanding = true;
+				if (touched && st.phase == AirbornePhase::kGrounded && st.justFinishedLanding) {
+					exitedGrounded = true;
+					break;
+				}
+			}
+			Check(exitedGrounded && !enteredLanding,
+				"30cm curb drop at Starfield 14.2 m/s^2 descent (~3.0 m/s) flows cleanly to kGrounded without squat");
+
+			// Downhill run (-3.5 m/s) + Havok down-snap (-0.25m) right before JUMP_START -> peakImpactSpeedMps must be 0!
+			for (int i = 0; i < 4; ++i) {
+				t += dt; z -= 3.5f * dt;
+				in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 0;
+				(void)ctrl.Update(a_db, in, -1, 0.0f);
+			}
+			t += dt; z -= 0.25f;
+			in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 1;
+			const auto stJump = ctrl.Update(a_db, in, -1, 0.0f);
+			Check(stJump.phase == AirbornePhase::kJumpStart && stJump.peakImpactSpeedMps < 2.5f && stJump.verticalVelMps > -4.0f,
+				"Pre-jump downhill + Havok -25cm down-snap does not latch phantom -6 m/s impact onto JUMP_START");
+		}
 	}
 
 	void TestCombatJumpStartAndLandingEntryFrames()
