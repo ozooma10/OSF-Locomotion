@@ -1080,13 +1080,14 @@ namespace OSF::Locomotion::Animation
 				}
 				float capSlope = 0.0f;
 				if (zHistCount >= 4) {
-					const double targetT = a_ctx.nowSec - 0.22;
+					// 0.28s lookback averages across individual stair risers/open-tread steps smoothly.
+					const double targetT = a_ctx.nowSec - 0.28;
 					for (std::size_t age = 1; age < zHistCount; ++age) {
 						const std::size_t idx = (zHistHead + zHistory.size() - 1 - age) % zHistory.size();
 						const auto& oldS = zHistory[idx];
 						if (oldS.t <= targetT) {
 							const float elDt = static_cast<float>(a_ctx.nowSec - oldS.t);
-							if (elDt > 0.10f && elDt < 0.60f) {
+							if (elDt > 0.10f && elDt < 0.65f) {
 								const float vz = (a_ctx.capsulePos.z - oldS.z) / elDt;
 								capSlope = std::atan2(vz, spd);
 							}
@@ -1099,7 +1100,13 @@ namespace OSF::Locomotion::Animation
 					: normalSlope;
 				rawSlopeRad = std::clamp(rawSlopeRad, -0.70f, 0.70f);
 			}
-			smoothedSlopeRad += (rawSlopeRad - smoothedSlopeRad) * Math::ExpAlpha(a_dt, 0.18f);
+			// Asymmetric hysteresis smoothing: brisk 0.16s entry onto stairs/ramps, steadier 0.26s release
+			// so a brief 100ms capsule dip on an open-riser tread never flickers Slope_up <-> Walk_Loop mid-stair!
+			const bool decayingOutOfSlope = (slopeState != 0) &&
+				((slopeState > 0 && rawSlopeRad < smoothedSlopeRad) ||
+				 (slopeState < 0 && rawSlopeRad > smoothedSlopeRad));
+			const float slopeHl = decayingOutOfSlope ? 0.26f : 0.16f;
+			smoothedSlopeRad += (rawSlopeRad - smoothedSlopeRad) * Math::ExpAlpha(a_dt, slopeHl);
 			if (slopeState == 0) {
 				if (smoothedSlopeRad >= 0.19f) slopeState = 1;
 				else if (smoothedSlopeRad <= -0.19f) slopeState = -1;
@@ -2870,7 +2877,23 @@ namespace OSF::Locomotion::Animation
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
 				ikCfg.pelvisDynamicsScale = a_feelCfg.pelvisDynamicsScale;
-				ikCfg.isSlopeClip = (activeClip.slopeDir != 0);
+				// Compute exact continuous BlendStack weight of active Slope_up/down clips so
+				// FootLockIK never suffers a 1-frame +29cm double-addition pop on Slope <-> Flat crossfades!
+				float slopeClipWeight = 0.0f;
+				if (!blendStack.Empty()) {
+					for (const auto& sl : blendStack.Slots()) {
+						if (!sl.active || sl.weight <= 1e-4f) continue;
+						if (sl.clipIndex >= 0 && static_cast<std::size_t>(sl.clipIndex) < db.clips.size() &&
+						    db.clips[static_cast<std::size_t>(sl.clipIndex)].slopeDir != 0) {
+							slopeClipWeight += sl.weight;
+						}
+					}
+					slopeClipWeight = std::clamp(slopeClipWeight, 0.0f, 1.0f);
+				} else {
+					slopeClipWeight = (activeClip.slopeDir != 0) ? 1.0f : 0.0f;
+				}
+				ikCfg.slopeClipWeight = slopeClipWeight;
+				ikCfg.isSlopeClip = false;
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
 				// Always guard against ankle floor penetration relative to live terrainZ (minFloorZ + terrainZ),
 				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps!
@@ -2936,13 +2959,19 @@ namespace OSF::Locomotion::Animation
 						const TerrainProbeHit hitL = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeL);
 						const TerrainProbeHit hitR = StarfieldTerrainProbe::CastFootRay(a_ctx.player, physWorld, probeR);
 
+						// On steep uphill staircases with open/floating treads, a trailing-foot ray passing
+						// through the air gap between risers can hit the floor 40+ cm beneath the stairs;
+						// smoothly bound downward ray depth while actively climbing uphill!
+						const float uphillOpenRiserBlend = Math::Smoothstep(0.12f, 0.22f, smoothedSlopeRad);
+						const float minUphillFootZ = -0.42f + (-0.22f - (-0.42f)) * uphillOpenRiserBlend;
+
 						auto toLocalSample = [&](const RigMath::Vec3& a_probeW, const TerrainProbeHit& a_hit) noexcept {
 							TerrainFootSample s{};
 							if (!a_hit.valid) return s;
 							const RigMath::Vec3 hitLocal = RigMath::InversePoint(
 								a_ctx.preRoot, { a_probeW.x, a_probeW.y, a_hit.groundWorldZ });
 							s.valid = true;
-							s.groundLocalZ = hitLocal.z - appliedPenCompM;
+							s.groundLocalZ = std::max(hitLocal.z - appliedPenCompM, minUphillFootZ);
 							s.normalLocal = ik_detail::Normalize({
 								RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row0),
 								RigMath::Dot(a_hit.normalWorld, a_ctx.preRoot.row1),

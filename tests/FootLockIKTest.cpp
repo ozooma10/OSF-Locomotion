@@ -2926,6 +2926,150 @@ namespace
 			      max1fUpDelta < 0.0035f && max1fDownDelta < 0.0080f,
 				"Sprint_Loop_F PelvisDynamics stays smooth during high-tuck swing (zero mid-air heel clamp pop)");
 		}
+		// 3. Real M_Relaxed_Walk_Slope_up_Loop_F stair climb + Slope_up -> Walk_Loop_F crossfade
+		//    regression (repro of locomotion_20261209_235512.csv):
+		//    (a) Continuous slopeClipWeight crossfade NEVER double-adds terrainZ into a +78 cm foot-in-chest pop!
+		//    (b) Steep stair splits (+0.28m front tread / -0.22m rear tread) keep hips >= 0.78m (zero 0.67m goblin squat!).
+		//    (c) Swing lift-off across pelvisDrop has ZERO 12-20cm single-frame foot Z teleports!
+		//    (d) Planted front foot at +0.33m acquires world FootLock pin cleanly (< 4cm drift, not 27.5cm!).
+		{
+			int slopeUpIdx = -1;
+			int walkFlatIdx = -1;
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				if (db.clips[i].name == "M_Relaxed_Walk_Slope_up_Loop_F") slopeUpIdx = static_cast<int>(i);
+				if (db.clips[i].name == "M_Relaxed_Walk_Loop_F") walkFlatIdx = static_cast<int>(i);
+			}
+			Check(slopeUpIdx >= 0 && walkFlatIdx >= 0, "Find Walk_Slope_up_Loop_F and Walk_Loop_F in mmdb");
+			if (slopeUpIdx >= 0 && walkFlatIdx >= 0) {
+				ClipLibrary stairLib;
+				std::vector<std::string> stairRels{
+					db.clips[static_cast<std::size_t>(slopeUpIdx)].glbRelPath,
+					db.clips[static_cast<std::size_t>(walkFlatIdx)].glbRelPath,
+				};
+				std::string sErr;
+				Check(LoadClipLibrary(db.rootDir, stairRels, stairLib, sErr), "Load stair GLBs");
+				if (stairLib.Valid()) {
+					ozz::animation::SamplingJob::Context sCtx(stairLib.NumJoints());
+					std::vector<ozz::math::SoaTransform> sSoa(static_cast<std::size_t>(stairLib.skeleton->num_soa_joints()));
+					std::vector<JointTrs> sTrs;
+					auto sampleStair = [&](std::size_t a_idx, float a_ratio, std::vector<InertialPoseJoint>& a_out) {
+						ozz::animation::SamplingJob sJob;
+						sJob.animation = stairLib.animations[a_idx].get();
+						sJob.context = &sCtx;
+						sJob.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+						sJob.output = ozz::make_span(sSoa);
+						(void)sJob.Run();
+						UnpackSoaToTrs(sSoa, stairLib.NumJoints(), sTrs);
+						a_out.resize(static_cast<std::size_t>(stairLib.NumJoints()));
+						for (int j = 0; j < stairLib.NumJoints(); ++j) {
+							for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = sTrs[static_cast<std::size_t>(j)].pos[k];
+							for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = sTrs[static_cast<std::size_t>(j)].rot[k];
+						}
+					};
+
+					const auto& sc = db.clips[static_cast<std::size_t>(slopeUpIdx)];
+					FootLockController flStair;
+					FootLockController::Config sCfg{};
+					sCfg.minAnkleFloorZ = 0.095f;
+
+					float capY = 0.0f;
+					float capZ = 0.0f;
+					float clipT = 0.0f;
+					float minHipsZ = 99.0f;
+					float maxFootZ = -99.0f;
+					float max1fFootDzL = 0.0f;
+					float max1fFootDzR = 0.0f;
+					float prevLz = 0.0f;
+					float prevRz = 0.0f;
+					bool  hasPrevF = false;
+					int   lockedHighFrames = 0;
+					float worstPlantedSlip = 0.0f;
+					Vec3  prevPlantedWL{};
+					bool  wasLockedL = false;
+
+					for (int s = 0; s < 100; ++s) {
+						// Last 15 frames smoothly crossfade Slope_up -> Walk_Loop_F (repro of i=166!).
+						const float crossU = (s >= 80) ? std::clamp(static_cast<float>(s - 80) / 14.0f, 0.0f, 1.0f) : 0.0f;
+						const float slopeW = 1.0f - crossU;
+						sCfg.slopeClipWeight = slopeW;
+						sCfg.isSlopeClip = false;
+
+						const float dur = std::max(sc.DurationSec(), 1e-4f);
+						const float tWrap = std::fmod(clipT, dur);
+						std::vector<InertialPoseJoint> pSlope, pFlat, pose;
+						sampleStair(0, tWrap / dur, pSlope);
+						if (crossU > 1e-4f) {
+							sampleStair(1, std::fmod(tWrap, 2.0f) / 2.0f, pFlat);
+							const std::vector<InertialPoseJoint>* ptrs[2]{ &pSlope, &pFlat };
+							const float ws[2]{ slopeW, crossU };
+							BlendStack::BlendPoses(ptrs, ws, 2, pose);
+						} else {
+							pose = pSlope;
+						}
+
+						const float fEx = tWrap * sc.fps;
+						const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fEx), sc.frameCount - 1u);
+						const std::uint32_t f1 = (f0 + 1u) % sc.frameCount;
+						const float frac = std::clamp(fEx - static_cast<float>(f0), 0.0f, 1.0f);
+						const auto& mf0 = db.frames[sc.startFrameIndex + f0];
+						const auto& mf1 = db.frames[sc.startFrameIndex + f1];
+						const float cL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
+						const float cR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+						const float cSpd = mf0.rootSpeedXY + (mf1.rootSpeedXY - mf0.rootSpeedXY) * frac;
+
+						const LegFkSnapshot preL = ComputeLegFk(pose, left);
+						const LegFkSnapshot preR = ComputeLegFk(pose, right);
+
+						// Simulate 33-deg stair treads (~tan(33 deg) = 0.65): front foot up to +0.28m, trailing foot down to -0.22m.
+						TerrainInput stairTerr{};
+						stairTerr.left.valid = true;
+						stairTerr.left.groundLocalZ = std::clamp(preL.footPos.y * 0.65f, -0.22f, 0.30f);
+						stairTerr.right.valid = true;
+						stairTerr.right.groundLocalZ = std::clamp(preR.footPos.y * 0.65f, -0.22f, 0.30f);
+
+						capY += 1.46f * dt;
+						capZ += 1.46f * 0.65f * dt;
+						Transform awS{};
+						awS.row0 = { 1, 0, 0 }; awS.row1 = { 0, 1, 0 }; awS.row2 = { 0, 0, 1 };
+						awS.pos = { 0.0f, capY, capZ };
+
+						const auto dbg = flStair.Apply(
+							pose, left, right, awS, cL, cR, 1.46f, cSpd, dt, sCfg, { 0, 1, 0 }, stairTerr, &preL, &preR);
+
+						const LegFkSnapshot postL = ComputeLegFk(pose, left);
+						const LegFkSnapshot postR = ComputeLegFk(pose, right);
+						minHipsZ = std::min(minHipsZ, postL.hipsPos.z);
+						maxFootZ = std::max(maxFootZ, std::max(postL.footPos.z, postR.footPos.z));
+						if (dbg.lockedL && preL.footPos.z > 0.22f) {
+							++lockedHighFrames;
+						}
+						const Vec3 curWL = TransformPoint(awS, postL.footPos);
+						if (dbg.lockedL && dbg.lockWeightL > 0.90f && wasLockedL) {
+							worstPlantedSlip = std::max(worstPlantedSlip, LengthXY(curWL - prevPlantedWL));
+						}
+						prevPlantedWL = curWL;
+						wasLockedL = (dbg.lockedL && dbg.lockWeightL > 0.90f);
+
+						if (hasPrevF) {
+							max1fFootDzL = std::max(max1fFootDzL, std::abs(postL.footPos.z - prevLz));
+							max1fFootDzR = std::max(max1fFootDzR, std::abs(postR.footPos.z - prevRz));
+						}
+						prevLz = postL.footPos.z;
+						prevRz = postR.footPos.z;
+						hasPrevF = true;
+						clipT += dt * 1.15f;
+					}
+					std::printf("  Stair Slope_up + crossfade: minHipsZ=%.2fm maxFootZ=%.2fm max1fDz=(%.1f,%.1f)cm highLockF=%d slip=%.2fcm\n",
+						minHipsZ, maxFootZ, max1fFootDzL * 100.0f, max1fFootDzR * 100.0f, lockedHighFrames, worstPlantedSlip * 100.0f);
+					Check(minHipsZ >= 0.78f, "Stair climb keeps hips >= 0.78m (eliminates 0.67m goblin squat)");
+					Check(maxFootZ <= 0.56f, "Slope_up -> Walk_Loop crossfade never double-adds terrainZ into +0.78m foot pop");
+					Check(max1fFootDzL < 0.085f && max1fFootDzR < 0.085f,
+						"Stair swing lift-off has zero 12-20cm single-frame vertical foot teleport");
+					Check(lockedHighFrames >= 4, "FootLockIK acquires world pin on uphill front-foot plant (> 0.22m)");
+					Check(worstPlantedSlip < 0.015f, "Locked stair stance foot stays pinned within 1.5 cm/frame");
+				}
+			}
+		}
 	}
 }
 
