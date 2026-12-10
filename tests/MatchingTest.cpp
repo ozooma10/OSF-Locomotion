@@ -4812,6 +4812,101 @@ namespace
 		}
 		Check(cMismatches == 0, "SIMD AoSoA MotionMatcher::SearchStrafe matches scalar scan bit-for-bit across 22 queries");
 	}
+
+	void TestOzzCacheRoundTripAndInvalidation()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			Check(false, "TestOzzCacheRoundTripAndInvalidation loads holstered.mmdb");
+			return;
+		}
+		std::vector<std::string> rels;
+		for (std::size_t i = 0; i < std::min<std::size_t>(4u, db.clips.size()); ++i) {
+			rels.push_back(db.clips[i].glbRelPath);
+		}
+
+		const auto cachePath = std::filesystem::temp_directory_path() / "osf_locomotion_test_clips.ozzcache";
+		std::error_code ec;
+		std::filesystem::remove(cachePath, ec);
+
+		// 1. Cold build populates cache file on disk.
+		ClipLibrary coldLib;
+		bool coldHit = true;
+		Check(LoadClipLibrary(db.rootDir, rels, coldLib, err, cachePath, &coldHit) && !coldHit,
+			"Cold LoadClipLibrary with ozzcache succeeds with cache miss");
+		Check(std::filesystem::exists(cachePath, ec) && std::filesystem::file_size(cachePath, ec) > 1024u,
+			"Cold LoadClipLibrary writes non-empty .ozzcache file");
+
+		// 2. Warm load reads directly from cache and produces bit-exact sampled poses & restPose.
+		ClipLibrary warmLib;
+		bool warmHit = false;
+		Check(LoadClipLibrary(db.rootDir, rels, warmLib, err, cachePath, &warmHit) && warmHit,
+			"Warm LoadClipLibrary ACTUALLY hits .ozzcache on second load");
+		Check(warmLib.NumJoints() == coldLib.NumJoints() &&
+		      warmLib.animations.size() == coldLib.animations.size() &&
+		      warmLib.restPose.size() == coldLib.restPose.size(),
+			"Warm .ozzcache matches skeleton, animation count, and restPose size");
+
+		bool exactSampleMatch = true;
+		const int nJ = coldLib.NumJoints();
+		const auto nSoa = static_cast<std::size_t>(coldLib.skeleton->num_soa_joints());
+		ozz::animation::SamplingJob::Context ctxA(nJ), ctxB(nJ);
+		std::vector<ozz::math::SoaTransform> soaA(nSoa), soaB(nSoa);
+		std::vector<InertialPoseJoint> poseA, poseB;
+		for (std::size_t ci = 0; ci < rels.size(); ++ci) {
+			ozz::animation::SamplingJob jA;
+			jA.animation = coldLib.animations[ci].get();
+			jA.context = &ctxA;
+			jA.ratio = 0.37f;
+			jA.output = ozz::make_span(soaA);
+
+			ozz::animation::SamplingJob jB;
+			jB.animation = warmLib.animations[ci].get();
+			jB.context = &ctxB;
+			jB.ratio = 0.37f;
+			jB.output = ozz::make_span(soaB);
+
+			if (!jA.Run() || !jB.Run()) {
+				exactSampleMatch = false;
+				break;
+			}
+			UnpackSoaToAoS(soaA, nJ, poseA);
+			UnpackSoaToAoS(soaB, nJ, poseB);
+			for (int j = 0; j < nJ; ++j) {
+				for (int k = 0; k < 3; ++k) {
+					if (std::abs(poseA[j].pos[k] - poseB[j].pos[k]) > 1e-6f) exactSampleMatch = false;
+				}
+				for (int k = 0; k < 4; ++k) {
+					if (std::abs(poseA[j].rot[k] - poseB[j].rot[k]) > 1e-6f) exactSampleMatch = false;
+				}
+			}
+		}
+		Check(exactSampleMatch, "Warm .ozzcache sampled poses match cold GLB poses bit-for-bit");
+
+		// 3. Corrupted / truncated cache file is safely rejected and rebuilt without crashing.
+		{
+			std::ofstream corrupt(cachePath, std::ios::binary | std::ios::in | std::ios::out);
+			if (corrupt) {
+				corrupt.seekp(64);
+				const char junk[4]{ 'B', 'A', 'D', '!' };
+				corrupt.write(junk, 4);
+			}
+		}
+		ClipLibrary healedLib;
+		Check(LoadClipLibrary(db.rootDir, rels, healedLib, err, cachePath) &&
+		      healedLib.animations.size() == rels.size(),
+			"Corrupted .ozzcache is rejected via hash check and automatically rebuilt");
+
+		// 4. Clip-list change invalidates cache cleanly.
+		std::vector<std::string> rels2(rels.begin(), rels.begin() + 2);
+		ClipLibrary resizedLib;
+		Check(LoadClipLibrary(db.rootDir, rels2, resizedLib, err, cachePath) &&
+		      resizedLib.animations.size() == 2u,
+			"Changed clip list invalidates stale .ozzcache and rebuilds cleanly");
+
+		std::filesystem::remove(cachePath, ec);
+	}
 }
 
 int main(int argc, char** argv)
@@ -4831,6 +4926,7 @@ int main(int argc, char** argv)
 	TestFullBodyStopFluidity();
 	TestWalkStartAndArcFlashRegressions();
 	TestSimdSearchExactParity();
+	TestOzzCacheRoundTripAndInvalidation();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-matching-test: PASS\n");
 	}

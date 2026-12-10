@@ -127,6 +127,44 @@ namespace OSF::Locomotion::Bench
 				},
 				0, 2, static_cast<double>(allC.size()), "clip",
 				std::to_string(allC.size()) + " combat GLBs", true);
+
+			// Warm `.ozzcache` pack loads (written to system temp dir and cleaned up afterwards)
+			const auto tmpDir = std::filesystem::temp_directory_path();
+			const auto hCache = tmpDir / "osf_bench_holstered.ozzcache";
+			const auto cCache = tmpDir / "osf_bench_combat.ozzcache";
+			{
+				ClipLibrary primeH, primeC;
+				std::string err;
+				(void)LoadClipLibrary(a_fx.holsteredDb.rootDir, allH, primeH, err, hCache);
+				(void)LoadClipLibrary(a_fx.combatDb.rootDir, allC, primeC, err, cCache);
+			}
+			a_runner.MeasurePerCall(
+				"startup", "ClipLoader::LoadClipLibrary(holstered_ozzcache)",
+				[&]() {
+					ClipLibrary lib;
+					std::string err;
+					const bool ok = LoadClipLibrary(a_fx.holsteredDb.rootDir, allH, lib, err, hCache);
+					DoNotOptimize(ok);
+					DoNotOptimize(lib.animations.size());
+				},
+				1, 5, static_cast<double>(allH.size()), "clip",
+				std::to_string(allH.size()) + " clips warm .ozzcache", true);
+
+			a_runner.MeasurePerCall(
+				"startup", "ClipLoader::LoadClipLibrary(combat_ozzcache)",
+				[&]() {
+					ClipLibrary lib;
+					std::string err;
+					const bool ok = LoadClipLibrary(a_fx.combatDb.rootDir, allC, lib, err, cCache);
+					DoNotOptimize(ok);
+					DoNotOptimize(lib.animations.size());
+				},
+				1, 5, static_cast<double>(allC.size()), "clip",
+				std::to_string(allC.size()) + " clips warm .ozzcache", true);
+
+			std::error_code rmEc;
+			std::filesystem::remove(hCache, rmEc);
+			std::filesystem::remove(cCache, rmEc);
 		}
 
 		a_runner.MeasurePerCall(

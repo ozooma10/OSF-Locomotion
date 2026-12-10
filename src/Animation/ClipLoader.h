@@ -34,11 +34,16 @@ namespace OSF::Locomotion::Animation
 	};
 
 	// Loads a shared ozz skeleton from the first GLB and compiles every clip against it.
+	// When `a_cachePath` is non-empty, loads pre-built ozz runtime objects from a self-invalidating
+	// binary `.ozzcache` pack if all source GLB paths, sizes, and mtimes match (rebuilding and
+	// atomically refreshing the cache on miss; silently ignores cache write errors on read-only dirs).
 	bool LoadClipLibrary(
 		const std::filesystem::path&     a_rootDir,
 		const std::vector<std::string>&  a_glbRelPaths,
 		ClipLibrary&                     a_out,
-		std::string&                     a_outError);
+		std::string&                     a_outError,
+		const std::filesystem::path&     a_cachePath = {},
+		bool*                            a_outCacheHit = nullptr);
 
 	// Precomputes per-SoA-block SIMD blend factors (0.0=lower, 0.5=mid spine, 1.0=upper) once on skeleton load
 	// so per-slot split upper/lower weights pack in 1 SIMD multiply-add per 4 joints with zero branches.

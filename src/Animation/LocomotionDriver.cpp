@@ -156,6 +156,7 @@ namespace OSF::Locomotion::Animation
 		struct LocomotionBank
 		{
 			bool                     loaded = false;
+			bool                     loadedFromCache = false;
 			Matching::MotionDatabase db;
 			ClipLibrary              clips;
 			AirborneController       airborne;
@@ -3319,8 +3320,11 @@ namespace OSF::Locomotion::Animation
 		}
 
 		ClipLibrary newClips;
+		auto cachePath = a_mmdbPath;
+		cachePath.replace_extension(".ozzcache");
+		bool hCacheHit = false;
 		const auto tGlb0 = OSF_PERF_NOW_TICKS();
-		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err)) {
+		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err, cachePath, &hCacheHit)) {
 			REX::ERROR("[Locomotion] Failed to load GLB clip library from '{}': {}", newDb.rootDir.string(), err);
 			return false;
 		}
@@ -3328,6 +3332,7 @@ namespace OSF::Locomotion::Animation
 
 		_impl->holsteredBank.db = std::move(newDb);
 		_impl->holsteredBank.clips = std::move(newClips);
+		_impl->holsteredBank.loadedFromCache = hCacheHit;
 
 		const auto& hDb = _impl->holsteredBank.db;
 		const auto& hClips = _impl->holsteredBank.clips;
@@ -3586,8 +3591,11 @@ namespace OSF::Locomotion::Animation
 		}
 
 		ClipLibrary newClips;
+		auto combatCachePath = a_mmdbPath;
+		combatCachePath.replace_extension(".ozzcache");
+		bool cCacheHit = false;
 		const auto tCglb0 = OSF_PERF_NOW_TICKS();
-		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err)) {
+		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err, combatCachePath, &cCacheHit)) {
 			REX::ERROR("[Locomotion] Failed to load combat GLB library from '{}': {}", newDb.rootDir.string(), err);
 			return false;
 		}
@@ -3595,11 +3603,13 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		{
 			const auto& prof = Telemetry::RuntimeProfiler::GetSingleton();
-			REX::INFO("[PerfBoot] holstered.mmdb={:.1f}ms holstered_glbs={:.1f}ms combat.mmdb={:.1f}ms combat_glbs={:.1f}ms",
+			REX::INFO("[PerfBoot] holstered.mmdb={:.1f}ms holstered_clips={:.1f}ms({}) combat.mmdb={:.1f}ms combat_clips={:.1f}ms({})",
 				prof.BootMs(Telemetry::BootStage::kHolsteredMmdb),
 				prof.BootMs(Telemetry::BootStage::kHolsteredGlbs),
+				_impl->holsteredBank.loadedFromCache ? "ozzcache" : "cold_glb",
 				prof.BootMs(Telemetry::BootStage::kCombatMmdb),
-				prof.BootMs(Telemetry::BootStage::kCombatGlbs));
+				prof.BootMs(Telemetry::BootStage::kCombatGlbs),
+				cCacheHit ? "ozzcache" : "cold_glb");
 		}
 #endif
 
@@ -3622,6 +3632,7 @@ namespace OSF::Locomotion::Animation
 
 		_impl->combatBank.db = std::move(newDb);
 		_impl->combatBank.clips = std::move(newClips);
+		_impl->combatBank.loadedFromCache = cCacheHit;
 		_impl->combatBank.airborne.Configure(_impl->combatBank.db);
 		_impl->combatBank.standToCrouchClip = -1;
 		_impl->combatBank.crouchToStandClip = -1;

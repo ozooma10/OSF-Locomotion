@@ -11,6 +11,7 @@ assets/gasp_holstered/clips/*.glb
 assets/gasp_holstered/*.mmdb
 assets/gasp_combat/clips/*.glb
 assets/gasp_combat/*.mmdb
+*.ozzcache
 
 # Live in-game test captures, screenshots, and watcher queue state
 artifacts/
