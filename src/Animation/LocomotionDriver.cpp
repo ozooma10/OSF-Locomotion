@@ -3963,7 +3963,7 @@ namespace OSF::Locomotion::Animation
 			airIn.isSliding = a_ctx.isSliding;
 			airIn.isGravDashing = a_ctx.isGravDashing;
 			airIn.isExternalGlide = a_ctx.isExternalGlide;
-			airIn.externalYieldAirborne = leaseYieldAirborne;
+			airIn.externalYieldAirborne = leaseYieldAirborne || leaseYieldFullBody;
 			airIn.liveLFootY = liveLFoot[1];
 			airIn.liveRFootY = liveRFoot[1];
 			airIn.hasLiveFeet3D = hasLiveFeet3D;
