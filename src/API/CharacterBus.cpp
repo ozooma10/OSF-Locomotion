@@ -397,6 +397,13 @@ namespace OSF::Locomotion::API
 					out.distanceM = res.distanceM;
 					out.fraction = res.fraction;
 					++hitCount;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+					static std::atomic_bool s_loggedFirstSweepHit{ false };
+					if (!s_loggedFirstSweepHit.exchange(true, std::memory_order_relaxed)) {
+						REX::INFO("[Bus] Native hknpWorld::castShape active (r={:.2f}m, frac={:.3f}, pen={}, static={}, nZ={:+.2f})",
+							rad, res.fraction, res.initialPenetration ? 1 : 0, res.isStaticOrKeyframed ? 1 : 0, res.normalWorld.z);
+					}
+#endif
 				}
 			}
 			return hitCount;
