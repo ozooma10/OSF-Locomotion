@@ -1354,8 +1354,8 @@ namespace OSF::Locomotion::Animation
 			airDynIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
 			const AerialDynamicsOutput airDynOut = aerialDynamics.Update(airDynIn);
 
-			// Keep grounded exertion synced and fade grounded posture envelope cleanly to 0 while yielded
-			// so re-entering grounded locomotion (e.g. after a boostpack pulse or weapon holster) never pops!
+			// Fade grounded slope posture envelope cleanly to 0 while yielded so re-entering grounded
+			// locomotion (e.g. after a boostpack pulse or weapon holster) never pops!
 			{
 				GroundedBodyDynamicsInput gbdYieldIn{};
 				gbdYieldIn.dt = a_dt;
@@ -1367,11 +1367,6 @@ namespace OSF::Locomotion::Animation
 				gbdYieldIn.visualWorldHeadingRad = a_ctx.headingRad;
 				gbdYieldIn.isSprinting = a_ctx.isSprinting;
 				gbdYieldIn.isSneaking = a_ctx.isSneaking;
-				gbdYieldIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
-				gbdYieldIn.effectiveGravityG = a_airStep.effectiveGravityG;
-				gbdYieldIn.hasVitalExertion = a_ctx.hasVitalExertion;
-				gbdYieldIn.vitalExertion = a_ctx.vitalExertion;
-				gbdYieldIn.yieldHeadNeck = yieldHeadNeck;
 				(void)groundedDynamics.Update(gbdYieldIn, cachedFeel.bodyDynamics);
 			}
 			corridorTuck.ClearTargets();
@@ -2746,10 +2741,8 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// Stage 2a: Grounded Exertion Breathing + Planetary Gravity Carriage + Slope Upper-Body Modulation.
-			// Always updates exertion (even in combat lower-body or airborne) so holstering after a sprint
-			// or landing from a heavy drop transitions seamlessly into living post-effort respiration;
-			// applies rotations strictly above COM only when full-body upper pose is owned.
+			// Stage 2a: Grounded Slope Upper-Body Modulation (longitudinal climb/descent pitch &
+			// cross-slope equilibrium counter-roll; immediate no-op on flat ground).
 			GroundedBodyDynamicsOutput gbdOut{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverGroundedBodyDyn);
@@ -2764,9 +2757,6 @@ namespace OSF::Locomotion::Animation
 				gbdIn.groundedActive = !a_lowerBodyOnly && !externalUpperYield && !a_airStep.isAirbornePose;
 				gbdIn.airbornePose = a_airStep.isAirbornePose;
 				gbdIn.isLandingPose = a_airStep.isLandingPose;
-				gbdIn.justTouchedDown = a_airStep.justTouchedDown;
-				gbdIn.isHeavyLanding = a_airStep.isHeavyLanding;
-				gbdIn.landingImpactSpeedMps = a_airStep.peakImpactSpeedMps;
 				gbdIn.speedXY = a_query.actualSpeedXY;
 				gbdIn.velX = trajectory.SmoothedVelX();
 				gbdIn.velY = trajectory.SmoothedVelY();
@@ -2774,36 +2764,25 @@ namespace OSF::Locomotion::Animation
 				gbdIn.offsetRootYawCw = offsetRootCw;
 				gbdIn.isSprinting = a_query.sprintHeld || a_ctx.isSprinting;
 				gbdIn.isSneaking = a_ctx.isSneaking;
-				gbdIn.isIdleBreak = activeClip.isIdleBreak;
 				gbdIn.isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				gbdIn.isSlopeClip = (activeClip.slopeDir != 0);
-				gbdIn.wearingSpacesuit = a_ctx.isWearingSpacesuit;
-				gbdIn.effectiveGravityG = a_airStep.effectiveGravityG;
 				gbdIn.travelSlopeRad = smoothedSlopeRad;
 				gbdIn.hasGroundNormal = hasLastGroundNormal;
 				gbdIn.groundNormalWorld[0] = lastGroundNormalWorld.x;
 				gbdIn.groundNormalWorld[1] = lastGroundNormalWorld.y;
 				gbdIn.groundNormalWorld[2] = lastGroundNormalWorld.z;
-				gbdIn.contactL = a_sampled.contactL;
-				gbdIn.contactR = a_sampled.contactR;
-				gbdIn.hasVitalExertion = a_ctx.hasVitalExertion;
-				gbdIn.vitalExertion = a_ctx.vitalExertion;
-				gbdIn.yieldHeadNeck = yieldHeadNeck;
 
 				gbdOut = groundedDynamics.Update(gbdIn, a_feelCfg.bodyDynamics);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				secondaryDbg = {};
 				secondaryDbg.isMicroStep = activeClip.isMicroStep;
-				secondaryDbg.exertion = gbdOut.exertion;
 #endif
 				if (!a_lowerBodyOnly && !externalUpperYield && gbdOut.IsNonZero()) {
 					GroundedBodyDynamicsController::ApplyToPose(
 						displayedPose, groundedBodyChain, gbdOut, yieldHeadNeck, a_feelCfg.bodyDynamics);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-					secondaryDbg.breathChestPitchDeg = gbdOut.breathChestPitchRad * Math::kRadToDeg;
 					secondaryDbg.posturePitchDeg = gbdOut.postureFwdPitchRad * Math::kRadToDeg;
 					secondaryDbg.slopeRollDeg = gbdOut.crossSlopeRollRad * Math::kRadToDeg;
-					secondaryDbg.clavicleLiftDeg = gbdOut.clavicleLiftRad * Math::kRadToDeg;
 #endif
 				}
 			}
@@ -3143,7 +3122,7 @@ namespace OSF::Locomotion::Animation
 				loggedRunDiag = true;
 				CaptureLivePose(a_localBuf);
 				LogPoseSnapshot("FirstSteadyRun", a_localBuf, a_modelNode);
-				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | BodyDyn: exert={:.2f} pitch={:+.2f}d roll={:+.2f}d breath={:+.2f}d | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
+				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | SlopePosture: pitch={:+.2f}d roll={:+.2f}d | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
 					offsetRootCw * Math::kRadToDeg,
 					offsetRootPosM * 100.0f,
 					orientWarpCw * Math::kRadToDeg,
@@ -3152,10 +3131,8 @@ namespace OSF::Locomotion::Animation
 					leanAndLook.LookYawCwRad() * Math::kRadToDeg,
 					leanAndLook.LookPitchRad() * Math::kRadToDeg,
 					ikDbg.strideScale,
-					gbdOut.exertion,
 					gbdOut.postureFwdPitchRad * Math::kRadToDeg,
 					gbdOut.crossSlopeRollRad * Math::kRadToDeg,
-					gbdOut.breathChestPitchRad * Math::kRadToDeg,
 					ikDbg.lockWeightL, ikDbg.lockedL ? "L" : "U",
 					ikDbg.lockWeightR, ikDbg.lockedR ? "L" : "U",
 					ikDbg.pelvisDynZ * 1000.0f,
@@ -3456,12 +3433,7 @@ namespace OSF::Locomotion::Animation
 			.com = _impl->upperBodyChain.com,
 			.spine = _impl->upperBodyChain.spine,
 			.head = _impl->upperBodyChain.head,
-			.lClavicle = _impl->armClearanceChain.lClavicle,
-			.rClavicle = _impl->armClearanceChain.rClavicle,
 		};
-		for (int k = 0; k < 4; ++k) {
-			_impl->groundedBodyChain.chestBindW[k] = _impl->armClearanceChain.chestBindW[k];
-		}
 		_impl->corridorTuckChain = {
 			.com = _impl->upperBodyChain.com,
 			.spine = _impl->spineChain.spine,

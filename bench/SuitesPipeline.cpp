@@ -602,7 +602,7 @@ namespace OSF::Locomotion::Bench
 					a_col.Record(E2EStage::kAdditiveLeanAndGaze, mark() - t0, usPerTick);
 				}
 
-				// Stage 13: GroundedBodyDynamics
+				// Stage 13: GroundedBodyDynamics (slope posture)
 				if (a_flags.groundedBodyDyn) {
 					t0 = mark();
 					GroundedBodyDynamicsInput gIn{};
@@ -610,9 +610,6 @@ namespace OSF::Locomotion::Bench
 					gIn.groundedActive = !_combatMode && !a_in.inAir;
 					gIn.airbornePose = a_in.inAir;
 					gIn.isLandingPose = a_in.isLanding;
-					gIn.justTouchedDown = airStep.justTouchedDown;
-					gIn.isHeavyLanding = airStep.isHeavyLanding;
-					gIn.landingImpactSpeedMps = airStep.peakImpactSpeedMps;
 					gIn.speedXY = query.actualSpeedXY;
 					gIn.velX = _trajectory.SmoothedVelX();
 					gIn.velY = _trajectory.SmoothedVelY();
@@ -620,15 +617,11 @@ namespace OSF::Locomotion::Bench
 					gIn.offsetRootYawCw = offsetRootCw;
 					gIn.isSprinting = a_in.sprint;
 					gIn.isSneaking = a_in.crouch;
-					gIn.wearingSpacesuit = a_in.spacesuit;
-					gIn.effectiveGravityG = a_in.gravityG;
 					gIn.travelSlopeRad = a_in.slopeRad;
 					gIn.hasGroundNormal = a_in.slopedTerrain;
 					gIn.groundNormalWorld[0] = a_in.slopedTerrain ? 0.14f : 0.0f;
 					gIn.groundNormalWorld[1] = a_in.slopedTerrain ? -0.22f : 0.0f;
 					gIn.groundNormalWorld[2] = a_in.slopedTerrain ? 0.965f : 1.0f;
-					gIn.contactL = contactL;
-					gIn.contactR = contactR;
 					const auto gOut = _groundedDyn.Update(gIn, feel.bodyDynamics);
 					if (!_combatMode && gOut.IsNonZero()) {
 						GroundedBodyDynamicsController::ApplyToPose(_displayedPose, _fx.groundedBodyChain, gOut, false, feel.bodyDynamics);

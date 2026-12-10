@@ -944,7 +944,6 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isPowerTargetAim = isPowerTargetAim;
 				ctx.isScannerOpen = scannerOpen;
 				ctx.isWearingSpacesuit = wearingSpacesuit;
-				ctx.hasVitalExertion = Movement::DirectionalController::GetSingleton().TryGetVitalExertion(ctx.vitalExertion);
 				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;
 				ctx.hasPreRoot = preRoot.has_value();
 				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
@@ -1094,11 +1093,8 @@ namespace OSF::Locomotion::Telemetry
 			row.pelvisDynMm = mmStatus.secondary.pelvisDynMm;
 			row.toeBendDegL = mmStatus.secondary.toeBendDegL;
 			row.toeBendDegR = mmStatus.secondary.toeBendDegR;
-			row.exertion = mmStatus.secondary.exertion;
-			row.breathDeg = mmStatus.secondary.breathChestPitchDeg;
 			row.posturePitchDeg = mmStatus.secondary.posturePitchDeg;
 			row.slopeRollDeg = mmStatus.secondary.slopeRollDeg;
-			row.clavicleLiftDeg = mmStatus.secondary.clavicleLiftDeg;
 			row.tuckLeft = mmStatus.secondary.tuckLeft;
 			row.tuckRight = mmStatus.secondary.tuckRight;
 			row.tuckProxLeft = mmStatus.secondary.tuckProxLeft;

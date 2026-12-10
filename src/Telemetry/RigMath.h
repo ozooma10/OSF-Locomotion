@@ -429,11 +429,8 @@ namespace OSF::Locomotion::RigMath
 		float         pelvisDynMm = 0.0f;
 		float         toeBendDegL = 0.0f;
 		float         toeBendDegR = 0.0f;
-		float         exertion = 0.0f;
-		float         breathDeg = 0.0f;
 		float         posturePitchDeg = 0.0f;
 		float         slopeRollDeg = 0.0f;
-		float         clavicleLiftDeg = 0.0f;
 		float         tuckLeft = 0.0f;
 		float         tuckRight = 0.0f;
 		float         tuckProxLeft = 0.0f;
@@ -454,7 +451,7 @@ namespace OSF::Locomotion::RigMath
 		"lf_spd_xy,rf_spd_xy,pre_fk_err_l,pre_fk_err_r,"
 		"mm_active,mm_clip,mm_frame,mm_rate,speed_scale,mm_lower_owner,mm_upper_owner,mm_yield_reason,"
 		"gravity_g,land_impact_mps,pel_dyn_mm,toe_l_deg,toe_r_deg,"
-		"exertion,breath_deg,posture_pitch_deg,slope_roll_deg,clav_lift_deg,"
+		"posture_pitch_deg,slope_roll_deg,"
 		"tuck_l,tuck_r,tuck_prox_l,tuck_prox_r,tuck_yaw_deg,tuck_roll_deg,mm_micro\n";
 
 	inline std::string FormatCsvRow(const TelemetryRow& r)
@@ -472,7 +469,7 @@ namespace OSF::Locomotion::RigMath
 			"%.4f,%.4f,%.5f,%.5f,"
 			"%u,%d,%.2f,%.3f,%.3f,%s,%s,%s,"
 			"%.3f,%.3f,%.2f,%.2f,%.2f,"
-			"%.3f,%.3f,%.3f,%.3f,%.3f,"
+			"%.3f,%.3f,"
 			"%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u\n",
 			r.frame, r.timeSec, r.dt, r.marker,
 			r.moveX, r.moveY, r.sprintHeld, r.jumpHeld, r.crouchHeld, r.activateHeld, r.drawHeld, r.msSinceInputChange,
@@ -494,7 +491,7 @@ namespace OSF::Locomotion::RigMath
 			r.mmUpperOwner ? r.mmUpperOwner : "vanilla",
 			r.mmYieldReason ? r.mmYieldReason : "none",
 			r.gravityG, r.landImpactMps, r.pelvisDynMm, r.toeBendDegL, r.toeBendDegR,
-			r.exertion, r.breathDeg, r.posturePitchDeg, r.slopeRollDeg, r.clavicleLiftDeg,
+			r.posturePitchDeg, r.slopeRollDeg,
 			r.tuckLeft, r.tuckRight, r.tuckProxLeft, r.tuckProxRight, r.tuckYawDeg, r.tuckRollDeg,
 			r.mmMicroStep);
 		return n > 0 ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1)))) : std::string{};

@@ -438,10 +438,6 @@ namespace OSF::Locomotion::Config
 				prof.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 			} else if (a_k == "leanhalflifesec") {
 				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
-			} else if (a_k == "exertionbreathingscale") {
-				prof.bodyDynamics.exertionBreathingScale = std::clamp(f, 0.0f, 2.0f);
-			} else if (a_k == "gravityposturescale") {
-				prof.bodyDynamics.gravityPostureScale = std::clamp(f, 0.0f, 2.0f);
 			} else if (a_k == "slopeposturescale") {
 				prof.bodyDynamics.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
 			} else if (a_k == "pelvisdynamicsscale") {

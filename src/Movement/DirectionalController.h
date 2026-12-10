@@ -92,8 +92,6 @@ namespace OSF::Locomotion::Movement
 		// Returns true when Starfield's ThirdPersonState is currently in free-orbit or vanity camera mode
 		// (camera yaw is detached from actor combat aim/facing).
 		[[nodiscard]] bool IsCameraFreeOrbiting() const noexcept;
-		// Returns Starfield's live O2/CO2 vital exertion score [0..1] (read on main thread in 3P).
-		[[nodiscard]] bool TryGetVitalExertion(float& a_outVitalExertion) const noexcept;
 		// Returns the latest main-thread throttled snapshot of nearby speaking NPCs & companions.
 		[[nodiscard]] Animation::GazePoiSnapshot ReadGazePoiSnapshot() const noexcept;
 

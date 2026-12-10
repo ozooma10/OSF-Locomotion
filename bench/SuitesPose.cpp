@@ -376,7 +376,7 @@ namespace OSF::Locomotion::Bench
 		const float dt = 1.0f / 60.0f;
 		auto pose = a_fx.poseRunA;
 
-		// 1. GroundedBodyDynamicsController
+		// 1. GroundedBodyDynamicsController (slope posture)
 		GroundedBodyDynamicsController gbd;
 		GroundedBodyDynamicsInput gbdIn{};
 		gbdIn.dt = dt;
@@ -385,32 +385,27 @@ namespace OSF::Locomotion::Bench
 		gbdIn.velX = 0.8f;
 		gbdIn.velY = 6.1f;
 		gbdIn.isSprinting = true;
-		gbdIn.wearingSpacesuit = true;
-		gbdIn.effectiveGravityG = 1.45f;
 		gbdIn.travelSlopeRad = 0.22f;
 		gbdIn.hasGroundNormal = true;
 		gbdIn.groundNormalWorld[0] = 0.18f;
 		gbdIn.groundNormalWorld[1] = -0.15f;
 		gbdIn.groundNormalWorld[2] = 0.972f;
-		gbdIn.contactL = 1.0f;
-		gbdIn.hasVitalExertion = true;
-		gbdIn.vitalExertion = 0.65f;
 
-		// Warm up exertion
+		// Warm up slope smoothing
 		for (int i = 0; i < 60; ++i) (void)gbd.Update(gbdIn, a_fx.feelProfile.bodyDynamics);
 
 		a_runner.Measure("secondary_motion", "GroundedBodyDynamics::Update", [&]() {
 			const auto out = gbd.Update(gbdIn, a_fx.feelProfile.bodyDynamics);
-			DoNotOptimize(out.breathChestPitchRad + out.postureFwdPitchRad);
-		}, 1.0, "frame", "sprint+highG+slope+exertion");
+			DoNotOptimize(out.postureFwdPitchRad + out.crossSlopeRollRad);
+		}, 1.0, "frame", "sprint+slope+crossSlope");
 
 		const auto gbdOut = gbd.Update(gbdIn, a_fx.feelProfile.bodyDynamics);
 		a_runner.Measure("secondary_motion", "GroundedBodyDynamics::ApplyToPose", [&]() {
 			pose = a_fx.poseRunA;
 			GroundedBodyDynamicsController::ApplyToPose(
 				pose, a_fx.groundedBodyChain, gbdOut, false, a_fx.feelProfile.bodyDynamics);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.groundedBodyChain.lClavicle)].rot[3]);
-		}, 1.0, "frame", "spine+head+clavicles");
+			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.groundedBodyChain.spine[3])].rot[3]);
+		}, 1.0, "frame", "spine+head");
 
 		// 2. AerialBodyDynamicsController
 		AerialBodyDynamicsController abd;

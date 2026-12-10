@@ -378,10 +378,7 @@ namespace OSF::Locomotion::Bench
 				.com = upperBodyChain.com,
 				.spine = upperBodyChain.spine,
 				.head = upperBodyChain.head,
-				.lClavicle = armClearanceChain.lClavicle,
-				.rClavicle = armClearanceChain.rClavicle,
 			};
-			for (int k = 0; k < 4; ++k) groundedBodyChain.chestBindW[k] = armClearanceChain.chestBindW[k];
 
 			corridorTuckChain = {
 				.com = upperBodyChain.com,

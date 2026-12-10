@@ -25,11 +25,11 @@ def ang_diff_deg(a: float, b: float) -> float:
     return deg(wrap_pi(a - b))
 
 
-# Secondary-motion columns (pelvis spring, toes, breathing/posture, corridor tuck, micro-steps).
+# Secondary-motion columns (pelvis spring, toes, slope posture, corridor tuck, micro-steps).
 # Optional: captures from builds before these columns existed simply skip the summary.
 SECONDARY_COLS = (
     "gravity_g", "land_impact_mps", "pel_dyn_mm", "toe_l_deg", "toe_r_deg",
-    "exertion", "breath_deg", "posture_pitch_deg", "slope_roll_deg", "clav_lift_deg",
+    "posture_pitch_deg", "slope_roll_deg",
     "tuck_l", "tuck_r", "tuck_prox_l", "tuck_prox_r", "tuck_yaw_deg", "tuck_roll_deg", "mm_micro",
 )
 
@@ -111,21 +111,9 @@ def print_secondary_summary(by_marker: dict[int, list[dict]]) -> bool:
         toe_r = [r["toe_r_deg"] for r in seg]
         print(f"    toe bend      : L {min(toe_l):+.1f}..{max(toe_l):+.1f} deg, R {min(toe_r):+.1f}..{max(toe_r):+.1f} deg")
 
-        ex = [r["exertion"] for r in seg]
-        breath = [r["breath_deg"] for r in seg]
-        breath_mean = sum(breath) / len(breath)
-        inhale_times = [b["time_s"] for a, b in zip(seg, seg[1:])
-                        if a["breath_deg"] <= breath_mean < b["breath_deg"]]
-        rate = (60.0 * (len(inhale_times) - 1) / (inhale_times[-1] - inhale_times[0])
-                if len(inhale_times) >= 2 and inhale_times[-1] > inhale_times[0] else 0.0)
-        print(f"    breathing     : exertion start={ex[0]:.2f} peak={max(ex):.2f} end={ex[-1]:.2f} | "
-              f"chest swing={max(breath) - min(breath):.2f} deg, ~{rate:.0f} breaths/min")
-
         pitch = [r["posture_pitch_deg"] for r in seg]
         roll = [r["slope_roll_deg"] for r in seg]
-        clav = [r["clav_lift_deg"] for r in seg]
-        print(f"    posture       : pitch {min(pitch):+.2f}..{max(pitch):+.2f} deg, slope roll {min(roll):+.2f}..{max(roll):+.2f} deg, "
-              f"clavicle {min(clav):+.2f}..{max(clav):+.2f} deg")
+        print(f"    slope posture : pitch {min(pitch):+.2f}..{max(pitch):+.2f} deg, slope roll {min(roll):+.2f}..{max(roll):+.2f} deg")
 
         for side, key, prox in (("L", "tuck_l", "tuck_prox_l"), ("R", "tuck_r", "tuck_prox_r")):
             tuck = [r[key] for r in seg]

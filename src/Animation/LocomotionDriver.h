@@ -66,8 +66,6 @@ namespace OSF::Locomotion::Animation
 		bool              isPowerTargetAim = false;// Aimed Starborn Power cast windup+fire window (CastTargetStart -> SpellFireLeftHand + follow-through)
 		bool              isScannerOpen = false;   // MonocleMenu / ControlMap kMonocle active
 		bool              isWearingSpacesuit = false;
-		bool              hasVitalExertion = false;
-		float             vitalExertion = 0.0f;    // [0..1] Starfield live O2/CO2 depletion score
 		bool              osfBlocksLocomotion = false;
 		bool              hasPreRoot = false;
 		bool              terrainProbeAllowed = false;
@@ -83,11 +81,8 @@ namespace OSF::Locomotion::Animation
 		float pelvisDynMm = 0.0f;          // secondary pelvis impact spring offset (mm, negative = dip)
 		float toeBendDegL = 0.0f;          // applied toe articulation (+ = dorsiflex up)
 		float toeBendDegR = 0.0f;
-		float exertion = 0.0f;             // [0..1] smoothed exertion (tracked even while the pose layer yields)
-		float breathChestPitchDeg = 0.0f;  // applied breathing chest pitch (+ = inhale)
-		float posturePitchDeg = 0.0f;      // applied gravity/slope/fatigue forward torso pitch
+		float posturePitchDeg = 0.0f;      // applied slope forward/downhill torso pitch
 		float slopeRollDeg = 0.0f;         // applied cross-slope torso roll
-		float clavicleLiftDeg = 0.0f;      // applied shoulder rise (+) / sag (-)
 		float tuckLeft = 0.0f;             // [0..1] applied corridor tuck intensity per side
 		float tuckRight = 0.0f;
 		float tuckProxLeft = 0.0f;         // [0..1] latest filtered wall proximity per side (pre-smoothing)

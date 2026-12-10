@@ -1843,7 +1843,7 @@ namespace OSF::Locomotion::Animation
 					                   wrapFade * sprintAtten * turnAtten;
 				}
 
-				// 5b. Contextual World POI Gaze blend (speaking NPCs, companions, idle ledge drop-offs):
+				// 5b. Contextual NPC Gaze blend (speaking NPCs, companions, close face-to-face NPCs):
 				//     Blends cleanly into both procedural look and UE 5.8 .mmao AimOffset targets so
 				//     glances automatically inherit the cascaded Head->Chest lead-lag springs below.
 				const float poiW = (a_hasPoiGaze && std::isfinite(a_poiYawDeg) && std::isfinite(a_poiPitchDeg))

@@ -1,7 +1,6 @@
 #include "Movement/DirectionalController.h"
 
 #include "API/CharacterBus.h"
-#include "Animation/BodyDynamics.h"
 #include "Animation/PoseWarping.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
@@ -347,11 +346,6 @@ namespace OSF::Locomotion::Movement
 		std::atomic<float> g_camWorldPitch{ 0.0f };
 		std::atomic_bool   g_hasCamWorldPitch{ false };
 		std::atomic_bool   g_cameraFreeOrbiting{ false };
-		std::atomic<float> g_vitalExertion{ 0.0f };
-		std::atomic_bool   g_hasVitalExertion{ false };
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		std::atomic_bool   g_loggedVitalExertion{ false };
-#endif
 		std::atomic<float>        g_lastFilterDt{ 1.0f / 60.0f };
 		std::atomic<std::int64_t> g_lastFilterQpc{ 0 };
 		std::atomic<double>       g_qpcInvFreqAtomic{ 0.0 };
@@ -819,51 +813,6 @@ namespace OSF::Locomotion::Movement
 			return NormalizeSpeedMult(cur, base);
 		}
 
-		// Reads Starfield's live Oxygen & CarbonDioxide ActorValues on the main thread
-		// (ActorValue::GetSingleton() ID 43134: oxygen +0x008, carbonDioxideOxygenMax +0x210,
-		// carbonDioxide +0x218 — guarded by formType == kAVIF and finite range checks).
-		bool ReadPlayerVitalExertion(RE::PlayerCharacter* a_player, float& a_outVitalExertion) noexcept
-		{
-			a_outVitalExertion = 0.0f;
-			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				return false;
-			}
-			const auto* avs = RE::ActorValue::GetSingleton();
-			if (!avs || !avs->oxygen || !avs->oxygen->Is<RE::ActorValueInfo>()) {
-				return false;
-			}
-			auto& avOwner = static_cast<RE::ActorValueOwner&>(static_cast<RE::TESObjectREFR&>(*a_player));
-			const float curO2 = avOwner.GetActorValue(*avs->oxygen);
-			float maxPool = 0.0f;
-			if (avs->carbonDioxideOxygenMax && avs->carbonDioxideOxygenMax->Is<RE::ActorValueInfo>()) {
-				maxPool = avOwner.GetActorValue(*avs->carbonDioxideOxygenMax);
-			}
-			if (!std::isfinite(maxPool) || maxPool < 10.0f) {
-				maxPool = avOwner.GetPermanentActorValue(*avs->oxygen);
-			}
-			if (!std::isfinite(maxPool) || maxPool < 10.0f) {
-				maxPool = avOwner.GetBaseActorValue(*avs->oxygen);
-			}
-			if (!std::isfinite(maxPool) || maxPool < 10.0f || maxPool > 100000.0f) {
-				return false;
-			}
-			float curCO2 = 0.0f;
-			if (avs->carbonDioxide && avs->carbonDioxide->Is<RE::ActorValueInfo>()) {
-				const float rawCo2 = avOwner.GetActorValue(*avs->carbonDioxide);
-				if (std::isfinite(rawCo2) && rawCo2 > 0.0f) {
-					curCO2 = rawCo2;
-				}
-			}
-			a_outVitalExertion = Animation::ComputeVitalExertion(curO2, curCO2, maxPool);
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-			if (!g_loggedVitalExertion.exchange(true, std::memory_order_relaxed)) {
-				REX::INFO("[BodyDyn] Live O2/CO2 ActorValues active (o2={:.1f}/{:.1f}, co2={:.1f} -> vitalExertion={:.2f})",
-					std::isfinite(curO2) ? curO2 : 0.0f, maxPool, curCO2, a_outVitalExertion);
-			}
-#endif
-			return true;
-		}
-
 		bool EqualsIgnoreCaseAscii(const char* a_lhs, const char* a_rhs) noexcept
 		{
 			if (!a_lhs || !a_rhs) return false;
@@ -1115,11 +1064,6 @@ namespace OSF::Locomotion::Movement
 						g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 						ClearPlayerCharCtrl3DVelFlag(player);
 					}
-				}
-				float vitalEx = 0.0f;
-				if (ReadPlayerVitalExertion(player, vitalEx)) {
-					g_vitalExertion.store(vitalEx, std::memory_order_relaxed);
-					g_hasVitalExertion.store(true, std::memory_order_release);
 				}
 			}
 
@@ -2495,16 +2439,6 @@ namespace OSF::Locomotion::Movement
 		return g_cameraFreeOrbiting.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::TryGetVitalExertion(float& a_outVitalExertion) const noexcept
-	{
-		if (!g_hasVitalExertion.load(std::memory_order_acquire)) {
-			a_outVitalExertion = 0.0f;
-			return false;
-		}
-		a_outVitalExertion = g_vitalExertion.load(std::memory_order_relaxed);
-		return true;
-	}
-
 	Animation::GazePoiSnapshot DirectionalController::ReadGazePoiSnapshot() const noexcept
 	{
 		std::scoped_lock gl{ g_gazePoiLock };
@@ -2740,7 +2674,5 @@ namespace OSF::Locomotion::Movement
 		g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 		g_lastExtDriveActiveNs.store(0, std::memory_order_relaxed);
 		g_cachedPlayerCharCtrl.store(nullptr, std::memory_order_relaxed);
-		g_vitalExertion.store(0.0f, std::memory_order_relaxed);
-		g_hasVitalExertion.store(false, std::memory_order_release);
 	}
 }
