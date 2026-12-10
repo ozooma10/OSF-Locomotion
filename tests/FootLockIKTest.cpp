@@ -2634,6 +2634,118 @@ namespace
 				"POI gaze strictly yields to zero when a_aimOffsetWeight == 0 (kOSFLease_YieldHeadNeck)");
 		}
 	}
+
+	void TestRunStartTrailingFootSoftTether()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+			Check(false, "Load holstered.mmdb for Run_Start soft-tether test");
+			return;
+		}
+		int runStartIdx = -1;
+		for (int i = 0; i < static_cast<int>(db.clips.size()); ++i) {
+			if (db.clips[static_cast<std::size_t>(i)].name == "M_Relaxed_Run_Start_F_Lfoot") {
+				runStartIdx = i;
+				break;
+			}
+		}
+		Check(runStartIdx >= 0, "Found M_Relaxed_Run_Start_F_Lfoot in holstered.mmdb");
+		if (runStartIdx < 0) return;
+
+		const auto& clip = db.clips[static_cast<std::size_t>(runStartIdx)];
+		ClipLibrary lib;
+		Check(LoadClipLibrary(db.rootDir, { clip.glbRelPath }, lib, err), "Load M_Relaxed_Run_Start_F_Lfoot.glb");
+		if (!lib.Valid()) return;
+
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) {
+			byName[ToLower(names[i])] = i;
+		}
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"] };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"] };
+		Check(left.Valid() && right.Valid(), "Leg chains valid for Run_Start soft-tether test");
+
+		ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		std::vector<JointTrs> trs;
+		std::vector<InertialPoseJoint> pose(static_cast<std::size_t>(lib.NumJoints()));
+
+		// Reproduce 193232.csv f=65..82: Responsive SmoothMover accelerates faster than Run_Start_F_Lfoot
+		// (actualSpeed ramps 1.9 -> 4.3 m/s while clip advances f=9 -> f=19 at 1.0x playRate).
+		FootLockController fl;
+		FootLockController::Config cfg{};
+		Transform aw{};
+		aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+
+		constexpr float dt = 1.0f / 60.0f;
+		float clipTime = 9.0f / clip.fps;
+		float capY = 0.0f;
+		float spd = 1.9f;
+		float minRfY = 0.0f;
+		float maxDdRf = 0.0f;
+		float maxReachRatio = 0.0f;
+		Vec3 prevRf{};
+		Vec3 prevDrf{};
+		bool hasPrev = false;
+		bool hasPrevD = false;
+
+		for (int step = 0; step < 26; ++step) {
+			const float ratio = std::clamp(clipTime / std::max(clip.DurationSec(), 1e-4f), 0.0f, 1.0f);
+			ozz::animation::SamplingJob job;
+			job.animation = lib.animations[0].get();
+			job.context = &ctx;
+			job.ratio = ratio;
+			job.output = ozz::make_span(soa);
+			(void)job.Run();
+			UnpackSoaToTrs(soa, lib.NumJoints(), trs);
+			for (int j = 0; j < lib.NumJoints(); ++j) {
+				for (int k = 0; k < 3; ++k) pose[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+				for (int k = 0; k < 4; ++k) pose[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+			}
+
+			const float fExact = clipTime * clip.fps;
+			const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fExact), clip.frameCount - 1u);
+			const std::uint32_t f1 = std::min<std::uint32_t>(f0 + 1u, clip.frameCount - 1u);
+			const float frac = std::clamp(fExact - static_cast<float>(f0), 0.0f, 1.0f);
+			const auto& mf0 = db.frames[clip.startFrameIndex + f0];
+			const auto& mf1 = db.frames[clip.startFrameIndex + f1];
+			const float cL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
+			const float cR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+			const float clipSpd = mf0.rootSpeedXY + (mf1.rootSpeedXY - mf0.rootSpeedXY) * frac;
+
+			spd = std::min(4.35f, spd + 6.5f * dt);
+			capY += spd * dt;
+			aw.pos = { 0.0f, capY, 0.0f };
+
+			(void)fl.Apply(pose, left, right, aw, cL, cR, spd, clipSpd, dt, cfg);
+			const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+			const float legReach = fkR.upperLen + fkR.lowerLen;
+			const float reachR = Length(fkR.footPos - fkR.thighPos) / std::max(legReach, 1e-4f);
+			minRfY = std::min(minRfY, fkR.footPos.y);
+			maxReachRatio = std::max(maxReachRatio, reachR);
+
+			if (hasPrev) {
+				const Vec3 drf = fkR.footPos - prevRf;
+				if (hasPrevD && step >= 4) {
+					maxDdRf = std::max(maxDdRf, Length(drf - prevDrf));
+				}
+				prevDrf = drf;
+				hasPrevD = true;
+			}
+			prevRf = fkR.footPos;
+			hasPrev = true;
+			clipTime += dt;
+		}
+
+		std::printf("  Run_Start_F_Lfoot launch RF: minY=%.3fm maxReach=%.3f peakDdRF=%.2fcm\n",
+			minRfY, maxReachRatio, maxDdRf * 100.0f);
+		Check(minRfY > -0.84f && maxReachRatio < 0.975f,
+			"Run_Start trailing foot releases cleanly before -0.89m straight-knee over-stretch");
+		Check(maxDdRf < 0.022f,
+			"Run_Start trailing foot soft-taper + C1 release keeps peak 2nd-diff jerk < 2.2 cm/f^2");
+	}
 }
 
 int main()
@@ -2641,6 +2753,7 @@ int main()
 	TestTwoBoneExactReachAndFootLock();
 	TestPelvisDynamicsAndToeArticulation();
 	TestContextualGazeAndCascadedPoi();
+	TestRunStartTrailingFootSoftTether();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-footlock-test: PASS\n");
 	}

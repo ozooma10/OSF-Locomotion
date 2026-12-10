@@ -503,6 +503,7 @@ namespace OSF::Locomotion::Animation
 				st.strikeInit = false;
 				st.strikePlanted = false;
 				st.strikeCooldownSec = 0.0f;
+				st.releaseLocalVel = {};
 
 				st.weight *= decay;
 				if (st.weight < 0.005f) st.weight = 0.0f;
@@ -964,6 +965,7 @@ namespace OSF::Locomotion::Animation
 			RigMath::Vec3 terrainNormal{ 0.0f, 0.0f, 1.0f };
 			RigMath::Vec3 worldPin{};
 			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band!)
+			RigMath::Vec3 releaseLocalVel{};     // C1 critically-damped release velocity (zero overshoot, zero frame-0 snap)
 		};
 
 		// Advances the 2nd-order critically-damped secondary pelvis vertical spring and clamps the
@@ -1273,6 +1275,7 @@ namespace OSF::Locomotion::Animation
 				st.awaitingLift = false;
 				st.weight = 0.0f;
 				st.releaseLocalOffset = {};
+				st.releaseLocalVel = {};
 			}
 
 			// Clear awaitingLift once the foot actually lifts into swing, OR once stationary & fully released.
@@ -1298,6 +1301,7 @@ namespace OSF::Locomotion::Animation
 					(a_curPinLocal.y - baseLocal.y) * st.weight,
 					0.0f,
 				};
+				st.releaseLocalVel = {};
 				st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
 				if (!st.hasReleaseOffset) {
 					st.releaseLocalOffset = {};
@@ -1322,6 +1326,7 @@ namespace OSF::Locomotion::Animation
 				st.hasWorldPin = true;
 				st.hasReleaseOffset = false;
 				st.releaseLocalOffset = {};
+				st.releaseLocalVel = {};
 			}
 
 			if (st.locked && st.hasWorldPin) {
@@ -1336,15 +1341,46 @@ namespace OSF::Locomotion::Animation
 				const float legReach = a_fk.upperLen + a_fk.lowerLen;
 				const float maxReach = legReach * a_cfg.maxReachFraction;
 
+				// Attenuate ball-of-foot push-off height hold once the trailing foot is already stretched
+				// past normal stride drift or approaching full leg extension (prevents Run_Start knee
+				// hyper-extension and hard tether-cliff snaps while preserving 100% push-off lock on normal strides).
+				const float reachFrac = (legReach > 0.1f) ? (hipDist / legReach) : 0.0f;
+				const float stretchAtten =
+					(1.0f - Math::Smoothstep(0.11f, 0.17f, errXY)) *
+					(1.0f - Math::Smoothstep(0.972f, 1.005f, reachFrac));
+				const float lockedLiftUnlockZ = a_cfg.liftUnlockHeightZ + pushOffMargin * stretchAtten;
+				const bool lockedLifted = (effContact < a_cfg.releaseThreshold || a_fk.footPos.z > lockedLiftUnlockZ);
+
+				// Soft-taper lock weight smoothly as the foot approaches full leg reach, the horizontal
+				// tether limit (76% = 19 cm, strictly above the 18 cm flat-ground pin budget), or the
+				// top of a stretched push-off lift window (eliminates the velocity cliff at release!).
+				const float reachFade = 1.0f - Math::Smoothstep(legReach * 0.978f, maxReach, hipDist);
+				const float driftStart = std::min(a_cfg.maxHorizontalDriftM * 0.76f, a_cfg.maxHorizontalDriftM - 0.04f);
+				const float driftFade = 1.0f - Math::Smoothstep(driftStart, a_cfg.maxHorizontalDriftM, errXY);
+				const float pushOffPreFade = (a_fk.footPos.z > a_cfg.liftUnlockHeightZ && errXY > 0.06f)
+					? (1.0f - 0.45f * Math::Smoothstep(a_cfg.liftUnlockHeightZ, std::max(a_cfg.liftUnlockHeightZ + 0.012f, lockedLiftUnlockZ), a_fk.footPos.z) *
+					          Math::Smoothstep(0.06f, 0.13f, errXY))
+					: 1.0f;
+				const float targetLockW = maxLockW * reachFade * driftFade * pushOffPreFade;
+				// Ease st.weight toward targetLockW BEFORE checking release (only when lockStrength itself
+				// isn't triggering a slow stationary Stop->Idle release) so tether/push-off release frames
+				// stay C1-continuous with the pre-fade with zero backward surge on frame 0 of unlock!
+				if (maxLockW >= 0.05f && st.weight > targetLockW) {
+					const float easeDecay = Math::ExpDecay(a_dt, a_cfg.runReleaseHalfLife);
+					st.weight = targetLockW + (st.weight - targetLockW) * easeDecay;
+				}
+
 				if (errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach) {
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/true);
-				} else if (st.softReleasePending || lifted || maxLockW < 0.05f) {
-					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/false);
+				} else if (st.softReleasePending || lockedLifted || maxLockW < 0.05f) {
+					// If release was triggered early by stretch-attenuated push-off while still in ground
+					// contact (!lifted), mark awaitingLift so it eases off gently at groundedTetherHalfLife
+					// until actual toe-off instead of snapping forward mid-push-off.
+					const bool earlyStretchRelease = !st.softReleasePending && (maxLockW >= 0.05f) && lockedLifted && !lifted;
+					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/earlyStretchRelease);
 				} else {
-					if (st.weight < maxLockW) {
-						st.weight = std::min(maxLockW, st.weight + a_dt * a_cfg.lockAcquireRate);
-					} else {
-						st.weight = std::max(maxLockW, st.weight - a_dt * 12.0f);
+					if (st.weight < targetLockW) {
+						st.weight = std::min(targetLockW, st.weight + a_dt * a_cfg.lockAcquireRate);
 					}
 					a_outEffWeight = st.weight;
 					a_outShouldSolve = (st.weight > 0.005f) || (std::abs(effStrideDelta) > 0.008f);
@@ -1369,11 +1405,16 @@ namespace OSF::Locomotion::Animation
 			const float decay = Math::ExpDecay(a_dt, halfLife);
 			st.weight *= decay;
 			if (st.hasReleaseOffset) {
-				st.releaseLocalOffset.x *= decay;
-				st.releaseLocalOffset.y *= decay;
+				// C1 critically-damped release from v0=0: strictly monotonic (zero receding-pin
+				// overshoot), eliminates the 1st-order exponential velocity cliff on toe-off/tether
+				// release, and settles cleanly to pure FK faster in the tail.
+				Math::DecayCriticallyDamped(st.releaseLocalOffset.x, st.releaseLocalVel.x, halfLife, a_dt);
+				Math::DecayCriticallyDamped(st.releaseLocalOffset.y, st.releaseLocalVel.y, halfLife, a_dt);
 				st.releaseLocalOffset.z = 0.0f;
+				st.releaseLocalVel.z = 0.0f;
 				if (RigMath::LengthXY(st.releaseLocalOffset) < 0.004f || st.weight < 0.005f) {
 					st.releaseLocalOffset = {};
+					st.releaseLocalVel = {};
 					st.hasReleaseOffset = false;
 					st.weight = 0.0f;
 				}
