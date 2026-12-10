@@ -2546,11 +2546,12 @@ namespace OSF::Locomotion::Animation
 
 				const bool adsOrAir = a_airStep.isAirbornePose || a_query.walkMode || activeClip.isStandTurn;
 				const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
+				const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.45f;
 				const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && a_query.actualSpeedXY >= 0.20f;
 				const bool accumulatePosOffset = !adsOrAir && !a_airStep.isLandingPose && (
 					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart ||
 					activeStopBrake || activeClip.isTransition ||
-					(speedGapMps > 0.45f && a_query.actualSpeedXY > 0.35f));
+					(speedGapMps > speedGapThresh && a_query.actualSpeedXY > 0.35f));
 				const bool allowWidePosOffset = !adsOrAir && !a_airStep.isLandingPose && (
 					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart || activeStopBrake);
 				offsetRootPosM = offsetRoot.UpdateTranslation(
@@ -2575,6 +2576,7 @@ namespace OSF::Locomotion::Animation
 					}
 				} else {
 					const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
+					const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.35f;
 					const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 					const bool stoppingDecel = !a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f && !activeClip.isMicroStep;
 					const bool activeMicroBrake = activeClip.isMicroStep && a_query.actualSpeedXY >= 0.20f;
@@ -2584,11 +2586,14 @@ namespace OSF::Locomotion::Animation
 					// Stop clips: StopDistanceMatcher already aligns braking travel to SmoothMover, whereas
 					// accumulating opposite-sign translation offsets across debounce -> braking -> settle
 					// caused a 4-direction pelvis fore-aft yo-yo!
+					// On steady loops, authored human gait speed naturally ripples +-0.45 m/s around cruise
+					// (StrideWarping already matches average speed), so require > 0.85 m/s gap to enter
+					// kAccumulate and avoid flip-flopping kAccumulate <-> kInterpolate twice per stride.
 					const bool accumulatePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
 						(!a_airStep.isLandingPose || movingLandSettle) && (
 						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
 						activeMicroBrake || activeClip.isTransition || movingLandSettle ||
-						(speedGapMps > 0.35f && a_query.actualSpeedXY > 0.25f));
+						(speedGapMps > speedGapThresh && a_query.actualSpeedXY > 0.25f));
 					const bool allowWidePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop && !a_airStep.isLandingPose && (
 						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeMicroBrake);
 					auto posOffCfg = a_feelCfg.offsetRoot;
