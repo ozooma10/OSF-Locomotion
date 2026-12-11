@@ -25,6 +25,7 @@
 #include "RE/P/ProcessLists.h"
 #include "RE/U/UI.h"
 #include "REL/ASM.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 #include "REL/Trampoline.h"
 
@@ -273,30 +274,40 @@ namespace OSF::Locomotion::Movement
 		using HasGraphFlag_t = bool(void*, std::uint64_t);
 		using GetCharState_t = std::uint32_t(void*);
 
-		std::optional<REL::THookVFT<TpEnd_t>>                g_tpEndHook;
-		std::optional<REL::THookVFT<TpUpdate_t>>             g_tpUpdateHook;
-		std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> g_shouldTurnVftHook;
-		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnFilterCallHook;
-		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnSmoothCallHook;
-		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnYawRateCallHook;
-		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnCamNodeCallHook;
-		std::optional<REL::THook<ShouldTurnWithCamera_t>>    g_shouldTurnGraphVarsCallHook;
-		std::optional<REL::THook<SetGraphVarFloat_t>>        g_lookHeadingOffsetCallHook;
-		std::optional<REL::THook<SetGraphVarFloat_t>>        g_lookHeadingCallHook;
-		std::optional<REL::THookVFT<FilterMovementData_t>>   g_filterMoveVftHook;
-		std::optional<REL::THookVFT<FilterCanPickIdle_t>>    g_filterCanPickIdleVftHook;
-		std::optional<REL::THookVFT<ApplyMovement_t>>        g_applyMoveVftHook;
-		std::optional<REL::THookVFT<ArbiterSetDelta_t>>      g_arbiterSetDeltaVftHook;
-		std::optional<REL::THook<CommitMovementDelta_t>>     g_commitMoveDeltaCallHook;
-		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMovePrimaryHook;
-		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveSecondaryHook;
-		std::optional<REL::THook<BhkCharCtrlMove_t>>         g_bhkCharMoveEcsHook;
-		std::optional<REL::THook<TryStartMantle_t>>          g_tryStartMantleCallHook;
-		std::optional<REL::THook<HasGraphFlag_t>>            g_mantleFlagSyncCallHook;
-		std::optional<REL::THook<GetCharState_t>>            g_inAirGuard3DCallHook;
-		std::optional<REL::THook<HasGraphFlag_t>>            g_jumpMantleGuardCallHook;
-		std::optional<REL::THook<HasGraphFlag_t>>            g_jetpackActiveMantleGuardHook;
-		std::optional<REL::THook<HasGraphFlag_t>>            g_jetpackEffectMantleGuardHook;
+		struct DirectionalHooks
+		{
+			std::optional<REL::THookVFT<TpEnd_t>>                tpEnd;
+			std::optional<REL::THookVFT<TpUpdate_t>>             tpUpdate;
+			std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> shouldTurnVft;
+			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnFilterCall;
+			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnSmoothCall;
+			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnYawRateCall;
+			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnCamNodeCall;
+			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnGraphVarsCall;
+			std::optional<REL::THook<SetGraphVarFloat_t>>        lookHeadingOffsetCall;
+			std::optional<REL::THook<SetGraphVarFloat_t>>        lookHeadingCall;
+			std::optional<REL::THookVFT<FilterMovementData_t>>   filterMoveVft;
+			std::optional<REL::THookVFT<FilterCanPickIdle_t>>    filterCanPickIdleVft;
+			std::optional<REL::THookVFT<ApplyMovement_t>>        applyMoveVft;
+			std::optional<REL::THookVFT<ArbiterSetDelta_t>>      arbiterSetDeltaVft;
+			std::optional<REL::THook<CommitMovementDelta_t>>     commitMoveDeltaCall;
+			std::optional<REL::THook<BhkCharCtrlMove_t>>         bhkCharMovePrimary;
+			std::optional<REL::THook<BhkCharCtrlMove_t>>         bhkCharMoveSecondary;
+			std::optional<REL::THook<BhkCharCtrlMove_t>>         bhkCharMoveEcs;
+			std::optional<REL::THook<TryStartMantle_t>>          tryStartMantleCall;
+			std::optional<REL::THook<HasGraphFlag_t>>            mantleFlagSyncCall;
+			std::optional<REL::THook<GetCharState_t>>            inAirGuard3DCall;
+			std::optional<REL::THook<HasGraphFlag_t>>            jumpMantleGuardCall;
+			std::optional<REL::THook<HasGraphFlag_t>>            jetpackActiveMantleGuard;
+			std::optional<REL::THook<HasGraphFlag_t>>            jetpackEffectMantleGuard;
+		};
+
+		DirectionalHooks& HookSlots()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static DirectionalHooks hooks;
+			return hooks;
+		}
 		std::atomic<std::uintptr_t>                          g_isUsingScreenSpaceGateway{ 0 };
 		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
@@ -575,21 +586,21 @@ namespace OSF::Locomotion::Movement
 						return true;
 					}
 				}
-				return (*g_shouldTurnVftHook)(a_actor);
+				return (*HookSlots().shouldTurnVft)(a_actor);
 			}
 			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
 				return false;
 			}
-			return (*g_shouldTurnVftHook)(a_actor);
+			return (*HookSlots().shouldTurnVft)(a_actor);
 		}
 
-		template <auto& HookOpt>
+		template <auto HookMember>
 		bool Hook_ShouldTurnWithCamera_Call(void* a_actor)
 		{
 			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
 				return false;
 			}
-			return (*HookOpt)(a_actor);
+			return (*(HookSlots().*HookMember))(a_actor);
 		}
 
 		bool Hook_SetLookHeadingOffset(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
@@ -598,10 +609,10 @@ namespace OSF::Locomotion::Movement
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
-					return (*g_lookHeadingOffsetCallHook)(a_graphHolder, a_varName, 0.0f, a_flag);
+					return (*HookSlots().lookHeadingOffsetCall)(a_graphHolder, a_varName, 0.0f, a_flag);
 				}
 			}
-			return (*g_lookHeadingOffsetCallHook)(a_graphHolder, a_varName, a_value, a_flag);
+			return (*HookSlots().lookHeadingOffsetCall)(a_graphHolder, a_varName, a_value, a_flag);
 		}
 
 		bool Hook_SetLookHeading(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
@@ -610,10 +621,10 @@ namespace OSF::Locomotion::Movement
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
-					return (*g_lookHeadingCallHook)(a_graphHolder, a_varName, WrapPi(player->data.angle.z), a_flag);
+					return (*HookSlots().lookHeadingCall)(a_graphHolder, a_varName, WrapPi(player->data.angle.z), a_flag);
 				}
 			}
-			return (*g_lookHeadingCallHook)(a_graphHolder, a_varName, a_value, a_flag);
+			return (*HookSlots().lookHeadingCall)(a_graphHolder, a_varName, a_value, a_flag);
 		}
 
 		bool VerifyNamedSetting(REL::ID a_id, const char* a_expectedName) noexcept
@@ -763,7 +774,7 @@ namespace OSF::Locomotion::Movement
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_this)) {
 				DisarmThirdPersonOwnership(a_this);
 			}
-			(*g_tpEndHook)(a_this);
+			(*HookSlots().tpEnd)(a_this);
 		}
 
 		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
@@ -1033,7 +1044,7 @@ namespace OSF::Locomotion::Movement
 		void Hook_ThirdPersonUpdate(void* a_this, void* a_cameraNode)
 		{
 			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(a_this)) {
-				(*g_tpUpdateHook)(a_this, a_cameraNode);
+				(*HookSlots().tpUpdate)(a_this, a_cameraNode);
 				return;
 			}
 #if OSF_LOCOMOTION_PROFILING
@@ -1240,7 +1251,7 @@ namespace OSF::Locomotion::Movement
 #if OSF_LOCOMOTION_PROFILING
 			tpPreScope.FinishNow();
 #endif
-			(*g_tpUpdateHook)(a_this, a_cameraNode);
+			(*HookSlots().tpUpdate)(a_this, a_cameraNode);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
@@ -1298,7 +1309,7 @@ namespace OSF::Locomotion::Movement
 				t_inPlayerApplyMove = true;
 				t_appliedDeltaThisMove = false;
 			}
-			const auto res = (*g_applyMoveVftHook)(a_thisPlus38, a_motionData);
+			const auto res = (*HookSlots().applyMoveVft)(a_thisPlus38, a_motionData);
 			if (isPlayer) {
 				t_inPlayerApplyMove = false;
 				t_appliedDeltaThisMove = false;
@@ -1335,7 +1346,7 @@ namespace OSF::Locomotion::Movement
 						} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
 							a_dPos[2] += extDrive.velWorld[2] * dt;
 						}
-						(*g_arbiterSetDeltaVftHook)(a_arbiter, a_dPos, a_dRot);
+						(*HookSlots().arbiterSetDeltaVft)(a_arbiter, a_dPos, a_dRot);
 						return;
 					}
 				}
@@ -1392,7 +1403,7 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
-			(*g_arbiterSetDeltaVftHook)(a_arbiter, a_dPos, a_dRot);
+			(*HookSlots().arbiterSetDeltaVft)(a_arbiter, a_dPos, a_dRot);
 		}
 
 		void Hook_CommitMovementDelta(
@@ -1400,7 +1411,7 @@ namespace OSF::Locomotion::Movement
 		{
 			// Ultra-fast non-player pass-through: never touch profiler/trace ring on 500k+ NPC physics ticks!
 			if (!t_inPlayerApplyMove || !a_dPos || !a_dRot) {
-				(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
+				(*HookSlots().commitMoveDeltaCall)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 				return;
 			}
 			{
@@ -1472,7 +1483,7 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
-			(*g_commitMoveDeltaCallHook)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
+			(*HookSlots().commitMoveDeltaCall)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 		}
 
 		void* ReadPlayerCharController(const RE::PlayerCharacter* a_player) noexcept
@@ -1592,17 +1603,17 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
-		template <auto& HookOpt>
+		template <auto HookMember>
 		std::uint32_t Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
 		{
 			if (t_inPlayerApplyMove) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
 				ApplyExternal3DMoveState(a_ctrl, a_moveInput);
 			}
-			return (*HookOpt)(a_ctrl, a_moveInput);
+			return (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
 		}
 
-		template <auto& HookOpt, bool Require3DVel>
+		template <auto HookMember, bool Require3DVel>
 		bool Hook_HasGraphFlag_ExternalMantle(void* a_graphHolder, std::uint64_t a_flagMask)
 		{
 			const bool active = Require3DVel ? IsExternal3DTraversalActive() : IsExternalTraversalOwned();
@@ -1614,7 +1625,7 @@ namespace OSF::Locomotion::Movement
 					return true;
 				}
 			}
-			return (*HookOpt)(a_graphHolder, a_flagMask);
+			return (*(HookSlots().*HookMember))(a_graphHolder, a_flagMask);
 		}
 
 		std::uint32_t Hook_InAirGetCharState_Guard3D(void* a_charContext)
@@ -1634,7 +1645,7 @@ namespace OSF::Locomotion::Movement
 					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
 				}
 			}
-			return (*g_inAirGuard3DCallHook)(a_charContext);
+			return (*HookSlots().inAirGuard3DCall)(a_charContext);
 		}
 
 		void Hook_TryStartMantle(void* a_player)
@@ -1661,7 +1672,7 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
-			(*g_tryStartMantleCallHook)(a_player);
+			(*HookSlots().tryStartMantleCall)(a_player);
 		}
 
 		bool Hook_FilterCanPickIdle(void* a_thisPlus6A0)
@@ -1673,12 +1684,12 @@ namespace OSF::Locomotion::Movement
 					return false;
 				}
 			}
-			return (*g_filterCanPickIdleVftHook)(a_thisPlus6A0);
+			return (*HookSlots().filterCanPickIdleVft)(a_thisPlus6A0);
 		}
 
 		void Hook_FilterMovementData(void* a_thisPlus6A0, const void* a_inData, void* a_outData, float a_dt)
 		{
-			(*g_filterMoveVftHook)(a_thisPlus6A0, a_inData, a_outData, a_dt);
+			(*HookSlots().filterMoveVft)(a_thisPlus6A0, a_inData, a_outData, a_dt);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
 			if (!a_thisPlus6A0 || !a_outData || a_dt <= 1e-4f || a_dt >= 0.25f) {
@@ -2088,133 +2099,136 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 
-		g_tpEndHook.emplace("[Directional] ThirdPersonState::End",
+		auto& hooks = HookSlots();
+		hooks.tpEnd.emplace("[Directional] ThirdPersonState::End",
 			kThirdPersonStateVtbl, kThirdPersonEndSlot, &Hook_ThirdPersonEnd);
-		g_tpUpdateHook.emplace("[Directional] ThirdPersonState::Update",
+		hooks.tpUpdate.emplace("[Directional] ThirdPersonState::Update",
 			kThirdPersonStateVtbl, kThirdPersonUpdateSlot, &Hook_ThirdPersonUpdate);
-		g_shouldTurnVftHook.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
+		hooks.shouldTurnVft.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
 			kPlayerCharacterVtbl, kPlayerShouldTurnWithCameraSlot, &Hook_ShouldTurnWithCamera_VFT);
-		g_shouldTurnFilterCallHook.emplace("[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
-			kFilterMovementDataId, kFilterShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnFilterCallHook>);
-		g_shouldTurnSmoothCallHook.emplace("[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
-			kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnSmoothCallHook>);
-		g_shouldTurnYawRateCallHook.emplace("[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
-			kYawRateHelperId, kYawRateShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnYawRateCallHook>);
-		g_shouldTurnCamNodeCallHook.emplace("[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
-			kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnCamNodeCallHook>);
-		g_shouldTurnGraphVarsCallHook.emplace("[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
-			kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<g_shouldTurnGraphVarsCallHook>);
-		g_lookHeadingOffsetCallHook.emplace("[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
+		hooks.shouldTurnFilterCall.emplace("[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
+			kFilterMovementDataId, kFilterShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnFilterCall>);
+		hooks.shouldTurnSmoothCall.emplace("[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
+			kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnSmoothCall>);
+		hooks.shouldTurnYawRateCall.emplace("[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
+			kYawRateHelperId, kYawRateShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnYawRateCall>);
+		hooks.shouldTurnCamNodeCall.emplace("[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
+			kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnCamNodeCall>);
+		hooks.shouldTurnGraphVarsCall.emplace("[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
+			kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnGraphVarsCall>);
+		hooks.lookHeadingOffsetCall.emplace("[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
 			kGraphVarsUpdateId, kLookHeadingOffsetCallOff, &Hook_SetLookHeadingOffset);
-		g_lookHeadingCallHook.emplace("[Directional] SetGraphVarFloat (LookHeading CALL5)",
+		hooks.lookHeadingCall.emplace("[Directional] SetGraphVarFloat (LookHeading CALL5)",
 			kGraphVarsUpdateId, kLookHeadingCallOff, &Hook_SetLookHeading);
-		g_filterMoveVftHook.emplace("[Directional] PlayerCharacter::FilterMovementData",
+		hooks.filterMoveVft.emplace("[Directional] PlayerCharacter::FilterMovementData",
 			kPlayerFilterVtbl, kPlayerFilterMovementDataSlot, &Hook_FilterMovementData);
-		g_filterCanPickIdleVftHook.emplace("[Directional] PlayerCharacter::CanPickStartOrTurnIdle",
+		hooks.filterCanPickIdleVft.emplace("[Directional] PlayerCharacter::CanPickStartOrTurnIdle",
 			kPlayerFilterVtbl, kPlayerFilterCanPickIdleSlot, &Hook_FilterCanPickIdle);
-		g_applyMoveVftHook.emplace("[Directional] PlayerCharacter::ApplyMovement",
+		hooks.applyMoveVft.emplace("[Directional] PlayerCharacter::ApplyMovement",
 			kPlayerApplyMoveVtbl, 1, &Hook_PlayerApplyMovement);
-		g_arbiterSetDeltaVftHook.emplace("[Directional] MovementPostUpdateArbiter::SetDelta",
+		hooks.arbiterSetDeltaVft.emplace("[Directional] MovementPostUpdateArbiter::SetDelta",
 			kArbiterSetDeltaVtbl, 1, &Hook_ArbiterSetDelta);
-		g_commitMoveDeltaCallHook.emplace("[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
+		hooks.commitMoveDeltaCall.emplace("[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
 			kApplyMovementId, kApplyMoveCommitCallOff, &Hook_CommitMovementDelta);
-		g_bhkCharMovePrimaryHook.emplace("[Directional] ActorCharMove::BhkCharCtrlMove primary (CALL5)",
-			kActorCharMoveId, kActorCharMovePrimaryCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMovePrimaryHook>);
-		g_bhkCharMoveSecondaryHook.emplace("[Directional] ActorCharMove::BhkCharCtrlMove secondary (CALL5)",
-			kActorCharMoveId, kActorCharMoveSecondaryCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMoveSecondaryHook>);
-		g_bhkCharMoveEcsHook.emplace("[Directional] CommitMovementDelta::BhkCharCtrlMove ECS (CALL5)",
-			kCommitMoveHelperId, kCommitMoveBhkMoveCallOff, &Hook_BhkCharacterControllerMove<g_bhkCharMoveEcsHook>);
-		g_tryStartMantleCallHook.emplace("[Directional] PlayerCharacter::TryStartMantle (CALL5)",
+		hooks.bhkCharMovePrimary.emplace("[Directional] ActorCharMove::BhkCharCtrlMove primary (CALL5)",
+			kActorCharMoveId, kActorCharMovePrimaryCallOff, &Hook_BhkCharacterControllerMove<&DirectionalHooks::bhkCharMovePrimary>);
+		hooks.bhkCharMoveSecondary.emplace("[Directional] ActorCharMove::BhkCharCtrlMove secondary (CALL5)",
+			kActorCharMoveId, kActorCharMoveSecondaryCallOff, &Hook_BhkCharacterControllerMove<&DirectionalHooks::bhkCharMoveSecondary>);
+		hooks.bhkCharMoveEcs.emplace("[Directional] CommitMovementDelta::BhkCharCtrlMove ECS (CALL5)",
+			kCommitMoveHelperId, kCommitMoveBhkMoveCallOff, &Hook_BhkCharacterControllerMove<&DirectionalHooks::bhkCharMoveEcs>);
+		hooks.tryStartMantleCall.emplace("[Directional] PlayerCharacter::TryStartMantle (CALL5)",
 			kTryStartMantleCallerId, kTryStartMantleCallOff, &Hook_TryStartMantle);
-		g_mantleFlagSyncCallHook.emplace("[Directional] UpdateMantleState::HasGraphFlag(IsMantling) (CALL5)",
-			kTryStartMantleCallerId, kMantleFlagSyncCallOff, &Hook_HasGraphFlag_ExternalMantle<g_mantleFlagSyncCallHook, true>);
-		g_inAirGuard3DCallHook.emplace("[Directional] InAir::update::GetCharState(Guard3D) (CALL5)",
+		hooks.mantleFlagSyncCall.emplace("[Directional] UpdateMantleState::HasGraphFlag(IsMantling) (CALL5)",
+			kTryStartMantleCallerId, kMantleFlagSyncCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::mantleFlagSyncCall, true>);
+		hooks.inAirGuard3DCall.emplace("[Directional] InAir::update::GetCharState(Guard3D) (CALL5)",
 			kInAirUpdateId, kInAirPostClearStateCallOff, &Hook_InAirGetCharState_Guard3D);
-		g_jumpMantleGuardCallHook.emplace("[Directional] JumpHandler::HasGraphFlag(IsMantling) (CALL5)",
-			kJumpHandlerId, kJumpHandlerMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jumpMantleGuardCallHook, false>);
-		g_jetpackActiveMantleGuardHook.emplace("[Directional] JetpackSM::Active::HasGraphFlag(IsMantling) (CALL5)",
-			kJetpackStateActiveId, kJetpackActiveMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackActiveMantleGuardHook, false>);
-		g_jetpackEffectMantleGuardHook.emplace("[Directional] JetpackEffect::HasGraphFlag(IsMantling) (CALL5)",
-			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<g_jetpackEffectMantleGuardHook, false>);
+		hooks.jumpMantleGuardCall.emplace("[Directional] JumpHandler::HasGraphFlag(IsMantling) (CALL5)",
+			kJumpHandlerId, kJumpHandlerMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jumpMantleGuardCall, false>);
+		hooks.jetpackActiveMantleGuard.emplace("[Directional] JetpackSM::Active::HasGraphFlag(IsMantling) (CALL5)",
+			kJetpackStateActiveId, kJetpackActiveMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jetpackActiveMantleGuard, false>);
+		hooks.jetpackEffectMantleGuard.emplace("[Directional] JetpackEffect::HasGraphFlag(IsMantling) (CALL5)",
+			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jetpackEffectMantleGuard, false>);
 
-		auto disableAllHooks = []() {
-			auto disableOpt = [](auto& a_opt) {
+		auto resetAllHooks = [&hooks]() {
+			auto resetOpt = [](auto& a_opt) {
 				if (a_opt && a_opt->GetEnabled()) {
 					a_opt->Disable();
 				}
+				a_opt.reset();
 			};
-			disableOpt(g_tpEndHook);
-			disableOpt(g_tpUpdateHook);
-			disableOpt(g_shouldTurnVftHook);
-			disableOpt(g_shouldTurnFilterCallHook);
-			disableOpt(g_shouldTurnSmoothCallHook);
-			disableOpt(g_shouldTurnYawRateCallHook);
-			disableOpt(g_shouldTurnCamNodeCallHook);
-			disableOpt(g_shouldTurnGraphVarsCallHook);
-			disableOpt(g_lookHeadingOffsetCallHook);
-			disableOpt(g_lookHeadingCallHook);
-			disableOpt(g_filterMoveVftHook);
-			disableOpt(g_filterCanPickIdleVftHook);
-			disableOpt(g_applyMoveVftHook);
-			disableOpt(g_arbiterSetDeltaVftHook);
-			disableOpt(g_commitMoveDeltaCallHook);
-			disableOpt(g_bhkCharMovePrimaryHook);
-			disableOpt(g_bhkCharMoveSecondaryHook);
-			disableOpt(g_bhkCharMoveEcsHook);
-			disableOpt(g_tryStartMantleCallHook);
-			disableOpt(g_mantleFlagSyncCallHook);
-			disableOpt(g_inAirGuard3DCallHook);
-			disableOpt(g_jumpMantleGuardCallHook);
-			disableOpt(g_jetpackActiveMantleGuardHook);
-			disableOpt(g_jetpackEffectMantleGuardHook);
+			resetOpt(hooks.tpEnd);
+			resetOpt(hooks.tpUpdate);
+			resetOpt(hooks.shouldTurnVft);
+			resetOpt(hooks.shouldTurnFilterCall);
+			resetOpt(hooks.shouldTurnSmoothCall);
+			resetOpt(hooks.shouldTurnYawRateCall);
+			resetOpt(hooks.shouldTurnCamNodeCall);
+			resetOpt(hooks.shouldTurnGraphVarsCall);
+			resetOpt(hooks.lookHeadingOffsetCall);
+			resetOpt(hooks.lookHeadingCall);
+			resetOpt(hooks.filterMoveVft);
+			resetOpt(hooks.filterCanPickIdleVft);
+			resetOpt(hooks.applyMoveVft);
+			resetOpt(hooks.arbiterSetDeltaVft);
+			resetOpt(hooks.commitMoveDeltaCall);
+			resetOpt(hooks.bhkCharMovePrimary);
+			resetOpt(hooks.bhkCharMoveSecondary);
+			resetOpt(hooks.bhkCharMoveEcs);
+			resetOpt(hooks.tryStartMantleCall);
+			resetOpt(hooks.mantleFlagSyncCall);
+			resetOpt(hooks.inAirGuard3DCall);
+			resetOpt(hooks.jumpMantleGuardCall);
+			resetOpt(hooks.jetpackActiveMantleGuard);
+			resetOpt(hooks.jetpackEffectMantleGuard);
 		};
 
-		if (!g_shouldTurnFilterCallHook->Init() ||
-			!g_shouldTurnSmoothCallHook->Init() ||
-			!g_shouldTurnYawRateCallHook->Init() ||
-			!g_shouldTurnCamNodeCallHook->Init() ||
-			!g_shouldTurnGraphVarsCallHook->Init() ||
-			!g_lookHeadingOffsetCallHook->Init() ||
-			!g_lookHeadingCallHook->Init() ||
-			!g_commitMoveDeltaCallHook->Init() ||
-			!g_bhkCharMovePrimaryHook->Init() ||
-			!g_bhkCharMoveSecondaryHook->Init() ||
-			!g_bhkCharMoveEcsHook->Init() ||
-			!g_tryStartMantleCallHook->Init() ||
-			!g_mantleFlagSyncCallHook->Init() ||
-			!g_inAirGuard3DCallHook->Init() ||
-			!g_jumpMantleGuardCallHook->Init() ||
-			!g_jetpackActiveMantleGuardHook->Init() ||
-			!g_jetpackEffectMantleGuardHook->Init()) {
+		if (!hooks.shouldTurnFilterCall->Init() ||
+			!hooks.shouldTurnSmoothCall->Init() ||
+			!hooks.shouldTurnYawRateCall->Init() ||
+			!hooks.shouldTurnCamNodeCall->Init() ||
+			!hooks.shouldTurnGraphVarsCall->Init() ||
+			!hooks.lookHeadingOffsetCall->Init() ||
+			!hooks.lookHeadingCall->Init() ||
+			!hooks.commitMoveDeltaCall->Init() ||
+			!hooks.bhkCharMovePrimary->Init() ||
+			!hooks.bhkCharMoveSecondary->Init() ||
+			!hooks.bhkCharMoveEcs->Init() ||
+			!hooks.tryStartMantleCall->Init() ||
+			!hooks.mantleFlagSyncCall->Init() ||
+			!hooks.inAirGuard3DCall->Init() ||
+			!hooks.jumpMantleGuardCall->Init() ||
+			!hooks.jetpackActiveMantleGuard->Init() ||
+			!hooks.jetpackEffectMantleGuard->Init()) {
+			resetAllHooks();
 			REX::ERROR("[Directional] Failed to initialize CALL5 hooks");
 			return false;
 		}
 
-		if (!g_tpEndHook->Enable() ||
-			!g_tpUpdateHook->Enable() ||
-			!g_shouldTurnVftHook->Enable() ||
-			!g_shouldTurnFilterCallHook->Enable() ||
-			!g_shouldTurnSmoothCallHook->Enable() ||
-			!g_shouldTurnYawRateCallHook->Enable() ||
-			!g_shouldTurnCamNodeCallHook->Enable() ||
-			!g_shouldTurnGraphVarsCallHook->Enable() ||
-			!g_lookHeadingOffsetCallHook->Enable() ||
-			!g_lookHeadingCallHook->Enable() ||
-			!g_filterMoveVftHook->Enable() ||
-			!g_filterCanPickIdleVftHook->Enable() ||
-			!g_applyMoveVftHook->Enable() ||
-			!g_arbiterSetDeltaVftHook->Enable() ||
-			!g_commitMoveDeltaCallHook->Enable() ||
-			!g_bhkCharMovePrimaryHook->Enable() ||
-			!g_bhkCharMoveSecondaryHook->Enable() ||
-			!g_bhkCharMoveEcsHook->Enable() ||
-			!g_tryStartMantleCallHook->Enable() ||
-			!g_mantleFlagSyncCallHook->Enable() ||
-			!g_inAirGuard3DCallHook->Enable() ||
-			!g_jumpMantleGuardCallHook->Enable() ||
-			!g_jetpackActiveMantleGuardHook->Enable() ||
-			!g_jetpackEffectMantleGuardHook->Enable()) {
-			disableAllHooks();
+		if (!hooks.tpEnd->Enable() ||
+			!hooks.tpUpdate->Enable() ||
+			!hooks.shouldTurnVft->Enable() ||
+			!hooks.shouldTurnFilterCall->Enable() ||
+			!hooks.shouldTurnSmoothCall->Enable() ||
+			!hooks.shouldTurnYawRateCall->Enable() ||
+			!hooks.shouldTurnCamNodeCall->Enable() ||
+			!hooks.shouldTurnGraphVarsCall->Enable() ||
+			!hooks.lookHeadingOffsetCall->Enable() ||
+			!hooks.lookHeadingCall->Enable() ||
+			!hooks.filterMoveVft->Enable() ||
+			!hooks.filterCanPickIdleVft->Enable() ||
+			!hooks.applyMoveVft->Enable() ||
+			!hooks.arbiterSetDeltaVft->Enable() ||
+			!hooks.commitMoveDeltaCall->Enable() ||
+			!hooks.bhkCharMovePrimary->Enable() ||
+			!hooks.bhkCharMoveSecondary->Enable() ||
+			!hooks.bhkCharMoveEcs->Enable() ||
+			!hooks.tryStartMantleCall->Enable() ||
+			!hooks.mantleFlagSyncCall->Enable() ||
+			!hooks.inAirGuard3DCall->Enable() ||
+			!hooks.jumpMantleGuardCall->Enable() ||
+			!hooks.jetpackActiveMantleGuard->Enable() ||
+			!hooks.jetpackEffectMantleGuard->Enable()) {
+			resetAllHooks();
 			REX::ERROR("[Directional] Failed to enable Phase 3 hooks (rolled back)");
 			return false;
 		}

@@ -11,6 +11,7 @@
 #include "RE/C/ControlMap.h"
 #include "RE/M/Main.h"
 #include "RE/U/UI.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 
 namespace OSF::Locomotion::Input
@@ -18,7 +19,13 @@ namespace OSF::Locomotion::Input
 	namespace
 	{
 		using PerformInputProcessing_t = void(RE::BSInputEventReceiver*, const RE::InputEvent*);
-		std::optional<REL::THookVFT<PerformInputProcessing_t>> g_inputHook;
+		using InputHook = REL::THookVFT<PerformInputProcessing_t>;
+		std::optional<InputHook>& InputHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<InputHook> hook;
+			return hook;
+		}
 
 		// Verified 1.16.244 UI::BSInputEventReceiver subobject vtable (same as OSF Animation InputService).
 		constexpr REL::ID        kReceiverVtbl{ 475439 };
@@ -309,7 +316,7 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_PROFILING
 			inputPreScope.FinishNow();
 #endif
-			(*g_inputHook)(a_this, a_queueHead);
+			(*InputHookSlot())(a_this, a_queueHead);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
@@ -392,15 +399,17 @@ namespace OSF::Locomotion::Input
 
 	bool InputObserver::Install()
 	{
-		if (g_inputHook && g_inputHook->GetEnabled()) {
+		auto& inputHook = InputHookSlot();
+		if (inputHook && inputHook->GetEnabled()) {
 			return true;
 		}
 		if (!VerifyUiLayout()) {
 			return false;
 		}
 		SyncBindingsFromControlMap();
-		g_inputHook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
-		if (!g_inputHook->Enable()) {
+		inputHook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
+		if (!inputHook->Enable()) {
+			inputHook.reset();
 			return false;
 		}
 		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",

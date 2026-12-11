@@ -18,6 +18,7 @@
 #include "RE/N/NiNode.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/ThirdPersonState.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -33,7 +34,13 @@ namespace OSF::Locomotion::Telemetry
 	namespace
 	{
 		using ModelNodeUpdate_t = std::uint64_t(RE::BGSModelNode*, void*, void*, void*);
-		std::optional<REL::THookVFT<ModelNodeUpdate_t>> g_modelNodeHook;
+		using ModelNodeHook = REL::THookVFT<ModelNodeUpdate_t>;
+		std::optional<ModelNodeHook>& ModelNodeHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<ModelNodeHook> hook;
+			return hook;
+		}
 
 		// Verified 1.16.244 BGSModelNode primary vtable & Update slot (same as OSF Animation GraphManager).
 		constexpr REL::ID        kBGSModelNodeVtbl{ 400534 };
@@ -569,7 +576,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
 			bool maybePlayer = (a_this == cachedModel);
@@ -595,7 +602,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -612,7 +619,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 #if OSF_LOCOMOTION_PROFILING
 			RuntimeProfiler::ScopedTimer playerHookScope(PerfStage::kHookModelNodePlayerTotal);
@@ -667,7 +674,7 @@ namespace OSF::Locomotion::Telemetry
 				bus.PublishBlackboard(pauseBb);
 				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, pauseBb, actorRootPtr);
 				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, pauseBb, actorRootPtr);
-				return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 
 			const auto nowNs = NowNs();
@@ -1103,14 +1110,14 @@ namespace OSF::Locomotion::Telemetry
 			std::uint64_t origResult = 0;
 			{
 				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-				origResult = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				origResult = (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 			if (perfOn) {
 				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
 			}
 			return origResult;
 #else
-			return (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 #endif
 #else
 			if (!recording) {
@@ -1118,7 +1125,7 @@ namespace OSF::Locomotion::Telemetry
 				std::uint64_t origResult = 0;
 				{
 					OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-					origResult = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+					origResult = (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 				}
 				if (perfOn) {
 					RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
@@ -1166,7 +1173,7 @@ namespace OSF::Locomotion::Telemetry
 			std::uint64_t result = 0;
 			{
 				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-				result = (*g_modelNodeHook)(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				result = (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
 			}
 			if (perfOn) {
 				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
@@ -1318,8 +1325,10 @@ namespace OSF::Locomotion::Telemetry
 				kBGSModelNodeVtbl.id());
 			return false;
 		}
-		g_modelNodeHook.emplace("[Telemetry] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateSlot, &Hook_ModelNodeUpdate);
-		if (!g_modelNodeHook->Enable()) {
+		auto& modelNodeHook = ModelNodeHookSlot();
+		modelNodeHook.emplace("[Telemetry] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateSlot, &Hook_ModelNodeUpdate);
+		if (!modelNodeHook->Enable()) {
+			modelNodeHook.reset();
 			REX::ERROR("[Telemetry] failed to enable BGSModelNode::Update hook");
 			return false;
 		}
@@ -1338,7 +1347,8 @@ namespace OSF::Locomotion::Telemetry
 
 	bool TelemetryObserver::HookInstalled() const noexcept
 	{
-		return g_modelNodeHook && g_modelNodeHook->GetEnabled();
+		const auto& modelNodeHook = ModelNodeHookSlot();
+		return modelNodeHook && modelNodeHook->GetEnabled();
 	}
 
 	bool TelemetryObserver::IsRecording() const noexcept

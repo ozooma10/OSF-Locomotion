@@ -5,6 +5,7 @@
 #include "RE/B/BSFixedString.h"
 #include "RE/P/PlayerCharacter.h"
 #include "REL/ASM.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 #include "REL/Trampoline.h"
 
@@ -166,7 +167,13 @@ namespace OSF::Locomotion::Audio
 		std::uintptr_t            g_expectedVtblAddr = 0;
 
 		using ProcessEvent_t = std::uint32_t(void*, const void*, void*);
-		std::optional<REL::THookVFT<ProcessEvent_t>> g_sinkHook;
+		using SinkHook = REL::THookVFT<ProcessEvent_t>;
+		std::optional<SinkHook>& SinkHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<SinkHook> hook;
+			return hook;
+		}
 
 		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_installed{ false };
@@ -379,7 +386,7 @@ namespace OSF::Locomotion::Audio
 					}
 				}
 			}
-			return (*g_sinkHook)(a_sink, a_event, a_source);
+			return (*SinkHookSlot())(a_sink, a_event, a_source);
 		}
 	}
 
@@ -429,8 +436,10 @@ namespace OSF::Locomotion::Audio
 		}
 		g_expectedVtblAddr = vtbl.address();
 
-		g_sinkHook.emplace("[Audio] PlayerCharacter::ProcessEvent(BSAnimationGraphEvent)", kPlayerGraphSinkVtbl, 1, &ProcessEventThunk);
-		if (!g_sinkHook->Enable()) {
+		auto& sinkHook = SinkHookSlot();
+		sinkHook.emplace("[Audio] PlayerCharacter::ProcessEvent(BSAnimationGraphEvent)", kPlayerGraphSinkVtbl, 1, &ProcessEventThunk);
+		if (!sinkHook->Enable()) {
+			sinkHook.reset();
 			REX::ERROR("[Audio] Failed to enable PlayerCharacter graph-sink vtable hook");
 			return false;
 		}
@@ -469,11 +478,12 @@ namespace OSF::Locomotion::Audio
 
 	void FootstepAudioBridge::EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept
 	{
+		const auto& sinkHook = SinkHookSlot();
 		if (a_kind == FootstepKind::kNone ||
 		    !a_player ||
 		    !g_installed.load(std::memory_order_acquire) ||
 		    !g_enabled.load(std::memory_order_relaxed) ||
-		    !g_sinkHook ||
+		    !sinkHook ||
 		    !g_cachedTags ||
 		    !g_expectedVtblAddr) {
 			return;
@@ -493,7 +503,7 @@ namespace OSF::Locomotion::Audio
 
 		{
 			ScopedSyntheticGuard guard{};
-			(void)(*g_sinkHook)(sinkPtr, &evt, nullptr);
+			(void)(*SinkHookSlot())(sinkPtr, &evt, nullptr);
 		}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -506,9 +516,10 @@ namespace OSF::Locomotion::Audio
 
 	bool FootstepAudioBridge::EmitBusSoundKind(RE::PlayerCharacter* a_player, std::uint32_t a_soundKind) noexcept
 	{
+		const auto& sinkHook = SinkHookSlot();
 		if (!a_player ||
 		    !g_installed.load(std::memory_order_acquire) ||
-		    !g_sinkHook ||
+		    !sinkHook ||
 		    !g_cachedTags ||
 		    !g_expectedVtblAddr) {
 			return false;
@@ -527,7 +538,7 @@ namespace OSF::Locomotion::Audio
 		BSAnimationGraphEventCompat evt{ a_player, *cachedTag, g_cachedTags->empty };
 		{
 			ScopedSyntheticGuard guard{};
-			(void)(*g_sinkHook)(sinkPtr, &evt, nullptr);
+			(void)(*SinkHookSlot())(sinkPtr, &evt, nullptr);
 		}
 		return true;
 	}
