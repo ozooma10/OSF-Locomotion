@@ -18,8 +18,6 @@
 
 namespace
 {
-	constexpr REL::Version kVerifiedGameVersion{ 1, 16, 244, 0 };
-	bool        g_exactGameVersion = false;
 	std::string g_runtimeVersionStr;
 
 	std::string FormatVkName(std::int32_t a_vk)
@@ -98,21 +96,13 @@ namespace
 			});
 			REX::INFO("[Feature] Character Bus C-ABI v{}.{} EXPORTED (OSF_RequestLocomotionAPI)",
 				OSF_LOCOMOTION_API_MAJOR, OSF_LOCOMOTION_API_MINOR);
-			bool dbLoaded = false;
-			if (!g_exactGameVersion) {
+			const bool dbLoaded = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase();
+			REX::INFO("[Feature] Motion Database {}", dbLoaded ? "LOADED" : "UNAVAILABLE");
+			if (!dbLoaded) {
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().SetEnabled(false);
-				REX::WARN("[Boot] Starfield version mismatch — disabling locomotion hooks and reverting cleanly to vanilla");
+				REX::ERROR("[Boot] Motion database missing (SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb) — reverting cleanly to vanilla");
 				OSF::Locomotion::State::InterOp::QueueHudNotice(
-					"OSF Locomotion: Unsupported Starfield version (requires 1.16.244.0) — reverted to vanilla");
-			} else {
-				dbLoaded = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase();
-				REX::INFO("[Feature] Motion Database {}", dbLoaded ? "LOADED" : "UNAVAILABLE");
-				if (!dbLoaded) {
-					OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().SetEnabled(false);
-					REX::ERROR("[Boot] Motion database missing (SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb) — reverting cleanly to vanilla");
-					OSF::Locomotion::State::InterOp::QueueHudNotice(
-						"OSF Locomotion: Missing motion database (holstered.mmdb) — reverted to vanilla");
-				}
+					"OSF Locomotion: Missing motion database (holstered.mmdb) — reverting to vanilla");
 			}
 			auto& footAudio = OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton();
 			footAudio.SetEnabled(dbLoaded);
@@ -122,15 +112,11 @@ namespace
 				(dbLoaded && OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks()) ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] {} {}",
 				OSF::Locomotion::Build::kDevTelemetry ? "Compose/Telemetry Hook" : "Pose Compose Hook",
-				(g_exactGameVersion && OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook()) ? "INSTALLED" : "UNAVAILABLE");
+				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook() ? "INSTALLED" : "UNAVAILABLE");
 			break;
 		}
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
-			if (!g_exactGameVersion) {
-				REX::WARN("[Feature] Input Observer UNAVAILABLE (unsupported Starfield version — hooks disabled)");
-				break;
-			}
 			auto& input = OSF::Locomotion::Input::InputObserver::GetSingleton();
 			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
 			const std::string locoKeyName = FormatVkName(feelInit.locomotionToggleVk);
@@ -180,25 +166,20 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = 512 });
 
 	const auto runtime = a_sfse->RuntimeVersion();
-	const bool exactVersion = (runtime == kVerifiedGameVersion);
-	g_exactGameVersion = exactVersion;
 	g_runtimeVersionStr = runtime.string();
-	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
-	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(exactVersion);
-	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(exactVersion);
-	OSF::Locomotion::Input::InputObserver::GetSingleton().SetRawLayoutSupport(exactVersion);
-	OSF::Locomotion::API::CharacterBus::GetSingleton().SetRawLayoutSupport(exactVersion);
+	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(true);
+	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(true);
+	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(true);
+	OSF::Locomotion::Input::InputObserver::GetSingleton().SetRawLayoutSupport(true);
+	OSF::Locomotion::API::CharacterBus::GetSingleton().SetRawLayoutSupport(true);
 
 	const char* buildFlavorTag = OSF::Locomotion::Build::kDevTelemetry
 		? " [DEV]"
 		: (OSF::Locomotion::Build::kProfiling ? " [PROFILING]" : "");
-	REX::INFO("[Boot] {} v{}{} loading — verified for Starfield {}, running on {}",
+	REX::INFO("[Boot] {} v{}{} loading on Starfield {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
 		buildFlavorTag,
-		kVerifiedGameVersion.string(), g_runtimeVersionStr);
-	if (!exactVersion) {
-		REX::WARN("[Boot] Game version mismatch: raw-offset camera yaw & weapon-state reads disabled");
-	}
+		g_runtimeVersionStr);
 
 	SFSE::GetMessagingInterface()->RegisterListener(MessageCallback);
 	return true;

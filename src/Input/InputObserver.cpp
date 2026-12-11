@@ -47,7 +47,7 @@ namespace OSF::Locomotion::Input
 		constexpr std::int32_t kDefaultPresetToggleVk = 0;
 #endif
 
-		std::atomic_bool          g_rawLayoutSupported{ false };
+		std::atomic_bool          g_rawLayoutSupported{ true };
 		std::atomic_bool          g_keyW{ false };
 		std::atomic_bool          g_keyA{ false };
 		std::atomic_bool          g_keyS{ false };

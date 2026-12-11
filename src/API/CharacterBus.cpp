@@ -20,7 +20,7 @@ namespace OSF::Locomotion::API
 	{
 		constexpr std::uint32_t kMaxWorldRaysPerCall = 32u;
 
-		std::atomic_bool           g_rawLayoutSupported{ false };
+		std::atomic_bool           g_rawLayoutSupported{ true };
 		std::atomic<std::uint32_t> g_callbackErrorLogs{ 0u };
 		std::atomic<std::uint32_t> g_graphEventErrorLogs{ 0u };
 

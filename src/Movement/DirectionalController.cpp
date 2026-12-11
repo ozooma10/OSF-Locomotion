@@ -311,7 +311,7 @@ namespace OSF::Locomotion::Movement
 		thread_local bool                                    t_inPlayerApplyMove = false;
 		thread_local bool                                    t_appliedDeltaThisMove = false;
 
-		std::atomic_bool   g_rawLayoutSupported{ false };
+		std::atomic_bool   g_rawLayoutSupported{ true };
 		std::atomic_bool   g_settingVerified{ false };
 		std::atomic_bool   g_enabled{ true };
 		std::atomic_bool   g_rigCompatible{ true };

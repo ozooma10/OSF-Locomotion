@@ -58,7 +58,7 @@ namespace OSF::Locomotion::Telemetry
 		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
 		using ActorIsSneaking_t = bool (*)(RE::Actor*);
 
-		std::atomic_bool                     g_rawLayoutSupported{ false };
+		std::atomic_bool                     g_rawLayoutSupported{ true };
 		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
 #if OSF_LOCOMOTION_DEV_TELEMETRY

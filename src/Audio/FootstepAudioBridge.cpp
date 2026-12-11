@@ -169,7 +169,7 @@ namespace OSF::Locomotion::Audio
 			return hook;
 		}
 
-		std::atomic_bool          g_rawLayoutSupported{ false };
+		std::atomic_bool          g_rawLayoutSupported{ true };
 		std::atomic_bool          g_installed{ false };
 		std::atomic_bool          g_enabled{ true };
 		std::atomic_bool           g_locomotionActive{ false };
