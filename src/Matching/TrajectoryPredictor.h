@@ -118,7 +118,7 @@ namespace OSF::Locomotion::Matching
 			float inputDirHalfLifeSec = 0.0f;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
-			float idleInputExitThresh = 0.12f;    // Schmitt-trigger stick threshold to exit standstill Idle (vs 0.08 drop)
+			float idleInputExitThresh = Movement::kMoveInputDeadzone; // Matches SmoothMover/GaitSpeedResolver (0.08f) so analog sticks never slide in Stop
 
 			[[nodiscard]] Movement::SmoothMover::Config ToMoverConfig() const noexcept
 			{
@@ -295,15 +295,20 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// UE 5.8 IsMoving micro-tap hysteresis: when standing still in Idle, require sustained
-			// intentional input (startTapDebounceSec + Schmitt magnitude >= idleInputExitThresh)
-			// or physical capsule speed >= 0.22 m/s before declaring IsMoving = true. Once moving,
-			// direction flips / cuts / stops respond with 0 ms latency.
+			// intentional input (startTapDebounceSec + shared kMoveInputDeadzone / custom exit threshold)
+			// or active input with physical capsule speed >= 0.22 m/s before declaring IsMoving = true.
+			// Once moving, direction flips / cuts / stops respond with 0 ms latency.
 			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
+			const bool hasMoveInput = Movement::HasActiveMoveInput(mag);
 			bool isMoving = false;
 			if (_wasStationaryIdle) {
-				if (mag >= a_cfg.idleInputExitThresh) {
+				const bool meetsExitThresh = (a_cfg.idleInputExitThresh <= Movement::kMoveInputDeadzone)
+					? hasMoveInput
+					: (mag >= a_cfg.idleInputExitThresh);
+				const bool movingWithInput = hasMoveInput && (_speedXY >= Movement::kMoveInputActiveSpeedMps || a_inReversalHint);
+				if (meetsExitThresh || movingWithInput) {
 					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
-					if (_moveInputHeldSec >= a_cfg.startTapDebounceSec || _speedXY >= 0.22f || a_inReversalHint) {
+					if (_moveInputHeldSec >= a_cfg.startTapDebounceSec || movingWithInput) {
 						_wasStationaryIdle = false;
 						isMoving = true;
 					}
@@ -311,7 +316,7 @@ namespace OSF::Locomotion::Matching
 					_moveInputHeldSec = 0.0f;
 				}
 			} else {
-				if (mag > 0.08f) {
+				if (hasMoveInput) {
 					isMoving = true;
 					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
 				} else {
@@ -867,11 +872,16 @@ namespace OSF::Locomotion::Matching
 
 			// Micro-tap hysteresis from standstill Idle (0 ms latency once already moving).
 			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
+			const bool hasMoveInput = Movement::HasActiveMoveInput(mag);
 			bool isMoving = false;
 			if (_wasStationaryIdle) {
-				if (mag >= a_cfg.idleInputExitThresh) {
+				const bool meetsExitThresh = (a_cfg.idleInputExitThresh <= Movement::kMoveInputDeadzone)
+					? hasMoveInput
+					: (mag >= a_cfg.idleInputExitThresh);
+				const bool movingWithInput = hasMoveInput && (_speedXY >= Movement::kMoveInputActiveSpeedMps);
+				if (meetsExitThresh || movingWithInput) {
 					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
-					if (_moveInputHeldSec >= a_cfg.startTapDebounceSec || _speedXY >= 0.22f) {
+					if (_moveInputHeldSec >= a_cfg.startTapDebounceSec || movingWithInput) {
 						_wasStationaryIdle = false;
 						isMoving = true;
 					}
@@ -879,7 +889,7 @@ namespace OSF::Locomotion::Matching
 					_moveInputHeldSec = 0.0f;
 				}
 			} else {
-				if (mag > 0.08f) {
+				if (hasMoveInput) {
 					isMoving = true;
 					_moveInputHeldSec = std::min(1.0f, _moveInputHeldSec + frameDt);
 				} else {

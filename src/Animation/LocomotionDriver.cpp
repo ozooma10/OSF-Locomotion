@@ -11,6 +11,7 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Audio/FootstepController.h"
@@ -331,16 +332,11 @@ namespace OSF::Locomotion::Animation
 		CombatStationaryTurnGate combatTurnGate;
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
-		struct ZSample
-		{
-			double t = 0.0;
-			float  z = 0.0f;
-		};
-		std::array<ZSample, 32> zHistory{};
-		std::size_t             zHistHead = 0;
-		std::size_t             zHistCount = 0;
+		SlopeEstimator          slopeEstimator;
 		std::uint32_t           lastEngineFrameStamp = 0;
 		bool                    hasEngineFrameStamp = false;
+		DriverStatus            lastSimulatedStatus{};
+		bool                    hasLastSimulatedStatus = false;
 		bool                    hasPrevLiveFk = false;
 		RigMath::Vec3           prevLiveLFoot{};
 		RigMath::Vec3           prevLiveRFoot{};
@@ -378,8 +374,6 @@ namespace OSF::Locomotion::Animation
 		bool          loggedRunDiag = false;
 		bool          loggedTerrainDiag = false;
 #endif
-		float         smoothedSlopeRad = 0.0f;
-		std::int8_t   slopeState = 0;
 		float         prevGroundedSpeedXY = 0.0f;
 		float         smoothedForwardDecelMps2 = 0.0f;
 		bool          hasPrevGroundedSpeed = false;
@@ -1017,8 +1011,23 @@ namespace OSF::Locomotion::Animation
 			Matching::TurnPhaseMatcher::Output turnMatch{};
 		};
 
-		void RestampCached(const RE::BGSModelNode* a_modelNode, float* a_localBuf, DriverStatus& a_status) const noexcept
+		void RestampCached(
+			const RE::BGSModelNode* a_modelNode,
+			float*                  a_localBuf,
+			DriverStatus&           a_status,
+			bool                    a_isPaused = false) const noexcept
 		{
+			const bool savedLoaded = a_status.loaded;
+			const bool savedEnabled = a_status.enabled;
+			if (hasLastSimulatedStatus) {
+				a_status = lastSimulatedStatus;
+				a_status.loaded = savedLoaded;
+				a_status.enabled = savedEnabled;
+				if (a_isPaused) {
+					a_status.justTouchedDown = false;
+				}
+			}
+			a_status.duplicatePass = true;
 			if (mode != DriveMode::kInactive) {
 				StampDisplayedPose(a_modelNode, a_localBuf, lastStampedUpperBody, lastStampedHeadNeck);
 				a_status.active = true;
@@ -1037,7 +1046,36 @@ namespace OSF::Locomotion::Animation
 					a_status.localFrame = localTimeSec * activeDb.clips[static_cast<std::size_t>(currentClip)].fps;
 				}
 				a_status.playRate = playRate;
+			} else {
+				a_status.active = false;
 			}
+		}
+
+		// Consolidated transient animation state reset shared across all bank-mode switches.
+		void ResetTransientBankState(
+			float                a_headingRad,
+			const RigMath::Vec3& a_capsulePos,
+			bool                 a_resetUpperBodyRelease) noexcept
+		{
+			stackInertializer.Reset();
+			if (a_resetUpperBodyRelease) {
+				upperBodyRelease.Reset();
+			}
+			blendStack.Reset();
+			offsetRoot.Reset();
+			offsetRoot.SyncCapsuleHeading(a_headingRad);
+			offsetRoot.SyncCapsulePosition(a_capsulePos.x, a_capsulePos.y);
+			leanAndLook.Reset();
+			contextualGaze.Reset();
+			armClearance.Reset();
+			turnPhase.Reset();
+			idleBreak.Reset();
+			footLock.SoftReleasePins();
+			holsteredBank.airborne.OnYielded();
+			combatBank.airborne.OnYielded();
+			currentClip = -1;
+			releaseBankMode = activeBankMode;
+			mode = DriveMode::kReleasing;
 		}
 
 		// Returns false if this compose is a duplicate same-frame shadow/reflection pass or out-of-order timestamp.
@@ -1070,16 +1108,7 @@ namespace OSF::Locomotion::Animation
 				? a_authSimDt
 				: smoothedWallDt;
 
-			if (zHistCount > 0) {
-				const std::size_t prevIdx = (zHistHead + zHistory.size() - 1) % zHistory.size();
-				const auto& prevS = zHistory[prevIdx];
-				if ((a_ctx.nowSec - prevS.t) > 0.5 || std::abs(a_ctx.capsulePos.z - prevS.z) > 2.5f) {
-					zHistCount = 0;
-				}
-			}
-			zHistory[zHistHead] = { a_ctx.nowSec, a_ctx.capsulePos.z };
-			zHistHead = (zHistHead + 1) % zHistory.size();
-			if (zHistCount < zHistory.size()) ++zHistCount;
+			slopeEstimator.PushSample(a_ctx.nowSec, a_ctx.capsulePos.z);
 			return true;
 		}
 
@@ -1118,68 +1147,11 @@ namespace OSF::Locomotion::Animation
 		// vertical velocity never triggers a false downhill slope clip on flat ground right after touchdown!
 		std::int8_t UpdateSlopeGrade(const FrameContext& a_ctx, float a_dt, bool a_suppressSlope) noexcept
 		{
-			if (a_suppressSlope) {
-				zHistCount = 0;
-				zHistHead = 0;
-				smoothedSlopeRad *= Math::ExpDecay(a_dt, 0.05f);
-				if (std::abs(smoothedSlopeRad) < 0.01f) smoothedSlopeRad = 0.0f;
-				slopeState = 0;
-				return 0;
-			}
-			const float vx = trajectory.SmoothedVelX();
-			const float vy = trajectory.SmoothedVelY();
-			const float spd = Math::FastHypot(vx, vy);
-			float rawSlopeRad = 0.0f;
-			if (spd > 0.65f) {
-				const float dx = vx / spd;
-				const float dy = vy / spd;
-				float normalSlope = 0.0f;
-				if (hasLastGroundNormal && lastGroundNormalWorld.z > 0.45f) {
-					normalSlope = std::atan2(
-						-(dx * lastGroundNormalWorld.x + dy * lastGroundNormalWorld.y),
-						std::max(0.25f, lastGroundNormalWorld.z));
-				}
-				float capSlope = 0.0f;
-				if (zHistCount >= 4) {
-					// 0.28s lookback averages across individual stair risers/open-tread steps smoothly.
-					const double targetT = a_ctx.nowSec - 0.28;
-					for (std::size_t age = 1; age < zHistCount; ++age) {
-						const std::size_t idx = (zHistHead + zHistory.size() - 1 - age) % zHistory.size();
-						const auto& oldS = zHistory[idx];
-						if (oldS.t <= targetT) {
-							const float elDt = static_cast<float>(a_ctx.nowSec - oldS.t);
-							if (elDt > 0.10f && elDt < 0.65f) {
-								const float vz = (a_ctx.capsulePos.z - oldS.z) / elDt;
-								capSlope = std::atan2(vz, spd);
-							}
-							break;
-						}
-					}
-				}
-				rawSlopeRad = (std::abs(capSlope) > std::abs(normalSlope) && std::abs(capSlope) > 0.16f)
-					? capSlope
-					: normalSlope;
-				rawSlopeRad = std::clamp(rawSlopeRad, -0.70f, 0.70f);
-			}
-			// Asymmetric hysteresis smoothing: brisk 0.16s entry onto stairs/ramps, steadier 0.26s release
-			// so a brief 100ms capsule dip on an open-riser tread never flickers Slope_up <-> Walk_Loop mid-stair!
-			const bool decayingOutOfSlope = (slopeState != 0) &&
-				((slopeState > 0 && rawSlopeRad < smoothedSlopeRad) ||
-				 (slopeState < 0 && rawSlopeRad > smoothedSlopeRad));
-			const float slopeHl = decayingOutOfSlope ? 0.26f : 0.16f;
-			smoothedSlopeRad += (rawSlopeRad - smoothedSlopeRad) * Math::ExpAlpha(a_dt, slopeHl);
-			// Require steeper real ramps/stairs (>= ~14.3 deg entry / <= ~8.6 deg exit) before switching
-			// into GASP's 30-deg baked Slope_up/down loops; gentler inclines stay upright in flat Walk/Run
-			// with native CastFootIKRay + BodyDynamics slope lean instead of high-knee marching.
-			if (slopeState == 0) {
-				if (smoothedSlopeRad >= 0.25f) slopeState = 1;
-				else if (smoothedSlopeRad <= -0.25f) slopeState = -1;
-			} else if (slopeState > 0) {
-				if (smoothedSlopeRad <= 0.15f) slopeState = 0;
-			} else {
-				if (smoothedSlopeRad >= -0.15f) slopeState = 0;
-			}
-			return slopeState;
+			return slopeEstimator.Update(
+				a_ctx.nowSec, a_ctx.capsulePos.z,
+				trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
+				hasLastGroundNormal, lastGroundNormalWorld,
+				a_dt, a_suppressSlope);
 		}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -2867,7 +2839,7 @@ namespace OSF::Locomotion::Animation
 				gbdIn.isSneaking = a_ctx.isSneaking;
 				gbdIn.isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				gbdIn.isSlopeClip = (activeClip.slopeDir != 0);
-				gbdIn.travelSlopeRad = smoothedSlopeRad;
+				gbdIn.travelSlopeRad = slopeEstimator.SmoothedSlopeRad();
 				gbdIn.hasGroundNormal = hasLastGroundNormal;
 				gbdIn.groundNormalWorld[0] = lastGroundNormalWorld.x;
 				gbdIn.groundNormalWorld[1] = lastGroundNormalWorld.y;
@@ -3081,7 +3053,7 @@ namespace OSF::Locomotion::Animation
 						// On steep uphill staircases with open/floating treads, a trailing-foot ray passing
 						// through the air gap between risers can hit the floor 40+ cm beneath the stairs;
 						// smoothly bound downward ray depth while actively climbing uphill!
-						const float uphillOpenRiserBlend = Math::Smoothstep(0.12f, 0.22f, smoothedSlopeRad);
+						const float uphillOpenRiserBlend = Math::Smoothstep(0.12f, 0.22f, slopeEstimator.SmoothedSlopeRad());
 						const float minUphillFootZ = -0.42f + (-0.22f - (-0.42f)) * uphillOpenRiserBlend;
 
 						auto toLocalSample = [&](const RigMath::Vec3& a_probeW, const TerrainProbeHit& a_hit) noexcept {
@@ -3792,9 +3764,10 @@ namespace OSF::Locomotion::Animation
 		_impl->prevIsMoving = false;
 		_impl->standTurnStalled = false;
 		_impl->combatTurnGate.Reset();
-		_impl->zHistCount = 0;
-		_impl->zHistHead = 0;
+		_impl->slopeEstimator.Reset();
 		_impl->hasEngineFrameStamp = false;
+		_impl->lastSimulatedStatus = {};
+		_impl->hasLastSimulatedStatus = false;
 		_impl->hasPrevLiveFk = false;
 		_impl->hasPoseHistory = false;
 		_impl->wasActiveLastFrame = false;
@@ -3814,8 +3787,6 @@ namespace OSF::Locomotion::Animation
 		_impl->loggedRunDiag = false;
 		_impl->loggedTerrainDiag = false;
 #endif
-		_impl->smoothedSlopeRad = 0.0f;
-		_impl->slopeState = 0;
 		_impl->lastGroundNormalWorld = { 0.0f, 0.0f, 1.0f };
 		_impl->hasLastGroundNormal = false;
 		_impl->footRayCache[0].valid = false;
@@ -3865,7 +3836,7 @@ namespace OSF::Locomotion::Animation
 
 			float* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
 			if (a_ctx.isPaused) {
-				_impl->RestampCached(a_modelNode, localBuf, status);
+				_impl->RestampCached(a_modelNode, localBuf, status, /*a_isPaused=*/true);
 				return status;
 			}
 
@@ -3874,7 +3845,7 @@ namespace OSF::Locomotion::Animation
 
 			float clampedDt = 1.0f / 60.0f;
 			if (!_impl->AdvanceClockAndZHistory(a_ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt)) {
-				_impl->RestampCached(a_modelNode, localBuf, status);
+				_impl->RestampCached(a_modelNode, localBuf, status, /*a_isPaused=*/false);
 				return status;
 			}
 			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
@@ -3894,8 +3865,9 @@ namespace OSF::Locomotion::Animation
 			_impl->curInteractYield = interactYield;
 
 			const float rawMoveMag = Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY);
+			const bool rawHasMoveInput = Movement::HasActiveMoveInput(rawMoveMag);
 			const bool stationaryAnimObj = interactYield.animObjHeld &&
-			                               (rawMoveMag <= 0.08f) &&
+			                               !rawHasMoveInput &&
 			                               (_impl->trajectory.SmoothedSpeedXY() < 0.25f);
 			// Player_Melee.agx (holstered) plays CastSelf/CastTarget full-body when Standing and
 			// UpperBody_BoneWeights-masked when moving. Yield full-body when holstered & stationary
@@ -3903,7 +3875,7 @@ namespace OSF::Locomotion::Animation
 			// when weapon-drawn (where GunActions/MeleeActions always layer casts on the upper body).
 			const bool stationaryPowerCast = (a_ctx.weaponState == 0) &&
 			                                 interactYield.powerCastHeld &&
-			                                 (rawMoveMag <= 0.08f) &&
+			                                 !rawHasMoveInput &&
 			                                 (_impl->trajectory.SmoothedSpeedXY() < 0.25f);
 			const bool leaseYieldMovement = (a_ctx.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
 			const bool leaseYieldFullBody = (a_ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
@@ -3960,22 +3932,7 @@ namespace OSF::Locomotion::Animation
 					// Drawing weapon while active in Full-Body: smoothly fade upper body into
 					// Starfield's live draw pose over 120ms while inertializing lower body into the weapon bank.
 					_impl->upperBodyRelease.Start(_impl->displayedPose, 0.12f);
-					_impl->blendStack.Reset();
-					_impl->stackInertializer.Reset();
-					_impl->offsetRoot.Reset();
-					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
-					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
-					_impl->leanAndLook.Reset();
-					_impl->contextualGaze.Reset();
-					_impl->armClearance.Reset();
-					_impl->turnPhase.Reset();
-					_impl->idleBreak.Reset();
-					_impl->footLock.SoftReleasePins();
-					_impl->holsteredBank.airborne.OnYielded();
-					_impl->combatBank.airborne.OnYielded();
-					_impl->currentClip = -1;
-					_impl->releaseBankMode = _impl->activeBankMode;
-					_impl->mode = DriveMode::kReleasing;
+					_impl->ResetTransientBankState(a_ctx.headingRad, a_ctx.capsulePos, /*a_resetUpperBodyRelease=*/false);
 				} else if (_impl->mode == DriveMode::kActive &&
 				           IsLowerBodyOnlyBankMode(_impl->activeBankMode) &&
 				           IsFullBodyBankMode(targetBankMode)) {
@@ -3988,18 +3945,7 @@ namespace OSF::Locomotion::Animation
 						}
 					}
 					_impl->inertializer.SeedDisplayed(_impl->livePose);
-					_impl->stackInertializer.Reset();
-					_impl->upperBodyRelease.Reset();
-					_impl->blendStack.Reset();
-					_impl->offsetRoot.Reset();
-					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
-					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
-					_impl->footLock.SoftReleasePins();
-					_impl->holsteredBank.airborne.OnYielded();
-					_impl->combatBank.airborne.OnYielded();
-					_impl->currentClip = -1;
-					_impl->releaseBankMode = _impl->activeBankMode;
-					_impl->mode = DriveMode::kReleasing;
+					_impl->ResetTransientBankState(a_ctx.headingRad, a_ctx.capsulePos, /*a_resetUpperBodyRelease=*/true);
 				} else if (_impl->mode == DriveMode::kActive &&
 				           IsLowerBodyOnlyBankMode(_impl->activeBankMode) &&
 				           IsLowerBodyOnlyBankMode(targetBankMode)) {
@@ -4007,22 +3953,7 @@ namespace OSF::Locomotion::Animation
 					// Starfield already owns the upper body in both modes; inertialize lower body + waist
 					// seamlessly from the exact on-screen pose with 0-frame aim disruption!
 					_impl->inertializer.SeedDisplayed(_impl->displayedPose);
-					_impl->stackInertializer.Reset();
-					_impl->upperBodyRelease.Reset();
-					_impl->blendStack.Reset();
-					_impl->offsetRoot.Reset();
-					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
-					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
-					_impl->leanAndLook.Reset();
-					_impl->contextualGaze.Reset();
-					_impl->turnPhase.Reset();
-					_impl->idleBreak.Reset();
-					_impl->footLock.SoftReleasePins();
-					_impl->holsteredBank.airborne.OnYielded();
-					_impl->combatBank.airborne.OnYielded();
-					_impl->currentClip = -1;
-					_impl->releaseBankMode = _impl->activeBankMode;
-					_impl->mode = DriveMode::kReleasing;
+					_impl->ResetTransientBankState(a_ctx.headingRad, a_ctx.capsulePos, /*a_resetUpperBodyRelease=*/true);
 				} else if (_impl->mode == DriveMode::kActive &&
 				           IsFullBodyBankMode(_impl->activeBankMode) &&
 				           IsFullBodyBankMode(targetBankMode)) {
@@ -4040,22 +3971,7 @@ namespace OSF::Locomotion::Animation
 					} else {
 						_impl->inertializer.SeedDisplayed(_impl->displayedPose);
 					}
-					_impl->stackInertializer.Reset();
-					_impl->upperBodyRelease.Reset();
-					_impl->blendStack.Reset();
-					_impl->offsetRoot.Reset();
-					_impl->offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
-					_impl->offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
-					_impl->leanAndLook.Reset();
-					_impl->contextualGaze.Reset();
-					_impl->turnPhase.Reset();
-					_impl->idleBreak.Reset();
-					_impl->footLock.SoftReleasePins();
-					_impl->holsteredBank.airborne.OnYielded();
-					_impl->combatBank.airborne.OnYielded();
-					_impl->currentClip = -1;
-					_impl->releaseBankMode = _impl->activeBankMode;
-					_impl->mode = DriveMode::kReleasing;
+					_impl->ResetTransientBankState(a_ctx.headingRad, a_ctx.capsulePos, /*a_resetUpperBodyRelease=*/true);
 				} else if (_impl->mode == DriveMode::kReleasing &&
 				           IsFullBodyBankMode(_impl->releaseBankMode) &&
 				           IsLowerBodyOnlyBankMode(targetBankMode)) {
@@ -4097,10 +4013,10 @@ namespace OSF::Locomotion::Animation
 			const bool walkMode = dirCtrl.IsWalkMode();
 			const float liveSpeedScale = dirCtrl.LiveSpeedScale();
 			const float desiredPhysSpeed = dirCtrl.DesiredTargetSpeedMps();
-			const bool effectiveSprint = !a_ctx.isSneaking && (rawMoveMag > 0.08f) &&
+			const bool effectiveSprint = !a_ctx.isSneaking && rawHasMoveInput &&
 			                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || (!combatMode && dirCtrl.IsSprinting()));
 			const bool likelyStationaryCombat = combatMode && (_impl->mode == DriveMode::kActive) &&
-			                                    (rawMoveMag <= 0.08f) &&
+			                                    !rawHasMoveInput &&
 			                                    (_impl->trajectory.SmoothedSpeedXY() < 0.30f);
 			const float combatPreOffsetCw = (combatMode && _impl->mode == DriveMode::kActive)
 				? (likelyStationaryCombat
@@ -4359,6 +4275,9 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
+			_impl->lastSimulatedStatus = status;
+			_impl->lastSimulatedStatus.duplicatePass = false;
+			_impl->hasLastSimulatedStatus = true;
 		}
 
 		// Dispatch native BGSFootstepManager outside _impl->lock so our

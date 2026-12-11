@@ -31,6 +31,9 @@ namespace OSF::Locomotion::Telemetry
 			for (auto& k : _kinds) {
 				k.store(static_cast<std::uint8_t>(GraphVarKind::kUnknown), std::memory_order_relaxed);
 			}
+			for (auto& nf : _nextAbsentProbeFrame) {
+				nf.store(0u, std::memory_order_relaxed);
+			}
 			_frameCounter.store(0u, std::memory_order_relaxed);
 			_hasCachedGravity.store(false, std::memory_order_relaxed);
 			_cachedGravityScale.store(1.0f, std::memory_order_relaxed);
@@ -69,6 +72,7 @@ namespace OSF::Locomotion::Telemetry
 					return iv != 0;
 				}
 				StoreKind(a_slot, GraphVarKind::kAbsent);
+				ScheduleNextAbsentProbe(a_slot, a_frame, a_absentPeriod, /*a_firstTransition=*/true);
 				return false;
 			}
 			if (kind == GraphVarKind::kInt) {
@@ -82,12 +86,11 @@ namespace OSF::Locomotion::Telemetry
 					return bv;
 				}
 				StoreKind(a_slot, GraphVarKind::kAbsent);
+				ScheduleNextAbsentProbe(a_slot, a_frame, a_absentPeriod, /*a_firstTransition=*/true);
 				return false;
 			}
-			if (kind == GraphVarKind::kAbsent && !a_forceProbe) {
-				if (a_absentPeriod > 1u && ((a_frame + static_cast<std::uint32_t>(a_slot)) % a_absentPeriod) != 0u) {
-					return false;
-				}
+			if (kind == GraphVarKind::kAbsent && ShouldSkipAbsentProbe(a_slot, a_frame, a_forceProbe, a_absentPeriod)) {
+				return false;
 			}
 
 			// Probe unknown or scheduled re-probe slot.
@@ -102,6 +105,7 @@ namespace OSF::Locomotion::Telemetry
 				return iv != 0;
 			}
 			StoreKind(a_slot, GraphVarKind::kAbsent);
+			ScheduleNextAbsentProbe(a_slot, a_frame, a_absentPeriod, kind != GraphVarKind::kAbsent);
 			return false;
 		}
 
@@ -116,16 +120,15 @@ namespace OSF::Locomotion::Telemetry
 			std::uint32_t  a_absentPeriod = kDefaultAbsentReprobePeriod) noexcept
 		{
 			const auto kind = LoadKind(a_slot);
-			if (kind == GraphVarKind::kAbsent && !a_forceProbe) {
-				if (a_absentPeriod > 1u && ((a_frame + static_cast<std::uint32_t>(a_slot)) % a_absentPeriod) != 0u) {
-					return false;
-				}
+			if (kind == GraphVarKind::kAbsent && ShouldSkipAbsentProbe(a_slot, a_frame, a_forceProbe, a_absentPeriod)) {
+				return false;
 			}
 			if (a_holder.GetGraphVariableImplBool(a_name, a_out)) {
 				if (kind != GraphVarKind::kBool) StoreKind(a_slot, GraphVarKind::kBool);
 				return true;
 			}
 			if (kind != GraphVarKind::kAbsent) StoreKind(a_slot, GraphVarKind::kAbsent);
+			ScheduleNextAbsentProbe(a_slot, a_frame, a_absentPeriod, kind != GraphVarKind::kAbsent);
 			return false;
 		}
 
@@ -140,16 +143,15 @@ namespace OSF::Locomotion::Telemetry
 			std::uint32_t  a_absentPeriod = kDefaultAbsentReprobePeriod) noexcept
 		{
 			const auto kind = LoadKind(a_slot);
-			if (kind == GraphVarKind::kAbsent && !a_forceProbe) {
-				if (a_absentPeriod > 1u && ((a_frame + static_cast<std::uint32_t>(a_slot)) % a_absentPeriod) != 0u) {
-					return false;
-				}
+			if (kind == GraphVarKind::kAbsent && ShouldSkipAbsentProbe(a_slot, a_frame, a_forceProbe, a_absentPeriod)) {
+				return false;
 			}
 			if (a_holder.GetGraphVariableImplInt(a_name, a_out)) {
 				if (kind != GraphVarKind::kInt) StoreKind(a_slot, GraphVarKind::kInt);
 				return true;
 			}
 			if (kind != GraphVarKind::kAbsent) StoreKind(a_slot, GraphVarKind::kAbsent);
+			ScheduleNextAbsentProbe(a_slot, a_frame, a_absentPeriod, kind != GraphVarKind::kAbsent);
 			return false;
 		}
 
@@ -164,16 +166,15 @@ namespace OSF::Locomotion::Telemetry
 			std::uint32_t  a_absentPeriod = kDefaultAbsentReprobePeriod) noexcept
 		{
 			const auto kind = LoadKind(a_slot);
-			if (kind == GraphVarKind::kAbsent && !a_forceProbe) {
-				if (a_absentPeriod > 1u && ((a_frame + static_cast<std::uint32_t>(a_slot)) % a_absentPeriod) != 0u) {
-					return false;
-				}
+			if (kind == GraphVarKind::kAbsent && ShouldSkipAbsentProbe(a_slot, a_frame, a_forceProbe, a_absentPeriod)) {
+				return false;
 			}
 			if (a_holder.GetGraphVariableImplFloat(a_name, a_out)) {
 				if (kind != GraphVarKind::kFloat) StoreKind(a_slot, GraphVarKind::kFloat);
 				return true;
 			}
 			if (kind != GraphVarKind::kAbsent) StoreKind(a_slot, GraphVarKind::kAbsent);
+			ScheduleNextAbsentProbe(a_slot, a_frame, a_absentPeriod, kind != GraphVarKind::kAbsent);
 			return false;
 		}
 
@@ -217,8 +218,40 @@ namespace OSF::Locomotion::Telemetry
 			}
 		}
 
-		std::array<std::atomic<std::uint8_t>, kSlotCount> _kinds{};
-		std::atomic<std::uint32_t>                        _frameCounter{ 0u };
+		[[nodiscard]] bool ShouldSkipAbsentProbe(
+			std::size_t   a_slot,
+			std::uint32_t a_frame,
+			bool          a_forceProbe,
+			std::uint32_t a_absentPeriod) const noexcept
+		{
+			if (a_forceProbe || a_absentPeriod <= 1u || a_slot >= kSlotCount) {
+				return false;
+			}
+			const std::uint32_t nextFrame = _nextAbsentProbeFrame[a_slot].load(std::memory_order_relaxed);
+			// Wrap-safe signed comparison: once a_frame reaches or passes nextFrame, the very next call
+			// ALWAYS re-probes regardless of any outer sparse/periodic poll modulo!
+			return static_cast<std::int32_t>(a_frame - nextFrame) < 0;
+		}
+
+		void ScheduleNextAbsentProbe(
+			std::size_t   a_slot,
+			std::uint32_t a_frame,
+			std::uint32_t a_absentPeriod,
+			bool          a_firstTransition) noexcept
+		{
+			if (a_slot >= kSlotCount) {
+				return;
+			}
+			const std::uint32_t period = (a_absentPeriod > 1u) ? a_absentPeriod : 1u;
+			const std::uint32_t stagger = (a_firstTransition && period > 1u)
+				? (static_cast<std::uint32_t>(a_slot) % (period < 4u ? period : 4u))
+				: 0u;
+			_nextAbsentProbeFrame[a_slot].store(a_frame + period + stagger, std::memory_order_relaxed);
+		}
+
+		std::array<std::atomic<std::uint8_t>, kSlotCount>  _kinds{};
+		std::array<std::atomic<std::uint32_t>, kSlotCount> _nextAbsentProbeFrame{};
+		std::atomic<std::uint32_t>                         _frameCounter{ 0u };
 		std::atomic_bool                                  _hasCachedGravity{ false };
 		std::atomic<float>                                _cachedGravityScale{ 1.0f };
 		std::atomic<std::int32_t>                         _cachedSyncGravity{ 0 };

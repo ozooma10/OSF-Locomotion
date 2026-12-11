@@ -2,6 +2,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/SlopeEstimator.h"
 #include "Config/LocomotionConfig.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
@@ -939,6 +940,119 @@ namespace
 				"Anticipatory lean respects leanWeight=0.0f suppression cleanly");
 		}
 	}
+
+	// =========================================================================
+	// Test 5: Analog Deadzone Agreement (8% / 10% / 12%) & High-FPS Stair Detection (30..240 Hz)
+	// =========================================================================
+	void TestAnalogDeadzoneAgreementAndHighFpsStairs(const MotionDatabase& a_db)
+	{
+		std::printf("5. Testing analog stick deadzone agreement & 30..240 FPS stair detection...\n");
+
+		// 5a. 2-second forward analog movement from rest at 8%, 10%, and 12% stick:
+		//     SmoothMover and TrajectoryPredictor must agree cleanly — 10% stick must NEVER slide in Walk_Stop!
+		{
+			const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive);
+			const float dt = 1.0f / 60.0f;
+			const float sticks[3] = { 0.08f, 0.10f, 0.12f };
+			for (float stick : sticks) {
+				OSF::Locomotion::Movement::SmoothMover sm;
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.10f; q.lFootLocal[2] = 0.11f;
+				q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.10f; q.rFootLocal[2] = 0.11f;
+				float y = 0.0f;
+				bool sawStopWhileMoving = false;
+				for (int f = 0; f < 120; ++f) {
+					const auto so = sm.Step(0.0f, stick, false, false, 0.0f, 0.0f, dt, feel.mover);
+					y += so.velY * dt;
+					const auto snap = sm.CapturePredictionState();
+					tp.UpdateAndPredict(f * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, stick, false, false, q,
+						feel.trajectory, false, false, 0.0f, true, so.velX, so.velY, 0.0f, dt, &snap);
+					if (f >= 6) {
+						const auto m = MotionMatcher::Search(a_db, q, -1, 0, true);
+						if (stick > OSF::Locomotion::Movement::kMoveInputDeadzone && a_db.clips[m.clipIndex].isStop) {
+							sawStopWhileMoving = true;
+						}
+					}
+				}
+				const auto finalMatch = MotionMatcher::Search(a_db, q, -1, 0, true);
+				const auto& finalClip = a_db.clips[finalMatch.clipIndex];
+				std::printf("  Analog stick %.0f%% (2s): dist=%.2fm isMoving=%d clip=%s\n",
+					stick * 100.0f, y, q.isMoving ? 1 : 0, finalClip.name.c_str());
+				if (stick <= OSF::Locomotion::Movement::kMoveInputDeadzone) {
+					Check(y < 1e-4f && !q.isMoving && finalClip.gait == ClipGait::kIdle,
+						"8% stick stays stationary in Idle in both SmoothMover and TrajectoryPredictor");
+				} else {
+					Check(y > 0.50f && q.isMoving && !sawStopWhileMoving && !finalClip.isStop && finalClip.gait != ClipGait::kIdle,
+						"10% and 12% stick agree between SmoothMover and TrajectoryPredictor (never sliding in Walk_Stop)");
+				}
+			}
+
+			// Even with a custom higher idleInputExitThresh (0.12), physical movement >= 0.22 m/s at 10% stick
+			// still exits Idle so vanilla/external movement can never slide while playing Walk_Stop.
+			TrajectoryPredictor tpCustom;
+			auto customCfg = feel.trajectory;
+			customCfg.idleInputExitThresh = 0.12f;
+			QueryFeatures qCustom{};
+			float yC = 0.0f;
+			for (int f = 0; f < 30; ++f) {
+				yC += 0.55f * dt;
+				tpCustom.UpdateAndPredict(f * dt, 0.0f, yC, 0.0f, 0.0f, 0.0f, 0.10f, false, true, qCustom,
+					customCfg, false, false, 0.0f, true, 0.0f, 0.55f, 0.0f, dt);
+			}
+			Check(qCustom.isMoving,
+				"Custom 12% exit threshold still exits Idle when capsule physically moves >= 0.22 m/s at 10% stick");
+		}
+
+		// 5b. High-FPS flat-tread stair detection (30, 60, 120, 144, 240 FPS):
+		//     Flat horizontal treads give normal=(0,0,1), so detection relies on the 0.28s Z-history lookback.
+		{
+			const int fpsList[] = { 30, 60, 120, 144, 240 };
+			const OSF::Locomotion::RigMath::Vec3 flatNormal{ 0.0f, 0.0f, 1.0f };
+			for (int fps : fpsList) {
+				const float dt = 1.0f / static_cast<float>(fps);
+				SlopeEstimator est;
+				double t = 0.0;
+				float z = 0.0f;
+				const float horizSpd = 2.2f;
+				const float climbVz = horizSpd * std::tan(28.0f * kDegToRad);  // realistic ~28 deg staircase
+
+				// Climb flat-tread stairs for 1.0 s (quantized into 18 cm risers!).
+				std::int8_t upGrade = 0;
+				for (int f = 0; f < fps; ++f) {
+					t += dt;
+					const float rawZ = climbVz * static_cast<float>(t);
+					z = std::floor(rawZ / 0.18f) * 0.18f;
+					est.PushSample(t, z);
+					upGrade = est.Update(t, z, 0.0f, horizSpd, true, flatNormal, dt, /*suppress=*/false);
+				}
+				Check(upGrade == 1, "Flat-tread uphill stair detection latches +1 across 30..240 FPS");
+
+				// Level off on landing for 1.2 s -> returns cleanly to 0.
+				std::int8_t flatGrade = upGrade;
+				for (int f = 0; f < static_cast<int>(fps * 1.2f); ++f) {
+					t += dt;
+					est.PushSample(t, z);
+					flatGrade = est.Update(t, z, 0.0f, horizSpd, true, flatNormal, dt, /*suppress=*/false);
+				}
+				Check(flatGrade == 0, "Stair landing returns slopeGrade to 0 cleanly across 30..240 FPS");
+
+				// Descend flat-tread stairs for 1.0 s -> latches -1.
+				const float startDownZ = z;
+				const double downT0 = t;
+				std::int8_t downGrade = 0;
+				for (int f = 0; f < fps; ++f) {
+					t += dt;
+					const float rawDrop = climbVz * static_cast<float>(t - downT0);
+					z = startDownZ - std::floor(rawDrop / 0.18f) * 0.18f;
+					est.PushSample(t, z);
+					downGrade = est.Update(t, z, 0.0f, horizSpd, true, flatNormal, dt, /*suppress=*/false);
+				}
+				Check(downGrade == -1, "Flat-tread downhill stair detection latches -1 across 30..240 FPS");
+			}
+			std::printf("  Flat-tread stair detection verified at 30 / 60 / 120 / 144 / 240 FPS (up=+1, flat=0, down=-1)\n");
+		}
+	}
 }
 
 int main()
@@ -986,6 +1100,7 @@ int main()
 	TestTrajectoryVsSmoothMoverAgreement(db);
 	TestClosedLoopZigzagFlow(db, lib, leanLib, aoLib, byName);
 	TestAimOffsetContinuityAndAnticipatoryLean(lib, leanLib, aoLib, byName);
+	TestAnalogDeadzoneAgreementAndHighFpsStairs(db);
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "FAILED: %d motion-quality check(s) failed.\n", g_failures);

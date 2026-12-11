@@ -411,7 +411,7 @@ namespace OSF::Locomotion::Matching
 			[[nodiscard]] static QueryEvalContext Build(const QueryFeatures& a_q) noexcept
 			{
 				QueryEvalContext ctx{};
-				ctx.activelyMoving = a_q.desiredSpeedXY > 0.5f;
+				ctx.activelyMoving = (a_q.isMoving && a_q.desiredSpeedXY > 0.15f) || (a_q.desiredSpeedXY > 0.50f);
 				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
 				ctx.wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
 				ctx.wantsSprint = ctx.wantsJogOrFaster && a_q.sprintHeld;
@@ -1581,11 +1581,15 @@ namespace OSF::Locomotion::Matching
 			std::uint8_t desiredGait = 0u;
 			bool         stationaryTurn = false;
 			std::int8_t  wantTurnDir = 0;
+			bool         hasBoxCutForGait = true;
+			bool         hasPivotForGait = true;
 
-			[[nodiscard]] static StrafeEvalContext Build(const QueryFeatures& a_q) noexcept
+			[[nodiscard]] static StrafeEvalContext Build(
+				const QueryFeatures&  a_q,
+				const MotionDatabase* a_db = nullptr) noexcept
 			{
 				StrafeEvalContext ctx{};
-				ctx.activelyMoving = a_q.isMoving && (a_q.desiredSpeedXY > 0.30f);
+				ctx.activelyMoving = a_q.isMoving && (a_q.desiredSpeedXY > 0.15f);
 				ctx.wantsSprint = !a_q.isCrouching && ctx.activelyMoving && a_q.sprintHeld && (a_q.moveLocalY > 0.25f);
 				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && !ctx.wantsSprint &&
 				                (a_q.walkMode || a_q.desiredSpeedXY <= 2.35f);
@@ -1594,6 +1598,32 @@ namespace OSF::Locomotion::Matching
 				ctx.stationaryTurn = !ctx.activelyMoving && (a_q.actualSpeedXY < 0.30f) &&
 				                     (std::abs(a_q.turnInPlaceDeltaCw) >= 0.45f);
 				ctx.wantTurnDir = (a_q.turnInPlaceDeltaCw > 0.0f) ? 1 : -1;
+				const std::size_t capIdx = a_q.isCrouching ? 0u : static_cast<std::size_t>(ctx.desiredGait);
+				if (a_db && a_db->hasSearchIndex && capIdx < 4u) {
+					ctx.hasBoxCutForGait = a_db->hasStrafeBoxCutByGait[capIdx];
+					ctx.hasPivotForGait = a_db->hasStrafePivotByGait[capIdx];
+				} else if (a_db && !a_db->clips.empty() && capIdx < 4u) {
+					bool foundBox = false;
+					bool foundPivot = false;
+					for (const auto& c : a_db->clips) {
+						if (c.isCrouch != a_q.isCrouching) continue;
+						if (!a_q.isCrouching) {
+							const bool matchGait =
+								(ctx.wantsWalk && c.gait == ClipGait::kWalk) ||
+								(ctx.wantsSprint && c.gait == ClipGait::kSprint) ||
+								(ctx.wantsRun && (c.gait == ClipGait::kRunLoop || c.gait == ClipGait::kRunStart || c.gait == ClipGait::kRunTurn));
+							if (!matchGait) continue;
+						}
+						if (c.isBoxCut) foundBox = true;
+						if (c.isPivot)  foundPivot = true;
+					}
+					ctx.hasBoxCutForGait = foundBox;
+					ctx.hasPivotForGait = foundPivot;
+				} else {
+					// Standalone fallback without DB handle: GASP Combat Sprint has no BoxCut/Pivot clips.
+					ctx.hasBoxCutForGait = !ctx.wantsSprint;
+					ctx.hasPivotForGait = !ctx.wantsSprint;
+				}
 				return ctx;
 			}
 		};
@@ -1744,11 +1774,16 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 7. 8-Way Starts: own low-speed launch from standstill up to loop handoff.
+			//    Only yield to BoxCut/Pivot when the desired gait actually has those clips in the DB
+			//    (e.g. Combat Sprint has no Sprint_Box_* / Sprint_Pivot_* clips, so sideways-to-sprint
+			//    transitions at 1.45..1.99 m/s stay smoothly eligible for Sprint Starts instead of 0 clips!).
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
 					const bool slowGait = a_q.isCrouching || wantsWalk;
 					const float maxStartSpd = slowGait ? 1.10f : (wantsSprint ? 2.50f : 2.00f);
-					if (a_q.strafeReversal || a_q.strafeCut90 || a_q.actualSpeedXY >= maxStartSpd) {
+					const bool yieldToPivot = a_q.strafeReversal && a_ctx.hasPivotForGait;
+					const bool yieldToBoxCut = a_q.strafeCut90 && a_ctx.hasBoxCutForGait;
+					if (yieldToPivot || yieldToBoxCut || a_q.actualSpeedXY >= maxStartSpd) {
 						return false;
 					}
 				} else {
@@ -1777,12 +1812,13 @@ namespace OSF::Locomotion::Matching
 		}
 
 		[[nodiscard]] static bool IsClipAllowedForStrafe(
-			const ClipEntry&     a_clip,
-			const QueryFeatures& a_q,
-			bool                 a_isCurrentClip = false,
-			std::uint32_t        a_curFrame = 0) noexcept
+			const ClipEntry&      a_clip,
+			const QueryFeatures&  a_q,
+			bool                  a_isCurrentClip = false,
+			std::uint32_t         a_curFrame = 0,
+			const MotionDatabase* a_db = nullptr) noexcept
 		{
-			return IsClipAllowedForStrafeCtx(a_clip, a_q, StrafeEvalContext::Build(a_q), a_isCurrentClip, a_curFrame);
+			return IsClipAllowedForStrafeCtx(a_clip, a_q, StrafeEvalContext::Build(a_q, a_db), a_isCurrentClip, a_curFrame);
 		}
 
 		[[nodiscard]] static MatchResult SearchStrafe(
@@ -1798,7 +1834,7 @@ namespace OSF::Locomotion::Matching
 				return best;
 			}
 
-			const StrafeEvalContext sCtx = StrafeEvalContext::Build(a_query);
+			const StrafeEvalContext sCtx = StrafeEvalContext::Build(a_query, &a_db);
 			const bool activelyMoving = sCtx.activelyMoving;
 			const bool stationaryTurn = sCtx.stationaryTurn;
 			const float qDispX = a_query.trajPosXY[3][0] - a_query.trajPosXY[2][0];
@@ -2200,6 +2236,51 @@ namespace OSF::Locomotion::Matching
 						best.switched = (g != currentGlobal);
 						if (bestCost <= 0.0f) {
 							return best;
+						}
+					}
+				}
+			}
+
+			// Safety net: if a moving strafe query ever yields 0 eligible clips in its primary bucket
+			// (e.g. a custom or partial DB), fall back to gait-matched Loops/Starts instead of returning
+			// uninitialized clip 0 (standing idle).
+			if (!std::isfinite(bestCost) && activelyMoving) {
+				for (std::size_t idx = 0; idx < iterCount; ++idx) {
+					const std::size_t c = clipBucket ? static_cast<std::size_t>((*clipBucket)[idx]) : idx;
+					const auto& clip = a_db.clips[c];
+					if (clip.isIdleBreak || clip.isStanceTransition || clip.isJump || clip.isArcLoop ||
+					    clip.isTurn || clip.isStop || clip.isMicroStep || clip.isStandTurn ||
+					    clip.gait == ClipGait::kIdle || clip.isCrouch != a_query.isCrouching) {
+						continue;
+					}
+					if (!clip.isLoop && !clip.isStart) {
+						continue;
+					}
+					if (!a_query.isCrouching) {
+						const bool clipIsWalk = (clip.gait == ClipGait::kWalk);
+						const bool clipIsSprint = (clip.gait == ClipGait::kSprint);
+						const bool clipIsRun = (clip.gait == ClipGait::kRunLoop ||
+						                        clip.gait == ClipGait::kRunStart ||
+						                        clip.gait == ClipGait::kRunTurn);
+						if ((sCtx.wantsSprint && !clipIsSprint) ||
+						    (sCtx.wantsWalk && !clipIsWalk) ||
+						    (sCtx.wantsRun && !clipIsRun)) {
+							continue;
+						}
+					}
+					std::uint32_t startInclusive = 0u;
+					std::uint32_t endExclusive = 0u;
+					StrafeEntryFrameWindow(clip, /*a_isCurrentClip=*/false, a_w, startInclusive, endExclusive);
+					for (std::uint32_t f = startInclusive; f < endExclusive; ++f) {
+						const std::uint32_t gf = clip.startFrameIndex + f;
+						const float cost = scoreStrafeCurrent(a_db.frames[gf], clip);
+						if (cost < bestCost) {
+							bestCost = cost;
+							best.clipIndex = static_cast<std::uint16_t>(c);
+							best.localFrame = static_cast<std::uint16_t>(f);
+							best.globalFrame = gf;
+							best.cost = cost;
+							best.switched = (gf != currentGlobal);
 						}
 					}
 				}

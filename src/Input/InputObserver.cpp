@@ -226,6 +226,9 @@ namespace OSF::Locomotion::Input
 					}
 					if (et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
+						if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+							continue;
+						}
 						const auto* bytes = reinterpret_cast<const std::byte*>(event);
 						const auto  id = *reinterpret_cast<const std::int32_t*>(bytes + kThumbstickIdOffset);
 						if (id == kLeftThumbstickId) {
@@ -399,6 +402,10 @@ namespace OSF::Locomotion::Input
 
 	bool InputObserver::Install()
 	{
+		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			REX::WARN("[Input] Raw 1.16.244.0 layout unsupported — refusing UI::PerformInputProcessing hook");
+			return false;
+		}
 		auto& inputHook = InputHookSlot();
 		if (inputHook && inputHook->GetEnabled()) {
 			return true;
@@ -465,7 +472,7 @@ namespace OSF::Locomotion::Input
 		const float sy = g_stickY.load(std::memory_order_relaxed);
 		const bool  useKb = (kbX != 0.0f || kbY != 0.0f);
 		const float stickMag = std::hypot(sx, sy);
-		const bool  useStick = !useKb && (stickMag > 0.08f);
+		const bool  useStick = !useKb && Movement::HasActiveMoveInput(stickMag);
 		float       mx = useKb ? kbX : sx;
 		float       my = useKb ? kbY : sy;
 		const float mag = std::hypot(mx, my);

@@ -27,6 +27,17 @@ namespace OSF::Locomotion::Movement
 		return Math::FastHypot(a_x, a_y);
 	}
 
+	// Single authoritative analog/digital movement deadzone shared across InputObserver,
+	// GaitSpeedResolver, SmoothMover, TrajectoryPredictor, and LocomotionDriver so movement
+	// physics and motion-matching intent never disagree on low-deflection stick tilts.
+	inline constexpr float kMoveInputDeadzone = 0.08f;
+	inline constexpr float kMoveInputActiveSpeedMps = 0.22f;
+
+	[[nodiscard]] inline bool HasActiveMoveInput(float a_inputMag) noexcept
+	{
+		return std::isfinite(a_inputMag) && (a_inputMag > kMoveInputDeadzone);
+	}
+
 	struct DirectionalConfig
 	{
 		float standTurnRateRadPerSec = 11.5f;   // ~660 deg/s from stand (crisp starts)
@@ -37,7 +48,7 @@ namespace OSF::Locomotion::Movement
 		float reversalMinSpeedMps = 2.1f;       // only brake reversals when carrying jog/sprint momentum
 		float reversalBrakeDurationSec = 0.145f;// brief brake window so capsule plants through pivot foot
 		float reversalBrakeInputScale = 0.24f;  // modulates Havok drive during peak reversal plant
-		float inputDeadzone = 0.08f;
+		float inputDeadzone = kMoveInputDeadzone;
 	};
 
 	struct DirectionalOutput
@@ -313,7 +324,7 @@ namespace OSF::Locomotion::Movement
 				: (a_in.speedScale <= 0.01f ? 0.0f : 1.0f);
 			out.effectiveSpeedScale = scale;
 
-			if (mag <= 0.08f) {
+			if (!HasActiveMoveInput(mag)) {
 				_analogJogLatched = false;
 				return out;
 			}

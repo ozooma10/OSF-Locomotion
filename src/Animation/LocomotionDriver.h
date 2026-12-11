@@ -91,6 +91,7 @@ namespace OSF::Locomotion::Animation
 		bool          loaded = false;
 		bool          enabled = true;
 		bool          active = false;      // stamping MM pose (or inertialized release)
+		bool          duplicatePass = false; // true on same-frame shadow/reflection/pause restamp (do not overwrite Bus state)
 		std::int16_t  clipIndex = -1;
 		float         localFrame = 0.0f;
 		float         localTimeSec = 0.0f;

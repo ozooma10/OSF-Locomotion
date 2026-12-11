@@ -294,6 +294,36 @@ namespace OSF::Locomotion::Matching
 		bool                       hasPrecomputedMeta = false;
 		bool                       hasSearchIndex = false;
 		bool                       hasMicroStepClips = false;
+		bool                       hasStrafeBoxCutByGait[4]{}; // [0]=Crouch, [1]=Walk, [2]=Run, [3]=Sprint
+		bool                       hasStrafePivotByGait[4]{};  // [0]=Crouch, [1]=Walk, [2]=Run, [3]=Sprint
+
+		void RefreshStrafeCapabilities() noexcept
+		{
+			for (int i = 0; i < 4; ++i) {
+				hasStrafeBoxCutByGait[i] = false;
+				hasStrafePivotByGait[i] = false;
+			}
+			for (const auto& e : clips) {
+				if (e.isIdleBreak || e.isStanceTransition || e.isJump || e.isArcLoop || e.isTurn ||
+				    e.isTransition || e.isStop || e.isMicroStep || e.isStandTurn || e.gait == ClipGait::kIdle) {
+					continue;
+				}
+				std::size_t bucket = 4u;
+				if (e.isCrouch) {
+					bucket = 0u;
+				} else if (e.gait == ClipGait::kWalk) {
+					bucket = 1u;
+				} else if (e.gait == ClipGait::kRunLoop || e.gait == ClipGait::kRunStart || e.gait == ClipGait::kRunTurn) {
+					bucket = 2u;
+				} else if (e.gait == ClipGait::kSprint) {
+					bucket = 3u;
+				}
+				if (bucket < 4u) {
+					if (e.isBoxCut) hasStrafeBoxCutByGait[bucket] = true;
+					if (e.isPivot)  hasStrafePivotByGait[bucket] = true;
+				}
+			}
+		}
 
 		void BuildSearchIndex()
 		{
@@ -311,6 +341,7 @@ namespace OSF::Locomotion::Matching
 			strafeCrouchIdleStopClips.clear();
 			strafeCrouchMovingClips.clear();
 			hasSearchIndex = false;
+			RefreshStrafeCapabilities();
 
 			if (clips.empty() || frames.empty()) {
 				return;

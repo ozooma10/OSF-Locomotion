@@ -68,6 +68,8 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<ActorIsSneaking_t>       g_nativeIsSneakingFn{ nullptr };
 		std::atomic_bool                     g_cachedPlayerSneaking{ false };
 		std::atomic_bool                     g_hasCachedPlayerSneaking{ false };
+		std::atomic<std::uint32_t>           g_lastSimEngineFrameStamp{ 0u };
+		std::atomic_bool                     g_hasLastSimEngineFrameStamp{ false };
 
 		struct SpacesuitProbeCache
 		{
@@ -622,13 +624,38 @@ namespace OSF::Locomotion::Telemetry
 			const bool isPaused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 			std::uint32_t engineFrameStamp = 0;
 			bool hasEngineFrameStamp = false;
-			if (a_updateData) {
+			if (a_updateData && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				engineFrameStamp = *reinterpret_cast<const std::uint32_t*>(
 					reinterpret_cast<const std::byte*>(a_updateData) + kUpdateDataFrameStampOffset);
 				hasEngineFrameStamp = true;
 			}
 
+			// Duplicate same-frame compose pass (e.g. shadow/reflection pass on the same engineFrameStamp):
+			// restamp the cached pose and re-dispatch pose stages with the already-published intact
+			// Character Bus blackboard without re-advancing GraphVarCache or overwriting Bus state!
+			if (!isPaused && hasEngineFrameStamp &&
+			    g_hasLastSimEngineFrameStamp.load(std::memory_order_acquire) &&
+			    engineFrameStamp == g_lastSimEngineFrameStamp.load(std::memory_order_relaxed)) {
+				const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
+				OSFLocomotionBlackboardV1 dupBb{};
+				dupBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+				(void)bus.Core().CopyBlackboard(&dupBb);
+				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, dupBb, actorRootPtr);
+				if (driverLoaded) {
+					Animation::FrameContext dupCtx{};
+					dupCtx.isPaused = false;
+					dupCtx.engineFrameStamp = engineFrameStamp;
+					dupCtx.hasEngineFrameStamp = true;
+					(void)driver.PreComposeUpdate(a_this, dupCtx);
+				}
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, dupBb, actorRootPtr);
+				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, dupBb, actorRootPtr);
+				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
 			if (isPaused) {
+				// Clear last simulated stamp so the first frame after unpausing always simulates fresh.
+				g_hasLastSimEngineFrameStamp.store(false, std::memory_order_release);
 				// Re-stamp cached pose while paused (zero time advance, zero vanilla flash in pause/overlays!).
 				const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
 				OSFLocomotionBlackboardV1 pauseBb{};
@@ -773,10 +800,11 @@ namespace OSF::Locomotion::Telemetry
 				const bool stateChanged = (prevStateVal != curStateVal);
 				const bool forceAll = stateChanged || actionTrigger;
 
-				// Planet gravity & slow env states: refresh at ~4 Hz or immediately on state/air change.
+				// Planet gravity & slow env states: externally throttled (~4 Hz / ~8 Hz), so pass absentPeriod=1
+				// to probe immediately on every scheduled outer poll without double-modulo phase mismatch.
 				const bool pollGravity = !g_graphVarCache.HasCachedGravity() || stateChanged || isZeroG || ((gvFrame & 15u) == 0u);
 				if (pollGravity) {
-					if (g_graphVarCache.ReadFloat(kSlotGravityScale, *holder, vars.gravityScale, fv, gvFrame, stateChanged) && std::isfinite(fv)) {
+					if (g_graphVarCache.ReadFloat(kSlotGravityScale, *holder, vars.gravityScale, fv, gvFrame, stateChanged, 1u) && std::isfinite(fv)) {
 						g_graphVarCache.SetCachedGravityScale(fv);
 					}
 				}
@@ -798,7 +826,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 
 				if (isZeroG || stateChanged || g_graphVarCache.CachedSyncGravity() == 1 || ((gvFrame & 7u) == 0u)) {
-					if (g_graphVarCache.ReadInt(kSlotSyncGravity, *holder, vars.syncGravity, iv, gvFrame, stateChanged)) {
+					if (g_graphVarCache.ReadInt(kSlotSyncGravity, *holder, vars.syncGravity, iv, gvFrame, stateChanged, 1u)) {
 						g_graphVarCache.SetCachedSyncGravity(iv);
 					}
 				}
@@ -807,7 +835,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 
 				if (isSwimming || stateChanged || g_graphVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
-					if (g_graphVarCache.ReadInt(kSlotSyncSwimState, *holder, vars.syncSwimState, iv, gvFrame, stateChanged)) {
+					if (g_graphVarCache.ReadInt(kSlotSyncSwimState, *holder, vars.syncSwimState, iv, gvFrame, stateChanged, 1u)) {
 						g_graphVarCache.SetCachedSyncSwim(iv);
 					}
 				}
@@ -1046,35 +1074,43 @@ namespace OSF::Locomotion::Telemetry
 			{
 				OSF_PERF_SCOPE(PerfStage::kComposeCharacterBus);
 				OSFLocomotionBlackboardV1 bb{};
-				populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
-				bb.capsuleVel[0] = mmStatus.smoothedVelX;
-				bb.capsuleVel[1] = mmStatus.smoothedVelY;
-				bb.capsuleVel[2] = mmStatus.verticalVelZ;
-				bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
-				bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
-				bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
-				bb.groundDistanceM = mmStatus.groundDistanceM;
-				bb.playRate = mmStatus.playRate;
-				bb.localTimeSec = mmStatus.localTimeSec;
-				bb.clipIndex = mmStatus.clipIndex;
-				bb.locomotionActive = mmStatus.active ? 1u : 0u;
-				bb.bankMode = mmStatus.bankMode;
-				bb.airbornePhase = mmStatus.airbornePhase;
-				bb.gait = mmStatus.gait;
-				if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
-				bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
-				bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
-				bb.groundNormal[0] = mmStatus.groundNormal[0];
-				bb.groundNormal[1] = mmStatus.groundNormal[1];
-				bb.groundNormal[2] = mmStatus.groundNormal[2];
-				bb.slopeGrade = mmStatus.slopeGrade;
-				const bool boostPackNow = driverLoaded
-					? mmStatus.boostPackActive
-					: (hasSyncJumpState && syncJumpState == 3);
-				if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
-				if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
-				if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
-				bus.PublishBlackboard(bb);
+				if (mmStatus.duplicatePass && bus.Core().CopyBlackboard(&bb)) {
+					// Duplicate pass caught by sub-2ms timestamp guard: keep the already-published
+					// blackboard intact (preserving velocity, gravity, and one-shot landing events).
+				} else {
+					populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
+					bb.capsuleVel[0] = mmStatus.smoothedVelX;
+					bb.capsuleVel[1] = mmStatus.smoothedVelY;
+					bb.capsuleVel[2] = mmStatus.verticalVelZ;
+					bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
+					bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
+					bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
+					bb.groundDistanceM = mmStatus.groundDistanceM;
+					bb.playRate = mmStatus.playRate;
+					bb.localTimeSec = mmStatus.localTimeSec;
+					bb.clipIndex = mmStatus.clipIndex;
+					bb.locomotionActive = mmStatus.active ? 1u : 0u;
+					bb.bankMode = mmStatus.bankMode;
+					bb.airbornePhase = mmStatus.airbornePhase;
+					bb.gait = mmStatus.gait;
+					if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
+					bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
+					bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
+					bb.groundNormal[0] = mmStatus.groundNormal[0];
+					bb.groundNormal[1] = mmStatus.groundNormal[1];
+					bb.groundNormal[2] = mmStatus.groundNormal[2];
+					bb.slopeGrade = mmStatus.slopeGrade;
+					const bool boostPackNow = driverLoaded
+						? mmStatus.boostPackActive
+						: (hasSyncJumpState && syncJumpState == 3);
+					if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
+					if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
+					if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
+					if (bus.Core().PublishBlackboardForFrame(bb, hasEngineFrameStamp, mmStatus.duplicatePass) && hasEngineFrameStamp) {
+						g_lastSimEngineFrameStamp.store(engineFrameStamp, std::memory_order_relaxed);
+						g_hasLastSimEngineFrameStamp.store(true, std::memory_order_release);
+					}
+				}
 				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb, actorRootPtr);
 				if (driverLoaded && !mmStatus.active &&
 				    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u &&
@@ -1304,6 +1340,10 @@ namespace OSF::Locomotion::Telemetry
 		if (HookInstalled()) {
 			return true;
 		}
+		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			REX::WARN("[Telemetry] Raw 1.16.244.0 layout unsupported — refusing BGSModelNode::Update hook");
+			return false;
+		}
 		if (!IsPrimaryVtable(kBGSModelNodeVtbl)) {
 			REX::ERROR("[Telemetry] AddressLib ID {} is not BGSModelNode primary vtable — refusing hook",
 				kBGSModelNodeVtbl.id());
@@ -1383,6 +1423,8 @@ namespace OSF::Locomotion::Telemetry
 		g_cachedPlayerOwnerHandle.store(0u, std::memory_order_relaxed);
 		g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
 		g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
+		g_hasLastSimEngineFrameStamp.store(false, std::memory_order_release);
+		g_lastSimEngineFrameStamp.store(0u, std::memory_order_relaxed);
 		g_graphVarCache.Reset();
 		std::scoped_lock l{ g_spacesuitProbe.lock };
 		g_spacesuitProbe.fastValid.store(false, std::memory_order_release);

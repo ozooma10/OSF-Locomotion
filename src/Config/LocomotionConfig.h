@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -288,9 +289,44 @@ namespace OSF::Locomotion::Config
 		}
 	}
 
+	// Sparse set of explicit `[Tuning]` overrides parsed from `OSF Locomotion.ini`.
+	// Stored separately in RuntimeConfig so preset switches (OSF Settings boot sync or live F8/UI
+	// preset changes) compose cleanly (`Preset -> INI [Tuning] overrides -> live OSF Settings`)
+	// instead of silently discarding user INI tuning.
+	struct TuningOverrides
+	{
+		std::optional<float> yawSmoothHalfLifeSec;
+		std::optional<float> jogTurnRateRadS;
+		std::optional<float> sprintTurnRateRadS;
+		std::optional<float> lateralFrictionRate;
+		std::optional<float> accelRate;
+		std::optional<float> blendScale;
+		std::optional<float> armCarriageDeg;
+		std::optional<float> leanHalfLifeSec;
+		std::optional<float> slopePostureScale;
+		std::optional<float> pelvisDynamicsScale;
+
+		void ApplyTo(FeelProfile& a_prof) const noexcept
+		{
+			if (yawSmoothHalfLifeSec) a_prof.mover.yawSmoothHalfLifeSec = *yawSmoothHalfLifeSec;
+			if (jogTurnRateRadS)      a_prof.mover.jogTurnRateRadS = *jogTurnRateRadS;
+			if (sprintTurnRateRadS)   a_prof.mover.sprintTurnRateRadS = *sprintTurnRateRadS;
+			if (lateralFrictionRate)  a_prof.mover.lateralFrictionRate = *lateralFrictionRate;
+			if (accelRate)            a_prof.mover.accelRate = *accelRate;
+			if (blendScale)           a_prof.blendScale = *blendScale;
+			if (armCarriageDeg)       a_prof.armCarriageDeg = *armCarriageDeg;
+			if (leanHalfLifeSec)      a_prof.leanAndLook.leanHalfLifeSec = *leanHalfLifeSec;
+			if (slopePostureScale)    a_prof.bodyDynamics.slopePostureScale = *slopePostureScale;
+			if (pelvisDynamicsScale)  a_prof.pelvisDynamicsScale = *pelvisDynamicsScale;
+		}
+	};
+
 	// Parses an INI string or file into a FeelProfile. Starts from `Responsive` (or `Preset = ...`)
-	// and applies any explicit `[Tuning]` overrides on top.
-	inline bool ParseIniText(const std::string& a_text, FeelProfile& a_outProfile)
+	// and applies any explicit `[Tuning]` overrides on top (optionally outputting the parsed overrides).
+	inline bool ParseIniText(
+		const std::string& a_text,
+		FeelProfile&       a_outProfile,
+		TuningOverrides*   a_outTuningOverrides = nullptr)
 	{
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
 		FeelPreset preset = FeelPreset::kResponsive;
@@ -414,41 +450,52 @@ namespace OSF::Locomotion::Config
 		prof.markerVk = markerVk;
 		prof.presetToggleVk = toggleVk;
 
+		TuningOverrides tuningOverrides{};
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
 			float f = 0.0f;
 			if (!detail::ParseFloat(a_v, f)) return;
 
 			if (a_k == "turnsmoothhalflifesec") {
-				prof.mover.yawSmoothHalfLifeSec = std::clamp(f, 0.0f, 0.15f);
+				tuningOverrides.yawSmoothHalfLifeSec = std::clamp(f, 0.0f, 0.15f);
 			} else if (a_k == "jogturnratedegs") {
-				prof.mover.jogTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
+				tuningOverrides.jogTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
 			} else if (a_k == "sprintturnratedegs") {
-				prof.mover.sprintTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
+				tuningOverrides.sprintTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
 			} else if (a_k == "lateralfriction") {
-				prof.mover.lateralFrictionRate = std::clamp(f, 3.0f, 18.0f);
+				tuningOverrides.lateralFrictionRate = std::clamp(f, 3.0f, 18.0f);
 			} else if (a_k == "accelrate") {
-				prof.mover.accelRate = std::clamp(f, 2.0f, 14.0f);
+				tuningOverrides.accelRate = std::clamp(f, 2.0f, 14.0f);
 			} else if (a_k == "blenddurationscale") {
-				prof.blendScale = std::clamp(f, 0.60f, 1.80f);
+				tuningOverrides.blendScale = std::clamp(f, 0.60f, 1.80f);
 			} else if (a_k == "armcarriagedeg") {
-				prof.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
+				tuningOverrides.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 			} else if (a_k == "leanhalflifesec") {
-				prof.leanAndLook.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
+				tuningOverrides.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
 			} else if (a_k == "slopeposturescale") {
-				prof.bodyDynamics.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
+				tuningOverrides.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
 			} else if (a_k == "pelvisdynamicsscale") {
-				prof.pelvisDynamicsScale = std::clamp(f, 0.0f, 2.0f);
+				tuningOverrides.pelvisDynamicsScale = std::clamp(f, 0.0f, 2.0f);
 			}
 		});
+		tuningOverrides.ApplyTo(prof);
+		if (a_outTuningOverrides) {
+			*a_outTuningOverrides = tuningOverrides;
+		}
 
 		prof.SyncTrajectoryFromMover();
 		a_outProfile = prof;
 		return true;
 	}
 
-	inline bool LoadFromFile(const std::filesystem::path& a_path, FeelProfile& a_outProfile)
+	inline bool LoadFromFile(
+		const std::filesystem::path& a_path,
+		FeelProfile&                 a_outProfile,
+		TuningOverrides*             a_outTuningOverrides = nullptr)
 	{
+		if (a_outTuningOverrides) {
+			*a_outTuningOverrides = {};
+		}
 		std::ifstream in(a_path);
 		if (!in) {
 			a_outProfile = FeelProfile::MakePreset(FeelPreset::kResponsive);
@@ -456,7 +503,7 @@ namespace OSF::Locomotion::Config
 		}
 		std::ostringstream oss;
 		oss << in.rdbuf();
-		return ParseIniText(oss.str(), a_outProfile);
+		return ParseIniText(oss.str(), a_outProfile, a_outTuningOverrides);
 	}
 
 	// Thread-safe runtime holder shared by DirectionalController, LocomotionDriver, and InputObserver.
@@ -472,15 +519,40 @@ namespace OSF::Locomotion::Config
 		bool LoadIni(const std::filesystem::path& a_path)
 		{
 			FeelProfile loaded{};
-			const bool found = LoadFromFile(a_path, loaded);
+			TuningOverrides overrides{};
+			const bool found = LoadFromFile(a_path, loaded, &overrides);
 			std::scoped_lock l{ _lock };
 			_profile = loaded;
+			_iniTuningOverrides = overrides;
 			_baseLocomotionToggleVk = loaded.locomotionToggleVk;
 			_baseRecordToggleVk = loaded.recordToggleVk;
 			_baseMarkerVk = loaded.markerVk;
 			_baseToggleVk = loaded.presetToggleVk;
 			_version.fetch_add(1u, std::memory_order_release);
 			return found;
+		}
+
+		bool LoadIniText(const std::string& a_text)
+		{
+			FeelProfile loaded{};
+			TuningOverrides overrides{};
+			const bool parsed = ParseIniText(a_text, loaded, &overrides);
+			std::scoped_lock l{ _lock };
+			_profile = loaded;
+			_iniTuningOverrides = overrides;
+			_baseLocomotionToggleVk = loaded.locomotionToggleVk;
+			_baseRecordToggleVk = loaded.recordToggleVk;
+			_baseMarkerVk = loaded.markerVk;
+			_baseToggleVk = loaded.presetToggleVk;
+			_version.fetch_add(1u, std::memory_order_release);
+			return parsed;
+		}
+
+		void ClearIniTuningOverrides()
+		{
+			std::scoped_lock l{ _lock };
+			_iniTuningOverrides = {};
+			ApplyPresetPreservingUserSettingsLocked(_profile.preset);
 		}
 
 		[[nodiscard]] FeelProfile Snapshot() const
@@ -585,6 +657,9 @@ namespace OSF::Locomotion::Config
 			const float keepPelvisDynScale = _profile.pelvisDynamicsScale;
 
 			_profile = FeelProfile::MakePreset(a_preset);
+			// Layer explicit INI [Tuning] overrides on top of the selected preset before restoring
+			// live OSF Settings toggles/sliders, so OSF Settings never silently discards INI tuning.
+			_iniTuningOverrides.ApplyTo(_profile);
 			_profile.enableDirectional = keepDirectional;
 			_profile.enableLoweredWeapon360 = keepLoweredWeapon360;
 			_profile.enableMotionMatching = keepMM;
@@ -606,6 +681,7 @@ namespace OSF::Locomotion::Config
 		mutable std::mutex         _lock;
 		std::atomic<std::uint32_t> _version{ 1u };
 		FeelProfile                _profile;
+		TuningOverrides            _iniTuningOverrides{};
 		std::int32_t               _baseLocomotionToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
 		std::int32_t               _baseRecordToggleVk = FeelProfile::kDefaultRecordToggleVk;
 		std::int32_t               _baseMarkerVk = FeelProfile::kDefaultMarkerVk;

@@ -122,11 +122,15 @@ namespace
 				(dbLoaded && OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks()) ? "INSTALLED" : "UNAVAILABLE");
 			REX::INFO("[Feature] {} {}",
 				OSF::Locomotion::Build::kDevTelemetry ? "Compose/Telemetry Hook" : "Pose Compose Hook",
-				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook() ? "INSTALLED" : "UNAVAILABLE");
+				(g_exactGameVersion && OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook()) ? "INSTALLED" : "UNAVAILABLE");
 			break;
 		}
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
+			if (!g_exactGameVersion) {
+				REX::WARN("[Feature] Input Observer UNAVAILABLE (unsupported Starfield version — hooks disabled)");
+				break;
+			}
 			auto& input = OSF::Locomotion::Input::InputObserver::GetSingleton();
 			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
 			const std::string locoKeyName = FormatVkName(feelInit.locomotionToggleVk);

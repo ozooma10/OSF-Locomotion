@@ -1697,6 +1697,60 @@ namespace
 				runStrafeStop("Snap Walk/ADS", FeelPreset::kSnappy,     0.0f,  1.0f, 1.85f, false, true,  false);
 				runStrafeStop("Snap Sprint F", FeelPreset::kSnappy,     0.0f,  1.0f, 6.00f, true,  false, false);
 				runStrafeStop("Snap Crouch F", FeelPreset::kSnappy,     0.0f,  1.0f, 2.00f, false, false, true);
+
+				// 8. Combat sideways-to-sprint & backward-to-sprint transition eligibility across [1.0, 3.5] m/s:
+				//    Must NEVER hit a zero-eligible-clip gap in [1.45, 1.99] m/s or fall back to standing idle,
+				//    and SIMD vs scalar SearchStrafe must agree 100% identically.
+				{
+					MotionDatabase cdbScalar = cdb;
+					cdbScalar.hasSearchIndex = false;
+					cdbScalar.soaTrajBlocks.clear();
+					const float testSpeeds[] = { 1.00f, 1.44f, 1.45f, 1.60f, 1.75f, 1.99f, 2.00f, 2.50f, 3.50f };
+					for (float latSpd : testSpeeds) {
+						// Sideways strafe -> forward sprint (strafeCut90 when latSpd >= 1.45)
+						TrajectoryPredictor tpSpr;
+						QueryFeatures qSpr{};
+						double tS = 0.0;
+						float pxS = 0.0f;
+						for (int i = 0; i < 12; ++i) {
+							pxS += latSpd * dt;
+							tpSpr.UpdateAndPredictStrafe(tS, pxS, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+								false, false, qSpr, {}, false, true, latSpd, 0.0f, true, latSpd, 0.0f);
+							tS += dt;
+						}
+						// Request forward Sprint while carrying lateral speed `latSpd`
+						pxS += latSpd * dt;
+						tpSpr.UpdateAndPredictStrafe(tS, pxS, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+							/*sprintHeld=*/true, false, qSpr, {}, false, true, 6.35f, 0.0f, true, latSpd, 0.0f);
+
+						std::size_t eligibleCount = 0u;
+						for (const auto& c : cdb.clips) {
+							if (MotionMatcher::IsClipAllowedForStrafe(c, qSpr, false, 0u, &cdb)) {
+								++eligibleCount;
+							}
+						}
+						const auto resSimd = MotionMatcher::SearchStrafe(cdb, qSpr, -1, 0, true);
+						const auto resScalar = MotionMatcher::SearchStrafe(cdbScalar, qSpr, -1, 0, true);
+						const auto& picked = cdb.clips[resSimd.clipIndex];
+						Check(eligibleCount > 0u,
+							"Sideways-to-sprint combat transition always has eligible Sprint clips across 1.45..1.99 m/s");
+						Check(picked.gait == ClipGait::kSprint && picked.gait != ClipGait::kIdle,
+							"Sideways-to-sprint selects a valid Sprint clip (never standing idle)");
+						Check(resSimd.clipIndex == resScalar.clipIndex && resSimd.localFrame == resScalar.localFrame,
+							"Sideways-to-sprint SIMD and scalar SearchStrafe agree identically");
+
+						// Backpedal -> forward sprint (strafeReversal when latSpd >= 1.45)
+						QueryFeatures qRev = qSpr;
+						qRev.strafeCut90 = false;
+						qRev.strafeReversal = (latSpd >= 1.45f);
+						const auto revSimd = MotionMatcher::SearchStrafe(cdb, qRev, -1, 0, true);
+						const auto revScalar = MotionMatcher::SearchStrafe(cdbScalar, qRev, -1, 0, true);
+						Check(cdb.clips[revSimd.clipIndex].gait == ClipGait::kSprint,
+							"Backward-to-sprint transition at 1.45..1.99 m/s selects a valid Sprint clip");
+						Check(revSimd.clipIndex == revScalar.clipIndex && revSimd.localFrame == revScalar.localFrame,
+							"Backward-to-sprint SIMD and scalar SearchStrafe agree identically");
+					}
+				}
 			}
 		}
 

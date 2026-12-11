@@ -716,6 +716,56 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360 && cached.enableContextualGaze,
 			"RuntimeConfig::SnapshotIfChanged observes live 360 movement, LoweredWeapon360, and ContextualGaze switches");
 		rt.SetPreset(FeelPreset::kSmooth);
+
+		// 7. Compositional configuration: explicit INI [Tuning] overrides must survive OSF Settings
+		//    boot SetPreset() and live preset cycling while non-overridden fields follow the active preset.
+		{
+			const std::string tunedIni =
+				"[General]\n"
+				"Preset = Responsive\n"
+				"ArmCarriageDeg = 1.5\n"
+				"[Tuning]\n"
+				"JogTurnRateDegS = 400.0\n"
+				"LateralFriction = 11.5\n"
+				"AccelRate = 7.2\n"
+				"BlendDurationScale = 0.85\n"
+				"TurnSmoothHalfLifeSec = 0.030\n"
+				"LeanHalfLifeSec = 0.110\n"
+				"SlopePostureScale = 0.60\n"
+				"PelvisDynamicsScale = 1.40\n";
+
+			Check(rt.LoadIniText(tunedIni), "RuntimeConfig::LoadIniText parses tuned INI cleanly");
+			// Simulate OSF Settings RefreshSettings({}) applying preset right after INI load:
+			rt.SetPreset(FeelPreset::kResponsive);
+			auto snap = rt.Snapshot();
+			Check(std::abs(snap.mover.jogTurnRateRadS - 400.0f * (kPi / 180.0f)) < 1e-4f &&
+			      std::abs(snap.trajectory.jogTurnRateRadS - snap.mover.jogTurnRateRadS) < 1e-5f &&
+			      std::abs(snap.mover.lateralFrictionRate - 11.5f) < 1e-4f &&
+			      std::abs(snap.mover.accelRate - 7.2f) < 1e-4f &&
+			      std::abs(snap.blendScale - 0.85f) < 1e-4f &&
+			      std::abs(snap.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f &&
+			      std::abs(snap.leanAndLook.leanHalfLifeSec - 0.110f) < 1e-4f &&
+			      std::abs(snap.bodyDynamics.slopePostureScale - 0.60f) < 1e-4f &&
+			      std::abs(snap.pelvisDynamicsScale - 1.40f) < 1e-4f,
+				"OSF Settings startup SetPreset preserves all explicit INI [Tuning] overrides & synced trajectory");
+
+			// Switching preset to Weighted changes non-overridden preset fields (e.g. stopDragRate) while
+			// preserving explicit INI [Tuning] overrides and live OSF Settings slider edits.
+			rt.SetArmCarriageDeg(3.5f);
+			rt.SetPreset(FeelPreset::kSmooth);
+			snap = rt.Snapshot();
+			const auto baseSmooth = FeelProfile::MakePreset(FeelPreset::kSmooth);
+			Check(snap.preset == FeelPreset::kSmooth &&
+			      std::abs(snap.mover.stopDragRate - baseSmooth.mover.stopDragRate) < 1e-4f &&
+			      std::abs(snap.mover.jogTurnRateRadS - 400.0f * (kPi / 180.0f)) < 1e-4f &&
+			      std::abs(snap.blendScale - 0.85f) < 1e-4f &&
+			      std::abs(snap.armCarriageDeg - 3.5f) < 1e-4f,
+				"Preset switch updates non-overridden preset fields while preserving INI [Tuning] and live ArmCarriage");
+
+			rt.ClearIniTuningOverrides();
+			rt.SetArmCarriageDeg(0.0f);
+			rt.SetPreset(FeelPreset::kResponsive);
+		}
 	}
 
 	void TestSmoothMoverLandHoldAndLowSpeedSlipGuard()

@@ -256,6 +256,17 @@ namespace OSF::Locomotion::API
 			entry.handle = handle;
 			entry.ownerTag = SanitizeTag(a_ownerTag);
 			ApplyDriveFields(entry, *a_drive, a_nowNs, ++_driveUpdateSeq);
+			// Track whether another active drive outranks this entry (or vice versa) so a losing
+			// drive that never actually drove the character can never seed exit velocity.
+			bool outranked = false;
+			for (auto& existing : _moveDrives) {
+				if (DriveOutranks(existing, entry)) {
+					outranked = true;
+				} else {
+					existing.superseded = true;
+				}
+			}
+			entry.superseded = outranked;
 			_moveDrives.push_back(std::move(entry));
 			_hasMovementDrives.store(true, std::memory_order_release);
 			_pendingExitVelHas = false;
@@ -273,13 +284,32 @@ namespace OSF::Locomotion::API
 			}
 			std::scoped_lock lock{ _mutex };
 			PurgeExpiredLocked(a_nowNs);
+			MovementDriveEntry* updated = nullptr;
 			for (auto& d : _moveDrives) {
 				if (d.handle == a_handle) {
 					ApplyDriveFields(d, *a_drive, a_nowNs, ++_driveUpdateSeq);
-					return true;
+					updated = &d;
+					break;
 				}
 			}
-			return false;
+			if (!updated) {
+				return false;
+			}
+			bool outranked = false;
+			for (auto& other : _moveDrives) {
+				if (other.handle == updated->handle) {
+					continue;
+				}
+				if (DriveOutranks(other, *updated)) {
+					outranked = true;
+				} else {
+					other.superseded = true;
+				}
+			}
+			if (outranked) {
+				updated->superseded = true;
+			}
+			return true;
 		}
 
 		bool ReleaseMovementDrive(OSFMovementDriveHandle a_handle) noexcept
@@ -297,6 +327,7 @@ namespace OSF::Locomotion::API
 			_moveDrives.erase(it);
 			_hasMovementDrives.store(!_moveDrives.empty(), std::memory_order_release);
 			if (_moveDrives.empty() &&
+			    !released.superseded &&
 			    (released.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
 			    (released.flags & kOSFMoveDrive_OverrideXY) != 0u) {
 				_pendingExitVelHas = true;
@@ -317,13 +348,15 @@ namespace OSF::Locomotion::API
 			if (_moveDrives.empty()) {
 				return {};
 			}
-			const MovementDriveEntry* best = &_moveDrives[0];
+			MovementDriveEntry* best = &_moveDrives[0];
 			for (std::size_t i = 1u; i < _moveDrives.size(); ++i) {
-				const auto& cur = _moveDrives[i];
-				if (cur.priority > best->priority ||
-				    (cur.priority == best->priority && cur.updateSeq > best->updateSeq)) {
+				auto& cur = _moveDrives[i];
+				if (DriveOutranks(cur, *best)) {
 					best = &cur;
 				}
+			}
+			for (auto& d : _moveDrives) {
+				d.superseded = (d.handle != best->handle);
 			}
 			ActiveMovementDriveSnapshot out{};
 			out.active = true;
@@ -416,6 +449,34 @@ namespace OSF::Locomotion::API
 			_blackboard = a_bb;
 			_blackboard.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
 			_hasBlackboard = true;
+			if ((a_bb.extFlags & kOSFBBExt_Paused) != 0u) {
+				_hasPublishedFrameStamp = false;
+			}
+		}
+
+		// Publishes a simulated frame's blackboard while rejecting same-frame duplicate compose passes
+		// so shadow/reflection passes never overwrite velocity, gravity, or one-shot landing flags.
+		bool PublishBlackboardForFrame(
+			const OSFLocomotionBlackboardV1& a_bb,
+			bool                             a_hasFrameStamp,
+			bool                             a_isDuplicatePass) noexcept
+		{
+			std::scoped_lock lock{ _mutex };
+			if (a_isDuplicatePass) {
+				return false;
+			}
+			if (a_hasFrameStamp && _hasBlackboard && _hasPublishedFrameStamp &&
+			    a_bb.engineFrameStamp == _lastPublishedFrameStamp) {
+				return false;
+			}
+			_blackboard = a_bb;
+			_blackboard.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+			_hasBlackboard = true;
+			if (a_hasFrameStamp) {
+				_lastPublishedFrameStamp = a_bb.engineFrameStamp;
+				_hasPublishedFrameStamp = true;
+			}
+			return true;
 		}
 
 		[[nodiscard]] bool CopyBlackboard(OSFLocomotionBlackboardV1* a_out) const noexcept
@@ -633,6 +694,8 @@ namespace OSF::Locomotion::API
 			_teleportCarryVelConsumed = true;
 			_hasTeleportCarry.store(false, std::memory_order_release);
 			_hasBlackboard = false;
+			_hasPublishedFrameStamp = false;
+			_lastPublishedFrameStamp = 0u;
 			std::memset(&_blackboard, 0, sizeof(_blackboard));
 		}
 
@@ -667,6 +730,8 @@ namespace OSF::Locomotion::API
 			_teleportCarryVelY = 0.0f;
 			_teleportCarryVelConsumed = true;
 			_hasBlackboard = false;
+			_hasPublishedFrameStamp = false;
+			_lastPublishedFrameStamp = 0u;
 			std::memset(&_blackboard, 0, sizeof(_blackboard));
 		}
 
@@ -691,8 +756,17 @@ namespace OSF::Locomotion::API
 			float                  targetHeadingRad = 0.0f;
 			float                  maxYawRateRadS = kDefaultMaxYawRateRadS;
 			float                  yawRateRadS = 0.0f;
+			bool                   superseded = false;
 			std::string            ownerTag;
 		};
+
+		[[nodiscard]] static bool DriveOutranks(
+			const MovementDriveEntry& a_lhs,
+			const MovementDriveEntry& a_rhs) noexcept
+		{
+			return a_lhs.priority > a_rhs.priority ||
+			       (a_lhs.priority == a_rhs.priority && a_lhs.updateSeq > a_rhs.updateSeq);
+		}
 
 		static constexpr std::uint32_t StageBitFor(std::uint32_t a_stage) noexcept
 		{
@@ -787,19 +861,19 @@ namespace OSF::Locomotion::API
 				}
 			}
 			if (!_moveDrives.empty()) {
-				bool hadSeedCandidate = false;
-				MovementDriveEntry bestExpiredSeed{};
+				bool hadExpired = false;
+				MovementDriveEntry winningExpired{};
 				const std::size_t before = _moveDrives.size();
 				_moveDrives.erase(
 					std::remove_if(_moveDrives.begin(), _moveDrives.end(),
 						[&](const MovementDriveEntry& d) {
 							if (d.expiresAtNs != 0ull && a_nowNs >= d.expiresAtNs) {
-								if ((d.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
-								    (d.flags & kOSFMoveDrive_OverrideXY) != 0u &&
-								    (!hadSeedCandidate || d.priority > bestExpiredSeed.priority ||
-								     (d.priority == bestExpiredSeed.priority && d.updateSeq > bestExpiredSeed.updateSeq))) {
-									hadSeedCandidate = true;
-									bestExpiredSeed = d;
+								// Always select the highest-priority expired drive overall (ignoring
+								// SeedExitVelocity) so a losing request can never inherit exit momentum
+								// when a higher-priority non-seeding drive expires alongside it.
+								if (!hadExpired || DriveOutranks(d, winningExpired)) {
+									hadExpired = true;
+									winningExpired = d;
 								}
 								return true;
 							}
@@ -808,10 +882,12 @@ namespace OSF::Locomotion::API
 					_moveDrives.end());
 				if (_moveDrives.size() != before) {
 					_hasMovementDrives.store(!_moveDrives.empty(), std::memory_order_release);
-					if (_moveDrives.empty() && hadSeedCandidate) {
+					if (_moveDrives.empty() && hadExpired && !winningExpired.superseded &&
+					    (winningExpired.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
+					    (winningExpired.flags & kOSFMoveDrive_OverrideXY) != 0u) {
 						_pendingExitVelHas = true;
-						_pendingExitVelX = bestExpiredSeed.velWorld[0];
-						_pendingExitVelY = bestExpiredSeed.velWorld[1];
+						_pendingExitVelX = winningExpired.velWorld[0];
+						_pendingExitVelY = winningExpired.velWorld[1];
 						_hasPendingExitVel.store(true, std::memory_order_release);
 					}
 				}
@@ -894,5 +970,7 @@ namespace OSF::Locomotion::API
 
 		OSFLocomotionBlackboardV1                 _blackboard{};
 		bool                                      _hasBlackboard = false;
+		bool                                      _hasPublishedFrameStamp = false;
+		std::uint32_t                             _lastPublishedFrameStamp = 0u;
 	};
 }

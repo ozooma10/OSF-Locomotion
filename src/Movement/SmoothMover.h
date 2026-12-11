@@ -391,7 +391,7 @@ namespace OSF::Locomotion::Movement
 			const bool movementLocked = (a_targetSpeedOverrideMps >= 0.0f && a_targetSpeedOverrideMps <= 0.01f) ||
 			                            (effScale <= 0.01f);
 
-			if (inputMag <= 0.08f || movementLocked) {
+			if (!HasActiveMoveInput(inputMag) || movementLocked) {
 				// Smooth release-to-stop braking (root-motion-coupled 1:1 to Stop_F when active,
 				// falling back to viscous + linear kinetic friction during the debounce window).
 				_inReversalPivot = false;
@@ -863,7 +863,7 @@ namespace OSF::Locomotion::Movement
 				: 0.0f;
 			const bool landHoldActive = (a_rm.mode == RootMotionMode::kLandHold);
 
-			if (inputMag <= 0.08f || clampedTarget <= 0.05f || landHoldActive) {
+			if (!HasActiveMoveInput(inputMag) || clampedTarget <= 0.05f || landHoldActive) {
 				if (speedBefore > a_cfg.stopSnapSpeedMps) {
 					float newSpeed = 0.0f;
 					if (landHoldActive) {

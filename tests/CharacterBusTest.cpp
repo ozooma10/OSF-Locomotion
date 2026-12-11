@@ -4,6 +4,7 @@
 #include "Animation/AirborneController.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
+#include "Telemetry/GraphVarCache.h"
 
 #include <array>
 #include <cmath>
@@ -551,6 +552,179 @@ namespace
 		badOut.structSize = 16u;
 		EXPECT(!bus.CopyBlackboard(&badOut));
 	}
+
+	void TestDuplicateComposeAndLosingDriveAndGraphVarRetries()
+	{
+		// 1. Duplicate same-frame compose pass must NEVER overwrite Character Bus velocity/gravity/landing state.
+		{
+			API::CharacterBusCore bus;
+			OSFLocomotionBlackboardV1 realBb{};
+			realBb.engineFrameStamp = 4200u;
+			realBb.capsuleVel[0] = 2.4f;
+			realBb.capsuleVel[1] = 3.9f;
+			realBb.capsuleVel[2] = -6.5f;
+			realBb.horizontalSpeedMps = 4.58f;
+			realBb.gravityScaleG = 0.38f;
+			realBb.landingImpactSpeedMps = 7.4f;
+			realBb.gait = kOSFGait_Run;
+			realBb.extFlags2 = kOSFBBExt2_JustTouchedDown | kOSFBBExt2_HeavyLanding;
+			EXPECT(bus.PublishBlackboardForFrame(realBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+
+			// Same-frame shadow/reflection pass with zeroed defaults must be rejected.
+			OSFLocomotionBlackboardV1 dupBb{};
+			dupBb.engineFrameStamp = 4200u;
+			dupBb.gravityScaleG = 1.0f;
+			EXPECT(!bus.PublishBlackboardForFrame(dupBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			// Sub-2ms duplicate pass without engineFrameStamp must also be rejected.
+			EXPECT(!bus.PublishBlackboardForFrame(dupBb, /*a_hasFrameStamp=*/false, /*a_isDuplicatePass=*/true));
+
+			OSFLocomotionBlackboardV1 readBack{};
+			readBack.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+			EXPECT(bus.CopyBlackboard(&readBack));
+			EXPECT(std::abs(readBack.capsuleVel[0] - 2.4f) < 1e-4f);
+			EXPECT(std::abs(readBack.capsuleVel[1] - 3.9f) < 1e-4f);
+			EXPECT(std::abs(readBack.gravityScaleG - 0.38f) < 1e-4f);
+			EXPECT(std::abs(readBack.landingImpactSpeedMps - 7.4f) < 1e-4f);
+			EXPECT((readBack.extFlags2 & kOSFBBExt2_JustTouchedDown) != 0u);
+			EXPECT((readBack.extFlags2 & kOSFBBExt2_HeavyLanding) != 0u);
+			EXPECT(readBack.gait == kOSFGait_Run);
+
+			// Next real frame advances cleanly.
+			OSFLocomotionBlackboardV1 nextBb{};
+			nextBb.engineFrameStamp = 4201u;
+			nextBb.horizontalSpeedMps = 1.5f;
+			nextBb.gravityScaleG = 0.38f;
+			EXPECT(bus.PublishBlackboardForFrame(nextBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			EXPECT(bus.CopyBlackboard(&readBack));
+			EXPECT(readBack.engineFrameStamp == 4201u);
+			EXPECT(std::abs(readBack.horizontalSpeedMps - 1.5f) < 1e-4f);
+
+			// Paused pass clears frame-stamp dedup so unpausing on the same stamp still publishes fresh.
+			OSFLocomotionBlackboardV1 pauseBb = readBack;
+			pauseBb.extFlags |= kOSFBBExt_Paused;
+			bus.PublishBlackboard(pauseBb);
+			OSFLocomotionBlackboardV1 unpauseBb = nextBb;
+			unpauseBb.horizontalSpeedMps = 2.8f;
+			EXPECT(bus.PublishBlackboardForFrame(unpauseBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			EXPECT(bus.CopyBlackboard(&readBack));
+			EXPECT(std::abs(readBack.horizontalSpeedMps - 2.8f) < 1e-4f);
+		}
+
+		// 2. External movement drives must NEVER inherit exit velocity from a losing/superseded request.
+		{
+			API::CharacterBusCore bus;
+			const std::uint64_t t0 = MsToNs(200'000);
+
+			// Case A: high-priority non-seeding drive + low-priority seeding drive expire together.
+			OSFMovementDriveV1 lowSeed{};
+			lowSeed.structSize = sizeof(OSFMovementDriveV1);
+			lowSeed.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_SeedExitVelocity;
+			lowSeed.priority = 50;
+			lowSeed.ttlMs = 100u;
+			lowSeed.velWorld[0] = 0.0f;
+			lowSeed.velWorld[1] = 9.5f;
+
+			OSFMovementDriveV1 highNoSeed{};
+			highNoSeed.structSize = sizeof(OSFMovementDriveV1);
+			highNoSeed.flags = kOSFMoveDrive_OverrideXY;  // intentionally no SeedExitVelocity
+			highNoSeed.priority = 100;
+			highNoSeed.ttlMs = 100u;
+			highNoSeed.velWorld[0] = 0.0f;
+			highNoSeed.velWorld[1] = 0.0f;
+
+			const auto hLowA = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0);
+			const auto hHighA = bus.SubmitMovementDrive("Mod.High", &highNoSeed, t0);
+			EXPECT(hLowA != OSF_LOCOMOTION_INVALID_HANDLE && hHighA != OSF_LOCOMOTION_INVALID_HANDLE);
+			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(16)).priority == 100);
+			// Both expire together -> winning high-priority drive had NO SeedExitVelocity -> must NOT seed 9.5 m/s!
+			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(150)).active);
+			EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+
+			// Case B: high-priority drive released, then low-priority drive released before driving a single tick.
+			const auto hLowB = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0 + MsToNs(200));
+			const auto hHighB = bus.SubmitMovementDrive("Mod.High", &highNoSeed, t0 + MsToNs(200));
+			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(216)).priority == 100);
+			EXPECT(bus.ReleaseMovementDrive(hHighB));
+			EXPECT(bus.ReleaseMovementDrive(hLowB));
+			EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+
+			// Case C: both have SeedExitVelocity and expire together -> winning high-priority velocity seeds, not loser.
+			OSFMovementDriveV1 highSeed = highNoSeed;
+			highSeed.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_SeedExitVelocity;
+			highSeed.velWorld[0] = 4.2f;
+			highSeed.velWorld[1] = 1.1f;
+			const auto hLowC = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0 + MsToNs(400));
+			const auto hHighC = bus.SubmitMovementDrive("Mod.High", &highSeed, t0 + MsToNs(400));
+			EXPECT(hLowC != OSF_LOCOMOTION_INVALID_HANDLE && hHighC != OSF_LOCOMOTION_INVALID_HANDLE);
+			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(416)).priority == 100);
+			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(550)).active);
+			const auto exitC = bus.ConsumePendingExitVelocity();
+			EXPECT(exitC.hasVelocity);
+			EXPECT(std::abs(exitC.velX - 4.2f) < 1e-4f && std::abs(exitC.velY - 1.1f) < 1e-4f);
+		}
+
+		// 3. GraphVarCache sparse/throttled polling must never phase-lock permanently on kAbsent slots.
+		{
+			struct FakeGraphHolder
+			{
+				bool         present = false;
+				float        gravity = 0.16f;
+				std::int32_t syncGravity = 1;
+				std::int32_t syncSwim = 2;
+
+				bool GetGraphVariableImplBool(int, bool&) const noexcept { return false; }
+				bool GetGraphVariableImplFloat(int a_id, float& a_out) const noexcept
+				{
+					if (!present || a_id != 6) return false;
+					a_out = gravity;
+					return true;
+				}
+				bool GetGraphVariableImplInt(int a_id, std::int32_t& a_out) const noexcept
+				{
+					if (!present) return false;
+					if (a_id == 9) { a_out = syncGravity; return true; }
+					if (a_id == 11) { a_out = syncSwim; return true; }
+					return false;
+				}
+			};
+
+			// Test with TelemetryObserver's exact slot indices (6, 9, 11) and exact outer poll modulos
+			// (gvFrame % 16 == 0, gvFrame % 8 == 0, gvFrame % 8 == 1) EVEN when absentPeriod == 16!
+			Telemetry::GraphVarCache<16> cache;
+			FakeGraphHolder holder{};
+			bool recoveredGravity = false;
+			bool recoveredSyncGrav = false;
+			bool recoveredSyncSwim = false;
+
+			for (int step = 0; step < 96; ++step) {
+				const std::uint32_t f = cache.NextFrame();
+				if (step == 16) {
+					holder.present = true;
+				}
+				if ((f & 15u) == 0u) {
+					float fv = 0.0f;
+					if (cache.ReadFloat(6u, holder, 6, fv, f, /*a_forceProbe=*/false, 16u) && std::abs(fv - 0.16f) < 1e-4f) {
+						recoveredGravity = true;
+					}
+				}
+				if ((f & 7u) == 0u) {
+					std::int32_t iv = 0;
+					if (cache.ReadInt(9u, holder, 9, iv, f, /*a_forceProbe=*/false, 16u) && iv == 1) {
+						recoveredSyncGrav = true;
+					}
+				}
+				if ((f & 7u) == 1u) {
+					std::int32_t iv = 0;
+					if (cache.ReadInt(11u, holder, 11, iv, f, /*a_forceProbe=*/false, 16u) && iv == 2) {
+						recoveredSyncSwim = true;
+					}
+				}
+			}
+			EXPECT(recoveredGravity);
+			EXPECT(recoveredSyncGrav);
+			EXPECT(recoveredSyncSwim);
+		}
+	}
 }
 
 int main()
@@ -563,6 +737,7 @@ int main()
 	TestGraphEventListeners();
 	TestAirborneAerialCompatYields();
 	TestV11MantleTakeoverAndBlackboardCompat();
+	TestDuplicateComposeAndLosingDriveAndGraphVarRetries();
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CharacterBusTest FAILED (%d failure(s))\n", g_failures);
