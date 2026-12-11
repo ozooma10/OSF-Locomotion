@@ -179,10 +179,13 @@ task("release")
             return false
         end
 
-        local function stage_tree(root)
-            os.tryrm(path.join(root, "SFSE", "Plugins", "OSF Locomotion.pdb"))
-            os.tryrm(path.join(root, "SFSE", "Plugins", "OSF", "Locomotion", "gasp_holstered", "holstered.mmdb.json"))
-            os.tryrm(path.join(root, "SFSE", "Plugins", "OSF", "Locomotion", "gasp_combat", "combat.mmdb.json"))
+        local function normalize_rel(p)
+            return p:gsub("\\", "/"):lower()
+        end
+
+        local function stage_tree(root, preserve_mo2_meta)
+            os.mkdir(root)
+            local allowlist = {}
 
             local single_files = {
                 { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
@@ -192,9 +195,13 @@ task("release")
                 { "assets/gasp_holstered/holstered_leans.mmlp", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_leans.mmlp" },
                 { "assets/gasp_holstered/holstered_aimoffset.mmao", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_aimoffset.mmao" },
                 { "assets/gasp_combat/combat.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/combat.mmdb" },
+                { "LICENSE", "LICENSE" },
+                { "EXCEPTIONS", "EXCEPTIONS" },
+                { "README.md", "README.md" },
             }
             for _, entry in ipairs(single_files) do
                 copy_if_changed(entry[1], path.join(root, entry[2]))
+                allowlist[normalize_rel(entry[2])] = true
             end
 
             local clip_dirs = {
@@ -209,12 +216,25 @@ task("release")
                 local dstdir = path.join(root, entry[2])
                 os.mkdir(dstdir)
                 for _, f in ipairs(files) do
-                    copy_if_changed(f, path.join(dstdir, path.filename(f)))
+                    local rel = entry[2] .. "/" .. path.filename(f)
+                    copy_if_changed(f, path.join(root, rel))
+                    allowlist[normalize_rel(rel)] = true
+                end
+            end
+
+            -- Prune any stale or non-allowlisted files (e.g. .pdb, .mmdb.json, removed clips)
+            local olddir = os.cd(root)
+            local existing_files = os.files("**")
+            os.cd(olddir)
+            for _, rel in ipairs(existing_files) do
+                local norm = normalize_rel(rel)
+                if not allowlist[norm] and not (preserve_mo2_meta and norm == "meta.ini") then
+                    os.tryrm(path.join(root, rel))
                 end
             end
         end
 
-        stage_tree(distdir)
+        stage_tree(distdir, false)
         cprint("${color.success}[release] Staged clean distribution tree -> %s", path.absolute(distdir))
 
         local pdbsrc = reltarget:symbolfile()
@@ -230,7 +250,7 @@ task("release")
                 raise("XSE_SF_MODS_PATH is not set; cannot --deploy to MO2.")
             end
             local mo2rel = path.join(modspath, "OSF Locomotion Release")
-            stage_tree(mo2rel)
+            stage_tree(mo2rel, true)
             cprint("${color.success}[release] Deployed clean release mod -> %s", mo2rel)
         end
 

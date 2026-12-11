@@ -56,7 +56,7 @@ The plugin loads the retargeted GASP holstered library (`SFSE/Plugins/OSF/Locomo
 
 ## Conventions
 
-- All raw offsets and AddressLib IDs must be verified on **1.16.244.0** and guarded (vtable RTTI check or prologue check) before hooking.
+- All raw offsets and AddressLib IDs must be verified on **1.16.244.0**; install hooks via `REL::THook` / `REL::THookVFT` (or JMP5/JMP6-chaining entry detours) without prologue byte checks or `CALL5`/`JMP5` target-equality checks that break multi-plugin chaining.
 - Never call CommonLibSF's `Actor::IsJumping()` (`REL::ID{0}` on 1.16.244).
 - Never set `kAnimationDriven` on the player.
 - Keep pure math / matching / telemetry analysis headers engine-free under `src/` so `xmake test` covers them without launching the game.
