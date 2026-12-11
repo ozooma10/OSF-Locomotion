@@ -25,6 +25,9 @@ namespace OSF::Locomotion::Movement
 		bool InstallHooks();
 
 		void SetEnabled(bool a_enabled) noexcept;
+		// Disables 360° directional & combat movement helpers when the active 3P player skeleton
+		// lacks core locomotion bones, ensuring full fail-to-vanilla parity without altering user toggles.
+		void SetRigCompatible(bool a_compatible) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsActive() const noexcept;
 		[[nodiscard]] bool IsLoweredWeapon360Active() const noexcept;

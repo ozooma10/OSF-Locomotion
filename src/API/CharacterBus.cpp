@@ -57,7 +57,7 @@ namespace OSF::Locomotion::API
 			const auto handle = CharacterBus::GetSingleton().Core().AcquireLease(
 				a_ownerTag, a_flags, a_ttlMs, a_options, CharacterBus::NowSteadyNs());
 			if (handle != OSF_LOCOMOTION_INVALID_HANDLE) {
-				REX::INFO("[Bus] Lease #{} acquired by '{}' (flags={:#x}, ttl={}ms, opts={:#x})",
+				REX::DEBUG("[Bus] Lease #{} acquired by '{}' (flags={:#x}, ttl={}ms, opts={:#x})",
 					handle, (a_ownerTag && a_ownerTag[0]) ? a_ownerTag : "anonymous", a_flags, a_ttlMs, a_options);
 			}
 			return handle;
@@ -75,7 +75,7 @@ namespace OSF::Locomotion::API
 		void __cdecl ApiReleaseLease(OSFLocomotionLeaseHandle a_handle)
 		{
 			if (CharacterBus::GetSingleton().Core().ReleaseLease(a_handle)) {
-				REX::INFO("[Bus] Lease #{} released", a_handle);
+				REX::DEBUG("[Bus] Lease #{} released", a_handle);
 			}
 		}
 
@@ -101,7 +101,7 @@ namespace OSF::Locomotion::API
 			const auto handle = CharacterBus::GetSingleton().Core().SubmitMovementDrive(
 				a_ownerTag, a_drive, CharacterBus::NowSteadyNs());
 			if (handle != OSF_LOCOMOTION_INVALID_HANDLE && a_drive) {
-				REX::INFO("[Bus] MovementDrive #{} submitted by '{}' (flags={:#x}, prio={}, ttl={}ms)",
+				REX::DEBUG("[Bus] MovementDrive #{} submitted by '{}' (flags={:#x}, prio={}, ttl={}ms)",
 					handle, (a_ownerTag && a_ownerTag[0]) ? a_ownerTag : "anonymous",
 					a_drive->flags, a_drive->priority, a_drive->ttlMs);
 			}
@@ -119,7 +119,7 @@ namespace OSF::Locomotion::API
 		void __cdecl ApiReleaseMovementDrive(OSFMovementDriveHandle a_handle)
 		{
 			if (CharacterBus::GetSingleton().Core().ReleaseMovementDrive(a_handle)) {
-				REX::INFO("[Bus] MovementDrive #{} released", a_handle);
+				REX::DEBUG("[Bus] MovementDrive #{} released", a_handle);
 			}
 		}
 

@@ -362,6 +362,7 @@ namespace OSF::Locomotion::Animation
 #endif
 		const RE::BGSModelNode* failedRigModel = nullptr;
 		std::uint32_t           failedRigBoneCount = 0;
+		bool                    rigIncompatible = false;
 		bool                    warnedIncompatibleRig = false;
 		Movement::InteractionYieldGuard         interactionGuard;
 		Movement::InteractionYieldGuard::Output curInteractYield{};
@@ -486,7 +487,11 @@ namespace OSF::Locomotion::Animation
 				binding.Invalidate();
 				return false;
 			}
-			if (failedRigModel == a_model && failedRigBoneCount == a_model->rigBoneCount) {
+			if (failedRigModel == a_model && failedRigBoneCount == a_model->rigBoneCount &&
+			    (warnedIncompatibleRig || !a_allowIncompatibleNotice)) {
+				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u) {
+					rigIncompatible = true;
+				}
 				return false;
 			}
 			const auto* rig = a_model->rig;
@@ -638,16 +643,20 @@ namespace OSF::Locomotion::Animation
 				binding.Invalidate();
 				failedRigModel = a_model;
 				failedRigBoneCount = a_model->rigBoneCount;
-				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u && !warnedIncompatibleRig) {
-					warnedIncompatibleRig = true;
-					REX::ERROR("[Locomotion] Incomplete player skeleton (rigBones={}, missing core=[{}]) — reverting to vanilla",
-						a_model->rigBoneCount, missingCore);
-					State::InterOp::QueueHudNotice("OSF Locomotion: Incompatible player skeleton — reverted to vanilla");
+				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u) {
+					rigIncompatible = true;
+					if (!warnedIncompatibleRig) {
+						warnedIncompatibleRig = true;
+						REX::ERROR("[Locomotion] Incomplete player skeleton (rigBones={}, missing core=[{}]) — reverting to vanilla",
+							a_model->rigBoneCount, missingCore);
+						State::InterOp::QueueHudNotice("OSF Locomotion: Incompatible player skeleton — reverted to vanilla");
+					}
 				}
 				return false;
 			}
 			failedRigModel = nullptr;
 			failedRigBoneCount = 0;
+			rigIncompatible = false;
 
 			if (!loggedInitialBind) {
 				loggedInitialBind = true;
@@ -3754,6 +3763,7 @@ namespace OSF::Locomotion::Animation
 		_impl->wasActiveLastFrame = false;
 		_impl->failedRigModel = nullptr;
 		_impl->failedRigBoneCount = 0;
+		_impl->rigIncompatible = false;
 		_impl->interactionGuard.Reset();
 		_impl->curInteractYield = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -3805,6 +3815,7 @@ namespace OSF::Locomotion::Animation
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+				dirCtrl.SetRigCompatible(!_impl->rigIncompatible);
 				dirCtrl.SetSmoothMoverAllowed(false);
 				dirCtrl.SetCombatSmoothMoverAllowed(false);
 				dirCtrl.SetNativeMovementOverride(false);
@@ -3813,6 +3824,7 @@ namespace OSF::Locomotion::Animation
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
+			Movement::DirectionalController::GetSingleton().SetRigCompatible(true);
 
 			float* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
 			if (a_ctx.isPaused) {

@@ -97,7 +97,7 @@ namespace OSF::Locomotion::Movement
 		// bUseScreenSpaceMovement engine paths operate cleanly end-to-end.
 		constexpr REL::ID        kPlayerCharacterVtbl{ 452447 };
 		constexpr std::size_t    kPlayerShouldTurnWithCameraSlot = 382;
-		constexpr REL::ID        kShouldTurnWithCameraId{ 102676 };  // RVA 0x1a338b0
+		// Target: PlayerCharacter::ShouldTurnWithCamera (ID 102676, RVA 0x1a338b0)
 
 		constexpr REL::ID        kFilterMovementDataId{ 102905 };    // RVA 0x1a64700
 		constexpr std::ptrdiff_t kFilterShouldTurnCallOff = 0x334;   // 0x141a64a34
@@ -124,9 +124,8 @@ namespace OSF::Locomotion::Movement
 		// (BSTransformDeltaEvent.deltaPos) by LookHeadingOffset so the capsule moves along camYaw instead
 		// of character heading. Zeroing LookHeadingOffset (and setting LookHeading = WrapPi(head)) while
 		// holstered 360 mode is active keeps Havok root motion aligned with the character's forward heading.
-		constexpr REL::ID        kSetGraphVarFloatId{ 73225 };       // RVA 0xf0a450
-		constexpr std::ptrdiff_t kLookHeadingOffsetCallOff = 0x837;  // 0x141a3d6b7
-		constexpr std::ptrdiff_t kLookHeadingCallOff = 0x85B;        // 0x141a3d6db
+		constexpr std::ptrdiff_t kLookHeadingOffsetCallOff = 0x837;  // 0x141a3d6b7 -> SetGraphVariableFloat (ID 73225)
+		constexpr std::ptrdiff_t kLookHeadingCallOff = 0x85B;        // 0x141a3d6db -> SetGraphVariableFloat (ID 73225)
 		constexpr std::ptrdiff_t kActorGraphHolderOffset = 0x60;
 
 		// ApplyMovement (0x1412b0170, ID 82091) + 0x4A4 -> 0x1412b0614: `call qword ptr [rax + 0xbf0]`.
@@ -143,9 +142,9 @@ namespace OSF::Locomotion::Movement
 		// spot so SmoothMover owns horizontal velocity seamlessly from frame 0 of landing (leaving airborne,
 		// boostpack, mantle, and vertical a_dPos[2] untouched).
 		constexpr REL::ID        kApplyMovementId{ 82091 };          // RVA 0x12b0170
-		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (FF 90 F0 0B 00 00)
-		constexpr REL::ID        kCommitMovementDeltaId{ 82089 };    // RVA 0x12afaf0
-		constexpr std::ptrdiff_t kApplyMoveCommitCallOff = 0x899;    // 0x1412b0a09 (E8 E2 F0 FF FF)
+		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (6-byte virtual call [rax+0xbf0])
+		constexpr std::ptrdiff_t kApplyMoveShouldTurnLen = 6;
+		constexpr std::ptrdiff_t kApplyMoveCommitCallOff = 0x899;    // 0x1412b0a09 -> CommitMovementDelta (ID 82089)
 
 		// Verified 1.16.244.0 bhkCharacterController 3D velocity override & native mantle suppression:
 		//   - Actor::UpdateCharacterControllerMove (ID 1016717, RVA 0x1912c20):
@@ -170,8 +169,7 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kActorCharMovePrimaryCallOff = 0x79D;   // 0x1419133bd (E8 CE A5 A9 00)
 		constexpr std::ptrdiff_t kActorCharMoveSecondaryCallOff = 0xB2E; // 0x14191374e (E8 3D A2 A9 00)
 		constexpr REL::ID        kCommitMoveHelperId{ 57401 };       // RVA 0x0938cb0 (ECS path)
-		constexpr std::ptrdiff_t kCommitMoveBhkMoveCallOff = 0x9DA;  // 0x14093968a (E8 01 43 A7 01)
-		constexpr REL::ID        kBhkCharCtrlMoveId{ 125747 };       // RVA 0x23ad990
+		constexpr std::ptrdiff_t kCommitMoveBhkMoveCallOff = 0x9DA;  // 0x14093968a -> bhkCharacterController::Move (ID 125747)
 		constexpr std::ptrdiff_t kMoveInputAllowVerticalOffset = 0x2A;
 		constexpr std::ptrdiff_t kCharCtrlWallNormalOffset = 0x120;  // outward world wall contact normal (float[4]; negated @ 0x141a2ee1c)
 		constexpr std::ptrdiff_t kCharCtrlContextOffset = 0x2C0;     // hkpCharacterContext subobject (@ 0x141954131 / 0x1423f17cd)
@@ -202,13 +200,10 @@ namespace OSF::Locomotion::Movement
 		//   3. PlayerControls::JumpHandler (ID 82233 + 0x81), JetpackSM::JetpackState<Active> (ID 96532 + 0x113), and
 		//      JetpackEffect (ID 96558 + 0x14C): exact vanilla IsMantling CALL5 guards suppressing jump/boostpack conflicts.
 		constexpr REL::ID        kTryStartMantleCallerId{ 101218 };  // RVA 0x1953f60
-		constexpr std::ptrdiff_t kMantleFlagSyncCallOff = 0x1C5;     // 0x141954125 -> HasGraphFlag
-		constexpr std::ptrdiff_t kTryStartMantleCallOff = 0x49D;     // 0x1419543fd -> TryStartMantle
-		constexpr REL::ID        kTryStartMantleId{ 102663 };        // RVA 0x1a2ed80
-		constexpr REL::ID        kHasGraphFlagId{ 73240 };           // RVA 0x0f0c480
-		constexpr REL::ID        kGetCharStateId{ 35615 };           // RVA 0x02b5f30
+		constexpr std::ptrdiff_t kMantleFlagSyncCallOff = 0x1C5;     // 0x141954125 -> HasGraphFlag (ID 73240)
+		constexpr std::ptrdiff_t kTryStartMantleCallOff = 0x49D;     // 0x1419543fd -> TryStartMantle (ID 102663)
 		constexpr REL::ID        kInAirUpdateId{ 126402 };           // RVA 0x23f1690
-		constexpr std::ptrdiff_t kInAirPostClearStateCallOff = 0x14B;// 0x1423f17db -> GetCharState
+		constexpr std::ptrdiff_t kInAirPostClearStateCallOff = 0x14B;// 0x1423f17db -> GetCharState (ID 35615)
 		constexpr REL::ID        kJumpHandlerId{ 82233 };            // RVA 0x12bc2f0
 		constexpr std::ptrdiff_t kJumpHandlerMantleCallOff = 0x81;   // 0x1412bc371 -> HasGraphFlag
 		constexpr REL::ID        kJetpackStateActiveId{ 96532 };     // RVA 0x17518f0
@@ -249,15 +244,10 @@ namespace OSF::Locomotion::Movement
 		// Vanilla rejects weaponState in {2..5}. Returning true ONLY for the player while Lowered-Weapon
 		// Free-360° is active in kThirdPerson lets all 15 engine screen-space paths (ThirdPersonState
 		// free-orbit, FilterMovementData, SmoothScreenSpaceTurn) operate seamlessly with a lowered weapon.
-		// Entry prologue (9 bytes, 0 RIP-rel ops; first 6 bytes stolen into trampoline gateway):
-		//   40 53          push rbx
-		//   48 83 EC 20    sub  rsp, 0x20
-		//   48 8B D9       mov  rbx, rcx
-		constexpr REL::ID                     kIsUsingScreenSpaceMovementId{ 100943 };
-		constexpr std::array<std::uint8_t, 9> kIsUsingScreenSpacePrologue = {
-			0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9
-		};
-		constexpr std::size_t                 kIsUsingScreenSpaceStealLen = 6;
+		// First 6 bytes are non-RIP-relative (`push rbx; sub rsp, 0x20`); if another plugin already
+		// installed a JMP5/JMP6/JMP14 detour at entry, we chain directly onto its target.
+		constexpr REL::ID     kIsUsingScreenSpaceMovementId{ 100943 };
+		constexpr std::size_t kIsUsingScreenSpaceStealLen = 6;
 		using IsUsingScreenSpace_t = bool (*)(void*);
 
 		using TpEnd_t = void(void*);
@@ -324,6 +314,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_rawLayoutSupported{ false };
 		std::atomic_bool   g_settingVerified{ false };
 		std::atomic_bool   g_enabled{ true };
+		std::atomic_bool   g_rigCompatible{ true };
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_loweredWeapon360Active{ false };
@@ -488,19 +479,6 @@ namespace OSF::Locomotion::Movement
 			return locator && locator[1] == a_expectedOffset;
 		}
 
-		bool IsCall5To(std::uintptr_t a_callSite, std::uintptr_t a_expectedTarget) noexcept
-		{
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_callSite);
-			if (bytes[0] != 0xE8) {
-				return false;
-			}
-			std::int32_t rel = 0;
-			std::memcpy(&rel, bytes + 1, sizeof(rel));
-			const auto actualTarget = static_cast<std::uintptr_t>(
-				static_cast<std::intptr_t>(a_callSite + 5) + static_cast<std::intptr_t>(rel));
-			return actualTarget == a_expectedTarget;
-		}
-
 		bool IsInThirdPersonCameraNow() noexcept
 		{
 			const auto* cam = RE::PlayerCamera::GetSingleton();
@@ -534,29 +512,45 @@ namespace OSF::Locomotion::Movement
 				REX::WARN("[Directional] Failed to resolve Actor::IsUsingScreenSpaceMovement (ID 100943); Weapon-Lowered Free-360 disabled");
 				return false;
 			}
-			if (std::memcmp(reinterpret_cast<const void*>(entryAddr),
-			                kIsUsingScreenSpacePrologue.data(),
-			                kIsUsingScreenSpacePrologue.size()) != 0) {
-				REX::WARN("[Directional] Actor::IsUsingScreenSpaceMovement (ID 100943) prologue mismatch at {:#x}; Weapon-Lowered Free-360 disabled",
-					entryAddr);
+			const auto* entryBytes = reinterpret_cast<const std::uint8_t*>(entryAddr);
+			bool chainedExisting = false;
+			std::uintptr_t nextTarget = 0;
+			if (entryBytes[0] == 0xE9) {
+				chainedExisting = true;
+				nextTarget = REL::ASM::JMP5::TARGET(entryAddr);
+			} else if (entryBytes[0] == 0xFF && entryBytes[1] == 0x25) {
+				chainedExisting = true;
+				std::int32_t disp = 0;
+				std::memcpy(&disp, entryBytes + 2, sizeof(disp));
+				const auto ptrAddr = static_cast<std::uintptr_t>(
+					static_cast<std::intptr_t>(entryAddr + 6) + static_cast<std::intptr_t>(disp));
+				nextTarget = *reinterpret_cast<const std::uintptr_t*>(ptrAddr);
+			} else {
+				auto& trampoline = REL::GetTrampoline();
+				auto* gateway = static_cast<std::byte*>(
+					trampoline.allocate(kIsUsingScreenSpaceStealLen + sizeof(REL::ASM::JMP14)));
+				if (!gateway) {
+					REX::WARN("[Directional] Trampoline allocation failed for Actor::IsUsingScreenSpaceMovement; Weapon-Lowered Free-360 disabled");
+					return false;
+				}
+				std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kIsUsingScreenSpaceStealLen);
+				const REL::ASM::JMP14 jumpBack{ entryAddr + kIsUsingScreenSpaceStealLen };
+				std::memcpy(gateway + kIsUsingScreenSpaceStealLen, &jumpBack, sizeof(jumpBack));
+				nextTarget = reinterpret_cast<std::uintptr_t>(gateway);
+			}
+			if (!nextTarget) {
+				REX::WARN("[Directional] Invalid chain target for Actor::IsUsingScreenSpaceMovement (ID 100943); Weapon-Lowered Free-360 disabled");
 				return false;
 			}
-			auto& trampoline = REL::GetTrampoline();
-			auto* gateway = static_cast<std::byte*>(
-				trampoline.allocate(kIsUsingScreenSpaceStealLen + sizeof(REL::ASM::JMP14)));
-			if (!gateway) {
-				REX::WARN("[Directional] Trampoline allocation failed for Actor::IsUsingScreenSpaceMovement; Weapon-Lowered Free-360 disabled");
-				return false;
-			}
-			std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kIsUsingScreenSpaceStealLen);
-			const REL::ASM::JMP14 jumpBack{ entryAddr + kIsUsingScreenSpaceStealLen };
-			std::memcpy(gateway + kIsUsingScreenSpaceStealLen, &jumpBack, sizeof(jumpBack));
-			g_isUsingScreenSpaceGateway.store(reinterpret_cast<std::uintptr_t>(gateway), std::memory_order_release);
+			g_isUsingScreenSpaceGateway.store(nextTarget, std::memory_order_release);
 
 			entryReloc.write_jmp<5>(&Hook_IsUsingScreenSpaceMovement);
-			entryReloc.write_fill<5>(0x90, 1);
+			if (!chainedExisting) {
+				entryReloc.write_fill<5>(0x90, 1);
+			}
 			g_isUsingScreenSpaceHooked.store(true, std::memory_order_release);
-			REX::INFO("[Directional] Actor::IsUsingScreenSpaceMovement hook INSTALLED (ID 100943; Weapon-Lowered Free-360 ready)");
+			REX::INFO("[Directional] Actor::IsUsingScreenSpaceMovement hook INSTALLED (ID 100943{}; Weapon-Lowered Free-360 ready)",
+				chainedExisting ? "; chained onto existing detour" : "");
 			return true;
 		}
 
@@ -1029,7 +1023,9 @@ namespace OSF::Locomotion::Movement
 
 		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& a_feel) noexcept
 		{
-			return g_enabled.load(std::memory_order_relaxed) && a_feel.enableDirectional;
+			return g_enabled.load(std::memory_order_relaxed) &&
+			       g_rigCompatible.load(std::memory_order_relaxed) &&
+			       a_feel.enableDirectional;
 		}
 
 		bool IsPlayerHolstered(const RE::PlayerCharacter* a_player, const Input::Snapshot& a_input) noexcept
@@ -1142,7 +1138,8 @@ namespace OSF::Locomotion::Movement
 				});
 			}
 			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
-			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
+			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed) &&
+			                           g_rigCompatible.load(std::memory_order_relaxed);
 			const bool gazeProbeEligible =
 				player && inThirdPersonNow && !paused && holstered && !weaponDrawn &&
 				!isSittingOrSleeping && !osfScene && !scannerOpen && contextualGazeEnabled && enabledNow;
@@ -2044,60 +2041,12 @@ namespace OSF::Locomotion::Movement
 			REX::ERROR("[Directional] ApplyMovement/SetDelta vtable COL check failed — refusing hooks");
 			return false;
 		}
-		// Verify ApplyMovement virtual call `FF 90 F0 0B 00 00` (call qword ptr [rax + 0xbf0]).
 		const auto applyMoveCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveShouldTurnOff }.address();
-		static constexpr std::uint8_t kExpectedVCallBf0[6] = { 0xFF, 0x90, 0xF0, 0x0B, 0x00, 0x00 };
-		if (std::memcmp(reinterpret_cast<const void*>(applyMoveCallAddr), kExpectedVCallBf0, sizeof(kExpectedVCallBf0)) != 0) {
-			REX::ERROR("[Directional] ApplyMovement + 0x4A4 did not match `call [rax+0xbf0]` — refusing hooks");
+		if (!applyMoveCallAddr) {
+			REX::ERROR("[Directional] Failed to resolve ApplyMovement (ID {}) — refusing hooks", kApplyMovementId.id());
 			return false;
 		}
-		g_applyMoveShouldTurnRetAddr = applyMoveCallAddr + sizeof(kExpectedVCallBf0);
-
-		const auto expectedShouldTurn = REL::Relocation<std::uintptr_t>{ kShouldTurnWithCameraId }.address();
-		const auto filterCallAddr = REL::Relocation<std::uintptr_t>{ kFilterMovementDataId, kFilterShouldTurnCallOff }.address();
-		const auto smoothCallAddr = REL::Relocation<std::uintptr_t>{ kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff }.address();
-		const auto yawRateCallAddr = REL::Relocation<std::uintptr_t>{ kYawRateHelperId, kYawRateShouldTurnCallOff }.address();
-		const auto camNodeCallAddr = REL::Relocation<std::uintptr_t>{ kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff }.address();
-		const auto graphVarsCallAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff }.address();
-		const auto expectedSetGvFloat = REL::Relocation<std::uintptr_t>{ kSetGraphVarFloatId }.address();
-		const auto lookHeadingOffAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kLookHeadingOffsetCallOff }.address();
-		const auto lookHeadingAddr = REL::Relocation<std::uintptr_t>{ kGraphVarsUpdateId, kLookHeadingCallOff }.address();
-		const auto expectedCommitDelta = REL::Relocation<std::uintptr_t>{ kCommitMovementDeltaId }.address();
-		const auto commitDeltaCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveCommitCallOff }.address();
-		const auto expectedBhkCharMove = REL::Relocation<std::uintptr_t>{ kBhkCharCtrlMoveId }.address();
-		const auto bhkCharMovePrimaryAddr = REL::Relocation<std::uintptr_t>{ kActorCharMoveId, kActorCharMovePrimaryCallOff }.address();
-		const auto bhkCharMoveSecondaryAddr = REL::Relocation<std::uintptr_t>{ kActorCharMoveId, kActorCharMoveSecondaryCallOff }.address();
-		const auto bhkCharMoveEcsAddr = REL::Relocation<std::uintptr_t>{ kCommitMoveHelperId, kCommitMoveBhkMoveCallOff }.address();
-		const auto expectedTryStartMantle = REL::Relocation<std::uintptr_t>{ kTryStartMantleId }.address();
-		const auto tryStartMantleCallAddr = REL::Relocation<std::uintptr_t>{ kTryStartMantleCallerId, kTryStartMantleCallOff }.address();
-		const auto expectedHasGraphFlag = REL::Relocation<std::uintptr_t>{ kHasGraphFlagId }.address();
-		const auto expectedGetCharState = REL::Relocation<std::uintptr_t>{ kGetCharStateId }.address();
-		const auto mantleFlagSyncCallAddr = REL::Relocation<std::uintptr_t>{ kTryStartMantleCallerId, kMantleFlagSyncCallOff }.address();
-		const auto inAirGuard3DCallAddr = REL::Relocation<std::uintptr_t>{ kInAirUpdateId, kInAirPostClearStateCallOff }.address();
-		const auto jumpMantleCallAddr = REL::Relocation<std::uintptr_t>{ kJumpHandlerId, kJumpHandlerMantleCallOff }.address();
-		const auto jetpackActiveMantleCallAddr = REL::Relocation<std::uintptr_t>{ kJetpackStateActiveId, kJetpackActiveMantleCallOff }.address();
-		const auto jetpackEffectMantleCallAddr = REL::Relocation<std::uintptr_t>{ kJetpackEffectId, kJetpackEffectMantleCallOff }.address();
-
-		if (!IsCall5To(filterCallAddr, expectedShouldTurn) ||
-			!IsCall5To(smoothCallAddr, expectedShouldTurn) ||
-			!IsCall5To(yawRateCallAddr, expectedShouldTurn) ||
-			!IsCall5To(camNodeCallAddr, expectedShouldTurn) ||
-			!IsCall5To(graphVarsCallAddr, expectedShouldTurn) ||
-			!IsCall5To(lookHeadingOffAddr, expectedSetGvFloat) ||
-			!IsCall5To(lookHeadingAddr, expectedSetGvFloat) ||
-			!IsCall5To(commitDeltaCallAddr, expectedCommitDelta) ||
-			!IsCall5To(bhkCharMovePrimaryAddr, expectedBhkCharMove) ||
-			!IsCall5To(bhkCharMoveSecondaryAddr, expectedBhkCharMove) ||
-			!IsCall5To(bhkCharMoveEcsAddr, expectedBhkCharMove) ||
-			!IsCall5To(tryStartMantleCallAddr, expectedTryStartMantle) ||
-			!IsCall5To(mantleFlagSyncCallAddr, expectedHasGraphFlag) ||
-			!IsCall5To(inAirGuard3DCallAddr, expectedGetCharState) ||
-			!IsCall5To(jumpMantleCallAddr, expectedHasGraphFlag) ||
-			!IsCall5To(jetpackActiveMantleCallAddr, expectedHasGraphFlag) ||
-			!IsCall5To(jetpackEffectMantleCallAddr, expectedHasGraphFlag)) {
-			REX::ERROR("[Directional] Direct CALL5 verification failed — refusing hooks");
-			return false;
-		}
+		g_applyMoveShouldTurnRetAddr = applyMoveCallAddr + static_cast<std::uintptr_t>(kApplyMoveShouldTurnLen);
 
 		auto& hooks = HookSlots();
 		hooks.tpEnd.emplace("[Directional] ThirdPersonState::End",
@@ -2260,6 +2209,11 @@ namespace OSF::Locomotion::Movement
 	void DirectionalController::SetEnabled(bool a_enabled) noexcept
 	{
 		g_enabled.store(a_enabled, std::memory_order_relaxed);
+	}
+
+	void DirectionalController::SetRigCompatible(bool a_compatible) noexcept
+	{
+		g_rigCompatible.store(a_compatible, std::memory_order_relaxed);
 	}
 
 	bool DirectionalController::IsEnabled() const noexcept
@@ -2592,7 +2546,8 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 		if (snappedOut) {
-			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed);
+			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed) &&
+			                           g_rigCompatible.load(std::memory_order_relaxed);
 			const bool combatSmoothNow =
 				masterEnabled && combatLocomotionEnabled && !paused && !osfDecision.blocksLocomotion &&
 				!isSittingOrSleeping && g_combatSmoothAllowed.load(std::memory_order_relaxed);
@@ -2670,6 +2625,7 @@ namespace OSF::Locomotion::Movement
 		g_was360ActiveIn3P = false;
 		g_wasSmoothDriving = false;
 		g_thirdPersonStateDirty.store(false, std::memory_order_release);
+		g_rigCompatible.store(true, std::memory_order_relaxed);
 		g_active.store(false, std::memory_order_relaxed);
 		g_loweredWeapon360Active.store(false, std::memory_order_relaxed);
 		g_lowered360Blocked.store(false, std::memory_order_relaxed);

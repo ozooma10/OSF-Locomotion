@@ -1,6 +1,15 @@
 #include "State/InterOp.h"
 
+#include "RE/B/BSService.h"
 #include "REX/W32/KERNEL32.h"
+
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <Windows.h>
+#ifdef ERROR
+#undef ERROR
+#endif
 
 namespace OSF::Locomotion::State
 {
@@ -40,8 +49,81 @@ namespace OSF::Locomotion::State
 		std::mutex                           g_resetLock;
 		std::function<void(const char*)>     g_onReset;
 		std::atomic_bool                     g_hasQueuedNotices{ false };
+		std::atomic_bool                     g_retryTimerPending{ false };
 		std::mutex                           g_noticeLock;
 		std::vector<std::string>             g_queuedNotices;
+
+		bool HasResolvedTaskQueueIds() noexcept
+		{
+			static const bool kResolved = []() noexcept {
+				try {
+					return RE::ID::BSService::TaskQueue::Singleton.address() != 0 &&
+					       RE::ID::BSService::TaskQueue::QueueTask.address() != 0 &&
+					       RE::ID::BSService::TaskQueue::Enabled.address() != 0 &&
+					       RE::ID::BSService::TaskQueue::DrainOwnerThreadID.address() != 0;
+				} catch (...) {
+					return false;
+				}
+			}();
+			return kResolved;
+		}
+
+		void NotifyHudNoticeDirect(const std::string& a_msg) noexcept
+		{
+			try {
+				if (auto* source = RE::ShowHUDMessageEvent::GetEventSource()) {
+					RE::ShowHUDMessageEvent event{};
+					event.text = RE::BSFixedString(a_msg.c_str());
+					event.sound = RE::BSFixedString();
+					event.canThrottle = false;
+					event.isWarning = false;
+					source->Notify(event);
+				}
+			} catch (...) {}
+		}
+
+		void RequeueHudNotices(const std::vector<std::string>& a_msgs) noexcept
+		{
+			try {
+				std::scoped_lock l{ g_noticeLock };
+				for (const auto& m : a_msgs) {
+					if (g_queuedNotices.size() >= 8u) {
+						break;
+					}
+					g_queuedNotices.push_back(m);
+				}
+				if (!g_queuedNotices.empty()) {
+					g_hasQueuedNotices.store(true, std::memory_order_release);
+				}
+			} catch (...) {}
+		}
+
+		VOID CALLBACK DeferredHudNoticeTimerProc(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER a_timer) noexcept
+		{
+			g_retryTimerPending.store(false, std::memory_order_release);
+			if (a_timer) {
+				::CloseThreadpoolTimer(a_timer);
+			}
+			InterOp::FlushQueuedHudNotices();
+		}
+
+		void ScheduleDeferredHudNoticeFlush() noexcept
+		{
+			if (g_retryTimerPending.exchange(true, std::memory_order_acq_rel)) {
+				return;
+			}
+			PTP_TIMER timer = ::CreateThreadpoolTimer(&DeferredHudNoticeTimerProc, nullptr, nullptr);
+			if (!timer) {
+				g_retryTimerPending.store(false, std::memory_order_release);
+				return;
+			}
+			// 16 ms relative negative FILETIME (100-ns units) to bounce out of an active drain.
+			constexpr std::int64_t kDelay100Ns = -16LL * 10'000LL;
+			FILETIME due{};
+			due.dwLowDateTime = static_cast<DWORD>(static_cast<std::uint64_t>(kDelay100Ns) & 0xFFFFFFFFull);
+			due.dwHighDateTime = static_cast<DWORD>(static_cast<std::uint64_t>(kDelay100Ns) >> 32);
+			::SetThreadpoolTimer(timer, &due, 0, 0);
+		}
 
 		void DispatchReset(const char* a_reason)
 		{
@@ -198,24 +280,15 @@ namespace OSF::Locomotion::State
 
 	void InterOp::ShowHudNotice(std::string_view a_text) noexcept
 	{
-		try {
-			if (auto* source = RE::ShowHUDMessageEvent::GetEventSource()) {
-				std::string msg{ a_text };
-				RE::ShowHUDMessageEvent event{};
-				event.text = RE::BSFixedString(msg.c_str());
-				event.sound = RE::BSFixedString();
-				event.canThrottle = false;
-				event.isWarning = false;
-				source->Notify(event);
-			}
-		} catch (...) {}
+		QueueHudNotice(a_text);
+		FlushQueuedHudNotices();
 	}
 
 	void InterOp::QueueHudNotice(std::string_view a_text) noexcept
 	{
 		try {
 			std::scoped_lock l{ g_noticeLock };
-			if (g_queuedNotices.size() < 4) {
+			if (g_queuedNotices.size() < 8u) {
 				g_queuedNotices.emplace_back(a_text);
 				g_hasQueuedNotices.store(true, std::memory_order_release);
 			}
@@ -227,18 +300,42 @@ namespace OSF::Locomotion::State
 		if (!g_hasQueuedNotices.load(std::memory_order_acquire)) {
 			return;
 		}
-		std::vector<std::string> pending;
-		{
-			std::scoped_lock l{ g_noticeLock };
-			if (g_queuedNotices.empty()) {
-				g_hasQueuedNotices.store(false, std::memory_order_release);
+		if (!HasResolvedTaskQueueIds()) {
+			return;
+		}
+		try {
+			// Guard 1: Queue-enabled gate (when disabled, AddTask would run inline on the caller's thread).
+			auto* queue = RE::BSService::TaskQueue::GetSingleton();
+			if (!queue || !RE::BSService::TaskQueue::IsQueueEnabled()) {
 				return;
 			}
-			pending.swap(g_queuedNotices);
-			g_hasQueuedNotices.store(false, std::memory_order_release);
-		}
-		for (const auto& msg : pending) {
-			ShowHudNotice(msg);
-		}
+			// Guard 2: Inside-drain deferral (AddTask runs synchronously inline if caller owns the drain).
+			if (RE::BSService::TaskQueue::GetDrainOwnerThreadID() == ::GetCurrentThreadId()) {
+				ScheduleDeferredHudNoticeFlush();
+				return;
+			}
+
+			std::vector<std::string> pending;
+			{
+				std::scoped_lock l{ g_noticeLock };
+				if (g_queuedNotices.empty()) {
+					g_hasQueuedNotices.store(false, std::memory_order_release);
+					return;
+				}
+				pending.swap(g_queuedNotices);
+				g_hasQueuedNotices.store(false, std::memory_order_release);
+			}
+
+			queue->AddTask([msgs = std::move(pending)]() {
+				// Guard 3: Inside-callback verification — bail out & re-queue if the engine took the inline fallback.
+				if (RE::BSService::TaskQueue::GetDrainOwnerThreadID() != ::GetCurrentThreadId()) {
+					RequeueHudNotices(msgs);
+					return;
+				}
+				for (const auto& msg : msgs) {
+					NotifyHudNoticeDirect(msg);
+				}
+			});
+		} catch (...) {}
 	}
 }

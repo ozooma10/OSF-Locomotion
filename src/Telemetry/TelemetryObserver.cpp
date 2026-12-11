@@ -56,19 +56,6 @@ namespace OSF::Locomotion::Telemetry
 #endif
 
 		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
-		constexpr std::uint8_t   kActorIsSneakingPrologue[39] = {
-			0x40, 0x53,                                     // push rbx
-			0x48, 0x83, 0xEC, 0x20,                         // sub rsp, 20h
-			0x48, 0x8B, 0x81, 0x28, 0x02, 0x00, 0x00,       // mov rax, [rcx+228h] (currentProcess)
-			0x48, 0x8B, 0xD9,                               // mov rbx, rcx
-			0x48, 0x85, 0xC0,                               // test rax, rax
-			0x74, 0x4E,                                     // jz +4Eh
-			0x48, 0x8B, 0x40, 0x08,                         // mov rax, [rax+8] (middleHigh)
-			0x48, 0x85, 0xC0,                               // test rax, rax
-			0x74, 0x45,                                     // jz +45h
-			0x83, 0xB8, 0x10, 0x05, 0x00, 0x00, 0x01,       // cmp dword ptr [rax+510h], 1
-			0x75, 0x3C                                      // jne +3Ch
-		};
 		using ActorIsSneaking_t = bool (*)(RE::Actor*);
 
 		std::atomic_bool                     g_rawLayoutSupported{ false };
@@ -475,9 +462,6 @@ namespace OSF::Locomotion::Telemetry
 			}
 			const auto addr = REL::Relocation<std::uintptr_t>{ kActorIsSneakingId }.address();
 			if (addr == 0) {
-				return nullptr;
-			}
-			if (std::memcmp(reinterpret_cast<const void*>(addr), kActorIsSneakingPrologue, sizeof(kActorIsSneakingPrologue)) != 0) {
 				return nullptr;
 			}
 			return reinterpret_cast<ActorIsSneaking_t>(addr);

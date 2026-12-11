@@ -24,25 +24,19 @@ namespace OSF::Locomotion::Audio
 		// Verified Starfield 1.16.244.0 PlayerCharacter BSTEventSink<BSAnimationGraphEvent> (+0x50):
 		//   vtable RVA 0x4CBC3D0 -> AddressLib ID 452451
 		//   slot 1 ProcessEvent  -> AddressLib ID 100684 (RVA 0x18F1490)
-		//   prologue: 48 89 5C 24 10 55 56 57 41 54
 		constexpr REL::ID        kPlayerGraphSinkVtbl{ 452451 };
-		constexpr REL::ID        kPlayerGraphSinkProcessEvent{ 100684 };
 		constexpr std::ptrdiff_t kGraphSinkOffset = 0x50;
-		constexpr std::uint8_t   kExpectedPrologue[10] = {
-			0x48, 0x89, 0x5C, 0x24, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54
-		};
 
 		// Verified Starfield 1.16.244.0 IAnimationGraphManagerHolder::NotifyAnimationGraphImpl:
 		//   AddressLib ID 73218 (RVA 0x0F09F60), player holder subobject at actor + 0x60.
-		//   Entry bytes: 48 89 5C 24 10 (mov [rsp+0x10], rbx — 5-byte entry-detour safe).
+		//   First 5 bytes are non-RIP-relative (`mov [rsp+0x10], rbx`); if another plugin already
+		//   installed a JMP5/JMP6/JMP14 detour at entry, we chain directly onto its target.
 		//   Hooking the concrete function entry (NOT vtable 0x4CBC2E8 slot 1) preserves
 		//   GravDashMomentumFix.dll's vtable slot integrity check while catching every incoming
 		//   GravDashStart_* and ORLFlightGlide* trigger sent to the player's animation graph.
 		constexpr REL::ID        kNotifyAnimGraphImplId{ 73218 };
 		constexpr std::ptrdiff_t kGraphHolderOffset = 0x60;
-		constexpr std::array<std::uint8_t, 5> kNotifyExpectedPrologue = {
-			0x48, 0x89, 0x5C, 0x24, 0x10
-		};
+		constexpr std::size_t    kNotifyEntryStealLen = 5;
 
 		using NotifyAnimGraph_t = std::uintptr_t (*)(void*, const RE::BSFixedString*, std::uintptr_t);
 		std::atomic<std::uintptr_t> g_notifyGateway{ 0 };
@@ -316,28 +310,42 @@ namespace OSF::Locomotion::Audio
 				REX::WARN("[Compat] Failed to resolve NotifyAnimationGraphImpl (ID 73218)");
 				return false;
 			}
-			if (std::memcmp(reinterpret_cast<const void*>(entryAddr),
-			                kNotifyExpectedPrologue.data(),
-			                kNotifyExpectedPrologue.size()) != 0) {
-				REX::WARN("[Compat] NotifyAnimationGraphImpl (ID 73218) prologue mismatch at {:#x}; skipping notify observer",
-					entryAddr);
+			const auto* entryBytes = reinterpret_cast<const std::uint8_t*>(entryAddr);
+			bool chainedExisting = false;
+			std::uintptr_t nextTarget = 0;
+			if (entryBytes[0] == 0xE9) {
+				chainedExisting = true;
+				nextTarget = REL::ASM::JMP5::TARGET(entryAddr);
+			} else if (entryBytes[0] == 0xFF && entryBytes[1] == 0x25) {
+				chainedExisting = true;
+				std::int32_t disp = 0;
+				std::memcpy(&disp, entryBytes + 2, sizeof(disp));
+				const auto ptrAddr = static_cast<std::uintptr_t>(
+					static_cast<std::intptr_t>(entryAddr + 6) + static_cast<std::intptr_t>(disp));
+				nextTarget = *reinterpret_cast<const std::uintptr_t*>(ptrAddr);
+			} else {
+				auto& trampoline = REL::GetTrampoline();
+				auto* gateway = static_cast<std::byte*>(
+					trampoline.allocate(kNotifyEntryStealLen + sizeof(REL::ASM::JMP14)));
+				if (!gateway) {
+					REX::WARN("[Compat] Trampoline allocation failed for NotifyAnimationGraphImpl observer");
+					return false;
+				}
+				std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kNotifyEntryStealLen);
+				const REL::ASM::JMP14 jumpBack{ entryAddr + kNotifyEntryStealLen };
+				std::memcpy(gateway + kNotifyEntryStealLen, &jumpBack, sizeof(jumpBack));
+				nextTarget = reinterpret_cast<std::uintptr_t>(gateway);
+			}
+			if (!nextTarget) {
+				REX::WARN("[Compat] Invalid chain target for NotifyAnimationGraphImpl (ID 73218)");
 				return false;
 			}
-			auto& trampoline = REL::GetTrampoline();
-			auto* gateway = static_cast<std::byte*>(
-				trampoline.allocate(kNotifyExpectedPrologue.size() + sizeof(REL::ASM::JMP14)));
-			if (!gateway) {
-				REX::WARN("[Compat] Trampoline allocation failed for NotifyAnimationGraphImpl observer");
-				return false;
-			}
-			std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kNotifyExpectedPrologue.size());
-			const REL::ASM::JMP14 jumpBack{ entryAddr + kNotifyExpectedPrologue.size() };
-			std::memcpy(gateway + kNotifyExpectedPrologue.size(), &jumpBack, sizeof(jumpBack));
-			g_notifyGateway.store(reinterpret_cast<std::uintptr_t>(gateway), std::memory_order_release);
+			g_notifyGateway.store(nextTarget, std::memory_order_release);
 
 			entryReloc.write_jmp<5>(&NotifyAnimGraphThunk);
 			g_notifyInstalled.store(true, std::memory_order_release);
-			REX::INFO("[Compat] NotifyAnimationGraphImpl observer INSTALLED (ID 73218 entry detour; vt 0x4CBC2E8 untouched)");
+			REX::INFO("[Compat] NotifyAnimationGraphImpl observer INSTALLED (ID 73218 entry detour{}; vt 0x4CBC2E8 untouched)",
+				chainedExisting ? "; chained onto existing detour" : "");
 			return true;
 		}
 
@@ -412,22 +420,8 @@ namespace OSF::Locomotion::Audio
 		}
 
 		const REL::Relocation<std::uintptr_t*> vtbl{ kPlayerGraphSinkVtbl };
-		const REL::Relocation<std::uintptr_t>  expectedFn{ kPlayerGraphSinkProcessEvent };
-		if (!vtbl.address() || !expectedFn.address()) {
-			REX::ERROR("[Audio] FootstepAudioBridge failed to resolve AddressLib IDs 452451 / 100684");
-			return false;
-		}
-
-		const std::uintptr_t slot1 = vtbl.get()[1];
-		if (slot1 != expectedFn.address()) {
-			REX::WARN("[Audio] PlayerCharacter graph-sink vtable slot 1 mismatch ({:#x} != ID 100684 {:#x}); refusing footstep hook",
-				slot1, expectedFn.address());
-			return false;
-		}
-
-		const auto* prologue = reinterpret_cast<const std::uint8_t*>(slot1);
-		if (std::memcmp(prologue, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
-			REX::WARN("[Audio] PlayerCharacter ProcessEvent prologue mismatch at {:#x}; refusing footstep hook", slot1);
+		if (!vtbl.address()) {
+			REX::ERROR("[Audio] FootstepAudioBridge failed to resolve AddressLib ID 452451");
 			return false;
 		}
 
@@ -446,7 +440,7 @@ namespace OSF::Locomotion::Audio
 
 		g_installed.store(true, std::memory_order_release);
 		(void)InstallNotifyObserver();
-		REX::INFO("[Audio] FootstepAudioBridge INSTALLED (vtable ID 452451 slot 1 -> ID 100684, state={})",
+		REX::INFO("[Audio] FootstepAudioBridge INSTALLED (vtable ID 452451 slot 1, state={})",
 			g_enabled.load(std::memory_order_relaxed) ? "ON" : "OFF");
 		return true;
 	}
