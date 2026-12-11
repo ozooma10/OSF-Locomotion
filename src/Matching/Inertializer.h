@@ -333,6 +333,7 @@ namespace OSF::Locomotion::Matching
 		}
 
 		[[nodiscard]] bool IsActive() const noexcept { return _active; }
+		[[nodiscard]] bool HasHistory() const noexcept { return _hasPrev; }
 
 	private:
 		struct Vec3Arr { float v[3]{ 0.0f, 0.0f, 0.0f }; };

@@ -1964,13 +1964,50 @@ namespace OSF::Locomotion::Animation
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
 						const float initElapsed = entering ? 0.0f : std::min(a_dt, blendDur * 0.25f);
-						blendStack.PushClip(
-							currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-							initRate, blendDur, initOrientWarpCw,
-							responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
-							initElapsed, upperProfileScale);
-						if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
-							stackInertializer.TriggerTransition(displayedPose, 0.09f);
+						auto describeClip = [&](std::int32_t a_idx) noexcept -> ClipInterruptDescriptor {
+							ClipInterruptDescriptor d{};
+							if (a_idx >= 0 && static_cast<std::size_t>(a_idx) < db.clips.size()) {
+								const auto& c = db.clips[static_cast<std::size_t>(a_idx)];
+								d.isTurn = c.isTurn;
+								d.isTurn180 = c.isTurn180;
+								d.isPivot = c.isPivot;
+								d.isBoxCut = c.isBoxCut;
+								d.isStandTurn = c.isStandTurn;
+								d.isStart = c.isStart;
+								d.isLoop = c.isLoop;
+								d.isStop = c.isStop;
+								d.turnDir = c.turnDir;
+							}
+							return d;
+						};
+						InterruptionDeadBlendDecision interruptDec{};
+						if (!entering && curClipPtr) {
+							const ClipInterruptDescriptor curDesc = describeClip(
+								static_cast<std::int32_t>(curClipPtr - db.clips.data()));
+							const ClipInterruptDescriptor nextDesc = describeClip(currentClip);
+							const bool explicitCancel = turn180Cancelled || standTurnRevCancel;
+							interruptDec = blendStack.EvaluateInterruptionDeadBlend(
+								curDesc, nextDesc, explicitCancel, a_feelCfg.blendScale, describeClip);
+						}
+						if (interruptDec.useDeadBlend && !inertializer.IsActive() && stackInertializer.HasHistory()) {
+							blendStack.ReplaceWithSingleClip(
+								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
+								initRate, initOrientWarpCw);
+							Matching::Inertializer::DeadBlendConfig deadCfg{};
+							deadCfg.extrapHalfLifeSec = interruptDec.extrapHalfLifeSec;
+							stackInertializer.TriggerTransition(displayedPose, interruptDec.durationSec, deadCfg);
+						} else {
+							if (interruptDec.useDeadBlend) {
+								blendStack.FreezeDemotedBlendIn();
+							}
+							blendStack.PushClip(
+								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
+								initRate, blendDur, initOrientWarpCw,
+								responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+								initElapsed, upperProfileScale);
+							if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
+								stackInertializer.TriggerTransition(displayedPose, 0.09f);
+							}
 						}
 					}
 				}
@@ -4096,7 +4133,8 @@ namespace OSF::Locomotion::Animation
 						effectiveSprint, walkMode, query, feelCfg.trajectory,
 						inReversalPivot, a_ctx.isSneaking, committedTurnSign,
 						authMotion.hasVelocity, authMotion.velX, authMotion.velY,
-						liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt);
+						liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt,
+						authMotion.hasMoverState ? &authMotion.moverState : nullptr);
 				}
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());

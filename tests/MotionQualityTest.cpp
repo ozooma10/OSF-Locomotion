@@ -1,0 +1,996 @@
+#include "Animation/BlendStack.h"
+#include "Animation/ClipLoader.h"
+#include "Animation/FootLockIK.h"
+#include "Animation/PoseWarping.h"
+#include "Config/LocomotionConfig.h"
+#include "Matching/Inertializer.h"
+#include "Matching/MotionDatabase.h"
+#include "Matching/MotionMatcher.h"
+#include "Matching/TrajectoryPredictor.h"
+#include "Movement/SmoothMover.h"
+#include "Telemetry/RigMath.h"
+
+#include "ozz/animation/runtime/blending_job.h"
+#include "ozz/animation/runtime/sampling_job.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <numbers>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace
+{
+	using namespace OSF::Locomotion::Animation;
+	using namespace OSF::Locomotion::Config;
+	using namespace OSF::Locomotion::Matching;
+	using namespace OSF::Locomotion::Movement;
+	using namespace OSF::Locomotion::RigMath;
+
+	constexpr float kRadToDeg = 180.0f / std::numbers::pi_v<float>;
+	constexpr float kDegToRad = std::numbers::pi_v<float> / 180.0f;
+
+	int g_failures = 0;
+
+	void Check(bool a_cond, const char* a_msg)
+	{
+		if (!a_cond) {
+			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+			++g_failures;
+		}
+	}
+
+	float QuatAngleDeg(const float a_q0[4], const float a_q1[4]) noexcept
+	{
+		const float d = std::clamp(
+			std::abs(a_q0[0] * a_q1[0] + a_q0[1] * a_q1[1] + a_q0[2] * a_q1[2] + a_q0[3] * a_q1[3]),
+			0.0f, 1.0f);
+		return 2.0f * std::acos(d) * kRadToDeg;
+	}
+
+	int FindClipIndex(const MotionDatabase& a_db, const char* a_name) noexcept
+	{
+		for (std::size_t i = 0; i < a_db.clips.size(); ++i) {
+			if (a_db.clips[i].name == a_name) {
+				return static_cast<int>(i);
+			}
+		}
+		return -1;
+	}
+
+	ClipInterruptDescriptor DescribeClip(const MotionDatabase& a_db, std::int32_t a_idx) noexcept
+	{
+		ClipInterruptDescriptor d{};
+		if (a_idx >= 0 && static_cast<std::size_t>(a_idx) < a_db.clips.size()) {
+			const auto& c = a_db.clips[static_cast<std::size_t>(a_idx)];
+			d.isTurn = c.isTurn;
+			d.isTurn180 = c.isTurn180;
+			d.isPivot = c.isPivot;
+			d.isBoxCut = c.isBoxCut;
+			d.isStandTurn = c.isStandTurn;
+			d.isStart = c.isStart;
+			d.isLoop = c.isLoop;
+			d.isStop = c.isStop;
+			d.turnDir = c.turnDir;
+		}
+		return d;
+	}
+
+	void SamplePose(
+		const ClipLibrary&                    a_lib,
+		std::int32_t                          a_clipIdx,
+		float                                 a_timeSec,
+		ozz::animation::SamplingJob::Context& a_ctx,
+		std::vector<ozz::math::SoaTransform>& a_soa,
+		std::vector<InertialPoseJoint>&       a_out)
+	{
+		const auto& anim = *a_lib.animations[static_cast<std::size_t>(a_clipIdx)];
+		const float dur = anim.duration();
+		ozz::animation::SamplingJob sj;
+		sj.animation = &anim;
+		sj.context = &a_ctx;
+		sj.ratio = (dur > 1e-5f) ? std::clamp(a_timeSec / dur, 0.0f, 1.0f) : 0.0f;
+		sj.output = ozz::make_span(a_soa);
+		(void)sj.Run();
+
+		const int nJoints = a_lib.NumJoints();
+		std::vector<JointTrs> trs;
+		UnpackSoaToTrs(a_soa, nJoints, trs);
+		a_out.resize(static_cast<std::size_t>(nJoints));
+		for (int j = 0; j < nJoints; ++j) {
+			for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+			for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+		}
+	}
+
+	void SampleAndBlendStack(
+		const ClipLibrary&                                                      a_lib,
+		const BlendStack&                                                       a_bs,
+		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>& a_ctxs,
+		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>& a_slotSoa,
+		std::vector<ozz::math::SoaTransform>&                                   a_blendedSoa,
+		std::vector<InertialPoseJoint>&                                         a_out)
+	{
+		ozz::animation::BlendingJob::Layer layers[BlendStack::kMaxSlots]{};
+		std::size_t nS = 0;
+		std::size_t singleS = 0;
+		const auto& slots = a_bs.Slots();
+		for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
+			if (!slots[si].active || slots[si].weight <= 1e-4f) continue;
+			const auto& anim = *a_lib.animations[static_cast<std::size_t>(slots[si].clipIndex)];
+			const float dur = anim.duration();
+			ozz::animation::SamplingJob sj;
+			sj.animation = &anim;
+			sj.context = &a_ctxs[si];
+			sj.ratio = (dur > 1e-5f) ? std::clamp(slots[si].localTimeSec / dur, 0.0f, 1.0f) : 0.0f;
+			sj.output = ozz::make_span(a_slotSoa[si]);
+			if (!sj.Run()) continue;
+			layers[nS].transform = ozz::make_span(a_slotSoa[si]);
+			layers[nS].weight = slots[si].weight;
+			singleS = si;
+			++nS;
+		}
+		const int nJoints = a_lib.NumJoints();
+		std::vector<JointTrs> trs;
+		if (nS == 1) {
+			UnpackSoaToTrs(a_slotSoa[singleS], nJoints, trs);
+		} else if (nS > 1) {
+			ozz::animation::BlendingJob bj;
+			bj.threshold = 0.01f;
+			bj.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(layers, nS);
+			bj.rest_pose = a_lib.skeleton->joint_rest_poses();
+			bj.output = ozz::make_span(a_blendedSoa);
+			(void)bj.Run();
+			UnpackSoaToTrs(a_blendedSoa, nJoints, trs);
+		} else {
+			return;
+		}
+		a_out.resize(static_cast<std::size_t>(nJoints));
+		for (int j = 0; j < nJoints; ++j) {
+			for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+			for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+		}
+	}
+
+	float Median(std::vector<float> a_vals)
+	{
+		if (a_vals.empty()) return 0.0f;
+		std::sort(a_vals.begin(), a_vals.end());
+		const std::size_t mid = a_vals.size() / 2u;
+		return (a_vals.size() % 2u == 1u) ? a_vals[mid] : 0.5f * (a_vals[mid - 1u] + a_vals[mid]);
+	}
+
+	// =========================================================================
+	// 1. Interrupted Turn Cancellation Quality (17 / 33 / 67 ms @ 30/60/120 FPS)
+	// =========================================================================
+	void TestInterruptedTurnInfluenceAndDeviation(
+		const MotionDatabase& a_db,
+		const ClipLibrary&    a_lib,
+		const std::unordered_map<std::string, int>& a_byName)
+	{
+		std::printf("1. Testing interrupted turn cancellation (17/33/67 ms @ 30/60/120 FPS)...\n");
+
+		const int runIdx = FindClipIndex(a_db, "M_Relaxed_Run_Loop_F");
+		const int turnRIdx = FindClipIndex(a_db, "M_Relaxed_Run_Turn_R_090_Lfoot");
+		const int turnLIdx = FindClipIndex(a_db, "M_Relaxed_Run_Turn_L_090_Lfoot");
+		const int idleIdx = FindClipIndex(a_db, "M_Relaxed_Stand_Idle_Loop");
+		const int startIdx = FindClipIndex(a_db, "M_Relaxed_Run_Start_F_Lfoot");
+		Check(runIdx >= 0 && turnRIdx >= 0 && turnLIdx >= 0 && idleIdx >= 0 && startIdx >= 0,
+			"Found Run_Loop, Turn_090_R/L, Idle, and Run_Start clips");
+		if (runIdx < 0 || turnRIdx < 0 || turnLIdx < 0 || idleIdx < 0 || startIdx < 0) return;
+
+		const auto& runClip = a_db.clips[static_cast<std::size_t>(runIdx)];
+		const auto& turnRClip = a_db.clips[static_cast<std::size_t>(turnRIdx)];
+		const auto& startClip = a_db.clips[static_cast<std::size_t>(startIdx)];
+
+		auto descFn = [&](std::int32_t a_idx) noexcept { return DescribeClip(a_db, a_idx); };
+
+		// (a) Verify fallback FreezeDemotedBlendIn() prevents canceled turn from EVER gaining weight
+		//     across 30 / 60 / 120 FPS (even when pre-warp dead-blending is unavailable).
+		const int fpsList[3]{ 30, 60, 120 };
+		const float cancelMsList[3]{ 17.0f, 33.0f, 67.0f };
+		for (int fps : fpsList) {
+			const float dt = 1.0f / static_cast<float>(fps);
+			for (float cancelMs : cancelMsList) {
+				BlendStack bs;
+				bs.PushClip(runIdx, 0.0f, true, runClip.DurationSec(), 1.0f, 0.27f);
+				bs.PushClip(turnRIdx, 0.8f, false, turnRClip.DurationSec(), 1.0f, 0.14f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
+				const int stepsBeforeCancel = std::max(1, static_cast<int>(std::lround((cancelMs * 1e-3f) / dt)));
+				for (int s = 0; s < stepsBeforeCancel; ++s) bs.AdvanceSlots(dt);
+
+				auto turnWeight = [&]() {
+					float w = 0.0f;
+					for (const auto& sl : bs.Slots()) {
+						if (sl.active && sl.clipIndex == turnRIdx) {
+							w = std::max(sl.weight, sl.upperWeight);
+						}
+					}
+					return w;
+				};
+				const float wAtCancel = turnWeight();
+				const auto dec = bs.EvaluateInterruptionDeadBlend(
+					DescribeClip(a_db, turnRIdx), DescribeClip(a_db, runIdx), false, 1.0f, descFn);
+				Check(dec.useDeadBlend, "Interrupted unfinished Turn_090 triggers interruption dead-blend decision");
+
+				bs.FreezeDemotedBlendIn();
+				bs.PushClip(runIdx, 0.1f, true, runClip.DurationSec(), 1.0f, 0.27f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
+				float peakAfter = turnWeight();
+				for (int s = 0; s < fps / 2; ++s) {
+					bs.AdvanceSlots(dt);
+					peakAfter = std::max(peakAfter, turnWeight());
+				}
+				Check(peakAfter <= wAtCancel + 1e-4f,
+					"FreezeDemotedBlendIn guarantees canceled turn NEVER gains influence after cancellation");
+			}
+		}
+
+		// (b) Verify normal sequential progression (Idle -> Start_F -> Run_Loop_F) does NOT falsely
+		//     trigger dead-blend collapse (keeps UE 5.8 hierarchical crossfade & upper-body blend profile).
+		{
+			BlendStack bsSeq;
+			bsSeq.PushClip(idleIdx, 0.0f, true, a_db.clips[static_cast<std::size_t>(idleIdx)].DurationSec(), 1.0f, 0.27f);
+			bsSeq.PushClip(startIdx, 0.0f, false, startClip.DurationSec(), 1.0f, 0.16f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
+			for (int i = 0; i < 6; ++i) bsSeq.AdvanceSlots(1.0f / 60.0f);
+			const auto decSeq = bsSeq.EvaluateInterruptionDeadBlend(
+				DescribeClip(a_db, startIdx), DescribeClip(a_db, runIdx), false, 1.0f, descFn);
+			Check(!decSeq.useDeadBlend,
+				"Normal sequential Idle -> Start_F -> Run_Loop_F keeps articulated BlendStack crossfade");
+		}
+
+		// (c) Measure median peak hip+leg rotation deviation from uninterrupted Run_Loop_F across
+		//     ALL 88 starting frames of Run_Loop_F when canceling Turn_090_R after 17, 33, 67 ms at 60 FPS!
+		const std::array<int, 7> evalJoints{
+			a_byName.at("c_hips"),
+			a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"),
+			a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"),
+		};
+		const int numJoints = a_lib.NumJoints();
+		const auto numSoa = static_cast<std::size_t>(a_lib.skeleton->num_soa_joints());
+		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> ctxs;
+		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> slotSoa;
+		for (auto& c : ctxs) c.Resize(numJoints);
+		for (auto& s : slotSoa) s.resize(numSoa);
+		ozz::animation::SamplingJob::Context refCtx;
+		refCtx.Resize(numJoints);
+		std::vector<ozz::math::SoaTransform> refSoa(numSoa);
+		std::vector<ozz::math::SoaTransform> blendedSoa(numSoa);
+
+		std::vector<InertialPoseJoint> targetPose(static_cast<std::size_t>(numJoints));
+		std::vector<InertialPoseJoint> dispPose(static_cast<std::size_t>(numJoints));
+		std::vector<InertialPoseJoint> prevDisp(static_cast<std::size_t>(numJoints));
+		std::vector<InertialPoseJoint> refPose(static_cast<std::size_t>(numJoints));
+
+		constexpr float dt60 = 1.0f / 60.0f;
+		const std::uint32_t totalStartFrames = std::min<std::uint32_t>(runClip.frameCount, 88u);
+		const float maxAllowedMedianDeg[3]{ 10.0f, 15.0f, 34.0f };
+		const int cancelFrames60[3]{ 1, 2, 4 };  // 17 ms, 33 ms, 67 ms
+
+		for (int ci = 0; ci < 3; ++ci) {
+			std::vector<float> peakDevs;
+			peakDevs.reserve(totalStartFrames);
+			float worstCancelJumpDeg = 0.0f;
+			float worstPostCancelTurnWeight = 0.0f;
+
+			for (std::uint32_t sf = 0; sf < totalStartFrames; ++sf) {
+				const float t0 = static_cast<float>(sf) / runClip.fps;
+				BlendStack bs;
+				Inertializer stackInert;
+				stackInert.Resize(static_cast<std::size_t>(numJoints));
+
+				bs.PushClip(runIdx, t0, true, runClip.DurationSec(), 1.0f, 0.27f);
+				// Warm up 2 frames of uninterrupted run so stackInertializer records true joint velocities.
+				float refTime = t0;
+				for (int w = 0; w < 2; ++w) {
+					bs.AdvanceSlots(dt60);
+					refTime = std::fmod(refTime + dt60, runClip.DurationSec());
+					SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, dispPose);
+					stackInert.RecordFinalDisplayedPose(dispPose, dt60);
+					prevDisp = dispPose;
+				}
+
+				// Enter Turn_090_R at baked entry frame (initElapsed=0 so cancelFrames60={1,2,4}
+				// measures exact 17, 33, 67 ms with zero reference-clock skew against Run_Loop_F).
+				const float turnStartSec = static_cast<float>(turnRClip.entryStartFrame) / turnRClip.fps;
+				bs.PushClip(turnRIdx, turnStartSec, false, turnRClip.DurationSec(), 1.0f, 0.14f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
+				for (int k = 0; k < cancelFrames60[ci]; ++k) {
+					bs.AdvanceSlots(dt60);
+					refTime = std::fmod(refTime + dt60, runClip.DurationSec());
+					SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, dispPose);
+					stackInert.RecordFinalDisplayedPose(dispPose, dt60);
+					prevDisp = dispPose;
+				}
+
+				// Cancel back to Run_Loop_F using the exact production interruption-aware Dead-Blending decision.
+				const auto dec = bs.EvaluateInterruptionDeadBlend(
+					DescribeClip(a_db, turnRIdx), DescribeClip(a_db, runIdx), false, 1.0f, descFn);
+				Check(dec.useDeadBlend, "Interruption decision activates selective Dead-Blending");
+				bs.ReplaceWithSingleClip(runIdx, refTime, true, runClip.DurationSec(), 1.0f);
+				Inertializer::DeadBlendConfig deadCfg{};
+				deadCfg.extrapHalfLifeSec = dec.extrapHalfLifeSec;
+				stackInert.TriggerTransition(dispPose, dec.durationSec, deadCfg);
+
+				// Verify turn clip has exact 0% weight in BlendStack immediately after cancellation.
+				for (const auto& sl : bs.Slots()) {
+					if (sl.active && sl.clipIndex == turnRIdx) {
+						worstPostCancelTurnWeight = std::max(worstPostCancelTurnWeight, std::max(sl.weight, sl.upperWeight));
+					}
+				}
+
+				float peakDevDeg = 0.0f;
+				for (int step = 0; step < 24; ++step) {
+					bs.AdvanceSlots(dt60);
+					refTime = std::fmod(refTime + dt60, runClip.DurationSec());
+					SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, targetPose);
+					if (stackInert.IsActive()) {
+						stackInert.Update(targetPose, dt60, dispPose, false);
+					} else {
+						dispPose = targetPose;
+					}
+					stackInert.RecordFinalDisplayedPose(dispPose, dt60);
+
+					SamplePose(a_lib, runIdx, refTime, refCtx, refSoa, refPose);
+					for (int jIdx : evalJoints) {
+						const float dev = QuatAngleDeg(
+							dispPose[static_cast<std::size_t>(jIdx)].rot,
+							refPose[static_cast<std::size_t>(jIdx)].rot);
+						peakDevDeg = std::max(peakDevDeg, dev);
+						if (step == 0) {
+							const float jStep = QuatAngleDeg(
+								dispPose[static_cast<std::size_t>(jIdx)].rot,
+								prevDisp[static_cast<std::size_t>(jIdx)].rot);
+							worstCancelJumpDeg = std::max(worstCancelJumpDeg, jStep);
+						}
+					}
+					prevDisp = dispPose;
+				}
+				peakDevs.push_back(peakDevDeg);
+			}
+
+			const float medDev = Median(peakDevs);
+			std::printf("  Cancel @ %2.0f ms (%u start frames): postCancelTurnW=%.1f%% medianPeakHipLegDev=%.1f deg cancelStepMax=%.1f deg\n",
+				cancelMsList[ci], totalStartFrames, worstPostCancelTurnWeight * 100.0f, medDev, worstCancelJumpDeg);
+			Check(worstPostCancelTurnWeight < 1e-4f, "Selective Dead-Blending drops canceled turn influence to exact 0%");
+			Check(medDev <= maxAllowedMedianDeg[ci], "Selective Dead-Blending keeps canceled-turn hip/leg deviation low");
+			Check(worstCancelJumpDeg < 22.0f, "Selective Dead-Blending preserves smooth pose continuity on cancel frame");
+		}
+	}
+
+	// =========================================================================
+	// 2. TrajectoryPredictor vs SmoothMover Agreement + Curved Arc Selection
+	// =========================================================================
+	void TestTrajectoryVsSmoothMoverAgreement(const MotionDatabase& a_db)
+	{
+		std::printf("2. Testing TrajectoryPredictor vs SmoothMover agreement & curve selection (30/60/120 FPS)...\n");
+
+		const int runIdx = FindClipIndex(a_db, "M_Relaxed_Run_Loop_F");
+		Check(runIdx >= 0, "Found M_Relaxed_Run_Loop_F");
+		if (runIdx < 0) return;
+		const auto& runClip = a_db.clips[static_cast<std::size_t>(runIdx)];
+
+		const FeelPreset presets[3]{ FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy };
+		const int fpsList[3]{ 30, 60, 120 };
+
+		// (a) Sudden 45-deg and 90-deg keyboard cuts: verify < 2 deg heading error at +200ms with live state
+		//     across all 3 presets and 30 / 60 / 120 FPS, and zero phantom steering extrapolation!
+		for (FeelPreset preset : presets) {
+			const auto feel = FeelProfile::MakePreset(preset);
+			for (int fps : fpsList) {
+				const float dt = 1.0f / static_cast<float>(fps);
+				const float turnAnglesDeg[2]{ 45.0f, 90.0f };
+				for (float turnDeg : turnAnglesDeg) {
+					SmoothMover sm;
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					float x = 0.0f, y = 0.0f, h = 0.0f;
+					sm.SyncFromActual(0.0f, 0.0f, 0.0f, feel.mover.jogSpeedMps);
+
+					// 0.35s straight run warmup
+					const int warmSteps = static_cast<int>(std::lround(0.35f * fps));
+					for (int i = 0; i < warmSteps; ++i) {
+						const auto o = sm.Step(0.0f, 1.0f, false, false, 0.0f, h, dt, feel.mover);
+						h = Wrap2Pi(h + o.yawVelRadS * dt);
+						x += o.velX * dt; y += o.velY * dt;
+						const auto st = sm.CapturePredictionState();
+						tp.UpdateHistory(i * dt, x, y, h, 0.0f, 0.0f, 1.0f, false, false, q,
+							feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
+							true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &st);
+					}
+
+					// Instant keyboard direction shift to turnDeg right (stationary camera = 0)
+					const float turnRad = turnDeg * kDegToRad;
+					const float mx = std::sin(turnRad);
+					const float my = std::cos(turnRad);
+					const auto o0 = sm.Step(mx, my, false, false, 0.0f, h, dt, feel.mover);
+					h = Wrap2Pi(h + o0.yawVelRadS * dt);
+					x += o0.velX * dt; y += o0.velY * dt;
+					const auto st0 = sm.CapturePredictionState();
+					tp.UpdateHistory(warmSteps * dt, x, y, h, 0.0f, mx, my, false, false, q,
+						feel.trajectory, o0.inReversalPivot, false, o0.committedTurnSign,
+						true, o0.velX, o0.velY, 1.0f, -1.0f, o0.activeTurnSign, dt, &st0);
+					tp.PredictFuture(q);
+
+					Check(std::abs(q.steerYawRateCw) < 1e-4f,
+						"Discrete 45/90-deg keyboard cut does NOT hallucinate continuous curve steering");
+
+					// Roll actual SmoothMover forward 200ms and 400ms to measure true ground truth.
+					SmoothMover smTruth = sm;
+					float tx = x, ty = y, th = h;
+					const float hRef = h, xRef = x, yRef = y;
+					const float mocapScale = feel.trajectory.jogClipSpeedMps / feel.trajectory.jogSpeedMps;
+					const int steps200 = static_cast<int>(std::lround(0.20f * fps));
+					for (int i = 0; i < steps200; ++i) {
+						const auto o = smTruth.Step(mx, my, false, false, 0.0f, th, dt, feel.mover);
+						th = Wrap2Pi(th + o.yawVelRadS * dt);
+						tx += o.velX * dt; ty += o.velY * dt;
+					}
+					const float predRot200Deg = std::atan2(q.trajDirXY[1][0], q.trajDirXY[1][1]) * kRadToDeg;
+					const float actRot200Deg = WrapPi(th - hRef) * kRadToDeg;
+					const float rotErr200Deg = std::abs(predRot200Deg - actRot200Deg);
+
+					float actLocX = 0.0f, actLocY = 0.0f;
+					OSF::Locomotion::Math::WorldDeltaToActorLocal(
+						(tx - xRef) * mocapScale, (ty - yRef) * mocapScale,
+						std::cos(hRef), std::sin(hRef), actLocX, actLocY);
+					const float posErr200Cm = std::hypot(q.trajPosXY[1][0] - actLocX, q.trajPosXY[1][1] - actLocY) * 100.0f;
+
+					const float maxRotErrDeg = (fps == 30) ? 4.5f : ((fps == 120) ? 2.5f : 1.0f);
+					if ((fps == 60 && preset == FeelPreset::kResponsive) || rotErr200Deg >= maxRotErrDeg) {
+						std::printf("  %s %3dHz sudden %.0f deg cut (+200ms): pred=%.1f deg vs actual=%.1f deg (err=%.2f deg, posErr=%.1f cm)\n",
+							FeelProfile::PresetName(preset), fps, turnDeg, predRot200Deg, actRot200Deg, rotErr200Deg, posErr200Cm);
+					}
+					Check(rotErr200Deg < maxRotErrDeg, "TrajectoryPredictor +200ms heading matches SmoothMover closely on sudden 45/90 cuts");
+					Check(posErr200Cm < 5.0f, "TrajectoryPredictor +200ms position matches SmoothMover within 5 cm on sudden 45/90 cuts");
+				}
+			}
+		}
+
+		// (b) Sustained 90 deg/s mouse curve: verify accurate +200/+400/+600ms prediction AND 88/88 Arc clip selection!
+		{
+			const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			constexpr float dt = 1.0f / 60.0f;
+			constexpr float omega = 90.0f * kDegToRad;
+			SmoothMover sm;
+			TrajectoryPredictor tp;
+			QueryFeatures q{};
+			float x = 0.0f, y = 0.0f, h = 0.0f, cam = 0.0f;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, feel.mover.jogSpeedMps);
+
+			// 0.45s sustained 90 deg/s curve warmup (clears 0.20s sustainedCurveDir latch cleanly)
+			for (int i = 0; i < 27; ++i) {
+				cam = Wrap2Pi(cam + omega * dt);
+				const auto o = sm.Step(0.0f, 1.0f, false, false, cam, h, dt, feel.mover);
+				h = Wrap2Pi(h + o.yawVelRadS * dt);
+				x += o.velX * dt; y += o.velY * dt;
+				const auto st = sm.CapturePredictionState();
+				tp.UpdateHistory(i * dt, x, y, h, cam, 0.0f, 1.0f, false, false, q,
+					feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
+					true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &st);
+			}
+			tp.PredictFuture(q);
+			std::printf("  Sustained 90d/s warmup state: curveDir=%d headYawRate=%.2f steerRate=%.2f trajDir2=(%.2f,%.2f)\n",
+				static_cast<int>(q.sustainedCurveDir), q.headingYawRateCw, q.steerYawRateCw,
+				q.trajDirXY[2][0], q.trajDirXY[2][1]);
+
+			// Measure actual SmoothMover continuing at 90 deg/s for 200/400/600ms
+			SmoothMover smTruth = sm;
+			float tx = x, ty = y, th = h, tcam = cam;
+			const float hRef = h, xRef = x, yRef = y;
+			const float mocapScale = feel.trajectory.jogClipSpeedMps / feel.trajectory.jogSpeedMps;
+			float actRotDeg[3]{}, predRotDeg[3]{}, posErrCm[3]{};
+			const int sampleSteps[3]{ 12, 24, 36 };
+			int curStep = 0;
+			for (int sIdx = 0; sIdx < 3; ++sIdx) {
+				while (curStep < sampleSteps[sIdx]) {
+					tcam = Wrap2Pi(tcam + omega * dt);
+					const auto o = smTruth.Step(0.0f, 1.0f, false, false, tcam, th, dt, feel.mover);
+					th = Wrap2Pi(th + o.yawVelRadS * dt);
+					tx += o.velX * dt; ty += o.velY * dt;
+					++curStep;
+				}
+				predRotDeg[sIdx] = std::atan2(q.trajDirXY[sIdx + 1][0], q.trajDirXY[sIdx + 1][1]) * kRadToDeg;
+				actRotDeg[sIdx] = WrapPi(th - hRef) * kRadToDeg;
+				float ax = 0.0f, ay = 0.0f;
+				OSF::Locomotion::Math::WorldDeltaToActorLocal(
+					(tx - xRef) * mocapScale, (ty - yRef) * mocapScale,
+					std::cos(hRef), std::sin(hRef), ax, ay);
+				posErrCm[sIdx] = std::hypot(q.trajPosXY[sIdx + 1][0] - ax, q.trajPosXY[sIdx + 1][1] - ay) * 100.0f;
+			}
+			std::printf("  Sustained 90d/s curve: +200ms=%.1f/%.1fd (%.1fcm) +400ms=%.1f/%.1fd (%.1fcm) +600ms=%.1f/%.1fd (%.1fcm)\n",
+				predRotDeg[0], actRotDeg[0], posErrCm[0],
+				predRotDeg[1], actRotDeg[1], posErrCm[1],
+				predRotDeg[2], actRotDeg[2], posErrCm[2]);
+			Check(std::abs(predRotDeg[0] - actRotDeg[0]) < 3.0f, "90 deg/s curve +200ms heading matches within 3 deg");
+			Check(predRotDeg[1] >= 28.0f && predRotDeg[2] >= 38.0f, "90 deg/s curve predicts genuine sustained turn at +400ms and +600ms");
+			Check(posErrCm[2] < 25.0f, "90 deg/s curve +600ms position error drops well below 25 cm (was 82 cm)");
+
+			// Test across ALL 88 starting frames of M_Relaxed_Run_Loop_F: must select M_Neutral_Run_Arc_*_R 88/88 times!
+			std::uint32_t arcWins = 0;
+			const std::uint32_t nFrames = std::min<std::uint32_t>(runClip.frameCount, 88u);
+			for (std::uint32_t f = 0; f < nFrames; ++f) {
+				QueryFeatures qf = q;
+				const auto& mf = a_db.frames[runClip.startFrameIndex + f];
+				std::memcpy(qf.lFootLocal, mf.lFootLocal, sizeof(qf.lFootLocal));
+				std::memcpy(qf.rFootLocal, mf.rFootLocal, sizeof(qf.rFootLocal));
+				std::memcpy(qf.lFootVel, mf.lFootVel, sizeof(qf.lFootVel));
+				std::memcpy(qf.rFootVel, mf.rFootVel, sizeof(qf.rFootVel));
+				std::memcpy(qf.hipsVel, mf.hipsVel, sizeof(qf.hipsVel));
+				const auto m = MotionMatcher::Search(a_db, qf, runIdx, static_cast<std::int32_t>(f), false);
+				if (a_db.clips[m.clipIndex].isArcLoop && a_db.clips[m.clipIndex].arcDir > 0) {
+					++arcWins;
+				}
+			}
+			std::printf("  Sustained 90d/s curve Arc selection: %u/%u frames selected M_Neutral_Run_Arc_*_R\n", arcWins, nFrames);
+			Check(arcWins == nFrames, "Sustained 90 deg/s mouse curve selects curved Run_Arc_*_R across 88/88 starting frames");
+
+			// (c) Rapid invalidation when mouse steering stops -> must drop steerYawRateCw cleanly within 80ms!
+			for (int i = 0; i < 5; ++i) {
+				const auto o = sm.Step(0.0f, 1.0f, false, false, cam, h, dt, feel.mover);
+				h = Wrap2Pi(h + o.yawVelRadS * dt);
+				x += o.velX * dt; y += o.velY * dt;
+				const auto st = sm.CapturePredictionState();
+				tp.UpdateHistory((27 + i) * dt, x, y, h, cam, 0.0f, 1.0f, false, false, q,
+					feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
+					true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &st);
+			}
+			Check(std::abs(q.steerYawRateCw) < 0.25f, "Stopping mouse steering rapidly invalidates curve extrapolation (< 85ms)");
+
+			// (d) Rapid invalidation on steering reversal (+90d/s -> -90d/s) -> instant sign flip + volatility spike!
+			{
+				SmoothMover smRev;
+				TrajectoryPredictor tpRev;
+				QueryFeatures qRev{};
+				float rx = 0.0f, ry = 0.0f, rh = 0.0f, rcam = 0.0f;
+				smRev.SyncFromActual(0.0f, 0.0f, 0.0f, feel.mover.jogSpeedMps);
+				for (int i = 0; i < 15; ++i) {
+					rcam = Wrap2Pi(rcam + omega * dt);
+					const auto o = smRev.Step(0.0f, 1.0f, false, false, rcam, rh, dt, feel.mover);
+					rh = Wrap2Pi(rh + o.yawVelRadS * dt);
+					rx += o.velX * dt; ry += o.velY * dt;
+					tpRev.UpdateHistory(i * dt, rx, ry, rh, rcam, 0.0f, 1.0f, false, false, qRev, feel.trajectory, false, false, 0.0f, true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt);
+				}
+				Check(qRev.steerYawRateCw > 0.8f, "Positive sustained curve charges positive steerYawRateCw");
+				rcam = Wrap2Pi(rcam - omega * dt);
+				const auto oFlip = smRev.Step(0.0f, 1.0f, false, false, rcam, rh, dt, feel.mover);
+				rh = Wrap2Pi(rh + oFlip.yawVelRadS * dt);
+				rx += oFlip.velX * dt; ry += oFlip.velY * dt;
+				tpRev.UpdateHistory(15 * dt, rx, ry, rh, rcam, 0.0f, 1.0f, false, false, qRev, feel.trajectory, false, false, 0.0f, true, oFlip.velX, oFlip.velY, 1.0f, -1.0f, oFlip.activeTurnSign, dt);
+				Check(qRev.steerYawRateCw <= 0.0f && qRev.intentVolatility >= 0.50f,
+					"Steering reversal immediately invalidates positive curve extrapolation and raises intentVolatility");
+			}
+		}
+	}
+
+	// =========================================================================
+	// 3. Closed-Loop Rapid Zigzag Flow (30 / 60 / 120 FPS Full Pipeline)
+	// =========================================================================
+	void TestClosedLoopZigzagFlow(
+		const MotionDatabase& a_db,
+		const ClipLibrary&    a_lib,
+		const AdditiveLeanLibrary& a_leanLib,
+		const AdditiveAimOffsetLibrary& a_aoLib,
+		const std::unordered_map<std::string, int>& a_byName)
+	{
+		std::printf("3. Testing full closed-loop rapid zigzag (W -> D -> A -> W @ 30/60/120 FPS)...\n");
+
+		const LegChainIndices left{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot") };
+		const LegChainIndices right{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot") };
+		const UpperBodyChainIndices upper{
+			a_byName.at("com"), a_byName.at("c_hips"),
+			{ a_byName.at("c_spine"), a_byName.at("c_spine1"), a_byName.at("c_spine2"), a_byName.at("c_chest") },
+			{ a_byName.at("c_neck"), a_byName.at("c_neck1"), a_byName.at("c_head") }
+		};
+		const int numJoints = a_lib.NumJoints();
+		const auto numSoa = static_cast<std::size_t>(a_lib.skeleton->num_soa_joints());
+		const std::array<int, 7> trackJoints{
+			a_byName.at("c_hips"),
+			a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"),
+			a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"),
+		};
+		auto descFn = [&](std::int32_t a_idx) noexcept { return DescribeClip(a_db, a_idx); };
+
+		const int fpsList[3]{ 30, 60, 120 };
+		for (int fps : fpsList) {
+			const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			const float dt = 1.0f / static_cast<float>(fps);
+			SmoothMover sm;
+			TrajectoryPredictor tp;
+			OffsetRootBoneController orb;
+			AdditiveLeanAndLookController lean;
+			BlendStack bs;
+			Inertializer stackInert;
+			FootLockController footLock;
+			stackInert.Resize(static_cast<std::size_t>(numJoints));
+
+			std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> ctxs;
+			std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> slotSoa;
+			for (auto& c : ctxs) c.Resize(numJoints);
+			for (auto& s : slotSoa) s.resize(numSoa);
+			std::vector<ozz::math::SoaTransform> blendedSoa(numSoa);
+			std::vector<InertialPoseJoint> targetPose(static_cast<std::size_t>(numJoints));
+			std::vector<InertialPoseJoint> dispPose(static_cast<std::size_t>(numJoints));
+			std::vector<InertialPoseJoint> prevDisp(static_cast<std::size_t>(numJoints));
+
+			float capX = 0.0f, capY = 0.0f, hdg = 0.0f;
+			sm.SyncFromActual(0.0f, 0.0f, 0.0f, feel.mover.jogSpeedMps);
+			orb.SyncCapsuleHeading(0.0f);
+			orb.SyncCapsulePosition(0.0f, 0.0f);
+
+			std::int32_t curClip = -1;
+			double lastSearchSec = -1.0;
+			double lastSwitchSec = -1.0;
+			bool hasPrevDisp = false;
+			bool hasPoseHist = false;
+			Vec3 histL{}, histR{}, histH{}, histLV{}, histRV{}, histHV{};
+			bool prevLockedL = false, prevLockedR = false;
+			Vec3 prevWorldFootL{}, prevWorldFootR{};
+			float maxLockedFootDriftCm = 0.0f;
+			float maxHipLegFrameJumpDeg = 0.0f;
+			float peakVolatility = 0.0f;
+			float endVolatility = 1.0f;
+			int deadBlendTriggers = 0;
+			bool anyNonFinite = false;
+
+			// Timeline (2.2s): 0.4s W -> 0.14s D -> 0.14s A -> 0.14s D -> 0.14s A -> 1.24s W straight recovery
+			const int totalSteps = static_cast<int>(std::lround(2.2f * fps));
+			for (int step = 0; step < totalSteps; ++step) {
+				const double now = step * dt;
+				float mx = 0.0f, my = 1.0f;
+				if (now >= 0.40 && now < 0.54) { mx = 1.0f; my = 0.0f; }
+				else if (now >= 0.54 && now < 0.68) { mx = -1.0f; my = 0.0f; }
+				else if (now >= 0.68 && now < 0.82) { mx = 1.0f; my = 0.0f; }
+				else if (now >= 0.82 && now < 0.96) { mx = -1.0f; my = 0.0f; }
+
+				const auto smOut = sm.Step(mx, my, false, false, 0.0f, hdg, dt, feel.mover);
+				hdg = Wrap2Pi(hdg + smOut.yawVelRadS * dt);
+				capX += smOut.velX * dt;
+				capY += smOut.velY * dt;
+				const auto smState = sm.CapturePredictionState();
+
+				QueryFeatures q{};
+				const float preVisH = orb.VisualWorldHeading(hdg);
+				tp.UpdateHistory(now, capX, capY, preVisH, 0.0f, mx, my, false, false, q,
+					feel.trajectory, smOut.inReversalPivot, false, smOut.committedTurnSign,
+					true, smOut.velX, smOut.velY, 1.0f, -1.0f, smOut.activeTurnSign, dt, &smState);
+				peakVolatility = std::max(peakVolatility, q.intentVolatility);
+				endVolatility = q.intentVolatility;
+
+				if (!bs.Empty()) {
+					bs.AdvanceSlots(dt);
+				}
+
+				const bool entering = (curClip < 0);
+				const bool searchDue = entering || (lastSearchSec < 0.0) || ((now - lastSearchSec) >= 0.035);
+				if (searchDue) {
+					tp.PredictFuture(q);
+					lastSearchSec = now;
+					if (hasPoseHist) {
+						q.lFootLocal[0] = histL.x; q.lFootLocal[1] = histL.y; q.lFootLocal[2] = histL.z;
+						q.rFootLocal[0] = histR.x; q.rFootLocal[1] = histR.y; q.rFootLocal[2] = histR.z;
+						q.lFootVel[0] = histLV.x; q.lFootVel[1] = histLV.y; q.lFootVel[2] = histLV.z;
+						q.rFootVel[0] = histRV.x; q.rFootVel[1] = histRV.y; q.rFootVel[2] = histRV.z;
+						q.hipsVel[0] = histHV.x; q.hipsVel[1] = histHV.y; q.hipsVel[2] = histHV.z;
+					}
+					int curFrame = 0;
+					if (!entering) {
+						if (const auto* ps = bs.PrimarySlot()) {
+							const auto& cc = a_db.clips[static_cast<std::size_t>(curClip)];
+							curFrame = std::clamp<int>(static_cast<int>(std::lround(ps->localTimeSec * cc.fps)), 0, static_cast<int>(cc.frameCount) - 1);
+						}
+					}
+					const auto match = MotionMatcher::Search(a_db, q, entering ? -1 : curClip, curFrame, entering);
+					if (entering || (match.switched && (lastSwitchSec < 0.0 || (now - lastSwitchSec) >= 0.05))) {
+						const int oldClip = curClip;
+						curClip = static_cast<std::int32_t>(match.clipIndex);
+						const auto& nextC = a_db.clips[match.clipIndex];
+						const float nextT = static_cast<float>(match.localFrame) / std::max(nextC.fps, 1.0f);
+						lastSwitchSec = now;
+
+						InterruptionDeadBlendDecision dec{};
+						if (!entering && oldClip >= 0 && stackInert.HasHistory()) {
+							dec = bs.EvaluateInterruptionDeadBlend(
+								DescribeClip(a_db, oldClip), DescribeClip(a_db, curClip), false, feel.blendScale, descFn);
+						}
+						if (dec.useDeadBlend) {
+							++deadBlendTriggers;
+							bs.ReplaceWithSingleClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), 1.0f);
+							Inertializer::DeadBlendConfig dcfg{};
+							dcfg.extrapHalfLifeSec = dec.extrapHalfLifeSec;
+							stackInert.TriggerTransition(dispPose, dec.durationSec, dcfg);
+						} else {
+							const float bDur = nextC.isTurn ? 0.14f : 0.27f;
+							bs.PushClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), 1.0f, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f), 1.38f);
+							if (!entering && bs.LastEvictedWeight() >= 0.03f && stackInert.HasHistory()) {
+								stackInert.TriggerTransition(dispPose, 0.09f);
+							}
+						}
+						if (nextC.isTurn || nextC.isStart) {
+							footLock.SoftReleasePins();
+						}
+					}
+				}
+
+				SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, targetPose);
+				if (stackInert.IsActive()) {
+					stackInert.Update(targetPose, dt, dispPose, false);
+				} else {
+					dispPose = targetPose;
+				}
+				stackInert.RecordFinalDisplayedPose(dispPose, dt);
+
+				const LegFkSnapshot hL = ComputeLegFk(dispPose, left);
+				const LegFkSnapshot hR = ComputeLegFk(dispPose, right);
+				if (hasPoseHist) {
+					const float invDt = 1.0f / dt;
+					histLV = (hL.footPos - histL) * invDt;
+					histRV = (hR.footPos - histR) * invDt;
+					histHV = (hL.hipsPos - histH) * invDt;
+				}
+				histL = hL.footPos; histR = hR.footPos; histH = hL.hipsPos;
+				hasPoseHist = true;
+
+				// Blend features & apply OffsetRootBone + AdditiveLeanAndLook + FootLockIK.
+				float cL = 0.0f, cR = 0.0f, rootSpd = 0.0f, yawCcw = 0.0f, wSum = 0.0f;
+				for (const auto& sl : bs.Slots()) {
+					if (!sl.active || sl.weight <= 1e-4f) continue;
+					const auto& sc = a_db.clips[static_cast<std::size_t>(sl.clipIndex)];
+					const auto sf = static_cast<std::uint32_t>(std::clamp<int>(
+						static_cast<int>(std::lround(sl.localTimeSec * sc.fps)), 0, static_cast<int>(sc.frameCount) - 1));
+					const auto& mf = a_db.frames[sc.startFrameIndex + sf];
+					cL += mf.contactL * sl.weight;
+					cR += mf.contactR * sl.weight;
+					rootSpd += mf.rootSpeedXY * sl.playRate * sl.weight;
+					yawCcw += mf.rootYawRate * sl.playRate * sl.weight;
+					wSum += sl.weight;
+				}
+				if (wSum > 1e-4f) { cL /= wSum; cR /= wSum; rootSpd /= wSum; yawCcw /= wSum; }
+
+				const auto& actClip = a_db.clips[static_cast<std::size_t>(curClip)];
+				(void)orb.Update(hdg, yawCcw, 1.0f,
+					actClip.isTurn ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					actClip.isTurn180, dt, feel.offsetRoot, false);
+				(void)orb.UpdateTranslation(capX, capY, rootSpd, 1.0f,
+					actClip.isTurn ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					actClip.isTurn, dt, feel.offsetRoot, false);
+				orb.ApplyToPose(dispPose, left.com);
+				orb.ApplyTranslationToPose(dispPose, left.com, hdg);
+
+				const float desYaw = Wrap2Pi(std::atan2(mx, my));
+				lean.UpdateAndApply(
+					dispPose, upper, orb.VisualWorldHeading(hdg),
+					smOut.velX, smOut.velY, 0.0f, 0.0f, desYaw, true, dt,
+					feel.leanAndLook, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+
+				Transform actorWorld{};
+				const float cH = std::cos(hdg);
+				const float sH = std::sin(hdg);
+				actorWorld.row0 = { cH, -sH, 0.0f };
+				actorWorld.row1 = { sH,  cH, 0.0f };
+				actorWorld.row2 = { 0.0f, 0.0f, 1.0f };
+				actorWorld.pos = { capX, capY, 0.0f };
+				actorWorld.scale = 1.0f;
+
+				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, cL, cR, smOut.speed, rootSpd, dt);
+
+				const LegFkSnapshot postL = ComputeLegFk(dispPose, left);
+				const LegFkSnapshot postR = ComputeLegFk(dispPose, right);
+				const Vec3 wL = TransformPoint(actorWorld, postL.footPos);
+				const Vec3 wR = TransformPoint(actorWorld, postR.footPos);
+				if (ikDbg.lockedL && ikDbg.lockWeightL >= 0.95f && prevLockedL) {
+					maxLockedFootDriftCm = std::max(maxLockedFootDriftCm, LengthXY(wL - prevWorldFootL) * 100.0f);
+				}
+				if (ikDbg.lockedR && ikDbg.lockWeightR >= 0.95f && prevLockedR) {
+					maxLockedFootDriftCm = std::max(maxLockedFootDriftCm, LengthXY(wR - prevWorldFootR) * 100.0f);
+				}
+				prevLockedL = ikDbg.lockedL && ikDbg.lockWeightL >= 0.95f;
+				prevLockedR = ikDbg.lockedR && ikDbg.lockWeightR >= 0.95f;
+				prevWorldFootL = wL;
+				prevWorldFootR = wR;
+
+				for (int jIdx : trackJoints) {
+					const auto& jt = dispPose[static_cast<std::size_t>(jIdx)];
+					if (!std::isfinite(jt.pos[0]) || !std::isfinite(jt.rot[3])) {
+						anyNonFinite = true;
+					}
+					if (hasPrevDisp) {
+						const float stepDeg = QuatAngleDeg(jt.rot, prevDisp[static_cast<std::size_t>(jIdx)].rot);
+						maxHipLegFrameJumpDeg = std::max(maxHipLegFrameJumpDeg, stepDeg);
+					}
+				}
+				prevDisp = dispPose;
+				hasPrevDisp = true;
+			}
+
+			std::printf("  Zigzag @ %3d FPS: peakVol=%.2f endVol=%.2f deadBlends=%d maxStep=%.1f deg maxLockedDrift=%.2f cm\n",
+				fps, peakVolatility, endVolatility, deadBlendTriggers, maxHipLegFrameJumpDeg, maxLockedFootDriftCm);
+			Check(!anyNonFinite, "Closed-loop rapid zigzag produces zero NaN/Inf across all joints");
+			Check(peakVolatility >= 0.70f && endVolatility < 0.05f,
+				"Intent volatility spikes during rapid zigzag and decays cleanly on straight run-out");
+			const float maxAllowedStepDeg = (fps == 30) ? 55.0f : ((fps == 60) ? 35.0f : 22.0f);
+			Check(maxHipLegFrameJumpDeg <= maxAllowedStepDeg,
+				"Closed-loop rapid zigzag keeps per-frame hip/leg joint steps bounded with zero pops");
+			Check(maxLockedFootDriftCm < 1.5f,
+				"Closed-loop rapid zigzag keeps fully locked stance feet tightly planted (< 1.5 cm/frame)");
+		}
+	}
+
+	// =========================================================================
+	// 4. AimOffset 8-Deg Continuity & Anticipatory Banking Lead
+	// =========================================================================
+	void TestAimOffsetContinuityAndAnticipatoryLean(
+		const ClipLibrary&               a_lib,
+		const AdditiveLeanLibrary&       a_leanLib,
+		const AdditiveAimOffsetLibrary&  a_aoLib,
+		const std::unordered_map<std::string, int>& a_byName)
+	{
+		std::printf("4. Testing continuous AimOffset gaze blend & anticipatory banking lead...\n");
+
+		const UpperBodyChainIndices upper{
+			a_byName.at("com"), a_byName.at("c_hips"),
+			{ a_byName.at("c_spine"), a_byName.at("c_spine1"), a_byName.at("c_spine2"), a_byName.at("c_chest") },
+			{ a_byName.at("c_neck"), a_byName.at("c_neck1"), a_byName.at("c_head") }
+		};
+		const int numJoints = a_lib.NumJoints();
+		std::vector<InertialPoseJoint> restPose(static_cast<std::size_t>(numJoints));
+		for (auto& j : restPose) { j.rot[3] = 1.0f; }
+
+		// (a) Stationary camera at 0 deg, character running sideways (+90 deg visual heading -> camErr = -90 deg),
+		//     sweeping desired heading error smoothly from 0 deg -> 25 deg in 0.5-deg steps across the old 8 deg cliff!
+		{
+			AdditiveLeanAndLookController ctrl;
+			float prevTargetYaw = 0.0f;
+			float prevTargetW = 0.0f;
+			float maxTargetYawStepDeg = 0.0f;
+			float maxTargetWStep = 0.0f;
+			float yawAt0 = 0.0f, yawAt22 = 0.0f;
+
+			for (int i = 0; i <= 50; ++i) {
+				const float desErrDeg = 0.5f * static_cast<float>(i);
+				const float visHeading = 90.0f * kDegToRad;
+				const float desHeading = (90.0f + desErrDeg) * kDegToRad;
+				auto pose = restPose;
+				ctrl.UpdateAndApply(
+					pose, upper, visHeading,
+					4.25f, 0.0f,
+					/*camYaw=*/0.0f, /*camPitch=*/0.0f,
+					desHeading, true, 1.0f / 60.0f,
+					{}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+
+				const float curYaw = ctrl.TargetAimOffsetYawDeg();
+				const float curW = ctrl.TargetAimOffsetWeight();
+				if (i == 0) {
+					yawAt0 = curYaw;
+				} else {
+					maxTargetYawStepDeg = std::max(maxTargetYawStepDeg, std::abs(curYaw - prevTargetYaw));
+					maxTargetWStep = std::max(maxTargetWStep, std::abs(curW - prevTargetW));
+				}
+				if (i == 44) yawAt22 = curYaw;
+				prevTargetYaw = curYaw;
+				prevTargetW = curW;
+			}
+			std::printf("  AimOffset sweep (camErr=-90d, desErr=0..25d): yaw0=%.1fd yaw22=%.1fd max0.5dStep=%.2fd maxWStep=%.3f\n",
+				yawAt0, yawAt22, maxTargetYawStepDeg, maxTargetWStep);
+			Check(yawAt0 < -80.0f && yawAt22 > 12.0f,
+				"AimOffset smoothly spans camera gaze (-90 deg) at 0 deg error to movement look-ahead (+17 deg) at 22 deg");
+			Check(maxTargetYawStepDeg < 7.0f,
+				"AimOffset target yaw has ZERO discontinuity jump across 8 deg boundary (< 7 deg per 0.5 deg sweep, was ~96 deg!)");
+			Check(maxTargetWStep < 0.05f,
+				"AimOffset target weight transitions continuously across 8 deg boundary");
+		}
+
+		// (b) Anticipatory banking lead: initiates immediately when desired heading turns +45 deg
+		//     BEFORE visual heading has turned (dH == 0), while staying 0.0 on straight runs,
+		//     180-deg straight-line reversals, and leanWeight == 0.0f!
+		{
+			AdditiveLeanAndLookController ctrlMocap;
+			AdditiveLeanAndLookController ctrlProc;
+			const float dt = 1.0f / 60.0f;
+
+			// 3 frames straight at 4.25 m/s -> lean stays exact 0.0
+			for (int i = 0; i < 3; ++i) {
+				auto p1 = restPose, p2 = restPose;
+				ctrlMocap.UpdateAndApply(p1, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 0.0f, true, dt, {}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+				ctrlProc.UpdateAndApply(p2, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 0.0f, true, dt, {}, nullptr, 1.0f, nullptr, false, 1.0f);
+			}
+			Check(std::abs(ctrlMocap.MocapLeanX()) < 1e-4f && std::abs(ctrlProc.BankRollRad()) < 1e-4f,
+				"Straight running produces exact 0.0 anticipatory lean");
+
+			// Frame 1..4 (33ms and 67ms) of sudden +45 deg desired cut while visual heading is STILL 0.0 (realized angVel == 0!)
+			float antMocap33 = 0.0f, antProcDeg33 = 0.0f;
+			for (int i = 0; i < 4; ++i) {
+				auto p1 = restPose, p2 = restPose;
+				ctrlMocap.UpdateAndApply(p1, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+				ctrlProc.UpdateAndApply(p2, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, nullptr, 1.0f, nullptr, false, 1.0f);
+				if (i == 1) {
+					antMocap33 = ctrlMocap.MocapLeanX();
+					antProcDeg33 = ctrlProc.BankRollRad() * kRadToDeg;
+				}
+			}
+			const float antMocap67 = ctrlMocap.MocapLeanX();
+			const float antProcDeg67 = ctrlProc.BankRollRad() * kRadToDeg;
+
+			// 180-deg straight reversal (absDes = pi): revFade == 0 -> ZERO spurious sideways bank!
+			AdditiveLeanAndLookController ctrlRev;
+			for (int i = 0; i < 4; ++i) {
+				auto p = restPose;
+				const float des = (i < 2) ? 0.0f : std::numbers::pi_v<float>;
+				ctrlRev.UpdateAndApply(p, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, des, true, dt, {}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+			}
+			const float revSideLean = std::abs(ctrlRev.MocapLeanX());
+
+			// leanWeight == 0.0f guard: remains exact 0.0 even with +45 deg desired error!
+			AdditiveLeanAndLookController ctrlMuted;
+			for (int i = 0; i < 4; ++i) {
+				auto p = restPose;
+				ctrlMuted.UpdateAndApply(p, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, &a_leanLib, 0.0f, &a_aoLib, false, 1.0f);
+			}
+
+			std::printf("  Anticipatory lean (0 realized angVel): @33ms mocapX=+%.3f procBank=+%.2fd | @67ms mocapX=+%.3f procBank=+%.2fd | 180rev=%.4f muted=%.4f\n",
+				antMocap33, antProcDeg33, antMocap67, antProcDeg67, revSideLean, std::abs(ctrlMuted.MocapLeanX()));
+			Check(antMocap33 > 0.02f && antProcDeg33 > 0.12f && antMocap67 > 0.07f && antProcDeg67 > 0.40f,
+				"Anticipatory banking initiates cleanly into +45 deg turn before realized heading yaw rate builds");
+			Check(revSideLean < 1e-4f,
+				"180-deg straight-line reversal fades anticipatory sideways bank to exact 0.0");
+			Check(std::abs(ctrlMuted.MocapLeanX()) < 1e-5f,
+				"Anticipatory lean respects leanWeight=0.0f suppression cleanly");
+		}
+	}
+}
+
+int main()
+{
+	std::printf("=== OSF Locomotion Motion-Quality Regression Suite ===\n");
+
+	MotionDatabase db;
+	std::string err;
+	if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+		std::fprintf(stderr, "FAIL: Could not load assets/gasp_holstered/holstered.mmdb (%s)\n", err.c_str());
+		return 1;
+	}
+	db.BuildSearchIndex();
+
+	std::vector<std::string> rels;
+	rels.reserve(db.clips.size());
+	for (const auto& c : db.clips) rels.push_back(c.glbRelPath);
+
+	ClipLibrary lib;
+	if (!LoadClipLibrary(db.rootDir, rels, lib, err)) {
+		std::fprintf(stderr, "FAIL: Could not load holstered ozz clips (%s)\n", err.c_str());
+		return 1;
+	}
+
+	std::vector<std::string> jointNames;
+	std::unordered_map<std::string, int> byName;
+	const auto rawNames = lib.skeleton->joint_names();
+	jointNames.reserve(static_cast<std::size_t>(lib.NumJoints()));
+	for (int i = 0; i < lib.NumJoints(); ++i) {
+		jointNames.emplace_back(rawNames[i]);
+		std::string lo{ rawNames[i] };
+		for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+		byName[lo] = i;
+	}
+
+	AdditiveLeanLibrary leanLib;
+	AdditiveAimOffsetLibrary aoLib;
+	Check(leanLib.LoadFromFile("assets/gasp_holstered/holstered_leans.mmlp", err), "Load holstered_leans.mmlp");
+	Check(aoLib.LoadFromFile("assets/gasp_holstered/holstered_aimoffset.mmao", err), "Load holstered_aimoffset.mmao");
+	leanLib.BindSkeleton(jointNames);
+	aoLib.BindSkeleton(jointNames);
+	Check(leanLib.IsReady() && aoLib.IsReady(), "Bind .mmlp and .mmao additive libraries to skeleton");
+
+	TestInterruptedTurnInfluenceAndDeviation(db, lib, byName);
+	TestTrajectoryVsSmoothMoverAgreement(db);
+	TestClosedLoopZigzagFlow(db, lib, leanLib, aoLib, byName);
+	TestAimOffsetContinuityAndAnticipatoryLean(lib, leanLib, aoLib, byName);
+
+	if (g_failures > 0) {
+		std::fprintf(stderr, "FAILED: %d motion-quality check(s) failed.\n", g_failures);
+		return 1;
+	}
+	std::printf("ALL MOTION-QUALITY REGRESSION CHECKS PASSED!\n");
+	return 0;
+}

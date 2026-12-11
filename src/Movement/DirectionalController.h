@@ -71,11 +71,13 @@ namespace OSF::Locomotion::Movement
 		// to eliminate clock beat judder and velocity finite-difference lag).
 		struct AuthoritativeMotionSample
 		{
-			bool  hasVelocity = false;
-			float velX = 0.0f;
-			float velY = 0.0f;
-			bool  hasSimDt = false;
-			float simDt = 0.0f;
+			bool                         hasVelocity = false;
+			float                        velX = 0.0f;
+			float                        velY = 0.0f;
+			bool                         hasSimDt = false;
+			float                        simDt = 0.0f;
+			bool                         hasMoverState = false;
+			SmoothMover::PredictionState moverState{};
 		};
 		[[nodiscard]] AuthoritativeMotionSample ReadAuthoritativeMotion() const noexcept;
 

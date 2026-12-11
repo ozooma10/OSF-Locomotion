@@ -106,6 +106,105 @@ namespace OSF::Locomotion::Movement
 			float activeTurnSign = 0.0f;    // +1 right (CW), -1 left (CCW) whenever turning or reversing, 0 when straight/idle
 		};
 
+		// Lightweight snapshot of SmoothMover's internal kinematic & smoothing state so
+		// TrajectoryPredictor can run an exact cloned SmoothMover future rollout with zero drift.
+		struct PredictionState
+		{
+			bool  valid = false;
+			float smoothedAccelX = 0.0f;
+			float smoothedAccelY = 0.0f;
+			bool  hasSmoothedDir = false;
+			float smoothedDirYaw = 0.0f;
+			float turnSign = -1.0f;
+			float activeTurnSign = 0.0f;
+			float prevYawVel = 0.0f;
+			float smoothedYawVel = 0.0f;
+			float circlingTimeSec = 0.0f;
+			float circlingSign = 0.0f;
+			bool  inReversalPivot = false;
+			float reversalTargetYaw = 0.0f;
+			float reversalPivotElapsed = 0.0f;
+		};
+
+		// Loop-invariant exponential factors for fixed-dt rollouts (eliminates ~240 exp() calls per rollout).
+		struct StepExpFactors
+		{
+			float dt = 0.0f;
+			float dirAlpha = 1.0f;
+			float latExpNormal = 0.0f;
+			float latExpSprint = 0.0f;
+			float accExp = 0.0f;
+			float accSmoothAlpha = 1.0f;
+			float yawSmoothAlpha = 1.0f;
+			bool  valid = false;
+
+			[[nodiscard]] static StepExpFactors Make(float a_dt, const Config& a_cfg) noexcept
+			{
+				StepExpFactors f{};
+				f.dt = std::clamp(a_dt, 0.0f, 0.1f);
+				if (f.dt <= 1e-5f) {
+					return f;
+				}
+				f.dirAlpha = (a_cfg.inputDirHalfLifeSec > 1e-4f)
+					? Math::ExpAlpha(f.dt, a_cfg.inputDirHalfLifeSec, 1e-4f)
+					: 1.0f;
+				f.latExpNormal = 1.0f - std::exp(-a_cfg.lateralFrictionRate * f.dt);
+				f.latExpSprint = 1.0f - std::exp(-a_cfg.sprintLateralFrictionRate * f.dt);
+				f.accExp = 1.0f - std::exp(-a_cfg.accelRate * f.dt);
+				f.accSmoothAlpha = (a_cfg.accelSmoothHalfLifeSec > 1e-4f)
+					? Math::ExpAlpha(f.dt, a_cfg.accelSmoothHalfLifeSec, 1e-4f)
+					: 1.0f;
+				f.yawSmoothAlpha = (a_cfg.yawSmoothHalfLifeSec > 1e-4f)
+					? Math::ExpAlpha(f.dt, a_cfg.yawSmoothHalfLifeSec, 1e-4f)
+					: 1.0f;
+				f.valid = true;
+				return f;
+			}
+		};
+
+		[[nodiscard]] PredictionState CapturePredictionState() const noexcept
+		{
+			return {
+				.valid = true,
+				.smoothedAccelX = _smoothedAccelX,
+				.smoothedAccelY = _smoothedAccelY,
+				.hasSmoothedDir = _hasSmoothedDir,
+				.smoothedDirYaw = _smoothedDirYaw,
+				.turnSign = _turnSign,
+				.activeTurnSign = _activeTurnSign,
+				.prevYawVel = _prevYawVel,
+				.smoothedYawVel = _smoothedYawVel,
+				.circlingTimeSec = _circlingTimeSec,
+				.circlingSign = _circlingSign,
+				.inReversalPivot = _inReversalPivot,
+				.reversalTargetYaw = _reversalTargetYaw,
+				.reversalPivotElapsed = _reversalPivotElapsed,
+			};
+		}
+
+		void RestorePredictionState(float a_velX, float a_velY, const PredictionState& a_state) noexcept
+		{
+			Reset();
+			_vx = std::isfinite(a_velX) ? std::clamp(a_velX, -28.0f, 28.0f) : 0.0f;
+			_vy = std::isfinite(a_velY) ? std::clamp(a_velY, -28.0f, 28.0f) : 0.0f;
+			if (!a_state.valid) {
+				return;
+			}
+			_smoothedAccelX = std::isfinite(a_state.smoothedAccelX) ? a_state.smoothedAccelX : 0.0f;
+			_smoothedAccelY = std::isfinite(a_state.smoothedAccelY) ? a_state.smoothedAccelY : 0.0f;
+			_hasSmoothedDir = a_state.hasSmoothedDir;
+			_smoothedDirYaw = std::isfinite(a_state.smoothedDirYaw) ? a_state.smoothedDirYaw : 0.0f;
+			_turnSign = (a_state.turnSign >= 0.0f) ? 1.0f : -1.0f;
+			_activeTurnSign = std::isfinite(a_state.activeTurnSign) ? a_state.activeTurnSign : 0.0f;
+			_prevYawVel = std::isfinite(a_state.prevYawVel) ? a_state.prevYawVel : 0.0f;
+			_smoothedYawVel = std::isfinite(a_state.smoothedYawVel) ? a_state.smoothedYawVel : 0.0f;
+			_circlingTimeSec = std::isfinite(a_state.circlingTimeSec) ? std::clamp(a_state.circlingTimeSec, 0.0f, 2.0f) : 0.0f;
+			_circlingSign = std::isfinite(a_state.circlingSign) ? a_state.circlingSign : 0.0f;
+			_inReversalPivot = a_state.inReversalPivot;
+			_reversalTargetYaw = std::isfinite(a_state.reversalTargetYaw) ? a_state.reversalTargetYaw : 0.0f;
+			_reversalPivotElapsed = std::isfinite(a_state.reversalPivotElapsed) ? std::max(0.0f, a_state.reversalPivotElapsed) : 0.0f;
+		}
+
 		void Reset() noexcept
 		{
 			_vx = 0.0f;
@@ -247,8 +346,33 @@ namespace OSF::Locomotion::Movement
 			float                  a_speedScale = 1.0f,
 			float                  a_targetSpeedOverrideMps = -1.0f) noexcept
 		{
+			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			return StepPrecomputed(
+				a_moveX, a_moveY, a_sprintHeld, a_walkMode,
+				a_camWorldYawRad, a_actorHeadingRad, dt, nullptr,
+				a_cfg, a_crouchMode, a_rm, a_speedScale, a_targetSpeedOverrideMps);
+		}
+
+		// Identical physics to Step() using optional precomputed StepExpFactors for zero-exp()
+		// fixed-dt future trajectory rollouts inside TrajectoryPredictor.
+		[[nodiscard]] StepOutput StepPrecomputed(
+			float                  a_moveX,
+			float                  a_moveY,
+			bool                   a_sprintHeld,
+			bool                   a_walkMode,
+			float                  a_camWorldYawRad,
+			float                  a_actorHeadingRad,
+			float                  a_dt,
+			const StepExpFactors*  a_preExp,
+			const Config&          a_cfg = {},
+			bool                   a_crouchMode = false,
+			const RootMotionDrive& a_rm = {},
+			float                  a_speedScale = 1.0f,
+			float                  a_targetSpeedOverrideMps = -1.0f) noexcept
+		{
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			const bool usePreExp = (a_preExp != nullptr) && a_preExp->valid && (std::abs(a_preExp->dt - dt) < 1e-5f);
 			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
 			const float speedBefore = FastHypot2D(_vx, _vy);
 
@@ -332,7 +456,9 @@ namespace OSF::Locomotion::Movement
 			if (a_cfg.inputDirHalfLifeSec > 1e-4f && speedBefore > 1.0f && !_inReversalPivot && _hasSmoothedDir) {
 				const float dYaw = WrapPi(rawDesiredYaw - _smoothedDirYaw);
 				if (std::abs(dYaw) < 2.00f) {
-					const float dirAlpha = Math::ExpAlpha(dt, a_cfg.inputDirHalfLifeSec, 1e-4f);
+					const float dirAlpha = usePreExp
+						? a_preExp->dirAlpha
+						: Math::ExpAlpha(dt, a_cfg.inputDirHalfLifeSec, 1e-4f);
 					_smoothedDirYaw = Wrap2Pi(_smoothedDirYaw + dYaw * dirAlpha);
 					desiredWorldYaw = _smoothedDirYaw;
 				} else {
@@ -419,7 +545,11 @@ namespace OSF::Locomotion::Movement
 				const float baseLatMax = useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2;
 				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !a_rm.postApex) ? 11.5f : baseLatRate);
 				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !a_rm.postApex) ? 20.0f : baseLatMax);
-				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
+				const bool usePreLat = usePreExp && !landHoldActive && !(rmTurnCoupled && !a_rm.postApex);
+				const float latExp = usePreLat
+					? (useSprintLat ? a_preExp->latExpSprint : a_preExp->latExpNormal)
+					: (1.0f - std::exp(-latRate * dt));
+				const float expDrop = vLatMag * latExp;
 				const float maxDrop = latMaxDecel * dt;
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, maxDrop));
 				const float latScale = newLat / vLatMag;
@@ -491,7 +621,8 @@ namespace OSF::Locomotion::Movement
 				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 1.4f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
-				float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-a_cfg.accelRate * dt));
+				const float accExp = usePreExp ? a_preExp->accExp : (1.0f - std::exp(-a_cfg.accelRate * dt));
+				float rawDv = (targetSpeed - vFwd) * accExp;
 				float maxAccel = a_cfg.maxStartAccelMps2 * accelScale;
 				if (_inReversalPivot || vLatMag > 0.5f) {
 					maxAccel = a_cfg.maxExitAccelMps2 * accelScale;
@@ -529,7 +660,9 @@ namespace OSF::Locomotion::Movement
 				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s!
 				const float rawAx = (rawNextVx - _vx) / dt;
 				const float rawAy = (rawNextVy - _vy) / dt;
-				const float accAlpha = Math::ExpAlpha(dt, a_cfg.accelSmoothHalfLifeSec, 1e-4f);
+				const float accAlpha = usePreExp
+					? a_preExp->accSmoothAlpha
+					: Math::ExpAlpha(dt, a_cfg.accelSmoothHalfLifeSec, 1e-4f);
 				_smoothedAccelX += (rawAx - _smoothedAccelX) * accAlpha;
 				_smoothedAccelY += (rawAy - _smoothedAccelY) * accAlpha;
 				float candVx = _vx + _smoothedAccelX * dt;
@@ -646,7 +779,9 @@ namespace OSF::Locomotion::Movement
 			if (!useRmYaw && a_cfg.yawSmoothHalfLifeSec > 1e-4f) {
 				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
 				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots!
-				const float yawAlpha = Math::ExpAlpha(dt, a_cfg.yawSmoothHalfLifeSec, 1e-4f);
+				const float yawAlpha = usePreExp
+					? a_preExp->yawSmoothAlpha
+					: Math::ExpAlpha(dt, a_cfg.yawSmoothHalfLifeSec, 1e-4f);
 				_smoothedYawVel += (rawYawVel - _smoothedYawVel) * yawAlpha;
 				if (absAimErr < 0.20f) {
 					const float maxArrive = absAimErr / std::max(dt, 0.016f);

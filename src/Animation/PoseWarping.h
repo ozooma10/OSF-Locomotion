@@ -1850,6 +1850,11 @@ namespace OSF::Locomotion::Animation
 			float mocapLatSpeedGain = 0.055f;    // Additional lateral turn sensitivity per m/s up through Sprint
 			float mocapLonAccelGain = 0.055f;    // Longitudinal accel/brake sensitivity (m/s^2 -> BlendSpace Y)
 			float mocapMaxLonWeight = 0.55f;     // Cap so Start/Stop/Turn_180 authored leans aren't doubled
+			// Anticipatory lateral turn-in lead (initiates subtle banking from desired heading error before
+			// backward-differenced heading angular velocity catches up; fades out on >95..126 deg 180-reversals):
+			float anticipatoryBankGain = 2.2f;        // desired-error -> anticipatory angular rate (1/s)
+			float anticipatoryBankWeight = 0.35f;     // blend weight of anticipatory lead vs realized angular velocity
+			float maxAnticipatoryAngVelRadS = 2.5f;   // clamp anticipatory lead rate (rad/s)
 		};
 
 		void Reset() noexcept
@@ -1881,6 +1886,8 @@ namespace OSF::Locomotion::Animation
 			_aoHeadPitchVel = 0.0f;
 			_aoWeight = 0.0f;
 			_aoCrouchAlpha = 0.0f;
+			_lastTargetAoYawDeg = 0.0f;
+			_lastTargetAoWeight = 0.0f;
 			_headLeanWeight = 1.0f;
 			_smoothedAngVelCw = 0.0f;
 			_smoothedFwdAccel = 0.0f;
@@ -1936,6 +1943,14 @@ namespace OSF::Locomotion::Animation
 			float targetLookPitch = 0.0f;
 			const float targetGaitAlpha = std::clamp((speed - 1.75f) / 1.95f, 0.0f, 1.0f);
 
+			// Compute camera & desired heading deltas once (shared by anticipatory lean lead and gaze).
+			const float camErrCw = warp_detail::WrapPi(a_camWorldYaw - a_visualWorldHeading);
+			const float absCam = std::abs(camErrCw);
+			const float desErrCw = a_hasMoveInput
+				? warp_detail::WrapPi(a_desiredWorldYaw - a_visualWorldHeading)
+				: 0.0f;
+			const float absDes = std::abs(desErrCw);
+
 			if (_hasPrev && dt > 1e-4f) {
 				const float dH = warp_detail::WrapPi(a_visualWorldHeading - _prevHeading);
 				const float rawAngVelCw = std::clamp(dH / dt, -8.0f, 8.0f);
@@ -1948,10 +1963,24 @@ namespace OSF::Locomotion::Animation
 				const float angVelCw = _smoothedAngVelCw;
 				const float fwdAccel = _smoothedFwdAccel;
 
+				// Anticipatory lateral turn-in lead: initiates subtle shoulder/torso banking as soon
+				// as desired heading diverges from visual heading (before realized heading yaw rate catches
+				// up), fading smoothly to zero on deep >95..126 deg 180-reversals that brake straight.
+				const float antWeight = std::clamp(a_cfg.anticipatoryBankWeight, 0.0f, 1.0f);
+				float effAngVelCw = angVelCw;
+				if (a_hasMoveInput && speed > 0.50f && antWeight > 1e-4f) {
+					const float revFade = 1.0f - warp_detail::Smoothstep(1.65f, 2.20f, absDes);
+					const float antRateCw = std::clamp(
+						desErrCw * a_cfg.anticipatoryBankGain,
+						-a_cfg.maxAnticipatoryAngVelRadS,
+						a_cfg.maxAnticipatoryAngVelRadS) * revFade;
+					effAngVelCw = angVelCw * (1.0f - 0.18f * antWeight) + antRateCw * antWeight;
+				}
+
 				if (!useMocapLeans) {
 					// 1. Procedural centripetal banking lean into turns (fallback when .mmlp unavailable).
 					const float speedFactor = std::clamp((speed - 0.8f) / 3.0f, 0.0f, 1.5f);
-					targetBank = std::clamp(angVelCw * speed * a_cfg.bankGain * speedFactor,
+					targetBank = std::clamp(effAngVelCw * speed * a_cfg.bankGain * speedFactor,
 						-a_cfg.maxBankRollRad, a_cfg.maxBankRollRad) * leanMask;
 
 					// 2. Procedural forward acceleration lean / braking lean-back.
@@ -1962,7 +1991,7 @@ namespace OSF::Locomotion::Animation
 				// 2b. UE 5.8 2D Lean BlendSpace coordinates (covers Walk 1.7 m/s, Run 4.25 m/s, and Sprint 6.35 m/s).
 				const float leanSpeedGate = std::clamp((speed - 0.50f) / 0.85f, 0.0f, 1.0f) * leanMask;
 				targetLeanX = std::clamp(
-					angVelCw * (a_cfg.mocapLatBaseGain + a_cfg.mocapLatSpeedGain * speed) * leanSpeedGate,
+					effAngVelCw * (a_cfg.mocapLatBaseGain + a_cfg.mocapLatSpeedGain * speed) * leanSpeedGate,
 					-1.0f, 1.0f);
 				targetLeanY = std::clamp(
 					fwdAccel * a_cfg.mocapLonAccelGain * leanSpeedGate,
@@ -1972,25 +2001,22 @@ namespace OSF::Locomotion::Animation
 			_prevFwdSpeed = fwdSpeed;
 			_hasPrev = true;
 
-			// Compute camera & desired heading deltas once (eliminates redundant fmod WrapPi calls).
-			const float camErrCw = warp_detail::WrapPi(a_camWorldYaw - a_visualWorldHeading);
-			const float absCam = std::abs(camErrCw);
-			const float desErrCw = a_hasMoveInput
-				? warp_detail::WrapPi(a_desiredWorldYaw - a_visualWorldHeading)
-				: 0.0f;
-			const float absDes = std::abs(desErrCw);
-
 			if (!useMocapAimOffset) {
 				// 3. Procedural head + upper-chest look-ahead (fallback when .mmao unavailable).
 				if (a_hasMoveInput) {
-					if (absDes > 0.14f) {
-						const float seamFade = (absDes > 2.4f)
-							? std::clamp((warp_detail::kPi - absDes) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
+					const float turnLookAlpha = warp_detail::Smoothstep(0.08f, 0.30f, absDes);
+					const float seamFade = (absDes > 2.4f)
+						? std::clamp((warp_detail::kPi - absDes) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
+						: 1.0f;
+					const float moveLook = std::clamp(desErrCw * 0.75f, -a_cfg.maxLookYawRad, a_cfg.maxLookYawRad) * seamFade;
+					float camLook = 0.0f;
+					if (absCam < 1.85f) {
+						const float frontFade = (absCam > 1.20f)
+							? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
 							: 1.0f;
-						targetLookCw = std::clamp(desErrCw * 0.75f, -a_cfg.maxLookYawRad, a_cfg.maxLookYawRad) * seamFade;
-					} else if (absCam < 1.85f) {
-						targetLookCw = std::clamp(camErrCw * 0.30f, -0.35f, 0.35f);
+						camLook = std::clamp(camErrCw * 0.30f, -0.35f, 0.35f) * frontFade;
 					}
+					targetLookCw = camLook + (moveLook - camLook) * turnLookAlpha;
 				} else if (speed < 0.35f) {
 					if (absCam < 1.85f) {
 						const float frontFade = (absCam > 1.20f)
@@ -2042,16 +2068,19 @@ namespace OSF::Locomotion::Animation
 			if (aoMask > 1e-4f) {
 				const float speedFrac = std::clamp((speed - 1.5f) / 4.8f, 0.0f, 1.0f);
 				if (a_hasMoveInput) {
-					if (absDes > 0.14f) {
-						const float seamFade = (absDes > 2.4f)
-							? std::clamp((warp_detail::kPi - absDes) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
-							: 1.0f;
-						targetAoYawDeg = std::clamp(desErrCw * kRadToDeg * 0.78f, -65.0f, 65.0f) * seamFade;
-						targetAoWeight = (0.85f - 0.20f * speedFrac) * aoMask;
-					} else {
-						targetAoYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
-						targetAoWeight = (0.75f - 0.42f * speedFrac) * aoMask;
-					}
+					// Continuous C1 blend between camera-facing gaze (absDes <= ~4.5 deg) and
+					// movement-intent look-ahead (absDes >= ~17 deg), eliminating the hard target
+					// discontinuity at 8 deg when moving sideways relative to a stationary camera.
+					const float turnLookAlpha = warp_detail::Smoothstep(0.08f, 0.30f, absDes);
+					const float seamFade = (absDes > 2.4f)
+						? std::clamp((warp_detail::kPi - absDes) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
+						: 1.0f;
+					const float moveYawDeg = std::clamp(desErrCw * kRadToDeg * 0.78f, -65.0f, 65.0f) * seamFade;
+					const float moveWeight = (0.85f - 0.20f * speedFrac) * aoMask;
+					const float camYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
+					const float camWeight = (0.75f - 0.42f * speedFrac) * aoMask;
+					targetAoYawDeg = camYawDeg + (moveYawDeg - camYawDeg) * turnLookAlpha;
+					targetAoWeight = camWeight + (moveWeight - camWeight) * turnLookAlpha;
 				} else if (speed < 0.35f) {
 					targetAoYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
 					targetAoWeight = 0.92f * aoMask;
@@ -2093,6 +2122,9 @@ namespace OSF::Locomotion::Animation
 					targetAoWeight = std::max(targetAoWeight, 0.92f * aoMask * poiW);
 				}
 			}
+
+			_lastTargetAoYawDeg = targetAoYawDeg;
+			_lastTargetAoWeight = targetAoWeight;
 
 			// UE 5.8 FFloatSpringState: 2nd-order critically-damped springs for upper-body banking,
 			// acceleration pitch, and cascaded Head->Chest 2D AimOffset gaze (C_Neck..C_Head leads
@@ -2304,6 +2336,8 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float AimOffsetHeadYawDeg() const noexcept { return _aoHeadYawDeg; }
 		[[nodiscard]] float AimOffsetHeadPitchDeg() const noexcept { return _aoHeadPitchDeg; }
 		[[nodiscard]] float AimOffsetWeight() const noexcept { return _aoWeight; }
+		[[nodiscard]] float TargetAimOffsetYawDeg() const noexcept { return _lastTargetAoYawDeg; }
+		[[nodiscard]] float TargetAimOffsetWeight() const noexcept { return _lastTargetAoWeight; }
 		[[nodiscard]] float HeadLeanWeight() const noexcept { return _headLeanWeight; }
 
 	private:
@@ -2334,6 +2368,8 @@ namespace OSF::Locomotion::Animation
 		float _aoHeadPitchVel = 0.0f;
 		float _aoWeight = 0.0f;
 		float _aoCrouchAlpha = 0.0f;
+		float _lastTargetAoYawDeg = 0.0f;
+		float _lastTargetAoWeight = 0.0f;
 		float _headLeanWeight = 1.0f;
 		float _smoothedAngVelCw = 0.0f;
 		float _smoothedFwdAccel = 0.0f;

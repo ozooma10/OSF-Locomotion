@@ -444,6 +444,9 @@ namespace
 			Check(Contains(db.clips[curClip].name, "Run_Loop"), "Mouse-steer test begins in Run_Loop_F");
 
 			int stumbleSwitches = 0;
+			int arcSwitches = 0;
+			int steadyCurveSwitches = 0;
+			bool sawRightArc = false;
 			float maxTurnDeg = 0.0f;
 			// 1.0s continuous 150 deg/s right circle + 1.0s 240 deg/s left-right S-weave while holding W.
 			for (int step = 0; step < 120; ++step) {
@@ -472,17 +475,32 @@ namespace
 				if (step % 5 == 0) {
 					const auto m = MotionMatcher::Search(db, q, curClip, cf, false);
 					if (m.switched) {
-						++stumbleSwitches;
-						std::fprintf(stderr, "  UNEXPECTED mouse-steer switch @ step=%d: %s -> %s (turn=%.1f deg)\n",
-							step, db.clips[curClip].name.c_str(), db.clips[m.clipIndex].name.c_str(), q.turnAngleRad * 57.29578f);
+						const auto& nextC = db.clips[m.clipIndex];
+						const bool isSmoothRunLoopOrArc =
+							nextC.isLoop && (nextC.gait == ClipGait::kRunLoop || nextC.isArcLoop);
+						if (!isSmoothRunLoopOrArc) {
+							++stumbleSwitches;
+							std::fprintf(stderr, "  UNEXPECTED mouse-steer switch @ step=%d: %s -> %s (turn=%.1f deg)\n",
+								step, db.clips[curClip].name.c_str(), nextC.name.c_str(), q.turnAngleRad * 57.29578f);
+						} else {
+							++arcSwitches;
+							if (step < 60) {
+								++steadyCurveSwitches;
+								if (nextC.isArcLoop && nextC.arcDir > 0) {
+									sawRightArc = true;
+								}
+							}
+						}
 						curClip = m.clipIndex;
 						curTime = static_cast<float>(m.localFrame) / db.clips[curClip].fps;
 					}
 				}
 			}
-			std::printf("  2s mouse-steered W run (150d/s + 240d/s S-weave): switches=%d maxTurn=%.1f deg clip=%s\n",
-				stumbleSwitches, maxTurnDeg, db.clips[curClip].name.c_str());
-			Check(stumbleSwitches == 0, "Continuous mouse-steered W running stays 100% in Run_Loop_F with zero turn/stop/start stumbles");
+			std::printf("  2s mouse-steered W run (150d/s + 240d/s S-weave): stumbles=%d steadyArcSw=%d totalArcSw=%d sawRightArc=%d maxTurn=%.1f deg clip=%s\n",
+				stumbleSwitches, steadyCurveSwitches, arcSwitches, sawRightArc ? 1 : 0, maxTurnDeg, db.clips[curClip].name.c_str());
+			Check(stumbleSwitches == 0, "Continuous mouse-steered W running has zero turn/stop/start stumbles");
+			Check(sawRightArc && steadyCurveSwitches <= 1 && arcSwitches <= 5,
+				"Sustained 150 deg/s right curve cleanly selects M_Neutral_Run_Arc_*_R without arc flicker");
 
 			// 5a-bis. Fast continuous 340 deg/s tight mouse circling (UE 5.8 Trj_CirclingTime guard):
 			//         Must engage isCircling and stay 100% locked in Run_Loop_F with ZERO false Turn_090/Turn_180!

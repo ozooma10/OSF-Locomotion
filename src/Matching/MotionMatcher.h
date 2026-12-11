@@ -84,6 +84,13 @@ namespace OSF::Locomotion::Matching
 			const float fpScale = revEntry ? 3.5f : (a_candIsStopEntry ? 4.2f : 1.0f);
 			const float fvScale = revEntry ? 2.0f : (a_candIsStopEntry ? 2.2f : 1.0f);
 			const float rsScale = a_candIsStopEntry ? 0.20f : 1.0f;
+			// Soften distant (+0.6s / +1.0s) trajectory importance when player intent is volatile
+			// (rapid zigzags / abrupt cuts / steering reversals) so near-term pose & direction lead.
+			const float vol = (!a_candIsStopEntry && !a_candIsStartEntry)
+				? std::clamp(a_q.intentVolatility, 0.0f, 1.0f)
+				: 0.0f;
+			const float farScale[kMmdbTrajSamples]{ 1.0f, 1.0f, 1.0f, 1.0f - 0.35f * vol, 1.0f - 0.65f * vol };
+			const float futDispVolScale = 1.0f - 0.30f * vol;
 
 			float cost = 0.0f;
 			if (tpScale > 0.0f) {
@@ -91,12 +98,12 @@ namespace OSF::Locomotion::Matching
 				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
 					const float px = a_cand.trajPosXY[i][0] - a_q.trajPosXY[i][0];
 					const float py = a_cand.trajPosXY[i][1] - a_q.trajPosXY[i][1];
-					trajPosCost += a_w.trajPos[i] * (px * px + py * py);
+					trajPosCost += (a_w.trajPos[i] * farScale[i]) * (px * px + py * py);
 				}
 				// Future displacement between +0.4s and +0.6s cleanly distinguishes stopping vs steady walk/run loops.
 				const float ddx = (a_cand.trajPosXY[3][0] - a_cand.trajPosXY[2][0]) - (a_q.trajPosXY[3][0] - a_q.trajPosXY[2][0]);
 				const float ddy = (a_cand.trajPosXY[3][1] - a_cand.trajPosXY[2][1]) - (a_q.trajPosXY[3][1] - a_q.trajPosXY[2][1]);
-				trajPosCost += a_w.futureDisp * (ddx * ddx + ddy * ddy);
+				trajPosCost += (a_w.futureDisp * futDispVolScale) * (ddx * ddx + ddy * ddy);
 				cost += tpScale * trajPosCost;
 			}
 			if (tdScale > 0.0f) {
@@ -104,7 +111,7 @@ namespace OSF::Locomotion::Matching
 				for (std::uint32_t i = 0; i < kMmdbTrajSamples; ++i) {
 					const float dx = a_cand.trajDirXY[i][0] - a_q.trajDirXY[i][0];
 					const float dy = a_cand.trajDirXY[i][1] - a_q.trajDirXY[i][1];
-					trajDirCost += a_w.trajDir[i] * (dx * dx + dy * dy);
+					trajDirCost += (a_w.trajDir[i] * farScale[i]) * (dx * dx + dy * dy);
 				}
 				cost += tdScale * trajDirCost;
 			}
@@ -563,8 +570,10 @@ namespace OSF::Locomotion::Matching
 			//       zero Wide->Tight->Small ramp-up hops, while excluding crouch, slopes, reversals & pivots).
 			//     - M_Neutral_Run_Arc_* (5.11..5.86 m/s) serves BOTH Run and Sprint curves seamlessly.
 			if (a_clip.isArcLoop) {
+				const float maxArcTurnRad =
+					(a_q.isCircling || a_isCurrentClip || std::abs(a_q.steerYawRateCw) >= 1.80f) ? 1.25f : 0.75f;
 				if (!activelyMoving || a_q.isCrouching || a_q.inReversal || sharpCut90 || sharpRev180 ||
-				    a_q.slopeState != 0 || a_q.turnAngleRad >= 0.75f) {
+				    a_q.slopeState != 0 || a_q.turnAngleRad >= maxArcTurnRad) {
 					return false;
 				}
 				if (wantsSprint && a_q.actualSpeedXY < 4.20f) {
@@ -1278,13 +1287,24 @@ namespace OSF::Locomotion::Matching
 				// picks the opposite leg 40 cm away just to match outgoing Start swing velocity!
 				const float fvScale = revEntry ? 2.0f : (shortOrStartStop ? 0.60f : (isStopEntry ? 2.2f : (isMicroStepEntry ? 1.5f : 1.0f)));
 				const float rsScale = isStopEntry ? 0.20f : (isMicroStepEntry ? 0.50f : 1.0f);
+				const float vol = (!isStopEntry && !isStartEntry && !isMicroStepEntry)
+					? std::clamp(a_query.intentVolatility, 0.0f, 1.0f)
+					: 0.0f;
+				const float farScale3 = 1.0f - 0.35f * vol;
+				const float farScale4 = 1.0f - 0.65f * vol;
+				const float futDispVolScale = 1.0f - 0.30f * vol;
 
 				const float wTp0 = a_w.trajPos[0] * tpScale;
 				const float wTp1 = a_w.trajPos[1] * tpScale;
 				const float wTp2 = a_w.trajPos[2] * tpScale;
-				const float wTp3 = a_w.trajPos[3] * tpScale;
-				const float wTp4 = a_w.trajPos[4] * tpScale;
-				const float wFd = a_w.futureDisp * tpScale;
+				const float wTp3 = a_w.trajPos[3] * farScale3 * tpScale;
+				const float wTp4 = a_w.trajPos[4] * farScale4 * tpScale;
+				const float wTd0 = a_w.trajDir[0];
+				const float wTd1 = a_w.trajDir[1];
+				const float wTd2 = a_w.trajDir[2];
+				const float wTd3 = a_w.trajDir[3] * farScale3;
+				const float wTd4 = a_w.trajDir[4] * farScale4;
+				const float wFd = a_w.futureDisp * futDispVolScale * tpScale;
 				const float wFp = a_w.footPos * fpScale;
 				const float wFv = a_w.footVel * fvScale;
 				const float wHv = a_w.hipsVel;
@@ -1318,11 +1338,11 @@ namespace OSF::Locomotion::Matching
 					sp.wTp[2] = wTp2;
 					sp.wTp[3] = wTp3;
 					sp.wTp[4] = wTp4;
-					sp.wTd[0] = a_w.trajDir[0];
-					sp.wTd[1] = a_w.trajDir[1];
-					sp.wTd[2] = a_w.trajDir[2];
-					sp.wTd[3] = a_w.trajDir[3];
-					sp.wTd[4] = a_w.trajDir[4];
+					sp.wTd[0] = wTd0;
+					sp.wTd[1] = wTd1;
+					sp.wTd[2] = wTd2;
+					sp.wTd[3] = wTd3;
+					sp.wTd[4] = wTd4;
 					sp.wFd = wFd;
 					sp.wRs = wRs;
 					sp.wStopDist = a_w.stopDist;
@@ -1393,11 +1413,11 @@ namespace OSF::Locomotion::Matching
 						const float dy3 = cand.trajDirXY[3][1] - a_query.trajDirXY[3][1];
 						const float dx4 = cand.trajDirXY[4][0] - a_query.trajDirXY[4][0];
 						const float dy4 = cand.trajDirXY[4][1] - a_query.trajDirXY[4][1];
-						partial += a_w.trajDir[0] * (dx0 * dx0 + dy0 * dy0)
-						         + a_w.trajDir[1] * (dx1 * dx1 + dy1 * dy1)
-						         + a_w.trajDir[2] * (dx2 * dx2 + dy2 * dy2)
-						         + a_w.trajDir[3] * (dx3 * dx3 + dy3 * dy3)
-						         + a_w.trajDir[4] * (dx4 * dx4 + dy4 * dy4);
+						partial += wTd0 * (dx0 * dx0 + dy0 * dy0)
+						         + wTd1 * (dx1 * dx1 + dy1 * dy1)
+						         + wTd2 * (dx2 * dx2 + dy2 * dy2)
+						         + wTd3 * (dx3 * dx3 + dy3 * dy3)
+						         + wTd4 * (dx4 * dx4 + dy4 * dy4);
 					}
 					{
 						const float ddx = (cand.trajPosXY[3][0] - cand.trajPosXY[2][0]) - qCtx.qDispX;

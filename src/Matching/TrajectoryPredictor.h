@@ -7,6 +7,7 @@
 #include "Matching/MotionDatabase.h"
 #include "Matching/StopDistanceMatcher.h"
 #include "Math/LocomotionMath.h"
+#include "Movement/SmoothMover.h"
 
 #include <algorithm>
 #include <array>
@@ -63,6 +64,8 @@ namespace OSF::Locomotion::Matching
 		bool  strafeCut90 = false;     // sharp ~70..120 deg 90-deg strafe cut (W->A/D, A/D->W/S -> Box_*)
 		float headingYawRateCw = 0.0f;   // smoothed actor heading angular velocity (CW rad/s: +right, -left)
 		float camYawRateCw = 0.0f;       // smoothed camera yaw angular velocity (CW rad/s: +right, -left)
+		float steerYawRateCw = 0.0f;     // sustained continuous camera/analog steering angular velocity (CW rad/s)
+		float intentVolatility = 0.0f;   // [0..1] spikes on abrupt cuts / steering reversals to soften distant trajectory weight
 		float camErrCw = 0.0f;           // WrapPi(camYaw - visualWorldHeading): true waist twist CW rad (+right, -left)
 		float turnInPlaceDeltaCw = 0.0f; // predicted CW Stand_Turn target angle when camErr crosses threshold (rad)
 		float moveLocalX = 0.0f;         // desired movement unit vector in actor-local X (+right, -left)
@@ -78,6 +81,7 @@ namespace OSF::Locomotion::Matching
 		{
 			float walkSpeedMps = 1.70f;
 			float crouchSpeedMps = 2.00f;
+			float crouchWalkSpeedMps = 1.35f;
 			float jogSpeedMps = 4.25f;
 			float sprintSpeedMps = 6.35f;
 			float walkClipSpeedMps = 1.65f;
@@ -86,7 +90,7 @@ namespace OSF::Locomotion::Matching
 			float sprintClipSpeedMps = 5.85f;
 			float velWindowSec = 0.055f;  // crisp low-lag rolling velocity window on smooth capsule motion
 
-			// Physics parameters synced to SmoothMover::Config (defaults match Responsive preset).
+			// Physics parameters synced 1:1 to SmoothMover::Config (defaults match SmoothMover::Config).
 			float accelRate = 5.5f;
 			float walkAccelMps2 = 6.2f;
 			float maxStartAccelMps2 = 9.5f;
@@ -100,15 +104,56 @@ namespace OSF::Locomotion::Matching
 			float reversalBrakeDecelMps2 = 19.5f;
 			float stopDragRate = 1.9f;
 			float stopLinearDecelMps2 = 5.0f;
+			float stopSnapSpeedMps = 0.06f;
 			bool  crispStops = false;
 			float brakeTurnRateRadS = 3.6f;
 			float exitTurnRateRadS = 7.6f;
-			float jogTurnRateRadS = 6.5f;
+			float startTurnRateRadS = 7.2f;
+			float jogTurnRateRadS = 6.2f;
 			float sprintTurnRateRadS = 5.4f;
-			float yawGain = 8.5f;
+			float yawGain = 8.0f;
+			float aimDesiredBias = 0.25f;
+			float yawSmoothHalfLifeSec = 0.0f;
+			float accelSmoothHalfLifeSec = 0.0f;
+			float inputDirHalfLifeSec = 0.0f;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
 			float idleInputExitThresh = 0.12f;    // Schmitt-trigger stick threshold to exit standstill Idle (vs 0.08 drop)
+
+			[[nodiscard]] Movement::SmoothMover::Config ToMoverConfig() const noexcept
+			{
+				Movement::SmoothMover::Config m{};
+				m.walkSpeedMps = walkSpeedMps;
+				m.crouchSpeedMps = crouchSpeedMps;
+				m.crouchWalkSpeedMps = crouchWalkSpeedMps;
+				m.jogSpeedMps = jogSpeedMps;
+				m.sprintSpeedMps = sprintSpeedMps;
+				m.accelRate = accelRate;
+				m.walkAccelMps2 = walkAccelMps2;
+				m.maxStartAccelMps2 = maxStartAccelMps2;
+				m.sprintAccelMps2 = sprintAccelMps2;
+				m.maxExitAccelMps2 = maxExitAccelMps2;
+				m.gaitChangeDecelMps2 = gaitChangeDecelMps2;
+				m.lateralFrictionRate = lateralFrictionRate;
+				m.maxLateralDecelMps2 = maxLateralDecelMps2;
+				m.sprintLateralFrictionRate = sprintLateralFrictionRate;
+				m.sprintMaxLateralDecelMps2 = sprintMaxLateralDecelMps2;
+				m.reversalBrakeDecelMps2 = reversalBrakeDecelMps2;
+				m.stopDragRate = stopDragRate;
+				m.stopLinearDecelMps2 = stopLinearDecelMps2;
+				m.stopSnapSpeedMps = stopSnapSpeedMps;
+				m.brakeTurnRateRadS = brakeTurnRateRadS;
+				m.exitTurnRateRadS = exitTurnRateRadS;
+				m.startTurnRateRadS = startTurnRateRadS;
+				m.jogTurnRateRadS = jogTurnRateRadS;
+				m.sprintTurnRateRadS = sprintTurnRateRadS;
+				m.yawGain = yawGain;
+				m.aimDesiredBias = aimDesiredBias;
+				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
+				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
+				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
+				return m;
+			}
 		};
 
 		void Reset() noexcept
@@ -133,6 +178,20 @@ namespace OSF::Locomotion::Matching
 			_prevCamYawRad = 0.0f;
 			_hasPrevCamYaw = false;
 			_smoothedCamYawRateCw = 0.0f;
+			_prevLocalInputYaw = 0.0f;
+			_hasPrevLocalInput = false;
+			_prevDesiredYaw = 0.0f;
+			_hasPrevDesiredYaw = false;
+			_steerYawRateCw = 0.0f;
+			_steerHoldSec = 0.0f;
+			_intentVolatility = 0.0f;
+			_fallbackSmoothedDirYaw = 0.0f;
+			_hasFallbackSmoothedDir = false;
+			_fallbackAccelX = 0.0f;
+			_fallbackAccelY = 0.0f;
+			_fallbackPrevVelX = 0.0f;
+			_fallbackPrevVelY = 0.0f;
+			_hasFallbackPrevVel = false;
 			_pendingRollout = {};
 			_pendingStrafeRollout = {};
 		}
@@ -161,7 +220,8 @@ namespace OSF::Locomotion::Matching
 			float          a_speedScale = 1.0f,
 			float          a_desiredPhysSpeedMps = -1.0f,
 			float          a_capsuleTurnSign = 0.0f,
-			float          a_simDtSec = -1.0f) noexcept
+			float          a_simDtSec = -1.0f,
+			const Movement::SmoothMover::PredictionState* a_moverState = nullptr) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -326,7 +386,8 @@ namespace OSF::Locomotion::Matching
 			// consistently in one direction (>= 0.65 rad/s for >= 0.20s, releasing < 0.28 rad/s) so
 			// low-speed Reface_Start spinning never charges _curveHoldSec into 1-3 frame Run_Arc flickers!
 			const float minCurveSpd = (a_walkMode || a_isCrouching) ? 0.85f : 1.75f;
-			if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < 0.75f &&
+			const float maxCurveTurnRad = isCircling ? 1.25f : 0.75f;
+			if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxCurveTurnRad &&
 			    std::abs(_smoothedHeadingYawRateCw) >= 0.65f) {
 				const std::int8_t cDir = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
 				if (_curveHoldSign == cDir) {
@@ -335,7 +396,7 @@ namespace OSF::Locomotion::Matching
 					_curveHoldSign = cDir;
 					_curveHoldSec = frameDt;
 				}
-			} else if (isMoving && _speedXY > minCurveSpd * 0.85f && turnAngleRad < 0.75f &&
+			} else if (isMoving && _speedXY > minCurveSpd * 0.85f && turnAngleRad < maxCurveTurnRad &&
 			           _curveHoldSign != 0 &&
 			           (_smoothedHeadingYawRateCw * static_cast<float>(_curveHoldSign)) >= 0.28f &&
 			           _curveHoldSec >= 0.20f) {
@@ -402,21 +463,177 @@ namespace OSF::Locomotion::Matching
 				_sharpCutPeakRad = 0.0f;
 			}
 
-			// Cache lightweight parameters for deferred PredictFuture() rollout.
+			// Track continuous steering angular velocity (camera mouse/right-stick yaw rate + smooth
+			// analog stick rotation, explicitly excluding >=20 deg discrete keyboard WASD step jumps)
+			// and intent volatility (abrupt direction cuts or steering reversals).
+			float rawCamStepRate = 0.0f;
+			if (_hasPrevCamYaw && frameDt > 1e-4f) {
+				rawCamStepRate = std::clamp(Math::WrapPi(a_camYawRad - _prevCamYawRad) / frameDt, -6.5f, 6.5f);
+			}
+			_prevCamYawRad = a_camYawRad;
+			_hasPrevCamYaw = true;
+			const float camRateAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.045f) : 1.0f;
+			_smoothedCamYawRateCw += (rawCamStepRate - _smoothedCamYawRateCw) * camRateAlpha;
+
+			bool discreteInputJump = false;
+			float rawAnalogStickRate = 0.0f;
+			if (isMoving) {
+				const float localInputYaw = std::atan2(a_moveX, a_moveY);
+				if (_hasPrevLocalInput && frameDt > 1e-4f) {
+					const float dLocal = Math::WrapPi(localInputYaw - _prevLocalInputYaw);
+					if (std::abs(dLocal) > 0.35f) {
+						discreteInputJump = true;
+					} else {
+						rawAnalogStickRate = std::clamp(dLocal / frameDt, -6.5f, 6.5f);
+					}
+				}
+				_prevLocalInputYaw = localInputYaw;
+				_hasPrevLocalInput = true;
+			} else {
+				_hasPrevLocalInput = false;
+			}
+
+			if (frameDt > 1e-4f) {
+				_intentVolatility *= Math::ExpDecay(frameDt, 0.16f);
+				if (_intentVolatility < 1e-3f) {
+					_intentVolatility = 0.0f;
+				}
+			}
+			if (isMoving) {
+				if (_hasPrevDesiredYaw) {
+					const float dDes = std::abs(Math::WrapPi(desiredWorldYaw - _prevDesiredYaw));
+					if (dDes > 0.45f) {
+						const float bump = std::clamp((dDes - 0.30f) / 1.25f, 0.35f, 1.0f);
+						_intentVolatility = std::min(1.0f, std::max(_intentVolatility, bump));
+					}
+				}
+				_prevDesiredYaw = desiredWorldYaw;
+				_hasPrevDesiredYaw = true;
+			} else {
+				_hasPrevDesiredYaw = false;
+			}
+
+			const float rawSteerRate = std::clamp(rawCamStepRate + rawAnalogStickRate, -6.5f, 6.5f);
+			const bool reversingSteering = (rawSteerRate * _steerYawRateCw < -0.10f) && (std::abs(rawSteerRate) >= 0.25f);
+			if (!isMoving || reversingNow || discreteInputJump) {
+				// Rapid invalidation on stop, reversal, or discrete WASD key direction change.
+				_steerYawRateCw = 0.0f;
+				_steerHoldSec = 0.0f;
+			} else if (reversingSteering) {
+				_steerYawRateCw = rawSteerRate * 0.50f;
+				_steerHoldSec = frameDt;
+				_intentVolatility = std::min(1.0f, std::max(_intentVolatility, 0.65f));
+			} else if (std::abs(rawSteerRate) < 0.20f) {
+				// Steering stopped: decay predicted angular velocity aggressively so character straightens cleanly.
+				if (frameDt > 1e-4f) {
+					_steerYawRateCw *= Math::ExpDecay(frameDt, 0.020f);
+					_steerHoldSec = std::max(0.0f, _steerHoldSec - frameDt * 6.0f);
+				}
+				if (std::abs(_steerYawRateCw) < 0.10f) {
+					_steerYawRateCw = 0.0f;
+					_steerHoldSec = 0.0f;
+				}
+			} else {
+				const float steerAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.040f) : 1.0f;
+				_steerYawRateCw += (rawSteerRate - _steerYawRateCw) * steerAlpha;
+				_steerHoldSec = std::min(2.0f, _steerHoldSec + frameDt);
+			}
+			const float steerConf = Math::Smoothstep(0.03f, 0.11f, _steerHoldSec);
+			const float extrapSteerRateCw = std::clamp(_steerYawRateCw, -4.0f, 4.0f) * steerConf;
+
+			// Also unlock sustainedCurveDir briskly (~0.20-0.24s instead of waiting ~0.47s for the
+			// 120ms heading-window + 50ms EMA + 200ms hold stack) once active continuous camera/stick
+			// steering and live heading rotation agree in sign and have settled near steady curve rate
+			// (avoids Wide -> Small arc ramp-up hopping on fast 150-340 deg/s curves).
+			std::int8_t effSustainedCurveDir = sustainedCurveDir;
+			const float maxSteerCurveTurnRad =
+				(isCircling || (_steerHoldSec >= 0.14f && std::abs(_steerYawRateCw) >= 1.80f)) ? 1.25f : 0.75f;
+			if (effSustainedCurveDir == 0 &&
+			    isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxSteerCurveTurnRad &&
+			    _steerHoldSec >= 0.16f && std::abs(_steerYawRateCw) >= 0.65f) {
+				const std::int8_t steerSign = (_steerYawRateCw >= 0.0f) ? 1 : -1;
+				const float minSteadyHeadRate = std::max(0.55f, 0.70f * std::min(std::abs(_steerYawRateCw), 2.5f));
+				if ((_smoothedHeadingYawRateCw * static_cast<float>(steerSign)) >= minSteadyHeadRate) {
+					effSustainedCurveDir = steerSign;
+				}
+			}
+
+			// Maintain lightweight fallback C1/C2 kinematic state when no live SmoothMover snapshot is supplied.
+			if (frameDt > 1e-4f && _hasFallbackPrevVel) {
+				const float rawAx = std::clamp((_velX - _fallbackPrevVelX) / frameDt, -40.0f, 40.0f);
+				const float rawAy = std::clamp((_velY - _fallbackPrevVelY) / frameDt, -40.0f, 40.0f);
+				if (a_cfg.accelSmoothHalfLifeSec > 1e-4f) {
+					const float aa = Math::ExpAlpha(frameDt, a_cfg.accelSmoothHalfLifeSec, 1e-4f);
+					_fallbackAccelX += (rawAx - _fallbackAccelX) * aa;
+					_fallbackAccelY += (rawAy - _fallbackAccelY) * aa;
+				} else {
+					_fallbackAccelX = rawAx;
+					_fallbackAccelY = rawAy;
+				}
+			} else {
+				_fallbackAccelX = 0.0f;
+				_fallbackAccelY = 0.0f;
+			}
+			_fallbackPrevVelX = _velX;
+			_fallbackPrevVelY = _velY;
+			_hasFallbackPrevVel = true;
+
+			if (isMoving) {
+				if (a_cfg.inputDirHalfLifeSec > 1e-4f && _speedXY > 1.0f && !reversingNow && _hasFallbackSmoothedDir && frameDt > 1e-4f) {
+					const float dYaw = Math::WrapPi(desiredWorldYaw - _fallbackSmoothedDirYaw);
+					if (std::abs(dYaw) < 2.00f) {
+						_fallbackSmoothedDirYaw = Math::Wrap2Pi(
+							_fallbackSmoothedDirYaw + dYaw * Math::ExpAlpha(frameDt, a_cfg.inputDirHalfLifeSec, 1e-4f));
+					} else {
+						_fallbackSmoothedDirYaw = desiredWorldYaw;
+					}
+				} else {
+					_fallbackSmoothedDirYaw = desiredWorldYaw;
+					_hasFallbackSmoothedDir = true;
+				}
+			} else {
+				_hasFallbackSmoothedDir = false;
+			}
+
+			Movement::SmoothMover::PredictionState rolloutMoverState{};
+			if (a_moverState && a_moverState->valid) {
+				rolloutMoverState = *a_moverState;
+			} else {
+				rolloutMoverState.valid = true;
+				rolloutMoverState.smoothedAccelX = _fallbackAccelX;
+				rolloutMoverState.smoothedAccelY = _fallbackAccelY;
+				rolloutMoverState.hasSmoothedDir = _hasFallbackSmoothedDir;
+				rolloutMoverState.smoothedDirYaw = _fallbackSmoothedDirYaw;
+				rolloutMoverState.turnSign = _lastTurnSign;
+				rolloutMoverState.activeTurnSign = extTurnSign;
+				rolloutMoverState.prevYawVel = _smoothedHeadingYawRateCw;
+				rolloutMoverState.smoothedYawVel = _smoothedHeadingYawRateCw;
+				rolloutMoverState.circlingTimeSec = _circlingTimeSec;
+				rolloutMoverState.circlingSign = _circlingSign;
+				rolloutMoverState.inReversalPivot = reversingNow;
+				rolloutMoverState.reversalTargetYaw = desiredWorldYaw;
+				rolloutMoverState.reversalPivotElapsed = 0.0f;
+			}
+
+			// Cache lightweight parameters for deferred PredictFuture() rollout (shared SmoothMover physics).
 			_pendingRollout = {
 				.timeSec = a_timeSec,
 				.capX = a_capX,
 				.capY = a_capY,
 				.headingRad = a_headingRad,
+				.camYawRad = a_camYawRad,
+				.moveX = isMoving ? a_moveX : 0.0f,
+				.moveY = isMoving ? a_moveY : 0.0f,
 				.mocapScale = mocapScale,
-				.targetClipSpeed = targetClipSpeed,
-				.desDirX = desDirX,
-				.desDirY = desDirY,
-				.desiredWorldYaw = desiredWorldYaw,
+				.speedScale = effSpeedScale,
+				.desiredPhysSpeedMps = a_desiredPhysSpeedMps,
+				.extrapSteerRateCw = extrapSteerRateCw,
 				.effSprint = effSprint,
-				.slowGait = slowGait,
+				.walkMode = a_walkMode,
+				.isCrouching = a_isCrouching,
+				.isMoving = isMoving,
 				.reversingNow = reversingNow,
-				.capsuleTurnSign = extTurnSign,
+				.moverState = rolloutMoverState,
 				.cfg = a_cfg,
 				.valid = true,
 			};
@@ -432,9 +649,12 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
 			a_ioQuery.isCircling = isCircling;
-			a_ioQuery.sustainedCurveDir = sustainedCurveDir;
+			a_ioQuery.sustainedCurveDir = effSustainedCurveDir;
 			a_ioQuery.isMoving = isMoving;
 			a_ioQuery.headingYawRateCw = _smoothedHeadingYawRateCw;
+			a_ioQuery.camYawRateCw = _smoothedCamYawRateCw;
+			a_ioQuery.steerYawRateCw = extrapSteerRateCw;
+			a_ioQuery.intentVolatility = _intentVolatility;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.crispStops = a_cfg.crispStops;
@@ -457,15 +677,15 @@ namespace OSF::Locomotion::Matching
 			_wasReversing = reversingNow;
 		}
 
-		// Populates past (-0.2s) and future (+0.2s, +0.4s, +0.6s) trajectory points on a_ioQuery
-		// using the exact SmoothMover 2D physics law (hoisting loop-invariant exp() evaluations).
+		// Populates past (-0.2s) and future (+0.2s, +0.4s, +0.6s, +1.0s) trajectory points on a_ioQuery
+		// by simulating a cloned SmoothMover with hoisted exp() factors and decay-guarded steering-rate
+		// curve extrapolation, guaranteeing 1:1 agreement with live movement physics.
 		void PredictFuture(QueryFeatures& a_ioQuery) const noexcept
 		{
 			if (!_pendingRollout.valid) {
 				return;
 			}
 			const auto& p = _pendingRollout;
-			const auto& a_cfg = p.cfg;
 			const float cosH = std::cos(p.headingRad);
 			const float sinH = std::sin(p.headingRad);
 
@@ -482,119 +702,55 @@ namespace OSF::Locomotion::Matching
 				cosH, sinH,
 				a_ioQuery.trajDirXY[0][0], a_ioQuery.trajDirXY[0][1]);
 
-			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s) at 60 Hz substeps.
+			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s, +1.0s) using exact SmoothMover
+			//    physics at 60 Hz substeps with loop-invariant exp() factors hoisted outside the loop.
 			constexpr float kStep = 1.0f / 60.0f;
-			const float     walkAccelMps2 = a_cfg.walkAccelMps2 * p.mocapScale;
-			const float     startAccelMps2 = a_cfg.maxStartAccelMps2 * p.mocapScale;
-			const float     sprintAccelMps2 = a_cfg.sprintAccelMps2 * p.mocapScale;
-			const float     exitAccelMps2 = a_cfg.maxExitAccelMps2 * p.mocapScale;
-			const float     gaitDecelMps2 = a_cfg.gaitChangeDecelMps2 * p.mocapScale;
-			const bool      useSprintLat = p.effSprint && !p.slowGait && !p.reversingNow;
-			const float     effLatRate = useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate;
-			const float     latMaxDecelMps2 = (useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2) * p.mocapScale;
-			const float     revBrakeDecelMps2 = a_cfg.reversalBrakeDecelMps2 * p.mocapScale;
-			const float     stopLinearDecelMps2 = a_cfg.stopLinearDecelMps2 * p.mocapScale;
-			const float     jogClipThresh = a_cfg.jogSpeedMps * 0.90f * p.mocapScale;
-			const float     normalTurnRate = p.effSprint ? a_cfg.sprintTurnRateRadS : a_cfg.jogTurnRateRadS;
-			// Hoist exp() invariants outside the 36-substep loop (saves 72 exp() calls per rollout!).
-			const float     latExpFullStep = 1.0f - std::exp(-effLatRate * kStep);
-			const float     accExpFullStep = 1.0f - std::exp(-a_cfg.accelRate * kStep);
+			const Movement::SmoothMover::Config moverCfg = p.cfg.ToMoverConfig();
+			const Movement::SmoothMover::StepExpFactors preExp =
+				Movement::SmoothMover::StepExpFactors::Make(kStep, moverCfg);
+
+			Movement::SmoothMover sim;
+			sim.RestorePredictionState(_velX, _velY, p.moverState);
+
+			const bool  extrapCurve = p.isMoving && !p.reversingNow && (std::abs(p.extrapSteerRateCw) > 0.12f);
+			const float steerDecayStep = extrapCurve ? Math::ExpDecay(kStep, 0.65f) : 1.0f;
+			float       curSteerRate = extrapCurve ? p.extrapSteerRateCw : 0.0f;
 
 			float simX = 0.0f;
 			float simY = 0.0f;
-			float simVx = _velX * p.mocapScale;
-			float simVy = _velY * p.mocapScale;
 			float simHeading = p.headingRad;
+			float simCamYaw = p.camYawRad;
+			const float simMoveX = p.isMoving ? p.moveX : 0.0f;
+			const float simMoveY = p.isMoving ? p.moveY : 0.0f;
 
 			float simT = 0.0f;
 			for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 				const float targetT = kTrajOffsetsSec[s];
 				while (simT + 1e-4f < targetT) {
 					const float dt = std::min(kStep, targetT - simT);
-					const bool  fullStep = (std::abs(dt - kStep) < 1e-5f);
-					if (p.targetClipSpeed <= 0.10f) {
-						const float sp = FastHypot(simVx, simVy);
-						if (sp > 0.05f) {
-							const float decel = sp * a_cfg.stopDragRate + stopLinearDecelMps2;
-							const float newSp = std::max(0.0f, sp - decel * dt);
-							const float sc = newSp / sp;
-							simVx *= sc;
-							simVy *= sc;
-						} else {
-							simVx = 0.0f;
-							simVy = 0.0f;
-						}
-					} else {
-						float vFwd = simVx * p.desDirX + simVy * p.desDirY;
-						float vLatX = simVx - p.desDirX * vFwd;
-						float vLatY = simVy - p.desDirY * vFwd;
-						const float vLatMag = FastHypot(vLatX, vLatY);
-						if (vLatMag > 1e-4f) {
-							const float latExp = fullStep ? latExpFullStep : (1.0f - std::exp(-effLatRate * dt));
-							const float expDrop = vLatMag * latExp;
-							const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecelMps2 * dt));
-							const float sc = newLat / vLatMag;
-							vLatX *= sc;
-							vLatY *= sc;
-						} else {
-							vLatX = 0.0f;
-							vLatY = 0.0f;
-						}
-						if (vFwd < -0.05f) {
-							const float brakeDecel = revBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f * p.mocapScale) * 1.4f;
-							vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
-						} else if (vFwd < p.targetClipSpeed) {
-							const float accExp = fullStep ? accExpFullStep : (1.0f - std::exp(-a_cfg.accelRate * dt));
-							float rawDv = (p.targetClipSpeed - vFwd) * accExp;
-							float maxA = startAccelMps2;
-							if (p.reversingNow || vLatMag > 0.4f) {
-								maxA = exitAccelMps2;
-							} else if (p.slowGait) {
-								maxA = walkAccelMps2;
-							} else if (p.effSprint && vFwd >= jogClipThresh) {
-								maxA = sprintAccelMps2;
-							}
-							if (p.reversingNow) {
-								const float absFaceErr = std::abs(Math::WrapPi(p.desiredWorldYaw - simHeading));
-								const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
-								rawDv *= faceAlign;
-								maxA *= faceAlign;
-							}
-							vFwd = std::min(p.targetClipSpeed, vFwd + std::min(rawDv, maxA * dt));
-						} else if (vFwd > p.targetClipSpeed) {
-							const float decel = (vFwd - p.targetClipSpeed) * (a_cfg.stopDragRate * 0.5f) + gaitDecelMps2;
-							vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
-						}
-						simVx = p.desDirX * vFwd + vLatX;
-						simVy = p.desDirY * vFwd + vLatY;
+					if (extrapCurve) {
+						simCamYaw = Math::Wrap2Pi(simCamYaw + curSteerRate * dt);
+						curSteerRate *= steerDecayStep;
 					}
-
-					simX += simVx * dt;
-					simY += simVy * dt;
-					if (p.targetClipSpeed > 0.25f) {
-						const float sp = FastHypot(simVx, simVy);
-						const float simVelDot = (sp > 0.25f) ? ((simVx * p.desDirX + simVy * p.desDirY) / sp) : 1.0f;
-						float err = Math::WrapPi(p.desiredWorldYaw - simHeading);
-						const bool hasTurnSign = p.reversingNow || (std::abs(p.capsuleTurnSign) > 0.5f);
-						if (std::abs(err) > Math::kPi - 0.12f) {
-							err = std::copysign(std::abs(err), _lastTurnSign);
-						} else if (hasTurnSign && err * _lastTurnSign < 0.0f && std::abs(err) > 1.35f) {
-							err += _lastTurnSign * Math::kTwoPi;
-						}
-						float turnRate = normalTurnRate;
-						if (p.reversingNow) {
-							turnRate = (simVelDot < -0.1f && sp > 0.45f * p.mocapScale)
-								? a_cfg.brakeTurnRateRadS
-								: a_cfg.exitTurnRateRadS;
-						}
-						const float maxStep = turnRate * dt;
-						simHeading += std::clamp(err * std::min(1.0f, dt * a_cfg.yawGain), -maxStep, maxStep);
-					}
+					const auto stepOut = sim.StepPrecomputed(
+						simMoveX, simMoveY,
+						p.effSprint, p.walkMode,
+						simCamYaw, simHeading,
+						dt, &preExp, moverCfg,
+						p.isCrouching, {},
+						p.speedScale, p.desiredPhysSpeedMps);
+					simX += stepOut.velX * dt;
+					simY += stepOut.velY * dt;
+					simHeading = Math::Wrap2Pi(simHeading + stepOut.yawVelRadS * dt);
 					simT += dt;
 				}
-				Math::WorldDeltaToActorLocal(simX, simY, cosH, sinH,
+				Math::WorldDeltaToActorLocal(
+					simX * p.mocapScale, simY * p.mocapScale,
+					cosH, sinH,
 					a_ioQuery.trajPosXY[s][0], a_ioQuery.trajPosXY[s][1]);
-				Math::WorldDeltaToActorLocal(std::sin(simHeading), std::cos(simHeading), cosH, sinH,
+				Math::WorldDeltaToActorLocal(
+					std::sin(simHeading), std::cos(simHeading),
+					cosH, sinH,
 					a_ioQuery.trajDirXY[s][0], a_ioQuery.trajDirXY[s][1]);
 			}
 		}
@@ -1069,13 +1225,14 @@ namespace OSF::Locomotion::Matching
 			float          a_authVelX = 0.0f,
 			float          a_authVelY = 0.0f,
 			float          a_capsuleTurnSign = 0.0f,
-			float          a_simDtSec = -1.0f) noexcept
+			float          a_simDtSec = -1.0f,
+			const Movement::SmoothMover::PredictionState* a_moverState = nullptr) noexcept
 		{
 			UpdateHistory(
 				a_timeSec, a_capX, a_capY, a_headingRad, a_camYawRad,
 				a_moveX, a_moveY, a_sprintHeld, a_walkMode, a_ioQuery,
 				a_cfg, a_inReversalHint, a_isCrouching, a_committedTurnSign,
-				a_hasAuthVel, a_authVelX, a_authVelY, 1.0f, -1.0f, a_capsuleTurnSign, a_simDtSec);
+				a_hasAuthVel, a_authVelX, a_authVelY, 1.0f, -1.0f, a_capsuleTurnSign, a_simDtSec, a_moverState);
 			PredictFuture(a_ioQuery);
 		}
 
@@ -1091,21 +1248,25 @@ namespace OSF::Locomotion::Matching
 
 		struct PendingRollout
 		{
-			double timeSec = 0.0;
-			float  capX = 0.0f;
-			float  capY = 0.0f;
-			float  headingRad = 0.0f;
-			float  mocapScale = 1.0f;
-			float  targetClipSpeed = 0.0f;
-			float  desDirX = 0.0f;
-			float  desDirY = 0.0f;
-			float  desiredWorldYaw = 0.0f;
-			bool   effSprint = false;
-			bool   slowGait = false;
-			bool   reversingNow = false;
-			float  capsuleTurnSign = 0.0f;
-			Config cfg{};
-			bool   valid = false;
+			double                                 timeSec = 0.0;
+			float                                  capX = 0.0f;
+			float                                  capY = 0.0f;
+			float                                  headingRad = 0.0f;
+			float                                  camYawRad = 0.0f;
+			float                                  moveX = 0.0f;
+			float                                  moveY = 0.0f;
+			float                                  mocapScale = 1.0f;
+			float                                  speedScale = 1.0f;
+			float                                  desiredPhysSpeedMps = -1.0f;
+			float                                  extrapSteerRateCw = 0.0f;
+			bool                                   effSprint = false;
+			bool                                   walkMode = false;
+			bool                                   isCrouching = false;
+			bool                                   isMoving = false;
+			bool                                   reversingNow = false;
+			Movement::SmoothMover::PredictionState moverState{};
+			Config                                 cfg{};
+			bool                                   valid = false;
 		};
 
 		struct PendingStrafeRollout
@@ -1194,6 +1355,20 @@ namespace OSF::Locomotion::Matching
 		float                         _prevCamYawRad = 0.0f;
 		bool                          _hasPrevCamYaw = false;
 		float                         _smoothedCamYawRateCw = 0.0f;
+		float                         _prevLocalInputYaw = 0.0f;
+		bool                          _hasPrevLocalInput = false;
+		float                         _prevDesiredYaw = 0.0f;
+		bool                          _hasPrevDesiredYaw = false;
+		float                         _steerYawRateCw = 0.0f;
+		float                         _steerHoldSec = 0.0f;
+		float                         _intentVolatility = 0.0f;
+		float                         _fallbackSmoothedDirYaw = 0.0f;
+		bool                          _hasFallbackSmoothedDir = false;
+		float                         _fallbackAccelX = 0.0f;
+		float                         _fallbackAccelY = 0.0f;
+		float                         _fallbackPrevVelX = 0.0f;
+		float                         _fallbackPrevVelY = 0.0f;
+		bool                          _hasFallbackPrevVel = false;
 		PendingRollout                _pendingRollout{};
 		PendingStrafeRollout          _pendingStrafeRollout{};
 	};

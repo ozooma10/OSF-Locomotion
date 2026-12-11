@@ -34,6 +34,7 @@ namespace OSF::Locomotion::Animation
 		// Blend envelope state (UE 5.8 hierarchical FAnimNode_BlendStack: each slot advances its own
 		// independent blend-in curve `alpha`, with optional Per-Bone Blend Profile upper-body lag).
 		bool          isPrimary = false;
+		bool          freezeBlendIn = false;
 		BlendCurve    curve = BlendCurve::kQuintic;
 		float         fadeElapsed = 0.0f;
 		float         fadeDuration = 0.20f;
@@ -44,6 +45,57 @@ namespace OSF::Locomotion::Animation
 
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
+	};
+
+	struct ClipInterruptDescriptor
+	{
+		bool        isTurn = false;
+		bool        isTurn180 = false;
+		bool        isPivot = false;
+		bool        isBoxCut = false;
+		bool        isStandTurn = false;
+		bool        isStart = false;
+		bool        isLoop = false;
+		bool        isStop = false;
+		std::int8_t turnDir = 0;  // -1 left, +1 right, 0 none
+
+		[[nodiscard]] bool IsDirectionalAction() const noexcept
+		{
+			return isTurn || isPivot || isBoxCut || isStandTurn || (isStart && turnDir != 0);
+		}
+
+		[[nodiscard]] bool IsInvalidatedBy(const ClipInterruptDescriptor& a_next) const noexcept
+		{
+			if (isTurn || isPivot || isBoxCut || isStandTurn) {
+				if (a_next.isLoop || a_next.isStop) {
+					return true;
+				}
+				if (turnDir != 0 && a_next.turnDir != 0 && turnDir != a_next.turnDir) {
+					return true;
+				}
+				if (isTurn180 && !a_next.isTurn180) {
+					return true;
+				}
+				return false;
+			}
+			if (isStart && turnDir != 0) {
+				if (a_next.turnDir != 0 && turnDir != a_next.turnDir) {
+					return true;
+				}
+				if (a_next.isStop || a_next.isTurn || a_next.isPivot || a_next.isBoxCut) {
+					return true;
+				}
+			}
+			return false;
+		}
+	};
+
+	struct InterruptionDeadBlendDecision
+	{
+		bool  useDeadBlend = false;
+		float durationSec = 0.09f;
+		float extrapHalfLifeSec = 0.040f;
+		float canceledWeight = 0.0f;
 	};
 
 	class BlendStack
@@ -91,8 +143,9 @@ namespace OSF::Locomotion::Animation
 
 			// Demote existing primary without disturbing any active slot's ongoing blend clock:
 			// in hierarchical BlendStack evaluation `w_k = alpha_k * prod_{j > k}(1 - alpha_j)`,
-			// older slots continue fading out with exact C0/C1/C2 continuity instead of stalling
-			// back on kQuintic(0) whenever a new clip triggers mid-blend!
+			// normal sequential progressions (e.g. Idle -> Start -> Loop) finish fading older clips
+			// on schedule with zero quintic plateau stall, while canceled slots marked via
+			// FreezeDemotedBlendIn() freeze their blend-in progress and decay strictly monotonically.
 			// Drop any non-sole slot that never became visible yet (0% weight on same-frame re-push).
 			std::size_t remainingActive = prevActiveCount;
 			for (auto& s : _slots) {
@@ -129,6 +182,7 @@ namespace OSF::Locomotion::Animation
 			dst.playRate = a_playRate;
 			dst.isLoop = a_isLoop;
 			dst.isPrimary = true;
+			dst.freezeBlendIn = false;
 			dst.curve = a_curve;
 			dst.fadeElapsed = wasEmpty ? std::max(blendDur, upperDur) : initElapsed;
 			dst.fadeDuration = blendDur;
@@ -139,6 +193,121 @@ namespace OSF::Locomotion::Animation
 			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
 
 			RecomputeWeights();
+		}
+
+		// Collapses the active stack immediately to a single primary clip at weight 1.0.
+		// Pair with pre-warp Dead-Blending (`stackInertializer`) when an active turn/pivot/reface
+		// is interrupted or reversed mid-maneuver so the canceled clip stops evaluating immediately
+		// and blended feature curves (contactL/R, rootYawRate, rootSpeed) switch cleanly.
+		void ReplaceWithSingleClip(
+			std::int32_t a_clipIndex,
+			float        a_startTimeSec,
+			bool         a_isLoop,
+			float        a_durationSec,
+			float        a_playRate,
+			float        a_initialOrientWarpCw = 0.0f) noexcept
+		{
+			_slots = {};
+			_lastEvictedWeight = 0.0f;
+			auto& dst = _slots[0];
+			dst.active = true;
+			dst.clipIndex = a_clipIndex;
+			dst.localTimeSec = std::clamp(a_startTimeSec, 0.0f, std::max(0.0f, a_durationSec));
+			dst.durationSec = std::max(0.0f, a_durationSec);
+			dst.playRate = a_playRate;
+			dst.isLoop = a_isLoop;
+			dst.isPrimary = true;
+			dst.freezeBlendIn = false;
+			dst.curve = BlendCurve::kQuintic;
+			dst.fadeElapsed = 0.20f;
+			dst.fadeDuration = 0.20f;
+			dst.upperFadeDuration = 0.20f;
+			dst.weight = 1.0f;
+			dst.upperWeight = 1.0f;
+			dst.pushOrder = ++_nextPushOrder;
+			dst.orientWarpCw = a_initialOrientWarpCw;
+		}
+
+		// Decides whether switching from the current BlendStack state into `a_nextClip` represents
+		// an interrupted/canceled directional action that should collapse the stack into selective
+		// pre-warp Dead-Blending instead of continuing to evaluate the canceled clip underneath.
+		template <typename DescribeFn>
+		[[nodiscard]] InterruptionDeadBlendDecision EvaluateInterruptionDeadBlend(
+			const ClipInterruptDescriptor& a_curClip,
+			const ClipInterruptDescriptor& a_nextClip,
+			bool                           a_explicitCancel,
+			float                          a_blendScale,
+			DescribeFn&&                   a_describeClip) const noexcept
+		{
+			InterruptionDeadBlendDecision out{};
+			const auto* primary = PrimarySlot();
+			if (!primary) {
+				return out;
+			}
+
+			const float primaryW = std::max(primary->weight, primary->upperWeight);
+			bool trigger = false;
+			float canceledW = 0.0f;
+
+			if (a_explicitCancel) {
+				trigger = true;
+				canceledW = std::max(canceledW, primaryW);
+			}
+
+			// 1. Primary directional action interrupted before finishing its blend-in (e.g. Turn_090
+			//    or Reface_Start canceled back to Loop_F / Stop / opposite turn after 17..100 ms).
+			if (a_curClip.IsDirectionalAction() && a_curClip.IsInvalidatedBy(a_nextClip)) {
+				const bool unfinishedBlendIn = (primaryW < 0.92f) || (ActiveCount() >= 2u);
+				const bool oppositeTurnFlip =
+					(a_curClip.isTurn || a_curClip.isPivot || a_curClip.isBoxCut || a_curClip.isStandTurn) &&
+					(a_curClip.turnDir != 0) && (a_nextClip.turnDir != 0) &&
+					(a_curClip.turnDir != a_nextClip.turnDir);
+				if (unfinishedBlendIn || oppositeTurnFlip) {
+					trigger = true;
+					canceledW = std::max(canceledW, primaryW);
+				}
+			}
+
+			// 2. Any demoted directional slot still active in the stack that is invalidated by the
+			//    incoming clip (e.g. rapid 3-clip zigzag Loop -> Turn_R -> Turn_L -> Loop).
+			for (const auto& s : _slots) {
+				if (!s.active || s.isPrimary) {
+					continue;
+				}
+				const float sw = std::max(s.weight, s.upperWeight);
+				if (sw < 0.02f) {
+					continue;
+				}
+				const ClipInterruptDescriptor desc = a_describeClip(s.clipIndex);
+				if (desc.IsDirectionalAction() && desc.IsInvalidatedBy(a_nextClip)) {
+					trigger = true;
+					canceledW = std::max(canceledW, sw);
+				}
+			}
+
+			if (!trigger) {
+				return out;
+			}
+
+			const float cw = std::clamp(canceledW, 0.0f, 1.0f);
+			const float scale = std::clamp(a_blendScale, 0.65f, 1.35f);
+			out.useDeadBlend = true;
+			out.canceledWeight = cw;
+			out.durationSec = std::clamp((0.070f + 0.040f * cw) * scale, 0.060f, 0.145f);
+			out.extrapHalfLifeSec = 0.028f + 0.014f * cw;
+			return out;
+		}
+
+		// Marks all currently active slots so their blend-in curve freezes once demoted
+		// (fallback guard when an interruption occurs while pre-warp Dead-Blending is unavailable,
+		// ensuring canceled slots decay strictly monotonically instead of gaining weight).
+		void FreezeDemotedBlendIn() noexcept
+		{
+			for (auto& s : _slots) {
+				if (s.active) {
+					s.freezeBlendIn = true;
+				}
+			}
 		}
 
 		[[nodiscard]] float LastEvictedWeight() const noexcept { return _lastEvictedWeight; }
@@ -182,9 +351,13 @@ namespace OSF::Locomotion::Animation
 					s.localTimeSec = s.durationSec;
 				}
 
-				const float maxDur = std::max(s.fadeDuration, s.upperFadeDuration);
-				if (s.fadeElapsed < maxDur) {
-					s.fadeElapsed = std::min(maxDur, s.fadeElapsed + dt);
+				// Advance blend-in progress unless this demoted slot was explicitly frozen by an
+				// interrupted transition (normal sequential progressions keep fading older clips on schedule).
+				if (s.isPrimary || !s.freezeBlendIn) {
+					const float maxDur = std::max(s.fadeDuration, s.upperFadeDuration);
+					if (s.fadeElapsed < maxDur) {
+						s.fadeElapsed = std::min(maxDur, s.fadeElapsed + dt);
+					}
 				}
 			}
 			RecomputeWeights();

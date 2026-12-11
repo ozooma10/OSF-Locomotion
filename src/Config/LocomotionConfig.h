@@ -71,6 +71,7 @@ namespace OSF::Locomotion::Config
 			mover.walkSpeedMps = std::clamp(walkSpeedMps, 1.10f, 2.60f);
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
+			trajectory.crouchWalkSpeedMps = mover.crouchWalkSpeedMps;
 			trajectory.jogSpeedMps = mover.jogSpeedMps;
 			trajectory.sprintSpeedMps = mover.sprintSpeedMps;
 			trajectory.accelRate = mover.accelRate;
@@ -86,12 +87,18 @@ namespace OSF::Locomotion::Config
 			trajectory.reversalBrakeDecelMps2 = mover.reversalBrakeDecelMps2;
 			trajectory.stopDragRate = mover.stopDragRate;
 			trajectory.stopLinearDecelMps2 = mover.stopLinearDecelMps2;
+			trajectory.stopSnapSpeedMps = mover.stopSnapSpeedMps;
 			trajectory.crispStops = (mover.stopMinDecelMps2 > 2.5f);
 			trajectory.brakeTurnRateRadS = mover.brakeTurnRateRadS;
 			trajectory.exitTurnRateRadS = mover.exitTurnRateRadS;
+			trajectory.startTurnRateRadS = mover.startTurnRateRadS;
 			trajectory.jogTurnRateRadS = mover.jogTurnRateRadS;
 			trajectory.sprintTurnRateRadS = mover.sprintTurnRateRadS;
 			trajectory.yawGain = mover.yawGain;
+			trajectory.aimDesiredBias = mover.aimDesiredBias;
+			trajectory.yawSmoothHalfLifeSec = mover.yawSmoothHalfLifeSec;
+			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
+			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
 		}
 
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept

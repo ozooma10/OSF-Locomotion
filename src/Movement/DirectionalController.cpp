@@ -352,6 +352,25 @@ namespace OSF::Locomotion::Movement
 		std::atomic<std::int64_t> g_lastFilterQpc{ 0 };
 		std::atomic<double>       g_qpcInvFreqAtomic{ 0.0 };
 
+		// Wait-free 4-slot published SmoothMover::PredictionState ring (written only under g_stateLock
+		// at physics tick cadence; read lock-free once per frame by LocomotionDriver).
+		std::array<SmoothMover::PredictionState, 4> g_moverStateRing{};
+		std::atomic<std::uint32_t>                  g_moverStateWriteIdx{ 0u };
+		std::atomic_bool                            g_moverStatePublished{ false };
+
+		void PublishMoverState(const SmoothMover::PredictionState& a_state) noexcept
+		{
+			const std::uint32_t nextIdx = (g_moverStateWriteIdx.load(std::memory_order_relaxed) + 1u) & 3u;
+			g_moverStateRing[nextIdx] = a_state;
+			g_moverStateWriteIdx.store(nextIdx, std::memory_order_release);
+			g_moverStatePublished.store(a_state.valid, std::memory_order_release);
+		}
+
+		void ClearPublishedMoverState() noexcept
+		{
+			g_moverStatePublished.store(false, std::memory_order_release);
+		}
+
 		struct RootMotionSlot
 		{
 			RootMotionDrive drive{};
@@ -722,6 +741,7 @@ namespace OSF::Locomotion::Movement
 			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 			g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 			g_smoothValid.store(false, std::memory_order_relaxed);
+			ClearPublishedMoverState();
 			g_walkMode.store(false, std::memory_order_relaxed);
 			g_sprinting.store(false, std::memory_order_relaxed);
 			g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
@@ -1231,6 +1251,7 @@ namespace OSF::Locomotion::Movement
 				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 				g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
+				ClearPublishedMoverState();
 				g_walkMode.store(false, std::memory_order_relaxed);
 				g_sprinting.store(false, std::memory_order_relaxed);
 				{
@@ -1760,6 +1781,7 @@ namespace OSF::Locomotion::Movement
 				g_cmdVelX.store(seedVx, std::memory_order_relaxed);
 				g_cmdVelY.store(seedVy, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
+				ClearPublishedMoverState();
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				return;
@@ -1983,6 +2005,11 @@ namespace OSF::Locomotion::Movement
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
 			g_cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
 			g_smoothValid.store(smoothAllowed, std::memory_order_relaxed);
+			if (holsteredActive && smoothAllowed) {
+				PublishMoverState(g_smoothMover.CapturePredictionState());
+			} else {
+				ClearPublishedMoverState();
+			}
 			if (holsteredActive) {
 				g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
 				g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
@@ -2286,6 +2313,7 @@ namespace OSF::Locomotion::Movement
 		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
 		if (!a_allowed && !g_combatSmoothAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
+			ClearPublishedMoverState();
 			ClearRootMotionDrive();
 		}
 	}
@@ -2295,6 +2323,7 @@ namespace OSF::Locomotion::Movement
 		g_combatSmoothAllowed.store(a_allowed, std::memory_order_relaxed);
 		if (!a_allowed && !g_smoothMoverAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
+			ClearPublishedMoverState();
 			ClearRootMotionDrive();
 		}
 	}
@@ -2304,6 +2333,7 @@ namespace OSF::Locomotion::Movement
 		g_nativeMovementOverride.store(a_override, std::memory_order_relaxed);
 		if (a_override) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
+			ClearPublishedMoverState();
 			ClearRootMotionDrive();
 		}
 	}
@@ -2364,6 +2394,14 @@ namespace OSF::Locomotion::Movement
 				out.hasVelocity = true;
 				out.velX = vx;
 				out.velY = vy;
+			}
+			if (g_moverStatePublished.load(std::memory_order_acquire)) {
+				const std::uint32_t idx = g_moverStateWriteIdx.load(std::memory_order_acquire) & 3u;
+				const auto snap = g_moverStateRing[idx];
+				if (snap.valid) {
+					out.hasMoverState = true;
+					out.moverState = snap;
+				}
 			}
 		}
 		return out;
@@ -2621,6 +2659,7 @@ namespace OSF::Locomotion::Movement
 		g_math.Reset();
 		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
+		ClearPublishedMoverState();
 		g_lowered360Ctrl.Reset();
 		g_was360ActiveIn3P = false;
 		g_wasSmoothDriving = false;
