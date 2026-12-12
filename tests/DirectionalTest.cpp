@@ -177,10 +177,30 @@ namespace
 			.inThirdPersonState = true,
 			.holstered = true,
 			.paused = false,
-			.osfScenePlaying = true,
+			.facingBlocked = FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kPlaying, true, false).blocksLocomotion }.Blocked(),
 		});
 		Check(overlay.wantsScreenSpaceSetting && overlay.active,
 			"Third-person OSF overlay scene keeps 360 screen-space mode active (no camera-lock rotation snap)");
+
+		for (const auto blocked : {
+		         FacingHandoff{ .seated = true }, FacingHandoff{ .scanner = true },
+		         FacingHandoff{ .interaction = true }, FacingHandoff{ .movementLease = true },
+		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kAnchored, true, false).blocksLocomotion },
+		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kLocksPlayerInput, true, false).blocksLocomotion },
+		     }) {
+			for (bool lowered : { false, true }) {
+				const auto gate = EvaluateDirectionalGate({
+					.enabled = true, .inThirdPersonState = true, .holstered = !lowered,
+					.loweredWeapon360 = lowered, .facingBlocked = blocked.Blocked(),
+				});
+				Check(!gate.active && !gate.wantsScreenSpaceSetting,
+					"Interaction in third person releases both free rotation and screen-space movement");
+			}
+		}
+		Check(!CanCorrectCombatAim(false, false, true) && !CanCorrectCombatAim(false, true, false),
+			"Combat preference alone or inactive combat matching cannot turn a stationary character");
+		Check(CanCorrectCombatAim(true, false, false) && CanCorrectCombatAim(false, true, true),
+			"Standalone directional movement and active combat matching can each align aim");
 
 		// 2. First-person, kAutoVanity, kFreeFly, or kPCTransition (currentState != kThirdPerson):
 		//    yields BOTH bUseScreenSpaceMovement:Controls and active directional overrides cleanly
@@ -190,7 +210,7 @@ namespace
 			.inThirdPersonState = false,
 			.holstered = true,
 			.paused = false,
-			.osfScenePlaying = false,
+			.facingBlocked = false,
 		});
 		Check(!firstPersonHolstered.wantsScreenSpaceSetting && !firstPersonHolstered.active,
 			"Non-3P camera states (1st person/kFreeFly/kPCTransition) yield screen-space setting and overrides");
@@ -200,7 +220,7 @@ namespace
 			.inThirdPersonState = false,
 			.holstered = false,
 			.paused = false,
-			.osfScenePlaying = false,
+			.facingBlocked = false,
 		});
 		Check(!firstPersonDrawn.wantsScreenSpaceSetting && !firstPersonDrawn.active,
 			"Weapon drawn outside 3P keeps screen-space setting off so holstering in 1P stays vanilla");
@@ -211,7 +231,7 @@ namespace
 			.inThirdPersonState = true,
 			.holstered = false,
 			.paused = false,
-			.osfScenePlaying = false,
+			.facingBlocked = false,
 		});
 		Check(drawn.wantsScreenSpaceSetting && !drawn.active,
 			"Weapon drawn in 3P deactivates directional overrides cleanly");
@@ -222,7 +242,7 @@ namespace
 			.inThirdPersonState = true,
 			.holstered = true,
 			.paused = false,
-			.osfScenePlaying = false,
+			.facingBlocked = false,
 		});
 		Check(!disabled.wantsScreenSpaceSetting && !disabled.active,
 			"Disabled controller turns off screen-space setting and overrides");
@@ -1517,7 +1537,7 @@ namespace
 				.holstered = false,
 				.loweredWeapon360 = true,
 				.paused = false,
-				.osfScenePlaying = false,
+				.facingBlocked = false,
 			});
 			Check(lowered3P.wantsScreenSpaceSetting && lowered3P.active,
 				"EvaluateDirectionalGate activates 360 mode for loweredWeapon360 in 3rd person");
@@ -1528,7 +1548,7 @@ namespace
 				.holstered = false,
 				.loweredWeapon360 = true,
 				.paused = false,
-				.osfScenePlaying = false,
+				.facingBlocked = false,
 			});
 			Check(!lowered1P.wantsScreenSpaceSetting && !lowered1P.active,
 				"EvaluateDirectionalGate disarms loweredWeapon360 outside 3rd person (1st person)");
@@ -1539,7 +1559,7 @@ namespace
 				.holstered = false,
 				.loweredWeapon360 = true,
 				.paused = false,
-				.osfScenePlaying = false,
+				.facingBlocked = false,
 			});
 			Check(!loweredOff.wantsScreenSpaceSetting && !loweredOff.active,
 				"EvaluateDirectionalGate respects DirectionalMovement=false even if loweredWeapon360 is set");

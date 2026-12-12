@@ -1169,6 +1169,7 @@ namespace OSF::Locomotion::Animation
 			    !Movement::DirectionalController::GetSingleton().IsLoweredWeapon360Active() &&
 			    !combatBank.loaded) return "weaponDrawn(noCombatBank)";
 			if (a_ctx.isSittingOrSleeping) return "sitting";
+			if (a_ctx.isScannerOpen) return "scanner";
 			if (a_ctx.isFurnitureExit) return "furnitureExit";
 			if (a_ctx.isPairedAnim) return "pairedAnim";
 			if (a_ctx.isBleedingOut) return "bleedout";
@@ -3829,6 +3830,7 @@ namespace OSF::Locomotion::Animation
 				dirCtrl.SetNativeMovementOverride(false);
 				dirCtrl.SetPowerTargetAimActive(false);
 				dirCtrl.SetLoweredWeapon360Blocked(false);
+				dirCtrl.SetInteractionFacingBlocked(false);
 				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 				return status;
 			}
@@ -3885,7 +3887,7 @@ namespace OSF::Locomotion::Animation
 				feelCfg.enableMotionMatching &&
 				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
 				!a_ctx.isFirstPerson &&
-				!a_ctx.isSittingOrSleeping &&
+				!a_ctx.isSittingOrSleeping && !a_ctx.isScannerOpen &&
 				!interactYield.fullBodyActionHeld &&
 				!stationaryAnimObj &&
 				!stationaryPowerCast &&
@@ -4200,7 +4202,7 @@ namespace OSF::Locomotion::Animation
 				airStep.isAirbornePose ||
 				airStep.shouldYieldToVanilla ||
 				externalMoveYield ||
-				a_ctx.isSittingOrSleeping ||
+				a_ctx.isSittingOrSleeping || a_ctx.isScannerOpen ||
 				interactYield.fullBodyActionHeld ||
 				stationaryAnimObj ||
 				stationaryPowerCast ||
@@ -4210,7 +4212,7 @@ namespace OSF::Locomotion::Animation
 				(a_ctx.weaponState == 0) &&
 				!a_ctx.isFirstPerson &&
 				a_ctx.cameraState == RE::CameraState::kThirdPerson &&
-				!a_ctx.isSittingOrSleeping &&
+				!a_ctx.isSittingOrSleeping && !a_ctx.isScannerOpen &&
 				!interactYield.fullBodyActionHeld &&
 				!a_ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody &&
@@ -4230,6 +4232,9 @@ namespace OSF::Locomotion::Animation
 				a_ctx.isClimbingLadder || a_ctx.isMantling || a_ctx.isGravDashing ||
 				isBoostOrGlide || a_ctx.isFurnitureExit || a_ctx.isPairedAnim ||
 				a_ctx.isStaggered || a_ctx.isBleedingOut || interactYield.fullBodyActionHeld;
+			dirCtrl.SetInteractionFacingBlocked(interactYield.fullBodyActionHeld || stationaryAnimObj ||
+				(stationaryPowerCast && !allowPowerTargetAim) || a_ctx.isInCover || a_ctx.isSliding ||
+				a_ctx.isMantling || a_ctx.isClimbingLadder);
 			dirCtrl.SetLoweredWeapon360Blocked(blockLowered360Special);
 			dirCtrl.SetPowerTargetAimActive(allowPowerTargetAim);
 			dirCtrl.SetNativeMovementOverride(realNativeOverride);

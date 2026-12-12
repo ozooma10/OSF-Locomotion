@@ -62,6 +62,8 @@ namespace OSF::Locomotion::Movement
 		// Blocks Weapon-Lowered Free-360° during special native states (cover, slide, Zero-G, swim, ladder)
 		// without blocking normal jumps while carrying a lowered weapon.
 		void SetLoweredWeapon360Blocked(bool a_blocked) noexcept;
+		// Yield third-person facing to interactions without tying free look to every airborne pose.
+		void SetInteractionFacingBlocked(bool a_blocked) noexcept;
 
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;

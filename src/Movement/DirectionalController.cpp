@@ -319,6 +319,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_loweredWeapon360Active{ false };
 		std::atomic_bool   g_lowered360Blocked{ false };
+		std::atomic_bool   g_interactionFacingBlocked{ false };
 		std::atomic_bool   g_combatSmoothActive{ false };
 		std::atomic_bool   g_combatAimCatchUpActive{ false };
 		std::atomic_bool   g_combatSnapAlignActive{ false };
@@ -1041,6 +1042,17 @@ namespace OSF::Locomotion::Movement
 			g_gazePoiSnapshot = snap;
 		}
 
+		bool ShouldYieldFacing(bool a_seated, bool a_scanner, const OsfPlaybackDecision& a_scene) noexcept
+		{
+			return FacingHandoff{
+				.seated = a_seated,
+				.scanner = a_scanner,
+				.blocksLocomotion = a_scene.blocksLocomotion,
+				.interaction = g_interactionFacingBlocked.load(std::memory_order_relaxed),
+				.movementLease = (API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u,
+			}.Blocked();
+		}
+
 		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& a_feel) noexcept
 		{
 			return g_enabled.load(std::memory_order_relaxed) &&
@@ -1080,7 +1092,6 @@ namespace OSF::Locomotion::Movement
 			const auto osfDecision = EvaluateOsfPlayback(
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
 			const bool osfScene = osfDecision.playing;
-			const bool osfBlocksCamera = osfDecision.blocksLocomotion;
 			const bool holstered = player && IsPlayerHolstered(player, input);
 			const bool scannerOpen = ProbeHandScannerOpenMainThread();
 			g_scannerOpen.store(scannerOpen, std::memory_order_relaxed);
@@ -1123,14 +1134,17 @@ namespace OSF::Locomotion::Movement
 			const bool combatEventNow = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 			const bool powerTargetAimNow = footAudio.IsPowerTargetAimActive();
 
+			const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
 			bool enabledNow = false;
-			bool combatLocomotionEnabled = true;
+			bool motionMatchingEnabled = false;
+			bool combatLocomotionEnabled = false;
 			bool contextualGazeEnabled = true;
 			LoweredWeapon360Controller::Output lowered360Out{};
 			{
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
+				motionMatchingEnabled = g_cachedFeelProfile.enableMotionMatching;
 				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
 				contextualGazeEnabled = g_cachedFeelProfile.enableContextualGaze;
 				const bool loweredFeatureEnabled =
@@ -1151,10 +1165,10 @@ namespace OSF::Locomotion::Movement
 					.altAttackHeld = input.altAttackHeld,
 					.recentCombatInput = recentCombatInput,
 					.combatEventActive = combatEventNow,
-					.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed) || scannerOpen,
+					.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed),
 					.powerTargetAim = powerTargetAimNow,
 					.isSittingOrSleeping = isSittingOrSleeping,
-					.osfBlocksLocomotion = osfBlocksCamera,
+					.osfBlocksLocomotion = facingBlocked,
 				});
 			}
 			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
@@ -1162,7 +1176,7 @@ namespace OSF::Locomotion::Movement
 			                           g_rigCompatible.load(std::memory_order_relaxed);
 			const bool gazeProbeEligible =
 				player && inThirdPersonNow && !paused && holstered && !weaponDrawn &&
-				!isSittingOrSleeping && !osfScene && !scannerOpen && contextualGazeEnabled && enabledNow;
+				!facingBlocked && !osfScene && contextualGazeEnabled && enabledNow;
 			ProbeNearbyGazePoisMainThread(player, nowSec, gazeProbeEligible);
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = enabledNow,
@@ -1170,7 +1184,7 @@ namespace OSF::Locomotion::Movement
 				.holstered = holstered,
 				.loweredWeapon360 = lowered360Out.active,
 				.paused = paused,
-				.osfScenePlaying = osfScene,
+				.facingBlocked = facingBlocked,
 			});
 			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 			const bool activeNow = gate.active;
@@ -1184,8 +1198,8 @@ namespace OSF::Locomotion::Movement
 			const bool  strafeMovementEligible =
 				(weaponDrawn && combatLocomotionEnabled) || holsteredCameraStrafeEligible;
 			const bool  combatSmoothGateNow =
-				!activeNow && masterEnabled && strafeMovementEligible && inThirdPersonNow && !paused && !osfBlocksCamera &&
-				!isSittingOrSleeping && g_combatSmoothAllowed.load(std::memory_order_relaxed);
+				!activeNow && masterEnabled && motionMatchingEnabled && strafeMovementEligible &&
+				inThirdPersonNow && !paused && !facingBlocked && g_combatSmoothAllowed.load(std::memory_order_relaxed);
 
 			float               preCamWorldYaw = 0.0f;
 			{
@@ -1287,10 +1301,9 @@ namespace OSF::Locomotion::Movement
 				                           ProbePlayerNativeAiming(player);
 				g_cameraFreeOrbiting.store(postFreeOrbit, std::memory_order_relaxed);
 				const bool  aimCatchUpNow =
-					!activeNow && masterEnabled && weaponDrawn && !paused && !osfBlocksCamera &&
-					!isSittingOrSleeping && !postFreeOrbit &&
+					!activeNow && masterEnabled && weaponDrawn && !paused && !facingBlocked && !postFreeOrbit &&
 					(postIsAiming || weaponState == 2u || lowered360Out.combatRaiseHeld || lowered360Out.combatSnapAlignActive) &&
-					(combatLocomotionEnabled || enabledNow);
+					CanCorrectCombatAim(enabledNow, motionMatchingEnabled, combatLocomotionEnabled);
 				const bool  combatSnapAlignNow = aimCatchUpNow && lowered360Out.combatSnapAlignActive;
 				g_combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
 				g_combatSnapAlignActive.store(combatSnapAlignNow, std::memory_order_relaxed);
@@ -2346,6 +2359,17 @@ namespace OSF::Locomotion::Movement
 		g_powerTargetAimActive.store(a_active, std::memory_order_relaxed);
 	}
 
+	void DirectionalController::SetInteractionFacingBlocked(bool a_blocked) noexcept
+	{
+		g_interactionFacingBlocked.store(a_blocked, std::memory_order_relaxed);
+		if (a_blocked) {
+			// Stop the turn and look hooks immediately. The camera thread owns the yaw handback.
+			g_active.store(false, std::memory_order_relaxed);
+			g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+			g_combatSnapAlignActive.store(false, std::memory_order_relaxed);
+		}
+	}
+
 	void DirectionalController::SetLoweredWeapon360Blocked(bool a_blocked) noexcept
 	{
 		g_lowered360Blocked.store(a_blocked, std::memory_order_relaxed);
@@ -2532,7 +2556,9 @@ namespace OSF::Locomotion::Movement
 		LoweredWeapon360Controller::Output out{};
 		bool  snappedOut = false;
 		bool  enabledNow = false;
-		bool  combatLocomotionEnabled = true;
+		const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
+		bool  motionMatchingEnabled = false;
+		bool  combatLocomotionEnabled = false;
 		float snappedCamWorldYaw = 0.0f;
 		bool  hasSnappedCamYaw = false;
 		bool  vanityBlending = false;
@@ -2540,6 +2566,7 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock l{ g_stateLock };
 			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 			enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
+			motionMatchingEnabled = g_cachedFeelProfile.enableMotionMatching;
 			combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
 			const bool loweredFeatureEnabled =
 				enabledNow &&
@@ -2559,10 +2586,10 @@ namespace OSF::Locomotion::Movement
 				.altAttackHeld = input.altAttackHeld,
 				.recentCombatInput = recentCombatInput,
 				.combatEventActive = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
-				.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed) || scannerOpen,
+				.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed),
 				.powerTargetAim = footAudio.IsPowerTargetAimActive(),
 				.isSittingOrSleeping = isSittingOrSleeping,
-				.osfBlocksLocomotion = osfDecision.blocksLocomotion,
+				.osfBlocksLocomotion = facingBlocked,
 			});
 			if (!out.active) {
 				snappedOut = true;
@@ -2585,13 +2612,12 @@ namespace OSF::Locomotion::Movement
 			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed) &&
 			                           g_rigCompatible.load(std::memory_order_relaxed);
 			const bool combatSmoothNow =
-				masterEnabled && combatLocomotionEnabled && !paused && !osfDecision.blocksLocomotion &&
-				!isSittingOrSleeping && g_combatSmoothAllowed.load(std::memory_order_relaxed);
+				masterEnabled && motionMatchingEnabled && combatLocomotionEnabled && !paused &&
+				!facingBlocked && g_combatSmoothAllowed.load(std::memory_order_relaxed);
 			const bool aimCatchUpNow =
-				masterEnabled && !paused && !osfDecision.blocksLocomotion &&
-				!isSittingOrSleeping && !vanityBlending &&
+				masterEnabled && !paused && !facingBlocked && !vanityBlending &&
 				(preIsAiming || weaponState == 2u || out.combatRaiseHeld || out.combatSnapAlignActive) &&
-				(combatLocomotionEnabled || enabledNow);
+				CanCorrectCombatAim(enabledNow, motionMatchingEnabled, combatLocomotionEnabled);
 			if (hasSnappedCamYaw) {
 				g_camWorldYaw.store(snappedCamWorldYaw, std::memory_order_relaxed);
 				g_hasCamWorldYaw.store(true, std::memory_order_release);
@@ -2666,6 +2692,7 @@ namespace OSF::Locomotion::Movement
 		g_active.store(false, std::memory_order_relaxed);
 		g_loweredWeapon360Active.store(false, std::memory_order_relaxed);
 		g_lowered360Blocked.store(false, std::memory_order_relaxed);
+		g_interactionFacingBlocked.store(false, std::memory_order_relaxed);
 		g_combatSmoothActive.store(false, std::memory_order_relaxed);
 		g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 		g_combatSnapAlignActive.store(false, std::memory_order_relaxed);

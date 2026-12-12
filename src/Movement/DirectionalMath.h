@@ -61,6 +61,27 @@ namespace OSF::Locomotion::Movement
 		bool  inReversalBrake = false;
 	};
 
+	// A playing upper-body overlay can leave facing free. Use the playback decision,
+	// not the presence of a scene, and keep ordinary airborne free look independent.
+	struct FacingHandoff
+	{
+		bool seated = false;
+		bool scanner = false;
+		bool blocksLocomotion = false;
+		bool interaction = false;
+		bool movementLease = false;
+
+		[[nodiscard]] bool Blocked() const noexcept
+		{
+			return seated || scanner || blocksLocomotion || interaction || movementLease;
+		}
+	};
+
+	[[nodiscard]] inline bool CanCorrectCombatAim(bool a_directional, bool a_matching, bool a_combat) noexcept
+	{
+		return a_directional || (a_matching && a_combat);
+	}
+
 	struct DirectionalGateInput
 	{
 		bool enabled = false;
@@ -68,7 +89,7 @@ namespace OSF::Locomotion::Movement
 		bool holstered = false;
 		bool loweredWeapon360 = false;    // weapon drawn in Relaxed/GunDown posture with LoweredWeapon360 active
 		bool paused = false;
-		bool osfScenePlaying = false;
+		bool facingBlocked = false;
 	};
 
 	struct DirectionalGateDecision
@@ -84,7 +105,7 @@ namespace OSF::Locomotion::Movement
 
 	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& a_in) noexcept
 	{
-		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState;
+		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState && !a_in.facingBlocked;
 		const bool active = wantsSetting && (a_in.holstered || a_in.loweredWeapon360) && !a_in.paused;
 		return {
 			.wantsScreenSpaceSetting = wantsSetting,
