@@ -1233,6 +1233,46 @@ namespace
 		}
 	}
 
+	void TestMovementRestrictions()
+	{
+		GaitSpeedResolver resolver;
+		for (bool pad : { false, true }) {
+			for (float scale : { 0.5f, 1.0f, 1.35f }) {
+				for (float mag : { 1.0f, 0.84f, 0.30f }) {
+					if (!pad && mag != 1.0f) continue;
+					const auto allowed = resolver.Resolve({ .inputMag = mag, .usingGamepadStick = pad,
+						.sprinting = true, .vanillaOutSpeed = 6.35f * mag * scale, .speedScale = scale });
+					Check(allowed.sprinting && !allowed.walkMode, "Unrestricted sprint survives partial stick and SpeedMult");
+					const auto denied = resolver.Resolve({ .inputMag = mag, .usingGamepadStick = pad,
+						.sprinting = true, .vanillaOutSpeed = 1.55f * mag * scale, .speedScale = scale });
+					Check(!denied.sprinting && denied.walkMode && denied.targetSpeedMps <= 1.70f * scale + 1e-5f &&
+					      denied.targetSpeedMps > 0 && !resolver.IsAnalogJogLatched(),
+						"Forced walking wins over held sprint and clears the previous jog latch");
+				}
+			}
+		}
+
+		const auto cfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive).mover;
+		for (float dt : { 1.0f / 30, 1.0f / 60, 1.0f / 144 }) {
+			SmoothMover mover;
+			mover.SeedVelocity(0, 4.25f);
+			const auto lock = resolver.Resolve({ .inputMag = 1, .sprinting = true, .vanillaOutSpeed = 0 });
+			const auto stop = mover.Step(0, 1, lock.sprinting, lock.walkMode, 0, 0, dt, cfg, false,
+				{ RootMotionMode::kStop, 3.0f, false }, 1.0f, lock.targetSpeedMps);
+			Check(lock.movementLocked && !lock.sprinting && stop.velX == 0 && stop.velY == 0 &&
+			      stop.yawVelRadS == 0 && mover.Speed() == 0, "Hard lock clears jog and stop root motion on frame one");
+			const auto resume = mover.Step(0, 1, false, false, 0, 0, dt, cfg);
+			SmoothMover fresh;
+			const auto start = fresh.Step(0, 1, false, false, 0, 0, dt, cfg);
+			Check(resume.speed > 0 && Near(resume.speed, start.speed, 1e-5f), "Unlock starts cleanly without prior momentum");
+			mover.SeedVelocity(0, 4.25f);
+			const auto release = mover.Step(0, 0, false, false, 0, 0, dt, cfg);
+			Check(release.speed > 0 && release.speed < 4.25f, "Normal release still brakes");
+			const auto freeze = mover.Step(0, 1, false, false, 0, 0, dt, cfg, false, {}, 0.0f);
+			Check(freeze.speed == 0 && mover.Speed() == 0, "Zero SpeedMult immediately clears residual motion");
+		}
+	}
+
 	void TestInteractionYieldHysteresis()
 	{
 		InteractionYieldGuard guard;
@@ -1706,6 +1746,7 @@ int main()
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();
+	TestMovementRestrictions();
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	TestCombatStationaryAimHeadingCatchUp();

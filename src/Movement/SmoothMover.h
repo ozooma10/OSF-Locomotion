@@ -372,8 +372,14 @@ namespace OSF::Locomotion::Movement
 		{
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const bool usePreExp = (a_preExp != nullptr) && a_preExp->valid && (std::abs(a_preExp->dt - dt) < 1e-5f);
 			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
+			// A zero target with input means the engine denied the move. A release still brakes.
+			const bool zeroTarget = a_targetSpeedOverrideMps >= 0.0f && a_targetSpeedOverrideMps <= 0.01f;
+			if ((zeroTarget && HasActiveMoveInput(inputMag)) || a_speedScale <= 0.01f) {
+				Reset();
+				return out;
+			}
+			const bool usePreExp = (a_preExp != nullptr) && a_preExp->valid && (std::abs(a_preExp->dt - dt) < 1e-5f);
 			const float speedBefore = FastHypot2D(_vx, _vy);
 
 			if (dt <= 1e-5f) {
@@ -388,10 +394,7 @@ namespace OSF::Locomotion::Movement
 				? std::clamp(a_speedScale, 0.0f, 2.25f)
 				: 1.0f;
 			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
-			const bool movementLocked = (a_targetSpeedOverrideMps >= 0.0f && a_targetSpeedOverrideMps <= 0.01f) ||
-			                            (effScale <= 0.01f);
-
-			if (!HasActiveMoveInput(inputMag) || movementLocked) {
+			if (!HasActiveMoveInput(inputMag)) {
 				// Smooth release-to-stop braking (root-motion-coupled 1:1 to Stop_F when active,
 				// falling back to viscous + linear kinetic friction during the debounce window).
 				_inReversalPivot = false;
@@ -401,7 +404,7 @@ namespace OSF::Locomotion::Movement
 				const float prevVy = _vy;
 				if (speedBefore > a_cfg.stopSnapSpeedMps) {
 					float newSpeed = 0.0f;
-					if (!movementLocked && a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
+					if (!zeroTarget && a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
 						// Strictly non-increasing tracking toward clip rootSpeedXY * playRate so stopping
 						// never surges forward, with a preset-aware deceleration floor so flat prefix frames never stall.
 						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 12.0f);
@@ -841,6 +844,12 @@ namespace OSF::Locomotion::Movement
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
+			// Strafe uses native speed directly. Zero without input is an ordinary stop.
+			if (HasActiveMoveInput(inputMag) &&
+			    (!std::isfinite(a_nativeTargetSpeedMps) || a_nativeTargetSpeedMps <= 0.01f)) {
+				Reset();
+				return out;
+			}
 			const float speedBefore = FastHypot2D(_vx, _vy);
 
 			_inReversalPivot = false;

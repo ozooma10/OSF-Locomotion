@@ -1800,8 +1800,6 @@ namespace OSF::Locomotion::Movement
 			const bool weaponDrawnNow = (rawWeaponNow & 0x7u) != 0u;
 			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
 			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
-			const bool sprinting = !sneaking && (inputMag > 0.08f) && (nativeSprinting || input.sprintHeld);
-
 			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 			                            IsExternalMovementYielded();
 			const bool powerTargetAim = holsteredActive && !weaponDrawnNow && g_powerTargetAimActive.load(std::memory_order_relaxed);
@@ -1859,7 +1857,7 @@ namespace OSF::Locomotion::Movement
 				gaitOut = g_gaitResolver.Resolve({
 					.inputMag = inputMag,
 					.usingGamepadStick = input.usingGamepadStick,
-					.sprinting = sprinting,
+					.sprinting = nativeSprinting || input.sprintHeld,
 					.sneaking = sneaking,
 					.holstered = !weaponDrawnNow,
 					.vanillaOutSpeed = vanillaOutSpeed,
@@ -1922,7 +1920,7 @@ namespace OSF::Locomotion::Movement
 						smoothOut = g_smoothMover.Step(
 							input.moveX,
 							input.moveY,
-							sprinting,
+							gaitOut.sprinting,
 							gaitOut.walkMode,
 							camWorldYaw,
 							actorHeading,
@@ -1939,7 +1937,7 @@ namespace OSF::Locomotion::Movement
 						smoothOut = g_smoothMover.StepStrafe(
 							input.moveX,
 							input.moveY,
-							vanillaOutSpeed,
+							gaitOut.movementLocked ? 0.0f : vanillaOutSpeed,
 							camWorldYaw,
 							a_dt,
 							g_cachedFeelProfile.mover,
@@ -1973,7 +1971,7 @@ namespace OSF::Locomotion::Movement
 						const auto step = g_math.Step(
 							input.moveX,
 							input.moveY,
-							sprinting,
+							gaitOut.sprinting,
 							camWorldYaw,
 							actorHeading,
 							measuredVx,
@@ -1989,7 +1987,7 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
-			g_sprinting.store(sprinting, std::memory_order_relaxed);
+			g_sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);
 			g_walkMode.store(gaitOut.walkMode, std::memory_order_relaxed);
 			g_liveSpeedScale.store(gaitOut.effectiveSpeedScale, std::memory_order_relaxed);
 			g_desiredTargetSpeed.store(

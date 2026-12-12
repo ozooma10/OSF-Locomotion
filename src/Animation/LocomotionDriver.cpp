@@ -4013,8 +4013,9 @@ namespace OSF::Locomotion::Animation
 			const bool walkMode = dirCtrl.IsWalkMode();
 			const float liveSpeedScale = dirCtrl.LiveSpeedScale();
 			const float desiredPhysSpeed = dirCtrl.DesiredTargetSpeedMps();
-			const bool effectiveSprint = !a_ctx.isSneaking && rawHasMoveInput &&
-			                             (a_ctx.isSprinting || a_ctx.input.sprintHeld || (!combatMode && dirCtrl.IsSprinting()));
+			// A held sprint may have been denied by the native walk cap. Match the resolved gait.
+			const bool effectiveSprint = !a_ctx.isSneaking && rawHasMoveInput && !walkMode &&
+			                             (a_ctx.isSprinting || (!combatMode && dirCtrl.IsSprinting()));
 			const bool likelyStationaryCombat = combatMode && (_impl->mode == DriveMode::kActive) &&
 			                                    !rawHasMoveInput &&
 			                                    (_impl->trajectory.SmoothedSpeedXY() < 0.30f);

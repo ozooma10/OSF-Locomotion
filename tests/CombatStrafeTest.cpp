@@ -1559,13 +1559,11 @@ namespace
 		}
 		Check(mover.Speed() < 0.05f, "StepStrafe: kLandHold pins planted Land_Stand feet even while WASD is held");
 
-		// 6. Native movement lock / stagger (vanillaOutSpeed == 0 while WASD held): brakes to 0.0 m/s.
+		// 6. A hard lock with held input takes precedence over root motion on the very first tick.
 		mover.Reset();
-		mover.SeedVelocity(0.0f, 3.50f);
-		for (int i = 0; i < 40; ++i) {
-			(void)mover.StepStrafe(0.0f, 1.0f, 0.0f, 0.0f, dt);
-		}
-		Check(mover.Speed() < 0.01f, "StepStrafe: respects Starfield movement lock (vanillaOutSpeed == 0) despite WASD held");
+		mover.SeedVelocity(0.0f, 4.25f);
+		const auto locked = mover.StepStrafe(0.0f, 1.0f, 0.0f, 0.0f, dt, {}, false, { RootMotionMode::kStop, 3.0f, false });
+		Check(locked.velX == 0 && locked.velY == 0 && mover.Speed() == 0, "StepStrafe: lock zeroes command and internal velocity immediately");
 
 		// 7. Combat Strafe Distance-Matched Stop prediction vs SmoothMover::StepStrafe 2-piece braking
 		//    (verifies < 2 cm accuracy across 2.35 m/s crisp threshold + Combat Stop PlayRate never slow-mos).

@@ -306,6 +306,7 @@ namespace OSF::Locomotion::Movement
 		{
 			bool  walkMode = false;
 			bool  movementLocked = false;
+			bool  sprinting = false;
 			float effectiveSpeedScale = 1.0f;
 			float targetSpeedMps = 0.0f;
 		};
@@ -340,26 +341,25 @@ namespace OSF::Locomotion::Movement
 			const float walkCeiling = (a_in.sneaking ? 1.55f : (a_in.holstered ? 2.75f : 2.45f)) *
 			                          std::max(0.35f, scale);
 
+			// Classify the engine's speed before applying a held or toggled sprint.
+			// Normalize stick travel once so a partial jog is not mistaken for a walk cap.
+			const float nativeFullSpeed = a_in.usingGamepadStick ? a_in.vanillaOutSpeed / mag : a_in.vanillaOutSpeed;
+			const bool nativeCappedToWalk = nativeFullSpeed < walkCeiling;
+			out.sprinting = a_in.sprinting && !a_in.sneaking && !nativeCappedToWalk;
+
 			if (!a_in.usingGamepadStick) {
 				_analogJogLatched = false;
-				out.walkMode = !a_in.sprinting &&
-				               (a_in.vanillaOutSpeed > 0.25f && a_in.vanillaOutSpeed < walkCeiling);
+				out.walkMode = nativeCappedToWalk;
 				const float baseMax = a_in.sneaking
 					? (out.walkMode ? a_in.crouchWalkSpeedMps : a_in.crouchSpeedMps)
-					: (a_in.sprinting
+					: (out.sprinting
 						? a_in.sprintSpeedMps
 						: (out.walkMode ? a_in.walkSpeedMps : a_in.jogSpeedMps));
 				out.targetSpeedMps = baseMax * scale * mag;
 				return out;
 			}
 
-			// Gamepad analog left-stick curve:
-			// Check for Starfield native speed cap (e.g. over-encumbrance forced walk) at high stick deflection.
-			const float fullStickNative = a_in.vanillaOutSpeed / std::max(mag, 0.15f);
-			const bool nativeCappedToWalk = !a_in.sprinting && (mag >= 0.85f) &&
-			                                (fullStickNative > 0.25f && fullStickNative < walkCeiling);
-
-			if (a_in.sprinting && !a_in.sneaking && !nativeCappedToWalk) {
+			if (out.sprinting) {
 				_analogJogLatched = true;
 				out.walkMode = false;
 				out.targetSpeedMps = a_in.sprintSpeedMps * scale * std::clamp(mag, 0.75f, 1.0f);
