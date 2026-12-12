@@ -27,7 +27,7 @@ Native third-person motion-matched locomotion, analytical Foot-Lock IK, and buil
 
 Edit `SFSE/Plugins/OSF Locomotion.ini` or adjust settings live in **OSF Settings → OSF Locomotion**:
 
-- **Feel preset (`Preset`):** `Snappy`, `Responsive` (default), or `Weighted` (`Smooth`)
+- **Feel preset (`Preset`)** defaults to `Responsive`. It keeps the first turn quick and carries momentum through repeated 45° turns in the same direction while jogging. Choose `Snappy` for the tightest turns or `Weighted` (`Smooth`) for more inertia and longer stops.
 - **Independent toggles:** `MotionMatching`, `DirectionalMovement`, `LoweredWeapon360`, `CombatLocomotion`, `ContextualGaze`
 - **Customization:** `WalkSpeedMps` (INI), `ArmCarriageDeg` (`-6.0°..+6.0°`, spacesuit clearance stacks automatically), optional `[Tuning]` overrides, and optional Win32 VK hotkeys (`LocomotionToggleKey`, `PresetToggleKey`, both unbound by default in release builds)
 
