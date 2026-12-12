@@ -1,5 +1,6 @@
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
+#include "State/InterOp.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalMath.h"
@@ -1831,6 +1832,14 @@ namespace
 
 int main()
 {
+	for (unsigned mask = 0; mask < 32; ++mask) {
+		int calls = 0;
+		const bool ready = OSF::Locomotion::State::InstallGameplayHooks(mask & 1, mask & 2,
+			[&] { ++calls; return mask & 4; }, [&] { ++calls; return mask & 8; }, [&] { ++calls; return mask & 16; });
+		Check(ready == (mask == 31), "Startup requires every gameplay dependency");
+		Check(calls == ((mask & 3) != 3 ? 0 : !(mask & 4) ? 1 : !(mask & 8) ? 2 : 3),
+			"Stop hook installation at the first failed dependency");
+	}
 	TestCameraToActorRemapping();
 	TestReversalBrakingAndSeamWrap();
 	TestStandingFreeOrbitPreservesHeading();

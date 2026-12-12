@@ -1,6 +1,7 @@
 #include "Input/InputObserver.h"
 #include "Input/InputBindings.h"
 #include "Movement/DirectionalController.h"
+#include "State/InterOp.h"
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
@@ -47,7 +48,7 @@ namespace OSF::Locomotion::Input
 		constexpr std::int32_t kDefaultPresetToggleVk = 0;
 #endif
 
-		std::atomic_bool          g_rawLayoutSupported{ true };
+		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_keyW{ false };
 		std::atomic_bool          g_keyA{ false };
 		std::atomic_bool          g_keyS{ false };
@@ -189,6 +190,9 @@ namespace OSF::Locomotion::Input
 
 		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
 		{
+			if (!State::InterOp::GameplayReady()) {
+				return (*InputHookSlot())(a_this, a_queueHead);
+			}
 #if OSF_LOCOMOTION_PROFILING
 			Telemetry::RuntimeProfiler::ScopedTimer inputPreScope(Telemetry::PerfStage::kHookInputPerformProcessing);
 #endif

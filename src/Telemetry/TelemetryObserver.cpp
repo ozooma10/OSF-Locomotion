@@ -58,7 +58,7 @@ namespace OSF::Locomotion::Telemetry
 		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
 		using ActorIsSneaking_t = bool (*)(RE::Actor*);
 
-		std::atomic_bool                     g_rawLayoutSupported{ true };
+		std::atomic_bool                     g_rawLayoutSupported{ false };
 		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -135,6 +135,7 @@ namespace OSF::Locomotion::Telemetry
 		bool IsPrimaryVtable(REL::ID a_id) noexcept
 		{
 			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			if (!vtbl) return false;
 			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
 			return locator && locator[1] == 0;
 		}
@@ -558,7 +559,7 @@ namespace OSF::Locomotion::Telemetry
 			const bool perfOn = RuntimeProfiler::GetSingleton().IsActive();
 			const std::int64_t hookStartTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
 #endif
-			if (!a_this) {
+			if (!a_this || !State::InterOp::GameplayReady()) {
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif

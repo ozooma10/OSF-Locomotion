@@ -311,7 +311,7 @@ namespace OSF::Locomotion::Movement
 		thread_local bool                                    t_inPlayerApplyMove = false;
 		thread_local bool                                    t_appliedDeltaThisMove = false;
 
-		std::atomic_bool   g_rawLayoutSupported{ true };
+		std::atomic_bool   g_rawLayoutSupported{ false };
 		std::atomic_bool   g_settingVerified{ false };
 		std::atomic_bool   g_enabled{ true };
 		std::atomic_bool   g_rigCompatible{ true };
@@ -495,6 +495,7 @@ namespace OSF::Locomotion::Movement
 		bool HasVtableSubobjectOffset(REL::ID a_id, std::uint32_t a_expectedOffset) noexcept
 		{
 			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			if (!vtbl) return false;
 			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
 			return locator && locator[1] == a_expectedOffset;
 		}
@@ -644,6 +645,7 @@ namespace OSF::Locomotion::Movement
 		bool VerifyNamedSetting(REL::ID a_id, const char* a_expectedName) noexcept
 		{
 			const auto  addr = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			if (!addr) return false;
 			const auto* bytes = reinterpret_cast<const std::byte*>(addr);
 			const auto* name = *reinterpret_cast<const char* const*>(bytes + kSettingNamePtrOffset);
 			return name && std::strcmp(name, a_expectedName) == 0;
@@ -2046,19 +2048,8 @@ namespace OSF::Locomotion::Movement
 		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::InstallHooks()
+	bool DirectionalController::CheckRuntimeLayout() const noexcept
 	{
-		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-			REX::WARN("[Directional] Game version != 1.16.244.0 — skipping Phase 3 360-degree controller");
-			return false;
-		}
-		if (!VerifyScreenSpaceSetting()) {
-			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — refusing Phase 3 activation",
-				kScreenSpaceSettingId.id(), kExpectedSettingName);
-			return false;
-		}
-		g_settingVerified.store(true, std::memory_order_relaxed);
-
 		if (!HasVtableSubobjectOffset(kThirdPersonStateVtbl, 0)) {
 			REX::ERROR("[Directional] AddressLib ID {} is not ThirdPersonState primary vtable — refusing hooks",
 				kThirdPersonStateVtbl.id());
@@ -2079,6 +2070,12 @@ namespace OSF::Locomotion::Movement
 			REX::ERROR("[Directional] ApplyMovement/SetDelta vtable COL check failed — refusing hooks");
 			return false;
 		}
+		if (!VerifyScreenSpaceSetting()) {
+			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — refusing Phase 3 activation",
+				kScreenSpaceSettingId.id(), kExpectedSettingName);
+			return false;
+		}
+
 		const auto applyMoveCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveShouldTurnOff }.address();
 		if (!applyMoveCallAddr) {
 			REX::ERROR("[Directional] Failed to resolve ApplyMovement (ID {}) — refusing hooks", kApplyMovementId.id());
@@ -2086,6 +2083,15 @@ namespace OSF::Locomotion::Movement
 		}
 		g_applyMoveShouldTurnRetAddr = applyMoveCallAddr + static_cast<std::uintptr_t>(kApplyMoveShouldTurnLen);
 
+		return true;
+	}
+
+	bool DirectionalController::InstallHooks()
+	{
+		if (!g_rawLayoutSupported.load(std::memory_order_acquire)) {
+			return false;
+		}
+		g_settingVerified.store(true, std::memory_order_relaxed);
 		auto& hooks = HookSlots();
 		hooks.tpEnd.emplace("[Directional] ThirdPersonState::End",
 			kThirdPersonStateVtbl, kThirdPersonEndSlot, &Hook_ThirdPersonEnd);

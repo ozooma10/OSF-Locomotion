@@ -3,7 +3,7 @@
 // Phase 3: Built-in 360-degree directional facing & velocity-coupled reversal braking
 // for Starfield 1.16.244.0.
 //
-// Hooks (all vtable-RTTI & exact-version guarded):
+// Hooks guarded by Address Library and runtime layout checks:
 //   - ThirdPersonState (VTABLE 459751) slot 12 (Update) & slot 22 (IsFreeRotationEnabled)
 //   - PlayerControls__MovementHandler (VTABLE 433596) slot 10 (Update)
 
@@ -19,6 +19,7 @@ namespace OSF::Locomotion::Movement
 	public:
 		static DirectionalController& GetSingleton();
 
+		[[nodiscard]] bool CheckRuntimeLayout() const noexcept;
 		void SetRawLayoutSupport(bool a_supported) noexcept;
 
 		// Installs the 1.16.244 hooks and sets initial enabled state from the DirectionalMovement setting.

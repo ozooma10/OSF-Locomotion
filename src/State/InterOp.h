@@ -1,7 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <string_view>
+
+namespace RE { class Actor; }
 
 namespace OSF::Locomotion::State
 {
@@ -12,9 +16,23 @@ namespace OSF::Locomotion::State
 		bool          legacyPlaying = false;
 	};
 
+	// Install the movement hooks last. Input and compose remain pass-through until
+	// the entire required set succeeds. Optional audio has its own fallback.
+	template <class Compose, class Input, class Movement>
+	[[nodiscard]] bool InstallGameplayHooks(bool a_layout, bool a_database,
+		Compose a_compose, Input a_input, Movement a_movement)
+	{
+		return a_layout && a_database && a_compose() && a_input() && a_movement();
+	}
+
 	class InterOp
 	{
+		inline static std::atomic_bool _gameplayReady{ false };
+
 	public:
+		static bool GameplayReady() noexcept { return _gameplayReady.load(std::memory_order_acquire); }
+		static void MarkGameplayReady() noexcept { _gameplayReady.store(true, std::memory_order_release); }
+
 		static void Initialize();
 		static bool IsStridePresent() noexcept;
 		static bool IsOSFAnimationPresent() noexcept;

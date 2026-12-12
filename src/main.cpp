@@ -19,6 +19,7 @@
 namespace
 {
 	std::string g_runtimeVersionStr;
+	bool g_databaseReady = false;
 
 	std::string FormatVkName(std::int32_t a_vk)
 	{
@@ -96,28 +97,47 @@ namespace
 			});
 			REX::INFO("[Feature] Character Bus C-ABI v{}.{} EXPORTED (OSF_RequestLocomotionAPI)",
 				OSF_LOCOMOTION_API_MAJOR, OSF_LOCOMOTION_API_MINOR);
-			const bool dbLoaded = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().LoadDefaultDatabase();
-			REX::INFO("[Feature] Motion Database {}", dbLoaded ? "LOADED" : "UNAVAILABLE");
-			if (!dbLoaded) {
-				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().SetEnabled(false);
-				REX::ERROR("[Boot] Motion database missing (SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb) — reverting cleanly to vanilla");
-				OSF::Locomotion::State::InterOp::QueueHudNotice(
-					"OSF Locomotion: Missing motion database (holstered.mmdb) — reverting to vanilla");
+			auto& driver = OSF::Locomotion::Animation::LocomotionDriver::GetSingleton();
+			driver.SetEnabled(false);
+			g_databaseReady = driver.LoadDefaultDatabase();
+			if (!g_databaseReady) {
+				REX::ERROR("[Boot] Required motion database unavailable. Gameplay hooks skipped.");
+				OSF::Locomotion::State::InterOp::ShowHudNotice(
+					"OSF Locomotion: Could not load holstered.mmdb. Using vanilla movement.");
 			}
-			auto& footAudio = OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton();
-			footAudio.SetEnabled(dbLoaded);
-			REX::INFO("[Feature] Footstep Audio Bridge {}",
-				(dbLoaded && footAudio.InstallHook()) ? "INSTALLED" : "UNAVAILABLE");
-			REX::INFO("[Feature] Directional 360 Controller {}",
-				(dbLoaded && OSF::Locomotion::Movement::DirectionalController::GetSingleton().InstallHooks()) ? "INSTALLED" : "UNAVAILABLE");
-			REX::INFO("[Feature] {} {}",
-				OSF::Locomotion::Build::kDevTelemetry ? "Compose/Telemetry Hook" : "Pose Compose Hook",
-				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InstallHook() ? "INSTALLED" : "UNAVAILABLE");
 			break;
 		}
 
 		case SFSE::MessagingInterface::kPostPostDataLoad: {
-			auto& input = OSF::Locomotion::Input::InputObserver::GetSingleton();
+			using namespace OSF::Locomotion;
+			if (!g_databaseReady || State::InterOp::GameplayReady()) {
+				break;
+			}
+			auto& input = Input::InputObserver::GetSingleton();
+			auto& compose = Telemetry::TelemetryObserver::GetSingleton();
+			auto& movement = Movement::DirectionalController::GetSingleton();
+			// Address Library IDs locate the code. RTTI subobject offsets and the named
+			// movement setting give independent layout evidence before any hook is enabled.
+			const bool layout = movement.CheckRuntimeLayout();
+			movement.SetRawLayoutSupport(layout);
+			compose.SetRawLayoutSupport(layout);
+			input.SetRawLayoutSupport(layout);
+			const bool installed = State::InstallGameplayHooks(layout, g_databaseReady,
+				[&] { return compose.InstallHook(); },
+				[&] { return input.Install(); },
+				[&] { return movement.InstallHooks(); });
+			if (!installed) {
+				movement.SetEnabled(false);
+				REX::ERROR("[Boot] Required layout, compose, input or movement checks failed. Using vanilla movement.");
+				State::InterOp::ShowHudNotice("OSF Locomotion: Startup checks failed. Using vanilla movement.");
+				break;
+			}
+
+			auto& audio = Audio::FootstepAudioBridge::GetSingleton();
+			audio.SetRawLayoutSupport(layout);
+			const bool audioInstalled = audio.InstallHook();
+			audio.SetEnabled(audioInstalled);
+			API::CharacterBus::GetSingleton().SetRawLayoutSupport(layout);
 			const auto feelInit = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
 			const std::string locoKeyName = FormatVkName(feelInit.locomotionToggleVk);
 			input.SetToggleLocomotionCallback(feelInit.locomotionToggleVk, [locoKeyName]() {
@@ -151,7 +171,10 @@ namespace
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
 					std::string("OSF Locomotion: Feel -> ") + name + " (" + presetKeyName + ")");
 			});
-			REX::INFO("[Feature] Input Observer {}", input.Install() ? "INSTALLED" : "UNAVAILABLE");
+			Animation::LocomotionDriver::GetSingleton().SetEnabled(true);
+			State::InterOp::MarkGameplayReady();
+			REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}",
+				audioInstalled ? "INSTALLED" : "UNAVAILABLE");
 			break;
 		}
 
@@ -167,11 +190,10 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 
 	const auto runtime = a_sfse->RuntimeVersion();
 	g_runtimeVersionStr = runtime.string();
-	OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().SetRawLayoutSupport(true);
-	OSF::Locomotion::Movement::DirectionalController::GetSingleton().SetRawLayoutSupport(true);
-	OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().SetRawLayoutSupport(true);
-	OSF::Locomotion::Input::InputObserver::GetSingleton().SetRawLayoutSupport(true);
-	OSF::Locomotion::API::CharacterBus::GetSingleton().SetRawLayoutSupport(true);
+	if (runtime != SFSE::RUNTIME_SF_1_16_244) {
+		REX::WARN("[Boot] Runtime {} has not been verified. Layout checks cannot validate every field or call site.",
+			g_runtimeVersionStr);
+	}
 
 	const char* buildFlavorTag = OSF::Locomotion::Build::kDevTelemetry
 		? " [DEV]"
