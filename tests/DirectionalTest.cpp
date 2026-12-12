@@ -880,6 +880,10 @@ namespace
 		const auto factors = SmoothMover::StepExpFactors::Make(dt, predicted);
 		for (const float sign : { -1.0f, 1.0f }) {
 			SmoothMover mover;
+			OSF::Locomotion::Matching::TrajectoryPredictor trajectory;
+			OSF::Locomotion::Matching::QueryFeatures query{};
+			float px = 0.0f, py = 0.0f;
+			int curveFrames = 0, falseArcFrames = 0;
 			float heading = 0.0f;
 			float minRate = 1000.0f, maxRate = 0.0f;
 			bool predictionMatches = true;
@@ -894,6 +898,16 @@ namespace
 				predictionMatches &= Near(step.velX, future.velX, 1e-5f) && Near(step.velY, future.velY, 1e-5f) &&
 				                     Near(step.yawVelRadS, future.yawVelRadS, 1e-5f);
 				heading = WrapPi(heading + step.yawVelRadS * dt);
+				px += step.velX * dt;
+				py += step.velY * dt;
+				const auto state = mover.CapturePredictionState();
+				trajectory.UpdateHistory((i + 180) * dt, px, py, heading, 0.0f, x, y, false, false, query,
+					profile.trajectory, step.inReversalPivot, false, step.committedTurnSign,
+					true, step.velX, step.velY, 1.0f, -1.0f, step.activeTurnSign, dt, &state);
+				if (state.jogCurveActive) {
+					++curveFrames;
+					if (query.sustainedCurveDir != 0) ++falseArcFrames;
+				}
 				if (i >= 3 * 52) {
 					const float rate = sign * step.yawVelRadS * 180.0f / kPi;
 					minRate = std::min(minRate, rate);
@@ -903,6 +917,8 @@ namespace
 			Check(minRate > 60.0f && maxRate < 135.0f && maxRate - minRate < 70.0f && std::abs(heading) < 0.20f,
 				"Responsive carries rotation through 45-degree turns without falling behind the circle");
 			Check(predictionMatches, "Predicted jog steering follows the live mover across heading wrap");
+			Check(curveFrames > 300 && falseArcFrames == 0,
+				"Momentum between discrete keys alone cannot trigger a continuous banked run clip");
 		}
 
 		// Compare a straight launch, stop, isolated diagonal and sharp cuts with the original.

@@ -396,7 +396,13 @@ namespace OSF::Locomotion::Matching
 			// low-speed Reface_Start spinning never charges _curveHoldSec into 1-3 frame Run_Arc flickers!
 			const float minCurveSpd = (a_walkMode || a_isCrouching) ? 0.85f : 1.75f;
 			const float maxCurveTurnRad = isCircling ? 1.25f : 0.75f;
-			if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxCurveTurnRad &&
+			if (a_moverState && a_moverState->valid && a_moverState->jogCurveActive) {
+				// Momentum after discrete direction changes can keep the body turning
+				// without continuous steering. Banking the run loop on that residual
+				// yaw alone caused brief arc entries between keyboard steps.
+				_curveHoldSec = 0.0f;
+				_curveHoldSign = 0;
+			} else if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxCurveTurnRad &&
 			    std::abs(_smoothedHeadingYawRateCw) >= 0.65f) {
 				const std::int8_t cDir = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
 				if (_curveHoldSign == cDir) {
