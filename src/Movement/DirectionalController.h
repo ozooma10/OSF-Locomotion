@@ -8,7 +8,11 @@
 //   - PlayerControls__MovementHandler (VTABLE 433596) slot 10 (Update)
 
 #include "Animation/ContextualGaze.h"
+#include "BuildConfig.h"
 #include "Movement/SmoothMover.h"
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+#include "Telemetry/MovementTrace.h"
+#endif
 
 #include <cstdint>
 
@@ -82,6 +86,9 @@ namespace OSF::Locomotion::Movement
 			std::uint8_t                 releasedKey = 0;  // Key-up ahead of the UI input queue, for this tick only.
 			bool                         hasMoverState = false;
 			SmoothMover::PredictionState moverState{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			Telemetry::MovementTrace     trace{};
+#endif
 		};
 		[[nodiscard]] AuthoritativeMotionSample ReadAuthoritativeMotion() const noexcept;
 

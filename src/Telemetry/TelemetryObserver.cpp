@@ -1199,6 +1199,7 @@ namespace OSF::Locomotion::Telemetry
 			row.posturePitchDeg = mmStatus.secondary.posturePitchDeg;
 			row.slopeRollDeg = mmStatus.secondary.slopeRollDeg;
 			row.mmMicroStep = mmStatus.secondary.isMicroStep ? 1u : 0u;
+			row.movement = authMotion.trace;
 
 			row.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
 			row.logicalPos = { player->data.location.x, player->data.location.y, player->data.location.z };

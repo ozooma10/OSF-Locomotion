@@ -360,22 +360,11 @@ namespace OSF::Locomotion::Movement
 		DirectionalController::AuthoritativeMotionSample g_motion{};
 
 		void PublishMotion(std::int64_t a_qpc, float a_dt,
-			const SmoothMover::StepOutput* a_step = nullptr,
-			const SmoothMover::PredictionState& a_state = {},
-			std::uint8_t a_releasedKey = 0) noexcept
+			DirectionalController::AuthoritativeMotionSample sample = {}) noexcept
 		{
-			DirectionalController::AuthoritativeMotionSample sample{};
 			if (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.08f) {
 				sample.hasSimDt = true;
 				sample.simDt = a_dt;
-			}
-			if (a_step && std::isfinite(a_step->velX) && std::isfinite(a_step->velY)) {
-				sample.hasVelocity = true;
-				sample.velX = a_step->velX;
-				sample.velY = a_step->velY;
-				sample.releasedKey = a_releasedKey;
-				sample.hasMoverState = a_state.valid;
-				sample.moverState = a_state;
 			}
 			std::scoped_lock lock{ g_motionLock };
 			g_motion = sample;
@@ -1525,6 +1514,26 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			// Record the local delta actually submitted to the game, including the
+			// arbiter path. Keep it distinct from the resulting capsule displacement.
+			if (Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player && a_actor == static_cast<const void*>(player)) {
+					LARGE_INTEGER now{};
+					QueryPerformanceCounter(&now);
+					const float heading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+					std::scoped_lock lock{ g_motionLock };
+					auto& trace = g_motion.trace;
+					if (trace.filterQpc && now.QuadPart >= trace.filterQpc) {
+						trace.commitQpc = now.QuadPart;
+						trace.commitLocalX = a_dPos[0];
+						trace.commitLocalY = a_dPos[1];
+						trace.commitHeading = heading;
+					}
+				}
+			}
+#endif
 			(*HookSlots().commitMoveDeltaCall)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 		}
 
@@ -1895,6 +1904,11 @@ namespace OSF::Locomotion::Movement
 
 			SmoothMover::StepOutput smoothOut{};
 			GaitSpeedResolver::Output gaitOut{};
+			DirectionalController::AuthoritativeMotionSample sample{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			sample.trace.inputX = input.moveX;
+			sample.trace.inputY = input.moveY;
+#endif
 			{
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
@@ -2035,10 +2049,25 @@ namespace OSF::Locomotion::Movement
 						smoothOut.inReversalPivot = step.inReversalBrake;
 					}
 				}
-				PublishMotion(nowFilterQpc.QuadPart, a_dt, smoothAllowed ? &smoothOut : nullptr,
-					holsteredActive && smoothAllowed && !powerTargetAim
-						? g_smoothMover.CapturePredictionState() : SmoothMover::PredictionState{},
-					earlyRelease ? key : 0);
+				if (smoothAllowed && std::isfinite(smoothOut.velX) && std::isfinite(smoothOut.velY)) {
+					sample.hasVelocity = true;
+					sample.velX = smoothOut.velX;
+					sample.velY = smoothOut.velY;
+					sample.releasedKey = earlyRelease ? key : 0;
+					if (holsteredActive && !powerTargetAim) {
+						sample.moverState = g_smoothMover.CapturePredictionState();
+						sample.hasMoverState = sample.moverState.valid;
+					}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+					sample.trace.filterQpc = nowFilterQpc.QuadPart;
+					sample.trace.nativeSpeed = vanillaOutSpeed;
+					sample.trace.movementLocked = gaitOut.movementLocked;
+					sample.trace.earlyRelease = earlyRelease;
+					sample.trace.cmdVelX = smoothOut.velX;
+					sample.trace.cmdVelY = smoothOut.velY;
+#endif
+				}
+				PublishMotion(nowFilterQpc.QuadPart, a_dt, sample);
 			}
 
 			g_sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);
