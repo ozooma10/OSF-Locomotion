@@ -942,6 +942,44 @@ namespace
 		}
 	}
 
+	void TestJogTurnCadence()
+	{
+		using namespace OSF::Locomotion::Config;
+		const auto cfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		auto original = cfg;
+		original.jogCurve.reset();
+		for (int fps : { 30, 60, 120, 144 }) {
+			for (int ms : { 180, 240, 270, 300, 320, 360, 430, 500 }) {
+				const float dt = 1.0f / fps;
+				const int hold = static_cast<int>(std::lround(ms * fps / 1000.0));
+				auto variation = [&](const SmoothMover::Config& tuning) {
+					SmoothMover mover;
+					float heading = 0.0f;
+					double sum = 0, squares = 0;
+					for (int i = -fps; i < 12 * hold; ++i) {
+						const float dir = i < 0 ? 0.0f : (1 + i / hold) * kPi / 4;
+						const auto step = mover.Step(std::sin(dir), std::cos(dir), false, false, 0, heading, dt, tuning);
+						heading = WrapPi(heading + step.yawVelRadS * dt);
+						if (i >= 4 * hold) {
+							const double rate = step.yawVelRadS;
+							sum += rate;
+							squares += rate * rate;
+						}
+					}
+					const int count = 8 * hold;
+					Check(std::abs(sum * dt - kTwoPi) < 0.15, "Keep up with a full circuit at each input cadence");
+					return std::sqrt(std::max(0.0, squares / count - (sum / count) * (sum / count)));
+				};
+				const auto baseline = variation(original);
+				const auto current = variation(cfg);
+				Check(current <= baseline + 0.001, "Rapid jog turns never alternate between fast and smooth responses");
+				if (ms >= 360) {
+					Check(current < 0.65 * baseline, "Successive jogging turns stay smoother across frame rates");
+				}
+			}
+		}
+	}
+
 	void TestSmoothMoverSCurveAccelAndAuthoritativeVelocity()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -2025,6 +2063,7 @@ int main()
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
 	TestResponsiveJogSteering();
+	TestJogTurnCadence();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();

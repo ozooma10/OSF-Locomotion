@@ -490,14 +490,17 @@ namespace OSF::Locomotion::Movement
 			if (a_cfg.jogCurve && _hasSmoothedDir && !a_sprintHeld && !a_walkMode && !a_crouchMode &&
 			    speedBefore >= 2.3f && !_inReversalPivot && a_rm.mode == RootMotionMode::kNone) {
 				const float step = WrapPi(rawDesiredYaw - _previousDesiredYaw);
+				// Enter within ~55 degrees. Allow ~72 once carving, since carrying
+				// momentum increases the remaining angle at the next key change.
+				// A single threshold alternated fast and smooth turns at 240-300 ms.
+				const float errorLimit = _jogCurveActive ? 1.25f : 0.96f;
 				if (std::abs(step) > 0.001f) {
 					const float turnRate = step > 0.0f ? _prevYawVel : -_prevYawVel;
 					_jogCurveActive = std::abs(step) >= kPi / 6 && std::abs(step) <= kPi / 3 && turnRate > 0.25f;
 				}
 				if (_jogCurveActive) {
-					// Return to normal steering once aligned or falling over 65 degrees behind.
 					const float error = std::abs(WrapPi(rawDesiredYaw - a_actorHeadingRad));
-					_jogCurveActive = error > 0.035f && error < 1.13f;
+					_jogCurveActive = error > 0.035f && error < errorLimit;
 				}
 			} else {
 				_jogCurveActive = false;
