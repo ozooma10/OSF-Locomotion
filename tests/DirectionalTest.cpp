@@ -887,9 +887,13 @@ namespace
 			float heading = 0.0f;
 			float minRate = 1000.0f, maxRate = 0.0f;
 			bool predictionMatches = true;
-			// Repeated 45-degree key changes at the live compass cadence.
-			for (int i = -180; i < 8 * 52; ++i) {
-				const float dir = i < 0 ? 0.0f : sign * (i / 52 + 1) * kPi / 4.0f;
+			// Repeat the live compass at normal and rapid cadence, then steer continuously.
+			constexpr int rapidStart = 8 * 52;
+			constexpr int sweepStart = rapidStart + 8 * 30;
+			for (int i = -180; i < sweepStart + 120; ++i) {
+				float dir = i < 0 ? 0.0f : sign * (i / 52 + 1) * kPi / 4.0f;
+				if (i >= rapidStart) dir = sign * ((i - rapidStart) / 30 + 1) * kPi / 4.0f;
+				if (i >= sweepStart) dir = sign * (i - sweepStart) * dt * kPi / 2.0f;
 				const float x = std::sin(dir), y = std::cos(dir);
 				SmoothMover rollout;
 				rollout.RestorePredictionState(mover.VelX(), mover.VelY(), mover.CapturePredictionState());
@@ -904,21 +908,23 @@ namespace
 				trajectory.UpdateHistory((i + 180) * dt, px, py, heading, 0.0f, x, y, false, false, query,
 					profile.trajectory, step.inReversalPivot, false, step.committedTurnSign,
 					true, step.velX, step.velY, 1.0f, -1.0f, step.activeTurnSign, dt, &state);
-				if (state.jogCurveActive) {
-					++curveFrames;
-					if (query.sustainedCurveDir != 0) ++falseArcFrames;
+				if (i < rapidStart && state.jogCurveActive) ++curveFrames;
+				if (i >= 0 && i < sweepStart && query.sustainedCurveDir != 0) ++falseArcFrames;
+				if (i == rapidStart - 1) {
+					Check(std::abs(heading) < 0.20f, "Responsive keeps up with the keyboard circle");
 				}
-				if (i >= 3 * 52) {
+				if (i >= 3 * 52 && i < rapidStart) {
 					const float rate = sign * step.yawVelRadS * 180.0f / kPi;
 					minRate = std::min(minRate, rate);
 					maxRate = std::max(maxRate, rate);
 				}
 			}
-			Check(minRate > 60.0f && maxRate < 135.0f && maxRate - minRate < 70.0f && std::abs(heading) < 0.20f,
-				"Responsive carries rotation through 45-degree turns without falling behind the circle");
+			Check(minRate > 60.0f && maxRate < 135.0f && maxRate - minRate < 70.0f,
+				"Responsive carries rotation through 45-degree turns");
 			Check(predictionMatches, "Predicted jog steering follows the live mover across heading wrap");
 			Check(curveFrames > 300 && falseArcFrames == 0,
 				"Momentum between discrete keys alone cannot trigger a continuous banked run clip");
+			Check(query.sustainedCurveDir == sign, "Continuous steering restores banked clips after keyboard turns");
 		}
 
 		// Compare a straight launch, stop, isolated diagonal and sharp cuts with the original.

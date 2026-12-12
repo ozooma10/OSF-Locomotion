@@ -174,6 +174,7 @@ namespace OSF::Locomotion::Matching
 			_circlingTimeSec = 0.0f;
 			_circlingSign = 0.0f;
 			_curveHoldSec = 0.0f;
+			_discreteJogTurn = false;
 			_curveHoldSign = 0;
 			_wasStationaryIdle = false;
 			_moveInputHeldSec = 0.0f;
@@ -396,13 +397,7 @@ namespace OSF::Locomotion::Matching
 			// low-speed Reface_Start spinning never charges _curveHoldSec into 1-3 frame Run_Arc flickers!
 			const float minCurveSpd = (a_walkMode || a_isCrouching) ? 0.85f : 1.75f;
 			const float maxCurveTurnRad = isCircling ? 1.25f : 0.75f;
-			if (a_moverState && a_moverState->valid && a_moverState->jogCurveActive) {
-				// Momentum after discrete direction changes can keep the body turning
-				// without continuous steering. Banking the run loop on that residual
-				// yaw alone caused brief arc entries between keyboard steps.
-				_curveHoldSec = 0.0f;
-				_curveHoldSign = 0;
-			} else if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxCurveTurnRad &&
+			if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxCurveTurnRad &&
 			    std::abs(_smoothedHeadingYawRateCw) >= 0.65f) {
 				const std::int8_t cDir = (_smoothedHeadingYawRateCw >= 0.0f) ? 1 : -1;
 				if (_curveHoldSign == cDir) {
@@ -564,11 +559,20 @@ namespace OSF::Locomotion::Matching
 			const float steerConf = Math::Smoothstep(0.03f, 0.11f, _steerHoldSec);
 			const float extrapSteerRateCw = std::clamp(_steerYawRateCw, -4.0f, 4.0f) * steerConf;
 
+			// A series of discrete jog turns can sustain body yaw even when the
+			// mover needs its fast response. Keep the running stride and procedural
+			// lean until actual continuous camera or stick steering resumes.
+			if (!a_cfg.jogCurve || !isMoving || effSprint || a_walkMode || a_isCrouching || _steerHoldSec >= 0.16f) {
+				_discreteJogTurn = false;
+			} else if (discreteInputJump) {
+				_discreteJogTurn = true;
+			}
+
 			// Also unlock sustainedCurveDir briskly (~0.20-0.24s instead of waiting ~0.47s for the
 			// 120ms heading-window + 50ms EMA + 200ms hold stack) once active continuous camera/stick
 			// steering and live heading rotation agree in sign and have settled near steady curve rate
 			// (avoids Wide -> Small arc ramp-up hopping on fast 150-340 deg/s curves).
-			std::int8_t effSustainedCurveDir = sustainedCurveDir;
+			std::int8_t effSustainedCurveDir = _discreteJogTurn ? 0 : sustainedCurveDir;
 			const float maxSteerCurveTurnRad =
 				(isCircling || (_steerHoldSec >= 0.14f && std::abs(_steerYawRateCw) >= 1.80f)) ? 1.25f : 0.75f;
 			if (effSustainedCurveDir == 0 &&
@@ -1383,6 +1387,7 @@ namespace OSF::Locomotion::Matching
 		float                         _circlingTimeSec = 0.0f;
 		float                         _circlingSign = 0.0f;
 		float                         _curveHoldSec = 0.0f;
+		bool                          _discreteJogTurn = false;
 		std::int8_t                   _curveHoldSign = 0;
 		bool                          _wasStationaryIdle = false;
 		float                         _moveInputHeldSec = 0.0f;
