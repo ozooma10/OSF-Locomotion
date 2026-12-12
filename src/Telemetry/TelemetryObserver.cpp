@@ -1028,7 +1028,7 @@ namespace OSF::Locomotion::Telemetry
 				if (preRoot) ctx.preRoot = *preRoot;
 				ctx.input = input;
 				// Do not suppress a newer direction if the UI caught up after filtering.
-				if (authMotion.hasVelocity && authMotion.releasedKey && authMotion.releasedKey == input.buttons.heldVk) {
+				if (authMotion.hasVelocity && authMotion.releasedKey && authMotion.releasedKey == input.buttons.ReleaseId()) {
 					ctx.input.moveX = ctx.input.moveY = 0.0f;
 				}
 				{

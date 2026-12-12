@@ -312,18 +312,27 @@ namespace OSF::Locomotion::Input
 	};
 
 	// Published as one value so a filter tick can't pair a new direction with an old key.
-	// Only an unambiguous single keyboard direction is eligible for early release.
+	// For a single direction the other key is its mapped opposite. For a diagonal
+	// the pair is the held vertical and horizontal keys, in that order.
 	struct MovementButtons
 	{
 		std::int8_t x = 0;
 		std::int8_t y = 0;
 		std::uint8_t heldVk = 0;
-		std::uint8_t oppositeVk = 0;
+		std::uint8_t otherVk = 0;
+
+		[[nodiscard]] std::uint16_t ReleaseId() const noexcept
+		{
+			return x && y ? static_cast<std::uint16_t>(heldVk | (otherVk << 8)) : heldVk;
+		}
 
 		template <class IsDown>
 		[[nodiscard]] bool ReleasedOrCancelled(IsDown a_isDown) const noexcept
 		{
-			return heldVk && (!a_isDown(heldVk) || (oppositeVk && a_isDown(oppositeVk)));
+			if (x && y) {
+				return heldVk && otherVk && !a_isDown(heldVk) && !a_isDown(otherVk);
+			}
+			return heldVk && (!a_isDown(heldVk) || (otherVk && a_isDown(otherVk)));
 		}
 	};
 
@@ -378,20 +387,34 @@ namespace OSF::Locomotion::Input
 			MovementButtons out{};
 			out.x = static_cast<std::int8_t>(IsHeld(Action::kStrafeRight) - IsHeld(Action::kStrafeLeft));
 			out.y = static_cast<std::int8_t>(IsHeld(Action::kForward) - IsHeld(Action::kBack));
+			auto keyFor = [this](Action action) -> std::uint8_t {
+				const auto& slot = _held[static_cast<std::size_t>(action)];
+				// Tokens carry the device in the high word. Only single keyboard VKs fit here.
+				return slot.count == 1 && slot.tokens[0] < 0xFFu ? static_cast<std::uint8_t>(slot.tokens[0]) : 0;
+			};
+			if (out.x && out.y) {
+				const auto vertical = keyFor(out.y > 0 ? Action::kForward : Action::kBack);
+				const auto horizontal = keyFor(out.x > 0 ? Action::kStrafeRight : Action::kStrafeLeft);
+				if (vertical && horizontal && vertical != horizontal) {
+					out.heldVk = vertical;
+					out.otherVk = horizontal;
+				}
+				return out;
+			}
 			constexpr Action opposite[]{ Action::kBack, Action::kForward, Action::kStrafeRight, Action::kStrafeLeft };
 			for (std::size_t i = 0; i < 4; ++i) {
-				const auto& slot = _held[i];
-				if (!slot.count) continue;
-				// Tokens carry the device in the high word. Only keyboard VKs fit here.
-				if (out.heldVk || slot.count != 1 || !slot.tokens[0] || slot.tokens[0] >= 0xFFu) {
-					out.heldVk = out.oppositeVk = 0;
+				const auto action = static_cast<Action>(i);
+				if (!IsHeld(action)) continue;
+				const auto vk = keyFor(action);
+				if (out.heldVk || !vk) {
+					out.heldVk = out.otherVk = 0;
 					break;
 				}
-				out.heldVk = static_cast<std::uint8_t>(slot.tokens[0]);
+				out.heldVk = vk;
 				const auto& other = a_bindings.Slot(BindingDevice::kKeyboard, opposite[i]);
 				if (other.seenInControlMap && other.count == 1 && other.codes[0] < 0xFFu &&
 				    other.codes[0] != out.heldVk) {
-					out.oppositeVk = static_cast<std::uint8_t>(other.codes[0]);
+					out.otherVk = static_cast<std::uint8_t>(other.codes[0]);
 				}
 			}
 			return out;

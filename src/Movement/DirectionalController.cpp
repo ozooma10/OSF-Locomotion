@@ -1953,7 +1953,7 @@ namespace OSF::Locomotion::Movement
 			// Read Starfield's live SpeedMult ActorValue outside g_stateLock.
 			const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
 			const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
-			const auto key = driving ? input.buttons.heldVk : std::uint8_t{ 0 };
+			const auto key = driving ? input.buttons.ReleaseId() : std::uint16_t{ 0 };
 			const bool continuing = driving && g_smoothValid.load(std::memory_order_relaxed);
 			const bool confirmedNeutral = continuing && key && vanillaOutSpeed == 0.0f &&
 			                              ConfirmKeyboardRelease(input.buttons);

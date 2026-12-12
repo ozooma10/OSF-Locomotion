@@ -1415,7 +1415,7 @@ namespace
 		HeldActionTracker held;
 		held.Update(BindingDevice::kKeyboard, 'F', ActionBit(Action::kStrafeRight), true);
 		const auto right = held.ReadMovementButtons(bindings);
-		Check(right.x == 1 && right.y == 0 && right.heldVk == 'F' && right.oppositeVk == 'S',
+		Check(right.x == 1 && right.y == 0 && right.ReleaseId() == 'F' && right.otherVk == 'S',
 			"Keyboard release check follows the actual remapped strafe keys");
 		Check(!right.ReleasedOrCancelled([](int vk) { return vk == 'F'; }) &&
 		      right.ReleasedOrCancelled([](int) { return false; }) &&
@@ -1423,7 +1423,33 @@ namespace
 			"Separate a held key from key-up and opposing-key overlap");
 		held.Update(BindingDevice::kKeyboard, 'E', ActionBit(Action::kForward), true);
 		const auto diagonal = held.ReadMovementButtons(bindings);
-		Check(diagonal.x == 1 && diagonal.y == 1 && !diagonal.heldVk, "Ambiguous diagonal stays under native control");
+		Check(diagonal.x == 1 && diagonal.y == 1 && diagonal.ReleaseId() > 255 &&
+		      !diagonal.ReleasedOrCancelled([](int) { return true; }) &&
+		      !diagonal.ReleasedOrCancelled([](int vk) { return vk == 'F'; }) &&
+		      !diagonal.ReleasedOrCancelled([](int vk) { return vk == 'E'; }) &&
+		      diagonal.ReleasedOrCancelled([](int) { return false; }),
+			"Both keys of a remapped diagonal must be up to confirm release");
+		held.Update(BindingDevice::kKeyboard, 'F', 0, false);
+		held.Update(BindingDevice::kKeyboard, 'S', ActionBit(Action::kStrafeLeft), true);
+		const auto leftDiagonal = held.ReadMovementButtons(bindings);
+		KeyboardReleaseGuard diagonalGuard;
+		Check(!diagonalGuard.Update(diagonal.ReleaseId(), 4, true, false) &&
+		      !diagonalGuard.Update(leftDiagonal.ReleaseId(), 0, true, true) &&
+		      !diagonalGuard.Update(diagonal.ReleaseId(), 4, true, false) &&
+		      !diagonalGuard.Update('E', 0, true, true) &&
+		      !diagonalGuard.Update(diagonal.ReleaseId(), 4, true, false) &&
+		      diagonalGuard.Update(diagonal.ReleaseId(), 0, true, true) &&
+		      !diagonalGuard.Update(diagonal.ReleaseId(), 0, true, true),
+			"Bridge exactly one zero for the same two keys, never a new direction or remaining single key");
+		held.Update(BindingDevice::kKeyboard, 'W', ActionBit(Action::kForward), true);
+		Check(!held.ReadMovementButtons(bindings).ReleaseId(), "Multiple held forward keys disqualify diagonal release");
+		held.Clear();
+		held.Update(BindingDevice::kKeyboard, 'E', ActionBit(Action::kForward) | ActionBit(Action::kStrafeRight), true);
+		Check(!held.ReadMovementButtons(bindings).ReleaseId(), "A shared binding cannot confirm two releases");
+		held.Clear();
+		held.Update(BindingDevice::kGamepad, 'E', ActionBit(Action::kForward), true);
+		held.Update(BindingDevice::kKeyboard, 'F', ActionBit(Action::kStrafeRight), true);
+		Check(!held.ReadMovementButtons(bindings).ReleaseId(), "Mixed input diagonals stay under native control");
 		held.Clear();
 		held.Update(BindingDevice::kGamepad, 'F', ActionBit(Action::kStrafeRight), true);
 		Check(!held.ReadMovementButtons(bindings).heldVk, "Gamepad buttons never become keyboard VKs");

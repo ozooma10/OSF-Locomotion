@@ -468,7 +468,7 @@ namespace OSF::Locomotion::Input
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		// Only the private workbench DLL translates marker 4's held W into a
 		// stick sweep. Starfield still provides its real keyboard speed/locks.
-		if (buttons.heldVk == 'W' && buttons.y == 1 && g_markerId.load(std::memory_order_relaxed) == 4 &&
+		if (buttons.ReleaseId() == 'W' && buttons.y == 1 && g_markerId.load(std::memory_order_relaxed) == 4 &&
 		    Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
 			const auto start = g_lastChangeNs.load(std::memory_order_relaxed);
 			const auto now = NowNs();

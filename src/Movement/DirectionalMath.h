@@ -49,7 +49,7 @@ namespace OSF::Locomotion::Movement
 	class KeyboardReleaseGuard
 	{
 	public:
-		[[nodiscard]] bool Update(std::uint8_t a_key, float a_nativeSpeed,
+		[[nodiscard]] bool Update(std::uint16_t a_key, float a_nativeSpeed,
 			bool a_continuing, bool a_confirmedNeutral) noexcept
 		{
 			const bool release = a_continuing && a_key && a_key == _drivenKey &&
@@ -59,7 +59,7 @@ namespace OSF::Locomotion::Movement
 		}
 
 	private:
-		std::uint8_t _drivenKey = 0;
+		std::uint16_t _drivenKey = 0;
 	};
 
 	struct DirectionalConfig
