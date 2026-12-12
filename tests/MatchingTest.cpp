@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -49,6 +50,26 @@ namespace
 	bool Contains(const std::string& a_haystack, const char* a_needle)
 	{
 		return a_haystack.find(a_needle) != std::string::npos;
+	}
+
+	void TestClipTableBounds()
+	{
+		MmdbClipDisk clip{};
+		Check(!clip.ValidFor(1), "No zero-length clips");
+		clip.frameCount = 65536;
+		clip.startFrameIndex = 4;
+		Check(clip.ValidFor(65540), "Final local frame 65535 is representable");
+		Check(!clip.ValidFor(65539), "Clip cannot extend past the frame table");
+		++clip.frameCount;
+		Check(!clip.ValidFor(65541), "Local frames cannot exceed uint16_t");
+		clip.startFrameIndex = UINT32_MAX;
+		clip.frameCount = 2;
+		Check(!clip.ValidFor(100), "A wrapped end offset cannot pass validation");
+		clip.startFrameIndex = 0;
+		for (float fps : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+			clip.fps = fps;
+			Check(!clip.ValidFor(2), "FPS must be finite and positive");
+		}
 	}
 
 	void TestQuatMatrixRoundTrip()
@@ -4935,6 +4956,7 @@ int main(int argc, char** argv)
 		const bool verbose = (argc >= 4 && std::string_view(argv[3]) == "--verbose");
 		return ReplayCaptureCsv(argv[2], verbose);
 	}
+	TestClipTableBounds();
 	TestQuatMatrixRoundTrip();
 	TestInertializerContinuityAndDecay();
 	TestDatabaseClipLoadAndMatching();

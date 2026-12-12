@@ -42,6 +42,13 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t frameCount = 0;
 		std::uint32_t startFrameIndex = 0;
 		std::uint32_t flags = 0;  // bit 0=isLoop, bit 1=hasBakedEntryWindow, bits 8..19=entryStart, 20..31=entryEnd
+
+		[[nodiscard]] bool ValidFor(std::uint32_t a_totalFrames) const noexcept
+		{
+			// frameLocalIndex stores zero-based uint16_t indices. Avoid wrapping start + count.
+			return std::isfinite(fps) && fps > 0.0f && frameCount > 0 && frameCount <= 65536u &&
+			       startFrameIndex < a_totalFrames && frameCount <= a_totalFrames - startFrameIndex;
+		}
 	};
 	static_assert(sizeof(MmdbClipDisk) == 144);
 
@@ -580,6 +587,13 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 
+			for (const auto& clip : diskClips) {
+				if (!clip.ValidFor(hdr.totalFrameCount)) {
+					a_outError = "invalid mmdb clip frame range or fps";
+					return false;
+				}
+			}
+
 			frames.resize(hdr.totalFrameCount);
 			if (isV3) {
 				if (!in.read(reinterpret_cast<char*>(frames.data()),
@@ -641,14 +655,10 @@ namespace OSF::Locomotion::Matching
 
 			for (std::uint32_t c = 0; c < hdr.clipCount; ++c) {
 				const auto& dc = diskClips[c];
-				if (dc.frameCount == 0 || dc.startFrameIndex + dc.frameCount > hdr.totalFrameCount) {
-					a_outError = "mmdb clip frame range out of bounds";
-					return false;
-				}
 				ClipEntry e;
 				e.name = std::string(dc.name, strnlen(dc.name, sizeof(dc.name)));
 				e.glbRelPath = std::string(dc.glbRelPath, strnlen(dc.glbRelPath, sizeof(dc.glbRelPath)));
-				e.fps = dc.fps > 0.0f ? dc.fps : 30.0f;
+				e.fps = dc.fps;
 				e.frameCount = dc.frameCount;
 				e.startFrameIndex = dc.startFrameIndex;
 				e.isLoop = (dc.flags & 1u) != 0u;
