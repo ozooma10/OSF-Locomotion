@@ -1942,7 +1942,7 @@ namespace OSF::Locomotion::Movement
 							sneaking,
 							rmDrive,
 							gaitOut.effectiveSpeedScale,
-							gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps);
+							gaitOut.SpeedOverride());
 					} else {
 						// Combat / Weapon-Drawn 8-way Strafe SmoothMover (velocity-only): honors Starfield's
 						// exact vanillaOutSpeed (ADS, crouch, directional speed, sprint, buffs, movement locks)
@@ -2004,7 +2004,7 @@ namespace OSF::Locomotion::Movement
 			g_walkMode.store(gaitOut.walkMode, std::memory_order_relaxed);
 			g_liveSpeedScale.store(gaitOut.effectiveSpeedScale, std::memory_order_relaxed);
 			g_desiredTargetSpeed.store(
-				(holsteredActive && inputMag > 0.08f) ? (gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps) : -1.0f,
+				holsteredActive ? gaitOut.SpeedOverride() : -1.0f,
 				std::memory_order_relaxed);
 
 			if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {

@@ -1039,6 +1039,31 @@ namespace
 		Check(encumberedPad.walkMode && Near(encumberedPad.targetSpeedMps, 1.70f, 0.05f),
 			"Over-encumbered full stick honors Starfield walk cap cleanly");
 
+		for (float scale : { 0.5f, 1.0f, 1.35f }) {
+			float prev = 0.0f;
+			for (int i = 9; i <= 100; ++i) {
+				const float mag = i * 0.01f;
+				const auto walk = gr.Resolve({ .inputMag = mag, .usingGamepadStick = true,
+					.vanillaOutSpeed = 1.70f * scale * mag, .speedScale = scale });
+				Check(walk.walkMode && walk.targetSpeedMps >= prev && walk.targetSpeedMps <= 1.70f * scale + 1e-5f,
+					"Forced walk stays monotonic and bounded across the entire stick range");
+				prev = walk.targetSpeedMps;
+			}
+		}
+		const auto smallLock = gr.Resolve({ .inputMag = 0.10f, .usingGamepadStick = true, .vanillaOutSpeed = 0.0f });
+		const auto released = gr.Resolve({});
+		Check(smallLock.movementLocked && smallLock.SpeedOverride() == 0.0f && released.SpeedOverride() < 0.0f,
+			"Low stick input respects the engine lock and release leaves braking to SmoothMover");
+		auto stopStep = [&](float rootSpeed, float overrideSpeed) {
+			SmoothMover mover;
+			mover.SeedVelocity(0.0f, 1.5f);
+			return mover.Step(0, 0, false, false, 0, 0, 1.0f / 60, {}, false,
+				{ RootMotionMode::kStop, rootSpeed, false }, 1.0f, overrideSpeed).speed;
+		};
+		Check(stopStep(0, released.SpeedOverride()) < stopStep(1.5f, released.SpeedOverride()) &&
+		      Near(stopStep(0, smallLock.SpeedOverride()), stopStep(1.5f, smallLock.SpeedOverride())),
+			"Micro-step braking follows root speed only on unlocked release");
+
 		// 4. Keyboard dynamic SpeedMult scaling: Amp (+35%) & slowed (50%) classify walk vs jog accurately
 		//    and SmoothMover + TrajectoryPredictor + MotionMatcher stay in Run gait (never false Sprint_Stop!).
 		const auto ampJogKb = gr.Resolve({

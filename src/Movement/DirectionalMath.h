@@ -336,6 +336,12 @@ namespace OSF::Locomotion::Movement
 			bool  sprinting = false;
 			float effectiveSpeedScale = 1.0f;
 			float targetSpeedMps = 0.0f;
+
+			// A released stick leaves braking to the mover. Only an explicit lock forces zero.
+			[[nodiscard]] float SpeedOverride() const noexcept
+			{
+				return movementLocked ? 0.0f : (targetSpeedMps > 0.0f ? targetSpeedMps : -1.0f);
+			}
 		};
 
 		void Reset() noexcept
