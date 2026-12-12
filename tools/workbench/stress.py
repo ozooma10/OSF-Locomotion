@@ -1,6 +1,7 @@
 """Additional checks for the extended, marker-separated movement capture."""
 from itertools import groupby
 from math import atan2, cos, degrees, hypot, remainder, sin, tau
+from statistics import mean, pstdev
 
 
 def direction(r):
@@ -19,6 +20,23 @@ def speed(r):
 def along(r):
     angle = r['cam_yaw'] + atan2(r['move_x'], r['move_y'])
     return r['vel_x'] * sin(angle) + r['vel_y'] * cos(angle)
+
+
+def compass_rates(presses):
+    """Measure steady steering, excluding the launch, direction reversal and stop."""
+    result = []
+    for first, sign in ((3, 1), (11, -1)):
+        rows = [r for _, hold in presses[first:first+5] for r in hold]
+        if len(rows) < 2 or any('heading' not in r for r in rows):
+            return None
+        rates = []
+        for a, b in zip(rows, rows[1:]):
+            dt = b['time_s'] - a['time_s']
+            if b['frame'] != a['frame'] + 1 or dt <= 0:
+                return None
+            rates.append(sign * degrees(remainder(b['heading'] - a['heading'], tau)) / dt)
+        result.append((mean(rates), pstdev(rates)))
+    return result
 
 
 def sprint_circle(part, scale):
@@ -103,6 +121,13 @@ def stress_checks(rows):
             tracked = sum(sum(along(r) > 1 for r in g[-12:]) >= 6 for _, g in presses)
             passed = tracked == 17
             detail = f'{tracked}/17 directions followed through both circuits'
+            if coverage:
+                rates = compass_rates(presses)
+                if rates:
+                    detail += '. Mean turn rate and standard deviation in deg/s, ' + ', '.join(
+                        f'{label} {avg:.1f} +/- {sd:.1f}' for label, (avg, sd) in zip(('CW', 'CCW'), rates))
+                else:
+                    detail += '. No continuous heading samples for rate comparison'
         elif m == 10:
             bursts = [g for sprint, g in groups(active, lambda r: r['sprint']) if sprint]
             coverage = keys in (['S','W'], ['W','S']) and len(bursts) == 6

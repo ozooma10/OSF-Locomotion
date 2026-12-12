@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from stress import curve_checks, sprint_circle, stress_checks
+from stress import compass_rates, curve_checks, sprint_circle, stress_checks
 
 
 def row(i, marker, keys='W'):
@@ -14,6 +14,24 @@ def row(i, marker, keys='W'):
 
 
 class StressTest(unittest.TestCase):
+    def test_compass_rates_unwrap_both_turns_and_ignore_turnaround(self):
+        presses = []
+        for index, key in enumerate('W WD D SD S SA A WA W WA A SA S SD D WD W'.split()):
+            hold = [row(52*index + j, 9, key) for j in range(52)]
+            for r in hold:
+                sign = 1 if index < 8 else -1
+                r['heading'] = (sign * math.radians(105 * r['time_s']) + 3.0) % math.tau
+            presses.append((key, hold))
+        for avg, sd in compass_rates(presses):
+            self.assertAlmostEqual(avg, 105)
+            self.assertAlmostEqual(sd, 0)
+        presses[4][1][12]['heading'] += .03
+        cw, ccw = compass_rates(presses)
+        self.assertGreater(cw[1], 10)
+        self.assertAlmostEqual(ccw[1], 0)
+        presses[4][1].pop(12)
+        self.assertIsNone(compass_rates(presses))
+
     def test_missing_stress_data_is_blocked(self):
         results = stress_checks([])
         self.assertEqual(len(results), 12)

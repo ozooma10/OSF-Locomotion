@@ -44,13 +44,15 @@ This includes the six standard markers and the following twelve. Allow about fiv
 | --- | --- | --- |
 | 7 | Opposite keys overlap for 0, 24 or 80 ms in both orders on both axes | All 12 transitions must exit in the new direction. |
 | 8 | Release W, S and four diagonal combinations after 45, 110, 240 or 660 ms | Each tap must reach the native controller and settle. A single unexpected lock fails the separate lock check, even when the tap registers. |
-| 9 | Roll through all eight directions clockwise and back | Confirm travel along each of the 17 requested headings. |
+| 9 | Roll through all eight directions clockwise and back | Confirm travel along all 17 headings. Compare mean turn rate and its standard deviation in both directions. |
 | 10 | Toggle sprint for 190, 600 and 1150 ms while moving each way | Inspect sprint peaks and settling. |
 | 11 | Reverse in the air from W, S, A and D | Check height at input change, landing, grounded takeover and exit. |
 | 12 | Hold W through eight rapid 90° and 180° camera turns | Confirm recovery after every flick. An isolated zero crossing can occur in a pivot. |
 | 13–14 | Alternate A and D while holding one longitudinal direction, then repeat with F6 off | Compare steering and short steps. The routes start at different positions, so check for contact with walls. |
 | 15 | Toggle F6 three times while holding S | Observe four ownership intervals and final recovery. |
 | 16–18 | Sprint straight for 2.2 seconds, then sweep a circle at 100%, 150% and 225% speed | Compare the straight approach, turn command and controller speed. Confirm rest and restoration of SpeedMult. |
+
+**Rolling diagonals** measures the actor's facing across five consecutive 430 ms holds in each direction, from SD through WA clockwise and SA through WD counterclockwise. It excludes the launch, change of turn direction and stop. Each 45° step requests about 105°/s on average. A lower standard deviation at a similar mean indicates steadier turning. Check the 17 heading responses and the motion itself as well. A low deviation alone cannot establish responsiveness or foot contact.
 
 **Unexpected locks** fails on any locked sample at markers 7–18. **Backward steps** lists actor travel over 1 cm against the preceding moving command. Inspect the input, position and controller fields on either side of each flagged frame. A collision or an intended change of direction can affect the result.
 
