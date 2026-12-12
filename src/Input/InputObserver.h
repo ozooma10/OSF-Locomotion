@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Input/InputBindings.h"
+
 #include <cstdint>
 #include <functional>
 
@@ -9,6 +11,7 @@ namespace OSF::Locomotion::Input
 	{
 		float         moveX = 0.0f;
 		float         moveY = 0.0f;
+		MovementButtons buttons{};
 		bool          usingGamepadStick = false;
 		bool          sprintHeld = false;
 		bool          jumpHeld = false;

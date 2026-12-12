@@ -1339,6 +1339,76 @@ namespace
 		}
 	}
 
+	void TestReversalReleaseTiming()
+	{
+		using namespace OSF::Locomotion::Input;
+		using namespace OSF::Locomotion::Config;
+		ActionBindingTable bindings;
+		bindings.RegisterControlMapRecord(BindingDevice::kKeyboard, "Forward", 'E');
+		bindings.RegisterControlMapRecord(BindingDevice::kKeyboard, "Back", 'D');
+		bindings.RegisterControlMapRecord(BindingDevice::kKeyboard, "StrafeLeft", 'S');
+		bindings.RegisterControlMapRecord(BindingDevice::kKeyboard, "StrafeRight", 'F');
+		HeldActionTracker held;
+		held.Update(BindingDevice::kKeyboard, 'F', ActionBit(Action::kStrafeRight), true);
+		const auto right = held.ReadMovementButtons(bindings);
+		Check(right.x == 1 && right.y == 0 && right.heldVk == 'F' && right.oppositeVk == 'S',
+			"Keyboard release check follows the actual remapped strafe keys");
+		Check(!right.ReleasedOrCancelled([](int vk) { return vk == 'F'; }) &&
+		      right.ReleasedOrCancelled([](int) { return false; }) &&
+		      right.ReleasedOrCancelled([](int) { return true; }),
+			"Separate a held key from key-up and opposing-key overlap");
+		held.Update(BindingDevice::kKeyboard, 'E', ActionBit(Action::kForward), true);
+		const auto diagonal = held.ReadMovementButtons(bindings);
+		Check(diagonal.x == 1 && diagonal.y == 1 && !diagonal.heldVk, "Ambiguous diagonal stays under native control");
+		held.Clear();
+		held.Update(BindingDevice::kGamepad, 'F', ActionBit(Action::kStrafeRight), true);
+		Check(!held.ReadMovementButtons(bindings).heldVk, "Gamepad buttons never become keyboard VKs");
+		held.Update(BindingDevice::kKeyboard, 'F', ActionBit(Action::kStrafeRight), true);
+		Check(!held.ReadMovementButtons(bindings).heldVk, "Mixed bindings cannot falsely indicate key-up");
+
+		// Capture 20261212_102234: D -> neutral -> A with exactly one neutral frame
+		// at 3.19 and 7.94 seconds. Simulate native speed reaching zero one tick early.
+		const auto cfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		for (float dt : { 1.0f / 30, 1.0f / 60, 1.0f / 120, 1.0f / 144 }) {
+			for (bool sprint : { false, true }) {
+				const float speed = sprint ? cfg.sprintSpeedMps : cfg.jogSpeedMps;
+				for (bool strafe : { false, true }) {
+					KeyboardReleaseGuard guard;
+					GaitSpeedResolver gait;
+					SmoothMover mover;
+					mover.SeedVelocity(speed, 0.0f);
+					auto tick = [&](std::uint8_t key, float x, float native, bool neutral) {
+						if (guard.Update(key, native, true, neutral)) x = 0.0f;
+						const auto g = gait.Resolve({ .inputMag = std::abs(x), .sprinting = sprint, .vanillaOutSpeed = native });
+						return strafe ? mover.StepStrafe(x, 0, native, 0, dt, cfg) :
+						                mover.Step(x, 0, g.sprinting, g.walkMode, 0, kPi / 2, dt, cfg, false,
+						                    {}, g.effectiveSpeedScale, g.SpeedOverride());
+					};
+					tick('F', 1, speed, false);
+					const auto released = tick('F', 1, 0, true);
+					const auto gap = tick(0, 0, 0, false);
+					const auto reverse = tick('S', -1, speed, false);
+					Check(released.velX < speed && gap.velX < released.velX && gap.velX > 0 &&
+					      released.targetSpeed == 0 && std::abs(released.velY) < 1e-4f,
+						"Early keyboard release brakes along the old heading through the neutral gap");
+					Check(reverse.velX > 0 && reverse.velX < gap.velX, "Reversal continues braking without a standing restart");
+
+					mover.SeedVelocity(speed, 0.0f);
+					tick('F', 1, speed, false);
+					Check(tick('F', 1, 0, false).speed == 0, "Held key or disabled walking still stops on the first tick");
+				}
+			}
+		}
+		KeyboardReleaseGuard guard;
+		Check(!guard.Update('F', 0, true, true), "A stationary press cannot grant motion");
+		Check(!guard.Update('F', 5, true, true) && guard.Update('F', 0, true, true) &&
+		      !guard.Update('F', 0, true, true), "Only the first zero after a moving key can be a release");
+		Check(!guard.Update('F', 5, true, false) && !guard.Update('S', 0, true, true),
+			"Evidence for an old key does not release a newly pressed key");
+		Check(!guard.Update('F', 5, true, false) && !guard.Update('F', 0, false, true),
+			"Disarming movement cancels the previous release candidate");
+	}
+
 	void TestSlideAndCoverHandoff()
 	{
 		SlideCoverGuard guard;
@@ -1854,6 +1924,7 @@ int main()
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();
 	TestMovementRestrictions();
+	TestReversalReleaseTiming();
 	TestSlideAndCoverHandoff();
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();

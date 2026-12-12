@@ -1027,6 +1027,10 @@ namespace OSF::Locomotion::Telemetry
 				ctx.player = player;
 				if (preRoot) ctx.preRoot = *preRoot;
 				ctx.input = input;
+				// Do not suppress a newer direction if the UI caught up after filtering.
+				if (authMotion.hasVelocity && authMotion.releasedKey && authMotion.releasedKey == input.buttons.heldVk) {
+					ctx.input.moveX = ctx.input.moveY = 0.0f;
+				}
 				{
 					OSF_PERF_SCOPE(PerfStage::kComposeDriverUpdate);
 					mmStatus = driver.PreComposeUpdate(a_this, ctx);

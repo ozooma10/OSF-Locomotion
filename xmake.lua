@@ -32,7 +32,7 @@ local kPluginMeta = {
 local function add_common_plugin_config()
     add_packages("fastgltf", "ozz-animation")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
-    add_syslinks("shell32", "ole32", "psapi")
+    add_syslinks("shell32", "ole32", "psapi", "user32")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h", "include/**.h")
     add_includedirs("src", "include")

@@ -79,6 +79,7 @@ namespace OSF::Locomotion::Movement
 			float                        velY = 0.0f;
 			bool                         hasSimDt = false;
 			float                        simDt = 0.0f;
+			std::uint8_t                 releasedKey = 0;  // Key-up ahead of the UI input queue, for this tick only.
 			bool                         hasMoverState = false;
 			SmoothMover::PredictionState moverState{};
 		};

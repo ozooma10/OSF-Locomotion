@@ -17,6 +17,7 @@
 #include "RE/B/BGSModelNode.h"
 #include "RE/B/BSFadeNode.h"
 #include "RE/B/BSFixedString.h"
+#include "RE/B/BSInputEnableManager.h"
 #include "RE/C/ControlMap.h"
 #include "RE/M/Main.h"
 #include "RE/N/NiNode.h"
@@ -360,7 +361,8 @@ namespace OSF::Locomotion::Movement
 
 		void PublishMotion(std::int64_t a_qpc, float a_dt,
 			const SmoothMover::StepOutput* a_step = nullptr,
-			const SmoothMover::PredictionState& a_state = {}) noexcept
+			const SmoothMover::PredictionState& a_state = {},
+			std::uint8_t a_releasedKey = 0) noexcept
 		{
 			DirectionalController::AuthoritativeMotionSample sample{};
 			if (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.08f) {
@@ -371,6 +373,7 @@ namespace OSF::Locomotion::Movement
 				sample.hasVelocity = true;
 				sample.velX = a_step->velX;
 				sample.velY = a_step->velY;
+				sample.releasedKey = a_releasedKey;
 				sample.hasMoverState = a_state.valid;
 				sample.moverState = a_state;
 			}
@@ -397,6 +400,7 @@ namespace OSF::Locomotion::Movement
 		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
 		DirectionalMath             g_math;
 		GaitSpeedResolver           g_gaitResolver;
+		KeyboardReleaseGuard        g_releaseGuard;
 		SmoothMover                 g_smoothMover;
 		LoweredWeapon360Controller  g_lowered360Ctrl;
 		double                      g_qpcInvFreq = 0.0;
@@ -1725,6 +1729,23 @@ namespace OSF::Locomotion::Movement
 			return (*HookSlots().filterCanPickIdleVft)(a_thisPlus6A0);
 		}
 
+		// Only resolve an ambiguous zero-speed sample. Never start movement from
+		// async input, and never treat a disabled walking layer as a key release.
+		[[nodiscard]] bool ConfirmKeyboardRelease(Input::MovementButtons a_buttons) noexcept
+		{
+			DWORD pid = 0;
+			if (!::GetWindowThreadProcessId(::GetForegroundWindow(), &pid) || pid != ::GetCurrentProcessId()) {
+				return false;
+			}
+			if (!a_buttons.ReleasedOrCancelled([](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; })) {
+				return false;
+			}
+			auto* manager = RE::BSInputEnableManager::GetSingleton();
+			if (!manager) return false;
+			RE::BSAutoLock lock{ manager->m_cacheLock };
+			return (manager->m_cachedUserEventFlags & RE::USER_EVENT_FLAG::Walking) == RE::USER_EVENT_FLAG::Walking;
+		}
+
 		void Hook_FilterMovementData(void* a_thisPlus6A0, const void* a_inData, void* a_outData, float a_dt)
 		{
 			(*HookSlots().filterMoveVft)(a_thisPlus6A0, a_inData, a_outData, a_dt);
@@ -1754,7 +1775,7 @@ namespace OSF::Locomotion::Movement
 				return;
 			}
 
-			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+			auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 			const float actorHeading = Wrap2Pi(player->data.angle.z);
 			const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
 				? g_camWorldYaw.load(std::memory_order_relaxed)
@@ -1866,6 +1887,11 @@ namespace OSF::Locomotion::Movement
 
 			// Read Starfield's live SpeedMult ActorValue outside g_stateLock.
 			const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
+			const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
+			const auto key = driving ? input.buttons.heldVk : std::uint8_t{ 0 };
+			const bool continuing = driving && g_smoothValid.load(std::memory_order_relaxed);
+			const bool confirmedNeutral = continuing && key && vanillaOutSpeed == 0.0f &&
+			                              ConfirmKeyboardRelease(input.buttons);
 
 			SmoothMover::StepOutput smoothOut{};
 			GaitSpeedResolver::Output gaitOut{};
@@ -1873,8 +1899,13 @@ namespace OSF::Locomotion::Movement
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
 				const float effectiveSpeedScale = rawSpeedMultScale;
+				const bool earlyRelease = g_releaseGuard.Update(key, vanillaOutSpeed,
+					continuing && g_wasSmoothDriving && g_smoothMover.Speed() > 0.0f, confirmedNeutral);
+				if (earlyRelease) {
+					input.moveX = input.moveY = 0.0f;
+				}
 				gaitOut = g_gaitResolver.Resolve({
-					.inputMag = inputMag,
+					.inputMag = earlyRelease ? 0.0f : inputMag,
 					.usingGamepadStick = input.usingGamepadStick,
 					.sprinting = nativeSprinting || input.sprintHeld,
 					.sneaking = sneaking,
@@ -2006,7 +2037,8 @@ namespace OSF::Locomotion::Movement
 				}
 				PublishMotion(nowFilterQpc.QuadPart, a_dt, smoothAllowed ? &smoothOut : nullptr,
 					holsteredActive && smoothAllowed && !powerTargetAim
-						? g_smoothMover.CapturePredictionState() : SmoothMover::PredictionState{});
+						? g_smoothMover.CapturePredictionState() : SmoothMover::PredictionState{},
+					earlyRelease ? key : 0);
 			}
 
 			g_sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);

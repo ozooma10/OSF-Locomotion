@@ -49,10 +49,7 @@ namespace OSF::Locomotion::Input
 #endif
 
 		std::atomic_bool          g_rawLayoutSupported{ false };
-		std::atomic_bool          g_keyW{ false };
-		std::atomic_bool          g_keyA{ false };
-		std::atomic_bool          g_keyS{ false };
-		std::atomic_bool          g_keyD{ false };
+		std::atomic<MovementButtons> g_moveButtons{};
 		std::atomic_bool          g_sprint{ false };
 		std::atomic_bool          g_jump{ false };
 		std::atomic_bool          g_crouch{ false };
@@ -98,10 +95,7 @@ namespace OSF::Locomotion::Input
 
 		void PublishHeldActions() noexcept
 		{
-			g_keyW.store(g_heldTracker.IsHeld(Action::kForward), std::memory_order_relaxed);
-			g_keyA.store(g_heldTracker.IsHeld(Action::kStrafeLeft), std::memory_order_relaxed);
-			g_keyS.store(g_heldTracker.IsHeld(Action::kBack), std::memory_order_relaxed);
-			g_keyD.store(g_heldTracker.IsHeld(Action::kStrafeRight), std::memory_order_relaxed);
+			g_moveButtons.store(g_heldTracker.ReadMovementButtons(g_bindings), std::memory_order_relaxed);
 			g_sprint.store(g_heldTracker.IsHeld(Action::kSprint), std::memory_order_relaxed);
 			g_jump.store(g_heldTracker.IsHeld(Action::kJump), std::memory_order_relaxed);
 			g_crouch.store(g_heldTracker.IsHeld(Action::kSneak), std::memory_order_relaxed);
@@ -468,10 +462,9 @@ namespace OSF::Locomotion::Input
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept
 	{
-		const float kbX = (g_keyD.load(std::memory_order_relaxed) ? 1.0f : 0.0f) -
-		                  (g_keyA.load(std::memory_order_relaxed) ? 1.0f : 0.0f);
-		const float kbY = (g_keyW.load(std::memory_order_relaxed) ? 1.0f : 0.0f) -
-		                  (g_keyS.load(std::memory_order_relaxed) ? 1.0f : 0.0f);
+		const auto buttons = g_moveButtons.load(std::memory_order_relaxed);
+		const float kbX = buttons.x;
+		const float kbY = buttons.y;
 		const float sx = g_stickX.load(std::memory_order_relaxed);
 		const float sy = g_stickY.load(std::memory_order_relaxed);
 		const bool  useKb = (kbX != 0.0f || kbY != 0.0f);
@@ -487,6 +480,7 @@ namespace OSF::Locomotion::Input
 		return {
 			.moveX = mx,
 			.moveY = my,
+			.buttons = buttons,
 			.usingGamepadStick = useStick,
 			.sprintHeld = g_sprint.load(std::memory_order_relaxed),
 			.jumpHeld = g_jump.load(std::memory_order_relaxed),

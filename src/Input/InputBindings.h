@@ -311,6 +311,22 @@ namespace OSF::Locomotion::Input
 		std::array<bool, kDeviceCount>                               _devicePopulated{};
 	};
 
+	// Published as one value so a filter tick can't pair a new direction with an old key.
+	// Only an unambiguous single keyboard direction is eligible for early release.
+	struct MovementButtons
+	{
+		std::int8_t x = 0;
+		std::int8_t y = 0;
+		std::uint8_t heldVk = 0;
+		std::uint8_t oppositeVk = 0;
+
+		template <class IsDown>
+		[[nodiscard]] bool ReleasedOrCancelled(IsDown a_isDown) const noexcept
+		{
+			return heldVk && (!a_isDown(heldVk) || (oppositeVk && a_isDown(oppositeVk)));
+		}
+	};
+
 	// Tracks held physical keys per action so holding both Primary and Alternate keys
 	// (or releasing an old unbound key) never glitches action held state.
 	class HeldActionTracker
@@ -355,6 +371,30 @@ namespace OSF::Locomotion::Input
 		[[nodiscard]] bool IsHeld(Action a_action) const noexcept
 		{
 			return _held[static_cast<std::size_t>(a_action)].count > 0;
+		}
+
+		[[nodiscard]] MovementButtons ReadMovementButtons(const ActionBindingTable& a_bindings) const noexcept
+		{
+			MovementButtons out{};
+			out.x = static_cast<std::int8_t>(IsHeld(Action::kStrafeRight) - IsHeld(Action::kStrafeLeft));
+			out.y = static_cast<std::int8_t>(IsHeld(Action::kForward) - IsHeld(Action::kBack));
+			constexpr Action opposite[]{ Action::kBack, Action::kForward, Action::kStrafeRight, Action::kStrafeLeft };
+			for (std::size_t i = 0; i < 4; ++i) {
+				const auto& slot = _held[i];
+				if (!slot.count) continue;
+				// Tokens carry the device in the high word. Only keyboard VKs fit here.
+				if (out.heldVk || slot.count != 1 || !slot.tokens[0] || slot.tokens[0] >= 0xFFu) {
+					out.heldVk = out.oppositeVk = 0;
+					break;
+				}
+				out.heldVk = static_cast<std::uint8_t>(slot.tokens[0]);
+				const auto& other = a_bindings.Slot(BindingDevice::kKeyboard, opposite[i]);
+				if (other.seenInControlMap && other.count == 1 && other.codes[0] < 0xFFu &&
+				    other.codes[0] != out.heldVk) {
+					out.oppositeVk = static_cast<std::uint8_t>(other.codes[0]);
+				}
+			}
+			return out;
 		}
 
 	private:

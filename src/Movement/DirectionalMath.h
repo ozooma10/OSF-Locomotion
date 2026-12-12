@@ -44,6 +44,24 @@ namespace OSF::Locomotion::Movement
 		return !std::isfinite(a_speedMps) || a_speedMps <= 0.01f;
 	}
 
+	// Native movement can see a key-up (or opposite keys cancelling) a tick before
+	// the UI event queue. Only bridge the falling edge of an actual moving command.
+	class KeyboardReleaseGuard
+	{
+	public:
+		[[nodiscard]] bool Update(std::uint8_t a_key, float a_nativeSpeed,
+			bool a_continuing, bool a_confirmedNeutral) noexcept
+		{
+			const bool release = a_continuing && a_key && a_key == _drivenKey &&
+			                     a_nativeSpeed == 0.0f && a_confirmedNeutral;
+			_drivenKey = !NativeSpeedBlocksMovement(a_nativeSpeed) ? a_key : 0;
+			return release;
+		}
+
+	private:
+		std::uint8_t _drivenKey = 0;
+	};
+
 	struct DirectionalConfig
 	{
 		float standTurnRateRadPerSec = 11.5f;   // ~660 deg/s from stand (crisp starts)
