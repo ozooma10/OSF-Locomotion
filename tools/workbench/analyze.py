@@ -271,7 +271,7 @@ def score(rows, names):
     return checks
 
 
-def analyze(path, dll):
+def analyze(path, dll, stress=False):
     perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
     build = perf['metadata']['build_id']
     guid, age = build.split('-')
@@ -286,6 +286,9 @@ def analyze(path, dll):
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')
     checks = score(rows, names)
+    if stress or any(r['marker'] >= 7 for r in rows):
+        from stress import stress_checks
+        checks.update(stress_checks(rows))
     result = {'build_id':build, 'sha256':hashlib.sha256(data).hexdigest(), 'capture':path.name,
               'frames':len(rows), 'p95_us':perf['player_p95_total_us'], 'checks':checks}
     report = ['# OSF Locomotion live workbench', '', f"{len(rows)} frames, player plugin p95 {result['p95_us']:.2f} us.",
@@ -308,9 +311,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('capture', type=Path)
     parser.add_argument('--dll', required=True, type=Path)
+    parser.add_argument('--stress', action='store_true', help='require the extended input markers')
     args = parser.parse_args()
     try:
-        raise SystemExit(analyze(args.capture, args.dll))
+        raise SystemExit(analyze(args.capture, args.dll, args.stress))
     except (Missing, OSError, ValueError, KeyError, TypeError, struct.error) as e:
         print(f'Cannot validate workbench evidence. {e}')
         raise SystemExit(2)

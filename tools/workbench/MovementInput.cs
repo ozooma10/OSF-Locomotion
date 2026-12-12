@@ -1,4 +1,4 @@
-// Win64. Only the five fixed scenarios are exposed. Each action owns its
+// Win64. Only fixed scenarios are exposed. Each action owns its
 // complete press lifetime, even if foreground ownership is lost while waiting.
 using System;
 using System.Collections.Generic;
@@ -148,6 +148,114 @@ public sealed class MovementInput
     }
 
     public void Stick() => Owned(() => { Press('W'); Wait(3000); });
+
+    public void Opposites()
+    {
+        foreach (int overlap in new[] { 0, 24, 80 })
+            foreach (string pair in new[] { "WS", "SW", "AD", "DA" }) {
+                Owned(() => {
+                    Press(pair[0]); Wait(790);
+                    Press(pair[1]);
+                    if (overlap > 0) Wait(overlap);
+                    Release(pair[0]); Wait(1020);
+                });
+                Wait(530);
+            }
+    }
+
+    // Vary the number of keys released on the same tick. Include enough
+    // neutral time to measure whether each tap actually comes to rest.
+    public void Taps()
+    {
+        foreach (int duration in new[] { 45, 110, 240, 660 })
+            foreach (string chord in new[] { "W", "S", "WA", "SD", "WD", "SA" }) {
+                Owned(() => {
+                    foreach (char key in chord) Press(key);
+                    Wait(duration);
+                });
+                Wait(620);
+            }
+    }
+
+    public void Compass() => Owned(() => {
+        Press('W');
+        foreach (string circuit in new[] { "WDSAW", "WASDW" }) {
+            for (int i = 1; i < circuit.Length; ++i) {
+                Wait(430); Press(circuit[i]); Wait(430); Release(circuit[i-1]);
+            }
+        }
+        Wait(430);
+    });
+
+    public void Gaits()
+    {
+        // Return toward the fixture centre first. The earlier scripted locks
+        // moved us forward and a long W sprint would reach the far wall.
+        foreach (char key in "SW") {
+            Owned(() => {
+                Press(key); Wait(750);
+                foreach (int duration in new[] { 190, 600, 1150 }) {
+                    Press(Shift); Wait(duration); Release(Shift); Wait(790);
+                }
+            });
+            Wait(700);
+        }
+    }
+
+    public void AirTurns()
+    {
+        foreach (string pair in new[] { "WS", "SW", "AD", "DA" }) {
+            Owned(() => {
+                Press(pair[0]); Wait(800);
+                Press(32); Wait(85); Release(32); Wait(240);
+                Release(pair[0]); Press(pair[1]); Wait(1600);
+            });
+            Wait(700);
+        }
+    }
+
+    public void Flicks() => Owned(() => {
+        Press('W'); Wait(850);
+        // About 90 and 180 degrees at the pinned fixture sensitivity.
+        foreach (int dx in new[] { 83, -83, 165, -165, -83, 83, -165, 165 }) {
+            for (int i = 0; i < 10; ++i) {
+                Ready();
+                Emit(new Input { dx = dx, mouseFlags = 1 });
+                Wait(10);
+            }
+            Wait(930);
+        }
+    });
+
+    public void Slalom()
+    {
+        foreach (char key in "SW") {
+            Owned(() => {
+                Press(key); Wait(680);
+                foreach (char side in "ADADADADADAD") {
+                    Press(side); Wait(260); Release(side); Wait(115);
+                }
+            });
+            Wait(750);
+        }
+    }
+
+    public void ToggleMoving() => Owned(() => {
+        Press('S'); Wait(900);
+        const int f6 = 117;
+        for (int i = 0; i < 3; ++i) {
+            Press(f6); Wait(80); Release(f6); Wait(1030);
+        }
+    });
+
+    public void SprintCircle(bool backwards) => Owned(() => {
+        Press(Shift); Press(backwards ? 'S' : 'W'); Wait(2200);
+        for (int i = 0; i < 195; ++i) {
+            Ready();
+            Emit(new Input { dx = 17, mouseFlags = 1 });
+            Wait(22);
+        }
+    });
 
     // Native console dispatch runs on the PowerShell thread. The bounded
     // worker owns W and always releases it, including on an IPC timeout.

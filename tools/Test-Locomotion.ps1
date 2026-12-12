@@ -9,17 +9,20 @@
     reversal, and weapon draw/sheath while recording OSF Locomotion CSV telemetry.
     -Workbench runs the input regression scenarios instead of the screenshot
     suite, using a private DLL with a simulated stick and a disposable save.
+    -Stress includes the workbench and twelve additional movement scenarios.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
     [switch]$Workbench,
+    [switch]$Stress,
     [switch]$SkipBuild,
     [switch]$KeepGame,
     [string]$HarnessRoot = 'C:\Modding\Starfield\OSF Test Harness'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Stress) { $Workbench = $true }
 if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
 }
@@ -167,6 +170,12 @@ try {
             $matrix = & 'build/windows/x64/releasedbg/osf-locomotion-workbench-test.exe'
             if ($LASTEXITCODE -ne 0 -or @($matrix).Count -ne 20) { throw '[failed] Offline input matrix incomplete.' }
             @('case,hz,result') + $matrix | Set-Content -LiteralPath (Join-Path $script:Run.path 'offline.csv')
+            if ($Stress) {
+                $soak = & 'build/windows/x64/releasedbg/osf-locomotion-stress-test.exe'
+                if ($LASTEXITCODE -ne 0 -or @($soak).Count -ne 36) { throw '[failed] Movement stress matrix incomplete.' }
+                $columns = 'preset,hz,scale,frames,denied_ticks,sprint_target,mixed_peak,curve_peak,curve_rad_s,peak_frame,above_sprint,result'
+                @($columns) + $soak | Set-Content -LiteralPath (Join-Path $script:Run.path 'stress.csv')
+            }
         } finally { Pop-Location }
     }
     $script:SaveRoot = Assert-ChildPath (Join-Path $script:GameDocuments $script:SavePrefix) (Join-Path $script:GameDocuments ($script:SavePrefix + '\' + $script:Run.id))
@@ -298,7 +307,7 @@ try {
     Start-Sleep -Milliseconds 150
 
     if ($Workbench) {
-        Invoke-LocomotionWorkbench
+        Invoke-LocomotionWorkbench -Stress:$Stress
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks

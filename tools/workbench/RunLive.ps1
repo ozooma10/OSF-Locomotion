@@ -1,5 +1,6 @@
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
+    param([switch]$Stress)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -15,7 +16,12 @@ function Invoke-LocomotionWorkbench {
     $started = [DateTime]::UtcNow
     Send-Key 118 80
     Start-Sleep -Milliseconds 400
-    foreach ($name in 'Reversals','Jump','Curves','Stick','Lock','LockOff') {
+    $scenarios = 'Reversals','Jump','Curves','Stick','Lock','LockOff'
+    if ($Stress) {
+        $scenarios += 'Opposites','Taps','Compass','Gaits','AirTurns','Flicks','Slalom','SlalomOff','ToggleMoving'
+        $scenarios += 'Sprint100','Sprint150','Sprint225'
+    }
+    foreach ($name in $scenarios) {
         $state = Get-GameState
         if (-not $state.foreground -or -not $state.loaded -or $state.snapshotStale) {
             throw "[blocked] Lost gameplay before $name"
@@ -27,11 +33,35 @@ function Invoke-LocomotionWorkbench {
             Start-Sleep -Milliseconds 500
         }
         Drop-Marker
+        if ($name -in 'Opposites','SlalomOff') {
+            # Change ownership after the marker to preserve the preceding comparison.
+            Send-Key 117 80
+            Start-Sleep -Milliseconds 500
+        }
         switch ($name) {
             Reversals { $driver.Reversals() }
             Jump { $driver.Jump() }
             Curves { $driver.Curves() }
             Stick { $driver.Stick() }
+            Opposites { $driver.Opposites() }
+            Taps { $driver.Taps() }
+            Compass { $driver.Compass() }
+            Gaits { $driver.Gaits() }
+            AirTurns { $driver.AirTurns() }
+            Flicks { $driver.Flicks() }
+            { $_ -in 'Slalom','SlalomOff' } { $driver.Slalom() }
+            ToggleMoving { $driver.ToggleMoving() }
+            { $_ -in 'Sprint100','Sprint150','Sprint225' } {
+                $bonus = @{ Sprint100 = 0; Sprint150 = 50; Sprint225 = 125 }[$name]
+                if ($bonus) { $null = Invoke-ConsoleCommand "player.modav speedmult $bonus" }
+                try {
+                    Start-Sleep -Milliseconds 350
+                    $driver.SprintCircle($name -ne 'Sprint150')
+                    Start-Sleep -Milliseconds 1300
+                } finally {
+                    if ($bonus) { $null = Invoke-ConsoleCommand "player.modav speedmult -$bonus" }
+                }
+            }
             { $_ -in 'Lock','LockOff' } {
                 # SpeedMult is changed only on the disposable fixture. Both effects
                 # must be observable in F7, regardless of the command receipts.
@@ -62,7 +92,9 @@ function Invoke-LocomotionWorkbench {
     $perfPath = Join-Path $dir ([IO.Path]::GetFileName($csv).Replace('locomotion_', 'perf_').Replace('.csv','.json'))
     Copy-Item -LiteralPath $csv, $perfPath -Destination $script:Run.path
     $csvPath = Join-Path $script:Run.path ([IO.Path]::GetFileName($csv))
-    & python (Join-Path $PSScriptRoot 'analyze.py') $csvPath --dll $script:WorkbenchDll | Out-Host
+    $analysisArgs = @($csvPath, '--dll', $script:WorkbenchDll)
+    if ($Stress) { $analysisArgs += '--stress' }
+    & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
     if ($LASTEXITCODE -eq 2) { throw '[blocked] Live workbench coverage incomplete. See workbench.md.' }
     if ($LASTEXITCODE -ne 0) { throw '[failed] Live workbench did not pass. See workbench.md.' }
 }
