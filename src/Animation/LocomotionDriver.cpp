@@ -2376,6 +2376,7 @@ namespace OSF::Locomotion::Animation
 						entryBlendSec = hintSec;
 					}
 				}
+				armClearance.BeginHandback(useExternalHandback && !a_lowerBodyOnly ? entryBlendSec : 0.0f);
 				hasExternalHandbackPose = false;
 				hasExternalHandbackFeet = false;
 				stackInertializer.Reset();

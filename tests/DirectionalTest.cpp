@@ -1367,6 +1367,33 @@ namespace
 			const float deg = measureRightAbductDeg(p);
 			Check(deg > 11.5f && deg < 14.0f, "Wide 24 deg hanging walk arm tucks naturally inward (~12.8 deg)");
 		}
+		// The external pose is already displayed. A full clearance correction
+		// on the very first sample caused a one-frame upper arm jump.
+		for (const int hz : { 30, 60, 120, 144 }) {
+			ArmClearanceController ctrl;
+			ArmClearanceController::Config cfg{};
+			cfg.userAbductDeg = -3.0f;
+			const float dt = 1.0f / hz;
+			auto target = makePose(32.0f);
+			ctrl.UpdateAndApply(target, chain, true, dt, cfg);
+			const float goal = measureRightAbductDeg(target);
+			ctrl.BeginHandback(0.2f);
+			float last = 32.0f;
+			for (int i = 0; i <= hz / 4; ++i) {
+				auto p = makePose(32.0f);
+				ctrl.UpdateAndApply(p, chain, true, dt, cfg);
+				const float current = measureRightAbductDeg(p);
+				if (i == 0) Check(current > 31.0f, "External entry preserves the departing upper arm");
+				Check(current <= last + 0.001f && current >= goal - 0.001f, "Arm handback converges without overshoot");
+				last = current;
+			}
+			Check(goal < 25.0f && Near(last, goal, 0.01f), "Suit clearance returns after handback");
+			ctrl.BeginHandback(0.2f);
+			ctrl.Reset();
+			auto p = makePose(32.0f);
+			ctrl.UpdateAndApply(p, chain, true, dt, cfg);
+			Check(Near(measureRightAbductDeg(p), goal, 0.01f), "No delayed adjustment after reset");
+		}
 		// 3. Narrow user offset (-5 deg, civilian) pulls arms further inward cleanly (~4.5 deg from 12 deg).
 		{
 			auto p = makePose(12.0f);

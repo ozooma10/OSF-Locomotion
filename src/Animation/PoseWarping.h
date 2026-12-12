@@ -2438,6 +2438,15 @@ namespace OSF::Locomotion::Animation
 			_weight = 0.0f;
 			_smoothedUserDeg = 0.0f;
 			_initialized = false;
+			_handbackDuration = _handbackElapsed = 0.0f;
+		}
+
+		// A full-body lease supplies the exact outgoing arm pose. Reintroduce
+		// clothing adjustments at the same pace as the incoming locomotion.
+		void BeginHandback(float a_blendSec) noexcept
+		{
+			_handbackDuration = a_blendSec > 0.001f ? std::clamp(a_blendSec, 0.05f, 0.45f) : 0.0f;
+			_handbackElapsed = 0.0f;
 		}
 
 		void UpdateAndApply(
@@ -2468,6 +2477,11 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+			float influence = 1.0f;
+			if (_handbackElapsed < _handbackDuration) {
+				_handbackElapsed += std::clamp(a_dt, 0.0f, 0.1f);
+				influence = Math::QuinticSmoothstep(std::min(_handbackElapsed / _handbackDuration, 1.0f));
+			}
 			const float suitExtraDeg = a_cfg.extraAbductDeg * _weight;
 			const float totalClavLiftDeg = std::clamp(_smoothedUserDeg * 0.25f, -1.5f, 1.5f) +
 			                               a_cfg.clavicleLiftDeg * _weight;
@@ -2542,7 +2556,7 @@ namespace OSF::Locomotion::Animation
 
 				// 1. Subtle signed clavicle lift/relax matching user Arm Carriage + spacesuit pauldrons.
 				float newClavW[4]{ clavW[0], clavW[1], clavW[2], clavW[3] };
-				const float liftRad = totalClavLiftDeg * kDegToRad;
+				const float liftRad = totalClavLiftDeg * kDegToRad * influence;
 				if (std::abs(liftRad) > 1e-6f) {
 					float qLift[4];
 					warp_detail::QuatAxisAngle(cFwd, -a_sign * liftRad, qLift);
@@ -2604,7 +2618,7 @@ namespace OSF::Locomotion::Animation
 					const float maxInward = std::max(0.0f, abdDeg - minSafeDeg);
 					boostDeg = -std::min(-boostDeg, maxInward);
 				}
-				const float boostRad = boostDeg * kDegToRad;
+				const float boostRad = boostDeg * kDegToRad * influence;
 
 				float newBiW[4]{ biW[0], biW[1], biW[2], biW[3] };
 				if (std::abs(boostRad) > 1e-6f) {
@@ -2629,6 +2643,8 @@ namespace OSF::Locomotion::Animation
 	private:
 		float _weight = 0.0f;
 		float _smoothedUserDeg = 0.0f;
+		float _handbackElapsed = 0.0f;
+		float _handbackDuration = 0.0f;
 		bool  _initialized = false;
 	};
 }
