@@ -41,3 +41,18 @@ Each attempt prints an artifact directory under `artifacts/game-tests/*-Locomoti
 - **Review** is an independent observation. The report calls out a shift over 1 cm at lock onset and short steps followed by catch-up despite steady commands. These can occur even when movement commands pass. Use synchronized video to judge visibility. F6 off is a same-session comparison, with the plugin still loaded.
 
 The live runner returns 0 for passed assertions (including any review observations), 1 for failed assertions and 2 for blocked coverage. Review the cleanup status in `result.json` if a run was interrupted.
+
+## Reading the first locked frame
+
+The private workbench DLL records the player's XY position and the physics controller's XY position immediately before the native Move call. It samples the controller again on return. The existing `log_*` and `cap_*` columns show the actor and scene root at compose time. These measurements also run with F6 off. The normal development and release DLLs omit the probe.
+
+At marker 5, **Controller at lock** checks the ordering of filter, commit and controller timestamps and checks for zero displacement input and zero desired velocity throughout the lock. A nonzero native request fails the check. The report also compares four XY distances against a 1 mm tolerance.
+
+- The difference between the measured actor lead (`actor_before - ctrl_before`) and the predicted lead (`cmd_vel` from the preceding frame multiplied by that frame's `world_remainder_s`).
+- Controller displacement inside Move.
+- Distance from the final actor position to the controller after Move.
+- Distance from the final scene root position to the controller after Move.
+
+A larger discrepancy calls for review. **Lock position, F6 on** independently flags a root step over 1 cm even when the controller check passes. Older CSVs without controller samples only support the position check.
+
+In three instrumented runs on 1.16.244.0 at 120 FPS, physics advanced at 60 Hz. At the scripted stop the actor was 5.33–6.25 cm ahead of the controller. The controller stayed still during Move and the actor returned to its position. All four measurements agreed within 0.06 mm. With F6 off, native desired speed took about 0.46–0.48 seconds to fall from above 5 m/s to sustained rest. The speed restriction therefore compares an abrupt stop with gradual braking. It cannot isolate motion matching alone or establish what happens during a dialogue lock.
