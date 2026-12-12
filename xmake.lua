@@ -158,7 +158,10 @@ task("release")
 
         local reltarget = project.target("OSF Locomotion Release")
         local dllbytes = io.readfile(reltarget:targetfile(), {encoding = "binary"})
-        if dllbytes and dllbytes:find("OSFLocomotionProfilingBuild", 1, true) then
+        if not dllbytes or #dllbytes == 0 then
+            raise("Missing or empty release DLL: %s", reltarget:targetfile())
+        end
+        if dllbytes:find("OSFLocomotionProfilingBuild", 1, true) then
             raise("SAFETY ABORT: Release DLL contains OSFLocomotionProfilingBuild marker! Refusing to package.")
         end
         local version = project.version() or "0.0.0"
@@ -167,59 +170,79 @@ task("release")
         local distdir = path.join(relroot, "dist")
         local symboldir = path.join(relroot, "symbols")
 
-        local function copy_if_changed(src, dst)
+        local function copy_required(src, dst)
             if not os.isfile(src) then
                 raise("Missing required release file: %s", src)
             end
             os.mkdir(path.directory(dst))
-            if (not os.isfile(dst)) or os.filesize(src) ~= os.filesize(dst) or os.mtime(src) > os.mtime(dst) then
-                os.cp(src, dst)
-                return true
-            end
-            return false
+            -- An older source can have the same size and different bytes.
+            os.cp(src, dst)
         end
 
         local function normalize_rel(p)
             return p:gsub("\\", "/"):lower()
         end
 
+        -- Build the release manifest before changing either destination. V1-V3
+        -- MMDBs have a 24-byte header and 144-byte records with a 64-byte path.
+        local function add_clips(manifest, bank)
+            local folder = "gasp_" .. bank
+            local src = path.join("assets", folder)
+            local db = path.join(src, bank .. ".mmdb")
+            local bytes = io.readfile(db, {encoding = "binary"})
+            if not bytes or #bytes < 24 or bytes:sub(1, 4) ~= "MMDB" then
+                raise("Invalid or missing release database: %s", db)
+            end
+            local function uint32(pos)
+                local a, b, c, d = bytes:byte(pos, pos + 3)
+                return a + 256 * (b + 256 * (c + 256 * d))
+            end
+            local version, count = uint32(5), uint32(9)
+            if version < 1 or version > 3 or count < 1 or count > 4096 or #bytes < 24 + count * 144 then
+                raise("Invalid MMDB header or clip table: %s", db)
+            end
+            local seen = {}
+            for i = 0, count - 1 do
+                local pos = 24 + i * 144 + 65
+                local rel = bytes:sub(pos, pos + 63):match("^[^%z]+")
+                if not rel or not rel:match("^clips/[^/\\:]+%.glb$") then
+                    raise("Invalid clip path in %s at index %d", db, i)
+                end
+                if not seen[rel] then
+                    table.insert(manifest, {path.join(src, rel), "SFSE/Plugins/OSF/Locomotion/" .. folder .. "/" .. rel})
+                    seen[rel] = true
+                end
+            end
+        end
+
+        local manifest = {
+            { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
+            { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
+            { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
+            { "assets/gasp_holstered/holstered.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb" },
+            { "assets/gasp_holstered/holstered_leans.mmlp", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_leans.mmlp" },
+            { "assets/gasp_holstered/holstered_aimoffset.mmao", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_aimoffset.mmao" },
+            { "assets/gasp_combat/combat.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/combat.mmdb" },
+            { "LICENSE", "LICENSE" },
+            { "EXCEPTIONS", "EXCEPTIONS" },
+            { "README.md", "README.md" },
+        }
+        add_clips(manifest, "holstered")
+        add_clips(manifest, "combat")
+        local allowlist, archive_files = {}, {}
+        for _, entry in ipairs(manifest) do
+            local norm = normalize_rel(entry[2])
+            if allowlist[norm] or not os.isfile(entry[1]) or os.filesize(entry[1]) == 0 then
+                raise("Duplicate, missing or empty release file: %s", entry[1])
+            end
+            allowlist[norm] = true
+            table.insert(archive_files, entry[2])
+        end
+
         local function stage_tree(root, preserve_mo2_meta)
             os.mkdir(root)
-            local allowlist = {}
-
-            local single_files = {
-                { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
-                { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
-                { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
-                { "assets/gasp_holstered/holstered.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb" },
-                { "assets/gasp_holstered/holstered_leans.mmlp", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_leans.mmlp" },
-                { "assets/gasp_holstered/holstered_aimoffset.mmao", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_aimoffset.mmao" },
-                { "assets/gasp_combat/combat.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/combat.mmdb" },
-                { "LICENSE", "LICENSE" },
-                { "EXCEPTIONS", "EXCEPTIONS" },
-                { "README.md", "README.md" },
-            }
-            for _, entry in ipairs(single_files) do
-                copy_if_changed(entry[1], path.join(root, entry[2]))
-                allowlist[normalize_rel(entry[2])] = true
-            end
-
-            local clip_dirs = {
-                { "assets/gasp_holstered/clips/*.glb", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/clips" },
-                { "assets/gasp_combat/clips/*.glb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/clips" },
-            }
-            for _, entry in ipairs(clip_dirs) do
-                local files = os.files(entry[1])
-                if #files == 0 then
-                    raise("No clip files matched: %s", entry[1])
-                end
-                local dstdir = path.join(root, entry[2])
-                os.mkdir(dstdir)
-                for _, f in ipairs(files) do
-                    local rel = entry[2] .. "/" .. path.filename(f)
-                    copy_if_changed(f, path.join(root, rel))
-                    allowlist[normalize_rel(rel)] = true
-                end
+            for _, entry in ipairs(manifest) do
+                copy_required(entry[1], path.join(root, entry[2]))
             end
 
             -- Prune any stale or non-allowlisted files (e.g. .pdb, .mmdb.json, removed clips)
@@ -229,7 +252,7 @@ task("release")
             for _, rel in ipairs(existing_files) do
                 local norm = normalize_rel(rel)
                 if not allowlist[norm] and not (preserve_mo2_meta and norm == "meta.ini") then
-                    os.tryrm(path.join(root, rel))
+                    os.rm(path.join(root, rel))
                 end
             end
         end
@@ -240,7 +263,7 @@ task("release")
         local pdbsrc = reltarget:symbolfile()
         if os.isfile(pdbsrc) then
             local pdbdst = path.join(symboldir, "OSF Locomotion-" .. version .. ".pdb")
-            copy_if_changed(pdbsrc, pdbdst)
+            copy_required(pdbsrc, pdbdst)
             cprint("${dim}[release] Saved private symbols -> %s", path.absolute(pdbdst))
         end
 
@@ -256,11 +279,14 @@ task("release")
 
         if not option.get("no-zip") then
             local zipfile = path.absolute(path.join(relroot, "OSF Locomotion-" .. version .. ".zip"))
-            os.tryrm(zipfile)
-            local olddir = os.cd(distdir)
-            local files = os.files("**")
-            os.cd(olddir)
-            archive.archive(zipfile, files, { curdir = distdir })
+            local pending = zipfile .. ".pending.zip"
+            if os.isfile(pending) then os.rm(pending) end
+            archive.archive(pending, archive_files, { curdir = distdir })
+            if not os.isfile(pending) or os.filesize(pending) == 0 then
+                raise("Release archive was not created: %s", pending)
+            end
+            if os.isfile(zipfile) then os.rm(zipfile) end
+            os.mv(pending, zipfile)
             cprint("${color.success}[release] Packaged archive -> %s", zipfile)
         end
     end)
