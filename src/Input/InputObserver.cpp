@@ -462,11 +462,24 @@ namespace OSF::Locomotion::Input
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept
 	{
-		const auto buttons = g_moveButtons.load(std::memory_order_relaxed);
+		auto buttons = g_moveButtons.load(std::memory_order_relaxed);
+		float sx = g_stickX.load(std::memory_order_relaxed);
+		float sy = g_stickY.load(std::memory_order_relaxed);
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+		// Only the private workbench DLL translates marker 4's held W into a
+		// stick sweep. Starfield still provides its real keyboard speed/locks.
+		if (buttons.heldVk == 'W' && buttons.y == 1 && g_markerId.load(std::memory_order_relaxed) == 4 &&
+		    Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+			const auto start = g_lastChangeNs.load(std::memory_order_relaxed);
+			const auto now = NowNs();
+			const float elapsed = now > start ? static_cast<float>(now - start) * 1e-9f : 0.0f;
+			buttons = {};
+			sx = 0.0f;
+			sy = std::clamp(std::min(elapsed, 2.6f - elapsed), 0.0f, 1.0f);
+		}
+#endif
 		const float kbX = buttons.x;
 		const float kbY = buttons.y;
-		const float sx = g_stickX.load(std::memory_order_relaxed);
-		const float sy = g_stickY.load(std::memory_order_relaxed);
 		const bool  useKb = (kbX != 0.0f || kbY != 0.0f);
 		const float stickMag = std::hypot(sx, sy);
 		const bool  useStick = !useKb && Movement::HasActiveMoveInput(stickMag);

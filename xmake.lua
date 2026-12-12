@@ -62,6 +62,18 @@ target("OSF Locomotion")
     add_installfiles("assets/gasp_combat/clips/*.glb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_combat/clips" })
 target_end()
 
+-- Staged only into a disposable test profile. The regular dev/release builds
+-- never contain the synthetic stick source.
+target("OSF Locomotion Workbench")
+    set_default(false)
+    set_basename("OSF Locomotion")
+    set_targetdir("$(builddir)/workbench/bin")
+    set_values("commonlib.plugin.install", false)
+    add_rules("commonlibsf.plugin", kPluginMeta)
+    add_common_plugin_config()
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_WORKBENCH=1")
+target_end()
+
 -- Clean Distribution Release build (`xmake release` or `xmake build "OSF Locomotion Release"`):
 --   Zero CSV telemetry capture, zero profiling instrumentation, dev hotkeys unbound by default,
 --   quiet production logs, clean release INI, no .pdb or .mmdb.json in the packaged payload.
