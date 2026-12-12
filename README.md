@@ -55,6 +55,9 @@ xmake release --deploy   # also deploy to MO2\mods\OSF Locomotion Release
 # Engine-free C++ unit tests
 xmake test
 
+# Automated movement regression run in a temporary Starfield profile (uses foreground input)
+pwsh tools/Test-Locomotion.ps1 -Interactive -Workbench
+
 # Offline performance profiling benchmark
 xmake bench --quick
 
@@ -64,6 +67,7 @@ python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 
 ## Documentation
 
+- [Movement workbench](docs/WORKBENCH.md) — simulated input, live checks and how to interpret the report
 - [docs/PLAN.md](docs/PLAN.md) — architecture, phase roadmap, and locked design decisions
 - [docs/LOCOMOTION_BUS_SPEC.md](docs/LOCOMOTION_BUS_SPEC.md) — Character Bus C-ABI v1.1 integration guide (`OSF Parkour`, aerial, camera, facial/rig plugins)
 - [AGENTS.md](AGENTS.md) — developer build, test, telemetry, and RE conventions
