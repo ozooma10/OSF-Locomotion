@@ -56,6 +56,8 @@ This includes the six standard markers and the following twelve. Allow about fiv
 
 The sprint comparison assumes the fixture's 6.35 m/s base sprint setting. It measures travel between consecutive controller samples following a single physics step, divided by that step's duration. The report uses 102% of target as a diagnostic threshold for reviewing the command and controller speed.
 
+To repeat only the sprint comparison on a fresh fixture, use `pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -SprintCurves`. It assigns the circles to markers 1–3. For both modes, mouse events follow elapsed time and the scorer requires a measured turn rate of 1.5 rad/s within 10%. Steps below half the sprint target trigger review for interruptions such as wall contact. To rescore a focused capture with the matching DLL and assets, pass `--sprint-curves` to `tools/workbench/analyze.py`.
+
 For the offline stress matrix alone, run `xmake test` and then `build/windows/x64/releasedbg/osf-locomotion-stress-test.exe`. The live stress runner archives these results in `stress.csv`. The 36 rows cover three presets, six nominal update rates and both normal and variable speed settings. The seeded inputs exercise gait changes, keyboard and analog movement, crouching, denied movement, uneven frame times and 50 ms hitches. Each row also includes fixed-rate straight sprints and sustained turns. The test checks finite movement, braking, lock enforcement, recovery and settling. The peak columns and `above_sprint` count report speed observations independently of those assertions.
 
 ## Results

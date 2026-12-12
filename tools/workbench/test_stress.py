@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from stress import sprint_circle, stress_checks
+from stress import curve_checks, sprint_circle, stress_checks
 
 
 def row(i, marker, keys='W'):
@@ -63,6 +63,14 @@ class StressTest(unittest.TestCase):
             rows.append(dict(row(len(rows), 18, ''), speed_scale=1, sprint=0))
         self.assertEqual(sprint_circle(rows, 2.25)[0], 'passed')
         self.assertEqual(sprint_circle(rows, 1)[0], 'blocked')
+        for r in rows:
+            r['marker'] = 3
+            r['cam_yaw'] *= -1
+        self.assertEqual(curve_checks(rows, 1)['Sprint circle 225%'][0], 'passed')
+        self.assertEqual(curve_checks(rows, 16)['Sprint circle 225%'][0], 'blocked')
+        # A full turn taking too long cannot validate the requested angular speed.
+        slow = [dict(r, time_s=r['time_s'] * 1.4) for r in rows]
+        self.assertEqual(sprint_circle(slow, 2.25)[0], 'blocked')
         rows[500]['ctrl_before_y'] += .04
         self.assertEqual(sprint_circle(rows, 2.25)[0], 'review')
         rows[-1]['speed_scale'] = 2.25

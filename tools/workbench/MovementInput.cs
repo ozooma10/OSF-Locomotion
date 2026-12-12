@@ -250,10 +250,14 @@ public sealed class MovementInput
 
     public void SprintCircle(bool backwards) => Owned(() => {
         Press(Shift); Press(backwards ? 'S' : 'W'); Wait(2200);
+        // Absolute deadlines keep OS sleep rounding from slowing the sweep.
+        // Turn toward negative X on both routes, away from the east wall.
+        var sweep = Stopwatch.StartNew();
         for (int i = 0; i < 195; ++i) {
             Ready();
-            Emit(new Input { dx = 17, mouseFlags = 1 });
-            Wait(22);
+            Emit(new Input { dx = backwards ? 17 : -17, mouseFlags = 1 });
+            int remaining = (int)Math.Round((i + 1) * 21.5 - sweep.Elapsed.TotalMilliseconds);
+            if (remaining > 0) Wait(remaining);
         }
     });
 

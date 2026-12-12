@@ -10,19 +10,22 @@
     -Workbench runs the input regression scenarios instead of the screenshot
     suite, using a private DLL with a simulated stick and a disposable save.
     -Stress includes the workbench and twelve additional movement scenarios.
+    -SprintCurves isolates the three sprint circles on a fresh fixture.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
     [switch]$Workbench,
     [switch]$Stress,
+    [switch]$SprintCurves,
     [switch]$SkipBuild,
     [switch]$KeepGame,
     [string]$HarnessRoot = 'C:\Modding\Starfield\OSF Test Harness'
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Stress) { $Workbench = $true }
+if ($Stress -and $SprintCurves) { throw 'Select either -Stress or -SprintCurves.' }
+if ($Stress -or $SprintCurves) { $Workbench = $true }
 if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
 }
@@ -307,7 +310,7 @@ try {
     Start-Sleep -Milliseconds 150
 
     if ($Workbench) {
-        Invoke-LocomotionWorkbench -Stress:$Stress
+        Invoke-LocomotionWorkbench -Stress:$Stress -SprintCurves:$SprintCurves
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks

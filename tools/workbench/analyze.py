@@ -271,7 +271,7 @@ def score(rows, names):
     return checks
 
 
-def analyze(path, dll, stress=False):
+def analyze(path, dll, stress=False, sprint_curves=False):
     perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
     build = perf['metadata']['build_id']
     guid, age = build.split('-')
@@ -285,8 +285,13 @@ def analyze(path, dll, stress=False):
     need(all(r['frame'] == i and (not i or r['time_s'] > rows[i-1]['time_s']) and
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')
-    checks = score(rows, names)
-    if stress or any(r['marker'] >= 7 for r in rows):
+    if sprint_curves:
+        from stress import curve_checks
+        checks = curve_checks(rows, 1)
+        checks['Step timing'] = uneven_steps(rows)
+    else:
+        checks = score(rows, names)
+    if not sprint_curves and (stress or any(r['marker'] >= 7 for r in rows)):
         from stress import stress_checks
         checks.update(stress_checks(rows))
     result = {'build_id':build, 'sha256':hashlib.sha256(data).hexdigest(), 'capture':path.name,
@@ -295,11 +300,15 @@ def analyze(path, dll, stress=False):
               '', '| Scenario | Result | Observation |', '|---|---|---|']
     for label,(outcome, detail) in checks.items():
         report.append(f'| {label} | {outcome} | {detail} |')
-    report.extend(['', 'Review flags identify position changes over 1 cm at lock onset or uneven steps despite steady commands. '
-                   'The F6-off comparison uses observed rest because it has no movement filter timestamps.',
-                   '', 'The private DLL substitutes a stick ramp at the plugin input boundary. Starfield still receives W. '
-                   'Controller hardware, drivers, visual quality and dialogue locks are outside this check.',
-                   '', f"Build ID \x60{build}\x60. SHA-256 \x60{result['sha256']}\x60.", '', f'[F7 capture]({path.name})'])
+    if sprint_curves:
+        report.extend(['', 'This focused run measures controller speed on three sprint circles. '
+                       'Review flags indicate overspeed, interruptions or uneven steps.'])
+    else:
+        report.extend(['', 'Review flags identify position changes over 1 cm at lock onset or uneven steps despite steady commands. '
+                       'The F6-off comparison uses observed rest because it has no movement filter timestamps.',
+                       '', 'The private DLL substitutes a stick ramp at the plugin input boundary. Starfield still receives W. '
+                       'Controller hardware, drivers, visual quality and dialogue locks are outside this check.'])
+    report.extend(['', f"Build ID \x60{build}\x60. SHA-256 \x60{result['sha256']}\x60.", '', f'[F7 capture]({path.name})'])
     path.with_name('workbench.json').write_text(json.dumps(result, indent=2))
     path.with_name('workbench.md').write_text('\n'.join(report)+'\n', encoding='utf-8')
     print('\n'.join(report))
@@ -311,10 +320,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('capture', type=Path)
     parser.add_argument('--dll', required=True, type=Path)
-    parser.add_argument('--stress', action='store_true', help='require the extended input markers')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--stress', action='store_true', help='require the extended input markers')
+    mode.add_argument('--sprint-curves', action='store_true', help='only the three sprint circles')
     args = parser.parse_args()
     try:
-        raise SystemExit(analyze(args.capture, args.dll, args.stress))
+        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves))
     except (Missing, OSError, ValueError, KeyError, TypeError, struct.error) as e:
         print(f'Cannot validate workbench evidence. {e}')
         raise SystemExit(2)

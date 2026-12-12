@@ -31,8 +31,11 @@ def sprint_circle(part, scale):
     straight = [speed(r) for r in held if 1.8 < r['time_s'] - start < 2.1]
     curve = [r for r in held if r['time_s'] - start > 2.2]
     arc = sum(remainder(b['cam_yaw'] - a['cam_yaw'], tau) for a,b in zip(curve, curve[1:]))
-    if not straight or arc < 5.5:
+    if not straight or abs(arc) < 5.5:
         return ['blocked', 'Incomplete straight approach or camera sweep']
+    rate = abs(arc) / (curve[-1]['time_s'] - curve[0]['time_s'])
+    if not 1.35 <= rate <= 1.65:
+        return ['blocked', f'Camera turned at {rate:.2f} rad/s, expected 1.50 +/- 10%']
     # A completed physics step becomes observable at the next Move. Use the
     # controller's travel over that step to avoid render-frame extrapolation.
     actual = [hypot(b['ctrl_before_x'] - a['ctrl_before_x'], b['ctrl_before_y'] - a['ctrl_before_y'])
@@ -44,11 +47,19 @@ def sprint_circle(part, scale):
         return ['blocked', f'Incomplete physics data or sprint approach (peak {max(straight):.2f} m/s)']
     over = sum(v > target * 1.02 for v in actual)
     peak = max(map(speed, curve))
-    result = 'review' if over or peak > target * 1.02 else 'passed'
-    if abs(part[-1]['speed_scale'] - 1) > .01 or max(r['speed_xy'] for r in part[-5:]) > .2:
+    low = sum(v < target * .5 for v in actual)
+    result = 'review' if over or low or peak > target * 1.02 else 'passed'
+    if (any(r.get('movement_locked') for r in part) or abs(part[-1]['speed_scale'] - 1) > .01 or
+            max(r['speed_xy'] for r in part[-5:]) > .2):
         result = 'failed'
-    return [result, f'Target {target:.2f}, straight {max(straight):.2f}, turn command {peak:.2f}, '
-            f'controller peak {max(actual):.2f} m/s, {over}/{len(actual)} steps above target by over 2%']
+    return [result, f'{rate:.2f} rad/s. Target {target:.2f}, straight {max(straight):.2f}, turn command {peak:.2f}, '
+            f'controller peak {max(actual):.2f} m/s, {over}/{len(actual)} steps above target by over 2%, '
+            f'{low} below half speed']
+
+
+def curve_checks(rows, first_marker):
+    return {f'Sprint circle {scale:.0%}': sprint_circle([r for r in rows if r['marker'] == m], scale)
+            for m, scale in enumerate((1, 1.5, 2.25), first_marker)}
 
 
 def stress_checks(rows):
@@ -150,8 +161,7 @@ def stress_checks(rows):
         else:
             checks[label] = ['passed', detail]
 
-    for m, scale in enumerate((1, 1.5, 2.25), 16):
-        checks[f'Sprint circle {scale:.0%}'] = sprint_circle([r for r in rows if r['marker'] == m], scale)
+    checks.update(curve_checks(rows, 16))
     extended = [r for r in rows if 7 <= r['marker'] <= 18]
     if extended:
         locks = [r for r in extended if r['movement_locked']]

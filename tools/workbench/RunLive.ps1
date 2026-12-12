@@ -1,6 +1,6 @@
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress)
+    param([switch]$Stress, [switch]$SprintCurves)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -19,8 +19,9 @@ function Invoke-LocomotionWorkbench {
     $scenarios = 'Reversals','Jump','Curves','Stick','Lock','LockOff'
     if ($Stress) {
         $scenarios += 'Opposites','Taps','Compass','Gaits','AirTurns','Flicks','Slalom','SlalomOff','ToggleMoving'
-        $scenarios += 'Sprint100','Sprint150','Sprint225'
     }
+    if ($SprintCurves) { $scenarios = @() }
+    if ($Stress -or $SprintCurves) { $scenarios += 'Sprint100','Sprint150','Sprint225' }
     foreach ($name in $scenarios) {
         $state = Get-GameState
         if (-not $state.foreground -or -not $state.loaded -or $state.snapshotStale) {
@@ -56,7 +57,9 @@ function Invoke-LocomotionWorkbench {
                 if ($bonus) { $null = Invoke-ConsoleCommand "player.modav speedmult $bonus" }
                 try {
                     Start-Sleep -Milliseconds 350
-                    $driver.SprintCircle($name -ne 'Sprint150')
+                    # A fresh fixture starts further south than the extended route.
+                    $backwards = if ($SprintCurves) { $name -eq 'Sprint150' } else { $name -ne 'Sprint150' }
+                    $driver.SprintCircle($backwards)
                     Start-Sleep -Milliseconds 1300
                 } finally {
                     if ($bonus) { $null = Invoke-ConsoleCommand "player.modav speedmult -$bonus" }
@@ -94,6 +97,7 @@ function Invoke-LocomotionWorkbench {
     $csvPath = Join-Path $script:Run.path ([IO.Path]::GetFileName($csv))
     $analysisArgs = @($csvPath, '--dll', $script:WorkbenchDll)
     if ($Stress) { $analysisArgs += '--stress' }
+    if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
     & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
     if ($LASTEXITCODE -eq 2) { throw '[blocked] Live workbench coverage incomplete. See workbench.md.' }
     if ($LASTEXITCODE -ne 0) { throw '[failed] Live workbench did not pass. See workbench.md.' }
