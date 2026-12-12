@@ -20,6 +20,38 @@
 
 namespace OSF::Locomotion::RigMath
 {
+	// Models may reuse the same address while the skeleton or its buffers are rebuilt.
+	struct RigIdentity
+	{
+		const void* model;
+		const void* rig;
+		const void* localData;
+		const void* nodesData;
+		std::uint32_t boneCount;
+		std::uint32_t nodeCount;
+
+		bool operator==(const RigIdentity&) const = default;
+	};
+
+	struct FailedRigBinding
+	{
+		RigIdentity identity{};
+		std::uint32_t skipCount = 0;
+
+		void Remember(RigIdentity a_key) noexcept
+		{
+			identity = a_key;
+			skipCount = 30;  // Bound the delay even when nodes are filled in place.
+		}
+
+		bool ShouldSkip(const RigIdentity& a_key) noexcept
+		{
+			if (!skipCount || identity != a_key) return false;
+			--skipCount;
+			return true;
+		}
+	};
+
 	struct Vec3
 	{
 		float x = 0.0f;

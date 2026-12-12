@@ -43,6 +43,30 @@ namespace
 		};
 	}
 
+	void TestFailedRigRetry()
+	{
+		int model{}, rig{}, locals{}, nodes{}, rebuilt{};
+		const RigIdentity key{ &model, &rig, &locals, &nodes, 75, 82 };
+		FailedRigBinding failure{};
+		Check(!failure.ShouldSkip(key), "Initial rig can bind");
+		failure.Remember(key);
+		Check(failure.ShouldSkip(key), "Failed rig avoids repeated full scans");
+		auto next = key;
+		next.rig = &rebuilt;
+		Check(!failure.ShouldSkip(next), "New rig on same model and bone count retries immediately");
+		next = key;
+		next.nodesData = &rebuilt;
+		Check(!failure.ShouldSkip(next), "Replacement nodes retry immediately");
+		next = key;
+		++next.nodeCount;
+		Check(!failure.ShouldSkip(next), "Appended missing node retries immediately");
+		for (int i = 1; i < 30; ++i) Check(failure.ShouldSkip(key), "Bounded retry interval");
+		Check(!failure.ShouldSkip(key), "In-place completion gets a fresh validation");
+		failure.Remember(key);
+		failure = {};
+		Check(!failure.ShouldSkip(key), "Reset cancels the backoff");
+	}
+
 	void TestRowVectorRoundTrip()
 	{
 		const float halfPi = std::numbers::pi_v<float> * 0.5f;
@@ -148,6 +172,7 @@ namespace
 
 int main()
 {
+	TestFailedRigRetry();
 	TestRowVectorRoundTrip();
 	TestComposeAssociativityAndBoneWalk();
 	TestFootSlipTracker();

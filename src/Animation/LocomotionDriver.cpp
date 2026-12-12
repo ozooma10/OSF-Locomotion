@@ -197,6 +197,14 @@ namespace OSF::Locomotion::Animation
 			std::vector<std::uint16_t>   lowerAndWaistOzzIndices;
 			std::vector<std::uint16_t>   upperOnlyOzzIndices;
 
+			// Shadow passes can supply a different local buffer on the same skeleton.
+			[[nodiscard]] bool MatchesSkeleton(const RE::BGSModelNode* a_model) const noexcept
+			{
+				return modelNode == a_model && rig == a_model->rig && nodesData == a_model->nodes.data() &&
+				       rigBoneCount == a_model->rigBoneCount && hipsNodeIndex < a_model->nodes.size() &&
+				       a_model->nodes[hipsNodeIndex].rigIndex == hipsRig;
+			}
+
 			void Invalidate() noexcept
 			{
 				modelNode = nullptr;
@@ -356,8 +364,7 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t           airborneLogCount = 0;
 		std::uint32_t           rebindLogCount = 0;
 #endif
-		const RE::BGSModelNode* failedRigModel = nullptr;
-		std::uint32_t           failedRigBoneCount = 0;
+		RigMath::FailedRigBinding failedRig{};
 		bool                    rigIncompatible = false;
 		bool                    warnedIncompatibleRig = false;
 		Movement::InteractionYieldGuard         interactionGuard;
@@ -479,28 +486,22 @@ namespace OSF::Locomotion::Animation
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverEnsureBound);
 			if (!a_model || !a_model->rig || !a_model->rig->local || !a_model->rig->local->data) {
 				binding.Invalidate();
-				return false;
-			}
-			if (failedRigModel == a_model && failedRigBoneCount == a_model->rigBoneCount &&
-			    (warnedIncompatibleRig || !a_allowIncompatibleNotice)) {
-				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u) {
-					rigIncompatible = true;
-				}
+				failedRig = {};
 				return false;
 			}
 			const auto* rig = a_model->rig;
 			const void* localData = rig->local->data;
 			const void* nodesData = a_model->nodes.data();
 			const std::uint32_t nodeCount = a_model->nodes.size();
-			const bool hipsSlotValid = (binding.hipsNodeIndex < nodeCount) &&
-			                           (a_model->nodes[binding.hipsNodeIndex].rigIndex == binding.hipsRig);
-			const bool sameRigBuffers =
-				binding.modelNode == a_model &&
-				binding.rig == rig &&
-				binding.localData == localData &&
-				binding.nodesData == nodesData &&
-				binding.rigBoneCount == a_model->rigBoneCount &&
-				hipsSlotValid;
+			const RigMath::RigIdentity identity{ a_model, rig, localData, nodesData, a_model->rigBoneCount, nodeCount };
+			if ((warnedIncompatibleRig || !a_allowIncompatibleNotice || a_model->rigBoneCount < 20u) &&
+			    failedRig.ShouldSkip(identity)) {
+				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u) {
+					rigIncompatible = true;
+				}
+				return false;
+			}
+			const bool sameRigBuffers = binding.MatchesSkeleton(a_model) && binding.localData == localData;
 			if (sameRigBuffers && binding.nodeCount == nodeCount) {
 				return !binding.bones.empty();
 			}
@@ -519,8 +520,16 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			const RE::BGSModelNode* prevModelNode = binding.modelNode;
+			if (binding.modelNode != a_model || binding.rig != rig || binding.rigBoneCount != a_model->rigBoneCount) {
+				heightScaleComputed = false;
+				hasPrevLiveFk = false;
+				hasPoseHistory = false;
+				hasExternalHandbackPose = false;
+				hasExternalHandbackFeet = false;
+				externalHandbackSec = -1.0;
+			}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
+			const RE::BGSModelNode* prevModelNode = binding.modelNode;
 			const std::uint16_t prevHipsRig = binding.hipsRig;
 			const std::size_t prevBoneCount = binding.bones.size();
 #endif
@@ -635,8 +644,7 @@ namespace OSF::Locomotion::Animation
 				addMiss("R_Calf", hasRCalf);
 				addMiss("R_Foot", binding.rFootRig != UINT16_MAX);
 				binding.Invalidate();
-				failedRigModel = a_model;
-				failedRigBoneCount = a_model->rigBoneCount;
+				failedRig.Remember(identity);
 				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u) {
 					rigIncompatible = true;
 					if (!warnedIncompatibleRig) {
@@ -648,8 +656,7 @@ namespace OSF::Locomotion::Animation
 				}
 				return false;
 			}
-			failedRigModel = nullptr;
-			failedRigBoneCount = 0;
+			failedRig = {};
 			rigIncompatible = false;
 
 			if (!loggedInitialBind) {
@@ -680,9 +687,6 @@ namespace OSF::Locomotion::Animation
 				REX::INFO("[Locomotion] Rebound player rig #{} ({} driven bones, nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
 					rebindLogCount, binding.bones.size(), binding.nodeCount, binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
 #endif
-			}
-			if (prevModelNode != a_model || !heightScaleComputed) {
-				heightScaleComputed = false;
 			}
 			return !binding.bones.empty();
 		}
@@ -3772,8 +3776,7 @@ namespace OSF::Locomotion::Animation
 		_impl->hasPrevLiveFk = false;
 		_impl->hasPoseHistory = false;
 		_impl->wasActiveLastFrame = false;
-		_impl->failedRigModel = nullptr;
-		_impl->failedRigBoneCount = 0;
+		_impl->failedRig = {};
 		_impl->rigIncompatible = false;
 		_impl->interactionGuard.Reset();
 		_impl->curInteractYield = {};
