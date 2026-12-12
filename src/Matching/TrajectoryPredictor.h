@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace OSF::Locomotion::Matching
 {
@@ -116,6 +117,7 @@ namespace OSF::Locomotion::Matching
 			float yawSmoothHalfLifeSec = 0.0f;
 			float accelSmoothHalfLifeSec = 0.0f;
 			float inputDirHalfLifeSec = 0.0f;
+			std::optional<Movement::SmoothMover::Steering> jogCurve;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
 			float idleInputExitThresh = Movement::kMoveInputDeadzone; // Matches SmoothMover/GaitSpeedResolver (0.08f) so analog sticks never slide in Stop
@@ -150,6 +152,7 @@ namespace OSF::Locomotion::Matching
 				m.yawGain = yawGain;
 				m.aimDesiredBias = aimDesiredBias;
 				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
+				m.jogCurve = jogCurve;
 				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
 				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
 				return m;
@@ -617,6 +620,7 @@ namespace OSF::Locomotion::Matching
 				rolloutMoverState.smoothedAccelX = _fallbackAccelX;
 				rolloutMoverState.smoothedAccelY = _fallbackAccelY;
 				rolloutMoverState.hasSmoothedDir = _hasFallbackSmoothedDir;
+				rolloutMoverState.previousDesiredYaw = desiredWorldYaw;
 				rolloutMoverState.smoothedDirYaw = _fallbackSmoothedDirYaw;
 				rolloutMoverState.turnSign = _lastTurnSign;
 				rolloutMoverState.activeTurnSign = extTurnSign;

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace OSF::Locomotion::Movement
 {
@@ -46,6 +47,14 @@ namespace OSF::Locomotion::Movement
 	class SmoothMover
 	{
 	public:
+		struct Steering
+		{
+			float lateralFrictionRate;
+			float maxLateralDecelMps2;
+			float yawGain;
+			float yawSmoothHalfLifeSec;
+		};
+
 		struct Config
 		{
 			// Calibrated to UE 5.8 GASP M_Relaxed_* clips (1.65 / 3.75 / 5.85 m/s -> 1.03..1.21x playRate, 1.00x stride).
@@ -91,6 +100,7 @@ namespace OSF::Locomotion::Movement
 			float yawSmoothHalfLifeSec = 0.0f;    // 0 = crisp responsive; ~0.048s = smooth UE5 C1 angular inertia
 			float accelSmoothHalfLifeSec = 0.0f;  // 0 = instant accel; ~0.032s = UE5 Mover C2 S-curve jerk-limited accel
 			float inputDirHalfLifeSec = 0.0f;     // 0 = instant WASD steps; ~0.022s = analog-like keyboard turn slew
+			std::optional<Steering> jogCurve;
 		};
 
 		struct StepOutput
@@ -114,6 +124,8 @@ namespace OSF::Locomotion::Movement
 			float smoothedAccelX = 0.0f;
 			float smoothedAccelY = 0.0f;
 			bool  hasSmoothedDir = false;
+			bool  jogCurveActive = false;
+			float previousDesiredYaw = 0.0f;
 			float smoothedDirYaw = 0.0f;
 			float turnSign = -1.0f;
 			float activeTurnSign = 0.0f;
@@ -133,6 +145,8 @@ namespace OSF::Locomotion::Movement
 			float dirAlpha = 1.0f;
 			float latExpNormal = 0.0f;
 			float latExpSprint = 0.0f;
+			float latExpCurve = 0.0f;
+			float yawAlphaCurve = 1.0f;
 			float accExp = 0.0f;
 			float accSmoothAlpha = 1.0f;
 			float yawSmoothAlpha = 1.0f;
@@ -150,6 +164,12 @@ namespace OSF::Locomotion::Movement
 					: 1.0f;
 				f.latExpNormal = 1.0f - std::exp(-a_cfg.lateralFrictionRate * f.dt);
 				f.latExpSprint = 1.0f - std::exp(-a_cfg.sprintLateralFrictionRate * f.dt);
+				if (const auto& curve = a_cfg.jogCurve) {
+					f.latExpCurve = 1.0f - std::exp(-curve->lateralFrictionRate * f.dt);
+					if (curve->yawSmoothHalfLifeSec > 1e-4f) {
+						f.yawAlphaCurve = Math::ExpAlpha(f.dt, curve->yawSmoothHalfLifeSec, 1e-4f);
+					}
+				}
 				f.accExp = 1.0f - std::exp(-a_cfg.accelRate * f.dt);
 				f.accSmoothAlpha = (a_cfg.accelSmoothHalfLifeSec > 1e-4f)
 					? Math::ExpAlpha(f.dt, a_cfg.accelSmoothHalfLifeSec, 1e-4f)
@@ -169,6 +189,8 @@ namespace OSF::Locomotion::Movement
 				.smoothedAccelX = _smoothedAccelX,
 				.smoothedAccelY = _smoothedAccelY,
 				.hasSmoothedDir = _hasSmoothedDir,
+				.jogCurveActive = _jogCurveActive,
+				.previousDesiredYaw = _previousDesiredYaw,
 				.smoothedDirYaw = _smoothedDirYaw,
 				.turnSign = _turnSign,
 				.activeTurnSign = _activeTurnSign,
@@ -193,6 +215,8 @@ namespace OSF::Locomotion::Movement
 			_smoothedAccelX = std::isfinite(a_state.smoothedAccelX) ? a_state.smoothedAccelX : 0.0f;
 			_smoothedAccelY = std::isfinite(a_state.smoothedAccelY) ? a_state.smoothedAccelY : 0.0f;
 			_hasSmoothedDir = a_state.hasSmoothedDir;
+			_jogCurveActive = a_state.jogCurveActive;
+			_previousDesiredYaw = std::isfinite(a_state.previousDesiredYaw) ? a_state.previousDesiredYaw : 0.0f;
 			_smoothedDirYaw = std::isfinite(a_state.smoothedDirYaw) ? a_state.smoothedDirYaw : 0.0f;
 			_turnSign = (a_state.turnSign >= 0.0f) ? 1.0f : -1.0f;
 			_activeTurnSign = std::isfinite(a_state.activeTurnSign) ? a_state.activeTurnSign : 0.0f;
@@ -212,6 +236,7 @@ namespace OSF::Locomotion::Movement
 			_smoothedAccelX = 0.0f;
 			_smoothedAccelY = 0.0f;
 			_hasSmoothedDir = false;
+			_jogCurveActive = false;
 			_smoothedDirYaw = 0.0f;
 			_turnSign = -1.0f;
 			_activeTurnSign = 0.0f;
@@ -237,6 +262,7 @@ namespace OSF::Locomotion::Movement
 			_smoothedAccelX = 0.0f;
 			_smoothedAccelY = 0.0f;
 			_hasSmoothedDir = false;
+			_jogCurveActive = false;
 			_prevCapX = a_capX;
 			_prevCapY = a_capY;
 			_hasPrevCap = true;
@@ -259,6 +285,7 @@ namespace OSF::Locomotion::Movement
 				_smoothedAccelX = 0.0f;
 				_smoothedAccelY = 0.0f;
 				_hasSmoothedDir = false;
+				_jogCurveActive = false;
 				_emaProjRatio = 1.0f;
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
@@ -400,6 +427,7 @@ namespace OSF::Locomotion::Movement
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
 				_hasSmoothedDir = false;
+				_jogCurveActive = false;
 				const float prevVx = _vx;
 				const float prevVy = _vy;
 				if (speedBefore > a_cfg.stopSnapSpeedMps) {
@@ -452,9 +480,29 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Desired world direction & target gait speed.
-			// Optional subtle keyboard WASD slew (Smooth preset only, ~22ms) softens binary 45/90-deg key jumps
+			// Optional subtle keyboard WASD slew softens binary 45/90-deg key jumps
 			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap!
 			const float rawDesiredYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			// Only carry momentum on successive medium-sized steps in the same
+			// direction. A first press, continuous camera input and sharp cuts keep
+			// their original response. Measure before input smoothing so a 90-degree
+			// command cannot look like a 45-degree step on the following frame.
+			if (a_cfg.jogCurve && _hasSmoothedDir && !a_sprintHeld && !a_walkMode && !a_crouchMode &&
+			    speedBefore >= 2.3f && !_inReversalPivot && a_rm.mode == RootMotionMode::kNone) {
+				const float step = WrapPi(rawDesiredYaw - _previousDesiredYaw);
+				if (std::abs(step) > 0.001f) {
+					const float turnRate = step > 0.0f ? _prevYawVel : -_prevYawVel;
+					_jogCurveActive = std::abs(step) >= kPi / 6 && std::abs(step) <= kPi / 3 && turnRate > 0.25f;
+				}
+				if (_jogCurveActive) {
+					// Return to normal steering once aligned or falling over 65 degrees behind.
+					const float error = std::abs(WrapPi(rawDesiredYaw - a_actorHeadingRad));
+					_jogCurveActive = error > 0.035f && error < 1.13f;
+				}
+			} else {
+				_jogCurveActive = false;
+			}
+			_previousDesiredYaw = rawDesiredYaw;
 			float desiredWorldYaw = rawDesiredYaw;
 			if (a_cfg.inputDirHalfLifeSec > 1e-4f && speedBefore > 1.0f && !_inReversalPivot && _hasSmoothedDir) {
 				const float dYaw = WrapPi(rawDesiredYaw - _smoothedDirYaw);
@@ -538,19 +586,21 @@ namespace OSF::Locomotion::Movement
 				std::isfinite(a_rm.speedMps) &&
 				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && std::abs(headingErr) < 0.85f));
 
+			const Steering* curve = _jogCurveActive && !_inReversalPivot ? &*a_cfg.jogCurve : nullptr;
+
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
 			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
 			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion!
 			//    - During pre-apex root-motion-coupled Turn_180 or standing-land absorption, firm traction plants cleanly.
 			if (vLatMag > 1e-4f) {
 				const bool useSprintLat = a_sprintHeld && !a_crouchMode && !a_walkMode && !_inReversalPivot;
-				const float baseLatRate = useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate;
-				const float baseLatMax = useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2;
+				const float baseLatRate = curve ? curve->lateralFrictionRate : (useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate);
+				const float baseLatMax = curve ? curve->maxLateralDecelMps2 : (useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2);
 				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !a_rm.postApex) ? 11.5f : baseLatRate);
 				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !a_rm.postApex) ? 20.0f : baseLatMax);
 				const bool usePreLat = usePreExp && !landHoldActive && !(rmTurnCoupled && !a_rm.postApex);
 				const float latExp = usePreLat
-					? (useSprintLat ? a_preExp->latExpSprint : a_preExp->latExpNormal)
+					? (curve ? a_preExp->latExpCurve : (useSprintLat ? a_preExp->latExpSprint : a_preExp->latExpNormal))
 					: (1.0f - std::exp(-latRate * dt));
 				const float expDrop = vLatMag * latExp;
 				const float maxDrop = latMaxDecel * dt;
@@ -776,15 +826,17 @@ namespace OSF::Locomotion::Movement
 				}
 				rawYawVel = std::clamp(rmYaw, -capRate, capRate);
 			} else {
-				rawYawVel = std::clamp(aimErr * a_cfg.yawGain, -maxTurnRate, maxTurnRate);
+				const float yawGain = curve ? curve->yawGain : a_cfg.yawGain;
+				rawYawVel = std::clamp(aimErr * yawGain, -maxTurnRate, maxTurnRate);
 			}
 
-			if (!useRmYaw && a_cfg.yawSmoothHalfLifeSec > 1e-4f) {
+			const float yawHalfLife = curve ? curve->yawSmoothHalfLifeSec : a_cfg.yawSmoothHalfLifeSec;
+			if (!useRmYaw && yawHalfLife > 1e-4f) {
 				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
 				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots!
 				const float yawAlpha = usePreExp
-					? a_preExp->yawSmoothAlpha
-					: Math::ExpAlpha(dt, a_cfg.yawSmoothHalfLifeSec, 1e-4f);
+					? (curve ? a_preExp->yawAlphaCurve : a_preExp->yawSmoothAlpha)
+					: Math::ExpAlpha(dt, yawHalfLife, 1e-4f);
 				_smoothedYawVel += (rawYawVel - _smoothedYawVel) * yawAlpha;
 				if (absAimErr < 0.20f) {
 					const float maxArrive = absAimErr / std::max(dt, 0.016f);
@@ -852,6 +904,7 @@ namespace OSF::Locomotion::Movement
 			const float speedBefore = FastHypot2D(_vx, _vy);
 
 			_inReversalPivot = false;
+			_jogCurveActive = false;
 			_reversalPivotElapsed = 0.0f;
 			_prevYawVel = 0.0f;
 			_smoothedYawVel = 0.0f;
@@ -1001,6 +1054,8 @@ namespace OSF::Locomotion::Movement
 		float _smoothedAccelX = 0.0f;
 		float _smoothedAccelY = 0.0f;
 		bool  _hasSmoothedDir = false;
+		bool  _jogCurveActive = false;
+		float _previousDesiredYaw = 0.0f;
 		float _smoothedDirYaw = 0.0f;
 		float _turnSign = -1.0f;
 		float _activeTurnSign = 0.0f;

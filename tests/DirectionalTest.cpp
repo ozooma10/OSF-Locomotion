@@ -766,6 +766,8 @@ namespace
 			      std::abs(snap.mover.accelRate - 7.2f) < 1e-4f &&
 			      std::abs(snap.blendScale - 0.85f) < 1e-4f &&
 			      std::abs(snap.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f &&
+			      snap.mover.jogCurve && Near(snap.mover.jogCurve->yawSmoothHalfLifeSec, 0.030f) &&
+			      snap.trajectory.jogCurve && Near(snap.trajectory.jogCurve->lateralFrictionRate, 11.5f) &&
 			      std::abs(snap.leanAndLook.leanHalfLifeSec - 0.110f) < 1e-4f &&
 			      std::abs(snap.bodyDynamics.slopePostureScale - 0.60f) < 1e-4f &&
 			      std::abs(snap.pelvisDynamicsScale - 1.40f) < 1e-4f,
@@ -859,6 +861,68 @@ namespace
 			}
 			std::printf("  SmoothMover low-speed sprint circle slip guard: maxSlip=%.1f deg (was 144 deg)\n", maxSlipDeg);
 			Check(maxSlipDeg < 90.0f, "Low-speed sprint circling keeps velocity aligned within < 90 deg of facing");
+		}
+	}
+
+	void TestResponsiveJogSteering()
+	{
+		using namespace OSF::Locomotion::Config;
+		const auto profile = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto cfg = profile.mover;
+		const auto predicted = profile.trajectory.ToMoverConfig();
+		auto original = cfg;
+		original.jogCurve.reset();
+		Check(!FeelProfile::MakePreset(FeelPreset::kSnappy).mover.jogCurve &&
+		      !FeelProfile::MakePreset(FeelPreset::kSmooth).mover.jogCurve,
+			"Only Responsive switches steering on jogging curves");
+
+		constexpr float dt = 1.0f / 120.0f;
+		const auto factors = SmoothMover::StepExpFactors::Make(dt, predicted);
+		for (const float sign : { -1.0f, 1.0f }) {
+			SmoothMover mover;
+			float heading = 0.0f;
+			float minRate = 1000.0f, maxRate = 0.0f;
+			bool predictionMatches = true;
+			// Repeated 45-degree key changes at the live compass cadence.
+			for (int i = -180; i < 8 * 52; ++i) {
+				const float dir = i < 0 ? 0.0f : sign * (i / 52 + 1) * kPi / 4.0f;
+				const float x = std::sin(dir), y = std::cos(dir);
+				SmoothMover rollout;
+				rollout.RestorePredictionState(mover.VelX(), mover.VelY(), mover.CapturePredictionState());
+				const auto future = rollout.StepPrecomputed(x, y, false, false, 0, heading, dt, &factors, predicted);
+				const auto step = mover.Step(x, y, false, false, 0, heading, dt, cfg);
+				predictionMatches &= Near(step.velX, future.velX, 1e-5f) && Near(step.velY, future.velY, 1e-5f) &&
+				                     Near(step.yawVelRadS, future.yawVelRadS, 1e-5f);
+				heading = WrapPi(heading + step.yawVelRadS * dt);
+				if (i >= 3 * 52) {
+					const float rate = sign * step.yawVelRadS * 180.0f / kPi;
+					minRate = std::min(minRate, rate);
+					maxRate = std::max(maxRate, rate);
+				}
+			}
+			Check(minRate > 60.0f && maxRate < 135.0f && maxRate - minRate < 70.0f && std::abs(heading) < 0.20f,
+				"Responsive carries rotation through 45-degree turns without falling behind the circle");
+			Check(predictionMatches, "Predicted jog steering follows the live mover across heading wrap");
+		}
+
+		// Compare a straight launch, stop, isolated diagonal and sharp cuts with the original.
+		for (float dir : { 0.0f, kPi / 4, kPi / 2, kPi }) {
+			SmoothMover mover, reference;
+			float heading = 0.0f;
+			bool matches = true;
+			for (int i = -180; i < 120; ++i) {
+				const float x = i < 0 ? 0.0f : std::sin(dir);
+				const float y = i < 0 ? 1.0f : (dir == 0.0f ? 0.0f : std::cos(dir));
+				const auto step = mover.Step(x, y, false, false, 0, heading, dt, cfg);
+				const auto base = reference.Step(x, y, false, false, 0, heading, dt, original);
+				matches &= Near(step.velX, base.velX) && Near(step.velY, base.velY) &&
+				           Near(step.yawVelRadS, base.yawVelRadS) && step.inReversalPivot == base.inReversalPivot;
+				heading = WrapPi(heading + step.yawVelRadS * dt);
+				if (i >= 0 && dir != 0.0f && std::abs(WrapPi(dir - heading)) < 5.0f * kPi / 180.0f) {
+					break;
+				}
+			}
+			Check(matches, "Responsive preserves launches, stops and standalone turns to within five degrees of arrival");
 		}
 	}
 
@@ -1918,6 +1982,7 @@ int main()
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
+	TestResponsiveJogSteering();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();

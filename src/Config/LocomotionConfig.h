@@ -99,6 +99,7 @@ namespace OSF::Locomotion::Config
 			trajectory.yawGain = mover.yawGain;
 			trajectory.aimDesiredBias = mover.aimDesiredBias;
 			trajectory.yawSmoothHalfLifeSec = mover.yawSmoothHalfLifeSec;
+			trajectory.jogCurve = mover.jogCurve;
 			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
 			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
 		}
@@ -120,6 +121,12 @@ namespace OSF::Locomotion::Config
 		{
 			FeelProfile p{};
 			p.preset = a_preset;
+			constexpr Movement::SmoothMover::Steering weightedSteering{
+				.lateralFrictionRate = 5.8f,
+				.maxLateralDecelMps2 = 12.0f,
+				.yawGain = 6.0f,
+				.yawSmoothHalfLifeSec = 0.048f,
+			};
 			if (a_preset == FeelPreset::kSnappy) {
 				// Immediate, crisp action-RPG feel: ~0.29 m jog stops (~0.18 s), 0 ms start tap debounce,
 				// high 2.6G lateral traction, input-led facing, 1.25x foot-locked 180° pivots, and tight rig tracking.
@@ -171,9 +178,10 @@ namespace OSF::Locomotion::Config
 				return p;
 			}
 			if (a_preset == FeelPreset::kResponsive) {
-				// Crisp, fluid Starfield responsiveness with ~0.59 m jog stops (~0.35 s, 45 ms debounce)
-				// and light C1/C2 yaw/accel/input smoothing so WASD presses & diagonals feel silky rather than step-jerky.
+				// Carry momentum around jogging curves. Keep the fast steering and
+				// longitudinal response for launches, hard direction changes and stops.
 				p.mover = {};
+				p.mover.jogCurve = weightedSteering;
 				p.mover.stopDragRate = 2.65f;
 				p.mover.stopLinearDecelMps2 = 7.1f;
 				p.mover.stopMinDecelMps2 = 7.1f;
@@ -198,8 +206,8 @@ namespace OSF::Locomotion::Config
 			p.mover.sprintAccelMps2 = 3.6f;            // UE 5.8 SprintAcceleration top-end ramp (Run -> Sprint)
 			p.mover.maxExitAccelMps2 = 9.0f;
 			p.mover.gaitChangeDecelMps2 = 3.2f;        // UE 5.8 GaitChangeDeceleration = 300 cm/s^2
-			p.mover.lateralFrictionRate = 5.8f;        // Walk/Run carving
-			p.mover.maxLateralDecelMps2 = 12.0f;
+			p.mover.lateralFrictionRate = weightedSteering.lateralFrictionRate;
+			p.mover.maxLateralDecelMps2 = weightedSteering.maxLateralDecelMps2;
 			p.mover.sprintLateralFrictionRate = 4.0f;  // UE 5.8 SprintTurnStrength = 4.0 (wider athletic sprint arcs)
 			p.mover.sprintMaxLateralDecelMps2 = 9.5f;
 			p.mover.stopDragRate = 1.9f;               // Full UE 5.8 M_Relaxed_Run_Stop_F (~0.49 s / ~0.92 m)
@@ -209,8 +217,8 @@ namespace OSF::Locomotion::Config
 			p.mover.jogTurnRateRadS = 4.5f;            // ~258 deg/s UE5 curve rate
 			p.mover.sprintTurnRateRadS = 3.9f;         // ~223 deg/s athletic sweeping sprint arcs
 			p.mover.startTurnRateRadS = 5.6f;          // ~320 deg/s fluid launch turn
-			p.mover.yawGain = 6.0f;
-			p.mover.yawSmoothHalfLifeSec = 0.048f;     // ~50 ms C1 angular inertia (eliminates WASD step jerk!)
+			p.mover.yawGain = weightedSteering.yawGain;
+			p.mover.yawSmoothHalfLifeSec = weightedSteering.yawSmoothHalfLifeSec;
 			p.mover.accelSmoothHalfLifeSec = 0.032f;   // ~32 ms C2 S-curve linear accel ramp (weighted Mover 2.0 feel!)
 			p.mover.inputDirHalfLifeSec = 0.022f;      // ~22 ms analog-like keyboard turn slew (0ms on starts/180s)
 
@@ -314,6 +322,10 @@ namespace OSF::Locomotion::Config
 			if (jogTurnRateRadS)      a_prof.mover.jogTurnRateRadS = *jogTurnRateRadS;
 			if (sprintTurnRateRadS)   a_prof.mover.sprintTurnRateRadS = *sprintTurnRateRadS;
 			if (lateralFrictionRate)  a_prof.mover.lateralFrictionRate = *lateralFrictionRate;
+			if (auto& curve = a_prof.mover.jogCurve) {
+				if (yawSmoothHalfLifeSec) curve->yawSmoothHalfLifeSec = *yawSmoothHalfLifeSec;
+				if (lateralFrictionRate) curve->lateralFrictionRate = *lateralFrictionRate;
+			}
 			if (accelRate)            a_prof.mover.accelRate = *accelRate;
 			if (blendScale)           a_prof.blendScale = *blendScale;
 			if (armCarriageDeg)       a_prof.armCarriageDeg = *armCarriageDeg;
