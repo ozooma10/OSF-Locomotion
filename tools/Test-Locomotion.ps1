@@ -12,6 +12,7 @@
 [CmdletBinding()]
 param(
     [switch]$Interactive,
+    [switch]$Workbench,
     [switch]$SkipBuild,
     [switch]$KeepGame,
     [string]$HarnessRoot = 'C:\Modding\Starfield\OSF Test Harness'
@@ -25,12 +26,19 @@ if (-not $Interactive) {
 $ProjectRoot = Split-Path $PSScriptRoot -Parent
 $HarnessRoot = [IO.Path]::GetFullPath($HarnessRoot)
 $PayloadSource = 'C:\Modding\Starfield\MO2\mods\OSF Locomotion'
+$scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionPhase3' }
+if ($Workbench) {
+    if ($KeepGame) { throw '[blocked] Workbench gameplay must be disposable.' }
+    $workbenchSource = Join-Path $ProjectRoot 'build\workbench\bin\OSF Locomotion.dll'
+    Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
+    . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
+}
 
 if (-not $SkipBuild) {
     Write-Host '[LocomotionTest] Building and unit-testing OSF Locomotion...'
     Push-Location $ProjectRoot
     try {
-        & xmake
+        if ($Workbench) { & xmake build 'OSF Locomotion Workbench' } else { & xmake }
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake build failed (exit $LASTEXITCODE)" }
         & xmake test
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake test failed (exit $LASTEXITCODE)" }
@@ -55,6 +63,12 @@ foreach ($required in @(
 . (Join-Path $HarnessRoot 'scripts\Environment.ps1')
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
 
+if ($Workbench) {
+    $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
+    if (-not (Test-Path -LiteralPath $workbenchSource -PathType Leaf)) {
+        throw '[blocked] Build the isolated workbench target before using -SkipBuild.'
+    }
+}
 $script:AllowInteractive = $true
 $script:Config.TestProfile = 'OSF Locomotion Testing'
 $script:ProfileRoot = Join-Path $script:Config.MO2 ('profiles\' + $script:Config.TestProfile)
@@ -135,7 +149,8 @@ try {
         throw '[blocked] Starfield is already running. Close it before running automated tests.'
     }
 
-    $null = Start-RunArtifacts 'LocomotionPhase3'
+    $null = Start-RunArtifacts $scenarioName
+    Write-Host "[LocomotionTest] Artifacts $($script:Run.path)"
     $script:SaveRoot = Assert-ChildPath (Join-Path $script:GameDocuments $script:SavePrefix) (Join-Path $script:GameDocuments ($script:SavePrefix + '\' + $script:Run.id))
     $script:Run.saveDirectory = $script:SaveRoot
 
@@ -161,7 +176,7 @@ try {
     }
     Write-JsonFile (Join-Path $script:ProfileRoot '.osf-test-harness.json') @{
         harnessRoot = $script:HarnessRoot
-        scenario = 'LocomotionPhase3'
+        scenario = $scenarioName
         sourceProfile = $script:Config.SourceProfile
         createdAt = [DateTimeOffset]::UtcNow.ToString('o')
     }
@@ -175,6 +190,14 @@ try {
 
     # Stage OSF Locomotion payload, OSFTestHarness.dll, and Auto Load.
     Copy-Tree $PayloadSource (Join-Path $script:ModRoot $script:PayloadModName)
+    if ($Workbench) {
+        $target = Join-Path $script:ModRoot ($script:PayloadModName + '\SFSE\Plugins')
+        $script:WorkbenchDll = Join-Path $target 'OSF Locomotion.dll'
+        Copy-Item -LiteralPath $workbenchSource, ([IO.Path]::ChangeExtension($workbenchSource,'pdb')) -Destination $target -Force
+        Copy-Item -LiteralPath (Join-Path $ProjectRoot 'assets\dev\OSF Locomotion.ini') -Destination $target -Force
+        $script:Run.workbenchSha256 = (Get-FileHash -LiteralPath $script:WorkbenchDll).Hash
+        Assert-Test ($script:Run.workbenchSha256 -eq (Get-FileHash -LiteralPath $workbenchSource).Hash) 'Private workbench DLL hash matches build'
+    }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
     foreach ($f in @('OSFTestHarness.dll', 'OSFTestHarness.pdb')) {
@@ -193,6 +216,8 @@ try {
     $disableNames = @(
         'Stride - Dynamic Movement and Camera',
         'OSF Locomotion',
+        'OSF Locomotion Release',
+        'OSF Locomotion Profiling',
         'OSF RE',
         'Auto Load',
         'OSF Test Harness',
@@ -254,6 +279,11 @@ try {
     $null = Invoke-Input 'focus'
     Start-Sleep -Milliseconds 150
 
+    if ($Workbench) {
+        Invoke-LocomotionWorkbench
+        $outcome = 'passed'
+        $message = 'Live input assertions passed. See workbench.md for coverage.'
+    } else {
     # --- Visual Side-by-Side Screenshot Suite (OSF Locomotion ON vs Vanilla F6 OFF) ---
     Write-Host '[LocomotionTest] Capturing visual comparison screenshots (MM ON vs Vanilla F6 OFF)...'
     # Orbit ~80 deg and pitch slightly down so camera frames full body head-to-toe in 3/4 side profile.
@@ -374,18 +404,22 @@ try {
 
     $outcome = 'passed'
     $message = 'Captured live Phase 3 telemetry run; see analyzer summary.'
+    }
 } catch {
     $errText = $_.Exception.Message
-    if ($errText -like '[failed]*') { $outcome = 'failed' } else { $outcome = 'blocked' }
+    if ($errText.StartsWith('[failed]')) { $outcome = 'failed' } else { $outcome = 'blocked' }
     $message = $errText
-    Write-Error $errText
+    Write-Warning $errText
 } finally {
-    if (-not $KeepGame) {
+    if ($lock -and $script:Run -and $script:Session -and -not $KeepGame) {
         try { Stop-TestGame } catch { Write-Warning "Stop-TestGame warning: $_" }
     }
     try {
         Finish-RunArtifacts $outcome $message
+        if ($Workbench -and $script:Run -and $script:Run.ContainsKey('temporaryMO2Journal') -and
+            $script:Run.temporaryCleanup.status -ne 'removed') { $outcome = 'blocked' }
     } catch {
+        if ($Workbench) { $outcome = 'blocked' }
         Write-Warning "Finish-RunArtifacts warning: $_"
     }
     if ($lock) {

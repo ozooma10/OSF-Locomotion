@@ -1,0 +1,207 @@
+"""Score one marked F7 workbench capture. No game or NumPy required."""
+import argparse
+import csv
+import hashlib
+import json
+import math
+from pathlib import Path
+import statistics
+import struct
+
+
+class Missing(Exception):
+    """Scenario did not run, or telemetry is insufficient."""
+
+
+def need(condition, message):
+    if not condition:
+        raise Missing(message)
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def cmd(r):
+    return math.hypot(r['cmd_vel_x'], r['cmd_vel_y'])
+
+
+def step(r):
+    return math.hypot(r['commit_local_x'], r['commit_local_y'])
+
+
+def dot(a, b):
+    return a['move_x'] * b['move_x'] + a['move_y'] * b['move_y']
+
+
+def signed(prev, r):
+    return ((r['cap_x'] - prev['cap_x']) * math.sin(prev['heading']) +
+            (r['cap_y'] - prev['cap_y']) * math.cos(prev['heading']))
+
+
+def clip_names(db):
+    data = db.read_bytes()
+    magic, version, count = struct.unpack_from('<4sII', data)
+    need(magic == b'MMDB' and version == 3 and 0 < count <= 4096, 'Unsupported motion database')
+    return [data[i:i+64].split(b'\0')[0].decode() for i in range(24, 24+144*count, 144)]
+
+
+def reversals(rows, names):
+    events = []
+    for i in range(3, len(rows)-2):
+        a, b = rows[i-1], rows[i]
+        if dot(a, a) < .9 or dot(b, b) > .01:
+            continue
+        j = i
+        while j < len(rows) and dot(rows[j], rows[j]) < .01:
+            j += 1
+        if j >= len(rows) or dot(a, rows[j]) > -.9 or rows[j]['time_s'] - b['time_s'] >= .1:
+            continue
+        if min(r['speed_xy'] for r in rows[i-3:i-1]) < 2.5:
+            continue
+        span = rows[i-2:j+1]
+        need(all(r['filter_qpc'] and r['commit_qpc'] for r in span), 'Missing reversal filter or commit')
+        check(min(r['speed_xy'] for r in rows[i:j+1]) > .05 and
+              min(cmd(r) for r in rows[i-1:j+1]) > .05 and signed(rows[i-2], a) >= -.01,
+              f"Abrupt stop or backward step at {b['time_s']:.3f} s")
+        turns = [int(r['mm_clip']) for r in rows[j:] if r['time_s'] - rows[j]['time_s'] <= .16]
+        check(any(0 <= k < len(names) and 'Turn' in names[k] and '180' in names[k] for k in turns),
+              f"No moving 180 turn at {b['time_s']:.3f} s")
+        events.append((bool(a['sprint']), 'x' if abs(a['move_x']) > .9 else 'y', bool(a['early_release'])))
+    n = len(events)
+    need(n >= 6 and len({x[0] for x in events}) == 2 and len({x[1] for x in events}) == 2,
+         f'{n} qualifying turns, need at least six across both axes and gaits')
+    return f'{n} moving turns, {sum(x[2] for x in events)} confirmed early releases'
+
+
+def jump(rows):
+    pressed = next((i for i, r in enumerate(rows) if r['jump']), None)
+    need(pressed is not None and pressed > 0, 'No jump input')
+    need(any(r['sprint'] and r['speed_xy'] > 4.5 for r in rows[:pressed]), 'No sprint approach')
+    high = max(r['cap_z'] for r in rows[pressed:]) - rows[pressed-1]['cap_z']
+    need(high > .35, 'No airborne travel')
+    land = next((i for i, r in enumerate(rows) if i > pressed and r['land_impact_mps'] > 0), None)
+    check(land is not None, 'No landing after takeoff')
+    check(any(not r['filter_qpc'] for r in rows[pressed:land]), 'No native airborne handoff')
+    reverse = next((i for i, r in enumerate(rows) if i > land and r['move_y'] < -.9), None)
+    need(reverse is not None, 'No post-landing reversal input')
+    resumed = next((r for r in rows[land:] if r['filter_qpc']), None)
+    check(resumed and resumed['time_s'] - rows[land]['time_s'] < .2, 'Late grounded takeover')
+    check(cmd(resumed) > 1 and cmd(resumed) < 7.5, 'Unexpected touchdown command')
+    check(any(r['filter_qpc'] and r['move_y'] < -.9 and
+              r['vel_x'] * math.sin(r['cam_yaw']) + r['vel_y'] * math.cos(r['cam_yaw']) < -2
+              for r in rows[reverse:]), 'No sustained exit in reverse')
+    return f'{high:.2f} m rise, landing, grounded control and reverse movement'
+
+
+def curves(rows):
+    moving = [r for r in rows if r['move_y'] > .9 and r['filter_qpc']]
+    need(len(moving) > 30, 'No sustained forward input')
+    deltas = [math.remainder(b['cam_yaw'] - a['cam_yaw'], math.tau)
+              for a, b in zip(moving, moving[1:])]
+    left = sum(-x for x in deltas if x < 0)
+    right = sum(x for x in deltas if x > 0)
+    need(min(left, right) > 5, f'Insufficient opposing sweeps ({left:.2f}, {right:.2f} radians)')
+    active = [r for r in moving if r['time_s'] > moving[0]['time_s'] + .5]
+    need(active, 'Too short to judge camera tracking')
+    check(min(cmd(r) for r in active) > 1, 'Unexpected pivot or command stall')
+    check(not any(a['speed_xy'] < .3 and b['speed_xy'] < .3 for a, b in zip(active, active[1:])),
+          'Sustained stall on camera sweep')
+    return f'Opposing sweeps {math.degrees(left):.0f} and {math.degrees(right):.0f} deg, minimum command {min(map(cmd,active)):.2f} m/s'
+
+
+def stick(rows):
+    valid = [r for r in rows if r['filter_qpc']]
+    partial = [r for r in valid if .12 < r['filter_move_y'] < .9]
+    full = [r for r in valid if r['filter_move_y'] > .99]
+    need(len(partial) > 10 and full, 'Missing simulated stick ramp')
+    need(partial[0]['time_s'] < full[0]['time_s'] < partial[-1]['time_s'], 'Incomplete analog sweep')
+    check(max(map(cmd, full)) > 3.5 and max(r['speed_xy'] for r in full) > 3, 'Full stick never reached jog')
+    check(max(cmd(r) for r in partial if r['time_s'] < full[0]['time_s'] and r['filter_move_y'] < .55) < 2,
+          'Partial stick exceeded walk speed')
+    check(max(abs(cmd(b)-cmd(a)) for a,b in zip(valid,valid[1:])) < .75, 'Discontinuous stick response')
+    check(cmd(valid[-1]) < .08 and valid[-1]['speed_xy'] < .15, 'Did not settle at neutral')
+    return f'{len(partial)} partial stick samples, peak command {max(map(cmd, full)):.2f} m/s, settled at neutral'
+
+
+def lock(rows):
+    locked = [i for i,r in enumerate(rows) if r['movement_locked']]
+    need(locked, 'No lock observed from SpeedMult change')
+    a, b = locked[0], locked[-1]
+    need(a > 0 and rows[b]['time_s'] - rows[a]['time_s'] > .2 and
+         all(r['filter_move_y'] > .9 and r['commit_qpc'] for r in rows[a-1:b+1]), 'No continuous held W across lock')
+    check(cmd(rows[a-1]) > 2.5, 'Not moving immediately before lock')
+    check(all(r['movement_locked'] and not r['early_release'] and cmd(r) < .001 and step(r) < .0001
+              for r in rows[a:b+1]), 'Movement leaked on or during lock')
+    check(all(r['speed_xy'] < .15 for r in rows[a+2:b+1]), 'Capsule kept moving during lock')
+    check(any(r['move_y'] > .9 and cmd(r) > 2.5 and r['speed_xy'] > 2 for r in rows[b+1:]),
+          'No recovery while holding W')
+    return f'{len(locked)} locked ticks, zero submitted motion from the first tick, then recovered'
+
+
+def score(rows, names):
+    checks = {}
+    for marker, (label, fn) in enumerate([
+        ('Reversals', lambda part: reversals(part, names)), ('Jump and reverse', jump),
+        ('Camera figure eight', curves), ('Simulated stick', stick), ('Scripted speed lock', lock),
+    ], 1):
+        part = [r for r in rows if r['marker'] == marker]
+        try:
+            need(len(part) > 10, f'Missing marker {marker}')
+            need(all(r['mm_active'] and r['mm_lower_owner'] == 'gasp_360' for r in part), 'Lost locomotion ownership')
+            check(marker == 5 or not any(r['movement_locked'] for r in part), 'Unrequested movement lock')
+            detail = fn(part)
+            checks[label] = ['passed', detail]
+        except Missing as e:
+            checks[label] = ['blocked', str(e)]
+        except ValueError as e:
+            checks[label] = ['failed', str(e)]
+    rev = [r for r in rows if r['marker'] == 1 and r['dt'] > 0]
+    rate = 1 / statistics.mean(r['dt'] for r in rev) if rev else 0
+    checks['120 FPS coverage'] = ['passed' if 114 <= rate <= 126 else 'blocked',
+                                  f'{rate:.2f} FPS during reversals (target 120 +/- 5%)']
+    return checks
+
+
+def analyze(path, dll):
+    perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
+    build = perf['metadata']['build_id']
+    guid, age = build.split('-')
+    data = dll.read_bytes()
+    need(b'RSDS'+bytes.fromhex(guid)+struct.pack('<I',int(age)) in data, 'Profiler and test DLL do not match')
+    names = clip_names(dll.parent/'OSF/Locomotion/gasp_holstered/holstered.mmdb')
+    with path.open(newline='') as stream:
+        rows = [{k:(v if k in ('mm_lower_owner','mm_upper_owner','mm_yield_reason') else float(v))
+                 for k,v in r.items()} for r in csv.DictReader(stream)]
+    need(len(rows) == perf['player_frames'] and len(rows) > 1, 'Incomplete CSV')
+    need(all(r['frame'] == i and (not i or r['time_s'] > rows[i-1]['time_s']) and
+             all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
+         'Invalid timeline')
+    checks = score(rows, names)
+    result = {'build_id':build, 'sha256':hashlib.sha256(data).hexdigest(), 'capture':path.name,
+              'frames':len(rows), 'p95_us':perf['player_p95_total_us'], 'checks':checks}
+    report = ['# OSF Locomotion live workbench', '', f"{len(rows)} frames, player plugin p95 {result['p95_us']:.2f} us.",
+              '', '| Scenario | Result | Observation |', '|---|---|---|']
+    for label,(outcome, detail) in checks.items():
+        report.append(f'| {label} | {outcome} | {detail} |')
+    report.extend(['', 'The private DLL substitutes a stick ramp at the plugin input boundary. Starfield still receives W. '
+                   'Controller hardware, drivers, visual quality and dialogue locks are outside this check.',
+                   '', f"Build ID \x60{build}\x60. SHA-256 \x60{result['sha256']}\x60.", '', f'[F7 capture]({path.name})'])
+    path.with_name('workbench.json').write_text(json.dumps(result, indent=2))
+    path.with_name('workbench.md').write_text('\n'.join(report)+'\n', encoding='utf-8')
+    print('\n'.join(report))
+    states = {status for status,_ in checks.values()}
+    return 1 if 'failed' in states else 2 if 'blocked' in states else 0
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('capture', type=Path)
+    parser.add_argument('--dll', required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        raise SystemExit(analyze(args.capture, args.dll))
+    except (Missing, OSError, ValueError, KeyError, TypeError, struct.error) as e:
+        print(f'Cannot validate workbench evidence. {e}')
+        raise SystemExit(2)

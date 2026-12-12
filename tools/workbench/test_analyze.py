@@ -1,0 +1,64 @@
+import unittest
+
+from analyze import Missing, curves, jump, lock, reversals, score, stick
+
+
+def sample(i, y=1.0, speed=4.0):
+    return dict(time_s=i / 120, dt=1 / 120, move_x=0, move_y=y,
+                filter_move_y=y, filter_qpc=i + 1, commit_qpc=i + 2, native_speed=5,
+                speed_xy=speed, cap_x=0, cap_y=i / 30, cap_z=0, heading=0,
+                commit_local_x=0, commit_local_y=speed/120, cmd_vel_x=0, cmd_vel_y=speed,
+                movement_locked=0, early_release=0, mm_clip=0, sprint=0, jump=0,
+                vel_x=0, vel_y=speed, land_impact_mps=0, cam_yaw=0)
+
+
+class WorkbenchTest(unittest.TestCase):
+    def test_missing_markers_never_pass(self):
+        self.assertTrue(all(status == 'blocked' for status, _ in score([], []).values()))
+
+    def test_snap_before_neutral_fails(self):
+        rows = [sample(i, 1 if i < 5 else 0 if i == 5 else -1) for i in range(10)]
+        rows[4]['cap_y'] = rows[3]['cap_y'] - .03
+        rows[5]['speed_xy'] = 0
+        with self.assertRaisesRegex(ValueError, 'Abrupt'):
+            reversals(rows, ['Sprint_Turn_180'])
+
+    def test_standing_restart_fails(self):
+        rows = [sample(i, 1 if i < 5 else 0 if i == 5 else -1) for i in range(30)]
+        with self.assertRaisesRegex(ValueError, 'moving 180'):
+            reversals(rows, ['Sprint_Reface_Start_180'])
+
+    def test_lock_first_tick_and_recovery(self):
+        rows = [sample(i, speed=0 if 10 <= i < 50 else 4) for i in range(70)]
+        for r in rows[10:50]:
+            r['movement_locked'] = 1
+        lock(rows)
+        rows[10]['commit_local_y'] = .012
+        with self.assertRaisesRegex(ValueError, 'leaked'):
+            lock(rows)
+        with self.assertRaises(Missing):
+            lock(rows[:10])
+
+    def test_jump_requires_landing_and_reverse(self):
+        rows = [sample(i, speed=5) for i in range(60)]
+        rows[1]['sprint'] = rows[5]['jump'] = 1
+        rows[20]['cap_z'] = 1.2
+        with self.assertRaisesRegex(ValueError, 'landing'):
+            jump(rows)
+
+    def test_stick_requires_analog_coverage(self):
+        with self.assertRaises(Missing):
+            stick([sample(i) for i in range(200)])
+
+    def test_both_camera_sweeps_required(self):
+        rows = [sample(i) for i in range(400)]
+        for i, r in enumerate(rows):
+            r['cam_yaw'] = (i * .032) % 6.283185
+        with self.assertRaises(Missing):
+            curves(rows)
+        for i, r in enumerate(rows[200:]):
+            r['cam_yaw'] = rows[199-i]['cam_yaw']
+        curves(rows)
+        rows[260]['cmd_vel_y'] = 0
+        with self.assertRaisesRegex(ValueError, 'pivot'):
+            curves(rows)
