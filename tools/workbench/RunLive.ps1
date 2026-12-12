@@ -15,20 +15,24 @@ function Invoke-LocomotionWorkbench {
     $started = [DateTime]::UtcNow
     Send-Key 118 80
     Start-Sleep -Milliseconds 400
-    foreach ($name in 'Reversals','Jump','Curves','Stick','Lock') {
+    foreach ($name in 'Reversals','Jump','Curves','Stick','Lock','LockOff') {
         $state = Get-GameState
         if (-not $state.foreground -or -not $state.loaded -or $state.snapshotStale) {
             throw "[blocked] Lost gameplay before $name"
         }
         Add-Evidence 'scenario' $name $state
         Write-Host "[Workbench] $name"
+        if ($name -eq 'LockOff') {
+            Send-Key 117 80
+            Start-Sleep -Milliseconds 500
+        }
         Drop-Marker
         switch ($name) {
             Reversals { $driver.Reversals() }
             Jump { $driver.Jump() }
             Curves { $driver.Curves() }
             Stick { $driver.Stick() }
-            Lock {
+            { $_ -in 'Lock','LockOff' } {
                 # SpeedMult is changed only on the disposable fixture. Both effects
                 # must be observable in F7, regardless of the command receipts.
                 $walk = $driver.LockWalk()
@@ -39,7 +43,7 @@ function Invoke-LocomotionWorkbench {
                     Start-Sleep -Milliseconds 470
                     $null = Invoke-ConsoleCommand 'player.modav speedmult 100'
                 } finally {
-                    $walk.GetAwaiter().GetResult()
+                    $null = $walk.GetAwaiter().GetResult()
                 }
             }
         }

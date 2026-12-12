@@ -68,10 +68,19 @@ def reversals(rows, names):
         turns = [int(r['mm_clip']) for r in rows[j:] if r['time_s'] - rows[j]['time_s'] <= .16]
         check(any(0 <= k < len(names) and 'Turn' in names[k] and '180' in names[k] for k in turns),
               f"No moving 180 turn at {b['time_s']:.3f} s")
-        events.append((bool(a['sprint']), 'x' if abs(a['move_x']) > .9 else 'y', bool(a['early_release'])))
+        if a['early_release']:
+            check(a['native_speed'] == 0 and not a['movement_locked'] and
+                  math.hypot(a['filter_move_x'], a['filter_move_y']) > .9, 'Inconsistent early release')
+        exit_rows = [r for r in rows[j:] if .5 < r['time_s'] - rows[j]['time_s'] < 1.15]
+        need(exit_rows, 'Incomplete reversal exit')
+        direction = b['cam_yaw'] + math.atan2(rows[j]['move_x'], rows[j]['move_y'])
+        check(sum(r['vel_x'] * math.sin(direction) + r['vel_y'] * math.cos(direction) > 2
+                  for r in exit_rows) >= 3, f"No exit in new direction at {b['time_s']:.3f} s")
+        events.append((bool(a['sprint']), (a['move_x'], a['move_y']), bool(a['early_release'])))
     n = len(events)
-    need(n >= 6 and len({x[0] for x in events}) == 2 and len({x[1] for x in events}) == 2,
-         f'{n} qualifying turns, need at least six across both axes and gaits')
+    need(n == 12 and len({x[0] for x in events}) == 2 and len({x[1] for x in events}) == 4,
+         f'{n} qualifying turns, need twelve across all four directions and both gaits')
+    need(any(x[2] for x in events), 'No early-release disagreement observed')
     return f'{n} moving turns, {sum(x[2] for x in events)} confirmed early releases'
 
 
@@ -89,9 +98,9 @@ def jump(rows):
     resumed = next((r for r in rows[land:] if r['filter_qpc']), None)
     check(resumed and resumed['time_s'] - rows[land]['time_s'] < .2, 'Late grounded takeover')
     check(cmd(resumed) > 1 and cmd(resumed) < 7.5, 'Unexpected touchdown command')
-    check(any(r['filter_qpc'] and r['move_y'] < -.9 and
+    check(sum(bool(r['filter_qpc']) and r['move_y'] < -.9 and
               r['vel_x'] * math.sin(r['cam_yaw']) + r['vel_y'] * math.cos(r['cam_yaw']) < -2
-              for r in rows[reverse:]), 'No sustained exit in reverse')
+              for r in rows[reverse:]) >= 3, 'No sustained exit in reverse')
     return f'{high:.2f} m rise, landing, grounded control and reverse movement'
 
 
@@ -118,8 +127,9 @@ def stick(rows):
     need(len(partial) > 10 and full, 'Missing simulated stick ramp')
     need(partial[0]['time_s'] < full[0]['time_s'] < partial[-1]['time_s'], 'Incomplete analog sweep')
     check(max(map(cmd, full)) > 3.5 and max(r['speed_xy'] for r in full) > 3, 'Full stick never reached jog')
-    check(max(cmd(r) for r in partial if r['time_s'] < full[0]['time_s'] and r['filter_move_y'] < .55) < 2,
-          'Partial stick exceeded walk speed')
+    walk = [cmd(r) for r in partial if r['time_s'] < full[0]['time_s'] and r['filter_move_y'] < .55]
+    need(walk, 'No low stick travel observed')
+    check(.5 < max(walk) < 2, 'Partial stick did not produce a walk')
     check(max(abs(cmd(b)-cmd(a)) for a,b in zip(valid,valid[1:])) < .75, 'Discontinuous stick response')
     check(cmd(valid[-1]) < .08 and valid[-1]['speed_xy'] < .15, 'Did not settle at neutral')
     return f'{len(partial)} partial stick samples, peak command {max(map(cmd, full)):.2f} m/s, settled at neutral'
@@ -134,10 +144,57 @@ def lock(rows):
     check(cmd(rows[a-1]) > 2.5, 'Not moving immediately before lock')
     check(all(r['movement_locked'] and not r['early_release'] and cmd(r) < .001 and step(r) < .0001
               for r in rows[a:b+1]), 'Movement leaked on or during lock')
-    check(all(r['speed_xy'] < .15 for r in rows[a+2:b+1]), 'Capsule kept moving during lock')
+    check(all(r['speed_xy'] < .15 for r in rows[a+1:b+1]), 'Capsule kept moving during lock')
     check(any(r['move_y'] > .9 and cmd(r) > 2.5 and r['speed_xy'] > 2 for r in rows[b+1:]),
           'No recovery while holding W')
     return f'{len(locked)} locked ticks, zero submitted motion from the first tick, then recovered'
+
+
+def lock_position(rows, enabled):
+    # With F6 off there is no filter timestamp. Align to the last moving sample
+    # before sustained rest, checking one frame on either side of that boundary.
+    need(len(rows) > 20, 'Missing lock samples')
+    if enabled:
+        onset = next((i for i,r in enumerate(rows) if r['movement_locked']), None)
+        need(onset is not None and onset > 0, 'No observed lock')
+        change = signed(rows[onset-1], rows[onset])
+    else:
+        need(not any(r['mm_active'] or r['filter_qpc'] for r in rows), 'F6 did not disable the mover')
+        onset = next((i for i in range(2, len(rows)-15)
+                      if rows[i-1]['speed_xy'] > .15 and
+                      all(r['speed_xy'] < .15 and r['move_y'] > .9 for r in rows[i:i+15])), None)
+        need(onset is not None and max(r['speed_xy'] for r in rows[:onset]) > 2.5 and
+             any(r['move_y'] > .9 and r['speed_xy'] > 2 for r in rows[onset+15:]),
+             'No unambiguous held-key stop and restart with F6 off')
+        change = min(signed(rows[i-1], rows[i]) for i in range(1, onset+2) if rows[i]['move_y'] > .9)
+    label = 'first locked step' if enabled else 'minimum held step through observed stop'
+    return ['review' if abs(change) > .01 else 'passed',
+            f"{label} {change*100:+.2f} cm at {rows[onset]['time_s']:.3f} s"]
+
+
+def uneven_steps(rows):
+    # Diagnostic only. Camera and collision response can change the measured
+    # displacement even when the submitted movement is continuous.
+    times = []
+    for prev, a, b in zip(rows, rows[1:], rows[2:]):
+        first = math.hypot(a['cap_x']-prev['cap_x'], a['cap_y']-prev['cap_y'])
+        second = math.hypot(b['cap_x']-a['cap_x'], b['cap_y']-a['cap_y'])
+        if (a['commit_qpc'] and b['commit_qpc'] and min(cmd(a),cmd(b)) > 2 and
+                dot(a,b) > .9 and first < step(a)*.25 and second > step(b)*1.5 and
+                abs(first + second - step(a) - step(b)) < .4*step(a)):
+            times.append(a['time_s'])
+    return ['review' if times else 'passed', f'{len(times)} short step{"s" if len(times) != 1 else ""} followed by catch-up' +
+            (', first at ' + ', '.join(f'{x:.3f} s' for x in times[:4]) if times else '')]
+
+
+def lock_segment(rows):
+    # F6 is toggled between runs while stationary. Its release blend is still
+    # labelled marker 5 until the F8 edge that begins the comparison.
+    end = len(rows)
+    while end and rows[end-1].get('mm_yield_reason') == 'disabled(F6)' and \
+            rows[end-1]['speed_xy'] < .05 and dot(rows[end-1], rows[end-1]) == 0:
+        end -= 1
+    return rows[:end]
 
 
 def score(rows, names):
@@ -147,6 +204,8 @@ def score(rows, names):
         ('Camera figure eight', curves), ('Simulated stick', stick), ('Scripted speed lock', lock),
     ], 1):
         part = [r for r in rows if r['marker'] == marker]
+        if marker == 5:
+            part = lock_segment(part)
         try:
             need(len(part) > 10, f'Missing marker {marker}')
             need(all(r['mm_active'] and r['mm_lower_owner'] == 'gasp_360' for r in part), 'Lost locomotion ownership')
@@ -157,6 +216,13 @@ def score(rows, names):
             checks[label] = ['blocked', str(e)]
         except ValueError as e:
             checks[label] = ['failed', str(e)]
+    for marker, mode in [(5, 'on'), (6, 'off')]:
+        try:
+            checks['Lock position, F6 ' + mode] = lock_position([r for r in rows if r['marker'] == marker], marker == 5)
+        except Missing as e:
+            checks['Lock position, F6 ' + mode] = ['blocked', str(e)]
+    if rows:
+        checks['Step timing'] = uneven_steps(rows)
     rev = [r for r in rows if r['marker'] == 1 and r['dt'] > 0]
     rate = 1 / statistics.mean(r['dt'] for r in rev) if rev else 0
     checks['120 FPS coverage'] = ['passed' if 114 <= rate <= 126 else 'blocked',
@@ -185,7 +251,9 @@ def analyze(path, dll):
               '', '| Scenario | Result | Observation |', '|---|---|---|']
     for label,(outcome, detail) in checks.items():
         report.append(f'| {label} | {outcome} | {detail} |')
-    report.extend(['', 'The private DLL substitutes a stick ramp at the plugin input boundary. Starfield still receives W. '
+    report.extend(['', 'Review flags identify position changes over 1 cm at lock onset or uneven steps despite steady commands. '
+                   'The F6-off comparison uses observed rest because it has no movement filter timestamps.',
+                   '', 'The private DLL substitutes a stick ramp at the plugin input boundary. Starfield still receives W. '
                    'Controller hardware, drivers, visual quality and dialogue locks are outside this check.',
                    '', f"Build ID \x60{build}\x60. SHA-256 \x60{result['sha256']}\x60.", '', f'[F7 capture]({path.name})'])
     path.with_name('workbench.json').write_text(json.dumps(result, indent=2))

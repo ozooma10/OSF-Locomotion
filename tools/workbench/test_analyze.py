@@ -1,11 +1,11 @@
 import unittest
 
-from analyze import Missing, curves, jump, lock, reversals, score, stick
+from analyze import Missing, curves, jump, lock, lock_position, lock_segment, reversals, score, stick, uneven_steps
 
 
 def sample(i, y=1.0, speed=4.0):
     return dict(time_s=i / 120, dt=1 / 120, move_x=0, move_y=y,
-                filter_move_y=y, filter_qpc=i + 1, commit_qpc=i + 2, native_speed=5,
+                filter_move_x=0, filter_move_y=y, filter_qpc=i + 1, commit_qpc=i + 2, native_speed=5,
                 speed_xy=speed, cap_x=0, cap_y=i / 30, cap_z=0, heading=0,
                 commit_local_x=0, commit_local_y=speed/120, cmd_vel_x=0, cmd_vel_y=speed,
                 movement_locked=0, early_release=0, mm_clip=0, sprint=0, jump=0,
@@ -45,6 +45,30 @@ class WorkbenchTest(unittest.TestCase):
         rows[20]['cap_z'] = 1.2
         with self.assertRaisesRegex(ValueError, 'landing'):
             jump(rows)
+
+    def test_zero_command_does_not_hide_a_position_correction(self):
+        rows = [sample(i, speed=0 if 10 <= i < 50 else 4) for i in range(70)]
+        for r in rows[10:50]:
+            r.update(movement_locked=1, cap_y=rows[9]['cap_y']-.03)
+        lock(rows)
+        self.assertEqual(lock_position(rows, True)[0], 'review')
+        for r in rows:
+            r.update(mm_active=0, filter_qpc=0)
+        self.assertEqual(lock_position(rows, False)[0], 'review')
+
+    def test_two_frame_position_catchup(self):
+        rows = [sample(i) for i in range(5)]
+        self.assertEqual(uneven_steps(rows)[0], 'passed')
+        rows[2]['cap_y'] = rows[1]['cap_y']
+        self.assertEqual(uneven_steps(rows)[0], 'review')
+
+    def test_f6_only_trims_stationary_tail(self):
+        rows = [sample(0), sample(1), sample(2, y=0, speed=0), sample(3, y=0, speed=0)]
+        for r in rows[1:]:
+            r['mm_yield_reason'] = 'disabled(F6)'
+        self.assertEqual(lock_segment(rows), rows[:2])
+        rows[3]['speed_xy'] = 2
+        self.assertEqual(lock_segment(rows), rows)
 
     def test_stick_requires_analog_coverage(self):
         with self.assertRaises(Missing):

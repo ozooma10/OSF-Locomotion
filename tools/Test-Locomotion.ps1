@@ -7,7 +7,8 @@
     fixture save, OSFTestHarness.dll handshake, and OSFTestInput.exe to drive
     standing 360-degree mouse orbit, WASD camera-relative jogs, W->S 180-degree
     reversal, and weapon draw/sheath while recording OSF Locomotion CSV telemetry.
-    Never modifies the user's Default/OSF Testing profiles or real saves.
+    -Workbench runs the input regression scenarios instead of the screenshot
+    suite, using a private DLL with a simulated stick and a disposable save.
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +26,12 @@ if (-not $Interactive) {
 
 $ProjectRoot = Split-Path $PSScriptRoot -Parent
 $HarnessRoot = [IO.Path]::GetFullPath($HarnessRoot)
-$PayloadSource = 'C:\Modding\Starfield\MO2\mods\OSF Locomotion'
+# Read configured roots before preflight. The harness scripts own process
+# identity, fixture and temporary-directory checks for both test modes.
+. (Join-Path $HarnessRoot 'scripts\Common.ps1')
+. (Join-Path $HarnessRoot 'scripts\Environment.ps1')
+. (Join-Path $HarnessRoot 'scripts\Reports.ps1')
+$PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionPhase3' }
 if ($Workbench) {
     if ($KeepGame) { throw '[blocked] Workbench gameplay must be disposable.' }
@@ -42,6 +48,10 @@ if (-not $SkipBuild) {
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake build failed (exit $LASTEXITCODE)" }
         & xmake test
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake test failed (exit $LASTEXITCODE)" }
+        if ($Workbench) {
+            & python -m unittest discover -s tools/workbench
+            if ($LASTEXITCODE -ne 0) { throw '[failed] Workbench analyzer tests failed.' }
+        }
     } finally {
         Pop-Location
     }
@@ -58,16 +68,11 @@ foreach ($required in @(
     }
 }
 
-# Dot-source OSF Test Harness helpers (read-only reuse; does not modify Harness repo).
-. (Join-Path $HarnessRoot 'scripts\Common.ps1')
-. (Join-Path $HarnessRoot 'scripts\Environment.ps1')
-. (Join-Path $HarnessRoot 'scripts\Reports.ps1')
-
 if ($Workbench) {
-    $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
     if (-not (Test-Path -LiteralPath $workbenchSource -PathType Leaf)) {
         throw '[blocked] Build the isolated workbench target before using -SkipBuild.'
     }
+    $null = Get-Command python -ErrorAction Stop
 }
 $script:AllowInteractive = $true
 $script:Config.TestProfile = 'OSF Locomotion Testing'
@@ -151,6 +156,19 @@ try {
 
     $null = Start-RunArtifacts $scenarioName
     Write-Host "[LocomotionTest] Artifacts $($script:Run.path)"
+    if ($Workbench) {
+        $sourceCopy = Join-Path $script:Run.path 'scenario-source\locomotion'
+        [IO.Directory]::CreateDirectory($sourceCopy) | Out-Null
+        Copy-Item -LiteralPath $PSCommandPath -Destination $sourceCopy
+        Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'workbench') -File |
+            Copy-Item -Destination $sourceCopy
+        Push-Location $ProjectRoot
+        try {
+            $matrix = & 'build/windows/x64/releasedbg/osf-locomotion-workbench-test.exe'
+            if ($LASTEXITCODE -ne 0 -or @($matrix).Count -ne 20) { throw '[failed] Offline input matrix incomplete.' }
+            @('case,hz,result') + $matrix | Set-Content -LiteralPath (Join-Path $script:Run.path 'offline.csv')
+        } finally { Pop-Location }
+    }
     $script:SaveRoot = Assert-ChildPath (Join-Path $script:GameDocuments $script:SavePrefix) (Join-Path $script:GameDocuments ($script:SavePrefix + '\' + $script:Run.id))
     $script:Run.saveDirectory = $script:SaveRoot
 
@@ -282,7 +300,11 @@ try {
     if ($Workbench) {
         Invoke-LocomotionWorkbench
         $outcome = 'passed'
-        $message = 'Live input assertions passed. See workbench.md for coverage.'
+        $message = 'Input assertions passed. See workbench.md for coverage and observations.'
+        $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks
+        foreach ($key in $review.Keys) {
+            if ($review[$key][0] -eq 'review') { $message += " Review $key ($($review[$key][1]))." }
+        }
     } else {
     # --- Visual Side-by-Side Screenshot Suite (OSF Locomotion ON vs Vanilla F6 OFF) ---
     Write-Host '[LocomotionTest] Capturing visual comparison screenshots (MM ON vs Vanilla F6 OFF)...'
