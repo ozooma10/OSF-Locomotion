@@ -118,7 +118,7 @@ namespace OSF::Locomotion::API
 
 		void __cdecl ApiReleaseMovementDrive(OSFMovementDriveHandle a_handle)
 		{
-			if (CharacterBus::GetSingleton().Core().ReleaseMovementDrive(a_handle)) {
+			if (CharacterBus::GetSingleton().Core().ReleaseMovementDrive(a_handle, CharacterBus::NowSteadyNs())) {
 				REX::DEBUG("[Bus] MovementDrive #{} released", a_handle);
 			}
 		}

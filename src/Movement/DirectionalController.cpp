@@ -1885,9 +1885,9 @@ namespace OSF::Locomotion::Movement
 				const float capX = player->data.location.x;
 				const float capY = player->data.location.y;
 
-				const auto teleportCarry = bus.QueryTeleportCarry(true);
-				const auto pendingExitVel = bus.ConsumePendingExitVelocity();
 				if (smoothAllowed) {
+					const auto teleportCarry = bus.QueryTeleportCarry(true);
+					const auto pendingExitVel = bus.ConsumePendingExitVelocity();
 					if (!g_wasSmoothDriving) {
 						g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					} else {

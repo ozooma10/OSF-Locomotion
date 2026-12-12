@@ -713,7 +713,7 @@ namespace OSF::Locomotion::Animation
 
 		void CaptureExternalHandbackSnapshot(const float* a_localBuf, double a_nowSec, float a_dt) noexcept
 		{
-			if (!a_localBuf || !holsteredBank.loaded || binding.bones.empty()) {
+			if (!a_localBuf || !holsteredBank.loaded || binding.bones.empty() || a_nowSec <= externalHandbackSec) {
 				return;
 			}
 			CaptureLivePose(a_localBuf);
@@ -725,7 +725,7 @@ namespace OSF::Locomotion::Animation
 				const float velDt = (prevAge > 1e-3 && prevAge < 0.15)
 					? static_cast<float>(prevAge)
 					: ((a_dt > 1e-3f && a_dt < 0.25f) ? a_dt : 0.0f);
-				if (hasExternalHandbackFeet && velDt > 1e-3f) {
+				if (hasExternalHandbackFeet && prevAge < 0.15 && velDt > 1e-3f) {
 					const float invDt = 1.0f / velDt;
 					auto blendVel = [&](RigMath::Vec3& a_vel, const RigMath::Vec3& a_cur, const RigMath::Vec3& a_prev) noexcept {
 						const float vx = std::clamp((a_cur.x - a_prev.x) * invDt, -8.0f, 8.0f);

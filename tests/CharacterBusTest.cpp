@@ -180,8 +180,8 @@ namespace
 		EXPECT(bus.UpdateMovementDrive(hVault, &vault, now + MsToNs(50)));
 
 		// Release vault -> slide resumes because it is still alive; no exit velocity seeded yet.
-		EXPECT(bus.ReleaseMovementDrive(hVault));
-		EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+		EXPECT(bus.ReleaseMovementDrive(hVault, now + MsToNs(55)));
+		EXPECT(!bus.ConsumePendingExitVelocity(now + MsToNs(55)).hasVelocity);
 		const auto q2 = bus.QueryActiveMovementDrive(now + MsToNs(60));
 		EXPECT(q2.active);
 		EXPECT(q2.priority == 50);
@@ -190,18 +190,18 @@ namespace
 		// Slide expires at +300ms -> seeds its XY exit velocity once for SmoothMover carry!
 		const auto q3 = bus.QueryActiveMovementDrive(now + MsToNs(301));
 		EXPECT(!q3.active);
-		const auto exitVel = bus.ConsumePendingExitVelocity();
+		const auto exitVel = bus.ConsumePendingExitVelocity(now + MsToNs(301));
 		EXPECT(exitVel.hasVelocity);
 		EXPECT(std::abs(exitVel.velX) < 1e-4f);
 		EXPECT(std::abs(exitVel.velY - 7.5f) < 1e-4f);
-		EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+		EXPECT(!bus.ConsumePendingExitVelocity(now + MsToNs(302)).hasVelocity);
 
 		// World reset clears active drives & exit velocity.
 		const auto hRoll = bus.SubmitMovementDrive("OSFParkour.Roll", &slide, now + MsToNs(400));
 		EXPECT(hRoll != OSF_LOCOMOTION_INVALID_HANDLE);
 		bus.OnWorldReset();
 		EXPECT(!bus.QueryActiveMovementDrive(now + MsToNs(410)).active);
-		EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+		EXPECT(!bus.ConsumePendingExitVelocity(now + MsToNs(410)).hasVelocity);
 
 		// Verify ComputeExternalDriveAngVelZ for YawRate and TargetHeading (wrap-around & no-overshoot).
 		float angVelZ = 0.0f;
@@ -638,15 +638,15 @@ namespace
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(16)).priority == 100);
 			// Both expire together -> winning high-priority drive had NO SeedExitVelocity -> must NOT seed 9.5 m/s!
 			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(150)).active);
-			EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(150)).hasVelocity);
 
 			// Case B: high-priority drive released, then low-priority drive released before driving a single tick.
 			const auto hLowB = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0 + MsToNs(200));
 			const auto hHighB = bus.SubmitMovementDrive("Mod.High", &highNoSeed, t0 + MsToNs(200));
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(216)).priority == 100);
-			EXPECT(bus.ReleaseMovementDrive(hHighB));
-			EXPECT(bus.ReleaseMovementDrive(hLowB));
-			EXPECT(!bus.ConsumePendingExitVelocity().hasVelocity);
+			EXPECT(bus.ReleaseMovementDrive(hHighB, t0 + MsToNs(217)));
+			EXPECT(bus.ReleaseMovementDrive(hLowB, t0 + MsToNs(218)));
+			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(218)).hasVelocity);
 
 			// Case C: both have SeedExitVelocity and expire together -> winning high-priority velocity seeds, not loser.
 			OSFMovementDriveV1 highSeed = highNoSeed;
@@ -658,9 +658,26 @@ namespace
 			EXPECT(hLowC != OSF_LOCOMOTION_INVALID_HANDLE && hHighC != OSF_LOCOMOTION_INVALID_HANDLE);
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(416)).priority == 100);
 			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(550)).active);
-			const auto exitC = bus.ConsumePendingExitVelocity();
+			const auto exitC = bus.ConsumePendingExitVelocity(t0 + MsToNs(550));
 			EXPECT(exitC.hasVelocity);
 			EXPECT(std::abs(exitC.velX - 4.2f) < 1e-4f && std::abs(exitC.velY - 1.1f) < 1e-4f);
+
+			const auto hNext = bus.SubmitMovementDrive("Mod.Next", &highSeed, t0 + MsToNs(600));
+			EXPECT(bus.ReleaseMovementDrive(hNext, t0 + MsToNs(620)));
+			EXPECT(bus.ConsumePendingExitVelocity(t0 + MsToNs(660)).hasVelocity);
+			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(661)).hasVelocity);
+			EXPECT(bus.SubmitMovementDrive("Mod.Stale", &highSeed, t0 + MsToNs(700)) != 0);
+			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(1200)).active);
+			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(1200)).hasVelocity);
+
+			float hint = 0.0f;
+			bus.SetPoseHandoffBlend(0.09f, 0.44f, 50, t0);
+			bus.SetPoseHandoffBlend(0.11f, -1.0f, 50, t0 + MsToNs(100));
+			EXPECT(!bus.ConsumeExitBlendSec(t0 + MsToNs(110), hint));
+			EXPECT(bus.ConsumeEntryBlendSec(t0 + MsToNs(110), hint) && std::abs(hint - 0.11f) < 1e-5f);
+			bus.SetPoseHandoffBlend(0.09f, 0.44f, 50, t0 + MsToNs(120));
+			bus.SetPoseHandoffBlend(-1.0f, 0.22f, 50, t0 + MsToNs(121));
+			EXPECT(!bus.ConsumeEntryBlendSec(t0 + MsToNs(122), hint));
 		}
 
 		// 3. GraphVarCache sparse/throttled polling must never phase-lock permanently on kAbsent slots.

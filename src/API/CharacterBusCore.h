@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -312,12 +313,13 @@ namespace OSF::Locomotion::API
 			return true;
 		}
 
-		bool ReleaseMovementDrive(OSFMovementDriveHandle a_handle) noexcept
+		bool ReleaseMovementDrive(OSFMovementDriveHandle a_handle, std::uint64_t a_nowNs) noexcept
 		{
 			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
 				return false;
 			}
 			std::scoped_lock lock{ _mutex };
+			PurgeExpiredLocked(a_nowNs);
 			const auto it = std::find_if(_moveDrives.begin(), _moveDrives.end(),
 				[a_handle](const MovementDriveEntry& d) { return d.handle == a_handle; });
 			if (it == _moveDrives.end()) {
@@ -326,14 +328,8 @@ namespace OSF::Locomotion::API
 			const MovementDriveEntry released = *it;
 			_moveDrives.erase(it);
 			_hasMovementDrives.store(!_moveDrives.empty(), std::memory_order_release);
-			if (_moveDrives.empty() &&
-			    !released.superseded &&
-			    (released.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
-			    (released.flags & kOSFMoveDrive_OverrideXY) != 0u) {
-				_pendingExitVelHas = true;
-				_pendingExitVelX = released.velWorld[0];
-				_pendingExitVelY = released.velWorld[1];
-				_hasPendingExitVel.store(true, std::memory_order_release);
+			if (_moveDrives.empty()) {
+				QueueExitVelocityLocked(released, a_nowNs);
 			}
 			return true;
 		}
@@ -371,7 +367,9 @@ namespace OSF::Locomotion::API
 			return out;
 		}
 
-		[[nodiscard]] ExitVelocitySnapshot ConsumePendingExitVelocity() noexcept
+		[[nodiscard]] ExitVelocitySnapshot ConsumePendingExitVelocity(
+			std::uint64_t a_nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+				std::chrono::steady_clock::now().time_since_epoch()).count()) noexcept
 		{
 			if (!_hasPendingExitVel.load(std::memory_order_acquire)) {
 				return {};
@@ -381,7 +379,10 @@ namespace OSF::Locomotion::API
 				_hasPendingExitVel.store(false, std::memory_order_release);
 				return {};
 			}
-			ExitVelocitySnapshot out{ true, _pendingExitVelX, _pendingExitVelY };
+			ExitVelocitySnapshot out{};
+			if (a_nowNs < _pendingExitUntilNs) {
+				out = { true, _pendingExitVelX, _pendingExitVelY };
+			}
 			_pendingExitVelHas = false;
 			_pendingExitVelX = 0.0f;
 			_pendingExitVelY = 0.0f;
@@ -398,6 +399,9 @@ namespace OSF::Locomotion::API
 		{
 			const std::uint32_t clampedMs = std::clamp(a_ttlMs, kMinHandoffBlendTtlMs, kMaxHandoffBlendTtlMs);
 			std::scoped_lock lock{ _mutex };
+			// Each request replaces both sides. A default must never renew an old hint.
+			_hasEntryBlendHint = false;
+			_hasExitBlendHint = false;
 			_handoffExpiresAtNs = a_nowNs + static_cast<std::uint64_t>(clampedMs) * 1'000'000ull;
 			if (std::isfinite(a_entryBlendSec) && a_entryBlendSec >= 0.0f) {
 				_hasEntryBlendHint = true;
@@ -760,6 +764,20 @@ namespace OSF::Locomotion::API
 			std::string            ownerTag;
 		};
 
+		void QueueExitVelocityLocked(const MovementDriveEntry& a_drive, std::uint64_t a_endNs) noexcept
+		{
+			constexpr auto required = kOSFMoveDrive_SeedExitVelocity | kOSFMoveDrive_OverrideXY;
+			if (a_drive.superseded || (a_drive.flags & required) != required) {
+				return;
+			}
+			// Match the pose handback window. Late TTL cleanup must not renew momentum.
+			_pendingExitUntilNs = a_endNs + 150'000'000ull;
+			_pendingExitVelHas = true;
+			_pendingExitVelX = a_drive.velWorld[0];
+			_pendingExitVelY = a_drive.velWorld[1];
+			_hasPendingExitVel.store(true, std::memory_order_release);
+		}
+
 		[[nodiscard]] static bool DriveOutranks(
 			const MovementDriveEntry& a_lhs,
 			const MovementDriveEntry& a_rhs) noexcept
@@ -882,13 +900,8 @@ namespace OSF::Locomotion::API
 					_moveDrives.end());
 				if (_moveDrives.size() != before) {
 					_hasMovementDrives.store(!_moveDrives.empty(), std::memory_order_release);
-					if (_moveDrives.empty() && hadExpired && !winningExpired.superseded &&
-					    (winningExpired.flags & kOSFMoveDrive_SeedExitVelocity) != 0u &&
-					    (winningExpired.flags & kOSFMoveDrive_OverrideXY) != 0u) {
-						_pendingExitVelHas = true;
-						_pendingExitVelX = winningExpired.velWorld[0];
-						_pendingExitVelY = winningExpired.velWorld[1];
-						_hasPendingExitVel.store(true, std::memory_order_release);
+					if (_moveDrives.empty() && hadExpired) {
+						QueueExitVelocityLocked(winningExpired, winningExpired.expiresAtNs);
 					}
 				}
 			}
@@ -952,6 +965,7 @@ namespace OSF::Locomotion::API
 		std::uint64_t                             _nextHandle = 1ull;
 		std::uint64_t                             _driveUpdateSeq = 0ull;
 
+		std::uint64_t                             _pendingExitUntilNs = 0;
 		bool                                      _pendingExitVelHas = false;
 		float                                     _pendingExitVelX = 0.0f;
 		float                                     _pendingExitVelY = 0.0f;
