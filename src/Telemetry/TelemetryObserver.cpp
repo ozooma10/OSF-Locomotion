@@ -68,8 +68,6 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<ActorIsSneaking_t>       g_nativeIsSneakingFn{ nullptr };
 		std::atomic_bool                     g_cachedPlayerSneaking{ false };
 		std::atomic_bool                     g_hasCachedPlayerSneaking{ false };
-		std::atomic<std::uint32_t>           g_lastSimEngineFrameStamp{ 0u };
-		std::atomic_bool                     g_hasLastSimEngineFrameStamp{ false };
 
 		struct SpacesuitProbeCache
 		{
@@ -632,65 +630,30 @@ namespace OSF::Locomotion::Telemetry
 				hasEngineFrameStamp = true;
 			}
 
-			// Duplicate same-frame compose pass (e.g. shadow/reflection pass on the same engineFrameStamp):
-			// restamp the cached pose and re-dispatch pose stages with the already-published intact
-			// Character Bus blackboard without re-advancing GraphVarCache or overwriting Bus state!
-			if (!isPaused && hasEngineFrameStamp &&
-			    g_hasLastSimEngineFrameStamp.load(std::memory_order_acquire) &&
-			    engineFrameStamp == g_lastSimEngineFrameStamp.load(std::memory_order_relaxed)) {
-				const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
-				OSFLocomotionBlackboardV1 dupBb{};
-				dupBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
-				(void)bus.Core().CopyBlackboard(&dupBb);
-				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, dupBb, actorRootPtr);
-				if (driverLoaded) {
-					Animation::FrameContext dupCtx{};
-					dupCtx.isPaused = false;
-					dupCtx.engineFrameStamp = engineFrameStamp;
-					dupCtx.hasEngineFrameStamp = true;
-					(void)driver.PreComposeUpdate(a_this, dupCtx);
-				}
-				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, dupBb, actorRootPtr);
-				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, dupBb, actorRootPtr);
-				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
-			}
-
-			if (isPaused) {
-				// Clear last simulated stamp so the first frame after unpausing always simulates fresh.
-				g_hasLastSimEngineFrameStamp.store(false, std::memory_order_release);
-				// Re-stamp cached pose while paused (zero time advance, zero vanilla flash in pause/overlays!).
-				const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
-				OSFLocomotionBlackboardV1 pauseBb{};
-				pauseBb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
-				(void)bus.Core().CopyBlackboard(&pauseBb);
-				pauseBb.engineFrameStamp = engineFrameStamp;
-				pauseBb.extFlags |= kOSFBBExt_Paused;
-				pauseBb.extFlags2 &= ~kOSFBBExt2_JustTouchedDown;
-				pauseBb.simDtSec = 0.0f;
-				pauseBb.activeLeaseMask = bus.ActiveLeaseMask();
-				if ((pauseBb.activeLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
-					pauseBb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
-				} else {
-					pauseBb.extFlags2 &= ~kOSFBBExt2_ExternalPoseActive;
-				}
-				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, pauseBb, actorRootPtr);
-				Animation::DriverStatus pauseStatus{};
-				if (driverLoaded) {
-					Animation::FrameContext pauseCtx{};
-					pauseCtx.isPaused = true;
-					pauseCtx.engineFrameStamp = engineFrameStamp;
-					pauseCtx.hasEngineFrameStamp = hasEngineFrameStamp;
-					pauseStatus = driver.PreComposeUpdate(a_this, pauseCtx);
-				}
-				pauseBb.locomotionActive = pauseStatus.active ? 1u : 0u;
-				pauseBb.activeLeaseMask = bus.ActiveLeaseMask();
-				bus.PublishBlackboard(pauseBb);
-				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, pauseBb, actorRootPtr);
-				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, pauseBb, actorRootPtr);
-				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
-			}
-
 			const auto nowNs = NowNs();
+			OSFLocomotionBlackboardV1 replay{};
+			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
+				const float* root = reinterpret_cast<const float*>(a_parentTransform);
+				auto refreshLease = [&] {
+					replay.activeLeaseMask = bus.ActiveLeaseMask();
+					if ((replay.activeLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
+						replay.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
+					} else {
+						replay.extFlags2 &= ~kOSFBBExt2_ExternalPoseActive;
+					}
+				};
+				refreshLease();
+				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, replay, root);
+				refreshLease();
+				replay.locomotionActive = driverLoaded && driver.RestampCachedPose(a_this) ? 1u : 0u;
+				if (isPaused) {
+					bus.PublishBlackboard(replay);
+				}
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, replay, root);
+				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, replay, root);
+				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			}
+
 			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 
 			std::uint32_t camState = 999u;
@@ -1017,9 +980,7 @@ namespace OSF::Locomotion::Telemetry
 			if (driverLoaded) {
 				Animation::FrameContext ctx{};
 				ctx.nowSec = nowSec;
-				ctx.engineFrameStamp = engineFrameStamp;
-				ctx.hasEngineFrameStamp = hasEngineFrameStamp;
-				ctx.isPaused = false;
+				ctx.motion = authMotion;
 				ctx.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
 				ctx.headingRad = player->data.angle.z;
 				ctx.cameraYawRad = camYaw;
@@ -1077,47 +1038,38 @@ namespace OSF::Locomotion::Telemetry
 			{
 				OSF_PERF_SCOPE(PerfStage::kComposeCharacterBus);
 				OSFLocomotionBlackboardV1 bb{};
-				if (mmStatus.duplicatePass && bus.Core().CopyBlackboard(&bb)) {
-					// Duplicate pass caught by sub-2ms timestamp guard: keep the already-published
-					// blackboard intact (preserving velocity, gravity, and one-shot landing events).
-				} else {
-					populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
-					bb.capsuleVel[0] = mmStatus.smoothedVelX;
-					bb.capsuleVel[1] = mmStatus.smoothedVelY;
-					bb.capsuleVel[2] = mmStatus.verticalVelZ;
-					bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
-					bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
-					bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
-					bb.groundDistanceM = mmStatus.groundDistanceM;
-					bb.playRate = mmStatus.playRate;
-					bb.localTimeSec = mmStatus.localTimeSec;
-					bb.clipIndex = mmStatus.clipIndex;
-					bb.locomotionActive = mmStatus.active ? 1u : 0u;
-					bb.bankMode = mmStatus.bankMode;
-					bb.airbornePhase = mmStatus.airbornePhase;
-					bb.gait = mmStatus.gait;
-					if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
-					bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
-					bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
-					bb.groundNormal[0] = mmStatus.groundNormal[0];
-					bb.groundNormal[1] = mmStatus.groundNormal[1];
-					bb.groundNormal[2] = mmStatus.groundNormal[2];
-					bb.slopeGrade = mmStatus.slopeGrade;
-					const bool boostPackNow = driverLoaded
-						? mmStatus.boostPackActive
-						: (hasSyncJumpState && syncJumpState == 3);
-					if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
-					if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
-					if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
-					if (bus.Core().PublishBlackboardForFrame(bb, hasEngineFrameStamp, mmStatus.duplicatePass) && hasEngineFrameStamp) {
-						g_lastSimEngineFrameStamp.store(engineFrameStamp, std::memory_order_relaxed);
-						g_hasLastSimEngineFrameStamp.store(true, std::memory_order_release);
-					}
-				}
+				populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
+				bb.capsuleVel[0] = mmStatus.smoothedVelX;
+				bb.capsuleVel[1] = mmStatus.smoothedVelY;
+				bb.capsuleVel[2] = mmStatus.verticalVelZ;
+				bb.horizontalSpeedMps = mmStatus.horizontalSpeedMps;
+				bb.desiredSpeedMps = mmStatus.desiredSpeedMps;
+				bb.gravityScaleG = driverLoaded ? mmStatus.effectiveGravityG : (hasGravityScale ? nativeGravityScale : 1.0f);
+				bb.groundDistanceM = mmStatus.groundDistanceM;
+				bb.playRate = mmStatus.playRate;
+				bb.localTimeSec = mmStatus.localTimeSec;
+				bb.clipIndex = mmStatus.clipIndex;
+				bb.locomotionActive = mmStatus.active ? 1u : 0u;
+				bb.bankMode = mmStatus.bankMode;
+				bb.airbornePhase = mmStatus.airbornePhase;
+				bb.gait = mmStatus.gait;
+				if (mmStatus.inReversalPivot) bb.extFlags |= kOSFBBExt_InReversalPivot;
+				bb.landingImpactSpeedMps = mmStatus.landingImpactSpeedMps;
+				bb.speedScale = driverLoaded ? mmStatus.speedScale : 1.0f;
+				bb.groundNormal[0] = mmStatus.groundNormal[0];
+				bb.groundNormal[1] = mmStatus.groundNormal[1];
+				bb.groundNormal[2] = mmStatus.groundNormal[2];
+				bb.slopeGrade = mmStatus.slopeGrade;
+				const bool boostPackNow = driverLoaded
+					? mmStatus.boostPackActive
+					: (hasSyncJumpState && syncJumpState == 3);
+				if (boostPackNow)            bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
+				if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
+				if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
+				bus.Core().PublishBlackboardForFrame(bb, hasEngineFrameStamp, false);
 				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb, actorRootPtr);
 				if (driverLoaded && !mmStatus.active &&
-				    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u &&
-				    bus.Core().HasStageLayers(kOSFPoseStage_PostLocomotion)) {
+				    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
 					driver.CaptureExternalHandbackPose(a_this, nowSec, bb.simDtSec);
 				}
 				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb, actorRootPtr);
@@ -1426,8 +1378,6 @@ namespace OSF::Locomotion::Telemetry
 		g_cachedPlayerOwnerHandle.store(0u, std::memory_order_relaxed);
 		g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
 		g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
-		g_hasLastSimEngineFrameStamp.store(false, std::memory_order_release);
-		g_lastSimEngineFrameStamp.store(0u, std::memory_order_relaxed);
 		g_graphVarCache.Reset();
 		std::scoped_lock l{ g_spacesuitProbe.lock };
 		g_spacesuitProbe.fastValid.store(false, std::memory_order_release);

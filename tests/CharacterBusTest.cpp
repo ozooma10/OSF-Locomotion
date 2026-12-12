@@ -559,6 +559,9 @@ namespace
 		{
 			API::CharacterBusCore bus;
 			OSFLocomotionBlackboardV1 realBb{};
+			OSFLocomotionBlackboardV1 replay{};
+			EXPECT(bus.BeginCompose(MsToNs(10), false, true, 4200, replay));
+			realBb.simDtSec = 1.0f / 60.0f;
 			realBb.engineFrameStamp = 4200u;
 			realBb.capsuleVel[0] = 2.4f;
 			realBb.capsuleVel[1] = 3.9f;
@@ -569,6 +572,13 @@ namespace
 			realBb.gait = kOSFGait_Run;
 			realBb.extFlags2 = kOSFBBExt2_JustTouchedDown | kOSFBBExt2_HeavyLanding;
 			EXPECT(bus.PublishBlackboardForFrame(realBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+
+			EXPECT(!bus.BeginCompose(MsToNs(11), false, false, 0, replay));
+			EXPECT(!bus.BeginCompose(MsToNs(14), false, true, 4200, replay));
+			EXPECT(replay.simDtSec == 0.0f && (replay.extFlags2 & kOSFBBExt2_JustTouchedDown) == 0u);
+			EXPECT(replay.horizontalSpeedMps == realBb.horizontalSpeedMps && replay.gravityScaleG == realBb.gravityScaleG);
+			EXPECT(!bus.BeginCompose(MsToNs(15), true, true, 4200, replay));
+			EXPECT(bus.BeginCompose(MsToNs(16), false, true, 4200, replay));
 
 			// Same-frame shadow/reflection pass with zeroed defaults must be rejected.
 			OSFLocomotionBlackboardV1 dupBb{};

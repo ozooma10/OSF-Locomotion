@@ -6,6 +6,7 @@
 // with zero one-frame lag.
 
 #include "Input/InputObserver.h"
+#include "Movement/DirectionalController.h"
 #include "Telemetry/RigMath.h"
 
 #include <cstdint>
@@ -23,9 +24,7 @@ namespace OSF::Locomotion::Animation
 	struct FrameContext
 	{
 		double            nowSec = 0.0;
-		std::uint32_t     engineFrameStamp = 0;
-		bool              hasEngineFrameStamp = false;
-		bool              isPaused = false;
+		Movement::DirectionalController::AuthoritativeMotionSample motion{};
 		RigMath::Vec3     capsulePos{};
 		float             headingRad = 0.0f;
 		float             cameraYawRad = 0.0f;
@@ -91,7 +90,6 @@ namespace OSF::Locomotion::Animation
 		bool          loaded = false;
 		bool          enabled = true;
 		bool          active = false;      // stamping MM pose (or inertialized release)
-		bool          duplicatePass = false; // true on same-frame shadow/reflection/pause restamp (do not overwrite Bus state)
 		std::int16_t  clipIndex = -1;
 		float         localFrame = 0.0f;
 		float         localTimeSec = 0.0f;
@@ -140,6 +138,9 @@ namespace OSF::Locomotion::Animation
 		// Called inside BGSModelNode::Update on the player BEFORE original compose.
 		// Stamps rig->local->data in-place when active or smoothly releasing.
 		DriverStatus PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx);
+
+		// Replays can write a fresh local buffer, but must never bind a new rig or advance state.
+		[[nodiscard]] bool RestampCachedPose(RE::BGSModelNode* a_modelNode) noexcept;
 
 		// Captures an externally authored full-body pose from rig->local (e.g. from a
 		// PostLocomotion layer holding kOSFLease_YieldFullBodyPose) so releasing the lease

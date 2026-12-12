@@ -447,6 +447,33 @@ namespace OSF::Locomotion::API
 		}
 
 		// --- 5. Blackboard --------------------------------------------------
+		// Claim the tick before any graph probes or callbacks. Replays use a private
+		// snapshot so polling clients still see the original touchdown pulse.
+		[[nodiscard]] bool BeginCompose(std::uint64_t a_nowNs, bool a_paused, bool a_hasStamp,
+			std::uint32_t a_stamp, OSFLocomotionBlackboardV1& a_replay) noexcept
+		{
+			std::scoped_lock lock{ _mutex };
+			const bool repeated = a_hasStamp && _hasStartedStamp && a_stamp == _startedStamp;
+			const bool tooSoon = _lastStartNs != 0 && a_nowNs < _lastStartNs + 2'000'000ull;
+			if (!a_paused && !repeated && !tooSoon) {
+				_lastStartNs = a_nowNs;
+				_hasStartedStamp = a_hasStamp;
+				_startedStamp = a_stamp;
+				return true;
+			}
+			a_replay = _hasBlackboard ? _blackboard : OSFLocomotionBlackboardV1{};
+			a_replay.structSize = sizeof(a_replay);
+			a_replay.simDtSec = 0.0f;
+			a_replay.extFlags2 &= ~kOSFBBExt2_JustTouchedDown;
+			if (a_paused) {
+				_lastStartNs = 0;
+				_hasStartedStamp = false;
+				a_replay.engineFrameStamp = a_stamp;
+				a_replay.extFlags |= kOSFBBExt_Paused;
+			}
+			return false;
+		}
+
 		void PublishBlackboard(const OSFLocomotionBlackboardV1& a_bb) noexcept
 		{
 			std::scoped_lock lock{ _mutex };
@@ -476,10 +503,8 @@ namespace OSF::Locomotion::API
 			_blackboard = a_bb;
 			_blackboard.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
 			_hasBlackboard = true;
-			if (a_hasFrameStamp) {
-				_lastPublishedFrameStamp = a_bb.engineFrameStamp;
-				_hasPublishedFrameStamp = true;
-			}
+			_lastPublishedFrameStamp = a_bb.engineFrameStamp;
+			_hasPublishedFrameStamp = a_hasFrameStamp;
 			return true;
 		}
 
@@ -697,6 +722,8 @@ namespace OSF::Locomotion::API
 			_teleportCarryVelY = 0.0f;
 			_teleportCarryVelConsumed = true;
 			_hasTeleportCarry.store(false, std::memory_order_release);
+			_lastStartNs = 0;
+			_hasStartedStamp = false;
 			_hasBlackboard = false;
 			_hasPublishedFrameStamp = false;
 			_lastPublishedFrameStamp = 0u;
@@ -733,6 +760,8 @@ namespace OSF::Locomotion::API
 			_teleportCarryVelX = 0.0f;
 			_teleportCarryVelY = 0.0f;
 			_teleportCarryVelConsumed = true;
+			_lastStartNs = 0;
+			_hasStartedStamp = false;
 			_hasBlackboard = false;
 			_hasPublishedFrameStamp = false;
 			_lastPublishedFrameStamp = 0u;
@@ -982,6 +1011,9 @@ namespace OSF::Locomotion::API
 		float                                     _teleportCarryVelX = 0.0f;
 		float                                     _teleportCarryVelY = 0.0f;
 
+		std::uint64_t                             _lastStartNs = 0;
+		bool                                      _hasStartedStamp = false;
+		std::uint32_t                             _startedStamp = 0;
 		OSFLocomotionBlackboardV1                 _blackboard{};
 		bool                                      _hasBlackboard = false;
 		bool                                      _hasPublishedFrameStamp = false;

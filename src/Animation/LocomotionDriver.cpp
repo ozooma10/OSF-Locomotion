@@ -341,10 +341,6 @@ namespace OSF::Locomotion::Animation
 
 		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
 		SlopeEstimator          slopeEstimator;
-		std::uint32_t           lastEngineFrameStamp = 0;
-		bool                    hasEngineFrameStamp = false;
-		DriverStatus            lastSimulatedStatus{};
-		bool                    hasLastSimulatedStatus = false;
 		bool                    hasPrevLiveFk = false;
 		RigMath::Vec3           prevLiveLFoot{};
 		RigMath::Vec3           prevLiveRFoot{};
@@ -1015,46 +1011,6 @@ namespace OSF::Locomotion::Animation
 			Matching::TurnPhaseMatcher::Output turnMatch{};
 		};
 
-		void RestampCached(
-			const RE::BGSModelNode* a_modelNode,
-			float*                  a_localBuf,
-			DriverStatus&           a_status,
-			bool                    a_isPaused = false) const noexcept
-		{
-			const bool savedLoaded = a_status.loaded;
-			const bool savedEnabled = a_status.enabled;
-			if (hasLastSimulatedStatus) {
-				a_status = lastSimulatedStatus;
-				a_status.loaded = savedLoaded;
-				a_status.enabled = savedEnabled;
-				if (a_isPaused) {
-					a_status.justTouchedDown = false;
-				}
-			}
-			a_status.duplicatePass = true;
-			if (mode != DriveMode::kInactive) {
-				StampDisplayedPose(a_modelNode, a_localBuf, lastStampedUpperBody, lastStampedHeadNeck);
-				a_status.active = true;
-				a_status.clipIndex = static_cast<std::int16_t>(currentClip);
-				a_status.localTimeSec = localTimeSec;
-				a_status.bankMode = ToPublicBankMode(activeBankMode);
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-				a_status.lowerOwner = ActiveLowerOwnerName();
-				a_status.upperOwner = lastStampedUpperBody
-					? ((activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360")
-					: (IsLowerBodyOnlyBankMode(activeBankMode) ? "weapon_vanilla" : "vanilla");
-				a_status.secondary = secondaryDbg;
-#endif
-				const auto& activeDb = ActiveBank().db;
-				if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size()) {
-					a_status.localFrame = localTimeSec * activeDb.clips[static_cast<std::size_t>(currentClip)].fps;
-				}
-				a_status.playRate = playRate;
-			} else {
-				a_status.active = false;
-			}
-		}
-
 		// Consolidated transient animation state reset shared across all bank-mode switches.
 		void ResetTransientBankState(
 			float                a_headingRad,
@@ -1082,38 +1038,24 @@ namespace OSF::Locomotion::Animation
 			mode = DriveMode::kReleasing;
 		}
 
-		// Returns false if this compose is a duplicate same-frame shadow/reflection pass or out-of-order timestamp.
+		// BeginCompose has already excluded paused, duplicate and out-of-order passes.
 		// When Starfield's authoritative physics simDt is fresh (from Hook_FilterMovementData), uses it
 		// directly so animation clocks stay phase-locked to SmoothMover & native Phased Time scaling!
-		bool AdvanceClockAndZHistory(
+		void AdvanceClockAndZHistory(
 			const FrameContext& a_ctx,
 			float&              a_outDt,
 			bool                a_hasAuthSimDt = false,
 			float               a_authSimDt = 0.0f) noexcept
 		{
-			const bool sameEngineFrame =
-				a_ctx.hasEngineFrameStamp && hasEngineFrameStamp &&
-				(a_ctx.engineFrameStamp == lastEngineFrameStamp);
-			const bool tooSoonOrOutOfOrder =
-				(lastFrameSec >= 0.0) && ((a_ctx.nowSec - lastFrameSec) < 0.002);
-			if (sameEngineFrame || tooSoonOrOutOfOrder) {
-				return false;
-			}
-
 			const float dt = (lastFrameSec >= 0.0) ? static_cast<float>(a_ctx.nowSec - lastFrameSec) : 0.0f;
 			const float rawDt = (dt > 0.0f && dt < 0.25f) ? dt : (1.0f / 60.0f);
 			lastFrameSec = a_ctx.nowSec;
-			if (a_ctx.hasEngineFrameStamp) {
-				lastEngineFrameStamp = a_ctx.engineFrameStamp;
-				hasEngineFrameStamp = true;
-			}
 			const float smoothedWallDt = dtSmoother.Smooth(rawDt);
 			a_outDt = (a_hasAuthSimDt && a_authSimDt > 0.001f && a_authSimDt < 0.08f)
 				? a_authSimDt
 				: smoothedWallDt;
 
 			slopeEstimator.PushSample(a_ctx.nowSec, a_ctx.capsulePos.z);
-			return true;
 		}
 
 		// Casts a single fast downward terrain ray below the capsule while airborne/landing so
@@ -1328,17 +1270,14 @@ namespace OSF::Locomotion::Animation
 					mode = DriveMode::kInactive;
 					activeBankMode = BankMode::kNone;
 					releaseBankMode = BankMode::kNone;
-					CaptureExternalHandbackSnapshot(a_localBuf, a_ctx.nowSec, a_dt);
 				} else {
 					inertializer.TriggerTransition(livePose, releaseDurSec);
 					mode = DriveMode::kReleasing;
 				}
 			} else if (mode == DriveMode::kReleasing) {
 				CaptureLivePose(a_localBuf);
-			} else if (externalFullBodyLease) {
-				// Cache Stage 50 ActionOverride pose & .mmdb-space foot FK for zero-pop exit back into GASP.
-				CaptureExternalHandbackSnapshot(a_localBuf, a_ctx.nowSec, a_dt);
 			}
+			// The observer samples external handback once, after PostLocomotion.
 			// Update continuous AerialBodyDynamics during yielded flight (Boostpack / Grav Dash / Glide / Zero-G)
 			// so holstered 3P flight gets smooth additive 3D banking, thrust-ignition kick & Zero-G climb/dive pitch
 			// while keeping Starfield's native thruster VFX, Zero-G hands, and Dr.p's Glide pose intact!
@@ -3754,9 +3693,6 @@ namespace OSF::Locomotion::Animation
 		_impl->standTurnStalled = false;
 		_impl->combatTurnGate.Reset();
 		_impl->slopeEstimator.Reset();
-		_impl->hasEngineFrameStamp = false;
-		_impl->lastSimulatedStatus = {};
-		_impl->hasLastSimulatedStatus = false;
 		_impl->hasPrevLiveFk = false;
 		_impl->hasPoseHistory = false;
 		_impl->wasActiveLastFrame = false;
@@ -3799,6 +3735,19 @@ namespace OSF::Locomotion::Animation
 		_impl->CaptureExternalHandbackSnapshot(localBuf, a_nowSec, a_dt);
 	}
 
+	bool LocomotionDriver::RestampCachedPose(RE::BGSModelNode* a_modelNode) noexcept
+	{
+		std::scoped_lock l{ _impl->lock };
+		if (_impl->mode == DriveMode::kInactive || !a_modelNode || !a_modelNode->rig ||
+		    !a_modelNode->rig->local || !a_modelNode->rig->local->data ||
+		    !_impl->binding.MatchesSkeleton(a_modelNode) || _impl->binding.nodeCount != a_modelNode->nodes.size()) {
+			return false;
+		}
+		auto* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
+		_impl->StampDisplayedPose(a_modelNode, localBuf, _impl->lastStampedUpperBody, _impl->lastStampedHeadNeck);
+		return true;
+	}
+
 	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx)
 	{
 		DriverStatus status{};
@@ -3824,19 +3773,11 @@ namespace OSF::Locomotion::Animation
 			Movement::DirectionalController::GetSingleton().SetRigCompatible(true);
 
 			float* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
-			if (a_ctx.isPaused) {
-				_impl->RestampCached(a_modelNode, localBuf, status, /*a_isPaused=*/true);
-				return status;
-			}
-
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			const auto authMotion = dirCtrl.ReadAuthoritativeMotion();
+			const auto& authMotion = a_ctx.motion;
 
 			float clampedDt = 1.0f / 60.0f;
-			if (!_impl->AdvanceClockAndZHistory(a_ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt)) {
-				_impl->RestampCached(a_modelNode, localBuf, status, /*a_isPaused=*/false);
-				return status;
-			}
+			_impl->AdvanceClockAndZHistory(a_ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt);
 			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(_impl->cachedFeelVersion, _impl->cachedFeel);
 			const auto& feelCfg = _impl->cachedFeel;
 
@@ -4268,9 +4209,6 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
-			_impl->lastSimulatedStatus = status;
-			_impl->lastSimulatedStatus.duplicatePass = false;
-			_impl->hasLastSimulatedStatus = true;
 		}
 
 		// Dispatch native BGSFootstepManager outside _impl->lock so our
