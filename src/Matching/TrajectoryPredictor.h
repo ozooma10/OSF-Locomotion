@@ -184,6 +184,7 @@ namespace OSF::Locomotion::Matching
 			_hasPrevDesiredYaw = false;
 			_steerYawRateCw = 0.0f;
 			_steerHoldSec = 0.0f;
+			_steerGapSec = 0.0f;
 			_intentVolatility = 0.0f;
 			_fallbackSmoothedDirYaw = 0.0f;
 			_hasFallbackSmoothedDir = false;
@@ -471,17 +472,15 @@ namespace OSF::Locomotion::Matching
 			// Track continuous steering angular velocity (camera mouse/right-stick yaw rate + smooth
 			// analog stick rotation, explicitly excluding >=20 deg discrete keyboard WASD step jumps)
 			// and intent volatility (abrupt direction cuts or steering reversals).
-			float rawCamStepRate = 0.0f;
-			if (_hasPrevCamYaw && frameDt > 1e-4f) {
-				rawCamStepRate = std::clamp(Math::WrapPi(a_camYawRad - _prevCamYawRad) / frameDt, -6.5f, 6.5f);
-			}
+			float steerDelta = (_hasPrevCamYaw && frameDt > 1e-4f)
+				? Math::WrapPi(a_camYawRad - _prevCamYawRad) : 0.0f;
+			const float rawCamStepRate = frameDt > 1e-4f ? std::clamp(steerDelta / frameDt, -6.5f, 6.5f) : 0.0f;
 			_prevCamYawRad = a_camYawRad;
 			_hasPrevCamYaw = true;
 			const float camRateAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.045f) : 1.0f;
 			_smoothedCamYawRateCw += (rawCamStepRate - _smoothedCamYawRateCw) * camRateAlpha;
 
 			bool discreteInputJump = false;
-			float rawAnalogStickRate = 0.0f;
 			if (isMoving) {
 				const float localInputYaw = std::atan2(a_moveX, a_moveY);
 				if (_hasPrevLocalInput && frameDt > 1e-4f) {
@@ -489,7 +488,7 @@ namespace OSF::Locomotion::Matching
 					if (std::abs(dLocal) > 0.35f) {
 						discreteInputJump = true;
 					} else {
-						rawAnalogStickRate = std::clamp(dLocal / frameDt, -6.5f, 6.5f);
+						steerDelta += dLocal;
 					}
 				}
 				_prevLocalInputYaw = localInputYaw;
@@ -518,30 +517,40 @@ namespace OSF::Locomotion::Matching
 				_hasPrevDesiredYaw = false;
 			}
 
-			const float rawSteerRate = std::clamp(rawCamStepRate + rawAnalogStickRate, -6.5f, 6.5f);
+			// Input can arrive less frequently than simulation ticks. Group repeated
+			// yaw samples with the next delta before clamping its rate. Keep the raw
+			// sign for immediate reversal detection and never defer discrete cuts.
+			constexpr float kMaxSteerGapSec = 0.034f;
+			const float rawSteerRate = frameDt > 1e-4f ? steerDelta / frameDt : 0.0f;
 			const bool reversingSteering = (rawSteerRate * _steerYawRateCw < -0.10f) && (std::abs(rawSteerRate) >= 0.25f);
 			if (!isMoving || reversingNow || discreteInputJump) {
-				// Rapid invalidation on stop, reversal, or discrete WASD key direction change.
 				_steerYawRateCw = 0.0f;
 				_steerHoldSec = 0.0f;
-			} else if (reversingSteering) {
-				_steerYawRateCw = rawSteerRate * 0.50f;
-				_steerHoldSec = frameDt;
-				_intentVolatility = std::min(1.0f, std::max(_intentVolatility, 0.65f));
+				_steerGapSec = 0.0f;
 			} else if (std::abs(rawSteerRate) < 0.20f) {
-				// Steering stopped: decay predicted angular velocity aggressively so character straightens cleanly.
-				if (frameDt > 1e-4f) {
-					_steerYawRateCw *= Math::ExpDecay(frameDt, 0.020f);
-					_steerHoldSec = std::max(0.0f, _steerHoldSec - frameDt * 6.0f);
-				}
-				if (std::abs(_steerYawRateCw) < 0.10f) {
-					_steerYawRateCw = 0.0f;
-					_steerHoldSec = 0.0f;
+				_steerGapSec = std::min(0.080f, _steerGapSec + frameDt);
+				if (_steerGapSec > kMaxSteerGapSec && _steerYawRateCw != 0.0f) {
+					// After the short grace period, settle within the existing 80 ms stop budget.
+					const float decayDt = std::min(frameDt, _steerGapSec - kMaxSteerGapSec);
+					_steerYawRateCw *= Math::ExpDecay(decayDt, 0.012f);
+					_steerHoldSec = std::max(0.0f, _steerHoldSec - decayDt * 6.0f);
+					if (std::abs(_steerYawRateCw) < 0.10f || _steerGapSec >= 0.080f) {
+						_steerYawRateCw = 0.0f;
+						_steerHoldSec = 0.0f;
+					}
 				}
 			} else {
-				const float steerAlpha = (frameDt > 1e-4f) ? Math::ExpAlpha(frameDt, 0.040f) : 1.0f;
-				_steerYawRateCw += (rawSteerRate - _steerYawRateCw) * steerAlpha;
-				_steerHoldSec = std::min(2.0f, _steerHoldSec + frameDt);
+				const float sampleDt = frameDt + (_steerHoldSec > 0.0f && _steerGapSec <= kMaxSteerGapSec ? _steerGapSec : 0.0f);
+				const float steerRate = std::clamp(steerDelta / sampleDt, -6.5f, 6.5f);
+				_steerGapSec = 0.0f;
+				if (reversingSteering) {
+					_steerYawRateCw = steerRate * 0.50f;
+					_steerHoldSec = frameDt;
+					_intentVolatility = std::min(1.0f, std::max(_intentVolatility, 0.65f));
+				} else {
+					_steerYawRateCw += (steerRate - _steerYawRateCw) * Math::ExpAlpha(sampleDt, 0.040f);
+					_steerHoldSec = std::min(2.0f, _steerHoldSec + sampleDt);
+				}
 			}
 			const float steerConf = Math::Smoothstep(0.03f, 0.11f, _steerHoldSec);
 			const float extrapSteerRateCw = std::clamp(_steerYawRateCw, -4.0f, 4.0f) * steerConf;
@@ -633,6 +642,11 @@ namespace OSF::Locomotion::Matching
 				.speedScale = effSpeedScale,
 				.desiredPhysSpeedMps = a_desiredPhysSpeedMps,
 				.extrapSteerRateCw = extrapSteerRateCw,
+				// Once heading and steering agree, a short decay underpredicts the
+				// bend enough to alternate between a straight stride and a bank.
+				.steerHalfLifeSec = 0.65f + (effSustainedCurveDir * extrapSteerRateCw > 0.0f
+					? 1.35f * Math::Smoothstep(0.16f, 0.40f, _steerHoldSec) * (1.0f - _intentVolatility)
+					: 0.0f),
 				.effSprint = effSprint,
 				.walkMode = a_walkMode,
 				.isCrouching = a_isCrouching,
@@ -718,7 +732,7 @@ namespace OSF::Locomotion::Matching
 			sim.RestorePredictionState(_velX, _velY, p.moverState);
 
 			const bool  extrapCurve = p.isMoving && !p.reversingNow && (std::abs(p.extrapSteerRateCw) > 0.12f);
-			const float steerDecayStep = extrapCurve ? Math::ExpDecay(kStep, 0.65f) : 1.0f;
+			const float steerDecayStep = extrapCurve ? Math::ExpDecay(kStep, p.steerHalfLifeSec) : 1.0f;
 			float       curSteerRate = extrapCurve ? p.extrapSteerRateCw : 0.0f;
 
 			float simX = 0.0f;
@@ -1269,6 +1283,7 @@ namespace OSF::Locomotion::Matching
 			float                                  speedScale = 1.0f;
 			float                                  desiredPhysSpeedMps = -1.0f;
 			float                                  extrapSteerRateCw = 0.0f;
+			float                                  steerHalfLifeSec = 0.65f;
 			bool                                   effSprint = false;
 			bool                                   walkMode = false;
 			bool                                   isCrouching = false;
@@ -1371,6 +1386,7 @@ namespace OSF::Locomotion::Matching
 		bool                          _hasPrevDesiredYaw = false;
 		float                         _steerYawRateCw = 0.0f;
 		float                         _steerHoldSec = 0.0f;
+		float                         _steerGapSec = 0.0f;
 		float                         _intentVolatility = 0.0f;
 		float                         _fallbackSmoothedDirYaw = 0.0f;
 		bool                          _hasFallbackSmoothedDir = false;

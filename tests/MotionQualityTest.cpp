@@ -373,6 +373,25 @@ namespace
 		if (runIdx < 0) return;
 		const auto& runClip = a_db.clips[static_cast<std::size_t>(runIdx)];
 
+		const auto nFrames = runClip.frameCount;
+		auto countArcs = [&](const QueryFeatures& q, int direction) {
+			std::uint32_t arcWins = 0;
+			for (std::uint32_t f = 0; f < nFrames; ++f) {
+				QueryFeatures qf = q;
+				const auto& mf = a_db.frames[runClip.startFrameIndex + f];
+				std::memcpy(qf.lFootLocal, mf.lFootLocal, sizeof(qf.lFootLocal));
+				std::memcpy(qf.rFootLocal, mf.rFootLocal, sizeof(qf.rFootLocal));
+				std::memcpy(qf.lFootVel, mf.lFootVel, sizeof(qf.lFootVel));
+				std::memcpy(qf.rFootVel, mf.rFootVel, sizeof(qf.rFootVel));
+				std::memcpy(qf.hipsVel, mf.hipsVel, sizeof(qf.hipsVel));
+				const auto m = MotionMatcher::Search(a_db, qf, runIdx, static_cast<std::int32_t>(f), false);
+				if (a_db.clips[m.clipIndex].isArcLoop && a_db.clips[m.clipIndex].arcDir == direction) {
+					++arcWins;
+				}
+			}
+			return arcWins;
+		};
+
 		const FeelPreset presets[3]{ FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy };
 		const int fpsList[3]{ 30, 60, 120 };
 
@@ -510,21 +529,7 @@ namespace
 			Check(posErrCm[2] < 25.0f, "90 deg/s curve +600ms position error drops well below 25 cm (was 82 cm)");
 
 			// Test across ALL 88 starting frames of M_Relaxed_Run_Loop_F: must select M_Neutral_Run_Arc_*_R 88/88 times!
-			std::uint32_t arcWins = 0;
-			const std::uint32_t nFrames = std::min<std::uint32_t>(runClip.frameCount, 88u);
-			for (std::uint32_t f = 0; f < nFrames; ++f) {
-				QueryFeatures qf = q;
-				const auto& mf = a_db.frames[runClip.startFrameIndex + f];
-				std::memcpy(qf.lFootLocal, mf.lFootLocal, sizeof(qf.lFootLocal));
-				std::memcpy(qf.rFootLocal, mf.rFootLocal, sizeof(qf.rFootLocal));
-				std::memcpy(qf.lFootVel, mf.lFootVel, sizeof(qf.lFootVel));
-				std::memcpy(qf.rFootVel, mf.rFootVel, sizeof(qf.rFootVel));
-				std::memcpy(qf.hipsVel, mf.hipsVel, sizeof(qf.hipsVel));
-				const auto m = MotionMatcher::Search(a_db, qf, runIdx, static_cast<std::int32_t>(f), false);
-				if (a_db.clips[m.clipIndex].isArcLoop && a_db.clips[m.clipIndex].arcDir > 0) {
-					++arcWins;
-				}
-			}
+			const auto arcWins = countArcs(q, 1);
 			std::printf("  Sustained 90d/s curve Arc selection: %u/%u frames selected M_Neutral_Run_Arc_*_R\n", arcWins, nFrames);
 			Check(arcWins == nFrames, "Sustained 90 deg/s mouse curve selects curved Run_Arc_*_R across 88/88 starting frames");
 
@@ -563,6 +568,74 @@ namespace
 				Check(qRev.steerYawRateCw <= 0.0f && qRev.intentVolatility >= 0.50f,
 					"Steering reversal immediately invalidates positive curve extrapolation and raises intentVolatility");
 			}
+		}
+
+		// Same 90 deg/s curve delivered every other tick. Sample both phases of
+		// the input clock, with camera yaw and with a rotating left stick.
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		for (int fps : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / fps;
+			float worstError = 0.0f;
+			for (bool stick : { false, true }) {
+				const int direction = stick ? -1 : 1;
+				const float omega = direction * 90.0f * kDegToRad;
+				for (int phase : { 0, 1 }) {
+					SmoothMover sm;
+					TrajectoryPredictor tp;
+					QueryFeatures q{};
+					float x = 0.0f, y = 0.0f, h = 0.0f, yaw = 0.0f;
+					sm.SyncFromActual(0.0f, 0.0f, 0.0f, feel.mover.jogSpeedMps);
+					auto advance = [&](int i, float delta) {
+						yaw = Wrap2Pi(yaw + delta);
+						const float cam = stick ? 0.0f : yaw;
+						const float mx = stick ? std::sin(yaw) : 0.0f;
+						const float my = stick ? std::cos(yaw) : 1.0f;
+						const auto o = sm.Step(mx, my, false, false, cam, h, dt, feel.mover);
+						h = Wrap2Pi(h + o.yawVelRadS * dt);
+						x += o.velX * dt;
+						y += o.velY * dt;
+						const auto state = sm.CapturePredictionState();
+						tp.UpdateHistory(i * dt, x, y, h, cam, mx, my, false, false, q,
+							feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
+							true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &state);
+					};
+					auto sampledDelta = [&](int i) {
+						return (i + phase) % 2 == 1 ? 2.0f * omega * dt : 0.0f;
+					};
+					int step = 0;
+					for (; step < fps; ++step) advance(step, 0.0f);
+					for (; step < 2 * fps; ++step) advance(step, sampledDelta(step));
+					tp.PredictFuture(q);
+					Check(std::abs(q.steerYawRateCw - omega) < 0.05f,
+						"Repeated yaw samples preserve the time-averaged steering rate");
+					Check(countArcs(q, direction) == nFrames,
+						"Grouped camera and analog steering select the correct arc at every stride phase");
+
+					const auto predicted = q;
+					const float x0 = x, y0 = y, h0 = h;
+					const int horizon = step + static_cast<int>(std::lround(0.6f * fps));
+					for (; step < horizon; ++step) advance(step, sampledDelta(step));
+					float ax, ay;
+					const float scale = feel.trajectory.jogClipSpeedMps / feel.trajectory.jogSpeedMps;
+					OSF::Locomotion::Math::WorldDeltaToActorLocal(
+						(x - x0) * scale, (y - y0) * scale, std::cos(h0), std::sin(h0), ax, ay);
+					const float errorCm = 100.0f * std::hypot(
+						predicted.trajPosXY[3][0] - ax, predicted.trajPosXY[3][1] - ay);
+					worstError = std::max(worstError, errorCm);
+					Check(errorCm < 25.0f, "Grouped input keeps 600 ms curve prediction within 25 cm");
+
+					if (phase == 0) {
+						advance(step, 0.0f);
+						advance(step + 1, -omega * dt);
+						Check(q.steerYawRateCw * omega <= 0.0f && q.intentVolatility >= 0.50f,
+							"Reversal after a duplicate yaw sample immediately cancels the old prediction");
+					} else {
+						for (int i = 0; i < static_cast<int>(std::ceil(0.080f * fps)); ++i) advance(step + i, 0.0f);
+						Check(std::abs(q.steerYawRateCw) < 0.25f, "Grouped steering settles after input stops");
+					}
+				}
+			}
+			std::printf("  Grouped steering @ %3d FPS: worst +600ms error %.1f cm\n", fps, worstError);
 		}
 	}
 
