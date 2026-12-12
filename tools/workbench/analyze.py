@@ -172,6 +172,40 @@ def lock_position(rows, enabled):
             f"{label} {change*100:+.2f} cm at {rows[onset]['time_s']:.3f} s"]
 
 
+def controller_lock(rows):
+    # Before Move, the actor can still be ahead of the controller by the
+    # previous velocity times the unconsumed part of the physics step.
+    onset = next((i for i, r in enumerate(rows) if r['movement_locked']), None)
+    need(onset is not None and onset > 0, 'Missing controller lock boundary')
+    prev, r = rows[onset-1:onset+1]
+    locked = [x for x in rows if x['movement_locked']]
+    last = 0
+    for x in [prev, *locked]:
+        need(last < x['filter_qpc'] <= x['commit_qpc'] <= x['ctrl_qpc'],
+             'Stale or unpaired controller sample')
+        last = x['ctrl_qpc']
+    need(0 <= prev['world_remainder_s'] < prev['world_step_dt'] and cmd(prev) > 2.5,
+         'Missing moving approach or physics timing')
+
+    def xy(row, key):
+        return complex(row[key + '_x'], row[key + '_y'])
+
+    check(all(abs(xy(x, 'ctrl_input')) < .0001 and abs(xy(x, 'ctrl_desired')) < .001 for x in locked),
+          'Nonzero native controller input or desired velocity during lock')
+    actor, before, after = (xy(r, key) for key in ('actor_before', 'ctrl_before', 'ctrl_after'))
+    need(abs(actor - xy(prev, 'log')) <= .001, 'Actor position changed before the sampled move')
+    lead = actor - before
+    predicted = xy(prev, 'cmd_vel') * prev['world_remainder_s']
+    error = max(abs(lead - predicted), abs(after - before), abs(xy(r, 'log') - after),
+                abs(xy(r, 'cap') - after))
+    detail = (f"Frame {r['frame']:.0f}, {1 / prev['world_step_dt']:.1f} Hz physics. "
+              f"Zero controller input, {100 * abs(after-before):.3f} cm movement inside Move. "
+              f"Actor lead {100 * abs(lead):.2f} cm, predicted {100 * abs(predicted):.2f} cm "
+              f"at {cmd(prev):.2f} m/s for {1000 * prev['world_remainder_s']:.2f} ms. "
+              f"Maximum discrepancy {1000 * error:.2f} mm.")
+    return ['review' if error > .001 else 'passed', detail]
+
+
 def uneven_steps(rows):
     # Diagnostic only. Camera and collision response can change the measured
     # displacement even when the submitted movement is continuous.
@@ -223,6 +257,13 @@ def score(rows, names):
             checks['Lock position, F6 ' + mode] = ['blocked', str(e)]
     if rows:
         checks['Step timing'] = uneven_steps(rows)
+        if 'ctrl_qpc' in rows[0]:
+            try:
+                checks['Controller at lock'] = controller_lock([r for r in rows if r['marker'] == 5])
+            except Missing as e:
+                checks['Controller at lock'] = ['blocked', str(e)]
+            except ValueError as e:
+                checks['Controller at lock'] = ['failed', str(e)]
     rev = [r for r in rows if r['marker'] == 1 and r['dt'] > 0]
     rate = 1 / statistics.mean(r['dt'] for r in rev) if rev else 0
     checks['120 FPS coverage'] = ['passed' if 114 <= rate <= 126 else 'blocked',

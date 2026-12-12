@@ -1,6 +1,7 @@
 import unittest
 
-from analyze import Missing, curves, jump, lock, lock_position, lock_segment, reversals, score, stick, uneven_steps
+from analyze import (Missing, controller_lock, curves, jump, lock, lock_position,
+                     lock_segment, reversals, score, stick, uneven_steps)
 
 
 def sample(i, y=1.0, speed=4.0):
@@ -55,6 +56,31 @@ class WorkbenchTest(unittest.TestCase):
         for r in rows:
             r.update(mm_active=0, filter_qpc=0)
         self.assertEqual(lock_position(rows, False)[0], 'review')
+
+    def test_controller_gap_and_zero_input_are_independent(self):
+        prev, first = sample(0), sample(1, speed=0)
+        prev.update(cmd_vel_x=2.4, cmd_vel_y=3.2, ctrl_qpc=3, world_step_dt=1/60,
+                    world_remainder_s=.01, log_x=.024, log_y=.032)
+        first.update(frame=1, movement_locked=1, filter_qpc=4, commit_qpc=5, ctrl_qpc=6,
+                     ctrl_input_x=0, ctrl_input_y=0, ctrl_desired_x=0, ctrl_desired_y=0,
+                     actor_before_x=.024, actor_before_y=.032, ctrl_before_x=0, ctrl_before_y=0,
+                     ctrl_after_x=0, ctrl_after_y=0, log_x=0, log_y=0, cap_y=0)
+        rows = [prev, first]
+        state, detail = controller_lock(rows)
+        self.assertEqual(state, 'passed')
+        self.assertIn('predicted 4.00 cm', detail)
+        # Equal lengths with the wrong direction must still get flagged.
+        prev['cmd_vel_x'] *= -1
+        self.assertEqual(controller_lock(rows)[0], 'review')
+        prev['cmd_vel_x'] *= -1
+        first['ctrl_after_y'] = .003
+        self.assertEqual(controller_lock(rows)[0], 'review')
+        first['ctrl_desired_y'] = .1
+        with self.assertRaisesRegex(ValueError, 'Nonzero'):
+            controller_lock(rows)
+        first['ctrl_qpc'] = prev['ctrl_qpc']
+        with self.assertRaisesRegex(Missing, 'unpaired'):
+            controller_lock(rows)
 
     def test_two_frame_position_catchup(self):
         rows = [sample(i) for i in range(5)]
