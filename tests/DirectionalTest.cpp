@@ -784,6 +784,19 @@ namespace
 				"Preset switch updates non-overridden preset fields while preserving INI [Tuning] and live ArmCarriage");
 
 			rt.ClearIniTuningOverrides();
+			snap = rt.Snapshot();
+			Check(Near(snap.bodyDynamics.slopePostureScale, baseSmooth.bodyDynamics.slopePostureScale) &&
+			      Near(snap.pelvisDynamicsScale, baseSmooth.pelvisDynamicsScale) &&
+			      Near(snap.mover.accelRate, baseSmooth.mover.accelRate) && Near(snap.armCarriageDeg, 3.5f),
+				"Clearing INI tuning restores preset dynamics and preserves live arm carriage");
+			rt.LoadIniText("[General]\nArmCarriageDeg=1.5\n[Tuning]\nArmCarriageDeg=2.5\n");
+			Check(Near(rt.Snapshot().armCarriageDeg, 2.5f), "Tuning overrides general arm carriage");
+			rt.ClearIniTuningOverrides();
+			Check(Near(rt.Snapshot().armCarriageDeg, 1.5f), "Clearing tuning restores general arm carriage");
+			rt.LoadIniText("[Tuning]\nArmCarriageDeg=2.5\n");
+			rt.SetArmCarriageDeg(3.5f);
+			rt.ClearIniTuningOverrides();
+			Check(Near(rt.Snapshot().armCarriageDeg, 3.5f), "Live arm edit survives clearing an INI override");
 			rt.SetArmCarriageDeg(0.0f);
 			rt.SetPreset(FeelPreset::kResponsive);
 		}

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -301,6 +302,7 @@ namespace OSF::Locomotion::Config
 		std::optional<float> lateralFrictionRate;
 		std::optional<float> accelRate;
 		std::optional<float> blendScale;
+		float                generalArmCarriageDeg = 0.0f;
 		std::optional<float> armCarriageDeg;
 		std::optional<float> leanHalfLifeSec;
 		std::optional<float> slopePostureScale;
@@ -478,6 +480,7 @@ namespace OSF::Locomotion::Config
 				tuningOverrides.pelvisDynamicsScale = std::clamp(f, 0.0f, 2.0f);
 			}
 		});
+		tuningOverrides.generalArmCarriageDeg = prof.armCarriageDeg;
 		tuningOverrides.ApplyTo(prof);
 		if (a_outTuningOverrides) {
 			*a_outTuningOverrides = tuningOverrides;
@@ -551,6 +554,9 @@ namespace OSF::Locomotion::Config
 		void ClearIniTuningOverrides()
 		{
 			std::scoped_lock l{ _lock };
+			if (_iniTuningOverrides.armCarriageDeg) {
+				_profile.armCarriageDeg = _iniTuningOverrides.generalArmCarriageDeg;
+			}
 			_iniTuningOverrides = {};
 			ApplyPresetPreservingUserSettingsLocked(_profile.preset);
 		}
@@ -639,6 +645,8 @@ namespace OSF::Locomotion::Config
 		void SetArmCarriageDeg(float a_deg)
 		{
 			std::scoped_lock l{ _lock };
+			if (!std::isfinite(a_deg)) return;
+			_iniTuningOverrides.armCarriageDeg.reset();  // The live slider now owns this setting.
 			_profile.armCarriageDeg = std::clamp(a_deg, -6.0f, 6.0f);
 			_version.fetch_add(1u, std::memory_order_release);
 		}
@@ -653,8 +661,6 @@ namespace OSF::Locomotion::Config
 			const bool keepContextualGaze = _profile.enableContextualGaze;
 			const float keepWalkSpeed = _profile.walkSpeedMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
-			const auto  keepBodyDynamics = _profile.bodyDynamics;
-			const float keepPelvisDynScale = _profile.pelvisDynamicsScale;
 
 			_profile = FeelProfile::MakePreset(a_preset);
 			// Layer explicit INI [Tuning] overrides on top of the selected preset before restoring
@@ -667,8 +673,6 @@ namespace OSF::Locomotion::Config
 			_profile.enableContextualGaze = keepContextualGaze;
 			_profile.walkSpeedMps = keepWalkSpeed;
 			_profile.armCarriageDeg = keepArmCarriage;
-			_profile.bodyDynamics = keepBodyDynamics;
-			_profile.pelvisDynamicsScale = keepPelvisDynScale;
 			_profile.SyncTrajectoryFromMover();
 			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
 			_profile.recordToggleVk = _baseRecordToggleVk;
