@@ -69,7 +69,7 @@ namespace OSF::Locomotion::Movement
 		// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 		void UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept;
 
-		// Lock-free snapshot of SmoothMover's noiseless analytical 2D velocity and Starfield's
+		// Synchronized snapshot of SmoothMover's noiseless analytical 2D velocity and Starfield's
 		// authoritative physics simulation delta (shared between SmoothMover and LocomotionDriver
 		// to eliminate clock beat judder and velocity finite-difference lag).
 		struct AuthoritativeMotionSample

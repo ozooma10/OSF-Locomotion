@@ -350,26 +350,33 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_hasCamWorldPitch{ false };
 		std::atomic_bool   g_cameraFreeOrbiting{ false };
 		std::atomic<float>        g_lastFilterDt{ 1.0f / 60.0f };
-		std::atomic<std::int64_t> g_lastFilterQpc{ 0 };
 		std::atomic<double>       g_qpcInvFreqAtomic{ 0.0 };
 
-		// Wait-free 4-slot published SmoothMover::PredictionState ring (written only under g_stateLock
-		// at physics tick cadence; read lock-free once per frame by LocomotionDriver).
-		std::array<SmoothMover::PredictionState, 4> g_moverStateRing{};
-		std::atomic<std::uint32_t>                  g_moverStateWriteIdx{ 0u };
-		std::atomic_bool                            g_moverStatePublished{ false };
+		// One physics sample per filter tick. Readers never need the controller lock.
+		// Only the writer may nest these locks, always g_stateLock then g_motionLock.
+		std::mutex g_motionLock;
+		std::int64_t g_lastFilterQpc = 0;
+		DirectionalController::AuthoritativeMotionSample g_motion{};
 
-		void PublishMoverState(const SmoothMover::PredictionState& a_state) noexcept
+		void PublishMotion(std::int64_t a_qpc, float a_dt,
+			const SmoothMover::StepOutput* a_step = nullptr,
+			const SmoothMover::PredictionState& a_state = {}) noexcept
 		{
-			const std::uint32_t nextIdx = (g_moverStateWriteIdx.load(std::memory_order_relaxed) + 1u) & 3u;
-			g_moverStateRing[nextIdx] = a_state;
-			g_moverStateWriteIdx.store(nextIdx, std::memory_order_release);
-			g_moverStatePublished.store(a_state.valid, std::memory_order_release);
-		}
-
-		void ClearPublishedMoverState() noexcept
-		{
-			g_moverStatePublished.store(false, std::memory_order_release);
+			DirectionalController::AuthoritativeMotionSample sample{};
+			if (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.08f) {
+				sample.hasSimDt = true;
+				sample.simDt = a_dt;
+			}
+			if (a_step && std::isfinite(a_step->velX) && std::isfinite(a_step->velY)) {
+				sample.hasVelocity = true;
+				sample.velX = a_step->velX;
+				sample.velY = a_step->velY;
+				sample.hasMoverState = a_state.valid;
+				sample.moverState = a_state;
+			}
+			std::scoped_lock lock{ g_motionLock };
+			g_motion = sample;
+			g_lastFilterQpc = a_qpc;
 		}
 
 		struct RootMotionSlot
@@ -744,7 +751,6 @@ namespace OSF::Locomotion::Movement
 			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 			g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 			g_smoothValid.store(false, std::memory_order_relaxed);
-			ClearPublishedMoverState();
 			g_walkMode.store(false, std::memory_order_relaxed);
 			g_sprinting.store(false, std::memory_order_relaxed);
 			g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
@@ -1267,7 +1273,6 @@ namespace OSF::Locomotion::Movement
 				g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 				g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
-				ClearPublishedMoverState();
 				g_walkMode.store(false, std::memory_order_relaxed);
 				g_sprinting.store(false, std::memory_order_relaxed);
 				{
@@ -1758,11 +1763,8 @@ namespace OSF::Locomotion::Movement
 			const float measuredVy = g_velY.load(std::memory_order_relaxed);
 			const float inputMag = std::hypot(input.moveX, input.moveY);
 			g_lastFilterDt.store(a_dt, std::memory_order_relaxed);
-			{
-				LARGE_INTEGER nowFilterQpc{};
-				QueryPerformanceCounter(&nowFilterQpc);
-				g_lastFilterQpc.store(nowFilterQpc.QuadPart, std::memory_order_relaxed);
-			}
+			LARGE_INTEGER nowFilterQpc{};
+			QueryPerformanceCounter(&nowFilterQpc);
 
 			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
 			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
@@ -1796,12 +1798,13 @@ namespace OSF::Locomotion::Movement
 				g_cmdVelX.store(seedVx, std::memory_order_relaxed);
 				g_cmdVelY.store(seedVy, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
-				ClearPublishedMoverState();
+				PublishMotion(nowFilterQpc.QuadPart, a_dt);
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				return;
 			}
 			if ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson) {
+				PublishMotion(nowFilterQpc.QuadPart, a_dt);
 				return;
 			}
 
@@ -1840,6 +1843,7 @@ namespace OSF::Locomotion::Movement
 					/*a_maxCatchUpRateRadS=*/snapAlignNow ? 12.0f : 8.0f);
 			};
 			if (!holsteredActive && !combatSmoothActive) {
+				PublishMotion(nowFilterQpc.QuadPart, a_dt);
 				if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 					applyCombatAimCatchUp();
 				}
@@ -2000,6 +2004,9 @@ namespace OSF::Locomotion::Movement
 						smoothOut.inReversalPivot = step.inReversalBrake;
 					}
 				}
+				PublishMotion(nowFilterQpc.QuadPart, a_dt, smoothAllowed ? &smoothOut : nullptr,
+					holsteredActive && smoothAllowed && !powerTargetAim
+						? g_smoothMover.CapturePredictionState() : SmoothMover::PredictionState{});
 			}
 
 			g_sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);
@@ -2018,11 +2025,6 @@ namespace OSF::Locomotion::Movement
 			g_cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
 			g_cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
 			g_smoothValid.store(smoothAllowed, std::memory_order_relaxed);
-			if (holsteredActive && smoothAllowed) {
-				PublishMoverState(g_smoothMover.CapturePredictionState());
-			} else {
-				ClearPublishedMoverState();
-			}
 			if (holsteredActive) {
 				g_inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
 				g_inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
@@ -2330,7 +2332,6 @@ namespace OSF::Locomotion::Movement
 		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
 		if (!a_allowed && !g_combatSmoothAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
-			ClearPublishedMoverState();
 			ClearRootMotionDrive();
 		}
 	}
@@ -2340,7 +2341,6 @@ namespace OSF::Locomotion::Movement
 		g_combatSmoothAllowed.store(a_allowed, std::memory_order_relaxed);
 		if (!a_allowed && !g_smoothMoverAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
-			ClearPublishedMoverState();
 			ClearRootMotionDrive();
 		}
 	}
@@ -2350,7 +2350,6 @@ namespace OSF::Locomotion::Movement
 		g_nativeMovementOverride.store(a_override, std::memory_order_relaxed);
 		if (a_override) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
-			ClearPublishedMoverState();
 			ClearRootMotionDrive();
 		}
 	}
@@ -2399,38 +2398,24 @@ namespace OSF::Locomotion::Movement
 				g_qpcInvFreqAtomic.store(invFreq, std::memory_order_relaxed);
 			}
 		}
-		const auto lastQpc = g_lastFilterQpc.load(std::memory_order_relaxed);
+		std::int64_t lastQpc;
+		{
+			std::scoped_lock lock{ g_motionLock };
+			lastQpc = g_lastFilterQpc;
+			out = g_motion;
+		}
 		if (lastQpc == 0 || invFreq <= 0.0) {
-			return out;
+			return {};
 		}
 		LARGE_INTEGER nowQpc{};
 		QueryPerformanceCounter(&nowQpc);
 		const double ageSec = static_cast<double>(nowQpc.QuadPart - lastQpc) * invFreq;
 		if (ageSec < -0.005 || ageSec > 0.065) {
-			return out;
+			return {};
 		}
-		const float dt = g_lastFilterDt.load(std::memory_order_relaxed);
-		if (std::isfinite(dt) && dt > 0.001f && dt < 0.08f) {
-			out.hasSimDt = true;
-			out.simDt = dt;
-		}
-		if (g_smoothValid.load(std::memory_order_relaxed) &&
-		    !g_nativeMovementOverride.load(std::memory_order_relaxed)) {
-			const float vx = g_cmdVelX.load(std::memory_order_relaxed);
-			const float vy = g_cmdVelY.load(std::memory_order_relaxed);
-			if (std::isfinite(vx) && std::isfinite(vy)) {
-				out.hasVelocity = true;
-				out.velX = vx;
-				out.velY = vy;
-			}
-			if (g_moverStatePublished.load(std::memory_order_acquire)) {
-				const std::uint32_t idx = g_moverStateWriteIdx.load(std::memory_order_acquire) & 3u;
-				const auto snap = g_moverStateRing[idx];
-				if (snap.valid) {
-					out.hasMoverState = true;
-					out.moverState = snap;
-				}
-			}
+		if (!g_smoothValid.load(std::memory_order_relaxed) || g_nativeMovementOverride.load(std::memory_order_relaxed)) {
+			out.hasVelocity = false;
+			out.hasMoverState = false;
 		}
 		return out;
 	}
@@ -2689,7 +2674,6 @@ namespace OSF::Locomotion::Movement
 		g_math.Reset();
 		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
-		ClearPublishedMoverState();
 		g_lowered360Ctrl.Reset();
 		g_was360ActiveIn3P = false;
 		g_wasSmoothDriving = false;
@@ -2722,7 +2706,7 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelX.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
-		g_lastFilterQpc.store(0, std::memory_order_relaxed);
+		PublishMotion(0, 0.0f);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);
 		g_cameraFreeOrbiting.store(false, std::memory_order_relaxed);
