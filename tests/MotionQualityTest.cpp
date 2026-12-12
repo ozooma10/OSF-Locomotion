@@ -64,24 +64,6 @@ namespace
 		return -1;
 	}
 
-	ClipInterruptDescriptor DescribeClip(const MotionDatabase& a_db, std::int32_t a_idx) noexcept
-	{
-		ClipInterruptDescriptor d{};
-		if (a_idx >= 0 && static_cast<std::size_t>(a_idx) < a_db.clips.size()) {
-			const auto& c = a_db.clips[static_cast<std::size_t>(a_idx)];
-			d.isTurn = c.isTurn;
-			d.isTurn180 = c.isTurn180;
-			d.isPivot = c.isPivot;
-			d.isBoxCut = c.isBoxCut;
-			d.isStandTurn = c.isStandTurn;
-			d.isStart = c.isStart;
-			d.isLoop = c.isLoop;
-			d.isStop = c.isStop;
-			d.turnDir = c.turnDir;
-		}
-		return d;
-	}
-
 	void SamplePose(
 		const ClipLibrary&                    a_lib,
 		std::int32_t                          a_clipIdx,
@@ -189,7 +171,6 @@ namespace
 		const auto& turnRClip = a_db.clips[static_cast<std::size_t>(turnRIdx)];
 		const auto& startClip = a_db.clips[static_cast<std::size_t>(startIdx)];
 
-		auto descFn = [&](std::int32_t a_idx) noexcept { return DescribeClip(a_db, a_idx); };
 
 		// (a) Verify fallback FreezeDemotedBlendIn() prevents canceled turn from EVER gaining weight
 		//     across 30 / 60 / 120 FPS (even when pre-warp dead-blending is unavailable).
@@ -214,8 +195,7 @@ namespace
 					return w;
 				};
 				const float wAtCancel = turnWeight();
-				const auto dec = bs.EvaluateInterruptionDeadBlend(
-					DescribeClip(a_db, turnRIdx), DescribeClip(a_db, runIdx), false, 1.0f, descFn);
+				const auto dec = bs.PrepareInterruption(a_db, runIdx, false, 1.0f);
 				Check(dec.useDeadBlend, "Interrupted unfinished Turn_090 triggers interruption dead-blend decision");
 
 				bs.FreezeDemotedBlendIn();
@@ -237,8 +217,7 @@ namespace
 			bsSeq.PushClip(idleIdx, 0.0f, true, a_db.clips[static_cast<std::size_t>(idleIdx)].DurationSec(), 1.0f, 0.27f);
 			bsSeq.PushClip(startIdx, 0.0f, false, startClip.DurationSec(), 1.0f, 0.16f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
 			for (int i = 0; i < 6; ++i) bsSeq.AdvanceSlots(1.0f / 60.0f);
-			const auto decSeq = bsSeq.EvaluateInterruptionDeadBlend(
-				DescribeClip(a_db, startIdx), DescribeClip(a_db, runIdx), false, 1.0f, descFn);
+			const auto decSeq = bsSeq.PrepareInterruption(a_db, runIdx, false, 1.0f);
 			Check(!decSeq.useDeadBlend,
 				"Normal sequential Idle -> Start_F -> Run_Loop_F keeps articulated BlendStack crossfade");
 		}
@@ -307,12 +286,12 @@ namespace
 				}
 
 				// Cancel back to Run_Loop_F using the exact production interruption-aware Dead-Blending decision.
-				const auto dec = bs.EvaluateInterruptionDeadBlend(
-					DescribeClip(a_db, turnRIdx), DescribeClip(a_db, runIdx), false, 1.0f, descFn);
+				const auto dec = bs.PrepareInterruption(a_db, runIdx, false, 1.0f);
 				Check(dec.useDeadBlend, "Interruption decision activates selective Dead-Blending");
 				bs.ReplaceWithSingleClip(runIdx, refTime, true, runClip.DurationSec(), 1.0f);
 				Inertializer::DeadBlendConfig deadCfg{};
 				deadCfg.extrapHalfLifeSec = dec.extrapHalfLifeSec;
+				deadCfg.interruptionJoints = evalJoints;
 				stackInert.TriggerTransition(dispPose, dec.durationSec, deadCfg);
 
 				// Verify turn clip has exact 0% weight in BlendStack immediately after cancellation.
@@ -358,6 +337,88 @@ namespace
 			Check(worstPostCancelTurnWeight < 1e-4f, "Selective Dead-Blending drops canceled turn influence to exact 0%");
 			Check(medDev <= maxAllowedMedianDeg[ci], "Selective Dead-Blending keeps canceled-turn hip/leg deviation low");
 			Check(worstCancelJumpDeg < 22.0f, "Selective Dead-Blending preserves smooth pose continuity on cancel frame");
+		}
+	}
+
+	void TestArcAndStrafeInterruptions(const MotionDatabase& a_db)
+	{
+		const int run = FindClipIndex(a_db, "M_Relaxed_Run_Loop_F");
+		const int right = FindClipIndex(a_db, "M_Neutral_Run_Arc_Small_R");
+		const int left = FindClipIndex(a_db, "M_Neutral_Run_Arc_Small_L");
+		const int wide = FindClipIndex(a_db, "M_Neutral_Run_Arc_Wide_R");
+		if (std::min({ run, right, left, wide }) < 0) {
+			Check(false, "Load run curve fixtures");
+			return;
+		}
+
+		for (int fps : { 30, 60, 120 }) {
+			const float dt = 1.0f / fps;
+			for (int next : { run, left, wide }) {
+				BlendStack stack;
+				auto pushLoop = [&](int clip) {
+					stack.PushClip(clip, 0.0f, true, a_db.clips[clip].DurationSec(),
+						1.0f, 0.27f, 0.0f, BlendCurve::kQuintic, dt, 1.38f);
+				};
+				pushLoop(run);
+				pushLoop(right);
+				for (int i = 0; i < fps / 10; ++i) stack.AdvanceSlots(dt);
+				const auto before = *stack.PrimarySlot();
+				const auto dec = stack.PrepareInterruption(a_db, next, false, 1.0f);
+				Check(!dec.useDeadBlend, "Curve handoff preserves the live stride");
+				Check(stack.PrimarySlot()->freezeBlendIn == (next != wide),
+					"Changing radius preserves a compatible bank, straightening or reversing cancels it");
+				pushLoop(next);
+				if (next == wide) {
+					(void)stack.PrepareInterruption(a_db, left, false, 1.0f);
+					pushLoop(left);
+				}
+				float lower = before.weight, upper = before.upperWeight;
+				for (int i = 0; i < fps / 2; ++i) {
+					stack.AdvanceSlots(dt);
+					for (const auto& slot : stack.Slots()) {
+						if (!slot.active || slot.clipIndex != right) continue;
+						Check(slot.weight <= lower + 1e-4f && slot.upperWeight <= upper + 1e-4f,
+							"Canceled arc cannot regain lower or upper body influence");
+						lower = slot.weight;
+						upper = slot.upperWeight;
+					}
+				}
+			}
+		}
+
+		MotionDatabase combat;
+		std::string err;
+		if (!combat.LoadFromFile("assets/gasp_combat/combat.mmdb", err)) {
+			Check(false, "Load combat database for strafe interruption tests");
+			return;
+		}
+		const int forward = FindClipIndex(combat, "M_Neutral_Run_Loop_F");
+		const int boxR = FindClipIndex(combat, "M_Neutral_Run_Box_F_RL_Rfoot");
+		const int boxL = FindClipIndex(combat, "M_Neutral_Run_Box_F_LL_Rfoot");
+		const int pivotR = FindClipIndex(combat, "M_Neutral_Run_Pivot_LL_RL_Rfoot");
+		const int pivotL = FindClipIndex(combat, "M_Neutral_Run_Pivot_RL_LL_Rfoot");
+		const int pivotF = FindClipIndex(combat, "M_Neutral_Run_Pivot_B_F_Rfoot");
+		const int pivotB = FindClipIndex(combat, "M_Neutral_Run_Pivot_F_B_Rfoot");
+		if (std::min({ forward, boxR, boxL, pivotR, pivotL, pivotF, pivotB }) < 0) {
+			Check(false, "Load combat cut and pivot fixtures");
+			return;
+		}
+		for (int fps : { 30, 60, 120 }) {
+			const float dt = 1.0f / fps;
+			for (int from : { boxR, pivotR, pivotF }) {
+				BlendStack stack;
+				stack.PushClip(forward, 0.0f, true, 1.0f, 1.0f, 0.20f);
+				stack.PushClip(from, 0.8f, false, combat.clips[from].DurationSec(),
+					1.0f, 0.14f, 0.0f, BlendCurve::kResponsive, dt);
+				stack.AdvanceSlots(dt);
+				Check(!stack.PrepareInterruption(combat, from == pivotF ? pivotF : pivotR, false, 1.0f).useDeadBlend,
+					"Same strafe exit keeps articulated crossfade");
+				Check(stack.PrepareInterruption(combat, from == pivotF ? pivotB : boxL, false, 1.0f).useDeadBlend,
+					"Opposing box cut or forward/backward pivot cancels the unfinished action");
+				if (from == pivotF) continue;
+				Check(stack.PrepareInterruption(combat, pivotL, false, 1.0f).useDeadBlend,
+					"Opposing lateral pivot cancels both box cuts and pivots");
+			}
 		}
 	}
 
@@ -642,6 +703,37 @@ namespace
 	// =========================================================================
 	// 3. Closed-Loop Rapid Zigzag Flow (30 / 60 / 120 FPS Full Pipeline)
 	// =========================================================================
+	void TestAdaptiveInterruptionDuration()
+	{
+		auto timeToSettle = [](float angle, float speed, bool adapt) {
+			Inertializer blend;
+			blend.Resize(1);
+			std::vector<InertialPoseJoint> pose(1), target(1), output;
+			const float prevRotation[3]{ -speed * 0.01f, 0.0f, 0.0f };
+			OSF::Locomotion::Math::ScaledAngleAxisToQuat(prevRotation, pose[0].rot);
+			blend.SeedDisplayed(pose);
+			pose[0] = {};
+			blend.RecordFinalDisplayedPose(pose, 0.01f);
+			const float correction[3]{ angle, 0.0f, 0.0f };
+			OSF::Locomotion::Math::ScaledAngleAxisToQuat(correction, target[0].rot);
+			Inertializer::DeadBlendConfig cfg{};
+			if (adapt) cfg.interruptionJoints[0] = 0;
+			blend.TriggerTransition(pose, 0.070f, cfg);
+			int ms = 0;
+			while (blend.IsActive() && ms < 200) {
+				blend.Update(target, 0.001f, output, false);
+				++ms;
+			}
+			return ms;
+		};
+		Check(timeToSettle(0.05f, 0.0f, true) <= 71 && timeToSettle(1.5f, 0.0f, false) <= 71,
+			"Small corrections and ordinary handoffs retain their original duration");
+		const int large = timeToSettle(1.5f, 0.0f, true);
+		Check(large >= 115 && large <= 116, "Large interruption gets bounded extra time");
+		Check(timeToSettle(0.70f, 8.0f, true) < timeToSettle(0.70f, -8.0f, true),
+			"Momentum toward the target needs less time than momentum away");
+	}
+
 	void TestClosedLoopZigzagFlow(
 		const MotionDatabase& a_db,
 		const ClipLibrary&    a_lib,
@@ -665,10 +757,9 @@ namespace
 			a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"),
 			a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"),
 		};
-		auto descFn = [&](std::int32_t a_idx) noexcept { return DescribeClip(a_db, a_idx); };
 
-		const int fpsList[3]{ 30, 60, 120 };
-		for (int fps : fpsList) {
+		auto runZigzag = [&](int fps, int startMs, int holdMs) {
+			const int failuresBefore = g_failures;
 			const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
 			const float dt = 1.0f / static_cast<float>(fps);
 			SmoothMover sm;
@@ -709,15 +800,15 @@ namespace
 			int deadBlendTriggers = 0;
 			bool anyNonFinite = false;
 
-			// Timeline (2.2s): 0.4s W -> 0.14s D -> 0.14s A -> 0.14s D -> 0.14s A -> 1.24s W straight recovery
-			const int totalSteps = static_cast<int>(std::lround(2.2f * fps));
+			// Use integer boundaries so rounding never changes a keypress by one frame.
+			const int totalSteps = ((startMs + 4 * holdMs + 1200) * fps + 500) / 1000;
 			for (int step = 0; step < totalSteps; ++step) {
 				const double now = step * dt;
-				float mx = 0.0f, my = 1.0f;
-				if (now >= 0.40 && now < 0.54) { mx = 1.0f; my = 0.0f; }
-				else if (now >= 0.54 && now < 0.68) { mx = -1.0f; my = 0.0f; }
-				else if (now >= 0.68 && now < 0.82) { mx = 1.0f; my = 0.0f; }
-				else if (now >= 0.82 && now < 0.96) { mx = -1.0f; my = 0.0f; }
+				const int elapsed = step * 1000 - startMs * fps;
+				const int cut = elapsed < 0 ? -1 : elapsed / (holdMs * fps);
+				const bool steering = cut >= 0 && cut < 4;
+				const float mx = steering ? (cut % 2 == 0 ? 1.0f : -1.0f) : 0.0f;
+				const float my = steering ? 0.0f : 1.0f;
 
 				const auto smOut = sm.Step(mx, my, false, false, 0.0f, hdg, dt, feel.mover);
 				hdg = Wrap2Pi(hdg + smOut.yawVelRadS * dt);
@@ -766,14 +857,14 @@ namespace
 
 						InterruptionDeadBlendDecision dec{};
 						if (!entering && oldClip >= 0 && stackInert.HasHistory()) {
-							dec = bs.EvaluateInterruptionDeadBlend(
-								DescribeClip(a_db, oldClip), DescribeClip(a_db, curClip), false, feel.blendScale, descFn);
+							dec = bs.PrepareInterruption(a_db, curClip, false, feel.blendScale);
 						}
 						if (dec.useDeadBlend) {
 							++deadBlendTriggers;
 							bs.ReplaceWithSingleClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), 1.0f);
 							Inertializer::DeadBlendConfig dcfg{};
 							dcfg.extrapHalfLifeSec = dec.extrapHalfLifeSec;
+							dcfg.interruptionJoints = trackJoints;
 							stackInert.TriggerTransition(dispPose, dec.durationSec, dcfg);
 						} else {
 							const float bDur = nextC.isTurn ? 0.14f : 0.27f;
@@ -865,11 +956,12 @@ namespace
 				prevWorldFootL = wL;
 				prevWorldFootR = wR;
 
+				for (const auto& joint : dispPose) {
+					for (float v : joint.pos) anyNonFinite |= !std::isfinite(v);
+					for (float v : joint.rot) anyNonFinite |= !std::isfinite(v);
+				}
 				for (int jIdx : trackJoints) {
 					const auto& jt = dispPose[static_cast<std::size_t>(jIdx)];
-					if (!std::isfinite(jt.pos[0]) || !std::isfinite(jt.rot[3])) {
-						anyNonFinite = true;
-					}
 					if (hasPrevDisp) {
 						const float stepDeg = QuatAngleDeg(jt.rot, prevDisp[static_cast<std::size_t>(jIdx)].rot);
 						maxHipLegFrameJumpDeg = std::max(maxHipLegFrameJumpDeg, stepDeg);
@@ -879,8 +971,9 @@ namespace
 				hasPrevDisp = true;
 			}
 
-			std::printf("  Zigzag @ %3d FPS: peakVol=%.2f endVol=%.2f deadBlends=%d maxStep=%.1f deg maxLockedDrift=%.2f cm\n",
-				fps, peakVolatility, endVolatility, deadBlendTriggers, maxHipLegFrameJumpDeg, maxLockedFootDriftCm);
+			if (startMs == 400 && holdMs == 140) {
+				Check(deadBlendTriggers > 0, "Reference zigzag exercises interruption blending");
+			}
 			Check(!anyNonFinite, "Closed-loop rapid zigzag produces zero NaN/Inf across all joints");
 			Check(peakVolatility >= 0.70f && endVolatility < 0.05f,
 				"Intent volatility spikes during rapid zigzag and decays cleanly on straight run-out");
@@ -889,6 +982,26 @@ namespace
 				"Closed-loop rapid zigzag keeps per-frame hip/leg joint steps bounded with zero pops");
 			Check(maxLockedFootDriftCm < 1.5f,
 				"Closed-loop rapid zigzag keeps fully locked stance feet tightly planted (< 1.5 cm/frame)");
+			if (g_failures != failuresBefore) {
+				std::fprintf(stderr, "  %d FPS, W %d ms, cuts %d ms, step %.2f deg, drift %.2f cm\n",
+					fps, startMs, holdMs, maxHipLegFrameJumpDeg, maxLockedFootDriftCm);
+			}
+			return std::array<float, 2>{ maxHipLegFrameJumpDeg, maxLockedFootDriftCm };
+		};
+
+		for (int fps : { 30, 60, 120 }) {
+			float worstStep = 0.0f, worstDrift = 0.0f;
+			int cases = 0;
+			for (int startMs = 200; startMs <= 1400; startMs += 20) {
+				for (int holdMs : { 100, 140, 180 }) {
+					const auto [step, drift] = runZigzag(fps, startMs, holdMs);
+					worstStep = std::max(worstStep, step);
+					worstDrift = std::max(worstDrift, drift);
+					++cases;
+				}
+			}
+			std::printf("  Zigzag @ %3d FPS: %d cases, maxStep=%.1f deg maxLockedDrift=%.2f cm\n",
+				fps, cases, worstStep, worstDrift);
 		}
 	}
 
@@ -1170,7 +1283,9 @@ int main()
 	Check(leanLib.IsReady() && aoLib.IsReady(), "Bind .mmlp and .mmao additive libraries to skeleton");
 
 	TestInterruptedTurnInfluenceAndDeviation(db, lib, byName);
+	TestArcAndStrafeInterruptions(db);
 	TestTrajectoryVsSmoothMoverAgreement(db);
+	TestAdaptiveInterruptionDuration();
 	TestClosedLoopZigzagFlow(db, lib, leanLib, aoLib, byName);
 	TestAimOffsetContinuityAndAnticipatoryLean(lib, leanLib, aoLib, byName);
 	TestAnalogDeadzoneAgreementAndHighFpsStairs(db);

@@ -44,6 +44,8 @@ namespace OSF::Locomotion::Matching
 			float extrapHalfLifeSec = 0.055f;  // smooth outgoing momentum decay (matches UE5 DeadBlending)
 			float maxTransVelMps = 2.5f;       // clamp outgoing linear extrapolation speed
 			float maxRotVelRadPerSec = 9.0f;   // clamp outgoing angular extrapolation speed
+			// Opt in only for canceled directional actions. Other handoffs keep their timing.
+			std::array<int, 7> interruptionJoints{ -1, -1, -1, -1, -1, -1, -1 };
 		};
 
 		void Resize(std::size_t a_jointCount)
@@ -155,6 +157,7 @@ namespace OSF::Locomotion::Matching
 			_blendDuration = std::clamp(a_blendDurationSec, 0.05f, 0.45f);
 			_blendElapsed = 0.0f;
 			_extrapHalfLife = std::max(0.015f, a_cfg.extrapHalfLifeSec);
+			_interruptionJoints = a_cfg.interruptionJoints;
 
 			const InertialPoseJoint* const cur = _poseRing[_curSlot].data();
 			std::memcpy(_srcPose.data(), cur, n * sizeof(InertialPoseJoint));
@@ -235,6 +238,12 @@ namespace OSF::Locomotion::Matching
 			float extrapInt = 0.0f;
 			float velDecay = 1.0f;
 			if (_active) {
+				// The new clip has not been sampled at TriggerTransition time. Measure
+				// the first real incoming pose once, before advancing the blend clock.
+				if (_interruptionJoints[0] >= 0) {
+					AdaptInterruptionDuration(a_targetPose);
+					_interruptionJoints[0] = -1;
+				}
 				_blendElapsed += dt;
 				const float u = std::clamp(_blendElapsed / std::max(0.01f, _blendDuration), 0.0f, 1.0f);
 				// C2 quintic smoothstep: zero velocity & zero acceleration at both u=0 and u=1.
@@ -336,6 +345,35 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] bool HasHistory() const noexcept { return _hasPrev; }
 
 	private:
+		void AdaptInterruptionDuration(const std::vector<InertialPoseJoint>& a_target) noexcept
+		{
+			// Estimate the remaining angular correction near the steepest part of the
+			// quintic blend. Use the same decaying momentum as Update so a leg already
+			// swinging toward its target needs less time than one moving away.
+			const float rate = detail::kLn2 / _extrapHalfLife;
+			const float coast = (1.0f - std::exp(-rate * (0.5f * _blendDuration))) / rate;
+			float maxErrorSq = 0.0f;
+			for (int joint : _interruptionJoints) {
+				if (joint < 0 || static_cast<std::size_t>(joint) >= a_target.size()) continue;
+				const auto& rot = _srcPose[joint].rot;
+				const float inv[4]{ -rot[0], -rot[1], -rot[2], rot[3] };
+				float dq[4], delta[3];
+				detail::QuatMul(a_target[joint].rot, inv, dq);
+				detail::QuatToScaledAngleAxis(dq, delta);
+				float errorSq = 0.0f;
+				for (int k = 0; k < 3; ++k) {
+					const float error = delta[k] - _srcVelRot[joint].v[k] * coast;
+					errorSq += error * error;
+				}
+				maxErrorSq = std::max(maxErrorSq, errorSq);
+			}
+			// Leave small (< 12 degree) corrections alone. At ~60 degrees allow
+			// 115 ms, preserving longer durations requested by the feel preset.
+			const float severity = Math::Smoothstep(0.21f, 1.05f, std::sqrt(maxErrorSq));
+			_blendDuration = std::max(_blendDuration, 0.060f + 0.055f * severity);
+		}
+
+		std::array<int, 7> _interruptionJoints{};
 		struct Vec3Arr { float v[3]{ 0.0f, 0.0f, 0.0f }; };
 
 		std::vector<InertialPoseJoint>                _srcPose;

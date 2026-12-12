@@ -6,6 +6,7 @@
 // follow their natural articulated arcs across every Start/Loop/Turn/Stop transition.
 
 #include "Matching/Inertializer.h"
+#include "Matching/MotionDatabase.h"
 
 #include <algorithm>
 #include <array>
@@ -45,49 +46,6 @@ namespace OSF::Locomotion::Animation
 
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
-	};
-
-	struct ClipInterruptDescriptor
-	{
-		bool        isTurn = false;
-		bool        isTurn180 = false;
-		bool        isPivot = false;
-		bool        isBoxCut = false;
-		bool        isStandTurn = false;
-		bool        isStart = false;
-		bool        isLoop = false;
-		bool        isStop = false;
-		std::int8_t turnDir = 0;  // -1 left, +1 right, 0 none
-
-		[[nodiscard]] bool IsDirectionalAction() const noexcept
-		{
-			return isTurn || isPivot || isBoxCut || isStandTurn || (isStart && turnDir != 0);
-		}
-
-		[[nodiscard]] bool IsInvalidatedBy(const ClipInterruptDescriptor& a_next) const noexcept
-		{
-			if (isTurn || isPivot || isBoxCut || isStandTurn) {
-				if (a_next.isLoop || a_next.isStop) {
-					return true;
-				}
-				if (turnDir != 0 && a_next.turnDir != 0 && turnDir != a_next.turnDir) {
-					return true;
-				}
-				if (isTurn180 && !a_next.isTurn180) {
-					return true;
-				}
-				return false;
-			}
-			if (isStart && turnDir != 0) {
-				if (a_next.turnDir != 0 && turnDir != a_next.turnDir) {
-					return true;
-				}
-				if (a_next.isStop || a_next.isTurn || a_next.isPivot || a_next.isBoxCut) {
-					return true;
-				}
-			}
-			return false;
-		}
 	};
 
 	struct InterruptionDeadBlendDecision
@@ -228,60 +186,62 @@ namespace OSF::Locomotion::Animation
 			dst.orientWarpCw = a_initialOrientWarpCw;
 		}
 
-		// Decides whether switching from the current BlendStack state into `a_nextClip` represents
-		// an interrupted/canceled directional action that should collapse the stack into selective
-		// pre-warp Dead-Blending instead of continuing to evaluate the canceled clip underneath.
-		template <typename DescribeFn>
-		[[nodiscard]] InterruptionDeadBlendDecision EvaluateInterruptionDeadBlend(
-			const ClipInterruptDescriptor& a_curClip,
-			const ClipInterruptDescriptor& a_nextClip,
-			bool                           a_explicitCancel,
-			float                          a_blendScale,
-			DescribeFn&&                   a_describeClip) const noexcept
+		// Call immediately before the next PushClip/ReplaceWithSingleClip. A banked
+		// stride can keep playing through the crossfade, but its influence must stop
+		// increasing the moment steering changes. Sharp cuts need pose continuity too.
+		[[nodiscard]] InterruptionDeadBlendDecision PrepareInterruption(
+			const Matching::MotionDatabase& a_db,
+			std::int32_t                    a_nextIndex,
+			bool                            a_explicitCancel,
+			float                           a_blendScale) noexcept
 		{
 			InterruptionDeadBlendDecision out{};
-			const auto* primary = PrimarySlot();
-			if (!primary) {
+			if (a_nextIndex < 0 || static_cast<std::size_t>(a_nextIndex) >= a_db.clips.size()) {
 				return out;
 			}
-
-			const float primaryW = std::max(primary->weight, primary->upperWeight);
+			const auto& next = a_db.clips[static_cast<std::size_t>(a_nextIndex)];
 			bool trigger = false;
 			float canceledW = 0.0f;
-
-			if (a_explicitCancel) {
-				trigger = true;
-				canceledW = std::max(canceledW, primaryW);
-			}
-
-			// 1. Primary directional action interrupted before finishing its blend-in (e.g. Turn_090
-			//    or Reface_Start canceled back to Loop_F / Stop / opposite turn after 17..100 ms).
-			if (a_curClip.IsDirectionalAction() && a_curClip.IsInvalidatedBy(a_nextClip)) {
-				const bool unfinishedBlendIn = (primaryW < 0.92f) || (ActiveCount() >= 2u);
-				const bool oppositeTurnFlip =
-					(a_curClip.isTurn || a_curClip.isPivot || a_curClip.isBoxCut || a_curClip.isStandTurn) &&
-					(a_curClip.turnDir != 0) && (a_nextClip.turnDir != 0) &&
-					(a_curClip.turnDir != a_nextClip.turnDir);
-				if (unfinishedBlendIn || oppositeTurnFlip) {
-					trigger = true;
-					canceledW = std::max(canceledW, primaryW);
-				}
-			}
-
-			// 2. Any demoted directional slot still active in the stack that is invalidated by the
-			//    incoming clip (e.g. rapid 3-clip zigzag Loop -> Turn_R -> Turn_L -> Loop).
-			for (const auto& s : _slots) {
-				if (!s.active || s.isPrimary) {
+			for (auto& slot : _slots) {
+				if (!slot.active || slot.clipIndex < 0 || static_cast<std::size_t>(slot.clipIndex) >= a_db.clips.size()) {
 					continue;
 				}
-				const float sw = std::max(s.weight, s.upperWeight);
-				if (sw < 0.02f) {
+				const auto& cur = a_db.clips[static_cast<std::size_t>(slot.clipIndex)];
+				const float weight = std::max(slot.weight, slot.upperWeight);
+				if (a_explicitCancel && slot.isPrimary) {
+					trigger = true;
+					canceledW = std::max(canceledW, weight);
 					continue;
 				}
-				const ClipInterruptDescriptor desc = a_describeClip(s.clipIndex);
-				if (desc.IsDirectionalAction() && desc.IsInvalidatedBy(a_nextClip)) {
+				if (cur.isArcLoop) {
+					const auto nextDir = next.isArcLoop ? next.arcDir : next.turnDir;
+					if (nextDir == 0 || nextDir != cur.arcDir) {
+						slot.freezeBlendIn = true;
+					}
+					continue;
+				}
+
+				const bool cut = cur.isPivot || cur.isBoxCut;
+				const bool action = cut || cur.isTurn || cur.isStandTurn;
+				const bool reface = cur.isStart && cur.turnDir != 0;
+				if (!action && !reface) continue;
+
+				const bool opposite = (cur.turnDir != 0 && next.turnDir != 0 && cur.turnDir != next.turnDir) ||
+					(cut && (next.isPivot || next.isBoxCut) && OpposedStrafeExits(a_db, cur, next));
+				const bool invalidated = opposite || next.isStop ||
+					(action && (next.isLoop || (cur.isTurn180 && !next.isTurn180))) ||
+					(reface && (next.isTurn || next.isPivot || next.isBoxCut));
+				if (!invalidated) continue;
+
+				// Even a barely visible interrupted slot can grow on a later frame.
+				// Freeze that envelope without restarting a blend for a tiny residual.
+				if (!slot.isPrimary && weight < 0.02f) {
+					slot.freezeBlendIn = true;
+					continue;
+				}
+				if (!slot.isPrimary || weight < 0.92f || ActiveCount() >= 2u || (action && opposite)) {
 					trigger = true;
-					canceledW = std::max(canceledW, sw);
+					canceledW = std::max(canceledW, weight);
 				}
 			}
 
@@ -434,6 +394,28 @@ namespace OSF::Locomotion::Animation
 		}
 
 	private:
+		// Box cuts and pivots can exit forward, backward, sideways or diagonally.
+		// Sample the authored +0.6 to +1.0 s trajectory from mid-clip, past the
+		// entry approach. The sign of a turn or the plant foot cannot identify it.
+		[[nodiscard]] static bool OpposedStrafeExits(
+			const Matching::MotionDatabase& a_db,
+			const Matching::ClipEntry&      a_from,
+			const Matching::ClipEntry&      a_to) noexcept
+		{
+			auto exit = [&](const Matching::ClipEntry& clip) -> std::array<float, 2> {
+				const auto frame = static_cast<std::size_t>(clip.startFrameIndex) + clip.frameCount / 2u;
+				if (clip.frameCount == 0 || frame >= a_db.frames.size()) return {};
+				const auto& p = a_db.frames[frame].trajPosXY;
+				return { p[4][0] - p[3][0], p[4][1] - p[3][1] };
+			};
+			const auto a = exit(a_from);
+			const auto b = exit(a_to);
+			const float aa = a[0] * a[0] + a[1] * a[1];
+			const float bb = b[0] * b[0] + b[1] * b[1];
+			// Same directional tolerance as SearchStrafe's activePivotOpposesInput.
+			return aa > 0.01f && bb > 0.01f && a[0] * b[0] + a[1] * b[1] < -0.25f * std::sqrt(aa * bb);
+		}
+
 		void RecomputeWeights() noexcept
 		{
 			// Collect active slots sorted newest (highest pushOrder) -> oldest so we evaluate the exact

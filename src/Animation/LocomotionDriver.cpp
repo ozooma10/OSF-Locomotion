@@ -1941,30 +1941,10 @@ namespace OSF::Locomotion::Animation
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
 						const float initElapsed = entering ? 0.0f : std::min(a_dt, blendDur * 0.25f);
-						auto describeClip = [&](std::int32_t a_idx) noexcept -> ClipInterruptDescriptor {
-							ClipInterruptDescriptor d{};
-							if (a_idx >= 0 && static_cast<std::size_t>(a_idx) < db.clips.size()) {
-								const auto& c = db.clips[static_cast<std::size_t>(a_idx)];
-								d.isTurn = c.isTurn;
-								d.isTurn180 = c.isTurn180;
-								d.isPivot = c.isPivot;
-								d.isBoxCut = c.isBoxCut;
-								d.isStandTurn = c.isStandTurn;
-								d.isStart = c.isStart;
-								d.isLoop = c.isLoop;
-								d.isStop = c.isStop;
-								d.turnDir = c.turnDir;
-							}
-							return d;
-						};
 						InterruptionDeadBlendDecision interruptDec{};
 						if (!entering && curClipPtr) {
-							const ClipInterruptDescriptor curDesc = describeClip(
-								static_cast<std::int32_t>(curClipPtr - db.clips.data()));
-							const ClipInterruptDescriptor nextDesc = describeClip(currentClip);
-							const bool explicitCancel = turn180Cancelled || standTurnRevCancel;
-							interruptDec = blendStack.EvaluateInterruptionDeadBlend(
-								curDesc, nextDesc, explicitCancel, a_feelCfg.blendScale, describeClip);
+							interruptDec = blendStack.PrepareInterruption(
+								db, currentClip, turn180Cancelled || standTurnRevCancel, a_feelCfg.blendScale);
 						}
 						if (interruptDec.useDeadBlend && !inertializer.IsActive() && stackInertializer.HasHistory()) {
 							blendStack.ReplaceWithSingleClip(
@@ -1972,6 +1952,10 @@ namespace OSF::Locomotion::Animation
 								initRate, initOrientWarpCw);
 							Matching::Inertializer::DeadBlendConfig deadCfg{};
 							deadCfg.extrapHalfLifeSec = interruptDec.extrapHalfLifeSec;
+							deadCfg.interruptionJoints = {
+								leftLegChain.hips, leftLegChain.thigh, leftLegChain.calf, leftLegChain.foot,
+								rightLegChain.thigh, rightLegChain.calf, rightLegChain.foot
+							};
 							stackInertializer.TriggerTransition(displayedPose, interruptDec.durationSec, deadCfg);
 						} else {
 							if (interruptDec.useDeadBlend) {
