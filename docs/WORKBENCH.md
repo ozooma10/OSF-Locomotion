@@ -32,6 +32,32 @@ Start with Starfield closed. The runner closes idle MO2 normally to switch profi
 
 The private DLL supplies the stick sweep at the plugin input boundary only during marker 4 of an F7 recording. Starfield still sees a held keyboard direction. The run exercises analog movement logic in the live plugin without testing XInput hardware or controller drivers. The SpeedMult case exercises a scripted speed restriction. It does not establish behavior for every dialogue, camera or animation lock.
 
+## Extended movement stress test
+
+```powershell
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Stress
+```
+
+This includes the six standard markers and the following twelve. Allow about five minutes on the 120 FPS fixture. The extended suite uses F6 during movement and temporarily changes SpeedMult on the disposable player. It uses the same process, focus and input release checks as the shorter run.
+
+| Marker | Sequence | What to inspect |
+| --- | --- | --- |
+| 7 | Opposite keys overlap for 0, 24 or 80 ms in both orders on both axes | All 12 transitions must exit in the new direction. |
+| 8 | Release W, S and four diagonal combinations after 45, 110, 240 or 660 ms | Each tap must reach the native controller and settle. A single unexpected lock fails the separate lock check, even when the tap registers. |
+| 9 | Roll through all eight directions clockwise and back | Confirm travel along each of the 17 requested headings. |
+| 10 | Toggle sprint for 190, 600 and 1150 ms while moving each way | Inspect sprint peaks and settling. |
+| 11 | Reverse in the air from W, S, A and D | Check height at input change, landing, grounded takeover and exit. |
+| 12 | Hold W through eight rapid 90° and 180° camera turns | Confirm recovery after every flick. An isolated zero crossing can occur in a pivot. |
+| 13–14 | Alternate A and D while holding one longitudinal direction, then repeat with F6 off | Compare steering and short steps. The routes start at different positions, so check for contact with walls. |
+| 15 | Toggle F6 three times while holding S | Observe four ownership intervals and final recovery. |
+| 16–18 | Sprint straight for 2.2 seconds, then sweep a circle at 100%, 150% and 225% speed | Compare the straight approach, turn command and controller speed. Confirm rest and restoration of SpeedMult. |
+
+**Unexpected locks** fails on any locked sample at markers 7–18. **Backward steps** lists actor travel over 1 cm against the preceding moving command. Inspect the input, position and controller fields on either side of each flagged frame. A collision or an intended change of direction can affect the result.
+
+The sprint comparison assumes the fixture's 6.35 m/s base sprint setting. It measures travel between consecutive controller samples following a single physics step, divided by that step's duration. The report uses 102% of target as a diagnostic threshold for reviewing the command and controller speed.
+
+For the offline stress matrix alone, run `xmake test` and then `build/windows/x64/releasedbg/osf-locomotion-stress-test.exe`. The live stress runner archives these results in `stress.csv`. The 36 rows cover three presets, six nominal update rates and both normal and variable speed settings. The seeded inputs exercise gait changes, keyboard and analog movement, crouching, denied movement, uneven frame times and 50 ms hitches. Each row also includes fixed-rate straight sprints and sustained turns. The test checks finite movement, braking, lock enforcement, recovery and settling. The peak columns and `above_sprint` count report speed observations independently of those assertions.
+
 ## Results
 
 Each attempt prints an artifact directory under `artifacts/game-tests/*-LocomotionWorkbench`. Read `workbench.md` for observations and `workbench.json` for machine-readable checks. `offline.csv` holds the 20 simulation results. The F7 CSV, profiler JSON, runner events, fixture identity, copied scenario sources, logs and cleanup journal support investigation. The analyzer checks the profiler build ID against the staged DLL and the frame count against the CSV.
