@@ -4,6 +4,7 @@
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
+#include "Movement/SlideCoverGuard.h"
 
 #include <cmath>
 #include <cstdio>
@@ -1293,6 +1294,39 @@ namespace
 		}
 	}
 
+	void TestSlideAndCoverHandoff()
+	{
+		SlideCoverGuard guard;
+		using Event = SlideCoverGuard::Event;
+		auto sample = [&](std::uint64_t ms, bool slide, bool cover, Event event = Event::kNone) {
+			return guard.Update(ms * 1'000'000, slide, cover, event);
+		};
+		Check(sample(100, false, false, Event::kStart).sliding, "Slide event yields before graph onset");
+		Check(sample(120, true, false).sliding && sample(137, false, false).sliding,
+			"Slide survives one missing graph frame");
+		Check(sample(150, true, false).sliding && sample(349, false, false).sliding &&
+		      !sample(350, false, false).sliding, "Short graph slide releases 200ms after last positive sample");
+		Check(sample(400, true, false, Event::kStart).sliding && sample(1500, true, false).sliding,
+			"Long graph slide outlasts the fallback");
+		const auto transfer = sample(1530, true, true, Event::kEnd);
+		Check(!transfer.sliding && transfer.inCover && !sample(1550, true, false).sliding,
+			"Explicit exit cancels even a stale slide flag and preserves cover");
+		Check(sample(1560, false, false).inCover && sample(1570, false, true).inCover,
+			"Cover survives entry and exit graph gaps");
+		guard.Pause();
+		Check(sample(9000, false, false).inCover && sample(9199, false, false).inCover &&
+		      !sample(9200, false, false).inCover, "Paused time does not consume cover grace");
+		Check(sample(9300, true, false).sliding, "Graph-only slide works again after stale bit clears");
+		guard.Reset();
+		Check(!sample(9320, false, false).sliding, "World reset removes slide state");
+		Check(sample(9400, false, false, Event::kStart).sliding, "Graphless slide starts");
+		guard.Pause();
+		Check(sample(20000, false, false).sliding && sample(20949, false, false).sliding &&
+		      !sample(20950, false, false).sliding, "Graphless fallback pauses and expires without an extra tail");
+		Check(sample(21000, false, false, Event::kStart).sliding && !sample(21020, false, false, Event::kEnd).sliding,
+			"Jump or cancellation releases a graphless slide immediately");
+	}
+
 	void TestInteractionYieldHysteresis()
 	{
 		InteractionYieldGuard guard;
@@ -1767,6 +1801,7 @@ int main()
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();
 	TestMovementRestrictions();
+	TestSlideAndCoverHandoff();
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	TestCombatStationaryAimHeadingCatchUp();

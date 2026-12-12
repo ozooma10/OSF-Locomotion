@@ -622,6 +622,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			const bool isPaused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+			if (isPaused) Audio::FootstepAudioBridge::GetSingleton().PauseSlideAndCover();
 			std::uint32_t engineFrameStamp = 0;
 			bool hasEngineFrameStamp = false;
 			if (a_updateData && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
@@ -742,7 +743,6 @@ namespace OSF::Locomotion::Telemetry
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
 			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
-			const bool bridgeSlideActive = footAudio.IsCombatSlideActive();
 			const bool bridgeGravDashActive = footAudio.IsGravDashActive();
 			const bool bridgePowerCastActive = footAudio.IsPowerCastingActive();
 
@@ -851,8 +851,7 @@ namespace OSF::Locomotion::Telemetry
 				    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, 16u)) {
 					isInCover = true;
 				}
-				if (!bridgeSlideActive &&
-				    g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, isSprinting || input.crouchHeld || stateChanged, 16u)) {
+				if (g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, isSprinting || input.crouchHeld || stateChanged, 16u)) {
 					gvIsSliding = true;
 				}
 				if (!isBleedingOut &&
@@ -895,7 +894,10 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 			const bool isWeaponLowered = Animation::IsWeaponLoweredPosture(gunPosture);
-			const bool isSliding = bridgeSlideActive || gvIsSliding;
+			const auto guarded = footAudio.UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
+				hasSyncJumpState && syncJumpState == 1);
+			const bool isSliding = guarded.sliding;
+			isInCover = guarded.inCover;
 			const bool isGravDashing = bridgeGravDashActive;
 			const bool isPowerCasting = !isGravDashing && (gvIsCasting || bridgePowerCastActive);
 			const bool isPowerTargetAim = isPowerCasting && footAudio.IsPowerTargetAimActive();

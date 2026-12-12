@@ -6,6 +6,7 @@
 // dispatch native surface-material BGSFootstepManager events on GASP contact-edge strikes.
 
 #include "Audio/FootstepController.h"
+#include "Movement/SlideCoverGuard.h"
 
 namespace RE
 {
@@ -43,8 +44,10 @@ namespace OSF::Locomotion::Audio
 		// Sends an arbitrary native NotifyAnimationGraph event tag to the player's animation graph.
 		bool NotifyPlayerAnimGraph(RE::PlayerCharacter* a_player, const char* a_eventTag) noexcept;
 
-		// True while Starfield's combat slide (SlideStart -> SneakStart) is active on the player.
-		[[nodiscard]] bool IsCombatSlideActive() const noexcept;
+		// Combine player graph events and flags once per simulated frame.
+		void PauseSlideAndCover() noexcept;
+		[[nodiscard]] Movement::SlideCoverGuard::State UpdateSlideAndCover(
+			std::uint64_t a_nowNs, bool a_sliding, bool a_cover, bool a_jumpStart) noexcept;
 
 		// True while Starfield's Grav Dash power burst (GravDashStart_Short/Medium/Long) is active.
 		[[nodiscard]] bool IsGravDashActive() const noexcept;

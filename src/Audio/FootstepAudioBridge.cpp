@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <optional>
 
 namespace OSF::Locomotion::Audio
@@ -59,6 +60,7 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString sneakLeft{ FootstepController::StarfieldTag(FootstepKind::kSneakLeft) };
 			RE::BSFixedString sneakRight{ FootstepController::StarfieldTag(FootstepKind::kSneakRight) };
 			RE::BSFixedString slideStart{ "SlideStart" };
+			RE::BSFixedString slideEnd{ "SlideEnd" };
 			RE::BSFixedString sneakStart{ "SneakStart" };
 			RE::BSFixedString jumpStart{ "JumpStart" };
 			RE::BSFixedString jumpUp{ "JumpUp" };
@@ -174,7 +176,10 @@ namespace OSF::Locomotion::Audio
 		std::atomic_bool          g_enabled{ true };
 		std::atomic_bool           g_locomotionActive{ false };
 		std::atomic_bool           g_externalStepSuppression{ false };
-		std::atomic<std::uint64_t> g_slideActiveUntilNs{ 0 };
+		using SlideEvent = Movement::SlideCoverGuard::Event;
+		std::mutex g_slideCoverLock;
+		Movement::SlideCoverGuard g_slideCover;
+		SlideEvent g_slideEvent = SlideEvent::kNone;
 		std::atomic<std::uint64_t> g_gravDashActiveUntilNs{ 0 };
 		std::atomic<std::uint64_t> g_powerCastActiveUntilNs{ 0 };
 		std::atomic<std::uint64_t> g_powerTargetAimUntilNs{ 0 };
@@ -364,9 +369,12 @@ namespace OSF::Locomotion::Audio
 						}
 					}
 					if (evt->tag == g_cachedTags->slideStart) {
-						g_slideActiveUntilNs.store(NowSteadyNs() + 950'000'000ull, std::memory_order_relaxed);
-					} else if (evt->tag == g_cachedTags->sneakStart || evt->tag == g_cachedTags->jumpStart) {
-						g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
+						std::scoped_lock lock{ g_slideCoverLock };
+						g_slideEvent = SlideEvent::kStart;
+					} else if (evt->tag == g_cachedTags->slideEnd || evt->tag == g_cachedTags->sneakStart ||
+					           evt->tag == g_cachedTags->jumpStart) {
+						std::scoped_lock lock{ g_slideCoverLock };
+						g_slideEvent = SlideEvent::kEnd;
 					} else if (evt->tag == g_cachedTags->gravDashShort ||
 					           evt->tag == g_cachedTags->gravDashMedium ||
 					           evt->tag == g_cachedTags->gravDashLong ||
@@ -558,10 +566,19 @@ namespace OSF::Locomotion::Audio
 		return true;
 	}
 
-	bool FootstepAudioBridge::IsCombatSlideActive() const noexcept
+	void FootstepAudioBridge::PauseSlideAndCover() noexcept
 	{
-		const auto until = g_slideActiveUntilNs.load(std::memory_order_relaxed);
-		return until != 0ull && NowSteadyNs() < until;
+		std::scoped_lock lock{ g_slideCoverLock };
+		g_slideCover.Pause();
+	}
+
+	Movement::SlideCoverGuard::State FootstepAudioBridge::UpdateSlideAndCover(
+		std::uint64_t a_nowNs, bool a_sliding, bool a_cover, bool a_jumpStart) noexcept
+	{
+		std::scoped_lock lock{ g_slideCoverLock };
+		const auto event = a_jumpStart ? SlideEvent::kEnd : g_slideEvent;
+		g_slideEvent = SlideEvent::kNone;
+		return g_slideCover.Update(a_nowNs, a_sliding, a_cover, event);
 	}
 
 	bool FootstepAudioBridge::IsGravDashActive() const noexcept
@@ -609,7 +626,11 @@ namespace OSF::Locomotion::Audio
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
 		g_externalStepSuppression.store(false, std::memory_order_relaxed);
-		g_slideActiveUntilNs.store(0ull, std::memory_order_relaxed);
+		{
+			std::scoped_lock lock{ g_slideCoverLock };
+			g_slideCover.Reset();
+			g_slideEvent = SlideEvent::kNone;
+		}
 		g_gravDashActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
 		g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);

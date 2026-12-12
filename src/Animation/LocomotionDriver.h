@@ -50,7 +50,7 @@ namespace OSF::Locomotion::Animation
 		bool              isSwimming = false;      // iState == 8 || iSyncSwimState != 0
 		bool              isClimbingLadder = false;// iLadderClimbState != 0
 		bool              isInCover = false;       // bIsInCover
-		bool              isSliding = false;       // SlideStart -> SneakStart graph event
+		bool              isSliding = false;       // Guarded slide graph flag and event fallback
 		bool              isGravDashing = false;   // GravDashStart_Short/Medium/Long graph event
 		bool              isExternalGlide = false; // ORLFlightGlideOn -> ORLFlightGlideOff graph event
 		std::uint32_t     externalLeaseMask = 0u;  // OSFLocomotionLeaseFlags aggregate from CharacterBus
