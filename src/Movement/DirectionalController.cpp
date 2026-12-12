@@ -10,6 +10,9 @@
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+#	include "Telemetry/ControllerTrace.h"
+#endif
 
 #include "RE/A/ActorValueInfo.h"
 #include "RE/A/ActorValueOwner.h"
@@ -1654,12 +1657,65 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+		template <auto HookMember>
+		std::uint32_t TraceControllerMove(void* a_ctrl, void* a_moveInput, const RE::PlayerCharacter* a_player)
+		{
+			// 1.16.244.0. Same world query as Move (RVA 23ADDB9) and
+			// offset-adjusted position as Actor (1913589), on the owner thread.
+			using World = const std::byte* (*)(void*);
+			using Position = void (*)(void*, float*, bool);
+			auto** vt = *static_cast<void***>(a_ctrl);
+			const auto position = reinterpret_cast<Position>(vt[0x238 / sizeof(void*)]);
+			const auto* world = reinterpret_cast<World>(vt[0x2A8 / sizeof(void*)])(a_ctrl);
+			if (!world) {
+				return (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
+			}
+
+			Telemetry::ControllerTrace sample{};
+			LARGE_INTEGER now{};
+			QueryPerformanceCounter(&now);
+			sample.qpc = now.QuadPart;
+			// The world carries total time minus completed steps at 2355758..23557A6.
+			// Timing selection at 23AE1A6..23AE1EE, displacement to
+			// desired velocity at 23AE27A..23AE38F.
+			const auto* input = static_cast<const std::byte*>(a_moveInput);
+			const auto* ctrl = static_cast<const std::byte*>(a_ctrl);
+			sample.steps = *reinterpret_cast<const std::uint32_t*>(world + 0x7E8);
+			sample.stepDt = *reinterpret_cast<const float*>(world + 0x7D4);
+			sample.remainder = *reinterpret_cast<const float*>(world + 0x7DC);
+			sample.inputDt = *reinterpret_cast<const float*>(input + 0x20);
+			sample.inputX = *reinterpret_cast<const float*>(input + 0x10);
+			sample.inputY = *reinterpret_cast<const float*>(input + 0x14);
+			sample.actorX = a_player->data.location.x;
+			sample.actorY = a_player->data.location.y;
+			position(a_ctrl, sample.before, true);
+			const auto result = (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
+			position(a_ctrl, sample.after, true);
+			sample.controllerDt = *reinterpret_cast<const float*>(ctrl + 0xC8);
+			sample.desiredX = *reinterpret_cast<const float*>(ctrl + 0x100);
+			sample.desiredY = *reinterpret_cast<const float*>(ctrl + 0x104);
+			std::scoped_lock lock{ Telemetry::controllerTraceLock };
+			Telemetry::lastControllerTrace = sample;
+			return result;
+		}
+#endif
+
 		template <auto HookMember>
 		std::uint32_t Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
 		{
 			if (t_inPlayerApplyMove) {
-				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
-				ApplyExternal3DMoveState(a_ctrl, a_moveInput);
+				{
+					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
+					ApplyExternal3DMoveState(a_ctrl, a_moveInput);
+				}
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (a_ctrl && a_moveInput && Telemetry::TelemetryObserver::GetSingleton().IsRecording() &&
+				    a_ctrl == ReadPlayerCharController(player)) {
+					return TraceControllerMove<HookMember>(a_ctrl, a_moveInput, player);
+				}
+#endif
 			}
 			return (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
 		}

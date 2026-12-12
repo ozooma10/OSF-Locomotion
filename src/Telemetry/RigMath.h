@@ -10,6 +10,9 @@
 // Rotation is applied to row vectors: v_out = v.x * row0 + v.y * row1 + v.z * row2.
 
 #include "Telemetry/MovementTrace.h"
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+#	include "Telemetry/ControllerTrace.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -467,6 +470,9 @@ namespace OSF::Locomotion::RigMath
 		float         slopeRollDeg = 0.0f;
 		std::uint8_t  mmMicroStep = 0;
 		Telemetry::MovementTrace movement{};
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+		Telemetry::ControllerTrace controller{};
+#endif
 	};
 
 	inline constexpr const char* kCsvHeader =
@@ -482,7 +488,12 @@ namespace OSF::Locomotion::RigMath
 		"gravity_g,land_impact_mps,pel_dyn_mm,toe_l_deg,toe_r_deg,"
 		"posture_pitch_deg,slope_roll_deg,mm_micro,"
 		"filter_qpc,filter_move_x,filter_move_y,native_speed,movement_locked,early_release,"
-		"cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading\n";
+		"cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading"
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+		",ctrl_qpc,world_steps,world_step_dt,world_remainder_s,ctrl_input_dt,ctrl_dt,ctrl_input_x,ctrl_input_y,"
+		"ctrl_desired_x,ctrl_desired_y,actor_before_x,actor_before_y,ctrl_before_x,ctrl_before_y,ctrl_after_x,ctrl_after_y"
+#endif
+		"\n";
 
 	inline std::string FormatCsvRow(const TelemetryRow& r)
 	{
@@ -501,7 +512,11 @@ namespace OSF::Locomotion::RigMath
 			"%.3f,%.3f,%.2f,%.2f,%.2f,"
 			"%.3f,%.3f,%u,"
 			"%lld,%.3f,%.3f,%.4f,%d,%d,"
-			"%.4f,%.4f,%lld,%.6f,%.6f,%.5f\n",
+			"%.4f,%.4f,%lld,%.6f,%.6f,%.5f"
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+			",%lld,%u,%.9f,%.9f,%.9f,%.9f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f"
+#endif
+			"\n",
 			r.frame, r.timeSec, r.dt, r.marker,
 			r.moveX, r.moveY, r.sprintHeld, r.jumpHeld, r.crouchHeld, r.activateHeld, r.drawHeld, r.msSinceInputChange,
 			r.cameraState, r.cameraYawRad, r.weaponState, r.osfSceneActive,
@@ -527,7 +542,14 @@ namespace OSF::Locomotion::RigMath
 			static_cast<long long>(r.movement.filterQpc), r.movement.inputX, r.movement.inputY,
 			r.movement.nativeSpeed, r.movement.movementLocked, r.movement.earlyRelease,
 			r.movement.cmdVelX, r.movement.cmdVelY, static_cast<long long>(r.movement.commitQpc),
-			r.movement.commitLocalX, r.movement.commitLocalY, r.movement.commitHeading);
+			r.movement.commitLocalX, r.movement.commitLocalY, r.movement.commitHeading
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+			, static_cast<long long>(r.controller.qpc), r.controller.steps, r.controller.stepDt, r.controller.remainder,
+			r.controller.inputDt, r.controller.controllerDt, r.controller.inputX, r.controller.inputY,
+			r.controller.desiredX, r.controller.desiredY, r.controller.actorX, r.controller.actorY,
+			r.controller.before[0], r.controller.before[1], r.controller.after[0], r.controller.after[1]
+#endif
+		);
 		return n > 0 ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1)))) : std::string{};
 	}
 }
