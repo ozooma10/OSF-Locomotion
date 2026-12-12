@@ -1289,6 +1289,12 @@ namespace
 			mover.SeedVelocity(0, 4.25f);
 			const auto release = mover.Step(0, 0, false, false, 0, 0, dt, cfg);
 			Check(release.speed > 0 && release.speed < 4.25f, "Normal release still brakes");
+			const auto light = resolver.Resolve({ .inputMag = 0.09f, .usingGamepadStick = true,
+				.sprinting = true, .vanillaOutSpeed = 0 });
+			const auto lockedPad = mover.Step(0, 0.09f, light.sprinting, light.walkMode, 0, 0, dt, cfg, false,
+				{}, 1.0f, light.targetSpeedMps);
+			Check(light.movementLocked && lockedPad.speed == 0, "Light stick and sprint cannot restart movement during a lock");
+			mover.SeedVelocity(0, 4.25f);
 			const auto freeze = mover.Step(0, 1, false, false, 0, 0, dt, cfg, false, {}, 0.0f);
 			Check(freeze.speed == 0 && mover.Speed() == 0, "Zero SpeedMult immediately clears residual motion");
 		}

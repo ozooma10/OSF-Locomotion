@@ -845,8 +845,7 @@ namespace OSF::Locomotion::Movement
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
 			// Strafe uses native speed directly. Zero without input is an ordinary stop.
-			if (HasActiveMoveInput(inputMag) &&
-			    (!std::isfinite(a_nativeTargetSpeedMps) || a_nativeTargetSpeedMps <= 0.01f)) {
+			if (HasActiveMoveInput(inputMag) && NativeSpeedBlocksMovement(a_nativeTargetSpeedMps)) {
 				Reset();
 				return out;
 			}

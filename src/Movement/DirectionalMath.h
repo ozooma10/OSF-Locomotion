@@ -38,6 +38,12 @@ namespace OSF::Locomotion::Movement
 		return std::isfinite(a_inputMag) && (a_inputMag > kMoveInputDeadzone);
 	}
 
+	// Both gaits treat a denied move the same way, including just above the stick deadzone.
+	[[nodiscard]] inline bool NativeSpeedBlocksMovement(float a_speedMps) noexcept
+	{
+		return !std::isfinite(a_speedMps) || a_speedMps <= 0.01f;
+	}
+
 	struct DirectionalConfig
 	{
 		float standTurnRateRadPerSec = 11.5f;   // ~660 deg/s from stand (crisp starts)
@@ -352,7 +358,7 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Honor explicit engine movement locks (scripted freeze, dialogue lock, OSF lock).
-			if ((a_in.vanillaOutSpeed <= 0.01f && mag > 0.12f) || scale <= 0.01f) {
+			if (NativeSpeedBlocksMovement(a_in.vanillaOutSpeed) || scale <= 0.01f) {
 				_analogJogLatched = false;
 				out.movementLocked = true;
 				out.targetSpeedMps = 0.0f;
