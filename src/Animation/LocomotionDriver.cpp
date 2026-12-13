@@ -9,6 +9,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/HandbackFootIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/SlopeEstimator.h"
@@ -295,6 +296,7 @@ namespace OSF::Locomotion::Animation
 		SecondaryMotionDebug           secondaryDbg{};  // last stamped frame's secondary-motion CSV diagnostics
 #endif
 		FootLockController             footLock;
+		HandbackFootIK                 handbackFeet;
 		Audio::FootstepController      footstepCtrl;
 		LegChainIndices                leftLegChain{};
 		LegChainIndices                rightLegChain{};
@@ -2377,6 +2379,7 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 				armClearance.BeginHandback(useExternalHandback && !a_lowerBodyOnly ? entryBlendSec : 0.0f);
+				handbackFeet.Begin(useExternalHandback && !a_lowerBodyOnly ? entryBlendSec : 0.0f);
 				hasExternalHandbackPose = false;
 				hasExternalHandbackFeet = false;
 				stackInertializer.Reset();
@@ -3128,6 +3131,12 @@ namespace OSF::Locomotion::Animation
 			secondaryDbg.toeBendDegL = ikDbg.toeBendDegL;
 			secondaryDbg.toeBendDegR = ikDbg.toeBendDegR;
 #endif
+
+			if (a_airStep.isAirbornePose || !a_ctx.hasPreRoot || a_lowerBodyOnly) {
+				handbackFeet.Begin(0.0f);
+			} else {
+				handbackFeet.Apply(displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot, a_dt);
+			}
 
 			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease / Starborn Power / AnimObject)
 			// Exact Aim Preservation (C_Spine..C_Chest) & Bidirectional Upper-Body Smooth Blending.

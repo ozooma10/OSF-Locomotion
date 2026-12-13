@@ -2,6 +2,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/HandbackFootIK.h"
 #include "Animation/PoseWarping.h"
 #include "Audio/FootstepController.h"
 #include "Matching/MotionDatabase.h"
@@ -39,6 +40,49 @@ namespace
 			if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
 		}
 		return out;
+	}
+
+	void TestHandbackFootIK()
+	{
+		const LegChainIndices leg{ 0, 1, 2, 3, 4, 5 };
+		std::vector<InertialPoseJoint> rest(6);
+		for (auto& j : rest) j.rot[3] = 1.0f;
+		rest[0].pos[2] = 0.82f;
+		rest[3].pos[1] = 0.24f; rest[3].pos[2] = -0.36f;
+		rest[4].pos[1] = -0.24f; rest[4].pos[2] = -0.36f;
+		rest[5].pos[1] = 0.15f; rest[5].pos[2] = -0.08f;
+		const auto ankle = ComputeLegFk(rest, leg).footPos;
+		for (int hz : { 30, 60, 120 }) {
+			const float dt = 1.0f / hz;
+			HandbackFootIK pins;
+			Transform root{};
+			pins.Begin(0.20f);
+			for (int i = 0; i <= hz / 4; ++i) {
+				const float t = i * dt;
+				root.pos.y = 3.0f * t;
+				auto p = rest;
+				pins.Apply(p, leg, {}, root, dt);
+				const auto fk = ComputeLegFk(p, leg);
+				if (t < 0.067f) {
+					Check(Length(TransformPoint(root, fk.footPos) - ankle) < 0.001f, "Outgoing support stays planted");
+				}
+				Check(Length(fk.footPos - ankle) <= 0.261f, "Handback tether bounded");
+				if (t > 0.21f) Check(Length(fk.footPos - ankle) < 1e-5f, "Pin expired");
+			}
+			for (int scenario = 0; scenario < 4; ++scenario) {
+				pins.Begin(scenario == 0 ? 0.0f : 0.2f);
+				root = {};
+				auto p = rest;
+				if (scenario == 1) p[0].pos[2] += 0.14f;
+				pins.Apply(p, {}, leg, root, dt);
+				if (scenario == 2) pins.Begin(0.0f);
+				root.pos.y = scenario == 3 ? 2.0f : 0.06f;
+				p = rest;
+				pins.Apply(p, {}, leg, root, dt);
+				Check(Length(ComputeLegFk(p, leg).footPos - ankle) < 1e-5f,
+					"No pin on ordinary entry, swing, interrupted handback or teleport");
+			}
+		}
 	}
 
 	void TestTwoBoneExactReachAndFootLock()
@@ -3459,6 +3503,7 @@ namespace
 
 int main()
 {
+	TestHandbackFootIK();
 	TestTwoBoneExactReachAndFootLock();
 	TestPelvisDynamicsAndToeArticulation();
 	TestContextualGazeAndCascadedPoi();
