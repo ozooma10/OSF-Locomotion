@@ -17,7 +17,7 @@ The native workbench exercises the production gait resolver, release guard, move
 pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Workbench
 ```
 
-Use a releasedbg configuration, the installed OSF Locomotion assets, the sibling OSF Test Harness with its built DLL and input helper, and a validated fixture. The fixture uses standard WASD, Shift, Space and mouse bindings. This mode builds a test-only DLL in `build/workbench/bin`, runs the tests, then copies the assets and private build into a disposable MO2 profile. It does not deploy the test DLL into the development or release mod. `-SkipBuild` reuses the existing test binaries. Without `-Workbench` the script runs the older screenshot smoke test.
+Use a releasedbg configuration, the installed OSF Locomotion assets, the sibling OSF Test Harness with its built DLL and input helper, and a validated fixture. The fixture uses standard WASD, Shift, Space and mouse bindings. This mode builds a test-only DLL in `build/workbench/bin`, runs the tests, then copies the assets and private build into a disposable MO2 profile. It does not deploy the test DLL into the development or release mod. `-SkipBuild` reuses the existing test binaries. Without `-Workbench` or `-Packed` the script runs the older screenshot smoke test.
 
 Start with Starfield closed. The runner closes idle MO2 normally to switch profiles. It verifies the owned game process, native handshake, fixture, loaded gameplay, input desktop and foreground window before sending input. Leave the game window alone for the duration. Loss of foreground during a movement sequence stops the sequence and releases the keys it pressed. The harness stops its own game, removes temporary MO2 directories and restores the previous profile selection. It does not restart the MO2 UI. A lock-screen or disconnected session can block live input.
 
@@ -31,6 +31,17 @@ Start with Starfield closed. The runner closes idle MO2 normally to switch profi
 | 6 | Repeat the speed change after F6 disables locomotion | Compare observed position at rest with the enabled run. No native filter sample is available with F6 off. |
 
 The private DLL supplies the stick sweep at the plugin input boundary only during marker 4 of an F7 recording. Starfield still sees a held keyboard direction. The run exercises analog movement logic in the live plugin without testing XInput hardware or controller drivers. The SpeedMult case exercises a scripted speed restriction. It does not establish behavior for every dialogue, camera or animation lock.
+
+## Release pack verification
+
+```powershell
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed -Workbench
+```
+
+The first command uses the shipping DLL and INI from `build/release/dist`. The runner verifies the staged DLL hash, the sole motion asset, the checksum from the fresh plugin log, both clip counts, both additive tables, gameplay readiness and the player rig. It measures four displacements and two direction reversals through the independent harness. The shipping DLL has no F7 telemetry.
+
+The second command substitutes a private DLL from `build/packed-workbench/bin` and a development INI in the temporary profile. It runs the six scenarios above against the same pack format. Use `-Packed -Stress` or `-Packed -SprintCurves` to extend or focus that run. The analyzer reads clip names from the packed holstered database. The result JSON records the pack SHA-256, runtime checksum, load time in milliseconds and the DLL hash for the selected mode. `-SkipBuild` requires a previously staged release and the corresponding test binaries.
 
 ## Extended movement stress test
 

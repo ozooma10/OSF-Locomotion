@@ -10,11 +10,14 @@
     -Workbench runs the input regression scenarios instead of the screenshot
     suite, using a private DLL with a simulated stick and a disposable save.
     -Stress includes the workbench and twelve additional movement scenarios.
+    -Packed tests the staged release DLL and pack together. Combine with
+    -Workbench, -Stress or -SprintCurves for the private packed telemetry DLL.
     -SprintCurves isolates the three sprint circles on a fresh fixture.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
+    [switch]$Packed,
     [switch]$Workbench,
     [switch]$Stress,
     [switch]$SprintCurves,
@@ -24,6 +27,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Packed -and $KeepGame) { throw '[blocked] Packed gameplay tests must be disposable.' }
 if ($Stress -and $SprintCurves) { throw 'Select either -Stress or -SprintCurves.' }
 if ($Stress -or $SprintCurves) { $Workbench = $true }
 if (-not $Interactive) {
@@ -39,9 +43,15 @@ $HarnessRoot = [IO.Path]::GetFullPath($HarnessRoot)
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
 $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionPhase3' }
+if ($Packed) {
+    $PayloadSource = Join-Path $ProjectRoot 'build\release\dist'
+    $scenarioName = if ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
+}
 if ($Workbench) {
     if ($KeepGame) { throw '[blocked] Workbench gameplay must be disposable.' }
-    $workbenchSource = Join-Path $ProjectRoot 'build\workbench\bin\OSF Locomotion.dll'
+    $workbenchTarget = if ($Packed) { 'OSF Locomotion Packed Workbench' } else { 'OSF Locomotion Workbench' }
+    $folder = if ($Packed) { 'packed-workbench' } else { 'workbench' }
+    $workbenchSource = Join-Path $ProjectRoot "build\$folder\bin\OSF Locomotion.dll"
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
 }
@@ -50,7 +60,11 @@ if (-not $SkipBuild) {
     Write-Host '[LocomotionTest] Building and unit-testing OSF Locomotion...'
     Push-Location $ProjectRoot
     try {
-        if ($Workbench) { & xmake build 'OSF Locomotion Workbench' } else { & xmake }
+        if ($Packed) {
+            & xmake release
+            if ($LASTEXITCODE -ne 0) { throw '[blocked] Packed release build failed.' }
+        }
+        if ($Workbench) { & xmake build $workbenchTarget } elseif (-not $Packed) { & xmake }
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake build failed (exit $LASTEXITCODE)" }
         & xmake test
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake test failed (exit $LASTEXITCODE)" }
@@ -228,6 +242,23 @@ try {
         $script:Run.workbenchSha256 = (Get-FileHash -LiteralPath $script:WorkbenchDll).Hash
         Assert-Test ($script:Run.workbenchSha256 -eq (Get-FileHash -LiteralPath $workbenchSource).Hash) 'Private workbench DLL hash matches build'
     }
+    if ($Packed) {
+        $target = Join-Path $script:ModRoot ($script:PayloadModName + '\SFSE\Plugins')
+        $motion = Join-Path $target 'OSF\Locomotion'
+        $files = @(Get-ChildItem -LiteralPath $motion -Recurse -File -Force)
+        $stagedPack = Join-Path $motion 'Locomotion.ozzpack'
+        Assert-Test ($files.Count -eq 1 -and $files[0].FullName -eq $stagedPack) 'Only Locomotion.ozzpack supplies motion assets'
+        $script:Run.packSha256 = (Get-FileHash -LiteralPath $stagedPack).Hash
+        $expected = Join-Path $PayloadSource 'SFSE\Plugins\OSF\Locomotion\Locomotion.ozzpack'
+        Assert-Test ($script:Run.packSha256 -eq (Get-FileHash -LiteralPath $expected).Hash) 'Packed assets match release staging'
+        $prefix = Get-Content -LiteralPath $stagedPack -AsByteStream -TotalCount 8
+        $script:Run.packChecksum = [BitConverter]::ToUInt64([byte[]]$prefix, 0).ToString('x16')
+        if (-not $Workbench) {
+            $script:Run.releaseSha256 = (Get-FileHash -LiteralPath (Join-Path $target 'OSF Locomotion.dll')).Hash
+            $releaseDll = Join-Path $ProjectRoot 'build\release\bin\OSF Locomotion.dll'
+            Assert-Test ($script:Run.releaseSha256 -eq (Get-FileHash -LiteralPath $releaseDll).Hash) 'Unmodified release DLL matches build'
+        }
+    }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
     foreach ($f in @('OSFTestHarness.dll', 'OSFTestHarness.pdb')) {
@@ -294,6 +325,7 @@ try {
     Write-JsonFile (Join-Path $saveDir '.osf-test-harness.json') @{ harnessRoot = $script:HarnessRoot }
 
     Write-Host '[LocomotionTest] Launching Starfield via MO2 (isolated profile, Stride disabled)...'
+    $launchTime = [DateTime]::UtcNow
     $state = Start-TestGame -RequiredTestMods @($script:HarnessModName, $script:AutoLoadModName, $script:PayloadModName) -RefocusAfterLoad
     Assert-Test ($state.loaded -and -not $state.snapshotStale) 'Loaded baseline gameplay in isolated profile' $state
 
@@ -309,7 +341,54 @@ try {
     $null = Invoke-Input 'focus'
     Start-Sleep -Milliseconds 150
 
-    if ($Workbench) {
+    if ($Packed) {
+        $log = Join-Path $script:Run.logs 'OSF Locomotion.log'
+        $verified = "Verified Locomotion.ozzpack checksum=$($script:Run.packChecksum)"
+        $null = Wait-Observed 'Fresh pack verification and player rig binding' {
+            if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).LastWriteTimeUtc -ge $launchTime) {
+                $text = Get-Content -LiteralPath $log -Raw
+                return ($text.Contains($verified) -and $text.Contains('Bound player rig'))
+            }
+            return $false
+        } { param($ok) $ok } 12
+        $text = Get-Content -LiteralPath $log -Raw
+        Assert-Test (($text -match '\[DEV\] loading on Starfield') -eq [bool]$Workbench -and
+            $text -notmatch '\[PROFILING\] loading on Starfield' -and $text.Contains('Gameplay ready.')) 'Expected build reached gameplay'
+        Assert-Test ($text -match 'Loaded holstered bank .*Locomotion\.ozzpack.*170 clips' -and
+            $text -match 'Loaded combat bank .*Locomotion\.ozzpack.*296 clips' -and
+            $text -match 'Loaded additive leans \(8 poses, 16/16' -and
+            $text -match 'Loaded 2D AimOffset \(42 poses, 16/16') 'Both packed banks and additive tables loaded and bound'
+        $timing = [regex]::Match($text, [regex]::Escape($verified) + ' load=(\d+\.\d+)ms')
+        Assert-Test $timing.Success 'Runtime checksum matches the staged pack'
+        $script:Run.packLoadMs = [double]::Parse($timing.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+    }
+
+    if ($Packed -and -not $Workbench) {
+        # The shipping DLL has no hotkeys or CSV. Measure displacement through
+        # the independent test harness on the disposable save.
+        $positions = @((Get-GameState).position)
+        foreach ($key in 87,83,68,65) {
+            Send-Key $key 950
+            Start-Sleep -Milliseconds 600
+            $sample = Get-GameState
+            Assert-Test ($sample.loaded -and $sample.foreground -and -not $sample.snapshotStale -and
+                $sample.cellFormId -eq $state.cellFormId) 'Fresh gameplay sample in the fixture cell'
+            $before = $positions[-1]
+            $after = $sample.position
+            $positions += $after
+            $dx = $after.x - $before.x
+            $dy = $after.y - $before.y
+            $travel = [Math]::Sqrt($dx*$dx + $dy*$dy)
+            Assert-Test ($travel -gt 0.5) "Release movement on $([char]$key)" @{ xy = $travel; position = $after }
+        }
+        foreach ($i in 0,2) {
+            $a,$b,$c = $positions[$i..($i+2)]
+            $dot = ($b.x-$a.x)*($c.x-$b.x) + ($b.y-$a.y)*($c.y-$b.y)
+            Assert-Test ($dot -lt 0) 'Opposite movement keys reversed travel' $dot
+        }
+        $outcome = 'passed'
+        $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
+    } elseif ($Workbench) {
         Invoke-LocomotionWorkbench -Stress:$Stress -SprintCurves:$SprintCurves
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
@@ -450,10 +529,10 @@ try {
     }
     try {
         Finish-RunArtifacts $outcome $message
-        if ($Workbench -and $script:Run -and $script:Run.ContainsKey('temporaryMO2Journal') -and
+        if (($Workbench -or $Packed) -and $script:Run -and $script:Run.ContainsKey('temporaryMO2Journal') -and
             $script:Run.temporaryCleanup.status -ne 'removed') { $outcome = 'blocked' }
     } catch {
-        if ($Workbench) { $outcome = 'blocked' }
+        if ($Workbench -or $Packed) { $outcome = 'blocked' }
         Write-Warning "Finish-RunArtifacts warning: $_"
     }
     if ($lock) {

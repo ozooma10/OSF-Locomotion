@@ -64,15 +64,25 @@ target_end()
 
 -- Staged only into a disposable test profile. The regular dev/release builds
 -- never contain the synthetic stick source.
-target("OSF Locomotion Workbench")
-    set_default(false)
-    set_basename("OSF Locomotion")
-    set_targetdir("$(builddir)/workbench/bin")
-    set_values("commonlib.plugin.install", false)
-    add_rules("commonlibsf.plugin", kPluginMeta)
-    add_common_plugin_config()
-    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_WORKBENCH=1")
-target_end()
+local function use_packed_assets()
+    remove_files("src/Animation/ClipLoader.cpp")
+    add_defines("OSF_LOCOMOTION_PACKED=1")
+end
+
+local function add_workbench(name, folder, packed)
+    target(name)
+        set_default(false)
+        set_basename("OSF Locomotion")
+        set_targetdir("$(builddir)/" .. folder .. "/bin")
+        set_values("commonlib.plugin.install", false)
+        add_rules("commonlibsf.plugin", kPluginMeta)
+        add_common_plugin_config()
+        if packed then use_packed_assets() end
+        add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_WORKBENCH=1")
+    target_end()
+end
+add_workbench("OSF Locomotion Workbench", "workbench", false)
+add_workbench("OSF Locomotion Packed Workbench", "packed-workbench", true)
 
 -- Clean Distribution Release build (`xmake release` or `xmake build "OSF Locomotion Release"`):
 --   Zero CSV telemetry capture, zero profiling instrumentation, dev hotkeys unbound by default,
@@ -84,8 +94,8 @@ target("OSF Locomotion Release")
     set_values("commonlib.plugin.install", false)
     add_rules("commonlibsf.plugin", kPluginMeta)
     add_common_plugin_config()
-    remove_files("src/Animation/ClipLoader.cpp")
-    add_defines("OSF_LOCOMOTION_PACKED=1", "OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
+    use_packed_assets()
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
 target_end()
 
 -- Clean Release-Speed Profiling Override (`xmake profiling` or `tools/profiling/Build-ProfilingOverride.ps1`):

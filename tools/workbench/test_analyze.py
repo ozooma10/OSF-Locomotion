@@ -1,6 +1,6 @@
 import unittest
 
-from analyze import (Missing, controller_lock, curves, jump, lock, lock_position, position_review,
+from analyze import (Missing, clip_names, controller_lock, curves, jump, lock, lock_position, position_review,
                      lock_segment, reversals, score, stick, uneven_steps)
 
 
@@ -14,6 +14,23 @@ def sample(i, y=1.0, speed=4.0):
 
 
 class WorkbenchTest(unittest.TestCase):
+    def test_pack_clip_names_are_bounded_to_the_first_section(self):
+        import struct
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'Locomotion.ozzpack'
+            db = struct.pack('<4sII12x64s80x', b'MMDB', 3, 1, b'Idle')
+            header = struct.pack('<Q4sI6I', 0, b'OSFL', 1, len(db), 1, 1, 1, 1, 1)
+            path.write_bytes(header + db + bytes(5))
+            self.assertEqual(clip_names(path), ['Idle'])
+            path.write_bytes(header + db)
+            with self.assertRaises(Missing):
+                clip_names(path)
+            path.write_bytes(header + db[:8] + struct.pack('<I', 2) + db[12:] + bytes(5))
+            with self.assertRaises(Missing):
+                clip_names(path)
+
     def test_missing_markers_never_pass(self):
         self.assertTrue(all(status == 'blocked' for status, _ in score([], []).values()))
 

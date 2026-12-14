@@ -41,9 +41,23 @@ def signed(prev, r):
 
 
 def clip_names(db):
-    data = db.read_bytes()
+    if db.suffix == '.ozzpack':
+        # The live runner verifies the whole file through the plugin's checksum.
+        # Read only the first (holstered MMDB) section to label the F7 indices.
+        header = struct.Struct('<Q4sI6I')
+        with db.open('rb') as stream:
+            prefix = stream.read(header.size)
+            need(len(prefix) == header.size, 'Truncated pack header')
+            _, tag, ver, *sizes = header.unpack(prefix)
+            need(tag == b'OSFL' and ver == 1 and min(sizes) > 0 and
+                 header.size + sum(sizes) == db.stat().st_size <= 512 * 1024**2, 'Invalid pack header')
+            data = stream.read(sizes[0])
+    else:
+        data = db.read_bytes()
+    need(len(data) >= 24, 'Truncated motion database')
     magic, version, count = struct.unpack_from('<4sII', data)
     need(magic == b'MMDB' and version == 3 and 0 < count <= 4096, 'Unsupported motion database')
+    need(len(data) >= 24 + count*144, 'Truncated clip table')
     return [data[i:i+64].split(b'\0')[0].decode() for i in range(24, 24+144*count, 144)]
 
 
@@ -338,7 +352,9 @@ def analyze(path, dll, stress=False, sprint_curves=False):
     guid, age = build.split('-')
     data = dll.read_bytes()
     need(b'RSDS'+bytes.fromhex(guid)+struct.pack('<I',int(age)) in data, 'Profiler and test DLL do not match')
-    names = clip_names(dll.parent/'OSF/Locomotion/gasp_holstered/holstered.mmdb')
+    root = dll.parent/'OSF/Locomotion'
+    pack = root/'Locomotion.ozzpack'
+    names = clip_names(pack if pack.is_file() else root/'gasp_holstered/holstered.mmdb')
     with path.open(newline='') as stream:
         rows = [{k:(v if k in ('mm_lower_owner','mm_upper_owner','mm_yield_reason') else float(v))
                  for k,v in r.items()} for r in csv.DictReader(stream)]
