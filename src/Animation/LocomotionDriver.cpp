@@ -7,6 +7,7 @@
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
+#include "Animation/LocomotionPack.h"
 #include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
@@ -40,6 +41,7 @@
 #endif
 #include <immintrin.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -77,6 +79,7 @@ namespace OSF::Locomotion::Animation
 			return std::filesystem::path(buf, buf + len).parent_path();
 		}
 
+#if !OSF_LOCOMOTION_PACKED
 		// Store compiled runtime `.ozzcache` packs under %LOCALAPPDATA%\OSF Locomotion\cache\ so
 		// MO2 Overwrite stays clean, OneDrive Documents sync cannot lock cache files, and read-only
 		// game directories still get warm ~30-55 ms startups.
@@ -103,6 +106,29 @@ namespace OSF::Locomotion::Animation
 			fallback.replace_extension(".ozzcache");
 			return fallback;
 		}
+
+		bool LoadLooseBank(const std::filesystem::path& path, Matching::MotionDatabase& db, ClipLibrary& clips,
+			Telemetry::BootStage dbStage, Telemetry::BootStage clipsStage, bool& cacheHit)
+		{
+			std::string error;
+			const auto dbStart = OSF_PERF_NOW_TICKS();
+			if (!db.LoadFromFile(path, error)) {
+				REX::ERROR("[Locomotion] Failed to load '{}': {}", path.string(), error);
+				return false;
+			}
+			OSF_PERF_RECORD_BOOT_SINCE(dbStage, dbStart);
+			std::vector<std::string> paths;
+			paths.reserve(db.clips.size());
+			for (const auto& clip : db.clips) paths.push_back(clip.glbRelPath);
+			const auto start = OSF_PERF_NOW_TICKS();
+			if (!LoadClipLibrary(db.rootDir, paths, clips, error, ResolveOzzCachePath(path), &cacheHit)) {
+				REX::ERROR("[Locomotion] Failed to load clips from '{}': {}", db.rootDir.string(), error);
+				return false;
+			}
+			OSF_PERF_RECORD_BOOT_SINCE(clipsStage, start);
+			return true;
+		}
+#endif
 
 		enum class DriveMode : std::uint8_t
 		{
@@ -152,7 +178,6 @@ namespace OSF::Locomotion::Animation
 		struct LocomotionBank
 		{
 			bool                     loaded = false;
-			bool                     loadedFromCache = false;
 			Matching::MotionDatabase db;
 			ClipLibrary              clips;
 			AirborneController       airborne;
@@ -3245,55 +3270,69 @@ namespace OSF::Locomotion::Animation
 			REX::ERROR("[Locomotion] Could not resolve plugin DLL directory");
 			return false;
 		}
-		const auto holsteredPath = pluginDir / "OSF" / "Locomotion" / "gasp_holstered" / "holstered.mmdb";
-		if (!LoadDatabaseFrom(holsteredPath)) {
-			return false;
-		}
-		const auto combatPath = pluginDir / "OSF" / "Locomotion" / "gasp_combat" / "combat.mmdb";
-		if (std::filesystem::is_regular_file(combatPath)) {
-			(void)LoadCombatDatabaseFrom(combatPath);
-		} else {
-			REX::INFO("[Locomotion] Optional combat database '{}' not found; weapon-drawn lower-body matching disabled",
-				combatPath.string());
-		}
-		return true;
-	}
-
-	bool LocomotionDriver::LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath)
-	{
+		const auto root = pluginDir / "OSF" / "Locomotion";
 		std::scoped_lock l{ _impl->lock };
 		_impl->loaded.store(false, std::memory_order_release);
 		_impl->holsteredBank.loaded = false;
-
-		std::string err;
-		Matching::MotionDatabase newDb;
-		const auto tMmdb0 = OSF_PERF_NOW_TICKS();
-		if (!newDb.LoadFromFile(a_mmdbPath, err)) {
-			REX::ERROR("[Locomotion] Failed to load '{}': {}", a_mmdbPath.string(), err);
+		_impl->combatBank.loaded = false;
+		LocomotionPack assets;
+		std::string error;
+#if OSF_LOCOMOTION_PACKED
+		const auto path = root / "Locomotion.ozzpack";
+		const auto start = std::chrono::steady_clock::now();
+		if (!assets.Load(path, error)) {
+			REX::ERROR("[Locomotion] Cannot load '{}': {}", path.string(), error);
 			return false;
 		}
-		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kHolsteredMmdb, tMmdb0);
-
-		std::vector<std::string> relPaths;
-		relPaths.reserve(newDb.clips.size());
-		for (const auto& c : newDb.clips) {
-			relPaths.push_back(c.glbRelPath);
-		}
-
-		ClipLibrary newClips;
-		const auto cachePath = ResolveOzzCachePath(a_mmdbPath);
+		const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		REX::INFO("[Locomotion] Verified Locomotion.ozzpack checksum={:016x} load={:.2f}ms", assets.checksum, ms);
+		InstallHolstered(path, assets);
+		if (!InstallCombat(path, assets)) return false;
+#else
+		using enum Telemetry::BootStage;
+		const auto holsteredPath = root / "gasp_holstered" / "holstered.mmdb";
 		bool hCacheHit = false;
-		const auto tGlb0 = OSF_PERF_NOW_TICKS();
-		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err, cachePath, &hCacheHit)) {
-			REX::ERROR("[Locomotion] Failed to load GLB clip library from '{}': {}", newDb.rootDir.string(), err);
-			return false;
+		if (!LoadLooseBank(holsteredPath, assets.holsteredDb, assets.holsteredClips,
+			kHolsteredMmdb, kHolsteredGlbs, hCacheHit)) return false;
+
+		const auto tAdd0 = OSF_PERF_NOW_TICKS();
+		if (!assets.leans.LoadFromFile(holsteredPath.parent_path() / "holstered_leans.mmlp", error)) {
+			REX::INFO("[Locomotion] Additive leans unavailable ({}), using procedural fallback", error);
 		}
-		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kHolsteredGlbs, tGlb0);
+		if (!assets.aimOffset.LoadFromFile(holsteredPath.parent_path() / "holstered_aimoffset.mmao", error)) {
+			REX::INFO("[Locomotion] AimOffset unavailable ({}), using procedural fallback", error);
+		}
+		const auto names = assets.holsteredClips.skeleton->joint_names();
+		const std::vector<std::string> jointNames(names.begin(), names.end());
+		assets.leans.BindSkeleton(jointNames);
+		assets.aimOffset.BindSkeleton(jointNames);
+		OSF_PERF_RECORD_BOOT_SINCE(kAdditiveTables, tAdd0);
+		InstallHolstered(holsteredPath, assets);
 
-		_impl->holsteredBank.db = std::move(newDb);
-		_impl->holsteredBank.clips = std::move(newClips);
-		_impl->holsteredBank.loadedFromCache = hCacheHit;
+		const auto combatPath = root / "gasp_combat" / "combat.mmdb";
+		bool cCacheHit = false;
+		if (!std::filesystem::is_regular_file(combatPath)) {
+			REX::INFO("[Locomotion] Optional combat database '{}' not found", combatPath.string());
+		} else if (LoadLooseBank(combatPath, assets.combatDb, assets.combatClips,
+			kCombatMmdb, kCombatGlbs, cCacheHit)) {
+			(void)InstallCombat(combatPath, assets);
+#if OSF_LOCOMOTION_PROFILING
+			const auto& prof = Telemetry::RuntimeProfiler::GetSingleton();
+			REX::INFO("[PerfBoot] holstered.mmdb={:.1f}ms holstered_clips={:.1f}ms({}) additive={:.1f}ms combat.mmdb={:.1f}ms combat_clips={:.1f}ms({})",
+				prof.BootMs(kHolsteredMmdb), prof.BootMs(kHolsteredGlbs), hCacheHit ? "ozzcache" : "cold_glb",
+				prof.BootMs(kAdditiveTables), prof.BootMs(kCombatMmdb), prof.BootMs(kCombatGlbs),
+				cCacheHit ? "ozzcache" : "cold_glb");
+#endif
+		}
+#endif
+		_impl->loaded.store(true, std::memory_order_release);
+		return true;
+	}
 
+	void LocomotionDriver::InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets)
+	{
+		_impl->holsteredBank.db = std::move(assets.holsteredDb);
+		_impl->holsteredBank.clips = std::move(assets.holsteredClips);
 		const auto& hDb = _impl->holsteredBank.db;
 		const auto& hClips = _impl->holsteredBank.clips;
 		const int numJoints = hClips.NumJoints();
@@ -3430,41 +3469,16 @@ namespace OSF::Locomotion::Animation
 		}
 		_impl->offsetRoot.Reset();
 		_impl->combatTurnGate.Reset();
-		std::vector<std::string> ozzNames;
-		ozzNames.reserve(static_cast<std::size_t>(numJoints));
-		for (int i = 0; i < numJoints; ++i) {
-			ozzNames.emplace_back(names[i]);
+		_impl->leanLib = std::move(assets.leans);
+		_impl->aimOffsetLib = std::move(assets.aimOffset);
+		if (_impl->leanLib.IsLoaded()) {
+			REX::INFO("[Locomotion] Loaded additive leans ({} poses, {}/{} upper-body bones bound)",
+				AdditiveLeanLibrary::kPoseCount, _impl->leanLib.BoundBoneCount(), _impl->leanLib.BoneCount());
 		}
-		const auto tAdd0 = OSF_PERF_NOW_TICKS();
-		_impl->leanLib.Clear();
-		{
-			const auto leansPath = a_mmdbPath.parent_path() / "holstered_leans.mmlp";
-			std::string leanErr;
-			if (_impl->leanLib.LoadFromFile(leansPath, leanErr)) {
-				const auto bound = _impl->leanLib.BindSkeleton(ozzNames);
-				REX::INFO("[Locomotion] Loaded additive leans '{}' ({} poses, {}/{} upper-body bones bound)",
-					leansPath.filename().string(), AdditiveLeanLibrary::kPoseCount, bound, _impl->leanLib.BoneCount());
-			} else {
-				REX::INFO("[Locomotion] Additive lean poses '{}' not loaded ({}); using procedural banking fallback",
-					leansPath.filename().string(), leanErr);
-			}
+		if (_impl->aimOffsetLib.IsLoaded()) {
+			REX::INFO("[Locomotion] Loaded 2D AimOffset ({} poses, {}/{} upper-body bones bound)",
+				_impl->aimOffsetLib.PoseCount(), _impl->aimOffsetLib.BoundBoneCount(), _impl->aimOffsetLib.BoneCount());
 		}
-		_impl->aimOffsetLib.Clear();
-		{
-			const auto aoPath = a_mmdbPath.parent_path() / "holstered_aimoffset.mmao";
-			std::string aoErr;
-			if (_impl->aimOffsetLib.LoadFromFile(aoPath, aoErr)) {
-				const auto bound = _impl->aimOffsetLib.BindSkeleton(ozzNames);
-				REX::INFO("[Locomotion] Loaded 2D AimOffset '{}' ({} stances x {}x{} = {} poses, {}/{} upper-body bones bound)",
-					aoPath.filename().string(), _impl->aimOffsetLib.StanceCount(),
-					_impl->aimOffsetLib.YawCount(), _impl->aimOffsetLib.PitchCount(),
-					_impl->aimOffsetLib.PoseCount(), bound, _impl->aimOffsetLib.BoneCount());
-			} else {
-				REX::INFO("[Locomotion] 2D AimOffset '{}' not loaded ({}); using procedural look-ahead fallback",
-					aoPath.filename().string(), aoErr);
-			}
-		}
-		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kAdditiveTables, tAdd0);
 		_impl->leanAndLook.Reset();
 		_impl->contextualGaze.Reset();
 		_impl->groundedDynamics.Reset();
@@ -3494,67 +3508,21 @@ namespace OSF::Locomotion::Animation
 		_impl->activeBankMode = BankMode::kNone;
 		_impl->releaseBankMode = BankMode::kNone;
 		_impl->currentClip = -1;
-		_impl->loaded.store(true, std::memory_order_release);
 
 		std::size_t arcLoopCount = 0;
 		for (const auto& c : hDb.clips) {
 			if (c.isArcLoop) ++arcLoopCount;
 		}
 		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks ({} stand + {} crouch), {} jump/fall/land, {} curved arcs], {} frames, {} joints)",
-			a_mmdbPath.string(), hDb.clips.size(), _impl->idleBreak.BreakClipCount(),
+			source.string(), hDb.clips.size(), _impl->idleBreak.BreakClipCount(),
 			_impl->idleBreak.StandBreakClipCount(), _impl->idleBreak.CrouchBreakClipCount(),
 			_impl->holsteredBank.airborne.JumpClipCount(),
 			arcLoopCount, hDb.frames.size(), numJoints);
-		return true;
 	}
 
-	bool LocomotionDriver::LoadCombatDatabaseFrom(const std::filesystem::path& a_mmdbPath)
+	bool LocomotionDriver::InstallCombat(const std::filesystem::path& source, LocomotionPack& assets)
 	{
-		std::scoped_lock l{ _impl->lock };
-		_impl->combatBank.loaded = false;
-		if (!_impl->holsteredBank.loaded) {
-			REX::WARN("[Locomotion] Cannot load combat bank before holstered bank is loaded");
-			return false;
-		}
-
-		std::string err;
-		Matching::MotionDatabase newDb;
-		const auto tCmmdb0 = OSF_PERF_NOW_TICKS();
-		if (!newDb.LoadFromFile(a_mmdbPath, err)) {
-			REX::ERROR("[Locomotion] Failed to load combat bank '{}': {}", a_mmdbPath.string(), err);
-			return false;
-		}
-		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kCombatMmdb, tCmmdb0);
-
-		std::vector<std::string> relPaths;
-		relPaths.reserve(newDb.clips.size());
-		for (const auto& c : newDb.clips) {
-			relPaths.push_back(c.glbRelPath);
-		}
-
-		ClipLibrary newClips;
-		const auto combatCachePath = ResolveOzzCachePath(a_mmdbPath);
-		bool cCacheHit = false;
-		const auto tCglb0 = OSF_PERF_NOW_TICKS();
-		if (!LoadClipLibrary(newDb.rootDir, relPaths, newClips, err, combatCachePath, &cCacheHit)) {
-			REX::ERROR("[Locomotion] Failed to load combat GLB library from '{}': {}", newDb.rootDir.string(), err);
-			return false;
-		}
-		OSF_PERF_RECORD_BOOT_SINCE(Telemetry::BootStage::kCombatGlbs, tCglb0);
-#if OSF_LOCOMOTION_PROFILING
-		{
-			const auto& prof = Telemetry::RuntimeProfiler::GetSingleton();
-			REX::INFO("[PerfBoot] holstered.mmdb={:.1f}ms holstered_clips={:.1f}ms({}) additive={:.1f}ms combat.mmdb={:.1f}ms combat_clips={:.1f}ms({})",
-				prof.BootMs(Telemetry::BootStage::kHolsteredMmdb),
-				prof.BootMs(Telemetry::BootStage::kHolsteredGlbs),
-				_impl->holsteredBank.loadedFromCache ? "ozzcache" : "cold_glb",
-				prof.BootMs(Telemetry::BootStage::kAdditiveTables),
-				prof.BootMs(Telemetry::BootStage::kCombatMmdb),
-				prof.BootMs(Telemetry::BootStage::kCombatGlbs),
-				cCacheHit ? "ozzcache" : "cold_glb");
-		}
-#endif
-
+		auto& newClips = assets.combatClips;
 		// Verify skeleton compatibility with holstered bank so shared ozz joint indices stay exact.
 		const int expectedJoints = _impl->holsteredBank.clips.NumJoints();
 		if (newClips.NumJoints() != expectedJoints) {
@@ -3572,9 +3540,8 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		_impl->combatBank.db = std::move(newDb);
+		_impl->combatBank.db = std::move(assets.combatDb);
 		_impl->combatBank.clips = std::move(newClips);
-		_impl->combatBank.loadedFromCache = cCacheHit;
 		_impl->combatBank.airborne.Configure(_impl->combatBank.db);
 		_impl->combatBank.standToCrouchClip = -1;
 		_impl->combatBank.crouchToStandClip = -1;
@@ -3628,7 +3595,7 @@ namespace OSF::Locomotion::Animation
 		_impl->combatBank.loaded = true;
 
 		REX::INFO("[Locomotion] Loaded combat bank '{}' ({} clips [{} pivots, {} boxCuts, {} standTurns, {} jump/fall/land], {} frames)",
-			a_mmdbPath.string(), _impl->combatBank.db.clips.size(), pivotCount, boxCount, standTurnCount,
+			source.string(), _impl->combatBank.db.clips.size(), pivotCount, boxCount, standTurnCount,
 			_impl->combatBank.airborne.JumpClipCount(), _impl->combatBank.db.frames.size());
 		return true;
 	}

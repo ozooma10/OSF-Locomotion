@@ -118,15 +118,15 @@ namespace OSF::Locomotion::Animation
 		SecondaryMotionDebug secondary{};
 	};
 
+	struct LocomotionPack;
+
 	class LocomotionDriver
 	{
 	public:
 		static LocomotionDriver& GetSingleton();
 
-		// Loads holstered.mmdb + optional combat.mmdb from <plugin_dll_dir>/OSF/Locomotion/.
+		// Releases require the complete pack. Development uses loose source assets.
 		bool LoadDefaultDatabase();
-		bool LoadDatabaseFrom(const std::filesystem::path& a_mmdbPath);
-		bool LoadCombatDatabaseFrom(const std::filesystem::path& a_mmdbPath);
 
 		void SetEnabled(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
@@ -150,6 +150,9 @@ namespace OSF::Locomotion::Animation
 	private:
 		LocomotionDriver();
 		~LocomotionDriver();
+
+		void InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets);
+		bool InstallCombat(const std::filesystem::path& source, LocomotionPack& assets);
 
 		struct Impl;
 		std::unique_ptr<Impl> _impl;

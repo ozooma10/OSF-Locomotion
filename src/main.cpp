@@ -103,7 +103,7 @@ namespace
 			if (!g_databaseReady) {
 				REX::ERROR("[Boot] Required motion database unavailable. Gameplay hooks skipped.");
 				OSF::Locomotion::State::InterOp::ShowHudNotice(
-					"OSF Locomotion: Could not load holstered.mmdb. Using vanilla movement.");
+					"OSF Locomotion: Could not load movement assets. Using vanilla movement.");
 			}
 			break;
 		}

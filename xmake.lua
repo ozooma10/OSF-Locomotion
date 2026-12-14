@@ -84,7 +84,8 @@ target("OSF Locomotion Release")
     set_values("commonlib.plugin.install", false)
     add_rules("commonlibsf.plugin", kPluginMeta)
     add_common_plugin_config()
-    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
+    remove_files("src/Animation/ClipLoader.cpp")
+    add_defines("OSF_LOCOMOTION_PACKED=1", "OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
 target_end()
 
 -- Clean Release-Speed Profiling Override (`xmake profiling` or `tools/profiling/Build-ProfilingOverride.ps1`):
@@ -175,6 +176,7 @@ task("release")
 
         config.load()
         task.run("build", {target = "OSF Locomotion Release"})
+        task.run("build", {target = "osf-locomotion-pack"})
 
         local reltarget = project.target("OSF Locomotion Release")
         local dllbytes = io.readfile(reltarget:targetfile(), {encoding = "binary"})
@@ -203,52 +205,21 @@ task("release")
             return p:gsub("\\", "/"):lower()
         end
 
-        -- Build the release manifest before changing either destination. V1-V3
-        -- MMDBs have a 24-byte header and 144-byte records with a 64-byte path.
-        local function add_clips(manifest, bank)
-            local folder = "gasp_" .. bank
-            local src = path.join("assets", folder)
-            local db = path.join(src, bank .. ".mmdb")
-            local bytes = io.readfile(db, {encoding = "binary"})
-            if not bytes or #bytes < 24 or bytes:sub(1, 4) ~= "MMDB" then
-                raise("Invalid or missing release database: %s", db)
-            end
-            local function uint32(pos)
-                local a, b, c, d = bytes:byte(pos, pos + 3)
-                return a + 256 * (b + 256 * (c + 256 * d))
-            end
-            local version, count = uint32(5), uint32(9)
-            if version < 1 or version > 3 or count < 1 or count > 4096 or #bytes < 24 + count * 144 then
-                raise("Invalid MMDB header or clip table: %s", db)
-            end
-            local seen = {}
-            for i = 0, count - 1 do
-                local pos = 24 + i * 144 + 65
-                local rel = bytes:sub(pos, pos + 63):match("^[^%z]+")
-                if not rel or not rel:match("^clips/[^/\\:]+%.glb$") then
-                    raise("Invalid clip path in %s at index %d", db, i)
-                end
-                if not seen[rel] then
-                    table.insert(manifest, {path.join(src, rel), "SFSE/Plugins/OSF/Locomotion/" .. folder .. "/" .. rel})
-                    seen[rel] = true
-                end
-            end
-        end
+        -- Rebuild from the ordered MMDB inputs and verify the finished pack
+        -- with the runtime reader before touching either distribution tree.
+        local packfile = path.join(relroot, "Locomotion.ozzpack")
+        os.mkdir(relroot)
+        os.vrunv(project.target("osf-locomotion-pack"):targetfile(), {"assets", packfile})
 
         local manifest = {
             { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
             { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
             { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
-            { "assets/gasp_holstered/holstered.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered.mmdb" },
-            { "assets/gasp_holstered/holstered_leans.mmlp", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_leans.mmlp" },
-            { "assets/gasp_holstered/holstered_aimoffset.mmao", "SFSE/Plugins/OSF/Locomotion/gasp_holstered/holstered_aimoffset.mmao" },
-            { "assets/gasp_combat/combat.mmdb", "SFSE/Plugins/OSF/Locomotion/gasp_combat/combat.mmdb" },
+            { packfile, "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack" },
             { "LICENSE", "LICENSE" },
             { "EXCEPTIONS", "EXCEPTIONS" },
             { "README.md", "README.md" },
         }
-        add_clips(manifest, "holstered")
-        add_clips(manifest, "combat")
         local allowlist, archive_files = {}, {}
         for _, entry in ipairs(manifest) do
             local norm = normalize_rel(entry[2])

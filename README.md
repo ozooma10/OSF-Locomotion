@@ -31,7 +31,11 @@ Edit `SFSE/Plugins/OSF Locomotion.ini` or adjust settings live in **OSF Settings
 - **Independent toggles:** `MotionMatching`, `DirectionalMovement`, `LoweredWeapon360`, `CombatLocomotion`, `ContextualGaze`
 - **Customization:** `WalkSpeedMps` (INI), `ArmCarriageDeg` (`-6.0°..+6.0°`, spacesuit clearance stacks automatically), optional `[Tuning]` overrides, and optional Win32 VK hotkeys (`LocomotionToggleKey`, `PresetToggleKey`, both unbound by default in release builds)
 
-Compiled runtime clip caches (`.ozzcache`) are stored automatically under `%LOCALAPPDATA%\OSF Locomotion\cache\` and self-invalidate whenever source clip files change.
+## Animation assets
+
+The release loads `SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack` directly. Keep it together with the matching DLL. It contains the compiled animations, motion databases, banking leans and aim offsets. If the pack is missing, corrupt or incompatible, gameplay hooks stay inactive and Starfield uses vanilla movement. Install updates as a clean replacement so old loose files do not accumulate.
+
+Development builds use loose GLBs and automatically refresh compiled caches in `%LOCALAPPDATA%\OSF Locomotion\cache\`. Release builds ignore those files.
 
 ## Scope
 
@@ -48,7 +52,7 @@ xmake f -m releasedbg
 # Dev build (includes CSV telemetry, F6/F7/F8 dev hotkeys, PDB; auto-deploys via XSE_SF_MODS_PATH)
 xmake
 
-# Clean distribution release build (stages build/release/dist/ and packages build/release/OSF Locomotion-<ver>.zip)
+# Compile and verify the pack, stage build/release/dist/ and create build/release/OSF Locomotion-<ver>.zip
 xmake release
 xmake release --deploy   # also deploy to MO2\mods\OSF Locomotion Release
 
@@ -74,4 +78,4 @@ python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 
 ## License
 
-OSF Locomotion's source code and tooling are licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)) with a modding/linking exception ([EXCEPTIONS](EXCEPTIONS)). Third-party animation assets remain subject to their respective owners' licensing terms.
+OSF Locomotion's source code and tooling are licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)) with a modding/linking exception ([EXCEPTIONS](EXCEPTIONS)). The runtime pack includes animations adapted from Epic Games' Game Animation Sample, acquired under the Fab Standard License. Third-party animation assets retain their own licensing terms and are distributed only as part of OSF Locomotion.
