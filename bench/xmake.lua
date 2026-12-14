@@ -16,6 +16,7 @@ target("osf-locomotion-perf-bench")
         "SuitesPose.cpp",
         "SuitesPipeline.cpp",
         "../src/Animation/ClipLoader.cpp", "../src/Animation/ClipArchive.cpp",
+        "../src/Animation/LocomotionPack.cpp",
         "../src/Telemetry/AllocationHooks.cpp"
     )
     add_headerfiles("BenchHarness.h", "BenchFixture.h", "Suites.h")

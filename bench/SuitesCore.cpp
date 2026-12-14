@@ -1,4 +1,7 @@
 #include "Suites.h"
+#include "Animation/LocomotionPack.h"
+
+#include <stdexcept>
 
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
@@ -161,6 +164,44 @@ namespace OSF::Locomotion::Bench
 				},
 				1, 5, static_cast<double>(allC.size()), "clip",
 				std::to_string(allC.size()) + " clips warm .ozzcache", true);
+
+			// Compare complete asset loads, including table parsing, search indices
+			// and additive binding. Only benchmark a pack when one has been staged.
+			const auto packPath = std::filesystem::path("build/release/dist/SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack");
+			if (std::filesystem::is_regular_file(packPath)) {
+				const auto clips = static_cast<double>(allH.size() + allC.size());
+				auto loadLoose = [&](bool cached) {
+					LocomotionPack assets;
+					std::string error;
+					bool hitH = false, hitC = false;
+					if (!assets.holsteredDb.LoadFromFile(hMmdbPath, error) ||
+					    !assets.combatDb.LoadFromFile(cMmdbPath, error) ||
+					    !LoadClipLibrary(assets.holsteredDb.rootDir, allH, assets.holsteredClips, error,
+					        cached ? hCache : std::filesystem::path{}, &hitH) ||
+					    !LoadClipLibrary(assets.combatDb.rootDir, allC, assets.combatClips, error,
+					        cached ? cCache : std::filesystem::path{}, &hitC) ||
+					    hitH != cached || hitC != cached ||
+					    !assets.leans.LoadFromFile(leanPath, error) || !assets.aimOffset.LoadFromFile(aoPath, error)) {
+						throw std::runtime_error("Cannot benchmark loose assets or cache state: " + error);
+					}
+					assets.leans.BindSkeleton(a_fx.ozzNames);
+					assets.aimOffset.BindSkeleton(a_fx.ozzNames);
+					DoNotOptimize(assets.holsteredClips.NumJoints());
+				};
+				a_runner.MeasurePerCall("startup", "AllAssets(GLB)", [&] { loadLoose(false); },
+					1, 7, clips, "clip", "loose, no cache write", true);
+				a_runner.MeasurePerCall("startup", "AllAssets(ozzcache)", [&] { loadLoose(true); },
+					1, 7, clips, "clip", "loose, both caches hit", true);
+				a_runner.MeasurePerCall("startup", "AllAssets(ozzpack)", [&] {
+					LocomotionPack pack;
+					std::string error;
+					if (!pack.Load(packPath, error) || pack.holsteredDb.clips.size() != allH.size() ||
+					    pack.combatDb.clips.size() != allC.size()) {
+						throw std::runtime_error("Cannot benchmark staged pack: " + error);
+					}
+					DoNotOptimize(pack.checksum);
+				}, 1, 7, clips, "clip", "staged release, checksum included", true);
+			}
 
 			std::error_code rmEc;
 			std::filesystem::remove(hCache, rmEc);
