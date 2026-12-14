@@ -6,6 +6,7 @@
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/GroundPosition.h"
 #include "Movement/SmoothMover.h"
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -264,8 +265,17 @@ namespace OSF::Locomotion::Movement
 		using HasGraphFlag_t = bool(void*, std::uint64_t);
 		using GetCharState_t = std::uint32_t(void*);
 
+		// bhkCharProxyController+0x20, 1.16.244.0. The post-step call at
+		// 0x1423BE899 supplies the position dispatched at 0x1423BEAFA.
+		// Leave the separate query at 0x141B02D85 and all other callers alone.
+		constexpr REL::ID kProxyControllerVtbl{ 471419 };
+		constexpr REL::ID kActorSyncId{ 125886 };
+		constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
+		using ControllerPosition = void(void*, float*, bool);
+
 		struct DirectionalHooks
 		{
+			std::optional<REL::THookVFT<ControllerPosition>>     proxyPosition;
 			std::optional<REL::THookVFT<TpEnd_t>>                tpEnd;
 			std::optional<REL::THookVFT<TpUpdate_t>>             tpUpdate;
 			std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> shouldTurnVft;
@@ -310,6 +320,10 @@ namespace OSF::Locomotion::Movement
 #endif
 		thread_local bool                                    t_inPlayerApplyMove = false;
 		thread_local bool                                    t_appliedDeltaThisMove = false;
+		thread_local bool                                    t_smoothGroundMove = false;
+		std::uintptr_t                                       g_actorSyncReturn = 0;
+		std::atomic<std::uintptr_t>                          g_pendingGroundSync{ 0 };
+		GroundPosition                                       g_groundPosition;  // g_stateLock
 
 		std::atomic_bool   g_rawLayoutSupported{ false };
 		std::atomic_bool   g_settingVerified{ false };
@@ -339,6 +353,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic<float> g_committedTurnSign{ 0.0f };
 		std::atomic<float> g_activeTurnSign{ 0.0f };
 		std::atomic<float> g_liveSpeedScale{ 1.0f };
+		std::atomic_bool   g_groundMovementLocked{ false };
 		std::atomic<float> g_desiredTargetSpeed{ -1.0f };
 		std::atomic<float> g_velX{ 0.0f };
 		std::atomic<float> g_velY{ 0.0f };
@@ -1333,11 +1348,13 @@ namespace OSF::Locomotion::Movement
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
 				t_inPlayerApplyMove = true;
 				t_appliedDeltaThisMove = false;
+				t_smoothGroundMove = false;
 			}
 			const auto res = (*HookSlots().applyMoveVft)(a_thisPlus38, a_motionData);
 			if (isPlayer) {
 				t_inPlayerApplyMove = false;
 				t_appliedDeltaThisMove = false;
+				t_smoothGroundMove = false;
 			}
 			return res;
 		}
@@ -1400,6 +1417,7 @@ namespace OSF::Locomotion::Movement
 						g_smoothValid.load(std::memory_order_relaxed);
 
 					if (useSmooth) {
+						t_smoothGroundMove = holsteredActive;
 						// Write horizontal movement in actor space. Preserve the game's vertical
 						// delta and its rotation during combat.
 						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
@@ -1470,6 +1488,7 @@ namespace OSF::Locomotion::Movement
 							} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
 								a_dPos[2] += extDrive.velWorld[2] * dt;
 							}
+							t_smoothGroundMove = false;
 							handledExternalDrive = true;
 						}
 					}
@@ -1491,6 +1510,7 @@ namespace OSF::Locomotion::Movement
 									: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
 								g_smoothValid.load(std::memory_order_relaxed);
 							if (!specialInput && useSmooth) {
+								t_smoothGroundMove = holsteredActive;
 								const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
 									? a_dt
 									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
@@ -1639,18 +1659,105 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
+		// Use the same clock and offset-adjusted position as Move (0x1423ADDB9)
+		// and Actor (0x141913589). The world subtracts completed fixed steps
+		// from its accumulator at 0x142355758..0x1423557A6.
+		struct ControllerClock
+		{
+			std::uint32_t steps;
+			float stepDt;
+			float remainder;
+		};
+
+		bool ReadControllerClock(void* a_ctrl, ControllerClock& a_clock)
+		{
+			using World = const std::byte* (*)(void*);
+			auto** vt = *static_cast<void***>(a_ctrl);
+			const auto* world = reinterpret_cast<World>(vt[0x2A8 / sizeof(void*)])(a_ctrl);
+			if (!world) {
+				return false;
+			}
+			a_clock.steps = *reinterpret_cast<const std::uint32_t*>(world + 0x7E8);
+			a_clock.stepDt = *reinterpret_cast<const float*>(world + 0x7D4);
+			a_clock.remainder = *reinterpret_cast<const float*>(world + 0x7DC);
+			return true;
+		}
+
+		void ReadControllerPosition(void* a_ctrl, float* a_out)
+		{
+			auto** vt = *static_cast<void***>(a_ctrl);
+			reinterpret_cast<ControllerPosition*>(vt[0x238 / sizeof(void*)])(a_ctrl, a_out, true);
+		}
+
+		// Match one player Move to one actor sync. The identity is compared only,
+		// never used to access a controller. Drop history on a missed sync or yield.
+		void PrepareGroundSync(void* a_ctrl, bool a_owned)
+		{
+			const auto tag = a_owned ? reinterpret_cast<std::uintptr_t>(a_ctrl) : 0;
+			if (g_pendingGroundSync.exchange(tag, std::memory_order_acq_rel) || !tag) {
+				std::scoped_lock lock{ g_stateLock };
+				g_groundPosition.Reset();
+			}
+		}
+
+		void Hook_ProxyPosition(void* a_ctrl, float* a_out, bool a_offset) noexcept
+		{
+			try {
+				(*HookSlots().proxyPosition)(a_ctrl, a_out, a_offset);
+				if (!a_ctrl || !a_out || !a_offset ||
+					reinterpret_cast<std::uintptr_t>(_ReturnAddress()) != g_actorSyncReturn ||
+					g_pendingGroundSync.load(std::memory_order_acquire) != reinterpret_cast<std::uintptr_t>(a_ctrl)) {
+					return;
+				}
+
+				// Native +0x248 projects velocity through the unconsumed time
+				// (0x1423B9A4F). Change only this caller's XY copy. Preserve Z,
+				// the proxy cache, the controller and its collision response.
+				ControllerClock clock{};
+				alignas(16) float end[4]{};
+				const bool eligible = g_active.load(std::memory_order_relaxed) &&
+					g_smoothValid.load(std::memory_order_relaxed) &&
+					!g_osfMovementLocked.load(std::memory_order_relaxed) &&
+					!g_nativeMovementOverride.load(std::memory_order_relaxed) &&
+					*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(a_ctrl) + kCharCtrlStateOffset) == 0 &&
+					ReadControllerClock(a_ctrl, clock);
+				if (eligible) {
+					ReadControllerPosition(a_ctrl, end);
+				}
+
+				std::scoped_lock lock{ g_stateLock };
+				auto tag = reinterpret_cast<std::uintptr_t>(a_ctrl);
+				if (!g_pendingGroundSync.compare_exchange_strong(tag, 0)) {
+					return;
+				}
+				if (!eligible) {
+					g_groundPosition.Reset();
+					return;
+				}
+				const auto xy = g_groundPosition.Sample({ end[0], end[1] }, { a_out[0], a_out[1] },
+					clock.steps, clock.stepDt, clock.remainder, g_groundMovementLocked.load(std::memory_order_relaxed));
+				if (xy) {
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+					std::scoped_lock traceLock{ Telemetry::controllerTraceLock };
+					auto& trace = Telemetry::lastControllerTrace;
+					trace.interpolated = true;
+					trace.projectedX = a_out[0];
+					trace.projectedY = a_out[1];
+#endif
+					a_out[0] = xy->x;
+					a_out[1] = xy->y;
+				}
+			} catch (...) {
+				g_pendingGroundSync.store(0, std::memory_order_release);
+			}
+		}
+
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		template <auto HookMember>
 		std::uint32_t TraceControllerMove(void* a_ctrl, void* a_moveInput, const RE::PlayerCharacter* a_player)
 		{
-			// 1.16.244.0. Same world query as Move (RVA 23ADDB9) and
-			// offset-adjusted position as Actor (1913589), on the owner thread.
-			using World = const std::byte* (*)(void*);
-			using Position = void (*)(void*, float*, bool);
-			auto** vt = *static_cast<void***>(a_ctrl);
-			const auto position = reinterpret_cast<Position>(vt[0x238 / sizeof(void*)]);
-			const auto* world = reinterpret_cast<World>(vt[0x2A8 / sizeof(void*)])(a_ctrl);
-			if (!world) {
+			ControllerClock clock{};
+			if (!ReadControllerClock(a_ctrl, clock)) {
 				return (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
 			}
 
@@ -1658,22 +1765,21 @@ namespace OSF::Locomotion::Movement
 			LARGE_INTEGER now{};
 			QueryPerformanceCounter(&now);
 			sample.qpc = now.QuadPart;
-			// The world carries total time minus completed steps at 2355758..23557A6.
 			// Timing selection at 23AE1A6..23AE1EE, displacement to
 			// desired velocity at 23AE27A..23AE38F.
 			const auto* input = static_cast<const std::byte*>(a_moveInput);
 			const auto* ctrl = static_cast<const std::byte*>(a_ctrl);
-			sample.steps = *reinterpret_cast<const std::uint32_t*>(world + 0x7E8);
-			sample.stepDt = *reinterpret_cast<const float*>(world + 0x7D4);
-			sample.remainder = *reinterpret_cast<const float*>(world + 0x7DC);
+			sample.steps = clock.steps;
+			sample.stepDt = clock.stepDt;
+			sample.remainder = clock.remainder;
 			sample.inputDt = *reinterpret_cast<const float*>(input + 0x20);
 			sample.inputX = *reinterpret_cast<const float*>(input + 0x10);
 			sample.inputY = *reinterpret_cast<const float*>(input + 0x14);
 			sample.actorX = a_player->data.location.x;
 			sample.actorY = a_player->data.location.y;
-			position(a_ctrl, sample.before, true);
+			ReadControllerPosition(a_ctrl, sample.before);
 			const auto result = (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
-			position(a_ctrl, sample.after, true);
+			ReadControllerPosition(a_ctrl, sample.after);
 			sample.controllerDt = *reinterpret_cast<const float*>(ctrl + 0xC8);
 			sample.desiredX = *reinterpret_cast<const float*>(ctrl + 0x100);
 			sample.desiredY = *reinterpret_cast<const float*>(ctrl + 0x104);
@@ -1690,6 +1796,7 @@ namespace OSF::Locomotion::Movement
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
 					ApplyExternal3DMoveState(a_ctrl, a_moveInput);
+					PrepareGroundSync(a_ctrl, t_smoothGroundMove && a_moveInput);
 				}
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 				const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -2111,6 +2218,7 @@ namespace OSF::Locomotion::Movement
 			g_sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);
 			g_walkMode.store(gaitOut.walkMode, std::memory_order_relaxed);
 			g_liveSpeedScale.store(gaitOut.effectiveSpeedScale, std::memory_order_relaxed);
+			g_groundMovementLocked.store(gaitOut.movementLocked, std::memory_order_relaxed);
 			g_desiredTargetSpeed.store(
 				holsteredActive ? gaitOut.SpeedOverride() : -1.0f,
 				std::memory_order_relaxed);
@@ -2171,6 +2279,11 @@ namespace OSF::Locomotion::Movement
 			REX::ERROR("[Directional] ApplyMovement/SetDelta vtable COL check failed — refusing hooks");
 			return false;
 		}
+		if (!HasVtableSubobjectOffset(kProxyControllerVtbl, 0x20u) ||
+			!REL::Relocation<std::uintptr_t>{ kActorSyncId }.address()) {
+			REX::ERROR("[Directional] Missing character proxy or actor sync binding");
+			return false;
+		}
 		if (!VerifyScreenSpaceSetting()) {
 			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — directional movement disabled",
 				kScreenSpaceSettingId.id(), kExpectedSettingName);
@@ -2194,6 +2307,9 @@ namespace OSF::Locomotion::Movement
 		}
 		g_settingVerified.store(true, std::memory_order_relaxed);
 		auto& hooks = HookSlots();
+		g_actorSyncReturn = REL::Relocation<std::uintptr_t>{ kActorSyncId }.address() + kActorSyncReturn;
+		hooks.proxyPosition.emplace("[Directional] bhkCharProxyController::GetInterpolatedPosition",
+			kProxyControllerVtbl, 0x248 / sizeof(void*), &Hook_ProxyPosition);
 		hooks.tpEnd.emplace("[Directional] ThirdPersonState::End",
 			kThirdPersonStateVtbl, kThirdPersonEndSlot, &Hook_ThirdPersonEnd);
 		hooks.tpUpdate.emplace("[Directional] ThirdPersonState::Update",
@@ -2250,6 +2366,7 @@ namespace OSF::Locomotion::Movement
 				}
 				a_opt.reset();
 			};
+			resetOpt(hooks.proxyPosition);
 			resetOpt(hooks.tpEnd);
 			resetOpt(hooks.tpUpdate);
 			resetOpt(hooks.shouldTurnVft);
@@ -2298,7 +2415,8 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 
-		if (!hooks.tpEnd->Enable() ||
+		if (!hooks.proxyPosition->Enable() ||
+			!hooks.tpEnd->Enable() ||
 			!hooks.tpUpdate->Enable() ||
 			!hooks.shouldTurnVft->Enable() ||
 			!hooks.shouldTurnFilterCall->Enable() ||
@@ -2771,6 +2889,8 @@ namespace OSF::Locomotion::Movement
 		g_math.Reset();
 		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
+		g_pendingGroundSync.store(0, std::memory_order_release);
+		g_groundPosition.Reset();
 		g_lowered360Ctrl.Reset();
 		g_was360ActiveIn3P = false;
 		g_wasSmoothDriving = false;
@@ -2798,6 +2918,7 @@ namespace OSF::Locomotion::Movement
 		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
 		g_activeTurnSign.store(0.0f, std::memory_order_relaxed);
 		g_liveSpeedScale.store(1.0f, std::memory_order_relaxed);
+		g_groundMovementLocked.store(false, std::memory_order_relaxed);
 		g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);
 		g_velY.store(0.0f, std::memory_order_relaxed);

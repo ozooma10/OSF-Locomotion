@@ -4,6 +4,7 @@
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/GroundPosition.h"
 #include "Movement/SmoothMover.h"
 #include "Movement/SlideCoverGuard.h"
 
@@ -27,6 +28,73 @@ namespace
 	bool Near(float a, float b, float eps = 1e-3f)
 	{
 		return std::abs(a - b) <= eps;
+	}
+
+	void TestGroundPosition()
+	{
+		constexpr float dt = 1.0f / 60.0f;
+		GroundPosition pos;
+		auto sample = [&](float x, float y, unsigned ticks, float remainder) {
+			return pos.Sample({ x, y }, { x, y }, ticks, dt, remainder, false);
+		};
+
+		// 4.24 m/s walk into a scripted lock. Native projection was 4.37 cm
+		// ahead on the last moving frame. No physics step reaches that point.
+		auto seed = [&] { (void)pos.Sample({}, {}, 0, dt, 0, true); };
+		seed();
+		auto a = sample(0, .0707f, 1, .00196f);
+		auto b = sample(0, .0707f, 0, .01030f);
+		auto c = sample(0, .0707f, 1, .00196f);
+		Check(a && b && c && Near(b->y - a->y, .0354f) && b->y < c->y && Near(c->y, .0707f),
+			"Lock settles on the last physical position without a backstep");
+
+		// Lock between physics steps, before the pending segment finishes.
+		seed();
+		(void)sample(0, .0707f, 1, .00054f);
+		a = pos.Sample({ 0, .0707f }, { 0, .0707f }, 0, dt, .0087f, true);
+		b = sample(0, .0707f, 1, .0004f);
+		Check(a && b && Near(a->y, .0707f) && a->y == b->y, "No second frame of motion after lock");
+
+		// The first post-landing sync can be a zero-tick frame with 3 cm
+		// of native lead already visible. Never retract that lead in one go.
+		pos.Reset();
+		float previous = .0326f;
+		for (int i = 0; i < 16; ++i) {
+			const float end = ((i + 1) / 2) * 5.0f * dt;
+			const float rem = i % 2 ? .0065f : .0065f + dt / 2;
+			auto xy = pos.Sample({ end, 0 }, { end + rem * 5, 0 }, i % 2, dt, rem, false);
+			Check(xy && xy->x > previous && xy->x - previous < .045f, "Landing advances without rollback or catch-up");
+			if (xy) {
+				previous = xy->x;
+			}
+		}
+		Check(Near(previous, 7 * dt * 5 + .0065f * 5), "Landing reaches full interpolation");
+
+		// At a wall a sprint keeps only its tangential component.
+		pos.Reset();
+		seed();
+		a = sample(-.032f, -.10f, 1, .01296f);
+		b = sample(-.065f, -.10f, 1, .00446f);
+		c = sample(-.065f, -.10f, 0, .01279f);
+		Check(a && b && c && a->y > b->y && Near(b->y, -.10f) && Near(c->y, b->y) &&
+			a->x > b->x && b->x > c->x, "Wall clips forward travel while lateral movement continues");
+
+		pos.Reset();
+		seed();
+		a = sample(.30f, 0, 3, dt * .5f);
+		b = sample(.30f, 0, 0, dt * .75f);
+		Check(a && b && Near(a->x, .25f) && Near(b->x, .275f),
+			"Multiple physics ticks lag by at most one tick");
+		Check(!sample(.30f, 0, 0, dt * .5f), "Clock regression discards the old step");
+		(void)sample(0, 0, 0, 0);
+		Check(!sample(7, 0, 1, 0), "Teleport bypasses interpolation");
+		(void)sample(0, 0, 0, 0);
+		Check(!sample(0, .05f, 0, dt * .5f), "External displacement bypasses interpolation");
+		Check(!sample(NAN, 0, 1, 0) && !sample(0, 0, 1, NAN) && !sample(0, 0, 1, dt) &&
+			!pos.Sample({}, {}, 0, 0, 0, false), "Invalid positions and timing bypass interpolation");
+		pos.Reset();
+		a = sample(2, 3, 0, dt * .75f);
+		Check(a && Near(a->x, 2) && Near(a->y, 3), "New ownership cannot inherit old movement");
 	}
 
 	void TestCameraToActorRemapping()
@@ -2127,6 +2195,7 @@ int main()
 		Check(calls == ((mask & 3) != 3 ? 0 : !(mask & 4) ? 1 : !(mask & 8) ? 2 : 3),
 			"Stop hook installation at the first failed dependency");
 	}
+	TestGroundPosition();
 	TestCameraToActorRemapping();
 	TestReversalBrakingAndSeamWrap();
 	TestStandingFreeOrbitPreservesHeading();
