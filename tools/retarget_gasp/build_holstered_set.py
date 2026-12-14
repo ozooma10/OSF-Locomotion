@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+from bank_output import build_bank
 from retarget_starfield import (
     AIM_OFFSET_PITCH_DEGS,
     AIM_OFFSET_STANCES,
@@ -254,13 +255,13 @@ def build_lean_library(vault: Path, uefn_sk, sf_rig, out_mmlp: Path) -> bool:
     for gait, base_rel, dirs in HOLSTERED_LEAN_SETS:
         base_path = vault / "Animations" / base_rel
         if not base_path.is_file():
-            print(f"WARN: missing lean base {base_path}, skipping MMLP", file=sys.stderr)
+            print(f"ERROR: missing lean base {base_path}", file=sys.stderr)
             return False
         base_sf = retarget_clip(load_gasp_clip(base_path, uefn_sk), uefn_sk, sf_rig, is_loop=False)
         for slot_name, pose_rel in dirs.items():
             pose_path = vault / "Animations" / pose_rel
             if not pose_path.is_file():
-                print(f"WARN: missing lean pose {pose_path}, skipping MMLP", file=sys.stderr)
+                print(f"ERROR: missing lean pose {pose_path}", file=sys.stderr)
                 return False
             pose_sf = retarget_clip(load_gasp_clip(pose_path, uefn_sk), uefn_sk, sf_rig, is_loop=False)
             pose_deltas[slot_name] = compute_mesh_space_lean_deltas(pose_sf, base_sf, sf_rig)
@@ -278,7 +279,7 @@ def build_aim_offset_library(vault: Path, uefn_sk, sf_rig, out_mmao: Path) -> bo
     for stance in AIM_OFFSET_STANCES:
         center_path = ao_dir / aim_offset_pose_filename(stance, 0.0, 0.0)
         if not center_path.is_file():
-            print(f"WARN: missing AimOffset center {center_path}, skipping MMAO", file=sys.stderr)
+            print(f"ERROR: missing AimOffset center {center_path}", file=sys.stderr)
             return False
         center_sf = retarget_clip(
             load_gasp_clip(center_path, uefn_sk),
@@ -295,7 +296,7 @@ def build_aim_offset_library(vault: Path, uefn_sk, sf_rig, out_mmao: Path) -> bo
                 else:
                     pose_path = ao_dir / aim_offset_pose_filename(stance, yaw_deg, pitch_deg)
                     if not pose_path.is_file():
-                        print(f"WARN: missing AimOffset pose {pose_path}, skipping MMAO", file=sys.stderr)
+                        print(f"ERROR: missing AimOffset pose {pose_path}", file=sys.stderr)
                         return False
                     pose_sf = retarget_clip(
                         load_gasp_clip(pose_path, uefn_sk),
@@ -322,51 +323,58 @@ def main() -> int:
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
     ap.add_argument("--rig", type=Path, default=DEFAULT_RIG)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    ap.add_argument("--leans-only", action="store_true", help="Only build holstered_leans.mmlp (skip .glb/.mmdb)")
-    ap.add_argument("--aimoffset-only", action="store_true", help="Only build holstered_aimoffset.mmao (skip .glb/.mmdb)")
-    ap.add_argument("--mmdb-only", action="store_true", help="Rebuild only the motion database and JSON manifest")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--leans-only", action="store_true", help="Only build holstered_leans.mmlp (skip .glb/.mmdb)")
+    mode.add_argument("--aimoffset-only", action="store_true", help="Only build holstered_aimoffset.mmao (skip .glb/.mmdb)")
+    mode.add_argument("--mmdb-only", action="store_true", help="Rebuild only the motion database and JSON manifest")
     args = ap.parse_args()
 
     sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"
-    if not sk_path.is_file():
-        print(f"ERROR: UEFN skeleton not found at {sk_path}", file=sys.stderr)
-        return 1
-    if not args.rig.is_file():
-        print(f"ERROR: Starfield rig not found at {args.rig}", file=sys.stderr)
-        return 1
+    animations = args.vault / "Animations"
+    required = [sk_path, args.rig]
+    outputs = []
+    if not (args.leans_only or args.aimoffset_only):
+        required.extend(animations / rel for rel, _ in HOLSTERED_CLIPS)
+        required.append(animations / "Idle/M_Neutral_Stand_Idle_Loop.uasset")
+        outputs.extend(["holstered.mmdb", "holstered.mmdb.json"])
+        if not args.mmdb_only:
+            outputs.extend(f"clips/{Path(rel).stem}.glb" for rel, _ in HOLSTERED_CLIPS)
+    if not (args.mmdb_only or args.aimoffset_only):
+        for _, base, poses in HOLSTERED_LEAN_SETS:
+            required.append(animations / base)
+            required.extend(animations / rel for rel in poses.values())
+        outputs.append("holstered_leans.mmlp")
+    if not (args.mmdb_only or args.leans_only):
+        required.extend(
+            animations / "AimOffset" / aim_offset_pose_filename(stance, yaw, pitch)
+            for stance in AIM_OFFSET_STANCES for pitch in AIM_OFFSET_PITCH_DEGS for yaw in AIM_OFFSET_YAW_DEGS
+        )
+        outputs.append("holstered_aimoffset.mmao")
+    return build_bank(args.out, required, outputs, lambda out: generate(args, sk_path, out))
 
+
+def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
     uefn_sk = load_uefn_skeleton(sk_path)
     sf_rig = load_starfield_rig(args.rig)
     print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
 
     if args.leans_only:
-        return 0 if build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp") else 1
+        return 0 if build_lean_library(args.vault, uefn_sk, sf_rig, out / "holstered_leans.mmlp") else 1
     if args.aimoffset_only:
-        return 0 if build_aim_offset_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_aimoffset.mmao") else 1
+        return 0 if build_aim_offset_library(args.vault, uefn_sk, sf_rig, out / "holstered_aimoffset.mmao") else 1
 
-    clips_dir = args.out / "clips"
-    clips_dir.mkdir(parents=True, exist_ok=True)
+    (out / "clips").mkdir()
 
-    # Precompute upper-body mesh-space style deltas (M_Neutral_Stand_Idle -> M_Relaxed_Stand_Idle)
-    # so holstered Avoidance 0.6m micro-steps start and settle in exact Relaxed arm/torso carriage.
-    neutral_to_relaxed_deltas = None
-    relaxed_idle_src = args.vault / "Animations" / "Idle" / "M_Relaxed_Stand_Idle_Loop.uasset"
-    neutral_idle_src = args.vault / "Animations" / "Idle" / "M_Neutral_Stand_Idle_Loop.uasset"
-    if relaxed_idle_src.is_file() and neutral_idle_src.is_file():
-        relaxed_idle_sf = retarget_clip(
-            load_gasp_clip(relaxed_idle_src, uefn_sk), uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=False
-        )
-        neutral_idle_sf = retarget_clip(
-            load_gasp_clip(neutral_idle_src, uefn_sk), uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=False
-        )
-        neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(relaxed_idle_sf, neutral_idle_sf, sf_rig)
+    # Match the upper body of Neutral micro-steps to the Relaxed idle.
+    def idle(style):
+        src = args.vault / f"Animations/Idle/M_{style}_Stand_Idle_Loop.uasset"
+        return retarget_clip(load_gasp_clip(src, uefn_sk), uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=False)
+
+    neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(idle("Relaxed"), idle("Neutral"), sf_rig)
 
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in HOLSTERED_CLIPS:
         src = args.vault / "Animations" / rel_path
-        if not src.is_file():
-            print(f"WARN: missing {src}, skipping", file=sys.stderr)
-            continue
         raw = load_gasp_clip(src, uefn_sk)
         # Gaze leveling would erase the nods and downward glances in standing idles.
         is_stand_idle = ("Stand_Idle_" in rel_path)
@@ -374,11 +382,11 @@ def main() -> int:
         ret = retarget_clip(
             raw, uefn_sk, sf_rig, is_loop=is_loop, apply_gaze_leveling=not (is_stand_idle or is_avoid_micro)
         )
-        if is_avoid_micro and neutral_to_relaxed_deltas is not None:
+        if is_avoid_micro:
             apply_mesh_space_upper_body_deltas(ret, neutral_to_relaxed_deltas, sf_rig)
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
-            write_glb(ret, sf_rig, args.out / glb_rel)
+            write_glb(ret, sf_rig, out / glb_rel)
         built.append((ret, glb_rel))
         cL_frames = sum(1 for fr in ret.features if fr.contact_l >= 0.5)
         cR_frames = sum(1 for fr in ret.features if fr.contact_r >= 0.5)
@@ -389,8 +397,8 @@ def main() -> int:
             f"| contact L={cL_frames:3d} R={cR_frames:3d}"
         )
 
-    mmdb_path = args.out / "holstered.mmdb"
-    json_path = args.out / "holstered.mmdb.json"
+    mmdb_path = out / "holstered.mmdb"
+    json_path = out / "holstered.mmdb.json"
     write_mmdb(built, mmdb_path, json_path)
     total_frames = sum(c.num_frames for c, _ in built)
     print(
@@ -398,8 +406,10 @@ def main() -> int:
         f"({mmdb_path.stat().st_size / 1024.0:.1f} KB)"
     )
     if not args.mmdb_only:
-        build_lean_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_leans.mmlp")
-        build_aim_offset_library(args.vault, uefn_sk, sf_rig, args.out / "holstered_aimoffset.mmao")
+        if not build_lean_library(args.vault, uefn_sk, sf_rig, out / "holstered_leans.mmlp"):
+            return 1
+        if not build_aim_offset_library(args.vault, uefn_sk, sf_rig, out / "holstered_aimoffset.mmao"):
+            return 1
     return 0
 
 

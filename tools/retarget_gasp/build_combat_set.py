@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+from bank_output import build_bank
 from retarget_starfield import (
     RetargetedClip,
     load_starfield_rig,
@@ -176,28 +177,24 @@ def main() -> int:
     args = ap.parse_args()
 
     sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"
-    if not sk_path.is_file():
-        print(f"ERROR: UEFN skeleton not found at {sk_path}", file=sys.stderr)
-        return 1
-    if not args.rig.is_file():
-        print(f"ERROR: Starfield rig not found at {args.rig}", file=sys.stderr)
-        return 1
+    required = [sk_path, args.rig]
+    required.extend(args.vault / "Animations" / rel for rel, _ in COMBAT_CLIPS)
+    outputs = ["combat.mmdb", "combat.mmdb.json"]
+    if not args.mmdb_only:
+        outputs.extend(f"clips/{Path(rel).stem}.glb" for rel, _ in COMBAT_CLIPS)
+    return build_bank(args.out, required, outputs, lambda out: generate(args, sk_path, out), prune=not args.mmdb_only)
 
+
+def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
     uefn_sk = load_uefn_skeleton(sk_path)
     sf_rig = load_starfield_rig(args.rig)
     print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
 
-    clips_dir = args.out / "clips"
-    clips_dir.mkdir(parents=True, exist_ok=True)
+    (out / "clips").mkdir()
 
     built: List[Tuple[RetargetedClip, str]] = []
-    missing: List[str] = []
     for rel_path, is_loop in COMBAT_CLIPS:
         src = args.vault / "Animations" / rel_path
-        if not src.is_file():
-            missing.append(rel_path)
-            print(f"ERROR: missing {src}", file=sys.stderr)
-            continue
         raw = load_gasp_clip(src, uefn_sk)
         ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)
         glb_rel = f"clips/{ret.name}.glb"
@@ -205,22 +202,11 @@ def main() -> int:
             print(f"ERROR: clip name/path exceeds 63 bytes: {ret.name} / {glb_rel}", file=sys.stderr)
             return 1
         if not args.mmdb_only:
-            write_glb(ret, sf_rig, args.out / glb_rel)
+            write_glb(ret, sf_rig, out / glb_rel)
         built.append((ret, glb_rel))
 
-    if missing:
-        print(f"ERROR: {len(missing)} combat clips were missing!", file=sys.stderr)
-        return 1
-
-    # Prune any stale GLB files left behind when clips are removed from the curated set.
-    if not args.mmdb_only:
-        expected_glbs = {Path(rel).name for _, rel in built}
-        for existing in clips_dir.glob("*.glb"):
-            if existing.name not in expected_glbs:
-                existing.unlink()
-
-    mmdb_path = args.out / "combat.mmdb"
-    json_path = args.out / "combat.mmdb.json"
+    mmdb_path = out / "combat.mmdb"
+    json_path = out / "combat.mmdb.json"
     write_mmdb(built, mmdb_path, json_path)
     total_frames = sum(c.num_frames for c, _ in built)
     min_fz = min(c.min_foot_z for c, _ in built)
