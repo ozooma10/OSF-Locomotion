@@ -20,7 +20,7 @@ The C++ tests exercise movement, poses, matching, integration and pack loading. 
 
 ## Live tests
 
-Start with Starfield closed. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. Set `-HarnessRoot` if the harness is outside `C:\Modding\Starfield\OSF Test Harness`.
+Start with Starfield closed. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.
 
 **Leave Starfield in the foreground on an unlocked desktop.** The runner closes idle MO2, creates a temporary profile and drives the game with standard key and mouse bindings. Losing focus during a sequence stops input. On exit the harness closes its game, removes temporary mods and restores the previous profile selection.
 
@@ -44,6 +44,8 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 | `-Packed -Combat -WithAnimation` | Packed workbench | Adds playback at marker 5 and checks which plugin controls the lower body before, during and after the clip |
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress` or `-SprintCurves` and install the development mod first.
+
+The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
 ### OSF Animation prerequisites
 

@@ -1,9 +1,6 @@
-"""Batch-extracts and retargets the curated Phase 1 holstered GASP locomotion set to Starfield.
+"""Build holstered movement clips, the v3 motion database and its JSON manifest.
 
-Outputs to <repo>/assets/gasp_holstered/:
-  - clips/<ClipName>.glb       (Starfield 97-bone Z-up glTF 2.0 binary, root motion stripped)
-  - holstered.mmdb             (binary v1 motion-matching feature database)
-  - holstered.mmdb.json        (human-readable manifest & verification summary)
+A full build also writes holstered_leans.mmlp and holstered_aimoffset.mmao.
 """
 from __future__ import annotations
 
@@ -12,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
+from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from retarget_starfield import (
     AIM_OFFSET_PITCH_DEGS,
     AIM_OFFSET_STANCES,
@@ -30,22 +28,10 @@ from retarget_starfield import (
 )
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
-VAULT_CANDIDATES = (
-    Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin"),
-    Path.home() / "Documents" / "Unreal Projects" / "GameAnimationSample" / "Content" / "Characters" / "UEFN_Mannequin",
-)
-DEFAULT_VAULT = next((p for p in VAULT_CANDIDATES if p.is_dir()), VAULT_CANDIDATES[0])
-RIG_CANDIDATES = (
-    Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig"),
-    Path(r"C:\Modding\Starfield\OSF RE\tmp\animcrack\ba2_full\meshes\actors\human\characterassets\female\skeleton.rig"),
-)
-DEFAULT_RIG = next((p for p in RIG_CANDIDATES if p.is_file()), RIG_CANDIDATES[0])
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
 
-# (relative uasset path under UEFN_Mannequin/Animations, is_loop)
-# 100% pure UE 5.8 GASP Relaxed Mover style across Idle, Walk, Run (Loop/Starts/RefaceStarts/Stops/Turns),
-# and Sprint so posture, torso lean, and arm cadence stay seamlessly consistent across all transitions.
-# Runtime Stride Warping + moderate PlayRate bridge M_Relaxed's 3.75 m/s run to Starfield's 5.15 m/s jog.
+# Paths are relative to the mannequin's Animations directory. The second field marks loops.
+# Stride warping and playback rate adapt the 3.75 m/s run to Starfield's 5.15 m/s jog.
 HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     # Idle, idle breaks (spacesuit-safe v01..v12), & turn-in-place
     ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", True),
@@ -213,7 +199,7 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Jump/M_Relaxed_Jump_F_Land_Sprint_Heavy_Lfoot.uasset", False),
     ("Jump/M_Relaxed_Jump_F_Land_Sprint_Heavy_Rfoot.uasset", False),
 
-    # Curved-Arc Locomotion Loops (12 clips — continuous banked turning loops for Walk, Run, & Sprint curves!)
+    # Banked walk, run and sprint loops.
     ("Walk/M_Neutral_Walk_Arc_F_Wide_L.uasset", True),
     ("Walk/M_Neutral_Walk_Arc_F_Wide_R.uasset", True),
     ("Walk/M_Neutral_Walk_Arc_F_Tight_L.uasset", True),
@@ -227,8 +213,7 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Run/M_Neutral_Run_Arc_Small_L.uasset", True),
     ("Run/M_Neutral_Run_Arc_Small_R.uasset", True),
 
-    # Holstered 0.6m Precision Micro-Steps (8 clips — style-aligned upper-body from Neutral -> Relaxed Idle
-    # so brief standstill WASD/stick nudges near terminals/loot take one crisp weighted step and settle cleanly!)
+    # Match the Neutral micro-steps to the Relaxed idle's upper body.
     ("Avoidance/M_Neutral_avoid_idle_move_0_6m_F_Rfoot.uasset", False),
     ("Avoidance/M_Neutral_avoid_idle_move_0_6m_FL_Lfoot.uasset", False),
     ("Avoidance/M_Neutral_avoid_idle_move_0_6m_FR_Rfoot.uasset", False),
@@ -339,7 +324,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--leans-only", action="store_true", help="Only build holstered_leans.mmlp (skip .glb/.mmdb)")
     ap.add_argument("--aimoffset-only", action="store_true", help="Only build holstered_aimoffset.mmao (skip .glb/.mmdb)")
-    ap.add_argument("--mmdb-only", action="store_true", help="Rebuild holstered.mmdb (+ json) without rewriting .glb/.mmlp")
+    ap.add_argument("--mmdb-only", action="store_true", help="Rebuild only the motion database and JSON manifest")
     args = ap.parse_args()
 
     sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"
@@ -383,8 +368,7 @@ def main() -> int:
             print(f"WARN: missing {src}, skipping", file=sys.stderr)
             continue
         raw = load_gasp_clip(src, uefn_sk)
-        # Preserve 100% of UE 5.8 GASP's authored upright standing idle head nods & look-down break gestures
-        # (horizon gaze-leveling is only needed to counter forward torso lean on moving/crouch clips).
+        # Gaze leveling would erase the nods and downward glances in standing idles.
         is_stand_idle = ("Stand_Idle_" in rel_path)
         is_avoid_micro = ("avoid_idle_move_" in rel_path)
         ret = retarget_clip(

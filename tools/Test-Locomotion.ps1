@@ -1,23 +1,17 @@
 #requires -Version 7.2
 <#
 .SYNOPSIS
-    Automated interactive live-game test runner for OSF Locomotion (Phase 3+).
+    Run OSF Locomotion tests in Starfield using a disposable MO2 profile.
 .DESCRIPTION
-    Reuses OSF Test Harness's disposable MO2 profile/mod machinery, isolated
-    fixture save, OSFTestHarness.dll handshake, and OSFTestInput.exe to drive
-    standing 360-degree mouse orbit, WASD camera-relative jogs, W->S 180-degree
-    reversal, and weapon draw/sheath while recording OSF Locomotion CSV telemetry.
-    -Workbench runs the input regression scenarios instead of the screenshot
-    suite, using a private DLL with a simulated stick and a disposable save.
-    -Stress includes the workbench and twelve additional movement scenarios.
-    -Packed tests the staged release DLL and pack together. Combine with
-    -Workbench, -Stress or -SprintCurves for the private packed telemetry DLL.
-    -Combat records a packed workbench transition sequence.
-    -WithAnimation enables installed OSF Animation and the private compose probe
-    with -Packed (release DLL) or -Packed -Combat (instrumented DLL).
-    -MultiActor adds two cast orders on the release DLL with -Packed -WithAnimation.
-    -PeerScript selects the Animation author's compiled OSFAnimationSmoke.pex.
-    -SprintCurves isolates the three sprint circles on a fresh fixture.
+    Requires -Interactive and foreground control. The default development run
+    records orbit, movement, reversal and weapon transitions with seven markers.
+
+    -Packed checks the staged release. Add -WithAnimation for scene playback
+    and -MultiActor for both cast orders. -PeerScript overrides the peer fixture.
+
+    -Workbench, -Stress and -SprintCurves use the instrumented DLL with loose
+    clips or, with -Packed, the release pack. -Packed -Combat records combat
+    transitions and accepts -WithAnimation. See docs/WORKBENCH.md.
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +26,7 @@ param(
     [switch]$SprintCurves,
     [switch]$SkipBuild,
     [switch]$KeepGame,
-    [string]$HarnessRoot = 'C:\Modding\Starfield\OSF Test Harness'
+    [string]$HarnessRoot = (Join-Path $PSScriptRoot '..\..\OSF Test Harness')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +55,7 @@ $HarnessRoot = [IO.Path]::GetFullPath($HarnessRoot)
 . (Join-Path $HarnessRoot 'scripts\Environment.ps1')
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
 $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
-$scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionPhase3' }
+$scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionTelemetry' }
 if ($Packed) {
     $PayloadSource = Join-Path $ProjectRoot 'build\release\dist'
     $scenarioName = if ($Combat) { 'LocomotionPackedCombat' } elseif ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
@@ -589,7 +583,7 @@ try {
     }
 
     $outcome = 'passed'
-    $message = 'Captured live Phase 3 telemetry run; see analyzer summary.'
+    $message = 'Captured the seven-marker telemetry run. See the analyzer summary.'
     }
 } catch {
     $errText = $_.Exception.Message
@@ -615,11 +609,10 @@ try {
 
 if ($capturedCsv -and (Test-Path -LiteralPath $capturedCsv)) {
     Write-Host ''
-    Write-Host '================ PHASE 3 TELEMETRY ANALYSIS ================'
+    Write-Host 'Seven-marker telemetry results'
     $analyzer = Join-Path $PSScriptRoot 'analyze_locomotion_run.py'
     & python $analyzer $capturedCsv
     $analyzerExit = $LASTEXITCODE
-    Write-Host '============================================================'
     if ($outcome -eq 'passed' -and $analyzerExit -ne 0) {
         exit $analyzerExit
     }

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from asset_paths import DEFAULT_RIG as SF_RIG, DEFAULT_VAULT as VAULT
 from retarget_starfield import (
     LEAN_BONE_SPEC,
     LEAN_POSE_SLOTS,
@@ -36,17 +37,6 @@ from uasset_reader import (
     ue_lh_to_sf_rh_quat,
     ue_rotator_deg_to_quat,
 )
-
-VAULT_CANDIDATES = (
-    Path(r"C:\ProgramData\Epic\EpicGamesLauncher\VaultCache\GameAnimationSample_5.8\data\Content\Characters\UEFN_Mannequin"),
-    Path.home() / "Documents" / "Unreal Projects" / "GameAnimationSample" / "Content" / "Characters" / "UEFN_Mannequin",
-)
-VAULT = next((p for p in VAULT_CANDIDATES if p.is_dir()), VAULT_CANDIDATES[0])
-RIG_CANDIDATES = (
-    Path(r"C:\Modding\Starfield\Tools\Rigs\skeleton_female.rig"),
-    Path(r"C:\Modding\Starfield\OSF RE\tmp\animcrack\ba2_full\meshes\actors\human\characterassets\female\skeleton.rig"),
-)
-SF_RIG = next((p for p in RIG_CANDIDATES if p.is_file()), RIG_CANDIDATES[0])
 
 
 class RetargetMathTests(unittest.TestCase):
