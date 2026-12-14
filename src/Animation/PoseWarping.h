@@ -1046,13 +1046,19 @@ namespace OSF::Locomotion::Animation
 
 		bool LoadFromFile(const std::filesystem::path& a_path, std::string& a_outError)
 		{
-			Clear();
 			std::ifstream in(a_path, std::ios::binary);
 			if (!in) {
+				Clear();
 				a_outError = "failed to open " + a_path.string();
 				return false;
 			}
 
+			return LoadFromStream(in, a_outError);
+		}
+
+		bool LoadFromStream(std::istream& in, std::string& a_outError)
+		{
+			Clear();
 			char magic[4]{};
 			std::uint32_t version = 0, poseCount = 0, boneCount = 0;
 			in.read(magic, 4);
@@ -1301,13 +1307,19 @@ namespace OSF::Locomotion::Animation
 
 		bool LoadFromFile(const std::filesystem::path& a_path, std::string& a_outError)
 		{
-			Clear();
 			std::ifstream in(a_path, std::ios::binary);
 			if (!in) {
+				Clear();
 				a_outError = "failed to open " + a_path.string();
 				return false;
 			}
 
+			return LoadFromStream(in, a_outError);
+		}
+
+		bool LoadFromStream(std::istream& in, std::string& a_outError)
+		{
+			Clear();
 			char magic[4]{};
 			std::uint32_t version = 0, stanceCount = 0, yawCount = 0, pitchCount = 0, boneCount = 0;
 			in.read(magic, 4);

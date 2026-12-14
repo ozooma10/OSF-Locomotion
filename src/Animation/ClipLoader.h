@@ -71,6 +71,12 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] int  NumJoints() const noexcept { return skeleton ? skeleton->num_joints() : 0; }
 	};
 
+	// Shared runtime representation for development caches and release packs.
+	void PopulateRestPose(const ozz::animation::Skeleton& a_skeleton, std::vector<JointTrs>& a_outRestPose,
+		std::vector<ozz::math::Transform>* a_outTransforms = nullptr);
+	bool ReadClipArchive(std::span<const std::byte> a_bytes, std::size_t a_expectedClipCount, ClipLibrary& a_out);
+	bool AppendClipArchive(std::vector<std::byte>& a_bytes, const ClipLibrary& a_lib);
+
 	// Loads a shared ozz skeleton from the first GLB and compiles every clip against it.
 	// When `a_cachePath` is non-empty, loads pre-built ozz runtime objects from a self-invalidating
 	// binary `.ozzcache` pack if all source GLB paths, sizes, and mtimes match (rebuilding and

@@ -526,6 +526,12 @@ namespace OSF::Locomotion::Matching
 
 		bool LoadFromFile(const std::filesystem::path& a_mmdbPath, std::string& a_outError)
 		{
+			std::ifstream in(a_mmdbPath, std::ios::binary);
+			return LoadFromStream(in, a_outError, a_mmdbPath.parent_path());
+		}
+
+		bool LoadFromStream(std::istream& in, std::string& a_outError, const std::filesystem::path& a_root = {})
+		{
 			clips.clear();
 			frames.clear();
 			frameClipIndex.clear();
@@ -548,9 +554,7 @@ namespace OSF::Locomotion::Matching
 			hasPrecomputedMeta = false;
 			hasSearchIndex = false;
 			hasMicroStepClips = false;
-			rootDir = a_mmdbPath.parent_path();
-
-			std::ifstream in(a_mmdbPath, std::ios::binary);
+			rootDir = a_root;
 			if (!in) {
 				a_outError = "cannot open mmdb file";
 				return false;

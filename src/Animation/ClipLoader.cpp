@@ -1,4 +1,5 @@
 #include "Animation/ClipLoader.h"
+#include "Animation/BinaryFile.h"
 
 #include "fastgltf/core.hpp"
 #include "fastgltf/tools.hpp"
@@ -13,16 +14,6 @@
 #include "ozz/base/io/archive.h"
 #include "ozz/base/io/stream.h"
 #include "ozz/base/maths/simd_math.h"
-
-#ifdef _WIN32
-#	ifndef WIN32_LEAN_AND_MEAN
-#		define WIN32_LEAN_AND_MEAN
-#	endif
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#	include <Windows.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -72,52 +63,6 @@ namespace OSF::Locomotion::Animation
 				a_h *= kPrime;
 			}
 			return a_h;
-		}
-
-		// 4-lane 64-bit word hash (~30 GB/s on x64) for fast cache payload integrity verification.
-		[[nodiscard]] std::uint64_t FastHash64(const void* a_data, std::size_t a_len) noexcept
-		{
-			constexpr std::uint64_t kMul1 = 0x9E3779B185EBCA87ull;
-			constexpr std::uint64_t kMul2 = 0xC2B2AE3D27D4EB4Full;
-			constexpr std::uint64_t kMul3 = 0x165667B19E3779F9ull;
-			constexpr std::uint64_t kMul4 = 0x85EBCA77C2B2AE63ull;
-
-			const auto* p = static_cast<const std::uint8_t*>(a_data);
-			std::uint64_t h0 = 0x243F6A8885A308D3ull ^ static_cast<std::uint64_t>(a_len);
-			std::uint64_t h1 = 0x13198A2E03707344ull;
-			std::uint64_t h2 = 0xA4093822299F31D0ull;
-			std::uint64_t h3 = 0x082EFA98EC4E6C89ull;
-
-			std::size_t i = 0;
-			for (; i + 32u <= a_len; i += 32u) {
-				std::uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
-				std::memcpy(&w0, p + i, 8u);
-				std::memcpy(&w1, p + i + 8u, 8u);
-				std::memcpy(&w2, p + i + 16u, 8u);
-				std::memcpy(&w3, p + i + 24u, 8u);
-				h0 = (h0 ^ w0) * kMul1;
-				h1 = (h1 ^ w1) * kMul2;
-				h2 = (h2 ^ w2) * kMul3;
-				h3 = (h3 ^ w3) * kMul4;
-			}
-			std::uint64_t h = (h0 ^ (h0 >> 33)) ^
-			                  ((h1 ^ (h1 >> 31)) * kMul2) ^
-			                  ((h2 ^ (h2 >> 29)) * kMul3) ^
-			                  ((h3 ^ (h3 >> 27)) * kMul4);
-			for (; i + 8u <= a_len; i += 8u) {
-				std::uint64_t w = 0;
-				std::memcpy(&w, p + i, 8u);
-				h = (h ^ w) * kMul1;
-			}
-			for (; i < a_len; ++i) {
-				h = (h ^ static_cast<std::uint64_t>(p[i])) * kMul2;
-			}
-			h ^= h >> 33;
-			h *= 0xFF51AFD7ED558CCDull;
-			h ^= h >> 33;
-			h *= 0xC4CEB9FE1A85EC53ull;
-			h ^= h >> 33;
-			return h;
 		}
 
 		struct FileSizeAndMtime
@@ -265,154 +210,6 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-		// Zero-copy read-only file mapping (Windows MapViewOfFile; portable ifstream fallback elsewhere).
-		class MappedReadOnlyFile
-		{
-		public:
-			MappedReadOnlyFile() = default;
-			~MappedReadOnlyFile() { Close(); }
-			MappedReadOnlyFile(const MappedReadOnlyFile&) = delete;
-			MappedReadOnlyFile& operator=(const MappedReadOnlyFile&) = delete;
-
-			bool Open(const std::filesystem::path& a_path, std::size_t a_minBytes, std::size_t a_maxBytes)
-			{
-				Close();
-#ifdef _WIN32
-				_hFile = ::CreateFileW(
-					a_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-					nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-				if (_hFile == INVALID_HANDLE_VALUE) {
-					return false;
-				}
-				LARGE_INTEGER li{};
-				if (!::GetFileSizeEx(_hFile, &li) ||
-				    li.QuadPart < static_cast<LONGLONG>(a_minBytes) ||
-				    li.QuadPart > static_cast<LONGLONG>(a_maxBytes)) {
-					Close();
-					return false;
-				}
-				_size = static_cast<std::size_t>(li.QuadPart);
-				_hMap = ::CreateFileMappingW(_hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
-				if (!_hMap) {
-					Close();
-					return false;
-				}
-				_view = ::MapViewOfFile(_hMap, FILE_MAP_READ, 0, 0, 0);
-				if (!_view) {
-					Close();
-					return false;
-				}
-				_data = static_cast<const std::byte*>(_view);
-				return true;
-#else
-				std::ifstream in(a_path, std::ios::binary | std::ios::ate);
-				if (!in) return false;
-				const auto szPos = in.tellg();
-				if (szPos < static_cast<std::streamoff>(a_minBytes) ||
-				    szPos > static_cast<std::streamoff>(a_maxBytes)) {
-					return false;
-				}
-				_size = static_cast<std::size_t>(szPos);
-				_fallbackBuf.resize(_size);
-				in.seekg(0);
-				if (!in.read(reinterpret_cast<char*>(_fallbackBuf.data()), static_cast<std::streamsize>(_size))) {
-					Close();
-					return false;
-				}
-				_data = _fallbackBuf.data();
-				return true;
-#endif
-			}
-
-			void Close() noexcept
-			{
-#ifdef _WIN32
-				if (_view) {
-					::UnmapViewOfFile(_view);
-					_view = nullptr;
-				}
-				if (_hMap) {
-					::CloseHandle(_hMap);
-					_hMap = nullptr;
-				}
-				if (_hFile != INVALID_HANDLE_VALUE) {
-					::CloseHandle(_hFile);
-					_hFile = INVALID_HANDLE_VALUE;
-				}
-#else
-				_fallbackBuf.clear();
-#endif
-				_data = nullptr;
-				_size = 0;
-			}
-
-			[[nodiscard]] const std::byte* Data() const noexcept { return _data; }
-			[[nodiscard]] std::size_t      Size() const noexcept { return _size; }
-
-		private:
-#ifdef _WIN32
-			HANDLE      _hFile = INVALID_HANDLE_VALUE;
-			HANDLE      _hMap = nullptr;
-			const void* _view = nullptr;
-#else
-			std::vector<std::byte> _fallbackBuf;
-#endif
-			const std::byte* _data = nullptr;
-			std::size_t      _size = 0;
-		};
-
-		// Zero-copy read-only ozz::io::Stream over a pre-loaded memory buffer.
-		class SpanReadStream final : public ozz::io::Stream
-		{
-		public:
-			SpanReadStream(const std::byte* a_data, std::size_t a_size) noexcept :
-				_data(a_data),
-				_size(a_size)
-			{}
-
-			bool opened() const override { return _data != nullptr; }
-
-			std::size_t Read(void* a_buffer, std::size_t a_size) override
-			{
-				if (!_data || !a_buffer || _pos >= _size) {
-					return 0;
-				}
-				const std::size_t n = std::min(a_size, _size - _pos);
-				std::memcpy(a_buffer, _data + _pos, n);
-				_pos += n;
-				return n;
-			}
-
-			std::size_t Write(const void*, std::size_t) override { return 0; }
-
-			int Seek(int a_offset, Origin a_origin) override
-			{
-				std::int64_t next = 0;
-				if (a_origin == kSet) {
-					next = static_cast<std::int64_t>(a_offset);
-				} else if (a_origin == kCurrent) {
-					next = static_cast<std::int64_t>(_pos) + static_cast<std::int64_t>(a_offset);
-				} else if (a_origin == kEnd) {
-					next = static_cast<std::int64_t>(_size) + static_cast<std::int64_t>(a_offset);
-				} else {
-					return -1;
-				}
-				if (next < 0 || next > static_cast<std::int64_t>(_size)) {
-					return -1;
-				}
-				_pos = static_cast<std::size_t>(next);
-				return 0;
-			}
-
-			int Tell() const override { return static_cast<int>(_pos); }
-			std::size_t Size() const override { return _size; }
-
-		private:
-			const std::byte* _data = nullptr;
-			std::size_t      _size = 0;
-			std::size_t      _pos = 0;
-		};
-
 		// Contiguous write-only ozz::io::Stream appending into a std::vector<std::byte> starting after header.
 		class VectorWriteStream final : public ozz::io::Stream
 		{
@@ -469,28 +266,6 @@ namespace OSF::Locomotion::Animation
 			std::size_t             _pos = 0;
 		};
 
-		void PopulateRestPose(
-			const ozz::animation::Skeleton&     a_skeleton,
-			std::vector<JointTrs>&              a_outRestPose,
-			std::vector<ozz::math::Transform>*  a_outTransforms = nullptr)
-		{
-			const int numJoints = a_skeleton.num_joints();
-			a_outRestPose.resize(static_cast<std::size_t>(numJoints));
-			if (a_outTransforms) {
-				a_outTransforms->resize(static_cast<std::size_t>(numJoints));
-			}
-			for (int j = 0; j < numJoints; ++j) {
-				const auto rest = ozz::animation::GetJointLocalRestPose(a_skeleton, j);
-				if (a_outTransforms) {
-					(*a_outTransforms)[static_cast<std::size_t>(j)] = rest;
-				}
-				a_outRestPose[static_cast<std::size_t>(j)] = {
-					.pos = { rest.translation.x, rest.translation.y, rest.translation.z },
-					.rot = { rest.rotation.x, rest.rotation.y, rest.rotation.z, rest.rotation.w },
-				};
-			}
-		}
-
 		[[nodiscard]] bool TryLoadOzzCache(
 			const std::filesystem::path& a_cachePath,
 			std::size_t                  a_expectedClipCount,
@@ -522,41 +297,7 @@ namespace OSF::Locomotion::Animation
 				return false;
 			}
 
-			SpanReadStream stream(payloadPtr, payloadBytes);
-			ozz::io::IArchive archive(&stream);
-
-			if (!archive.TestTag<ozz::animation::Skeleton>()) {
-				return false;
-			}
-			auto skel = ozz::make_unique<ozz::animation::Skeleton>();
-			archive >> *skel;
-			const int numJoints = skel->num_joints();
-			if (numJoints <= 0) {
-				return false;
-			}
-
-			std::vector<ozz::unique_ptr<ozz::animation::Animation>> anims;
-			anims.reserve(a_expectedClipCount);
-			for (std::size_t i = 0; i < a_expectedClipCount; ++i) {
-				if (!archive.TestTag<ozz::animation::Animation>()) {
-					return false;
-				}
-				auto anim = ozz::make_unique<ozz::animation::Animation>();
-				archive >> *anim;
-				if (anim->num_tracks() != numJoints) {
-					return false;
-				}
-				anims.push_back(std::move(anim));
-			}
-
-			if (static_cast<std::size_t>(stream.Tell()) != payloadBytes) {
-				return false;
-			}
-
-			a_out.skeleton = std::move(skel);
-			a_out.animations = std::move(anims);
-			PopulateRestPose(*a_out.skeleton, a_out.restPose);
-			return true;
+			return ReadClipArchive({ payloadPtr, payloadBytes }, a_expectedClipCount, a_out);
 		}
 
 		void TrySaveOzzCache(
@@ -571,18 +312,7 @@ namespace OSF::Locomotion::Animation
 			raw.reserve(sizeof(OzzCacheHeader) + a_lib.animations.size() * 160u * 1024u + 16384u);
 			raw.resize(sizeof(OzzCacheHeader));
 
-			{
-				VectorWriteStream stream(raw, sizeof(OzzCacheHeader));
-				ozz::io::OArchive archive(&stream);
-				archive << *a_lib.skeleton;
-				for (const auto& anim : a_lib.animations) {
-					if (!anim) {
-						return;
-					}
-					archive << *anim;
-				}
-			}
-
+			if (!AppendClipArchive(raw, a_lib)) return;
 			const std::size_t payloadBytes = raw.size() - sizeof(OzzCacheHeader);
 			if (payloadBytes == 0 || payloadBytes > static_cast<std::size_t>(INT_MAX)) {
 				return;
@@ -937,6 +667,19 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	bool AppendClipArchive(std::vector<std::byte>& raw, const ClipLibrary& a_lib)
+	{
+		if (!a_lib.Valid()) return false;
+		VectorWriteStream stream(raw, raw.size());
+		ozz::io::OArchive archive(&stream);
+		archive << *a_lib.skeleton;
+		for (const auto& anim : a_lib.animations) {
+			if (!anim) return false;
+			archive << *anim;
+		}
+		return true;
+	}
+
 	bool LoadClipLibrary(
 		const std::filesystem::path&    a_rootDir,
 		const std::vector<std::string>& a_glbRelPaths,
@@ -1083,13 +826,5 @@ namespace OSF::Locomotion::Animation
 			TrySaveOzzCache(a_cachePath, sourceFingerprint, a_out);
 		}
 		return true;
-	}
-
-	void UnpackSoaToTrs(
-		const std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                         a_numJoints,
-		std::vector<JointTrs>&                      a_outTrs) noexcept
-	{
-		UnpackSoaToAoS(a_soa, a_numJoints, a_outTrs);
 	}
 }
