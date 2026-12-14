@@ -3,13 +3,10 @@
 
 #include <cstdint>
 
-// Shared by OSF Animation and OSF Locomotion. Resolve OSF_RequestComposeAPI in
-// either DLL after startup. Both return the SAME table when sharing the hook.
-// Subscribe only once. Null means unavailable (including unsupported versions).
+// Resolve OSF_RegisterComposeV1 in either DLL after plugin startup.
 namespace OSF::API
 {
-	inline constexpr std::uint32_t kComposeVersion = 0x00010000;
-	inline constexpr char kRequestComposeAPI[] = "OSF_RequestComposeAPI";
+	inline constexpr char kRegisterComposeV1[] = "OSF_RegisterComposeV1";
 
 	// One invocation per third-person player model update, possibly multiple per
 	// frame, including vanilla playback. All pointers are borrowed for this call.
@@ -40,24 +37,14 @@ namespace OSF::API
 		std::uint64_t result;  // Unmodified return value from the chained update.
 	};
 
+	// Synchronous engine jobs, outside OSF graph locks. Do not block, throw,
+	// re-enter the engine or retain pose pointers. Keep code and userData alive
+	// for the process lifetime. Both phases run in registration order.
+	// Supply at least one callback. Identical registrations succeed without duplication.
 	using PreComposeCallbackV1 = void (__cdecl *)(const PreComposeV1*, void*);
 	using PostComposeCallbackV1 = void (__cdecl *)(const PostComposeV1*, void*);
-
-	// Synchronous engine jobs, outside OSF graph and registry locks. Do not block,
-	// re-enter the engine, retain pointers, or register/unregister in callbacks.
-	// Registrations survive loads. Lower priorities run first, ties use insertion
-	// order in both phases. Either callback may be null. A zero token means failure.
-	// Unregister outside compose and wait for true before freeing code/context.
-	struct ComposeAPIv1
-	{
-		std::uint32_t size;
-		std::uint32_t version;
-		std::uint64_t (__cdecl *Register)(PreComposeCallbackV1, PostComposeCallbackV1, void* context, std::int32_t priority);
-		bool (__cdecl *Unregister)(std::uint64_t token);
-	};
-	using RequestComposeAPI = const ComposeAPIv1* (__cdecl *)(std::uint32_t version);
+	using RegisterComposeV1 = bool (__cdecl *)(PreComposeCallbackV1 pre, PostComposeCallbackV1 post, void* userData);
 
 	static_assert(sizeof(PreComposeV1) == 56 && sizeof(PostComposeV1) == 56);
-	static_assert(sizeof(ComposeAPIv1) == 24);
 }
 #endif
