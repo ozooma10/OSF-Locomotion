@@ -1,3 +1,20 @@
+# At the final boundary all keys are up. A brief focus change here used to
+# discard the whole capture. Never replay input or refocus during a sequence.
+function Wait-WorkbenchCaptureFocus {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $window = Invoke-Input 'status'
+        if ($window.desktopUnlocked -and $window.foreground -and -not $window.minimized) {
+            $gameState = Get-GameState
+            if ($gameState.loaded -and $gameState.foreground -and -not $gameState.snapshotStale) {
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 400
+    } while ($timer.Elapsed.TotalSeconds -lt 30)
+    throw '[blocked] Lost foreground gameplay before the final F7 capture.'
+}
+
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
     param([switch]$Stress, [switch]$SprintCurves)
@@ -82,6 +99,7 @@ function Invoke-LocomotionWorkbench {
         }
         Start-Sleep -Milliseconds 650
     }
+    Wait-WorkbenchCaptureFocus
     Send-Key 118 80
     $csv = Wait-Observed 'new workbench CSV and profiler dump' {
         $files = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File |
