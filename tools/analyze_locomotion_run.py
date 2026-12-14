@@ -128,10 +128,14 @@ def main() -> int:
         return 2
 
     csv_path = Path(args[0])
-    rows = load_rows(csv_path)
+    try:
+        rows = load_rows(csv_path)
+    except (OSError, KeyError, ValueError, TypeError, csv.Error) as exc:
+        print(f"OVERALL: BLOCKED (cannot read telemetry: {exc})")
+        return 2
     if not rows:
-        print(f"FAIL: empty CSV {csv_path}")
-        return 1
+        print(f"OVERALL: BLOCKED (empty CSV {csv_path.name})")
+        return 2
 
     by_marker: dict[int, list[dict]] = defaultdict(list)
     for r in rows:
@@ -144,6 +148,11 @@ def main() -> int:
     if secondary_only:
         return 0 if has_secondary else 1
 
+    missing = [f"M{i}" for i in range(1, 8) if i not in by_marker]
+    if missing:
+        print(f"OVERALL: BLOCKED (missing markers: {', '.join(missing)})")
+        return 2
+
     failures = []
 
     def check(cond: bool, label: str, detail: str) -> None:
@@ -153,16 +162,13 @@ def main() -> int:
             failures.append(f"{label}: {detail}")
 
     # M1: Standing mouse orbit
-    m1 = by_marker.get(1, [])
-    if m1:
-        cam_orbit = unwrapped_span_deg([r["cam_yaw"] for r in m1])
-        head_dev = max_deviation_deg([r["heading"] for r in m1], m1[0]["heading"])
-        tp_pct = 100.0 * sum(1 for r in m1 if r["cam_state"] == 20) / len(m1)
-        check(tp_pct > 90.0, "M1 3rd-person active", f"{tp_pct:.0f}% frames in cam_state=20")
-        check(abs(cam_orbit) > 30.0, "M1 camera orbits freely", f"cam_orbit={cam_orbit:+.1f} deg (start={deg(m1[0]['cam_yaw']):.1f}, end={deg(m1[-1]['cam_yaw']):.1f})")
-        check(head_dev < 3.0, "M1 standing player stays planted", f"max |dHead|={head_dev:.2f} deg (start={deg(m1[0]['heading']):.1f}, end={deg(m1[-1]['heading']):.1f})")
-    else:
-        failures.append("M1 missing")
+    m1 = by_marker[1]
+    cam_orbit = unwrapped_span_deg([r["cam_yaw"] for r in m1])
+    head_dev = max_deviation_deg([r["heading"] for r in m1], m1[0]["heading"])
+    tp_pct = 100.0 * sum(1 for r in m1 if r["cam_state"] == 20) / len(m1)
+    check(tp_pct > 90.0, "M1 3rd-person active", f"{tp_pct:.0f}% frames in cam_state=20")
+    check(abs(cam_orbit) > 30.0, "M1 camera orbits freely", f"cam_orbit={cam_orbit:+.1f} deg (start={deg(m1[0]['cam_yaw']):.1f}, end={deg(m1[-1]['cam_yaw']):.1f})")
+    check(head_dev < 3.0, "M1 standing player stays planted", f"max |dHead|={head_dev:.2f} deg (start={deg(m1[0]['heading']):.1f}, end={deg(m1[-1]['heading']):.1f})")
 
     # M2..M5: W, D, S, A camera-relative directional jogs
     dirs = [
@@ -172,10 +178,7 @@ def main() -> int:
         (5, "A (cam-90)", -math.pi / 2.0),
     ]
     for m_id, name, offset_rad in dirs:
-        seg = by_marker.get(m_id, [])
-        if not seg:
-            failures.append(f"M{m_id} missing")
-            continue
+        seg = by_marker[m_id]
         moving = [r for r in seg if abs(r["move_x"]) > 0.1 or abs(r["move_y"]) > 0.1]
         if len(moving) < 5:
             check(False, f"M{m_id} {name} input seen", f"only {len(moving)} moving frames")
@@ -209,65 +212,59 @@ def main() -> int:
               f"dist={dist:.2f}m move_dir={deg(move_dir):.1f} (err={move_err:+.1f}) tail_vw={deg(vw_last):.1f} (err={vw_err:+.1f} deg)")
 
     # M6: Mid-jog W -> S 180-degree reversal
-    m6 = by_marker.get(6, [])
-    if m6:
-        w_frames = [r for r in m6 if r["move_y"] > 0.5]
-        s_frames = [r for r in m6 if r["move_y"] < -0.5]
-        cam_drift = max_deviation_deg([r["cam_yaw"] for r in m6], m6[0]["cam_yaw"])
-        check(cam_drift < 5.0, "M6 W->S reversal camera steady", f"max cam drift={cam_drift:.2f} deg")
-        if w_frames and s_frames:
-            w_head = w_frames[-1]["heading"]
-            s_head = s_frames[-1]["heading"]
-            turn_deg = abs(ang_diff_deg(s_head, w_head))
-            target_s = wrap_2pi(s_frames[-1]["cam_yaw"] + math.pi)
-            err_s = ang_diff_deg(s_head, target_s)
-            check(turn_deg > 140.0 and abs(err_s) < 30.0, "M6 W->S 180-deg pivot",
-                  f"w_head={deg(w_head):.1f} -> s_head={deg(s_head):.1f} (turn={turn_deg:.1f} deg, err vs cam+180={err_s:+.1f} deg)")
-            s_tail = [r for r in s_frames[len(s_frames) // 2:] if r["speed_xy"] > 0.3]
-            if s_tail:
-                s_vw = wrap_2pi(math.atan2(s_tail[-1]["vel_x"], s_tail[-1]["vel_y"]))
-                s_vw_err = ang_diff_deg(s_vw, target_s)
-                check(abs(s_vw_err) < 30.0, "M6 S tail moves along cam+180",
-                      f"s_vw={deg(s_vw):.1f} target={deg(target_s):.1f} err={s_vw_err:+.1f} deg (spd={s_tail[-1]['speed_xy']:.2f})")
-            else:
-                check(False, "M6 S tail moves along cam+180", "no moving frames in S tail")
-            # Measure lateral drift across the W->S transition (should stay tight, no wide U-turn swing).
-            cam0 = w_frames[-1]["cam_yaw"]
-            rx, ry = math.sin(cam0 + math.pi / 2.0), math.cos(cam0 + math.pi / 2.0)
-            px0, py0 = w_frames[-1]["cap_x"], w_frames[-1]["cap_y"]
-            lat_swing = max(abs((r["cap_x"] - px0) * rx + (r["cap_y"] - py0) * ry) for r in s_frames)
-            check(lat_swing < 0.55, "M6 W->S tight pivot (no wide lateral swing)",
-                  f"max lateral excursion during S={lat_swing:.2f} m (limit < 0.55 m)")
+    m6 = by_marker[6]
+    w_frames = [r for r in m6 if r["move_y"] > 0.5]
+    s_frames = [r for r in m6 if r["move_y"] < -0.5]
+    cam_drift = max_deviation_deg([r["cam_yaw"] for r in m6], m6[0]["cam_yaw"])
+    check(cam_drift < 5.0, "M6 W->S reversal camera steady", f"max cam drift={cam_drift:.2f} deg")
+    if w_frames and s_frames:
+        w_head = w_frames[-1]["heading"]
+        s_head = s_frames[-1]["heading"]
+        turn_deg = abs(ang_diff_deg(s_head, w_head))
+        target_s = wrap_2pi(s_frames[-1]["cam_yaw"] + math.pi)
+        err_s = ang_diff_deg(s_head, target_s)
+        check(turn_deg > 140.0 and abs(err_s) < 30.0, "M6 W->S 180-deg pivot",
+              f"w_head={deg(w_head):.1f} -> s_head={deg(s_head):.1f} (turn={turn_deg:.1f} deg, err vs cam+180={err_s:+.1f} deg)")
+        s_tail = [r for r in s_frames[len(s_frames) // 2:] if r["speed_xy"] > 0.3]
+        if s_tail:
+            s_vw = wrap_2pi(math.atan2(s_tail[-1]["vel_x"], s_tail[-1]["vel_y"]))
+            s_vw_err = ang_diff_deg(s_vw, target_s)
+            check(abs(s_vw_err) < 30.0, "M6 S tail moves along cam+180",
+                  f"s_vw={deg(s_vw):.1f} target={deg(target_s):.1f} err={s_vw_err:+.1f} deg (spd={s_tail[-1]['speed_xy']:.2f})")
         else:
-            check(False, "M6 W->S inputs captured", f"w_frames={len(w_frames)} s_frames={len(s_frames)}")
+            check(False, "M6 S tail moves along cam+180", "no moving frames in S tail")
+        # Measure lateral drift across the W->S transition (should stay tight, no wide U-turn swing).
+        cam0 = w_frames[-1]["cam_yaw"]
+        rx, ry = math.sin(cam0 + math.pi / 2.0), math.cos(cam0 + math.pi / 2.0)
+        px0, py0 = w_frames[-1]["cap_x"], w_frames[-1]["cap_y"]
+        lat_swing = max(abs((r["cap_x"] - px0) * rx + (r["cap_y"] - py0) * ry) for r in s_frames)
+        check(lat_swing < 0.55, "M6 W->S tight pivot (no wide lateral swing)",
+              f"max lateral excursion during S={lat_swing:.2f} m (limit < 0.55 m)")
     else:
-        failures.append("M6 missing")
+        check(False, "M6 W->S inputs captured", f"w_frames={len(w_frames)} s_frames={len(s_frames)}")
 
     # M7: Draw -> orbit -> sheath -> orbit
-    m7 = by_marker.get(7, [])
-    if m7:
-        ws_vals = sorted({r["weapon_state"] for r in m7})
-        drawn = [r for r in m7 if r["weapon_state"] != 0]
-        holstered_after = []
-        seen_drawn = False
-        for r in m7:
-            if r["weapon_state"] != 0:
-                seen_drawn = True
-            elif seen_drawn:
-                holstered_after.append(r)
-        check(len(drawn) > 5 and len(holstered_after) > 5, "M7 draw & sheath transitions",
-              f"weapon_states={ws_vals}, drawn_frames={len(drawn)}, post_sheath_frames={len(holstered_after)}")
-        if holstered_after:
-            post_cam_orbit = unwrapped_span_deg([r["cam_yaw"] for r in holstered_after])
-            post_head_dev = max_deviation_deg([r["heading"] for r in holstered_after], holstered_after[0]["heading"])
-            check(abs(post_cam_orbit) > 15.0 and post_head_dev < 3.0, "M7 post-sheath 360 restored",
-                  f"cam_orbit={post_cam_orbit:+.1f} deg, max |dHead|={post_head_dev:.2f} deg")
-    else:
-        failures.append("M7 missing")
+    m7 = by_marker[7]
+    ws_vals = sorted({r["weapon_state"] for r in m7})
+    drawn = [r for r in m7 if r["weapon_state"] != 0]
+    holstered_after = []
+    seen_drawn = False
+    for r in m7:
+        if r["weapon_state"] != 0:
+            seen_drawn = True
+        elif seen_drawn:
+            holstered_after.append(r)
+    check(len(drawn) > 5 and len(holstered_after) > 5, "M7 draw & sheath transitions",
+          f"weapon_states={ws_vals}, drawn_frames={len(drawn)}, post_sheath_frames={len(holstered_after)}")
+    if holstered_after:
+        post_cam_orbit = unwrapped_span_deg([r["cam_yaw"] for r in holstered_after])
+        post_head_dev = max_deviation_deg([r["heading"] for r in holstered_after], holstered_after[0]["heading"])
+        check(abs(post_cam_orbit) > 15.0 and post_head_dev < 3.0, "M7 post-sheath 360 restored",
+              f"cam_orbit={post_cam_orbit:+.1f} deg, max |dHead|={post_head_dev:.2f} deg")
 
     print()
     if failures:
-        print(f"OVERALL: FAIL ({len(failures)} check(s) failed)")
+        print(f"OVERALL: FAIL ({len(failures)} check(s) failed) - {failures[0]}")
         return 1
     print("OVERALL: PASS (all telemetry checks passed)")
     return 0
