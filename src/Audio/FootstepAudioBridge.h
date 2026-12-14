@@ -1,9 +1,8 @@
 #pragma once
 
-// Starfield 1.16.244.0 native Footstep Audio Bridge (Phase 2 / B4).
-// Hooks PlayerCharacter's BSTEventSink<BSAnimationGraphEvent> (vtable ID 452451, slot 1 = ID 100684)
-// to suppress desynced vanilla hidden-graph footsteps while OSF Locomotion owns the player and
-// dispatch native surface-material BGSFootstepManager events on GASP contact-edge strikes.
+// Starfield 1.16.244.0 PlayerCharacter BSTEventSink<BSAnimationGraphEvent>
+// (vtable ID 452451, slot 1, ID 100684). Suppress hidden graph steps while
+// Locomotion controls the pose. Dispatch material-aware steps at foot contact.
 
 #include "Audio/FootstepController.h"
 #include "Movement/SlideCoverGuard.h"

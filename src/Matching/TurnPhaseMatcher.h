@@ -237,7 +237,7 @@ namespace OSF::Locomotion::Matching
 			const float err = matched - a_timeSec;
 			// If post-apex push-off is wall-blocked (clip well past apex trying to accelerate out, yet
 			// capsule stays pinned < 0.45 m/s against a cliff/wall), relax minRate smoothly down to 0.35x
-			// so Turn_180 never churns full-speed strides in place at 0.90x against solid geometry!
+			// so Turn_180 never churns full-speed strides in place at 0.90x against solid geometry.
 			float effMinRate = a_cfg.minRate;
 			if (_postApex && curFrame >= static_cast<float>(_apexFrame) + 5.0f && a_capMocapSpeed < 0.45f) {
 				const float blockT = 1.0f - Math::Smoothstep(0.10f, 0.45f, a_capMocapSpeed);

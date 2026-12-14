@@ -415,7 +415,7 @@ namespace OSF::Locomotion::Animation
 			query.delta[0] = dx;
 			query.delta[1] = dy;
 			query.delta[2] = dz;
-			query.delta[3] = 1.0f;  // Havok hknpRay/hknpShapeCastQuery max cast fraction (verified @ 0x141a2f0d0..0x141a2f111)!
+			query.delta[3] = 1.0f;  // Havok hknpRay/hknpShapeCastQuery max cast fraction (verified @ 0x141a2f0d0..0x141a2f111).
 			query.invDelta[0] = (std::abs(dx) > 1e-12f) ? (1.0f / dx) : kFltMax;
 			query.invDelta[1] = (std::abs(dy) > 1e-12f) ? (1.0f / dy) : kFltMax;
 			query.invDelta[2] = (std::abs(dz) > 1e-12f) ? (1.0f / dz) : kFltMax;

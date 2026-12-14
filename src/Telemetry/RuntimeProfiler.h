@@ -1537,7 +1537,7 @@ namespace OSF::Locomotion::Telemetry
 			const std::uint32_t clamped = uTicks > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(uTicks);
 			b.ring[ringSlot].store(clamped, std::memory_order_relaxed);
 
-			// Per-thread rollup (skip non-player fast reject from bloating worker table? Actually keep it so worker load shows up!)
+			// Include rejected NPC updates in worker totals.
 			auto& tls = ThreadNest();
 			if (auto* tb = FindOrRegisterThread(tls.osTid)) {
 				tb->calls.fetch_add(1u, std::memory_order_relaxed);
@@ -1569,7 +1569,7 @@ namespace OSF::Locomotion::Telemetry
 				tls.lastPlayerFrameSlot = fSlot;
 			}
 
-			// Lock-free trace ring append (skip NonPlayerReject from trace ring so 2000 NPCs/frame don't drown player slices!)
+			// Exclude NPC rejections from the trace so player events remain in the ring.
 			if (a_recordTrace && a_stage != PerfStage::kHookModelNodeNonPlayerReject) {
 				if (auto* ring = _activeTraceRing.load(std::memory_order_acquire); ring && ring->slots) {
 					const std::uint64_t seqIdx = ring->head.fetch_add(1u, std::memory_order_relaxed);

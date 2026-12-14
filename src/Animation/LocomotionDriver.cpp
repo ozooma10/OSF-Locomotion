@@ -261,7 +261,7 @@ namespace OSF::Locomotion::Animation
 	{
 		std::mutex lock;
 
-		// Loaded asset state (atomic for lock-free fast-reject on non-player NPC composes!)
+		// Reject NPC updates before taking the player pose lock.
 		std::atomic_bool               loaded{ false };
 		std::atomic_bool               enabled{ true };
 		LocomotionBank                 holsteredBank;
@@ -288,7 +288,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Per-slot ozz sampling contexts & SoA scratch (prevents keyframe cursor cache thrashing during crossfades
-		// and blends active BlendStack slots directly in SIMD SoA before a single AoS unpack!).
+		// and blends active BlendStack slots directly in SIMD SoA before a single AoS unpack).
 		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>      samplingCtxs;
 		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>      slotSoa;
 		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>        slotJointWeights;
@@ -305,7 +305,7 @@ namespace OSF::Locomotion::Animation
 		Matching::IdleBreakScheduler   idleBreak;
 		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
-		Matching::Inertializer         stackInertializer;  // pre-warp BlendStack slot-eviction Dead-Blending (never double-warps!)
+		Matching::Inertializer         stackInertializer;  // pre-warp BlendStack slot-eviction Dead-Blending (never double-warps)
 		UpperBodyReleaseBlender        upperBodyRelease;
 		OffsetRootBoneController       offsetRoot;
 		AdditiveLeanLibrary            leanLib;
@@ -371,7 +371,7 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3           prevLiveRFoot{};
 		RigMath::Vec3           prevLiveHips{};
 		// UE 5.8 AnimNode_PoseHistory equivalent: real post-BlendStack/Inertializer FK feet & hips
-		// in exact unwarped actor-local space (matches .mmdb feature space across multi-clip blends!).
+		// in exact unwarped actor-local space (matches .mmdb feature space across multi-clip blends).
 		bool                    hasPoseHistory = false;
 		RigMath::Vec3           poseHistLFoot{};
 		RigMath::Vec3           poseHistRFoot{};
@@ -640,7 +640,7 @@ namespace OSF::Locomotion::Animation
 				if (t <= 1u) ++binding.bodyUpperEnd;
 			}
 
-			// Fail cleanly to vanilla if core locomotion bones are absent (never drive a half-bound rig!).
+			// Skip the pose update if a required bone is missing.
 			const bool hasCoreRig =
 				binding.comRig != UINT16_MAX &&
 				binding.hipsRig != UINT16_MAX &&
@@ -872,10 +872,9 @@ namespace OSF::Locomotion::Animation
 					slot[13] = src.pos[1];
 					slot[14] = src.pos[2];
 				}
-				// Mirror rotation (and COM translation) into NiAVObject::local (+0x40) so fallback
-				// BSFadeNode::Update (0x142419b00 when NiUpdateData bit 4 == 0 on VFX/prop attach)
-				// and slot-1 rig rebuilds (0x14064e6b0) compose our exact GASP pose instead of
-				// flashing back to the stale vanilla/rest pose for 1 frame!
+				// Mirror rotation and COM translation to NiAVObject::local (+0x40).
+				// BSFadeNode::Update (0x142419b00, NiUpdateData bit 4 clear on prop or
+				// VFX attach) and slot-1 rebuilds (0x14064e6b0) can reuse that pose.
 				if (b.nodeIndex < nodeCount) {
 					if (auto* node = nodesPtr[b.nodeIndex].node) {
 						float* nodeLocal = reinterpret_cast<float*>(&node->local);
@@ -1064,7 +1063,7 @@ namespace OSF::Locomotion::Animation
 
 		// BeginCompose has already excluded paused, duplicate and out-of-order passes.
 		// When Starfield's authoritative physics simDt is fresh (from Hook_FilterMovementData), uses it
-		// directly so animation clocks stay phase-locked to SmoothMover & native Phased Time scaling!
+		// directly so animation clocks stay phase-locked to SmoothMover & native Phased Time scaling.
 		void AdvanceClockAndZHistory(
 			const FrameContext& a_ctx,
 			float&              a_outDt,
@@ -1111,10 +1110,8 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-		// Computes Schmitt-trigger filtered travel slope grade (+1 uphill, -1 downhill, 0 flat)
-		// from native CastFootIKRay ground normal AND capsule elevation velocity (catches flat-tread stairs).
-		// Suppresses slope estimation and clears rolling Z history while airborne or landing so freefall
-		// vertical velocity never triggers a false downhill slope clip on flat ground right after touchdown!
+		// Combine the ground normal with vertical capsule motion to detect flat-tread
+		// stairs. Clear height history in flight so a landing cannot register as downhill.
 		std::int8_t UpdateSlopeGrade(const FrameContext& a_ctx, float a_dt, bool a_suppressSlope) noexcept
 		{
 			return slopeEstimator.Update(
@@ -1301,10 +1298,8 @@ namespace OSF::Locomotion::Animation
 			} else if (mode == DriveMode::kReleasing) {
 				CaptureLivePose(a_localBuf);
 			}
-			// The observer samples external handback once, after PostLocomotion.
-			// Update continuous AerialBodyDynamics during yielded flight (Boostpack / Grav Dash / Glide / Zero-G)
-			// so holstered 3P flight gets smooth additive 3D banking, thrust-ignition kick & Zero-G climb/dive pitch
-			// while keeping Starfield's native thruster VFX, Zero-G hands, and Dr.p's Glide pose intact!
+			// Keep flight banking active on the native pose during boost, dash,
+			// glide and zero-G. The observer samples the result after PostLocomotion.
 			const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			const bool additiveFlightEligible = IsAdditiveFlightEligible({
 				.masterEnabled = a_status.enabled,
@@ -1360,7 +1355,7 @@ namespace OSF::Locomotion::Animation
 			const AerialDynamicsOutput airDynOut = aerialDynamics.Update(airDynIn);
 
 			// Fade grounded slope posture envelope cleanly to 0 while yielded so re-entering grounded
-			// locomotion (e.g. after a boostpack pulse or weapon holster) never pops!
+			// locomotion (e.g. after a boostpack pulse or weapon holster) never pops.
 			{
 				GroundedBodyDynamicsInput gbdYieldIn{};
 				gbdYieldIn.dt = a_dt;
@@ -1439,7 +1434,7 @@ namespace OSF::Locomotion::Animation
 
 			// 1. Populate foot/hips pose features for the motion matcher.
 			//    Prefer real live PoseHistory (post-BlendStack + DeadBlending FK in exact .mmdb space)
-			//    or cached external ActionOverride foot FK so post-Parkour exits match the exact landing foot!
+			//    or cached external ActionOverride foot FK so post-Parkour exits match the exact landing foot.
 			if (mode == DriveMode::kActive && hasPoseHistory) {
 				a_query.lFootLocal[0] = poseHistLFoot.x; a_query.lFootLocal[1] = poseHistLFoot.y; a_query.lFootLocal[2] = poseHistLFoot.z;
 				a_query.rFootLocal[0] = poseHistRFoot.x; a_query.rFootLocal[1] = poseHistRFoot.y; a_query.rFootLocal[2] = poseHistRFoot.z;
@@ -1528,7 +1523,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Single unified gait-change tracker (uses ADS/nativeSpeed-aware query flags in Combat mode
-			// so holding RMB in ADS never falsely trips gaitChanged every frame!).
+			// so holding RMB in ADS never falsely trips gaitChanged every frame).
 			const bool trackedSprint = a_combatMode ? a_query.sprintHeld : a_effectiveSprint;
 			const bool trackedWalk = a_combatMode ? a_query.walkMode : a_walkMode;
 			bool gaitChanged = false;
@@ -1697,10 +1692,9 @@ namespace OSF::Locomotion::Animation
 					: 24;
 				const bool standTurnSettled = a_combatMode && curIsStandTurn && (curLocalFrame >= curStandTurnSettle);
 				if (standTurnSettled && !hasMoveIntent && a_query.actualSpeedXY < 0.30f) {
-					// Belt-and-suspenders stall guard: if a completed Stand_Turn made < ~8 deg of real
-					// visual heading progress AND capsule heading stayed stationary (e.g. pinned against
-					// the +-52 deg capsule envelope by an off-axis frozen heading), settle into Idle
-					// instead of re-chaining Stand_Turn in place!
+					// If the capsule hasn't turned and the clip made less than about 8 degrees
+					// of progress, return to idle. The capsule's twist limit can otherwise
+					// leave the same stationary turn eligible indefinitely.
 					const float turnCapDelta = std::abs(Math::WrapPi(a_ctx.headingRad - standTurnStartHeading));
 					const float turnVisDelta = std::abs(Math::WrapPi(a_preVisualHeading - standTurnStartVisualHeading));
 					if (turnCapDelta < 0.12f && turnVisDelta < 0.15f) {
@@ -1730,7 +1724,7 @@ namespace OSF::Locomotion::Animation
 
 				// Prevent rapid low-speed W<->S / A<->D key-mashing from bypassing hysteresis every 4 frames
 				// mid-Start (which thrashed Reface_Start clips and flooded BlendStack), while keeping genuine
-				// Idle launches and moving >1.35 m/s 180-deg reversals at 0 ms response!
+				// Idle launches and moving >1.35 m/s 180-deg reversals at 0 ms response.
 				const bool minStartHoldClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= 0.11);
 				const bool lowSpeedStart = curClipPtr && curClipPtr->isStart && (a_query.smoothedSpeedXY < 1.35f);
 				const bool sameDirRefaceStart = curClipPtr && curClipPtr->isStart && curClipPtr->turnDir != 0 &&
@@ -1897,9 +1891,8 @@ namespace OSF::Locomotion::Animation
 						playRate = initRate;
 						const bool responsivePlant =
 							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
-						// UE 5.8 Per-Bone Blend Profile (holstered full-body grounded transitions):
-						// legs/hips commit crisply at 1.0x while upper torso/shoulders/arms/head glide
-						// smoothly over 1.38x (1.22x on 180-deg pivots) to eliminate upper-body whip!
+						// Let the upper body follow the legs more slowly on full-body transitions.
+						// Use a shorter delay on pivots.
 						const float upperProfileScale = (a_combatMode || a_lowerBodyOnly)
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
@@ -2131,7 +2124,7 @@ namespace OSF::Locomotion::Animation
 				if (sc.isJump) {
 					if (a_airStep.isLandingPose && sc.jumpTargetGait >= 1u && slotFeat[slotIdx].rootSpeed > 0.5f) {
 						// Match UE 5.8 GASP Get_DynamicPlayRate on moving Land_* clips so running/sprinting
-						// recovery strides track actual capsule speed cleanly instead of ice-skating at 0.99x!
+						// recovery strides track actual capsule speed cleanly instead of ice-skating at 0.99x.
 						const float speedRate = std::clamp(
 							Matching::MotionMatcher::ComputePlayRate(a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed),
 							0.88f, 1.28f);
@@ -2185,7 +2178,7 @@ namespace OSF::Locomotion::Animation
 				a_out.effectiveRootSpeed += slotFeat[slotIdx].rootSpeed * slots[slotIdx].playRate * w;
 				// Never let a fading-out opposite-direction clip (e.g. outgoing Run_Turn_R_180 or
 				// Reface_Start_180_R) inject stale opposite-sign root yaw into OffsetRootBone after
-				// switching into a new direction or straight loop!
+				// switching into a new direction or straight loop.
 				float slotYawCcw = slotFeat[slotIdx].yawRateCcw * yawScale * slots[slotIdx].playRate;
 				if (!a_combatMode && isFadingOut && std::abs(slotYawCcw) > 0.10f) {
 					const bool opposesCapsule = (a_query.capsuleTurnDir != 0) &&
@@ -2212,7 +2205,7 @@ namespace OSF::Locomotion::Animation
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 			if (a_airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
 				// Standing / neutralized landing absorption: keep feet planted during the brief Land_Stand
-				// impact squat instead of accelerating across 0 m/s planted feet when WASD is held!
+				// impact squat instead of accelerating across 0 m/s planted feet when WASD is held.
 				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kLandHold, 0.0f, false);
 			} else if (a_airStep.ownsPose) {
 				dirCtrl.ClearRootMotionDrive();
@@ -2234,18 +2227,14 @@ namespace OSF::Locomotion::Animation
 				// Fallback when a Stop clip lacks distance-matching metadata.
 				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.effectiveRootSpeed, false);
 			} else {
-				// Normal distance-matched Stops use one-way deterministic SmoothMover viscous+linear braking
-				// (no circular animation <-> physics kStop feedback loop) while StopDistanceMatcher warps the clip!
+				// SmoothMover controls braking distance. Feeding the warped stop back
+				// into the mover would create a feedback loop.
 				dirCtrl.ClearRootMotionDrive();
 			}
 
-			// 6b. Update OffsetRootBone rotation angle first so per-slot OrientationWarping runs BEFORE
-			//     ozz::BlendingJob using each slot's own `enable_warping` curve & authored displacement
-			//     (Z-axis COM yaw commutes identically with OffsetRootBone::ApplyToPose applied post-blend).
-			//     When free-orbiting OR when the unholstered weapon is lowered while the capsule stays
-			//     stationary, decay OffsetRootBone to 0 deg and skip pelvis twist clamping; once Starfield
-			//     rotates the capsule (native Turn-In-Place), engage OffsetRootBone + Stand_Turn cleanly
-			//     with lowered-weapon twist clamped relative to capsule heading!
+			// Compute the root offset before blending so each slot can warp from its
+			// own displacement and enable_warping curve. Rotation about COM's Z axis
+			// commutes with the root offset applied after the blend.
 			a_out.entering = entering;
 			a_out.combatFreeOrbit = combatNoBodyTwist;
 			if (entering) {
@@ -2258,10 +2247,8 @@ namespace OSF::Locomotion::Animation
 				const bool stationaryGrounded = !combatSnapAlign && !hasMoveInput && (a_query.actualSpeedXY < 0.30f) &&
 				                                !a_airStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
 				if (stationaryGrounded) {
-					// World-space OffsetRootBone for Combat Turn-In-Place: masks Starfield's -27 deg
-					// capsule wind-up, integrates GASP Stand_Turn rootYawRate cleanly around planted
-					// feet, and hard-clamps both aim & capsule twist (decays to 0 in free-orbit or
-					// lowered-weapon stationary look-back!).
+					// Mask the capsule's initial wind-up and pivot around the planted foot.
+					// Let the offset decay during free orbit and stationary lowered-weapon look-back.
 					a_out.offsetRootCw = offsetRoot.UpdateCombatStationary(
 						a_ctx.headingRad,
 						a_ctx.cameraYawRad,
@@ -2449,7 +2436,7 @@ namespace OSF::Locomotion::Animation
 
 			// Record pure PRE-WARP displayedPose (exact unwarped .mmdb / BlendStack space) into
 			// stackInertializer so any BlendStack slot-#5 eviction Dead-Blend operates strictly in
-			// pre-warp space and NEVER double-applies OffsetRootBone / AdditiveLean / FootLockIK!
+			// pre-warp space and NEVER double-applies OffsetRootBone / AdditiveLean / FootLockIK.
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
 				const auto& preWarpRecordIdx = IsLowerBodyOnlyBankMode(activeBankMode)
@@ -2459,7 +2446,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Record live post-BlendStack / post-Inertializer PoseHistory in exact unwarped .mmdb space
-			// (UE 5.8 AnimNode_PoseHistory equivalent) for next frame's MotionMatcher & Airborne queries!
+			// (UE 5.8 AnimNode_PoseHistory equivalent) for next frame's MotionMatcher & Airborne queries.
 			if (leftLegChain.Valid() && rightLegChain.Valid()) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverPoseHistoryFk);
 				const LegFkSnapshot histL = ComputeLegFk(displayedPose, leftLegChain);
@@ -2555,11 +2542,9 @@ namespace OSF::Locomotion::Animation
 				displayedPose[comOzzIndex].pos[2] += appliedPenCompM;
 			}
 
-			// Stage 1: OffsetRootBone Rotation Decoupling (active in Holstered AND Combat Turn-In-Place!).
-			// In Combat stationary mode, first clamp the ACTUAL pelvis world yaw (heading + offsetRoot +
-			// clipHipsYawCw) to within +-55 deg of camYaw so baked C_Hips lag inside Stand_Turn_135/180
-			// can NEVER stack on top of OffsetRootBone to twist the spine during fast 500-1000 deg/s spins!
-			// ApplyUpperBodyPreservation then analytically preserves 0.000 deg aim at C_Spine1..Weapon.
+			// Clamp world pelvis yaw, including the hips' authored lag on 135 and
+			// 180 degree turns. Clamping only the root lets those rotations add up
+			// and twist the spine before upper-body preservation.
 			const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
 			const bool isIdleOrStopping = isIdleClip || activeClip.isStop || activeClip.isMicroStep;
 			float offsetRootCw = a_sampled.offsetRootCw;
@@ -2593,7 +2578,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Stage 2: OffsetRootBone XY Translation (Holstered full budget; Combat tight & ADS-faded to 0cm
-			// so crosshair/cover stay exact while hipfire Starts/Stops/Pivots/BoxCuts stay grounded!)
+			// so crosshair/cover stay exact while hipfire Starts/Stops/Pivots/BoxCuts stay grounded)
 			// + Holstered-Only Upper-Body Pose Warping (AdditiveLeanAndLook, ArmClearance).
 			float offsetRootPosM = 0.0f;
 			if (a_combatMode) {
@@ -2643,13 +2628,9 @@ namespace OSF::Locomotion::Animation
 					const bool activeMicroBrake = activeClip.isMicroStep && a_query.actualSpeedXY >= 0.20f;
 					const bool isMovingLand = a_airStep.isLandingPose && activeClip.jumpTargetGait >= 1u;
 					const bool movingLandSettle = isMovingLand && (a_airStep.landingElapsedSec >= 0.06f);
-					// Never run translation kAccumulate during zero-input stop-debounce or distance-matched
-					// Stop clips: StopDistanceMatcher already aligns braking travel to SmoothMover, whereas
-					// accumulating opposite-sign translation offsets across debounce -> braking -> settle
-					// caused a 4-direction pelvis fore-aft yo-yo!
-					// On steady loops, authored human gait speed naturally ripples +-0.45 m/s around cruise
-					// (StrideWarping already matches average speed), so require > 0.85 m/s gap to enter
-					// kAccumulate and avoid flip-flopping kAccumulate <-> kInterpolate twice per stride.
+					// Stop matching already accounts for braking distance. Accumulating
+					// translation during debounce or braking makes the pelvis oscillate.
+					// The threshold on loops must exceed the normal speed variation within a stride.
 					const bool accumulatePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
 						(!a_airStep.isLandingPose || movingLandSettle) && (
 						a_sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
@@ -2706,7 +2687,7 @@ namespace OSF::Locomotion::Animation
 					           (!a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f)) {
 						// Stop clips already author full braking body mechanics; suppress additive braking lean
 						// during stop deceleration and stop clips so Responsive's -10..-15 m/s^2 braking never
-						// stacks an extra backward whip on top of Walk_Stop / Run_Stop / Sprint_Stop!
+						// stacks an extra backward whip on top of Walk_Stop / Run_Stop / Sprint_Stop.
 						leanWeight = 0.0f;
 					} else if (activeClip.isArcLoop) {
 						// Curved-arc mocap loops already bake inward curve bank; add subtle 40% speed-coupled lean.
@@ -2821,9 +2802,7 @@ namespace OSF::Locomotion::Animation
 				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt, armCfg);
 			}
 
-			// Stage 2b: AAA Mid-Air Velocity Banking, Aerodynamic Pitch & Secondary Trailing Leg Inertia
-			// (runs smoothly during GASP JumpStart / StepOff / FallLoop / PreLand and decays C1-continuously
-			// to 0 across touchdown so Foot-Lock IK locks feet solidly while the body levels out!).
+			// Fade aerial banking and leg trail out at touchdown before foot IK.
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAerialBodyDyn);
 				const bool yieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
@@ -2852,7 +2831,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Stage 3: Unified Stride Warping + World-Space Foot-Lock IK + Native Starfield TerrainProbe.
-			// Active in BOTH Holstered Full-Body and Combat Lower-Body modes!
+			// Active in BOTH Holstered Full-Body and Combat Lower-Body modes.
 			// Explicitly disabled during airborne phases so IK never pulls mid-air feet toward the ground.
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			FootLockController::DebugState ikDbg{};
@@ -2866,7 +2845,7 @@ namespace OSF::Locomotion::Animation
 				FootLockController::Config ikCfg{};
 				ikCfg.pelvisDynamicsScale = a_feelCfg.pelvisDynamicsScale;
 				// Compute exact continuous BlendStack weight of active Slope_up/down clips so
-				// FootLockIK never suffers a 1-frame +29cm double-addition pop on Slope <-> Flat crossfades!
+				// FootLockIK never suffers a 1-frame +29cm double-addition pop on Slope <-> Flat crossfades.
 				float slopeClipWeight = 0.0f;
 				if (!blendStack.Empty()) {
 					for (const auto& sl : blendStack.Slots()) {
@@ -2886,7 +2865,7 @@ namespace OSF::Locomotion::Animation
 				ikCfg.rapidDescentBlend = Math::Smoothstep(1.6f, 3.6f, -a_airStep.verticalVelMps);
 				ikCfg.clampAnkleFloor = a_airStep.isLandingPose;
 				// Always guard against ankle floor penetration relative to live terrainZ (minFloorZ + terrainZ),
-				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps!
+				// including Slope loops whose 30-deg baked trailing-foot Z can dip to 0.00 m on milder ramps.
 				ikCfg.minAnkleFloorZ = 0.095f;
 				if (isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 				    activeClip.isStop ||
@@ -2913,17 +2892,15 @@ namespace OSF::Locomotion::Animation
 				} else if (a_airStep.isLandingPose) {
 					if (activeClip.jumpTargetGait == 0u) {
 						// Stationary Land_Stand: pin boots early (25..80 ms) so crossfading from
-						// StepOff/Fall -> Land_Stand doesn't drag planted feet across the floor at 0 m/s!
+						// StepOff/Fall -> Land_Stand doesn't drag planted feet across the floor at 0 m/s.
 						ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.025f) / 0.055f, 0.0f, 1.0f);
 					} else {
 						// Moving Land_Run / Land_Sprint: allow touchdown stride step to plant first (60..140 ms).
 						ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
 					}
 				} else if (activeClip.isStop) {
-					// Wait for the Stop entry BlendStack crossfade to settle before pinning the braking
-					// foot in world space, ramp smoothly as capsule speed drops into plant range, and
-					// melt cleanly back to pure untouched GASP settle mocap once the capsule comes to rest
-					// (< 0.14 m/s) so FootLockIK never freezes a descending settle foot early and snaps it!
+					// Wait for the stop crossfade before pinning the braking foot. Release
+					// at rest so the trailing foot can finish descending in the clip.
 					const auto* primSlot = blendStack.PrimarySlot();
 					const float primW = primSlot ? primSlot->weight : 1.0f;
 					const float blendGate = Math::Smoothstep(0.65f, 0.95f, primW);
@@ -3006,7 +2983,7 @@ namespace OSF::Locomotion::Animation
 
 						// On steep uphill staircases with open/floating treads, a trailing-foot ray passing
 						// through the air gap between risers can hit the floor 40+ cm beneath the stairs;
-						// smoothly bound downward ray depth while actively climbing uphill!
+						// smoothly bound downward ray depth while actively climbing uphill.
 						const float uphillOpenRiserBlend = Math::Smoothstep(0.12f, 0.22f, slopeEstimator.SmoothedSlopeRad());
 						const float minUphillFootZ = -0.42f + (-0.22f - (-0.42f)) * uphillOpenRiserBlend;
 
@@ -3065,7 +3042,7 @@ namespace OSF::Locomotion::Animation
 					if (vLen > 1e-4f) {
 						vLx /= vLen;
 						vLy /= vLen;
-						// Hemisphere-align velocity axis to visual facing axis so braking reversals never pass through 0!
+						// Hemisphere-align velocity axis to visual facing axis so braking reversals never pass through 0.
 						if (vLx * strideDirLocal.x + vLy * strideDirLocal.y < 0.0f) {
 							vLx = -vLx;
 							vLy = -vLy;
@@ -3160,11 +3137,8 @@ namespace OSF::Locomotion::Animation
 				handbackFeet.Apply(displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot, a_dt);
 			}
 
-			// Stage 3b: Combat Lower-Body (or External Upper-Body Lease / Starborn Power / AnimObject)
-			// Exact Aim Preservation (C_Spine..C_Chest) & Bidirectional Upper-Body Smooth Blending.
-			// Yield upper body automatically whenever Starfield plays an AnimObject (helmet/aid/food/prop)
-			// OR a Starborn Power cast (bLeftHandCasting / CastSelf / CastTarget) so GASP legs stay fluid
-			// underneath while Starfield's native cast animation plays cleanly on the upper body!
+			// Preserve the native upper body during combat, prop animations and
+			// power casts. An upper-body lease uses the same spine blend.
 			const bool leaseYieldUpper = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
 			const bool externalUpperYield = leaseYieldUpper ||
 			                                curInteractYield.animObjHeld ||
@@ -3827,8 +3801,7 @@ namespace OSF::Locomotion::Animation
 			const DriveMode prevMode = _impl->mode;
 			const bool prevStampedUpper = _impl->lastStampedUpperBody;
 
-			// Handle seamless Full-Body Holstered <-> Camera-Facing Holstered Strafe <->
-			// Weapon-Lowered Free-360° Lower-Body <-> 8-Way Combat Lower-Body bank switches.
+			// Seed each bank from the pose that was visible before the switch.
 			if (targetBankMode != BankMode::kNone && targetBankMode != _impl->activeBankMode) {
 				if (_impl->mode == DriveMode::kActive &&
 				    IsFullBodyBankMode(_impl->activeBankMode) &&
@@ -3841,7 +3814,7 @@ namespace OSF::Locomotion::Animation
 				           IsLowerBodyOnlyBankMode(_impl->activeBankMode) &&
 				           IsFullBodyBankMode(targetBankMode)) {
 					// Finished sheathing weapon: seed inertializer with exact composite on-screen pose
-					// (live vanilla upper body + displayed lower body & waist) so holstered entry has 0 pop!
+					// (live vanilla upper body + displayed lower body & waist) so holstered entry has 0 pop.
 					_impl->CaptureLivePose(localBuf);
 					for (std::uint16_t idx : _impl->binding.lowerAndWaistOzzIndices) {
 						if (idx < _impl->livePose.size() && idx < _impl->displayedPose.size()) {
@@ -3853,9 +3826,7 @@ namespace OSF::Locomotion::Animation
 				} else if (_impl->mode == DriveMode::kActive &&
 				           IsLowerBodyOnlyBankMode(_impl->activeBankMode) &&
 				           IsLowerBodyOnlyBankMode(targetBankMode)) {
-					// Weapon-Lowered Free-360° <-> 8-Way Combat Strafe lower-body bank switch:
-					// Starfield already owns the upper body in both modes; inertialize lower body + waist
-					// seamlessly from the exact on-screen pose with 0-frame aim disruption!
+					// Both banks leave the upper body to Starfield. Blend from the displayed legs and waist.
 					_impl->inertializer.SeedDisplayed(_impl->displayedPose);
 					_impl->ResetTransientBankState(a_ctx.headingRad, a_ctx.capsulePos, /*a_resetUpperBodyRelease=*/true);
 				} else if (_impl->mode == DriveMode::kActive &&
@@ -3863,7 +3834,7 @@ namespace OSF::Locomotion::Animation
 				           IsFullBodyBankMode(targetBankMode)) {
 					// Switching live between 360-deg full-body and camera-facing 8-way strafe full-body
 					// (e.g. toggling 360 movement off OR entering/exiting holstered CastTarget aim-strafe):
-					// preserve composite on-screen pose when upper body was yielded to vanilla (Cast/AnimObj)!
+					// preserve composite on-screen pose when upper body was yielded to vanilla (Cast/AnimObj).
 					if (!prevStampedUpper) {
 						_impl->CaptureLivePose(localBuf);
 						for (std::uint16_t idx : _impl->binding.lowerAndWaistOzzIndices) {
@@ -3964,7 +3935,7 @@ namespace OSF::Locomotion::Animation
 			const auto& activeDb = activeBank.db;
 
 			// Gather current 3D actor-local foot positions for exact Lfoot/Rfoot pose matching against .mmdb.
-			// Prefer real live PoseHistory (post-BlendStack + DeadBlending FK) over unblended primary clip rows!
+			// Prefer real live PoseHistory (post-BlendStack + DeadBlending FK) over unblended primary clip rows.
 			float liveLFoot[3]{ _impl->prevLiveLFoot.x, _impl->prevLiveLFoot.y, _impl->prevLiveLFoot.z };
 			float liveRFoot[3]{ _impl->prevLiveRFoot.x, _impl->prevLiveRFoot.y, _impl->prevLiveRFoot.z };
 			bool  hasLiveFeet3D = _impl->hasPrevLiveFk;

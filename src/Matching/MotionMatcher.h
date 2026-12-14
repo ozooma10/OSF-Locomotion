@@ -1,6 +1,6 @@
 #pragma once
 
-// Engine-free flat motion-matching search over MotionDatabase (~0.03 ms for 3k frames).
+// Score candidate frames against the current pose and predicted trajectory.
 
 #include "Matching/MotionDatabase.h"
 #include "Matching/StopDistanceMatcher.h"
@@ -169,7 +169,7 @@ namespace OSF::Locomotion::Matching
 		// Returns true while an active 0.6m micro-step clip should stay committed.
 		// Once the capsule has come to rest (actualSpeedXY <= 0.12 m/s), only stay committed
 		// if the clip has already finished its forward travel stride (>= microStepZeroSpeedFrame)
-		// and is merely planting its trailing foot — never swing a 0.6m step in place on a stopped capsule!
+		// and is merely planting its trailing foot — never swing a 0.6m step in place on a stopped capsule.
 		[[nodiscard]] static bool IsMicroStepStillCommitted(
 			const ClipEntry&     a_clip,
 			const QueryFeatures& a_q,
@@ -267,7 +267,7 @@ namespace OSF::Locomotion::Matching
 				    a_outEnd > a_outStart + 6u) {
 					// Trim earliest steady-cruise walk prefix and extend slightly into the final
 					// braking plant so Responsive / brief-tap stops enter directly at the matching
-					// remaining travel distance instead of taking an extra 1.7 m/s walk stride at 0 m/s!
+					// remaining travel distance instead of taking an extra 1.7 m/s walk stride at 0 m/s.
 					const std::uint32_t origEnd = a_outEnd;
 					a_outStart = origEnd - 6u;
 					a_outEnd = std::min<std::uint32_t>(a_clip.frameCount, origEnd + 6u);
@@ -460,7 +460,7 @@ namespace OSF::Locomotion::Matching
 			const float normSpd = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
 
 			// 1. Gait Transitions (Walk <-> Run <-> Sprint):
-			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band!
+			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band.
 			//    - Immediately yield on stop, turn, reversal, or once the transition handoff frame completes.
 			if (a_clip.isTransition) {
 				if (!activelyMoving || sharpCut90 || sharpRev180 || a_q.turnAngleRad >= 0.90f) {
@@ -474,7 +474,7 @@ namespace OSF::Locomotion::Matching
 				if (a_isCurrentClip) {
 					return a_curFrame < tExit;
 				}
-				// Entry requires speed-normalized physical speed to match the source gait band (Amp/debuff safe!).
+				// Entry requires speed-normalized physical speed to match the source gait band (Amp/debuff safe).
 				if (a_clip.transFromGait == 1) {
 					return normSpd >= 0.70f && normSpd < 2.60f;
 				}
@@ -508,7 +508,7 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 3. Never enter StandTurn-in-place in Orient-to-Movement 360 mode, never Idle while moving,
-			//    and never skip Stop clips straight into Idle while still carrying >= 0.35 m/s momentum!
+			//    and never skip Stop clips straight into Idle while still carrying >= 0.35 m/s momentum.
 			if (a_clip.gait == ClipGait::kStandTurn) {
 				return false;
 			}
@@ -522,7 +522,7 @@ namespace OSF::Locomotion::Matching
 			//    - When walking, never enter Run_Loop/Run_Start/Run_Turn.
 			//    - When sprinting (Starfield IsSprinting == true), stay in Sprint clips (Sprint_Loop /
 			//      Sprint_Start / Sprint_Turn / Transition_*_to_Sprint) and NEVER drop out into Run_Loop_F
-			//      when speed briefly dips on curves, slopes, or obstacle grazing!
+			//      when speed briefly dips on curves, slopes, or obstacle grazing.
 			if (wantsJogOrFaster && a_clip.gait == ClipGait::kWalk) {
 				return false;
 			}
@@ -535,7 +535,7 @@ namespace OSF::Locomotion::Matching
 
 			// 4b. Slope loops (M_Relaxed_{Walk,Run}_Slope_{up,down}_Loop_F):
 			//     - Only allowed on genuine uphill/downhill terrain grades (slopeState == +-1) while cruising
-			//       forward in Walk or Run (never during Sprint, sharp turns, reversals, or flat ground!).
+			//       forward in Walk or Run (never during Sprint, sharp turns, reversals, or flat ground).
 			//     - When slopeState != 0 and cruising steadily in Walk/Run, prefer the matching Slope loop
 			//       over the flat Walk_Loop_F / Run_Loop_F.
 			if (a_clip.slopeDir != 0) {
@@ -552,7 +552,7 @@ namespace OSF::Locomotion::Matching
 
 			// 4c. Cruise Loop minimum speed floor (UE 5.8 GASP Chooser: Starts own standstill/low-speed launch,
 			//     Loops only take over once real physical speed builds — eliminates skating Run_Loop_F in place
-			//     during rapid A/D spamming or wall-blocked movement!).
+			//     during rapid A/D spamming or wall-blocked movement).
 			if (a_clip.isLoop && a_clip.gait != ClipGait::kIdle) {
 				const bool slowGaitLoop = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch);
 				const bool sprintLoop = (a_clip.gait == ClipGait::kSprint);
@@ -568,7 +568,7 @@ namespace OSF::Locomotion::Matching
 			//     - Only active while genuinely carving a sustained left/right curve on flat ground
 			//       (sustainedCurveDir held >= 0.20s in one direction -> zero 100ms A/D tap flicker and
 			//       zero Wide->Tight->Small ramp-up hops, while excluding crouch, slopes, reversals & pivots).
-			//     - M_Neutral_Run_Arc_* (5.11..5.86 m/s) serves BOTH Run and Sprint curves seamlessly.
+			//     - M_Neutral_Run_Arc_* (5.11..5.86 m/s) covers running and sprinting turns.
 			if (a_clip.isArcLoop) {
 				const float maxArcTurnRad =
 					(a_q.isCircling || a_isCurrentClip || std::abs(a_q.steerYawRateCw) >= 1.80f) ? 1.25f : 0.75f;
@@ -608,7 +608,7 @@ namespace OSF::Locomotion::Matching
 			// 4e. Holstered 0.6m Precision Micro-Steps (brief WASD/stick nudges released from Idle/Start):
 			//     - Immediately yield on active movement input or crouch.
 			//     - Once entered, stay committed only while still moving OR already in the post-travel
-			//       settle tail (>= microStepZeroSpeedFrame); never step 0.6m in place on a stopped capsule!
+			//       settle tail (>= microStepZeroSpeedFrame); never step 0.6m in place on a stopped capsule.
 			if (a_clip.isMicroStep) {
 				if (activelyMoving || a_q.isCrouching) {
 					return false;
@@ -619,14 +619,9 @@ namespace OSF::Locomotion::Matching
 				return normSpd >= 0.25f && normSpd <= 2.35f;
 			}
 
-			// 5. Stop clips (Walk_Stop / Run_Stop / Sprint_Stop / Crouch_Stop):
-			//    - Never enter while actively holding movement input.
-			//    - UE 5.8 CHT_PoseSearchDatabases_Relaxed Speed2D buckets (calibrated to Starfield 1.70/4.25/6.35 m/s):
-			//        < 0.25 m/s        -> Idle only (micro-taps settle cleanly without a Stop skid!)
-			//        0.25 .. 1.95 m/s  -> Walk_Stop_F (even if released early out of a brief Run_Start!)
-			//        1.95 .. 4.45 m/s  -> Run_Stop_F
-			//        >= 4.45 m/s       -> Sprint_Stop_F
-			//    - Once entered, stay allowed through trailing-foot settle, then hand off cleanly to Idle_Loop!
+			// Allow new stop clips after input release. Select the gait from speed
+			// and predicted stopping distance. Keep an active stop eligible until
+			// the trailing foot settles.
 			if (a_clip.isStop) {
 				if (activelyMoving) {
 					return false;
@@ -642,9 +637,7 @@ namespace OSF::Locomotion::Matching
 					if (!a_q.isCrouching) {
 						const float sprintStopMin = a_q.crispStops ? 4.20f : 4.45f;
 						const float runStopMin = a_q.crispStops ? 2.70f : 2.30f;
-						// Framerate-independent stop-distance check: ultra-short Snappy / partial-start stops (< 0.25 m
-						// remaining) stay on crisp upright Walk_Stop_F across all framerates (30..240 Hz), while full
-						// Responsive (~0.41 m) and Weighted (~0.61 m) jog stops enter Run_Stop_F cleanly from Run_Loop_F.
+						// With little braking distance left, even a fast start can fit a walk stop.
 						const bool crispShortStop = a_q.crispStops &&
 							a_q.predictedStopDistM >= 0.0f && a_q.predictedStopDistM < 0.25f;
 						const bool wantRunStop = (normSpd >= runStopMin) && !crispShortStop;
@@ -665,10 +658,10 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 6. Moving Turn / Pivot clips across ALL 3 gaits (Walk_Turn / Run_Turn / Sprint_Turn):
-			//    - NEVER trigger during mouse-steered curved running or brief A/D taps!
+			//    - NEVER trigger during mouse-steered curved running or brief A/D taps.
 			//    - 90-deg turns require sustainedCut90 (>= 85 deg held >= 75 ms).
 			//    - 180-deg turns require genuine reversal (inReversal or turnAngle >= 2.05 rad).
-			//    - Gait-matched so Sprint uses Sprint_Turn_*, Run uses Run_Turn_*, Walk uses Walk_Turn_*!
+			//    - Gait-matched so Sprint uses Sprint_Turn_*, Run uses Run_Turn_*, Walk uses Walk_Turn_*.
 			if (a_clip.isTurn) {
 				if (!a_isCurrentClip) {
 					const bool sprintSpeedTurn = wantsSprint && normSpd >= 2.20f;
@@ -687,11 +680,11 @@ namespace OSF::Locomotion::Matching
 					if (a_clip.isTurn180) {
 						// Entering a NEW Turn_180 requires actual opposing momentum (turnAngle >= 106 deg)
 						// so a lingering post-apex inReversal flag after Turn_180 exit can NEVER chain a
-						// second Turn_180 while already running straight in the desired direction!
+						// second Turn_180 while already running straight in the desired direction.
 						// While circling continuously (UE 5.8 Trj_CirclingTime), require a deep > 140 deg reverse.
 						if (!sharpRev180 || a_q.turnAngleRad < (a_q.isCircling ? 2.45f : 1.85f)) return false;
 						// Hard-gate Turn_180 direction against committed turn sign so a Left (_L_) clip
-						// can NEVER be picked for a Right (+1) reversal or vice versa!
+						// can NEVER be picked for a Right (+1) reversal or vice versa.
 						if (a_q.turnDirHint != 0 && a_clip.turnDir != 0 && a_clip.turnDir != a_q.turnDirHint) {
 							return false;
 						}
@@ -714,7 +707,7 @@ namespace OSF::Locomotion::Matching
 				if (!a_isCurrentClip) {
 					// Hard-gate Reface_Start turn direction against the capsule's live turn sign so a Left
 					// (_L_) clip can NEVER fight a Right (+1) capsule turn (or vice versa) when OffsetRootBone
-					// lags behind capsule heading during rapid back-and-forth spamming!
+					// lags behind capsule heading during rapid back-and-forth spamming.
 					if (a_clip.turnDir != 0) {
 						const std::int8_t wantTurn = (a_q.capsuleTurnDir != 0)
 							? a_q.capsuleTurnDir
@@ -1041,7 +1034,7 @@ namespace OSF::Locomotion::Matching
 						}
 						// Stop / Micro-Step commitment: once decelerating in a Stop or 0.6m Micro-Step clip,
 						// stay committed cleanly through the trailing-foot weight-recovery settle frame so the
-						// clip visibly lands & settles before crossfading smoothly to Stand_Idle_Loop!
+						// clip visibly lands & settles before crossfading smoothly to Stand_Idle_Loop.
 						const bool commitStopOrMicro =
 							(clip.isStop && (a_query.actualSpeedXY > 0.12f || clampedF < StopSettleFrame(clip))) ||
 							(clip.isMicroStep && IsMicroStepStillCommitted(clip, a_query, clampedF, /*a_strafeMode=*/false));
@@ -1085,7 +1078,7 @@ namespace OSF::Locomotion::Matching
 				 (curClipPtr->isMicroStep && IsMicroStepStillCommitted(*curClipPtr, a_query, curFrameU, /*a_strafeMode=*/false)));
 			const bool currentIsTransition = curClipPtr && curClipPtr->isTransition;
 			// Once committed into a 180-deg reversal apex (Walk/Run/Sprint_Turn_180), finish the turn
-			// cleanly without mid-pivot swapping to another Turn_180 variant or aborting at 0 m/s!
+			// cleanly without mid-pivot swapping to another Turn_180 variant or aborting at 0 m/s.
 			bool currentIsLockedTurn180 = false;
 			if (curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180 && a_query.desiredSpeedXY > 0.5f) {
 				const auto cf = static_cast<std::uint32_t>(std::max(0, a_currentFrame));
@@ -1113,8 +1106,8 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 			// Source loop gait ID (1=Walk loop, 2=Run loop, 3=Sprint loop, 0=non-loop/turn/start/stop):
-			// Gait Transition clips ONLY fire out of their matching source cruise loop (UE 5.8 Chooser edge!),
-			// preventing false Walk_to_Run triggers on A/D tap dips or Run_to_Sprint hijacking Sprint_Turn_180!
+			// Gait Transition clips ONLY fire out of their matching source cruise loop (UE 5.8 Chooser edge),
+			// preventing false Walk_to_Run triggers on A/D tap dips or Run_to_Sprint hijacking Sprint_Turn_180.
 			std::uint8_t curLoopGait = 0u;
 			if (curClipPtr && curClipPtr->isLoop) {
 				if (curClipPtr->gait == ClipGait::kWalk) curLoopGait = 1u;
@@ -1152,7 +1145,7 @@ namespace OSF::Locomotion::Matching
 			}
 			// Only rewind an active Start clip back into its standstill entry window when the capsule is
 			// genuinely near-stationary (< 0.85 mocap speed) AND the clip has outrun it — NEVER rewind a
-			// moving 1.2..2.1 m/s character back to frame 0..2 standstill!
+			// moving 1.2..2.1 m/s character back to frame 0..2 standstill.
 			const bool allowSelfStartReset =
 				currentIsStart && !lockOtherStarts && currentGlobal != UINT32_MAX &&
 				(a_query.smoothedSpeedXY < 0.85f) &&
@@ -1167,7 +1160,7 @@ namespace OSF::Locomotion::Matching
 				a_query.trajPosXY[4][1] * a_query.trajPosXY[4][1]);
 			// Holstered 0.6m micro-steps fire ONLY when the capsule genuinely still has >= 0.20 m
 			// of remaining stopping coast (never on quick Responsive taps that stop within 2-9 cm,
-			// which fall back cleanly to normal Walk_Stop / Idle instead of stepping 0.6m in place!).
+			// which fall back cleanly to normal Walk_Stop / Idle instead of stepping 0.6m in place).
 			const bool tapQualifiesFromIdle = currentIsIdle && (normSpd >= 0.40f) && (tapVLen >= 0.10f);
 			const bool tapQualifiesFromStart = currentIsStart && (normSpd >= 0.25f) && (tapVLen >= 0.06f);
 			const bool useMicroStepTap = a_db.hasMicroStepClips && !qCtx.activelyMoving && !a_query.isCrouching &&
@@ -1284,7 +1277,7 @@ namespace OSF::Locomotion::Matching
 				const float fpScale = revEntry ? 3.5f : (shortOrStartStop ? 5.5f : (isStopEntry ? 4.2f : (isMicroStepEntry ? 2.2f : 1.0f)));
 				// During short Start -> Stop releases, foot velocities are about to decelerate/plant rather
 				// than continue accelerating; prioritize foot position continuity so MotionMatcher never
-				// picks the opposite leg 40 cm away just to match outgoing Start swing velocity!
+				// picks the opposite leg 40 cm away just to match outgoing Start swing velocity.
 				const float fvScale = revEntry ? 2.0f : (shortOrStartStop ? 0.60f : (isStopEntry ? 2.2f : (isMicroStepEntry ? 1.5f : 1.0f)));
 				const float rsScale = isStopEntry ? 0.20f : (isMicroStepEntry ? 0.50f : 1.0f);
 				const float vol = (!isStopEntry && !isStartEntry && !isMicroStepEntry)
@@ -1382,8 +1375,8 @@ namespace OSF::Locomotion::Matching
 					}
 					const MmdbFrame& cand = clipFrames[f];
 
-					// Exact trajectory + speed partial cost first: all remaining foot/hips terms are >= 0,
-					// so rejecting when partial + transitionBias >= bestCost is 100% mathematically exact!
+					// The remaining foot and hip costs are nonnegative, so the partial
+					// cost plus transition bias is a lower bound.
 					float partial = clipBasePenalty;
 					{
 						const float px0 = cand.trajPosXY[0][0] - a_query.trajPosXY[0][0];
@@ -1465,7 +1458,7 @@ namespace OSF::Locomotion::Matching
 
 		// =========================================================================
 		// Weapon-Drawn / Combat 8-Way Camera-Facing Strafe Motion Matcher
-		// (Operates on combat.mmdb M_Neutral_* clips; leaves holstered Search() 100% untouched.)
+		// (Operates on combat.mmdb M_Neutral_* clips; leaves holstered Search() unchanged.)
 		// =========================================================================
 
 		[[nodiscard]] static std::uint32_t StrafeStopSettleFrame(const ClipEntry& a_clip) noexcept
@@ -1505,7 +1498,7 @@ namespace OSF::Locomotion::Matching
 			}
 			if (a_clip.isStandTurn) {
 				// Always enter (or re-chain after settle) Stand_Turn / Crouch_Idle_Turn at frame 0
-				// (exact Idle stance, 100% of authored yaw!). Entering at f=4..5 skipped half of 045's
+				// (idle stance and full authored yaw). Entering at f=4..5 skipped half of 045's
 				// root yaw and popped the feet sideways.
 				a_outStart = 0u;
 				a_outEnd = 1u;
@@ -1706,7 +1699,7 @@ namespace OSF::Locomotion::Matching
 
 			// 4a. Avoidance 0.6m Micro-Steps (brief WASD sub-step taps released from standstill Idle/Start):
 			//     Never hijack sustained movement (yield immediately on WASD); never step in place once
-			//     stopped before the clip finishes its forward travel stride!
+			//     stopped before the clip finishes its forward travel stride.
 			if (a_clip.isMicroStep) {
 				if (activelyMoving || a_q.isCrouching) {
 					return false;
@@ -1739,7 +1732,7 @@ namespace OSF::Locomotion::Matching
 				return true;
 			}
 
-			// Remaining clip types (Loops, Starts, Pivots) require active movement input!
+			// Remaining clip types (Loops, Starts, Pivots) require active movement input.
 			if (!activelyMoving) {
 				return false;
 			}
@@ -1776,7 +1769,7 @@ namespace OSF::Locomotion::Matching
 			// 7. 8-Way Starts: own low-speed launch from standstill up to loop handoff.
 			//    Only yield to BoxCut/Pivot when the desired gait actually has those clips in the DB
 			//    (e.g. Combat Sprint has no Sprint_Box_* / Sprint_Pivot_* clips, so sideways-to-sprint
-			//    transitions at 1.45..1.99 m/s stay smoothly eligible for Sprint Starts instead of 0 clips!).
+			//    transitions at 1.45..1.99 m/s stay smoothly eligible for Sprint Starts instead of 0 clips).
 			if (a_clip.isStart) {
 				if (!a_isCurrentClip) {
 					const bool slowGait = a_q.isCrouching || wantsWalk;
@@ -1991,7 +1984,7 @@ namespace OSF::Locomotion::Matching
 				a_query.trajPosXY[4][1] * a_query.trajPosXY[4][1]);
 			// Only enter a 0.6m Avoidance micro-step when the capsule still has >= 0.20 m of
 			// remaining stopping coast; short/already-stopped taps fall back cleanly to 8-way
-			// Walk_Stop or Stand_Idle_Loop instead of stepping 0.6m in place!
+			// Walk_Stop or Stand_Idle_Loop instead of stepping 0.6m in place.
 			const bool useMicroStepTap = a_db.hasMicroStepClips && !activelyMoving && !a_query.isCrouching &&
 			                             curFromStandOrStart &&
 			                             a_query.actualSpeedXY >= 0.28f && a_query.actualSpeedXY <= 2.35f &&
@@ -2043,7 +2036,7 @@ namespace OSF::Locomotion::Matching
 						continue;
 					}
 					// Match exact 8-way tap velocity direction via (traj[+0.2s] - traj[-0.2s]) so
-					// lateral/diagonal micro-taps never get pulled into an orthogonal clip by foot pose!
+					// lateral/diagonal micro-taps never get pulled into an orthogonal clip by foot pose.
 					if (invTapVLen > 0.0f) {
 						const float dirDot = (tapVx * clip.microStepDirX + tapVy * clip.microStepDirY) * invTapVLen;
 						if (dirDot < 0.70f) {
@@ -2302,13 +2295,9 @@ namespace OSF::Locomotion::Matching
 			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, a_minRate, a_maxRate);
 		}
 
-		// Grounded dynamic PlayRate shared by clip entry and per-frame slot updates:
-		//   - For forward-launching holstered Start/Reface_Start clips, matches forward-aligned speed
-		//     so opposing braking momentum never boosts a Start clip to 1.18x while slowing to 0 m/s.
-		//   - During severe low-speed mismatch (rapid back-and-forth spam / wall-blocked), smoothly
-		//     relaxes the minPlayRate floor from 0.72x down to 0.48x on primary Start/Loop clips,
-		//     and down to 0.20x on fading-out BlendStack slots so outgoing high-speed clips never
-		//     keep churning strides forward after the capsule has braked into a Start or Stop!
+		// Use forward speed on starts so braking in the opposite direction
+		// cannot accelerate the new clip. Reduce the minimum playback rate
+		// when blocked, especially on outgoing slots that still show a fast stride.
 		[[nodiscard]] static float ComputeGroundedPlayRate(
 			float a_actualSpeedMps,
 			float a_clipRootSpeedMps,
@@ -2325,7 +2314,7 @@ namespace OSF::Locomotion::Matching
 		{
 			if (a_isStop && !a_isFadingOut) {
 				// On a Stop clip rootSpeedXY decreases monotonically toward 0:
-				//   - Never drop into 0.72x slow-motion when the capsule has already braked faster than the clip!
+				//   - Never drop into 0.72x slow-motion when the capsule has already braked faster than the clip.
 				//   - If the capsule is ahead in braking (actualSpeed < clipRootSpeed), accelerate playRate up to
 				//     1.32x (Responsive) / 1.12x (Smooth) so the braking plant catches up to the stopped capsule
 				//     instead of walking/lunging in place at 0 m/s.
@@ -2353,7 +2342,7 @@ namespace OSF::Locomotion::Matching
 			} else if (!a_combatMode && a_isStart && a_isRefacePivot && a_hasMoveIntent && a_velDotDesired >= 0.35f) {
 				// Active standstill 90/180-deg Reface_Start turnaround: capsule horizontal speed is
 				// naturally low (0.2..0.6 m/s) while pivoting before accelerating out; keep a crisp
-				// ~0.85x floor so turn-around starts never stall into 0.57x slow-motion!
+				// ~0.85x floor so turn-around starts never stall into 0.57x slow-motion.
 				minPlayRate = std::max(minPlayRate, std::clamp(0.85f * std::min(1.0f, a_speedScale), 0.70f, 0.85f));
 			} else if (!a_combatMode && (a_isStart || a_isLoop) && a_clipRootSpeedMps > 0.90f) {
 				const float mismatchT = 1.0f - Math::Smoothstep(0.30f, 0.65f, matchSpeed / a_clipRootSpeedMps);

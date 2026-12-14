@@ -1,16 +1,8 @@
 #pragma once
 
-// Engine-free UE 5.8 GASP Mover (SmoothWalkingMode) unified 2D world-velocity & facing physics.
-//
-// Replaces Starfield's jerky Havok root-motion velocity (108 ms startup freeze, 4.34 -> 3.71 -> 5.51 m/s
-// start surges, instant 1-frame 90-deg WASD snaps, and 5.5 m/s stop skating) with one continuous C1
-// 2D horizontal velocity integrator matched 1:1 to UE 5.8 M_Relaxed_* mocap curves:
-//   - 0 ms startup acceleration (0.00 -> 4.25 m/s smoothly over ~0.45 s, matching M_Relaxed_Run_Start_F)
-//   - Organic 45-deg / 90-deg ground-traction turning arcs (zero 1-frame velocity snap)
-//   - Straight-line 180-deg reversal braking through exact 0.00 m/s plant apex (0.00 m lateral drift)
-//   - Exact 1:1 stop braking (4.25 -> 0.00 m/s over ~0.48 s, matching M_Relaxed_Run_Stop_F)
-//   - Calibrated walk/jog/sprint speeds (1.70 / 4.25 / 6.35 m/s) -> 1.03..1.13x playRate, 1.00x strideScale!
-//   - One-way wall-collision velocity bleed so running into walls never winds up phantom momentum.
+// Integrate horizontal velocity and facing. Use the clip's root motion for
+// committed pivots and feed predicted braking distance to stop matching.
+// Collision feedback limits momentum when the capsule hits a wall.
 //
 // Coordinate conventions (Starfield RH Z-up):
 //   - Heading H is CLOCKWISE from +Y: forward(H) = (sin H, cos H), right(H) = (cos H, -sin H).
@@ -467,7 +459,7 @@ namespace OSF::Locomotion::Movement
 				out.velY = _vy;
 				out.speed = FastHypot2D(_vx, _vy);
 				out.targetSpeed = 0.0f;
-				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch!
+				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch.
 				_prevYawVel = 0.0f;
 				_smoothedYawVel = 0.0f;
 				_activeTurnSign = 0.0f;
@@ -481,7 +473,7 @@ namespace OSF::Locomotion::Movement
 
 			// Desired world direction & target gait speed.
 			// Optional subtle keyboard WASD slew softens binary 45/90-deg key jumps
-			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap!
+			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap.
 			const float rawDesiredYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
 			// Only carry momentum on successive medium-sized steps in the same
 			// direction. A first press, continuous camera input and sharp cuts keep
@@ -541,7 +533,7 @@ namespace OSF::Locomotion::Movement
 
 			// Detect straight-line 180-deg reversal (opposing momentum > ~117 deg at running/crouch speed).
 			// While sustained continuous circling is active (UE 5.8 Trj_CirclingTime >= 0.26s), require a much
-			// deeper reversal (velDot < -0.78, > 141 deg) so fast tight mouse circles never false-trip a 180 pivot!
+			// deeper reversal (velDot < -0.78, > 141 deg) so fast tight mouse circles never false-trip a 180 pivot.
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
 			const bool isCircling = (_circlingTimeSec >= 0.26f);
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
@@ -592,8 +584,8 @@ namespace OSF::Locomotion::Movement
 			const Steering* curve = _jogCurveActive && !_inReversalPivot ? &*a_cfg.jogCurve : nullptr;
 
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
-			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift!
-			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion!
+			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift.
+			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion.
 			//    - During pre-apex root-motion-coupled Turn_180 or standing-land absorption, firm traction plants cleanly.
 			if (vLatMag > 1e-4f) {
 				const bool useSprintLat = a_sprintHeld && !a_crouchMode && !a_walkMode && !_inReversalPivot;
@@ -625,7 +617,7 @@ namespace OSF::Locomotion::Movement
 			//    - During standing landing absorption (kLandHold): absorb residual drift cleanly onto planted
 			//      feet without accelerating across the 0 m/s Land_Stand squat while WASD is held.
 			//    - When root-motion-coupled during Turn_180: track the clip's exact rootSpeedXY * playRate
-			//      through pre-apex braking -> planted pivot apex -> post-apex push-off (1:1 foot/capsule lock!).
+			//      through pre-apex braking -> planted pivot apex -> post-apex push-off (1:1 foot/capsule lock).
 			//    - Otherwise: C1-smooth fallback braking / clamped-exponential acceleration / sprint-to-jog drag.
 			const bool brakingOpposing = (vFwd < -0.05f);
 			if (landHoldActive) {
@@ -695,14 +687,14 @@ namespace OSF::Locomotion::Movement
 				const float absFaceErr = std::abs(headingErr);
 				if (_inReversalPivot) {
 					// Keep post-apex push-off aligned with body facing so the character pivots around
-					// the planted foot before driving hard out, instead of skating sideways at 90-115 deg!
+					// the planted foot before driving hard out, instead of skating sideways at 90-115 deg.
 					const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.65f) / 1.40f, 0.22f, 1.0f);
 					rawDv *= faceAlign;
 					maxAccel *= faceAlign;
 				} else if (absFaceErr > 0.95f) {
 					// Outside a 180-deg pivot (e.g. tight low-speed WASD circles or 110-180 deg reface
 					// starts), keep forward acceleration coupled to body facing so velocity never outruns
-					// capsule yaw by 130-145 deg and triggers backwards Stop/Reface skating!
+					// capsule yaw by 130-145 deg and triggers backwards Stop/Reface skating.
 					const float faceAlign = std::clamp(1.0f - (absFaceErr - 0.95f) / 1.25f, 0.18f, 1.0f);
 					rawDv *= faceAlign;
 					maxAccel *= faceAlign;
@@ -718,7 +710,7 @@ namespace OSF::Locomotion::Movement
 			float nextVy = desY * vFwd + vLatY;
 			if (a_cfg.accelSmoothHalfLifeSec > 1e-4f && !rmTurnCoupled && !landHoldActive) {
 				// UE 5.8 Mover C2 jerk-limited S-curve acceleration ramp: eliminates infinite-jerk acceleration
-				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s!
+				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s.
 				const float rawAx = (nextVx - _vx) / dt;
 				const float rawAy = (nextVy - _vy) / dt;
 				const float accAlpha = usePreExp
@@ -736,10 +728,8 @@ namespace OSF::Locomotion::Movement
 			_vx = nextVx;
 			_vy = nextVy;
 
-			// 3. Compute UE 5.8 GASP-matched athletic facing angular velocity (rad/s):
-			//    - Deterministic turn sign near +-180 deg (commits cleanly to one side).
-			//    - On normal 45/90-deg running curves, face smoothly along blended velocity/desired direction
-			//      so the body turns WITH the momentum arc rather than whipping ahead of it!
+			// Commit to a turn sign near 180 degrees. On shallower turns, blend
+			// current velocity with input so the body follows the travel arc.
 			float aimWorldYaw = desiredWorldYaw;
 			if (!_inReversalPivot && speedAfter > 1.2f && vFwd > 0.1f) {
 				const float velYaw = Wrap2Pi(std::atan2(_vx, _vy));
@@ -756,14 +746,14 @@ namespace OSF::Locomotion::Movement
 					aimErr = std::copysign(std::abs(aimErr), _turnSign);
 				} else if (aimErr * _turnSign < 0.0f && std::abs(aimErr) > 1.35f) {
 					// Mouselook swept past +-180 deg in the committed turn direction: stay committed to
-					// _turnSign so the capsule never flips opposite to the locked Turn_180 clip!
+					// _turnSign so the capsule never flips opposite to the locked Turn_180 clip.
 					aimErr += _turnSign * kTwoPi;
 				}
 			} else if (std::abs(aimErr) > kPi - 0.12f) {
 				aimErr = std::copysign(std::abs(aimErr), _turnSign);
 			} else if (std::abs(_prevYawVel) > 2.5f && aimErr * _turnSign < 0.0f && std::abs(aimErr) > 2.25f) {
 				// Fast mouse sweep crossed +-180 deg mid-turn outside reversal: keep turning smoothly
-				// in the active turn direction instead of snapping +370 -> -450 deg/s!
+				// in the active turn direction instead of snapping +370 -> -450 deg/s.
 				aimErr += _turnSign * kTwoPi;
 			}
 			const float absAimErr = std::abs(aimErr);
@@ -788,7 +778,7 @@ namespace OSF::Locomotion::Movement
 			out.targetSpeed = targetSpeed;
 			// Only couple capsule yaw to clip rootYawRate when the clip is actively turning toward aimErr
 			// (or still in pre-apex straight braking). Never freeze heading at 0 rad/s when TurnPhaseMatcher
-			// clamps yawScale to 0 after a mid-turn A<->D direction flip!
+			// clamps yawScale to 0 after a mid-turn A<->D direction flip.
 			const bool rmYawMatchesAim =
 				(a_rm.yawRateCw * aimErr > 1e-3f) ||
 				(!a_rm.postApex && std::abs(a_rm.yawRateCw) < 0.25f && aimErr * _turnSign >= -0.05f);
@@ -832,7 +822,7 @@ namespace OSF::Locomotion::Movement
 			const float yawHalfLife = curve ? curve->yawSmoothHalfLifeSec : a_cfg.yawSmoothHalfLifeSec;
 			if (!useRmYaw && yawHalfLife > 1e-4f) {
 				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
-				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots!
+				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots.
 				const float yawAlpha = usePreExp
 					? (curve ? a_preExp->yawAlphaCurve : a_preExp->yawSmoothAlpha)
 					: Math::ExpAlpha(dt, yawHalfLife, 1e-4f);
@@ -876,12 +866,8 @@ namespace OSF::Locomotion::Movement
 			return out;
 		}
 
-		// UE 5.8 GASP Combat / Weapon-Drawn 8-Way Strafe velocity integrator (velocity-only):
-		// Produces C1-continuous 0 ms starts, straight-line 180-deg pivot braking through 0 m/s
-		// (A<->D, W<->S, diagonals), athletic 90-deg Box Cut lateral traction (W->A/D), and 1:1
-		// root-motion-coupled Stop & LandHold braking while honoring Starfield's live native target
-		// speed (ADS slow-down, crouch, backpedal/strafe scaling, sprint, encumbrance, buffs) and
-		// leaving Starfield's native combat facing/aiming untouched (yawVelRadS == 0).
+		// In strafe mode, integrate velocity while Starfield controls facing.
+		// Use the game's speed target, including stance, aim and encumbrance.
 		[[nodiscard]] StepOutput StepStrafe(
 			float                  a_moveX,
 			float                  a_moveY,

@@ -1,9 +1,7 @@
 #pragma once
 
-// Engine-free GASP contact-edge footstep detector & Starfield FSTP tag bridge (Phase 2/B4).
-// Converts UE 5.8 baked contact_l / contact_r curves into crisp, double-step-free native
-// Starfield footstep graph events ("FootLeft", "FootRight", "FootSprintLeft", "FootSprintRight")
-// matching Starfield's FSTDefaultFootstepSet buckets.
+// Convert the baked contact_l and contact_r curves into FSTDefaultFootstepSet
+// events (FootLeft, FootRight, FootSprintLeft and FootSprintRight).
 
 #include <algorithm>
 #include <cctype>
@@ -164,7 +162,7 @@ namespace OSF::Locomotion::Audio
 			}
 
 			// Gate out stationary Idle/IdleBreak/StanceTransition breathing shifts & micro-drift,
-			// while allowing deliberate 0.0 m/s Stand_Turn / Crouch_Idle_Turn stepping plants!
+			// while allowing deliberate 0.0 m/s Stand_Turn / Crouch_Idle_Turn stepping plants.
 			const float minSpeed = a_allowStationary
 				? 0.0f
 				: (a_isIdleOrSpecial

@@ -1,13 +1,7 @@
 #pragma once
 
-// Engine-free locomotion feel configuration & INI parser for OSF Locomotion.
-// Ships three curated presets:
-//   - Snappy     (immediate starts/stops, ~0.29 m jog stops, tight 2.6G cuts, brisk 1.25x 180° pivots, low visual lag)
-//   - Responsive (default: crisp Starfield responsiveness, instant yaw response, tight 1.7G lateral grip,
-//                 fluid ~0.59 m jog stops that won't overshoot terminals/doorways, brisk blends)
-//   - Weighted   (UE 5.8 GASP weighty/cinematic flow [`kSmooth`]: C1 angular inertia, gentler carving arcs,
-//                 full ~0.92 m GASP stop settle, silky 0.21-0.34s BlendStack crossfades, creamier banking inertia)
-// Supports optional [Tuning] overrides in `SFSE/Plugins/OSF Locomotion.ini`, OSF Settings, and live F8 cycling.
+// The INI supplies a preset and optional [Tuning] overrides.
+// Keep kSmooth as the stored name for the Weighted preset.
 
 #include "BuildConfig.h"
 #include "Animation/BodyDynamics.h"
@@ -31,9 +25,9 @@ namespace OSF::Locomotion::Config
 {
 	enum class FeelPreset : std::uint8_t
 	{
-		kSmooth = 0,     // Weighted (UE 5.8 GASP weighty / cinematic flow)
-		kResponsive = 1, // Responsive (crisp Starfield responsiveness — default)
-		kSnappy = 2,     // Snappy (immediate starts/stops, tight cuts, brisk pivots, minimal inertia)
+		kSmooth = 0,     // Weighted
+		kResponsive = 1, // Responsive (default)
+		kSnappy = 2,     // Snappy
 	};
 
 	struct FeelProfile
@@ -128,8 +122,7 @@ namespace OSF::Locomotion::Config
 				.yawSmoothHalfLifeSec = 0.048f,
 			};
 			if (a_preset == FeelPreset::kSnappy) {
-				// Immediate, crisp action-RPG feel: ~0.29 m jog stops (~0.18 s), 0 ms start tap debounce,
-				// high 2.6G lateral traction, input-led facing, 1.25x foot-locked 180° pivots, and tight rig tracking.
+				// Snappy removes the tap delay and speeds up reversals.
 				p.mover = {};
 				p.mover.accelRate = 9.5f;
 				p.mover.walkAccelMps2 = 11.0f;
@@ -185,8 +178,8 @@ namespace OSF::Locomotion::Config
 				p.mover.stopDragRate = 2.65f;
 				p.mover.stopLinearDecelMps2 = 7.1f;
 				p.mover.stopMinDecelMps2 = 7.1f;
-				p.mover.yawSmoothHalfLifeSec = 0.018f;    // crisp ~18 ms C1 angular inertia (eliminates 0 -> 412 deg/s step snap!)
-				p.mover.accelSmoothHalfLifeSec = 0.016f;  // crisp ~16 ms C2 S-curve acceleration ramp (eliminates infinite-jerk edges!)
+				p.mover.yawSmoothHalfLifeSec = 0.018f;    // smooth changes in turn rate
+				p.mover.accelSmoothHalfLifeSec = 0.016f;  // ease into acceleration
 				p.mover.inputDirHalfLifeSec = 0.012f;     // subtle ~12 ms WASD diagonal turn slew (0 ms on starts & 180s)
 				p.stopDebounceSec = 0.045f;
 				p.offsetRoot = {};
@@ -198,7 +191,7 @@ namespace OSF::Locomotion::Config
 				return p;
 			}
 
-			// Smooth (UE 5.8 GASP weighty/cinematic flow — BP_MovementMode_Walking aligned):
+			// Weighted follows BP_MovementMode_Walking.
 			p.mover = {};
 			p.mover.accelRate = 4.3f;
 			p.mover.walkAccelMps2 = 5.0f;              // UE 5.8 WalkAcceleration = 500 cm/s^2
@@ -219,7 +212,7 @@ namespace OSF::Locomotion::Config
 			p.mover.startTurnRateRadS = 5.6f;          // ~320 deg/s fluid launch turn
 			p.mover.yawGain = weightedSteering.yawGain;
 			p.mover.yawSmoothHalfLifeSec = weightedSteering.yawSmoothHalfLifeSec;
-			p.mover.accelSmoothHalfLifeSec = 0.032f;   // ~32 ms C2 S-curve linear accel ramp (weighted Mover 2.0 feel!)
+			p.mover.accelSmoothHalfLifeSec = 0.032f;   // longer acceleration ramp
 			p.mover.inputDirHalfLifeSec = 0.022f;      // ~22 ms analog-like keyboard turn slew (0ms on starts/180s)
 
 			p.offsetRoot = {};

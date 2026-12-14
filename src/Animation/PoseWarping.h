@@ -1,14 +1,8 @@
 #pragma once
 
-// Engine-free UE 5.8 GASP-style pose warping modules:
-//   1. OffsetRootBoneController (AnimNode_OffsetRootBone equivalent):
-//      Decouples visual mesh root yaw (COM yaw) from capsule heading so turns, 180-deg pivots,
-//      and reface starts rotate with the mocap clip's authored rootYawRate around the planted foot,
-//      rather than spinning mechanically with capsule angular velocity.
-//   2. OrientationWarper (AnimNode_OrientationWarping equivalent):
-//      Aligns lower-body stride direction (COM/legs) toward actual capsule travel direction relative
-//      to the clip's authored root-motion travel direction, while counter-rotating the spine chain
-//      in actor-space +Z so torso/head remain naturally oriented.
+// OffsetRootBoneController lets the mesh follow a clip's turn around a
+// planted foot while the capsule rotates independently. OrientationWarper
+// aligns the stride to actual travel and counter-rotates the spine.
 //
 // Coordinate conventions (Starfield RH Z-up):
 //   - Actor-local +Y = forward, +X = right, +Z = up.
@@ -268,17 +262,10 @@ namespace OSF::Locomotion::Animation
 		return a_in.hasRelaxedReadyAlert && (a_in.relaxedReadyAlert == 0);
 	}
 
-	// Decides whether stationary weapon-drawn combat locomotion should suppress Stand_Turn and
-	// decay OffsetRootBone to 0 deg ("no body twist" mode):
-	//   - Free-orbit / vanity camera (`a_isFreeOrbiting`): ALWAYS suppress (camera detached from actor).
-	//   - Raised weapon (`!a_isWeaponLowered`: Ready / Alert / ADS, or holstered strafe): NEVER suppress.
-	//   - Lowered weapon (`a_isWeaponLowered`: Relaxed / GunDown, not ADS) in normal 3P camera:
-	//       Starfield keeps the upper body square with capsule heading until |cam - heading| crosses
-	//       ~25 deg, at which point Starfield's native Turn-In-Place rotates capsule heading to face
-	//       cameraYaw (starting with a ~15-20 deg counter-windup, then turning to match cameraYaw).
-	//       Suppressing twist ONLY while capsule heading remains stationary preserves 0-deg twist when
-	//       looking behind a stationary lowered character, while opening with 0-frame latency the instant
-	//       Starfield rotates the capsule so Stand_Turn + OffsetRootBone step cleanly instead of gliding!
+	// Suppress stationary turns during free orbit. With a lowered weapon, wait
+	// for the capsule to turn. Starfield can hold heading until the camera is
+	// about 25 degrees off axis, then wind up in the opposite direction.
+	// A raised weapon or holstered strafe uses the normal turn rules.
 	class CombatStationaryTurnGate
 	{
 	public:
@@ -477,7 +464,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Smooth downward angular limit contraction + C1 SoftClampKnee:
-			// prevents a 32-deg single-frame snap when exiting wide-limit kAccumulate (77 deg) into kInterpolate (45 deg)!
+			// prevents a 32-deg single-frame snap when exiting wide-limit kAccumulate (77 deg) into kInterpolate (45 deg).
 			const float targetLimit = (a_mode == OffsetRootMode::kAccumulate && a_allowWideLimit)
 				? a_cfg.maxOffsetTurnRad
 				: a_cfg.maxOffsetNormalRad;
@@ -509,7 +496,7 @@ namespace OSF::Locomotion::Animation
 		// Starfield's native combat Turn-In-Place graph counter-rotates player->data.angle.z by 23-31 deg
 		// in the WRONG direction as a wind-up right when |cam - heading| crosses ~30 deg, then catches up
 		// at a different angular speed than GASP's Stand_Turn clip.
-		// Absorbing dCapsuleCw without decaying toward the erratic capsule keeps planted feet 100% locked
+		// Absorbing dCapsuleCw without decaying toward the erratic capsule keeps planted feet planted
 		// in world space during Idle & Foot-2 replant, integrates GASP's exact authored rootYawRate during
 		// Foot-1 rotation, and hard-clamps |camYaw - visualWorldHeading| <= a_maxWaistTwistRad so spine
 		// double-twist is mathematically impossible even on instant 180-deg mouse whips.
@@ -571,7 +558,7 @@ namespace OSF::Locomotion::Animation
 
 			// Hard safety clamp on COM twist |upperRefYaw - visualWorldHeading| <= a_maxWaistTwistRad,
 			// plus a hard capsule-relative envelope (<= 52 deg) so unholstering from 120-180 deg
-			// off-camera can NEVER spin legs backwards or stretch torso skinning!
+			// off-camera can NEVER spin legs backwards or stretch torso skinning.
 			// When weapon is lowered (a_useHeadingTwistRef), Starfield's chest tracks capsule heading
 			// rather than cameraYaw, so clamp relative to curHeading instead of pulling toward camYaw.
 			const float visHeading = warp_detail::Wrap2Pi(curHeading + _visualYawOffsetCw);
@@ -589,8 +576,8 @@ namespace OSF::Locomotion::Animation
 		// Pelvis-aware waist-twist clamp (call AFTER sampling displayedPose and BEFORE ApplyToPose):
 		// GASP Stand_Turn_135/180 clips bake up to -48..-69 deg of C_Hips trail behind COM while
 		// Foot 2 swings around. Clamping the ACTUAL world pelvis heading (heading + offset + clipHipsYawCw)
-		// to within +-a_maxPelvisTwistRad (~48 deg -> <= 12 deg per vertebra across 4-bone spine!)
-		// of camYaw AND within +-52 deg of capsule heading eliminates spacesuit/torso stretching!
+		// to within +-a_maxPelvisTwistRad (~48 deg -> <= 12 deg per vertebra across 4-bone spine)
+		// of camYaw AND within +-52 deg of capsule heading eliminates spacesuit/torso stretching.
 		float ClampCombatPelvisTwist(
 			float a_capsuleHeadingRad,
 			float a_camYawRad,
@@ -606,7 +593,7 @@ namespace OSF::Locomotion::Animation
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + excess);
 			}
 			// Hard capsule-relative pelvis guard: never let real pelvis spin > 52 deg (0.91 rad) away
-			// from Starfield's capsule/upper-body heading even if camera lags 120-180 deg off-axis!
+			// from Starfield's capsule/upper-body heading even if camera lags 120-180 deg off-axis.
 			const float maxCapTwist = std::max(maxTwist, kMaxCombatComFromCapRad);
 			const float capRelPelvisCw = warp_detail::WrapPi(_visualYawOffsetCw + a_clipHipsYawCw);
 			if (std::abs(capRelPelvisCw) > maxCapTwist) {
@@ -813,7 +800,7 @@ namespace OSF::Locomotion::Animation
 			float fullSpeedMps = 1.60f;         // full warp alpha above this speed
 			float maxWarpRad = 0.44f;           // ~25 deg max subtle lower-body orientation warp (no sideways twist)
 			float spineCounterFraction = 0.80f; // counter-rotate spine by 80% so chest/head stay facing target
-			float interpHalfLifeSec = 0.085f;   // silky-smooth lower-body warp tracking without stepiness
+			float interpHalfLifeSec = 0.085f;   // lower-body warp smoothing
 		};
 
 		void Reset() noexcept
@@ -893,7 +880,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Snapshot pre-warp actor-space world rotations along COM -> C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest.
-			// CRITICAL (Starfield skeleton_female.rig): C_Spine's parent is COM, NOT C_Hips!
+			// CRITICAL (Starfield skeleton_female.rig): C_Spine's parent is COM, NOT C_Hips.
 			// C_Hips is a sibling branch under COM with a 180-deg flipped bind pose pointing downward (-Z).
 			float comW[4];
 			for (int k = 0; k < 4; ++k) comW[k] = a_ioCom.rot[k];
@@ -931,7 +918,7 @@ namespace OSF::Locomotion::Animation
 			for (int k = 0; k < 4; ++k) a_ioCom.rot[k] = newComW[k];
 
 			// 2. Counter-rotate spine chain evenly in actor-space +Z so upper torso & head stay facing forward.
-			//    Step residual yaw incrementally via complex multiply (1 sin/cos for the entire chain instead of 4!).
+			//    Step residual yaw incrementally via complex multiply (1 sin/cos for the entire chain instead of 4).
 			if (a_spineCount <= 0) {
 				return;
 			}
@@ -1011,7 +998,7 @@ namespace OSF::Locomotion::Animation
 	// binary pose libraries (.mmlp v1, generated by tools/retarget_gasp/build_holstered_set.py).
 	// Applies exact UE 5.8 AAT_RotationOffsetMeshSpace rotation deltas across the 16 Starfield upper-body
 	// bones rooted under COM (C_Waist, C_Spine..C_Head, L/R_Clavicle..Wrist), leaving lower-body
-	// Foot-Lock IK & Terrain IK 100% untouched!
+	// Foot-Lock IK & Terrain IK unchanged.
 	class AdditiveLeanLibrary
 	{
 	public:
@@ -1212,7 +1199,7 @@ namespace OSF::Locomotion::Animation
 		//   a_leanY          : [-1, +1] (+1 = full Forward accel lean, -1 = full Backward brake lean)
 		//   a_gaitAlpha      : [ 0,  1] (0 = M_Relaxed_Walk_Pose_Lean_*, 1 = M_Relaxed_Run_Pose_Lean_*)
 		//   a_headLeanWeight : [ 0,  1] separates head lean (C_Neck..C_Head) from body lean so active
-		//                      AimOffset never double-rotates the head (exact UE 5.8 ABP behavior!).
+		//                      AimOffset never double-rotates the head (exact UE 5.8 ABP behavior).
 		void ApplyToPose(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			int                                       a_comOzzIndex,
@@ -1275,7 +1262,7 @@ namespace OSF::Locomotion::Animation
 	// M_Neutral_AO_{Stand,Crouch}_X{-135..+135}_Y{-90..+90} binary AimOffset grids (.mmao v1,
 	// generated by tools/retarget_gasp/build_holstered_set.py).
 	// Applies exact UE 5.8 AAT_RotationOffsetMeshSpace upper-body look deltas across spine,
-	// clavicles, arms, neck, and head while leaving lower-body Foot-Lock IK 100% untouched!
+	// clavicles, arms, neck, and head while leaving lower-body Foot-Lock IK unchanged.
 	class AdditiveAimOffsetLibrary
 	{
 	public:
@@ -1835,7 +1822,7 @@ namespace OSF::Locomotion::Animation
 
 	// UE 5.8 GASP-style Additive Banking/Acceleration Leans (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head)
 	// and smooth Head/Chest Look-Ahead (AimOffset equivalent). Operates strictly in actor-space
-	// above C_Hips so lower-body Foot-Lock IK & Stride Warping are completely unaffected!
+	// above C_Hips so lower-body Foot-Lock IK & Stride Warping are completely unaffected.
 	class AdditiveLeanAndLookController
 	{
 	public:
@@ -1850,7 +1837,7 @@ namespace OSF::Locomotion::Animation
 			float maxLookPitchUpRad = 0.72f;     // ~41 deg upward camera pitch (looking up at ships/buildings)
 			float maxLookPitchDownRad = 0.58f;   // ~33 deg downward camera pitch (looking down at loot/consoles)
 			float lookPitchGain = 0.85f;         // camera pitch tracking gain before smooth soft-clamp
-			float leanHalfLifeSec = 0.095f;      // silky spring inertia on banking & pitch
+			float leanHalfLifeSec = 0.095f;      // bank and pitch smoothing
 			float lookHalfLifeSec = 0.090f;      // responsive yet natural head gaze anticipation
 			float headLeadHalfLifeScale = 0.50f; // fast C_Neck..C_Head spring (~45ms Resp / ~60ms Smooth)
 			float torsoLagHalfLifeScale = 1.25f; // slower C_Spine..C_Chest spring (~112ms Resp / ~150ms Smooth -> ~80-105ms lead)
@@ -1908,16 +1895,10 @@ namespace OSF::Locomotion::Animation
 			_hasPrev = false;
 		}
 
-		// Updates and applies actor-space banking roll (+Y), accel/brake + camera look pitch (+X),
-		// and look-ahead yaw (+Z) across upper body.
-		//   - When a_leanLib is loaded and bound, uses real UE 5.8 M_Relaxed_{Walk,Run}_Pose_Lean_*
-		//     mesh-space additive poses for organic banking/shoulders/arms/head-stabilization.
-		//   - When a_aimOffsetLib is loaded and bound, uses real UE 5.8 2D M_Neutral_AO_{Stand,Crouch}
-		//     mesh-space additive poses (over-the-shoulder clavicle/chest/neck/head look up to +-115 deg
-		//     with smooth C1 behind-the-back wrap-back when inspecting the character's front!).
-		//   a_camPitchRad     : live camera vertical pitch in radians (+ = looking up, - = looking down)
-		//   a_leanWeight      : [0..1] per-frame UE 5.8 mask from (1 - disable_additiveleans) / turn damping
-		//   a_aimOffsetWeight : [0..1] overall AimOffset scale (0 when external head/neck lease owns gaze)
+		// Apply the mesh-space lean and aim libraries to the upper body.
+		// Camera pitch is positive looking up. Both weights range from 0 to 1.
+		// The lean mask accounts for turn damping and disable_additiveleans.
+		// An external head lease sets the aim weight to zero.
 		void UpdateAndApply(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const UpperBodyChainIndices&              a_chain,
@@ -2058,7 +2039,7 @@ namespace OSF::Locomotion::Animation
 
 			// 5. Real UE 5.8 2D AimOffset coordinates (Stand/Crouch 7x3 grid, +-115 deg over-the-shoulder
 			//    look with smooth C1 behind-the-back wrap-back between 115..152 deg so orbiting in front
-			//    of the character glides naturally back to center with zero owl-neck snap!).
+			//    of the character glides naturally back to center with zero owl-neck snap).
 			constexpr float kRadToDeg = 180.0f / warp_detail::kPi;
 			constexpr float kDegToRad = warp_detail::kPi / 180.0f;
 			const float aoMask = (a_cfg.maxLookYawRad <= 1e-4f && a_cfg.lookPitchGain <= 1e-4f)
@@ -2140,7 +2121,7 @@ namespace OSF::Locomotion::Animation
 
 			// UE 5.8 FFloatSpringState: 2nd-order critically-damped springs for upper-body banking,
 			// acceleration pitch, and cascaded Head->Chest 2D AimOffset gaze (C_Neck..C_Head leads
-			// C_Spine..C_Chest by ~80-100 ms with zero velocity kink or overshoot!).
+			// C_Spine..C_Chest by ~80-100 ms with zero velocity kink or overshoot).
 			const float leanHl = std::max(0.02f, a_cfg.leanHalfLifeSec);
 			const float lookHl = std::max(0.02f, a_cfg.lookHalfLifeSec);
 			const float aoHl = (wrapFade < 0.99f) ? std::max(lookHl, 0.115f) : lookHl;
@@ -2148,7 +2129,7 @@ namespace OSF::Locomotion::Animation
 			const float torsoAoHl = std::clamp(aoHl * a_cfg.torsoLagHalfLifeScale, headAoHl + 0.045f, 0.240f);
 			if (dt > 1e-5f) {
 				// Precompute critically-damped spring exponentials only for the active path
-				// (mocap production path uses only 3 exp calls instead of 5-8!).
+				// (mocap production path uses only 3 exp calls instead of 5-8).
 				const auto cLean = Math::CritDampCoeffs::Make(leanHl, dt);
 				const auto cTorsoAo = Math::CritDampCoeffs::Make(torsoAoHl, dt);
 				const auto cHeadAo = Math::CritDampCoeffs::Make(headAoHl, dt);
@@ -2211,7 +2192,7 @@ namespace OSF::Locomotion::Animation
 				? 0.0f
 				: (_lookPitch + std::clamp(_headLookPitch - _lookPitch, -maxLeadPitchDeg * kDegToRad, maxLeadPitchDeg * kDegToRad));
 
-			// UE 5.8 ABP: separate head lean from AimOffset so active yaw/pitch look-ahead never double-rotates C_Head!
+			// UE 5.8 ABP: separate head lean from AimOffset so active yaw/pitch look-ahead never double-rotates C_Head.
 			const float activeYawRad = useMocapAimOffset
 				? (std::max(std::abs(_aoYawDeg), std::abs(appliedAoHeadYawDeg)) * kDegToRad * _aoWeight)
 				: std::max(std::abs(_lookYawCw), std::abs(appliedHeadLookYawCw));
@@ -2256,8 +2237,8 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Snapshot pre-lean actor-space world rotations along COM -> Spine[0..3] -> Head[0..2].
-			// CRITICAL (Starfield skeleton_female.rig): C_Spine's direct parent is COM, NOT C_Hips!
-			// Multiplying C_Hips (which is rotated 90/180 deg downward for legs) would swap +Z yaw into X pitch!
+			// CRITICAL (Starfield skeleton_female.rig): C_Spine's direct parent is COM, NOT C_Hips.
+			// Multiplying C_Hips (which is rotated 90/180 deg downward for legs) would swap +Z yaw into X pitch.
 			float comW[4];
 			for (int k = 0; k < 4; ++k) comW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
 
@@ -2419,7 +2400,7 @@ namespace OSF::Locomotion::Animation
 	//   2. Applies narrow-arm spacesuit clearance (+2.4 deg tapering out cleanly by 17 deg) and subtle
 	//      pauldron clavicle lift (+0.5 deg) so bulky spacesuits clear the torso without winging wide arms out.
 	//   3. Supports signed user ArmCarriageDeg (-6..+6 deg) with an outfit-aware anti-clipping floor.
-	// Elbow/forearm/wrist/finger local rotations remain 100% verbatim (0.0 deg elbow varus).
+	// Elbow/forearm/wrist/finger local rotations remain unchanged (0.0 deg elbow varus).
 	class ArmClearanceController
 	{
 	public:
@@ -2640,7 +2621,7 @@ namespace OSF::Locomotion::Animation
 				}
 
 				// Convert final upper-arm world rotation back into newClavW-local frame.
-				// Forearm, wrist, and finger local rotations stay 100% verbatim!
+				// Forearm, wrist, and finger local rotations stay unchanged.
 				const float invNewClav[4]{ -newClavW[0], -newClavW[1], -newClavW[2], newClavW[3] };
 				Matching::detail::QuatMul(invNewClav, newBiW, a_ioPose[static_cast<std::size_t>(a_biIdx)].rot);
 			};

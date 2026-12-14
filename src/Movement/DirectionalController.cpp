@@ -51,19 +51,15 @@ namespace OSF::Locomotion::Movement
 {
 	namespace
 	{
-		// Verified 1.16.244.0 IDs & offsets (static-proven via versionlib-1-16-244-0.bin + exe_query).
+		// Verified on 1.16.244.0 with versionlib and exe_query.
+		// Actor::IsUsingScreenSpaceMovement (0x141926970) checks the furniture
+		// camera (0x141e8f590, cameraStates[21]), weapon states 2..5, combat,
+		// aim and bUseScreenSpaceMovement:Controls (ID 923352 at 0x145f44850 + 0x08).
 		//
-		// Starfield 1.16.244.0 contains a complete native 360-degree camera-relative orient-to-movement
-		// subsystem gated by Actor::IsUsingScreenSpaceMovement (0x141926970), which checks:
-		//   - not furniture camera (0x141e8f590 checks cameraStates[21] kFurniture; does NOT check kFirstPerson!)
-		//   - weapon holstered (weaponState not in {2..5}) and not in combat/aim
-		//   - bUseScreenSpaceMovement:Controls Setting bool at AddressLib ID 923352 (0x145f44850) + 0x08.
-		// Because Actor::IsUsingScreenSpaceMovement does NOT check kFirstPerson and ThirdPersonState::Update
-		// stops ticking the moment PlayerCamera leaves kThirdPerson, OSF Locomotion MUST:
-		//   1. Never enable bUseScreenSpaceMovement:Controls at boot or while outside kThirdPerson
-		//   2. Immediately disarm all 360/SmoothMover state & clear bUseScreenSpaceMovement:Controls in
-		//      ThirdPersonState::End (vtable slot 11), SyncMenuAndCameraState, and OnWorldReset
-		//   3. Guard every movement/look/graph-var hook live on PlayerCamera::currentState == kThirdPerson.
+		// The native check misses first person. ThirdPersonState::Update stops
+		// on camera exit, so check currentState in each hook. Leave the setting
+		// off at startup and outside third person. Clear it and reset movement
+		// in ThirdPersonState::End (slot 11), SyncMenuAndCameraState and OnWorldReset.
 		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };  // RVA 0x5f44850
 		constexpr std::ptrdiff_t kSettingValueOffset = 0x08;
 		constexpr std::ptrdiff_t kSettingNamePtrOffset = 0x18;
@@ -118,7 +114,7 @@ namespace OSF::Locomotion::Movement
 		// PlayerCharacter::UpdateGraphVariables (RVA 0x1a3ce80, ID 102724) + 0x253 -> 0x141a3d0d3:
 		// Direct CALL5 to ShouldTurnWithCamera (0x141a338b0). Feeds the result into SetGraphVariableBool
 		// (0x141a3d668); when true, Havok's locomotion graph rotates extracted root motion (anim dPos)
-		// by camYaw - head so WASD moves along camYaw instead of character heading!
+		// by camYaw - head so WASD moves along camYaw instead of character heading.
 		constexpr REL::ID        kGraphVarsUpdateId{ 102724 };       // RVA 0x1a3ce80
 		constexpr std::ptrdiff_t kGraphVarsShouldTurnCallOff = 0x253;// 0x141a3d0d3
 		// SetGraphVariableFloat (RVA 0xf0a450, ID 73225):
@@ -143,7 +139,7 @@ namespace OSF::Locomotion::Movement
 		// During Starfield's ~1.0s post-touchdown JumpLand graph state, ApplyMovement takes its motion-driven
 		// branch (0x1412b09a5) which bypasses MovementPostUpdateArbiter::SetDelta and commits vanilla 5.0 m/s
 		// straight-ahead delta directly into CommitMovementDelta. Hooking this CALL5 closes that ~1.0s blind
-		// spot so SmoothMover owns horizontal velocity seamlessly from frame 0 of landing (leaving airborne,
+		// spot so SmoothMover controls horizontal velocity on touchdown (leaving airborne,
 		// boostpack, mantle, and vertical a_dPos[2] untouched).
 		constexpr REL::ID        kApplyMovementId{ 82091 };          // RVA 0x12b0170
 		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (6-byte virtual call [rax+0xbf0])
@@ -156,7 +152,7 @@ namespace OSF::Locomotion::Movement
 		//       + 0xB2E -> 0x14191374e: secondary CALL5 to bhkCharacterController::Move
 		//     CommitMovementDelta (0x1412afaf0) dispatches human actors (no ECS body at 0x1412afc5a)
 		//     via PlayerCharacter::vtable[+0x6A0] (0x1418eae50) -> 0x141912c20, which zeroes
-		//     moveInput+0x2A at 0x141913181 before calling bhkCharacterController::Move!
+		//     moveInput+0x2A at 0x141913181 before calling bhkCharacterController::Move.
 		//   - CommitMovementDeltaHelper (ID 57401, RVA 0x0938cb0) + 0x9DA -> 0x14093968a:
 		//     ECS-body CALL5 to bhkCharacterController::Move (also clears moveInput+0x2A at 0x140939661).
 		//     When moveInput+0x2A = 1 AND bhkCharacterController+0x4B4 = 1 during an active
@@ -169,7 +165,7 @@ namespace OSF::Locomotion::Movement
 		//     Suppressed strictly while an external full-body traversal lease or MovementDrive owns
 		//     the player (plus a brief 250ms post-traversal grace window) so Starfield's native mantle
 		//     cannot hijack custom parkour climbs/catches mid-maneuver.
-		constexpr REL::ID        kActorCharMoveId{ 1016717 };        // RVA 0x1912c20 (human/player path!)
+		constexpr REL::ID        kActorCharMoveId{ 1016717 };        // RVA 0x1912c20 (human/player path)
 		constexpr std::ptrdiff_t kActorCharMovePrimaryCallOff = 0x79D;   // 0x1419133bd (E8 CE A5 A9 00)
 		constexpr std::ptrdiff_t kActorCharMoveSecondaryCallOff = 0xB2E; // 0x14191374e (E8 3D A2 A9 00)
 		constexpr REL::ID        kCommitMoveHelperId{ 57401 };       // RVA 0x0938cb0 (ECS path)
@@ -199,7 +195,7 @@ namespace OSF::Locomotion::Movement
 		//          continuously instead of fighting Havok gravity at 72 Hz.
 		//        + 0x49D -> 0x1419543fd: Sole direct CALL5 to PlayerCharacter::TryStartMantle (ID 102663, RVA 0x1a2ed80).
 		//   2. InAir::update (ID 126402, RVA 0x23f1690) + 0x14B -> 0x1423f17db: CALL5 to GetCharState (ID 35615, RVA 0x02b5f30)
-		//      immediately after `0x1423f17c7: mov byte ptr [rdi+0x4b4], 0` and before calling OnGround::update!
+		//      immediately after `0x1423f17c7: mov byte ptr [rdi+0x4b4], 0` and before calling OnGround::update.
 		//      Restoring ctrl+0x4B4 = 1 here prevents stray ledge touches from snapping the capsule to ground mid-climb.
 		//   3. PlayerControls::JumpHandler (ID 82233 + 0x81), JetpackSM::JetpackState<Active> (ID 96532 + 0x113), and
 		//      JetpackEffect (ID 96558 + 0x14C): exact vanilla IsMantling CALL5 guards suppressing jump/boostpack conflicts.
@@ -247,7 +243,7 @@ namespace OSF::Locomotion::Movement
 		// Verified 1.16.244.0 Actor::IsUsingScreenSpaceMovement (AddressLib ID 100943, RVA 0x1926970):
 		// Vanilla rejects weaponState in {2..5}. Returning true ONLY for the player while Lowered-Weapon
 		// Free-360° is active in kThirdPerson lets all 15 engine screen-space paths (ThirdPersonState
-		// free-orbit, FilterMovementData, SmoothScreenSpaceTurn) operate seamlessly with a lowered weapon.
+		// free-orbit, FilterMovementData, SmoothScreenSpaceTurn) work with a lowered weapon.
 		// First 6 bytes are non-RIP-relative (`push rbx; sub rsp, 0x20`); if another plugin already
 		// installed a JMP5/JMP6/JMP14 detour at entry, we chain directly onto its target.
 		constexpr REL::ID     kIsUsingScreenSpaceMovementId{ 100943 };
@@ -1223,21 +1219,16 @@ namespace OSF::Locomotion::Movement
 				} else if (!activeNow && g_was360ActiveIn3P) {
 					// Leaving Holstered or Weapon-Lowered 360 mode while staying in 3P (e.g. drawing weapon
 					// or aiming/firing from a lowered weapon): clear our forced freeRotEnabled so Starfield
-					// immediately restores native combat aim lock at the exact current camera world yaw!
+					// immediately restores native combat aim lock at the exact current camera world yaw.
 					DisarmScreenSpaceFreeRotation(tpFreeRot);
 					tpFreeRotModified = true;
 					g_math.Reset();
 				}
 
-				// When transitioning into 360 mode (returning from 1st person, load, F6 ON, sheathing a
-				// weapon, lowering a weapon into Relaxed/GunDown, or returning from kPCTransition), seed
-				// freeRotX with the current world camera yaw AND set isScreenSpaceFreeRot (+0x28F) = 1
-				// alongside freeRotEnabled/prevFreeRotEnabled = 1:
-				//   - prevFreeRotEnabled = 1 prevents ThirdPersonState::Update (0x141e95818) from subtracting
-				//     actorHeading and popping the camera.
-				//   - isScreenSpaceFreeRot (+0x28F) = 1 prevents ThirdPersonState::SetFreeRotationMode (0x141e9a40c)
-				//     on the next frame from treating world-yaw freeRotX as a relative offset and executing
-				//     player->SetHeading(heading + freeRotX), which doubled heading (~180-deg turnaround when facing South).
+				// Seed freeRotX with world yaw when entering 360 movement. Set both
+				// freeRotEnabled and prevFreeRotEnabled so Update (0x141e95818) skips
+				// heading subtraction. Set isScreenSpaceFreeRot (+0x28F) in the same
+				// update or SetFreeRotationMode (0x141e9a40c) adds the heading twice.
 				if (activeNow && (!g_was360ActiveIn3P || !tpFreeRot.freeRotEnabled || !tpFreeRot.isScreenSpaceFreeRot)) {
 					ArmScreenSpaceFreeRotation(tpFreeRot);
 					tpFreeRotModified = true;
@@ -1394,10 +1385,8 @@ namespace OSF::Locomotion::Movement
 				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 				auto* player = RE::PlayerCharacter::GetSingleton();
-				// Never yield SmoothMover on single-frame stair/curb a_dPos[2] bumps — rely on
-				// g_smoothMoverAllowed / g_combatSmoothAllowed + g_nativeMovementOverride (which carry
-				// native iSyncJumpState, bIsMantling, boostpack, Zero-G, combat slide, and sustained
-				// falling) plus direct jump/activate keys and 0-frame external movement yields!
+				// A one-frame Z change can be a stair or curb. Use the native state,
+				// sustained falls, direct input and external control flags to decide when to yield.
 				const bool specialInput = input.jumpHeld ||
 				                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 				                          IsExternalMovementYielded();
@@ -1411,10 +1400,8 @@ namespace OSF::Locomotion::Movement
 						g_smoothValid.load(std::memory_order_relaxed);
 
 					if (useSmooth) {
-						// UE 5.8 SmoothMover: write unified C1 2D world velocity straight into actor-local
-						// horizontal a_dPos[0..1] (0 ms startup lag, smooth 90-deg curves / box cuts,
-						// straight-line 180-deg braking through 0 m/s, exact 1:1 stop braking; vertical
-						// a_dPos[2] and combat a_dRot untouched!).
+						// Write horizontal movement in actor space. Preserve the game's vertical
+						// delta and its rotation during combat.
 						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
 						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
 						SmoothMover::WorldDeltaToActorLocal(
@@ -1443,7 +1430,7 @@ namespace OSF::Locomotion::Movement
 		void Hook_CommitMovementDelta(
 			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, float* a_dRot, void* a_unk6)
 		{
-			// Ultra-fast non-player pass-through: never touch profiler/trace ring on 500k+ NPC physics ticks!
+			// Ultra-fast non-player pass-through: never touch profiler/trace ring on 500k+ NPC physics ticks.
 			if (!t_inPlayerApplyMove || !a_dPos || !a_dRot) {
 				(*HookSlots().commitMoveDeltaCall)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
 				return;
@@ -1567,10 +1554,8 @@ namespace OSF::Locomotion::Movement
 			       ((extDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
 		}
 
-		// True across the ENTIRE external traversal lifetime (including post-OverrideZ deck stand-up
-		// and landing recovery while an external plugin still owns MovementDrive or full-body pose).
-		// Used by JumpHandler and Jetpack IsMantling guards so releasing OverrideZ on top of a ledge
-		// cannot unblock a mid-climb native Starfield jump impulse (+7.75 m/s hop on deck!).
+		// Keep jump and boost guards active through the entire traversal lease.
+		// OverrideZ can end while the player is still pulling up onto a ledge.
 		bool IsExternalTraversalOwned() noexcept
 		{
 			if (g_osfMovementLocked.load(std::memory_order_relaxed)) {
@@ -1609,12 +1594,9 @@ namespace OSF::Locomotion::Movement
 					g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 				}
 
-				// Prevent Havok's OnGround floor-glue (< 4.0 m/s), automatic +35cm stair step-up,
-				// -45cm down-snap, hurdle-top OnGround chatter (0/1/0/1 when velZ crosses ~0),
-				// OnGround swallowing negative BackFloor landing velocities (-1..-9 m/s), and
-				// InAir::update (0x1423f17c7) clearing +0x4B4 on wall seams!
-				// Keep kCharStateOnGround ONLY during initial flat grounded approach before takeoff;
-				// once the maneuver leaves the ground, stay in kCharStateInAir until overrideZ releases!
+				// Stay airborne from takeoff until OverrideZ ends. OnGround can step up
+				// 35 cm or snap down 45 cm at an edge, and InAir::update (0x1423f17c7)
+				// can clear +0x4B4 on a wall seam.
 				const auto curState = *reinterpret_cast<const std::uint32_t*>(ctrlBytes + kCharCtrlStateOffset);
 				bool leftGround = g_extDriveLeftGround.load(std::memory_order_relaxed);
 				if (!leftGround && ((curState == kCharStateInAir) || (std::abs(extDrive.velWorld[2]) > 0.05f))) {
@@ -1748,7 +1730,7 @@ namespace OSF::Locomotion::Movement
 				}
 				if (playerCtrl && static_cast<void*>(ctrlBytes) == playerCtrl) {
 					// Counteract InAir::update @ 0x1423f17c7 (`mov byte ptr [rdi+0x4b4], 0`) immediately
-					// before OnGround::update executes so stray ledge brushes never snap the capsule!
+					// before OnGround::update executes so stray ledge brushes never snap the capsule.
 					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
 				}
 			}
@@ -1896,7 +1878,7 @@ namespace OSF::Locomotion::Movement
 
 			// Read Starfield's exact native ActorState::IsSprinting() flag (actor+0xF8 bit 8, statically proven
 			// on 1.16.244.0 via Actor.IsSprinting @ 0x141fd1430 -> ActorState::IsSprinting @ 0x1419acaa0).
-			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips!
+			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips.
 			const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(
 				reinterpret_cast<const std::byte*>(player) + kActorState1Offset);
 			const auto rawWeaponNow = *reinterpret_cast<const std::uint32_t*>(
@@ -2025,7 +2007,7 @@ namespace OSF::Locomotion::Movement
 					if (holsteredActive && powerTargetAim) {
 						// Aimed Starborn Power (CastTargetStart -> SpellFireLeftHand + follow-through)
 						// during holstered 360-deg play: keep SmoothMover velocity fluid in 8-way camera
-						// strafe while smoothly turning the player toward the crosshair before firing!
+						// strafe while smoothly turning the player toward the crosshair before firing.
 						smoothOut = g_smoothMover.StepStrafe(
 							input.moveX,
 							input.moveY,
@@ -2190,7 +2172,7 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 		if (!VerifyScreenSpaceSetting()) {
-			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — refusing Phase 3 activation",
+			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — directional movement disabled",
 				kScreenSpaceSettingId.id(), kExpectedSettingName);
 			return false;
 		}
@@ -2341,7 +2323,7 @@ namespace OSF::Locomotion::Movement
 			!hooks.jetpackActiveMantleGuard->Enable() ||
 			!hooks.jetpackEffectMantleGuard->Enable()) {
 			resetAllHooks();
-			REX::ERROR("[Directional] Failed to enable Phase 3 hooks (rolled back)");
+			REX::ERROR("[Directional] Failed to enable movement hooks (rolled back)");
 			return false;
 		}
 
@@ -2618,11 +2600,9 @@ namespace OSF::Locomotion::Movement
 			return;
 		}
 
-		// Zero-frame pre-camera snap-out for Weapon-Lowered Free-360°:
-		// UI::PerformInputProcessing runs BEFORE PlayerCamera::Update (SetFreeRotationMode / UpdateRotation).
-		// Checking combat inputs/events & lowered posture here guarantees that clicking Aim/Fire/Melee/Throw
-		// disarms screen-space free-orbit BEFORE SetFreeRotationMode runs on the very same frame (0-frame lag,
-		// exact camera world yaw preserved with zero camera spin!).
+		// UI::PerformInputProcessing runs before PlayerCamera::Update. Release
+		// free orbit on combat input here so SetFreeRotationMode sees the
+		// correct camera state in the same update.
 		if (!g_loweredWeapon360Active.load(std::memory_order_relaxed) ||
 		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 			return;

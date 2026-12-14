@@ -2,7 +2,7 @@
 
 // Optional runtime integration with OSF Settings (OSFSettings.dll).
 // Zero hard dependency: when OSF Settings is not installed, OSF Locomotion uses
-// `SFSE/Plugins/OSF Locomotion.ini` and built-in defaults seamlessly.
+// `SFSE/Plugins/OSF Locomotion.ini` and built-in defaults.
 
 namespace OSF::Locomotion::Config::SettingsBridge
 {

@@ -204,7 +204,7 @@ namespace OSF::Locomotion::Input
 				g_prevMenuOwned = true;
 			} else {
 				if (g_prevMenuOwned) {
-					// Resuming from Pause/Controls/Favorites: re-read ControlMap so any remaps take effect immediately!
+					// Refresh bindings after a menu may have changed them.
 					SyncBindingsFromControlMap();
 					g_prevMenuOwned = false;
 				}

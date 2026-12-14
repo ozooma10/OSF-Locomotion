@@ -19,7 +19,7 @@ namespace OSF::Locomotion::Animation
 {
 	enum class BlendCurve : std::uint8_t
 	{
-		kQuintic = 0,     // Default C2 quintic smoothstep (silky grounded locomotion)
+		kQuintic = 0,     // Default C2 quintic smoothstep
 		kResponsive = 1,  // C1 cubic smoothstep 3u^2 - 2u^3 (crisp zero-whip ballistic takeoff/landing)
 	};
 

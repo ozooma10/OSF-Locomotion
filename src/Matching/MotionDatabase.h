@@ -739,7 +739,7 @@ namespace OSF::Locomotion::Matching
 				if (e.isStandTurn && e.frameCount >= 4u) {
 					// Scan the ENTIRE clip for both root rotation AND both foot-lift steps
 					// (GASP Stand_Turn finishes rootYawRate around f=9..15 on Foot 1, pauses briefly
-					// in double-contact, then lifts Foot 2 around f=15..28 to square up the stance!).
+					// in double-contact, then lifts Foot 2 around f=15..28 to square up the stance).
 					std::uint32_t lastActive = 0u;
 					for (std::uint32_t f = 0u; f < e.frameCount; ++f) {
 						const auto& fr = frames[e.startFrameIndex + f];
@@ -756,7 +756,7 @@ namespace OSF::Locomotion::Matching
 					// Find peak root travel speed, then:
 					//   1) microStepZeroSpeedFrame: first frame after peak where root travel finishes (< 0.35 m/s)
 					//   2) microStepSettleFrame: FIRST solid double-foot plant after root hits < 0.12 m/s
-					//      (avoids committing through late 0.4-1.0s stationary combat-stance rear-foot shuffles!).
+					//      (avoids committing through late 0.4-1.0s stationary combat-stance rear-foot shuffles).
 					std::uint32_t peakF = 0u;
 					float peakSpd = -1.0f;
 					for (std::uint32_t f = 0u; f < e.frameCount; ++f) {
@@ -837,7 +837,7 @@ namespace OSF::Locomotion::Matching
 						// first the trailing foot plants next to the forward braking foot, then the
 						// braking foot lifts cleanly and steps back into exact Stand_Idle_Loop stance.
 						// Wait until AFTER the final post-zero foot lift finishes planting & coming to
-						// horizontal rest so Stop -> Idle never cuts mid-stance 14..25 cm off Idle!
+						// horizontal rest so Stop -> Idle never cuts mid-stance 14..25 cm off Idle.
 						const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
 						std::uint32_t lastLiftF = zeroF;
 						bool sawPostZeroLift = false;
