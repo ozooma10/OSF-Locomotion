@@ -785,7 +785,7 @@ namespace OSF::Locomotion::Movement
 	// Classifies an active OSF Animation playback for locomotion coexistence:
 	//   - Unanchored, unlocked 3P upper-body/arm overlays (e.g. Suit Protocol helmet animations)
 	//     leave blocksLocomotion=false so GASP locomotion + SmoothMover stay active underneath while
-	//     OSF Animation layers its masked bones on top in the chained BGSModelNode::Update hook.
+	//     OSF Animation layers its masked bones on top before native composition.
 	//   - Full-body, lowerBody, anchored, or input-locked scenes yield locomotion cleanly.
 	//   - Older OSF Animation builds without OSF_GetActorPlaybackFlagsV1 fall back conservatively to
 	//     yielding whenever legacy IsPlaying() is true.

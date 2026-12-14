@@ -1,6 +1,7 @@
 #include "Telemetry/TelemetryObserver.h"
 
 #include "API/CharacterBus.h"
+#include "API/ComposeConnection.h"
 #include "Animation/LocomotionDriver.h"
 #include "Animation/PoseWarping.h"
 #include "Audio/FootstepAudioBridge.h"
@@ -31,6 +32,8 @@
 
 namespace OSF::Locomotion::Telemetry
 {
+	ComposeConnection g_composeConnection;
+
 	namespace
 	{
 		using ModelNodeUpdate_t = std::uint64_t(RE::BGSModelNode*, void*, void*, void*);
@@ -546,9 +549,11 @@ namespace OSF::Locomotion::Telemetry
 			return root->bgsModelNode.get();
 		}
 
-		std::uint64_t Hook_ModelNodeUpdate(
-			RE::BGSModelNode* a_this, void* a_parentTransform, void* a_updateData, void* a_outputTransform)
+		std::uint64_t DriveModel(const Compose::Update& update)
 		{
+			auto* a_this = static_cast<RE::BGSModelNode*>(update.model);
+			auto* a_parentTransform = update.parent;
+			auto* a_updateData = update.data;
 			// Lock-free fast reject for ALL non-player skeletons game-wide (500-2000+ calls/frame across
 			// Starfield's parallel worker threads): check cached BGSModelNode* AND verified owner handle
 			// (+0x88, 0x14064e7c7) so mid-frame player 3D reallocations self-heal on frame 0 with zero
@@ -561,7 +566,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return update.compose(update.context, nullptr);
 			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
 			bool maybePlayer = (a_this == cachedModel);
@@ -587,7 +592,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return update.compose(update.context, nullptr);
 			}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -604,7 +609,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return update.compose(update.context, nullptr);
 			}
 #if OSF_LOCOMOTION_PROFILING
 			RuntimeProfiler::ScopedTimer playerHookScope(PerfStage::kHookModelNodePlayerTotal);
@@ -630,6 +635,19 @@ namespace OSF::Locomotion::Telemetry
 				hasEngineFrameStamp = true;
 			}
 
+			// The owner invokes stage 200 after Animation's blend, root pin and
+			// contact edits. This stack frame (including the exact blackboard for
+			// replay/paused updates) stays live through the synchronous call.
+			auto composePlayer = [&](const OSFLocomotionBlackboardV1& current,
+				void (*inspect)(void*) = nullptr, void* inspector = nullptr) {
+				auto dispatch = [&] {
+					bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, current,
+						static_cast<const float*>(a_parentTransform));
+				};
+				const Compose::FinalLayer layer{ player,
+					[](void* ctx) { (*static_cast<decltype(dispatch)*>(ctx))(); }, &dispatch, inspect, inspector };
+				return update.compose(update.context, &layer);
+			};
 			const auto nowNs = NowNs();
 			OSFLocomotionBlackboardV1 replay{};
 			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
@@ -650,8 +668,7 @@ namespace OSF::Locomotion::Telemetry
 					bus.PublishBlackboard(replay);
 				}
 				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, replay, root);
-				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, replay, root);
-				return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				return composePlayer(replay);
 			}
 
 			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
@@ -1037,11 +1054,10 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 
-			// Publish authoritative Character Bus blackboard and invoke deterministic pre-compose
-			// pose layers (PostLocomotion -> PreComposeFinal) right before Starfield composes rig->world.
+			// Stage 100 precedes scene stamping. Stage 200 is deferred to composePlayer.
+			OSFLocomotionBlackboardV1 bb{};
 			{
 				OSF_PERF_SCOPE(PerfStage::kComposeCharacterBus);
-				OSFLocomotionBlackboardV1 bb{};
 				populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
 				bb.capsuleVel[0] = mmStatus.smoothedVelX;
 				bb.capsuleVel[1] = mmStatus.smoothedVelY;
@@ -1076,7 +1092,6 @@ namespace OSF::Locomotion::Telemetry
 				    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
 					driver.CaptureExternalHandbackPose(a_this, nowSec, bb.simDtSec);
 				}
-				bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, bb, actorRootPtr);
 			}
 
 			State::InterOp::FlushQueuedHudNotices();
@@ -1089,14 +1104,14 @@ namespace OSF::Locomotion::Telemetry
 			std::uint64_t origResult = 0;
 			{
 				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-				origResult = (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				origResult = composePlayer(bb);
 			}
 			if (perfOn) {
 				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
 			}
 			return origResult;
 #else
-			return (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+			return composePlayer(bb);
 #endif
 #else
 			if (!recording) {
@@ -1104,7 +1119,7 @@ namespace OSF::Locomotion::Telemetry
 				std::uint64_t origResult = 0;
 				{
 					OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-					origResult = (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+					origResult = composePlayer(bb);
 				}
 				if (perfOn) {
 					RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
@@ -1128,21 +1143,26 @@ namespace OSF::Locomotion::Telemetry
 				hipsIdx = g_session.bones.cHips;
 			}
 
-			// Pre-compose FK check from rig->local (proves stamped rig->local matches post-compose rig->world).
-			if (preRoot && a_this->rig && a_this->rig->local && a_this->rig->local->data && a_this->rig->parents) {
+			// Read the pinned root and final locals after all pose writers, including
+			// the shared API. The driver's earlier preRoot can precede a scene pin.
+			auto captureFinal = [&] {
+				if (!actorRootPtr || !a_this->rig || !a_this->rig->local ||
+					!a_this->rig->local->data || !a_this->rig->parents) return;
+				const auto finalRoot = RigMath::ReadNiTransform(actorRootPtr);
+				if (!finalRoot) return;
 				const std::uint32_t rootCount = static_cast<std::uint32_t>(a_this->rootGroupA) + a_this->rootGroupB;
 				if (rootCount > 0) {
 					const float* locals = reinterpret_cast<const float*>(a_this->rig->local->data);
 					if (lFootIdx < a_this->rigBoneCount) {
 						preLFootFk = RigMath::ComposeBoneWorld(locals, a_this->rig->parents, a_this->rig->order,
-							rootCount, a_this->rigBoneCount, lFootIdx, *preRoot);
+							rootCount, a_this->rigBoneCount, lFootIdx, *finalRoot);
 					}
 					if (rFootIdx < a_this->rigBoneCount) {
 						preRFootFk = RigMath::ComposeBoneWorld(locals, a_this->rig->parents, a_this->rig->order,
-							rootCount, a_this->rigBoneCount, rFootIdx, *preRoot);
+							rootCount, a_this->rigBoneCount, rFootIdx, *finalRoot);
 					}
 				}
-			}
+			};
 
 			// Run Starfield's unmodified compose so rig->world is freshly populated from rig->local.
 			const std::int64_t origStart = perfOn ? RuntimeProfiler::NowTicks() : 0;
@@ -1152,7 +1172,9 @@ namespace OSF::Locomotion::Telemetry
 			std::uint64_t result = 0;
 			{
 				OSF_PERF_SCOPE(PerfStage::kHookModelNodeOrigCompose);
-				result = (*ModelNodeHookSlot())(a_this, a_parentTransform, a_updateData, a_outputTransform);
+				result = composePlayer(bb, [](void* ctx) {
+					(*static_cast<decltype(captureFinal)*>(ctx))();
+				}, &captureFinal);
 			}
 			if (perfOn) {
 				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
@@ -1288,6 +1310,21 @@ namespace OSF::Locomotion::Telemetry
 			return result;
 #endif
 		}
+
+		void __cdecl Drive(const Compose::Update* update)
+		{
+			DriveModel(*update);
+		}
+
+		std::uint64_t Hook_ModelNodeUpdate(
+			RE::BGSModelNode* model, void* parent, void* data, void* output)
+		{
+			return Compose::Run(&Drive, model, parent, data, output, [&](const Compose::FinalLayer* layer) {
+				return Compose::LocalRegistry().Compose(model, nullptr, parent, layer, [&] {
+					return (*ModelNodeHookSlot())(model, parent, data, output);
+				});
+			});
+		}
 	}
 
 	TelemetryObserver& TelemetryObserver::GetSingleton()
@@ -1315,12 +1352,25 @@ namespace OSF::Locomotion::Telemetry
 				kBGSModelNodeVtbl.id());
 			return false;
 		}
-		auto& modelNodeHook = ModelNodeHookSlot();
-		modelNodeHook.emplace("[Telemetry] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateSlot, &Hook_ModelNodeUpdate);
-		if (!modelNodeHook->Enable()) {
-			modelNodeHook.reset();
-			REX::ERROR("[Telemetry] failed to enable BGSModelNode::Update hook");
+		const auto animation = REX::W32::GetModuleHandleW(L"OSF Animation.dll");
+		const auto attach = animation ? reinterpret_cast<Compose::Attach>(
+			REX::W32::GetProcAddress(animation, Compose::kAttach)) : nullptr;
+		const auto mode = g_composeConnection.Connect(animation != nullptr, attach, &Drive, [] {
+			auto& hook = ModelNodeHookSlot();
+			hook.emplace("[Telemetry] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateSlot, &Hook_ModelNodeUpdate);
+			if (hook->Enable()) return true;
+			hook.reset();
 			return false;
+		});
+		if (mode == ComposeMode::Unavailable) {
+			REX::ERROR("[Compose] BGSModelNode::Update installation or shared registration failed");
+			return false;
+		}
+		if (mode == ComposeMode::LegacyChain) {
+			REX::WARN("[Compose] Legacy Animation hook chain. Final compose API unavailable until Animation is updated.");
+		} else {
+			REX::INFO("[Compose] BGSModelNode::Update owner: {}",
+				mode == ComposeMode::Shared ? "Animation (shared)" : "Locomotion (standalone)");
 		}
 		if (auto* sneakFn = ResolveNativeSneakWorker()) {
 			g_nativeIsSneakingFn.store(sneakFn, std::memory_order_release);
@@ -1330,13 +1380,12 @@ namespace OSF::Locomotion::Telemetry
 			REX::WARN("[Telemetry] native Actor::IsSneaking worker (ID {}) unavailable — falling back to iSyncRelaxReadySneak/iSyncActorStance",
 				kActorIsSneakingId.id());
 		}
-		REX::INFO("[Compose] installed BGSModelNode::Update {} hook",
-			Build::kDevTelemetry ? "compose/telemetry" : "pose compose");
 		return true;
 	}
 
 	bool TelemetryObserver::HookInstalled() const noexcept
 	{
+		if (g_composeConnection.Request(OSF::API::kComposeVersion)) return true;
 		const auto& modelNodeHook = ModelNodeHookSlot();
 		return modelNodeHook && modelNodeHook->GetEnabled();
 	}
@@ -1508,4 +1557,17 @@ namespace OSF::Locomotion::Telemetry
 		(void)a_reason;
 #endif
 	}
+}
+
+extern "C" __declspec(dllexport) const OSF::API::ComposeAPIv1* __cdecl OSF_RequestComposeAPI(std::uint32_t version)
+{
+	if (OSF::Locomotion::State::InterOp::GameplayReady()) {
+		return OSF::Locomotion::Telemetry::g_composeConnection.Request(version);
+	}
+	// Animation may already be serving consumers while our database loads or
+	// if our own gameplay checks fail. Never register into an idle local table.
+	const auto animation = REX::W32::GetModuleHandleW(L"OSF Animation.dll");
+	const auto request = animation ? reinterpret_cast<OSF::API::RequestComposeAPI>(
+		REX::W32::GetProcAddress(animation, OSF::API::kRequestComposeAPI)) : nullptr;
+	return request ? request(version) : nullptr;
 }

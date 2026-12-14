@@ -35,7 +35,7 @@ local function add_common_plugin_config()
     add_syslinks("shell32", "ole32", "psapi", "user32")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h", "include/**.h")
-    add_includedirs("src", "include")
+    add_includedirs("src", "include", "include/OSF")
     set_pcxxheader("src/pch.h")
 end
 

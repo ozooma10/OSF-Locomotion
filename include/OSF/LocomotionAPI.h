@@ -306,8 +306,8 @@ typedef struct OSFMovementDriveV1
 // ----------------------------------------------------------------------------
 // Ordered Pre-Compose Pose Layer Pipeline
 // ----------------------------------------------------------------------------
-// Callbacks execute synchronously inside OSF Locomotion's BGSModelNode::Update
-// hook on the player actor RIGHT BEFORE Starfield composes rig->world.
+// Callbacks execute synchronously on the player's BGSModelNode::Update.
+// A compatible OSF Animation owns this hook when both plugins are installed.
 enum OSFPoseLayerStage : uint32_t
 {
 	// Runs BEFORE OSF Locomotion's pose driver, immediately after Starfield's
@@ -326,9 +326,9 @@ enum OSFPoseLayerStage : uint32_t
 	// headtracking / neck look-at, procedural recoil, or upper-body overlays.
 	kOSFPoseStage_PostLocomotion  = 100u,
 
-	// Runs after all PostLocomotion layers, immediately before Starfield composes
-	// rig->world. Ideal for external rig consumers (e.g. MetaHuman IK retargeters)
-	// or final read-only pose observers.
+	// Runs after PostLocomotion and any shared Animation blend/contact edits.
+	// OSFComposeAPI.h offers paired callbacks after this stage and after native
+	// composition. Legacy Animation hook chains cannot guarantee final ordering.
 	kOSFPoseStage_PreComposeFinal = 200u,
 };
 

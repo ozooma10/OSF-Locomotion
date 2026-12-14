@@ -8,7 +8,10 @@
 
 ## 1. Architecture Overview
 
-`OSF Locomotion` owns Starfield's core player hooks (`BGSModelNode::Update`, `FilterMovementData`, `ApplyMovement`/`ArbiterSetDelta`, `NotifyAnimationGraphImpl`, `BSAnimationGraphEvent`, and `CastFootIKRay`) once, and exposes them cleanly over a zero-dependency C-ABI so companion plugins (`OSF Parkour`, camera rigs, aerial/flight frameworks, dodge systems, facial/headtracking layers, and MetaHuman retargeters) can build on top with **zero duplicate engine hooks and 0-frame lag**:
+OSF Locomotion exposes movement, pose and graph services to companion plugins.
+It installs its own `BGSModelNode::Update` hook when running alone. With a compatible
+OSF Animation, it joins Animation's hook. The [player compose API](COMPOSE_API.md)
+is available through either DLL for clients that also need the composed world pose.
 
 1. **Shared Per-Frame Blackboard (`OSFLocomotionBlackboardV1`):** Authoritative velocity, heading, camera yaw/pitch, live `ControlMap` inputs (`inputMoveX/Y`, `inputFlags`), gravity, ground clearance, walkable ground normal, slope grade, `SpeedMult` scale, gait, airborne/landing phase, state flags (`flags`, `extFlags`, `extFlags2` incl. `PowerCasting`, `FurnitureExit`, `PairedAnim`, `WeaponLowered`), and v1.1 Havok wall-contact telemetry (`havokWallContact`, `havokCapsuleRadiusM`, `havokWallNormal`).
 2. **Bitmask Control Leases (`AcquireLease` / `RefreshLease` / `ReleaseLease`):** TTL-guarded, load-scoped ownership handoffs (`YieldMovement`, `YieldFullBodyPose`, `YieldAirbornePose`, `YieldUpperBody`, `YieldHeadNeck`, `PreserveTeleportVel`, `SuppressVanillaFootsteps`, and v1.1 `TakeOverVanillaMantle`).
@@ -183,13 +186,16 @@ Register persistent `kOSFLease_YieldHeadNeck` (`kOSFLeaseOpt_PersistAcrossLoads`
 
 - **Coordinate convention:** Starfield right-handed Z-up (`+X` right, `+Y` forward, `+Z` up). Headings (`headingRad`, `cameraYawRad`, `targetHeadingRad`) are clockwise from `+Y` (`forward = (sin H, cos H)`). Positive `yawRateRadS` rotates clockwise.
 - **`rigLocalTransforms` & `actorRootWorld` layout:** 16-float `NiTransform` slots (`[0..11]` = 3×3 rotation rows padded to 4 floats each, `[12..14]` = translation XYZ, `[15]` = uniform scale). Always preserve `slot[15]` so character scaling/morphs stay intact.
-- **Stage execution order per frame (synchronous on player `BGSModelNode::Update`):**
+- **Stage order for each player model update with the shared hook**
   1. Starfield native AnimGraph base pose
   2. `kOSFPoseStage_ActionOverride` (`50`) callbacks (ascending `priority`, then registration order) → `ActiveLeaseMask()` refreshed immediately
   3. `OSF Locomotion` (`LocomotionDriver::PreComposeUpdate`)
   4. `kOSFPoseStage_PostLocomotion` (`100`) callbacks (ascending `priority`, then registration order)
-  5. `kOSFPoseStage_PreComposeFinal` (`200`) callbacks (ascending `priority`, then registration order)
-  6. Original `BGSModelNode::Update` composes `rig->world`
+  5. Animation scene blending, root pinning and contact adjustments when applicable
+  6. `kOSFPoseStage_PreComposeFinal` (`200`) callbacks (ascending `priority`, then registration order)
+  7. Shared pre-compose callbacks
+  8. Original `BGSModelNode::Update` composes `rig->world`
+  9. Shared post-compose callbacks, then Animation contact cleanup
 - **Re-entrancy & Locking:** All pose-layer and graph-event callbacks execute with internal bus mutexes unlocked — calling `GetPlayerBlackboard`, `AcquireLease`, `SubmitMovementDrive`, `CastWorldRays`, `FindBoneRigIndex`, or `EmitFootstep` inside callbacks is deadlock-free.
 - **Safety expiry & save/load resets:** Movement drives enforce a mandatory heartbeat TTL (`[16, 2000] ms`) and auto-clear alongside transient leases, handoff blend hints, and teleport carry on `SaveLoadEvent` / `TESLoadGameEvent`.
 - **Pause / Photo Mode frames:** All 3 pose stages execute on pause frames (`kOSFBBExt_Paused` set) so frozen Parkour, Locomotion, and headtracking poses never snap back to vanilla in Photo Mode.

@@ -21,7 +21,7 @@ Native third-person motion-matched locomotion, analytical Foot-Lock IK, and buil
 
 ### Optional
 - **OSF Settings** — live in-game configuration menu (`osf.locomotion.json`). Without it, OSF Locomotion reads `SFSE/Plugins/OSF Locomotion.ini` and built-in defaults.
-- **OSF Animation** — zero hard dependency; automatically detected via `GetModuleHandleW` so OSF Locomotion yields whenever an OSF Animation scene owns the player.
+- **OSF Animation** — Locomotion yields when an Animation scene owns the player. Compatible builds share a single model update hook. [Player compose callbacks](docs/COMPOSE_API.md) also work with Locomotion alone.
 
 ## Configuration
 
