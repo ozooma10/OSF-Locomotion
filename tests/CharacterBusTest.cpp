@@ -7,11 +7,16 @@
 #include "Telemetry/GraphVarCache.h"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <future>
+#include <latch>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -355,15 +360,15 @@ namespace
 
 		const std::size_t nAction = bus.SnapshotStageLayers(kOSFPoseStage_ActionOverride, entries);
 		EXPECT(nAction == 1u);
-		for (std::size_t i = 0; i < nAction; ++i) entries[i].callback(&dummyCtx, entries[i].userData);
+		for (std::size_t i = 0; i < nAction; ++i) bus.InvokePoseLayer(entries[i].handle, &dummyCtx);
 
 		const std::size_t nPost = bus.SnapshotStageLayers(kOSFPoseStage_PostLocomotion, entries);
 		EXPECT(nPost == 2u);
-		for (std::size_t i = 0; i < nPost; ++i) entries[i].callback(&dummyCtx, entries[i].userData);
+		for (std::size_t i = 0; i < nPost; ++i) bus.InvokePoseLayer(entries[i].handle, &dummyCtx);
 
 		const std::size_t nFinal = bus.SnapshotStageLayers(kOSFPoseStage_PreComposeFinal, entries);
 		EXPECT(nFinal == 1u);
-		for (std::size_t i = 0; i < nFinal; ++i) entries[i].callback(&dummyCtx, entries[i].userData);
+		for (std::size_t i = 0; i < nFinal; ++i) bus.InvokePoseLayer(entries[i].handle, &dummyCtx);
 
 		EXPECT(trace.order.size() == 4u);
 		EXPECT(trace.order[0] == 50);
@@ -411,13 +416,13 @@ namespace
 		OSFGraphEventV1 evt{ sizeof(OSFGraphEventV1), kOSFGraphEvent_Sink, "JumpStart", "" };
 		const std::size_t nSink = bus.SnapshotGraphEventListeners(kOSFGraphEvent_Sink, snap);
 		EXPECT(nSink == 1u);
-		snap[0].callback(&evt, snap[0].userData);
+		bus.InvokeGraphEventListener(snap[0].handle, &evt);
 
 		evt.source = kOSFGraphEvent_Notify;
 		evt.tag = "GravDashStart_Medium";
 		const std::size_t nNotify = bus.SnapshotGraphEventListeners(kOSFGraphEvent_Notify, snap);
 		EXPECT(nNotify == 2u);
-		for (std::size_t i = 0; i < nNotify; ++i) snap[i].callback(&evt, snap[i].userData);
+		for (std::size_t i = 0; i < nNotify; ++i) bus.InvokeGraphEventListener(snap[i].handle, &evt);
 
 		EXPECT(seen.size() == 3u);
 		EXPECT(seen[0] == "A:JumpStart");
@@ -428,6 +433,96 @@ namespace
 		EXPECT(bus.GraphEventSourceMask() == kOSFGraphEvent_All);
 		EXPECT(bus.UnregisterGraphEventListener(hAll));
 		EXPECT(bus.GraphEventSourceMask() == 0u);
+	}
+
+	template <bool Pose>
+	void TestDispatchRemoval()
+	{
+		using namespace std::chrono_literals;
+		using Callback = std::function<void()>;
+		API::CharacterBusCore bus;
+		const auto add = [&](Callback& fn) {
+			if constexpr (Pose) {
+				return bus.RegisterPoseLayer("test", kOSFPoseStage_ActionOverride, 0,
+					[](const OSFPoseLayerContextV1*, void* p) { (*static_cast<Callback*>(p))(); }, &fn);
+			} else {
+				return bus.RegisterGraphEventListener("test", kOSFGraphEvent_Sink,
+					[](const OSFGraphEventV1*, void* p) { (*static_cast<Callback*>(p))(); }, &fn);
+			}
+		};
+		const auto remove = [&](std::uint64_t handle) {
+			if constexpr (Pose) return bus.UnregisterPoseLayer(handle);
+			else return bus.UnregisterGraphEventListener(handle);
+		};
+		const auto listening = [&] {
+			if constexpr (Pose) return bus.HasPoseLayers();
+			else return bus.GraphEventSourceMask() != 0;
+		};
+		const auto dispatch = [&] {
+			if constexpr (Pose) {
+				std::array<API::PoseLayerDispatchEntry, API::CharacterBusCore::kMaxPoseLayers> entries{};
+				const auto n = bus.SnapshotStageLayers(kOSFPoseStage_ActionOverride, entries);
+				OSFPoseLayerContextV1 ctx{};
+				for (std::size_t i = 0; i < n; ++i) bus.InvokePoseLayer(entries[i].handle, &ctx);
+			} else {
+				std::array<API::GraphEventDispatchEntry, API::CharacterBusCore::kMaxGraphEventListeners> entries{};
+				const auto n = bus.SnapshotGraphEventListeners(kOSFGraphEvent_Sink, entries);
+				OSFGraphEventV1 evt{};
+				for (std::size_t i = 0; i < n; ++i) bus.InvokeGraphEventListener(entries[i].handle, &evt);
+			}
+		};
+
+		std::vector<int> order;
+		std::uint64_t a{}, b{}, c{};
+		Callback later = [&] { order.push_back(3); };
+		Callback first = [&] {
+			order.push_back(1);
+			EXPECT(remove(b));
+			c = add(later);
+			EXPECT(remove(a));
+		};
+		Callback second = [&] { order.push_back(2); };
+		a = add(first);
+		b = add(second);
+		dispatch();
+		EXPECT(order == std::vector<int>{ 1 });
+		dispatch();
+		EXPECT((order == std::vector<int>{ 1, 3 }));
+		EXPECT(remove(c));
+		EXPECT(!listening());
+
+		// A thrown callback must release its in-flight reference before the ABI guard catches it.
+		Callback throwing = [] { throw 42; };
+		const auto bad = add(throwing);
+		try { dispatch(); EXPECT(false); } catch (int e) { EXPECT(e == 42); }
+		EXPECT(remove(bad));
+
+		for (bool selfRemove : { false, true }) {
+			std::latch entered{ 1 }, finish{ 1 };
+			std::uint64_t handle{};
+			Callback active = [&] {
+				if (selfRemove) remove(handle);
+				entered.count_down();
+				finish.wait();
+			};
+			handle = add(active);
+			std::jthread worker{ dispatch };
+			entered.wait();
+			std::latch started{ 1 };
+			auto outside = std::async(std::launch::async, [&] {
+				started.count_down();
+				return remove(handle);
+			});
+			started.wait();
+			const auto deadline = std::chrono::steady_clock::now() + 2s;
+			while (listening() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+			EXPECT(!listening());
+			EXPECT(outside.wait_for(10ms) == std::future_status::timeout);
+			finish.count_down();
+			EXPECT(outside.get() == !selfRemove);
+			worker.join();
+			EXPECT(!listening());
+		}
 	}
 
 	Matching::MotionDatabase BuildMinimalAirborneDb()
@@ -762,6 +857,8 @@ int main()
 	TestPoseHandoffBlendHints();
 	TestBlackboardAndThreeStagePoseLayers();
 	TestGraphEventListeners();
+	TestDispatchRemoval<true>();
+	TestDispatchRemoval<false>();
 	TestAirborneAerialCompatYields();
 	TestV11MantleTakeoverAndBlackboardCompat();
 	TestDuplicateComposeAndLosingDriveAndGraphVarRetries();

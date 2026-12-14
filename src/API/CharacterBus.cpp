@@ -525,11 +525,8 @@ namespace OSF::Locomotion::API
 
 		for (std::size_t i = 0u; i < count; ++i) {
 			const auto& entry = entries[i];
-			if (!entry.callback) {
-				continue;
-			}
 			try {
-				entry.callback(&ctx, entry.userData);
+				_core.InvokePoseLayer(entry.handle, &ctx);
 			} catch (...) {
 				const auto errCount = g_callbackErrorLogs.fetch_add(1u, std::memory_order_relaxed);
 				if (errCount < 8u) {
@@ -562,11 +559,8 @@ namespace OSF::Locomotion::API
 
 		for (std::size_t i = 0u; i < count; ++i) {
 			const auto& entry = entries[i];
-			if (!entry.callback) {
-				continue;
-			}
 			try {
-				entry.callback(&evt, entry.userData);
+				_core.InvokeGraphEventListener(entry.handle, &evt);
 			} catch (...) {
 				const auto errCount = g_graphEventErrorLogs.fetch_add(1u, std::memory_order_relaxed);
 				if (errCount < 8u) {
