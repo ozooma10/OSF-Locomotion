@@ -1,13 +1,6 @@
-"""Batch-extracts and retargets the UE 5.8 GASP M_Neutral 8-way combat strafe set to Starfield.
+"""Build eight-way combat strafe clips, the v3 motion database and its JSON manifest.
 
-Used by OSF Locomotion when a weapon is drawn (weaponState != 0) to drive the lower body
-(COM + Hips + Legs/Feet/Toes) with exact C_Spine/C_Spine1 upper-body aim preservation
-underneath Starfield's live native weapon aiming, ADS, firing, reload, and melee animations.
-
-Outputs to <repo>/assets/gasp_combat/:
-  - clips/<ClipName>.glb       (Starfield 97-bone Z-up glTF 2.0 binary, root motion stripped)
-  - combat.mmdb                (binary v3 motion-matching feature database)
-  - combat.mmdb.json           (human-readable manifest & verification summary)
+The runtime applies these clips to the lower body while Starfield controls aiming.
 """
 from __future__ import annotations
 
@@ -16,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-from build_holstered_set import DEFAULT_RIG, DEFAULT_VAULT
+from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from retarget_starfield import (
     RetargetedClip,
     load_starfield_rig,
@@ -179,7 +172,7 @@ def main() -> int:
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
     ap.add_argument("--rig", type=Path, default=DEFAULT_RIG)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    ap.add_argument("--mmdb-only", action="store_true", help="Rebuild combat.mmdb (+ json) without rewriting .glb")
+    ap.add_argument("--mmdb-only", action="store_true", help="Rebuild only the motion database and JSON manifest")
     args = ap.parse_args()
 
     sk_path = args.vault / "Meshes" / "SK_UEFN_Mannequin.uasset"

@@ -1,14 +1,13 @@
 #requires -Version 7.2
 <#
 .SYNOPSIS
-    User-owned desktop watcher for OSF Locomotion automated game tests.
+    Run queued development tests from a separate PowerShell 7 window.
 .DESCRIPTION
-    Run once in a normal (non-admin) PowerShell 7 window outside Antigravity so
-    MO2/USVFS runs outside Antigravity's Windows job object. Whenever a test
-    request JSON is queued under artifacts\queue\request.json, this watcher
-    invokes the fixed sibling Test-Locomotion.ps1 -Interactive script, records
-    the console log and exit code under artifacts\queue\result-<id>.json, and
-    returns to idle. Never executes arbitrary commands. Press Ctrl+C to stop.
+    Start this watcher on the desktop without elevation. It reads
+    artifacts\queue\request.json and runs Test-Locomotion.ps1 -Interactive.
+    Requests accept an id and an optional skipBuild flag. Logs and results
+    go to artifacts\queue\result-<id>.log and .json. Leave the desktop idle
+    during a run. Press Ctrl+C to stop the watcher.
 #>
 [CmdletBinding()]
 param(

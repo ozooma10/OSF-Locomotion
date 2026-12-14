@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated analyzer for OSF Locomotion Phase 3 telemetry CSVs (markers 1..7)."""
+"""Analyze the seven-marker development run or summarize secondary motion in a CSV."""
 
 import csv
 import math
@@ -269,7 +269,7 @@ def main() -> int:
     if failures:
         print(f"OVERALL: FAIL ({len(failures)} check(s) failed)")
         return 1
-    print("OVERALL: PASS (all Phase 3 telemetry checks passed)")
+    print("OVERALL: PASS (all telemetry checks passed)")
     return 0
 
 
