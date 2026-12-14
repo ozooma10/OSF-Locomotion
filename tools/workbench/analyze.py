@@ -346,7 +346,7 @@ def score(rows, names):
     return checks
 
 
-def analyze(path, dll, stress=False, sprint_curves=False):
+def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_animation=False):
     perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
     build = perf['metadata']['build_id']
     guid, age = build.split('-')
@@ -362,7 +362,10 @@ def analyze(path, dll, stress=False, sprint_curves=False):
     need(all(r['frame'] == i and (not i or r['time_s'] > rows[i-1]['time_s']) and
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')
-    if sprint_curves:
+    if combat or combat_animation:
+        from combat import combat_checks
+        checks = combat_checks(rows, combat_animation)
+    elif sprint_curves:
         from stress import curve_checks
         checks = curve_checks(rows, 1)
         checks['Step timing'] = uneven_steps(rows)
@@ -395,7 +398,10 @@ def analyze(path, dll, stress=False, sprint_curves=False):
                 following = f"{e['steps'][1]['actor_cm']:.2f}" if len(e['steps']) > 1 else '-'
                 report.append(label + f" {s['actor_cm']:.2f} | {s['controller_cm']:.2f} / {s['expected_cm']:.2f} | "
                               f"{e['prior_lead_cm']:.2f} / {s['lead_cm']:.2f} | {s['request_error_mm']:.3f} | {following} |")
-    if sprint_curves:
+    if combat or combat_animation:
+        report.extend(['', 'The combat route checks motion ownership in the packed workbench. '
+                       'The optional playback marker runs the sibling Animation compose probe.'])
+    elif sprint_curves:
         report.extend(['', 'This focused run measures controller speed on three sprint circles. '
                        'Command overspeed fails the test. Review flags identify controller speed anomalies or uneven steps.'])
     else:
@@ -416,11 +422,13 @@ if __name__ == '__main__':
     parser.add_argument('capture', type=Path)
     parser.add_argument('--dll', required=True, type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--combat', action='store_true', help='score packed combat transitions')
+    mode.add_argument('--combat-animation', action='store_true', help='require Animation playback and handback too')
     mode.add_argument('--stress', action='store_true', help='require the extended input markers')
     mode.add_argument('--sprint-curves', action='store_true', help='only the three sprint circles')
     args = parser.parse_args()
     try:
-        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves))
+        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves, args.combat, args.combat_animation))
     except (Missing, OSError, ValueError, KeyError, TypeError, struct.error) as e:
         print(f'Cannot validate workbench evidence. {e}')
         raise SystemExit(2)

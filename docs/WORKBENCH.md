@@ -43,6 +43,20 @@ The first command uses the shipping DLL and INI from `build/release/dist`. The r
 
 The second command substitutes a private DLL from `build/packed-workbench/bin` and a development INI in the temporary profile. It runs the six scenarios above against the same pack format. Use `-Packed -Stress` or `-Packed -SprintCurves` to extend or focus that run. The analyzer reads clip names from the packed holstered database. The result JSON records the pack SHA-256, runtime checksum, load time in milliseconds and the DLL hash for the selected mode. `-SkipBuild` requires a previously staged release and the corresponding test binaries.
 
+## Packed combat and Animation compatibility
+
+```powershell
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed -Combat
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed -Combat -WithAnimation
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed -WithAnimation
+```
+
+The combat route uses the private packed workbench. It records a holstered approach, a raised strafe in both directions, a relaxed strafe after the posture settles, and motion after sheathing. The scorer checks both the lower-body clip and the upper-body owner. For a direct comparison, use the same fixture and pack for both runs. The `--combat` and `--combat-animation` analyzer options select the corresponding checks.
+
+`-WithAnimation` requires the installed OSF Animation and OSF Settings DLLs and the sibling Animation project's `build/compose-probe/OSFComposeProbe.dll`. The harness enables Animation, copies the probe and Settings host into its private mod, and redirects Settings values to the run directory. It records module paths and hashes in `loaded-modules.json`. The probe checks the hook owner, stage 200, duplicate registration, matching pre/post callbacks and joint transforms before, during and after a short player clip. The combat route captures this as marker 5 and checks that Locomotion yields to playback and resumes full-body movement afterward.
+
+The third command runs the same probe with the shipping DLL, followed by the four movement inputs and two reversals. It verifies composition without the private workbench. The probe exercises single-actor playback and fade-out. It does not cover every scene graph, actor pairing or external lease.
+
 ## Extended movement stress test
 
 ```powershell

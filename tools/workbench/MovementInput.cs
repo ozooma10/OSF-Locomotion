@@ -240,6 +240,19 @@ public sealed class MovementInput
         }
     }
 
+    // Hold the game's raised stance while sampling both strafe directions.
+    public void CombatStrafe() => Owned(() => {
+        if (Down(2)) throw new InvalidOperationException("Unowned right mouse button");
+        Emit(new Input { mouseFlags = 0x08 });
+        try {
+            Wait(650);
+            Press('A'); Wait(900); Release('A'); Wait(300);
+            Press('D'); Wait(900); Release('D'); Wait(300);
+        } finally {
+            Emit(new Input { mouseFlags = 0x10 });
+        }
+    });
+
     public void ToggleMoving() => Owned(() => {
         Press('S'); Wait(900);
         const int f6 = 117;

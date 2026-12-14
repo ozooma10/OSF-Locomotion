@@ -12,12 +12,17 @@
     -Stress includes the workbench and twelve additional movement scenarios.
     -Packed tests the staged release DLL and pack together. Combine with
     -Workbench, -Stress or -SprintCurves for the private packed telemetry DLL.
+    -Combat records a packed workbench transition sequence.
+    -WithAnimation enables installed OSF Animation and the private compose probe
+    with -Packed (release DLL) or -Packed -Combat (instrumented DLL).
     -SprintCurves isolates the three sprint circles on a fresh fixture.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
     [switch]$Packed,
+    [switch]$Combat,
+    [switch]$WithAnimation,
     [switch]$Workbench,
     [switch]$Stress,
     [switch]$SprintCurves,
@@ -27,6 +32,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Combat) {
+    if (-not $Packed -or $Stress -or $SprintCurves) { throw 'Use -Combat with -Packed by itself or with -WithAnimation.' }
+    $Workbench = $true
+}
+if ($WithAnimation -and (-not $Packed -or (($Workbench -or $Stress -or $SprintCurves) -and -not $Combat))) {
+    throw 'Use -WithAnimation with -Packed or -Packed -Combat.'
+}
 if ($Packed -and $KeepGame) { throw '[blocked] Packed gameplay tests must be disposable.' }
 if ($Stress -and $SprintCurves) { throw 'Select either -Stress or -SprintCurves.' }
 if ($Stress -or $SprintCurves) { $Workbench = $true }
@@ -45,7 +57,17 @@ $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionPhase3' }
 if ($Packed) {
     $PayloadSource = Join-Path $ProjectRoot 'build\release\dist'
-    $scenarioName = if ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
+    $scenarioName = if ($Combat) { 'LocomotionPackedCombat' } elseif ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
+    if ($WithAnimation) {
+        $scenarioName += 'Animation'
+        . (Join-Path $PSScriptRoot 'workbench\AnimationInterop.ps1')
+        $composeProbe = Join-Path $ProjectRoot '..\OSF Animation\build\compose-probe\OSFComposeProbe.dll'
+        $animationDll = Join-Path $script:ModRoot 'OSF Animation\SFSE\Plugins\OSF Animation.dll'
+        $settingsDll = Join-Path $script:ModRoot 'OSF Settings\SFSE\Plugins\OSFSettings.dll'
+        foreach ($file in $composeProbe, $animationDll, $settingsDll) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "[blocked] Missing interop dependency $file" }
+        }
+    }
 }
 if ($Workbench) {
     if ($KeepGame) { throw '[blocked] Workbench gameplay must be disposable.' }
@@ -267,6 +289,12 @@ try {
             Copy-Item -LiteralPath $src -Destination $harnessPluginDir -Force
         }
     }
+    if ($WithAnimation) {
+        Copy-Item -LiteralPath $composeProbe,$settingsDll -Destination $harnessPluginDir
+        Write-JsonFile (Join-Path $harnessPluginDir 'OSFSettingsTestHarness.json') @{
+            valuesDir=(Join-Path $script:Run.path 'settings-values'); translationRegistration=$false
+        }
+    }
     $autoLoadSrc = Join-Path $script:ModRoot 'Auto Load'
     if (-not (Test-Path -LiteralPath $autoLoadSrc)) {
         $autoLoadSrc = Join-Path $script:ModRoot 'OSF Testing - Auto Load'
@@ -291,17 +319,24 @@ try {
         'CharacterStudio',
         'CK Output'
     )
+    if ($Combat -or $WithAnimation) {
+        # Keep the control route independent of the source profile. The explicit
+        # Animation activation below wins when the same entry is already present.
+        $disableNames += 'OSF Animation','OSF Animation Profiling','OSF Animation Browser'
+    }
+    $enabledMods = $tempMods
+    if ($WithAnimation) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
     $filtered = foreach ($line in $sourceLines) {
         $trimmed = $line.TrimStart('+', '-')
-        if ($trimmed -in $tempMods) { continue }
+        if ($trimmed -in $enabledMods) { continue }
         if ($line.StartsWith('+') -and $trimmed -in $disableNames) {
             '-' + $trimmed
         } else {
             $line
         }
     }
-    $finalModlist = @($tempMods | ForEach-Object { '+' + $_ }) + @($filtered)
+    $finalModlist = @($enabledMods | ForEach-Object { '+' + $_ }) + @($filtered)
     [IO.File]::WriteAllLines((Join-Path $script:ProfileRoot 'modlist.txt'), $finalModlist, [Text.UTF8Encoding]::new($false))
 
     # Configure isolated saves + local INIs.
@@ -363,6 +398,12 @@ try {
         $script:Run.packLoadMs = [double]::Parse($timing.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
     }
 
+    if ($WithAnimation) {
+        Test-AnimationModules (Get-OwnedGame) $target $animationDll $composeProbe
+        if (-not $Workbench) { Invoke-AnimationHandoff }
+    } elseif ($Combat) {
+        Assert-Test ($text.Contains('OSF Animation: ABSENT')) 'Control run uses standalone Locomotion'
+    }
     if ($Packed -and -not $Workbench) {
         # The shipping DLL has no hotkeys or CSV. Measure displacement through
         # the independent test harness on the disposable save.
@@ -389,7 +430,7 @@ try {
         $outcome = 'passed'
         $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
     } elseif ($Workbench) {
-        Invoke-LocomotionWorkbench -Stress:$Stress -SprintCurves:$SprintCurves
+        Invoke-LocomotionWorkbench -Stress:$Stress -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks

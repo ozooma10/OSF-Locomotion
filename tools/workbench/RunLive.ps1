@@ -17,7 +17,7 @@ function Wait-WorkbenchCaptureFocus {
 
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress, [switch]$SprintCurves)
+    param([switch]$Stress, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -39,6 +39,10 @@ function Invoke-LocomotionWorkbench {
     }
     if ($SprintCurves) { $scenarios = @() }
     if ($Stress -or $SprintCurves) { $scenarios += 'Sprint100','Sprint150','Sprint225' }
+    if ($Combat) {
+        $scenarios = 'Holstered','DrawStrafe','Relax','Sheathe'
+        if ($WithAnimation) { $scenarios += 'Playback' }
+    }
     foreach ($name in $scenarios) {
         $state = Get-GameState
         if (-not $state.foreground -or -not $state.loaded -or $state.snapshotStale) {
@@ -57,6 +61,27 @@ function Invoke-LocomotionWorkbench {
             Start-Sleep -Milliseconds 500
         }
         switch ($name) {
+            Holstered { Send-Key 87 900 }
+            DrawStrafe {
+                Send-Key 82 80
+                Start-Sleep -Milliseconds 1800
+                $driver.CombatStrafe()
+            }
+            Relax {
+                Start-Sleep -Milliseconds 7000
+                Send-Key 68 900
+                Start-Sleep -Milliseconds 400
+                Send-Key 65 900
+            }
+            Sheathe {
+                Send-Key 82 850
+                Start-Sleep -Milliseconds 1300
+                Send-Key 83 900
+            }
+            Playback {
+                Invoke-AnimationHandoff
+                Send-Key 87 900
+            }
             Reversals { $driver.Reversals() }
             Jump { $driver.Jump() }
             Curves { $driver.Curves() }
@@ -116,6 +141,7 @@ function Invoke-LocomotionWorkbench {
     $analysisArgs = @($csvPath, '--dll', $script:WorkbenchDll)
     if ($Stress) { $analysisArgs += '--stress' }
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
+    if ($Combat) { $analysisArgs += $(if ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
     & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
     if ($LASTEXITCODE -eq 2) { throw '[blocked] Live workbench coverage incomplete. See workbench.md.' }
     if ($LASTEXITCODE -ne 0) { throw '[failed] Live workbench did not pass. See workbench.md.' }
