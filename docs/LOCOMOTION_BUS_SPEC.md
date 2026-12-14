@@ -82,4 +82,8 @@ Resolve joints with `FindBoneRigIndex` after a model change. Each `rigLocalTrans
 
 Use `RegisterGraphEventListener` with `kOSFGraphEvent_Notify` for incoming triggers or `kOSFGraphEvent_Sink` for events the graph emits. Pair `kOSFLease_SuppressVanillaFootsteps` with `EmitFootstep` when your animation supplies its own step timing.
 
-Callbacks run synchronously. Avoid blocking, throwing or retaining pointers. Pose stages can repeat within a frame and while paused. Check `extFlags & kOSFBBExt_Paused` before advancing a clip. Call `UnregisterPoseLayer` and `UnregisterGraphEventListener` before unloading your DLL.
+Callbacks run synchronously. Avoid blocking, throwing or retaining pointers. Pose stages can repeat within a frame and while paused. Advance your clip once per simulation tick and skip paused passes (`extFlags & kOSFBBExt_Paused`).
+
+`UnregisterPoseLayer` and `UnregisterGraphEventListener` prevent new calls, including later calls in the same dispatch. Outside a Bus callback they wait for active calls to finish. Release any locks your callback needs before unregistering.
+
+Inside a Bus callback, removal returns immediately to allow self-removal. Keep the handle and call unregister again outside the callback before freeing the context or unloading the DLL.

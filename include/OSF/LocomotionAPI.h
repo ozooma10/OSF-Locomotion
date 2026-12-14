@@ -469,7 +469,9 @@ typedef struct OSFLocomotionAPIv1
 		OSFPoseLayerCallbackV1 a_callback,
 		void*                  a_userData);
 
-	// Unregisters a pose layer. Must be called before the owning DLL unloads.
+	// Stops new pose calls. Outside a Bus callback, also waits for active calls.
+	// If removed inside a callback, unregister again outside it before freeing
+	// user data or unloading the DLL. Hold no locks needed by the callback.
 	void(__cdecl* UnregisterPoseLayer)(OSFPoseLayerHandle a_handle);
 
 	// Optional hint configuring Dead-Blending inertialization durations for the next
@@ -527,7 +529,8 @@ typedef struct OSFLocomotionAPIv1
 		OSFGraphEventCallbackV1 a_callback,
 		void*                   a_userData);
 
-	// Unregisters a graph event listener. Must be called before the owning DLL unloads.
+	// Same lifetime rules as UnregisterPoseLayer. Only an unregister outside
+	// Bus callbacks waits for all active calls before returning.
 	void(__cdecl* UnregisterGraphEventListener)(OSFGraphEventHandle a_handle);
 
 	// Emits a native surface-material Starfield footstep or jump/land sound event

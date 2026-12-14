@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cmath>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -56,11 +57,7 @@ namespace OSF::Locomotion::API
 
 	struct PoseLayerDispatchEntry
 	{
-		OSFPoseLayerHandle     handle = OSF_LOCOMOTION_INVALID_HANDLE;
-		std::uint32_t          stage = kOSFPoseStage_PostLocomotion;
-		std::int32_t           priority = 0;
-		OSFPoseLayerCallbackV1 callback = nullptr;
-		void*                  userData = nullptr;
+		OSFPoseLayerHandle handle = OSF_LOCOMOTION_INVALID_HANDLE;
 	};
 
 	struct RegisteredPoseLayer
@@ -71,14 +68,12 @@ namespace OSF::Locomotion::API
 		OSFPoseLayerCallbackV1 callback = nullptr;
 		void*                  userData = nullptr;
 		std::string            ownerTag;
+		std::size_t            inFlight = 0;
 	};
 
 	struct GraphEventDispatchEntry
 	{
-		OSFGraphEventHandle     handle = OSF_LOCOMOTION_INVALID_HANDLE;
-		std::uint32_t           sourceMask = 0u;
-		OSFGraphEventCallbackV1 callback = nullptr;
-		void*                   userData = nullptr;
+		OSFGraphEventHandle handle = OSF_LOCOMOTION_INVALID_HANDLE;
 	};
 
 	struct RegisteredGraphEventListener
@@ -88,6 +83,7 @@ namespace OSF::Locomotion::API
 		OSFGraphEventCallbackV1 callback = nullptr;
 		void*                   userData = nullptr;
 		std::string             ownerTag;
+		std::size_t             inFlight = 0;
 	};
 
 	class CharacterBusCore
@@ -566,18 +562,12 @@ namespace OSF::Locomotion::API
 
 		bool UnregisterPoseLayer(OSFPoseLayerHandle a_handle) noexcept
 		{
-			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
-				return false;
-			}
-			std::scoped_lock lock{ _mutex };
-			const auto it = std::find_if(_poseLayers.begin(), _poseLayers.end(),
-				[a_handle](const RegisteredPoseLayer& l) { return l.handle == a_handle; });
-			if (it == _poseLayers.end()) {
-				return false;
-			}
-			_poseLayers.erase(it);
-			RecomputePoseStageMaskLocked();
-			return true;
+			return Retire(_poseLayers, a_handle, &CharacterBusCore::RecomputePoseStageMaskLocked);
+		}
+
+		bool InvokePoseLayer(OSFPoseLayerHandle a_handle, const OSFPoseLayerContextV1* a_context)
+		{
+			return Deliver(_poseLayers, a_handle, a_context);
 		}
 
 		[[nodiscard]] bool HasPoseLayers() const noexcept
@@ -591,8 +581,7 @@ namespace OSF::Locomotion::API
 			return bit != 0u && (_poseStageMask.load(std::memory_order_acquire) & bit) != 0u;
 		}
 
-		// Copies POD dispatch entries for a stage into a caller-provided stack buffer so
-		// callbacks execute with _mutex UNLOCKED and zero heap allocations per frame.
+		// Snapshot the order only. An earlier callback may remove a later one.
 		std::size_t SnapshotStageLayers(
 			std::uint32_t                                       a_stage,
 			std::array<PoseLayerDispatchEntry, kMaxPoseLayers>& a_out) const noexcept
@@ -603,14 +592,8 @@ namespace OSF::Locomotion::API
 			std::scoped_lock lock{ _mutex };
 			std::size_t count = 0u;
 			for (const auto& layer : _poseLayers) {
-				if (layer.stage == a_stage && count < a_out.size()) {
-					a_out[count++] = {
-						.handle = layer.handle,
-						.stage = layer.stage,
-						.priority = layer.priority,
-						.callback = layer.callback,
-						.userData = layer.userData,
-					};
+				if (layer.callback && layer.stage == a_stage && count < a_out.size()) {
+					a_out[count++] = { layer.handle };
 				}
 			}
 			return count;
@@ -619,7 +602,7 @@ namespace OSF::Locomotion::API
 		[[nodiscard]] std::size_t PoseLayerCount() const noexcept
 		{
 			std::scoped_lock lock{ _mutex };
-			return _poseLayers.size();
+			return std::count_if(_poseLayers.begin(), _poseLayers.end(), [](const auto& layer) { return layer.callback != nullptr; });
 		}
 
 		// --- 7. AnimGraph Event Listeners -----------------------------------
@@ -651,18 +634,12 @@ namespace OSF::Locomotion::API
 
 		bool UnregisterGraphEventListener(OSFGraphEventHandle a_handle) noexcept
 		{
-			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
-				return false;
-			}
-			std::scoped_lock lock{ _mutex };
-			const auto it = std::find_if(_graphListeners.begin(), _graphListeners.end(),
-				[a_handle](const RegisteredGraphEventListener& l) { return l.handle == a_handle; });
-			if (it == _graphListeners.end()) {
-				return false;
-			}
-			_graphListeners.erase(it);
-			RecomputeGraphListenerMaskLocked();
-			return true;
+			return Retire(_graphListeners, a_handle, &CharacterBusCore::RecomputeGraphListenerMaskLocked);
+		}
+
+		bool InvokeGraphEventListener(OSFGraphEventHandle a_handle, const OSFGraphEventV1* a_context)
+		{
+			return Deliver(_graphListeners, a_handle, a_context);
 		}
 
 		[[nodiscard]] std::uint32_t GraphEventSourceMask() const noexcept
@@ -680,13 +657,8 @@ namespace OSF::Locomotion::API
 			std::scoped_lock lock{ _mutex };
 			std::size_t count = 0u;
 			for (const auto& listener : _graphListeners) {
-				if ((listener.sourceMask & a_sourceBit) != 0u && count < a_out.size()) {
-					a_out[count++] = {
-						.handle = listener.handle,
-						.sourceMask = listener.sourceMask,
-						.callback = listener.callback,
-						.userData = listener.userData,
-					};
+				if (listener.callback && (listener.sourceMask & a_sourceBit) != 0u && count < a_out.size()) {
+					a_out[count++] = { listener.handle };
 				}
 			}
 			return count;
@@ -730,45 +702,75 @@ namespace OSF::Locomotion::API
 			std::memset(&_blackboard, 0, sizeof(_blackboard));
 		}
 
-		void ResetAllForTests() noexcept
+	private:
+		// A callback can retire itself or another listener, including during nested
+		// dispatch. Never wait from a callback, since two workers could wait on
+		// each other. An outside unregister also drains a previously retired handle.
+		inline static thread_local unsigned _callbackDepth = 0;
+		std::condition_variable _drained;
+
+		template <class Entry>
+		static auto FindListener(std::vector<Entry>& entries, std::uint64_t handle)
 		{
-			std::scoped_lock lock{ _mutex };
-			_leases.clear();
-			_poseLayers.clear();
-			_moveDrives.clear();
-			_graphListeners.clear();
-			_cachedLeaseMask = 0u;
-			_hasLeases.store(false, std::memory_order_release);
-			_poseStageMask.store(0u, std::memory_order_release);
-			_hasMovementDrives.store(false, std::memory_order_release);
-			_hasPendingExitVel.store(false, std::memory_order_release);
-			_hasHandoffHint.store(false, std::memory_order_release);
-			_graphListenerMask.store(0u, std::memory_order_release);
-			_hasTeleportCarry.store(false, std::memory_order_release);
-			_nextHandle = 1ull;
-			_driveUpdateSeq = 0ull;
-			_pendingExitVelHas = false;
-			_pendingExitVelX = 0.0f;
-			_pendingExitVelY = 0.0f;
-			_handoffExpiresAtNs = 0ull;
-			_hasEntryBlendHint = false;
-			_hasExitBlendHint = false;
-			_entryBlendHintSec = 0.0f;
-			_exitBlendHintSec = 0.0f;
-			_teleportCarryUntilNs = 0ull;
-			_teleportCarryHasVel = false;
-			_teleportCarryVelX = 0.0f;
-			_teleportCarryVelY = 0.0f;
-			_teleportCarryVelConsumed = true;
-			_lastStartNs = 0;
-			_hasStartedStamp = false;
-			_hasBlackboard = false;
-			_hasPublishedFrameStamp = false;
-			_lastPublishedFrameStamp = 0u;
-			std::memset(&_blackboard, 0, sizeof(_blackboard));
+			return std::find_if(entries.begin(), entries.end(),
+				[handle](const Entry& entry) { return entry.handle == handle; });
 		}
 
-	private:
+		template <class Entry>
+		bool Retire(std::vector<Entry>& entries, std::uint64_t handle,
+			void (CharacterBusCore::*refreshMask)() noexcept) noexcept
+		{
+			std::unique_lock lock{ _mutex };
+			const auto it = FindListener(entries, handle);
+			if (it == entries.end()) return false;
+			const bool wasActive = it->callback != nullptr;
+			it->callback = nullptr;
+			it->userData = nullptr;
+			(this->*refreshMask)();
+			if (it->inFlight == 0) {
+				entries.erase(it);
+			} else if (_callbackDepth == 0) {
+				_drained.wait(lock, [&] { return FindListener(entries, handle) == entries.end(); });
+			}
+			return wasActive;
+		}
+
+		template <class Entry>
+		struct Delivery
+		{
+			CharacterBusCore& bus;
+			std::vector<Entry>& entries;
+			std::uint64_t handle;
+
+			~Delivery()
+			{
+				--_callbackDepth;
+				// Re-find by handle. A reentrant registration may have moved the vector.
+				std::scoped_lock lock{ bus._mutex };
+				const auto it = FindListener(entries, handle);
+				if (--it->inFlight == 0 && !it->callback) {
+					entries.erase(it);
+					bus._drained.notify_all();
+				}
+			}
+		};
+
+		template <class Entry, class Context>
+		bool Deliver(std::vector<Entry>& entries, std::uint64_t handle, const Context* context)
+		{
+			std::unique_lock lock{ _mutex };
+			const auto it = FindListener(entries, handle);
+			if (it == entries.end() || !it->callback) return false;
+			const auto callback = it->callback;
+			void* data = it->userData;
+			++it->inFlight;
+			++_callbackDepth;
+			Delivery<Entry> delivery{ *this, entries, handle };
+			lock.unlock();
+			callback(context, data);
+			return true;
+		}
+
 		struct LeaseEntry
 		{
 			OSFLocomotionLeaseHandle handle = OSF_LOCOMOTION_INVALID_HANDLE;
@@ -962,7 +964,7 @@ namespace OSF::Locomotion::API
 		{
 			std::uint32_t mask = 0u;
 			for (const auto& layer : _poseLayers) {
-				mask |= StageBitFor(layer.stage);
+				if (layer.callback) mask |= StageBitFor(layer.stage);
 			}
 			_poseStageMask.store(mask, std::memory_order_release);
 		}
@@ -971,7 +973,7 @@ namespace OSF::Locomotion::API
 		{
 			std::uint32_t mask = 0u;
 			for (const auto& listener : _graphListeners) {
-				mask |= listener.sourceMask;
+				if (listener.callback) mask |= listener.sourceMask;
 			}
 			_graphListenerMask.store(mask, std::memory_order_release);
 		}
