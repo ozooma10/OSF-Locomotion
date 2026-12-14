@@ -24,7 +24,9 @@ python tools/retarget_gasp/build_combat_set.py --vault $vault --rig $rig
 
 The builders and retargeting tests share the [default paths](../tools/retarget_gasp/asset_paths.py). Set `OSF_GASP_VAULT` and `OSF_STARFIELD_RIG` to use other locations for both. Explicit `--vault` and `--rig` arguments take precedence.
 
-The scripts write to `assets/gasp_holstered` and `assets/gasp_combat`. Keep custom clips elsewhere. The combat builder removes stale GLBs from its output directory. Check for missing source warnings and confirm the totals before packaging.
+The builders check the required sources, generate each library in a temporary directory and publish it to `assets/gasp_holstered` or `assets/gasp_combat` only after generation succeeds. If a source is missing or an additive pose fails, fix the error and rerun the builder. The previous output stays in place. Keep custom clips elsewhere because the combat builder removes stale GLBs.
+
+The release packer checks clip counts, order, names, paths and loop flags against the builders' curated lists before compiling the animations.
 
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |

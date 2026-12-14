@@ -17,6 +17,35 @@ namespace
 		if (!ok) throw std::runtime_error(message);
 	}
 
+	void CheckReleaseCatalog(const Matching::MotionDatabase& source, PackHeader::Section bank)
+	{
+		Matching::MotionDatabase candidate;
+		candidate.clips = source.clips;
+		std::string error;
+		auto reject = [&] {
+			error.clear();
+			Require(!ValidateReleaseBank(candidate, bank, error) && !error.empty(), "incorrect catalog accepted");
+		};
+		Require(ValidateReleaseBank(candidate, bank, error), error);
+		auto& clips = candidate.clips;
+		std::swap(clips[0], clips[1]);
+		reject();
+		std::swap(clips[0], clips[1]);
+		clips[0].isLoop = !clips[0].isLoop;
+		reject();
+		clips[0] = source.clips[0];
+		clips[0].name = clips[1].name;
+		reject();
+		clips[0] = source.clips[0];
+		clips[0].glbRelPath = clips[1].glbRelPath;
+		reject();
+		clips[0] = clips[1];
+		reject();
+		clips[0] = source.clips[0];
+		clips.pop_back();
+		reject();
+	}
+
 	void CheckBank(const fs::path& source, const Matching::MotionDatabase& db,
 		const ClipLibrary& clips, std::size_t count)
 	{
@@ -74,6 +103,8 @@ int main() try
 	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 170);
 	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 296);
 
+	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
+	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);
 	const auto id = pack.checksum;
 	Require(!BuildLocomotionPack("assets/missing", path, error) && pack.Load(path, error) && pack.checksum == id,
 		"failed build replaced a valid pack");
