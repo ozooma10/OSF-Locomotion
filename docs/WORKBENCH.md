@@ -45,7 +45,7 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress` or `-SprintCurves` and install the development mod first.
 
-The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
+The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. The runner saves `telemetry-analysis.log` and records the score under `telemetryScore` in `result.json`. Missing markers block the run. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
 ### OSF Animation prerequisites
 
@@ -74,7 +74,7 @@ Both actors play the game's cower idle. The first scene leaves input unlocked an
 
 Open the printed directory under `artifacts/game-tests/`. Check `result.json` for the build hashes, outcome and cleanup status. Use `events.jsonl` for interrupted runs. Workbench runs also write `workbench.md`, `workbench.json`, F7 telemetry and profiler output.
 
-Exit code **0** means the assertions passed, **1** means a measured failure and **2** means the run lacked coverage or was blocked. **Review** flags can accompany a passing run. Check the position table even when no assertion failed.
+Exit code **0** means the assertions passed, **1** means a measured failure and **2** means the run lacked coverage or was blocked. Pending cleanup blocks a pass. If an assertion also failed, the report keeps both reasons and returns **1**. **Review** flags can accompany a passing run. Check the position table even when no assertion failed.
 
 - **Sprint.** The fixture target is 6.35 m/s times the speed scale. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
 - **Lock.** The controller should receive zero input and request zero velocity from the first locked tick. The scorer checks the predicted lead, travel inside `Move` and final actor and scene-root positions against a 1 mm tolerance. A root shift over 1 cm gets a separate review flag.

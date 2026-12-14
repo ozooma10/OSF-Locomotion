@@ -54,6 +54,7 @@ $HarnessRoot = [IO.Path]::GetFullPath($HarnessRoot)
 . (Join-Path $HarnessRoot 'scripts\Common.ps1')
 . (Join-Path $HarnessRoot 'scripts\Environment.ps1')
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
+. (Join-Path $PSScriptRoot 'workbench\RunResult.ps1')
 $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionTelemetry' }
 if ($Packed) {
@@ -151,7 +152,6 @@ $lock = $null
 $outcome = 'blocked'
 $message = 'Aborted before completion.'
 $capturedCsv = $null
-$analyzerExit = 1
 
 function Send-MouseOrbit([int]$StepDx, [int]$Steps, [int]$IntervalMs = 35) {
     for ($i = 0; $i -lt $Steps; $i++) {
@@ -579,11 +579,12 @@ try {
     }
 
     if (-not $capturedCsv) {
-        throw '[failed] Telemetry CSV was not written after F7 stop.'
+        throw '[blocked] Telemetry CSV was not written after F7 stop.'
     }
 
-    $outcome = 'passed'
-    $message = 'Captured the seven-marker telemetry run. See the analyzer summary.'
+    $script:Run.telemetryScore = Get-LocomotionTelemetryScore $capturedCsv
+    $outcome = $script:Run.telemetryScore.outcome
+    $message = $script:Run.telemetryScore.message
     }
 } catch {
     $errText = $_.Exception.Message
@@ -591,33 +592,14 @@ try {
     $message = $errText
     Write-Warning $errText
 } finally {
-    if ($lock -and $script:Run -and $script:Session -and -not $KeepGame) {
-        try { Stop-TestGame } catch { Write-Warning "Stop-TestGame warning: $_" }
-    }
     try {
-        Finish-RunArtifacts $outcome $message
-        if (($Workbench -or $Packed) -and $script:Run -and $script:Run.ContainsKey('temporaryMO2Journal') -and
-            $script:Run.temporaryCleanup.status -ne 'removed') { $outcome = 'blocked' }
-    } catch {
-        if ($Workbench -or $Packed) { $outcome = 'blocked' }
-        Write-Warning "Finish-RunArtifacts warning: $_"
-    }
-    if ($lock) {
-        $lock.Dispose()
+        $stopError = $null
+        if ($lock -and $script:Run -and $script:Session -and -not $KeepGame) {
+            try { Stop-TestGame } catch { $stopError = $_.Exception.Message }
+        }
+        $exitCode = Complete-LocomotionRun $outcome $message $stopError
+    } finally {
+        if ($lock) { $lock.Dispose() }
     }
 }
-
-if ($capturedCsv -and (Test-Path -LiteralPath $capturedCsv)) {
-    Write-Host ''
-    Write-Host 'Seven-marker telemetry results'
-    $analyzer = Join-Path $PSScriptRoot 'analyze_locomotion_run.py'
-    & python $analyzer $capturedCsv
-    $analyzerExit = $LASTEXITCODE
-    if ($outcome -eq 'passed' -and $analyzerExit -ne 0) {
-        exit $analyzerExit
-    }
-}
-
-if ($outcome -eq 'passed') { exit 0 }
-elseif ($outcome -eq 'failed') { exit 1 }
-else { exit 2 }
+exit $exitCode
