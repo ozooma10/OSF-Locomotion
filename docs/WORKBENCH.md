@@ -7,10 +7,11 @@ Use the [build guide](PLAN.md) to configure xmake and generate the motion librar
 ```powershell
 xmake test
 python -m unittest discover -s tools/workbench -v
+python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 ```
 
-The C++ tests exercise movement, poses, matching, integration and pack loading. The Python suites test the report analyzer and asset pipeline. For individual movement results, run these executables from the repository root after `xmake test`.
+The C++ tests exercise movement, poses, matching, integration and pack loading. The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing. For individual movement results, run these executables from the repository root after `xmake test`.
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |

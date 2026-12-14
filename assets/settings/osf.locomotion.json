@@ -10,7 +10,7 @@
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Feel",
-        "hint": "Snappy has the fastest starts, tightest turns, and shortest stops. Responsive balances quick control with grounded weight. Weighted adds full inertia and longer stops.",
+        "hint": "Snappy turns fastest. Responsive adds some momentum. Weighted takes longer to stop.",
         "default": "responsive",
         "options": {
           "snappy": "Snappy",
@@ -22,14 +22,14 @@
         "key": "locomotion.directional",
         "type": "bool",
         "label": "360 movement",
-        "hint": "Your character faces the way they move while exploring. Off keeps them facing the camera.",
+        "hint": "Face the direction you move while exploring. Turn off to strafe relative to the camera.",
         "default": true
       },
       {
         "key": "locomotion.loweredWeapon360",
         "type": "bool",
         "label": "360 movement with lowered weapon",
-        "hint": "Roam freely in 360° while carrying a relaxed/lowered weapon, and snap straight into 8-way combat strafe the moment you aim, raise, or fire. Requires 360 movement.",
+        "hint": "Keep facing the direction you move until you raise your weapon. Requires 360 movement.",
         "default": true
       }
     ],
@@ -38,28 +38,28 @@
         "key": "locomotion.motionMatching",
         "type": "bool",
         "label": "Motion matching",
-        "hint": "New start, turn, stop, and slope animations with foot planting. Off uses vanilla animations.",
+        "hint": "Match starts, turns and stops to your movement and plant your feet. Turn off for vanilla animations.",
         "default": true
       },
       {
         "key": "locomotion.combatLocomotion",
         "type": "bool",
         "label": "Combat footwork",
-        "hint": "New leg animations while a weapon is drawn. Aiming and recoil stay vanilla. Off uses vanilla animations.",
+        "hint": "Match leg movement while a weapon is drawn. Starfield handles aiming and recoil.",
         "default": true
       },
       {
         "key": "locomotion.contextualGaze",
         "type": "bool",
         "label": "Contextual NPC gaze",
-        "hint": "Subtly glances toward nearby speaking NPCs, companions, and close face-to-face NPCs while holstered and exploring slowly. Yields to mouse movement and faster movement.",
+        "hint": "Glance toward nearby NPCs while moving slowly with weapons holstered. Panning the camera cancels the glance.",
         "default": true
       },
       {
         "key": "locomotion.armCarriageDeg",
         "type": "float",
         "label": "Arm spread (deg)",
-        "hint": "How far the arms hang from the body while holstered. Lower for slim builds, higher for broad ones. Spacesuit clearance is added automatically.",
+        "hint": "Lower values bring your arms closer to your body. Spacesuits add clearance automatically.",
         "default": 0.0,
         "min": -6.0,
         "max": 6.0,
