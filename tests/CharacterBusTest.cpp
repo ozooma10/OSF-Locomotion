@@ -2,6 +2,7 @@
 
 #include "API/CharacterBusCore.h"
 #include "Animation/AirborneController.h"
+#include "Animation/PoseStamp.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
 #include "Telemetry/GraphVarCache.h"
@@ -525,6 +526,61 @@ namespace
 		}
 	}
 
+	void TestLeaseChangesDuringReplay()
+	{
+		using Animation::PoseStampCount;
+		for (const bool paused : { false, true }) {
+			for (const auto flag : { kOSFLease_YieldFullBodyPose, kOSFLease_YieldUpperBody,
+					kOSFLease_YieldHeadNeck, kOSFLease_YieldAirbornePose }) {
+				API::CharacterBusCore bus;
+				OSFLocomotionBlackboardV1 replay{}, original{};
+				EXPECT(bus.BeginCompose(MsToNs(10), false, true, 55, replay));
+				original.engineFrameStamp = 55;
+				original.simDtSec = 0.016f;
+				original.extFlags2 = kOSFBBExt2_JustTouchedDown;
+				original.airbornePhase = kOSFAir_Landing;
+				EXPECT(bus.PublishBlackboardForFrame(original, true, false));
+				EXPECT(!bus.BeginCompose(MsToNs(20), paused, true, 55, replay));
+
+				struct Claim {
+					API::CharacterBusCore& bus;
+					OSFLocomotionLeaseFlags flag;
+					OSFLocomotionLeaseHandle handle{};
+				} claim{ bus, flag };
+				auto layer = bus.RegisterPoseLayer("owner", kOSFPoseStage_ActionOverride, 0,
+					[](const OSFPoseLayerContextV1* ctx, void* data) {
+						auto& c = *static_cast<Claim*>(data);
+						c.handle = c.bus.AcquireLease("owner", c.flag, 0, 0, MsToNs(20));
+						for (int i = 0; i < 3; ++i) ctx->rigLocalTransforms[i * 16] = 0.75f;
+					}, &claim);
+				OSFPoseLayerContextV1 ctx{};
+				float slots[48]{};
+				ctx.rigLocalTransforms = slots;
+				ctx.rigBoneCount = 3;
+				EXPECT(bus.InvokePoseLayer(layer, &ctx));
+				replay.activeLeaseMask = bus.ActiveLeaseMask(MsToNs(20));
+				const auto n = PoseStampCount(1, 2, 3, true, true, &replay);
+				for (std::size_t i = 0; i < n; ++i) slots[i * 16] = 1.f;
+				EXPECT(slots[0] == ((flag == kOSFLease_YieldUpperBody || flag == kOSFLease_YieldHeadNeck) ? 1.f : 0.75f));
+				EXPECT(slots[16] == (flag == kOSFLease_YieldHeadNeck ? 1.f : 0.75f));
+				EXPECT(slots[32] == 0.75f);
+				EXPECT(replay.simDtSec == 0.f && !(replay.extFlags2 & kOSFBBExt2_JustTouchedDown));
+				EXPECT(bus.ReleaseLease(claim.handle));
+				EXPECT(bus.UnregisterPoseLayer(layer));
+				replay.activeLeaseMask = bus.ActiveLeaseMask(MsToNs(21));
+				EXPECT(PoseStampCount(1, 2, 3, false, true, &replay) == 1);
+				EXPECT(PoseStampCount(1, 2, 3, true, false, &replay) == 2);
+				EXPECT(PoseStampCount(1, 2, 3, true, true, &replay) == 3);
+				EXPECT(bus.BeginCompose(MsToNs(30), false, true, 56, replay));
+			}
+		}
+		OSFLocomotionBlackboardV1 ground{};
+		ground.activeLeaseMask = kOSFLease_YieldAirbornePose;
+		EXPECT(PoseStampCount(1, 2, 3, true, true, &ground) == 3);
+		ground.flags |= kOSFBB_InAir;
+		EXPECT(PoseStampCount(1, 2, 3, true, true, &ground) == 0);
+	}
+
 	Matching::MotionDatabase BuildMinimalAirborneDb()
 	{
 		Matching::MotionDatabase db;
@@ -859,6 +915,7 @@ int main()
 	TestGraphEventListeners();
 	TestDispatchRemoval<true>();
 	TestDispatchRemoval<false>();
+	TestLeaseChangesDuringReplay();
 	TestAirborneAerialCompatYields();
 	TestV11MantleTakeoverAndBlackboardCompat();
 	TestDuplicateComposeAndLosingDriveAndGraphVarRetries();

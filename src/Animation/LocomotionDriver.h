@@ -4,6 +4,7 @@
 // composes world transforms for skinning.
 
 #include "Input/InputObserver.h"
+#include "OSF/LocomotionAPI.h"
 #include "Movement/DirectionalController.h"
 #include "Telemetry/RigMath.h"
 
@@ -138,7 +139,8 @@ namespace OSF::Locomotion::Animation
 		DriverStatus PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx);
 
 		// Replays can write a fresh local buffer, but must never bind a new rig or advance state.
-		[[nodiscard]] bool RestampCachedPose(RE::BGSModelNode* a_modelNode) noexcept;
+		[[nodiscard]] bool RestampCachedPose(RE::BGSModelNode* a_modelNode,
+			const OSFLocomotionBlackboardV1& a_replay) noexcept;
 
 		// Captures an externally authored full-body pose from rig->local (e.g. from a
 		// PostLocomotion layer holding kOSFLease_YieldFullBodyPose) so releasing the lease

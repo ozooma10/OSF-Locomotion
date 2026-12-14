@@ -1,4 +1,5 @@
 #include "Animation/LocomotionDriver.h"
+#include "Animation/PoseStamp.h"
 
 #include "API/CharacterBus.h"
 #include "OSF/LocomotionAPI.h"
@@ -826,21 +827,16 @@ namespace OSF::Locomotion::Animation
 			return job.Run();
 		}
 
-		void StampDisplayedPose(
-			const RE::BGSModelNode* a_model,
-			float*                  a_localBuf,
-			bool                    a_stampUpperBody = true,
-			bool                    a_stampHeadNeck = true) const noexcept
+		bool StampDisplayedPose(const RE::BGSModelNode* a_model, float* a_localBuf,
+			bool a_stampUpperBody, bool a_stampHeadNeck,
+			const OSFLocomotionBlackboardV1* a_replay = nullptr) const noexcept
 		{
 			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(holsteredBank.clips.NumJoints())) {
-				return;
+				return false;
 			}
-			const std::size_t stampEnd = !a_stampUpperBody
-				? binding.lowerWaistEnd
-				: (a_stampHeadNeck ? binding.bones.size() : binding.bodyUpperEnd);
-			if (stampEnd == 0u) {
-				return;
-			}
+			const auto stampEnd = PoseStampCount(binding.lowerWaistEnd, binding.bodyUpperEnd,
+				binding.bones.size(), a_stampUpperBody, a_stampHeadNeck, a_replay);
+			if (stampEnd == 0u) return false;
 			const std::uint32_t nodeCount = a_model->nodes.size();
 			const auto* const nodesPtr = a_model->nodes.data();
 			const auto* const bonesPtr = binding.bones.data();
@@ -891,6 +887,7 @@ namespace OSF::Locomotion::Animation
 				}
 				// Preserve live scale in slot[15] and nodeLocal[15] so character scaling/morphs stay intact.
 			}
+			return true;
 		}
 
 		// Captures live rotations for the 8-bone aerial additive chain (COM -> C_Spine..C_Chest -> C_Neck..C_Head)
@@ -3686,7 +3683,8 @@ namespace OSF::Locomotion::Animation
 		_impl->CaptureExternalHandbackSnapshot(localBuf, a_nowSec, a_dt);
 	}
 
-	bool LocomotionDriver::RestampCachedPose(RE::BGSModelNode* a_modelNode) noexcept
+	bool LocomotionDriver::RestampCachedPose(RE::BGSModelNode* a_modelNode,
+		const OSFLocomotionBlackboardV1& a_replay) noexcept
 	{
 		std::scoped_lock l{ _impl->lock };
 		if (_impl->mode == DriveMode::kInactive || !a_modelNode || !a_modelNode->rig ||
@@ -3695,8 +3693,8 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 		auto* localBuf = reinterpret_cast<float*>(a_modelNode->rig->local->data);
-		_impl->StampDisplayedPose(a_modelNode, localBuf, _impl->lastStampedUpperBody, _impl->lastStampedHeadNeck);
-		return true;
+		return _impl->StampDisplayedPose(a_modelNode, localBuf, _impl->lastStampedUpperBody,
+			_impl->lastStampedHeadNeck, &a_replay);
 	}
 
 	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx)

@@ -662,7 +662,7 @@ namespace OSF::Locomotion::Telemetry
 				refreshLease();
 				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, replay, root);
 				refreshLease();
-				replay.locomotionActive = driverLoaded && driver.RestampCachedPose(a_this) ? 1u : 0u;
+				replay.locomotionActive = driverLoaded && driver.RestampCachedPose(a_this, replay) ? 1u : 0u;
 				if (isPaused) {
 					bus.PublishBlackboard(replay);
 				}
