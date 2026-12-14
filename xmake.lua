@@ -149,6 +149,14 @@ task("dev")
     end)
 task_end()
 
+target("osf-locomotion-pack")
+    set_kind("binary")
+    set_default(false)
+    add_packages("fastgltf", "ozz-animation")
+    add_includedirs("src")
+    add_files("tools/pack/*.cpp", "src/Animation/ClipLoader.cpp", "src/Animation/ClipArchive.cpp", "src/Animation/LocomotionPack.cpp")
+target_end()
+
 task("release")
     set_menu {
         usage = "xmake release [options]",
