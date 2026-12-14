@@ -236,20 +236,25 @@ def position_review(rows):
     def xy(r, key):
         return complex(r[key + '_x'], r[key + '_y'])
 
+    def continuous(a, b):
+        return (a['frame'] + 1 == b['frame'] and a['marker'] == b['marker'] and
+                0 < a['filter_qpc'] <= a['commit_qpc'] <= a['ctrl_qpc'] < b['ctrl_qpc'] and
+                a['mm_lower_owner'] == 'gasp_360' and a['ctrl_input_dt'] > 0 and
+                0 <= a['world_remainder_s'] < a['world_step_dt'] and
+                abs(xy(a, 'log') - xy(b, 'actor_before')) <= .001)
+
     for i, kind in sorted(events.items()):
         prev, r = rows[i-1:i+1]
         event = dict(frame=i, marker=int(r['marker']), kind=kind, x=r['log_x'], y=r['log_y'])
         # Physics runs after Move. Its result is visible just before the NEXT
         # Move, not in ctrl_after. A catch-up needs one more completed sample.
-        count = 2 if kind == 'short/catch-up' else 1
+        # Include the recovery from a backstep when available. A correction
+        # can be too large for the short-step detector yet rebound in one tick.
+        follow = kind == 'backward' and i+2 < len(rows) and continuous(rows[i+1], rows[i+2])
+        count = 2 if kind == 'short/catch-up' or follow else 1
         window = rows[i-1:i+count+1]
         if (len(window) != count + 2 or cmd(prev) < .01 or
-                any(a['frame'] + 1 != b['frame'] or a['marker'] != b['marker'] or
-                    not 0 < a['filter_qpc'] <= a['commit_qpc'] <= a['ctrl_qpc'] < b['ctrl_qpc'] or
-                    a['mm_lower_owner'] != 'gasp_360' or a['ctrl_input_dt'] <= 0 or
-                    not 0 <= a['world_remainder_s'] < a['world_step_dt'] or
-                    abs(xy(a, 'log') - xy(b, 'actor_before')) > .001
-                    for a, b in zip(window, window[1:]))):
+                not all(continuous(a, b) for a, b in zip(window, window[1:]))):
             yield dict(event, status='unpaired')
             continue
         axis = xy(prev, 'cmd_vel') / cmd(prev)
@@ -362,17 +367,18 @@ def analyze(path, dll, stress=False, sprint_curves=False):
             report.extend(['', '### Position observations', '',
                            'Distances in cm along the preceding command. Each actor step equals controller travel '
                            'plus the change in actor lead. Paired rows use the next Move sample. '
-                           'The JSON includes both steps for each catch-up.', '',
-                           '| Frame | Marker | Event | Actor step | Controller / expected | Lead before / after | Request error (mm) |',
-                           '|---|---|---|---:|---:|---:|---:|'])
+                           'The final column shows the following actor step when available for backward and short steps.', '',
+                           '| Frame | Marker | Event | Actor step | Controller / expected | Lead before / after | Request error (mm) | Next actor step |',
+                           '|---|---|---|---:|---:|---:|---:|---:|'])
             for e in result['positions']:
                 label = f"| {e['frame']} | {e['marker']} | {e['kind']} |"
                 if e['status'] == 'unpaired':
-                    report.append(label + ' unpaired | - | - | - |')
+                    report.append(label + ' unpaired | - | - | - | - |')
                     continue
                 s = e['steps'][0]
+                following = f"{e['steps'][1]['actor_cm']:.2f}" if len(e['steps']) > 1 else '-'
                 report.append(label + f" {s['actor_cm']:.2f} | {s['controller_cm']:.2f} / {s['expected_cm']:.2f} | "
-                              f"{e['prior_lead_cm']:.2f} / {s['lead_cm']:.2f} | {s['request_error_mm']:.3f} |")
+                              f"{e['prior_lead_cm']:.2f} / {s['lead_cm']:.2f} | {s['request_error_mm']:.3f} | {following} |")
     if sprint_curves:
         report.extend(['', 'This focused run measures controller speed on three sprint circles. '
                        'Command overspeed fails the test. Review flags identify controller speed anomalies or uneven steps.'])

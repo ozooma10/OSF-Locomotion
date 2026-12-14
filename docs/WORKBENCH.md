@@ -89,10 +89,18 @@ In three instrumented runs on 1.16.244.0 at 120 FPS, physics advanced at 60 Hz. 
 
 ## Investigating backward and uneven steps
 
-The position table covers the whole capture, including focused sprint runs. It shows lock onsets, backward steps over 1 cm against the previous command, and short steps followed by catch-up. The existing pass, review and failure checks remain separate. For each observation, `workbench.json` records the frame, marker, XY location and signed distances along the preceding command. A short step includes the next frame as a second measurement. Unpaired samples have insufficient timing, ownership or position continuity to draw a conclusion.
+The position table covers the whole capture, including focused sprint runs. It shows lock onsets, backward steps over 1 cm against the previous command, and short steps followed by catch-up. The existing pass, review and failure checks remain separate. For each observation, `workbench.json` records the frame, marker, XY location and signed distances along the preceding command. Short steps require the following frame. Backward steps include it when available so a large rebound remains visible even if the first step exceeds the short-step threshold. Unpaired samples have insufficient timing, ownership or position continuity to draw a conclusion.
 
 The controller advances during physics after Move returns. Use the next frame's pre-Move sample to measure that travel. The actor step equals controller travel plus the change in the actor's lead over the controller. If the controller stays still and a 4 cm lead disappears, the actor steps back 4 cm even with zero requested motion.
 
 - **Request error** compares the world command converted into actor space over the native input interval, the submitted local displacement, the controller input and the desired velocity multiplied by that interval. A large discrepancy warrants inspecting the movement handoff.
 - **Controller / expected** compares actual travel with the command integrated over completed physics steps. An interruption at the same location over multiple passes suggests checking the route for contact. The telemetry does not identify collision geometry.
 - **Lead** measures how far the actor is ahead of the controller. The JSON also shows the lead predicted from the current command and unused physics time. At 120 FPS with 60 Hz physics, a frame can have zero controller travel. If the lead falls short and returns on the next physics tick, inspect both frames together before changing the mover.
+
+### December 14, 2026 regression on 1.16.244.0
+
+The Responsive workbench ran both routes with build `f192868ca8353a40a1944d923ee1f1a8-9`. At 225% the focused controller peak fell from 16.73 to 14.28 m/s against a 14.29 m/s target. The count above 102% dropped from 108 of 249 steps to 0 of 250. The extended run also peaked at 14.28 m/s with 0 of 251 steps above 102%. Neither run triggered the short-step check. Three extended checks still warranted review.
+
+- The scripted lock removed a 4.36 cm lead, matching the prediction from 10.28 ms of unused physics time. All 98 locked samples had zero controller input.
+- The 100% turn had 17 steps below half speed. At frame 23641 the controller advanced 5.62 cm of the expected 10.58 cm, the lead fell by 8.43 cm and the actor moved back 2.81 cm. Restricted travel is consistent with contact on this route. The focused 100% turn had no such slow steps.
+- The other backward step occurred at 225%. At frame 25945 the actor moved back 4.90 cm on a frame without a physics tick, then forward 29.91 cm along the same axis. Controller travel was 0 and 23.80 cm respectively, matching both commands. The resulting single-frame actor speed spike warrants visual review even when the controller stays within the sprint limit.

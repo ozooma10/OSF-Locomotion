@@ -106,12 +106,20 @@ class WorkbenchTest(unittest.TestCase):
         event, = position_review(rows)
         self.assertEqual(event['kind'], 'backward')
         self.assertAlmostEqual(event['prior_lead_cm'], 4)
-        s, = event['steps']
+        s, following = event['steps']
         self.assertAlmostEqual(s['actor_cm'], -3)
         self.assertAlmostEqual(s['controller_cm'], 1)
         self.assertAlmostEqual(s['lead_cm'], 0)
         self.assertAlmostEqual(s['request_error_mm'], 0)
         self.assertAlmostEqual(s['travel_error_mm'], 70)
+        # A backward correction can rebound even when it is too large to
+        # match the short-step detector. Preserve it at a capture boundary.
+        self.assertAlmostEqual(following['actor_cm'], 4)
+        self.assertAlmostEqual(following['controller_cm'], 0)
+        self.assertEqual(next(position_review(rows[:-1]))['steps'], [s])
+        rows[-1]['marker'] = 19
+        self.assertEqual(next(position_review(rows))['steps'], [s])
+        rows[-1]['marker'] = 18
         rows[1]['ctrl_input_y'] = -.04
         self.assertAlmostEqual(next(position_review(rows))['steps'][0]['request_error_mm'], 80)
         rows[2]['ctrl_qpc'] = rows[1]['ctrl_qpc']
