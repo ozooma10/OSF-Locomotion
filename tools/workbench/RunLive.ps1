@@ -17,7 +17,7 @@ function Wait-WorkbenchCaptureFocus {
 
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
+    param([switch]$Stress, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -37,6 +37,7 @@ function Invoke-LocomotionWorkbench {
     if ($Stress) {
         $scenarios += 'Opposites','Taps','Compass','Gaits','AirTurns','Flicks','Slalom','SlalomOff','ToggleMoving'
     }
+    if ($Wall) { $scenarios = @('Wall') }
     if ($SprintCurves) { $scenarios = @() }
     if ($Stress -or $SprintCurves) { $scenarios += 'Sprint100','Sprint150','Sprint225' }
     if ($Combat) {
@@ -86,6 +87,7 @@ function Invoke-LocomotionWorkbench {
             Jump { $driver.Jump() }
             Curves { $driver.Curves() }
             Stick { $driver.Stick() }
+            Wall { $driver.Wall() }
             Opposites { $driver.Opposites() }
             Taps { $driver.Taps() }
             Compass { $driver.Compass() }
@@ -140,6 +142,7 @@ function Invoke-LocomotionWorkbench {
     $csvPath = Join-Path $script:Run.path ([IO.Path]::GetFileName($csv))
     $analysisArgs = @($csvPath, '--dll', $script:WorkbenchDll)
     if ($Stress) { $analysisArgs += '--stress' }
+    if ($Wall) { $analysisArgs += '--wall' }
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
     if ($Combat) { $analysisArgs += $(if ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
     & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host

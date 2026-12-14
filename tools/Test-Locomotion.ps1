@@ -11,7 +11,8 @@
 
     -Workbench, -Stress and -SprintCurves use the instrumented DLL with loose
     clips or, with -Packed, the release pack. -Packed -Combat records combat
-    transitions and accepts -WithAnimation. See docs/WORKBENCH.md.
+    transitions and accepts -WithAnimation. -Wall checks four side-on contacts
+    from the pinned fixture. See docs/WORKBENCH.md.
 #>
 [CmdletBinding()]
 param(
@@ -24,12 +25,17 @@ param(
     [switch]$Workbench,
     [switch]$Stress,
     [switch]$SprintCurves,
+    [switch]$Wall,
     [switch]$SkipBuild,
     [switch]$KeepGame,
     [string]$HarnessRoot = (Join-Path $PSScriptRoot '..\..\OSF Test Harness')
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Wall) {
+    if ($Stress -or $SprintCurves -or $Combat) { throw 'Use -Wall as a separate workbench route.' }
+    $Workbench = $true
+}
 if ($Combat) {
     if (-not $Packed -or $Stress -or $SprintCurves) { throw 'Use -Combat with -Packed by itself or with -WithAnimation.' }
     $Workbench = $true
@@ -456,7 +462,7 @@ try {
         $outcome = 'passed'
         $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
     } elseif ($Workbench) {
-        Invoke-LocomotionWorkbench -Stress:$Stress -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
+        Invoke-LocomotionWorkbench -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks

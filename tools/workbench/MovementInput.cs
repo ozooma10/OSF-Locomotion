@@ -147,6 +147,20 @@ public sealed class MovementInput
         });
     }
 
+    // From the pinned spawn, sprint left to the long wall, then back
+    // away and return three times at normal running speed.
+    public void Wall()
+    {
+        Owned(() => { Press(Shift); Press('A'); Wait(3600); });
+        Wait(360);
+        for (int i = 0; i < 3; ++i) {
+            Owned(() => { Press('D'); Wait(830); });
+            Wait(350);
+            Owned(() => { Press('A'); Wait(1230); });
+            Wait(350);
+        }
+    }
+
     public void Stick() => Owned(() => { Press('W'); Wait(3000); });
 
     public void Opposites()

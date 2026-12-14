@@ -40,10 +40,11 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 | `-Packed -Workbench` | Packed workbench | Six movement cases below |
 | `-Packed -Stress` | Packed workbench | All 18 markers, about five minutes |
 | `-Packed -SprintCurves` | Packed workbench | Three sprint circles on a fresh save, numbered 1–3 |
+| `-Packed -Wall` | Packed workbench | Sprint left into the fixture wall, then back away and run into it three more times |
 | `-Packed -Combat` | Packed workbench | Holstered movement, raised and lowered strafing, then recovery after sheathing |
 | `-Packed -Combat -WithAnimation` | Packed workbench | Adds playback at marker 5 and checks which plugin controls the lower body before, during and after the clip |
 
-The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress` or `-SprintCurves` and install the development mod first.
+The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.
 
 The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. The runner saves `telemetry-analysis.log` and records the score under `telemetryScore` in `result.json`. Missing markers block the run. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
@@ -76,11 +77,16 @@ Open the printed directory under `artifacts/game-tests/`. Check `result.json` fo
 
 Exit code **0** means the assertions passed, **1** means a measured failure and **2** means the run lacked coverage or was blocked. Pending cleanup blocks a pass. If an assertion also failed, the report keeps both reasons and returns **1**. **Review** flags can accompany a passing run. Check the position table even when no assertion failed.
 
+The profiler counts calls that reuse a cached pose. The CSV records fresh updates only. If the counts differ, the scorer requires the Character Bus and original compose counters to match the row count and two telemetry measurements per row. Unexplained gaps block the run.
+
 - **Sprint.** The fixture target is 6.35 m/s times the speed scale. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
-- **Lock.** The controller should receive zero input and request zero velocity from the first locked tick. The scorer checks the predicted lead, travel inside `Move` and final actor and scene-root positions against a 1 mm tolerance. A root shift over 1 cm gets a separate review flag.
+- **Lock.** Input and requested velocity must be zero from the first locked tick. The actor must reach the stationary controller on the first locked frame, even when that frame has no physics tick. The scorer checks the expected offset, travel inside `Move` and actor and scene-root positions to 1 mm. A shift over 1 cm in either direction gets a separate review flag.
+- **Wall.** All four approaches must lose travel at the fixture wall. The test requires at least one native projection to step back over 1 cm. Any such step in the resulting actor or scene-root position fails.
 - **Uneven steps.** Compare each short step with the next frame. At 120 FPS and 60 Hz physics, a frame can have no physics tick. Measure controller travel between consecutive `ctrl_before` samples. The physics result arrives after `Move` returns.
 
-Actor travel equals controller travel plus the change in the actor's lead. If a 5 cm lead disappears while the controller stands still, the actor moves back 5 cm. Check `request_error_mm` for a mismatch in submitted motion, then compare actual and expected travel for signs of contact. An unpaired row lacks enough continuous samples to tell. Use video to judge visibility.
+On grounded third-person moves owned by the holstered mover, compare Starfield’s projected XY (`projected_x/y`) with the actor (`log_x/y`) and scene root (`cap_x/y`) when `ctrl_interpolated` is 1. After a landing or a change of control, the actor eases into interpolation over six physics ticks. It then follows the last completed controller step, up to one tick behind native projection (16.7 ms at 60 Hz). This keeps a collision or speed lock from retracting predicted travel. The controller and vertical motion stay native.
+
+Actor travel equals controller travel plus the change in the actor's lead. A negative lead means the actor trails the controller. Check `request_error_mm` for a mismatch in submitted motion, then compare actual and expected travel for signs of contact. An unpaired row lacks enough continuous samples to tell. Use video to judge visibility.
 
 ## Rescore a saved run
 

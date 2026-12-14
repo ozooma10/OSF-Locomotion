@@ -1,7 +1,7 @@
 import unittest
 
 from analyze import (Missing, clip_names, controller_lock, curves, jump, lock, lock_position, position_review,
-                     lock_segment, reversals, score, stick, uneven_steps)
+                     lock_segment, reversals, score, stick, uneven_steps, validate_capture_count, wall_checks)
 
 
 def sample(i, y=1.0, speed=4.0):
@@ -98,6 +98,61 @@ class WorkbenchTest(unittest.TestCase):
         first['ctrl_qpc'] = prev['ctrl_qpc']
         with self.assertRaisesRegex(Missing, 'unpaired'):
             controller_lock(rows)
+
+    def test_interpolated_lock_with_and_without_a_completed_tick(self):
+        prev, first = sample(0), sample(1, speed=0)
+        prev.update(ctrl_interpolated=1, ctrl_qpc=3, world_step_dt=.02, world_remainder_s=.005,
+                    log_x=0, log_y=-.06)
+        first.update(frame=1, movement_locked=1, filter_qpc=4, commit_qpc=5, ctrl_qpc=6,
+                     ctrl_interpolated=1, world_steps=0, world_step_dt=.02, world_remainder_s=.015,
+                     ctrl_input_x=0, ctrl_input_y=0, ctrl_desired_x=0, ctrl_desired_y=0,
+                     actor_before_x=0, actor_before_y=-.06, ctrl_before_x=0, ctrl_before_y=0,
+                     ctrl_after_x=0, ctrl_after_y=0, log_x=0, log_y=-.02, cap_y=-.02)
+        rows = [prev, first]
+        self.assertEqual(controller_lock(rows)[0], 'review')
+        first.update(log_y=0, cap_y=0)
+        self.assertEqual(controller_lock(rows)[0], 'passed')
+        first['world_steps'] = 1
+        self.assertEqual(controller_lock(rows)[0], 'passed')
+        first['ctrl_interpolated'] = 0
+        with self.assertRaisesRegex(Missing, 'interpolation'):
+            controller_lock(rows)
+
+    def test_wall_requires_contact_and_checks_both_position_streams(self):
+        rows = []
+        for i in range(12):
+            r = sample(i, y=0, speed=0)
+            r.update(marker=1, frame=i, ctrl_qpc=i+1, ctrl_interpolated=1,
+                     world_steps=1, world_step_dt=1/60, ctrl_before_x=-14.58,
+                     move_x=-1 if i%3 < 2 else 0, cmd_vel_x=-4 if i%3 < 2 else 0,
+                     projected_x=-14.63 if not i%3 else -14.58, projected_y=0,
+                     log_x=-14.58, log_y=0, cap_x=-14.58, cap_y=0)
+            rows.append(r)
+        self.assertEqual(wall_checks(rows[:-3])['Wall contacts'][0], 'blocked')
+        self.assertTrue(all(status == 'passed' for status, _ in wall_checks(rows).values()))
+        for name in ('log_x', 'cap_x'):
+            rows[1][name] += .03
+            self.assertEqual(wall_checks(rows)['Wall response'][0], 'failed')
+            rows[1][name] -= .03
+        for r in rows:
+            r['ctrl_interpolated'] = 0
+        self.assertEqual(wall_checks(rows)['Native projection'][0], 'blocked')
+
+    def test_replay_counts_require_independent_evidence_of_every_fresh_frame(self):
+        counts = {'Hook_ModelNode_PlayerTotal': 3249, 'Compose_CharacterBus': 3248,
+                  'Hook_ModelNode_OrigCompose': 3248, 'Compose_TelemetryCapture': 6496}
+        perf = {'player_frames': 3249, 'stages': [dict(name=k, calls=v) for k, v in counts.items()]}
+        self.assertEqual(validate_capture_count(perf, 3248), 1)
+        with self.assertRaises(Missing):
+            validate_capture_count(perf, 3247)
+        for stage in perf['stages']:
+            stage['calls'] += 1
+            with self.assertRaises(Missing):
+                validate_capture_count(perf, 3248)
+            stage['calls'] -= 1
+        with self.assertRaises(Missing):
+            validate_capture_count({'player_frames': 3249}, 3248)
+        self.assertEqual(validate_capture_count({'player_frames': 3248}, 3248), 0)
 
     def test_two_frame_position_catchup(self):
         rows = [sample(i) for i in range(5)]

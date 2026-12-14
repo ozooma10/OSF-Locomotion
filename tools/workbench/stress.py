@@ -83,12 +83,14 @@ def curve_checks(rows, first_marker):
             for m, scale in enumerate((1, 1.5, 2.25), first_marker)}
 
 
-def backward_steps(rows):
+def backward_steps(rows, position='log'):
     for a, b in zip(rows, rows[1:]):
         if a['marker'] != b['marker'] or speed(a) < 1.5 or not b['filter_qpc']:
             continue
-        delta = ((b['log_x']-a['log_x'])*a['cmd_vel_x'] +
-                 (b['log_y']-a['log_y'])*a['cmd_vel_y']) / speed(a)
+        if position == 'projected' and not (a['ctrl_interpolated'] and b['ctrl_interpolated']):
+            continue
+        delta = sum((b[position + k] - a[position + k]) * a['cmd_vel' + k]
+                    for k in ('_x', '_y')) / speed(a)
         if delta < -.01:
             yield delta, int(b['frame'])
 
