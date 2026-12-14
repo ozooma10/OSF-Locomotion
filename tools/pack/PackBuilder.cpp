@@ -1,7 +1,7 @@
 #include "PackBuilder.h"
-#include "Animation/LocomotionPack.h"
 #include "Animation/BinaryFile.h"
 
+#include <span>
 #include <spanstream>
 
 namespace OSF::Locomotion::Animation
@@ -9,6 +9,14 @@ namespace OSF::Locomotion::Animation
 	namespace
 	{
 		using H = PackHeader;
+		struct ClipSpec
+		{
+			const char* name;
+			const char* path;
+			bool loop;
+		};
+#include "PackClips.inc"
+
 		struct Builder
 		{
 			H header;
@@ -34,16 +42,8 @@ namespace OSF::Locomotion::Animation
 				{
 					std::ispanstream stream{ std::string_view(reinterpret_cast<const char*>(bytes.data() + start), bytes.size() - start) };
 					Matching::MotionDatabase db;
-					if (!db.LoadFromStream(stream, error)) return false;
-					for (const auto& clip : db.clips) {
-						const auto& rel = clip.glbRelPath;
-						if (!rel.starts_with("clips/") || !rel.ends_with(".glb") || rel.size() <= 10 ||
-						    rel.find_first_of("/\\:", 6) != std::string::npos) {
-							error = "invalid GLB path in " + path.string() + " for " + clip.name;
-							return false;
-						}
-						paths.push_back(rel);
-					}
+					if (!db.LoadFromStream(stream, error) || !ValidateReleaseBank(db, dbSection, error)) return false;
+					for (const auto& clip : db.clips) paths.push_back(clip.glbRelPath);
 				}
 
 				// Compile the exact ordered database inputs on every release. Never
@@ -59,6 +59,28 @@ namespace OSF::Locomotion::Animation
 				return true;
 			}
 		};
+	}
+
+	bool ValidateReleaseBank(const Matching::MotionDatabase& db, PackHeader::Section section, std::string& error)
+	{
+		const bool holstered = section == H::HolsteredDb;
+		const std::string bank = holstered ? "holstered" : "combat";
+		const std::span<const ClipSpec> expected = holstered
+			? std::span<const ClipSpec>{ kHolstered } : std::span<const ClipSpec>{ kCombat };
+		if (db.clips.size() != expected.size()) {
+			error = bank + " expected " + std::to_string(expected.size()) + " clips, found " + std::to_string(db.clips.size());
+			return false;
+		}
+		for (std::size_t i = 0; i < expected.size(); ++i) {
+			const auto& clip = db.clips[i];
+			const auto& spec = expected[i];
+			if (clip.name != spec.name || clip.glbRelPath != spec.path || clip.isLoop != spec.loop) {
+				error = bank + " clip " + std::to_string(i) + " must match " + spec.path +
+					(spec.loop ? " (loop)" : " (one shot)") + ", found " + clip.name + " at " + clip.glbRelPath;
+				return false;
+			}
+		}
+		return true;
 	}
 
 	bool BuildLocomotionPack(const std::filesystem::path& assets, const std::filesystem::path& output, std::string& error)

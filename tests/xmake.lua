@@ -134,6 +134,7 @@ target("osf-locomotion-runtime-profiler-test")
 target_end()
 
 target("osf-locomotion-pack-test")
+    add_rules("locomotion.pack_catalog")
     set_kind("binary")
     set_default(false)
     add_tests("default")
