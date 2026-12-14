@@ -15,6 +15,8 @@
     -Combat records a packed workbench transition sequence.
     -WithAnimation enables installed OSF Animation and the private compose probe
     with -Packed (release DLL) or -Packed -Combat (instrumented DLL).
+    -MultiActor adds two cast orders on the release DLL with -Packed -WithAnimation.
+    -PeerScript selects the Animation author's compiled OSFAnimationSmoke.pex.
     -SprintCurves isolates the three sprint circles on a fresh fixture.
 #>
 [CmdletBinding()]
@@ -23,6 +25,8 @@ param(
     [switch]$Packed,
     [switch]$Combat,
     [switch]$WithAnimation,
+    [switch]$MultiActor,
+    [string]$PeerScript,
     [switch]$Workbench,
     [switch]$Stress,
     [switch]$SprintCurves,
@@ -42,6 +46,9 @@ if ($WithAnimation -and (-not $Packed -or (($Workbench -or $Stress -or $SprintCu
 if ($Packed -and $KeepGame) { throw '[blocked] Packed gameplay tests must be disposable.' }
 if ($Stress -and $SprintCurves) { throw 'Select either -Stress or -SprintCurves.' }
 if ($Stress -or $SprintCurves) { $Workbench = $true }
+if ($MultiActor -and (-not $Packed -or -not $WithAnimation -or $Workbench)) {
+    throw 'Use -MultiActor with -Packed -WithAnimation on the release build.'
+}
 if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
 }
@@ -64,6 +71,17 @@ if ($Packed) {
         $composeProbe = Join-Path $ProjectRoot '..\OSF Animation\build\compose-probe\OSFComposeProbe.dll'
         $animationDll = Join-Path $script:ModRoot 'OSF Animation\SFSE\Plugins\OSF Animation.dll'
         $settingsDll = Join-Path $script:ModRoot 'OSF Settings\SFSE\Plugins\OSFSettings.dll'
+        $pairProbe = $null
+        if ($MultiActor) {
+            $scenarioName += 'Pair'
+            $pairProbe = Join-Path $ProjectRoot 'build\pair-probe\OSFPairProbe.dll'
+            if (-not $PeerScript) {
+                $PeerScript = Join-Path $ProjectRoot '..\OSF Animation\build\release-author-validation\Scripts\OSFAnimationSmoke.pex'
+            }
+            if ((Split-Path $PeerScript -Leaf) -ne 'OSFAnimationSmoke.pex' -or -not (Test-Path -LiteralPath $PeerScript -PathType Leaf)) {
+                throw '[blocked] Supply -PeerScript with the Animation test fixture OSFAnimationSmoke.pex.'
+            }
+        }
         foreach ($file in $composeProbe, $animationDll, $settingsDll) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "[blocked] Missing interop dependency $file" }
         }
@@ -82,6 +100,10 @@ if (-not $SkipBuild) {
     Write-Host '[LocomotionTest] Building and unit-testing OSF Locomotion...'
     Push-Location $ProjectRoot
     try {
+        if ($MultiActor) {
+            & xmake build OSFPairProbe
+            if ($LASTEXITCODE -ne 0) { throw '[blocked] Pair probe build failed.' }
+        }
         if ($Packed) {
             & xmake release
             if ($LASTEXITCODE -ne 0) { throw '[blocked] Packed release build failed.' }
@@ -291,6 +313,15 @@ try {
     }
     if ($WithAnimation) {
         Copy-Item -LiteralPath $composeProbe,$settingsDll -Destination $harnessPluginDir
+        if ($MultiActor) {
+            Copy-Item -LiteralPath $pairProbe -Destination $harnessPluginDir
+            $scripts = Join-Path $script:ModRoot ($script:HarnessModName + '\Scripts')
+            [IO.Directory]::CreateDirectory($scripts) | Out-Null
+            Copy-Item -LiteralPath $PeerScript -Destination $scripts
+            $script:Run.peerScriptSha256 = (Get-FileHash -LiteralPath $PeerScript).Hash
+            Copy-Item -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'workbench\PairProbe.cpp'),
+                (Join-Path $PSScriptRoot 'workbench\AnimationInterop.ps1') -Destination (Join-Path $script:Run.path 'scenario-source')
+        }
         Write-JsonFile (Join-Path $harnessPluginDir 'OSFSettingsTestHarness.json') @{
             valuesDir=(Join-Path $script:Run.path 'settings-values'); translationRegistration=$false
         }
@@ -399,8 +430,9 @@ try {
     }
 
     if ($WithAnimation) {
-        Test-AnimationModules (Get-OwnedGame) $target $animationDll $composeProbe
+        Test-AnimationModules (Get-OwnedGame) $target $animationDll $composeProbe $pairProbe
         if (-not $Workbench) { Invoke-AnimationHandoff }
+        if ($MultiActor) { Invoke-PairHandoff }
     } elseif ($Combat) {
         Assert-Test ($text.Contains('OSF Animation: ABSENT')) 'Control run uses standalone Locomotion'
     }

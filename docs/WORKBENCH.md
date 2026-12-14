@@ -57,6 +57,19 @@ The combat route uses the private packed workbench. It records a holstered appro
 
 The third command runs the same probe with the shipping DLL, followed by the four movement inputs and two reversals. It verifies composition without the private workbench. The probe exercises single-actor playback and fade-out. It does not cover every scene graph, actor pairing or external lease.
 
+### Two-actor release test
+
+```powershell
+xmake build OSFPairProbe
+pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed -WithAnimation -MultiActor -SkipBuild
+```
+
+Use an existing release stage and the compose probe above. Building the optional pair probe reads the sibling Animation SDK. The runner stages the Animation test fixture from `../OSF Animation/build/release-author-validation/Scripts/OSFAnimationSmoke.pex` in the private harness mod. Use `-PeerScript` to select another build of that script. Neither test probe nor the fixture belongs in the release.
+
+The fixture places a second actor on the disposable save. Both play the game's cower idle in follow-actor mode. The first scene puts the player first with input unlocked and stops by handle. The second reverses the cast, locks player input and stops through the other actor. The test checks the ordered roster, both lower-body playback flags and both scene handles. It pauses through the other actor, resumes at 1.5× through the player, and checks the shared clip clock. Each case requires 60 distinct yielded player snapshots, 24 paused and 48 resumed snapshots, then 40 consecutive active Locomotion snapshots after both participants release. The runner waits for the peer's disable/delete callback before the movement checks.
+
+See `result.json` and `logs/OSFPairProbe.log`. The test covers two live participants and shared playback through the public APIs. It does not inspect the second rig's individual bone transforms, furniture anchoring or authored multi-stage choreography.
+
 ## Extended movement stress test
 
 ```powershell

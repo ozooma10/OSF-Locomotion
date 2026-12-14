@@ -84,6 +84,18 @@ end
 add_workbench("OSF Locomotion Workbench", "workbench", false)
 add_workbench("OSF Locomotion Packed Workbench", "packed-workbench", true)
 
+-- Optional live test consumer. No sibling SDK or Papyrus fixture is needed
+-- for any of the Locomotion plugin targets.
+target("OSFPairProbe")
+    set_default(false)
+    set_values("commonlib.plugin.install", false)
+    set_targetdir("$(builddir)/pair-probe")
+    add_rules("commonlibsf.plugin", {name = "OSFPairProbe", author = "OSF", description = "Private two-actor handoff test"})
+    add_files("tools/workbench/PairProbe.cpp")
+    add_includedirs("include", "../OSF Animation/src")
+    set_pcxxheader("src/pch.h")
+target_end()
+
 -- Clean Distribution Release build (`xmake release` or `xmake build "OSF Locomotion Release"`):
 --   Zero CSV telemetry capture, zero profiling instrumentation, dev hotkeys unbound by default,
 --   quiet production logs, clean release INI, no .pdb or .mmdb.json in the packaged payload.
