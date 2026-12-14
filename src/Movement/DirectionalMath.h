@@ -439,7 +439,7 @@ namespace OSF::Locomotion::Movement
 			} else {
 				// Strictly C0-continuous monotonic speed curve across mag in [0.08, 1.00]:
 				//   [0.08, 0.65] -> 0.35*walk .. 1.00*walk (generous, stepless creep-to-NPC-walk range)
-				//   [0.65, 1.00] -> 1.00*walk .. 1.00*jog  (zero velocity jump across 0.58/0.72 gait hysteresis!)
+				//   [0.65, 1.00] -> 1.00*walk .. 1.00*jog  (zero velocity jump across 0.58/0.72 gait hysteresis)
 				constexpr float kWalkKnee = 0.65f;
 				if (mag <= kWalkKnee) {
 					const float t = std::clamp((mag - 0.08f) / (kWalkKnee - 0.08f), 0.0f, 1.0f);

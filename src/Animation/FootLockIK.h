@@ -1,9 +1,7 @@
 #pragma once
 
-// Engine-free analytical 2-bone leg IK, world-space Foot-Lock controller, Stride Warping,
-// Secondary Pelvis Impact Dynamics spring, and Slope / Push-Off Toe Articulation for
-// OSF Locomotion. Operates in Starfield's RH Z-up actor-local space on AoS
-// InertialPoseJoint poses (pos[3], rot[4] = xyzw).
+// Two-bone leg IK, stride warping and foot planting in world space.
+// Pose joints use actor-local coordinates (+Z up) and xyzw quaternions.
 
 #include "Matching/Inertializer.h"
 #include "Telemetry/RigMath.h"
@@ -258,7 +256,7 @@ namespace OSF::Locomotion::Animation
 
 		const float minReach = std::abs(l1 - l2) + 0.04f;
 		// UE 5.8 FootPlacement-style C1 soft knee-extension curve: exact 1:1 reach up to 96.8% of full
-		// extension, then smoothly softens via SoftClampKnee toward 99.2% to eliminate hyper-extension knee pop!
+		// extension, then smoothly softens via SoftClampKnee toward 99.2% to eliminate hyper-extension knee pop.
 		const float fullReach = l1 + l2;
 		const float softKneeReach = fullReach * 0.968f;
 		const float maxReach = fullReach * 0.992f;
@@ -347,7 +345,7 @@ namespace OSF::Locomotion::Animation
 	// smoothly up to match Starfield's crouched weapon-drawn upper-body COM height (~0.72..0.82 m)
 	// while re-solving both legs via 2-bone IK back to their exact original floor-planted ankle
 	// positions so boots stay locked to the ground, the kneeling knee lifts off the floor into a
-	// tactical combat crouch, and starting/stopping crouch-strafing has zero 23 cm vertical bob!
+	// tactical combat crouch, and starting/stopping crouch-strafing has zero 23 cm vertical bob.
 	// Returns the applied upward COM lift in meters (0.0 if already at/above target height).
 	inline float ApplyCombatCrouchComHeightLift(
 		std::vector<Matching::InertialPoseJoint>& a_ioPose,
@@ -401,7 +399,7 @@ namespace OSF::Locomotion::Animation
 		return liftZ;
 	}
 
-	// Stateful world-space Foot-Lock + Stride Warping controller (Phase 2).
+	// Track each foot from plant through release and adjust the pelvis for terrain.
 	class FootLockController
 	{
 	public:
@@ -412,7 +410,7 @@ namespace OSF::Locomotion::Animation
 			float liftUnlockHeightZ = 0.175f;    // immediately release pin once animated ankle lifts into swing
 			float lockAcquireRate = 18.0f;       // smooth ~55ms C1 lock-in on plant (no sharp knee snap)
 			float lockReleaseHalfLife = 0.045f;      // smooth actor-local release decay when slow/idle
-			float runReleaseHalfLife = 0.034f;       // crisp actor-local release decay during running push-off (zero swing rubber-band!)
+			float runReleaseHalfLife = 0.034f;       // faster release at running push-off
 			float groundedTetherHalfLife = 0.075f;   // gentle floor ease-off when a still-planted foot breaks tether (prevents 4 m/s slingshot)
 			float maxHorizontalDriftM = 0.25f;       // tether limit before smooth release (keeps pins solid without over-stretch)
 			float maxReachFraction = 1.015f;     // allow natural heel-strike/standing reach while releasing before hyper-extension
@@ -420,14 +418,14 @@ namespace OSF::Locomotion::Animation
 			float maxTerrainPelvisDropM = 0.24f; // pelvis drop budget for stairs, curbs, and uneven terrain (anatomical flexion-guarded)
 			float maxTerrainFootOffsetM = 0.42f; // clamp single-foot terrain ray offset so cliff edges never stretch legs
 			float maxWalkableDropOffM = 0.28f;   // downward ray depth beyond a normal stair/curb riser begins fading as a cliff overhang
-			float cliffDropOffFadeEndM = 0.44f;  // ray deeper than this beneath capsule fades smoothly to 0 (no cliff-edge squat or ray-miss snap!)
+			float cliffDropOffFadeEndM = 0.44f;  // ray deeper than this beneath capsule fades smoothly to 0 (no cliff-edge squat or ray-miss snap)
 			float rapidDescentBlend = 0.0f;      // [0..1] when capsule slides rapidly down a steep edge (attenuates downward terrain plunge)
 			float maxAnkleTiltRad = 0.56f;       // ~32 deg max ankle pitch/roll alignment to terrain surface normal
 			float minStrideScale = 0.35f;        // compress horizontal stride smoothly when actualSpeed << clipSpeed (UE5 StrideWarping)
-			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x!
+			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x.
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 			bool  isSlopeClip = false;           // legacy boolean alias (sets slopeClipWeight = 1.0 when slopeClipWeight == 0)
-			float slopeClipWeight = 0.0f;        // [0..1] continuous BlendStack weight of active Slope_up/down clips (prevents crossfade Z pops!)
+			float slopeClipWeight = 0.0f;        // [0..1] continuous BlendStack weight of active Slope_up/down clips (prevents crossfade Z pops)
 			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
@@ -469,7 +467,7 @@ namespace OSF::Locomotion::Animation
 
 		// Releases active ground locks smoothly (e.g. on clip switch) so the old clip's world pin
 		// decays cleanly to FK and the incoming clip's planted foot can acquire a fresh world pin
-		// once the release settles (instead of staying locked out until the next swing lift!).
+		// once the release settles (instead of staying locked out until the next swing lift).
 		void SoftReleasePins() noexcept
 		{
 			for (auto& f : _feet) {
@@ -477,14 +475,14 @@ namespace OSF::Locomotion::Animation
 					f.softReleasePending = true;
 				}
 				// A clip switch starts a fresh stance phase: never carry a stale tether-break
-				// awaitingLift lockout from the previous clip into the incoming clip's planted foot!
+				// awaitingLift lockout from the previous clip into the incoming clip's planted foot.
 				f.awaitingLift = false;
 			}
 		}
 
 		// Clears stale tether-break awaitingLift lockouts on phase-matched continuous stride switches
 		// (e.g. Start->Loop, Walk<->Run<->Sprint, Loop->ArcLoop, Land_Run->Run_Loop) WITHOUT dropping
-		// an actively locked planted stance foot!
+		// an actively locked planted stance foot.
 		void ClearAwaitingLift() noexcept
 		{
 			for (auto& f : _feet) {
@@ -502,7 +500,7 @@ namespace OSF::Locomotion::Animation
 		// Smoothly releases active world foot pins, pelvis drop, and terrain offsets when launching
 		// airborne (prevents single-frame hip/foot teleport pops on takeoff from flat ground or stairs,
 		// and leaves `hasTerrain = true` at 0.0f so touchdown never cold-snaps onto a 1-frame Havok
-		// floor-penetration spike!). Becomes a near-zero-cost no-op once residuals decay (< ~80 ms).
+		// floor-penetration spike). Becomes a near-zero-cost no-op once residuals decay (< ~80 ms).
 		void ApplyAirborneRelease(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const LegChainIndices&                    a_left,
@@ -683,7 +681,7 @@ namespace OSF::Locomotion::Animation
 
 			// Smooth stride warp ratio (compares actual capsule speed against clip speed * playRate).
 			// Gated by effectiveClipSpeedMps (NOT actualSpeedMps) so low-speed A/D oscillation or
-			// wall-blocked movement compresses stride cleanly instead of reverting to 1.00x full stride!
+			// wall-blocked movement compresses stride cleanly instead of reverting to 1.00x full stride.
 			float targetStride = 1.0f;
 			if (a_effectiveClipSpeedMps > 0.55f) {
 				const float clipBlend = std::clamp((a_effectiveClipSpeedMps - 0.55f) / 0.85f, 0.0f, 1.0f);
@@ -696,7 +694,7 @@ namespace OSF::Locomotion::Animation
 			// Normalize & smoothly track horizontal stride direction in actor-local space.
 			// Because horizontal stride scaling along d is axis-symmetric (+d and -d define the exact same
 			// compression line: proj(foot, -d)*(-d) == proj(foot, +d)*(+d)), hemisphere-aligning incoming d
-			// to _strideDirLocal guarantees shortest-arc rotation <= 90 deg and zero 1-frame foot snaps!
+			// to _strideDirLocal guarantees shortest-arc rotation <= 90 deg and zero 1-frame foot snaps.
 			RigMath::Vec3 targetDir = a_strideDirLocal;
 			targetDir.z = 0.0f;
 			const float dirLen = RigMath::LengthXY(targetDir);
@@ -744,7 +742,7 @@ namespace OSF::Locomotion::Animation
 					if (rawZ < -a_cfg.maxWalkableDropOffM) {
 						// Foot overhanging a cliff/dropoff deeper than a walkable stair/curb (> 28 cm):
 						// smoothly fade downward pull & normal tilt toward neutral before the ray misses at -0.65 m
-						// so edges never crush the pelvis to 0.60 m, drag feet below the capsule, or snap on ray miss!
+						// so edges never crush the pelvis to 0.60 m, drag feet below the capsule, or snap on ray miss.
 						cliffSupport = 1.0f - Math::Smoothstep(a_cfg.maxWalkableDropOffM, a_cfg.cliffDropOffFadeEndM, -rawZ);
 						targetZ = std::max(rawZ, -a_cfg.maxWalkableDropOffM) * cliffSupport;
 					} else {
@@ -752,7 +750,7 @@ namespace OSF::Locomotion::Animation
 					}
 					// While the capsule itself is actively sliding/dropping down a steep edge (vz < -1.6 m/s),
 					// attenuate negative (downward) terrain pull so the leading foot never dives beneath the
-					// descending capsule, while keeping positive (uphill ledge-clearance) hits fully active!
+					// descending capsule, while keeping positive (uphill ledge-clearance) hits fully active.
 					if (targetZ < 0.0f && rapidDesc > 1e-3f) {
 						targetZ *= (1.0f - 0.85f * rapidDesc);
 					}
@@ -808,7 +806,7 @@ namespace OSF::Locomotion::Animation
 
 			// 3. Update each foot's world-space lock pin + terrain Z placement and compute desired local target.
 			//    Never warp or run 2-bone IK on unlocked mid-air swing legs on flat ground (preserves pure
-			//    UE 5.8 GASP bent-knee stride!), while adapting both stance & step-up clearance on stairs/slopes!
+			//    UE 5.8 GASP bent-knee stride), while adapting both stance & step-up clearance on stairs/slopes.
 			float effWeightL = 0.0f;
 			float effWeightR = 0.0f;
 			bool  shouldSolveL = false;
@@ -830,7 +828,7 @@ namespace OSF::Locomotion::Animation
 				const float flatProx = std::max(c, std::clamp((0.26f - a_fk.footPos.z) / 0.14f, 0.0f, 1.0f));
 				// On authored Slope_up/down loops, planted front feet reach +0.33..+0.49m while trailing
 				// toe-off starts at -0.01m with contact=0; trust contact cleanly as effSlopeW -> 1 so
-				// flat-ground height heuristics never fight slope swing arcs!
+				// flat-ground height heuristics never fight slope swing arcs.
 				return flatProx + (c - flatProx) * effSlopeW;
 			};
 
@@ -852,7 +850,7 @@ namespace OSF::Locomotion::Animation
 
 				// Compute flat-clip additive terrain height and slope-clip replacement height, then
 				// blend continuously by effSlopeW (BlendStack weight of slope clips) so crossfading
-				// Slope_up <-> Walk_Loop never double-adds +30 cm into a foot-into-chest pop!
+				// Slope_up <-> Walk_Loop never double-adds +30 cm into a foot-into-chest pop.
 				float flatDesiredZ = a_ioTarget.z;
 				if (hasTerrainZ) {
 					const float zBlend = (st.terrainZ > 0.0f) ? std::max(flatProx, 0.80f) : std::max(flatProx, 0.35f);
@@ -912,14 +910,14 @@ namespace OSF::Locomotion::Animation
 			// 4. Unified pelvis vertical drop: combines stair/uneven-terrain drop (so the lower foot on a
 			//    stair tread stays reachable with natural knee bend) + flat-ground stance-leg reach dip,
 			//    strictly guarded by upper-leg knee-flexion headroom so steep staircases never collapse
-			//    the character into an awkward deep squat!
+			//    the character into an awkward deep squat.
 			const float footProxL = proxL;
 			const float footProxR = proxR;
 
 			float terrainNeededDrop = 0.0f;
 			if (hasTerrainZ) {
 				// Only grounded / ground-approaching feet should pull the pelvis down over dips/stairs:
-				// weight by footProx so a mid-air swinging foot passing over a crevice never pumps COM!
+				// weight by footProx so a mid-air swinging foot passing over a crevice never pumps COM.
 				// On authored Slope loops (which already drop hips ~10-13cm vs flat), blend smoothly to
 				// live terrainZ and attenuate blind terrain drop so reachDrop drives genuine reach needs.
 				const float effDownL = (effTerrainDeltaL * footProxL) * (1.0f - effSlopeW) +
@@ -948,7 +946,7 @@ namespace OSF::Locomotion::Animation
 			}
 			// Continuous pelvis-drop ceiling: flat-ground reach budget (3.5 cm) + live downward terrainNeededDrop,
 			// capped by upper-leg anatomical knee-flexion headroom (~56% full leg length) so climbing stairs
-			// never crushes the higher weight-bearing knee into the chest!
+			// never crushes the higher weight-bearing knee into the chest.
 			const float absMaxPelvisDrop = std::max(a_cfg.maxPelvisDropM, a_cfg.maxTerrainPelvisDropM);
 			const float maxReachDrop = std::min(
 				absMaxPelvisDrop,
@@ -991,13 +989,13 @@ namespace OSF::Locomotion::Animation
 			Math::ApproachCriticallyDamped(_pelvisDrop, _pelvisDropVel, clampedDrop, dropHalfLife, dt);
 			// Clamp only to the constant anatomical ceiling (NEVER the instantaneous unsmoothed maxReachDrop)
 			// so stepping off a stair, curb, or rocky bump glides smoothly back up instead of snapping +10..24 cm
-			// upward in a single frame!
+			// upward in a single frame.
 			_pelvisDrop = std::clamp(_pelvisDrop, 0.0f, absMaxPelvisDrop);
 
 			// 4b. Secondary Pelvis Impact Dynamics Spring (continuous impact-speed & gravity-scaled
 			//     landing absorption, hard-stop / 180-deg pivot braking weight drop, and gravity-scaled
 			//     foot-strike micro-compression). Fed into the exact same COM Z shift + leg IK pass so
-			//     planted feet stay 100% locked to the floor while the knees flex naturally to absorb load!
+			//     planted feet stay planted to the floor while the knees flex naturally to absorb load.
 			const float appliedDynZ = UpdatePelvisDynamics(
 				a_dyn, a_contactL, a_contactR, a_actualSpeedMps, dt, a_cfg, fkL, fkR, targetL, targetR,
 				footProxL, footProxR);
@@ -1008,10 +1006,10 @@ namespace OSF::Locomotion::Animation
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] += totalComShiftZ;
 				// Continuous C0/C1 foot-to-COM bridge across BOTH already-solved and unsolved legs:
 				// - anchor == 1 (planted / FootLocked / clearing an uphill stair riser): foot stays 100%
-				//   anchored at its world-relative target Z (zero sinking into floor/tread!).
+				//   anchored at its world-relative target Z (zero sinking into floor/tread).
 				// - anchor == 0 (high mid-air swing leg): foot moves rigidly with COM (`fk.z + totalComShiftZ`),
 				//   matching unsolved FK identically so toggling `shouldSolve` across toe-off NEVER causes
-				//   a single-frame 15-20 cm vertical foot teleport!
+				//   a single-frame 15-20 cm vertical foot teleport.
 				auto bridgeFootForComShift = [&](
 					std::size_t a_idx, float a_prox, float a_lockW,
 					RigMath::Vec3& a_ioTarget, bool& a_ioShouldSolve) noexcept
@@ -1115,7 +1113,7 @@ namespace OSF::Locomotion::Animation
 			float         toeBendRad = 0.0f;     // smoothed actor-space toe pitch delta (+ = dorsiflex up)
 			RigMath::Vec3 terrainNormal{ 0.0f, 0.0f, 1.0f };
 			RigMath::Vec3 worldPin{};
-			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band!)
+			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band)
 			RigMath::Vec3 releaseLocalVel{};     // C1 critically-damped release velocity (zero overshoot, zero frame-0 snap)
 		};
 
@@ -1261,7 +1259,7 @@ namespace OSF::Locomotion::Animation
 			// 5. Anatomical knee-flexion headroom guard: never fold grounded/IK-constrained knees past
 			//    safe squat limits when stacking dynamic dip on top of a deep stair drop or crouch pose.
 			//    Mid-air tucked swing legs (a_groundProx == 0, e.g. Sprint_Loop_F heel tucked to 0.76 m)
-			//    translate rigidly with COM and never fold, so they MUST NOT clamp COM dip to zero!
+			//    translate rigidly with COM and never fold, so they MUST NOT clamp COM dip to zero.
 			if (_dynPelvisZ < -1e-4f) {
 				const float minReachL = std::abs(a_fkL.upperLen - a_fkL.lowerLen) + 0.16f;
 				const float minReachR = std::abs(a_fkR.upperLen - a_fkR.lowerLen) + 0.16f;
@@ -1330,7 +1328,7 @@ namespace OSF::Locomotion::Animation
 				// 1. Floor/Ramp tip-clearance clamp: prevents toe tip from stabbing below flat floors or
 				//    uphill ramps during push-off and ramp entry/exit, fading cleanly to 0 in mid-air swing.
 				//    Cap upward surface margin at +0.15 (~+8.6 deg above ground) so discrete stair risers or
-				//    transient negative ankle clearances never curl boot tips 45+ deg straight up!
+				//    transient negative ankle clearances never curl boot tips 45+ deg straight up.
 				const float nearGround = 1.0f - Math::Smoothstep(0.055f, 0.115f, ballClearance);
 				float desiredPitch = curPitch;
 				if (nearGround > 1e-3f) {
@@ -1373,7 +1371,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Asymmetric attack/release smoother: responsive 15ms upward dorsiflexion attack clears
-			// floors/ramps cleanly without 10-17 deg single-frame snaps; silky 26ms release into swing.
+			// floors/ramps cleanly without 10-17 deg single-frame snaps; 26 ms release into swing.
 			const float toeHl = (targetBendRad > st.toeBendRad) ? 0.015f : 0.026f;
 			const float smoothAlpha = (a_dt > 1e-5f) ? Math::ExpAlpha(a_dt, toeHl) : 1.0f;
 			st.toeBendRad += (targetBendRad - st.toeBendRad) * smoothAlpha;
@@ -1409,7 +1407,7 @@ namespace OSF::Locomotion::Animation
 			// Ground-weighted horizontal Stride Warping: keeps normal-speed mid-air swing legs pure
 			// bent-knee GASP FK, while extending horizontal compression smoothly into the swing arc
 			// during heavy low-speed mismatch (back-and-forth spam / wall-blocked) so legs don't kick
-			// full 4 m/s running strides in place and yank inward at floor contact!
+			// full 4 m/s running strides in place and yank inward at floor contact.
 			const float groundProximity = std::clamp((0.20f - a_fk.footPos.z) / 0.10f, 0.0f, 1.0f);
 			float strideWeight = groundProximity;
 			if (_strideScale < 1.0f) {
@@ -1428,7 +1426,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Boost partial contact when stationary with foot near ground so idle/stop stance feet stay solid,
-			// while ALWAYS honoring authored contact == 0 repositioning steps (e.g. Walk/Run_Stop_F settle!).
+			// while ALWAYS honoring authored contact == 0 repositioning steps (e.g. Walk/Run_Stop_F settle).
 			float effContact = a_contact;
 			if (a_actualSpeedMps < 0.25f && a_contact >= 0.45f && a_fk.footPos.z <= 0.145f) {
 				effContact = 1.0f;
@@ -1452,7 +1450,7 @@ namespace OSF::Locomotion::Animation
 			// During athletic running/sprinting ball-of-foot push-off, the ankle pivots up to ~0.205-0.215 m
 			// while the forefoot is still firmly planted (effContact >= 0.85). On authored Slope_up/down
 			// clips (effSlopeW > 0), planted feet sit up to +0.33..+0.50m above root while contact==1.0,
-			// so expand the height ceiling smoothly by slopeHeightMargin and trust contact for lift-off!
+			// so expand the height ceiling smoothly by slopeHeightMargin and trust contact for lift-off.
 			const float slopeHeightMargin = a_effSlopeW * 0.48f;
 			const float baseLiftUnlockZ = a_cfg.liftUnlockHeightZ + slopeHeightMargin;
 			const float pushOffMargin = Math::Smoothstep(0.65f, 0.90f, effContact) * 0.042f;
@@ -1465,7 +1463,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Helper: transition from world-space pin -> strictly-shrinking actor-local release offset
-			// so a lifted running foot NEVER chases a receding world pin behind the moving capsule!
+			// so a lifted running foot NEVER chases a receding world pin behind the moving capsule.
 			auto beginActorLocalRelease = [&](const RigMath::Vec3& a_curPinLocal, bool a_setAwaitingLift) noexcept {
 				st.releaseLocalOffset = {
 					(a_curPinLocal.x - baseLocal.x) * st.weight,
@@ -1524,7 +1522,7 @@ namespace OSF::Locomotion::Animation
 
 				// Soft-taper lock weight smoothly as the foot approaches full leg reach, the horizontal
 				// tether limit (76% = 19 cm, strictly above the 18 cm flat-ground pin budget), or the
-				// top of a stretched push-off lift window (eliminates the velocity cliff at release!).
+				// top of a stretched push-off lift window (eliminates the velocity cliff at release).
 				const float reachFade = 1.0f - Math::Smoothstep(legReach * 0.978f, maxReach, hipDist);
 				const float driftStart = std::min(a_cfg.maxHorizontalDriftM * 0.76f, a_cfg.maxHorizontalDriftM - 0.04f);
 				const float driftFade = 1.0f - Math::Smoothstep(driftStart, a_cfg.maxHorizontalDriftM, errXY);
@@ -1535,7 +1533,7 @@ namespace OSF::Locomotion::Animation
 				const float targetLockW = maxLockW * reachFade * driftFade * pushOffPreFade;
 				// Ease st.weight toward targetLockW BEFORE checking release (only when lockStrength itself
 				// isn't triggering a slow stationary Stop->Idle release) so tether/push-off release frames
-				// stay C1-continuous with the pre-fade with zero backward surge on frame 0 of unlock!
+				// stay C1-continuous with the pre-fade with zero backward surge on frame 0 of unlock.
 				if (maxLockW >= 0.05f && st.weight > targetLockW) {
 					const float easeDecay = Math::ExpDecay(a_dt, a_cfg.runReleaseHalfLife);
 					st.weight = targetLockW + (st.weight - targetLockW) * easeDecay;
@@ -1560,7 +1558,7 @@ namespace OSF::Locomotion::Animation
 			}
 			st.softReleasePending = false;
 
-			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame!
+			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame.
 			// When a still-planted foot breaks its tether (!lifted && awaitingLift), ease off gently
 			// along the ground instead of slingshotting 25 cm forward at 4 m/s; similarly, when releasing
 			// a still-planted foot into stationary Idle (maxLockW < 0.05), use a gentle 85 ms half-life

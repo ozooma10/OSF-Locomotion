@@ -446,11 +446,11 @@ namespace OSF::Locomotion::RigMath
 		float         lFootSpeedXY = 0.0f;
 		float         rFootSpeedXY = 0.0f;
 
-		// Phase 0 timing proof: distance between pre-compose rig->local FK and post-compose rig->world
+		// Distance between pre-compose local FK and the resulting world transforms.
 		float         preFkErrL = -1.0f;
 		float         preFkErrR = -1.0f;
 
-		// Phase 1 motion-matching telemetry & ownership diagnostics
+		// Motion matching and pose ownership.
 		std::uint8_t  mmActive = 0;
 		std::int16_t  mmClip = -1;
 		float         mmFrame = 0.0f;

@@ -1,16 +1,8 @@
 #pragma once
 
-// Engine-free UE 5.8 GASP-style Dead Blending inertializer for silky, pop-free,
-// velocity-preserving pose transitions with zero dual-clip sampling.
-//
-// How Dead Blending works (matches UE 5.4-5.8 AnimNode_DeadBlending):
-//   - On TriggerTransition, snapshots the outgoing displayed pose AND its clamped per-joint
-//     linear & angular velocities.
-//   - While blending over `blendDuration`, extrapolates the outgoing pose forward using
-//     exponentially decaying velocities (smooth momentum coast with zero velocity hitch),
-//     and crossfades into the live incoming target pose with a C2 quintic smoothstep curve.
-//   - Stackable: triggering a new transition mid-blend snapshots the live blended pose &
-//     velocity seamlessly with zero discontinuity.
+// Dead blending samples only the incoming clip. Extrapolate the outgoing pose
+// with decaying joint velocities and blend with a quintic smoothstep.
+// When interrupted, start from the current blended pose and velocity.
 
 #include "Math/LocomotionMath.h"
 
@@ -97,7 +89,7 @@ namespace OSF::Locomotion::Matching
 		// Records the FINAL post-warped rendered pose (after OffsetRootBone, OrientationWarper,
 		// AdditiveLeanAndLook, and FootLockIK) into a 2-frame pose ring so any future
 		// TriggerTransition computes exact outgoing linear & angular velocities lazily on demand
-		// (eliminating 71+ per-frame quaternion log-maps on non-transition frames!).
+		// (eliminating 71+ per-frame quaternion log-maps on non-transition frames).
 		void RecordFinalDisplayedPose(
 			const std::vector<InertialPoseJoint>& a_finalPose,
 			float                                 a_dt,

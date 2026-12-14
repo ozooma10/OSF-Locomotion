@@ -1,7 +1,6 @@
 #pragma once
 
-// Engine-free Lower-Body Bone Mask & Mathematically Exact Upper-Body Aim Preservation
-// for Weapon-Drawn / Combat Motion Matching on Starfield's human skeleton.
+// Apply lower-body locomotion while retaining Starfield's upper-body aim.
 //
 // Starfield human rig hierarchy (verified on skeleton_female.rig):
 //   Root
@@ -9,11 +8,9 @@
 //        ├─ C_Hips   -> L/R_Thigh (+ Twist, Twist1) -> Calf -> Foot -> Toe
 //        └─ C_Spine  -> C_Spine1 -> C_Spine2 -> C_Chest -> Clavicles/Arms/Weapon/Neck/Head
 //
-// Because C_Spine is a direct sibling of C_Hips under COM, stamping ONLY COM + the lower-body
-// leg chains and solving C_Spine + C_Spine1 local rotations so that:
-//   Q_com_gasp * Q_spine0_new * Q_spine1_new == Q_com_van * Q_spine0_van * Q_spine1_van
-// preserves C_Spine1..C_Chest..Arms..Weapon..ADS Sights..Head in exact actor-space orientation
-// (0.000 deg aim drift) while smoothly feathering natural pelvis twist across the waist.
+// C_Hips and C_Spine are siblings. The two-bone fallback solves for
+// the original orientation of C_Spine1 in actor space.
+// Q_com_gasp * Q_spine0_new * Q_spine1_new == Q_com_van * Q_spine0_van * Q_spine1_van
 
 #include "Math/LocomotionMath.h"
 
@@ -78,7 +75,7 @@ namespace OSF::Locomotion::Animation
 		int spine0 = -1;  // C_Spine
 		int spine1 = -1;  // C_Spine1
 		int spine2 = -1;  // C_Spine2
-		int chest = -1;   // C_Chest (top of 4-bone bridge; Clavicles/Arms/Weapon/Head attach here!)
+		int chest = -1;   // C_Chest (top of 4-bone bridge; Clavicles/Arms/Weapon/Head attach here)
 
 		[[nodiscard]] bool HasComAndSpine0() const noexcept
 		{
@@ -112,7 +109,7 @@ namespace OSF::Locomotion::Animation
 	}
 
 	// Returns the sampled clip's baked CW pelvis yaw delta (rad, +right / -left) relative to a neutral
-	// Idle reference actor-space hips quaternion (`qComIdle * qHipsIdle`). Call BEFORE OffsetRootBone::ApplyToPose!
+	// Idle reference actor-space hips quaternion (`qComIdle * qHipsIdle`). Call BEFORE OffsetRootBone::ApplyToPose.
 	[[nodiscard]] inline float ComputeClipHipsYawDeltaCw(
 		const float a_comRot[4],
 		const float a_hipsRot[4],
@@ -129,9 +126,8 @@ namespace OSF::Locomotion::Animation
 	// C_Spine1 is absent) is preserved with zero error despite arbitrary lower-body COM yaw,
 	// tilt, and OrientationWarping.
 	//
-	//   a_featherWeight in [0, 0.5]: fraction of COM rotation delta absorbed smoothly by C_Spine
-	//   before C_Spine1 completes the exact counter-rotation (default 0.30 gives an organic waist
-	//   twist with 0.000 deg drift at C_Spine1..Chest..Weapon).
+	// In the two-bone fallback, a_featherWeight (0 to 0.5) sets the share
+	// of the COM rotation absorbed by C_Spine. C_Spine1 cancels the rest.
 	inline void ApplyUpperBodyPreservation(
 		std::vector<Math::PoseJoint>&       a_ioDisplayedPose,
 		const std::vector<Math::PoseJoint>& a_liveVanillaPose,
@@ -208,7 +204,7 @@ namespace OSF::Locomotion::Animation
 		// Compute total actor-space pelvis Z-twist (combining OffsetRootBone COM yaw + baked C_Hips twist)
 		// relative to Starfield's live vanilla pelvis so twist distributes monotonically up the spine.
 		auto signedTwistZUnit = [](const float a_q[4], const float a_r[4]) noexcept {
-			// Only the z and w components of (a_q * inv(a_r)) are needed for Z twist!
+			// Only the z and w components of (a_q * inv(a_r)) are needed for Z twist.
 			const float dz = a_q[2] * a_r[3] - a_q[3] * a_r[2] - a_q[0] * a_r[1] + a_q[1] * a_r[0];
 			const float dw = a_q[3] * a_r[3] + a_q[0] * a_r[0] + a_q[1] * a_r[1] + a_q[2] * a_r[2];
 			const float wAbs = (dw >= 0.0f) ? dw : -dw;
@@ -242,10 +238,8 @@ namespace OSF::Locomotion::Animation
 			hipsDeltaZ = signedTwistZUnit(qComGasp, qComVan);
 		}
 
-		// Full 4-bone anatomical spine bridge (C_Spine -> C_Spine1 -> C_Spine2 -> C_Chest, 17.0 cm):
-		// Spreads pelvis-to-aim Z-twist in 4 equal 25% quartiles (75% -> 50% -> 25% -> 0%), cutting
-		// per-vertebra spacesuit/skin shear by ~2.5x vs a 2-bone waist while preserving exact 0.000 deg
-		// orientation at C_Chest (where Clavicles, Arms, Weapon, DirectAt, and Head attach!).
+		// Spread the twist across the four spine joints to reduce suit distortion.
+		// The residual rotation falls from 75% at C_Spine to zero at C_Chest.
 		if (hasFourBone) {
 			const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
 			const auto sp2Idx = static_cast<std::size_t>(a_waist.spine2);
@@ -265,7 +259,7 @@ namespace OSF::Locomotion::Animation
 			// Exact zero-trig swing-twist decomposition of qComDelta = qComGasp * inv(qComVan):
 			// qUnYaw = (0, 0, -dz/r, dw/r) strips Z-twist identically (qComTilt.z == 0), so
 			// slerp(a_vanActor, qComTilt * a_vanActor, w) == (qComTilt^w) * a_vanActor with
-			// identically zero Z-twist (curZ == 0) by quaternion group right-invariance!
+			// identically zero Z-twist (curZ == 0) by quaternion group right-invariance.
 			float qComDelta[4];
 			const float invComVan[4]{ -qComVan[0], -qComVan[1], -qComVan[2], qComVan[3] };
 			Math::QuatMul(qComGasp, invComVan, qComDelta);
@@ -345,7 +339,7 @@ namespace OSF::Locomotion::Animation
 			writeLocal(sp0Idx, qComGasp, qSp0Tgt);
 			writeLocal(sp1Idx, qSp0Tgt, qSp1Tgt);
 			writeLocal(sp2Idx, qSp1Tgt, qSp2Tgt);
-			writeLocal(chIdx, qSp2Tgt, qChActorVan);  // Exact 0.000 deg aim preservation at C_Chest!
+			writeLocal(chIdx, qSp2Tgt, qChActorVan);  // Preserve the original chest orientation.
 
 			// If outfit/rig binds C_Waist (direct sibling of C_Spine under COM), align it cleanly with C_Spine
 			// reusing qDelta0 directly (identical feather & yaw fraction, zero extra trig).

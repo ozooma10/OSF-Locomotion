@@ -1,24 +1,15 @@
 #pragma once
 
-// Engine-free AAA Aerial & Zero-G Body Dynamics controller.
-//
-// Delivers continuous, physically grounded mid-air body language across two seamless regimes:
-//   1. Active Airborne GASP Pose (JumpStart / StepOff / FallLoop / PreLand):
-//      - Velocity + air-steering acceleration banking (roll around +Y) across COM + spine
-//      - High-speed aerodynamic forward pitch / steep-fall upright brace (pitch around +X)
-//      - Horizon-leveling head/neck counter-roll & counter-pitch (respects kOSFLease_YieldHeadNeck)
-//      - Subtle secondary trailing leg inertia (L_Thigh / R_Thigh lag behind fast horizontal travel)
-//   2. Additive Overlay on Native Boostpack, Grav Dash, External Glide & Zero-G:
-//      - Layers smooth, C1-continuous 3D banking, thrust-ignition pitch kick, and Zero-G climb/dive
-//        pitch directly onto Starfield's live rig pose while keeping native thruster VFX, Zero-G
-//        hands, and Dr.p's Glide pose intact!
+// Bank and pitch the active jump or fall pose. During boost, dash, glide
+// and zero-G, apply the lean to the live rig so native flight poses remain visible.
+// Head stabilization respects kOSFLease_YieldHeadNeck.
 //
 // Coordinate conventions (verified on Starfield skeleton_female.rig, RH Z-up):
 //   - Actor-local: +X = right, +Y = forward, +Z = up.
 //   - Heading H is clockwise from +Y: forward(H) = (sin H, cos H), right(H) = (cos H, -sin H).
 //   - QuatRollY(+theta): tilts +Z (torso) RIGHT (+X) and -Z (legs) LEFT (-X).
 //   - QuatPitchX(-theta): pitches +Z (torso) FORWARD (+Y) and -Z (legs) BACKWARD (-Y).
-//   - C_Spine's direct parent is COM (sibling of C_Hips), NOT C_Hips!
+//   - C_Spine and C_Hips both descend directly from COM.
 
 #include "Animation/PoseWarping.h"
 #include "Math/LocomotionMath.h"
@@ -147,7 +138,7 @@ namespace OSF::Locomotion::Animation
 			float freefallMaxFwdPitchRad = 0.19f;   // ~10.9 deg high-speed horizontal carry lean
 			float freefallMaxBackPitchRad = 0.10f;  // ~5.7 deg steep-fall / air-brake upright brace
 
-			// Boost / GravDash / Glide / Zero-G additive limits (keeps native VFX/poses clean!)
+			// Boost / GravDash / Glide / Zero-G additive limits (keeps native VFX/poses clean)
 			float boostMaxBankRad = 0.28f;          // ~16.0 deg boost / glide carve banking
 			float boostMaxFwdPitchRad = 0.24f;      // ~13.8 deg horizontal boost / Grav Dash drive lean
 			float boostMaxBackPitchRad = 0.14f;     // ~8.0 deg air-brake / vertical hover tilt
@@ -360,11 +351,8 @@ namespace OSF::Locomotion::Animation
 			return _lastOut;
 		}
 
-		// Applies the computed aerial banking, pitch, head horizon-leveling, and optional trailing leg
-		// inertia onto an ozz-indexed joint pose vector in actor-space, converting cleanly back into
-		// each bone's local quaternion frame via inv(newParentW).
-		//   - Works on BOTH GASP `displayedPose` (Freefall) AND captured Starfield `livePose` (Boost/Zero-G/Glide)!
-		//   - When a_combatLowerOnly is true, tilts COM/legs only so upper-body weapon aim stays exact.
+		// Convert actor-space adjustments to each joint's local frame using the new
+		// parent rotation. In combat, apply the tilt only to COM and the legs.
 		static void ApplyToPose(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const AerialBodyChainIndices&             a_chain,
@@ -438,8 +426,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			if (a_combatLowerOnly) {
-				// Combat Lower-Body mode: ApplyUpperBodyPreservation will cancel COM tilt at C_Spine/C_Spine1
-				// so weapon aim stays 0.000 deg exact while hips/legs bank naturally!
+				// Upper-body preservation cancels the COM tilt at C_Spine and C_Spine1.
 				return;
 			}
 

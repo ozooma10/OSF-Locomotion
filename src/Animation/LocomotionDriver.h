@@ -1,9 +1,7 @@
 #pragma once
 
-// Runtime Phase 1 continuous motion-matching driver & BGSModelNode::rig->local stamper.
-// Evaluates synchronously on the player's BGSModelNode::Update compose hook before original
-// compose runs, so rig->world (and downstream telemetry/skinning) reflects the stamped pose
-// with zero one-frame lag.
+// Match and write the player's local pose before BGSModelNode::Update
+// composes world transforms for skinning.
 
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"

@@ -171,7 +171,7 @@ namespace OSF::Locomotion::Matching
 
 		// Adjusts a candidate Stop clip's entry frame window [a_ioStart, a_ioEnd) around the frame whose
 		// authored remaining stopping distance matches a_predictedStopDistM, while keeping a full stride
-		// cycle (~12-16 frames) open so MotionMatcher still picks the exact matching L/R foot phase!
+		// cycle (~12-16 frames) open so MotionMatcher still picks the exact matching L/R foot phase.
 		static void AdjustStopEntryWindowForDistance(
 			const MotionDatabase& a_db,
 			const ClipEntry&      a_clip,
@@ -214,7 +214,7 @@ namespace OSF::Locomotion::Matching
 			//    (e.g. Responsive ~0.41 m or short-tap ~0.08 m stop entering a cruise prefix), trim the
 			//    earliest cruise frames while preserving enough pre-matchF phase frames (5 for jog/sprint
 			//    stops so MotionMatcher always matches the exact live foot phase without opposite-leg
-			//    crossfades, 2-3 for short < 0.25 m stops so taps never enter 3x too early!).
+			//    crossfades, 2-3 for short < 0.25 m stops so taps never enter 3x too early).
 			const float startTrimThresh = (a_predictedStopDistM < 0.20f)
 				? std::max(0.14f, a_predictedStopDistM * 1.85f + 0.08f)
 				: std::max(0.38f, a_predictedStopDistM * 1.85f + 0.16f);
@@ -230,7 +230,7 @@ namespace OSF::Locomotion::Matching
 
 			// 3. Conversely, if the baked window extends well past matchF into tiny-distance tail frames
 			//    (< 55% of predicted stopping distance), trim a_ioEnd near matchF + 4 while preserving at
-			//    least 10 frames for L/R foot-phase selection so stops never enter too late and stall!
+			//    least 10 frames for L/R foot-phase selection so stops never enter too late and stall.
 			const std::uint32_t curLast2 = (a_ioEnd > 0u) ? std::min<std::uint32_t>(a_ioEnd - 1u, a_clip.frameCount - 1u) : 0u;
 			if (a_predictedStopDistM >= 0.18f && a_ioEnd > matchF + 5u && rem[curLast2] < a_predictedStopDistM * 0.55f) {
 				const std::uint32_t minEndForPhase = std::min<std::uint32_t>(maxEndCap, a_ioStart + 10u);
@@ -255,11 +255,11 @@ namespace OSF::Locomotion::Matching
 		//       remaining clip time to stopZeroSpeedFrame and T_phys is SmoothMover's closed-form
 		//       remaining braking time. Unlike differentiating the nonlinear mocap root-speed tail,
 		//       T_clip / T_phys stays rock-steady from entry to 0.0 m/s with ZERO slow-motion early
-		//       freeze (minRate >= 0.88x) and ZERO mid-stop rate oscillation!
+		//       freeze (minRate >= 0.88x) and ZERO mid-stop rate oscillation.
 		//   - Just-stopped catch-up (speed <= snap, localTime < stopZeroSpeedFrame/fps):
 		//       briskly finishes the braking stride into stopZeroSpeedFrame without sliding in place.
 		//   - Settle phase (localTime >= stopZeroSpeedFrame/fps):
-		//       plays the trailing-foot gather smoothly at ~1.04-1.22x (never drags in slow-mo!).
+		//       plays the trailing-foot gather smoothly at ~1.04-1.22x (never drags in slow-mo).
 		[[nodiscard]] static StopDistanceCursorOutput ComputeCursorPlayRate(
 			const MotionDatabase& a_db,
 			const ClipEntry&      a_clip,
@@ -302,9 +302,8 @@ namespace OSF::Locomotion::Matching
 			}
 
 			out.inBrakingPhase = true;
-			// Tight natural athletic bounds: high-speed Run/Sprint stops already swing legs at 5.5-6.2 m/s
-			// at 1.0x, so fast-forwarding them past ~1.18x stacks with the Loop->Stop crossfade into a
-			// flickery whip, whereas slower Walk/Crouch stops remain silky up to 1.32x (for Snappy).
+			// Run and sprint stops already swing at 5.5 to 6.2 m/s. Limit their playback
+			// rate more tightly than walk and crouch stops during the crossfade.
 			const float minRate = std::clamp((a_combatMode ? 0.86f : 0.88f) * std::min(1.0f, scale), 0.72f, 0.90f);
 			const bool highSpeedStop = (a_clip.gait == ClipGait::kRunStop || a_clip.gait == ClipGait::kSprint);
 			const float baseMaxRate = highSpeedStop

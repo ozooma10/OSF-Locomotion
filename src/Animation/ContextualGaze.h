@@ -1,17 +1,8 @@
 #pragma once
 
-// Engine-free Contextual World NPC Gaze controller for OSF Locomotion.
-// Feeds high-signal, low-noise NPC exploration gaze cues into AdditiveLeanAndLookController
-// (which drives UE 5.8 .mmao AdditiveAimOffsetLibrary with cascaded Head->Chest lead-lag):
-//   1. Nearby speaking NPCs (highest priority, idle & walking up to 2.15 m/s, front +-80 deg).
-//   2. Nearby companions (warm ~3.0 s glance with natural 10 s cooldown, immediately
-//      interrupted if they start speaking).
-//   3. Close face-to-face friendly NPCs ONLY when standing still or creeping slowly
-//      (<= 0.45 m/s, <= 3.2 m, +-62 deg) with a brief ~2.2 s acknowledgment glance and
-//      long 16 s cooldown so walking through crowds never causes ping-pong.
-// Always yields cleanly to deliberate mouse look-around, jogging/sprinting, sharp turns,
-// hand scanner, drawn/lowered weapons, airborne states, or external head/neck leases,
-// while staying active when orbiting the camera to inspect your character's face.
+// Select a gaze target for AdditiveLeanAndLookController. Speakers take
+// priority over companions, then nearby friendly NPCs. Cooldowns limit
+// target changes in crowds. Camera input and external head leases take priority.
 
 #include "Math/LocomotionMath.h"
 
@@ -165,10 +156,8 @@ namespace OSF::Locomotion::Animation
 				_snapshotAgeSec += dt;
 			}
 
-			// Detect deliberate mouse look (player camera intent takes immediate priority).
-			// Lightly EMA-filter angular rates (~28 ms) so single-frame high-FPS camera spring
-			// micro-jitter never falsely latches _mouseQuietTimer, while fast flicks (>2.5 deg/frame)
-			// or sustained mouse pans cancel POI gaze immediately.
+			// Filter camera jitter over 28 ms. A fast flick bypasses the filter
+			// so the player can interrupt a glance immediately.
 			bool mousePanningNow = false;
 			if (_hasPrevCam && dt > 1e-4f && std::isfinite(a_in.camWorldYaw) && std::isfinite(a_in.camPitchRad)) {
 				const float dYaw = std::abs(Math::WrapPi(a_in.camWorldYaw - _prevCamYaw));
@@ -197,7 +186,7 @@ namespace OSF::Locomotion::Animation
 
 			// Hard suppression gates (note: camera front-orbit does NOT suppress NPC gaze because
 			// all NPC candidates are strictly within the character's front hemisphere, so orbiting
-			// around to view your character's face naturally shows them looking at the NPC!).
+			// around to view your character's face naturally shows them looking at the NPC).
 			const bool activeTurnBlocked = a_in.hasMoveInput &&
 			                               std::abs(Math::WrapPi(a_in.desiredWorldYaw - a_in.visualWorldHeading)) > a_cfg.activeTurnYieldRad;
 			const bool hardSuppressed = !a_in.enabled ||
@@ -210,7 +199,7 @@ namespace OSF::Locomotion::Animation
 
 			if (hardSuppressed) {
 				// Only apply cooldown if a quiet gaze already completed a substantial dwell (>= 1.6 s),
-				// NOT when the player merely nudges the mouse while walking up to an NPC/companion!
+				// NOT when the player merely nudges the mouse while walking up to an NPC/companion.
 				if (_activeFormId != 0u && _activeDwellSec >= 1.60f &&
 				    (_activeKind == GazePoiKind::kCompanion || _activeKind == GazePoiKind::kNearbyNpc)) {
 					const float cd = (_activeKind == GazePoiKind::kCompanion)
@@ -436,7 +425,7 @@ namespace OSF::Locomotion::Animation
 				_speakTailSec = 0.0f;
 			}
 
-			// Smooth output angles (6 Hz NPC snapshots -> silky 120 FPS) and blend envelope.
+			// Smooth target angles and weight between 6 Hz NPC samples.
 			if (hasGoal) {
 				const float clampedYaw = std::clamp(goalYawDeg, -a_cfg.maxOutYawDeg, a_cfg.maxOutYawDeg);
 				const float clampedPitch = std::clamp(goalPitchDeg, -a_cfg.maxOutPitchDownDeg, a_cfg.maxOutPitchUpDeg);
@@ -483,7 +472,7 @@ namespace OSF::Locomotion::Animation
 		{
 			for (const auto& e : _cooldowns) {
 				if (e.formId == a_formId && _simTimeSec < e.untilSec) {
-					// If an NPC/companion we previously glanced at starts talking, interrupt the silent cooldown!
+					// If an NPC/companion we previously glanced at starts talking, interrupt the silent cooldown.
 					if (a_isSpeakingNow && !e.wasSpeaking) {
 						return false;
 					}

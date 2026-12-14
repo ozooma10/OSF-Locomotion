@@ -42,7 +42,7 @@ namespace OSF::Locomotion::Matching
 		// UE 5.8 Trj_CirclingTime: true during sustained continuous tight circling (suppresses false pivots).
 		bool  isCircling = false;
 		// Sustained continuous curve direction (-1 left, +1 right, 0 none) held >= 0.20s at >= 0.65 rad/s
-		// (gates curved _Arc_ loops cleanly without triggering on 100ms A/D micro-taps or ramp-up chatter!).
+		// (gates curved _Arc_ loops cleanly without triggering on 100ms A/D micro-taps or ramp-up chatter).
 		std::int8_t sustainedCurveDir = 0;
 		// UE 5.8 IsMoving (hysteresis-filtered movement intent: suppresses accidental 1-2 frame micro-taps from Idle).
 		bool  isMoving = false;
@@ -367,7 +367,7 @@ namespace OSF::Locomotion::Matching
 			}
 			// UE 5.8 Trj_CirclingTime equivalent: detect sustained continuous turning in one direction
 			// over the last ~0.22s so fast 240-360 deg/s mouse circles stay smoothly in Loop_F without
-			// false-tripping Turn_090 or Turn_180 pivots (abrupt 180/240 flicks start from straight runs!).
+			// false-tripping Turn_090 or Turn_180 pivots (abrupt 180/240 flicks start from straight runs).
 			const Sample pastCirc = SamplePast(a_timeSec - 0.12);
 			const double circDt = a_timeSec - pastCirc.t;
 			const float recentAngVelCw = (circDt > 0.03)
@@ -394,7 +394,7 @@ namespace OSF::Locomotion::Matching
 			// Sustained curve direction latch for curved-arc locomotion loops (Walk_Arc / Run_Arc):
 			// requires cruising along heading (turnAngle < 43 deg, speed above curve floor) and turning
 			// consistently in one direction (>= 0.65 rad/s for >= 0.20s, releasing < 0.28 rad/s) so
-			// low-speed Reface_Start spinning never charges _curveHoldSec into 1-3 frame Run_Arc flickers!
+			// low-speed Reface_Start spinning never charges _curveHoldSec into 1-3 frame Run_Arc flickers.
 			const float minCurveSpd = (a_walkMode || a_isCrouching) ? 0.85f : 1.75f;
 			const float maxCurveTurnRad = isCircling ? 1.25f : 0.75f;
 			if (isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxCurveTurnRad &&
@@ -988,11 +988,11 @@ namespace OSF::Locomotion::Matching
 			// Stationary Turn-In-Place target: driven strictly by true world-space yaw gap between
 			// where our feet face (`visualHeadingRad`) and where the camera aims (`a_camYawRad`),
 			// plus a forward lead from live mouse velocity `_smoothedCamYawRateCw`.
-			// Completely immune to Starfield's -27 deg capsule counter-windup AND zero-lag on stop!
+			// Completely immune to Starfield's -27 deg capsule counter-windup AND zero-lag on stop.
 			// Also respects OffsetRootBoneController::kMaxCombatComFromCapRad (+-52 deg around
 			// capsule heading): once visual feet are already pinned against the +-52 deg capsule
 			// envelope with < 17 deg of reachable headroom remaining, never re-trigger Stand_Turn
-			// in an infinite stepping-in-place loop against a stationary off-axis capsule!
+			// in an infinite stepping-in-place loop against a stationary off-axis capsule.
 			constexpr float kMaxComFromCap = 0.91f;
 			constexpr float kMinTurnHeadroom = 0.30f;
 			const float offsetWrapped = Math::WrapPi(a_offsetRootYawCw);

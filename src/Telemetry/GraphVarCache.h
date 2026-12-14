@@ -229,7 +229,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 			const std::uint32_t nextFrame = _nextAbsentProbeFrame[a_slot].load(std::memory_order_relaxed);
 			// Wrap-safe signed comparison: once a_frame reaches or passes nextFrame, the very next call
-			// ALWAYS re-probes regardless of any outer sparse/periodic poll modulo!
+			// ALWAYS re-probes regardless of any outer sparse/periodic poll modulo.
 			return static_cast<std::int32_t>(a_frame - nextFrame) < 0;
 		}
 

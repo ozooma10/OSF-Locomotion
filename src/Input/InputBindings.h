@@ -179,7 +179,7 @@ namespace OSF::Locomotion::Input
 			t.AddDefault(BindingDevice::kMouse, Action::kSecondaryAttack, 1u);    // RMB
 			t.AddDefault(BindingDevice::kMouse, Action::kAltAttack, 3u);          // Mouse4
 
-			// Gamepad defaults (Starfield XInput masks: Y=Jump, A=Activate — never conflated!)
+			// Default XInput bindings are Y for jump and A for activate.
 			t.AddDefault(BindingDevice::kGamepad, Action::kSprint, 0x0040u);      // LThumb
 			t.AddDefault(BindingDevice::kGamepad, Action::kJump, 0x8000u);        // Y
 			t.AddDefault(BindingDevice::kGamepad, Action::kActivate, 0x1000u);    // A
@@ -366,7 +366,7 @@ namespace OSF::Locomotion::Input
 						slot.Add(token);
 					}
 				} else {
-					// On key-up, remove token even if bindings changed mid-hold so keys never stick!
+					// Clear the original token even if the binding changed while held.
 					slot.Remove(token);
 				}
 				const bool isHeld = (slot.count > 0);

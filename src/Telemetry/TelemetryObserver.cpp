@@ -181,7 +181,7 @@ namespace OSF::Locomotion::Telemetry
 
 		// Inspects Starfield's live visible 3D scene graph (runtime-proven NiNode::children +
 		// BGSModelNode::nodes) to detect whether a spacesuit is currently visibly rendered on the
-		// player — automatically respecting Starfield's "Hide Spacesuit in Settlements" setting!
+		// player — automatically respecting Starfield's "Hide Spacesuit in Settlements" setting.
 		bool ProbeVisibleSpacesuit(
 			const RE::BSFadeNode*   a_rootNode,
 			const RE::BGSModelNode* a_modelNode,
@@ -556,7 +556,7 @@ namespace OSF::Locomotion::Telemetry
 			// Lock-free fast reject for ALL non-player skeletons game-wide (500-2000+ calls/frame across
 			// Starfield's parallel worker threads): check cached BGSModelNode* AND verified owner handle
 			// (+0x88, 0x14064e7c7) so mid-frame player 3D reallocations self-heal on frame 0 with zero
-			// 1-frame vanilla flash and zero player->loadedData.LockRead() cross-core contention!
+			// 1-frame vanilla flash and zero player->loadedData.LockRead() cross-core contention.
 #if OSF_LOCOMOTION_PROFILING
 			const bool perfOn = RuntimeProfiler::GetSingleton().IsActive();
 			const std::int64_t hookStartTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
@@ -793,7 +793,7 @@ namespace OSF::Locomotion::Telemetry
 					nativeGravityScale = g_graphVarCache.CachedGravityScale();
 				}
 
-				// Native Speed is only consumed by combat strafe trajectory prediction (skipped when holstered!).
+				// Native Speed is only consumed by combat strafe trajectory prediction (skipped when holstered).
 				if (weaponState != 0u) {
 					if (g_graphVarCache.ReadFloat(kSlotSpeed, *holder, vars.speed, fv, gvFrame, weaponChanged) && std::isfinite(fv)) {
 						hasNativeSpeed = true;
@@ -962,9 +962,7 @@ namespace OSF::Locomotion::Telemetry
 				if (isWeaponLowered)                                  a_bb.extFlags2 |= kOSFBBExt2_WeaponLowered;
 			};
 
-			// Stage 50 (ActionOverride): runs BEFORE LocomotionDriver so full-body Parkour / Dodge
-			// plugins can inspect live inputs/geometry, acquire/release YieldFullBodyPose with 0-frame
-			// latency, and stamp their pose for automatic two-way Dead Blending with GASP locomotion.
+			// Action layers can claim the pose using current input before the driver runs.
 			if (bus.Core().HasStageLayers(kOSFPoseStage_ActionOverride)) {
 				OSF_PERF_SCOPE(PerfStage::kComposeBusActionOverride);
 				OSFLocomotionBlackboardV1 preBb{};
@@ -978,7 +976,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 				populateCommonBb(preBb, externalLeaseMask, /*a_preservePostDriverBits=*/true);
 				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, preBb, actorRootPtr);
-				// Refresh lease mask immediately so same-frame acquire/release has 0-frame latency!
+				// Include lease changes from this update.
 				externalLeaseMask = bus.ActiveLeaseMask();
 			}
 			const bool extSuppressSteps =
@@ -991,7 +989,7 @@ namespace OSF::Locomotion::Telemetry
 				preRoot = RigMath::ReadNiTransform(actorRootPtr);
 			}
 
-			// Phase 1 motion matching: evaluate & stamp rig->local BEFORE Starfield composes rig->world.
+			// Write local transforms before Starfield composes the world pose.
 			Animation::DriverStatus mmStatus{};
 			if (driverLoaded) {
 				Animation::FrameContext ctx{};

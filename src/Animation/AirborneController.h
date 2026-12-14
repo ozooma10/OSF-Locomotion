@@ -1,7 +1,6 @@
 #pragma once
 
-// Engine-free UE 5.8 GASP Jump / Ledge Step-Off / Fall Loop / Light & Heavy Landing
-// state machine with Starfield Low-G / 1G / High-G gravity scaling.
+// Choose jump, ledge, fall and landing clips using gravity and ground contact.
 //
 // Designed to pair with Starfield's native 1.16.244.0 animation graph variables:
 //   - iSyncJumpState   (0=JumpLand, 1=JumpStart, 2=JumpFall, 3=JumpBoost)
@@ -9,8 +8,7 @@
 //   - bInJumpState, bIsTouchingGround, bIsInAir, bIsLanding
 //   - bIsMantling, iSyncGravity, iState, iLadderClimbState, bIsInCover
 //
-// Always yields cleanly to vanilla Starfield for boostpack thrust (vanilla & modded jetpacks),
-// ledge mantling, Zero-G, swimming, ladders, cover, and combat slides.
+// Starfield controls boost, mantling, zero-G, swimming, ladders, cover and slides.
 
 #include "Matching/MotionDatabase.h"
 
@@ -136,10 +134,8 @@ namespace OSF::Locomotion::Animation
 			float moddedBoostDeltaVzMps = 2.0f;
 			float moddedBoostPostApexVzMps = 2.2f;
 			float boostYieldCooldownSec = 0.18f;
-			// Predictive pre-land lead-in window (disabled by default: starting Land_* at ew[0]
-			// before floor contact squats the knees in mid-air and can trigger on Havok's 1-frame
-			// floor-penetration bounce; entering on actual touchdown with a responsive C1 cubic
-			// blend keeps knee impact compression grounded right on the floor).
+			// Pre-landing is off by default. An early landing pose bends the knees in
+			// mid-air and can be triggered by a one-frame floor penetration.
 			bool  enablePredictivePreLand = false;
 			float preLandMaxTtiSec = 0.055f;
 			float preLandMaxDistM = 0.36f;
@@ -153,10 +149,8 @@ namespace OSF::Locomotion::Animation
 			float baseHeavyFallDropM = 3.6f;
 			// Minimum ground clearance required for non-native sustained-fall fallback (prevents downhill ramp false triggers).
 			float rampSafeMinGroundDistM = 0.55f;
-			// Landing absorption hold durations before handing back to grounded Motion Matching.
-			// Stand & moving holds let the character finish rising back near upright height before
-			// blending smoothly into Idle / Run / Sprint (preventing abrupt mid-crouch pop-outs),
-			// while movement from Stand or reversal/re-jump still exit immediately for responsiveness.
+			// Allow the pose to rise out of its landing crouch. Input, reversals and
+			// another jump can interrupt the hold.
 			float lightLandStandHoldSec = 0.52f;
 			float lightLandStandMoveExitSec = 0.14f;
 			float lightLandMoveHoldSec = 0.40f;
@@ -344,7 +338,7 @@ namespace OSF::Locomotion::Animation
 		// Soft reset when yielding to vanilla (preserves Z history & gravity estimate so re-entry
 		// right after a boostpack pulse or brief pause stays smooth).
 		// Pass a_preserveYieldedKinematics=true when the yield came from an airborne ability
-		// (boostpack / Grav Dash / Glide) so touchdown still triggers cushioned GASP Landing!
+		// (boostpack / Grav Dash / Glide) so touchdown still triggers cushioned GASP Landing.
 		void OnYielded(bool a_preserveYieldedKinematics = false) noexcept
 		{
 			_phase = AirbornePhase::kGrounded;
@@ -363,7 +357,7 @@ namespace OSF::Locomotion::Animation
 				_yieldedPeakZ = 0.0f;
 				_yieldedMinVz = 0.0f;
 				// Clear pre-yield Z & vertical velocity so resuming after a 1-2s mantle / Parkour
-				// traversal never divides the whole climb/drop by a single frame dt!
+				// traversal never divides the whole climb/drop by a single frame dt.
 				_hasPrevZ = false;
 				_lastUpdateSec = -1.0;
 				_smoothedVz = 0.0f;
@@ -447,13 +441,9 @@ namespace OSF::Locomotion::Animation
 			out.effectiveGravityG = _effectiveGravityG;
 			out.verticalVelMps = _smoothedVz;
 
-			// 2. Determine live airborne / takeoff / touchdown predicates (read-only) before yield gates
-			//    so boost cooldown can release immediately on floor touchdown and aerial yields can track
-			//    true apex height + descent impact speed across boost/Grav Dash/Glide handoffs.
-			// When Starfield's authoritative `iSyncJumpState` is present (0=JumpLand, 1=JumpStart,
-			// 2=JumpFall, 3=JumpBoost), trust it exclusively and NEVER OR it with stale/unset
-			// fallback booleans (bInJumpState / bIsInAir / bIsTouchingGround / bIsLanding can remain
-			// 0/1 while iSyncJumpState==1 or 2, which would otherwise trigger mid-air landing thrash!).
+			// Track height and descent even during an external handoff so touchdown
+			// can end boost cooldown. Prefer iSyncJumpState when available. The graph
+			// booleans can still report ground contact during takeoff or free fall.
 			bool nativeJumpStart = false;
 			bool nativeJumpFall = false;
 			bool nativeTouchdown = false;
@@ -495,7 +485,7 @@ namespace OSF::Locomotion::Animation
 			}
 			const bool rawBoostCooldown = (a_in.nowSec < _boostYieldUntilSec);
 			// Immediately release boost cooldown on confirmed touchdown so post-boost landings always
-			// trigger cushioned GASP landing compression + Foot-Lock IK instead of 180ms stiff vanilla!
+			// trigger cushioned GASP landing compression + Foot-Lock IK instead of 180ms stiff vanilla.
 			const bool boostTouchdownExit =
 				rawBoostCooldown && !nativeBoost && !moddedBoost &&
 				(nativeTouchdown || (a_in.hasGroundDistance && a_in.groundDistanceM <= 0.12f && _smoothedVz <= 0.4f));
@@ -537,7 +527,7 @@ namespace OSF::Locomotion::Animation
 								: std::min(0.0f, _smoothedVz);
 						} else if ((nativeBoost || moddedBoost) && _smoothedVz > -0.5f) {
 							// Active boost thrust arrested the fall: reset drop peak to current apex
-							// so cushioning a cliff drop with a boostpack lands Light instead of Heavy!
+							// so cushioning a cliff drop with a boostpack lands Light instead of Heavy.
 							_yieldedPeakZ = a_in.capsuleZ;
 							_yieldedMinVz = std::min(0.0f, _smoothedVz);
 						} else {
@@ -589,7 +579,7 @@ namespace OSF::Locomotion::Animation
 				_lowStepOffLand = false;
 				_fallLoopGroundConfirmSec = 0.0f;
 				_peakZ = a_in.capsuleZ;
-				// Never carry pre-takeoff downhill/step-snap velocity into jump impact tracking!
+				// Never carry pre-takeoff downhill/step-snap velocity into jump impact tracking.
 				_minVz = 0.0f;
 				_reachedApex = false;
 
@@ -740,7 +730,7 @@ namespace OSF::Locomotion::Animation
 				const bool notRapidlyClimbing = (_smoothedVz <= 1.2f);
 				const bool minAirMet = (_airTimeSec >= a_cfg.minAirTimeBeforeLandSec);
 				// Catch touchdown on the exact impact frame (even when Havok steps 6-11 cm into the floor
-				// and iSyncJumpState lags 2 frames / 35 ms behind physical ground contact!):
+				// and iSyncJumpState lags 2 frames / 35 ms behind physical ground contact):
 				//   1. floorContactImpact: descending fast and capsule has already crossed the floor plane.
 				//   2. rawArrestImpact: descending near ground (< 25 cm) and raw vertical velocity arrested/rebounded.
 				const bool floorContactImpact =
@@ -821,7 +811,7 @@ namespace OSF::Locomotion::Animation
 					_fallLoopGroundConfirmSec = 0.0f;
 					const float rem = currentClipRemainingSec();
 					// GASP Jump_F_Start_* clips include ~2.0-2.2s of smooth launch -> apex -> fall, so keep
-					// normal 1G jumps (~1.15s) in one continuous unbroken clip without splicing a brief FallLoop!
+					// normal 1G jumps (~1.15s) in one continuous unbroken clip without splicing a brief FallLoop.
 					// Tall cliff falls and low-G moon arcs (> 1.35s) crossfade smoothly into Jump_Loop_Fall.
 					const float fallLoopThresholdSec = (_phase == AirbornePhase::kStepOff) ? 0.58f : 1.35f;
 					const bool longFall = (_airTimeSec >= fallLoopThresholdSec) && (_smoothedVz < -1.2f) &&
@@ -853,7 +843,7 @@ namespace OSF::Locomotion::Animation
 					enterLanding(/*a_predictivePreLand=*/false);
 				} else if (_preLandTimeSec >= a_cfg.preLandTimeoutSec &&
 				           (!a_in.hasGroundDistance || a_in.groundDistanceM > 0.55f)) {
-					// False pre-land near a ledge edge — resume FallLoop cleanly!
+					// Recover from an early landing prediction at a ledge.
 					enterFallLoop();
 				} else {
 					out.clipIndex = _activeClip;
@@ -868,7 +858,7 @@ namespace OSF::Locomotion::Animation
 				out.clipIndex = _activeClip;
 				out.playRate = ComputeLandPlayRate(_effectiveGravityG, _landingIsHeavy);
 
-				// Immediate bunny-hop / re-jump out of landing!
+				// Allow a new jump to interrupt landing.
 				if (nativeJumpStart && _landingTimeSec >= 0.05f) {
 					enterJumpStart();
 					break;
@@ -899,7 +889,7 @@ namespace OSF::Locomotion::Animation
 						: (_landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec);
 				} else if (!standLand && a_in.inReversal) {
 					// Finish the 0.17s touchdown blend and start rising before handing off into Turn_180
-					// (SmoothMover already begins smooth deceleration from touchdown frame 0!).
+					// (SmoothMover already begins smooth deceleration from touchdown frame 0).
 					holdSec = _landingIsHeavy ? 0.32f : 0.24f;
 				} else if (!standLand && !a_in.hasMoveIntent && a_in.actualSpeedXY < 0.45f) {
 					// Player released WASD on landing and SmoothMover already braked to near-stop:
@@ -960,7 +950,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] static std::uint8_t SelectLandGait(const AirborneInput& a_in) noexcept
 		{
 			// Preserve momentum on running/walking jumps even if the player releases WASD right before touchdown,
-			// while landing cleanly into Stand when the player neutralized or reversed momentum to low speed mid-air!
+			// while landing cleanly into Stand when the player neutralized or reversed momentum to low speed mid-air.
 			if (a_in.actualSpeedXY < 0.55f ||
 			    (!a_in.hasMoveIntent && a_in.actualSpeedXY < 1.35f) ||
 			    (a_in.inReversal && a_in.actualSpeedXY < 1.50f)) {
@@ -1021,7 +1011,7 @@ namespace OSF::Locomotion::Animation
 		// True pose-matched Lfoot vs Rfoot selection against each candidate's actual entry frame in the
 		// MotionDatabase. GASP names clips by the *contact/takeoff* foot rather than the forward swing foot,
 		// so comparing live actor-local feet directly against `mf.lFootLocal` / `mf.rFootLocal` prevents
-		// 70-95 cm scissor-leg cross-swaps across sprint takeoffs, ledge step-offs, and moving landings!
+		// 70-95 cm scissor-leg cross-swaps across sprint takeoffs, ledge step-offs, and moving landings.
 		[[nodiscard]] static std::int32_t SelectBestFootClip(
 			const Matching::MotionDatabase&     a_db,
 			const std::array<std::int32_t, 2>&  a_pair,
@@ -1056,7 +1046,7 @@ namespace OSF::Locomotion::Animation
 					float cost = (dlx * dlx + 1.5f * dly * dly + zWeight * dlz * dlz) +
 					             (drx * drx + 1.5f * dry * dry + zWeight * drz * drz);
 					// On landings, prefer matching which foot is actually reaching lower toward the floor so
-					// a low trailing foot isn't swapped with a high tucked knee across the touchdown blend!
+					// a low trailing foot isn't swapped with a high tucked knee across the touchdown blend.
 					if (a_isLanding) {
 						const float liveDz = a_in.liveLFootLocal[2] - a_in.liveRFootLocal[2];
 						const float candDz = mf.lFootLocal[2] - mf.rFootLocal[2];

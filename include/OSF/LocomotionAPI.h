@@ -1,44 +1,12 @@
 #pragma once
 
-// ============================================================================
-// OSF Locomotion — Public Zero-Dependency C-ABI Interop Header (v1.1)
-// ============================================================================
-// Drop this single header into any Starfield 1.16.244+ SFSE plugin (zero build
-// or link dependency on OSF Locomotion or CommonLibSF).
+// OSF Locomotion Character Bus v1.1 for Starfield 1.16.244.0.
+// Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
+// Check the returned major version and structSize before using optional members.
+// See docs/LOCOMOTION_BUS_SPEC.md for a working example.
 //
-// Runtime discovery:
-//   HMODULE mod = GetModuleHandleW(L"OSF Locomotion.dll");
-//   if (mod) {
-//       auto fn = reinterpret_cast<OSF_RequestLocomotionAPI_t>(
-//           GetProcAddress(mod, "OSF_RequestLocomotionAPI"));
-//       if (fn) {
-//           const auto* api = fn(OSF_LOCOMOTION_API_VERSION_1);
-//           // check api != nullptr && (api->apiVersion >> 16) == 1
-//       }
-//   }
-//
-// Design principles:
-//   1. Shared Read-Only Blackboard: one per-frame player movement, input, ground,
-//      and pose snapshot so parkour, camera, aerial, facial/breathing, and
-//      headtracking mods do not each re-reverse Starfield offsets or hooks.
-//   2. Priority-Free Bitmask Control Leases: cleanly yield specific OSF Locomotion
-//      responsibilities (movement, airborne pose, full-body pose, upper body,
-//      head/neck, teleport velocity guard) with TTL auto-expiry and load safety.
-//   3. Hook-Free External Movement Drive: submit prioritized, TTL-guarded 3D
-//      velocity and heading drives (slides, vaults, ledge climbs, wall-runs,
-//      dodge rolls) straight through OSF Locomotion's verified Havok movement
-//      hooks, with automatic exit-velocity carry back into SmoothMover.
-//   4. Ordered Pre-Compose Pose Layers + Two-Way Inertialized Handoff:
-//        - kOSFPoseStage_ActionOverride (50)  : full-body actions (Parkour/Dodge)
-//          with automatic Locomotion -> Action and Action -> Locomotion Dead
-//          Blending + exact foot-phase matching on return.
-//        - kOSFPoseStage_PostLocomotion (100) : breathing, headtracking, recoil,
-//          upper-body overlays (layer cleanly over BOTH Locomotion and Parkour).
-//        - kOSFPoseStage_PreComposeFinal (200): MetaHuman / final rig consumers.
-//   5. Shared World Raycast Probes & AnimGraph Event / Footstep Audio Bus:
-//      batch player-ignoring Havok raycasts, AnimGraph tag listeners, and native
-//      surface-material footstep/landing emission with zero duplicate engine hooks.
-// ============================================================================
+// World positions use meters. Heading increases clockwise from +Y, with +Z up.
+// Pointers passed to callbacks are valid only for the duration of the call.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -67,58 +35,40 @@ enum OSFLocomotionLeaseFlags : uint32_t
 {
 	kOSFLease_None                 = 0u,
 
-	// Yield OSF Locomotion's SmoothMover & built-in 360-degree facing redirection
-	// so the caller (e.g. Glide, Blink, Grav Dash, custom movement mode) owns
-	// capsule velocity/heading without fighting grounded movement hooks.
-	// Note: If you instead drive velocity through SubmitMovementDrive, you do NOT
-	// need to set kOSFLease_YieldMovement (active drives take precedence cleanly).
+	// Yield velocity and facing to an external controller.
+	// SubmitMovementDrive already takes precedence over native movement smoothing.
 	kOSFLease_YieldMovement        = 1u << 0,
 
-	// Yield OSF Locomotion's entire pose driver (triggers smooth Dead Blending
-	// release into the engine or kOSFPoseStage_ActionOverride pose, and automatically
-	// caches the external pose + foot FK for zero-pop inertialized return when released).
+	// Yield the full pose. The driver caches the outgoing pose and foot positions
+	// to blend back into locomotion on release.
 	kOSFLease_YieldFullBodyPose    = 1u << 1,
 
-	// Yield ONLY OSF Locomotion's AirborneController (JumpStart / StepOff / FallLoop /
-	// PreLand / Landing) while keeping grounded motion matching active. Ideal for
-	// custom glide/fall mods (e.g. Glide, Stop Flailing While Falling).
+	// Yield jump, fall and landing poses. Grounded matching remains active.
 	kOSFLease_YieldAirbornePose    = 1u << 2,
 
-	// Suppress OSF Locomotion's C_Neck / C_Neck_Twist / C_Neck1 / C_Head stamping
-	// and built-in head look-at so an external headtracking / facial behavior graph
-	// or vanilla dialogue look-at owns the neck & head cleanly.
+	// Leave C_Neck, C_Neck_Twist, C_Neck1 and C_Head to the caller or graph.
 	kOSFLease_YieldHeadNeck        = 1u << 3,
 
-	// Suppress SmoothMover's >2.0m single-frame teleport velocity zeroing so
-	// momentum-preserving teleports (e.g. Blink) carry speed through smoothly.
+	// Keep velocity across a single-frame displacement greater than 2 m.
 	kOSFLease_PreserveTeleportVel  = 1u << 4,
 
-	// Reserve upper body above C_Spine1 for an external upper-body/action layer
-	// while keeping OSF Locomotion's lower-body motion matching + mathematically
-	// exact 4-bone C_Spine..C_Chest waist bridge active.
+	// Reserve the upper body above C_Spine1. Keep lower-body matching and the waist blend.
 	kOSFLease_YieldUpperBody          = 1u << 5,
 
-	// Keep Starfield's hidden native AnimGraph footsteps suppressed while this lease is
-	// held (e.g. during OSF Parkour vaults/mantles/slides/rolls that emit their own
-	// Foley-timed footsteps via EmitFootstep).
+	// Suppress native graph steps while the caller supplies its own timing via EmitFootstep.
 	kOSFLease_SuppressVanillaFootsteps = 1u << 6,
 
-	// Take over Starfield's native PlayerCharacter::TryStartMantle trigger while held
-	// (recommended as a persistent lease for an active parkour/traversal plugin so there
-	// is one unified traversal system instead of competing vanilla mantle triggers; when
-	// released or disabled, vanilla mantle immediately resumes untouched).
+	// Suppress PlayerCharacter::TryStartMantle while the caller handles traversal.
 	kOSFLease_TakeOverVanillaMantle    = 1u << 7,
 };
 
 // Optional lease lifecycle flags.
 enum OSFLocomotionLeaseOptions : uint32_t
 {
-	// Default: lease is automatically cleared on SaveLoadEvent / TESLoadGameEvent
-	// (safe default for transient abilities like Parkour maneuvers, Blink, Glide).
+	// Clear this lease on SaveLoadEvent or TESLoadGameEvent.
 	kOSFLeaseOpt_Default             = 0u,
 
-	// Keep the lease active across save/load transitions (recommended for always-on
-	// systemic mods such as a headtracking or facial behavior graph).
+	// Keep this lease across loads. Its expiry still applies.
 	kOSFLeaseOpt_PersistAcrossLoads  = 1u << 0,
 };
 
@@ -287,7 +237,7 @@ enum OSFMovementDriveFlags : uint32_t
 	kOSFMoveDrive_YawRate          = 1u << 4,
 
 	// When this drive ends/releases, seed SmoothMover with the drive's final XY velocity
-	// so exiting a slide, vault, roll, or dash flows seamlessly into Sprint/Run.
+	// to carry momentum into the next gait.
 	kOSFMoveDrive_SeedExitVelocity = 1u << 5,
 };
 
@@ -296,7 +246,7 @@ typedef struct OSFMovementDriveV1
 	uint32_t structSize;        // sizeof(OSFMovementDriveV1)
 	uint32_t flags;             // OSFMovementDriveFlags bitmask
 	int32_t  priority;          // Higher priority wins when multiple drives are live
-	uint32_t ttlMs;             // Heartbeat expiry in ms (clamped to [16, 2000] ms; never infinite)
+	uint32_t ttlMs;             // Heartbeat in ms (16 to 2000, 0 selects 100)
 	float    velWorld[3];       // World velocity XYZ (m/s; clamped to +-35 m/s XY, +-25 m/s Z)
 	float    targetHeadingRad;  // Desired world yaw (radians, CW from +Y) for TargetHeading
 	float    maxYawRateRadS;    // Max yaw speed (rad/s; <= 0 uses 12.0 rad/s) for TargetHeading
@@ -310,20 +260,12 @@ typedef struct OSFMovementDriveV1
 // A compatible OSF Animation owns this hook when both plugins are installed.
 enum OSFPoseLayerStage : uint32_t
 {
-	// Runs BEFORE OSF Locomotion's pose driver, immediately after Starfield's
-	// native AnimGraph writes base rig->local. Ideal for full-body Parkour,
-	// Dodge, or Traversal pose drivers holding kOSFLease_YieldFullBodyPose:
-	//   - On entry: OSF Locomotion automatically dead-blends FROM GASP INTO
-	//     your ActionOverride pose (configurable via SetPoseHandoffBlend).
-	//   - On exit:  OSF Locomotion automatically dead-blends FROM your final
-	//     ActionOverride pose back INTO the foot-phase-matched GASP clip
-	//     (zero 1-frame vanilla pop!).
-	//   - PostLocomotion layers (breathing/headtracking) still layer on top!
+	// Runs after the base graph pose and before the driver reads the lease mask.
+	// Acquire or release kOSFLease_YieldFullBodyPose here for a same-update handoff.
+	// SetPoseHandoffBlend controls the transition on entry and exit.
 	kOSFPoseStage_ActionOverride  = 50u,
 
-	// Runs immediately after OSF Locomotion stamps rig->local (or leaves engine /
-	// ActionOverride pose when yielded). Ideal for breathing additives,
-	// headtracking / neck look-at, procedural recoil, or upper-body overlays.
+	// Edit the driver's output or the pose left by the graph or ActionOverride.
 	kOSFPoseStage_PostLocomotion  = 100u,
 
 	// Runs after PostLocomotion and any shared Animation blend/contact edits.

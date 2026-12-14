@@ -1,20 +1,15 @@
 #pragma once
 
-// Engine-free Grounded Slope Upper-Body Posture controller:
-//   Continuous longitudinal climb/descent torso pitch + lateral cross-slope equilibrium
-//   counter-roll from native CastFootIKRay ground normal and capsule stair velocity, with
-//   automatic non-doubling when GASP Slope_up/down loops play and horizon-stabilized head/neck.
-//
-// Operates strictly ABOVE COM (C_Spine..C_Chest, C_Neck..C_Head) so lower-body Foot-Lock IK,
-// Terrain IK, and Combat Upper-Body Preservation stay 100% undisturbed. On flat ground (within
-// the slope deadzone), ApplyToPose is an immediate zero-cost no-op.
+// Use the ground normal and vertical travel to pitch and roll the upper body.
+// Reduce the correction for clips that already include a slope adjustment.
+// Only the spine and neck chains change, preserving the leg IK solution.
 //
 // Coordinate conventions (verified on Starfield skeleton_female.rig, RH Z-up):
 //   - Actor-local: +X = right, +Y = forward, +Z = up.
 //   - Heading H is clockwise from +Y: forward(H) = (sin H, cos H), right(H) = (cos H, -sin H).
 //   - QuatAxisAngle(visRight, -theta): pitches +Z (torso) FORWARD (+Y).
 //   - QuatAxisAngle(visFwd,   +theta): rolls   +Z (torso) RIGHT   (+X).
-//   - C_Spine's direct parent is COM (sibling of C_Hips), NOT C_Hips!
+//   - C_Spine and C_Hips both descend directly from COM.
 
 #include "Matching/Inertializer.h"
 #include "Math/LocomotionMath.h"
@@ -252,7 +247,7 @@ namespace OSF::Locomotion::Animation
 
 		// Applies grounded slope pitch & cross-slope roll strictly ABOVE COM
 		// (C_Spine..C_Chest, C_Neck..C_Head) in a single topological pass, leaving
-		// COM, C_Hips, legs, and (when yielded) C_Neck..C_Head 100% untouched!
+		// COM, C_Hips, legs, and (when yielded) C_Neck..C_Head unchanged.
 		static void ApplyToPose(
 			std::vector<Matching::InertialPoseJoint>& a_ioPose,
 			const GroundedBodyChainIndices&           a_chain,
@@ -269,7 +264,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Visual-body-aligned horizontal axes in capsule actor-local space so slope pitch/roll
-			// ALWAYS act in the character's true sagittal/frontal planes even mid-turn!
+			// ALWAYS act in the character's true sagittal/frontal planes even mid-turn.
 			const float cOff = std::cos(a_out.offsetRootYawCw);
 			const float sOff = std::sin(a_out.offsetRootYawCw);
 			const float visRight[3]{ cOff, -sOff, 0.0f };
