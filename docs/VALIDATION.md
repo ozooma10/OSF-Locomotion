@@ -1,48 +1,45 @@
-# OSF Locomotion 1.0.0 test results
+# OSF Locomotion 1.0.0 RC1 test results
 
 December 14, 2026 · Starfield 1.16.244.0 · OSF Animation 2.2.0.0
 
-**The release passed the movement and two-actor checks.** The most visible remaining issue was wall contact. The legs kept stepping while the player slid along the wall, and the camera moved through the suit on a boosted turn.
+The release DLL passed movement and scene playback tests. The packed workbench recorded **zero backward steps over 1 cm** across 28,433 frames. Wall contact and the first frame of a scripted stop still warrant review.
 
-## Which build ran?
+## Tested files
 
-The release DLL handled the four-direction movement test and the paired scenes. The detailed movement runs used the private workbench DLL with the same 466-clip pack. These SHA-256 prefixes identify the tested files.
+The release candidate uses the tested 1.0.0 build. Renaming the ZIP for RC1 left its contents unchanged. The private workbench used the same 466-clip pack with an instrumented DLL.
 
 | File | SHA-256 prefix |
 | --- | --- |
-| Release DLL | `89382b7a58fd8979` |
-| Packed workbench DLL | `5b0cdcab28ccbe92` |
+| `OSF-Locomotion-1.0.0-rc.1.zip` | `356fff734e5032cc` |
+| Release DLL | `5299f2f0636c74ec` |
+| Packed workbench DLL | `5886ab7bb635142d` |
 | `Locomotion.ozzpack` | `bd7afd5c62ffaa42` |
 | OSF Animation DLL | `9e1a0de93508d2c9` |
-| Original release ZIP | `947ca6a6816841b3` |
 
-## What passed
+## Results
 
-- In the **two-actor test**, both actors played the cower idle in both cast orders. The shared clock paused and resumed. Each stop returned control to Locomotion for 40 consecutive samples. The peer cleanup callback completed. All four movement keys and both reversals worked afterward. The separate compose check recorded 169 paired callbacks with no errors.
-- In the **26,763-frame stress test**, all 12 opposite-key transitions, 24 taps and four airborne reversals passed. No sprint command exceeded the allowed tolerance. At 225% speed, 20 controller steps fell below half speed on the extended route. The three focused circles passed on a fresh save.
-- In **combat**, both raised and lowered movement kept Starfield in control of the upper body. Locomotion yielded on all 88 single-actor playback samples and resumed full-body movement afterward.
+- **Release.** The pack loaded in 26.48 ms. Both banks and the additive poses bound to the rig. The player moved in all four directions and reversed twice. OSF Animation playback returned control to Locomotion. Two-actor scenes passed in both cast orders, including shared timing, recovery and removal of the temporary actor.
+- **Stress.** All 18 markers ran over 26,769 frames. The player completed 12 reversals, 24 taps and four midair turns. Sprint commands stayed within the limits at 100%, 150% and 225% speed. No unexpected locks or short steps followed by catch-up were detected.
+- **Wall contact.** The 1,664-frame side view captured four approaches. Across this and the stress run, Starfield’s original projection stepped backward over 1 cm nine times, with a maximum of 10.34 cm. Neither the actor nor the visible model crossed that threshold after interpolation.
+- **Combat and playback.** Three captures passed offline rescoring. Each had one cached pose call beyond the number of fresh updates. The Character Bus, compose and telemetry counters accounted for every CSV row. Locomotion yielded on all 263 playback samples. A further run stopped at the keyboard guard before the route began.
 
-## Position changes worth reviewing
+## Remaining limitations
 
-| Case | Measurement | What was visible |
-| --- | --- | --- |
-| Scripted stop | A 5.21 cm lead disappeared at frame 6667. All 87 locked ticks had zero submitted movement. | Abrupt braking and a small check of the trailing boot. |
-| Open floor after playback | Two short steps and two backward corrections over 67 ms, starting 1.375 s after playback ended. The largest was 2.69 cm back followed by 9.16 cm forward. | The feet looked slightly uneven frame by frame. The torso turned continuously. |
-| Wall at 150% speed | A 7.25 cm correction at frame 1864. | The camera obscured both feet. Four side-on approaches at normal speed showed 3.99–5.27 cm corrections and continued stepping along the wall. |
+Grounded movement can trail native prediction by one physics tick, about 16.7 ms at 60 Hz. At the scripted stop, the actor moved forward 6.71 cm to the stationary controller on the first locked frame. The controller received zero movement input for all 98 locked ticks.
 
-During the open-floor burst, controller travel matched the command within 0.01 mm over each sample pair. The actor's lead varied. The timing alone does not establish a cause in Animation. An earlier 225% run recorded a 4.90 cm backward step followed by 29.91 cm forward. That specific event had no video.
+The controller slowed against walls at 100% and 225% speed. The legs kept stepping briefly, the helmet and arms entered the surface during the lean, and the camera could move into the suit.
+
+Physical gamepad input, furniture scenes and multi-stage choreography still need [manual checks](COMPATIBILITY.md).
 
 ## Local evidence
 
-The run folders below are under `artifacts/game-tests/`. Git excludes the run folders and recordings. See the [workbench guide](WORKBENCH.md) to repeat the automated tests. The local report at `build/hardening/visual-review/index.html` includes normal-speed and one-eighth-speed clips. Capture timestamps locate the event window. Display latency prevents an exact match to a single physics update.
+See the [workbench guide](WORKBENCH.md) to repeat the tests or rescore a capture. Git excludes the recordings and the run folders under `artifacts/game-tests/`.
 
 | Case | Run folder |
 | --- | --- |
-| Release and paired scenes | `20261214-212706-458-LocomotionReleaseAnimationPair` |
-| Extended run | `20261214-204830-959-LocomotionPackedWorkbench` |
-| Reversals and stop | `20261214-212512-680-LocomotionPackedWorkbench` |
-| Sprint circles | `20261214-212829-793-LocomotionPackedWorkbench` |
-| Combat, playback and side contact | `20261214-213139-575-LocomotionPackedCombatAnimation` |
-| Earlier 225% rebound | `20261214-202237-831-LocomotionWorkbench` |
+| Release and paired scenes | `20261214-234057-534-LocomotionReleaseAnimationPair` |
+| Extended stress | `20261214-233414-677-LocomotionPackedWorkbench` |
+| Wall contact | `20261214-233844-108-LocomotionPackedWorkbench` |
+| Combat and playback | `20261214-233945-631-LocomotionPackedCombatAnimation`, `20261214-234156-443-LocomotionPackedCombatAnimation`, `20261214-234333-660-LocomotionPackedCombatAnimation` |
 
-The extra wall approaches and video capture used a local runner. The standard workbench does not record video. Physical controller input, furniture scenes and multi-stage choreography still need [manual checks](COMPATIBILITY.md).
+The local video review is at `build/lead-check/review/index.html`. The original combat reports retain the incomplete-CSV verdict. The rescored copies are under `build/lead-check/rescored/`.
