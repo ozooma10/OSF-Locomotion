@@ -1,14 +1,14 @@
 # Player compose callbacks
 
-Use [OSFComposeAPI.h](../include/OSF/OSFComposeAPI.h) to register once after SFSE plugin startup.
-Either DLL works alone. When both are installed, Animation owns the hook and
-Locomotion forwards registrations to it. Callbacks run on the **third-person
-player model** even with no OSF clip. NPCs and separate first-person NiNode
-trees are outside this API.
+Use [OSFComposeAPI.h](../include/OSF/OSFComposeAPI.h) to edit the final local pose or read world transforms on the third-person player model. This works during vanilla playback. NPCs and the separate first-person skeleton are outside the API.
+
+## Register once
+
+Add `include` to your include path. Call `Subscribe` after SFSE startup with either callback or both.
 
 ```cpp
 #include <Windows.h>
-#include "OSFComposeAPI.h"
+#include "OSF/OSFComposeAPI.h"
 
 bool Subscribe(OSF::API::PreComposeCallbackV1 pre,
                OSF::API::PostComposeCallbackV1 post, void* userData)
@@ -22,26 +22,15 @@ bool Subscribe(OSF::API::PreComposeCallbackV1 pre,
 }
 ```
 
-Supply either callback or both. **Keep the code and user data alive for the
-process lifetime.** Each phase runs in registration order. Repeating the same
-callbacks and user data succeeds without adding another entry. A new registration
-takes effect on the next complete update. The limit is 32 registrations.
+Either plugin works alone. With both installed, Animation owns the hook and Locomotion forwards registrations. If startup is incomplete, retry after `kPostPostDataLoad`. Animation 2.1 lacks the shared export, so registration fails.
 
-- **Pre-compose** runs after motion matching, scene blending, root pinning,
-  contact edits and Character Bus stage 200. Read `locals` and write only your
-  own extra joints. Each NiTransform occupies 16 floats with padded rotation
-  rows, translation at 12–14 and uniform scale at 15.
-- **Post-compose** runs immediately after the native update, before contact
-  cleanup. Copy the world transforms you need. Skip publication if `world` is
-  null. A rig or local buffer replacement yields null views and zero bones.
+**Keep the callback code and user data alive until the game exits.** There is no unregister function. The registry holds 32 entries. Registering the same callbacks and user data twice succeeds without duplication.
 
-Both phases share a `composeId`. Several updates can occur in one frame.
-Callbacks run synchronously on engine jobs outside graph locks. Avoid blocking,
-engine calls and file IO. All pose pointers are borrowed. Check joint mappings
-after skeleton changes. Animation alone can take a maintenance tick to bind
-a new player model.
+## Read or edit a pose
 
-A missing export or `false` means registration failed. If called during startup,
-retry after `kPostPostDataLoad`. With Animation 2.1, Locomotion retains the
-legacy hook chain and declines registration because it cannot guarantee final
-pose ordering.
+Both phases run in registration order and share a `composeId`. Multiple updates can occur in a frame.
+
+- **Pre-compose** runs after [Character Bus stage 200](LOCOMOTION_BUS_SPEC.md#choose-a-pose-stage). Write only joints you own in `locals`. Each transform uses 16 floats with padded rotation rows, translation at 12–14 and uniform scale at 15. `parents` and `root` can be null.
+- **Post-compose** runs after Starfield updates the model and before Animation restores contacts. Copy the transforms you need if `world` is available. If the rig or local buffer changed, both views are null and `boneCount` is zero. Recheck joint indices on the new model.
+
+Callbacks run synchronously on engine jobs. Never block, throw, re-enter the engine or retain pose pointers.
