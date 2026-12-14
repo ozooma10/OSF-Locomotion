@@ -23,7 +23,7 @@ namespace OSF::Compose
 	using ComposeModel = std::uint64_t (*)(RE::BGSModelNode*, void*, void*, void*, const FinalLayer*);
 	using Driver = std::uint64_t (*)(RE::BGSModelNode*, void*, void*, void*, ComposeModel);
 	using Attach = bool (*)(Driver);
-	inline constexpr char kAttach[] = "OSF_AttachLocomotionV2";
+	inline constexpr char kAttach[] = "OSF_AttachLocomotionV1";
 
 	class Callbacks
 	{
