@@ -1042,6 +1042,46 @@ namespace
 			"TrajectoryPredictor wall-honesty guard blends down when physical capsule is pinned against a wall");
 	}
 
+	void TestBoostedSprintTurns()
+	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 120;
+		for (const auto preset : { FeelPreset::kSmooth, FeelPreset::kResponsive, FeelPreset::kSnappy }) {
+			const auto cfg = FeelProfile::MakePreset(preset).mover;
+			const auto factors = SmoothMover::StepExpFactors::Make(dt, cfg);
+			for (float scale : { 1.35f, 1.5f, 2.25f }) {
+				const float limit = cfg.sprintSpeedMps * scale;
+				SmoothMover mover, rollout;
+				mover.SeedVelocity(0, limit);
+				rollout.SeedVelocity(0, limit);
+				float heading = 0, peak = 0, minSpeed = limit, predictionError = 0;
+				for (int i = 1; i <= 500; ++i) {
+					const float yaw = WrapPi(i * dt * 1.5f);
+					const auto v = mover.Step(0, 1, true, false, yaw, heading, dt, cfg, false, {}, scale);
+					const auto p = rollout.StepPrecomputed(0, 1, true, false, yaw, heading, dt,
+						&factors, cfg, false, {}, scale);
+					heading = WrapPi(heading + v.yawVelRadS * dt);
+					peak = std::max(peak, std::hypot(v.velX, v.velY));
+					minSpeed = std::min(minSpeed, mover.Speed());
+					predictionError = std::max(predictionError, std::hypot(v.velX - p.velX, v.velY - p.velY));
+				}
+				Check(peak <= limit + .001f, "Boosted sprint turns stay within the 2D speed limit");
+				Check(minSpeed > .9f * limit, "A sustained sprint sweep keeps its stride");
+				Check(predictionError < .001f, "Trajectory rollouts match capped sprint turns");
+			}
+			// A speed buff ends while moving. Retain the normal coast instead of
+			// snapping to base sprint speed or preserving excess indefinitely.
+			SmoothMover mover;
+			const float boosted = cfg.sprintSpeedMps * 2.25f;
+			mover.SeedVelocity(0, boosted);
+			const auto first = mover.Step(0, 1, true, false, 0, 0, dt, cfg);
+			Check(first.speed < boosted && first.speed > boosted - .5f, "Buff expiry preserves a smooth coast");
+			for (int i = 0; i < 360; ++i)
+				(void)mover.Step(0, 1, true, false, 0, 0, dt, cfg);
+			Check(Near(mover.Speed(), cfg.sprintSpeedMps), "Buff expiry settles to base sprint");
+		}
+	}
+
 	void TestResponsiveTightStopsDynamicSpeedAndGamepadWalk()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -2099,6 +2139,7 @@ int main()
 	TestJogTurnCadence();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
+	TestBoostedSprintTurns();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();

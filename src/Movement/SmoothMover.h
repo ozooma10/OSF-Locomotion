@@ -598,7 +598,12 @@ namespace OSF::Locomotion::Movement
 			if (vLatMag > 1e-4f) {
 				const bool useSprintLat = a_sprintHeld && !a_crouchMode && !a_walkMode && !_inReversalPivot;
 				const float baseLatRate = curve ? curve->lateralFrictionRate : (useSprintLat ? a_cfg.sprintLateralFrictionRate : a_cfg.lateralFrictionRate);
-				const float baseLatMax = curve ? curve->maxLateralDecelMps2 : (useSprintLat ? a_cfg.sprintMaxLateralDecelMps2 : a_cfg.maxLateralDecelMps2);
+				// Following the same angular sweep at higher speed needs proportionally
+				// more lateral acceleration. Otherwise a boosted sprint can slide all
+				// the way into a reversal despite steady steering.
+				const float baseLatMax = curve ? curve->maxLateralDecelMps2 : (useSprintLat
+					? a_cfg.sprintMaxLateralDecelMps2 * std::max(1.0f, effScale)
+					: a_cfg.maxLateralDecelMps2);
 				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !a_rm.postApex) ? 11.5f : baseLatRate);
 				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !a_rm.postApex) ? 20.0f : baseLatMax);
 				const bool usePreLat = usePreExp && !landHoldActive && !(rmTurnCoupled && !a_rm.postApex);
@@ -709,36 +714,27 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::max(targetSpeed, vFwd - decel * dt);
 			}
 
-			const float rawNextVx = desX * vFwd + vLatX;
-			const float rawNextVy = desY * vFwd + vLatY;
+			float nextVx = desX * vFwd + vLatX;
+			float nextVy = desY * vFwd + vLatY;
 			if (a_cfg.accelSmoothHalfLifeSec > 1e-4f && !rmTurnCoupled && !landHoldActive) {
 				// UE 5.8 Mover C2 jerk-limited S-curve acceleration ramp: eliminates infinite-jerk acceleration
 				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s!
-				const float rawAx = (rawNextVx - _vx) / dt;
-				const float rawAy = (rawNextVy - _vy) / dt;
+				const float rawAx = (nextVx - _vx) / dt;
+				const float rawAy = (nextVy - _vy) / dt;
 				const float accAlpha = usePreExp
 					? a_preExp->accSmoothAlpha
 					: Math::ExpAlpha(dt, a_cfg.accelSmoothHalfLifeSec, 1e-4f);
 				_smoothedAccelX += (rawAx - _smoothedAccelX) * accAlpha;
 				_smoothedAccelY += (rawAy - _smoothedAccelY) * accAlpha;
-				float candVx = _vx + _smoothedAccelX * dt;
-				float candVy = _vy + _smoothedAccelY * dt;
-				const float maxAllowedSpd = std::max({ speedBefore, FastHypot2D(rawNextVx, rawNextVy), targetSpeed });
-				const float candSpd = FastHypot2D(candVx, candVy);
-				if (candSpd > maxAllowedSpd && candSpd > 1e-4f) {
-					const float sc = maxAllowedSpd / candSpd;
-					candVx *= sc;
-					candVy *= sc;
-				}
-				_vx = candVx;
-				_vy = candVy;
-			} else {
-				_smoothedAccelX = (rawNextVx - _vx) / dt;
-				_smoothedAccelY = (rawNextVy - _vy) / dt;
-				_vx = rawNextVx;
-				_vy = rawNextVy;
+				nextVx = _vx + _smoothedAccelX * dt;
+				nextVy = _vy + _smoothedAccelY * dt;
 			}
-			const float speedAfter = FastHypot2D(_vx, _vy);
+			const float speedAfter = LimitTurnSpeed(nextVx, nextVy, speedBefore, targetSpeed);
+			// Feed only the applied acceleration into the next tick and predicted trajectory.
+			_smoothedAccelX = (nextVx - _vx) / dt;
+			_smoothedAccelY = (nextVy - _vy) / dt;
+			_vx = nextVx;
+			_vy = nextVy;
 
 			// 3. Compute UE 5.8 GASP-matched athletic facing angular velocity (rad/s):
 			//    - Deterministic turn sign near +-180 deg (commits cleanly to one side).
@@ -1024,9 +1020,9 @@ namespace OSF::Locomotion::Movement
 			_vx = desX * vFwd + vLatX;
 			_vy = desY * vFwd + vLatY;
 
+			out.speed = LimitTurnSpeed(_vx, _vy, speedBefore, targetSpeed);
 			out.velX = _vx;
 			out.velY = _vy;
-			out.speed = FastHypot2D(_vx, _vy);
 			out.targetSpeed = targetSpeed;
 			out.inReversalBrake = inRevBrake;
 			out.inReversalPivot = inRevBrake;
@@ -1052,6 +1048,22 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float ActiveTurnSign() const noexcept { return _activeTurnSign; }
 
 	private:
+		// Traction leaves sideways velocity during a turn. Limit the combined
+		// vector after smoothing, preserving its direction and allowing excess
+		// speed from a faster gait or external handoff to coast down naturally.
+		static float LimitTurnSpeed(float& vx, float& vy, float prior, float target) noexcept
+		{
+			const float speed = FastHypot2D(vx, vy);
+			const float limit = std::max(prior, target);
+			if (speed <= limit) {
+				return speed;
+			}
+			const float scale = limit / speed;
+			vx *= scale;
+			vy *= scale;
+			return limit;
+		}
+
 		float _vx = 0.0f;
 		float _vy = 0.0f;
 		float _smoothedAccelX = 0.0f;

@@ -302,7 +302,7 @@ def analyze(path, dll, stress=False, sprint_curves=False):
         report.append(f'| {label} | {outcome} | {detail} |')
     if sprint_curves:
         report.extend(['', 'This focused run measures controller speed on three sprint circles. '
-                       'Review flags indicate overspeed, interruptions or uneven steps.'])
+                       'Command overspeed fails the test. Review flags identify controller speed anomalies or uneven steps.'])
     else:
         report.extend(['', 'Review flags identify position changes over 1 cm at lock onset or uneven steps despite steady commands. '
                        'The F6-off comparison uses observed rest because it has no movement filter timestamps.',

@@ -1528,6 +1528,13 @@ namespace
 		Check(mover.VelY() < 0.65f && mover.VelX() > 2.40f,
 			"StepStrafe: 90-deg W->D box cut sheds forward inertia briskly and builds crisp +X strafe speed");
 
+		mover.SeedVelocity(0, 9);
+		for (int i = 1; i <= 240; ++i) {
+			const auto v = mover.StepStrafe(0, 1, 9, i * dt * 2.5f, dt);
+			Check(mover.Speed() <= 9.001f && std::abs(v.speed - mover.Speed()) < .001f,
+				"StepStrafe: lateral momentum cannot stack on top of native sprint speed");
+		}
+
 		// 4. Mid-run ADS coast-down (running forward 4.6 m/s -> RMB ADS native speed drops to 1.85 m/s):
 		//    Smooth deceleration with no instantaneous velocity cliff.
 		mover.Reset();

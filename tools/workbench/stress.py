@@ -66,8 +66,11 @@ def sprint_circle(part, scale):
     over = sum(v > target * 1.02 for v in actual)
     peak = max(map(speed, curve))
     low = sum(v < target * .5 for v in actual)
-    result = 'review' if over or low or peak > target * 1.02 else 'passed'
-    if (any(r.get('movement_locked') for r in part) or abs(part[-1]['speed_scale'] - 1) > .01 or
+    # The mover owns the command. Actual travel may also include collision
+    # response, so keep physical anomalies separate from a command regression.
+    result = 'review' if over or low else 'passed'
+    if (max(max(straight), peak) > target + .001 or
+            any(r.get('movement_locked') for r in part) or abs(part[-1]['speed_scale'] - 1) > .01 or
             max(r['speed_xy'] for r in part[-5:]) > .2):
         result = 'failed'
     return [result, f'{rate:.2f} rad/s. Target {target:.2f}, straight {max(straight):.2f}, turn command {peak:.2f}, '

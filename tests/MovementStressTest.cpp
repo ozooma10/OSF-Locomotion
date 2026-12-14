@@ -51,8 +51,12 @@ namespace
 			}
 			if (g.sprinting && sneak)
 				throw std::runtime_error("Sprint during sneak");
-			// The sprint target controls the forward component. Report how
-			// much retained sideways velocity can raise the resultant speed.
+			// A slower gait can inherit speed, but steering must never add to
+			// that excess or accelerate through the resolved target.
+			if (speed > std::max(prev, g.targetSpeedMps) + .001f) {
+				std::fprintf(stderr, "speed %.6f, prior %.6f, target %.6f\n", speed, prev, g.targetSpeedMps);
+				throw std::runtime_error("Resultant speed exceeded the gait limit");
+			}
 			if (speed > sprintCeiling + .001f) ++aboveSprint;
 			if (speed > peak) {
 				peakFrame = frames;
@@ -112,6 +116,8 @@ namespace
 				if (mover.Speed() > .01f)
 					throw std::runtime_error("Failed to stop after sustained turn");
 			}
+			if (aboveSprint)
+				throw std::runtime_error("Accumulated speed above the sprint limit");
 			std::printf("%s,%d,%s,%d,%d,%.4f,%.4f,%.4f,%.1f,%d,%d,passed\n", name, hz,
 				varyScale ? "variable" : "normal", frames, locks, sprintCeiling, mixedPeak,
 				curvePeak, peakRate, peakFrame, aboveSprint);

@@ -89,6 +89,10 @@ class StressTest(unittest.TestCase):
         # A full turn taking too long cannot validate the requested angular speed.
         slow = [dict(r, time_s=r['time_s'] * 1.4) for r in rows]
         self.assertEqual(sprint_circle(slow, 2.25)[0], 'blocked')
+        for index in (235, 500):
+            rows[index]['cmd_vel_x'] = 1
+            self.assertEqual(sprint_circle(rows, 2.25)[0], 'failed')
+            rows[index]['cmd_vel_x'] = 0
         rows[500]['ctrl_before_y'] += .04
         self.assertEqual(sprint_circle(rows, 2.25)[0], 'review')
         rows[-1]['speed_scale'] = 2.25
