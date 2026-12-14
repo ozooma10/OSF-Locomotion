@@ -187,8 +187,8 @@ def lock_position(rows, enabled):
 
 
 def controller_lock(rows):
-    # Before Move, the actor can still be ahead of the controller by the
-    # previous velocity times the unconsumed part of the physics step.
+    # A steady approach to the lock gives an independent expected offset.
+    # Older workbench captures used native velocity projection.
     onset = next((i for i, r in enumerate(rows) if r['movement_locked']), None)
     need(onset is not None and onset > 0, 'Missing controller lock boundary')
     prev, r = rows[onset-1:onset+1]
@@ -209,15 +209,50 @@ def controller_lock(rows):
     actor, before, after = (xy(r, key) for key in ('actor_before', 'ctrl_before', 'ctrl_after'))
     need(abs(actor - xy(prev, 'log')) <= .001, 'Actor position changed before the sampled move')
     lead = actor - before
-    predicted = xy(prev, 'cmd_vel') * prev['world_remainder_s']
+    remaining = prev['world_remainder_s']
+    if 'ctrl_interpolated' in prev:
+        need(prev['ctrl_interpolated'] and r['ctrl_interpolated'], 'Missing ground interpolation at lock')
+        remaining -= prev['world_step_dt']
+    predicted = xy(prev, 'cmd_vel') * remaining
     error = max(abs(lead - predicted), abs(after - before), abs(xy(r, 'log') - after),
                 abs(xy(r, 'cap') - after))
     detail = (f"Frame {r['frame']:.0f}, {1 / prev['world_step_dt']:.1f} Hz physics. "
               f"Zero controller input, {100 * abs(after-before):.3f} cm movement inside Move. "
-              f"Actor lead {100 * abs(lead):.2f} cm, predicted {100 * abs(predicted):.2f} cm "
-              f"at {cmd(prev):.2f} m/s for {1000 * prev['world_remainder_s']:.2f} ms. "
+              f"Actor {'lag' if remaining < 0 else 'lead'} {100 * abs(lead):.2f} cm, "
+              f"predicted {100 * abs(predicted):.2f} cm at {cmd(prev):.2f} m/s for {1000 * abs(remaining):.2f} ms. "
               f"Maximum discrepancy {1000 * error:.2f} mm.")
     return ['review' if error > .001 else 'passed', detail]
+
+
+def wall_checks(rows):
+    from itertools import groupby
+    from stress import backward_steps
+
+    # The pinned fixture faces slightly off north. Each leftward approach
+    # ends with a sharp reduction in X travel while Y can continue sliding.
+    part = [r for r in rows if r['marker'] == 1]
+    attempts = [list(g) for left, g in groupby(part, lambda r: r['move_x'] < -.5) if left]
+    contacts = 0
+    for run in attempts:
+        if any(a['cmd_vel_x'] < -2 and a['world_steps'] == 1 and
+               0 < a['ctrl_qpc'] < b['ctrl_qpc'] and abs(b['ctrl_before_x'] + 14.58) < .15 and
+               abs(b['ctrl_before_x'] - a['ctrl_before_x']) < abs(a['cmd_vel_x']) * a['world_step_dt'] * .5
+               for a, b in zip(run, run[1:])):
+            contacts += 1
+    if contacts != 4:
+        return {'Wall contacts': ['blocked', f'{contacts}/4 measured at the fixture wall']}
+
+    native = list(backward_steps(part, 'projected'))
+    actor = list(backward_steps(part))
+    root = list(backward_steps(part, 'cap'))
+    return {
+        'Wall contacts': ['passed', '4/4 approaches lost horizontal travel at the wall'],
+        'Native projection': ['passed' if native else 'blocked',
+                              f'{len(native)} backsteps over 1 cm before interpolation'],
+        'Wall response': ['failed' if actor or root else 'passed',
+                          f'{len(actor)} actor and {len(root)} root backsteps over 1 cm'],
+        'Step timing': uneven_steps(part),
+    }
 
 
 def uneven_indices(rows):
@@ -346,7 +381,22 @@ def score(rows, names):
     return checks
 
 
-def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_animation=False):
+def validate_capture_count(perf, count):
+    # PlayerTotal also times cached pose replays. BeginCompose returns early
+    # on those calls, before the bus, original compose timer and CSV writer.
+    # Each fresh update times telemetry twice, before and after compose.
+    total = perf['player_frames']
+    need(1 < count <= total, 'Incomplete CSV')
+    if count == total:
+        return 0
+    calls = {s['name']: s['calls'] for s in perf.get('stages', [])}
+    need(calls.get('Hook_ModelNode_PlayerTotal') == total and
+         calls.get('Compose_CharacterBus') == calls.get('Hook_ModelNode_OrigCompose') == count and
+         calls.get('Compose_TelemetryCapture') == 2 * count, 'Incomplete CSV')
+    return total - count
+
+
+def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_animation=False, wall=False):
     perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
     build = perf['metadata']['build_id']
     guid, age = build.split('-')
@@ -358,11 +408,13 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
     with path.open(newline='') as stream:
         rows = [{k:(v if k in ('mm_lower_owner','mm_upper_owner','mm_yield_reason') else float(v))
                  for k,v in r.items()} for r in csv.DictReader(stream)]
-    need(len(rows) == perf['player_frames'] and len(rows) > 1, 'Incomplete CSV')
+    replays = validate_capture_count(perf, len(rows))
     need(all(r['frame'] == i and (not i or r['time_s'] > rows[i-1]['time_s']) and
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')
-    if combat or combat_animation:
+    if wall:
+        checks = wall_checks(rows)
+    elif combat or combat_animation:
         from combat import combat_checks
         checks = combat_checks(rows, combat_animation)
     elif sprint_curves:
@@ -374,6 +426,8 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
     if not sprint_curves and (stress or any(r['marker'] >= 7 for r in rows)):
         from stress import stress_checks
         checks.update(stress_checks(rows))
+    if replays:
+        checks['Pose replays'] = ['review', f'Cached calls {replays}, fresh updates and CSV rows {len(rows)}']
     result = {'build_id':build, 'sha256':hashlib.sha256(data).hexdigest(), 'capture':path.name,
               'frames':len(rows), 'p95_us':perf['player_p95_total_us'], 'checks':checks}
     report = ['# OSF Locomotion live workbench', '', f"{len(rows)} frames, player plugin p95 {result['p95_us']:.2f} us.",
@@ -398,7 +452,9 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
                 following = f"{e['steps'][1]['actor_cm']:.2f}" if len(e['steps']) > 1 else '-'
                 report.append(label + f" {s['actor_cm']:.2f} | {s['controller_cm']:.2f} / {s['expected_cm']:.2f} | "
                               f"{e['prior_lead_cm']:.2f} / {s['lead_cm']:.2f} | {s['request_error_mm']:.3f} | {following} |")
-    if combat or combat_animation:
+    if wall:
+        report.extend(['', 'The native projection and final positions come from the same controller steps.'])
+    elif combat or combat_animation:
         report.extend(['', 'The combat route checks motion ownership in the packed workbench. '
                        'The optional playback marker runs the sibling Animation compose probe.'])
     elif sprint_curves:
@@ -424,11 +480,12 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--combat', action='store_true', help='score packed combat transitions')
     mode.add_argument('--combat-animation', action='store_true', help='require Animation playback and handback too')
+    mode.add_argument('--wall', action='store_true', help='check side-on wall contacts')
     mode.add_argument('--stress', action='store_true', help='require the extended input markers')
     mode.add_argument('--sprint-curves', action='store_true', help='only the three sprint circles')
     args = parser.parse_args()
     try:
-        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves, args.combat, args.combat_animation))
+        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves, args.combat, args.combat_animation, args.wall))
     except (Missing, OSError, ValueError, KeyError, TypeError, struct.error) as e:
         print(f'Cannot validate workbench evidence. {e}')
         raise SystemExit(2)
