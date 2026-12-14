@@ -86,3 +86,13 @@ At marker 5, **Controller at lock** checks the ordering of filter, commit and co
 A larger discrepancy calls for review. **Lock position, F6 on** independently flags a root step over 1 cm even when the controller check passes. Older CSVs without controller samples only support the position check.
 
 In three instrumented runs on 1.16.244.0 at 120 FPS, physics advanced at 60 Hz. At the scripted stop the actor was 5.33–6.25 cm ahead of the controller. The controller stayed still during Move and the actor returned to its position. All four measurements agreed within 0.06 mm. With F6 off, native desired speed took about 0.46–0.48 seconds to fall from above 5 m/s to sustained rest. The speed restriction therefore compares an abrupt stop with gradual braking. It cannot isolate motion matching alone or establish what happens during a dialogue lock.
+
+## Investigating backward and uneven steps
+
+The position table covers the whole capture, including focused sprint runs. It shows lock onsets, backward steps over 1 cm against the previous command, and short steps followed by catch-up. The existing pass, review and failure checks remain separate. For each observation, `workbench.json` records the frame, marker, XY location and signed distances along the preceding command. A short step includes the next frame as a second measurement. Unpaired samples have insufficient timing, ownership or position continuity to draw a conclusion.
+
+The controller advances during physics after Move returns. Use the next frame's pre-Move sample to measure that travel. The actor step equals controller travel plus the change in the actor's lead over the controller. If the controller stays still and a 4 cm lead disappears, the actor steps back 4 cm even with zero requested motion.
+
+- **Request error** compares the world command converted into actor space over the native input interval, the submitted local displacement, the controller input and the desired velocity multiplied by that interval. A large discrepancy warrants inspecting the movement handoff.
+- **Controller / expected** compares actual travel with the command integrated over completed physics steps. An interruption at the same location over multiple passes suggests checking the route for contact. The telemetry does not identify collision geometry.
+- **Lead** measures how far the actor is ahead of the controller. The JSON also shows the lead predicted from the current command and unused physics time. At 120 FPS with 60 Hz physics, a frame can have zero controller travel. If the lead falls short and returns on the next physics tick, inspect both frames together before changing the mover.

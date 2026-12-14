@@ -83,6 +83,16 @@ def curve_checks(rows, first_marker):
             for m, scale in enumerate((1, 1.5, 2.25), first_marker)}
 
 
+def backward_steps(rows):
+    for a, b in zip(rows, rows[1:]):
+        if a['marker'] != b['marker'] or speed(a) < 1.5 or not b['filter_qpc']:
+            continue
+        delta = ((b['log_x']-a['log_x'])*a['cmd_vel_x'] +
+                 (b['log_y']-a['log_y'])*a['cmd_vel_y']) / speed(a)
+        if delta < -.01:
+            yield delta, int(b['frame'])
+
+
 def stress_checks(rows):
     checks = {}
     parts = {m: [r for r in rows if r['marker'] == m] for m in range(7, 16)}
@@ -196,14 +206,7 @@ def stress_checks(rows):
         checks['Unexpected locks'] = ['failed' if locks else 'passed',
             f'{len(locks)} locked frames' + (' at ' + ', '.join(
                 f"{r['frame']:.0f}" for r in locks[:8]) if locks else '')]
-        snaps = []
-        for a,b in zip(extended, extended[1:]):
-            if a['marker'] != b['marker'] or speed(a) < 1.5 or not b['filter_qpc']:
-                continue
-            delta = ((b['log_x']-a['log_x'])*a['cmd_vel_x'] +
-                     (b['log_y']-a['log_y'])*a['cmd_vel_y']) / speed(a)
-            if delta < -.01:
-                snaps.append((delta, int(b['frame'])))
+        snaps = list(backward_steps(extended))
         checks['Backward steps'] = ['review' if snaps else 'passed',
             f'{len(snaps)} over 1 cm against prior command' + (', largest ' + ', '.join(
                 f'{-100*d:.2f} cm at {frame}' for d,frame in sorted(snaps)[:5]) if snaps else '')]

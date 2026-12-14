@@ -206,19 +206,75 @@ def controller_lock(rows):
     return ['review' if error > .001 else 'passed', detail]
 
 
-def uneven_steps(rows):
+def uneven_indices(rows):
     # Diagnostic only. Camera and collision response can change the measured
     # displacement even when the submitted movement is continuous.
-    times = []
-    for prev, a, b in zip(rows, rows[1:], rows[2:]):
+    for i in range(1, len(rows) - 1):
+        prev, a, b = rows[i-1:i+2]
         first = math.hypot(a['cap_x']-prev['cap_x'], a['cap_y']-prev['cap_y'])
         second = math.hypot(b['cap_x']-a['cap_x'], b['cap_y']-a['cap_y'])
         if (a['commit_qpc'] and b['commit_qpc'] and min(cmd(a),cmd(b)) > 2 and
                 dot(a,b) > .9 and first < step(a)*.25 and second > step(b)*1.5 and
                 abs(first + second - step(a) - step(b)) < .4*step(a)):
-            times.append(a['time_s'])
+            yield i
+
+
+def uneven_steps(rows):
+    times = [rows[i]['time_s'] for i in uneven_indices(rows)]
     return ['review' if times else 'passed', f'{len(times)} short step{"s" if len(times) != 1 else ""} followed by catch-up' +
             (', first at ' + ', '.join(f'{x:.3f} s' for x in times[:4]) if times else '')]
+
+
+def position_review(rows):
+    """Separate controller travel from changes in the actor's lead over it."""
+    from stress import backward_steps
+    events = {i: 'backward' for _, i in backward_steps(rows)}
+    events.update({i: 'short/catch-up' for i in uneven_indices(rows)})
+    events.update({i: 'lock' for i in range(1, len(rows))
+                   if rows[i]['movement_locked'] and not rows[i-1]['movement_locked']})
+
+    def xy(r, key):
+        return complex(r[key + '_x'], r[key + '_y'])
+
+    for i, kind in sorted(events.items()):
+        prev, r = rows[i-1:i+1]
+        event = dict(frame=i, marker=int(r['marker']), kind=kind, x=r['log_x'], y=r['log_y'])
+        # Physics runs after Move. Its result is visible just before the NEXT
+        # Move, not in ctrl_after. A catch-up needs one more completed sample.
+        count = 2 if kind == 'short/catch-up' else 1
+        window = rows[i-1:i+count+1]
+        if (len(window) != count + 2 or cmd(prev) < .01 or
+                any(a['frame'] + 1 != b['frame'] or a['marker'] != b['marker'] or
+                    not 0 < a['filter_qpc'] <= a['commit_qpc'] <= a['ctrl_qpc'] < b['ctrl_qpc'] or
+                    a['mm_lower_owner'] != 'gasp_360' or a['ctrl_input_dt'] <= 0 or
+                    not 0 <= a['world_remainder_s'] < a['world_step_dt'] or
+                    abs(xy(a, 'log') - xy(b, 'actor_before')) > .001
+                    for a, b in zip(window, window[1:]))):
+            yield dict(event, status='unpaired')
+            continue
+        axis = xy(prev, 'cmd_vel') / cmd(prev)
+
+        def cm(v):
+            return 100 * (v * axis.conjugate()).real
+
+        steps = []
+        for a, b in zip(window[1:], window[2:]):
+            cmd_v = xy(a, 'cmd_vel')
+            heading = a['commit_heading']
+            local = cmd_v * complex(math.cos(heading), math.sin(heading)) * a['ctrl_input_dt']
+            submitted = xy(a, 'commit_local')
+            request_error = max(abs(local - submitted), abs(submitted - xy(a, 'ctrl_input')),
+                                abs(xy(a, 'ctrl_desired') * a['ctrl_input_dt'] - submitted))
+            travel = xy(b, 'ctrl_before') - xy(a, 'ctrl_before')
+            expected = cmd_v * a['world_steps'] * a['world_step_dt']
+            lead = xy(b, 'actor_before') - xy(b, 'ctrl_before')
+            steps.append(dict(actor_cm=cm(xy(b, 'actor_before') - xy(a, 'actor_before')),
+                              controller_cm=cm(travel), expected_cm=cm(expected),
+                              lead_cm=cm(lead), predicted_lead_cm=cm(cmd_v * a['world_remainder_s']),
+                              request_error_mm=1000 * request_error,
+                              travel_error_mm=1000 * abs(travel - expected)))
+        yield dict(event, status='paired', prior_lead_cm=cm(xy(r, 'actor_before') - xy(r, 'ctrl_before')),
+                   steps=steps)
 
 
 def lock_segment(rows):
@@ -300,6 +356,23 @@ def analyze(path, dll, stress=False, sprint_curves=False):
               '', '| Scenario | Result | Observation |', '|---|---|---|']
     for label,(outcome, detail) in checks.items():
         report.append(f'| {label} | {outcome} | {detail} |')
+    if 'world_remainder_s' in rows[0]:
+        result['positions'] = list(position_review(rows))
+        if result['positions']:
+            report.extend(['', '### Position observations', '',
+                           'Distances in cm along the preceding command. Each actor step equals controller travel '
+                           'plus the change in actor lead. Paired rows use the next Move sample. '
+                           'The JSON includes both steps for each catch-up.', '',
+                           '| Frame | Marker | Event | Actor step | Controller / expected | Lead before / after | Request error (mm) |',
+                           '|---|---|---|---:|---:|---:|---:|'])
+            for e in result['positions']:
+                label = f"| {e['frame']} | {e['marker']} | {e['kind']} |"
+                if e['status'] == 'unpaired':
+                    report.append(label + ' unpaired | - | - | - |')
+                    continue
+                s = e['steps'][0]
+                report.append(label + f" {s['actor_cm']:.2f} | {s['controller_cm']:.2f} / {s['expected_cm']:.2f} | "
+                              f"{e['prior_lead_cm']:.2f} / {s['lead_cm']:.2f} | {s['request_error_mm']:.3f} |")
     if sprint_curves:
         report.extend(['', 'This focused run measures controller speed on three sprint circles. '
                        'Command overspeed fails the test. Review flags identify controller speed anomalies or uneven steps.'])

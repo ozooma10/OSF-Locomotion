@@ -1,6 +1,6 @@
 import unittest
 
-from analyze import (Missing, controller_lock, curves, jump, lock, lock_position,
+from analyze import (Missing, controller_lock, curves, jump, lock, lock_position, position_review,
                      lock_segment, reversals, score, stick, uneven_steps)
 
 
@@ -87,6 +87,45 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(uneven_steps(rows)[0], 'passed')
         rows[2]['cap_y'] = rows[1]['cap_y']
         self.assertEqual(uneven_steps(rows)[0], 'review')
+
+    def test_position_review_distinguishes_controller_travel_and_lead(self):
+        # Eastward motion, local forward. The first frame has an actor lead,
+        # then the controller advances only 1 cm and the actor loses its lead.
+        import math
+        rows = []
+        for i, (actor, controller, steps) in enumerate([
+                (.04, 0, 0), (.01, 0, 1), (.05, .01, 0), (.09, .01, 1)]):
+            r = sample(i)
+            r.update(frame=i, marker=18, filter_qpc=3*i+1, commit_qpc=3*i+2, ctrl_qpc=3*i+3,
+                     mm_lower_owner='gasp_360', world_steps=steps, world_step_dt=.02, world_remainder_s=.01,
+                     cmd_vel_x=4, cmd_vel_y=0, commit_heading=math.pi/2, commit_local_y=.04,
+                     ctrl_input_dt=.01, ctrl_input_x=0, ctrl_input_y=.04, ctrl_desired_x=0, ctrl_desired_y=4,
+                     log_x=actor, log_y=0, cap_x=actor, cap_y=0, ctrl_before_x=controller, ctrl_before_y=0,
+                     actor_before_x=rows[-1]['log_x'] if rows else 0, actor_before_y=0)
+            rows.append(r)
+        event, = position_review(rows)
+        self.assertEqual(event['kind'], 'backward')
+        self.assertAlmostEqual(event['prior_lead_cm'], 4)
+        s, = event['steps']
+        self.assertAlmostEqual(s['actor_cm'], -3)
+        self.assertAlmostEqual(s['controller_cm'], 1)
+        self.assertAlmostEqual(s['lead_cm'], 0)
+        self.assertAlmostEqual(s['request_error_mm'], 0)
+        self.assertAlmostEqual(s['travel_error_mm'], 70)
+        rows[1]['ctrl_input_y'] = -.04
+        self.assertAlmostEqual(next(position_review(rows))['steps'][0]['request_error_mm'], 80)
+        rows[2]['ctrl_qpc'] = rows[1]['ctrl_qpc']
+        self.assertEqual(next(position_review(rows))['status'], 'unpaired')
+
+        # No physics step on the short frame, full travel on the next.
+        for i, (actor, controller) in enumerate([(.04, 0), (.04, 0), (.12, 0), (.16, .08)]):
+            rows[i].update(ctrl_qpc=3*i+3, ctrl_input_y=.04, world_steps=int(i == 2),
+                           log_x=actor, cap_x=actor, ctrl_before_x=controller,
+                           actor_before_x=rows[i-1]['log_x'] if i else 0)
+        pair, = position_review(rows)
+        self.assertEqual(pair['kind'], 'short/catch-up')
+        self.assertEqual([s['controller_cm'] for s in pair['steps']], [0, 8])
+        self.assertEqual(next(position_review(rows[:-1]))['status'], 'unpaired')
 
     def test_f6_only_trims_stationary_tail(self):
         rows = [sample(0), sample(1), sample(2, y=0, speed=0), sample(3, y=0, speed=0)]
