@@ -14,6 +14,8 @@ namespace OSF::Locomotion::Telemetry
 		float stepDt{}, remainder{}, inputDt{}, controllerDt{};
 		float inputX{}, inputY{}, desiredX{}, desiredY{};
 		float actorX{}, actorY{};
+		bool interpolated{};
+		float projectedX{}, projectedY{};
 		alignas(16) float before[4]{};
 		alignas(16) float after[4]{};
 	};
