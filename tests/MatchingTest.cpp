@@ -4065,7 +4065,7 @@ namespace
 					if (oppCap || oppPrim) sYawCcw = 0.0f;
 				}
 				effYawCcw += sYawCcw * w;
-				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining);
+				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining, feel.mover.smoothCamera);
 				cL += smf.contactL * w;
 				cR += smf.contactR * w;
 				wSum += w;
@@ -4092,7 +4092,7 @@ namespace
 			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut);
 			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
-			const float curveLag = (!isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
+			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
 				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag,
 				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active());
@@ -4856,7 +4856,7 @@ namespace
 				for (float sign : { -1.0f, 1.0f }) {
 					const float rate = sign * (walk ? 90.0f : 120.0f) * kDegToRad;
 					std::vector<ReplayRow> rows;
-					for (int i = -4 * hz; i <= hz; ++i) {
+					for (int i = -4 * hz; i <= 2 * hz; ++i) {
 						const float t = i * dt;
 						rows.push_back({ dt, 0, t >= -3.1f ? 1.0f : 0.0f, rate * std::max(0.0f, t),
 							0, 0, 0, t + 4.0 });
@@ -4866,19 +4866,27 @@ namespace
 						Check(false, "Camera sweep returned an incomplete pose trace");
 						continue;
 					}
-					// Include both the start-to-loop and loop-to-arc handoffs.
-					// The previous jog lost 78% in one tick, then overshot. The
-					// walk exceeded twice the camera speed leaving its start.
-					float minRatio = 1.0f, maxRatio = 1.0f;
+					// Mover reached half the pan rate near 400 ms and 90% near
+					// 870 ms. The old jog overshot, then slowed as the arc faded in.
+					float peak = 0.0f, dip = 0.0f, minRate = 0.0f;
 					bool sawArc = false;
-					for (std::size_t i = 4 * hz + hz / 4; i < rows.size(); ++i) {
-						const float ratio = WrapPi(facing[i].visual - facing[i - 1].visual) / (rate * dt);
-						minRatio = std::min(minRatio, ratio);
-						maxRatio = std::max(maxRatio, ratio);
+					const auto fraction = [&](std::size_t i) {
+						return WrapPi(facing[i].visual - facing[i - 1].visual) / (rate * dt);
+					};
+					for (std::size_t i = 4 * hz + 1; i < rows.size(); ++i) {
+						const float ratio = fraction(i);
+						peak = std::max(peak, ratio);
+						dip = std::max(dip, peak - ratio);
+						minRate = std::min(minRate, ratio);
 						sawArc |= facing[i].arc;
 					}
+					const float early = fraction(4 * hz + 2 * hz / 5);
+					const float lag = WrapPi(rows.back().camYaw - facing.back().visual) / rate;
 					Check(walk || sawArc, "Sustained jogging pan reaches a curved running clip");
-					Check(minRatio > 0.35f && maxRatio < 1.25f, "Camera pan keeps rotating through the clip blend");
+					Check(minRate > -0.01f && dip < 0.06f && peak < 1.05f && peak > 0.95f,
+						"Camera pan accelerates through the clip blend without reversing or overshooting");
+					Check(early > 0.38f && early < 0.65f && lag > 0.39f && lag < 0.52f,
+						"Camera response eases in and holds the measured turn offset");
 				}
 			}
 		}

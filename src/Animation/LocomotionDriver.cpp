@@ -2203,7 +2203,8 @@ namespace OSF::Locomotion::Animation
 				}
 				a_out.effectiveYawRateCcw += slotYawCcw * w;
 				rootYaw.Add(sc, useBlendProfile ? slots[slotIdx].rootWeight : w, slotYawCcw,
-					slots[slotIdx].localTimeSec, remDesiredTurnCw);
+					slots[slotIdx].localTimeSec, remDesiredTurnCw,
+					a_feelCfg.mover.smoothCamera && !a_query.sprintHeld && !a_combatMode);
 			}
 			if (featureWeightSum > 1e-4f) {
 				const float invW = 1.0f / featureWeightSum;
@@ -2317,12 +2318,7 @@ namespace OSF::Locomotion::Animation
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
-				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise
-				// so the character flows fluidly into turns instead of feeling rigidly bolted to capsule heading.
-				// Tightened on Snappy for immediate visual turn tracking.
-				const float curveLagFrac = (!isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
-					? ((a_feelCfg.preset == Config::FeelPreset::kSnappy) ? 0.10f : 0.28f)
-					: 0.0f;
+				const float curveLagFrac = a_feelCfg.CurveLag(!isIdleOrStopping && a_out.hasMoveInput, a_query.actualSpeedXY);
 				auto offRootCfg = a_feelCfg.RootRotation(activeClip);
 				if (a_lowerBodyOnly) {
 					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope

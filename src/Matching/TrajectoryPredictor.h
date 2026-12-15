@@ -123,6 +123,7 @@ namespace OSF::Locomotion::Matching
 			float accelSmoothHalfLifeSec = 0.0f;
 			float inputDirHalfLifeSec = 0.0f;
 			std::optional<Movement::SmoothMover::Steering> jogCurve;
+			bool smoothCamera = false;
 			std::optional<Movement::SmoothMover::Launch> straightLaunch;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
@@ -160,6 +161,7 @@ namespace OSF::Locomotion::Matching
 				m.aimDesiredBias = aimDesiredBias;
 				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
 				m.jogCurve = jogCurve;
+				m.smoothCamera = smoothCamera;
 				m.straightLaunch = straightLaunch;
 				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
 				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
@@ -605,7 +607,12 @@ namespace OSF::Locomotion::Matching
 			    isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxSteerCurveTurnRad &&
 			    _steerHoldSec >= 0.16f && std::abs(_steerYawRateCw) >= 0.65f) {
 				const std::int8_t steerSign = (_steerYawRateCw >= 0.0f) ? 1 : -1;
-				const float minSteadyHeadRate = std::max(0.55f, 0.70f * std::min(std::abs(_steerYawRateCw), 2.5f));
+				// During a camera pan, heading intentionally trails the bend of
+				// the path. Still require actual rotation toward the requested arc.
+				const bool cameraPan = a_cfg.smoothCamera && !effSprint &&
+					_smoothedCamYawRateCw * steerSign > 0.5f;
+				const float minSteadyHeadRate = std::max(0.55f,
+					(cameraPan ? 0.42f : 0.70f) * std::min(std::abs(_steerYawRateCw), 2.5f));
 				if ((_smoothedHeadingYawRateCw * static_cast<float>(steerSign)) >= minSteadyHeadRate) {
 					effSustainedCurveDir = steerSign;
 				}
@@ -820,7 +827,12 @@ namespace OSF::Locomotion::Matching
 			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s, +1.0s) using exact SmoothMover
 			//    physics at 60 Hz substeps with loop-invariant exp() factors hoisted outside the loop.
 			constexpr float kStep = 1.0f / 60.0f;
-			const Movement::SmoothMover::Config moverCfg = p.cfg.ToMoverConfig();
+			auto moverCfg = p.cfg.ToMoverConfig();
+			// The rollout rotates the camera for both input sources. A stick
+			// turning against a fixed view must keep its direct steering response.
+			if (std::abs(p.moverState.camera.travelLag) < 1e-5f &&
+			    std::abs(p.moverState.camera.facingLag) < 1e-5f)
+				moverCfg.smoothCamera = false;
 			const Movement::SmoothMover::StepExpFactors preExp =
 				Movement::SmoothMover::StepExpFactors::Make(kStep, moverCfg);
 

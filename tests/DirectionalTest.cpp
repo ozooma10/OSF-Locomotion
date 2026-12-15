@@ -980,6 +980,28 @@ namespace
 
 		constexpr float dt = 1.0f / 120.0f;
 		const auto factors = SmoothMover::StepExpFactors::Make(dt, predicted);
+		// Keep camera inertia in the trajectory rollout, including yaw wrap.
+		// A key change after a pan still uses the new direction immediately.
+		{
+			SmoothMover mover;
+			float heading = 5.0f;
+			bool matches = true;
+			for (int i = -180; i < 180; ++i) {
+				const float camera = Wrap2Pi(5.0f + std::max(i, 0) * dt * 2.0f);
+				SmoothMover rollout;
+				rollout.RestorePredictionState(mover.VelX(), mover.VelY(), mover.CapturePredictionState());
+				const auto future = rollout.StepPrecomputed(0, 1, false, false, camera, heading, dt, &factors, predicted);
+				const auto out = mover.Step(0, 1, false, false, camera, heading, dt, cfg);
+				matches &= Near(out.velX, future.velX) && Near(out.velY, future.velY) && Near(out.yawVelRadS, future.yawVelRadS);
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+			}
+			Check(matches && mover.CapturePredictionState().camera.facingLag > 0.5f,
+				"Camera tracking matches its rollout through a full heading wrap");
+			const auto cut = mover.Step(-1, 0, false, false, Wrap2Pi(8.0f), heading, dt, cfg);
+			const auto after = mover.CapturePredictionState().camera;
+			Check(after.travelLag == 0.0f && after.facingLag == 0.0f && !cut.inReversalPivot,
+				"Discrete cut cancels accumulated pan lag");
+		}
 		for (const float sign : { -1.0f, 1.0f }) {
 			SmoothMover mover;
 			OSF::Locomotion::Matching::TrajectoryPredictor trajectory;

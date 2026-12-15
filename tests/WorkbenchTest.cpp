@@ -124,8 +124,14 @@ namespace
 				Require(s.speed > 1 && !s.inReversalPivot, "Unexpected pivot or stall during continuous camera sweep");
 				turn += s.yawVelRadS * p.dt;
 			}
-			Require(turn * sign > 4 && std::abs(WrapPi(p.heading - start)) < 1.8f, "Failed to follow alternating loops");
+			// Mover trails the camera by 73.6 degrees at the end of each
+			// 180 deg/s sweep. The return starts with the opposite offset.
+			const float lag = -sign * p.heading;
+			Require(lag > 1.05f && lag < 1.50f && std::abs(turn + start - sign * 2 * kPi) < 1.50f,
+				"Alternating camera loops lost the requested revolution or facing lag");
 		}
+		for (int i = 0; i < hz; ++i) p.Tick(1);
+		Require(std::abs(p.heading) < 0.10f, "Camera steering did not settle after the second loop");
 	}
 
 	void Stick(int hz)

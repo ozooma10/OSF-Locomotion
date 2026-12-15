@@ -60,6 +60,14 @@ namespace OSF::Locomotion::Config
 		std::int32_t                                    markerVk = kDefaultMarkerVk;
 		std::int32_t                                    presetToggleVk = kDefaultPresetToggleVk;
 
+		[[nodiscard]] float CurveLag(bool moving, float speed) const noexcept
+		{
+			if (!moving) return 0.0f;
+			if (mover.smoothCamera) return 0.28f * Math::Smoothstep(0.50f, 0.90f, speed);
+			if (speed < 1.10f) return 0.0f;
+			return preset == FeelPreset::kSnappy ? 0.10f : 0.28f;
+		}
+
 		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(const Matching::ClipEntry& clip) const noexcept
 		{
 			auto cfg = offsetRoot;
@@ -123,6 +131,7 @@ namespace OSF::Locomotion::Config
 			trajectory.straightLaunch = mover.straightLaunch;
 			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
 			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
+			trajectory.smoothCamera = mover.smoothCamera;
 		}
 
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
@@ -201,6 +210,7 @@ namespace OSF::Locomotion::Config
 				// Keep deliberate cuts and reversals responsive and smooth ordinary releases.
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
+				p.mover.smoothCamera = true;
 				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
 				p.mover.brakeSmoothingSec = 0.096f;
 				p.mover.stopDragRate = 2.65f;

@@ -356,8 +356,12 @@ namespace OSF::Locomotion::Animation
 		float authoredRateCcw = 0.0f;
 
 		void Add(const Matching::ClipEntry& clip, float weight, float yawRateCcw,
-			float timeSec, float remainingCw) noexcept
+			float timeSec, float remainingCw, bool steerArcs) noexcept
 		{
+			// The movement controller already follows the camera's changing
+			// radius. A fixed-radius arc supplies the stride and bank, without
+			// applying a second turn rate as its root weight rises.
+			if (steerArcs && clip.isArcLoop) return;
 			if (clip.isStart && clip.turnDir == 0) {
 				// The tail of a straight start contains several cruising strides.
 				// Let steering take over after launch, even before a loop is selected.
