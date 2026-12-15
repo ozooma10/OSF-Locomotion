@@ -3670,7 +3670,7 @@ namespace
 	};
 
 	struct ReplayRow { float dt, mx, my, camYaw, heading, capX, capY; double t; };
-	struct ReplayFacing { float visual; bool arc; };
+	struct ReplayFacing { float visual; float capsule; bool arc; };
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
@@ -4094,7 +4094,8 @@ namespace
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = (!isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
-				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag);
+				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag,
+				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active());
 
 			if (nS == 1) {
 				std::vector<JointTrs> trs; UnpackSoaToTrs(slotSoa[singleS], numJoints, trs);
@@ -4176,7 +4177,7 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
-			if (facing) facing->push_back({ orb.VisualWorldHeading(hdg), actClip.isArcLoop });
+			if (facing) facing->push_back({ orb.VisualWorldHeading(hdg), hdg, actClip.isArcLoop });
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
 				const auto toeL = WorldToe(aw, postL, disp[left.toe]);
@@ -4883,6 +4884,47 @@ namespace
 		}
 	}
 
+	void TestPivotRelease(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Replay the 300 ms reversal and the 165 degree case that used to
+		// select idle at 30 Hz after the capsule advanced past the brake threshold.
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (bool walk : { false, true }) {
+				for (float angle : { 165.0f, 180.0f }) {
+					const float target = angle * kDegToRad;
+					std::vector<ReplayRow> rows;
+					std::size_t release = 0;
+					for (int i = 1; i < 6 * hz; ++i) {
+						const int tick = i * 60;
+						const bool forward = tick >= 90 * hz && tick < 188 * hz;
+						const bool reverse = tick >= 188 * hz && tick < 206 * hz;
+						if (reverse) release = rows.size() + 1;
+						rows.push_back({ dt, reverse && angle < 180 ? std::sin(target) : 0.0f,
+							forward ? 1.0f : reverse ? std::cos(target) : 0.0f, 0, 0, 0, 0, double(i) / hz });
+					}
+					std::vector<ReplayFacing> facing;
+					if (ReplayMovement(db, lib, rows, walk, &facing, {}, false, {}) || facing.size() != rows.size()) {
+						Check(false, "Pivot release returned an incomplete pose trace");
+						continue;
+					}
+					const auto step = [&](std::size_t i) { return WrapPi(facing[i].visual - facing[i-1].visual); };
+					const float prior = step(release - 1);
+					const float capsule = WrapPi(facing[release].capsule - facing[release - 1].capsule);
+					Check(std::abs(prior) > dt && prior * capsule > 0 && prior * step(release) > 0,
+						"Releasing a reversal keeps both the capsule and the body turning");
+					// UE5 peak change was about one degree per frame at 60 Hz.
+					for (auto i = release; i <= release + 2; ++i)
+						Check(std::abs(step(i) - step(i-1)) < 75.0f * dt * dt,
+							"Reversal hands rotation to the stop without a catch-up frame");
+					Check(std::abs(WrapPi(facing.back().visual - target)) < 3.0f * kDegToRad,
+						"Short reversal settles at the requested heading");
+				}
+			}
+		}
+	}
+
 	void TestFullBodyStopFluidity()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -4903,6 +4945,7 @@ namespace
 			return;
 		}
 		TestCameraSteering(db, lib);
+		TestPivotRelease(db, lib);
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();
 		for (int i = 0; i < lib.NumJoints(); ++i) {

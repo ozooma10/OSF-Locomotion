@@ -2338,7 +2338,7 @@ namespace OSF::Locomotion::Animation
 					a_dt,
 					offRootCfg,
 					isIdleOrStopping,
-					curveLagFrac);
+					curveLagFrac, stopRotation.plan.fromTurn && stopRotation.Active());
 			}
 			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 

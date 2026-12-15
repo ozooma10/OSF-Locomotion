@@ -43,6 +43,7 @@ namespace OSF::Locomotion::Movement
 	// and the final delta. Never add it to an already integrated native yaw.
 	struct StopHeading
 	{
+		static constexpr float kMaxRate = 9.0f;
 		float target = -1.0f;
 
 		[[nodiscard]] bool Active() const noexcept { return target >= 0.0f && target <= kTwoPi; }
@@ -51,7 +52,7 @@ namespace OSF::Locomotion::Movement
 		{
 			if (!Active() || !std::isfinite(heading) || !(dt > 0.0f && dt <= 0.1f) ||
 			    !std::isfinite(inputMag) || HasActiveMoveInput(inputMag)) return false;
-			yawDelta = std::clamp(WrapPi(target - heading), -9.0f * dt, 9.0f * dt);
+			yawDelta = std::clamp(WrapPi(target - heading), -kMaxRate * dt, kMaxRate * dt);
 			return true;
 		}
 
@@ -471,6 +472,8 @@ namespace OSF::Locomotion::Movement
 			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
 			if (!HasActiveMoveInput(inputMag)) {
 				// Brake from the first input edge, including the clip debounce.
+				const bool releasingPivot = _hasSmoothedDir && a_cfg.brakeSmoothingSec > 0.0f && a_rm.mode == RootMotionMode::kTurn180 &&
+					a_rm.hasYawRate && !zeroTarget && !a_crouchMode && !a_sprintHeld;
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
 				_hasSmoothedDir = false;
@@ -521,13 +524,21 @@ namespace OSF::Locomotion::Movement
 				out.velY = _vy;
 				out.speed = FastHypot2D(_vx, _vy);
 				out.targetSpeed = 0.0f;
-				// No yaw in a neutral key gap. Only a selected stop may steer,
-				// including its planted pivot after linear speed has reached zero.
+				// The stop selected on release publishes its heading on the next
+				// pose update. Bridge just that first step of an authored reversal.
+				// A neutral key gap without a pivot still cannot turn the actor.
 				float delta = 0.0f;
 				if (a_rm.mode == RootMotionMode::kStopFacing && !zeroTarget && !a_crouchMode &&
 				    StopHeading{ Wrap2Pi(a_rm.stopHeadingRad) }.Resolve(a_actorHeadingRad, dt, inputMag, delta)) {
 					out.yawVelRadS = delta / dt;
 					out.stopHeading.target = Wrap2Pi(a_actorHeadingRad + delta);
+				} else if (releasingPivot) {
+					const float remaining = WrapPi(_previousDesiredYaw - a_actorHeadingRad);
+					if (remaining * _prevYawVel > 0.0f) {
+						const float rate = std::min({ std::abs(_prevYawVel), std::abs(remaining) / dt, StopHeading::kMaxRate });
+						out.yawVelRadS = std::copysign(rate, remaining);
+						out.stopHeading.target = Wrap2Pi(a_actorHeadingRad + out.yawVelRadS * dt);
+					}
 				}
 				_prevYawVel = out.yawVelRadS;
 				_smoothedYawVel = out.yawVelRadS;

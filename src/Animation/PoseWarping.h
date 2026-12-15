@@ -420,6 +420,7 @@ namespace OSF::Locomotion::Animation
 		{
 			_visualYawOffsetCw = 0.0f;
 			_visualYawVelCw = 0.0f;
+			_bodyYawRate = 0.0f;
 			_activeYawLimitRad = 0.0f;
 			_prevCapsuleHeading = 0.0f;
 			_hasPrevHeading = false;
@@ -436,6 +437,7 @@ namespace OSF::Locomotion::Animation
 		void SyncCapsuleHeading(float a_capsuleHeadingRad) noexcept
 		{
 			_prevCapsuleHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
+			_bodyYawRate = 0.0f;
 			_hasPrevHeading = true;
 		}
 
@@ -471,7 +473,8 @@ namespace OSF::Locomotion::Animation
 
 		// Yaw rate already includes each slot's playback rate and root weight.
 		float UpdateBlended(float a_capsuleHeadingRad, float a_weightedYawRateCcw, float a_authoredWeight,
-			bool a_allowWideLimit, float a_dt, const Config& a_cfg, bool a_isIdleOrStopping, float a_curveLagFraction) noexcept
+			bool a_allowWideLimit, float a_dt, const Config& a_cfg, bool a_isIdleOrStopping, float a_curveLagFraction,
+			bool a_pivotStop = false) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -488,12 +491,14 @@ namespace OSF::Locomotion::Animation
 			if (std::abs(dCapsuleCw) > 1.05f) {
 				_visualYawOffsetCw = 0.0f;
 				_visualYawVelCw = 0.0f;
+				_bodyYawRate = 0.0f;
 				_activeYawLimitRad = 0.0f;
 				return 0.0f;
 			}
 
 			// Keep one spring and its velocity across the fade. Only the authored
 			// share cancels the entire capsule turn. Cruise keeps its normal lag.
+			const float previousOffset = _visualYawOffsetCw;
 			const float weight = std::clamp(a_authoredWeight, 0.0f, 1.0f);
 			if (dt > 1e-5f) {
 				const float lag = a_isIdleOrStopping ? 0.0f : std::clamp(a_curveLagFraction, 0.0f, 0.50f);
@@ -503,6 +508,15 @@ namespace OSF::Locomotion::Animation
 				const float hl = std::lerp(release, a_cfg.accumulateHalfLifeSec, weight);
 				warp_detail::DecayCriticallyDamped(
 					_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, hl), dt);
+				if (a_pivotStop) {
+					// The capsule can lead a planted walk by 50 degrees. Limit
+					// acceleration of the visible body, including both the capsule
+					// turn and the spring's catch-up, to about 1 degree/frame² at 60 Hz.
+					const float maxChange = 60.0f * dt;
+					const float step = warp_detail::WrapPi(dCapsuleCw + _visualYawOffsetCw - previousOffset);
+					const float rate = std::clamp(step / dt, _bodyYawRate - maxChange, _bodyYawRate + maxChange);
+					_visualYawOffsetCw = previousOffset + rate * dt - dCapsuleCw;
+				}
 			}
 
 			// Smooth downward angular limit contraction + C1 SoftClampKnee:
@@ -530,6 +544,11 @@ namespace OSF::Locomotion::Animation
 			    std::abs(_visualYawOffsetCw) < 1e-4f && std::abs(_visualYawVelCw) < 1e-3f) {
 				_visualYawOffsetCw = 0.0f;
 				_visualYawVelCw = 0.0f;
+			}
+			if (dt > 1e-5f) {
+				// Do not carry an external heading correction into the next step.
+				const float rate = warp_detail::WrapPi(dCapsuleCw + _visualYawOffsetCw - previousOffset) / dt;
+				_bodyYawRate = std::clamp(rate, -9.5f, 9.5f);
 			}
 			return _visualYawOffsetCw;
 		}
@@ -808,6 +827,7 @@ namespace OSF::Locomotion::Animation
 	private:
 		float _visualYawOffsetCw = 0.0f;
 		float _visualYawVelCw = 0.0f;
+		float _bodyYawRate = 0.0f;
 		float _activeYawLimitRad = 0.0f;
 		float _prevCapsuleHeading = 0.0f;
 		bool  _hasPrevHeading = false;

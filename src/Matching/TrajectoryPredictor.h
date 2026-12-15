@@ -717,8 +717,13 @@ namespace OSF::Locomotion::Matching
 				_releaseTimeSec = a_timeSec;
 				const bool useApproach = _speedXY < 0.45f * effSpeedScale;
 				const float vx = useApproach ? approachX : _velX, vy = useApproach ? approachY : _velY;
+				// A reversal can already have advanced the capsule on this release
+				// tick. Choose the brake from the last held pose. StopRotation then
+				// subtracts the heading already covered before the new clip starts.
+				const float approachHeading = pivot && a_outgoing->isTurn180 && _count > 1 ?
+					At(1).heading : a_headingRad;
 				_stopFacing = (pivot || FastHypot(vx, vy) >= 0.45f * effSpeedScale) ?
-					StopFacing::Predict(a_headingRad, releaseFacing, vx, vy,
+					StopFacing::Predict(approachHeading, releaseFacing, vx, vy,
 						_smoothedHeadingYawRateCw, _smoothedCamYawRateCw,
 						_wasReversing ? _lastTurnSign : 0.0f, pivot ? a_outgoing : nullptr) : StopFacing{};
 				// The first loop can still carry the pivot's yaw. Finish at the
