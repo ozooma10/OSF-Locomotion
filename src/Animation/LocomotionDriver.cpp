@@ -2079,7 +2079,7 @@ namespace OSF::Locomotion::Animation
 				: 1.0f;
 			const float remDesiredTurnCw = Math::WrapPi(desiredWorldYaw - a_preVisualHeading);
 
-			const auto turnCfg = a_feelCfg.TurnTiming(activeClip);
+			const auto turnCfg = a_feelCfg.TurnTiming(db, activeClip);
 			a_out.turnMatch = turnPhase.Update(
 				db, currentClip, activeClip, localTimeSec, turnExitFrame,
 				a_query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, a_dt, turnCfg);

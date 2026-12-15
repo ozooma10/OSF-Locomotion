@@ -68,7 +68,8 @@ namespace OSF::Locomotion::Config
 			return preset == FeelPreset::kSnappy ? 0.10f : 0.28f;
 		}
 
-		[[nodiscard]] Matching::TurnPhaseMatcher::Config TurnTiming(const Matching::ClipEntry& clip) const noexcept
+		[[nodiscard]] Matching::TurnPhaseMatcher::Config TurnTiming(
+			const Matching::MotionDatabase& db, const Matching::ClipEntry& clip) const noexcept
 		{
 			Matching::TurnPhaseMatcher::Config cfg{};
 			const float scale = std::clamp(turn180SpeedScale, 0.85f, 1.50f);
@@ -79,6 +80,15 @@ namespace OSF::Locomotion::Config
 			cfg.baseRate = scale;
 			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
 			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
+			// Walking speed is below the threshold for driving capsule yaw
+			// from the clip. If the foot plants after a large authored turn,
+			// share that rotation with the capsule to avoid turning twice.
+			if (preset == FeelPreset::kResponsive && clip.isTurn && clip.isTurn180 &&
+			    clip.gait == Matching::ClipGait::kWalk && clip.fps > 0.0f) {
+				const float plant = Matching::TurnPhaseMatcher::ApexFrame(db, clip) / clip.fps;
+				if (std::abs(Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, plant)) < 135.0f * Math::kDegToRad)
+					cfg.maxYawScale = 0.36f;
+			}
 			return cfg;
 		}
 

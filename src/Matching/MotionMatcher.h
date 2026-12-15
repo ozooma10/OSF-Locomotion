@@ -1162,7 +1162,7 @@ namespace OSF::Locomotion::Matching
 						// approaching the plant or already pushing off again.
 						const bool jog = clip.gait == ClipGait::kRunTurn;
 						const auto apex = TurnPhaseMatcher::ApexFrame(a_db, clip);
-						const bool atPlant = !jog || (clampedF >= apex && clampedF - apex <= 0.10f * clip.fps);
+						const bool atPlant = !jog || (clampedF >= apex && clampedF - apex < 0.10f * clip.fps);
 						if (atPlant && a_query.predictedStopDistM <= (jog ? 0.12f : 0.05f)) {
 							const auto turn = a_query.stopFacing.turnCw;
 							const auto index = a_db.standingTurns[MotionDatabase::StandingTurnSlot(

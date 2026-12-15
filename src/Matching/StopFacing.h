@@ -78,7 +78,7 @@ namespace OSF::Locomotion::Matching
 			// let the reface clip turn through the remaining angle.
 			if (jogReversal)
 				plan.coastCw = delta * std::clamp(headingRate * 0.30f / delta, 0.0f, 0.40f);
-			const bool halfTurn = std::abs(delta) >= (jogReversal ? 120.0f : 135.0f) * Math::kDegToRad;
+			const bool halfTurn = std::abs(delta) >= 135.0f * Math::kDegToRad;
 			plan.style = halfTurn ? (delta < 0 ? StopStyle::kLeft180 : StopStyle::kRight180) :
 				(delta < 0 ? StopStyle::kLeft90 : StopStyle::kRight90);
 			plan.turnCw = delta;
