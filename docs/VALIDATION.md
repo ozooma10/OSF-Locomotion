@@ -1,5 +1,16 @@
 # OSF Locomotion test results
 
+## RC2 offline checks
+
+December 15, 2026 · Release build from `b52c53f` · Starfield 1.16.244.0
+
+All seven files in `OSF-Locomotion-1.0.0-rc.2.zip` matched the staged payload byte for byte. The archive SHA-256 is `FBCCA3BD70890C063F2EEDE1A61BD242BC03C963507F0BB16615954132822408`.
+
+- All 15 native tests and 53 Python tests passed. The pack test matched 2,470 poses across 198 holstered and 296 combat clips. All seven example packs built and verified separately.
+- The quick matching and pipeline benchmarks recorded zero heap allocations across 31 per-frame cases. The worst-case holstered reversal took 19.00 µs at the median and 29.21 µs at p95. Loading the staged pack with checksum verification took 21.08 ms at the median in the offline startup benchmark.
+
+Live validation of the packaged build remains open. The development captures below predate RC2. See the [workbench](WORKBENCH.md) for the release scenarios and the separate male and female save checks for add-ons.
+
 ## Live pivot timing and camera stops
 
 December 15, 2026 · Responsive · Starfield 1.16.244.0 · Development build at `269e3b6`
