@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from uasset_reader import GaspClip, Quat, UefnSkeleton, Vec3, q_conj, q_mul, q_norm, q_rot
+from motion_features import MmdbFrame, TRAJ_OFFSETS_SEC, extract_motion_features
+from motion_math import Quat, Vec3, q_rot, q_yaw_z, v_add, v_sub, wrap_angle
+from uasset_reader import GaspClip, UefnSkeleton, q_conj, q_mul, q_norm
 
 # UEFN bone name -> Starfield human rig bone name
 UEFN_TO_STARFIELD: Dict[str, str] = {
@@ -202,20 +204,9 @@ AXIAL_TWIST_BONES = {
     "C_Neck_Twist",
 }
 
-TRAJ_OFFSETS_SEC: Tuple[float, float, float, float, float] = (-0.2, 0.2, 0.4, 0.6, 1.0)
-
-
 # ---------------------------------------------------------------------------
 # Vector helpers
 # ---------------------------------------------------------------------------
-
-def v_add(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
-
-
-def v_sub(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
 
 def v_len(v: Vec3) -> float:
     return math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
@@ -281,7 +272,7 @@ def q_signed_twist(q: Quat, axis: Vec3) -> float:
     ax = v_norm(axis)
     proj = q[0] * ax[0] + q[1] * ax[1] + q[2] * ax[2]
     ang = 2.0 * math.atan2(proj, q[3])
-    return _wrap_angle(ang)
+    return wrap_angle(ang)
 
 
 def q_from_basis_align(sf_fwd: Vec3, sf_across: Vec3, ue_fwd: Vec3, ue_across: Vec3) -> Quat:
@@ -423,14 +414,6 @@ def q_from_vectors(u: Vec3, v: Vec3) -> Quat:
     return q_norm((c[0], c[1], c[2], 1.0 + d))
 
 
-def q_yaw_z(angle_rad: float) -> Quat:
-    """Right-handed rotation around +Z: rotates +Y toward -X for positive angle,
-    matching standard RH Z-up quaternions. Starfield heading = atan2(fwd.x, fwd.y)
-    corresponds to Z-angle = -heading."""
-    h = angle_rad * 0.5
-    return (0.0, 0.0, math.sin(h), math.cos(h))
-
-
 def extract_yaw_z(q: Quat) -> float:
     """Returns RH Z-rotation angle (rad) that maps +Y to the horizontal projection of q*(0,1,0)."""
     fwd = q_rot(q, (0.0, 1.0, 0.0))
@@ -514,23 +497,6 @@ def compute_fk(parents: List[int], local_pos: List[Vec3], local_rot: List[Quat])
 # ---------------------------------------------------------------------------
 
 @dataclass
-class MmdbFrame:
-    l_foot_local: Vec3
-    r_foot_local: Vec3
-    l_foot_vel: Vec3
-    r_foot_vel: Vec3
-    hips_vel: Vec3
-    traj_pos_xy: List[Tuple[float, float]]   # len 5: offsets (-0.2, +0.2, +0.4, +0.6, +1.0)s
-    traj_dir_xy: List[Tuple[float, float]]   # len 5: unit actor-local forward XY
-    root_speed_xy: float
-    root_yaw_rate: float
-    contact_l: float
-    contact_r: float
-    enable_warping: float = 0.0
-    disable_additive_leans: float = 0.0
-
-
-@dataclass
 class RetargetedClip:
     name: str
     fps: float
@@ -608,7 +574,7 @@ def retarget_clip(
         dir_dst = v_sub(sf_w(sf_child), sf_w(sf_name))
         yaw_src = math.atan2(dir_src[1], dir_src[0])
         yaw_dst = math.atan2(dir_dst[1], dir_dst[0])
-        align_q[sf_name] = q_yaw_z(_wrap_angle(yaw_src - yaw_dst))
+        align_q[sf_name] = q_yaw_z(wrap_angle(yaw_src - yaw_dst))
 
     for sf_wrist, (ue_h, ue_m, ue_i, ue_p, sf_m, sf_i) in HAND_BASIS_ALIGN.items():
         sf_p = HAND_BASIS_SF_PINKY[sf_wrist]
@@ -982,173 +948,23 @@ def retarget_clip(
                 sf_local_pos[f][com_idx] = (cx, cy, cz + z_shift)
                 raw_sf_wpos[f], _ = compute_fk(sf_parents, sf_local_pos[f], sf_local_rot[f])
 
-    # 5. Extract per-frame motion-matching features.
-    dt = 1.0 / max(clip.fps, 1.0)
-    curves_lower = {k.lower(): v for k, v in clip.curves.items()}
-    cl_curve = curves_lower.get("contact_l")
-    cr_curve = curves_lower.get("contact_r")
-    ew_curve = curves_lower.get("enable_warping")
-    dl_curve = curves_lower.get("disable_additiveleans")
-
-    # Boundary root velocities (per frame) for non-looping clips so frames near start/end
-    # extrapolate cleanly instead of clamping to a fake dead-stop!
-    def _boundary_vel(i0: int, i1: int) -> Tuple[Vec3, float]:
-        span = max(1, i1 - i0)
-        p0, p1 = root_pos_world[i0], root_pos_world[i1]
-        v = ((p1[0] - p0[0]) / span, (p1[1] - p0[1]) / span, (p1[2] - p0[2]) / span)
-        dy = _wrap_angle(root_yaw_world[i1] - root_yaw_world[i0]) / span
-        return v, dy
-
-    start_vel, start_yaw_vel = _boundary_vel(0, min(3, clip.num_frames - 1))
-    end_vel, end_yaw_vel = _boundary_vel(max(0, clip.num_frames - 4), clip.num_frames - 1)
-
-    def sample_root_at(frame_f: float) -> Tuple[Vec3, float]:
-        n = clip.num_frames
-        if n <= 1:
-            return root_pos_world[0], root_yaw_world[0]
-        if is_loop:
-            span = float(n - 1)
-            wraps = int(math.floor(frame_f / span))
-            rem = frame_f - wraps * span
-            i0 = max(0, min(n - 2, int(math.floor(rem))))
-            a = rem - i0
-            p0, p1 = root_pos_world[i0], root_pos_world[i0 + 1]
-            y0, y1 = root_yaw_world[i0], root_yaw_world[i0 + 1]
-            px = p0[0] + (p1[0] - p0[0]) * a
-            py = p0[1] + (p1[1] - p0[1]) * a
-            pz = p0[2] + (p1[2] - p0[2]) * a
-            yaw = y0 + _wrap_angle(y1 - y0) * a
-            if wraps == 0:
-                return (px, py, pz), yaw
-
-            # SE(2) rigid loop chaining so curved Arc loops wrap smoothly along the arc
-            # instead of teleporting backward when dyaw_loop != 0.
-            p_start = root_pos_world[0]
-            p_end = root_pos_world[-1]
-            y_start = root_yaw_world[0]
-            y_end = root_yaw_world[-1]
-            dyaw_loop = _wrap_angle(y_end - y_start)
-            step_local = q_rot(q_yaw_z(-y_start), v_sub(p_end, p_start))
-
-            base_p = p_start
-            base_y = y_start
-            if wraps > 0:
-                for _ in range(wraps):
-                    delta_w = q_rot(q_yaw_z(base_y), step_local)
-                    base_p = v_add(base_p, delta_w)
-                    base_y = base_y + dyaw_loop
-            else:
-                for _ in range(-wraps):
-                    base_y = base_y - dyaw_loop
-                    delta_w = q_rot(q_yaw_z(base_y), step_local)
-                    base_p = v_sub(base_p, delta_w)
-
-            rem_local = q_rot(q_yaw_z(-y_start), v_sub((px, py, pz), p_start))
-            out_p = v_add(base_p, q_rot(q_yaw_z(base_y), rem_local))
-            out_y = base_y + _wrap_angle(yaw - y_start)
-            return out_p, out_y
-        if frame_f < 0.0:
-            p0 = root_pos_world[0]
-            y0 = root_yaw_world[0]
-            return (
-                p0[0] + start_vel[0] * frame_f,
-                p0[1] + start_vel[1] * frame_f,
-                p0[2] + start_vel[2] * frame_f,
-            ), y0 + start_yaw_vel * frame_f
-        if frame_f > float(n - 1):
-            extra = frame_f - float(n - 1)
-            p1 = root_pos_world[-1]
-            y1 = root_yaw_world[-1]
-            return (
-                p1[0] + end_vel[0] * extra,
-                p1[1] + end_vel[1] * extra,
-                p1[2] + end_vel[2] * extra,
-            ), y1 + end_yaw_vel * extra
-        i0 = min(n - 2, int(math.floor(frame_f)))
-        a = frame_f - i0
-        p0, p1 = root_pos_world[i0], root_pos_world[i0 + 1]
-        y0, y1 = root_yaw_world[i0], root_yaw_world[i0 + 1]
-        return (
-            p0[0] + (p1[0] - p0[0]) * a,
-            p0[1] + (p1[1] - p0[1]) * a,
-            p0[2] + (p1[2] - p0[2]) * a,
-        ), y0 + _wrap_angle(y1 - y0) * a
-
-    features: List[MmdbFrame] = []
-    min_foot_z = 1e9
-    max_foot_z = -1e9
-    peak_root_speed = 0.0
-
-    for f in range(clip.num_frames):
-        lf = raw_sf_wpos[f][l_foot_idx]
-        rf = raw_sf_wpos[f][r_foot_idx]
-        hp = raw_sf_wpos[f][hips_idx]
-        min_foot_z = min(min_foot_z, lf[2], rf[2])
-        max_foot_z = max(max_foot_z, lf[2], rf[2])
-
-        f_prev = max(0, f - 1)
-        f_next = min(clip.num_frames - 1, f + 1)
-        span_dt = max((f_next - f_prev) * dt, 1e-4)
-
-        lf_vel = tuple((raw_sf_wpos[f_next][l_foot_idx][k] - raw_sf_wpos[f_prev][l_foot_idx][k]) / span_dt for k in range(3))
-        rf_vel = tuple((raw_sf_wpos[f_next][r_foot_idx][k] - raw_sf_wpos[f_prev][r_foot_idx][k]) / span_dt for k in range(3))
-        hp_vel = tuple((raw_sf_wpos[f_next][hips_idx][k] - raw_sf_wpos[f_prev][hips_idx][k]) / span_dt for k in range(3))
-
-        rp = root_pos_world[f]
-        ry = root_yaw_world[f]
-        inv_ry = q_yaw_z(-ry)
-
-        # Root linear speed and yaw rate.
-        dp = v_sub(root_pos_world[f_next], root_pos_world[f_prev])
-        r_spd = math.hypot(dp[0], dp[1]) / span_dt
-        r_yaw_rate = _wrap_angle(root_yaw_world[f_next] - root_yaw_world[f_prev]) / span_dt
-        peak_root_speed = max(peak_root_speed, r_spd)
-
-        # Actor-local trajectory samples at (-0.2, +0.2, +0.4, +0.6) seconds.
-        traj_pos: List[Tuple[float, float]] = []
-        traj_dir: List[Tuple[float, float]] = []
-        for off_s in TRAJ_OFFSETS_SEC:
-            sp, sy = sample_root_at(float(f) + off_s * clip.fps)
-            rel = q_rot(inv_ry, v_sub(sp, rp))
-            rel_yaw = _wrap_angle(sy - ry)
-            fwd = q_rot(q_yaw_z(rel_yaw), (0.0, 1.0, 0.0))
-            traj_pos.append((rel[0], rel[1]))
-            traj_dir.append((fwd[0], fwd[1]))
-
-        # Contact flags: force 0.0 while airborne on Jump/Fall/Land clips; otherwise use Epic's
-        # authored contact_l/r curve when available, else kinematic fallback.
-        if frame_in_air[f]:
-            c_l = 0.0
-            c_r = 0.0
-        else:
-            if cl_curve is not None and f < len(cl_curve):
-                c_l = max(0.0, min(1.0, cl_curve[f]))
-            else:
-                c_l = 1.0 if lf[2] <= sf_ankle_z + 0.04 else 0.0
-            if cr_curve is not None and f < len(cr_curve):
-                c_r = max(0.0, min(1.0, cr_curve[f]))
-            else:
-                c_r = 1.0 if rf[2] <= sf_ankle_z + 0.04 else 0.0
-
-        # UE 5.8 authored per-frame mask curves (missing curve evaluates to 0.0 in UE AnimInstance).
-        ew_val = max(0.0, min(1.0, ew_curve[f])) if (ew_curve is not None and f < len(ew_curve)) else 0.0
-        dl_val = max(0.0, min(1.0, dl_curve[f])) if (dl_curve is not None and f < len(dl_curve)) else 0.0
-
-        features.append(MmdbFrame(
-            l_foot_local=lf,
-            r_foot_local=rf,
-            l_foot_vel=lf_vel,  # type: ignore[arg-type]
-            r_foot_vel=rf_vel,  # type: ignore[arg-type]
-            hips_vel=hp_vel,    # type: ignore[arg-type]
-            traj_pos_xy=traj_pos,
-            traj_dir_xy=traj_dir,
-            root_speed_xy=r_spd,
-            root_yaw_rate=r_yaw_rate,
-            contact_l=c_l,
-            contact_r=c_r,
-            enable_warping=ew_val,
-            disable_additive_leans=dl_val,
-        ))
+    # 5. Pass calibrated actor-local tracks and original travel to the shared baker.
+    curves = {k.lower(): v for k, v in clip.curves.items()}
+    motion = extract_motion_features(
+        fps=clip.fps,
+        is_loop=is_loop,
+        root_pos_world=root_pos_world,
+        root_yaw_world=root_yaw_world,
+        left_foot=[pose[l_foot_idx] for pose in raw_sf_wpos],
+        right_foot=[pose[r_foot_idx] for pose in raw_sf_wpos],
+        hips=[pose[hips_idx] for pose in raw_sf_wpos],
+        ankle_z=sf_ankle_z,
+        frame_in_air=frame_in_air,
+        contact_l=curves.get("contact_l"),
+        contact_r=curves.get("contact_r"),
+        enable_warping=curves.get("enable_warping"),
+        disable_additive_leans=curves.get("disable_additiveleans"),
+    )
 
     return RetargetedClip(
         name=clip.name,
@@ -1159,16 +975,12 @@ def retarget_clip(
         sf_local_rot=sf_local_rot,
         root_pos_world=root_pos_world,
         root_yaw_world=root_yaw_world,
-        features=features,
-        min_foot_z=min_foot_z,
-        max_foot_z=max_foot_z,
-        peak_root_speed=peak_root_speed,
+        features=motion.frames,
+        min_foot_z=motion.min_foot_z,
+        max_foot_z=motion.max_foot_z,
+        peak_root_speed=motion.peak_root_speed,
         entry_window=effective_entry_window,
     )
-
-
-def _wrap_angle(rad: float) -> float:
-    return (rad + math.pi) % (2.0 * math.pi) - math.pi
 
 
 # ---------------------------------------------------------------------------

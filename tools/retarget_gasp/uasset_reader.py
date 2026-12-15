@@ -16,8 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-Vec3 = Tuple[float, float, float]
-Quat = Tuple[float, float, float, float]  # (x, y, z, w)
+from motion_math import Quat, Vec3, q_rot
 
 
 # ---------------------------------------------------------------------------
@@ -46,19 +45,6 @@ def q_mul(a: Quat, b: Quat) -> Quat:
         aw * bz + ax * by - ay * bx + az * bw,
         aw * bw - ax * bx - ay * by - az * bz,
     ))
-
-
-def q_rot(q: Quat, v: Vec3) -> Vec3:
-    qx, qy, qz, qw = q
-    vx, vy, vz = v
-    tx = 2.0 * (qy * vz - qz * vy)
-    ty = 2.0 * (qz * vx - qx * vz)
-    tz = 2.0 * (qx * vy - qy * vx)
-    return (
-        vx + qw * tx + (qy * tz - qz * ty),
-        vy + qw * ty + (qz * tx - qx * tz),
-        vz + qw * tz + (qx * ty - qy * tx),
-    )
 
 
 def ue_rotator_deg_to_quat(roll_x: float, pitch_y: float, yaw_z: float) -> Quat:
