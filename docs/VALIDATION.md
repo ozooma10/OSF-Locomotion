@@ -31,7 +31,19 @@ Each slowdown formed one continuous interval near the fixture wall. The controll
 
 ### Add-on coverage
 
-The live crouch-walk comparison remains open. One baseline launch failed during the harness handshake and two stopped at keyboard ownership checks. All three cleanup journals record removal. No add-on pose comparison ran. The [sex-specific test](WORKBENCH.md#offline-tests) also needs a second isolated save.
+The first attempts stopped at the harness handshake or keyboard ownership checks. Cleanup completed. On retry, 3.4-second walks ended too early. The packed workbench trace at 23:21:08 UTC showed a 3.65-second walk start followed by slot 17 (`walk.forward`).
+
+Five fresh launches used the release DLL, Responsive preset and a private observer. The observer measured the third-person COM joint relative to the actor during three 8.5-second walks per launch. The two sex-specific trials independently read a male player base. Each test pack replaced only `walk.forward` with the same crouch loop.
+
+| Start time (UTC) | Pack | Mean height at 5.5–8.3 s |
+| --- | --- | ---: |
+| 23:23:38 | None | 99.57 cm |
+| 23:26:31 | Universal | 80.14 cm |
+| 23:29:24 | Male only | 80.20 cm |
+| 23:35:27 | Female only | 99.58 cm |
+| 23:38:21 | Removed and restarted | 99.59 cm |
+
+All five mean walk speeds were between 1.08 and 1.09 m/s. Mean heights during the start, jog and sprint stayed within 1 mm of the corresponding baseline. All five runs cleaned up. The [two-save check](WORKBENCH.md#offline-tests) still needs an isolated female save.
 
 ## Live pivot timing and camera stops
 
