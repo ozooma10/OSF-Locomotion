@@ -183,6 +183,7 @@ namespace OSF::Locomotion::Matching
 			_wasReversing = false;
 			_sprintApproach = false;
 			_walkApproach = false;
+			_cameraApproach = false;
 			_stopFacing = {};
 			_releaseTimeSec = -1.0;
 			_lastPivotSec = -1.0;
@@ -714,8 +715,13 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = sustainedCut90;
 			a_ioQuery.preparingWalkCut = responsiveCut && a_walkMode && _sharpCutSinceSec >= 0.0 && !sustainedCut90;
-			a_ioQuery.cameraSteering = a_cfg.smoothCamera && !effSprint && !a_isCrouching &&
-				std::abs(rolloutMoverState.camera.facingLag) > 1e-4f;
+			// Neutral input clears the mover's camera lag immediately. Keep
+			// the braking stride on the hips until its orientation warp fades,
+			// or the residual correction swings the torso past the stop.
+			_cameraApproach = a_cfg.smoothCamera && !effSprint && !a_isCrouching &&
+				(hasMoveInput ? std::abs(rolloutMoverState.camera.facingLag) > 1e-4f :
+					_cameraApproach && _speedXY > 0.25f);
+			a_ioQuery.cameraSteering = _cameraApproach;
 			a_ioQuery.sprintHeld = effSprint;
 			// Stop matching runs after the release debounce. A sprint can be
 			// down to jogging speed by then, even with both keys released.
@@ -1166,6 +1172,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.sustainedCut90 = false;
 			a_ioQuery.preparingWalkCut = false;
 			a_ioQuery.cameraSteering = false;
+			_cameraApproach = false;
 			a_ioQuery.sprintHeld = effSprint;
 			a_ioQuery.brakingFromSprint = false;
 			_sprintApproach = false;
@@ -1504,6 +1511,7 @@ namespace OSF::Locomotion::Matching
 		bool                          _wasReversing = false;
 		bool                          _sprintApproach = false;
 		bool                          _walkApproach = false;
+		bool                          _cameraApproach = false;
 		StopFacing                    _stopFacing{};
 		double                        _releaseTimeSec = -1.0;
 		double                        _lastPivotSec = -1.0;

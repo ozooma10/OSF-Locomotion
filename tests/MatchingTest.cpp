@@ -4877,9 +4877,10 @@ namespace
 				for (float sign : { -1.0f, 1.0f }) {
 					const float rate = sign * (walk ? 90.0f : 120.0f) * kDegToRad;
 					std::vector<ReplayRow> rows;
-					for (int i = -4 * hz; i <= 2 * hz; ++i) {
+					const int release = 6 * hz + static_cast<int>(std::round(0.417f * hz));
+					for (int i = -4 * hz; i <= 3 * hz; ++i) {
 						const float t = i * dt;
-						rows.push_back({ dt, 0, t >= -3.1f ? 1.0f : 0.0f, rate * std::max(0.0f, t),
+						rows.push_back({ dt, 0, t >= -3.1f && i + 4 * hz < release ? 1.0f : 0.0f, rate * std::clamp(t, 0.0f, 2.0f),
 							0, 0, 0, t + 4.0 });
 					}
 					std::vector<ReplayFacing> facing;
@@ -4894,7 +4895,7 @@ namespace
 					const auto fraction = [&](std::size_t i) {
 						return WrapPi(facing[i].visual - facing[i - 1].visual) / (rate * dt);
 					};
-					for (std::size_t i = 4 * hz + 1; i < rows.size(); ++i) {
+					for (int i = 4 * hz + 1; i <= 6 * hz; ++i) {
 						const float ratio = fraction(i);
 						peak = std::max(peak, ratio);
 						dip = std::max(dip, peak - ratio);
@@ -4902,12 +4903,19 @@ namespace
 						sawArc |= facing[i].arc;
 					}
 					const float early = fraction(4 * hz + 2 * hz / 5);
-					const float lag = WrapPi(rows.back().camYaw - facing.back().visual) / rate;
+					const float lag = WrapPi(rows[6 * hz].camYaw - facing[6 * hz].visual) / rate;
 					Check(walk || sawArc, "Sustained jogging pan reaches a curved running clip");
 					Check(minRate > -0.01f && dip < 0.06f && peak < 1.05f && peak > 0.95f,
 						"Camera pan accelerates through the clip blend without reversing or overshooting");
 					Check(early > 0.38f && early < 0.65f && lag > 0.39f && lag < 0.52f,
 						"Camera response eases in and holds the measured turn offset");
+					float fastest = 0.0f, slowest = 0.0f;
+					for (std::size_t i = release; i < rows.size(); ++i) {
+						fastest = std::max(fastest, fraction(i));
+						slowest = std::min(slowest, fraction(i));
+					}
+					Check(fastest < 0.85f && slowest > -0.05f,
+						"Releasing after a camera sweep avoids a second surge and recoil");
 				}
 			}
 		}
