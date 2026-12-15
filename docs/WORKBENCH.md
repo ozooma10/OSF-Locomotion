@@ -15,7 +15,8 @@ The C++ tests exercise movement, poses, matching, integration and pack loading. 
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |
-| `osf-locomotion-matching-test.exe` | Directional stop selection, 112 straight walk releases across the stride and 128 full-body walk and jog turns at 30, 60, 120 and 144 Hz |
+| `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs and 128 full-body turns at 30, 60, 120 and 144 Hz |
+| `osf-locomotion-directional-test.exe` | Responsive walk and jog timing to 5% speed on release and 50% and 90% on restart, plus braking distance and prediction agreement |
 | `osf-locomotion-workbench-test.exe` | 20 cases at 30, 60, 120 and 144 Hz |
 | `osf-locomotion-stress-test.exe` | 36 combinations of preset, update rate and speed scaling, including uneven frame times and 50 ms hitches |
 
@@ -27,13 +28,17 @@ To replay a development F7 capture, set `$csv` to its full path and run the foll
 
 For a walk-only capture, add `--walk`. The replay applies walking speed while input is held and clears the walk flag on release. `Walk plant` reports world-space ankle drift from the last moving pose, toe drift from forefoot contact and the change in fore-aft distance between the feet. `Walk restart` measures how far each foot and the hips retreat from the last stance during the first second of renewed forward walking. The stance measurement tracks the steadier ankle in the first 0.30 seconds. The replay starts from idle and simulates the recorded input and timing. A capture that begins mid-stride can produce a different lead foot. Check the clip switches before comparing the replay with the original recording.
 
-For a straight restart, walk forward, release with a foot planted ahead, wait for the other foot to land, then continue walking the same way. Repeat after facing the camera with S. The full-body test limits support drift and backward ankle travel to less than 1 cm. Both feet must advance over 25 cm in the first second.
+For a straight restart, walk forward and release with a foot planted ahead. Repeat after facing the camera with S. Resume once as the trailing foot lands, once during the return step and once from idle. `Walk plant` ends at toe-off. `Walk recovery` separates intentional step-back travel from drift of the newly planted ankle. The full-body test limits support drift and backward ankle travel after restart to less than 1 cm. Both feet must advance over 25 cm in the first second.
 
 For Responsive running stops and Snappy upright stops, `Braking plant` reports horizontal ankle and toe movement from near rest (at most 0.08 m/s) until the braking foot lifts. The swing detour measures how much farther the ankle travels than a straight line to its next plant. Check the sample count and `replanted` flag before interpreting short captures.
 
 To check directional stops, hold each of W, A, S and D until the character faces along travel, then release with a steady camera. Expect `Stop_F` in each case. Repeat S twice. Both stops should preserve facing. A sideways or backward slide relative to the body calls for `Stop_LL`, `Stop_RL` or `Stop_B`. Release during a sharp change of direction to exercise `Reface_Stop`.
 
-Compare the `SW` lines in replay with the original F7 clip indices. The replay simulates jogging and passes zero neutral yaw through the stop correction. In the recording, compare the filter target `stop_heading` (radians, −1 when inactive), `commit_heading` and actor `heading` across the turn. A turning clip with a frozen heading is a failure even if the offline replay finishes the turn. Older captures omit `stop_heading`.
+To inspect a pivot frame by frame, add `--pose-csv "$output"` to the replay command. Choose a new file in an existing directory. Jogging is the default. Add `--walk` for walking. The CSV includes capsule heading (`heading_rad`), visible heading after the root offset (`visual_rad`), clip, phase, blend weight and world ankle positions in metres. Compare visible heading with the UE5 skeleton root after correcting for mesh orientation. Test quick releases after W to S or W to D, then repeat with a pause before the new input. Check a fresh input during the pivot too.
+
+The pose CSV also records blended contact curves, IK lock weights and world toe positions. Compare several approach lengths to vary the leading foot. For a quick jog restart, release W for about 167 ms and then hold A or D for one second. Check the first contact after the pivot and the handoff into the running loop. A low ankle can still move during toe roll or swing.
+
+Compare the `SW` lines in replay with the original F7 clip indices. The replay carries blended speed and yaw from the previous pose into the next movement step of a reversal. It passes zero neutral yaw through the stop correction. In the recording, compare the filter target `stop_heading` (radians, −1 when inactive), `commit_heading` and actor `heading` across the turn. A turning clip with a frozen heading is a failure even if the offline replay finishes the turn. Older captures omit `stop_heading`.
 
 ## Live tests
 
@@ -119,7 +124,7 @@ foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
 python tools/workbench/feel/travel.py $vanilla $responsive $snappy $weighted --out build/travel-review
 ```
 
-Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine preset speeds must fall within 1% of vanilla and their step frequencies within 2%. Jog time to 90%, stop time and travel after release must increase from Snappy through Responsive to Weighted. The single right turn and reversal provide additional observations.
+Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine preset speeds must fall within 1% of vanilla and their step frequencies within 2%. Jog time to 90% increases from Snappy through Responsive to Weighted. Jog time to the final centimetre and travel after release increase from Snappy through Weighted to Responsive. The single right turn and reversal provide additional observations.
 
 Jog recovery measures how far the feet keep moving after the player stops. Starting with the first sample after the player stays within 1 cm of rest, the scorer tracks each ankle in the horizontal plane until one second after release. It reports the larger of the two maximum displacements, then takes the median of three runs. This includes intentional recovery steps. The score is independent of the movement and cadence checks.
 

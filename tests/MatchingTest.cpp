@@ -3669,7 +3669,8 @@ namespace
 		}
 	};
 
-	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose, bool a_walk)
+	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose, bool a_walk,
+		const std::filesystem::path& posePath)
 	{
 		MotionDatabase db;
 		std::string err;
@@ -3737,6 +3738,19 @@ namespace
 		}
 		if (rows.empty()) return 1;
 
+		std::ofstream pose;
+		if (!posePath.empty()) {
+			pose.open(posePath, std::ios::out | std::ios::noreplace);
+			if (!pose) {
+				std::fprintf(stderr, "Cannot create new pose trace %s\n", posePath.string().c_str());
+				return 1;
+			}
+			pose << "frame,time_s,input_x,input_y,x_m,y_m,heading_rad,visual_rad,speed_mps,clip,phase,weight,"
+			        "left_x_m,left_y_m,left_z_m,right_x_m,right_y_m,right_z_m,"
+			        "left_contact,right_contact,left_lock,right_lock,"
+			        "left_toe_x_m,left_toe_y_m,left_toe_z_m,right_toe_x_m,right_toe_y_m,right_toe_z_m\n";
+		}
+
 		using namespace OSF::Locomotion::Config;
 		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
 		OSF::Locomotion::Movement::SmoothMover sm;
@@ -3748,6 +3762,7 @@ namespace
 		FootSlipTracker slipTracker;
 		StopRotation stopRotation;
 		StopFacing pendingFacing;
+		OSF::Locomotion::Movement::RootMotionDrive turnDrive{};
 
 		const int numJoints = lib.NumJoints();
 		const auto numSoa = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
@@ -3769,7 +3784,7 @@ namespace
 		std::int32_t curC = -1;
 		float curT = 0.0f, playR = 1.0f;
 		double lastSwitchSec = -1.0, lastSearchSec = -1.0, zeroInSince = -1.0;
-		bool stopDebPending = false, prevRev = false;
+		bool stopDebPending = false, prevRev = false, prevCut = false;
 		float prevMx = 0.0f, prevMy = 0.0f;
 		bool hasPoseHist = false;
 		Vec3 histL{}, histR{}, histH{}, histLV{}, histRV{}, histHV{};
@@ -3800,16 +3815,12 @@ namespace
 				const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
 					static_cast<int>(std::lround(curT * cRef.fps)), 0, static_cast<int>(cRef.frameCount) - 1));
 				const auto& mf = db.frames[cRef.startFrameIndex + fIdx];
-				if (cRef.isTurn && cRef.isTurn180 && mag > 0.08f && fIdx < 54u) {
-					rm.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
-					rm.speedMps = mf.rootSpeedXY * playR;
-					rm.postApex = fIdx >= cRef.apexFrame;
-					rm.yawRateCw = -mf.rootYawRate * playR;
-					rm.hasYawRate = std::abs(TurnPhaseMatcher::RemainingYawCcw(db, cRef, curT)) >= 0.08f;
+				if (turnDrive.mode == OSF::Locomotion::Movement::RootMotionMode::kTurn180) {
+					rm = turnDrive;
 				} else if (stopDebPending && pendingFacing.coastCw != 0.0f && mag <= 0.08f) {
 					rm.mode = OSF::Locomotion::Movement::RootMotionMode::kStopFacing;
 					rm.stopHeadingRad = hdg + pendingFacing.Coast(dt);
-				} else if (cRef.isStop && stopRotation.Active() && mag <= 0.08f) {
+				} else if ((cRef.isStop || cRef.isStandTurn) && stopRotation.Active() && mag <= 0.08f) {
 					rm.mode = OSF::Locomotion::Movement::RootMotionMode::kStopFacing;
 					rm.stopHeadingRad = stopRotation.HeadingAt(db, cRef, curT + dt * playR);
 				} else if ((cRef.isMicroStep || (cRef.isStop && cRef.stopZeroSpeedFrame == 0u)) && mag <= 0.08f) {
@@ -3841,7 +3852,8 @@ namespace
 			const auto movement = sm.CapturePredictionState();
 			tp.UpdateHistory(now, capX, capY, preVis, camYaw, mx, my, false, walking, q,
 				feel.trajectory, out.inReversalPivot, false, out.committedTurnSign,
-				true, out.velX, out.velY, 1.0f, -1.0f, out.activeTurnSign, dt, &movement);
+				true, out.velX, out.velY, 1.0f, -1.0f, out.activeTurnSign, dt, &movement,
+				curC >= 0 ? &db.clips[curC] : nullptr);
 			if (!db.hasDirectionalStops) q.stopFacing = {};
 			CarryWalkSupport(q, footLock);
 			pendingFacing = q.stopFacing;
@@ -3895,10 +3907,14 @@ namespace
 				(q.capsuleTurnDir == 0 || db.clips[curC].turnDir == q.capsuleTurnDir) && cf < 14;
 			const bool minHold = (lastSwitchSec < 0.0) || ((now - lastSwitchSec) >= 0.11);
 			const bool allowForce = curIsIdle || (effRev && !curCommitT180 && !sameDirReface && (!lowSpdStart || minHold));
-			const bool forceSw = (curC < 0) || nearEnd || stopReady || t180Canc || (!curCommitT180 && revTrig) ||
+			const bool resumeStop = inChanged && q.isMoving && curC >= 0 &&
+				db.clips[curC].isStop && db.clips[curC].stopStyle == StopStyle::kForward;
+			const bool forceSw = (curC < 0) || nearEnd || stopReady || resumeStop || t180Canc || (!curCommitT180 && revTrig) ||
 				(inChanged && q.isMoving && allowForce);
 			const bool cdClear = (lastSwitchSec < 0.0) || ((now - lastSwitchSec) >= 0.10);
-			const bool searchDue = forceSw || (inChanged && q.isMoving) ||
+			const bool cutTriggered = q.sustainedCut90 && !prevCut;
+			prevCut = q.sustainedCut90;
+			const bool searchDue = forceSw || (inChanged && q.isMoving) || cutTriggered ||
 				(!stopDebPending && cdClear && (lastSearchSec < 0.0 || (now - lastSearchSec) >= 0.035));
 
 			if (searchDue) {
@@ -3932,6 +3948,8 @@ namespace
 					lastSwitchSec = now;
 					float bDur = 0.27f;
 					if (entering) bDur = 0.05f;
+					else if (nc.isStandTurn) bDur = 0.20f;
+					else if (db.clips[prevC].isStandTurn && nc.gait == ClipGait::kIdle) bDur = 0.20f;
 					else if (prevC >= 0 && db.clips[prevC].isStop && mag <= 0.08f && nc.gait == ClipGait::kIdle)
 						bDur = MotionMatcher::StopToIdleBlendSec(db.clips[prevC], q);
 					else if (nc.isTurn && nc.isTurn180) bDur = 0.17f;
@@ -3947,7 +3965,7 @@ namespace
 					}
 					const bool useDistStopEntry = nc.isStop && !nc.isMicroStep && !q.isMoving &&
 						q.predictedStopDistM >= 0.0f && nc.stopZeroSpeedFrame > 0u;
-					const float iRate = (nc.isTurn && nc.isTurn180) ? 1.0f
+					const float iRate = (nc.isStandTurn || (nc.isTurn && nc.isTurn180)) ? 1.0f
 						: (useDistStopEntry
 							? MotionMatcher::StopPlayRate(db, nc, curT, dt, q, false)
 							: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false, nc.isStart, nc.isLoop, q.isMoving, vDot, false, nc.isStop, q.crispStops,
@@ -3981,8 +3999,9 @@ namespace
 				: 1.0f;
 			const auto& actClip = db.clips[curC];
 			TurnPhaseMatcher::Config tCfg{}; tCfg.minRate = 0.90f; tCfg.maxRate = 1.30f;
-			const auto tm = tpm.Update(db, curC, actClip, curT, 54u, q.smoothedSpeedXY, vDot,
-				OSF::Locomotion::Movement::WrapPi(desYaw - preVis), dt, tCfg);
+			const float remaining = OSF::Locomotion::Movement::WrapPi(desYaw - preVis);
+			const auto tm = tpm.Update(db, curC, actClip, curT, MotionMatcher::TurnExitFrame(actClip, q),
+				q.smoothedSpeedXY, vDot, remaining, dt, tCfg);
 			float primYawCcw = 0.0f;
 			for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
 				if (slots[si].active && slots[si].isPrimary) {
@@ -4008,12 +4027,14 @@ namespace
 				const bool isFading = !slots[si].isPrimary;
 				const bool useDistStopSlot = !isFading && sc.isStop && !sc.isMicroStep && !q.isMoving &&
 					q.predictedStopDistM >= 0.0f && sc.stopZeroSpeedFrame > 0u;
-				const float tRate = (slots[si].isPrimary && tm.active && actClip.isTurn180)
+				const bool refaceStart = sc.isStart && sc.turnDir != 0 && (std::abs(remaining) > 0.30f ||
+					(slots[si].localTimeSec * sc.fps < 14.0f && q.actualSpeedXY >= 0.08f));
+				const float tRate = sc.isStandTurn ? 1.0f : (slots[si].isPrimary && tm.active && actClip.isTurn180)
 					? tm.playRate
 					: (useDistStopSlot
 						? MotionMatcher::StopPlayRate(db, sc, slots[si].localTimeSec, dt, q, false)
 						: MotionMatcher::ComputeGroundedPlayRate(out.speed, smf.rootSpeedXY, 1.0f, false, sc.isStart, sc.isLoop, q.isMoving, vDot, isFading, sc.isStop, q.crispStops,
-							false, MotionMatcher::GetGroundedLimits(sc, q, false)));
+							refaceStart, MotionMatcher::GetGroundedLimits(sc, q, false)));
 				const float rateHl = (slots[si].isPrimary && tm.active && actClip.isTurn180)
 					? 0.045f
 					: (useDistStopSlot ? 0.045f : ((isFading && tRate < slots[si].playRate) ? 0.035f : 0.080f));
@@ -4024,7 +4045,7 @@ namespace
 				cSpd += smf.rootSpeedXY * w;
 				effSpd += smf.rootSpeedXY * slots[si].playRate * w;
 				float sYawCcw = smf.rootYawRate * yScale * slots[si].playRate;
-				if (sc.RefacingStop()) sYawCcw = 0.0f;
+				if (sc.RefacingStop() || sc.isStandTurn) sYawCcw = 0.0f;
 				if (isFading && std::abs(sYawCcw) > 0.10f) {
 					const bool oppCap = (q.capsuleTurnDir != 0) && ((-sYawCcw) * static_cast<float>(q.capsuleTurnDir) < 0.0f);
 					const bool oppPrim = (std::abs(primYawCcw) > 0.35f) && (sYawCcw * primYawCcw < 0.0f);
@@ -4041,12 +4062,25 @@ namespace
 			}
 			if (wSum > 1e-4f) { cSpd /= wSum; effSpd /= wSum; effYawCcw /= wSum; cL /= wSum; cR /= wSum; }
 
-			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop;
+			// The live driver publishes the blended pose's velocity for the
+			// next movement step. Reading the incoming clip alone skips the
+			// approach stride and can change which braking gait wins.
+			turnDrive = {};
+			if (tm.active && actClip.isTurn180) {
+				turnDrive.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
+				turnDrive.speedMps = effSpd;
+				turnDrive.postApex = curT * actClip.fps >= tpm.CachedApexFrame();
+				turnDrive.yawRateCw = -effYawCcw;
+				turnDrive.hasYawRate = tm.remainingClipYawRad >= 0.08f;
+			}
+
+			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
 			const bool accOff = effRev || actClip.isTurn || actClip.isStart || (actClip.isArcLoop && q.isMoving && out.speed >= 1.0f);
-			const bool wideOff = effRev || (actClip.isTurn && actClip.isTurn180) || actClip.isStart;
+			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
+				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = (!accOff && !isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
 			const float offCw = orb.Update(hdg, effYawCcw, 1.0f, accOff ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-				wideOff, dt, feel.offsetRoot, isIdleOrStop, curveLag);
+				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag);
 
 			if (nS == 1) {
 				std::vector<JointTrs> trs; UnpackSoaToTrs(slotSoa[singleS], numJoints, trs);
@@ -4113,13 +4147,14 @@ namespace
 			ikCfg.minAnkleFloorZ = 0.095f;
 			ikCfg.maxStrideScale = limits.maxStrideScale;
 			ikCfg.followToeRoll = limits.followToeRoll;
-			if (isT180 || actClip.isStop) { ikCfg.minStrideScale = 1.0f; ikCfg.maxStrideScale = 1.0f; }
-			if ((actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || out.speed < 0.08f))) ikCfg.lockStrength = 0.0f;
+			if (isT180 || actClip.isStop || actClip.isStandTurn) { ikCfg.minStrideScale = 1.0f; ikCfg.maxStrideScale = 1.0f; }
+			if (actClip.isStandTurn || (actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || out.speed < 0.08f))) ikCfg.lockStrength = 0.0f;
 			else if (actClip.isStop) {
 				const auto* ps = bs.PrimarySlot();
 				ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f);
 			}
-			else if (actClip.isTurn && out.speed > 1.40f) ikCfg.lockStrength = std::clamp((2.80f - out.speed) / 1.40f, 0.0f, 1.0f);
+			else if (actClip.isTurn || actClip.isMicroStep || actClip.isPivot || actClip.isBoxCut)
+				ConfigurePivotFootLock(ikCfg, actClip, q);
 			ConfigureWalkStop(ikCfg, db, actClip, q, curT);
 			const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg, { std::sin(offCw), std::cos(offCw), 0.0f });
 
@@ -4127,6 +4162,19 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
+			if (pose.is_open()) {
+				const auto* primary = bs.PrimarySlot();
+				const auto toeL = WorldToe(aw, postL, disp[left.toe]);
+				const auto toeR = WorldToe(aw, postR, disp[right.toe]);
+				pose << i << ',' << now << ',' << mx << ',' << my << ',' << capX << ',' << capY << ','
+				     << hdg << ',' << orb.VisualWorldHeading(hdg) << ',' << out.speed << ',' << actClip.name << ','
+				     << curT * actClip.fps << ',' << (primary ? primary->weight : 0.0f) << ','
+				     << curWL.x << ',' << curWL.y << ',' << curWL.z << ','
+				     << curWR.x << ',' << curWR.y << ',' << curWR.z << ','
+				     << cL << ',' << cR << ',' << ikDbg.lockWeightL << ',' << ikDbg.lockWeightR << ','
+				     << toeL.x << ',' << toeL.y << ',' << toeL.z << ','
+				     << toeR.x << ',' << toeR.y << ',' << toeR.z << '\n';
+			}
 			if (a_walk) {
 				const Vec3 hips = TransformPoint(aw, postL.hipsPos);
 				if (restarting && (!walking || restart.duration >= 1.0f)) {
@@ -4225,6 +4273,10 @@ namespace
 			else { if (arcRun > 0 && arcRun <= 4) ++shortArcs; arcRun = 0; }
 		}
 
+		if (pose.is_open()) {
+			pose.close();
+			if (!pose) return 1;
+		}
 		if (plantTrace.samples > 0 || plantTrace.lifted) plantTrace.Print();
 		if (walkTrace.samples) walkTrace.Print();
 		if (restarting) restart.Print();
@@ -5824,11 +5876,17 @@ int main(int argc, char** argv)
 {
 	if (argc >= 3 && std::string_view(argv[1]) == "--replay") {
 		bool verbose = false, walk = false;
+		std::filesystem::path posePath;
 		for (int i = 3; i < argc; ++i) {
+			if (std::string_view(argv[i]) == "--pose-csv") {
+				if (++i == argc) return 1;
+				posePath = argv[i];
+				continue;
+			}
 			verbose |= std::string_view(argv[i]) == "--verbose";
 			walk |= std::string_view(argv[i]) == "--walk";
 		}
-		return ReplayCaptureCsv(argv[2], verbose, walk);
+		return ReplayCaptureCsv(argv[2], verbose, walk, posePath);
 	}
 	TestClipTableBounds();
 	TestQuatMatrixRoundTrip();
