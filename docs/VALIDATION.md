@@ -1,5 +1,112 @@
 # OSF Locomotion test results
 
+## Responsive spring braking
+
+December 15, 2026 · Offline movement tests, full-body simulation and capture replay
+
+Responsive now uses 80 ms of critically damped smoothing for ordinary grounded braking. Movement and animation prediction share the same remaining time and distance. From 5 m/s, the simulated jog covered 1.048 m after release at 30, 60, 120 and 144 Hz. It reached the final centimetre in 389–400 ms, or 402 ms with uneven frames including 50 ms hitches. Steady walk, jog and sprint targets are unchanged. The earlier in-game measurements below predate the spring.
+
+Replaying `locomotion_20261215_031240.csv` selected the left-foot running stop at frame 124. The centre of mass, legs and upper body blended in over 240, 300 and 400 ms respectively. During the seven near-rest plant samples, horizontal toe drift rounded to 0.00 cm, the ankle moved 0.40 cm and peak ankle speed was 0.11 m/s. The replay flagged no fast slips during the stop. Five loop samples and one start sample still exceeded the threshold.
+
+The full-body suite passed 85 jog stops at 60 Hz and 48 additional Responsive stops at 30, 120 and 144 Hz. Running plants held the toe within 2 mm until lift. The 40-phase sweep at 60 Hz measured 14.1–33.3 cm of recovery for Responsive and 10.4–23.9 cm for Snappy. At 120 and 144 Hz, discarding a 4 mm correction in one frame caused six right-foot stops to exceed 0.30 m/s during the blend to idle. Finishing grounded releases below 0.5 mm resolved all six cases.
+
+These are offline measurements on level ground. Boot clearance, perceived responsiveness and slopes still need in-game confirmation.
+
+## Braking foot contact before spring braking
+
+December 15, 2026 · Offline replay and full-body tests
+
+In the Responsive capture `locomotion_20261215_031240.csv`, the left ankle slid 15.1 cm forward over frames 143–165 while the clip still marked the foot planted. The low-speed fade released both feet. Upright jog stops now hold the braking foot through contact and remove the correction as the foot steps back. The trailing foot can settle independently.
+
+[Replaying the capture](WORKBENCH.md#offline-tests) selected the same left-foot stop at frame 124. From 0.08 m/s down to rest and through the plant, horizontal ankle drift rounded to 0.00 cm and toe movement reached 0.61 cm over 29 samples. One earlier frame exceeded the slip threshold during the moving blend at 1.84 m/s. The replay measures joint motion. Visual confirmation of boot contact in Starfield is pending.
+
+All 85 Responsive and Snappy jog stops passed at 60 FPS. The checks require less than 1 cm of planted ankle drift, 2 cm of toe movement and 0.30 m/s of ankle speed, followed by a return step with less than 4 cm of excess travel. The foot lock test also exercises a 15 cm correction and an interrupted recovery at 30, 60, 120 and 144 Hz.
+
+## Forward jog stops
+
+December 15, 2026 · Starfield 1.16.244.0 · Local release build `07e03e09aaae45a2` · Pack `bd7afd5c62ffaa42`
+
+On the [travel course](WORKBENCH.md#compare-steady-travel-speeds), Responsive took a smaller recovery step after the player stopped. The matcher now favors an upright plant when the remaining braking distance is short enough. It uses the swing foot and time to rest to choose the landing. The movement controller and travel speeds are unchanged.
+
+| Setup | Jog (m/s) | Steps/min | Stop (ms) | Travel after release (cm) | Ankle recovery (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vanilla | 4.976 | 185.8 | 345 | 67.3 | 23.0 |
+| Responsive before | 4.971 | 184.6 | 350 | 82.9 | 52.2 |
+| Responsive after | 4.973 | 184.6 | 345 | 81.8 | 19.2 |
+
+Each value is the median of three third-person keyboard runs on level ground. The new ankle readings were 19.8, 17.7 and 19.2 cm. Recovery includes intentional steps from the time the player stays within 1 cm of rest until one second after release. It cannot establish whether a shoe slides. Median toe movement over 50 ms at jogging speed was 1.54 cm before and 1.53 cm after.
+
+Only Responsive was rerun in Starfield. The first two launches stopped during camera setup after a focus change and held Alt. All three cleaned up. The completed run and previous captures used the same fixture, recorder and input driver. See `artifacts/feel-comparison/jog-stop-before/` and `jog-stop-after/` locally.
+
+The 60 FPS full-body simulation sampled 40 release timings per preset and tracked ankles through the return to idle. Recovery ranged from 14.8 to 20.0 cm for Responsive and 11.1 to 26.6 cm for Snappy. Both met the existing limits for hip motion, playback rate and foot speed on the transition to idle. The Weighted jog and sprint checks retained their full braking clips.
+
+## Longer strides and cadence
+
+December 15, 2026 · Starfield 1.16.244.0 · Local release build `781577959b256b15` · Pack `bd7afd5c62ffaa42`
+
+All three presets matched vanilla within **1.22% for cadence** and **0.53% for speed**. The [travel course](WORKBENCH.md#compare-steady-travel-speeds) measured three runs per gait with third-person keyboard input on level ground, weapons holstered. It used the same vanilla recording as the earlier speed test. The three updated presets used identical game files, settings and movement inputs apart from the preset selection.
+
+| Setup | Walk steps/min | Jog steps/min | Sprint steps/min | Jog step length | Sprint step length |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vanilla | 84.7 | 185.8 | 241.0 | 1.61 m | 1.91 m |
+| Snappy | 85.2 | 185.2 | 243.9 | 1.61 m | 1.90 m |
+| Responsive | 85.3 | 184.6 | 241.0 | 1.62 m | 1.92 m |
+| Weighted | 85.2 | 184.6 | 241.0 | 1.62 m | 1.92 m |
+
+| Setup | Walk (m/s) | Jog (m/s) | Sprint (m/s) | To 90% jog (ms) | Jog stop (ms) | Travel after release (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vanilla | 1.083 | 4.976 | 7.682 | 575 | 345 | 67.3 |
+| Snappy | 1.083 | 4.968 | 7.708 | 345 | 170 | 41.5 |
+| Responsive | 1.084 | 4.971 | 7.723 | 585 | 350 | 82.9 |
+| Weighted | 1.084 | 4.971 | 7.706 | 710 | 505 | 115.1 |
+
+The previous build took 213–214 steps per minute jogging and 270–273 sprinting. At the same travel speed, the longer steps allow slower playback of both the arm swing and leg motion. The recorder measures cadence from repeating left and right foot heights. Step length is the distance covered per step.
+
+Median horizontal toe movement over 50 ms during low passes fell from 1.53–1.62 to 1.40–1.54 cm jogging and from 2.24–2.51 to 1.91–2.23 cm sprinting. The new walk readings were 0.43–0.45 cm. The measurement includes foot roll. Visible sliding, slopes and physical gamepad input still need visual or hands-on checks.
+
+Local reports under `artifacts/feel-comparison/` are `cadence-before/` and `cadence-final/`. The first Weighted session lost focus and was repeated in full. All four selected captures passed cleanup. The offline zigzag test covered 549 cases with maximum movement of a locked foot under 1.5 cm per frame at 30, 60 and 120 FPS.
+
+| Setup | Capture under `artifacts/game-tests/` |
+| --- | --- |
+| Vanilla | `20261215-060519-542-LocomotionFeelVanilla` |
+| Snappy | `20261215-072437-893-LocomotionFeelSnappy` |
+| Responsive | `20261215-072910-654-LocomotionFeelResponsive` |
+| Weighted | `20261215-073144-896-LocomotionFeelWeighted` |
+
+## Steady travel speeds before the cadence adjustment
+
+December 15, 2026 · Starfield 1.16.244.0 · Local release build `481ffce41fa4d79b` · Pack `bd7afd5c62ffaa42`
+
+All nine preset speeds came within **0.4% of vanilla**. At the same jogging pace, Weighted traveled 71.2 cm farther than Snappy after key release.
+
+| Setup | Walk (m/s) | Jog (m/s) | Sprint (m/s) | To 90% jog (ms) | Jog stop (ms) | Travel after release (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vanilla | 1.083 | 4.976 | 7.682 | 575 | 345 | 67.3 |
+| Snappy | 1.086 | 4.977 | 7.705 | 340 | 170 | 42.6 |
+| Responsive | 1.083 | 4.975 | 7.698 | 580 | 345 | 80.6 |
+| Weighted | 1.083 | 4.972 | 7.711 | 710 | 500 | 113.8 |
+
+The [travel course](WORKBENCH.md#compare-steady-travel-speeds) used third-person keyboard input on level ground with weapons holstered. Vanilla ran without Locomotion. The presets shared the same release DLL, pack and settings apart from the preset. Each value is the median of three runs. Speed comes from a fit to player position over 1.6 seconds ending 100 ms before release. Stop time ends when the player stays within 1 cm of the resting position.
+
+For comparison, the original 1.0.0 Responsive build measured 1.689, 4.225 and 6.317 m/s on this course. Its steady jog was 15.1% slower than vanilla. The earlier 19% figure below used a shorter approach to a change of input.
+
+### Foot movement
+
+The recorder sampled both feet in world space. During low toe passes, median horizontal toe movement over 50 ms was 0.42–0.44 cm walking, 1.53–1.62 cm jogging and 2.24–2.51 cm sprinting across the three presets. Vanilla measured 0.00, 0.67 and 4.12 cm.
+
+On Responsive, changing speed and cadence alone increased the jog and sprint measurements from 1.55 and 2.46 cm to 2.08 and 3.31 cm. Allowing the heel to rise and the ankle to follow the rolling foot brought them back to 1.62 and 2.45 cm. The ankle moved farther during push-off. These samples include natural foot roll and cannot establish whether the boot visibly slips. Slopes and physical controller input still need separate checks.
+
+The local report and per-trial data are under `artifacts/feel-comparison/travel-final/`. The original and intermediate comparisons are in `travel-original-responsive/` and `travel-before-roll/` alongside it. Only complete runs with confirmed cleanup count. The interrupted Snappy run was repeated in full.
+
+| Setup | Capture under `artifacts/game-tests/` |
+| --- | --- |
+| Vanilla | `20261215-060519-542-LocomotionFeelVanilla` |
+| Snappy | `20261215-062634-840-LocomotionFeelSnappy` |
+| Responsive | `20261215-062013-634-LocomotionFeelResponsive` |
+| Weighted | `20261215-062401-751-LocomotionFeelWeighted` |
+| Original Responsive | `20261215-061739-843-LocomotionFeelResponsive` |
+| Responsive before foot roll adjustment | `20261215-060959-158-LocomotionFeelResponsive` |
+
 ## 1.0.0 RC1
 
 December 14, 2026 · Starfield 1.16.244.0 · OSF Animation 2.2.0.0
