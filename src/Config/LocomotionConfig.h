@@ -68,7 +68,8 @@ namespace OSF::Locomotion::Config
 			return preset == FeelPreset::kSnappy ? 0.10f : 0.28f;
 		}
 
-		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(const Matching::ClipEntry& clip) const noexcept
+		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(
+			const Matching::ClipEntry& clip, const Matching::StopFacing& brake) const noexcept
 		{
 			auto cfg = offsetRoot;
 			if (preset == FeelPreset::kResponsive) {
@@ -80,7 +81,11 @@ namespace OSF::Locomotion::Config
 				// stance foot. Keep the offset through the braking crossfade.
 				if (clip.isTurn && !clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk) {
 					cfg.maxOffsetTurnRad = 1.75f;
-					cfg.accumulateHalfLifeSec = 0.48f;
+					cfg.accumulateHalfLifeSec = 0.42f;
+				}
+				if (clip.isStop && brake.fromWalkCut && brake.style == Matching::StopStyle::kForward) {
+					cfg.idleHalfLifeSec = 0.17f;
+					cfg.maxOffsetNormalRad = 1.45f;
 				}
 				if (clip.gait == Matching::ClipGait::kWalk && (clip.stopStyle == Matching::StopStyle::kLeft90 ||
 				    clip.stopStyle == Matching::StopStyle::kRight90)) {

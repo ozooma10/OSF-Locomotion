@@ -2319,7 +2319,7 @@ namespace OSF::Locomotion::Animation
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				const float curveLagFrac = a_feelCfg.CurveLag(!isIdleOrStopping && a_out.hasMoveInput, a_query.actualSpeedXY);
-				auto offRootCfg = a_feelCfg.RootRotation(activeClip);
+				auto offRootCfg = a_feelCfg.RootRotation(activeClip, stopRotation.plan);
 				if (a_lowerBodyOnly) {
 					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope
 					// relative to Starfield's live lowered-weapon chest (prevents torso shear on 180° pivots).

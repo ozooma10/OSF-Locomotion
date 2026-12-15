@@ -4096,7 +4096,7 @@ namespace
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
-				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag,
+				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan), isIdleOrStop, curveLag,
 				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active());
 
 			// Include the per-slot steering correction before measuring the
@@ -4947,6 +4947,21 @@ namespace
 				}
 				Check(peak < 60.0f * dt * dt && side * WrapPi(facing.back().visual) > 1.35f,
 					"Walking cut avoids the early yaw spike and still completes the turn");
+
+				// Release at 417 ms. The lead foot is still stepping around the
+				// corner. Starting a second turn adds about 150 ms on the right.
+				const int release = start + static_cast<int>(std::round(25.0f * hz / 60.0f));
+				for (int i = release; i <= start + hz; ++i) rows[i].mx = 0.0f;
+				facing.clear();
+				if (ReplayMovement(db, lib, rows, true, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Interrupted walking cut returned an incomplete pose trace");
+					continue;
+				}
+				const auto progress = [&](float time) {
+					return side * WrapPi(facing[start + static_cast<int>(std::round(time * hz))].visual) * kRadToDeg;
+				};
+				Check(progress(0.6f) < 76.0f && progress(0.87f) >= 81.0f && progress(1.0f) <= 92.0f,
+					"Walking brake finishes a quarter turn without rushing or planting twice");
 			}
 		}
 	}
