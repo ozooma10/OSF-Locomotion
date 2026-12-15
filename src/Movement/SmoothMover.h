@@ -660,6 +660,7 @@ namespace OSF::Locomotion::Movement
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
 			const bool isCircling = (_circlingTimeSec >= 0.26f);
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
+			constexpr float settledAngle = 0.005f;
 			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
 			if (!_inReversalPivot) {
 				const bool wrappingOpposite =
@@ -669,12 +670,16 @@ namespace OSF::Locomotion::Movement
 				const float minRevSpeed = ((a_crouchMode || a_walkMode) ? 1.25f : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
 				// A fresh about-face from straight travel must not inherit a turn
 				// from several strides ago. Keep real angular momentum, otherwise
-				// take the shorter arc. Treat numerical noise at +/-pi as -pi.
+				// take the shorter arc. Inside the same tolerance used for
+				// arrival, resolve the tie in camera space. Use the dominant
+				// axis so stick noise near straight travel cannot swap sides.
 				if (freshReverse && velDot < -0.9f && std::abs(headingErr) >= kPi - 0.12f) {
 					if (std::abs(_prevYawVel) > 0.25f)
 						_turnSign = std::copysign(1.0f, _prevYawVel);
+					else if (std::abs(headingErr) < kPi - settledAngle)
+						_turnSign = std::copysign(1.0f, headingErr);
 					else
-						_turnSign = headingErr > 0.0f && headingErr < kPi - 0.0002f ? 1.0f : -1.0f;
+						_turnSign = std::copysign(1.0f, std::abs(a_moveX) > std::abs(a_moveY) ? a_moveX : a_moveY);
 				}
 				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					_inReversalPivot = true;
@@ -948,7 +953,7 @@ namespace OSF::Locomotion::Movement
 				std::isfinite(a_rm.yawRateCw) &&
 				rmYawMatchesAim;
 			float rawYawVel = 0.0f;
-			if (absAimErr < 0.005f) {
+			if (absAimErr < settledAngle) {
 				rawYawVel = 0.0f;
 			} else if (useRmYaw) {
 				// Follow clip's exact TurnPhaseMatcher-scaled rootYawRate (up to 9.5 rad/s = 544 deg/s for

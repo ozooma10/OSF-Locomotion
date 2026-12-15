@@ -978,18 +978,32 @@ namespace
 					const float heading = Wrap2Pi(yaw + (toward > 0 ? kPi : 0.0f));
 					for (int i = 0; i < 240; ++i)
 						(void)mover.Step(0, -toward, false, walk, yaw, heading, dt, profile.mover);
-					for (float offset : { -0.04f, 0.0f, 0.04f }) {
+					for (float offset : { -0.04f, -0.002f, 0.0f, 0.002f, 0.04f }) {
 						auto state = mover.CapturePredictionState();
-						const float side = offset < 0 ? 1.0f : -1.0f;
+						const float side = std::abs(offset) < 0.005f ? toward : (offset < 0 ? 1.0f : -1.0f);
 						state.turnSign = -side;  // Stale turn from an earlier maneuver.
 						SmoothMover rollout;
 						rollout.RestorePredictionState(mover.VelX(), mover.VelY(), state);
 						const auto out = rollout.Step(0, toward, false, walk, Wrap2Pi(yaw + offset),
 							heading, dt, profile.trajectory.ToMoverConfig());
 						Check(out.activeTurnSign == side && out.yawVelRadS * side > 0,
-							"Fresh reversal takes the shorter arc with a consistent tie at 180 degrees");
+							"Fresh reversal follows the shorter arc or uses the requested direction within the arrival tolerance");
 					}
 				}
+			}
+			for (float x : { -1.0f, 1.0f }) {
+				SmoothMover mover;
+				const float heading = Wrap2Pi(-x * kPi / 2);
+				for (int i = 0; i < 240; ++i)
+					(void)mover.Step(-x, 0, false, walk, 0, heading, dt, profile.mover);
+				auto state = mover.CapturePredictionState();
+				const auto straight = mover.Step(x, 0, false, walk, 0, heading, dt, profile.mover);
+				Check(straight.activeTurnSign == x, "Side-to-side reversal respects the new stick direction");
+				state.prevYawVel = state.smoothedYawVel = -x;
+				SmoothMover turning;
+				turning.RestorePredictionState(-x * (walk ? profile.mover.walkSpeedMps : profile.mover.jogSpeedMps), 0, state);
+				const auto moving = turning.Step(x, 0, false, walk, 0, heading, dt, profile.mover);
+				Check(moving.activeTurnSign == -x, "Ongoing rotation takes precedence over an exact reversal tie");
 			}
 		}
 	}
