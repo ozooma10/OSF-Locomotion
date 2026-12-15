@@ -52,7 +52,7 @@ Both development and release builds load optional compiled animation packs. See 
 
 [ResolvedBank](../src/Animation/ResolvedBank.h) binds the database and Ozz library once, before configuring the matcher, airborne controller, stance transitions and idle breaks. Each binding records its slot, provider and index within that provider. The base path moves the original arrays and search index intact. Unrecognized legacy clips remain playable. Only unambiguous slots can be targeted.
 
-[AnimPacks](../src/Animation/AnimPacks.cpp) reads `Packs/*.ozzpack` once after the base banks load. It validates the entire file before accepting any of its slots. The loader checks the header, checksum, record bounds, finite motion features, loop flags, skeleton names and parents, track counts and durations. Add-ons use a separate OSFA header, a slot table, MMDB v3 frame rows and one Ozz archive. OSFA v2 inserts a 280-byte condition record after the 96-byte header. The checksum covers the conditions. OSFA v1 files keep their original layout and remain unconditional. Install only trusted packages. The checksum detects accidental corruption.
+[AnimPacks](../src/Animation/AnimPacks.cpp) reads `Packs/*.ozzpack` once after the base banks load. It validates the entire file before accepting any of its slots. The loader checks the header, checksum, record bounds, finite motion features, loop flags, skeleton names and parents, track counts and durations. Add-ons use a separate OSFA header, a slot table, MMDB v3 frame rows and one Ozz archive. OSFA v2 inserts a 280-byte condition record after the 96-byte header. OSFA v3 stores a set count followed by each set header and its indices into the shared clip table. The checksum covers the conditions and indices. OSFA v1 files keep their original layout and remain unconditional. Install only trusted packages. The checksum detects accidental corruption.
 
 The resolver builds the winning tables at startup. Each distinct set of winning clips gets one search index per bank, shared across all matching states. Conditional tables have a combined budget of one million additional frames. A combination that exceeds the budget logs a warning and uses the unconditional table for that bank and player sex. Banks share unchanged Ozz tracks. A replacement inherits the slot's [movement role](../src/Matching/MotionDatabase.h) and supplies its own pose, sample rate, features and entry window. Each bank retains the original indices for jumps, idle breaks, stance changes and telemetry. Its frame indices, contact-derived timings and search data are rebuilt together.
 
@@ -91,7 +91,7 @@ The [example manifest](../tools/pack/examples/female-walk.json) uses this format
 
 ### Conditional animation packs
 
-Use manifest version 2 and a nonempty `when` object for a conditional pack. All conditions and the optional `sex` must match together. Omitted fields impose no restriction. One condition set applies to every override in the file. Use separate files with different IDs for different conditions. Version 1 remains the format for unconditional packs.
+Use manifest version 2 for one conditional set or [version 3 for multiple sets](#multiple-sets-in-one-pack). In version 2, one nonempty `when` object applies to every override. All conditions and the optional `sex` must match together. Omitted conditions impose no restriction. Version 1 remains the format for a single unconditional set.
 
 The [low-gravity example](../tools/pack/examples/low-g-suit.json) swaps the forward walk while a suit is visible in low gravity and the player has their weapon holstered. It uses an existing neutral walk so you can build it with the same source database as the female example.
 
@@ -104,7 +104,7 @@ The [low-gravity example](../tools/pack/examples/low-g-suit.json) swaps the forw
 | `spacesuit` | Boolean | The existing visible suit probe, including the game's hide-suit setting. The probe checks periodically and when the player model changes. |
 | `lowGravity` | Boolean | True above 0.02 G and below 0.8 G. False at 0.8 G or higher. Missing gravity and zero-G match neither value. |
 | `weaponDrawn` | Boolean | The driver's existing drawn state, including lowered and draw or holster transitions while the native weapon state is nonzero. |
-| `weaponType` | `"pistol"`, `"rifle"`, `"shotgun"`, `"heavy"` or `"melee"` | [Category](#weapon-types) of the equipped primary base record. Use either this field or `equippedWeapon` in a file. |
+| `weaponType` | `"pistol"`, `"rifle"`, `"shotgun"`, `"heavy"` or `"melee"` | [Category](#weapon-types) of the equipped primary base record. Use either this field or `equippedWeapon` per set. |
 | `equippedWeapon` | `"any"`, `"none"` or `"Plugin.esm:localHex"` | Primary equipped base record, independent of draw state. Unknown equipment matches none of these choices. |
 
 For example, a pack with the following manifest targets a particular primary item while drawn. The example plugin and local ID are illustrative.
@@ -124,11 +124,53 @@ For example, a pack with the following manifest targets a particular primary ite
 }
 ```
 
-Supply the plugin filename and one to six hexadecimal digits of the local record ID. The loader resolves full, medium and light plugin indices at startup. An absent plugin or out-of-range local ID skips that pack. The condition compares the primary base record across instances. For a holstered override, select an appropriate holstered slot and set `weaponDrawn` to `false`. Conditions select clips within the active bank. A drawn state alone does not force the strafe bank.
+Supply the plugin filename and one to six hexadecimal digits of the local record ID. The loader resolves full, medium and light plugin indices at startup. An absent plugin or out-of-range local ID skips the affected set. The condition compares the primary base record across instances. For a holstered override, select an appropriate holstered slot and set `weaponDrawn` to `false`. Conditions select clips within the active bank. A drawn state alone does not force the strafe bank.
 
-For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then a weapon type, then the alphabetically first ID. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
+For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then a weapon type, then the alphabetically first ID. If sets in the same pack still tie, the first listed set wins. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
 
 [Equipment sampling](../src/Animation/PackEquipment.cpp) runs only when a loaded rule needs it. The driver requests a game-thread read at most ten times per second. The form ID and category return to the driver in a single sample. A world reset retires outstanding reads, and an unanswered request expires after 0.5 seconds. On Steam 1.16.244 the optional primary getter uses Address Library ID 116695, verified against the installed image and the OSF RE modules `engine.animation_graphs` and `gameplay.remote_player_puppets`. If the capability is unavailable other conditions still work.
+
+### Multiple sets in one pack
+
+A version 3 manifest combines up to 128 sets under one pack ID. The [weapon sets example](../tools/pack/examples/weapon-sets.json) gives all players a shared forward run in the strafe bank. Three sets replace the same walk slot for different categories. The slope clips make the demo walks distinct using existing assets. Substitute your own baked clips for release.
+
+```json
+{
+  "version": 3,
+  "id": "demo_weapon_sets",
+  "priority": 10,
+  "sets": [
+    {
+      "overrides": { "combat.run.forward": "M_Relaxed_Run_Loop_F" }
+    },
+    {
+      "when": { "weaponType": "pistol" },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Loop_F" }
+    },
+    {
+      "when": { "weaponType": "rifle" },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_up_Loop_F" }
+    },
+    {
+      "when": { "weaponType": "melee" },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" }
+    }
+  ]
+}
+```
+
+Build from the repository root with all source clips in one motion database.
+
+```powershell
+xmake build osf-locomotion-pack
+& .\build\windows\x64\releasedbg\osf-locomotion-pack.exe --addon tools/pack/examples/weapon-sets.json assets/gasp_holstered/holstered.mmdb build/demo_weapon_sets.ozzpack
+```
+
+- Ship the single output file in `SFSE/Plugins/OSF/Locomotion/Packs/`. Existing v1 and v2 files remain compatible. Older loaders skip v3 files.
+- Put `overrides` and optional `when` inside each set. Omit `when` for a shared set. Each set inherits the pack's `sex` and `priority` unless it supplies its own values. A set priority replaces the default.
+- All matching sets compete per slot under the same rules as separate packs. A more specific walk can use the shared run. Assign higher priority to a set that should win an overlap regardless of order.
+- Repeat a slot across sets as needed. Each slot can appear only once inside a set. Identical slot and clip pairs share one compiled record. The compiler accepts up to 4,096 distinct pairs and a 1 MiB manifest.
+- An invalid set prevents publishing the whole file. A missing optional plugin at runtime only disables the sets referencing it. Duplicate pack IDs across files disable both files, including all their sets.
 
 ### Weapon types
 
@@ -152,7 +194,7 @@ Use `when.weaponType` to cover a category with a single pack. The [pistol exampl
 & $tool --addon tools/pack/examples/pistol-walk.json assets/gasp_holstered/holstered.mmdb build/demo_pistol_walk.ozzpack
 ```
 
-The category follows the primary item even while holstered. Omit `weaponDrawn` to match either state. You can combine the category with `sex`, `spacesuit`, `lowGravity` and `weaponDrawn`. Give each category its own pack ID. For an individual exception, put `equippedWeapon` in a separate pack and give it higher priority. Only its specified slots change. The remaining slots still inherit the applicable category animations.
+The category follows the primary item even while holstered. Omit `weaponDrawn` to match either state. You can combine the category with `sex`, `spacesuit`, `lowGravity` and `weaponDrawn`. To combine categories, put each in a separate set in a version 3 manifest. For an individual exception, put `equippedWeapon` in its own set and give it higher priority. Only its specified slots change. The remaining slots still inherit the applicable category animations.
 
 | Value | Direct Starfield.esm keywords on the base record |
 | --- | --- |

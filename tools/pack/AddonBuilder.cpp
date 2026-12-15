@@ -25,42 +25,59 @@ namespace OSF::Locomotion::Animation
 			std::memcpy(dst, text.c_str(), text.size() + 1);
 		}
 
-		Json Manifest(const std::filesystem::path& path, AddonHeader& header, AddonConditions& when)
+		Json Manifest(const std::filesystem::path& path, AddonHeader& header)
 		{
 			MappedReadOnlyFile file;
-			Require(file.Open(path, 1, 128 * 1024), "cannot open manifest or manifest exceeds 128 KiB");
+			Require(file.Open(path, 1, 1024 * 1024), "cannot open manifest or manifest exceeds 1 MiB");
 			const auto* start = reinterpret_cast<const char*>(file.Data());
-			std::set<std::pair<int, std::string>> keys;
+			std::vector<std::set<std::string>> keys;
 			const auto doc = Json::parse(start, start + file.Size(), [&](int depth, Json::parse_event_t event, Json& value) {
-				Require(depth <= 2, "unexpected nested manifest value");
+				Require(depth <= 4, "unexpected nested manifest value");
+				// Sibling sets can repeat keys. Reject duplicates within each object.
+				if (event == Json::parse_event_t::object_start) keys.emplace_back();
+				if (event == Json::parse_event_t::object_end) keys.pop_back();
 				if (event == Json::parse_event_t::key)
-					Require(keys.emplace(depth, value.get<std::string>()).second, "duplicate manifest key");
+					Require(keys.back().insert(value.get<std::string>()).second, "duplicate manifest key");
 				return true;
 			});
-			Require(doc.is_object() && doc.at("version").is_number_integer() && (doc.at("version") == 1 || doc.at("version") == 2),
-				"expected manifest version 1 or 2");
+			Require(doc.is_object() && doc.at("version").is_number_integer() && (doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3),
+				"expected manifest version 1, 2 or 3");
 			header.version = doc.at("version").get<std::uint32_t>();
 			for (const auto& [key, value] : doc.items()) {
-				Require(key == "id" || key == "version" || key == "sex" || key == "priority" || key == "overrides" ||
+				Require(key == "id" || key == "version" || key == "sex" || key == "priority" ||
+					(header.version == 3 ? key == "sets" : key == "overrides") ||
 					(header.version == 2 && key == "when"),
 					"unknown manifest field " + key);
 			}
 			CopyText(header.id, doc.at("id").get<std::string>());
-			const auto sex = doc.value("sex", std::string("universal"));
-			if (sex == "male") header.audience = Audience::Male;
-			else if (sex == "female") header.audience = Audience::Female;
-			else Require(sex == "universal", "sex must be male, female or universal");
-			if (doc.contains("priority")) {
-				const auto& priority = doc.at("priority");
-				Require(priority.is_number_integer() && priority >= INT32_MIN && priority <= INT32_MAX, "invalid priority");
-				header.priority = priority.get<std::int32_t>();
+			Require(header.version != 2 || doc.contains("when"), "version 2 requires when");
+			return doc;
+		}
+
+		void Defaults(const Json& doc, Audience& audience, std::int32_t& priority)
+		{
+			if (doc.contains("sex")) {
+				const auto sex = doc.at("sex").get<std::string>();
+				if (sex == "male") audience = Audience::Male;
+				else if (sex == "female") audience = Audience::Female;
+				else if (sex == "universal") audience = Audience::Universal;
+				else Require(false, "sex must be male, female or universal");
 			}
-			if (header.version == 2) {
+			if (doc.contains("priority")) {
+				const auto& value = doc.at("priority");
+				Require(value.is_number_integer() && value >= INT32_MIN && value <= INT32_MAX, "invalid priority");
+				priority = value.get<std::int32_t>();
+			}
+		}
+
+		const Json& Overrides(const Json& doc, AddonConditions& when)
+		{
+			if (doc.contains("when")) {
 				const auto& conditions = doc.at("when");
-				Require(conditions.is_object() && !conditions.empty(), "version 2 requires a nonempty when object");
+				Require(conditions.is_object() && !conditions.empty(), "expected a nonempty when object");
 				for (const auto& [key, value] : conditions.items()) {
 					if (key == "equippedWeapon" || key == "weaponType") {
-						Require(!when.equippedWeapon[0], "use either weaponType or equippedWeapon per pack");
+						Require(!when.equippedWeapon[0], "use either weaponType or equippedWeapon per set");
 						const auto selector = value.get<std::string>();
 						if (key == "weaponType") {
 							Require(std::find(kWeaponTypes.begin() + 1, kWeaponTypes.end(), selector) != kWeaponTypes.end(),
@@ -94,8 +111,48 @@ namespace OSF::Locomotion::Animation
 			Math::ToLower(output.filename().string()) != "locomotion.ozzpack",
 			"choose a separate <pack-id>.ozzpack output");
 		AddonHeader header;
-		AddonConditions when;
-		const auto overrides = Manifest(manifest, header, when);
+		const auto doc = Manifest(manifest, header);
+		Defaults(doc, header.audience, header.priority);
+		using SlotClip = std::pair<std::string, std::string>;
+		std::vector<SlotClip> clips;
+		std::map<SlotClip, std::uint32_t> indices;
+		std::vector<AnimSet> sets;
+		auto addSet = [&](const Json& entry) {
+			auto& set = sets.emplace_back();
+			set.rule.audience = header.audience;
+			set.rule.priority = header.priority;
+			if (header.version == 3) {
+				Require(entry.is_object(), "expected an animation set object");
+				for (const auto& [key, value] : entry.items())
+					Require(key == "sex" || key == "priority" || key == "when" || key == "overrides",
+						"unknown set field " + key);
+				Defaults(entry, set.rule.audience, set.rule.priority);
+			}
+			for (const auto& [slot, value] : Overrides(entry, set.rule.when).items()) {
+				const SlotClip key{ slot, value.get<std::string>() };
+				const auto [it, added] = indices.emplace(key, static_cast<std::uint32_t>(clips.size()));
+				if (added) {
+					Require(clips.size() < kMaxAddonClips, "too many distinct slot/clip pairs");
+					clips.push_back(key);
+				}
+				set.indices.push_back(it->second);
+			}
+			set.rule.count = static_cast<std::uint32_t>(set.indices.size());
+		};
+		if (header.version < 3) {
+			addSet(doc);
+		} else {
+			const auto& entries = doc.at("sets");
+			Require(entries.is_array() && !entries.empty() && entries.size() <= kMaxAddonSets,
+				"expected 1 to 128 animation sets");
+			for (const auto& entry : entries) {
+				try {
+					addSet(entry);
+				} catch (const std::exception& ex) {
+					throw std::runtime_error("set " + std::to_string(sets.size()) + ": " + ex.what());
+				}
+			}
+		}
 		Matching::MotionDatabase db;
 		if (!db.LoadFromFile(database, error)) return false;
 		std::map<std::string, const Matching::ClipEntry*> byName;
@@ -104,8 +161,7 @@ namespace OSF::Locomotion::Animation
 		std::vector<std::string> paths;
 		std::vector<AddonClip> records;
 		std::vector<Matching::MmdbFrame> frames;
-		for (const auto& [slot, value] : overrides.items()) {
-			const auto name = value.get<std::string>();
+		for (const auto& [slot, name] : clips) {
 			Require(byName.contains(name), "missing MMDB clip " + name);
 			const auto& clip = *byName.at(name);
 			const auto catalog = BaseCatalog(slot.starts_with("combat.") ? BankKind::Combat : BankKind::Holstered);
@@ -137,7 +193,15 @@ namespace OSF::Locomotion::Animation
 			const auto part = std::as_bytes(std::span(data));
 			bytes.insert(bytes.end(), part.begin(), part.end());
 		};
-		if (header.version == 2) append(std::span{ &when, 1 });
+		if (header.version == 2) append(std::span{ &sets.front().rule.when, 1 });
+		if (header.version == 3) {
+			const auto count = static_cast<std::uint32_t>(sets.size());
+			append(std::span{ &count, 1 });
+			for (const auto& set : sets) {
+				append(std::span{ &set.rule, 1 });
+				append(set.indices);
+			}
+		}
 		append(records);
 		append(frames);
 		Require(AppendClipArchive(bytes, library), "failed to serialize add-on");

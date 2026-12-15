@@ -268,6 +268,92 @@ namespace
 		std::cout << "Conditional packs: suit, gravity, draw, equipment, mixed versions, fallback and reset matched\n";
 	}
 
+	void CheckMultipleSets(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		Require(fs::create_directory(dir), "multi-set folder unavailable");
+		const auto example = dir / "weapons.ozzpack";
+		const auto manifest = dir / "manifest.json";
+		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
+		std::string error;
+		Require(BuildAddon("tools/pack/examples/weapon-sets.json", input, example, error), error);
+		AnimPacks packs;
+		auto report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 1 && report.loaded.front() == "demo_weapon_sets" &&
+			report.warnings.empty() && packs.NeedsWeaponType(), "pack reported per set or not loaded");
+		const auto walk = combat.FindSlot("combat.walk.forward").value();
+		const auto run = combat.FindSlot("combat.run.forward").value();
+		PackState state{ Audience::Male, false, true, false, 123 };
+		const auto fallback = packs.Select(state);
+		Require(!fallback.holstered && fallback.combat && fallback.combat->Bindings()[walk].provider == "base" &&
+			fallback.combat->Bindings()[run].provider == "demo_weapon_sets", "shared set failed");
+		auto select = [&](WeaponType type, std::string_view expected) {
+			state.weaponType = type;
+			const auto* result = packs.Select(state).combat;
+			Require(result && result->Database().clips[walk].name == expected &&
+				result->Bindings()[walk].provider == "demo_weapon_sets" &&
+				result->Clips().animations[run] == fallback.combat->Clips().animations[run],
+				"wrong set, stale clip index or missing shared run");
+			return result;
+		};
+		const auto* pistol = select(WeaponType::Pistol, "M_Relaxed_Walk_Loop_F");
+		const auto* rifle = select(WeaponType::Rifle, "M_Relaxed_Walk_Slope_up_Loop_F");
+		const auto* melee = select(WeaponType::Melee, "M_Relaxed_Walk_Slope_down_Loop_F");
+		Require(pistol->Clips().animations[walk] != rifle->Clips().animations[walk] &&
+			melee->Clips().animations[walk] != rifle->Clips().animations[walk] &&
+			select(WeaponType::Pistol, "M_Relaxed_Walk_Loop_F") == pistol, "set poses aliased or rebuilt");
+
+		auto build = [&](const fs::path& path, const std::string& json, bool expected = true) {
+			std::ofstream(manifest) << json;
+			error.clear();
+			const auto ok = BuildAddon(manifest, input, path, error);
+			Require(ok == expected && (ok || !error.empty()), "unexpected multi-set compiler result: " + error);
+		};
+		for (const char* bad : {
+			R"({"version":3,"id":"bad","sets":[]})",
+			R"({"version":3,"id":"bad","sets":[{"overrides":{}}]})",
+			R"({"version":3,"id":"bad","sets":[{"overrides":{"walk.forward":"a","walk.forward":"M_Relaxed_Walk_Loop_F"}}]})",
+			R"({"version":3,"id":"bad","sets":[{"overrides":{"run.forward":"M_Relaxed_Run_Loop_F"}},
+				{"when":{"weaponType":"bogus"},"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})",
+			R"({"version":3,"id":"bad","sets":[{"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"typo":1}]})" })
+			build(example, bad, false);
+
+		const auto mixed = dir / "mixed.ozzpack";
+		build(mixed, R"({"version":3,"id":"layers","priority":20,"sex":"female","sets":[
+			{"when":{"spacesuit":true},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Slope_down_Loop_F"}},
+			{"when":{"weaponDrawn":true},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}},
+			{"when":{"weaponType":"rifle","spacesuit":true},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}},
+			{"sex":"male","priority":5,"when":{"weaponType":"pistol"},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}},
+			{"sex":"universal","when":{"equippedWeapon":"Absent.esm:ab"},"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}
+		]})");
+		AnimPack decoded;
+		Require(decoded.Load(mixed, error) && decoded.sets.size() == 5 && decoded.slots.size() == 3 &&
+			decoded.sets[1].indices == decoded.sets[2].indices, "repeated slot/clip was not shared");
+		report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 2 && report.warnings.size() == 1 && packs.HasSexOverrides() &&
+			!packs.Select(state).holstered && packs.Select(state).combat->Bindings()[walk].provider == "demo_weapon_sets",
+			"unavailable plugin, per-set priority or sex inheritance failed");
+		state.player = Audience::Female;
+		state.spacesuit = true;
+		const auto* first = packs.Select(state).combat;
+		Require(first->Bindings()[walk].provider == "layers" &&
+			first->Database().clips[walk].name == "M_Relaxed_Walk_Slope_down_Loop_F" &&
+			first->Bindings()[run].provider == "demo_weapon_sets", "manifest order or cross-pack fallback failed");
+		state.weaponType = WeaponType::Rifle;
+		Require(packs.Select(state).combat->Database().clips[walk].name == "M_Relaxed_Walk_Loop_F",
+			"more specific set did not win");
+
+		const auto broken = dir / "invalid.ozzpack";
+		Malformed(example, broken, sizeof(AddonHeader), kMaxAddonSets + 1);
+		Require(!decoded.Load(broken, error), "invalid set count accepted");
+		Malformed(example, broken, sizeof(AddonHeader) + sizeof(std::uint32_t) + sizeof(AddonSetHeader), UINT32_MAX);
+		Require(!decoded.Load(broken, error), "invalid clip reference accepted");
+		fs::copy_file(example, dir / "duplicate.ozzpack");
+		report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 1 && report.loaded.front() == "layers" && report.warnings.size() == 3 &&
+			packs.Select(state).combat->Bindings()[run].provider == "base", "duplicate pack leaked one of its sets");
+		std::cout << "Multi-set packs: weapon sets, shared clips, ordering, partial fallback and invalid files matched\n";
+	}
+
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
 	{
 		dir += ".addons";
@@ -290,6 +376,7 @@ namespace
 			~Cleanup() { std::error_code ec; fs::remove_all(folder, ec); }
 		} cleanup{ dir };
 		CheckConditions(base, combat, dir / "conditional");
+		CheckMultipleSets(base, combat, dir / "multi");
 		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
 		const auto manifest = dir / "manifest.json";
 		std::string error;

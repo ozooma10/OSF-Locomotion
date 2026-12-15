@@ -73,16 +73,33 @@ namespace OSF::Locomotion::Animation
 	};
 	static_assert(sizeof(AddonClip) == 148);
 
-	struct AnimPack
+	// OSFA v3 adds a set count and one header followed by count uint32
+	// clip indices per set. All sets reference the same slot/clip table.
+	inline constexpr std::uint32_t kMaxAddonSets = 128;
+	inline constexpr std::uint32_t kMaxAddonClips = 4096;  // ReadClipArchive limit
+	struct AddonSetHeader
 	{
-		std::string id;
 		Audience audience{};
 		std::int32_t priority = 0;
 		AddonConditions when{};
+		std::uint32_t count = 0;
+	};
+	static_assert(sizeof(AddonSetHeader) == 292);
+
+	struct AnimSet
+	{
+		AddonSetHeader rule;
+		std::vector<std::uint32_t> indices;
 		WeaponType weaponType{};
 		std::uint32_t weaponID = kUnknownWeapon;
 		std::uint32_t localID = 0;
 		std::string plugin;
+	};
+
+	struct AnimPack
+	{
+		std::string id;
+		std::vector<AnimSet> sets;
 		std::vector<std::string> slots;
 		Matching::MotionDatabase source;
 		ClipLibrary animations;

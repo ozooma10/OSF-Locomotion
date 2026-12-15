@@ -25,9 +25,9 @@ Install compiled animation add-ons as separate mods. Put each add-on directly in
 
 Packs can target male players, female players or everyone. The game's player sex selects the applicable packs. A walk replacement leaves the run, starts, stops and turns alone unless the pack replaces those too. With no add-ons, both sexes use the same built-in animations.
 
-[Conditional packs](docs/PLAN.md#conditional-animation-packs) can switch while you play based on the visible spacesuit, local gravity, whether a weapon is drawn, and the equipped primary item or its [weapon type](docs/PLAN.md#weapon-types). One pack can cover all pistols, rifles, shotguns, heavy weapons or melee weapons that carry the corresponding game keywords. A hidden suit counts as ordinary clothing. Low gravity means more than 0.02 G and less than 0.8 G. Zero-G movement remains under the game's control.
+[Conditional packs](docs/PLAN.md#conditional-animation-packs) can switch while you play based on the visible spacesuit, local gravity, whether a weapon is drawn, and the equipped primary item or its [weapon type](docs/PLAN.md#weapon-types). A [single pack](docs/PLAN.md#multiple-sets-in-one-pack) can supply different animations for pistols, rifles, shotguns, heavy weapons and melee weapons, including modded items with the corresponding keywords. A hidden suit counts as ordinary clothing. Low gravity means more than 0.02 G and less than 0.8 G. Zero-G movement remains under the game's control.
 
-Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then a weapon type, then the alphabetically first pack ID. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
+Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then a weapon type, then the alphabetically first pack ID. Within one pack the first listed set wins any remaining tie. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
 
 ## Settings
 

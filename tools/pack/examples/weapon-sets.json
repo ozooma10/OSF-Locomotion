@@ -1,0 +1,22 @@
+{
+  "version": 3,
+  "id": "demo_weapon_sets",
+  "priority": 10,
+  "sets": [
+    {
+      "overrides": { "combat.run.forward": "M_Relaxed_Run_Loop_F" }
+    },
+    {
+      "when": { "weaponType": "pistol" },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Loop_F" }
+    },
+    {
+      "when": { "weaponType": "rifle" },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_up_Loop_F" }
+    },
+    {
+      "when": { "weaponType": "melee" },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" }
+    }
+  ]
+}

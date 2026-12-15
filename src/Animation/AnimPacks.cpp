@@ -4,6 +4,7 @@
 #include <bit>
 #include <charconv>
 #include <map>
+#include <numeric>
 #include <set>
 
 namespace OSF::Locomotion::Animation
@@ -35,10 +36,10 @@ namespace OSF::Locomotion::Animation
 				(c.weaponDrawn != ConditionTest::Ignore) + (c.equippedWeapon[0] != 0);
 		}
 
-		bool DecodeConditions(AnimPack& pack)
+		bool DecodeConditions(AnimSet& set)
 		{
-			const auto& c = pack.when;
-			if (!Specificity(c) || c.spacesuit > ConditionTest::Yes || c.weaponDrawn > ConditionTest::Yes ||
+			const auto& c = set.rule.when;
+			if (c.spacesuit > ConditionTest::Yes || c.weaponDrawn > ConditionTest::Yes ||
 				c.lowGravity > ConditionTest::Yes || c.equippedWeapon[sizeof(c.equippedWeapon) - 1]) return false;
 			const std::string_view key(c.equippedWeapon);
 			if (key.empty() || key == "any" || key == "none") return true;
@@ -46,7 +47,7 @@ namespace OSF::Locomotion::Animation
 			if (key.starts_with("type:")) {
 				for (std::size_t i = 1; i < kWeaponTypes.size(); ++i) {
 					if (key.substr(5) == kWeaponTypes[i]) {
-						pack.weaponType = static_cast<WeaponType>(i);
+						set.weaponType = static_cast<WeaponType>(i);
 						return true;
 					}
 				}
@@ -56,27 +57,67 @@ namespace OSF::Locomotion::Animation
 			if (colon == key.npos || colon == 0 || colon > 259 || key.size() - colon > 7) return false;
 			const auto file = key.substr(0, colon);
 			if (file.find_first_of("/\\") != file.npos) return false;
-			pack.plugin = Math::ToLower(std::string(file));
-			if (!pack.plugin.ends_with(".esm") && !pack.plugin.ends_with(".esp") && !pack.plugin.ends_with(".esl")) return false;
+			set.plugin = Math::ToLower(std::string(file));
+			if (!set.plugin.ends_with(".esm") && !set.plugin.ends_with(".esp") && !set.plugin.ends_with(".esl")) return false;
 			const auto end = key.data() + key.size();
-			const auto parsed = std::from_chars(key.data() + colon + 1, end, pack.localID, 16);
-			return parsed.ec == std::errc{} && parsed.ptr == end && pack.localID != 0;
+			const auto parsed = std::from_chars(key.data() + colon + 1, end, set.localID, 16);
+			return parsed.ec == std::errc{} && parsed.ptr == end && set.localID != 0;
 		}
 
-		bool Matches(const AnimPack& pack, const PackState& state)
+		bool Matches(const AnimSet& set, const PackState& state)
 		{
 			auto matches = [](ConditionTest test, std::optional<bool> value) {
 				return test == ConditionTest::Ignore || (value && *value == (test == ConditionTest::Yes));
 			};
-			const auto& c = pack.when;
+			const auto& c = set.rule.when;
 			if (!matches(c.spacesuit, state.spacesuit) || !matches(c.lowGravity, state.lowGravity) ||
 				!matches(c.weaponDrawn, state.weaponDrawn)) return false;
 			if (!c.equippedWeapon[0]) return true;
 			if (state.weapon == kUnknownWeapon) return false;
-			if (pack.weaponType != WeaponType::Unknown) return state.weapon != 0 && pack.weaponType == state.weaponType;
-			if (!pack.plugin.empty()) return state.weapon == pack.weaponID;
+			if (set.weaponType != WeaponType::Unknown) return state.weapon != 0 && set.weaponType == state.weaponType;
+			if (!set.plugin.empty()) return state.weapon == set.weaponID;
 			return (std::string_view(c.equippedWeapon) == "any") == (state.weapon != 0);
 		}
+
+		// Normalize v1 and v2 to one set. Only v3 stores an explicit index
+		// list, allowing different sets to target the same slot.
+		bool ReadSets(const AddonHeader& header, std::span<const std::byte>& data, std::vector<AnimSet>& sets)
+		{
+			auto read = [&](auto& value) {
+				if (data.size() < sizeof(value)) return false;
+				std::memcpy(&value, data.data(), sizeof(value));
+				data = data.subspan(sizeof(value));
+				return true;
+			};
+			if (header.version < 3) {
+				auto& set = sets.emplace_back();
+				set.rule = { header.audience, header.priority, {}, header.count };
+				set.indices.resize(header.count);
+				std::iota(set.indices.begin(), set.indices.end(), 0u);
+				return header.version == 1 ||
+					(read(set.rule.when) && Specificity(set.rule.when) && DecodeConditions(set));
+			}
+
+			std::uint32_t count = 0;
+			if (!read(count) || !count || count > kMaxAddonSets) return false;
+			sets.resize(count);
+			for (auto& set : sets) {
+				auto& rule = set.rule;
+				if (!read(rule) || rule.audience > Audience::Female || !DecodeConditions(set) ||
+					!rule.count || rule.count > header.count ||
+					rule.count > std::size(kHolstered) + std::size(kCombat)) return false;
+				set.indices.resize(rule.count);
+				for (auto& index : set.indices)
+					if (!read(index) || index >= header.count) return false;
+			}
+			return true;
+		}
+
+		struct Candidate
+		{
+			const AnimPack* pack;
+			const AnimSet* set;
+		};
 
 		std::size_t Index(const PackState& state) noexcept
 		{
@@ -84,7 +125,7 @@ namespace OSF::Locomotion::Animation
 			return static_cast<unsigned>(state.player) * 12 + state.spacesuit * 6 + state.weaponDrawn * 3 + gravity;
 		}
 
-		// Keys use unique provider/slot pairs in precedence order. Different
+		// Cache by provider ID and file-wide record index. Different
 		// game states with identical winners share a single motion search index.
 		struct VariantBuilder
 		{
@@ -94,22 +135,24 @@ namespace OSF::Locomotion::Animation
 			std::size_t remaining = 1'000'000;
 
 			const ResolvedBank* Resolve(const ResolvedBank& base, BankKind kind, const PackState& state,
-				const std::vector<AnimPack>& packs, bool unconditional, const ResolvedBank* fallback)
+				const std::vector<Candidate>& candidates, bool unconditional, const ResolvedBank* fallback)
 			{
 				std::vector<ResolvedBank::Override> winners;
 				std::vector<std::pair<std::string_view, std::size_t>> key;
 				std::set<std::string_view> taken;
-				for (const auto& pack : packs) {
-					if (pack.audience != Audience::Universal && pack.audience != state.player) continue;
-					if (unconditional ? Specificity(pack.when) != 0 : !Matches(pack, state)) continue;
-					for (std::size_t i = 0; i < pack.slots.size(); ++i) {
-						const auto& slot = pack.slots[i];
+				for (const auto& [pack, set] : candidates) {
+					const auto& rule = set->rule;
+					if (rule.audience != Audience::Universal && rule.audience != state.player) continue;
+					if (unconditional ? Specificity(rule.when) != 0 : !Matches(*set, state)) continue;
+					for (auto i : set->indices) {
+						const auto& slot = pack->slots[i];
 						if (slot.starts_with("combat.") != (kind == BankKind::Combat) || !taken.insert(slot).second) continue;
-						winners.push_back(pack.Item(i));
-						key.emplace_back(pack.id, i);
+						winners.push_back(pack->Item(i));
+						key.emplace_back(pack->id, i);
 					}
 				}
 				if (winners.empty()) return nullptr;
+				std::sort(key.begin(), key.end());  // Same slots can win in a different order.
 				if (const auto it = cache.find(key); it != cache.end()) return it->second;
 				auto result = std::make_unique<ResolvedBank>();
 				std::string error;
@@ -134,8 +177,8 @@ namespace OSF::Locomotion::Animation
 		}
 		std::memcpy(&header, file.Data(), sizeof(header));
 		const auto* hashStart = file.Data() + sizeof(header.checksum);
-		if (std::memcmp(header.magic, "OSFA", 4) || (header.version != 1 && header.version != 2) || header.audience > Audience::Female ||
-		    !header.count || header.count > std::size(kHolstered) + std::size(kCombat) ||
+		if (std::memcmp(header.magic, "OSFA", 4) || header.version < 1 || header.version > 3 || header.audience > Audience::Female ||
+		    !header.count || header.count > (header.version == 3 ? kMaxAddonClips : std::size(kHolstered) + std::size(kCombat)) ||
 		    !header.frames || header.frames > 1'000'000 || header.id[63] || !ValidId(header.id) ||
 		    header.checksum != FastHash64(hashStart, file.Size() - sizeof(header.checksum))) {
 			error = "invalid OSFA header, ID, audience or checksum";
@@ -143,35 +186,29 @@ namespace OSF::Locomotion::Animation
 		}
 		const auto tableSize = header.count * sizeof(AddonClip);
 		const auto frameSize = header.frames * sizeof(Matching::MmdbFrame);
-		const auto recordsOffset = sizeof(header) + (header.version == 2 ? sizeof(AddonConditions) : 0);
-		const auto archiveOffset = recordsOffset + tableSize + frameSize;
-		if (archiveOffset >= file.Size()) {
+		AnimPack next;
+		next.id = header.id;
+		auto data = std::span{ file.Data(), file.Size() }.subspan(sizeof(header));
+		if (!ReadSets(header, data, next.sets)) {
+			error = "invalid animation set, condition or clip index";
+			return false;
+		}
+		const auto archiveOffset = tableSize + frameSize;
+		if (archiveOffset >= data.size()) {
 			error = "truncated add-on";
 			return false;
 		}
-		AnimPack next;
-		next.id = header.id;
-		next.audience = header.audience;
-		next.priority = header.priority;
-		std::set<std::string> seen;
 		std::uint32_t cursor = 0;
-		if (header.version == 2) {
-			std::memcpy(&next.when, file.Data() + sizeof(header), sizeof(next.when));
-			if (!DecodeConditions(next)) {
-				error = "invalid animation pack conditions or equippedWeapon key";
-				return false;
-			}
-		}
-		const auto* records = file.Data() + recordsOffset;
+		const auto* records = data.data();
 		for (std::size_t i = 0; i < header.count; ++i) {
 			AddonClip row;
 			std::memcpy(&row, records + i * sizeof(row), sizeof(row));
 			const auto* spec = row.slot[63] ? nullptr : Lookup(row.slot);
-			if (!spec || !seen.insert(row.slot).second || row.name[63] || !row.name[0] ||
+			if (!spec || row.name[63] || !row.name[0] ||
 			    row.loop != static_cast<unsigned>(spec->loop) || !std::isfinite(row.fps) || row.fps <= 0 ||
 			    row.frameCount < 2 || row.frameCount > 65536 || row.frameCount > header.frames - cursor ||
 			    ((row.entryStart || row.entryEnd) && (row.entryStart >= row.entryEnd || row.entryEnd > row.frameCount))) {
-				error = "unknown, duplicate or incompatible slot at record " + std::to_string(i);
+				error = "unknown or incompatible slot at record " + std::to_string(i);
 				return false;
 			}
 			next.slots.emplace_back(row.slot);
@@ -185,6 +222,21 @@ namespace OSF::Locomotion::Animation
 			clip.entryStartFrame = row.entryStart;
 			clip.entryEndFrame = row.entryEnd;
 			cursor += row.frameCount;
+		}
+		std::vector<bool> used(header.count);
+		for (const auto& set : next.sets) {
+			std::set<std::string_view> seen;
+			for (auto index : set.indices) {
+				if (!seen.insert(next.slots[index]).second) {
+					error = "duplicate slot within a set: " + next.slots[index];
+					return false;
+				}
+				used[index] = true;
+			}
+		}
+		if (std::find(used.begin(), used.end(), false) != used.end()) {
+			error = "unreferenced animation in pack";
+			return false;
 		}
 		if (cursor != header.frames) {
 			error = "add-on frame count mismatch";
@@ -200,7 +252,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 		}
-		if (!ReadClipArchive({ file.Data() + archiveOffset, file.Size() - archiveOffset }, header.count, next.animations)) {
+		if (!ReadClipArchive(data.subspan(archiveOffset), header.count, next.animations)) {
 			error = "invalid add-on Ozz data";
 			return false;
 		}
@@ -258,46 +310,55 @@ namespace OSF::Locomotion::Animation
 			if (count > 1) report.warnings.push_back("skipping duplicate pack ID " + id);
 		}
 		std::erase_if(packs, [&](const auto& pack) { return counts.at(pack.id) > 1; });
-		std::sort(packs.begin(), packs.end(), [](const AnimPack& a, const AnimPack& b) {
+		// Storage is stable from here through the last table build. An absent
+		// optional plugin disables only the sets referencing that plugin.
+		std::vector<Candidate> candidates;
+		std::set<std::uint32_t> weapons;
+		std::set<WeaponType> types;
+		for (auto& pack : packs) {
+			const auto before = candidates.size();
+			for (std::size_t i = 0; i < pack.sets.size(); ++i) {
+				auto& set = pack.sets[i];
+				const auto& when = set.rule.when;
+				if (!set.plugin.empty()) {
+					set.weaponID = resolve ? resolve(set.plugin, set.localID) : 0;
+					if (!set.weaponID || set.weaponID >= 0xff000000u) {
+						report.warnings.push_back(pack.id + " set " + std::to_string(i + 1) +
+							": unavailable equippedWeapon " + when.equippedWeapon);
+						continue;
+					}
+					weapons.insert(set.weaponID);
+				}
+				if (set.weaponType != WeaponType::Unknown) types.insert(set.weaponType);
+				if (when.equippedWeapon[0]) {
+					weapons.insert(0);
+					weapons.insert(kOtherWeapon);
+				}
+				if (Specificity(when)) weapons.insert(kUnknownWeapon);
+				candidates.push_back({ &pack, &set });
+			}
+			if (candidates.size() != before) report.loaded.push_back(pack.id);
+		}
+		// Preserve manifest order as the final tie-break within one pack.
+		std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& lhs, const Candidate& rhs) {
+			const auto& a = lhs.set->rule;
+			const auto& b = rhs.set->rule;
 			if (a.priority != b.priority) return a.priority > b.priority;
 			if ((a.audience == Audience::Universal) != (b.audience == Audience::Universal))
 				return b.audience == Audience::Universal;
 			if (Specificity(a.when) != Specificity(b.when)) return Specificity(a.when) > Specificity(b.when);
-			if (a.plugin.empty() != b.plugin.empty()) return !a.plugin.empty();
-			if ((a.weaponType == WeaponType::Unknown) != (b.weaponType == WeaponType::Unknown))
-				return b.weaponType == WeaponType::Unknown;
-			return a.id < b.id;
-		});
-		// Missing plugin keys cannot match. Never turn one into an "empty" rule.
-		std::set<std::uint32_t> weapons;
-		std::set<WeaponType> types;
-		for (auto& pack : packs) {
-			if (!pack.plugin.empty()) {
-				pack.weaponID = resolve ? resolve(pack.plugin, pack.localID) : 0;
-				if (!pack.weaponID || pack.weaponID >= 0xff000000u) {
-					report.warnings.push_back(pack.id + ": unavailable equippedWeapon " + pack.when.equippedWeapon);
-					continue;
-				}
-				weapons.insert(pack.weaponID);
-			}
-			if (pack.weaponType != WeaponType::Unknown) types.insert(pack.weaponType);
-			if (pack.when.equippedWeapon[0]) {
-				weapons.insert(0);
-				weapons.insert(kOtherWeapon);
-			}
-			if (Specificity(pack.when)) weapons.insert(kUnknownWeapon);
-			report.loaded.push_back(pack.id);
-		}
-		std::erase_if(packs, [](const auto& pack) {
-			return !pack.plugin.empty() && (!pack.weaponID || pack.weaponID >= 0xff000000u);
+			if (lhs.set->plugin.empty() != rhs.set->plugin.empty()) return !lhs.set->plugin.empty();
+			if ((lhs.set->weaponType == WeaponType::Unknown) != (rhs.set->weaponType == WeaponType::Unknown))
+				return rhs.set->weaponType == WeaponType::Unknown;
+			return lhs.pack->id < rhs.pack->id;
 		});
 
 		VariantBuilder builder{ _variants, report, {} };
 		auto build = [&](const PackState& state, bool unconditional) {
 			const auto fallback = _defaults[static_cast<unsigned>(state.player)];
 			return Selection{
-				builder.Resolve(holstered, BankKind::Holstered, state, packs, unconditional, fallback.holstered),
-				builder.Resolve(combat, BankKind::Combat, state, packs, unconditional, fallback.combat)
+				builder.Resolve(holstered, BankKind::Holstered, state, candidates, unconditional, fallback.holstered),
+				builder.Resolve(combat, BankKind::Combat, state, candidates, unconditional, fallback.combat)
 			};
 		};
 		for (unsigned i = 0; i < _defaults.size(); ++i) {
