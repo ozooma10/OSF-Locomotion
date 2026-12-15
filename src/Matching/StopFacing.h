@@ -17,6 +17,7 @@ namespace OSF::Locomotion::Matching
 		float releaseHeading = 0.0f;
 		bool fromTurn = false;
 		bool fromWalkCut = false;
+		bool cameraBrake = false;
 
 		// A moving reversal is already committed. Waiting out another key
 		// gap here advances the old pivot into its push-off before braking.
@@ -80,7 +81,8 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] float Coast(float elapsed) const noexcept
 		{
-			return coastCw * (1.0f - std::exp(-std::max(elapsed, 0.0f) / 0.11f));
+			const float tau = cameraBrake ? 0.15f : 0.11f;
+			return coastCw * (1.0f - std::exp(-std::max(elapsed, 0.0f) / tau));
 		}
 
 		[[nodiscard]] float AngleAt(float elapsed, float turnFraction) const noexcept
@@ -116,7 +118,7 @@ namespace OSF::Locomotion::Matching
 			if (standing) plan.coastCw = 0.0f;
 			if (entryYaw != 0.0f) {
 				plan.turnCw += Math::WrapPi(intent.releaseHeading - heading);
-			} else if (intent.fromTurn) {
+			} else if (intent.fromTurn || intent.cameraBrake) {
 				// A forward brake can finish the last part of a pivot. The
 				// capsule may already be several steps ahead of the pose.
 				plan.coastCw = Math::WrapPi(intent.releaseHeading + intent.turnCw - heading);

@@ -746,6 +746,15 @@ namespace OSF::Locomotion::Matching
 					StopFacing::Predict(approachHeading, releaseFacing, vx, vy,
 						_smoothedHeadingYawRateCw, _smoothedCamYawRateCw,
 						_wasReversing ? _lastTurnSign : 0.0f, pivot ? a_outgoing : nullptr) : StopFacing{};
+				// Once the camera has stopped, finish the remaining angle toward
+				// the last movement vector. A new pan during braking cannot steer it.
+				const float remaining = Math::WrapPi(releaseFacing - approachHeading);
+				if (_cameraApproach && !pivot && _stopFacing.style == StopStyle::kForward &&
+				    std::abs(_smoothedCamYawRateCw) < 0.20f && std::abs(remaining) < 0.60f &&
+				    remaining * _smoothedHeadingYawRateCw > 0.0f) {
+					_stopFacing = { .coastCw = remaining, .turnCw = remaining,
+						.releaseHeading = approachHeading, .cameraBrake = true };
+				}
 				// The first loop can still carry the pivot's yaw. Finish at the
 				// requested heading instead of coasting past it on release.
 				if (responsiveCut && _lastPivotSec >= 0.0 && a_timeSec - _lastPivotSec <= 0.15 &&

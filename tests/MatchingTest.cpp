@@ -4097,7 +4097,8 @@ namespace
 			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
 				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan), isIdleOrStop, curveLag,
-				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active());
+				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active(),
+				!q.isMoving && (q.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 
 			// Include the per-slot steering correction before measuring the
 			// blended body. OffsetRoot alone misses a second turn at arc entry.
@@ -4914,8 +4915,9 @@ namespace
 						fastest = std::max(fastest, fraction(i));
 						slowest = std::min(slowest, fraction(i));
 					}
-					Check(fastest < 0.85f && slowest > -0.05f,
-						"Releasing after a camera sweep avoids a second surge and recoil");
+					const float lagAfter = WrapPi(rows.back().camYaw - facing.back().visual) / rate;
+					Check(fastest > 0.25f && fastest < 0.45f && slowest > -0.05f && std::abs(lagAfter) < 0.03f,
+						"Camera brake eases to the last direction without a second surge or recoil");
 				}
 			}
 		}

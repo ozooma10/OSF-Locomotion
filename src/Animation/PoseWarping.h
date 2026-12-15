@@ -430,6 +430,7 @@ namespace OSF::Locomotion::Animation
 			_visualYawOffsetCw = 0.0f;
 			_visualYawVelCw = 0.0f;
 			_bodyYawRate = 0.0f;
+			_cameraBraking = false;
 			_activeYawLimitRad = 0.0f;
 			_prevCapsuleHeading = 0.0f;
 			_hasPrevHeading = false;
@@ -447,6 +448,7 @@ namespace OSF::Locomotion::Animation
 		{
 			_prevCapsuleHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			_bodyYawRate = 0.0f;
+			_cameraBraking = false;
 			_hasPrevHeading = true;
 		}
 
@@ -483,7 +485,7 @@ namespace OSF::Locomotion::Animation
 		// Yaw rate already includes each slot's playback rate and root weight.
 		float UpdateBlended(float a_capsuleHeadingRad, float a_weightedYawRateCcw, float a_authoredWeight,
 			bool a_allowWideLimit, float a_dt, const Config& a_cfg, bool a_isIdleOrStopping, float a_curveLagFraction,
-			bool a_pivotStop = false) noexcept
+			bool a_pivotStop = false, bool a_cameraBrake = false) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -511,10 +513,14 @@ namespace OSF::Locomotion::Animation
 			const float weight = std::clamp(a_authoredWeight, 0.0f, 1.0f);
 			if (dt > 1e-5f) {
 				const float lag = a_isIdleOrStopping ? 0.0f : std::clamp(a_curveLagFraction, 0.0f, 0.50f);
-				const float absorb = std::lerp(lag, 1.0f, weight);
+				// While planting after a camera sweep, allow the capsule to
+				// finish steering under the body before the torso catches up.
+				if (a_cameraBrake && !_cameraBraking) _visualYawVelCw = 0.0f;
+				_cameraBraking = a_cameraBrake;
+				const float absorb = a_cameraBrake ? 1.0f : std::lerp(lag, 1.0f, weight);
 				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw - a_weightedYawRateCcw * dt - dCapsuleCw * absorb);
 				const float release = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
-				const float hl = std::lerp(release, a_cfg.accumulateHalfLifeSec, weight);
+				const float hl = a_cameraBrake ? 0.125f : std::lerp(release, a_cfg.accumulateHalfLifeSec, weight);
 				warp_detail::DecayCriticallyDamped(
 					_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, hl), dt);
 				if (a_pivotStop) {
@@ -837,6 +843,7 @@ namespace OSF::Locomotion::Animation
 		float _visualYawOffsetCw = 0.0f;
 		float _visualYawVelCw = 0.0f;
 		float _bodyYawRate = 0.0f;
+		bool  _cameraBraking = false;
 		float _activeYawLimitRad = 0.0f;
 		float _prevCapsuleHeading = 0.0f;
 		bool  _hasPrevHeading = false;
