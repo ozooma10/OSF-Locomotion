@@ -60,38 +60,44 @@ The advancing player pass reads `TESNPC::GetSex()` from the current player base 
 
 ### Build an animation pack
 
-The offline compiler takes a JSON manifest and one motion database with its matching GLBs. This example uses the combat library's neutral forward walk for the female player's straight holstered walk. It demonstrates the slot mapping using existing clips. Run from the repo root after [generating the motion libraries](#generate-the-motion-libraries).
-
-```powershell
-xmake build osf-locomotion-pack
-$tool = '.\build\windows\x64\releasedbg\osf-locomotion-pack.exe'
-& $tool --slots
-& $tool --addon tools/pack/examples/female-walk.json assets/gasp_combat/combat.mmdb build/demo_female_walk.ozzpack
-```
-
-The [example manifest](../tools/pack/examples/female-walk.json) uses this format.
+Start with an ID and the slots you want to replace. This [complete manifest](../tools/pack/examples/simple-female-walk.json) uses an existing neutral walk for female players. Male players keep their usual walk. All other movement falls back to the next matching pack or the built-in animations.
 
 ```json
 {
-  "version": 1,
-  "id": "demo_female_walk",
-  "sex": "female",
-  "priority": 10,
-  "overrides": {
+  "id": "FemaleWalk",
+  "female": {
     "walk.forward": "M_Neutral_Walk_Loop_F"
   }
 }
 ```
 
-- Give each file a unique ID of 1 to 63 lowercase ASCII letters, digits, underscores or hyphens. The ID `base` is reserved. Use unique filenames so a mod manager can expose all installed files.
-- Set `sex` to `male`, `female` or `universal` (default). Priority is a signed 32-bit integer, default 0. A larger number wins per slot. See the [tie rules](#conditional-animation-packs) for packs with equal priority.
+Run from the repo root after [generating the motion libraries](#generate-the-motion-libraries). The compiler needs a motion database and the matching GLBs.
+
+```powershell
+xmake build osf-locomotion-pack
+$tool = '.\build\windows\x64\releasedbg\osf-locomotion-pack.exe'
+& $tool --slots
+& $tool --addon tools/pack/examples/simple-female-walk.json assets/gasp_combat/combat.mmdb build/female_walk.ozzpack
+```
+
+| Shortcut | Applies to |
+| --- | --- |
+| `default` | Everyone, including players whose other sets omit that slot |
+| `male`, `female` | Player sex |
+| `pistol`, `rifle`, `shotgun`, `heavy`, `melee` | Equipped primary [weapon type](#weapon-types), even when holstered |
+| `spacesuit`, `lowGravity` | A visible suit or low gravity, respectively |
+| `weaponDrawn`, `holstered` | The driver's drawn or holstered state |
+| `unarmed` | A confirmed empty primary slot |
+
+- Give each pack a unique `id` with 1 to 63 ASCII letters, digits, underscores or hyphens. Simple manifests convert IDs to lowercase, so `FemaleWalk` and `femalewalk` refer to the same ID. The ID `base` is reserved.
+- Omit `version`. The compiler chooses the archive format. Optional `priority` defaults to 0. A larger signed 32-bit integer wins per slot. See the [tie rules](#conditional-animation-packs).
 - Map slot keys to exact source clip names in the MMDB. `--slots` lists the slot key, built-in example and loop requirement. You can mix holstered and combat destinations. Loop flags must match. Use one key per slot.
 - Supply GLBs relative to the MMDB using the same Starfield locomotion skeleton as the built-in bank. Each clip needs its own matching motion features. A loose GLB alone lacks the original root travel needed for matching. The compiler consumes baked data and does not infer movement from an in-place GLB.
 - Distribute just the verified output file under `SFSE/Plugins/OSF/Locomotion/Packs/`. The settings and selected clips are embedded. Recompile after editing the manifest. The loader limits each file to 256 MiB and the combined accepted input to 512 MiB.
 
 ### Conditional animation packs
 
-Use manifest version 2 for one conditional set or [version 3 for multiple sets](#multiple-sets-in-one-pack). In version 2, one nonempty `when` object applies to every override. All conditions and the optional `sex` must match together. Omitted conditions impose no restriction. Version 1 remains the format for a single unconditional set.
+Use an optional [`sets` array](#multiple-sets-in-one-pack) for combinations, negative conditions or individual equipment records. Every field in a set's `when` object must match. Omitted conditions impose no restriction. In a simple manifest, `when.sex` accepts `male`, `female` or `universal`. You can also put `sex` directly on the set. Specify it only once.
 
 The [low-gravity example](../tools/pack/examples/low-g-suit.json) swaps the forward walk while a suit is visible in low gravity and the player has their weapon holstered. It uses an existing neutral walk so you can build it with the same source database as the female example.
 
@@ -126,51 +132,50 @@ For example, a pack with the following manifest targets a particular primary ite
 
 Supply the plugin filename and one to six hexadecimal digits of the local record ID. The loader resolves full, medium and light plugin indices at startup. An absent plugin or out-of-range local ID skips the affected set. The condition compares the primary base record across instances. For a holstered override, select an appropriate holstered slot and set `weaponDrawn` to `false`. Conditions select clips within the active bank. A drawn state alone does not force the strafe bank.
 
-For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then a weapon type, then the alphabetically first ID. If sets in the same pack still tie, the first listed set wins. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
+For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then a weapon type, then the alphabetically first ID. If sets in the same pack still tie, the first advanced set wins. Shortcuts follow advanced sets in the order shown in the shortcut table, regardless of JSON key order. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
 
 [Equipment sampling](../src/Animation/PackEquipment.cpp) runs only when a loaded rule needs it. The driver requests a game-thread read at most ten times per second. The form ID and category return to the driver in a single sample. A world reset retires outstanding reads, and an unanswered request expires after 0.5 seconds. On Steam 1.16.244 the optional primary getter uses Address Library ID 116695, verified against the installed image and the OSF RE modules `engine.animation_graphs` and `gameplay.remote_player_puppets`. If the capability is unavailable other conditions still work.
 
 ### Multiple sets in one pack
 
-A version 3 manifest combines up to 128 sets under one pack ID. The [weapon sets example](../tools/pack/examples/weapon-sets.json) gives all players a shared forward run in the strafe bank. Three sets replace the same walk slot for different categories. The slope clips make the demo walks distinct using existing assets. Substitute your own baked clips for release.
+Combine shortcut blocks with `sets` in one manifest. This [working example](../tools/pack/examples/simple-movement.json) gives female players a distinct walk, shares a run, and changes the strafe walk for three weapon types. The advanced set applies only when a female player has a pistol equipped and a suit visible. The example uses existing slope clips to make changes easy to spot.
 
 ```json
 {
-  "version": 3,
-  "id": "demo_weapon_sets",
-  "priority": 10,
+  "id": "MyMovementPack",
+  "default": {
+    "walk.forward": "M_Relaxed_Walk_Loop_F",
+    "run.forward": "M_Relaxed_Run_Loop_F"
+  },
+  "female": { "walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" },
+  "pistol": { "combat.walk.forward": "M_Relaxed_Walk_Loop_F" },
+  "rifle": { "combat.walk.forward": "M_Relaxed_Walk_Slope_up_Loop_F" },
+  "melee": { "combat.walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" },
+  "spacesuit": { "run.forward": "M_Relaxed_Run_Slope_up_Loop_F" },
   "sets": [
     {
-      "overrides": { "combat.run.forward": "M_Relaxed_Run_Loop_F" }
-    },
-    {
-      "when": { "weaponType": "pistol" },
-      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Loop_F" }
-    },
-    {
-      "when": { "weaponType": "rifle" },
-      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_up_Loop_F" }
-    },
-    {
-      "when": { "weaponType": "melee" },
+      "when": { "sex": "female", "weaponType": "pistol", "spacesuit": true },
       "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" }
     }
   ]
 }
 ```
 
-Build from the repository root with all source clips in one motion database.
+Build all clips from one source database and distribute the single output file.
 
 ```powershell
-xmake build osf-locomotion-pack
-& .\build\windows\x64\releasedbg\osf-locomotion-pack.exe --addon tools/pack/examples/weapon-sets.json assets/gasp_holstered/holstered.mmdb build/demo_weapon_sets.ozzpack
+& $tool --addon tools/pack/examples/simple-movement.json assets/gasp_holstered/holstered.mmdb build/my_movement_pack.ozzpack
 ```
 
-- Ship the single output file in `SFSE/Plugins/OSF/Locomotion/Packs/`. Existing v1 and v2 files remain compatible. Older loaders skip v3 files.
-- Put `overrides` and optional `when` inside each set. Omit `when` for a shared set. Each set inherits the pack's `sex` and `priority` unless it supplies its own values. A set priority replaces the default.
-- All matching sets compete per slot under the same rules as separate packs. A more specific walk can use the shared run. Assign higher priority to a set that should win an overlap regardless of order.
-- Repeat a slot across sets as needed. Each slot can appear only once inside a set. Identical slot and clip pairs share one compiled record. The compiler accepts up to 4,096 distinct pairs and a 1 MiB manifest.
-- An invalid set prevents publishing the whole file. A missing optional plugin at runtime only disables the sets referencing it. Duplicate pack IDs across files disable both files, including all their sets.
+- Use `sets` alone or alongside shortcuts. Each entry needs `overrides` and can include `when` and `priority`. A set priority replaces the pack priority. Omit `when` for a shared set.
+- Repeat a slot across sets as needed. Each slot can appear only once per set. Identical slot and clip pairs share one compiled record. One file supports up to 128 sets including shortcuts, 4,096 distinct pairs and a 1 MiB manifest.
+- Invalid sets prevent publication. A missing optional plugin at runtime disables only the sets referencing it. Duplicate pack IDs across files disable both files.
+
+#### Existing versioned manifests
+
+A single shortcut compiles to v1 for `default`, `male` or `female`, and v2 for other conditions. Multiple shortcuts or a nonempty `sets` array compile to v3. Older loaders skip unsupported archive versions.
+
+Explicit [v1](../tools/pack/examples/female-walk.json), [v2](../tools/pack/examples/low-g-suit.json) and [v3](../tools/pack/examples/weapon-sets.json) manifests still work. Keep their original lowercase IDs and field layout. In v3, `sex` belongs on the pack or set and each set inherits the pack defaults. To use shortcuts, omit `version` and follow the examples above.
 
 ### Weapon types
 
@@ -194,7 +199,7 @@ Use `when.weaponType` to cover a category with a single pack. The [pistol exampl
 & $tool --addon tools/pack/examples/pistol-walk.json assets/gasp_holstered/holstered.mmdb build/demo_pistol_walk.ozzpack
 ```
 
-The category follows the primary item even while holstered. Omit `weaponDrawn` to match either state. You can combine the category with `sex`, `spacesuit`, `lowGravity` and `weaponDrawn`. To combine categories, put each in a separate set in a version 3 manifest. For an individual exception, put `equippedWeapon` in its own set and give it higher priority. Only its specified slots change. The remaining slots still inherit the applicable category animations.
+The category follows the primary item even while holstered. Omit `weaponDrawn` to match either state. You can combine the category with `sex`, `spacesuit`, `lowGravity` and `weaponDrawn`. To combine categories, give each its own shortcut block. For an individual exception, put `equippedWeapon` in its own set and give it higher priority. Only its specified slots change. The remaining slots still inherit the applicable category animations.
 
 | Value | Direct Starfield.esm keywords on the base record |
 | --- | --- |

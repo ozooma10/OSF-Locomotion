@@ -25,13 +25,67 @@ namespace OSF::Locomotion::Animation
 			std::memcpy(dst, text.c_str(), text.size() + 1);
 		}
 
+		// Translate author shortcuts before validation so every path uses the
+		// existing slot checks, condition parser, clip sharing and archive writer.
+		Json ExpandShortcuts(Json doc)
+		{
+			Require(doc.contains("id") && doc.at("id").is_string(), "expected a pack id");
+			doc["id"] = Math::ToLower(doc.at("id").get<std::string>());
+			Json sets = Json::array();
+			if (doc.contains("sets")) {
+				sets = std::move(doc.at("sets"));
+				doc.erase("sets");
+				Require(sets.is_array(), "sets must be an array");
+				for (auto& entry : sets) {
+					if (!entry.contains("when") || !entry.at("when").contains("sex")) continue;
+					Require(!entry.contains("sex"), "specify sex only once in a set");
+					auto& when = entry.at("when");
+					entry["sex"] = std::move(when.at("sex"));
+					when.erase("sex");
+					if (when.empty()) entry.erase("when");
+				}
+			}
+
+			// Advanced sets win otherwise equal ties. Shortcut order is stable
+			// even when an editor reorders the JSON object.
+			const bool advanced = !sets.empty();
+			auto add = [&](const std::string& key, Json entry) {
+				auto it = doc.find(key);
+				if (it == doc.end()) return;
+				Require(it->is_object() && !it->empty(), key + " must be a nonempty map of slots to clips");
+				entry["overrides"] = std::move(*it);
+				sets.push_back(std::move(entry));
+				doc.erase(it);
+			};
+			add("default", Json::object());
+			for (const auto* sex : { "male", "female" }) add(sex, { { "sex", sex } });
+			for (auto type : kWeaponTypes) {
+				if (type != "unknown") add(std::string(type), { { "when", { { "weaponType", type } } } });
+			}
+			for (const auto* key : { "spacesuit", "lowGravity", "weaponDrawn" })
+				add(key, { { "when", { { key, true } } } });
+			add("holstered", { { "when", { { "weaponDrawn", false } } } });
+			add("unarmed", { { "when", { { "equippedWeapon", "none" } } } });
+			for (const auto& [key, value] : doc.items())
+				Require(key == "id" || key == "priority", "unknown manifest field " + key);
+			Require(!sets.empty(), "expected at least one animation shortcut or advanced set");
+			if (!advanced && sets.size() == 1) {
+				doc["version"] = sets.front().contains("when") ? 2 : 1;
+				doc.update(sets.front());
+			} else {
+				doc["version"] = 3;
+				doc["sets"] = std::move(sets);
+			}
+			return doc;
+		}
+
 		Json Manifest(const std::filesystem::path& path, AddonHeader& header)
 		{
 			MappedReadOnlyFile file;
 			Require(file.Open(path, 1, 1024 * 1024), "cannot open manifest or manifest exceeds 1 MiB");
 			const auto* start = reinterpret_cast<const char*>(file.Data());
 			std::vector<std::set<std::string>> keys;
-			const auto doc = Json::parse(start, start + file.Size(), [&](int depth, Json::parse_event_t event, Json& value) {
+			auto doc = Json::parse(start, start + file.Size(), [&](int depth, Json::parse_event_t event, Json& value) {
 				Require(depth <= 4, "unexpected nested manifest value");
 				// Sibling sets can repeat keys. Reject duplicates within each object.
 				if (event == Json::parse_event_t::object_start) keys.emplace_back();
@@ -40,7 +94,9 @@ namespace OSF::Locomotion::Animation
 					Require(keys.back().insert(value.get<std::string>()).second, "duplicate manifest key");
 				return true;
 			});
-			Require(doc.is_object() && doc.at("version").is_number_integer() && (doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3),
+			Require(doc.is_object(), "expected a manifest object");
+			if (!doc.contains("version")) doc = ExpandShortcuts(std::move(doc));
+			Require(doc.at("version").is_number_integer() && (doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3),
 				"expected manifest version 1, 2 or 3");
 			header.version = doc.at("version").get<std::uint32_t>();
 			for (const auto& [key, value] : doc.items()) {

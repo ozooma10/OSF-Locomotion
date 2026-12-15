@@ -1,0 +1,18 @@
+{
+  "id": "MyMovementPack",
+  "default": {
+    "walk.forward": "M_Relaxed_Walk_Loop_F",
+    "run.forward": "M_Relaxed_Run_Loop_F"
+  },
+  "female": { "walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" },
+  "pistol": { "combat.walk.forward": "M_Relaxed_Walk_Loop_F" },
+  "rifle": { "combat.walk.forward": "M_Relaxed_Walk_Slope_up_Loop_F" },
+  "melee": { "combat.walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" },
+  "spacesuit": { "run.forward": "M_Relaxed_Run_Slope_up_Loop_F" },
+  "sets": [
+    {
+      "when": { "sex": "female", "weaponType": "pistol", "spacesuit": true },
+      "overrides": { "combat.walk.forward": "M_Relaxed_Walk_Slope_down_Loop_F" }
+    }
+  ]
+}

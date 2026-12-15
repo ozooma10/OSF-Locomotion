@@ -1,0 +1,6 @@
+{
+  "id": "FemaleWalk",
+  "female": {
+    "walk.forward": "M_Neutral_Walk_Loop_F"
+  }
+}

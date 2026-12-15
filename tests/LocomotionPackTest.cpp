@@ -354,6 +354,79 @@ namespace
 		std::cout << "Multi-set packs: weapon sets, shared clips, ordering, partial fallback and invalid files matched\n";
 	}
 
+	void CheckShortcuts(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		Require(fs::create_directory(dir), "shortcut folder unavailable");
+		const auto path = dir / "simple.ozzpack";
+		const auto manifest = dir / "manifest.json";
+		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
+		std::string error;
+		AnimPack decoded;
+		auto build = [&](const std::string& json, bool expected = true) {
+			std::ofstream(manifest) << json;
+			error.clear();
+			const auto ok = BuildAddon(manifest, input, path, error);
+			Require(ok == expected && (ok || !error.empty()), "unexpected shorthand compiler result: " + error);
+		};
+		auto version = [&]() {
+			AddonHeader header;
+			std::ifstream file(path, std::ios::binary);
+			Require(bool(file.read(reinterpret_cast<char*>(&header), sizeof(header))), "missing shorthand archive");
+			Require(decoded.Load(path, error), error);
+			return header.version;
+		};
+		Require(BuildAddon("tools/pack/examples/simple-female-walk.json", "assets/gasp_combat/combat.mmdb", path, error), error);
+		Require(version() == 1 && decoded.id == "femalewalk" && decoded.sets.front().rule.audience == Audience::Female &&
+			decoded.sets.front().rule.priority == 0, "single female shortcut or default priority failed");
+		build(R"({"id":"Walk","priority":7,"rifle":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		Require(version() == 2 && decoded.sets.front().weaponType == WeaponType::Rifle &&
+			decoded.sets.front().rule.priority == 7, "single conditional shortcut failed");
+		build(R"({"id":"Mixed","priority":3,"male":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
+			"lowGravity":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"weaponDrawn":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
+			"holstered":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"unarmed":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
+			"shotgun":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"heavy":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
+			"sets":[{"when":{"sex":"female"},"priority":9,"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})");
+		Require(version() == 3 && decoded.sets.size() == 8 && decoded.slots.size() == 1 &&
+			decoded.sets.front().rule.priority == 9 && decoded.sets.front().rule.audience == Audience::Female &&
+			decoded.sets[1].rule.audience == Audience::Male && decoded.sets[1].rule.priority == 3 &&
+			decoded.sets[2].weaponType == WeaponType::Shotgun && decoded.sets[3].weaponType == WeaponType::Heavy &&
+			decoded.sets[4].rule.when.lowGravity == ConditionTest::Yes &&
+			decoded.sets[5].rule.when.weaponDrawn == ConditionTest::Yes &&
+			decoded.sets[6].rule.when.weaponDrawn == ConditionTest::No &&
+			std::string_view(decoded.sets[7].rule.when.equippedWeapon) == "none", "shortcut or advanced rule mismatch");
+
+		Require(BuildAddon("tools/pack/examples/simple-movement.json", input, path, error), error);
+		for (const char* bad : {
+			R"({"id":"bad"})", R"({"id":"bad","sets":{}})", R"({"id":"bad","female":{}})",
+			R"({"id":"bad","pistols":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})",
+			R"({"id":"bad","female":{"walk.forward":"M_Relaxed_Walk_Loop_F","walk.forward":"M_Relaxed_Walk_Loop_F"}})",
+			R"({"id":"bad","sets":[{"sex":"female","when":{"sex":"male"},"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})",
+			R"({"id":"bad","sets":[{"when":{"sex":"other"},"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})" })
+			build(bad, false);
+
+		AnimPacks packs;
+		const auto report = packs.Load(dir, base, combat);
+		Require(report.loaded == std::vector<std::string>{ "mymovementpack" } && report.warnings.empty(),
+			"failed edits replaced the working shorthand pack");
+		const auto walk = *base.FindSlot("walk.forward");
+		const auto run = *base.FindSlot("run.forward");
+		const auto strafe = *combat.FindSlot("combat.walk.forward");
+		PackState state{ Audience::Female, false, true, false, 123, WeaponType::Pistol };
+		const auto regular = packs.Select(state);
+		Require(regular.holstered && regular.combat &&
+			regular.holstered->Database().clips[walk].name == "M_Relaxed_Walk_Slope_down_Loop_F" &&
+			regular.holstered->Database().clips[run].name == "M_Relaxed_Run_Loop_F" &&
+			regular.combat->Database().clips[strafe].name == "M_Relaxed_Walk_Loop_F", "shorthand fallback failed");
+		state.spacesuit = true;
+		const auto suited = packs.Select(state);
+		Require(suited.holstered->Database().clips[run].name == "M_Relaxed_Run_Slope_up_Loop_F" &&
+			suited.combat->Database().clips[strafe].name == "M_Relaxed_Walk_Slope_down_Loop_F",
+			"advanced combination did not override the shortcut");
+		state.player = Audience::Male;
+		Require(packs.Select(state).combat == regular.combat, "when.sex leaked to male player");
+		std::cout << "Simple manifests: shortcuts, format selection, advanced sets and fallback matched\n";
+	}
+
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
 	{
 		dir += ".addons";
@@ -377,6 +450,7 @@ namespace
 		} cleanup{ dir };
 		CheckConditions(base, combat, dir / "conditional");
 		CheckMultipleSets(base, combat, dir / "multi");
+		CheckShortcuts(base, combat, dir / "shortcuts");
 		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
 		const auto manifest = dir / "manifest.json";
 		std::string error;
