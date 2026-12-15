@@ -15,6 +15,10 @@ The C++ tests exercise movement, poses, matching, integration and pack loading. 
 
 For [animation slots](PLAN.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 494 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
 
+The pack test also compiles the [example](PLAN.md#build-an-animation-pack) and temporary manifests, loads them through production directory discovery and samples the selected Ozz pose. It checks absent packs, unknown player sex, universal fallback, both sex-specific choices, conflicts, mixed banks, invalid inputs, failed rebuilds and removal. Run `build/windows/x64/releasedbg/osf-locomotion-pack-test.exe` from the repository root to see the pose counts.
+
+For a requested live verification, use isolated male and female saves with the example pack. Verify the pack ID in the log, compare steady third-person forward walking on flat ground with a no-pack capture, then switch saves in both directions. Only the female walk should change. Check the transition to running and back, idle, turns and weapon draw. Restore the no-pack setup and restart. The slot index remains the same across providers, so an index alone cannot verify the visible pose.
+
 For individual movement results, run these executables from the repository root after `xmake test`.
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |

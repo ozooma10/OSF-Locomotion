@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "demo_female_walk",
+  "sex": "female",
+  "priority": 10,
+  "overrides": {
+    "walk.forward": "M_Neutral_Walk_Loop_F"
+  }
+}

@@ -104,7 +104,7 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 
-		std::vector<ozz::unique_ptr<ozz::animation::Animation>> anims;
+		decltype(a_out.animations) anims;
 		anims.reserve(a_expectedClipCount);
 		for (std::size_t i = 0; i < a_expectedClipCount; ++i) {
 			if (!archive.TestTag<ozz::animation::Animation>()) {

@@ -1,6 +1,6 @@
 #include "Animation/LocomotionPack.h"
 #include "Animation/BinaryFile.h"
-#include "Animation/ResolvedBank.h"
+#include "Animation/AnimPacks.h"
 #include "Matching/MotionMatcher.h"
 #include "PackBuilder.h"
 
@@ -68,11 +68,132 @@ namespace
 		return result;
 	}
 
+	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
+	{
+		dir += ".addons";
+		AnimPacks packs;
+		constexpr auto h = BankKind::Holstered;
+		constexpr auto c = BankKind::Combat;
+		constexpr auto unknown = Audience::Universal;
+		constexpr auto male = Audience::Male;
+		constexpr auto female = Audience::Female;
+		const auto walk = base.FindSlot("walk.forward").value();
+		const auto run = base.FindSlot("run.forward").value();
+		const auto idle = base.FindSlot("idle.standing").value();
+		const auto strafe = combat.FindSlot("combat.walk.forward").value();
+		auto report = packs.Load(dir, base, combat);
+		Require(report.loaded.empty() && report.warnings.empty() && !packs.HasSexOverrides() &&
+			!packs.Find(h, female) && !packs.Find(c, male), "missing folder changed default playback");
+		Require(fs::create_directory(dir), "could not create private pack folder");
+		struct Cleanup {
+			fs::path folder;
+			~Cleanup() { std::error_code ec; fs::remove_all(folder, ec); }
+		} cleanup{ dir };
+		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
+		const auto manifest = dir / "manifest.json";
+		std::string error;
+		auto build = [&](const char* filename, const char* json, bool expected = true) {
+			std::ofstream(manifest) << json;
+			error.clear();
+			const bool ok = BuildAddon(manifest, input, dir / filename, error);
+			Require(ok == expected && (ok || !error.empty()), "unexpected compiler result: " + error);
+		};
+
+		Require(BuildAddon("tools/pack/examples/female-walk.json", "assets/gasp_combat/combat.mmdb",
+			dir / "z.ozzpack", error), error);
+		report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 1 && report.warnings.empty() && packs.HasSexOverrides() &&
+			!packs.Find(h, unknown) && !packs.Find(h, male) && !packs.Find(c, female), "female pack leaked");
+		auto* first = packs.Find(h, female);
+		Require(first && first->Bindings()[walk].provider == "demo_female_walk" &&
+			first->Clips().animations[run] == base.Clips().animations[run] &&
+			first->Database().clips[walk].frameCount == combat.Database().clips[strafe].frameCount,
+			"external partial replacement or fallback failed");
+		const auto& replaced = first->Database().clips[walk];
+		const auto& original = combat.Database().clips[strafe];
+		Require(!std::memcmp(&first->Database().frames[replaced.startFrameIndex],
+			&combat.Database().frames[original.startFrameIndex], original.frameCount * sizeof(Matching::MmdbFrame)),
+			"external feature table changed");
+		ozz::animation::SamplingJob::Context ctx(first->Clips().NumJoints());
+		std::vector<ozz::math::SoaTransform> a(first->Clips().skeleton->num_soa_joints()), b(a.size());
+		ozz::animation::SamplingJob sample;
+		sample.context = &ctx;
+		sample.ratio = .37f;
+		sample.animation = first->Clips().animations[walk].get();
+		sample.output = ozz::make_span(a);
+		Require(sample.Run(), "external sampling failed");
+		sample.animation = combat.Clips().animations[strafe].get();
+		sample.output = ozz::make_span(b);
+		Require(sample.Run() && !std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])), "external pose changed");
+
+		build("a.ozzpack", R"({"version":1,"id":"common","priority":10,"sex":"universal","overrides":{
+			"walk.forward":"M_Relaxed_Walk_Loop_F","run.forward":"M_Relaxed_Run_Loop_F",
+			"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		build("b.ozzpack", R"({"version":1,"id":"men","priority":20,"sex":"male","overrides":{
+			"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F","idle.standing":"M_Relaxed_Stand_Idle_Loop"}})");
+		build("c.ozzpack", R"({"version":1,"id":"weak","priority":1,"sex":"female","overrides":{
+			"run.forward":"M_Relaxed_Run_Slope_down_Loop_F"}})");
+		build("d.ozzpack", R"({"version":1,"id":"alpha","priority":20,"sex":"male","overrides":{
+			"idle.standing":"M_Relaxed_Stand_Idle_Loop"}})");
+		// Failed edits must not replace a previous working file.
+		for (const char* bad : {
+			R"({"version":1,"id":"trial","sex":"other","overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})",
+			R"({"version":1,"id":"trial","overrides":{"walk.forward":"Missing"}})",
+			R"({"version":1,"id":"trial","overrides":{"walk.invalid":"M_Relaxed_Walk_Loop_F"}})",
+			R"({"version":1,"id":"trial","overrides":{"walk.forward":"M_Relaxed_Walk_Start_F_Lfoot"}})",
+			R"({"version":1,"id":"trial","overrides":{"walk.forward":"a","walk.forward":"M_Relaxed_Walk_Loop_F"}})" })
+			build("a.ozzpack", bad, false);
+		std::ofstream(dir / "truncated.ozzpack") << "bad";
+		fs::copy_file(dir / "z.ozzpack", dir / "corrupt.ozzpack");
+		std::ofstream(dir / "corrupt.ozzpack", std::ios::app) << "bad";
+		// A correct checksum cannot make malformed features or a bad audience valid.
+		const auto validPath = dir / "z.ozzpack";
+		std::vector<std::byte> bytes(fs::file_size(validPath));
+		std::ifstream(validPath, std::ios::binary).read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+		auto malformed = [&](const char* file, std::size_t offset, std::uint32_t value) {
+			auto copy = bytes;
+			std::memcpy(copy.data() + offset, &value, sizeof(value));
+			const auto hash = FastHash64(copy.data() + sizeof(std::uint64_t), copy.size() - sizeof(std::uint64_t));
+			std::memcpy(copy.data(), &hash, sizeof(hash));
+			std::ofstream(dir / file, std::ios::binary).write(reinterpret_cast<const char*>(copy.data()), copy.size());
+		};
+		malformed("bad-sex.ozzpack", offsetof(AddonHeader, audience), 42);
+		malformed("nan.ozzpack", sizeof(AddonHeader) + sizeof(AddonClip), 0x7fc00000);
+		malformed("range.ozzpack", sizeof(AddonHeader) + offsetof(AddonClip, frameCount), UINT32_MAX);
+		report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 5 && report.warnings.size() == 5, "bad packs affected valid neighbors");
+		const auto* universal = packs.Find(h, unknown);
+		const auto* women = packs.Find(h, female);
+		const auto* men = packs.Find(h, male);
+		Require(universal && women && men && universal->Bindings()[walk].provider == "common" &&
+			women->Bindings()[walk].provider == "demo_female_walk" && men->Bindings()[walk].provider == "men" &&
+			men->Bindings()[idle].provider == "alpha" && women->Bindings()[idle].provider == "base" &&
+			women->Bindings()[run].provider == "common" && women->Clips().animations[run] == men->Clips().animations[run],
+			"priority, sex, alphabetical tie or shared fallback mismatch");
+		Require(packs.Find(c, female) && packs.Find(c, female) == packs.Find(c, male) &&
+			packs.Find(c, male)->Bindings()[strafe].provider == "common", "cross-bank or universal selection failed");
+		Matching::TrajectoryPredictor predictor;
+		Matching::QueryFeatures query{};
+		for (int i = 0; i < 30; ++i)
+			predictor.UpdateAndPredict(i / 60.0, 0, 4.25f * i / 60, 0, 0, 0, 1, false, false, query);
+		const auto match = Matching::MotionMatcher::Search(women->Database(), query, -1, 0, true);
+		Require(match.clipIndex == run && women->Bindings()[match.clipIndex].provider == "common",
+			"matcher did not select the effective provider");
+		fs::copy_file(dir / "z.ozzpack", dir / "duplicate.ozzpack");
+		report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 4 && report.warnings.size() == 6 &&
+			packs.Find(h, female) == packs.Find(h, unknown), "duplicate IDs did not fall back");
+		report = packs.Load(dir / "missing", base, combat);
+		Require(!packs.HasSexOverrides() && !packs.Find(h, female) && !packs.Find(c, male), "stale providers after removal");
+		std::cout << "External packs: no-pack, partial, sex, priorities, mixed banks, corruption and removal matched\n";
+	}
+
 	void CheckOverrides(LocomotionPack& pack, const fs::path& path)
 	{
 		using namespace Matching;
 		auto bank = BindAndCheck(BankKind::Holstered, pack.holsteredDb, pack.holsteredClips);
 		auto combat = BindAndCheck(BankKind::Combat, pack.combatDb, pack.combatClips);
+		CheckExternal(bank, combat, path);
 		Require(!bank.FindSlot("combat.walk.forward") && !combat.FindSlot("walk.forward") &&
 			combat.FindSlot("combat.walk.forward") && combat.FindSlot("combat.crouch.stop.forward_right.right_foot"),
 			"bank namespace or crouch alias lost");
@@ -103,10 +224,15 @@ namespace
 		source.clips[1].name = "CustomB";
 		const auto* replacement = poses.animations[1].get();
 		const std::string_view slots[]{ "run.forward", "walk.forward" };
+		auto apply = [&](std::string_view second) {
+			const ResolvedBank::Override items[]{
+				{ "trial", slots[0], source, poses, 0 }, { "trial", second, source, poses, 1 }
+			};
+			return bank.ApplyOverrides(items, bank, error);
+		};
 		auto reject = [&](std::string_view second) {
-			const std::string_view bad[]{ slots[0], second };
 			error.clear();
-			Require(!bank.ApplyOverrides("trial", bad, source, std::move(poses), error) && !error.empty(),
+			Require(!apply(second) && !error.empty(),
 				"accepted invalid overrides");
 			Require(bank.Clips().animations[walk].get() == walkPose && bank.Database().frames.data() == frames &&
 				bank.Bindings()[run].provider == "base" && poses.animations[1].get() == replacement &&
@@ -123,7 +249,7 @@ namespace
 		source.clips[1].startFrameIndex = UINT32_MAX;
 		reject(slots[1]);
 		source.clips[1].startFrameIndex = start;
-		Require(bank.ApplyOverrides("trial", slots, source, std::move(poses), error), error);
+		Require(apply(slots[1]), error);
 
 		const auto& db = bank.Database();
 		const auto& entry = db.clips[walk];

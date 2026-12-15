@@ -65,57 +65,85 @@ namespace OSF::Locomotion::Animation
 			return result;
 		}
 
-		// Load-time only. One target key per decoded source clip, in source
-		// order. A rejected set leaves all previously bound providers intact.
-		[[nodiscard]] bool ApplyOverrides(std::string_view provider, std::span<const std::string_view> slots,
-			const Matching::MotionDatabase& source, ClipLibrary&& animations, std::string& error)
+		// Borrows decoded input only during startup. The resolved result owns all
+		// feature rows, binding strings and shared references to its Ozz tracks.
+		struct Override
 		{
-			if (provider.empty() || provider == "base" || slots.empty() || slots.size() > _bindings.size() ||
-			    slots.size() != source.clips.size() || slots.size() != animations.animations.size() ||
+			std::string_view provider;
+			std::string_view slot;
+			const Matching::MotionDatabase& source;
+			const ClipLibrary& animations;
+			std::size_t index;
+		};
+
+		[[nodiscard]] bool Accepts(const Override& item, std::string& error) const
+		{
+			const auto target = FindSlot(item.slot);
+			const auto& source = item.source;
+			const auto& animations = item.animations;
+			if (!target || item.provider.empty() || item.provider == "base" ||
+			    item.index >= source.clips.size() || source.clips.size() != animations.animations.size() ||
 			    !_clips.Valid() || !animations.Valid() || !SameSkeleton(*_clips.skeleton, *animations.skeleton)) {
-				error = "invalid provider, clip count or skeleton";
+				error = "unknown slot, invalid provider or incompatible skeleton for " + std::string(item.slot);
 				return false;
 			}
-
-			auto bindings = _bindings;
-			const auto absent = slots.size();
-			std::vector<std::size_t> selected(_bindings.size(), absent);
-			for (std::size_t i = 0; i < slots.size(); ++i) {
-				const auto index = FindSlot(slots[i]);
-				if (!index || selected[*index] != absent) {
-					error = "unknown or duplicate animation slot " + std::string(slots[i]);
-					return false;
-				}
-				const auto& entry = source.clips[i];
-				const auto& anim = animations.animations[i];
-				if (!anim || anim->num_tracks() != _clips.NumJoints() ||
-				    entry.isLoop != _db.clips[*index].isLoop || !std::isfinite(entry.fps) || entry.fps <= 0 ||
-				    entry.frameCount < 2 || entry.frameCount > 65536 || entry.startFrameIndex >= source.frames.size() ||
-				    entry.frameCount > source.frames.size() - entry.startFrameIndex ||
-				    !(std::abs(anim->duration() - entry.DurationSec()) <= 0.0001f) ||
-				    (entry.hasBakedEntryWindow && (entry.entryStartFrame >= entry.entryEndFrame ||
-				                                   entry.entryEndFrame > entry.frameCount))) {
-					error = "incompatible animation or feature range for " + std::string(slots[i]);
-					return false;
-				}
-				selected[*index] = i;
-				bindings[*index].provider = provider;
-				bindings[*index].sourceIndex = i;
+			const auto& entry = source.clips[item.index];
+			const auto& anim = animations.animations[item.index];
+			if (!anim || anim->num_tracks() != _clips.NumJoints() ||
+			    entry.isLoop != _db.clips[*target].isLoop || !std::isfinite(entry.fps) || entry.fps <= 0 ||
+			    entry.frameCount < 2 || entry.frameCount > 65536 || entry.startFrameIndex >= source.frames.size() ||
+			    entry.frameCount > source.frames.size() - entry.startFrameIndex ||
+			    !(std::abs(anim->duration() - entry.DurationSec()) <= 0.0001f) ||
+			    (entry.hasBakedEntryWindow && (entry.entryStartFrame >= entry.entryEndFrame ||
+			                                   entry.entryEndFrame > entry.frameCount))) {
+				error = "incompatible animation or feature range for " + std::string(item.slot);
+				return false;
 			}
+			return true;
+		}
 
-			Matching::MotionDatabase next;
-			next.clips.reserve(_bindings.size());
-			next.frames.reserve(_db.frames.size());
-			for (std::size_t i = 0; i < selected.size(); ++i) {
-				const bool replace = selected[i] != absent;
-				const auto& input = replace ? source : _db;
-				const auto& clip = input.clips[replace ? selected[i] : i];
-				if (next.frames.size() + clip.frameCount > 1'000'000) {
-					error = "combined bank exceeds MMDB frame limit";
+		// Resolve all winners at once so even a large pack stack builds just one
+		// search index per distinct set. Leave the destination intact on failure.
+		[[nodiscard]] bool ApplyOverrides(std::span<const Override> winners, ResolvedBank& out, std::string& error) const
+		{
+			if (winners.empty() || winners.size() > _bindings.size()) {
+				error = "invalid override count";
+				return false;
+			}
+			std::vector<const Override*> selected(_bindings.size());
+			std::size_t totalFrames = _db.frames.size();
+			for (const auto& item : winners) {
+				if (!Accepts(item, error)) return false;
+				const auto index = *FindSlot(item.slot);
+				if (selected[index]) {
+					error = "duplicate slot " + std::string(item.slot);
 					return false;
 				}
-				// Copy only authored data. A new clip can have a different duration,
-				// entry window and braking phase, regardless of its filename.
+				selected[index] = &item;
+				totalFrames += item.source.clips[item.index].frameCount;
+				totalFrames -= _db.clips[index].frameCount;
+			}
+			if (totalFrames > 1'000'000) {
+				error = "combined bank exceeds MMDB frame limit";
+				return false;
+			}
+			ResolvedBank result;
+			result._clips = _clips;
+			result._bindings = _bindings;
+			auto& next = result._db;
+			next.clips.reserve(_bindings.size());
+			next.frames.reserve(totalFrames);
+			for (std::size_t i = 0; i < selected.size(); ++i) {
+				const auto* item = selected[i];
+				const auto& input = item ? item->source : _db;
+				const auto& clip = input.clips[item ? item->index : i];
+				if (item) {
+					auto& binding = result._bindings[i];
+					binding.provider = item->provider;
+					binding.sourceIndex = item->index;
+					result._clips.animations[i] = item->animations.animations[item->index];
+				}
+				// Recompute frame-dependent metadata for the destination role.
 				Matching::ClipEntry e;
 				static_cast<Matching::ClipRole&>(e) = _db.clips[i];
 				e.name = clip.name;
@@ -131,13 +159,7 @@ namespace OSF::Locomotion::Animation
 				next.frames.insert(next.frames.end(), first, first + clip.frameCount);
 			}
 			next.BuildFrameMetadata();
-
-			// No further validation or allocations after taking ownership of poses.
-			for (std::size_t i = 0; i < selected.size(); ++i) {
-				if (selected[i] != absent) _clips.animations[i] = std::move(animations.animations[selected[i]]);
-			}
-			_db = std::move(next);
-			_bindings = std::move(bindings);
+			out = std::move(result);
 			return true;
 		}
 

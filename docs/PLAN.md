@@ -39,7 +39,7 @@ The holstered bank appends 28 directional stops after the original 170 clips so 
 
 ### Animation slots
 
-The DLL binds only the built-in animations. The slot catalog is internal. There is no add-on directory, public manifest format or conditional selection yet.
+Both development and release builds load optional compiled animation packs. See [player installation](../README.md#optional-animation-packs) and the [authoring example](#build-an-animation-pack).
 
 [Base slots](../tools/retarget_gasp/base_slots.py) pair a stable key with each source and loop flag. Both builders consume that order. [Catalog generation](../tools/retarget_gasp/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the Character Bus. The MMDB and pack formats are unchanged.
 
@@ -52,7 +52,42 @@ The DLL binds only the built-in animations. The slot catalog is internal. There 
 
 [ResolvedBank](../src/Animation/ResolvedBank.h) binds the database and Ozz library once, before configuring the matcher, airborne controller, stance transitions and idle breaks. Each binding records its slot, provider and index within that provider. The base path moves the original arrays and search index intact. Unrecognized legacy clips remain playable. Only unambiguous slots can be targeted.
 
-The offline pack test exercises `ApplyOverrides` with decoded clips. A valid replacement inherits the destination's [movement role](../src/Matching/MotionDatabase.h) and supplies its own animation, sample rate, frame data and entry window. The bank rebuilds derived metadata and search indices before publishing the set. A rejected set leaves the previous bindings intact. Resolve sets before driver setup. Never apply them to a bank in use by the blend stack.
+[AnimPacks](../src/Animation/AnimPacks.cpp) reads `Packs/*.ozzpack` once after the base banks load. It validates the entire file before accepting any of its slots. The loader checks the header, checksum, record bounds, finite motion features, loop flags, skeleton names and parents, track counts and durations. Add-ons use a separate OSFA v1 header, a slot table, MMDB v3 frame rows and one Ozz archive. Install only trusted packages. The checksum detects accidental corruption.
+
+The resolver builds the winning tables for universal, male and female playback at startup. Sex-specific tables are allocated only when a specific override wins. Banks share unchanged Ozz tracks. A replacement inherits the slot's [movement role](../src/Matching/MotionDatabase.h) and supplies its own pose, sample rate, features and entry window. Each bank retains the original indices for jumps, idle breaks, stance changes and telemetry. Its frame indices, contact-derived timings and search data are rebuilt together.
+
+The advancing player pass reads `TESNPC::GetSex()` from the current player base only when a sex-specific table exists. Unknown sex uses universal or built-in motion. A change of active tables clears pose, contact and sampling history and refreshes combat idle references if needed. Paused and duplicate passes use the existing replay path. With no packs, the driver keeps the original banks and search indices.
+
+### Build an animation pack
+
+The offline compiler takes a JSON manifest and one motion database with its matching GLBs. This example uses the combat library's neutral forward walk for the female player's straight holstered walk. It demonstrates the slot mapping using existing clips. Run from the repo root after [generating the motion libraries](#generate-the-motion-libraries).
+
+```powershell
+xmake build osf-locomotion-pack
+$tool = '.\build\windows\x64\releasedbg\osf-locomotion-pack.exe'
+& $tool --slots
+& $tool --addon tools/pack/examples/female-walk.json assets/gasp_combat/combat.mmdb build/demo_female_walk.ozzpack
+```
+
+The [example manifest](../tools/pack/examples/female-walk.json) uses this format.
+
+```json
+{
+  "version": 1,
+  "id": "demo_female_walk",
+  "sex": "female",
+  "priority": 10,
+  "overrides": {
+    "walk.forward": "M_Neutral_Walk_Loop_F"
+  }
+}
+```
+
+- Give each file a unique ID of 1 to 63 lowercase ASCII letters, digits, underscores or hyphens. The ID `base` is reserved. Use unique filenames so a mod manager can expose all installed files.
+- Set `sex` to `male`, `female` or `universal` (default). Priority is a signed 32-bit integer, default 0. A larger number wins per slot, followed by sex specificity and then ascending ID.
+- Map slot keys to exact source clip names in the MMDB. `--slots` lists the slot key, built-in example and loop requirement. You can mix holstered and combat destinations. Loop flags must match. Use one key per slot.
+- Supply GLBs relative to the MMDB using the same Starfield locomotion skeleton as the built-in bank. Each clip needs its own matching motion features. A loose GLB alone lacks the original root travel needed for matching. The compiler consumes baked data and does not infer movement from an in-place GLB.
+- Distribute just the verified output file under `SFSE/Plugins/OSF/Locomotion/Packs/`. The settings and selected clips are embedded. Recompile after editing the manifest. The loader limits each file to 256 MiB and the combined accepted input to 512 MiB.
 
 ### Stops and turns
 

@@ -19,6 +19,14 @@ On level ground, releasing a straight walk with one foot planted ahead lets the 
 
 **Stride and other movement mods** can also control facing. Use one 360° controller at a time. Installing Stride does not automatically disable OSF's controller.
 
+## Optional animation packs
+
+Install compiled animation add-ons as separate mods. Put each add-on directly in `Data/SFSE/Plugins/OSF/Locomotion/Packs/`, for example `Packs/female_walk.ozzpack`. Keep the original `Locomotion.ozzpack` one directory above. Restart Starfield after adding, removing or updating packs.
+
+Packs can target male players, female players or everyone. The game's player sex selects the applicable packs. A walk replacement leaves the run, starts, stops and turns alone unless the pack replaces those too. With no add-ons, both sexes use the same built-in animations.
+
+Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then the alphabetically first pack ID. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
+
 ## Settings
 
 Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game. When OSF Settings is installed, its values take precedence for the options it manages.

@@ -9,7 +9,7 @@
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/LocomotionPack.h"
-#include "Animation/ResolvedBank.h"
+#include "Animation/AnimPacks.h"
 #include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
@@ -181,7 +181,11 @@ namespace OSF::Locomotion::Animation
 		struct LocomotionBank
 		{
 			bool                     loaded = false;
-			ResolvedBank             motion;
+			ResolvedBank             base;
+			const ResolvedBank*      variant = nullptr;  // Owned by Impl::packs.
+			[[nodiscard]] const ResolvedBank& Motion() const noexcept { return variant ? *variant : base; }
+			std::int32_t             standIdle = -1;
+			std::int32_t             crouchIdle = -1;
 			AirborneController       airborne;
 			std::int32_t             standToCrouchClip = -1;
 			std::int32_t             crouchToStandClip = -1;
@@ -266,6 +270,8 @@ namespace OSF::Locomotion::Animation
 		// Reject NPC updates before taking the player pose lock.
 		std::atomic_bool               loaded{ false };
 		std::atomic_bool               enabled{ true };
+		AnimPacks                      packs;
+		bool                           selectBySex = false;
 		LocomotionBank                 holsteredBank;
 		LocomotionBank                 combatBank;
 		BankMode                       activeBankMode = BankMode::kNone;
@@ -467,7 +473,7 @@ namespace OSF::Locomotion::Animation
 				"l_thigh", "l_calf", "l_foot", "r_thigh", "r_calf", "r_foot",
 				"l_clavicle", "l_biceps", "l_forearm", "l_wrist"
 			};
-			const auto& activeDb = ActiveBank().motion.Database();
+			const auto& activeDb = ActiveBank().Motion().Database();
 			REX::INFO("[PoseDiag] === {} (clip={}, frame={:.1f}, rate={:.2f}, heightScale={:.4f}) ===",
 				a_tag, currentClip,
 				(currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size())
@@ -716,7 +722,7 @@ namespace OSF::Locomotion::Animation
 
 		void CaptureLivePose(const float* a_localBuf) noexcept
 		{
-			const auto& refClips = holsteredBank.motion.Clips();
+			const auto& refClips = holsteredBank.Motion().Clips();
 			const int n = refClips.NumJoints();
 			if (static_cast<int>(livePose.size()) != n) {
 				livePose.resize(static_cast<std::size_t>(n));
@@ -809,7 +815,7 @@ namespace OSF::Locomotion::Animation
 			float                                 a_timeSec,
 			std::vector<ozz::math::SoaTransform>& a_outSoa) noexcept
 		{
-			const auto& bankClips = ActiveBank().motion.Clips();
+			const auto& bankClips = ActiveBank().Motion().Clips();
 			if (a_slotIdx >= BlendStack::kMaxSlots ||
 				a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= bankClips.animations.size()) {
 				return false;
@@ -830,7 +836,7 @@ namespace OSF::Locomotion::Animation
 			bool a_stampUpperBody, bool a_stampHeadNeck,
 			const OSFLocomotionBlackboardV1* a_replay = nullptr) const noexcept
 		{
-			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(holsteredBank.motion.Clips().NumJoints())) {
+			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(holsteredBank.Motion().Clips().NumJoints())) {
 				return false;
 			}
 			const auto stampEnd = PoseStampCount(binding.lowerWaistEnd, binding.bodyUpperEnd,
@@ -901,7 +907,7 @@ namespace OSF::Locomotion::Animation
 			if (!a_model || !a_localBuf || !a_out.IsNonZero() || !aerialChain.HasSpine()) {
 				return;
 			}
-			const int n = holsteredBank.motion.Clips().NumJoints();
+			const int n = holsteredBank.Motion().Clips().NumJoints();
 			if (static_cast<int>(livePose.size()) != n) {
 				livePose.resize(static_cast<std::size_t>(n));
 			}
@@ -1423,8 +1429,8 @@ namespace OSF::Locomotion::Animation
 			SampledFrame&              a_out) noexcept
 		{
 			auto& bank = ActiveBank();
-			const auto& db = bank.motion.Database();
-			const auto& clips = bank.motion.Clips();
+			const auto& db = bank.Motion().Database();
+			const auto& clips = bank.Motion().Clips();
 
 			const bool useExternalHandback =
 				(mode == DriveMode::kInactive) &&
@@ -2519,7 +2525,7 @@ namespace OSF::Locomotion::Animation
 			const Matching::QueryFeatures& a_query,
 			const SampledFrame&            a_sampled) noexcept
 		{
-			const auto& db = ActiveBank().motion.Database();
+			const auto& db = ActiveBank().Motion().Database();
 			const auto& activeClip = db.clips[static_cast<std::size_t>(currentClip)];
 
 			// Sync non-COM bone local translations directly from rig->local (skips 66x MatrixToUnitQuat).
@@ -3272,6 +3278,9 @@ namespace OSF::Locomotion::Animation
 		_impl->loaded.store(false, std::memory_order_release);
 		_impl->holsteredBank.loaded = false;
 		_impl->combatBank.loaded = false;
+		_impl->holsteredBank.variant = _impl->combatBank.variant = nullptr;
+		_impl->selectBySex = false;
+		_impl->packs = {};
 		LocomotionPack assets;
 		std::string error;
 #if OSF_LOCOMOTION_PACKED
@@ -3322,15 +3331,33 @@ namespace OSF::Locomotion::Animation
 #endif
 		}
 #endif
+		// Optional providers never gate the base install. Resolve before the
+		// first compose, including the unknown-sex (universal) fallback.
+		try {
+			const ResolvedBank empty;
+			const auto report = _impl->packs.Load(root / "Packs", _impl->holsteredBank.base,
+				_impl->combatBank.loaded ? _impl->combatBank.base : empty);
+			for (const auto& message : report.warnings)
+				REX::WARN("[Locomotion] Animation packs: {}", message);
+			for (const auto& id : report.loaded)
+				REX::INFO("[Locomotion] Loaded animation pack '{}'", id);
+			_impl->selectBySex = _impl->packs.HasSexOverrides();
+			SelectPlayerPacks(nullptr);
+		} catch (const std::exception& ex) {
+			_impl->holsteredBank.variant = _impl->combatBank.variant = nullptr;
+			_impl->selectBySex = false;
+			_impl->packs = {};
+			REX::WARN("[Locomotion] Using built-in animations after pack error: {}", ex.what());
+		}
 		_impl->loaded.store(true, std::memory_order_release);
 		return true;
 	}
 
 	void LocomotionDriver::InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets)
 	{
-		_impl->holsteredBank.motion.BindBase(BankKind::Holstered, std::move(assets.holsteredDb), std::move(assets.holsteredClips));
-		const auto& hDb = _impl->holsteredBank.motion.Database();
-		const auto& hClips = _impl->holsteredBank.motion.Clips();
+		_impl->holsteredBank.base.BindBase(BankKind::Holstered, std::move(assets.holsteredDb), std::move(assets.holsteredClips));
+		const auto& hDb = _impl->holsteredBank.Motion().Database();
+		const auto& hClips = _impl->holsteredBank.Motion().Clips();
 		const int numJoints = hClips.NumJoints();
 		const auto numSoaJoints = static_cast<std::size_t>(hClips.skeleton->num_soa_joints());
 		for (auto& ctx : _impl->samplingCtxs) ctx.Resize(numJoints);
@@ -3514,13 +3541,13 @@ namespace OSF::Locomotion::Animation
 	{
 		auto& newClips = assets.combatClips;
 		// Verify skeleton compatibility with holstered bank so shared ozz joint indices stay exact.
-		const int expectedJoints = _impl->holsteredBank.motion.Clips().NumJoints();
+		const int expectedJoints = _impl->holsteredBank.Motion().Clips().NumJoints();
 		if (newClips.NumJoints() != expectedJoints) {
 			REX::ERROR("[Locomotion] Combat skeleton joint count mismatch ({} vs expected {})",
 				newClips.NumJoints(), expectedJoints);
 			return false;
 		}
-		const auto hNames = _impl->holsteredBank.motion.Clips().skeleton->joint_names();
+		const auto hNames = _impl->holsteredBank.Motion().Clips().skeleton->joint_names();
 		const auto cNames = newClips.skeleton->joint_names();
 		for (int i = 0; i < expectedJoints; ++i) {
 			if (Math::ToLower(hNames[i]) != Math::ToLower(cNames[i])) {
@@ -3530,15 +3557,14 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		_impl->combatBank.motion.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
-		const auto& cDb = _impl->combatBank.motion.Database();
-		const auto& cClips = _impl->combatBank.motion.Clips();
+		_impl->combatBank.base.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
+		const auto& cDb = _impl->combatBank.Motion().Database();
 		_impl->combatBank.airborne.Configure(cDb);
 		_impl->combatBank.standToCrouchClip = -1;
 		_impl->combatBank.crouchToStandClip = -1;
-		_impl->combatBank.hasIdleHipsRef = false;
-		std::int32_t standIdleClip = -1;
-		std::int32_t crouchIdleClip = -1;
+		auto& standIdleClip = _impl->combatBank.standIdle;
+		auto& crouchIdleClip = _impl->combatBank.crouchIdle;
+		standIdleClip = crouchIdleClip = -1;
 		std::size_t pivotCount = 0;
 		std::size_t boxCount = 0;
 		std::size_t standTurnCount = 0;
@@ -3556,6 +3582,20 @@ namespace OSF::Locomotion::Animation
 			if (c.isBoxCut) ++boxCount;
 			if (c.isStandTurn) ++standTurnCount;
 		}
+		RefreshCombatIdle();
+		_impl->combatBank.loaded = true;
+
+		REX::INFO("[Locomotion] Loaded combat bank '{}' ({} clips [{} pivots, {} boxCuts, {} standTurns, {} jump/fall/land], {} frames)",
+			source.string(), cDb.clips.size(), pivotCount, boxCount, standTurnCount,
+			_impl->combatBank.airborne.JumpClipCount(), cDb.frames.size());
+		return true;
+	}
+
+	void LocomotionDriver::RefreshCombatIdle()
+	{
+		const auto& cClips = _impl->combatBank.Motion().Clips();
+		const int expectedJoints = cClips.NumJoints();
+		_impl->combatBank.hasIdleHipsRef = false;
 		if (_impl->waistBridge.com >= 0 && _impl->waistBridge.hips >= 0) {
 			auto captureIdleHipsRef = [&](std::int32_t a_clipIdx, float a_outRef[4]) -> bool {
 				if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= cClips.animations.size()) {
@@ -3576,19 +3616,42 @@ namespace OSF::Locomotion::Animation
 				Math::QuatNormalize(a_outRef);
 				return true;
 			};
-			const bool okStand = captureIdleHipsRef(standIdleClip, _impl->combatBank.standIdleHipsActorRef);
-			const bool okCrouch = captureIdleHipsRef(crouchIdleClip, _impl->combatBank.crouchIdleHipsActorRef);
+			const bool okStand = captureIdleHipsRef(_impl->combatBank.standIdle, _impl->combatBank.standIdleHipsActorRef);
+			const bool okCrouch = captureIdleHipsRef(_impl->combatBank.crouchIdle, _impl->combatBank.crouchIdleHipsActorRef);
 			if (okStand && !okCrouch) {
 				std::memcpy(_impl->combatBank.crouchIdleHipsActorRef, _impl->combatBank.standIdleHipsActorRef, sizeof(_impl->combatBank.standIdleHipsActorRef));
 			}
 			_impl->combatBank.hasIdleHipsRef = okStand;
 		}
-		_impl->combatBank.loaded = true;
+	}
 
-		REX::INFO("[Locomotion] Loaded combat bank '{}' ({} clips [{} pivots, {} boxCuts, {} standTurns, {} jump/fall/land], {} frames)",
-			source.string(), cDb.clips.size(), pivotCount, boxCount, standTurnCount,
-			_impl->combatBank.airborne.JumpClipCount(), cDb.frames.size());
-		return true;
+	void LocomotionDriver::SelectPlayerPacks(RE::PlayerCharacter* player)
+	{
+		Audience audience = Audience::Universal;
+		if (player) {
+			const auto base = player->GetBaseObject();
+			const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
+			if (npc) {
+				const auto sex = npc->GetSex();
+				if (sex == RE::SEX::kFemale) audience = Audience::Female;
+				else if (sex == RE::SEX::kMale) audience = Audience::Male;
+			}
+		}
+		const auto* h = _impl->packs.Find(BankKind::Holstered, audience);
+		const auto* c = _impl->packs.Find(BankKind::Combat, audience);
+		const bool combatChanged = _impl->combatBank.variant != c;
+		if (!combatChanged && _impl->holsteredBank.variant == h) return;
+
+		// Slot indices and roles stay fixed, including jump and idle-break
+		// catalogs. Pose cursors, contacts and combat idle offsets do not.
+		if (_impl->loaded.load(std::memory_order_relaxed)) ResetPlaybackLocked();
+		for (auto& ctx : _impl->samplingCtxs) ctx.Invalidate();
+		_impl->holsteredBank.variant = h;
+		_impl->combatBank.variant = c;
+		if (combatChanged && _impl->combatBank.loaded) RefreshCombatIdle();
+		REX::DEBUG("[Locomotion] Animation pack selection {} (holstered={}, combat={})",
+			audience == Audience::Female ? "female" : audience == Audience::Male ? "male" : "universal",
+			h ? "custom" : "base", c ? "custom" : "base");
 	}
 
 	void LocomotionDriver::SetEnabled(bool a_enabled) noexcept
@@ -3614,6 +3677,11 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetCombatSmoothMoverAllowed(false);
 		dirCtrl.SetNativeMovementOverride(false);
 		dirCtrl.SetPowerTargetAimActive(false);
+		ResetPlaybackLocked();
+	}
+
+	void LocomotionDriver::ResetPlaybackLocked()
+	{
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
 		_impl->stopRotation = {};
@@ -3727,6 +3795,9 @@ namespace OSF::Locomotion::Animation
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
 			const bool allowRigWarn = !a_ctx.isFirstPerson && (a_ctx.cameraState == RE::CameraState::kThirdPerson);
+			// Only the advancing player pass may change banks. Duplicate compose
+			// passes restamp the cached pose and never inspect the actor.
+			if (status.loaded && a_modelNode && _impl->selectBySex) SelectPlayerPacks(a_ctx.player);
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
@@ -3928,7 +3999,7 @@ namespace OSF::Locomotion::Animation
 				: a_ctx.headingRad;
 
 			auto& activeBank = _impl->ActiveBank();
-			const auto& activeDb = activeBank.motion.Database();
+			const auto& activeDb = activeBank.Motion().Database();
 			Matching::QueryFeatures query{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);

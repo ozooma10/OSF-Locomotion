@@ -63,9 +63,11 @@ namespace OSF::Locomotion::Animation
 
 	struct ClipLibrary
 	{
-		ozz::unique_ptr<ozz::animation::Skeleton>                skeleton;
-		std::vector<ozz::unique_ptr<ozz::animation::Animation>>  animations;
-		std::vector<JointTrs>                                    restPose;
+		// Decoded tracks are immutable. Sex-specific tables share the same Ozz
+		// objects (including the original ozz::Deleter) across unmodified slots.
+		std::shared_ptr<const ozz::animation::Skeleton>               skeleton;
+		std::vector<std::shared_ptr<const ozz::animation::Animation>> animations;
+		std::vector<JointTrs>                                         restPose;
 
 		[[nodiscard]] bool Valid() const noexcept { return skeleton != nullptr && !animations.empty(); }
 		[[nodiscard]] int  NumJoints() const noexcept { return skeleton ? skeleton->num_joints() : 0; }
