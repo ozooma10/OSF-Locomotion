@@ -1,5 +1,17 @@
 # OSF Locomotion test results
 
+## Camera steering and reversal continuity
+
+December 15, 2026 · Responsive · Offline full-body replay at `9103b64`
+
+The camera sweep starts after 3.1 seconds of forward movement. At 60 Hz a 120°/s camera pan previously slowed the jogging body from 105 to 23°/s in one frame as the curved run began. It now goes from 105 to 107°/s. On a 90°/s walking pan, the earlier switch from start to loop took the body from 60 to 169°/s. The body now turns at about 87°/s on both sides of that switch.
+
+The sweep covered both directions at 60, 90, 120, 150 and 180°/s, walking and jogging at 30, 60, 120 and 144 Hz. Of the 80 runs, 32 jogs entered a curved clip. All 32 previously lost more than half their turn speed on entry. None did after the change.
+
+For eight 180° turns interrupted after 200, 300 or 417 ms, the median peak change between successive frames' rotation fell from 4.93° to 1.00°. The UE5 Mover reference measured 0.95° at 60 Hz. Across all 36 matched trials, mean heading error over the first 1.25 seconds fell from 5.36° to 5.17°. Some individual walking reversals still differed by over 15° on average. The 240-case sweep finished within 2.7° of the intended facing.
+
+The [matching tests](WORKBENCH.md#offline-tests) exercise both camera directions and releases during 165° and 180° turns. They check the simulated body and capsule. Rendered motion in Starfield still needs a live check.
+
 ## Directional stops after the foot contact adjustment
 
 December 15, 2026 · Offline Responsive comparison · Development DLL `11A1EACB99AA`

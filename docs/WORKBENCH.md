@@ -15,7 +15,7 @@ The C++ tests exercise movement, poses, matching, integration and pack loading. 
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |
-| `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs and 128 full-body turns at 30, 60, 120 and 144 Hz |
+| `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs, 128 full-body turns, 16 camera sweeps and 16 pivot releases at 30, 60, 120 and 144 Hz |
 | `osf-locomotion-directional-test.exe` | Responsive walk and jog timing to 5% speed on release and 50% and 90% on restart, plus braking distance and prediction agreement |
 | `osf-locomotion-workbench-test.exe` | 20 cases at 30, 60, 120 and 144 Hz |
 | `osf-locomotion-stress-test.exe` | 36 combinations of preset, update rate and speed scaling, including uneven frame times and 50 ms hitches |
