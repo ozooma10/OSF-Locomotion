@@ -202,7 +202,6 @@ namespace OSF::Locomotion::Animation
 		{
 			const RE::BGSModelNode*      modelNode = nullptr;
 			const RE::BGSModelNode::Rig* rig = nullptr;
-			const void*                  localData = nullptr;
 			const void*                  nodesData = nullptr;
 			std::uint32_t                nodeCount = 0;
 			std::uint32_t                hipsNodeIndex = UINT32_MAX;
@@ -223,7 +222,7 @@ namespace OSF::Locomotion::Animation
 			std::vector<std::uint16_t>   lowerAndWaistOzzIndices;
 			std::vector<std::uint16_t>   upperOnlyOzzIndices;
 
-			// Shadow passes can supply a different local buffer on the same skeleton.
+			// Bindings store indices. Each compose pass reads the current local pose buffer.
 			[[nodiscard]] bool MatchesSkeleton(const RE::BGSModelNode* a_model) const noexcept
 			{
 				return modelNode == a_model && rig == a_model->rig && nodesData == a_model->nodes.data() &&
@@ -235,7 +234,6 @@ namespace OSF::Locomotion::Animation
 			{
 				modelNode = nullptr;
 				rig = nullptr;
-				localData = nullptr;
 				nodesData = nullptr;
 				nodeCount = 0;
 				hipsNodeIndex = UINT32_MAX;
@@ -513,10 +511,10 @@ namespace OSF::Locomotion::Animation
 				return false;
 			}
 			const auto* rig = a_model->rig;
-			const void* localData = rig->local->data;
 			const void* nodesData = a_model->nodes.data();
 			const std::uint32_t nodeCount = a_model->nodes.size();
-			const RigMath::RigIdentity identity{ a_model, rig, localData, nodesData, a_model->rigBoneCount, nodeCount };
+			// A new pose buffer can still signal that an incomplete skeleton is ready to retry.
+			const RigMath::RigIdentity identity{ a_model, rig, rig->local->data, nodesData, a_model->rigBoneCount, nodeCount };
 			if ((warnedIncompatibleRig || !a_allowIncompatibleNotice || a_model->rigBoneCount < 20u) &&
 			    failedRig.ShouldSkip(identity)) {
 				if (a_allowIncompatibleNotice && a_model->rigBoneCount >= 20u) {
@@ -524,11 +522,11 @@ namespace OSF::Locomotion::Animation
 				}
 				return false;
 			}
-			const bool sameRigBuffers = binding.MatchesSkeleton(a_model) && binding.localData == localData;
-			if (sameRigBuffers && binding.nodeCount == nodeCount) {
+			const bool sameSkeleton = binding.MatchesSkeleton(a_model);
+			if (sameSkeleton && binding.nodeCount == nodeCount) {
 				return !binding.bones.empty();
 			}
-			if (sameRigBuffers && !binding.bones.empty()) {
+			if (sameSkeleton && !binding.bones.empty()) {
 				// Trailing VFX nodes attached/detached without reallocating rig buffers: verify all bound slots stay intact.
 				bool allIntact = true;
 				for (const auto& b : binding.bones) {
@@ -559,7 +557,6 @@ namespace OSF::Locomotion::Animation
 			binding.Invalidate();
 			binding.modelNode = a_model;
 			binding.rig = rig;
-			binding.localData = localData;
 			binding.nodesData = nodesData;
 			binding.nodeCount = nodeCount;
 			binding.rigBoneCount = a_model->rigBoneCount;

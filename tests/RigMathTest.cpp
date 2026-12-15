@@ -55,6 +55,9 @@ namespace
 		next.rig = &rebuilt;
 		Check(!failure.ShouldSkip(next), "New rig on same model and bone count retries immediately");
 		next = key;
+		next.localData = &rebuilt;
+		Check(!failure.ShouldSkip(next), "New local pose buffer retries an incomplete binding immediately");
+		next = key;
 		next.nodesData = &rebuilt;
 		Check(!failure.ShouldSkip(next), "Replacement nodes retry immediately");
 		next = key;

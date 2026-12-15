@@ -319,9 +319,11 @@ namespace OSF::Locomotion::Input
 #endif
 			(*InputHookSlot())(a_this, a_queueHead);
 
+			// Keep profiler command polling outside both input timing scopes.
+			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
+
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
-			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
 			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 			Movement::DirectionalController::GetSingleton().SyncMenuAndCameraState();
 
