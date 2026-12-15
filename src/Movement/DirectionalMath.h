@@ -22,6 +22,12 @@ namespace OSF::Locomotion::Movement
 	using Math::WrapPi;
 	using Math::Wrap2Pi;
 
+	// Full-input, unmodified holstered travel. Presets share these endpoints,
+	// while acceleration, steering and braking remain independently tunable.
+	inline constexpr float kWalkSpeedMps = 1.09f;
+	inline constexpr float kJogSpeedMps = 5.00f;
+	inline constexpr float kSprintSpeedMps = 7.75f;
+
 	[[nodiscard]] inline float FastHypot2D(float a_x, float a_y) noexcept
 	{
 		return Math::FastHypot(a_x, a_y);

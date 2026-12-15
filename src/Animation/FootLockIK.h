@@ -4,6 +4,7 @@
 // Pose joints use actor-local coordinates (+Z up) and xyzw quaternions.
 
 #include "Matching/Inertializer.h"
+#include "Movement/DirectionalMath.h"
 #include "Telemetry/RigMath.h"
 
 #include <algorithm>
@@ -403,8 +404,17 @@ namespace OSF::Locomotion::Animation
 	class FootLockController
 	{
 	public:
+		struct WalkStop
+		{
+			bool track = false;       // sample the displayed walk, before stop debounce
+			bool hold = false;        // straight release, stop clip or its standing idle
+			bool resume = false;      // continuing forward from a gathered stance
+			float framesLeft = -1.0f; // until the trailing foot lands, negative during debounce
+		};
+
 		struct Config
 		{
+			WalkStop walkStop{};
 			float acquireThreshold = 0.68f;      // mmdb contact curve threshold to pin foot
 			float releaseThreshold = 0.42f;      // prompt unpin on push-off before swing lift
 			float liftUnlockHeightZ = 0.175f;    // immediately release pin once animated ankle lifts into swing
@@ -422,8 +432,14 @@ namespace OSF::Locomotion::Animation
 			float rapidDescentBlend = 0.0f;      // [0..1] when capsule slides rapidly down a steep edge (attenuates downward terrain plunge)
 			float maxAnkleTiltRad = 0.56f;       // ~32 deg max ankle pitch/roll alignment to terrain surface normal
 			float minStrideScale = 0.35f;        // compress horizontal stride smoothly when actualSpeed << clipSpeed (UE5 StrideWarping)
-			float maxStrideScale = 1.05f;        // SmoothMover runs at 1.03..1.13x playRate -> normal strideScale == 1.00x.
+			float maxStrideScale = 1.05f;        // Cover the remaining speed difference after cadence matching.
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
+			RigMath::Vec3 recoveryOffset[2]{}; // guide a trailing swing directly to the final stance
+			bool  pinForefoot = false;         // allow a heel rise about a world-space ball contact
+			int   stopSupport = -1;             // braking foot at rest (0 left, 1 right)
+			float stopSupportStrength = 0.0f;
+			RigMath::Vec3 stopPlantLocal{};     // where the clip's support ankle will be when the capsule stops
+			float stopReturnDistance = 0.0f;    // authored XY distance to the final plant
 			bool  isSlopeClip = false;           // legacy boolean alias (sets slopeClipWeight = 1.0 when slopeClipWeight == 0)
 			float slopeClipWeight = 0.0f;        // [0..1] continuous BlendStack weight of active Slope_up/down clips (prevents crossfade Z pops)
 			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
@@ -433,6 +449,7 @@ namespace OSF::Locomotion::Animation
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
+			bool  followToeRoll = false;         // straight running loops can roll onto the forefoot
 			float maxToeDorsiflexRad = 0.62f;    // ~35.5 deg realistic max upward boot-toe flex during push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
 		};
@@ -455,6 +472,8 @@ namespace OSF::Locomotion::Animation
 		void Reset() noexcept
 		{
 			_feet = {};
+			_walk = {};
+			_restart = {};
 			_strideScale = 1.0f;
 			_pelvisDrop = 0.0f;
 			_pelvisDropVel = 0.0f;
@@ -465,12 +484,15 @@ namespace OSF::Locomotion::Animation
 			_hasStrideDir = false;
 		}
 
+		[[nodiscard]] int WalkSupport() const noexcept { return _walk.support; }
+
 		// Releases active ground locks smoothly (e.g. on clip switch) so the old clip's world pin
 		// decays cleanly to FK and the incoming clip's planted foot can acquire a fresh world pin
 		// once the release settles (instead of staying locked out until the next swing lift).
 		void SoftReleasePins() noexcept
 		{
 			for (auto& f : _feet) {
+				f.stopReturnDistance = 0.0f;
 				if (f.locked || f.weight > 0.02f) {
 					f.softReleasePending = true;
 				}
@@ -511,9 +533,13 @@ namespace OSF::Locomotion::Animation
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float decay = Math::ExpDecay(dt, 0.028f);
 			const float footRotDecay = Math::ExpDecay(dt, 0.036f);
+			_restart.Fade(dt);
+			const float walkWeight = _walk.Release(dt);
 			_strideScale += (1.0f - _strideScale) * Math::ExpAlpha(dt, 0.040f);
 
 			const bool needAny =
+				_restart.active ||
+				walkWeight > 0.0f ||
 				_pelvisDrop > 1e-4f ||
 				std::abs(_pelvisDropVel) > 1e-3f ||
 				std::abs(_dynPelvisZ) > 1e-4f ||
@@ -554,8 +580,10 @@ namespace OSF::Locomotion::Animation
 
 			for (std::size_t i = 0; i < 2; ++i) {
 				auto& st = _feet[i];
+				st.stopReturnDistance = 0.0f;
 				if (st.locked && st.hasWorldPin && chainsValid) {
-					const RigMath::Vec3 pinLocal = RigMath::InversePoint(a_actorWorld, st.worldPin);
+					auto pinLocal = RigMath::InversePoint(a_actorWorld, st.worldPin);
+					pinLocal.y += st.rollForward;
 					st.releaseLocalOffset = {
 						std::clamp((pinLocal.x - fks[i]->footPos.x) * st.weight, -0.25f, 0.25f),
 						std::clamp((pinLocal.y - fks[i]->footPos.y) * st.weight, -0.25f, 0.25f),
@@ -616,17 +644,22 @@ namespace OSF::Locomotion::Animation
 				return;
 			}
 			const float totalComShiftZ = -_pelvisDrop + _dynPelvisZ;
+			const float forwardShift = _walk.shift * walkWeight + _restart.shift;
+			a_ioPose[static_cast<std::size_t>(a_left.com)].pos[1] += forwardShift;
 			if (std::abs(totalComShiftZ) > 1e-4f) {
 				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[2] += totalComShiftZ;
 			}
 			for (std::size_t i = 0; i < 2; ++i) {
 				const auto& st = _feet[i];
 				const bool hasTilt = (st.terrainNormal.z < 0.9995f);
-				const bool solveFoot = st.hasReleaseOffset || std::abs(st.terrainZ) > 0.0015f ||
+				const bool solveFoot = _restart.active || walkWeight > 0.0f || st.hasReleaseOffset || std::abs(st.terrainZ) > 0.0015f ||
 				                       hasTilt || (std::abs(totalComShiftZ) > 0.002f && st.weight > 0.05f);
 				float finalFootRot[4]{ fks[i]->footRot[0], fks[i]->footRot[1], fks[i]->footRot[2], fks[i]->footRot[3] };
 				if (solveFoot) {
 					LegFkSnapshot fkPost = *fks[i];
+					ShiftForward(fkPost, forwardShift);
+					if (walkWeight > 0.0f && _walk.releaseSide == static_cast<int>(i))
+						_walk.BlendSole(fkPost.footRot, walkWeight);
 					if (std::abs(totalComShiftZ) > 1e-4f) {
 						fkPost.hipsPos.z += totalComShiftZ;
 						fkPost.thighPos.z += totalComShiftZ;
@@ -643,7 +676,7 @@ namespace OSF::Locomotion::Animation
 						ik_detail::QuatFromVectors({ 0.0f, 0.0f, 1.0f }, st.terrainNormal, ankleTiltQ);
 					}
 					SolveTwoBoneLeg(
-						a_ioPose, *chains[i], tgt, hasTilt ? ankleTiltQ : nullptr, &fkPost,
+						a_ioPose, *chains[i], tgt + _walk.offset[i] * walkWeight + _restart.offset[i], hasTilt ? ankleTiltQ : nullptr, &fkPost,
 						nullptr, finalFootRot);
 				}
 				if (std::abs(st.toeBendRad) > 0.002f && chains[i]->HasToe()) {
@@ -675,6 +708,8 @@ namespace OSF::Locomotion::Animation
 		{
 			DebugState dbg{};
 			if (!a_left.Valid() || !a_right.Valid() || !a_actorWorld.IsValid()) {
+				_walk = {};
+				_restart = {};
 				return dbg;
 			}
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -727,8 +762,8 @@ namespace OSF::Locomotion::Animation
 			const bool strideWarpActive = std::abs(_strideScale - 1.0f) > 0.015f;
 
 			// 1. Evaluate initial FK for both legs (reuse caller snapshots when provided).
-			const LegFkSnapshot fkL = a_preFkL ? *a_preFkL : ComputeLegFk(a_ioPose, a_left);
-			const LegFkSnapshot fkR = a_preFkR ? *a_preFkR : ComputeLegFk(a_ioPose, a_right);
+			LegFkSnapshot fkL = a_preFkL ? *a_preFkL : ComputeLegFk(a_ioPose, a_left);
+			LegFkSnapshot fkR = a_preFkR ? *a_preFkR : ComputeLegFk(a_ioPose, a_right);
 
 			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
 			const float rapidDesc = std::clamp(a_cfg.rapidDescentBlend, 0.0f, 1.0f);
@@ -811,8 +846,67 @@ namespace OSF::Locomotion::Animation
 			float effWeightR = 0.0f;
 			bool  shouldSolveL = false;
 			bool  shouldSolveR = false;
-			RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, strideWarpActive, effWeightL, shouldSolveL);
-			RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, strideWarpActive, effWeightR, shouldSolveR);
+			const auto toeOffset = [&](const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
+				if ((!a_cfg.followToeRoll && !a_cfg.pinForefoot) || terrainActive || !leg.HasToe() ||
+				    static_cast<std::size_t>(leg.toe) >= a_ioPose.size()) return {};
+				const auto& toe = a_ioPose[leg.toe];
+				return ik_detail::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
+			};
+			RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, strideWarpActive, toeOffset(a_left, fkL), effWeightL, shouldSolveL);
+			RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, strideWarpActive, toeOffset(a_right, fkR), effWeightR, shouldSolveR);
+
+			if (!terrainActive) {
+				auto adjustRecovery = [&](int i, RigMath::Vec3& target, bool& solve) {
+					if (_feet[i].locked || RigMath::LengthXY(a_cfg.recoveryOffset[i]) < 0.0001f) return;
+					target = target + a_cfg.recoveryOffset[i];
+					solve = true;
+				};
+				adjustRecovery(0, targetL, shouldSolveL);
+				adjustRecovery(1, targetR, shouldSolveR);
+			}
+
+			// The walk pin spans three clips. Apply it after ordinary clip locks
+			// and before the common reach, pelvis and knee constraints.
+			const bool flat = effSlopeW < 0.01f && !hasTerrainTilt &&
+				std::abs(_feet[0].terrainZ) < 0.015f && std::abs(_feet[1].terrainZ) < 0.015f;
+			const bool resume = flat && a_cfg.walkStop.resume;
+			if (resume && _walk.gathered && _walk.support >= 0 && RigMath::Dot(_walk.forward, a_actorWorld.row1) >= 0.98f &&
+			    RigMath::Length(RigMath::InversePoint(a_actorWorld, _walk.world)) < 0.55f) {
+				_restart.Begin(a_actorWorld, targetL, targetR, _walk.shift);
+				// Keep the existing heel rotation and vertical release. Horizontal
+				// offsets now belong to the two independent first steps.
+				_walk.shift = 0.0f;
+				for (auto& v : _walk.offset) v.x = v.y = 0.0f;
+			}
+			float forwardShift = 0.0f;
+			if (_restart.active) {
+				_restart.Update(resume, a_actorWorld, dt, targetL, targetR, fkL.hipsPos,
+					a_contactL, a_contactR, a_cfg);
+				targetL = targetL + _restart.offset[0];
+				targetR = targetR + _restart.offset[1];
+				forwardShift = _restart.shift;
+				shouldSolveL = shouldSolveR = true;
+			}
+			if (_walk.support >= 0 || _walk.elapsed > 0.0f) {
+				if (a_cfg.walkStop.hold && _walk.support >= 0 && _walk.elapsed == 0.0f) {
+					const auto& leg = _walk.support == 0 ? a_left : a_right;
+					if (leg.HasToe() && static_cast<std::size_t>(leg.toe) < a_ioPose.size()) {
+						const auto& toe = a_ioPose[leg.toe];
+						_walk.LevelSole({ toe.pos[0], toe.pos[1], toe.pos[2] });
+					}
+				}
+				const float weight = _walk.Update(a_cfg.walkStop, flat, a_actorWorld, dt,
+					fkL, fkR, targetL, targetR, effWeightL, effWeightR);
+				if (weight > 0.0f) {
+					forwardShift += _walk.shift * weight;
+					shouldSolveL = shouldSolveR = true;
+				}
+			}
+			if (forwardShift != 0.0f) {
+				a_ioPose[static_cast<std::size_t>(a_left.com)].pos[1] += forwardShift;
+				ShiftForward(fkL, forwardShift);
+				ShiftForward(fkR, forwardShift);
+			}
 
 			float effTerrainDeltaL = 0.0f;
 			float effTerrainDeltaR = 0.0f;
@@ -931,6 +1025,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			float reachDrop = 0.0f;
+			const float longStep = Math::Smoothstep(1.05f, 1.10f, _strideScale);
 			const std::pair<const LegFkSnapshot*, std::pair<RigMath::Vec3, float>> pairs[2]{
 				{ &fkL, { targetL, std::max(effWeightL, (std::abs(effTerrainDeltaL) > 0.002f) ? 1.0f : 0.0f) } },
 				{ &fkR, { targetR, std::max(effWeightR, (std::abs(effTerrainDeltaR) > 0.002f) ? 1.0f : 0.0f) } },
@@ -939,7 +1034,10 @@ namespace OSF::Locomotion::Animation
 				if (tgtPair.second <= 0.01f) continue;
 				const float reach = fkPtr->upperLen + fkPtr->lowerLen;
 				const float dist = RigMath::Length(tgtPair.first - fkPtr->thighPos);
-				const float softLimit = reach * 0.940f;
+				// Give the pelvis time to follow an extended trailing leg before
+				// the soft knee limit would pull the ankle off its world pin.
+				const float trailing = Math::Smoothstep(0.10f, 0.30f, fkPtr->thighPos.y - tgtPair.first.y);
+				const float softLimit = reach * (0.940f - 0.025f * trailing * longStep);
 				if (dist > softLimit) {
 					reachDrop = std::max(reachDrop, (dist - softLimit) * tgtPair.second);
 				}
@@ -985,6 +1083,9 @@ namespace OSF::Locomotion::Animation
 					const float moveSmooth = Math::Smoothstep(1.2f, 3.2f, a_actualSpeedMps);
 					dropHalfLife = 0.048f + 0.028f * moveSmooth;
 				}
+			}
+			if (clampedDrop > _pelvisDrop && terrainNeededDrop <= 0.004f) {
+				dropHalfLife = std::lerp(dropHalfLife, 0.038f, longStep);
 			}
 			Math::ApproachCriticallyDamped(_pelvisDrop, _pelvisDropVel, clampedDrop, dropHalfLife, dt);
 			// Clamp only to the constant anatomical ceiling (NEVER the instantaneous unsmoothed maxReachDrop)
@@ -1090,12 +1191,233 @@ namespace OSF::Locomotion::Animation
 			dbg.terrainOffR = effTerrainDeltaR;
 			dbg.toeBendDegL = toeDegL;
 			dbg.toeBendDegR = toeDegR;
-			dbg.lockedL = _feet[0].locked;
-			dbg.lockedR = _feet[1].locked;
+			dbg.lockedL = _feet[0].locked || (_walk.support == 0 && _walk.elapsed > 0.0f);
+			dbg.lockedR = _feet[1].locked || (_walk.support == 1 && _walk.elapsed > 0.0f);
+			// A player can resume just before the clip's double-contact flag.
+			// Use the solved stance, including an early landing during the blend.
+			_walk.gathered = _walk.support >= 0 && _walk.elapsed > 0.0f && a_cfg.walkStop.framesLeft >= 0.0f &&
+				std::max(finalFootPosL.z, finalFootPosR.z) <= 0.145f &&
+				std::abs(finalFootPosL.y - finalFootPosR.y) <= 0.075f;
+			if (_walk.gathered) {
+				_restart.anchor[0] = RigMath::TransformPoint(a_actorWorld, finalFootPosL);
+				_restart.anchor[1] = RigMath::TransformPoint(a_actorWorld, finalFootPosR);
+				auto hips = fkL.hipsPos;
+				hips.y -= forwardShift;
+				_restart.hipsStart = RigMath::TransformPoint(a_actorWorld, hips);
+			}
+			if (flat && a_cfg.walkStop.track && _walk.elapsed == 0.0f) {
+				_walk.Track(a_actorWorld, finalFootPosL, finalFootPosR, dt);
+				if (_walk.support >= 0) {
+					std::copy_n(_walk.support == 0 ? finalFootRotL : finalFootRotR, 4, _walk.heel);
+					std::copy_n(_walk.heel, 4, _walk.sole);
+				}
+			} else {
+				_walk.previousSide = -1;
+			}
 			return dbg;
 		}
 
 	private:
+		static void ShiftForward(LegFkSnapshot& fk, float shift) noexcept
+		{
+			fk.hipsPos.y += shift;
+			fk.thighPos.y += shift;
+			fk.calfPos.y += shift;
+			fk.footPos.y += shift;
+		}
+
+		// After a walk stop the displayed stance can be 30 cm ahead of the
+		// start clip's own contacts. Each foot gives up its offset only while
+		// that foot advances. A shared timer would slide the supporting foot.
+		struct WalkRestart
+		{
+			using Vec3 = RigMath::Vec3;
+			Vec3 anchor[2]{}, start[2]{}, offset[2]{};
+			Vec3 hipsStart{}, forward{};
+			float originalShift = 0.0f, shift = 0.0f, age = 0.0f, fadeSec = 0.0f;
+			bool lifted[2]{};
+			bool active = false;
+
+			void Begin(const RigMath::Transform& root, Vec3 left, Vec3 right, float bodyShift) noexcept
+			{
+				start[0] = RigMath::TransformPoint(root, left);
+				start[1] = RigMath::TransformPoint(root, right);
+				forward = root.row1;
+				originalShift = bodyShift;
+				lifted[0] = lifted[1] = false;
+				age = 0.0f;
+				active = true;
+				fadeSec = 0.0f;
+			}
+
+			// Turning, jumping, uneven terrain or a cancelled start must not
+			// keep chasing the old contacts.
+			void Fade(float dt) noexcept
+			{
+				if (!active) return;
+				const float prev = 1.0f - Math::Smoothstep(0.0f, 0.30f, fadeSec);
+				fadeSec += dt;
+				if (fadeSec >= 0.30f || prev <= 0.0001f) {
+					*this = {};
+					return;
+				}
+				const float decay = (1.0f - Math::Smoothstep(0.0f, 0.30f, fadeSec)) / prev;
+				for (auto& v : offset) v = v * decay;
+				shift *= decay;
+			}
+
+			void Update(bool resume, const RigMath::Transform& root, float dt, Vec3 left, Vec3 right, Vec3 hips,
+				float contactL, float contactR, const Config& cfg) noexcept
+			{
+				age += dt;
+				const auto hipsOrigin = RigMath::InversePoint(root, hipsStart);
+				// Drop stale world targets on displacement or if a missing
+				// lift would drag a planted leg beyond its normal stride.
+				const float travelLimit = lifted[0] && lifted[1] ? 1.4f : 0.60f;
+				if (fadeSec > 0.0f || !resume || age > 1.25f || RigMath::Dot(forward, root.row1) < 0.98f ||
+				    hipsOrigin.y < -travelLimit || hipsOrigin.y > 0.25f ||
+				    std::abs(hipsOrigin.x) > 0.35f || std::abs(hipsOrigin.z - hips.z) > 0.35f) {
+					Fade(dt);
+					return;
+				}
+				// Smoothstep has a maximum slope of 1.5. Spread the correction
+				// over more travel than that so the result keeps moving forward.
+				auto remaining = [](float travel, float delta) {
+					return 1.0f - Math::Smoothstep(0.0f, std::max(0.30f, 1.8f * std::abs(delta)), travel);
+				};
+				const float bodyTravel = hips.y - hipsOrigin.y;
+				// An interrupted stop may still be leaning forward. Absorb its
+				// recovery within the same 18 cm budget as the standing pose.
+				shift = std::min(0.18f, originalShift * remaining(bodyTravel, originalShift) - std::min(0.0f, bodyTravel));
+				for (int i = 0; i < 2; ++i) {
+					const auto foot = i == 0 ? left : right;
+					const auto pin = RigMath::InversePoint(root, anchor[i]);
+					// The ordinary IK tether can give way before toe-off. Keep
+					// the displayed contact and measure travel from actual lift.
+					if (!lifted[i]) {
+						if ((i == 0 ? contactL : contactR) >= cfg.releaseThreshold && foot.z <= cfg.liftUnlockHeightZ) {
+							start[i] = RigMath::TransformPoint(root, foot);
+							offset[i] = { pin.x - foot.x, pin.y - foot.y, 0.0f };
+							continue;
+						}
+						lifted[i] = true;
+					}
+					const auto origin = RigMath::InversePoint(root, start[i]);
+					const float travel = foot.y - origin.y;
+					const float delta = pin.y - origin.y;
+					const float w = remaining(travel, delta);
+					offset[i] = { (pin.x - foot.x) * w, std::max(pin.y - foot.y, delta * w), 0.0f };
+				}
+				if (lifted[0] && lifted[1] && shift == 0.0f &&
+				    RigMath::Dot(offset[0], offset[0]) < 1e-8f && RigMath::Dot(offset[1], offset[1]) < 1e-8f)
+					*this = {};
+			}
+		} _restart;
+
+		struct WalkPlant
+		{
+			int support = -1;
+			int previousSide = -1;
+			int releaseSide = -1;
+			RigMath::Vec3 world{}, forward{};
+			RigMath::Vec3 offset[2]{};
+			float heel[4]{}, sole[4]{};
+			float elapsed = 0.0f;
+			float releaseSec = 0.0f;
+			float swingFrames = 0.0f;
+			bool gathered = false;
+			float shift = 0.0f;
+
+			void Track(const RigMath::Transform& root, RigMath::Vec3 left, RigMath::Vec3 right, float dt) noexcept
+			{
+				// Contact curves lag heel strike. Check actual world speed too:
+				// a low ankle on its way forward is still in swing.
+				const bool isLeft = left.y > right.y;
+				const auto lead = isLeft ? left : right;
+				const auto last = world;
+				world = RigMath::TransformPoint(root, lead);
+				forward = root.row1;
+				const int side = isLeft ? 0 : 1;
+				const bool planted = previousSide == side && RigMath::LengthXY(world - last) <= 0.55f * dt;
+				previousSide = side;
+				support = planted && lead.y >= 0.07f && lead.y <= 0.38f && lead.z <= 0.135f &&
+					std::abs(left.y - right.y) >= 0.18f ? side : -1;
+			}
+
+			// Roll down about the ankle without turning the shoe sideways.
+			// On the Starfield standing rig the ball is 9.56 cm below the ankle.
+			void LevelSole(RigMath::Vec3 toe) noexcept
+			{
+				const auto v = ik_detail::QuatRotate(heel, toe);
+				constexpr float drop = 0.0956f;
+				const float xy2 = RigMath::Dot(v, v) - drop * drop;
+				if (xy2 <= 0.0f || RigMath::LengthXY(v) < 0.01f) return;
+				const float k = std::sqrt(xy2) / RigMath::LengthXY(v);
+				float tilt[4];
+				ik_detail::QuatFromVectors(v, { v.x * k, v.y * k, -drop }, tilt);
+				Math::QuatMul(tilt, heel, sole);
+			}
+
+			void BlendSole(float* rotation, float weight) const noexcept
+			{
+				float rolled[4];
+				Math::QuatSlerp(heel, sole, Math::Smoothstep(0.0f, 0.12f, elapsed), rolled);
+				Math::QuatSlerp(rotation, rolled, weight, rotation);
+			}
+
+			// Release the residual pose after any restart handoff.
+			float Release(float dt) noexcept
+			{
+				if (support >= 0) releaseSide = support;
+				support = -1;
+				if (elapsed == 0.0f) return 0.0f;
+				releaseSec += dt;
+				if (releaseSec >= 0.30f) {
+					*this = {};
+					return 0.0f;
+				}
+				return 1.0f - Math::Smoothstep(0.0f, 0.30f, releaseSec);
+			}
+
+			float Update(const WalkStop& input, bool flat, const RigMath::Transform& root, float dt,
+				LegFkSnapshot& fkL, LegFkSnapshot& fkR, RigMath::Vec3& left, RigMath::Vec3& right,
+				float& weightL, float& weightR) noexcept
+			{
+				auto pin = RigMath::InversePoint(root, world);
+				if (!input.hold || !flat || support < 0 || RigMath::Dot(forward, root.row1) < 0.98f ||
+				    pin.y < -0.15f || pin.y > 0.41f || std::abs(pin.x) > 0.27f || std::abs(pin.z - 0.12f) > 0.06f) {
+					const float w = Release(dt);
+					if (w > 0.0f) BlendSole(releaseSide == 0 ? fkL.footRot : fkR.footRot, w);
+					left = left + offset[0] * w;
+					right = right + offset[1] * w;
+					return w;
+				}
+				const auto origL = left, origR = right;
+				auto& lead = support == 0 ? left : right;
+				auto& swing = support == 0 ? right : left;
+				elapsed = std::min(1.0f, elapsed + dt);
+				BlendSole(support == 0 ? fkL.footRot : fkR.footRot, 1.0f);
+				pin.z = std::lerp(pin.z, 0.1154f, Math::Smoothstep(0.0f, 0.12f, elapsed));
+				lead = pin;
+				float gather = 0.0f;
+				if (input.framesLeft >= 0.0f) {
+					swingFrames = std::max(swingFrames, input.framesLeft);
+					gather = 1.0f - Math::Smoothstep(0.0f, std::max(1.0f, swingFrames), input.framesLeft);
+				}
+				// Keep the authored swing arc. Land just behind the lead shoe
+				// and transfer weight over the feet without moving the capsule.
+				swing.x = std::lerp(swing.x, support == 0 ? 0.13f : -0.13f, gather);
+				swing.y = std::lerp(swing.y, pin.y - 0.035f, gather);
+				swing.z = std::lerp(swing.z, 0.1154f, Math::Smoothstep(0.80f, 1.0f, gather));
+				shift = std::clamp(pin.y - 0.02f, -0.04f, 0.18f) * Math::Smoothstep(0.06f, 0.52f, elapsed);
+				offset[0] = left - origL;
+				offset[1] = right - origR;
+				weightL = support == 0 ? 1.0f : gather;
+				weightR = support == 1 ? 1.0f : gather;
+				return 1.0f;
+			}
+		} _walk;
+
 		struct FootState
 		{
 			bool          locked = false;
@@ -1113,6 +1435,11 @@ namespace OSF::Locomotion::Animation
 			float         toeBendRad = 0.0f;     // smoothed actor-space toe pitch delta (+ = dorsiflex up)
 			RigMath::Vec3 terrainNormal{ 0.0f, 0.0f, 1.0f };
 			RigMath::Vec3 worldPin{};
+			RigMath::Vec3 toePinWorld{};
+			bool          hasToePin = false;
+			float         pinnedToeReach = 0.0f;
+			float         rollForward = 0.0f;
+			float         stopReturnDistance = 0.0f;
 			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band)
 			RigMath::Vec3 releaseLocalVel{};     // C1 critically-damped release velocity (zero overshoot, zero frame-0 snap)
 		};
@@ -1213,7 +1540,10 @@ namespace OSF::Locomotion::Animation
 			    !a_dyn.isCrouching &&
 			    terrainDynRoom > 0.05f &&
 			    a_actualSpeedMps >= 0.85f) {
-				const float spdNorm = Math::Smoothstep(0.85f, 6.2f, a_actualSpeedMps);
+				// Reach full step compression at a sprint, including after the
+				// increase in jog cadence. Preserve the separate strafe tuning.
+				const float fullDipSpeed = a_dyn.isCombatLowerOnly ? 6.2f : Movement::kSprintSpeedMps;
+				const float spdNorm = Math::Smoothstep(0.85f, fullDipSpeed, a_actualSpeedMps);
 				const float stepGrav = std::clamp(std::pow(g, 0.72f), 0.22f, 1.85f);
 				const float combatAtten = a_dyn.isCombatLowerOnly ? 0.55f : 1.0f;
 				// Prevent rapid consecutive steps from ratcheting COM downward while already compressed.
@@ -1239,7 +1569,8 @@ namespace OSF::Locomotion::Animation
 				const float decel = std::isfinite(a_dyn.forwardDecelMps2) ? std::max(0.0f, a_dyn.forwardDecelMps2) : 0.0f;
 				const float decelExcess = std::max(0.0f, decel - 3.5f);
 				if (decelExcess > 0.05f) {
-					const float stopAtten = (a_dyn.isStopping && !a_dyn.inReversalBrake) ? 0.20f : 1.0f;
+					const float stopAtten = (a_dyn.isStopping && !a_dyn.inReversalBrake)
+						? (a_dyn.isCombatLowerOnly || a_dyn.isCrouching ? 0.20f : 0.12f) : 1.0f;
 					const float rawBrakeDip = Math::SoftClamp(decelExcess * 0.0027f * stopAtten, 0.032f);
 					const float brakeCap = std::min(0.060f, 0.040f * std::max(1.0f, dynScale));
 					eqZ = -Math::SoftClamp(rawBrakeDip * gravWeight * suitScale * stanceScale * terrainDynRoom * dynScale, brakeCap);
@@ -1248,7 +1579,12 @@ namespace OSF::Locomotion::Animation
 
 			// 4. Advance exact analytical critically-damped 2nd-order spring.
 			if (a_dt > 1e-5f) {
-				Math::ApproachCriticallyDamped(_dynPelvisZ, _dynPelvisVel, eqZ, baseSpringHl, a_dt);
+				// On short stops, let the previous stride's strike impulse settle
+				// within the brake instead of carrying it into the idle pose.
+				const bool settling = a_dyn.isStopping && !a_dyn.inReversalBrake &&
+					!a_dyn.isCrouching && !a_dyn.isCombatLowerOnly && !a_dyn.isLandingPose;
+				const float halfLife = settling ? std::min(baseSpringHl, 0.048f) : baseSpringHl;
+				Math::ApproachCriticallyDamped(_dynPelvisZ, _dynPelvisVel, eqZ, halfLife, a_dt);
 			}
 			_dynPelvisZ = std::clamp(_dynPelvisZ, -effMaxDipM, 0.015f);
 			if (std::abs(eqZ) < 1e-4f && std::abs(_dynPelvisZ) < 0.0004f && std::abs(_dynPelvisVel) < 0.004f) {
@@ -1397,6 +1733,7 @@ namespace OSF::Locomotion::Animation
 			float                     a_effSlopeW,
 			const RigMath::Vec3&      a_strideDirLocal,
 			bool                      a_strideWarpActive,
+			const RigMath::Vec3&      a_toeOffset,
 			float&                    a_outEffWeight,
 			bool&                     a_outShouldSolve) noexcept
 		{
@@ -1486,12 +1823,25 @@ namespace OSF::Locomotion::Animation
 
 			// Acquire a fresh world pin only when unlocked, not awaitingLift, lockStrength allows pinning,
 			// and previous release has settled.
-			const float maxLockW = std::clamp(a_cfg.lockStrength, 0.0f, 1.0f);
+			const bool stopSupport = a_cfg.stopSupport == static_cast<int>(a_idx);
+			const float maxLockW = std::clamp(stopSupport ? a_cfg.stopSupportStrength : a_cfg.lockStrength, 0.0f, 1.0f);
+			if (!stopSupport || !st.hasReleaseOffset) st.stopReturnDistance = 0.0f;
+			const float driftStart = std::min(a_cfg.maxHorizontalDriftM * 0.76f, a_cfg.maxHorizontalDriftM - 0.04f);
+			// A late swing can pass through the blend gate while still behind the body.
+			// Wait until the plant can stay inside the tether throughout braking.
 			if (!st.locked && !st.awaitingLift && !st.softReleasePending && st.weight <= 0.05f &&
-			    maxLockW >= 0.15f &&
+			    st.stopReturnDistance == 0.0f &&
+			    maxLockW >= (stopSupport ? a_cfg.acquireThreshold : 0.15f) &&
+			    (!stopSupport || (a_cfg.stopReturnDistance > 0.01f &&
+			        RigMath::LengthXY(baseLocal - a_cfg.stopPlantLocal) < driftStart - 0.01f)) &&
 			    effContact >= a_cfg.acquireThreshold && a_fk.footPos.z <= baseLiftUnlockZ) {
 				st.locked = true;
 				st.worldPin = fkWorld;
+				if (stopSupport) st.weight = maxLockW;
+				st.hasToePin = stopSupport && a_cfg.pinForefoot && RigMath::LengthXY(a_toeOffset) > 0.02f;
+				if (st.hasToePin) st.toePinWorld = RigMath::TransformPoint(a_actorWorld, baseLocal + a_toeOffset);
+				st.pinnedToeReach = a_cfg.followToeRoll ? std::min(a_toeOffset.y, 0.125f) : 0.0f;
+				st.rollForward = 0.0f;
 				st.hasWorldPin = true;
 				st.hasReleaseOffset = false;
 				st.releaseLocalOffset = {};
@@ -1500,6 +1850,26 @@ namespace OSF::Locomotion::Animation
 
 			if (st.locked && st.hasWorldPin) {
 				RigMath::Vec3 pinLocal = RigMath::InversePoint(a_actorWorld, st.worldPin);
+				// During heel rise a fixed ankle pulls the toe backward. Follow part of
+				// the lost forward reach, keeping the lateral pin and all reach limits.
+				// Carry the last correction through release instead of snapping back.
+				if (st.hasToePin && stopSupport && a_cfg.pinForefoot && RigMath::LengthXY(a_toeOffset) > 0.02f) {
+					// Preserve the ball of the foot as pitch and heading change. Keep
+					// the corrected pin for a continuous release or airborne handoff.
+					const auto toeAnkle = RigMath::InversePoint(a_actorWorld, st.toePinWorld) - a_toeOffset;
+					const float shift = RigMath::LengthXY(toeAnkle - pinLocal);
+					if (shift < 0.06f) {
+						pinLocal = toeAnkle;
+						st.worldPin = RigMath::TransformPoint(a_actorWorld, pinLocal);
+					} else {
+						st.hasToePin = false;
+					}
+				} else if (st.pinnedToeReach > 0.0f && a_toeOffset.y > 0.0f) {
+					const float roll = std::clamp((st.pinnedToeReach - a_toeOffset.y) * 0.5f, 0.0f, 0.020f);
+					const float step = std::min(0.004f, 0.24f * a_dt);
+					st.rollForward += std::clamp(roll - st.rollForward, -step, step);
+				}
+				pinLocal.y += st.rollForward;
 				// Keep vertical Z anchored to animated ground height so slopes/stairs track capsule Z.
 				pinLocal.z = a_fk.footPos.z;
 				const float errXY = RigMath::LengthXY(pinLocal - baseLocal);
@@ -1524,7 +1894,6 @@ namespace OSF::Locomotion::Animation
 				// tether limit (76% = 19 cm, strictly above the 18 cm flat-ground pin budget), or the
 				// top of a stretched push-off lift window (eliminates the velocity cliff at release).
 				const float reachFade = 1.0f - Math::Smoothstep(legReach * 0.978f, maxReach, hipDist);
-				const float driftStart = std::min(a_cfg.maxHorizontalDriftM * 0.76f, a_cfg.maxHorizontalDriftM - 0.04f);
 				const float driftFade = 1.0f - Math::Smoothstep(driftStart, a_cfg.maxHorizontalDriftM, errXY);
 				const float pushOffPreFade = (a_fk.footPos.z > baseLiftUnlockZ && errXY > 0.06f)
 					? (1.0f - 0.45f * Math::Smoothstep(baseLiftUnlockZ, std::max(baseLiftUnlockZ + 0.012f, lockedLiftUnlockZ), a_fk.footPos.z) *
@@ -1542,11 +1911,14 @@ namespace OSF::Locomotion::Animation
 				if (errXY > a_cfg.maxHorizontalDriftM || hipDist > maxReach) {
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/true);
 				} else if (st.softReleasePending || lockedLifted || maxLockW < 0.05f) {
+					const bool returning = stopSupport && !st.softReleasePending && a_actualSpeedMps < 0.14f &&
+						effContact < a_cfg.releaseThreshold && a_cfg.stopReturnDistance > 0.01f;
 					// If release was triggered early by stretch-attenuated push-off while still in ground
 					// contact (!lifted), mark awaitingLift so it eases off gently at groundedTetherHalfLife
 					// until actual toe-off instead of snapping forward mid-push-off.
 					const bool earlyStretchRelease = !st.softReleasePending && (maxLockW >= 0.05f) && lockedLifted && !lifted;
 					beginActorLocalRelease(pinLocal, /*a_setAwaitingLift=*/earlyStretchRelease);
+					if (returning && st.hasReleaseOffset) st.stopReturnDistance = a_cfg.stopReturnDistance;
 				} else {
 					if (st.weight < targetLockW) {
 						st.weight = std::min(targetLockW, st.weight + a_dt * a_cfg.lockAcquireRate);
@@ -1557,6 +1929,25 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			st.softReleasePending = false;
+
+			// Follow the return step instead of springing forward at toe-off.
+			// Keep the offset current so an interruption can resume ordinary release.
+			if (st.stopReturnDistance > 0.0f) {
+				const float remaining = std::min(st.stopReturnDistance, a_cfg.stopReturnDistance);
+				const float fraction = remaining / st.stopReturnDistance;
+				st.releaseLocalOffset = st.releaseLocalOffset * fraction;
+				st.weight *= fraction;
+				st.stopReturnDistance = remaining;
+				if (remaining <= 0.001f) {
+					st.releaseLocalOffset = {};
+					st.hasReleaseOffset = false;
+					st.weight = 0.0f;
+					st.stopReturnDistance = 0.0f;
+				}
+				a_outEffWeight = st.weight;
+				a_outShouldSolve = st.hasReleaseOffset;
+				return baseLocal + st.releaseLocalOffset;
+			}
 
 			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame.
 			// When a still-planted foot breaks its tether (!lifted && awaitingLift), ease off gently
@@ -1581,7 +1972,11 @@ namespace OSF::Locomotion::Animation
 				Math::DecayCriticallyDamped(st.releaseLocalOffset.y, st.releaseLocalVel.y, halfLife, a_dt);
 				st.releaseLocalOffset.z = 0.0f;
 				st.releaseLocalVel.z = 0.0f;
-				if (RigMath::LengthXY(st.releaseLocalOffset) < 0.004f || st.weight < 0.005f) {
+				// Dropping a 4 mm residual in one frame produces a visible pop at
+				// high refresh rates. Finish the grounded stop release below 0.5 mm.
+				const bool resting = !lifted && maxLockW < 0.05f && a_actualSpeedMps < 0.08f;
+				if (RigMath::LengthXY(st.releaseLocalOffset) < (resting ? 0.0005f : 0.004f) ||
+				    st.weight < (resting ? 0.0005f : 0.005f)) {
 					st.releaseLocalOffset = {};
 					st.releaseLocalVel = {};
 					st.hasReleaseOffset = false;

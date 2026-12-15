@@ -14,6 +14,24 @@
 
 namespace OSF::Locomotion::Matching
 {
+	// Keep playback and foot reach paired. The driver samples each slot at
+	// its own rate, then applies stride warp to the blended pose.
+	struct GroundedLimits
+	{
+		float minRate = 0.72f;
+		float maxRate = 1.18f;
+		float maxStrideScale = 1.05f;
+		bool  followToeRoll = false;
+
+		// The distance deliberately covered by longer steps must not also
+		// accumulate as a backward pelvis offset. IK still needs the raw speed.
+		[[nodiscard]] float TranslationSpeed(float a_clipSpeed, float a_actualSpeed) const noexcept
+		{
+			if (maxStrideScale <= 1.05f || a_actualSpeed <= a_clipSpeed) return a_clipSpeed;
+			return std::min(a_actualSpeed, a_clipSpeed * maxStrideScale);
+		}
+	};
+
 	struct MatchWeights
 	{
 		float trajPos[kMmdbTrajSamples]{ 2.5f, 3.5f, 5.0f, 4.0f, 3.0f };
@@ -2296,6 +2314,38 @@ namespace OSF::Locomotion::Matching
 			return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, a_minRate, a_maxRate);
 		}
 
+		[[nodiscard]] static GroundedLimits GetGroundedLimits(
+			const ClipEntry& a_clip, const QueryFeatures& a_query, bool a_combatMode) noexcept
+		{
+			GroundedLimits limits{};
+			if (a_combatMode) return limits;
+
+			const bool run = a_clip.gait == ClipGait::kRunLoop || a_clip.gait == ClipGait::kRunStart;
+			const bool sprint = a_clip.gait == ClipGait::kSprint;
+			if ((run || sprint) && (a_clip.isLoop || a_clip.isStart)) limits.maxRate = 1.31f;
+
+			const bool straight = a_clip.isLoop && !a_clip.isArcLoop &&
+				a_query.turnAngleRad < 0.20f && a_query.intentVolatility < 0.10f;
+			limits.followToeRoll = straight && (run || sprint);
+			if (!straight || !a_query.isMoving || a_query.inReversal || a_query.isCircling ||
+			    a_query.strafeMode || a_query.isCrouching || a_clip.isCrouch ||
+			    a_query.sustainedCurveDir != 0 || a_query.slopeState != 0 || a_clip.slopeDir != 0 ||
+			    a_clip.isTurn || a_clip.isPivot || a_clip.isJump || a_clip.isTransition) {
+				return limits;
+			}
+
+			// Calibrated against the game-queue foot traces (85 / 186 / 241 steps/min).
+			// Cap cadence only above the authored pace. The solver covers the
+			// remaining distance at ground contact, preserving the swing arc.
+			if (a_clip.gait == ClipGait::kWalk) {
+				limits.minRate = 0.729f;
+			} else if (a_clip.gait == ClipGait::kRunLoop || sprint) {
+				limits.maxRate = sprint ? 1.16f : 1.135f;
+				limits.maxStrideScale = 1.16f;
+			}
+			return limits;
+		}
+
 		// Use forward speed on starts so braking in the opposite direction
 		// cannot accelerate the new clip. Reduce the minimum playback rate
 		// when blocked, especially on outgoing slots that still show a fast stride.
@@ -2311,7 +2361,8 @@ namespace OSF::Locomotion::Matching
 			bool  a_isFadingOut = false,
 			bool  a_isStop = false,
 			bool  a_crispStops = false,
-			bool  a_isRefacePivot = false) noexcept
+			bool  a_isRefacePivot = false,
+			GroundedLimits a_limits = {}) noexcept
 		{
 			if (a_isStop && !a_isFadingOut) {
 				// On a Stop clip rootSpeedXY decreases monotonically toward 0:
@@ -2331,8 +2382,9 @@ namespace OSF::Locomotion::Matching
 				}
 				return std::clamp(a_actualSpeedMps / a_clipRootSpeedMps, 1.00f, maxStopRate);
 			}
-			const float baseMinRate = a_combatMode ? 0.65f : 0.72f;
-			const float maxPlayRate = std::clamp(1.18f * std::max(1.0f, a_speedScale), 1.18f, 1.48f);
+			const float baseMinRate = a_combatMode ? 0.65f : a_limits.minRate;
+			const float baseMaxRate = (a_isStart && a_isRefacePivot) ? 1.18f : a_limits.maxRate;
+			const float maxPlayRate = std::min(baseMaxRate * std::max(1.0f, a_speedScale), 1.48f);
 			const float matchSpeed = (!a_combatMode && a_isStart && a_hasMoveIntent)
 				? (a_actualSpeedMps * std::clamp((a_velDotDesired + 0.15f) / 0.65f, 0.0f, 1.0f))
 				: a_actualSpeedMps;

@@ -6,6 +6,7 @@
 #include "Animation/PoseWarping.h"
 #include "Audio/FootstepController.h"
 #include "Matching/MotionDatabase.h"
+#include "Matching/MotionMatcher.h"
 
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
@@ -145,6 +146,165 @@ namespace
 				after.footRot[0] * before.footRot[0] + after.footRot[1] * before.footRot[1] +
 				after.footRot[2] * before.footRot[2] + after.footRot[3] * before.footRot[3]);
 			Check(footDot > 0.999f, "Foot world orientation preserved across shin IK adjustment");
+		}
+
+		// Reproduce the F7 right heel 31 cm ahead at release. The capsule
+		// advances only 10 cm, then the outgoing pose returns to centered idle.
+		{
+			constexpr float dt = 1.0f / 60.0f;
+			FootLockController ctrl;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			cfg.walkStop.track = true;
+			Transform root{};
+			root.row0 = { 0.0f, -1.0f, 0.0f };
+			root.row1 = { 1.0f, 0.0f, 0.0f };
+			auto stride = basePose;
+			stride[left.com].pos[2] -= 0.11f;
+			SolveTwoBoneLeg(stride, right, { 0.066f, 0.31f, 0.122f });
+			SolveTwoBoneLeg(stride, left, { -0.11f, -0.50f, 0.181f });
+			auto pose = stride;
+			for (int i = 0; i < 2; ++i) {
+				pose = stride;
+				ctrl.Apply(pose, left, right, root, 0, 0, 1.09f, 1.09f, dt, cfg);
+			}
+			const auto pin = TransformPoint(root, ComputeLegFk(pose, right).footPos);
+			Check(ctrl.WalkSupport() == 1, "Walk detects a low right heel before the clip contact flag");
+			cfg.walkStop = { .hold = true };
+			float worst = 0.0f;
+			for (int i = 0; i < 90; ++i) {
+				if (i == 3 || i == 33) ctrl.SoftReleasePins();
+				root.pos.x = std::min(0.10f, 0.01f * (i + 1));
+				pose = i < 4 ? stride : basePose;
+				cfg.walkStop.framesLeft = i < 4 ? -1.0f : std::max(0.0f, (32 - i) * 0.5f);
+				ctrl.Apply(pose, left, right, root, 1, 1, 0, 0, dt, cfg);
+				worst = std::max(worst, LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - pin));
+			}
+			Check(worst < 0.01f && std::abs(TransformPoint(root, ComputeLegFk(pose, left).footPos).x - pin.x) < 0.05f,
+				"Walk preserves world support across blend, short braking travel and idle");
+			for (bool jump : { false, true }) {
+				auto interrupted = ctrl;
+				auto prev = ComputeLegFk(pose, right).footPos;
+				float step = 0.0f;
+				for (int i = 0; i < 25; ++i) {
+					auto next = basePose;
+					if (jump) interrupted.ApplyAirborneRelease(next, left, right, root, dt);
+					else interrupted.Apply(next, left, right, root, 0, 0, 0, 0, dt, {});
+					const auto current = ComputeLegFk(next, right).footPos;
+					step = std::max(step, LengthXY(current - prev));
+					prev = current;
+				}
+				Check(interrupted.WalkSupport() < 0 && step < 0.035f && LengthXY(prev - ComputeLegFk(basePose, right).footPos) < 0.002f,
+					"An interrupted walk stance and jump release smoothly and fully");
+			}
+			ctrl.Reset();
+			Check(ctrl.WalkSupport() < 0, "Reset forgets the walk plant");
+		}
+
+		// F7 055332 frames 223 and 578. Both restarts used the right leg
+		// for support, even though the second was S after a half turn.
+		struct RestartCase { float heading, x, y; };
+		for (const auto& sample : { RestartCase{ 1.5351f, 0.0667f, 0.1567f }, RestartCase{ 4.6743f, 0.0246f, 0.1206f } }) {
+			constexpr float dt = 1.0f / 67.0f;
+			Transform root{};
+			root.row0 = { std::cos(sample.heading), -std::sin(sample.heading), 0.0f };
+			root.row1 = { std::sin(sample.heading), std::cos(sample.heading), 0.0f };
+			FootLockController ctrl;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			cfg.walkStop.track = true;
+			for (int i = 0; i < 2; ++i) {
+				auto stride = basePose;
+				stride[left.com].pos[2] -= 0.10f;
+				SolveTwoBoneLeg(stride, right, { sample.x, sample.y + 0.10f, 0.12f });
+				ctrl.Apply(stride, left, right, root, 0, 1, 1.09f, 1.09f, dt, cfg);
+			}
+			// Also cover a restart just before the authored contact marker.
+			cfg.walkStop = { .hold = true, .framesLeft = 18.0f };
+			root.pos = root.row1 * 0.10f;
+			const auto anchor = TransformPoint(root, { sample.x, sample.y, 0.1154f });
+			for (int i = 0; i < 60; ++i) {
+				auto pose = basePose;
+				cfg.walkStop.framesLeft = std::max(sample.heading > 3.0f ? 2.0f : 0.0f, 18.0f - 0.5f * i);
+				ctrl.Apply(pose, left, right, root, 1, 1, 0, 0, dt, cfg);
+			}
+			Check(ctrl.WalkSupport() == 1, "Right support established before the recorded restart");
+			cfg.lockStrength = 1.0f;
+			cfg.walkStop = { .resume = true };
+			ctrl.SoftReleasePins();
+			float drift = 0.0f;
+			for (int i = 0; i <= 25; ++i) {
+				const float t = dt * i;
+				// The capsule moves about 16 cm in the first 0.31 seconds.
+				root.pos = root.row1 * (0.10f + 1.65f * t * t);
+				auto pose = basePose;
+				ctrl.Apply(pose, left, right, root, 0, 1, 3.3f * t, 0, dt, cfg);
+				drift = std::max(drift, LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - anchor));
+			}
+			std::printf("  Right walk restart at %.2f rad: %.2f cm support drift\n", sample.heading, 100 * drift);
+			Check(drift < 0.01f, "Right foot stays planted through the first step in both captured headings");
+			for (bool jump : { false, true }) {
+				auto interrupted = ctrl;
+				auto pose = basePose;
+				for (int i = 0; i < 40; ++i) {
+					pose = basePose;
+					if (jump) interrupted.ApplyAirborneRelease(pose, left, right, root, dt);
+					else interrupted.Apply(pose, left, right, root, 0, 0, 0, 0, dt, {});
+				}
+				Check(LengthXY(ComputeLegFk(pose, right).footPos - ComputeLegFk(basePose, right).footPos) < 0.003f,
+					"Jumping or cancelling a restart clears its support correction");
+			}
+		}
+
+		// The F7 jog stop left the planted ankle about 15 cm behind the clip.
+		// Preserve that offset until lift, then absorb it as the clip steps back.
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			const auto anchor = ComputeLegFk(basePose, left).footPos;
+			FootLockController ctrl;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			cfg.stopSupport = 0;
+			cfg.stopSupportStrength = 1.0f;
+			cfg.stopPlantLocal = anchor;
+			cfg.stopPlantLocal.y += 0.15f;
+			cfg.stopReturnDistance = 0.15f;
+			Transform actor{};
+			auto pose = basePose;
+			auto dbg = ctrl.Apply(pose, left, right, actor, 1.0f, 0.0f, 1.0f, 1.0f, dt, cfg);
+			Check(dbg.lockedL, "Acquire reachable braking foot");
+			for (int i = 1; i <= hz / 2; ++i) {
+				pose = basePose;
+				actor.pos.y = std::min(0.15f, i * dt);
+				const float speed = actor.pos.y < 0.15f ? 1.0f : 0.0f;
+				ctrl.Apply(pose, left, right, actor, 1.0f, 1.0f, speed, speed, dt, cfg);
+				const auto ankle = TransformPoint(actor, ComputeLegFk(pose, left).footPos);
+				Check(LengthXY(ankle - anchor) < 0.001f, "Support stays planted as the trailing foot descends");
+				Check(LengthXY(ComputeLegFk(pose, right).footPos - ComputeLegFk(basePose, right).footPos) < 0.001f,
+					"Braking support does not drag the other foot");
+			}
+			for (int i = 0; i <= hz / 3; ++i) {
+				const float progress = static_cast<float>(i) / (hz / 3);
+				pose = basePose;
+				pose[left.com].pos[1] -= 0.15f * progress;
+				cfg.stopReturnDistance = 0.15f * (1.0f - progress);
+				dbg = ctrl.Apply(pose, left, right, actor, 0.0f, 1.0f, 0.0f, 0.0f, dt, cfg);
+				const auto ankle = TransformPoint(actor, ComputeLegFk(pose, left).footPos);
+				Check(!dbg.lockedL && !dbg.lockedR && LengthXY(ankle - anchor) < 0.002f,
+					"Toe-off follows the authored return without a forward kick");
+				if (i == 0) {
+					auto interrupted = ctrl;
+					interrupted.SoftReleasePins();
+					FootLockController::Config idle{};
+					idle.lockStrength = 0.0f;
+					for (int j = 0; j < hz / 2; ++j) {
+						pose = basePose;
+						interrupted.Apply(pose, left, right, actor, 0.0f, 1.0f, 0.0f, 0.0f, dt, idle);
+					}
+					Check(LengthXY(ComputeLegFk(pose, left).footPos - anchor) < 0.002f,
+						"Interrupted stop releases the remaining correction without further clip samples");
+				}
+			}
 		}
 
 		// 2. FootLockController world-pin test: move capsule forward 18cm while contactL=1.0 ->
@@ -2069,16 +2229,18 @@ namespace
 		const int idleIdx = findClip("M_Relaxed_Stand_Idle_Loop");
 		const int walkIdx = findClip("M_Relaxed_Walk_Loop_F");
 		const int runIdx = findClip("M_Relaxed_Run_Loop_F");
-		Check(idleIdx >= 0 && walkIdx >= 0 && runIdx >= 0, "Locate Idle, Walk_Loop_F, and Run_Loop_F in holstered.mmdb");
-		if (idleIdx < 0 || walkIdx < 0 || runIdx < 0) return;
+		const int sprintIdx = findClip("M_Relaxed_Sprint_Loop_F");
+		Check(idleIdx >= 0 && walkIdx >= 0 && runIdx >= 0 && sprintIdx >= 0, "Locate Idle and all three forward travel loops");
+		if (idleIdx < 0 || walkIdx < 0 || runIdx < 0 || sprintIdx < 0) return;
 
 		std::vector<std::string> rels{
 			db.clips[static_cast<std::size_t>(idleIdx)].glbRelPath,
 			db.clips[static_cast<std::size_t>(walkIdx)].glbRelPath,
 			db.clips[static_cast<std::size_t>(runIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(sprintIdx)].glbRelPath,
 		};
 		ClipLibrary lib;
-		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load Idle/Walk/Run GLBs for pelvis/toe test");
+		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load forward travel GLBs for pelvis/toe test");
 		if (!lib.Valid()) return;
 
 		std::unordered_map<std::string, int> byName;
@@ -2446,6 +2608,65 @@ namespace
 			verifyGaitCycle(1, walkIdx, 1.70f, "Walk_Loop_F");
 			verifyGaitCycle(2, runIdx, 4.25f, "Run_Loop_F");
 		}
+
+		// Compare the same planted frames with and without forefoot roll.
+		// The ankle can advance slightly as the heel rises, but the toe should
+		// travel less while it supports the body.
+		auto checkRoll = [&](int clipIndex, int anim, float speed) {
+			const auto& clip = db.clips[clipIndex];
+			const float root = db.frames[clip.startFrameIndex].rootSpeedXY;
+			QueryFeatures query{};
+			query.isMoving = true;
+			const auto limits = MotionMatcher::GetGroundedLimits(clip, query, false);
+			const float rate = MotionMatcher::ComputeGroundedPlayRate(speed, root, 1.0f,
+				false, false, true, true, 1.0f, false, false, false, false, limits);
+			FootLockController controllers[2];
+			Vec3 previous[2]{};
+			float distance[2]{};
+			float maxReach = 0.0f;
+			bool wasPlanted = false;
+			int samples = 0;
+			for (int i = 0; i < 240; ++i) {
+				Transform world{};
+				world.pos.y = speed * i / 120.0f;
+				const float phase = std::fmod(i * rate / (120.0f * clip.DurationSec()), 1.0f);
+				const auto pose = samplePose(anim, phase);
+				const auto& frame = db.frames[clip.startFrameIndex + std::lround(phase * (clip.frameCount - 1))];
+				Vec3 toes[2]{};
+				bool planted = true;
+				for (int j = 0; j < 2; ++j) {
+					auto p = pose;
+					FootLockController::Config cfg{};
+					cfg.followToeRoll = j == 1 && limits.followToeRoll;
+					cfg.maxStrideScale = limits.maxStrideScale;
+					const auto dbg = controllers[j].Apply(p, left, right, world, frame.contactL, frame.contactR,
+						speed, rate * root, 1.0f / 120, cfg);
+					if (j == 1 && i >= 120) {
+						Check(std::abs(dbg.strideScale * rate * root - speed) < 0.01f, "Stride covers ground at reduced cadence");
+						for (const auto& leg : { left, right }) {
+							const auto fk = ComputeLegFk(p, leg);
+							maxReach = std::max(maxReach, Length(fk.footPos - fk.thighPos) / (fk.upperLen + fk.lowerLen));
+						}
+					}
+					Vec3 fwd{};
+					computeToeState(p, left, toes[j], fwd);
+					toes[j] = TransformPoint(world, toes[j]);
+					planted &= dbg.lockedL && dbg.lockWeightL >= 0.95f && toes[j].z < 0.04f;
+				}
+				if (planted && wasPlanted) {
+					for (int j = 0; j < 2; ++j) distance[j] += LengthXY(toes[j] - previous[j]);
+					++samples;
+				}
+				for (int j = 0; j < 2; ++j) previous[j] = toes[j];
+				wasPlanted = planted;
+			}
+			std::printf("  %s: %d planted samples, toe travel %.2f -> %.2f cm\n",
+				clip.name.c_str(), samples, 100 * distance[0], 100 * distance[1]);
+			Check(samples > 10 && distance[1] < distance[0], "Forefoot roll reduces planted toe drift");
+			Check(maxReach < 0.995f, "Longer steps keep both knees bent");
+		};
+		checkRoll(runIdx, 2, OSF::Locomotion::Movement::kJogSpeedMps);
+		checkRoll(sprintIdx, 3, OSF::Locomotion::Movement::kSprintSpeedMps);
 
 		// 7. Uphill & Downhill 22-deg Ramp Toe Conformance + Airborne Toe Release:
 		{
