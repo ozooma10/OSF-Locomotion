@@ -15,7 +15,7 @@ Both launches used the unmodified release DLL (`387EA90A`) and pack (`44FF5FEC`)
 
 ### Live packed workbench
 
-The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). All six launches above and below removed their five temporary directories each.
+The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). All seven completed runs removed their five temporary directories each.
 
 | Run on December 15 (UTC) | Observations |
 | --- | --- |
@@ -23,8 +23,15 @@ The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL
 | 22:28:53 wall | Four approaches, four native backsteps over 1 cm and zero resulting actor or root backsteps over 1 cm. |
 | 22:35:38 combat | No unexpected upper-body owners in 2,079 lower-body samples. Full-body movement resumed after sheathing. |
 | 22:42:33 combat with Animation | Locomotion yielded on all 88 playback samples. The recorder observed 75 moving full-body samples after handback. |
+| 22:45:42 fresh sprint circles | Normal and 225% speed passed. At 150%, 19 of 250 steps fell below half speed. All three command peaks stayed within target. |
 
 The stress run flagged position shifts with F6 on (+6.84 cm) and off (−4.71 cm). With F6 on, the controller stopped immediately. The actor closed the predicted 6.85 cm gap within 0.03 mm. At 225% sprint speed, 34 of 250 controller steps fell below half speed and one exceeded the target by more than 2%. The 100% and 150% circles had neither issue.
+
+Each slowdown formed one continuous interval near the fixture wall. The controller's X coordinate ranged from −14.63 to −14.53 m during the stress slowdown and stayed at −14.58 m during the fresh run. The separate wall test reached −14.63 m. These measurements are consistent with wall contact. Boosted sprint speed on an unobstructed course remains unverified.
+
+### Add-on coverage
+
+The live crouch-walk comparison remains open. One baseline launch failed during the harness handshake and two stopped at keyboard ownership checks. All three cleanup journals record removal. No add-on pose comparison ran. The [sex-specific test](WORKBENCH.md#offline-tests) also needs a second isolated save.
 
 ## Live pivot timing and camera stops
 
