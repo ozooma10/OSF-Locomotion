@@ -6,6 +6,19 @@
 
 namespace OSF::Locomotion::Animation
 {
+	inline void ConfigurePivotFootLock(FootLockController::Config& cfg, const Matching::ClipEntry& clip,
+		const Matching::QueryFeatures& q) noexcept
+	{
+		// The capsule accelerates out of a jog cut before toe-off. Keep
+		// support through that push, subject to the normal reach limit.
+		if (q.springStops && !q.slopeState && !q.strafeMode && !q.isCrouching &&
+		    clip.isTurn && clip.gait == Matching::ClipGait::kRunTurn && !clip.isTurn180) {
+			cfg.maxHorizontalDriftM = 0.33f;
+		} else if (q.actualSpeedXY > 1.40f) {
+			cfg.lockStrength = std::clamp((2.80f - q.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
+		}
+	}
+
 	// Preserve the outgoing pose and decay joint velocities with a 120 ms
 	// half-life. Blend in pre-IK space so an interrupted
 	// recovery cannot keep running the old backward step under the start.

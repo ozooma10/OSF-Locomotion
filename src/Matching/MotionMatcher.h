@@ -763,10 +763,14 @@ namespace OSF::Locomotion::Matching
 						const float runStopMin = a_q.crispStops ? 2.70f : 2.30f;
 						// With little braking distance left, even a fast start can fit a walk stop.
 						const bool crispShortStop = a_q.crispStops && a_q.predictedStopDistM >= 0.0f && a_q.predictedStopDistM < 0.25f;
-						// Let both gaits compete at the transition between a short start and a jog.
-						const bool overlap = a_q.springStops && !a_q.walkMode && !a_q.brakingFromSprint &&
+						// In the first 20 degrees of a reversal the approach foot is
+						// still in stride. Let both gaits compete again after the plant.
+						const bool overlapSpeed = a_q.springStops && !a_q.walkMode && !a_q.brakingFromSprint &&
 							normSpd >= 2.30f && normSpd <= 3.60f && !crispShortStop;
-						const bool wantRunStop = (normSpd >= runStopMin) && !crispShortStop && !a_ctx.lightJogStop;
+						const bool runningApproach = overlapSpeed && a_q.stopFacing.fromTurn &&
+							std::abs(a_q.stopFacing.turnCw) >= 160.0f * Math::kDegToRad;
+						const bool overlap = overlapSpeed && !runningApproach;
+						const bool wantRunStop = runningApproach || (normSpd >= runStopMin && !crispShortStop && !a_ctx.lightJogStop);
 						if (a_clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 							return false;
 						}
@@ -1135,6 +1139,17 @@ namespace OSF::Locomotion::Matching
 				const auto& clip = a_db.clips[static_cast<std::size_t>(a_currentClip)];
 				const auto  clampedF = static_cast<std::uint32_t>(
 					std::clamp<std::int32_t>(a_currentFrame, 0, static_cast<std::int32_t>(clip.frameCount) - 1));
+				// Some jog cuts reach the normal loop handoff in flight. Let the
+				// next foot land so the loop can match a real stance.
+				if (clip.isTurn && !clip.isTurn180 && clip.gait == ClipGait::kRunTurn && a_query.springStops &&
+				    qCtx.cruisingForward && qCtx.wantsJogOrFaster && !qCtx.wantsSprint && !a_forceImmediateSwitch &&
+				    !a_query.slopeState && clampedF + a_w.nonLoopEndMarginFrames < clip.frameCount &&
+				    clampedF >= TurnExitFrame(clip, a_query) && clampedF < TurnExitFrame(clip, a_query) + 8u) {
+					const auto& step = a_db.frames[clip.startFrameIndex + clampedF];
+					if (std::max(step.contactL, step.contactR) < 0.68f)
+						return { static_cast<std::uint16_t>(a_currentClip), static_cast<std::uint16_t>(clampedF),
+							clip.startFrameIndex + clampedF, 0.0f, false };
+				}
 				// Mover can finish a planted reversal with Stand_Turn. Only do
 				// this when a moving pivot has already chosen the turn side.
 				if (!qCtx.activelyMoving && !a_query.isCrouching && !a_query.strafeMode) {

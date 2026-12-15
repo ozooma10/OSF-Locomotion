@@ -2932,8 +2932,8 @@ namespace OSF::Locomotion::Animation
 				} else if (activeClip.isStop) {
 					const auto* primSlot = blendStack.PrimarySlot();
 					ConfigureStopFootLock(ikCfg, db, activeClip, a_query, localTimeSec, primSlot ? primSlot->weight : 1.0f);
-				} else if ((activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
-					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
+				} else if (activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) {
+					ConfigurePivotFootLock(ikCfg, activeClip, a_query);
 				}
 
 				if (!a_combatMode && !a_lowerBodyOnly && !a_airStep.isLandingPose && !turningInPlace)

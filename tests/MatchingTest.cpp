@@ -3117,6 +3117,59 @@ namespace
 		// when the body has turned less than the capsule and travel is zero.
 		using namespace OSF::Locomotion::Config;
 		const auto responsive = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		// A short reverse tap from a jog can have the speed of a walk
+		// brake before the running foot has had a chance to plant.
+		{
+			QueryFeatures q{};
+			q.springStops = true;
+			q.actualSpeedXY = 2.80f;
+			q.predictedStopDistM = 0.40f;
+			q.stopFacing = { .style = StopStyle::kLeft180, .turnCw = -173 * kDegToRad, .fromTurn = true };
+			ClipEntry run{};
+			run.isStop = true;
+			run.stopStyle = q.stopFacing.style;
+			run.gait = ClipGait::kRunStop;
+			auto walk = run;
+			walk.gait = ClipGait::kWalk;
+			Check(MotionMatcher::IsClipAllowedForQuery(run, q) && !MotionMatcher::IsClipAllowedForQuery(walk, q),
+				"Early release from a jogging reversal keeps the running brake");
+			q.stopFacing.turnCw = -150 * kDegToRad;
+			Check(MotionMatcher::IsClipAllowedForQuery(walk, q) && MotionMatcher::IsClipAllowedForQuery(run, q),
+				"After the initial turn both braking gaits can compete");
+			q.actualSpeedXY = 1.0f;
+			q.stopFacing.turnCw = -173 * kDegToRad;
+			Check(MotionMatcher::IsClipAllowedForQuery(walk, q) && !MotionMatcher::IsClipAllowedForQuery(run, q),
+				"A slow reversal still selects a walking brake");
+		}
+		{
+			const auto turn = std::find_if(db.clips.begin(), db.clips.end(), [](const auto& c) {
+				return c.name == "M_Relaxed_Run_Turn_L_090_Rfoot";
+			});
+			Check(turn != db.clips.end(), "Jog restart fixture is available");
+			if (turn != db.clips.end()) {
+				const auto idx = static_cast<int>(turn - db.clips.begin());
+				QueryFeatures q{};
+				q.springStops = q.isMoving = true;
+				q.actualSpeedXY = q.desiredSpeedXY = q.smoothedSpeedXY = 4.7f;
+				Check(!MotionMatcher::Search(db, q, idx, 44).switched &&
+					MotionMatcher::Search(db, q, idx, 47).switched,
+					"Jog cut leaves the airborne handoff on the next plant");
+				FootLockController::Config lock{};
+				ConfigurePivotFootLock(lock, *turn, q);
+				Check(lock.lockStrength > 0.95f, "High exit speed preserves support during a jog cut");
+				q.slopeState = 1;
+				FootLockController::Config slope{};
+				ConfigurePivotFootLock(slope, *turn, q);
+				Check(slope.lockStrength == 0.0f, "Flat pivot support stays out of slope handling");
+				q.slopeState = 0;
+				q.desiredSpeedXY = 0;
+				q.isMoving = false;
+				q.stopFacing.style = StopStyle::kLeft90;
+				const auto release = MotionMatcher::Search(db, q, idx, 44, true);
+				Check(release.switched && db.clips[release.clipIndex].RefacingStop(),
+					"Releasing during flight can brake before landing");
+			}
+		}
 		for (int side : { -1, 1 }) {
 			const auto it = std::find_if(db.clips.begin(), db.clips.end(), [side](const ClipEntry& c) {
 				return c.isTurn && c.isTurn180 && c.gait == ClipGait::kWalk && c.turnDir == side;

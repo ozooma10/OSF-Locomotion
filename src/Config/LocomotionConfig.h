@@ -68,6 +68,17 @@ namespace OSF::Locomotion::Config
 				// residual mesh rotation out during the standing step.
 				if (clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk)
 					cfg.accumulateHalfLifeSec = 0.14f;
+				// On a walking cut the capsule can turn well ahead of the
+				// stance foot. Keep the offset through the braking crossfade.
+				if (clip.isTurn && !clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk) {
+					cfg.maxOffsetTurnRad = 1.75f;
+					cfg.accumulateHalfLifeSec = 0.48f;
+				}
+				if (clip.gait == Matching::ClipGait::kWalk && (clip.stopStyle == Matching::StopStyle::kLeft90 ||
+				    clip.stopStyle == Matching::StopStyle::kRight90)) {
+					cfg.idleHalfLifeSec = 0.255f;
+					cfg.maxOffsetNormalRad = 1.45f;
+				}
 				if (clip.isStandTurn) cfg.idleHalfLifeSec = 0.14f;
 			}
 			return cfg;
