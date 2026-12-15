@@ -80,6 +80,12 @@ $tool = '.\build\windows\x64\releasedbg\osf-locomotion-pack.exe'
 & $tool --addon tools/pack/examples/simple-female-walk.json assets/gasp_combat/combat.mmdb build/female_walk.ozzpack
 ```
 
+For a visible test on either sex, build the [crouch-walk example](../tools/pack/examples/test-crouch-walk.json) and install it as the only add-on. Walk straight ahead in third person with your weapon holstered. The character should crouch during the walk loop without entering sneak mode. Jogging should still use the built-in animation.
+
+```powershell
+& $tool --addon tools/pack/examples/test-crouch-walk.json assets/gasp_combat/combat.mmdb build/test_crouch_walk.ozzpack
+```
+
 | Shortcut | Applies to |
 | --- | --- |
 | `default` | Everyone, including players whose other sets omit that slot |

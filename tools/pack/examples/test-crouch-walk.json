@@ -1,0 +1,6 @@
+{
+  "id": "test_crouch_walk",
+  "default": {
+    "walk.forward": "M_Neutral_Crouch_Loop_F"
+  }
+}
