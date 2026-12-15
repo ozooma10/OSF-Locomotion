@@ -372,6 +372,7 @@ namespace OSF::Locomotion::Movement
 		std::mutex g_motionLock;
 		std::int64_t g_lastFilterQpc = 0;
 		DirectionalController::AuthoritativeMotionSample g_motion{};
+		std::atomic_bool g_hasStopHeading{ false };
 
 		void PublishMotion(std::int64_t a_qpc, float a_dt,
 			DirectionalController::AuthoritativeMotionSample sample = {}) noexcept
@@ -383,6 +384,7 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock lock{ g_motionLock };
 			g_motion = sample;
 			g_lastFilterQpc = a_qpc;
+			g_hasStopHeading.store(sample.stopHeading.Active(), std::memory_order_release);
 		}
 
 		struct RootMotionSlot
@@ -1494,7 +1496,11 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 
-				if (!handledExternalDrive && !t_appliedDeltaThisMove) {
+				const bool checkStop = g_hasStopHeading.load(std::memory_order_acquire) &&
+					!g_osfMovementLocked.load(std::memory_order_relaxed) &&
+					!g_groundMovementLocked.load(std::memory_order_relaxed) &&
+					!g_sneaking.load(std::memory_order_relaxed) && !g_powerTargetAimActive.load(std::memory_order_relaxed);
+				if (!handledExternalDrive && (!t_appliedDeltaThisMove || checkStop)) {
 					const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 					const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 					if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
@@ -1510,15 +1516,27 @@ namespace OSF::Locomotion::Movement
 									: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
 								g_smoothValid.load(std::memory_order_relaxed);
 							if (!specialInput && useSmooth) {
-								t_smoothGroundMove = holsteredActive;
 								const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
 									? a_dt
 									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-								const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
-								const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
-								const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
-								SmoothMover::WorldDeltaToActorLocal(
-									cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+								// ApplyMovement can submit zero rotation on neutral input.
+								// Restore only the filtered stop target, also on the arbiter path.
+								if (checkStop && holsteredActive) {
+									const auto motion = DirectionalController::GetSingleton().ReadAuthoritativeMotion();
+									if (motion.hasVelocity) {
+										motion.stopHeading.Commit(player->data.angle.z, dt,
+											std::hypot(input.moveX, input.moveY), a_dRot[2],
+											t_appliedDeltaThisMove, a_dPos[0], a_dPos[1]);
+									}
+								}
+								if (!t_appliedDeltaThisMove) {
+									t_smoothGroundMove = holsteredActive;
+									const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+									const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
+									const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
+									SmoothMover::WorldDeltaToActorLocal(
+										cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+								}
 							}
 						}
 					}
@@ -2111,6 +2129,11 @@ namespace OSF::Locomotion::Movement
 							rmDrive = rmSnap.drive;
 						}
 					}
+					if (rmDrive.mode == RootMotionMode::kStopFacing &&
+					    (!driving || !continuing || powerTargetAim || !holsteredActive || sneaking ||
+					     gaitOut.movementLocked || teleportCarry.active || pendingExitVel.hasVelocity)) {
+						rmDrive = {};
+					}
 					if (holsteredActive && powerTargetAim) {
 						// Aimed Starborn Power (CastTargetStart -> SpellFireLeftHand + follow-through)
 						// during holstered 360-deg play: keep SmoothMover velocity fluid in 8-way camera
@@ -2198,6 +2221,7 @@ namespace OSF::Locomotion::Movement
 					sample.hasVelocity = true;
 					sample.velX = smoothOut.velX;
 					sample.velY = smoothOut.velY;
+					sample.stopHeading = smoothOut.stopHeading;
 					sample.releasedKey = earlyRelease ? key : 0;
 					if (holsteredActive && !powerTargetAim) {
 						sample.moverState = g_smoothMover.CapturePredictionState();
@@ -2210,6 +2234,7 @@ namespace OSF::Locomotion::Movement
 					sample.trace.earlyRelease = earlyRelease;
 					sample.trace.cmdVelX = smoothOut.velX;
 					sample.trace.cmdVelY = smoothOut.velY;
+					sample.trace.stopHeading = smoothOut.stopHeading.target;
 #endif
 				}
 				PublishMotion(nowFilterQpc.QuadPart, a_dt, sample);
@@ -2642,9 +2667,10 @@ namespace OSF::Locomotion::Movement
 		float          a_speedMps,
 		bool           a_postApex,
 		float          a_yawRateCw,
-		bool           a_hasYawRate) noexcept
+		bool           a_hasYawRate,
+		float          a_stopHeadingRad) noexcept
 	{
-		if (a_mode == RootMotionMode::kNone || !std::isfinite(a_speedMps)) {
+		if (a_mode == RootMotionMode::kNone || !std::isfinite(a_speedMps) || !std::isfinite(a_stopHeadingRad)) {
 			ClearRootMotionDrive();
 			return;
 		}
@@ -2656,6 +2682,7 @@ namespace OSF::Locomotion::Movement
 		next.drive.postApex = a_postApex;
 		next.drive.yawRateCw = std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f;
 		next.drive.hasYawRate = a_hasYawRate && std::isfinite(a_yawRateCw);
+		next.drive.stopHeadingRad = a_stopHeadingRad;
 		next.qpc = nowQpc.QuadPart;
 		std::scoped_lock rml{ g_rmLock };
 		g_rmSlot = next;
@@ -2664,6 +2691,7 @@ namespace OSF::Locomotion::Movement
 	void DirectionalController::ClearRootMotionDrive() noexcept
 	{
 		std::scoped_lock rml{ g_rmLock };
+		g_hasStopHeading.store(false, std::memory_order_release);
 		g_rmSlot.drive = {};
 		g_rmSlot.qpc = 0;
 	}

@@ -488,7 +488,7 @@ namespace OSF::Locomotion::RigMath
 		"gravity_g,land_impact_mps,pel_dyn_mm,toe_l_deg,toe_r_deg,"
 		"posture_pitch_deg,slope_roll_deg,mm_micro,"
 		"filter_qpc,filter_move_x,filter_move_y,native_speed,movement_locked,early_release,"
-		"cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading"
+		"cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading,stop_heading"
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		",ctrl_qpc,world_steps,world_step_dt,world_remainder_s,ctrl_input_dt,ctrl_dt,ctrl_input_x,ctrl_input_y,"
 		"ctrl_desired_x,ctrl_desired_y,actor_before_x,actor_before_y,ctrl_before_x,ctrl_before_y,ctrl_after_x,ctrl_after_y,"
@@ -513,7 +513,7 @@ namespace OSF::Locomotion::RigMath
 			"%.3f,%.3f,%.2f,%.2f,%.2f,"
 			"%.3f,%.3f,%u,"
 			"%lld,%.3f,%.3f,%.4f,%d,%d,"
-			"%.4f,%.4f,%lld,%.6f,%.6f,%.5f"
+			"%.4f,%.4f,%lld,%.6f,%.6f,%.5f,%.5f"
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 			",%lld,%u,%.9f,%.9f,%.9f,%.9f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%d,%.7f,%.7f"
 #endif
@@ -543,7 +543,7 @@ namespace OSF::Locomotion::RigMath
 			static_cast<long long>(r.movement.filterQpc), r.movement.inputX, r.movement.inputY,
 			r.movement.nativeSpeed, r.movement.movementLocked, r.movement.earlyRelease,
 			r.movement.cmdVelX, r.movement.cmdVelY, static_cast<long long>(r.movement.commitQpc),
-			r.movement.commitLocalX, r.movement.commitLocalY, r.movement.commitHeading
+			r.movement.commitLocalX, r.movement.commitLocalY, r.movement.commitHeading, r.movement.stopHeading
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 			, static_cast<long long>(r.controller.qpc), r.controller.steps, r.controller.stepDt, r.controller.remainder,
 			r.controller.inputDt, r.controller.controllerDt, r.controller.inputX, r.controller.inputY,

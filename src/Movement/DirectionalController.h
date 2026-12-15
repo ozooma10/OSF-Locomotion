@@ -80,6 +80,7 @@ namespace OSF::Locomotion::Movement
 			bool                         hasVelocity = false;
 			float                        velX = 0.0f;
 			float                        velY = 0.0f;
+			StopHeading                  stopHeading{};
 			bool                         hasSimDt = false;
 			float                        simDt = 0.0f;
 			std::uint16_t                releasedKey = 0;  // Single key or diagonal ahead of the UI queue for this tick.
@@ -97,7 +98,8 @@ namespace OSF::Locomotion::Movement
 			float          a_speedMps,
 			bool           a_postApex,
 			float          a_yawRateCw = 0.0f,
-			bool           a_hasYawRate = false) noexcept;
+			bool           a_hasYawRate = false,
+			float          a_stopHeadingRad = 0.0f) noexcept;
 		void ClearRootMotionDrive() noexcept;
 
 		// Returns exact camera world yaw (currentYaw + freeRotationX when free-orbiting) if valid.

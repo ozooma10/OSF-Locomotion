@@ -166,7 +166,7 @@ namespace
 			.inputX = -1, .inputY = 0, .nativeSpeed = 0,
 			.movementLocked = false, .earlyRelease = true,
 			.cmdVelX = -6.125f, .cmdVelY = 0.25f,
-			.commitLocalX = -0.001f, .commitLocalY = 0.051f, .commitHeading = 4.75f
+			.commitLocalX = -0.001f, .commitLocalY = 0.051f, .commitHeading = 4.75f, .stopHeading = 4.76f
 		};
 		const std::string row = FormatCsvRow(sample);
 		const auto headerCols = std::count(header.begin(), header.end(), ',') + 1;
@@ -176,10 +176,10 @@ namespace
 		Check(row.find("1.350,gasp_360,animObj_vanilla,none,1.500,0.000,-12.25,") != std::string::npos,
 			"CSV diagnostic ownership and speed_scale columns format cleanly");
 		Check(header.ends_with(",slope_roll_deg,mm_micro,filter_qpc,filter_move_x,filter_move_y,native_speed,"
-			"movement_locked,early_release,cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading\n") &&
-		      row.ends_with(",2.500,1,12345678901,-1.000,0.000,0.0000,0,1,-6.1250,0.2500,12345678999,-0.001000,0.051000,4.75000\n"),
+			"movement_locked,early_release,cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading,stop_heading\n") &&
+		      row.ends_with(",2.500,1,12345678901,-1.000,0.000,0.0000,0,1,-6.1250,0.2500,12345678999,-0.001000,0.051000,4.75000,4.76000\n"),
 			"CSV preserves secondary-motion columns and appends filter and commit data in order");
-		Check(FormatCsvRow({}).ends_with(",0,0.000,0.000,-1.0000,0,0,0.0000,0.0000,0,0.000000,0.000000,0.00000\n"),
+		Check(FormatCsvRow({}).ends_with(",0,0.000,0.000,-1.0000,0,0,0.0000,0.0000,0,0.000000,0.000000,0.00000,-1.00000\n"),
 			"Unobserved movement samples are distinguishable from a measured zero speed");
 	}
 }

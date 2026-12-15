@@ -303,6 +303,7 @@ namespace OSF::Locomotion::Animation
 		// Matching, BlendStack, Dead Blending (vanilla handoff), GASP Pose Warping, & Foot-Lock IK state
 		Matching::TrajectoryPredictor  trajectory;
 		Matching::TurnPhaseMatcher     turnPhase;
+		Matching::StopRotation         stopRotation;
 		Matching::IdleBreakScheduler   idleBreak;
 		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
@@ -1049,6 +1050,7 @@ namespace OSF::Locomotion::Animation
 			contextualGaze.Reset();
 			armClearance.Reset();
 			turnPhase.Reset();
+			stopRotation = {};
 			idleBreak.Reset();
 			footLock.SoftReleasePins();
 			holsteredBank.airborne.OnYielded();
@@ -1183,6 +1185,7 @@ namespace OSF::Locomotion::Animation
 			DriverStatus&             a_status) noexcept
 		{
 			const AirborneYieldReason a_airYieldReason = a_airStep.yieldReason;
+			stopRotation = {};
 			Movement::DirectionalController::GetSingleton().ClearRootMotionDrive();
 			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
 			footstepCtrl.Reset();
@@ -1467,7 +1470,9 @@ namespace OSF::Locomotion::Animation
 			bool nearClipEnd = false;
 			std::int32_t curLocalFrame = 0;
 			if (mode == DriveMode::kActive && !blendStack.Empty()) {
-				blendStack.AdvanceSlots(a_dt);
+				const auto* outgoing = currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size()
+					? &db.clips[currentClip] : nullptr;
+				blendStack.AdvanceSlots(a_dt, a_query.stopFacing.ContinuesReversal(outgoing));
 				if (const auto* primary = blendStack.PrimarySlot()) {
 					currentClip = primary->clipIndex;
 					localTimeSec = primary->localTimeSec;
@@ -1506,11 +1511,12 @@ namespace OSF::Locomotion::Animation
 			if (stoppingInput) {
 				if (zeroInputSinceSec < 0.0) {
 					zeroInputSinceSec = a_ctx.nowSec;
-					if (a_query.actualSpeedXY > 0.25f || curIsTurn180) {
+					if (a_query.actualSpeedXY > 0.25f || curIsTurn180 || a_query.stopFacing.style != Matching::StopStyle::kForward) {
 						stopDebouncePending = true;
 					}
 				}
-				if (stopDebouncePending && (a_ctx.nowSec - zeroInputSinceSec) >= stopDebounceSec) {
+				if (stopDebouncePending && (a_query.stopFacing.ContinuesReversal(curClipPtr) ||
+				    (a_ctx.nowSec - zeroInputSinceSec) >= stopDebounceSec)) {
 					stopReady = true;
 					stopDebouncePending = false;
 				}
@@ -1873,7 +1879,7 @@ namespace OSF::Locomotion::Animation
 										a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
 										/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops,
 										entryIsRefacePivot)));
-						const float initOrientWeight = ((nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
+						const float initOrientWeight = (nextClip.RefacingStop() || (nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
 						OrientationWarper::Config initOrientCfg{};
@@ -2177,6 +2183,9 @@ namespace OSF::Locomotion::Animation
 				// Reface_Start_180_R) inject stale opposite-sign root yaw into OffsetRootBone after
 				// switching into a new direction or straight loop.
 				float slotYawCcw = slotFeat[slotIdx].yawRateCcw * yawScale * slots[slotIdx].playRate;
+				// The movement controller follows the stop's absolute heading. Never
+				// apply that turn a second time through a fading pose slot.
+				if (sc.RefacingStop()) slotYawCcw = 0.0f;
 				if (!a_combatMode && isFadingOut && std::abs(slotYawCcw) > 0.10f) {
 					const bool opposesCapsule = (a_query.capsuleTurnDir != 0) &&
 					                            ((-slotYawCcw) * static_cast<float>(a_query.capsuleTurnDir) < 0.0f);
@@ -2200,6 +2209,11 @@ namespace OSF::Locomotion::Animation
 			}
 
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
+			if (!activeClip.isStop || hasMoveInput || a_combatMode || a_airStep.ownsPose || a_ctx.isSneaking) {
+				stopRotation = {};
+			} else if (switchedClip) {
+				stopRotation.Begin(db, activeClip, a_query.stopFacing, a_ctx.headingRad, localTimeSec);
+			}
 			if (a_airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
 				// Standing / neutralized landing absorption: keep feet planted during the brief Land_Stand
 				// impact squat instead of accelerating across 0 m/s planted feet when WASD is held.
@@ -2216,6 +2230,14 @@ namespace OSF::Locomotion::Animation
 					clipPostApex,
 					scaledClipYawCw,
 					a_out.turnMatch.remainingClipYawRad >= 0.08f);
+			} else if (stopRotation.Active()) {
+				const float heading = stopRotation.HeadingAt(db, activeClip, localTimeSec + a_dt * playRate);
+				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStopFacing, 0.0f, false, 0.0f, false, heading);
+			} else if (stopDebouncePending && !hasMoveInput && a_query.stopFacing.coastCw != 0.0f) {
+				// Continue the current curve while waiting for a real release.
+				// Only the selected clip may finish a turn toward the last movement input.
+				const float heading = a_ctx.headingRad + a_query.stopFacing.Coast(a_dt);
+				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStopFacing, 0.0f, false, 0.0f, false, heading);
 			} else if (activeClip.isMicroStep && !hasMoveInput) {
 				// Micro-steps are 0.6 m authored impulse steps; keep root-motion coupling active.
 				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, a_out.effectiveRootSpeed, false);
@@ -2325,7 +2347,7 @@ namespace OSF::Locomotion::Animation
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 					if (!slotFeat[slotIdx].sampled) continue;
 					const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
-					const float slotOrientWeight = ((sc.isTurn && sc.isTurn180) || sc.isPivot || sc.isBoxCut || sc.isStandTurn ||
+					const float slotOrientWeight = (sc.RefacingStop() || (sc.isTurn && sc.isTurn180) || sc.isPivot || sc.isBoxCut || sc.isStandTurn ||
 					                                (sc.isJump && a_airStep.isAirbornePose))
 						? 0.0f
 						: std::clamp(slotFeat[slotIdx].enableWarping, 0.0f, 1.0f);
@@ -2878,7 +2900,7 @@ namespace OSF::Locomotion::Animation
 					ikCfg.maxStrideScale = 1.0f;
 				}
 				const bool turningInPlace = activeClip.isStandTurn ||
-				                            (!a_combatMode && !a_sampled.hasMoveInput && a_query.actualSpeedXY < 0.30f &&
+				                            (!activeClip.isStop && !a_combatMode && !a_sampled.hasMoveInput && a_query.actualSpeedXY < 0.30f &&
 				                             std::abs(a_query.headingYawRateCw) >= 0.55f);
 				const bool idleSettlingOrStill = isIdleClip &&
 				                                 (blendStack.ActiveCount() > 1u || stackInertializer.IsActive() ||
@@ -3593,6 +3615,7 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetPowerTargetAimActive(false);
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
+		_impl->stopRotation = {};
 		_impl->turnPhase.Reset();
 		_impl->blendStack.Reset();
 		_impl->inertializer.Reset();
@@ -4121,6 +4144,11 @@ namespace OSF::Locomotion::Animation
 				!airStep.isAirbornePose && !externalMoveYield;
 			dirCtrl.SetSmoothMoverAllowed(allow360Smooth);
 			dirCtrl.SetCombatSmoothMoverAllowed(allowCombatSmooth);
+			if (!allow360Smooth || combatMode || realNativeOverride || blockLowered360Special ||
+			    allowPowerTargetAim || airStep.ownsPose || !activeDb.hasDirectionalStops) {
+				query.stopFacing = {};
+				_impl->stopRotation = {};
+			}
 
 			if (!wantsActive) {
 				_impl->HandleYieldAndRelease(a_modelNode, localBuf, a_ctx, clampedDt, airStep, query, status);

@@ -6,6 +6,7 @@
 
 #include "Matching/MotionDatabase.h"
 #include "Matching/StopDistanceMatcher.h"
+#include "Matching/StopFacing.h"
 #include "Math/LocomotionMath.h"
 #include "Movement/SmoothMover.h"
 
@@ -36,7 +37,9 @@ namespace OSF::Locomotion::Matching
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
 		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
 		bool  sprintHeld = false;
+		bool  brakingFromSprint = false;
 		bool  walkMode = false;
+		int   walkSupport = -1;       // planted ankle carried from the last displayed walking pose
 		bool  isCrouching = false;
 		bool  inReversal = false;
 		// UE 5.8 Trj_CirclingTime: true during sustained continuous tight circling (suppresses false pivots).
@@ -59,6 +62,7 @@ namespace OSF::Locomotion::Matching
 		// (< 0 when actively moving or not populated). Matches SmoothMover viscous+linear braking.
 		float predictedStopDistM = -1.0f;
 		float predictedStopTimeSec = -1.0f;
+		StopFacing stopFacing{};
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
@@ -168,6 +172,10 @@ namespace OSF::Locomotion::Matching
 			_speedXY = 0.0f;
 			_lastTurnSign = -1.0f;
 			_wasReversing = false;
+			_sprintApproach = false;
+			_walkApproach = false;
+			_stopFacing = {};
+			_releaseTimeSec = -1.0;
 			_sharpCutSinceSec = -1.0;
 			_sharpCutSign = 0.0f;
 			_sharpCutPeakRad = 0.0f;
@@ -238,6 +246,7 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
+			const float approachX = _velX, approachY = _velY;
 			Push({ a_timeSec, a_capX, a_capY, a_headingRad });
 
 			// Compute physical capsule velocity over rolling ~55ms window, then prefer SmoothMover's
@@ -305,6 +314,7 @@ namespace OSF::Locomotion::Matching
 			// Once moving, direction flips / cuts / stops respond with 0 ms latency.
 			const float mag = std::min(1.0f, FastHypot(a_moveX, a_moveY));
 			const bool hasMoveInput = Movement::HasActiveMoveInput(mag);
+			const float heldBeforeRelease = _moveInputHeldSec;
 			bool isMoving = false;
 			if (_wasStationaryIdle) {
 				const bool meetsExitThresh = (a_cfg.idleInputExitThresh <= Movement::kMoveInputDeadzone)
@@ -507,6 +517,9 @@ namespace OSF::Locomotion::Matching
 					_intentVolatility = 0.0f;
 				}
 			}
+			// Free 360 movement faces the last requested travel direction. S
+			// points away from the view, so a steady S release has no turn left.
+			const float releaseFacing = _hasPrevDesiredYaw ? _prevDesiredYaw : a_headingRad;
 			if (isMoving) {
 				if (_hasPrevDesiredYaw) {
 					const float dDes = std::abs(Math::WrapPi(desiredWorldYaw - _prevDesiredYaw));
@@ -678,7 +691,41 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = sustainedCut90;
 			a_ioQuery.sprintHeld = effSprint;
-			a_ioQuery.walkMode = a_walkMode;
+			// Stop matching runs after the release debounce. A sprint can be
+			// down to jogging speed by then, even with both keys released.
+			if (hasMoveInput || (_speedXY < 0.25f && heldBeforeRelease == 0.0f)) {
+				_sprintApproach = hasMoveInput && effSprint && _speedXY > a_cfg.jogSpeedMps * effSpeedScale;
+			}
+			a_ioQuery.brakingFromSprint = !hasMoveInput && _sprintApproach;
+			if (hasMoveInput || a_isCrouching || effSprint || _sprintApproach) {
+				_stopFacing = {};
+			} else if (heldBeforeRelease >= 0.16f) {
+				// Capture once, before the release debounce loses the approach speed
+				// and turn rate. A key swap or short tap must not launch a long turn.
+				_releaseTimeSec = a_timeSec;
+				const bool useApproach = _speedXY < 0.45f * effSpeedScale;
+				const float vx = useApproach ? approachX : _velX, vy = useApproach ? approachY : _velY;
+				_stopFacing = FastHypot(vx, vy) >= 0.45f * effSpeedScale ?
+					StopFacing::Predict(a_headingRad, releaseFacing, vx, vy,
+						_smoothedHeadingYawRateCw, _smoothedCamYawRateCw,
+						_wasReversing ? _lastTurnSign : 0.0f) : StopFacing{};
+			} else if (_speedXY < 0.25f * effSpeedScale && a_timeSec - _releaseTimeSec > 0.12) {
+				// A Snappy walk can reach rest before release confirmation.
+				// Expire this request well before the selected clip settles.
+				_stopFacing = {};
+			} else if (_stopFacing.coastCw != 0.0f) {
+				// The driver has already carried this part of the angular momentum
+				// through the neutral-input debounce. Do not apply it twice on entry.
+				_stopFacing.coastCw -= _stopFacing.Coast(frameDt);
+			}
+			a_ioQuery.stopFacing = _stopFacing;
+			// Both an upright jog brake and an ordinary walk can select the
+			// same Walk_Stop asset. Keep the approach gait through the entire
+			// stop, including releases between foot plants at zero native speed.
+			if (hasMoveInput || a_isCrouching)
+				_walkApproach = hasMoveInput && a_walkMode && !a_isCrouching && !effSprint;
+			a_ioQuery.walkMode = a_walkMode || _walkApproach;
+			a_ioQuery.walkSupport = -1;
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = reversingNow;
 			a_ioQuery.isCircling = isCircling;
@@ -781,8 +828,17 @@ namespace OSF::Locomotion::Matching
 					simX * p.mocapScale, simY * p.mocapScale,
 					cosH, sinH,
 					a_ioQuery.trajPosXY[s][0], a_ioQuery.trajPosXY[s][1]);
+				// Before a clip is chosen, estimate its facing curve. Travel
+				// still follows the independent physical braking rollout.
+				const auto& facing = a_ioQuery.stopFacing;
+				float predictedHeading = simHeading;
+				if (facing.turnCw != 0.0f || facing.coastCw != 0.0f) {
+					const float fraction = facing.turnCw == 0.0f ? 0.0f :
+						Math::Smoothstep(0.06f, std::abs(facing.turnCw) > 2.35f ? 0.92f : 0.60f, targetT);
+					predictedHeading += facing.AngleAt(targetT, fraction);
+				}
 				Math::WorldDeltaToActorLocal(
-					std::sin(simHeading), std::cos(simHeading),
+					std::sin(predictedHeading), std::cos(predictedHeading),
 					cosH, sinH,
 					a_ioQuery.trajDirXY[s][0], a_ioQuery.trajDirXY[s][1]);
 			}
@@ -1053,6 +1109,12 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = false;
 			a_ioQuery.sprintHeld = effSprint;
+			a_ioQuery.brakingFromSprint = false;
+			_sprintApproach = false;
+			_walkApproach = false;
+			a_ioQuery.walkSupport = -1;
+			_stopFacing = {};
+			a_ioQuery.stopFacing = {};
 			a_ioQuery.walkMode = walkOrAds;
 			a_ioQuery.isCrouching = a_isCrouching;
 			a_ioQuery.inReversal = strafeReversal;
@@ -1381,6 +1443,10 @@ namespace OSF::Locomotion::Matching
 		float                         _speedXY = 0.0f;
 		float                         _lastTurnSign = -1.0f;
 		bool                          _wasReversing = false;
+		bool                          _sprintApproach = false;
+		bool                          _walkApproach = false;
+		StopFacing                    _stopFacing{};
+		double                        _releaseTimeSec = -1.0;
 		double                        _sharpCutSinceSec = -1.0;
 		float                         _sharpCutSign = 0.0f;
 		float                         _sharpCutPeakRad = 0.0f;

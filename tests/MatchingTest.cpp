@@ -2966,6 +2966,164 @@ namespace
 		}
 	}
 
+	void TestDirectionalStops()
+	{
+		using namespace OSF::Locomotion::Movement;
+		using OSF::Locomotion::Math::kDegToRad;
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err) || !db.hasDirectionalStops) {
+			Check(false, "Directional stops require the expanded holstered bank");
+			return;
+		}
+		struct Approach { StopStyle style; float travel; float facing; };
+		const Approach cases[] = {
+			{ StopStyle::kLeft, -90, 0 }, { StopStyle::kRight, 90, 0 }, { StopStyle::kBack, 180, 0 },
+			{ StopStyle::kLeft90, 0, -80 }, { StopStyle::kRight90, 0, 108 },
+			{ StopStyle::kLeft180, 0, -165 }, { StopStyle::kRight180, 0, 172 }
+		};
+		for (const auto& [style, travel, facing] : cases) {
+			for (bool walking : { false, true }) {
+				const float speed = walking ? 0.86f : 3.90f;
+				const float angle = travel * kDegToRad;
+				const float camera = facing * kDegToRad;
+				const float vx = std::sin(angle) * speed, vy = std::cos(angle) * speed;
+				constexpr float dt = 1.0f / 60;
+				TrajectoryPredictor pred;
+				QueryFeatures q{};
+				for (int i = 0; i <= 30; ++i) {
+					const float mag = i < 26 ? 1.0f : 0.0f;
+					const float intent = i == 25 ? 0.0f : angle - camera;
+					// Move the camera again during debounce. The release target must persist.
+					pred.UpdateHistory(i * dt, i * dt * vx, i * dt * vy, 0, i > 26 ? -camera : camera,
+						mag * std::sin(intent), mag * std::cos(intent), false, walking, q,
+						{}, false, false, 0, true, vx, vy);
+				}
+				pred.PredictFuture(q);
+				Check(q.stopFacing.style == style && Near(q.trajDirXY[4][0], std::sin(camera)) &&
+					Near(q.trajDirXY[4][1], std::cos(camera)), "Released approach predicts stable local travel and final facing");
+				const auto match = MotionMatcher::Search(db, q, -1, 0, true);
+				db.hasSearchIndex = false;
+				const auto scalar = MotionMatcher::Search(db, q, -1, 0, true);
+				db.hasSearchIndex = true;
+				const auto& clip = db.clips[match.clipIndex];
+				Check(match.globalFrame == scalar.globalFrame && clip.isStop && clip.stopStyle == style &&
+					clip.gait == (walking ? ClipGait::kWalk : ClipGait::kRunStop),
+					"Indexed and scalar search agree on direction, stopping gait and foot phase");
+				const auto count = std::count_if(db.clips.begin(), db.clips.end(), [&](const ClipEntry& entry) {
+					return entry.isStop && entry.gait == clip.gait && entry.stopStyle == style;
+				});
+				Check(count == 2, "Each directional stop has both foot variants");
+				StopRotation rotation;
+				rotation.Begin(db, clip, q.stopFacing, 0, match.localFrame / clip.fps);
+				Check(rotation.Active() == (facing != 0), "Only forward reface clips turn on straight approaches");
+				q.stopFacing = {};
+				q.actualSpeedXY = q.smoothedSpeedXY = 0;
+				const auto held = MotionMatcher::Search(db, q, match.clipIndex, clip.stopZeroSpeedFrame);
+				Check(held.clipIndex == match.clipIndex && !held.switched, "Zero speed does not cut off a planted pivot");
+				q.desiredSpeedXY = 3.8f;
+				q.isMoving = true;
+				const auto resumed = MotionMatcher::Search(db, q, match.clipIndex, clip.stopZeroSpeedFrame);
+				Check(resumed.switched && !db.clips[resumed.clipIndex].isStop, "New input interrupts the stop");
+			}
+		}
+
+		// F7 20261215_050639. Both S releases were straight relative to
+		// the actor (96.4 degrees), with the camera held at 276.2 degrees.
+		// The old view-based target selected opposite 180s on the two stops.
+		for (const int held : { 35, 24 }) {
+			for (const float keyYaw : { 3.14159265f, -1.57079633f, 1.57079633f, 0.0f }) {
+				const float heading = 1.68256f;
+				const float camera = 4.8213f + 3.14159265f - keyYaw;
+				const float speed = held == 35 ? 4.18f : 3.15f;
+				TrajectoryPredictor pred;
+				QueryFeatures q{};
+				const float vx = speed * std::sin(heading), vy = speed * std::cos(heading);
+				for (int i = 0; i <= held + 3; ++i) {
+					const float mag = i < held ? 1.0f : 0.0f;
+					pred.UpdateHistory(i / 60.0, i * vx / 60, i * vy / 60, heading, camera,
+						mag * std::sin(keyYaw), mag * std::cos(keyYaw), false, false, q,
+						{}, false, false, 0, true, vx, vy);
+				}
+				pred.PredictFuture(q);
+				const auto match = MotionMatcher::Search(db, q, -1, 0, true);
+				const auto& clip = db.clips[match.clipIndex];
+				Check(q.stopFacing.style == StopStyle::kForward && q.stopFacing.turnCw == 0.0f &&
+					clip.isStop && clip.stopStyle == StopStyle::kForward,
+					"A settled stride brakes along the body axis regardless of the held camera-relative key");
+			}
+		}
+
+		const auto coast = StopFacing::Predict(0, 0, 0, 4, 2, 0);
+		Check(coast.style == StopStyle::kForward && coast.Coast(0.05f) > 0.05f && coast.Coast(1) < 0.23f,
+			"A curved approach carries bounded angular momentum");
+		Check(StopFacing::Predict(0, -3.13f, 0, 4, 1.5f, 0).turnCw > 0 &&
+			StopFacing::Predict(0, 3.13f, 0, 4, -1.5f, 0).turnCw < 0,
+			"Rear seam follows the existing direction of turn");
+		Check(StopFacing::Predict(0, 3.12f, 0, 4, 0, 0, -1).style == StopStyle::kLeft180 &&
+			StopFacing::Predict(0, -3.12f, 0, 4, 0, 0, 1).style == StopStyle::kRight180,
+			"A stop retains the reversal side even before the actor begins rotating");
+		Check(StopFacing::Predict(0, 1.57f, 0, 0, 0, 0).style == StopStyle::kForward,
+			"Idle camera orbit cannot request a pivot");
+		const auto release = [](int heldFrames, bool sprint, bool crouch, int neutralFrames) {
+			TrajectoryPredictor pred;
+			QueryFeatures q{};
+			const float speed = sprint ? 7.0f : 1.0f;
+			for (int i = 0; i < heldFrames + neutralFrames; ++i) {
+				const bool moving = i < heldFrames;
+				pred.UpdateHistory(i / 60.0, 0.0f, std::min(i, heldFrames) * speed / 60.0f,
+					0.0f, 1.57f, 0.0f, moving ? 1.0f : 0.0f, moving && sprint, false, q,
+					{}, false, crouch, 0, true, 0.0f, moving ? speed : 0.0f);
+			}
+			return q.stopFacing.style;
+		};
+		Check(release(24, false, false, 5) == StopStyle::kRight90 &&
+			release(24, false, false, 14) == StopStyle::kForward,
+			"Instant braking preserves the last stride through debounce only");
+		Check(release(5, false, false, 1) == StopStyle::kForward &&
+			release(24, true, false, 1) == StopStyle::kForward &&
+			release(24, false, true, 1) == StopStyle::kForward,
+			"Short taps, sprint releases and crouch do not request an upright pivot");
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			SmoothMover brake, turn;
+			brake.SeedVelocity(0, 4);
+			turn.SeedVelocity(0, 4);
+			RootMotionDrive drive{};
+			drive.mode = RootMotionMode::kStopFacing;
+			drive.stopHeadingRad = 1.5f;
+			float heading = 0.0f;
+			for (int i = 0; i < hz; ++i) {
+				const float step = i == 2 ? 0.05f : dt;
+				const auto plain = brake.Step(0, 0, false, false, 0, 0, step);
+				const auto out = turn.Step(0, 0, false, false, 0, heading, step, {}, false, drive);
+				// The captured native commit discarded yaw with neutral input.
+				// Exercise both the fresh XY path and an already remapped delta.
+				const float wanted = out.yawVelRadS * step;
+				float yaw = 0, x = 0.03f, y = 0.06f;
+				out.stopHeading.Commit(heading, step, 0.0f, yaw, true, x, y);
+				Check(Near(yaw, wanted) && Near(x * std::cos(yaw) + y * std::sin(yaw), 0.03f) &&
+					Near(-x * std::sin(yaw) + y * std::cos(yaw), 0.06f),
+					"Stop commit restores neutral yaw and keeps the world-space delta intact");
+				float nativeYaw = wanted;
+				out.stopHeading.Commit(heading, step, 0.0f, nativeYaw, false, x, y);
+				Check(Near(nativeYaw, yaw), "Stop commit does not double native rotation");
+				float interrupted = -0.023f;
+				out.stopHeading.Commit(heading, step, 1.0f, interrupted, true, x, y);
+				Check(interrupted == -0.023f, "Input arriving between filter and commit cancels the stop correction");
+				heading += yaw;
+				Check(Near(plain.velX, out.velX) && Near(plain.velY, out.velY) && std::abs(out.yawVelRadS) <= 9.01f,
+					"Heading drive preserves the entire braking trajectory and respects the rate limit");
+			}
+			Check(Near(heading, 1.5f), "Repeated target reads converge without accumulating extra rotation");
+			drive.stopHeadingRad = -1.0f;
+			Check(turn.Step(0, 0, false, false, 0, heading, dt, {}, true, drive).yawVelRadS == 0,
+				"Changing stance suppresses a stale stop heading");
+			Check(turn.Step(0, 1, false, false, heading, heading, dt, {}, false, drive).yawVelRadS == 0,
+				"Resumed movement ignores stale stop heading");
+		}
+	}
+
 	void TestStopFeelAndPhaseContinuity()
 	{
 		std::printf("Testing stop feel, foot-phase continuity, settle timing, and lean suppression...\n");
@@ -4962,6 +5120,7 @@ int main(int argc, char** argv)
 	TestDatabaseClipLoadAndMatching();
 	TestPhaseBOptimizationEquivalence();
 	TestBackAndForthSpamRegressions();
+	TestDirectionalStops();
 	TestStopFeelAndPhaseContinuity();
 	TestHolsteredMicroSteps();
 	TestDistanceMatchedStops();

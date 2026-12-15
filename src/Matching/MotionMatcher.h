@@ -434,6 +434,10 @@ namespace OSF::Locomotion::Matching
 				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
 				ctx.wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
 				ctx.wantsSprint = ctx.wantsJogOrFaster && a_q.sprintHeld;
+				const float speed = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
+				if (!ctx.activelyMoving && !a_q.isCrouching && !a_q.strafeMode && !a_q.brakingFromSprint &&
+				    !a_q.sprintHeld && speed < Movement::kJogSpeedMps + 0.15f)
+					ctx.stopStyle = a_q.stopFacing.style;
 				ctx.desiredGait = !ctx.activelyMoving ? 0u : (ctx.wantsWalk ? 1u : (ctx.wantsSprint ? 3u : 2u));
 				ctx.sharpCut90 = (!a_q.inReversal && a_q.sustainedCut90);
 				ctx.sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
@@ -477,6 +481,8 @@ namespace OSF::Locomotion::Matching
 			const bool cruisingForward = a_ctx.cruisingForward;
 
 			const float normSpd = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
+			if (a_ctx.stopStyle != StopStyle::kForward && !a_clip.isStop && !a_clip.isMicroStep)
+				return false;
 
 			// 1. Gait Transitions (Walk <-> Run <-> Sprint):
 			//    - Only enter when actively moving forward (no turn/reversal), desired gait != current speed band.
@@ -1020,7 +1026,8 @@ namespace OSF::Locomotion::Matching
 			float bestCost = std::numeric_limits<float>::infinity();
 			std::uint32_t currentGlobal = UINT32_MAX;
 			float currentCost = std::numeric_limits<float>::infinity();
-			const QueryEvalContext qCtx = QueryEvalContext::Build(a_query);
+			auto qCtx = QueryEvalContext::Build(a_query);
+			if (!a_db.hasDirectionalStops) qCtx.stopStyle = StopStyle::kForward;
 
 			if (a_currentClip >= 0 && static_cast<std::size_t>(a_currentClip) < a_db.clips.size()) {
 				const auto& clip = a_db.clips[static_cast<std::size_t>(a_currentClip)];
@@ -1077,7 +1084,8 @@ namespace OSF::Locomotion::Matching
 					best.switched = false;
 					// Every candidate cost is clamped to >= 0.0f and tested with strict '<';
 					// when continuation hysteresis already yields 0.0f, no candidate can beat it.
-					if (bestCost <= 0.0f) {
+					if (bestCost <= 0.0f || (!a_forceImmediateSwitch && clip.isStop &&
+					    clip.stopStyle != StopStyle::kForward && !qCtx.activelyMoving)) {
 						return best;
 					}
 				}
@@ -1278,6 +1286,14 @@ namespace OSF::Locomotion::Matching
 							a_db, clip, a_query.predictedStopDistM, StopSettleFrame(clip), startInclusive, endExclusive);
 					}
 					AdvanceShortStopEntryWindow(a_db, clip, a_query, futureStopDist, /*a_strafeMode=*/false, startInclusive, endExclusive);
+					if (clip.RefacingStop() && a_db.frameRemainingYawCcw.size() == a_db.frames.size()) {
+						// A short brake can otherwise enter after the turn has already
+						// happened. Leave enough yaw for the planted pivot to play.
+						const auto* yaw = a_db.frameRemainingYawCcw.data() + clip.startFrameIndex;
+						const float minimum = 0.72f * std::abs(yaw[0]);
+						while (endExclusive > 1 && std::abs(yaw[endExclusive - 1]) < minimum) --endExclusive;
+						if (endExclusive) startInclusive = std::min(startInclusive, endExclusive - 1);
+					}
 				}
 
 				// Hoist all clip-constant scoring weights and base penalties outside the per-frame loop.

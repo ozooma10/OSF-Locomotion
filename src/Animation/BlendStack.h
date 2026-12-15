@@ -296,7 +296,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Advances all active slots using each slot's own independent playRate and updates normalized weights.
-		void AdvanceSlots(float a_dt) noexcept
+		void AdvanceSlots(float a_dt, bool a_holdBlend = false) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			for (auto& s : _slots) {
@@ -313,7 +313,9 @@ namespace OSF::Locomotion::Animation
 
 				// Advance blend-in progress unless this demoted slot was explicitly frozen by an
 				// interrupted transition (normal sequential progressions keep fading older clips on schedule).
-				if (s.isPrimary || !s.freezeBlendIn) {
+				// On a reversal release, keep the last displayed mix while the
+				// clips advance. The braking plant takes over this same tick.
+				if (!a_holdBlend && (s.isPrimary || !s.freezeBlendIn)) {
 					const float maxDur = std::max(s.fadeDuration, s.upperFadeDuration);
 					if (s.fadeElapsed < maxDur) {
 						s.fadeElapsed = std::min(maxDur, s.fadeElapsed + dt);

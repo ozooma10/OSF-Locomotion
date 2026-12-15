@@ -4,6 +4,8 @@ OSF Locomotion changes how your Starfield character moves in third person. It ma
 
 By default, you face the direction you move while exploring, even with a lowered weapon. When you aim, your legs switch to strafing while Starfield handles the upper body.
 
+When you release movement during a walk or jog, your character brakes in the direction of travel. If you hold S until you're running toward the camera and then let go, you keep facing that way. Releasing during a turn can finish the turn with a planted step. You can look around during the stop or move again to interrupt it.
+
 ## Install or update
 
 1. Use **Starfield 1.16.244.0**, **SFSE** and **Address Library for SFSE Plugins**. Other game versions are unverified.

@@ -25,6 +25,7 @@ namespace OSF::Locomotion::Movement
 		kStop = 1,
 		kTurn180 = 2,
 		kLandHold = 3,
+		kStopFacing = 4,  // Track the authored heading without feeding speed back into braking.
 	};
 
 	struct RootMotionDrive
@@ -34,6 +35,35 @@ namespace OSF::Locomotion::Movement
 		bool           postApex = false;   // true once Turn_180 clip has reached/passed its braking apex
 		float          yawRateCw = 0.0f;   // Turn_180 only: TurnPhaseMatcher-scaled clip CW rad/s
 		bool           hasYawRate = false; // Turn_180 only: true while clip has remaining authored turn yaw
+		float          stopHeadingRad = 0.0f;
+	};
+
+	// A bounded absolute target survives the gap between the movement filter
+	// and the final delta. Never add it to an already integrated native yaw.
+	struct StopHeading
+	{
+		float target = -1.0f;
+
+		[[nodiscard]] bool Active() const noexcept { return target >= 0.0f && target <= kTwoPi; }
+
+		[[nodiscard]] bool Resolve(float heading, float dt, float inputMag, float& yawDelta) const noexcept
+		{
+			if (!Active() || !std::isfinite(heading) || !(dt > 0.0f && dt <= 0.1f) ||
+			    !std::isfinite(inputMag) || HasActiveMoveInput(inputMag)) return false;
+			yawDelta = std::clamp(WrapPi(target - heading), -9.0f * dt, 9.0f * dt);
+			return true;
+		}
+
+		void Commit(float heading, float dt, float inputMag, float& yawDelta,
+			bool hasLocalXY, float& localX, float& localY) const noexcept
+		{
+			const float oldYaw = yawDelta;
+			if (!Resolve(heading, dt, inputMag, yawDelta)) return;
+			// The arbiter already expressed XY relative to oldYaw. Change
+			// basis so correcting yaw cannot bend the braking trajectory.
+			if (hasLocalXY && yawDelta != oldYaw)
+				Math::WorldDeltaToActorLocal(localX, localY, yawDelta - oldYaw, localX, localY);
+		}
 	};
 
 	class SmoothMover
@@ -102,6 +132,7 @@ namespace OSF::Locomotion::Movement
 			float speed = 0.0f;
 			float targetSpeed = 0.0f;
 			float yawVelRadS = 0.0f;
+			StopHeading stopHeading{};
 			bool  inReversalBrake = false;
 			bool  inReversalPivot = false;
 			float committedTurnSign = 0.0f; // +1 right (CW), -1 left (CCW) while inReversalPivot, 0 otherwise
@@ -459,13 +490,19 @@ namespace OSF::Locomotion::Movement
 				out.velY = _vy;
 				out.speed = FastHypot2D(_vx, _vy);
 				out.targetSpeed = 0.0f;
-				// Zero angular velocity on idle / W->S key-gap frames -> zero pre-reversal heading twitch.
-				_prevYawVel = 0.0f;
-				_smoothedYawVel = 0.0f;
+				// No yaw in a neutral key gap. Only a selected stop may steer,
+				// including its planted pivot after linear speed has reached zero.
+				float delta = 0.0f;
+				if (a_rm.mode == RootMotionMode::kStopFacing && !zeroTarget && !a_crouchMode &&
+				    StopHeading{ Wrap2Pi(a_rm.stopHeadingRad) }.Resolve(a_actorHeadingRad, dt, inputMag, delta)) {
+					out.yawVelRadS = delta / dt;
+					out.stopHeading.target = Wrap2Pi(a_actorHeadingRad + delta);
+				}
+				_prevYawVel = out.yawVelRadS;
+				_smoothedYawVel = out.yawVelRadS;
 				_activeTurnSign = 0.0f;
 				_circlingTimeSec = 0.0f;
 				_circlingSign = 0.0f;
-				out.yawVelRadS = 0.0f;
 				out.inReversalBrake = false;
 				out.inReversalPivot = false;
 				return out;

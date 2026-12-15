@@ -20,5 +20,6 @@ namespace OSF::Locomotion::Telemetry
 		float        commitLocalX = 0.0f;
 		float        commitLocalY = 0.0f;
 		float        commitHeading = 0.0f;
+		float        stopHeading = -1.0f;  // Bounded filter target, negative when no stop owns yaw.
 	};
 }
