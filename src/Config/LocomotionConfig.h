@@ -44,6 +44,7 @@ namespace OSF::Locomotion::Config
 		Movement::SmoothMover::Config                   mover{};
 		Matching::TrajectoryPredictor::Config           trajectory{};
 		Animation::OffsetRootBoneController::Config     offsetRoot{};
+
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		Animation::GroundedBodyDynamicsController::Config bodyDynamics{};
 		float                                           pelvisDynamicsScale = 1.0f;
@@ -58,6 +59,19 @@ namespace OSF::Locomotion::Config
 		std::int32_t                                    recordToggleVk = kDefaultRecordToggleVk;
 		std::int32_t                                    markerVk = kDefaultMarkerVk;
 		std::int32_t                                    presetToggleVk = kDefaultPresetToggleVk;
+
+		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(const Matching::ClipEntry& clip) const noexcept
+		{
+			auto cfg = offsetRoot;
+			if (preset == FeelPreset::kResponsive) {
+				// Follow a walk reversal through the plant, then ease any
+				// residual mesh rotation out during the standing step.
+				if (clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk)
+					cfg.accumulateHalfLifeSec = 0.14f;
+				if (clip.isStandTurn) cfg.idleHalfLifeSec = 0.14f;
+			}
+			return cfg;
+		}
 
 		void SyncTrajectoryFromMover() noexcept
 		{

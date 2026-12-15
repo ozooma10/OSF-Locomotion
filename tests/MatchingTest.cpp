@@ -3113,6 +3113,67 @@ namespace
 			"A stop retains the reversal side even before the actor begins rotating");
 		Check(StopFacing::Predict(0, 1.57f, 0, 0, 0, 0).style == StopStyle::kForward,
 			"Idle camera orbit cannot request a pivot");
+		// GASP Mover retains the requested direction at the plant, even
+		// when the body has turned less than the capsule and travel is zero.
+		using namespace OSF::Locomotion::Config;
+		const auto responsive = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		for (int side : { -1, 1 }) {
+			const auto it = std::find_if(db.clips.begin(), db.clips.end(), [side](const ClipEntry& c) {
+				return c.isTurn && c.isTurn180 && c.gait == ClipGait::kWalk && c.turnDir == side;
+			});
+			if (it == db.clips.end()) {
+				Check(false, "Walking reversals need both turn directions");
+				continue;
+			}
+			const auto current = static_cast<std::int32_t>(it - db.clips.begin());
+			for (int remaining : { 90, 165 }) {
+				const float angle = side * remaining * kDegToRad;
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				for (int i = 0; i <= 24; ++i) {
+					const float input = i < 24 ? 1.0f : 0.0f;
+					tp.UpdateHistory(i / 60.0, 0, 0, 0, 0, input * std::sin(angle), input * std::cos(angle),
+						false, i < 24, q, responsive.trajectory, false, false, 0, true, 0, 0, 1, -1, 0,
+						1.0f / 60, nullptr, &*it);
+				}
+				tp.PredictFuture(q);
+				Check(q.stopFacing.fromTurn && Near(q.stopFacing.turnCw, angle),
+					"Releasing at zero speed preserves the signed pivot target");
+				const auto match = MotionMatcher::Search(db, q, current, 46, true);
+				const auto& plant = db.clips[match.clipIndex];
+				Check(match.switched && plant.isStandTurn && plant.turnDir == side &&
+					plant.isTurn180 == (remaining == 165) && match.localFrame == 0,
+					"A planted reversal selects the standing turn with the remaining angle and side");
+				StopRotation rotation;
+				rotation.Begin(db, plant, q.stopFacing, 0.50f * side, 0.0f);
+				Check(Near(WrapPi(rotation.HeadingAt(db, plant, plant.DurationSec()) - angle), 0),
+					"Standing turn finishes at the visual target without applying capsule yaw twice");
+				q.predictedStopDistM = 0.18f;
+				const auto brake = MotionMatcher::Search(db, q, current, 46, true);
+				Check(db.clips[brake.clipIndex].RefacingStop(), "A travelling pivot needs a braking step");
+				q.stopFacing = {};
+				Check(!MotionMatcher::Search(db, q, match.clipIndex, 4).switched,
+					"Plant finishes even after release history expires");
+				q.isMoving = true;
+				q.desiredSpeedXY = 1.65f;
+				const auto resume = MotionMatcher::Search(db, q, match.clipIndex, 4, true);
+				Check(resume.switched && !db.clips[resume.clipIndex].isStandTurn,
+					"Movement interrupts a standing pivot immediately");
+			}
+			for (int hz : { 30, 60, 120, 144 }) {
+				TrajectoryPredictor tp;
+				QueryFeatures q{};
+				const float dt = 1.0f / hz;
+				int onset = -1;
+				for (int i = -hz / 2; i <= hz / 10; ++i) {
+					tp.UpdateHistory(1.0 + i * dt, 0, i * dt, 0, 0, i >= 0 ? float(side) : 0.0f,
+						i < 0 ? 1.0f : 0.0f, false, true, q, responsive.trajectory, false, false, 0, true, 0, 1);
+					if (q.sustainedCut90 && onset < 0) onset = i;
+				}
+				Check(onset > 0 && onset * dt <= 0.032f + dt,
+					"A walking cut filters the first input sample and responds within one step of 32 ms");
+			}
+		}
 		const auto release = [](int heldFrames, bool sprint, bool crouch, int neutralFrames) {
 			TrajectoryPredictor pred;
 			QueryFeatures q{};

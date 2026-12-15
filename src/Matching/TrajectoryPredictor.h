@@ -179,6 +179,7 @@ namespace OSF::Locomotion::Matching
 			_walkApproach = false;
 			_stopFacing = {};
 			_releaseTimeSec = -1.0;
+			_lastPivotSec = -1.0;
 			_sharpCutSinceSec = -1.0;
 			_sharpCutSign = 0.0f;
 			_sharpCutPeakRad = 0.0f;
@@ -237,7 +238,8 @@ namespace OSF::Locomotion::Matching
 			float          a_desiredPhysSpeedMps = -1.0f,
 			float          a_capsuleTurnSign = 0.0f,
 			float          a_simDtSec = -1.0f,
-			const Movement::SmoothMover::PredictionState* a_moverState = nullptr) noexcept
+			const Movement::SmoothMover::PredictionState* a_moverState = nullptr,
+			const ClipEntry* a_outgoing = nullptr) noexcept
 		{
 			// Reset history on large time jump or teleport.
 			if (_count > 0) {
@@ -453,7 +455,11 @@ namespace OSF::Locomotion::Matching
 
 			bool sustainedCut90 = false;
 			const bool slowGait = a_walkMode || a_isCrouching;
-			const float minCutSpeed = slowGait ? 0.85f : 1.0f;
+			const bool responsiveCut = a_cfg.brakeSmoothingSec > 0.0f && !a_isCrouching && !effSprint;
+			const bool pivot = responsiveCut && a_outgoing && a_outgoing->isTurn &&
+				(a_outgoing->gait == ClipGait::kWalk || a_outgoing->gait == ClipGait::kRunTurn);
+			if (pivot) _lastPivotSec = a_timeSec;
+			const float minCutSpeed = slowGait ? (responsiveCut ? 0.60f : 0.85f) : 1.0f;
 			if (isMoving && !reversingNow && !isCircling && _speedXY > minCutSpeed) {
 				const float velYaw = std::atan2(_velX, _velY);
 				const float signedTurnCw = Math::WrapPi(desiredWorldYaw - velYaw);
@@ -466,6 +472,9 @@ namespace OSF::Locomotion::Matching
 						_sharpCutSinceSec = a_timeSec;
 						_sharpCutSign = turnSign;
 						_sharpCutPeakRad = turnAngleRad;
+						// A turn out of a brake already has a debounced stop.
+						// Search for the pivot before a forward loop can flash.
+						sustainedCut90 = responsiveCut && a_outgoing && a_outgoing->isStop;
 					}
 				} else {
 					if (turnSign != _sharpCutSign || turnAngleRad < keepAngle) {
@@ -475,7 +484,7 @@ namespace OSF::Locomotion::Matching
 						_sharpCutPeakRad = std::max(_sharpCutPeakRad, turnAngleRad);
 						const double reqHoldSec = effSprint
 							? ((_sharpCutPeakRad >= 1.36f) ? 0.065 : 0.105)
-							: 0.075;
+							: (responsiveCut ? 0.032 : 0.075);
 						if ((a_timeSec - _sharpCutSinceSec) >= reqHoldSec) {
 							sustainedCut90 = true;
 						}
@@ -708,10 +717,20 @@ namespace OSF::Locomotion::Matching
 				_releaseTimeSec = a_timeSec;
 				const bool useApproach = _speedXY < 0.45f * effSpeedScale;
 				const float vx = useApproach ? approachX : _velX, vy = useApproach ? approachY : _velY;
-				_stopFacing = FastHypot(vx, vy) >= 0.45f * effSpeedScale ?
+				_stopFacing = (pivot || FastHypot(vx, vy) >= 0.45f * effSpeedScale) ?
 					StopFacing::Predict(a_headingRad, releaseFacing, vx, vy,
 						_smoothedHeadingYawRateCw, _smoothedCamYawRateCw,
-						_wasReversing ? _lastTurnSign : 0.0f) : StopFacing{};
+						_wasReversing ? _lastTurnSign : 0.0f, pivot ? a_outgoing : nullptr) : StopFacing{};
+				// The first loop can still carry the pivot's yaw. Finish at the
+				// requested heading instead of coasting past it on release.
+				if (responsiveCut && _lastPivotSec >= 0.0 && a_timeSec - _lastPivotSec <= 0.15 &&
+				    a_outgoing && (pivot || (a_outgoing->isLoop && !a_outgoing->isArcLoop)) &&
+				    _stopFacing.style == StopStyle::kForward && std::abs(_smoothedCamYawRateCw) < 0.20f &&
+				    std::abs(Math::WrapPi(releaseFacing - a_headingRad)) < 0.45f) {
+					_stopFacing = { .turnCw = Math::WrapPi(releaseFacing - a_headingRad),
+						.releaseHeading = a_headingRad, .fromTurn = true };
+				}
+				_lastPivotSec = -1.0;
 			} else if (_speedXY < 0.25f * effSpeedScale && a_timeSec - _releaseTimeSec > 0.12) {
 				// A Snappy walk can reach rest before release confirmation.
 				// Expire this request well before the selected clip settles.
@@ -1457,6 +1476,7 @@ namespace OSF::Locomotion::Matching
 		bool                          _walkApproach = false;
 		StopFacing                    _stopFacing{};
 		double                        _releaseTimeSec = -1.0;
+		double                        _lastPivotSec = -1.0;
 		double                        _sharpCutSinceSec = -1.0;
 		float                         _sharpCutSign = 0.0f;
 		float                         _sharpCutPeakRad = 0.0f;

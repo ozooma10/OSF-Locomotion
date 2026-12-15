@@ -294,6 +294,12 @@ namespace OSF::Locomotion::Matching
 		std::vector<std::uint16_t> frameLocalIndex;
 		// Precomputed O(1) suffix sum of remaining authored CCW yaw (rad) from frame f to clip end.
 		std::vector<float>         frameRemainingYawCcw;
+		// One standing turn per angle and side. Optional in older banks.
+		std::array<std::int32_t, 4> standingTurns{ -1, -1, -1, -1 };
+		static constexpr unsigned StandingTurnSlot(bool halfTurn, bool right) noexcept
+		{
+			return (halfTurn ? 2u : 0u) + (right ? 1u : 0u);
+		}
 		// Precomputed O(1) suffix integral of remaining authored root travel distance (m) from frame f
 		// to stopZeroSpeedFrame for every Stop clip (monotonically non-increasing to 0.0 m; 0.0 elsewhere).
 		std::vector<float>         frameRemainingStopDistM;
@@ -550,6 +556,7 @@ namespace OSF::Locomotion::Matching
 			frameClipIndex.clear();
 			frameLocalIndex.clear();
 			frameRemainingYawCcw.clear();
+			standingTurns.fill(-1);
 			frameRemainingStopDistM.clear();
 			soaTrajBlocks.clear();
 			soaDirBlocks.clear();
@@ -952,6 +959,9 @@ namespace OSF::Locomotion::Matching
 					}
 				}
 
+				if (e.isStandTurn && !e.isCrouch && e.turnDir && e.standTurnSettleFrame &&
+				    -yawSum * e.turnDir > 0.5f)
+					standingTurns[StandingTurnSlot(e.isTurn180, e.turnDir > 0)] = static_cast<std::int32_t>(c);
 				clips.push_back(std::move(e));
 
 				for (std::uint32_t f = 0; f < dc.frameCount; ++f) {

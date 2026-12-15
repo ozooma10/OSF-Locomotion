@@ -747,7 +747,12 @@ namespace OSF::Locomotion::Movement
 			} else if (brakingOpposing) {
 				// Shed the extra sprint speed before the authored pivot plant.
 				// Near the apex only the preset's reversal deceleration remains.
-				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 6.0f;
+				// A walking half-turn needs a braking step before the push-off.
+				// Use the walk acceleration scale for this change of direction.
+				const bool walkPivot = a_walkMode && !a_crouchMode && a_cfg.straightLaunch &&
+					velDot < revDotThresh && speedBefore < 1.25f * effScale;
+				const float brakeDecel = walkPivot ? a_cfg.straightLaunch->walkAccel * accelScale :
+					a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 6.0f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				const float accExp = usePreExp ? a_preExp->accExp : (1.0f - std::exp(-a_cfg.accelRate * dt));

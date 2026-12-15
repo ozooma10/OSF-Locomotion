@@ -480,7 +480,11 @@ namespace OSF::Locomotion::Matching
 				if (a_q.turnAngleRad > 1.75f && (!sameActiveReversal || a_curFrame >= postApexStart + 6u)) {
 					return true;
 				}
-				if (!a_q.inReversal && a_q.trajPosXY[2][1] < -0.10f) {
+				// On a walk reversal the feet can have pushed off while the
+				// visible root is still turning toward the new direction.
+				const bool finishingWalkTurn = a_q.springStops && a_clip.gait == ClipGait::kWalk &&
+					a_q.trajDirXY[4][0] * a_clip.turnDir > 0.25f && a_q.turnAngleRad < 0.70f;
+				if (!a_q.inReversal && a_q.trajPosXY[2][1] < -0.10f && !finishingWalkTurn) {
 					return true;
 				}
 				// Sustained post-apex wall-block: clip is well past apex trying to sprint away,
@@ -626,7 +630,7 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			// 3. Never enter StandTurn-in-place in Orient-to-Movement 360 mode, never Idle while moving,
+			// 3. Standing turns are only entered explicitly from a planted pivot. Never Idle while moving,
 			//    and never skip Stop clips straight into Idle while still carrying >= 0.35 m/s momentum.
 			if (a_clip.gait == ClipGait::kStandTurn) {
 				return false;
@@ -781,7 +785,7 @@ namespace OSF::Locomotion::Matching
 
 			// 6. Moving Turn / Pivot clips across ALL 3 gaits (Walk_Turn / Run_Turn / Sprint_Turn):
 			//    - NEVER trigger during mouse-steered curved running or brief A/D taps.
-			//    - 90-deg turns require sustainedCut90 (>= 85 deg held >= 75 ms).
+			//    - 90-deg turns require a sustained cut from the trajectory predictor.
 			//    - 180-deg turns require genuine reversal (inReversal or turnAngle >= 2.05 rad).
 			//    - Gait-matched so Sprint uses Sprint_Turn_*, Run uses Run_Turn_*, Walk uses Walk_Turn_*.
 			if (a_clip.isTurn) {
@@ -1131,6 +1135,22 @@ namespace OSF::Locomotion::Matching
 				const auto& clip = a_db.clips[static_cast<std::size_t>(a_currentClip)];
 				const auto  clampedF = static_cast<std::uint32_t>(
 					std::clamp<std::int32_t>(a_currentFrame, 0, static_cast<std::int32_t>(clip.frameCount) - 1));
+				// Mover can finish a planted reversal with Stand_Turn. Only do
+				// this when a moving pivot has already chosen the turn side.
+				if (!qCtx.activelyMoving && !a_query.isCrouching && !a_query.strafeMode) {
+					if (clip.isStandTurn && clampedF < clip.standTurnSettleFrame && !a_forceImmediateSwitch)
+						return { static_cast<std::uint16_t>(a_currentClip), static_cast<std::uint16_t>(clampedF),
+							clip.startFrameIndex + clampedF, 0.0f, false };
+					if (clip.isTurn && clip.isTurn180 && a_query.springStops && !a_query.slopeState && a_query.stopFacing.fromTurn &&
+					    qCtx.stopStyle != StopStyle::kForward && a_query.predictedStopDistM >= 0.0f &&
+					    a_query.predictedStopDistM <= 0.05f) {
+						const auto turn = a_query.stopFacing.turnCw;
+						const auto index = a_db.standingTurns[MotionDatabase::StandingTurnSlot(
+							std::abs(turn) >= 135.0f * Math::kDegToRad, turn > 0.0f)];
+						if (index >= 0)
+							return { static_cast<std::uint16_t>(index), 0, a_db.clips[index].startFrameIndex, 0.0f, true };
+					}
+				}
 				const bool nearEnd = !clip.isLoop &&
 				                     (clampedF + a_w.nonLoopEndMarginFrames >= clip.frameCount);
 				const bool stillAllowed =
@@ -1325,6 +1345,9 @@ namespace OSF::Locomotion::Matching
 				    static_cast<std::int32_t>(c) != a_currentClip) {
 					continue;
 				}
+				if (a_query.springStops && curActiveTurn90Dir != 0 && !a_forceImmediateSwitch &&
+				    !a_query.inReversal && clip.isStart && clip.turnDir == curActiveTurn90Dir)
+					continue;
 				if (clip.isTransition && static_cast<std::int32_t>(c) != a_currentClip) {
 					if (curClipPtr && curLoopGait != clip.transFromGait) {
 						continue;
@@ -1382,6 +1405,11 @@ namespace OSF::Locomotion::Matching
 				std::uint32_t endExclusive = 0u;
 				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == a_currentClip) && !selfStartRewind, a_w, startInclusive, endExclusive, a_query.crispStops);
 				if (static_cast<std::int32_t>(c) != a_currentClip) {
+					// Mover enters the walk reversal near the end of the
+					// authored window, just before the support foot plants.
+					if (a_query.springStops && clip.isTurn && clip.isTurn180 && clip.gait == ClipGait::kWalk &&
+					    clip.hasBakedEntryWindow && endExclusive > 3u)
+						startInclusive = std::max(startInclusive, endExclusive - 3u);
 					if (clip.isStop && !clip.isMicroStep && a_query.desiredSpeedXY < 0.15f && a_query.predictedStopDistM >= 0.0f) {
 						StopDistanceMatcher::AdjustStopEntryWindowForDistance(
 							a_db, clip, a_query.predictedStopDistM, StopSettleFrame(clip), startInclusive, endExclusive);
@@ -1442,6 +1470,11 @@ namespace OSF::Locomotion::Matching
 						endExclusive = 1u;
 					}
 					if (clip.RefacingStop() && a_db.frameRemainingYawCcw.size() == a_db.frames.size()) {
+						// Distance matching can push a short walk brake past the
+						// authored entry window and skip the pivot's weight shift.
+						if (a_query.stopFacing.fromTurn && clip.gait == ClipGait::kWalk && clip.hasBakedEntryWindow) {
+							endExclusive = std::min(endExclusive, clip.entryEndFrame);
+						}
 						// A short brake can otherwise enter after the turn has already
 						// happened. Leave enough yaw for the planted pivot to play.
 						const auto* yaw = a_db.frameRemainingYawCcw.data() + clip.startFrameIndex;

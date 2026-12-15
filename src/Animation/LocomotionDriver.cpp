@@ -1823,7 +1823,7 @@ namespace OSF::Locomotion::Animation
 						} else if (nextClip.isPivot || nextClip.isBoxCut) {
 							blendDur = 0.14f;
 						} else if (nextClip.isStandTurn) {
-							blendDur = 0.11f;
+							blendDur = a_combatMode ? 0.11f : 0.20f;
 						} else if (curIsStandTurn && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.20f;
 						} else if (nextClip.isTurn && nextClip.isTurn180) {
@@ -1867,8 +1867,10 @@ namespace OSF::Locomotion::Animation
 						const bool entryIsRefacePivot =
 							nextClip.isStart && nextClip.turnDir != 0 &&
 							(std::abs(entryRemTurnCw) > 0.30f || (match.localFrame < 14u && a_query.actualSpeedXY >= 0.08f));
+						const float standRate = a_combatMode ?
+							std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f) : 1.0f;
 						const float initRate = nextClip.isStandTurn
-							? std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f)
+							? standRate
 							: ((nextClip.isTurn && nextClip.isTurn180)
 								? a_feelCfg.turn180SpeedScale
 								: (useDistMatchedStopEntry
@@ -2142,6 +2144,8 @@ namespace OSF::Locomotion::Animation
 						slotTargetRate = a_airStep.ownsPose ? a_airStep.playRate : 1.0f;
 					}
 					slotSmoothHalfLife = 0.050f;
+				} else if (sc.isStandTurn && !a_combatMode) {
+					slotTargetRate = 1.0f;
 				} else if (sc.isStandTurn) {
 					const float urgency = std::max(
 						std::abs(a_query.camYawRateCw) / 2.20f,
@@ -2186,7 +2190,7 @@ namespace OSF::Locomotion::Animation
 				float slotYawCcw = slotFeat[slotIdx].yawRateCcw * yawScale * slots[slotIdx].playRate;
 				// The movement controller follows the stop's absolute heading. Never
 				// apply that turn a second time through a fading pose slot.
-				if (sc.RefacingStop()) slotYawCcw = 0.0f;
+				if (sc.RefacingStop() || (sc.isStandTurn && !a_combatMode)) slotYawCcw = 0.0f;
 				if (!a_combatMode && isFadingOut && std::abs(slotYawCcw) > 0.10f) {
 					const bool opposesCapsule = (a_query.capsuleTurnDir != 0) &&
 					                            ((-slotYawCcw) * static_cast<float>(a_query.capsuleTurnDir) < 0.0f);
@@ -2210,7 +2214,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			if (!activeClip.isStop || hasMoveInput || a_combatMode || a_airStep.ownsPose || a_ctx.isSneaking) {
+			if ((!activeClip.isStop && !activeClip.isStandTurn) || hasMoveInput || a_combatMode || a_airStep.ownsPose || a_ctx.isSneaking) {
 				stopRotation = {};
 			} else if (switchedClip) {
 				stopRotation.Begin(db, activeClip, a_query.stopFacing, a_ctx.headingRad, localTimeSec);
@@ -2304,22 +2308,23 @@ namespace OSF::Locomotion::Animation
 					/*a_isIdleOrStopping=*/true);
 			} else {
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
-				                              activeClip.isStop || activeClip.isMicroStep || a_airStep.isLandingPose;
+				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep || a_airStep.isLandingPose;
 				const bool idleStartDebounce = (activeClip.gait == Matching::ClipGait::kIdle) && (a_moveMag > 0.08f);
 				const bool curvingArc = activeClip.isArcLoop && a_out.hasMoveInput && (a_query.actualSpeedXY >= 1.0f);
 				const bool accumulateOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-					activeClip.gait == Matching::ClipGait::kStandTurn || activeClip.isStart || curvingArc ||
+					activeClip.isStart || curvingArc ||
 					idleStartDebounce);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
-					effectiveReversal || (activeClip.isTurn && activeClip.isTurn180) || activeClip.isStart);
+					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
+						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise
 				// so the character flows fluidly into turns instead of feeling rigidly bolted to capsule heading.
 				// Tightened on Snappy for immediate visual turn tracking.
 				const float curveLagFrac = (!accumulateOffset && !isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
 					? ((a_feelCfg.preset == Config::FeelPreset::kSnappy) ? 0.10f : 0.28f)
 					: 0.0f;
-				auto offRootCfg = a_feelCfg.offsetRoot;
+				auto offRootCfg = a_feelCfg.RootRotation(activeClip);
 				if (a_lowerBodyOnly) {
 					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope
 					// relative to Starfield's live lowered-weapon chest (prevents torso shear on 180° pivots).
@@ -3922,6 +3927,8 @@ namespace OSF::Locomotion::Animation
 					: _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad))
 				: a_ctx.headingRad;
 
+			auto& activeBank = _impl->ActiveBank();
+			const auto& activeDb = activeBank.db;
 			Matching::QueryFeatures query{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);
@@ -3943,14 +3950,13 @@ namespace OSF::Locomotion::Animation
 						inReversalPivot, a_ctx.isSneaking, committedTurnSign,
 						authMotion.hasVelocity, authMotion.velX, authMotion.velY,
 						liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt,
-						authMotion.hasMoverState ? &authMotion.moverState : nullptr);
+						authMotion.hasMoverState ? &authMotion.moverState : nullptr,
+						static_cast<std::size_t>(_impl->currentClip) < activeDb.clips.size() ?
+							&activeDb.clips[_impl->currentClip] : nullptr);
 					CarryWalkSupport(query, _impl->footLock);
 				}
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());
-
-			auto& activeBank = _impl->ActiveBank();
-			const auto& activeDb = activeBank.db;
 
 			// Gather current 3D actor-local foot positions for exact Lfoot/Rfoot pose matching against .mmdb.
 			// Prefer real live PoseHistory (post-BlendStack + DeadBlending FK) over unblended primary clip rows.
