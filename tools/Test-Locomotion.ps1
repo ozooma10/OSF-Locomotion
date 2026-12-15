@@ -13,10 +13,18 @@
     clips or, with -Packed, the release pack. -Packed -Combat records combat
     transitions and accepts -WithAnimation. -Wall checks four side-on contacts
     from the pinned fixture. See docs/WORKBENCH.md.
+
+    -MeasureFeel Vanilla|Responsive|Snappy|Weighted uses an independent
+    recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
+    Add -TravelSpeeds for steady walking, jogging and sprinting with foot samples.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
+    [ValidateSet('Vanilla','Responsive','Snappy','Weighted')]
+    [string]$MeasureFeel,
+    [switch]$TravelSpeeds,
+    [string]$FeelArchive,
     [switch]$Packed,
     [switch]$Combat,
     [switch]$WithAnimation,
@@ -51,6 +59,12 @@ if ($MultiActor -and (-not $Packed -or -not $WithAnimation -or $Workbench)) {
 }
 if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
+}
+$vanilla = $MeasureFeel -eq 'Vanilla'
+if ($TravelSpeeds -and -not $MeasureFeel) { throw 'Use -TravelSpeeds only with -MeasureFeel.' }
+if ($FeelArchive -and -not $MeasureFeel) { throw 'Use -FeelArchive only with -MeasureFeel.' }
+if ($MeasureFeel -and (-not $Packed -or -not $SkipBuild -or $Workbench -or $WithAnimation)) {
+    throw 'Use -MeasureFeel with -Interactive -Packed -SkipBuild alone.'
 }
 
 $ProjectRoot = Split-Path $PSScriptRoot -Parent
@@ -97,6 +111,14 @@ if ($Workbench) {
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
 }
 
+if ($MeasureFeel) {
+    $scenarioName = "LocomotionFeel$MeasureFeel"
+    if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
+    $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
+    if (-not (Test-Path -LiteralPath $observer)) { throw '[blocked] Build OSFFeelProbe first.' }
+    Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
+    . (Join-Path $PSScriptRoot 'workbench\feel\Record.ps1')
+}
 if (-not $SkipBuild) {
     Write-Host '[LocomotionTest] Building and unit-testing OSF Locomotion...'
     Push-Location $ProjectRoot
@@ -123,7 +145,7 @@ if (-not $SkipBuild) {
 }
 
 foreach ($required in @(
-    (Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll'),
+    $(if ($FeelArchive) { $FeelArchive } else { Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll' }),
     (Join-Path $HarnessRoot 'build\bin\OSFTestHarness.dll'),
     (Join-Path $HarnessRoot 'build\bin\OSFTestInput.exe'),
     (Join-Path $HarnessRoot 'fixtures\fixture.json')
@@ -214,12 +236,22 @@ try {
         throw '[blocked] Another OSF Test Harness runner is currently holding runner.lock.'
     }
 
-    if (@(Get-GameProcess).Count) {
+    if (@(Get-GameProcess).Count -or ($MeasureFeel -and (Get-Process -Name sfse_loader -ErrorAction SilentlyContinue))) {
         throw '[blocked] Starfield is already running. Close it before running automated tests.'
+    }
+    if ($TravelSpeeds -and (Get-Process ModOrganizer -ErrorAction SilentlyContinue)) {
+        throw '[blocked] Another MO2 session is open.'
     }
 
     $null = Start-RunArtifacts $scenarioName
     Write-Host "[LocomotionTest] Artifacts $($script:Run.path)"
+    if ($FeelArchive) {
+        $script:Run.archiveSha256 = (Get-FileHash -LiteralPath $FeelArchive).Hash
+        if (-not $vanilla) {
+            $PayloadSource = Join-Path $script:Run.path 'release'
+            Expand-Archive -LiteralPath $FeelArchive -DestinationPath $PayloadSource
+        }
+    }
     if ($Workbench) {
         $sourceCopy = Join-Path $script:Run.path 'scenario-source\locomotion'
         [IO.Directory]::CreateDirectory($sourceCopy) | Out-Null
@@ -277,7 +309,7 @@ try {
     }
 
     # Stage OSF Locomotion payload, OSFTestHarness.dll, and Auto Load.
-    Copy-Tree $PayloadSource (Join-Path $script:ModRoot $script:PayloadModName)
+    if (-not $vanilla) { Copy-Tree $PayloadSource (Join-Path $script:ModRoot $script:PayloadModName) }
     if ($Workbench) {
         $target = Join-Path $script:ModRoot ($script:PayloadModName + '\SFSE\Plugins')
         $script:WorkbenchDll = Join-Path $target 'OSF Locomotion.dll'
@@ -286,10 +318,14 @@ try {
         $script:Run.workbenchSha256 = (Get-FileHash -LiteralPath $script:WorkbenchDll).Hash
         Assert-Test ($script:Run.workbenchSha256 -eq (Get-FileHash -LiteralPath $workbenchSource).Hash) 'Private workbench DLL hash matches build'
     }
-    if ($Packed) {
+    if ($Packed -and -not $vanilla) {
         $target = Join-Path $script:ModRoot ($script:PayloadModName + '\SFSE\Plugins')
         $motion = Join-Path $target 'OSF\Locomotion'
         $files = @(Get-ChildItem -LiteralPath $motion -Recurse -File -Force)
+        if ($FeelArchive) {
+            # The Nexus archive includes the readme and license notices beside the pack.
+            $files = @($files | Where-Object { [IO.Path]::GetRelativePath($motion, $_.FullName) -notmatch '^Docs[\\/].+\.txt$' })
+        }
         $stagedPack = Join-Path $motion 'Locomotion.ozzpack'
         Assert-Test ($files.Count -eq 1 -and $files[0].FullName -eq $stagedPack) 'Only Locomotion.ozzpack supplies motion assets'
         $script:Run.packSha256 = (Get-FileHash -LiteralPath $stagedPack).Hash
@@ -300,11 +336,24 @@ try {
         if (-not $Workbench) {
             $script:Run.releaseSha256 = (Get-FileHash -LiteralPath (Join-Path $target 'OSF Locomotion.dll')).Hash
             $releaseDll = Join-Path $ProjectRoot 'build\release\bin\OSF Locomotion.dll'
+            if ($FeelArchive) { $releaseDll = Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll' }
             Assert-Test ($script:Run.releaseSha256 -eq (Get-FileHash -LiteralPath $releaseDll).Hash) 'Unmodified release DLL matches build'
         }
     }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
+    if ($MeasureFeel) {
+        Copy-Item -LiteralPath $observer -Destination $harnessPluginDir
+        $sources = Join-Path $script:Run.path 'scenario-source'
+        Copy-Item -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'workbench\MovementInput.cs') -Destination $sources
+        Get-ChildItem (Join-Path $PSScriptRoot 'workbench\feel') -File | Copy-Item -Destination $sources
+        if (-not $vanilla) {
+            $ini = Join-Path $target 'OSF Locomotion.ini'
+            $presetText = [IO.File]::ReadAllText($ini) -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel"
+            [IO.File]::WriteAllText($ini, $presetText)
+            Copy-Item -LiteralPath $ini -Destination $script:Run.path
+        }
+    }
     foreach ($f in @('OSFTestHarness.dll', 'OSFTestHarness.pdb')) {
         $src = Join-Path $script:HarnessRoot ('build\bin\' + $f)
         if (Test-Path -LiteralPath $src) {
@@ -361,7 +410,8 @@ try {
     $filtered = foreach ($line in $sourceLines) {
         $trimmed = $line.TrimStart('+', '-')
         if ($trimmed -in $enabledMods) { continue }
-        if ($line.StartsWith('+') -and $trimmed -in $disableNames) {
+        if ($line.StartsWith('+') -and ($trimmed -in $disableNames -or
+            ($MeasureFeel -and $trimmed -ne 'Address Library for SFSE Plugins'))) {
             '-' + $trimmed
         } else {
             $line
@@ -397,6 +447,7 @@ try {
 
     # Ensure full-body 3rd-person camera (scroll wheel down repeatedly to max zoom-out so feet & ground are visible).
     Write-Host '[LocomotionTest] Ensuring full-body 3rd-person camera...'
+    if ($TravelSpeeds) { Start-Sleep -Milliseconds 1200 }
     $null = Invoke-Input 'focus'
     Start-Sleep -Milliseconds 250
     for ($i = 0; $i -lt 16; $i++) {
@@ -407,7 +458,7 @@ try {
     $null = Invoke-Input 'focus'
     Start-Sleep -Milliseconds 150
 
-    if ($Packed) {
+    if ($Packed -and -not $vanilla) {
         $log = Join-Path $script:Run.logs 'OSF Locomotion.log'
         $verified = "Verified Locomotion.ozzpack checksum=$($script:Run.packChecksum)"
         $null = Wait-Observed 'Fresh pack verification and player rig binding' {
@@ -436,7 +487,15 @@ try {
     } elseif ($Combat) {
         Assert-Test ($text.Contains('OSF Animation: ABSENT')) 'Control run uses standalone Locomotion'
     }
-    if ($Packed -and -not $Workbench) {
+    if ($MeasureFeel) {
+        if (-not $vanilla) {
+            Assert-Test ($text.Contains("Preset=$MeasureFeel (") -and $text.Contains('MM=ON Directional360=ON')) 'Selected preset and movement live'
+        }
+        Invoke-FeelCapture $MeasureFeel $observer -Travel:$TravelSpeeds
+        $outcome = 'passed'
+        $message = "Recorded $MeasureFeel. Run compare.py to validate trials and score the four captures."
+        if ($TravelSpeeds) { $message = "Recorded $MeasureFeel. Run travel.py to score the travel course." }
+    } elseif ($Packed -and -not $Workbench) {
         # The shipping DLL has no hotkeys or CSV. Measure displacement through
         # the independent test harness on the disposable save.
         $positions = @((Get-GameState).position)

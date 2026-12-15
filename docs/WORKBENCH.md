@@ -56,6 +56,60 @@ The default run (`-Interactive` alone) uses the development mod to record seven 
 
 Both actors play the game's cower idle. The first scene leaves input unlocked and stops by handle. The second swaps the cast, locks input and stops through the other actor. The probe checks the roster, lower-body playback on both actors, pause through the peer, resume at 1.5× through the player, and recovery after each stop. It waits for the peer cleanup callback before testing movement. See `logs/OSFPairProbe.log`.
 
+### Compare vanilla movement and presets
+
+The [independent recorder](../tools/workbench/feel/Observer.cpp) samples player position, actor heading and camera heading on the game queue. It has no Locomotion dependency. Vanilla loads the harness, recorder, Address Library and Auto Load with the movement DLL absent. The three other runs add the same release and set only the temporary INI preset. This measures third-person keyboard jogging on the fixture floor. It does not measure physical controller input or visible foot placement.
+
+From the project root, build the private probe separately and check the scorer with Python 3.11+ and NumPy.
+
+```powershell
+xmake f -P tools/workbench/feel -m releasedbg -y
+xmake build -P tools/workbench/feel OSFFeelProbe
+python -m unittest discover -s tools/workbench/feel -v
+```
+
+Use the desktop watcher with foreground permission. Start with an idle desktop and no running game. Select one release ZIP and keep it unchanged across the four launches.
+
+```powershell
+$archive = (Resolve-Path 'build/nexus/1.0.0/Uploads/OSF-Locomotion-1.0.0.zip').Path
+foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
+    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive)
+    if ($LASTEXITCODE) { break }
+}
+```
+
+Each capture uses a common clock for the injected key events in `inputs.csv` and the samples in `actor.bin`. The route includes five repeats of W from rest, W release, W to D and W to S. Extra movements align the start and make room for the next leg. The runner checks the loaded modules, fixture, clock, third-person camera and cleanup. A successful capture still needs scoring.
+
+Pass the four completed run directories to [compare.py](../tools/workbench/feel/compare.py). Keep interrupted runs separate. Use a new output directory for each rescore.
+
+```powershell
+python tools/workbench/feel/compare.py $vanilla $responsive $snappy $weighted --out build/feel-review
+```
+
+On the pinned save, a later vanilla pass can reach scenery as travel accumulates. Use `--first 3` for the same three initial repetitions in every setup. The report states the selected count and keeps the remaining observations and exclusions under `additional_legs`. If the foreground guard stops a later trial, the scorer can use earlier repetitions with all input markers, full traces and verified cleanup. The full capture remains blocked. A full five-pass comparison requires all five clean trials.
+
+The report lists medians and observed ranges. The JSON also retains individual measurements, capture identities and median curves every 20 ms. A gap over 50 ms, a height change over 16 cm, a missing input or a failed stop check invalidates coverage. Exit 2 means the comparison is incomplete. A 5 ms interpolation grid helps align key events across launches. Timing precision still depends on sample cadence, physics ticks and the 80 ms velocity window. Compare travel direction and facing separately because camera-facing strafing can change the path with no actor rotation.
+
+### Compare steady travel speeds
+
+Use the same probe build, fixture, watcher and foreground permission as above. Add `-TravelSpeeds` to each `-MeasureFeel` launch. Omit `-FeelArchive` to use an unchanged `xmake release --no-zip` staging tree. The route assumes the fixture's default walk toggle (Caps Lock), sprint (Shift) and WASD bindings. Let each run finish and clean up before the next.
+
+```powershell
+foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
+    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-TravelSpeeds')
+    if ($LASTEXITCODE) { break }
+}
+python tools/workbench/feel/travel.py $vanilla $responsive $snappy $weighted --out build/travel-review
+```
+
+Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine preset speeds must fall within 1% of vanilla and their step frequencies within 2%. Jog time to 90%, stop time and travel after release must increase from Snappy through Responsive to Weighted. The single right turn and reversal provide additional observations.
+
+Jog recovery measures how far the feet keep moving after the player stops. Starting with the first sample after the player stays within 1 cm of rest, the scorer tracks each ankle in the horizontal plane until one second after release. It reports the larger of the two maximum displacements, then takes the median of three runs. This includes intentional recovery steps. The score is independent of the movement and cadence checks.
+
+Cadence comes from the repeating difference between left and right ankle and toe heights. The scorer fits one full cycle over 1.9 seconds of jogging or sprinting and 2.5 seconds of walking, ending 100 ms before release. It checks that the feet alternate halfway through each cycle and rejects missing or unstable cycles. Each cycle covers two steps. Step length in meters equals speed in m/s times 60 divided by steps per minute.
+
+`feet.bin` holds world XYZ for the left ankle, left toe, right ankle and right toe as twelve little-endian floats per actor sample. The scorer measures horizontal displacement over 50 ms centered on a low toe pass lasting at least 65 ms, within 15 mm of the fifth percentile of toe height. It uses the same window as the speed fit, extended to 2.5 seconds for walking to include complete steps. This is a diagnostic for possible drift. Foot roll and the timing of the sampled pose also affect the result.
+
 ## Movement markers
 
 | Marker | Action | What to inspect |

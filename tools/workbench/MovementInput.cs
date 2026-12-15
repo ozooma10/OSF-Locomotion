@@ -106,6 +106,114 @@ public sealed class MovementInput
         Ready();
     }
 
+    // Fixed third-person jog course. QPC timestamps share the recorder's
+    // clock. Return legs keep every trial on the flat part of the fixture.
+    public void FeelCourse(string path)
+    {
+        using var log = new System.IO.StreamWriter(path);
+        log.WriteLine("trial,action,start,change,release");
+        void Leg(int trial, string action, string keys, int first, int second = 0)
+        {
+            long start = 0, change = 0, release = 0;
+            Owned(() => {
+                Press(keys[0]); start = Stopwatch.GetTimestamp();
+                Wait(first); Release(keys[0]);
+                if (second > 0) {
+                    Press(keys[1]); change = Stopwatch.GetTimestamp();
+                    Wait(second); Release(keys[1]);
+                }
+                release = Stopwatch.GetTimestamp();
+                Wait(950);
+            });
+            log.WriteLine($"{trial},{action},{start},{change},{release}");
+            log.Flush();
+        }
+        Leg(0, "lead", "W", 2400);
+        for (int trial = 1; trial <= 5; trial++) {
+            Leg(trial, "return", "S", 1950);
+            Leg(trial, "align", "W", 700);
+            Leg(trial, "jog", "W", 1400);
+            Leg(trial, "reverse", "WS", 1400, 1620);
+            Leg(trial, "right", "WD", 1400, 1250);
+            Leg(trial, "reset", "AS", 1250, 1400);
+        }
+    }
+
+    // On the pinned save the clear lane runs along +Y. Backtrack by measured
+    // position because vanilla backs up more slowly than the 360-degree presets.
+    public void TravelCourse(string path, System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view)
+    {
+        using var log = new System.IO.StreamWriter(path);
+        log.WriteLine("trial,action,start,change,release");
+        double PositionY()
+        {
+            int n = view.ReadInt32(4);
+            if (n <= 0 || n >= 32768) throw new InvalidOperationException("Missing actor samples");
+            long offset = 16 + 32 * (n - 1);
+            if (Stopwatch.GetTimestamp() - view.ReadInt64(offset) > Stopwatch.Frequency / 5)
+                throw new InvalidOperationException("Stale actor samples");
+            return view.ReadSingle(offset + 12);
+        }
+        const int WalkToggle = 0x14;
+        void Leg(int trial, string action, int duration, int turn = 0)
+        {
+            long start = 0, change = 0, release = 0;
+            Owned(() => {
+                bool toggled = false;
+                void Toggle()
+                {
+                    Press(WalkToggle);
+                    toggled = !toggled;
+                    Wait(85); Release(WalkToggle); Wait(200);
+                }
+                try {
+                    if (action == "walk") Toggle();
+                    Press('W'); start = Stopwatch.GetTimestamp();
+                    if (action == "sprint") {
+                        Wait(250); Press(Shift); change = Stopwatch.GetTimestamp();
+                    }
+                    Wait(duration); Release('W');
+                    if (turn != 0) {
+                        Press(turn); change = Stopwatch.GetTimestamp();
+                        Wait(1350); Release(turn);
+                    }
+                    release = Stopwatch.GetTimestamp();
+                    if (action == "sprint") Release(Shift);
+                    Wait(1100);
+                } finally {
+                    if (toggled && !held.ContainsKey(WalkToggle)) Toggle();
+                }
+            });
+            log.WriteLine($"{trial},{action},{start},{change},{release}");
+            log.Flush();
+        }
+        double origin = PositionY();
+        void Return()
+        {
+            Owned(() => {
+                var timer = Stopwatch.StartNew();
+                Press('S');
+                while (PositionY() > origin + 1.5) {
+                    if (timer.ElapsedMilliseconds > 10500)
+                        throw new InvalidOperationException("Could not return to the clear lane");
+                    Wait(10);
+                }
+                Release('S'); Wait(1050);
+                Press('W'); Wait(820); Release('W'); Wait(1050);
+            });
+        }
+        Leg(0, "lead", 1150);
+        for (int trial = 1; trial <= 3; ++trial) {
+            Leg(trial, "walk", 3400);
+            Leg(trial, "jog", 3400);
+            Return();
+            Leg(trial, "sprint", 3650);
+            Return();
+        }
+        Leg(1, "reverse", 1500, 'S');
+        Leg(1, "right", 1500, 'D');
+    }
+
     public void Reversals()
     {
         // Alternating starting directions limit excursion in the fixture cell.
