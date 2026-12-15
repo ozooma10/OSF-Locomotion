@@ -11,6 +11,7 @@
 //       a_dPos[1] = dx * sin(H) + dy * cos(H)
 
 #include "Movement/DirectionalMath.h"
+#include "Movement/BrakeSpring.h"
 
 #include <algorithm>
 #include <cmath>
@@ -79,12 +80,11 @@ namespace OSF::Locomotion::Movement
 
 		struct Config
 		{
-			// Calibrated to UE 5.8 GASP M_Relaxed_* clips (1.65 / 3.75 / 5.85 m/s -> 1.03..1.21x playRate, 1.00x stride).
-			float walkSpeedMps = 1.70f;
+			float walkSpeedMps = kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
-			float jogSpeedMps = 4.25f;
-			float sprintSpeedMps = 6.35f;
+			float jogSpeedMps = kJogSpeedMps;
+			float sprintSpeedMps = kSprintSpeedMps;
 
 			// Forward acceleration (clamped exponential approach -> C1 smooth start & gait transitions, zero kink).
 			// Gait-differentiated to match UE 5.8 BP_MovementMode_Walking (Walk 5.0, Run 8.0, Sprint ramp 3.6, GaitDecel 3.2 m/s^2).
@@ -101,11 +101,11 @@ namespace OSF::Locomotion::Movement
 			float sprintLateralFrictionRate = 5.8f;   // wider, weightier Sprint carving arcs (Smooth = 4.0)
 			float sprintMaxLateralDecelMps2 = 13.0f;  // Sprint lateral traction ceiling (Smooth = 9.5 m/s^2)
 
-			// Straight-line 180-deg reversal braking to exact 0.00 m/s plant apex (~0.22 s from 4.25 m/s).
+			// Straight-line 180-deg reversal braking to exact 0.00 m/s plant apex.
 			float reversalBrakeDecelMps2 = 19.5f;
 
-			// Release-to-stop braking (Smooth: 1.9 / 5.0 -> ~0.49 s, ~0.92 m UE5 GASP slide;
-			// Responsive: 3.0 / 8.2 -> ~0.31 s, ~0.56 m crisp stop without overshooting terminals).
+			// Zero smoothing keeps the linear + viscous release model.
+			float brakeSmoothingSec = 0.0f;
 			float stopDragRate = 1.9f;
 			float stopLinearDecelMps2 = 5.0f;
 			float stopMinDecelMps2 = 1.8f;      // min decel floor during kStop root-motion coupling
@@ -143,6 +143,7 @@ namespace OSF::Locomotion::Movement
 		// TrajectoryPredictor can run an exact cloned SmoothMover future rollout with zero drift.
 		struct PredictionState
 		{
+			BrakeSpring brake{};
 			bool  valid = false;
 			float smoothedAccelX = 0.0f;
 			float smoothedAccelY = 0.0f;
@@ -208,6 +209,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] PredictionState CapturePredictionState() const noexcept
 		{
 			return {
+				.brake = _brake,
 				.valid = true,
 				.smoothedAccelX = _smoothedAccelX,
 				.smoothedAccelY = _smoothedAccelY,
@@ -235,6 +237,7 @@ namespace OSF::Locomotion::Movement
 			if (!a_state.valid) {
 				return;
 			}
+			_brake = a_state.brake;
 			_smoothedAccelX = std::isfinite(a_state.smoothedAccelX) ? a_state.smoothedAccelX : 0.0f;
 			_smoothedAccelY = std::isfinite(a_state.smoothedAccelY) ? a_state.smoothedAccelY : 0.0f;
 			_hasSmoothedDir = a_state.hasSmoothedDir;
@@ -256,6 +259,7 @@ namespace OSF::Locomotion::Movement
 		{
 			_vx = 0.0f;
 			_vy = 0.0f;
+			_brake = {};
 			_smoothedAccelX = 0.0f;
 			_smoothedAccelY = 0.0f;
 			_hasSmoothedDir = false;
@@ -282,6 +286,7 @@ namespace OSF::Locomotion::Movement
 		{
 			_vx = std::isfinite(a_velX) ? std::clamp(a_velX, -28.0f, 28.0f) : 0.0f;
 			_vy = std::isfinite(a_velY) ? std::clamp(a_velY, -28.0f, 28.0f) : 0.0f;
+			_brake = {};
 			_smoothedAccelX = 0.0f;
 			_smoothedAccelY = 0.0f;
 			_hasSmoothedDir = false;
@@ -305,6 +310,7 @@ namespace OSF::Locomotion::Movement
 			if (std::isfinite(a_velX) && std::isfinite(a_velY)) {
 				_vx = std::clamp(a_velX, -28.0f, 28.0f);
 				_vy = std::clamp(a_velY, -28.0f, 28.0f);
+				_brake = {};
 				_smoothedAccelX = 0.0f;
 				_smoothedAccelY = 0.0f;
 				_hasSmoothedDir = false;
@@ -347,6 +353,7 @@ namespace OSF::Locomotion::Movement
 					return;
 				}
 				// Teleport / cell transition -> zero momentum cleanly.
+				_brake = {};
 				_vx = 0.0f;
 				_vy = 0.0f;
 				_emaProjRatio = 1.0f;
@@ -365,6 +372,7 @@ namespace OSF::Locomotion::Movement
 
 				// Only bleed when genuinely obstructed (< 55% of commanded speed — slopes/stairs stay > 75%).
 				if (_emaProjRatio < 0.55f) {
+					_brake = {};
 					const float clampAlpha = std::min(1.0f, dt * 16.0f);
 					const float actSpd = FastHypot2D(actVx, actVy);
 					const float targetVx = (actSpd < cmdSpd) ? actVx : _vx;
@@ -445,17 +453,18 @@ namespace OSF::Locomotion::Movement
 				: 1.0f;
 			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
 			if (!HasActiveMoveInput(inputMag)) {
-				// Smooth release-to-stop braking (root-motion-coupled 1:1 to Stop_F when active,
-				// falling back to viscous + linear kinetic friction during the debounce window).
+				// Brake from the first input edge, including the clip debounce.
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
 				_hasSmoothedDir = false;
 				_jogCurveActive = false;
 				const float prevVx = _vx;
 				const float prevVy = _vy;
-				if (speedBefore > a_cfg.stopSnapSpeedMps) {
+				const bool rootStop = !zeroTarget && a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps);
+				if (rootStop || a_crouchMode || a_cfg.brakeSmoothingSec <= 0.0f) _brake = {};
+				if (speedBefore > 0.0f && (speedBefore > a_cfg.stopSnapSpeedMps || _brake.tau > 0.0f)) {
 					float newSpeed = 0.0f;
-					if (!zeroTarget && a_rm.mode == RootMotionMode::kStop && std::isfinite(a_rm.speedMps)) {
+					if (rootStop) {
 						// Strictly non-increasing tracking toward clip rootSpeedXY * playRate so stopping
 						// never surges forward, with a preset-aware deceleration floor so flat prefix frames never stall.
 						const float rmSpd = std::clamp(a_rm.speedMps, 0.0f, 12.0f);
@@ -472,6 +481,10 @@ namespace OSF::Locomotion::Movement
 						if (rmSpd <= a_cfg.stopSnapSpeedMps && newSpeed <= 0.14f) {
 							newSpeed = 0.0f;
 						}
+					} else if (a_cfg.brakeSmoothingSec > 0.0f && !a_crouchMode) {
+						if (_brake.tau == 0.0f) _brake = BrakeSpring::Begin(speedBefore, accelScale, a_cfg.brakeSmoothingSec);
+						newSpeed = std::clamp(_brake.Advance(dt), 0.0f, speedBefore);
+						if (newSpeed <= 0.0f) _brake = {};
 					} else {
 						const float decel = speedBefore * a_cfg.stopDragRate + a_cfg.stopLinearDecelMps2 * accelScale;
 						newSpeed = std::max(0.0f, speedBefore - decel * dt);
@@ -508,6 +521,7 @@ namespace OSF::Locomotion::Movement
 				return out;
 			}
 
+			_brake = {};
 			// Desired world direction & target gait speed.
 			// Optional subtle keyboard WASD slew softens binary 45/90-deg key jumps
 			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap.
@@ -559,7 +573,7 @@ namespace OSF::Locomotion::Movement
 					? a_cfg.sprintSpeedMps
 					: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps))) * effScale;
 			const float targetSpeed = (a_targetSpeedOverrideMps >= 0.0f && std::isfinite(a_targetSpeedOverrideMps))
-				? std::clamp(a_targetSpeedOverrideMps, 0.0f, 16.0f)
+				? std::clamp(a_targetSpeedOverrideMps, 0.0f, kSprintSpeedMps * 2.25f)
 				: (maxGaitSpeed * inputMag);
 
 			// Decompose current 2D velocity into along-desired (vFwd) and perpendicular (vLat) components.
@@ -705,10 +719,9 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			} else if (brakingOpposing) {
-				// Exact 19.5 m/s^2 at jog (<= 3.6 m/s -> ~0.21s apex), ramping gently to ~23.3 m/s^2
-				// at 6.35 m/s sprint (~0.30s apex) to match M_Relaxed_Sprint_Turn_180 f=22..32 1:1
-				// instead of stopping 7 frames early and accelerating sideways across the planted foot.
-				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 1.4f;
+				// Shed the extra sprint speed before the authored pivot plant.
+				// Near the apex only the preset's reversal deceleration remains.
+				const float brakeDecel = a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 6.0f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				const float accExp = usePreExp ? a_preExp->accExp : (1.0f - std::exp(-a_cfg.accelRate * dt));
@@ -918,6 +931,7 @@ namespace OSF::Locomotion::Movement
 			StepOutput out{};
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float inputMag = std::min(1.0f, FastHypot2D(a_moveX, a_moveY));
+			_brake = {};
 			// Strafe uses native speed directly. Zero without input is an ordinary stop.
 			if (HasActiveMoveInput(inputMag) && NativeSpeedBlocksMovement(a_nativeTargetSpeedMps)) {
 				Reset();
@@ -1089,6 +1103,7 @@ namespace OSF::Locomotion::Movement
 
 		float _vx = 0.0f;
 		float _vy = 0.0f;
+		BrakeSpring _brake{};
 		float _smoothedAccelX = 0.0f;
 		float _smoothedAccelY = 0.0f;
 		bool  _hasSmoothedDir = false;

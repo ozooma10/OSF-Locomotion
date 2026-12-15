@@ -6,6 +6,8 @@ By default, you face the direction you move while exploring, even with a lowered
 
 When you release movement during a walk or jog, your character brakes in the direction of travel. If you hold S until you're running toward the camera and then let go, you keep facing that way. Releasing during a turn can finish the turn with a planted step. You can look around during the stop or move again to interrupt it.
 
+On level ground, releasing a straight walk with one foot planted ahead lets the other foot step up beside it. The leading foot stays in place as the character settles into idle.
+
 ## Install or update
 
 1. Use **Starfield 1.16.244.0**, **SFSE** and **Address Library for SFSE Plugins**. Other game versions are unverified.
@@ -21,7 +23,11 @@ When you release movement during a walk or jog, your character brakes in the dir
 
 Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game. When OSF Settings is installed, its values take precedence for the options it manages.
 
-Choose **Responsive** for quick turns with some momentum, **Snappy** for tighter turns and shorter stops, or **Weighted** for longer stops and more inertia.
+All three presets target vanilla travel speed and step frequency in third person with 360° movement enabled. When jogging or sprinting straight ahead on level ground, the player takes longer steps so the arms and legs can move at a more relaxed pace.
+
+**Responsive** is the default. It eases into movement, carries momentum through curves and brakes smoothly into a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and longer stops.
+
+If you kept an older INI, set `WalkSpeedMps = 1.09` for the new default or keep your preferred walking pace. Jogging and sprinting need no INI changes.
 
 | OSF Settings | INI key under `[General]` | Default |
 | --- | --- | --- |
@@ -32,7 +38,7 @@ Choose **Responsive** for quick turns with some momentum, **Snappy** for tighter
 | Combat footwork | `CombatLocomotion` | `true` |
 | Contextual NPC gaze | `ContextualGaze` | `true` |
 | Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
-| Walk speed (INI only, 1.10–2.60 m/s) | `WalkSpeedMps` | `1.70` |
+| Walk speed (INI only, 1.00–2.60 m/s) | `WalkSpeedMps` | `1.09` |
 
 To keep the new animations with camera-facing movement, set `DirectionalMovement = false`. To keep 360° movement with vanilla animations, set `MotionMatching = false`.
 

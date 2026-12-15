@@ -55,11 +55,11 @@ namespace OSF::Locomotion::Matching
 		std::int8_t turnDirHint = 0;
 		// Live capsule turn direction from SmoothMover (including low-speed Reface_Start turns): -1 = left, +1 = right, 0 = straight/auto.
 		std::int8_t capsuleTurnDir = 0;
-		// Responsive crisp-stop mode: keeps normal W jog/walk stops upright & light (Walk_Stop_F)
-		// and reserves heavy Run_Stop_F / Sprint_Stop_F lunges for high-speed / sprint halts.
+		// Snappy keeps upright jog stops. Responsive can use full running plants.
+		bool  springStops = false;
 		bool  crispStops = false;
 		// Closed-form predicted remaining stopping distance (m) & time (s) while decelerating to rest
-		// (< 0 when actively moving or not populated). Matches SmoothMover viscous+linear braking.
+		// (< 0 when actively moving or not populated).
 		float predictedStopDistM = -1.0f;
 		float predictedStopTimeSec = -1.0f;
 		StopFacing stopFacing{};
@@ -80,15 +80,14 @@ namespace OSF::Locomotion::Matching
 	class TrajectoryPredictor
 	{
 	public:
-		// Matched 1:1 to SmoothMover physical gait speeds (1.70 / 4.25 / 6.35 m/s) and
-		// UE 5.8 GASP M_Relaxed mocap speeds (1.65 / 3.75 / 5.85 m/s -> 1.03..1.13x playRate, 1.00x stride).
+		// Predict in physical metres, then map into the animation bank's gait space.
 		struct Config
 		{
-			float walkSpeedMps = 1.70f;
+			float walkSpeedMps = Movement::kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
-			float jogSpeedMps = 4.25f;
-			float sprintSpeedMps = 6.35f;
+			float jogSpeedMps = Movement::kJogSpeedMps;
+			float sprintSpeedMps = Movement::kSprintSpeedMps;
 			float walkClipSpeedMps = 1.65f;
 			float crouchClipSpeedMps = 1.65f;
 			float jogClipSpeedMps = 3.75f;
@@ -108,6 +107,7 @@ namespace OSF::Locomotion::Matching
 			float sprintMaxLateralDecelMps2 = 13.0f;
 			float reversalBrakeDecelMps2 = 19.5f;
 			float stopDragRate = 1.9f;
+			float brakeSmoothingSec = 0.0f;
 			float stopLinearDecelMps2 = 5.0f;
 			float stopSnapSpeedMps = 0.06f;
 			bool  crispStops = false;
@@ -146,6 +146,7 @@ namespace OSF::Locomotion::Matching
 				m.sprintMaxLateralDecelMps2 = sprintMaxLateralDecelMps2;
 				m.reversalBrakeDecelMps2 = reversalBrakeDecelMps2;
 				m.stopDragRate = stopDragRate;
+				m.brakeSmoothingSec = brakeSmoothingSec;
 				m.stopLinearDecelMps2 = stopLinearDecelMps2;
 				m.stopSnapSpeedMps = stopSnapSpeedMps;
 				m.brakeTurnRateRadS = brakeTurnRateRadS;
@@ -738,7 +739,13 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.crispStops = a_cfg.crispStops;
-			if (!isMoving && targetClipSpeed < 0.15f) {
+			a_ioQuery.springStops = a_cfg.brakeSmoothingSec > 0.0f && !a_isCrouching;
+			if (a_ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
+				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
+					Movement::BrakeSpring::Begin(_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), a_cfg.brakeSmoothingSec);
+				a_ioQuery.predictedStopDistM = brake.DistanceLeft();
+				a_ioQuery.predictedStopTimeSec = brake.TimeLeft();
+			} else if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = _speedXY,
 					.speedScale = effSpeedScale,
@@ -1123,6 +1130,7 @@ namespace OSF::Locomotion::Matching
 			const float turnRef = (std::abs(turnInPlaceDeltaCw) >= 0.25f) ? turnInPlaceDeltaCw : camErrCw;
 			a_ioQuery.turnDirHint = (turnRef >= 0.0f) ? 1 : -1;
 			a_ioQuery.crispStops = a_cfg.crispStops;
+			a_ioQuery.springStops = false;
 			if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = _speedXY,

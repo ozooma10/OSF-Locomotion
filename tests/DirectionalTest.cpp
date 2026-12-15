@@ -161,13 +161,41 @@ namespace
 		}
 	}
 
+	void TestTravelSpeeds()
+	{
+		using namespace OSF::Locomotion::Config;
+		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kResponsive, FeelPreset::kSmooth }) {
+			const auto profile = FeelProfile::MakePreset(preset);
+			Check(profile.trajectory.walkSpeedMps == kWalkSpeedMps &&
+			      profile.trajectory.jogSpeedMps == kJogSpeedMps &&
+			      profile.trajectory.sprintSpeedMps == kSprintSpeedMps, "Prediction follows shared travel speeds");
+			for (const bool pad : { false, true }) {
+				for (const float scale : { 0.5f, 1.0f, 1.35f, 2.25f }) {
+					for (const float speed : { kWalkSpeedMps, kJogSpeedMps, kSprintSpeedMps }) {
+						GaitSpeedResolver resolver;
+						const bool walk = speed == kWalkSpeedMps;
+						const auto gait = resolver.Resolve({ .inputMag = 1.0f, .usingGamepadStick = pad,
+							.sprinting = speed == kSprintSpeedMps, .vanillaOutSpeed = (walk ? 1.5f : 5.0f) * scale,
+							.speedScale = scale });
+						SmoothMover mover;
+						for (int i = 0; i < 240; ++i) {
+							(void)mover.Step(0, 1, gait.sprinting, gait.walkMode, 0, 0, 1.0f / 60,
+								profile.mover, false, {}, scale, gait.SpeedOverride());
+						}
+						Check(Near(mover.Speed(), speed * scale, 0.01f), "Full input reaches the scaled travel target");
+					}
+				}
+			}
+		}
+	}
+
 	void TestSmoothMoverStartTurnReverseStopAndWall()
 	{
 		SmoothMover sm;
 		constexpr float dt = 1.0f / 60.0f;
 		float heading = 0.0f;
 
-		// 1. 0 ms startup acceleration: monotonic C1 ramp 0 -> ~4.25 m/s over ~0.55s with zero dips!
+		// 1. Full forward input approaches the common jog target monotonically.
 		float prevSpd = 0.0f;
 		float spdAtFrame1 = 0.0f;
 		for (int i = 0; i < 45; ++i) {
@@ -175,12 +203,12 @@ namespace
 			heading = Wrap2Pi(heading + out.yawVelRadS * dt);
 			if (i == 0) spdAtFrame1 = out.speed;
 			Check(out.speed >= prevSpd - 1e-4f, "SmoothMover startup accelerates monotonically with zero dips");
-			Check(out.speed <= 4.26f, "SmoothMover jog speed stays cleanly at 4.25 m/s");
+			Check(out.speed <= kJogSpeedMps + 1e-4f, "Jog launch stays below its target");
 			prevSpd = out.speed;
 		}
 		std::printf("  SmoothMover start: frame1=%.2f m/s, t=0.75s=%.2f m/s\n", spdAtFrame1, prevSpd);
 		Check(spdAtFrame1 > 0.10f, "SmoothMover accelerates immediately on frame 1 (0 ms startup freeze)");
-		Check(prevSpd > 4.10f && prevSpd <= 4.26f, "SmoothMover reaches 4.25 m/s calibrated jog speed");
+		Check(prevSpd > .95f * kJogSpeedMps, "Default mover reaches 95% of jog speed by 750 ms");
 
 		// 2. 90-deg cut (W -> D): carves smooth curved arc (NO 1-frame 90-deg snap!).
 		const auto cutFrame1 = sm.Step(1.0f, 0.0f, false, false, 0.0f, heading, dt);
@@ -216,7 +244,7 @@ namespace
 		Check(maxLatY < 0.03f, "180-deg reversal has near-zero lateral U-turn drift (< 3 cm)");
 		Check(sm.VelX() < -3.90f, "180-deg reversal exits smoothly to full reverse speed");
 
-		// 4. Clean 1:1 stop braking (4.25 -> 0.00 m/s in ~0.48s with zero yaw twitch).
+		// 4. Brake from the reversal exit without twisting during the stop.
 		int framesToStop = 0;
 		for (int i = 0; i < 45; ++i) {
 			const auto out = sm.Step(0.0f, 0.0f, false, false, 0.0f, heading, dt);
@@ -554,13 +582,15 @@ namespace
 		Check(shipped.enableMotionMatching &&
 		      shipped.enableDirectional &&
 		      shipped.enableCombatLocomotion &&
-		      Near(shipped.walkSpeedMps, 1.70f, 1e-3f) &&
+		      Near(shipped.walkSpeedMps, kWalkSpeedMps, 1e-3f) &&
 		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f),
-			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and 1.70 m/s walk pace");
+			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and vanilla walk pace");
 
 		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8 bound for day-to-day live debugging & telemetry.
 		FeelProfile devIni{};
 		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
+		Check(Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f),
+			"Development and release builds use the same walking pace");
 		Check(devIni.preset == FeelPreset::kResponsive &&
 		      devIni.locomotionToggleVk == 0x75 &&
 		      devIni.recordToggleVk == 0x76 &&
@@ -576,6 +606,7 @@ namespace
 		const char* sampleIni =
 			"[General]\n"
 			"Preset = Responsive ; snappy mode\n"
+			"WalkSpeedMps = 1.70\n"
 			"PresetToggleKey = 0x79 # F10\n"
 			"[Tuning]\n"
 			"TurnSmoothHalfLifeSec = 0.030\n"
@@ -583,6 +614,9 @@ namespace
 			"BlendDurationScale = 1.15\n";
 		Check(ParseIniText(sampleIni, custom), "Parses custom INI text cleanly");
 		Check(custom.preset == FeelPreset::kResponsive, "Parses Preset = Responsive");
+		Check(Near(custom.mover.walkSpeedMps, 1.70f) && Near(custom.trajectory.walkSpeedMps, 1.70f) &&
+		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kSprintSpeedMps),
+			"An older INI preserves its walk override without changing jog or sprint");
 		Check(custom.presetToggleVk == 0x79, "Parses hex PresetToggleKey");
 		Check(std::abs(custom.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f, "Applies TurnSmoothHalfLifeSec override");
 		Check(std::abs(custom.mover.jogTurnRateRadS - 300.0f * kPi / 180.0f) < 1e-3f, "Applies JogTurnRateDegS override");
@@ -644,8 +678,8 @@ namespace
 			const auto r1 = smRun.Step( 0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smCfg);
 			Check(w1.speed < r1.speed * 0.80f, "Walk start accelerates gentler than Run start (5.0 vs 7.8 m/s^2)");
 
-			smSprRamp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
-			float srPrev = 4.25f;
+			smSprRamp.SyncFromActual(0.0f, 0.0f, 0.0f, smCfg.jogSpeedMps);
+			float srPrev = smCfg.jogSpeedMps;
 			float srAccel = 0.0f;
 			for (int k = 0; k < 6; ++k) {
 				const auto sr = smSprRamp.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt, smCfg);
@@ -770,8 +804,8 @@ namespace
 				startSnap, startResp, startWgt, stopSnap, stopResp, stopWgt, turnSnap, turnResp, overSnap);
 			Check(startSnap < startResp && startResp < startWgt,
 				"Start launch time is strictly ordered Snappy < Responsive < Weighted");
-			Check(stopSnap < 0.34f && stopSnap < stopResp * 0.65f && stopResp < stopWgt * 0.70f,
-				"Jog stopping distance is strictly ordered Snappy (~0.29m) < Responsive (~0.51m) < Weighted (~0.86m)");
+			Check(stopSnap / kJogSpeedMps < 0.08f && stopSnap < stopResp * 0.65f && stopResp >= 1.00f && stopResp <= 1.09f && stopResp + 0.035f < stopWgt,
+				"Jog braking retains distinct Snappy, Responsive and Weighted stopping distances");
 			Check(turnSnap > turnResp + 10.0f && overSnap < 1.5f,
 				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
 		}
@@ -1064,13 +1098,13 @@ namespace
 		const auto respCfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
 
 		// 1. C2 S-curve acceleration ramp: Smooth preset ramps initial frame-0 acceleration smoothly
-		//    (< 55% of Responsive's step jump) while converging cleanly to 4.25 m/s with 0 overshoot!
+		//    and more gradually than the smoothed Responsive launch.
 		SmoothMover smSmooth, smResp;
 		const auto s0 = smSmooth.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
 		const auto r0 = smResp.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, respCfg);
 		const float accSmooth0 = s0.speed / dt;
 		const float accResp0 = r0.speed / dt;
-		Check(accSmooth0 > 0.5f && accSmooth0 < accResp0 * 0.55f,
+		Check(accSmooth0 > 0.5f && accSmooth0 < accResp0 * 0.80f && accResp0 < 5.0f,
 			"Smooth preset S-curve accel eliminates infinite-jerk frame-0 acceleration jump");
 
 		float maxSmoothSpd = s0.speed;
@@ -1078,8 +1112,8 @@ namespace
 			const auto out = smSmooth.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
 			maxSmoothSpd = std::max(maxSmoothSpd, out.speed);
 		}
-		Check(smSmooth.Speed() > 4.05f && maxSmoothSpd <= 4.26f,
-			"Smooth preset S-curve accel converges cleanly to 4.25 m/s jog speed with zero overshoot");
+		Check(smSmooth.Speed() > .95f * kJogSpeedMps && maxSmoothSpd <= kJogSpeedMps + 1e-4f,
+			"Weighted launch converges to jog speed with zero overshoot");
 
 		// 2. Smooth keyboard 180-deg reversal (W -> S) bypasses inputDir slew for 0ms reversal trigger & 0 lateral drift!
 		const auto rev0 = smSmooth.Step(0.0f, -1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
@@ -1150,6 +1184,58 @@ namespace
 		}
 	}
 
+	void TestSpringBrake()
+	{
+		using namespace OSF::Locomotion::Config;
+		using namespace OSF::Locomotion::Matching;
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		for (int hz : { 30, 60, 120, 144, 0 }) {
+			SmoothMover mover;
+			mover.SeedVelocity(0.0f, kJogSpeedMps);
+			TrajectoryPredictor predictor;
+			QueryFeatures q{};
+			float time = 0, pos = 0, rest = 0, speed = kJogSpeedMps;
+			float firstDecel = 0, peakDecel = 0, lastDt = 0;
+			const auto brake = BrakeSpring::Begin(speed, 1.0f, feel.mover.brakeSmoothingSec);
+			const float stop = brake.DistanceLeft();
+			for (int i = 0; i < 120 && speed > 0; ++i) {
+				const float dt = hz ? 1.0f / hz : (i % 5 == 3 ? 0.05f : 0.008f);
+				const auto out = mover.Step(0, 0, false, false, 0, 0, dt, feel.mover);
+				pos += out.velY * dt;
+				time += dt;
+				if (!rest && stop - pos <= 0.01f) rest = time;
+				Check(out.speed <= speed && out.velY >= 0, "Spring stop never surges or reverses");
+				// Each speed is the average over a frame. Compare their midpoints.
+				const float decel = 2.0f * (speed - out.speed) / (lastDt + dt);
+				lastDt = dt;
+				if (!i) firstDecel = decel;
+				peakDecel = std::max(decel, peakDecel);
+				speed = out.speed;
+				const auto state = mover.CapturePredictionState();
+				predictor.UpdateHistory(time, 0, pos, 0, 0, 0, 0, false, false, q, feel.trajectory,
+					false, false, 0, true, 0, speed, 1, 0, 0, dt, &state);
+				Check(std::abs(q.predictedStopDistM + pos - stop) < 0.001f,
+					"Live spring snapshot and stop prediction agree within one millimetre");
+				if (i == 2) {
+					SmoothMover resumed;
+					resumed.RestorePredictionState(0, speed, state);
+					const auto next = resumed.Step(0, 1, false, false, 0, 0, dt, feel.mover);
+					Check(!resumed.CapturePredictionState().brake.tau && next.velY > 0, "Reapplying input cancels braking");
+					resumed.RestorePredictionState(0, speed, state);
+					resumed.SyncFromActual(0, pos, 0, 0);
+					Check(!resumed.CapturePredictionState().brake.tau && resumed.Speed() == 0, "Yield clears the spring");
+				}
+			}
+			if (hz) std::printf("  Spring brake %d Hz", hz);
+			else std::printf("  Spring brake uneven frames");
+			std::printf(": %.3f m, %.0f ms to 1 cm, decel %.2f to %.2f m/s^2\n",
+				pos, 1000 * rest, firstDecel, peakDecel);
+			Check(speed == 0 && std::abs(pos - stop) < 0.001f && rest >= 0.375f && rest < 0.46f,
+				"Spring reaches rest on time without a frame-rate-dependent coast");
+			Check(firstDecel < 0.5f * peakDecel && peakDecel <= 15.1f, "Spring eases into braking");
+		}
+	}
+
 	void TestResponsiveTightStopsDynamicSpeedAndGamepadWalk()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -1159,8 +1245,8 @@ namespace
 		const auto respProf = FeelProfile::MakePreset(FeelPreset::kResponsive);
 		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
 
-		// 1. Responsive preset stops ~35-45% shorter from 4.25 m/s jog than Smooth (~0.56 m vs ~0.92 m)
-		//    so players don't overshoot terminals or doorways, both free-braking and with kStop root motion.
+		// Check the intermediate speed as well as the 5 m/s cruise above.
+		// Explicit root motion still owns its own stop.
 		SmoothMover smResp, smSmooth, smRespRm;
 		smResp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
 		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
@@ -1179,8 +1265,8 @@ namespace
 		}
 		std::printf("  Stop distance (4.25 m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
 			distResp, distRespRm, distSmooth);
-		Check(distResp >= 0.42f && distResp <= 0.65f,
-			"Responsive jog stop lands crisply in ~0.42-0.65 m (no terminal overshoot)");
+		Check(distResp >= 0.79f && distResp <= 0.84f && distResp < distSmooth,
+			"Spring braking from 4.25 m/s stays shorter than Weighted");
 		Check(distRespRm >= 0.42f && distRespRm <= 0.68f,
 			"Responsive root-motion-coupled jog stop stays tight (< 0.68 m)");
 		Check(distSmooth >= 0.80f && distSmooth <= 1.05f,
@@ -1201,21 +1287,21 @@ namespace
 			.inputMag = 0.50f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 2.10f, .speedScale = 1.0f
 		});
-		Check(halfTilt.walkMode && halfTilt.targetSpeedMps > 1.30f && halfTilt.targetSpeedMps < 1.55f,
-			"Gamepad 50% stick stays in Walk mode with natural ~1.41 m/s pace (no double-scaling to 0.85 m/s)");
+		Check(halfTilt.walkMode && Near(halfTilt.targetSpeedMps, 0.829f * kWalkSpeedMps, 0.01f),
+			"Half stick stays in walk and applies the analog curve once");
 
 		const auto highWalk = gr.Resolve({
 			.inputMag = 0.68f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 3.10f, .speedScale = 1.0f
 		});
-		Check(highWalk.walkMode && highWalk.targetSpeedMps > 1.70f && highWalk.targetSpeedMps < 2.05f,
+		Check(highWalk.walkMode && Near(highWalk.targetSpeedMps, kWalkSpeedMps + (kJogSpeedMps - kWalkSpeedMps) * (3.0f / 35.0f)),
 			"Gamepad 68% stick stays inside Walk gait hysteresis while ramping speed smoothly toward jog");
 
 		const auto enterJog = gr.Resolve({
 			.inputMag = 0.74f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 3.50f, .speedScale = 1.0f
 		});
-		Check(!enterJog.walkMode && enterJog.targetSpeedMps > 2.25f && enterJog.targetSpeedMps < 2.50f,
+		Check(!enterJog.walkMode && Near(enterJog.targetSpeedMps, kWalkSpeedMps + (kJogSpeedMps - kWalkSpeedMps) * (9.0f / 35.0f)),
 			"Gamepad 74% stick enters Jog smoothly with zero step cliff across 0.72 latch");
 
 		// Sweep upward (0.09 -> 1.00) and downward (1.00 -> 0.09) in 0.01 steps: strictly monotonic & C0 continuous!
@@ -1245,10 +1331,10 @@ namespace
 			maxJumpDown = std::max(maxJumpDown, std::abs(s.targetSpeedMps - prevSpd));
 			prevSpd = s.targetSpeedMps;
 		}
-		Check(maxJumpUp < 0.085f && maxJumpDown < 0.085f,
+		Check(Near(maxJumpUp, (kJogSpeedMps - kWalkSpeedMps) / 35) && Near(maxJumpDown, maxJumpUp),
 			"Gamepad analog speed curve has zero cliff across 0.58/0.72 gait hysteresis (C0 continuous)");
-		Check(prevSpd > 0.55f && prevSpd < 0.72f,
-			"Gamepad subtle stick tilt (0.09) provides fine ~0.61 m/s creep speed for tight interiors");
+		Check(Near(prevSpd, .3614f * kWalkSpeedMps),
+			"Gamepad subtle stick tilt (0.09) provides fine creep speed for tight interiors");
 
 		// Dip back to 0.64 -> hysteresis holds Jog without flickering back to Walk!
 		const auto hystHold = gr.Resolve({
@@ -1269,7 +1355,7 @@ namespace
 			.inputMag = 1.0f, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 1.55f, .speedScale = 1.0f
 		});
-		Check(encumberedPad.walkMode && Near(encumberedPad.targetSpeedMps, 1.70f, 0.05f),
+		Check(encumberedPad.walkMode && Near(encumberedPad.targetSpeedMps, kWalkSpeedMps, 0.05f),
 			"Over-encumbered full stick honors Starfield walk cap cleanly");
 
 		for (float scale : { 0.5f, 1.0f, 1.35f }) {
@@ -1278,7 +1364,7 @@ namespace
 				const float mag = i * 0.01f;
 				const auto walk = gr.Resolve({ .inputMag = mag, .usingGamepadStick = true,
 					.vanillaOutSpeed = 1.70f * scale * mag, .speedScale = scale });
-				Check(walk.walkMode && walk.targetSpeedMps >= prev && walk.targetSpeedMps <= 1.70f * scale + 1e-5f,
+				Check(walk.walkMode && walk.targetSpeedMps >= prev && walk.targetSpeedMps <= kWalkSpeedMps * scale + 1e-5f,
 					"Forced walk stays monotonic and bounded across the entire stick range");
 				prev = walk.targetSpeedMps;
 			}
@@ -1303,14 +1389,14 @@ namespace
 			.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 6.50f, .speedScale = 1.35f
 		});
-		Check(!ampJogKb.walkMode && Near(ampJogKb.targetSpeedMps, 4.25f * 1.35f, 0.02f),
-			"Amp (+35%) keyboard jog scales SmoothMover target to 5.74 m/s");
+		Check(!ampJogKb.walkMode && Near(ampJogKb.targetSpeedMps, kJogSpeedMps * 1.35f, 0.02f),
+			"Amp (+35%) scales jog speed exactly once");
 
 		const auto slowedJogKb = gr.Resolve({
 			.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false, .sneaking = false,
 			.holstered = true, .vanillaOutSpeed = 2.25f, .speedScale = 0.50f
 		});
-		Check(!slowedJogKb.walkMode && Near(slowedJogKb.targetSpeedMps, 4.25f * 0.50f, 0.02f),
+		Check(!slowedJogKb.walkMode && Near(slowedJogKb.targetSpeedMps, kJogSpeedMps * 0.50f, 0.02f),
 			"Slowed (50% SpeedMult) keyboard jog is NOT misclassified as walk or double-slowed");
 
 		const auto lockedMove = gr.Resolve({
@@ -1320,25 +1406,25 @@ namespace
 		Check(lockedMove.movementLocked && Near(lockedMove.targetSpeedMps, 0.0f, 1e-4f),
 			"Explicit vanillaOutSpeed==0 movement lock zeroes target speed cleanly");
 
-		// Verify SmoothMover reaches 5.74 m/s on Amp and TrajectoryPredictor normalizes mocap speed to ~3.75 m/s!
+		// Verify boosted jog speed and prediction in clip space.
 		SmoothMover smAmp;
 		TrajectoryPredictor tpAmp;
 		QueryFeatures qAmp{};
 		float yAmp = 0.0f;
 		double tAmp = 0.0;
-		for (int i = 0; i < 60; ++i) {
+		for (int i = 0; i < 120; ++i) {
 			const auto out = smAmp.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, respProf.mover, false, {}, 1.35f, ampJogKb.targetSpeedMps);
 			tAmp += dt;
 			yAmp += out.velY * dt;
 			tpAmp.UpdateHistory(tAmp, 0.0f, yAmp, 0.0f, 0.0f, 0.0f, 1.0f, false, false, qAmp,
 				respProf.trajectory, false, false, 0.0f, true, out.velX, out.velY, 1.35f, ampJogKb.targetSpeedMps);
 		}
-		Check(smAmp.Speed() > 5.50f && smAmp.Speed() <= 5.76f,
-			"SmoothMover reaches 5.74 m/s jog speed under Amp (+35% SpeedMult)");
+		Check(Near(smAmp.Speed(), ampJogKb.targetSpeedMps, 0.01f),
+			"SmoothMover reaches the boosted jog speed under Amp (+35% SpeedMult)");
 		Check(Near(qAmp.speedScale, 1.35f, 1e-3f) && qAmp.smoothedSpeedXY > 3.55f && qAmp.smoothedSpeedXY < 3.90f,
-			"TrajectoryPredictor keeps Amp jog in exact Run mocap space (~3.75 m/s) while actualSpeedXY=5.74 m/s");
+			"TrajectoryPredictor keeps Amp jog in exact Run mocap space (~3.75 m/s) at boosted speed");
 
-		// Verify MotionMatcher stop eligibility normalizes Amp jog (5.74 m/s / 1.35 = 4.25 m/s) into RunStop, NOT SprintStop!
+		// A boosted full-speed jog must still enter a run stop.
 		ClipEntry runStopClip{};
 		runStopClip.isStop = true;
 		runStopClip.gait = ClipGait::kRunStop;
@@ -1346,15 +1432,15 @@ namespace
 		sprintStopClip.isStop = true;
 		sprintStopClip.gait = ClipGait::kSprint;
 		QueryFeatures qAmpStop{};
-		qAmpStop.actualSpeedXY = 5.65f;
+		qAmpStop.actualSpeedXY = smAmp.Speed();
 		qAmpStop.speedScale = 1.35f;
 		qAmpStop.desiredSpeedXY = 0.0f;
 		qAmpStop.isMoving = false;
 		const auto qAmpStopCtx = MotionMatcher::QueryEvalContext::Build(qAmpStop);
 		Check(MotionMatcher::IsClipAllowedForQueryCtx(runStopClip, qAmpStop, qAmpStopCtx, false, 0),
-			"Amp jog release (5.65 m/s @ 1.35x) selects Run_Stop_F");
+			"Amp jog release at 1.35x selects Run_Stop_F");
 		Check(!MotionMatcher::IsClipAllowedForQueryCtx(sprintStopClip, qAmpStop, qAmpStopCtx, false, 0),
-			"Amp jog release (5.65 m/s @ 1.35x) does NOT falsely trigger Sprint_Stop_F");
+			"Amp jog release at 1.35x does NOT falsely trigger Sprint_Stop_F");
 
 		// 5. Camera-facing holstered policy (360 movement off):
 		Check(ResolveHolsteredMotionPolicy(true, true) == HolsteredMotionPolicy::kFree360FullBody,
@@ -1564,7 +1650,7 @@ namespace
 					Check(allowed.sprinting && !allowed.walkMode, "Unrestricted sprint survives partial stick and SpeedMult");
 					const auto denied = resolver.Resolve({ .inputMag = mag, .usingGamepadStick = pad,
 						.sprinting = true, .vanillaOutSpeed = 1.55f * mag * scale, .speedScale = scale });
-					Check(!denied.sprinting && denied.walkMode && denied.targetSpeedMps <= 1.70f * scale + 1e-5f &&
+					Check(!denied.sprinting && denied.walkMode && denied.targetSpeedMps <= kWalkSpeedMps * scale + 1e-5f &&
 					      denied.targetSpeedMps > 0 && !resolver.IsAnalogJogLatched(),
 						"Forced walking wins over held sprint and clears the previous jog latch");
 				}
@@ -2199,6 +2285,7 @@ int main()
 	TestCameraToActorRemapping();
 	TestReversalBrakingAndSeamWrap();
 	TestStandingFreeOrbitPreservesHeading();
+	TestTravelSpeeds();
 	TestSmoothMoverStartTurnReverseStopAndWall();
 	TestDirectionalGateWithOsfScenes();
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
@@ -2209,6 +2296,7 @@ int main()
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestBoostedSprintTurns();
+	TestSpringBrake();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();

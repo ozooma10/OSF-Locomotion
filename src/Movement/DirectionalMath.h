@@ -346,11 +346,11 @@ namespace OSF::Locomotion::Movement
 			bool  holstered = true;
 			float vanillaOutSpeed = 0.0f;
 			float speedScale = 1.0f;         // live Starfield SpeedMult ratio (1.0 when disabled)
-			float walkSpeedMps = 1.70f;
+			float walkSpeedMps = kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
-			float jogSpeedMps = 4.25f;
-			float sprintSpeedMps = 6.35f;
+			float jogSpeedMps = kJogSpeedMps;
+			float sprintSpeedMps = kSprintSpeedMps;
 		};
 
 		struct Output

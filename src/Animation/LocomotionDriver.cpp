@@ -15,6 +15,7 @@
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/SlopeEstimator.h"
+#include "Animation/StopFootLock.h"
 #include "Animation/TerrainProbe.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Audio/FootstepController.h"
@@ -1814,7 +1815,7 @@ namespace OSF::Locomotion::Animation
 						} else if (wasStanceTrans && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.32f;
 						} else if (curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && a_moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
-							blendDur = 0.32f;
+							blendDur = Matching::MotionMatcher::StopToIdleBlendSec(*curClipPtr, a_query);
 						} else if (stanceChanged) {
 							blendDur = 0.28f;
 						} else if (nextClip.isPivot || nextClip.isBoxCut) {
@@ -1826,7 +1827,7 @@ namespace OSF::Locomotion::Animation
 						} else if (nextClip.isTurn && nextClip.isTurn180) {
 							blendDur = 0.17f;
 						} else if (nextClip.isStop) {
-							blendDur = a_combatMode ? 0.16f : 0.25f;
+							blendDur = a_combatMode ? 0.16f : Matching::MotionMatcher::StopEntryBlendSec(nextClip, a_query);
 						} else if (nextClip.isMicroStep || nextClip.isTurn) {
 							blendDur = 0.14f;
 						} else if (nextClip.isTransition || nextClip.isStart) {
@@ -1878,7 +1879,7 @@ namespace OSF::Locomotion::Animation
 										a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
 										a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
 										/*a_isFadingOut=*/false, nextClip.isStop || nextClip.isMicroStep, a_query.crispStops,
-										entryIsRefacePivot)));
+										entryIsRefacePivot, Matching::MotionMatcher::GetGroundedLimits(nextClip, a_query, a_combatMode))));
 						const float initOrientWeight = (nextClip.RefacingStop() || (nextClip.isTurn && nextClip.isTurn180) || nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn)
 							? 0.0f
 							: std::clamp(entryMf.enableWarping, 0.0f, 1.0f);
@@ -1896,6 +1897,8 @@ namespace OSF::Locomotion::Animation
 							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
 						// Let the upper body follow the legs more slowly on full-body transitions.
 						// Use a shorter delay on pivots.
+						const bool runningStop = !a_combatMode && !a_lowerBodyOnly &&
+							Matching::MotionMatcher::IsSpringRunStop(nextClip, a_query);
 						const float upperProfileScale = (a_combatMode || a_lowerBodyOnly)
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
@@ -1924,7 +1927,8 @@ namespace OSF::Locomotion::Animation
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, blendDur, initOrientWarpCw,
 								responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
-								initElapsed, upperProfileScale);
+								initElapsed, runningStop ? 4.0f / 3.0f : upperProfileScale,
+								Matching::MotionMatcher::StopRootBlendScale(nextClip, a_query));
 							if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 								stackInertializer.TriggerTransition(displayedPose, 0.09f);
 							}
@@ -2007,6 +2011,7 @@ namespace OSF::Locomotion::Animation
 						const float wUp = std::max(0.0f, slot.upperWeight);
 						auto& jw = slotJointWeights[slotIdx];
 						FillSplitJointWeights(ozzBlendTierFactor, wLow, wUp, jw);
+						SetRootBlendWeight(jw, comOzzIndex, slot.rootWeight);
 						blendLayers[sampledCount].weight = 1.0f;
 						blendLayers[sampledCount].joint_weights = ozz::make_span(jw);
 					} else {
@@ -2165,7 +2170,7 @@ namespace OSF::Locomotion::Animation
 						a_query.actualSpeedXY, slotFeat[slotIdx].rootSpeed, a_query.speedScale,
 						a_combatMode, sc.isStart, sc.isLoop, hasMoveInput, velDotDesired,
 						isFadingOut, sc.isStop || sc.isMicroStep, a_query.crispStops,
-						slotIsRefacePivot);
+						slotIsRefacePivot, Matching::MotionMatcher::GetGroundedLimits(sc, a_query, a_combatMode));
 					if (isFadingOut && slotTargetRate < slots[slotIdx].playRate) {
 						slotSmoothHalfLife = 0.035f;
 					}
@@ -2640,7 +2645,9 @@ namespace OSF::Locomotion::Animation
 						offsetRoot.ApplyTranslationToPose(displayedPose, static_cast<int>(comOzzIndex), a_ctx.headingRad);
 					}
 				} else {
-					const float speedGapMps = std::abs(a_query.actualSpeedXY - a_sampled.effectiveRootSpeed);
+					const float translationSpeed = Matching::MotionMatcher::GetGroundedLimits(activeClip, a_query, false)
+						.TranslationSpeed(a_sampled.effectiveRootSpeed, a_query.actualSpeedXY);
+					const float speedGapMps = std::abs(a_query.actualSpeedXY - translationSpeed);
 					const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.35f;
 					const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 					const bool stoppingDecel = !a_sampled.hasMoveInput && a_query.desiredSpeedXY < 0.15f && !activeClip.isMicroStep;
@@ -2665,7 +2672,7 @@ namespace OSF::Locomotion::Animation
 					}
 					offsetRootPosM = offsetRoot.UpdateTranslation(
 						a_ctx.capsulePos.x, a_ctx.capsulePos.y,
-						a_sampled.effectiveRootSpeed, 1.0f,
+						translationSpeed, 1.0f,
 						accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 						allowWidePosOffset, a_dt, posOffCfg,
 						isIdleOrStopping || stoppingDecel || (a_airStep.isLandingPose && !isMovingLand));
@@ -2863,6 +2870,10 @@ namespace OSF::Locomotion::Animation
 				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				FootLockController::Config ikCfg{};
 				ikCfg.pelvisDynamicsScale = a_feelCfg.pelvisDynamicsScale;
+				if (!a_combatMode && (activeClip.isStop || isIdleClip)) ConfigureStopRecovery(ikCfg, db, blendStack, a_query);
+				const auto limits = Matching::MotionMatcher::GetGroundedLimits(activeClip, a_query, a_combatMode);
+				ikCfg.maxStrideScale = limits.maxStrideScale;
+				ikCfg.followToeRoll = limits.followToeRoll;
 				// Compute exact continuous BlendStack weight of active Slope_up/down clips so
 				// FootLockIK never suffers a 1-frame +29cm double-addition pop on Slope <-> Flat crossfades.
 				float slopeClipWeight = 0.0f;
@@ -2918,19 +2929,14 @@ namespace OSF::Locomotion::Animation
 						ikCfg.lockStrength = std::clamp((a_airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
 					}
 				} else if (activeClip.isStop) {
-					// Wait for the stop crossfade before pinning the braking foot. Release
-					// at rest so the trailing foot can finish descending in the clip.
 					const auto* primSlot = blendStack.PrimarySlot();
-					const float primW = primSlot ? primSlot->weight : 1.0f;
-					const float blendGate = Math::Smoothstep(0.65f, 0.95f, primW);
-					const float highSpeedGate = (a_query.actualSpeedXY > 1.40f)
-						? std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f)
-						: 1.0f;
-					const float lowSpeedGate = Math::Smoothstep(0.03f, 0.14f, a_query.actualSpeedXY);
-					ikCfg.lockStrength = blendGate * highSpeedGate * lowSpeedGate;
+					ConfigureStopFootLock(ikCfg, db, activeClip, a_query, localTimeSec, primSlot ? primSlot->weight : 1.0f);
 				} else if ((activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) && a_query.actualSpeedXY > 1.40f) {
 					ikCfg.lockStrength = std::clamp((2.80f - a_query.actualSpeedXY) / 1.40f, 0.0f, 1.0f);
 				}
+
+				if (!a_combatMode && !a_lowerBodyOnly && !a_airStep.isLandingPose && !turningInPlace)
+					ConfigureWalkStop(ikCfg, activeClip, a_query, localTimeSec);
 
 				// In Combat Lower-Body crouch, GASP's M_Neutral_Crouch_Idle_Loop kneels deeply at COM.z = 0.55 m
 				// while Starfield's native weapon-drawn crouched upper body (and GASP Crouch_Loop_*) sit at
@@ -3349,13 +3355,7 @@ namespace OSF::Locomotion::Animation
 			if (lower == "com") {
 				_impl->comOzzIndex = static_cast<std::uint16_t>(i);
 			}
-			if (lower == "root" || IsLowerBodyBoneName(lower)) {
-				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 0u;
-			} else if (lower == "c_waist" || lower == "c_spine" || lower == "c_spine1" || lower == "c_spine2") {
-				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 1u;
-			} else {
-				_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = 2u;
-			}
+			_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = BlendTier(lower);
 		}
 		BuildBlendTierFactors(_impl->ozzJointBlendTier, numSoaJoints, _impl->ozzBlendTierFactor);
 
@@ -3948,6 +3948,7 @@ namespace OSF::Locomotion::Animation
 						authMotion.hasVelocity, authMotion.velX, authMotion.velY,
 						liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt,
 						authMotion.hasMoverState ? &authMotion.moverState : nullptr);
+					CarryWalkSupport(query, _impl->footLock);
 				}
 			}
 			dirCtrl.UpdateCapsuleVelocity(_impl->trajectory.SmoothedVelX(), _impl->trajectory.SmoothedVelY());

@@ -133,7 +133,7 @@ Exit code **0** means the assertions passed, **1** means a measured failure and 
 
 The profiler counts calls that reuse a cached pose. The CSV records fresh updates only. If the counts differ, the scorer requires the Character Bus and original compose counters to match the row count and two telemetry measurements per row. Unexplained gaps block the run.
 
-- **Sprint.** The fixture target is 6.35 m/s times the speed scale. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
+- **Sprint.** The fixture target is 7.75 m/s times the speed scale. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
 - **Lock.** Input and requested velocity must be zero from the first locked tick. The actor must reach the stationary controller on the first locked frame, even when that frame has no physics tick. The scorer checks the expected offset, travel inside `Move` and actor and scene-root positions to 1 mm. A shift over 1 cm in either direction gets a separate review flag.
 - **Wall.** All four approaches must lose travel at the fixture wall. The test requires at least one native projection to step back over 1 cm. Any such step in the resulting actor or scene-root position fails.
 - **Uneven steps.** Compare each short step with the next frame. At 120 FPS and 60 Hz physics, a frame can have no physics tick. Measure controller travel between consecutive `ctrl_before` samples. The physics result arrives after `Move` returns.

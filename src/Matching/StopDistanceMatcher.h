@@ -306,9 +306,12 @@ namespace OSF::Locomotion::Matching
 			// rate more tightly than walk and crouch stops during the crossfade.
 			const float minRate = std::clamp((a_combatMode ? 0.86f : 0.88f) * std::min(1.0f, scale), 0.72f, 0.90f);
 			const bool highSpeedStop = (a_clip.gait == ClipGait::kRunStop || a_clip.gait == ClipGait::kSprint);
+			// A walk stop also handles short jog brakes. Only the latter
+			// needs the higher rate to catch up to a fast-moving capsule.
+			const bool slowWalk = !a_combatMode && a_clip.gait == ClipGait::kWalk && a_actualSpeedMps <= 1.2f * scale;
 			const float baseMaxRate = highSpeedStop
 				? (a_crispStops ? 1.18f : 1.15f)
-				: (a_crispStops ? 1.32f : 1.20f);
+				: (a_crispStops && !slowWalk ? 1.32f : 1.20f);
 			const float maxRate = std::clamp(baseMaxRate * std::max(1.0f, scale), 1.15f, 1.75f);
 
 			const float remClipTime = std::max(0.0f, zeroTimeSec - curTime);

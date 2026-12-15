@@ -35,6 +35,14 @@ The release packer checks clip counts, order, names, paths and loop flags agains
 
 The holstered bank appends 28 directional stops after the original 170 clips so earlier capture indices still resolve. Walk and run each have two foot variants for forward, left, right and backward braking, plus left and right 90° and 180° turns.
 
+[StopFacing](../src/Matching/StopFacing.h) snapshots the approach at release. Travel at least 50° off the body's forward axis selects a side or backward brake. Otherwise the predictor uses the last movement input in world space, including the stick or key direction relative to the camera. A remaining steering angle of at least 55° selects a turn, with a half turn from 135°. A steady S release needs no half turn once the body faces along travel.
+
+The matcher chooses the foot and entry frame within that family. [StopRotation](../src/Matching/StopFacing.h) scales the remaining authored yaw to the release target using the pose cursor. The movement filter and final movement commit use the same bounded absolute heading. If the arbiter has already converted travel to local coordinates, the commit adjusts those coordinates to preserve world travel. [Foot locking](../src/Animation/StopFootLock.h) follows successive ground contacts until the pivot settles. A new movement input interrupts the stop.
+
+For a straight holstered walk on level ground, [FootLockIK](../src/Animation/FootLockIK.h) tracks the low, slow leading ankle in world space before release. The native walk flag can clear on release, so the matcher carries that support through the input debounce. It chooses the matching foot inside the authored Pose Search entry window and starts blending into idle at the first double plant. This skips the later step back to the clip's centered idle stance. The visual weight transfer is bounded to 18 cm forward and leaves capsule braking unchanged. Jog stops, turns and releases without a clear walk plant use their usual contact timing.
+
+When the player resumes walking straight ahead, the first step starts from the last displayed foot positions. Each ankle sheds its horizontal correction as that foot moves forward in world space. The hips follow their own forward travel. This keeps the supporting foot in place while the other foot takes its first step. A turn, jump, change of terrain or cancelled start fades the remaining correction over 0.30 seconds.
+
 ### Choose a build
 
 [The build script](../xmake.lua) uses `XSE_SF_MODS_PATH` for deployment. Point it at the MO2 `mods` directory if you want automatic installation.

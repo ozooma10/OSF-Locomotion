@@ -49,6 +49,13 @@ namespace OSF::Locomotion::Animation
 		return false;
 	}
 
+	[[nodiscard]] inline std::uint8_t BlendTier(std::string_view name) noexcept
+	{
+		if (name == "root" || IsLowerBodyBoneName(name)) return 0;
+		if (name == "c_waist" || name == "c_spine" || name == "c_spine1" || name == "c_spine2") return 1;
+		return 2;
+	}
+
 	[[nodiscard]] inline bool IsWaistBridgeBoneName(std::string_view a_lower) noexcept
 	{
 		return a_lower == "c_spine" || a_lower == "c_spine1" ||

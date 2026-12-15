@@ -743,8 +743,8 @@ namespace
 	{
 		std::printf("3. Testing full closed-loop rapid zigzag (W -> D -> A -> W @ 30/60/120 FPS)...\n");
 
-		const LegChainIndices left{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot") };
-		const LegChainIndices right{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot") };
+		const LegChainIndices left{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"), a_byName.at("l_toe") };
+		const LegChainIndices right{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"), a_byName.at("r_toe") };
 		const UpperBodyChainIndices upper{
 			a_byName.at("com"), a_byName.at("c_hips"),
 			{ a_byName.at("c_spine"), a_byName.at("c_spine1"), a_byName.at("c_spine2"), a_byName.at("c_chest") },
@@ -828,6 +828,13 @@ namespace
 					bs.AdvanceSlots(dt);
 				}
 
+				// Match the runtime's per-slot cadence before testing planted feet.
+				const auto rateFor = [&](const ClipEntry& clip, float rootSpeed, bool fading) {
+					const float dot = smOut.speed > 0.01f ? (smOut.velX * mx + smOut.velY * my) / smOut.speed : 0.0f;
+					return MotionMatcher::ComputeGroundedPlayRate(smOut.speed, rootSpeed, 1.0f, false,
+						clip.isStart, clip.isLoop, true, dot, fading, clip.isStop, q.crispStops,
+						clip.isStart && clip.turnDir != 0, MotionMatcher::GetGroundedLimits(clip, q, false));
+				};
 				const bool entering = (curClip < 0);
 				const bool searchDue = entering || (lastSearchSec < 0.0) || ((now - lastSearchSec) >= 0.035);
 				if (searchDue) {
@@ -852,6 +859,7 @@ namespace
 						const int oldClip = curClip;
 						curClip = static_cast<std::int32_t>(match.clipIndex);
 						const auto& nextC = a_db.clips[match.clipIndex];
+						const float initialRate = rateFor(nextC, a_db.frames[nextC.startFrameIndex + match.localFrame].rootSpeedXY, false);
 						const float nextT = static_cast<float>(match.localFrame) / std::max(nextC.fps, 1.0f);
 						lastSwitchSec = now;
 
@@ -861,14 +869,14 @@ namespace
 						}
 						if (dec.useDeadBlend) {
 							++deadBlendTriggers;
-							bs.ReplaceWithSingleClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), 1.0f);
+							bs.ReplaceWithSingleClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), initialRate);
 							Inertializer::DeadBlendConfig dcfg{};
 							dcfg.extrapHalfLifeSec = dec.extrapHalfLifeSec;
 							dcfg.interruptionJoints = trackJoints;
 							stackInert.TriggerTransition(dispPose, dec.durationSec, dcfg);
 						} else {
 							const float bDur = nextC.isTurn ? 0.14f : 0.27f;
-							bs.PushClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), 1.0f, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f), 1.38f);
+							bs.PushClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), initialRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f), 1.38f);
 							if (!entering && bs.LastEvictedWeight() >= 0.03f && stackInert.HasHistory()) {
 								stackInert.TriggerTransition(dispPose, 0.09f);
 							}
@@ -900,12 +908,15 @@ namespace
 
 				// Blend features & apply OffsetRootBone + AdditiveLeanAndLook + FootLockIK.
 				float cL = 0.0f, cR = 0.0f, rootSpd = 0.0f, yawCcw = 0.0f, wSum = 0.0f;
-				for (const auto& sl : bs.Slots()) {
+				for (std::size_t si = 0; si < bs.Slots().size(); ++si) {
+					const auto& sl = bs.Slots()[si];
 					if (!sl.active || sl.weight <= 1e-4f) continue;
 					const auto& sc = a_db.clips[static_cast<std::size_t>(sl.clipIndex)];
 					const auto sf = static_cast<std::uint32_t>(std::clamp<int>(
 						static_cast<int>(std::lround(sl.localTimeSec * sc.fps)), 0, static_cast<int>(sc.frameCount) - 1));
 					const auto& mf = a_db.frames[sc.startFrameIndex + sf];
+					const float rate = rateFor(sc, mf.rootSpeedXY, !sl.isPrimary);
+					bs.UpdateSlotPlayRate(si, rate, dt, !sl.isPrimary && rate < sl.playRate ? 0.035f : 0.080f);
 					cL += mf.contactL * sl.weight;
 					cR += mf.contactR * sl.weight;
 					rootSpd += mf.rootSpeedXY * sl.playRate * sl.weight;
@@ -918,7 +929,8 @@ namespace
 				(void)orb.Update(hdg, yawCcw, 1.0f,
 					actClip.isTurn ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 					actClip.isTurn180, dt, feel.offsetRoot, false);
-				(void)orb.UpdateTranslation(capX, capY, rootSpd, 1.0f,
+				const auto limits = MotionMatcher::GetGroundedLimits(actClip, q, false);
+				(void)orb.UpdateTranslation(capX, capY, limits.TranslationSpeed(rootSpd, smOut.speed), 1.0f,
 					actClip.isTurn ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 					actClip.isTurn, dt, feel.offsetRoot, false);
 				orb.ApplyToPose(dispPose, left.com);
@@ -939,7 +951,10 @@ namespace
 				actorWorld.pos = { capX, capY, 0.0f };
 				actorWorld.scale = 1.0f;
 
-				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, cL, cR, smOut.speed, rootSpd, dt);
+				FootLockController::Config ik{};
+				ik.maxStrideScale = limits.maxStrideScale;
+				ik.followToeRoll = limits.followToeRoll;
+				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, cL, cR, smOut.speed, rootSpd, dt, ik);
 
 				const LegFkSnapshot postL = ComputeLegFk(dispPose, left);
 				const LegFkSnapshot postR = ComputeLegFk(dispPose, right);

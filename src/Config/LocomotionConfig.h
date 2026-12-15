@@ -38,7 +38,7 @@ namespace OSF::Locomotion::Config
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
 		bool                                            enableContextualGaze = true;
-		float                                           walkSpeedMps = 1.70f;
+		float                                           walkSpeedMps = Movement::kWalkSpeedMps;
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		float                                           stopDebounceSec = 0.045f;
 		Movement::SmoothMover::Config                   mover{};
@@ -64,7 +64,7 @@ namespace OSF::Locomotion::Config
 			const float savedTapDebounce = trajectory.startTapDebounceSec;
 			trajectory = {};
 			trajectory.startTapDebounceSec = savedTapDebounce;
-			mover.walkSpeedMps = std::clamp(walkSpeedMps, 1.10f, 2.60f);
+			mover.walkSpeedMps = std::clamp(walkSpeedMps, 1.00f, 2.60f);
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
 			trajectory.crouchWalkSpeedMps = mover.crouchWalkSpeedMps;
@@ -82,6 +82,7 @@ namespace OSF::Locomotion::Config
 			trajectory.sprintMaxLateralDecelMps2 = mover.sprintMaxLateralDecelMps2;
 			trajectory.reversalBrakeDecelMps2 = mover.reversalBrakeDecelMps2;
 			trajectory.stopDragRate = mover.stopDragRate;
+			trajectory.brakeSmoothingSec = mover.brakeSmoothingSec;
 			trajectory.stopLinearDecelMps2 = mover.stopLinearDecelMps2;
 			trajectory.stopSnapSpeedMps = mover.stopSnapSpeedMps;
 			trajectory.crispStops = (mover.stopMinDecelMps2 > 2.5f);
@@ -171,16 +172,16 @@ namespace OSF::Locomotion::Config
 				return p;
 			}
 			if (a_preset == FeelPreset::kResponsive) {
-				// Carry momentum around jogging curves. Keep the fast steering and
-				// longitudinal response for launches, hard direction changes and stops.
+				// Keep deliberate cuts and reversals responsive and smooth ordinary releases.
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
+				p.mover.brakeSmoothingSec = 0.080f;
 				p.mover.stopDragRate = 2.65f;
 				p.mover.stopLinearDecelMps2 = 7.1f;
 				p.mover.stopMinDecelMps2 = 7.1f;
-				p.mover.yawSmoothHalfLifeSec = 0.018f;    // smooth changes in turn rate
-				p.mover.accelSmoothHalfLifeSec = 0.016f;  // ease into acceleration
-				p.mover.inputDirHalfLifeSec = 0.012f;     // subtle ~12 ms WASD diagonal turn slew (0 ms on starts & 180s)
+				p.mover.yawSmoothHalfLifeSec = 0.024f;    // smooth changes in turn rate
+				p.mover.accelSmoothHalfLifeSec = 0.023f;  // ease into acceleration
+				p.mover.inputDirHalfLifeSec = 0.016f;     // subtle ~16 ms WASD diagonal turn slew (0 ms on starts & 180s)
 				p.stopDebounceSec = 0.045f;
 				p.offsetRoot = {};
 				p.leanAndLook = {};
@@ -342,7 +343,7 @@ namespace OSF::Locomotion::Config
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
 		bool enableContextualGaze = true;
-		float walkSpeedMps = 1.70f;
+		float walkSpeedMps = Movement::kWalkSpeedMps;
 		float armCarriageDeg = 0.0f;
 		std::int32_t locoToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
 		std::int32_t recordVk = FeelProfile::kDefaultRecordToggleVk;
@@ -411,9 +412,9 @@ namespace OSF::Locomotion::Config
 						enableContextualGaze = b;
 					}
 				} else if (a_k == "walkspeedmps") {
-					float f = 1.70f;
+					float f = Movement::kWalkSpeedMps;
 					if (detail::ParseFloat(a_v, f)) {
-						walkSpeedMps = std::clamp(f, 1.10f, 2.60f);
+						walkSpeedMps = std::clamp(f, 1.00f, 2.60f);
 					}
 				} else if (a_k == "armcarriagedeg") {
 					float f = 0.0f;
