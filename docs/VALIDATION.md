@@ -1,10 +1,68 @@
 # OSF Locomotion test results
 
-## Responsive spring braking
+## Directional stops after the foot contact adjustment
+
+December 15, 2026 · Offline Responsive comparison · Development DLL `11A1EACB99AA`
+
+Both builds used a corrected replay that carries the blended root velocity into the next movement step and uses the driver's gait-specific turn window. The earlier replay used only the incoming clip and assumed a 54-frame window for every reversal. That changed which brake won on some releases. Both builds now select a running brake in the two 100 ms UE5 jog reversal cases.
+
+| Mean heading difference from UE5 | Previous build | Updated build |
+|---|---:|---:|
+| Six 90° walking cuts | 9.41° | 3.69° |
+| Eight turns during recovery | 5.76° | 5.83° |
+| All 36 matched trials | 6.35° | 5.36° |
+
+Across 50 quick jog restarts, mean horizontal ankle travel during likely contact fell from 4.39 to 0.53 cm per 50 ms. The input paused for 167 ms before a one-second left or right turn. Each direction used 25 approach durations. Each 50 ms window required four consecutive 60 Hz samples with contact at least 0.68 and ankle height at most 17.5 cm. Each trial has equal weight. This proxy includes foot roll. Sustained walk reversals still showed substantial ankle movement.
+
+The corrected 240-case release sweep ended within 2.7° of the requested heading. All 15 native suites passed. Live Starfield verification remains open. The desktop watcher stopped before the route ran. See `artifacts/game-tests/20261215-pivot-contact/` for the comparison, test inputs and traces.
+
+## Directional stops and pivots
+
+December 15, 2026 · First comparison with UE 5.8.4 Game Animation Sample, before the replay correction above
+
+The sample's Mover character ran headless with Enhanced Input at 60 Hz. The earlier and updated OSF replays used the same input timing on level ground. The comparison uses the skeletal root in UE and capsule heading plus the visual root offset in OSF. Each trial measures the mean absolute angular difference over the first 1.25 seconds after direction change.
+
+| Input | Trials | Earlier OSF | Updated OSF |
+|---|---:|---:|---:|
+| Walk 90° | 6 | 17.85° | 9.41° |
+| Walk 180° | 8 | 36.92° | 5.35° |
+| Jog 90° | 6 | 7.20° | 4.60° |
+| Jog 180° | 8 | 20.29° | 9.79° |
+| Turn after a braking gap | 8 | 4.43° | 4.31° |
+| All | 36 | 17.87° | 6.66° |
+
+A 100 ms reversal from a walk previously went idle after about 31°. It now finishes at 180°. A separate 240-case OSF sweep tested ±90°, ±165° and 180° at 30, 60, 120 and 144 Hz. The largest final error relative to the requested direction was 1.9°.
+
+Five of the 36 heading traces moved farther from UE5. Some walking cuts still rotate earlier, and low ankles travel farther on the sustained walk reversal and quick left jog restart. This measure includes foot roll and swing. Confirm contact visually in Starfield before drawing conclusions about skating. This build has no new live Starfield result. The local traces, scores and chart are under `artifacts/game-tests/20261215-ue5-pivots/`.
+
+## Forward stop and restart
+
+December 15, 2026 · Live Starfield trials and full-body simulation
+
+Two level-ground routes used the same save, settings and input scripts before and after the change. The earlier Responsive runs were `locomotion_20261215_065310.csv` and `locomotion_20261215_065905.csv`. The updated development DLL (SHA-256 prefix `F974A577D9FB`) recorded 29 walk and 24 jog trials in `locomotion_20261215_081548.csv` and `locomotion_20261215_081819.csv`. Both sessions verified the installed DLL and removed their temporary profiles and mods.
+
+| Median movement time | Earlier Responsive | Updated Responsive |
+|---|---:|---:|
+| Walk release to 5% speed | 210 ms | 315 ms |
+| Jog release to 5% speed | 390 ms | 505 ms |
+| Walk restart to 50% speed | 145 ms | 235 ms |
+| Jog restart to 50% speed | 295 ms | 340 ms |
+| Walk stop clip to idle | 1.691 s | 1.683 s |
+| Jog stop clip to idle | 2.150 s | 2.275 s |
+
+Speed is measured from capsule movement relative to each gait. Three updated jogs restarted before reaching 5% speed. The restart rows cover straight interruptions during recovery, with 13 walks and 7 jogs per build. All 33 completed stops in the updated runs entered idle at frame 7.
+
+The largest backward movement of the low braking ankle during the first 350 ms of a walk stop fell from 23.98 to 0.16 cm. This measures retreat from the forward peak while the ankle stayed at or below 14.5 cm. In the right-foot W example, the right ankle held its landing position as the left advanced 42 cm. Over the first 300 ms after restarting, maximum backward ankle travel fell from 27.72 to 1.12 cm for jogs and from 0.77 to 0.72 cm for walks. The S jog case that previously slid 27.72 cm moved back 0.71 cm. These measurements use world-space ankle positions along the character's heading. Visible boot contact and slopes remain unverified.
+
+The full-body simulation covered 112 walking releases, 224 interrupted walks and 80 interrupted jogs at 30, 60, 120 and 144 Hz. Maximum low heel retreat during walk braking was 3.06 cm. Interrupted walks measured at most 0.75 cm of ankle retreat and 0.18 cm of stance drift. With 96 ms of Responsive smoothing, a simulated jog from 5 m/s travelled 1.366 m after release and reached its final centimetre in 514–533 ms, including a run with uneven frames.
+
+An earlier input replay of `locomotion_20261215_055332.csv` with `--walk` measured 0.90 cm right ankle retreat and 0.05 cm stance drift on the first forward restart.
+
+## Earlier Responsive spring braking
 
 December 15, 2026 · Offline movement tests, full-body simulation and capture replay
 
-Responsive now uses 80 ms of critically damped smoothing for ordinary grounded braking. Movement and animation prediction share the same remaining time and distance. From 5 m/s, the simulated jog covered 1.048 m after release at 30, 60, 120 and 144 Hz. It reached the final centimetre in 389–400 ms, or 402 ms with uneven frames including 50 ms hitches. Steady walk, jog and sprint targets are unchanged. The earlier in-game measurements below predate the spring.
+The earlier Responsive build used 80 ms of critically damped smoothing for ordinary grounded braking. Movement and animation prediction shared the same remaining time and distance. From 5 m/s, the simulated jog covered 1.048 m after release at 30, 60, 120 and 144 Hz. It reached the final centimetre in 389–400 ms, or 402 ms with uneven frames including 50 ms hitches. Steady walk, jog and sprint targets are unchanged. The earlier in-game measurements below predate the spring.
 
 Replaying `locomotion_20261215_031240.csv` selected the left-foot running stop at frame 124. The centre of mass, legs and upper body blended in over 240, 300 and 400 ms respectively. During the seven near-rest plant samples, horizontal toe drift rounded to 0.00 cm, the ankle moved 0.40 cm and peak ankle speed was 0.11 m/s. The replay flagged no fast slips during the stop. Five loop samples and one start sample still exceeded the threshold.
 
