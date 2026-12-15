@@ -638,6 +638,21 @@ namespace
 					auto fromAos = basePose;
 					OrientationWarper::ApplyWarpAngleToPose(fromAos, spine, warpCw);
 
+					// The legs keep the same actor-space alignment when a camera
+					// sweep leaves torso rotation entirely to the facing spring.
+					auto steering = soa;
+					ApplySteeringWarpToSoa(steering, lib.NumJoints(), spine, warpCw, warpCw);
+					std::vector<InertialPoseJoint> pan;
+					UnpackSoaToAoS(steering, lib.NumJoints(), pan);
+					float expected[4], actual[4];
+					detail::QuatMul(fromAos[spine.com].rot, fromAos[spine.hips].rot, expected);
+					detail::QuatMul(pan[spine.com].rot, pan[spine.hips].rot, actual);
+					float error = 0.0f;
+					for (int j = 0; j < 4; ++j)
+						error = std::max(error, std::abs(actual[j] - expected[j]));
+					Check(error < 1e-4f && Length(computeChestFwd(pan) - beforeChestF) < 1e-4f,
+						"Camera steering turns the legs to travel without turning the chest twice");
+
 					float maxPosErr = 0.0f;
 					float maxRotErr = 0.0f;
 					for (std::size_t j = 0; j < fromAos.size(); ++j) {

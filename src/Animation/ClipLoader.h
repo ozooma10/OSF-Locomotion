@@ -293,6 +293,28 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	// C_Hips and C_Spine are siblings. During camera steering, align the
+	// legs to travel without advancing the torso ahead of its facing spring.
+	inline void ApplySteeringWarpToSoa(
+		std::vector<ozz::math::SoaTransform>& soa, int count, const SpineChainIndices& chain,
+		float totalCw, float hipsCw) noexcept
+	{
+		if (!chain.Valid() || chain.com >= count || chain.hips >= count) return;
+		ApplyOrientationWarpToSoa(soa, count, chain, totalCw - hipsCw);
+		if (std::abs(hipsCw) < 1e-4f) return;
+		Matching::InertialPoseJoint com{}, hips{};
+		ReadSoaJointRot(soa, chain.com, com);
+		ReadSoaJointRot(soa, chain.hips, hips);
+		// Express actor up in COM space, including any bank in the parent.
+		const float inv[4]{ -com.rot[0], -com.rot[1], -com.rot[2], com.rot[3] };
+		float yaw[4], world[4], rotated[4];
+		Math::QuatYawZ(-hipsCw, yaw);
+		Matching::detail::QuatMul(com.rot, hips.rot, world);
+		Matching::detail::QuatMul(yaw, world, rotated);
+		Matching::detail::QuatMul(inv, rotated, hips.rot);
+		WriteSoaJoint(soa, chain.hips, hips, false);
+	}
+
 	// Unpacks ozz SoaTransform output directly into AoS JointTrs (no matrix round-trip).
 	void UnpackSoaToTrs(
 		const std::vector<ozz::math::SoaTransform>& a_soa,

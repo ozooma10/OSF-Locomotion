@@ -2356,10 +2356,10 @@ namespace OSF::Locomotion::Animation
 						trajVx, trajVy,
 						a_out.postVisualHeading,
 						slotFeat[slotIdx].dispX, slotFeat[slotIdx].dispY,
-						slotOrientWeight, a_dt, slotOrientCfg);
-					if (std::abs(slotWarpCw) >= 1e-4f) {
-						ApplyOrientationWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw);
-					}
+						slotOrientWeight, a_dt, slotOrientCfg, &slots[slotIdx].hipWarpCw,
+						a_query.cameraSteering && !a_combatMode && !a_lowerBodyOnly && !a_airStep.ownsPose);
+					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw,
+						*slots[slotIdx].hipWarpCw);
 					a_out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
 				}
 				if (featureWeightSum > 1e-4f) {

@@ -3744,6 +3744,8 @@ namespace
 		}
 		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName.at("l_toe") };
 		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
+		const SpineChainIndices spine{ left.com, left.hips,
+			{ byName.at("c_spine"), byName.at("c_spine1"), byName.at("c_spine2"), byName.at("c_chest") } };
 		JogStopTrace plantTrace;
 		WalkStopTrace walkTrace;
 		WalkRestartTrace restart;
@@ -4097,6 +4099,22 @@ namespace
 				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag,
 				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active());
 
+			// Include the per-slot steering correction before measuring the
+			// blended body. OffsetRoot alone misses a second turn at arc entry.
+			for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
+				auto& slot = slots[si];
+				if (!slot.active || std::max(slot.weight, slot.upperWeight) <= 1e-4f) continue;
+				const auto& sc = db.clips[slot.clipIndex];
+				const auto frame = std::clamp<int>(static_cast<int>(std::lround(slot.localTimeSec * sc.fps)),
+					0, static_cast<int>(sc.frameCount) - 1);
+				const auto& mf = db.frames[sc.startFrameIndex + frame];
+				const float weight = sc.RefacingStop() || sc.isTurn180 || sc.isPivot || sc.isBoxCut || sc.isStandTurn
+					? 0.0f : mf.enableWarping;
+				const float warp = OrientationWarper::StepWarpAngle(slot.orientWarpCw, tp.SmoothedVelX(),
+					tp.SmoothedVelY(), orb.VisualWorldHeading(hdg), mf.trajPosXY[1][0], mf.trajPosXY[1][1],
+					weight, dt, {}, &slot.hipWarpCw, q.cameraSteering);
+				ApplySteeringWarpToSoa(slotSoa[si], numJoints, spine, warp, *slot.hipWarpCw);
+			}
 			if (nS == 1) {
 				std::vector<JointTrs> trs; UnpackSoaToTrs(slotSoa[singleS], numJoints, trs);
 				for (int j = 0; j < numJoints; ++j) {
@@ -4177,7 +4195,10 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
-			if (facing) facing->push_back({ orb.VisualWorldHeading(hdg), hdg, actClip.isArcLoop, actClip.isLoop, actClip.isTurn });
+			if (facing) {
+				const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
+				facing->push_back({ hdg + std::atan2(forward.x, forward.y), hdg, actClip.isArcLoop, actClip.isLoop, actClip.isTurn });
+			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
 				const auto toeL = WorldToe(aw, postL, disp[left.toe]);

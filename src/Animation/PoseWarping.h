@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -923,13 +924,23 @@ namespace OSF::Locomotion::Animation
 			float         a_clipLocalVelY,
 			float         a_enableWeight,
 			float         a_dt,
-			const Config& a_cfg = {}) noexcept
+			const Config& a_cfg = {},
+			std::optional<float>* a_hipWarpCw = nullptr,
+			bool          a_cameraSteering = false) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float targetWarpCw = ComputeTargetWarpCw(
 				a_actualVelX, a_actualVelY, a_visualWorldHeading,
 				a_clipLocalVelX, a_clipLocalVelY, a_enableWeight, a_cfg);
 			const float alpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.01f, a_cfg.interpHalfLifeSec));
+			if (a_hipWarpCw) {
+				// Split the same filtered correction between the root and hips.
+				// Initialize a new slot from its entry warp. Keep the split smooth
+				// through camera release and an immediate switch to key steering.
+				const float old = a_hipWarpCw->value_or(a_cameraSteering ? a_ioWarpAngleCw : 0.0f);
+				const float hip = old + ((a_cameraSteering ? targetWarpCw : 0.0f) - old) * alpha;
+				*a_hipWarpCw = std::abs(hip) < 1e-4f ? 0.0f : hip;
+			}
 			a_ioWarpAngleCw += (targetWarpCw - a_ioWarpAngleCw) * alpha;
 			if (std::abs(a_ioWarpAngleCw) < 1e-4f) {
 				a_ioWarpAngleCw = 0.0f;
