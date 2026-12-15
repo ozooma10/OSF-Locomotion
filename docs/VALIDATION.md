@@ -15,7 +15,7 @@ Both launches used the unmodified release DLL (`387EA90A`) and pack (`44FF5FEC`)
 
 ### Live packed workbench
 
-The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). All seven completed runs removed their five temporary directories each.
+The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). The seven initial runs removed their five temporary directories each.
 
 | Run on December 15 (UTC) | Observations |
 | --- | --- |
@@ -27,7 +27,17 @@ The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL
 
 The stress run flagged position shifts with F6 on (+6.84 cm) and off (−4.71 cm). With F6 on, the controller stopped immediately. The actor closed the predicted 6.85 cm gap within 0.03 mm. At 225% sprint speed, 34 of 250 controller steps fell below half speed and one exceeded the target by more than 2%. The 100% and 150% circles had neither issue.
 
-Each slowdown formed one continuous interval near the fixture wall. The controller's X coordinate ranged from −14.63 to −14.53 m during the stress slowdown and stayed at −14.58 m during the fresh run. The separate wall test reached −14.63 m. These measurements are consistent with wall contact. Boosted sprint speed on an unobstructed course remains unverified.
+Each slowdown formed one continuous interval near the fixture wall. The controller's X coordinate ranged from −14.63 to −14.53 m during the stress slowdown and stayed at −14.58 m during the fresh run. The separate wall test reached −14.63 m. These measurements are consistent with wall contact. Additional runs varied the approach to separate the effects of speed and position.
+
+At 23:44:41 UTC, the private route began near (2.03, 35.52) m and repositioned to (1.26, 16.67) m before the widest circle. All three circles passed at 1.49 rad/s. Across 752 completed steps, none exceeded 102% of target or fell below half speed. No short steps followed by catch-up were detected. Plugin p95 was 62.40 µs over 4,407 frames.
+
+| Sprint scale | Steps | Minimum controller speed | Peak controller speed |
+| --- | ---: | ---: | ---: |
+| 100% | 251 | 7.56 m/s | 7.75 m/s |
+| 150% | 251 | 7.37 m/s | 11.62 m/s |
+| 225% | 250 | 15.80 m/s | 17.43 m/s |
+
+The passing run still slowed near (−1.64, 26.42) m at 150% and X = −14.59 m at 225%. Separate captures reached minimum speeds of 11.34 m/s at 150% (22:18:47) and 17.01 m/s at 225% (22:45:42). A further clearance check at 23:46:41 stopped when Windows locked before the second circle. It is excluded from the results.
 
 ### Add-on coverage
 
@@ -43,7 +53,7 @@ Five fresh launches used the release DLL, Responsive preset and a private observ
 | 23:35:27 | Female only | 99.58 cm |
 | 23:38:21 | Removed and restarted | 99.59 cm |
 
-All five mean walk speeds were between 1.08 and 1.09 m/s. Mean heights during the start, jog and sprint stayed within 1 mm of the corresponding baseline. All five runs cleaned up. The [two-save check](WORKBENCH.md#offline-tests) still needs an isolated female save.
+All five mean walk speeds were between 1.08 and 1.09 m/s. Mean heights during the start, jog and sprint stayed within 1 mm of the corresponding baseline. All five runs cleaned up. Release screenshots at 23:42:43 and 23:43:41 UTC confirmed an upright start and recovery in both runs, with a crouched walk loop only when the add-on was installed. The [two-save check](WORKBENCH.md#offline-tests) still needs an isolated female save.
 
 ## Live pivot timing and camera stops
 
