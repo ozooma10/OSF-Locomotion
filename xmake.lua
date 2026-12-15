@@ -22,21 +22,33 @@ add_requires("ozz-animation 0.16.0")
 add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 
-local kPluginMeta = {
+-- Shared plugin setup. Globals are visible to the included xmake.lua files below.
+kPluginMeta = {
     name = "OSF Locomotion",
     author = "ozooma10",
     description = "OSF Locomotion - native third-person motion-matched locomotion for Starfield",
     email = "98544147+ozooma10@users.noreply.github.com"
 }
 
-local function add_common_plugin_config()
+-- xmake resolves paths against the calling script, so anchor these to the root.
+local function root_path(p)
+    return path.relative(path.join(os.projectdir(), p), os.scriptdir())
+end
+
+function add_common_plugin_config()
     add_packages("fastgltf", "ozz-animation")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
     add_syslinks("shell32", "ole32", "psapi", "user32")
-    add_files("src/**.cpp")
-    add_headerfiles("src/**.h", "include/**.h")
-    add_includedirs("src", "include", "include/OSF")
-    set_pcxxheader("src/pch.h")
+    add_files(root_path("src/**.cpp"))
+    add_headerfiles(root_path("src/**.h"), root_path("include/**.h"))
+    add_includedirs(root_path("src"), root_path("include"), root_path("include/OSF"))
+    set_pcxxheader(root_path("src/pch.h"))
+end
+
+-- Read clips from Locomotion.ozzpack instead of compiling loose GLBs.
+function use_packed_assets()
+    remove_files(root_path("src/Animation/ClipLoader.cpp"))
+    add_defines("OSF_LOCOMOTION_PACKED=1")
 end
 
 -- Day-to-day Debug / Dev build (default):
@@ -62,39 +74,16 @@ target("OSF Locomotion")
     add_installfiles("assets/gasp_combat/clips/*.glb", { prefixdir = "SFSE/Plugins/OSF/Locomotion/gasp_combat/clips" })
 target_end()
 
--- Staged only into a disposable test profile. The regular dev/release builds
--- never contain the synthetic stick source.
-local function use_packed_assets()
-    remove_files("src/Animation/ClipLoader.cpp")
-    add_defines("OSF_LOCOMOTION_PACKED=1")
-end
-
-local function add_workbench(name, folder, packed)
-    target(name)
-        set_default(false)
-        set_basename("OSF Locomotion")
-        set_targetdir("$(builddir)/" .. folder .. "/bin")
-        set_values("commonlib.plugin.install", false)
-        add_rules("commonlibsf.plugin", kPluginMeta)
-        add_common_plugin_config()
-        if packed then use_packed_assets() end
-        add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_WORKBENCH=1")
-    target_end()
-end
-add_workbench("OSF Locomotion Workbench", "workbench", false)
-add_workbench("OSF Locomotion Packed Workbench", "packed-workbench", true)
-
--- Optional live test consumer. No sibling SDK or Papyrus fixture is needed
--- for any of the Locomotion plugin targets.
-target("OSFPairProbe")
-    set_default(false)
-    set_values("commonlib.plugin.install", false)
-    set_targetdir("$(builddir)/pair-probe")
-    add_rules("commonlibsf.plugin", {name = "OSFPairProbe", author = "OSF", description = "Private two-actor handoff test"})
-    add_files("tools/workbench/PairProbe.cpp")
-    add_includedirs("include", "../OSF Animation/src")
-    set_pcxxheader("src/pch.h")
-target_end()
+task("dev")
+    set_menu {
+        usage = "xmake dev",
+        description = "Build and deploy the day-to-day Debug/Dev build (with telemetry & PDB) to MO2."
+    }
+    on_run(function ()
+        import("core.base.task")
+        task.run("build", {target = "OSF Locomotion"})
+    end)
+task_end()
 
 -- Clean Distribution Release build (`xmake release` or `xmake build "OSF Locomotion Release"`):
 --   Zero CSV telemetry capture, zero profiling instrumentation, dev hotkeys unbound by default,
@@ -108,88 +97,6 @@ target("OSF Locomotion Release")
     add_common_plugin_config()
     use_packed_assets()
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
-target_end()
-
--- Clean Release-Speed Profiling Override (`xmake profiling` or `tools/profiling/Build-ProfilingOverride.ps1`):
---   Zero CSV telemetry / [PoseDiag] log noise, full RuntimeProfiler (stats + Perfetto trace ring +
---   per-stage heap allocation hooks + remote command.json IPC). Never packaged by `xmake release`.
-target("OSF Locomotion Profiling")
-    set_default(false)
-    set_basename("OSF Locomotion")
-    set_targetdir("$(builddir)/profiling/bin")
-    set_values("commonlib.plugin.install", false)
-    add_rules("commonlibsf.plugin", kPluginMeta)
-    add_common_plugin_config()
-    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=1")
-target_end()
-
-task("profiling")
-    set_menu {
-        usage = "xmake profiling [options]",
-        description = "Build the clean release-speed Profiling Override DLL (zero CSV telemetry, full profiler + alloc hooks).",
-        options = {
-            {nil, "deploy", "k", nil, "Deploy the profiling DLL + PDB to MO2\\mods\\OSF Locomotion Profiling."}
-        }
-    }
-    on_run(function ()
-        import("core.base.option")
-        import("core.base.task")
-        import("core.project.config")
-        import("core.project.project")
-
-        config.load()
-        task.run("build", {target = "OSF Locomotion Profiling"})
-
-        local proftarget = project.target("OSF Locomotion Profiling")
-        cprint("${color.success}[profiling] Built clean profiling DLL -> %s", path.absolute(proftarget:targetfile()))
-
-        if option.get("deploy") then
-            local modspath = os.getenv("XSE_SF_MODS_PATH")
-            if not modspath then
-                raise("XSE_SF_MODS_PATH is not set; cannot --deploy to MO2.")
-            end
-            local dstdir = path.join(modspath, "OSF Locomotion Profiling", "SFSE", "Plugins")
-            os.mkdir(dstdir)
-            os.cp(proftarget:targetfile(), path.join(dstdir, "OSF Locomotion.dll"))
-            local pdbsrc = proftarget:symbolfile()
-            if os.isfile(pdbsrc) then
-                os.cp(pdbsrc, path.join(dstdir, "OSF Locomotion.pdb"))
-            end
-            cprint("${color.success}[profiling] Deployed override mod -> %s", path.join(modspath, "OSF Locomotion Profiling"))
-            cprint("${dim}[profiling] Enable 'OSF Locomotion Profiling' above 'OSF Locomotion' in MO2 while profiling, then disable when done.")
-        end
-    end)
-task_end()
-
-task("dev")
-    set_menu {
-        usage = "xmake dev",
-        description = "Build and deploy the day-to-day Debug/Dev build (with telemetry & PDB) to MO2."
-    }
-    on_run(function ()
-        import("core.base.task")
-        task.run("build", {target = "OSF Locomotion"})
-    end)
-task_end()
-
--- Compile the curated order into the offline packer. The runtime stays format-only.
-rule("locomotion.pack_catalog")
-    on_load(function (target)
-        target:add("includedirs", target:autogendir())
-    end)
-    before_build(function (target)
-        os.vrunv("python", {path.join(os.projectdir(), "tools/retarget_gasp/pack_catalog.py"),
-                             path.join(target:autogendir(), "PackClips.inc")})
-    end)
-rule_end()
-
-target("osf-locomotion-pack")
-    add_rules("locomotion.pack_catalog")
-    set_kind("binary")
-    set_default(false)
-    add_packages("fastgltf", "ozz-animation")
-    add_includedirs("src")
-    add_files("tools/pack/*.cpp", "src/Animation/ClipLoader.cpp", "src/Animation/ClipArchive.cpp", "src/Animation/LocomotionPack.cpp")
 target_end()
 
 task("release")
@@ -317,56 +224,5 @@ task("release")
     end)
 task_end()
 
-task("bench")
-    set_menu {
-        usage = "xmake bench [options]",
-        description = "Build and run the comprehensive OSF Locomotion performance profiling bench.",
-        options = {
-            {nil, "suite", "kv", nil, "Comma-separated benchmark suites to run (default: all)."},
-            {nil, "filter", "kv", nil, "Case-insensitive substring filter on suite/name."},
-            {nil, "quick", "k", nil, "Fast ~5s audit pass."},
-            {nil, "full", "k", nil, "Thorough pass with higher samples + full 466-GLB startup bench."},
-            {nil, "include-startup", "k", nil, "Include full 170+296 GLB startup load benchmarks."},
-            {nil, "budget-us", "kv", nil, "Frame budget in microseconds (default: 300)."},
-            {nil, "json", "kv", nil, "Write structured JSON benchmark report to path."},
-            {nil, "csv", "kv", nil, "Write flat CSV benchmark report to path."},
-            {nil, "baseline", "kv", nil, "Compare inline against a previously saved JSON baseline."},
-            {nil, "label", "kv", nil, "Optional scenario/commit label recorded in report metadata."},
-            {nil, "threshold", "kv", nil, "Regression/improvement threshold percentage (default: 5.0)."},
-            {nil, "fail-on-regression", "k", nil, "Exit non-zero if any benchmark regresses vs --baseline."},
-            {nil, "no-pin", "k", nil, "Do not pin benchmark thread affinity to core 0."},
-            {nil, "list", "k", nil, "List all suites and benchmarks without executing."}
-        }
-    }
-    on_run(function ()
-        import("core.base.option")
-        import("core.base.task")
-        import("core.project.config")
-        import("core.project.project")
-
-        config.load()
-        task.run("build", {target = "osf-locomotion-perf-bench"})
-
-        local args = {}
-        if option.get("suite") then table.insert(args, "--suite=" .. option.get("suite")) end
-        if option.get("filter") then table.insert(args, "--filter=" .. option.get("filter")) end
-        if option.get("quick") then table.insert(args, "--quick") end
-        if option.get("full") then table.insert(args, "--full") end
-        if option.get("include-startup") then table.insert(args, "--include-startup") end
-        if option.get("budget-us") then table.insert(args, "--budget-us=" .. option.get("budget-us")) end
-        if option.get("json") then table.insert(args, "--json=" .. option.get("json")) end
-        if option.get("csv") then table.insert(args, "--csv=" .. option.get("csv")) end
-        if option.get("baseline") then table.insert(args, "--baseline=" .. option.get("baseline")) end
-        if option.get("label") then table.insert(args, "--label=" .. option.get("label")) end
-        if option.get("threshold") then table.insert(args, "--threshold=" .. option.get("threshold")) end
-        if option.get("fail-on-regression") then table.insert(args, "--fail-on-regression") end
-        if option.get("no-pin") then table.insert(args, "--no-pin") end
-        if option.get("list") then table.insert(args, "--list") end
-
-        local target = project.target("osf-locomotion-perf-bench")
-        os.execv(target:targetfile(), args, {curdir = os.projectdir()})
-    end)
-task_end()
-
-includes("tests")
-includes("bench")
+-- Developer tooling. None of these targets build by default.
+includes("tools/pack", "tools/profiling", "tools/workbench", "tests", "bench")
