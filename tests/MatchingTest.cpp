@@ -3465,6 +3465,9 @@ namespace
 		int support = -1;
 		Vec3 anchor{}, toe{}, forward{};
 		bool toeDown = false;
+		bool lifted = false;
+		Vec3 landing{};
+		float landingDrift = 0.0f, returnTravel = 0.0f;
 		float drift = 0.0f, toeDrift = 0.0f, rise = 0.0f, separation = 0.0f, gap = 0.0f, retreat = 0.0f;
 		int samples = 0;
 
@@ -3479,9 +3482,17 @@ namespace
 			separation = gap = Dot(anchor - (side == 0 ? r : l), forward);
 		}
 
-		void Observe(Vec3 l, Vec3 r, Vec3 leadToe)
+		void Observe(Vec3 l, Vec3 r, Vec3 leadToe, float recovery)
 		{
 			const auto lead = support == 0 ? l : r;
+			if (recovery > 0.0f || lifted) {
+				const auto other = support == 0 ? r : l;
+				if (!lifted) landing = other;
+				lifted = true;
+				landingDrift = std::max(landingDrift, LengthXY(other - landing));
+				returnTravel = std::max(returnTravel, Dot(anchor - lead, forward));
+				return;
+			}
 			drift = std::max(drift, LengthXY(lead - anchor));
 			// A heel strike starts with the ball above ground. Measure the
 			// ankle immediately and the toe from its own first contact.
@@ -3500,6 +3511,7 @@ namespace
 		{
 			std::printf("  Walk plant %c: ankle %.2f cm, toe %.2f cm, lift %.2f cm, gap %.1f -> %.1f cm, retreat %.1f cm, samples %d\n",
 				support == 0 ? 'L' : 'R', 100 * drift, 100 * toeDrift, 100 * rise, 100 * separation, 100 * gap, 100 * retreat, samples);
+			if (lifted) std::printf("  Walk recovery: step back %.2f cm, supporting ankle drift %.2f cm\n", returnTravel * 100, landingDrift * 100);
 		}
 	};
 
@@ -3632,6 +3644,8 @@ namespace
 		std::vector<ozz::math::SoaTransform> blendedSoa(numSoa);
 		StopBlendWeights regionWeights(byName, numSoa);
 		std::vector<InertialPoseJoint> disp(static_cast<std::size_t>(numJoints));
+		Inertializer stopHistory;
+		stopHistory.Resize(numJoints);
 
 		float capX = rows[0].capX, capY = rows[0].capY, hdg = rows[0].heading;
 		sm.SyncFromActual(capX, capY, 0.0f, 0.0f);
@@ -3821,14 +3835,14 @@ namespace
 						q.predictedStopDistM >= 0.0f && nc.stopZeroSpeedFrame > 0u;
 					const float iRate = (nc.isTurn && nc.isTurn180) ? 1.0f
 						: (useDistStopEntry
-							? StopDistanceMatcher::ComputeCursorPlayRate(
-								db, nc, curT, dt, q.actualSpeedXY, q.predictedStopDistM,
-								1.0f, q.crispStops, false, q.predictedStopTimeSec).playRate
+							? MotionMatcher::StopPlayRate(db, nc, curT, dt, q, false)
 							: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false, nc.isStart, nc.isLoop, q.isMoving, vDot, false, nc.isStop, q.crispStops,
 								false, MotionMatcher::GetGroundedLimits(nc, q, false)));
-					bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
-						MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : 1.38f,
-						MotionMatcher::StopRootBlendScale(nc, q));
+					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, 0.0f, bDur)) {
+						bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
+							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : 1.38f,
+							MotionMatcher::StopRootBlendScale(nc, q));
+					}
 					const bool relPins = stopReady || t180Canc || (!curCommitT180 && revTrig) ||
 						nc.isTurn || nc.isStart || nc.isStop || nc.isMicroStep || nc.gait == ClipGait::kIdle;
 					if (i > 0) {
@@ -3883,9 +3897,7 @@ namespace
 				const float tRate = (slots[si].isPrimary && tm.active && actClip.isTurn180)
 					? tm.playRate
 					: (useDistStopSlot
-						? StopDistanceMatcher::ComputeCursorPlayRate(
-							db, sc, slots[si].localTimeSec, dt, q.actualSpeedXY, q.predictedStopDistM,
-							1.0f, q.crispStops, false, q.predictedStopTimeSec).playRate
+						? MotionMatcher::StopPlayRate(db, sc, slots[si].localTimeSec, dt, q, false)
 						: MotionMatcher::ComputeGroundedPlayRate(out.speed, smf.rootSpeedXY, 1.0f, false, sc.isStart, sc.isLoop, q.isMoving, vDot, isFading, sc.isStop, q.crispStops,
 							false, MotionMatcher::GetGroundedLimits(sc, q, false)));
 				const float rateHl = (slots[si].isPrimary && tm.active && actClip.isTurn180)
@@ -3943,6 +3955,11 @@ namespace
 			}
 
 			// Record pre-warp PoseHistory
+			if (stopHistory.IsActive()) {
+				const auto target = disp;
+				stopHistory.Update(target, dt, disp, false);
+			}
+			stopHistory.RecordFinalDisplayedPose(disp, dt);
 			const LegFkSnapshot hL = ComputeLegFk(disp, left);
 			const LegFkSnapshot hR = ComputeLegFk(disp, right);
 			if (hasPoseHist) {
@@ -3989,7 +4006,7 @@ namespace
 				ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f);
 			}
 			else if (actClip.isTurn && out.speed > 1.40f) ikCfg.lockStrength = std::clamp((2.80f - out.speed) / 1.40f, 0.0f, 1.0f);
-			ConfigureWalkStop(ikCfg, actClip, q, curT);
+			ConfigureWalkStop(ikCfg, db, actClip, q, curT);
 			const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg, { std::sin(offCw), std::cos(offCw), 0.0f });
 
 			const LegFkSnapshot postL = ComputeLegFk(disp, left);
@@ -4016,7 +4033,7 @@ namespace
 					walkTrace.Begin(side, aw, curWL, curWR, WorldToe(aw, side == 0 ? postL : postR, disp[side == 0 ? left.toe : right.toe]));
 				} else if (walkTrace.support >= 0) {
 					const bool isLeft = walkTrace.support == 0;
-					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]));
+					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]), ikCfg.walkStop.recovery);
 				}
 				prevHips = hips;
 			}
@@ -4683,9 +4700,14 @@ namespace
 		const auto numSoa = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
 
 		int walkPlants[2]{};
+		int resumedStops[2]{};
+		int latePlants[2]{};
+		int jogRestarts[2]{};
+		float worstWalkBrake = 0.0f;
+		float interruptedSlip = 0.0f, interruptedStance = 0.0f;
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
-			bool verbose = true, int hz = 60, float camera = 0.0f) {
+			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0) {
 			const int failuresBefore = g_failures;
 			const auto feel = FeelProfile::MakePreset(preset);
 			const float dt = 1.0f / hz;
@@ -4702,6 +4724,8 @@ namespace
 			std::vector<ozz::math::SoaTransform> blendedSoa(numSoa);
 			StopBlendWeights regionWeights(byName, numSoa);
 			std::vector<InertialPoseJoint> disp(static_cast<std::size_t>(numJoints));
+			Inertializer stopHistory;
+			stopHistory.Resize(numJoints);
 
 			float capX = 0.0f, capY = 0.0f, hdg = 0.0f;
 			const float initSpd = walkMode ? feel.mover.walkSpeedMps : feel.mover.jogSpeedMps;
@@ -4757,8 +4781,11 @@ namespace
 			WalkStopTrace walkTrace;
 			WalkRestartTrace restart;
 			int resumeStep = -1;
+			bool directStart = false;
+			bool acceptedStart = false;
+			float lowPeak = -1e6f, brakeRetreat = 0.0f;
 
-			for (int step = 0; step < cruiseFrames + 3 * hz; ++step) {
+			for (int step = 0; step < cruiseFrames + 5 * hz; ++step) {
 				const bool holdingW = (step < cruiseFrames) || resumeStep >= 0;
 				// Keep travel along world +Y while changing camera-relative input.
 				const float mx = holdingW ? -std::sin(camera) : 0.0f;
@@ -4832,7 +4859,9 @@ namespace
 					stopDebPending = false;
 				}
 
-				const bool forceSw = (curC < 0) || nearEnd || stopReady || step == resumeStep;
+				const bool resumeEdge = resumeStep >= 0 && !acceptedStart && q.isMoving;
+				acceptedStart |= resumeEdge;
+				const bool forceSw = (curC < 0) || nearEnd || stopReady || resumeEdge;
 				const bool cdClear = (lastSwitchSec < 0.0) || ((now - lastSwitchSec) >= 0.10);
 				const bool searchDue = forceSw || (!stopDebPending && cdClear && (lastSearchSec < 0.0 || (now - lastSearchSec) >= 0.035));
 				if (searchDue) {
@@ -4843,6 +4872,10 @@ namespace
 						const std::int32_t prevC = curC;
 						curC = m.clipIndex;
 						const auto& nc = db.clips[curC];
+						if (resumeEdge) {
+							directStart = nc.isStart && nc.turnDir == 0 && m.localFrame == 0 &&
+								(nc.gait == (walkMode ? ClipGait::kWalk : ClipGait::kRunStart));
+						}
 						curT = static_cast<float>(m.localFrame) / nc.fps;
 						rotation.Begin(db, nc, q.stopFacing, hdg, curT);
 						lastSwitchSec = now;
@@ -4852,14 +4885,14 @@ namespace
 							bDur = MotionMatcher::StopToIdleBlendSec(db.clips[prevC], q);
 						else if (nc.isTurn && nc.isTurn180) bDur = 0.17f;
 						else if (nc.isStop) bDur = MotionMatcher::StopEntryBlendSec(nc, q);
+						else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 						else if (forceSw) bDur = 0.20f;
 						if (prevC >= 0) bDur = std::clamp(bDur * feel.blendScale, 0.08f, 0.45f);
 						const bool useDist = nc.isStop && !nc.isMicroStep && !holdingW &&
 							q.predictedStopDistM >= 0.0f && nc.stopZeroSpeedFrame > 0u;
 						const auto& eMf = db.frames[nc.startFrameIndex + m.localFrame];
 						const float iRate = nc.isTurn && nc.isTurn180 ? feel.turn180SpeedScale : useDist
-							? StopDistanceMatcher::ComputeCursorPlayRate(db, nc, curT, dt, q.actualSpeedXY,
-								q.predictedStopDistM, 1.0f, q.crispStops, false, q.predictedStopTimeSec).playRate
+							? MotionMatcher::StopPlayRate(db, nc, curT, dt, q, false)
 							: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false,
 								nc.isStart, nc.isLoop, holdingW, 1.0f, false, nc.isStop, q.crispStops, false,
 								MotionMatcher::GetGroundedLimits(nc, q, false));
@@ -4867,9 +4900,11 @@ namespace
 						// no inertial history. Its blend-in must stop growing.
 						if (prevC >= 0 && bs.PrepareInterruption(db, curC, false, feel.blendScale).useDeadBlend)
 							bs.FreezeDemotedBlendIn();
-						bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
-							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
-							MotionMatcher::StopRootBlendScale(nc, q));
+						if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, 0.0f, bDur)) {
+							bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
+								MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
+								MotionMatcher::StopRootBlendScale(nc, q));
+						}
 						if (prevC >= 0 && (forceSw || nc.gait == ClipGait::kIdle)) {
 							footLock.SoftReleasePins();
 						}
@@ -4883,6 +4918,12 @@ namespace
 							}
 						}
 						if (enteredStop && nc.gait == ClipGait::kIdle) {
+							if (!enteredIdleAfterStop && prevC >= 0 && MotionMatcher::FullForwardStop(db.clips[prevC], q)) {
+								const auto& stop = db.clips[prevC];
+								const auto remaining = (static_cast<float>(stop.frameCount) - 1.0f - cf) / stop.fps;
+								Check(remaining >= 0.60f && remaining <= 0.71f && m.localFrame == 7,
+									"Full stop enters relaxed idle at frame 7 after the return step");
+							}
 							enteredIdleAfterStop = true;
 						}
 					}
@@ -4909,8 +4950,7 @@ namespace
 					const bool useDist = !isFading && sc.isStop && !sc.isMicroStep && !holdingW &&
 						q.predictedStopDistM >= 0.0f && sc.stopZeroSpeedFrame > 0u;
 					const float tRate = useDist
-						? StopDistanceMatcher::ComputeCursorPlayRate(db, sc, slots[si].localTimeSec, dt,
-							q.actualSpeedXY, q.predictedStopDistM, 1.0f, q.crispStops, false, q.predictedStopTimeSec).playRate
+						? MotionMatcher::StopPlayRate(db, sc, slots[si].localTimeSec, dt, q, false)
 						: MotionMatcher::ComputeGroundedPlayRate(out.speed, smf.rootSpeedXY, 1.0f, false,
 							sc.isStart, sc.isLoop, holdingW, 1.0f, isFading, sc.isStop, q.crispStops, false,
 							MotionMatcher::GetGroundedLimits(sc, q, false));
@@ -4944,6 +4984,11 @@ namespace
 					}
 				}
 
+				if (stopHistory.IsActive()) {
+					const auto target = disp;
+					stopHistory.Update(target, dt, disp, false);
+				}
+				stopHistory.RecordFinalDisplayedPose(disp, dt);
 				const LegFkSnapshot hL = ComputeLegFk(disp, left);
 				const LegFkSnapshot hR = ComputeLegFk(disp, right);
 				if (hasPoseHist) {
@@ -4995,7 +5040,7 @@ namespace
 					const auto* ps = bs.PrimarySlot();
 					ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f);
 				}
-				ConfigureWalkStop(ikCfg, actClip, q, curT);
+				ConfigureWalkStop(ikCfg, db, actClip, q, curT);
 				PelvisDynamicsInput pelDyn{};
 				pelDyn.enabled = true;
 				pelDyn.isStopping = actClip.isStop || !holdingW;
@@ -5008,13 +5053,28 @@ namespace
 				const Vec3 curWL = TransformPoint(aw, postL.footPos);
 				const Vec3 curWR = TransformPoint(aw, postR.footPos);
 
+				// Include the interval before IK finds support. A late pin can
+				// look perfectly steady while hiding an earlier backward slide.
+				if (!holdingW && walkMode && camera == 0.0f && actClip.walkSupport >= 0 &&
+				    (step - cruiseFrames) * dt <= 0.35f) {
+					const bool leftLead = actClip.walkSupport == 0;
+					const float y = leftLead ? curWL.y : curWR.y;
+					const float z = leftLead ? postL.footPos.z : postR.footPos.z;
+					lowPeak = z <= 0.145f ? std::max(lowPeak, y) : -1e6f;
+					brakeRetreat = std::max(brakeRetreat, lowPeak - y);
+				}
 				if (walkMode && camera == 0.0f && step + 1 == cruiseFrames) {
 					const int side = footLock.WalkSupport();
 					walkTrace.Begin(side, aw, curWL, curWR, WorldToe(aw, side == 0 ? postL : postR, disp[side == 0 ? left.toe : right.toe]));
 				}
+				if (!holdingW && walkMode && camera == 0.0f && walkTrace.support < 0 && footLock.WalkSupport() >= 0) {
+					const int side = footLock.WalkSupport();
+					++latePlants[side];
+					walkTrace.Begin(side, aw, curWL, curWR, WorldToe(aw, side == 0 ? postL : postR, disp[side == 0 ? left.toe : right.toe]));
+				}
 				if (!holdingW && walkTrace.support >= 0) {
 					const bool isLeft = walkTrace.support == 0;
-					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]));
+					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]), ikCfg.walkStop.recovery);
 				}
 				if (!holdingW && restStep < 0 && q.predictedStopDistM >= 0.0f && q.predictedStopDistM <= 0.01f) {
 					restStep = step;
@@ -5113,13 +5173,39 @@ namespace
 				if (resumeStep >= 0) {
 					restart.Observe(dt, curWL, curWR, TransformPoint(aw, postL.hipsPos));
 					if (restart.duration >= 1.0f) break;
-				} else if (enteredIdleAfterStop && ++idleFramesAfterStop * dt >= 0.58f) {
-					if (walkTrace.support < 0) break;
+				} else if (resumeFrame ? (actClip.isStop && curT * actClip.fps >= resumeFrame) :
+				          (enteredIdleAfterStop && ++idleFramesAfterStop * dt >= 0.58f)) {
+					if (!resumeFrame && walkTrace.support < 0) break;
 					restart.Begin(curWL, curWR, TransformPoint(aw, postL.hipsPos), aw.row1);
 					resumeStep = step + 1;
 				}
 			}
 
+			if (resumeStep >= 0)
+				Check(directStart, "Straight continuation enters the forward start immediately at frame zero");
+			if (resumeFrame) {
+				Check(enteredStop && !enteredIdleAfterStop && resumeStep >= 0 && restart.duration >= 1.0f,
+					"Interrupted stop goes directly into a full second of motion without an idle frame");
+				if (walkMode) {
+					if (walkTrace.support >= 0) ++resumedStops[walkTrace.support];
+					interruptedSlip = std::max({ interruptedSlip, restart.retreat[0], restart.retreat[1] });
+					interruptedStance = std::max(interruptedStance, restart.SupportDrift());
+					Check(restart.SupportDrift() < 0.01f && std::max(restart.retreat[0], restart.retreat[1]) < 0.01f,
+						"Interrupting a walk recovery preserves support and avoids backward skating");
+					Check(restart.bodyRetreat < 0.02f && std::min(restart.advance[0], restart.advance[1]) > 0.25f,
+						"Interrupted walk resumes forward without pulling hips back");
+				} else {
+					++jogRestarts[Contains(stopClipName, "Rfoot") ? 1 : 0];
+					Check(std::max(restart.retreat[0], restart.retreat[1]) < 0.025f &&
+						std::min(restart.advance[0], restart.advance[1]) > 0.5f,
+						"Interrupted jog preserves the braking stance and advances both feet");
+				}
+				if (g_failures != failuresBefore) {
+					std::printf("  Interrupt %s f%d %d Hz, phase %d, support %d\n", stopClipName.c_str(), resumeFrame, hz, cruiseFrames, walkTrace.support);
+					restart.Print();
+				}
+				return recoveryM;
+			}
 			Check(enteredStop && enteredIdleAfterStop && restStep >= 0 && idleStep >= restStep,
 				"Full-body stop cleanly enters Stop clip and settles into Stand_Idle_Loop");
 			if (camera != 0.0f) {
@@ -5136,8 +5222,9 @@ namespace
 					Check(Contains(stopClipName, "Walk_Stop_F") && recoveryM < 0.30f,
 						"Snappy keeps its short upright plant");
 				}
-				Check((idleStep - restStep) * dt < 1.0f,
-					"Jog stop begins blending to idle within a second of braking");
+				const float idleDelay = (idleStep - restStep) * dt;
+				Check(preset == FeelPreset::kResponsive ? (idleDelay > 1.50f && idleDelay < 2.20f) : idleDelay < 1.0f,
+					"Responsive completes the run recovery and Snappy keeps its shorter brake");
 				Check(plantTrace.samples * dt >= (preset == FeelPreset::kResponsive ? 0.060f : 0.099f) && plantTrace.replanted, "Jog stop covers the braking plant and full return step");
 				Check(plantTrace.ankleDrift < 0.010f && plantTrace.toeDrift < 0.020f && plantTrace.peakSpeed < 0.30f,
 					"Jog stop holds the braking ankle within 1 cm and toe within 2 cm until lift");
@@ -5153,6 +5240,9 @@ namespace
 			Check(worstStop2ndHipsCm < 1.25f * std::max(1.0f, 3600.0f * dt * dt),
 				"Stop entry hips 2nd-derivative stays smooth (< 1.25 cm/f^2 vs legacy 2.03 cm/f^2)");
 			if (walkMode && camera == 0.0f) {
+				worstWalkBrake = std::max(worstWalkBrake, brakeRetreat);
+				Check(brakeRetreat < 0.05f, "Low walk heel avoids sliding back during the initial braking step");
+				Check(std::abs(worstStopRate - 1.0f) < 0.001f, "Straight walk stop plays at source rate");
 				if (walkTrace.support >= 0) {
 					++walkPlants[walkTrace.support];
 					maxRestartSlip = std::max({ maxRestartSlip, restart.retreat[0], restart.retreat[1] });
@@ -5165,9 +5255,11 @@ namespace
 						"Restart keeps the planted foot within 1 cm and avoids pulling the hips backward");
 					if (g_failures != failuresBefore) restart.Print();
 					Check(walkTrace.drift < 0.01f && walkTrace.toeDown && walkTrace.toeDrift < 0.015f && walkTrace.rise < 0.015f,
-						"Walk keeps the displayed lead ankle and toe planted from release through idle");
-					Check(std::abs(walkTrace.gap) < 0.055f && walkTrace.retreat < 0.05f,
-						"Trailing foot steps up alongside the lead foot without a backward kick");
+						"Walk holds the braking ankle and toe until lift");
+					Check(walkTrace.gap < walkTrace.separation && walkTrace.retreat < 0.05f,
+						"Trailing foot steps forward without a backward kick");
+					Check(walkTrace.lifted && walkTrace.landingDrift < 0.025f,
+						"The other foot supports the return step through idle");
 				}
 				if (walkTrace.samples && (verbose || g_failures != failuresBefore)) walkTrace.Print();
 				Check(worstSettleAnyFootSpd < 1.00f,
@@ -5209,9 +5301,26 @@ namespace
 			}
 		}
 		Check(walkPlants[0] >= 20 && walkPlants[1] >= 20, "Full-body walk stops exercise both lead feet throughout the stride");
-		std::printf("  Full-body walk plants through idle: %d left, %d right\n", walkPlants[0], walkPlants[1]);
+		std::printf("  Full-body walk plants through return: %d left, %d right\n", walkPlants[0], walkPlants[1]);
+		std::printf("  Maximum low walk heel retreat during braking: %.2f cm\n", 100 * worstWalkBrake);
 		std::printf("  Worst walk restart retreat: ankle %.2f cm, hips %.2f cm, stance drift %.2f cm\n",
 			100 * maxRestartSlip, 100 * maxRestartHipRetreat, 100 * maxStanceDrift);
+		// Exercise direct restarts before lift, mid-return and during
+		// the final settle. Sweep the approach so both support feet occur.
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (int phase = 0; phase < 14; ++phase) {
+				for (int f : { 57, 59, 69, 78 })
+					runFullStop("Resume", FeelPreset::kResponsive, true, hz + phase * hz / 10, false, hz, 0.0f, f);
+			}
+			for (int f : { 37, 42, 48, 57, 89 })
+				for (int phase : { 0, 1, 2, 3 })
+					runFullStop("Resume jog", FeelPreset::kResponsive, false, hz + phase * hz / 5, false, hz, 0.0f, f);
+		}
+		Check(latePlants[0] && latePlants[1], "Mid-stride releases acquire both braking feet after release");
+		Check(jogRestarts[0] && jogRestarts[1], "Interrupted jog coverage includes both braking feet");
+		Check(resumedStops[0] > 20 && resumedStops[1] > 20, "Both support feet exercised during stop interruptions");
+		std::printf("  Interrupted walk plants: %d left, %d right. Worst retreat %.2f cm, stance drift %.2f cm\n",
+			resumedStops[0], resumedStops[1], 100 * interruptedSlip, 100 * interruptedStance);
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (bool walk : { false, true }) {
 				for (float camera : { -3.12f, -1.57f, 1.57f, 3.12f }) {

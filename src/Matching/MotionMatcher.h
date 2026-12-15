@@ -189,20 +189,58 @@ namespace OSF::Locomotion::Matching
 			return query.springStops && !query.strafeMode && clip.isStop && clip.gait == ClipGait::kRunStop;
 		}
 
+		// The relaxed forward stops in both banks have the same 30 Hz source
+		// timeline. Switch to idle about 0.70 s before the last sample,
+		// after the braking foot has taken its return step.
+		[[nodiscard]] static bool FullForwardStop(const ClipEntry& clip, const QueryFeatures& query) noexcept
+		{
+			return clip.isStop && !clip.isMicroStep && !query.strafeMode && clip.stopStyle == StopStyle::kForward &&
+				((clip.gait == ClipGait::kWalk && (query.walkMode || query.walkSupport >= 0)) || IsSpringRunStop(clip, query));
+		}
+
 		[[nodiscard]] static std::uint32_t StopExitFrame(const ClipEntry& clip, const QueryFeatures& query) noexcept
 		{
-			if (query.walkSupport >= 0 && clip.walkSupport == query.walkSupport && clip.walkGatherFrame)
-				return clip.walkGatherFrame;
-			if (clip.stopStyle == StopStyle::kForward && IsSpringRunStop(clip, query) && clip.stopRecoveryFrame > clip.stopZeroSpeedFrame)
-				return std::min<std::uint32_t>(StopSettleFrame(clip), clip.stopRecoveryFrame);
-			return StopSettleFrame(clip);
+			const auto settle = StopSettleFrame(clip);
+			if (!FullForwardStop(clip, query) || clip.fps <= 0.0f) return settle;
+			const auto tail = 1u + static_cast<std::uint32_t>(std::lround(0.70f * clip.fps));
+			return clip.frameCount > tail ? std::max(settle, clip.frameCount - tail) : settle;
+		}
+
+		// Keep the authored stride clock through the plant and return. Other
+		// stops and modified movement speeds still follow the capsule brake.
+		[[nodiscard]] static float StopPlayRate(const MotionDatabase& db, const ClipEntry& clip,
+			float time, float dt, const QueryFeatures& q, bool combat) noexcept
+		{
+			if (!combat && FullForwardStop(clip, q) && std::abs(q.speedScale - 1.0f) < 0.01f &&
+			    (clip.gait == ClipGait::kWalk || time * clip.fps >= clip.stopZeroSpeedFrame)) return 1.0f;
+			return StopDistanceMatcher::ComputeCursorPlayRate(db, clip, time, dt, q.actualSpeedXY,
+				q.predictedStopDistM, q.speedScale, q.crispStops, combat, q.predictedStopTimeSec).playRate;
+		}
+
+		[[nodiscard]] static bool StraightStart(const ClipEntry& clip, const QueryFeatures& q) noexcept
+		{
+			return clip.isStart && clip.turnDir == 0 && !q.isCrouching && !q.strafeMode && !q.sprintHeld &&
+				!q.inReversal && !q.isCircling && q.turnAngleRad < 0.20f && !q.sustainedCurveDir && !q.slopeState &&
+				((q.walkMode && clip.gait == ClipGait::kWalk) || (!q.walkMode && clip.gait == ClipGait::kRunStart));
+		}
+
+		[[nodiscard]] static std::uint32_t StartExitFrame(const ClipEntry& clip, const QueryFeatures& q) noexcept
+		{
+			// Hand off to the loop near frames 83 to 85 for walks and frame 67
+			// for jogs. A release can interrupt any frame.
+			if (StraightStart(clip, q) && clip.fps > 0.0f) {
+				const auto tail = 1u + static_cast<std::uint32_t>(std::lround(0.75f * clip.fps));
+				if (clip.frameCount > tail) return clip.frameCount - tail;
+			}
+			return (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) ? 18u : 24u;
 		}
 
 		// Fade a short jog brake before the capsule stops. Allow more time
 		// when the hips are dropping into a plant to avoid a vertical jerk.
 		[[nodiscard]] static float StopEntryBlendSec(const ClipEntry& a_clip, const QueryFeatures& a_q) noexcept
 		{
-			if (a_clip.RefacingStop() && a_clip.gait == ClipGait::kRunStop) return 0.30f;
+			if (a_clip.RefacingStop() && a_clip.gait == ClipGait::kRunStop)
+				return a_q.springStops ? 0.34f : 0.30f;
 			if (IsSpringRunStop(a_clip, a_q)) return 0.30f;
 			if (a_clip.gait == ClipGait::kWalk && !a_clip.isMicroStep && a_q.crispStops &&
 			    !a_q.walkMode && !a_q.brakingFromSprint && a_q.predictedStopTimeSec > 0.0f &&
@@ -817,7 +855,7 @@ namespace OSF::Locomotion::Matching
 						return false;
 					}
 				}
-				const std::uint32_t startExitFrame = (a_clip.gait == ClipGait::kWalk || a_clip.gait == ClipGait::kCrouch) ? 18u : 24u;
+				const auto startExitFrame = StartExitFrame(a_clip, a_q);
 				if (cruisingForward && (!a_isCurrentClip || a_curFrame >= startExitFrame)) {
 					return false;
 				}
@@ -1144,6 +1182,9 @@ namespace OSF::Locomotion::Matching
 					best.switched = false;
 					// Every candidate cost is clamped to >= 0.0f and tested with strict '<';
 					// when continuation hysteresis already yields 0.0f, no candidate can beat it.
+					if (!a_forceImmediateSwitch && clip.isStart && qCtx.cruisingForward &&
+					    clampedF < StartExitFrame(clip, a_query) && StraightStart(clip, a_query))
+						return best;
 					if (bestCost <= 0.0f || (!a_forceImmediateSwitch && clip.isStop &&
 					    clip.stopStyle != StopStyle::kForward && !qCtx.activelyMoving)) {
 						return best;
@@ -1309,7 +1350,7 @@ namespace OSF::Locomotion::Matching
 				}
 				// Prevent mid-stop clip hopping (e.g. Sprint_Stop -> Run_Stop -> Walk_Stop -> premature Idle):
 				// finish the committed stop or micro-step clip smoothly through braking AND trailing-foot settle.
-				if (currentIsActiveStop && !a_forceImmediateSwitch &&
+				if (currentIsActiveStop && (!a_forceImmediateSwitch || FullForwardStop(*curClipPtr, a_query)) &&
 				    static_cast<std::int32_t>(c) != a_currentClip &&
 				    (clip.isStop || clip.isMicroStep || clip.gait == ClipGait::kIdle)) {
 					continue;
@@ -1374,11 +1415,31 @@ namespace OSF::Locomotion::Matching
 						}
 					}
 					AdvanceShortStopEntryWindow(a_db, clip, a_query, futureStopDist, /*a_strafeMode=*/false, startInclusive, endExclusive);
-					// Late distance matches skip the heel plant. For a known
-					// walking support keep the source Pose Search entry window.
-					if (a_query.walkSupport >= 0 && clip.walkSupport == a_query.walkSupport && clip.hasBakedEntryWindow) {
-						startInclusive = std::clamp(startInclusive, clip.entryStartFrame, clip.entryEndFrame - 1u);
-						endExclusive = std::clamp(endExclusive, startInclusive + 1u, clip.entryEndFrame);
+					// Search the heel strike even if a short capsule brake would
+					// otherwise jump past it. Both feet can still compete mid-swing.
+					if (FullForwardStop(clip, a_query) && clip.gait == ClipGait::kWalk && clip.hasBakedEntryWindow) {
+						endExclusive = clip.entryEndFrame;
+						startInclusive = std::max(clip.entryStartFrame, endExclusive - std::min(4u, endExclusive));
+					}
+					if (curClipPtr && FullForwardStop(*curClipPtr, a_query) && clip.gait == ClipGait::kIdle &&
+					    !clip.isIdleBreak && clip.frameCount > 7u && !a_query.isMoving) {
+						startInclusive = 7u;
+						endExclusive = 8u;
+					}
+					// Begin forward starts with both feet on the ground.
+					// Score both leads before either leg has swung.
+					if ((currentIsIdle || (curClipPtr && curClipPtr->isStop && curClipPtr->stopStyle == StopStyle::kForward)) &&
+					    clip.isStart && clip.turnDir == 0 && !a_query.inReversal && !a_query.strafeMode &&
+					    (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kRunStart) && startInclusive == 0u) {
+						if (clip.gait == ClipGait::kWalk && curClipPtr->walkLiftFrame &&
+						    curFrameU < curClipPtr->stopRecoveryFrame && clip.frameCount > 7) {
+							// Frame zero is nearly identical for the two starts. Look
+							// ahead to the first step to avoid lifting the support foot.
+							const bool leftPlant = (curClipPtr->walkSupport == 0) == (curFrameU < curClipPtr->walkLiftFrame);
+							const auto& step = a_db.frames[clip.startFrameIndex + 7];
+							if ((leftPlant ? step.contactL : step.contactR) < 0.42f) continue;
+						}
+						endExclusive = 1u;
 					}
 					if (clip.RefacingStop() && a_db.frameRemainingYawCcw.size() == a_db.frames.size()) {
 						// A short brake can otherwise enter after the turn has already

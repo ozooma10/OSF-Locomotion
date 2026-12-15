@@ -6,6 +6,25 @@
 
 namespace OSF::Locomotion::Animation
 {
+	// Preserve the outgoing pose and decay joint velocities with a 120 ms
+	// half-life. Blend in pre-IK space so an interrupted
+	// recovery cannot keep running the old backward step under the start.
+	inline bool BeginStopBlend(BlendStack& stack, Matching::Inertializer& history,
+		const Matching::ClipEntry* from, const Matching::ClipEntry& to, const Matching::QueryFeatures& q,
+		int index, float time, float rate, float orientation, float duration) noexcept
+	{
+		if (!from || !history.HasHistory() || q.strafeMode || q.isCrouching || q.inReversal) return false;
+		const bool forwardStart = to.isStart && to.turnDir == 0 &&
+			(to.gait == Matching::ClipGait::kWalk || to.gait == Matching::ClipGait::kRunStart);
+		const bool fromStop = Matching::MotionMatcher::FullForwardStop(*from, q);
+		const bool fromIdle = from->gait == Matching::ClipGait::kIdle && !from->isIdleBreak;
+		if (!((fromStop || fromIdle) && forwardStart) &&
+		    !(fromStop && to.gait == Matching::ClipGait::kIdle && !to.isIdleBreak)) return false;
+		stack.ReplaceWithSingleClip(index, time, to.isLoop, to.DurationSec(), rate, orientation);
+		history.TriggerTransition({}, duration, { .extrapHalfLifeSec = 0.12f });
+		return true;
+	}
+
 	// The native walk flag can clear with the key. Carry the last displayed
 	// support through debounce, even when release occurs during Walk_Start.
 	inline void CarryWalkSupport(Matching::QueryFeatures& q, const FootLockController& feet) noexcept
@@ -14,7 +33,7 @@ namespace OSF::Locomotion::Animation
 			q.stopFacing.style == Matching::StopStyle::kForward ? feet.WalkSupport() : -1;
 	}
 
-	inline void ConfigureWalkStop(FootLockController::Config& cfg, const Matching::ClipEntry& clip,
+	inline void ConfigureWalkStop(FootLockController::Config& cfg, const Matching::MotionDatabase& db, const Matching::ClipEntry& clip,
 		const Matching::QueryFeatures& q, float timeSec) noexcept
 	{
 		if (q.isCrouching || q.strafeMode || q.inReversal || clip.isIdleBreak || clip.isMicroStep) return;
@@ -25,18 +44,51 @@ namespace OSF::Locomotion::Animation
 			// Exclude reface starts, even when they share the walk gait.
 			cfg.walkStop.resume = q.walkMode && !q.sprintHeld && clip.turnDir == 0 &&
 				(stride || clip.gait == Matching::ClipGait::kIdle || clip.walkSupport >= 0);
+			if (!q.walkMode && q.springStops && !q.sprintHeld && clip.turnDir == 0 && !q.slopeState &&
+			    !q.isCircling && q.turnAngleRad < 0.20f &&
+			    (clip.gait == Matching::ClipGait::kRunStart || Matching::MotionMatcher::IsSpringRunStop(clip, q)))
+				cfg.walkStop.resume = true;
 			cfg.walkStop.track = stride && q.walkMode && q.actualSpeedXY >= 0.35f &&
 				q.actualSpeedXY <= 1.80f * q.speedScale;
 			return;
 		}
-		if (q.walkSupport < 0) return;
+		if (Matching::MotionMatcher::IsSpringRunStop(clip, q) && clip.stopStyle == Matching::StopStyle::kForward) {
+			cfg.walkStop.jogRecovery = !q.slopeState && q.actualSpeedXY < 1.50f;
+			return;
+		}
+		if (!q.walkMode && q.walkSupport < 0) return;
 		if (clip.gait == Matching::ClipGait::kIdle) {
 			cfg.walkStop.framesLeft = 0.0f;
-		} else if (clip.walkSupport == q.walkSupport) {
-			cfg.walkStop.framesLeft = std::max(0.0f, clip.walkGatherFrame - 1.0f - timeSec * clip.fps);
+			cfg.walkStop.recovery = 1.0f;
+		} else if (clip.walkSupport >= 0) {
+			const float frame = timeSec * clip.fps;
+			cfg.walkStop.framesLeft = std::max(0.0f, clip.walkGatherFrame - 1.0f - frame);
+			if (q.springStops && q.walkSupport < 0 && cfg.walkStop.framesLeft > 6.0f && !q.slopeState)
+				cfg.walkStop.landingSide = clip.walkSupport;
+			if (clip.walkSupport != q.walkSupport) return;
+			// The other foot lands in its final stance. Keep it there while
+			// the braking foot lifts and returns, even during an interruption.
+			const auto land = clip.stopRecoveryFrame ? clip.stopRecoveryFrame : clip.stopSettleFrame;
+			if (clip.walkLiftFrame && land > clip.walkLiftFrame && land < clip.frameCount &&
+			    clip.startFrameIndex + land < db.frames.size()) {
+				const auto& stance = db.frames[clip.startFrameIndex + land];
+				const auto* foot = clip.walkSupport == 0 ? stance.rFootLocal : stance.lFootLocal;
+				const auto* lead = clip.walkSupport == 0 ? stance.lFootLocal : stance.rFootLocal;
+				cfg.walkStop.landing = { foot[0], foot[1], foot[2] };
+				cfg.walkStop.replant = { lead[0], lead[1], lead[2] };
+				// A late heel strike can leave a longer return step. Ease only
+				// the ends, keeping the same lift and landing frames without
+				// the 1.5x peak speed of a full smoothstep.
+				const float u = std::clamp((frame + 1.0f - clip.walkLiftFrame) / (land - clip.walkLiftFrame), 0.0f, 1.0f);
+				constexpr float ease = 0.14f;
+				const float t = std::min(u, 1.0f - u);
+				const float d = (t < ease ? t * t / (2.0f * ease) : t - 0.5f * ease) / (1.0f - ease);
+				cfg.walkStop.recovery = u < 0.5f ? d : 1.0f - d;
+			}
 		} else if (!stride) {
 			return;
 		}
+		if (q.walkSupport < 0) return;
 		cfg.walkStop.hold = true;
 		cfg.lockStrength = 0.0f;
 		cfg.stopSupport = -1;

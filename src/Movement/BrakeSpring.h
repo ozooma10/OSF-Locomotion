@@ -19,10 +19,12 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] static BrakeSpring Begin(float speed, float scale, float smoothingSec) noexcept
 		{
 			if (!(speed > 0.0f && scale > 0.0f && smoothingSec > 0.0f)) return {};
-			// Allow about one metre at a 5 m/s jog. A sprint needs more
-			// deceleration to keep its coast within the braking stride.
-			const float a = 8.4f * scale + 1.3f * speed + 2.0f * std::max(0.0f, speed - 5.0f * scale);
-			const float t = std::min(0.5f * smoothingSec, 0.35f * speed / a);
+			// Target 5% speed about 315 ms after a walk release and 505 ms
+			// after a jog release. Use a shorter brake above jogging speed.
+			const float extra = std::max(0.0f, speed - 5.0f * scale);
+			const float sprint = std::min(1.0f, extra / (2.75f * scale));
+			const float a = std::lerp(3.5f * scale + 1.54f * speed, 8.4f * scale + 1.3f * speed + 2.0f * extra, sprint);
+			const float t = std::min(std::lerp(0.5f * smoothingSec, 0.040f, sprint), 0.35f * speed / a);
 			return { a, t, speed / a - t, 0.0f };
 		}
 

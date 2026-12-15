@@ -25,7 +25,7 @@ Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE
 
 All three presets target vanilla travel speed and step frequency in third person with 360° movement enabled. When jogging or sprinting straight ahead on level ground, the player takes longer steps so the arms and legs can move at a more relaxed pace.
 
-**Responsive** is the default. It eases into movement, carries momentum through curves and brakes smoothly into a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and longer stops.
+**Responsive** is the default. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
 If you kept an older INI, set `WalkSpeedMps = 1.09` for the new default or keep your preferred walking pace. Jogging and sprinting need no INI changes.
 

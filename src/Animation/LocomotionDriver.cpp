@@ -1550,6 +1550,8 @@ namespace OSF::Locomotion::Animation
 				 curClipPtr->gait == Matching::ClipGait::kStandTurn ||
 				 curClipPtr->isMicroStep ||
 				 curIsStanceTrans);
+			const bool resumeStop = isMovingRisingEdge && curClipPtr && !a_combatMode &&
+				curClipPtr->isStop && curClipPtr->stopStyle == Matching::StopStyle::kForward;
 
 			std::uint32_t curTurn180LockEnd = 0u;
 			if (curIsTurn180) {
@@ -1742,7 +1744,7 @@ namespace OSF::Locomotion::Animation
 					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
 					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
-					(isMovingRisingEdge && curIsIdleOrStand) ||
+					resumeStop || (isMovingRisingEdge && curIsIdleOrStand) ||
 					(inputMoveChanged && allowInputForce);
 				// Soft-release FootLockIK pins only on stance/direction/stop discontinuities — NEVER on
 				// phase-matched continuous stride switches (gaitChanged, nearClipEnd->Loop, justFinishedLanding->Loop,
@@ -1753,7 +1755,7 @@ namespace OSF::Locomotion::Animation
 					standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && reversalTriggered) ||
 					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
-					(isMovingRisingEdge && curIsIdleOrStand);
+					resumeStop || (isMovingRisingEdge && curIsIdleOrStand);
 				// UE 5.8 GASP PoseSearch cadence (~28.5 Hz / 35 ms search, 100 ms holstered / 80 ms combat cooldown)
 				// so transitions land on the exact best matching foot phase without 80 ms polling stairsteps.
 				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= (a_combatMode ? 0.08 : 0.10));
@@ -1870,11 +1872,7 @@ namespace OSF::Locomotion::Animation
 							: ((nextClip.isTurn && nextClip.isTurn180)
 								? a_feelCfg.turn180SpeedScale
 								: (useDistMatchedStopEntry
-									? Matching::StopDistanceMatcher::ComputeCursorPlayRate(
-										db, nextClip, localTimeSec, a_dt,
-										a_query.actualSpeedXY, a_query.predictedStopDistM,
-										a_query.speedScale, a_query.crispStops, a_combatMode,
-										a_query.predictedStopTimeSec).playRate
+									? Matching::MotionMatcher::StopPlayRate(db, nextClip, localTimeSec, a_dt, a_query, a_combatMode)
 									: Matching::MotionMatcher::ComputeGroundedPlayRate(
 										a_query.actualSpeedXY, entryMf.rootSpeedXY, a_query.speedScale,
 										a_combatMode, nextClip.isStart, nextClip.isLoop, hasMoveIntent, entryVelDot,
@@ -1908,7 +1906,10 @@ namespace OSF::Locomotion::Animation
 							interruptDec = blendStack.PrepareInterruption(
 								db, currentClip, turn180Cancelled || standTurnRevCancel, a_feelCfg.blendScale);
 						}
-						if (interruptDec.useDeadBlend && !inertializer.IsActive() && stackInertializer.HasHistory()) {
+						const bool stopBlend = !entering && !a_combatMode && !a_lowerBodyOnly && !inertializer.IsActive() &&
+							BeginStopBlend(blendStack, stackInertializer, curClipPtr, nextClip, a_query,
+								currentClip, localTimeSec, initRate, initOrientWarpCw, blendDur);
+						if (!stopBlend && interruptDec.useDeadBlend && !inertializer.IsActive() && stackInertializer.HasHistory()) {
 							blendStack.ReplaceWithSingleClip(
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, initOrientWarpCw);
@@ -1919,7 +1920,7 @@ namespace OSF::Locomotion::Animation
 								rightLegChain.thigh, rightLegChain.calf, rightLegChain.foot
 							};
 							stackInertializer.TriggerTransition(displayedPose, interruptDec.durationSec, deadCfg);
-						} else {
+						} else if (!stopBlend) {
 							if (interruptDec.useDeadBlend) {
 								blendStack.FreezeDemotedBlendIn();
 							}
@@ -2152,14 +2153,9 @@ namespace OSF::Locomotion::Animation
 					slotSmoothHalfLife = 0.045f;
 				} else if (slots[slotIdx].isPrimary && sc.isStop && !sc.isMicroStep && !hasMoveInput &&
 				           a_query.predictedStopDistM >= 0.0f && sc.stopZeroSpeedFrame > 0u) {
-					// Distance-Matched Stops: advance cursor at constant time-to-stop ratio (T_clip / T_phys)
-					// so Responsive, Smooth, Combat Strafe, partial starts, and Amp SpeedMult all plant cleanly
-					// at 0 m/s with zero slow-mo early freeze and zero mid-stop rate oscillation.
-					slotTargetRate = Matching::StopDistanceMatcher::ComputeCursorPlayRate(
-						db, sc, slots[slotIdx].localTimeSec, a_dt,
-						a_query.actualSpeedXY, a_query.predictedStopDistM,
-						a_query.speedScale, a_query.crispStops, a_combatMode,
-						a_query.predictedStopTimeSec).playRate;
+					// Use the same clock at selection and on every subsequent tick.
+					slotTargetRate = Matching::MotionMatcher::StopPlayRate(
+						db, sc, slots[slotIdx].localTimeSec, a_dt, a_query, a_combatMode);
 					slotSmoothHalfLife = 0.045f;
 				} else {
 					const float slotF = slots[slotIdx].localTimeSec * sc.fps;
@@ -2936,7 +2932,7 @@ namespace OSF::Locomotion::Animation
 				}
 
 				if (!a_combatMode && !a_lowerBodyOnly && !a_airStep.isLandingPose && !turningInPlace)
-					ConfigureWalkStop(ikCfg, activeClip, a_query, localTimeSec);
+					ConfigureWalkStop(ikCfg, db, activeClip, a_query, localTimeSec);
 
 				// In Combat Lower-Body crouch, GASP's M_Neutral_Crouch_Idle_Loop kneels deeply at COM.z = 0.55 m
 				// while Starfield's native weapon-drawn crouched upper body (and GASP Crouch_Loop_*) sit at

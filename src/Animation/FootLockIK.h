@@ -409,7 +409,12 @@ namespace OSF::Locomotion::Animation
 			bool track = false;       // sample the displayed walk, before stop debounce
 			bool hold = false;        // straight release, stop clip or its standing idle
 			bool resume = false;      // continuing forward from a gathered stance
+			int landingSide = -1;     // braking ankle still in swing on release
+			bool jogRecovery = false;
 			float framesLeft = -1.0f; // until the trailing foot lands, negative during debounce
+			RigMath::Vec3 landing{};
+			RigMath::Vec3 replant{};
+			float recovery = 0.0f;    // 0 until the braking toe releases, 1 at replant
 		};
 
 		struct Config
@@ -533,6 +538,7 @@ namespace OSF::Locomotion::Animation
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float decay = Math::ExpDecay(dt, 0.028f);
 			const float footRotDecay = Math::ExpDecay(dt, 0.036f);
+			_restart.ready = false;
 			_restart.Fade(dt);
 			const float walkWeight = _walk.Release(dt);
 			_strideScale += (1.0f - _strideScale) * Math::ExpAlpha(dt, 0.040f);
@@ -870,8 +876,8 @@ namespace OSF::Locomotion::Animation
 			const bool flat = effSlopeW < 0.01f && !hasTerrainTilt &&
 				std::abs(_feet[0].terrainZ) < 0.015f && std::abs(_feet[1].terrainZ) < 0.015f;
 			const bool resume = flat && a_cfg.walkStop.resume;
-			if (resume && _walk.gathered && _walk.support >= 0 && RigMath::Dot(_walk.forward, a_actorWorld.row1) >= 0.98f &&
-			    RigMath::Length(RigMath::InversePoint(a_actorWorld, _walk.world)) < 0.55f) {
+			if (resume && _restart.ready && RigMath::Dot(_restart.forward, a_actorWorld.row1) >= 0.98f &&
+			    RigMath::LengthXY(RigMath::InversePoint(a_actorWorld, _restart.hipsStart)) < 0.55f) {
 				_restart.Begin(a_actorWorld, targetL, targetR, _walk.shift);
 				// Keep the existing heel rotation and vertical release. Horizontal
 				// offsets now belong to the two independent first steps.
@@ -1191,22 +1197,25 @@ namespace OSF::Locomotion::Animation
 			dbg.terrainOffR = effTerrainDeltaR;
 			dbg.toeBendDegL = toeDegL;
 			dbg.toeBendDegR = toeDegR;
-			dbg.lockedL = _feet[0].locked || (_walk.support == 0 && _walk.elapsed > 0.0f);
-			dbg.lockedR = _feet[1].locked || (_walk.support == 1 && _walk.elapsed > 0.0f);
+			dbg.lockedL = _feet[0].locked || (_walk.support == 0 && _walk.elapsed > 0.0f && _walk.pinWeight == 1.0f);
+			dbg.lockedR = _feet[1].locked || (_walk.support == 1 && _walk.elapsed > 0.0f && _walk.pinWeight == 1.0f);
 			// A player can resume just before the clip's double-contact flag.
 			// Use the solved stance, including an early landing during the blend.
-			_walk.gathered = _walk.support >= 0 && _walk.elapsed > 0.0f && a_cfg.walkStop.framesLeft >= 0.0f &&
-				std::max(finalFootPosL.z, finalFootPosR.z) <= 0.145f &&
-				std::abs(finalFootPosL.y - finalFootPosR.y) <= 0.075f;
-			if (_walk.gathered) {
+			const bool low = std::min(finalFootPosL.z, finalFootPosR.z) <= 0.145f;
+			const bool gathered = a_cfg.walkStop.framesLeft >= 0.0f &&
+				((a_cfg.walkStop.framesLeft <= 6.0f && low) ||
+				 (std::max(finalFootPosL.z, finalFootPosR.z) <= 0.145f && std::abs(finalFootPosL.y - finalFootPosR.y) <= 0.075f));
+			_restart.ready = flat && !_restart.active && (gathered || (a_cfg.walkStop.jogRecovery && low));
+			if (_restart.ready) {
+				_restart.forward = a_actorWorld.row1;
 				_restart.anchor[0] = RigMath::TransformPoint(a_actorWorld, finalFootPosL);
 				_restart.anchor[1] = RigMath::TransformPoint(a_actorWorld, finalFootPosR);
 				auto hips = fkL.hipsPos;
 				hips.y -= forwardShift;
 				_restart.hipsStart = RigMath::TransformPoint(a_actorWorld, hips);
 			}
-			if (flat && a_cfg.walkStop.track && _walk.elapsed == 0.0f) {
-				_walk.Track(a_actorWorld, finalFootPosL, finalFootPosR, dt);
+			if (flat && (a_cfg.walkStop.track || a_cfg.walkStop.landingSide >= 0) && _walk.elapsed == 0.0f) {
+				_walk.Track(a_actorWorld, finalFootPosL, finalFootPosR, dt, a_cfg.walkStop.landingSide);
 				if (_walk.support >= 0) {
 					std::copy_n(_walk.support == 0 ? finalFootRotL : finalFootRotR, 4, _walk.heel);
 					std::copy_n(_walk.heel, 4, _walk.sole);
@@ -1229,13 +1238,14 @@ namespace OSF::Locomotion::Animation
 		// After a walk stop the displayed stance can be 30 cm ahead of the
 		// start clip's own contacts. Each foot gives up its offset only while
 		// that foot advances. A shared timer would slide the supporting foot.
-		struct WalkRestart
+		struct StrideRestart
 		{
 			using Vec3 = RigMath::Vec3;
 			Vec3 anchor[2]{}, start[2]{}, offset[2]{};
 			Vec3 hipsStart{}, forward{};
 			float originalShift = 0.0f, shift = 0.0f, age = 0.0f, fadeSec = 0.0f;
 			bool lifted[2]{};
+			bool ready = false;
 			bool active = false;
 
 			void Begin(const RigMath::Transform& root, Vec3 left, Vec3 right, float bodyShift) noexcept
@@ -1271,11 +1281,13 @@ namespace OSF::Locomotion::Animation
 			{
 				age += dt;
 				const auto hipsOrigin = RigMath::InversePoint(root, hipsStart);
-				// Drop stale world targets on displacement or if a missing
-				// lift would drag a planted leg beyond its normal stride.
-				const float travelLimit = lifted[0] && lifted[1] ? 1.4f : 0.60f;
+				// A running plant can start well ahead of the hips. Check how
+				// far each planted ankle trails the body before dropping its pin.
+				const auto leftPin = RigMath::InversePoint(root, anchor[0]);
+				const auto rightPin = RigMath::InversePoint(root, anchor[1]);
+				const bool overextended = (!lifted[0] && leftPin.y < -0.60f) || (!lifted[1] && rightPin.y < -0.60f);
 				if (fadeSec > 0.0f || !resume || age > 1.25f || RigMath::Dot(forward, root.row1) < 0.98f ||
-				    hipsOrigin.y < -travelLimit || hipsOrigin.y > 0.25f ||
+				    overextended || hipsOrigin.y < -1.4f || hipsOrigin.y > 0.25f ||
 				    std::abs(hipsOrigin.x) > 0.35f || std::abs(hipsOrigin.z - hips.z) > 0.35f) {
 					Fade(dt);
 					return;
@@ -1289,9 +1301,13 @@ namespace OSF::Locomotion::Animation
 				// An interrupted stop may still be leaning forward. Absorb its
 				// recovery within the same 18 cm budget as the standing pose.
 				shift = std::min(0.18f, originalShift * remaining(bodyTravel, originalShift) - std::min(0.0f, bodyTravel));
+				bool clearOfStance = true;
 				for (int i = 0; i < 2; ++i) {
 					const auto foot = i == 0 ? left : right;
-					const auto pin = RigMath::InversePoint(root, anchor[i]);
+					const auto pin = i == 0 ? leftPin : rightPin;
+					// An ankle can pass through zero correction at toe-off
+					// and roll back another centimetre before swinging forward.
+					clearOfStance &= foot.y > pin.y + 0.035f;
 					// The ordinary IK tether can give way before toe-off. Keep
 					// the displayed contact and measure travel from actual lift.
 					if (!lifted[i]) {
@@ -1308,7 +1324,7 @@ namespace OSF::Locomotion::Animation
 					const float w = remaining(travel, delta);
 					offset[i] = { (pin.x - foot.x) * w, std::max(pin.y - foot.y, delta * w), 0.0f };
 				}
-				if (lifted[0] && lifted[1] && shift == 0.0f &&
+				if (clearOfStance && lifted[0] && lifted[1] && shift == 0.0f &&
 				    RigMath::Dot(offset[0], offset[0]) < 1e-8f && RigMath::Dot(offset[1], offset[1]) < 1e-8f)
 					*this = {};
 			}
@@ -1325,23 +1341,27 @@ namespace OSF::Locomotion::Animation
 			float elapsed = 0.0f;
 			float releaseSec = 0.0f;
 			float swingFrames = 0.0f;
-			bool gathered = false;
+			float pinWeight = 1.0f;
 			float shift = 0.0f;
 
-			void Track(const RigMath::Transform& root, RigMath::Vec3 left, RigMath::Vec3 right, float dt) noexcept
+			void Track(const RigMath::Transform& root, RigMath::Vec3 left, RigMath::Vec3 right, float dt, int landingSide) noexcept
 			{
 				// Contact curves lag heel strike. Check actual world speed too:
 				// a low ankle on its way forward is still in swing.
-				const bool isLeft = left.y > right.y;
+				const bool isLeft = landingSide >= 0 ? landingSide == 0 : left.y > right.y;
 				const auto lead = isLeft ? left : right;
 				const auto last = world;
 				world = RigMath::TransformPoint(root, lead);
 				forward = root.row1;
 				const int side = isLeft ? 0 : 1;
 				const bool planted = previousSide == side && RigMath::LengthXY(world - last) <= 0.55f * dt;
+				// During a straight stop, catch the first low heel as its forward
+				// swing ends. Waiting for zero XY speed misses a sliding landing.
+				const bool landed = landingSide >= 0 && previousSide == side && lead.z <= 0.145f &&
+					RigMath::Dot(world - last, forward) <= 0.30f * dt;
 				previousSide = side;
-				support = planted && lead.y >= 0.07f && lead.y <= 0.38f && lead.z <= 0.135f &&
-					std::abs(left.y - right.y) >= 0.18f ? side : -1;
+				support = ((planted && lead.z <= 0.135f) || landed) && lead.y >= 0.07f && lead.y <= 0.38f &&
+					lead.y - (isLeft ? right.y : left.y) >= 0.18f ? side : -1;
 			}
 
 			// Roll down about the ankle without turning the shoe sideways.
@@ -1362,7 +1382,7 @@ namespace OSF::Locomotion::Animation
 			{
 				float rolled[4];
 				Math::QuatSlerp(heel, sole, Math::Smoothstep(0.0f, 0.12f, elapsed), rolled);
-				Math::QuatSlerp(rotation, rolled, weight, rotation);
+				Math::QuatSlerp(rotation, rolled, weight * pinWeight, rotation);
 			}
 
 			// Release the residual pose after any restart handoff.
@@ -1396,24 +1416,35 @@ namespace OSF::Locomotion::Animation
 				auto& lead = support == 0 ? left : right;
 				auto& swing = support == 0 ? right : left;
 				elapsed = std::min(1.0f, elapsed + dt);
+				pinWeight = 1.0f - input.recovery;
 				BlendSole(support == 0 ? fkL.footRot : fkR.footRot, 1.0f);
 				pin.z = std::lerp(pin.z, 0.1154f, Math::Smoothstep(0.0f, 0.12f, elapsed));
-				lead = pin;
+				// Interpolate between fixed endpoints. Blending toward the moving
+				// ankle here adds its backward velocity a second time.
+				if (input.replant.z > 0.0f && pinWeight > 0.0f) {
+					lead.x = std::lerp(pin.x, input.replant.x, input.recovery);
+					lead.y = std::lerp(pin.y, input.replant.y, input.recovery);
+					lead.z = std::lerp(pin.z, lead.z, Math::Smoothstep(0.0f, 0.25f, input.recovery));
+				} else {
+					lead = lead + (pin - lead) * pinWeight;
+				}
 				float gather = 0.0f;
 				if (input.framesLeft >= 0.0f) {
 					swingFrames = std::max(swingFrames, input.framesLeft);
 					gather = 1.0f - Math::Smoothstep(0.0f, std::max(1.0f, swingFrames), input.framesLeft);
 				}
-				// Keep the authored swing arc. Land just behind the lead shoe
-				// and transfer weight over the feet without moving the capsule.
-				swing.x = std::lerp(swing.x, support == 0 ? 0.13f : -0.13f, gather);
-				swing.y = std::lerp(swing.y, pin.y - 0.035f, gather);
-				swing.z = std::lerp(swing.z, 0.1154f, Math::Smoothstep(0.80f, 1.0f, gather));
-				shift = std::clamp(pin.y - 0.02f, -0.04f, 0.18f) * Math::Smoothstep(0.06f, 0.52f, elapsed);
+				// Avoid carrying a fixed gathered stance into idle. The landing
+				// foot takes the weight while the other returns to the clip.
+				const auto landing = input.landing.z > 0.0f ? input.landing :
+					RigMath::Vec3{ support == 0 ? 0.13f : -0.13f, pin.y - 0.035f, 0.1154f };
+				swing.x = std::lerp(swing.x, landing.x, gather * pinWeight);
+				swing.y = std::lerp(swing.y, landing.y, gather * pinWeight);
+				swing.z = std::lerp(swing.z, landing.z, Math::Smoothstep(0.80f, 1.0f, gather) * pinWeight);
+				shift = std::clamp(pin.y - 0.02f, -0.04f, 0.10f) * Math::Smoothstep(0.06f, 0.52f, elapsed) * pinWeight;
 				offset[0] = left - origL;
 				offset[1] = right - origR;
-				weightL = support == 0 ? 1.0f : gather;
-				weightR = support == 1 ? 1.0f : gather;
+				weightL = (support == 0 ? 1.0f : gather) * pinWeight;
+				weightR = (support == 1 ? 1.0f : gather) * pinWeight;
 				return 1.0f;
 			}
 		} _walk;

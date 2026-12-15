@@ -59,7 +59,8 @@ class TravelTest(unittest.TestCase):
         data = {m: dict(game="runtime", fixture="save", probe="observer", harness="h",
                         driver="d", release="a", pack="p", stats={g: dict(mps=2., spm=180.) for g in GAITS},
                         settings=settings_hash(f"Preset = {m}\nWalkSpeedMps = 1.09", m),
-                        momentum=dict(start90_ms=i, stop_ms=i, stop_cm=i)) for i, m in enumerate(MODES)}
+                        momentum=dict(start90_ms=i, stop_ms=rest, stop_cm=dist))
+                for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 480), (0, 38, 137, 110)))}
         self.assertEqual(check(copy.deepcopy(data)), [])
         mixed = copy.deepcopy(data)
         mixed["Snappy"]["settings"] = settings_hash("Preset = Snappy\nWalkSpeedMps = 1.70", "Snappy")
@@ -67,7 +68,7 @@ class TravelTest(unittest.TestCase):
             check(mixed)
         data["Weighted"]["stats"]["sprint"]["mps"] = 1.97
         data["Snappy"]["stats"]["jog"]["spm"] = 213.
-        data["Responsive"]["momentum"]["stop_cm"] = 1
+        data["Responsive"]["momentum"]["stop_cm"] = 105
         self.assertEqual(len(check(data)), 3)
         data["Snappy"]["release"] = "different"
         with self.assertRaisesRegex(ValueError, "release"):

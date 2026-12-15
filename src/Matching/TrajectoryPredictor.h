@@ -122,6 +122,7 @@ namespace OSF::Locomotion::Matching
 			float accelSmoothHalfLifeSec = 0.0f;
 			float inputDirHalfLifeSec = 0.0f;
 			std::optional<Movement::SmoothMover::Steering> jogCurve;
+			std::optional<Movement::SmoothMover::Launch> straightLaunch;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
 			float idleInputExitThresh = Movement::kMoveInputDeadzone; // Matches SmoothMover/GaitSpeedResolver (0.08f) so analog sticks never slide in Stop
@@ -158,6 +159,7 @@ namespace OSF::Locomotion::Matching
 				m.aimDesiredBias = aimDesiredBias;
 				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
 				m.jogCurve = jogCurve;
+				m.straightLaunch = straightLaunch;
 				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
 				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
 				return m;

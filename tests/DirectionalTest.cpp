@@ -804,8 +804,8 @@ namespace
 				startSnap, startResp, startWgt, stopSnap, stopResp, stopWgt, turnSnap, turnResp, overSnap);
 			Check(startSnap < startResp && startResp < startWgt,
 				"Start launch time is strictly ordered Snappy < Responsive < Weighted");
-			Check(stopSnap / kJogSpeedMps < 0.08f && stopSnap < stopResp * 0.65f && stopResp >= 1.00f && stopResp <= 1.09f && stopResp + 0.035f < stopWgt,
-				"Jog braking retains distinct Snappy, Responsive and Weighted stopping distances");
+			Check(stopSnap / kJogSpeedMps < 0.08f && stopSnap < stopWgt * 0.65f && stopResp >= 1.33f && stopResp <= 1.42f && stopResp > stopWgt + 0.20f,
+				"Responsive jogs travel farther under braking than Snappy and Weighted");
 			Check(turnSnap > turnResp + 10.0f && overSnap < 1.5f,
 				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
 		}
@@ -1097,15 +1097,14 @@ namespace
 		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kSmooth).mover;
 		const auto respCfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
 
-		// 1. C2 S-curve acceleration ramp: Smooth preset ramps initial frame-0 acceleration smoothly
-		//    and more gradually than the smoothed Responsive launch.
+		// 1. Both profiles ramp up acceleration on the initial frame.
 		SmoothMover smSmooth, smResp;
 		const auto s0 = smSmooth.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, smoothCfg);
 		const auto r0 = smResp.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, respCfg);
 		const float accSmooth0 = s0.speed / dt;
 		const float accResp0 = r0.speed / dt;
-		Check(accSmooth0 > 0.5f && accSmooth0 < accResp0 * 0.80f && accResp0 < 5.0f,
-			"Smooth preset S-curve accel eliminates infinite-jerk frame-0 acceleration jump");
+		Check(accSmooth0 > 0.5f && accSmooth0 < 3.0f && accResp0 > 0.5f && accResp0 < 2.0f,
+			"Weighted and Responsive ease into the first frame without a step in acceleration");
 
 		float maxSmoothSpd = s0.speed;
 		for (int i = 0; i < 65; ++i) {
@@ -1184,6 +1183,59 @@ namespace
 		}
 	}
 
+	void TestResponsiveStrideTiming()
+	{
+		using namespace OSF::Locomotion::Config;
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (bool walk : { true, false }) {
+				SmoothMover mover;
+				const float dt = 1.0f / hz;
+				const float target = walk ? kWalkSpeedMps : kJogSpeedMps;
+				auto until = [&](bool move, float fraction) {
+					float time = 0;
+					for (int i = 0; i < hz; ++i) {
+						const float prev = mover.Speed() / target;
+						const auto out = mover.Step(0, move ? 1.f : 0.f, false, move && walk, 0, 0, dt, feel.mover);
+						const float v = out.speed / target;
+						if (move ? v >= fraction : v <= fraction)
+							return time + dt * (fraction - prev) / (v - prev);
+						time += dt;
+					}
+					return 2.f;
+				};
+				for (int i = 0; i < hz; ++i) (void)mover.Step(0, 1, false, walk, 0, 0, dt, feel.mover);
+				const float brake = until(false, 0.05f);
+				for (int i = 0; i < hz / 4; ++i) (void)mover.Step(0, 0, false, false, 0, 0, dt, feel.mover);
+				const float half = until(true, 0.50f);
+				const float full = std::ceil(half / dt) * dt + until(true, 0.90f);
+				std::printf("  Responsive stride %d Hz walk=%d brake=%.3f half=%.3f full=%.3f\n", hz, walk, brake, half, full);
+				Check(std::abs(brake - (walk ? 0.315f : 0.505f)) < 0.030f, "Responsive release reaches 5% speed within the braking window");
+				Check(std::abs(half - (walk ? 0.235f : 0.340f)) < 0.030f, "Responsive restart eases into its first step");
+				Check(std::abs(full - (walk ? 0.370f : 0.540f)) < 0.035f, "Responsive restart reaches stride speed on time");
+				// Press again before the last bit of braking has finished.
+				const float pause = walk ? 0.25f : 0.45f;
+				for (int i = 0; i < static_cast<int>(pause * hz); ++i)
+					(void)mover.Step(0, 0, false, false, 0, 0, dt, feel.mover);
+				const float before = mover.Speed();
+				const auto resumed = mover.Step(0, 1, false, walk, 0, 0, dt, feel.mover);
+				Check(before > 0 && resumed.velY >= before && mover.CapturePredictionState().launching,
+					"Reapplying input keeps forward momentum without inheriting braking acceleration");
+				SmoothMover prediction;
+				prediction.RestorePredictionState(0, resumed.velY, mover.CapturePredictionState());
+				const auto config = feel.trajectory.ToMoverConfig();
+				const auto factors = SmoothMover::StepExpFactors::Make(dt, config);
+				for (int i = 0; i < hz / 2; ++i) {
+					const auto expected = mover.Step(0, 1, false, walk, 0, 0, dt, feel.mover);
+					const auto predicted = prediction.StepPrecomputed(0, 1, false, walk, 0, 0, dt, &factors, config);
+					Check(std::abs(expected.velY - predicted.velY) < 0.0001f, "Prediction preserves launch through an interrupted stop");
+				}
+				(void)mover.Step(1, 0, false, walk, 0, 0, dt, feel.mover);
+				Check(!mover.CapturePredictionState().launching, "A cut cancels the straight launch ramp");
+			}
+		}
+	}
+
 	void TestSpringBrake()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -1230,7 +1282,7 @@ namespace
 			else std::printf("  Spring brake uneven frames");
 			std::printf(": %.3f m, %.0f ms to 1 cm, decel %.2f to %.2f m/s^2\n",
 				pos, 1000 * rest, firstDecel, peakDecel);
-			Check(speed == 0 && std::abs(pos - stop) < 0.001f && rest >= 0.375f && rest < 0.46f,
+			Check(speed == 0 && std::abs(pos - stop) < 0.001f && rest >= 0.50f && rest < 0.57f,
 				"Spring reaches rest on time without a frame-rate-dependent coast");
 			Check(firstDecel < 0.5f * peakDecel && peakDecel <= 15.1f, "Spring eases into braking");
 		}
@@ -1265,8 +1317,8 @@ namespace
 		}
 		std::printf("  Stop distance (4.25 m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
 			distResp, distRespRm, distSmooth);
-		Check(distResp >= 0.79f && distResp <= 0.84f && distResp < distSmooth,
-			"Spring braking from 4.25 m/s stays shorter than Weighted");
+		Check(distResp >= 1.08f && distResp <= 1.15f && distResp > distSmooth,
+			"Spring braking from 4.25 m/s carries momentum through the braking stride");
 		Check(distRespRm >= 0.42f && distRespRm <= 0.68f,
 			"Responsive root-motion-coupled jog stop stays tight (< 0.68 m)");
 		Check(distSmooth >= 0.80f && distSmooth <= 1.05f,
@@ -2297,6 +2349,7 @@ int main()
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestBoostedSprintTurns();
 	TestSpringBrake();
+	TestResponsiveStrideTiming();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();

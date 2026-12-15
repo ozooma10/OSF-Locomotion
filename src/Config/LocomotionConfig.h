@@ -95,6 +95,7 @@ namespace OSF::Locomotion::Config
 			trajectory.aimDesiredBias = mover.aimDesiredBias;
 			trajectory.yawSmoothHalfLifeSec = mover.yawSmoothHalfLifeSec;
 			trajectory.jogCurve = mover.jogCurve;
+			trajectory.straightLaunch = mover.straightLaunch;
 			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
 			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
 		}
@@ -175,7 +176,8 @@ namespace OSF::Locomotion::Config
 				// Keep deliberate cuts and reversals responsive and smooth ordinary releases.
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
-				p.mover.brakeSmoothingSec = 0.080f;
+				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
+				p.mover.brakeSmoothingSec = 0.096f;
 				p.mover.stopDragRate = 2.65f;
 				p.mover.stopLinearDecelMps2 = 7.1f;
 				p.mover.stopMinDecelMps2 = 7.1f;
@@ -187,7 +189,7 @@ namespace OSF::Locomotion::Config
 				p.leanAndLook = {};
 				p.blendScale = 1.00f;
 				p.turn180SpeedScale = 1.00f;
-				p.trajectory.startTapDebounceSec = 0.015f;
+				p.trajectory.startTapDebounceSec = 0.010f;
 				p.SyncTrajectoryFromMover();
 				return p;
 			}

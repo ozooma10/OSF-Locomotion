@@ -189,6 +189,7 @@ namespace OSF::Locomotion::Matching
 		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
 		std::uint16_t stopSettleFrame = 0;
 		std::uint16_t walkGatherFrame = 0; // first double support, before the lead foot steps back
+		std::uint16_t walkLiftFrame = 0;   // first release of the braking foot after double support
 		int           walkSupport = -1;   // 0 left, 1 right, -1 no single braking plant
 		std::uint16_t stopRecoveryFrame = 0; // first stable double plant after the braking foot steps back
 		// Precomputed Stop zero-speed frame (first frame after entryStart where rootSpeedXY < 0.05 m/s;
@@ -872,7 +873,10 @@ namespace OSF::Locomotion::Matching
 						bool sawPostZeroLift = false;
 						for (std::uint32_t f = zeroF; f < endCap; ++f) {
 							const auto& fr = frames[e.startFrameIndex + f];
-							if ((leftSupport ? fr.contactL : fr.contactR) < 0.42f) returning = true;
+							if (!returning && (leftSupport ? fr.contactL : fr.contactR) < 0.42f) {
+								if (e.walkGatherFrame) e.walkLiftFrame = static_cast<std::uint16_t>(f);
+								returning = true;
+							}
 							if (!returning && !e.walkGatherFrame && e.gait == ClipGait::kWalk &&
 							    e.stopStyle == StopStyle::kForward && !e.isMicroStep &&
 							    std::min(plant.contactL, plant.contactR) < 0.42f &&
