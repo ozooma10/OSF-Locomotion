@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="32 32 616 616"
+     font-family="Bahnschrift, 'Segoe UI', sans-serif" text-anchor="middle" role="img">
+  <title>OSF Locomotion mission patch</title>
+  <desc>A coral runner above a planetary horizon. The rim reads EST · MMXXVI and Motion Matching.</desc>
+  <defs>
+    <clipPath id="sky"><circle cx="340" cy="340" r="238"/></clipPath>
+    <path id="top" d="M87 340a253 253 0 0 1 506 0"/>
+    <path id="bottom" d="M70 340a270 270 0 0 0 540 0"/>
+    <path id="star" d="M0 -12L3 -3 12 0 3 3 0 12 -3 3 -12 0 -3 -3Z"/>
+    <linearGradient id="horizon" x2="0" y2="1">
+      <stop stop-color="#27181c"/><stop offset=".12" stop-color="#101117"/>
+    </linearGradient>
+    <g id="runner" fill="#fa816a">
+      <circle cx="47" cy="-80" r="16.5"/>
+      <path d="M-88 -11 L-53 -48 Q-49 -52 -42 -53 L8 -60 Q23 -62 32 -53
+               L60 -25 L101 -55 Q106 -43 95 -33 L66 -6 Q59 1 51 -5
+               L26 -25 L4 1 L41 14 Q55 19 48 32 L18 84 Q12 96 -4 94
+               L22 32 L-17 24 L-49 54 Q-56 61 -67 59 L-111 50 Q-125 47 -128 31
+               L-65 36 L-6 -40 L-41 -36 L-67 -15 Q-78 -6 -88 -11Z"/>
+    </g>
+  </defs>
+
+  <circle cx="340" cy="340" r="296" fill="#d95650"/>
+  <circle cx="340" cy="340" r="289" stroke="#732b30" stroke-width="3" fill="none"/>
+  <circle cx="340" cy="340" r="283" fill="#0f1016"/>
+  <circle cx="340" cy="340" r="238" fill="#0a0e13"/>
+  <g clip-path="url(#sky)">
+    <g fill="#cbd6de" opacity=".48">
+      <circle cx="168" cy="196" r="1.1"/><circle cx="200" cy="158" r=".9"/>
+      <circle cx="512" cy="168" r="1.1"/><circle cx="486" cy="206" r=".9"/>
+      <circle cx="150" cy="262" r="1"/><circle cx="540" cy="262" r="1.1"/>
+      <circle cx="498" cy="402" r=".9"/><circle cx="178" cy="372" r=".9"/>
+      <circle cx="158" cy="216" r=".8"/><circle cx="524" cy="232" r=".8"/>
+    </g>
+    <circle cx="340" cy="845" r="360" fill="url(#horizon)" stroke="#bd514c" stroke-width="2.5" stroke-opacity=".76"/>
+    <circle cx="340" cy="845" r="347" stroke="#fa816a" stroke-opacity=".32" fill="none"/>
+  </g>
+  <circle cx="340" cy="340" r="239" fill="none" stroke="#b9c0c9" stroke-opacity=".2"/>
+  <path d="M340 98v6M340 576v6M98 340h6M576 340h6" transform="rotate(45 340 340)"
+        stroke="#b9c0c9" stroke-opacity=".38" stroke-width="1.6" stroke-linecap="round"/>
+  <g fill="#ffa183"><use href="#star" x="78" y="340"/><use href="#star" x="602" y="340"/></g>
+  <text font-size="15" letter-spacing="7" font-weight="600" fill="#9aa3ad"><textPath href="#top" startOffset="50%">EST · MMXXVI</textPath></text>
+  <text font-size="15.5" letter-spacing="4.5" font-weight="500" fill="#aeb6bf"><textPath href="#bottom" startOffset="50%">MOTION MATCHING</textPath></text>
+
+  <text x="339" y="252" font-size="74" letter-spacing="16" font-weight="700" fill="#cdd3da">OSF</text>
+  <path d="M288 270H392M288 266V274M392 266V274" stroke="#dc6254" stroke-width="2.4" stroke-linecap="round"/>
+  <text x="340" y="299" font-size="27" letter-spacing="8" font-weight="700" fill="#fa816a">LOCOMOTION</text>
+  <use href="#runner" transform="translate(349 394) scale(.8)"/>
+</svg>

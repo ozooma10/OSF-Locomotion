@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="520" viewBox="0 0 1600 520"
+     font-family="Bahnschrift, 'Segoe UI', sans-serif" role="img">
+  <title>OSF Locomotion</title>
+  <desc>A runner crosses a planetary horizon inside a coral OSF mission patch. Third-person movement for Starfield.</desc>
+  <defs>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop stop-color="#e0e6ec"/><stop offset="1" stop-color="#8b959f"/>
+    </linearGradient>
+    <linearGradient id="coral" x1="0" y1=".15" x2="1" y2=".65">
+      <stop stop-color="#ffab90"/><stop offset=".48" stop-color="#f77b66"/><stop offset="1" stop-color="#de4f51"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".19" cy=".51" r=".43">
+      <stop stop-color="#d74542" stop-opacity=".21"/><stop offset="1" stop-color="#d74542" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="horizon" x2="0" y2="1">
+      <stop stop-color="#27181c"/><stop offset=".12" stop-color="#101117"/>
+    </linearGradient>
+    <path id="top" d="M-180 0a180 180 0 0 1 360 0"/>
+    <path id="bottom" d="M-191 0a191 191 0 0 0 382 0"/>
+    <clipPath id="disc"><circle r="169"/></clipPath>
+    <path id="star" d="M0 -8L2 -2 8 0 2 2 0 8 -2 2 -8 0 -2 -2Z"/>
+    <g id="runner" fill="#fa816a">
+      <circle cx="47" cy="-80" r="16.5"/>
+      <path d="M-88 -11 L-53 -48 Q-49 -52 -42 -53 L8 -60 Q23 -62 32 -53
+               L60 -25 L101 -55 Q106 -43 95 -33 L66 -6 Q59 1 51 -5
+               L26 -25 L4 1 L41 14 Q55 19 48 32 L18 84 Q12 96 -4 94
+               L22 32 L-17 24 L-49 54 Q-56 61 -67 59 L-111 50 Q-125 47 -128 31
+               L-65 36 L-6 -40 L-41 -36 L-67 -15 Q-78 -6 -88 -11Z"/>
+    </g>
+    <g id="patch" text-anchor="middle">
+      <circle r="210" fill="#d95650"/>
+      <circle r="205" stroke="#732b30" stroke-width="2.2" fill="none"/>
+      <circle r="200" fill="#0f1016"/>
+      <circle r="169" fill="#0a0e13"/>
+      <g clip-path="url(#disc)">
+        <g fill="#cbd6de" opacity=".56">
+          <circle cx="-111" cy="-94" r=".9"/><circle cx="-61" cy="-128" r="1"/>
+          <circle cx="101" cy="-102" r=".7"/><circle cx="114" cy="-72" r="1"/>
+          <circle cx="132" cy="28" r=".9"/><circle cx="-8" cy="-97" r=".7"/>
+          <circle cx="83" cy="54" r=".7"/><circle cx="-102" cy="77" r="1.1"/>
+          <circle cx="5" cy="119" r=".85"/><circle cx="-126" cy="9" r=".7"/>
+        </g>
+        <circle cy="358" r="255" fill="url(#horizon)" stroke="#bd514c" stroke-width="1.8"/>
+        <circle cy="358" r="246" fill="none" stroke="#fa816a" stroke-opacity=".32"/>
+      </g>
+      <circle r="169" fill="none" stroke="#394047" stroke-width=".8"/>
+      <g fill="#b5bfc9" font-size="11.5" font-weight="500">
+        <text letter-spacing="5"><textPath href="#top" startOffset="50%">EST · MMXXVI</textPath></text>
+        <text letter-spacing="2.7"><textPath href="#bottom" startOffset="50%">MOTION MATCHING</textPath></text>
+      </g>
+      <g fill="#ffa183"><use href="#star" x="-185"/><use href="#star" x="185"/></g>
+      <use href="#runner" transform="translate(9 -3) scale(.94)"/>
+    </g>
+  </defs>
+  <rect width="1600" height="520" fill="#0b0e12"/>
+  <rect width="1600" height="520" fill="url(#halo)"/>
+  <circle cx="800" cy="1320" r="860" fill="url(#horizon)" stroke="#ce514c" stroke-opacity=".42" stroke-width="2"/>
+  <g fill="none" stroke="#9c5654" stroke-opacity=".52" stroke-width="1.5">
+    <path d="M44 78V44H78M1522 44H1556V78M44 442V476H78M1522 476H1556V442"/>
+  </g>
+  <g fill="#dde3ee" opacity=".45">
+    <circle cx="706" cy="79" r="1.1"/><circle cx="951" cy="54" r=".9"/>
+    <circle cx="1458" cy="94" r="1.2"/><circle cx="807" cy="133" r=".9"/>
+    <circle cx="1090" cy="92" r="1.2"/><circle cx="1260" cy="128" r=".7"/>
+    <circle cx="1174" cy="403" r="1"/><circle cx="1452" cy="424" r=".85"/>
+    <circle cx="610" cy="383" r=".8"/><circle cx="884" cy="401" r="1"/>
+    <circle cx="1043" cy="443" r=".8"/><circle cx="1377" cy="370" r="1.1"/>
+    <circle cx="542" cy="165" r=".8"/><circle cx="71" cy="380" r=".9"/>
+  </g>
+  <use href="#patch" x="300" y="260"/>
+  <g text-anchor="middle">
+    <text x="1048" y="270" font-size="99" font-weight="700" letter-spacing="1.5"><tspan fill="url(#steel)">OSF </tspan><tspan fill="url(#coral)">LOCOMOTION</tspan></text>
+    <path d="M612 299H1484M612 293V305M1484 293V305" stroke="#df6154" stroke-width="2" opacity=".68"/>
+    <text x="1048" y="339" fill="#b3bcc7" font-size="25" letter-spacing="5.5" font-weight="500">THIRD-PERSON MOVEMENT</text>
+  </g>
+</svg>

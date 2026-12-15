@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 130" width="1300" height="130" role="img">
+  <title>01 · What changes</title>
+  <defs>
+    <linearGradient id="ink">
+      <stop stop-color="#ffb098"/><stop offset="1" stop-color="#f26b61"/>
+    </linearGradient>
+    <pattern id="ruler" patternUnits="userSpaceOnUse" x="66" width="90" height="130">
+      <path d="M1 112v-8" stroke="#ad5957"/>
+      <path d="M19 112v-4M37 112v-4M55 112v-4M73 112v-4" stroke="#515761"/>
+    </pattern>
+  </defs>
+  <path fill="none" stroke="#e97968" stroke-width="2" d="M42 38H24V92H42"/>
+  <path fill="none" stroke="#995253" stroke-width="1.5" d="M22 17H11V26M22 113H11V104"/>
+  <text x="66" y="39" font-family="Consolas,monospace" font-size="15" letter-spacing="4" fill="#f28d7a">OSF // LM.SEC.01</text>
+  <text x="64" y="98" font-family="Bahnschrift,'Segoe UI',sans-serif" font-weight="700" font-size="52" letter-spacing="2" fill="url(#ink)">WHAT CHANGES</text>
+  <path d="M66 112H1240" stroke="#48505b"/>
+  <rect x="66" y="102" width="1174" height="10" fill="url(#ruler)"/>
+</svg>
