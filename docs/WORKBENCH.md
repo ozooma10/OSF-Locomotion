@@ -15,8 +15,25 @@ The C++ tests exercise movement, poses, matching, integration and pack loading. 
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |
+| `osf-locomotion-matching-test.exe` | Directional stop selection, 112 straight walk releases across the stride and 128 full-body walk and jog turns at 30, 60, 120 and 144 Hz |
 | `osf-locomotion-workbench-test.exe` | 20 cases at 30, 60, 120 and 144 Hz |
 | `osf-locomotion-stress-test.exe` | 36 combinations of preset, update rate and speed scaling, including uneven frame times and 50 ms hitches |
+
+To replay a development F7 capture, set `$csv` to its full path and run the following command from the repository root with the holstered motion database and source clips available.
+
+```powershell
+.\build\windows\x64\releasedbg\osf-locomotion-matching-test.exe --replay "$csv" --verbose
+```
+
+For a walk-only capture, add `--walk`. The replay applies walking speed while input is held and clears the walk flag on release. `Walk plant` reports world-space ankle drift from the last moving pose, toe drift from forefoot contact and the change in fore-aft distance between the feet. `Walk restart` measures how far each foot and the hips retreat from the last stance during the first second of renewed forward walking. The stance measurement tracks the steadier ankle in the first 0.30 seconds. The replay starts from idle and simulates the recorded input and timing. A capture that begins mid-stride can produce a different lead foot. Check the clip switches before comparing the replay with the original recording.
+
+For a straight restart, walk forward, release with a foot planted ahead, wait for the other foot to land, then continue walking the same way. Repeat after facing the camera with S. The full-body test limits support drift and backward ankle travel to less than 1 cm. Both feet must advance over 25 cm in the first second.
+
+For Responsive running stops and Snappy upright stops, `Braking plant` reports horizontal ankle and toe movement from near rest (at most 0.08 m/s) until the braking foot lifts. The swing detour measures how much farther the ankle travels than a straight line to its next plant. Check the sample count and `replanted` flag before interpreting short captures.
+
+To check directional stops, hold each of W, A, S and D until the character faces along travel, then release with a steady camera. Expect `Stop_F` in each case. Repeat S twice. Both stops should preserve facing. A sideways or backward slide relative to the body calls for `Stop_LL`, `Stop_RL` or `Stop_B`. Release during a sharp change of direction to exercise `Reface_Stop`.
+
+Compare the `SW` lines in replay with the original F7 clip indices. The replay simulates jogging and passes zero neutral yaw through the stop correction. In the recording, compare the filter target `stop_heading` (radians, −1 when inactive), `commit_heading` and actor `heading` across the turn. A turning clip with a frozen heading is a failure even if the offline replay finishes the turn. Older captures omit `stop_heading`.
 
 ## Live tests
 
