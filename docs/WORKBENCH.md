@@ -15,10 +15,12 @@ The C++ tests exercise movement, poses, matching, integration and pack loading. 
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |
-| `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs, 128 full-body turns, 16 camera sweeps and 16 pivot releases at 30, 60, 120 and 144 Hz |
-| `osf-locomotion-directional-test.exe` | Responsive walk and jog timing to 5% speed on release and 50% and 90% on restart, plus braking distance and prediction agreement |
+| `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs, 128 full-body turns, 16 camera sweeps, 8 walking cuts and 32 pivot releases at 30, 60, 120 and 144 Hz |
+| `osf-locomotion-directional-test.exe` | Responsive walk and jog timing to 5% speed on release and 50% and 90% on restart, braking distance, prediction agreement and 48 reversal choices across four headings |
 | `osf-locomotion-workbench-test.exe` | 20 cases at 30, 60, 120 and 144 Hz |
 | `osf-locomotion-stress-test.exe` | 36 combinations of preset, update rate and speed scaling, including uneven frame times and 50 ms hitches |
+
+The camera sweeps check the blended COM in both directions at 90°/s walking and 120°/s jogging. Each replay stops panning after two seconds, keeps moving for another 417 ms and checks the brake for a second burst of rotation or recoil. The walking cuts check the first 100 ms of a 90° turn from a loop. Pivot releases cover 165°, ±178° and 180° turns interrupted at 300 ms.
 
 To replay a development F7 capture, set `$csv` to its full path and run the following command from the repository root with the holstered motion database and source clips available.
 

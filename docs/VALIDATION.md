@@ -1,5 +1,29 @@
 # OSF Locomotion test results
 
+## Live camera turns and direction changes
+
+December 15, 2026 · Responsive · Starfield 1.16.244.0 · Development build at `3c425f0`
+
+The isolated third-person run covered 8 full camera sweeps, 8 right-angle cuts and 16 reversals on level ground. The loaded DLL hash began with `B7D1F596`. The baseline used `1C218C44` at `9aff630`. Both builds included the same local traversal edits. The final run recorded 20,816 independent skeleton samples and 20,905 telemetry rows. Neither stream had a gap over 10 ms. The harness removed its temporary files and restored the Default profile.
+
+The UE5.8 Game Animation Sample ran headlessly at 60 Hz with a fresh Mover pawn for each trial. The replay used measured camera angles and rounded the observed input durations to the nearest frame. Each game kept its own movement speeds. The comparison measures the Starfield COM and the animated UE5 root. It cannot measure display stutter.
+
+| Measurement | Before | Updated | UE5 |
+| --- | ---: | ---: | ---: |
+| Mean absolute body heading difference from UE5 during the first 1.25 s of eight pans | 20.00° | 0.11° | Reference |
+| Largest turn rate drop during four jogging pan entries, 0.30–0.85 s | 51.9°/s | 0.6°/s | 0.0°/s |
+| Median peak change in rotation per frame at the start of four walking cuts | 2.70° | 0.15° | 0.18° |
+| Median time to 81° in four walking cuts | 875 ms | 875 ms | 767 ms |
+| Median time to 162° in eight jogging reversals | 834 ms | 733 ms | 842 ms |
+
+The measurements use 60 Hz samples. Turn rate uses a centered four-frame window. The cut measurement compares consecutive frame rotations from 50 ms before input through 100 ms after it. In the 120°/s left jogging pan, the body rotated at 64, 89 and 104°/s at 0.4, 0.6 and 0.8 seconds. UE5 measured 63, 89 and 105°/s.
+
+The test held movement for about 417 ms after each pan. An intermediate build at `fd0a4f6` turned back by up to 2.66° during the first 290 ms after release. The updated build had no measurable recoil in any of the eight trials. Peak rotation after release was still faster in the two 120°/s jogging trials, about 76°/s against UE5's 44°/s.
+
+Reversal direction agreed in 7 of 16 trials with recorded starting headings, down from 8 of 16. In a separate control, UE5 started facing the approach and agreed in 15 of 16. In six pairs a 0.0004° difference in the replay's initial heading changed the UE5 turn side. The input log rounds angles to four decimal places in radians. At a fixed heading, all 52 forward-to-backward UE5 trials across different stride phases turned left. Responsive uses the shorter arc and a stable left tie instead of selecting the side from the lead foot. The median peak change in rotation per step across 12 interrupted reversals was 0.91° in Starfield and 0.92° in UE5.
+
+Local evidence under `artifacts/game-tests/` includes the final run `20261215-170920-392-LocomotionTurns`, the baseline in `20261215-live-turns/` and the comparison in `20261215-live-turns-brake/`. See `measurements.csv`, `braking.csv` and `aligned/results.csv`. The release target compiled. Live measurements used the development build.
+
 ## Camera steering and reversal continuity
 
 December 15, 2026 · Responsive · Offline full-body replay at `9103b64`
@@ -10,7 +34,7 @@ The sweep covered both directions at 60, 90, 120, 150 and 180°/s, walking and j
 
 For eight 180° turns interrupted after 200, 300 or 417 ms, the median peak change between successive frames' rotation fell from 4.93° to 1.00°. The UE5 Mover reference measured 0.95° at 60 Hz. Across all 36 matched trials, mean heading error over the first 1.25 seconds fell from 5.36° to 5.17°. Some individual walking reversals still differed by over 15° on average. The 240-case sweep finished within 2.7° of the intended facing.
 
-The [matching tests](WORKBENCH.md#offline-tests) exercise both camera directions and releases during 165° and 180° turns. They check the simulated body and capsule. Rendered motion in Starfield still needs a live check.
+This earlier replay measured the offset root before the final orientation warp. The [matching tests](WORKBENCH.md#offline-tests) now sample the blended COM and cover the release after camera steering.
 
 ## Directional stops after the foot contact adjustment
 
