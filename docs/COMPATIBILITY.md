@@ -6,7 +6,7 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 
 - Locomotion logs when **Stride** (`DyMC.dll`) loads and keeps its own 360° controller enabled. If Stride controls facing, disable **360 movement** in OSF Settings or set `DirectionalMovement = false`.
 - An **OSF Animation** scene that controls the lower body, pins the root or locks player input takes priority. Compare a full-body scene with an unlocked upper-body overlay. The overlay should leave movement available.
-- In **traversal and pose plugins**, use [Character Bus leases](LOCOMOTION_BUS_SPEC.md) to ask Locomotion to release movement or specific joints. Test interrupted actions as well as normal exits.
+- For **traversal plugins**, use [exclusive actions](LOCOMOTION_BUS_SPEC.md#exclusive-full-body-actions) for full-body control. Test a higher-priority takeover, a rejected second action, and a normal exit. Check that only the normal exit carries momentum. Use cooperative leases for individual joints.
 - Use a single **camera mod** for shoulder swap, field of view and zoom. Check for doubled lean and conflicting keys.
 
 ## Manual test cases

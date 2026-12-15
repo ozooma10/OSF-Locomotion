@@ -2,6 +2,7 @@
 
 // Engine-free core state machine for the OSF Locomotion Character Bus (v1).
 // Manages:
+//   - Exclusive full-body actions with atomic movement and interruption delivery
 //   - Control leases (TTL expiry & world-reset scoping)
 //   - Momentum-preserving teleport carry windows (Blink)
 //   - Prioritized, TTL-guarded external movement drives + exit-velocity carry (Parkour / Dodge)
@@ -112,9 +113,8 @@ namespace OSF::Locomotion::API
 			std::uint32_t a_options,
 			std::uint64_t a_nowNs) noexcept
 		{
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
-			if (_leases.size() >= kMaxLeases) {
+			ActionLock lock{ *this, a_nowNs };
+			if ((_action.handle && (a_flags & kConflictingLeases)) || _leases.size() >= kMaxLeases) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
 			}
 			const OSFLocomotionLeaseHandle handle = NextHandleLocked();
@@ -138,8 +138,8 @@ namespace OSF::Locomotion::API
 			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
 				return false;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
+			if (_action.handle && (a_flags & kConflictingLeases)) return false;
 			for (auto& lease : _leases) {
 				if (lease.handle == a_handle) {
 					lease.flags = a_flags;
@@ -172,15 +172,13 @@ namespace OSF::Locomotion::API
 			if (!_hasLeases.load(std::memory_order_acquire)) {
 				return 0u;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			return _cachedLeaseMask;
 		}
 
 		[[nodiscard]] std::size_t ActiveLeaseCount(std::uint64_t a_nowNs) noexcept
 		{
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			return _leases.size();
 		}
 
@@ -217,8 +215,7 @@ namespace OSF::Locomotion::API
 			    !_hasTeleportCarry.load(std::memory_order_acquire)) {
 				return {};
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			const bool leasePreserve = (_cachedLeaseMask & kOSFLease_PreserveTeleportVel) != 0u;
 			const bool windowActive = (_teleportCarryUntilNs != 0ull && a_nowNs < _teleportCarryUntilNs);
 			TeleportCarrySnapshot out{};
@@ -243,9 +240,8 @@ namespace OSF::Locomotion::API
 			if (!ValidateMovementDriveInput(a_drive)) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
-			if (_moveDrives.size() >= kMaxMovementDrives) {
+			ActionLock lock{ *this, a_nowNs };
+			if (_action.handle || _moveDrives.size() >= kMaxMovementDrives) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
 			}
 			const OSFMovementDriveHandle handle = NextHandleLocked();
@@ -279,8 +275,7 @@ namespace OSF::Locomotion::API
 			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE || !ValidateMovementDriveInput(a_drive)) {
 				return false;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			MovementDriveEntry* updated = nullptr;
 			for (auto& d : _moveDrives) {
 				if (d.handle == a_handle) {
@@ -314,8 +309,7 @@ namespace OSF::Locomotion::API
 			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
 				return false;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			const auto it = std::find_if(_moveDrives.begin(), _moveDrives.end(),
 				[a_handle](const MovementDriveEntry& d) { return d.handle == a_handle; });
 			if (it == _moveDrives.end()) {
@@ -335,20 +329,20 @@ namespace OSF::Locomotion::API
 			if (!_hasMovementDrives.load(std::memory_order_acquire)) {
 				return {};
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
-			if (_moveDrives.empty()) {
-				return {};
-			}
-			MovementDriveEntry* best = &_moveDrives[0];
-			for (std::size_t i = 1u; i < _moveDrives.size(); ++i) {
-				auto& cur = _moveDrives[i];
-				if (DriveOutranks(cur, *best)) {
-					best = &cur;
+			ActionLock lock{ *this, a_nowNs };
+			const MovementDriveEntry* best = nullptr;
+			if (_action.handle) {
+				if (!_action.drive.flags) return {};
+				best = &_action.drive;
+			} else {
+				if (_moveDrives.empty()) return {};
+				best = &_moveDrives[0];
+				for (const auto& drive : _moveDrives) {
+					if (DriveOutranks(drive, *best)) best = &drive;
 				}
-			}
-			for (auto& d : _moveDrives) {
-				d.superseded = (d.handle != best->handle);
+				for (auto& drive : _moveDrives) {
+					drive.superseded = (drive.handle != best->handle);
+				}
 			}
 			ActiveMovementDriveSnapshot out{};
 			out.active = true;
@@ -393,21 +387,8 @@ namespace OSF::Locomotion::API
 			std::uint32_t a_ttlMs,
 			std::uint64_t a_nowNs) noexcept
 		{
-			const std::uint32_t clampedMs = std::clamp(a_ttlMs, kMinHandoffBlendTtlMs, kMaxHandoffBlendTtlMs);
-			std::scoped_lock lock{ _mutex };
-			// Each request replaces both sides. A default must never renew an old hint.
-			_hasEntryBlendHint = false;
-			_hasExitBlendHint = false;
-			_handoffExpiresAtNs = a_nowNs + static_cast<std::uint64_t>(clampedMs) * 1'000'000ull;
-			if (std::isfinite(a_entryBlendSec) && a_entryBlendSec >= 0.0f) {
-				_hasEntryBlendHint = true;
-				_entryBlendHintSec = std::clamp(a_entryBlendSec, 0.0f, 0.50f);
-			}
-			if (std::isfinite(a_exitBlendSec) && a_exitBlendSec >= 0.0f) {
-				_hasExitBlendHint = true;
-				_exitBlendHintSec = std::clamp(a_exitBlendSec, 0.0f, 0.60f);
-			}
-			_hasHandoffHint.store(_hasEntryBlendHint || _hasExitBlendHint, std::memory_order_release);
+			ActionLock lock{ *this, a_nowNs };
+			if (!_action.handle) SetBlendLocked(a_entryBlendSec, a_exitBlendSec, a_ttlMs, a_nowNs);
 		}
 
 		bool ConsumeEntryBlendSec(std::uint64_t a_nowNs, float& a_outSec) noexcept
@@ -415,8 +396,7 @@ namespace OSF::Locomotion::API
 			if (!_hasHandoffHint.load(std::memory_order_acquire)) {
 				return false;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			if (!_hasEntryBlendHint) {
 				return false;
 			}
@@ -431,8 +411,7 @@ namespace OSF::Locomotion::API
 			if (!_hasHandoffHint.load(std::memory_order_acquire)) {
 				return false;
 			}
-			std::scoped_lock lock{ _mutex };
-			PurgeExpiredLocked(a_nowNs);
+			ActionLock lock{ *this, a_nowNs };
 			if (!_hasExitBlendHint) {
 				return false;
 			}
@@ -664,13 +643,103 @@ namespace OSF::Locomotion::API
 			return count;
 		}
 
+		// The action token covers both pose and drive. No intermediate lease or
+		// movement handle is visible to legacy release/update calls.
+		OSFActionOwnerHandle RegisterActionOwner(const char* tag, OSFActionInterruptedCallbackV1 callback,
+			void* userData)
+		{
+			if (!callback) return 0;
+			std::scoped_lock lock{ _mutex };
+			if (_actionOwners.size() >= kMaxPoseLayers) return 0;
+			const auto handle = NextHandleLocked();
+			_actionOwners.push_back({ handle, callback, userData, SanitizeTag(tag) });
+			return handle;
+		}
+
+		bool UnregisterActionOwner(OSFActionOwnerHandle owner) noexcept
+		{
+			return Retire(_actionOwners, owner, &CharacterBusCore::CheckOwnerLocked);
+		}
+
+		OSFActionHandle AcquireAction(OSFActionOwnerHandle owner, const OSFActionRequestV1* request,
+			const OSFMovementDriveV1* drive, std::uint64_t now) noexcept
+		{
+			constexpr std::uint32_t allowed = kOSFLease_YieldFullBodyPose |
+				kOSFLease_SuppressVanillaFootsteps | kOSFLease_TakeOverVanillaMantle;
+			if (!owner || !request || request->structSize < sizeof(*request) ||
+			    !ValidActionPriority(request->priority) || (request->leaseFlags & ~allowed) ||
+			    !ValidActionUpdate(request->ttlMs, drive)) return 0;
+
+			ActionLock lock{ *this, now };
+			const auto it = FindListener(_actionOwners, owner);
+			if (it == _actionOwners.end() || !it->callback || _actionsBlocked.load(std::memory_order_relaxed)) return 0;
+			if (_action.handle) {
+				if (_action.owner == owner || request->priority <= _action.priority) return 0;
+				InterruptLocked(lock, kOSFActionInterrupt_Preempted, request->priority);
+			} else if ((_cachedLeaseMask & kConflictingLeases) || !_moveDrives.empty()) {
+				// A legacy client has no interruption contract. Never steal its controls.
+				return 0;
+			}
+			_action.handle = NextHandleLocked();
+			_action.owner = owner;
+			_action.priority = request->priority;
+			_action.leaseFlags = kOSFLease_YieldFullBodyPose | request->leaseFlags;
+			_action.exitBlendSec = request->exitBlendSec;
+			_pendingExitVelHas = false;
+			_hasPendingExitVel.store(false, std::memory_order_release);
+			SetBlendLocked(request->entryBlendSec, -1.0f, request->ttlMs, now);
+			RefreshActionLocked(request->ttlMs, drive, now);
+			RecomputeMaskLocked();
+			return _action.handle;
+		}
+
+		bool UpdateAction(OSFActionHandle action, std::uint32_t ttlMs, const OSFMovementDriveV1* drive,
+			std::uint64_t now) noexcept
+		{
+			if (!action || !ValidActionUpdate(ttlMs, drive)) return false;
+			ActionLock lock{ *this, now };
+			if (_action.handle != action) return false;
+			RefreshActionLocked(ttlMs, drive, now);
+			return true;
+		}
+
+		bool ReleaseAction(OSFActionHandle action, bool completed, std::uint64_t now) noexcept
+		{
+			if (!action) return false;
+			ActionLock lock{ *this, now };
+			if (_action.handle != action) return false;
+			const float exitBlend = _action.exitBlendSec;
+			if (completed) QueueExitVelocityLocked(_action.drive, now);
+			ClearActionLocked();
+			if (completed) SetBlendLocked(-1.0f, exitBlend, 150u, now);
+			return true;
+		}
+
+		[[nodiscard]] std::uint32_t GetActionPriority(OSFActionHandle action, std::uint64_t now) noexcept
+		{
+			if (!_hasLeases.load(std::memory_order_acquire)) return 0;
+			ActionLock lock{ *this, now };
+			return !action || action == _action.handle ? _action.priority : 0u;
+		}
+
+		// Blocking scenes and world changes outrank every external action.
+		void SetActionsBlocked(bool blocked) noexcept
+		{
+			if (_actionsBlocked.load(std::memory_order_acquire) == blocked) return;
+			ActionLock lock{ *this };
+			_actionsBlocked.store(blocked, std::memory_order_release);
+			if (blocked) InterruptLocked(lock, kOSFActionInterrupt_Scene);
+		}
+
 		// --- 8. Lifecycle & Reset -------------------------------------------
 		// Clears transient (non-persistent) leases, active movement drives, teleport carry,
 		// pending exit velocity, pose handoff hints, and stale blackboard on SaveLoad / LoadGame
 		// while preserving persistent leases, pose layers, and graph event listeners.
 		void OnWorldReset() noexcept
 		{
-			std::scoped_lock lock{ _mutex };
+			ActionLock lock{ *this };
+			_actionsBlocked.store(true, std::memory_order_release);
+			InterruptLocked(lock, kOSFActionInterrupt_WorldReset);
 			_leases.erase(
 				std::remove_if(_leases.begin(), _leases.end(),
 					[](const LeaseEntry& e) {
@@ -710,7 +779,7 @@ namespace OSF::Locomotion::API
 		std::condition_variable _drained;
 
 		template <class Entry>
-		static auto FindListener(std::vector<Entry>& entries, std::uint64_t handle)
+		static typename std::vector<Entry>::iterator FindListener(std::vector<Entry>& entries, std::uint64_t handle)
 		{
 			return std::find_if(entries.begin(), entries.end(),
 				[handle](const Entry& entry) { return entry.handle == handle; });
@@ -794,6 +863,136 @@ namespace OSF::Locomotion::API
 			bool                   superseded = false;
 			std::string            ownerTag;
 		};
+
+		static constexpr std::uint32_t kConflictingLeases = OSF_ACTION_CONFLICTING_LEASES;
+
+		struct ActionOwner
+		{
+			OSFActionOwnerHandle handle;
+			OSFActionInterruptedCallbackV1 callback;
+			void* userData;
+			std::string ownerTag;
+			std::size_t inFlight = 0;
+		};
+
+		struct Action
+		{
+			OSFActionHandle handle = 0;
+			OSFActionOwnerHandle owner = 0;
+			std::uint32_t priority = 0;
+			std::uint32_t leaseFlags = 0;
+			std::uint64_t expiresAtNs = 0;
+			float exitBlendSec = -1.0f;
+			MovementDriveEntry drive;
+		};
+
+		// Each transaction can retire at most one incumbent. Publish its replacement
+		// first, then recheck registration and deliver outside the lock, even when
+		// expiry was discovered on a legacy query or an early return.
+		struct ActionLock
+		{
+			CharacterBusCore& bus;
+			std::unique_lock<std::mutex> lock;
+			OSFActionOwnerHandle owner = 0;
+			OSFActionInterruptedV1 event{};
+
+			explicit ActionLock(CharacterBusCore& core) : bus(core), lock(core._mutex) {}
+			ActionLock(CharacterBusCore& core, std::uint64_t now) : ActionLock(core)
+			{
+				bus.PurgeExpiredLocked(now, *this);
+			}
+			~ActionLock()
+			{
+				if (!owner) return;
+				lock.unlock();
+				try {
+					bus.Deliver(bus._actionOwners, owner, &event);
+				} catch (...) {
+					// A foreign callback cannot unwind through the bus or undo retirement.
+				}
+			}
+		};
+
+		static bool ValidActionPriority(std::uint32_t priority) noexcept
+		{
+			switch (priority) {
+			case kOSFActionPriority_Ambient:
+			case kOSFActionPriority_Traversal:
+			case kOSFActionPriority_Evasion:
+			case kOSFActionPriority_Reaction:
+			case kOSFActionPriority_Scripted:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		static bool ValidActionUpdate(std::uint32_t ttlMs, const OSFMovementDriveV1* drive) noexcept
+		{
+			if (ttlMs < kMinMoveDriveTtlMs || ttlMs > kMaxMoveDriveTtlMs) return false;
+			if (!drive) return true;
+			constexpr auto known = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ |
+				kOSFMoveDrive_TargetHeading | kOSFMoveDrive_YawRate | kOSFMoveDrive_SeedExitVelocity;
+			return drive->structSize >= sizeof(*drive) && !(drive->flags & ~known) && ValidateMovementDriveInput(drive);
+		}
+
+		void RefreshActionLocked(std::uint32_t ttlMs, const OSFMovementDriveV1* drive, std::uint64_t now) noexcept
+		{
+			_action.expiresAtNs = ComputeExpiryNs(now, ttlMs);
+			if (drive) {
+				ApplyDriveFields(_action.drive, *drive, now, 0);
+				_action.drive.priority = static_cast<std::int32_t>(_action.priority);
+				_action.drive.expiresAtNs = _action.expiresAtNs;
+			} else {
+				_action.drive = {};
+			}
+			_hasMovementDrives.store(drive != nullptr, std::memory_order_release);
+		}
+
+		void ClearActionLocked() noexcept
+		{
+			_action = {};
+			_hasMovementDrives.store(false, std::memory_order_release);
+			_hasEntryBlendHint = _hasExitBlendHint = false;
+			_handoffExpiresAtNs = 0;
+			_hasHandoffHint.store(false, std::memory_order_release);
+			RecomputeMaskLocked();
+		}
+
+		void InterruptLocked(ActionLock& pending, std::uint32_t reason, std::uint32_t replacement = 0) noexcept
+		{
+			if (!_action.handle) return;
+			pending.owner = _action.owner;
+			pending.event = { sizeof(pending.event), reason, _action.handle, _action.priority, replacement };
+			// During replacement keep fast-path readers behind the mutex until
+			// the new combined mask and drive have both been published.
+			if (!replacement) ClearActionLocked();
+		}
+
+		void CheckOwnerLocked() noexcept
+		{
+			if (!_action.handle) return;
+			const auto it = FindListener(_actionOwners, _action.owner);
+			if (it == _actionOwners.end() || !it->callback) ClearActionLocked();
+		}
+
+		void SetBlendLocked(float a_entryBlendSec, float a_exitBlendSec, std::uint32_t a_ttlMs, std::uint64_t a_nowNs) noexcept
+		{
+			const std::uint32_t clampedMs = std::clamp(a_ttlMs, kMinHandoffBlendTtlMs, kMaxHandoffBlendTtlMs);
+			// Each request replaces both sides. A default must never renew an old hint.
+			_hasEntryBlendHint = false;
+			_hasExitBlendHint = false;
+			_handoffExpiresAtNs = a_nowNs + static_cast<std::uint64_t>(clampedMs) * 1'000'000ull;
+			if (std::isfinite(a_entryBlendSec) && a_entryBlendSec >= 0.0f) {
+				_hasEntryBlendHint = true;
+				_entryBlendHintSec = std::clamp(a_entryBlendSec, 0.0f, 0.50f);
+			}
+			if (std::isfinite(a_exitBlendSec) && a_exitBlendSec >= 0.0f) {
+				_hasExitBlendHint = true;
+				_exitBlendHintSec = std::clamp(a_exitBlendSec, 0.0f, 0.60f);
+			}
+			_hasHandoffHint.store(_hasEntryBlendHint || _hasExitBlendHint, std::memory_order_release);
+		}
 
 		void QueueExitVelocityLocked(const MovementDriveEntry& a_drive, std::uint64_t a_endNs) noexcept
 		{
@@ -895,8 +1094,11 @@ namespace OSF::Locomotion::API
 			return _nextHandle++;
 		}
 
-		void PurgeExpiredLocked(std::uint64_t a_nowNs) noexcept
+		void PurgeExpiredLocked(std::uint64_t a_nowNs, ActionLock& a_lock) noexcept
 		{
+			if (_action.handle && a_nowNs >= _action.expiresAtNs) {
+				InterruptLocked(a_lock, kOSFActionInterrupt_Expired);
+			}
 			if (!_leases.empty()) {
 				const std::size_t before = _leases.size();
 				_leases.erase(
@@ -952,12 +1154,12 @@ namespace OSF::Locomotion::API
 
 		void RecomputeMaskLocked() noexcept
 		{
-			std::uint32_t mask = 0u;
+			std::uint32_t mask = _action.leaseFlags;
 			for (const auto& lease : _leases) {
 				mask |= lease.flags;
 			}
 			_cachedLeaseMask = mask;
-			_hasLeases.store(!_leases.empty(), std::memory_order_release);
+			_hasLeases.store(_action.handle || !_leases.empty(), std::memory_order_release);
 		}
 
 		void RecomputePoseStageMaskLocked() noexcept
@@ -979,6 +1181,9 @@ namespace OSF::Locomotion::API
 		}
 
 		mutable std::mutex                        _mutex;
+		std::vector<ActionOwner>                  _actionOwners;
+		Action                                    _action;
+		std::atomic_bool                          _actionsBlocked{ false };
 		std::vector<LeaseEntry>                   _leases;
 		std::vector<RegisteredPoseLayer>          _poseLayers;
 		std::vector<MovementDriveEntry>           _moveDrives;

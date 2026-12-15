@@ -41,6 +41,196 @@ namespace
 		return a_ms * 1'000'000ull;
 	}
 
+	static_assert(OSF_LOCOMOTION_API_VERSION_1_1 == 0x10001u);
+	static_assert(OSF_LOCOMOTION_API_VERSION_1_2 == 0x10002u);
+	static_assert(offsetof(OSFLocomotionAPIv1, RegisterActionOwner) ==
+		offsetof(OSFLocomotionAPIv1, SweepWorldSpheres) + sizeof(OSFLocomotionAPIv1::SweepWorldSpheres));
+
+	void TestExclusiveActions()
+	{
+		API::CharacterBusCore bus;
+		const auto now = MsToNs(100);
+		using Interrupt = std::function<void(const OSFActionInterruptedV1&)>;
+		const auto add = [&](Interrupt& cb) {
+			return bus.RegisterActionOwner("test", [](const OSFActionInterruptedV1* e, void* ctx) {
+				(*static_cast<Interrupt*>(ctx))(*e);
+			}, &cb);
+		};
+		std::vector<OSFActionInterruptedV1> events;
+		Interrupt listener = [&](const auto& e) {
+			// Re-enter from notification. Replacement and removal must already be visible.
+			EXPECT(e.structSize == sizeof(e));
+			EXPECT(!bus.GetActionPriority(e.action, now));
+			EXPECT(bus.GetActionPriority(0, now) == e.replacementPriority);
+			EXPECT(!bus.ReleaseAction(e.action, true, now));
+			events.push_back(e);
+		};
+		EXPECT(!bus.RegisterActionOwner("bad", nullptr, nullptr));
+		auto parkour = add(listener), dodge = add(listener);
+		OSFActionRequestV1 request{ sizeof(request), kOSFActionPriority_Traversal, 150,
+			kOSFLease_SuppressVanillaFootsteps, 0.1f, 0.2f };
+		OSFMovementDriveV1 drive{};
+		drive.structSize = sizeof(drive);
+		drive.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_SeedExitVelocity;
+		drive.velWorld[0] = 4;
+		drive.priority = 999;
+		drive.ttlMs = 16;
+
+		// Fail closed on conflicts in either direction, including attempts to
+		// turn a harmless lease into a conflicting one via RefreshLease.
+		const auto guard = bus.AcquireLease("mantle", kOSFLease_TakeOverVanillaMantle, 0, 0, now);
+		const auto head = bus.AcquireLease("head", kOSFLease_YieldHeadNeck, 0, 0, now);
+		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now));
+		EXPECT(bus.ReleaseLease(head));
+		const auto legacy = bus.SubmitMovementDrive("legacy", &drive, now);
+		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now));
+		EXPECT(bus.ReleaseMovementDrive(legacy, now));
+		const auto first = bus.AcquireAction(parkour, &request, &drive, now);
+		EXPECT(first && !bus.ConsumePendingExitVelocity(now).hasVelocity);
+		EXPECT(!bus.AcquireLease("other", kOSFLease_YieldFullBodyPose, 0, 0, now));
+		EXPECT(!bus.RefreshLease(guard, kOSFLease_YieldMovement, 10, now));
+		EXPECT(!bus.SubmitMovementDrive("other", &drive, now));
+		EXPECT(!bus.ReleaseMovementDrive(first, now) && !bus.ReleaseLease(first));
+		EXPECT(bus.ActiveLeaseMask(now) == (kOSFLease_YieldFullBodyPose | kOSFLease_SuppressVanillaFootsteps |
+			kOSFLease_TakeOverVanillaMantle));
+		EXPECT(bus.QueryActiveMovementDrive(now + MsToNs(20)).priority == kOSFActionPriority_Traversal);
+		float blend{};
+		bus.SetPoseHandoffBlend(0, 0, 100, now);
+		EXPECT(bus.ConsumeEntryBlendSec(now, blend) && blend == 0.1f);
+		for (auto priority : { 0u, 999u, 50u, 100u }) {
+			auto denied = request;
+			denied.priority = priority;
+			EXPECT(!bus.AcquireAction(dodge, &denied, nullptr, now));
+		}
+		auto higher = request;
+		higher.priority = kOSFActionPriority_Evasion;
+		higher.leaseFlags = 0;
+		EXPECT(!bus.AcquireAction(parkour, &higher, nullptr, now));
+		auto invalid = higher;
+		invalid.structSize--;
+		EXPECT(!bus.AcquireAction(dodge, &invalid, nullptr, now));
+		invalid = higher;
+		invalid.ttlMs = 0;
+		EXPECT(!bus.AcquireAction(dodge, &invalid, nullptr, now));
+		invalid = higher;
+		invalid.leaseFlags = kOSFLease_YieldMovement;
+		EXPECT(!bus.AcquireAction(dodge, &invalid, nullptr, now));
+		OSFMovementDriveV1 bad{};
+		EXPECT(!bus.AcquireAction(dodge, &higher, &bad, now));
+		EXPECT(!bus.UpdateAction(first, 150, &bad, now));
+		EXPECT(events.empty() && bus.GetActionPriority(first, now) == request.priority);
+		const auto second = bus.AcquireAction(dodge, &higher, nullptr, now);
+		EXPECT(second && events.size() == 1 && events.back().action == first);
+		EXPECT(events.back().reason == kOSFActionInterrupt_Preempted && events.back().priority == request.priority);
+		EXPECT(events.back().replacementPriority == higher.priority);
+		EXPECT(!bus.QueryActiveMovementDrive(now).active && !bus.ConsumePendingExitVelocity(now).hasVelocity);
+		EXPECT(!bus.UpdateAction(first, 150, &drive, now));
+		EXPECT(!(bus.ActiveLeaseMask(now) & kOSFLease_SuppressVanillaFootsteps));
+		EXPECT(bus.UpdateAction(second, 150, &drive, now));
+		EXPECT(bus.UpdateAction(second, 1000, nullptr, now + MsToNs(100)));
+		EXPECT(!bus.QueryActiveMovementDrive(now + MsToNs(500)).active);
+		EXPECT(bus.GetActionPriority(second, now + MsToNs(1099)) == higher.priority);
+		EXPECT(bus.ActiveLeaseMask(now + MsToNs(1100)) == kOSFLease_TakeOverVanillaMantle);
+		EXPECT(events.size() == 2 && events.back().reason == kOSFActionInterrupt_Expired);
+		EXPECT(!bus.ReleaseAction(second, true, now + MsToNs(1101)) && events.size() == 2);
+		EXPECT(!bus.ConsumeExitBlendSec(now, blend));
+
+		for (bool completed : { false, true }) {
+			const auto action = bus.AcquireAction(parkour, &request, &drive, now);
+			EXPECT(bus.ReleaseAction(action, completed, now));
+			EXPECT(!bus.ReleaseAction(action, true, now));
+			const auto exit = bus.ConsumePendingExitVelocity(now);
+			EXPECT(exit.hasVelocity == completed && (!completed || exit.velX == 4));
+			EXPECT(!bus.ConsumePendingExitVelocity(now).hasVelocity);
+			EXPECT(bus.ConsumeExitBlendSec(now, blend) == completed && (!completed || blend == 0.2f));
+			EXPECT(events.size() == 2);
+		}
+		for (bool reset : { false, true }) {
+			const auto action = bus.AcquireAction(parkour, &request, &drive, now);
+			if (reset) bus.OnWorldReset();
+			else bus.SetActionsBlocked(true);
+			EXPECT(events.back().action == action && events.back().reason ==
+				(reset ? kOSFActionInterrupt_WorldReset : kOSFActionInterrupt_Scene));
+			EXPECT(!bus.QueryActiveMovementDrive(now).active && !bus.ConsumePendingExitVelocity(now).hasVelocity);
+			EXPECT(!bus.AcquireAction(dodge, &higher, nullptr, now));
+			bus.SetActionsBlocked(false);
+		}
+		EXPECT(bus.AcquireAction(parkour, &request, &drive, now));
+		EXPECT(bus.UnregisterActionOwner(parkour));
+		EXPECT(!bus.ActiveLeaseMask(now) && !bus.QueryActiveMovementDrive(now).active);
+		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now) && events.size() == 4);
+	}
+
+	void TestActionCallbackLifetime()
+	{
+		using namespace std::chrono_literals;
+		API::CharacterBusCore bus;
+		const OSFActionRequestV1 req{ sizeof(req), kOSFActionPriority_Traversal, 100, 0, -1, -1 };
+		struct Context {
+			API::CharacterBusCore& bus;
+			OSFActionOwnerHandle owner{};
+			std::latch entered{ 1 }, finish{ 1 };
+		} ctx{ bus };
+		ctx.owner = bus.RegisterActionOwner("test", [](const OSFActionInterruptedV1*, void* data) {
+			auto& c = *static_cast<Context*>(data);
+			c.bus.UnregisterActionOwner(c.owner);
+			c.entered.count_down();
+			c.finish.wait();
+			throw 42;
+		}, &ctx);
+		EXPECT(bus.AcquireAction(ctx.owner, &req, nullptr, 1));
+		auto dispatch = std::async(std::launch::async, [&] { bus.OnWorldReset(); });
+		ctx.entered.wait();
+		auto drain = std::async(std::launch::async, [&] { bus.UnregisterActionOwner(ctx.owner); });
+		EXPECT(drain.wait_for(20ms) == std::future_status::timeout);
+		ctx.finish.count_down();
+		dispatch.get();
+		drain.get();
+		EXPECT(!bus.GetActionPriority(0, 2));
+	}
+
+	void TestConcurrentActions()
+	{
+		API::CharacterBusCore bus;
+		constexpr auto now = MsToNs(100);
+		std::atomic_uint losses{};
+		auto interrupted = [](const OSFActionInterruptedV1*, void* data) { ++*static_cast<std::atomic_uint*>(data); };
+		const auto a = bus.RegisterActionOwner("a", interrupted, &losses);
+		const auto b = bus.RegisterActionOwner("b", interrupted, &losses);
+		const auto c = bus.RegisterActionOwner("c", interrupted, &losses);
+		OSFActionRequestV1 req{ sizeof(req), kOSFActionPriority_Traversal, 100, 0, -1, -1 };
+		std::latch ready{ 2 };
+		const auto compete = [&](OSFActionOwnerHandle owner, float speed) {
+			OSFMovementDriveV1 drive{};
+			drive.structSize = sizeof(drive);
+			drive.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_SeedExitVelocity;
+			drive.velWorld[0] = speed;
+			ready.arrive_and_wait();
+			return bus.AcquireAction(owner, &req, &drive, now);
+		};
+		auto worker = std::async(std::launch::async, compete, a, 1.0f);
+		const auto second = compete(b, 2.0f);
+		const auto first = worker.get();
+		EXPECT((first != 0) != (second != 0));
+		EXPECT(bus.QueryActiveMovementDrive(now).velWorld[0] == (first ? 1.0f : 2.0f));
+		EXPECT(losses == 0);
+		OSFMovementDriveV1 forced{};
+		forced.structSize = sizeof(forced);
+		forced.flags = kOSFMoveDrive_OverrideZ;
+		forced.velWorld[2] = 3.0f;
+		req.priority = kOSFActionPriority_Reaction;
+		const auto reaction = bus.AcquireAction(c, &req, &forced, now);
+		EXPECT(reaction && losses == 1);
+		EXPECT(!bus.ReleaseAction(first ? first : second, true, now));
+		const auto current = bus.QueryActiveMovementDrive(now);
+		EXPECT(current.flags == forced.flags && current.velWorld[2] == 3 && current.velWorld[0] == 0);
+		req.priority = kOSFActionPriority_Scripted;
+		const auto scripted = bus.AcquireAction(a, &req, nullptr, now);
+		EXPECT(scripted && losses == 2 && !bus.QueryActiveMovementDrive(now).active);
+		EXPECT(bus.ReleaseAction(scripted, true, now));
+		EXPECT(!bus.ConsumePendingExitVelocity(now).hasVelocity);
+	}
+
 	void TestLeaseLifecycleAndWorldReset()
 	{
 		API::CharacterBusCore bus;
@@ -908,6 +1098,9 @@ namespace
 int main()
 {
 	TestLeaseLifecycleAndWorldReset();
+	TestExclusiveActions();
+	TestActionCallbackLifetime();
+	TestConcurrentActions();
 	TestBlinkTeleportCarryAndSmoothMover();
 	TestParkourMovementDrivesAndExitVelocity();
 	TestPoseHandoffBlendHints();

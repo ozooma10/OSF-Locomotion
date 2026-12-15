@@ -1,6 +1,6 @@
 #pragma once
 
-// OSF Locomotion Character Bus v1.1 for Starfield 1.16.244.0.
+// OSF Locomotion Character Bus v1.2 for Starfield 1.16.244.0.
 // Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
 // Check the returned major version and structSize before using optional members.
 // See docs/LOCOMOTION_BUS_SPEC.md for a working example.
@@ -17,14 +17,17 @@ extern "C" {
 
 // Semantic version encoded as (major << 16) | minor.
 #define OSF_LOCOMOTION_API_MAJOR       1u
-#define OSF_LOCOMOTION_API_MINOR       1u
+#define OSF_LOCOMOTION_API_MINOR       2u
 #define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | 0u)
-#define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | OSF_LOCOMOTION_API_MINOR)
+#define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | 1u)
+#define OSF_LOCOMOTION_API_VERSION_1_2 ((OSF_LOCOMOTION_API_MAJOR << 16) | 2u)
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
 typedef uint64_t OSFMovementDriveHandle;
 typedef uint64_t OSFGraphEventHandle;
+typedef uint64_t OSFActionOwnerHandle;
+typedef uint64_t OSFActionHandle;
 
 #define OSF_LOCOMOTION_INVALID_HANDLE  0ull
 
@@ -388,12 +391,61 @@ enum OSFFootstepSoundKind : uint32_t
 };
 
 // ----------------------------------------------------------------------------
-// Exported C Function Table (v1.1)
+// Exclusive player actions (v1.2)
+// ----------------------------------------------------------------------------
+// Legacy claims with any of these flags or an independent movement drive
+// conflict with exclusive actions. Existing legacy claims keep their controls.
+#define OSF_ACTION_CONFLICTING_LEASES (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose | \
+	kOSFLease_YieldAirbornePose | kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck)
+
+// Only these priorities are accepted. Higher wins, ties keep the incumbent.
+// Pose layer ordering and legacy movement drive priorities are independent.
+enum OSFActionPriority : uint32_t
+{
+	kOSFActionPriority_Ambient   = 50u,   // Idle gestures
+	kOSFActionPriority_Traversal = 100u,  // Vaults, climbs, slides
+	kOSFActionPriority_Evasion   = 200u,  // Deliberate dodge
+	kOSFActionPriority_Reaction  = 300u,  // Forced stagger or knockdown
+	kOSFActionPriority_Scripted  = 400u,  // Scripted full-body sequence
+};
+
+enum OSFActionInterruptReason : uint32_t
+{
+	kOSFActionInterrupt_Preempted = 1u,
+	kOSFActionInterrupt_Expired   = 2u,
+	kOSFActionInterrupt_WorldReset = 3u,
+	kOSFActionInterrupt_Scene     = 4u,
+};
+
+typedef struct OSFActionInterruptedV1
+{
+	uint32_t        structSize;
+	uint32_t        reason;              // OSFActionInterruptReason
+	OSFActionHandle action;              // Retired token, never the replacement
+	uint32_t        priority;
+	uint32_t        replacementPriority; // Zero unless preempted
+} OSFActionInterruptedV1;
+
+typedef void(__cdecl* OSFActionInterruptedCallbackV1)(const OSFActionInterruptedV1*, void*);
+
+typedef struct OSFActionRequestV1
+{
+	uint32_t structSize;
+	uint32_t priority;       // OSFActionPriority
+	uint32_t ttlMs;          // Required heartbeat, 16..2000 ms
+	uint32_t leaseFlags;     // Optional SuppressVanillaFootsteps and/or TakeOverVanillaMantle.
+	                         // YieldFullBodyPose is always set by the host.
+	float    entryBlendSec;  // Negative selects default. Zero cuts immediately.
+	float    exitBlendSec;   // Applied only on successful completion.
+} OSFActionRequestV1;
+
+// ----------------------------------------------------------------------------
+// Exported C Function Table (v1.2)
 // ----------------------------------------------------------------------------
 typedef struct OSFLocomotionAPIv1
 {
 	uint32_t structSize;   // sizeof(OSFLocomotionAPIv1)
-	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_1
+	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_2
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
@@ -550,6 +602,26 @@ typedef struct OSFLocomotionAPIv1
 		const OSFWorldSphereSweepRequestV1* a_requests,
 		OSFWorldSphereSweepHitV1*           a_outHits,
 		uint32_t                            a_count);
+
+	// --- 9. Exclusive full-body actions (v1.2) -------------------------------
+	// Register once. Interruptions can arrive on any calling thread, including
+	// during a bus call. Record the token without blocking or touching the rig.
+	OSFActionOwnerHandle(__cdecl* RegisterActionOwner)(
+		const char* a_ownerTag, OSFActionInterruptedCallbackV1 a_callback, void* a_userData);
+	// Cancels an owned action. Same drain rules as UnregisterPoseLayer.
+	void(__cdecl* UnregisterActionOwner)(OSFActionOwnerHandle a_owner);
+
+	// Reserve pose and movement atomically. A drive is optional. Its priority and
+	// TTL come from the action. Zero indicates refusal. Do not write on refusal.
+	OSFActionHandle(__cdecl* AcquireAction)(
+		OSFActionOwnerHandle a_owner, const OSFActionRequestV1* a_request, const OSFMovementDriveV1* a_drive);
+	// Replace the drive, or clear it with null (e.g. pause). Never revives a lost token.
+	uint8_t(__cdecl* UpdateAction)(
+		OSFActionHandle a_action, uint32_t a_ttlMs, const OSFMovementDriveV1* a_drive);
+	// Only normal completion (1) may seed exit velocity. Use 0 for cancellation.
+	uint8_t(__cdecl* ReleaseAction)(OSFActionHandle a_action, uint8_t a_completed);
+	// Zero handle queries the current priority. A stale token or no action returns 0.
+	uint32_t(__cdecl* GetActionPriority)(OSFActionHandle a_action);
 } OSFLocomotionAPIv1;
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);

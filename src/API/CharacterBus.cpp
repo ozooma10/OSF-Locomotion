@@ -409,9 +409,45 @@ namespace OSF::Locomotion::API
 			return hitCount;
 		}
 
+		OSFActionOwnerHandle __cdecl ApiRegisterActionOwner(const char* tag,
+			OSFActionInterruptedCallbackV1 callback, void* data) noexcept
+		{
+			try {
+				return CharacterBus::GetSingleton().Core().RegisterActionOwner(tag, callback, data);
+			} catch (...) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+		}
+
+		void __cdecl ApiUnregisterActionOwner(OSFActionOwnerHandle owner) noexcept
+		{
+			CharacterBus::GetSingleton().Core().UnregisterActionOwner(owner);
+		}
+
+		OSFActionHandle __cdecl ApiAcquireAction(OSFActionOwnerHandle owner, const OSFActionRequestV1* request,
+			const OSFMovementDriveV1* drive) noexcept
+		{
+			return CharacterBus::GetSingleton().Core().AcquireAction(owner, request, drive, CharacterBus::NowSteadyNs());
+		}
+
+		uint8_t __cdecl ApiUpdateAction(OSFActionHandle action, uint32_t ttlMs, const OSFMovementDriveV1* drive) noexcept
+		{
+			return CharacterBus::GetSingleton().Core().UpdateAction(action, ttlMs, drive, CharacterBus::NowSteadyNs());
+		}
+
+		uint8_t __cdecl ApiReleaseAction(OSFActionHandle action, uint8_t completed) noexcept
+		{
+			return CharacterBus::GetSingleton().Core().ReleaseAction(action, completed == 1u, CharacterBus::NowSteadyNs());
+		}
+
+		uint32_t __cdecl ApiGetActionPriority(OSFActionHandle action) noexcept
+		{
+			return CharacterBus::GetSingleton().Core().GetActionPriority(action, CharacterBus::NowSteadyNs());
+		}
+
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
-			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_1,
+			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_2,
 			.GetPlayerBlackboard = &ApiGetPlayerBlackboard,
 			.AcquireLease = &ApiAcquireLease,
 			.RefreshLease = &ApiRefreshLease,
@@ -434,6 +470,12 @@ namespace OSF::Locomotion::API
 			.EmitFootstep = &ApiEmitFootstep,
 			.NotifyPlayerAnimGraph = &ApiNotifyPlayerAnimGraph,
 			.SweepWorldSpheres = &ApiSweepWorldSpheres,
+			.RegisterActionOwner = &ApiRegisterActionOwner,
+			.UnregisterActionOwner = &ApiUnregisterActionOwner,
+			.AcquireAction = &ApiAcquireAction,
+			.UpdateAction = &ApiUpdateAction,
+			.ReleaseAction = &ApiReleaseAction,
+			.GetActionPriority = &ApiGetActionPriority,
 		};
 	}
 

@@ -1,10 +1,10 @@
-# Character Bus v1.1
+# Character Bus v1.2
 
 Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, drive movement or edit the third-person pose. For the final local pose or composed world transforms, use [player compose callbacks](COMPOSE_API.md).
 
 ## Read player state
 
-Add `include` to your include path. Resolve the API after SFSE startup and cache the returned table. This example requires v1.1 so it can use wall contact data and sphere sweeps.
+Add `include` to your include path. Resolve the API after SFSE startup and cache the returned table. The example checks for exclusive actions. The v1.0 and v1.1 table prefixes are unchanged. Sphere sweeps require v1.1 and a non-null `SweepWorldSpheres`.
 
 ```cpp
 #include <Windows.h>
@@ -19,12 +19,14 @@ const OSFLocomotionAPIv1* FindLocomotion()
         GetProcAddress(mod, "OSF_RequestLocomotionAPI"));
     if (!request) return nullptr;
 
-    auto api = request(OSF_LOCOMOTION_API_VERSION_1_1);
+    auto api = request(OSF_LOCOMOTION_API_VERSION_1_2);
     if (!api || (api->apiVersion >> 16) != OSF_LOCOMOTION_API_MAJOR ||
-        api->apiVersion < OSF_LOCOMOTION_API_VERSION_1_1 ||
-        api->structSize < offsetof(OSFLocomotionAPIv1, SweepWorldSpheres)
-                          + sizeof(api->SweepWorldSpheres) ||
-        !api->SweepWorldSpheres) return nullptr;
+        api->apiVersion < OSF_LOCOMOTION_API_VERSION_1_2 ||
+        api->structSize < offsetof(OSFLocomotionAPIv1, GetActionPriority)
+                          + sizeof(api->GetActionPriority) ||
+        !api->GetPlayerBlackboard || !api->RegisterActionOwner || !api->UnregisterActionOwner ||
+        !api->AcquireAction || !api->UpdateAction || !api->ReleaseAction ||
+        !api->GetActionPriority) return nullptr;
     return api;
 }
 
@@ -42,16 +44,57 @@ The export checks only the major version. Check the returned version and table s
 - `inputMoveX` and `inputMoveY` are camera-relative, from −1 to 1. Positive values mean right and forward. Check `inputFlags` for actions.
 - Use `havokWallContact` and `havokWallNormal` for current contact. To check ahead, batch up to 32 requests with `CastWorldRays` or `SweepWorldSpheres`. Both ignore the player. Check each hit separately.
 
-## Take control during an action
+## Exclusive full-body actions
 
-A **lease** asks Locomotion to yield specific controls. For example, call the following helper on each update while playing a full-body action. Keep a zero-initialized handle per action and write the pose only if the call succeeds.
+Use one action token for the player's full-body pose, optional movement drive and blend settings. Other plugins can still observe the player and run pose callbacks. Every writer must respect ownership. The bus cannot prevent a plugin from directly writing to a rig.
+
+| Priority constant after `kOSFActionPriority_` | Value | Example |
+| --- | ---: | --- |
+| Ambient | 50 | Idle gesture |
+| Traversal | 100 | Parkour vault or climb |
+| Evasion | 200 | Player dodge |
+| Reaction | 300 | Forced stagger |
+| Scripted | 400 | Scripted full-body sequence |
+
+Only these five values are valid. A different owner with higher priority replaces the current action. Equal priority keeps the incumbent. One owner cannot start a second action before ending the first. A blocking OSF Animation scene takes precedence over every tier. A world reset ends the action and blocks acquisition until the next fresh, unblocked player update.
+
+1. Call `RegisterActionOwner` once with a diagnostic name, interruption callback and stable context. Keep this registration across loads. Store the returned owner handle separately from the token for each maneuver.
+2. At stage 50, fill `OSFActionRequestV1` including `structSize`, priority, timeout and both blend times. Pass an optional sized `OSFMovementDriveV1` to `AcquireAction`. The action supplies its priority and timeout. The full-body pose flag is implicit. Optional flags suppress vanilla steps or take over native mantling. A zero token means refusal. Skip the pose, movement and audio for that action.
+3. Call `UpdateAction` with the token, a timeout of 16–2,000 ms and the next drive. A null drive drops the previous movement command while retaining pose ownership. Use this during pause. Recheck `GetActionPriority(token)` before a pose write, including cached replays. A zero result or failed update means stop. Require a new trigger before requesting another action. Passing zero as the token queries the current priority globally.
+4. Call `ReleaseAction(token, 1)` on completion. Only this path applies the exit blend hint and honors `kOSFMoveDrive_SeedExitVelocity`. Cancel with `ReleaseAction(token, 0)` on a stall, failed animation sample or voluntary yield. Retired tokens cannot update or release their replacements.
+5. Call `UnregisterActionOwner` before unloading. It cancels any outstanding action. Follow the same drain rules as pose callbacks below.
+
+### Interruptions
+
+The bus removes the old pose flags, drive and blend hints together. It sends the former owner one notification for preemption, timeout, world reset or a blocking scene. Expiry is observed on the next bus check. Voluntary release and unregister are silent. Unregistering can suppress a pending delivery.
+
+Callbacks run outside the bus lock on the thread observing the change, possibly inside a call your plugin made. A notification includes the retired token, reason, old priority and preempting priority (zero for other reasons). Use a token check so a delayed event cannot cancel a newer action. Avoid engine calls and locks in this callback. Clear local playback and IK state in your next pose update.
 
 ```cpp
-bool HoldPose(const OSFLocomotionAPIv1& api, OSFLocomotionLeaseHandle& handle)
+#include <atomic>
+
+void __cdecl Interrupted(const OSFActionInterruptedV1* event, void* data) noexcept
 {
-    constexpr auto flags = kOSFLease_YieldFullBodyPose;
+    if (!event || event->structSize < sizeof(*event) || !data) return;
+    auto lost = event->action;
+    static_cast<std::atomic<OSFActionHandle>*>(data)->compare_exchange_strong(lost, 0);
+}
+```
+
+Pass the address of a long-lived atomic token to `RegisterActionOwner` for this example. Recheck ownership after storing a new token because a competing request can win before `AcquireAction` returns.
+
+### Cooperative leases and independent drives
+
+Existing independent drives and leases covered by `OSF_ACTION_CONFLICTING_LEASES` block exclusive acquisition. These cover movement and any pose region. While an action is active the bus rejects conflicting leases, lease changes and independent drives, and ignores standalone blend hints. Legacy clients continue to share leases with each other.
+
+A **lease** asks Locomotion to yield specific controls. For example, call the following helper on each update while providing head tracking. Start with a zero handle and write the pose only if the call succeeds.
+
+```cpp
+bool HoldHead(const OSFLocomotionAPIv1& api, OSFLocomotionLeaseHandle& handle)
+{
+    constexpr auto flags = kOSFLease_YieldHeadNeck;
     if (handle && api.RefreshLease(handle, flags, 250)) return true;
-    handle = api.AcquireLease("MyPlugin.Climb", flags, 250, kOSFLeaseOpt_Default);
+    handle = api.AcquireLease("MyPlugin.Look", flags, 250, kOSFLeaseOpt_Default);
     return handle != 0;
 }
 ```
@@ -84,6 +127,6 @@ Use `RegisterGraphEventListener` with `kOSFGraphEvent_Notify` for incoming trigg
 
 Callbacks run synchronously. Avoid blocking, throwing or retaining pointers. Pose stages can repeat within a frame and while paused. On these passes Locomotion rechecks leases after stage 50 and only replays cached joints it still owns. Advance your clip once per simulation tick and skip paused passes (`extFlags & kOSFBBExt_Paused`).
 
-`UnregisterPoseLayer` and `UnregisterGraphEventListener` prevent new calls, including later calls in the same dispatch. Outside a Bus callback they wait for active calls to finish. Release any locks your callback needs before unregistering.
+`UnregisterPoseLayer`, `UnregisterGraphEventListener` and `UnregisterActionOwner` prevent new calls, including later calls in the same dispatch. Outside a Bus callback they wait for active calls to finish. Release any locks your callback needs before unregistering.
 
 Inside a Bus callback, removal returns immediately to allow self-removal. Keep the handle and call unregister again outside the callback before freeing the context or unloading the DLL.

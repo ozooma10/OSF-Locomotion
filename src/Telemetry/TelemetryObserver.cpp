@@ -692,6 +692,7 @@ namespace OSF::Locomotion::Telemetry
 			const auto osfDecision = Movement::EvaluateOsfPlayback(
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
 			const bool osfSceneActive = osfDecision.playing;
+			bus.Core().SetActionsBlocked(osfDecision.blocksLocomotion);
 
 			std::int32_t gvIsFirstPerson = -1;
 			bool inJumpState = false;
