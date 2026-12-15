@@ -2118,6 +2118,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			float primaryYawRateCcw = 0.0f;
+			GroundedYawBlend rootYaw;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (slotFeat[slotIdx].sampled && slots[slotIdx].isPrimary) {
 					primaryYawRateCcw = slotFeat[slotIdx].yawRateCcw;
@@ -2201,6 +2202,8 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 				a_out.effectiveYawRateCcw += slotYawCcw * w;
+				rootYaw.Add(sc, useBlendProfile ? slots[slotIdx].rootWeight : w, slotYawCcw,
+					slots[slotIdx].localTimeSec, remDesiredTurnCw);
 			}
 			if (featureWeightSum > 1e-4f) {
 				const float invW = 1.0f / featureWeightSum;
@@ -2309,19 +2312,15 @@ namespace OSF::Locomotion::Animation
 			} else {
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep || a_airStep.isLandingPose;
-				const bool idleStartDebounce = (activeClip.gait == Matching::ClipGait::kIdle) && (a_moveMag > 0.08f);
-				const bool curvingArc = activeClip.isArcLoop && a_out.hasMoveInput && (a_query.actualSpeedXY >= 1.0f);
-				const bool accumulateOffset = !a_airStep.isLandingPose && (
-					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-					activeClip.isStart || curvingArc ||
-					idleStartDebounce);
+				rootYaw.Resolve(activeClip, effectiveReversal, a_out.hasMoveInput, a_query.actualSpeedXY,
+					a_airStep.isLandingPose, a_out.effectiveYawRateCcw);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise
 				// so the character flows fluidly into turns instead of feeling rigidly bolted to capsule heading.
 				// Tightened on Snappy for immediate visual turn tracking.
-				const float curveLagFrac = (!accumulateOffset && !isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
+				const float curveLagFrac = (!isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
 					? ((a_feelCfg.preset == Config::FeelPreset::kSnappy) ? 0.10f : 0.28f)
 					: 0.0f;
 				auto offRootCfg = a_feelCfg.RootRotation(activeClip);
@@ -2331,11 +2330,10 @@ namespace OSF::Locomotion::Animation
 					offRootCfg.maxOffsetTurnRad = std::min(offRootCfg.maxOffsetTurnRad, 0.88f);
 					offRootCfg.maxOffsetNormalRad = std::min(offRootCfg.maxOffsetNormalRad, 0.62f);
 				}
-				a_out.offsetRootCw = offsetRoot.Update(
+				a_out.offsetRootCw = offsetRoot.UpdateBlended(
 					a_ctx.headingRad,
-					a_out.effectiveYawRateCcw,
-					1.0f,  // already scaled by each slot's independent playRate
-					accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					rootYaw.authoredRateCcw,
+					rootYaw.authoredWeight,
 					allowWideOffset,
 					a_dt,
 					offRootCfg,

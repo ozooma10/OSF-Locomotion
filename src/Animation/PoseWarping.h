@@ -13,6 +13,7 @@
 //     left turn => rootYawRate > 0 => clipDeltaHeadingCw = -rootYawRate * playRate * dt < 0.
 
 #include "Matching/Inertializer.h"
+#include "Matching/MotionDatabase.h"
 
 #include <immintrin.h>
 
@@ -346,6 +347,50 @@ namespace OSF::Locomotion::Animation
 		kAccumulate = 1,   // Turns/pivots/starts/idle: follow clip's rootYawRate, absorb capsule delta
 	};
 
+	// The straight loop follows the capsule. Arcs and starts follow their
+	// recorded yaw. Use the same root weights as the pose, including all
+	// interrupted fades, so choosing a new primary cannot switch yaw in one tick.
+	struct GroundedYawBlend
+	{
+		float authoredWeight = 0.0f;
+		float authoredRateCcw = 0.0f;
+
+		void Add(const Matching::ClipEntry& clip, float weight, float yawRateCcw,
+			float timeSec, float remainingCw) noexcept
+		{
+			if (clip.isStart && clip.turnDir == 0) {
+				// The tail of a straight start contains several cruising strides.
+				// Let steering take over after launch, even before a loop is selected.
+				// Absorb a sharp change while the matcher chooses the planted turn.
+				const float steering = 1.0f - Math::Smoothstep(0.80f, 1.15f, std::abs(remainingCw));
+				weight *= 1.0f - steering * Math::Smoothstep(0.40f, 0.90f, timeSec);
+			} else if (clip.isStart) {
+				// A fading reface may still have authored yaw after reaching the goal.
+				if (std::abs(remainingCw) < Math::kPi * 0.95f)
+					weight *= Math::Smoothstep(0.0f, 0.60f, remainingCw * clip.turnDir);
+			} else if (!clip.isArcLoop && !clip.isStop && !clip.isStandTurn && clip.gait != Matching::ClipGait::kIdle) {
+				return;
+			}
+			authoredWeight += weight;
+			authoredRateCcw += weight * yawRateCcw;
+		}
+
+		void Resolve(const Matching::ClipEntry& primary, bool reversal, bool moving, float speed,
+			bool landing, float blendedRateCcw) noexcept
+		{
+			// The pivot owns its plant. Never apply its fading yaw again on
+			// top of the absolute heading of a stop or a straight exit.
+			if (landing) {
+				*this = {};
+			} else if (reversal || primary.isTurn || primary.isStanceTransition) {
+				*this = { 1.0f, blendedRateCcw };
+			} else if (!moving || primary.isStop || primary.isStandTurn || primary.isMicroStep ||
+				(primary.isArcLoop && speed < 1.0f)) {
+				*this = {};
+			}
+		}
+	};
+
 	class OffsetRootBoneController
 	{
 	public:
@@ -419,6 +464,15 @@ namespace OSF::Locomotion::Animation
 			bool           a_isIdleOrStopping = false,
 			float          a_curveLagFraction = 0.0f) noexcept
 		{
+			const bool authored = a_mode == OffsetRootMode::kAccumulate;
+			return UpdateBlended(a_capsuleHeadingRad, authored ? a_clipYawRateCcw * a_playRate : 0.0f,
+				authored ? 1.0f : 0.0f, a_allowWideLimit, a_dt, a_cfg, a_isIdleOrStopping, a_curveLagFraction);
+		}
+
+		// Yaw rate already includes each slot's playback rate and root weight.
+		float UpdateBlended(float a_capsuleHeadingRad, float a_weightedYawRateCcw, float a_authoredWeight,
+			bool a_allowWideLimit, float a_dt, const Config& a_cfg, bool a_isIdleOrStopping, float a_curveLagFraction) noexcept
+		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			if (!_hasPrevHeading) {
@@ -438,34 +492,22 @@ namespace OSF::Locomotion::Animation
 				return 0.0f;
 			}
 
-			// Clip's authored clockwise heading delta for this frame.
-			const float clipDeltaCw = -a_clipYawRateCcw * a_playRate * dt;
-
-			if (a_mode == OffsetRootMode::kAccumulate) {
-				// Absorb capsule turn and advance visual facing by the mocap clip's authored root yaw,
-				// decaying elastically via a 2nd-order critically damped spring (exact UE 5.8 OffsetRootBone).
-				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw + clipDeltaCw - dCapsuleCw);
-				if (dt > 1e-5f) {
-					warp_detail::DecayCriticallyDamped(
-						_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, a_cfg.accumulateHalfLifeSec), dt);
-				}
-			} else if (dt > 1e-5f) {
-				// Cruise/stop/idle (Interpolate mode): bleed any residual post-pivot yaw offset cleanly
-				// back to capsule heading with C1 zero-overshoot critically damped inertia.
-				// Optional subtle curve-lag absorption (UE 5.8 continuous hip/root flow on mouse-steered
-				// arcs) lets visual hips trail ~6-12 deg organically into turns and glide back to 0 straight.
-				const float lagFrac = std::clamp(a_curveLagFraction, 0.0f, 0.50f);
-				if (lagFrac > 1e-4f && !a_isIdleOrStopping) {
-					_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw - dCapsuleCw * lagFrac);
-				}
-				const float hl = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
+			// Keep one spring and its velocity across the fade. Only the authored
+			// share cancels the entire capsule turn. Cruise keeps its normal lag.
+			const float weight = std::clamp(a_authoredWeight, 0.0f, 1.0f);
+			if (dt > 1e-5f) {
+				const float lag = a_isIdleOrStopping ? 0.0f : std::clamp(a_curveLagFraction, 0.0f, 0.50f);
+				const float absorb = std::lerp(lag, 1.0f, weight);
+				_visualYawOffsetCw = warp_detail::WrapPi(_visualYawOffsetCw - a_weightedYawRateCcw * dt - dCapsuleCw * absorb);
+				const float release = a_isIdleOrStopping ? a_cfg.idleHalfLifeSec : a_cfg.interpolateHalfLifeSec;
+				const float hl = std::lerp(release, a_cfg.accumulateHalfLifeSec, weight);
 				warp_detail::DecayCriticallyDamped(
 					_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, hl), dt);
 			}
 
 			// Smooth downward angular limit contraction + C1 SoftClampKnee:
 			// prevents a 32-deg single-frame snap when exiting wide-limit kAccumulate (77 deg) into kInterpolate (45 deg).
-			const float targetLimit = (a_mode == OffsetRootMode::kAccumulate && a_allowWideLimit)
+			const float targetLimit = (weight > 0.0f && a_allowWideLimit)
 				? a_cfg.maxOffsetTurnRad
 				: a_cfg.maxOffsetNormalRad;
 			if (_activeYawLimitRad <= 1e-4f || targetLimit >= _activeYawLimitRad) {
@@ -484,7 +526,7 @@ namespace OSF::Locomotion::Animation
 				_visualYawVelCw *= slope;
 			}
 			_visualYawOffsetCw = clamped;
-			if (a_mode == OffsetRootMode::kInterpolate &&
+			if (weight == 0.0f &&
 			    std::abs(_visualYawOffsetCw) < 1e-4f && std::abs(_visualYawVelCw) < 1e-3f) {
 				_visualYawOffsetCw = 0.0f;
 				_visualYawVelCw = 0.0f;

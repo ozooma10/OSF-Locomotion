@@ -3669,6 +3669,13 @@ namespace
 		}
 	};
 
+	struct ReplayRow { float dt, mx, my, camYaw, heading, capX, capY; double t; };
+	struct ReplayFacing { float visual; bool arc; };
+
+	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
+		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
+		bool a_verbose, const std::filesystem::path& posePath);
+
 	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose, bool a_walk,
 		const std::filesystem::path& posePath)
 	{
@@ -3686,25 +3693,6 @@ namespace
 			std::fprintf(stderr, "Failed to load GLBs: %s\n", err.c_str());
 			return 1;
 		}
-		std::unordered_map<std::string, int> byName;
-		const auto names = lib.skeleton->joint_names();
-		for (int i = 0; i < lib.NumJoints(); ++i) {
-			std::string lo{ names[i] };
-			for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-			byName[lo] = i;
-		}
-		if (!byName.contains("l_toe") || !byName.contains("r_toe")) {
-			std::fprintf(stderr, "Replay requires both toe joints to measure foot contact.\n");
-			return 1;
-		}
-		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName.at("l_toe") };
-		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
-		JogStopTrace plantTrace;
-		WalkStopTrace walkTrace;
-		WalkRestartTrace restart;
-		Vec3 prevHips{};
-		bool restarting = false;
-
 		std::ifstream in(a_csvPath);
 		if (!in) {
 			std::fprintf(stderr, "Cannot open CSV: %s\n", a_csvPath.string().c_str());
@@ -3715,8 +3703,7 @@ namespace
 		const auto releaseField = header.find(",early_release,");
 		const auto releaseColumn = static_cast<std::size_t>(std::count(header.begin(),
 			header.begin() + std::min(releaseField, header.size()), ',')) + 1;
-		struct Row { float dt, mx, my, camYaw, heading, capX, capY; double t; };
-		std::vector<Row> rows;
+		std::vector<ReplayRow> rows;
 		std::string line;
 		while (std::getline(in, line)) {
 			if (line.empty()) continue;
@@ -3737,6 +3724,31 @@ namespace
 			});
 		}
 		if (rows.empty()) return 1;
+		return ReplayMovement(db, lib, rows, a_walk, nullptr, a_csvPath, a_verbose, posePath);
+	}
+
+	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
+		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
+		bool a_verbose, const std::filesystem::path& posePath)
+	{
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) {
+			std::string lo{ names[i] };
+			for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+			byName[lo] = i;
+		}
+		if (!byName.contains("l_toe") || !byName.contains("r_toe")) {
+			std::fprintf(stderr, "Replay requires both toe joints to measure foot contact.\n");
+			return 1;
+		}
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName.at("l_toe") };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
+		JogStopTrace plantTrace;
+		WalkStopTrace walkTrace;
+		WalkRestartTrace restart;
+		Vec3 prevHips{};
+		bool restarting = false;
 
 		std::ofstream pose;
 		if (!posePath.empty()) {
@@ -4003,6 +4015,7 @@ namespace
 			const auto tm = tpm.Update(db, curC, actClip, curT, MotionMatcher::TurnExitFrame(actClip, q),
 				q.smoothedSpeedXY, vDot, remaining, dt, tCfg);
 			float primYawCcw = 0.0f;
+			GroundedYawBlend rootYaw;
 			for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
 				if (slots[si].active && slots[si].isPrimary) {
 					const auto& sc = db.clips[slots[si].clipIndex];
@@ -4052,6 +4065,7 @@ namespace
 					if (oppCap || oppPrim) sYawCcw = 0.0f;
 				}
 				effYawCcw += sYawCcw * w;
+				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining);
 				cL += smf.contactL * w;
 				cR += smf.contactR * w;
 				wSum += w;
@@ -4075,11 +4089,11 @@ namespace
 			}
 
 			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
-			const bool accOff = effRev || actClip.isTurn || actClip.isStart || (actClip.isArcLoop && q.isMoving && out.speed >= 1.0f);
+			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw);
 			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
-			const float curveLag = (!accOff && !isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
-			const float offCw = orb.Update(hdg, effYawCcw, 1.0f, accOff ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+			const float curveLag = (!isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
+			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
 				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag);
 
 			if (nS == 1) {
@@ -4162,6 +4176,7 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
+			if (facing) facing->push_back({ orb.VisualWorldHeading(hdg), actClip.isArcLoop });
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
 				const auto toeL = WorldToe(aw, postL, disp[left.toe]);
@@ -4273,6 +4288,7 @@ namespace
 			else { if (arcRun > 0 && arcRun <= 4) ++shortArcs; arcRun = 0; }
 		}
 
+		if (facing) return 0;
 		if (pose.is_open()) {
 			pose.close();
 			if (!pose) return 1;
@@ -4830,6 +4846,43 @@ namespace
 	//   3. Stacked -22 mm PelvisDynamics sag on top of authored Stop knee-bend
 	//   4. High-speed Run_Loop -> Walk_Stop posture snap in Responsive
 	//   5. Braking foot skating forward at rest before its authored step back to idle
+	void TestCameraSteering(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (bool walk : { false, true }) {
+				for (float sign : { -1.0f, 1.0f }) {
+					const float rate = sign * (walk ? 90.0f : 120.0f) * kDegToRad;
+					std::vector<ReplayRow> rows;
+					for (int i = -4 * hz; i <= hz; ++i) {
+						const float t = i * dt;
+						rows.push_back({ dt, 0, t >= -3.1f ? 1.0f : 0.0f, rate * std::max(0.0f, t),
+							0, 0, 0, t + 4.0 });
+					}
+					std::vector<ReplayFacing> facing;
+					if (ReplayMovement(db, lib, rows, walk, &facing, {}, false, {}) || facing.size() != rows.size()) {
+						Check(false, "Camera sweep returned an incomplete pose trace");
+						continue;
+					}
+					// Include both the start-to-loop and loop-to-arc handoffs.
+					// The previous jog lost 78% in one tick, then overshot. The
+					// walk exceeded twice the camera speed leaving its start.
+					float minRatio = 1.0f, maxRatio = 1.0f;
+					bool sawArc = false;
+					for (std::size_t i = 4 * hz + hz / 4; i < rows.size(); ++i) {
+						const float ratio = WrapPi(facing[i].visual - facing[i - 1].visual) / (rate * dt);
+						minRatio = std::min(minRatio, ratio);
+						maxRatio = std::max(maxRatio, ratio);
+						sawArc |= facing[i].arc;
+					}
+					Check(walk || sawArc, "Sustained jogging pan reaches a curved running clip");
+					Check(minRatio > 0.35f && maxRatio < 1.25f, "Camera pan keeps rotating through the clip blend");
+				}
+			}
+		}
+	}
+
 	void TestFullBodyStopFluidity()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -4849,6 +4902,7 @@ namespace
 			Check(false, "FullBodyStopFluidity: failed to load GLBs");
 			return;
 		}
+		TestCameraSteering(db, lib);
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();
 		for (int i = 0; i < lib.NumJoints(); ++i) {
