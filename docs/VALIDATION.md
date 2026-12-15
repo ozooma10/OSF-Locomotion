@@ -1,5 +1,31 @@
 # OSF Locomotion test results
 
+## Live pivot timing and camera stops
+
+December 15, 2026 · Responsive · Starfield 1.16.244.0 · Development build at `269e3b6`
+
+The final run repeated the 32 level-ground movements below with the same local traversal edits. The built, deployed and loaded DLLs matched (`EC80A9CC`). The independent observer recorded 20,809 skeleton samples and telemetry recorded 20,897 rows. The largest gaps were 10.35 and 13.07 ms respectively. The harness removed all five temporary directories. All 15 native tests passed and the release target compiled.
+
+UE5.8 Mover replayed the measured inputs at 60 Hz, then repeated the 16 reversals with the pawn initially aligned to the approach. Camera angles agreed to within 0.001°. The headless run logged editor widget errors and completed all 48 movement traces. Every scored trial had valid clip and pose data. The baseline is `3c425f0`. Each build has its own UE5 replay because recorded input timing and starting angles vary.
+
+| Measurement | Before | Updated | UE5 for updated run |
+| --- | ---: | ---: | ---: |
+| Median time to 81° in four walking cuts | 875 ms | 792 ms | 766.5 ms |
+| Mean peak turn rate after releasing movement following two 120°/s jogging pans | 76.4°/s | 43.1°/s | 44.8°/s |
+| Median peak change in rotation per frame in 12 interrupted reversals | 0.91° | 0.88° | 0.92° |
+| Median time to 162° in eight walking reversals | 633 ms | 658 ms | 625 ms |
+| Median time to 162° in eight jogging reversals | 733 ms | 733.5 ms | 883.5 ms |
+
+The camera measurement covers 290 ms after key-up. None of the eight pans showed recoil. The two fast jogging stops still slowed less sharply just after release, reaching minima of 14–16°/s against 3°/s in UE5.
+
+The median absolute timing error for walking cuts fell from 108 to 25 ms. In jogging reversals the mean absolute timing error fell from 119 to 90 ms, while the median absolute error stayed near 92 ms. Comparing the amount of body rotation at each sample over 1.25 seconds, ignoring turn side, the mean absolute difference fell from 11.46° to 6.85° for jogging reversals and from 4.49° to 3.39° for walking reversals.
+
+All four 300 ms releases reached 162° on the same sampled frame as UE5. The 200 ms jog releases finished 150 and 117 ms early. The largest remaining difference was a held S to W jog. Starfield turned right in 700 ms. UE5 turned left in 917 ms, or 650 ms with the approach aligned.
+
+Turn side matched 14 of 16 recorded starts, up from 7. Agreement in the aligned control fell from 15 to 8. UE5 turned left in every aligned trial. Six recorded backward-to-forward trials started 0.0004° off alignment and went right in UE5. The controller resolves ties from the requested direction. A rounded starting heading cannot establish a universal UE5 tie rule.
+
+Local evidence under `artifacts/game-tests/` includes `20261215-180824-568-LocomotionTurns` and `20261215-turn-pushoff/`. See `timing.csv`, `clips.csv`, `braking.csv` and `aligned/results.csv`. The intermediate runs in `20261215-turn-timing/` and `20261215-turn-balance/` exposed early walking turns and delayed jogging turns on different lead feet. The final build also completed 64 offline jog replays across two approaches, two directions, four release times and four frame rates. Held reversals reached 162° in 633–700 ms.
+
 ## Live camera turns and direction changes
 
 December 15, 2026 · Responsive · Starfield 1.16.244.0 · Development build at `3c425f0`
@@ -20,7 +46,7 @@ The measurements use 60 Hz samples. Turn rate uses a centered four-frame window.
 
 The test held movement for about 417 ms after each pan. An intermediate build at `fd0a4f6` turned back by up to 2.66° during the first 290 ms after release. The updated build had no measurable recoil in any of the eight trials. Peak rotation after release was still faster in the two 120°/s jogging trials, about 76°/s against UE5's 44°/s.
 
-Reversal direction agreed in 7 of 16 trials with recorded starting headings, down from 8 of 16. In a separate control, UE5 started facing the approach and agreed in 15 of 16. In six pairs a 0.0004° difference in the replay's initial heading changed the UE5 turn side. The input log rounds angles to four decimal places in radians. At a fixed heading, all 52 forward-to-backward UE5 trials across different stride phases turned left. Responsive uses the shorter arc and a stable left tie instead of selecting the side from the lead foot. The median peak change in rotation per step across 12 interrupted reversals was 0.91° in Starfield and 0.92° in UE5.
+Reversal direction agreed in 7 of 16 trials with recorded starting headings, down from 8 of 16. In a separate control, UE5 started facing the approach and agreed in 15 of 16. In six pairs a 0.0004° difference in the replay's initial heading changed the UE5 turn side. The input log rounds angles to four decimal places in radians. At a fixed heading, all 52 forward-to-backward UE5 trials across different stride phases turned left. This build used the shorter arc and resolved ties to the left. The median peak change in rotation per step across 12 interrupted reversals was 0.91° in Starfield and 0.92° in UE5.
 
 Local evidence under `artifacts/game-tests/` includes the final run `20261215-170920-392-LocomotionTurns`, the baseline in `20261215-live-turns/` and the comparison in `20261215-live-turns-brake/`. See `measurements.csv`, `braking.csv` and `aligned/results.csv`. The release target compiled. Live measurements used the development build.
 

@@ -45,7 +45,9 @@ Responsive recognizes a sustained sharp walk or jog cut after 32 ms. A walking l
 
 On a fresh reversal near 180°, the controller preserves ongoing rotation or takes the shorter arc. Within 0.005 radians of a tie from straight travel, the dominant camera-relative input decides the side. Backward and left inputs turn left. Forward and right inputs turn right. The matcher uses that direction even below the walking pivot threshold.
 
-In a walking reversal, the controller can turn the capsule independently of the clip. Responsive reduces the clip's contribution if less than 135° of rotation remains at the plant. This keeps an early turn on one foot from finishing before the corresponding step on the other foot. Jogging reversals start up to 300 ms before the plant and use 98–105% of the configured turn rate.
+In a walking reversal, the controller can turn the capsule independently of the clip. Responsive reduces the clip's contribution if less than 135° of rotation remains at the plant. This keeps an early turn on one foot from finishing before the corresponding step on the other foot.
+
+Jogging reversals start up to 300 ms before the plant and use 98–105% of the configured turn rate. At entry, [TurnPhaseMatcher](../src/Matching/TurnPhaseMatcher.h) samples the rotation left 100 ms after the plant. If more than 90° remains, it increases steering toward the requested heading so that either lead foot can reach roughly halfway by push-off. This leaves the clip's step timing intact.
 
 On release, the last held pose determines the brake. The capsule continues turning for the first movement step while the matcher selects the stop. The body limits its angular acceleration during the handoff. On level ground, walking reversals with up to 5 cm of predicted travel can finish in place. A jog can finish in place with up to 12 cm of travel during the first 100 ms of clip time from the plant. Outside that window the moving brake carries some of the incoming rotation. For the first 150 ms after a pivot, a straight release with a steady camera can finish the last few degrees without adding the turn's momentum a second time.
 
