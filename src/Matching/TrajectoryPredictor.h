@@ -36,6 +36,7 @@ namespace OSF::Locomotion::Matching
 		float speedScale = 1.0f;       // live Starfield SpeedMult ratio (1.0 normal, >1.0 Amp, <1.0 slowed)
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
 		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
+		bool  preparingWalkCut = false;  // keep the stance while a sharp walking cut is being confirmed
 		bool  sprintHeld = false;
 		bool  brakingFromSprint = false;
 		bool  walkMode = false;
@@ -702,6 +703,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.speedScale = effSpeedScale;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = sustainedCut90;
+			a_ioQuery.preparingWalkCut = responsiveCut && a_walkMode && _sharpCutSinceSec >= 0.0 && !sustainedCut90;
 			a_ioQuery.sprintHeld = effSprint;
 			// Stop matching runs after the release debounce. A sprint can be
 			// down to jogging speed by then, even with both keys released.
@@ -1141,6 +1143,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.speedScale = 1.0f;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = false;
+			a_ioQuery.preparingWalkCut = false;
 			a_ioQuery.sprintHeld = effSprint;
 			a_ioQuery.brakingFromSprint = false;
 			_sprintApproach = false;

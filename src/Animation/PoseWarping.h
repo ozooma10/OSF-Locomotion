@@ -376,7 +376,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		void Resolve(const Matching::ClipEntry& primary, bool reversal, bool moving, float speed,
-			bool landing, float blendedRateCcw) noexcept
+			bool landing, float blendedRateCcw, bool preparingWalkCut) noexcept
 		{
 			// The pivot owns its plant. Never apply its fading yaw again on
 			// top of the absolute heading of a stop or a straight exit.
@@ -384,6 +384,10 @@ namespace OSF::Locomotion::Animation
 				*this = {};
 			} else if (reversal || primary.isTurn || primary.isStanceTransition) {
 				*this = { 1.0f, blendedRateCcw };
+			} else if (preparingWalkCut && primary.isLoop && primary.gait == Matching::ClipGait::kWalk) {
+				// Match the straight start's plant during the cut debounce. Otherwise
+				// the loop follows the capsule for 32 ms and abruptly stops rotating.
+				*this = { 1.0f, 0.0f };
 			} else if (!moving || primary.isStop || primary.isStandTurn || primary.isMicroStep ||
 				(primary.isArcLoop && speed < 1.0f)) {
 				*this = {};

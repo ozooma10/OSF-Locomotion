@@ -2313,7 +2313,7 @@ namespace OSF::Locomotion::Animation
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep || a_airStep.isLandingPose;
 				rootYaw.Resolve(activeClip, effectiveReversal, a_out.hasMoveInput, a_query.actualSpeedXY,
-					a_airStep.isLandingPose, a_out.effectiveYawRateCcw);
+					a_airStep.isLandingPose, a_out.effectiveYawRateCcw, a_query.preparingWalkCut);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);

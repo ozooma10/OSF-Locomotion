@@ -3670,7 +3670,7 @@ namespace
 	};
 
 	struct ReplayRow { float dt, mx, my, camYaw, heading, capX, capY; double t; };
-	struct ReplayFacing { float visual; float capsule; bool arc; };
+	struct ReplayFacing { float visual; float capsule; bool arc; bool loop; bool turn; };
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
@@ -4089,7 +4089,7 @@ namespace
 			}
 
 			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
-			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw);
+			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut);
 			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = (!isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
@@ -4177,7 +4177,7 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
-			if (facing) facing->push_back({ orb.VisualWorldHeading(hdg), hdg, actClip.isArcLoop });
+			if (facing) facing->push_back({ orb.VisualWorldHeading(hdg), hdg, actClip.isArcLoop, actClip.isLoop, actClip.isTurn });
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
 				const auto toeL = WorldToe(aw, postL, disp[left.toe]);
@@ -4884,6 +4884,36 @@ namespace
 		}
 	}
 
+	void TestWalkCutEntry(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (float side : { -1.0f, 1.0f }) {
+				std::vector<ReplayRow> rows;
+				for (int i = -6 * hz; i <= hz; ++i)
+					rows.push_back({ dt, i >= 0 ? side : 0.0f, i < 0 && i >= -5 * hz ? 1.0f : 0.0f,
+						0, 0, 0, 0, (i + 6 * hz) * double(dt) });
+				std::vector<ReplayFacing> facing;
+				if (ReplayMovement(db, lib, rows, true, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Walking cut returned an incomplete pose trace");
+					continue;
+				}
+				const int start = 6 * hz;
+				Check(facing[start - 1].loop && facing[start + hz / 8].turn,
+					"Walking cut goes from a steady loop to the planted turn");
+				float peak = 0.0f;
+				for (int i = start; i <= start + hz / 10; ++i) {
+					const float step = WrapPi(facing[i].visual - facing[i - 1].visual);
+					const float prior = WrapPi(facing[i - 1].visual - facing[i - 2].visual);
+					peak = std::max(peak, std::abs(step - prior));
+				}
+				Check(peak < 60.0f * dt * dt && side * WrapPi(facing.back().visual) > 1.35f,
+					"Walking cut avoids the early yaw spike and still completes the turn");
+			}
+		}
+	}
+
 	void TestPivotRelease(const MotionDatabase& db, const ClipLibrary& lib)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -4945,6 +4975,7 @@ namespace
 			return;
 		}
 		TestCameraSteering(db, lib);
+		TestWalkCutEntry(db, lib);
 		TestPivotRelease(db, lib);
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();
