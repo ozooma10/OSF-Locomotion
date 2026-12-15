@@ -60,7 +60,41 @@ namespace OSF::Locomotion::Config
 		std::int32_t                                    markerVk = kDefaultMarkerVk;
 		std::int32_t                                    presetToggleVk = kDefaultPresetToggleVk;
 
-		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(const Matching::ClipEntry& clip) const noexcept
+		[[nodiscard]] float CurveLag(bool moving, float speed) const noexcept
+		{
+			if (!moving) return 0.0f;
+			if (mover.smoothCamera) return 0.28f * Math::Smoothstep(0.50f, 0.90f, speed);
+			if (speed < 1.10f) return 0.0f;
+			return preset == FeelPreset::kSnappy ? 0.10f : 0.28f;
+		}
+
+		[[nodiscard]] Matching::TurnPhaseMatcher::Config TurnTiming(
+			const Matching::MotionDatabase& db, const Matching::ClipEntry& clip) const noexcept
+		{
+			Matching::TurnPhaseMatcher::Config cfg{};
+			const float scale = std::clamp(turn180SpeedScale, 0.85f, 1.50f);
+			const bool jog = preset == FeelPreset::kResponsive && clip.isTurn180 &&
+				clip.gait == Matching::ClipGait::kRunTurn;
+			// Mover plays through the jogging plant at the authored cadence.
+			// Keep a little speed correction for differences in approach speed.
+			cfg.baseRate = scale;
+			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
+			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
+			cfg.matchPushOffYaw = jog;
+			// Walking speed is below the threshold for driving capsule yaw
+			// from the clip. If the foot plants after a large authored turn,
+			// share that rotation with the capsule to avoid turning twice.
+			if (preset == FeelPreset::kResponsive && clip.isTurn && clip.isTurn180 &&
+			    clip.gait == Matching::ClipGait::kWalk && clip.fps > 0.0f) {
+				const float plant = Matching::TurnPhaseMatcher::ApexFrame(db, clip) / clip.fps;
+				if (std::abs(Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, plant)) < 135.0f * Math::kDegToRad)
+					cfg.maxYawScale = 0.36f;
+			}
+			return cfg;
+		}
+
+		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(
+			const Matching::ClipEntry& clip, const Matching::StopFacing& brake) const noexcept
 		{
 			auto cfg = offsetRoot;
 			if (preset == FeelPreset::kResponsive) {
@@ -72,7 +106,11 @@ namespace OSF::Locomotion::Config
 				// stance foot. Keep the offset through the braking crossfade.
 				if (clip.isTurn && !clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk) {
 					cfg.maxOffsetTurnRad = 1.75f;
-					cfg.accumulateHalfLifeSec = 0.48f;
+					cfg.accumulateHalfLifeSec = 0.42f;
+				}
+				if (clip.isStop && brake.fromWalkCut && brake.style == Matching::StopStyle::kForward) {
+					cfg.idleHalfLifeSec = 0.17f;
+					cfg.maxOffsetNormalRad = 1.45f;
 				}
 				if (clip.gait == Matching::ClipGait::kWalk && (clip.stopStyle == Matching::StopStyle::kLeft90 ||
 				    clip.stopStyle == Matching::StopStyle::kRight90)) {
@@ -123,6 +161,8 @@ namespace OSF::Locomotion::Config
 			trajectory.straightLaunch = mover.straightLaunch;
 			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
 			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
+			trajectory.smoothCamera = mover.smoothCamera;
+			trajectory.resolveReversalSide = mover.resolveReversalSide;
 		}
 
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
@@ -201,6 +241,8 @@ namespace OSF::Locomotion::Config
 				// Keep deliberate cuts and reversals responsive and smooth ordinary releases.
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
+				p.mover.smoothCamera = true;
+				p.mover.resolveReversalSide = true;
 				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
 				p.mover.brakeSmoothingSec = 0.096f;
 				p.mover.stopDragRate = 2.65f;

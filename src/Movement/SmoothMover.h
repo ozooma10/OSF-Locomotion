@@ -43,6 +43,7 @@ namespace OSF::Locomotion::Movement
 	// and the final delta. Never add it to an already integrated native yaw.
 	struct StopHeading
 	{
+		static constexpr float kMaxRate = 9.0f;
 		float target = -1.0f;
 
 		[[nodiscard]] bool Active() const noexcept { return target >= 0.0f && target <= kTwoPi; }
@@ -51,7 +52,7 @@ namespace OSF::Locomotion::Movement
 		{
 			if (!Active() || !std::isfinite(heading) || !(dt > 0.0f && dt <= 0.1f) ||
 			    !std::isfinite(inputMag) || HasActiveMoveInput(inputMag)) return false;
-			yawDelta = std::clamp(WrapPi(target - heading), -9.0f * dt, 9.0f * dt);
+			yawDelta = std::clamp(WrapPi(target - heading), -kMaxRate * dt, kMaxRate * dt);
 			return true;
 		}
 
@@ -83,6 +84,33 @@ namespace OSF::Locomotion::Movement
 			float maxLateralDecelMps2;
 			float yawGain;
 			float yawSmoothHalfLifeSec;
+		};
+
+		// Integrate just the camera component of a moving turn. Travel leads
+		// facing. Local stick motion and key changes retain their own response.
+		struct CameraSteering
+		{
+			float previousYaw = 0.0f;
+			float travelLag = 0.0f;
+			float facingLag = 0.0f;
+
+			void Step(float yaw, float desiredStep, float dt, bool enabled) noexcept
+			{
+				const float delta = WrapPi(yaw - previousYaw);
+				previousYaw = yaw;
+				if (!enabled || std::abs(delta) > 0.35f || std::abs(WrapPi(desiredStep - delta)) > 0.35f) {
+					travelLag = facingLag = 0.0f;
+					return;
+				}
+				// Trapezoidal integration of lag' = input rate - lag / tau.
+				// Bound the accumulated offset on fast spins and camera flicks.
+				const auto follow = [dt](float lag, float step, float tau, float limit) {
+					const float next = ((tau - 0.5f * dt) * lag + tau * step) / (tau + 0.5f * dt);
+					return std::clamp(next, -limit, limit);
+				};
+				travelLag = follow(travelLag, delta, 0.11f, 0.35f);
+				facingLag = follow(facingLag, delta, 0.30f, 0.90f);
+			}
 		};
 
 		struct Config
@@ -129,6 +157,8 @@ namespace OSF::Locomotion::Movement
 			float yawSmoothHalfLifeSec = 0.0f;    // 0 = crisp responsive; ~0.048s = smooth UE5 C1 angular inertia
 			float accelSmoothHalfLifeSec = 0.0f;  // 0 = instant accel; ~0.032s = UE5 Mover C2 S-curve jerk-limited accel
 			float inputDirHalfLifeSec = 0.0f;     // 0 = instant WASD steps; ~0.022s = analog-like keyboard turn slew
+			bool smoothCamera = false;
+			bool resolveReversalSide = false;
 			std::optional<Steering> jogCurve;
 			std::optional<Launch> straightLaunch;
 		};
@@ -156,6 +186,7 @@ namespace OSF::Locomotion::Movement
 			float smoothedAccelX = 0.0f;
 			float smoothedAccelY = 0.0f;
 			bool  hasSmoothedDir = false;
+			CameraSteering camera{};
 			bool  jogCurveActive = false;
 			bool  launching = false;
 			float previousDesiredYaw = 0.0f;
@@ -226,6 +257,7 @@ namespace OSF::Locomotion::Movement
 				.smoothedAccelX = _smoothedAccelX,
 				.smoothedAccelY = _smoothedAccelY,
 				.hasSmoothedDir = _hasSmoothedDir,
+				.camera = _camera,
 				.jogCurveActive = _jogCurveActive,
 				.launching = _launching,
 				.previousDesiredYaw = _previousDesiredYaw,
@@ -254,6 +286,9 @@ namespace OSF::Locomotion::Movement
 			_smoothedAccelX = std::isfinite(a_state.smoothedAccelX) ? a_state.smoothedAccelX : 0.0f;
 			_smoothedAccelY = std::isfinite(a_state.smoothedAccelY) ? a_state.smoothedAccelY : 0.0f;
 			_hasSmoothedDir = a_state.hasSmoothedDir;
+			if (std::isfinite(a_state.camera.previousYaw) && std::isfinite(a_state.camera.travelLag) &&
+			    std::isfinite(a_state.camera.facingLag))
+				_camera = a_state.camera;
 			_jogCurveActive = a_state.jogCurveActive;
 			_launching = a_state.launching;
 			_previousDesiredYaw = std::isfinite(a_state.previousDesiredYaw) ? a_state.previousDesiredYaw : 0.0f;
@@ -277,6 +312,7 @@ namespace OSF::Locomotion::Movement
 			_smoothedAccelX = 0.0f;
 			_smoothedAccelY = 0.0f;
 			_hasSmoothedDir = false;
+			_camera = {};
 			_jogCurveActive = false;
 			_launching = false;
 			_smoothedDirYaw = 0.0f;
@@ -471,9 +507,12 @@ namespace OSF::Locomotion::Movement
 			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
 			if (!HasActiveMoveInput(inputMag)) {
 				// Brake from the first input edge, including the clip debounce.
+				const bool releasingPivot = _hasSmoothedDir && a_cfg.brakeSmoothingSec > 0.0f && a_rm.mode == RootMotionMode::kTurn180 &&
+					a_rm.hasYawRate && !zeroTarget && !a_crouchMode && !a_sprintHeld;
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
 				_hasSmoothedDir = false;
+				_camera = {};
 				_jogCurveActive = false;
 				_launching = false;
 				const float prevVx = _vx;
@@ -521,13 +560,21 @@ namespace OSF::Locomotion::Movement
 				out.velY = _vy;
 				out.speed = FastHypot2D(_vx, _vy);
 				out.targetSpeed = 0.0f;
-				// No yaw in a neutral key gap. Only a selected stop may steer,
-				// including its planted pivot after linear speed has reached zero.
+				// The stop selected on release publishes its heading on the next
+				// pose update. Bridge just that first step of an authored reversal.
+				// A neutral key gap without a pivot still cannot turn the actor.
 				float delta = 0.0f;
 				if (a_rm.mode == RootMotionMode::kStopFacing && !zeroTarget && !a_crouchMode &&
 				    StopHeading{ Wrap2Pi(a_rm.stopHeadingRad) }.Resolve(a_actorHeadingRad, dt, inputMag, delta)) {
 					out.yawVelRadS = delta / dt;
 					out.stopHeading.target = Wrap2Pi(a_actorHeadingRad + delta);
+				} else if (releasingPivot) {
+					const float remaining = WrapPi(_previousDesiredYaw - a_actorHeadingRad);
+					if (remaining * _prevYawVel > 0.0f) {
+						const float rate = std::min({ std::abs(_prevYawVel), std::abs(remaining) / dt, StopHeading::kMaxRate });
+						out.yawVelRadS = std::copysign(rate, remaining);
+						out.stopHeading.target = Wrap2Pi(a_actorHeadingRad + out.yawVelRadS * dt);
+					}
 				}
 				_prevYawVel = out.yawVelRadS;
 				_smoothedYawVel = out.yawVelRadS;
@@ -545,20 +592,23 @@ namespace OSF::Locomotion::Movement
 			// Optional subtle keyboard WASD slew softens binary 45/90-deg key jumps
 			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap.
 			const float rawDesiredYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			const float desiredStep = WrapPi(rawDesiredYaw - _previousDesiredYaw);
+			const bool freshReverse = a_cfg.resolveReversalSide && _hasSmoothedDir &&
+				!a_sprintHeld && !a_crouchMode && a_rm.mode == RootMotionMode::kNone &&
+				std::abs(desiredStep) > kPi - 0.12f && speedBefore > 0.60f;
 			// Only carry momentum on successive medium-sized steps in the same
 			// direction. A first press, continuous camera input and sharp cuts keep
 			// their original response. Measure before input smoothing so a 90-degree
 			// command cannot look like a 45-degree step on the following frame.
 			if (a_cfg.jogCurve && _hasSmoothedDir && !a_sprintHeld && !a_walkMode && !a_crouchMode &&
 			    speedBefore >= 2.3f && !_inReversalPivot && a_rm.mode == RootMotionMode::kNone) {
-				const float step = WrapPi(rawDesiredYaw - _previousDesiredYaw);
 				// Enter within ~55 degrees. Allow ~72 once carving, since carrying
 				// momentum increases the remaining angle at the next key change.
 				// A single threshold alternated fast and smooth turns at 240-300 ms.
 				const float errorLimit = _jogCurveActive ? 1.25f : 0.96f;
-				if (std::abs(step) > 0.001f) {
-					const float turnRate = step > 0.0f ? _prevYawVel : -_prevYawVel;
-					_jogCurveActive = std::abs(step) >= kPi / 6 && std::abs(step) <= kPi / 3 && turnRate > 0.25f;
+				if (std::abs(desiredStep) > 0.001f) {
+					const float turnRate = desiredStep > 0.0f ? _prevYawVel : -_prevYawVel;
+					_jogCurveActive = std::abs(desiredStep) >= kPi / 6 && std::abs(desiredStep) <= kPi / 3 && turnRate > 0.25f;
 				}
 				if (_jogCurveActive) {
 					const float error = std::abs(WrapPi(rawDesiredYaw - a_actorHeadingRad));
@@ -567,10 +617,13 @@ namespace OSF::Locomotion::Movement
 			} else {
 				_jogCurveActive = false;
 			}
+			_camera.Step(a_camWorldYawRad, desiredStep, dt,
+				a_cfg.smoothCamera && _hasSmoothedDir && speedBefore > 0.60f && !a_sprintHeld &&
+				!a_crouchMode && !_inReversalPivot && a_rm.mode == RootMotionMode::kNone);
 			_previousDesiredYaw = rawDesiredYaw;
-			float desiredWorldYaw = rawDesiredYaw;
+			float desiredWorldYaw = Wrap2Pi(rawDesiredYaw - _camera.travelLag);
 			if (a_cfg.inputDirHalfLifeSec > 1e-4f && speedBefore > 1.0f && !_inReversalPivot && _hasSmoothedDir) {
-				const float dYaw = WrapPi(rawDesiredYaw - _smoothedDirYaw);
+				const float dYaw = WrapPi(desiredWorldYaw - _smoothedDirYaw);
 				if (std::abs(dYaw) < 2.00f) {
 					const float dirAlpha = usePreExp
 						? a_preExp->dirAlpha
@@ -578,10 +631,10 @@ namespace OSF::Locomotion::Movement
 					_smoothedDirYaw = Wrap2Pi(_smoothedDirYaw + dYaw * dirAlpha);
 					desiredWorldYaw = _smoothedDirYaw;
 				} else {
-					_smoothedDirYaw = rawDesiredYaw;
+					_smoothedDirYaw = desiredWorldYaw;
 				}
 			} else {
-				_smoothedDirYaw = rawDesiredYaw;
+				_smoothedDirYaw = desiredWorldYaw;
 				_hasSmoothedDir = true;
 			}
 			const float desX = std::sin(desiredWorldYaw);
@@ -607,6 +660,7 @@ namespace OSF::Locomotion::Movement
 			const float velDot = (speedBefore > 0.25f) ? (vFwd / speedBefore) : 1.0f;
 			const bool isCircling = (_circlingTimeSec >= 0.26f);
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
+			constexpr float settledAngle = 0.005f;
 			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
 			if (!_inReversalPivot) {
 				const bool wrappingOpposite =
@@ -614,6 +668,19 @@ namespace OSF::Locomotion::Movement
 					(headingErr * _turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
 				const float minRevSpeed = ((a_crouchMode || a_walkMode) ? 1.25f : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
+				// A fresh about-face from straight travel must not inherit a turn
+				// from several strides ago. Keep real angular momentum, otherwise
+				// take the shorter arc. Inside the same tolerance used for
+				// arrival, resolve the tie in camera space. Use the dominant
+				// axis so stick noise near straight travel cannot swap sides.
+				if (freshReverse && velDot < -0.9f && std::abs(headingErr) >= kPi - 0.12f) {
+					if (std::abs(_prevYawVel) > 0.25f)
+						_turnSign = std::copysign(1.0f, _prevYawVel);
+					else if (std::abs(headingErr) < kPi - settledAngle)
+						_turnSign = std::copysign(1.0f, headingErr);
+					else
+						_turnSign = std::copysign(1.0f, std::abs(a_moveX) > std::abs(a_moveY) ? a_moveX : a_moveY);
+				}
 				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;
@@ -832,6 +899,12 @@ namespace OSF::Locomotion::Movement
 				aimWorldYaw = Wrap2Pi(velYaw + velToDes * desBias);
 			}
 
+			if (!_inReversalPivot && _camera.facingLag != 0.0f) {
+				// Aim from the same camera sample as travel. Applying the camera
+				// lag to an already delayed velocity can briefly turn backwards.
+				const float weight = Math::Smoothstep(0.0f, 0.06f, std::abs(_camera.facingLag));
+				aimWorldYaw += weight * WrapPi(rawDesiredYaw - _camera.facingLag - aimWorldYaw);
+			}
 			float aimErr = WrapPi(aimWorldYaw - a_actorHeadingRad);
 			if (_inReversalPivot) {
 				if (std::abs(aimErr) > kPi - 0.12f) {
@@ -880,7 +953,7 @@ namespace OSF::Locomotion::Movement
 				std::isfinite(a_rm.yawRateCw) &&
 				rmYawMatchesAim;
 			float rawYawVel = 0.0f;
-			if (absAimErr < 0.005f) {
+			if (absAimErr < settledAngle) {
 				rawYawVel = 0.0f;
 			} else if (useRmYaw) {
 				// Follow clip's exact TurnPhaseMatcher-scaled rootYawRate (up to 9.5 rad/s = 544 deg/s for
@@ -1150,6 +1223,7 @@ namespace OSF::Locomotion::Movement
 		float _smoothedAccelX = 0.0f;
 		float _smoothedAccelY = 0.0f;
 		bool  _hasSmoothedDir = false;
+		CameraSteering _camera{};
 		bool  _jogCurveActive = false;
 		bool  _launching = false;
 		float _previousDesiredYaw = 0.0f;

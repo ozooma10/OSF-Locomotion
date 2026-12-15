@@ -1157,13 +1157,19 @@ namespace OSF::Locomotion::Matching
 						return { static_cast<std::uint16_t>(a_currentClip), static_cast<std::uint16_t>(clampedF),
 							clip.startFrameIndex + clampedF, 0.0f, false };
 					if (clip.isTurn && clip.isTurn180 && a_query.springStops && !a_query.slopeState && a_query.stopFacing.fromTurn &&
-					    qCtx.stopStyle != StopStyle::kForward && a_query.predictedStopDistM >= 0.0f &&
-					    a_query.predictedStopDistM <= 0.05f) {
-						const auto turn = a_query.stopFacing.turnCw;
-						const auto index = a_db.standingTurns[MotionDatabase::StandingTurnSlot(
-							std::abs(turn) >= 135.0f * Math::kDegToRad, turn > 0.0f)];
-						if (index >= 0)
-							return { static_cast<std::uint16_t>(index), 0, a_db.clips[index].startFrameIndex, 0.0f, true };
+					    qCtx.stopStyle != StopStyle::kForward && a_query.predictedStopDistM >= 0.0f) {
+						// A short stop distance alone can also describe a jog
+						// approaching the plant or already pushing off again.
+						const bool jog = clip.gait == ClipGait::kRunTurn;
+						const auto apex = TurnPhaseMatcher::ApexFrame(a_db, clip);
+						const bool atPlant = !jog || (clampedF >= apex && clampedF - apex < 0.10f * clip.fps);
+						if (atPlant && a_query.predictedStopDistM <= (jog ? 0.12f : 0.05f)) {
+							const auto turn = a_query.stopFacing.turnCw;
+							const auto index = a_db.standingTurns[MotionDatabase::StandingTurnSlot(
+								std::abs(turn) >= 135.0f * Math::kDegToRad, turn > 0.0f)];
+							if (index >= 0)
+								return { static_cast<std::uint16_t>(index), 0, a_db.clips[index].startFrameIndex, 0.0f, true };
+						}
 					}
 				}
 				const bool nearEnd = !clip.isLoop &&
@@ -1425,6 +1431,13 @@ namespace OSF::Locomotion::Matching
 					if (a_query.springStops && clip.isTurn && clip.isTurn180 && clip.gait == ClipGait::kWalk &&
 					    clip.hasBakedEntryWindow && endExclusive > 3u)
 						startInclusive = std::max(startInclusive, endExclusive - 3u);
+					if (a_query.springStops && clip.isTurn && clip.isTurn180 && clip.gait == ClipGait::kRunTurn &&
+					    clip.hasBakedEntryWindow && endExclusive > 0u) {
+						// Leave up to one approach step before the planted foot.
+						const auto apex = TurnPhaseMatcher::ApexFrame(a_db, clip);
+						const auto lead = static_cast<std::uint32_t>(std::round(0.30f * clip.fps));
+						if (apex > lead) startInclusive = std::max(startInclusive, std::min(apex - lead, endExclusive - 1u));
+					}
 					if (clip.isStop && !clip.isMicroStep && a_query.desiredSpeedXY < 0.15f && a_query.predictedStopDistM >= 0.0f) {
 						StopDistanceMatcher::AdjustStopEntryWindowForDistance(
 							a_db, clip, a_query.predictedStopDistM, StopSettleFrame(clip), startInclusive, endExclusive);

@@ -323,6 +323,8 @@ namespace OSF::Locomotion::Movement
 		thread_local bool                                    t_smoothGroundMove = false;
 		std::uintptr_t                                       g_actorSyncReturn = 0;
 		std::atomic<std::uintptr_t>                          g_pendingGroundSync{ 0 };
+		std::atomic_bool                                     g_pendingSmoothMove{ false };
+		std::uintptr_t                                       g_groundController = 0;  // g_stateLock, identity only
 		GroundPosition                                       g_groundPosition;  // g_stateLock
 
 		std::atomic_bool   g_rawLayoutSupported{ false };
@@ -1708,13 +1710,20 @@ namespace OSF::Locomotion::Movement
 		}
 
 		// Match one player Move to one actor sync. The identity is compared only,
-		// never used to access a controller. Drop history on a missed sync or yield.
-		void PrepareGroundSync(void* a_ctrl, bool a_owned)
+		// never used to access a controller. A traversal can inherit only the
+		// preceding move's display delay, never a different controller's history.
+		void PrepareGroundSync(void* a_ctrl, bool a_hasInput)
 		{
-			const auto tag = a_owned ? reinterpret_cast<std::uintptr_t>(a_ctrl) : 0;
-			if (g_pendingGroundSync.exchange(tag, std::memory_order_acq_rel) || !tag) {
+			const auto tag = a_hasInput ? reinterpret_cast<std::uintptr_t>(a_ctrl) : 0;
+			g_pendingSmoothMove.store(t_smoothGroundMove, std::memory_order_relaxed);
+			const bool missed = g_pendingGroundSync.exchange(tag, std::memory_order_acq_rel) != 0;
+			if (missed || !tag || !t_smoothGroundMove) {
 				std::scoped_lock lock{ g_stateLock };
-				g_groundPosition.Reset();
+				if (missed || !tag || tag != g_groundController) g_groundPosition.Reset();
+				if (!t_smoothGroundMove && !g_groundPosition.HasDelay()) {
+					g_pendingGroundSync.store(0, std::memory_order_release);
+					g_groundPosition.Reset();
+				}
 			}
 		}
 
@@ -1733,9 +1742,11 @@ namespace OSF::Locomotion::Movement
 				// the proxy cache, the controller and its collision response.
 				ControllerClock clock{};
 				alignas(16) float end[4]{};
-				const bool eligible = g_active.load(std::memory_order_relaxed) &&
+				const bool unlocked = !g_osfMovementLocked.load(std::memory_order_relaxed);
+				const bool eligible = g_pendingSmoothMove.load(std::memory_order_relaxed) &&
+					g_active.load(std::memory_order_relaxed) &&
 					g_smoothValid.load(std::memory_order_relaxed) &&
-					!g_osfMovementLocked.load(std::memory_order_relaxed) &&
+					unlocked &&
 					!g_nativeMovementOverride.load(std::memory_order_relaxed) &&
 					*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(a_ctrl) + kCharCtrlStateOffset) == 0 &&
 					ReadControllerClock(a_ctrl, clock);
@@ -1743,17 +1754,28 @@ namespace OSF::Locomotion::Movement
 					ReadControllerPosition(a_ctrl, end);
 				}
 
+				// The mantle guard covers the jump frame before the action can
+				// acquire its drive. Never call into the bus under g_stateLock.
+				const bool traversal = !eligible && unlocked &&
+					(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_TakeOverVanillaMantle);
 				std::scoped_lock lock{ g_stateLock };
 				auto tag = reinterpret_cast<std::uintptr_t>(a_ctrl);
 				if (!g_pendingGroundSync.compare_exchange_strong(tag, 0)) {
 					return;
 				}
-				if (!eligible) {
+				if (tag != g_groundController) {
+					g_groundController = tag;
+					g_groundPosition.Reset();
+				}
+				if (!eligible && !traversal) {
 					g_groundPosition.Reset();
 					return;
 				}
-				const auto xy = g_groundPosition.Sample({ end[0], end[1] }, { a_out[0], a_out[1] },
-					clock.steps, clock.stepDt, clock.remainder, g_groundMovementLocked.load(std::memory_order_relaxed));
+				const GroundPosition::XY native{ a_out[0], a_out[1] };
+				const auto xy = traversal ?
+					g_groundPosition.ReleaseToTraversal(native, g_lastFilterDt.load(std::memory_order_relaxed)) :
+					g_groundPosition.Sample({ end[0], end[1] }, native, clock.steps, clock.stepDt,
+						clock.remainder, g_groundMovementLocked.load(std::memory_order_relaxed));
 				if (xy) {
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 					std::scoped_lock traceLock{ Telemetry::controllerTraceLock };
@@ -1814,7 +1836,7 @@ namespace OSF::Locomotion::Movement
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
 					ApplyExternal3DMoveState(a_ctrl, a_moveInput);
-					PrepareGroundSync(a_ctrl, t_smoothGroundMove && a_moveInput);
+					PrepareGroundSync(a_ctrl, a_moveInput != nullptr);
 				}
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 				const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -2918,6 +2940,7 @@ namespace OSF::Locomotion::Movement
 		g_gaitResolver.Reset();
 		g_smoothMover.Reset();
 		g_pendingGroundSync.store(0, std::memory_order_release);
+		g_groundController = 0;
 		g_groundPosition.Reset();
 		g_lowered360Ctrl.Reset();
 		g_was360ActiveIn3P = false;

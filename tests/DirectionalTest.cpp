@@ -966,6 +966,48 @@ namespace
 		}
 	}
 
+	void TestResponsiveReversalSide()
+	{
+		using namespace OSF::Locomotion::Config;
+		const auto profile = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		constexpr float dt = 1.0f / 120.0f;
+		for (bool walk : { false, true }) {
+			for (float yaw : { 0.0f, 1.3f, 3.14f, 5.7f }) {
+				for (float toward : { -1.0f, 1.0f }) {
+					SmoothMover mover;
+					const float heading = Wrap2Pi(yaw + (toward > 0 ? kPi : 0.0f));
+					for (int i = 0; i < 240; ++i)
+						(void)mover.Step(0, -toward, false, walk, yaw, heading, dt, profile.mover);
+					for (float offset : { -0.04f, -0.002f, 0.0f, 0.002f, 0.04f }) {
+						auto state = mover.CapturePredictionState();
+						const float side = std::abs(offset) < 0.005f ? toward : (offset < 0 ? 1.0f : -1.0f);
+						state.turnSign = -side;  // Stale turn from an earlier maneuver.
+						SmoothMover rollout;
+						rollout.RestorePredictionState(mover.VelX(), mover.VelY(), state);
+						const auto out = rollout.Step(0, toward, false, walk, Wrap2Pi(yaw + offset),
+							heading, dt, profile.trajectory.ToMoverConfig());
+						Check(out.activeTurnSign == side && out.yawVelRadS * side > 0,
+							"Fresh reversal follows the shorter arc or uses the requested direction within the arrival tolerance");
+					}
+				}
+			}
+			for (float x : { -1.0f, 1.0f }) {
+				SmoothMover mover;
+				const float heading = Wrap2Pi(-x * kPi / 2);
+				for (int i = 0; i < 240; ++i)
+					(void)mover.Step(-x, 0, false, walk, 0, heading, dt, profile.mover);
+				auto state = mover.CapturePredictionState();
+				const auto straight = mover.Step(x, 0, false, walk, 0, heading, dt, profile.mover);
+				Check(straight.activeTurnSign == x, "Side-to-side reversal respects the new stick direction");
+				state.prevYawVel = state.smoothedYawVel = -x;
+				SmoothMover turning;
+				turning.RestorePredictionState(-x * (walk ? profile.mover.walkSpeedMps : profile.mover.jogSpeedMps), 0, state);
+				const auto moving = turning.Step(x, 0, false, walk, 0, heading, dt, profile.mover);
+				Check(moving.activeTurnSign == -x, "Ongoing rotation takes precedence over an exact reversal tie");
+			}
+		}
+	}
+
 	void TestResponsiveJogSteering()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -980,6 +1022,28 @@ namespace
 
 		constexpr float dt = 1.0f / 120.0f;
 		const auto factors = SmoothMover::StepExpFactors::Make(dt, predicted);
+		// Keep camera inertia in the trajectory rollout, including yaw wrap.
+		// A key change after a pan still uses the new direction immediately.
+		{
+			SmoothMover mover;
+			float heading = 5.0f;
+			bool matches = true;
+			for (int i = -180; i < 180; ++i) {
+				const float camera = Wrap2Pi(5.0f + std::max(i, 0) * dt * 2.0f);
+				SmoothMover rollout;
+				rollout.RestorePredictionState(mover.VelX(), mover.VelY(), mover.CapturePredictionState());
+				const auto future = rollout.StepPrecomputed(0, 1, false, false, camera, heading, dt, &factors, predicted);
+				const auto out = mover.Step(0, 1, false, false, camera, heading, dt, cfg);
+				matches &= Near(out.velX, future.velX) && Near(out.velY, future.velY) && Near(out.yawVelRadS, future.yawVelRadS);
+				heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+			}
+			Check(matches && mover.CapturePredictionState().camera.facingLag > 0.5f,
+				"Camera tracking matches its rollout through a full heading wrap");
+			const auto cut = mover.Step(-1, 0, false, false, Wrap2Pi(8.0f), heading, dt, cfg);
+			const auto after = mover.CapturePredictionState().camera;
+			Check(after.travelLag == 0.0f && after.facingLag == 0.0f && !cut.inReversalPivot,
+				"Discrete cut cancels accumulated pan lag");
+		}
 		for (const float sign : { -1.0f, 1.0f }) {
 			SmoothMover mover;
 			OSF::Locomotion::Matching::TrajectoryPredictor trajectory;
@@ -2343,6 +2407,7 @@ int main()
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
+	TestResponsiveReversalSide();
 	TestResponsiveJogSteering();
 	TestJogTurnCadence();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();

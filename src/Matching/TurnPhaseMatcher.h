@@ -56,6 +56,7 @@ namespace OSF::Locomotion::Matching
 			float maxYawScale = 2.10f;      // scale up cleanly on >180-deg abrupt back-diagonal mouse flicks
 			float yawScaleHalfLifeSec = 0.04f;
 			float minRemainingClipYawRad = 0.25f;  // ~14 deg: finish the authored tail unscaled
+			bool matchPushOffYaw = false;
 		};
 
 		void Reset() noexcept
@@ -63,6 +64,7 @@ namespace OSF::Locomotion::Matching
 			_clip = -1;
 			_postApex = false;
 			_yawScale = 1.0f;
+			_yawGain = 1.0f;
 		}
 
 		// Frame index of the clip's braking apex (minimum root speed in its central plant window).
@@ -200,6 +202,17 @@ namespace OSF::Locomotion::Matching
 				_postApex = false;
 				_yawScale = 1.0f;
 				_apexFrame = ApexFrame(a_db, a_clip);
+				_yawGain = 1.0f;
+				if (a_cfg.matchPushOffYaw && a_clip.isTurn180 && a_clip.fps > 0.0f) {
+					// Some leads have up to 128 degrees left at push-off. Keep
+					// their step timing and steer toward half the turn by then.
+					// Proportional yaw matching raises the remaining clip fraction
+					// to the gain, so solve fraction^gain = 0.5 with gain in [1, 2].
+					const float pushOff = _apexFrame / a_clip.fps + 0.10f;
+					const float left = std::abs(RemainingYawCcw(a_db, a_clip, pushOff));
+					const float fraction = std::clamp(left / Math::kPi, 0.5f, std::sqrt(0.5f));
+					_yawGain = std::log(0.5f) / std::log(fraction);
+				}
 			}
 
 			const float curFrame = a_timeSec * a_clip.fps;
@@ -214,7 +227,7 @@ namespace OSF::Locomotion::Matching
 				if (remDes * remClipCw < 0.0f && std::abs(remDes) > 1.35f) {
 					remDes += (remClipCw > 0.0f ? 1.0f : -1.0f) * turn_detail::kTwoPi;  // +-180 mouse-sweep wrap (matches SmoothMover)
 				}
-				targetScale = std::clamp(remDes / remClipCw, a_cfg.minYawScale, a_cfg.maxYawScale);
+				targetScale = std::clamp(_yawGain * remDes / remClipCw, a_cfg.minYawScale, a_cfg.maxYawScale);
 			}
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float yawAlpha = Math::ExpAlpha(dt, a_cfg.yawScaleHalfLifeSec);
@@ -254,6 +267,7 @@ namespace OSF::Locomotion::Matching
 		std::int32_t  _clip = -1;
 		bool          _postApex = false;
 		float         _yawScale = 1.0f;
+		float         _yawGain = 1.0f;
 		std::uint32_t _apexFrame = 0u;
 	};
 }

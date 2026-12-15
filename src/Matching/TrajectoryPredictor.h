@@ -36,6 +36,8 @@ namespace OSF::Locomotion::Matching
 		float speedScale = 1.0f;       // live Starfield SpeedMult ratio (1.0 normal, >1.0 Amp, <1.0 slowed)
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
 		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
+		bool  preparingWalkCut = false;  // keep the stance while a sharp walking cut is being confirmed
+		bool  cameraSteering = false;    // facing intentionally trails travel during a pan
 		bool  sprintHeld = false;
 		bool  brakingFromSprint = false;
 		bool  walkMode = false;
@@ -122,6 +124,8 @@ namespace OSF::Locomotion::Matching
 			float accelSmoothHalfLifeSec = 0.0f;
 			float inputDirHalfLifeSec = 0.0f;
 			std::optional<Movement::SmoothMover::Steering> jogCurve;
+			bool smoothCamera = false;
+			bool resolveReversalSide = false;
 			std::optional<Movement::SmoothMover::Launch> straightLaunch;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
@@ -159,6 +163,8 @@ namespace OSF::Locomotion::Matching
 				m.aimDesiredBias = aimDesiredBias;
 				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
 				m.jogCurve = jogCurve;
+				m.smoothCamera = smoothCamera;
+				m.resolveReversalSide = resolveReversalSide;
 				m.straightLaunch = straightLaunch;
 				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
 				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
@@ -177,6 +183,7 @@ namespace OSF::Locomotion::Matching
 			_wasReversing = false;
 			_sprintApproach = false;
 			_walkApproach = false;
+			_cameraApproach = false;
 			_stopFacing = {};
 			_releaseTimeSec = -1.0;
 			_lastPivotSec = -1.0;
@@ -604,7 +611,12 @@ namespace OSF::Locomotion::Matching
 			    isMoving && _speedXY > minCurveSpd && !a_inReversalHint && turnAngleRad < maxSteerCurveTurnRad &&
 			    _steerHoldSec >= 0.16f && std::abs(_steerYawRateCw) >= 0.65f) {
 				const std::int8_t steerSign = (_steerYawRateCw >= 0.0f) ? 1 : -1;
-				const float minSteadyHeadRate = std::max(0.55f, 0.70f * std::min(std::abs(_steerYawRateCw), 2.5f));
+				// During a camera pan, heading intentionally trails the bend of
+				// the path. Still require actual rotation toward the requested arc.
+				const bool cameraPan = a_cfg.smoothCamera && !effSprint &&
+					_smoothedCamYawRateCw * steerSign > 0.5f;
+				const float minSteadyHeadRate = std::max(0.55f,
+					(cameraPan ? 0.42f : 0.70f) * std::min(std::abs(_steerYawRateCw), 2.5f));
 				if ((_smoothedHeadingYawRateCw * static_cast<float>(steerSign)) >= minSteadyHeadRate) {
 					effSustainedCurveDir = steerSign;
 				}
@@ -702,6 +714,14 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.speedScale = effSpeedScale;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = sustainedCut90;
+			a_ioQuery.preparingWalkCut = responsiveCut && a_walkMode && _sharpCutSinceSec >= 0.0 && !sustainedCut90;
+			// Neutral input clears the mover's camera lag immediately. Keep
+			// the braking stride on the hips until its orientation warp fades,
+			// or the residual correction swings the torso past the stop.
+			_cameraApproach = a_cfg.smoothCamera && !effSprint && !a_isCrouching &&
+				(hasMoveInput ? std::abs(rolloutMoverState.camera.facingLag) > 1e-4f :
+					_cameraApproach && _speedXY > 0.25f);
+			a_ioQuery.cameraSteering = _cameraApproach;
 			a_ioQuery.sprintHeld = effSprint;
 			// Stop matching runs after the release debounce. A sprint can be
 			// down to jogging speed by then, even with both keys released.
@@ -717,10 +737,24 @@ namespace OSF::Locomotion::Matching
 				_releaseTimeSec = a_timeSec;
 				const bool useApproach = _speedXY < 0.45f * effSpeedScale;
 				const float vx = useApproach ? approachX : _velX, vy = useApproach ? approachY : _velY;
+				// A reversal can already have advanced the capsule on this release
+				// tick. Choose the brake from the last held pose. StopRotation then
+				// subtracts the heading already covered before the new clip starts.
+				const float approachHeading = pivot && a_outgoing->isTurn180 && _count > 1 ?
+					At(1).heading : a_headingRad;
 				_stopFacing = (pivot || FastHypot(vx, vy) >= 0.45f * effSpeedScale) ?
-					StopFacing::Predict(a_headingRad, releaseFacing, vx, vy,
+					StopFacing::Predict(approachHeading, releaseFacing, vx, vy,
 						_smoothedHeadingYawRateCw, _smoothedCamYawRateCw,
 						_wasReversing ? _lastTurnSign : 0.0f, pivot ? a_outgoing : nullptr) : StopFacing{};
+				// Once the camera has stopped, finish the remaining angle toward
+				// the last movement vector. A new pan during braking cannot steer it.
+				const float remaining = Math::WrapPi(releaseFacing - approachHeading);
+				if (_cameraApproach && !pivot && _stopFacing.style == StopStyle::kForward &&
+				    std::abs(_smoothedCamYawRateCw) < 0.20f && std::abs(remaining) < 0.60f &&
+				    remaining * _smoothedHeadingYawRateCw > 0.0f) {
+					_stopFacing = { .coastCw = remaining, .turnCw = remaining,
+						.releaseHeading = approachHeading, .cameraBrake = true };
+				}
 				// The first loop can still carry the pivot's yaw. Finish at the
 				// requested heading instead of coasting past it on release.
 				if (responsiveCut && _lastPivotSec >= 0.0 && a_timeSec - _lastPivotSec <= 0.15 &&
@@ -759,6 +793,10 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.intentVolatility = _intentVolatility;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
+			// Walking can select Turn_180 below the mover's jog pivot threshold.
+			if (!reversingNow && a_cfg.resolveReversalSide && a_walkMode && !a_isCrouching &&
+			    isMoving && turnAngleRad >= 1.85f)
+				a_ioQuery.turnDirHint = a_ioQuery.capsuleTurnDir;
 			a_ioQuery.crispStops = a_cfg.crispStops;
 			a_ioQuery.springStops = a_cfg.brakeSmoothingSec > 0.0f && !a_isCrouching;
 			if (a_ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
@@ -813,7 +851,12 @@ namespace OSF::Locomotion::Matching
 			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s, +1.0s) using exact SmoothMover
 			//    physics at 60 Hz substeps with loop-invariant exp() factors hoisted outside the loop.
 			constexpr float kStep = 1.0f / 60.0f;
-			const Movement::SmoothMover::Config moverCfg = p.cfg.ToMoverConfig();
+			auto moverCfg = p.cfg.ToMoverConfig();
+			// The rollout rotates the camera for both input sources. A stick
+			// turning against a fixed view must keep its direct steering response.
+			if (std::abs(p.moverState.camera.travelLag) < 1e-5f &&
+			    std::abs(p.moverState.camera.facingLag) < 1e-5f)
+				moverCfg.smoothCamera = false;
 			const Movement::SmoothMover::StepExpFactors preExp =
 				Movement::SmoothMover::StepExpFactors::Make(kStep, moverCfg);
 
@@ -1136,6 +1179,9 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.speedScale = 1.0f;
 			a_ioQuery.turnAngleRad = turnAngleRad;
 			a_ioQuery.sustainedCut90 = false;
+			a_ioQuery.preparingWalkCut = false;
+			a_ioQuery.cameraSteering = false;
+			_cameraApproach = false;
 			a_ioQuery.sprintHeld = effSprint;
 			a_ioQuery.brakingFromSprint = false;
 			_sprintApproach = false;
@@ -1474,6 +1520,7 @@ namespace OSF::Locomotion::Matching
 		bool                          _wasReversing = false;
 		bool                          _sprintApproach = false;
 		bool                          _walkApproach = false;
+		bool                          _cameraApproach = false;
 		StopFacing                    _stopFacing{};
 		double                        _releaseTimeSec = -1.0;
 		double                        _lastPivotSec = -1.0;

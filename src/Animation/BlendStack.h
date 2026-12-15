@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
@@ -48,6 +49,7 @@ namespace OSF::Locomotion::Animation
 
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
+		std::optional<float> hipWarpCw;
 	};
 
 	struct InterruptionDeadBlendDecision
@@ -153,6 +155,7 @@ namespace OSF::Locomotion::Animation
 			dst.upperWeight = wasEmpty ? 1.0f : 0.0f;
 			dst.pushOrder = ++_nextPushOrder;
 			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
+			dst.hipWarpCw.reset();
 
 			RecomputeWeights();
 		}

@@ -16,6 +16,8 @@ namespace OSF::Locomotion::Matching
 		float turnCw = 0.0f;
 		float releaseHeading = 0.0f;
 		bool fromTurn = false;
+		bool fromWalkCut = false;
+		bool cameraBrake = false;
 
 		// A moving reversal is already committed. Waiting out another key
 		// gap here advances the old pivot into its push-off before braking.
@@ -40,6 +42,7 @@ namespace OSF::Locomotion::Matching
 				(pivot->turnDir * delta > 0.0f || (pivot->isTurn180 && std::abs(delta) > 172.0f * Math::kDegToRad));
 			if (!turning && vx * vx + vy * vy < 0.01f) return {};
 			plan.fromTurn = turning;
+			plan.fromWalkCut = turning && pivot->gait == ClipGait::kWalk && !pivot->isTurn180;
 			// Carry a little of the incoming turn, even for a forward brake.
 			if (std::abs(headingRate) > 0.20f)
 				plan.coastCw = std::clamp(headingRate * 0.11f, -0.32f, 0.32f);
@@ -53,7 +56,11 @@ namespace OSF::Locomotion::Matching
 				return plan;
 			}
 
-			if (std::abs(delta) < 55.0f * Math::kDegToRad) {
+			// On a quarter turn the planted foot can still trail the capsule
+			// by a full step. Finish that step with a forward brake instead of
+			// starting another 90-degree turn on the other foot.
+			const float forwardLimit = plan.fromWalkCut ? 65.0f : 55.0f;
+			if (std::abs(delta) < forwardLimit * Math::kDegToRad) {
 				if (turning) {
 					plan.coastCw = 0.0f;
 					plan.turnCw = delta;
@@ -65,6 +72,12 @@ namespace OSF::Locomotion::Matching
 			const float side = turning ? pivot->turnDir : (std::abs(committedTurnSign) > 0.5f ? committedTurnSign : headingRate);
 			if (std::abs(delta) > 172.0f * Math::kDegToRad && std::abs(side) > 0.35f && side * delta < 0.0f)
 				delta += std::copysign(Math::kTwoPi, side);
+			const bool jogReversal = turning && pivot->isTurn180 && pivot->gait == ClipGait::kRunTurn;
+			// The outgoing jog can still be rotating quickly when the first
+			// braking step lands. Carry that speed through the approach, then
+			// let the reface clip turn through the remaining angle.
+			if (jogReversal)
+				plan.coastCw = delta * std::clamp(headingRate * 0.30f / delta, 0.0f, 0.40f);
 			const bool halfTurn = std::abs(delta) >= 135.0f * Math::kDegToRad;
 			plan.style = halfTurn ? (delta < 0 ? StopStyle::kLeft180 : StopStyle::kRight180) :
 				(delta < 0 ? StopStyle::kLeft90 : StopStyle::kRight90);
@@ -74,7 +87,8 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] float Coast(float elapsed) const noexcept
 		{
-			return coastCw * (1.0f - std::exp(-std::max(elapsed, 0.0f) / 0.11f));
+			const float tau = cameraBrake ? 0.15f : 0.11f;
+			return coastCw * (1.0f - std::exp(-std::max(elapsed, 0.0f) / tau));
 		}
 
 		[[nodiscard]] float AngleAt(float elapsed, float turnFraction) const noexcept
@@ -110,7 +124,7 @@ namespace OSF::Locomotion::Matching
 			if (standing) plan.coastCw = 0.0f;
 			if (entryYaw != 0.0f) {
 				plan.turnCw += Math::WrapPi(intent.releaseHeading - heading);
-			} else if (intent.fromTurn) {
+			} else if (intent.fromTurn || intent.cameraBrake) {
 				// A forward brake can finish the last part of a pivot. The
 				// capsule may already be several steps ahead of the pose.
 				plan.coastCw = Math::WrapPi(intent.releaseHeading + intent.turnCw - heading);

@@ -2087,11 +2087,7 @@ namespace OSF::Locomotion::Animation
 				: 1.0f;
 			const float remDesiredTurnCw = Math::WrapPi(desiredWorldYaw - a_preVisualHeading);
 
-			Matching::TurnPhaseMatcher::Config turnCfg{};
-			const float turnSpeedScale = std::clamp(a_feelCfg.turn180SpeedScale, 0.85f, 1.50f);
-			turnCfg.baseRate = turnSpeedScale;
-			turnCfg.minRate = 0.90f * turnSpeedScale;
-			turnCfg.maxRate = 1.30f * turnSpeedScale;
+			const auto turnCfg = a_feelCfg.TurnTiming(db, activeClip);
 			a_out.turnMatch = turnPhase.Update(
 				db, currentClip, activeClip, localTimeSec, turnExitFrame,
 				a_query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, a_dt, turnCfg);
@@ -2126,6 +2122,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			float primaryYawRateCcw = 0.0f;
+			GroundedYawBlend rootYaw;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (slotFeat[slotIdx].sampled && slots[slotIdx].isPrimary) {
 					primaryYawRateCcw = slotFeat[slotIdx].yawRateCcw;
@@ -2209,6 +2206,9 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 				a_out.effectiveYawRateCcw += slotYawCcw * w;
+				rootYaw.Add(sc, useBlendProfile ? slots[slotIdx].rootWeight : w, slotYawCcw,
+					slots[slotIdx].localTimeSec, remDesiredTurnCw,
+					a_feelCfg.mover.smoothCamera && !a_query.sprintHeld && !a_combatMode);
 			}
 			if (featureWeightSum > 1e-4f) {
 				const float invW = 1.0f / featureWeightSum;
@@ -2317,38 +2317,29 @@ namespace OSF::Locomotion::Animation
 			} else {
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep || a_airStep.isLandingPose;
-				const bool idleStartDebounce = (activeClip.gait == Matching::ClipGait::kIdle) && (a_moveMag > 0.08f);
-				const bool curvingArc = activeClip.isArcLoop && a_out.hasMoveInput && (a_query.actualSpeedXY >= 1.0f);
-				const bool accumulateOffset = !a_airStep.isLandingPose && (
-					effectiveReversal || activeClip.isTurn || activeClip.isStanceTransition ||
-					activeClip.isStart || curvingArc ||
-					idleStartDebounce);
+				rootYaw.Resolve(activeClip, effectiveReversal, a_out.hasMoveInput, a_query.actualSpeedXY,
+					a_airStep.isLandingPose, a_out.effectiveYawRateCcw, a_query.preparingWalkCut);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
-				// Subtle organic hip/root spring lag (~6-12 deg) into mouse-steered curves during regular cruise
-				// so the character flows fluidly into turns instead of feeling rigidly bolted to capsule heading.
-				// Tightened on Snappy for immediate visual turn tracking.
-				const float curveLagFrac = (!accumulateOffset && !isIdleOrStopping && a_out.hasMoveInput && a_query.actualSpeedXY >= 1.10f)
-					? ((a_feelCfg.preset == Config::FeelPreset::kSnappy) ? 0.10f : 0.28f)
-					: 0.0f;
-				auto offRootCfg = a_feelCfg.RootRotation(activeClip);
+				const float curveLagFrac = a_feelCfg.CurveLag(!isIdleOrStopping && a_out.hasMoveInput, a_query.actualSpeedXY);
+				auto offRootCfg = a_feelCfg.RootRotation(activeClip, stopRotation.plan);
 				if (a_lowerBodyOnly) {
 					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope
 					// relative to Starfield's live lowered-weapon chest (prevents torso shear on 180° pivots).
 					offRootCfg.maxOffsetTurnRad = std::min(offRootCfg.maxOffsetTurnRad, 0.88f);
 					offRootCfg.maxOffsetNormalRad = std::min(offRootCfg.maxOffsetNormalRad, 0.62f);
 				}
-				a_out.offsetRootCw = offsetRoot.Update(
+				a_out.offsetRootCw = offsetRoot.UpdateBlended(
 					a_ctx.headingRad,
-					a_out.effectiveYawRateCcw,
-					1.0f,  // already scaled by each slot's independent playRate
-					accumulateOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
+					rootYaw.authoredRateCcw,
+					rootYaw.authoredWeight,
 					allowWideOffset,
 					a_dt,
 					offRootCfg,
 					isIdleOrStopping,
-					curveLagFrac);
+					curveLagFrac, stopRotation.plan.fromTurn && stopRotation.Active(),
+					!a_out.hasMoveInput && (a_query.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 			}
 			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 
@@ -2370,10 +2361,10 @@ namespace OSF::Locomotion::Animation
 						trajVx, trajVy,
 						a_out.postVisualHeading,
 						slotFeat[slotIdx].dispX, slotFeat[slotIdx].dispY,
-						slotOrientWeight, a_dt, slotOrientCfg);
-					if (std::abs(slotWarpCw) >= 1e-4f) {
-						ApplyOrientationWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw);
-					}
+						slotOrientWeight, a_dt, slotOrientCfg, &slots[slotIdx].hipWarpCw,
+						a_query.cameraSteering && !a_combatMode && !a_lowerBodyOnly && !a_airStep.ownsPose);
+					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw,
+						*slots[slotIdx].hipWarpCw);
 					a_out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
 				}
 				if (featureWeightSum > 1e-4f) {

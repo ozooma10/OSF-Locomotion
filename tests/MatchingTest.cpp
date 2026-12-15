@@ -3669,6 +3669,13 @@ namespace
 		}
 	};
 
+	struct ReplayRow { float dt, mx, my, camYaw, heading, capX, capY; double t; };
+	struct ReplayFacing { float visual; float capsule; bool arc; bool loop; bool turn; bool standing; bool refacing; };
+
+	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
+		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
+		bool a_verbose, const std::filesystem::path& posePath);
+
 	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose, bool a_walk,
 		const std::filesystem::path& posePath)
 	{
@@ -3686,25 +3693,6 @@ namespace
 			std::fprintf(stderr, "Failed to load GLBs: %s\n", err.c_str());
 			return 1;
 		}
-		std::unordered_map<std::string, int> byName;
-		const auto names = lib.skeleton->joint_names();
-		for (int i = 0; i < lib.NumJoints(); ++i) {
-			std::string lo{ names[i] };
-			for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-			byName[lo] = i;
-		}
-		if (!byName.contains("l_toe") || !byName.contains("r_toe")) {
-			std::fprintf(stderr, "Replay requires both toe joints to measure foot contact.\n");
-			return 1;
-		}
-		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName.at("l_toe") };
-		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
-		JogStopTrace plantTrace;
-		WalkStopTrace walkTrace;
-		WalkRestartTrace restart;
-		Vec3 prevHips{};
-		bool restarting = false;
-
 		std::ifstream in(a_csvPath);
 		if (!in) {
 			std::fprintf(stderr, "Cannot open CSV: %s\n", a_csvPath.string().c_str());
@@ -3715,8 +3703,7 @@ namespace
 		const auto releaseField = header.find(",early_release,");
 		const auto releaseColumn = static_cast<std::size_t>(std::count(header.begin(),
 			header.begin() + std::min(releaseField, header.size()), ',')) + 1;
-		struct Row { float dt, mx, my, camYaw, heading, capX, capY; double t; };
-		std::vector<Row> rows;
+		std::vector<ReplayRow> rows;
 		std::string line;
 		while (std::getline(in, line)) {
 			if (line.empty()) continue;
@@ -3737,6 +3724,33 @@ namespace
 			});
 		}
 		if (rows.empty()) return 1;
+		return ReplayMovement(db, lib, rows, a_walk, nullptr, a_csvPath, a_verbose, posePath);
+	}
+
+	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
+		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
+		bool a_verbose, const std::filesystem::path& posePath)
+	{
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) {
+			std::string lo{ names[i] };
+			for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+			byName[lo] = i;
+		}
+		if (!byName.contains("l_toe") || !byName.contains("r_toe")) {
+			std::fprintf(stderr, "Replay requires both toe joints to measure foot contact.\n");
+			return 1;
+		}
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName.at("l_toe") };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
+		const SpineChainIndices spine{ left.com, left.hips,
+			{ byName.at("c_spine"), byName.at("c_spine1"), byName.at("c_spine2"), byName.at("c_chest") } };
+		JogStopTrace plantTrace;
+		WalkStopTrace walkTrace;
+		WalkRestartTrace restart;
+		Vec3 prevHips{};
+		bool restarting = false;
 
 		std::ofstream pose;
 		if (!posePath.empty()) {
@@ -3998,11 +4012,12 @@ namespace
 				? std::clamp((out.velX * std::sin(desYaw) + out.velY * std::cos(desYaw)) / out.speed, -1.0f, 1.0f)
 				: 1.0f;
 			const auto& actClip = db.clips[curC];
-			TurnPhaseMatcher::Config tCfg{}; tCfg.minRate = 0.90f; tCfg.maxRate = 1.30f;
+			const auto tCfg = feel.TurnTiming(db, actClip);
 			const float remaining = OSF::Locomotion::Movement::WrapPi(desYaw - preVis);
 			const auto tm = tpm.Update(db, curC, actClip, curT, MotionMatcher::TurnExitFrame(actClip, q),
 				q.smoothedSpeedXY, vDot, remaining, dt, tCfg);
 			float primYawCcw = 0.0f;
+			GroundedYawBlend rootYaw;
 			for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
 				if (slots[si].active && slots[si].isPrimary) {
 					const auto& sc = db.clips[slots[si].clipIndex];
@@ -4052,6 +4067,7 @@ namespace
 					if (oppCap || oppPrim) sYawCcw = 0.0f;
 				}
 				effYawCcw += sYawCcw * w;
+				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining, feel.mover.smoothCamera);
 				cL += smf.contactL * w;
 				cR += smf.contactR * w;
 				wSum += w;
@@ -4075,13 +4091,31 @@ namespace
 			}
 
 			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
-			const bool accOff = effRev || actClip.isTurn || actClip.isStart || (actClip.isArcLoop && q.isMoving && out.speed >= 1.0f);
+			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut);
 			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
-			const float curveLag = (!accOff && !isIdleOrStop && q.isMoving && out.speed >= 1.1f) ? 0.28f : 0.0f;
-			const float offCw = orb.Update(hdg, effYawCcw, 1.0f, accOff ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-				wideOff, dt, feel.RootRotation(actClip), isIdleOrStop, curveLag);
+			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
+			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
+				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan), isIdleOrStop, curveLag,
+				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active(),
+				!q.isMoving && (q.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 
+			// Include the per-slot steering correction before measuring the
+			// blended body. OffsetRoot alone misses a second turn at arc entry.
+			for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
+				auto& slot = slots[si];
+				if (!slot.active || std::max(slot.weight, slot.upperWeight) <= 1e-4f) continue;
+				const auto& sc = db.clips[slot.clipIndex];
+				const auto frame = std::clamp<int>(static_cast<int>(std::lround(slot.localTimeSec * sc.fps)),
+					0, static_cast<int>(sc.frameCount) - 1);
+				const auto& mf = db.frames[sc.startFrameIndex + frame];
+				const float weight = sc.RefacingStop() || sc.isTurn180 || sc.isPivot || sc.isBoxCut || sc.isStandTurn
+					? 0.0f : mf.enableWarping;
+				const float warp = OrientationWarper::StepWarpAngle(slot.orientWarpCw, tp.SmoothedVelX(),
+					tp.SmoothedVelY(), orb.VisualWorldHeading(hdg), mf.trajPosXY[1][0], mf.trajPosXY[1][1],
+					weight, dt, {}, &slot.hipWarpCw, q.cameraSteering);
+				ApplySteeringWarpToSoa(slotSoa[si], numJoints, spine, warp, *slot.hipWarpCw);
+			}
 			if (nS == 1) {
 				std::vector<JointTrs> trs; UnpackSoaToTrs(slotSoa[singleS], numJoints, trs);
 				for (int j = 0; j < numJoints; ++j) {
@@ -4162,6 +4196,11 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
+			if (facing) {
+				const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
+				facing->push_back({ hdg + std::atan2(forward.x, forward.y), hdg, actClip.isArcLoop, actClip.isLoop,
+					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop() });
+			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
 				const auto toeL = WorldToe(aw, postL, disp[left.toe]);
@@ -4273,6 +4312,7 @@ namespace
 			else { if (arcRun > 0 && arcRun <= 4) ++shortArcs; arcRun = 0; }
 		}
 
+		if (facing) return 0;
 		if (pose.is_open()) {
 			pose.close();
 			if (!pose) return 1;
@@ -4830,6 +4870,198 @@ namespace
 	//   3. Stacked -22 mm PelvisDynamics sag on top of authored Stop knee-bend
 	//   4. High-speed Run_Loop -> Walk_Stop posture snap in Responsive
 	//   5. Braking foot skating forward at rest before its authored step back to idle
+	void TestCameraSteering(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (bool walk : { false, true }) {
+				for (float sign : { -1.0f, 1.0f }) {
+					const float rate = sign * (walk ? 90.0f : 120.0f) * kDegToRad;
+					std::vector<ReplayRow> rows;
+					const int release = 6 * hz + static_cast<int>(std::round(0.417f * hz));
+					for (int i = -4 * hz; i <= 3 * hz; ++i) {
+						const float t = i * dt;
+						rows.push_back({ dt, 0, t >= -3.1f && i + 4 * hz < release ? 1.0f : 0.0f, rate * std::clamp(t, 0.0f, 2.0f),
+							0, 0, 0, t + 4.0 });
+					}
+					std::vector<ReplayFacing> facing;
+					if (ReplayMovement(db, lib, rows, walk, &facing, {}, false, {}) || facing.size() != rows.size()) {
+						Check(false, "Camera sweep returned an incomplete pose trace");
+						continue;
+					}
+					// Mover reached half the pan rate near 400 ms and 90% near
+					// 870 ms. The old jog overshot, then slowed as the arc faded in.
+					float peak = 0.0f, dip = 0.0f, minRate = 0.0f;
+					bool sawArc = false;
+					const auto fraction = [&](std::size_t i) {
+						return WrapPi(facing[i].visual - facing[i - 1].visual) / (rate * dt);
+					};
+					for (int i = 4 * hz + 1; i <= 6 * hz; ++i) {
+						const float ratio = fraction(i);
+						peak = std::max(peak, ratio);
+						dip = std::max(dip, peak - ratio);
+						minRate = std::min(minRate, ratio);
+						sawArc |= facing[i].arc;
+					}
+					const float early = fraction(4 * hz + 2 * hz / 5);
+					const float lag = WrapPi(rows[6 * hz].camYaw - facing[6 * hz].visual) / rate;
+					Check(walk || sawArc, "Sustained jogging pan reaches a curved running clip");
+					Check(minRate > -0.01f && dip < 0.06f && peak < 1.05f && peak > 0.95f,
+						"Camera pan accelerates through the clip blend without reversing or overshooting");
+					Check(early > 0.38f && early < 0.65f && lag > 0.39f && lag < 0.52f,
+						"Camera response eases in and holds the measured turn offset");
+					float fastest = 0.0f, slowest = 0.0f;
+					for (std::size_t i = release; i < rows.size(); ++i) {
+						fastest = std::max(fastest, fraction(i));
+						slowest = std::min(slowest, fraction(i));
+					}
+					const float lagAfter = WrapPi(rows.back().camYaw - facing.back().visual) / rate;
+					Check(fastest > 0.25f && fastest < 0.45f && slowest > -0.05f && std::abs(lagAfter) < 0.03f,
+						"Camera brake eases to the last direction without a second surge or recoil");
+				}
+			}
+		}
+	}
+
+	void TestWalkCutEntry(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (float side : { -1.0f, 1.0f }) {
+				std::vector<ReplayRow> rows;
+				for (int i = -6 * hz; i <= hz; ++i)
+					rows.push_back({ dt, i >= 0 ? side : 0.0f, i < 0 && i >= -5 * hz ? 1.0f : 0.0f,
+						0, 0, 0, 0, (i + 6 * hz) * double(dt) });
+				std::vector<ReplayFacing> facing;
+				if (ReplayMovement(db, lib, rows, true, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Walking cut returned an incomplete pose trace");
+					continue;
+				}
+				const int start = 6 * hz;
+				Check(facing[start - 1].loop && facing[start + hz / 8].turn,
+					"Walking cut goes from a steady loop to the planted turn");
+				float peak = 0.0f;
+				for (int i = start; i <= start + hz / 10; ++i) {
+					const float step = WrapPi(facing[i].visual - facing[i - 1].visual);
+					const float prior = WrapPi(facing[i - 1].visual - facing[i - 2].visual);
+					peak = std::max(peak, std::abs(step - prior));
+				}
+				Check(peak < 60.0f * dt * dt && side * WrapPi(facing.back().visual) > 1.35f,
+					"Walking cut avoids the early yaw spike and still completes the turn");
+
+				// Release at 417 ms. The lead foot is still stepping around the
+				// corner. Starting a second turn adds about 150 ms on the right.
+				const int release = start + static_cast<int>(std::round(25.0f * hz / 60.0f));
+				for (int i = release; i <= start + hz; ++i) rows[i].mx = 0.0f;
+				facing.clear();
+				if (ReplayMovement(db, lib, rows, true, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Interrupted walking cut returned an incomplete pose trace");
+					continue;
+				}
+				const auto progress = [&](float time) {
+					return side * WrapPi(facing[start + static_cast<int>(std::round(time * hz))].visual) * kRadToDeg;
+				};
+				Check(progress(0.6f) < 76.0f && progress(0.87f) >= 81.0f && progress(1.0f) <= 92.0f,
+					"Walking brake finishes a quarter turn without rushing or planting twice");
+			}
+		}
+	}
+
+	void TestPivotTiming(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Durations are in 60 Hz ticks. Repeat the push-off release with
+		// both directions and a different stride phase.
+		struct Trial { bool walk; float direction; int approach; int hold; };
+		constexpr Trial trials[] = {
+			{ false, 1, 98, 12 }, { false, 1, 98, 18 }, { false, 1, 98, 25 }, { false, 1, 98, 70 },
+			{ false, -1, 98, 25 }, { false, 1, 119, 25 }, { false, -1, 119, 25 },
+			{ false, -1, 98, 70 }, { false, 1, 119, 70 }, { false, -1, 119, 70 },
+			{ true, 1, 98, 25 }, { true, -1, 98, 25 }
+		};
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (const auto& [walk, direction, approach, hold] : trials) {
+				std::vector<ReplayRow> rows;
+				for (int i = -4 * hz; i < 2 * hz; ++i) {
+					const bool approaching = i < 0 && i * 60 >= -approach * hz;
+					const bool reverse = i >= 0 && i * 60 < hold * hz;
+					rows.push_back({ 1.0f / hz, 0, approaching ? direction : reverse ? -direction : 0.0f,
+						0, 0, 0, 0, 4.0 + double(i) / hz });
+				}
+				std::vector<ReplayFacing> facing;
+				if (ReplayMovement(db, lib, rows, walk, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Pivot timing replay returned an incomplete pose trace");
+					continue;
+				}
+				const int start = 4 * hz;
+				const auto& handoff = facing[start + hz / 2];
+				const auto yaw = [&](int ticks) {
+					const auto delta = facing[start + (ticks * hz + 30) / 60].visual - facing[start - 1].visual;
+					return std::abs(WrapPi(delta)) * kRadToDeg;
+				};
+				if (hold == 18) {
+					Check(handoff.standing, "A jog released at the plant finishes in place");
+				} else if (hold < 70) {
+					Check(handoff.refacing, "A moving reversal release keeps its braking step");
+					if (hold == 25)
+						Check(yaw(36) < 162 && yaw(66) >= 162, "Push-off brake avoids an early finish or a second long pivot");
+				} else {
+					// Allow a frame of sampling error at about 300 degrees per second.
+					const float maxAtPushOff = 105.0f + 300.0f / hz;
+					Check(handoff.turn && yaw(24) > 75 && yaw(24) < maxAtPushOff && yaw(36) > 130 && yaw(36) < 162,
+						"Held jog reversal plays the approach and push-off at the authored cadence");
+					Check(yaw(45) >= 162, "Both jog leads reach 90 percent of the reversal within 750 ms");
+				}
+			}
+		}
+	}
+
+	void TestPivotRelease(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Replay the 300 ms reversal and the 165 degree case that used to
+		// select idle at 30 Hz after the capsule advanced past the brake threshold.
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (bool walk : { false, true }) {
+				for (float angle : { -178.0f, 165.0f, 178.0f, 180.0f }) {
+					const float target = angle * kDegToRad;
+					std::vector<ReplayRow> rows;
+					std::size_t release = 0;
+					for (int i = 1; i < 6 * hz; ++i) {
+						const int tick = i * 60;
+						const bool forward = tick >= 90 * hz && tick < 188 * hz;
+						const bool reverse = tick >= 188 * hz && tick < 206 * hz;
+						if (reverse) release = rows.size() + 1;
+						rows.push_back({ dt, reverse && angle < 180 ? std::sin(target) : 0.0f,
+							forward ? 1.0f : reverse ? std::cos(target) : 0.0f, 0, 0, 0, 0, double(i) / hz });
+					}
+					std::vector<ReplayFacing> facing;
+					if (ReplayMovement(db, lib, rows, walk, &facing, {}, false, {}) || facing.size() != rows.size()) {
+						Check(false, "Pivot release returned an incomplete pose trace");
+						continue;
+					}
+					const auto step = [&](std::size_t i) { return WrapPi(facing[i].visual - facing[i-1].visual); };
+					const float prior = step(release - 1);
+					const float capsule = WrapPi(facing[release].capsule - facing[release - 1].capsule);
+					const float side = angle > 0.0f && angle < 180.0f ? 1.0f : -1.0f;
+					Check(side * prior > 0 && side * capsule > 0,
+						"Reversal uses the requested side for the body and capsule across the yaw seam");
+					Check(std::abs(prior) > dt && prior * capsule > 0 && prior * step(release) > 0,
+						"Releasing a reversal keeps both the capsule and the body turning");
+					// UE5 peak change was about one degree per frame at 60 Hz.
+					for (auto i = release; i <= release + 2; ++i)
+						Check(std::abs(step(i) - step(i-1)) < 75.0f * dt * dt,
+							"Reversal hands rotation to the stop without a catch-up frame");
+					Check(std::abs(WrapPi(facing.back().visual - target)) < 3.0f * kDegToRad,
+						"Short reversal settles at the requested heading");
+				}
+			}
+		}
+	}
+
 	void TestFullBodyStopFluidity()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -4849,6 +5081,10 @@ namespace
 			Check(false, "FullBodyStopFluidity: failed to load GLBs");
 			return;
 		}
+		TestCameraSteering(db, lib);
+		TestWalkCutEntry(db, lib);
+		TestPivotTiming(db, lib);
+		TestPivotRelease(db, lib);
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();
 		for (int i = 0; i < lib.NumJoints(); ++i) {
