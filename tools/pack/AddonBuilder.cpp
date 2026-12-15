@@ -59,8 +59,17 @@ namespace OSF::Locomotion::Animation
 				const auto& conditions = doc.at("when");
 				Require(conditions.is_object() && !conditions.empty(), "version 2 requires a nonempty when object");
 				for (const auto& [key, value] : conditions.items()) {
-					if (key == "equippedWeapon") {
-						CopyText(when.equippedWeapon, value.get<std::string>());
+					if (key == "equippedWeapon" || key == "weaponType") {
+						Require(!when.equippedWeapon[0], "use either weaponType or equippedWeapon per pack");
+						const auto selector = value.get<std::string>();
+						if (key == "weaponType") {
+							Require(std::find(kWeaponTypes.begin() + 1, kWeaponTypes.end(), selector) != kWeaponTypes.end(),
+								"weaponType must be pistol, rifle, shotgun, heavy or melee");
+							CopyText(when.equippedWeapon, "type:" + selector);
+						} else {
+							Require(!selector.starts_with("type:"), "use weaponType for a category");
+							CopyText(when.equippedWeapon, selector);
+						}
 						continue;
 					}
 					Require(value.is_boolean(), "expected boolean condition " + key);

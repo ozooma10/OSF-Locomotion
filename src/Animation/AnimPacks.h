@@ -14,6 +14,11 @@ namespace OSF::Locomotion::Animation
 	inline constexpr std::uint32_t kUnknownWeapon = UINT32_MAX;
 	using ResolveWeapon = std::uint32_t (*)(std::string_view plugin, std::uint32_t local);
 
+	enum class WeaponType : std::uint8_t { Unknown, Pistol, Rifle, Shotgun, Heavy, Melee };
+	inline constexpr std::array<std::string_view, 6> kWeaponTypes{
+		"unknown", "pistol", "rifle", "shotgun", "heavy", "melee"
+	};
+
 	struct PackState
 	{
 		Audience player = Audience::Universal;
@@ -21,6 +26,7 @@ namespace OSF::Locomotion::Animation
 		bool weaponDrawn = false;
 		std::optional<bool> lowGravity;
 		std::uint32_t weapon = kUnknownWeapon;  // Zero means confirmed empty.
+		WeaponType weaponType{};
 
 		static std::optional<bool> LowGravity(bool known, float g, bool zeroG) noexcept
 		{
@@ -36,7 +42,7 @@ namespace OSF::Locomotion::Animation
 		ConditionTest spacesuit{};
 		ConditionTest weaponDrawn{};
 		ConditionTest lowGravity{};
-		char equippedWeapon[268]{};  // Empty, any, none, or Plugin.esm:localHex
+		char equippedWeapon[268]{};  // Empty, any, none, Plugin.esm:localHex, or type:name
 	};
 	static_assert(sizeof(AddonConditions) == 280);
 
@@ -73,6 +79,7 @@ namespace OSF::Locomotion::Animation
 		Audience audience{};
 		std::int32_t priority = 0;
 		AddonConditions when{};
+		WeaponType weaponType{};
 		std::uint32_t weaponID = kUnknownWeapon;
 		std::uint32_t localID = 0;
 		std::string plugin;
@@ -109,6 +116,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool HasSexOverrides() const noexcept { return _bySex; }
 		[[nodiscard]] bool HasConditions() const noexcept { return !_states.empty(); }
 		[[nodiscard]] bool NeedsEquipment() const noexcept { return _states.size() > 1; }
+		[[nodiscard]] bool NeedsWeaponType() const noexcept { return _byWeaponType; }
 		[[nodiscard]] Selection Select(const PackState& state) const noexcept;
 		[[nodiscard]] const ResolvedBank* Find(BankKind kind, Audience player) const noexcept
 		{
@@ -118,9 +126,11 @@ namespace OSF::Locomotion::Animation
 
 	private:
 		bool _bySex = false;
+		bool _byWeaponType = false;
 		std::array<Selection, 3> _defaults{};
 		// 3 audiences x 2 visible outfits x 2 draw states x 3 gravity states.
-		std::map<std::uint32_t, std::array<Selection, 36>> _states;
+		using EquipmentKey = std::pair<std::uint32_t, WeaponType>;
+		std::map<EquipmentKey, std::array<Selection, 36>> _states;
 		std::vector<std::unique_ptr<ResolvedBank>> _variants;
 	};
 }

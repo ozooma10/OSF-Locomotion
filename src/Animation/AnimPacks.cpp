@@ -42,6 +42,16 @@ namespace OSF::Locomotion::Animation
 				c.lowGravity > ConditionTest::Yes || c.equippedWeapon[sizeof(c.equippedWeapon) - 1]) return false;
 			const std::string_view key(c.equippedWeapon);
 			if (key.empty() || key == "any" || key == "none") return true;
+			// The type: namespace cannot be mistaken for a plugin key by v2 readers.
+			if (key.starts_with("type:")) {
+				for (std::size_t i = 1; i < kWeaponTypes.size(); ++i) {
+					if (key.substr(5) == kWeaponTypes[i]) {
+						pack.weaponType = static_cast<WeaponType>(i);
+						return true;
+					}
+				}
+				return false;
+			}
 			const auto colon = key.find(':');
 			if (colon == key.npos || colon == 0 || colon > 259 || key.size() - colon > 7) return false;
 			const auto file = key.substr(0, colon);
@@ -63,6 +73,7 @@ namespace OSF::Locomotion::Animation
 				!matches(c.weaponDrawn, state.weaponDrawn)) return false;
 			if (!c.equippedWeapon[0]) return true;
 			if (state.weapon == kUnknownWeapon) return false;
+			if (pack.weaponType != WeaponType::Unknown) return state.weapon != 0 && pack.weaponType == state.weaponType;
 			if (!pack.plugin.empty()) return state.weapon == pack.weaponID;
 			return (std::string_view(c.equippedWeapon) == "any") == (state.weapon != 0);
 		}
@@ -253,10 +264,13 @@ namespace OSF::Locomotion::Animation
 				return b.audience == Audience::Universal;
 			if (Specificity(a.when) != Specificity(b.when)) return Specificity(a.when) > Specificity(b.when);
 			if (a.plugin.empty() != b.plugin.empty()) return !a.plugin.empty();
+			if ((a.weaponType == WeaponType::Unknown) != (b.weaponType == WeaponType::Unknown))
+				return b.weaponType == WeaponType::Unknown;
 			return a.id < b.id;
 		});
 		// Missing plugin keys cannot match. Never turn one into an "empty" rule.
 		std::set<std::uint32_t> weapons;
+		std::set<WeaponType> types;
 		for (auto& pack : packs) {
 			if (!pack.plugin.empty()) {
 				pack.weaponID = resolve ? resolve(pack.plugin, pack.localID) : 0;
@@ -266,6 +280,7 @@ namespace OSF::Locomotion::Animation
 				}
 				weapons.insert(pack.weaponID);
 			}
+			if (pack.weaponType != WeaponType::Unknown) types.insert(pack.weaponType);
 			if (pack.when.equippedWeapon[0]) {
 				weapons.insert(0);
 				weapons.insert(kOtherWeapon);
@@ -289,12 +304,15 @@ namespace OSF::Locomotion::Animation
 			_defaults[i] = build({ static_cast<Audience>(i) }, true);
 			_bySex |= _defaults[i] != _defaults[0];
 		}
-		for (auto weapon : weapons) {
-			auto& table = _states[weapon];
+		// Preserve exact matches and fill their omitted slots from type rules.
+		// Materialize only types requested by an installed pack.
+		_byWeaponType = !types.empty();
+		auto buildTable = [&](std::uint32_t weapon, WeaponType type) {
+			auto& table = _states[{ weapon, type }];
 			for (bool suit : { false, true }) {
 				for (bool drawn : { false, true }) {
 					for (auto low : { std::optional<bool>{}, std::optional{ true }, std::optional{ false } }) {
-						PackState state{ Audience::Universal, suit, drawn, low, weapon };
+						PackState state{ Audience::Universal, suit, drawn, low, weapon, type };
 						auto& universal = table[Index(state)];
 						universal = build(state, false);
 						for (auto sex : { Audience::Male, Audience::Female }) {
@@ -306,6 +324,12 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 			}
+		};
+		for (auto weapon : weapons) buildTable(weapon, WeaponType::Unknown);
+		for (auto type : types) {
+			for (auto weapon : weapons) {
+				if (weapon != 0 && weapon != kUnknownWeapon) buildTable(weapon, type);
+			}
 		}
 		return report;
 	}
@@ -315,8 +339,12 @@ namespace OSF::Locomotion::Animation
 		PackState safe = state;
 		if (safe.player > Audience::Female) safe.player = Audience::Universal;
 		if (_states.empty()) return _defaults[static_cast<unsigned>(safe.player)];
-		auto it = _states.find(NeedsEquipment() ? safe.weapon : kUnknownWeapon);
-		if (it == _states.end()) it = _states.find(kOtherWeapon);
+		const auto weapon = NeedsEquipment() ? safe.weapon : kUnknownWeapon;
+		auto type = safe.weaponType;
+		if (!_byWeaponType || !weapon || weapon == kUnknownWeapon || !_states.contains({ kOtherWeapon, type }))
+			type = WeaponType::Unknown;
+		auto it = _states.find({ weapon, type });
+		if (it == _states.end()) it = _states.find({ kOtherWeapon, type });
 		return it->second[Index(safe)];
 	}
 }

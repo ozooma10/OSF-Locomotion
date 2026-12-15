@@ -44,34 +44,44 @@ namespace OSF::Locomotion::Animation::PackEquipment
 			return getter;
 		}
 
-		std::uint32_t ReadPrimary()
+		Primary ReadPrimary(const TypeKeywords* types)
 		{
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !player->parentCell || !player->currentProcess) return kUnknownWeapon;
+			if (!player || !player->parentCell || !player->currentProcess) return {};
 			// OSF RE engine.animation_graphs and gameplay.remote_player_puppets.
 			// The .244 GetEquippedWeapon wrapper takes actor in R8, primary
 			// index in R9D and releases the temporary instance before returning.
 			const auto* form = PrimaryGetter()(nullptr, 0, player, 0);
-			if (!form) return 0;
-			if (form->GetFormType() != RE::FormType::kWEAP) return kUnknownWeapon;
-			const auto id = form->GetFormID();
-			return id == 0x000001f4 ? 0 : id;  // Starfield.esm inherent unarmed form.
+			if (!form) return { 0 };
+			const auto* weapon = form->As<RE::TESObjectWEAP>();
+			if (!weapon) return {};
+			const auto id = weapon->GetFormID();
+			if (id == 0x000001f4) return { 0 };  // Starfield.esm inherent unarmed form.
+			if (!types) return { id };
+
+			// Steam .244 RTTI: WEAP keyword component +1E0. The keyword
+			// implementation at RVA 5C8ED0 walks its direct array at +20.
+			static_assert(offsetof(RE::TESObjectWEAP, keywords) == 0x200);
+			const auto type = types->Classify(weapon->keywords, [](const RE::BGSKeyword* keyword) {
+				return keyword ? keyword->GetFormID() : 0u;
+			});
+			return { id, type };
 		}
 
-		bool Submit(std::uint32_t ticket) noexcept
+		bool Submit(std::uint32_t ticket, const TypeKeywords* types) noexcept
 		{
 			try {
 				auto* queue = Queue::GetSingleton();
 				if (!queue || !Queue::IsQueueEnabled()) return false;
 				// This read needs ownership, not a frame boundary. AddTask may
 				// run inline. Recheck ownership and the ticket in either case.
-				queue->AddTask([ticket]() noexcept {
-					auto result = kUnknownWeapon;
+				queue->AddTask([ticket, types]() noexcept {
+					Primary result;
 					try {
 						if (cache.Pending(ticket) && Queue::IsQueueEnabled() &&
-							Queue::GetDrainOwnerThreadID() == REX::W32::GetCurrentThreadId()) result = ReadPrimary();
+							Queue::GetDrainOwnerThreadID() == REX::W32::GetCurrentThreadId()) result = ReadPrimary(types);
 					} catch (...) {}
-					cache.Publish(ticket, result);
+					cache.Publish(ticket, result.id, result.type);
 				});
 				return true;
 			} catch (...) {
@@ -98,6 +108,10 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	}
 
 	bool Available() { return PrimaryGetter() != nullptr; }
-	std::uint32_t Sample(double now) { return Available() ? cache.Poll(now, Submit) : kUnknownWeapon; }
+	Primary Sample(double now, const TypeKeywords* types)
+	{
+		if (!Available()) return {};
+		return cache.Poll(now, [types](auto ticket) { return Submit(ticket, types); });
+	}
 	void Reset() noexcept { cache.Reset(); }
 }

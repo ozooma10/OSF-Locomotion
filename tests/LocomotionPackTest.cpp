@@ -85,26 +85,43 @@ namespace
 		Require(FormID(0x6a, 0, 0, 0x456) == 0x6a000456 && FormID(0xfd, 4, 0, 0xfab1) == 0xfd04fab1 &&
 			FormID(0xfe, 0, 0x134, 0xabc) == 0xfe134abc && !FormID(0xfe, 0, 1, 0x1000) &&
 			!FormID(0xfd, 2, 0, 0x10000) && !FormID(0xff, 0, 0, 1), "incorrect local form resolution");
+		TypeKeywords keys;
+		Require(keys.Bind([](std::string_view file, std::uint32_t local) {
+			return file == "starfield.esm" ? 0x01000000u | local : 0u;
+		}), "missing category keywords");
+		auto classify = [&](std::initializer_list<std::uint32_t> keywords) {
+			return keys.Classify(keywords, [](auto id) { return id; });
+		};
+		Require(classify({ 0x0104a0a0, 0 }) == WeaponType::Pistol &&
+			classify({ 0x0104a0a1, 0x011e325d }) == WeaponType::Rifle &&
+			classify({ 0x01226455 }) == WeaponType::Rifle &&
+			classify({ 0x01226454 }) == WeaponType::Shotgun &&
+			classify({ 0x0104a0a3, 0x0103165e }) == WeaponType::Heavy &&
+			classify({ 0x0104a0a4 }) == WeaponType::Melee && classify({ 0x0104a0a5 }) == WeaponType::Melee &&
+			classify({ 0x0204a0a0 }) == WeaponType::Unknown && classify({}) == WeaponType::Unknown &&
+			classify({ 0x0104a0a1, 0x0104a0a0 }) == WeaponType::Unknown, "base category keyword mismatch");
 		SampleCache cache;
 		unsigned submissions = 0;
 		std::uint32_t token = 0;
 		auto post = [&](std::uint32_t next) { ++submissions; token = next; return true; };
-		Require(cache.Poll(1, post) == kUnknownWeapon && cache.Pending(token), "missing equipment request");
+		Require(cache.Poll(1, post).id == kUnknownWeapon && cache.Pending(token), "missing equipment request");
 		const auto old = token;
-		cache.Publish(token, 73);
-		Require(cache.Poll(1.05, post) == 73 && submissions == 1, "equipment sample missed or polled per frame");
-		Require(cache.Poll(1.2, post) == 73 && cache.Pending(token) && old != token, "refresh failed");
-		cache.Publish(old, 62);
-		Require(cache.Poll(1.4, post) == 73 && submissions == 2, "stale callback or overlapping poll");
+		cache.Publish(token, 73, WeaponType::Rifle);
+		const auto primary = cache.Poll(1.05, post);
+		Require(primary.id == 73 && primary.type == WeaponType::Rifle && submissions == 1, "equipment sample missed or polled per frame");
+		Require(cache.Poll(1.2, post).id == 73 && cache.Pending(token) && old != token, "refresh failed");
+		cache.Publish(old, 62, WeaponType::Pistol);
+		Require(cache.Poll(1.4, post).type == WeaponType::Rifle && submissions == 2, "stale callback or overlapping poll");
 		const auto pending = token;
-		Require(cache.Poll(1.8, post) == kUnknownWeapon && token != pending, "dropped read never expired");
+		Require(cache.Poll(1.8, post).id == kUnknownWeapon && token != pending, "dropped read never expired");
 		cache.Publish(pending, 71);
 		Require(cache.Pending(token), "expired callback accepted");
 		cache.Reset();
-		cache.Publish(token, 73);
-		Require(cache.Poll(2, post) == kUnknownWeapon, "equipment survived world reset");
+		cache.Publish(token, 73, WeaponType::Heavy);
+		const auto reset = cache.Poll(2, post);
+		Require(reset.id == kUnknownWeapon && reset.type == WeaponType::Unknown, "equipment survived world reset");
 		cache.Publish(token, 0);
-		Require(cache.Poll(2.01, post) == 0 && cache.Poll(2.2, [](auto) { return false; }) == kUnknownWeapon,
+		Require(cache.Poll(2.01, post).id == 0 && cache.Poll(2.2, [](auto) { return false; }).id == kUnknownWeapon,
 			"empty and unavailable equipment confused");
 		Require(!PackState::LowGravity(false, 1, false) && !PackState::LowGravity(true, 0.02f, false) &&
 			!PackState::LowGravity(true, 0.16f, true) && !PackState::LowGravity(true, NAN, false) &&
@@ -154,6 +171,8 @@ namespace
 		fs::remove(invalid);
 
 		for (const auto* bad : { "{}", R"({"spacesuit":0})", R"({"gravity":true})", R"({"weaponDrawn":null})",
+			R"({"weaponType":"xyz"})", R"({"weaponType":"unknown"})", R"({"weaponType":42})",
+			R"({"weaponType":"rifle","equippedWeapon":"none"})", R"({"equippedWeapon":"type:rifle"})",
 			R"({"lowGravity":false,"lowGravity":true})", R"({"equippedWeapon":"01001234"})",
 			R"({"equippedWeapon":"../Test.esm:1"})", R"({"equippedWeapon":"Test.esm:FFFFFFF"})",
 			R"({"equippedWeapon":"Test.esm:000000"})", R"({"equippedWeapon":"Test.esm:12junk"})" }) {
@@ -210,6 +229,42 @@ namespace
 		check(0x47001234, "specific");
 		state.weapon = kUnknownWeapon;
 		Require(!packs.Select(state).combat, "lost equipment signal kept previous override");
+		Require(!packs.NeedsWeaponType(), "legacy rules enabled category reads");
+		Require(BuildAddon("tools/pack/examples/pistol-walk.json", "assets/gasp_holstered/holstered.mmdb",
+			dir / "pistol.ozzpack", error), error);
+		for (const std::string name : { "rifle", "melee", "shotgun", "heavy" }) {
+			build((name + ".ozzpack").c_str(), R"({"version":2,"id":"class_)" + name +
+				R"(","when":{"weaponType":")" + name + R"("},"overrides":{
+				"combat.walk.forward":"M_Relaxed_Walk_Loop_F","combat.run.forward":"M_Relaxed_Run_Loop_F"}})");
+		}
+		report = packs.Load(dir, base, combat, [](std::string_view, std::uint32_t) { return 0x47001234u; });
+		Require(report.warnings.empty() && packs.NeedsWeaponType() && packs.NeedsEquipment(), "type packs failed");
+		state = { Audience::Female, false, true, false };
+		state.weaponType = WeaponType::Pistol;
+		check(0x01001234, "demo_pistol_walk");
+		const auto pistol = packs.Select(state);
+		check(0x02000001, "demo_pistol_walk");
+		Require(packs.Select(state) == pistol, "same type triggered a redundant transition");
+		state.weaponDrawn = false;
+		check(0x02000001, "any");
+		state.weaponType = WeaponType::Melee;
+		check(0x02000001, "class_melee");
+		state.weaponType = WeaponType::Shotgun;
+		check(0x02000001, "class_shotgun");
+		state.weaponType = WeaponType::Heavy;
+		check(0x02000001, "class_heavy");
+		state.weaponType = WeaponType::Rifle;
+		check(0x02000001, "class_rifle");
+		check(0x47001234, "specific");
+		Require(packs.Select(state).combat->Bindings()[*combat.FindSlot("combat.run.forward")].provider == "class_rifle",
+			"exact match suppressed category fallback on a different slot");
+		check(0, "empty");
+		state.weapon = kUnknownWeapon;
+		Require(!packs.Select(state).combat, "category leaked through missing equipment");
+		state.weaponType = WeaponType::Unknown;
+		check(0x02000001, "any");
+		check(0x47001234, "specific");
+		std::cout << "Category packs: keyword mapping, transitions, ambiguous tags and per-slot priority matched\n";
 		std::cout << "Conditional packs: suit, gravity, draw, equipment, mixed versions, fallback and reset matched\n";
 	}
 

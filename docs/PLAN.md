@@ -104,6 +104,7 @@ The [low-gravity example](../tools/pack/examples/low-g-suit.json) swaps the forw
 | `spacesuit` | Boolean | The existing visible suit probe, including the game's hide-suit setting. The probe checks periodically and when the player model changes. |
 | `lowGravity` | Boolean | True above 0.02 G and below 0.8 G. False at 0.8 G or higher. Missing gravity and zero-G match neither value. |
 | `weaponDrawn` | Boolean | The driver's existing drawn state, including lowered and draw or holster transitions while the native weapon state is nonzero. |
+| `weaponType` | `"pistol"`, `"rifle"`, `"shotgun"`, `"heavy"` or `"melee"` | [Category](#weapon-types) of the equipped primary base record. Use either this field or `equippedWeapon` in a file. |
 | `equippedWeapon` | `"any"`, `"none"` or `"Plugin.esm:localHex"` | Primary equipped base record, independent of draw state. Unknown equipment matches none of these choices. |
 
 For example, a pack with the following manifest targets a particular primary item while drawn. The example plugin and local ID are illustrative.
@@ -125,9 +126,45 @@ For example, a pack with the following manifest targets a particular primary ite
 
 Supply the plugin filename and one to six hexadecimal digits of the local record ID. The loader resolves full, medium and light plugin indices at startup. An absent plugin or out-of-range local ID skips that pack. The condition compares the primary base record across instances. For a holstered override, select an appropriate holstered slot and set `weaponDrawn` to `false`. Conditions select clips within the active bank. A drawn state alone does not force the strafe bank.
 
-For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then the alphabetically first ID. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
+For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then a weapon type, then the alphabetically first ID. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
 
-[Equipment sampling](../src/Animation/PackEquipment.cpp) runs only when a loaded rule needs it. The driver requests a game-thread read at most ten times per second. Only the form ID crosses back to the driver. A world reset retires outstanding reads, and an unanswered request expires after 0.5 seconds. On Steam 1.16.244 the optional primary getter uses Address Library ID 116695, verified against the installed image and the OSF RE modules `engine.animation_graphs` and `gameplay.remote_player_puppets`. If the capability is unavailable other conditions still work.
+[Equipment sampling](../src/Animation/PackEquipment.cpp) runs only when a loaded rule needs it. The driver requests a game-thread read at most ten times per second. The form ID and category return to the driver in a single sample. A world reset retires outstanding reads, and an unanswered request expires after 0.5 seconds. On Steam 1.16.244 the optional primary getter uses Address Library ID 116695, verified against the installed image and the OSF RE modules `engine.animation_graphs` and `gameplay.remote_player_puppets`. If the capability is unavailable other conditions still work.
+
+### Weapon types
+
+Use `when.weaponType` to cover a category with a single pack. The [pistol example](../tools/pack/examples/pistol-walk.json) applies the relaxed walk to the forward strafe slot while a pistol is drawn. Build it from the **holstered** source library.
+
+```json
+{
+  "version": 2,
+  "id": "demo_pistol_walk",
+  "when": {
+    "weaponType": "pistol",
+    "weaponDrawn": true
+  },
+  "overrides": {
+    "combat.walk.forward": "M_Relaxed_Walk_Loop_F"
+  }
+}
+```
+
+```powershell
+& $tool --addon tools/pack/examples/pistol-walk.json assets/gasp_holstered/holstered.mmdb build/demo_pistol_walk.ozzpack
+```
+
+The category follows the primary item even while holstered. Omit `weaponDrawn` to match either state. You can combine the category with `sex`, `spacesuit`, `lowGravity` and `weaponDrawn`. Give each category its own pack ID. For an individual exception, put `equippedWeapon` in a separate pack and give it higher priority. Only its specified slots change. The remaining slots still inherit the applicable category animations.
+
+| Value | Direct Starfield.esm keywords on the base record |
+| --- | --- |
+| `pistol` | `WeaponTypePistol` |
+| `rifle` | `WeaponTypeRifle`, `WeaponTypeAssaultRifle`, `WeaponTypeSniper` |
+| `shotgun` | `WeaponTypeShotgun` |
+| `heavy` | `WeaponTypeHeavyGun`, `WeaponTypeMinigun` |
+| `melee` | `WeaponTypeMelee1H`, `WeaponTypeMelee2H` |
+
+Mod-added records work when they use these same keywords directly. Instance changes, folder-only keywords and display labels do not affect the category. Multiple keywords in one category agree. Missing or conflicting categories leave exact record matches, `"any"` and ordinary fallback rules available. Use `"equippedWeapon": "none"` for an empty primary slot.
+
+The game-thread equipment read checks keywords only when a type rule is installed. OSFA v2 encodes a category as `type:<name>` in the existing equipment field. Older v2 loaders reject that selector and skip the pack. Existing manifests and archives need no changes.
 
 ### Stops and turns
 

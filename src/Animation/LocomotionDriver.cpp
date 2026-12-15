@@ -273,6 +273,7 @@ namespace OSF::Locomotion::Animation
 		std::atomic_bool               enabled{ true };
 		AnimPacks                      packs;
 		bool                           selectByState = false;
+		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
 		LocomotionBank                 holsteredBank;
 		LocomotionBank                 combatBank;
 		BankMode                       activeBankMode = BankMode::kNone;
@@ -3344,7 +3345,18 @@ namespace OSF::Locomotion::Animation
 				REX::INFO("[Locomotion] Loaded animation pack '{}'", id);
 			_impl->selectByState = _impl->packs.HasSexOverrides() || _impl->packs.HasConditions();
 			if (_impl->packs.NeedsEquipment() && !PackEquipment::Available())
-				REX::WARN("[Locomotion] Primary equipment unavailable, ignoring equippedWeapon conditions");
+				REX::WARN("[Locomotion] Primary equipment unavailable, ignoring equippedWeapon and weaponType conditions");
+			_impl->weaponTypes = nullptr;
+			if (_impl->packs.NeedsWeaponType() && PackEquipment::Available()) {
+				// Immutable session IDs only. Queued reads may outlive the current world.
+				static const auto types = []() -> std::optional<PackEquipment::TypeKeywords> {
+					PackEquipment::TypeKeywords keys;
+					if (!keys.Bind(PackEquipment::Resolve)) return {};
+					return keys;
+				}();
+				if (types) _impl->weaponTypes = &*types;
+				else REX::WARN("[Locomotion] Missing base category keywords, ignoring weaponType conditions");
+			}
 			PackEquipment::Reset();
 			if (!_impl->packs.HasConditions()) {
 				const auto initial = _impl->packs.Select({});
@@ -3649,7 +3661,11 @@ namespace OSF::Locomotion::Animation
 		state.spacesuit = ctx.isWearingSpacesuit;
 		state.weaponDrawn = ctx.weaponState != 0;
 		state.lowGravity = PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG);
-		if (_impl->packs.NeedsEquipment()) state.weapon = PackEquipment::Sample(ctx.nowSec);
+		if (_impl->packs.NeedsEquipment()) {
+			const auto primary = PackEquipment::Sample(ctx.nowSec, _impl->weaponTypes);
+			state.weapon = primary.id;
+			state.weaponType = primary.type;
+		}
 
 		const auto selected = _impl->packs.Select(state);
 		auto& bank = combat ? _impl->combatBank : _impl->holsteredBank;
@@ -3658,9 +3674,9 @@ namespace OSF::Locomotion::Animation
 		for (auto& cursor : _impl->samplingCtxs) cursor.Invalidate();
 		bank.variant = next;
 		if (combat) RefreshCombatIdle();
-		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, primary={:08X})",
+		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
-			state.lowGravity ? int(*state.lowGravity) : -1, state.weapon);
+			state.lowGravity ? int(*state.lowGravity) : -1, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
 		return true;
 	}
 
