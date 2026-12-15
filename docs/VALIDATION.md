@@ -1,6 +1,6 @@
 # OSF Locomotion test results
 
-## RC2 offline checks
+## RC2 validation
 
 December 15, 2026 · Release build from `b52c53f` · Starfield 1.16.244.0
 
@@ -9,7 +9,22 @@ All seven files in `OSF-Locomotion-1.0.0-rc.2.zip` matched the staged payload by
 - All 15 native tests and 53 Python tests passed. The pack test matched 2,470 poses across 198 holstered and 296 combat clips. All seven example packs built and verified separately.
 - The quick matching and pipeline benchmarks recorded zero heap allocations across 31 per-frame cases. The worst-case holstered reversal took 19.00 µs at the median and 29.21 µs at p95. Loading the staged pack with checksum verification took 21.08 ms at the median in the offline startup benchmark.
 
-Live validation of the packaged build remains open. The development captures below predate RC2. See the [workbench](WORKBENCH.md) for the release scenarios and the separate male and female save checks for add-ons.
+### Live release checks
+
+Both launches used the unmodified release DLL (`387EA90A`) and pack (`44FF5FEC`). Both passed rig binding, four movement directions and both reversals. The standalone pack loaded in 24.15 ms. With OSF Animation it loaded in 23.84 ms. The shared hook, single-actor playback and both cast orders passed. Movement resumed and the disposable actor retired. Local run IDs start with `20261215-221643` and `20261215-221748`.
+
+### Live packed workbench
+
+The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). All six launches above and below removed their five temporary directories each.
+
+| Run on December 15 (UTC) | Observations |
+| --- | --- |
+| 22:18:47 stress | 26,684 frames, 66.73 µs plugin p95. All 18 markers ran. Twelve reversals, 24 tap releases and eight camera flick exits passed. No backward steps over 1 cm against the prior command. |
+| 22:28:53 wall | Four approaches, four native backsteps over 1 cm and zero resulting actor or root backsteps over 1 cm. |
+| 22:35:38 combat | No unexpected upper-body owners in 2,079 lower-body samples. Full-body movement resumed after sheathing. |
+| 22:42:33 combat with Animation | Locomotion yielded on all 88 playback samples. The recorder observed 75 moving full-body samples after handback. |
+
+The stress run flagged position shifts with F6 on (+6.84 cm) and off (−4.71 cm). With F6 on, the controller stopped immediately. The actor closed the predicted 6.85 cm gap within 0.03 mm. At 225% sprint speed, 34 of 250 controller steps fell below half speed and one exceeded the target by more than 2%. The 100% and 150% circles had neither issue.
 
 ## Live pivot timing and camera stops
 
