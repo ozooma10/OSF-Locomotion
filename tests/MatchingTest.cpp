@@ -3670,7 +3670,7 @@ namespace
 	};
 
 	struct ReplayRow { float dt, mx, my, camYaw, heading, capX, capY; double t; };
-	struct ReplayFacing { float visual; float capsule; bool arc; bool loop; bool turn; };
+	struct ReplayFacing { float visual; float capsule; bool arc; bool loop; bool turn; bool standing; bool refacing; };
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
@@ -4012,7 +4012,7 @@ namespace
 				? std::clamp((out.velX * std::sin(desYaw) + out.velY * std::cos(desYaw)) / out.speed, -1.0f, 1.0f)
 				: 1.0f;
 			const auto& actClip = db.clips[curC];
-			TurnPhaseMatcher::Config tCfg{}; tCfg.minRate = 0.90f; tCfg.maxRate = 1.30f;
+			const auto tCfg = feel.TurnTiming(actClip);
 			const float remaining = OSF::Locomotion::Movement::WrapPi(desYaw - preVis);
 			const auto tm = tpm.Update(db, curC, actClip, curT, MotionMatcher::TurnExitFrame(actClip, q),
 				q.smoothedSpeedXY, vDot, remaining, dt, tCfg);
@@ -4198,7 +4198,8 @@ namespace
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
 			if (facing) {
 				const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
-				facing->push_back({ hdg + std::atan2(forward.x, forward.y), hdg, actClip.isArcLoop, actClip.isLoop, actClip.isTurn });
+				facing->push_back({ hdg + std::atan2(forward.x, forward.y), hdg, actClip.isArcLoop, actClip.isLoop,
+					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop() });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -4968,6 +4969,42 @@ namespace
 		}
 	}
 
+	void TestJogPivotTiming(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Same approach, release before the plant, at the plant, after
+		// push-off or after the full reversal. Durations are in 60 Hz ticks.
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (int hold : { 12, 18, 25, 70 }) {
+				std::vector<ReplayRow> rows;
+				for (int i = -4 * hz; i < 2 * hz; ++i) {
+					const bool forward = i < 0 && i * 60 >= -98 * hz;
+					const bool reverse = i >= 0 && i * 60 < hold * hz;
+					rows.push_back({ 1.0f / hz, 0, forward ? 1.0f : reverse ? -1.0f : 0.0f,
+						0, 0, 0, 0, 4.0 + double(i) / hz });
+				}
+				std::vector<ReplayFacing> facing;
+				if (ReplayMovement(db, lib, rows, false, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Jog timing replay returned an incomplete pose trace");
+					continue;
+				}
+				const int start = 4 * hz;
+				const auto& handoff = facing[start + hz / 2];
+				if (hold == 18)
+					Check(handoff.standing, "A jog released at the plant finishes in place");
+				else if (hold < 70)
+					Check(handoff.refacing, "A moving jog release keeps its braking step");
+				else {
+					const auto yaw = [&](int ticks) {
+						return -WrapPi(facing[start + (ticks * hz + 30) / 60].visual) / kDegToRad;
+					};
+					Check(handoff.turn && yaw(24) > 75 && yaw(24) < 110 && yaw(36) > 130 && yaw(36) < 162,
+						"Held jog reversal plays the approach and push-off at the authored cadence");
+				}
+			}
+		}
+	}
+
 	void TestPivotRelease(const MotionDatabase& db, const ClipLibrary& lib)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -5033,6 +5070,7 @@ namespace
 		}
 		TestCameraSteering(db, lib);
 		TestWalkCutEntry(db, lib);
+		TestJogPivotTiming(db, lib);
 		TestPivotRelease(db, lib);
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();

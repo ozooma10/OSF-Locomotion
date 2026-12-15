@@ -68,6 +68,20 @@ namespace OSF::Locomotion::Config
 			return preset == FeelPreset::kSnappy ? 0.10f : 0.28f;
 		}
 
+		[[nodiscard]] Matching::TurnPhaseMatcher::Config TurnTiming(const Matching::ClipEntry& clip) const noexcept
+		{
+			Matching::TurnPhaseMatcher::Config cfg{};
+			const float scale = std::clamp(turn180SpeedScale, 0.85f, 1.50f);
+			const bool jog = preset == FeelPreset::kResponsive && clip.isTurn180 &&
+				clip.gait == Matching::ClipGait::kRunTurn;
+			// Mover plays through the jogging plant at the authored cadence.
+			// Keep a little speed correction for differences in approach speed.
+			cfg.baseRate = scale;
+			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
+			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
+			return cfg;
+		}
+
 		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(
 			const Matching::ClipEntry& clip, const Matching::StopFacing& brake) const noexcept
 		{

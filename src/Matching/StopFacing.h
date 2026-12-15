@@ -72,7 +72,13 @@ namespace OSF::Locomotion::Matching
 			const float side = turning ? pivot->turnDir : (std::abs(committedTurnSign) > 0.5f ? committedTurnSign : headingRate);
 			if (std::abs(delta) > 172.0f * Math::kDegToRad && std::abs(side) > 0.35f && side * delta < 0.0f)
 				delta += std::copysign(Math::kTwoPi, side);
-			const bool halfTurn = std::abs(delta) >= 135.0f * Math::kDegToRad;
+			const bool jogReversal = turning && pivot->isTurn180 && pivot->gait == ClipGait::kRunTurn;
+			// The outgoing jog can still be rotating quickly when the first
+			// braking step lands. Carry that speed through the approach, then
+			// let the reface clip turn through the remaining angle.
+			if (jogReversal)
+				plan.coastCw = delta * std::clamp(headingRate * 0.30f / delta, 0.0f, 0.40f);
+			const bool halfTurn = std::abs(delta) >= (jogReversal ? 120.0f : 135.0f) * Math::kDegToRad;
 			plan.style = halfTurn ? (delta < 0 ? StopStyle::kLeft180 : StopStyle::kRight180) :
 				(delta < 0 ? StopStyle::kLeft90 : StopStyle::kRight90);
 			plan.turnCw = delta;

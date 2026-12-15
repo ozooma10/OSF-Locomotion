@@ -2079,11 +2079,7 @@ namespace OSF::Locomotion::Animation
 				: 1.0f;
 			const float remDesiredTurnCw = Math::WrapPi(desiredWorldYaw - a_preVisualHeading);
 
-			Matching::TurnPhaseMatcher::Config turnCfg{};
-			const float turnSpeedScale = std::clamp(a_feelCfg.turn180SpeedScale, 0.85f, 1.50f);
-			turnCfg.baseRate = turnSpeedScale;
-			turnCfg.minRate = 0.90f * turnSpeedScale;
-			turnCfg.maxRate = 1.30f * turnSpeedScale;
+			const auto turnCfg = a_feelCfg.TurnTiming(activeClip);
 			a_out.turnMatch = turnPhase.Update(
 				db, currentClip, activeClip, localTimeSec, turnExitFrame,
 				a_query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, a_dt, turnCfg);
