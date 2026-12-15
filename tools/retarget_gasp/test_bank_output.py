@@ -15,7 +15,8 @@ class BankOutputTests(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        # Match build_bank's resolved path even when Windows TMP uses an 8.3 alias.
+        self.root = Path(temp.name).resolve()
         self.out = self.root / "published"
         self.vault = self.root / "vault"
 

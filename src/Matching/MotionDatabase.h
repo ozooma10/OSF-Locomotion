@@ -143,13 +143,9 @@ namespace OSF::Locomotion::Matching
 		kForward, kLeft, kRight, kBack, kLeft90, kRight90, kLeft180, kRight180
 	};
 
-	struct ClipEntry
+	// Slot semantics are independent of the provider's filename, clip length and pose.
+	struct ClipRole
 	{
-		std::string   name;
-		std::string   glbRelPath;
-		float         fps = 30.0f;
-		std::uint32_t frameCount = 0;
-		std::uint32_t startFrameIndex = 0;
 		bool          isLoop = false;
 		bool          isTurn = false;
 		bool          isTurn180 = false;
@@ -182,38 +178,73 @@ namespace OSF::Locomotion::Matching
 		// Curved-arc loop direction (_Arc_*_L / _R): -1 = left, +1 = right, 0 = straight.
 		std::int8_t   arcDir = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
-		// Precomputed braking-apex local frame (minimum rootSpeedXY in central plant window).
-		std::uint32_t apexFrame = 0;
-		// Precomputed Turn-In-Place settle frame (first double-foot replant after root yaw finishes).
-		std::uint16_t standTurnSettleFrame = 0;
-		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
-		std::uint16_t stopSettleFrame = 0;
-		std::uint16_t walkGatherFrame = 0; // first double support, before the lead foot steps back
-		std::uint16_t walkLiftFrame = 0;   // first release of the braking foot after double support
-		int           walkSupport = -1;   // 0 left, 1 right, -1 no single braking plant
-		std::uint16_t stopRecoveryFrame = 0; // first stable double plant after the braking foot steps back
-		// Precomputed Stop zero-speed frame (first frame after entryStart where rootSpeedXY < 0.05 m/s;
-		// computed for both standing and crouching Stops for distance-matched cursor warping).
-		std::uint16_t stopZeroSpeedFrame = 0;
-		// Precomputed Avoidance 0.6m micro-step settle frame (first solid double-foot plant after
-		// root travel reaches 0 m/s), zero-speed transition frame (end of 0.6m forward stride),
-		// and unit actor-local travel direction (X right, Y forward) from frame 0 -> rest.
-		std::uint16_t microStepSettleFrame = 0;
-		std::uint16_t microStepZeroSpeedFrame = 0;
-		float         microStepDirX = 0.0f;
-		float         microStepDirY = 0.0f;
-		// Authored UE 5.8 PoseSearchExcludeFromDatabase + PoseSearchBlockTransition valid entry range [start, end).
-		bool          hasBakedEntryWindow = false;
-		std::uint32_t entryStartFrame = 0;
-		std::uint32_t entryEndFrame = 0;
-		// First 4-frame AoSoA block index in MotionDatabase::soa*Blocks (built by BuildSearchIndex).
-		std::uint32_t soaBlockStart = 0;
 
-		[[nodiscard]] float DurationSec() const noexcept
+		[[nodiscard]] static ClipRole FromLegacyName(const std::string& name, bool loop) noexcept
 		{
-			return frameCount > 1 && fps > 0.0f ? static_cast<float>(frameCount - 1) / fps : 0.0f;
+			ClipRole e;
+			e.isLoop = loop;
+			e.isJump = (name.find("_Jump_") != std::string::npos);
+			e.isTransition = !e.isJump && (name.find("Transition_") != std::string::npos);
+			e.isStanceTransition =
+				!e.isJump &&
+				((name.find("Stand_to_Crouch") != std::string::npos) ||
+				 (name.find("Crouch_to_Stand") != std::string::npos));
+			e.isStandTurn = !e.isJump && !e.isTransition &&
+			                ((name.find("Stand_Turn") != std::string::npos) ||
+			                 (name.find("Idle_Turn") != std::string::npos));
+			e.isPivot = !e.isJump && !e.isTransition &&
+			            (name.find("_Pivot_") != std::string::npos);
+			e.isBoxCut = !e.isJump && !e.isTransition &&
+			             (name.find("_Box_") != std::string::npos);
+			e.isTurn = !e.isJump && !e.isTransition && !e.isStandTurn &&
+			           (name.find("_Turn_") != std::string::npos);
+			e.isTurn180 = !e.isJump && (name.find("_180") != std::string::npos);
+			e.isStart = !e.isJump && (name.find("_Start") != std::string::npos);
+			e.isStop = !e.isJump && (name.find("_Stop") != std::string::npos);
+			if (e.isStop && name.starts_with("M_Relaxed_")) {
+				if (name.contains("_Reface_Stop_090_L_")) e.stopStyle = StopStyle::kLeft90;
+				else if (name.contains("_Reface_Stop_090_R_")) e.stopStyle = StopStyle::kRight90;
+				else if (name.contains("_Reface_Stop_180_L_")) e.stopStyle = StopStyle::kLeft180;
+				else if (name.contains("_Reface_Stop_180_R_")) e.stopStyle = StopStyle::kRight180;
+				else if (name.contains("_Stop_LL_")) e.stopStyle = StopStyle::kLeft;
+				else if (name.contains("_Stop_RL_")) e.stopStyle = StopStyle::kRight;
+				else if (name.contains("_Stop_B_")) e.stopStyle = StopStyle::kBack;
+				e.isTurn180 = false;  // Never enter reversal logic for a stop.
+			}
+			e.isMicroStep = !e.isJump && (name.find("avoid_idle_move_") != std::string::npos);
+			e.isIdleBreak = !e.isJump && (name.find("Idle_Break") != std::string::npos);
+			e.isCrouch = !e.isJump &&
+			             (name.find("Crouch") != std::string::npos) &&
+			             (name.find("Crouch_to_Stand") == std::string::npos);
+			if (name.find("_Slope_up_") != std::string::npos) {
+				e.slopeDir = 1;
+			} else if (name.find("_Slope_down_") != std::string::npos) {
+				e.slopeDir = -1;
+			}
+			e.isArcLoop = !e.isJump && (name.find("_Arc_") != std::string::npos);
+			if (e.isArcLoop) {
+				if (name.size() >= 2 && name.compare(name.size() - 2, 2, "_L") == 0) {
+					e.arcDir = -1;
+				} else if (name.size() >= 2 && name.compare(name.size() - 2, 2, "_R") == 0) {
+					e.arcDir = 1;
+				}
+			}
+			if (e.isTurn || e.isStandTurn || e.isStart) {
+				if (name.find("_L_") != std::string::npos ||
+				    (name.size() >= 2 && name.compare(name.size() - 2, 2, "_L") == 0)) {
+					e.turnDir = -1;
+				} else if (name.find("_R_") != std::string::npos ||
+				           (name.size() >= 2 && name.compare(name.size() - 2, 2, "_R") == 0)) {
+					e.turnDir = 1;
+				}
+			}
+			e.gait = ClassifyName(name, e.isLoop);
+			ParseTransitionGaits(name, e.transFromGait, e.transToGait);
+			ParseJumpMeta(name, e.jumpKind, e.jumpTargetGait, e.jumpFootSide);
+			return e;
 		}
 
+	private:
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
 		{
 			if (a_name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
@@ -281,6 +312,46 @@ namespace OSF::Locomotion::Matching
 			if (a_name.find("_to_Walk") != std::string::npos) a_to = 1;
 			else if (a_name.find("_to_Run") != std::string::npos) a_to = 2;
 			else if (a_name.find("_to_Sprint") != std::string::npos) a_to = 3;
+		}
+	};
+
+	struct ClipEntry : ClipRole
+	{
+		std::string   name;
+		std::string   glbRelPath;
+		float         fps = 30.0f;
+		std::uint32_t frameCount = 0;
+		std::uint32_t startFrameIndex = 0;
+		// Precomputed braking-apex local frame (minimum rootSpeedXY in central plant window).
+		std::uint32_t apexFrame = 0;
+		// Precomputed Turn-In-Place settle frame (first double-foot replant after root yaw finishes).
+		std::uint16_t standTurnSettleFrame = 0;
+		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
+		std::uint16_t stopSettleFrame = 0;
+		std::uint16_t walkGatherFrame = 0; // first double support, before the lead foot steps back
+		std::uint16_t walkLiftFrame = 0;   // first release of the braking foot after double support
+		int           walkSupport = -1;   // 0 left, 1 right, -1 no single braking plant
+		std::uint16_t stopRecoveryFrame = 0; // first stable double plant after the braking foot steps back
+		// Precomputed Stop zero-speed frame (first frame after entryStart where rootSpeedXY < 0.05 m/s;
+		// computed for both standing and crouching Stops for distance-matched cursor warping).
+		std::uint16_t stopZeroSpeedFrame = 0;
+		// Precomputed Avoidance 0.6m micro-step settle frame (first solid double-foot plant after
+		// root travel reaches 0 m/s), zero-speed transition frame (end of 0.6m forward stride),
+		// and unit actor-local travel direction (X right, Y forward) from frame 0 -> rest.
+		std::uint16_t microStepSettleFrame = 0;
+		std::uint16_t microStepZeroSpeedFrame = 0;
+		float         microStepDirX = 0.0f;
+		float         microStepDirY = 0.0f;
+		// Authored UE 5.8 PoseSearchExcludeFromDatabase + PoseSearchBlockTransition valid entry range [start, end).
+		bool          hasBakedEntryWindow = false;
+		std::uint32_t entryStartFrame = 0;
+		std::uint32_t entryEndFrame = 0;
+		// First 4-frame AoSoA block index in MotionDatabase::soa*Blocks (built by BuildSearchIndex).
+		std::uint32_t soaBlockStart = 0;
+
+		[[nodiscard]] float DurationSec() const noexcept
+		{
+			return frameCount > 1 && fps > 0.0f ? static_cast<float>(frameCount - 1) / fps : 0.0f;
 		}
 	};
 
@@ -673,11 +744,6 @@ namespace OSF::Locomotion::Matching
 			}
 
 			clips.reserve(hdr.clipCount);
-			frameClipIndex.assign(hdr.totalFrameCount, 0);
-			frameLocalIndex.assign(hdr.totalFrameCount, 0);
-			frameRemainingYawCcw.assign(hdr.totalFrameCount, 0.0f);
-			frameRemainingStopDistM.assign(hdr.totalFrameCount, 0.0f);
-
 			for (std::uint32_t c = 0; c < hdr.clipCount; ++c) {
 				const auto& dc = diskClips[c];
 				ClipEntry e;
@@ -686,71 +752,32 @@ namespace OSF::Locomotion::Matching
 				e.fps = dc.fps;
 				e.frameCount = dc.frameCount;
 				e.startFrameIndex = dc.startFrameIndex;
-				e.isLoop = (dc.flags & 1u) != 0u;
+				static_cast<ClipRole&>(e) = ClipRole::FromLegacyName(e.name, (dc.flags & 1u) != 0u);
 				e.hasBakedEntryWindow = (dc.flags & 0x02u) != 0u;
 				if (e.hasBakedEntryWindow) {
 					e.entryStartFrame = std::min<std::uint32_t>((dc.flags >> 8) & 0xFFFu, e.frameCount - 1u);
 					e.entryEndFrame = std::clamp<std::uint32_t>((dc.flags >> 20) & 0xFFFu, e.entryStartFrame + 1u, e.frameCount);
 				}
-				e.isJump = (e.name.find("_Jump_") != std::string::npos);
-				e.isTransition = !e.isJump && (e.name.find("Transition_") != std::string::npos);
-				e.isStanceTransition =
-					!e.isJump &&
-					((e.name.find("Stand_to_Crouch") != std::string::npos) ||
-					 (e.name.find("Crouch_to_Stand") != std::string::npos));
-				e.isStandTurn = !e.isJump && !e.isTransition &&
-				                ((e.name.find("Stand_Turn") != std::string::npos) ||
-				                 (e.name.find("Idle_Turn") != std::string::npos));
-				e.isPivot = !e.isJump && !e.isTransition &&
-				            (e.name.find("_Pivot_") != std::string::npos);
-				e.isBoxCut = !e.isJump && !e.isTransition &&
-				             (e.name.find("_Box_") != std::string::npos);
-				e.isTurn = !e.isJump && !e.isTransition && !e.isStandTurn &&
-				           (e.name.find("_Turn_") != std::string::npos);
-				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
-				e.isStart = !e.isJump && (e.name.find("_Start") != std::string::npos);
-				e.isStop = !e.isJump && (e.name.find("_Stop") != std::string::npos);
-				if (e.isStop && e.name.starts_with("M_Relaxed_")) {
-					if (e.name.contains("_Reface_Stop_090_L_")) e.stopStyle = StopStyle::kLeft90;
-					else if (e.name.contains("_Reface_Stop_090_R_")) e.stopStyle = StopStyle::kRight90;
-					else if (e.name.contains("_Reface_Stop_180_L_")) e.stopStyle = StopStyle::kLeft180;
-					else if (e.name.contains("_Reface_Stop_180_R_")) e.stopStyle = StopStyle::kRight180;
-					else if (e.name.contains("_Stop_LL_")) e.stopStyle = StopStyle::kLeft;
-					else if (e.name.contains("_Stop_RL_")) e.stopStyle = StopStyle::kRight;
-					else if (e.name.contains("_Stop_B_")) e.stopStyle = StopStyle::kBack;
-					if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
-					e.isTurn180 = false;  // Never enter reversal logic for a stop.
-				}
-				e.isMicroStep = !e.isJump && (e.name.find("avoid_idle_move_") != std::string::npos);
-				e.isIdleBreak = !e.isJump && (e.name.find("Idle_Break") != std::string::npos);
-				e.isCrouch = !e.isJump &&
-				             (e.name.find("Crouch") != std::string::npos) &&
-				             (e.name.find("Crouch_to_Stand") == std::string::npos);
-				if (e.name.find("_Slope_up_") != std::string::npos) {
-					e.slopeDir = 1;
-				} else if (e.name.find("_Slope_down_") != std::string::npos) {
-					e.slopeDir = -1;
-				}
-				e.isArcLoop = !e.isJump && (e.name.find("_Arc_") != std::string::npos);
-				if (e.isArcLoop) {
-					if (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0) {
-						e.arcDir = -1;
-					} else if (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_R") == 0) {
-						e.arcDir = 1;
-					}
-				}
-				if (e.isTurn || e.isStandTurn || e.isStart) {
-					if (e.name.find("_L_") != std::string::npos ||
-					    (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_L") == 0)) {
-						e.turnDir = -1;
-					} else if (e.name.find("_R_") != std::string::npos ||
-					           (e.name.size() >= 2 && e.name.compare(e.name.size() - 2, 2, "_R") == 0)) {
-						e.turnDir = 1;
-					}
-				}
-				e.gait = ClipEntry::ClassifyName(e.name, e.isLoop);
-				ClipEntry::ParseTransitionGaits(e.name, e.transFromGait, e.transToGait);
-				ClipEntry::ParseJumpMeta(e.name, e.jumpKind, e.jumpTargetGait, e.jumpFootSide);
+				clips.push_back(std::move(e));
+			}
+			BuildFrameMetadata();
+			return true;
+		}
+
+		// Once per freshly assembled table. Recompute all frame-dependent values
+		// before publishing indices to the matcher and direct clip selectors.
+		void BuildFrameMetadata()
+		{
+			frameClipIndex.assign(frames.size(), 0);
+			frameLocalIndex.assign(frames.size(), 0);
+			frameRemainingYawCcw.assign(frames.size(), 0.0f);
+			frameRemainingStopDistM.assign(frames.size(), 0.0f);
+			standingTurns.fill(-1);
+			hasMicroStepClips = false;
+			hasDirectionalStops = false;
+			for (std::size_t c = 0; c < clips.size(); ++c) {
+				auto& e = clips[c];
+				if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
 
 				// Precompute braking apex frame (central plant window min rootSpeedXY) for O(1) lookup.
 				if (e.frameCount >= 4u) {
@@ -962,17 +989,14 @@ namespace OSF::Locomotion::Matching
 				if (e.isStandTurn && !e.isCrouch && e.turnDir && e.standTurnSettleFrame &&
 				    -yawSum * e.turnDir > 0.5f)
 					standingTurns[StandingTurnSlot(e.isTurn180, e.turnDir > 0)] = static_cast<std::int32_t>(c);
-				clips.push_back(std::move(e));
-
-				for (std::uint32_t f = 0; f < dc.frameCount; ++f) {
-					frameClipIndex[dc.startFrameIndex + f] = static_cast<std::uint16_t>(c);
-					frameLocalIndex[dc.startFrameIndex + f] = static_cast<std::uint16_t>(f);
+				for (std::uint32_t f = 0; f < e.frameCount; ++f) {
+					frameClipIndex[e.startFrameIndex + f] = static_cast<std::uint16_t>(c);
+					frameLocalIndex[e.startFrameIndex + f] = static_cast<std::uint16_t>(f);
 				}
 			}
 
 			hasPrecomputedMeta = true;
 			BuildSearchIndex();
-			return true;
 		}
 	};
 }

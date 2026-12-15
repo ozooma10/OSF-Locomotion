@@ -37,6 +37,25 @@ The release packer checks clip counts, order, names, paths and loop flags agains
 
 The holstered bank appends 28 directional stops after the original 170 clips so earlier capture indices still resolve. Walk and run each have two foot variants for forward, left, right and backward braking, plus left and right 90° and 180° turns.
 
+### Animation slots
+
+The DLL binds only the built-in animations. The slot catalog is internal. There is no add-on directory, public manifest format or conditional selection yet.
+
+[Base slots](../tools/retarget_gasp/base_slots.py) pair a stable key with each source and loop flag. Both builders consume that order. [Catalog generation](../tools/retarget_gasp/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the Character Bus. The MMDB and pack formats are unchanged.
+
+| Slot | Scope |
+| --- | --- |
+| `walk.forward`, `run.forward` | Holstered bank, straight travel on level ground |
+| `walk.uphill`, `run.arc.wide.left` | Specific slope or curve |
+| `walk.stop.left.180.right_foot` | One direction, angle and foot variant of a walking stop |
+| `combat.walk.forward` | Forward walk in the strafe bank |
+
+[ResolvedBank](../src/Animation/ResolvedBank.h) binds the database and Ozz library once, before configuring the matcher, airborne controller, stance transitions and idle breaks. Each binding records its slot, provider and index within that provider. The base path moves the original arrays and search index intact. Unrecognized legacy clips remain playable. Only unambiguous slots can be targeted.
+
+The offline pack test exercises `ApplyOverrides` with decoded clips. A valid replacement inherits the destination's [movement role](../src/Matching/MotionDatabase.h) and supplies its own animation, sample rate, frame data and entry window. The bank rebuilds derived metadata and search indices before publishing the set. A rejected set leaves the previous bindings intact. Resolve sets before driver setup. Never apply them to a bank in use by the blend stack.
+
+### Stops and turns
+
 [StopFacing](../src/Matching/StopFacing.h) snapshots the approach at release. Outside a committed pivot, travel at least 50° off the body's forward axis selects a side or backward brake. Otherwise the predictor uses the last movement input in world space, including the stick or key direction relative to the camera. A remaining steering angle of at least 55° selects a turn, with a half turn from 135°. A steady S release needs no half turn once the body faces along travel.
 
 Responsive recognizes a sustained sharp walk or jog cut after 32 ms. A sharp cut out of a brake can enter a turn immediately. Releasing during a pivot keeps the requested facing and turn side as speed crosses zero. On level ground, a reversal with at most 5 cm of predicted travel left can finish with a standing turn. A moving brake uses the remaining angle to choose its stop. For the first 150 ms after a pivot, a straight release with a steady camera can finish the last few degrees without adding the turn's momentum a second time.

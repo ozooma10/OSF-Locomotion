@@ -11,7 +11,11 @@ python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 ```
 
-The C++ tests exercise movement, poses, matching, integration and pack loading. The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing. For individual movement results, run these executables from the repository root after `xmake test`.
+The C++ tests exercise movement, poses, matching, integration and pack loading. The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
+
+For [animation slots](PLAN.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 494 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
+
+For individual movement results, run these executables from the repository root after `xmake test`.
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |

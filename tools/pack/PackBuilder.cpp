@@ -1,4 +1,5 @@
 #include "PackBuilder.h"
+#include "Animation/BaseCatalog.h"
 #include "Animation/BinaryFile.h"
 
 #include <span>
@@ -9,13 +10,6 @@ namespace OSF::Locomotion::Animation
 	namespace
 	{
 		using H = PackHeader;
-		struct ClipSpec
-		{
-			const char* name;
-			const char* path;
-			bool loop;
-		};
-#include "PackClips.inc"
 
 		struct Builder
 		{
@@ -65,8 +59,7 @@ namespace OSF::Locomotion::Animation
 	{
 		const bool holstered = section == H::HolsteredDb;
 		const std::string bank = holstered ? "holstered" : "combat";
-		const std::span<const ClipSpec> expected = holstered
-			? std::span<const ClipSpec>{ kHolstered } : std::span<const ClipSpec>{ kCombat };
+		const auto expected = BaseCatalog(holstered ? BankKind::Holstered : BankKind::Combat);
 		if (db.clips.size() != expected.size()) {
 			error = bank + " expected " + std::to_string(expected.size()) + " clips, found " + std::to_string(db.clips.size());
 			return false;

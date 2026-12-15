@@ -9,6 +9,7 @@
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/LocomotionPack.h"
+#include "Animation/ResolvedBank.h"
 #include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
@@ -180,8 +181,7 @@ namespace OSF::Locomotion::Animation
 		struct LocomotionBank
 		{
 			bool                     loaded = false;
-			Matching::MotionDatabase db;
-			ClipLibrary              clips;
+			ResolvedBank             motion;
 			AirborneController       airborne;
 			std::int32_t             standToCrouchClip = -1;
 			std::int32_t             crouchToStandClip = -1;
@@ -467,7 +467,7 @@ namespace OSF::Locomotion::Animation
 				"l_thigh", "l_calf", "l_foot", "r_thigh", "r_calf", "r_foot",
 				"l_clavicle", "l_biceps", "l_forearm", "l_wrist"
 			};
-			const auto& activeDb = ActiveBank().db;
+			const auto& activeDb = ActiveBank().motion.Database();
 			REX::INFO("[PoseDiag] === {} (clip={}, frame={:.1f}, rate={:.2f}, heightScale={:.4f}) ===",
 				a_tag, currentClip,
 				(currentClip >= 0 && static_cast<std::size_t>(currentClip) < activeDb.clips.size())
@@ -716,7 +716,7 @@ namespace OSF::Locomotion::Animation
 
 		void CaptureLivePose(const float* a_localBuf) noexcept
 		{
-			const auto& refClips = holsteredBank.clips;
+			const auto& refClips = holsteredBank.motion.Clips();
 			const int n = refClips.NumJoints();
 			if (static_cast<int>(livePose.size()) != n) {
 				livePose.resize(static_cast<std::size_t>(n));
@@ -809,7 +809,7 @@ namespace OSF::Locomotion::Animation
 			float                                 a_timeSec,
 			std::vector<ozz::math::SoaTransform>& a_outSoa) noexcept
 		{
-			const auto& bankClips = ActiveBank().clips;
+			const auto& bankClips = ActiveBank().motion.Clips();
 			if (a_slotIdx >= BlendStack::kMaxSlots ||
 				a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= bankClips.animations.size()) {
 				return false;
@@ -830,7 +830,7 @@ namespace OSF::Locomotion::Animation
 			bool a_stampUpperBody, bool a_stampHeadNeck,
 			const OSFLocomotionBlackboardV1* a_replay = nullptr) const noexcept
 		{
-			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(holsteredBank.clips.NumJoints())) {
+			if (!a_model || !a_localBuf || displayedPose.size() != static_cast<std::size_t>(holsteredBank.motion.Clips().NumJoints())) {
 				return false;
 			}
 			const auto stampEnd = PoseStampCount(binding.lowerWaistEnd, binding.bodyUpperEnd,
@@ -901,7 +901,7 @@ namespace OSF::Locomotion::Animation
 			if (!a_model || !a_localBuf || !a_out.IsNonZero() || !aerialChain.HasSpine()) {
 				return;
 			}
-			const int n = holsteredBank.clips.NumJoints();
+			const int n = holsteredBank.motion.Clips().NumJoints();
 			if (static_cast<int>(livePose.size()) != n) {
 				livePose.resize(static_cast<std::size_t>(n));
 			}
@@ -1423,8 +1423,8 @@ namespace OSF::Locomotion::Animation
 			SampledFrame&              a_out) noexcept
 		{
 			auto& bank = ActiveBank();
-			const auto& db = bank.db;
-			const auto& clips = bank.clips;
+			const auto& db = bank.motion.Database();
+			const auto& clips = bank.motion.Clips();
 
 			const bool useExternalHandback =
 				(mode == DriveMode::kInactive) &&
@@ -2519,7 +2519,7 @@ namespace OSF::Locomotion::Animation
 			const Matching::QueryFeatures& a_query,
 			const SampledFrame&            a_sampled) noexcept
 		{
-			const auto& db = ActiveBank().db;
+			const auto& db = ActiveBank().motion.Database();
 			const auto& activeClip = db.clips[static_cast<std::size_t>(currentClip)];
 
 			// Sync non-COM bone local translations directly from rig->local (skips 66x MatrixToUnitQuat).
@@ -3328,10 +3328,9 @@ namespace OSF::Locomotion::Animation
 
 	void LocomotionDriver::InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets)
 	{
-		_impl->holsteredBank.db = std::move(assets.holsteredDb);
-		_impl->holsteredBank.clips = std::move(assets.holsteredClips);
-		const auto& hDb = _impl->holsteredBank.db;
-		const auto& hClips = _impl->holsteredBank.clips;
+		_impl->holsteredBank.motion.BindBase(BankKind::Holstered, std::move(assets.holsteredDb), std::move(assets.holsteredClips));
+		const auto& hDb = _impl->holsteredBank.motion.Database();
+		const auto& hClips = _impl->holsteredBank.motion.Clips();
 		const int numJoints = hClips.NumJoints();
 		const auto numSoaJoints = static_cast<std::size_t>(hClips.skeleton->num_soa_joints());
 		for (auto& ctx : _impl->samplingCtxs) ctx.Resize(numJoints);
@@ -3515,13 +3514,13 @@ namespace OSF::Locomotion::Animation
 	{
 		auto& newClips = assets.combatClips;
 		// Verify skeleton compatibility with holstered bank so shared ozz joint indices stay exact.
-		const int expectedJoints = _impl->holsteredBank.clips.NumJoints();
+		const int expectedJoints = _impl->holsteredBank.motion.Clips().NumJoints();
 		if (newClips.NumJoints() != expectedJoints) {
 			REX::ERROR("[Locomotion] Combat skeleton joint count mismatch ({} vs expected {})",
 				newClips.NumJoints(), expectedJoints);
 			return false;
 		}
-		const auto hNames = _impl->holsteredBank.clips.skeleton->joint_names();
+		const auto hNames = _impl->holsteredBank.motion.Clips().skeleton->joint_names();
 		const auto cNames = newClips.skeleton->joint_names();
 		for (int i = 0; i < expectedJoints; ++i) {
 			if (Math::ToLower(hNames[i]) != Math::ToLower(cNames[i])) {
@@ -3531,9 +3530,10 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		_impl->combatBank.db = std::move(assets.combatDb);
-		_impl->combatBank.clips = std::move(newClips);
-		_impl->combatBank.airborne.Configure(_impl->combatBank.db);
+		_impl->combatBank.motion.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
+		const auto& cDb = _impl->combatBank.motion.Database();
+		const auto& cClips = _impl->combatBank.motion.Clips();
+		_impl->combatBank.airborne.Configure(cDb);
 		_impl->combatBank.standToCrouchClip = -1;
 		_impl->combatBank.crouchToStandClip = -1;
 		_impl->combatBank.hasIdleHipsRef = false;
@@ -3542,8 +3542,8 @@ namespace OSF::Locomotion::Animation
 		std::size_t pivotCount = 0;
 		std::size_t boxCount = 0;
 		std::size_t standTurnCount = 0;
-		for (std::size_t i = 0; i < _impl->combatBank.db.clips.size(); ++i) {
-			const auto& c = _impl->combatBank.db.clips[i];
+		for (std::size_t i = 0; i < cDb.clips.size(); ++i) {
+			const auto& c = cDb.clips[i];
 			if (c.isStanceTransition) {
 				if (c.isCrouch) _impl->combatBank.standToCrouchClip = static_cast<std::int32_t>(i);
 				else _impl->combatBank.crouchToStandClip = static_cast<std::int32_t>(i);
@@ -3558,11 +3558,11 @@ namespace OSF::Locomotion::Animation
 		}
 		if (_impl->waistBridge.com >= 0 && _impl->waistBridge.hips >= 0) {
 			auto captureIdleHipsRef = [&](std::int32_t a_clipIdx, float a_outRef[4]) -> bool {
-				if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= _impl->combatBank.clips.animations.size()) {
+				if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= cClips.animations.size()) {
 					return false;
 				}
 				ozz::animation::SamplingJob job;
-				job.animation = _impl->combatBank.clips.animations[static_cast<std::size_t>(a_clipIdx)].get();
+				job.animation = cClips.animations[static_cast<std::size_t>(a_clipIdx)].get();
 				job.context = &_impl->samplingCtxs[0];
 				job.ratio = 0.0f;
 				job.output = ozz::make_span(_impl->slotSoa[0]);
@@ -3586,8 +3586,8 @@ namespace OSF::Locomotion::Animation
 		_impl->combatBank.loaded = true;
 
 		REX::INFO("[Locomotion] Loaded combat bank '{}' ({} clips [{} pivots, {} boxCuts, {} standTurns, {} jump/fall/land], {} frames)",
-			source.string(), _impl->combatBank.db.clips.size(), pivotCount, boxCount, standTurnCount,
-			_impl->combatBank.airborne.JumpClipCount(), _impl->combatBank.db.frames.size());
+			source.string(), cDb.clips.size(), pivotCount, boxCount, standTurnCount,
+			_impl->combatBank.airborne.JumpClipCount(), cDb.frames.size());
 		return true;
 	}
 
@@ -3928,7 +3928,7 @@ namespace OSF::Locomotion::Animation
 				: a_ctx.headingRad;
 
 			auto& activeBank = _impl->ActiveBank();
-			const auto& activeDb = activeBank.db;
+			const auto& activeDb = activeBank.motion.Database();
 			Matching::QueryFeatures query{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);

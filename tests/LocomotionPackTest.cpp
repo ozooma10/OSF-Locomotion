@@ -1,5 +1,7 @@
 #include "Animation/LocomotionPack.h"
 #include "Animation/BinaryFile.h"
+#include "Animation/ResolvedBank.h"
+#include "Matching/MotionMatcher.h"
 #include "PackBuilder.h"
 
 #include <chrono>
@@ -44,6 +46,128 @@ namespace
 		clips[0] = source.clips[0];
 		clips.pop_back();
 		reject();
+	}
+
+	ResolvedBank BindAndCheck(BankKind kind, Matching::MotionDatabase& db, ClipLibrary& clips)
+	{
+		const auto* frames = db.frames.data();
+		const auto* search = db.soaTrajBlocks.data();
+		const auto* poses = clips.animations.data();
+		ResolvedBank result;
+		result.BindBase(kind, std::move(db), std::move(clips));
+		Require(result.Database().frames.data() == frames && result.Database().soaTrajBlocks.data() == search &&
+			result.Clips().animations.data() == poses, "base binding rebuilt or copied the bank");
+		const auto catalog = BaseCatalog(kind);
+		const auto bindings = result.Bindings();
+		Require(bindings.size() == catalog.size(), "incomplete slot table");
+		for (std::size_t i = 0; i < catalog.size(); ++i) {
+			Require(bindings[i].slot == catalog[i].slot && bindings[i].provider == "base" &&
+				bindings[i].sourceIndex == i && result.FindSlot(bindings[i].slot) == i &&
+				result.Database().clips[i].name == catalog[i].name, "ambiguous slot or changed index");
+		}
+		return result;
+	}
+
+	void CheckOverrides(LocomotionPack& pack, const fs::path& path)
+	{
+		using namespace Matching;
+		auto bank = BindAndCheck(BankKind::Holstered, pack.holsteredDb, pack.holsteredClips);
+		auto combat = BindAndCheck(BankKind::Combat, pack.combatDb, pack.combatClips);
+		Require(!bank.FindSlot("combat.walk.forward") && !combat.FindSlot("walk.forward") &&
+			combat.FindSlot("combat.walk.forward") && combat.FindSlot("combat.crouch.stop.forward_right.right_foot"),
+			"bank namespace or crouch alias lost");
+		const auto run = bank.FindSlot("run.forward").value();
+		const auto walk = bank.FindSlot("walk.forward").value();
+		const auto idle = bank.FindSlot("idle.standing").value();
+		const auto stop = bank.FindSlot("walk.stop.left.180.right_foot").value();
+		const auto* idlePose = bank.Clips().animations[idle].get();
+		const auto* walkPose = bank.Clips().animations[walk].get();
+		const auto* frames = bank.Database().frames.data();
+		const auto stopSettle = bank.Database().clips[stop].stopSettleFrame;
+
+		// Use real paired data with different lengths and deliberately misleading
+		// source roles. Reverse provider order to catch index-based overrides.
+		std::string error;
+		LocomotionPack other;
+		Require(other.Load(path, error), error);
+		MotionDatabase source;
+		source.frames = std::move(other.holsteredDb.frames);
+		ClipLibrary poses;
+		poses.skeleton = std::move(other.holsteredClips.skeleton);
+		for (auto key : { "run.uphill", "walk.downhill" }) {
+			const auto i = bank.FindSlot(key).value();
+			source.clips.push_back(other.holsteredDb.clips[i]);
+			poses.animations.push_back(std::move(other.holsteredClips.animations[i]));
+		}
+		source.clips[0].name = "CustomA";
+		source.clips[1].name = "CustomB";
+		const auto* replacement = poses.animations[1].get();
+		const std::string_view slots[]{ "run.forward", "walk.forward" };
+		auto reject = [&](std::string_view second) {
+			const std::string_view bad[]{ slots[0], second };
+			error.clear();
+			Require(!bank.ApplyOverrides("trial", bad, source, std::move(poses), error) && !error.empty(),
+				"accepted invalid overrides");
+			Require(bank.Clips().animations[walk].get() == walkPose && bank.Database().frames.data() == frames &&
+				bank.Bindings()[run].provider == "base" && poses.animations[1].get() == replacement &&
+				poses.animations[0], "rejected set consumed clips or published partial data");
+		};
+		reject("missing");
+		reject(slots[0]);
+		reject("combat.walk.forward");
+		reject("walk.stop.left.180.right_foot");
+		source.clips[1].fps *= 2;
+		reject(slots[1]);
+		source.clips[1].fps *= 0.5f;
+		const auto start = source.clips[1].startFrameIndex;
+		source.clips[1].startFrameIndex = UINT32_MAX;
+		reject(slots[1]);
+		source.clips[1].startFrameIndex = start;
+		Require(bank.ApplyOverrides("trial", slots, source, std::move(poses), error), error);
+
+		const auto& db = bank.Database();
+		const auto& entry = db.clips[walk];
+		Require(bank.Bindings()[walk].provider == "trial" && bank.Bindings()[walk].sourceIndex == 1 &&
+			bank.Clips().animations[walk].get() == replacement && entry.name == "CustomB" &&
+			entry.frameCount == source.clips[1].frameCount && entry.gait == ClipGait::kWalk && !entry.slopeDir &&
+			!std::memcmp(&db.frames[entry.startFrameIndex], &source.frames[source.clips[1].startFrameIndex],
+				entry.frameCount * sizeof(MmdbFrame)), "replacement pose, role or features mismatched");
+		Require(bank.Bindings()[idle].provider == "base" && bank.Clips().animations[idle].get() == idlePose &&
+			db.clips[stop].stopSettleFrame == stopSettle && db.clips[stop].stopStyle == StopStyle::kLeft180 &&
+			db.hasDirectionalStops && db.hasSearchIndex, "untouched slots or derived data changed");
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			const auto& clip = db.clips[i];
+			for (std::uint32_t f = 0; f < clip.frameCount; ++f) {
+				const auto global = clip.startFrameIndex + f;
+				Require(db.frameClipIndex[global] == i && db.frameLocalIndex[global] == f &&
+					db.soaTrajBlocks[clip.soaBlockStart + f / 4].rootSpeedXY[f % 4] == db.frames[global].rootSpeedXY,
+					"stale frame index or SIMD block");
+			}
+		}
+		TrajectoryPredictor predictor;
+		QueryFeatures query{};
+		for (int i = 0; i < 30; ++i) {
+			const double t = i / 60.0;
+			predictor.UpdateAndPredict(t, 0, static_cast<float>(4.25 * t), 0, 0, 0, 1, false, false, query);
+		}
+		const auto match = MotionMatcher::Search(db, query, -1, 0, true);
+		Require(match.clipIndex == run && db.clips[match.clipIndex].name == "CustomA" &&
+			match.globalFrame == db.clips[run].startFrameIndex + match.localFrame,
+			"matcher failed to select the replacement forward run");
+
+		// An older or experimental library can have a different order, extra
+		// clips or ambiguous names. Binding must never change playback indices.
+		auto& legacy = other.combatDb;
+		auto& library = other.combatClips;
+		std::swap(legacy.clips[0], legacy.clips[1]);
+		std::swap(library.animations[0], library.animations[1]);
+		legacy.clips[2].name = "Unknown";
+		legacy.clips[3].name = legacy.clips[4].name;
+		const auto* unknown = library.animations[2].get();
+		combat.BindBase(BankKind::Combat, std::move(legacy), std::move(library));
+		Require(combat.FindSlot("combat.idle.standing") == 1 && combat.Bindings()[2].slot.empty() &&
+			combat.Clips().animations[2].get() == unknown && !combat.FindSlot("") &&
+			!combat.FindSlot("combat.turn.standing.left.45"), "legacy slot fallback changed");
 	}
 
 	void CheckBank(const fs::path& source, const Matching::MotionDatabase& db,
@@ -105,6 +229,8 @@ int main() try
 
 	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
 	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);
+	CheckOverrides(pack, path);
+	Require(pack.Load(path, error), error);
 	const auto id = pack.checksum;
 	Require(!BuildLocomotionPack("assets/missing", path, error) && pack.Load(path, error) && pack.checksum == id,
 		"failed build replaced a valid pack");

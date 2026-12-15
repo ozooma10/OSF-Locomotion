@@ -1,4 +1,4 @@
--- Compile the curated order into the offline packer. The runtime stays format-only.
+-- Build the same slot catalog for the driver, offline packer and pack tests.
 rule("locomotion.pack_catalog")
     on_load(function (target)
         target:add("includedirs", target:autogendir())

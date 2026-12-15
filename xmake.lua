@@ -36,6 +36,7 @@ local function root_path(p)
 end
 
 function add_common_plugin_config()
+    add_rules("locomotion.pack_catalog")
     add_packages("fastgltf", "ozz-animation")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
     add_syslinks("shell32", "ole32", "psapi", "user32")
