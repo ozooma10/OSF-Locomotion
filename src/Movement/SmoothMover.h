@@ -158,6 +158,7 @@ namespace OSF::Locomotion::Movement
 			float accelSmoothHalfLifeSec = 0.0f;  // 0 = instant accel; ~0.032s = UE5 Mover C2 S-curve jerk-limited accel
 			float inputDirHalfLifeSec = 0.0f;     // 0 = instant WASD steps; ~0.022s = analog-like keyboard turn slew
 			bool smoothCamera = false;
+			bool resolveReversalSide = false;
 			std::optional<Steering> jogCurve;
 			std::optional<Launch> straightLaunch;
 		};
@@ -591,20 +592,23 @@ namespace OSF::Locomotion::Movement
 			// Optional subtle keyboard WASD slew softens binary 45/90-deg key jumps
 			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap.
 			const float rawDesiredYaw = Wrap2Pi(a_camWorldYawRad + std::atan2(a_moveX, a_moveY));
+			const float desiredStep = WrapPi(rawDesiredYaw - _previousDesiredYaw);
+			const bool freshReverse = a_cfg.resolveReversalSide && _hasSmoothedDir &&
+				!a_sprintHeld && !a_crouchMode && a_rm.mode == RootMotionMode::kNone &&
+				std::abs(desiredStep) > kPi - 0.12f && speedBefore > 0.60f;
 			// Only carry momentum on successive medium-sized steps in the same
 			// direction. A first press, continuous camera input and sharp cuts keep
 			// their original response. Measure before input smoothing so a 90-degree
 			// command cannot look like a 45-degree step on the following frame.
 			if (a_cfg.jogCurve && _hasSmoothedDir && !a_sprintHeld && !a_walkMode && !a_crouchMode &&
 			    speedBefore >= 2.3f && !_inReversalPivot && a_rm.mode == RootMotionMode::kNone) {
-				const float step = WrapPi(rawDesiredYaw - _previousDesiredYaw);
 				// Enter within ~55 degrees. Allow ~72 once carving, since carrying
 				// momentum increases the remaining angle at the next key change.
 				// A single threshold alternated fast and smooth turns at 240-300 ms.
 				const float errorLimit = _jogCurveActive ? 1.25f : 0.96f;
-				if (std::abs(step) > 0.001f) {
-					const float turnRate = step > 0.0f ? _prevYawVel : -_prevYawVel;
-					_jogCurveActive = std::abs(step) >= kPi / 6 && std::abs(step) <= kPi / 3 && turnRate > 0.25f;
+				if (std::abs(desiredStep) > 0.001f) {
+					const float turnRate = desiredStep > 0.0f ? _prevYawVel : -_prevYawVel;
+					_jogCurveActive = std::abs(desiredStep) >= kPi / 6 && std::abs(desiredStep) <= kPi / 3 && turnRate > 0.25f;
 				}
 				if (_jogCurveActive) {
 					const float error = std::abs(WrapPi(rawDesiredYaw - a_actorHeadingRad));
@@ -613,7 +617,7 @@ namespace OSF::Locomotion::Movement
 			} else {
 				_jogCurveActive = false;
 			}
-			_camera.Step(a_camWorldYawRad, WrapPi(rawDesiredYaw - _previousDesiredYaw), dt,
+			_camera.Step(a_camWorldYawRad, desiredStep, dt,
 				a_cfg.smoothCamera && _hasSmoothedDir && speedBefore > 0.60f && !a_sprintHeld &&
 				!a_crouchMode && !_inReversalPivot && a_rm.mode == RootMotionMode::kNone);
 			_previousDesiredYaw = rawDesiredYaw;
@@ -663,6 +667,15 @@ namespace OSF::Locomotion::Movement
 					(headingErr * _turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
 				const float minRevSpeed = ((a_crouchMode || a_walkMode) ? 1.25f : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
+				// A fresh about-face from straight travel must not inherit a turn
+				// from several strides ago. Keep real angular momentum, otherwise
+				// take the shorter arc. Treat numerical noise at +/-pi as -pi.
+				if (freshReverse && velDot < -0.9f && std::abs(headingErr) >= kPi - 0.12f) {
+					if (std::abs(_prevYawVel) > 0.25f)
+						_turnSign = std::copysign(1.0f, _prevYawVel);
+					else
+						_turnSign = headingErr > 0.0f && headingErr < kPi - 0.0002f ? 1.0f : -1.0f;
+				}
 				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					_inReversalPivot = true;
 					_reversalTargetYaw = desiredWorldYaw;

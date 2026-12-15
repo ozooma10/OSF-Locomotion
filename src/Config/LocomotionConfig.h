@@ -132,6 +132,7 @@ namespace OSF::Locomotion::Config
 			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
 			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
 			trajectory.smoothCamera = mover.smoothCamera;
+			trajectory.resolveReversalSide = mover.resolveReversalSide;
 		}
 
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
@@ -211,6 +212,7 @@ namespace OSF::Locomotion::Config
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
 				p.mover.smoothCamera = true;
+				p.mover.resolveReversalSide = true;
 				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
 				p.mover.brakeSmoothingSec = 0.096f;
 				p.mover.stopDragRate = 2.65f;

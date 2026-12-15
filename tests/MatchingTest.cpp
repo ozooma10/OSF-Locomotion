@@ -4930,7 +4930,7 @@ namespace
 		for (int hz : { 30, 60, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			for (bool walk : { false, true }) {
-				for (float angle : { 165.0f, 180.0f }) {
+				for (float angle : { -178.0f, 165.0f, 178.0f, 180.0f }) {
 					const float target = angle * kDegToRad;
 					std::vector<ReplayRow> rows;
 					std::size_t release = 0;
@@ -4950,6 +4950,9 @@ namespace
 					const auto step = [&](std::size_t i) { return WrapPi(facing[i].visual - facing[i-1].visual); };
 					const float prior = step(release - 1);
 					const float capsule = WrapPi(facing[release].capsule - facing[release - 1].capsule);
+					const float side = angle > 0.0f && angle < 180.0f ? 1.0f : -1.0f;
+					Check(side * prior > 0 && side * capsule > 0,
+						"Reversal uses the requested side for the body and capsule across the yaw seam");
 					Check(std::abs(prior) > dt && prior * capsule > 0 && prior * step(release) > 0,
 						"Releasing a reversal keeps both the capsule and the body turning");
 					// UE5 peak change was about one degree per frame at 60 Hz.

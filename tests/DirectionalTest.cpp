@@ -966,6 +966,34 @@ namespace
 		}
 	}
 
+	void TestResponsiveReversalSide()
+	{
+		using namespace OSF::Locomotion::Config;
+		const auto profile = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		constexpr float dt = 1.0f / 120.0f;
+		for (bool walk : { false, true }) {
+			for (float yaw : { 0.0f, 1.3f, 3.14f, 5.7f }) {
+				for (float toward : { -1.0f, 1.0f }) {
+					SmoothMover mover;
+					const float heading = Wrap2Pi(yaw + (toward > 0 ? kPi : 0.0f));
+					for (int i = 0; i < 240; ++i)
+						(void)mover.Step(0, -toward, false, walk, yaw, heading, dt, profile.mover);
+					for (float offset : { -0.04f, 0.0f, 0.04f }) {
+						auto state = mover.CapturePredictionState();
+						const float side = offset < 0 ? 1.0f : -1.0f;
+						state.turnSign = -side;  // Stale turn from an earlier maneuver.
+						SmoothMover rollout;
+						rollout.RestorePredictionState(mover.VelX(), mover.VelY(), state);
+						const auto out = rollout.Step(0, toward, false, walk, Wrap2Pi(yaw + offset),
+							heading, dt, profile.trajectory.ToMoverConfig());
+						Check(out.activeTurnSign == side && out.yawVelRadS * side > 0,
+							"Fresh reversal takes the shorter arc with a consistent tie at 180 degrees");
+					}
+				}
+			}
+		}
+	}
+
 	void TestResponsiveJogSteering()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -2365,6 +2393,7 @@ int main()
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
+	TestResponsiveReversalSide();
 	TestResponsiveJogSteering();
 	TestJogTurnCadence();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();

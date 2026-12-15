@@ -124,6 +124,7 @@ namespace OSF::Locomotion::Matching
 			float inputDirHalfLifeSec = 0.0f;
 			std::optional<Movement::SmoothMover::Steering> jogCurve;
 			bool smoothCamera = false;
+			bool resolveReversalSide = false;
 			std::optional<Movement::SmoothMover::Launch> straightLaunch;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
@@ -162,6 +163,7 @@ namespace OSF::Locomotion::Matching
 				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
 				m.jogCurve = jogCurve;
 				m.smoothCamera = smoothCamera;
+				m.resolveReversalSide = resolveReversalSide;
 				m.straightLaunch = straightLaunch;
 				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
 				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
@@ -773,6 +775,10 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.intentVolatility = _intentVolatility;
 			a_ioQuery.turnDirHint = reversingNow ? ((_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			a_ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
+			// Walking can select Turn_180 below the mover's jog pivot threshold.
+			if (!reversingNow && a_cfg.resolveReversalSide && a_walkMode && !a_isCrouching &&
+			    isMoving && turnAngleRad >= 1.85f)
+				a_ioQuery.turnDirHint = a_ioQuery.capsuleTurnDir;
 			a_ioQuery.crispStops = a_cfg.crispStops;
 			a_ioQuery.springStops = a_cfg.brakeSmoothingSec > 0.0f && !a_isCrouching;
 			if (a_ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
