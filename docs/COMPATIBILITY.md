@@ -26,4 +26,4 @@ For a report, include the plugin log and a short clip showing the transition. Th
 
 ## Why these cases
 
-The checklist draws on [Stride discussions](https://www.nexusmods.com/starfield/mods/18791?tab=posts) and [bug reports](https://www.nexusmods.com/starfield/mods/18791?tab=bugs) for Starfield, and [Motion Matching Locomotion discussions](https://www.nexusmods.com/skyrimspecialedition/mods/201770?tab=posts) and [bug reports](https://www.nexusmods.com/skyrimspecialedition/mods/201770?tab=bugs) for Skyrim. Reports about those mods suggest cases to check in OSF.
+The [Stride discussions](https://www.nexusmods.com/starfield/mods/18791?tab=posts) and [bug reports](https://www.nexusmods.com/starfield/mods/18791?tab=bugs) suggest compatibility cases to test in Starfield. Reproduce each issue with OSF before reporting it as an OSF bug.
