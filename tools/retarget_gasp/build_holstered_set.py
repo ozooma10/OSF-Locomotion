@@ -225,6 +225,13 @@ HOLSTERED_CLIPS: List[Tuple[str, bool]] = [
     ("Avoidance/M_Neutral_avoid_idle_move_0_6m_BR_Rfoot.uasset", False),
 ]
 
+# Append so clip numbers in existing workbench captures remain valid.
+for gait in ("Walk", "Run"):
+    for stop in ("Stop_B", "Stop_LL", "Stop_RL", "Reface_Stop_090_L", "Reface_Stop_090_R",
+                 "Reface_Stop_180_L", "Reface_Stop_180_R"):
+        for foot in ("Lfoot", "Rfoot"):
+            HOLSTERED_CLIPS.append((f"{gait}/M_Relaxed_{gait}_{stop}_{foot}.uasset", False))
+
 # UE 5.8 GASP AAT_RotationOffsetMeshSpace additive lean pose sets (BS_Relaxed_{Walk,Run}_Leans).
 HOLSTERED_LEAN_SETS = (
     (

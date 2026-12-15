@@ -1750,7 +1750,7 @@ int main()
 		std::fprintf(stderr, "FAIL: Could not load %s: %s\n", mmdbPath.string().c_str(), err.c_str());
 		return 1;
 	}
-	Check(db.clips.size() == 170u, "holstered.mmdb contains all 170 clips (121 grounded + 29 jump/fall/land + 12 curved arcs + 8 0.6m micro-steps)");
+	Check(db.clips.size() == 198u, "holstered.mmdb contains all 198 clips (149 grounded + 29 jump/fall/land + 12 curved arcs + 8 0.6m micro-steps)");
 
 	TestDatabaseJumpClassificationAndGroundedExclusion(db);
 	TestStandard1GStandJumpAndLightLanding(db);
@@ -1770,6 +1770,6 @@ int main()
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);
 		return 1;
 	}
-	std::printf("AirborneTest PASSED (170 clips, 29 jump/fall/land, 12 curved arcs, 8 micro-steps verified)\n");
+	std::printf("AirborneTest PASSED (198 clips, 29 jump/fall/land, 12 curved arcs, 8 micro-steps verified)\n");
 	return 0;
 }

@@ -14,7 +14,7 @@ def combat_checks(rows, animation=False):
     def moving(part, owner, key, sign):
         drawn = owner != 'gasp_360'
         upper = 'weapon_vanilla' if drawn else 'gasp_360'
-        clips = 296 if owner == 'gasp_combat' else 170
+        clips = 296 if owner == 'gasp_combat' else 198
         return [r for r in part if r[key] * sign > .5 and r['speed_xy'] > .5 and
                 bool(r['weapon_state']) == drawn and r['mm_active'] and r['mm_lower_owner'] == owner and
                 r['mm_upper_owner'] == upper and 0 <= r['mm_clip'] < clips]

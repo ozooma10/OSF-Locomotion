@@ -399,6 +399,7 @@ namespace OSF::Locomotion::Matching
 			bool         wantsWalk = false;
 			bool         wantsJogOrFaster = false;
 			bool         wantsSprint = false;
+			StopStyle    stopStyle = StopStyle::kForward;
 			std::uint8_t desiredGait = 0u;
 			bool         sharpCut90 = false;
 			bool         sharpRev180 = false;
@@ -631,7 +632,7 @@ namespace OSF::Locomotion::Matching
 					return false;
 				}
 				if (!a_isCurrentClip) {
-					if (normSpd < 0.25f) {
+					if ((normSpd < 0.25f && a_ctx.stopStyle == StopStyle::kForward) || a_clip.stopStyle != a_ctx.stopStyle) {
 						return false;
 					}
 					if (!a_q.isCrouching) {

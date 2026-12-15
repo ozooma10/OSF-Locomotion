@@ -137,6 +137,12 @@ namespace OSF::Locomotion::Matching
 		kLandHeavy,
 	};
 
+	// A sideways step preserves facing. A reface starts forward and turns during the plant.
+	enum class StopStyle : std::uint8_t
+	{
+		kForward, kLeft, kRight, kBack, kLeft90, kRight90, kLeft180, kRight180
+	};
+
 	struct ClipEntry
 	{
 		std::string   name;
@@ -152,6 +158,8 @@ namespace OSF::Locomotion::Matching
 		bool          isBoxCut = false;
 		bool          isStart = false;
 		bool          isStop = false;
+		StopStyle     stopStyle = StopStyle::kForward;
+		[[nodiscard]] bool RefacingStop() const noexcept { return stopStyle >= StopStyle::kLeft90; }
 		bool          isMicroStep = false;
 		bool          isTransition = false;
 		bool          isStanceTransition = false;
@@ -180,6 +188,9 @@ namespace OSF::Locomotion::Matching
 		std::uint16_t standTurnSettleFrame = 0;
 		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
 		std::uint16_t stopSettleFrame = 0;
+		std::uint16_t walkGatherFrame = 0; // first double support, before the lead foot steps back
+		int           walkSupport = -1;   // 0 left, 1 right, -1 no single braking plant
+		std::uint16_t stopRecoveryFrame = 0; // first stable double plant after the braking foot steps back
 		// Precomputed Stop zero-speed frame (first frame after entryStart where rootSpeedXY < 0.05 m/s;
 		// computed for both standing and crouching Stops for distance-matched cursor warping).
 		std::uint16_t stopZeroSpeedFrame = 0;
@@ -219,7 +230,7 @@ namespace OSF::Locomotion::Matching
 			    a_name.find("Run_Box") != std::string::npos) {
 				return ClipGait::kRunTurn;
 			}
-			if (a_name.find("Run_Stop") != std::string::npos) return ClipGait::kRunStop;
+			if (a_name.find("Run_Stop") != std::string::npos || a_name.find("Run_Reface_Stop") != std::string::npos) return ClipGait::kRunStop;
 			if (a_name.find("Run_Start") != std::string::npos || a_name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
 			return a_isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
 		}
@@ -301,6 +312,7 @@ namespace OSF::Locomotion::Matching
 		bool                       hasPrecomputedMeta = false;
 		bool                       hasSearchIndex = false;
 		bool                       hasMicroStepClips = false;
+		bool                       hasDirectionalStops = false;
 		bool                       hasStrafeBoxCutByGait[4]{}; // [0]=Crouch, [1]=Walk, [2]=Run, [3]=Sprint
 		bool                       hasStrafePivotByGait[4]{};  // [0]=Crouch, [1]=Walk, [2]=Run, [3]=Sprint
 
@@ -554,6 +566,7 @@ namespace OSF::Locomotion::Matching
 			hasPrecomputedMeta = false;
 			hasSearchIndex = false;
 			hasMicroStepClips = false;
+			hasDirectionalStops = false;
 			rootDir = a_root;
 			if (!in) {
 				a_outError = "cannot open mmdb file";
@@ -689,6 +702,17 @@ namespace OSF::Locomotion::Matching
 				e.isTurn180 = !e.isJump && (e.name.find("_180") != std::string::npos);
 				e.isStart = !e.isJump && (e.name.find("_Start") != std::string::npos);
 				e.isStop = !e.isJump && (e.name.find("_Stop") != std::string::npos);
+				if (e.isStop && e.name.starts_with("M_Relaxed_")) {
+					if (e.name.contains("_Reface_Stop_090_L_")) e.stopStyle = StopStyle::kLeft90;
+					else if (e.name.contains("_Reface_Stop_090_R_")) e.stopStyle = StopStyle::kRight90;
+					else if (e.name.contains("_Reface_Stop_180_L_")) e.stopStyle = StopStyle::kLeft180;
+					else if (e.name.contains("_Reface_Stop_180_R_")) e.stopStyle = StopStyle::kRight180;
+					else if (e.name.contains("_Stop_LL_")) e.stopStyle = StopStyle::kLeft;
+					else if (e.name.contains("_Stop_RL_")) e.stopStyle = StopStyle::kRight;
+					else if (e.name.contains("_Stop_B_")) e.stopStyle = StopStyle::kBack;
+					if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
+					e.isTurn180 = false;  // Never enter reversal logic for a stop.
+				}
 				e.isMicroStep = !e.isJump && (e.name.find("avoid_idle_move_") != std::string::npos);
 				e.isIdleBreak = !e.isJump && (e.name.find("Idle_Break") != std::string::npos);
 				e.isCrouch = !e.isJump &&
@@ -839,10 +863,29 @@ namespace OSF::Locomotion::Matching
 						// Wait until AFTER the final post-zero foot lift finishes planting & coming to
 						// horizontal rest so Stop -> Idle never cuts mid-stance 14..25 cm off Idle.
 						const std::uint32_t endCap = (e.frameCount > 4u) ? (e.frameCount - 4u) : e.frameCount;
+						// A running stop may include a second, cosmetic shuffle. Find
+						// the first stable return of the original braking foot as well.
+						const auto& plant = frames[e.startFrameIndex + zeroF];
+						const bool leftSupport = plant.contactL > plant.contactR;
+						bool returning = false;
 						std::uint32_t lastLiftF = zeroF;
 						bool sawPostZeroLift = false;
 						for (std::uint32_t f = zeroF; f < endCap; ++f) {
 							const auto& fr = frames[e.startFrameIndex + f];
+							if ((leftSupport ? fr.contactL : fr.contactR) < 0.42f) returning = true;
+							if (!returning && !e.walkGatherFrame && e.gait == ClipGait::kWalk &&
+							    e.stopStyle == StopStyle::kForward && !e.isMicroStep &&
+							    std::min(plant.contactL, plant.contactR) < 0.42f &&
+							    fr.contactL >= 0.75f && fr.contactR >= 0.75f) {
+								e.walkGatherFrame = static_cast<std::uint16_t>(f + 1u);
+								e.walkSupport = leftSupport ? 0 : 1;
+							}
+							if (returning && !e.stopRecoveryFrame && fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
+							    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f &&
+							    std::hypot(fr.lFootVel[0], fr.lFootVel[1]) <= 0.20f &&
+							    std::hypot(fr.rFootVel[0], fr.rFootVel[1]) <= 0.20f) {
+								e.stopRecoveryFrame = static_cast<std::uint16_t>(f + 1u);
+							}
 							if (fr.contactL < 0.65f || fr.contactR < 0.65f) {
 								lastLiftF = f;
 								sawPostZeroLift = true;
@@ -881,6 +924,28 @@ namespace OSF::Locomotion::Matching
 				for (std::uint32_t f = e.frameCount - 1u; f-- > 0u;) {
 					yawSum += frames[e.startFrameIndex + f].rootYawRate * invFps;
 					frameRemainingYawCcw[e.startFrameIndex + f] = yawSum;
+				}
+				if (e.stopStyle != StopStyle::kForward && e.frameCount >= 5u) {
+					// A pivot may still be turning after the first double plant.
+					// Some backward stops also drop a contact flag late in idle.
+					// Find a quiet double plant near the final stance in either case.
+					const auto* pose = frames.data() + e.startFrameIndex;
+					const auto& end = pose[e.frameCount - 1u];
+					const auto quiet = [](const float* foot, const float* vel, const float* goal) {
+						return foot[2] < 0.19f && std::hypot(vel[0], vel[1]) < 0.12f &&
+							std::hypot(foot[0] - goal[0], foot[1] - goal[1]) < 0.025f;
+					};
+					for (std::uint32_t f = e.stopSettleFrame ? e.stopSettleFrame : e.stopZeroSpeedFrame;
+					     f + 4u < e.frameCount; ++f) {
+						const auto& fr = pose[f];
+						if (std::abs(frameRemainingYawCcw[e.startFrameIndex + f]) < 0.01f &&
+						    fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
+						    quiet(fr.lFootLocal, fr.lFootVel, end.lFootLocal) &&
+						    quiet(fr.rFootLocal, fr.rFootVel, end.rFootLocal)) {
+							e.stopSettleFrame = static_cast<std::uint16_t>(f);
+							break;
+						}
+					}
 				}
 
 				clips.push_back(std::move(e));

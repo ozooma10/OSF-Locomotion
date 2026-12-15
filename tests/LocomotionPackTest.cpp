@@ -100,7 +100,7 @@ int main() try
 	Require(BuildLocomotionPack("assets", path, error), error);
 	Require(pack.Load(path, error), error);
 	Require(pack.leans.IsReady() && pack.aimOffset.IsReady(), "unbound additives");
-	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 170);
+	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 198);
 	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 296);
 
 	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);

@@ -471,7 +471,7 @@ try {
         $text = Get-Content -LiteralPath $log -Raw
         Assert-Test (($text -match '\[DEV\] loading on Starfield') -eq [bool]$Workbench -and
             $text -notmatch '\[PROFILING\] loading on Starfield' -and $text.Contains('Gameplay ready.')) 'Expected build reached gameplay'
-        Assert-Test ($text -match 'Loaded holstered bank .*Locomotion\.ozzpack.*170 clips' -and
+        Assert-Test ($text -match 'Loaded holstered bank .*Locomotion\.ozzpack.*198 clips' -and
             $text -match 'Loaded combat bank .*Locomotion\.ozzpack.*296 clips' -and
             $text -match 'Loaded additive leans \(8 poses, 16/16' -and
             $text -match 'Loaded 2D AimOffset \(42 poses, 16/16') 'Both packed banks and additive tables loaded and bound'

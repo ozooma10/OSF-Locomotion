@@ -199,7 +199,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 170, "MotionDatabase contains 170 holstered GASP clips (incl. 12 stand + 5 crouch idle breaks + 29 jump/fall/land + 12 curved arcs + 8 0.6m micro-steps)");
+		Check(db.clips.size() == 198, "MotionDatabase contains 198 holstered GASP clips (incl. 12 stand + 5 crouch idle breaks + 29 jump/fall/land + 12 curved arcs + 8 0.6m micro-steps)");
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
@@ -2977,7 +2977,7 @@ namespace
 			return;
 		}
 
-		// 1. Verify precomputed stopSettleFrame on all 6 standing Stop clips:
+		// 1. Verify precomputed stopSettleFrame on all 34 standing Stop clips:
 		//    must sit at ~0 m/s with both feet firmly planted AFTER the post-zero repositioning step,
 		//    matching M_Relaxed_Stand_Idle_Loop feet within <= 4.5 cm (eliminates 14..25 cm Stop->Idle foot snap!).
 		const auto idleClipIt = std::find_if(db.clips.begin(), db.clips.end(), [](const ClipEntry& c) {
@@ -3001,7 +3001,7 @@ namespace
 			std::printf("  stopSettleFrame: %-30s -> f=%u (spd=%.2f, cL=%.2f, cR=%.2f, idleErr=%.1f/%.1f cm)\n",
 				c.name.c_str(), sf, fr.rootSpeedXY, fr.contactL, fr.contactR, dL * 100.0f, dR * 100.0f);
 		}
-		Check(checkedStandingStops == 6, "Verified precomputed stopSettleFrame across all 6 standing Stop clips");
+		Check(checkedStandingStops == 34, "Verified precomputed stopSettleFrame across all 34 standing Stop clips");
 
 		// 2. Verify Snappy / Responsive / Weighted Stop gait & foot-phase continuity!
 		//    Use exact Run_Loop_F f=24 pose (L foot planted behind LFy=-0.16, R foot high in swing RFy=-0.49 z=0.54):

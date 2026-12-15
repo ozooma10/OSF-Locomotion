@@ -30,8 +30,10 @@ The release packer checks clip counts, order, names, paths and loop flags agains
 
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |
-| Holstered | 170 | 20,440 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |
+| Holstered | 198 | 23,156 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |
 | Combat | 296 | 32,902 | `combat.mmdb` |
+
+The holstered bank appends 28 directional stops after the original 170 clips so earlier capture indices still resolve. Walk and run each have two foot variants for forward, left, right and backward braking, plus left and right 90° and 180° turns.
 
 ### Choose a build
 

@@ -398,7 +398,7 @@ namespace OSF::Locomotion::Bench
 	void RunSuiteMatching(BenchRunner& a_runner, const BenchFixture& a_fx)
 	{
 		if (!a_runner.ShouldRunSuite("matching")) return;
-		a_runner.BeginSuite("matching", "MotionMatcher Search (170 holstered / 296 combat), Scoring, StopDist & TurnPhase");
+		a_runner.BeginSuite("matching", "MotionMatcher Search (198 holstered / 296 combat), Scoring, StopDist & TurnPhase");
 
 		const MatchWeights w{};
 		const auto& hDb = a_fx.holsteredDb;
@@ -440,7 +440,7 @@ namespace OSF::Locomotion::Bench
 			return static_cast<double>(std::max<std::size_t>(1u, n));
 		};
 
-		// Full MotionMatcher::Search on real holstered.mmdb (170 clips)
+		// Full MotionMatcher::Search on real holstered.mmdb (198 clips)
 		auto benchSearch = [&](const char* a_name, const QueryFeatures& a_q, std::int32_t a_curClip, std::int32_t a_curF, bool a_force) {
 			const double candFrames = countAllowedHolstered(a_q, a_curClip);
 			char det[64]{};
