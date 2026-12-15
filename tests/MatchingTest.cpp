@@ -4978,6 +4978,7 @@ namespace
 		constexpr Trial trials[] = {
 			{ false, 1, 98, 12 }, { false, 1, 98, 18 }, { false, 1, 98, 25 }, { false, 1, 98, 70 },
 			{ false, -1, 98, 25 }, { false, 1, 119, 25 }, { false, -1, 119, 25 },
+			{ false, -1, 98, 70 }, { false, 1, 119, 70 }, { false, -1, 119, 70 },
 			{ true, 1, 98, 25 }, { true, -1, 98, 25 }
 		};
 		for (int hz : { 30, 60, 120, 144 }) {
@@ -5007,8 +5008,11 @@ namespace
 					if (hold == 25)
 						Check(yaw(36) < 162 && yaw(66) >= 162, "Push-off brake avoids an early finish or a second long pivot");
 				} else {
-					Check(handoff.turn && yaw(24) > 75 && yaw(24) < 110 && yaw(36) > 130 && yaw(36) < 162,
+					// Allow a frame of sampling error at about 300 degrees per second.
+					const float maxAtPushOff = 105.0f + 300.0f / hz;
+					Check(handoff.turn && yaw(24) > 75 && yaw(24) < maxAtPushOff && yaw(36) > 130 && yaw(36) < 162,
 						"Held jog reversal plays the approach and push-off at the authored cadence");
+					Check(yaw(45) >= 162, "Both jog leads reach 90 percent of the reversal within 750 ms");
 				}
 			}
 		}

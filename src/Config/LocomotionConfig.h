@@ -80,6 +80,7 @@ namespace OSF::Locomotion::Config
 			cfg.baseRate = scale;
 			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
 			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
+			cfg.matchPushOffYaw = jog;
 			// Walking speed is below the threshold for driving capsule yaw
 			// from the clip. If the foot plants after a large authored turn,
 			// share that rotation with the capsule to avoid turning twice.
