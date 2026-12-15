@@ -1,6 +1,7 @@
 #include "Animation/LocomotionPack.h"
 #include "Animation/BinaryFile.h"
 #include "Animation/AnimPacks.h"
+#include "Animation/PackEquipment.h"
 #include "Matching/MotionMatcher.h"
 #include "PackBuilder.h"
 
@@ -68,6 +69,150 @@ namespace
 		return result;
 	}
 
+	void Malformed(const fs::path& source, const fs::path& out, std::size_t offset, std::uint32_t value)
+	{
+		std::vector<std::byte> bytes(fs::file_size(source));
+		std::ifstream(source, std::ios::binary).read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+		std::memcpy(bytes.data() + offset, &value, sizeof(value));
+		const auto hash = FastHash64(bytes.data() + sizeof(std::uint64_t), bytes.size() - sizeof(std::uint64_t));
+		std::memcpy(bytes.data(), &hash, sizeof(hash));
+		std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+	}
+
+	void CheckEquipment()
+	{
+		using namespace PackEquipment;
+		Require(FormID(0x6a, 0, 0, 0x456) == 0x6a000456 && FormID(0xfd, 4, 0, 0xfab1) == 0xfd04fab1 &&
+			FormID(0xfe, 0, 0x134, 0xabc) == 0xfe134abc && !FormID(0xfe, 0, 1, 0x1000) &&
+			!FormID(0xfd, 2, 0, 0x10000) && !FormID(0xff, 0, 0, 1), "incorrect local form resolution");
+		SampleCache cache;
+		unsigned submissions = 0;
+		std::uint32_t token = 0;
+		auto post = [&](std::uint32_t next) { ++submissions; token = next; return true; };
+		Require(cache.Poll(1, post) == kUnknownWeapon && cache.Pending(token), "missing equipment request");
+		const auto old = token;
+		cache.Publish(token, 73);
+		Require(cache.Poll(1.05, post) == 73 && submissions == 1, "equipment sample missed or polled per frame");
+		Require(cache.Poll(1.2, post) == 73 && cache.Pending(token) && old != token, "refresh failed");
+		cache.Publish(old, 62);
+		Require(cache.Poll(1.4, post) == 73 && submissions == 2, "stale callback or overlapping poll");
+		const auto pending = token;
+		Require(cache.Poll(1.8, post) == kUnknownWeapon && token != pending, "dropped read never expired");
+		cache.Publish(pending, 71);
+		Require(cache.Pending(token), "expired callback accepted");
+		cache.Reset();
+		cache.Publish(token, 73);
+		Require(cache.Poll(2, post) == kUnknownWeapon, "equipment survived world reset");
+		cache.Publish(token, 0);
+		Require(cache.Poll(2.01, post) == 0 && cache.Poll(2.2, [](auto) { return false; }) == kUnknownWeapon,
+			"empty and unavailable equipment confused");
+		Require(!PackState::LowGravity(false, 1, false) && !PackState::LowGravity(true, 0.02f, false) &&
+			!PackState::LowGravity(true, 0.16f, true) && !PackState::LowGravity(true, NAN, false) &&
+			PackState::LowGravity(true, 0.16f, false) == true && PackState::LowGravity(true, 0.8f, false) == false,
+			"unknown, zero or low gravity classification");
+	}
+
+	void CheckConditions(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		CheckEquipment();
+		Require(fs::create_directory(dir), "conditional folder unavailable");
+		std::string error;
+		const auto manifest = dir / "manifest.json";
+		const auto walk = *base.FindSlot("walk.forward");
+		const auto run = *base.FindSlot("run.forward");
+		const auto strafe = *combat.FindSlot("combat.walk.forward");
+		auto build = [&](const char* filename, const std::string& json, bool expected = true) {
+			std::ofstream(manifest) << json;
+			error.clear();
+			Require(BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / filename, error) == expected,
+				"unexpected condition compiler result: " + error);
+		};
+		AnimPacks packs;
+		Require(BuildAddon("tools/pack/examples/low-g-suit.json", "assets/gasp_combat/combat.mmdb",
+			dir / "suit.ozzpack", error), error);
+		auto report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 1 && report.warnings.empty() && packs.HasConditions() &&
+			!packs.NeedsEquipment() && !packs.HasSexOverrides(), "unnecessary actor probes");
+		PackState state{ Audience::Female, true, false, true };
+		const auto suit = packs.Select(state);
+		Require(suit.holstered && suit.holstered->Bindings()[walk].provider == "demo_low_g_suit" && !suit.combat,
+			"conditional sample did not load");
+		state.weaponDrawn = true;
+		Require(!packs.Select(state).holstered, "draw predicate ignored");
+		state.weaponDrawn = false;
+		state.lowGravity.reset();
+		Require(!packs.Select(state).holstered, "unknown gravity treated as low");
+		state.lowGravity = true;
+		state.spacesuit = false;
+		Require(!packs.Select(state).holstered, "suit predicate ignored");
+		state.spacesuit = true;
+		Require(packs.Select(state) == suit, "repeat state rebuilt bank");
+		const auto invalid = dir / "invalid.ozzpack";
+		Malformed(dir / "suit.ozzpack", invalid, sizeof(AddonHeader) + offsetof(AddonConditions, lowGravity), 42);
+		AnimPack rejected;
+		Require(!rejected.Load(invalid, error), "bad condition with valid checksum accepted");
+		fs::remove(invalid);
+
+		for (const auto* bad : { "{}", R"({"spacesuit":0})", R"({"gravity":true})", R"({"weaponDrawn":null})",
+			R"({"lowGravity":false,"lowGravity":true})", R"({"equippedWeapon":"01001234"})",
+			R"({"equippedWeapon":"../Test.esm:1"})", R"({"equippedWeapon":"Test.esm:FFFFFFF"})",
+			R"({"equippedWeapon":"Test.esm:000000"})", R"({"equippedWeapon":"Test.esm:12junk"})" }) {
+			build("suit.ozzpack", std::string(R"({"version":2,"id":"bad","when":)") + bad +
+				R"(,"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
+		}
+		build("suit.ozzpack", R"({"version":1,"id":"bad","when":{"spacesuit":true},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
+		build("base.ozzpack", R"({"version":1,"id":"common","priority":10,
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F","run.forward":"M_Relaxed_Run_Loop_F"}})");
+		build("weak.ozzpack", R"({"version":2,"id":"weak","priority":5,"sex":"female",
+			"when":{"lowGravity":true,"spacesuit":true},"overrides":{"run.forward":"M_Relaxed_Run_Loop_F"}})");
+		build("normal.ozzpack", R"({"version":2,"id":"normal","priority":10,"sex":"female",
+			"when":{"lowGravity":false,"spacesuit":false},"overrides":{"run.forward":"M_Relaxed_Run_Slope_down_Loop_F"}})");
+		build("any.ozzpack", R"({"version":2,"id":"any","when":{"equippedWeapon":"any"},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		build("none.ozzpack", R"({"version":2,"id":"empty","when":{"equippedWeapon":"none"},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		build("exact.ozzpack", R"({"version":2,"id":"specific","when":{"equippedWeapon":"Test.ESM:001234"},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F"}})");
+		build("combo.ozzpack", R"({"version":2,"id":"combo","sex":"male",
+			"when":{"weaponDrawn":true,"equippedWeapon":"Test.esm:1234","spacesuit":true},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 6 && report.warnings.size() == 2, "unavailable files should skip exact matches");
+		report = packs.Load(dir, base, combat, [](std::string_view file, std::uint32_t local) {
+			return file == "test.esm" && local == 0x1234 ? 0x47001234u : 0u;
+		});
+		Require(report.loaded.size() == 8 && report.warnings.empty() && packs.NeedsEquipment() && packs.HasSexOverrides(),
+			"conditional mix failed to resolve");
+		Require(packs.Select(state).holstered->Bindings()[walk].provider == "demo_low_g_suit" &&
+			packs.Select(state).holstered->Bindings()[run].provider == "common" && !packs.Select(state).combat,
+			"unconditional fallback, condition priority or unknown equipment failed");
+		state.spacesuit = false;
+		state.lowGravity.reset();
+		Require(packs.Select(state).holstered->Bindings()[run].provider == "common", "unknown matched false");
+		state.lowGravity = false;
+		Require(packs.Select(state).holstered->Bindings()[run].provider == "normal", "negative condition failed");
+		state.player = Audience::Male;
+		Require(packs.Select(state).holstered->Bindings()[run].provider == "common", "sex override leaked");
+		auto check = [&](std::uint32_t id, std::string_view wanted) {
+			state.weapon = id;
+			const auto* bank = packs.Select(state).combat;
+			Require(bank && bank->Bindings()[strafe].provider == wanted, "wrong primary equipment provider");
+		};
+		check(0, "empty");
+		check(0x01001234, "any");
+		check(0x47001234, "specific");
+		state.spacesuit = true;
+		check(0x47001234, "specific");
+		state.weaponDrawn = true;
+		check(0x47001234, "combo");
+		state.player = Audience::Female;
+		check(0x47001234, "specific");
+		state.weapon = kUnknownWeapon;
+		Require(!packs.Select(state).combat, "lost equipment signal kept previous override");
+		std::cout << "Conditional packs: suit, gravity, draw, equipment, mixed versions, fallback and reset matched\n";
+	}
+
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
 	{
 		dir += ".addons";
@@ -89,6 +234,7 @@ namespace
 			fs::path folder;
 			~Cleanup() { std::error_code ec; fs::remove_all(folder, ec); }
 		} cleanup{ dir };
+		CheckConditions(base, combat, dir / "conditional");
 		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
 		const auto manifest = dir / "manifest.json";
 		std::string error;
@@ -148,18 +294,9 @@ namespace
 		std::ofstream(dir / "corrupt.ozzpack", std::ios::app) << "bad";
 		// A correct checksum cannot make malformed features or a bad audience valid.
 		const auto validPath = dir / "z.ozzpack";
-		std::vector<std::byte> bytes(fs::file_size(validPath));
-		std::ifstream(validPath, std::ios::binary).read(reinterpret_cast<char*>(bytes.data()), bytes.size());
-		auto malformed = [&](const char* file, std::size_t offset, std::uint32_t value) {
-			auto copy = bytes;
-			std::memcpy(copy.data() + offset, &value, sizeof(value));
-			const auto hash = FastHash64(copy.data() + sizeof(std::uint64_t), copy.size() - sizeof(std::uint64_t));
-			std::memcpy(copy.data(), &hash, sizeof(hash));
-			std::ofstream(dir / file, std::ios::binary).write(reinterpret_cast<const char*>(copy.data()), copy.size());
-		};
-		malformed("bad-sex.ozzpack", offsetof(AddonHeader, audience), 42);
-		malformed("nan.ozzpack", sizeof(AddonHeader) + sizeof(AddonClip), 0x7fc00000);
-		malformed("range.ozzpack", sizeof(AddonHeader) + offsetof(AddonClip, frameCount), UINT32_MAX);
+		Malformed(validPath, dir / "bad-sex.ozzpack", offsetof(AddonHeader, audience), 42);
+		Malformed(validPath, dir / "nan.ozzpack", sizeof(AddonHeader) + sizeof(AddonClip), 0x7fc00000);
+		Malformed(validPath, dir / "range.ozzpack", sizeof(AddonHeader) + offsetof(AddonClip, frameCount), UINT32_MAX);
 		report = packs.Load(dir, base, combat);
 		Require(report.loaded.size() == 5 && report.warnings.size() == 5, "bad packs affected valid neighbors");
 		const auto* universal = packs.Find(h, unknown);

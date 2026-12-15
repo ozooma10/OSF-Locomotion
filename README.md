@@ -25,7 +25,9 @@ Install compiled animation add-ons as separate mods. Put each add-on directly in
 
 Packs can target male players, female players or everyone. The game's player sex selects the applicable packs. A walk replacement leaves the run, starts, stops and turns alone unless the pack replaces those too. With no add-ons, both sexes use the same built-in animations.
 
-Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then the alphabetically first pack ID. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
+[Conditional packs](docs/PLAN.md#conditional-animation-packs) can switch while you play based on the visible spacesuit, local gravity, whether a weapon is drawn, and the equipped primary item. A hidden suit counts as ordinary clothing. Low gravity means more than 0.02 G and less than 0.8 G. Zero-G movement remains under the game's control.
+
+Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then the alphabetically first pack ID. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
 
 ## Settings
 

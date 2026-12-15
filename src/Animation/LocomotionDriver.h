@@ -155,8 +155,7 @@ namespace OSF::Locomotion::Animation
 		bool InstallCombat(const std::filesystem::path& source, LocomotionPack& assets);
 
 		void RefreshCombatIdle();
-		void ResetPlaybackLocked();
-		void SelectPlayerPacks(RE::PlayerCharacter* player);
+		bool SelectPlayerPacks(const FrameContext& ctx, bool combat);
 
 		struct Impl;
 		std::unique_ptr<Impl> _impl;

@@ -10,6 +10,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/AnimPacks.h"
+#include "Animation/PackEquipment.h"
 #include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
@@ -271,7 +272,7 @@ namespace OSF::Locomotion::Animation
 		std::atomic_bool               loaded{ false };
 		std::atomic_bool               enabled{ true };
 		AnimPacks                      packs;
-		bool                           selectBySex = false;
+		bool                           selectByState = false;
 		LocomotionBank                 holsteredBank;
 		LocomotionBank                 combatBank;
 		BankMode                       activeBankMode = BankMode::kNone;
@@ -3279,7 +3280,7 @@ namespace OSF::Locomotion::Animation
 		_impl->holsteredBank.loaded = false;
 		_impl->combatBank.loaded = false;
 		_impl->holsteredBank.variant = _impl->combatBank.variant = nullptr;
-		_impl->selectBySex = false;
+		_impl->selectByState = false;
 		_impl->packs = {};
 		LocomotionPack assets;
 		std::string error;
@@ -3336,16 +3337,24 @@ namespace OSF::Locomotion::Animation
 		try {
 			const ResolvedBank empty;
 			const auto report = _impl->packs.Load(root / "Packs", _impl->holsteredBank.base,
-				_impl->combatBank.loaded ? _impl->combatBank.base : empty);
+				_impl->combatBank.loaded ? _impl->combatBank.base : empty, PackEquipment::Resolve);
 			for (const auto& message : report.warnings)
 				REX::WARN("[Locomotion] Animation packs: {}", message);
 			for (const auto& id : report.loaded)
 				REX::INFO("[Locomotion] Loaded animation pack '{}'", id);
-			_impl->selectBySex = _impl->packs.HasSexOverrides();
-			SelectPlayerPacks(nullptr);
+			_impl->selectByState = _impl->packs.HasSexOverrides() || _impl->packs.HasConditions();
+			if (_impl->packs.NeedsEquipment() && !PackEquipment::Available())
+				REX::WARN("[Locomotion] Primary equipment unavailable, ignoring equippedWeapon conditions");
+			PackEquipment::Reset();
+			if (!_impl->packs.HasConditions()) {
+				const auto initial = _impl->packs.Select({});
+				_impl->holsteredBank.variant = initial.holstered;
+				_impl->combatBank.variant = initial.combat;
+				if (initial.combat) RefreshCombatIdle();
+			}
 		} catch (const std::exception& ex) {
 			_impl->holsteredBank.variant = _impl->combatBank.variant = nullptr;
-			_impl->selectBySex = false;
+			_impl->selectByState = false;
 			_impl->packs = {};
 			REX::WARN("[Locomotion] Using built-in animations after pack error: {}", ex.what());
 		}
@@ -3625,33 +3634,34 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	void LocomotionDriver::SelectPlayerPacks(RE::PlayerCharacter* player)
+	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat)
 	{
-		Audience audience = Audience::Universal;
-		if (player) {
-			const auto base = player->GetBaseObject();
+		PackState state;
+		if (_impl->packs.HasSexOverrides() && ctx.player) {
+			const auto base = ctx.player->GetBaseObject();
 			const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
 			if (npc) {
 				const auto sex = npc->GetSex();
-				if (sex == RE::SEX::kFemale) audience = Audience::Female;
-				else if (sex == RE::SEX::kMale) audience = Audience::Male;
+				if (sex == RE::SEX::kFemale) state.player = Audience::Female;
+				else if (sex == RE::SEX::kMale) state.player = Audience::Male;
 			}
 		}
-		const auto* h = _impl->packs.Find(BankKind::Holstered, audience);
-		const auto* c = _impl->packs.Find(BankKind::Combat, audience);
-		const bool combatChanged = _impl->combatBank.variant != c;
-		if (!combatChanged && _impl->holsteredBank.variant == h) return;
+		state.spacesuit = ctx.isWearingSpacesuit;
+		state.weaponDrawn = ctx.weaponState != 0;
+		state.lowGravity = PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG);
+		if (_impl->packs.NeedsEquipment()) state.weapon = PackEquipment::Sample(ctx.nowSec);
 
-		// Slot indices and roles stay fixed, including jump and idle-break
-		// catalogs. Pose cursors, contacts and combat idle offsets do not.
-		if (_impl->loaded.load(std::memory_order_relaxed)) ResetPlaybackLocked();
-		for (auto& ctx : _impl->samplingCtxs) ctx.Invalidate();
-		_impl->holsteredBank.variant = h;
-		_impl->combatBank.variant = c;
-		if (combatChanged && _impl->combatBank.loaded) RefreshCombatIdle();
-		REX::DEBUG("[Locomotion] Animation pack selection {} (holstered={}, combat={})",
-			audience == Audience::Female ? "female" : audience == Audience::Male ? "male" : "universal",
-			h ? "custom" : "base", c ? "custom" : "base");
+		const auto selected = _impl->packs.Select(state);
+		auto& bank = combat ? _impl->combatBank : _impl->holsteredBank;
+		const auto* next = combat ? selected.combat : selected.holstered;
+		if (bank.variant == next) return false;
+		for (auto& cursor : _impl->samplingCtxs) cursor.Invalidate();
+		bank.variant = next;
+		if (combat) RefreshCombatIdle();
+		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, primary={:08X})",
+			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
+			state.lowGravity ? int(*state.lowGravity) : -1, state.weapon);
+		return true;
 	}
 
 	void LocomotionDriver::SetEnabled(bool a_enabled) noexcept
@@ -3677,11 +3687,7 @@ namespace OSF::Locomotion::Animation
 		dirCtrl.SetCombatSmoothMoverAllowed(false);
 		dirCtrl.SetNativeMovementOverride(false);
 		dirCtrl.SetPowerTargetAimActive(false);
-		ResetPlaybackLocked();
-	}
-
-	void LocomotionDriver::ResetPlaybackLocked()
-	{
+		PackEquipment::Reset();
 		_impl->binding.Invalidate();
 		_impl->trajectory.Reset();
 		_impl->stopRotation = {};
@@ -3795,9 +3801,6 @@ namespace OSF::Locomotion::Animation
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
 			const bool allowRigWarn = !a_ctx.isFirstPerson && (a_ctx.cameraState == RE::CameraState::kThirdPerson);
-			// Only the advancing player pass may change banks. Duplicate compose
-			// passes restamp the cached pose and never inspect the actor.
-			if (status.loaded && a_modelNode && _impl->selectBySex) SelectPlayerPacks(a_ctx.player);
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
@@ -3894,8 +3897,12 @@ namespace OSF::Locomotion::Animation
 			const DriveMode prevMode = _impl->mode;
 			const bool prevStampedUpper = _impl->lastStampedUpperBody;
 
-			// Seed each bank from the pose that was visible before the switch.
-			if (targetBankMode != BankMode::kNone && targetBankMode != _impl->activeBankMode) {
+			// Only the advancing player pass can select a new table. Use the same
+			// inertialized transition as a bank switch, keeping clock, trajectory,
+			// rig binding, action holds and ownership intact.
+			const bool packChanged = targetBankMode != BankMode::kNone && _impl->selectByState &&
+				SelectPlayerPacks(a_ctx, combatMode);
+			if (targetBankMode != BankMode::kNone && (packChanged || targetBankMode != _impl->activeBankMode)) {
 				if (_impl->mode == DriveMode::kActive &&
 				    IsFullBodyBankMode(_impl->activeBankMode) &&
 				    IsLowerBodyOnlyBankMode(targetBankMode)) {

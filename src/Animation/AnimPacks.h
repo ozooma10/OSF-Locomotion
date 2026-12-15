@@ -3,11 +3,42 @@
 #include "Animation/ResolvedBank.h"
 
 #include <array>
+#include <map>
 
 namespace OSF::Locomotion::Animation
 {
 	// Unknown player sex uses only universal replacements.
 	enum class Audience : std::uint32_t { Universal, Male, Female };
+
+	// Runtime IDs are session-local. Only plugin:local keys go on disk.
+	inline constexpr std::uint32_t kUnknownWeapon = UINT32_MAX;
+	using ResolveWeapon = std::uint32_t (*)(std::string_view plugin, std::uint32_t local);
+
+	struct PackState
+	{
+		Audience player = Audience::Universal;
+		bool spacesuit = false;
+		bool weaponDrawn = false;
+		std::optional<bool> lowGravity;
+		std::uint32_t weapon = kUnknownWeapon;  // Zero means confirmed empty.
+
+		static std::optional<bool> LowGravity(bool known, float g, bool zeroG) noexcept
+		{
+			if (!known || !std::isfinite(g) || zeroG || g <= 0.02f) return {};
+			return g < 0.8f;
+		}
+	};
+
+	// OSFA v2 inserts this fixed-size record immediately after the v1 header.
+	enum class ConditionTest : std::uint32_t { Ignore, No, Yes };
+	struct AddonConditions
+	{
+		ConditionTest spacesuit{};
+		ConditionTest weaponDrawn{};
+		ConditionTest lowGravity{};
+		char equippedWeapon[268]{};  // Empty, any, none, or Plugin.esm:localHex
+	};
+	static_assert(sizeof(AddonConditions) == 280);
 
 	// OSFA v1, little-endian. Header, one record per slot, consecutive MMDB v3
 	// frames in record order, then one Ozz archive with the same clip order.
@@ -41,6 +72,10 @@ namespace OSF::Locomotion::Animation
 		std::string id;
 		Audience audience{};
 		std::int32_t priority = 0;
+		AddonConditions when{};
+		std::uint32_t weaponID = kUnknownWeapon;
+		std::uint32_t localID = 0;
+		std::string plugin;
 		std::vector<std::string> slots;
 		Matching::MotionDatabase source;
 		ClipLibrary animations;
@@ -62,12 +97,30 @@ namespace OSF::Locomotion::Animation
 			std::vector<std::string> warnings;
 		};
 
-		Report Load(const std::filesystem::path& folder, const ResolvedBank& holstered, const ResolvedBank& combat);
-		[[nodiscard]] bool HasSexOverrides() const noexcept;
-		[[nodiscard]] const ResolvedBank* Find(BankKind kind, Audience player) const noexcept;
+		struct Selection
+		{
+			const ResolvedBank* holstered = nullptr;
+			const ResolvedBank* combat = nullptr;
+			bool operator==(const Selection&) const = default;
+		};
+
+		Report Load(const std::filesystem::path& folder, const ResolvedBank& holstered, const ResolvedBank& combat,
+			ResolveWeapon resolve = nullptr);
+		[[nodiscard]] bool HasSexOverrides() const noexcept { return _bySex; }
+		[[nodiscard]] bool HasConditions() const noexcept { return !_states.empty(); }
+		[[nodiscard]] bool NeedsEquipment() const noexcept { return _states.size() > 1; }
+		[[nodiscard]] Selection Select(const PackState& state) const noexcept;
+		[[nodiscard]] const ResolvedBank* Find(BankKind kind, Audience player) const noexcept
+		{
+			const auto selected = Select({ player });
+			return kind == BankKind::Combat ? selected.combat : selected.holstered;
+		}
 
 	private:
-		using Variants = std::array<std::unique_ptr<ResolvedBank>, 3>;
-		Variants _holstered, _combat;
+		bool _bySex = false;
+		std::array<Selection, 3> _defaults{};
+		// 3 audiences x 2 visible outfits x 2 draw states x 3 gravity states.
+		std::map<std::uint32_t, std::array<Selection, 36>> _states;
+		std::vector<std::unique_ptr<ResolvedBank>> _variants;
 	};
 }

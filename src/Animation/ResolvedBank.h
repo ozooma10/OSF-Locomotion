@@ -104,7 +104,8 @@ namespace OSF::Locomotion::Animation
 
 		// Resolve all winners at once so even a large pack stack builds just one
 		// search index per distinct set. Leave the destination intact on failure.
-		[[nodiscard]] bool ApplyOverrides(std::span<const Override> winners, ResolvedBank& out, std::string& error) const
+		[[nodiscard]] bool ApplyOverrides(std::span<const Override> winners, ResolvedBank& out, std::string& error,
+			std::size_t frameLimit = 1'000'000) const
 		{
 			if (winners.empty() || winners.size() > _bindings.size()) {
 				error = "invalid override count";
@@ -123,8 +124,8 @@ namespace OSF::Locomotion::Animation
 				totalFrames += item.source.clips[item.index].frameCount;
 				totalFrames -= _db.clips[index].frameCount;
 			}
-			if (totalFrames > 1'000'000) {
-				error = "combined bank exceeds MMDB frame limit";
+			if (totalFrames > frameLimit) {
+				error = "resolved animation banks exceed frame budget, using unconditional fallback";
 				return false;
 			}
 			ResolvedBank result;

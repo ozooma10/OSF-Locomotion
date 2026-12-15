@@ -25,7 +25,7 @@ namespace OSF::Locomotion::Animation
 			std::memcpy(dst, text.c_str(), text.size() + 1);
 		}
 
-		Json Manifest(const std::filesystem::path& path, AddonHeader& header)
+		Json Manifest(const std::filesystem::path& path, AddonHeader& header, AddonConditions& when)
 		{
 			MappedReadOnlyFile file;
 			Require(file.Open(path, 1, 128 * 1024), "cannot open manifest or manifest exceeds 128 KiB");
@@ -37,10 +37,12 @@ namespace OSF::Locomotion::Animation
 					Require(keys.emplace(depth, value.get<std::string>()).second, "duplicate manifest key");
 				return true;
 			});
-			Require(doc.is_object() && doc.at("version").is_number_integer() && doc.at("version") == 1,
-				"expected manifest version 1");
+			Require(doc.is_object() && doc.at("version").is_number_integer() && (doc.at("version") == 1 || doc.at("version") == 2),
+				"expected manifest version 1 or 2");
+			header.version = doc.at("version").get<std::uint32_t>();
 			for (const auto& [key, value] : doc.items()) {
-				Require(key == "id" || key == "version" || key == "sex" || key == "priority" || key == "overrides",
+				Require(key == "id" || key == "version" || key == "sex" || key == "priority" || key == "overrides" ||
+					(header.version == 2 && key == "when"),
 					"unknown manifest field " + key);
 			}
 			CopyText(header.id, doc.at("id").get<std::string>());
@@ -52,6 +54,22 @@ namespace OSF::Locomotion::Animation
 				const auto& priority = doc.at("priority");
 				Require(priority.is_number_integer() && priority >= INT32_MIN && priority <= INT32_MAX, "invalid priority");
 				header.priority = priority.get<std::int32_t>();
+			}
+			if (header.version == 2) {
+				const auto& conditions = doc.at("when");
+				Require(conditions.is_object() && !conditions.empty(), "version 2 requires a nonempty when object");
+				for (const auto& [key, value] : conditions.items()) {
+					if (key == "equippedWeapon") {
+						CopyText(when.equippedWeapon, value.get<std::string>());
+						continue;
+					}
+					Require(value.is_boolean(), "expected boolean condition " + key);
+					const auto test = value.get<bool>() ? ConditionTest::Yes : ConditionTest::No;
+					if (key == "spacesuit") when.spacesuit = test;
+					else if (key == "weaponDrawn") when.weaponDrawn = test;
+					else if (key == "lowGravity") when.lowGravity = test;
+					else Require(false, "unknown condition " + key);
+				}
 			}
 			const auto& overrides = doc.at("overrides");
 			Require(overrides.is_object() && !overrides.empty() && overrides.size() <= std::size(kHolstered) + std::size(kCombat),
@@ -67,7 +85,8 @@ namespace OSF::Locomotion::Animation
 			Math::ToLower(output.filename().string()) != "locomotion.ozzpack",
 			"choose a separate <pack-id>.ozzpack output");
 		AddonHeader header;
-		const auto overrides = Manifest(manifest, header);
+		AddonConditions when;
+		const auto overrides = Manifest(manifest, header, when);
 		Matching::MotionDatabase db;
 		if (!db.LoadFromFile(database, error)) return false;
 		std::map<std::string, const Matching::ClipEntry*> byName;
@@ -109,6 +128,7 @@ namespace OSF::Locomotion::Animation
 			const auto part = std::as_bytes(std::span(data));
 			bytes.insert(bytes.end(), part.begin(), part.end());
 		};
+		if (header.version == 2) append(std::span{ &when, 1 });
 		append(records);
 		append(frames);
 		Require(AppendClipArchive(bytes, library), "failed to serialize add-on");

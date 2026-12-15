@@ -19,6 +19,10 @@ The pack test also compiles the [example](PLAN.md#build-an-animation-pack) and t
 
 For a requested live verification, use isolated male and female saves with the example pack. Verify the pack ID in the log, compare steady third-person forward walking on flat ground with a no-pack capture, then switch saves in both directions. Only the female walk should change. Check the transition to running and back, idle, turns and weapon draw. Restore the no-pack setup and restart. The slot index remains the same across providers, so an index alone cannot verify the visible pose.
 
+The [conditional pack tests](../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
+
+For a requested live check, install the [low-gravity example](PLAN.md#conditional-animation-packs) alone. Compare straight holstered walking with a visible suit at low and normal gravity. Hide the suit, draw and holster, and restore the original conditions. Check that the original walk returns when any requirement is lost. With an exact equipment pack, switch between matching and unrelated items while holstered and drawn, then reload a different save. Compare the rendered poses and development transition logs. Confirm that removing the examples and restarting restores the original walk.
+
 For individual movement results, run these executables from the repository root after `xmake test`.
 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |

@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "id": "demo_low_g_suit",
+  "priority": 10,
+  "when": {
+    "spacesuit": true,
+    "lowGravity": true,
+    "weaponDrawn": false
+  },
+  "overrides": {
+    "walk.forward": "M_Neutral_Walk_Loop_F"
+  }
+}

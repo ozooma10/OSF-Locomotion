@@ -52,11 +52,11 @@ Both development and release builds load optional compiled animation packs. See 
 
 [ResolvedBank](../src/Animation/ResolvedBank.h) binds the database and Ozz library once, before configuring the matcher, airborne controller, stance transitions and idle breaks. Each binding records its slot, provider and index within that provider. The base path moves the original arrays and search index intact. Unrecognized legacy clips remain playable. Only unambiguous slots can be targeted.
 
-[AnimPacks](../src/Animation/AnimPacks.cpp) reads `Packs/*.ozzpack` once after the base banks load. It validates the entire file before accepting any of its slots. The loader checks the header, checksum, record bounds, finite motion features, loop flags, skeleton names and parents, track counts and durations. Add-ons use a separate OSFA v1 header, a slot table, MMDB v3 frame rows and one Ozz archive. Install only trusted packages. The checksum detects accidental corruption.
+[AnimPacks](../src/Animation/AnimPacks.cpp) reads `Packs/*.ozzpack` once after the base banks load. It validates the entire file before accepting any of its slots. The loader checks the header, checksum, record bounds, finite motion features, loop flags, skeleton names and parents, track counts and durations. Add-ons use a separate OSFA header, a slot table, MMDB v3 frame rows and one Ozz archive. OSFA v2 inserts a 280-byte condition record after the 96-byte header. The checksum covers the conditions. OSFA v1 files keep their original layout and remain unconditional. Install only trusted packages. The checksum detects accidental corruption.
 
-The resolver builds the winning tables for universal, male and female playback at startup. Sex-specific tables are allocated only when a specific override wins. Banks share unchanged Ozz tracks. A replacement inherits the slot's [movement role](../src/Matching/MotionDatabase.h) and supplies its own pose, sample rate, features and entry window. Each bank retains the original indices for jumps, idle breaks, stance changes and telemetry. Its frame indices, contact-derived timings and search data are rebuilt together.
+The resolver builds the winning tables at startup. Each distinct set of winning clips gets one search index per bank, shared across all matching states. Conditional tables have a combined budget of one million additional frames. A combination that exceeds the budget logs a warning and uses the unconditional table for that bank and player sex. Banks share unchanged Ozz tracks. A replacement inherits the slot's [movement role](../src/Matching/MotionDatabase.h) and supplies its own pose, sample rate, features and entry window. Each bank retains the original indices for jumps, idle breaks, stance changes and telemetry. Its frame indices, contact-derived timings and search data are rebuilt together.
 
-The advancing player pass reads `TESNPC::GetSex()` from the current player base only when a sex-specific table exists. Unknown sex uses universal or built-in motion. A change of active tables clears pose, contact and sampling history and refreshes combat idle references if needed. Paused and duplicate passes use the existing replay path. With no packs, the driver keeps the original banks and search indices.
+The advancing player pass reads `TESNPC::GetSex()` from the current player base only when a sex-specific table exists. Unknown sex uses universal or built-in motion. When the selected bank changes, the driver invalidates sampling cursors, refreshes combat idle references if needed and uses the existing bank transition to blend from the displayed pose. Equipment, suit and gravity changes do not alter the movement mode or take ownership from another animation system. Paused and duplicate passes use the existing replay path. With no packs, the driver keeps the original banks and search indices.
 
 ### Build an animation pack
 
@@ -84,10 +84,50 @@ The [example manifest](../tools/pack/examples/female-walk.json) uses this format
 ```
 
 - Give each file a unique ID of 1 to 63 lowercase ASCII letters, digits, underscores or hyphens. The ID `base` is reserved. Use unique filenames so a mod manager can expose all installed files.
-- Set `sex` to `male`, `female` or `universal` (default). Priority is a signed 32-bit integer, default 0. A larger number wins per slot, followed by sex specificity and then ascending ID.
+- Set `sex` to `male`, `female` or `universal` (default). Priority is a signed 32-bit integer, default 0. A larger number wins per slot. See the [tie rules](#conditional-animation-packs) for packs with equal priority.
 - Map slot keys to exact source clip names in the MMDB. `--slots` lists the slot key, built-in example and loop requirement. You can mix holstered and combat destinations. Loop flags must match. Use one key per slot.
 - Supply GLBs relative to the MMDB using the same Starfield locomotion skeleton as the built-in bank. Each clip needs its own matching motion features. A loose GLB alone lacks the original root travel needed for matching. The compiler consumes baked data and does not infer movement from an in-place GLB.
 - Distribute just the verified output file under `SFSE/Plugins/OSF/Locomotion/Packs/`. The settings and selected clips are embedded. Recompile after editing the manifest. The loader limits each file to 256 MiB and the combined accepted input to 512 MiB.
+
+### Conditional animation packs
+
+Use manifest version 2 and a nonempty `when` object for a conditional pack. All conditions and the optional `sex` must match together. Omitted fields impose no restriction. One condition set applies to every override in the file. Use separate files with different IDs for different conditions. Version 1 remains the format for unconditional packs.
+
+The [low-gravity example](../tools/pack/examples/low-g-suit.json) swaps the forward walk while a suit is visible in low gravity and the player has their weapon holstered. It uses an existing neutral walk so you can build it with the same source database as the female example.
+
+```powershell
+& $tool --addon tools/pack/examples/low-g-suit.json assets/gasp_combat/combat.mmdb build/demo_low_g_suit.ozzpack
+```
+
+| Field in `when` | Values | Match |
+| --- | --- | --- |
+| `spacesuit` | Boolean | The existing visible suit probe, including the game's hide-suit setting. The probe checks periodically and when the player model changes. |
+| `lowGravity` | Boolean | True above 0.02 G and below 0.8 G. False at 0.8 G or higher. Missing gravity and zero-G match neither value. |
+| `weaponDrawn` | Boolean | The driver's existing drawn state, including lowered and draw or holster transitions while the native weapon state is nonzero. |
+| `equippedWeapon` | `"any"`, `"none"` or `"Plugin.esm:localHex"` | Primary equipped base record, independent of draw state. Unknown equipment matches none of these choices. |
+
+For example, a pack with the following manifest targets a particular primary item while drawn. The example plugin and local ID are illustrative.
+
+```json
+{
+  "version": 2,
+  "id": "example_drawn_walk",
+  "priority": 20,
+  "when": {
+    "equippedWeapon": "Example.esm:001234",
+    "weaponDrawn": true
+  },
+  "overrides": {
+    "combat.walk.forward": "M_Neutral_Walk_Loop_F"
+  }
+}
+```
+
+Supply the plugin filename and one to six hexadecimal digits of the local record ID. The loader resolves full, medium and light plugin indices at startup. An absent plugin or out-of-range local ID skips that pack. The condition compares the primary base record across instances. For a holstered override, select an appropriate holstered slot and set `weaponDrawn` to `false`. Conditions select clips within the active bank. A drawn state alone does not force the strafe bank.
+
+For each slot the largest priority wins. At equal priority, prefer a matching sex-specific pack, then the larger number of conditions, then an exact equipment key, then the alphabetically first ID. A missing match leaves the next matching pack or the base clip in place. For example, give a universal suit walk a higher priority than a female walk if the suit should override it for both sexes.
+
+[Equipment sampling](../src/Animation/PackEquipment.cpp) runs only when a loaded rule needs it. The driver requests a game-thread read at most ten times per second. Only the form ID crosses back to the driver. A world reset retires outstanding reads, and an unanswered request expires after 0.5 seconds. On Steam 1.16.244 the optional primary getter uses Address Library ID 116695, verified against the installed image and the OSF RE modules `engine.animation_graphs` and `gameplay.remote_player_puppets`. If the capability is unavailable other conditions still work.
 
 ### Stops and turns
 
