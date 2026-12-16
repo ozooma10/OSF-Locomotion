@@ -98,6 +98,7 @@ namespace OSF::Locomotion::Telemetry
 			bool                                wearingSpacesuit = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::uint32_t                       logCount = 0;
+			std::string                         lastMatchedName;
 #endif
 		};
 		SpacesuitProbeCache g_spacesuitProbe;
@@ -178,6 +179,7 @@ namespace OSF::Locomotion::Telemetry
 				"spacesuit", "space_suit", "starborn", "boostpack",
 				"jetpack", "backpack", "exosuit", "mechsuit",
 				"pauldron", "suit_body", "suitbody", "mantis_body", "mark1_body",
+				"pirateset", "ucmarine", "ssminer", "monster_costume",
 			};
 			for (const auto tok : kTokens) {
 				if (sv.find(tok) != std::string_view::npos) {
@@ -224,6 +226,7 @@ namespace OSF::Locomotion::Telemetry
 			bool detected = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::string matchedName;
+			const char* matchedSrc = "-";
 			std::string sampleChildren;
 			std::uint32_t sampleCount = 0;
 #endif
@@ -242,6 +245,9 @@ namespace OSF::Locomotion::Telemetry
 					// Bit 0 of NiAVObject::flags = kAppCulled (hidden mesh).
 					if ((child->flags & 1ull) != 0ull) continue;
 
+					const bool isContainerNode =
+						VptrMatches(child, RE::VTABLE::NiNode[0]) ||
+						VptrMatches(child, RE::VTABLE::BSFadeNode[0]);
 					const char* rawName = child->name.c_str();
 					if (rawName && rawName[0] != '\0') {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -251,40 +257,32 @@ namespace OSF::Locomotion::Telemetry
 							++sampleCount;
 						}
 #endif
-						if (!detected && NameIndicatesVisibleSpacesuit(rawName)) {
+						// Match only visible leaf geometry (BSGeometry), never container NiNodes:
+						// unequipping Starborn armor leaves an empty 'Starborn_Cape_Cloth' NiNode under rootNode.
+						if (!detected && !isContainerNode && NameIndicatesVisibleSpacesuit(rawName)) {
 							detected = true;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 							matchedName = rawName;
+							matchedSrc = (a_depth == 0) ? "root" : "child";
 #endif
 						}
 					}
 
-					if (!detected && a_depth == 0 &&
-						(VptrMatches(child, RE::VTABLE::NiNode[0]) || VptrMatches(child, RE::VTABLE::BSFadeNode[0]))) {
-						a_self(static_cast<const RE::NiNode*>(child), 1, a_self);
+					if (!detected && a_depth < 2 && isContainerNode) {
+						a_self(static_cast<const RE::NiNode*>(child), a_depth + 1, a_self);
 					}
 				}
 			};
 			inspectNodeChildren(a_rootNode, 0, inspectNodeChildren);
 
-			// 2. Fallback scan of live BGSModelNode::nodes for spacesuit/boostpack attachment bones.
-			if (!detected) {
-				for (const auto& entry : a_modelNode->nodes) {
-					if (!entry.node) continue;
-					if ((entry.node->flags & 1ull) != 0ull) continue;
-					const char* rawName = entry.node->name.c_str();
-					if (rawName && NameIndicatesVisibleSpacesuit(rawName)) {
-						detected = true;
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-						matchedName = rawName;
-#endif
-						break;
-					}
-				}
-			}
+			// Note: Do NOT scan BGSModelNode::nodes skeleton bones — Starfield's base human skeleton
+			// permanently contains 'C_BackPack' even when naked or wearing civilian clothes.
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			const bool stateChanged = !g_spacesuitProbe.hasResult || (detected != g_spacesuitProbe.wearingSpacesuit);
+			const bool stateChanged =
+				!g_spacesuitProbe.hasResult ||
+				(detected != g_spacesuitProbe.wearingSpacesuit) ||
+				(matchedName != g_spacesuitProbe.lastMatchedName);
 #endif
 			g_spacesuitProbe.rootNode = a_rootNode;
 			g_spacesuitProbe.modelNode = a_modelNode;
@@ -302,10 +300,12 @@ namespace OSF::Locomotion::Telemetry
 			g_spacesuitProbe.fastValid.store(true, std::memory_order_release);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			if (stateChanged && g_spacesuitProbe.logCount < 30u) {
+			if (stateChanged && g_spacesuitProbe.logCount < 256u) {
 				++g_spacesuitProbe.logCount;
-				REX::INFO("[Outfit] Visible spacesuit={} (hit='{}', rootChildren={}, rigNodes={}, sample=[{}])",
+				g_spacesuitProbe.lastMatchedName = matchedName;
+				REX::INFO("[Outfit] Visible spacesuit={} (src={}, hit='{}', rootChildren={}, rigNodes={}, sample=[{}])",
 					detected ? "YES" : "NO",
+					matchedSrc,
 					matchedName.empty() ? "-" : matchedName,
 					rootChildren,
 					rigNodes,

@@ -3700,7 +3700,17 @@ namespace OSF::Locomotion::Animation
 		_impl->footstepCtrl.Reset();
 		_impl->holsteredBank.airborne.Configure(hDb);
 		_impl->turnPhase.Reset();
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		std::error_code noBreakEc;
+		const auto devPluginDir = GetPluginDirectory();
+		if (devPluginDir.empty() || !std::filesystem::exists(devPluginDir / ".no-idle-breaks", noBreakEc)) {
+			_impl->idleBreak.Configure(hDb, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
+		} else {
+			REX::INFO("[Locomotion] Dev marker '.no-idle-breaks' present — idle breaks disabled for steady-pose audit");
+		}
+#else
 		_impl->idleBreak.Configure(hDb, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
+#endif
 		_impl->holsteredBank.standToCrouchClip = -1;
 		_impl->holsteredBank.crouchToStandClip = -1;
 		for (std::size_t i = 0; i < hDb.clips.size(); ++i) {
