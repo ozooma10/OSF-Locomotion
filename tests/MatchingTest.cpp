@@ -11,6 +11,7 @@
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Matching/TurnPhaseMatcher.h"
+#include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
 #include "Telemetry/RigMath.h"
 
@@ -3669,7 +3670,13 @@ namespace
 		}
 	};
 
-	struct ReplayRow { float dt, mx, my, camYaw, heading, capX, capY; double t; };
+	struct ReplayRow
+	{
+		float dt, mx, my, camYaw, heading, capX, capY;
+		double t;
+		bool sprint = false;
+		bool walk = false;
+	};
 	struct ReplayFacing { float visual; float capsule; bool arc; bool loop; bool turn; bool standing; bool refacing; };
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
@@ -3700,9 +3707,12 @@ namespace
 		}
 		std::string header;
 		std::getline(in, header);
-		const auto releaseField = header.find(",early_release,");
-		const auto releaseColumn = static_cast<std::size_t>(std::count(header.begin(),
-			header.begin() + std::min(releaseField, header.size()), ',')) + 1;
+		std::unordered_map<std::string, std::size_t> columns;
+		std::stringstream fields(header);
+		std::size_t column = 0;
+		for (std::string name; std::getline(fields, name, ',');)
+			columns.emplace(name, column++);
+		OSF::Locomotion::Movement::GaitSpeedResolver gait;
 		std::vector<ReplayRow> rows;
 		std::string line;
 		while (std::getline(in, line)) {
@@ -3715,12 +3725,32 @@ namespace
 			// F7 records the raw input. A release can reach movement one sample
 			// before that snapshot. Keep any newer direction change intact.
 			const float mx = std::stof(cols[4]), my = std::stof(cols[5]);
-			const bool released = releaseField != std::string::npos && releaseColumn < cols.size() &&
-				cols[releaseColumn] == "1" && !rows.empty() && rows.back().mx == mx && rows.back().my == my;
+			const auto value = [&](const char* key, float fallback = 0.0f) {
+				const auto it = columns.find(key);
+				if (it == columns.end() || it->second >= cols.size() || cols[it->second].empty()) return fallback;
+				return std::stof(cols[it->second]);
+			};
+			const bool released = value("early_release") == 1 && !rows.empty() && rows.back().mx == mx && rows.back().my == my;
+			// A held key can be denied by a walk cap. A toggled sprint can
+			// continue long after key-up. Use the same keyboard gait resolver.
+			const auto resolved = gait.Resolve({
+				.inputMag = released ? 0.0f : std::hypot(mx, my),
+				.sprinting = value("gv_sprint") > 0 || value("sprint") > 0,
+				.vanillaOutSpeed = value("native_speed", 5.0f),
+				.speedScale = value("speed_scale", 1.0f)
+			});
+			// F7 dt is wall time. During unobstructed movement the committed
+			// local displacement has length |command| * simulation step.
+			float dt = std::stof(cols[2]);
+			const float speed = std::hypot(value("cmd_vel_x"), value("cmd_vel_y"));
+			if (speed > 0.1f) {
+				const float sim = std::hypot(value("commit_local_x"), value("commit_local_y")) / speed;
+				if (sim >= 0.002f && sim <= 0.05f) dt = sim;
+			}
 			rows.push_back({
-				std::stof(cols[2]), released ? 0.0f : mx, released ? 0.0f : my,
+				dt, released ? 0.0f : mx, released ? 0.0f : my,
 				std::stof(cols[13]), std::stof(cols[22]), std::stof(cols[16]), std::stof(cols[17]),
-				std::stod(cols[1])
+				std::stod(cols[1]), resolved.sprinting, resolved.walkMode
 			});
 		}
 		if (rows.empty()) return 1;
@@ -3762,7 +3792,8 @@ namespace
 			pose << "frame,time_s,input_x,input_y,x_m,y_m,heading_rad,visual_rad,speed_mps,clip,phase,weight,"
 			        "left_x_m,left_y_m,left_z_m,right_x_m,right_y_m,right_z_m,"
 			        "left_contact,right_contact,left_lock,right_lock,"
-			        "left_toe_x_m,left_toe_y_m,left_toe_z_m,right_toe_x_m,right_toe_y_m,right_toe_z_m\n";
+			        "left_toe_x_m,left_toe_y_m,left_toe_z_m,right_toe_x_m,right_toe_y_m,right_toe_z_m,"
+			        "sim_dt,body_rad,hips_x_m,hips_y_m,hips_z_m\n";
 		}
 
 		using namespace OSF::Locomotion::Config;
@@ -3843,8 +3874,9 @@ namespace
 				}
 			}
 
-			const bool walking = a_walk && mag > 0.08f;
-			const auto out = sm.Step(mx, my, false, walking, camYaw, hdg, dt, feel.mover, false, rm);
+			const bool walking = (a_walk || rows[i].walk) && mag > 0.08f;
+			const bool sprinting = !walking && rows[i].sprint && mag > 0.08f;
+			const auto out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, false, rm);
 			const float prevHdg = hdg;
 			float commitYaw = out.stopHeading.Active() ? 0.0f : out.yawVelRadS * dt;
 			float localX = 0.0f, localY = 0.0f;
@@ -3864,7 +3896,7 @@ namespace
 
 			const float preVis = orb.VisualWorldHeading(hdg);
 			const auto movement = sm.CapturePredictionState();
-			tp.UpdateHistory(now, capX, capY, preVis, camYaw, mx, my, false, walking, q,
+			tp.UpdateHistory(now, capX, capY, preVis, camYaw, mx, my, sprinting, walking, q,
 				feel.trajectory, out.inReversalPivot, false, out.committedTurnSign,
 				true, out.velX, out.velY, 1.0f, -1.0f, out.activeTurnSign, dt, &movement,
 				curC >= 0 ? &db.clips[curC] : nullptr);
@@ -3923,7 +3955,9 @@ namespace
 			const bool allowForce = curIsIdle || (effRev && !curCommitT180 && !sameDirReface && (!lowSpdStart || minHold));
 			const bool resumeStop = inChanged && q.isMoving && curC >= 0 &&
 				db.clips[curC].isStop && db.clips[curC].stopStyle == StopStyle::kForward;
-			const bool forceSw = (curC < 0) || nearEnd || stopReady || resumeStop || t180Canc || (!curCommitT180 && revTrig) ||
+			const bool gaitChanged = i > 0 && !a_walk && q.isMoving &&
+				(rows[i].sprint != rows[i - 1].sprint || rows[i].walk != rows[i - 1].walk);
+			const bool forceSw = (curC < 0) || nearEnd || stopReady || resumeStop || t180Canc || (!curCommitT180 && (revTrig || gaitChanged)) ||
 				(inChanged && q.isMoving && allowForce);
 			const bool cdClear = (lastSwitchSec < 0.0) || ((now - lastSwitchSec) >= 0.10);
 			const bool cutTriggered = q.sustainedCut90 && !prevCut;
@@ -3984,9 +4018,12 @@ namespace
 							? MotionMatcher::StopPlayRate(db, nc, curT, dt, q, false)
 							: MotionMatcher::ComputeGroundedPlayRate(out.speed, eMf.rootSpeedXY, 1.0f, false, nc.isStart, nc.isLoop, q.isMoving, vDot, false, nc.isStop, q.crispStops,
 								false, MotionMatcher::GetGroundedLimits(nc, q, false)));
-					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, 0.0f, bDur)) {
-						bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
-							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : 1.38f,
+					const float initialWarp = entering || nc.RefacingStop() || nc.isTurn180 || nc.isStandTurn || nc.isPivot || nc.isBoxCut ? 0.0f :
+						OrientationWarper::ComputeTargetWarpCw(tp.SmoothedVelX(), tp.SmoothedVelY(), preVis,
+							eMf.trajPosXY[1][0], eMf.trajPosXY[1][1], eMf.enableWarping, {});
+					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, initialWarp, bDur)) {
+						bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
+							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
 							MotionMatcher::StopRootBlendScale(nc, q));
 					}
 					const bool relPins = stopReady || t180Canc || (!curCommitT180 && revTrig) ||
@@ -4067,7 +4104,8 @@ namespace
 					if (oppCap || oppPrim) sYawCcw = 0.0f;
 				}
 				effYawCcw += sYawCcw * w;
-				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining, feel.mover.smoothCamera);
+				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining,
+					feel.mover.smoothCamera && !q.sprintHeld);
 				cL += smf.contactL * w;
 				cR += smf.contactR * w;
 				wSum += w;
@@ -4196,9 +4234,10 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
+			const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
+			const float body = hdg + std::atan2(forward.x, forward.y);
 			if (facing) {
-				const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
-				facing->push_back({ hdg + std::atan2(forward.x, forward.y), hdg, actClip.isArcLoop, actClip.isLoop,
+				facing->push_back({ body, hdg, actClip.isArcLoop, actClip.isLoop,
 					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop() });
 			}
 			if (pose.is_open()) {
@@ -4212,7 +4251,8 @@ namespace
 				     << curWR.x << ',' << curWR.y << ',' << curWR.z << ','
 				     << cL << ',' << cR << ',' << ikDbg.lockWeightL << ',' << ikDbg.lockWeightR << ','
 				     << toeL.x << ',' << toeL.y << ',' << toeL.z << ','
-				     << toeR.x << ',' << toeR.y << ',' << toeR.z << '\n';
+				     << toeR.x << ',' << toeR.y << ',' << toeR.z << ','
+				     << dt << ',' << body << ',' << postL.hipsPos.x << ',' << postL.hipsPos.y << ',' << postL.hipsPos.z << '\n';
 			}
 			if (a_walk) {
 				const Vec3 hips = TransformPoint(aw, postL.hipsPos);
