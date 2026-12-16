@@ -1179,10 +1179,10 @@ namespace
 					clothElSpan * 100.0f, clothWrSpan * 100.0f,
 					suitElSpan * 100.0f, suitWrSpan * 100.0f, ac.Weight());
 				Check(ac.Weight() > 0.98f, "ArmClearanceController ramps smoothly to full spacesuit weight");
-				Check((suitElSpan - clothElSpan) > 0.018f && (suitElSpan - clothElSpan) < 0.045f,
-					"Spacesuit mode adds ~2-3 cm elbow clearance above clothing cleanly");
-				Check((suitWrSpan - clothWrSpan) > 0.030f && (suitWrSpan - clothWrSpan) < 0.065f,
-					"Spacesuit mode adds ~3.5-5 cm wrist clearance above clothing without gorilla flare");
+				Check((suitElSpan - clothElSpan) > 0.065f && (suitElSpan - clothElSpan) < 0.125f && suitElSpan > baseElSpan + 0.030f,
+					"Spacesuit mode adds hip-pouch elbow clearance above both clothing and raw idle cleanly");
+				Check((suitWrSpan - clothWrSpan) > 0.120f && (suitWrSpan - clothWrSpan) < 0.195f && suitWrSpan > baseWrSpan + 0.055f,
+					"Spacesuit mode clears bulky hip armor & pouches above raw idle without gorilla flare");
 				float faDiff = 0.0f;
 				for (int k = 0; k < 4; ++k) {
 					faDiff += std::abs(suitPose[armChain.lForearm].rot[k] - basePose[armChain.lForearm].rot[k]);
@@ -1240,8 +1240,8 @@ namespace
 							wRawWr * 100.0f, wClothWr * 100.0f, wSuitWr * 100.0f, wSuitEl * 100.0f);
 						Check(wClothWr < wRawWr - 0.070f && wClothEl > 0.390f,
 							"Walk_Loop_F clothing tucks wide splayed walk wrists inward by > 7 cm without clipping");
-						Check(wSuitWr < wRawWr - 0.035f && wSuitEl > 0.420f && wSuitEl < 0.460f,
-							"Walk_Loop_F spacesuit stays narrower than raw wide splay while clearing bulky suit torso");
+						Check(wSuitWr < wRawWr + 0.025f && wSuitEl > 0.450f && wSuitEl < 0.525f,
+							"Walk_Loop_F spacesuit trims wide outer flare while keeping narrow arm clear of bulky suit hips");
 
 						// Bent-elbow Run_Loop_F must stay virtually untouched!
 						const auto runRaw = sampleClip(1, 0.25f);
@@ -4170,6 +4170,83 @@ namespace
 			Check(dropCount == 0 && maxToeStepDeg < 4.0f,
 				"Steep push-off toe hinge preserves smooth +25 deg dorsiflexion past -90 deg (zero 30 deg 1-frame dropout)");
 		}
+
+		// 8. Sprint arm-swing ArmClearanceController smoothness & Spacesuit Idle hip-pouch clearance regressions
+		//    (reproduces live capture 083349 f=361->362 +10.6 deg r_biceps snap and spacesuit idle hand clipping).
+		{
+			ArmClearanceChainIndices armChain{};
+			armChain.com = byName["com"];
+			armChain.spine = { byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] };
+			armChain.lClavicle = byName["l_clavicle"]; armChain.lBiceps = byName["l_biceps"];
+			armChain.lForearm  = byName["l_forearm"];  armChain.lWrist  = byName["l_wrist"];
+			armChain.rClavicle = byName["r_clavicle"]; armChain.rBiceps = byName["r_biceps"];
+			armChain.rForearm  = byName["r_forearm"];  armChain.rWrist  = byName["r_wrist"];
+			// Compute bind chest world rotation from idlePose[0].
+			{
+				float cw[4];
+				for (int k = 0; k < 4; ++k) cw[k] = idlePose[static_cast<std::size_t>(armChain.com)].rot[k];
+				for (int idx : armChain.spine) {
+					float nxt[4];
+					OSF::Locomotion::Matching::detail::QuatMul(cw, idlePose[static_cast<std::size_t>(idx)].rot, nxt);
+					for (int k = 0; k < 4; ++k) cw[k] = nxt[k];
+				}
+				for (int k = 0; k < 4; ++k) armChain.chestBindW[k] = cw[k];
+			}
+
+			auto qAngDeg = [](const float a[4], const float b[4]) {
+				const float d = std::clamp(std::abs(a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3]), 0.0f, 1.0f);
+				return 2.0f * std::acos(d) * 57.2957795f;
+			};
+			auto evalJointPos = [&](const std::vector<InertialPoseJoint>& a_p, const std::vector<int>& a_chain) {
+				Vec3 pos{ a_p[static_cast<std::size_t>(armChain.com)].pos[0],
+				          a_p[static_cast<std::size_t>(armChain.com)].pos[1],
+				          a_p[static_cast<std::size_t>(armChain.com)].pos[2] };
+				float rot[4];
+				for (int k = 0; k < 4; ++k) rot[k] = a_p[static_cast<std::size_t>(armChain.com)].rot[k];
+				for (int j : a_chain) {
+					const Vec3 lp{ a_p[static_cast<std::size_t>(j)].pos[0],
+					               a_p[static_cast<std::size_t>(j)].pos[1],
+					               a_p[static_cast<std::size_t>(j)].pos[2] };
+					pos = pos + ik_detail::QuatRotate(rot, lp);
+					float nr[4];
+					OSF::Locomotion::Matching::detail::QuatMul(rot, a_p[static_cast<std::size_t>(j)].rot, nr);
+					for (int k = 0; k < 4; ++k) rot[k] = nr[k];
+				}
+				return pos;
+			};
+			const std::vector<int> lWrChain{ armChain.spine[0], armChain.spine[1], armChain.spine[2], armChain.spine[3], armChain.lClavicle, armChain.lBiceps, armChain.lForearm, armChain.lWrist };
+			const std::vector<int> rWrChain{ armChain.spine[0], armChain.spine[1], armChain.spine[2], armChain.spine[3], armChain.rClavicle, armChain.rBiceps, armChain.rForearm, armChain.rWrist };
+
+			// 8a. Sprint arm-swing smoothness (both clothing & spacesuit at 5.98 m/s):
+			const auto& spClip = db.clips[static_cast<std::size_t>(sprintIdx)];
+			const float spDur = std::max(0.1f, spClip.DurationSec());
+			for (bool suit : { false, true }) {
+				ArmClearanceController ac;
+				float prevDeltaL = 0.0f, prevDeltaR = 0.0f;
+				Vec3 prevWrRaw[2]{}, prev2WrRaw[2]{}, prevWrOut[2]{}, prev2WrOut[2]{};
+				float maxAddedBicepsStepDeg = 0.0f;
+				float maxAddedWristKinkCm = 0.0f;
+				for (int s = 0; s < 120; ++s) {
+					const float tSec = std::fmod(s * dt, spDur);
+					const auto raw = samplePose(2, tSec / spDur);
+					auto out = raw;
+					ac.UpdateAndApply(out, armChain, suit, dt, {}, 5.98f);
+					const float dL = qAngDeg(raw[static_cast<std::size_t>(armChain.lBiceps)].rot, out[static_cast<std::size_t>(armChain.lBiceps)].rot);
+					const float dR = qAngDeg(raw[static_cast<std::size_t>(armChain.rBiceps)].rot, out[static_cast<std::size_t>(armChain.rBiceps)].rot);
+					if (s >= 1) {
+						maxAddedBicepsStepDeg = std::max(maxAddedBicepsStepDeg, std::max(std::abs(dL - prevDeltaL), std::abs(dR - prevDeltaR)));
+					}
+					prevDeltaL = dL;
+					prevDeltaR = dR;
+
+					const Vec3 wrRaw[2]{ evalJointPos(raw, lWrChain), evalJointPos(raw, rWrChain) };
+					const Vec3 wrOut[2]{ evalJointPos(out, lWrChain), evalJointPos(out, rWrChain) };
+					if (s >= 2) {
+						for (int side = 0; side < 2; ++side) {
+							const Vec3 ddRaw = (wrRaw[side] - prevWrRaw[side]) - (prevWrRaw[side] - prev2WrRaw[side]);
+							const Vec3 ddOut = (wrOut[side] - prevWrOut[side]) - (prevWrOut[side] - prev2WrOut[side]);
+							maxAddedWristKinkCm = std::max(maxAddedWristKinkCm, (Length(ddOut) - Length(ddRaw)) * 100.0f);
+						}
 					}
 					for (int side = 0; side < 2; ++side) {
 						prev2WrRaw[side] = prevWrRaw[side]; prevWrRaw[side] = wrRaw[side];

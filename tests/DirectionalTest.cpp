@@ -1783,7 +1783,7 @@ namespace
 			const float deg = measureRightAbductDeg(p);
 			Check(deg > 4.0f && deg < 5.5f, "ArmCarriage -5 deg tucks hanging arms closer cleanly");
 		}
-		// 4. Anti-clipping floors: civilian clamps >= 3.5 deg, spacesuit clamps >= 8.0 deg.
+		// 4. Anti-clipping floors: civilian clamps >= 3.5 deg, spacesuit clamps >= 13.5 deg (clears hip pouches).
 		{
 			auto pCloth = makePose(5.0f);
 			ArmClearanceController ctrlC;
@@ -1799,9 +1799,9 @@ namespace
 			cfgS.userAbductDeg = -6.0f;
 			ctrlS.UpdateAndApply(pSuit, chain, true, 1.0f / 60.0f, cfgS);
 			const float degS = measureRightAbductDeg(pSuit);
-			Check(degS >= 7.9f && degS <= 8.2f, "ArmCarriage spacesuit anti-clipping floor stops inward tuck at >= 8.0 deg");
+			Check(degS >= 14.4f && degS <= 14.7f, "ArmCarriage spacesuit anti-clipping floor protects hip pouches at >= 14.5 deg");
 		}
-		// 5. Wide (+4 deg) stacks smoothly with spacesuit clearance on narrow pose (10 deg -> ~15-16.5 deg).
+		// 5. Wide (+4 deg) stacks smoothly with spacesuit clearance on narrow pose (10 deg -> ~19.6 deg).
 		{
 			auto p = makePose(10.0f);
 			ArmClearanceController ctrl;
@@ -1809,7 +1809,7 @@ namespace
 			cfg.userAbductDeg = 4.0f;
 			ctrl.UpdateAndApply(p, chain, true, 1.0f / 60.0f, cfg);
 			const float deg = measureRightAbductDeg(p);
-			Check(deg > 14.5f && deg < 17.0f, "ArmCarriage +4 deg widens spacesuit arm carriage smoothly");
+			Check(deg > 18.5f && deg < 21.0f, "ArmCarriage +4 deg widens spacesuit arm carriage smoothly");
 		}
 		// 6. Athletic bent-elbow Run/Sprint arm (26 deg abduct, 90 deg elbow flex) stays 100% untouched!
 		{

@@ -2897,7 +2897,7 @@ namespace OSF::Locomotion::Animation
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverArmClearance);
 				ArmClearanceController::Config armCfg{};
 				armCfg.userAbductDeg = a_feelCfg.armCarriageDeg;
-				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt, armCfg);
+				armClearance.UpdateAndApply(displayedPose, armClearanceChain, a_ctx.isWearingSpacesuit, a_dt, armCfg, a_query.actualSpeedXY);
 			}
 
 			// Fade aerial banking and leg trail out at touchdown before foot IK.
