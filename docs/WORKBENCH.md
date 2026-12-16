@@ -40,6 +40,8 @@ For individual movement results, run these executables from the repository root 
 
 The camera sweeps check the blended COM in both directions at 90°/s walking and 120°/s jogging. Each replay stops panning after two seconds, keeps moving for another 417 ms and checks the brake for a second burst of rotation or recoil. The walking cuts check the first 100 ms of a 90° turn from a loop. Pivot releases cover 165°, ±178° and 180° turns interrupted at 300 ms.
 
+The matching test also covers 40 Responsive sprint turns at 30, 60, 75, 120 and 144 Hz. Sweep the camera 95° or 170° to either side in 160 ms with W held. Repeat with sprint ending during the turn. Both capsule and body must keep turning through the braking step. The replay checks body angular acceleration through push-off and requires the character to face within 5° of the target after one second.
+
 To replay a development F7 capture, set `$csv` to its full path and run the following command from the repository root with the holstered motion database and source clips available.
 
 ```powershell

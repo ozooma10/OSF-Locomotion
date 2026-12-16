@@ -27,6 +27,7 @@ namespace OSF::Locomotion::Movement
 		kTurn180 = 2,
 		kLandHold = 3,
 		kStopFacing = 4,  // Track the authored heading without feeding speed back into braking.
+		kSteeredTurn180 = 5, // Follow the plant and push-off, with yaw supplied by steering.
 	};
 
 	struct RootMotionDrive
@@ -37,6 +38,11 @@ namespace OSF::Locomotion::Movement
 		float          yawRateCw = 0.0f;   // Turn_180 only: TurnPhaseMatcher-scaled clip CW rad/s
 		bool           hasYawRate = false; // Turn_180 only: true while clip has remaining authored turn yaw
 		float          stopHeadingRad = 0.0f;
+
+		[[nodiscard]] bool IsTurn180() const noexcept
+		{
+			return mode == RootMotionMode::kTurn180 || mode == RootMotionMode::kSteeredTurn180;
+		}
 	};
 
 	// A bounded absolute target survives the gap between the movement filter
@@ -507,7 +513,7 @@ namespace OSF::Locomotion::Movement
 			const float accelScale = std::clamp(effScale, 0.55f, 1.65f);
 			if (!HasActiveMoveInput(inputMag)) {
 				// Brake from the first input edge, including the clip debounce.
-				const bool releasingPivot = _hasSmoothedDir && a_cfg.brakeSmoothingSec > 0.0f && a_rm.mode == RootMotionMode::kTurn180 &&
+				const bool releasingPivot = _hasSmoothedDir && a_cfg.brakeSmoothingSec > 0.0f && a_rm.IsTurn180() &&
 					a_rm.hasYawRate && !zeroTarget && !a_crouchMode && !a_sprintHeld;
 				_inReversalPivot = false;
 				_reversalPivotElapsed = 0.0f;
@@ -700,7 +706,7 @@ namespace OSF::Locomotion::Movement
 					_reversalTargetYaw = desiredWorldYaw;
 				}
 				const float targetShift = std::abs(WrapPi(desiredWorldYaw - _reversalTargetYaw));
-				const bool  rmTurnActive = (a_rm.mode == RootMotionMode::kTurn180) && std::isfinite(a_rm.speedMps);
+				const bool  rmTurnActive = a_rm.IsTurn180() && std::isfinite(a_rm.speedMps);
 				const bool  allowNormalExit = !rmTurnActive || (a_rm.postApex && !a_rm.hasYawRate);
 				if ((targetShift > 1.80f && _reversalPivotElapsed > 0.04f) ||
 				    (targetShift > 1.40f && _reversalPivotElapsed > 0.12f) ||
@@ -714,7 +720,7 @@ namespace OSF::Locomotion::Movement
 			const bool landHoldActive = (a_rm.mode == RootMotionMode::kLandHold);
 			const bool rmTurnCoupled =
 				!landHoldActive &&
-				(a_rm.mode == RootMotionMode::kTurn180) &&
+				a_rm.IsTurn180() &&
 				std::isfinite(a_rm.speedMps) &&
 				(_inReversalPivot || (a_rm.postApex && vFwd >= 0.0f && std::abs(headingErr) < 0.85f));
 
@@ -797,9 +803,8 @@ namespace OSF::Locomotion::Movement
 						// Bleed any residual opposing momentum briskly once the clip enters post-apex push-off.
 						vFwd = std::min(0.0f, vFwd + 26.0f * dt);
 					} else {
-						// When root-motion yaw is coupled 1:1 (hasYawRate), the capsule heading matches the clip's
-						// exact authored root yaw at every frame (even on late-whip clips like Sprint_Turn_180_L_Lfoot),
-						// so track clip rootSpeed 1:1 without throttling. Otherwise keep the facing-alignment guard.
+						// Keep the authored push-off speed for a timed pivot,
+						// including when steering supplies the turn itself.
 						float faceAlign = 1.0f;
 						if (!a_rm.hasYawRate) {
 							const float absFaceErr = std::abs(headingErr);
@@ -890,7 +895,11 @@ namespace OSF::Locomotion::Movement
 			// Commit to a turn sign near 180 degrees. On shallower turns, blend
 			// current velocity with input so the body follows the travel arc.
 			float aimWorldYaw = desiredWorldYaw;
-			if (!_inReversalPivot && speedAfter > 1.2f && vFwd > 0.1f) {
+			// At sprint speed the input can pass perpendicular to travel
+			// before a pivot. Keep the same aim blend across that boundary.
+			const bool steerSprint = a_cfg.smoothCamera && !a_crouchMode && !a_walkMode &&
+				(a_sprintHeld || a_rm.mode == RootMotionMode::kSteeredTurn180);
+			if (!_inReversalPivot && speedAfter > 1.2f && (vFwd > 0.1f || steerSprint)) {
 				const float velYaw = Wrap2Pi(std::atan2(_vx, _vy));
 				const float velToDes = WrapPi(desiredWorldYaw - velYaw);
 				// Follow actual velocity arc cleanly like UE 5.8 bOrientRotationToMovement (default 75% actual
@@ -927,6 +936,10 @@ namespace OSF::Locomotion::Movement
 			float maxTurnRate = a_cfg.jogTurnRateRadS;
 			if (landHoldActive) {
 				maxTurnRate = a_cfg.startTurnRateRadS * 0.65f;
+			} else if (_inReversalPivot && steerSprint) {
+				// Ease into the faster exit rate across the planted step.
+				maxTurnRate = std::lerp(a_cfg.brakeTurnRateRadS, a_cfg.exitTurnRateRadS,
+					Math::Smoothstep(-1.5f, 1.0f, vFwd));
 			} else if (inRevBrake) {
 				maxTurnRate = a_cfg.brakeTurnRateRadS;
 			} else if (_inReversalPivot) {
@@ -947,8 +960,10 @@ namespace OSF::Locomotion::Movement
 			const bool rmYawMatchesAim =
 				(a_rm.yawRateCw * aimErr > 1e-3f) ||
 				(!a_rm.postApex && std::abs(a_rm.yawRateCw) < 0.25f && aimErr * _turnSign >= -0.05f);
+			// A sprint turn can have a straight braking stride followed by a
+			// late whip. Keep matching its speed but steer through the plant.
 			const bool useRmYaw =
-				rmTurnCoupled &&
+				!steerSprint && rmTurnCoupled &&
 				a_rm.hasYawRate &&
 				std::isfinite(a_rm.yawRateCw) &&
 				rmYawMatchesAim;

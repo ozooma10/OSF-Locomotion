@@ -1834,11 +1834,11 @@ namespace OSF::Locomotion::Animation
 							blendDur = a_combatMode ? 0.11f : 0.20f;
 						} else if (curIsStandTurn && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.20f;
-						} else if (nextClip.isTurn && nextClip.isTurn180) {
-							blendDur = 0.17f;
+						} else if (nextClip.isTurn) {
+							blendDur = Matching::MotionMatcher::TurnEntryBlendSec(nextClip, a_query);
 						} else if (nextClip.isStop) {
 							blendDur = a_combatMode ? 0.16f : Matching::MotionMatcher::StopEntryBlendSec(nextClip, a_query);
-						} else if (nextClip.isMicroStep || nextClip.isTurn) {
+						} else if (nextClip.isMicroStep) {
 							blendDur = 0.14f;
 						} else if (nextClip.isTransition || nextClip.isStart) {
 							blendDur = 0.16f;
@@ -2208,7 +2208,7 @@ namespace OSF::Locomotion::Animation
 				a_out.effectiveYawRateCcw += slotYawCcw * w;
 				rootYaw.Add(sc, useBlendProfile ? slots[slotIdx].rootWeight : w, slotYawCcw,
 					slots[slotIdx].localTimeSec, remDesiredTurnCw,
-					a_feelCfg.mover.smoothCamera && !a_query.sprintHeld && !a_combatMode);
+					a_feelCfg.mover.smoothCamera && !a_combatMode);
 			}
 			if (featureWeightSum > 1e-4f) {
 				const float invW = 1.0f / featureWeightSum;
@@ -2238,7 +2238,7 @@ namespace OSF::Locomotion::Animation
 				const bool clipPostApex = curClipF >= static_cast<float>(turnPhase.CachedApexFrame());
 				const float scaledClipYawCw = -a_out.effectiveYawRateCcw;
 				dirCtrl.UpdateRootMotionDrive(
-					Movement::RootMotionMode::kTurn180,
+					a_query.steerSprint ? Movement::RootMotionMode::kSteeredTurn180 : Movement::RootMotionMode::kTurn180,
 					a_out.effectiveRootSpeed,
 					clipPostApex,
 					scaledClipYawCw,
@@ -2318,7 +2318,7 @@ namespace OSF::Locomotion::Animation
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep || a_airStep.isLandingPose;
 				rootYaw.Resolve(activeClip, effectiveReversal, a_out.hasMoveInput, a_query.actualSpeedXY,
-					a_airStep.isLandingPose, a_out.effectiveYawRateCcw, a_query.preparingWalkCut);
+					a_airStep.isLandingPose, a_out.effectiveYawRateCcw, a_query.preparingWalkCut, a_query.steerSprint);
 				const bool allowWideOffset = !a_airStep.isLandingPose && (
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(a_query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
@@ -2338,7 +2338,7 @@ namespace OSF::Locomotion::Animation
 					a_dt,
 					offRootCfg,
 					isIdleOrStopping,
-					curveLagFrac, stopRotation.plan.fromTurn && stopRotation.Active(),
+					curveLagFrac, a_query.steerSprint || (stopRotation.plan.fromTurn && stopRotation.Active()),
 					!a_out.hasMoveInput && (a_query.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 			}
 			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
@@ -2362,7 +2362,8 @@ namespace OSF::Locomotion::Animation
 						a_out.postVisualHeading,
 						slotFeat[slotIdx].dispX, slotFeat[slotIdx].dispY,
 						slotOrientWeight, a_dt, slotOrientCfg, &slots[slotIdx].hipWarpCw,
-						a_query.cameraSteering && !a_combatMode && !a_lowerBodyOnly && !a_airStep.ownsPose);
+						!a_combatMode && !a_lowerBodyOnly && !a_airStep.ownsPose &&
+							slots[slotIdx].UseHipWarp(a_query.cameraSteering, a_query.steerSprint && sc.isTurn));
 					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw,
 						*slots[slotIdx].hipWarpCw);
 					a_out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;

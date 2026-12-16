@@ -381,11 +381,12 @@ namespace OSF::Locomotion::Animation
 		}
 
 		void Resolve(const Matching::ClipEntry& primary, bool reversal, bool moving, float speed,
-			bool landing, float blendedRateCcw, bool preparingWalkCut) noexcept
+			bool landing, float blendedRateCcw, bool preparingWalkCut, bool steerSprint) noexcept
 		{
-			// The pivot owns its plant. Never apply its fading yaw again on
-			// top of the absolute heading of a stop or a straight exit.
-			if (landing) {
+			// Responsive sprint steering already turns the capsule through
+			// the plant. Taking the clip's yaw here would stall the body
+			// on a straight braking stride, then snap it around on push-off.
+			if (landing || (steerSprint && (reversal || primary.isTurn))) {
 				*this = {};
 			} else if (reversal || primary.isTurn || primary.isStanceTransition) {
 				*this = { 1.0f, blendedRateCcw };
@@ -485,7 +486,7 @@ namespace OSF::Locomotion::Animation
 		// Yaw rate already includes each slot's playback rate and root weight.
 		float UpdateBlended(float a_capsuleHeadingRad, float a_weightedYawRateCcw, float a_authoredWeight,
 			bool a_allowWideLimit, float a_dt, const Config& a_cfg, bool a_isIdleOrStopping, float a_curveLagFraction,
-			bool a_pivotStop = false, bool a_cameraBrake = false) noexcept
+			bool a_limitYawAcceleration = false, bool a_cameraBrake = false) noexcept
 		{
 			const float curHeading = warp_detail::Wrap2Pi(a_capsuleHeadingRad);
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
@@ -523,10 +524,9 @@ namespace OSF::Locomotion::Animation
 				const float hl = a_cameraBrake ? 0.125f : std::lerp(release, a_cfg.accumulateHalfLifeSec, weight);
 				warp_detail::DecayCriticallyDamped(
 					_visualYawOffsetCw, _visualYawVelCw, std::max(0.02f, hl), dt);
-				if (a_pivotStop) {
-					// The capsule can lead a planted walk by 50 degrees. Limit
-					// acceleration of the visible body, including both the capsule
-					// turn and the spring's catch-up, to about 1 degree/frame² at 60 Hz.
+				if (a_limitYawAcceleration) {
+					// Limit the combined capsule turn and spring catch-up on
+					// pivot stops and sprint cuts to about 1 degree/frame² at 60 Hz.
 					const float maxChange = 60.0f * dt;
 					const float step = warp_detail::WrapPi(dCapsuleCw + _visualYawOffsetCw - previousOffset);
 					const float rate = std::clamp(step / dt, _bodyYawRate - maxChange, _bodyYawRate + maxChange);

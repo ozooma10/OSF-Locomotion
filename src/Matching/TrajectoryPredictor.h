@@ -37,7 +37,8 @@ namespace OSF::Locomotion::Matching
 		float turnAngleRad = 0.0f;     // unsigned angle between live velocity dir and desired move dir [0..pi]
 		bool  sustainedCut90 = false;  // true after a deliberate sharp cut is sustained (blocks brief A/D taps & gentle weaves)
 		bool  preparingWalkCut = false;  // keep the stance while a sharp walking cut is being confirmed
-		bool  cameraSteering = false;    // facing intentionally trails travel during a pan
+		bool  cameraSteering = false;    // keep stride corrections below the steering torso
+		bool  steerSprint = false;       // keep steering through a sprint turn even if the gait changes
 		bool  sprintHeld = false;
 		bool  brakingFromSprint = false;
 		bool  walkMode = false;
@@ -184,6 +185,7 @@ namespace OSF::Locomotion::Matching
 			_sprintApproach = false;
 			_walkApproach = false;
 			_cameraApproach = false;
+			_steerSprint = false;
 			_stopFacing = {};
 			_releaseTimeSec = -1.0;
 			_lastPivotSec = -1.0;
@@ -721,7 +723,12 @@ namespace OSF::Locomotion::Matching
 			_cameraApproach = a_cfg.smoothCamera && !effSprint && !a_isCrouching &&
 				(hasMoveInput ? std::abs(rolloutMoverState.camera.facingLag) > 1e-4f :
 					_cameraApproach && _speedXY > 0.25f);
-			a_ioQuery.cameraSteering = _cameraApproach;
+			// The game can drop sprint near the plant. Keep steering until
+			// the turn hands off, without forcing sprint speed or filtering input.
+			_steerSprint = a_cfg.smoothCamera && hasMoveInput && !a_isCrouching && !a_walkMode &&
+				(effSprint || (_steerSprint && a_outgoing && a_outgoing->isTurn));
+			a_ioQuery.steerSprint = _steerSprint;
+			a_ioQuery.cameraSteering = _cameraApproach || _steerSprint;
 			a_ioQuery.sprintHeld = effSprint;
 			// Stop matching runs after the release debounce. A sprint can be
 			// down to jogging speed by then, even with both keys released.
@@ -854,7 +861,7 @@ namespace OSF::Locomotion::Matching
 			auto moverCfg = p.cfg.ToMoverConfig();
 			// The rollout rotates the camera for both input sources. A stick
 			// turning against a fixed view must keep its direct steering response.
-			if (std::abs(p.moverState.camera.travelLag) < 1e-5f &&
+			if (!p.effSprint && std::abs(p.moverState.camera.travelLag) < 1e-5f &&
 			    std::abs(p.moverState.camera.facingLag) < 1e-5f)
 				moverCfg.smoothCamera = false;
 			const Movement::SmoothMover::StepExpFactors preExp =
@@ -1181,6 +1188,7 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.sustainedCut90 = false;
 			a_ioQuery.preparingWalkCut = false;
 			a_ioQuery.cameraSteering = false;
+			a_ioQuery.steerSprint = _steerSprint = false;
 			_cameraApproach = false;
 			a_ioQuery.sprintHeld = effSprint;
 			a_ioQuery.brakingFromSprint = false;
@@ -1521,6 +1529,7 @@ namespace OSF::Locomotion::Matching
 		bool                          _sprintApproach = false;
 		bool                          _walkApproach = false;
 		bool                          _cameraApproach = false;
+		bool                          _steerSprint = false;
 		StopFacing                    _stopFacing{};
 		double                        _releaseTimeSec = -1.0;
 		double                        _lastPivotSec = -1.0;

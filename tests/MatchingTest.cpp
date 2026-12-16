@@ -3860,7 +3860,7 @@ namespace
 				const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
 					static_cast<int>(std::lround(curT * cRef.fps)), 0, static_cast<int>(cRef.frameCount) - 1));
 				const auto& mf = db.frames[cRef.startFrameIndex + fIdx];
-				if (turnDrive.mode == OSF::Locomotion::Movement::RootMotionMode::kTurn180) {
+				if (turnDrive.IsTurn180()) {
 					rm = turnDrive;
 				} else if (stopDebPending && pendingFacing.coastCw != 0.0f && mag <= 0.08f) {
 					rm.mode = OSF::Locomotion::Movement::RootMotionMode::kStopFacing;
@@ -4000,9 +4000,8 @@ namespace
 					else if (db.clips[prevC].isStandTurn && nc.gait == ClipGait::kIdle) bDur = 0.20f;
 					else if (prevC >= 0 && db.clips[prevC].isStop && mag <= 0.08f && nc.gait == ClipGait::kIdle)
 						bDur = MotionMatcher::StopToIdleBlendSec(db.clips[prevC], q);
-					else if (nc.isTurn && nc.isTurn180) bDur = 0.17f;
+					else if (nc.isTurn) bDur = MotionMatcher::TurnEntryBlendSec(nc, q);
 					else if (nc.isStop) bDur = MotionMatcher::StopEntryBlendSec(nc, q);
-					else if (nc.isTurn) bDur = 0.14f;
 					else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 					else if (forceSw) bDur = 0.20f;
 					const auto& eMf = db.frames[nc.startFrameIndex + m.localFrame];
@@ -4104,8 +4103,7 @@ namespace
 					if (oppCap || oppPrim) sYawCcw = 0.0f;
 				}
 				effYawCcw += sYawCcw * w;
-				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining,
-					feel.mover.smoothCamera && !q.sprintHeld);
+				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining, feel.mover.smoothCamera);
 				cL += smf.contactL * w;
 				cR += smf.contactR * w;
 				wSum += w;
@@ -4121,7 +4119,8 @@ namespace
 			// approach stride and can change which braking gait wins.
 			turnDrive = {};
 			if (tm.active && actClip.isTurn180) {
-				turnDrive.mode = OSF::Locomotion::Movement::RootMotionMode::kTurn180;
+				using OSF::Locomotion::Movement::RootMotionMode;
+				turnDrive.mode = q.steerSprint ? RootMotionMode::kSteeredTurn180 : RootMotionMode::kTurn180;
 				turnDrive.speedMps = effSpd;
 				turnDrive.postApex = curT * actClip.fps >= tpm.CachedApexFrame();
 				turnDrive.yawRateCw = -effYawCcw;
@@ -4129,13 +4128,13 @@ namespace
 			}
 
 			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
-			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut);
+			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut, q.steerSprint);
 			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
 				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan), isIdleOrStop, curveLag,
-				!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active(),
+				q.steerSprint || (!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active()),
 				!q.isMoving && (q.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 
 			// Include the per-slot steering correction before measuring the
@@ -4151,7 +4150,7 @@ namespace
 					? 0.0f : mf.enableWarping;
 				const float warp = OrientationWarper::StepWarpAngle(slot.orientWarpCw, tp.SmoothedVelX(),
 					tp.SmoothedVelY(), orb.VisualWorldHeading(hdg), mf.trajPosXY[1][0], mf.trajPosXY[1][1],
-					weight, dt, {}, &slot.hipWarpCw, q.cameraSteering);
+					weight, dt, {}, &slot.hipWarpCw, slot.UseHipWarp(q.cameraSteering, q.steerSprint && sc.isTurn));
 				ApplySteeringWarpToSoa(slotSoa[si], numJoints, spine, warp, *slot.hipWarpCw);
 			}
 			if (nS == 1) {
@@ -4964,6 +4963,55 @@ namespace
 		}
 	}
 
+	void TestSprintSteering(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Hold W through a 160 ms mouse sweep. Repeat while dropping
+		// to a jog during the braking stride or near the plant.
+		struct Trial { float angle; float sprintUntil; };
+		constexpr Trial trials[] = {
+			{ -170, 2 }, { -95, 2 }, { 95, 2 }, { 170, 2 },
+			{ -170, 0.42f }, { -95, 0.23f }, { 95, 0.41f }, { 170, 0.28f }
+		};
+		for (int hz : { 30, 60, 75, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			const int start = 3 * hz;
+			for (const auto& [angle, sprintUntil] : trials) {
+				const float side = std::copysign(1.0f, angle);
+				std::vector<ReplayRow> rows;
+				for (int i = -start; i <= hz; ++i) {
+					const float pan = Smoothstep(0.0f, 0.16f, i * dt);
+					rows.push_back({ dt, 0, i > -2 * hz ? 1.0f : 0.0f, Wrap2Pi(angle * kDegToRad * pan),
+						0, 0, 0, (i + start) * double(dt), i > -2 * hz && i * dt < sprintUntil });
+				}
+				std::vector<ReplayFacing> facing;
+				if (ReplayMovement(db, lib, rows, false, &facing, {}, false, {}) || facing.size() != rows.size()) {
+					Check(false, "Sprint sweep returned an incomplete pose trace");
+					continue;
+				}
+				float peak = 0.0f, slowest = 100.0f, minCap = 100.0f;
+				bool sawTurn = false;
+				for (int i = start; i <= start + hz; ++i) {
+					const float step = WrapPi(facing[i].visual - facing[i - 1].visual);
+					const float prior = WrapPi(facing[i - 1].visual - facing[i - 2].visual);
+					peak = std::max(peak, std::abs(step - prior) / (dt * dt));
+					sawTurn |= facing[i].turn;
+					const float t = (i - start) * dt;
+					if (t >= 0.16f && t <= 0.34f) {
+						slowest = std::min(slowest, side * step / dt);
+						minCap = std::min(minCap, side * WrapPi(facing[i].capsule - facing[i - 1].capsule) / dt);
+					}
+				}
+				const float progress = side * WrapPi(facing[start + 2 * hz / 5].visual) * kRadToDeg;
+				const float error = std::abs(WrapPi(facing.back().visual - angle * kDegToRad)) * kRadToDeg;
+				Check(facing[start - 1].loop && sawTurn, "Sprint sweep enters a planted turn from a steady loop");
+				Check(slowest > 1.5f && minCap > 1.5f, "Sprint capsule and body keep turning through the braking stride");
+				Check(peak < 61.0f, "Sprint pose does not snap on turn entry or push-off");
+				Check(progress > 0.30f * std::abs(angle) && error < 5.0f, "Sprint steering reaches the target without excessive lag");
+			}
+		}
+	}
+
 	void TestWalkCutEntry(const MotionDatabase& db, const ClipLibrary& lib)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -5122,6 +5170,7 @@ namespace
 			return;
 		}
 		TestCameraSteering(db, lib);
+		TestSprintSteering(db, lib);
 		TestWalkCutEntry(db, lib);
 		TestPivotTiming(db, lib);
 		TestPivotRelease(db, lib);

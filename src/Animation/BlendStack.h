@@ -50,6 +50,16 @@ namespace OSF::Locomotion::Animation
 		// Per-slot pose warping state (UE 5.8 BlendStack internal OrientationWarping)
 		float orientWarpCw = 0.0f;
 		std::optional<float> hipWarpCw;
+		bool steeredTurn = false;
+
+		// A sprint cut can fade into a jog. Keep its stride correction
+		// on the hips until this slot disappears, even after the new
+		// primary has returned to ordinary steering.
+		bool UseHipWarp(bool cameraSteering, bool sprintTurn) noexcept
+		{
+			steeredTurn |= sprintTurn;
+			return cameraSteering || steeredTurn;
+		}
 	};
 
 	struct InterruptionDeadBlendDecision
@@ -156,6 +166,7 @@ namespace OSF::Locomotion::Animation
 			dst.pushOrder = ++_nextPushOrder;
 			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
 			dst.hipWarpCw.reset();
+			dst.steeredTurn = false;
 
 			RecomputeWeights();
 		}

@@ -1,5 +1,22 @@
 # OSF Locomotion test results
 
+## Responsive sprint steering
+
+December 15, 2026 · Offline replay and private release build
+
+The standalone development captures ending in `192709` and `192720` recorded 1,073 and 379 frames. At 9.30 s in the longer capture, heading stopped changing during the straight braking stride of `Sprint_Turn_180_L_Lfoot`. In the shorter capture, one ankle travelled 30.9 cm in world space at frame 174 while the character advanced 8.4 cm.
+
+The [F7 replay](WORKBENCH.md#offline-tests) at `5c033f7` reproduced the stall and all three quarter-turn entries in the shorter recording. The table compares the same recorded inputs before and after the steering change. Body angular acceleration uses the change in wrapped COM yaw rate per simulation step. The windows cover the held sprint after the native walk cap clears.
+
+| Replay frames | Peak body acceleration before → after | 95th percentile before → after |
+| --- | --- | --- |
+| `192709` 70–1003 | 265 → 60 rad/s² | 54 → 29 rad/s² |
+| `192720` 39–272 | 176 → 32 rad/s² | 51 → 24 rad/s² |
+
+Over frames 685–710 the replayed heading turned 71° left where it previously held still. The largest single-frame ankle movement over frames 170–181 of the shorter replay fell from 24.3 to 20.0 cm. Replay can choose different lead feet and blend phases. Frame pacing and rendered foot placement still need an in-game check.
+
+All 20 held sprint sweeps failed the continuity and acceleration checks before the fix. All 40 sweeps including sprint-to-jog handoffs passed afterward, along with all 15 native test targets. The private test ZIP and separate MO2 test installation match the four staged files. Only the DLL (`FA43FF0E`) differs from RC2. The new build has no live result yet.
+
 ## RC2 validation
 
 December 15, 2026 · Release build from `b52c53f` · Starfield 1.16.244.0

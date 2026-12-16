@@ -235,6 +235,14 @@ namespace OSF::Locomotion::Matching
 			return (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) ? 18u : 24u;
 		}
 
+		[[nodiscard]] static float TurnEntryBlendSec(const ClipEntry& clip, const QueryFeatures& query) noexcept
+		{
+			// Give the swinging leg time to reach the incoming plant.
+			if (clip.gait == ClipGait::kSprint && query.steerSprint)
+				return clip.isTurn180 ? 0.21f : 0.22f;
+			return clip.isTurn180 ? 0.17f : 0.14f;
+		}
+
 		// Fade a short jog brake before the capsule stops. Allow more time
 		// when the hips are dropping into a plant to avoid a vertical jerk.
 		[[nodiscard]] static float StopEntryBlendSec(const ClipEntry& a_clip, const QueryFeatures& a_q) noexcept
