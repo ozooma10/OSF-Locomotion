@@ -4,7 +4,7 @@
 
 December 15, 2026 · Release build from `b52c53f` · Starfield 1.16.244.0
 
-All seven files in `OSF-Locomotion-1.0.0-rc.2.zip` matched the staged payload byte for byte. The archive SHA-256 is `FBCCA3BD70890C063F2EEDE1A61BD242BC03C963507F0BB16615954132822408`.
+The four runtime files in `OSF-Locomotion-1.0.0-rc.2.zip` match the live-tested release payload byte for byte. The install archive contains only the SFSE tree. The archive SHA-256 is `200F0BC91593E76923535FD2B4D3D8EF4A1A2F48F599DFF8BE4888C6DDA8C0A9`.
 
 - All 15 native tests and 53 Python tests passed. The pack test matched 2,470 poses across 198 holstered and 296 combat clips. All seven example packs built and verified separately.
 - The quick matching and pipeline benchmarks recorded zero heap allocations across 31 per-frame cases. The worst-case holstered reversal took 19.00 µs at the median and 29.21 µs at p95. Loading the staged pack with checksum verification took 21.08 ms at the median in the offline startup benchmark.

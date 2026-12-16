@@ -159,9 +159,6 @@ task("release")
             { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
             { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
             { packfile, "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack" },
-            { "LICENSE", "LICENSE" },
-            { "EXCEPTIONS", "EXCEPTIONS" },
-            { "README.md", "README.md" },
         }
         local allowlist, archive_files = {}, {}
         for _, entry in ipairs(manifest) do

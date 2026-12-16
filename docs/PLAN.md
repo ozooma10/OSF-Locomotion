@@ -279,6 +279,6 @@ Starfield's character controller moves the player and resolves collisions. OSF c
 ## Before packaging
 
 1. Run the [offline tests](WORKBENCH.md#offline-tests). Use the [profiling guide](PROFILING.md) for timing changes. The player update target is under 0.30 ms per frame.
-2. Run `xmake release`. Check that the ZIP contains the DLL, release INI, Settings schema, one pack, README, LICENSE and EXCEPTIONS.
+2. Run `xmake release`. Check that the ZIP contains only the DLL, release INI, Settings schema and one animation pack under `SFSE/`. Keep the README and license notices separate from the install ZIP.
 3. Test the staged release with [the movement workbench](WORKBENCH.md#live-tests). Use `-SkipBuild` to preserve the exact stage you just built. Compare the run's DLL and pack hashes with the files in the ZIP.
 4. Check the [manual cases](COMPATIBILITY.md) affected by the change. See the [1.0.0 test results](VALIDATION.md) for measured behavior and remaining limitations.
