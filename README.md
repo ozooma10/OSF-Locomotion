@@ -35,14 +35,18 @@ Modders can start with a [female walk manifest](tools/pack/examples/simple-femal
 
 Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game. When OSF Settings is installed, its values take precedence for the options it manages.
 
-All three presets target vanilla travel speed and step frequency in third person with 360° movement enabled. When jogging or sprinting straight ahead on level ground, the player takes longer steps so the arms and legs can move at a more relaxed pace.
+Choose a **Movement speed** profile for third person with 360° movement enabled:
+- **Matched** (default): `1.69 / 3.83 / 5.98 m/s` — matches the animations' authored speeds so walking, jogging and sprinting play at natural cadence and stride length.
+- **Fast Sprint**: `1.69 / 3.83 / 7.75 m/s` — keeps matched walking and jogging while restoring vanilla sprint speed for open terrain.
+- **Vanilla**: `1.09 / 5.00 / 7.75 m/s` — restores Starfield's travel speeds across all gaits, splitting extra jogging and sprinting speed between cadence and stride length.
 
-**Responsive** is the default. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
+**Responsive** is the default **Feel**. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
-If you kept an older INI, set `WalkSpeedMps = 1.09` for the new default or keep your preferred walking pace. Jogging and sprinting need no INI changes.
+Walk speed follows the active `SpeedProfile` automatically. Uncomment `WalkSpeedMps` in the INI (or keep an existing value) only if you want a custom walking pace; set it to `0` or comment it out to return to automatic.
 
 | OSF Settings | INI key under `[General]` | Default |
 | --- | --- | --- |
+| Movement speed | `SpeedProfile` | `Matched` |
 | Feel | `Preset` | `Responsive` |
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 movement with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
@@ -50,7 +54,7 @@ If you kept an older INI, set `WalkSpeedMps = 1.09` for the new default or keep 
 | Combat footwork | `CombatLocomotion` | `true` |
 | Contextual NPC gaze | `ContextualGaze` | `true` |
 | Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
-| Walk speed (INI only, 1.00–2.60 m/s) | `WalkSpeedMps` | `1.09` |
+| Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
 
 To keep the new animations with camera-facing movement, set `DirectionalMovement = false`. To keep 360° movement with vanilla animations, set `MotionMatching = false`.
 

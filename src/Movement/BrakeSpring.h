@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Movement/DirectionalMath.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -16,13 +18,20 @@ namespace OSF::Locomotion::Movement
 		float rampEnd = 0.0f;
 		float elapsed = 0.0f;
 
-		[[nodiscard]] static BrakeSpring Begin(float speed, float scale, float smoothingSec) noexcept
+		[[nodiscard]] static BrakeSpring Begin(
+			float speed,
+			float scale,
+			float smoothingSec,
+			float jogSpeedMps = kJogSpeedMps,
+			float sprintSpeedMps = kSprintSpeedMps) noexcept
 		{
 			if (!(speed > 0.0f && scale > 0.0f && smoothingSec > 0.0f)) return {};
-			// Target 5% speed about 315 ms after a walk release and 505 ms
-			// after a jog release. Use a shorter brake above jogging speed.
-			const float extra = std::max(0.0f, speed - 5.0f * scale);
-			const float sprint = std::min(1.0f, extra / (2.75f * scale));
+			// Target a smooth grounded brake for walk/jog releases and a shorter
+			// higher-deceleration brake above jogging speed.
+			const float jogRef = std::max(1.0f, jogSpeedMps) * scale;
+			const float sprintSpan = std::max(0.5f, sprintSpeedMps - jogSpeedMps) * scale;
+			const float extra = std::max(0.0f, speed - jogRef);
+			const float sprint = std::min(1.0f, extra / sprintSpan);
 			const float a = std::lerp(3.5f * scale + 1.54f * speed, 8.4f * scale + 1.3f * speed + 2.0f * extra, sprint);
 			const float t = std::min(std::lerp(0.5f * smoothingSec, 0.040f, sprint), 0.35f * speed / a);
 			return { a, t, speed / a - t, 0.0f };

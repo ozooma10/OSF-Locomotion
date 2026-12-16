@@ -72,7 +72,7 @@ class StressTest(unittest.TestCase):
 
     def test_sprint_circle_measures_physics_travel_and_checks_restoration(self):
         rows = [row(i, 18) for i in range(780)]
-        target = 2.25 * 7.75
+        target = 2.25 * 5.98
         for i, r in enumerate(rows):
             r.update(sprint=1, speed_scale=2.25, world_steps=i%2, world_step_dt=1/60,
                      ctrl_before_x=0, ctrl_before_y=(i//2)*target/60,

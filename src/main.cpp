@@ -61,10 +61,14 @@ namespace
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
 			(void)OSF::Locomotion::Config::SettingsBridge::Install();
 			const auto feel = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().Snapshot();
-			REX::INFO("[Config] {} '{}' -> Preset={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Gaze={} Walk={:.2f}m/s",
+			REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Gaze={}",
 				iniLoaded ? "Loaded" : "Defaulted (file not found)",
 				iniPath.filename().string(),
 				OSF::Locomotion::Config::FeelProfile::PresetName(feel.preset),
+				OSF::Locomotion::Config::FeelProfile::SpeedProfileName(feel.speedProfile),
+				feel.mover.walkSpeedMps,
+				feel.mover.jogSpeedMps,
+				feel.mover.sprintSpeedMps,
 				feel.stopDebounceSec * 1000.0f,
 				feel.mover.yawSmoothHalfLifeSec * 1000.0f,
 				feel.mover.jogTurnRateRadS * 57.29578f,
@@ -75,8 +79,7 @@ namespace
 				feel.enableDirectional ? "ON" : "OFF",
 				feel.enableLoweredWeapon360 ? "ON" : "OFF",
 				feel.enableCombatLocomotion ? "ON" : "OFF",
-				feel.enableContextualGaze ? "ON" : "OFF",
-				feel.walkSpeedMps);
+				feel.enableContextualGaze ? "ON" : "OFF");
 
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::Telemetry::ProfilerHost::GetSingleton().Initialize(

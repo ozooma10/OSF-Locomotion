@@ -242,7 +242,7 @@ namespace
 			sawBrakeFlag ? 1 : 0, sawZeroCross ? 1 : 0, maxLatY, sm.VelX());
 		Check(sawBrakeFlag && sawZeroCross, "180-deg reversal brakes cleanly through 0.00 m/s apex");
 		Check(maxLatY < 0.03f, "180-deg reversal has near-zero lateral U-turn drift (< 3 cm)");
-		Check(sm.VelX() < -3.90f, "180-deg reversal exits smoothly to full reverse speed");
+		Check(sm.VelX() < -0.92f * kJogSpeedMps, "180-deg reversal exits smoothly to full reverse speed");
 
 		// 4. Brake from the reversal exit without twisting during the stop.
 		int framesToStop = 0;
@@ -574,6 +574,9 @@ namespace
 		FeelProfile shipped{};
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped release assets/OSF Locomotion.ini");
 		Check(shipped.preset == FeelPreset::kResponsive, "Shipped release INI defaults to Responsive preset");
+		Check(shipped.speedProfile == SpeedProfile::kMatched &&
+		      !shipped.walkSpeedOverrideMps.has_value(),
+			"Shipped release INI defaults to Matched speed profile with auto-driven walk speed");
 		Check(shipped.locomotionToggleVk == 0 &&
 		      shipped.recordToggleVk == 0 &&
 		      shipped.markerVk == 0 &&
@@ -583,14 +586,18 @@ namespace
 		      shipped.enableDirectional &&
 		      shipped.enableCombatLocomotion &&
 		      Near(shipped.walkSpeedMps, kWalkSpeedMps, 1e-3f) &&
+		      Near(shipped.mover.jogSpeedMps, kJogSpeedMps, 1e-3f) &&
+		      Near(shipped.mover.sprintSpeedMps, kSprintSpeedMps, 1e-3f) &&
 		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f),
-			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and vanilla walk pace");
+			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and matched speeds");
 
 		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8 bound for day-to-day live debugging & telemetry.
 		FeelProfile devIni{};
 		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
-		Check(Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f),
-			"Development and release builds use the same walking pace");
+		Check(devIni.speedProfile == SpeedProfile::kMatched &&
+		      !devIni.walkSpeedOverrideMps.has_value() &&
+		      Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f),
+			"Development and release builds use the same speed profile and auto-driven walking pace");
 		Check(devIni.preset == FeelPreset::kResponsive &&
 		      devIni.locomotionToggleVk == 0x75 &&
 		      devIni.recordToggleVk == 0x76 &&
@@ -733,6 +740,68 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
 			"RuntimeConfig::TogglePreset cycles Snappy -> Weighted");
 
+		// 5a2. SpeedProfile parsing (Matched / FastSprint / Vanilla), auto-driven WalkSpeedMps,
+		//      explicit WalkSpeedMps override, and live RuntimeConfig composition with Feel presets.
+		{
+			FeelProfile fastIni{}, vanIni{}, autoIni{}, ovrIni{};
+			Check(ParseIniText("[General]\nSpeedProfile = FastSprint\n", fastIni) &&
+			      fastIni.speedProfile == SpeedProfile::kFastSprint &&
+			      Near(fastIni.mover.walkSpeedMps, kWalkSpeedMps) &&
+			      Near(fastIni.mover.jogSpeedMps, kJogSpeedMps) &&
+			      Near(fastIni.mover.sprintSpeedMps, kVanillaSprintSpeedMps) &&
+			      Near(fastIni.trajectory.sprintSpeedMps, kVanillaSprintSpeedMps),
+				"SpeedProfile = FastSprint keeps matched walk/jog with vanilla sprint");
+			Check(ParseIniText("[General]\nSpeedProfile = Vanilla\nPreset = Snappy\n", vanIni) &&
+			      vanIni.speedProfile == SpeedProfile::kVanilla &&
+			      Near(vanIni.mover.walkSpeedMps, kVanillaWalkSpeedMps) &&
+			      Near(vanIni.mover.jogSpeedMps, kVanillaJogSpeedMps) &&
+			      Near(vanIni.mover.sprintSpeedMps, kVanillaSprintSpeedMps) &&
+			      Near(vanIni.mover.stopLinearDecelMps2, 14.5f),
+				"SpeedProfile = Vanilla restores vanilla endpoints and scales Snappy stop decel");
+			Check(ParseIniText("[General]\nSpeedProfile = Vanilla\nWalkSpeedMps = 0\n", autoIni) &&
+			      !autoIni.walkSpeedOverrideMps.has_value() &&
+			      Near(autoIni.mover.walkSpeedMps, kVanillaWalkSpeedMps),
+				"WalkSpeedMps = 0 leaves walk speed auto-driven by SpeedProfile");
+			Check(ParseIniText("[General]\nSpeedProfile = Vanilla\nWalkSpeedMps = 1.85\n", ovrIni) &&
+			      ovrIni.walkSpeedOverrideMps.has_value() &&
+			      Near(ovrIni.mover.walkSpeedMps, 1.85f) &&
+			      Near(ovrIni.mover.jogSpeedMps, kVanillaJogSpeedMps),
+				"Explicit WalkSpeedMps overrides only walk speed while preserving SpeedProfile jog/sprint");
+
+			rt.LoadIniText("[General]\nPreset = Snappy\nSpeedProfile = Matched\n");
+			Check(rt.SnapshotIfChanged(ver, cached) &&
+			      cached.speedProfile == SpeedProfile::kMatched &&
+			      Near(cached.mover.walkSpeedMps, kWalkSpeedMps) &&
+			      Near(cached.mover.stopLinearDecelMps2, 10.4f),
+				"RuntimeConfig loads Matched + Snappy with 10.4 m/s^2 decel");
+			rt.SetSpeedProfile(SpeedProfile::kFastSprint);
+			Check(rt.SnapshotIfChanged(ver, cached) &&
+			      cached.preset == FeelPreset::kSnappy &&
+			      cached.speedProfile == SpeedProfile::kFastSprint &&
+			      Near(cached.mover.walkSpeedMps, kWalkSpeedMps) &&
+			      Near(cached.mover.sprintSpeedMps, kVanillaSprintSpeedMps),
+				"SetSpeedProfile(FastSprint) preserves Feel preset and raises sprint to 7.75 m/s");
+			rt.SetSpeedProfile(SpeedProfile::kVanilla);
+			Check(rt.SnapshotIfChanged(ver, cached) &&
+			      cached.preset == FeelPreset::kSnappy &&
+			      Near(cached.mover.walkSpeedMps, kVanillaWalkSpeedMps) &&
+			      Near(cached.mover.jogSpeedMps, kVanillaJogSpeedMps) &&
+			      Near(cached.mover.stopLinearDecelMps2, 14.5f),
+				"SetSpeedProfile(Vanilla) auto-updates walk speed and adapts Snappy decel to 14.5 m/s^2");
+			rt.SetPreset(FeelPreset::kResponsive);
+			Check(rt.SnapshotIfChanged(ver, cached) &&
+			      cached.preset == FeelPreset::kResponsive &&
+			      cached.speedProfile == SpeedProfile::kVanilla &&
+			      Near(cached.mover.jogSpeedMps, kVanillaJogSpeedMps),
+				"SetPreset preserves active SpeedProfile");
+			rt.SetSpeedProfile(SpeedProfile::kMatched);
+			Check(rt.SnapshotIfChanged(ver, cached) &&
+			      Near(cached.mover.walkSpeedMps, kWalkSpeedMps) &&
+			      Near(cached.mover.jogSpeedMps, kJogSpeedMps) &&
+			      Near(cached.mover.sprintSpeedMps, kSprintSpeedMps),
+				"Returning to Matched restores 1.69 / 3.83 / 5.98 m/s automatically");
+		}
+
 		// 5b. Snappy preset parsing, naming, trajectory sync, and 3-tier ordering (Snappy < Responsive < Weighted inertia).
 		{
 			FeelProfile snappyIni{}, weightedIni{};
@@ -804,7 +873,7 @@ namespace
 				startSnap, startResp, startWgt, stopSnap, stopResp, stopWgt, turnSnap, turnResp, overSnap);
 			Check(startSnap < startResp && startResp < startWgt,
 				"Start launch time is strictly ordered Snappy < Responsive < Weighted");
-			Check(stopSnap / kJogSpeedMps < 0.08f && stopSnap < stopWgt * 0.65f && stopResp >= 1.33f && stopResp <= 1.42f && stopResp > stopWgt + 0.20f,
+			Check(stopSnap / kJogSpeedMps < 0.08f && stopSnap < stopWgt * 0.65f && stopResp >= 0.90f && stopResp <= 1.05f && stopResp > stopWgt + 0.20f,
 				"Responsive jogs travel farther under braking than Snappy and Weighted");
 			Check(turnSnap > turnResp + 10.0f && overSnap < 1.5f,
 				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
@@ -1274,9 +1343,9 @@ namespace
 				const float half = until(true, 0.50f);
 				const float full = std::ceil(half / dt) * dt + until(true, 0.90f);
 				std::printf("  Responsive stride %d Hz walk=%d brake=%.3f half=%.3f full=%.3f\n", hz, walk, brake, half, full);
-				Check(std::abs(brake - (walk ? 0.315f : 0.505f)) < 0.030f, "Responsive release reaches 5% speed within the braking window");
-				Check(std::abs(half - (walk ? 0.235f : 0.340f)) < 0.030f, "Responsive restart eases into its first step");
-				Check(std::abs(full - (walk ? 0.370f : 0.540f)) < 0.035f, "Responsive restart reaches stride speed on time");
+				Check(std::abs(brake - (walk ? 0.375f : 0.480f)) < 0.030f, "Responsive release reaches 5% speed within the braking window");
+				Check(std::abs(half - (walk ? 0.260f : 0.340f)) < 0.030f, "Responsive restart eases into its first step");
+				Check(std::abs(full - (walk ? 0.417f : 0.550f)) < 0.035f, "Responsive restart reaches stride speed on time");
 				// Press again before the last bit of braking has finished.
 				const float pause = walk ? 0.25f : 0.45f;
 				for (int i = 0; i < static_cast<int>(pause * hz); ++i)
@@ -1346,7 +1415,7 @@ namespace
 			else std::printf("  Spring brake uneven frames");
 			std::printf(": %.3f m, %.0f ms to 1 cm, decel %.2f to %.2f m/s^2\n",
 				pos, 1000 * rest, firstDecel, peakDecel);
-			Check(speed == 0 && std::abs(pos - stop) < 0.001f && rest >= 0.50f && rest < 0.57f,
+			Check(speed == 0 && std::abs(pos - stop) < 0.001f && rest >= 0.44f && rest < 0.52f,
 				"Spring reaches rest on time without a frame-rate-dependent coast");
 			Check(firstDecel < 0.5f * peakDecel && peakDecel <= 15.1f, "Spring eases into braking");
 		}
@@ -1361,32 +1430,32 @@ namespace
 		const auto respProf = FeelProfile::MakePreset(FeelPreset::kResponsive);
 		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
 
-		// Check the intermediate speed as well as the 5 m/s cruise above.
+		// Check spring vs root-motion vs weighted braking from mocap jog speed.
 		// Explicit root motion still owns its own stop.
 		SmoothMover smResp, smSmooth, smRespRm;
-		smResp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
-		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
-		smRespRm.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
+		smResp.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
+		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
+		smRespRm.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
 		float distResp = 0.0f, distSmooth = 0.0f, distRespRm = 0.0f;
 		for (int i = 0; i < 45; ++i) {
 			const auto oR = smResp.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respProf.mover);
 			const auto oS = smSmooth.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, smoothProf.mover);
-			// Simulate Run_Stop_F flat early prefix + decay (4.2 -> 0 over 0.48s)
-			const float clipSpd = std::max(0.0f, 4.25f * (1.0f - static_cast<float>(i) / 28.0f));
+			// Simulate Run_Stop_F flat early prefix + decay (3.83 -> 0 over 0.48s)
+			const float clipSpd = std::max(0.0f, kJogSpeedMps * (1.0f - static_cast<float>(i) / 28.0f));
 			const RootMotionDrive rmStop{ RootMotionMode::kStop, clipSpd, false, 0.0f, false };
 			const auto oRm = smRespRm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respProf.mover, false, rmStop);
 			distResp += oR.speed * dt;
 			distSmooth += oS.speed * dt;
 			distRespRm += oRm.speed * dt;
 		}
-		std::printf("  Stop distance (4.25 m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
-			distResp, distRespRm, distSmooth);
-		Check(distResp >= 1.08f && distResp <= 1.15f && distResp > distSmooth,
-			"Spring braking from 4.25 m/s carries momentum through the braking stride");
-		Check(distRespRm >= 0.42f && distRespRm <= 0.68f,
-			"Responsive root-motion-coupled jog stop stays tight (< 0.68 m)");
-		Check(distSmooth >= 0.80f && distSmooth <= 1.05f,
-			"Smooth preset preserves full UE 5.8 GASP weighted ~0.92 m stop settle");
+		std::printf("  Stop distance (%.2f m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
+			kJogSpeedMps, distResp, distRespRm, distSmooth);
+		Check(distResp >= 0.92f && distResp <= 1.02f && distResp > distSmooth,
+			"Spring braking from mocap jog speed carries momentum through the braking stride");
+		Check(distRespRm >= 0.40f && distRespRm <= 0.65f,
+			"Responsive root-motion-coupled jog stop stays tight (< 0.65 m)");
+		Check(distSmooth >= 0.68f && distSmooth <= 0.95f,
+			"Smooth preset preserves weighted stop settle");
 		Check(respProf.stopDebounceSec < smoothProf.stopDebounceSec,
 			"Responsive preset uses shorter stop debounce than Smooth");
 

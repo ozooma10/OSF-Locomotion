@@ -248,11 +248,12 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static float StopEntryBlendSec(const ClipEntry& a_clip, const QueryFeatures& a_q) noexcept
 		{
 			if (a_clip.RefacingStop() && a_clip.gait == ClipGait::kRunStop)
-				return a_q.springStops ? 0.34f : 0.30f;
+				return a_q.springStops ? 0.34f : (a_q.crispStops ? 0.38f : 0.30f);
 			if (IsSpringRunStop(a_clip, a_q)) return 0.30f;
+			const float lightJogMin = (a_q.profileJogSpeedMps < 4.5f) ? 1.80f : 2.40f;
 			if (a_clip.gait == ClipGait::kWalk && !a_clip.isMicroStep && a_q.crispStops &&
 			    !a_q.walkMode && !a_q.brakingFromSprint && a_q.predictedStopTimeSec > 0.0f &&
-			    a_q.predictedStopTimeSec < 0.18f && a_q.actualSpeedXY >= 2.4f * a_q.speedScale) {
+			    a_q.predictedStopTimeSec < 0.18f && a_q.actualSpeedXY >= lightJogMin * a_q.speedScale) {
 				return 0.22f + 0.04f * Math::Smoothstep(0.0f, 0.9f, -a_q.hipsVel[2]);
 			}
 			return 0.25f;
@@ -535,12 +536,15 @@ namespace OSF::Locomotion::Matching
 				ctx.wantsSprint = ctx.wantsJogOrFaster && a_q.sprintHeld;
 				// Snappy keeps its short upright brake. A spring stop preserves the running stride.
 				const float speed = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
+				const float jogCeil = a_q.profileJogSpeedMps + (a_q.profileJogSpeedMps < 4.5f ? 0.65f : 0.15f);
+				const float lightJogMin = (a_q.profileJogSpeedMps < 4.5f) ? 1.80f : 2.40f;
 				if (!ctx.activelyMoving && !a_q.isCrouching && !a_q.strafeMode && !a_q.brakingFromSprint &&
-				    !a_q.sprintHeld && speed < Movement::kJogSpeedMps + 0.15f)
+				    !a_q.sprintHeld && speed < jogCeil)
 					ctx.stopStyle = a_q.stopFacing.style;
 				ctx.lightJogStop = a_q.crispStops && !a_q.springStops && !ctx.activelyMoving && !a_q.walkMode &&
+					ctx.stopStyle == StopStyle::kForward &&
 					!a_q.isCrouching && !a_q.strafeMode && !a_q.inReversal && !a_q.sprintHeld &&
-					!a_q.brakingFromSprint && speed >= 2.40f && speed < Movement::kJogSpeedMps + 0.15f &&
+					!a_q.brakingFromSprint && speed >= lightJogMin && speed < jogCeil &&
 					a_q.predictedStopDistM >= 0.0f && a_q.predictedStopDistM <= 0.80f &&
 					a_q.predictedStopTimeSec > 0.0f;
 				ctx.desiredGait = !ctx.activelyMoving ? 0u : (ctx.wantsWalk ? 1u : (ctx.wantsSprint ? 3u : 2u));
@@ -586,8 +590,11 @@ namespace OSF::Locomotion::Matching
 			const bool cruisingForward = a_ctx.cruisingForward;
 
 			const float normSpd = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
-			// Leave room for a sprint that has already slowed during release debounce.
-			const float sprintStopMin = a_q.brakingFromSprint ? 4.20f : Movement::kJogSpeedMps + 0.15f;
+			// Leave room for a sprint that has already slowed during release debounce,
+			// while keeping ordinary jogs (and brief jog speed spikes) out of Sprint_Stop.
+			const float sprintStopMin = a_q.brakingFromSprint
+				? (a_q.profileJogSpeedMps < 4.5f ? (a_q.profileJogSpeedMps - 0.15f) : 4.20f)
+				: std::max(4.50f, a_q.profileJogSpeedMps + 0.15f);
 			if (a_ctx.stopStyle != StopStyle::kForward && !a_clip.isStop && !a_clip.isMicroStep)
 				return false;
 
@@ -610,11 +617,12 @@ namespace OSF::Locomotion::Matching
 				if (a_clip.transFromGait == 1) {
 					return normSpd >= 0.70f && normSpd < 2.60f;
 				}
+				const float sprintTransSplit = std::min(5.35f, 0.5f * (a_q.profileJogSpeedMps + a_q.profileSprintSpeedMps));
 				if (a_clip.transFromGait == 2) {
-					return normSpd >= 2.60f && normSpd < 5.35f;
+					return normSpd >= 2.60f && normSpd < sprintTransSplit;
 				}
 				if (a_clip.transFromGait == 3) {
-					return normSpd >= 5.35f;
+					return normSpd >= sprintTransSplit;
 				}
 				return false;
 			}
@@ -768,9 +776,12 @@ namespace OSF::Locomotion::Matching
 					if (a_q.walkSupport >= 0 && a_clip.walkSupport >= 0 && a_clip.walkSupport != a_q.walkSupport)
 						return false;
 					if (!a_q.isCrouching) {
-						const float runStopMin = a_q.crispStops ? 2.70f : 2.30f;
-						// With little braking distance left, even a fast start can fit a walk stop.
-						const bool crispShortStop = a_q.crispStops && a_q.predictedStopDistM >= 0.0f && a_q.predictedStopDistM < 0.25f;
+						const float runStopMin = (a_ctx.stopStyle != StopStyle::kForward)
+							? 1.40f
+							: (a_q.crispStops ? 2.25f : 2.15f);
+						// With little braking distance left on a straight stop, even a fast start can fit a walk stop.
+						const bool crispShortStop = a_q.crispStops && a_ctx.stopStyle == StopStyle::kForward &&
+							a_q.predictedStopDistM >= 0.0f && a_q.predictedStopDistM < 0.15f;
 						// In the first 20 degrees of a reversal the approach foot is
 						// still in stride. Let both gaits compete again after the plant.
 						const bool overlapSpeed = a_q.springStops && !a_q.walkMode && !a_q.brakingFromSprint &&
@@ -778,7 +789,7 @@ namespace OSF::Locomotion::Matching
 						const bool runningApproach = overlapSpeed && a_q.stopFacing.fromTurn &&
 							std::abs(a_q.stopFacing.turnCw) >= 160.0f * Math::kDegToRad;
 						const bool overlap = overlapSpeed && !runningApproach;
-						const bool wantRunStop = runningApproach || (normSpd >= runStopMin && !crispShortStop && !a_ctx.lightJogStop);
+						const bool wantRunStop = runningApproach || (!a_q.walkMode && normSpd >= runStopMin && !crispShortStop && !a_ctx.lightJogStop);
 						if (a_clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 							return false;
 						}
@@ -1338,8 +1349,10 @@ namespace OSF::Locomotion::Matching
 			// Holstered 0.6m micro-steps fire ONLY when the capsule genuinely still has >= 0.20 m
 			// of remaining stopping coast (never on quick Responsive taps that stop within 2-9 cm,
 			// which fall back cleanly to normal Walk_Stop / Idle instead of stepping 0.6m in place).
+			// Brief standstill taps qualify only early in a Start clip (< 0.37 s),
+			// never after a sustained walk/run stride has already developed inside Walk_Start_F.
 			const bool tapQualifiesFromIdle = currentIsIdle && (normSpd >= 0.40f) && (tapVLen >= 0.10f);
-			const bool tapQualifiesFromStart = currentIsStart && (normSpd >= 0.25f) && (tapVLen >= 0.06f);
+			const bool tapQualifiesFromStart = currentIsStart && (curFrameU < 22u) && (normSpd >= 0.25f) && (tapVLen >= 0.06f);
 			const bool useMicroStepTap = a_db.hasMicroStepClips && !qCtx.activelyMoving && !a_query.isCrouching &&
 			                             (tapQualifiesFromIdle || tapQualifiesFromStart) &&
 			                             (normSpd <= 2.35f) && (futureStopDist >= 0.20f);
@@ -1447,6 +1460,8 @@ namespace OSF::Locomotion::Matching
 						if (apex > lead) startInclusive = std::max(startInclusive, std::min(apex - lead, endExclusive - 1u));
 					}
 					if (clip.isStop && !clip.isMicroStep && a_query.desiredSpeedXY < 0.15f && a_query.predictedStopDistM >= 0.0f) {
+						const std::uint32_t origStart = startInclusive;
+						const std::uint32_t origEnd = endExclusive;
 						StopDistanceMatcher::AdjustStopEntryWindowForDistance(
 							a_db, clip, a_query.predictedStopDistM, StopSettleFrame(clip), startInclusive, endExclusive);
 						// Stay within one or two frames of a playable stride. A late
@@ -1468,12 +1483,15 @@ namespace OSF::Locomotion::Matching
 							const float frames = brakeFrames * (qCtx.lightJogStop ? 1.15f : 1.32f);
 							if (frames < clip.stopZeroSpeedFrame) {
 								const auto first = clip.stopZeroSpeedFrame - static_cast<std::uint32_t>(frames);
-								startInclusive = std::clamp(first, startInclusive, endExclusive - 1u);
-								// Keep enough frames for the swing to land with the capsule
-								// even at the minimum natural playback rate.
-								if (qCtx.lightJogStop) {
+								if (qCtx.lightJogStop && origEnd > origStart) {
+									// Keep enough frames for the swing to land with the capsule
+									// even when a crisp jog stop travels less distance than Walk_Stop's
+									// authored prefix at mocap jog speed.
 									const auto last = clip.stopZeroSpeedFrame - static_cast<std::uint32_t>(brakeFrames * 0.88f);
-									endExclusive = std::clamp(last + 1u, startInclusive + 1u, endExclusive);
+									startInclusive = std::clamp(first, origStart, origEnd - 1u);
+									endExclusive = std::clamp(last + 1u, startInclusive + 1u, origEnd);
+								} else {
+									startInclusive = std::clamp(first, startInclusive, endExclusive - 1u);
 								}
 							}
 						}
@@ -1506,9 +1524,9 @@ namespace OSF::Locomotion::Matching
 						endExclusive = 1u;
 					}
 					if (clip.RefacingStop() && a_db.frameRemainingYawCcw.size() == a_db.frames.size()) {
-						// Distance matching can push a short walk brake past the
-						// authored entry window and skip the pivot's weight shift.
-						if (a_query.stopFacing.fromTurn && clip.gait == ClipGait::kWalk && clip.hasBakedEntryWindow) {
+						// Distance matching can push a short brake past the authored
+						// entry window and skip the pivot's weight shift.
+						if ((a_query.stopFacing.fromTurn || a_query.crispStops) && clip.hasBakedEntryWindow) {
 							endExclusive = std::min(endExclusive, clip.entryEndFrame);
 						}
 						// A short brake can otherwise enter after the turn has already
@@ -1958,11 +1976,12 @@ namespace OSF::Locomotion::Matching
 				if (a_clip.transFromGait == 1) {
 					return a_q.actualSpeedXY >= 0.70f && a_q.actualSpeedXY < 2.60f;
 				}
+				const float sprintTransSplit = std::min(5.35f, 0.5f * (a_q.profileJogSpeedMps + a_q.profileSprintSpeedMps));
 				if (a_clip.transFromGait == 2) {
-					return a_q.actualSpeedXY >= 2.60f && a_q.actualSpeedXY < 5.35f;
+					return a_q.actualSpeedXY >= 2.60f && a_q.actualSpeedXY < sprintTransSplit;
 				}
 				if (a_clip.transFromGait == 3) {
-					return a_q.actualSpeedXY >= 5.35f;
+					return a_q.actualSpeedXY >= sprintTransSplit;
 				}
 				return false;
 			}

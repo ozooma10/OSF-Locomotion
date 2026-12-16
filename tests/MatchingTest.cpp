@@ -268,12 +268,12 @@ namespace
 			Check(allFinite, "Sampled TRS values are all finite");
 		}
 
-		// Use the actual forward loops. A faster capsule must not outrun the
-		// combined playback and stride limits at normal SpeedMult.
+		// Verify default mocap speeds play at ~1.00x cadence & ~1.00x stride,
+		// and faster/slower speed overrides (e.g. vanilla/Amp) still stay within IK stride limits.
 		{
 			const OSF::Locomotion::Movement::SmoothMover::Config mover{};
 			const FootLockController::Config ik{};
-			const auto verify = [&](const char* name, float speed) {
+			const auto verify = [&](const char* name, float mocapSpeed, float vanillaSpeed) {
 				const auto clip = std::find_if(db.clips.begin(), db.clips.end(),
 					[&](const auto& c) { return c.name == name; });
 				Check(clip != db.clips.end(), "Missing forward travel loop");
@@ -282,35 +282,41 @@ namespace
 				QueryFeatures q{};
 				q.isMoving = true;
 				const auto limits = MotionMatcher::GetGroundedLimits(*clip, q, false);
-				const float rate = MotionMatcher::ComputeGroundedPlayRate(speed, root, 1.0f,
+				const float rate = MotionMatcher::ComputeGroundedPlayRate(mocapSpeed, root, 1.0f,
 					false, false, true, true, 1.0f, false, false, false, false, limits);
-				const float stride = speed / (rate * root);
-				std::printf("  %s at %.2f m/s: cadence %.3fx stride %.3fx\n", name, speed, rate, stride);
+				const float stride = mocapSpeed / (rate * root);
+				std::printf("  %s at %.2f m/s: cadence %.3fx stride %.3fx\n", name, mocapSpeed, rate, stride);
 				Check(stride >= ik.minStrideScale && stride <= limits.maxStrideScale,
 					"Full travel speed is achievable within the IK stride limits");
+				Check(std::abs(rate - 1.0f) < 0.02f && std::abs(stride - 1.0f) < 0.02f,
+					"Default mocap travel speed matches authored clip cadence and stride (~1.00x)");
+				// Verify slower walk / boosted jog-sprint speeds still split cleanly under GetGroundedLimits.
+				const float altRate = MotionMatcher::ComputeGroundedPlayRate(vanillaSpeed, root, 1.0f,
+					false, false, true, true, 1.0f, false, false, false, false, limits);
+				const float altStride = vanillaSpeed / (altRate * root);
 				if (clip->gait == ClipGait::kWalk) {
-					Check(rate > 0.72f && rate < 0.74f && stride < 1.0f, "Walking retains a short stride");
+					Check(altRate > 0.72f && altRate < 0.74f && altStride < 1.0f,
+						"Reduced walking speed retains a short stride");
 					return;
 				}
-				// These forward loops each contain eight steps.
-				const float spm = 480.0f * rate / clip->DurationSec();
+				const float spm = 480.0f * altRate / clip->DurationSec();
 				const float target = clip->gait == ClipGait::kSprint ? 241.0f : 186.0f;
-				Check(std::abs(spm / target - 1.0f) < 0.025f && stride > 1.10f,
-					"Jog and sprint use longer steps near vanilla cadence");
+				Check(std::abs(spm / target - 1.0f) < 0.025f && altStride > 1.10f && altStride <= limits.maxStrideScale,
+					"Boosted jog and sprint split excess speed between cadence and stride");
 				Check(MotionMatcher::GetGroundedLimits(*clip, q, true).maxStrideScale == ik.maxStrideScale,
 					"Combat retains its own stride limits");
 				q.turnAngleRad = 1.57f;
 				const auto cut = MotionMatcher::GetGroundedLimits(*clip, q, false);
-				Check(cut.maxRate >= speed / root && cut.maxStrideScale == ik.maxStrideScale,
+				Check(cut.maxRate >= vanillaSpeed / root && cut.maxStrideScale == ik.maxStrideScale,
 					"A sharp cut restores the normal playback and stride limits");
 				q.turnAngleRad = 0;
 				q.slopeState = 1;
 				Check(MotionMatcher::GetGroundedLimits(*clip, q, false).maxStrideScale == ik.maxStrideScale,
 					"Slope transitions keep their original reach");
 			};
-			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps);
-			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps);
-			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps);
+			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f);
+			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps, 5.00f);
+			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps, 7.75f);
 		}
 
 		// 1. Standing idle query -> must select Idle clip.
@@ -3151,7 +3157,7 @@ namespace
 				const auto idx = static_cast<int>(turn - db.clips.begin());
 				QueryFeatures q{};
 				q.springStops = q.isMoving = true;
-				q.actualSpeedXY = q.desiredSpeedXY = q.smoothedSpeedXY = 4.7f;
+				q.actualSpeedXY = q.desiredSpeedXY = q.smoothedSpeedXY = OSF::Locomotion::Movement::kJogSpeedMps;
 				Check(!MotionMatcher::Search(db, q, idx, 44).switched &&
 					MotionMatcher::Search(db, q, idx, 47).switched,
 					"Jog cut leaves the airborne handoff on the next plant");
@@ -4519,6 +4525,12 @@ namespace
 			Check(db.clips[stopRes.clipIndex].isStop && !db.clips[stopRes.clipIndex].isMicroStep &&
 			      Contains(db.clips[stopRes.clipIndex].name, "Walk_Stop"),
 				"Sustained Walk_Loop_F release still selects Walk_Stop_F (never hijacked by micro-step)");
+
+			// Late Walk_Start_F (e.g. >1 s of walking before loop handoff) must also select Walk_Stop_F, not 0.6m micro-step.
+			const auto lateStartStop = MotionMatcher::Search(db, q, walkStartClip, 60, true);
+			Check(db.clips[lateStartStop.clipIndex].isStop && !db.clips[lateStartStop.clipIndex].isMicroStep &&
+			      Contains(db.clips[lateStartStop.clipIndex].name, "Walk_Stop"),
+				"Late Walk_Start_F release selects Walk_Stop_F rather than a 0.6m micro-step");
 		}
 
 		// 3. Real SmoothMover 117ms holstered W-tap from Idle (Responsive preset): capsule stops within
@@ -5198,9 +5210,10 @@ namespace
 		float interruptedSlip = 0.0f, interruptedStance = 0.0f;
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
-			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0) {
+			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
+			SpeedProfile speedProfile = SpeedProfile::kMatched) {
 			const int failuresBefore = g_failures;
-			const auto feel = FeelProfile::MakePreset(preset);
+			const auto feel = FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
 			SmoothMover sm;
 			TrajectoryPredictor tp;
@@ -5786,6 +5799,13 @@ namespace
 		runFullStop("Resp Walk",     FeelPreset::kResponsive, true,  45);
 		runFullStop("Snappy Jog",    FeelPreset::kSnappy,     false, 45);
 		runFullStop("Weighted Jog",  FeelPreset::kSmooth,     false, 55);
+		// Verify Vanilla and Fast Sprint speed profiles stay equally planted and smooth.
+		runFullStop("Vanilla RespJ", FeelPreset::kResponsive, false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("Vanilla RespW", FeelPreset::kResponsive, true,  45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("Vanilla SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("Vanilla WgtJ",  FeelPreset::kSmooth,     false, 55, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("FastSpr RespJ", FeelPreset::kResponsive, false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
+		runFullStop("FastSpr SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (int phase = 0; phase < 28; ++phase) {
 				runFullStop("Walk phase", FeelPreset::kResponsive, true, hz + phase * hz / 20, false, hz);

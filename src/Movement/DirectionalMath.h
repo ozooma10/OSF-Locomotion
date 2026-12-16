@@ -22,11 +22,17 @@ namespace OSF::Locomotion::Movement
 	using Math::WrapPi;
 	using Math::Wrap2Pi;
 
-	// Full-input, unmodified holstered travel. Presets share these endpoints,
-	// while acceleration, steering and braking remain independently tunable.
-	inline constexpr float kWalkSpeedMps = 1.09f;
-	inline constexpr float kJogSpeedMps = 5.00f;
-	inline constexpr float kSprintSpeedMps = 7.75f;
+	// Full-input, unmodified holstered travel matching UE 5.8 GASP mocap authored speeds
+	// (M_Relaxed_Walk_Loop_F 1.69, Run_Loop_F 3.83, Sprint_Loop_F 5.98 m/s).
+	// Presets share these endpoints, while acceleration, steering and braking remain independently tunable.
+	inline constexpr float kWalkSpeedMps = 1.69f;
+	inline constexpr float kJogSpeedMps = 3.83f;
+	inline constexpr float kSprintSpeedMps = 5.98f;
+
+	// Vanilla Starfield third-person travel speeds (used by Vanilla and Fast Sprint speed profiles).
+	inline constexpr float kVanillaWalkSpeedMps = 1.09f;
+	inline constexpr float kVanillaJogSpeedMps = 5.00f;
+	inline constexpr float kVanillaSprintSpeedMps = 7.75f;
 
 	[[nodiscard]] inline float FastHypot2D(float a_x, float a_y) noexcept
 	{

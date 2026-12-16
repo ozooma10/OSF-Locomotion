@@ -67,10 +67,10 @@ namespace
 	{
 		Player p(hz);
 		for (int n = 0; n < hz; ++n) p.Tick(1);
-		Require(p.mover.Speed() > 4, "Never reached a jog");
+		Require(p.mover.Speed() > 0.90f * cfg.jogSpeedMps, "Never reached a jog");
 		for (int n = 0; n < hz / 2; ++n) Require(p.Tick(1, false, 0, true).speed == 0, "Locked movement leaked");
 		for (int n = 0; n < hz; ++n) p.Tick(1);
-		Require(p.mover.VelY() > 4, "Stuck after unlocking");
+		Require(p.mover.VelY() > 0.90f * cfg.jogSpeedMps, "Stuck after unlocking");
 	}
 
 	void Jump(int hz, const Matching::MotionDatabase& db)
@@ -147,7 +147,7 @@ namespace
 				target = s.targetSpeed;
 			}
 			for (int i = 0; i < hz / 2; ++i) move(float(sign));
-			Require(sign * p.mover.VelY() > 4, "Full stick did not reach jog");
+			Require(sign * p.mover.VelY() > 0.90f * cfg.jogSpeedMps, "Full stick did not reach jog");
 			for (int i = hz; i >= 0; --i) {
 				const auto s = move(float(sign * i) / hz);
 				Require(s.targetSpeed <= target + .001f, "Stick ramp-down accelerated");

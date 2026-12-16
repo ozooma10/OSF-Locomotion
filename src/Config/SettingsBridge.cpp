@@ -29,6 +29,19 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			auto& rt = RuntimeConfig::GetSingleton();
 			const bool all = a_key.empty();
 
+			if (all || a_key == "locomotion.speedProfile") {
+				std::string opt;
+				if (g_client.GetEnum(kModId, "locomotion.speedProfile", opt) == Status::Ok) {
+					if (opt == "vanilla") {
+						rt.SetSpeedProfile(SpeedProfile::kVanilla);
+					} else if (opt == "fastSprint" || opt == "fastsprint" || opt == "fast_sprint") {
+						rt.SetSpeedProfile(SpeedProfile::kFastSprint);
+					} else if (opt == "matched" || opt == "mocap") {
+						rt.SetSpeedProfile(SpeedProfile::kMatched);
+					}
+				}
+			}
+
 			if (all || a_key == "locomotion.feelPreset") {
 				std::string opt;
 				if (g_client.GetEnum(kModId, "locomotion.feelPreset", opt) == Status::Ok) {

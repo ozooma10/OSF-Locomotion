@@ -61,6 +61,11 @@ namespace OSF::Locomotion::Matching
 		// Snappy keeps upright jog stops. Responsive can use full running plants.
 		bool  springStops = false;
 		bool  crispStops = false;
+		// Active speed-profile endpoints (Matched / Fast Sprint / Vanilla) so matcher
+		// stop and gait-transition thresholds adapt cleanly at runtime.
+		float profileWalkSpeedMps = Movement::kWalkSpeedMps;
+		float profileJogSpeedMps = Movement::kJogSpeedMps;
+		float profileSprintSpeedMps = Movement::kSprintSpeedMps;
 		// Closed-form predicted remaining stopping distance (m) & time (s) while decelerating to rest
 		// (< 0 when actively moving or not populated).
 		float predictedStopDistM = -1.0f;
@@ -91,10 +96,10 @@ namespace OSF::Locomotion::Matching
 			float crouchWalkSpeedMps = 1.35f;
 			float jogSpeedMps = Movement::kJogSpeedMps;
 			float sprintSpeedMps = Movement::kSprintSpeedMps;
-			float walkClipSpeedMps = 1.65f;
-			float crouchClipSpeedMps = 1.65f;
-			float jogClipSpeedMps = 3.75f;
-			float sprintClipSpeedMps = 5.85f;
+			float walkClipSpeedMps = 1.69f;
+			float crouchClipSpeedMps = 1.69f;
+			float jogClipSpeedMps = 3.83f;
+			float sprintClipSpeedMps = 5.98f;
 			float velWindowSec = 0.055f;  // crisp low-lag rolling velocity window on smooth capsule motion
 
 			// Physics parameters synced 1:1 to SmoothMover::Config (defaults match SmoothMover::Config).
@@ -806,9 +811,14 @@ namespace OSF::Locomotion::Matching
 				a_ioQuery.turnDirHint = a_ioQuery.capsuleTurnDir;
 			a_ioQuery.crispStops = a_cfg.crispStops;
 			a_ioQuery.springStops = a_cfg.brakeSmoothingSec > 0.0f && !a_isCrouching;
+			a_ioQuery.profileWalkSpeedMps = a_cfg.walkSpeedMps;
+			a_ioQuery.profileJogSpeedMps = a_cfg.jogSpeedMps;
+			a_ioQuery.profileSprintSpeedMps = a_cfg.sprintSpeedMps;
 			if (a_ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
-					Movement::BrakeSpring::Begin(_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), a_cfg.brakeSmoothingSec);
+					Movement::BrakeSpring::Begin(
+						_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), a_cfg.brakeSmoothingSec,
+						a_cfg.jogSpeedMps, a_cfg.sprintSpeedMps);
 				a_ioQuery.predictedStopDistM = brake.DistanceLeft();
 				a_ioQuery.predictedStopTimeSec = brake.TimeLeft();
 			} else if (!isMoving && targetClipSpeed < 0.15f) {
@@ -1206,6 +1216,9 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.turnDirHint = (turnRef >= 0.0f) ? 1 : -1;
 			a_ioQuery.crispStops = a_cfg.crispStops;
 			a_ioQuery.springStops = false;
+			a_ioQuery.profileWalkSpeedMps = a_cfg.walkSpeedMps;
+			a_ioQuery.profileJogSpeedMps = a_cfg.jogSpeedMps;
+			a_ioQuery.profileSprintSpeedMps = a_cfg.sprintSpeedMps;
 			if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = _speedXY,

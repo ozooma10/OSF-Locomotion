@@ -13,6 +13,7 @@
 // (including Responsive vs. Smooth presets, partial starts, crouch stops, and Amp SpeedMult).
 
 #include "Matching/MotionDatabase.h"
+#include "Movement/DirectionalMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -308,7 +309,8 @@ namespace OSF::Locomotion::Matching
 			const bool highSpeedStop = (a_clip.gait == ClipGait::kRunStop || a_clip.gait == ClipGait::kSprint);
 			// A walk stop also handles short jog brakes. Only the latter
 			// needs the higher rate to catch up to a fast-moving capsule.
-			const bool slowWalk = !a_combatMode && a_clip.gait == ClipGait::kWalk && a_actualSpeedMps <= 1.2f * scale;
+			const bool slowWalk = !a_combatMode && a_clip.gait == ClipGait::kWalk &&
+				a_actualSpeedMps <= (Movement::kWalkSpeedMps + 0.15f) * scale;
 			const float baseMaxRate = highSpeedStop
 				? (a_crispStops ? 1.18f : 1.15f)
 				: (a_crispStops && !slowWalk ? 1.32f : 1.20f);

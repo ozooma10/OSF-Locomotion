@@ -7,6 +7,18 @@
   "groups": {
     "Movement": [
       {
+        "key": "locomotion.speedProfile",
+        "type": "enum",
+        "label": "Movement speed",
+        "hint": "Matched uses the animations' natural speeds. Fast Sprint keeps matched walking and jogging with vanilla sprint speed. Vanilla restores Starfield's travel speeds.",
+        "default": "matched",
+        "options": {
+          "matched": "Matched",
+          "fastSprint": "Fast Sprint",
+          "vanilla": "Vanilla"
+        }
+      },
+      {
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Feel",

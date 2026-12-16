@@ -60,7 +60,7 @@ def sprint_circle(part, scale):
               / a['world_step_dt'] for a,b in zip(curve, curve[1:])
               if a['world_steps'] == 1 and a['world_step_dt'] > 0 and
               0 < a['ctrl_qpc'] < b['ctrl_qpc'] and b['frame'] == a['frame'] + 1]
-    target = 7.75 * scale  # pinned workbench sprint setting, metres per second
+    target = 5.98 * scale  # pinned workbench sprint setting, metres per second
     if len(actual) < 100 or max(straight) < .95 * target:
         return ['blocked', f'Incomplete physics data or sprint approach (peak {max(straight):.2f} m/s)']
     over = sum(v > target * 1.02 for v in actual)

@@ -30,15 +30,24 @@ namespace OSF::Locomotion::Config
 		kSnappy = 2,     // Snappy
 	};
 
+	enum class SpeedProfile : std::uint8_t
+	{
+		kMatched = 0,    // 1.69 / 3.83 / 5.98 m/s (UE 5.8 GASP mocap authored, default)
+		kFastSprint = 1, // 1.69 / 3.83 / 7.75 m/s (matched walk & jog, vanilla sprint)
+		kVanilla = 2,    // 1.09 / 5.00 / 7.75 m/s (vanilla Starfield travel speeds)
+	};
+
 	struct FeelProfile
 	{
 		FeelPreset                                      preset = FeelPreset::kResponsive;
+		SpeedProfile                                    speedProfile = SpeedProfile::kMatched;
 		bool                                            enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                                            enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
 		bool                                            enableContextualGaze = true;
 		float                                           walkSpeedMps = Movement::kWalkSpeedMps;
+		std::optional<float>                            walkSpeedOverrideMps{};  // unset = auto-driven by speedProfile
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		float                                           stopDebounceSec = 0.045f;
 		Movement::SmoothMover::Config                   mover{};
@@ -81,11 +90,11 @@ namespace OSF::Locomotion::Config
 			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
 			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
 			cfg.matchPushOffYaw = jog;
-			// Walking speed is below the threshold for driving capsule yaw
-			// from the clip. If the foot plants after a large authored turn,
-			// share that rotation with the capsule to avoid turning twice.
-			if (preset == FeelPreset::kResponsive && clip.isTurn && clip.isTurn180 &&
-			    clip.gait == Matching::ClipGait::kWalk && clip.fps > 0.0f) {
+			// Walking reversals steer the capsule without locking yaw to the clip.
+			// If the foot plants after a large authored turn, share that rotation
+			// with the capsule to avoid turning twice.
+			if (preset == FeelPreset::kResponsive &&
+			    clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk && clip.fps > 0.0f) {
 				const float plant = Matching::TurnPhaseMatcher::ApexFrame(db, clip) / clip.fps;
 				if (std::abs(Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, plant)) < 135.0f * Math::kDegToRad)
 					cfg.maxYawScale = 0.36f;
@@ -165,6 +174,62 @@ namespace OSF::Locomotion::Config
 			trajectory.resolveReversalSide = mover.resolveReversalSide;
 		}
 
+		[[nodiscard]] static const char* SpeedProfileName(SpeedProfile a_speed) noexcept
+		{
+			switch (a_speed) {
+			case SpeedProfile::kFastSprint:
+				return "Fast Sprint";
+			case SpeedProfile::kVanilla:
+				return "Vanilla";
+			case SpeedProfile::kMatched:
+			default:
+				return "Matched";
+			}
+		}
+
+		[[nodiscard]] static constexpr float SpeedProfileWalkMps(SpeedProfile a_speed) noexcept
+		{
+			return (a_speed == SpeedProfile::kVanilla) ? Movement::kVanillaWalkSpeedMps : Movement::kWalkSpeedMps;
+		}
+
+		[[nodiscard]] static constexpr float SpeedProfileJogMps(SpeedProfile a_speed) noexcept
+		{
+			return (a_speed == SpeedProfile::kVanilla) ? Movement::kVanillaJogSpeedMps : Movement::kJogSpeedMps;
+		}
+
+		[[nodiscard]] static constexpr float SpeedProfileSprintMps(SpeedProfile a_speed) noexcept
+		{
+			return (a_speed == SpeedProfile::kMatched) ? Movement::kSprintSpeedMps : Movement::kVanillaSprintSpeedMps;
+		}
+
+		void ApplySpeedProfile() noexcept
+		{
+			walkSpeedMps = walkSpeedOverrideMps
+				? std::clamp(*walkSpeedOverrideMps, 1.00f, 2.60f)
+				: SpeedProfileWalkMps(speedProfile);
+			mover.walkSpeedMps = walkSpeedMps;
+			mover.jogSpeedMps = SpeedProfileJogMps(speedProfile);
+			mover.sprintSpeedMps = SpeedProfileSprintMps(speedProfile);
+			if (preset == FeelPreset::kSnappy) {
+				// Scale Snappy's linear stop decel with the active jog endpoint so both
+				// Matched (3.83 m/s) and Vanilla (5.00 m/s) finish their ~0.21 s blend cleanly.
+				const float decel = (speedProfile == SpeedProfile::kVanilla) ? 14.5f : 10.4f;
+				mover.stopLinearDecelMps2 = decel;
+				mover.stopMinDecelMps2 = decel;
+			} else if (preset == FeelPreset::kResponsive && mover.straightLaunch) {
+				// Match UE 5.8.4 GASP start-from-rest acceleration curves (walk t50/t90 ~267/408 ms,
+				// jog t50/t90 ~336/523 ms) at Matched/FastSprint speeds while preserving Vanilla timing.
+				if (speedProfile == SpeedProfile::kVanilla) {
+					mover.straightLaunch->walkAccel = 4.5f;
+					mover.straightLaunch->jogAccel = 11.6f;
+				} else {
+					mover.straightLaunch->walkAccel = 5.6f;
+					mover.straightLaunch->jogAccel = 8.6f;
+				}
+			}
+			SyncTrajectoryFromMover();
+		}
+
 		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
 		{
 			switch (a_preset) {
@@ -178,10 +243,13 @@ namespace OSF::Locomotion::Config
 			}
 		}
 
-		[[nodiscard]] static FeelProfile MakePreset(FeelPreset a_preset) noexcept
+		[[nodiscard]] static FeelProfile MakePreset(
+			FeelPreset   a_preset,
+			SpeedProfile a_speed = SpeedProfile::kMatched) noexcept
 		{
 			FeelProfile p{};
 			p.preset = a_preset;
+			p.speedProfile = a_speed;
 			constexpr Movement::SmoothMover::Steering weightedSteering{
 				.lateralFrictionRate = 5.8f,
 				.maxLateralDecelMps2 = 12.0f,
@@ -203,8 +271,8 @@ namespace OSF::Locomotion::Config
 				p.mover.sprintMaxLateralDecelMps2 = 21.0f;
 				p.mover.reversalBrakeDecelMps2 = 26.0f;
 				p.mover.stopDragRate = 4.6f;
-				p.mover.stopLinearDecelMps2 = 14.5f;
-				p.mover.stopMinDecelMps2 = 14.5f;
+				p.mover.stopLinearDecelMps2 = 10.4f;
+				p.mover.stopMinDecelMps2 = 10.4f;
 				p.mover.brakeTurnRateRadS = 5.0f;
 				p.mover.exitTurnRateRadS = 10.5f;
 				p.mover.startTurnRateRadS = 10.5f;
@@ -234,7 +302,7 @@ namespace OSF::Locomotion::Config
 				p.blendScale = 0.72f;
 				p.turn180SpeedScale = 1.25f;
 				p.trajectory.startTapDebounceSec = 0.0f;
-				p.SyncTrajectoryFromMover();
+				p.ApplySpeedProfile();
 				return p;
 			}
 			if (a_preset == FeelPreset::kResponsive) {
@@ -257,7 +325,7 @@ namespace OSF::Locomotion::Config
 				p.blendScale = 1.00f;
 				p.turn180SpeedScale = 1.00f;
 				p.trajectory.startTapDebounceSec = 0.010f;
-				p.SyncTrajectoryFromMover();
+				p.ApplySpeedProfile();
 				return p;
 			}
 
@@ -300,7 +368,7 @@ namespace OSF::Locomotion::Config
 			p.blendScale = 1.30f;
 			p.turn180SpeedScale = 1.00f;
 			p.trajectory.startTapDebounceSec = 0.040f;    // 40 ms accidental micro-tap filter from standstill Idle
-			p.SyncTrajectoryFromMover();
+			p.ApplySpeedProfile();
 			return p;
 		}
 	};
@@ -407,12 +475,13 @@ namespace OSF::Locomotion::Config
 	{
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
 		FeelPreset preset = FeelPreset::kResponsive;
+		SpeedProfile speedProfile = SpeedProfile::kMatched;
 		bool enableDirectional = true;
 		bool enableLoweredWeapon360 = true;
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
 		bool enableContextualGaze = true;
-		float walkSpeedMps = Movement::kWalkSpeedMps;
+		std::optional<float> walkSpeedOverrideMps{};
 		float armCarriageDeg = 0.0f;
 		std::int32_t locoToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
 		std::int32_t recordVk = FeelProfile::kDefaultRecordToggleVk;
@@ -455,6 +524,15 @@ namespace OSF::Locomotion::Config
 					} else if (lv == "weighted" || lv == "smooth" || lv == "ue5" || lv == "0") {
 						preset = FeelPreset::kSmooth;
 					}
+				} else if (a_k == "speedprofile" || a_k == "movementspeed") {
+					const std::string lv = detail::ToLower(a_v);
+					if (lv == "vanilla" || lv == "2") {
+						speedProfile = SpeedProfile::kVanilla;
+					} else if (lv == "fastsprint" || lv == "fast sprint" || lv == "fast_sprint" || lv == "1") {
+						speedProfile = SpeedProfile::kFastSprint;
+					} else if (lv == "matched" || lv == "mocap" || lv == "gasp" || lv == "0") {
+						speedProfile = SpeedProfile::kMatched;
+					}
 				} else if (a_k == "motionmatching") {
 					bool b = true;
 					if (detail::ParseBool(a_v, b)) {
@@ -481,9 +559,16 @@ namespace OSF::Locomotion::Config
 						enableContextualGaze = b;
 					}
 				} else if (a_k == "walkspeedmps") {
-					float f = Movement::kWalkSpeedMps;
-					if (detail::ParseFloat(a_v, f)) {
-						walkSpeedMps = std::clamp(f, 1.00f, 2.60f);
+					const std::string lv = detail::ToLower(a_v);
+					float f = 0.0f;
+					if (lv == "auto" || lv == "default") {
+						walkSpeedOverrideMps.reset();
+					} else if (detail::ParseFloat(a_v, f)) {
+						if (f <= 0.0f) {
+							walkSpeedOverrideMps.reset();
+						} else {
+							walkSpeedOverrideMps = std::clamp(f, 1.00f, 2.60f);
+						}
 					}
 				} else if (a_k == "armcarriagedeg") {
 					float f = 0.0f;
@@ -514,13 +599,13 @@ namespace OSF::Locomotion::Config
 			}
 		});
 
-		FeelProfile prof = FeelProfile::MakePreset(preset);
+		FeelProfile prof = FeelProfile::MakePreset(preset, speedProfile);
 		prof.enableDirectional = enableDirectional;
 		prof.enableLoweredWeapon360 = enableLoweredWeapon360;
 		prof.enableMotionMatching = enableMotionMatching;
 		prof.enableCombatLocomotion = enableCombatLocomotion;
 		prof.enableContextualGaze = enableContextualGaze;
-		prof.walkSpeedMps = walkSpeedMps;
+		prof.walkSpeedOverrideMps = walkSpeedOverrideMps;
 		prof.armCarriageDeg = armCarriageDeg;
 		prof.locomotionToggleVk = locoToggleVk;
 		prof.recordToggleVk = recordVk;
@@ -530,6 +615,17 @@ namespace OSF::Locomotion::Config
 		TuningOverrides tuningOverrides{};
 		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
 			if (a_sec != "tuning") return;
+			if (a_k == "walkspeedmps") {
+				const std::string lv = detail::ToLower(a_v);
+				float wf = 0.0f;
+				if (lv == "auto" || lv == "default") {
+					prof.walkSpeedOverrideMps.reset();
+				} else if (detail::ParseFloat(a_v, wf)) {
+					if (wf <= 0.0f) prof.walkSpeedOverrideMps.reset();
+					else prof.walkSpeedOverrideMps = std::clamp(wf, 1.00f, 2.60f);
+				}
+				return;
+			}
 			float f = 0.0f;
 			if (!detail::ParseFloat(a_v, f)) return;
 
@@ -561,7 +657,7 @@ namespace OSF::Locomotion::Config
 			*a_outTuningOverrides = tuningOverrides;
 		}
 
-		prof.SyncTrajectoryFromMover();
+		prof.ApplySpeedProfile();
 		a_outProfile = prof;
 		return true;
 	}
@@ -682,6 +778,13 @@ namespace OSF::Locomotion::Config
 			ApplyPresetPreservingUserSettingsLocked(a_preset);
 		}
 
+		void SetSpeedProfile(SpeedProfile a_speed)
+		{
+			std::scoped_lock l{ _lock };
+			_profile.speedProfile = a_speed;
+			ApplyPresetPreservingUserSettingsLocked(_profile.preset);
+		}
+
 		void SetMotionMatchingEnabled(bool a_enabled)
 		{
 			std::scoped_lock l{ _lock };
@@ -729,15 +832,16 @@ namespace OSF::Locomotion::Config
 	private:
 		void ApplyPresetPreservingUserSettingsLocked(FeelPreset a_preset) noexcept
 		{
+			const SpeedProfile keepSpeedProfile = _profile.speedProfile;
 			const bool keepDirectional = _profile.enableDirectional;
 			const bool keepLoweredWeapon360 = _profile.enableLoweredWeapon360;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
 			const bool keepContextualGaze = _profile.enableContextualGaze;
-			const float keepWalkSpeed = _profile.walkSpeedMps;
+			const auto keepWalkOverride = _profile.walkSpeedOverrideMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
 
-			_profile = FeelProfile::MakePreset(a_preset);
+			_profile = FeelProfile::MakePreset(a_preset, keepSpeedProfile);
 			// Layer explicit INI [Tuning] overrides on top of the selected preset before restoring
 			// live OSF Settings toggles/sliders, so OSF Settings never silently discards INI tuning.
 			_iniTuningOverrides.ApplyTo(_profile);
@@ -746,9 +850,9 @@ namespace OSF::Locomotion::Config
 			_profile.enableMotionMatching = keepMM;
 			_profile.enableCombatLocomotion = keepCombat;
 			_profile.enableContextualGaze = keepContextualGaze;
-			_profile.walkSpeedMps = keepWalkSpeed;
+			_profile.walkSpeedOverrideMps = keepWalkOverride;
 			_profile.armCarriageDeg = keepArmCarriage;
-			_profile.SyncTrajectoryFromMover();
+			_profile.ApplySpeedProfile();
 			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
 			_profile.recordToggleVk = _baseRecordToggleVk;
 			_profile.markerVk = _baseMarkerVk;

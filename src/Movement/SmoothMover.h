@@ -545,7 +545,11 @@ namespace OSF::Locomotion::Movement
 							newSpeed = 0.0f;
 						}
 					} else if (a_cfg.brakeSmoothingSec > 0.0f && !a_crouchMode) {
-						if (_brake.tau == 0.0f) _brake = BrakeSpring::Begin(speedBefore, accelScale, a_cfg.brakeSmoothingSec);
+						if (_brake.tau == 0.0f) {
+							_brake = BrakeSpring::Begin(
+								speedBefore, accelScale, a_cfg.brakeSmoothingSec,
+								a_cfg.jogSpeedMps, a_cfg.sprintSpeedMps);
+						}
 						newSpeed = std::clamp(_brake.Advance(dt), 0.0f, speedBefore);
 						if (newSpeed <= 0.0f) _brake = {};
 					} else {
@@ -614,7 +618,7 @@ namespace OSF::Locomotion::Movement
 				const float errorLimit = _jogCurveActive ? 1.25f : 0.96f;
 				if (std::abs(desiredStep) > 0.001f) {
 					const float turnRate = desiredStep > 0.0f ? _prevYawVel : -_prevYawVel;
-					_jogCurveActive = std::abs(desiredStep) >= kPi / 6 && std::abs(desiredStep) <= kPi / 3 && turnRate > 0.25f;
+					_jogCurveActive = std::abs(desiredStep) >= kPi / 6 && std::abs(desiredStep) <= kPi / 3 && turnRate > 0.15f;
 				}
 				if (_jogCurveActive) {
 					const float error = std::abs(WrapPi(rawDesiredYaw - a_actorHeadingRad));
@@ -651,7 +655,7 @@ namespace OSF::Locomotion::Movement
 					? a_cfg.sprintSpeedMps
 					: (a_walkMode ? a_cfg.walkSpeedMps : a_cfg.jogSpeedMps))) * effScale;
 			const float targetSpeed = (a_targetSpeedOverrideMps >= 0.0f && std::isfinite(a_targetSpeedOverrideMps))
-				? std::clamp(a_targetSpeedOverrideMps, 0.0f, kSprintSpeedMps * 2.25f)
+				? std::clamp(a_targetSpeedOverrideMps, 0.0f, std::max(16.0f, a_cfg.sprintSpeedMps * 2.25f))
 				: (maxGaitSpeed * inputMag);
 
 			// Decompose current 2D velocity into along-desired (vFwd) and perpendicular (vLat) components.
@@ -822,9 +826,10 @@ namespace OSF::Locomotion::Movement
 				// A walking half-turn needs a braking step before the push-off.
 				// Use the walk acceleration scale for this change of direction.
 				const bool walkPivot = a_walkMode && !a_crouchMode && a_cfg.straightLaunch &&
-					velDot < revDotThresh && speedBefore < 1.25f * effScale;
-				const float brakeDecel = walkPivot ? a_cfg.straightLaunch->walkAccel * accelScale :
-					a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 6.0f;
+					velDot < revDotThresh && speedBefore < (a_cfg.walkSpeedMps + 0.16f) * effScale;
+				const float brakeDecel = walkPivot
+					? a_cfg.straightLaunch->walkAccel * std::max(1.0f, a_cfg.walkSpeedMps / 1.09f) * accelScale
+					: a_cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 6.0f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				const float accExp = usePreExp ? a_preExp->accExp : (1.0f - std::exp(-a_cfg.accelRate * dt));
@@ -961,9 +966,10 @@ namespace OSF::Locomotion::Movement
 				(a_rm.yawRateCw * aimErr > 1e-3f) ||
 				(!a_rm.postApex && std::abs(a_rm.yawRateCw) < 0.25f && aimErr * _turnSign >= -0.05f);
 			// A sprint turn can have a straight braking stride followed by a
-			// late whip. Keep matching its speed but steer through the plant.
+			// late whip, and walking reversals share rotation between the clip
+			// and capsule steering. Keep matching their speed without locking yaw.
 			const bool useRmYaw =
-				!steerSprint && rmTurnCoupled &&
+				!steerSprint && !a_walkMode && rmTurnCoupled &&
 				a_rm.hasYawRate &&
 				std::isfinite(a_rm.yawRateCw) &&
 				rmYawMatchesAim;

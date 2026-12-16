@@ -62,7 +62,7 @@ namespace OSF::Locomotion::Animation
 			    (clip.gait == Matching::ClipGait::kRunStart || Matching::MotionMatcher::IsSpringRunStop(clip, q)))
 				cfg.walkStop.resume = true;
 			cfg.walkStop.track = stride && q.walkMode && q.actualSpeedXY >= 0.35f &&
-				q.actualSpeedXY <= 1.80f * q.speedScale;
+				q.actualSpeedXY <= (q.profileWalkSpeedMps + 0.25f) * q.speedScale;
 			return;
 		}
 		if (Matching::MotionMatcher::IsSpringRunStop(clip, q) && clip.stopStyle == Matching::StopStyle::kForward) {
