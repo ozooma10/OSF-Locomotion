@@ -3744,20 +3744,23 @@ namespace
 		if (db.Empty()) return;
 
 		int runIdx = -1;
+		int sprintIdx = -1;
 		int idleIdx = -1;
 		for (std::size_t i = 0; i < db.clips.size(); ++i) {
 			if (db.clips[i].name == "M_Relaxed_Run_Loop_F") runIdx = static_cast<int>(i);
+			if (db.clips[i].name == "M_Relaxed_Sprint_Loop_F") sprintIdx = static_cast<int>(i);
 			if (db.clips[i].name == "M_Relaxed_Stand_Idle_Loop") idleIdx = static_cast<int>(i);
 		}
-		Check(runIdx >= 0 && idleIdx >= 0, "Found Run_Loop_F and Stand_Idle_Loop for snap regressions");
-		if (runIdx < 0 || idleIdx < 0) return;
+		Check(runIdx >= 0 && sprintIdx >= 0 && idleIdx >= 0, "Found Run_Loop_F, Sprint_Loop_F and Stand_Idle_Loop for snap regressions");
+		if (runIdx < 0 || sprintIdx < 0 || idleIdx < 0) return;
 
 		ClipLibrary lib;
 		std::vector<std::string> rels{
 			db.clips[static_cast<std::size_t>(idleIdx)].glbRelPath,
 			db.clips[static_cast<std::size_t>(runIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(sprintIdx)].glbRelPath,
 		};
-		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load Idle & Run_Loop_F GLBs for snap regressions");
+		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load Idle, Run_Loop_F & Sprint_Loop_F GLBs for snap regressions");
 		if (!lib.skeleton) return;
 
 		const auto names = lib.skeleton->joint_names();
@@ -4009,6 +4012,194 @@ namespace
 			std::printf("  TerrainIK mid-air swing curb hit: max1fStep=%.2fcm minReach=%.3f\n", maxStepCm, minReach);
 			Check(maxStepCm < 5.0f, "High curb ray hit under swinging foot glides smoothly (< 5 cm/f vs 10.2 cm/f)");
 			Check(minReach > 0.50f, "High curb ray hit under swinging foot never folds leg to 0.39 reach");
+		}
+
+		// 6. Sprint_Loop_F & Combat Strafe push-off knee hyperextension kink regression
+		//    (reproduces live capture 083349 f=461 Sprint 7.44 cm r_calf & f=1438/2052 Combat 7.7-9.7 cm kinks).
+		{
+			auto checkSprintLikeClip = [&](
+				const MotionDatabase& a_db,
+				const ClipLibrary&    a_lib,
+				int                   a_dbClipIdx,
+				std::size_t           a_animIdx,
+				const LegChainIndices& a_l,
+				const LegChainIndices& a_r,
+				float                 a_actualSpeed,
+				float                 a_playRate,
+				const Vec3&           a_strideDirLocal,
+				const char*           a_label) {
+				const auto& cl = a_db.clips[static_cast<std::size_t>(a_dbClipIdx)];
+				const float dur = std::max(0.1f, cl.DurationSec());
+				ozz::animation::SamplingJob::Context lCtx(a_lib.NumJoints());
+				std::vector<ozz::math::SoaTransform> lSoa(static_cast<std::size_t>(a_lib.skeleton->num_soa_joints()));
+				auto sampleLocal = [&](float a_ratio) {
+					ozz::animation::SamplingJob j;
+					j.animation = a_lib.animations[a_animIdx].get();
+					j.context = &lCtx;
+					j.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+					j.output = ozz::make_span(lSoa);
+					(void)j.Run();
+					std::vector<JointTrs> trs;
+					UnpackSoaToTrs(lSoa, a_lib.NumJoints(), trs);
+					std::vector<InertialPoseJoint> out(static_cast<std::size_t>(a_lib.NumJoints()));
+					for (int k = 0; k < a_lib.NumJoints(); ++k) {
+						for (int a = 0; a < 3; ++a) out[static_cast<std::size_t>(k)].pos[a] = trs[static_cast<std::size_t>(k)].pos[a];
+						for (int a = 0; a < 4; ++a) out[static_cast<std::size_t>(k)].rot[a] = trs[static_cast<std::size_t>(k)].rot[a];
+					}
+					return out;
+				};
+
+				FootLockController ctrl;
+				FootLockController::Config cfg{};
+				cfg.followToeRoll = true;
+				Vec3 prevCalfPw[2]{}, prev2CalfPw[2]{}, prevCalfIk[2]{}, prev2CalfIk[2]{};
+				float maxIkAddKinkCm = 0.0f;
+				float maxReach = 0.0f;
+				float maxIkAddedSingularityReach = 0.0f;
+				for (int s = 0; s < 140; ++s) {
+					const float tSec = std::fmod(s * dt * a_playRate, dur);
+					auto p = sampleLocal(tSec / dur);
+					const auto mfIdx = static_cast<std::uint32_t>(
+						std::clamp<int>(static_cast<int>(std::floor(tSec * cl.fps)), 0, static_cast<int>(cl.frameCount) - 1));
+					const auto& mf = a_db.frames[cl.startFrameIndex + mfIdx];
+					const LegFkSnapshot preL = ComputeLegFk(p, a_l);
+					const LegFkSnapshot preR = ComputeLegFk(p, a_r);
+					Transform aw{};
+					aw.pos = { a_strideDirLocal.x * a_actualSpeed * s * dt,
+					           a_strideDirLocal.y * a_actualSpeed * s * dt, 0.0f };
+					const float clipSpd = std::max(0.1f, mf.rootSpeedXY * a_playRate);
+					const auto dbg = ctrl.Apply(p, a_l, a_r, aw, mf.contactL, mf.contactR, a_actualSpeed, clipSpd, dt, cfg, a_strideDirLocal);
+					const LegFkSnapshot postL = ComputeLegFk(p, a_l);
+					const LegFkSnapshot postR = ComputeLegFk(p, a_r);
+					const LegFkSnapshot pres[2]{ preL, preR };
+					const LegFkSnapshot posts[2]{ postL, postR };
+					const float lks[2]{ dbg.lockWeightL, dbg.lockWeightR };
+					for (int side = 0; side < 2; ++side) {
+						if (lks[side] > 0.15f) {
+							const float preRFrac = Length(pres[side].footPos - pres[side].thighPos) / (pres[side].upperLen + pres[side].lowerLen);
+							const float postRFrac = Length(posts[side].footPos - posts[side].thighPos) / (posts[side].upperLen + posts[side].lowerLen);
+							maxReach = std::max(maxReach, postRFrac);
+							if (postRFrac > 0.975f) {
+								maxIkAddedSingularityReach = std::max(maxIkAddedSingularityReach, postRFrac - preRFrac);
+							}
+						}
+						if (s >= 2) {
+							const Vec3 ddPw = (pres[side].calfPos - prevCalfPw[side]) - (prevCalfPw[side] - prev2CalfPw[side]);
+							const Vec3 ddIk = (posts[side].calfPos - prevCalfIk[side]) - (prevCalfIk[side] - prev2CalfIk[side]);
+							maxIkAddKinkCm = std::max(maxIkAddKinkCm, (Length(ddIk) - Length(ddPw)) * 100.0f);
+						}
+						prev2CalfPw[side] = prevCalfPw[side]; prevCalfPw[side] = pres[side].calfPos;
+						prev2CalfIk[side] = prevCalfIk[side]; prevCalfIk[side] = posts[side].calfPos;
+					}
+				}
+				std::printf("  PushOffKink %-24s: maxIkAddedKneeKink=%.2fcm maxReach=%.4f (ikAddOver97=%.4f)\n",
+					a_label, maxIkAddKinkCm, maxReach, maxIkAddedSingularityReach);
+				Check(maxIkAddKinkCm < 3.6f, "Sprint/Combat push-off eliminates 6-9.7 cm IK-added knee hyperextension kinks");
+				Check(maxReach < 0.988f && (maxReach < 0.985f || maxIkAddedSingularityReach < 0.015f),
+					"Sprint/Combat push-off keeps locked leg out of 0.99 knee singularity");
+			};
+
+			checkSprintLikeClip(db, lib, sprintIdx, 2, left, right, 5.98f, 1.00f, { 0.0f, 1.0f, 0.0f }, "Sprint_Loop_F 1.0x");
+			checkSprintLikeClip(db, lib, sprintIdx, 2, left, right, 5.98f, 0.80f, { 0.0f, 1.0f, 0.0f }, "Sprint_Loop_F 0.80x");
+
+			MotionDatabase cdb;
+			std::string cErr;
+			if (cdb.LoadFromFile("assets/gasp_combat/combat.mmdb", cErr) && !cdb.Empty()) {
+				int cRunF = -1, cRunLL = -1, cRunBR = -1;
+				for (std::size_t i = 0; i < cdb.clips.size(); ++i) {
+					if (cdb.clips[i].name == "M_Neutral_Run_Loop_F")  cRunF  = static_cast<int>(i);
+					if (cdb.clips[i].name == "M_Neutral_Run_Loop_LL") cRunLL = static_cast<int>(i);
+					if (cdb.clips[i].name == "M_Neutral_Run_Loop_BR") cRunBR = static_cast<int>(i);
+				}
+				Check(cRunF >= 0 && cRunLL >= 0 && cRunBR >= 0, "Found combat strafe clips (F, LL, BR) in combat.mmdb");
+				if (cRunF >= 0 && cRunLL >= 0 && cRunBR >= 0) {
+					ClipLibrary cLib;
+					std::vector<std::string> cRels{
+						cdb.clips[static_cast<std::size_t>(cRunF)].glbRelPath,
+						cdb.clips[static_cast<std::size_t>(cRunLL)].glbRelPath,
+						cdb.clips[static_cast<std::size_t>(cRunBR)].glbRelPath,
+					};
+					Check(LoadClipLibrary(cdb.rootDir, cRels, cLib, cErr), "Load combat strafe GLBs");
+					if (cLib.skeleton) {
+						std::unordered_map<std::string, int> cByName;
+						const auto cNames = cLib.skeleton->joint_names();
+						for (std::size_t i = 0; i < cNames.size(); ++i) {
+							std::string lo = cNames[i];
+							for (char& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+							cByName[lo] = static_cast<int>(i);
+						}
+						const LegChainIndices cL{ cByName["com"], cByName["c_hips"], cByName["l_thigh"], cByName["l_calf"], cByName["l_foot"], cByName["l_toe"] };
+						const LegChainIndices cR{ cByName["com"], cByName["c_hips"], cByName["r_thigh"], cByName["r_calf"], cByName["r_foot"], cByName["r_toe"] };
+						checkSprintLikeClip(cdb, cLib, cRunF,  0, cL, cR, 4.10f, 1.00f, {  0.0f,  1.0f, 0.0f }, "Combat Run_Loop_F");
+						checkSprintLikeClip(cdb, cLib, cRunLL, 1, cL, cR, 4.10f, 1.00f, { -1.0f,  0.0f, 0.0f }, "Combat Run_Loop_LL");
+						checkSprintLikeClip(cdb, cLib, cRunBR, 2, cL, cR, 4.10f, 1.00f, {  0.7071f, -0.7071f, 0.0f }, "Combat Run_Loop_BR");
+					}
+				}
+			}
+		}
+
+		// 7. Steep push-off toe hinge continuity regression (reproduces live capture 083349 f=1426/151/316 where
+		//    ApplyToeBendActorSpace dropped 31 deg -> 0 deg -> 15 deg in 1 frame as toeFwd passed -85.4 deg vertical).
+		{
+			constexpr float kDegToRad = 0.0174532925f;
+			constexpr float kRadToDeg = 57.2957795f;
+			const LegFkSnapshot baseFkL = ComputeLegFk(idlePose, left);
+			Vec3 cachedHingeFootLocal{};
+			float prevToeLocal[4]{};
+			bool hasPrevToe = false;
+			int dropCount = 0;
+			float maxToeStepDeg = 0.0f;
+			for (int deg = -40; deg >= -105; deg -= 1) {
+				auto p = idlePose;
+				float qPitch[4]{ std::sin(0.5f * static_cast<float>(deg) * kDegToRad), 0.0f, 0.0f, std::cos(0.5f * static_cast<float>(deg) * kDegToRad) };
+				float footRot[4];
+				OSF::Locomotion::Matching::detail::QuatMul(qPitch, baseFkL.footRot, footRot);
+				const bool ok = ApplyToeBendActorSpace(p, left, footRot, { 0.0f, 0.0f, 1.0f }, 25.0f * kDegToRad, &cachedHingeFootLocal);
+				if (!ok) ++dropCount;
+				const float* cur = p[static_cast<std::size_t>(left.toe)].rot;
+				if (hasPrevToe) {
+					const float d = std::clamp(std::abs(
+						prevToeLocal[0] * cur[0] + prevToeLocal[1] * cur[1] +
+						prevToeLocal[2] * cur[2] + prevToeLocal[3] * cur[3]), 0.0f, 1.0f);
+					maxToeStepDeg = std::max(maxToeStepDeg, 2.0f * std::acos(d) * kRadToDeg);
+				}
+				for (int k = 0; k < 4; ++k) prevToeLocal[k] = cur[k];
+				hasPrevToe = true;
+			}
+			std::printf("  SteepToeHinge (-40..-105d @+25d bend): drops=%d max1fToeStep=%.2f deg\n", dropCount, maxToeStepDeg);
+			Check(dropCount == 0 && maxToeStepDeg < 4.0f,
+				"Steep push-off toe hinge preserves smooth +25 deg dorsiflexion past -90 deg (zero 30 deg 1-frame dropout)");
+		}
+					}
+					for (int side = 0; side < 2; ++side) {
+						prev2WrRaw[side] = prevWrRaw[side]; prevWrRaw[side] = wrRaw[side];
+						prev2WrOut[side] = prevWrOut[side]; prevWrOut[side] = wrOut[side];
+					}
+				}
+				std::printf("  SprintArmClearance (%s): maxAddedBicepsStep=%.2f deg/f maxAddedWristKink=%.2f cm\n",
+					suit ? "suit" : "cloth", maxAddedBicepsStepDeg, maxAddedWristKinkCm);
+				Check(maxAddedBicepsStepDeg < 2.5f && maxAddedWristKinkCm < 1.5f,
+					"Sprint arm swing has zero +10.6 deg shoulder / 7.6 cm wrist ArmClearance snap");
+			}
+
+			// 8b. Spacesuit idle full-cycle hip-pouch clearance (hands must stay strictly outside raw idle, never tucked in):
+			ArmClearanceController acSuitIdle;
+			float minSuitWrGainCm = 999.0f;
+			float minLeftOutCm = 999.0f, minRightOutCm = 999.0f;
+			for (int s = 0; s < 60; ++s) {
+				const auto raw = samplePose(0, static_cast<float>(s) / 60.0f);
+				auto suitOut = raw;
+				acSuitIdle.UpdateAndApply(suitOut, armChain, true, dt, {}, 0.0f);
+				const Vec3 lRaw = evalJointPos(raw, lWrChain), rRaw = evalJointPos(raw, rWrChain);
+				const Vec3 lOut = evalJointPos(suitOut, lWrChain), rOut = evalJointPos(suitOut, rWrChain);
+				minSuitWrGainCm = std::min(minSuitWrGainCm, ((rOut.x - lOut.x) - (rRaw.x - lRaw.x)) * 100.0f);
+				minLeftOutCm = std::min(minLeftOutCm, (lRaw.x - lOut.x) * 100.0f);
+				minRightOutCm = std::min(minRightOutCm, (rOut.x - rRaw.x) * 100.0f);
+			}
+			std::printf("  SpacesuitIdleClearance (full cycle): minWrSpanGain=%+.2fcm (L=%+.2fcm, R=%+.2fcm)\n",
+				minSuitWrGainCm, minLeftOutCm, minRightOutCm);
+			Check(minSuitWrGainCm > 3.5f && minLeftOutCm > 1.2f && minRightOutCm > 1.5f,
+				"Spacesuit Stand_Idle_Loop keeps BOTH hands cleanly wider than raw idle across full cycle (zero hip-pouch clipping)");
 		}
 	}
 
