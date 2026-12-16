@@ -328,6 +328,7 @@ namespace OSF::Locomotion::Animation
 		ArmClearanceController         armClearance;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		SecondaryMotionDebug           secondaryDbg{};  // last stamped frame's secondary-motion CSV diagnostics
+		std::array<std::int16_t, Telemetry::kBoneTraceBoneCount> traceOzzJoints{};
 #endif
 		FootLockController             footLock;
 		HandbackFootIK                 handbackFeet;
@@ -1038,8 +1039,32 @@ namespace OSF::Locomotion::Animation
 			bool                             hasMoveInput = false;
 			bool                             entering = false;
 			bool                             combatFreeOrbit = false;
+			bool                             switchedClip = false;
 			Matching::TurnPhaseMatcher::Output turnMatch{};
 		};
+
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		void CaptureBoneTraceStage(
+			Telemetry::BoneTraceFrame*  a_trace,
+			Telemetry::BoneTraceStage   a_stage) const noexcept
+		{
+			if (!a_trace) return;
+			const auto& clips = ActiveBank().Motion().Clips();
+			if (!clips.skeleton) return;
+			const auto parents = clips.skeleton->joint_parents();
+			const std::size_t s = static_cast<std::size_t>(a_stage);
+			if (s >= Telemetry::kBoneTraceStageCount) return;
+			const std::size_t n = std::min<std::size_t>(displayedPose.size(), parents.size());
+			Telemetry::CaptureActorSpacePose(
+				displayedPose.data(),
+				parents.data(),
+				n,
+				traceOzzJoints,
+				a_trace->stages[s],
+				a_trace->validBoneMask[s]);
+			a_trace->flags |= (Telemetry::BoneTraceFlags::kHasStage0 << static_cast<std::uint32_t>(s));
+		}
+#endif
 
 		// Consolidated transient animation state reset shared across all bank-mode switches.
 		void ResetTransientBankState(
@@ -1396,6 +1421,16 @@ namespace OSF::Locomotion::Animation
 				}
 				lastStampedUpperBody = stampUpper;
 				lastStampedHeadNeck = stampHeadNeck;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (a_ctx.boneTrace) {
+					a_ctx.boneTrace->simDtSec = a_dt;
+					a_ctx.boneTrace->flags |= Telemetry::BoneTraceFlags::kReleasing;
+					if (inertializer.IsActive()) {
+						a_ctx.boneTrace->flags |= Telemetry::BoneTraceFlags::kInertializerActive;
+					}
+					CaptureBoneTraceStage(a_ctx.boneTrace, Telemetry::BoneTraceStage::kPostIK);
+				}
+#endif
 				StampDisplayedPose(a_modelNode, a_localBuf, stampUpper, stampHeadNeck);
 				if (!inertializer.IsActive()) {
 					mode = DriveMode::kInactive;
@@ -2269,6 +2304,7 @@ namespace OSF::Locomotion::Animation
 			// commutes with the root offset applied after the blend.
 			a_out.entering = entering;
 			a_out.combatFreeOrbit = combatNoBodyTwist;
+			a_out.switchedClip = switchedClip;
 			if (entering) {
 				offsetRoot.Reset();
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
@@ -2555,6 +2591,9 @@ namespace OSF::Locomotion::Animation
 				com.pos[1] *= liveHeightScale;
 				com.pos[2] = kSfAnkleZ + (com.pos[2] - kSfAnkleZ) * liveHeightScale;
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			CaptureBoneTraceStage(a_ctx.boneTrace, Telemetry::BoneTraceStage::kPostBlend);
+#endif
 			// Compensate Havok's transient 1-frame floor penetration (-6..-12 cm dip + rebound pop)
 			// at touchdown so world hips compress monotonically onto the floor like UE 5.8's continuous sweep.
 			float appliedPenCompM = 0.0f;
@@ -2861,6 +2900,7 @@ namespace OSF::Locomotion::Animation
 			// Active in BOTH Holstered Full-Body and Combat Lower-Body modes.
 			// Explicitly disabled during airborne phases so IK never pulls mid-air feet toward the ground.
 #if OSF_LOCOMOTION_DEV_TELEMETRY
+			CaptureBoneTraceStage(a_ctx.boneTrace, Telemetry::BoneTraceStage::kPostWarp);
 			FootLockController::DebugState ikDbg{};
 #endif
 			if (a_airStep.isAirbornePose) {
@@ -3214,6 +3254,42 @@ namespace OSF::Locomotion::Animation
 			wasActiveLastFrame = true;
 			lastStampedUpperBody = stampUpperBody;
 			lastStampedHeadNeck = !externalHeadNeckYield;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (a_ctx.boneTrace) {
+				auto& bt = *a_ctx.boneTrace;
+				bt.simDtSec = a_dt;
+				bt.clipRootSpeed = a_sampled.clipRootSpeed;
+				bt.effectiveRootSpeed = a_sampled.effectiveRootSpeed;
+				bt.visualHeadingRad = postVisualHeading;
+				bt.offsetRootYawCw = offsetRootCw;
+				bt.offsetRootPosX = offsetRoot.WorldPosOffsetX();
+				bt.offsetRootPosY = offsetRoot.WorldPosOffsetY();
+				bt.orientWarpCw = orientWarpCw;
+				bt.strideScale = ikDbg.strideScale;
+				bt.lockWeightL = ikDbg.lockWeightL;
+				bt.lockWeightR = ikDbg.lockWeightR;
+				bt.terrainOffL = ikDbg.terrainOffL;
+				bt.terrainOffR = ikDbg.terrainOffR;
+				bt.pelvisDrop = ikDbg.pelvisDrop;
+				bt.pelvisDynZ = ikDbg.pelvisDynZ;
+				bt.activeBlendSlots = static_cast<std::uint8_t>(std::min<std::size_t>(blendStack.ActiveCount(), 255u));
+				const auto* prim = blendStack.PrimarySlot();
+				bt.primarySlotWeight255 = prim
+					? static_cast<std::uint8_t>(std::clamp(prim->weight, 0.0f, 1.0f) * 255.0f + 0.5f)
+					: 0u;
+				if (a_sampled.switchedClip)        bt.flags |= Telemetry::BoneTraceFlags::kSwitchedClip;
+				if (a_sampled.entering)            bt.flags |= Telemetry::BoneTraceFlags::kEntering;
+				if (inertializer.IsActive())       bt.flags |= Telemetry::BoneTraceFlags::kInertializerActive;
+				if (stackInertializer.IsActive())  bt.flags |= Telemetry::BoneTraceFlags::kStackInertializerActive;
+				if (ikDbg.lockedL)                 bt.flags |= Telemetry::BoneTraceFlags::kFootLockedL;
+				if (ikDbg.lockedR)                 bt.flags |= Telemetry::BoneTraceFlags::kFootLockedR;
+				if (a_combatMode)                  bt.flags |= Telemetry::BoneTraceFlags::kCombatMode;
+				if (a_lowerBodyOnly)               bt.flags |= Telemetry::BoneTraceFlags::kLowerBodyOnly;
+				if (a_airStep.isAirbornePose)      bt.flags |= Telemetry::BoneTraceFlags::kAirbornePose;
+				if (a_airStep.isLandingPose)       bt.flags |= Telemetry::BoneTraceFlags::kLandingPose;
+				CaptureBoneTraceStage(&bt, Telemetry::BoneTraceStage::kPostIK);
+			}
+#endif
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverStampDisplayedPose);
 				StampDisplayedPose(a_modelNode, a_localBuf, stampUpperBody, !externalHeadNeckYield);
@@ -3388,6 +3464,9 @@ namespace OSF::Locomotion::Animation
 
 		_impl->ozzJointByLower.clear();
 		_impl->comOzzIndex = UINT16_MAX;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		_impl->traceOzzJoints.fill(-1);
+#endif
 		const auto names = hClips.skeleton->joint_names();
 		for (int i = 0; i < numJoints; ++i) {
 			const auto lower = Math::ToLower(names[i]);
@@ -3395,6 +3474,12 @@ namespace OSF::Locomotion::Animation
 			if (lower == "com") {
 				_impl->comOzzIndex = static_cast<std::uint16_t>(i);
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			const auto tb = Telemetry::FindTrackedBoneIndex(lower);
+			if (tb >= 0) {
+				_impl->traceOzzJoints[static_cast<std::size_t>(tb)] = static_cast<std::int16_t>(i);
+			}
+#endif
 			_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = BlendTier(lower);
 		}
 		BuildBlendTierFactors(_impl->ozzJointBlendTier, numSoaJoints, _impl->ozzBlendTierFactor);

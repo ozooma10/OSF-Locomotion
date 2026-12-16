@@ -3,10 +3,14 @@
 // Match and write the player's local pose before BGSModelNode::Update
 // composes world transforms for skinning.
 
+#include "BuildConfig.h"
 #include "Input/InputObserver.h"
 #include "OSF/LocomotionAPI.h"
 #include "Movement/DirectionalController.h"
 #include "Telemetry/RigMath.h"
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+#	include "Telemetry/BoneTrace.h"
+#endif
 
 #include <cstdint>
 #include <filesystem>
@@ -70,6 +74,9 @@ namespace OSF::Locomotion::Animation
 		RE::PlayerCharacter* player = nullptr;
 		RigMath::Transform preRoot{};
 		Input::Snapshot   input{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		Telemetry::BoneTraceFrame* boneTrace = nullptr;
+#endif
 	};
 
 	// Per-frame secondary-motion diagnostics for CSV telemetry (dev builds only; all zero in release

@@ -10,6 +10,9 @@
 #include "Movement/DirectionalMath.h"
 #include "State/InterOp.h"
 #include "Telemetry/GraphVarCache.h"
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+#	include "Telemetry/BoneTrace.h"
+#endif
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RigMath.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -57,6 +60,8 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		constexpr std::size_t    kInitialRowReserve = 16384;
 		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
+		constexpr std::size_t    kInitialBoneReserve = 4096;
+		constexpr std::size_t    kMaxBoneFrames = 24000;    // ~6.5 min at 60 fps (~68 MB max while recording)
 #endif
 
 		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
@@ -68,6 +73,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic_bool                     g_recording{ false };
 		std::atomic<std::uint32_t>           g_selfHealLogCount{ 0u };
+		std::atomic<std::uint32_t>           g_pendingReplayCount{ 0u };
 #endif
 		std::atomic<ActorIsSneaking_t>       g_nativeIsSneakingFn{ nullptr };
 		std::atomic_bool                     g_cachedPlayerSneaking{ false };
@@ -107,6 +113,7 @@ namespace OSF::Locomotion::Telemetry
 			std::uint16_t                lFoot = UINT16_MAX;
 			std::uint16_t                rFoot = UINT16_MAX;
 			std::uint16_t                cHips = UINT16_MAX;
+			std::array<std::uint16_t, kBoneTraceBoneCount> trackedRig{};
 		};
 
 		struct CaptureSession
@@ -114,6 +121,7 @@ namespace OSF::Locomotion::Telemetry
 			std::mutex                      lock;
 			BoneCache                       bones{};
 			std::vector<RigMath::TelemetryRow> rows;
+			std::vector<BoneTraceFrame>     boneFrames;
 			RigMath::FootSlipTracker        slipTracker{};
 			std::uint64_t                   startNs = 0;
 			std::uint64_t                   prevFrameNs = 0;
@@ -348,12 +356,14 @@ namespace OSF::Locomotion::Telemetry
 				return;
 			}
 			a_cache = {};
+			a_cache.trackedRig.fill(UINT16_MAX);
 			a_cache.modelNode = a_model;
 			a_cache.rig = rig;
 			a_cache.localData = localData;
 			a_cache.nodeCount = a_model->nodes.size();
 			a_cache.rigBoneCount = a_model->rigBoneCount;
 
+			std::string lowerBuf;
 			for (const auto& entry : a_model->nodes) {
 				if (!entry.node || entry.rigIndex >= a_model->rigBoneCount) {
 					continue;
@@ -362,11 +372,16 @@ namespace OSF::Locomotion::Telemetry
 				if (!name) {
 					continue;
 				}
-				if (_stricmp(name, "L_Foot") == 0) {
+				Math::ToLowerInto(name, lowerBuf);
+				const auto tb = FindTrackedBoneIndex(lowerBuf);
+				if (tb >= 0) {
+					a_cache.trackedRig[static_cast<std::size_t>(tb)] = entry.rigIndex;
+				}
+				if (lowerBuf == "l_foot") {
 					a_cache.lFoot = entry.rigIndex;
-				} else if (_stricmp(name, "R_Foot") == 0) {
+				} else if (lowerBuf == "r_foot") {
 					a_cache.rFoot = entry.rigIndex;
-				} else if (_stricmp(name, "C_Hips") == 0) {
+				} else if (lowerBuf == "c_hips") {
 					a_cache.cHips = entry.rigIndex;
 				}
 			}
@@ -650,6 +665,11 @@ namespace OSF::Locomotion::Telemetry
 			const auto nowNs = NowNs();
 			OSFLocomotionBlackboardV1 replay{};
 			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (recording && !isPaused) {
+					g_pendingReplayCount.fetch_add(1u, std::memory_order_relaxed);
+				}
+#endif
 				const float* root = reinterpret_cast<const float*>(a_parentTransform);
 				auto refreshLease = [&] {
 					replay.activeLeaseMask = bus.ActiveLeaseMask();
@@ -992,8 +1012,18 @@ namespace OSF::Locomotion::Telemetry
 
 			// Write local transforms before Starfield composes the world pose.
 			Animation::DriverStatus mmStatus{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			alignas(BoneTraceFrame) std::byte boneTraceStorage[sizeof(BoneTraceFrame)];
+			BoneTraceFrame* boneTracePtr = nullptr;
+			if (recording) {
+				boneTracePtr = new (boneTraceStorage) BoneTraceFrame{};
+			}
+#endif
 			if (driverLoaded) {
 				Animation::FrameContext ctx{};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				ctx.boneTrace = boneTracePtr;
+#endif
 				ctx.nowSec = nowSec;
 				ctx.motion = authMotion;
 				ctx.capsulePos = { rootNode->world.translate.x, rootNode->world.translate.y, rootNode->world.translate.z };
@@ -1132,6 +1162,8 @@ namespace OSF::Locomotion::Telemetry
 			std::uint16_t lFootIdx = UINT16_MAX;
 			std::uint16_t rFootIdx = UINT16_MAX;
 			std::uint16_t hipsIdx = UINT16_MAX;
+			std::array<std::uint16_t, kBoneTraceBoneCount> trackedRigIdx{};
+			trackedRigIdx.fill(UINT16_MAX);
 
 			{
 				std::scoped_lock l{ g_session.lock };
@@ -1139,6 +1171,7 @@ namespace OSF::Locomotion::Telemetry
 				lFootIdx = g_session.bones.lFoot;
 				rFootIdx = g_session.bones.rFoot;
 				hipsIdx = g_session.bones.cHips;
+				trackedRigIdx = g_session.bones.trackedRig;
 			}
 
 			// Read the pinned root and final locals after all pose writers, including
@@ -1264,6 +1297,21 @@ namespace OSF::Locomotion::Telemetry
 					const auto& t = worldBuf[hipsIdx].translate;
 					row.hipsLocal = RigMath::InversePoint(*actorWorld, { t.x, t.y, t.z });
 				}
+				if (boneTracePtr) {
+					constexpr auto s3 = static_cast<std::size_t>(BoneTraceStage::kFinalWorld);
+					std::uint32_t mask3 = 0u;
+					for (std::size_t b = 0; b < kBoneTraceBoneCount; ++b) {
+						const std::uint16_t rIdx = trackedRigIdx[b];
+						if (rIdx < a_this->rigBoneCount) {
+							FillPoseFromNiMatrix16(reinterpret_cast<const float*>(&worldBuf[rIdx]), boneTracePtr->stages[s3][b]);
+							mask3 |= (1u << static_cast<std::uint32_t>(b));
+						}
+					}
+					boneTracePtr->validBoneMask[s3] = mask3;
+					if (mask3 != 0u) {
+						boneTracePtr->flags |= BoneTraceFlags::kHasStage3;
+					}
+				}
 			}
 
 			bool autoStop = false;
@@ -1297,6 +1345,29 @@ namespace OSF::Locomotion::Telemetry
 					row.dt, row.speedXY, row.capsulePos.z,
 					row.lFootWorld, row.rFootWorld, row.preFkErrL, row.preFkErrR);
 				g_session.rows.push_back(row);
+				if (boneTracePtr && g_session.boneFrames.size() < kMaxBoneFrames) {
+					auto& bt = *boneTracePtr;
+					bt.timeSec = row.timeSec;
+					bt.frameIndex = row.frame;
+					bt.marker = row.marker;
+					if (row.mmActive != 0u) bt.flags |= BoneTraceFlags::kMmActive;
+					bt.clipIndex = row.mmClip;
+					bt.wallDtSec = row.dt;
+					bt.filterDtSec = authMotion.hasSimDt ? authMotion.simDt : 0.0f;
+					bt.localFrame = row.mmFrame;
+					bt.playRate = row.mmRate;
+					bt.speedXY = row.speedXY;
+					bt.cmdSpeedXY = std::hypot(row.movement.cmdVelX, row.movement.cmdVelY);
+					bt.actorHeadingRad = row.headingRad;
+					bt.cameraYawRad = row.cameraYawRad;
+					FillPoseFromNiMatrix16(reinterpret_cast<const float*>(&rootNode->world), bt.actorRoot);
+					bt.actorRootScale = rootNode->world.scale;
+					bt.bankMode = mmStatus.bankMode;
+					bt.gait = mmStatus.gait;
+					bt.engineFrameStamp = hasEngineFrameStamp ? engineFrameStamp : 0u;
+					bt.replayCountSincePrev = g_pendingReplayCount.exchange(0u, std::memory_order_relaxed);
+					g_session.boneFrames.push_back(bt);
+				}
 				if (g_session.rows.size() >= kMaxRecordedRows) {
 					autoStop = true;
 				}
@@ -1462,12 +1533,16 @@ namespace OSF::Locomotion::Telemetry
 			std::scoped_lock l{ g_session.lock };
 			g_session.rows.clear();
 			g_session.rows.reserve(kInitialRowReserve);
+			g_session.boneFrames.clear();
+			g_session.boneFrames.reserve(kInitialBoneReserve);
 			g_session.slipTracker.Reset();
 			g_session.startNs = 0;
 			g_session.prevFrameNs = 0;
 			g_session.hasPrev = false;
 			g_session.bones = {};
+			g_session.bones.trackedRig.fill(UINT16_MAX);
 		}
+		g_pendingReplayCount.store(0u, std::memory_order_relaxed);
 		Input::InputObserver::GetSingleton().ResetState();
 		if (!ProfilerHost::GetSingleton().IsIpcManagedSession()) {
 			RuntimeProfiler::GetSingleton().StartSession(ProfilerMode::kStats, "f7-session");
@@ -1491,10 +1566,13 @@ namespace OSF::Locomotion::Telemetry
 			: RuntimeProfiler::GetSingleton().StopAndSnapshot(a_reason ? a_reason : "f7-stop");
 
 		std::vector<RigMath::TelemetryRow> captured;
+		std::vector<BoneTraceFrame>        capturedBones;
 		RigMath::FootSlipTracker           stats;
 		{
 			std::scoped_lock l{ g_session.lock };
 			captured.swap(g_session.rows);
+			capturedBones.swap(g_session.boneFrames);
+			g_session.boneFrames.shrink_to_fit();
 			stats = g_session.slipTracker;
 			g_session.hasPrev = false;
 		}
@@ -1517,6 +1595,24 @@ namespace OSF::Locomotion::Telemetry
 			out << RigMath::FormatCsvRow(row);
 		}
 		out.flush();
+
+		if (!capturedBones.empty()) {
+			auto bonesPath = path;
+			std::string stem = bonesPath.stem().string();
+			if (stem.starts_with("locomotion_")) {
+				stem = "bones_" + stem.substr(11);
+			} else {
+				stem += "_bones";
+			}
+			bonesPath.replace_filename(stem + ".bin");
+			if (WriteBoneTraceFile(bonesPath, capturedBones)) {
+				const double sizeMb = static_cast<double>(sizeof(BoneTraceHeader) + capturedBones.size() * sizeof(BoneTraceFrame)) / (1024.0 * 1024.0);
+				REX::INFO("[Telemetry] Saved per-frame bone trace ({} frames, {:.2f} MB) -> '{}'",
+					capturedBones.size(), sizeMb, bonesPath.string());
+			} else {
+				REX::ERROR("[Telemetry] Failed to write bone trace to '{}'", bonesPath.string());
+			}
+		}
 
 		if (perfSnap.playerFrames > 0u || !perfSnap.stages.empty()) {
 			auto perfPath = path;
