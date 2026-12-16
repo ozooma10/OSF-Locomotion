@@ -138,6 +138,27 @@ namespace
 		       uphillSlopeClip.postureFwdPitchRad < uphillFlatClip.postureFwdPitchRad * 0.25f);  // no doubling!
 		EXPECT(downhillFlatClip.postureFwdPitchRad < -0.045f);  // braking lean-back descending
 
+		// 2b. Uphill Slope_up clip on a 22-deg staircase eases excess 30-deg hill-scramble hunch upright.
+		{
+			GroundedBodyDynamicsController ctrl;
+			GroundedBodyDynamicsOutput out{};
+			for (int i = 0; i < 90; ++i) {
+				GroundedBodyDynamicsInput in{};
+				in.dt = dt;
+				in.groundedActive = true;
+				in.speedXY = 3.83f;
+				in.velY = 3.83f;
+				in.isSlopeClip = true;
+				in.uphillSlopeClipWeight = 1.0f;
+				in.hasGroundNormal = true;
+				in.groundNormalWorld[0] = uphillNormal[0];
+				in.groundNormalWorld[1] = uphillNormal[1];
+				in.groundNormalWorld[2] = uphillNormal[2];
+				out = ctrl.Update(in, cfg);
+			}
+			EXPECT(out.postureFwdPitchRad < -0.055f && out.postureFwdPitchRad > -0.14f);
+		}
+
 		// 3. Cross-slope: ground slopes UP to character's RIGHT (+X), so normal tilts LEFT (-X).
 		//    Torso should counter-roll RIGHT (+X) toward uphill equilibrium!
 		const float sideRad = 24.0f * Math::kDegToRad;

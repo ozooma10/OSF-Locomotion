@@ -3735,6 +3735,719 @@ namespace
 			}
 		}
 	}
+	void TestLiveCaptureSnapRegressions()
+	{
+		std::printf("\nTesting live-capture snap regressions (Run knee snap, OffsetRoot wall-slide, head whip, toe skim, swing curb)...\n");
+		MotionDatabase db;
+		std::string err;
+		Check(db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err), "Load mmdb for live-capture snap tests");
+		if (db.Empty()) return;
+
+		int runIdx = -1;
+		int idleIdx = -1;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			if (db.clips[i].name == "M_Relaxed_Run_Loop_F") runIdx = static_cast<int>(i);
+			if (db.clips[i].name == "M_Relaxed_Stand_Idle_Loop") idleIdx = static_cast<int>(i);
+		}
+		Check(runIdx >= 0 && idleIdx >= 0, "Found Run_Loop_F and Stand_Idle_Loop for snap regressions");
+		if (runIdx < 0 || idleIdx < 0) return;
+
+		ClipLibrary lib;
+		std::vector<std::string> rels{
+			db.clips[static_cast<std::size_t>(idleIdx)].glbRelPath,
+			db.clips[static_cast<std::size_t>(runIdx)].glbRelPath,
+		};
+		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load Idle & Run_Loop_F GLBs for snap regressions");
+		if (!lib.skeleton) return;
+
+		const auto names = lib.skeleton->joint_names();
+		std::unordered_map<std::string, int> byName;
+		std::vector<std::string> nameVec;
+		nameVec.reserve(names.size());
+		for (std::size_t i = 0; i < names.size(); ++i) {
+			std::string lo = names[i];
+			for (char& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			byName[lo] = static_cast<int>(i);
+			nameVec.push_back(names[i]);
+		}
+		LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName["l_toe"] };
+		LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName["r_toe"] };
+		UpperBodyChainIndices ub{};
+		ub.com = byName["com"];
+		ub.hips = byName["c_hips"];
+		ub.spine = { byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"] };
+		ub.head = { byName["c_neck"], byName["c_neck1"], byName["c_head"] };
+
+		const int numJoints = lib.skeleton->num_joints();
+		ozz::animation::SamplingJob::Context ctx(numJoints);
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		auto samplePose = [&](std::size_t a_animIdx, float a_ratio) {
+			ozz::animation::SamplingJob job;
+			job.animation = lib.animations[a_animIdx].get();
+			job.context = &ctx;
+			job.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+			job.output = ozz::make_span(soa);
+			(void)job.Run();
+			std::vector<InertialPoseJoint> out(static_cast<std::size_t>(numJoints));
+			for (int s = 0; s < lib.skeleton->num_soa_joints(); ++s) {
+				alignas(16) float tx[4], ty[4], tz[4], qx[4], qy[4], qz[4], qw[4];
+				ozz::math::StorePtr(soa[s].translation.x, tx);
+				ozz::math::StorePtr(soa[s].translation.y, ty);
+				ozz::math::StorePtr(soa[s].translation.z, tz);
+				ozz::math::StorePtr(soa[s].rotation.x, qx);
+				ozz::math::StorePtr(soa[s].rotation.y, qy);
+				ozz::math::StorePtr(soa[s].rotation.z, qz);
+				ozz::math::StorePtr(soa[s].rotation.w, qw);
+				for (int lane = 0; lane < 4; ++lane) {
+					const int j = s * 4 + lane;
+					if (j >= numJoints) break;
+					out[j].pos[0] = tx[lane]; out[j].pos[1] = ty[lane]; out[j].pos[2] = tz[lane];
+					out[j].rot[0] = qx[lane]; out[j].rot[1] = qy[lane]; out[j].rot[2] = qz[lane]; out[j].rot[3] = qw[lane];
+				}
+			}
+			return out;
+		};
+		const auto idlePose = samplePose(0, 0.0f);
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Steady & post-turn Run_Loop_F push-off knee snap regression (live captures showed 4.5-8.3 cm IK knee kinks
+		//    and 0.45 single-frame lock-weight drops on every running stride).
+		{
+			const auto& runClip = db.clips[static_cast<std::size_t>(runIdx)];
+			const float dur = std::max(0.1f, runClip.DurationSec());
+			auto runStrideCheck = [&](float a_startFrame, const char* a_label) {
+				FootLockController ctrl;
+				FootLockController::Config cfg{};
+				cfg.followToeRoll = true;
+				Vec3 prevCalfPw[2]{}, prev2CalfPw[2]{}, prevCalfIk[2]{}, prev2CalfIk[2]{};
+				float prevLk[2]{ 0.0f, 0.0f };
+				float maxIkAddKinkCm = 0.0f;
+				float maxLkDrop = 0.0f;
+				float maxReach = 0.0f;
+				for (int s = 0; s < 120; ++s) {
+					const float tSec = std::fmod((a_startFrame / std::max(runClip.fps, 1.0f)) + s * dt, dur);
+					auto p = samplePose(1, tSec / dur);
+					const auto mfIdx = static_cast<std::uint32_t>(
+						std::clamp<int>(static_cast<int>(std::floor(tSec * runClip.fps)), 0, static_cast<int>(runClip.frameCount) - 1));
+					const auto& mf = db.frames[runClip.startFrameIndex + mfIdx];
+					const LegFkSnapshot preL = ComputeLegFk(p, left);
+					const LegFkSnapshot preR = ComputeLegFk(p, right);
+					Transform aw{};
+					aw.pos.y = 3.83f * s * dt;
+					const auto dbg = ctrl.Apply(p, left, right, aw, mf.contactL, mf.contactR, 3.83f, 3.83f, dt, cfg);
+					const LegFkSnapshot postL = ComputeLegFk(p, left);
+					const LegFkSnapshot postR = ComputeLegFk(p, right);
+					const LegFkSnapshot pres[2]{ preL, preR };
+					const LegFkSnapshot posts[2]{ postL, postR };
+					const float lks[2]{ dbg.lockWeightL, dbg.lockWeightR };
+					for (int side = 0; side < 2; ++side) {
+						if (lks[side] > 0.15f) {
+							maxReach = std::max(maxReach, Length(posts[side].footPos - posts[side].thighPos) / (posts[side].upperLen + posts[side].lowerLen));
+						}
+						if (s >= 2) {
+							const Vec3 ddPw = (pres[side].calfPos - prevCalfPw[side]) - (prevCalfPw[side] - prev2CalfPw[side]);
+							const Vec3 ddIk = (posts[side].calfPos - prevCalfIk[side]) - (prevCalfIk[side] - prev2CalfIk[side]);
+							maxIkAddKinkCm = std::max(maxIkAddKinkCm, (Length(ddIk) - Length(ddPw)) * 100.0f);
+						}
+						if (s >= 1) {
+							maxLkDrop = std::max(maxLkDrop, prevLk[side] - lks[side]);
+						}
+						prev2CalfPw[side] = prevCalfPw[side]; prevCalfPw[side] = pres[side].calfPos;
+						prev2CalfIk[side] = prevCalfIk[side]; prevCalfIk[side] = posts[side].calfPos;
+						prevLk[side] = lks[side];
+					}
+				}
+				std::printf("  Run_Loop_F (%s): maxIkAddedKneeKink=%.2fcm maxLkDrop=%.2f maxReach=%.4f\n",
+					a_label, maxIkAddKinkCm, maxLkDrop, maxReach);
+				Check(maxIkAddKinkCm < 3.0f, "Run_Loop_F push-off eliminates 4.5-8.3 cm IK-added knee snap");
+				Check(maxLkDrop < 0.34f, "Run_Loop_F unlock avoids double-decay 0.45 weight cliff");
+				Check(maxReach < 0.985f, "Run_Loop_F push-off keeps knee below 0.99 hyperextension singularity");
+			};
+			runStrideCheck(0.0f, "steady@0");
+			runStrideCheck(13.0f, "post-turn@13");
+		}
+
+		// 2. OffsetRootBone::UpdateTranslation obstacle / wall-slide impact regression (reproduces 220326 f=257
+		//    where hitting an obstacle and sliding 85 deg sideways jumped OffsetRoot +3.19 cm in 1 frame -> 8.7 cm).
+		{
+			OffsetRootBoneController orb;
+			orb.SyncCapsulePosition(0.0f, 0.0f);
+			float x = 0.0f, y = 0.0f;
+			for (int s = 0; s < 6; ++s) {
+				x += 3.5f * dt;
+				(void)orb.UpdateTranslation(x, y, 3.5f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+			}
+			float prevX = orb.WorldPosOffsetX();
+			float prevY = orb.WorldPosOffsetY();
+			float maxSlideStepCm = 0.0f;
+			float maxSlideMagCm = 0.0f;
+			for (int s = 0; s < 8; ++s) {
+				x -= 0.1f * dt;
+				y -= 1.1f * dt;  // abrupt 85-deg obstacle slide while clip speed stays 3.3 m/s
+				const float mag = orb.UpdateTranslation(x, y, 3.3f, 1.0f, OffsetRootMode::kAccumulate, true, dt);
+				maxSlideStepCm = std::max(maxSlideStepCm, std::hypot(orb.WorldPosOffsetX() - prevX, orb.WorldPosOffsetY() - prevY) * 100.0f);
+				maxSlideMagCm = std::max(maxSlideMagCm, mag * 100.0f);
+				prevX = orb.WorldPosOffsetX();
+				prevY = orb.WorldPosOffsetY();
+			}
+			std::printf("  OffsetRoot wall-slide impact: maxStep=%.2fcm maxMag=%.2fcm\n", maxSlideStepCm, maxSlideMagCm);
+			Check(maxSlideStepCm < 0.5f && maxSlideMagCm < 1.0f,
+				"OffsetRootBone wall-slide impact never shoves mesh sideways along obstacle");
+
+			// Sustained turn slowdown (1.8 -> 0.8 m/s while clip runs 2.4 m/s, reproduces 220306 f=428..434).
+			OffsetRootBoneController orbSlow;
+			orbSlow.SyncCapsulePosition(0.0f, 0.0f);
+			float sy = 0.0f;
+			float peakFwdCm = 0.0f;
+			for (int s = 0; s < 20; ++s) {
+				const float spd = 1.8f - 0.05f * static_cast<float>(s);
+				sy += spd * dt;
+				peakFwdCm = std::max(peakFwdCm, orbSlow.UpdateTranslation(0.0f, sy, 2.4f, 1.0f, OffsetRootMode::kAccumulate, true, dt) * 100.0f);
+			}
+			std::printf("  OffsetRoot turn slowdown: peakFwd=%.2fcm\n", peakFwdCm);
+			Check(peakFwdCm < 9.5f, "OffsetRootBone bounds forward lead during turn slowdown (< 9.5 cm vs 14.2 cm recoil)");
+		}
+
+		// 3. AdditiveLeanAndLook mid-turn input-release & +-180 deg seam head-whip regression (reproduces 220326 f=606..610).
+		{
+			AdditiveLeanLibrary leanLib;
+			AdditiveAimOffsetLibrary aoLib;
+			std::string aErr;
+			const bool loadedAdd = leanLib.LoadFromFile(db.rootDir / "holstered_leans.mmlp", aErr) &&
+			                       aoLib.LoadFromFile(db.rootDir / "holstered_aimoffset.mmao", aErr);
+			Check(loadedAdd, "Loaded holstered_leans.mmlp and holstered_aimoffset.mmao for head-whip regression");
+			if (loadedAdd) {
+				leanLib.BindSkeleton(nameVec);
+				aoLib.BindSkeleton(nameVec);
+				const std::vector<int> headChain{ byName["com"], byName["c_spine"], byName["c_spine1"], byName["c_spine2"], byName["c_chest"], byName["c_neck"], byName["c_neck1"], byName["c_head"] };
+				auto evalHeadW = [&](const std::vector<InertialPoseJoint>& a_p, float a_out[4]) {
+					a_out[0] = 0.0f; a_out[1] = 0.0f; a_out[2] = 0.0f; a_out[3] = 1.0f;
+					for (int idx : headChain) {
+						if (idx < 0) continue;
+						float nxt[4];
+						OSF::Locomotion::Matching::detail::QuatMul(a_out, a_p[static_cast<std::size_t>(idx)].rot, nxt);
+						for (int k = 0; k < 4; ++k) a_out[k] = nxt[k];
+					}
+				};
+				auto qAngle = [](const float a[4], const float b[4]) {
+					const float d = std::clamp(std::abs(a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3]), 0.0f, 1.0f);
+					return 2.0f * std::acos(d) * 57.2957795f;
+				};
+				AdditiveLeanAndLookController ll;
+				float prevHead[4]{ 0, 0, 0, 1 };
+				bool hasPrev = false;
+				float maxHeadStepDeg = 0.0f;
+				constexpr float kDegToRad = 0.0174532925f;
+				for (int s = 0; s < 30; ++s) {
+					auto p = idlePose;
+					const bool hasInput = !(s >= 12 && s <= 14);  // 3-frame mid-turn input gap
+					const float visHdg = (85.0f + 2.5f * s) * kDegToRad;
+					const float camYaw = 183.0f * kDegToRad;
+					const float desYaw = 273.0f * kDegToRad;  // crosses +-180 deg seam relative to visHdg
+					ll.UpdateAndApply(p, ub, visHdg, 0.30f * std::sin(visHdg), 0.30f * std::cos(visHdg),
+						camYaw, 0.0f, desYaw, hasInput, dt, {}, &leanLib, 1.0f, &aoLib, false, 1.0f);
+					float curHead[4];
+					evalHeadW(p, curHead);
+					if (hasPrev) {
+						maxHeadStepDeg = std::max(maxHeadStepDeg, qAngle(prevHead, curHead));
+					}
+					for (int k = 0; k < 4; ++k) prevHead[k] = curHead[k];
+					hasPrev = true;
+				}
+				std::printf("  AdditiveLeanAndLook mid-turn release + 180 seam: maxHeadStep=%.2f deg/f\n", maxHeadStepDeg);
+				Check(maxHeadStepDeg > 0.5f && maxHeadStepDeg < 9.5f, "Mid-turn input gap & 180 seam move head smoothly without 16-17 deg/f whip");
+			}
+		}
+
+		// 4. ToeArticulation fast low-skim swing snap regression (reproduces 220306 f=487 +17.5 deg 1-frame snap).
+		{
+			FootLockController ctrlToe;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			Transform aw{};
+			auto highPose = idlePose;
+			Check(SolveTwoBoneLeg(highPose, left, { ComputeLegFk(idlePose, left).footPos.x, 0.0f, 0.30f }), "Build high swing pose");
+			const auto d0 = ctrlToe.Apply(highPose, left, right, aw, 0.0f, 0.0f, 3.0f, 3.0f, dt, cfg);
+			auto lowSkim = idlePose;
+			const auto baseL = ComputeLegFk(idlePose, left);
+			Check(SolveTwoBoneLeg(lowSkim, left, { baseL.footPos.x, baseL.footPos.y, 0.135f }), "Build low skim pose");
+			const auto lowFk = ComputeLegFk(lowSkim, left);
+			// Pitch toe sharply downward (-35 deg) as in fast turn swing skim.
+			(void)ApplyToeBendActorSpace(lowSkim, left, lowFk.footRot, { 0.0f, 0.0f, 1.0f }, -35.0f * 0.0174532925f);
+			const auto d1 = ctrlToe.Apply(lowSkim, left, right, aw, 0.0f, 0.0f, 3.0f, 3.0f, dt, cfg);
+			const float toeJumpDeg = std::abs(d1.toeBendDegL - d0.toeBendDegL);
+			std::printf("  ToeArticulation low-skim 1-frame step: %.2f deg\n", toeJumpDeg);
+			Check(toeJumpDeg < 8.5f, "Fast swing low-skim never snaps toe by +17.5 deg in a single frame");
+		}
+
+		// 5. TerrainIK mid-air swing curb ray-hit regression (reproduces 220306 f=716..723 +10.2 cm/f yank & 0.39 reach fold).
+		{
+			FootLockController ctrlCurb;
+			FootLockController::Config cfg{};
+			cfg.lockStrength = 0.0f;
+			Transform aw{};
+			auto swingPose = idlePose;
+			const auto baseL = ComputeLegFk(idlePose, left);
+			Check(SolveTwoBoneLeg(swingPose, left, { baseL.footPos.x, baseL.footPos.y + 0.10f, 0.32f }), "Build mid-air swing pose");
+			TerrainInput lowT{};
+			lowT.left = { true, -0.07f, { 0, 0, 1 } };
+			auto p0 = swingPose;
+			const auto d0 = ctrlCurb.Apply(p0, left, right, aw, 0.0f, 1.0f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, lowT);
+			float prevOff = d0.terrainOffL;
+			float maxStepCm = 0.0f;
+			float minReach = 1.0f;
+			TerrainInput curbT{};
+			curbT.left = { true, +0.38f, { 0, 0, 1 } };
+			for (int s = 0; s < 12; ++s) {
+				auto p = swingPose;
+				const auto d = ctrlCurb.Apply(p, left, right, aw, 0.0f, 1.0f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, curbT);
+				const auto fk = ComputeLegFk(p, left);
+				maxStepCm = std::max(maxStepCm, std::abs(d.terrainOffL - prevOff) * 100.0f);
+				minReach = std::min(minReach, Length(fk.footPos - fk.thighPos) / (fk.upperLen + fk.lowerLen));
+				prevOff = d.terrainOffL;
+			}
+			std::printf("  TerrainIK mid-air swing curb hit: max1fStep=%.2fcm minReach=%.3f\n", maxStepCm, minReach);
+			Check(maxStepCm < 5.0f, "High curb ray hit under swinging foot glides smoothly (< 5 cm/f vs 10.2 cm/f)");
+			Check(minReach > 0.50f, "High curb ray hit under swinging foot never folds leg to 0.39 reach");
+		}
+	}
+
+	void TestUphillStairUprightPelvis()
+	{
+		std::printf("Testing uphill stair-climbing upright pelvis (Walk/Run Slope_up, flat Walk/Run/Sprint, capsule lag, downhill)...\n");
+		MotionDatabase db;
+		std::string err;
+		Check(db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err), "Load holstered.mmdb for stair pelvis test");
+		if (db.clips.empty()) return;
+
+		const char* clipNames[6]{
+			"M_Relaxed_Walk_Slope_up_Loop_F",
+			"M_Relaxed_Run_Slope_up_Loop_F",
+			"M_Relaxed_Walk_Loop_F",
+			"M_Relaxed_Run_Loop_F",
+			"M_Relaxed_Sprint_Loop_F",
+			"M_Relaxed_Walk_Slope_down_Loop_F",
+		};
+		int clipIds[6]{ -1, -1, -1, -1, -1, -1 };
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			for (int k = 0; k < 6; ++k) {
+				if (db.clips[i].name == clipNames[k]) clipIds[k] = static_cast<int>(i);
+			}
+		}
+		for (int k = 0; k < 6; ++k) {
+			Check(clipIds[k] >= 0, "Found stair/slope test clip in holstered.mmdb");
+			if (clipIds[k] < 0) return;
+		}
+
+		std::vector<std::string> rels;
+		for (int k = 0; k < 6; ++k) rels.push_back(db.clips[static_cast<std::size_t>(clipIds[k])].glbRelPath);
+		ClipLibrary lib;
+		Check(LoadClipLibrary(db.rootDir, rels, lib, err), "Load stair/slope GLBs");
+		if (!lib.Valid()) return;
+
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) byName[ToLower(names[i])] = i;
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName["l_toe"] };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName["r_toe"] };
+		Check(left.Valid() && right.Valid(), "Leg chains valid for stair pelvis test");
+
+		ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		std::vector<JointTrs> trs;
+		auto samplePose = [&](std::size_t a_idx, float a_ratio, std::vector<InertialPoseJoint>& a_out) {
+			ozz::animation::SamplingJob job;
+			job.animation = lib.animations[a_idx].get();
+			job.context = &ctx;
+			job.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+			job.output = ozz::make_span(soa);
+			(void)job.Run();
+			UnpackSoaToTrs(soa, lib.NumJoints(), trs);
+			a_out.resize(static_cast<std::size_t>(lib.NumJoints()));
+			for (int j = 0; j < lib.NumJoints(); ++j) {
+				for (int c = 0; c < 3; ++c) a_out[static_cast<std::size_t>(j)].pos[c] = trs[static_cast<std::size_t>(j)].pos[c];
+				for (int c = 0; c < 4; ++c) a_out[static_cast<std::size_t>(j)].rot[c] = trs[static_cast<std::size_t>(j)].rot[c];
+			}
+		};
+
+		auto kneeFlexDeg = [](const LegFkSnapshot& fk) noexcept -> float {
+			const Vec3 u = fk.calfPos - fk.thighPos;
+			const Vec3 v = fk.footPos - fk.calfPos;
+			const float du = Length(u), dv = Length(v);
+			if (du < 1e-4f || dv < 1e-4f) return 0.0f;
+			const float c = std::clamp(Dot(u, v) / (du * dv), -1.0f, 1.0f);
+			return std::acos(c) * 57.29578f;
+		};
+
+		struct StairResult {
+			float minHipsZ = 99.0f;
+			float avgHipsZ = 0.0f;
+			float maxDropCm = 0.0f;
+			float maxLiftCm = 0.0f;
+			float avgMidKneeDeg = 0.0f;
+			float max1fHipsDzCm = 0.0f;
+			float max1fFootDzCm = 0.0f;
+			float maxReachFrac = 0.0f;
+		};
+
+		auto runCase = [&](std::size_t a_libIdx, float a_speed, float a_slopeDeg, float a_slopeW, float a_uphillW, float a_capsuleLagM = 0.0f) {
+			const auto& sc = db.clips[static_cast<std::size_t>(clipIds[a_libIdx])];
+			const float grade = std::tan(a_slopeDeg * 0.0174532925f);
+			FootLockController fl;
+			FootLockController::Config cfg{};
+			cfg.minAnkleFloorZ = 0.095f;
+			cfg.slopeClipWeight = a_slopeW;
+			cfg.uphillSlopeClipWeight = a_uphillW;
+			cfg.travelSlopeRad = a_slopeDeg * 0.0174532925f;
+			cfg.followToeRoll = (a_speed >= 3.0f && a_slopeW < 0.1f);
+
+			PelvisDynamicsInput dyn{};
+			dyn.enabled = true;
+			dyn.gravityScaleG = 1.0f;
+
+			constexpr float dt = 1.0f / 60.0f;
+			float capY = 0.0f, capZ = 0.0f, clipT = 0.0f;
+			float prevHipsZ = 0.0f, prevLz = 0.0f, prevRz = 0.0f;
+			bool hasPrev = false;
+			int midKneeN = 0;
+			StairResult res{};
+			constexpr int kWarmup = 20;
+			constexpr int kFrames = 110;
+
+			for (int s = 0; s < kWarmup + kFrames; ++s) {
+				const float dur = std::max(sc.DurationSec(), 1e-4f);
+				const float tWrap = std::fmod(clipT, dur);
+				std::vector<InertialPoseJoint> p;
+				samplePose(a_libIdx, tWrap / dur, p);
+
+				const float fEx = tWrap * sc.fps;
+				const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fEx), sc.frameCount - 1u);
+				const std::uint32_t f1 = (f0 + 1u) % sc.frameCount;
+				const float frac = std::clamp(fEx - static_cast<float>(f0), 0.0f, 1.0f);
+				const auto& mf0 = db.frames[sc.startFrameIndex + f0];
+				const auto& mf1 = db.frames[sc.startFrameIndex + f1];
+				const float cL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
+				const float cR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+				const float cSpd = mf0.rootSpeedXY + (mf1.rootSpeedXY - mf0.rootSpeedXY) * frac;
+
+				const LegFkSnapshot preL = ComputeLegFk(p, left);
+				const LegFkSnapshot preR = ComputeLegFk(p, right);
+				TerrainInput terr{};
+				terr.left.valid = true;
+				terr.left.groundLocalZ = std::clamp(preL.footPos.y * grade + a_capsuleLagM, -0.22f, 0.30f);
+				terr.right.valid = true;
+				terr.right.groundLocalZ = std::clamp(preR.footPos.y * grade + a_capsuleLagM, -0.22f, 0.30f);
+
+				capY += a_speed * dt;
+				capZ += a_speed * grade * dt;
+				Transform aw{};
+				aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+				aw.pos = { 0.0f, capY, capZ };
+
+				const auto dbg = fl.Apply(p, left, right, aw, cL, cR, a_speed, cSpd, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR, dyn);
+				const LegFkSnapshot postL = ComputeLegFk(p, left);
+				const LegFkSnapshot postR = ComputeLegFk(p, right);
+
+				if (s >= kWarmup) {
+					res.minHipsZ = std::min(res.minHipsZ, postL.hipsPos.z);
+					res.avgHipsZ += postL.hipsPos.z;
+					res.maxDropCm = std::max(res.maxDropCm, dbg.pelvisDrop * 100.0f);
+					res.maxLiftCm = std::max(res.maxLiftCm, dbg.pelvisLift * 100.0f);
+					if (cL > 0.7f && std::abs(postL.footPos.y) < 0.12f) {
+						res.avgMidKneeDeg += kneeFlexDeg(postL);
+						++midKneeN;
+					}
+					if (cR > 0.7f && std::abs(postR.footPos.y) < 0.12f) {
+						res.avgMidKneeDeg += kneeFlexDeg(postR);
+						++midKneeN;
+					}
+					const float reachL = Length(postL.footPos - postL.thighPos) / (postL.upperLen + postL.lowerLen);
+					const float reachR = Length(postR.footPos - postR.thighPos) / (postR.upperLen + postR.lowerLen);
+					res.maxReachFrac = std::max(res.maxReachFrac, std::max(reachL, reachR));
+					if (hasPrev) {
+						res.max1fHipsDzCm = std::max(res.max1fHipsDzCm, std::abs(postL.hipsPos.z - prevHipsZ) * 100.0f);
+						res.max1fFootDzCm = std::max(res.max1fFootDzCm, std::max(std::abs(postL.footPos.z - prevLz), std::abs(postR.footPos.z - prevRz)) * 100.0f);
+					}
+					prevHipsZ = postL.hipsPos.z;
+					prevLz = postL.footPos.z;
+					prevRz = postR.footPos.z;
+					hasPrev = true;
+				}
+				clipT += dt;
+			}
+			res.avgHipsZ /= static_cast<float>(kFrames);
+			if (midKneeN > 0) res.avgMidKneeDeg /= static_cast<float>(midKneeN);
+			return res;
+		};
+
+		const auto walkSlope28 = runCase(0, 1.69f, 28.0f, 1.0f, 1.0f);
+		const auto runSlope28  = runCase(1, 3.83f, 28.0f, 1.0f, 1.0f);
+		const auto runSlope11  = runCase(1, 3.83f, 11.0f, 1.0f, 1.0f);
+		const auto walkFlat28  = runCase(2, 1.69f, 28.0f, 0.0f, 0.0f);
+		const auto runFlat28   = runCase(3, 3.83f, 28.0f, 0.0f, 0.0f);
+		const auto sprint28    = runCase(4, 5.98f, 28.0f, 0.0f, 0.0f);
+		const auto walkLag28   = runCase(0, 1.69f, 28.0f, 1.0f, 1.0f, +0.12f);
+		const auto walkDown28  = runCase(5, 1.69f, -28.0f, 1.0f, 0.0f);
+
+		auto printRes = [](const char* label, const StairResult& r) {
+			std::printf("  %-22s: hipsZ=[%.3f..avg %.3f]m drop=%.1fcm lift=%.1fcm midKnee=%.1fd max1fHips=%.2fcm max1fFoot=%.2fcm maxReach=%.3f\n",
+				label, r.minHipsZ, r.avgHipsZ, r.maxDropCm, r.maxLiftCm, r.avgMidKneeDeg, r.max1fHipsDzCm, r.max1fFootDzCm, r.maxReachFrac);
+		};
+		printRes("Walk_Slope_up 28d", walkSlope28);
+		printRes("Run_Slope_up 28d", runSlope28);
+		printRes("Run_Slope_up 11d", runSlope11);
+		printRes("Walk_Loop_F 28d", walkFlat28);
+		printRes("Run_Loop_F 28d", runFlat28);
+		printRes("Sprint_Loop_F 28d", sprint28);
+		printRes("Walk_Slope_up +12lag", walkLag28);
+		printRes("Walk_Slope_down -28d", walkDown28);
+
+		Check(walkSlope28.minHipsZ >= 0.87f && walkSlope28.avgHipsZ >= 0.94f,
+			"Walk_Slope_up 28-deg stairs stays upright (min >= 0.87m, avg >= 0.94m vs legacy 0.73m crouch)");
+		Check(walkSlope28.avgMidKneeDeg < 58.0f,
+			"Walk_Slope_up 28-deg mid-stance knee opens upright (< 58 deg vs legacy 67-90 deg crouch)");
+		Check(runSlope28.minHipsZ >= 0.90f && runSlope28.avgHipsZ >= 0.96f,
+			"Run_Slope_up 28-deg stairs stays upright (min >= 0.90m, avg >= 0.96m vs legacy 0.75m crouch)");
+		Check(runSlope11.minHipsZ >= 0.90f && runSlope11.avgHipsZ >= 0.96f,
+			"Run_Slope_up 11-deg mild ramp stays upright (eliminates 0.744m crouch repro)");
+		Check(walkFlat28.minHipsZ >= 0.88f && walkFlat28.maxDropCm <= 8.5f,
+			"Flat Walk_Loop_F climbing 28-deg stairs avoids blind -22cm crouch drop");
+		Check(runFlat28.minHipsZ >= 0.89f && runFlat28.maxDropCm <= 8.5f,
+			"Flat Run_Loop_F climbing 28-deg stairs avoids blind -22cm crouch drop");
+		Check(sprint28.minHipsZ >= 0.89f && sprint28.maxDropCm <= 8.5f,
+			"Sprint_Loop_F climbing 28-deg stairs avoids blind -22cm crouch drop");
+		Check(walkLag28.avgHipsZ > walkSlope28.avgHipsZ + 0.01f,
+			"Elevated mid-stance capsule-lag tread lifts pelvis further upright");
+		Check(walkDown28.maxLiftCm < 0.5f,
+			"Downhill Slope_down never triggers uphill pelvis lift");
+		Check(walkSlope28.max1fHipsDzCm < 2.5f && runSlope28.max1fHipsDzCm < 2.5f && walkFlat28.max1fHipsDzCm < 2.5f,
+			"Uphill stair pelvis height transitions smoothly (< 2.5 cm/frame)");
+		Check(walkSlope28.maxReachFrac < 0.995f && runSlope28.maxReachFrac < 0.995f && walkFlat28.maxReachFrac < 0.995f,
+			"Uphill stair legs stay within natural anatomical reach without straight-leg lock");
+
+		// Discrete staircase penetration, smoothness & flat-tread sole leveling checks
+		// (19 cm risers, 34 cm horizontal treads — reproduces live capture 20261215_233145).
+		auto runDiscreteStairClipCheck = [&](const char* a_label, std::size_t a_libIdx, float a_speed, float a_slopeW, float a_uphillW, float a_downhillW = 0.0f) {
+			const auto& sc = db.clips[static_cast<std::size_t>(clipIds[a_libIdx])];
+			constexpr float kTread = 0.34f;
+			constexpr float kRiser = 0.19f;
+			const float sign = (a_downhillW > 0.5f) ? -1.0f : 1.0f;
+			const float stairGrade = sign * (kRiser / kTread);
+			auto stepZAt = [&](float a_worldY) noexcept -> float {
+				// Capsule rides tangent to the TOP of step nosings in both directions:
+				// uphill (sign=+1) steps lie below y*grade via floor(); downhill (sign=-1)
+				// steps lie below y*grade via ceil() so capZ never tunnels inside concrete!
+				const float idx = (sign > 0.0f) ? std::floor(a_worldY / kTread) : std::ceil(a_worldY / kTread);
+				return idx * (sign * kRiser);
+			};
+			FootLockController fl;
+			FootLockController::Config cfg{};
+			cfg.minAnkleFloorZ = 0.095f;
+			cfg.slopeClipWeight = a_slopeW;
+			cfg.uphillSlopeClipWeight = a_uphillW;
+			cfg.downhillSlopeClipWeight = a_downhillW;
+			cfg.travelSlopeRad = std::atan(stairGrade);
+			cfg.followToeRoll = (a_speed >= 3.0f && a_slopeW < 0.1f);
+			PelvisDynamicsInput dyn{};
+			dyn.enabled = true;
+			dyn.gravityScaleG = 1.0f;
+
+			constexpr float dt = 1.0f / 60.0f;
+			float capY = 0.0f, clipT = 0.0f;
+			float worstAnklePenCm = 0.0f;
+			float worstPlantedBallPenCm = 0.0f;
+			float worst1fFootDzCm = 0.0f;
+			float maxPlantedToeDeg = 0.0f;
+			float minHipsZ = 99.0f, maxHipsZ = -99.0f;
+			float maxHeelWalkBallAboveAnkleCm = -99.0f;
+			float prevLz = 0.0f, prevRz = 0.0f;
+			bool hasPrev = false;
+
+			for (int s = 0; s < 140; ++s) {
+				const float dur = std::max(sc.DurationSec(), 1e-4f);
+				const float tWrap = std::fmod(clipT, dur);
+				std::vector<InertialPoseJoint> p;
+				samplePose(a_libIdx, tWrap / dur, p);
+				const float fEx = tWrap * sc.fps;
+				const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fEx), sc.frameCount - 1u);
+				const std::uint32_t f1 = (f0 + 1u) % sc.frameCount;
+				const float frac = std::clamp(fEx - static_cast<float>(f0), 0.0f, 1.0f);
+				const auto& mf0 = db.frames[sc.startFrameIndex + f0];
+				const auto& mf1 = db.frames[sc.startFrameIndex + f1];
+				const float cL = mf0.contactL + (mf1.contactL - mf0.contactL) * frac;
+				const float cR = mf0.contactR + (mf1.contactR - mf0.contactR) * frac;
+				const float cSpd = mf0.rootSpeedXY + (mf1.rootSpeedXY - mf0.rootSpeedXY) * frac;
+
+				const LegFkSnapshot preL = ComputeLegFk(p, left);
+				const LegFkSnapshot preR = ComputeLegFk(p, right);
+				capY += a_speed * dt;
+				const float capZ = capY * stairGrade;
+				Transform aw{};
+				aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+				aw.pos = { 0.0f, capY, capZ };
+
+				TerrainInput terr{};
+				auto sampleStairWithForefoot = [&](std::size_t a_idx, const LegFkSnapshot& a_pre, float a_contact) noexcept -> TerrainFootSample {
+					TerrainFootSample ts{};
+					ts.valid = true;
+					float probeWorldY = capY + a_pre.footPos.y;
+					float pinX = 0.0f, pinY = 0.0f;
+					const bool isLocked = fl.TryGetLockedFootWorldXY(a_idx, pinX, pinY);
+					if (isLocked && std::abs(pinY - probeWorldY) < 0.45f) {
+						probeWorldY = pinY;
+					}
+					float gZ = stepZAt(probeWorldY);
+					const float fwd = a_pre.footPos.y - a_pre.hipsPos.y;
+					const float fwdW = OSF::Locomotion::Math::Smoothstep(-0.04f, 0.08f, fwd);
+					if (!isLocked && sign > 0.0f && fwdW > 1e-3f) {
+						const float swingW = 1.0f - OSF::Locomotion::Math::Smoothstep(0.05f, 0.50f, a_contact);
+						const float lowSwingW = 1.0f - OSF::Locomotion::Math::Smoothstep(0.24f, 0.36f, a_pre.footPos.z);
+						const float lookAheadM = 0.065f + 0.060f * (swingW * lowSwingW);
+						const float toeGZ = stepZAt(probeWorldY + lookAheadM);
+						const float rise = toeGZ - gZ;
+						if (rise > 0.02f && rise <= 0.27f) {
+							gZ += rise * fwdW;
+						}
+					}
+					ts.groundLocalZ = std::max(gZ - capZ, -0.22f);
+					ts.normalLocal = { 0.0f, 0.0f, 1.0f }; // flat horizontal stair tread
+					return ts;
+				};
+				terr.left = sampleStairWithForefoot(0u, preL, cL);
+				terr.right = sampleStairWithForefoot(1u, preR, cR);
+
+				const auto dbg = fl.Apply(p, left, right, aw, cL, cR, a_speed, cSpd, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR, dyn);
+				if (s >= 20) {
+					const LegFkSnapshot postL = ComputeLegFk(p, left);
+					const LegFkSnapshot postR = ComputeLegFk(p, right);
+					minHipsZ = std::min(minHipsZ, postL.hipsPos.z);
+					maxHipsZ = std::max(maxHipsZ, postL.hipsPos.z);
+					if (hasPrev) {
+						worst1fFootDzCm = std::max(worst1fFootDzCm,
+							std::max(std::abs(postL.footPos.z - prevLz), std::abs(postR.footPos.z - prevRz)) * 100.0f);
+					}
+					prevLz = postL.footPos.z;
+					prevRz = postR.footPos.z;
+					hasPrev = true;
+
+					auto checkLeg = [&](const LegFkSnapshot& fk, const LegChainIndices& ch, float contact, float toeDeg) {
+						const float stepAtAnkle = stepZAt(capY + fk.footPos.y) - capZ;
+						const float anklePen = (stepAtAnkle + 0.095f) - fk.footPos.z;
+						worstAnklePenCm = std::max(worstAnklePenCm, anklePen * 100.0f);
+						const auto& jToe = p[static_cast<std::size_t>(ch.toe)];
+						const Vec3 toeBall = fk.footPos + ik_detail::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
+						if (contact > 0.70f) {
+							const float ballPen = stepAtAnkle - toeBall.z;
+							worstPlantedBallPenCm = std::max(worstPlantedBallPenCm, ballPen * 100.0f);
+							maxPlantedToeDeg = std::max(maxPlantedToeDeg, std::abs(toeDeg));
+							if (fk.footPos.y - fk.hipsPos.y >= -0.05f) {
+								maxHeelWalkBallAboveAnkleCm = std::max(maxHeelWalkBallAboveAnkleCm, (toeBall.z - fk.footPos.z) * 100.0f);
+							}
+						}
+					};
+					checkLeg(postL, left, cL, dbg.toeBendDegL);
+					checkLeg(postR, right, cR, dbg.toeBendDegR);
+				}
+				clipT += dt;
+			}
+			const float hipsSpanCm = (maxHipsZ - minHipsZ) * 100.0f;
+			std::printf("  DiscreteStairs %-16s: anklePen=%.1fcm plantBallPen=%.1fcm max1fFootDz=%.2fcm hips=[%.3f..%.3f](%.1fcm) maxPlantToe=%.1fd heelBallDelta=%+.1fcm\n",
+				a_label, worstAnklePenCm, worstPlantedBallPenCm, worst1fFootDzCm, minHipsZ, maxHipsZ, hipsSpanCm, maxPlantedToeDeg, maxHeelWalkBallAboveAnkleCm);
+			Check(worst1fFootDzCm < 8.5f,
+				"Discrete stair climb has zero 15-26 cm single-frame foot teleports (< 8.5 cm/f)");
+			if (a_uphillW > 0.5f && a_libIdx == 0) {
+				Check(hipsSpanCm < 16.0f,
+					"Uphill Walk_Slope_up eliminates 24.5 cm pelvis pogo-stick bounce (< 16 cm span)");
+				Check(maxHeelWalkBallAboveAnkleCm < 0.0f,
+					"Uphill Walk_Slope_up levels +30 deg ramp pitch on horizontal treads (no heel-walking with ball above ankle)");
+			}
+			if (a_downhillW > 0.5f) {
+				Check(worstPlantedBallPenCm < 3.0f,
+					"Downhill Walk_Slope_down levels -30 deg ramp pitch on horizontal treads (eliminates 7-11 cm ball/toe clipping)");
+			}
+		};
+		runDiscreteStairClipCheck("Walk_Slope_up",   0, 1.69f, 1.0f, 1.0f, 0.0f);
+		runDiscreteStairClipCheck("Run_Slope_up",    1, 3.83f, 1.0f, 1.0f, 0.0f);
+		runDiscreteStairClipCheck("Walk_Slope_down", 5, 1.69f, 1.0f, 0.0f, 1.0f);
+		runDiscreteStairClipCheck("Walk_Loop_F",     2, 1.69f, 0.0f, 0.0f, 0.0f);
+		runDiscreteStairClipCheck("Run_Loop_F",      3, 3.83f, 0.0f, 0.0f, 0.0f);
+
+		// Sloped-collision no-double-tilt regression (reproduces live capture 233145 f=638..658 where
+		// Walk_Slope_up hit a +26 deg sloped collision normal and double-tilted toes skyward, ball > ankle):
+		{
+			auto checkSlopedNormal = [&](std::size_t a_libIdx, float a_slopeDeg, float a_upW, float a_dnW, const char* a_label) {
+				const auto& sc = db.clips[static_cast<std::size_t>(clipIds[a_libIdx])];
+				const float rad = a_slopeDeg * 0.0174532925f;
+				const float grade = std::tan(rad);
+				const Vec3 slopeN{ 0.0f, -std::sin(rad), std::cos(rad) };
+				FootLockController fl;
+				FootLockController::Config cfg{};
+				cfg.minAnkleFloorZ = 0.095f;
+				cfg.slopeClipWeight = 1.0f;
+				cfg.uphillSlopeClipWeight = a_upW;
+				cfg.downhillSlopeClipWeight = a_dnW;
+				cfg.travelSlopeRad = rad;
+				constexpr float dt = 1.0f / 60.0f;
+				float capY = 0.0f, capZ = 0.0f, clipT = 0.0f;
+				float maxBallAboveAnkleCm = -99.0f;
+				float minBallAboveSlopeCm = 99.0f;
+				for (int s = 0; s < 100; ++s) {
+					const float dur = std::max(sc.DurationSec(), 1e-4f);
+					const float tWrap = std::fmod(clipT, dur);
+					std::vector<InertialPoseJoint> p;
+					samplePose(a_libIdx, tWrap / dur, p);
+					const float fEx = tWrap * sc.fps;
+					const std::uint32_t f0 = std::min<std::uint32_t>(static_cast<std::uint32_t>(fEx), sc.frameCount - 1u);
+					const auto& mf = db.frames[sc.startFrameIndex + f0];
+					const LegFkSnapshot preL = ComputeLegFk(p, left);
+					const LegFkSnapshot preR = ComputeLegFk(p, right);
+					capY += 1.69f * dt;
+					capZ += 1.69f * grade * dt;
+					Transform aw{};
+					aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
+					aw.pos = { 0.0f, capY, capZ };
+					auto sampleRamp = [&](std::size_t a_idx, const LegFkSnapshot& a_pre) noexcept -> TerrainFootSample {
+						float localY = a_pre.footPos.y;
+						float pinX = 0.0f, pinY = 0.0f;
+						if (fl.TryGetLockedFootWorldXY(a_idx, pinX, pinY)) {
+							const float pLocalY = pinY - capY;
+							if (std::abs(pLocalY - localY) < 0.45f) localY = pLocalY;
+						}
+						return { true, std::clamp(localY * grade, -0.22f, 0.35f), slopeN };
+					};
+					TerrainInput terr{};
+					terr.left  = sampleRamp(0u, preL);
+					terr.right = sampleRamp(1u, preR);
+					(void)fl.Apply(p, left, right, aw, mf.contactL, mf.contactR, 1.69f, mf.rootSpeedXY, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR);
+					if (s >= 20) {
+						auto inspect = [&](const LegChainIndices& ch, float c, float gAnkle) {
+							if (c < 0.70f) return;
+							const LegFkSnapshot fk = ComputeLegFk(p, ch);
+							const auto& jToe = p[static_cast<std::size_t>(ch.toe)];
+							const Vec3 ball = fk.footPos + ik_detail::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
+							maxBallAboveAnkleCm = std::max(maxBallAboveAnkleCm, (ball.z - fk.footPos.z) * 100.0f);
+							const Vec3 rel{ ball.x - fk.footPos.x, ball.y - fk.footPos.y, ball.z - gAnkle };
+							minBallAboveSlopeCm = std::min(minBallAboveSlopeCm, Dot(rel, slopeN) * 100.0f);
+						};
+						inspect(left, mf.contactL, terr.left.groundLocalZ);
+						inspect(right, mf.contactR, terr.right.groundLocalZ);
+					}
+					clipT += dt;
+				}
+				std::printf("  SlopedRamp %-20s: maxBallAboveAnkle=%+.1fcm minBallAboveSlope=%+.1fcm\n",
+					a_label, maxBallAboveAnkleCm, minBallAboveSlopeCm);
+				if (a_upW > 0.5f) {
+					Check(maxBallAboveAnkleCm < 1.5f && minBallAboveSlopeCm > -2.0f,
+						"Walk_Slope_up on +26 deg sloped collision eliminates +4 cm double-tilt while staying flush with slope");
+				} else {
+					Check(minBallAboveSlopeCm > -1.0f && maxBallAboveAnkleCm < -8.0f,
+						"Walk_Slope_down on -28 deg sloped ramp conforms cleanly to slope without lifting toes");
+				}
+			};
+			checkSlopedNormal(0, +26.0f, 1.0f, 0.0f, "Walk_Slope_up +26d");
+			checkSlopedNormal(5, -28.0f, 0.0f, 1.0f, "Walk_Slope_down -28d");
+		}
+	}
 }
 
 int main()
@@ -3746,6 +4459,8 @@ int main()
 	TestRunStartTrailingFootSoftTether();
 	TestUnevenTerrainReboundAndSprintPelvisDynamicsFluidity();
 	TestCrouchAndMildSlopeToeRegressions();
+	TestLiveCaptureSnapRegressions();
+	TestUphillStairUprightPelvis();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-footlock-test: PASS\n");
 	}

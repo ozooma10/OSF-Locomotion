@@ -442,6 +442,11 @@ namespace OSF::Locomotion::Animation
 			_prevCapX = 0.0f;
 			_prevCapY = 0.0f;
 			_hasPrevPos = false;
+			_prevCapDirX = 0.0f;
+			_prevCapDirY = 0.0f;
+			_prevCapSpeed = 0.0f;
+			_hasPrevCapMotion = false;
+			_wallSlideHoldSec = 0.0f;
 			_activePosLimitM = 0.0f;
 		}
 
@@ -458,6 +463,11 @@ namespace OSF::Locomotion::Animation
 			_prevCapX = a_capX;
 			_prevCapY = a_capY;
 			_hasPrevPos = true;
+			_prevCapDirX = 0.0f;
+			_prevCapDirY = 0.0f;
+			_prevCapSpeed = 0.0f;
+			_hasPrevCapMotion = false;
+			_wallSlideHoldSec = 0.0f;
 		}
 
 		// Advances visual yaw offset (CW rad relative to capsule heading) for this frame.
@@ -719,19 +729,61 @@ namespace OSF::Locomotion::Animation
 				_worldPosOffY = 0.0f;
 				_worldPosVelX = 0.0f;
 				_worldPosVelY = 0.0f;
+				_prevCapDirX = 0.0f;
+				_prevCapDirY = 0.0f;
+				_prevCapSpeed = 0.0f;
+				_hasPrevCapMotion = false;
+				_wallSlideHoldSec = 0.0f;
 				_activePosLimitM = 0.0f;
 				return 0.0f;
 			}
 
+			if (_wallSlideHoldSec > 0.0f) {
+				_wallSlideHoldSec = std::max(0.0f, _wallSlideHoldSec - dt);
+			}
+			const float capSpeed = (dt > 1e-5f) ? (capDist / dt) : 0.0f;
+			float curDirX = 0.0f;
+			float curDirY = 0.0f;
+			if (capDist > 1e-4f) {
+				const float invCap = 1.0f / capDist;
+				curDirX = dCapX * invCap;
+				curDirY = dCapY * invCap;
+				// Detect abrupt obstacle / wall-slide impacts (sudden >45% speed loss or >45 deg
+				// lateral deflection in a single frame) so clipDist > capDist never launches the mesh
+				// sideways along the wall slide vector.
+				if (_hasPrevCapMotion && _prevCapSpeed > 0.80f) {
+					const float dirDot = curDirX * _prevCapDirX + curDirY * _prevCapDirY;
+					if (capSpeed < _prevCapSpeed * 0.55f || dirDot < 0.70f) {
+						_wallSlideHoldSec = 0.16f;
+					}
+				}
+				_prevCapDirX = curDirX;
+				_prevCapDirY = curDirY;
+				_prevCapSpeed = capSpeed;
+				_hasPrevCapMotion = true;
+			} else {
+				_prevCapSpeed = 0.0f;
+				_hasPrevCapMotion = false;
+			}
+
 			if (a_mode == OffsetRootMode::kAccumulate && dt > 1e-5f) {
 				// Wall-safe accumulation: only absorb clip-vs-capsule speed difference while the
-				// capsule is actually translating, so blocking against a wall never pushes the mesh through it.
+				// capsule is actually translating; bound forward lead (clipDist > capDist) so sliding
+				// along walls or decelerating into turns never shoves the mesh ahead of the capsule.
 				if (capDist > 1e-4f && std::isfinite(a_clipRootSpeedMps) && std::isfinite(a_playRate)) {
 					const float clipDist = std::max(0.0f, a_clipRootSpeedMps * a_playRate) * dt;
-					const float deltaDist = clipDist - capDist;
-					const float invCap = 1.0f / capDist;
-					_worldPosOffX += dCapX * invCap * deltaDist;
-					_worldPosOffY += dCapY * invCap * deltaDist;
+					float deltaDist = clipDist - capDist;
+					if (deltaDist > 0.0f) {
+						if (_wallSlideHoldSec > 0.0f) {
+							deltaDist = 0.0f;
+						} else {
+							const float fwdProj = _worldPosOffX * curDirX + _worldPosOffY * curDirY;
+							const float fwdHeadroom = 1.0f - warp_detail::Smoothstep(0.055f, 0.095f, fwdProj);
+							deltaDist = std::min({ deltaDist, 0.80f * dt, capDist * 1.15f }) * fwdHeadroom;
+						}
+					}
+					_worldPosOffX += curDirX * deltaDist;
+					_worldPosOffY += curDirY * deltaDist;
 				}
 				const float hl = a_isIdleOrStopping ? a_cfg.posIdleStopHalfLifeSec : a_cfg.posAccumulateHalfLifeSec;
 				warp_detail::DecayCriticallyDamped(_worldPosOffX, _worldPosVelX, hl, dt);
@@ -854,6 +906,11 @@ namespace OSF::Locomotion::Animation
 		float _prevCapX = 0.0f;
 		float _prevCapY = 0.0f;
 		bool  _hasPrevPos = false;
+		float _prevCapDirX = 0.0f;
+		float _prevCapDirY = 0.0f;
+		float _prevCapSpeed = 0.0f;
+		bool  _hasPrevCapMotion = false;
+		float _wallSlideHoldSec = 0.0f;
 		float _activePosLimitM = 0.0f;
 	};
 
@@ -1981,6 +2038,10 @@ namespace OSF::Locomotion::Animation
 			_prevHeading = 0.0f;
 			_prevFwdSpeed = 0.0f;
 			_hasPrev = false;
+			_moveIntentAlpha = 0.0f;
+			_lastMoveAoYawDeg = 0.0f;
+			_lastMoveAoWeight = 0.0f;
+			_lastMoveLookCw = 0.0f;
 		}
 
 		// Apply the mesh-space lean and aim libraries to the upper body.
@@ -2082,13 +2143,31 @@ namespace OSF::Locomotion::Animation
 			_prevFwdSpeed = fwdSpeed;
 			_hasPrev = true;
 
+			// Smooth moving-vs-idle gaze blend so brief input taps/releases mid-turn never jump
+			// target gaze by 90+ deg in a single frame (idle tests start at _moveIntentAlpha = 0).
+			if (dt > 1e-5f) {
+				if (a_hasMoveInput) {
+					_moveIntentAlpha += (1.0f - _moveIntentAlpha) * Math::ExpAlpha(dt, 0.035f);
+				} else {
+					_moveIntentAlpha *= Math::ExpDecay(dt, 0.085f);
+					if (_moveIntentAlpha < 1e-3f) {
+						_moveIntentAlpha = 0.0f;
+					}
+				}
+			}
+
 			if (!useMocapAimOffset) {
 				// 3. Procedural head + upper-chest look-ahead (fallback when .mmao unavailable).
+				float idleLookCw = 0.0f;
+				if (speed < 0.35f && absCam < 1.85f) {
+					const float frontFade = (absCam > 1.20f)
+						? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
+						: 1.0f;
+					idleLookCw = std::clamp(camErrCw * 0.45f, -a_cfg.maxLookYawRad * 0.85f, a_cfg.maxLookYawRad * 0.85f) * frontFade;
+				}
 				if (a_hasMoveInput) {
 					const float turnLookAlpha = warp_detail::Smoothstep(0.08f, 0.30f, absDes);
-					const float seamFade = (absDes > 2.4f)
-						? std::clamp((warp_detail::kPi - absDes) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
-						: 1.0f;
+					const float seamFade = 1.0f - warp_detail::Smoothstep(2.25f, warp_detail::kPi, absDes);
 					const float moveLook = std::clamp(desErrCw * 0.75f, -a_cfg.maxLookYawRad, a_cfg.maxLookYawRad) * seamFade;
 					float camLook = 0.0f;
 					if (absCam < 1.85f) {
@@ -2097,15 +2176,9 @@ namespace OSF::Locomotion::Animation
 							: 1.0f;
 						camLook = std::clamp(camErrCw * 0.30f, -0.35f, 0.35f) * frontFade;
 					}
-					targetLookCw = camLook + (moveLook - camLook) * turnLookAlpha;
-				} else if (speed < 0.35f) {
-					if (absCam < 1.85f) {
-						const float frontFade = (absCam > 1.20f)
-							? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
-							: 1.0f;
-						targetLookCw = std::clamp(camErrCw * 0.45f, -a_cfg.maxLookYawRad * 0.85f, a_cfg.maxLookYawRad * 0.85f) * frontFade;
-					}
+					_lastMoveLookCw = camLook + (moveLook - camLook) * turnLookAlpha;
 				}
+				targetLookCw = idleLookCw + (_lastMoveLookCw - idleLookCw) * _moveIntentAlpha;
 
 				// 4. Procedural camera-pitch tracking (fallback when .mmao unavailable).
 				if (std::isfinite(a_camPitchRad) && absCam < 1.85f) {
@@ -2148,27 +2221,23 @@ namespace OSF::Locomotion::Animation
 			float targetAoWeight = 0.0f;
 			if (aoMask > 1e-4f) {
 				const float speedFrac = std::clamp((speed - 1.5f) / 4.8f, 0.0f, 1.0f);
+				const float camYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
+				const float idleSpeedBlend = warp_detail::Smoothstep(0.20f, 0.55f, speed);
+				const float idleAoWeight = std::lerp(0.92f, 0.65f, idleSpeedBlend) * aoMask;
 				if (a_hasMoveInput) {
 					// Continuous C1 blend between camera-facing gaze (absDes <= ~4.5 deg) and
-					// movement-intent look-ahead (absDes >= ~17 deg), eliminating the hard target
-					// discontinuity at 8 deg when moving sideways relative to a stationary camera.
+					// movement-intent look-ahead (absDes >= ~17 deg), fading cleanly to 0 at +-180 deg
+					// so turning past the rear seam never flips gaze sign.
 					const float turnLookAlpha = warp_detail::Smoothstep(0.08f, 0.30f, absDes);
-					const float seamFade = (absDes > 2.4f)
-						? std::clamp((warp_detail::kPi - absDes) / (warp_detail::kPi - 2.4f), 0.25f, 1.0f)
-						: 1.0f;
+					const float seamFade = 1.0f - warp_detail::Smoothstep(2.25f, warp_detail::kPi, absDes);
 					const float moveYawDeg = std::clamp(desErrCw * kRadToDeg * 0.78f, -65.0f, 65.0f) * seamFade;
 					const float moveWeight = (0.85f - 0.20f * speedFrac) * aoMask;
-					const float camYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
 					const float camWeight = (0.75f - 0.42f * speedFrac) * aoMask;
-					targetAoYawDeg = camYawDeg + (moveYawDeg - camYawDeg) * turnLookAlpha;
-					targetAoWeight = camWeight + (moveWeight - camWeight) * turnLookAlpha;
-				} else if (speed < 0.35f) {
-					targetAoYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
-					targetAoWeight = 0.92f * aoMask;
-				} else {
-					targetAoYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
-					targetAoWeight = 0.65f * aoMask;
+					_lastMoveAoYawDeg = camYawDeg + (moveYawDeg - camYawDeg) * turnLookAlpha;
+					_lastMoveAoWeight = camWeight + (moveWeight - camWeight) * turnLookAlpha;
 				}
+				targetAoYawDeg = camYawDeg + (_lastMoveAoYawDeg - camYawDeg) * _moveIntentAlpha;
+				targetAoWeight = idleAoWeight + (_lastMoveAoWeight - idleAoWeight) * _moveIntentAlpha;
 
 				if (std::isfinite(a_camPitchRad) && wrapFade > 1e-4f) {
 					const float sprintAtten = 1.0f - 0.30f * std::clamp((speed - 3.0f) / 3.2f, 0.0f, 1.0f);
@@ -2226,12 +2295,32 @@ namespace OSF::Locomotion::Animation
 					Math::ApproachCriticallyDamped(_bankRoll, _bankRollVel, targetBank, cLean);
 					Math::ApproachCriticallyDamped(_accelPitch, _accelPitchVel, targetPitch, cLean);
 				}
+				const float prevAoYawDeg = _aoYawDeg;
+				const float prevAoHeadYawDeg = _aoHeadYawDeg;
 				Math::ApproachCriticallyDamped(_mocapLeanX, _mocapLeanXVel, targetLeanX, cLean);
 				Math::ApproachCriticallyDamped(_mocapLeanY, _mocapLeanYVel, targetLeanY, cLean);
 				Math::ApproachCriticallyDamped(_aoYawDeg, _aoYawVel, targetAoYawDeg, cTorsoAo);
 				Math::ApproachCriticallyDamped(_aoPitchDeg, _aoPitchVel, targetAoPitchDeg, cTorsoAo);
 				Math::ApproachCriticallyDamped(_aoHeadYawDeg, _aoHeadYawVel, targetAoYawDeg, cHeadAo);
 				Math::ApproachCriticallyDamped(_aoHeadPitchDeg, _aoHeadPitchVel, targetAoPitchDeg, cHeadAo);
+
+				// Physiological angular-velocity caps (360 deg/s torso, 500 deg/s head) prevent
+				// >1,000 deg/s head whips on sudden input/camera reversals while preserving crisp
+				// ~80 ms cascaded Head->Chest lead.
+				const float maxTorsoStep = 360.0f * dt;
+				const float dTorso = _aoYawDeg - prevAoYawDeg;
+				if (std::abs(dTorso) > maxTorsoStep) {
+					const float clamped = std::copysign(maxTorsoStep, dTorso);
+					_aoYawDeg = prevAoYawDeg + clamped;
+					_aoYawVel = clamped / dt;
+				}
+				const float maxHeadStep = 500.0f * dt;
+				const float dHead = _aoHeadYawDeg - prevAoHeadYawDeg;
+				if (std::abs(dHead) > maxHeadStep) {
+					const float clamped = std::copysign(maxHeadStep, dHead);
+					_aoHeadYawDeg = prevAoHeadYawDeg + clamped;
+					_aoHeadYawVel = clamped / dt;
+				}
 
 				if (!useMocapAimOffset) {
 					const float headLookHl = std::clamp(lookHl * a_cfg.headLeadHalfLifeScale, 0.028f, 0.085f);
@@ -2457,6 +2546,10 @@ namespace OSF::Locomotion::Animation
 		float _prevHeading = 0.0f;
 		float _prevFwdSpeed = 0.0f;
 		bool  _hasPrev = false;
+		float _moveIntentAlpha = 0.0f;
+		float _lastMoveAoYawDeg = 0.0f;
+		float _lastMoveAoWeight = 0.0f;
+		float _lastMoveLookCw = 0.0f;
 	};
 
 	struct ArmClearanceChainIndices

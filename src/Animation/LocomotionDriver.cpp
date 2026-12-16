@@ -2374,7 +2374,8 @@ namespace OSF::Locomotion::Animation
 					a_dt,
 					offRootCfg,
 					isIdleOrStopping,
-					curveLagFrac, a_query.steerSprint || (stopRotation.plan.fromTurn && stopRotation.Active()),
+					curveLagFrac,
+					a_query.steerSprint || (stopRotation.plan.fromTurn && stopRotation.Active()) || stackInertializer.IsActive(),
 					!a_out.hasMoveInput && (a_query.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 			}
 			a_out.postVisualHeading = offsetRoot.VisualWorldHeading(a_ctx.headingRad);
@@ -2815,6 +2816,36 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+			// Compute exact continuous BlendStack weights of active Slope_up/down clips once so
+			// both BodyDynamics (excess 30-deg hunch easing) and FootLockIK (crossfade & upright lift)
+			// share identical smooth crossfade envelopes.
+			float slopeClipWeight = 0.0f;
+			float uphillSlopeClipWeight = 0.0f;
+			float downhillSlopeClipWeight = 0.0f;
+			if (!blendStack.Empty()) {
+				for (const auto& sl : blendStack.Slots()) {
+					if (!sl.active || sl.weight <= 1e-4f) continue;
+					if (sl.clipIndex >= 0 && static_cast<std::size_t>(sl.clipIndex) < db.clips.size()) {
+						const std::int8_t sDir = db.clips[static_cast<std::size_t>(sl.clipIndex)].slopeDir;
+						if (sDir != 0) {
+							slopeClipWeight += sl.weight;
+							if (sDir > 0) {
+								uphillSlopeClipWeight += sl.weight;
+							} else {
+								downhillSlopeClipWeight += sl.weight;
+							}
+						}
+					}
+				}
+				slopeClipWeight = std::clamp(slopeClipWeight, 0.0f, 1.0f);
+				uphillSlopeClipWeight = std::clamp(uphillSlopeClipWeight, 0.0f, 1.0f);
+				downhillSlopeClipWeight = std::clamp(downhillSlopeClipWeight, 0.0f, 1.0f);
+			} else {
+				slopeClipWeight = (activeClip.slopeDir != 0) ? 1.0f : 0.0f;
+				uphillSlopeClipWeight = (activeClip.slopeDir > 0) ? 1.0f : 0.0f;
+				downhillSlopeClipWeight = (activeClip.slopeDir < 0) ? 1.0f : 0.0f;
+			}
+
 			// Stage 2a: Grounded Slope Upper-Body Modulation (longitudinal climb/descent pitch &
 			// cross-slope equilibrium counter-roll; immediate no-op on flat ground).
 			GroundedBodyDynamicsOutput gbdOut{};
@@ -2840,6 +2871,7 @@ namespace OSF::Locomotion::Animation
 				gbdIn.isSneaking = a_ctx.isSneaking;
 				gbdIn.isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 				gbdIn.isSlopeClip = (activeClip.slopeDir != 0);
+				gbdIn.uphillSlopeClipWeight = uphillSlopeClipWeight;
 				gbdIn.travelSlopeRad = slopeEstimator.SmoothedSlopeRad();
 				gbdIn.hasGroundNormal = hasLastGroundNormal;
 				gbdIn.groundNormalWorld[0] = lastGroundNormalWorld.x;
@@ -2915,22 +2947,10 @@ namespace OSF::Locomotion::Animation
 				const auto limits = Matching::MotionMatcher::GetGroundedLimits(activeClip, a_query, a_combatMode);
 				ikCfg.maxStrideScale = limits.maxStrideScale;
 				ikCfg.followToeRoll = limits.followToeRoll;
-				// Compute exact continuous BlendStack weight of active Slope_up/down clips so
-				// FootLockIK never suffers a 1-frame +29cm double-addition pop on Slope <-> Flat crossfades.
-				float slopeClipWeight = 0.0f;
-				if (!blendStack.Empty()) {
-					for (const auto& sl : blendStack.Slots()) {
-						if (!sl.active || sl.weight <= 1e-4f) continue;
-						if (sl.clipIndex >= 0 && static_cast<std::size_t>(sl.clipIndex) < db.clips.size() &&
-						    db.clips[static_cast<std::size_t>(sl.clipIndex)].slopeDir != 0) {
-							slopeClipWeight += sl.weight;
-						}
-					}
-					slopeClipWeight = std::clamp(slopeClipWeight, 0.0f, 1.0f);
-				} else {
-					slopeClipWeight = (activeClip.slopeDir != 0) ? 1.0f : 0.0f;
-				}
 				ikCfg.slopeClipWeight = slopeClipWeight;
+				ikCfg.uphillSlopeClipWeight = uphillSlopeClipWeight;
+				ikCfg.downhillSlopeClipWeight = downhillSlopeClipWeight;
+				ikCfg.travelSlopeRad = slopeEstimator.SmoothedSlopeRad();
 				ikCfg.isSlopeClip = false;
 				ikCfg.isCrouching = a_ctx.isSneaking;
 				ikCfg.rapidDescentBlend = Math::Smoothstep(1.6f, 3.6f, -a_airStep.verticalVelMps);
@@ -3002,14 +3022,50 @@ namespace OSF::Locomotion::Animation
 				const LegFkSnapshot preL = ComputeLegFk(displayedPose, leftLegChain);
 				const LegFkSnapshot preR = ComputeLegFk(displayedPose, rightLegChain);
 
+				RigMath::Vec3 strideDirLocal{ std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f };
+				const float velBlend = Math::Smoothstep(0.25f, 0.85f, a_query.actualSpeedXY);
+				if (velBlend > 1e-4f) {
+					float vLx = 0.0f, vLy = 1.0f;
+					Math::WorldDeltaToActorLocal(
+						trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
+						a_ctx.headingRad, vLx, vLy);
+					const float vLen = Math::FastHypot(vLx, vLy);
+					if (vLen > 1e-4f) {
+						vLx /= vLen;
+						vLy /= vLen;
+						// Hemisphere-align velocity axis to visual facing axis so braking reversals never pass through 0.
+						if (vLx * strideDirLocal.x + vLy * strideDirLocal.y < 0.0f) {
+							vLx = -vLx;
+							vLy = -vLy;
+						}
+						strideDirLocal.x += (vLx - strideDirLocal.x) * velBlend;
+						strideDirLocal.y += (vLy - strideDirLocal.y) * velBlend;
+					}
+				}
+				const float strideDirLen = Math::FastHypot(strideDirLocal.x, strideDirLocal.y);
+				const RigMath::Vec3 unitStrideLocal = (strideDirLen > 1e-4f)
+					? RigMath::Vec3{ strideDirLocal.x / strideDirLen, strideDirLocal.y / strideDirLen, 0.0f }
+					: RigMath::Vec3{ 0.0f, 1.0f, 0.0f };
+
 				TerrainInput terrain{};
 				if (a_ctx.terrainProbeAllowed && a_ctx.player) {
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTerrainFootRays);
 					if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(a_ctx.player)) {
 						const RigMath::Vec3 footWL = RigMath::TransformPoint(a_ctx.preRoot, preL.footPos);
 						const RigMath::Vec3 footWR = RigMath::TransformPoint(a_ctx.preRoot, preR.footPos);
-						const RigMath::Vec3 probeL{ footWL.x, footWL.y, a_ctx.preRoot.pos.z };
-						const RigMath::Vec3 probeR{ footWR.x, footWR.y, a_ctx.preRoot.pos.z };
+						auto makeFootProbeW = [&](std::size_t a_idx, const RigMath::Vec3& a_footW) noexcept -> RigMath::Vec3 {
+							float pinX = 0.0f, pinY = 0.0f;
+							if (footLock.TryGetLockedFootWorldXY(a_idx, pinX, pinY)) {
+								const float dx = pinX - a_footW.x;
+								const float dy = pinY - a_footW.y;
+								if ((dx * dx + dy * dy) < (0.45f * 0.45f)) {
+									return { pinX, pinY, a_ctx.preRoot.pos.z };
+								}
+							}
+							return { a_footW.x, a_footW.y, a_ctx.preRoot.pos.z };
+						};
+						const RigMath::Vec3 probeL = makeFootProbeW(0u, footWL);
+						const RigMath::Vec3 probeR = makeFootProbeW(1u, footWR);
 						// Start each foot ray high enough above any ledge/cliff edge the foot is already perched on
 						// so hollow/single-sided ramp & cliff meshes don't back-face miss when the capsule slides
 						// down an edge, while keeping flat-ground rayUp at 0.50 m (won't snap onto 0.78 m tables).
@@ -3044,8 +3100,67 @@ namespace OSF::Locomotion::Animation
 							entry.hit = hit;
 							return hit;
 						};
-						const TerrainProbeHit hitL = probeFootCached(0u, probeL, rayUpL);
-						const TerrainProbeHit hitR = probeFootCached(1u, probeR, rayUpR);
+						TerrainProbeHit hitL = probeFootCached(0u, probeL, rayUpL);
+						TerrainProbeHit hitR = probeFootCached(1u, probeR, rayUpR);
+
+						// Forefoot stair-nose look-ahead while moving uphill / over steps: the ankle ray sits
+						// ~16 cm behind the toe tip, so without a forefoot probe the swinging/leading boot
+						// plows into discrete stair risers before the ankle crosses the step edge.
+						const bool probeForefootSteps =
+							a_query.actualSpeedXY > 0.45f &&
+							!a_airStep.isAirbornePose && !a_airStep.isLandingPose &&
+							(slopeEstimator.SmoothedSlopeRad() > 0.06f ||
+							 footLock.IsUphillClimbing() ||
+							 (hitL.valid && (hitL.groundWorldZ - a_ctx.preRoot.pos.z) > 0.04f) ||
+							 (hitR.valid && (hitR.groundWorldZ - a_ctx.preRoot.pos.z) > 0.04f));
+						if (probeForefootSteps) {
+							const RigMath::Vec3 strideDirW = ik_detail::Normalize({
+								a_ctx.preRoot.row0.x * unitStrideLocal.x + a_ctx.preRoot.row1.x * unitStrideLocal.y,
+								a_ctx.preRoot.row0.y * unitStrideLocal.x + a_ctx.preRoot.row1.y * unitStrideLocal.y,
+								0.0f,
+							}, { 0.0f, 1.0f, 0.0f });
+							auto applyForefootProbe = [&](std::size_t a_idx, const LegFkSnapshot& a_pre, float a_contact, float a_rayUp, TerrainProbeHit& a_ioHit) noexcept {
+								float dummyX = 0.0f, dummyY = 0.0f;
+								if (footLock.TryGetLockedFootWorldXY(a_idx, dummyX, dummyY)) {
+									return; // already planted & world-pinned on its tread; never yank up to Step N+1
+								}
+								const float fwd = (a_pre.footPos.x - a_pre.hipsPos.x) * unitStrideLocal.x +
+								                  (a_pre.footPos.y - a_pre.hipsPos.y) * unitStrideLocal.y;
+								// Smoothly engage forefoot probe ONLY as the foot moves forward past the
+								// hips (never on trailing push-off). Keep grounded / high-arc landing feet
+								// tight to the boot arch (+6.5 cm) so a foot landing on Step N never snags
+								// Step N+1 and hovers 13 cm in mid-air (104 deg knee-in-chest!), expanding
+								// smoothly to +12.5 cm (ball) only for low-swing riser clearance (flat clips).
+								const float fwdW = Math::Smoothstep(-0.04f, 0.08f, fwd);
+								if (fwdW <= 1e-3f) {
+									return;
+								}
+								const float swingW = 1.0f - Math::Smoothstep(0.05f, 0.50f, a_contact);
+								const float lowSwingW = 1.0f - Math::Smoothstep(0.24f, 0.36f, a_pre.footPos.z);
+								const float lookAheadM = 0.065f + 0.060f * (swingW * lowSwingW);
+								const RigMath::Vec3 footW = RigMath::TransformPoint(a_ctx.preRoot, a_pre.footPos);
+								const RigMath::Vec3 toeProbeW{
+									footW.x + strideDirW.x * lookAheadM,
+									footW.y + strideDirW.y * lookAheadM,
+									a_ctx.preRoot.pos.z,
+								};
+								const TerrainProbeHit toeHit = StarfieldTerrainProbe::CastFootRay(
+									a_ctx.player, physWorld, toeProbeW, a_rayUp, 0.55f, /*a_allowMultiRay=*/false);
+								if (toeHit.valid && toeHit.normalWorld.z > 0.72f) {
+									const float baseZ = a_ioHit.valid ? a_ioHit.groundWorldZ : a_ctx.preRoot.pos.z;
+									const float rise = toeHit.groundWorldZ - baseZ;
+									if (rise > 0.02f && rise <= 0.27f) {
+										a_ioHit.valid = true;
+										a_ioHit.groundWorldZ = baseZ + rise * fwdW;
+										if (a_contact < 0.50f && fwdW > 0.50f) {
+											a_ioHit.normalWorld = toeHit.normalWorld;
+										}
+									}
+								}
+							};
+							applyForefootProbe(0u, preL, a_sampled.contactL, rayUpL, hitL);
+							applyForefootProbe(1u, preR, a_sampled.contactR, rayUpR, hitR);
+						}
 
 						// On steep uphill staircases with open/floating treads, a trailing-foot ray passing
 						// through the air gap between risers can hit the floor 40+ cm beneath the stairs;
@@ -3095,27 +3210,6 @@ namespace OSF::Locomotion::Animation
 				} else {
 					footRayCache[0].valid = false;
 					footRayCache[1].valid = false;
-				}
-
-				RigMath::Vec3 strideDirLocal{ std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f };
-				const float velBlend = Math::Smoothstep(0.25f, 0.85f, a_query.actualSpeedXY);
-				if (velBlend > 1e-4f) {
-					float vLx = 0.0f, vLy = 1.0f;
-					Math::WorldDeltaToActorLocal(
-						trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-						a_ctx.headingRad, vLx, vLy);
-					const float vLen = Math::FastHypot(vLx, vLy);
-					if (vLen > 1e-4f) {
-						vLx /= vLen;
-						vLy /= vLen;
-						// Hemisphere-align velocity axis to visual facing axis so braking reversals never pass through 0.
-						if (vLx * strideDirLocal.x + vLy * strideDirLocal.y < 0.0f) {
-							vLx = -vLx;
-							vLy = -vLy;
-						}
-						strideDirLocal.x += (vLx - strideDirLocal.x) * velBlend;
-						strideDirLocal.y += (vLy - strideDirLocal.y) * velBlend;
-					}
 				}
 
 				// Track lightly smoothed grounded horizontal deceleration for PelvisDynamics braking weight drop.
