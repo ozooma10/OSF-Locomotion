@@ -24,6 +24,12 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel) {
     if ($Preset -eq 'Vanilla') { $forbidden += 'OSF Locomotion.dll' }
     Assert-Test (@($modules.ModuleName | Where-Object { $_ -in $forbidden }).Count -eq 0) "No unexpected movement or settings DLLs in $Preset"
     $script:Run.feel = @{ preset=$Preset; modules=$expected; runtime=$game.MainModule.FileVersionInfo.FileVersion }
+    if ($Travel -and $state.cellFormId -eq 2876329) {
+        # In the pinned test cell Sarah follows the return legs and can stand
+        # across the final W-to-D turn. Target her alone in this disposable game.
+        $null = Invoke-ConsoleCommand '00005986.tai'
+        $script:Run.feel.companionPauseRequested = 'Starfield.esm:00005986'
+    }
     $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFFeelProbe-$($game.Id)")
     try {
         $view = $map.CreateViewAccessor()

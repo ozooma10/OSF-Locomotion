@@ -143,6 +143,7 @@ def score(folder):
                 for k in ("start90_ms", "stop_ms", "stop_cm", "recovery_cm")}
     turns = [measure(rows, hz, leg) for leg in inputs[-2:]]
     return dict(mode=mode, id=run["id"], game=session["gameVersion"], fixture=fixture["files"],
+                companion_pause_requested=run["feel"].get("companionPauseRequested"),
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"], harness=run["feel"]["modules"]["OSFTestHarness.dll"],
                 driver=hash_file(folder / "scenario-source/MovementInput.cs"), release=run.get("releaseSha256"),
                 pack=run.get("packSha256"), speed=run["feel"].get("speed"), stats=stats, momentum=momentum, turns=turns, trials=trials,
@@ -202,6 +203,10 @@ def report(data, errors):
             suffix = f' ({s[g]["difference_pct"]:+.2f}%)' if "difference_pct" in s[g] else ""
             values.append(f'{s[g]["mps"]:.3f}' + suffix)
         lines.append(f'| {mode} | {" | ".join(values)} |')
+    paused = [m for m in MODES if m in data and data[m].get("companion_pause_requested")]
+    if paused:
+        lines += ["", "The runner requested a companion AI pause to keep the turn clear in " +
+                  ", ".join(paused) + "."]
     lines += ["", "## Cadence and step length", "",
               "Each cell shows steps per minute and meters per step. Cadence comes from repeating left and "
               "right foot heights in the recording. Step length is measured travel speed divided by step frequency. "

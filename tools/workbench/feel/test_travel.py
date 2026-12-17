@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from compare import MODES, ROW
-from travel import GAITS, cadence, check, cruise, drift, recovery_cm
+from travel import GAITS, cadence, check, cruise, drift, recovery_cm, report
 from speed_profile import PROFILES, settings_hash, validate_profile
 
 
@@ -63,6 +63,17 @@ class TravelTest(unittest.TestCase):
                         momentum=dict(start90_ms=i, stop_ms=rest, stop_cm=dist))
                 for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 480), (0, 38, 137, 110)))}
         return data
+
+    def test_disclose_companion_control_per_run(self):
+        data = self.captures()
+        for capture in data.values():
+            capture["turns"] = [dict(reverse_ms=300), dict(turn80_ms=400)]
+            capture["momentum"]["recovery_cm"] = 15
+            for stats in capture["stats"].values():
+                stats.update(step_m=1., toe_cm=1.)
+        self.assertNotIn("companion", report(data, None))
+        data["Responsive"]["companion_pause_requested"] = "Starfield.esm:00005986"
+        self.assertIn("keep the turn clear in Responsive.", report(data, None))
 
     def test_profile_banner_and_overrides(self):
         ini = "[General]\nPreset = Responsive\n"
