@@ -1,5 +1,52 @@
 # OSF Locomotion test results
 
+## RC3 live retest
+
+December 17, 2026 · Starfield 1.16.244.0 · Runtime source `b0afdea`
+
+The private `OSF-Locomotion-1.0.0-rc.3-test.2.zip` supersedes the earlier preview for testing. Its release DLL, default INI, Settings schema and pack match the staged files. The instrumented wall run substitutes a private DLL and development INI. The speed runs use the release DLL from the ZIP and change the preset and profile only in each temporary INI.
+
+| File | SHA-256 |
+| --- | --- |
+| Test ZIP | `18690C84CE71CE3898D95B97C10E7836A8716E3F16085BC765E357CB211F579D` |
+| Release DLL | `9D0A561C2EFCC7D1D44D3E25CEA0CBF7DF787A761379CB81A3A9C84FA47D6C18` |
+| Packed workbench DLL | `15416CBB964A0ECCC64155CADF3293740FBCBE88352075CF861A3970AF859513` |
+| Locomotion.ozzpack | `1F76E585B7237C50707C1D7FDE0410B666B3B3A5A53911C29CA703A20E57F0A0` |
+
+### Wall and cargo
+
+The harness originally missed the versioned Address Library folder. The first wall run (`191519-921`) then missed the wall four times because the camera loaded about 100° off axis. The [workbench](WORKBENCH.md#live-tests) now verifies the version file and uses the independent recorder to align the camera. Travel uses a clear lane beside the cargo.
+
+With the camera aligned, the preview passed the first 400 ms of each wall stop. Scoring the rest of the holds in `191748-365` caught two restarts into a moving clip while the player was pinned. The revised build retains contact when the same player model refreshes its rig buffers, starts bracing earlier and counters the incoming sprint lean.
+
+In `192117-569`, all four stops held until release. Native projection produced three backward steps over 1 cm. Neither the actor nor scene root took one. Offline scoring of the two new markers measured 1.67 and 3.30 m of wall travel with bracing in both directions and a stop against the cargo followed by a 2.51 m retreat. Only the first two cargo PNGs finished encoding in time.
+
+The final [wall route](WORKBENCH.md#read-a-report) in `195919-684` passed all eight checks across 2,602 frames. Player plugin time was 116.03 µs at p95. Four wall stops held, with zero blocked frames while moving away and no actor or scene-root backsteps above 1 cm despite four in native projection. The two diagonal passes covered 1.66 and 3.28 m, with motion and bracing on all 132 settled samples. At the cargo, all 44 settled samples showed a braced stop or idle. The player then moved away 2.45 m. Starting the screenshot burst after the crossover captured all 11 cargo frames. Frames 8 and 11 show the stopped pose and retreat. The pose keeps the hands low. This check does not establish palm contact.
+
+### Travel profiles
+
+The no-plugin baseline (`192333-811`) measured 1.093, 5.012 and 7.733 m/s. The table gives the range of the three preset medians per gait. Each median covers three runs on the same level floor in third person with a holstered weapon and keyboard input. Cadence uses the no-plugin baseline for gaits at native speed and the three-preset median for the other gaits.
+
+| Speed profile | Walk (m/s) | Jog (m/s) | Sprint (m/s) | Largest speed error | Largest cadence difference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Matched | 1.694 | 3.836–3.838 | 5.995–6.001 | 0.34% | 0.35% |
+| FastSprint | 1.693–1.695 | 3.839–3.843 | 7.765–7.775 | 0.35% | 0.82% |
+| Vanilla | 1.092–1.093 | 5.007–5.017 | 7.765–7.770 | 0.34% | 1.26% |
+
+All 27 medians from 81 plugin legs passed the 1% speed and 2% cadence limits. In each profile, jog time to 90% increased from Snappy through Responsive to Weighted. Time and distance to stop increased from Snappy through Weighted to Responsive. On Weighted, the longer FastSprint recovery steps included 18 cm of vertical ankle movement. The horizontal recovery measurement includes foot swing and cannot establish visible sliding.
+
+Two Vanilla/Responsive recordings were excluded. In `194410-205` travel turned at most 78.7° against the 80° threshold. In `195239-540` a capture showed Sarah Morgan in the turn. The runner now requests a pause for that companion in the disposable travel fixture. Only `195612-425` used the new setup in these comparisons. The same course, observer, fixture files, release DLL and pack produced an unobstructed turn in 360 ms. Both the blocked and clear screenshots are named `turn.png` in their respective run directories. All speed thresholds remained unchanged.
+
+The local reports are `artifacts/rc3-review/{Matched,FastSprint,Vanilla}/travel.md` and `travel.json`. The latter includes the raw capture hashes. Find the original run directories under `artifacts/game-tests/20261217-*` by the UTC time suffixes below. Each selected session completed cleanup.
+
+| Profile | Snappy | Responsive | Weighted |
+| --- | --- | --- | --- |
+| Matched | `192949-491` | `192657-355` | `193239-536` |
+| FastSprint | `193822-728` | `193529-364` | `194117-558` |
+| Vanilla | `194702-973` | `195612-425` | `194949-445` |
+
+All 16 native targets and 73 Python tests passed. This retest covers standalone keyboard movement. Low rails, stairs, corners, mantling, continuous helmet and hand clearance, controller input, the full live stress route and OSF Animation integration still need separate checks before release.
+
 ## RC3 preview
 
 December 17, 2026 · Offline checks only · Runtime source `0b8d065` including Character Bus v1.5
@@ -14,7 +61,7 @@ The local `OSF-Locomotion-1.0.0-rc.3-preview.zip` contains the release DLL, INI,
 
 All 16 native targets and 70 Python tests passed. The offline movement and stress matrices returned all 24 and 36 cases respectively. At 30, 60, 120 and 144 Hz a simulated wall impact with input held selected a stop or idle from the holstered database. The separate obstacle tests covered projection along a wall, pinning in a corner, stepping upward, low barriers, wrist clearance and moving away. The validator accepted a local Matched startup log. The other profile comparisons used synthetic data.
 
-**Live validation pending.** Check the exact release stage alone and with OSF Animation. Run the [packed workbench](WORKBENCH.md#live-tests) wall and stress routes, then compare the three speed profiles on the travel course. Check frame time, helmet and wrist clearance, foot contact, camera behavior and traversal handoff in the [manual cases](COMPATIBILITY.md#manual-test-cases). The probe and controller tests use simulated hits. They cannot establish what the game ray will hit or how the final pose will look.
+The [live retest](#rc3-live-retest) above records the problems found in this preview and results for the revised build. See the [manual cases](COMPATIBILITY.md#manual-test-cases) for the remaining visual and traversal checks.
 
 ## Responsive sprint steering
 
