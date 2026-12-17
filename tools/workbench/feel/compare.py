@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from speed_profile import read_profile
 
 MODES = ("Vanilla", "Snappy", "Responsive", "Weighted")
 ACTIONS = ("return", "align", "jog", "reverse", "right", "reset")
@@ -165,8 +166,9 @@ def read_capture(folder, first=5):
     require("osffeelprobe.dll" in modules and "dymc.dll" not in modules, "recorder or Stride mismatch")
     if mode != "Vanilla":
         require(run["releaseSha256"] == run["feel"]["modules"]["OSF Locomotion.dll"], "wrong release")
-        log = (folder / "logs/OSF Locomotion.log").read_text(encoding="utf-8-sig")
-        require(f"Preset={mode} (" in log and "MM=ON Directional360=ON" in log, "preset mismatch")
+        speed = read_profile(folder / "OSF Locomotion.ini", folder / "logs/OSF Locomotion.log", mode)
+        require(run.get("speedProfile", speed["profile"]) == speed["profile"], "recorded speed profile mismatch")
+        run["feel"]["speed"] = speed
     rows, hz = read_trace(folder / "actor.bin", fixture["cellFormId"])
     require(len(rows) == run["feel"]["samples"], "sample count mismatch")
     return run, fixture, session, mode, rows, hz, interrupted
@@ -174,6 +176,7 @@ def read_capture(folder, first=5):
 
 def score(folder, first=5):
     run, fixture, session, mode, rows, hz, interrupted = read_capture(folder, first)
+    require(run["feel"].get("course") != "travel", "wrong course")
     legs = read_inputs(folder / "inputs.csv", hz, first if interrupted else 5)
     require(rows["tick"][0] < int(legs[0]["start"]) and
             rows["tick"][-1] > int(legs[-1]["release"]) + .7 * hz, "truncated trace")
@@ -202,7 +205,7 @@ def score(folder, first=5):
         values = [float(r[k]) for r in trials if k in r]
         stats[k] = dict(median=float(np.median(values)), low=min(values), high=max(values), n=len(values))
     return dict(mode=mode, id=run["id"], game=session["gameVersion"], fixture=fixture["files"],
-                capture_status=run["outcome"], capture_message=run["message"],
+                speed=run["feel"].get("speed"), capture_status=run["outcome"], capture_message=run["message"],
                 completed_repetitions=(len(legs) - 1) // len(ACTIONS),
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"],
                 harness=run["feel"]["modules"]["OSFTestHarness.dll"],
@@ -239,12 +242,14 @@ def report(captures, out):
         require(all(c[key] == captures[0][key] for c in captures), f"mismatched {key}")
     for key in ("release", "pack"):
         require(len({data[m][key] for m in MODES[1:]}) == 1 and data["Snappy"][key], f"mismatched {key}")
+    require(all(data[m]["speed"] == data["Snappy"]["speed"] for m in MODES[1:]), "mismatched speed settings")
     out.mkdir(parents=True, exist_ok=False)
     complete = not any(c["gaps"] for c in captures)
     result = dict(selected_trials_complete=complete, scorer=hash_file(Path(__file__)), captures=data)
     (out / "comparison.json").write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
     first = captures[0]["first"]
     lines = ["# Third-person jogging in Starfield", "",
+             f"Locomotion speed profile · {data['Snappy']['speed']['profile']}", "",
              f"Medians and observed ranges for the first {first} of 5 repetitions per setup. Each setup uses one fresh launch.",
              "", "| Measurement | " + " | ".join(MODES) + " |", "|---|---:|---:|---:|---:|"]
     for key, label in METRICS.items():

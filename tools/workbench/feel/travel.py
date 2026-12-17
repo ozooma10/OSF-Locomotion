@@ -1,7 +1,6 @@
 """Score a single travel capture or a matched vanilla plus three-preset set."""
 import argparse
 import csv
-import hashlib
 import json
 import struct
 import sys
@@ -10,18 +9,9 @@ from pathlib import Path
 import numpy as np
 
 from compare import MODES, hash_file, measure, read_capture, require
+from speed_profile import PROFILES
 
 GAITS = ("walk", "jog", "sprint")
-
-
-def settings_hash(text, mode):
-    # The harness writes one canonical Preset line. Everything else,
-    # including any WalkSpeedMps override, must match across the three runs.
-    lines = text.splitlines()
-    preset = f"Preset = {mode}"
-    require(lines.count(preset) == 1, "wrong preset in captured INI")
-    lines.remove(preset)
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
 def drift(t, feet):
@@ -128,9 +118,6 @@ def cruise(rows, feet, hz, leg):
 def score(folder):
     run, fixture, session, mode, rows, hz, _ = read_capture(folder)
     require(run["feel"]["course"] == "travel", "wrong course")
-    settings = None
-    if mode != "Vanilla":
-        settings = settings_hash((folder / "OSF Locomotion.ini").read_text(encoding="utf-8-sig"), mode)
     feet = np.fromfile(folder / "feet.bin", dtype="<f4").reshape(-1, 4, 3)
     require(len(rows) == len(feet), "incomplete feet")
     with (folder / "inputs.csv").open(encoding="utf-8-sig", newline="") as f:
@@ -158,7 +145,7 @@ def score(folder):
     return dict(mode=mode, id=run["id"], game=session["gameVersion"], fixture=fixture["files"],
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"], harness=run["feel"]["modules"]["OSFTestHarness.dll"],
                 driver=hash_file(folder / "scenario-source/MovementInput.cs"), release=run.get("releaseSha256"),
-                pack=run.get("packSha256"), settings=settings, stats=stats, momentum=momentum, turns=turns, trials=trials,
+                pack=run.get("packSha256"), speed=run["feel"].get("speed"), stats=stats, momentum=momentum, turns=turns, trials=trials,
                 evidence={name: hash_file(folder / name) for name in ("actor.bin", "feet.bin", "inputs.csv")})
 
 
@@ -166,15 +153,25 @@ def check(data):
     require(set(data) == set(MODES), "need vanilla and all presets")
     for key in ("game", "fixture", "probe", "harness", "driver"):
         require(all(c[key] == data["Vanilla"][key] for c in data.values()), f"mismatched {key}")
-    for key in ("release", "pack", "settings"):
+    for key in ("release", "pack"):
         require(len({data[m][key] for m in MODES[1:]}) == 1 and data["Snappy"][key], f"mismatched {key}")
+    speed = data["Snappy"]["speed"]
+    require(speed and all(data[m]["speed"] == speed for m in MODES[1:]), "mismatched speed settings")
     errors = []
-    for m in MODES[1:]:
-        for gait, v in data[m]["stats"].items():
-            v["difference_pct"] = 100 * (v["mps"] / data["Vanilla"]["stats"][gait]["mps"] - 1)
+    for index, gait in enumerate(GAITS):
+        baseline = data["Vanilla"]["stats"][gait]
+        target = speed["targets"][index] if speed["targets"] else baseline["mps"]
+        native = speed["profile"] == "Legacy" or target == PROFILES["Vanilla"][index]
+        cadence_ref = baseline["spm"] if native else np.median([data[m]["stats"][gait]["spm"] for m in MODES[1:]])
+        for m in MODES[1:]:
+            v = data[m]["stats"][gait]
+            v["target_mps"] = target
+            v["difference_pct"] = 100 * (v["mps"] / target - 1)
             if abs(v["difference_pct"]) > 1:
-                errors.append(f"{m} {gait} exceeds 1%")
-            v["cadence_pct"] = 100 * (v["spm"] / data["Vanilla"]["stats"][gait]["spm"] - 1)
+                errors.append(f"{m} {gait} exceeds 1% of target {target:.3f} m/s")
+            v["cadence_reference"] = "Vanilla" if native else "preset median"
+            v["target_spm"] = cadence_ref
+            v["cadence_pct"] = 100 * (v["spm"] / cadence_ref - 1)
             if abs(v["cadence_pct"]) > 2:
                 errors.append(f"{m} {gait} cadence exceeds 2% difference")
     for metric in ("start90_ms", "stop_ms", "stop_cm"):
@@ -187,7 +184,11 @@ def check(data):
 
 
 def report(data, errors):
+    profile = next((c["speed"] for c in data.values() if c["speed"]), None)
+    reference = "measured vanilla" if not profile or not profile["targets"] else (
+        profile["profile"] + " · " + " / ".join(f"{v:g}" for v in profile["targets"]) + " m/s")
     lines = ["# Third-person travel speeds", "",
+             f"Speed reference · {reference}. Percentages show deviation from this reference.", "",
              "Three forward runs per gait in the same flat cell. Each speed is the median of three "
              "position fits over the final 1.6 seconds ending 100 ms before key release.", "",
              "| Setup | Walk (m/s) | Jog (m/s) | Sprint (m/s) |",
@@ -203,7 +204,8 @@ def report(data, errors):
         lines.append(f'| {mode} | {" | ".join(values)} |')
     lines += ["", "## Cadence and step length", "",
               "Each cell shows steps per minute and meters per step. Cadence comes from repeating left and "
-              "right foot heights in the recording. Step length is measured travel speed divided by step frequency.", "",
+              "right foot heights in the recording. Step length is measured travel speed divided by step frequency. "
+              "Cadence differences use vanilla for native-speed gaits and the three-preset median otherwise.", "",
               "| Setup | Walk | Jog | Sprint |", "|---|---:|---:|---:|"]
     for mode in MODES:
         if mode in data:
@@ -237,7 +239,7 @@ def report(data, errors):
             values = [f'{data[mode]["stats"][g]["toe_cm"]:.2f}' for g in GAITS]
             lines.append(f'| {mode} | {" | ".join(values)} |')
     if errors is not None:
-        lines += ["", *errors] if errors else ["", "All nine speeds are within 1% and cadences within 2% of vanilla. "
+        lines += ["", *errors] if errors else ["", "All nine speeds are within 1% of target and cadences within 2% of reference. "
             "Jog launch time increases from Snappy through Responsive to Weighted. "
             "Stop time and distance increase from Snappy through Weighted to Responsive."]
     return "\n".join(lines) + "\n"

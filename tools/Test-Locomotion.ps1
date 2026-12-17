@@ -17,12 +17,15 @@
     -MeasureFeel Vanilla|Responsive|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
     Add -TravelSpeeds for steady walking, jogging and sprinting with foot samples.
+    -SpeedProfile selects Matched, FastSprint or Vanilla on a disposable preset trial.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
     [ValidateSet('Vanilla','Responsive','Snappy','Weighted')]
     [string]$MeasureFeel,
+    [ValidateSet('Matched','FastSprint','Vanilla')]
+    [string]$SpeedProfile,
     [switch]$TravelSpeeds,
     [string]$FeelArchive,
     [switch]$Packed,
@@ -61,6 +64,7 @@ if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
 }
 $vanilla = $MeasureFeel -eq 'Vanilla'
+if ($SpeedProfile -and (-not $MeasureFeel -or $vanilla)) { throw 'Use -SpeedProfile only with a Locomotion feel preset.' }
 if ($TravelSpeeds -and -not $MeasureFeel) { throw 'Use -TravelSpeeds only with -MeasureFeel.' }
 if ($FeelArchive -and -not $MeasureFeel) { throw 'Use -FeelArchive only with -MeasureFeel.' }
 if ($MeasureFeel -and (-not $Packed -or -not $SkipBuild -or $Workbench -or $WithAnimation)) {
@@ -112,6 +116,8 @@ if ($Workbench) {
 }
 
 if ($MeasureFeel) {
+    $null = Get-Command python -ErrorAction Stop
+    $MeasureFeel = @('Vanilla','Responsive','Snappy','Weighted') -eq $MeasureFeel | Select-Object -First 1
     $scenarioName = "LocomotionFeel$MeasureFeel"
     if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
     $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
@@ -350,6 +356,11 @@ try {
         if (-not $vanilla) {
             $ini = Join-Path $target 'OSF Locomotion.ini'
             $presetText = [IO.File]::ReadAllText($ini) -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel"
+            if ($SpeedProfile) {
+                $selectedProfile = @('Matched','FastSprint','Vanilla') -eq $SpeedProfile | Select-Object -First 1
+                if ($presetText -notmatch '(?m)^SpeedProfile[ \t]*=') { throw '[blocked] Archive has no speed selector.' }
+                $presetText = $presetText -replace '(?m)^SpeedProfile[ \t]*=[^\r\n]*', "SpeedProfile = $selectedProfile"
+            }
             [IO.File]::WriteAllText($ini, $presetText)
             Copy-Item -LiteralPath $ini -Destination $script:Run.path
         }
@@ -489,7 +500,11 @@ try {
     }
     if ($MeasureFeel) {
         if (-not $vanilla) {
-            Assert-Test ($text.Contains("Preset=$MeasureFeel (") -and $text.Contains('MM=ON Directional360=ON')) 'Selected preset and movement live'
+            $selected = & python (Join-Path $sources 'speed_profile.py') (Join-Path $script:Run.path 'OSF Locomotion.ini') $log $MeasureFeel
+            if ($LASTEXITCODE -ne 0 -or -not $selected -or ($SpeedProfile -and $selected -ne $SpeedProfile)) {
+                throw '[blocked] Preset, speed profile or movement settings mismatch.'
+            }
+            $script:Run.speedProfile = $selected
         }
         Invoke-FeelCapture $MeasureFeel $observer -Travel:$TravelSpeeds
         $outcome = 'passed'

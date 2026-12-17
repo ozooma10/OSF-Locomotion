@@ -7,6 +7,8 @@ Use the [build guide](PLAN.md) to configure xmake and generate the motion librar
 ```powershell
 xmake test
 python -m unittest discover -s tools/workbench -v
+python -m unittest discover -s tools/workbench/feel -v
+python -m unittest discover -s tools -p "test_*.py" -v
 python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 ```
@@ -108,7 +110,7 @@ Both actors play the game's cower idle. The first scene leaves input unlocked an
 
 ### Compare vanilla movement and presets
 
-The [independent recorder](../tools/workbench/feel/Observer.cpp) samples player position, actor heading and camera heading on the game queue. It has no Locomotion dependency. Vanilla loads the harness, recorder, Address Library and Auto Load with the movement DLL absent. The three other runs add the same release and set only the temporary INI preset. This measures third-person keyboard jogging on the fixture floor. It does not measure physical controller input or visible foot placement.
+The [independent recorder](../tools/workbench/feel/Observer.cpp) samples player position, actor heading and camera heading on the game queue. It has no Locomotion dependency. `-MeasureFeel Vanilla` runs without Locomotion. The other three runs use one release and edit only the disposable INI. To override its default speed, add the same `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to each **plugin** trial. The last option keeps Locomotion active at Starfield speeds. The runner and offline scorer check the preset, movement switches, speed profile and gait speeds against the startup log. A legacy archive without a selector needs its original banner. This course measures keyboard jogging on the fixture floor.
 
 From the project root, build the private probe separately and check the scorer with Python 3.11+ and NumPy.
 
@@ -121,7 +123,7 @@ python -m unittest discover -s tools/workbench/feel -v
 Use the desktop watcher with foreground permission. Start with an idle desktop and no running game. Select one release ZIP and keep it unchanged across the four launches.
 
 ```powershell
-$archive = (Resolve-Path 'build/nexus/1.0.0/Uploads/OSF-Locomotion-1.0.0.zip').Path
+$archive = (Resolve-Path 'build/release/OSF Locomotion-1.0.0.zip').Path
 foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
     & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive)
     if ($LASTEXITCODE) { break }
@@ -152,7 +154,7 @@ foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
 python tools/workbench/feel/travel.py $vanilla $responsive $snappy $weighted --out build/travel-review
 ```
 
-Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine preset speeds must fall within 1% of vanilla and their step frequencies within 2%. Jog time to 90% increases from Snappy through Responsive to Weighted. Jog time to the final centimetre and travel after release increase from Snappy through Weighted to Responsive. The single right turn and reversal provide additional observations.
+Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine speeds must fall within 1% of the configured targets, including any walk override. Legacy captures use the measured vanilla baseline. Cadence must stay within 2% of vanilla for native-speed gaits. At other speeds the 2% limit checks consistency against the three-preset median because the authored stride differs from vanilla. Jog time to 90% increases from Snappy through Responsive to Weighted. Jog time to the final centimetre and travel after release increase from Snappy through Weighted to Responsive. The single right turn and reversal provide additional observations.
 
 Jog recovery measures how far the feet keep moving after the player stops. Starting with the first sample after the player stays within 1 cm of rest, the scorer tracks each ankle in the horizontal plane until one second after release. It reports the larger of the two maximum displacements, then takes the median of three runs. This includes intentional recovery steps. The score is independent of the movement and cadence checks.
 

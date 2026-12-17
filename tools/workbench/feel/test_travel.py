@@ -4,7 +4,8 @@ import unittest
 import numpy as np
 
 from compare import MODES, ROW
-from travel import GAITS, cadence, check, cruise, drift, recovery_cm, settings_hash
+from travel import GAITS, cadence, check, cruise, drift, recovery_cm
+from speed_profile import PROFILES, settings_hash, validate_profile
 
 
 class TravelTest(unittest.TestCase):
@@ -55,15 +56,54 @@ class TravelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "foot"):
             cruise(rows, self.feet, 1000000, leg)
 
-    def test_speed_and_momentum_gates(self):
+    def captures(self):
         data = {m: dict(game="runtime", fixture="save", probe="observer", harness="h",
                         driver="d", release="a", pack="p", stats={g: dict(mps=2., spm=180.) for g in GAITS},
-                        settings=settings_hash(f"Preset = {m}\nWalkSpeedMps = 1.09", m),
+                        speed=dict(profile="Legacy", targets=None, settings=settings_hash(f"Preset = {m}\nWalkSpeedMps = 1.09", m)),
                         momentum=dict(start90_ms=i, stop_ms=rest, stop_cm=dist))
                 for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 480), (0, 38, 137, 110)))}
+        return data
+
+    def test_profile_banner_and_overrides(self):
+        ini = "[General]\nPreset = Responsive\n"
+        prefix = "[I] [Config] Loaded 'OSF Locomotion.ini' -> Preset=Responsive "
+        suffix = "(stopDebounce=45ms) | MM=ON Directional360=ON"
+        self.assertEqual(validate_profile(ini, prefix + suffix, "Responsive")["profile"], "Legacy")
+        for profile, targets in PROFILES.items():
+            text = ini + f"SpeedProfile = {profile}\n"
+            speeds = "/".join(f"{v:.2f}" for v in targets)
+            label = "Fast Sprint" if profile == "FastSprint" else profile
+            log = prefix + f"Speed={label} ({speeds}m/s) " + suffix
+            self.assertEqual(validate_profile(text, log, "Responsive")["targets"], list(targets))
+            custom = text + "WalkSpeedMps = 0\n[Tuning]\nWalkSpeedMps = 1.85\n"
+            self.assertEqual(validate_profile(custom, log.replace(speeds[:4], "1.85"), "Responsive")["targets"][0], 1.85)
+            for bad in (prefix + suffix, log.replace("Responsive", "Weighted"), log.replace(speeds, "1.00/2.00/3.00"),
+                        log.replace("MM=ON", "MM=OFF"), log + "\n" + log, log.replace(label, "Unknown")):
+                with self.assertRaises(ValueError):
+                    validate_profile(text, bad, "Responsive")
+
+    def test_profile_targets_and_cadence(self):
+        for name, targets in PROFILES.items():
+            data = self.captures()
+            for i, gait in enumerate(GAITS):
+                baseline = PROFILES["Vanilla"][i]
+                data["Vanilla"]["stats"][gait]["mps"] = baseline
+                for mode in MODES[1:]:
+                    data[mode]["speed"].update(profile=name, targets=targets)
+                    data[mode]["stats"][gait].update(mps=targets[i], spm=180 if baseline == targets[i] else 165)
+            self.assertEqual(check(data), [])
+            data["Responsive"]["stats"]["jog"]["mps"] *= .98
+            data["Snappy"]["stats"]["sprint"]["spm"] = 215.
+            self.assertEqual(len(check(data)), 2)
+            data["Weighted"]["speed"]["profile"] = "different"
+            with self.assertRaisesRegex(ValueError, "settings"):
+                check(data)
+
+    def test_speed_and_momentum_gates(self):
+        data = self.captures()
         self.assertEqual(check(copy.deepcopy(data)), [])
         mixed = copy.deepcopy(data)
-        mixed["Snappy"]["settings"] = settings_hash("Preset = Snappy\nWalkSpeedMps = 1.70", "Snappy")
+        mixed["Snappy"]["speed"]["settings"] = settings_hash("Preset = Snappy\nWalkSpeedMps = 1.70", "Snappy")
         with self.assertRaisesRegex(ValueError, "settings"):
             check(mixed)
         data["Weighted"]["stats"]["sprint"]["mps"] = 1.97
