@@ -108,10 +108,13 @@ namespace OSF::Locomotion::Animation
 			}
 			const float gap = _distance - _radius;
 			const float closing = std::max(0.0f, -(vx * _nx + vy * _ny));
-			const float lead = std::clamp(0.12f + closing * 0.12f, 0.18f, 0.95f);
+			const float lead = std::clamp(0.12f + closing * 0.16f, 0.18f, 1.18f);
 			const float proximity = std::clamp(1.0f - std::max(0.0f, gap - 0.04f) / lead, 0.0f, 1.0f);
 			const float strength = _low ? 0.45f : 0.72f + 0.28f * std::min(1.0f, closing / 6.0f);
 			Blend(proximity * into * strength, dt);
+			// Absorb the sprint lean during the first part of the stop blend.
+			const float incoming = _low ? 0.0f : std::clamp((closing - 1.0f) / 5.0f, 0.0f, 1.0f);
+			_impact = std::max(incoming, _impact * (1.0f - Math::ExpAlpha(dt, 0.085f)));
 
 			// A swept collision may not set the native mantle contact bit. Measure
 			// inward travel over a window so repeated interpolated poses cannot
@@ -158,7 +161,7 @@ namespace OSF::Locomotion::Animation
 		{
 			if (_brace <= 0.0f) return;
 			const float s = std::sin(visualYaw), c = std::cos(visualYaw);
-			pitch += (_nx * s + _ny * c) * _brace * (9.0f * Math::kDegToRad);
+			pitch += (_nx * s + _ny * c) * _brace * ((9.0f + 10.0f * _impact) * Math::kDegToRad);
 			roll += (_nx * c - _ny * s) * _brace * (6.0f * Math::kDegToRad);
 		}
 
@@ -208,7 +211,7 @@ namespace OSF::Locomotion::Animation
 				const float inv[4]{ -parent.rot[0], -parent.rot[1], -parent.rot[2], parent.rot[3] };
 				float localAxis[3], delta[4], q[4];
 				Math::QuatRotVec(inv, axis, localAxis);
-				Math::QuatAxisAngle(localAxis, _brace * std::min(0.50f, depth / leverage), delta);
+				Math::QuatAxisAngle(localAxis, std::min(1.0f, _brace * 1.35f) * std::min(0.55f, depth / leverage), delta);
 				Math::QuatMul(delta, pose[arm].rot, q);
 				Math::QuatNormalize(q);
 				std::copy_n(q, 4, pose[arm].rot);
@@ -227,6 +230,7 @@ namespace OSF::Locomotion::Animation
 		{
 			_valid = _tracking = _blocked = _planted = false;
 			_stillSec = 0.0f;
+			_impact *= 1.0f - Math::ExpAlpha(dt, 0.085f);
 			Blend(0.0f, dt);
 		}
 
@@ -234,7 +238,7 @@ namespace OSF::Locomotion::Animation
 		float _stillSec = 0, _windowSec = 0, _stallSec = 0;
 		float _x = 0, _y = 0, _z = 0, _originX = 0, _originY = 0;
 		float _probeX = 0, _probeY = 0, _nx = 0, _ny = 0;
-		float _distance = 0, _radius = 0, _brace = 0;
+		float _distance = 0, _radius = 0, _brace = 0, _impact = 0;
 		bool _valid = false, _low = false, _tracking = false, _touching = false, _blocked = false, _planted = false;
 	};
 }

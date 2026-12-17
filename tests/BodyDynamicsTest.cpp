@@ -76,8 +76,18 @@ namespace
 		};
 		tick(0, { 1.0f, 0, -1 });
 		EXPECT(wall.Brace() > 0 && !wall.Blocked() && vy == 8 && y == 1);
+		float incomingPitch = 0, incomingRoll = 0;
+		wall.ApplyPosture(0, incomingPitch, incomingRoll);
+		EXPECT(incomingPitch < -15 * Math::kDegToRad * wall.Brace());
+		for (int i = 1; i <= 60; ++i) {
+			y = 1; vy = 0.6f;
+			tick(i / 60.0, { 0.37f, 0, -1 }, 0.63f);
+		}
+		float settledPitch = 0;
+		wall.ApplyPosture(0, settledPitch, incomingRoll);
+		EXPECT(wall.Planted() && std::abs(settledPitch) < 10 * Math::kDegToRad * wall.Brace());
 		wall.Reset();
-		vy = 1;
+		y = 1; vy = 1;
 		tick(0, { 0.80f, 0, -1 });
 		EXPECT(wall.Brace() == 0);
 		// Moving through a near hit still makes progress. No false stop.

@@ -554,7 +554,9 @@ namespace OSF::Locomotion::Animation
 			}
 
 			if (binding.modelNode != a_model || binding.rig != rig || binding.rigBoneCount != a_model->rigBoneCount) {
-				wall.Reset();
+				// The contact plane belongs to the player, not the rig buffers.
+				// Attachment changes can rebuild the rig several times during a hold.
+				if (binding.modelNode != a_model) wall.Reset();
 				heightScaleComputed = false;
 				hasPrevLiveFk = false;
 				hasPoseHistory = false;
