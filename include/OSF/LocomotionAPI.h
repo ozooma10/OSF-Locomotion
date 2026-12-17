@@ -1,6 +1,6 @@
 #pragma once
 
-// OSF Locomotion Character Bus v1.2 for Starfield 1.16.244.0.
+// OSF Locomotion Character Bus v1.4 for Starfield 1.16.244.0.
 // Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
 // Check the returned major version and structSize before using optional members.
 // See docs/LOCOMOTION_BUS_SPEC.md for a working example.
@@ -17,11 +17,12 @@ extern "C" {
 
 // Semantic version encoded as (major << 16) | minor.
 #define OSF_LOCOMOTION_API_MAJOR       1u
-#define OSF_LOCOMOTION_API_MINOR       3u
+#define OSF_LOCOMOTION_API_MINOR       4u
 #define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | 0u)
 #define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | 1u)
 #define OSF_LOCOMOTION_API_VERSION_1_2 ((OSF_LOCOMOTION_API_MAJOR << 16) | 2u)
 #define OSF_LOCOMOTION_API_VERSION_1_3 ((OSF_LOCOMOTION_API_MAJOR << 16) | 3u)
+#define OSF_LOCOMOTION_API_VERSION_1_4 ((OSF_LOCOMOTION_API_MAJOR << 16) | 4u)
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
@@ -442,34 +443,45 @@ typedef struct OSFActionRequestV1
 } OSFActionRequestV1;
 
 // ----------------------------------------------------------------------------
-// Environmental Surface Modifiers (v1.3)
+// Environmental surface modifiers
 // ----------------------------------------------------------------------------
-// Heartbeat-guarded environmental drag and pack-context flags (e.g., deep snow).
-// Auto-expires on TTL timeout or world reset so a detached producer never leaves
-// the player slowed or locked in an alternate animation bank.
-enum OSFSurfaceFlags : uint32_t
-{
-	kOSFSurface_None     = 0u,
-	kOSFSurface_DeepSnow = 1u << 0, // Activates conditional deepSnow animation packs
-};
-
+// v1.3 binary prefix. Legacy providers supply uniform speed and acceleration.
+// The experimental context bit and trailing payload no longer select a pack.
 typedef struct OSFSurfaceModifierV1
 {
-	uint32_t structSize;        // sizeof(OSFSurfaceModifierV1)
-	uint32_t flags;             // OSFSurfaceFlags bitmask
-	uint32_t ttlMs;             // Heartbeat in ms (50 to 2000, 0 selects 300)
-	float    speedMultiplier;   // Horizontal movement speed scale [0.35, 1.0] (<= 0 or >= 1 selects 1.0)
-	float    accelMultiplier;   // Acceleration & turn-rate scale [0.35, 1.0] (<= 0 or >= 1 selects 1.0)
-	float    snowDepthM;        // Physical snow depth in metres [0.0, 1.0]
+	uint32_t structSize;
+	uint32_t flags;             // Reserved
+	uint32_t ttlMs;
+	float    speedMultiplier;
+	float    accelMultiplier;
+	float    reserved;
 } OSFSurfaceModifierV1;
 
+// v1.4. Zero-initialize, then set structSize. The host copies the entire request.
+// All scales default to 1. A zero gait scale inherits speedMultiplier.
+// Providers own transitions. The host applies the latest accepted values directly.
+typedef struct OSFSurfaceModifierV2
+{
+	uint32_t structSize;
+	uint32_t ttlMs;             // 50..2000 ms, zero selects 300
+	int32_t  priority;          // Highest named context wins, oldest handle breaks ties
+	float    speedMultiplier;   // Uniform horizontal scale [0.30, 1]
+	float    walkMultiplier;    // Optional gait overrides [0.30, 1]
+	float    jogMultiplier;
+	float    sprintMultiplier;
+	float    accelMultiplier;   // Ground acceleration [0.30, 1]
+	float    turnMultiplier;    // Ground turning and lateral response [0.30, 1]
+	float    brakeMultiplier;   // Stopping force [1, 3]
+	char     context[64];       // Empty or ASCII Provider.State, case-insensitive, NUL terminated
+} OSFSurfaceModifierV2;
+
 // ----------------------------------------------------------------------------
-// Exported C Function Table (v1.3)
+// Exported C Function Table (v1.4)
 // ----------------------------------------------------------------------------
 typedef struct OSFLocomotionAPIv1
 {
 	uint32_t structSize;   // sizeof(OSFLocomotionAPIv1)
-	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_3
+	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_4
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
@@ -648,19 +660,39 @@ typedef struct OSFLocomotionAPIv1
 	uint32_t(__cdecl* GetActionPriority)(OSFActionHandle a_action);
 
 	// --- 10. Environmental surface modifiers (v1.3; guard with apiVersion/structSize) ---
-	// Submits a TTL-guarded environmental drag and pack-context modifier (e.g. deep snow).
+	// Legacy uniform drag. New clients should use SubmitSurfaceModifierV2.
 	// Returns non-zero handle on success, or OSF_LOCOMOTION_INVALID_HANDLE on failure.
 	OSFSurfaceHandle(__cdecl* SubmitSurfaceModifier)(
 		const char*                 a_ownerTag,
 		const OSFSurfaceModifierV1* a_modifier);
-	// Refreshes flags, speed/accel drag, snow depth and TTL on an active handle.
+	// Refreshes uniform drag and TTL on an active handle.
 	// Returns 1 if active and updated, 0 if expired/unknown.
 	uint8_t(__cdecl* UpdateSurfaceModifier)(
 		OSFSurfaceHandle            a_handle,
 		const OSFSurfaceModifierV1* a_modifier);
 	// Releases an active surface modifier immediately. Safe with invalid/expired handles.
 	void(__cdecl* ReleaseSurfaceModifier)(OSFSurfaceHandle a_handle);
+
+	// --- 11. Named surfaces (v1.4) ------------------------------------------
+	// Check apiVersion and structSize through UpdateSurfaceModifierV2.
+	// Min per gait/acceleration/turn, max braking across all active providers.
+	// Expiry and world reset invalidate the handle. Release via ReleaseSurfaceModifier.
+	OSFSurfaceHandle(__cdecl* SubmitSurfaceModifierV2)(
+		const char*                 a_ownerTag,
+		const OSFSurfaceModifierV2* a_modifier);
+	uint8_t(__cdecl* UpdateSurfaceModifierV2)(
+		OSFSurfaceHandle            a_handle,
+		const OSFSurfaceModifierV2* a_modifier);
 } OSFLocomotionAPIv1;
+
+// The request export checks only the major version. Use this before calling
+// any v1.4 surface function, including on a host with a newer minor version.
+static inline uint8_t OSF_HasSurfaceModifiersV2(const OSFLocomotionAPIv1* api)
+{
+	return api && api->structSize >= offsetof(OSFLocomotionAPIv1, UpdateSurfaceModifierV2) + sizeof(api->UpdateSurfaceModifierV2) &&
+		(api->apiVersion >> 16) == OSF_LOCOMOTION_API_MAJOR && api->apiVersion >= OSF_LOCOMOTION_API_VERSION_1_4 &&
+		api->SubmitSurfaceModifierV2 && api->UpdateSurfaceModifierV2 && api->ReleaseSurfaceModifier;
+}
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);
 

@@ -1,5 +1,6 @@
 #include "PackBuilder.h"
 #include "Animation/AnimPacks.h"
+#include "Animation/BinaryFile.h"
 
 #include "ozz/animation/runtime/local_to_model_job.h"
 
@@ -21,8 +22,8 @@ namespace OSF::Locomotion::Animation
 		constexpr float kSampleRate = 30.0f;  // Matches the built-in banks.
 
 		// Subfolders share their names with the manifest shortcuts.
-		constexpr std::array<std::string_view, 13> kFolders{ "male", "female", "pistol", "rifle", "shotgun", "heavy",
-			"melee", "spacesuit", "lowgravity", "weapondrawn", "holstered", "unarmed", "deepsnow" };
+		constexpr std::array<std::string_view, 12> kFolders{ "male", "female", "pistol", "rifle", "shotgun", "heavy",
+			"melee", "spacesuit", "lowgravity", "weapondrawn", "holstered", "unarmed" };
 
 		void Require(bool condition, const std::string& message)
 		{
@@ -33,7 +34,6 @@ namespace OSF::Locomotion::Animation
 		{
 			if (folder == "lowgravity") return "lowGravity";
 			if (folder == "weapondrawn") return "weaponDrawn";
-			if (folder == "deepsnow") return "deepSnow";
 			return folder;
 		}
 
@@ -247,7 +247,6 @@ namespace OSF::Locomotion::Animation
 
 			auto& clip = db.clips.emplace_back();
 			clip.name = name;
-			clip.glbRelPath = name + ".glb";
 			clip.isLoop = spec.loop;
 			clip.fps = fps;
 			clip.frameCount = count;
@@ -320,24 +319,33 @@ namespace OSF::Locomotion::Animation
 		};
 		std::map<std::string, Source> sources;  // Clip name, such as female/walk.forward
 		Json manifest{ { "id", id } };
+		std::map<std::string, Json> surfaceSets;
 		auto scan = [&](const fs::path& dir, const std::string& condition) {
 			for (const auto& entry : fs::directory_iterator(dir)) {
 				const auto& path = entry.path();
 				if (!entry.is_regular_file() || Math::ToLower(path.extension().string()) != ".glb") continue;
 				const auto slot = Math::ToLower(path.stem().string());
 				const auto shown = path.lexically_relative(folder).generic_string();
-				Require(condition.empty() || std::ranges::find(kFolders, condition) != kFolders.end(),
+				SurfaceKey key;
+				const bool surface = condition.starts_with("surface.") && key.Assign(std::string_view(condition).substr(8));
+				Require(surface || condition.empty() || std::ranges::find(kFolders, condition) != kFolders.end(),
 					shown + ": unknown folder name " + condition);
 				const auto* spec = FindSpec(slot);
 				Require(spec, shown + ": no animation slot has this name. See slots.txt");
-				const auto name = condition.empty() ? slot : condition + "/" + slot;
-				sources[name] = { path, spec };
-				manifest[condition.empty() ? "default" : ShortcutKey(condition)][slot] = name;
+				auto name = condition.empty() ? slot : condition + "/" + slot;
+				// Long selectors still fit in the fixed-size archive clip name.
+				if (surface && name.size() >= sizeof(AddonClip::name))
+					name = std::format("surface_{:016x}", FastHash64(name.data(), name.size()));
+				Require(sources.emplace(name, Source{ path, spec }).second, shown + ": duplicate clip name " + name);
+				if (surface) surfaceSets[std::string(key.View())][slot] = name;
+				else manifest[condition.empty() ? "default" : ShortcutKey(condition)][slot] = name;
 			}
 		};
 		scan(folder, {});
 		for (const auto& entry : fs::directory_iterator(folder))
 			if (entry.is_directory()) scan(entry.path(), Math::ToLower(entry.path().filename().string()));
+		for (auto& [name, overrides] : surfaceSets)
+			manifest["sets"].push_back({ { "when", { { "surface", name } } }, { "overrides", std::move(overrides) } });
 		Require(!sources.empty(), "no GLB files found. Name each one after a slot, such as walk.forward.glb");
 
 		// Compile every clip against the player rig, whatever joint order it was
@@ -358,7 +366,7 @@ namespace OSF::Locomotion::Animation
 			} catch (const std::exception& ex) {
 				throw std::runtime_error(name + ".glb: " + ex.what());
 			}
-			paths.push_back(name + ".glb");
+			paths.push_back(source.path.lexically_relative(folder).generic_string());
 		}
 		ClipLibrary clips;
 		if (!load(paths, clips, error)) return false;
@@ -370,6 +378,7 @@ namespace OSF::Locomotion::Animation
 		for (const auto& [name, source] : sources) {
 			try {
 				Bake(pose, index++, source.path, *source.spec, name, db, log);
+				db.clips.back().glbRelPath = source.path.lexically_relative(folder).generic_string();
 			} catch (const std::exception& ex) {
 				throw std::runtime_error(name + ".glb: " + ex.what());
 			}

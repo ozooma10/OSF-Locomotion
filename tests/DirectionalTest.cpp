@@ -1842,71 +1842,50 @@ namespace
 			}
 		}
 
-		// Surface drag (e.g. deep snow) reduces output speeds with RDR2-style non-linear plowing
-		// drag (jog & sprint compressed more than walk) without breaking Starfield's native
-		// walk-toggle classification or gamepad C0 continuity.
+		// A provider can request uniform drag or individual gait endpoints.
 		{
-			GaitSpeedResolver snowGait;
-			// Shallow snow (>= 0.84) remains uniform across all gaits.
-			const auto shallowJog = snowGait.Resolve({
-				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
-				.vanillaOutSpeed = 5.00f, .speedScale = 1.0f, .surfaceSpeedScale = 0.84f,
-			});
-			Check(!shallowJog.walkMode && Near(shallowJog.effectiveSpeedScale, 0.84f, 1e-4f) &&
-			      Near(shallowJog.targetSpeedMps, kJogSpeedMps * 0.84f, 1e-3f),
-				"Shallow snow drag scales uniformly without extra plowing penalty");
-
-			// Fresh deep snow (0.50): Walk ~0.85 m/s (0.50x), Jog ~1.65 m/s (0.43x), Sprint ~2.33 m/s (0.39x).
-			const auto snowWalk = snowGait.Resolve({
-				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
-				.vanillaOutSpeed = 1.70f, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
-			});
-			Check(snowWalk.walkMode && !snowWalk.sprinting &&
-			      Near(snowWalk.effectiveSpeedScale, 0.50f, 1e-4f) &&
-			      Near(snowWalk.targetSpeedMps, kWalkSpeedMps * 0.50f, 1e-3f),
-				"Deep snow preserves CapsLock walk mode at ~0.85 m/s");
-
-			const auto snowJog = snowGait.Resolve({
-				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
-				.vanillaOutSpeed = 5.00f, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
-			});
-			Check(!snowJog.walkMode && !snowJog.sprinting &&
-			      snowJog.effectiveSpeedScale < 0.44f && snowJog.effectiveSpeedScale > 0.42f &&
-			      snowJog.targetSpeedMps > 1.60f && snowJog.targetSpeedMps < 1.70f,
-				"Deep snow compresses jog down to RDR2 trudge (~1.65 m/s)");
-
-			const auto snowSprint = snowGait.Resolve({
-				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = true,
-				.vanillaOutSpeed = 7.75f, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
-			});
-			Check(snowSprint.sprinting && !snowSprint.walkMode &&
-			      Near(snowSprint.effectiveSpeedScale, 0.39f, 1e-3f) &&
-			      snowSprint.targetSpeedMps > 2.28f && snowSprint.targetSpeedMps < 2.38f,
-				"Deep snow compresses sprint down to heavy lunge (~2.33 m/s)");
-
-			const auto ampSnow = snowGait.Resolve({
-				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = true,
-				.vanillaOutSpeed = 7.75f * 1.35f, .speedScale = 1.35f, .surfaceSpeedScale = 0.50f,
-			});
-			Check(ampSnow.sprinting && !ampSnow.walkMode &&
-			      Near(ampSnow.effectiveSpeedScale, 1.35f * 0.39f, 2e-3f),
-				"Surface drag composes cleanly with SpeedMult buffs");
-
-			// Gamepad analog stick remains strictly monotonic and C0 continuous across walk->jog knee.
-			GaitSpeedResolver padSnow;
-			float prevPad = 0.0f;
-			for (int i = 10; i <= 100; ++i) {
-				const float m = i / 100.0f;
-				const auto g = padSnow.Resolve({
-					.inputMag = m, .usingGamepadStick = true, .sprinting = false,
-					.vanillaOutSpeed = 5.00f * m, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
-				});
-				Check(g.targetSpeedMps >= prevPad - 1e-4f, "Gamepad deep-snow curve stays monotonic");
-				prevPad = g.targetSpeedMps;
+			using OSF::Locomotion::SurfaceMotion;
+			GaitSpeedResolver surfaceResolver;
+			const SurfaceMotion uniform{ .5f, .5f, .5f };
+			const SurfaceMotion varied{ .7f, .55f, .45f, .65f, .8f, 1.5f };
+			for (auto motion : { uniform, varied }) {
+				auto walk = surfaceResolver.Resolve({ .inputMag = 1, .vanillaOutSpeed = 1.7f, .surface = motion });
+				auto jog = surfaceResolver.Resolve({ .inputMag = 1, .vanillaOutSpeed = 5, .surface = motion });
+				auto sprint = surfaceResolver.Resolve({ .inputMag = 1, .sprinting = true, .vanillaOutSpeed = 7.75f, .surface = motion });
+				Check(walk.walkMode && Near(walk.targetSpeedMps, kWalkSpeedMps * motion.walk), "Surface walk");
+				Check(!jog.walkMode && Near(jog.targetSpeedMps, kJogSpeedMps * motion.jog), "Surface jog");
+				Check(sprint.sprinting && Near(sprint.targetSpeedMps, kSprintSpeedMps * motion.sprint), "Surface sprint");
+				Check(Near(NativeSurfaceScale(motion, kWalkSpeedMps), motion.walk) &&
+					Near(NativeSurfaceScale(motion, kJogSpeedMps), motion.jog) &&
+					Near(NativeSurfaceScale(motion, 8), motion.sprint), "Native movement uses provider endpoints");
+				auto buff = surfaceResolver.Resolve({ .inputMag = 1, .sprinting = true, .vanillaOutSpeed = 9,
+					.speedScale = 1.35f, .surface = motion });
+				Check(Near(buff.effectiveSpeedScale, 1.35f * motion.sprint), "Surface composes with native buffs");
+				float previous = 0;
+				for (int i = 10; i <= 100; ++i) {
+					const float m = i / 100.0f;
+					const auto g = surfaceResolver.Resolve({ .inputMag = m, .usingGamepadStick = true,
+						.vanillaOutSpeed = 5 * m, .surface = motion });
+					Check(g.targetSpeedMps >= previous - 1e-4f, "Analog surface speed remains monotonic");
+					previous = g.targetSpeedMps;
+				}
 			}
-			Check(ComputeSurfaceStopDragScale(1.0f) == 1.0f &&
-			      ComputeSurfaceStopDragScale(0.48f) > 1.30f,
-				"Viscous deep-snow stop drag boosts deceleration cleanly");
+			auto profile = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive);
+			auto mover = profile.mover;
+			varied.ApplyTo(mover);
+			varied.ApplyTo(profile.trajectory);
+			const auto predicted = profile.trajectory.ToMoverConfig();
+			Check(Near(mover.straightLaunch->walkAccel, profile.mover.straightLaunch->walkAccel * varied.accel) &&
+				Near(predicted.jogTurnRateRadS, profile.mover.jogTurnRateRadS * varied.turn) &&
+				Near(predicted.stopDragRate, mover.stopDragRate) && predicted.surface.brake == varied.brake,
+				"Prediction and capsule use the same provider controls");
+			auto stop = [](const SmoothMover::Config& cfg) {
+				SmoothMover movement;
+				movement.SeedVelocity(0, 2);
+				(void)movement.Step(0, 0, false, false, 0, 0, 1.f / 60, cfg);
+				return movement.CapturePredictionState().brake.DistanceLeft();
+			};
+			Check(stop(mover) > 0 && stop(mover) < stop(profile.mover), "Provider braking shortens spring stops");
 		}
 
 		const auto cfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive).mover;

@@ -35,14 +35,14 @@ namespace OSF::Locomotion::Animation
 			const auto& c = set.rule.when;
 			return (c.spacesuit != ConditionTest::Ignore) + (c.lowGravity != ConditionTest::Ignore) +
 				(c.weaponDrawn != ConditionTest::Ignore) + (c.equippedWeapon[0] != 0) +
-				(set.deepSnow != ConditionTest::Ignore);
+				!set.surface.View().empty();
 		}
 
 		bool DecodeConditions(AnimSet& set)
 		{
 			const auto& c = set.rule.when;
 			if (c.spacesuit > ConditionTest::Yes || c.weaponDrawn > ConditionTest::Yes ||
-				c.lowGravity > ConditionTest::Yes || set.deepSnow > ConditionTest::Yes ||
+				c.lowGravity > ConditionTest::Yes ||
 				c.equippedWeapon[sizeof(c.equippedWeapon) - 1]) return false;
 			const std::string_view key(c.equippedWeapon);
 			if (key.empty() || key == "any" || key == "none") return true;
@@ -74,7 +74,8 @@ namespace OSF::Locomotion::Animation
 			};
 			const auto& c = set.rule.when;
 			if (!matches(c.spacesuit, state.spacesuit) || !matches(c.lowGravity, state.lowGravity) ||
-				!matches(c.weaponDrawn, state.weaponDrawn) || !matches(set.deepSnow, state.deepSnow)) return false;
+				!matches(c.weaponDrawn, state.weaponDrawn) ||
+				(!set.surface.View().empty() && set.surface.View() != state.surface)) return false;
 			if (!c.equippedWeapon[0]) return true;
 			if (state.weapon == kUnknownWeapon) return false;
 			if (set.weaponType != WeaponType::Unknown) return state.weapon != 0 && set.weaponType == state.weaponType;
@@ -82,7 +83,7 @@ namespace OSF::Locomotion::Animation
 			return (std::string_view(c.equippedWeapon) == "any") == (state.weapon != 0);
 		}
 
-		// Normalize v1 and v2 to one set. Only v3 stores an explicit index
+		// Normalize v1 and v2 to one set. v3 and later store an explicit index
 		// list, allowing different sets to target the same slot.
 		bool ReadSets(const AddonHeader& header, std::span<const std::byte>& data, std::vector<AnimSet>& sets)
 		{
@@ -107,7 +108,12 @@ namespace OSF::Locomotion::Animation
 			for (auto& set : sets) {
 				auto& rule = set.rule;
 				if (!read(rule)) return false;
-				if (header.version >= 4 && !read(set.deepSnow)) return false;
+				if (header.version == 5) {
+					std::array<char, 64> name{};
+					if (!read(name) || name.back()) return false;
+					if (name[0] && !set.surface.Assign(name.data())) return false;
+					if (set.surface.bytes != name) return false;  // canonical, zero-padded
+				}
 				if (rule.audience > Audience::Female || !DecodeConditions(set) ||
 					!rule.count || rule.count > header.count ||
 					rule.count > std::size(kHolstered) + std::size(kCombat)) return false;
@@ -127,8 +133,7 @@ namespace OSF::Locomotion::Animation
 		std::size_t Index(const PackState& state) noexcept
 		{
 			const unsigned gravity = !state.lowGravity ? 0 : *state.lowGravity ? 1 : 2;
-			const unsigned base = static_cast<unsigned>(state.player) * 12 + state.spacesuit * 6 + state.weaponDrawn * 3 + gravity;
-			return base * 2u + static_cast<unsigned>(state.deepSnow);
+			return static_cast<unsigned>(state.player) * 12 + state.spacesuit * 6 + state.weaponDrawn * 3 + gravity;
 		}
 
 		// Cache by provider ID and file-wide record index. Different
@@ -182,8 +187,12 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 		std::memcpy(&header, file.Data(), sizeof(header));
+		if (!std::memcmp(header.magic, "OSFA", 4) && header.version == 4) {
+			error = "experimental OSFA v4 retired, rebuild using a named surface selector";
+			return false;
+		}
 		const auto* hashStart = file.Data() + sizeof(header.checksum);
-		if (std::memcmp(header.magic, "OSFA", 4) || header.version < 1 || header.version > 4 || header.audience > Audience::Female ||
+		if (std::memcmp(header.magic, "OSFA", 4) || header.version < 1 || header.version > 5 || header.audience > Audience::Female ||
 		    !header.count || header.count > (header.version >= 3 ? kMaxAddonClips : std::size(kHolstered) + std::size(kCombat)) ||
 		    !header.frames || header.frames > 1'000'000 || header.id[63] || !ValidId(header.id) ||
 		    header.checksum != FastHash64(hashStart, file.Size() - sizeof(header.checksum))) {
@@ -321,6 +330,7 @@ namespace OSF::Locomotion::Animation
 		std::vector<Candidate> candidates;
 		std::set<std::uint32_t> weapons;
 		std::set<WeaponType> types;
+		std::set<std::string_view> surfaces;
 		for (auto& pack : packs) {
 			const auto before = candidates.size();
 			for (std::size_t i = 0; i < pack.sets.size(); ++i) {
@@ -341,6 +351,7 @@ namespace OSF::Locomotion::Animation
 					weapons.insert(kOtherWeapon);
 				}
 				if (Specificity(set)) weapons.insert(kUnknownWeapon);
+				if (!set.surface.View().empty()) surfaces.insert(set.surface.View());
 				candidates.push_back({ &pack, &set });
 			}
 			if (candidates.size() != before) report.loaded.push_back(pack.id);
@@ -375,27 +386,33 @@ namespace OSF::Locomotion::Animation
 		// Materialize only types requested by an installed pack.
 		_byWeaponType = !types.empty();
 		auto buildTable = [&](std::uint32_t weapon, WeaponType type) {
-			auto& table = _states[{ weapon, type }];
-			for (bool suit : { false, true }) {
-				for (bool drawn : { false, true }) {
-					for (auto low : { std::optional<bool>{}, std::optional{ true }, std::optional{ false } }) {
-						for (bool snow : { false, true }) {
-							PackState state{ Audience::Universal, suit, drawn, low, weapon, type, snow };
-							auto& universal = table[Index(state)];
-							universal = build(state, false);
+			auto& tables = _states[{ weapon, type }];
+			auto fill = [&](Table& table, std::string_view surface) {
+				for (bool suit : { false, true }) {
+					for (bool drawn : { false, true }) {
+						for (auto low : { std::optional<bool>{}, std::optional{ true }, std::optional{ false } }) {
+							PackState state{ Audience::Universal, suit, drawn, low, weapon, type, surface };
+							const auto universal = build(state, false);
+							table[Index(state)] = universal;
 							for (auto sex : { Audience::Male, Audience::Female }) {
 								state.player = sex;
-								auto& selection = table[Index(state)];
-								selection = build(state, false);
+								const auto selection = build(state, false);
+								table[Index(state)] = selection;
 								_bySex |= selection != universal;
 							}
 						}
-						for (auto sex : { Audience::Universal, Audience::Male, Audience::Female }) {
-							PackState dry{ sex, suit, drawn, low, weapon, type, false };
-							PackState snowy{ sex, suit, drawn, low, weapon, type, true };
-							_byDeepSnow |= table[Index(dry)] != table[Index(snowy)];
-						}
 					}
+				}
+			};
+			fill(tables.ordinary, {});
+			// One mutually exclusive key per state. Never build combinations of
+			// providers or store a table identical to the ordinary equipment case.
+			for (auto name : surfaces) {
+				Table table{};
+				fill(table, name);
+				if (table != tables.ordinary) {
+					tables.surfaces.emplace(name, table);
+					_bySurface = true;
 				}
 			}
 		};
@@ -419,6 +436,11 @@ namespace OSF::Locomotion::Animation
 			type = WeaponType::Unknown;
 		auto it = _states.find({ weapon, type });
 		if (it == _states.end()) it = _states.find({ kOtherWeapon, type });
-		return it->second[Index(safe)];
+		const auto& tables = it->second;
+		if (!state.surface.empty() && !tables.surfaces.empty()) {
+			const auto found = tables.surfaces.find(state.surface);
+			if (found != tables.surfaces.end()) return found->second[Index(safe)];
+		}
+		return tables.ordinary[Index(safe)];
 	}
 }

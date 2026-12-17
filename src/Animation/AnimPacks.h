@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/ResolvedBank.h"
+#include "Surface.h"
 
 #include <array>
 #include <map>
@@ -27,7 +28,7 @@ namespace OSF::Locomotion::Animation
 		std::optional<bool> lowGravity;
 		std::uint32_t weapon = kUnknownWeapon;  // Zero means confirmed empty.
 		WeaponType weaponType{};
-		bool deepSnow = false;
+		std::string_view surface{};
 
 		static std::optional<bool> LowGravity(bool known, float g, bool zeroG) noexcept
 		{
@@ -87,12 +88,12 @@ namespace OSF::Locomotion::Animation
 	};
 	static_assert(sizeof(AddonSetHeader) == 292);
 
-	// OSFA v4 extends v3 by storing one ConditionTest (deepSnow) immediately after
-	// each AddonSetHeader and before its clip indices. Existing v1..v3 files stay valid.
+	// OSFA v5 stores a 64-byte surface selector after each v3 set header.
+	// Empty selectors have no surface constraint.
 	struct AnimSet
 	{
 		AddonSetHeader rule;
-		ConditionTest deepSnow = ConditionTest::Ignore;
+		SurfaceKey surface;
 		std::vector<std::uint32_t> indices;
 		WeaponType weaponType{};
 		std::uint32_t weaponID = kUnknownWeapon;
@@ -136,7 +137,7 @@ namespace OSF::Locomotion::Animation
 			ResolveWeapon resolve = nullptr);
 		[[nodiscard]] bool HasSexOverrides() const noexcept { return _bySex; }
 		[[nodiscard]] bool HasConditions() const noexcept { return !_states.empty(); }
-		[[nodiscard]] bool HasDeepSnow() const noexcept { return _byDeepSnow; }
+		[[nodiscard]] bool HasSurfaces() const noexcept { return _bySurface; }
 		[[nodiscard]] bool NeedsEquipment() const noexcept { return _states.size() > 1; }
 		[[nodiscard]] bool NeedsWeaponType() const noexcept { return _byWeaponType; }
 		[[nodiscard]] Selection Select(const PackState& state) const noexcept;
@@ -149,11 +150,17 @@ namespace OSF::Locomotion::Animation
 	private:
 		bool _bySex = false;
 		bool _byWeaponType = false;
-		bool _byDeepSnow = false;
+		bool _bySurface = false;
 		std::array<Selection, 3> _defaults{};
-		// 3 audiences x 2 visible outfits x 2 draw states x 3 gravity states x 2 deep-snow states.
+		// 3 audiences x 2 visible outfits x 2 draw states x 3 gravity states.
 		using EquipmentKey = std::pair<std::uint32_t, WeaponType>;
-		std::map<EquipmentKey, std::array<Selection, 72>> _states;
+		using Table = std::array<Selection, 36>;
+		struct Tables
+		{
+			Table ordinary{};
+			std::map<std::string, Table, std::less<>> surfaces;
+		};
+		std::map<EquipmentKey, Tables> _states;
 		std::vector<std::unique_ptr<ResolvedBank>> _variants;
 	};
 }

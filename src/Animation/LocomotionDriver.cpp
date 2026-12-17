@@ -3827,7 +3827,7 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat)
+	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface)
 	{
 		PackState state;
 		if (_impl->packs.HasSexOverrides() && ctx.player) {
@@ -3847,11 +3847,7 @@ namespace OSF::Locomotion::Animation
 			state.weapon = primary.id;
 			state.weaponType = primary.type;
 		}
-		if (_impl->packs.HasDeepSnow()) {
-			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
-			state.deepSnow = surface.active && ((surface.flags & kOSFSurface_DeepSnow) != 0u);
-		}
-
+		state.surface = surface;
 		const auto selected = _impl->packs.Select(state);
 		auto& bank = combat ? _impl->combatBank : _impl->holsteredBank;
 		const auto* next = combat ? selected.combat : selected.holstered;
@@ -3859,9 +3855,9 @@ namespace OSF::Locomotion::Animation
 		for (auto& cursor : _impl->samplingCtxs) cursor.Invalidate();
 		bank.variant = next;
 		if (combat) RefreshCombatIdle();
-		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, deepSnow={}, primary={:08X}, type={})",
+		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, surface={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
-			state.lowGravity ? int(*state.lowGravity) : -1, state.deepSnow, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
+			state.lowGravity ? int(*state.lowGravity) : -1, state.surface, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
 		return true;
 	}
 
@@ -4101,8 +4097,9 @@ namespace OSF::Locomotion::Animation
 			// Only the advancing player pass can select a new table. Use the same
 			// inertialized transition as a bank switch, keeping clock, trajectory,
 			// rig binding, action holds and ownership intact.
+			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 			const bool packChanged = targetBankMode != BankMode::kNone && _impl->selectByState &&
-				SelectPlayerPacks(a_ctx, combatMode);
+				SelectPlayerPacks(a_ctx, combatMode, surface.context.View());
 			if (targetBankMode != BankMode::kNone && (packChanged || targetBankMode != _impl->activeBankMode)) {
 				if (_impl->mode == DriveMode::kActive &&
 				    IsFullBodyBankMode(_impl->activeBankMode) &&
@@ -4210,6 +4207,7 @@ namespace OSF::Locomotion::Animation
 			const auto& activeDb = activeBank.Motion().Database();
 			const auto bankClipSpeeds = activeBank.Motion().ClipSpeeds();
 			auto trajCfg = feelCfg.trajectory;
+			surface.motion.ApplyTo(trajCfg);
 			trajCfg.walkClipSpeedMps = bankClipSpeeds.walk;
 			trajCfg.jogClipSpeedMps = bankClipSpeeds.jog;
 			trajCfg.sprintClipSpeedMps = bankClipSpeeds.sprint;

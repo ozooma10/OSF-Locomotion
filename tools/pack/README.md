@@ -19,7 +19,7 @@ Animations directly in the folder apply to everyone. Use these subfolders for an
 | `weaponDrawn`, `holstered` | Weapon drawn or put away |
 | `spacesuit` | A visible spacesuit |
 | `lowGravity` | Low gravity |
-| `deepSnow` | Deep snow (reported by Dynamic Snow via Locomotion API v1.3) |
+| `surface.Provider.State` | Named surface from a plugin using Locomotion API v1.4 |
 
 ```text
 My Walk/
@@ -28,6 +28,8 @@ My Walk/
     walk.forward.glb
     run.forward.glb
 ```
+
+A surface provider can supply its own name. For example, put a replacement at `My Walk/surface.DynamicMud.Deep/walk.forward.glb` to match `DynamicMud.Deep`. Match the provider's name using letters, digits, underscores or hyphens in dot-separated segments, up to 63 ASCII bytes. Case is ignored. Without that active context the ordinary packs remain in effect. Use the parent pack folder as input.
 
 Slots starting with `combat.` play while strafing with a weapon. The others play during normal movement.
 

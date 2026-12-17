@@ -34,7 +34,7 @@ namespace OSF::Locomotion::API
 		// Queries the highest-priority active external movement drive (Parkour / Dodge / Traversal).
 		[[nodiscard]] ActiveMovementDriveSnapshot QueryActiveMovementDrive() noexcept;
 
-		// Queries aggregate active environmental surface drag & pack-context flags (e.g. deep snow).
+		// Queries aggregate surface motion and the winning animation context.
 		[[nodiscard]] SurfaceModifierSnapshot QuerySurfaceModifier() noexcept;
 
 		// Consumes one-shot exit XY velocity seeded when a movement drive with

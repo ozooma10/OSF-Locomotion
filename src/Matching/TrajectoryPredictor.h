@@ -66,7 +66,7 @@ namespace OSF::Locomotion::Matching
 		float profileWalkSpeedMps = Movement::kWalkSpeedMps;
 		float profileJogSpeedMps = Movement::kJogSpeedMps;
 		float profileSprintSpeedMps = Movement::kSprintSpeedMps;
-		// Active bank's authored forward clip speeds (e.g. 1.69/3.83 base GASP or 1.01/2.26 deep snow).
+		// Active bank's authored forward clip speeds.
 		float walkClipSpeedMps = 1.69f;
 		float jogClipSpeedMps = 3.83f;
 		// Closed-form predicted remaining stopping distance (m) & time (s) while decelerating to rest
@@ -119,6 +119,7 @@ namespace OSF::Locomotion::Matching
 			float reversalBrakeDecelMps2 = 19.5f;
 			float stopDragRate = 1.9f;
 			float brakeSmoothingSec = 0.0f;
+			SurfaceMotion surface{};
 			float stopLinearDecelMps2 = 5.0f;
 			float stopSnapSpeedMps = 0.06f;
 			bool  crispStops = false;
@@ -161,6 +162,7 @@ namespace OSF::Locomotion::Matching
 				m.reversalBrakeDecelMps2 = reversalBrakeDecelMps2;
 				m.stopDragRate = stopDragRate;
 				m.brakeSmoothingSec = brakeSmoothingSec;
+				m.surface = surface;
 				m.stopLinearDecelMps2 = stopLinearDecelMps2;
 				m.stopSnapSpeedMps = stopSnapSpeedMps;
 				m.brakeTurnRateRadS = brakeTurnRateRadS;
@@ -823,7 +825,7 @@ namespace OSF::Locomotion::Matching
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
 					Movement::BrakeSpring::Begin(
 						_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), a_cfg.brakeSmoothingSec,
-						a_cfg.jogSpeedMps, a_cfg.sprintSpeedMps);
+						a_cfg.jogSpeedMps, a_cfg.sprintSpeedMps, a_cfg.surface.brake);
 				a_ioQuery.predictedStopDistM = brake.DistanceLeft();
 				a_ioQuery.predictedStopTimeSec = brake.TimeLeft();
 			} else if (!isMoving && targetClipSpeed < 0.15f) {
@@ -1096,7 +1098,7 @@ namespace OSF::Locomotion::Matching
 
 			// Detect ADS / Walk vs Hipfire Run vs Forward Sprint.
 			// Starfield's live `Speed` graph var drops immediately to ~1.5-2.2 m/s on ADS / heavy walk,
-			// scaled proportionally when a slower conditional pack (e.g. deep snow) is active.
+			// scaled proportionally when a slower conditional pack is active.
 			const float jogRatio = std::clamp(a_cfg.jogClipSpeedMps / 3.83f, 0.35f, 1.50f);
 			const float walkRatio = std::clamp(a_cfg.walkClipSpeedMps / 1.69f, 0.35f, 1.50f);
 			const float crouchRatio = std::clamp(a_cfg.crouchClipSpeedMps / 1.69f, 0.35f, 1.50f);
@@ -1310,13 +1312,13 @@ namespace OSF::Locomotion::Matching
 			}
 
 			constexpr float kStep = 1.0f / 60.0f;
-			const float stopLinDecel = std::max(5.5f, p.cfg.stopLinearDecelMps2) * p.mocapScale;
-			const float stopDrag = std::max(2.2f, p.cfg.stopDragRate);
+			const float stopLinDecel = std::max(5.5f * p.cfg.surface.brake, p.cfg.stopLinearDecelMps2) * p.mocapScale;
+			const float stopDrag = std::max(2.2f * p.cfg.surface.brake, p.cfg.stopDragRate);
 			const float revBrakeDecel = std::max(16.0f, p.cfg.reversalBrakeDecelMps2) * p.mocapScale;
-			const float accelMax = std::max(10.5f, p.cfg.maxStartAccelMps2) * p.mocapScale;
+			const float accelMax = std::max(10.5f * p.cfg.surface.accel, p.cfg.maxStartAccelMps2) * p.mocapScale;
 			const float accRate = std::max(6.5f, p.cfg.accelRate);
 			const float gaitDecel = std::max(4.5f, p.cfg.gaitChangeDecelMps2) * p.mocapScale;
-			const float latFriction = std::max(9.0f, p.cfg.lateralFrictionRate);
+			const float latFriction = std::max(9.0f * p.cfg.surface.turn, p.cfg.lateralFrictionRate);
 			const float latExpFull = 1.0f - std::exp(-latFriction * kStep);
 			const float accExpFull = 1.0f - std::exp(-accRate * kStep);
 

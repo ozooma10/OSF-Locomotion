@@ -21,7 +21,9 @@ For a requested live verification, use isolated male and female saves with the e
 
 The [conditional pack tests](../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, all five weapon categories, conflicting keywords, same-category reuse, per-slot fallback from exact to category, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
 
-The folder test puts the original travel back on `Root` in four built-in clips, builds them with the [standalone workflow](../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
+The surface tests send two unrelated provider keys through the bus and the production OSFA v5 pack selector. They check priority, expiry, fallback, combined suit conditions, invalid keys and retired layouts. Movement tests cover uniform and per-gait scales, analog input, native speed modifiers, trajectory prediction and Responsive braking.
+
+The folder test puts the original travel back on `Root` in five built-in clips, builds them with the [standalone workflow](../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
 
 The [simple manifest tests](PLAN.md#build-an-animation-pack) compile both shortcut examples and verify ID normalization, automatic archive versions, advanced conditions, per-slot fallback and rejected edits.
 

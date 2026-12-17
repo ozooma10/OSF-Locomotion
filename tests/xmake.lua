@@ -149,6 +149,6 @@ target("osf-locomotion-pack-test")
     add_packages("fastgltf", "ozz-animation", "nlohmann_json")
     add_files("LocomotionPackTest.cpp", "../tools/pack/PackBuilder.cpp", "../tools/pack/AddonBuilder.cpp", "../tools/pack/FolderBuilder.cpp", "../src/Animation/AnimPacks.cpp", "../src/Animation/LocomotionPack.cpp",
               "../src/Animation/ClipLoader.cpp", "../src/Animation/ClipArchive.cpp")
-    add_includedirs("../src", "../tools/pack")
+    add_includedirs("../src", "../tools/pack", "../include")
     set_rundir(os.projectdir())
 target_end()

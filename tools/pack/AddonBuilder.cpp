@@ -62,22 +62,22 @@ namespace OSF::Locomotion::Animation
 			for (auto type : kWeaponTypes) {
 				if (type != "unknown") add(std::string(type), { { "when", { { "weaponType", type } } } });
 			}
-			for (const auto* key : { "spacesuit", "lowGravity", "weaponDrawn", "deepSnow" })
+			for (const auto* key : { "spacesuit", "lowGravity", "weaponDrawn" })
 				add(key, { { "when", { { key, true } } } });
 			add("holstered", { { "when", { { "weaponDrawn", false } } } });
 			add("unarmed", { { "when", { { "equippedWeapon", "none" } } } });
 			for (const auto& [key, value] : doc.items())
 				Require(key == "id" || key == "priority", "unknown manifest field " + key);
 			Require(!sets.empty(), "expected at least one animation shortcut or advanced set");
-			bool needsV4 = false;
+			bool needsV5 = false;
 			for (const auto& entry : sets) {
-				if (entry.contains("when") && entry.at("when").contains("deepSnow")) {
-					needsV4 = true;
+				if (entry.contains("when") && entry.at("when").contains("surface")) {
+					needsV5 = true;
 					break;
 				}
 			}
-			if (needsV4) {
-				doc["version"] = 4;
+			if (needsV5) {
+				doc["version"] = 5;
 				doc["sets"] = std::move(sets);
 			} else if (!advanced && sets.size() == 1) {
 				doc["version"] = sets.front().contains("when") ? 2 : 1;
@@ -104,8 +104,8 @@ namespace OSF::Locomotion::Animation
 			Require(doc.is_object(), "expected a manifest object");
 			if (!doc.contains("version")) doc = ExpandShortcuts(std::move(doc));
 			Require(doc.at("version").is_number_integer() &&
-				(doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3 || doc.at("version") == 4),
-				"expected manifest version 1, 2, 3 or 4");
+				(doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3 || doc.at("version") == 5),
+				"expected manifest version 1, 2, 3 or 5");
 			header.version = doc.at("version").get<std::uint32_t>();
 			for (const auto& [key, value] : doc.items()) {
 				Require(key == "id" || key == "version" || key == "sex" || key == "priority" ||
@@ -134,7 +134,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		const Json& Overrides(const Json& doc, AddonConditions& when, ConditionTest& deepSnow, std::uint32_t version)
+		const Json& Overrides(const Json& doc, AddonConditions& when, SurfaceKey& surface, std::uint32_t version)
 		{
 			if (doc.contains("when")) {
 				const auto& conditions = doc.at("when");
@@ -153,15 +153,16 @@ namespace OSF::Locomotion::Animation
 						}
 						continue;
 					}
+					if (key == "surface") {
+						Require(version == 5 && value.is_string() && surface.Assign(value.get<std::string>()),
+							"surface needs a Provider.State name (3-63 ASCII bytes) and a v5 or unversioned manifest");
+						continue;
+					}
 					Require(value.is_boolean(), "expected boolean condition " + key);
 					const auto test = value.get<bool>() ? ConditionTest::Yes : ConditionTest::No;
 					if (key == "spacesuit") when.spacesuit = test;
 					else if (key == "weaponDrawn") when.weaponDrawn = test;
 					else if (key == "lowGravity") when.lowGravity = test;
-					else if (key == "deepSnow") {
-						Require(version >= 4, "deepSnow requires manifest version 4 or shortcut syntax");
-						deepSnow = test;
-					}
 					else Require(false, "unknown condition " + key);
 				}
 			}
@@ -212,7 +213,7 @@ namespace OSF::Locomotion::Animation
 						"unknown set field " + key);
 				Defaults(entry, set.rule.audience, set.rule.priority);
 			}
-			for (const auto& [slot, value] : Overrides(entry, set.rule.when, set.deepSnow, header.version).items()) {
+			for (const auto& [slot, value] : Overrides(entry, set.rule.when, set.surface, header.version).items()) {
 				const SlotClip key{ slot, value.get<std::string>() };
 				const auto [it, added] = indices.emplace(key, static_cast<std::uint32_t>(clips.size()));
 				if (added) {
@@ -251,7 +252,7 @@ namespace OSF::Locomotion::Animation
 				return slot == spec.slot && clip.isLoop == spec.loop;
 			}), "unknown slot or wrong loop flag for " + slot);
 			const std::filesystem::path path(clip.glbRelPath);
-			Require(!path.has_root_path() && path.extension() == ".glb" &&
+			Require(!path.has_root_path() && Math::ToLower(path.extension().string()) == ".glb" &&
 				std::find(path.begin(), path.end(), "..") == path.end(), "expected a relative GLB path");
 			paths.push_back(clip.glbRelPath);
 			auto& record = records.emplace_back();
@@ -281,7 +282,7 @@ namespace OSF::Locomotion::Animation
 			append(std::span{ &count, 1 });
 			for (const auto& set : sets) {
 				append(std::span{ &set.rule, 1 });
-				if (header.version >= 4) append(std::span{ &set.deepSnow, 1 });
+				if (header.version == 5) append(set.surface.bytes);
 				append(set.indices);
 			}
 		}

@@ -49,6 +49,11 @@ namespace
 	static_assert(offsetof(OSFLocomotionAPIv1, SubmitSurfaceModifier) ==
 		offsetof(OSFLocomotionAPIv1, GetActionPriority) + sizeof(OSFLocomotionAPIv1::GetActionPriority));
 
+	static_assert(OSF_LOCOMOTION_API_VERSION_1_4 == 0x10004u);
+	static_assert(sizeof(OSFSurfaceModifierV1) == 24 && sizeof(OSFSurfaceModifierV2) == 104);
+	static_assert(offsetof(OSFLocomotionAPIv1, SubmitSurfaceModifierV2) ==
+		offsetof(OSFLocomotionAPIv1, ReleaseSurfaceModifier) + sizeof(OSFLocomotionAPIv1::ReleaseSurfaceModifier));
+
 	void TestExclusiveActions()
 	{
 		API::CharacterBusCore bus;
@@ -1100,56 +1105,70 @@ namespace
 	void TestSurfaceModifiers()
 	{
 		API::CharacterBusCore bus;
-		const auto t0 = MsToNs(10'000);
-		EXPECT(!bus.QuerySurfaceModifier(t0).active);
+		const auto t = MsToNs(10'000);
+		EXPECT(!bus.QuerySurfaceModifier(t).active);
+		OSFSurfaceModifierV1 legacy{ sizeof(legacy), 1, 200, .1f, .75f, .5f };
+		const auto adapted = bus.UniformSurface(&legacy);
+		EXPECT(adapted.structSize == sizeof(adapted) && !adapted.context[0]);
+		EXPECT(adapted.speedMultiplier == .35f && adapted.accelMultiplier == .75f);
+		legacy.structSize--;
+		EXPECT(!bus.UniformSurface(&legacy).structSize);
+		OSFSurfaceModifierV2 plain{ .structSize = sizeof(plain), .ttlMs = 200, .speedMultiplier = 0.5f };
+		EXPECT(!bus.SubmitSurfaceModifier(nullptr, t));
+		auto bad = plain;
+		bad.structSize--;
+		EXPECT(!bus.SubmitSurfaceModifier(&bad, t));
+		bad = plain;
+		bad.turnMultiplier = std::numeric_limits<float>::quiet_NaN();
+		EXPECT(!bus.SubmitSurfaceModifier(&bad, t));
+		bad = plain;
+		std::memset(bad.context, 'a', sizeof(bad.context));
+		EXPECT(!bus.SubmitSurfaceModifier(&bad, t));
+		bad = plain;
+		std::memcpy(bad.context, "bad..key", sizeof("bad..key"));
+		EXPECT(!bus.SubmitSurfaceModifier(&bad, t));
 
-		// Reject invalid inputs (null, undersized struct, unknown flag bits).
-		EXPECT(bus.SubmitSurfaceModifier("snow", nullptr, t0) == OSF_LOCOMOTION_INVALID_HANDLE);
-		OSFSurfaceModifierV1 bad{ sizeof(OSFSurfaceModifierV1) - 1u, kOSFSurface_DeepSnow, 300u, 0.6f, 0.75f, 0.38f };
-		EXPECT(bus.SubmitSurfaceModifier("snow", &bad, t0) == OSF_LOCOMOTION_INVALID_HANDLE);
-		OSFSurfaceModifierV1 badFlag{ sizeof(OSFSurfaceModifierV1), 1u << 12, 300u, 0.6f, 0.75f, 0.38f };
-		EXPECT(bus.SubmitSurfaceModifier("snow", &badFlag, t0) == OSF_LOCOMOTION_INVALID_HANDLE);
+		const auto a = bus.SubmitSurfaceModifier(&plain, t);
+		auto snap = bus.QuerySurfaceModifier(t);
+		EXPECT(a && snap.active && snap.context.View().empty());
+		EXPECT(snap.motion.walk == .5f && snap.motion.jog == .5f && snap.motion.sprint == .5f);
+		EXPECT(snap.motion.accel == 1 && snap.motion.turn == 1 && snap.motion.brake == 1);
 
-		// Submit shallow snow (drag only, no DeepSnow flag) + deep snow (clamped).
-		OSFSurfaceModifierV1 shallow{ sizeof(OSFSurfaceModifierV1), kOSFSurface_None, 200u, 0.85f, 0.90f, 0.15f };
-		const auto h1 = bus.SubmitSurfaceModifier("DynamicSnow.Shallow", &shallow, t0);
-		EXPECT(h1 != OSF_LOCOMOTION_INVALID_HANDLE);
-		auto snap = bus.QuerySurfaceModifier(t0 + MsToNs(50));
-		EXPECT(snap.active && snap.flags == kOSFSurface_None);
-		EXPECT(std::abs(snap.speedMultiplier - 0.85f) < 1e-5f);
-		EXPECT(std::abs(snap.accelMultiplier - 0.90f) < 1e-5f);
-		EXPECT(std::abs(snap.snowDepthM - 0.15f) < 1e-5f);
+		OSFSurfaceModifierV2 mud{ .structSize = sizeof(mud), .priority = 10, .speedMultiplier = .8f,
+			.jogMultiplier = .45f, .sprintMultiplier = .1f, .accelMultiplier = .65f,
+			.turnMultiplier = .85f, .brakeMultiplier = 1.5f, .context = "DynamicMud.Deep" };
+		const auto b = bus.SubmitSurfaceModifier(&mud, t);
+		mud.context[0] = 'X';  // caller storage is never borrowed
+		snap = bus.QuerySurfaceModifier(t);
+		EXPECT(b && snap.context.View() == "dynamicmud.deep");
+		EXPECT(snap.motion.walk == .5f && snap.motion.jog == .45f && snap.motion.sprint == .30f);
+		EXPECT(snap.motion.accel == .65f && snap.motion.turn == .85f && snap.motion.brake == 1.5f);
+		OSFSurfaceModifierV2 other{ .structSize = sizeof(other), .ttlMs = 1, .priority = 10,
+			.turnMultiplier = .6f, .brakeMultiplier = 5, .context = "Sand.Dune" };
+		const auto c = bus.SubmitSurfaceModifier(&other, t);
+		EXPECT(c && bus.QuerySurfaceModifier(t).context.View() == "dynamicmud.deep");
+		other.priority++;
+		EXPECT(bus.UpdateSurfaceModifier(c, &other, t));
+		EXPECT(!bus.UpdateSurfaceModifier(c, &bad, t));
+		snap = bus.QuerySurfaceModifier(t);
+		EXPECT(snap.context.View() == "sand.dune" && snap.motion.turn == .6f && snap.motion.brake == 3);
+		EXPECT(!bus.UpdateSurfaceModifier(c, &other, t + MsToNs(50)));
+		EXPECT(bus.QuerySurfaceModifier(t + MsToNs(50)).context.View() == "dynamicmud.deep");
+		EXPECT(!bus.UpdateSurfaceModifier(a, &plain, t + MsToNs(200)));
+		EXPECT(bus.QuerySurfaceModifier(t + MsToNs(200)).motion.walk == .8f);
+		EXPECT(!bus.QuerySurfaceModifier(t + MsToNs(300)).active);
 
-		OSFSurfaceModifierV1 deep{ sizeof(OSFSurfaceModifierV1), kOSFSurface_DeepSnow, 400u, 0.10f, 0.70f, 1.50f };
-		const auto h2 = bus.SubmitSurfaceModifier("DynamicSnow.Deep", &deep, t0 + MsToNs(50));
-		EXPECT(h2 != OSF_LOCOMOTION_INVALID_HANDLE);
-		snap = bus.QuerySurfaceModifier(t0 + MsToNs(100));
-		EXPECT(snap.active && snap.flags == kOSFSurface_DeepSnow);
-		// Multi-owner aggregation: min speed/accel (clamped >= 0.35), max snowDepthM (clamped <= 1.0).
-		EXPECT(std::abs(snap.speedMultiplier - 0.35f) < 1e-5f);
-		EXPECT(std::abs(snap.accelMultiplier - 0.70f) < 1e-5f);
-		EXPECT(std::abs(snap.snowDepthM - 1.0f) < 1e-5f);
-
-		// h1 expires at t0 + 200ms while h2 stays live until t0 + 450ms; update h2 to 0.60x.
-		OSFSurfaceModifierV1 wade{ sizeof(OSFSurfaceModifierV1), kOSFSurface_DeepSnow, 300u, 0.60f, 0.72f, 0.40f };
-		EXPECT(!bus.UpdateSurfaceModifier(h1, &wade, t0 + MsToNs(250)));
-		EXPECT(bus.UpdateSurfaceModifier(h2, &wade, t0 + MsToNs(250)));
-		snap = bus.QuerySurfaceModifier(t0 + MsToNs(300));
-		EXPECT(snap.active && snap.flags == kOSFSurface_DeepSnow);
-		EXPECT(std::abs(snap.speedMultiplier - 0.60f) < 1e-5f);
-		EXPECT(std::abs(snap.accelMultiplier - 0.72f) < 1e-5f);
-		EXPECT(std::abs(snap.snowDepthM - 0.40f) < 1e-5f);
-
-		// TTL expiry clears cleanly.
-		snap = bus.QuerySurfaceModifier(t0 + MsToNs(600));
-		EXPECT(!snap.active && snap.flags == 0u && snap.speedMultiplier == 1.0f);
-
-		// World reset clears active surface modifiers immediately.
-		const auto h3 = bus.SubmitSurfaceModifier("DynamicSnow", &wade, t0 + MsToNs(700));
-		EXPECT(h3 != OSF_LOCOMOTION_INVALID_HANDLE && bus.QuerySurfaceModifier(t0 + MsToNs(750)).active);
+		const auto now = t + MsToNs(500);
+		for (std::size_t i = 0; i < bus.kMaxSurfaceModifiers; ++i)
+			EXPECT(bus.SubmitSurfaceModifier(&plain, now));
+		EXPECT(!bus.SubmitSurfaceModifier(&plain, now));
+		const auto replacement = bus.SubmitSurfaceModifier(&other, now + MsToNs(200));
+		EXPECT(replacement && bus.ReleaseSurfaceModifier(replacement));
+		EXPECT(!bus.ReleaseSurfaceModifier(replacement));
+		const auto fresh = bus.SubmitSurfaceModifier(&other, now + MsToNs(200));
 		bus.OnWorldReset();
-		EXPECT(!bus.QuerySurfaceModifier(t0 + MsToNs(760)).active);
-		EXPECT(!bus.ReleaseSurfaceModifier(h3));
+		EXPECT(fresh && !bus.QuerySurfaceModifier(now + MsToNs(201)).active);
+		EXPECT(!bus.UpdateSurfaceModifier(fresh, &other, now + MsToNs(201)));
 	}
 }
 

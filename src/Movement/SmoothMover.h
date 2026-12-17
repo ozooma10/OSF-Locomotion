@@ -147,6 +147,7 @@ namespace OSF::Locomotion::Movement
 
 			// Zero smoothing keeps the linear + viscous release model.
 			float brakeSmoothingSec = 0.0f;
+			SurfaceMotion surface{};
 			float stopDragRate = 1.9f;
 			float stopLinearDecelMps2 = 5.0f;
 			float stopMinDecelMps2 = 1.8f;      // min decel floor during kStop root-motion coupling
@@ -548,7 +549,7 @@ namespace OSF::Locomotion::Movement
 						if (_brake.tau == 0.0f) {
 							_brake = BrakeSpring::Begin(
 								speedBefore, accelScale, a_cfg.brakeSmoothingSec,
-								a_cfg.jogSpeedMps, a_cfg.sprintSpeedMps);
+								a_cfg.jogSpeedMps, a_cfg.sprintSpeedMps, a_cfg.surface.brake);
 						}
 						newSpeed = std::clamp(_brake.Advance(dt), 0.0f, speedBefore);
 						if (newSpeed <= 0.0f) _brake = {};
@@ -1118,10 +1119,10 @@ namespace OSF::Locomotion::Movement
 					} else {
 						const bool crispStop = a_crouchMode || (speedBefore <= 2.35f);
 						const float linDecel = crispStop
-							? std::max(6.8f, a_cfg.stopLinearDecelMps2)
+							? std::max(6.8f * a_cfg.surface.brake, a_cfg.stopLinearDecelMps2)
 							: (a_cfg.stopLinearDecelMps2 + 0.8f);
 						const float drag = crispStop
-							? std::max(2.6f, a_cfg.stopDragRate)
+							? std::max(2.6f * a_cfg.surface.brake, a_cfg.stopDragRate)
 							: (a_cfg.stopDragRate + 0.3f);
 						newSpeed = std::max(0.0f, speedBefore - (speedBefore * drag + linDecel) * dt);
 					}
@@ -1154,7 +1155,7 @@ namespace OSF::Locomotion::Movement
 
 			// 1. Crisp athletic ground-traction decay on perpendicular strafe velocity (90-deg Box Cuts).
 			if (vLatMag > 1e-4f) {
-				const float latRate = std::max(isSlowOrAds ? 12.5f : 10.0f, a_cfg.lateralFrictionRate);
+				const float latRate = std::max((isSlowOrAds ? 12.5f : 10.0f) * a_cfg.surface.turn, a_cfg.lateralFrictionRate);
 				const float latMaxDecel = std::max(isSlowOrAds ? 20.0f : 18.0f, a_cfg.maxLateralDecelMps2);
 				const float expDrop = vLatMag * (1.0f - std::exp(-latRate * dt));
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, latMaxDecel * dt));
@@ -1175,12 +1176,12 @@ namespace OSF::Locomotion::Movement
 				const float expRate = std::max(isSlowOrAds ? 7.2f : 6.0f, a_cfg.accelRate);
 				const float rawDv = (targetSpeed - vFwd) * (1.0f - std::exp(-expRate * dt));
 				float maxA = isSlowOrAds
-					? std::max(7.8f, a_cfg.walkAccelMps2)
-					: std::max(10.0f, a_cfg.maxStartAccelMps2);
+					? std::max(7.8f * a_cfg.surface.accel, a_cfg.walkAccelMps2)
+					: std::max(10.0f * a_cfg.surface.accel, a_cfg.maxStartAccelMps2);
 				if (vLatMag > 0.45f) {
-					maxA = std::max({ maxA, 12.0f, a_cfg.maxExitAccelMps2 });
+					maxA = std::max({ maxA, 12.0f * a_cfg.surface.accel, a_cfg.maxExitAccelMps2 });
 				} else if (targetSpeed > 5.2f && vFwd >= 4.2f) {
-					maxA = std::max(5.5f, a_cfg.sprintAccelMps2);
+					maxA = std::max(5.5f * a_cfg.surface.accel, a_cfg.sprintAccelMps2);
 				}
 				const float dv = std::min(rawDv, maxA * dt);
 				vFwd = std::min(targetSpeed, vFwd + dv);

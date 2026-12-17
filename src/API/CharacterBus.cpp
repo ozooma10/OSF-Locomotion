@@ -445,34 +445,36 @@ namespace OSF::Locomotion::API
 			return CharacterBus::GetSingleton().Core().GetActionPriority(action, CharacterBus::NowSteadyNs());
 		}
 
-		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifier(
-			const char*                 a_ownerTag,
-			const OSFSurfaceModifierV1* a_modifier) noexcept
+		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifierV2(const char* owner, const OSFSurfaceModifierV2* mod) noexcept
 		{
 			try {
-				const auto handle = CharacterBus::GetSingleton().Core().SubmitSurfaceModifier(
-					a_ownerTag, a_modifier, CharacterBus::NowSteadyNs());
-				if (handle != OSF_LOCOMOTION_INVALID_HANDLE && a_modifier) {
-					REX::DEBUG("[Bus] SurfaceModifier #{} submitted by '{}' (flags={:#x}, speed={:.2f}, accel={:.2f}, depth={:.2f}m)",
-						handle, (a_ownerTag && a_ownerTag[0]) ? a_ownerTag : "anonymous",
-						a_modifier->flags, a_modifier->speedMultiplier, a_modifier->accelMultiplier, a_modifier->snowDepthM);
-				}
+				const auto handle = CharacterBus::GetSingleton().Core().SubmitSurfaceModifier(mod, CharacterBus::NowSteadyNs());
+				if (handle) REX::DEBUG("[Bus] Surface modifier #{} submitted by '{}'", handle, owner ? owner : "anonymous");
 				return handle;
 			} catch (...) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
 			}
 		}
 
-		uint8_t __cdecl ApiUpdateSurfaceModifier(
-			OSFSurfaceHandle            a_handle,
-			const OSFSurfaceModifierV1* a_modifier) noexcept
+		uint8_t __cdecl ApiUpdateSurfaceModifierV2(OSFSurfaceHandle handle, const OSFSurfaceModifierV2* mod) noexcept
 		{
 			try {
-				return CharacterBus::GetSingleton().Core().UpdateSurfaceModifier(
-					a_handle, a_modifier, CharacterBus::NowSteadyNs()) ? 1u : 0u;
+				return CharacterBus::GetSingleton().Core().UpdateSurfaceModifier(handle, mod, CharacterBus::NowSteadyNs());
 			} catch (...) {
-				return 0u;
+				return 0;
 			}
+		}
+
+		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifier(const char* owner, const OSFSurfaceModifierV1* old) noexcept
+		{
+			const auto mod = CharacterBusCore::UniformSurface(old);
+			return ApiSubmitSurfaceModifierV2(owner, &mod);
+		}
+
+		uint8_t __cdecl ApiUpdateSurfaceModifier(OSFSurfaceHandle handle, const OSFSurfaceModifierV1* old) noexcept
+		{
+			const auto mod = CharacterBusCore::UniformSurface(old);
+			return ApiUpdateSurfaceModifierV2(handle, &mod);
 		}
 
 		void __cdecl ApiReleaseSurfaceModifier(OSFSurfaceHandle a_handle) noexcept
@@ -486,7 +488,7 @@ namespace OSF::Locomotion::API
 
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
-			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_3,
+			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_4,
 			.GetPlayerBlackboard = &ApiGetPlayerBlackboard,
 			.AcquireLease = &ApiAcquireLease,
 			.RefreshLease = &ApiRefreshLease,
@@ -518,6 +520,8 @@ namespace OSF::Locomotion::API
 			.SubmitSurfaceModifier = &ApiSubmitSurfaceModifier,
 			.UpdateSurfaceModifier = &ApiUpdateSurfaceModifier,
 			.ReleaseSurfaceModifier = &ApiReleaseSurfaceModifier,
+			.SubmitSurfaceModifierV2 = &ApiSubmitSurfaceModifierV2,
+			.UpdateSurfaceModifierV2 = &ApiUpdateSurfaceModifierV2,
 		};
 	}
 

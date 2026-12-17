@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace RE
 {
@@ -162,7 +163,7 @@ namespace OSF::Locomotion::Animation
 		bool InstallCombat(const std::filesystem::path& source, LocomotionPack& assets);
 
 		void RefreshCombatIdle();
-		bool SelectPlayerPacks(const FrameContext& ctx, bool combat);
+		bool SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface);
 
 		struct Impl;
 		std::unique_ptr<Impl> _impl;

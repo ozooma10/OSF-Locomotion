@@ -1,3 +1,4 @@
+#include "API/CharacterBusCore.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/BinaryFile.h"
 #include "Animation/AnimPacks.h"
@@ -525,6 +526,7 @@ namespace
 			{ "walk.forward.glb", "M_Relaxed_Walk_Loop_F", false },
 			{ "Female/Run.Forward.glb", "M_Relaxed_Run_Loop_F", true },
 			{ "lowGravity/run.arc.wide.left.glb", "M_Neutral_Run_Arc_Wide_L", false },
+			{ "surface.DynamicMud.Deep/run.forward.glb", "M_Relaxed_Run_Loop_F", false },
 			{ "pistol/combat.walk.forward.glb", "M_Relaxed_Walk_Loop_F", true },
 		};
 		for (const auto& f : fixtures) WriteSourceClip(source, f.clip, folder / f.file, f.yUp);
@@ -571,6 +573,10 @@ namespace
 			female->Bindings()[run].provider == "my_walk_pack" && male->Bindings()[walk].provider == "my_walk_pack" &&
 			male->Bindings()[run].provider == "base", "folder conditions did not apply");
 
+		PackState state{ Audience::Male };
+		state.surface = "dynamicmud.deep";
+		Require(packs.Select(state).holstered->Bindings()[run].provider == "my_walk_pack",
+			"surface folder did not compile into a named set");
 		const auto reject = [&](const char* file, const char* expected, const std::function<void(Json&)>& change = {}) {
 			WriteSourceClip(source, "M_Relaxed_Walk_Loop_F", folder / file, false, change);
 			error.clear();
@@ -580,6 +586,7 @@ namespace
 		};
 		reject("walk.foward.glb", "no animation slot");
 		reject("femal/walk.forward.glb", "unknown folder");
+		reject("surface.bad/walk.forward.glb", "unknown folder");
 		fs::remove(folder / "femal");
 		reject("male/walk.forward.glb", "Root does not travel", [](Json& g) {
 			g["animations"][0]["channels"].erase(g["animations"][0]["channels"].size() - 2);
@@ -591,12 +598,21 @@ namespace
 		reject("male/walk.forward.glb", "not at 0 seconds", [](Json& g) { g["accessors"].back()["min"] = { 0.04 };
 			g["animations"][0]["samplers"].back()["input"] = g["accessors"].size() - 1; });
 		reject("male/walk.forward.glb", "one animation", [](Json& g) { g["animations"].push_back(g["animations"][0]); });
+		const std::string longest = "test." + std::string(58, 'z');
+		WriteSourceClip(source, "M_Relaxed_Run_Loop_F", folder / ("surface." + longest) / "Run.Forward.GLB", false);
 		Require(BuildFolder(folder, skeleton, output, log, error), "folder did not recover: " + error);
+		AnimPacks rebuilt;
+		const auto updated = rebuilt.Load(dir, base, combat);
+		state.surface = longest;
+		Require(updated.warnings.empty() && rebuilt.Select(state).holstered->Bindings()[run].provider == "my_walk_pack",
+			"long provider key lost its clip binding");
+		const auto tooLong = "surface." + longest + "x/walk.forward.glb";
+		reject(tooLong.c_str(), "unknown folder");
 	}
 
-	void CheckDeepSnow(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	void CheckSurfaces(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
 	{
-		Require(fs::create_directory(dir), "deepSnow folder unavailable");
+		Require(fs::create_directory(dir), "surface folder unavailable");
 		std::string error;
 		const auto manifest = dir / "manifest.json";
 		const auto walk = *base.FindSlot("walk.forward");
@@ -605,42 +621,57 @@ namespace
 			std::ofstream(manifest) << json;
 			error.clear();
 			const bool ok = BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / filename, error);
-			Require(ok == expected, "unexpected deepSnow compiler result: " + error);
+			Require(ok == expected, "unexpected surface compiler result: " + error);
 		};
-
-		// Explicit v2/v3 manifests reject deepSnow; shortcut syntax upgrades cleanly to OSFA v4.
-		build("bad_v2.ozzpack", R"({"version":2,"id":"bad_snow","when":{"deepSnow":true},
-			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
-		build("snow_shortcut.ozzpack", R"({"id":"snow_wade","deepSnow":{
-			"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F","run.forward":"M_Relaxed_Run_Slope_up_Loop_F"}})");
-		build("unconditional.ozzpack", R"({"version":1,"id":"common_walk",
+		build("bad.ozzpack", R"({"version":3,"id":"bad","sets":[{"when":{"surface":"Test.Lane"},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})", false);
+		build("bad.ozzpack", R"({"id":"bad","sets":[{"when":{"surface":"../invalid"},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})", false);
+		build("mud.ozzpack", R"({"id":"mud","sets":[{"when":{"surface":"DynamicMud.Deep"},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F"}},
+			{"when":{"surface":"dynamicmud.deep","spacesuit":true},
+			"overrides":{"run.forward":"M_Relaxed_Run_Slope_up_Loop_F"}}]})");
+		build("sand.ozzpack", R"({"version":5,"id":"sand","sets":[{"when":{"surface":"Sand.Dune"},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Slope_down_Loop_F"}}]})");
+		build("common.ozzpack", R"({"version":1,"id":"common",
 			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})");
 
 		AnimPacks packs;
 		const auto report = packs.Load(dir, base, combat);
-		Require(report.loaded.size() == 2 && report.warnings.empty() && packs.HasConditions() && packs.HasDeepSnow(),
-			"deepSnow OSFA v4 pack failed to load");
-		PackState dry{ Audience::Universal, false, false, false, kUnknownWeapon, WeaponType::Unknown, false };
-		PackState snowy = dry;
-		snowy.deepSnow = true;
-		const auto drySel = packs.Select(dry);
-		const auto snowSel = packs.Select(snowy);
-		Require(drySel.holstered && drySel.holstered->Bindings()[walk].provider == "common_walk",
-			"dry ground should use unconditional walk");
-		Require(snowSel.holstered && snowSel.holstered->Bindings()[walk].provider == "snow_wade" &&
-			snowSel.holstered->Bindings()[run].provider == "snow_wade",
-			"deepSnow=true should activate deepSnow wading pack");
-		// Verify ClipSpeeds() tracks the overridden bank's authored speeds (slope walk ~1.46 vs flat ~1.69).
-		Require(std::abs(drySel.holstered->ClipSpeeds().walk - 1.69f) < 0.05f &&
-			std::abs(snowSel.holstered->ClipSpeeds().walk - 1.46f) < 0.05f,
-			"ResolvedBank::ClipSpeeds did not reflect overridden clip speeds");
+		Require(report.loaded.size() == 3 && report.warnings.empty() && packs.HasSurfaces() &&
+			!packs.NeedsEquipment(), "named surfaces should work without equipment");
+		API::CharacterBusCore bus;
+		OSFSurfaceModifierV2 mud{ .structSize = sizeof(mud), .ttlMs = 500, .context = "DYNAMICMUD.deep" };
+		OSFSurfaceModifierV2 sand{ .structSize = sizeof(sand), .ttlMs = 100, .priority = 1, .context = "sand.dune" };
+		auto select = [&](std::uint64_t ms, bool suit = false) {
+			const auto snapshot = bus.QuerySurfaceModifier(ms * 1'000'000);
+			PackState state{};
+			state.spacesuit = suit;
+			state.surface = snapshot.context.View();
+			return packs.Select(state).holstered;
+		};
+		const auto* ordinary = select(0);
+		Require(ordinary && ordinary->Bindings()[walk].provider == "common", "expected ordinary pack");
+		const auto handle = bus.SubmitSurfaceModifier(&mud, 0);
+		const auto* active = select(1);
+		Require(handle && active && active->Bindings()[walk].provider == "mud" && active->Bindings()[run].provider == "base",
+			"bus context did not select mud overrides");
+		Require(select(2, true)->Bindings()[run].provider == "mud", "combined suit and surface selector failed");
+		Require(std::abs(ordinary->ClipSpeeds().walk - 1.69f) < 0.05f &&
+			std::abs(active->ClipSpeeds().walk - 1.46f) < 0.05f, "selected bank lost authored speeds");
+		Require(bus.SubmitSurfaceModifier(&sand, 3'000'000) && select(4)->Bindings()[walk].provider == "sand",
+			"second provider could not switch packs");
+		Require(select(103) == active && select(500) == ordinary, "context expiry did not restore the previous selection");
+		PackState unknown{};
+		unknown.surface = "other.unknown";
+		Require(packs.Select(unknown).holstered == ordinary, "unknown surface did not fall back");
 
-		// Corrupt deepSnow condition enum in OSFA v4 header -> must reject cleanly.
-		const auto badEnum = dir / "bad_enum.ozzpack";
-		Malformed(dir / "snow_shortcut.ozzpack", badEnum,
-			sizeof(AddonHeader) + sizeof(std::uint32_t) + sizeof(AddonSetHeader), 42);
+		const auto bad = dir / "bad.ozzpack";
+		Malformed(dir / "mud.ozzpack", bad, sizeof(AddonHeader) + sizeof(std::uint32_t) + sizeof(AddonSetHeader), UINT32_MAX);
 		AnimPack rejected;
-		Require(!rejected.Load(badEnum, error), "corrupt v4 deepSnow enum accepted");
+		Require(!rejected.Load(bad, error), "corrupt v5 surface selector accepted");
+		Malformed(dir / "mud.ozzpack", bad, offsetof(AddonHeader, version), 4);
+		Require(!rejected.Load(bad, error), "retired v4 layout must fail closed");
 	}
 
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
@@ -668,7 +699,7 @@ namespace
 		CheckMultipleSets(base, combat, dir / "multi");
 		CheckShortcuts(base, combat, dir / "shortcuts");
 		CheckFolder(base, combat, dir / "folder");
-		CheckDeepSnow(base, combat, dir / "deepsnow");
+		CheckSurfaces(base, combat, dir / "surfaces");
 		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
 		const auto manifest = dir / "manifest.json";
 		std::string error;

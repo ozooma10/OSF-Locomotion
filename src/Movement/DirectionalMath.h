@@ -10,6 +10,7 @@
 //   right(H)   = (cos H, -sin H)
 
 #include "Math/LocomotionMath.h"
+#include "Surface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -335,38 +336,16 @@ namespace OSF::Locomotion::Movement
 		return std::clamp(ratio, 0.30f, 2.25f);
 	}
 
-	// RDR2-style non-linear snow plowing drag: higher travel speeds lose a larger fraction
-	// of speed in deep snow (quadratic plowing resistance), while shallow snow stays uniform.
-	//   surfScale >= 0.84 (dry / shallow snow): returns surfScale unchanged.
-	//   surfScale == 0.50 (fresh deep snow):
-	//     - Walk  (<= 1.75 m/s): 0.50x  (~0.85 m/s)
-	//     - Jog   (~3.83 m/s):   0.43x  (~1.65 m/s)
-	//     - Sprint (>= 5.98 m/s): 0.39x (~2.33 m/s)
-	[[nodiscard]] inline float ComputeSurfaceGaitSpeedScale(
-		float a_surfaceSpeedScale,
-		float a_baseSpeedMps) noexcept
+	// Native deltas have speed but no gait. Blend the same provider endpoints
+	// used by the keyboard and stick paths, without assuming a material curve.
+	[[nodiscard]] inline float NativeSurfaceScale(const SurfaceMotion& motion, float speed) noexcept
 	{
-		const float surf = (std::isfinite(a_surfaceSpeedScale) && a_surfaceSpeedScale > 0.01f)
-			? std::clamp(a_surfaceSpeedScale, 0.30f, 1.0f)
-			: 1.0f;
-		if (surf >= 0.84f || !std::isfinite(a_baseSpeedMps) || a_baseSpeedMps <= 1.75f) {
-			return surf;
-		}
-		const float deepT = std::clamp((0.84f - surf) / (0.84f - 0.50f), 0.0f, 1.0f);
-		const float speedT = std::clamp((a_baseSpeedMps - 1.75f) / (5.98f - 1.75f), 0.0f, 1.0f);
-		const float extraPenalty = deepT * (0.14f * std::min(1.0f, speedT * 2.0f) +
-		                                    0.08f * std::max(0.0f, (speedT - 0.5f) * 2.0f));
-		return std::clamp(surf * (1.0f - extraPenalty), 0.30f, 1.0f);
-	}
-
-	// Viscous deep-snow braking boost: when releasing input in deep snow, the drift catches
-	// the player's legs cleanly instead of letting them coast forward like on slick ground.
-	[[nodiscard]] inline float ComputeSurfaceStopDragScale(float a_surfaceAccelScale) noexcept
-	{
-		const float accel = std::isfinite(a_surfaceAccelScale)
-			? std::clamp(a_surfaceAccelScale, 0.35f, 1.0f)
-			: 1.0f;
-		return 1.0f + 0.65f * (1.0f - accel);
+		if (!std::isfinite(speed) || speed <= kWalkSpeedMps) return motion.walk;
+		if (speed < kJogSpeedMps)
+			return std::lerp(motion.walk, motion.jog, (speed - kWalkSpeedMps) / (kJogSpeedMps - kWalkSpeedMps));
+		if (speed < kSprintSpeedMps)
+			return std::lerp(motion.jog, motion.sprint, (speed - kJogSpeedMps) / (kSprintSpeedMps - kJogSpeedMps));
+		return motion.sprint;
 	}
 
 	// Engine-free keyboard + gamepad analog gait & speed resolver.
@@ -386,7 +365,7 @@ namespace OSF::Locomotion::Movement
 			bool  holstered = true;
 			float vanillaOutSpeed = 0.0f;
 			float speedScale = 1.0f;         // live Starfield SpeedMult ratio (1.0 when disabled)
-			float surfaceSpeedScale = 1.0f;  // environmental drag multiplier (e.g. deep snow, [0.30..1.0], not reflected in vanillaOutSpeed)
+			SurfaceMotion surface{};
 			float walkSpeedMps = kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
@@ -421,13 +400,10 @@ namespace OSF::Locomotion::Movement
 			const float nativeScale = (std::isfinite(a_in.speedScale) && a_in.speedScale > 0.01f)
 				? std::clamp(a_in.speedScale, 0.30f, 2.25f)
 				: (a_in.speedScale <= 0.01f ? 0.0f : 1.0f);
-			const float surfScale = (std::isfinite(a_in.surfaceSpeedScale) && a_in.surfaceSpeedScale > 0.01f)
-				? std::clamp(a_in.surfaceSpeedScale, 0.30f, 1.0f)
-				: 1.0f;
-			const float scale = (nativeScale > 0.01f)
-				? std::clamp(nativeScale * surfScale, 0.30f, 2.25f)
-				: 0.0f;
-			out.effectiveSpeedScale = scale;
+			auto scaled = [&](float gait) {
+				return nativeScale > 0.01f ? std::clamp(nativeScale * gait, 0.30f, 2.25f) : 0.0f;
+			};
+			out.effectiveSpeedScale = scaled(a_in.surface.walk);
 
 			if (!HasActiveMoveInput(mag)) {
 				_analogJogLatched = false;
@@ -435,7 +411,7 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Honor explicit engine movement locks (scripted freeze, dialogue lock, OSF lock).
-			if (NativeSpeedBlocksMovement(a_in.vanillaOutSpeed) || scale <= 0.01f) {
+			if (NativeSpeedBlocksMovement(a_in.vanillaOutSpeed) || nativeScale <= 0.01f) {
 				_analogJogLatched = false;
 				out.movementLocked = true;
 				out.targetSpeedMps = 0.0f;
@@ -454,12 +430,9 @@ namespace OSF::Locomotion::Movement
 
 			const float baseWalk = a_in.sneaking ? a_in.crouchWalkSpeedMps : a_in.walkSpeedMps;
 			const float baseJog = a_in.sneaking ? a_in.crouchSpeedMps : a_in.jogSpeedMps;
-			const float walkSurf = ComputeSurfaceGaitSpeedScale(surfScale, baseWalk);
-			const float jogSurf = ComputeSurfaceGaitSpeedScale(surfScale, baseJog);
-			const float sprintSurf = ComputeSurfaceGaitSpeedScale(surfScale, a_in.sprintSpeedMps);
-			const float walkScale = (nativeScale > 0.01f) ? std::clamp(nativeScale * walkSurf, 0.30f, 2.25f) : 0.0f;
-			const float jogScale = (nativeScale > 0.01f) ? std::clamp(nativeScale * jogSurf, 0.30f, 2.25f) : 0.0f;
-			const float sprintScale = (nativeScale > 0.01f) ? std::clamp(nativeScale * sprintSurf, 0.30f, 2.25f) : 0.0f;
+			const float walkScale = scaled(a_in.surface.walk);
+			const float jogScale = scaled(a_in.surface.jog);
+			const float sprintScale = scaled(a_in.surface.sprint);
 
 			if (!a_in.usingGamepadStick) {
 				_analogJogLatched = false;
@@ -506,8 +479,8 @@ namespace OSF::Locomotion::Movement
 				//   [0.08, 0.65] -> 0.35*walk .. 1.00*walk (generous, stepless creep-to-NPC-walk range)
 				//   [0.65, 1.00] -> 1.00*walk .. 1.00*jog  (zero velocity jump across 0.58/0.72 gait hysteresis)
 				constexpr float kWalkKnee = 0.65f;
-				const float walkMax = baseWalk * walkScale;
 				const float jogMax = baseJog * jogScale;
+				const float walkMax = std::min(baseWalk * walkScale, jogMax);
 				if (mag <= kWalkKnee) {
 					const float t = std::clamp((mag - 0.08f) / (kWalkKnee - 0.08f), 0.0f, 1.0f);
 					out.targetSpeedMps = walkMax * (0.35f + 0.65f * t);

@@ -1,4 +1,4 @@
-# Character Bus v1.2
+# Character Bus v1.4
 
 Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, drive movement or edit the third-person pose. For the final local pose or composed world transforms, use [player compose callbacks](COMPOSE_API.md).
 
@@ -43,6 +43,47 @@ The export checks only the major version. Check the returned version and table s
 - Positions use meters and velocities use m/s. Z points up. Heading increases clockwise from +Y in radians, so forward is `(sin H, cos H)`.
 - `inputMoveX` and `inputMoveY` are camera-relative, from −1 to 1. Positive values mean right and forward. Check `inputFlags` for actions.
 - Use `havokWallContact` and `havokWallNormal` for current contact. To check ahead, batch up to 32 requests with `CastWorldRays` or `SweepWorldSpheres`. Both ignore the player. Check each hit separately.
+
+## Named surfaces
+
+Use a surface modifier to change ground movement or activate a [conditional animation pack](PLAN.md#conditional-animation-packs). A provider decides when a surface applies and computes its movement response. Locomotion applies the latest submitted values without additional smoothing. You can supply a name, movement scales or both. No movement drive or pose lease is needed.
+
+Resolve the export as above, request `OSF_LOCOMOTION_API_VERSION_1_4` and call `OSF_HasSurfaceModifiersV2(api)`. This checks major, minor, table size and all three required functions. Leave the feature off when the check fails. The optional feature can coexist with older bus features.
+
+```cpp
+// One handle per active contribution. Call from a single owner with fresh samples.
+void UpdateMud(const OSFLocomotionAPIv1* api, OSFSurfaceHandle& handle, bool deep)
+{
+    if (!OSF_HasSurfaceModifiersV2(api)) return;
+    if (!deep) {
+        if (handle) api->ReleaseSurfaceModifier(handle);
+        handle = 0;
+        return;
+    }
+
+    OSFSurfaceModifierV2 mod{
+        .structSize = sizeof(OSFSurfaceModifierV2),
+        .ttlMs = 350,
+        .priority = 10,
+        .walkMultiplier = 0.80f,
+        .jogMultiplier = 0.65f,
+        .sprintMultiplier = 0.55f,
+        .accelMultiplier = 0.70f,
+        .turnMultiplier = 0.85f,
+        .brakeMultiplier = 1.20f,
+        .context = "DynamicMud.Deep"
+    };
+    if (!handle || !api->UpdateSurfaceModifierV2(handle, &mod))
+        handle = api->SubmitSurfaceModifierV2("DynamicMud", &mod);
+}
+```
+
+- Zero-initialize the request and set `structSize`. Inputs are copied synchronously. Use `speedMultiplier` alone for uniform drag. A zero gait multiplier inherits it. Other zero scales select 1. Positive gait, speed, acceleration and turn scales clamp to 0.30–1. Braking clamps to 1–3. Negative or nonfinite values reject the entire request.
+- The mover uses gait endpoints for keyboard and analog movement. Combat and first-person native deltas interpolate speed scales between the reference gait speeds. Acceleration, turning and braking affect the third-person mover and its prediction. Native first-person movement receives only horizontal speed scaling. External movement drives keep ownership.
+- Use an empty context for movement alone. Names have at least two nonempty dot-separated segments, up to 63 ASCII bytes total, with letters, digits, underscores and hyphens. Names ignore ASCII case. Use a provider prefix to avoid collisions. The pack tool accepts `surface.DynamicMud.Deep/` or a [manifest](../tools/pack/examples/named-surface.json) with `when.surface` set to `DynamicMud.Deep`.
+- Up to 16 handles coexist. The smallest multiplier for each gait, acceleration and turning wins independently. The largest braking multiplier wins. The highest-priority nonempty context selects the animation condition. Ties favor the oldest live handle. An unknown context uses ordinary pack selection. Pack priority still determines each slot.
+- A zero timeout selects 300 ms. Other timeouts clamp to 50–2,000 ms of steady time. An update replaces the whole request and renews the timeout. A rejected update leaves any unexpired request untouched. Zero on submission means refusal. Stop publishing stale samples, release on exit and reacquire from fresh data after expiry or a world reset.
+- The v1.0–v1.3 table prefixes remain in place. The v1.3 surface functions support uniform movement only. Rebuild experimental v4 add-ons as OSFA v5 for named contexts.
 
 ## Exclusive full-body actions
 

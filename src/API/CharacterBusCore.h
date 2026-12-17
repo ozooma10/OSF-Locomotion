@@ -15,6 +15,7 @@
 // expiry, priority, and reset invariant directly offline.
 
 #include "OSF/LocomotionAPI.h"
+#include "Surface.h"
 
 #include <algorithm>
 #include <array>
@@ -58,11 +59,9 @@ namespace OSF::Locomotion::API
 
 	struct SurfaceModifierSnapshot
 	{
-		bool          active = false;
-		std::uint32_t flags = 0u;
-		float         speedMultiplier = 1.0f;
-		float         accelMultiplier = 1.0f;
-		float         snowDepthM = 0.0f;
+		bool active = false;
+		SurfaceMotion motion;
+		SurfaceKey context;
 	};
 
 	struct PoseLayerDispatchEntry
@@ -106,7 +105,7 @@ namespace OSF::Locomotion::API
 		static constexpr std::size_t   kMaxSurfaceModifiers = 16u;
 		static constexpr std::uint32_t kMinSurfaceTtlMs = 50u;
 		static constexpr std::uint32_t kMaxSurfaceTtlMs = 2000u;
-		static constexpr float         kMinSurfaceMultiplier = 0.35f;
+		static constexpr float         kMinSurfaceMultiplier = 0.30f;
 		static constexpr std::uint32_t kMinTeleportCarryMs = 16u;
 		static constexpr std::uint32_t kMaxTeleportCarryMs = 1000u;
 		static constexpr std::uint32_t kMinMoveDriveTtlMs = 16u;
@@ -762,7 +761,7 @@ namespace OSF::Locomotion::API
 			RecomputeMaskLocked();
 			_moveDrives.clear();
 			_hasMovementDrives.store(false, std::memory_order_release);
-			_surfaceModifiers.clear();
+			_surfaceModifiers = {};
 			_hasSurfaceModifiers.store(false, std::memory_order_release);
 			_pendingExitVelHas = false;
 			_pendingExitVelX = 0.0f;
@@ -786,80 +785,86 @@ namespace OSF::Locomotion::API
 			std::memset(&_blackboard, 0, sizeof(_blackboard));
 		}
 
-		// --- 8. Environmental Surface Modifiers (v1.3) ----------------------
-		OSFSurfaceHandle SubmitSurfaceModifier(
-			const char*                 a_ownerTag,
-			const OSFSurfaceModifierV1* a_modifier,
-			std::uint64_t               a_nowNs) noexcept
+		// Keep v1.3's uniform drag limits and defaults. Read only the 24-byte
+		// legacy prefix. Retired metadata cannot select a named pack.
+		static OSFSurfaceModifierV2 UniformSurface(const OSFSurfaceModifierV1* old) noexcept
 		{
-			if (!ValidateSurfaceModifierInput(a_modifier)) {
-				return OSF_LOCOMOTION_INVALID_HANDLE;
-			}
-			ActionLock lock{ *this, a_nowNs };
-			if (_surfaceModifiers.size() >= kMaxSurfaceModifiers) {
-				return OSF_LOCOMOTION_INVALID_HANDLE;
-			}
-			const OSFSurfaceHandle handle = NextHandleLocked();
-			SurfaceModifierEntry entry{};
-			entry.handle = handle;
-			entry.ownerTag = SanitizeTag(a_ownerTag);
-			ApplySurfaceFields(entry, *a_modifier, a_nowNs);
-			_surfaceModifiers.push_back(std::move(entry));
-			_hasSurfaceModifiers.store(true, std::memory_order_release);
-			return handle;
+			OSFSurfaceModifierV2 mod{};
+			if (!old || (old->structSize && old->structSize < sizeof(*old)) || (old->flags & ~1u)) return mod;
+			const auto scale = [](float v) {
+				return std::isfinite(v) && v > 0 ? std::clamp(v, 0.35f, 1.0f) : 1.0f;
+			};
+			mod.structSize = sizeof(mod);
+			mod.ttlMs = old->ttlMs;
+			mod.speedMultiplier = scale(old->speedMultiplier);
+			mod.accelMultiplier = scale(old->accelMultiplier);
+			return mod;
 		}
 
-		bool UpdateSurfaceModifier(
-			OSFSurfaceHandle            a_handle,
-			const OSFSurfaceModifierV1* a_modifier,
-			std::uint64_t               a_nowNs) noexcept
+		// Surface heartbeats may arrive from a renderer. Expire only surfaces
+		// here so a render lock can never surround a foreign action callback.
+		OSFSurfaceHandle SubmitSurfaceModifier(const OSFSurfaceModifierV2* mod,
+			std::uint64_t now) noexcept
 		{
-			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE || !ValidateSurfaceModifierInput(a_modifier)) {
-				return false;
+			SurfaceModifierEntry next{};
+			if (!DecodeSurface(mod, now, next)) return OSF_LOCOMOTION_INVALID_HANDLE;
+			std::scoped_lock lock{ _mutex };
+			for (auto& slot : _surfaceModifiers) {
+				if (slot.handle && now < slot.expiresAtNs) continue;
+				next.handle = NextHandleLocked();
+				slot = next;
+				_hasSurfaceModifiers.store(true, std::memory_order_release);
+				return next.handle;
 			}
-			ActionLock lock{ *this, a_nowNs };
-			for (auto& entry : _surfaceModifiers) {
-				if (entry.handle == a_handle) {
-					ApplySurfaceFields(entry, *a_modifier, a_nowNs);
-					return true;
-				}
+			return OSF_LOCOMOTION_INVALID_HANDLE;
+		}
+
+		bool UpdateSurfaceModifier(OSFSurfaceHandle handle, const OSFSurfaceModifierV2* mod,
+			std::uint64_t now) noexcept
+		{
+			SurfaceModifierEntry next{};
+			if (!handle || !DecodeSurface(mod, now, next)) return false;
+			std::scoped_lock lock{ _mutex };
+			for (auto& slot : _surfaceModifiers) {
+				if (slot.handle != handle || now >= slot.expiresAtNs) continue;
+				next.handle = handle;
+				slot = next;
+				return true;
 			}
 			return false;
 		}
 
-		bool ReleaseSurfaceModifier(OSFSurfaceHandle a_handle) noexcept
+		bool ReleaseSurfaceModifier(OSFSurfaceHandle handle) noexcept
 		{
-			if (a_handle == OSF_LOCOMOTION_INVALID_HANDLE) {
-				return false;
-			}
+			if (!handle) return false;
 			std::scoped_lock lock{ _mutex };
-			const auto it = std::find_if(_surfaceModifiers.begin(), _surfaceModifiers.end(),
-				[a_handle](const SurfaceModifierEntry& e) { return e.handle == a_handle; });
-			if (it == _surfaceModifiers.end()) {
-				return false;
+			for (auto& slot : _surfaceModifiers) {
+				if (slot.handle != handle) continue;
+				slot = {};
+				return true;
 			}
-			_surfaceModifiers.erase(it);
-			_hasSurfaceModifiers.store(!_surfaceModifiers.empty(), std::memory_order_release);
-			return true;
+			return false;
 		}
 
-		[[nodiscard]] SurfaceModifierSnapshot QuerySurfaceModifier(std::uint64_t a_nowNs) noexcept
+		[[nodiscard]] SurfaceModifierSnapshot QuerySurfaceModifier(std::uint64_t now) noexcept
 		{
-			if (!_hasSurfaceModifiers.load(std::memory_order_acquire)) {
-				return {};
-			}
-			ActionLock lock{ *this, a_nowNs };
-			if (_surfaceModifiers.empty()) {
-				return {};
-			}
+			if (!_hasSurfaceModifiers.load(std::memory_order_acquire)) return {};
+			std::scoped_lock lock{ _mutex };
 			SurfaceModifierSnapshot out{};
-			out.active = true;
-			for (const auto& entry : _surfaceModifiers) {
-				out.flags |= entry.flags;
-				out.speedMultiplier = std::min(out.speedMultiplier, entry.speedMultiplier);
-				out.accelMultiplier = std::min(out.accelMultiplier, entry.accelMultiplier);
-				out.snowDepthM = std::max(out.snowDepthM, entry.snowDepthM);
+			const SurfaceModifierEntry* winner = nullptr;
+			for (auto& slot : _surfaceModifiers) {
+				if (!slot.handle) continue;
+				if (now >= slot.expiresAtNs) {
+					slot = {};
+					continue;
+				}
+				out.active = true;
+				out.motion.Merge(slot.motion);
+				if (!slot.context.View().empty() && (!winner || slot.priority > winner->priority ||
+					(slot.priority == winner->priority && slot.handle < winner->handle))) winner = &slot;
 			}
+			if (winner) out.context = winner->context;
+			if (!out.active) _hasSurfaceModifiers.store(false, std::memory_order_release);
 			return out;
 		}
 
@@ -943,13 +948,11 @@ namespace OSF::Locomotion::API
 
 		struct SurfaceModifierEntry
 		{
-			OSFSurfaceHandle handle = OSF_LOCOMOTION_INVALID_HANDLE;
-			std::uint32_t    flags = 0u;
-			float            speedMultiplier = 1.0f;
-			float            accelMultiplier = 1.0f;
-			float            snowDepthM = 0.0f;
-			std::uint64_t    expiresAtNs = 0ull;
-			std::string      ownerTag;
+			OSFSurfaceHandle handle{};
+			std::uint64_t expiresAtNs{};
+			std::int32_t priority{};
+			SurfaceMotion motion;
+			SurfaceKey context;
 		};
 
 		struct MovementDriveEntry
@@ -1129,40 +1132,26 @@ namespace OSF::Locomotion::API
 			}
 		}
 
-		static bool ValidateSurfaceModifierInput(const OSFSurfaceModifierV1* a_mod) noexcept
+		static bool DecodeSurface(const OSFSurfaceModifierV2* mod, std::uint64_t now,
+			SurfaceModifierEntry& out) noexcept
 		{
-			if (!a_mod) {
-				return false;
+			if (!mod || mod->structSize < sizeof(*mod) || !std::memchr(mod->context, 0, sizeof(mod->context))) return false;
+			if (mod->context[0] && !out.context.Assign(mod->context)) return false;
+			for (float value : { mod->speedMultiplier, mod->walkMultiplier, mod->jogMultiplier,
+				mod->sprintMultiplier, mod->accelMultiplier, mod->turnMultiplier, mod->brakeMultiplier }) {
+				if (!std::isfinite(value) || value < 0) return false;
 			}
-			if (a_mod->structSize != 0u && a_mod->structSize < sizeof(OSFSurfaceModifierV1)) {
-				return false;
-			}
-			if ((a_mod->flags & ~kOSFSurface_DeepSnow) != 0u) {
-				return false;
-			}
+			auto scale = [](float value, float fallback = 1.0f) {
+				return value == 0 ? fallback : std::clamp(value, kMinSurfaceMultiplier, 1.0f);
+			};
+			const float speed = scale(mod->speedMultiplier);
+			out.motion = { scale(mod->walkMultiplier, speed), scale(mod->jogMultiplier, speed),
+				scale(mod->sprintMultiplier, speed), scale(mod->accelMultiplier), scale(mod->turnMultiplier),
+				std::clamp(mod->brakeMultiplier, 1.0f, 3.0f) };
+			out.priority = mod->priority;
+			const auto ttl = std::clamp(mod->ttlMs ? mod->ttlMs : 300u, kMinSurfaceTtlMs, kMaxSurfaceTtlMs);
+			out.expiresAtNs = ComputeExpiryNs(now, ttl);
 			return true;
-		}
-
-		static void ApplySurfaceFields(
-			SurfaceModifierEntry&       a_dst,
-			const OSFSurfaceModifierV1& a_src,
-			std::uint64_t               a_nowNs) noexcept
-		{
-			const std::uint32_t ttlMs = std::clamp(
-				(a_src.ttlMs == 0u) ? 300u : a_src.ttlMs,
-				kMinSurfaceTtlMs,
-				kMaxSurfaceTtlMs);
-			a_dst.flags = a_src.flags & kOSFSurface_DeepSnow;
-			a_dst.speedMultiplier = (std::isfinite(a_src.speedMultiplier) && a_src.speedMultiplier > 0.0f)
-				? std::clamp(a_src.speedMultiplier, kMinSurfaceMultiplier, 1.0f)
-				: 1.0f;
-			a_dst.accelMultiplier = (std::isfinite(a_src.accelMultiplier) && a_src.accelMultiplier > 0.0f)
-				? std::clamp(a_src.accelMultiplier, kMinSurfaceMultiplier, 1.0f)
-				: 1.0f;
-			a_dst.snowDepthM = std::isfinite(a_src.snowDepthM)
-				? std::clamp(a_src.snowDepthM, 0.0f, 1.0f)
-				: 0.0f;
-			a_dst.expiresAtNs = a_nowNs + static_cast<std::uint64_t>(ttlMs) * 1'000'000ull;
 		}
 
 		static bool ValidateMovementDriveInput(const OSFMovementDriveV1* a_drive) noexcept
@@ -1289,18 +1278,6 @@ namespace OSF::Locomotion::API
 				_teleportCarryVelConsumed = true;
 				_hasTeleportCarry.store(false, std::memory_order_release);
 			}
-			if (!_surfaceModifiers.empty()) {
-				const std::size_t before = _surfaceModifiers.size();
-				_surfaceModifiers.erase(
-					std::remove_if(_surfaceModifiers.begin(), _surfaceModifiers.end(),
-						[a_nowNs](const SurfaceModifierEntry& e) {
-							return e.expiresAtNs != 0ull && a_nowNs >= e.expiresAtNs;
-						}),
-					_surfaceModifiers.end());
-				if (_surfaceModifiers.size() != before) {
-					_hasSurfaceModifiers.store(!_surfaceModifiers.empty(), std::memory_order_release);
-				}
-			}
 		}
 
 		void RecomputeMaskLocked() noexcept
@@ -1339,7 +1316,7 @@ namespace OSF::Locomotion::API
 		std::vector<RegisteredPoseLayer>          _poseLayers;
 		std::vector<MovementDriveEntry>           _moveDrives;
 		std::vector<RegisteredGraphEventListener> _graphListeners;
-		std::vector<SurfaceModifierEntry>         _surfaceModifiers;
+		std::array<SurfaceModifierEntry, kMaxSurfaceModifiers> _surfaceModifiers{};
 
 		std::atomic_bool                          _hasLeases{ false };
 		std::atomic<std::uint32_t>                _poseStageMask{ 0u };

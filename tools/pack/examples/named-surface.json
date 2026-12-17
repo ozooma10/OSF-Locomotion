@@ -1,0 +1,9 @@
+{
+  "id": "demo_mud",
+  "sets": [
+    {
+      "when": { "surface": "DynamicMud.Deep" },
+      "overrides": { "walk.forward": "M_Relaxed_Walk_Slope_up_Loop_F" }
+    }
+  ]
+}
