@@ -330,11 +330,15 @@ public sealed class MovementInput
         Wait(700);
     }
 
-    public void Obstacle()
+    public void LineUpWithCargo()
     {
         // Move back to the row of free-standing cargo in the test cell.
         Owned(() => { Press('D'); Wait(3050); });
         Wait(950);
+    }
+
+    public void Obstacle()
+    {
         Owned(() => { Press('W'); Wait(9400); });
         Wait(500);
         Owned(() => { Press('S'); Wait(1100); });

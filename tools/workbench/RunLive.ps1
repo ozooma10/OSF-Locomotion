@@ -110,7 +110,10 @@ function Invoke-LocomotionWorkbench {
             }
             WallSlide { $driver.WallSlide() }
             Obstacle {
-                $burst = Start-BurstCapture 'obstacle' 13 950
+                # Keep the crossover out of the burst. The capture timeout
+                # includes encoding every full-resolution frame to PNG.
+                $driver.LineUpWithCargo()
+                $burst = Start-BurstCapture 'obstacle' 11 1000
                 try { $driver.Obstacle() } finally { Wait-BurstCapture $burst 'obstacle' }
             }
             Opposites { $driver.Opposites() }
