@@ -47,6 +47,12 @@ The local reports are `artifacts/rc3-review/{Matched,FastSprint,Vanilla}/travel.
 
 All 16 native targets and 73 Python tests passed. This retest covers standalone keyboard movement. Low rails, stairs, corners, mantling, continuous helmet and hand clearance, controller input, the full live stress route and OSF Animation integration still need separate checks before release.
 
+### Lateral reversals with Locomotion enabled
+
+The December 17 F7 recording ending in `153758` used the development DLL with build ID `a2fe5ad892d10e43ad4b2eec1287280e-4`, Responsive and Matched. OSF Animation was loaded. Locomotion owned both body layers throughout all 666 frames. At frames 123 and 514, the A to D reversals entered 180° turns directly from sprint and run loops. Neither passed through a stop clip. The player reported no visible snap. Earlier captures ending in `151027`, `151113` and `151143` had the F6 master switch off.
+
+The development capture measured 146.3 µs at p95 with one player update above 300 µs. The pose detector still flagged abrupt foot and toe motion during turns. There were no duplicate replays or timing mismatches over 35%. The recording covers free movement, leaving scene handoff and the shipping DLL for the [final pass](WORKBENCH.md#final-rc3-pass-on-a-second-pc).
+
 ## RC3 preview
 
 December 17, 2026 · Offline checks only · Runtime source `0b8d065` including Character Bus v1.5

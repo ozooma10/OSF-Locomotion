@@ -108,6 +108,39 @@ Standalone packed runs keep only the staged test mods and Address Library enable
 
 The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. The runner saves `telemetry-analysis.log` and records the score under `telemetryScore` in `result.json`. Missing markers block the run. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
+### Final RC3 pass on a second PC
+
+Use a fresh `OSF Locomotion` checkout beside the local harness. The private test kit supplies the exact release ZIP and stage, packed workbench DLL and symbols, two probes, two offline test programs and the holstered database those tests need. Keep the outer ZIP private and out of MO2. Only `build/release/OSF Locomotion-1.0.0.zip` is the player package. Its SHA-256 matches the [RC3 test archive](VALIDATION.md#rc3-live-retest).
+
+Put the kit in Downloads. From the fresh repository root in PowerShell 7, verify it before running any binaries. With an existing checkout, extract to an empty directory first and preserve any differing local files.
+
+```powershell
+$kit = Join-Path $HOME 'Downloads/OSF-Locomotion-RC3-PRIVATE-test-kit.zip'
+$expected = 'A6666772F6A22D0FA8C63B2A66B10E2F411D58A0D035C0209FFC0A8F0ED11DC0'
+if ((Get-FileHash -LiteralPath $kit -ErrorAction Stop).Hash -ne $expected) { throw 'Wrong test kit' }
+Expand-Archive -LiteralPath $kit -DestinationPath . -ErrorAction Stop
+$files = Get-Content -Raw -LiteralPath 'build/rc3-handoff/SHA256.json' -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+if ($files.Count -ne 13) { throw 'Incomplete test kit' }
+foreach ($file in $files.Keys) {
+    if ((Get-FileHash -LiteralPath $file -ErrorAction Stop).Hash -ne $files[$file]) { throw "Mismatch in $file" }
+}
+```
+
+Without the kit, [build from source](PLAN.md#build-from-a-fresh-checkout) in a private checkout. Compare the resulting hashes with RC3. Record a different build separately and keep the original candidate's results separate. Git excludes the build tree and generated motion libraries.
+
+1. Verify Steam Starfield 1.16.244.0, SFSE, Address Library, MO2, Auto Load, Python 3.11+ with NumPy and the [live test prerequisites](#live-tests). Use a validated disposable save with the correct cell and sidecar on this PC. The kit excludes saves, the harness and OSF Animation dependencies. The first PC used `ozooma10/testing-automation` master at `3e0744f` for the harness scripts and the `osf-defeat/desktop-watcher` branch at `27fae70` for the script queue.
+2. Run the workbench and stress executables under `build/windows/x64/releasedbg` from the repo root. Expect 24 and 36 passing cases. Run the Python workbench and feel tests. Full native rebuilds require the source assets.
+3. With desktop input authorized, submit one watcher request at a time using `-Interactive -Packed -SkipBuild` and the extra flags below. Allow 900 seconds for stress. Check the request ID, report and cleanup before the next launch. A timed-out request can still be running.
+
+| Extra flags in separate launches | Evidence |
+| --- | --- |
+| None, then `-WithAnimation`, then `-WithAnimation -MultiActor` | Exact release DLL and pack, movement, both reversals, playback ownership and recovery in both cast orders. Check [interop prerequisites](#osf-animation-prerequisites) first. |
+| `-Wall`, `-Stress`, `-SprintCurves` | Private instrumented build, all wall and cargo checks, all 18 stress markers and isolated sprint circles. |
+| `-Combat`, then `-Combat -WithAnimation` | Draw, strafe, holster, playback handoff and return of control. |
+
+4. Check the [manual cases](COMPATIBILITY.md#manual-test-cases) on the release, especially A ↔ D reversals, quickload and camera recovery, stairs, low barriers, corners, mantling and a physical controller. Use disposable saves only. Keep manual and automated observations separate. The [speed matrix](#compare-steady-travel-speeds) already passed on the original candidate. Repeat it if the payload changes or timing looks suspect.
+5. Report pass, fail, blocked or untested per case, including hashes, run directories, timing, cleanup and reproducible defects. Missing hardware or fixtures leave gaps. Give a ship or hold recommendation before making any release changes.
+
 ### OSF Animation prerequisites
 
 `-WithAnimation` needs the installed OSF Animation and OSF Settings DLLs plus `../OSF Animation/build/compose-probe/OSFComposeProbe.dll`. The runner checks loaded DLL hashes and verifies stage 200, paired compose callbacks and joint transforms through playback and fade-out.
