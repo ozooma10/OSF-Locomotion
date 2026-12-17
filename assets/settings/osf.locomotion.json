@@ -22,7 +22,7 @@
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Feel",
-        "hint": "Snappy turns fastest. Responsive adds some momentum. Weighted takes longer to stop.",
+        "hint": "Snappy turns fastest. Responsive carries momentum. Weighted builds speed more slowly than Responsive but stops sooner from a jog.",
         "default": "responsive",
         "options": {
           "snappy": "Snappy",
