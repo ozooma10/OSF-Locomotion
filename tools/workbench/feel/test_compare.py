@@ -46,6 +46,12 @@ class CourseTest(unittest.TestCase):
         self.assertAlmostEqual(measure(*fixture("reverse"))["reverse_ms"], 215, delta=5)
         self.assertEqual(sustained([True] + [False] * 9 + [True] * 25), 50)
 
+    def test_incomplete_right_turn_reports_the_missed_threshold(self):
+        r, hz, leg = fixture("right")
+        r["y"] += r["x"] / math.tan(math.radians(76))
+        with self.assertRaisesRegex(ValueError, r"80 degree right turn .*peak 76\.0.*60 ms"):
+            measure(r, hz, leg)
+
     def test_discontinuity_and_missing_markers(self):
         r, hz, leg = fixture("jog")
         with self.assertRaisesRegex(ValueError, "gap"):

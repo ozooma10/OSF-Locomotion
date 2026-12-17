@@ -66,10 +66,10 @@ def read_inputs(path, hz, first=5):
     return inputs
 
 
-def sustained(condition, duration=.06):
+def sustained(condition, duration=.06, *, threshold="threshold"):
     length = round(duration / STEP) + 1
     found = np.flatnonzero(np.convolve(condition, np.ones(length), mode="valid") == length)
-    require(len(found), "threshold never reached")
+    require(len(found), f"{threshold} was not sustained for {duration * 1000:.0f} ms")
     return float(found[0] * STEP * 1000)
 
 
@@ -121,7 +121,8 @@ def measure(rows, hz, leg, curves=None):
         v = forward @ velocity(grid + launch)
         distance = np.linalg.norm(pos(np.arange(0., .76, STEP)) - settle[:, None], axis=0)
         outside = np.flatnonzero(distance > .01)
-        info.update(start90_ms=sustained(v >= .9 * speed), start3_ms=sustained(v >= 3.),
+        info.update(start90_ms=sustained(v >= .9 * speed, threshold="90% jog speed"),
+                    start3_ms=sustained(v >= 3., threshold="3 m/s jog speed"),
                     stop_cm=distance[0] * 100,
                     stop_ms=float((outside[-1] + 1) * STEP * 1000) if len(outside) else 0.,
                     start_facing_error_deg=degrees(heading(launch) - np.arctan2(*forward)))
@@ -134,7 +135,8 @@ def measure(rows, hz, leg, curves=None):
         require(np.median(turn[-30:]) > 65, "turn not completed")
         series("travel", np.interp(points, grid, turn))
         series("facing", degrees(heading(points) - heading(0)))
-        info.update(turn45_ms=sustained(turn >= 45), turn80_ms=sustained(turn >= 80),
+        info.update(turn45_ms=sustained(turn >= 45, threshold="45 degree right turn"),
+                    turn80_ms=sustained(turn >= 80, threshold=f"80 degree right turn (peak {turn.max():.1f})"),
                     facing167_deg=degrees(heading(1/6) - heading(0)),
                     facing1000_deg=degrees(heading(1.) - heading(0)),
                     travel167_deg=np.interp(1/6, grid, turn),
@@ -143,7 +145,7 @@ def measure(rows, hz, leg, curves=None):
         v = forward @ velocity(grid)
         require(np.median(v[-30:]) < -1., "reversal not completed")
         series("reverse", forward @ velocity(points))
-        info.update(reverse_ms=sustained(v <= -.25),
+        info.update(reverse_ms=sustained(v <= -.25, threshold="0.25 m/s backward"),
                     reverse_cm=100 * max(forward @ (pos(grid) - pos(0)[:, None])),
                     reverse_facing_deg=abs(degrees(heading(1.2) - heading(0))))
     return info
