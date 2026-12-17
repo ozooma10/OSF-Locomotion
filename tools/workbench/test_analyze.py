@@ -119,24 +119,40 @@ class WorkbenchTest(unittest.TestCase):
             controller_lock(rows)
 
     def test_wall_requires_contact_and_checks_both_position_streams(self):
+        names = ['M_Relaxed_Stand_Idle_Loop', 'M_Relaxed_Run_Loop_F', 'M_Relaxed_Run_Stop_F_Lfoot']
         rows = []
-        for i in range(12):
+        for i in range(4 * 60):
             r = sample(i, y=0, speed=0)
+            held = i % 60 < 54
             r.update(marker=1, frame=i, ctrl_qpc=i+1, ctrl_interpolated=1,
                      world_steps=1, world_step_dt=1/60, ctrl_before_x=-14.58,
-                     move_x=-1 if i%3 < 2 else 0, cmd_vel_x=-4 if i%3 < 2 else 0,
-                     projected_x=-14.63 if not i%3 else -14.58, projected_y=0,
+                     move_x=-1 if held else 1, cmd_vel_x=-4 if held else 0,
+                     wall_brace=.6, wall_blocked=int(held), mm_active=1,
+                     projected_x=-14.63 if not i%60 else -14.58, projected_y=0,
                      log_x=-14.58, log_y=0, cap_x=-14.58, cap_y=0)
             rows.append(r)
-        self.assertEqual(wall_checks(rows[:-3])['Wall contacts'][0], 'blocked')
-        self.assertTrue(all(status == 'passed' for status, _ in wall_checks(rows).values()))
+        self.assertEqual(wall_checks(rows[:-60], names)['Wall contacts'][0], 'blocked')
+        self.assertEqual(wall_checks(rows[:-40], names)['Wall animation'][0], 'blocked')
+        self.assertTrue(all(status == 'passed' for status, _ in wall_checks(rows, names).values()))
+        for key, value in [('wall_brace', .1), ('wall_blocked', 0), ('mm_active', 0), ('mm_clip', 1)]:
+            saved = rows[36][key]
+            rows[36][key] = value
+            self.assertEqual(wall_checks(rows, names)['Wall animation'][0], 'failed')
+            rows[36][key] = saved
+        rows[36]['mm_clip'] = 2
+        self.assertEqual(wall_checks(rows, names)['Wall animation'][0], 'passed')
+        rows[55]['wall_blocked'] = 1
+        self.assertEqual(wall_checks(rows, names)['Wall animation'][0], 'failed')
+        rows[55]['wall_blocked'] = 0
+        del rows[0]['wall_brace']
+        self.assertEqual(wall_checks(rows, names)['Wall animation'][0], 'blocked')
         for name in ('log_x', 'cap_x'):
             rows[1][name] += .03
-            self.assertEqual(wall_checks(rows)['Wall response'][0], 'failed')
+            self.assertEqual(wall_checks(rows, names)['Wall response'][0], 'failed')
             rows[1][name] -= .03
         for r in rows:
             r['ctrl_interpolated'] = 0
-        self.assertEqual(wall_checks(rows)['Native projection'][0], 'blocked')
+        self.assertEqual(wall_checks(rows, names)['Native projection'][0], 'blocked')
 
     def test_replay_counts_require_independent_evidence_of_every_fresh_frame(self):
         counts = {'Hook_ModelNode_PlayerTotal': 3249, 'Compose_CharacterBus': 3248,

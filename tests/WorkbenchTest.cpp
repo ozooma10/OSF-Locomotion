@@ -1,9 +1,13 @@
 // Deterministic input timelines through the production movement and air controllers.
 // No window, game, controller driver or wall clock required.
 #include "Animation/AirborneController.h"
+#include "Animation/WallResponse.h"
 #include "Config/LocomotionConfig.h"
+#include "Matching/MotionMatcher.h"
+#include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
+#include "Telemetry/RigMath.h"
 
 #include <cmath>
 #include <cstdio>
@@ -18,6 +22,47 @@ namespace
 	void Require(bool ok, const char* why)
 	{
 		if (!ok) throw std::runtime_error(why);
+	}
+
+	void Wall(int hz, const Matching::MotionDatabase& db)
+	{
+		const float dt = 1.0f / hz;
+		Animation::WallResponse wall;
+		Matching::TrajectoryPredictor trajectory;
+		const auto profile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
+		Matching::QueryFeatures q{};
+		int clip = -1;
+		for (int i = 0; i <= hz * 2; ++i) {
+			// Simulate a held forward jog whose capsule reaches a wall after 1 s.
+			const float y = std::min(i - hz, 0) * dt * cfg.jogSpeedMps;
+			float mx = 0, my = 1, vx = 0, vy = cfg.jogSpeedMps;
+			wall.Update(true, i / double(hz), dt, 0, y, 0, 0, mx, my, vx, vy,
+				[&](float, float, float reach, float) {
+					return 0.37f - y <= reach ? Animation::WallHit{ 0.37f - y, 0, -1 } : Animation::WallHit{};
+				});
+			trajectory.UpdateHistory(i / double(hz), 0, y, 0, 0, mx, my, false, false, q,
+				profile.trajectory, false, false, 0, true, vx, vy, 1, vy, 0, dt);
+			if (wall.Blocked()) q.stopFacing = {};
+			trajectory.PredictFuture(q);
+			if (i == hz - 1 || i == hz + hz / 5 || i == hz * 2) {
+				const auto match = Matching::MotionMatcher::Search(db, q, clip, 0, clip < 0);
+				clip = match.clipIndex;
+				const auto& chosen = db.clips.at(clip);
+				if (i < hz) {
+					Require(chosen.gait == Matching::ClipGait::kRunLoop, "Wall approach interrupted open-ground running");
+				} else {
+					Require(wall.Planted() && !q.isMoving && q.actualSpeedXY < .01f, "Wall did not arrest matching");
+					Require(chosen.isStop || chosen.gait == Matching::ClipGait::kIdle, "Stepping into a wall");
+				}
+			}
+		}
+		RigMath::TelemetryRow row{};
+		row.wallBrace = 0.75f;
+		row.wallBlocked = wall.Blocked();
+		const std::string header = RigMath::kCsvHeader, csv = RigMath::FormatCsvRow(row);
+		Require(std::count(header.begin(), header.end(), ',') == std::count(csv.begin(), csv.end(), ',') &&
+			header.ends_with(",wall_brace,wall_blocked\n") && csv.ends_with(",0.7500,1\n"),
+			"Missing or misaligned wall telemetry");
 	}
 
 	struct Player
@@ -183,6 +228,7 @@ int main()
 		run("jump", [&](int rate) { Jump(rate, db); });
 		run("curves", Curves);
 		run("stick", Stick);
+		run("wall", [&](int rate) { Wall(rate, db); });
 	}
 	return failures ? 1 : 0;
 }

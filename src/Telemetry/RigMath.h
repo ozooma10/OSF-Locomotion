@@ -472,6 +472,8 @@ namespace OSF::Locomotion::RigMath
 		Telemetry::MovementTrace movement{};
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		Telemetry::ControllerTrace controller{};
+		float wallBrace = 0.0f;
+		bool wallBlocked = false;
 #endif
 	};
 
@@ -492,7 +494,7 @@ namespace OSF::Locomotion::RigMath
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		",ctrl_qpc,world_steps,world_step_dt,world_remainder_s,ctrl_input_dt,ctrl_dt,ctrl_input_x,ctrl_input_y,"
 		"ctrl_desired_x,ctrl_desired_y,actor_before_x,actor_before_y,ctrl_before_x,ctrl_before_y,ctrl_after_x,ctrl_after_y,"
-		"ctrl_interpolated,projected_x,projected_y"
+		"ctrl_interpolated,projected_x,projected_y,wall_brace,wall_blocked"
 #endif
 		"\n";
 
@@ -515,7 +517,7 @@ namespace OSF::Locomotion::RigMath
 			"%lld,%.3f,%.3f,%.4f,%d,%d,"
 			"%.4f,%.4f,%lld,%.6f,%.6f,%.5f,%.5f"
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
-			",%lld,%u,%.9f,%.9f,%.9f,%.9f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%d,%.7f,%.7f"
+			",%lld,%u,%.9f,%.9f,%.9f,%.9f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%d,%.7f,%.7f,%.4f,%d"
 #endif
 			"\n",
 			r.frame, r.timeSec, r.dt, r.marker,
@@ -549,7 +551,7 @@ namespace OSF::Locomotion::RigMath
 			r.controller.inputDt, r.controller.controllerDt, r.controller.inputX, r.controller.inputY,
 			r.controller.desiredX, r.controller.desiredY, r.controller.actorX, r.controller.actorY,
 			r.controller.before[0], r.controller.before[1], r.controller.after[0], r.controller.after[1],
-			r.controller.interpolated, r.controller.projectedX, r.controller.projectedY
+			r.controller.interpolated, r.controller.projectedX, r.controller.projectedY, r.wallBrace, r.wallBlocked
 #endif
 		);
 		return n > 0 ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1)))) : std::string{};

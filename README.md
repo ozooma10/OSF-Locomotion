@@ -8,6 +8,8 @@ When you release movement during a walk or jog, your character brakes in the dir
 
 On level ground, releasing a straight walk with one foot planted ahead lets the other foot step up beside it. The leading foot stays in place as the character settles into idle.
 
+With your weapon holstered and 360° movement on, approaching a wall brings your upper body back and gives your hands more room. Holding forward against a solid obstacle lets your feet settle. Approach at an angle to keep moving along the wall. Starfield still handles collision, stepping up and mantling.
+
 ## Install or update
 
 1. Use **Starfield 1.16.244.0**, **SFSE** and **Address Library for SFSE Plugins**. Other game versions are unverified.

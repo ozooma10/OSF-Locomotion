@@ -1257,6 +1257,10 @@ namespace OSF::Locomotion::Telemetry
 			row.posturePitchDeg = mmStatus.secondary.posturePitchDeg;
 			row.slopeRollDeg = mmStatus.secondary.slopeRollDeg;
 			row.mmMicroStep = mmStatus.secondary.isMicroStep ? 1u : 0u;
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+			row.wallBrace = mmStatus.secondary.wallBrace;
+			row.wallBlocked = mmStatus.secondary.wallBlocked;
+#endif
 			row.movement = authMotion.trace;
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 			{

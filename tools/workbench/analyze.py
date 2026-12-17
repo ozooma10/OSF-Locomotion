@@ -224,7 +224,7 @@ def controller_lock(rows):
     return ['review' if error > .001 else 'passed', detail]
 
 
-def wall_checks(rows):
+def wall_checks(rows, names):
     from itertools import groupby
     from stress import backward_steps
 
@@ -232,21 +232,48 @@ def wall_checks(rows):
     # ends with a sharp reduction in X travel while Y can continue sliding.
     part = [r for r in rows if r['marker'] == 1]
     attempts = [list(g) for left, g in groupby(part, lambda r: r['move_x'] < -.5) if left]
-    contacts = 0
+    contacts = []
     for run in attempts:
-        if any(a['cmd_vel_x'] < -2 and a['world_steps'] == 1 and
-               0 < a['ctrl_qpc'] < b['ctrl_qpc'] and abs(b['ctrl_before_x'] + 14.58) < .15 and
-               abs(b['ctrl_before_x'] - a['ctrl_before_x']) < abs(a['cmd_vel_x']) * a['world_step_dt'] * .5
-               for a, b in zip(run, run[1:])):
-            contacts += 1
-    if contacts != 4:
-        return {'Wall contacts': ['blocked', f'{contacts}/4 measured at the fixture wall']}
+        for a, b in zip(run, run[1:]):
+            if (a['cmd_vel_x'] < -2 and a['world_steps'] == 1 and
+                    0 < a['ctrl_qpc'] < b['ctrl_qpc'] and abs(b['ctrl_before_x'] + 14.58) < .15 and
+                    abs(b['ctrl_before_x'] - a['ctrl_before_x']) < abs(a['cmd_vel_x']) * a['world_step_dt'] * .5):
+                contacts.append([r for r in run if .16 <= r['time_s'] - b['time_s'] <= .40])
+                break
+    if len(contacts) != 4 or len(attempts) != 4:
+        return {'Wall contacts': ['blocked', f'{len(contacts)}/4 measured in {len(attempts)} approaches']}
+
+    # Confirm the stamped clip as well as the controller's decision. A glancing
+    # approach can still travel along the wall, so only require a stop at rest.
+    if not all('wall_brace' in r and 'wall_blocked' in r for r in part):
+        reaction = ['blocked', 'Capture lacks wall reaction telemetry']
+    elif any(len(w) < 2 or w[-1]['time_s'] - w[0]['time_s'] < .05 for w in contacts):
+        reaction = ['blocked', 'Insufficient sustained contact after impact']
+    else:
+        def responded(window):
+            stationary = abs(window[-1]['cap_y'] - window[0]['cap_y']) < .35 * (
+                window[-1]['time_s'] - window[0]['time_s'])
+            for r in window:
+                idx = int(r['mm_clip'])
+                if not (r['mm_active'] and 0 <= idx < len(names) and
+                        r['wall_blocked'] == 1 and .25 <= r['wall_brace'] <= 1):
+                    return False
+                stopped = '_Stop_' in names[idx] or '_Idle_Loop' in names[idx]
+                if stationary and not stopped:
+                    return False
+            return True
+
+        count = sum(map(responded, contacts))
+        stuck = sum(r['move_x'] > .5 and r['wall_blocked'] for r in part)
+        reaction = ['passed' if count == 4 and not stuck else 'failed',
+                    f'{count}/4 braced with matching gait, {stuck} blocked frames moving away']
 
     native = list(backward_steps(part, 'projected'))
     actor = list(backward_steps(part))
     root = list(backward_steps(part, 'cap'))
     return {
         'Wall contacts': ['passed', '4/4 approaches lost horizontal travel at the wall'],
+        'Wall animation': reaction,
         'Native projection': ['passed' if native else 'blocked',
                               f'{len(native)} backsteps over 1 cm before interpolation'],
         'Wall response': ['failed' if actor or root else 'passed',
@@ -413,7 +440,7 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')
     if wall:
-        checks = wall_checks(rows)
+        checks = wall_checks(rows, names)
     elif combat or combat_animation:
         from combat import combat_checks
         checks = combat_checks(rows, combat_animation)

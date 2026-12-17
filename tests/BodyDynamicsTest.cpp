@@ -4,6 +4,7 @@
 //   3. Head/neck lease preservation, COM/hips invariance, airborne envelope fade, & INI [Tuning] parsing
 
 #include "Animation/BodyDynamics.h"
+#include "Animation/WallResponse.h"
 #include "Config/LocomotionConfig.h"
 
 #include <cmath>
@@ -27,6 +28,157 @@ namespace
 
 	using namespace OSF::Locomotion;
 	using namespace OSF::Locomotion::Animation;
+
+	void TestWallContact()
+	{
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			WallResponse wall;
+			int casts = 0;
+			auto front = [&](float ux, float uy, float reach, float height) {
+				++casts;
+				EXPECT(height > 0.8f);
+				EXPECT(std::abs(ux) < 1e-5f && uy > 0.99f && reach <= 1.60f);
+				return WallHit{ 0.38f, 0, -1 };
+			};
+			for (int i = 0; i < hz; ++i) {
+				float x = 0, y = 1, vx = 0, vy = 5;
+				wall.Update(true, i * double(dt), dt, 0, 0, 0, 0, x, y, vx, vy, front);
+				if (i * dt < 0.049f) EXPECT(!wall.Blocked() && y == 1 && vy == 5);
+				if (i * dt > 0.08f) EXPECT(wall.Planted() && y == 0 && vy == 0);
+			}
+			EXPECT(casts <= 25 && casts >= 15);
+			EXPECT(wall.Brace() > 0.7f && wall.Brace() <= 1.0f);
+			float pitch = 0, roll = 0;
+			wall.ApplyPosture(0, pitch, roll);
+			EXPECT(pitch < -0.08f && roll == 0);
+			// Back away without waiting for the probe cooldown or brace envelope.
+			float x = 0, y = -1, vx = 0, vy = -3;
+			wall.Update(true, 1, dt, 0, 0, 0, 0, x, y, vx, vy,
+				[](float, float, float, float) { return WallHit{}; });
+			EXPECT(!wall.Blocked() && !wall.Planted() && y == -1 && vy == -3);
+			EXPECT(wall.Brace() > 0.0f);
+			for (int i = 1; i <= hz; ++i) {
+				y = 0;
+				wall.Update(true, 1 + i * double(dt), dt, 0, 0, 0, 0, x, y, vx, vy, front);
+			}
+			EXPECT(wall.Brace() == 0.0f);
+		}
+	}
+
+	void TestObstacleApproachAndSlide()
+	{
+		WallResponse wall;
+		float x = 0, y = 1, vx = 0, vy = 8;
+		auto tick = [&](double now, WallHit hit, float pos = 0, float yaw = 0, bool allowed = true) {
+			wall.Update(allowed, now, 0.016f, 0, pos, 0, yaw, x, y, vx, vy,
+				[&](float, float, float, float) { EXPECT(allowed); return hit; });
+		};
+		tick(0, { 1.0f, 0, -1 });
+		EXPECT(wall.Brace() > 0 && !wall.Blocked() && vy == 8 && y == 1);
+		wall.Reset();
+		vy = 1;
+		tick(0, { 0.80f, 0, -1 });
+		EXPECT(wall.Brace() == 0);
+		// Moving through a near hit still makes progress. No false stop.
+		for (int i = 0; i < 6; ++i) {
+			tick(0.016 * i + 0.1, { 0.42f - i * 0.016f, 0, -1 }, i * 0.016f);
+			EXPECT(!wall.Blocked());
+		}
+		wall.Reset();
+		// At +90 degrees forward is east and camera right is south.
+		x = 0.6f; y = 0.8f; vx = 4; vy = -3;
+		tick(1.0, { 0.45f, -1, 0, 0, 0.35f, true }, 0, Math::kPi * 0.5f);
+		EXPECT(wall.Blocked() && !wall.Planted());
+		EXPECT(std::abs(x - 0.6f) < 1e-5f && std::abs(y) < 1e-5f && vx == 0 && vy == -3);
+		float pitch = 0, roll = 0;
+		wall.ApplyPosture(0, pitch, roll);
+		EXPECT(pitch == 0 && roll < 0);
+		tick(1.01, {}, 0, 0, false);
+		EXPECT(!wall.Blocked() && wall.Brace() == 0);
+
+		for (WallHit hit : { WallHit{}, WallHit{ 0.38f, 0, -0.8f, 0.6f },
+			     WallHit{ 0.38f, 0, 1 }, WallHit{ 0.38f, 1, 0 }, WallHit{ 0.38f, 0, 0 },
+			     WallHit{ 0.38f, NAN, 0 }, WallHit{ 4.0f, 0, -1 } }) {
+			wall.Reset();
+			x = 0; y = 1; vx = 0; vy = 3;
+			tick(2, hit);
+			EXPECT(!wall.Blocked() && wall.Brace() == 0 && vy == 3);
+		}
+		tick(3, { 0.37f, 0, -1, 0, 0.35f, true });
+		EXPECT(wall.Planted());
+		y = 1; vy = 3;
+		tick(3.01, {}, 12);
+		EXPECT(!wall.Blocked() && wall.Brace() == 0 && y == 1 && vy == 3);
+	}
+
+	void TestWallWristClearance()
+	{
+		WallResponse wall;
+		float x = 0, y = 1, vx = 0, vy = 5;
+		wall.Update(true, 1, 0.05f, 0, 0, 0, 0, x, y, vx, vy,
+			[](float, float, float, float) { return WallHit{ 0.36f, 0, -1 }; });
+		ArmClearanceChainIndices chain{ 0, { 1, 2, 3, 4 }, 5, 6, 7, 8, 9, 10, 11, 12 };
+		std::vector<Matching::InertialPoseJoint> pose(13);
+		pose[7].pos[2] = -0.3f;
+		pose[8].pos[1] = 0.34f;
+		pose[11].pos[2] = -0.3f;
+		pose[12].pos[1] = -0.2f;
+		wall.ApplyArms(pose, chain, 0, true);
+		const float before[3]{ 0, 0.34f, -0.3f };
+		float after[3];
+		Math::QuatRotVec(pose[6].rot, before, after);
+		EXPECT(after[1] < 0.32f);
+		EXPECT(std::abs(Math::FastHypot(after[1], after[2]) - Math::FastHypot(before[1], before[2])) < 1e-5f);
+		EXPECT(pose[7].rot[3] == 1 && pose[8].rot[3] == 1 && pose[10].rot[3] == 1);
+		chain.lWrist = -1;
+		const float prior = pose[6].rot[0];
+		wall.ApplyArms(pose, chain, 0, true);
+		EXPECT(pose[6].rot[0] == prior);
+	}
+
+	void TestPinnedCorner()
+	{
+		WallResponse wall;
+		float x, y, vx, vy;
+		const auto tick = [&](int i, float position, float side) {
+			x = side;
+			y = 0.8f;
+			vx = side * 5;
+			vy = 4;
+			wall.Update(true, i / 60.0, 1.0f / 60, position, 0, 0, 0, x, y, vx, vy,
+				[](float, float, float, float) { return WallHit{ 0.45f, 0, -1, 0, 0.35f, true }; });
+		};
+		for (int i = 0; i < 30; ++i) {
+			tick(i, i * 0.05f, 0.6f);
+			EXPECT(wall.Blocked() && !wall.Planted() && vx == 3 && vy == 0);
+		}
+		for (int i = 30; i < 46; ++i) tick(i, 1.5f, 0.6f);
+		EXPECT(wall.Planted() && x == 0 && y == 0 && vx == 0 && vy == 0);
+		tick(46, 1.5f, -0.6f);
+		EXPECT(!wall.Planted() && vx == -3 && vy == 0 && x < 0);
+	}
+
+	void TestLowObstacle()
+	{
+		WallResponse wall;
+		int lowCasts = 0;
+		auto tick = [&](int i, float z) {
+			float x = 0, y = 1, vx = 0, vy = 1;
+			wall.Update(true, i / 60.0, 1.0f / 60, 0, 0, z, 0, x, y, vx, vy,
+				[&](float, float, float, float height) {
+					if (height > 0.6f) return WallHit{};
+					++lowCasts;
+					return WallHit{ 0.38f, 0, -1 };
+				});
+		};
+		for (int i = 0; i < 30; ++i) tick(i, i * 0.02f);
+		EXPECT(lowCasts == 0 && !wall.Blocked());
+		for (int i = 30; i < 60; ++i) tick(i, 0.6f);
+		EXPECT(lowCasts > 0 && wall.Planted() && wall.Brace() > 0.3f && wall.Brace() <= 0.45f);
+		tick(60, 0.62f);
+		EXPECT(!wall.Blocked());
+	}
 
 	struct TestRig
 	{
@@ -305,6 +457,11 @@ PelvisDynamicsScale = 1.4
 
 int main()
 {
+	TestWallContact();
+	TestObstacleApproachAndSlide();
+	TestWallWristClearance();
+	TestPinnedCorner();
+	TestLowObstacle();
 	TestFlatGroundNoOp();
 	TestSlopeLongitudinalCrossSlopeAndOffsetRoot();
 	TestLeasesInvariantsAirborneFadeAndIni();

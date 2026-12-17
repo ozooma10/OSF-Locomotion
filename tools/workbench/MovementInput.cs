@@ -264,7 +264,8 @@ public sealed class MovementInput
         for (int i = 0; i < 3; ++i) {
             Owned(() => { Press('D'); Wait(830); });
             Wait(350);
-            Owned(() => { Press('A'); Wait(1230); });
+            // Keep contact long enough to score the settled gait after impact.
+            Owned(() => { Press('A'); Wait(1600); });
             Wait(350);
         }
     }

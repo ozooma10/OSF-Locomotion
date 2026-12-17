@@ -262,6 +262,14 @@ Renewed forward input can go directly from the stop to frame zero of a start. Du
 
 Responsive uses the same [braking spring](../src/Movement/BrakeSpring.h) and straight launch settings for capsule movement and trajectory prediction. After release, the target is 5% of the approach speed in about 315 ms for a walk or 505 ms for a jog. Above jogging speed the spring blends back to the sprint brake. The longer first-step acceleration ramp applies to straight walking and jogging. A low-speed walk reversal uses walking acceleration to brake before pushing off. Directional stop and pivot timing uses the [UE5 Mover comparison](VALIDATION.md#directional-stops-after-the-foot-contact-adjustment).
 
+### Walls and low obstacles
+
+The [wall response](../src/Animation/WallResponse.h) runs on the advancing player pose in upright, grounded, holstered 360° movement. It uses the existing terrain ray and controller contact reader. The waist ray follows camera-relative intent and looks 0.95–1.60 m ahead depending on closing speed. It refreshes after 40 ms or a direction change of about 20°. A miss can trigger a second ray at 0.50 m above the feet after 80 ms of stalled travel. Vertical progress suppresses that second ray on steps.
+
+A nearby steep face reduces forward lean. The upper spine bends away from the surface and each shoulder can retract a swinging wrist independently. A low barrier gets a smaller brace with no wrist correction. The matcher removes inward motion only near the capsule after aligned controller contact or at least 50 ms of low inward progress. A slide keeps its tangent. If travel also stalls along the wall for 100 ms, the feet can settle in a corner. Changing direction can resume the slide immediately.
+
+Only the matching copy of input and velocity changes. A wall stop cannot drive the physical mover. The layer yields during interactions, jumps, landings, traversal and external movement or upper-body control. It leaves the camera alone. Check [wall captures](WORKBENCH.md#live-tests) and the [manual cases](COMPATIBILITY.md#manual-test-cases) together.
+
 ### Choose a build
 
 [The build script](../xmake.lua) uses `XSE_SF_MODS_PATH` for deployment. Point it at the MO2 `mods` directory if you want automatic installation.
