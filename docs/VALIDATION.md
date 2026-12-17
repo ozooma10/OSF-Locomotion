@@ -1,5 +1,98 @@
 # OSF Locomotion test results
 
+## RC3 second PC qualification
+
+December 17, 2026 · Starfield 1.16.244.0 (Steam) · SFSE 0.2.21 · MO2 2.5.2 · Handoff `4775d10`
+
+### Identity and environment
+
+The private kit from the GitHub draft matched SHA-256 `A6666772F6A22D0FA8C63B2A66B10E2F411D58A0D035C0209FFC0A8F0ED11DC0`. All 13 manifest hashes and the four files inside the player ZIP matched before use. The [RC3 release, workbench and pack hashes](#rc3-live-retest) apply throughout. Upstream `f098bb5` subsequently corrected the Weighted description in the INIs and Settings hint. RC3 retains the older text. Neither the older local stage nor the separate source build made while locating the kit entered a game. The private rebuild produced DLL `15499E8D` and pack `EA5C7338`.
+
+The [second-PC procedure](WORKBENCH.md#final-rc3-pass-on-a-second-pc) used a clean sibling clone with the pinned submodules and `-Packed -SkipBuild`. Python 3.14.5 and NumPy 2.4.6 ran all 73 original Python tests with no skips. The repeat with the three review tests passed 76/76. PowerShell parsing, C# input driver compilation and five invalid invocation checks passed. All 16 native targets passed against local source assets. The kit's own workbench and stress executables passed 24/24 and 36/36 with the kit database.
+
+The local script watcher used Harness `a8b1b1a` with local changes. The harness validated the seed hash `F16C1465` and cell 2876329. Its local manifest lists a single SFS and no sidecar. The shared harness DLL changed from `8070176F` to `61BA7C0D` between the interrupted stress run and the sprint circles. The input helper remained `B832E4C2`. The integration sessions used Animation 2.2.0.0 (`559549E6`) and Settings 1.3.1.0 (`8F516589`) with the source test profile's other enabled dependencies, including OSF UI and Seamless Transitions.
+
+Find the raw evidence in `../OSF Locomotion RC3 QA/artifacts/game-tests/20261217-*` by UTC time. Watcher receipts, module hashes, offline outputs and review measurements are in `artifacts/rc3-second-pc-20261217/` in the main checkout. These private files are excluded from Git. The final `evidence-sha256.csv` indexes 3,598 files across both locations.
+
+### Shipping DLL
+
+| Case | Run | Pack load | Result |
+| --- | --- | ---: | --- |
+| Standalone | `205819-088` | 29.62 ms | Passed. Both banks (198 and 296 clips), eight leans, 42 aim poses and rig bound. W/S/D/A moved 3.32/2.84/3.48/2.84 m. Both opposite pairs reversed travel. |
+| Animation | `205917-940` | 25.80 ms | Passed. Shared hook, scene and playback flags connected. All 168 pre/post callbacks paired with zero joint error. Movement resumed. |
+| Animation pair | `210013-984` | 24.58 ms | Passed. Both cast orders yielded 60 samples, paused 24, resumed 48 and recovered 40 each. Both stops returned control and the disposable peer retired. |
+
+### Instrumented DLL
+
+The private workbench used the same motion pack with Responsive and Matched. Timing is player plugin time in microseconds, excluding native composition. The [budget](PROFILING.md#read-the-results) is 300 µs for both mean and p95.
+
+| Case | Run | Frames | Mean / p95 | Result |
+| --- | --- | ---: | ---: | --- |
+| Wall and cargo | `210113-135` | 4,473 | 50.65 / 66.47 | Passed 8 checks. All four stops held. Five native backsteps over 1 cm became zero on the actor and scene root. Both slides braced (124/131 and 132/132). All 90 cargo samples held, followed by 2.40 m retreat. |
+| Stress attempt | `210236-312` | — | — | Blocked at marker 14 by the unowned modifier guard. No finished F7 trace. |
+| Sprint circles | `210622-991` | 3,535 | 47.66 / 72.70 | Passed. All three turned at 1.49 rad/s. Controller peaks were 5.98, 8.97 and 13.45 m/s without short steps followed by catch-up. |
+| Combat | `210739-249` | 2,791 | 38.06 / 56.10 | Passed. Strafing gave 99 moving samples each way. No unexpected upper-body owners in 2,073 samples. 96 moving full-body samples after sheathing. |
+| Combat with Animation | `210847-577` | 3,242 | 38.09 / 57.23 | Passed. No unexpected upper-body owners in 2,075 samples. All 88 playback samples yielded. 77 moving samples followed handback. One extra cached call reconciled against 3,241 bus and original compose calls and 6,482 telemetry calls. |
+| Stress repeat | `211007-073` | 26,726 | 43.60 / 67.77 | Passed all 18 markers at 120.00 FPS during reversals. All 12 early releases, 12 overlap exits, 24 taps and four airborne turns recovered. No unexpected locks, backward steps over 1 cm or short steps followed by catch-up. |
+
+Stress p99 was 99.36 µs. The two lock-position review flags were +2.95 cm with F6 on and −1.14 cm in the off comparison. The first matches existing actor lag within 0.02 mm. The controller moved 0 cm inside Move and submitted zero motion on all 98 locked ticks. F6 off uses observed rest.
+
+Both combat runs checked raised and relaxed movement in both directions and the return to holstered control. These are ownership checks. See the separate Eon test for visible weapon handling.
+
+All eight wall and eleven cargo images were captured. The player stood still with hands low after impact and turned away from the cargo. The sampled views showed no camera entry into the suit. They cannot establish continuous helmet, hand or palm clearance.
+
+The bone detector found no alternating judder. The stress bone stream reached its 24,000-frame capacity. Four time-step flags in that stream included frames 5569–70 with 14.11 and 2.44 ms capture intervals. Their travel of 3.02 and 3.09 cm matches simulation steps of 8.17 and 8.33 ms at 3.70 m/s. The one combat integration flag preceded a cached call at rest. No repeatable movement timing defect emerged. The [original nine combinations](#travel-profiles) remain the speed evidence. They were not rerun.
+
+### Lateral reversals
+
+Stress markers 1 and 7 covered six sprint reversals with requested gaps of 10, 24 and 48 ms and six jog reversals with overlaps of 0, 24 and 80 ms. Every first opposite input selected a moving 180° turn. Peak adjacent actor heading change was 3.39°. Both 48 ms gaps showed `Sprint_Stop_F` for 2 and 1 frames respectively. Both 80 ms overlaps cancelled the directional command and showed `Run_Stop_F` for 4 and 6 frames. All four stops were confined to neutral input, consistent with the 45 ms Responsive debounce. None carried into the opposite command.
+
+In 50 ms windows with the ankle at most 12.5 cm high, the largest horizontal displacement was 54.2 cm during unlocked swing. With lock weight at least 0.90 throughout, the largest was 2.14 cm. See `stress-turns.json` and `stress-low-ankles.json`.
+
+The shipping DLL was measured separately with the [independent recorder](WORKBENCH.md#release-review-captures). The first timed set (`211445-267`) was rejected because a requested 48 ms key gap lasted 61.3 ms. The driver now uses the high-resolution clock for the last 16 ms. The repeat (`212356-210`, 9,070 actor samples) met the original 10 ms tolerance for all 12 A ↔ D turns. Travel reversed after 265–375 ms jogging and 350–475 ms sprinting. Facing changed 179.62–180° by 1.2 s. Peak adjacent heading change was 3.44°. The eight 30-image bursts at 0 and 24 ms showed continuous body turns without an obvious snap. Clip names are available only on the private workbench.
+
+**Foot placement needs review.** In `212356-210` the largest 50 ms low-toe movement was 39.69 cm, 0.12 s after switching from A to D with Shift and a 48 ms gap. The left ankle travelled 73.28 cm at 9.5 cm height in the 50–170 ms window, then held horizontally in the 220–320 ms window. A D to A jog showed 33.94 cm of low-toe travel in 50 ms. This is a fast floor-level sweep before planting. The screenshots do not rule out a visible skid. There was no sustained locked-foot drift of that magnitude in the instrumented turns.
+
+A second timed set (`213430-464`, 10,909 samples) captured 30 images for each of the 12 turns, including the 48 ms gaps. All 12 reversed with a peak heading step of 3.43°. The images showed a low pivot without an obvious body snap. The 48 ms sprint trials reproduced the sweep in both directions. Left toe travel in 50 ms reached 42.01 cm from A to D and 42.18 cm from D to A. The left ankle then held position horizontally in the 220–320 ms window in both trials. The release measurements cannot establish which clip ran or when the sole was carrying weight.
+
+### Recovery and terrain
+
+The first release recovery run (`211618-300`) restored the private quicksave and moved on the first press. The seed was unarmed. The view and scanner images were usable, but the weapon inputs did not establish armed handling.
+
+The armed repeat (`212556-616`, 4,157 samples) wrote a stable private F5 save, moved 3.29 m and restored (−3.971, 6.907) with F9. The first forward press travelled 3.29 m. After equipping an Eon in that disposable session, the images show a first-person draw, third-person aim, one shot (12/95 to 11/95), reload (12/94), holster and scanner entry and exit. Backward movement resumed immediately on the next press.
+
+The first two gym attempts (`211739-947`, `211904-245`) blocked on rail placement before approach. The repeat aligned the stairs and ramp with +X and allowed one placement correction on landing, keeping the 10 cm position tolerance. Both routes used the private gym ESM (`EDA1D73B`).
+
+Without a traversal plugin (`212721-597`, 8,861 samples), the player climbed the 2 m stairs and descended to 0.60 m. The ramp peaked at 0.95 m. The low box produced 0.36 m rise and no stall. The player stopped at the rail then backed away 2.48 m. The diagonal approach slid around the exterior corner and backed out. The 1 m deck was cleared by a jump. The stack burst shows a native ledge grab, pull-up to 2.33 m and standing recovery. Backing away returned the player to the floor.
+
+With Parkour (`212923-975`, 9,040 samples, DLL `8E092759`), the plugin connected to Character Bus 1.5 and loaded 44 traversal clips. Stairs, ramp, box, rail and corner produced comparable travel without an unexpected traversal. The deck triggered a running mantle (65 active frames) and the stack triggered a climb (196). Both completed without stalls or skipped frames. Neither dropped in the 30 samples after handoff. The actor moved 3.13 and 0.75 cm respectively from the end event to the first post sample. The largest ankle steps within ±83 ms were 5.9 and 1.7 cm. Both retreats worked. The mantle trace reported 16 cm capsule overlap at the edge and zero head overlap. Exact hand contact and continuous rendered pose quality remain open.
+
+### Neon Core pacing
+
+The first comparison used equal key holds. Vanilla (`212028-872`) moved 8.65 m down the street over four pairs while Responsive (`212226-122`) finished just 0.44 m from the start. Those median/p95 intervals of 8.41/9.10 and 8.89/9.84 ms cover different scenery. Exclude that pair from the performance decision.
+
+On the repeat, the Vanilla forward hold was shortened to compensate for slower backward travel. The four outward endpoints in each run were within 0.10 m of the common 3.3 m target. Images show pedestrians and the same Reliant Medical frontage. Pedestrian paths varied. Both sessions used the same harness and external recorder, without F7 recording.
+
+| Mode | Run | Intervals | Median | p95 | p99 | Max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Responsive | `213136-786` | 1,971 | 8.57 ms | 9.43 ms | 9.87 ms | 11.32 ms |
+| No Locomotion | `213304-582` | 2,033 | 8.60 ms | 9.44 ms | 10.37 ms | 12.80 ms |
+
+No interval exceeded 50 ms. This single paired run shows similar game-queue pacing. PresentMon could not open an ETW session with this account. GPU and displayed-frame timings are unverified.
+
+### Cleanup
+
+All 22 watcher receipts matched the run reports. The 14 shipping, six instrumented and two control launches include the blocked and excluded attempts above. Every temporary MO2 profile and mod was removed. The previous Default selection returned and the watcher was idle. The 22 disposable seed copies and two quicksaves were moved to `disposable-saves` in the private evidence directory. The pinned harness seed, six pre-existing local artifacts, outer kit ZIP and 13 kit files still matched their initial hashes.
+
+### Decision and limits
+
+**GO for the tested RC3 player ZIP.** No P0 or P1 failure reproduced. No runtime, default or motion asset was changed. The workbench changes affect test input, isolation checks and evidence collection only.
+
+- **P2 visual risk.** Fast foot sweeps near floor height during lateral pivots merit a follow-up with a fixed camera, sole contact and lock weight on the same timeline. A sustained planted slide or sudden body reorientation was not demonstrated.
+- **P3 wording.** The kit still suggests Weighted takes longer to stop. The original jog measurements put it ahead of Responsive when braking. Source text is corrected in `f098bb5`. Any repack has a different identity and needs fresh qualification.
+
+Physical controller testing was unavailable (all four XInput slots disconnected). The stress stick ramp exercises the plugin boundary only. Remapping, forced-walk variants, slide cancellation, cover, slow time, doorway and interior corner holds, hover and midair menus, seats, cockpit, dialogue, workbench, switching characters, shoulder swaps, consumable props, other outfits and third-party movement combinations outside the named runs remain untested here. Repeat the crowd comparison with presentation timing and more paired runs. Keep those checks and a controller pass on the post-release test list.
+
 ## RC3 live retest
 
 December 17, 2026 · Starfield 1.16.244.0 · Runtime source `b0afdea`
