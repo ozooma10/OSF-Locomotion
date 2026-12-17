@@ -139,21 +139,59 @@ public sealed class MovementInput
         }
     }
 
+    // Saves may load facing any direction. Use fresh third-person camera
+    // samples from the independent recorder to face the +Y travel lane.
+    public void FaceLane(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view) => Owned(() => {
+        double Yaw()
+        {
+            int n = view.ReadInt32(4);
+            if (n <= 0 || n >= 32768) throw new InvalidOperationException("No camera samples");
+            long offset = 16 + 32 * (n - 1);
+            double yaw = view.ReadSingle(offset + 24);
+            if (!double.IsFinite(yaw) || Stopwatch.GetTimestamp() - view.ReadInt64(offset) > Stopwatch.Frequency / 5)
+                throw new InvalidOperationException("Missing fresh camera yaw");
+            return yaw;
+        }
+        double yaw = Yaw(), gain = 0.0019;
+        double initial = yaw;
+        for (int i = 0; i < 24; ++i) {
+            if (Math.Abs(yaw) <= 0.01) {
+                Wait(200);
+                yaw = Yaw();
+                if (Math.Abs(yaw) <= 0.01) {
+                    Console.WriteLine($"[Workbench] Lane heading {initial:F4} -> {yaw:F4} rad");
+                    return;
+                }
+            }
+            int dx = Math.Clamp((int)Math.Round(-yaw / gain), -150, 150);
+            Ready();
+            Emit(new Input { dx = dx, mouseFlags = 1 });
+            Wait(180);
+            double next = Yaw();
+            double measured = Math.IEEERemainder(next - yaw, 2 * Math.PI) / dx;
+            if (Math.Abs(measured) >= .0005 && Math.Abs(measured) <= .008) gain = measured;
+            yaw = next;
+        }
+        throw new InvalidOperationException($"Could not align camera to +Y ({initial:F4} -> {yaw:F4})");
+    });
+
     // On the pinned save the clear lane runs along +Y. Backtrack by measured
     // position because vanilla backs up more slowly than the 360-degree presets.
     public void TravelCourse(string path, System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view)
     {
+        FaceLane(view);
         using var log = new System.IO.StreamWriter(path);
         log.WriteLine("trial,action,start,change,release");
-        double PositionY()
+        double Position(int axis)
         {
             int n = view.ReadInt32(4);
             if (n <= 0 || n >= 32768) throw new InvalidOperationException("Missing actor samples");
             long offset = 16 + 32 * (n - 1);
             if (Stopwatch.GetTimestamp() - view.ReadInt64(offset) > Stopwatch.Frequency / 5)
                 throw new InvalidOperationException("Stale actor samples");
-            return view.ReadSingle(offset + 12);
+            return view.ReadSingle(offset + 8 + 4 * axis);
         }
+        double PositionY() => Position(1);
         const int WalkToggle = 0x14;
         void Leg(int trial, string action, int duration, int turn = 0)
         {
@@ -187,6 +225,20 @@ public sealed class MovementInput
             log.WriteLine($"{trial},{action},{start},{change},{release}");
             log.Flush();
         }
+        // The cargo near (-3, 26) obstructs a straight sprint from spawn.
+        // Line up on the clear strip between the cargo and the west wall.
+        Owned(() => {
+            var timer = Stopwatch.StartNew();
+            Press('A');
+            while (Position(0) > -7.5) {
+                if (timer.ElapsedMilliseconds > 3500)
+                    throw new InvalidOperationException("Could not reach the clear lane");
+                Wait(10);
+            }
+            Release('A'); Wait(1100);
+            if (Position(0) < -11 || Position(0) > -7)
+                throw new InvalidOperationException("Outside the clear lane");
+        });
         double origin = PositionY();
         void Return()
         {
@@ -268,6 +320,24 @@ public sealed class MovementInput
             Owned(() => { Press('A'); Wait(1600); });
             Wait(350);
         }
+    }
+
+    public void WallSlide()
+    {
+        Owned(() => { Press('A'); Press('W'); Wait(1600); });
+        Wait(700);
+        Owned(() => { Press('A'); Press('S'); Wait(1600); });
+        Wait(700);
+    }
+
+    public void Obstacle()
+    {
+        // Move back to the row of free-standing cargo in the test cell.
+        Owned(() => { Press('D'); Wait(3050); });
+        Wait(950);
+        Owned(() => { Press('W'); Wait(9400); });
+        Wait(500);
+        Owned(() => { Press('S'); Wait(1100); });
     }
 
     public void Stick() => Owned(() => { Press('W'); Wait(3000); });

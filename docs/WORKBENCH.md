@@ -76,10 +76,14 @@ Start with Starfield closed. Use PowerShell 7.2+, a configured MO2 installation 
 
 **Leave Starfield in the foreground on an unlocked desktop.** The runner closes idle MO2, creates a temporary profile and drives the game with standard key and mouse bindings. Losing focus during a sequence stops input. On exit the harness closes its game, removes temporary mods and restores the previous profile selection.
 
-This command tests the existing release stage and leaves the ZIP untouched.
+Use the script-capable desktop watcher on the unlocked desktop. Select its matching submission script. Some harness checkouts support only Papyrus requests. In this workspace the script queue is in the separate `OSF Test Harness - DefeatWatcher` checkout. The game binaries and save still come from the regular harness. With the watcher running and idle, this command tests the existing release stage and leaves the ZIP untouched.
 
 ```powershell
-pwsh -NoProfile -File tools/Test-Locomotion.ps1 -Interactive -Packed -SkipBuild
+$submit = '../OSF Test Harness/Submit-StarfieldTest.ps1'
+if (!(Get-Command $submit).Parameters.ContainsKey('ScriptPath')) {
+    $submit = '../OSF Test Harness - DefeatWatcher/Submit-StarfieldTest.ps1'
+}
+& $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild')
 ```
 
 Omit `-SkipBuild` to build the selected targets and run tests first. In packed mode this also runs `xmake release`. With `-SkipBuild`, the stage and all required test binaries must already exist.
@@ -92,11 +96,13 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 | `-Packed -Workbench` | Packed workbench | Six movement cases below |
 | `-Packed -Stress` | Packed workbench | All 18 markers, about five minutes |
 | `-Packed -SprintCurves` | Packed workbench | Three sprint circles on a fresh save, numbered 1–3 |
-| `-Packed -Wall` | Packed workbench | Sprint left into the fixture wall, then back away and run into it three more times |
+| `-Packed -Wall` | Packed workbench | Four wall impacts, diagonal movement both ways along the wall and a straight approach to the cargo followed by retreat |
 | `-Packed -Combat` | Packed workbench | Holstered movement, raised and lowered strafing, then recovery after sheathing |
 | `-Packed -Combat -WithAnimation` | Packed workbench | Adds playback at marker 5 and checks which plugin controls the lower body before, during and after the clip |
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.
+
+The wall and travel routes need the [independent recorder](#compare-vanilla-movement-and-presets) built in advance. They use fresh camera samples to face the fixture's +Y axis within 0.01 radians after loading. Travel then moves left to the clear lane between the wall and the cargo. The wall route uses Responsive and Matched for the timed crossover to the cargo. Other speeds can miss the fixture. Review the wall and cargo PNGs when available. The position and clip checks alone cannot establish hand, helmet or camera clearance.
 
 Standalone packed runs keep only the staged test mods and Address Library enabled in the temporary profile. Use `-WithAnimation` for integration checks. Workbench routes use Responsive and the development INI's speed profile. Add `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to override it in the temporary mod. The runner saves the INI and the startup configuration line before sending the first scenario input.
 
@@ -127,7 +133,7 @@ Use the desktop watcher with foreground permission. Start with an idle desktop a
 ```powershell
 $archive = (Resolve-Path 'build/release/OSF Locomotion-1.0.0.zip').Path
 foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
-    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive)
+    & $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive)
     if ($LASTEXITCODE) { break }
 }
 ```
@@ -149,10 +155,17 @@ The report lists medians and observed ranges. The JSON also retains individual m
 Use the same probe build, fixture, watcher and foreground permission as above. Add `-TravelSpeeds` to each `-MeasureFeel` launch. Omit `-FeelArchive` to use an unchanged `xmake release --no-zip` staging tree. The route assumes the fixture's default walk toggle (Caps Lock), sprint (Shift) and WASD bindings. Let each run finish and clean up before the next.
 
 ```powershell
-foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
-    & '../OSF Test Harness/Submit-StarfieldTest.ps1' -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-TravelSpeeds')
-    if ($LASTEXITCODE) { break }
+$course = @('-Interactive','-Packed','-SkipBuild','-TravelSpeeds','-FeelArchive',$archive)
+$scriptPath = 'OSF Locomotion\tools\Test-Locomotion.ps1'
+& $submit -Action script -ScriptPath $scriptPath -ScriptArgs ($course + @('-MeasureFeel','Vanilla')) -TimeoutSeconds 360
+if ($LASTEXITCODE) { throw 'Baseline capture failed' }
+foreach ($speed in 'Matched','FastSprint','Vanilla') {
+    foreach ($mode in 'Responsive','Snappy','Weighted') {
+        & $submit -Action script -ScriptPath $scriptPath -ScriptArgs ($course + @('-MeasureFeel',$mode,'-SpeedProfile',$speed)) -TimeoutSeconds 360
+        if ($LASTEXITCODE) { throw "Capture failed for $speed $mode" }
+    }
 }
+# Set the paths for one profile. Reuse the baseline and choose a fresh output folder for each comparison.
 python tools/workbench/feel/travel.py $vanilla $responsive $snappy $weighted --out build/travel-review
 ```
 
@@ -189,7 +202,9 @@ The profiler counts calls that reuse a cached pose. The CSV records fresh update
 
 - **Sprint.** Multiply the verified sprint speed by the speed scale. Matched uses 5.98 m/s. FastSprint and Vanilla use 7.75 m/s. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
 - **Lock.** Input and requested velocity must be zero from the first locked tick. The actor must reach the stationary controller on the first locked frame, even when that frame has no physics tick. The scorer checks the expected offset, travel inside `Move` and actor and scene-root positions to 1 mm. A shift over 1 cm in either direction gets a separate review flag.
-- **Wall.** All four approaches must lose travel at the fixture wall. The test requires at least one native projection to step back over 1 cm. Any such step in the resulting actor or scene-root position fails. From 160 to 400 ms after each impact the scorer requires at least 50 ms of held input, active matching, `wall_blocked` and `wall_brace` of at least 0.25. When lateral travel is below 0.35 m/s, the clip must be a stop or idle loop. Backing away must clear the block. Older captures still report position checks but lack evidence for the animation check.
+- **Wall.** All four approaches must lose travel at the fixture wall. The test requires at least one native projection to step back over 1 cm. Any such step in the resulting actor or scene-root position fails. From 160 ms after impact until 50 ms before release the scorer requires at least 50 ms of held input, active matching, `wall_blocked` and `wall_brace` of at least 0.25. When lateral travel is below 0.35 m/s, the clip must be a stop or idle loop. Backing away must clear the block. Older captures still report position checks but lack evidence for the animation check.
+- **Wall slide.** In marker 2 the actor must travel at least 0.9 m in each direction and stay within 15 cm of the fixture wall. At least 90% of the settled samples must show bracing and a moving clip.
+- **Cargo.** In marker 3 the player must cross at least 15 m to the cargo near (-3, 25.66). Every sample from 800 to 50 ms before release must show a braced stop or idle. Backing away must clear the block and cover at least 1 m. Missing markers or an unconfirmed cargo approach block the score.
 - **Uneven steps.** Compare each short step with the next frame. At 120 FPS and 60 Hz physics, a frame can have no physics tick. Measure controller travel between consecutive `ctrl_before` samples. The physics result arrives after `Move` returns.
 
 On grounded third-person moves owned by the holstered mover, compare Starfield’s projected XY (`projected_x/y`) with the actor (`log_x/y`) and scene root (`cap_x/y`) when `ctrl_interpolated` is 1. After a landing or a change of control, the actor eases into interpolation over six physics ticks. It then follows the last completed controller step, up to one tick behind native projection (16.7 ms at 60 Hz). This keeps a collision or speed lock from retracting predicted travel. The controller and vertical motion stay native.

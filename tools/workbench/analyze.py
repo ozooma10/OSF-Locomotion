@@ -226,6 +226,49 @@ def controller_lock(rows):
     return ['review' if error > .001 else 'passed', detail]
 
 
+def obstacle_checks(rows, names):
+    checks = {}
+    missing = ['blocked', 'Missing obstacle route or reaction telemetry']
+    if not all('wall_blocked' in r and 'wall_brace' in r for r in rows):
+        return {'Wall slide': missing, 'Cargo': missing}
+
+    def matches(r, stopped):
+        idx = int(r['mm_clip'])
+        if not (r['mm_active'] and 0 <= idx < len(names) and r['wall_blocked'] and .25 <= r['wall_brace'] <= 1):
+            return False
+        return ('_Stop_' in names[idx] or '_Idle_Loop' in names[idx]) == stopped
+
+    for sign, label in ((1, 'forward'), (-1, 'backward')):
+        key = 'Wall slide ' + label
+        held = [r for r in rows if r['marker'] == 2 and r['move_x'] < -.5 and sign * r['move_y'] > .5]
+        if len(held) < 2 or held[-1]['time_s'] - held[0]['time_s'] < 1.35:
+            checks[key] = missing
+            continue
+        moving = [r for r in held if held[0]['time_s'] + .45 <= r['time_s'] <= held[-1]['time_s'] - .05]
+        travel = sign * (held[-1]['cap_y'] - held[0]['cap_y'])
+        near = all(abs(r['ctrl_before_x'] + 14.58) < .15 for r in held)
+        active = sum(matches(r, False) for r in moving)
+        ok = travel >= .9 and near and len(moving) >= 10 and active >= .9 * len(moving)
+        checks[key] = ['passed' if ok else 'failed', f'{travel:.2f} m along wall, {active}/{len(moving)} moving and braced']
+
+    approach = [r for r in rows if r['marker'] == 3 and r['move_y'] > .9]
+    away = [r for r in rows if r['marker'] == 3 and r['move_y'] < -.9]
+    checks['Cargo'] = missing
+    if not approach or not away:
+        return checks
+    held = [r for r in approach if .05 <= approach[-1]['time_s'] - r['time_s'] <= .80]
+    if (len(held) < 10 or held[-1]['time_s'] - held[0]['time_s'] < .65 or
+            approach[-1]['cap_y'] - approach[0]['cap_y'] < 15 or
+            not all(abs(r['ctrl_before_y'] - 25.66) < .20 and abs(r['ctrl_before_x'] + 3) < 1.3 for r in held)):
+        checks['Cargo'] = ['blocked', 'No sustained approach at the fixture cargo']
+        return checks
+    retreat = held[-1]['cap_y'] - away[-1]['cap_y']
+    stopped = sum(matches(r, True) for r in held)
+    ok = stopped == len(held) and retreat >= 1 and not any(r['wall_blocked'] for r in away)
+    checks['Cargo'] = ['passed' if ok else 'failed', f'{stopped}/{len(held)} braced at rest, {retreat:.2f} m retreat']
+    return checks
+
+
 def wall_checks(rows, names):
     from itertools import groupby
     from stress import backward_steps
@@ -240,7 +283,9 @@ def wall_checks(rows, names):
             if (a['cmd_vel_x'] < -2 and a['world_steps'] == 1 and
                     0 < a['ctrl_qpc'] < b['ctrl_qpc'] and abs(b['ctrl_before_x'] + 14.58) < .15 and
                     abs(b['ctrl_before_x'] - a['ctrl_before_x']) < abs(a['cmd_vel_x']) * a['world_step_dt'] * .5):
-                contacts.append([r for r in run if .16 <= r['time_s'] - b['time_s'] <= .40])
+                # Exclude the final 50 ms because the input filter can observe
+                # a release ahead of the UI button snapshot.
+                contacts.append([r for r in run if b['time_s'] + .16 <= r['time_s'] <= run[-1]['time_s'] - .05])
                 break
     if len(contacts) != 4 or len(attempts) != 4:
         return {'Wall contacts': ['blocked', f'{len(contacts)}/4 measured in {len(attempts)} approaches']}
@@ -266,7 +311,7 @@ def wall_checks(rows, names):
             return True
 
         count = sum(map(responded, contacts))
-        stuck = sum(r['move_x'] > .5 and r['wall_blocked'] for r in part)
+        stuck = sum(1 for r in part if r['move_x'] > .5 and r['wall_blocked'])
         reaction = ['passed' if count == 4 and not stuck else 'failed',
                     f'{count}/4 braced with matching gait, {stuck} blocked frames moving away']
 
@@ -457,6 +502,7 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
          'Invalid timeline')
     if wall:
         checks = wall_checks(rows, names)
+        checks.update(obstacle_checks(rows, names))
     elif combat or combat_animation:
         from combat import combat_checks
         checks = combat_checks(rows, combat_animation)

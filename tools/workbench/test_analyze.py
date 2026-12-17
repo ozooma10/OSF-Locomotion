@@ -2,7 +2,7 @@ import unittest
 
 from analyze import (Missing, clip_names, controller_lock, curves, jump, lock, lock_position, position_review,
                      lock_segment, reversals, score, stick, uneven_steps, validate_capture_count, wall_checks,
-                     workbench_profile)
+                     workbench_profile, obstacle_checks)
 
 
 def sample(i, y=1.0, speed=4.0):
@@ -161,6 +161,10 @@ class WorkbenchTest(unittest.TestCase):
             rows[36][key] = saved
         rows[36]['mm_clip'] = 2
         self.assertEqual(wall_checks(rows, names)['Wall animation'][0], 'passed')
+        # A run restart late in a long hold must fail even if the first 400 ms passed.
+        late = [dict(r, time_s=r['time_s'] * 2) for r in rows]
+        late[43]['mm_clip'] = 1
+        self.assertEqual(wall_checks(late, names)['Wall animation'][0], 'failed')
         rows[55]['wall_blocked'] = 1
         self.assertEqual(wall_checks(rows, names)['Wall animation'][0], 'failed')
         rows[55]['wall_blocked'] = 0
@@ -173,6 +177,29 @@ class WorkbenchTest(unittest.TestCase):
         for r in rows:
             r['ctrl_interpolated'] = 0
         self.assertEqual(wall_checks(rows, names)['Native projection'][0], 'blocked')
+
+    def test_obstacle_checks_require_motion_contact_and_release(self):
+        names = ['M_Relaxed_Stand_Idle_Loop', 'M_Relaxed_Run_Loop_F']
+        rows = []
+        for sign in (1, -1):
+            for i in range(95):
+                rows.append(dict(marker=2, time_s=len(rows)/60, move_x=-.71, move_y=.71*sign,
+                                 ctrl_before_x=-14.58, cap_y=sign*i/60, mm_clip=1, mm_active=1,
+                                 wall_blocked=1, wall_brace=.5))
+        self.assertEqual(obstacle_checks(rows, names)['Cargo'][0], 'blocked')
+        for i in range(160):
+            rows.append(dict(marker=3, time_s=len(rows)/60, move_y=1, cap_y=min(i/4, 25.66),
+                             ctrl_before_x=-3, ctrl_before_y=min(i/4, 25.66), mm_clip=0, mm_active=1,
+                             wall_blocked=int(i >= 103), wall_brace=.65))
+        rows.append(dict(marker=3, move_y=-1, cap_y=23, wall_blocked=0, wall_brace=.1))
+        self.assertTrue(all(status == 'passed' for status, _ in obstacle_checks(rows, names).values()))
+        for r in rows[:95]:
+            r['mm_clip'] = 0
+        self.assertEqual(obstacle_checks(rows, names)['Wall slide forward'][0], 'failed')
+        rows[-1]['wall_blocked'] = 1
+        self.assertEqual(obstacle_checks(rows, names)['Cargo'][0], 'failed')
+        rows[-10]['ctrl_before_y'] = 30
+        self.assertEqual(obstacle_checks(rows, names)['Cargo'][0], 'blocked')
 
     def test_replay_counts_require_independent_evidence_of_every_fresh_frame(self):
         counts = {'Hook_ModelNode_PlayerTotal': 3249, 'Compose_CharacterBus': 3248,

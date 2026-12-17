@@ -28,6 +28,23 @@ function Invoke-LocomotionWorkbench {
         throw '[blocked] Need an unlocked desktop and the handshaken game in the foreground.'
     }
     $driver = [MovementInput]::new($game.Id, [long]$status.startFiletime, [long]$status.hwnd)
+    if ($Wall) {
+        $probe = @($game.Modules | Where-Object ModuleName -eq 'OSFFeelProbe.dll')
+        Assert-Test ($probe.Count -eq 1 -and (Get-FileHash -LiteralPath $probe[0].FileName).Hash -eq
+            (Get-FileHash -LiteralPath $observer).Hash) 'Camera observer matches selected build'
+        $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFFeelProbe-$($game.Id)")
+        try {
+            $view = $map.CreateViewAccessor()
+            try {
+                if ($view.ReadInt64(0) -ne 0 -or $view.ReadInt64(8) -ne [Diagnostics.Stopwatch]::Frequency) {
+                    throw '[blocked] Camera observer not fresh.'
+                }
+                $view.Write(0, [int]1)
+                Start-Sleep -Milliseconds 500
+                $driver.FaceLane($view)
+            } finally { $view.Write(0, [int]0); $view.Dispose() }
+        } finally { $map.Dispose() }
+    }
     $dir = Join-Path $script:GameDocuments 'SFSE\Logs\OSF Locomotion'
     $seen = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File -ErrorAction SilentlyContinue | ForEach-Object Name)
     $started = [DateTime]::UtcNow
@@ -37,7 +54,7 @@ function Invoke-LocomotionWorkbench {
     if ($Stress) {
         $scenarios += 'Opposites','Taps','Compass','Gaits','AirTurns','Flicks','Slalom','SlalomOff','ToggleMoving'
     }
-    if ($Wall) { $scenarios = @('Wall') }
+    if ($Wall) { $scenarios = 'Wall','WallSlide','Obstacle' }
     if ($SprintCurves) { $scenarios = @() }
     if ($Stress -or $SprintCurves) { $scenarios += 'Sprint100','Sprint150','Sprint225' }
     if ($Combat) {
@@ -87,7 +104,15 @@ function Invoke-LocomotionWorkbench {
             Jump { $driver.Jump() }
             Curves { $driver.Curves() }
             Stick { $driver.Stick() }
-            Wall { $driver.Wall() }
+            Wall {
+                $burst = Start-BurstCapture 'wall' 8 470
+                try { $driver.Wall() } finally { Wait-BurstCapture $burst 'wall' }
+            }
+            WallSlide { $driver.WallSlide() }
+            Obstacle {
+                $burst = Start-BurstCapture 'obstacle' 13 950
+                try { $driver.Obstacle() } finally { Wait-BurstCapture $burst 'obstacle' }
+            }
             Opposites { $driver.Opposites() }
             Taps { $driver.Taps() }
             Compass { $driver.Compass() }

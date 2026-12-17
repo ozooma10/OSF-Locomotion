@@ -117,13 +117,15 @@ if ($Workbench) {
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
 }
 
+if ($MeasureFeel -or $Wall) {
+    $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
+    if (-not (Test-Path -LiteralPath $observer)) { throw '[blocked] Build OSFFeelProbe first.' }
+}
 if ($MeasureFeel) {
     $null = Get-Command python -ErrorAction Stop
     $MeasureFeel = @('Vanilla','Responsive','Snappy','Weighted') -eq $MeasureFeel | Select-Object -First 1
     $scenarioName = "LocomotionFeel$MeasureFeel"
     if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
-    $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
-    if (-not (Test-Path -LiteralPath $observer)) { throw '[blocked] Build OSFFeelProbe first.' }
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\feel\Record.ps1')
 }
@@ -214,14 +216,14 @@ function Start-BurstCapture([string]$Name, [int]$Frames = 6, [int]$IntervalMs = 
         '--path', ('"' + $outPath + '"'),
         '--frames', [string]$Frames,
         '--interval-ms', [string]$IntervalMs,
-        '--timeout-ms', '15000'
+        '--timeout-ms', '20000'
     )
-    return Start-Process -FilePath $helper -ArgumentList $argsList -NoNewWindow -PassThru
+    return Start-Process -FilePath $helper -ArgumentList $argsList -WindowStyle Hidden -PassThru
 }
 
 function Wait-BurstCapture($Proc, [string]$Label) {
     if ($Proc) {
-        $null = $Proc.WaitForExit(16000)
+        $null = $Proc.WaitForExit(21000)
         if (-not $Proc.HasExited) {
             try { $Proc.Kill() } catch {}
             Write-Warning "[LocomotionTest] Burst capture '$Label' timed out."
@@ -357,8 +359,8 @@ try {
     }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
+    if ($MeasureFeel -or $Wall) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
     if ($MeasureFeel) {
-        Copy-Item -LiteralPath $observer -Destination $harnessPluginDir
         $sources = Join-Path $script:Run.path 'scenario-source'
         Copy-Item -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'workbench\MovementInput.cs') -Destination $sources
         Get-ChildItem (Join-Path $PSScriptRoot 'workbench\feel') -File | Copy-Item -Destination $sources
