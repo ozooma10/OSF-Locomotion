@@ -98,6 +98,8 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.
 
+Standalone packed runs keep only the staged test mods and Address Library enabled in the temporary profile. Use `-WithAnimation` for integration checks. Workbench routes use Responsive and the development INI's speed profile. Add `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to override it in the temporary mod. The runner saves the INI and the startup configuration line before sending the first scenario input.
+
 The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. The runner saves `telemetry-analysis.log` and records the score under `telemetryScore` in `result.json`. Missing markers block the run. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
 ### OSF Animation prerequisites
@@ -185,7 +187,7 @@ Exit code **0** means the assertions passed, **1** means a measured failure and 
 
 The profiler counts calls that reuse a cached pose. The CSV records fresh updates only. If the counts differ, the scorer requires the Character Bus and original compose counters to match the row count and two telemetry measurements per row. Unexplained gaps block the run.
 
-- **Sprint.** The fixture target is 5.98 m/s times the speed scale. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
+- **Sprint.** Multiply the verified sprint speed by the speed scale. Matched uses 5.98 m/s. FastSprint and Vanilla use 7.75 m/s. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
 - **Lock.** Input and requested velocity must be zero from the first locked tick. The actor must reach the stationary controller on the first locked frame, even when that frame has no physics tick. The scorer checks the expected offset, travel inside `Move` and actor and scene-root positions to 1 mm. A shift over 1 cm in either direction gets a separate review flag.
 - **Wall.** All four approaches must lose travel at the fixture wall. The test requires at least one native projection to step back over 1 cm. Any such step in the resulting actor or scene-root position fails. From 160 to 400 ms after each impact the scorer requires at least 50 ms of held input, active matching, `wall_blocked` and `wall_brace` of at least 0.25. When lateral travel is below 0.35 m/s, the clip must be a stop or idle loop. Backing away must clear the block. Older captures still report position checks but lack evidence for the animation check.
 - **Uneven steps.** Compare each short step with the next frame. At 120 FPS and 60 Hz physics, a frame can have no physics tick. Measure controller travel between consecutive `ctrl_before` samples. The physics result arrives after `Move` returns.
@@ -198,7 +200,7 @@ Actor travel equals controller travel plus the change in the actor's lead. A neg
 
 [analyze.py](../tools/workbench/analyze.py) checks the profiler build ID against the DLL and the frame count against the CSV. It reads clip names from `OSF/Locomotion/Locomotion.ozzpack` or `OSF/Locomotion/gasp_holstered/holstered.mmdb` relative to that DLL.
 
-This example copies a packed stress capture into a new folder so the original report stays intact. Substitute your run directory and use the test DLL and pack from that run.
+This example copies a packed stress capture into a new folder so the original report stays intact. Substitute your run directory and use the test DLL and pack from that run. Keep `OSF Locomotion.ini` and `speed-profile.log` with the CSV. Pre-RC3 captures without either file use the historical 5.98 m/s sprint target.
 
 ```powershell
 $case = Get-Item 'artifacts/game-tests/20261214-204830-959-LocomotionPackedWorkbench'
@@ -207,8 +209,11 @@ $null = New-Item -ItemType Directory -Path "$review/OSF/Locomotion"
 Copy-Item 'build/packed-workbench/bin/OSF Locomotion.dll' $review
 Copy-Item 'build/release/dist/SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack' "$review/OSF/Locomotion"
 Copy-Item "$case/locomotion_*.csv","$case/perf_*.json" $review
+if (Test-Path "$case/speed-profile.log") {
+    Copy-Item "$case/OSF Locomotion.ini","$case/speed-profile.log" $review
+}
 $csv = (Get-Item "$review/locomotion_*.csv").FullName
 python tools/workbench/analyze.py $csv --dll "$review/OSF Locomotion.dll" --stress
 ```
 
-Use `--sprint-curves`, `--combat` or `--combat-animation` for those routes. Omit the mode flag for the six-marker workbench. See the [1.0.0 results](VALIDATION.md) for examples.
+Use `--wall`, `--sprint-curves`, `--combat` or `--combat-animation` for those routes. Omit the mode flag for the six-marker workbench. See the [1.0.0 results](VALIDATION.md) for examples.

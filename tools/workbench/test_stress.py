@@ -85,6 +85,10 @@ class StressTest(unittest.TestCase):
             r['marker'] = 3
             r['cam_yaw'] *= -1
         self.assertEqual(curve_checks(rows, 1)['Sprint circle 225%'][0], 'passed')
+        fast = [dict(r, cmd_vel_y=r['cmd_vel_y'] * 7.75 / 5.98,
+                     ctrl_before_y=r.get('ctrl_before_y', 0) * 7.75 / 5.98) for r in rows]
+        self.assertEqual(curve_checks(fast, 1, 7.75)['Sprint circle 225%'][0], 'passed')
+        self.assertEqual(curve_checks(fast, 1, 5.98)['Sprint circle 225%'][0], 'failed')
         self.assertEqual(curve_checks(rows, 16)['Sprint circle 225%'][0], 'blocked')
         # A full turn taking too long cannot validate the requested angular speed.
         slow = [dict(r, time_s=r['time_s'] * 1.4) for r in rows]

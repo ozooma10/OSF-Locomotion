@@ -8,6 +8,8 @@ from pathlib import Path
 import statistics
 import struct
 
+from feel.speed_profile import PROFILES, read_profile
+
 
 class Missing(Exception):
     """Scenario did not run, or telemetry is insufficient."""
@@ -423,6 +425,18 @@ def validate_capture_count(perf, count):
     return total - count
 
 
+def workbench_profile(folder, current):
+    ini = folder / 'OSF Locomotion.ini'
+    log = folder / 'speed-profile.log'
+    if not current and not ini.exists() and not log.exists():
+        # Before wall telemetry the workbench always pinned Matched.
+        return 'Legacy', PROFILES['Matched'][2]
+    need(ini.is_file() and log.is_file(), 'Missing captured INI or speed-profile.log')
+    speed = read_profile(ini, log, 'Responsive')
+    need(speed['targets'], 'Missing workbench speed selector')
+    return speed['profile'], speed['targets'][2]
+
+
 def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_animation=False, wall=False):
     perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
     build = perf['metadata']['build_id']
@@ -436,6 +450,8 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
         rows = [{k:(v if k in ('mm_lower_owner','mm_upper_owner','mm_yield_reason') else float(v))
                  for k,v in r.items()} for r in csv.DictReader(stream)]
     replays = validate_capture_count(perf, len(rows))
+    need(rows, 'Empty capture')
+    profile, sprint_mps = workbench_profile(path.parent, 'wall_brace' in rows[0])
     need(all(r['frame'] == i and (not i or r['time_s'] > rows[i-1]['time_s']) and
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')
@@ -446,18 +462,20 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
         checks = combat_checks(rows, combat_animation)
     elif sprint_curves:
         from stress import curve_checks
-        checks = curve_checks(rows, 1)
+        checks = curve_checks(rows, 1, sprint_mps)
         checks['Step timing'] = uneven_steps(rows)
     else:
         checks = score(rows, names)
     if not sprint_curves and (stress or any(r['marker'] >= 7 for r in rows)):
         from stress import stress_checks
-        checks.update(stress_checks(rows))
+        checks.update(stress_checks(rows, sprint_mps))
     if replays:
         checks['Pose replays'] = ['review', f'Cached calls {replays}, fresh updates and CSV rows {len(rows)}']
     result = {'build_id':build, 'sha256':hashlib.sha256(data).hexdigest(), 'capture':path.name,
-              'frames':len(rows), 'p95_us':perf['player_p95_total_us'], 'checks':checks}
+              'frames':len(rows), 'p95_us':perf['player_p95_total_us'], 'checks':checks,
+              'speed_profile':profile, 'sprint_mps':sprint_mps}
     report = ['# OSF Locomotion live workbench', '', f"{len(rows)} frames, player plugin p95 {result['p95_us']:.2f} us.",
+              f'Speed profile · {profile}, sprint {sprint_mps:.2f} m/s at 100%.',
               '', '| Scenario | Result | Observation |', '|---|---|---|']
     for label,(outcome, detail) in checks.items():
         report.append(f'| {label} | {outcome} | {detail} |')

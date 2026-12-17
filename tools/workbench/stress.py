@@ -3,6 +3,8 @@ from itertools import groupby
 from math import atan2, cos, degrees, hypot, remainder, sin, tau
 from statistics import mean, pstdev
 
+from feel.speed_profile import PROFILES
+
 
 def direction(r):
     return ('W' if r['move_y'] > .5 else 'S' if r['move_y'] < -.5 else '') + (
@@ -39,7 +41,7 @@ def compass_rates(presses):
     return result
 
 
-def sprint_circle(part, scale):
+def sprint_circle(part, scale, sprint_mps=PROFILES['Matched'][2]):
     held = [r for r in part if direction(r) and r['sprint']]
     if len(held) < 100 or held[-1]['time_s'] - held[0]['time_s'] < 6:
         return ['blocked', 'Missing sustained sprint']
@@ -60,7 +62,7 @@ def sprint_circle(part, scale):
               / a['world_step_dt'] for a,b in zip(curve, curve[1:])
               if a['world_steps'] == 1 and a['world_step_dt'] > 0 and
               0 < a['ctrl_qpc'] < b['ctrl_qpc'] and b['frame'] == a['frame'] + 1]
-    target = 5.98 * scale  # pinned workbench sprint setting, metres per second
+    target = sprint_mps * scale
     if len(actual) < 100 or max(straight) < .95 * target:
         return ['blocked', f'Incomplete physics data or sprint approach (peak {max(straight):.2f} m/s)']
     over = sum(v > target * 1.02 for v in actual)
@@ -78,8 +80,8 @@ def sprint_circle(part, scale):
             f'{low} below half speed']
 
 
-def curve_checks(rows, first_marker):
-    return {f'Sprint circle {scale:.0%}': sprint_circle([r for r in rows if r['marker'] == m], scale)
+def curve_checks(rows, first_marker, sprint_mps=PROFILES['Matched'][2]):
+    return {f'Sprint circle {scale:.0%}': sprint_circle([r for r in rows if r['marker'] == m], scale, sprint_mps)
             for m, scale in enumerate((1, 1.5, 2.25), first_marker)}
 
 
@@ -95,7 +97,7 @@ def backward_steps(rows, position='log'):
             yield delta, int(b['frame'])
 
 
-def stress_checks(rows):
+def stress_checks(rows, sprint_mps=PROFILES['Matched'][2]):
     checks = {}
     parts = {m: [r for r in rows if r['marker'] == m] for m in range(7, 16)}
     for m, label in enumerate(('Opposite key overlap', 'Tap and release', 'Rolling diagonals',
@@ -201,7 +203,7 @@ def stress_checks(rows):
         else:
             checks[label] = ['passed', detail]
 
-    checks.update(curve_checks(rows, 16))
+    checks.update(curve_checks(rows, 16, sprint_mps))
     extended = [r for r in rows if 7 <= r['marker'] <= 18]
     if extended:
         locks = [r for r in extended if r['movement_locked']]

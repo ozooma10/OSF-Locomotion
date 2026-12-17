@@ -1,7 +1,8 @@
 import unittest
 
 from analyze import (Missing, clip_names, controller_lock, curves, jump, lock, lock_position, position_review,
-                     lock_segment, reversals, score, stick, uneven_steps, validate_capture_count, wall_checks)
+                     lock_segment, reversals, score, stick, uneven_steps, validate_capture_count, wall_checks,
+                     workbench_profile)
 
 
 def sample(i, y=1.0, speed=4.0):
@@ -14,6 +15,25 @@ def sample(i, y=1.0, speed=4.0):
 
 
 class WorkbenchTest(unittest.TestCase):
+    def test_workbench_speed_requires_matching_capture_evidence(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertEqual(workbench_profile(folder, False), ('Legacy', 5.98))
+            with self.assertRaises(Missing):
+                workbench_profile(folder, True)
+            ini = folder / 'OSF Locomotion.ini'
+            ini.write_text('[General]\nPreset = Responsive\nSpeedProfile = FastSprint\n')
+            with self.assertRaises(Missing):
+                workbench_profile(folder, False)
+            (folder / 'speed-profile.log').write_text(
+                '[Config] Loaded -> Preset=Responsive Speed=Fast Sprint (1.69/3.83/7.75m/s) | MM=ON Directional360=ON')
+            self.assertEqual(workbench_profile(folder, True), ('FastSprint', 7.75))
+            ini.write_text('[General]\nPreset = Responsive\nSpeedProfile = Matched\n')
+            with self.assertRaises(ValueError):
+                workbench_profile(folder, True)
+
     def test_pack_clip_names_are_bounded_to_the_first_section(self):
         import struct
         import tempfile

@@ -17,7 +17,7 @@
     -MeasureFeel Vanilla|Responsive|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
     Add -TravelSpeeds for steady walking, jogging and sprinting with foot samples.
-    -SpeedProfile selects Matched, FastSprint or Vanilla on a disposable preset trial.
+    -SpeedProfile selects Matched, FastSprint or Vanilla for a disposable preset or workbench run.
 #>
 [CmdletBinding()]
 param(
@@ -64,7 +64,9 @@ if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
 }
 $vanilla = $MeasureFeel -eq 'Vanilla'
-if ($SpeedProfile -and (-not $MeasureFeel -or $vanilla)) { throw 'Use -SpeedProfile only with a Locomotion feel preset.' }
+if ($SpeedProfile -and -not ($Workbench -or ($MeasureFeel -and -not $vanilla))) {
+    throw 'Use -SpeedProfile with a workbench route or a Locomotion feel preset.'
+}
 if ($TravelSpeeds -and -not $MeasureFeel) { throw 'Use -TravelSpeeds only with -MeasureFeel.' }
 if ($FeelArchive -and -not $MeasureFeel) { throw 'Use -FeelArchive only with -MeasureFeel.' }
 if ($MeasureFeel -and (-not $Packed -or -not $SkipBuild -or $Workbench -or $WithAnimation)) {
@@ -264,10 +266,17 @@ try {
         Copy-Item -LiteralPath $PSCommandPath -Destination $sourceCopy
         Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'workbench') -File |
             Copy-Item -Destination $sourceCopy
+        $profileDir = Join-Path $sourceCopy 'feel'
+        [IO.Directory]::CreateDirectory($profileDir) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'workbench\feel\speed_profile.py') -Destination $profileDir
         Push-Location $ProjectRoot
         try {
             $matrix = & 'build/windows/x64/releasedbg/osf-locomotion-workbench-test.exe'
-            if ($LASTEXITCODE -ne 0 -or @($matrix).Count -ne 20) { throw '[failed] Offline input matrix incomplete.' }
+            if ($LASTEXITCODE -ne 0) { throw '[failed] Offline input matrix failed.' }
+            $expectedRows = foreach ($hz in 30,60,120,144) {
+                foreach ($case in 'reversal','lock','jump','curves','stick','wall') { "$case,$hz,passed" }
+            }
+            if (-not $matrix -or (Compare-Object $expectedRows $matrix)) { throw '[failed] Offline input matrix incomplete.' }
             @('case,hz,result') + $matrix | Set-Content -LiteralPath (Join-Path $script:Run.path 'offline.csv')
             if ($Stress) {
                 $soak = & 'build/windows/x64/releasedbg/osf-locomotion-stress-test.exe'
@@ -353,17 +362,18 @@ try {
         $sources = Join-Path $script:Run.path 'scenario-source'
         Copy-Item -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'workbench\MovementInput.cs') -Destination $sources
         Get-ChildItem (Join-Path $PSScriptRoot 'workbench\feel') -File | Copy-Item -Destination $sources
-        if (-not $vanilla) {
-            $ini = Join-Path $target 'OSF Locomotion.ini'
-            $presetText = [IO.File]::ReadAllText($ini) -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel"
-            if ($SpeedProfile) {
-                $selectedProfile = @('Matched','FastSprint','Vanilla') -eq $SpeedProfile | Select-Object -First 1
-                if ($presetText -notmatch '(?m)^SpeedProfile[ \t]*=') { throw '[blocked] Archive has no speed selector.' }
-                $presetText = $presetText -replace '(?m)^SpeedProfile[ \t]*=[^\r\n]*', "SpeedProfile = $selectedProfile"
-            }
-            [IO.File]::WriteAllText($ini, $presetText)
-            Copy-Item -LiteralPath $ini -Destination $script:Run.path
+    }
+    if ($Workbench -or ($MeasureFeel -and -not $vanilla)) {
+        $ini = Join-Path $target 'OSF Locomotion.ini'
+        $presetText = [IO.File]::ReadAllText($ini)
+        if ($MeasureFeel) { $presetText = $presetText -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel" }
+        if ($SpeedProfile) {
+            $selectedProfile = @('Matched','FastSprint','Vanilla') -eq $SpeedProfile | Select-Object -First 1
+            if ($presetText -notmatch '(?m)^SpeedProfile[ \t]*=') { throw '[blocked] Archive has no speed selector.' }
+            $presetText = $presetText -replace '(?m)^SpeedProfile[ \t]*=[^\r\n]*', "SpeedProfile = $selectedProfile"
         }
+        if ($MeasureFeel -or $SpeedProfile) { [IO.File]::WriteAllText($ini, $presetText) }
+        Copy-Item -LiteralPath $ini -Destination $script:Run.path
     }
     foreach ($f in @('OSFTestHarness.dll', 'OSFTestHarness.pdb')) {
         $src = Join-Path $script:HarnessRoot ('build\bin\' + $f)
@@ -418,11 +428,12 @@ try {
     $enabledMods = $tempMods
     if ($WithAnimation) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
+    $standalone = $Packed -and -not $WithAnimation
     $filtered = foreach ($line in $sourceLines) {
         $trimmed = $line.TrimStart('+', '-')
         if ($trimmed -in $enabledMods) { continue }
         if ($line.StartsWith('+') -and ($trimmed -in $disableNames -or
-            ($MeasureFeel -and $trimmed -ne 'Address Library for SFSE Plugins'))) {
+            ($standalone -and $trimmed -ne 'Address Library for SFSE Plugins'))) {
             '-' + $trimmed
         } else {
             $line
@@ -495,8 +506,22 @@ try {
         Test-AnimationModules (Get-OwnedGame) $target $animationDll $composeProbe $pairProbe
         if (-not $Workbench) { Invoke-AnimationHandoff }
         if ($MultiActor) { Invoke-PairHandoff }
-    } elseif ($Combat) {
+    } elseif ($standalone -and -not $vanilla) {
         Assert-Test ($text.Contains('OSF Animation: ABSENT')) 'Control run uses standalone Locomotion'
+    }
+    if ($Workbench) {
+        $log = Join-Path $script:Run.logs 'OSF Locomotion.log'
+        if ((Get-Item -LiteralPath $log).LastWriteTimeUtc -lt $launchTime) {
+            throw '[blocked] No fresh Locomotion configuration log.'
+        }
+        $banner = Join-Path $script:Run.path 'speed-profile.log'
+        Get-Content -LiteralPath $log | Where-Object { $_ -match '\[Config\].*-> Preset=' } |
+            Set-Content -LiteralPath $banner -Encoding utf8
+        $selected = & python (Join-Path $profileDir 'speed_profile.py') (Join-Path $script:Run.path 'OSF Locomotion.ini') $banner Responsive
+        if ($LASTEXITCODE -ne 0 -or -not $selected -or $selected -eq 'Legacy' -or ($SpeedProfile -and $selected -ne $SpeedProfile)) {
+            throw '[blocked] Unexpected workbench preset, speed profile or movement settings.'
+        }
+        $script:Run.speedProfile = $selected
     }
     if ($MeasureFeel) {
         if (-not $vanilla) {

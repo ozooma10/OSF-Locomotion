@@ -1,5 +1,21 @@
 # OSF Locomotion test results
 
+## RC3 preview
+
+December 17, 2026 · Offline checks only · Runtime source `0b8d065` including Character Bus v1.5
+
+The local `OSF-Locomotion-1.0.0-rc.3-preview.zip` contains the release DLL, INI, Settings schema and animation pack. All four files matched the release stage and build inputs byte for byte. The DLL reports version 1.0.0.0. The packed workbench includes the new wall telemetry columns. The release DLL contains neither those columns nor the profiling marker.
+
+| File | SHA-256 |
+| --- | --- |
+| Preview ZIP | `5079E596E06265767D62D4A9A49E63B1BEF28C1C75AF94A2A61F6248EAA72B4E` |
+| Release DLL | `6CEEB9D5AD244F336CBC5ADC3EC54C617C4EB9F1CAF1A6F84EB7343EF7BA4556` |
+| Locomotion.ozzpack | `1F76E585B7237C50707C1D7FDE0410B666B3B3A5A53911C29CA703A20E57F0A0` |
+
+All 16 native targets and 70 Python tests passed. The offline movement and stress matrices returned all 24 and 36 cases respectively. At 30, 60, 120 and 144 Hz a simulated wall impact with input held selected a stop or idle from the holstered database. The separate obstacle tests covered projection along a wall, pinning in a corner, stepping upward, low barriers, wrist clearance and moving away. The validator accepted a local Matched startup log. The other profile comparisons used synthetic data.
+
+**Live validation pending.** Check the exact release stage alone and with OSF Animation. Run the [packed workbench](WORKBENCH.md#live-tests) wall and stress routes, then compare the three speed profiles on the travel course. Check frame time, helmet and wrist clearance, foot contact, camera behavior and traversal handoff in the [manual cases](COMPATIBILITY.md#manual-test-cases). The probe and controller tests use simulated hits. They cannot establish what the game ray will hit or how the final pose will look.
+
 ## Responsive sprint steering
 
 December 15, 2026 · Offline replay and private release build
