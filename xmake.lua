@@ -1,4 +1,8 @@
 includes("lib/commonlibsf")
+local has_hotpatch = os.isfile("../OSF HotPatch/xmake/hotpatch.lua")
+if has_hotpatch then
+    includes("../OSF HotPatch/xmake/hotpatch.lua")
+end
 
 rule("commonlib.plugin")
     after_build(function (target)
@@ -58,6 +62,9 @@ end
 --   [PoseDiag]/[Outfit]/transition logs, and .pdb symbols auto-deployed to MO2\mods\OSF Locomotion.
 target("OSF Locomotion")
     set_default(true)
+    if has_hotpatch then
+        add_rules("osf.hotpatch")
+    end
     add_rules("commonlibsf.plugin", kPluginMeta)
     add_common_plugin_config()
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")

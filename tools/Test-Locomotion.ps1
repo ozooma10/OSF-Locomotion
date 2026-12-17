@@ -42,6 +42,10 @@ param(
     [switch]$Wall,
     [switch]$SkipBuild,
     [switch]$KeepGame,
+    [switch]$AttachDevSession,
+    [string]$DevQueueRoot = '',
+    [string]$DevLeaseId = '',
+    [string]$DevRunDir = '',
     [string]$HarnessRoot = (Join-Path $PSScriptRoot '..\..\OSF Test Harness')
 )
 
@@ -65,6 +69,14 @@ if ($MultiActor -and (-not $Packed -or -not $WithAnimation -or $Workbench)) {
 }
 if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
+}
+if ($AttachDevSession) {
+    if ($Packed -or $MeasureFeel) {
+        throw '[blocked] -Packed and -MeasureFeel require isolated sessions.'
+    }
+    if (-not $Workbench -and -not $Stress -and -not $SprintCurves -and -not $Wall) {
+        $Workbench = $true
+    }
 }
 $vanilla = $MeasureFeel -eq 'Vanilla'
 if ($ReviewRoute -and ($MeasureFeel -notin 'Responsive','Vanilla' -or $TravelSpeeds -or $SpeedProfile)) {
@@ -122,6 +134,49 @@ if ($Workbench) {
     $workbenchSource = Join-Path $ProjectRoot "build\$folder\bin\OSF Locomotion.dll"
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
+}
+
+function Drop-Marker {
+    Send-Key 119 60  # VK_F8
+    Start-Sleep -Milliseconds 150
+}
+
+if ($AttachDevSession) {
+    if ([string]::IsNullOrWhiteSpace($DevQueueRoot) -or [string]::IsNullOrWhiteSpace($DevLeaseId)) {
+        throw '[blocked] -AttachDevSession requires -DevQueueRoot and -DevLeaseId.'
+    }
+    . (Join-Path $HarnessRoot 'scripts\DevSession.ps1')
+    $script:ArtifactRoot = if ($DevRunDir) { Split-Path $DevRunDir -Parent } else { Join-Path $ProjectRoot 'artifacts\game-tests' }
+    [IO.Directory]::CreateDirectory($script:ArtifactRoot) | Out-Null
+    $null = Start-RunArtifacts 'Locomotion-DevSession'
+    $script:Run.sessionKind = 'shared-dev'
+    $outcome = 'blocked'
+    $message = 'Aborted before completion.'
+    $exitCode = 2
+    $attached = $false
+    try {
+        $devSession = Connect-DevSession -QueueRoot $DevQueueRoot -LeaseId $DevLeaseId -Interactive
+        $attached = $true
+        $locoMod = Assert-DevLoadedModule -DevSession $devSession -DllName 'OSF Locomotion.dll'
+        $script:WorkbenchDll = [string]$locoMod.path
+        Invoke-LocomotionWorkbench -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
+        $outcome = 'passed'
+        $exitCode = 0
+        $message = 'Shared-dev Locomotion workbench assertions passed.'
+    } catch {
+        $message = $_.Exception.Message
+        if ($message.StartsWith('[failed]')) { $outcome = 'failed'; $exitCode = 1 }
+        if ($attached) {
+            try { $null = Save-Capture 'failure' } catch { Write-Warning $_ }
+        }
+    } finally {
+        if ($attached) { Disconnect-DevSession }
+        Finish-RunArtifacts $outcome $message
+    }
+    if ($DevRunDir) {
+        Copy-Item -LiteralPath (Join-Path $script:Run.path 'result.json') -Destination (Join-Path $DevRunDir 'scenario-result.json') -Force
+    }
+    exit $exitCode
 }
 
 if ($MeasureFeel -or $Wall) {
@@ -204,11 +259,6 @@ function Send-MouseOrbit([int]$StepDx, [int]$Steps, [int]$IntervalMs = 35) {
         $null = Invoke-Input 'move' @('--dx', [string]$StepDx, '--dy', '0')
         Start-Sleep -Milliseconds $IntervalMs
     }
-}
-
-function Drop-Marker {
-    Send-Key 119 60  # VK_F8
-    Start-Sleep -Milliseconds 150
 }
 
 function Start-BurstCapture([string]$Name, [int]$Frames = 6, [int]$IntervalMs = 110) {
