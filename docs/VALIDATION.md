@@ -51,9 +51,28 @@ In 50 ms windows with the ankle at most 12.5 cm high, the largest horizontal dis
 
 The shipping DLL was measured separately with the [independent recorder](WORKBENCH.md#release-review-captures). The first timed set (`211445-267`) was rejected because a requested 48 ms key gap lasted 61.3 ms. The driver now uses the high-resolution clock for the last 16 ms. The repeat (`212356-210`, 9,070 actor samples) met the original 10 ms tolerance for all 12 A ↔ D turns. Travel reversed after 265–375 ms jogging and 350–475 ms sprinting. Facing changed 179.62–180° by 1.2 s. Peak adjacent heading change was 3.44°. The eight 30-image bursts at 0 and 24 ms showed continuous body turns without an obvious snap. Clip names are available only on the private workbench.
 
-**Foot placement needs review.** In `212356-210` the largest 50 ms low-toe movement was 39.69 cm, 0.12 s after switching from A to D with Shift and a 48 ms gap. The left ankle travelled 73.28 cm at 9.5 cm height in the 50–170 ms window, then held horizontally in the 220–320 ms window. A D to A jog showed 33.94 cm of low-toe travel in 50 ms. This is a fast floor-level sweep before planting. The screenshots do not rule out a visible skid. There was no sustained locked-foot drift of that magnitude in the instrumented turns.
+**Initial foot placement evidence.** In `212356-210` the largest 50 ms low-toe movement was 39.69 cm, 0.12 s after switching from A to D with Shift and a 48 ms gap. The left ankle travelled 73.28 cm at 9.5 cm height in the 50–170 ms window, then held horizontally in the 220–320 ms window. A D to A jog showed 33.94 cm of low-toe travel in 50 ms. This is a fast floor-level sweep before planting. The screenshots do not rule out a visible skid. There was no sustained locked-foot drift of that magnitude in the instrumented turns.
 
 A second timed set (`213430-464`, 10,909 samples) captured 30 images for each of the 12 turns, including the 48 ms gaps. All 12 reversed with a peak heading step of 3.43°. The images showed a low pivot without an obvious body snap. The 48 ms sprint trials reproduced the sweep in both directions. Left toe travel in 50 ms reached 42.01 cm from A to D and 42.18 cm from D to A. The left ankle then held position horizontally in the 220–320 ms window in both trials. The release measurements cannot establish which clip ran or when the sole was carrying weight.
+
+#### Sprint reversal follow-up
+
+**A brief scrape is visible in both directions before the boot settles.** The side view shows it at game speed. The floor-tracked replay makes it clear at 1/16 speed. In trials 5 and 6 of `214656-373`, the heel moved roughly 202 and 183 source pixels relative to nearby floor texture over 150 ms. The boot appeared to dig into the surface as the player turned. No abrupt body snap or loss of control was apparent.
+
+Two standalone runs on the unchanged shipping DLL used Responsive, Matched and the flat gym floor. Runs `214656-373` and `215030-331` recorded 32 turns, 2,641 frames and 15,499 external probe samples. Each row includes both A to D and D to A. The screen flagged a toe joint below the gym floor reference with its ankle under 12.5 cm for at least 50 consecutive ms in the first 350 ms after the opposite key press.
+
+| Sprint before switch | Requested gap | Flagged | Foot | Peak toe travel in 50 ms |
+| --- | --- | ---: | --- | ---: |
+| 920 ms | 0 ms | 0/4 | — | — |
+| 920 ms | 24 ms | 2/2 | Left | 38.8–42.4 cm |
+| 920 ms | 48 ms | 6/6 | Left | 37.0–42.7 cm |
+| 1,280 ms | 0 ms | 2/2 | Right | 39.8–41.9 cm |
+| 1,280 ms | 48 ms | 2/2 | Right | 46.2–48.6 cm |
+| 800, 1,040, 1,160 and 1,400 ms | 0 and 48 ms | 0/16 | — | — |
+
+The 12 flagged sweeps lasted 108–142 ms. Across all samples from 220 to 320 ms, the same ankle moved at most 1.3 cm horizontally in each of these turns. Joint travel alone cannot establish sole contact, load or lock weight. These deliberately selected timings do not estimate gameplay frequency. The change of foot and reproduction at zero requested gap implicate stride timing. The release measurements cannot isolate the responsible clip or blend.
+
+Private evidence in `artifacts/rc3-pivot-20261217/` includes `RC3-sprint-reversals.mp4` (floor view at 9.2 s), `reversals.csv`, raw capture hashes and `final-audit.json`. Two earlier launches were excluded for capture size and harness startup failures. All four temporary profiles were removed, the disposable saves were archived and all 13 handoff hashes still matched.
 
 ### Recovery and terrain
 
@@ -86,9 +105,9 @@ All 22 watcher receipts matched the run reports. The 14 shipping, six instrument
 
 ### Decision and limits
 
-**GO for the tested RC3 player ZIP.** No P0 or P1 failure reproduced. No runtime, default or motion asset was changed. The workbench changes affect test input, isolation checks and evidence collection only.
+**NO-GO for v1.0 pending a focused sprint reversal fix and retest.** The replay changes the initial GO on visual quality. No P0 or P1 failure reproduced. No runtime, default or motion asset was changed. The workbench changes affect test input, isolation checks and evidence collection only.
 
-- **P2 visual risk.** Fast foot sweeps near floor height during lateral pivots merit a follow-up with a fixed camera, sole contact and lock weight on the same timeline. A sustained planted slide or sudden body reorientation was not demonstrated.
+- **P2 visible boot scrape.** Check foot clearance and blending before the pivot plants. Recheck both lead feet, both directions and immediate reversals against RC3, preserving the settled plant and response time. Repeat the nine-preset comparison across all three speed profiles if the candidate changes.
 - **P3 wording.** The kit still suggests Weighted takes longer to stop. The original jog measurements put it ahead of Responsive when braking. Source text is corrected in `f098bb5`. Any repack has a different identity and needs fresh qualification.
 
 Physical controller testing was unavailable (all four XInput slots disconnected). The stress stick ramp exercises the plugin boundary only. Remapping, forced-walk variants, slide cancellation, cover, slow time, doorway and interior corner holds, hover and midair menus, seats, cockpit, dialogue, workbench, switching characters, shoulder swaps, consumable props, other outfits and third-party movement combinations outside the named runs remain untested here. Repeat the crowd comparison with presentation timing and more paired runs. Keep those checks and a controller pass on the post-release test list.
