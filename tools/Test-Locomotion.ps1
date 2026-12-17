@@ -429,11 +429,21 @@ try {
     if ($WithAnimation) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
     $standalone = $Packed -and -not $WithAnimation
+    if ($standalone) {
+        # MO2 folder names vary by archive version. Keep the enabled runtime provider.
+        $libraries = @(foreach ($line in $sourceLines) {
+            if (-not $line.StartsWith('+')) { continue }
+            $name = $line.Substring(1)
+            $library = Join-Path $script:ModRoot "$name\SFSE\Plugins\versionlib-1-16-244-0.bin"
+            if (Test-Path -LiteralPath $library -PathType Leaf) { $name }
+        })
+        if ($libraries.Count -ne 1) { throw "[blocked] Expected one enabled Address Library for 1.16.244, found $($libraries.Count)." }
+        $enabledMods += $libraries[0]
+    }
     $filtered = foreach ($line in $sourceLines) {
         $trimmed = $line.TrimStart('+', '-')
         if ($trimmed -in $enabledMods) { continue }
-        if ($line.StartsWith('+') -and ($trimmed -in $disableNames -or
-            ($standalone -and $trimmed -ne 'Address Library for SFSE Plugins'))) {
+        if ($line.StartsWith('+') -and ($standalone -or $trimmed -in $disableNames)) {
             '-' + $trimmed
         } else {
             $line
