@@ -1842,6 +1842,37 @@ namespace
 			}
 		}
 
+		// Surface drag (e.g. deep snow) reduces output speeds without breaking Starfield's
+		// native walk-toggle classification (vanillaOutSpeed reflects SpeedMult, not surface drag).
+		{
+			GaitSpeedResolver snowGait;
+			const auto snowWalk = snowGait.Resolve({
+				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
+				.vanillaOutSpeed = 1.70f, .speedScale = 1.0f, .surfaceSpeedScale = 0.60f,
+			});
+			Check(snowWalk.walkMode && !snowWalk.sprinting &&
+			      Near(snowWalk.effectiveSpeedScale, 0.60f, 1e-4f) &&
+			      Near(snowWalk.targetSpeedMps, kWalkSpeedMps * 0.60f, 1e-3f),
+				"Surface drag preserves CapsLock walk mode even when vanilla walk speed exceeds dragged walk ceiling");
+
+			const auto snowJog = snowGait.Resolve({
+				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
+				.vanillaOutSpeed = 5.00f, .speedScale = 1.0f, .surfaceSpeedScale = 0.60f,
+			});
+			Check(!snowJog.walkMode && !snowJog.sprinting &&
+			      Near(snowJog.targetSpeedMps, kJogSpeedMps * 0.60f, 1e-3f),
+				"Surface drag scales jog speed proportionally");
+
+			const auto ampSnow = snowGait.Resolve({
+				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = true,
+				.vanillaOutSpeed = 7.75f * 1.35f, .speedScale = 1.35f, .surfaceSpeedScale = 0.60f,
+			});
+			Check(ampSnow.sprinting && !ampSnow.walkMode &&
+			      Near(ampSnow.effectiveSpeedScale, 1.35f * 0.60f, 1e-4f) &&
+			      Near(ampSnow.targetSpeedMps, kSprintSpeedMps * 1.35f * 0.60f, 1e-3f),
+				"Surface drag composes cleanly with SpeedMult buffs");
+		}
+
 		const auto cfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive).mover;
 		for (float dt : { 1.0f / 30, 1.0f / 60, 1.0f / 144 }) {
 			SmoothMover mover;

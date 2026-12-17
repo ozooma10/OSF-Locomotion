@@ -43,8 +43,11 @@ namespace
 
 	static_assert(OSF_LOCOMOTION_API_VERSION_1_1 == 0x10001u);
 	static_assert(OSF_LOCOMOTION_API_VERSION_1_2 == 0x10002u);
+	static_assert(OSF_LOCOMOTION_API_VERSION_1_3 == 0x10003u);
 	static_assert(offsetof(OSFLocomotionAPIv1, RegisterActionOwner) ==
 		offsetof(OSFLocomotionAPIv1, SweepWorldSpheres) + sizeof(OSFLocomotionAPIv1::SweepWorldSpheres));
+	static_assert(offsetof(OSFLocomotionAPIv1, SubmitSurfaceModifier) ==
+		offsetof(OSFLocomotionAPIv1, GetActionPriority) + sizeof(OSFLocomotionAPIv1::GetActionPriority));
 
 	void TestExclusiveActions()
 	{
@@ -1093,6 +1096,61 @@ namespace
 			EXPECT(recoveredSyncSwim);
 		}
 	}
+
+	void TestSurfaceModifiers()
+	{
+		API::CharacterBusCore bus;
+		const auto t0 = MsToNs(10'000);
+		EXPECT(!bus.QuerySurfaceModifier(t0).active);
+
+		// Reject invalid inputs (null, undersized struct, unknown flag bits).
+		EXPECT(bus.SubmitSurfaceModifier("snow", nullptr, t0) == OSF_LOCOMOTION_INVALID_HANDLE);
+		OSFSurfaceModifierV1 bad{ sizeof(OSFSurfaceModifierV1) - 1u, kOSFSurface_DeepSnow, 300u, 0.6f, 0.75f, 0.38f };
+		EXPECT(bus.SubmitSurfaceModifier("snow", &bad, t0) == OSF_LOCOMOTION_INVALID_HANDLE);
+		OSFSurfaceModifierV1 badFlag{ sizeof(OSFSurfaceModifierV1), 1u << 12, 300u, 0.6f, 0.75f, 0.38f };
+		EXPECT(bus.SubmitSurfaceModifier("snow", &badFlag, t0) == OSF_LOCOMOTION_INVALID_HANDLE);
+
+		// Submit shallow snow (drag only, no DeepSnow flag) + deep snow (clamped).
+		OSFSurfaceModifierV1 shallow{ sizeof(OSFSurfaceModifierV1), kOSFSurface_None, 200u, 0.85f, 0.90f, 0.15f };
+		const auto h1 = bus.SubmitSurfaceModifier("DynamicSnow.Shallow", &shallow, t0);
+		EXPECT(h1 != OSF_LOCOMOTION_INVALID_HANDLE);
+		auto snap = bus.QuerySurfaceModifier(t0 + MsToNs(50));
+		EXPECT(snap.active && snap.flags == kOSFSurface_None);
+		EXPECT(std::abs(snap.speedMultiplier - 0.85f) < 1e-5f);
+		EXPECT(std::abs(snap.accelMultiplier - 0.90f) < 1e-5f);
+		EXPECT(std::abs(snap.snowDepthM - 0.15f) < 1e-5f);
+
+		OSFSurfaceModifierV1 deep{ sizeof(OSFSurfaceModifierV1), kOSFSurface_DeepSnow, 400u, 0.10f, 0.70f, 1.50f };
+		const auto h2 = bus.SubmitSurfaceModifier("DynamicSnow.Deep", &deep, t0 + MsToNs(50));
+		EXPECT(h2 != OSF_LOCOMOTION_INVALID_HANDLE);
+		snap = bus.QuerySurfaceModifier(t0 + MsToNs(100));
+		EXPECT(snap.active && snap.flags == kOSFSurface_DeepSnow);
+		// Multi-owner aggregation: min speed/accel (clamped >= 0.35), max snowDepthM (clamped <= 1.0).
+		EXPECT(std::abs(snap.speedMultiplier - 0.35f) < 1e-5f);
+		EXPECT(std::abs(snap.accelMultiplier - 0.70f) < 1e-5f);
+		EXPECT(std::abs(snap.snowDepthM - 1.0f) < 1e-5f);
+
+		// h1 expires at t0 + 200ms while h2 stays live until t0 + 450ms; update h2 to 0.60x.
+		OSFSurfaceModifierV1 wade{ sizeof(OSFSurfaceModifierV1), kOSFSurface_DeepSnow, 300u, 0.60f, 0.72f, 0.40f };
+		EXPECT(!bus.UpdateSurfaceModifier(h1, &wade, t0 + MsToNs(250)));
+		EXPECT(bus.UpdateSurfaceModifier(h2, &wade, t0 + MsToNs(250)));
+		snap = bus.QuerySurfaceModifier(t0 + MsToNs(300));
+		EXPECT(snap.active && snap.flags == kOSFSurface_DeepSnow);
+		EXPECT(std::abs(snap.speedMultiplier - 0.60f) < 1e-5f);
+		EXPECT(std::abs(snap.accelMultiplier - 0.72f) < 1e-5f);
+		EXPECT(std::abs(snap.snowDepthM - 0.40f) < 1e-5f);
+
+		// TTL expiry clears cleanly.
+		snap = bus.QuerySurfaceModifier(t0 + MsToNs(600));
+		EXPECT(!snap.active && snap.flags == 0u && snap.speedMultiplier == 1.0f);
+
+		// World reset clears active surface modifiers immediately.
+		const auto h3 = bus.SubmitSurfaceModifier("DynamicSnow", &wade, t0 + MsToNs(700));
+		EXPECT(h3 != OSF_LOCOMOTION_INVALID_HANDLE && bus.QuerySurfaceModifier(t0 + MsToNs(750)).active);
+		bus.OnWorldReset();
+		EXPECT(!bus.QuerySurfaceModifier(t0 + MsToNs(760)).active);
+		EXPECT(!bus.ReleaseSurfaceModifier(h3));
+	}
 }
 
 int main()
@@ -1112,6 +1170,7 @@ int main()
 	TestAirborneAerialCompatYields();
 	TestV11MantleTakeoverAndBlackboardCompat();
 	TestDuplicateComposeAndLosingDriveAndGraphVarRetries();
+	TestSurfaceModifiers();
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CharacterBusTest FAILED (%d failure(s))\n", g_failures);

@@ -352,6 +352,7 @@ namespace OSF::Locomotion::Movement
 			bool  holstered = true;
 			float vanillaOutSpeed = 0.0f;
 			float speedScale = 1.0f;         // live Starfield SpeedMult ratio (1.0 when disabled)
+			float surfaceSpeedScale = 1.0f;  // environmental drag multiplier (e.g. deep snow, [0.30..1.0], not reflected in vanillaOutSpeed)
 			float walkSpeedMps = kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
@@ -383,9 +384,15 @@ namespace OSF::Locomotion::Movement
 		{
 			Output out{};
 			const float mag = std::clamp(a_in.inputMag, 0.0f, 1.0f);
-			const float scale = (std::isfinite(a_in.speedScale) && a_in.speedScale > 0.01f)
+			const float nativeScale = (std::isfinite(a_in.speedScale) && a_in.speedScale > 0.01f)
 				? std::clamp(a_in.speedScale, 0.30f, 2.25f)
 				: (a_in.speedScale <= 0.01f ? 0.0f : 1.0f);
+			const float surfScale = (std::isfinite(a_in.surfaceSpeedScale) && a_in.surfaceSpeedScale > 0.01f)
+				? std::clamp(a_in.surfaceSpeedScale, 0.30f, 1.0f)
+				: 1.0f;
+			const float scale = (nativeScale > 0.01f)
+				? std::clamp(nativeScale * surfScale, 0.30f, 2.25f)
+				: 0.0f;
 			out.effectiveSpeedScale = scale;
 
 			if (!HasActiveMoveInput(mag)) {
@@ -401,8 +408,9 @@ namespace OSF::Locomotion::Movement
 				return out;
 			}
 
+			// Starfield's vanillaOutSpeed reflects native SpeedMult, not external surface drag.
 			const float walkCeiling = (a_in.sneaking ? 1.55f : (a_in.holstered ? 2.75f : 2.45f)) *
-			                          std::max(0.35f, scale);
+			                          std::max(0.35f, nativeScale);
 
 			// Classify the engine's speed before applying a held or toggled sprint.
 			// Normalize stick travel once so a partial jog is not mistaken for a walk cap.

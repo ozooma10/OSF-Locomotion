@@ -17,10 +17,11 @@ extern "C" {
 
 // Semantic version encoded as (major << 16) | minor.
 #define OSF_LOCOMOTION_API_MAJOR       1u
-#define OSF_LOCOMOTION_API_MINOR       2u
+#define OSF_LOCOMOTION_API_MINOR       3u
 #define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | 0u)
 #define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | 1u)
 #define OSF_LOCOMOTION_API_VERSION_1_2 ((OSF_LOCOMOTION_API_MAJOR << 16) | 2u)
+#define OSF_LOCOMOTION_API_VERSION_1_3 ((OSF_LOCOMOTION_API_MAJOR << 16) | 3u)
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
@@ -28,6 +29,7 @@ typedef uint64_t OSFMovementDriveHandle;
 typedef uint64_t OSFGraphEventHandle;
 typedef uint64_t OSFActionOwnerHandle;
 typedef uint64_t OSFActionHandle;
+typedef uint64_t OSFSurfaceHandle;
 
 #define OSF_LOCOMOTION_INVALID_HANDLE  0ull
 
@@ -440,12 +442,34 @@ typedef struct OSFActionRequestV1
 } OSFActionRequestV1;
 
 // ----------------------------------------------------------------------------
-// Exported C Function Table (v1.2)
+// Environmental Surface Modifiers (v1.3)
+// ----------------------------------------------------------------------------
+// Heartbeat-guarded environmental drag and pack-context flags (e.g., deep snow).
+// Auto-expires on TTL timeout or world reset so a detached producer never leaves
+// the player slowed or locked in an alternate animation bank.
+enum OSFSurfaceFlags : uint32_t
+{
+	kOSFSurface_None     = 0u,
+	kOSFSurface_DeepSnow = 1u << 0, // Activates conditional deepSnow animation packs
+};
+
+typedef struct OSFSurfaceModifierV1
+{
+	uint32_t structSize;        // sizeof(OSFSurfaceModifierV1)
+	uint32_t flags;             // OSFSurfaceFlags bitmask
+	uint32_t ttlMs;             // Heartbeat in ms (50 to 2000, 0 selects 300)
+	float    speedMultiplier;   // Horizontal movement speed scale [0.35, 1.0] (<= 0 or >= 1 selects 1.0)
+	float    accelMultiplier;   // Acceleration & turn-rate scale [0.35, 1.0] (<= 0 or >= 1 selects 1.0)
+	float    snowDepthM;        // Physical snow depth in metres [0.0, 1.0]
+} OSFSurfaceModifierV1;
+
+// ----------------------------------------------------------------------------
+// Exported C Function Table (v1.3)
 // ----------------------------------------------------------------------------
 typedef struct OSFLocomotionAPIv1
 {
 	uint32_t structSize;   // sizeof(OSFLocomotionAPIv1)
-	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_2
+	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_3
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
@@ -622,6 +646,20 @@ typedef struct OSFLocomotionAPIv1
 	uint8_t(__cdecl* ReleaseAction)(OSFActionHandle a_action, uint8_t a_completed);
 	// Zero handle queries the current priority. A stale token or no action returns 0.
 	uint32_t(__cdecl* GetActionPriority)(OSFActionHandle a_action);
+
+	// --- 10. Environmental surface modifiers (v1.3; guard with apiVersion/structSize) ---
+	// Submits a TTL-guarded environmental drag and pack-context modifier (e.g. deep snow).
+	// Returns non-zero handle on success, or OSF_LOCOMOTION_INVALID_HANDLE on failure.
+	OSFSurfaceHandle(__cdecl* SubmitSurfaceModifier)(
+		const char*                 a_ownerTag,
+		const OSFSurfaceModifierV1* a_modifier);
+	// Refreshes flags, speed/accel drag, snow depth and TTL on an active handle.
+	// Returns 1 if active and updated, 0 if expired/unknown.
+	uint8_t(__cdecl* UpdateSurfaceModifier)(
+		OSFSurfaceHandle            a_handle,
+		const OSFSurfaceModifierV1* a_modifier);
+	// Releases an active surface modifier immediately. Safe with invalid/expired handles.
+	void(__cdecl* ReleaseSurfaceModifier)(OSFSurfaceHandle a_handle);
 } OSFLocomotionAPIv1;
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);

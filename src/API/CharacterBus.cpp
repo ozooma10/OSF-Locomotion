@@ -445,9 +445,48 @@ namespace OSF::Locomotion::API
 			return CharacterBus::GetSingleton().Core().GetActionPriority(action, CharacterBus::NowSteadyNs());
 		}
 
+		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifier(
+			const char*                 a_ownerTag,
+			const OSFSurfaceModifierV1* a_modifier) noexcept
+		{
+			try {
+				const auto handle = CharacterBus::GetSingleton().Core().SubmitSurfaceModifier(
+					a_ownerTag, a_modifier, CharacterBus::NowSteadyNs());
+				if (handle != OSF_LOCOMOTION_INVALID_HANDLE && a_modifier) {
+					REX::DEBUG("[Bus] SurfaceModifier #{} submitted by '{}' (flags={:#x}, speed={:.2f}, accel={:.2f}, depth={:.2f}m)",
+						handle, (a_ownerTag && a_ownerTag[0]) ? a_ownerTag : "anonymous",
+						a_modifier->flags, a_modifier->speedMultiplier, a_modifier->accelMultiplier, a_modifier->snowDepthM);
+				}
+				return handle;
+			} catch (...) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+		}
+
+		uint8_t __cdecl ApiUpdateSurfaceModifier(
+			OSFSurfaceHandle            a_handle,
+			const OSFSurfaceModifierV1* a_modifier) noexcept
+		{
+			try {
+				return CharacterBus::GetSingleton().Core().UpdateSurfaceModifier(
+					a_handle, a_modifier, CharacterBus::NowSteadyNs()) ? 1u : 0u;
+			} catch (...) {
+				return 0u;
+			}
+		}
+
+		void __cdecl ApiReleaseSurfaceModifier(OSFSurfaceHandle a_handle) noexcept
+		{
+			try {
+				if (CharacterBus::GetSingleton().Core().ReleaseSurfaceModifier(a_handle)) {
+					REX::DEBUG("[Bus] SurfaceModifier #{} released", a_handle);
+				}
+			} catch (...) {}
+		}
+
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
-			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_2,
+			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_3,
 			.GetPlayerBlackboard = &ApiGetPlayerBlackboard,
 			.AcquireLease = &ApiAcquireLease,
 			.RefreshLease = &ApiRefreshLease,
@@ -476,6 +515,9 @@ namespace OSF::Locomotion::API
 			.UpdateAction = &ApiUpdateAction,
 			.ReleaseAction = &ApiReleaseAction,
 			.GetActionPriority = &ApiGetActionPriority,
+			.SubmitSurfaceModifier = &ApiSubmitSurfaceModifier,
+			.UpdateSurfaceModifier = &ApiUpdateSurfaceModifier,
+			.ReleaseSurfaceModifier = &ApiReleaseSurfaceModifier,
 		};
 	}
 
@@ -511,6 +553,11 @@ namespace OSF::Locomotion::API
 	ActiveMovementDriveSnapshot CharacterBus::QueryActiveMovementDrive() noexcept
 	{
 		return _core.QueryActiveMovementDrive(NowSteadyNs());
+	}
+
+	SurfaceModifierSnapshot CharacterBus::QuerySurfaceModifier() noexcept
+	{
+		return _core.QuerySurfaceModifier(NowSteadyNs());
 	}
 
 	ExitVelocitySnapshot CharacterBus::ConsumePendingExitVelocity() noexcept
