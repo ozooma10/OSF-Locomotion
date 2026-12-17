@@ -416,6 +416,7 @@ namespace OSF::Locomotion::Movement
 		bool                        g_wasSmoothDriving = false;
 		float                       g_surfaceSpeedMult = 1.0f;
 		float                       g_surfaceAccelMult = 1.0f;
+		std::atomic<float>          g_liveSurfaceSpeedMult{ 1.0f };
 
 		std::uint64_t NowSteadyNs() noexcept
 		{
@@ -802,8 +803,6 @@ namespace OSF::Locomotion::Movement
 			}
 			g_was360ActiveIn3P = false;
 			g_wasSmoothDriving = false;
-			g_surfaceSpeedMult = 1.0f;
-			g_surfaceAccelMult = 1.0f;
 			g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		}
 
@@ -1506,6 +1505,7 @@ namespace OSF::Locomotion::Movement
 					!g_osfMovementLocked.load(std::memory_order_relaxed) &&
 					!g_groundMovementLocked.load(std::memory_order_relaxed) &&
 					!g_sneaking.load(std::memory_order_relaxed) && !g_powerTargetAimActive.load(std::memory_order_relaxed);
+				bool appliedSmoothThisCall = false;
 				if (!handledExternalDrive && (!t_appliedDeltaThisMove || checkStop)) {
 					const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 					const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
@@ -1537,11 +1537,35 @@ namespace OSF::Locomotion::Movement
 								}
 								if (!t_appliedDeltaThisMove) {
 									t_smoothGroundMove = holsteredActive;
+									appliedSmoothThisCall = true;
 									const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
 									const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
 									const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
 									SmoothMover::WorldDeltaToActorLocal(
 										cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+								}
+							}
+						}
+					}
+				}
+				// Apply environmental surface drag (e.g. deep snow) in first person and any
+				// non-SmoothMover fallback path so 1P wading matches 3P resistance cleanly.
+				if (!handledExternalDrive && !t_appliedDeltaThisMove && !appliedSmoothThisCall &&
+				    !g_osfMovementLocked.load(std::memory_order_relaxed) && !IsExternalMovementYielded()) {
+					const float surfSpd = g_liveSurfaceSpeedMult.load(std::memory_order_relaxed);
+					if (surfSpd < 0.999f) {
+						const auto* player = RE::PlayerCharacter::GetSingleton();
+						if (player && a_actor == static_cast<const void*>(player)) {
+							const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+							if (!input.jumpHeld) {
+								const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
+									? a_dt
+									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+								const float stepXY = std::hypot(a_dPos[0], a_dPos[1]);
+								if (stepXY > 1e-6f && dt > 1e-4f) {
+									const float mult = ComputeSurfaceGaitSpeedScale(surfSpd, stepXY / dt);
+									a_dPos[0] *= mult;
+									a_dPos[1] *= mult;
 								}
 							}
 						}
@@ -1963,6 +1987,22 @@ namespace OSF::Locomotion::Movement
 
 			auto& bus = API::CharacterBus::GetSingleton();
 			const auto extDrive = bus.QueryActiveMovementDrive();
+			const auto surfaceMod = bus.QuerySurfaceModifier();
+			const float targetSurfaceSpeed = surfaceMod.active ? surfaceMod.speedMultiplier : 1.0f;
+			const float targetSurfaceAccel = surfaceMod.active ? surfaceMod.accelMultiplier : 1.0f;
+			float smoothedSurfaceSpeed = 1.0f;
+			float smoothedSurfaceAccel = 1.0f;
+			{
+				std::scoped_lock l{ g_stateLock };
+				const float surfAlpha = (a_dt > 1e-4f) ? Math::ExpAlpha(a_dt, 0.22f) : 1.0f;
+				g_surfaceSpeedMult += (targetSurfaceSpeed - g_surfaceSpeedMult) * surfAlpha;
+				g_surfaceAccelMult += (targetSurfaceAccel - g_surfaceAccelMult) * surfAlpha;
+				if (std::abs(g_surfaceSpeedMult - 1.0f) < 1e-3f && targetSurfaceSpeed >= 0.999f) g_surfaceSpeedMult = 1.0f;
+				if (std::abs(g_surfaceAccelMult - 1.0f) < 1e-3f && targetSurfaceAccel >= 0.999f) g_surfaceAccelMult = 1.0f;
+				smoothedSurfaceSpeed = g_surfaceSpeedMult;
+				smoothedSurfaceAccel = g_surfaceAccelMult;
+			}
+			g_liveSurfaceSpeedMult.store(smoothedSurfaceSpeed, std::memory_order_relaxed);
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 			const bool aimCatchUpActive = !holsteredActive && g_combatAimCatchUpActive.load(std::memory_order_relaxed);
@@ -1970,6 +2010,7 @@ namespace OSF::Locomotion::Movement
 
 			// Always keep authoritative physics dt fresh when an external drive or 3P locomotion is active.
 			if (!extDrive.active && ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
+				g_lastFilterDt.store(a_dt, std::memory_order_relaxed);
 				return;
 			}
 
@@ -2083,11 +2124,8 @@ namespace OSF::Locomotion::Movement
 				rmSnap = g_rmSlot;
 			}
 
-			// Read Starfield's live SpeedMult ActorValue and environmental surface drag outside g_stateLock.
+			// Read Starfield's live SpeedMult ActorValue outside g_stateLock.
 			const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
-			const auto surfaceMod = bus.QuerySurfaceModifier();
-			const float targetSurfaceSpeed = surfaceMod.active ? surfaceMod.speedMultiplier : 1.0f;
-			const float targetSurfaceAccel = surfaceMod.active ? surfaceMod.accelMultiplier : 1.0f;
 			const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
 			const auto key = driving ? input.buttons.ReleaseId() : std::uint16_t{ 0 };
 			const bool continuing = driving && g_smoothValid.load(std::memory_order_relaxed);
@@ -2104,20 +2142,19 @@ namespace OSF::Locomotion::Movement
 			{
 				std::scoped_lock l{ g_stateLock };
 				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-				const float surfAlpha = (a_dt > 1e-4f) ? Math::ExpAlpha(a_dt, 0.16f) : 1.0f;
-				g_surfaceSpeedMult += (targetSurfaceSpeed - g_surfaceSpeedMult) * surfAlpha;
-				g_surfaceAccelMult += (targetSurfaceAccel - g_surfaceAccelMult) * surfAlpha;
-				if (std::abs(g_surfaceSpeedMult - 1.0f) < 1e-3f && targetSurfaceSpeed >= 0.999f) g_surfaceSpeedMult = 1.0f;
-				if (std::abs(g_surfaceAccelMult - 1.0f) < 1e-3f && targetSurfaceAccel >= 0.999f) g_surfaceAccelMult = 1.0f;
 				auto moverCfg = g_cachedFeelProfile.mover;
-				if (g_surfaceAccelMult < 0.999f) {
-					moverCfg.walkAccelMps2 *= g_surfaceAccelMult;
-					moverCfg.maxStartAccelMps2 *= g_surfaceAccelMult;
-					moverCfg.sprintAccelMps2 *= g_surfaceAccelMult;
-					moverCfg.maxExitAccelMps2 *= g_surfaceAccelMult;
-					moverCfg.lateralFrictionRate *= g_surfaceAccelMult;
-					moverCfg.jogTurnRateRadS *= (0.5f + 0.5f * g_surfaceAccelMult);
-					moverCfg.sprintTurnRateRadS *= (0.5f + 0.5f * g_surfaceAccelMult);
+				if (smoothedSurfaceAccel < 0.999f) {
+					const float stopBoost = ComputeSurfaceStopDragScale(smoothedSurfaceAccel);
+					moverCfg.walkAccelMps2 *= smoothedSurfaceAccel;
+					moverCfg.maxStartAccelMps2 *= smoothedSurfaceAccel;
+					moverCfg.sprintAccelMps2 *= smoothedSurfaceAccel;
+					moverCfg.maxExitAccelMps2 *= smoothedSurfaceAccel;
+					moverCfg.lateralFrictionRate *= smoothedSurfaceAccel;
+					moverCfg.sprintLateralFrictionRate *= smoothedSurfaceAccel;
+					moverCfg.jogTurnRateRadS *= (0.40f + 0.60f * smoothedSurfaceAccel);
+					moverCfg.sprintTurnRateRadS *= (0.40f + 0.60f * smoothedSurfaceAccel);
+					moverCfg.stopDragRate *= stopBoost;
+					moverCfg.stopLinearDecelMps2 *= stopBoost;
 				}
 				const bool earlyRelease = g_releaseGuard.Update(key, vanillaOutSpeed,
 					continuing && g_wasSmoothDriving && g_smoothMover.Speed() > 0.0f, confirmedNeutral);
@@ -2132,7 +2169,7 @@ namespace OSF::Locomotion::Movement
 					.holstered = !weaponDrawnNow,
 					.vanillaOutSpeed = vanillaOutSpeed,
 					.speedScale = rawSpeedMultScale,
-					.surfaceSpeedScale = g_surfaceSpeedMult,
+					.surfaceSpeedScale = smoothedSurfaceSpeed,
 					.walkSpeedMps = g_cachedFeelProfile.mover.walkSpeedMps,
 					.crouchSpeedMps = g_cachedFeelProfile.mover.crouchSpeedMps,
 					.crouchWalkSpeedMps = g_cachedFeelProfile.mover.crouchWalkSpeedMps,
@@ -2210,10 +2247,11 @@ namespace OSF::Locomotion::Movement
 						// Combat / Weapon-Drawn 8-way Strafe SmoothMover (velocity-only): honors Starfield's
 						// exact vanillaOutSpeed (ADS, crouch, directional speed, sprint, buffs, movement locks)
 						// scaled by any active environmental drag (e.g. deep snow), keeping native combat aiming crisp.
+						const float strafeSurf = ComputeSurfaceGaitSpeedScale(smoothedSurfaceSpeed, vanillaOutSpeed);
 						smoothOut = g_smoothMover.StepStrafe(
 							input.moveX,
 							input.moveY,
-							gaitOut.movementLocked ? 0.0f : (vanillaOutSpeed * g_surfaceSpeedMult),
+							gaitOut.movementLocked ? 0.0f : (vanillaOutSpeed * strafeSurf),
 							camWorldYaw,
 							a_dt,
 							moverCfg,
@@ -2993,6 +3031,7 @@ namespace OSF::Locomotion::Movement
 		g_liveSpeedScale.store(1.0f, std::memory_order_relaxed);
 		g_surfaceSpeedMult = 1.0f;
 		g_surfaceAccelMult = 1.0f;
+		g_liveSurfaceSpeedMult.store(1.0f, std::memory_order_relaxed);
 		g_groundMovementLocked.store(false, std::memory_order_relaxed);
 		g_desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
 		g_velX.store(0.0f, std::memory_order_relaxed);

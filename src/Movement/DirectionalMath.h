@@ -335,6 +335,40 @@ namespace OSF::Locomotion::Movement
 		return std::clamp(ratio, 0.30f, 2.25f);
 	}
 
+	// RDR2-style non-linear snow plowing drag: higher travel speeds lose a larger fraction
+	// of speed in deep snow (quadratic plowing resistance), while shallow snow stays uniform.
+	//   surfScale >= 0.84 (dry / shallow snow): returns surfScale unchanged.
+	//   surfScale == 0.50 (fresh deep snow):
+	//     - Walk  (<= 1.75 m/s): 0.50x  (~0.85 m/s)
+	//     - Jog   (~3.83 m/s):   0.43x  (~1.65 m/s)
+	//     - Sprint (>= 5.98 m/s): 0.39x (~2.33 m/s)
+	[[nodiscard]] inline float ComputeSurfaceGaitSpeedScale(
+		float a_surfaceSpeedScale,
+		float a_baseSpeedMps) noexcept
+	{
+		const float surf = (std::isfinite(a_surfaceSpeedScale) && a_surfaceSpeedScale > 0.01f)
+			? std::clamp(a_surfaceSpeedScale, 0.30f, 1.0f)
+			: 1.0f;
+		if (surf >= 0.84f || !std::isfinite(a_baseSpeedMps) || a_baseSpeedMps <= 1.75f) {
+			return surf;
+		}
+		const float deepT = std::clamp((0.84f - surf) / (0.84f - 0.50f), 0.0f, 1.0f);
+		const float speedT = std::clamp((a_baseSpeedMps - 1.75f) / (5.98f - 1.75f), 0.0f, 1.0f);
+		const float extraPenalty = deepT * (0.14f * std::min(1.0f, speedT * 2.0f) +
+		                                    0.08f * std::max(0.0f, (speedT - 0.5f) * 2.0f));
+		return std::clamp(surf * (1.0f - extraPenalty), 0.30f, 1.0f);
+	}
+
+	// Viscous deep-snow braking boost: when releasing input in deep snow, the drift catches
+	// the player's legs cleanly instead of letting them coast forward like on slick ground.
+	[[nodiscard]] inline float ComputeSurfaceStopDragScale(float a_surfaceAccelScale) noexcept
+	{
+		const float accel = std::isfinite(a_surfaceAccelScale)
+			? std::clamp(a_surfaceAccelScale, 0.35f, 1.0f)
+			: 1.0f;
+		return 1.0f + 0.65f * (1.0f - accel);
+	}
+
 	// Engine-free keyboard + gamepad analog gait & speed resolver.
 	// Fixes two controller pain points simultaneously:
 	//   1. Eliminates double-scaling (vanillaOutSpeed < 2.75 tripping walkMode AND SmoothMover multiplying by inputMag again).
@@ -418,6 +452,15 @@ namespace OSF::Locomotion::Movement
 			const bool nativeCappedToWalk = nativeFullSpeed < walkCeiling;
 			out.sprinting = a_in.sprinting && !a_in.sneaking && !nativeCappedToWalk;
 
+			const float baseWalk = a_in.sneaking ? a_in.crouchWalkSpeedMps : a_in.walkSpeedMps;
+			const float baseJog = a_in.sneaking ? a_in.crouchSpeedMps : a_in.jogSpeedMps;
+			const float walkSurf = ComputeSurfaceGaitSpeedScale(surfScale, baseWalk);
+			const float jogSurf = ComputeSurfaceGaitSpeedScale(surfScale, baseJog);
+			const float sprintSurf = ComputeSurfaceGaitSpeedScale(surfScale, a_in.sprintSpeedMps);
+			const float walkScale = (nativeScale > 0.01f) ? std::clamp(nativeScale * walkSurf, 0.30f, 2.25f) : 0.0f;
+			const float jogScale = (nativeScale > 0.01f) ? std::clamp(nativeScale * jogSurf, 0.30f, 2.25f) : 0.0f;
+			const float sprintScale = (nativeScale > 0.01f) ? std::clamp(nativeScale * sprintSurf, 0.30f, 2.25f) : 0.0f;
+
 			if (!a_in.usingGamepadStick) {
 				_analogJogLatched = false;
 				out.walkMode = nativeCappedToWalk;
@@ -426,14 +469,17 @@ namespace OSF::Locomotion::Movement
 					: (out.sprinting
 						? a_in.sprintSpeedMps
 						: (out.walkMode ? a_in.walkSpeedMps : a_in.jogSpeedMps));
-				out.targetSpeedMps = baseMax * scale * mag;
+				const float gaitScale = out.sprinting ? sprintScale : (out.walkMode ? walkScale : jogScale);
+				out.effectiveSpeedScale = gaitScale;
+				out.targetSpeedMps = baseMax * gaitScale * mag;
 				return out;
 			}
 
 			if (out.sprinting) {
 				_analogJogLatched = true;
 				out.walkMode = false;
-				out.targetSpeedMps = a_in.sprintSpeedMps * scale * std::clamp(mag, 0.75f, 1.0f);
+				out.effectiveSpeedScale = sprintScale;
+				out.targetSpeedMps = a_in.sprintSpeedMps * sprintScale * std::clamp(mag, 0.75f, 1.0f);
 				return out;
 			}
 
@@ -449,24 +495,25 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 
-			const float baseWalk = a_in.sneaking ? a_in.crouchWalkSpeedMps : a_in.walkSpeedMps;
-			const float baseJog = a_in.sneaking ? a_in.crouchSpeedMps : a_in.jogSpeedMps;
 			out.walkMode = !_analogJogLatched;
+			out.effectiveSpeedScale = out.walkMode ? walkScale : jogScale;
 			if (nativeCappedToWalk) {
 				// Over-encumbered / forced-walk cap: continuous fine crawl-to-walk speed across full stick travel.
 				const float t = std::clamp((mag - 0.08f) / (1.00f - 0.08f), 0.0f, 1.0f);
-				out.targetSpeedMps = baseWalk * scale * (0.35f + 0.65f * t);
+				out.targetSpeedMps = baseWalk * walkScale * (0.35f + 0.65f * t);
 			} else {
 				// Strictly C0-continuous monotonic speed curve across mag in [0.08, 1.00]:
 				//   [0.08, 0.65] -> 0.35*walk .. 1.00*walk (generous, stepless creep-to-NPC-walk range)
 				//   [0.65, 1.00] -> 1.00*walk .. 1.00*jog  (zero velocity jump across 0.58/0.72 gait hysteresis)
 				constexpr float kWalkKnee = 0.65f;
+				const float walkMax = baseWalk * walkScale;
+				const float jogMax = baseJog * jogScale;
 				if (mag <= kWalkKnee) {
 					const float t = std::clamp((mag - 0.08f) / (kWalkKnee - 0.08f), 0.0f, 1.0f);
-					out.targetSpeedMps = baseWalk * scale * (0.35f + 0.65f * t);
+					out.targetSpeedMps = walkMax * (0.35f + 0.65f * t);
 				} else {
 					const float t = std::clamp((mag - kWalkKnee) / (1.00f - kWalkKnee), 0.0f, 1.0f);
-					out.targetSpeedMps = (baseWalk + (baseJog - baseWalk) * t) * scale;
+					out.targetSpeedMps = walkMax + (jogMax - walkMax) * t;
 				}
 			}
 			return out;

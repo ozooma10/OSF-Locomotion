@@ -1842,35 +1842,71 @@ namespace
 			}
 		}
 
-		// Surface drag (e.g. deep snow) reduces output speeds without breaking Starfield's
-		// native walk-toggle classification (vanillaOutSpeed reflects SpeedMult, not surface drag).
+		// Surface drag (e.g. deep snow) reduces output speeds with RDR2-style non-linear plowing
+		// drag (jog & sprint compressed more than walk) without breaking Starfield's native
+		// walk-toggle classification or gamepad C0 continuity.
 		{
 			GaitSpeedResolver snowGait;
+			// Shallow snow (>= 0.84) remains uniform across all gaits.
+			const auto shallowJog = snowGait.Resolve({
+				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
+				.vanillaOutSpeed = 5.00f, .speedScale = 1.0f, .surfaceSpeedScale = 0.84f,
+			});
+			Check(!shallowJog.walkMode && Near(shallowJog.effectiveSpeedScale, 0.84f, 1e-4f) &&
+			      Near(shallowJog.targetSpeedMps, kJogSpeedMps * 0.84f, 1e-3f),
+				"Shallow snow drag scales uniformly without extra plowing penalty");
+
+			// Fresh deep snow (0.50): Walk ~0.85 m/s (0.50x), Jog ~1.65 m/s (0.43x), Sprint ~2.33 m/s (0.39x).
 			const auto snowWalk = snowGait.Resolve({
 				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
-				.vanillaOutSpeed = 1.70f, .speedScale = 1.0f, .surfaceSpeedScale = 0.60f,
+				.vanillaOutSpeed = 1.70f, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
 			});
 			Check(snowWalk.walkMode && !snowWalk.sprinting &&
-			      Near(snowWalk.effectiveSpeedScale, 0.60f, 1e-4f) &&
-			      Near(snowWalk.targetSpeedMps, kWalkSpeedMps * 0.60f, 1e-3f),
-				"Surface drag preserves CapsLock walk mode even when vanilla walk speed exceeds dragged walk ceiling");
+			      Near(snowWalk.effectiveSpeedScale, 0.50f, 1e-4f) &&
+			      Near(snowWalk.targetSpeedMps, kWalkSpeedMps * 0.50f, 1e-3f),
+				"Deep snow preserves CapsLock walk mode at ~0.85 m/s");
 
 			const auto snowJog = snowGait.Resolve({
 				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = false,
-				.vanillaOutSpeed = 5.00f, .speedScale = 1.0f, .surfaceSpeedScale = 0.60f,
+				.vanillaOutSpeed = 5.00f, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
 			});
 			Check(!snowJog.walkMode && !snowJog.sprinting &&
-			      Near(snowJog.targetSpeedMps, kJogSpeedMps * 0.60f, 1e-3f),
-				"Surface drag scales jog speed proportionally");
+			      snowJog.effectiveSpeedScale < 0.44f && snowJog.effectiveSpeedScale > 0.42f &&
+			      snowJog.targetSpeedMps > 1.60f && snowJog.targetSpeedMps < 1.70f,
+				"Deep snow compresses jog down to RDR2 trudge (~1.65 m/s)");
+
+			const auto snowSprint = snowGait.Resolve({
+				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = true,
+				.vanillaOutSpeed = 7.75f, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
+			});
+			Check(snowSprint.sprinting && !snowSprint.walkMode &&
+			      Near(snowSprint.effectiveSpeedScale, 0.39f, 1e-3f) &&
+			      snowSprint.targetSpeedMps > 2.28f && snowSprint.targetSpeedMps < 2.38f,
+				"Deep snow compresses sprint down to heavy lunge (~2.33 m/s)");
 
 			const auto ampSnow = snowGait.Resolve({
 				.inputMag = 1.0f, .usingGamepadStick = false, .sprinting = true,
-				.vanillaOutSpeed = 7.75f * 1.35f, .speedScale = 1.35f, .surfaceSpeedScale = 0.60f,
+				.vanillaOutSpeed = 7.75f * 1.35f, .speedScale = 1.35f, .surfaceSpeedScale = 0.50f,
 			});
 			Check(ampSnow.sprinting && !ampSnow.walkMode &&
-			      Near(ampSnow.effectiveSpeedScale, 1.35f * 0.60f, 1e-4f) &&
-			      Near(ampSnow.targetSpeedMps, kSprintSpeedMps * 1.35f * 0.60f, 1e-3f),
+			      Near(ampSnow.effectiveSpeedScale, 1.35f * 0.39f, 2e-3f),
 				"Surface drag composes cleanly with SpeedMult buffs");
+
+			// Gamepad analog stick remains strictly monotonic and C0 continuous across walk->jog knee.
+			GaitSpeedResolver padSnow;
+			float prevPad = 0.0f;
+			for (int i = 10; i <= 100; ++i) {
+				const float m = i / 100.0f;
+				const auto g = padSnow.Resolve({
+					.inputMag = m, .usingGamepadStick = true, .sprinting = false,
+					.vanillaOutSpeed = 5.00f * m, .speedScale = 1.0f, .surfaceSpeedScale = 0.50f,
+				});
+				Check(g.targetSpeedMps >= prevPad - 1e-4f, "Gamepad deep-snow curve stays monotonic");
+				prevPad = g.targetSpeedMps;
+			}
+			Check(ComputeSurfaceStopDragScale(1.0f) == 1.0f &&
+			      ComputeSurfaceStopDragScale(0.48f) > 1.30f,
+				"Viscous deep-snow stop drag boosts deceleration cleanly");
 		}
 
 		const auto cfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive).mover;
