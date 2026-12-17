@@ -1,85 +1,104 @@
 [center][size=5][b]OSF Locomotion[/b][/size]
 [size=4]Motion Matching and 360° Movement for Starfield[/size][/center]
 
-Sprint toward the camera, then turn back the way you came. Try it again at a walk. Watch which foot plants and how much room your character needs to turn.
+Run left, then turn hard to the right. Watch your character plant a foot and push off in the new direction. Try it again at a walk and see how the steps change.
 
-[b]OSF Locomotion[/b] changes how your character accelerates, turns and stops in third person. It matches each step to your speed, direction and momentum. First-person and NPC animations stay unchanged.
+[b]OSF Locomotion[/b] changes how your character moves in third person. Real-time motion matching chooses your next step based on your speed, direction and which foot is on the ground. First-person and NPC animations stay unchanged.
 
-[center][b]All 494 animation clips are included. No other OSF mods are required.[/b][/center]
+[center][b]494 animations included • No other OSF mods required[/b][/center]
+
+[b]Prefer Starfield’s original speeds?[/b] The default profile gives you a brisker walk, a slower jog and a slower sprint. Choose [b]Movement speed → Vanilla[/b] to keep the original pace with the new animations.
 
 [size=4][b][color=#ff917e]What changes[/color][/b][/size]
 
-[b]Real-time motion matching[/b]
-Let go of the controls mid-stride and Locomotion predicts how far you’ll travel before stopping. It uses that distance and the position of both feet to pick a stopping animation and blend into the right step.
+[b]Starts, turns and stops[/b]
+Run toward the camera and let go. Your character comes to a stop facing you. At a walk, the trailing foot can step up beside the planted foot. Start moving again at any point during the stop.
 
-[b]360° movement[/b]
-Run around your ship while keeping the camera on it. Your character faces the direction you move, even with a weapon lowered.
+[b]360° movement and combat[/b]
+Keep the camera on your ship while you run around it. Your character faces the direction of travel, even with a lowered weapon. Raise it to aim and your legs switch to strafing while Starfield handles aiming, reloading and recoil.
+
+[b]Walls and obstacles[/b]
+With your weapon holstered and 360° movement enabled, your character leans back as you approach a wall. Hold forward against a solid obstacle and your feet settle. Approach at an angle and you can keep moving along the wall. Starfield still handles collision, stepping up and mantling.
 
 [b]Footwork and terrain[/b]
-Your character leans into turns, adjusts their stride on slopes and plants their feet as they slow down. Footstep sounds follow the new animations. Jumps, falls and landings have their own animations too.
-
-[b]Combat movement[/b]
-When you aim, your character switches to strafing. Starfield still handles aiming, reloading and recoil.
+Your character leans into turns and adjusts their stride on slopes. Footstep sounds follow the new animations. Jumps, falls and landings have their own animations too.
 
 [b]Spacesuits[/b]
-Your arms move out automatically to make room for a spacesuit, with an adjustable arm spread setting.
+Your character holds their arms farther out when wearing a spacesuit. Fine-tune the clearance with [b]Arm spread[/b].
 
 [size=4][b][color=#ff917e]Get started[/color][/b][/size]
 
-Tested on [b]Starfield 1.16.244.0 for Steam[/b]. Install [url=https://www.nexusmods.com/starfield/mods/106]Starfield Script Extender (SFSE)[/url] and [url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url] for your game version.
+Tested on [b]Starfield 1.16.244.0 for Steam[/b]. You need [url=https://www.nexusmods.com/starfield/mods/106]Starfield Script Extender (SFSE)[/url] and [url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url] for your game version.
 
 [list=1]
 [*]Install the [b]main file[/b] with your mod manager or copy its [font=Courier New]SFSE[/font] folder into [font=Courier New]Starfield\Data[/font].[/*]
-[*]Launch through SFSE, load a save and switch to [b]third person[/b]. The mod activates automatically.[/*]
+[*]Launch through SFSE, load a save and switch to [b]third person[/b]. Locomotion starts automatically. The release has no hotkeys bound by default.[/*]
 [/list]
 
-[b]Updating?[/b] Back up any INI edits and remove the old version first. Keep the DLL and [font=Courier New]Locomotion.ozzpack[/font] from the same release together.
+[b]Updating?[/b] Back up custom INI edits and remove the old version first. Keep the DLL and [font=Courier New]Locomotion.ozzpack[/font] from the same release together.
 
 [size=4][b][color=#ff917e]Movement settings[/color][/b][/size]
 
-Use [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] to make live changes under [b]Mod Settings → OSF Locomotion[/b], or edit [font=Courier New]Data\SFSE\Plugins\OSF Locomotion.ini[/font] before launch. Menu settings take priority over the INI.
+With [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] installed, open [b]Mod Settings → OSF Locomotion[/b] in game. Otherwise, edit [font=Courier New]Data\SFSE\Plugins\OSF Locomotion.ini[/font] before launch. Menu settings take priority over the INI.
 
-[b]Feel presets[/b]
+Start with [b]Matched + Responsive[/b]. If you like the way turns feel but want to cross open ground faster, switch to [b]Fast Sprint[/b] and keep [b]Responsive[/b].
+
+[b]Movement speed[/b] · Third person with 360° movement enabled
+[i]Walk / jog / sprint in metres per second[/i]
 [list]
-[*][b]Responsive[/b] (default) gives you quick turns with some momentum.[/*]
-[*][b]Snappy[/b] tightens turns and shortens stops.[/*]
-[*][b]Weighted[/b] adds inertia and a longer stopping distance.[/*]
+[*][b]Matched[/b] (default) · 1.69 / 3.83 / 5.98
+Uses the speeds the animations were made for.[/*]
+[*][b]Fast Sprint[/b] · 1.69 / 3.83 / 7.75
+Keeps the Matched walk and jog with Starfield’s sprint speed for open terrain.[/*]
+[*][b]Vanilla[/b] · 1.09 / 5.00 / 7.75
+Restores Starfield’s travel speeds while keeping motion matching and 360° movement.[/*]
 [/list]
 
-[b]New animations with camera-facing movement[/b]
-Turn off [b]360 movement[/b] or set [font=Courier New]DirectionalMovement = false[/font].
+[b]Feel[/b] · Acceleration, turning and braking
+[list]
+[*][b]Responsive[/b] (default) carries momentum through turns and gives you room to finish a running stop.[/*]
+[*][b]Snappy[/b] gives you the quickest starts, tightest turns and shortest stops.[/*]
+[*][b]Weighted[/b] takes longer to get up to speed and turn. When you release movement at a jog, you stop sooner than with Responsive.[/*]
+[/list]
 
-[b]360° movement with vanilla animations[/b]
-Turn off [b]Motion matching[/b] or set [font=Courier New]MotionMatching = false[/font].
+[b]Using the INI?[/b] Set [font=Courier New]SpeedProfile[/font] to [font=Courier New]Matched[/font], [font=Courier New]FastSprint[/font] or [font=Courier New]Vanilla[/font]. Set [font=Courier New]Preset[/font] to [font=Courier New]Responsive[/font], [font=Courier New]Snappy[/font] or [font=Courier New]Weighted[/font]. Set [font=Courier New]WalkSpeedMps = 0[/font] to clear a custom walking speed.
 
-You can also adjust arm spread and toggle [b]Combat footwork[/b] and [b]360 movement with lowered weapon[/b].
+[b]Want to keep parts of vanilla movement?[/b]
+[list]
+[*]For camera-facing movement with the new animations, turn off [b]360 movement[/b] ([font=Courier New]DirectionalMovement = false[/font]).[/*]
+[*]For 360° movement with the original animations, turn off [b]Motion matching[/b] ([font=Courier New]MotionMatching = false[/font]).[/*]
+[*]Adjust [b]Combat footwork[/b] and [b]360 movement with lowered weapon[/b] separately.[/*]
+[/list]
 
 [size=4][b][color=#ff917e]Compatibility and support[/color][/b][/size]
 
 [b][url=https://www.nexusmods.com/starfield/mods/18791]Stride[/url] and other 360° movement mods[/b]
 Use one mod to control facing. If you prefer Stride’s controls, turn off [b]360 movement[/b] in OSF Locomotion. This change isn’t automatic.
 
-[b][url=https://www.nexusmods.com/starfield/mods/17457]OSF Animation[/url] is optional.[/b] When a scene takes control of your character, Locomotion steps aside and resumes when the scene ends.
+[b][url=https://www.nexusmods.com/starfield/mods/17457]OSF Animation[/url] is optional.[/b] Locomotion yields when a scene takes control of your character and resumes when the scene ends.
 
-[b]Known issues[/b]
-At walls, your legs can keep stepping briefly, your arms or helmet may clip and the camera can move inside your suit. Ground movement can lag by one physics tick. Scripted stops may cause a small forward shift.
+[b]Optional animation packs[/b]
+Install add-ons as separate mods. Place their [font=Courier New].ozzpack[/font] files directly in [font=Courier New]Data\SFSE\Plugins\OSF\Locomotion\Packs\[/font] and restart Starfield. Leave the main [font=Courier New]Locomotion.ozzpack[/font] one folder above.
+
+[b]Known limitations[/b]
+In tight spaces, hands and helmets can still clip through walls and the camera can move inside a suit. Ground movement can trail collision by one physics tick. Scripted stops may cause a small forward shift.
 
 [b]Nothing changed?[/b] After loading a save, check [font=Courier New]Documents\My Games\Starfield\SFSE\Logs\OSF Locomotion.log[/font] for [i]Verified Locomotion.ozzpack[/i], [i]Gameplay ready[/i] and [i]Bound player rig[/i]. If pack verification fails, reinstall the main file.
 
-For bug reports, include the log, game version, preset, input device, other movement or camera mods and steps to reproduce the issue. Short clips are especially helpful.
+[b]Reporting a problem?[/b] Include the log, game version, speed profile, feel preset, input device and other movement or camera mods. Describe the steps that triggered it. If you can, add a short clip.
 
 [size=4][b][color=#ff917e]For mod authors[/color][/b][/size]
 
-[b]OSF Locomotion also provides a foundation for future movement mods.[/b] Its native [b]Character Bus[/b] API lets SFSE plugins read player input, check nearby surfaces, control velocity and facing, and animate part or all of the body.
+[b]Animation packs[/b] can replace a single walk or supply different sets for suits, gravity, weapons and surfaces. For example, you can change the pistol stance and leave rifle and melee animations alone.
 
-[b]OSF Parkour[/b] is a separate project that uses this API to check a ledge, choose a vault or climb and guide your character over it. Locomotion picks up the next stride from the landing pose and remaining momentum. Parkour needs no Starfield engine hooks of its own.
+The [b]Character Bus v1.5[/b] lets SFSE plugins read player input, query nearby surfaces, control velocity and facing, and animate individual joints or the full body. Plugins can also provide named surfaces and look targets.
 
-[i]This download does not include parkour moves.[/i]
+[b]OSF Parkour[/b] is a separate project. It uses this API to guide vaults and climbs. This download contains no parkour moves.
 
-The [b]OSF Locomotion 1.0.0 - Source[/b] download includes the public header [font=Courier New]include/OSF/LocomotionAPI.h[/font] and integration guide [font=Courier New]docs/LOCOMOTION_BUS_SPEC.md[/font].
+In the source tree, see [font=Courier New]include/OSF/LocomotionAPI.h[/font] and [font=Courier New]docs/LOCOMOTION_BUS_SPEC.md[/font] for integration, or [font=Courier New]tools/pack/README.md[/font] to make your own pack.
 
 [size=4][b][color=#ff917e]Credits[/color][/b][/size]
 
 Animations adapted from [url=https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016]Epic Games’ Game Animation Sample[/url] under the [url=https://www.fab.com/eula]Fab Standard License[/url]. Please use the animation content only within OSF Locomotion. Do not extract, reuse or redistribute the animations separately.
 
-Thanks to the contributors behind SFSE, Address Library, CommonLibSF, commonlib-shared, ozz-animation, fastgltf and spdlog. The plugin code and tools are available under GPLv3 with the included modding and linking exceptions. See the included notices for full credits.
+Thanks to the contributors behind SFSE, Address Library, CommonLibSF, commonlib-shared, ozz-animation, fastgltf and spdlog. The plugin code and tools use GPLv3 with a modding and linking exception.

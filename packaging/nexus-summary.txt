@@ -1,1 +1,1 @@
-Transform third-person movement in Starfield with real-time motion matching, 360° directional movement, natural momentum, responsive turning and adaptive foot placement. OSF Locomotion is both a complete standalone overhaul and a foundation for future movement mods.
+Overhaul Starfield’s third-person movement with real-time motion matching, 360° controls and 494 animations. Plant a foot to turn, brace at walls and choose how fast you move, turn and stop. No other OSF mods required.
