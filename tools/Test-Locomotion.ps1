@@ -18,12 +18,15 @@
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
     Add -TravelSpeeds for steady walking, jogging and sprinting with foot samples.
     -SpeedProfile selects Matched, FastSprint or Vanilla for a disposable preset or workbench run.
+    -ReviewRoute adds a separate capture route to -MeasureFeel Responsive or Vanilla.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
     [ValidateSet('Vanilla','Responsive','Snappy','Weighted')]
     [string]$MeasureFeel,
+    [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon')]
+    [string]$ReviewRoute,
     [ValidateSet('Matched','FastSprint','Vanilla')]
     [string]$SpeedProfile,
     [switch]$TravelSpeeds,
@@ -64,6 +67,10 @@ if (-not $Interactive) {
     throw '[blocked] Test-Locomotion.ps1 sends foreground keyboard/mouse input and requires explicit -Interactive.'
 }
 $vanilla = $MeasureFeel -eq 'Vanilla'
+if ($ReviewRoute -and ($MeasureFeel -notin 'Responsive','Vanilla' -or $TravelSpeeds -or $SpeedProfile)) {
+    throw 'Use -ReviewRoute with -MeasureFeel Responsive or Vanilla and the default speed.'
+}
+if ($ReviewRoute -eq 'Parkour' -and $vanilla) { throw 'Parkour requires Locomotion.' }
 if ($SpeedProfile -and -not ($Workbench -or ($MeasureFeel -and -not $vanilla))) {
     throw 'Use -SpeedProfile with a workbench route or a Locomotion feel preset.'
 }
@@ -125,6 +132,7 @@ if ($MeasureFeel) {
     $null = Get-Command python -ErrorAction Stop
     $MeasureFeel = @('Vanilla','Responsive','Snappy','Weighted') -eq $MeasureFeel | Select-Object -First 1
     $scenarioName = "LocomotionFeel$MeasureFeel"
+    if ($ReviewRoute) { $scenarioName = "LocomotionReview$ReviewRoute$MeasureFeel" }
     if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\feel\Record.ps1')
@@ -374,7 +382,7 @@ try {
             if ($presetText -notmatch '(?m)^SpeedProfile[ \t]*=') { throw '[blocked] Archive has no speed selector.' }
             $presetText = $presetText -replace '(?m)^SpeedProfile[ \t]*=[^\r\n]*', "SpeedProfile = $selectedProfile"
         }
-        if ($MeasureFeel -or $SpeedProfile) { [IO.File]::WriteAllText($ini, $presetText) }
+        if (($MeasureFeel -and !$ReviewRoute) -or $SpeedProfile) { [IO.File]::WriteAllText($ini, $presetText) }
         Copy-Item -LiteralPath $ini -Destination $script:Run.path
     }
     foreach ($f in @('OSFTestHarness.dll', 'OSFTestHarness.pdb')) {
@@ -453,6 +461,23 @@ try {
     }
     $finalModlist = @($enabledMods | ForEach-Object { '+' + $_ }) + @($filtered)
     [IO.File]::WriteAllLines((Join-Path $script:ProfileRoot 'modlist.txt'), $finalModlist, [Text.UTF8Encoding]::new($false))
+    if ($ReviewRoute -in 'Gym','Parkour') {
+        $gym = Join-Path $ProjectRoot '..\OSF Parkour\assets\dev\OSFParkourGym.esm'
+        $script:Run.gymSha256 = (Get-FileHash -LiteralPath $gym).Hash
+        Copy-Item -LiteralPath $gym -Destination (Join-Path $script:ModRoot $script:HarnessModName)
+        if ($ReviewRoute -eq 'Parkour') {
+            $plugins = Join-Path $script:ModRoot 'OSF Parkour\SFSE\Plugins'
+            $script:Run.parkourSha256 = (Get-FileHash -LiteralPath (Join-Path $plugins 'OSF Parkour.dll')).Hash
+            Copy-Item -LiteralPath (Join-Path $plugins 'OSF Parkour.dll'), (Join-Path $plugins 'OSF Parkour.ini') -Destination $harnessPluginDir
+            Copy-Tree (Join-Path $plugins 'OSF\Parkour') (Join-Path $harnessPluginDir 'OSF\Parkour')
+        }
+        foreach ($file in 'plugins.txt','loadorder.txt') {
+            $list = Join-Path $script:ProfileRoot $file
+            $lines = @(Get-Content -LiteralPath $list | Where-Object { $_.TrimStart('*') -ne 'OSFParkourGym.esm' })
+            $lines += if ($file -eq 'plugins.txt') { '*OSFParkourGym.esm' } else { 'OSFParkourGym.esm' }
+            [IO.File]::WriteAllLines($list, $lines, [Text.UTF8Encoding]::new($false))
+        }
+    }
 
     # Configure isolated saves + local INIs.
     $settingsIni = Join-Path $script:ProfileRoot 'settings.ini'
@@ -543,10 +568,11 @@ try {
             }
             $script:Run.speedProfile = $selected
         }
-        Invoke-FeelCapture $MeasureFeel $observer -Travel:$TravelSpeeds
+        Invoke-FeelCapture $MeasureFeel $observer -Travel:$TravelSpeeds -Route $ReviewRoute
         $outcome = 'passed'
         $message = "Recorded $MeasureFeel. Run compare.py to validate trials and score the four captures."
         if ($TravelSpeeds) { $message = "Recorded $MeasureFeel. Run travel.py to score the travel course." }
+        if ($ReviewRoute) { $message = "Recorded $ReviewRoute ($MeasureFeel). Capture checks only. Inspect the trace and images separately." }
     } elseif ($Packed -and -not $Workbench) {
         # The shipping DLL has no hotkeys or CSV. Measure displacement through
         # the independent test harness on the disposable save.

@@ -266,6 +266,42 @@ public sealed class MovementInput
         Leg(1, "right", 1500, 'D');
     }
 
+    // Review uses the independent recorder's clock, including on the shipping DLL.
+    public long[] LateralTurn(bool leftFirst, bool sprint, int gap)
+    {
+        if (gap != 0 && gap != 24 && gap != 48) throw new ArgumentOutOfRangeException(nameof(gap));
+        long[] ticks = new long[4];
+        string keys = leftFirst ? "AD" : "DA";
+        Owned(() => {
+            if (sprint) Press(Shift);
+            Press(keys[0]); ticks[0] = Stopwatch.GetTimestamp();
+            Wait(920); Release(keys[0]); ticks[1] = Stopwatch.GetTimestamp();
+            if (gap > 0) {
+                // A 1 ms sleep can consume a full scheduler quantum. Keep
+                // the final 16 ms on QPC for these short review gaps.
+                long deadline = ticks[1] + Stopwatch.Frequency * gap / 1000;
+                while (Stopwatch.GetTimestamp() < deadline) {
+                    Ready();
+                    if (deadline - Stopwatch.GetTimestamp() > Stopwatch.Frequency * 16 / 1000)
+                        Thread.Sleep(1);
+                    else Thread.SpinWait(100);
+                }
+            }
+            Press(keys[1]); ticks[2] = Stopwatch.GetTimestamp();
+            Wait(1250); Release(keys[1]); ticks[3] = Stopwatch.GetTimestamp();
+        });
+        return ticks;
+    }
+
+    public void GymApproach(bool jump, bool corner, bool climb) => Owned(() => {
+        if (climb) { Press('D'); Wait(1430); return; }
+        Press('W');
+        if (corner) Press('A');
+        if (jump) {
+            Wait(700); Press(32); Wait(300); Release(32); Wait(900);
+        } else Wait(corner ? 1750 : 1300);
+    });
+
     public void Reversals()
     {
         // Alternating starting directions limit excursion in the fixture cell.

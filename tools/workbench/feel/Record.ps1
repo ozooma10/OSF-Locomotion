@@ -1,4 +1,4 @@
-function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel) {
+function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [string]$Route) {
     $game = Get-OwnedGame
     $state = Get-GameState
     $window = Invoke-Input 'status'
@@ -16,14 +16,21 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel) {
         'OSFTestHarness.dll' = (Get-FileHash -LiteralPath (Join-Path $script:HarnessRoot 'build\bin\OSFTestHarness.dll')).Hash
     }
     if ($Preset -ne 'Vanilla') { $expected['OSF Locomotion.dll'] = $script:Run.releaseSha256 }
+    if ($Route -eq 'Parkour') { $expected['OSF Parkour.dll'] = $script:Run.parkourSha256 }
     foreach ($name in $expected.Keys) {
         $match = @($modules | Where-Object ModuleName -eq $name)
         Assert-Test ($match.Count -eq 1 -and (Get-FileHash -LiteralPath $match[0].FileName).Hash -eq $expected[$name]) "Loaded $name matches selected build"
     }
-    $forbidden = @('DyMC.dll','OSFSettings.dll','OSF Animation.dll','OSF Parkour.dll','GravDashMomentumFix.dll')
+    $forbidden = @('DyMC.dll','OSFSettings.dll','OSF Animation.dll','GravDashMomentumFix.dll')
+    if ($Route -ne 'Parkour') { $forbidden += 'OSF Parkour.dll' }
     if ($Preset -eq 'Vanilla') { $forbidden += 'OSF Locomotion.dll' }
     Assert-Test (@($modules.ModuleName | Where-Object { $_ -in $forbidden }).Count -eq 0) "No unexpected movement or settings DLLs in $Preset"
     $script:Run.feel = @{ preset=$Preset; modules=$expected; runtime=$game.MainModule.FileVersionInfo.FileVersion }
+    if ($Route) {
+        . (Join-Path $PSScriptRoot 'Review.ps1')
+        $script:Run.feel.course = $Route
+        $state = Initialize-Review $Route
+    }
     if ($Travel -and $state.cellFormId -eq 2876329) {
         # In the pinned test cell Sarah follows the return legs and can stand
         # across the final W-to-D turn. Target her alone in this disposable game.
@@ -41,7 +48,9 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel) {
             try {
                 Start-Sleep -Milliseconds 750
                 Assert-Test ($view.ReadInt32(4) -gt 20) 'Live game-queue samples in third person'
-                if ($Travel) {
+                if ($Route) {
+                    Invoke-ReviewRoute $Route $driver $view
+                } elseif ($Travel) {
                     $script:Run.feel.course = 'travel'
                     Write-Host "[LocomotionTest] Starting $Preset travel course"
                     $driver.TravelCourse((Join-Path $dir 'inputs.csv'), $view)
@@ -57,7 +66,7 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel) {
                 $data = [byte[]]::new(16 + 32 * $count)
                 $null = $view.ReadArray(0, $data, 0, $data.Length)
                 [IO.File]::WriteAllBytes((Join-Path $dir 'actor.bin'), $data)
-                if ($Travel) {
+                if ($Travel -or $Route) {
                     $feet = [byte[]]::new(48 * $count)
                     $null = $view.ReadArray(16 + 32768 * 32, $feet, 0, $feet.Length)
                     [IO.File]::WriteAllBytes((Join-Path $dir 'feet.bin'), $feet)
@@ -67,6 +76,7 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel) {
         } finally { $view.Dispose() }
     } finally { $map.Dispose() }
     $end = Get-GameState
+    $minimum = if ($Route) { 200 } else { 2000 }
     Assert-Test ($end.loaded -and $end.foreground -and -not $end.snapshotStale -and
-        $end.cellFormId -eq $state.cellFormId -and $count -gt 2000) "Recorded $count actor samples in the fixture cell"
+        $end.cellFormId -eq $state.cellFormId -and $count -gt $minimum) "Recorded $count actor samples in the fixture cell"
 }

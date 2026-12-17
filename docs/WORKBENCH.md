@@ -141,6 +141,26 @@ Without the kit, [build from source](PLAN.md#build-from-a-fresh-checkout) in a p
 4. Check the [manual cases](COMPATIBILITY.md#manual-test-cases) on the release, especially A ↔ D reversals, quickload and camera recovery, stairs, low barriers, corners, mantling and a physical controller. Use disposable saves only. Keep manual and automated observations separate. The [speed matrix](#compare-steady-travel-speeds) already passed on the original candidate. Repeat it if the payload changes or timing looks suspect.
 5. Report pass, fail, blocked or untested per case, including hashes, run directories, timing, cleanup and reproducible defects. Missing hardware or fixtures leave gaps. Give a ship or hold recommendation before making any release changes.
 
+### Release review captures
+
+Run one route per disposable session. Use the same watcher and independent recorder as the travel course. The release must already use Responsive in its staged INI. The review leaves the file unchanged. Set `$runDirectory` to the artifact path printed by the watcher. For a no-plugin control, use `-MeasureFeel Vanilla`. Parkour needs Locomotion.
+
+```powershell
+$options = @('-Interactive','-Packed','-SkipBuild','-MeasureFeel','Responsive','-ReviewRoute','Lateral')
+& $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs $options -TimeoutSeconds 480
+python tools/workbench/feel/review_capture.py $runDirectory
+```
+
+| Route | Capture and review |
+| --- | --- |
+| Lateral | A to D and D to A, jogging and Shift held, with 0, 24 and 48 ms input gaps. Compare all twelve image sequences with the actor and foot samples. The report uses the travel course's 50 ms low-toe measurement. Check clip selection separately in stress markers 1 and 7. |
+| Recovery | F5, observe a new private quicksave, move away, F9, verify position and movement on the first press. The script adds an Eon and 7.77 mm ammunition after loading. Inspect the view changes, draw, aim, single shot, reload, holster and scanner images. |
+| Gym | Stage the sibling Parkour project's `assets/dev/OSFParkourGym.esm` alone. Inspect the staircase, ramp, knee-high clutter, rail, balcony corner, low deck and crate stack. Verify the start position, height change, contact and retreat for each. |
+| Parkour | Repeat Gym with the installed OSF Parkour DLL, configuration and clips copied into the temporary mod. Inspect the Parkour log for accepted actions and recovery. |
+| Neon | Enter Neon Core, settle for 12 seconds, capture the starting view and wait three seconds. Compare four forward and backward pairs against Vanilla. The script shortens the Vanilla forward hold to keep each pass near the same 3.3 m target. Check both paths and the crowd before comparing the game-queue sample intervals. These exclude the screenshots and do not measure GPU or display timing. |
+
+The runner reports capture completion and cleanup. The Python report reads the recorded observations. Neither establishes visual acceptance. A single low-toe displacement can include a pivot or toe roll. Quickload and the first-person view intentionally interrupt the third-person trace. Use `events.jsonl` for the save, position and input assertions.
+
 ### OSF Animation prerequisites
 
 `-WithAnimation` needs the installed OSF Animation and OSF Settings DLLs plus `../OSF Animation/build/compose-probe/OSFComposeProbe.dll`. The runner checks loaded DLL hashes and verifies stage 200, paired compose callbacks and joint transforms through playback and fade-out.
