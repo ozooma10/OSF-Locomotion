@@ -5,8 +5,11 @@
 #include "Matching/MotionMatcher.h"
 #include "PackBuilder.h"
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 using namespace OSF::Locomotion;
@@ -427,6 +430,170 @@ namespace
 		std::cout << "Simple manifests: shortcuts, format selection, advanced sets and fallback matched\n";
 	}
 
+	using Json = nlohmann::json;
+
+	// Turn a built-in clip back into what an author would export: the same poses
+	// with their original travel on Root, optionally in a Y-up scene.
+	void WriteSourceClip(const Matching::MotionDatabase& db, const char* clipName, const fs::path& output, bool yUp = false,
+		const std::function<void(Json&)>& change = {})
+	{
+		const auto clip = std::ranges::find(db.clips, clipName, &Matching::ClipEntry::name);
+		Require(clip != db.clips.end(), "missing fixture clip");
+		const fs::path path = db.rootDir / clip->glbRelPath;
+		std::vector<char> bytes(fs::file_size(path));
+		std::ifstream(path, std::ios::binary).read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+		std::uint32_t size = 0;
+		std::memcpy(&size, bytes.data() + 12, 4);
+		auto gltf = Json::parse(bytes.begin() + 20, bytes.begin() + 20 + size);
+		std::vector<char> data(bytes.begin() + 28 + size, bytes.end());
+
+		// Undo the centered differences used for speed and yaw rate.
+		std::vector<std::array<float, 3>> positions;
+		std::vector<std::array<float, 4>> rotations;
+		std::vector<float> times;
+		std::vector<double> x(clip->frameCount), y(clip->frameCount), yaw(clip->frameCount);
+		const auto* frames = &db.frames[clip->startFrameIndex];
+		for (std::uint32_t i = 0; i < clip->frameCount; ++i) {
+			if (i) {
+				const auto from = i == 1 ? 0 : i - 2;
+				const double dt = (i - from) / static_cast<double>(clip->fps);
+				const auto& f = frames[i - 1];
+				yaw[i] = yaw[from] + f.rootYawRate * dt;
+				// Direction from the trajectory 0.2 s either side, length from the speed.
+				const double angle = yaw[i - 1] +
+					std::atan2(f.trajPosXY[1][1] - f.trajPosXY[0][1], f.trajPosXY[1][0] - f.trajPosXY[0][0]);
+				x[i] = x[from] + f.rootSpeedXY * dt * std::cos(angle);
+				y[i] = y[from] + f.rootSpeedXY * dt * std::sin(angle);
+			}
+			times.push_back(i / clip->fps);
+			const float s = std::sqrt(0.5f), a = static_cast<float>(std::sin(yaw[i] / 2)), c = static_cast<float>(std::cos(yaw[i] / 2));
+			const float px = static_cast<float>(x[i]), py = static_cast<float>(y[i]);
+			if (yUp) {  // Rotate -90 degrees about X: Z becomes Y.
+				positions.push_back({ px, 0, -py });
+				rotations.push_back({ -s * c, s * a, s * a, s * c });
+			} else {
+				positions.push_back({ px, py, 0 });
+				rotations.push_back({ 0, 0, a, c });
+			}
+		}
+		if (yUp) gltf["nodes"][0]["rotation"] = { -std::sqrt(0.5f), 0, 0, std::sqrt(0.5f) };
+		auto add = [&](const auto& values, const char* type) {
+			const auto part = std::as_bytes(std::span(values));
+			gltf["bufferViews"].push_back({ { "buffer", 0 }, { "byteOffset", data.size() }, { "byteLength", part.size() } });
+			gltf["accessors"].push_back({ { "bufferView", gltf["bufferViews"].size() - 1 }, { "componentType", 5126 },
+				{ "count", values.size() }, { "type", type } });
+			data.insert(data.end(), reinterpret_cast<const char*>(part.data()), reinterpret_cast<const char*>(part.data() + part.size()));
+			return gltf["accessors"].size() - 1;
+		};
+		const auto input = add(times, "SCALAR");
+		gltf["accessors"].back()["min"] = { times.front() };
+		gltf["accessors"].back()["max"] = { times.back() };
+		auto& animation = gltf["animations"][0];
+		auto track = [&](std::size_t values, const char* target) {
+			animation["samplers"].push_back({ { "input", input }, { "output", values } });
+			animation["channels"].push_back({ { "sampler", animation["samplers"].size() - 1 },
+				{ "target", { { "node", 0 }, { "path", target } } } });
+		};
+		track(add(positions, "VEC3"), "translation");
+		track(add(rotations, "VEC4"), "rotation");
+		gltf["buffers"][0]["byteLength"] = data.size();
+		if (change) change(gltf);
+
+		auto text = gltf.dump();
+		text.resize((text.size() + 3) & ~std::size_t{ 3 }, ' ');
+		const std::uint32_t head[]{ 0x46546C67, 2, static_cast<std::uint32_t>(28 + text.size() + data.size()),
+			static_cast<std::uint32_t>(text.size()), 0x4E4F534A };
+		const std::uint32_t tail[]{ static_cast<std::uint32_t>(data.size()), 0x004E4942 };
+		fs::create_directories(output.parent_path());
+		std::ofstream file(output, std::ios::binary);
+		file.write(reinterpret_cast<const char*>(head), sizeof(head));
+		file.write(text.data(), static_cast<std::streamsize>(text.size()));
+		file.write(reinterpret_cast<const char*>(tail), sizeof(tail));
+		file.write(data.data(), static_cast<std::streamsize>(data.size()));
+		Require(file.good(), "could not write fixture clip");
+	}
+
+	void CheckFolder(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		const auto folder = dir / "My Walk Pack";
+		const fs::path skeleton = "assets/gasp_holstered/clips/M_Relaxed_Stand_Idle_Loop.glb";
+		Matching::MotionDatabase source;
+		std::string error;
+		Require(source.LoadFromFile("assets/gasp_holstered/holstered.mmdb", error), error);
+		struct Fixture { const char* file; const char* clip; bool yUp; };
+		const Fixture fixtures[]{
+			{ "walk.forward.glb", "M_Relaxed_Walk_Loop_F", false },
+			{ "Female/Run.Forward.glb", "M_Relaxed_Run_Loop_F", true },
+			{ "lowGravity/run.arc.wide.left.glb", "M_Neutral_Run_Arc_Wide_L", false },
+			{ "pistol/combat.walk.forward.glb", "M_Relaxed_Walk_Loop_F", true },
+		};
+		for (const auto& f : fixtures) WriteSourceClip(source, f.clip, folder / f.file, f.yUp);
+		fs::create_directory(folder / "blender files");
+		std::ofstream(folder / "notes.txt") << "ignored";
+
+		fs::path output;
+		std::ostringstream log;
+		Require(BuildFolder(folder, skeleton, output, log, error), error);
+		Require(output == dir / "my_walk_pack.ozzpack", "wrong pack name " + output.string());
+		AnimPack pack;
+		Require(pack.Load(output, error), error);
+		Require(pack.id == "my_walk_pack" && pack.slots.size() == std::size(fixtures), "wrong folder pack contents");
+		for (const auto& f : fixtures) {
+			const auto name = Math::ToLower(fs::path(f.file).replace_extension().string());
+			const auto made = std::ranges::find(pack.source.clips, name, &Matching::ClipEntry::name);
+			const auto wanted = std::ranges::find(source.clips, f.clip, &Matching::ClipEntry::name);
+			Require(made != pack.source.clips.end() && made->frameCount == wanted->frameCount, "wrong clip length for " + name);
+			// Positions in metres, directions, then velocities and speeds.
+			float position = 0, velocity = 0, contact = 0;
+			for (std::uint32_t i = 0; i < made->frameCount; ++i) {
+				const auto a = std::bit_cast<std::array<float, 41>>(pack.source.frames[made->startFrameIndex + i]);
+				const auto b = std::bit_cast<std::array<float, 41>>(source.frames[wanted->startFrameIndex + i]);
+				for (std::size_t k = 0; k < 41; ++k) {
+					const float gap = std::abs(a[k] - b[k]);
+					if (k < 6 || (k >= 15 && k < 35)) position = std::max(position, gap);
+					else if (k < 37) velocity = std::max(velocity, gap);
+					else if (k < 39) contact += gap;
+				}
+				Require(a[39] == 1 && a[40] == 0, "wrong default warp or lean mask");
+			}
+			contact /= 2.0f * made->frameCount;
+			std::cout << "Folder clip " << name << ": position " << position << ", velocity " << velocity << ", contact " << contact << '\n';
+			Require(position < 0.02f && velocity < 0.15f && contact < 0.35f, "baked features differ for " + name);
+		}
+
+		AnimPacks packs;
+		const auto report = packs.Load(dir, base, combat);
+		Require(report.loaded == std::vector<std::string>{ "my_walk_pack" } && report.warnings.empty(), "runtime rejected folder pack");
+		const auto walk = *base.FindSlot("walk.forward"), run = *base.FindSlot("run.forward");
+		const auto* female = packs.Select({ Audience::Female }).holstered;
+		const auto* male = packs.Select({ Audience::Male }).holstered;
+		Require(female && male && female->Bindings()[walk].provider == "my_walk_pack" &&
+			female->Bindings()[run].provider == "my_walk_pack" && male->Bindings()[walk].provider == "my_walk_pack" &&
+			male->Bindings()[run].provider == "base", "folder conditions did not apply");
+
+		const auto reject = [&](const char* file, const char* expected, const std::function<void(Json&)>& change = {}) {
+			WriteSourceClip(source, "M_Relaxed_Walk_Loop_F", folder / file, false, change);
+			error.clear();
+			Require(!BuildFolder(folder, skeleton, output, log, error) && error.contains(expected),
+				std::string("expected '") + expected + "', got: " + error);
+			fs::remove(folder / file);
+		};
+		reject("walk.foward.glb", "no animation slot");
+		reject("femal/walk.forward.glb", "unknown folder");
+		fs::remove(folder / "femal");
+		reject("male/walk.forward.glb", "Root does not travel", [](Json& g) {
+			g["animations"][0]["channels"].erase(g["animations"][0]["channels"].size() - 2);
+		});
+		reject("male/walk.forward.glb", "missing bone", [](Json& g) { g["nodes"][0]["name"] = "Armature"; });
+		reject("male/walk.forward.glb", "scale or bone axes", [](Json& g) {
+			for (auto& node : g["nodes"]) for (auto& v : node["translation"]) v = v.get<float>() * 100;
+		});
+		reject("male/walk.forward.glb", "not at 0 seconds", [](Json& g) { g["accessors"].back()["min"] = { 0.04 };
+			g["animations"][0]["samplers"].back()["input"] = g["accessors"].size() - 1; });
+		reject("male/walk.forward.glb", "one animation", [](Json& g) { g["animations"].push_back(g["animations"][0]); });
+		Require(BuildFolder(folder, skeleton, output, log, error), "folder did not recover: " + error);
+	}
+
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
 	{
 		dir += ".addons";
@@ -451,6 +618,7 @@ namespace
 		CheckConditions(base, combat, dir / "conditional");
 		CheckMultipleSets(base, combat, dir / "multi");
 		CheckShortcuts(base, combat, dir / "shortcuts");
+		CheckFolder(base, combat, dir / "folder");
 		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
 		const auto manifest = dir / "manifest.json";
 		std::string error;

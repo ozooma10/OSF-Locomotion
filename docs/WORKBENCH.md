@@ -21,6 +21,8 @@ For a requested live verification, use isolated male and female saves with the e
 
 The [conditional pack tests](../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, all five weapon categories, conflicting keywords, same-category reuse, per-slot fallback from exact to category, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
 
+The folder test puts the original travel back on `Root` in four built-in clips, builds them with the [standalone workflow](../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
+
 The [simple manifest tests](PLAN.md#build-an-animation-pack) compile both shortcut examples and verify ID normalization, automatic archive versions, advanced conditions, per-slot fallback and rejected edits.
 
 The [versioned multi-set example](../tools/pack/examples/weapon-sets.json) compiles to one v3 file. The offline test checks three distinct walks and a shared run, repeated slot and clip pairs, set priority and sex inheritance, manifest order, missing optional plugins, malformed set tables and duplicate IDs. For a requested live check, switch between pistol, rifle and melee items while in strafe mode and compare forward walking and running. All three walks should differ and the run should stay the same.

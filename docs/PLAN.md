@@ -60,7 +60,11 @@ The advancing player pass reads `TESNPC::GetSex()` from the current player base 
 
 ### Build an animation pack
 
-Start with an ID and the slots you want to replace. This [complete manifest](../tools/pack/examples/simple-female-walk.json) uses an existing neutral walk for female players. Male players keep their usual walk. All other movement falls back to the next matching pack or the built-in animations.
+To replace animations with your own GLBs, use the [standalone pack tool](../tools/pack/README.md). It needs no source checkout, motion database or manifest. `xmake pack-tool` builds it and writes `build/OSF Locomotion Pack Tool-<version>.zip`. Staging needs the generated holstered clips for the skeleton.
+
+[FolderBuilder](../tools/pack/FolderBuilder.cpp) checks each GLB against the player skeleton, reads travel from `Root` and bakes the same features as [motion_features.py](../tools/retarget_gasp/motion_features.py) at 30 fps. Keep the two in step. It estimates contacts from ankle height, enables warping while the clip travels and leaves entry windows unset. Subfolders become manifest shortcuts, so the rest of the build uses the compiler below.
+
+Use a manifest to reuse built-in clips, set priorities or combine conditions. Start with an ID and the slots you want to replace. This [complete manifest](../tools/pack/examples/simple-female-walk.json) uses an existing neutral walk for female players. Male players keep their usual walk. All other movement falls back to the next matching pack or the built-in animations.
 
 ```json
 {
@@ -98,7 +102,7 @@ For a visible test on either sex, build the [crouch-walk example](../tools/pack/
 - Give each pack a unique `id` with 1 to 63 ASCII letters, digits, underscores or hyphens. Simple manifests convert IDs to lowercase, so `FemaleWalk` and `femalewalk` refer to the same ID. The ID `base` is reserved.
 - Omit `version`. The compiler chooses the archive format. Optional `priority` defaults to 0. A larger signed 32-bit integer wins per slot. See the [tie rules](#conditional-animation-packs).
 - Map slot keys to exact source clip names in the MMDB. `--slots` lists the slot key, built-in example and loop requirement. You can mix holstered and combat destinations. Loop flags must match. Use one key per slot.
-- Supply GLBs relative to the MMDB using the same Starfield locomotion skeleton as the built-in bank. Each clip needs its own matching motion features. A loose GLB alone lacks the original root travel needed for matching. The compiler consumes baked data and does not infer movement from an in-place GLB.
+- Supply GLBs relative to the MMDB using the same Starfield locomotion skeleton as the built-in bank. Each clip needs its own matching motion features. A loose GLB alone lacks the original root travel needed for matching. The manifest compiler consumes baked data and does not infer movement from an in-place GLB.
 - Distribute just the verified output file under `SFSE/Plugins/OSF/Locomotion/Packs/`. The settings and selected clips are embedded. Recompile after editing the manifest. The loader limits each file to 256 MiB and the combined accepted input to 512 MiB.
 
 ### Conditional animation packs

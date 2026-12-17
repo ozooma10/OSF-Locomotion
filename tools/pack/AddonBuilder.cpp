@@ -79,13 +79,10 @@ namespace OSF::Locomotion::Animation
 			return doc;
 		}
 
-		Json Manifest(const std::filesystem::path& path, AddonHeader& header)
+		Json Manifest(std::string_view text, AddonHeader& header)
 		{
-			MappedReadOnlyFile file;
-			Require(file.Open(path, 1, 1024 * 1024), "cannot open manifest or manifest exceeds 1 MiB");
-			const auto* start = reinterpret_cast<const char*>(file.Data());
 			std::vector<std::set<std::string>> keys;
-			auto doc = Json::parse(start, start + file.Size(), [&](int depth, Json::parse_event_t event, Json& value) {
+			auto doc = Json::parse(text.begin(), text.end(), [&](int depth, Json::parse_event_t event, Json& value) {
 				Require(depth <= 4, "unexpected nested manifest value");
 				// Sibling sets can repeat keys. Reject duplicates within each object.
 				if (event == Json::parse_event_t::object_start) keys.emplace_back();
@@ -163,6 +160,22 @@ namespace OSF::Locomotion::Animation
 	bool BuildAddon(const std::filesystem::path& manifest, const std::filesystem::path& database,
 		const std::filesystem::path& output, std::string& error)
 	try {
+		MappedReadOnlyFile file;
+		Require(file.Open(manifest, 1, 1024 * 1024), "cannot open manifest or manifest exceeds 1 MiB");
+		Matching::MotionDatabase db;
+		if (!db.LoadFromFile(database, error)) return false;
+		return BuildAddon(std::string_view(reinterpret_cast<const char*>(file.Data()), file.Size()), db,
+			[&](const std::vector<std::string>& paths, ClipLibrary& library, std::string& loadError) {
+				return LoadClipLibrary(database.parent_path(), paths, library, loadError);
+			}, output, error);
+	} catch (const std::exception& ex) {
+		error = ex.what();
+		return false;
+	}
+
+	bool BuildAddon(std::string_view manifest, const Matching::MotionDatabase& db, const LoadAddonClips& loadClips,
+		const std::filesystem::path& output, std::string& error)
+	try {
 		Require(Math::ToLower(output.extension().string()) == ".ozzpack" &&
 			Math::ToLower(output.filename().string()) != "locomotion.ozzpack",
 			"choose a separate <pack-id>.ozzpack output");
@@ -209,8 +222,6 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 		}
-		Matching::MotionDatabase db;
-		if (!db.LoadFromFile(database, error)) return false;
 		std::map<std::string, const Matching::ClipEntry*> byName;
 		for (const auto& clip : db.clips)
 			Require(byName.emplace(clip.name, &clip).second, "duplicate clip name " + clip.name);
@@ -241,7 +252,7 @@ namespace OSF::Locomotion::Animation
 			frames.insert(frames.end(), first, first + clip.frameCount);
 		}
 		ClipLibrary library;
-		if (!LoadClipLibrary(database.parent_path(), paths, library, error)) return false;
+		if (!loadClips(paths, library, error)) return false;
 		header.count = static_cast<std::uint32_t>(records.size());
 		header.frames = static_cast<std::uint32_t>(frames.size());
 		std::vector<std::byte> bytes(sizeof(header));

@@ -29,7 +29,7 @@ Packs can target male players, female players or everyone. The game's player sex
 
 Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then a weapon type, then the alphabetically first pack ID. Within one pack the first listed set wins any remaining tie. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
 
-Modders can start with a [female walk manifest](tools/pack/examples/simple-female-walk.json) or [combine shortcuts and advanced conditions](tools/pack/examples/simple-movement.json). The [authoring guide](docs/PLAN.md#build-an-animation-pack) lists the shortcuts and compiler commands.
+Modders can turn a folder of GLBs into a pack with the [standalone pack tool](tools/pack/README.md). To work from the source instead, start with a [female walk manifest](tools/pack/examples/simple-female-walk.json) or [combine shortcuts and advanced conditions](tools/pack/examples/simple-movement.json). The [authoring guide](docs/PLAN.md#build-an-animation-pack) lists the shortcuts and compiler commands.
 
 ## Settings
 
