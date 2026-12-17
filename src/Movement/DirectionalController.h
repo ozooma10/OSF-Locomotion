@@ -6,7 +6,6 @@
 //   - ThirdPersonState (VTABLE 459751) slot 12 (Update) & slot 22 (IsFreeRotationEnabled)
 //   - PlayerControls__MovementHandler (VTABLE 433596) slot 10 (Update)
 
-#include "Animation/ContextualGaze.h"
 #include "BuildConfig.h"
 #include "Movement/SmoothMover.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -109,8 +108,6 @@ namespace OSF::Locomotion::Movement
 		// Returns true when Starfield's ThirdPersonState is currently in free-orbit or vanity camera mode
 		// (camera yaw is detached from actor combat aim/facing).
 		[[nodiscard]] bool IsCameraFreeOrbiting() const noexcept;
-		// Returns the latest main-thread throttled snapshot of nearby speaking NPCs & companions.
-		[[nodiscard]] Animation::GazePoiSnapshot ReadGazePoiSnapshot() const noexcept;
 
 		// Live snapshot of Starfield's bhkCharacterController wall-contact / capsule radius state
 		// (verified 1.16.244.0 @ 0x141a2ee00..0x141a2efb9: +0x120 outward wall normal, +0x3B0 radius, +0x4B3 wall contact).

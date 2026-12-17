@@ -45,7 +45,6 @@ namespace OSF::Locomotion::Config
 		bool                                            enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                                            enableMotionMatching = true;
 		bool                                            enableCombatLocomotion = true;
-		bool                                            enableContextualGaze = true;
 		float                                           walkSpeedMps = Movement::kWalkSpeedMps;
 		std::optional<float>                            walkSpeedOverrideMps{};  // unset = auto-driven by speedProfile
 		float                                           armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
@@ -480,7 +479,6 @@ namespace OSF::Locomotion::Config
 		bool enableLoweredWeapon360 = true;
 		bool enableMotionMatching = true;
 		bool enableCombatLocomotion = true;
-		bool enableContextualGaze = true;
 		std::optional<float> walkSpeedOverrideMps{};
 		float armCarriageDeg = 0.0f;
 		std::int32_t locoToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
@@ -553,11 +551,6 @@ namespace OSF::Locomotion::Config
 					if (detail::ParseBool(a_v, b)) {
 						enableCombatLocomotion = b;
 					}
-				} else if (a_k == "contextualgaze") {
-					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
-						enableContextualGaze = b;
-					}
 				} else if (a_k == "walkspeedmps") {
 					const std::string lv = detail::ToLower(a_v);
 					float f = 0.0f;
@@ -604,7 +597,6 @@ namespace OSF::Locomotion::Config
 		prof.enableLoweredWeapon360 = enableLoweredWeapon360;
 		prof.enableMotionMatching = enableMotionMatching;
 		prof.enableCombatLocomotion = enableCombatLocomotion;
-		prof.enableContextualGaze = enableContextualGaze;
 		prof.walkSpeedOverrideMps = walkSpeedOverrideMps;
 		prof.armCarriageDeg = armCarriageDeg;
 		prof.locomotionToggleVk = locoToggleVk;
@@ -813,13 +805,6 @@ namespace OSF::Locomotion::Config
 			_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetContextualGazeEnabled(bool a_enabled)
-		{
-			std::scoped_lock l{ _lock };
-			_profile.enableContextualGaze = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
-		}
-
 		void SetArmCarriageDeg(float a_deg)
 		{
 			std::scoped_lock l{ _lock };
@@ -837,7 +822,6 @@ namespace OSF::Locomotion::Config
 			const bool keepLoweredWeapon360 = _profile.enableLoweredWeapon360;
 			const bool keepMM = _profile.enableMotionMatching;
 			const bool keepCombat = _profile.enableCombatLocomotion;
-			const bool keepContextualGaze = _profile.enableContextualGaze;
 			const auto keepWalkOverride = _profile.walkSpeedOverrideMps;
 			const float keepArmCarriage = _profile.armCarriageDeg;
 
@@ -849,7 +833,6 @@ namespace OSF::Locomotion::Config
 			_profile.enableLoweredWeapon360 = keepLoweredWeapon360;
 			_profile.enableMotionMatching = keepMM;
 			_profile.enableCombatLocomotion = keepCombat;
-			_profile.enableContextualGaze = keepContextualGaze;
 			_profile.walkSpeedOverrideMps = keepWalkOverride;
 			_profile.armCarriageDeg = keepArmCarriage;
 			_profile.ApplySpeedProfile();

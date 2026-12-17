@@ -58,7 +58,7 @@ target("osf-locomotion-footlock-test")
     add_tests("default")
     add_packages("fastgltf", "ozz-animation")
     add_files("FootLockIKTest.cpp", "../src/Animation/ClipLoader.cpp", "../src/Animation/ClipArchive.cpp")
-    add_includedirs("../src")
+    add_includedirs("../src", "../include")
     set_rundir(os.projectdir())
 target_end()
 

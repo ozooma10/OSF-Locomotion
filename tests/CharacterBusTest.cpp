@@ -50,9 +50,15 @@ namespace
 		offsetof(OSFLocomotionAPIv1, GetActionPriority) + sizeof(OSFLocomotionAPIv1::GetActionPriority));
 
 	static_assert(OSF_LOCOMOTION_API_VERSION_1_4 == 0x10004u);
+	static_assert(OSF_LOCOMOTION_API_VERSION_1_5 == 0x10005u);
 	static_assert(sizeof(OSFSurfaceModifierV1) == 24 && sizeof(OSFSurfaceModifierV2) == 104);
+	static_assert(sizeof(OSFLookTargetV1) == 40);
 	static_assert(offsetof(OSFLocomotionAPIv1, SubmitSurfaceModifierV2) ==
 		offsetof(OSFLocomotionAPIv1, ReleaseSurfaceModifier) + sizeof(OSFLocomotionAPIv1::ReleaseSurfaceModifier));
+	static_assert(offsetof(OSFLocomotionAPIv1, SubmitLookTarget) ==
+		offsetof(OSFLocomotionAPIv1, UpdateSurfaceModifierV2) + sizeof(OSFLocomotionAPIv1::UpdateSurfaceModifierV2));
+	static_assert(offsetof(OSFLocomotionBlackboardV1, visualHeadingRad) ==
+		offsetof(OSFLocomotionBlackboardV1, havokWallNormal) + sizeof(OSFLocomotionBlackboardV1::havokWallNormal));
 
 	void TestExclusiveActions()
 	{
@@ -874,9 +880,10 @@ namespace
 		bb.havokWallNormal[0] = 0.0f;
 		bb.havokWallNormal[1] = -1.0f;
 		bb.havokWallNormal[2] = 0.0f;
+		bb.visualHeadingRad = 0.65f;
 		bus.PublishBlackboard(bb);
 
-		// v1.1 full copy:
+		// v1.1+ full copy:
 		OSFLocomotionBlackboardV1 fullOut{};
 		fullOut.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionBlackboardV1));
 		EXPECT(bus.CopyBlackboard(&fullOut));
@@ -885,6 +892,7 @@ namespace
 		EXPECT(fullOut.havokWallContact == 1u);
 		EXPECT(std::abs(fullOut.havokCapsuleRadiusM - 0.34f) < 1e-4f);
 		EXPECT(std::abs(fullOut.havokWallNormal[1] - (-1.0f)) < 1e-4f);
+		EXPECT(std::abs(fullOut.visualHeadingRad - 0.65f) < 1e-4f);
 
 		// v1.0 caller prefix copy (smaller structSize):
 		OSFLocomotionBlackboardV1 v10Out{};
@@ -1170,6 +1178,207 @@ namespace
 		EXPECT(fresh && !bus.QuerySurfaceModifier(now + MsToNs(201)).active);
 		EXPECT(!bus.UpdateSurfaceModifier(fresh, &other, now + MsToNs(201)));
 	}
+
+	void TestLookTargets()
+	{
+		// Capability guard checks major, minor, structSize, and all three pointers.
+		{
+			OSFLocomotionAPIv1 tbl{};
+			tbl.structSize = sizeof(tbl);
+			tbl.apiVersion = OSF_LOCOMOTION_API_VERSION_1_5;
+			tbl.SubmitLookTarget = [](const char*, const OSFLookTargetV1*) -> OSFLookTargetHandle { return 1; };
+			tbl.UpdateLookTarget = [](OSFLookTargetHandle, const OSFLookTargetV1*) -> uint8_t { return 1; };
+			tbl.ReleaseLookTarget = [](OSFLookTargetHandle) {};
+			EXPECT(OSF_HasLookTargets(&tbl) == 1u);
+			tbl.apiVersion = OSF_LOCOMOTION_API_VERSION_1_4;
+			EXPECT(OSF_HasLookTargets(&tbl) == 0u);
+			tbl.apiVersion = OSF_LOCOMOTION_API_VERSION_1_5;
+			tbl.structSize = offsetof(OSFLocomotionAPIv1, ReleaseLookTarget);
+			EXPECT(OSF_HasLookTargets(&tbl) == 0u);
+			tbl.structSize = sizeof(tbl);
+			tbl.ReleaseLookTarget = nullptr;
+			EXPECT(OSF_HasLookTargets(&tbl) == 0u);
+			EXPECT(OSF_HasLookTargets(nullptr) == 0u);
+		}
+
+		API::CharacterBusCore bus;
+		const auto t = MsToNs(20'000);
+		EXPECT(!bus.QueryLookTarget(t).active);
+
+		// Validation rejects null, undersized, unknown mode, negative or NaN values.
+		OSFLookTargetV1 validWorld{};
+		validWorld.structSize = sizeof(validWorld);
+		validWorld.mode = kOSFLookTarget_WorldPosition;
+		validWorld.priority = 10;
+		validWorld.ttlMs = 200u;
+		validWorld.weight = 0.85f;
+		validWorld.targetWorld[0] = 2.0f;
+		validWorld.targetWorld[1] = 2.0f;
+		validWorld.targetWorld[2] = 1.80f;
+
+		EXPECT(!bus.SubmitLookTarget(nullptr, t));
+		auto bad = validWorld;
+		bad.structSize--;
+		EXPECT(!bus.SubmitLookTarget(&bad, t));
+		bad = validWorld;
+		bad.mode = kOSFLookTarget_None;
+		EXPECT(!bus.SubmitLookTarget(&bad, t));
+		bad = validWorld;
+		bad.mode = 99u;
+		EXPECT(!bus.SubmitLookTarget(&bad, t));
+		bad = validWorld;
+		bad.weight = -0.1f;
+		EXPECT(!bus.SubmitLookTarget(&bad, t));
+		bad = validWorld;
+		bad.weight = std::numeric_limits<float>::quiet_NaN();
+		EXPECT(!bus.SubmitLookTarget(&bad, t));
+		bad = validWorld;
+		bad.targetWorld[2] = std::numeric_limits<float>::infinity();
+		EXPECT(!bus.SubmitLookTarget(&bad, t));
+
+		OSFLookTargetV1 badAng{};
+		badAng.structSize = sizeof(badAng);
+		badAng.mode = kOSFLookTarget_RelativeAngles;
+		badAng.weight = 0.5f;
+		badAng.yawRad = std::numeric_limits<float>::quiet_NaN();
+		EXPECT(!bus.SubmitLookTarget(&badAng, t));
+
+		// Zero weight keeps handle alive without preempting lower-priority active targets.
+		OSFLookTargetV1 dormantHigh = validWorld;
+		dormantHigh.priority = 50;
+		dormantHigh.weight = 0.0f;
+		const auto hDormant = bus.SubmitLookTarget(&dormantHigh, t);
+		EXPECT(hDormant != OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(!bus.QueryLookTarget(t).active);
+
+		const auto hWorld = bus.SubmitLookTarget(&validWorld, t);
+		auto snap = bus.QueryLookTarget(t);
+		EXPECT(hWorld && snap.active && snap.priority == 10 && std::abs(snap.weight - 0.85f) < 1e-5f);
+
+		// Tie-breaking favors oldest live handle; promoting priority wins; invalid update preserves existing entry.
+		OSFLookTargetV1 rel{};
+		rel.structSize = sizeof(rel);
+		rel.mode = kOSFLookTarget_RelativeAngles;
+		rel.priority = 10;
+		rel.ttlMs = 1u;  // clamps to 50 ms
+		rel.weight = 1.5f;  // clamps to 1.0
+		rel.yawRad = -0.5f;
+		rel.pitchRad = 0.2f;
+		const auto hRel = bus.SubmitLookTarget(&rel, t);
+		EXPECT(hRel && bus.QueryLookTarget(t).mode == kOSFLookTarget_WorldPosition);
+		rel.priority = 20;
+		EXPECT(bus.UpdateLookTarget(hRel, &rel, t));
+		EXPECT(!bus.UpdateLookTarget(hRel, &bad, t));
+		snap = bus.QueryLookTarget(t);
+		EXPECT(snap.active && snap.mode == kOSFLookTarget_RelativeAngles && std::abs(snap.weight - 1.0f) < 1e-5f);
+
+		// Ramping dormant high-priority handle above zero preempts immediately.
+		dormantHigh.weight = 0.7f;
+		EXPECT(bus.UpdateLookTarget(hDormant, &dormantHigh, t));
+		EXPECT(bus.QueryLookTarget(t).priority == 50);
+		EXPECT(bus.ReleaseLookTarget(hDormant));
+		EXPECT(!bus.ReleaseLookTarget(hDormant));
+
+		// Expiry falls back cleanly (hRel expires at +50 ms, hWorld at +200 ms).
+		EXPECT(!bus.UpdateLookTarget(hRel, &rel, t + MsToNs(50)));
+		EXPECT(bus.QueryLookTarget(t + MsToNs(50)).mode == kOSFLookTarget_WorldPosition);
+		EXPECT(!bus.QueryLookTarget(t + MsToNs(200)).active);
+
+		// Cooperative look targets NEVER conflict with exclusive full-body actions.
+		const auto owner = bus.RegisterActionOwner("parkour", [](const OSFActionInterruptedV1*, void*) {}, nullptr);
+		const auto hCoop = bus.SubmitLookTarget(&validWorld, t + MsToNs(300));
+		OSFActionRequestV1 actReq{ sizeof(actReq), kOSFActionPriority_Traversal, 150, 0, -1, -1 };
+		const auto hAct = bus.AcquireAction(owner, &actReq, nullptr, t + MsToNs(300));
+		EXPECT(hCoop && hAct);
+		EXPECT(bus.SubmitLookTarget(&rel, t + MsToNs(300)) != OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.ReleaseAction(hAct, true, t + MsToNs(310)));
+		EXPECT(bus.UnregisterActionOwner(owner));
+
+		// Capacity limit (16 slots), expiry reclamation, and world reset cleanup.
+		const auto tCap = t + MsToNs(1000);
+		bus.OnWorldReset();
+		for (std::size_t i = 0; i < bus.kMaxLookTargets; ++i) {
+			EXPECT(bus.SubmitLookTarget(&validWorld, tCap) != OSF_LOCOMOTION_INVALID_HANDLE);
+		}
+		EXPECT(!bus.SubmitLookTarget(&validWorld, tCap));
+		const auto hFresh = bus.SubmitLookTarget(&validWorld, tCap + MsToNs(200));
+		EXPECT(hFresh != OSF_LOCOMOTION_INVALID_HANDLE);
+		bus.OnWorldReset();
+		EXPECT(!bus.QueryLookTarget(tCap + MsToNs(201)).active);
+		EXPECT(!bus.UpdateLookTarget(hFresh, &validWorld, tCap + MsToNs(201)));
+
+		// ResolveLookTarget projection geometry: WorldPosition, WorldAngles, RelativeAngles,
+		// crouch eye height, close-range fade, overhead yaw attenuation, and rear-hemisphere fade.
+		const float cap[3]{ 0.0f, 0.0f, 0.0f };
+		{
+			API::LookTargetSnapshot s{};
+			s.active = true;
+			s.mode = kOSFLookTarget_WorldPosition;
+			s.weight = 0.9f;
+			s.targetWorld[0] = 2.0f;
+			s.targetWorld[1] = 2.0f;
+			s.targetWorld[2] = 1.56f;  // exact standing eye level, +45 deg right
+			const auto stand = API::ResolveLookTarget(s, cap, /*isCrouching=*/false, 0.0f);
+			EXPECT(stand.active && std::abs(stand.yawDeg - 45.0f) < 0.2f && std::abs(stand.pitchDeg) < 0.2f);
+			EXPECT(std::abs(stand.weight - 0.9f) < 1e-4f);
+
+			// Same point while crouched (eyeZ = 1.05 m) tilts pitch upward.
+			const auto crouch = API::ResolveLookTarget(s, cap, /*isCrouching=*/true, 0.0f);
+			EXPECT(crouch.active && crouch.pitchDeg > 8.0f && crouch.pitchDeg < 13.0f);
+
+			// Turning body +90 deg CW puts (2, 2) at -45 deg left of visual forward.
+			const auto turned = API::ResolveLookTarget(s, cap, false, Math::kPi * 0.5f);
+			EXPECT(turned.active && std::abs(turned.yawDeg - (-45.0f)) < 0.2f);
+
+			// Behind the back (+140 deg) fades completely to inactive (no rear-seam snap).
+			s.targetWorld[0] = 1.0f;
+			s.targetWorld[1] = -1.5f;
+			EXPECT(!API::ResolveLookTarget(s, cap, false, 0.0f).active);
+
+			// Inside transition cone (~112.5 deg) fades smoothly to partial weight.
+			s.targetWorld[0] = 2.0f;
+			s.targetWorld[1] = -0.828f;
+			const auto edge = API::ResolveLookTarget(s, cap, false, 0.0f);
+			EXPECT(edge.active && edge.weight > 0.2f && edge.weight < 0.7f && edge.yawDeg <= 90.0f);
+
+			// Practically inside the player's head (< 0.25 m) fades to inactive.
+			s.targetWorld[0] = 0.05f;
+			s.targetWorld[1] = 0.05f;
+			s.targetWorld[2] = 1.56f;
+			EXPECT(!API::ResolveLookTarget(s, cap, false, 0.0f).active);
+
+			// Directly overhead keeps upward pitch while attenuating unstable yaw to 0.
+			s.targetWorld[0] = 0.02f;
+			s.targetWorld[1] = 0.02f;
+			s.targetWorld[2] = 3.56f;
+			const auto overhead = API::ResolveLookTarget(s, cap, false, 0.0f);
+			EXPECT(overhead.active && std::abs(overhead.yawDeg) < 1e-3f && overhead.pitchDeg > 45.0f);
+		}
+		{
+			API::LookTargetSnapshot s{};
+			s.active = true;
+			s.mode = kOSFLookTarget_WorldAngles;
+			s.weight = 0.8f;
+			s.yawRad = 1.0f;
+			s.pitchRad = -0.25f;
+			const auto out = API::ResolveLookTarget(s, cap, false, 0.5f);
+			EXPECT(out.active && std::abs(out.yawDeg - (0.5f * Math::kRadToDeg)) < 0.2f);
+			EXPECT(std::abs(out.pitchDeg - (-0.25f * Math::kRadToDeg)) < 0.2f);
+			// Facing opposite direction fades out.
+			EXPECT(!API::ResolveLookTarget(s, cap, false, 1.0f + Math::kPi).active);
+		}
+		{
+			API::LookTargetSnapshot s{};
+			s.active = true;
+			s.mode = kOSFLookTarget_RelativeAngles;
+			s.weight = 0.75f;
+			s.yawRad = 2.0f;    // clamps to +90 deg
+			s.pitchRad = -1.5f; // clamps to -55 deg
+			const auto out = API::ResolveLookTarget(s, cap, false, 1.23f);
+			EXPECT(out.active && std::abs(out.yawDeg - 90.0f) < 1e-3f && std::abs(out.pitchDeg - (-55.0f)) < 1e-3f);
+			EXPECT(std::abs(out.weight - 0.75f) < 1e-4f);
+		}
+	}
 }
 
 int main()
@@ -1190,6 +1399,7 @@ int main()
 	TestV11MantleTakeoverAndBlackboardCompat();
 	TestDuplicateComposeAndLosingDriveAndGraphVarRetries();
 	TestSurfaceModifiers();
+	TestLookTargets();
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CharacterBusTest FAILED (%d failure(s))\n", g_failures);

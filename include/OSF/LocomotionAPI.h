@@ -1,6 +1,6 @@
 #pragma once
 
-// OSF Locomotion Character Bus v1.4 for Starfield 1.16.244.0.
+// OSF Locomotion Character Bus v1.5 for Starfield 1.16.244.0.
 // Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
 // Check the returned major version and structSize before using optional members.
 // See docs/LOCOMOTION_BUS_SPEC.md for a working example.
@@ -17,12 +17,13 @@ extern "C" {
 
 // Semantic version encoded as (major << 16) | minor.
 #define OSF_LOCOMOTION_API_MAJOR       1u
-#define OSF_LOCOMOTION_API_MINOR       4u
+#define OSF_LOCOMOTION_API_MINOR       5u
 #define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | 0u)
 #define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | 1u)
 #define OSF_LOCOMOTION_API_VERSION_1_2 ((OSF_LOCOMOTION_API_MAJOR << 16) | 2u)
 #define OSF_LOCOMOTION_API_VERSION_1_3 ((OSF_LOCOMOTION_API_MAJOR << 16) | 3u)
 #define OSF_LOCOMOTION_API_VERSION_1_4 ((OSF_LOCOMOTION_API_MAJOR << 16) | 4u)
+#define OSF_LOCOMOTION_API_VERSION_1_5 ((OSF_LOCOMOTION_API_MAJOR << 16) | 5u)
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
@@ -31,6 +32,7 @@ typedef uint64_t OSFGraphEventHandle;
 typedef uint64_t OSFActionOwnerHandle;
 typedef uint64_t OSFActionHandle;
 typedef uint64_t OSFSurfaceHandle;
+typedef uint64_t OSFLookTargetHandle;
 
 #define OSF_LOCOMOTION_INVALID_HANDLE  0ull
 
@@ -214,7 +216,7 @@ typedef struct OSFLocomotionBlackboardV1
 	float    havokCapsuleRadiusM;     // v1.1: live bhkCharacterController+0x3B0 capsule radius (m; default 0.35f)
 	uint32_t reserved2;               // Zero-filled for forward ABI compatibility
 	float    havokWallNormal[3];      // v1.1 tail: outward world wall normal from bhkCharacterController+0x120 (unit XYZ, or {0,0,0})
-	float    reserved3;               // Zero-filled alignment padding
+	float    visualHeadingRad;        // v1.5: visual body world yaw after root-offset lag (radians, CW from +Y; check apiVersion >= 1.5)
 } OSFLocomotionBlackboardV1;
 
 // ----------------------------------------------------------------------------
@@ -476,12 +478,43 @@ typedef struct OSFSurfaceModifierV2
 } OSFSurfaceModifierV2;
 
 // ----------------------------------------------------------------------------
-// Exported C Function Table (v1.4)
+// Cooperative look targets (v1.5)
+// ----------------------------------------------------------------------------
+// Blend an external look direction into Locomotion's upper-body AimOffset
+// (head, neck and cascaded upper torso). Unlike kOSFLease_YieldHeadNeck, a
+// look target does not block exclusive actions or disable AimOffset smoothing.
+// Locomotion yields it automatically during weapon-drawn/combat play, scenes,
+// scanner, AnimObjects, power casts and conflicting pose/head leases.
+enum OSFLookTargetMode : uint32_t
+{
+	kOSFLookTarget_None           = 0u,
+	kOSFLookTarget_WorldPosition  = 1u, // Look at targetWorld[3] (meters, Starfield RH Z-up)
+	kOSFLookTarget_RelativeAngles = 2u, // Body-relative yawRad (CW+ from visual forward) and pitchRad (+up)
+	kOSFLookTarget_WorldAngles    = 3u, // World yawRad (CW+ from +Y) and pitchRad (+up)
+};
+
+// Zero-initialize, then set structSize and mode. Negative or nonfinite inputs
+// reject the request. Weight clamps to [0, 1]; zero keeps the handle live
+// without preempting lower-priority nonzero look targets.
+typedef struct OSFLookTargetV1
+{
+	uint32_t structSize;        // sizeof(OSFLookTargetV1)
+	uint32_t mode;              // OSFLookTargetMode
+	int32_t  priority;          // Higher priority wins among nonzero weights; oldest live handle breaks ties
+	uint32_t ttlMs;             // Heartbeat in ms (50..2000, zero selects 300)
+	float    weight;            // Blend weight [0, 1] against Locomotion's camera/turn look
+	float    yawRad;            // Relative or world yaw (radians, CW+) for angle modes
+	float    pitchRad;          // Vertical pitch (radians, +up) for angle modes
+	float    targetWorld[3];    // World target XYZ (meters) for WorldPosition mode
+} OSFLookTargetV1;
+
+// ----------------------------------------------------------------------------
+// Exported C Function Table (v1.5)
 // ----------------------------------------------------------------------------
 typedef struct OSFLocomotionAPIv1
 {
 	uint32_t structSize;   // sizeof(OSFLocomotionAPIv1)
-	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_4
+	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_5
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
@@ -683,6 +716,18 @@ typedef struct OSFLocomotionAPIv1
 	uint8_t(__cdecl* UpdateSurfaceModifierV2)(
 		OSFSurfaceHandle            a_handle,
 		const OSFSurfaceModifierV2* a_modifier);
+
+	// --- 12. Cooperative look targets (v1.5) --------------------------------
+	// Check OSF_HasLookTargets(api) before calling.
+	// Highest priority with nonzero weight wins; oldest live handle breaks ties.
+	// Expiry and world reset invalidate the handle.
+	OSFLookTargetHandle(__cdecl* SubmitLookTarget)(
+		const char*            a_ownerTag,
+		const OSFLookTargetV1* a_target);
+	uint8_t(__cdecl* UpdateLookTarget)(
+		OSFLookTargetHandle    a_handle,
+		const OSFLookTargetV1* a_target);
+	void(__cdecl* ReleaseLookTarget)(OSFLookTargetHandle a_handle);
 } OSFLocomotionAPIv1;
 
 // The request export checks only the major version. Use this before calling
@@ -692,6 +737,14 @@ static inline uint8_t OSF_HasSurfaceModifiersV2(const OSFLocomotionAPIv1* api)
 	return api && api->structSize >= offsetof(OSFLocomotionAPIv1, UpdateSurfaceModifierV2) + sizeof(api->UpdateSurfaceModifierV2) &&
 		(api->apiVersion >> 16) == OSF_LOCOMOTION_API_MAJOR && api->apiVersion >= OSF_LOCOMOTION_API_VERSION_1_4 &&
 		api->SubmitSurfaceModifierV2 && api->UpdateSurfaceModifierV2 && api->ReleaseSurfaceModifier;
+}
+
+// Use this before calling any v1.5 look-target function or reading visualHeadingRad.
+static inline uint8_t OSF_HasLookTargets(const OSFLocomotionAPIv1* api)
+{
+	return api && api->structSize >= offsetof(OSFLocomotionAPIv1, ReleaseLookTarget) + sizeof(api->ReleaseLookTarget) &&
+		(api->apiVersion >> 16) == OSF_LOCOMOTION_API_MAJOR && api->apiVersion >= OSF_LOCOMOTION_API_VERSION_1_5 &&
+		api->SubmitLookTarget && api->UpdateLookTarget && api->ReleaseLookTarget;
 }
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);

@@ -1,4 +1,4 @@
-# Character Bus v1.4
+# Character Bus v1.5
 
 Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, drive movement or edit the third-person pose. For the final local pose or composed world transforms, use [player compose callbacks](COMPOSE_API.md).
 
@@ -40,7 +40,7 @@ bool ReadPlayer(const OSFLocomotionAPIv1* api, OSFLocomotionBlackboardV1& state)
 
 The export checks only the major version. Check the returned version and table size before using a newer member. `GetPlayerBlackboard` returns false until the first player update after startup or a world reset. On success, `structSize` is the number of bytes copied.
 
-- Positions use meters and velocities use m/s. Z points up. Heading increases clockwise from +Y in radians, so forward is `(sin H, cos H)`.
+- Positions use meters and velocities use m/s. Z points up. Heading increases clockwise from +Y in radians, so forward is `(sin H, cos H)`. On v1.5+, `visualHeadingRad` reports the live visual body facing after root-offset lag.
 - `inputMoveX` and `inputMoveY` are camera-relative, from −1 to 1. Positive values mean right and forward. Check `inputFlags` for actions.
 - Use `havokWallContact` and `havokWallNormal` for current contact. To check ahead, batch up to 32 requests with `CastWorldRays` or `SweepWorldSpheres`. Both ignore the player. Check each hit separately.
 
@@ -84,6 +84,42 @@ void UpdateMud(const OSFLocomotionAPIv1* api, OSFSurfaceHandle& handle, bool dee
 - Up to 16 handles coexist. The smallest multiplier for each gait, acceleration and turning wins independently. The largest braking multiplier wins. The highest-priority nonempty context selects the animation condition. Ties favor the oldest live handle. An unknown context uses ordinary pack selection. Pack priority still determines each slot.
 - A zero timeout selects 300 ms. Other timeouts clamp to 50–2,000 ms of steady time. An update replaces the whole request and renews the timeout. A rejected update leaves any unexpired request untouched. Zero on submission means refusal. Stop publishing stale samples, release on exit and reacquire from fresh data after expiry or a world reset.
 - The v1.0–v1.3 table prefixes remain in place. The v1.3 surface functions support uniform movement only. Rebuild experimental v4 add-ons as OSFA v5 for named contexts.
+
+## Cooperative look targets
+
+Use a look target to steer the character's head, neck and upper torso through Locomotion's AimOffset (for example, an NPC gaze, point-of-interest or headtracking mod). No pose lease or rig hook is needed, and active look targets never block exclusive full-body actions.
+
+Resolve the export, request `OSF_LOCOMOTION_API_VERSION_1_5` and call `OSF_HasLookTargets(api)`. Leave the feature off when the check fails.
+
+```cpp
+// Submit a world-space point (e.g. an NPC's head) from a game-thread scan or stage 50 callback.
+void UpdateNpcGaze(const OSFLocomotionAPIv1* api, OSFLookTargetHandle& handle,
+                   bool active, const float headWorld[3], float weight)
+{
+    if (!OSF_HasLookTargets(api)) return;
+    if (!active) {
+        if (handle) api->ReleaseLookTarget(handle);
+        handle = 0;
+        return;
+    }
+
+    OSFLookTargetV1 target{
+        .structSize = sizeof(OSFLookTargetV1),
+        .mode = kOSFLookTarget_WorldPosition,
+        .priority = 10,
+        .ttlMs = 350,
+        .weight = weight,
+        .targetWorld = { headWorld[0], headWorld[1], headWorld[2] }
+    };
+    if (!handle || !api->UpdateLookTarget(handle, &target))
+        handle = api->SubmitLookTarget("MyGazeMod", &target);
+}
+```
+
+- Zero-initialize the request and set `structSize` and `mode`. Negative or nonfinite inputs reject the request. `weight` clamps to 0–1; zero keeps the handle alive without preempting lower-priority nonzero targets.
+- `kOSFLookTarget_WorldPosition` re-projects `targetWorld` every animation frame against the live eye height and `visualHeadingRad`, fading smoothly over 0.25–0.45 m close range and 95°–130° behind the character so turning past a point never snaps. `kOSFLookTarget_WorldAngles` takes world `yawRad` (CW from +Y) and `pitchRad` (+up) with the same rear fade. `kOSFLookTarget_RelativeAngles` takes body-relative angles directly. Resolved angles clamp to ±90° yaw and −55° to +50° pitch and inherit AimOffset's cascaded Head → Chest lead-lag springs.
+- Up to 16 handles coexist. The highest-priority nonzero weight wins; the oldest live handle breaks ties. A zero timeout selects 300 ms; other timeouts clamp to 50–2,000 ms of steady time. Updates replace the whole request and renew the timeout. A rejected update leaves any unexpired handle untouched. Expiry and world reset invalidate handles.
+- Locomotion automatically yields cooperative look targets during weapon-drawn/combat play, scenes, the scanner, AnimObjects, power casts, or active full-body, upper-body, or head/neck leases, and glides smoothly back to camera look on release or expiry. Use `CastWorldRays` for line-of-sight checks. For direct bone writes outside holstered AimOffset, pair `kOSFLease_YieldHeadNeck` with a `kOSFPoseStage_PostLocomotion` or `kOSFPoseStage_PreComposeFinal` pose layer instead.
 
 ## Exclusive full-body actions
 

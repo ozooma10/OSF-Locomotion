@@ -486,9 +486,38 @@ namespace OSF::Locomotion::API
 			} catch (...) {}
 		}
 
+		OSFLookTargetHandle __cdecl ApiSubmitLookTarget(const char* a_owner, const OSFLookTargetV1* a_target) noexcept
+		{
+			try {
+				const auto handle = CharacterBus::GetSingleton().Core().SubmitLookTarget(a_target, CharacterBus::NowSteadyNs());
+				if (handle) REX::DEBUG("[Bus] LookTarget #{} submitted by '{}'", handle, a_owner ? a_owner : "anonymous");
+				return handle;
+			} catch (...) {
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+		}
+
+		uint8_t __cdecl ApiUpdateLookTarget(OSFLookTargetHandle a_handle, const OSFLookTargetV1* a_target) noexcept
+		{
+			try {
+				return CharacterBus::GetSingleton().Core().UpdateLookTarget(a_handle, a_target, CharacterBus::NowSteadyNs()) ? 1u : 0u;
+			} catch (...) {
+				return 0u;
+			}
+		}
+
+		void __cdecl ApiReleaseLookTarget(OSFLookTargetHandle a_handle) noexcept
+		{
+			try {
+				if (CharacterBus::GetSingleton().Core().ReleaseLookTarget(a_handle)) {
+					REX::DEBUG("[Bus] LookTarget #{} released", a_handle);
+				}
+			} catch (...) {}
+		}
+
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
-			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_4,
+			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_5,
 			.GetPlayerBlackboard = &ApiGetPlayerBlackboard,
 			.AcquireLease = &ApiAcquireLease,
 			.RefreshLease = &ApiRefreshLease,
@@ -522,6 +551,9 @@ namespace OSF::Locomotion::API
 			.ReleaseSurfaceModifier = &ApiReleaseSurfaceModifier,
 			.SubmitSurfaceModifierV2 = &ApiSubmitSurfaceModifierV2,
 			.UpdateSurfaceModifierV2 = &ApiUpdateSurfaceModifierV2,
+			.SubmitLookTarget = &ApiSubmitLookTarget,
+			.UpdateLookTarget = &ApiUpdateLookTarget,
+			.ReleaseLookTarget = &ApiReleaseLookTarget,
 		};
 	}
 
@@ -562,6 +594,11 @@ namespace OSF::Locomotion::API
 	SurfaceModifierSnapshot CharacterBus::QuerySurfaceModifier() noexcept
 	{
 		return _core.QuerySurfaceModifier(NowSteadyNs());
+	}
+
+	LookTargetSnapshot CharacterBus::QueryLookTarget() noexcept
+	{
+		return _core.QueryLookTarget(NowSteadyNs());
 	}
 
 	ExitVelocitySnapshot CharacterBus::ConsumePendingExitVelocity() noexcept

@@ -5,7 +5,6 @@
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
-#include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
@@ -49,7 +48,6 @@ namespace OSF::Locomotion::Bench
 			bool orientWarp = true;
 			bool offsetRoot = true;
 			bool leanAndAimOffset = true;
-			bool contextualGaze = true;
 			bool groundedBodyDyn = true;
 			bool armClearance = true;
 			bool footLockIK = true;
@@ -71,7 +69,7 @@ namespace OSF::Locomotion::Bench
 			kInertializerUpdate,
 			kStackInertializerRecord,
 			kPoseHistoryFk,
-			kAdditiveLeanAndGaze,
+			kAdditiveLeanAndLook,
 			kGroundedBodyDyn,
 			kArmClearance,
 			kAerialBodyDyn,
@@ -96,7 +94,7 @@ namespace OSF::Locomotion::Bench
 			"10_InertializerUpdate",
 			"10b_StackInertializerRecord",
 			"11_PoseHistoryFk",
-			"12_AdditiveLeanAndGaze",
+			"12_AdditiveLeanAndLook",
 			"13_GroundedBodyDynamics",
 			"14_ArmClearance",
 			"15_AerialBodyDynamics",
@@ -204,13 +202,6 @@ namespace OSF::Locomotion::Bench
 				_idleBreak.Configure(_db, 0x5A17E3C1u);
 				_rigBuf = a_fx.rigLocalBuf;
 
-				_gazeSnap.count = 4u;
-				_gazeSnap.generation = 1u;
-				_gazeSnap.candidates[0] = { 0x1001u, { 1.3f, 2.5f, 1.65f }, true,  false, true };
-				_gazeSnap.candidates[1] = { 0x1002u, { -1.8f, 3.0f, 1.68f }, false, true,  true };
-				_gazeSnap.candidates[2] = { 0x1003u, { 0.9f, 4.2f, 1.62f }, false, false, true };
-				_gazeSnap.candidates[3] = { 0x1004u, { -1.0f, 1.8f, 1.70f }, false, false, true };
-
 				Reset();
 			}
 
@@ -224,7 +215,6 @@ namespace OSF::Locomotion::Bench
 				_stackInertializer.Reset();
 				_offsetRoot.Reset();
 				_leanAndLook.Reset();
-				_gaze.Reset();
 				_groundedDyn.Reset();
 				_aerialDyn.Reset();
 				_armClearance.Reset();
@@ -596,38 +586,18 @@ namespace OSF::Locomotion::Bench
 					}
 				}
 
-				// Stage 12: AdditiveLeanAndLook + ContextualGaze (holstered full-body)
-				if (!_combatMode && (a_flags.leanAndAimOffset || a_flags.contextualGaze)) {
+				// Stage 12: AdditiveLeanAndLook (holstered full-body)
+				if (!_combatMode && a_flags.leanAndAimOffset) {
 					t0 = mark();
-					ContextualGazeController::Output gazeOut{};
-					if (a_flags.contextualGaze) {
-						ContextualGazeController::Input gIn{};
-						gIn.enabled = !a_in.inAir;
-						gIn.grounded = !a_in.inAir;
-						gIn.isCrouching = a_in.crouch;
-						gIn.hasMoveInput = hasMove;
-						gIn.capsuleWorld[0] = _capX;
-						gIn.capsuleWorld[1] = _capY;
-						gIn.capsuleWorld[2] = a_in.capsuleZ;
-						gIn.visualWorldHeading = postVisualHeading;
-						gIn.camWorldYaw = a_in.camYaw;
-						gIn.camPitchRad = a_in.camPitch;
-						gIn.desiredWorldYaw = desYaw;
-						gIn.speedXY = query.actualSpeedXY;
-						gazeOut = _gaze.Update(gIn, _gazeSnap, a_dt);
-					}
-					if (a_flags.leanAndAimOffset) {
-						_leanAndLook.UpdateAndApply(
-							_displayedPose, _fx.upperBodyChain, postVisualHeading,
-							_trajectory.SmoothedVelX(), _trajectory.SmoothedVelY(),
-							a_in.camYaw, a_in.camPitch, desYaw, hasMove, a_dt, feel.leanAndLook,
-							_fx.leanLib.IsReady() ? &_fx.leanLib : nullptr,
-							std::clamp(1.0f - disableLeans, 0.0f, 1.0f),
-							_fx.aimOffsetLib.IsReady() ? &_fx.aimOffsetLib : nullptr,
-							a_in.crouch, a_in.inAir ? 0.45f : 1.0f,
-							gazeOut.active, gazeOut.yawDeg, gazeOut.pitchDeg, gazeOut.blendWeight);
-					}
-					a_col.Record(E2EStage::kAdditiveLeanAndGaze, mark() - t0, usPerTick);
+					_leanAndLook.UpdateAndApply(
+						_displayedPose, _fx.upperBodyChain, postVisualHeading,
+						_trajectory.SmoothedVelX(), _trajectory.SmoothedVelY(),
+						a_in.camYaw, a_in.camPitch, desYaw, hasMove, a_dt, feel.leanAndLook,
+						_fx.leanLib.IsReady() ? &_fx.leanLib : nullptr,
+						std::clamp(1.0f - disableLeans, 0.0f, 1.0f),
+						_fx.aimOffsetLib.IsReady() ? &_fx.aimOffsetLib : nullptr,
+						a_in.crouch, a_in.inAir ? 0.45f : 1.0f);
+					a_col.Record(E2EStage::kAdditiveLeanAndLook, mark() - t0, usPerTick);
 				}
 
 				// Stage 13: GroundedBodyDynamics (slope posture)
@@ -797,8 +767,6 @@ namespace OSF::Locomotion::Bench
 			Inertializer                   _stackInertializer;
 			OffsetRootBoneController       _offsetRoot;
 			AdditiveLeanAndLookController  _leanAndLook;
-			ContextualGazeController       _gaze;
-			GazePoiSnapshot                _gazeSnap{};
 			GroundedBodyDynamicsController _groundedDyn;
 			AerialBodyDynamicsController   _aerialDyn;
 			ArmClearanceController         _armClearance;
@@ -1170,7 +1138,6 @@ namespace OSF::Locomotion::Bench
 				{ "OrientationWarper (SoA)",      without(&FeatureFlags::orientWarp) },
 				{ "GroundedBodyDynamics",         without(&FeatureFlags::groundedBodyDyn) },
 				{ "ArmClearance",                 without(&FeatureFlags::armClearance) },
-				{ "ContextualGaze (4 POIs)",      without(&FeatureFlags::contextualGaze) },
 				{ "OffsetRootBone (Rot+XY)",      without(&FeatureFlags::offsetRoot) },
 			};
 

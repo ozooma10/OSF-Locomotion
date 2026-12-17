@@ -968,6 +968,9 @@ namespace OSF::Locomotion::Telemetry
 				a_bb.havokWallNormal[0] = havokContact.wallNormal[0];
 				a_bb.havokWallNormal[1] = havokContact.wallNormal[1];
 				a_bb.havokWallNormal[2] = havokContact.wallNormal[2];
+				if (!a_preservePostDriverBits) {
+					a_bb.visualHeadingRad = player->data.angle.z;
+				}
 				a_bb.extFlags2 = priorPostBits;
 				if (hasSyncJumpState && syncJumpState == 3)           a_bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
 				if (bus.QueryTeleportCarry(false).active)             a_bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
@@ -994,6 +997,7 @@ namespace OSF::Locomotion::Telemetry
 					preBb.gravityScaleG = hasGravityScale ? nativeGravityScale : 1.0f;
 					preBb.groundDistanceM = -1.0f;
 					preBb.clipIndex = -1;
+					preBb.visualHeadingRad = player->data.angle.z;
 				}
 				populateCommonBb(preBb, externalLeaseMask, /*a_preservePostDriverBits=*/true);
 				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, preBb, actorRootPtr);
@@ -1108,6 +1112,7 @@ namespace OSF::Locomotion::Telemetry
 				bb.groundNormal[1] = mmStatus.groundNormal[1];
 				bb.groundNormal[2] = mmStatus.groundNormal[2];
 				bb.slopeGrade = mmStatus.slopeGrade;
+				bb.visualHeadingRad = driverLoaded ? mmStatus.visualHeadingRad : player->data.angle.z;
 				const bool boostPackNow = driverLoaded
 					? mmStatus.boostPackActive
 					: (hasSyncJumpState && syncJumpState == 3);

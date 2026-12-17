@@ -2065,10 +2065,10 @@ namespace OSF::Locomotion::Animation
 			const AdditiveAimOffsetLibrary*           a_aimOffsetLib = nullptr,
 			bool                                      a_isCrouching = false,
 			float                                     a_aimOffsetWeight = 1.0f,
-			bool                                      a_hasPoiGaze = false,
-			float                                     a_poiYawDeg = 0.0f,
-			float                                     a_poiPitchDeg = 0.0f,
-			float                                     a_poiWeight = 0.0f) noexcept
+			bool                                      a_hasLookTarget = false,
+			float                                     a_lookTargetYawDeg = 0.0f,
+			float                                     a_lookTargetPitchDeg = 0.0f,
+			float                                     a_lookTargetWeight = 0.0f) noexcept
 		{
 			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
 			const float leanMask = std::clamp(a_leanWeight, 0.0f, 1.0f);
@@ -2249,27 +2249,27 @@ namespace OSF::Locomotion::Animation
 					                   wrapFade * sprintAtten * turnAtten;
 				}
 
-				// 5b. Contextual NPC Gaze blend (speaking NPCs, companions, close face-to-face NPCs):
+				// 5b. Cooperative Character Bus look target blend:
 				//     Blends cleanly into both procedural look and UE 5.8 .mmao AimOffset targets so
-				//     glances automatically inherit the cascaded Head->Chest lead-lag springs below.
-				const float poiW = (a_hasPoiGaze && std::isfinite(a_poiYawDeg) && std::isfinite(a_poiPitchDeg))
-					? std::clamp(a_poiWeight, 0.0f, 1.0f)
+				//     external look targets automatically inherit the cascaded Head->Chest lead-lag springs below.
+				const float lookW = (a_hasLookTarget && std::isfinite(a_lookTargetYawDeg) && std::isfinite(a_lookTargetPitchDeg))
+					? std::clamp(a_lookTargetWeight, 0.0f, 1.0f)
 					: 0.0f;
-				if (poiW > 1e-4f) {
-					const float clampedPoiYawDeg = std::clamp(a_poiYawDeg, -90.0f, 90.0f);
-					const float clampedPoiPitchDeg = std::clamp(a_poiPitchDeg, -55.0f, 50.0f);
+				if (lookW > 1e-4f) {
+					const float clampedLookYawDeg = std::clamp(a_lookTargetYawDeg, -90.0f, 90.0f);
+					const float clampedLookPitchDeg = std::clamp(a_lookTargetPitchDeg, -55.0f, 50.0f);
 					if (!useMocapAimOffset) {
-						const float poiYawRad = std::clamp(
-							clampedPoiYawDeg * kDegToRad, -a_cfg.maxLookYawRad, a_cfg.maxLookYawRad);
-						const float poiPitchRad = std::clamp(
-							clampedPoiPitchDeg * kDegToRad, -a_cfg.maxLookPitchDownRad, a_cfg.maxLookPitchUpRad);
-						targetLookCw = targetLookCw + (poiYawRad - targetLookCw) * poiW;
-						targetLookPitch = targetLookPitch + (poiPitchRad - targetLookPitch) * poiW;
+						const float lookYawRad = std::clamp(
+							clampedLookYawDeg * kDegToRad, -a_cfg.maxLookYawRad, a_cfg.maxLookYawRad);
+						const float lookPitchRad = std::clamp(
+							clampedLookPitchDeg * kDegToRad, -a_cfg.maxLookPitchDownRad, a_cfg.maxLookPitchUpRad);
+						targetLookCw = targetLookCw + (lookYawRad - targetLookCw) * lookW;
+						targetLookPitch = targetLookPitch + (lookPitchRad - targetLookPitch) * lookW;
 					}
 
-					targetAoYawDeg = targetAoYawDeg + (clampedPoiYawDeg - targetAoYawDeg) * poiW;
-					targetAoPitchDeg = targetAoPitchDeg + (clampedPoiPitchDeg - targetAoPitchDeg) * poiW;
-					targetAoWeight = std::max(targetAoWeight, 0.92f * aoMask * poiW);
+					targetAoYawDeg = targetAoYawDeg + (clampedLookYawDeg - targetAoYawDeg) * lookW;
+					targetAoPitchDeg = targetAoPitchDeg + (clampedLookPitchDeg - targetAoPitchDeg) * lookW;
+					targetAoWeight = std::max(targetAoWeight, 0.92f * aoMask * lookW);
 				}
 			}
 

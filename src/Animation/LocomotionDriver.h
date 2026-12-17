@@ -119,6 +119,7 @@ namespace OSF::Locomotion::Animation
 		float         speedScale = 1.0f;
 		float         groundNormal[3]{ 0.0f, 0.0f, 1.0f };
 		std::int8_t   slopeGrade = 0;
+		float         visualHeadingRad = 0.0f;
 		const char*   lowerOwner = "vanilla";
 		const char*   upperOwner = "vanilla";
 		const char*   yieldReason = "none";

@@ -83,13 +83,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
-			if (all || a_key == "locomotion.contextualGaze") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.contextualGaze", &v) == Status::Ok) {
-					rt.SetContextualGazeEnabled(v);
-				}
-			}
-
 			if (all || a_key == "locomotion.armCarriageDeg") {
 				double v = 0.0;
 				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {

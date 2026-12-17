@@ -14,6 +14,7 @@
 // Zero Starfield/Windows headers so `xmake test` covers every concurrency, ordering,
 // expiry, priority, and reset invariant directly offline.
 
+#include "Math/LocomotionMath.h"
 #include "OSF/LocomotionAPI.h"
 #include "Surface.h"
 
@@ -64,6 +65,105 @@ namespace OSF::Locomotion::API
 		SurfaceKey context;
 	};
 
+	struct LookTargetSnapshot
+	{
+		bool          active = false;
+		std::uint32_t mode = kOSFLookTarget_None;
+		std::int32_t  priority = 0;
+		float         weight = 0.0f;
+		float         yawRad = 0.0f;
+		float         pitchRad = 0.0f;
+		float         targetWorld[3]{ 0.0f, 0.0f, 0.0f };
+	};
+
+	struct ResolvedLookTarget
+	{
+		bool  active = false;
+		float yawDeg = 0.0f;
+		float pitchDeg = 0.0f;
+		float weight = 0.0f;
+	};
+
+	// Resolves an active cooperative look target into body-relative AimOffset angles
+	// (degrees, CW+ yaw from visual forward, +up pitch) with smooth rear-hemisphere
+	// and close-range attenuation so walking past a world target never snaps.
+	[[nodiscard]] inline ResolvedLookTarget ResolveLookTarget(
+		const LookTargetSnapshot& a_target,
+		const float               a_capsuleWorld[3],
+		bool                      a_isCrouching,
+		float                     a_visualWorldHeadingRad) noexcept
+	{
+		if (!a_target.active || !std::isfinite(a_target.weight) || a_target.weight <= 1e-4f ||
+		    !std::isfinite(a_visualWorldHeadingRad)) {
+			return {};
+		}
+
+		const float baseWeight = std::clamp(a_target.weight, 0.0f, 1.0f);
+		auto rearFade = [](float a_absYawDeg) noexcept {
+			return 1.0f - Math::Smoothstep(95.0f, 130.0f, a_absYawDeg);
+		};
+
+		float rawYawDeg = 0.0f;
+		float rawPitchDeg = 0.0f;
+		float effWeight = baseWeight;
+
+		switch (a_target.mode) {
+		case kOSFLookTarget_WorldPosition: {
+			if (!a_capsuleWorld ||
+			    !std::isfinite(a_capsuleWorld[0]) || !std::isfinite(a_capsuleWorld[1]) || !std::isfinite(a_capsuleWorld[2]) ||
+			    !std::isfinite(a_target.targetWorld[0]) || !std::isfinite(a_target.targetWorld[1]) || !std::isfinite(a_target.targetWorld[2])) {
+				return {};
+			}
+			const float eyeX = a_capsuleWorld[0];
+			const float eyeY = a_capsuleWorld[1];
+			const float eyeZ = a_capsuleWorld[2] + (a_isCrouching ? 1.05f : 1.56f);
+			const float dx = a_target.targetWorld[0] - eyeX;
+			const float dy = a_target.targetWorld[1] - eyeY;
+			const float dz = a_target.targetWorld[2] - eyeZ;
+			const float distXY = Math::FastHypot(dx, dy);
+			const float dist3D = std::sqrt(dx * dx + dy * dy + dz * dz);
+			const float distFade = Math::Smoothstep(0.25f, 0.45f, dist3D);
+			if (distFade <= 1e-4f) {
+				return {};
+			}
+			rawYawDeg = Math::WrapPi(std::atan2(dx, dy) - a_visualWorldHeadingRad) * Math::kRadToDeg;
+			rawYawDeg *= Math::Smoothstep(0.10f, 0.35f, distXY);
+			rawPitchDeg = std::atan2(dz, std::max(distXY, 0.35f)) * Math::kRadToDeg;
+			effWeight = baseWeight * distFade * rearFade(std::abs(rawYawDeg));
+			break;
+		}
+		case kOSFLookTarget_WorldAngles: {
+			if (!std::isfinite(a_target.yawRad) || !std::isfinite(a_target.pitchRad)) {
+				return {};
+			}
+			rawYawDeg = Math::WrapPi(a_target.yawRad - a_visualWorldHeadingRad) * Math::kRadToDeg;
+			rawPitchDeg = a_target.pitchRad * Math::kRadToDeg;
+			effWeight = baseWeight * rearFade(std::abs(rawYawDeg));
+			break;
+		}
+		case kOSFLookTarget_RelativeAngles: {
+			if (!std::isfinite(a_target.yawRad) || !std::isfinite(a_target.pitchRad)) {
+				return {};
+			}
+			rawYawDeg = Math::WrapPi(a_target.yawRad) * Math::kRadToDeg;
+			rawPitchDeg = a_target.pitchRad * Math::kRadToDeg;
+			break;
+		}
+		default:
+			return {};
+		}
+
+		if (effWeight <= 1e-4f) {
+			return {};
+		}
+		return ResolvedLookTarget{
+			true,
+			std::clamp(rawYawDeg, -90.0f, 90.0f),
+			std::clamp(rawPitchDeg, -55.0f, 50.0f),
+			effWeight
+		};
+	}
+
 	struct PoseLayerDispatchEntry
 	{
 		OSFPoseLayerHandle handle = OSF_LOCOMOTION_INVALID_HANDLE;
@@ -106,6 +206,9 @@ namespace OSF::Locomotion::API
 		static constexpr std::uint32_t kMinSurfaceTtlMs = 50u;
 		static constexpr std::uint32_t kMaxSurfaceTtlMs = 2000u;
 		static constexpr float         kMinSurfaceMultiplier = 0.30f;
+		static constexpr std::size_t   kMaxLookTargets = 16u;
+		static constexpr std::uint32_t kMinLookTargetTtlMs = 50u;
+		static constexpr std::uint32_t kMaxLookTargetTtlMs = 2000u;
 		static constexpr std::uint32_t kMinTeleportCarryMs = 16u;
 		static constexpr std::uint32_t kMaxTeleportCarryMs = 1000u;
 		static constexpr std::uint32_t kMinMoveDriveTtlMs = 16u;
@@ -763,6 +866,8 @@ namespace OSF::Locomotion::API
 			_hasMovementDrives.store(false, std::memory_order_release);
 			_surfaceModifiers = {};
 			_hasSurfaceModifiers.store(false, std::memory_order_release);
+			_lookTargets = {};
+			_hasLookTargets.store(false, std::memory_order_release);
 			_pendingExitVelHas = false;
 			_pendingExitVelX = 0.0f;
 			_pendingExitVelY = 0.0f;
@@ -868,6 +973,84 @@ namespace OSF::Locomotion::API
 			return out;
 		}
 
+		// --- 9. Cooperative Look Targets (v1.5) -----------------------------
+		OSFLookTargetHandle SubmitLookTarget(const OSFLookTargetV1* a_target, std::uint64_t a_nowNs) noexcept
+		{
+			LookTargetEntry next{};
+			if (!DecodeLookTarget(a_target, a_nowNs, next)) return OSF_LOCOMOTION_INVALID_HANDLE;
+			std::scoped_lock lock{ _mutex };
+			for (auto& slot : _lookTargets) {
+				if (slot.handle && a_nowNs < slot.expiresAtNs) continue;
+				next.handle = NextHandleLocked();
+				slot = next;
+				_hasLookTargets.store(true, std::memory_order_release);
+				return next.handle;
+			}
+			return OSF_LOCOMOTION_INVALID_HANDLE;
+		}
+
+		bool UpdateLookTarget(OSFLookTargetHandle a_handle, const OSFLookTargetV1* a_target,
+			std::uint64_t a_nowNs) noexcept
+		{
+			LookTargetEntry next{};
+			if (!a_handle || !DecodeLookTarget(a_target, a_nowNs, next)) return false;
+			std::scoped_lock lock{ _mutex };
+			for (auto& slot : _lookTargets) {
+				if (slot.handle != a_handle || a_nowNs >= slot.expiresAtNs) continue;
+				next.handle = a_handle;
+				slot = next;
+				_hasLookTargets.store(true, std::memory_order_release);
+				return true;
+			}
+			return false;
+		}
+
+		bool ReleaseLookTarget(OSFLookTargetHandle a_handle) noexcept
+		{
+			if (!a_handle) return false;
+			std::scoped_lock lock{ _mutex };
+			for (auto& slot : _lookTargets) {
+				if (slot.handle != a_handle) continue;
+				slot = {};
+				return true;
+			}
+			return false;
+		}
+
+		[[nodiscard]] LookTargetSnapshot QueryLookTarget(std::uint64_t a_nowNs) noexcept
+		{
+			if (!_hasLookTargets.load(std::memory_order_acquire)) return {};
+			std::scoped_lock lock{ _mutex };
+			bool anyLive = false;
+			const LookTargetEntry* winner = nullptr;
+			for (auto& slot : _lookTargets) {
+				if (!slot.handle) continue;
+				if (a_nowNs >= slot.expiresAtNs) {
+					slot = {};
+					continue;
+				}
+				anyLive = true;
+				if (slot.weight <= 0.0f) continue;
+				if (!winner || slot.priority > winner->priority ||
+				    (slot.priority == winner->priority && slot.handle < winner->handle)) {
+					winner = &slot;
+				}
+			}
+			if (!anyLive) _hasLookTargets.store(false, std::memory_order_release);
+			if (!winner) return {};
+			LookTargetSnapshot out{};
+			out.active = true;
+			out.mode = winner->mode;
+			out.priority = winner->priority;
+			out.weight = winner->weight;
+			out.yawRad = winner->yawRad;
+			out.pitchRad = winner->pitchRad;
+			out.targetWorld[0] = winner->targetWorld[0];
+			out.targetWorld[1] = winner->targetWorld[1];
+			out.targetWorld[2] = winner->targetWorld[2];
+			return out;
+		}
+
 	private:
 		// A callback can retire itself or another listener, including during nested
 		// dispatch. Never wait from a callback, since two workers could wait on
@@ -953,6 +1136,18 @@ namespace OSF::Locomotion::API
 			std::int32_t priority{};
 			SurfaceMotion motion;
 			SurfaceKey context;
+		};
+
+		struct LookTargetEntry
+		{
+			OSFLookTargetHandle handle{};
+			std::uint64_t       expiresAtNs{};
+			std::uint32_t       mode = kOSFLookTarget_None;
+			std::int32_t        priority = 0;
+			float               weight = 0.0f;
+			float               yawRad = 0.0f;
+			float               pitchRad = 0.0f;
+			float               targetWorld[3]{ 0.0f, 0.0f, 0.0f };
 		};
 
 		struct MovementDriveEntry
@@ -1154,6 +1349,42 @@ namespace OSF::Locomotion::API
 			return true;
 		}
 
+		static bool DecodeLookTarget(const OSFLookTargetV1* a_target, std::uint64_t a_nowNs,
+			LookTargetEntry& a_out) noexcept
+		{
+			if (!a_target || a_target->structSize < sizeof(*a_target)) return false;
+			if (!std::isfinite(a_target->weight) || a_target->weight < 0.0f) return false;
+			a_out = {};
+			a_out.mode = a_target->mode;
+			a_out.priority = a_target->priority;
+			a_out.weight = std::min(a_target->weight, 1.0f);
+			switch (a_target->mode) {
+			case kOSFLookTarget_WorldPosition:
+				if (!std::isfinite(a_target->targetWorld[0]) ||
+				    !std::isfinite(a_target->targetWorld[1]) ||
+				    !std::isfinite(a_target->targetWorld[2])) {
+					return false;
+				}
+				a_out.targetWorld[0] = a_target->targetWorld[0];
+				a_out.targetWorld[1] = a_target->targetWorld[1];
+				a_out.targetWorld[2] = a_target->targetWorld[2];
+				break;
+			case kOSFLookTarget_RelativeAngles:
+			case kOSFLookTarget_WorldAngles:
+				if (!std::isfinite(a_target->yawRad) || !std::isfinite(a_target->pitchRad)) {
+					return false;
+				}
+				a_out.yawRad = a_target->yawRad;
+				a_out.pitchRad = a_target->pitchRad;
+				break;
+			default:
+				return false;
+			}
+			const auto ttl = std::clamp(a_target->ttlMs ? a_target->ttlMs : 300u, kMinLookTargetTtlMs, kMaxLookTargetTtlMs);
+			a_out.expiresAtNs = ComputeExpiryNs(a_nowNs, ttl);
+			return true;
+		}
+
 		static bool ValidateMovementDriveInput(const OSFMovementDriveV1* a_drive) noexcept
 		{
 			if (!a_drive) {
@@ -1317,6 +1548,7 @@ namespace OSF::Locomotion::API
 		std::vector<MovementDriveEntry>           _moveDrives;
 		std::vector<RegisteredGraphEventListener> _graphListeners;
 		std::array<SurfaceModifierEntry, kMaxSurfaceModifiers> _surfaceModifiers{};
+		std::array<LookTargetEntry, kMaxLookTargets>           _lookTargets{};
 
 		std::atomic_bool                          _hasLeases{ false };
 		std::atomic<std::uint32_t>                _poseStageMask{ 0u };
@@ -1326,6 +1558,7 @@ namespace OSF::Locomotion::API
 		std::atomic<std::uint32_t>                _graphListenerMask{ 0u };
 		std::atomic_bool                          _hasTeleportCarry{ false };
 		std::atomic_bool                          _hasSurfaceModifiers{ false };
+		std::atomic_bool                          _hasLookTargets{ false };
 
 		std::uint32_t                             _cachedLeaseMask = 0u;
 		std::uint64_t                             _nextHandle = 1ull;

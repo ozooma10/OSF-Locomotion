@@ -61,13 +61,6 @@
         "default": true
       },
       {
-        "key": "locomotion.contextualGaze",
-        "type": "bool",
-        "label": "Contextual NPC gaze",
-        "hint": "Glance toward nearby NPCs while moving slowly with weapons holstered. Panning the camera cancels the glance.",
-        "default": true
-      },
-      {
         "key": "locomotion.armCarriageDeg",
         "type": "float",
         "label": "Arm spread (deg)",

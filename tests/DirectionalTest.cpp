@@ -879,17 +879,16 @@ namespace
 				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
 		}
 
-		// 6. DirectionalMovement, LoweredWeapon360 & ContextualGaze INI parsing & preservation across preset toggles.
+		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles
+		//    (legacy ContextualGaze key in existing user INIs is ignored cleanly).
 		FeelProfile dirCustom{};
 		Check(ParseIniText(
 			"[General]\nPreset = Smooth\nDirectionalMovement = false\nLoweredWeapon360 = false\nContextualGaze = false\n",
-			dirCustom), "ParseIniText accepts DirectionalMovement, LoweredWeapon360, and ContextualGaze keys");
+			dirCustom), "ParseIniText accepts DirectionalMovement and LoweredWeapon360 and ignores legacy ContextualGaze");
 		Check(!dirCustom.enableDirectional,
 			"INI DirectionalMovement=false parses cleanly");
 		Check(!dirCustom.enableLoweredWeapon360,
 			"INI LoweredWeapon360=false parses cleanly");
-		Check(!dirCustom.enableContextualGaze,
-			"INI ContextualGaze=false parses cleanly");
 
 		rt.SetDirectionalEnabled(false);
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
@@ -897,17 +896,13 @@ namespace
 		rt.SetLoweredWeapon360Enabled(false);
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableLoweredWeapon360,
 			"RuntimeConfig::SetLoweredWeapon360Enabled propagates via version bump");
-		rt.SetContextualGazeEnabled(false);
-		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableContextualGaze,
-			"RuntimeConfig::SetContextualGazeEnabled propagates via version bump");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360 && !cached.enableContextualGaze,
-			"Toggling Smooth <-> Responsive preserves 360 movement, LoweredWeapon360, and ContextualGaze switches");
+		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360,
+			"Toggling Smooth <-> Responsive preserves 360 movement and LoweredWeapon360 switches");
 		rt.SetDirectionalEnabled(true);
 		rt.SetLoweredWeapon360Enabled(true);
-		rt.SetContextualGazeEnabled(true);
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360 && cached.enableContextualGaze,
-			"RuntimeConfig::SnapshotIfChanged observes live 360 movement, LoweredWeapon360, and ContextualGaze switches");
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360,
+			"RuntimeConfig::SnapshotIfChanged observes live 360 movement and LoweredWeapon360 switches");
 		rt.SetPreset(FeelPreset::kSmooth);
 
 		// 7. Compositional configuration: explicit INI [Tuning] overrides must survive OSF Settings

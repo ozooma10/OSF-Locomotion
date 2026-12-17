@@ -6,7 +6,6 @@
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
-#include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
@@ -341,7 +340,7 @@ namespace OSF::Locomotion::Bench
 				a_fx.aimOffsetLib.IsReady() ? &a_fx.aimOffsetLib : nullptr, false, 1.0f,
 				true, 28.0f, 8.0f, 0.75f);
 			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.upperBodyChain.head[2])].rot[3]);
-		}, 1.0, "frame", "12 springs + mmlp + mmao + gaze");
+		}, 1.0, "frame", "12 springs + mmlp + mmao + lookTarget");
 
 		AdditiveLeanAndLookController leanProc;
 		a_runner.Measure("pose_warping", "AdditiveLeanAndLook::UpdateAndApply(Procedural)", [&]() {
@@ -365,12 +364,12 @@ namespace OSF::Locomotion::Bench
 	}
 
 	// =========================================================================
-	// Suite 7: Secondary Motion (BodyDynamics, AerialDynamics, ContextualGaze)
+	// Suite 7: Secondary Motion (BodyDynamics, AerialDynamics)
 	// =========================================================================
 	void RunSuiteSecondaryMotion(BenchRunner& a_runner, const BenchFixture& a_fx)
 	{
 		if (!a_runner.ShouldRunSuite("secondary_motion")) return;
-		a_runner.BeginSuite("secondary_motion", "GroundedBodyDynamics, AerialBodyDynamics & ContextualGaze");
+		a_runner.BeginSuite("secondary_motion", "GroundedBodyDynamics & AerialBodyDynamics");
 
 		const float dt = 1.0f / 60.0f;
 		auto pose = a_fx.poseRunA;
@@ -430,36 +429,6 @@ namespace OSF::Locomotion::Bench
 			}
 			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.aerialChain.lThigh)].rot[3]);
 		}, 1.0, "frame", "freefall bank + leg trail");
-
-		// 3. ContextualGazeController
-		ContextualGazeController gaze;
-		ContextualGazeController::Input gazeIn{};
-		gazeIn.enabled = true;
-		gazeIn.grounded = true;
-		gazeIn.hasMoveInput = true;
-		gazeIn.speedXY = 1.6f;
-		gazeIn.capsuleWorld[0] = 0.0f;
-		gazeIn.capsuleWorld[1] = 0.0f;
-		gazeIn.capsuleWorld[2] = 0.0f;
-
-		GazePoiSnapshot emptySnap{};
-		a_runner.Measure("secondary_motion", "ContextualGaze::Update(0_POIs)", [&]() {
-			const auto out = gaze.Update(gazeIn, emptySnap, dt);
-			DoNotOptimize(out.blendWeight);
-		}, 1.0, "frame", "empty POI fast path");
-
-		GazePoiSnapshot fullSnap{};
-		fullSnap.count = static_cast<std::uint8_t>(GazePoiSnapshot::kMaxCandidates);
-		fullSnap.generation = 1u;
-		fullSnap.candidates[0] = { 0x1001u, { 1.4f, 2.2f, 1.65f }, true,  false, true };
-		fullSnap.candidates[1] = { 0x1002u, { -2.0f, 3.1f, 1.68f }, false, true,  true };
-		fullSnap.candidates[2] = { 0x1003u, { 0.8f, 4.5f, 1.62f }, false, false, true };
-		fullSnap.candidates[3] = { 0x1004u, { -0.9f, 1.9f, 1.70f }, false, false, true };
-
-		a_runner.Measure("secondary_motion", "ContextualGaze::Update(4_POIs_active)", [&]() {
-			const auto out = gaze.Update(gazeIn, fullSnap, dt);
-			DoNotOptimize(out.yawDeg + out.pitchDeg);
-		}, 4.0, "poi", "full 4-candidate evaluation");
 	}
 
 	// =========================================================================

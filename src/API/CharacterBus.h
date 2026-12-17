@@ -37,6 +37,9 @@ namespace OSF::Locomotion::API
 		// Queries aggregate surface motion and the winning animation context.
 		[[nodiscard]] SurfaceModifierSnapshot QuerySurfaceModifier() noexcept;
 
+		// Queries the highest-priority active external cooperative look target.
+		[[nodiscard]] LookTargetSnapshot QueryLookTarget() noexcept;
+
 		// Consumes one-shot exit XY velocity seeded when a movement drive with
 		// kOSFMoveDrive_SeedExitVelocity releases or expires.
 		[[nodiscard]] ExitVelocitySnapshot ConsumePendingExitVelocity() noexcept;

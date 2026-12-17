@@ -27,7 +27,7 @@ Packs can target male players, female players or everyone. The game's player sex
 
 [Conditional packs](docs/PLAN.md#conditional-animation-packs) can switch while you play based on the visible spacesuit, local gravity, whether a weapon is drawn, and the equipped primary item or its [weapon type](docs/PLAN.md#weapon-types). A [single pack](docs/PLAN.md#multiple-sets-in-one-pack) can supply different animations for pistols, rifles, shotguns, heavy weapons and melee weapons, including modded items with the corresponding keywords. A hidden suit counts as ordinary clothing. Low gravity means more than 0.02 G and less than 0.8 G. Zero-G movement remains under the game's control.
 
-Plugins can also supply [named surfaces](docs/LOCOMOTION_BUS_SPEC.md#named-surfaces) through Character Bus v1.4. A matching animation pack can change the player's gait while the surface is active. Movement modifiers work independently of installed packs.
+Plugins can also supply [named surfaces](docs/LOCOMOTION_BUS_SPEC.md#named-surfaces) through Character Bus v1.4 and [cooperative look targets](docs/LOCOMOTION_BUS_SPEC.md#cooperative-look-targets) through Character Bus v1.5. A matching animation pack can change the player's gait while a surface is active. Movement modifiers work independently of installed packs.
 
 Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then a weapon type, then the alphabetically first pack ID. Within one pack the first listed set wins any remaining tie. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
 
@@ -54,7 +54,6 @@ Walk speed follows the active `SpeedProfile` automatically. Uncomment `WalkSpeed
 | 360 movement with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
-| Contextual NPC gaze | `ContextualGaze` | `true` |
 | Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
 | Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
 

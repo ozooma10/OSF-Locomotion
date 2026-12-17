@@ -11,7 +11,6 @@
 #include "Animation/LocomotionPack.h"
 #include "Animation/AnimPacks.h"
 #include "Animation/PackEquipment.h"
-#include "Animation/ContextualGaze.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
 #include "Animation/LowerBodyMask.h"
@@ -322,7 +321,6 @@ namespace OSF::Locomotion::Animation
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
-		ContextualGazeController       contextualGaze;
 		GroundedBodyDynamicsController groundedDynamics;
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
@@ -1081,7 +1079,6 @@ namespace OSF::Locomotion::Animation
 			offsetRoot.SyncCapsuleHeading(a_headingRad);
 			offsetRoot.SyncCapsulePosition(a_capsulePos.x, a_capsulePos.y);
 			leanAndLook.Reset();
-			contextualGaze.Reset();
 			armClearance.Reset();
 			turnPhase.Reset();
 			stopRotation = {};
@@ -1274,7 +1271,6 @@ namespace OSF::Locomotion::Animation
 					offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 					offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 					leanAndLook.Reset();
-					contextualGaze.Reset();
 					groundedDynamics.Reset();
 					aerialDynamics.Reset();
 					armClearance.Reset();
@@ -1311,7 +1307,6 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.SyncCapsuleHeading(a_ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(a_ctx.capsulePos.x, a_ctx.capsulePos.y);
 				leanAndLook.Reset();
-				contextualGaze.Reset();
 				footLock.Reset();
 				hasPrevGroundedSpeed = false;
 				smoothedForwardDecelMps2 = 0.0f;
@@ -2455,7 +2450,6 @@ namespace OSF::Locomotion::Animation
 				hasExternalHandbackFeet = false;
 				stackInertializer.Reset();
 				leanAndLook.Reset();
-				contextualGaze.Reset();
 				idleBreak.Reset();
 				footstepCtrl.Reset();
 				hasPoseHistory = false;
@@ -2724,10 +2718,10 @@ namespace OSF::Locomotion::Animation
 
 				if (a_lowerBodyOnly) {
 					leanAndLook.Reset();
-					contextualGaze.Reset();
 				} else {
 					auto leanCfg = a_feelCfg.leanAndLook;
 					const bool leaseYieldHeadNeck = (a_ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
+					const bool leaseYieldUpper = (a_ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
 					if (leaseYieldHeadNeck) {
 						// Preserve torso banking/pitch while letting an external headtracking / facial
 						// behavior graph (or vanilla dialogue look-at) own C_Neck/C_Head cleanly.
@@ -2769,35 +2763,22 @@ namespace OSF::Locomotion::Animation
 						? 0.0f
 						: (a_airStep.isAirbornePose ? 0.45f : 1.0f);
 
-					// Contextual NPC Gaze (nearby speaking NPCs, companions, and close face-to-face friendly NPCs).
-					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAdditiveLeanAndGaze);
-					const bool gazeEnabled = a_feelCfg.enableContextualGaze &&
-					                         !a_combatMode && !a_lowerBodyOnly &&
-					                         !leaseYieldHeadNeck &&
-					                         !a_airStep.isAirbornePose &&
-					                         !a_ctx.isScannerOpen &&
-					                         !curInteractYield.animObjHeld &&
-					                         !curInteractYield.powerCastHeld;
-					const GazePoiSnapshot gazeSnap = gazeEnabled
-						? Movement::DirectionalController::GetSingleton().ReadGazePoiSnapshot()
-						: GazePoiSnapshot{};
-					ContextualGazeController::Input gazeIn{};
-					gazeIn.enabled = gazeEnabled;
-					gazeIn.yieldHeadNeck = leaseYieldHeadNeck;
-					gazeIn.weaponDrawnOrLowered = a_combatMode || a_lowerBodyOnly;
-					gazeIn.isAirborne = a_airStep.isAirbornePose;
-					gazeIn.grounded = !a_airStep.isAirbornePose && hasLastGroundNormal;
-					gazeIn.isCrouching = a_ctx.isSneaking;
-					gazeIn.hasMoveInput = a_sampled.hasMoveInput;
-					gazeIn.capsuleWorld[0] = a_ctx.capsulePos.x;
-					gazeIn.capsuleWorld[1] = a_ctx.capsulePos.y;
-					gazeIn.capsuleWorld[2] = a_ctx.capsulePos.z;
-					gazeIn.visualWorldHeading = postVisualHeading;
-					gazeIn.camWorldYaw = a_ctx.cameraYawRad;
-					gazeIn.camPitchRad = a_ctx.cameraPitchRad;
-					gazeIn.desiredWorldYaw = postDesiredWorldYaw;
-					gazeIn.speedXY = a_query.actualSpeedXY;
-					const ContextualGazeController::Output gazeOut = contextualGaze.Update(gazeIn, gazeSnap, a_dt);
+					// Optional cooperative look target from Character Bus v1.5 (e.g. external NPC gaze or headtracking mods).
+					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAdditiveLeanAndLook);
+					const bool lookTargetAllowed =
+						!a_combatMode && !a_lowerBodyOnly &&
+						!leaseYieldHeadNeck && !leaseYieldUpper &&
+						!a_ctx.isScannerOpen &&
+						!curInteractYield.animObjHeld &&
+						!curInteractYield.powerCastHeld;
+					API::ResolvedLookTarget lookOut{};
+					if (lookTargetAllowed) {
+						const auto busLook = API::CharacterBus::GetSingleton().QueryLookTarget();
+						if (busLook.active) {
+							const float capPos[3]{ a_ctx.capsulePos.x, a_ctx.capsulePos.y, a_ctx.capsulePos.z };
+							lookOut = API::ResolveLookTarget(busLook, capPos, a_ctx.isSneaking, postVisualHeading);
+						}
+					}
 
 					leanAndLook.UpdateAndApply(
 						displayedPose, upperBodyChain, postVisualHeading,
@@ -2809,10 +2790,10 @@ namespace OSF::Locomotion::Animation
 						aimOffsetLib.IsReady() ? &aimOffsetLib : nullptr,
 						a_ctx.isSneaking,
 						aoWeight,
-						gazeOut.active,
-						gazeOut.yawDeg,
-						gazeOut.pitchDeg,
-						gazeOut.blendWeight);
+						lookOut.active,
+						lookOut.yawDeg,
+						lookOut.pitchDeg,
+						lookOut.weight);
 				}
 			}
 
@@ -3689,7 +3670,6 @@ namespace OSF::Locomotion::Animation
 				_impl->aimOffsetLib.PoseCount(), _impl->aimOffsetLib.BoundBoneCount(), _impl->aimOffsetLib.BoneCount());
 		}
 		_impl->leanAndLook.Reset();
-		_impl->contextualGaze.Reset();
 		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
@@ -3895,7 +3875,6 @@ namespace OSF::Locomotion::Animation
 		_impl->upperBodyRelease.Reset();
 		_impl->offsetRoot.Reset();
 		_impl->leanAndLook.Reset();
-		_impl->contextualGaze.Reset();
 		_impl->groundedDynamics.Reset();
 		_impl->aerialDynamics.Reset();
 		_impl->armClearance.Reset();
@@ -3997,6 +3976,7 @@ namespace OSF::Locomotion::Animation
 			std::scoped_lock l{ _impl->lock };
 			status.loaded = _impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = _impl->enabled.load(std::memory_order_relaxed);
+			status.visualHeadingRad = a_ctx.headingRad;
 			const bool allowRigWarn = !a_ctx.isFirstPerson && (a_ctx.cameraState == RE::CameraState::kThirdPerson);
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
@@ -4457,6 +4437,7 @@ namespace OSF::Locomotion::Animation
 					status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
 					status.playRate = _impl->playRate;
 					status.bankMode = ToPublicBankMode(_impl->activeBankMode);
+					status.visualHeadingRad = _impl->offsetRoot.VisualWorldHeading(a_ctx.headingRad);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 					status.lowerOwner = _impl->ActiveLowerOwnerName();
 					status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, lowerBodyOnly);
