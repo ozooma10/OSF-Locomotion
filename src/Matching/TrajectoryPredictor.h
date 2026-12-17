@@ -66,6 +66,9 @@ namespace OSF::Locomotion::Matching
 		float profileWalkSpeedMps = Movement::kWalkSpeedMps;
 		float profileJogSpeedMps = Movement::kJogSpeedMps;
 		float profileSprintSpeedMps = Movement::kSprintSpeedMps;
+		// Active bank's authored forward clip speeds (e.g. 1.69/3.83 base GASP or 1.01/2.26 deep snow).
+		float walkClipSpeedMps = 1.69f;
+		float jogClipSpeedMps = 3.83f;
 		// Closed-form predicted remaining stopping distance (m) & time (s) while decelerating to rest
 		// (< 0 when actively moving or not populated).
 		float predictedStopDistM = -1.0f;
@@ -814,6 +817,8 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.profileWalkSpeedMps = a_cfg.walkSpeedMps;
 			a_ioQuery.profileJogSpeedMps = a_cfg.jogSpeedMps;
 			a_ioQuery.profileSprintSpeedMps = a_cfg.sprintSpeedMps;
+			a_ioQuery.walkClipSpeedMps = a_cfg.walkClipSpeedMps;
+			a_ioQuery.jogClipSpeedMps = a_cfg.jogClipSpeedMps;
 			if (a_ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
 					Movement::BrakeSpring::Begin(
@@ -1090,9 +1095,14 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// Detect ADS / Walk vs Hipfire Run vs Forward Sprint.
-			// Starfield's live `Speed` graph var drops immediately to ~1.5-2.2 m/s on ADS / heavy walk.
+			// Starfield's live `Speed` graph var drops immediately to ~1.5-2.2 m/s on ADS / heavy walk,
+			// scaled proportionally when a slower conditional pack (e.g. deep snow) is active.
+			const float jogRatio = std::clamp(a_cfg.jogClipSpeedMps / 3.83f, 0.35f, 1.50f);
+			const float walkRatio = std::clamp(a_cfg.walkClipSpeedMps / 1.69f, 0.35f, 1.50f);
+			const float crouchRatio = std::clamp(a_cfg.crouchClipSpeedMps / 1.69f, 0.35f, 1.50f);
+			const float sprintRatio = std::clamp(a_cfg.sprintClipSpeedMps / 5.98f, 0.35f, 1.50f);
 			const bool effSprint = !a_isCrouching && a_sprintHeld && isMoving && (moveLocalY > 0.25f);
-			const bool nativeSlow = a_hasNativeSpeed && (a_nativeSpeedMps > 0.10f) && (a_nativeSpeedMps <= 2.45f);
+			const bool nativeSlow = a_hasNativeSpeed && (a_nativeSpeedMps > 0.10f) && (a_nativeSpeedMps <= 2.45f * jogRatio);
 			const bool walkOrAds = !a_isCrouching && !effSprint &&
 			                       (a_walkMode || (isMoving && mag < 0.55f) || nativeSlow);
 
@@ -1106,9 +1116,10 @@ namespace OSF::Locomotion::Matching
 				refDirY = velLocalY;
 			}
 
-			const float dirClipSpeed = StrafeClipSpeedForDir(a_isCrouching, effSprint, walkOrAds, refDirY);
-			const float defaultPhysFwd = a_isCrouching ? 2.05f : (effSprint ? 6.35f : (walkOrAds ? 1.80f : 4.55f));
-			const float defaultPhysDir = defaultPhysFwd * (dirClipSpeed / std::max(0.5f, StrafeClipSpeedForDir(a_isCrouching, effSprint, walkOrAds, 1.0f)));
+			const float strafeRatio = a_isCrouching ? crouchRatio : (effSprint ? sprintRatio : (walkOrAds ? walkRatio : jogRatio));
+			const float dirClipSpeed = StrafeClipSpeedForDir(a_isCrouching, effSprint, walkOrAds, refDirY) * strafeRatio;
+			const float defaultPhysFwd = (a_isCrouching ? 2.05f : (effSprint ? 6.35f : (walkOrAds ? 1.80f : 4.55f))) * strafeRatio;
+			const float defaultPhysDir = defaultPhysFwd * (dirClipSpeed / std::max(0.5f, StrafeClipSpeedForDir(a_isCrouching, effSprint, walkOrAds, 1.0f) * strafeRatio));
 			const float physRefSpeed = (isMoving && a_hasNativeSpeed && a_nativeSpeedMps >= 0.65f)
 				? a_nativeSpeedMps
 				: defaultPhysDir;
@@ -1219,6 +1230,8 @@ namespace OSF::Locomotion::Matching
 			a_ioQuery.profileWalkSpeedMps = a_cfg.walkSpeedMps;
 			a_ioQuery.profileJogSpeedMps = a_cfg.jogSpeedMps;
 			a_ioQuery.profileSprintSpeedMps = a_cfg.sprintSpeedMps;
+			a_ioQuery.walkClipSpeedMps = a_cfg.walkClipSpeedMps;
+			a_ioQuery.jogClipSpeedMps = a_cfg.jogClipSpeedMps;
 			if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = _speedXY,

@@ -530,9 +530,12 @@ namespace OSF::Locomotion::Matching
 			[[nodiscard]] static QueryEvalContext Build(const QueryFeatures& a_q) noexcept
 			{
 				QueryEvalContext ctx{};
-				ctx.activelyMoving = (a_q.isMoving && a_q.desiredSpeedXY > 0.15f) || (a_q.desiredSpeedXY > 0.50f);
-				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= 2.4f);
-				ctx.wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > 2.4f && !a_q.walkMode;
+				const float walkRatio = std::clamp(a_q.walkClipSpeedMps / 1.69f, 0.35f, 1.50f);
+				const float jogRatio = std::clamp(a_q.jogClipSpeedMps / 3.83f, 0.35f, 1.50f);
+				const float walkJogSplit = 2.40f * jogRatio;
+				ctx.activelyMoving = (a_q.isMoving && a_q.desiredSpeedXY > 0.15f) || (a_q.desiredSpeedXY > 0.50f * walkRatio);
+				ctx.wantsWalk = !a_q.isCrouching && ctx.activelyMoving && (a_q.walkMode || a_q.desiredSpeedXY <= walkJogSplit);
+				ctx.wantsJogOrFaster = !a_q.isCrouching && a_q.desiredSpeedXY > walkJogSplit && !a_q.walkMode;
 				ctx.wantsSprint = ctx.wantsJogOrFaster && a_q.sprintHeld;
 				// Snappy keeps its short upright brake. A spring stop preserves the running stride.
 				const float speed = a_q.actualSpeedXY / std::max(0.30f, a_q.speedScale);
@@ -552,7 +555,7 @@ namespace OSF::Locomotion::Matching
 				ctx.sharpRev180 = (a_q.inReversal || a_q.turnAngleRad >= 2.05f);
 				ctx.cruisingForward = ctx.activelyMoving && !a_q.inReversal && !ctx.sharpCut90 &&
 				                      a_q.turnAngleRad < 1.15f &&
-				                      ((ctx.wantsWalk || a_q.isCrouching) ? (a_q.smoothedSpeedXY >= 0.90f) : (a_q.smoothedSpeedXY >= 2.3f));
+				                      ((ctx.wantsWalk || a_q.isCrouching) ? (a_q.smoothedSpeedXY >= 0.90f * walkRatio) : (a_q.smoothedSpeedXY >= 2.3f * jogRatio));
 				ctx.sprintSpeedTurn = ctx.wantsSprint && a_q.actualSpeedXY >= 2.20f;
 				ctx.qDispX = a_q.trajPosXY[3][0] - a_q.trajPosXY[2][0];
 				ctx.qDispY = a_q.trajPosXY[3][1] - a_q.trajPosXY[2][1];

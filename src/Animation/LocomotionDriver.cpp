@@ -3847,6 +3847,10 @@ namespace OSF::Locomotion::Animation
 			state.weapon = primary.id;
 			state.weaponType = primary.type;
 		}
+		if (_impl->packs.HasDeepSnow()) {
+			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
+			state.deepSnow = surface.active && ((surface.flags & kOSFSurface_DeepSnow) != 0u);
+		}
 
 		const auto selected = _impl->packs.Select(state);
 		auto& bank = combat ? _impl->combatBank : _impl->holsteredBank;
@@ -3855,9 +3859,9 @@ namespace OSF::Locomotion::Animation
 		for (auto& cursor : _impl->samplingCtxs) cursor.Invalidate();
 		bank.variant = next;
 		if (combat) RefreshCombatIdle();
-		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, primary={:08X}, type={})",
+		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, deepSnow={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
-			state.lowGravity ? int(*state.lowGravity) : -1, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
+			state.lowGravity ? int(*state.lowGravity) : -1, state.deepSnow, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
 		return true;
 	}
 
@@ -4204,6 +4208,11 @@ namespace OSF::Locomotion::Animation
 
 			auto& activeBank = _impl->ActiveBank();
 			const auto& activeDb = activeBank.Motion().Database();
+			const auto bankClipSpeeds = activeBank.Motion().ClipSpeeds();
+			auto trajCfg = feelCfg.trajectory;
+			trajCfg.walkClipSpeedMps = bankClipSpeeds.walk;
+			trajCfg.jogClipSpeedMps = bankClipSpeeds.jog;
+			trajCfg.sprintClipSpeedMps = bankClipSpeeds.sprint;
 			Matching::QueryFeatures query{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);
@@ -4214,14 +4223,14 @@ namespace OSF::Locomotion::Animation
 					_impl->trajectory.UpdateHistoryStrafe(
 						a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 						a_ctx.headingRad, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
-						effectiveSprint, walkMode, query, feelCfg.trajectory,
+						effectiveSprint, walkMode, query, trajCfg,
 						a_ctx.isSneaking, a_ctx.hasNativeSpeed, a_ctx.nativeSpeed, combatPreOffsetCw,
 						authMotion.hasVelocity, authMotion.velX, authMotion.velY, clampedDt);
 				} else {
 					_impl->trajectory.UpdateHistory(
 						a_ctx.nowSec, a_ctx.capsulePos.x, a_ctx.capsulePos.y,
 						preVisualHeading, a_ctx.cameraYawRad, a_ctx.input.moveX, a_ctx.input.moveY,
-						effectiveSprint, walkMode, query, feelCfg.trajectory,
+						effectiveSprint, walkMode, query, trajCfg,
 						inReversalPivot, a_ctx.isSneaking, committedTurnSign,
 						authMotion.hasVelocity, authMotion.velX, authMotion.velY,
 						liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt,

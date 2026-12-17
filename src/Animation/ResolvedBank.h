@@ -24,9 +24,17 @@ namespace OSF::Locomotion::Animation
 	class ResolvedBank
 	{
 	public:
+		struct GaitClipSpeeds
+		{
+			float walk = 1.69f;
+			float jog = 3.83f;
+			float sprint = 5.98f;
+		};
+
 		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return _db; }
 		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return _clips; }
 		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return _bindings; }
+		[[nodiscard]] GaitClipSpeeds ClipSpeeds() const noexcept { return _clipSpeeds; }
 
 		// Both loaders already validate the base animation count. Preserve legacy
 		// or partial banks, leaving unrecognized clips playable but untargetable.
@@ -51,6 +59,7 @@ namespace OSF::Locomotion::Animation
 			_bindings = std::move(bindings);
 			_db = std::move(db);
 			_clips = std::move(clips);
+			RefreshClipSpeeds();
 		}
 
 		[[nodiscard]] std::optional<std::size_t> FindSlot(std::string_view slot) const noexcept
@@ -160,11 +169,32 @@ namespace OSF::Locomotion::Animation
 				next.frames.insert(next.frames.end(), first, first + clip.frameCount);
 			}
 			next.BuildFrameMetadata();
+			result.RefreshClipSpeeds();
 			out = std::move(result);
 			return true;
 		}
 
 	private:
+		void RefreshClipSpeeds() noexcept
+		{
+			_clipSpeeds = {};
+			auto meanSpeed = [&](std::string_view slotA, std::string_view slotB, float fallback) noexcept -> float {
+				auto idx = FindSlot(slotA);
+				if (!idx) idx = FindSlot(slotB);
+				if (!idx || *idx >= _db.clips.size()) return fallback;
+				const auto& c = _db.clips[*idx];
+				if (c.frameCount == 0u || c.startFrameIndex + c.frameCount > _db.frames.size()) return fallback;
+				double sum = 0.0;
+				for (std::uint32_t f = 0; f < c.frameCount; ++f) {
+					sum += _db.frames[c.startFrameIndex + f].rootSpeedXY;
+				}
+				const float avg = static_cast<float>(sum / static_cast<double>(c.frameCount));
+				return (std::isfinite(avg) && avg > 0.25f) ? avg : fallback;
+			};
+			_clipSpeeds.walk = meanSpeed("walk.forward", "combat.walk.forward", 1.69f);
+			_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
+			_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
+		}
 		static bool SameSkeleton(const ozz::animation::Skeleton& a, const ozz::animation::Skeleton& b)
 		{
 			if (a.num_joints() != b.num_joints()) return false;
@@ -178,5 +208,6 @@ namespace OSF::Locomotion::Animation
 		Matching::MotionDatabase _db;
 		ClipLibrary              _clips;
 		std::vector<ClipBinding> _bindings;
+		GaitClipSpeeds           _clipSpeeds{};
 	};
 }

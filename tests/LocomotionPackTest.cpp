@@ -594,6 +594,55 @@ namespace
 		Require(BuildFolder(folder, skeleton, output, log, error), "folder did not recover: " + error);
 	}
 
+	void CheckDeepSnow(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		Require(fs::create_directory(dir), "deepSnow folder unavailable");
+		std::string error;
+		const auto manifest = dir / "manifest.json";
+		const auto walk = *base.FindSlot("walk.forward");
+		const auto run = *base.FindSlot("run.forward");
+		auto build = [&](const char* filename, const std::string& json, bool expected = true) {
+			std::ofstream(manifest) << json;
+			error.clear();
+			const bool ok = BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / filename, error);
+			Require(ok == expected, "unexpected deepSnow compiler result: " + error);
+		};
+
+		// Explicit v2/v3 manifests reject deepSnow; shortcut syntax upgrades cleanly to OSFA v4.
+		build("bad_v2.ozzpack", R"({"version":2,"id":"bad_snow","when":{"deepSnow":true},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
+		build("snow_shortcut.ozzpack", R"({"id":"snow_wade","deepSnow":{
+			"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F","run.forward":"M_Relaxed_Run_Slope_up_Loop_F"}})");
+		build("unconditional.ozzpack", R"({"version":1,"id":"common_walk",
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+
+		AnimPacks packs;
+		const auto report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 2 && report.warnings.empty() && packs.HasConditions() && packs.HasDeepSnow(),
+			"deepSnow OSFA v4 pack failed to load");
+		PackState dry{ Audience::Universal, false, false, false, kUnknownWeapon, WeaponType::Unknown, false };
+		PackState snowy = dry;
+		snowy.deepSnow = true;
+		const auto drySel = packs.Select(dry);
+		const auto snowSel = packs.Select(snowy);
+		Require(drySel.holstered && drySel.holstered->Bindings()[walk].provider == "common_walk",
+			"dry ground should use unconditional walk");
+		Require(snowSel.holstered && snowSel.holstered->Bindings()[walk].provider == "snow_wade" &&
+			snowSel.holstered->Bindings()[run].provider == "snow_wade",
+			"deepSnow=true should activate deepSnow wading pack");
+		// Verify ClipSpeeds() tracks the overridden bank's authored speeds (slope walk ~1.46 vs flat ~1.69).
+		Require(std::abs(drySel.holstered->ClipSpeeds().walk - 1.69f) < 0.05f &&
+			std::abs(snowSel.holstered->ClipSpeeds().walk - 1.46f) < 0.05f,
+			"ResolvedBank::ClipSpeeds did not reflect overridden clip speeds");
+
+		// Corrupt deepSnow condition enum in OSFA v4 header -> must reject cleanly.
+		const auto badEnum = dir / "bad_enum.ozzpack";
+		Malformed(dir / "snow_shortcut.ozzpack", badEnum,
+			sizeof(AddonHeader) + sizeof(std::uint32_t) + sizeof(AddonSetHeader), 42);
+		AnimPack rejected;
+		Require(!rejected.Load(badEnum, error), "corrupt v4 deepSnow enum accepted");
+	}
+
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
 	{
 		dir += ".addons";
@@ -619,6 +668,7 @@ namespace
 		CheckMultipleSets(base, combat, dir / "multi");
 		CheckShortcuts(base, combat, dir / "shortcuts");
 		CheckFolder(base, combat, dir / "folder");
+		CheckDeepSnow(base, combat, dir / "deepsnow");
 		const fs::path input = "assets/gasp_holstered/holstered.mmdb";
 		const auto manifest = dir / "manifest.json";
 		std::string error;

@@ -21,8 +21,8 @@ namespace OSF::Locomotion::Animation
 		constexpr float kSampleRate = 30.0f;  // Matches the built-in banks.
 
 		// Subfolders share their names with the manifest shortcuts.
-		constexpr std::array<std::string_view, 12> kFolders{ "male", "female", "pistol", "rifle", "shotgun", "heavy",
-			"melee", "spacesuit", "lowgravity", "weapondrawn", "holstered", "unarmed" };
+		constexpr std::array<std::string_view, 13> kFolders{ "male", "female", "pistol", "rifle", "shotgun", "heavy",
+			"melee", "spacesuit", "lowgravity", "weapondrawn", "holstered", "unarmed", "deepsnow" };
 
 		void Require(bool condition, const std::string& message)
 		{
@@ -33,6 +33,7 @@ namespace OSF::Locomotion::Animation
 		{
 			if (folder == "lowgravity") return "lowGravity";
 			if (folder == "weapondrawn") return "weaponDrawn";
+			if (folder == "deepsnow") return "deepSnow";
 			return folder;
 		}
 

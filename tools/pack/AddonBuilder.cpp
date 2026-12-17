@@ -62,14 +62,24 @@ namespace OSF::Locomotion::Animation
 			for (auto type : kWeaponTypes) {
 				if (type != "unknown") add(std::string(type), { { "when", { { "weaponType", type } } } });
 			}
-			for (const auto* key : { "spacesuit", "lowGravity", "weaponDrawn" })
+			for (const auto* key : { "spacesuit", "lowGravity", "weaponDrawn", "deepSnow" })
 				add(key, { { "when", { { key, true } } } });
 			add("holstered", { { "when", { { "weaponDrawn", false } } } });
 			add("unarmed", { { "when", { { "equippedWeapon", "none" } } } });
 			for (const auto& [key, value] : doc.items())
 				Require(key == "id" || key == "priority", "unknown manifest field " + key);
 			Require(!sets.empty(), "expected at least one animation shortcut or advanced set");
-			if (!advanced && sets.size() == 1) {
+			bool needsV4 = false;
+			for (const auto& entry : sets) {
+				if (entry.contains("when") && entry.at("when").contains("deepSnow")) {
+					needsV4 = true;
+					break;
+				}
+			}
+			if (needsV4) {
+				doc["version"] = 4;
+				doc["sets"] = std::move(sets);
+			} else if (!advanced && sets.size() == 1) {
 				doc["version"] = sets.front().contains("when") ? 2 : 1;
 				doc.update(sets.front());
 			} else {
@@ -93,12 +103,13 @@ namespace OSF::Locomotion::Animation
 			});
 			Require(doc.is_object(), "expected a manifest object");
 			if (!doc.contains("version")) doc = ExpandShortcuts(std::move(doc));
-			Require(doc.at("version").is_number_integer() && (doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3),
-				"expected manifest version 1, 2 or 3");
+			Require(doc.at("version").is_number_integer() &&
+				(doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3 || doc.at("version") == 4),
+				"expected manifest version 1, 2, 3 or 4");
 			header.version = doc.at("version").get<std::uint32_t>();
 			for (const auto& [key, value] : doc.items()) {
 				Require(key == "id" || key == "version" || key == "sex" || key == "priority" ||
-					(header.version == 3 ? key == "sets" : key == "overrides") ||
+					(header.version >= 3 ? key == "sets" : key == "overrides") ||
 					(header.version == 2 && key == "when"),
 					"unknown manifest field " + key);
 			}
@@ -123,7 +134,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		const Json& Overrides(const Json& doc, AddonConditions& when)
+		const Json& Overrides(const Json& doc, AddonConditions& when, ConditionTest& deepSnow, std::uint32_t version)
 		{
 			if (doc.contains("when")) {
 				const auto& conditions = doc.at("when");
@@ -147,6 +158,10 @@ namespace OSF::Locomotion::Animation
 					if (key == "spacesuit") when.spacesuit = test;
 					else if (key == "weaponDrawn") when.weaponDrawn = test;
 					else if (key == "lowGravity") when.lowGravity = test;
+					else if (key == "deepSnow") {
+						Require(version >= 4, "deepSnow requires manifest version 4 or shortcut syntax");
+						deepSnow = test;
+					}
 					else Require(false, "unknown condition " + key);
 				}
 			}
@@ -190,14 +205,14 @@ namespace OSF::Locomotion::Animation
 			auto& set = sets.emplace_back();
 			set.rule.audience = header.audience;
 			set.rule.priority = header.priority;
-			if (header.version == 3) {
+			if (header.version >= 3) {
 				Require(entry.is_object(), "expected an animation set object");
 				for (const auto& [key, value] : entry.items())
 					Require(key == "sex" || key == "priority" || key == "when" || key == "overrides",
 						"unknown set field " + key);
 				Defaults(entry, set.rule.audience, set.rule.priority);
 			}
-			for (const auto& [slot, value] : Overrides(entry, set.rule.when).items()) {
+			for (const auto& [slot, value] : Overrides(entry, set.rule.when, set.deepSnow, header.version).items()) {
 				const SlotClip key{ slot, value.get<std::string>() };
 				const auto [it, added] = indices.emplace(key, static_cast<std::uint32_t>(clips.size()));
 				if (added) {
@@ -261,11 +276,12 @@ namespace OSF::Locomotion::Animation
 			bytes.insert(bytes.end(), part.begin(), part.end());
 		};
 		if (header.version == 2) append(std::span{ &sets.front().rule.when, 1 });
-		if (header.version == 3) {
+		if (header.version >= 3) {
 			const auto count = static_cast<std::uint32_t>(sets.size());
 			append(std::span{ &count, 1 });
 			for (const auto& set : sets) {
 				append(std::span{ &set.rule, 1 });
+				if (header.version >= 4) append(std::span{ &set.deepSnow, 1 });
 				append(set.indices);
 			}
 		}

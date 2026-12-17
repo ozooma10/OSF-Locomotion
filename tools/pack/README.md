@@ -19,6 +19,7 @@ Animations directly in the folder apply to everyone. Use these subfolders for an
 | `weaponDrawn`, `holstered` | Weapon drawn or put away |
 | `spacesuit` | A visible spacesuit |
 | `lowGravity` | Low gravity |
+| `deepSnow` | Deep snow (reported by Dynamic Snow via Locomotion API v1.3) |
 
 ```text
 My Walk/
