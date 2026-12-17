@@ -2993,6 +2993,10 @@ namespace OSF::Locomotion::Animation
 					ConfigureStopFootLock(ikCfg, db, activeClip, a_query, localTimeSec, primSlot ? primSlot->weight : 1.0f);
 				} else if (activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) {
 					ConfigurePivotFootLock(ikCfg, activeClip, a_query);
+					if (isTurn180 && !a_combatMode && !a_lowerBodyOnly) {
+						if (const auto* slot = blendStack.PrimarySlot())
+							ConfigureSprintPivotClearance(ikCfg, db, activeClip, a_query, slot->weight);
+					}
 				}
 
 				if (!a_combatMode && !a_lowerBodyOnly && !a_airStep.isLandingPose && !turningInPlace)

@@ -3683,7 +3683,12 @@ namespace
 		bool sprint = false;
 		bool walk = false;
 	};
-	struct ReplayFacing { float visual; float capsule; bool arc; bool loop; bool turn; bool standing; bool refacing; };
+	struct ReplayFacing
+	{
+		float visual, capsule;
+		bool arc, loop, turn, standing, refacing;
+		Vec3 toe[2], ankle[2];
+	};
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
@@ -4230,8 +4235,11 @@ namespace
 				const auto* ps = bs.PrimarySlot();
 				ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f);
 			}
-			else if (actClip.isTurn || actClip.isMicroStep || actClip.isPivot || actClip.isBoxCut)
+			else if (actClip.isTurn || actClip.isMicroStep || actClip.isPivot || actClip.isBoxCut) {
 				ConfigurePivotFootLock(ikCfg, actClip, q);
+				if (const auto* slot = bs.PrimarySlot())
+					ConfigureSprintPivotClearance(ikCfg, db, actClip, q, slot->weight);
+			}
 			ConfigureWalkStop(ikCfg, db, actClip, q, curT);
 			const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg, { std::sin(offCw), std::cos(offCw), 0.0f });
 
@@ -4243,7 +4251,9 @@ namespace
 			const float body = hdg + std::atan2(forward.x, forward.y);
 			if (facing) {
 				facing->push_back({ body, hdg, actClip.isArcLoop, actClip.isLoop,
-					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop() });
+					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop(),
+					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
+					{ curWL, curWR } });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -4975,6 +4985,82 @@ namespace
 		}
 	}
 
+	void TestSprintPivotClearance(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		// Support comes from the provider's braking pose. A replacement may
+		// reverse the lead foot or have no unambiguous single-foot support.
+		MotionDatabase sample;
+		sample.frames.resize(1);
+		ClipEntry turn{};
+		turn.isTurn = turn.isTurn180 = true;
+		turn.frameCount = 1;
+		turn.gait = ClipGait::kSprint;
+		QueryFeatures query{};
+		auto clearance = [&](float weight) {
+			FootLockController::Config cfg{};
+			ConfigureSprintPivotClearance(cfg, sample, turn, query, weight);
+			return std::array{ cfg.pivotClearance[0], cfg.pivotClearance[1] };
+		};
+		constexpr std::array<float, 2> none{};
+		sample.frames[0].contactL = 1.0f;
+		Check(clearance(0.0f) == none && clearance(1.0f) == none, "Both endpoint poses keep authored clearance");
+		Check(clearance(0.5f)[0] > 0.0f && clearance(0.5f)[1] == 0.0f, "Only the incoming left foot clears the floor");
+		sample.frames[0].contactR = 1.0f;
+		Check(clearance(0.5f) == none, "Double support does not lift either foot");
+		sample.frames[0].contactL = 0.0f;
+		Check(clearance(0.5f)[0] == 0.0f && clearance(0.5f)[1] > 0.0f, "Support can change independently of turn side");
+		query.slopeState = 1;
+		Check(clearance(0.5f) == none, "Terrain owns slope placement");
+		query.slopeState = 0;
+		turn.isTurn180 = false;
+		Check(clearance(0.5f) == none, "Sprint cuts keep authored clearance");
+		turn.isTurn180 = true;
+		turn.gait = ClipGait::kRunTurn;
+		Check(clearance(0.5f) == none, "Jog reversals keep authored clearance");
+
+		// Exercise the complete pose after blending and IK. A fast ankle above
+		// the floor is a swing. Count drift only while the toe stays low.
+		struct Trial { int approachMs; int gapMs; };
+		constexpr Trial trials[] = { { 920, 0 }, { 920, 24 }, { 920, 48 }, { 1280, 0 }, { 1280, 48 } };
+		for (int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			const auto ticks = [hz](int ms) { return (ms * hz + 500) / 1000; };
+			for (const auto& [approach, gap] : trials) {
+				for (float side : { -1.0f, 1.0f }) {
+					const int start = ticks(200);
+					const int release = start + ticks(approach);
+					const int change = release + ticks(gap);
+					std::vector<ReplayRow> rows;
+					for (int i = 0; i <= change + hz; ++i) {
+						const float x = i < start ? 0.0f : (i < release ? side : (i < change ? 0.0f : -side));
+						rows.push_back({ dt, x, 0, 0, 0, 0, 0, i * double(dt), i >= start });
+					}
+					std::vector<ReplayFacing> frames;
+					if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
+						Check(false, "Sprint reversal returned an incomplete pose trace");
+						continue;
+					}
+					Check(frames[change + ticks(30)].turn, "Sprint reversal enters the turn promptly");
+					float drift = 0.0f;
+					const int window = (hz + 19) / 20;
+					for (int foot : { 0, 1 }) {
+						int low = 0;
+						for (int i = change; i <= change + ticks(350); ++i) {
+							const auto& toe = frames[i].toe[foot];
+							low = toe.z < 0.015f && frames[i].ankle[foot].z < 0.125f ? low + 1 : 0;
+							if (low > window)
+								drift = std::max(drift, LengthXY(toe - frames[i - window].toe[foot]));
+						}
+					}
+					if (drift > 0.15f)
+						std::printf("Sprint scrape: %d Hz, %d ms approach, %d ms gap, side %.0f, %.2f cm\n",
+							hz, approach, gap, side, 100.0f * drift);
+					Check(drift <= 0.15f, "Sprint pivot clears the floor during the fast braking swing");
+				}
+			}
+		}
+	}
+
 	void TestSprintSteering(const MotionDatabase& db, const ClipLibrary& lib)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -5183,6 +5269,7 @@ namespace
 		}
 		TestCameraSteering(db, lib);
 		TestSprintSteering(db, lib);
+		TestSprintPivotClearance(db, lib);
 		TestWalkCutEntry(db, lib);
 		TestPivotTiming(db, lib);
 		TestPivotRelease(db, lib);

@@ -489,6 +489,7 @@ namespace OSF::Locomotion::Animation
 			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
+			float pivotClearance[2]{};           // extra swing clearance above the ankle floor, in metres
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
@@ -1220,8 +1221,8 @@ namespace OSF::Locomotion::Animation
 			const float solidFloorL = _feet[0].terrainZ;
 			const float solidFloorR = _feet[1].terrainZ;
 			if (minFloorZ > 0.0f) {
-				const float minZL = minFloorZ + solidFloorL;
-				const float minZR = minFloorZ + solidFloorR;
+				const float minZL = minFloorZ + solidFloorL + (flat ? a_cfg.pivotClearance[0] * (1.0f - effWeightL) : 0.0f);
+				const float minZR = minFloorZ + solidFloorR + (flat ? a_cfg.pivotClearance[1] * (1.0f - effWeightR) : 0.0f);
 				if (targetL.z < minZL) {
 					targetL.z = minZL;
 					shouldSolveL = true;

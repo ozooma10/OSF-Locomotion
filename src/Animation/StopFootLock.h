@@ -6,6 +6,24 @@
 
 namespace OSF::Locomotion::Animation
 {
+	// While the outgoing sprint is still advancing, the two sampled poses
+	// can put the incoming braking foot on the floor well before its plant.
+	// Use the apex contact from this provider's clip, independent of turn side.
+	inline void ConfigureSprintPivotClearance(FootLockController::Config& cfg, const Matching::MotionDatabase& db,
+		const Matching::ClipEntry& clip, const Matching::QueryFeatures& q, float weight) noexcept
+	{
+		if (!clip.isTurn || !clip.isTurn180 || clip.gait != Matching::ClipGait::kSprint ||
+		    q.slopeState || q.strafeMode || q.isCrouching || weight <= 0.0f || weight >= 1.0f ||
+		    clip.apexFrame >= clip.frameCount) return;
+
+		const auto& apex = db.frames[clip.startFrameIndex + clip.apexFrame];
+		if (std::abs(apex.contactL - apex.contactR) < 0.5f) return;
+		// The quintic blend starts and ends flat. Ease through one swing arc
+		// and give control back to the authored ankle as the blend completes.
+		const float arc = 2.0f * std::sqrt(weight * (1.0f - weight));
+		cfg.pivotClearance[apex.contactL > apex.contactR ? 0 : 1] = 0.105f * arc;
+	}
+
 	inline void ConfigurePivotFootLock(FootLockController::Config& cfg, const Matching::ClipEntry& clip,
 		const Matching::QueryFeatures& q) noexcept
 	{
