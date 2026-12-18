@@ -5,12 +5,10 @@
 // (supporting remapped layouts like ESDF/AZERTY, custom mouse binds, and separated
 // Starfield gamepad Jump [Y] vs Activate [A]) with safe fallback defaults.
 
-#include "Math/LocomotionMath.h"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <string>
+#include <optional>
 #include <string_view>
 
 namespace OSF::Locomotion::Input
@@ -46,66 +44,31 @@ namespace OSF::Locomotion::Input
 		return 1u << static_cast<std::uint32_t>(action);
 	}
 
-	// Maps a Starfield MainGameplay ControlMap/UserEvent name to an OSF Action.
-	[[nodiscard]] inline bool ParseMainGameplayAction(std::string_view name, Action& out) noexcept
+	// Input events can name an action independently of its raw binding.
+	[[nodiscard]] inline std::optional<Action> ParseMainGameplayAction(std::string_view name) noexcept
 	{
-		if (name.empty()) {
-			return false;
+		constexpr std::size_t kMaxName = std::string_view{ "weaponreadyreload" }.size();
+		if (name.empty() || name.size() > kMaxName) return std::nullopt;
+		std::array<char, kMaxName> buffer;
+		for (std::size_t i = 0; i < name.size(); ++i) {
+			const char c = name[i];
+			buffer[i] = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 'a' - 'A') : c;
 		}
-		const std::string lower = Math::ToLower(name);
-		if (lower == "forward") {
-			out = Action::kForward;
-			return true;
-		}
-		if (lower == "back" || lower == "backward") {
-			out = Action::kBack;
-			return true;
-		}
-		if (lower == "strafeleft" || lower == "strafe left") {
-			out = Action::kStrafeLeft;
-			return true;
-		}
-		if (lower == "straferight" || lower == "strafe right") {
-			out = Action::kStrafeRight;
-			return true;
-		}
-		if (lower == "sprint") {
-			out = Action::kSprint;
-			return true;
-		}
-		if (lower == "jump") {
-			out = Action::kJump;
-			return true;
-		}
-		if (lower == "sneak") {
-			out = Action::kSneak;
-			return true;
-		}
-		if (lower == "activate") {
-			out = Action::kActivate;
-			return true;
-		}
-		if (lower == "weaponreadyreload" || lower == "readyweapon" || lower == "ready weapon") {
-			out = Action::kDraw;
-			return true;
-		}
-		if (lower == "primaryattack" || lower == "rightattack" || lower == "fire") {
-			out = Action::kPrimaryAttack;
-			return true;
-		}
-		if (lower == "secondaryattack" || lower == "leftattack" || lower == "aim" || lower == "ironsights") {
-			out = Action::kSecondaryAttack;
-			return true;
-		}
-		if (lower == "melee" || lower == "bash" || lower == "powerattack") {
-			out = Action::kMelee;
-			return true;
-		}
-		if (lower == "altattack" || lower == "throw" || lower == "grenade") {
-			out = Action::kAltAttack;
-			return true;
-		}
-		return false;
+		const std::string_view lower{ buffer.data(), name.size() };
+		if (lower == "forward") return Action::kForward;
+		if (lower == "back" || lower == "backward") return Action::kBack;
+		if (lower == "strafeleft" || lower == "strafe left") return Action::kStrafeLeft;
+		if (lower == "straferight" || lower == "strafe right") return Action::kStrafeRight;
+		if (lower == "sprint") return Action::kSprint;
+		if (lower == "jump") return Action::kJump;
+		if (lower == "sneak") return Action::kSneak;
+		if (lower == "activate") return Action::kActivate;
+		if (lower == "weaponreadyreload" || lower == "readyweapon" || lower == "ready weapon") return Action::kDraw;
+		if (lower == "primaryattack" || lower == "rightattack" || lower == "fire") return Action::kPrimaryAttack;
+		if (lower == "secondaryattack" || lower == "leftattack" || lower == "aim" || lower == "ironsights") return Action::kSecondaryAttack;
+		if (lower == "melee" || lower == "bash" || lower == "powerattack") return Action::kMelee;
+		if (lower == "altattack" || lower == "throw" || lower == "grenade") return Action::kAltAttack;
+		return std::nullopt;
 	}
 
 	class ActionBindingTable
@@ -217,11 +180,11 @@ namespace OSF::Locomotion::Input
 			}
 			m_devicePopulated[dIdx] = true;
 
-			Action act{};
-			if (!ParseMainGameplayAction(eventName, act)) {
+			const auto act = ParseMainGameplayAction(eventName);
+			if (!act) {
 				return;
 			}
-			auto& slot = m_slots[dIdx][static_cast<std::size_t>(act)];
+			auto& slot = m_slots[dIdx][static_cast<std::size_t>(*act)];
 			slot.seenInControlMap = true;
 			if (isUnboundSlot || keyCode == kUnboundCode || keyCode == 0xFFFFu || keyCode == 0xFFFFFFFFu) {
 				return;
@@ -278,9 +241,8 @@ namespace OSF::Locomotion::Input
 			std::uint32_t    keyCode,
 			std::string_view userEvent = {}) const noexcept
 		{
-			Action named{};
-			if (!userEvent.empty() && ParseMainGameplayAction(userEvent, named)) {
-				return ActionBit(named);
+			if (const auto named = ParseMainGameplayAction(userEvent)) {
+				return ActionBit(*named);
 			}
 			const auto dIdx = static_cast<std::size_t>(device);
 			if (dIdx >= kDeviceCount) {
@@ -336,6 +298,18 @@ namespace OSF::Locomotion::Input
 		}
 	};
 
+	// Publish action bits and keyboard release identity from the same event batch.
+	struct HeldActions
+	{
+		MovementButtons buttons{};
+		std::uint32_t mask = 0;
+
+		[[nodiscard]] bool IsHeld(Action action) const noexcept
+		{
+			return (mask & ActionBit(action)) != 0;
+		}
+	};
+
 	// Tracks held physical keys per action so holding both Primary and Alternate keys
 	// (or releasing an old unbound key) never glitches action held state.
 	class HeldActionTracker
@@ -380,6 +354,16 @@ namespace OSF::Locomotion::Input
 		[[nodiscard]] bool IsHeld(Action action) const noexcept
 		{
 			return m_held[static_cast<std::size_t>(action)].count > 0;
+		}
+
+		[[nodiscard]] HeldActions ReadHeldActions(const ActionBindingTable& bindings) const noexcept
+		{
+			HeldActions result{ .buttons = ReadMovementButtons(bindings) };
+			for (std::size_t i = 0; i < kActionCount; ++i) {
+				const auto action = static_cast<Action>(i);
+				if (IsHeld(action)) result.mask |= ActionBit(action);
+			}
+			return result;
 		}
 
 		[[nodiscard]] MovementButtons ReadMovementButtons(const ActionBindingTable& bindings) const noexcept

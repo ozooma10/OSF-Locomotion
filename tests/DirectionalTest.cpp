@@ -1670,6 +1670,11 @@ namespace
 		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x99u, "Jump") == ActionBit(Action::kJump),
 			"Starfield strUserEvent takes precedence over raw keyCode");
 
+		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x45u, "WeaponReadyReload") == ActionBit(Action::kDraw),
+			"Mixed-case translated draw action wins over the raw key");
+		Check(remapped.MatchButton(BindingDevice::kKeyboard, 0x45u, "WeaponReadyReloadExtra") == ActionBit(Action::kForward),
+			"Long unknown event names fall back to the mapped key without truncation");
+
 		// 3. HeldActionTracker: holding both primary & alternate crouch keys and releasing one keeps Sneak held,
 		//    and releasing a key after a remap still clears it cleanly without sticking!
 		HeldActionTracker tracker;
@@ -1680,8 +1685,15 @@ namespace
 		(void)tracker.Update(BindingDevice::kKeyboard, 0x43u, ActionBit(Action::kSneak), true);
 		(void)tracker.Update(BindingDevice::kKeyboard, 0xA2u, ActionBit(Action::kSneak), false);
 		Check(tracker.IsHeld(Action::kSneak), "Releasing LCtrl while C still held keeps Sneak active");
+		const auto snapshot = tracker.ReadHeldActions(remapped);
+		Check(snapshot.buttons.y == 1 && snapshot.IsHeld(Action::kForward) && snapshot.IsHeld(Action::kSneak) &&
+			!snapshot.IsHeld(Action::kJump), "One input sample contains movement and all held actions");
 		(void)tracker.Update(BindingDevice::kKeyboard, 0x43u, 0u, false); // simulate key-up after unbind
 		Check(!tracker.IsHeld(Action::kSneak), "Releasing key after remap/unbind clears Sneak without sticking");
+		tracker.Clear();
+		const auto cleared = tracker.ReadHeldActions(remapped);
+		Check(!cleared.mask && !cleared.buttons.ReleaseId() && snapshot.IsHeld(Action::kSneak),
+			"Clearing held input leaves earlier samples intact");
 	}
 
 	void TestSignedArmCarriageAndAntiClipFloor()

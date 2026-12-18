@@ -1,74 +1,65 @@
 #include "Input/InputObserver.h"
-#include "Input/InputBindings.h"
+#include "Animation/LocomotionDriver.h"
+#include "Config/LocomotionConfig.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
 
-#include "RE/B/BSInputEventReceiver.h"
-#include "RE/B/BSInputEventUser.h"
-#include "RE/C/Console.h"
-#include "RE/C/ControlMap.h"
-#include "RE/M/Main.h"
-#include "RE/U/UI.h"
-#include "REL/FHookStore.h"
-#include "REL/THook.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace OSF::Locomotion::Input
 {
 	namespace
 	{
-		using PerformInputProcessing_t = void(RE::BSInputEventReceiver*, const RE::InputEvent*);
-		using InputHook = REL::THookVFT<PerformInputProcessing_t>;
-		std::optional<InputHook>& InputHookSlot()
+		// Capture the current UI chain only after layout and database checks succeed.
+		struct PerformInputProcessing
 		{
-			(void)REL::FHookStore::GetSingleton();
-			static std::optional<InputHook> hook;
-			return hook;
-		}
+			static void Modified(RE::BSInputEventReceiver* self, const RE::InputEvent* queueHead);
 
-		// Verified 1.16.244 UI::BSInputEventReceiver subobject vtable (same as OSF Animation InputService).
-		constexpr REL::ID        kReceiverVtbl{ 475439 };
-		// Verified 1.16.244 ControlMap vtable (platform.control_map.json).
-		constexpr REL::ID        kControlMapVtbl{ 469954 };
-		constexpr std::ptrdiff_t kThumbstickIdOffset = 0x30;
-		constexpr std::ptrdiff_t kThumbstickXOffset = 0x38;
-		constexpr std::ptrdiff_t kThumbstickYOffset = 0x3C;
+			static auto& Original()
+			{
+				(void)REL::FHookStore::GetSingleton();
+				static std::optional<REL::THookVFT<decltype(Modified)>> hook;
+				return hook;
+			}
+
+			// UI's BSInputEventReceiver subobject on Steam 1.16.244.
+			static constexpr auto kReceiverVtbl = RE::VTABLE::UI[5];
+			static bool Install();
+		};
+
 		constexpr std::int32_t   kLeftThumbstickId = 0x0B;
 
-		// Diagnostic / toggle hotkey defaults (Win32 VK codes).
+		// Written once before MarkGameplayReady publishes the input hook.
+		struct Hotkeys
+		{
+			std::int32_t locomotion;
+			std::int32_t preset;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		constexpr std::int32_t kDefaultLocoToggleVk = 0x75;   // F6
-		constexpr std::int32_t kDefaultRecordToggleVk = 0x76; // F7
-		constexpr std::int32_t kDefaultMarkerVk = 0x77;       // F8
-		constexpr std::int32_t kDefaultPresetToggleVk = 0x77; // F8
-#else
-		constexpr std::int32_t kDefaultLocoToggleVk = 0;
-		constexpr std::int32_t kDefaultPresetToggleVk = 0;
+			std::int32_t record;
+			std::int32_t marker;
 #endif
+		};
+		Hotkeys g_hotkeys{};
 
-		std::atomic_bool          g_rawLayoutSupported{ false };
-		std::atomic<MovementButtons> g_moveButtons{};
-		std::atomic_bool          g_sprint{ false };
-		std::atomic_bool          g_jump{ false };
-		std::atomic_bool          g_crouch{ false };
-		std::atomic_bool          g_activate{ false };
-		std::atomic_bool          g_draw{ false };
-		std::atomic_bool          g_attack{ false };
-		std::atomic_bool          g_aim{ false };
-		std::atomic_bool          g_melee{ false };
-		std::atomic_bool          g_altAttack{ false };
+		static_assert(std::atomic<HeldActions>::is_always_lock_free);
+		std::atomic<HeldActions> g_heldActions{};
 		std::atomic<float>        g_stickX{ 0.0f };
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
 		std::atomic<std::uint64_t> g_lastCombatInputNs{ 0 };
-		std::atomic<std::int32_t>  g_locoToggleVk{ kDefaultLocoToggleVk };
-		std::atomic<std::int32_t>  g_presetToggleVk{ kDefaultPresetToggleVk };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_markerId{ 0 };
-		std::atomic<std::int32_t>  g_recordToggleVk{ kDefaultRecordToggleVk };
-		std::atomic<std::int32_t>  g_markerVk{ kDefaultMarkerVk };
 #endif
 
 		// Main-thread owned ControlMap binding cache & held-key tracker.
@@ -77,13 +68,73 @@ namespace OSF::Locomotion::Input
 		bool                      g_prevMenuOwned = false;
 		bool                      g_loggedBindingsLoaded = false;
 
-		std::mutex                           g_cbLock;
-		std::function<void()>                g_toggleLocoCb;
+		std::string KeyName(std::int32_t vk)
+		{
+			if (vk >= 0x70 && vk <= 0x87) {
+				return std::format("F{}", vk - 0x6F);
+			}
+			if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
+				return std::string(1, static_cast<char>(vk));
+			}
+			return std::format("0x{:02X}", vk & 0xFF);
+		}
+
+		struct HotkeyPresses
+		{
+			bool toggleLoco = false;
+			bool togglePreset = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		std::function<void()>                g_toggleRecordCb;
-		std::function<void(std::uint32_t)>   g_markerCb;
+			bool toggleRecord = false;
+			std::uint32_t marker = 0;
 #endif
-		std::function<void()>                g_togglePresetCb;
+
+			void Press(std::int32_t key)
+			{
+				if (key <= 0) return;
+				if (key == g_hotkeys.locomotion) toggleLoco = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (key == g_hotkeys.record) toggleRecord = true;
+				if (key == g_hotkeys.marker && Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+					marker = ++g_markerId;
+				}
+				// F8 marks the capture instead of changing presets while recording.
+				if (marker) return;
+#endif
+				if (key == g_hotkeys.preset) togglePreset = true;
+			}
+
+			void Dispatch() const
+			{
+				if (toggleLoco) {
+					auto& driver = Animation::LocomotionDriver::GetSingleton();
+					const bool enable = !driver.IsEnabled();
+					driver.SetEnabled(enable);
+					Movement::DirectionalController::GetSingleton().SetEnabled(enable);
+					REX::INFO("[Locomotion] Master toggle {}", enable ? "ENABLED" : "DISABLED");
+					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: {} ({})",
+						enable ? "ON" : "OFF", KeyName(g_hotkeys.locomotion)));
+				}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (toggleRecord) {
+					Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
+				}
+#endif
+				if (togglePreset) {
+					const auto next = Config::RuntimeConfig::GetSingleton().TogglePreset();
+					const auto* name = Config::FeelProfile::PresetName(next);
+					REX::INFO("[Config] Feel preset toggled -> {}", name);
+					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: Feel -> {} ({})", name, KeyName(g_hotkeys.preset)));
+				}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (marker && (Telemetry::TelemetryObserver::GetSingleton().IsRecording() ||
+					Telemetry::RuntimeProfiler::GetSingleton().IsActive())) {
+					OSF_PERF_MARK("F8-marker-#" + std::to_string(marker));
+					REX::INFO("[Telemetry] Marker #{}", marker);
+					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: Marker #{}", marker));
+				}
+#endif
+			}
+		};
 
 		std::uint64_t NowNs() noexcept
 		{
@@ -95,32 +146,19 @@ namespace OSF::Locomotion::Input
 
 		void PublishHeldActions() noexcept
 		{
-			g_moveButtons.store(g_heldTracker.ReadMovementButtons(g_bindings), std::memory_order_relaxed);
-			g_sprint.store(g_heldTracker.IsHeld(Action::kSprint), std::memory_order_relaxed);
-			g_jump.store(g_heldTracker.IsHeld(Action::kJump), std::memory_order_relaxed);
-			g_crouch.store(g_heldTracker.IsHeld(Action::kSneak), std::memory_order_relaxed);
-			g_activate.store(g_heldTracker.IsHeld(Action::kActivate), std::memory_order_relaxed);
-			g_draw.store(g_heldTracker.IsHeld(Action::kDraw), std::memory_order_relaxed);
-			g_attack.store(g_heldTracker.IsHeld(Action::kPrimaryAttack), std::memory_order_relaxed);
-			g_aim.store(g_heldTracker.IsHeld(Action::kSecondaryAttack), std::memory_order_relaxed);
-			g_melee.store(g_heldTracker.IsHeld(Action::kMelee), std::memory_order_relaxed);
-			g_altAttack.store(g_heldTracker.IsHeld(Action::kAltAttack), std::memory_order_relaxed);
+			g_heldActions.store(g_heldTracker.ReadHeldActions(g_bindings));
 		}
 
 		void SyncBindingsFromControlMap() noexcept
 		{
-			const auto defaults = ActionBindingTable::MakeDefaults();
-			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				g_bindings = defaults;
-				return;
-			}
+			static const auto defaults = ActionBindingTable::MakeDefaults();
 			const auto* cm = RE::ControlMap::GetSingleton();
 			if (!cm) {
 				g_bindings = defaults;
 				return;
 			}
 			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(cm);
-			const auto expectedVptr = REL::Relocation<std::uintptr_t>{ kControlMapVtbl }.address();
+			const auto expectedVptr = REL::Relocation<std::uintptr_t>{ RE::VTABLE::ControlMap[0] }.address();
 			if (liveVptr != expectedVptr) {
 				g_bindings = defaults;
 				return;
@@ -182,22 +220,10 @@ namespace OSF::Locomotion::Input
 			g_stickY.store(0.0f, std::memory_order_relaxed);
 		}
 
-		void Thunk(RE::BSInputEventReceiver* self, const RE::InputEvent* queueHead)
+		HotkeyPresses ObserveInput(const RE::InputEvent* queueHead)
 		{
-			if (!State::InterOp::GameplayReady()) {
-				return (*InputHookSlot())(self, queueHead);
-			}
-#if OSF_LOCOMOTION_PROFILING
-			Telemetry::RuntimeProfiler::ScopedTimer inputPreScope(Telemetry::PerfStage::kHookInputPerformProcessing);
-#endif
-			bool toggleLoco = false;
-			bool togglePreset = false;
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-			bool toggleRecord = false;
-			bool bumpedMarker = false;
-			std::uint32_t newMarker = 0;
-#endif
-
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
+			HotkeyPresses keys;
 			const bool menuOwns = MenuOwnsInput();
 			if (menuOwns) {
 				ClearHeld();
@@ -224,14 +250,10 @@ namespace OSF::Locomotion::Input
 					}
 					if (et == RE::InputEvent::EventType::kThumbstick &&
 						event->deviceType == RE::InputEvent::DeviceType::kGamepad) {
-						if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-							continue;
-						}
-						const auto* bytes = reinterpret_cast<const std::byte*>(event);
-						const auto  id = *reinterpret_cast<const std::int32_t*>(bytes + kThumbstickIdOffset);
-						if (id == kLeftThumbstickId) {
-							const float x = *reinterpret_cast<const float*>(bytes + kThumbstickXOffset);
-							const float y = *reinterpret_cast<const float*>(bytes + kThumbstickYOffset);
+						const auto* stick = static_cast<const RE::ThumbstickEvent*>(event);
+						if (stick->idCode == kLeftThumbstickId) {
+							const float x = stick->x;
+							const float y = stick->y;
 							const float oldX = g_stickX.exchange(x, std::memory_order_relaxed);
 							const float oldY = g_stickY.exchange(y, std::memory_order_relaxed);
 							if (std::abs(x - oldX) > 0.05f || std::abs(y - oldY) > 0.05f) {
@@ -273,30 +295,7 @@ namespace OSF::Locomotion::Input
 					}
 
 					if (btn->deviceType == RE::InputEvent::DeviceType::kKeyboard && pressEdge) {
-						const auto locoVk = g_locoToggleVk.load(std::memory_order_relaxed);
-						if (locoVk > 0 && btn->idCode == locoVk) {
-							toggleLoco = true;
-						}
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-						const auto recordVk = g_recordToggleVk.load(std::memory_order_relaxed);
-						if (recordVk > 0 && btn->idCode == recordVk) {
-							toggleRecord = true;
-						}
-						const auto markerVk = g_markerVk.load(std::memory_order_relaxed);
-						if (markerVk > 0 && btn->idCode == markerVk &&
-						    Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
-							newMarker = g_markerId.fetch_add(1, std::memory_order_relaxed) + 1;
-							bumpedMarker = true;
-						}
-#endif
-						const auto presetVk = g_presetToggleVk.load(std::memory_order_relaxed);
-						if (presetVk > 0 && btn->idCode == presetVk
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-						    && !bumpedMarker
-#endif
-						) {
-							togglePreset = true;
-						}
+						keys.Press(btn->idCode);
 					}
 				}
 				if (anyActionUpdated) {
@@ -313,60 +312,35 @@ namespace OSF::Locomotion::Input
 				}
 			}
 
-			// Strictly read-only: always forward the untouched input queue (outside plugin perf timer).
-#if OSF_LOCOMOTION_PROFILING
-			inputPreScope.FinishNow();
-#endif
-			(*InputHookSlot())(self, queueHead);
+			return keys;
+		}
 
-			// Keep profiler command polling outside both input timing scopes.
+		void PerformInputProcessing::Modified(RE::BSInputEventReceiver* self, const RE::InputEvent* queueHead)
+		{
+			if (!State::InterOp::GameplayReady()) {
+				return (*Original())(self, queueHead);
+			}
+
+			const auto keys = ObserveInput(queueHead);
+			// Always forward the untouched queue before acting on hotkeys.
+			(*Original())(self, queueHead);
 			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
-
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
-			// Refresh the lock-free player BGSModelNode* cache once per frame on the main thread.
 			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
 			Movement::DirectionalController::GetSingleton().SyncMenuAndCameraState();
 
-			if (toggleLoco) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_toggleLocoCb;
-				}
-				if (cb) cb();
+			try {
+				keys.Dispatch();
+			} catch (const std::exception& error) {
+				REX::ERROR("[Input] Hotkey action failed: {}", error.what());
 			}
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-			if (toggleRecord) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_toggleRecordCb;
-				}
-				if (cb) cb();
-			}
-#endif
-			if (togglePreset) {
-				std::function<void()> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_togglePresetCb;
-				}
-				if (cb) cb();
-			}
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-			if (bumpedMarker) {
-				std::function<void(std::uint32_t)> cb;
-				{
-					std::scoped_lock l{ g_cbLock };
-					cb = g_markerCb;
-				}
-				if (cb) cb(newMarker);
-			}
-#endif
 		}
 
-		bool VerifyUiLayout()
+		bool PerformInputProcessing::Install()
 		{
+			auto& hook = Original();
+			if (hook && hook->GetEnabled()) return true;
+
 			auto* ui = RE::UI::GetSingleton();
 			if (!ui) {
 				REX::ERROR("[Input] RE::UI singleton is null; layout unverifiable");
@@ -380,91 +354,36 @@ namespace OSF::Locomotion::Input
 					liveVptr, kReceiverVtbl.id(), vtbl.address());
 				return false;
 			}
+			const auto profile = Config::RuntimeConfig::GetSingleton().Snapshot();
+			g_hotkeys = {
+				.locomotion = profile.locomotionToggleVk,
+				.preset = profile.presetToggleVk,
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				.record = profile.recordToggleVk,
+				.marker = profile.markerVk,
+#endif
+			};
+			SyncBindingsFromControlMap();
+			hook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, Modified);
+			if (!hook->Init() || !hook->Enable()) {
+				hook.reset();
+				return false;
+			}
+			REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
+				Build::kDevTelemetry ? "; dev telemetry enabled" : "");
 			return true;
 		}
 	}
 
-	InputObserver& InputObserver::GetSingleton()
+	bool Install()
 	{
-		static InputObserver instance;
-		return instance;
+		return PerformInputProcessing::Install();
 	}
 
-	void InputObserver::SetRawLayoutSupport(bool supported) noexcept
+	Snapshot ReadSnapshot() noexcept
 	{
-		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
-	}
-
-	void InputObserver::RefreshControlMapBindings() noexcept
-	{
-		SyncBindingsFromControlMap();
-	}
-
-	bool InputObserver::Install()
-	{
-		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-			REX::WARN("[Input] Raw 1.16.244.0 layout unsupported — refusing UI::PerformInputProcessing hook");
-			return false;
-		}
-		auto& inputHook = InputHookSlot();
-		if (inputHook && inputHook->GetEnabled()) {
-			return true;
-		}
-		if (!VerifyUiLayout()) {
-			return false;
-		}
-		SyncBindingsFromControlMap();
-		inputHook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, &Thunk);
-		if (!inputHook->Enable()) {
-			inputHook.reset();
-			return false;
-		}
-		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
-			Build::kDevTelemetry ? "; dev telemetry enabled" : "");
-		return true;
-	}
-
-	void InputObserver::SetToggleLocomotionCallback(std::int32_t vkCode, std::function<void()> cb)
-	{
-		g_locoToggleVk.store(vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_toggleLocoCb = std::move(cb);
-	}
-
-	void InputObserver::SetToggleRecordCallback(std::int32_t vkCode, std::function<void()> cb)
-	{
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		g_recordToggleVk.store(vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_toggleRecordCb = std::move(cb);
-#else
-		(void)vkCode;
-		(void)cb;
-#endif
-	}
-
-	void InputObserver::SetMarkerCallback(std::int32_t vkCode, std::function<void(std::uint32_t)> cb)
-	{
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		g_markerVk.store(vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_markerCb = std::move(cb);
-#else
-		(void)vkCode;
-		(void)cb;
-#endif
-	}
-
-	void InputObserver::SetPresetToggleCallback(std::int32_t vkCode, std::function<void()> cb)
-	{
-		g_presetToggleVk.store(vkCode, std::memory_order_relaxed);
-		std::scoped_lock l{ g_cbLock };
-		g_togglePresetCb = std::move(cb);
-	}
-
-	Snapshot InputObserver::ReadSnapshot() const noexcept
-	{
-		auto buttons = g_moveButtons.load(std::memory_order_relaxed);
+		auto held = g_heldActions.load();
+		auto& buttons = held.buttons;
 		float sx = g_stickX.load(std::memory_order_relaxed);
 		float sy = g_stickY.load(std::memory_order_relaxed);
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
@@ -495,17 +414,8 @@ namespace OSF::Locomotion::Input
 		return {
 			.moveX = mx,
 			.moveY = my,
-			.buttons = buttons,
+			.held = held,
 			.usingGamepadStick = useStick,
-			.sprintHeld = g_sprint.load(std::memory_order_relaxed),
-			.jumpHeld = g_jump.load(std::memory_order_relaxed),
-			.crouchHeld = g_crouch.load(std::memory_order_relaxed),
-			.activateHeld = g_activate.load(std::memory_order_relaxed),
-			.drawHeld = g_draw.load(std::memory_order_relaxed),
-			.attackHeld = g_attack.load(std::memory_order_relaxed),
-			.aimHeld = g_aim.load(std::memory_order_relaxed),
-			.meleeHeld = g_melee.load(std::memory_order_relaxed),
-			.altAttackHeld = g_altAttack.load(std::memory_order_relaxed),
 			.lastChangeNs = g_lastChangeNs.load(std::memory_order_relaxed),
 			.lastCombatInputNs = g_lastCombatInputNs.load(std::memory_order_relaxed),
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -516,14 +426,13 @@ namespace OSF::Locomotion::Input
 		};
 	}
 
-	void InputObserver::ResetState() noexcept
+	void ResetState() noexcept
 	{
 		ClearHeld();
 		g_lastCombatInputNs.store(0, std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_markerId.store(0, std::memory_order_relaxed);
 #endif
-		g_prevMenuOwned = false;
-		SyncBindingsFromControlMap();
+		g_prevMenuOwned = true;  // Rebind in the next input callback, outside world teardown.
 	}
 }

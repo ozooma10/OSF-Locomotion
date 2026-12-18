@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -141,7 +142,7 @@ namespace OSF::Locomotion::Animation
 		static LocomotionDriver& GetSingleton();
 
 		// Releases require the complete pack. Development uses loose source assets.
-		bool LoadDefaultDatabase();
+		[[nodiscard]] bool LoadDefaultDatabase(const std::filesystem::path& pluginDir);
 
 		void SetEnabled(bool enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
@@ -167,7 +168,8 @@ namespace OSF::Locomotion::Animation
 		LocomotionDriver();
 		~LocomotionDriver();
 
-		void InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets);
+		void InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets,
+			const std::filesystem::path& pluginDir);
 		bool InstallCombat(const std::filesystem::path& source, LocomotionPack& assets);
 
 		void RefreshCombatIdle();

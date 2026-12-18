@@ -692,7 +692,7 @@ namespace OSF::Locomotion::Telemetry
 				return composePlayer(replay);
 			}
 
-			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+			const auto input = Input::ReadSnapshot();
 
 			std::uint32_t camState = 999u;
 			float camYaw = 0.0f;
@@ -755,8 +755,8 @@ namespace OSF::Locomotion::Telemetry
 				const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
 				const std::uint8_t prevWeapon = g_graphVarCache.ExchangePrevWeaponState(weaponState);
 				const bool weaponChanged = (prevWeapon != weaponState);
-				const bool actionTrigger = input.activateHeld || isSittingOrSleeping || weaponChanged;
-				const bool airTrigger = input.jumpHeld || g_graphVarCache.PrevAirborneOrLanding();
+				const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || isSittingOrSleeping || weaponChanged;
+				const bool airTrigger = input.IsHeld(Input::Action::kJump) || g_graphVarCache.PrevAirborneOrLanding();
 
 				bool bv = false;
 				std::int32_t iv = 0;
@@ -854,7 +854,7 @@ namespace OSF::Locomotion::Telemetry
 				    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, 16u)) {
 					isInCover = true;
 				}
-				if (g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, isSprinting || input.crouchHeld || stateChanged, 16u)) {
+				if (g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, isSprinting || input.IsHeld(Input::Action::kSneak) || stateChanged, 16u)) {
 					gvIsSliding = true;
 				}
 				if (!isBleedingOut &&
@@ -921,11 +921,11 @@ namespace OSF::Locomotion::Telemetry
 
 			std::uint32_t inputFlags = kOSFInput_None;
 			if (input.usingGamepadStick) inputFlags |= kOSFInput_UsingGamepad;
-			if (input.sprintHeld)        inputFlags |= kOSFInput_SprintHeld;
-			if (input.jumpHeld)          inputFlags |= kOSFInput_JumpHeld;
-			if (input.crouchHeld)        inputFlags |= kOSFInput_CrouchHeld;
-			if (input.activateHeld)      inputFlags |= kOSFInput_ActivateHeld;
-			if (input.drawHeld)          inputFlags |= kOSFInput_DrawHeld;
+			if (input.IsHeld(Input::Action::kSprint))        inputFlags |= kOSFInput_SprintHeld;
+			if (input.IsHeld(Input::Action::kJump))          inputFlags |= kOSFInput_JumpHeld;
+			if (input.IsHeld(Input::Action::kSneak))        inputFlags |= kOSFInput_CrouchHeld;
+			if (input.IsHeld(Input::Action::kActivate))      inputFlags |= kOSFInput_ActivateHeld;
+			if (input.IsHeld(Input::Action::kDraw))          inputFlags |= kOSFInput_DrawHeld;
 
 			auto populateCommonBb = [&](OSFLocomotionBlackboardV1& bb, std::uint32_t leaseMask, bool preservePostDriverBits) noexcept {
 				const std::uint32_t priorPostBits = preservePostDriverBits
@@ -1079,7 +1079,7 @@ namespace OSF::Locomotion::Telemetry
 				if (preRoot) ctx.preRoot = *preRoot;
 				ctx.input = input;
 				// Do not suppress a newer direction if the UI caught up after filtering.
-				if (authMotion.hasVelocity && authMotion.releasedKey && authMotion.releasedKey == input.buttons.ReleaseId()) {
+				if (authMotion.hasVelocity && authMotion.releasedKey && authMotion.releasedKey == input.held.buttons.ReleaseId()) {
 					ctx.input.moveX = ctx.input.moveY = 0.0f;
 				}
 				{
@@ -1227,11 +1227,11 @@ namespace OSF::Locomotion::Telemetry
 			row.marker = input.markerId;
 			row.moveX = input.moveX;
 			row.moveY = input.moveY;
-			row.sprintHeld = input.sprintHeld ? 1u : 0u;
-			row.jumpHeld = input.jumpHeld ? 1u : 0u;
-			row.crouchHeld = input.crouchHeld ? 1u : 0u;
-			row.activateHeld = input.activateHeld ? 1u : 0u;
-			row.drawHeld = input.drawHeld ? 1u : 0u;
+			row.sprintHeld = input.IsHeld(Input::Action::kSprint) ? 1u : 0u;
+			row.jumpHeld = input.IsHeld(Input::Action::kJump) ? 1u : 0u;
+			row.crouchHeld = input.IsHeld(Input::Action::kSneak) ? 1u : 0u;
+			row.activateHeld = input.IsHeld(Input::Action::kActivate) ? 1u : 0u;
+			row.drawHeld = input.IsHeld(Input::Action::kDraw) ? 1u : 0u;
 			if (input.lastChangeNs > 0 && nowNs >= input.lastChangeNs) {
 				row.msSinceInputChange = static_cast<float>(nowNs - input.lastChangeNs) * 1e-6f;
 			}
@@ -1558,7 +1558,7 @@ namespace OSF::Locomotion::Telemetry
 			g_session.bones.trackedRig.fill(UINT16_MAX);
 		}
 		g_pendingReplayCount.store(0u, std::memory_order_relaxed);
-		Input::InputObserver::GetSingleton().ResetState();
+		Input::ResetState();
 		if (!ProfilerHost::GetSingleton().IsIpcManagedSession()) {
 			RuntimeProfiler::GetSingleton().StartSession(ProfilerMode::kStats, "f7-session");
 		}

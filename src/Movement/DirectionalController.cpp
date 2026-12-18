@@ -867,7 +867,7 @@ namespace OSF::Locomotion::Movement
 			const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(
 				reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
 			const std::uint8_t weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
-			return weaponState == 0 && !input.drawHeld;
+			return weaponState == 0 && !input.IsHeld(Input::Action::kDraw);
 		}
 
 		void Hook_ThirdPersonUpdate(void* self, void* cameraNode)
@@ -887,7 +887,7 @@ namespace OSF::Locomotion::Movement
 
 			auto* cam = RE::PlayerCamera::GetSingleton();
 			const bool inThirdPersonNow = cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
-			const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+			const auto input = Input::ReadSnapshot();
 			const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 			const auto osfQuery = player ? State::InterOp::QueryOSFPlaybackOn(player) : State::OSFPlaybackQuery{};
 			const auto osfDecision = EvaluateOsfPlayback(
@@ -958,10 +958,10 @@ namespace OSF::Locomotion::Movement
 					.weaponState = weaponState,
 					.isWeaponLowered = weaponPosture.isWeaponLowered,
 					.isAimingNative = preIsAiming,
-					.aimHeld = input.aimHeld,
-					.attackHeld = input.attackHeld,
-					.meleeHeld = input.meleeHeld,
-					.altAttackHeld = input.altAttackHeld,
+					.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
+					.attackHeld = input.IsHeld(Input::Action::kPrimaryAttack),
+					.meleeHeld = input.IsHeld(Input::Action::kMelee),
+					.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 					.recentCombatInput = recentCombatInput,
 					.combatEventActive = combatEventNow,
 					.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed),
@@ -1180,11 +1180,11 @@ namespace OSF::Locomotion::Movement
 			    IsInThirdPersonCameraNow()) {
 				t_appliedDeltaThisMove = true;
 				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-				const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+				const auto input = Input::ReadSnapshot();
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				// A one-frame Z change can be a stair or curb. Use the native state,
 				// sustained falls, direct input and external control flags to decide when to yield.
-				const bool specialInput = input.jumpHeld ||
+				const bool specialInput = input.IsHeld(Input::Action::kJump) ||
 				                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 				                          IsExternalMovementYielded();
 
@@ -1285,8 +1285,8 @@ namespace OSF::Locomotion::Movement
 					if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
 						if (player && actor == static_cast<const void*>(player)) {
-							const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-							const bool specialInput = input.jumpHeld ||
+							const auto input = Input::ReadSnapshot();
+							const bool specialInput = input.IsHeld(Input::Action::kJump) ||
 							                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 							                          IsExternalMovementYielded();
 							const bool useSmooth =
@@ -1329,8 +1329,8 @@ namespace OSF::Locomotion::Movement
 					if (surface.active) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
 						if (player && actor == static_cast<const void*>(player)) {
-							const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
-							if (!input.jumpHeld) {
+							const auto input = Input::ReadSnapshot();
+							if (!input.IsHeld(Input::Action::kJump)) {
 								const float dt = (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.1f)
 									? deltaTime
 									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
@@ -1771,7 +1771,7 @@ namespace OSF::Locomotion::Movement
 				return;
 			}
 
-			auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+			auto input = Input::ReadSnapshot();
 			const float actorHeading = Wrap2Pi(player->data.angle.z);
 			const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
 				? g_camWorldYaw.load(std::memory_order_relaxed)
@@ -1872,7 +1872,7 @@ namespace OSF::Locomotion::Movement
 				(holsteredActive
 					? g_smoothMoverAllowed.load(std::memory_order_relaxed)
 					: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
-				!input.jumpHeld;
+				!input.IsHeld(Input::Action::kJump);
 
 			// Read root-motion drive snapshot outside g_stateLock so locks never nest and reads never tear.
 			RootMotionSlot rmSnap{};
@@ -1885,10 +1885,10 @@ namespace OSF::Locomotion::Movement
 			const auto surface = bus.QuerySurfaceModifier().motion;
 			const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
 			const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
-			const auto key = driving ? input.buttons.ReleaseId() : std::uint16_t{ 0 };
+			const auto key = driving ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
 			const bool continuing = driving && g_smoothValid.load(std::memory_order_relaxed);
 			const bool confirmedNeutral = continuing && key && vanillaOutSpeed == 0.0f &&
-			                              ConfirmKeyboardRelease(input.buttons);
+			                              ConfirmKeyboardRelease(input.held.buttons);
 
 			SmoothMover::StepOutput smoothOut{};
 			GaitSpeedResolver::Output gaitOut{};
@@ -1910,7 +1910,7 @@ namespace OSF::Locomotion::Movement
 				gaitOut = g_gaitResolver.Resolve({
 					.inputMag = earlyRelease ? 0.0f : inputMag,
 					.usingGamepadStick = input.usingGamepadStick,
-					.sprinting = nativeSprinting || input.sprintHeld,
+					.sprinting = nativeSprinting || input.IsHeld(Input::Action::kSprint),
 					.sneaking = sneaking,
 					.holstered = !weaponDrawnNow,
 					.vanillaOutSpeed = vanillaOutSpeed,
@@ -2590,7 +2590,7 @@ namespace OSF::Locomotion::Movement
 			return;
 		}
 
-		const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
+		const auto input = Input::ReadSnapshot();
 		const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = EvaluateOsfPlayback(
@@ -2636,10 +2636,10 @@ namespace OSF::Locomotion::Movement
 				.weaponState = weaponState,
 				.isWeaponLowered = weaponPosture.isWeaponLowered,
 				.isAimingNative = preIsAiming,
-				.aimHeld = input.aimHeld,
-				.attackHeld = input.attackHeld,
-				.meleeHeld = input.meleeHeld,
-				.altAttackHeld = input.altAttackHeld,
+				.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
+				.attackHeld = input.IsHeld(Input::Action::kPrimaryAttack),
+				.meleeHeld = input.IsHeld(Input::Action::kMelee),
+				.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 				.recentCombatInput = recentCombatInput,
 				.combatEventActive = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
 				.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed),

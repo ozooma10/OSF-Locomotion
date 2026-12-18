@@ -71,24 +71,6 @@ namespace OSF::Locomotion::Animation
 			       lower == "c_head";
 		}
 
-		std::filesystem::path GetPluginDirectory()
-		{
-			HMODULE mod = nullptr;
-			if (!GetModuleHandleExW(
-					GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-					reinterpret_cast<LPCWSTR>(&GetPluginDirectory),
-					&mod) ||
-				!mod) {
-				return {};
-			}
-			wchar_t buf[MAX_PATH * 2]{};
-			const DWORD len = GetModuleFileNameW(mod, buf, static_cast<DWORD>(std::size(buf)));
-			if (len == 0 || len >= std::size(buf)) {
-				return {};
-			}
-			return std::filesystem::path(buf, buf + len).parent_path();
-		}
-
 #if !OSF_LOCOMOTION_PACKED
 		// Store compiled runtime `.ozzcache` packs under %LOCALAPPDATA%\OSF Locomotion\cache\ so
 		// MO2 Overwrite stays clean, OneDrive Documents sync cannot lock cache files, and read-only
@@ -1205,7 +1187,7 @@ namespace OSF::Locomotion::Animation
 			if (curInteractYield.fullBodyActionHeld) return "interactionHold";
 			if (curInteractYield.animObjHeld) return "animObjStationary";
 			if (curInteractYield.powerCastHeld) return "powerCastStationary";
-			if (ctx.weaponState == 0 && ctx.input.drawHeld) return "drawKey";
+			if (ctx.weaponState == 0 && ctx.input.IsHeld(Input::Action::kDraw)) return "drawKey";
 			if (ctx.osfBlocksLocomotion) return "osfScene";
 			if ((ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) return "externalFullBodyLease";
 			if (airYieldReason != AirborneYieldReason::kNone) return AirborneController::YieldReasonName(airYieldReason);
@@ -3549,9 +3531,8 @@ namespace OSF::Locomotion::Animation
 		return instance;
 	}
 
-	bool LocomotionDriver::LoadDefaultDatabase()
+	bool LocomotionDriver::LoadDefaultDatabase(const std::filesystem::path& pluginDir)
 	{
-		const auto pluginDir = GetPluginDirectory();
 		if (pluginDir.empty()) {
 			REX::ERROR("[Locomotion] Could not resolve plugin DLL directory");
 			return false;
@@ -3575,7 +3556,7 @@ namespace OSF::Locomotion::Animation
 		}
 		const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		REX::INFO("[Locomotion] Verified Locomotion.ozzpack checksum={:016x} load={:.2f}ms", assets.checksum, ms);
-		InstallHolstered(path, assets);
+		InstallHolstered(path, assets, pluginDir);
 		if (!InstallCombat(path, assets)) return false;
 #else
 		using enum Telemetry::BootStage;
@@ -3596,7 +3577,7 @@ namespace OSF::Locomotion::Animation
 		assets.leans.BindSkeleton(jointNames);
 		assets.aimOffset.BindSkeleton(jointNames);
 		OSF_PERF_RECORD_BOOT_SINCE(kAdditiveTables, tAdd0);
-		InstallHolstered(holsteredPath, assets);
+		InstallHolstered(holsteredPath, assets, pluginDir);
 
 		const auto combatPath = root / "gasp_combat" / "combat.mmdb";
 		bool cCacheHit = false;
@@ -3655,7 +3636,8 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
-	void LocomotionDriver::InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets)
+	void LocomotionDriver::InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets,
+		[[maybe_unused]] const std::filesystem::path& pluginDir)
 	{
 		m_impl->holsteredBank.base.BindBase(BankKind::Holstered, std::move(assets.holsteredDb), std::move(assets.holsteredClips));
 		const auto& hDb = m_impl->holsteredBank.Motion().Database();
@@ -3825,8 +3807,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->turnPhase.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::error_code noBreakEc;
-		const auto devPluginDir = GetPluginDirectory();
-		if (devPluginDir.empty() || !std::filesystem::exists(devPluginDir / ".no-idle-breaks", noBreakEc)) {
+		if (!std::filesystem::exists(pluginDir / ".no-idle-breaks", noBreakEc)) {
 			m_impl->idleBreak.Configure(hDb, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
 		} else {
 			REX::INFO("[Locomotion] Dev marker '.no-idle-breaks' present — idle breaks disabled for steady-pose audit");
@@ -4198,7 +4179,7 @@ namespace OSF::Locomotion::Animation
 				!stationaryPowerCast &&
 				!ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody;
-			const bool wantsHolstered = baseCommon && (ctx.weaponState == 0) && !ctx.input.drawHeld;
+			const bool wantsHolstered = baseCommon && (ctx.weaponState == 0) && !ctx.input.IsHeld(Input::Action::kDraw);
 			const bool loweredWeapon360Active = (ctx.weaponState != 0) && dirCtrl.IsLoweredWeapon360Active();
 			const bool forceTargetStrafe = ctx.isPowerTargetAim && interactYield.powerCastHeld;
 			BankMode targetBankMode = BankMode::kNone;
@@ -4323,7 +4304,7 @@ namespace OSF::Locomotion::Animation
 				!leaseYieldMovement && !leaseYieldAirborne && !extDriveActive &&
 				!(ctx.externalLeaseMask & (kOSFLease_YieldUpperBody | kOSFLease_PreserveTeleportVel)) &&
 				!interactYield.animObjHeld && !interactYield.powerCastHeld &&
-				!ctx.isSneaking && !ctx.input.jumpHeld && !ctx.input.activateHeld &&
+				!ctx.isSneaking && !ctx.input.IsHeld(Input::Action::kJump) && !ctx.input.IsHeld(Input::Action::kActivate) &&
 				!activeBank.airborne.IsAirborneOrLanding() && !ctx.inJumpState && !ctx.isInAir &&
 				(!ctx.hasSyncJumpState || ctx.syncJumpState == 0) &&
 				(!ctx.hasIsTouchingGround || ctx.isTouchingGround) &&
@@ -4460,7 +4441,7 @@ namespace OSF::Locomotion::Animation
 			airIn.walkMode = combatMode ? query.walkMode : walkMode;
 			airIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
 			airIn.isSneaking = ctx.isSneaking;
-			airIn.jumpPressed = ctx.input.jumpHeld;
+			airIn.jumpPressed = ctx.input.IsHeld(Input::Action::kJump);
 			airIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
 			airIn.enteringFromYield = (m_impl->mode != DriveMode::kActive);
 			airIn.inJumpState = ctx.inJumpState;
