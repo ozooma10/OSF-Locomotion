@@ -24,10 +24,10 @@ namespace
 {
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg, int a_line)
+	void Check(bool cond, const char* msg, int line)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL [line %d]: %s\n", a_line, a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL [line %d]: %s\n", line, msg);
 			++g_failures;
 		}
 	}
@@ -36,9 +36,9 @@ namespace
 
 	using namespace OSF::Locomotion;
 
-	constexpr std::uint64_t MsToNs(std::uint64_t a_ms) noexcept
+	constexpr std::uint64_t MsToNs(std::uint64_t ms) noexcept
 	{
-		return a_ms * 1'000'000ull;
+		return ms * 1'000'000ull;
 	}
 
 	static_assert(OSF_LOCOMOTION_API_VERSION_1_1 == 0x10001u);
@@ -788,15 +788,15 @@ namespace
 	Matching::MotionDatabase BuildMinimalAirborneDb()
 	{
 		Matching::MotionDatabase db;
-		auto addClip = [&](Matching::JumpClipKind a_kind, std::uint8_t a_gait) {
+		auto addClip = [&](Matching::JumpClipKind kind, std::uint8_t gait) {
 			Matching::ClipEntry c{};
 			c.name = "test_jump";
 			c.fps = 30.0f;
 			c.frameCount = 20u;
 			c.startFrameIndex = static_cast<std::uint32_t>(db.frames.size());
 			c.isJump = true;
-			c.jumpKind = a_kind;
-			c.jumpTargetGait = a_gait;
+			c.jumpKind = kind;
+			c.jumpTargetGait = gait;
 			c.jumpFootSide = 0;
 			db.clips.push_back(c);
 			for (std::uint32_t i = 0; i < c.frameCount; ++i) {
@@ -928,7 +928,7 @@ namespace
 			realBb.landingImpactSpeedMps = 7.4f;
 			realBb.gait = kOSFGait_Run;
 			realBb.extFlags2 = kOSFBBExt2_JustTouchedDown | kOSFBBExt2_HeavyLanding;
-			EXPECT(bus.PublishBlackboardForFrame(realBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			EXPECT(bus.PublishBlackboardForFrame(realBb, /*hasFrameStamp=*/true, /*isDuplicatePass=*/false));
 
 			EXPECT(!bus.BeginCompose(MsToNs(11), false, false, 0, replay));
 			EXPECT(!bus.BeginCompose(MsToNs(14), false, true, 4200, replay));
@@ -941,9 +941,9 @@ namespace
 			OSFLocomotionBlackboardV1 dupBb{};
 			dupBb.engineFrameStamp = 4200u;
 			dupBb.gravityScaleG = 1.0f;
-			EXPECT(!bus.PublishBlackboardForFrame(dupBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			EXPECT(!bus.PublishBlackboardForFrame(dupBb, /*hasFrameStamp=*/true, /*isDuplicatePass=*/false));
 			// Sub-2ms duplicate pass without engineFrameStamp must also be rejected.
-			EXPECT(!bus.PublishBlackboardForFrame(dupBb, /*a_hasFrameStamp=*/false, /*a_isDuplicatePass=*/true));
+			EXPECT(!bus.PublishBlackboardForFrame(dupBb, /*hasFrameStamp=*/false, /*isDuplicatePass=*/true));
 
 			OSFLocomotionBlackboardV1 readBack{};
 			readBack.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
@@ -961,7 +961,7 @@ namespace
 			nextBb.engineFrameStamp = 4201u;
 			nextBb.horizontalSpeedMps = 1.5f;
 			nextBb.gravityScaleG = 0.38f;
-			EXPECT(bus.PublishBlackboardForFrame(nextBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			EXPECT(bus.PublishBlackboardForFrame(nextBb, /*hasFrameStamp=*/true, /*isDuplicatePass=*/false));
 			EXPECT(bus.CopyBlackboard(&readBack));
 			EXPECT(readBack.engineFrameStamp == 4201u);
 			EXPECT(std::abs(readBack.horizontalSpeedMps - 1.5f) < 1e-4f);
@@ -972,7 +972,7 @@ namespace
 			bus.PublishBlackboard(pauseBb);
 			OSFLocomotionBlackboardV1 unpauseBb = nextBb;
 			unpauseBb.horizontalSpeedMps = 2.8f;
-			EXPECT(bus.PublishBlackboardForFrame(unpauseBb, /*a_hasFrameStamp=*/true, /*a_isDuplicatePass=*/false));
+			EXPECT(bus.PublishBlackboardForFrame(unpauseBb, /*hasFrameStamp=*/true, /*isDuplicatePass=*/false));
 			EXPECT(bus.CopyBlackboard(&readBack));
 			EXPECT(std::abs(readBack.horizontalSpeedMps - 2.8f) < 1e-4f);
 		}
@@ -1057,17 +1057,17 @@ namespace
 				std::int32_t syncSwim = 2;
 
 				bool GetGraphVariableImplBool(int, bool&) const noexcept { return false; }
-				bool GetGraphVariableImplFloat(int a_id, float& a_out) const noexcept
+				bool GetGraphVariableImplFloat(int id, float& out) const noexcept
 				{
-					if (!present || a_id != 6) return false;
-					a_out = gravity;
+					if (!present || id != 6) return false;
+					out = gravity;
 					return true;
 				}
-				bool GetGraphVariableImplInt(int a_id, std::int32_t& a_out) const noexcept
+				bool GetGraphVariableImplInt(int id, std::int32_t& out) const noexcept
 				{
 					if (!present) return false;
-					if (a_id == 9) { a_out = syncGravity; return true; }
-					if (a_id == 11) { a_out = syncSwim; return true; }
+					if (id == 9) { out = syncGravity; return true; }
+					if (id == 11) { out = syncSwim; return true; }
 					return false;
 				}
 			};
@@ -1087,19 +1087,19 @@ namespace
 				}
 				if ((f & 15u) == 0u) {
 					float fv = 0.0f;
-					if (cache.ReadFloat(6u, holder, 6, fv, f, /*a_forceProbe=*/false, 16u) && std::abs(fv - 0.16f) < 1e-4f) {
+					if (cache.ReadFloat(6u, holder, 6, fv, f, /*forceProbe=*/false, 16u) && std::abs(fv - 0.16f) < 1e-4f) {
 						recoveredGravity = true;
 					}
 				}
 				if ((f & 7u) == 0u) {
 					std::int32_t iv = 0;
-					if (cache.ReadInt(9u, holder, 9, iv, f, /*a_forceProbe=*/false, 16u) && iv == 1) {
+					if (cache.ReadInt(9u, holder, 9, iv, f, /*forceProbe=*/false, 16u) && iv == 1) {
 						recoveredSyncGrav = true;
 					}
 				}
 				if ((f & 7u) == 1u) {
 					std::int32_t iv = 0;
-					if (cache.ReadInt(11u, holder, 11, iv, f, /*a_forceProbe=*/false, 16u) && iv == 2) {
+					if (cache.ReadInt(11u, holder, 11, iv, f, /*forceProbe=*/false, 16u) && iv == 2) {
 						recoveredSyncSwim = true;
 					}
 				}

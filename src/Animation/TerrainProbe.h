@@ -78,13 +78,13 @@ namespace OSF::Locomotion::Animation
 		static constexpr float          kMaxRayLengthM = 32.0f;
 		static constexpr float          kMaxSweepLengthM = 16.0f;
 
-		[[nodiscard]] static void* ResolvePhysicsWorld(RE::PlayerCharacter* a_player) noexcept
+		[[nodiscard]] static void* ResolvePhysicsWorld(RE::PlayerCharacter* player) noexcept
 		{
-			if (!a_player) {
+			if (!player) {
 				return nullptr;
 			}
 			const auto* cell = *reinterpret_cast<const std::byte* const*>(
-				reinterpret_cast<const std::byte*>(a_player) + kActorParentCellOffset);
+				reinterpret_cast<const std::byte*>(player) + kActorParentCellOffset);
 			if (!cell) {
 				return nullptr;
 			}
@@ -108,36 +108,36 @@ namespace OSF::Locomotion::Animation
 		}
 
 		[[nodiscard]] static WorldRayHit CastWorldRay(
-			RE::PlayerCharacter* a_player,
-			void*                a_physicsWorld,
-			const RigMath::Vec3& a_startWorld,
-			const RigMath::Vec3& a_endWorld,
-			bool                 a_allowMultiRay = false,
-			float                a_minNormalZ = -1.0f) noexcept
+			RE::PlayerCharacter* player,
+			void*                physicsWorld,
+			const RigMath::Vec3& startWorld,
+			const RigMath::Vec3& endWorld,
+			bool                 allowMultiRay = false,
+			float                minNormalZ = -1.0f) noexcept
 		{
 			WorldRayHit out{};
-			if (!a_player || !a_physicsWorld || !a_startWorld.IsFinite() || !a_endWorld.IsFinite()) {
+			if (!player || !physicsWorld || !startWorld.IsFinite() || !endWorld.IsFinite()) {
 				return out;
 			}
 
-			float dx = a_endWorld.x - a_startWorld.x;
-			float dy = a_endWorld.y - a_startWorld.y;
-			float dz = a_endWorld.z - a_startWorld.z;
+			float dx = endWorld.x - startWorld.x;
+			float dy = endWorld.y - startWorld.y;
+			float dz = endWorld.z - startWorld.z;
 			const float segLenSq = dx * dx + dy * dy + dz * dz;
 			if (!std::isfinite(segLenSq) || segLenSq < 1e-8f) {
 				return out;
 			}
 			float segLen = std::sqrt(segLenSq);
-			RigMath::Vec3 clampedEnd = a_endWorld;
+			RigMath::Vec3 clampedEnd = endWorld;
 			if (segLen > kMaxRayLengthM) {
 				const float scale = kMaxRayLengthM / segLen;
-				clampedEnd.x = a_startWorld.x + dx * scale;
-				clampedEnd.y = a_startWorld.y + dy * scale;
-				clampedEnd.z = a_startWorld.z + dz * scale;
+				clampedEnd.x = startWorld.x + dx * scale;
+				clampedEnd.y = startWorld.y + dy * scale;
+				clampedEnd.z = startWorld.z + dz * scale;
 				segLen = kMaxRayLengthM;
 			}
 
-			alignas(16) const float rayStart[4]{ a_startWorld.x, a_startWorld.y, a_startWorld.z, 0.0f };
+			alignas(16) const float rayStart[4]{ startWorld.x, startWorld.y, startWorld.z, 0.0f };
 			alignas(16) const float rayEnd[4]{ clampedEnd.x, clampedEnd.y, clampedEnd.z, 0.0f };
 			alignas(16) float hitPos[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
 			alignas(16) float hitNormal[4]{ 0.0f, 0.0f, 1.0f, 0.0f };
@@ -147,7 +147,7 @@ namespace OSF::Locomotion::Animation
 				RE::Actor*, void*, const float*, const float*, float*, float*, bool, bool*);
 			static const REL::Relocation<CastFootIKRay_t> castFootRay{ kCastFootIKRayId };
 
-			if (!castFootRay(a_player, a_physicsWorld, rayStart, rayEnd, hitPos, hitNormal, a_allowMultiRay, &hitSingle)) {
+			if (!castFootRay(player, physicsWorld, rayStart, rayEnd, hitPos, hitNormal, allowMultiRay, &hitSingle)) {
 				return out;
 			}
 			if (!std::isfinite(hitPos[0]) || !std::isfinite(hitPos[1]) || !std::isfinite(hitPos[2]) ||
@@ -162,13 +162,13 @@ namespace OSF::Locomotion::Animation
 			}
 			const float invN = 1.0f / nLen;
 			const RigMath::Vec3 nrm{ hitNormal[0] * invN, hitNormal[1] * invN, hitNormal[2] * invN };
-			if (std::isfinite(a_minNormalZ) && nrm.z < a_minNormalZ) {
+			if (std::isfinite(minNormalZ) && nrm.z < minNormalZ) {
 				return out;
 			}
 
-			const float hx = hitPos[0] - a_startWorld.x;
-			const float hy = hitPos[1] - a_startWorld.y;
-			const float hz = hitPos[2] - a_startWorld.z;
+			const float hx = hitPos[0] - startWorld.x;
+			const float hy = hitPos[1] - startWorld.y;
+			const float hz = hitPos[2] - startWorld.z;
 			const float dist = std::sqrt(hx * hx + hy * hy + hz * hz);
 
 			out.valid = true;
@@ -181,18 +181,18 @@ namespace OSF::Locomotion::Animation
 		}
 
 		[[nodiscard]] static TerrainProbeHit CastFootRay(
-			RE::PlayerCharacter* a_player,
-			void*                a_physicsWorld,
-			const RigMath::Vec3& a_footWorld,
-			float                a_rayUpM = 0.50f,
-			float                a_rayDownM = 0.65f,
-			bool                 a_allowMultiRay = true) noexcept
+			RE::PlayerCharacter* player,
+			void*                physicsWorld,
+			const RigMath::Vec3& footWorld,
+			float                rayUpM = 0.50f,
+			float                rayDownM = 0.65f,
+			bool                 allowMultiRay = true) noexcept
 		{
 			TerrainProbeHit out{};
-			const RigMath::Vec3 start{ a_footWorld.x, a_footWorld.y, a_footWorld.z + a_rayUpM };
-			const RigMath::Vec3 end{ a_footWorld.x, a_footWorld.y, a_footWorld.z - a_rayDownM };
+			const RigMath::Vec3 start{ footWorld.x, footWorld.y, footWorld.z + rayUpM };
+			const RigMath::Vec3 end{ footWorld.x, footWorld.y, footWorld.z - rayDownM };
 			// Reject steep walls (> 63 deg) that cannot support a walkable foot sole.
-			const auto hit = CastWorldRay(a_player, a_physicsWorld, start, end, a_allowMultiRay, 0.45f);
+			const auto hit = CastWorldRay(player, physicsWorld, start, end, allowMultiRay, 0.45f);
 			if (!hit.valid) {
 				return out;
 			}
@@ -207,22 +207,22 @@ namespace OSF::Locomotion::Animation
 		// PlayerCharacter::TryStartMantle (0x141a2ef84..0x141a2f476). Completely stack-allocated,
 		// player-ignoring (excludes L_CHARCONTROLLER/L_BIPED), and reports initial penetration.
 		[[nodiscard]] static WorldSphereSweepHit SweepWorldSphere(
-			void*                a_physicsWorld,
-			const RigMath::Vec3& a_startWorld,
-			const RigMath::Vec3& a_endWorld,
-			float                a_radiusM,
-			float                a_minNormalZ = -1.0f,
-			bool                 a_staticOrKeyframedOnly = false) noexcept
+			void*                physicsWorld,
+			const RigMath::Vec3& startWorld,
+			const RigMath::Vec3& endWorld,
+			float                requestedRadiusM,
+			float                minNormalZ = -1.0f,
+			bool                 staticOrKeyframedOnly = false) noexcept
 		{
 			WorldSphereSweepHit out{};
-			if (!a_physicsWorld || !a_startWorld.IsFinite() || !a_endWorld.IsFinite() || !std::isfinite(a_radiusM)) {
+			if (!physicsWorld || !startWorld.IsFinite() || !endWorld.IsFinite() || !std::isfinite(requestedRadiusM)) {
 				return out;
 			}
-			const float radiusM = std::clamp(a_radiusM, 0.05f, 0.75f);
+			const float radiusM = std::clamp(requestedRadiusM, 0.05f, 0.75f);
 
-			float dx = a_endWorld.x - a_startWorld.x;
-			float dy = a_endWorld.y - a_startWorld.y;
-			float dz = a_endWorld.z - a_startWorld.z;
+			float dx = endWorld.x - startWorld.x;
+			float dy = endWorld.y - startWorld.y;
+			float dz = endWorld.z - startWorld.z;
 			const float segLenSq = dx * dx + dy * dy + dz * dz;
 			if (!std::isfinite(segLenSq)) {
 				return out;
@@ -237,7 +237,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			void* hknpWorld = *reinterpret_cast<void* const*>(
-				reinterpret_cast<const std::byte*>(a_physicsWorld) + kBhkWorldHknpWorldOffset);
+				reinterpret_cast<const std::byte*>(physicsWorld) + kBhkWorldHknpWorldOffset);
 			if (!hknpWorld) {
 				return out;
 			}
@@ -409,9 +409,9 @@ namespace OSF::Locomotion::Animation
 			query.flags = 1u;
 			query.unk22 = 0xFBu;
 			query.shape = shape;
-			query.startPos[0] = a_startWorld.x;
-			query.startPos[1] = a_startWorld.y;
-			query.startPos[2] = a_startWorld.z;
+			query.startPos[0] = startWorld.x;
+			query.startPos[1] = startWorld.y;
+			query.startPos[2] = startWorld.z;
 			query.delta[0] = dx;
 			query.delta[1] = dy;
 			query.delta[2] = dz;
@@ -454,7 +454,7 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 			}
-			if (a_staticOrKeyframedOnly && !isStaticOrKeyframed) {
+			if (staticOrKeyframedOnly && !isStaticOrKeyframed) {
 				return out;
 			}
 
@@ -473,14 +473,14 @@ namespace OSF::Locomotion::Animation
 					nrm = { collector.hitNormal[0] * invN, collector.hitNormal[1] * invN, collector.hitNormal[2] * invN };
 				}
 			}
-			if (!initPen && std::isfinite(a_minNormalZ) && nrm.z < a_minNormalZ) {
+			if (!initPen && std::isfinite(minNormalZ) && nrm.z < minNormalZ) {
 				return out;
 			}
 
 			const RigMath::Vec3 centerAtHit{
-				a_startWorld.x + dx * frac,
-				a_startWorld.y + dy * frac,
-				a_startWorld.z + dz * frac
+				startWorld.x + dx * frac,
+				startWorld.y + dy * frac,
+				startWorld.z + dz * frac
 			};
 			RigMath::Vec3 hitPos{
 				centerAtHit.x - nrm.x * radiusM,

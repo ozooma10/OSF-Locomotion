@@ -36,30 +36,30 @@ namespace OSF::Locomotion::Audio
 
 		void Reset() noexcept
 		{
-			_initialized = false;
-			_plantedL = true;
-			_plantedR = true;
-			_sinceStrikeL = 10.0f;
-			_sinceStrikeR = 10.0f;
-			_sinceAnyStrike = 10.0f;
-			_graceRemainingSec = 0.0f;
-			_liftedDurationL = 0.0f;
-			_liftedDurationR = 0.0f;
-			_lastFootLeft = false;
+			m_initialized = false;
+			m_plantedL = true;
+			m_plantedR = true;
+			m_sinceStrikeL = 10.0f;
+			m_sinceStrikeR = 10.0f;
+			m_sinceAnyStrike = 10.0f;
+			m_graceRemainingSec = 0.0f;
+			m_liftedDurationL = 0.0f;
+			m_liftedDurationR = 0.0f;
+			m_lastFootLeft = false;
 		}
 
-		// Resets contact tracking and suppresses synthetic footsteps for a_graceSec (e.g. on
+		// Resets contact tracking and suppresses synthetic footsteps for graceSec (e.g. on
 		// JumpLand touchdown so Starfield's native JumpLand thud plays without a duplicate step).
-		void ResetWithGrace(float a_graceSec) noexcept
+		void ResetWithGrace(float graceSec) noexcept
 		{
 			Reset();
-			_graceRemainingSec = std::max(0.0f, a_graceSec);
+			m_graceRemainingSec = std::max(0.0f, graceSec);
 		}
 
 		// Maps FootstepKind to exact Starfield.esm FSTP (BGSFootstep) ANAM tag strings.
-		[[nodiscard]] static const char* StarfieldTag(FootstepKind a_kind) noexcept
+		[[nodiscard]] static const char* StarfieldTag(FootstepKind kind) noexcept
 		{
-			switch (a_kind) {
+			switch (kind) {
 			case FootstepKind::kLeft:        return "FootLeft";
 			case FootstepKind::kRight:       return "FootRight";
 			case FootstepKind::kSprintLeft:  return "FootSprintLeft";
@@ -72,7 +72,7 @@ namespace OSF::Locomotion::Audio
 
 		// Returns true ONLY for the 6 Starfield grounded locomotion footstep tags (never suppresses
 		// JumpUp, JumpDown, JumpLand, MantleHands, LadderClimb, Slide, or combat/weapon events).
-		[[nodiscard]] static bool IsLocomotionFootstepTag(std::string_view a_tag) noexcept
+		[[nodiscard]] static bool IsLocomotionFootstepTag(std::string_view tag) noexcept
 		{
 			auto ieq = [](std::string_view a, std::string_view b) noexcept {
 				if (a.size() != b.size()) return false;
@@ -84,75 +84,75 @@ namespace OSF::Locomotion::Audio
 				}
 				return true;
 			};
-			return ieq(a_tag, "FootLeft") ||
-			       ieq(a_tag, "FootRight") ||
-			       ieq(a_tag, "FootSprintLeft") ||
-			       ieq(a_tag, "FootSprintRight") ||
-			       ieq(a_tag, "FootSneakLeft") ||
-			       ieq(a_tag, "FootSneakRight");
+			return ieq(tag, "FootLeft") ||
+			       ieq(tag, "FootRight") ||
+			       ieq(tag, "FootSprintLeft") ||
+			       ieq(tag, "FootSprintRight") ||
+			       ieq(tag, "FootSneakLeft") ||
+			       ieq(tag, "FootSneakRight");
 		}
 
-		// Advances foot-contact edge detection by a_dt and returns the footstep kind to emit (if any).
-		//   a_isSneaking        : native Actor::IsSneaking (BGSImpactManager bucket 3 -> FootLeft/FootRight)
-		//   a_isNativeSprinting : native ActorState::IsSprinting (actor+0xF8 bit 8; BGSImpactManager bucket 2 -> FootSprint*)
-		//   a_isActionClip      : true for Start / Stop / Turn clips (allows lower-speed brake/pivot plants)
-		//   a_isIdleOrSpecial   : true for Idle / Idle_Break / Stand<->Crouch (blocks stationary drift steps)
-		//   a_allowStationary   : true for Stand_Turn / Crouch_Idle_Turn (emits both stepping foot plants at 0.0 m/s)
+		// Advances foot-contact edge detection by deltaTime and returns the footstep kind to emit (if any).
+		//   isSneaking        : native Actor::IsSneaking (BGSImpactManager bucket 3 -> FootLeft/FootRight)
+		//   isNativeSprinting : native ActorState::IsSprinting (actor+0xF8 bit 8; BGSImpactManager bucket 2 -> FootSprint*)
+		//   isActionClip      : true for Start / Stop / Turn clips (allows lower-speed brake/pivot plants)
+		//   isIdleOrSpecial   : true for Idle / Idle_Break / Stand<->Crouch (blocks stationary drift steps)
+		//   allowStationary   : true for Stand_Turn / Crouch_Idle_Turn (emits both stepping foot plants at 0.0 m/s)
 		[[nodiscard]] FootstepKind Update(
-			float         a_contactL,
-			float         a_contactR,
-			float         a_actualSpeedXY,
-			float         a_dt,
-			bool          a_isSneaking,
-			bool          a_isNativeSprinting,
-			bool          a_isActionClip = false,
-			bool          a_isIdleOrSpecial = false,
-			const Config& a_cfg = {},
-			bool          a_allowStationary = false) noexcept
+			float         contactL,
+			float         contactR,
+			float         actualSpeedXY,
+			float         deltaTime,
+			bool          isSneaking,
+			bool          isNativeSprinting,
+			bool          isActionClip = false,
+			bool          isIdleOrSpecial = false,
+			const Config& cfg = {},
+			bool          allowStationary = false) noexcept
 		{
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			_sinceStrikeL = std::min(10.0f, _sinceStrikeL + dt);
-			_sinceStrikeR = std::min(10.0f, _sinceStrikeR + dt);
-			_sinceAnyStrike = std::min(10.0f, _sinceAnyStrike + dt);
-			if (_graceRemainingSec > 0.0f) {
-				_graceRemainingSec = std::max(0.0f, _graceRemainingSec - dt);
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			m_sinceStrikeL = std::min(10.0f, m_sinceStrikeL + dt);
+			m_sinceStrikeR = std::min(10.0f, m_sinceStrikeR + dt);
+			m_sinceAnyStrike = std::min(10.0f, m_sinceAnyStrike + dt);
+			if (m_graceRemainingSec > 0.0f) {
+				m_graceRemainingSec = std::max(0.0f, m_graceRemainingSec - dt);
 			}
 
 			// Seed initial stance on first frame after Reset()/entry so we never emit a phantom step on frame 0.
-			if (!_initialized) {
-				_plantedL = (a_contactL >= 0.50f);
-				_plantedR = (a_contactR >= 0.50f);
-				_liftedDurationL = _plantedL ? 0.0f : dt;
-				_liftedDurationR = _plantedR ? 0.0f : dt;
-				_initialized = true;
+			if (!m_initialized) {
+				m_plantedL = (contactL >= 0.50f);
+				m_plantedR = (contactR >= 0.50f);
+				m_liftedDurationL = m_plantedL ? 0.0f : dt;
+				m_liftedDurationR = m_plantedR ? 0.0f : dt;
+				m_initialized = true;
 				return FootstepKind::kNone;
 			}
 
 			bool strikeL = false;
 			bool strikeR = false;
 
-			if (_plantedL) {
-				if (a_contactL <= a_cfg.liftThreshold) {
-					_plantedL = false;
-					_liftedDurationL = dt;
+			if (m_plantedL) {
+				if (contactL <= cfg.liftThreshold) {
+					m_plantedL = false;
+					m_liftedDurationL = dt;
 				}
 			} else {
-				_liftedDurationL = std::min(5.0f, _liftedDurationL + dt);
-				if (a_contactL >= a_cfg.strikeThreshold) {
-					_plantedL = true;
+				m_liftedDurationL = std::min(5.0f, m_liftedDurationL + dt);
+				if (contactL >= cfg.strikeThreshold) {
+					m_plantedL = true;
 					strikeL = true;
 				}
 			}
 
-			if (_plantedR) {
-				if (a_contactR <= a_cfg.liftThreshold) {
-					_plantedR = false;
-					_liftedDurationR = dt;
+			if (m_plantedR) {
+				if (contactR <= cfg.liftThreshold) {
+					m_plantedR = false;
+					m_liftedDurationR = dt;
 				}
 			} else {
-				_liftedDurationR = std::min(5.0f, _liftedDurationR + dt);
-				if (a_contactR >= a_cfg.strikeThreshold) {
-					_plantedR = true;
+				m_liftedDurationR = std::min(5.0f, m_liftedDurationR + dt);
+				if (contactR >= cfg.strikeThreshold) {
+					m_plantedR = true;
 					strikeR = true;
 				}
 			}
@@ -163,17 +163,17 @@ namespace OSF::Locomotion::Audio
 
 			// Gate out stationary Idle/IdleBreak/StanceTransition breathing shifts & micro-drift,
 			// while allowing deliberate 0.0 m/s Stand_Turn / Crouch_Idle_Turn stepping plants.
-			const float minSpeed = a_allowStationary
+			const float minSpeed = allowStationary
 				? 0.0f
-				: (a_isIdleOrSpecial
+				: (isIdleOrSpecial
 					? 0.25f
-					: (a_isActionClip ? a_cfg.minActionSpeedMps : a_cfg.minLoopSpeedMps));
-			if (a_actualSpeedXY < minSpeed || _sinceAnyStrike < a_cfg.anyFootCooldownSec || _graceRemainingSec > 0.0f) {
+					: (isActionClip ? cfg.minActionSpeedMps : cfg.minLoopSpeedMps));
+			if (actualSpeedXY < minSpeed || m_sinceAnyStrike < cfg.anyFootCooldownSec || m_graceRemainingSec > 0.0f) {
 				return FootstepKind::kNone;
 			}
 
-			const bool canL = strikeL && (_sinceStrikeL >= a_cfg.sameFootCooldownSec);
-			const bool canR = strikeR && (_sinceStrikeR >= a_cfg.sameFootCooldownSec);
+			const bool canL = strikeL && (m_sinceStrikeL >= cfg.sameFootCooldownSec);
+			const bool canR = strikeR && (m_sinceStrikeR >= cfg.sameFootCooldownSec);
 			if (!canL && !canR) {
 				return FootstepKind::kNone;
 			}
@@ -182,24 +182,24 @@ namespace OSF::Locomotion::Audio
 			if (canL && canR) {
 				// Both feet struck on the exact same frame (rare crossfade edge): pick whichever
 				// foot swung longer (tie-break alternating from previous foot).
-				if (std::abs(_liftedDurationL - _liftedDurationR) > 0.02f) {
-					emitLeft = (_liftedDurationL > _liftedDurationR);
+				if (std::abs(m_liftedDurationL - m_liftedDurationR) > 0.02f) {
+					emitLeft = (m_liftedDurationL > m_liftedDurationR);
 				} else {
-					emitLeft = !_lastFootLeft;
+					emitLeft = !m_lastFootLeft;
 				}
 			} else {
 				emitLeft = canL;
 			}
 
 			if (emitLeft) {
-				_sinceStrikeL = 0.0f;
-				_liftedDurationL = 0.0f;
+				m_sinceStrikeL = 0.0f;
+				m_liftedDurationL = 0.0f;
 			} else {
-				_sinceStrikeR = 0.0f;
-				_liftedDurationR = 0.0f;
+				m_sinceStrikeR = 0.0f;
+				m_liftedDurationR = 0.0f;
 			}
-			_sinceAnyStrike = 0.0f;
-			_lastFootLeft = emitLeft;
+			m_sinceAnyStrike = 0.0f;
+			m_lastFootLeft = emitLeft;
 
 			// Mirror Starfield's BGSImpactManager::ProcessEvent (1.16.244.0 @ 0x141873e94..0x141873f90)
 			// bucket selection order on FSTDefaultFootstepSet / FSTBarefootFootstepSet:
@@ -207,25 +207,25 @@ namespace OSF::Locomotion::Audio
 			//     only on NPCBipedA creature sets and match zero entries on human footstep sets).
 			//   - Bucket 2 (Sprint, ActorState::IsSprinting bit 8) uses ONLY "FootSprintLeft/Right".
 			//   - Buckets 0/1 (Walk/Run) use "FootLeft" / "FootRight".
-			if (!a_isSneaking && a_isNativeSprinting) {
+			if (!isSneaking && isNativeSprinting) {
 				return emitLeft ? FootstepKind::kSprintLeft : FootstepKind::kSprintRight;
 			}
 			return emitLeft ? FootstepKind::kLeft : FootstepKind::kRight;
 		}
 
-		[[nodiscard]] bool IsLeftPlanted() const noexcept { return _plantedL; }
-		[[nodiscard]] bool IsRightPlanted() const noexcept { return _plantedR; }
+		[[nodiscard]] bool IsLeftPlanted() const noexcept { return m_plantedL; }
+		[[nodiscard]] bool IsRightPlanted() const noexcept { return m_plantedR; }
 
 	private:
-		bool  _initialized = false;
-		bool  _plantedL = true;
-		bool  _plantedR = true;
-		float _sinceStrikeL = 10.0f;
-		float _sinceStrikeR = 10.0f;
-		float _sinceAnyStrike = 10.0f;
-		float _graceRemainingSec = 0.0f;
-		float _liftedDurationL = 0.0f;
-		float _liftedDurationR = 0.0f;
-		bool  _lastFootLeft = false;
+		bool  m_initialized = false;
+		bool  m_plantedL = true;
+		bool  m_plantedR = true;
+		float m_sinceStrikeL = 10.0f;
+		float m_sinceStrikeR = 10.0f;
+		float m_sinceAnyStrike = 10.0f;
+		float m_graceRemainingSec = 0.0f;
+		float m_liftedDurationL = 0.0f;
+		float m_liftedDurationR = 0.0f;
+		bool  m_lastFootLeft = false;
 	};
 }

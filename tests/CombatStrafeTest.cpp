@@ -22,67 +22,67 @@ namespace
 {
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
 
-	float QuatAngleErrorRad(const float a_q1[4], const float a_q2[4]) noexcept
+	float QuatAngleErrorRad(const float q1[4], const float q2[4]) noexcept
 	{
 		// Exact numerically stable geodesic angle: 2 * atan2(||imag(q1 * conj(q2))||, |real(q1 * conj(q2))|).
 		// Avoids catastrophic float32 precision loss of acos(1 - 1 ULP) = 6.9e-4 rad!
-		const float invQ2[4]{ -a_q2[0], -a_q2[1], -a_q2[2], a_q2[3] };
+		const float invQ2[4]{ -q2[0], -q2[1], -q2[2], q2[3] };
 		float dq[4]{};
-		Math::QuatMul(a_q1, invQ2, dq);
+		Math::QuatMul(q1, invQ2, dq);
 		const float vNorm = std::sqrt(dq[0] * dq[0] + dq[1] * dq[1] + dq[2] * dq[2]);
 		return 2.0f * std::atan2(vNorm, std::abs(dq[3]));
 	}
 
-	bool Contains(const std::string& a_haystack, const char* a_needle) noexcept
+	bool Contains(const std::string& haystack, const char* needle) noexcept
 	{
-		return a_haystack.find(a_needle) != std::string::npos;
+		return haystack.find(needle) != std::string::npos;
 	}
 
 	// Simulates steady capsule movement along world direction (wx, wy) at `speed` m/s
 	// while facing `headingRad` (camera-facing strafe), returning populated QueryFeatures.
 	QueryFeatures SimulateStrafe(
-		TrajectoryPredictor& a_pred,
-		float                a_headingRad,
-		float                a_moveX,
-		float                a_moveY,
-		float                a_physSpeed,
-		bool                 a_sprint,
-		bool                 a_walkMode,
-		bool                 a_isCrouch,
-		bool                 a_hasNativeSpeed,
-		float                a_nativeSpeed,
-		int                  a_steps = 20,
-		float                a_dt = 1.0f / 60.0f)
+		TrajectoryPredictor& pred,
+		float                headingRad,
+		float                moveX,
+		float                moveY,
+		float                physSpeed,
+		bool                 sprint,
+		bool                 walkMode,
+		bool                 isCrouch,
+		bool                 hasNativeSpeed,
+		float                nativeSpeed,
+		int                  steps = 20,
+		float                dt = 1.0f / 60.0f)
 	{
-		a_pred.Reset();
-		const float mag = std::hypot(a_moveX, a_moveY);
-		const float nx = (mag > 1e-4f) ? (a_moveX / mag) : 0.0f;
-		const float ny = (mag > 1e-4f) ? (a_moveY / mag) : 0.0f;
-		const float cosC = std::cos(a_headingRad);
-		const float sinC = std::sin(a_headingRad);
-		const float vx = (nx * cosC + ny * sinC) * a_physSpeed;
-		const float vy = (-nx * sinC + ny * cosC) * a_physSpeed;
+		pred.Reset();
+		const float mag = std::hypot(moveX, moveY);
+		const float nx = (mag > 1e-4f) ? (moveX / mag) : 0.0f;
+		const float ny = (mag > 1e-4f) ? (moveY / mag) : 0.0f;
+		const float cosC = std::cos(headingRad);
+		const float sinC = std::sin(headingRad);
+		const float vx = (nx * cosC + ny * sinC) * physSpeed;
+		const float vy = (-nx * sinC + ny * cosC) * physSpeed;
 
 		QueryFeatures q{};
 		float x = 0.0f;
 		float y = 0.0f;
 		double t = 0.0;
-		for (int i = 0; i < a_steps; ++i) {
-			a_pred.UpdateAndPredictStrafe(
-				t, x, y, a_headingRad, a_headingRad,
-				a_moveX, a_moveY, a_sprint, a_walkMode, q,
-				{}, a_isCrouch, a_hasNativeSpeed, a_nativeSpeed);
-			x += vx * a_dt;
-			y += vy * a_dt;
-			t += a_dt;
+		for (int i = 0; i < steps; ++i) {
+			pred.UpdateAndPredictStrafe(
+				t, x, y, headingRad, headingRad,
+				moveX, moveY, sprint, walkMode, q,
+				{}, isCrouch, hasNativeSpeed, nativeSpeed);
+			x += vx * dt;
+			y += vy * dt;
+			t += dt;
 		}
 		return q;
 	}
@@ -855,7 +855,7 @@ namespace
 				float maxCapRelPelvis = 0.0f;
 				for (int i = 0; i < 60; ++i) {
 					const float uCamY = (117.0f + static_cast<float>(i)) * (3.14159265f / 180.0f);  // +117 -> +177 deg!
-					orbUnholster.UpdateCombatStationary(0.0f, uCamY, 0.0f, false, 1.0f, dt, 1.31f, /*a_freeOrbit=*/false);
+					orbUnholster.UpdateCombatStationary(0.0f, uCamY, 0.0f, false, 1.0f, dt, 1.31f, /*freeOrbit=*/false);
 					orbUnholster.ClampCombatPelvisTwist(0.0f, uCamY, 0.0f, 0.84f);
 					maxCapRelPelvis = std::max(maxCapRelPelvis, std::abs(orbUnholster.VisualYawOffsetCw()));
 				}
@@ -864,7 +864,7 @@ namespace
 
 				// Free-orbit / vanity camera immediately decays any residual offset cleanly to 0.0 deg!
 				for (int i = 0; i < 45; ++i) {
-					orbUnholster.UpdateCombatStationary(0.0f, 2.8f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/true);
+					orbUnholster.UpdateCombatStationary(0.0f, 2.8f, 0.0f, false, 0.0f, dt, 1.31f, /*freeOrbit=*/true);
 				}
 				Check(std::abs(orbUnholster.VisualYawOffsetCw()) < 0.02f,
 					"Combat free-orbit / vanity camera decays OffsetRootBone cleanly back to 0 deg square with upper body");
@@ -1032,8 +1032,8 @@ namespace
 						.weaponState = 3u, .isSighted = false, .isGunDown = false,
 						.hasRelaxedReadyAlert = true, .relaxedReadyAlert = 0 });
 					const bool noBodyTwist = loweredGate.UpdateSuppressTwist(
-						0.0f, dt, /*a_isFreeOrbiting=*/false, lowered,
-						/*a_isStationaryGrounded=*/true, db.clips[lCurC].isStandTurn);
+						0.0f, dt, /*isFreeOrbiting=*/false, lowered,
+						/*isStationaryGrounded=*/true, db.clips[lCurC].isStandTurn);
 					if (!noBodyTwist) {
 						++unexpectedGateOpens;
 					}
@@ -1056,7 +1056,7 @@ namespace
 					}
 					loweredOrb.UpdateCombatStationary(
 						0.0f, lookBackCam, 0.0f, false, 3.14f, dt, 1.31f,
-						/*a_freeOrbit=*/noBodyTwist, /*a_useHeadingTwistRef=*/lowered);
+						/*freeOrbit=*/noBodyTwist, /*useHeadingTwistRef=*/lowered);
 					maxLoweredOffset = std::max(maxLoweredOffset, std::abs(loweredOrb.VisualYawOffsetCw()));
 					lt += dt;
 				}
@@ -1068,14 +1068,14 @@ namespace
 					"Looking 360 deg around a stationary lowered-weapon actor keeps OffsetRootBone at exact 0.0 deg (zero body twist)");
 
 				// Heading-referenced waist twist clamp: when lowered and camera is 160 deg off-axis,
-				// a_useHeadingTwistRef=true clamps against capsule heading (0 deg) instead of pulling feet toward camYaw.
+				// useHeadingTwistRef=true clamps against capsule heading (0 deg) instead of pulling feet toward camYaw.
 				OffsetRootBoneController refOrb;
 				refOrb.Reset();
 				refOrb.SyncCapsuleHeading(0.0f);
 				const float loweredRefOff = refOrb.UpdateCombatStationary(
-					0.0f, 2.79f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/false, /*a_useHeadingTwistRef=*/true);
+					0.0f, 2.79f, 0.0f, false, 0.0f, dt, 1.31f, /*freeOrbit=*/false, /*useHeadingTwistRef=*/true);
 				Check(std::abs(loweredRefOff) < 1e-4f,
-					"UpdateCombatStationary(a_useHeadingTwistRef=true) does not pull lowered feet toward off-axis cameraYaw");
+					"UpdateCombatStationary(useHeadingTwistRef=true) does not pull lowered feet toward off-axis cameraYaw");
 
 				// Transitioning Ready (with residual +35 deg hip offset) -> Lowered while looking backwards
 				// decays hip offset cleanly back to 0.0 deg with zero pop.
@@ -1084,12 +1084,12 @@ namespace
 				relaxOrb.SyncCapsuleHeading(0.0f);
 				// Build +0.60 rad offset in Ready state while looking right at +1.45 rad.
 				for (int i = 0; i < 24; ++i) {
-					relaxOrb.UpdateCombatStationary(0.0f, 1.45f, -1.5f, true, 0.0f, dt, 1.31f, /*a_freeOrbit=*/false, /*a_useHeadingTwistRef=*/false);
+					relaxOrb.UpdateCombatStationary(0.0f, 1.45f, -1.5f, true, 0.0f, dt, 1.31f, /*freeOrbit=*/false, /*useHeadingTwistRef=*/false);
 				}
 				Check(std::abs(relaxOrb.VisualYawOffsetCw()) > 0.30f,
 					"Ready state accumulates expected hip offset before lowering weapon");
 				for (int i = 0; i < 45; ++i) {
-					relaxOrb.UpdateCombatStationary(0.0f, 3.14f, 0.0f, false, 0.0f, dt, 1.31f, /*a_freeOrbit=*/true, /*a_useHeadingTwistRef=*/true);
+					relaxOrb.UpdateCombatStationary(0.0f, 3.14f, 0.0f, false, 0.0f, dt, 1.31f, /*freeOrbit=*/true, /*useHeadingTwistRef=*/true);
 				}
 				Check(std::abs(relaxOrb.VisualYawOffsetCw()) < 0.01f,
 					"Lowering weapon smoothly unwinds any residual Ready hip offset back to 0.0 deg while looking backwards");
@@ -1166,8 +1166,8 @@ namespace
 					const bool capMovedNow = std::abs(Math::WrapPi(spinCapH - prevCapH)) > 1e-4f;
 					const auto& cEntry = db.clips[sCurC];
 					const bool combatNoBodyTwist = spinGate.UpdateSuppressTwist(
-						spinCapH, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
-						/*a_isStationaryGrounded=*/true, cEntry.isStandTurn);
+						spinCapH, dt, /*isFreeOrbiting=*/false, /*isWeaponLowered=*/true,
+						/*isStationaryGrounded=*/true, cEntry.isStandTurn);
 					if (capMovedNow && !sawCapMove) {
 						sawCapMove = true;
 						gateOpenedOnFirstCapMove = !combatNoBodyTwist;
@@ -1211,7 +1211,7 @@ namespace
 					}
 					spinOrb.UpdateCombatStationary(
 						spinCapH, spinCamY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt, 1.31f,
-						/*a_freeOrbit=*/combatNoBodyTwist, /*a_useHeadingTwistRef=*/true);
+						/*freeOrbit=*/combatNoBodyTwist, /*useHeadingTwistRef=*/true);
 					maxAbsOffset = std::max(maxAbsOffset, std::abs(spinOrb.VisualYawOffsetCw()));
 					if (sawCapMove && !enteredFirstTurn) {
 						maxWindupVisualDrift = std::max(maxWindupVisualDrift, std::abs(Math::WrapPi(spinOrb.VisualWorldHeading(spinCapH))));
@@ -1227,8 +1227,8 @@ namespace
 				Check(maxAbsOffset <= OffsetRootBoneController::kMaxCombatComFromCapRad + 1e-4f,
 					"Lowered-weapon OffsetRootBone twist stays strictly inside +-52 deg capsule envelope");
 				const bool settledGateSuppressed = spinGate.UpdateSuppressTwist(
-					spinCapH, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
-					/*a_isStationaryGrounded=*/true, db.clips[sCurC].isStandTurn);
+					spinCapH, dt, /*isFreeOrbiting=*/false, /*isWeaponLowered=*/true,
+					/*isStationaryGrounded=*/true, db.clips[sCurC].isStandTurn);
 				Check(db.clips[sCurC].gait == ClipGait::kIdle && settledGateSuppressed &&
 				      std::abs(spinOrb.VisualYawOffsetCw()) < 0.02f,
 					"After lowered-weapon 360 deg spin finishes, Stand_Turn settles into Idle and OffsetRootBone decays to 0 deg");
@@ -1279,8 +1279,8 @@ namespace
 
 					const auto& cEntry = db.clips[slCurC];
 					const bool noTwist = slowGate.UpdateSuppressTwist(
-						slowCapH, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
-						/*a_isStationaryGrounded=*/true, cEntry.isStandTurn);
+						slowCapH, dt, /*isFreeOrbiting=*/false, /*isWeaponLowered=*/true,
+						/*isStationaryGrounded=*/true, cEntry.isStandTurn);
 					const float preOff = slowOrb.AbsorbedYawOffsetCw(slowCapH);
 					pred.UpdateHistoryStrafe(slt, 0.0f, 0.0f, slowCapH, slowCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
 					if (noTwist) {
@@ -1313,7 +1313,7 @@ namespace
 					}
 					slowOrb.UpdateCombatStationary(
 						slowCapH, slowCamY, effYawCcw, postClip.isStandTurn, q.camYawRateCw, dt, 1.31f,
-						/*a_freeOrbit=*/noTwist, /*a_useHeadingTwistRef=*/true);
+						/*freeOrbit=*/noTwist, /*useHeadingTwistRef=*/true);
 					slt += dt;
 				}
 				Check(slowTurnEntries >= 1,
@@ -1326,11 +1326,11 @@ namespace
 				CombatStationaryTurnGate foGate;
 				foGate.SyncHeading(0.0f);
 				const bool openWhileTurning = !foGate.UpdateSuppressTwist(
-					0.08f, dt, /*a_isFreeOrbiting=*/false, /*a_isWeaponLowered=*/true,
-					/*a_isStationaryGrounded=*/true, /*a_isActiveStandTurn=*/true);
+					0.08f, dt, /*isFreeOrbiting=*/false, /*isWeaponLowered=*/true,
+					/*isStationaryGrounded=*/true, /*isActiveStandTurn=*/true);
 				const bool suppressedOnFreeOrbit = foGate.UpdateSuppressTwist(
-					0.16f, dt, /*a_isFreeOrbiting=*/true, /*a_isWeaponLowered=*/true,
-					/*a_isStationaryGrounded=*/true, /*a_isActiveStandTurn=*/true);
+					0.16f, dt, /*isFreeOrbiting=*/true, /*isWeaponLowered=*/true,
+					/*isStationaryGrounded=*/true, /*isActiveStandTurn=*/true);
 				Check(openWhileTurning && suppressedOnFreeOrbit && !foGate.IsTurnSustained(),
 					"Entering free-orbit mid-Stand_Turn immediately suppresses twist and clears turn sustain");
 			}

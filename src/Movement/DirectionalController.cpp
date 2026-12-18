@@ -138,7 +138,7 @@ namespace OSF::Locomotion::Movement
 		// branch (0x1412b09a5) which bypasses MovementPostUpdateArbiter::SetDelta and commits vanilla 5.0 m/s
 		// straight-ahead delta directly into CommitMovementDelta. Hooking this CALL5 closes that ~1.0s blind
 		// spot so SmoothMover controls horizontal velocity on touchdown (leaving airborne,
-		// boostpack, mantle, and vertical a_dPos[2] untouched).
+		// boostpack, mantle, and vertical dPos[2] untouched).
 		constexpr REL::ID        kApplyMovementId{ 82091 };          // RVA 0x12b0170
 		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (6-byte virtual call [rax+0xbf0])
 		constexpr std::ptrdiff_t kApplyMoveShouldTurnLen = 6;
@@ -373,16 +373,16 @@ namespace OSF::Locomotion::Movement
 		DirectionalController::AuthoritativeMotionSample g_motion{};
 		std::atomic_bool g_hasStopHeading{ false };
 
-		void PublishMotion(std::int64_t a_qpc, float a_dt,
+		void PublishMotion(std::int64_t qpc, float deltaTime,
 			DirectionalController::AuthoritativeMotionSample sample = {}) noexcept
 		{
-			if (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.08f) {
+			if (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.08f) {
 				sample.hasSimDt = true;
-				sample.simDt = a_dt;
+				sample.simDt = deltaTime;
 			}
 			std::scoped_lock lock{ g_motionLock };
 			g_motion = sample;
-			g_lastFilterQpc = a_qpc;
+			g_lastFilterQpc = qpc;
 			g_hasStopHeading.store(sample.stopHeading.Active(), std::memory_order_release);
 		}
 
@@ -441,12 +441,12 @@ namespace OSF::Locomotion::Movement
 			bool combatGraphBusy = false;
 		};
 
-		bool ProbePlayerNativeAiming(const RE::PlayerCharacter* a_player) noexcept
+		bool ProbePlayerNativeAiming(const RE::PlayerCharacter* player) noexcept
 		{
-			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				return false;
 			}
-			const auto* pBytes = reinterpret_cast<const std::byte*>(a_player);
+			const auto* pBytes = reinterpret_cast<const std::byte*>(player);
 			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
 			if (!curProc) {
 				return false;
@@ -459,24 +459,24 @@ namespace OSF::Locomotion::Movement
 		}
 
 		WeaponPostureProbe ProbePlayerWeaponPosture(
-			const RE::PlayerCharacter* a_player,
-			std::uint8_t               a_weaponState,
-			bool                       a_nativeAiming) noexcept
+			const RE::PlayerCharacter* player,
+			std::uint8_t               weaponState,
+			bool                       nativeAiming) noexcept
 		{
 			WeaponPostureProbe out{};
-			if (!a_player || a_weaponState == 0u) {
+			if (!player || weaponState == 0u) {
 				return out;
 			}
-			const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(a_player);
+			const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 			if (!holder) {
 				return out;
 			}
 			const auto& vars = PostureVarNames();
 			Animation::WeaponLoweredInput posture{};
-			posture.weaponState = a_weaponState;
+			posture.weaponState = weaponState;
 			std::int32_t iv = 0;
 			bool         bv = false;
-			if (a_nativeAiming ||
+			if (nativeAiming ||
 			    (holder->GetGraphVariableImplInt(vars.isSighted, iv) && iv != 0) ||
 			    (holder->GetGraphVariableImplInt(vars.sightedRequested, iv) && iv != 0)) {
 				posture.isSighted = true;
@@ -502,12 +502,12 @@ namespace OSF::Locomotion::Movement
 			return out;
 		}
 
-		bool HasVtableSubobjectOffset(REL::ID a_id, std::uint32_t a_expectedOffset) noexcept
+		bool HasVtableSubobjectOffset(REL::ID id, std::uint32_t expectedOffset) noexcept
 		{
-			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			const auto  vtbl = REL::Relocation<std::uintptr_t>{ id }.address();
 			if (!vtbl) return false;
 			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
-			return locator && locator[1] == a_expectedOffset;
+			return locator && locator[1] == expectedOffset;
 		}
 
 		bool IsInThirdPersonCameraNow() noexcept
@@ -516,20 +516,20 @@ namespace OSF::Locomotion::Movement
 			return cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
 		}
 
-		bool Hook_IsUsingScreenSpaceMovement(void* a_actor)
+		bool Hook_IsUsingScreenSpaceMovement(void* actor)
 		{
-			if (a_actor &&
+			if (actor &&
 			    g_loweredWeapon360Active.load(std::memory_order_relaxed) &&
 			    g_active.load(std::memory_order_relaxed) &&
 			    IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && a_actor == static_cast<const void*>(player)) {
+				if (player && actor == static_cast<const void*>(player)) {
 					return true;
 				}
 			}
 			const auto fn = reinterpret_cast<IsUsingScreenSpace_t>(
 				g_isUsingScreenSpaceGateway.load(std::memory_order_acquire));
-			return fn ? fn(a_actor) : false;
+			return fn ? fn(actor) : false;
 		}
 
 		bool InstallIsUsingScreenSpaceHook()
@@ -585,80 +585,80 @@ namespace OSF::Locomotion::Movement
 			return true;
 		}
 
-		bool ShouldSuppressPlayerTurnWithCamera(const void* a_actor) noexcept
+		bool ShouldSuppressPlayerTurnWithCamera(const void* actor) noexcept
 		{
 			if (!g_active.load(std::memory_order_relaxed) || !IsInThirdPersonCameraNow()) {
 				return false;
 			}
 			const auto* player = RE::PlayerCharacter::GetSingleton();
-			return player && a_actor == static_cast<const void*>(player);
+			return player && actor == static_cast<const void*>(player);
 		}
 
-		bool Hook_ShouldTurnWithCamera_VFT(void* a_actor)
+		bool Hook_ShouldTurnWithCamera_VFT(void* actor)
 		{
 			if (g_applyMoveShouldTurnRetAddr != 0 &&
 				reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == g_applyMoveShouldTurnRetAddr) {
-				if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+				if (ShouldSuppressPlayerTurnWithCamera(actor)) {
 					return true;
 				}
 				// Let active external Character Bus heading/yaw drives rotate the player from Frame 0
 				// even if 360° directional movement is toggled off.
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && a_actor == static_cast<const void*>(player)) {
+				if (player && actor == static_cast<const void*>(player)) {
 					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
 					if (extDrive.active &&
 					    ((extDrive.flags & (kOSFMoveDrive_TargetHeading | kOSFMoveDrive_YawRate)) != 0u)) {
 						return true;
 					}
 				}
-				return (*HookSlots().shouldTurnVft)(a_actor);
+				return (*HookSlots().shouldTurnVft)(actor);
 			}
-			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+			if (ShouldSuppressPlayerTurnWithCamera(actor)) {
 				return false;
 			}
-			return (*HookSlots().shouldTurnVft)(a_actor);
+			return (*HookSlots().shouldTurnVft)(actor);
 		}
 
 		template <auto HookMember>
-		bool Hook_ShouldTurnWithCamera_Call(void* a_actor)
+		bool Hook_ShouldTurnWithCamera_Call(void* actor)
 		{
-			if (ShouldSuppressPlayerTurnWithCamera(a_actor)) {
+			if (ShouldSuppressPlayerTurnWithCamera(actor)) {
 				return false;
 			}
-			return (*(HookSlots().*HookMember))(a_actor);
+			return (*(HookSlots().*HookMember))(actor);
 		}
 
-		bool Hook_SetLookHeadingOffset(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
+		bool Hook_SetLookHeadingOffset(void* graphHolder, const void* varName, float value, bool flag)
 		{
-			if (a_graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+			if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
+				const auto* owner = reinterpret_cast<const std::byte*>(graphHolder) - kActorGraphHolderOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
-					return (*HookSlots().lookHeadingOffsetCall)(a_graphHolder, a_varName, 0.0f, a_flag);
+					return (*HookSlots().lookHeadingOffsetCall)(graphHolder, varName, 0.0f, flag);
 				}
 			}
-			return (*HookSlots().lookHeadingOffsetCall)(a_graphHolder, a_varName, a_value, a_flag);
+			return (*HookSlots().lookHeadingOffsetCall)(graphHolder, varName, value, flag);
 		}
 
-		bool Hook_SetLookHeading(void* a_graphHolder, const void* a_varName, float a_value, bool a_flag)
+		bool Hook_SetLookHeading(void* graphHolder, const void* varName, float value, bool flag)
 		{
-			if (a_graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+			if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto* owner = reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset;
+				const auto* owner = reinterpret_cast<const std::byte*>(graphHolder) - kActorGraphHolderOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
-					return (*HookSlots().lookHeadingCall)(a_graphHolder, a_varName, WrapPi(player->data.angle.z), a_flag);
+					return (*HookSlots().lookHeadingCall)(graphHolder, varName, WrapPi(player->data.angle.z), flag);
 				}
 			}
-			return (*HookSlots().lookHeadingCall)(a_graphHolder, a_varName, a_value, a_flag);
+			return (*HookSlots().lookHeadingCall)(graphHolder, varName, value, flag);
 		}
 
-		bool VerifyNamedSetting(REL::ID a_id, const char* a_expectedName) noexcept
+		bool VerifyNamedSetting(REL::ID id, const char* expectedName) noexcept
 		{
-			const auto  addr = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			const auto  addr = REL::Relocation<std::uintptr_t>{ id }.address();
 			if (!addr) return false;
 			const auto* bytes = reinterpret_cast<const std::byte*>(addr);
 			const auto* name = *reinterpret_cast<const char* const*>(bytes + kSettingNamePtrOffset);
-			return name && std::strcmp(name, a_expectedName) == 0;
+			return name && std::strcmp(name, expectedName) == 0;
 		}
 
 		bool VerifyScreenSpaceSetting() noexcept
@@ -666,57 +666,57 @@ namespace OSF::Locomotion::Movement
 			return VerifyNamedSetting(kScreenSpaceSettingId, kExpectedSettingName);
 		}
 
-		void WriteScreenSpaceSetting(bool a_enable) noexcept
+		void WriteScreenSpaceSetting(bool enable) noexcept
 		{
 			if (!g_settingVerified.load(std::memory_order_relaxed)) {
 				return;
 			}
 			const auto addr = REL::Relocation<std::uintptr_t>{ kScreenSpaceSettingId }.address();
 			auto*      valPtr = reinterpret_cast<std::uint8_t*>(addr + kSettingValueOffset);
-			*valPtr = a_enable ? 1u : 0u;
+			*valPtr = enable ? 1u : 0u;
 		}
 
-		bool IsValidThirdPersonState(const void* a_tp) noexcept
+		bool IsValidThirdPersonState(const void* tp) noexcept
 		{
-			if (!a_tp) return false;
-			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(a_tp);
+			if (!tp) return false;
+			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(tp);
 			const auto expected = REL::Relocation<std::uintptr_t>{ kThirdPersonStateVtbl }.address();
 			if (liveVptr != expected) return false;
 			const auto stateId = *reinterpret_cast<const std::uint32_t*>(
-				reinterpret_cast<const std::byte*>(a_tp) + kTpStateIdOffset);
+				reinterpret_cast<const std::byte*>(tp) + kTpStateIdOffset);
 			return stateId == RE::CameraState::kThirdPerson;
 		}
 
-		ThirdPersonFreeRotState ReadThirdPersonFreeRot(const std::byte* a_bytes) noexcept
+		ThirdPersonFreeRotState ReadThirdPersonFreeRot(const std::byte* bytes) noexcept
 		{
 			return {
-				.freeRotX = *reinterpret_cast<const float*>(a_bytes + kTpFreeRotXOffset),
-				.prevFreeRotX = *reinterpret_cast<const float*>(a_bytes + kTpPrevFreeRotXOffset),
-				.targetYaw = *reinterpret_cast<const float*>(a_bytes + kTpTargetYawOffset),
-				.currentYaw = *reinterpret_cast<const float*>(a_bytes + kTpCurrentYawOffset),
-				.freeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(a_bytes + kTpFreeRotEnabledOffset) != 0u),
-				.prevFreeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(a_bytes + kTpPrevFreeRotEnabledOffset) != 0u),
-				.isScreenSpaceFreeRot = (*reinterpret_cast<const std::uint8_t*>(a_bytes + kTpScreenSpaceFreeRotOffset) != 0u),
+				.freeRotX = *reinterpret_cast<const float*>(bytes + kTpFreeRotXOffset),
+				.prevFreeRotX = *reinterpret_cast<const float*>(bytes + kTpPrevFreeRotXOffset),
+				.targetYaw = *reinterpret_cast<const float*>(bytes + kTpTargetYawOffset),
+				.currentYaw = *reinterpret_cast<const float*>(bytes + kTpCurrentYawOffset),
+				.freeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpFreeRotEnabledOffset) != 0u),
+				.prevFreeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset) != 0u),
+				.isScreenSpaceFreeRot = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpScreenSpaceFreeRotOffset) != 0u),
 			};
 		}
 
-		void WriteThirdPersonFreeRot(std::byte* a_bytes, const ThirdPersonFreeRotState& a_state) noexcept
+		void WriteThirdPersonFreeRot(std::byte* bytes, const ThirdPersonFreeRotState& state) noexcept
 		{
-			*reinterpret_cast<float*>(a_bytes + kTpFreeRotXOffset) = a_state.freeRotX;
-			*reinterpret_cast<float*>(a_bytes + kTpPrevFreeRotXOffset) = a_state.prevFreeRotX;
-			*reinterpret_cast<float*>(a_bytes + kTpTargetYawOffset) = a_state.targetYaw;
-			*reinterpret_cast<float*>(a_bytes + kTpCurrentYawOffset) = a_state.currentYaw;
-			*reinterpret_cast<std::uint8_t*>(a_bytes + kTpFreeRotEnabledOffset) = a_state.freeRotEnabled ? 1u : 0u;
-			*reinterpret_cast<std::uint8_t*>(a_bytes + kTpPrevFreeRotEnabledOffset) = a_state.prevFreeRotEnabled ? 1u : 0u;
-			*reinterpret_cast<std::uint8_t*>(a_bytes + kTpScreenSpaceFreeRotOffset) = a_state.isScreenSpaceFreeRot ? 1u : 0u;
+			*reinterpret_cast<float*>(bytes + kTpFreeRotXOffset) = state.freeRotX;
+			*reinterpret_cast<float*>(bytes + kTpPrevFreeRotXOffset) = state.prevFreeRotX;
+			*reinterpret_cast<float*>(bytes + kTpTargetYawOffset) = state.targetYaw;
+			*reinterpret_cast<float*>(bytes + kTpCurrentYawOffset) = state.currentYaw;
+			*reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset) = state.freeRotEnabled ? 1u : 0u;
+			*reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset) = state.prevFreeRotEnabled ? 1u : 0u;
+			*reinterpret_cast<std::uint8_t*>(bytes + kTpScreenSpaceFreeRotOffset) = state.isScreenSpaceFreeRot ? 1u : 0u;
 		}
 
-		void ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter* a_player) noexcept
+		void ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter* player) noexcept
 		{
-			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				return;
 			}
-			const auto* pBytes = reinterpret_cast<const std::byte*>(a_player);
+			const auto* pBytes = reinterpret_cast<const std::byte*>(player);
 			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
 			if (!curProc) {
 				return;
@@ -734,7 +734,7 @@ namespace OSF::Locomotion::Movement
 		// Immediately disarms ALL third-person directional, SmoothMover, screen-space setting,
 		// and free-orbit ownership whenever leaving kThirdPerson (e.g. switching
 		// to 1st person, dialogue, furniture, auto-vanity, flight, photo mode, or PCTransition).
-		void DisarmThirdPersonOwnership(void* a_tpState) noexcept
+		void DisarmThirdPersonOwnership(void* tpState) noexcept
 		{
 			if (g_extDrive3DActive.load(std::memory_order_acquire) &&
 			    !API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active) {
@@ -777,8 +777,8 @@ namespace OSF::Locomotion::Movement
 				WriteScreenSpaceSetting(false);
 				g_wasScreenSpaceApplied = false;
 			}
-			if (hadOurOwnership && g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_tpState)) {
-				auto* bytes = reinterpret_cast<std::byte*>(a_tpState);
+			if (hadOurOwnership && g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(tpState)) {
+				auto* bytes = reinterpret_cast<std::byte*>(tpState);
 				auto  tpFreeRot = ReadThirdPersonFreeRot(bytes);
 				DisarmScreenSpaceFreeRotation(tpFreeRot);
 				WriteThirdPersonFreeRot(bytes, tpFreeRot);
@@ -788,12 +788,12 @@ namespace OSF::Locomotion::Movement
 			g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		}
 
-		void Hook_ThirdPersonEnd(void* a_this)
+		void Hook_ThirdPersonEnd(void* self)
 		{
-			if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(a_this)) {
-				DisarmThirdPersonOwnership(a_this);
+			if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(self)) {
+				DisarmThirdPersonOwnership(self);
 			}
-			(*HookSlots().tpEnd)(a_this);
+			(*HookSlots().tpEnd)(self);
 		}
 
 		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
@@ -828,52 +828,52 @@ namespace OSF::Locomotion::Movement
 
 		// Reads Starfield's live SpeedMult ActorValue (ActorValue::GetSingleton() ID 43134, speedMult +0x270,
 		// ActorValueOwner subobject at TESObjectREFR +0x70 — verified 1.16.244.0).
-		float ReadPlayerSpeedMultScale(RE::PlayerCharacter* a_player) noexcept
+		float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player) noexcept
 		{
-			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				return 1.0f;
 			}
 			const auto* avs = RE::ActorValue::GetSingleton();
 			if (!avs || !avs->speedMult) {
 				return 1.0f;
 			}
-			auto& avOwner = static_cast<RE::ActorValueOwner&>(static_cast<RE::TESObjectREFR&>(*a_player));
+			auto& avOwner = static_cast<RE::ActorValueOwner&>(static_cast<RE::TESObjectREFR&>(*player));
 			const float cur = avOwner.GetActorValue(*avs->speedMult);
 			const float base = avOwner.GetBaseActorValue(*avs->speedMult);
 			return NormalizeSpeedMult(cur, base);
 		}
 
-		bool ShouldYieldFacing(bool a_seated, bool a_scanner, const OsfPlaybackDecision& a_scene) noexcept
+		bool ShouldYieldFacing(bool seated, bool scanner, const OsfPlaybackDecision& scene) noexcept
 		{
 			return FacingHandoff{
-				.seated = a_seated,
-				.scanner = a_scanner,
-				.blocksLocomotion = a_scene.blocksLocomotion,
+				.seated = seated,
+				.scanner = scanner,
+				.blocksLocomotion = scene.blocksLocomotion,
 				.interaction = g_interactionFacingBlocked.load(std::memory_order_relaxed),
 				.movementLease = (API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u,
 			}.Blocked();
 		}
 
-		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& a_feel) noexcept
+		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& feel) noexcept
 		{
 			return g_enabled.load(std::memory_order_relaxed) &&
 			       g_rigCompatible.load(std::memory_order_relaxed) &&
-			       a_feel.enableDirectional;
+			       feel.enableDirectional;
 		}
 
-		bool IsPlayerHolstered(const RE::PlayerCharacter* a_player, const Input::Snapshot& a_input) noexcept
+		bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept
 		{
-			if (!a_player) return false;
+			if (!player) return false;
 			const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(
-				reinterpret_cast<const std::byte*>(a_player) + kActorWeaponStateOffset);
+				reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
 			const std::uint8_t weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
-			return weaponState == 0 && !a_input.drawHeld;
+			return weaponState == 0 && !input.drawHeld;
 		}
 
-		void Hook_ThirdPersonUpdate(void* a_this, void* a_cameraNode)
+		void Hook_ThirdPersonUpdate(void* self, void* cameraNode)
 		{
-			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(a_this)) {
-				(*HookSlots().tpUpdate)(a_this, a_cameraNode);
+			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(self)) {
+				(*HookSlots().tpUpdate)(self, cameraNode);
 				return;
 			}
 #if OSF_LOCOMOTION_PROFILING
@@ -881,7 +881,7 @@ namespace OSF::Locomotion::Movement
 #endif
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			auto* bytes = reinterpret_cast<std::byte*>(a_this);
+			auto* bytes = reinterpret_cast<std::byte*>(self);
 			auto& currentYaw = *reinterpret_cast<float*>(bytes + kTpCurrentYawOffset);
 			auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
 
@@ -1072,7 +1072,7 @@ namespace OSF::Locomotion::Movement
 #if OSF_LOCOMOTION_PROFILING
 			tpPreScope.FinishNow();
 #endif
-			(*HookSlots().tpUpdate)(a_this, a_cameraNode);
+			(*HookSlots().tpUpdate)(self, cameraNode);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
@@ -1082,8 +1082,8 @@ namespace OSF::Locomotion::Movement
 				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 				g_hasCamWorldYaw.store(true, std::memory_order_release);
 				using IsFreeRotFn = bool (*)(const void*);
-				const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(a_this);
-				const bool  nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(a_this);
+				const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(self);
+				const bool  nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(self);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
 				const bool  postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
 				const bool  postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
@@ -1115,13 +1115,13 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
-		std::uint64_t Hook_PlayerApplyMovement(void* a_thisPlus38, void* a_motionData)
+		std::uint64_t Hook_PlayerApplyMovement(void* thisPlus38, void* motionData)
 		{
 			bool isPlayer = false;
 			{
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				isPlayer = player && a_thisPlus38 &&
-					(reinterpret_cast<const std::byte*>(a_thisPlus38) - kPlayerApplyMoveSubobjOffset ==
+				isPlayer = player && thisPlus38 &&
+					(reinterpret_cast<const std::byte*>(thisPlus38) - kPlayerApplyMoveSubobjOffset ==
 					 reinterpret_cast<const std::byte*>(player));
 			}
 			if (isPlayer) {
@@ -1130,7 +1130,7 @@ namespace OSF::Locomotion::Movement
 				t_appliedDeltaThisMove = false;
 				t_smoothGroundMove = false;
 			}
-			const auto res = (*HookSlots().applyMoveVft)(a_thisPlus38, a_motionData);
+			const auto res = (*HookSlots().applyMoveVft)(thisPlus38, motionData);
 			if (isPlayer) {
 				t_inPlayerApplyMove = false;
 				t_appliedDeltaThisMove = false;
@@ -1148,9 +1148,9 @@ namespace OSF::Locomotion::Movement
 			return footAudio.IsGravDashActive() || footAudio.IsExternalGlideActive();
 		}
 
-		void Hook_ArbiterSetDelta(void* a_arbiter, float* a_dPos, const float* a_dRot)
+		void Hook_ArbiterSetDelta(void* arbiter, float* dPos, const float* dRot)
 		{
-			if (t_inPlayerApplyMove && a_dPos && a_dRot) {
+			if (t_inPlayerApplyMove && dPos && dRot) {
 				auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
 					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
@@ -1158,17 +1158,17 @@ namespace OSF::Locomotion::Movement
 					    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
 						t_appliedDeltaThisMove = true;
 						const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-						const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+						const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 						if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
 							SmoothMover::WorldDeltaToActorLocal(
-								extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, a_dPos[0], a_dPos[1]);
+								extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, dPos[0], dPos[1]);
 						}
 						if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
-							a_dPos[2] = extDrive.velWorld[2] * dt;
+							dPos[2] = extDrive.velWorld[2] * dt;
 						} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
-							a_dPos[2] += extDrive.velWorld[2] * dt;
+							dPos[2] += extDrive.velWorld[2] * dt;
 						}
-						(*HookSlots().arbiterSetDeltaVft)(a_arbiter, a_dPos, a_dRot);
+						(*HookSlots().arbiterSetDeltaVft)(arbiter, dPos, dRot);
 						return;
 					}
 				}
@@ -1176,7 +1176,7 @@ namespace OSF::Locomotion::Movement
 
 			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			if (t_inPlayerApplyMove && a_dPos && a_dRot && (holsteredActive || combatSmoothActive) &&
+			if (t_inPlayerApplyMove && dPos && dRot && (holsteredActive || combatSmoothActive) &&
 			    IsInThirdPersonCameraNow()) {
 				t_appliedDeltaThisMove = true;
 				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
@@ -1189,7 +1189,7 @@ namespace OSF::Locomotion::Movement
 				                          IsExternalMovementYielded();
 
 				if (player && !specialInput) {
-					const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+					const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 					const bool useSmooth =
 						(holsteredActive
 							? g_smoothMoverAllowed.load(std::memory_order_relaxed)
@@ -1203,10 +1203,10 @@ namespace OSF::Locomotion::Movement
 						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
 						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
 						SmoothMover::WorldDeltaToActorLocal(
-							cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+							cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
 					} else if (holsteredActive && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
 						// Fallback (e.g. OSF followActor overlay or SmoothMover yielded): align vanilla root motion cleanly along desired 360-deg yaw.
-						const float stepDist = std::hypot(a_dPos[0], a_dPos[1]);
+						const float stepDist = std::hypot(dPos[0], dPos[1]);
 						const float inputMag = std::hypot(input.moveX, input.moveY);
 						if (inputMag > 0.08f && stepDist > 1e-6f) {
 							const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
@@ -1215,22 +1215,22 @@ namespace OSF::Locomotion::Movement
 							const float desiredWorldYaw = Wrap2Pi(camWorldYaw + std::atan2(input.moveX, input.moveY));
 							const float headingErr = WrapPi(desiredWorldYaw - actorHeading);
 							if (std::abs(headingErr) > 0.005f) {
-								a_dPos[0] = std::sin(headingErr) * stepDist;
-								a_dPos[1] = std::cos(headingErr) * stepDist;
+								dPos[0] = std::sin(headingErr) * stepDist;
+								dPos[1] = std::cos(headingErr) * stepDist;
 							}
 						}
 					}
 				}
 			}
-			(*HookSlots().arbiterSetDeltaVft)(a_arbiter, a_dPos, a_dRot);
+			(*HookSlots().arbiterSetDeltaVft)(arbiter, dPos, dRot);
 		}
 
 		void Hook_CommitMovementDelta(
-			void* a_actor, void* a_moveCtrl, float a_dt, float* a_dPos, float* a_dRot, void* a_unk6)
+			void* actor, void* moveCtrl, float deltaTime, float* dPos, float* dRot, void* unk6)
 		{
 			// Ultra-fast non-player pass-through: never touch profiler/trace ring on 500k+ NPC physics ticks.
-			if (!t_inPlayerApplyMove || !a_dPos || !a_dRot) {
-				(*HookSlots().commitMoveDeltaCall)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
+			if (!t_inPlayerApplyMove || !dPos || !dRot) {
+				(*HookSlots().commitMoveDeltaCall)(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 				return;
 			}
 			{
@@ -1238,14 +1238,14 @@ namespace OSF::Locomotion::Movement
 				bool handledExternalDrive = false;
 				if (!g_osfMovementLocked.load(std::memory_order_relaxed)) {
 					const auto* player = RE::PlayerCharacter::GetSingleton();
-					if (player && a_actor == static_cast<const void*>(player)) {
+					if (player && actor == static_cast<const void*>(player)) {
 						const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
 						if (extDrive.active &&
 						    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
 						                        kOSFMoveDrive_AdditiveZ | kOSFMoveDrive_TargetHeading |
 						                        kOSFMoveDrive_YawRate)) != 0u)) {
-							const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
-								? a_dt
+							const float dt = (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.1f)
+								? deltaTime
 								: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 							float driveAngVelZ = 0.0f;
 							if (ComputeExternalDriveAngVelZ(
@@ -1256,17 +1256,17 @@ namespace OSF::Locomotion::Movement
 									Wrap2Pi(player->data.angle.z),
 									dt,
 									driveAngVelZ)) {
-								a_dRot[2] = driveAngVelZ * dt;
+								dRot[2] = driveAngVelZ * dt;
 							}
-							const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+							const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 							if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
 								SmoothMover::WorldDeltaToActorLocal(
-									extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, a_dPos[0], a_dPos[1]);
+									extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, dPos[0], dPos[1]);
 							}
 							if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
-								a_dPos[2] = extDrive.velWorld[2] * dt;
+								dPos[2] = extDrive.velWorld[2] * dt;
 							} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
-								a_dPos[2] += extDrive.velWorld[2] * dt;
+								dPos[2] += extDrive.velWorld[2] * dt;
 							}
 							t_smoothGroundMove = false;
 							handledExternalDrive = true;
@@ -1284,7 +1284,7 @@ namespace OSF::Locomotion::Movement
 					const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 					if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
-						if (player && a_actor == static_cast<const void*>(player)) {
+						if (player && actor == static_cast<const void*>(player)) {
 							const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 							const bool specialInput = input.jumpHeld ||
 							                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
@@ -1295,8 +1295,8 @@ namespace OSF::Locomotion::Movement
 									: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
 								g_smoothValid.load(std::memory_order_relaxed);
 							if (!specialInput && useSmooth) {
-								const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
-									? a_dt
+								const float dt = (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.1f)
+									? deltaTime
 									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 								// ApplyMovement can submit zero rotation on neutral input.
 								// Restore only the filtered stop target, also on the arbiter path.
@@ -1304,18 +1304,18 @@ namespace OSF::Locomotion::Movement
 									const auto motion = DirectionalController::GetSingleton().ReadAuthoritativeMotion();
 									if (motion.hasVelocity) {
 										motion.stopHeading.Commit(player->data.angle.z, dt,
-											std::hypot(input.moveX, input.moveY), a_dRot[2],
-											t_appliedDeltaThisMove, a_dPos[0], a_dPos[1]);
+											std::hypot(input.moveX, input.moveY), dRot[2],
+											t_appliedDeltaThisMove, dPos[0], dPos[1]);
 									}
 								}
 								if (!t_appliedDeltaThisMove) {
 									t_smoothGroundMove = holsteredActive;
 									appliedSmoothThisCall = true;
-									const float actorHeading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+									const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 									const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
 									const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
 									SmoothMover::WorldDeltaToActorLocal(
-										cmdVx * dt, cmdVy * dt, actorHeading, a_dPos[0], a_dPos[1]);
+										cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
 								}
 							}
 						}
@@ -1328,17 +1328,17 @@ namespace OSF::Locomotion::Movement
 					const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 					if (surface.active) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
-						if (player && a_actor == static_cast<const void*>(player)) {
+						if (player && actor == static_cast<const void*>(player)) {
 							const auto input = Input::InputObserver::GetSingleton().ReadSnapshot();
 							if (!input.jumpHeld) {
-								const float dt = (std::isfinite(a_dt) && a_dt > 0.001f && a_dt < 0.1f)
-									? a_dt
+								const float dt = (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.1f)
+									? deltaTime
 									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-								const float stepXY = std::hypot(a_dPos[0], a_dPos[1]);
+								const float stepXY = std::hypot(dPos[0], dPos[1]);
 								if (stepXY > 1e-6f && dt > 1e-4f) {
 									const float mult = NativeSurfaceScale(surface.motion, stepXY / dt);
-									a_dPos[0] *= mult;
-									a_dPos[1] *= mult;
+									dPos[0] *= mult;
+									dPos[1] *= mult;
 								}
 							}
 						}
@@ -1350,30 +1350,30 @@ namespace OSF::Locomotion::Movement
 			// arbiter path. Keep it distinct from the resulting capsule displacement.
 			if (Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && a_actor == static_cast<const void*>(player)) {
+				if (player && actor == static_cast<const void*>(player)) {
 					LARGE_INTEGER now{};
 					QueryPerformanceCounter(&now);
-					const float heading = Wrap2Pi(player->data.angle.z + a_dRot[2]);
+					const float heading = Wrap2Pi(player->data.angle.z + dRot[2]);
 					std::scoped_lock lock{ g_motionLock };
 					auto& trace = g_motion.trace;
 					if (trace.filterQpc && now.QuadPart >= trace.filterQpc) {
 						trace.commitQpc = now.QuadPart;
-						trace.commitLocalX = a_dPos[0];
-						trace.commitLocalY = a_dPos[1];
+						trace.commitLocalX = dPos[0];
+						trace.commitLocalY = dPos[1];
 						trace.commitHeading = heading;
 					}
 				}
 			}
 #endif
-			(*HookSlots().commitMoveDeltaCall)(a_actor, a_moveCtrl, a_dt, a_dPos, a_dRot, a_unk6);
+			(*HookSlots().commitMoveDeltaCall)(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 		}
 
-		void* ReadPlayerCharController(const RE::PlayerCharacter* a_player) noexcept
+		void* ReadPlayerCharController(const RE::PlayerCharacter* player) noexcept
 		{
-			if (!a_player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				return nullptr;
 			}
-			const auto* pBytes = reinterpret_cast<const std::byte*>(a_player);
+			const auto* pBytes = reinterpret_cast<const std::byte*>(player);
 			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
 			if (!curProc) {
 				return nullptr;
@@ -1409,20 +1409,20 @@ namespace OSF::Locomotion::Movement
 			return (bus.ActiveLeaseMask() & kOSFLease_YieldFullBodyPose) != 0u;
 		}
 
-		void ApplyExternal3DMoveState(void* a_ctrl, void* a_moveInput) noexcept
+		void ApplyExternal3DMoveState(void* ctrl, void* moveInput) noexcept
 		{
-			if (!t_inPlayerApplyMove || !a_ctrl || !a_moveInput) {
+			if (!t_inPlayerApplyMove || !ctrl || !moveInput) {
 				return;
 			}
-			g_cachedPlayerCharCtrl.store(a_ctrl, std::memory_order_relaxed);
+			g_cachedPlayerCharCtrl.store(ctrl, std::memory_order_relaxed);
 			auto& bus = API::CharacterBus::GetSingleton();
 			const auto extDrive = bus.QueryActiveMovementDrive();
 			const bool wants3D =
 				!g_osfMovementLocked.load(std::memory_order_relaxed) &&
 				extDrive.active &&
 				((extDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
-			auto* ctrlBytes = reinterpret_cast<std::byte*>(a_ctrl);
-			auto* inputBytes = reinterpret_cast<std::byte*>(a_moveInput);
+			auto* ctrlBytes = reinterpret_cast<std::byte*>(ctrl);
+			auto* inputBytes = reinterpret_cast<std::byte*>(moveInput);
 			if (wants3D) {
 				*reinterpret_cast<std::uint8_t*>(inputBytes + kMoveInputAllowVerticalOffset) = 1u;
 				*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
@@ -1490,32 +1490,32 @@ namespace OSF::Locomotion::Movement
 			float remainder;
 		};
 
-		bool ReadControllerClock(void* a_ctrl, ControllerClock& a_clock)
+		bool ReadControllerClock(void* ctrl, ControllerClock& clock)
 		{
 			using World = const std::byte* (*)(void*);
-			auto** vt = *static_cast<void***>(a_ctrl);
-			const auto* world = reinterpret_cast<World>(vt[0x2A8 / sizeof(void*)])(a_ctrl);
+			auto** vt = *static_cast<void***>(ctrl);
+			const auto* world = reinterpret_cast<World>(vt[0x2A8 / sizeof(void*)])(ctrl);
 			if (!world) {
 				return false;
 			}
-			a_clock.steps = *reinterpret_cast<const std::uint32_t*>(world + 0x7E8);
-			a_clock.stepDt = *reinterpret_cast<const float*>(world + 0x7D4);
-			a_clock.remainder = *reinterpret_cast<const float*>(world + 0x7DC);
+			clock.steps = *reinterpret_cast<const std::uint32_t*>(world + 0x7E8);
+			clock.stepDt = *reinterpret_cast<const float*>(world + 0x7D4);
+			clock.remainder = *reinterpret_cast<const float*>(world + 0x7DC);
 			return true;
 		}
 
-		void ReadControllerPosition(void* a_ctrl, float* a_out)
+		void ReadControllerPosition(void* ctrl, float* out)
 		{
-			auto** vt = *static_cast<void***>(a_ctrl);
-			reinterpret_cast<ControllerPosition*>(vt[0x238 / sizeof(void*)])(a_ctrl, a_out, true);
+			auto** vt = *static_cast<void***>(ctrl);
+			reinterpret_cast<ControllerPosition*>(vt[0x238 / sizeof(void*)])(ctrl, out, true);
 		}
 
 		// Match one player Move to one actor sync. The identity is compared only,
 		// never used to access a controller. A traversal can inherit only the
 		// preceding move's display delay, never a different controller's history.
-		void PrepareGroundSync(void* a_ctrl, bool a_hasInput)
+		void PrepareGroundSync(void* ctrl, bool hasInput)
 		{
-			const auto tag = a_hasInput ? reinterpret_cast<std::uintptr_t>(a_ctrl) : 0;
+			const auto tag = hasInput ? reinterpret_cast<std::uintptr_t>(ctrl) : 0;
 			g_pendingSmoothMove.store(t_smoothGroundMove, std::memory_order_relaxed);
 			const bool missed = g_pendingGroundSync.exchange(tag, std::memory_order_acq_rel) != 0;
 			if (missed || !tag || !t_smoothGroundMove) {
@@ -1528,13 +1528,13 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
-		void Hook_ProxyPosition(void* a_ctrl, float* a_out, bool a_offset) noexcept
+		void Hook_ProxyPosition(void* ctrl, float* out, bool offset) noexcept
 		{
 			try {
-				(*HookSlots().proxyPosition)(a_ctrl, a_out, a_offset);
-				if (!a_ctrl || !a_out || !a_offset ||
+				(*HookSlots().proxyPosition)(ctrl, out, offset);
+				if (!ctrl || !out || !offset ||
 					reinterpret_cast<std::uintptr_t>(_ReturnAddress()) != g_actorSyncReturn ||
-					g_pendingGroundSync.load(std::memory_order_acquire) != reinterpret_cast<std::uintptr_t>(a_ctrl)) {
+					g_pendingGroundSync.load(std::memory_order_acquire) != reinterpret_cast<std::uintptr_t>(ctrl)) {
 					return;
 				}
 
@@ -1549,10 +1549,10 @@ namespace OSF::Locomotion::Movement
 					g_smoothValid.load(std::memory_order_relaxed) &&
 					unlocked &&
 					!g_nativeMovementOverride.load(std::memory_order_relaxed) &&
-					*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(a_ctrl) + kCharCtrlStateOffset) == 0 &&
-					ReadControllerClock(a_ctrl, clock);
+					*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(ctrl) + kCharCtrlStateOffset) == 0 &&
+					ReadControllerClock(ctrl, clock);
 				if (eligible) {
-					ReadControllerPosition(a_ctrl, end);
+					ReadControllerPosition(ctrl, end);
 				}
 
 				// The mantle guard covers the jump frame before the action can
@@ -1560,7 +1560,7 @@ namespace OSF::Locomotion::Movement
 				const bool traversal = !eligible && unlocked &&
 					(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_TakeOverVanillaMantle);
 				std::scoped_lock lock{ g_stateLock };
-				auto tag = reinterpret_cast<std::uintptr_t>(a_ctrl);
+				auto tag = reinterpret_cast<std::uintptr_t>(ctrl);
 				if (!g_pendingGroundSync.compare_exchange_strong(tag, 0)) {
 					return;
 				}
@@ -1572,7 +1572,7 @@ namespace OSF::Locomotion::Movement
 					g_groundPosition.Reset();
 					return;
 				}
-				const GroundPosition::XY native{ a_out[0], a_out[1] };
+				const GroundPosition::XY native{ out[0], out[1] };
 				const auto xy = traversal ?
 					g_groundPosition.ReleaseToTraversal(native, g_lastFilterDt.load(std::memory_order_relaxed)) :
 					g_groundPosition.Sample({ end[0], end[1] }, native, clock.steps, clock.stepDt,
@@ -1582,11 +1582,11 @@ namespace OSF::Locomotion::Movement
 					std::scoped_lock traceLock{ Telemetry::controllerTraceLock };
 					auto& trace = Telemetry::lastControllerTrace;
 					trace.interpolated = true;
-					trace.projectedX = a_out[0];
-					trace.projectedY = a_out[1];
+					trace.projectedX = out[0];
+					trace.projectedY = out[1];
 #endif
-					a_out[0] = xy->x;
-					a_out[1] = xy->y;
+					out[0] = xy->x;
+					out[1] = xy->y;
 				}
 			} catch (...) {
 				g_pendingGroundSync.store(0, std::memory_order_release);
@@ -1595,11 +1595,11 @@ namespace OSF::Locomotion::Movement
 
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		template <auto HookMember>
-		std::uint32_t TraceControllerMove(void* a_ctrl, void* a_moveInput, const RE::PlayerCharacter* a_player)
+		std::uint32_t TraceControllerMove(void* controller, void* moveInput, const RE::PlayerCharacter* player)
 		{
 			ControllerClock clock{};
-			if (!ReadControllerClock(a_ctrl, clock)) {
-				return (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
+			if (!ReadControllerClock(controller, clock)) {
+				return (*(HookSlots().*HookMember))(controller, moveInput);
 			}
 
 			Telemetry::ControllerTrace sample{};
@@ -1608,19 +1608,19 @@ namespace OSF::Locomotion::Movement
 			sample.qpc = now.QuadPart;
 			// Timing selection at 23AE1A6..23AE1EE, displacement to
 			// desired velocity at 23AE27A..23AE38F.
-			const auto* input = static_cast<const std::byte*>(a_moveInput);
-			const auto* ctrl = static_cast<const std::byte*>(a_ctrl);
+			const auto* input = static_cast<const std::byte*>(moveInput);
+			const auto* ctrl = static_cast<const std::byte*>(controller);
 			sample.steps = clock.steps;
 			sample.stepDt = clock.stepDt;
 			sample.remainder = clock.remainder;
 			sample.inputDt = *reinterpret_cast<const float*>(input + 0x20);
 			sample.inputX = *reinterpret_cast<const float*>(input + 0x10);
 			sample.inputY = *reinterpret_cast<const float*>(input + 0x14);
-			sample.actorX = a_player->data.location.x;
-			sample.actorY = a_player->data.location.y;
-			ReadControllerPosition(a_ctrl, sample.before);
-			const auto result = (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
-			ReadControllerPosition(a_ctrl, sample.after);
+			sample.actorX = player->data.location.x;
+			sample.actorY = player->data.location.y;
+			ReadControllerPosition(controller, sample.before);
+			const auto result = (*(HookSlots().*HookMember))(controller, moveInput);
+			ReadControllerPosition(controller, sample.after);
 			sample.controllerDt = *reinterpret_cast<const float*>(ctrl + 0xC8);
 			sample.desiredX = *reinterpret_cast<const float*>(ctrl + 0x100);
 			sample.desiredY = *reinterpret_cast<const float*>(ctrl + 0x104);
@@ -1631,44 +1631,44 @@ namespace OSF::Locomotion::Movement
 #endif
 
 		template <auto HookMember>
-		std::uint32_t Hook_BhkCharacterControllerMove(void* a_ctrl, void* a_moveInput)
+		std::uint32_t Hook_BhkCharacterControllerMove(void* ctrl, void* moveInput)
 		{
 			if (t_inPlayerApplyMove) {
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
-					ApplyExternal3DMoveState(a_ctrl, a_moveInput);
-					PrepareGroundSync(a_ctrl, a_moveInput != nullptr);
+					ApplyExternal3DMoveState(ctrl, moveInput);
+					PrepareGroundSync(ctrl, moveInput != nullptr);
 				}
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (a_ctrl && a_moveInput && Telemetry::TelemetryObserver::GetSingleton().IsRecording() &&
-				    a_ctrl == ReadPlayerCharController(player)) {
-					return TraceControllerMove<HookMember>(a_ctrl, a_moveInput, player);
+				if (ctrl && moveInput && Telemetry::TelemetryObserver::GetSingleton().IsRecording() &&
+				    ctrl == ReadPlayerCharController(player)) {
+					return TraceControllerMove<HookMember>(ctrl, moveInput, player);
 				}
 #endif
 			}
-			return (*(HookSlots().*HookMember))(a_ctrl, a_moveInput);
+			return (*(HookSlots().*HookMember))(ctrl, moveInput);
 		}
 
 		template <auto HookMember, bool Require3DVel>
-		bool Hook_HasGraphFlag_ExternalMantle(void* a_graphHolder, std::uint64_t a_flagMask)
+		bool Hook_HasGraphFlag_ExternalMantle(void* graphHolder, std::uint64_t flagMask)
 		{
 			const bool active = Require3DVel ? IsExternal3DTraversalActive() : IsExternalTraversalOwned();
-			if (a_flagMask == kGraphFlagIsMantling && a_graphHolder && active) {
+			if (flagMask == kGraphFlagIsMantling && graphHolder && active) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player &&
-				    reinterpret_cast<const std::byte*>(a_graphHolder) - kActorGraphHolderOffset ==
+				    reinterpret_cast<const std::byte*>(graphHolder) - kActorGraphHolderOffset ==
 				        reinterpret_cast<const std::byte*>(player)) {
 					return true;
 				}
 			}
-			return (*(HookSlots().*HookMember))(a_graphHolder, a_flagMask);
+			return (*(HookSlots().*HookMember))(graphHolder, flagMask);
 		}
 
-		std::uint32_t Hook_InAirGetCharState_Guard3D(void* a_charContext)
+		std::uint32_t Hook_InAirGetCharState_Guard3D(void* charContext)
 		{
-			if (a_charContext && IsExternal3DTraversalActive()) {
-				auto* ctrlBytes = reinterpret_cast<std::byte*>(a_charContext) - kCharCtrlContextOffset;
+			if (charContext && IsExternal3DTraversalActive()) {
+				auto* ctrlBytes = reinterpret_cast<std::byte*>(charContext) - kCharCtrlContextOffset;
 				void* playerCtrl = g_cachedPlayerCharCtrl.load(std::memory_order_relaxed);
 				if (!playerCtrl) {
 					playerCtrl = ReadPlayerCharController(RE::PlayerCharacter::GetSingleton());
@@ -1682,13 +1682,13 @@ namespace OSF::Locomotion::Movement
 					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
 				}
 			}
-			return (*HookSlots().inAirGuard3DCall)(a_charContext);
+			return (*HookSlots().inAirGuard3DCall)(charContext);
 		}
 
-		void Hook_TryStartMantle(void* a_player)
+		void Hook_TryStartMantle(void* playerObject)
 		{
 			const auto* player = RE::PlayerCharacter::GetSingleton();
-			if (player && a_player == static_cast<const void*>(player)) {
+			if (player && playerObject == static_cast<const void*>(player)) {
 				auto& bus = API::CharacterBus::GetSingleton();
 				const std::uint32_t leaseMask = bus.ActiveLeaseMask();
 				if ((leaseMask & kOSFLease_TakeOverVanillaMantle) != 0u) {
@@ -1709,30 +1709,30 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 			}
-			(*HookSlots().tryStartMantleCall)(a_player);
+			(*HookSlots().tryStartMantleCall)(playerObject);
 		}
 
-		bool Hook_FilterCanPickIdle(void* a_thisPlus6A0)
+		bool Hook_FilterCanPickIdle(void* thisPlus6A0)
 		{
-			if (a_thisPlus6A0 && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+			if (thisPlus6A0 && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
+				const auto* owner = reinterpret_cast<const std::byte*>(thisPlus6A0) - kPlayerFilterSubobjectOffset;
 				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
 					return false;
 				}
 			}
-			return (*HookSlots().filterCanPickIdleVft)(a_thisPlus6A0);
+			return (*HookSlots().filterCanPickIdleVft)(thisPlus6A0);
 		}
 
 		// Only resolve an ambiguous zero-speed sample. Never start movement from
 		// async input, and never treat a disabled walking layer as a key release.
-		[[nodiscard]] bool ConfirmKeyboardRelease(Input::MovementButtons a_buttons) noexcept
+		[[nodiscard]] bool ConfirmKeyboardRelease(Input::MovementButtons buttons) noexcept
 		{
 			DWORD pid = 0;
 			if (!::GetWindowThreadProcessId(::GetForegroundWindow(), &pid) || pid != ::GetCurrentProcessId()) {
 				return false;
 			}
-			if (!a_buttons.ReleasedOrCancelled([](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; })) {
+			if (!buttons.ReleasedOrCancelled([](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; })) {
 				return false;
 			}
 			auto* manager = RE::BSInputEnableManager::GetSingleton();
@@ -1741,19 +1741,19 @@ namespace OSF::Locomotion::Movement
 			return (manager->m_cachedUserEventFlags & RE::USER_EVENT_FLAG::Walking) == RE::USER_EVENT_FLAG::Walking;
 		}
 
-		void Hook_FilterMovementData(void* a_thisPlus6A0, const void* a_inData, void* a_outData, float a_dt)
+		void Hook_FilterMovementData(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
 		{
-			(*HookSlots().filterMoveVft)(a_thisPlus6A0, a_inData, a_outData, a_dt);
+			(*HookSlots().filterMoveVft)(thisPlus6A0, inData, outData, deltaTime);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
-			if (!a_thisPlus6A0 || !a_outData || a_dt <= 1e-4f || a_dt >= 0.25f) {
+			if (!thisPlus6A0 || !outData || deltaTime <= 1e-4f || deltaTime >= 0.25f) {
 				return;
 			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (!player) {
 				return;
 			}
-			const auto* owner = reinterpret_cast<const std::byte*>(a_thisPlus6A0) - kPlayerFilterSubobjectOffset;
+			const auto* owner = reinterpret_cast<const std::byte*>(thisPlus6A0) - kPlayerFilterSubobjectOffset;
 			if (owner != reinterpret_cast<const std::byte*>(player)) {
 				return;
 			}
@@ -1767,7 +1767,7 @@ namespace OSF::Locomotion::Movement
 
 			// Always keep authoritative physics dt fresh when an external drive or 3P locomotion is active.
 			if (!extDrive.active && ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
-				g_lastFilterDt.store(a_dt, std::memory_order_relaxed);
+				g_lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 				return;
 			}
 
@@ -1779,11 +1779,11 @@ namespace OSF::Locomotion::Movement
 			const float measuredVx = g_velX.load(std::memory_order_relaxed);
 			const float measuredVy = g_velY.load(std::memory_order_relaxed);
 			const float inputMag = std::hypot(input.moveX, input.moveY);
-			g_lastFilterDt.store(a_dt, std::memory_order_relaxed);
+			g_lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 			LARGE_INTEGER nowFilterQpc{};
 			QueryPerformanceCounter(&nowFilterQpc);
 
-			auto* outBytes = reinterpret_cast<std::byte*>(a_outData);
+			auto* outBytes = reinterpret_cast<std::byte*>(outData);
 			const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
 			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 			const auto osfDecision = EvaluateOsfPlayback(
@@ -1799,7 +1799,7 @@ namespace OSF::Locomotion::Movement
 						extDrive.maxYawRateRadS,
 						extDrive.yawRateRadS,
 						actorHeading,
-						a_dt,
+						deltaTime,
 						driveAngVelZ)) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = driveAngVelZ;
 				}
@@ -1815,13 +1815,13 @@ namespace OSF::Locomotion::Movement
 				g_cmdVelX.store(seedVx, std::memory_order_relaxed);
 				g_cmdVelY.store(seedVy, std::memory_order_relaxed);
 				g_smoothValid.store(false, std::memory_order_relaxed);
-				PublishMotion(nowFilterQpc.QuadPart, a_dt);
+				PublishMotion(nowFilterQpc.QuadPart, deltaTime);
 				g_inReversalBrake.store(false, std::memory_order_relaxed);
 				g_inReversalPivot.store(false, std::memory_order_relaxed);
 				return;
 			}
 			if ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson) {
-				PublishMotion(nowFilterQpc.QuadPart, a_dt);
+				PublishMotion(nowFilterQpc.QuadPart, deltaTime);
 				return;
 			}
 
@@ -1851,16 +1851,16 @@ namespace OSF::Locomotion::Movement
 					camWorldYaw,
 					actorHeading,
 					*angVelZPtr,
-					a_dt,
-					/*a_isAimingOrDrawing=*/true,
+					deltaTime,
+					/*isAimingOrDrawing=*/true,
 					g_cameraFreeOrbiting.load(std::memory_order_relaxed),
 					inputMag,
 					std::hypot(measuredVx, measuredVy),
-					/*a_allowMovingSnap=*/snapAlignNow,
-					/*a_maxCatchUpRateRadS=*/snapAlignNow ? 12.0f : 8.0f);
+					/*allowMovingSnap=*/snapAlignNow,
+					/*maxCatchUpRateRadS=*/snapAlignNow ? 12.0f : 8.0f);
 			};
 			if (!holsteredActive && !combatSmoothActive) {
-				PublishMotion(nowFilterQpc.QuadPart, a_dt);
+				PublishMotion(nowFilterQpc.QuadPart, deltaTime);
 				if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 					applyCombatAimCatchUp();
 				}
@@ -1932,7 +1932,7 @@ namespace OSF::Locomotion::Movement
 					if (!g_wasSmoothDriving) {
 						g_smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 					} else {
-						g_smoothMover.ObserveCapsulePosition(capX, capY, a_dt, teleportCarry.active);
+						g_smoothMover.ObserveCapsulePosition(capX, capY, deltaTime, teleportCarry.active);
 					}
 					if (pendingExitVel.hasVelocity) {
 						g_smoothMover.SeedVelocity(pendingExitVel.velX, pendingExitVel.velY);
@@ -1970,11 +1970,11 @@ namespace OSF::Locomotion::Movement
 							input.moveY,
 							gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps,
 							camWorldYaw,
-							a_dt,
+							deltaTime,
 							moverCfg,
 							sneaking,
 							rmDrive);
-						smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, a_dt);
+						smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, deltaTime);
 					} else if (holsteredActive) {
 						smoothOut = g_smoothMover.Step(
 							input.moveX,
@@ -1983,7 +1983,7 @@ namespace OSF::Locomotion::Movement
 							gaitOut.walkMode,
 							camWorldYaw,
 							actorHeading,
-							a_dt,
+							deltaTime,
 							moverCfg,
 							sneaking,
 							rmDrive,
@@ -1999,7 +1999,7 @@ namespace OSF::Locomotion::Movement
 							input.moveY,
 							gaitOut.movementLocked ? 0.0f : (vanillaOutSpeed * strafeSurf),
 							camWorldYaw,
-							a_dt,
+							deltaTime,
 							moverCfg,
 							sneaking,
 							rmDrive);
@@ -2015,7 +2015,7 @@ namespace OSF::Locomotion::Movement
 						smoothOut.velY = measuredVy;
 						smoothOut.speed = std::hypot(measuredVx, measuredVy);
 						smoothOut.yawVelRadS = (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded())
-							? ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, a_dt)
+							? ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, deltaTime)
 							: 0.0f;
 						smoothOut.inReversalBrake = false;
 						smoothOut.inReversalPivot = false;
@@ -2024,7 +2024,7 @@ namespace OSF::Locomotion::Movement
 						smoothOut.velX = measuredVx;
 						smoothOut.velY = measuredVy;
 						smoothOut.speed = std::hypot(measuredVx, measuredVy);
-						smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, a_dt);
+						smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, deltaTime);
 						smoothOut.inReversalBrake = false;
 						smoothOut.inReversalPivot = false;
 					} else {
@@ -2036,11 +2036,11 @@ namespace OSF::Locomotion::Movement
 							actorHeading,
 							measuredVx,
 							measuredVy,
-							a_dt);
+							deltaTime);
 						smoothOut.velX = measuredVx;
 						smoothOut.velY = measuredVy;
 						smoothOut.speed = std::hypot(measuredVx, measuredVy);
-						smoothOut.yawVelRadS = (inputMag <= 0.08f) ? 0.0f : (step.deltaHeadingRad / a_dt);
+						smoothOut.yawVelRadS = (inputMag <= 0.08f) ? 0.0f : (step.deltaHeadingRad / deltaTime);
 						smoothOut.inReversalBrake = step.inReversalBrake;
 						smoothOut.inReversalPivot = step.inReversalBrake;
 					}
@@ -2065,7 +2065,7 @@ namespace OSF::Locomotion::Movement
 					sample.trace.stopHeading = smoothOut.stopHeading.target;
 #endif
 				}
-				PublishMotion(nowFilterQpc.QuadPart, a_dt, sample);
+				PublishMotion(nowFilterQpc.QuadPart, deltaTime, sample);
 			}
 
 			g_sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);
@@ -2105,9 +2105,9 @@ namespace OSF::Locomotion::Movement
 		return instance;
 	}
 
-	void DirectionalController::SetRawLayoutSupport(bool a_supported) noexcept
+	void DirectionalController::SetRawLayoutSupport(bool supported) noexcept
 	{
-		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
+		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
 	bool DirectionalController::CheckRuntimeLayout() const noexcept
@@ -2213,11 +2213,11 @@ namespace OSF::Locomotion::Movement
 			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jetpackEffectMantleGuard, false>);
 
 		auto resetAllHooks = [&hooks]() {
-			auto resetOpt = [](auto& a_opt) {
-				if (a_opt && a_opt->GetEnabled()) {
-					a_opt->Disable();
+			auto resetOpt = [](auto& opt) {
+				if (opt && opt->GetEnabled()) {
+					opt->Disable();
 				}
-				a_opt.reset();
+				opt.reset();
 			};
 			resetOpt(hooks.proxyPosition);
 			resetOpt(hooks.tpEnd);
@@ -2322,14 +2322,14 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
-	void DirectionalController::SetEnabled(bool a_enabled) noexcept
+	void DirectionalController::SetEnabled(bool enabled) noexcept
 	{
-		g_enabled.store(a_enabled, std::memory_order_relaxed);
+		g_enabled.store(enabled, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetRigCompatible(bool a_compatible) noexcept
+	void DirectionalController::SetRigCompatible(bool compatible) noexcept
 	{
-		g_rigCompatible.store(a_compatible, std::memory_order_relaxed);
+		g_rigCompatible.store(compatible, std::memory_order_relaxed);
 	}
 
 	bool DirectionalController::IsEnabled() const noexcept
@@ -2397,47 +2397,47 @@ namespace OSF::Locomotion::Movement
 		return g_scannerOpen.load(std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetSmoothMoverAllowed(bool a_allowed) noexcept
+	void DirectionalController::SetSmoothMoverAllowed(bool allowed) noexcept
 	{
-		g_smoothMoverAllowed.store(a_allowed, std::memory_order_relaxed);
-		if (!a_allowed && !g_combatSmoothAllowed.load(std::memory_order_relaxed)) {
+		g_smoothMoverAllowed.store(allowed, std::memory_order_relaxed);
+		if (!allowed && !g_combatSmoothAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
 			ClearRootMotionDrive();
 		}
 	}
 
-	void DirectionalController::SetCombatSmoothMoverAllowed(bool a_allowed) noexcept
+	void DirectionalController::SetCombatSmoothMoverAllowed(bool allowed) noexcept
 	{
-		g_combatSmoothAllowed.store(a_allowed, std::memory_order_relaxed);
-		if (!a_allowed && !g_smoothMoverAllowed.load(std::memory_order_relaxed)) {
+		g_combatSmoothAllowed.store(allowed, std::memory_order_relaxed);
+		if (!allowed && !g_smoothMoverAllowed.load(std::memory_order_relaxed)) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
 			ClearRootMotionDrive();
 		}
 	}
 
-	void DirectionalController::SetNativeMovementOverride(bool a_override) noexcept
+	void DirectionalController::SetNativeMovementOverride(bool overrideNative) noexcept
 	{
-		g_nativeMovementOverride.store(a_override, std::memory_order_relaxed);
-		if (a_override) {
+		g_nativeMovementOverride.store(overrideNative, std::memory_order_relaxed);
+		if (overrideNative) {
 			g_smoothValid.store(false, std::memory_order_relaxed);
 			ClearRootMotionDrive();
 		}
 	}
 
-	void DirectionalController::SetSneaking(bool a_sneaking) noexcept
+	void DirectionalController::SetSneaking(bool sneaking) noexcept
 	{
-		g_sneaking.store(a_sneaking, std::memory_order_relaxed);
+		g_sneaking.store(sneaking, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetPowerTargetAimActive(bool a_active) noexcept
+	void DirectionalController::SetPowerTargetAimActive(bool active) noexcept
 	{
-		g_powerTargetAimActive.store(a_active, std::memory_order_relaxed);
+		g_powerTargetAimActive.store(active, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetInteractionFacingBlocked(bool a_blocked) noexcept
+	void DirectionalController::SetInteractionFacingBlocked(bool blocked) noexcept
 	{
-		g_interactionFacingBlocked.store(a_blocked, std::memory_order_relaxed);
-		if (a_blocked) {
+		g_interactionFacingBlocked.store(blocked, std::memory_order_relaxed);
+		if (blocked) {
 			// Stop the turn and look hooks immediately. The camera thread owns the yaw handback.
 			g_active.store(false, std::memory_order_relaxed);
 			g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
@@ -2445,15 +2445,15 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	void DirectionalController::SetLoweredWeapon360Blocked(bool a_blocked) noexcept
+	void DirectionalController::SetLoweredWeapon360Blocked(bool blocked) noexcept
 	{
-		g_lowered360Blocked.store(a_blocked, std::memory_order_relaxed);
+		g_lowered360Blocked.store(blocked, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::UpdateCapsuleVelocity(float a_velX, float a_velY) noexcept
+	void DirectionalController::UpdateCapsuleVelocity(float velX, float velY) noexcept
 	{
-		g_velX.store(a_velX, std::memory_order_relaxed);
-		g_velY.store(a_velY, std::memory_order_relaxed);
+		g_velX.store(velX, std::memory_order_relaxed);
+		g_velY.store(velY, std::memory_order_relaxed);
 	}
 
 	DirectionalController::AuthoritativeMotionSample DirectionalController::ReadAuthoritativeMotion() const noexcept
@@ -2491,26 +2491,26 @@ namespace OSF::Locomotion::Movement
 	}
 
 	void DirectionalController::UpdateRootMotionDrive(
-		RootMotionMode a_mode,
-		float          a_speedMps,
-		bool           a_postApex,
-		float          a_yawRateCw,
-		bool           a_hasYawRate,
-		float          a_stopHeadingRad) noexcept
+		RootMotionMode mode,
+		float          speedMps,
+		bool           postApex,
+		float          yawRateCw,
+		bool           hasYawRate,
+		float          stopHeadingRad) noexcept
 	{
-		if (a_mode == RootMotionMode::kNone || !std::isfinite(a_speedMps) || !std::isfinite(a_stopHeadingRad)) {
+		if (mode == RootMotionMode::kNone || !std::isfinite(speedMps) || !std::isfinite(stopHeadingRad)) {
 			ClearRootMotionDrive();
 			return;
 		}
 		LARGE_INTEGER nowQpc{};
 		QueryPerformanceCounter(&nowQpc);
 		RootMotionSlot next{};
-		next.drive.mode = a_mode;
-		next.drive.speedMps = std::clamp(a_speedMps, 0.0f, 10.0f);
-		next.drive.postApex = a_postApex;
-		next.drive.yawRateCw = std::isfinite(a_yawRateCw) ? std::clamp(a_yawRateCw, -12.0f, 12.0f) : 0.0f;
-		next.drive.hasYawRate = a_hasYawRate && std::isfinite(a_yawRateCw);
-		next.drive.stopHeadingRad = a_stopHeadingRad;
+		next.drive.mode = mode;
+		next.drive.speedMps = std::clamp(speedMps, 0.0f, 10.0f);
+		next.drive.postApex = postApex;
+		next.drive.yawRateCw = std::isfinite(yawRateCw) ? std::clamp(yawRateCw, -12.0f, 12.0f) : 0.0f;
+		next.drive.hasYawRate = hasYawRate && std::isfinite(yawRateCw);
+		next.drive.stopHeadingRad = stopHeadingRad;
 		next.qpc = nowQpc.QuadPart;
 		std::scoped_lock rml{ g_rmLock };
 		g_rmSlot = next;
@@ -2524,21 +2524,21 @@ namespace OSF::Locomotion::Movement
 		g_rmSlot.qpc = 0;
 	}
 
-	bool DirectionalController::TryGetCameraWorldYaw(float& a_outYawRad) const noexcept
+	bool DirectionalController::TryGetCameraWorldYaw(float& outYawRad) const noexcept
 	{
 		if (!g_hasCamWorldYaw.load(std::memory_order_acquire)) {
 			return false;
 		}
-		a_outYawRad = g_camWorldYaw.load(std::memory_order_relaxed);
+		outYawRad = g_camWorldYaw.load(std::memory_order_relaxed);
 		return true;
 	}
 
-	bool DirectionalController::TryGetCameraWorldPitch(float& a_outPitchRad) const noexcept
+	bool DirectionalController::TryGetCameraWorldPitch(float& outPitchRad) const noexcept
 	{
 		if (!g_hasCamWorldPitch.load(std::memory_order_relaxed)) {
 			return false;
 		}
-		a_outPitchRad = g_camWorldPitch.load(std::memory_order_relaxed);
+		outPitchRad = g_camWorldPitch.load(std::memory_order_relaxed);
 		return true;
 	}
 

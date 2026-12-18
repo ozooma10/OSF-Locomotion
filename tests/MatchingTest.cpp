@@ -38,10 +38,10 @@ namespace
 
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
@@ -51,9 +51,9 @@ namespace
 		return std::abs(a - b) <= eps;
 	}
 
-	bool Contains(const std::string& a_haystack, const char* a_needle)
+	bool Contains(const std::string& haystack, const char* needle)
 	{
-		return a_haystack.find(a_needle) != std::string::npos;
+		return haystack.find(needle) != std::string::npos;
 	}
 
 	void TestClipTableBounds()
@@ -169,7 +169,7 @@ namespace
 		const float relDot = std::abs(out[1].rot[2] * warpedPose[1].rot[2] + out[1].rot[3] * warpedPose[1].rot[3]);
 		Check(relDot > 0.9999f, "Release after RecordFinalDisplayedPose preserves exact post-warp rotation at dt=0");
 
-		// Regression test (Phase A): steady post-warped pose with Update(..., a_recordHistory=false)
+		// Regression test (Phase A): steady post-warped pose with Update(..., recordHistory=false)
 		// followed by RecordFinalDisplayedPose must measure ZERO frame-to-frame velocity (not warpDelta/dt!),
 		// so releasing to the same pose exhibits zero velocity-extrapolation lunge!
 		Inertializer inerWarp;
@@ -181,7 +181,7 @@ namespace
 		postWarp[1].rot[3] = std::cos(0.6f);
 		const std::uint16_t drivenIdx[2]{ 0, 1 };
 		for (int f = 0; f < 4; ++f) {
-			inerWarp.Update(preWarp, 1.0f / 60.0f, out, /*a_recordHistory=*/false);
+			inerWarp.Update(preWarp, 1.0f / 60.0f, out, /*recordHistory=*/false);
 			inerWarp.RecordFinalDisplayedPose(postWarp, 1.0f / 60.0f, drivenIdx, 2);
 		}
 		inerWarp.TriggerTransition(postWarp, 0.14f);
@@ -403,20 +403,20 @@ namespace
 			//     - Short-start release (1.20 m/s, even in Run gait) -> Walk_Stop_F (gentle step, not Run_Stop!)
 			//     - Jog release (3.50 m/s) -> Run_Stop_F
 			//     - Sprint release (5.50 m/s) -> Sprint_Stop_F
-			auto testStopBucket = [&](float a_speedMps, const char* a_expectedSubstr, const char* a_msg) {
+			auto testStopBucket = [&](float speedMps, const char* expectedSubstr, const char* msg) {
 				TrajectoryPredictor tpB;
 				QueryFeatures qB{};
 				qB.lFootLocal[0] = -0.12f; qB.lFootLocal[1] =  0.10f; qB.lFootLocal[2] = 0.12f;
 				qB.rFootLocal[0] =  0.12f; qB.rFootLocal[1] = -0.10f; qB.rFootLocal[2] = 0.12f;
 				for (int i = 0; i < 30; ++i) {
 					const double ti = i / 60.0;
-					tpB.UpdateAndPredict(ti, 0.0f, static_cast<float>(a_speedMps * ti), 0.0f, 0.0f, 0.0f, 1.0f, false, false, qB);
+					tpB.UpdateAndPredict(ti, 0.0f, static_cast<float>(speedMps * ti), 0.0f, 0.0f, 0.0f, 1.0f, false, false, qB);
 				}
 				const double tr = 30.0 / 60.0;
-				tpB.UpdateAndPredict(tr, 0.0f, static_cast<float>(a_speedMps * tr), 0.0f, 0.0f, 0.0f, 0.0f, false, false, qB);
+				tpB.UpdateAndPredict(tr, 0.0f, static_cast<float>(speedMps * tr), 0.0f, 0.0f, 0.0f, 0.0f, false, false, qB);
 				const auto rB = MotionMatcher::Search(db, qB, -1, 0, true);
-				std::printf("  Stop bucket %.2f m/s -> %s (f=%u)\n", a_speedMps, db.clips[rB.clipIndex].name.c_str(), rB.localFrame);
-				Check(Contains(db.clips[rB.clipIndex].name, a_expectedSubstr), a_msg);
+				std::printf("  Stop bucket %.2f m/s -> %s (f=%u)\n", speedMps, db.clips[rB.clipIndex].name.c_str(), rB.localFrame);
+				Check(Contains(db.clips[rB.clipIndex].name, expectedSubstr), msg);
 			};
 			testStopBucket(0.18f, "Stand_Idle",  "Micro-tap release (< 0.25 m/s) settles straight into Stand_Idle_Loop");
 			testStopBucket(1.20f, "Walk_Stop",   "Low-speed release (1.20 m/s) selects Walk_Stop_F instead of Run_Stop_F");
@@ -1043,17 +1043,17 @@ namespace
 
 			// 7f. Slope loop matching (Walk/Run uphill & downhill ramps + Sprint stays in Sprint_Loop_F):
 			{
-				auto querySlope = [&](float a_spd, bool a_sprint, bool a_walk, std::int8_t a_slopeState) {
+				auto querySlope = [&](float spd, bool sprint, bool walk, std::int8_t slopeState) {
 					TrajectoryPredictor tp;
 					QueryFeatures q{};
 					q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.20f; q.lFootLocal[2] = 0.14f;
 					q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.20f; q.rFootLocal[2] = 0.14f;
 					float y = 0.0f;
 					for (int i = 0; i < 30; ++i) {
-						y += a_spd * dt;
-						tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, a_sprint, a_walk, q);
+						y += spd * dt;
+						tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, sprint, walk, q);
 					}
-					q.slopeState = a_slopeState;
+					q.slopeState = slopeState;
 					const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 					return db.clips[res.clipIndex].name;
 				};
@@ -1084,7 +1084,7 @@ namespace
 				}
 				Check(allTurnDirsValid, "All moving Turn clips carry valid turnDir (-1 left / +1 right)");
 
-				auto runSprintTurnSim = [&](auto&& a_inputFn, int a_steps, int& a_outTurnSwitches, bool& a_outHitTarget, const char* a_expectedTurn) {
+				auto runSprintTurnSim = [&](auto&& inputFn, int steps, int& outTurnSwitches, bool& outHitTarget, const char* expectedTurn) {
 					OSF::Locomotion::Movement::SmoothMover sm;
 					TrajectoryPredictor tp;
 					QueryFeatures q{};
@@ -1100,12 +1100,12 @@ namespace
 					std::int32_t curC = init.clipIndex;
 					float curT = static_cast<float>(init.localFrame) / db.clips[curC].fps;
 					bool prevSust = false;
-					a_outTurnSwitches = 0;
-					a_outHitTarget = false;
+					outTurnSwitches = 0;
+					outHitTarget = false;
 
-					for (int step = 0; step < a_steps; ++step) {
+					for (int step = 0; step < steps; ++step) {
 						float mx = 0.0f, my = 1.0f, cam = 0.0f;
-						a_inputFn(step, mx, my, cam);
+						inputFn(step, mx, my, cam);
 						const auto out = sm.Step(mx, my, true, false, cam, h, dt);
 						h = OSF::Locomotion::Movement::Wrap2Pi(h + out.yawVelRadS * dt);
 						x += out.velX * dt; y += out.velY * dt;
@@ -1127,9 +1127,9 @@ namespace
 							const auto m = MotionMatcher::Search(db, q, curC, cf, false);
 							if (m.switched) {
 								if (db.clips[m.clipIndex].isTurn) {
-									++a_outTurnSwitches;
-									if (a_expectedTurn && Contains(db.clips[m.clipIndex].name, a_expectedTurn)) {
-										a_outHitTarget = true;
+									++outTurnSwitches;
+									if (expectedTurn && Contains(db.clips[m.clipIndex].name, expectedTurn)) {
+										outHitTarget = true;
 									}
 								}
 								curC = m.clipIndex;
@@ -1236,7 +1236,7 @@ namespace
 					bool fired = false;
 					for (int step = 0; step < 600; ++step) {
 						waited += 1.0f / 60.0f;
-						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip, {}, /*a_isCrouching=*/false)) {
+						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip, {}, /*isCrouching=*/false)) {
 							fired = true;
 							break;
 						}
@@ -1271,7 +1271,7 @@ namespace
 				for (int cycle = 0; cycle < 12; ++cycle) {
 					bool fired = false;
 					for (int step = 0; step < 600; ++step) {
-						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip, {}, /*a_isCrouching=*/true)) {
+						if (sched.Tick(true, false, 0.0f, 1.0f / 60.0f, outClip, {}, /*isCrouching=*/true)) {
 							fired = true;
 							break;
 						}
@@ -1303,7 +1303,7 @@ namespace
 				for (int i = 6; i < 8; ++i) {
 					tpBreak.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, startQ);
 				}
-				const auto cancelMatch = MotionMatcher::Search(db, startQ, prevBreak, 40, /*a_forceImmediateSwitch=*/true);
+				const auto cancelMatch = MotionMatcher::Search(db, startQ, prevBreak, 40, /*forceImmediateSwitch=*/true);
 				Check(cancelMatch.switched && !db.clips[cancelMatch.clipIndex].isIdleBreak &&
 				      Contains(db.clips[cancelMatch.clipIndex].name, "Run_Start"),
 					"Pressing W mid-Idle_Break immediately cancels into Run_Start");
@@ -1829,7 +1829,7 @@ namespace
 											rm.yawRateCw = -(rYrCcw * lastYawScale) * pr;
 											rm.hasYawRate = (remYaw >= 0.08f);
 										}
-										// Reverse straight backward (W -> S, commits LEFT via default _turnSign=-1).
+										// Reverse straight backward (W -> S, commits LEFT via default m_turnSign=-1).
 										const auto out = smYaw.Step(0.0f, -1.0f, true, false, 0.0f, hdYaw, dt, {}, false, rm);
 										hdYaw = OSF::Locomotion::Movement::Wrap2Pi(hdYaw + out.yawVelRadS * dt);
 										if (out.inReversalPivot) inRev = true;
@@ -2025,7 +2025,7 @@ namespace
 								//      - Medium 0.55s A<->D alternating (which DOES reach > 2.2 m/s and enters Run_Turn_180,
 								//        then flips opposite mid-exit) must unlock cleanly with zero heading freezes and
 								//        zero prolonged backwards-exit locks.
-								auto runAltAD = [&](int a_flipPeriodSteps, int a_gapFrames, const char* a_label) {
+								auto runAltAD = [&](int flipPeriodSteps, int gapFrames, const char* label) {
 									OSF::Locomotion::Movement::SmoothMover smAD;
 									TrajectoryPredictor tpAD;
 									TurnPhaseMatcher tpmAD;
@@ -2062,10 +2062,10 @@ namespace
 									int   turn180Entries = 0;
 
 									for (int step = 0; step < 240; ++step) {
-										const int phase = step % a_flipPeriodSteps;
-										const float mx = (step >= a_flipPeriodSteps && phase < a_gapFrames)
+										const int phase = step % flipPeriodSteps;
+										const float mx = (step >= flipPeriodSteps && phase < gapFrames)
 											? 0.0f
-											: (((step / a_flipPeriodSteps) % 2 == 0) ? 1.0f : -1.0f);
+											: (((step / flipPeriodSteps) % 2 == 0) ? 1.0f : -1.0f);
 										const bool inputFlipped = (step > 0 && mx != prevMx && std::abs(mx) > 0.5f);
 										prevMx = mx;
 
@@ -2212,7 +2212,7 @@ namespace
 									}
 
 									std::printf("  A<->D alternating (%s, p=%d gap=%d): turn180=%d lowSpd=%d aligned=%d maxFreeze=%d maxBack=%d\n",
-										a_label, a_flipPeriodSteps, a_gapFrames, turn180Entries, lowSpdTurn180Entries, alignedTurn180Entries, maxFreezeRun, maxBackwardsRun);
+										label, flipPeriodSteps, gapFrames, turn180Entries, lowSpdTurn180Entries, alignedTurn180Entries, maxFreezeRun, maxBackwardsRun);
 									Check(maxFreezeRun < 4, "A<->D alternating never freezes capsule heading while dh > 20 deg");
 									Check(lowSpdTurn180Entries == 0, "A<->D alternating never enters Run_Turn_180 below 2.05 m/s mocap speed");
 									Check(alignedTurn180Entries == 0, "A<->D alternating never enters Run_Turn_180 when velocity is already aligned");
@@ -2229,8 +2229,8 @@ namespace
 								//        Run_Loop_F into rapid A<->D spam must promptly exit Run_Loop_F into Start/Idle!
 								//      - Steady straight / 90-deg / 180-deg starts must still avoid double-start hopping and
 								//        hand off cleanly into Run_Loop_F once accelerated!
-								auto runInPlaceSpamAD = [&](int a_holdFrames, int a_gapFrames, float a_initHeadingRad,
-								                            float a_initVelX, const char* a_label) {
+								auto runInPlaceSpamAD = [&](int holdFrames, int gapFrames, float initHeadingRad,
+								                            float initVelX, const char* label) {
 									OSF::Locomotion::Movement::SmoothMover smSp;
 									TrajectoryPredictor tpSp;
 									OffsetRootBoneController orbSp;
@@ -2238,8 +2238,8 @@ namespace
 									qSp.lFootLocal[0] = -0.17f; qSp.lFootLocal[1] =  0.01f; qSp.lFootLocal[2] = 0.12f;
 									qSp.rFootLocal[0] =  0.16f; qSp.rFootLocal[1] = -0.09f; qSp.rFootLocal[2] = 0.12f;
 
-									float xSp = 0.0f, ySp = 0.0f, hSp = a_initHeadingRad;
-									smSp.SyncFromActual(0.0f, 0.0f, a_initVelX, 0.0f);
+									float xSp = 0.0f, ySp = 0.0f, hSp = initHeadingRad;
+									smSp.SyncFromActual(0.0f, 0.0f, initVelX, 0.0f);
 									orbSp.SyncCapsuleHeading(hSp);
 									OSF::Locomotion::Movement::SmoothMover::Config smCfgSp{};
 									smCfgSp.accelRate = 4.3f;
@@ -2271,9 +2271,9 @@ namespace
 									float sumClipSpd = 0.0f;
 									float sumFootSep = 0.0f;
 									float maxCapSpd = 0.0f;
-									const int period = a_holdFrames + a_gapFrames;
+									const int period = holdFrames + gapFrames;
 
-									if (a_initVelX > 2.5f) {
+									if (initVelX > 2.5f) {
 										// Pre-seed steady Run_Loop_F before spam begins.
 										for (std::size_t c = 0; c < db.clips.size(); ++c) {
 											if (db.clips[c].gait == ClipGait::kRunLoop && db.clips[c].slopeDir == 0) {
@@ -2285,7 +2285,7 @@ namespace
 
 									for (int step = 0; step < 240; ++step) {
 										const int ph = step % period;
-										const float mx = (ph < a_holdFrames)
+										const float mx = (ph < holdFrames)
 											? (((step / period) % 2 == 0) ? -1.0f : 1.0f)
 											: 0.0f;
 										const bool inputChanged = (step > 0 && mx != prevMx);
@@ -2364,9 +2364,9 @@ namespace
 									const float avgClipSpd = sumClipSpd / 240.0f;
 									const float avgFootSep = sumFootSep / 240.0f;
 									std::printf("  In-place A/D spam (%s): runLoop=%d (late=%d) avgClipSpd=%.2f m/s avgFootSep=%.2fm maxCapSpd=%.2f m/s invalid=%d\n",
-										a_label, runLoopFrames, lateRunLoopFrames, avgClipSpd, avgFootSep, maxCapSpd, invalidMatchCount);
+										label, runLoopFrames, lateRunLoopFrames, avgClipSpd, avgFootSep, maxCapSpd, invalidMatchCount);
 									Check(invalidMatchCount == 0, "In-place A/D spam always has a valid allowed clip (zero dead-zone)");
-									if (a_initVelX < 0.5f) {
+									if (initVelX < 0.5f) {
 										Check(runLoopFrames == 0, "In-place A/D spam from rest NEVER enters Run_Loop_F");
 										Check(avgFootSep < 0.48f, "In-place A/D spam keeps feet compact near idle stance (< 0.48m)");
 										Check(avgClipSpd < 1.15f, "In-place A/D spam keeps average clip rootSpeed grounded (< 1.15 m/s)");
@@ -2484,21 +2484,21 @@ namespace
 
 		// 3. Verify hoisted + early-out MotionMatcher::Search matches brute-force ScoreFrame exact winner.
 		const MatchWeights w{};
-		const auto bruteWinner = [&](const QueryFeatures& a_q) -> MatchResult {
+		const auto bruteWinner = [&](const QueryFeatures& q) -> MatchResult {
 			MatchResult best{};
 			float bestCost = std::numeric_limits<float>::infinity();
 			for (std::size_t c = 0; c < db.clips.size(); ++c) {
 				const auto& clip = db.clips[c];
-				if (!MotionMatcher::IsClipAllowedForQuery(clip, a_q, false, 0u)) continue;
+				if (!MotionMatcher::IsClipAllowedForQuery(clip, q, false, 0u)) continue;
 				std::uint32_t startInc = 0u, endExc = 0u;
-				MotionMatcher::EntryFrameWindow(clip, /*a_isCurrentClip=*/false, w, startInc, endExc, a_q.crispStops);
+				MotionMatcher::EntryFrameWindow(clip, /*isCurrentClip=*/false, w, startInc, endExc, q.crispStops);
 				const float tBias = clip.isTransition ? -0.85f : 0.0f;
 				const bool isRev = clip.isTurn && clip.isTurn180;
-				const bool isStop = clip.isStop && (a_q.desiredSpeedXY < 0.15f);
+				const bool isStop = clip.isStop && (q.desiredSpeedXY < 0.15f);
 				for (std::uint32_t f = startInc; f < endExc; ++f) {
 					const std::uint32_t g = clip.startFrameIndex + f;
 					const float cost = std::max(0.0f, MotionMatcher::ScoreFrame(
-						db.frames[g], a_q, w, clip.isLoop, isRev, clip.turnDir, isStop,
+						db.frames[g], q, w, clip.isLoop, isRev, clip.turnDir, isStop,
 						clip.gait == ClipGait::kIdle, clip.isStart) + tBias);
 					if (cost < bestCost) {
 						bestCost = cost;
@@ -2689,22 +2689,22 @@ namespace
 			Check(arcL == 6u && arcR == 6u, "holstered.mmdb classifies all 12 curved-arc loops (6 Left + 6 Right)");
 
 			// Helper to synthesize a circular-arc query at speed v and angular rate omegaCw (+right, -left).
-			auto makeArcQuery = [](float a_spd, float a_omegaCw, bool a_sprint) -> QueryFeatures {
+			auto makeArcQuery = [](float spd, float omegaCw, bool sprint) -> QueryFeatures {
 				QueryFeatures q{};
 				q.isMoving = true;
-				q.sprintHeld = a_sprint;
-				q.actualSpeedXY = a_spd;
-				q.smoothedSpeedXY = a_sprint ? 5.85f : 3.75f;
+				q.sprintHeld = sprint;
+				q.actualSpeedXY = spd;
+				q.smoothedSpeedXY = sprint ? 5.85f : 3.75f;
 				q.desiredSpeedXY = q.smoothedSpeedXY;
-				q.headingYawRateCw = a_omegaCw;
-				q.sustainedCurveDir = (a_omegaCw >= 0.65f) ? 1 : ((a_omegaCw <= -0.65f) ? -1 : 0);
+				q.headingYawRateCw = omegaCw;
+				q.sustainedCurveDir = (omegaCw >= 0.65f) ? 1 : ((omegaCw <= -0.65f) ? -1 : 0);
 				for (int k = 0; k < 5; ++k) {
 					const float t = kTrajOffsetsSec[k];
-					const float ang = a_omegaCw * t;  // CW angle from +Y
+					const float ang = omegaCw * t;  // CW angle from +Y
 					q.trajDirXY[k][0] = std::sin(ang);
 					q.trajDirXY[k][1] = std::cos(ang);
-					if (std::abs(a_omegaCw) > 0.05f) {
-						const float r = q.smoothedSpeedXY / a_omegaCw;
+					if (std::abs(omegaCw) > 0.05f) {
+						const float r = q.smoothedSpeedXY / omegaCw;
 						q.trajPosXY[k][0] = r * (1.0f - std::cos(ang));
 						q.trajPosXY[k][1] = r * std::sin(ang);
 					} else {
@@ -2777,7 +2777,7 @@ namespace
 			constexpr float preVis = 304.4f * (3.14159265f / 180.0f);
 			for (int i = 0; i < 6; ++i) {
 				tp.UpdateAndPredict(i / 60.0, 0.0f, 0.0f, preVis, camYaw, -1.0f, 0.0f,
-					false, false, q, {}, false, false, 0.0f, true, 0.5f, 0.2f, /*a_capsuleTurnSign=*/+1.0f);
+					false, false, q, {}, false, false, 0.0f, true, 0.5f, 0.2f, /*capsuleTurnSign=*/+1.0f);
 			}
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& picked = db.clips[res.clipIndex];
@@ -3370,7 +3370,7 @@ namespace
 				std::memcpy(q.rFootLocal, rl24.rFootLocal, sizeof(q.rFootLocal));
 				std::memcpy(q.lFootVel, rl24.lFootVel, sizeof(q.lFootVel));
 				std::memcpy(q.rFootVel, rl24.rFootVel, sizeof(q.rFootVel));
-				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*a_forceImmediateSwitch=*/true);
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*forceImmediateSwitch=*/true);
 				const auto& chosen = db.clips[res.clipIndex];
 				const auto& cFr = db.frames[chosen.startFrameIndex + res.localFrame];
 				const float lfErr = std::hypot(cFr.lFootLocal[0] - rl24.lFootLocal[0], cFr.lFootLocal[1] - rl24.lFootLocal[1]);
@@ -3401,7 +3401,7 @@ namespace
 				std::memcpy(q.rFootLocal, pose.rFootLocal, sizeof(q.rFootLocal));
 				std::memcpy(q.lFootVel, pose.lFootVel, sizeof(q.lFootVel));
 				std::memcpy(q.rFootVel, pose.rFootVel, sizeof(q.rFootVel));
-				const auto res = MotionMatcher::Search(db, q, runLoopIdx, phase, /*a_forceImmediateSwitch=*/true);
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, phase, /*forceImmediateSwitch=*/true);
 				const auto& chosen = db.clips[res.clipIndex];
 				const auto& cFr = db.frames[chosen.startFrameIndex + res.localFrame];
 				const auto* from = rightSwing ? pose.lFootLocal : pose.rFootLocal;
@@ -3436,7 +3436,7 @@ namespace
 				std::memcpy(q.rFootLocal, rl24.rFootLocal, sizeof(q.rFootLocal));
 				std::memcpy(q.lFootVel, rl24.lFootVel, sizeof(q.lFootVel));
 				std::memcpy(q.rFootVel, rl24.rFootVel, sizeof(q.rFootVel));
-				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*a_forceImmediateSwitch=*/true);
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*forceImmediateSwitch=*/true);
 				const auto& chosen = db.clips[res.clipIndex];
 				std::printf("  Snappy W-jog stop (spd=%.2f) -> %s f=%u (settle=%u)\n",
 					q.actualSpeedXY, chosen.name.c_str(), res.localFrame, MotionMatcher::StopSettleFrame(chosen));
@@ -3463,7 +3463,7 @@ namespace
 					tp.UpdateAndPredict((i + 1) * dt, 0.0f, capY, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q,
 						respCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY, 0.0f, dt, &brakeState);
 				}
-				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*a_forceImmediateSwitch=*/true);
+				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*forceImmediateSwitch=*/true);
 				std::printf("  Responsive Sprint stop (spd=%.2f) -> %s f=%u\n",
 					q.actualSpeedXY, db.clips[res.clipIndex].name.c_str(), res.localFrame);
 				Check(Contains(db.clips[res.clipIndex].name, "Sprint_Stop_F"),
@@ -3693,10 +3693,10 @@ namespace
 	};
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
-		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
-		bool a_verbose, const std::filesystem::path& posePath);
+		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
+		bool verbose, const std::filesystem::path& posePath);
 
-	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose, bool a_walk,
+	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
 		const std::filesystem::path& posePath, const std::filesystem::path& packPath)
 	{
 		LocomotionPack pack;
@@ -3721,9 +3721,9 @@ namespace
 				return 1;
 			}
 		}
-		std::ifstream in(a_csvPath);
+		std::ifstream in(csvPath);
 		if (!in) {
-			std::fprintf(stderr, "Cannot open CSV: %s\n", a_csvPath.string().c_str());
+			std::fprintf(stderr, "Cannot open CSV: %s\n", csvPath.string().c_str());
 			return 1;
 		}
 		std::string header;
@@ -3775,12 +3775,12 @@ namespace
 			});
 		}
 		if (rows.empty()) return 1;
-		return ReplayMovement(db, lib, rows, a_walk, nullptr, a_csvPath, a_verbose, posePath);
+		return ReplayMovement(db, lib, rows, walk, nullptr, csvPath, verbose, posePath);
 	}
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
-		bool a_walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& a_csvPath,
-		bool a_verbose, const std::filesystem::path& posePath)
+		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
+		bool verbose, const std::filesystem::path& posePath)
 	{
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();
@@ -3895,7 +3895,7 @@ namespace
 				}
 			}
 
-			const bool walking = (a_walk || rows[i].walk) && mag > 0.08f;
+			const bool walking = (walk || rows[i].walk) && mag > 0.08f;
 			const bool sprinting = !walking && rows[i].sprint && mag > 0.08f;
 			const auto out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, false, rm);
 			const float prevHdg = hdg;
@@ -3976,7 +3976,7 @@ namespace
 			const bool allowForce = curIsIdle || (effRev && !curCommitT180 && !sameDirReface && (!lowSpdStart || minHold));
 			const bool resumeStop = inChanged && q.isMoving && curC >= 0 &&
 				db.clips[curC].isStop && db.clips[curC].stopStyle == StopStyle::kForward;
-			const bool gaitChanged = i > 0 && !a_walk && q.isMoving &&
+			const bool gaitChanged = i > 0 && !walk && q.isMoving &&
 				(rows[i].sprint != rows[i - 1].sprint || rows[i].walk != rows[i - 1].walk);
 			const bool forceSw = (curC < 0) || nearEnd || stopReady || resumeStop || t180Canc || (!curCommitT180 && (revTrig || gaitChanged)) ||
 				(inChanged && q.isMoving && allowForce);
@@ -3999,7 +3999,7 @@ namespace
 						const auto& nMf = db.frames[db.clips[m.clipIndex].startFrameIndex + m.localFrame];
 						const bool isHiStart = (db.clips[m.clipIndex].isStart && out.speed > 1.0f && nMf.rootSpeedXY < 0.6f);
 						if (isHiStart) ++startAtHighSpd;
-						if (a_verbose) {
+						if (verbose) {
 							std::printf("  [SW f=%4zu t=%5.2f] %s(f%d) -> %s(f%u) spd=%.2f smSpd=%.2f mSpd=%.2f turnDir=%d capDir=%d rev=%d force=%d%s%s\n",
 								i, now - rows[0].t, db.clips[curC].name.c_str(), cf,
 								db.clips[m.clipIndex].name.c_str(), m.localFrame,
@@ -4287,7 +4287,7 @@ namespace
 				     << toeR.x << ',' << toeR.y << ',' << toeR.z << ','
 				     << dt << ',' << body << ',' << postL.hipsPos.x << ',' << postL.hipsPos.y << ',' << postL.hipsPos.z << ',' << kneeWidth << '\n';
 			}
-			if (a_walk) {
+			if (walk) {
 				const Vec3 hips = TransformPoint(aw, postL.hipsPos);
 				if (restarting && (!walking || restart.duration >= 1.0f)) {
 					restart.Print();
@@ -4342,7 +4342,7 @@ namespace
 					else if (strength < 0.5f) ++slipWhileUnlockedLowStrength;
 					else if (lw <= 0.05f) ++slipWhileUnlockedAwaiting;
 					else ++slipWhileUnlockedOther;
-					if (a_verbose && (slipPrinted < 15 || actClip.isStop) && !actClip.isTurn) {
+					if (verbose && (slipPrinted < 15 || actClip.isStop) && !actClip.isTurn) {
 						++slipPrinted;
 						std::printf("  [SLIP %s f=%4zu] clip=%s(f%d) sl=%.2f spd=%.2f eff=%.2f lkd=%d lw=%.2f str=%.2f z=%.3f c=%.2f bs=%zu\n",
 							isL ? "L" : "R", i, actClip.name.c_str(), cf, sl, out.speed, effSpd,
@@ -4356,7 +4356,7 @@ namespace
 				if (planted) {
 					if (!prevP) { sIdx = i; anc = wPos; mxD = 0.0f; }
 					else { mxD = std::max(mxD, LengthXY(wPos - anc)); }
-				} else if (a_verbose && prevP && mxD > 0.40f) {
+				} else if (verbose && prevP && mxD > 0.40f) {
 					std::printf("  [DRIFT %s f=%4zu..%4zu] drift=%.1fcm clip=%s spd=%.2f effSpd=%.2f\n",
 						tag, sIdx, i - 1, mxD * 100.0f, actClip.name.c_str(), out.speed, effSpd);
 				}
@@ -4369,14 +4369,14 @@ namespace
 			const float clipCw = -effYawCcw;
 			if (i > 0 && std::abs(capCw) > 1.5f && std::abs(clipCw) > 1.0f && (capCw * clipCw < 0.0f)) {
 				++wrongDirFrames;
-				if (a_verbose) {
+				if (verbose) {
 					std::printf("  [WRONG-DIR f=%4zu] clip=%s(f%d) capCw=%.2f clipCw=%.2f spd=%.2f capDir=%d\n",
 						i, actClip.name.c_str(), cf, capCw, clipCw, out.speed, static_cast<int>(q.capsuleTurnDir));
 				}
 			}
 			if (effSpd > 1.2f && out.speed < 0.7f) {
 				++runInPlace;
-				if (a_verbose && runInPlace <= 20) {
+				if (verbose && runInPlace <= 20) {
 					std::printf("  [RUN-IN-PLACE f=%4zu] clip=%s(f%d) spd=%.2f cSpd=%.2f effSpd=%.2f rate=%.2f vDot=%.2f\n",
 						i, actClip.name.c_str(), cf, out.speed, cSpd, effSpd, playR, vDot);
 				}
@@ -4393,7 +4393,7 @@ namespace
 		if (plantTrace.samples > 0 || plantTrace.lifted) plantTrace.Print();
 		if (walkTrace.samples) walkTrace.Print();
 		if (restarting) restart.Print();
-		std::printf("REPLAY %s (%zu frames):\n", a_csvPath.filename().string().c_str(), rows.size());
+		std::printf("REPLAY %s (%zu frames):\n", csvPath.filename().string().c_str(), rows.size());
 		std::printf("  switches=%d selfRewinds=%d wrongDirFrames=%d startAtHighSpd=%d runInPlace=%d shortArcs=%d contactSlip>1.5=%d\n",
 			switches, selfRewinds, wrongDirFrames, startAtHighSpd, runInPlace, shortArcs, highSlipContactFrames);
 		std::printf("  slipByClip: Loop=%d Turn=%d Start=%d Stop=%d | byIK: locked=%d lowStr=%d unlkLowW=%d other=%d\n",
@@ -4882,7 +4882,7 @@ namespace
 		}
 
 		// 4. Wall-clock arrival jitter (alternating 8.3 ms / 19.4 ms) with smooth simDt (13.89 ms @ 72 Hz):
-		//    Passing a_simDtSec into UpdateHistory / UpdateHistoryStrafe eliminates alternating ~2.5 cm
+		//    Passing simDtSec into UpdateHistory / UpdateHistoryStrafe eliminates alternating ~2.5 cm
 		//    sawtooth oscillations in predictedStopDistM and predictedStopTimeSec!
 		{
 			TrajectoryPredictor tpFree, tpStrafe, tpRef;
@@ -6096,21 +6096,21 @@ namespace
 		}
 		Check(refaceWalkIdx >= 0, "Found M_Relaxed_Walk_Reface_Start_180_L_Rfoot in holstered.mmdb");
 		if (refaceWalkIdx >= 0) {
-			auto makeWalkQuery = [&](float a_actualSpd, float a_smoothSpd, float a_omegaCw, int a_sustainedDir) {
+			auto makeWalkQuery = [&](float actualSpd, float smoothSpd, float omegaCw, int sustainedDir) {
 				QueryFeatures q{};
 				q.walkMode = true;
-				q.actualSpeedXY = a_actualSpd;
-				q.smoothedSpeedXY = a_smoothSpd;
+				q.actualSpeedXY = actualSpd;
+				q.smoothedSpeedXY = smoothSpd;
 				q.desiredSpeedXY = 1.70f;
-				q.headingYawRateCw = a_omegaCw;
-				q.sustainedCurveDir = static_cast<std::int8_t>(a_sustainedDir);
+				q.headingYawRateCw = omegaCw;
+				q.sustainedCurveDir = static_cast<std::int8_t>(sustainedDir);
 				for (int k = 0; k < 5; ++k) {
 					const float t = kTrajOffsetsSec[k];
-					const float ang = a_omegaCw * t;
+					const float ang = omegaCw * t;
 					q.trajDirXY[k][0] = std::sin(ang);
 					q.trajDirXY[k][1] = std::cos(ang);
-					q.trajPosXY[k][0] = a_smoothSpd * t * std::sin(ang * 0.5f);
-					q.trajPosXY[k][1] = a_smoothSpd * t * std::cos(ang * 0.5f);
+					q.trajPosXY[k][0] = smoothSpd * t * std::sin(ang * 0.5f);
+					q.trajPosXY[k][1] = smoothSpd * t * std::cos(ang * 0.5f);
 				}
 				return q;
 			};
@@ -6226,9 +6226,9 @@ namespace
 
 		// 1. Holstered Search parity across steady, forced, turn, cut, stop, crouch, slope.
 		int hMismatches = 0;
-		auto checkHolstered = [&](const QueryFeatures& a_q, std::int32_t a_curC, std::int32_t a_curF, bool a_force) {
-			const auto rSimd = MotionMatcher::Search(hDbSimd, a_q, a_curC, a_curF, a_force, w);
-			const auto rScal = MotionMatcher::Search(hDbScalar, a_q, a_curC, a_curF, a_force, w);
+		auto checkHolstered = [&](const QueryFeatures& q, std::int32_t curC, std::int32_t curF, bool force) {
+			const auto rSimd = MotionMatcher::Search(hDbSimd, q, curC, curF, force, w);
+			const auto rScal = MotionMatcher::Search(hDbScalar, q, curC, curF, force, w);
 			if (rSimd.clipIndex != rScal.clipIndex ||
 			    rSimd.localFrame != rScal.localFrame ||
 			    rSimd.globalFrame != rScal.globalFrame ||
@@ -6271,9 +6271,9 @@ namespace
 
 		// 2. Combat SearchStrafe parity across all strafe buckets & entry modes.
 		int cMismatches = 0;
-		auto checkCombat = [&](const QueryFeatures& a_q, std::int32_t a_curC, std::int32_t a_curF, bool a_force) {
-			const auto rSimd = MotionMatcher::SearchStrafe(cDbSimd, a_q, a_curC, a_curF, a_force, w);
-			const auto rScal = MotionMatcher::SearchStrafe(cDbScalar, a_q, a_curC, a_curF, a_force, w);
+		auto checkCombat = [&](const QueryFeatures& q, std::int32_t curC, std::int32_t curF, bool force) {
+			const auto rSimd = MotionMatcher::SearchStrafe(cDbSimd, q, curC, curF, force, w);
+			const auto rScal = MotionMatcher::SearchStrafe(cDbScalar, q, curC, curF, force, w);
 			if (rSimd.clipIndex != rScal.clipIndex ||
 			    rSimd.localFrame != rScal.localFrame ||
 			    rSimd.globalFrame != rScal.globalFrame ||

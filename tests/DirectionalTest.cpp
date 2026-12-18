@@ -17,10 +17,10 @@ namespace
 
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
@@ -1256,7 +1256,7 @@ namespace
 			t += dt;
 			capY += 4.25f * dt;
 			tp.UpdateHistory(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, false, 0.0f,
-				/*a_hasAuthVel=*/true, 0.0f, 4.25f);
+				/*hasAuthVel=*/true, 0.0f, 4.25f);
 		}
 		Check(Near(tp.SmoothedVelY(), 4.25f, 1e-3f),
 			"TrajectoryPredictor uses authoritative SmoothMover velocity at 0ms phase lag when unobstructed");
@@ -1265,7 +1265,7 @@ namespace
 		for (int i = 0; i < 6; ++i) {
 			t += dt;
 			tp.UpdateHistory(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, false, 0.0f,
-				/*a_hasAuthVel=*/true, 0.0f, 4.25f);
+				/*hasAuthVel=*/true, 0.0f, 4.25f);
 		}
 		Check(tp.SmoothedVelY() < 2.5f,
 			"TrajectoryPredictor wall-honesty guard blends down when physical capsule is pinned against a wall");
@@ -1697,14 +1697,14 @@ namespace
 		chain.lClavicle = 2; chain.lBiceps = 3; chain.lForearm = 4; chain.lWrist = 5;
 		chain.rClavicle = 6; chain.rBiceps = 7; chain.rForearm = 8; chain.rWrist = 9;
 
-		auto makePose = [](float a_baseAbductDeg, float a_elbowFlexDeg = 20.0f) {
+		auto makePose = [](float baseAbductDeg, float elbowFlexDeg = 20.0f) {
 			std::vector<InertialPoseJoint> pose(10);
-			const float rad = a_baseAbductDeg * (OSF::Locomotion::Math::kPi / 180.0f);
-			const float flex = a_elbowFlexDeg * (OSF::Locomotion::Math::kPi / 180.0f);
-			// Forearm local vector points downward and outward at a_baseAbductDeg from -Z.
+			const float rad = baseAbductDeg * (OSF::Locomotion::Math::kPi / 180.0f);
+			const float flex = elbowFlexDeg * (OSF::Locomotion::Math::kPi / 180.0f);
+			// Forearm local vector points downward and outward at baseAbductDeg from -Z.
 			pose[4].pos[0] = -std::sin(rad) * 0.30f; pose[4].pos[1] = 0.0f; pose[4].pos[2] = -std::cos(rad) * 0.30f;
 			pose[8].pos[0] = +std::sin(rad) * 0.30f; pose[8].pos[1] = 0.0f; pose[8].pos[2] = -std::cos(rad) * 0.30f;
-			// Wrist vector bends forward (+Y) by a_elbowFlexDeg from the upper-arm direction.
+			// Wrist vector bends forward (+Y) by elbowFlexDeg from the upper-arm direction.
 			pose[5].pos[0] = -std::sin(rad) * std::cos(flex) * 0.25f;
 			pose[5].pos[1] = std::sin(flex) * 0.25f;
 			pose[5].pos[2] = -std::cos(rad) * std::cos(flex) * 0.25f;
@@ -1714,11 +1714,11 @@ namespace
 			return pose;
 		};
 
-		auto measureRightAbductDeg = [](const std::vector<InertialPoseJoint>& a_p) {
+		auto measureRightAbductDeg = [](const std::vector<InertialPoseJoint>& p) {
 			float clavW[4], biW[4], u[3];
-			detail::QuatMul(a_p[1].rot, a_p[6].rot, clavW);
-			detail::QuatMul(clavW, a_p[7].rot, biW);
-			warp_detail::QuatRotVec(biW, a_p[8].pos, u);
+			detail::QuatMul(p[1].rot, p[6].rot, clavW);
+			detail::QuatMul(clavW, p[7].rot, biW);
+			warp_detail::QuatRotVec(biW, p[8].pos, u);
 			return std::atan2(u[0], -u[2]) * (180.0f / OSF::Locomotion::Math::kPi);
 		};
 
@@ -2203,7 +2203,7 @@ namespace
 			float heading = 0.1425f;
 			const float initAngVel = ComputeCombatStationaryAimAngVel(
 				camYaw, heading, 0.0f, dt,
-				/*a_isAimingOrDrawing=*/true, /*a_isFreeOrbiting=*/false, 0.0f, 0.0f);
+				/*isAimingOrDrawing=*/true, /*isFreeOrbiting=*/false, 0.0f, 0.0f);
 			Check(initAngVel < -7.5f && initAngVel >= -8.01f,
 				"Stationary off-axis ADS emits strong shortest-arc CCW catch-up angVelZ (-8 rad/s)");
 
@@ -2390,16 +2390,16 @@ namespace
 				"Re-enters Lowered-Weapon Free-360 smoothly once raise latch expires and lowered posture holds");
 
 			// Test every instant snap-out trigger from active Lowered-360:
-			auto verifyInstantSnap = [&](const char* a_label, auto&& a_mutate) {
+			auto verifyInstantSnap = [&](const char* label, auto&& mutate) {
 				// Re-enter active state cleanly.
 				ctrl.Reset();
 				(void)ctrl.Update(makeBase(10.00));
 				const auto entered = ctrl.Update(makeBase(10.10));
-				Check(entered.active, a_label);
+				Check(entered.active, label);
 				auto trig = makeBase(10.20);
-				a_mutate(trig);
+				mutate(trig);
 				const auto snapped = ctrl.Update(trig);
-				Check(!snapped.active && snapped.justSnappedToCombat && snapped.combatSnapAlignActive, a_label);
+				Check(!snapped.active && snapped.justSnappedToCombat && snapped.combatSnapAlignActive, label);
 			};
 			verifyInstantSnap("RMB/LT Aim snaps out of Lowered-360 on frame 0", [](auto& i) { i.aimHeld = true; });
 			verifyInstantSnap("Native ADS (middleHigh+0x518 / tp+0x290) snaps out on frame 0", [](auto& i) { i.isAimingNative = true; });
@@ -2452,10 +2452,10 @@ namespace
 			float prevAbsErr = std::abs(WrapPi(camYaw - heading));
 			for (int i = 0; i < 24; ++i) {  // 400ms
 				const float w = ComputeCombatStationaryAimAngVel(
-					camYaw, heading, /*a_vanillaAngVelZ=*/0.0f, dt,
-					/*a_isAimingOrDrawing=*/true, /*a_isFreeOrbiting=*/false,
-					/*a_inputMag=*/1.0f, /*a_speedMps=*/4.25f,
-					/*a_allowMovingSnap=*/true, /*a_maxCatchUpRateRadS=*/12.0f);
+					camYaw, heading, /*vanillaAngVelZ=*/0.0f, dt,
+					/*isAimingOrDrawing=*/true, /*isFreeOrbiting=*/false,
+					/*inputMag=*/1.0f, /*speedMps=*/4.25f,
+					/*allowMovingSnap=*/true, /*maxCatchUpRateRadS=*/12.0f);
 				Check(std::abs(w) <= 12.001f, "Moving combat snap catch-up respects 12 rad/s cap");
 				heading = Wrap2Pi(heading + w * dt);
 				const float absErr = std::abs(WrapPi(camYaw - heading));

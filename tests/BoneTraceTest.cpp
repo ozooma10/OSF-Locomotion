@@ -10,11 +10,11 @@ namespace
 {
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
+		if (!cond) {
 			++g_failures;
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 		}
 	}
 

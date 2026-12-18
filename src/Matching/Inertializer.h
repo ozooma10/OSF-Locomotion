@@ -40,50 +40,50 @@ namespace OSF::Locomotion::Matching
 			std::array<int, 7> interruptionJoints{ -1, -1, -1, -1, -1, -1, -1 };
 		};
 
-		void Resize(std::size_t a_jointCount)
+		void Resize(std::size_t jointCount)
 		{
-			_srcPose.assign(a_jointCount, {});
-			_srcVelPos.assign(a_jointCount, {});
-			_srcVelRot.assign(a_jointCount, {});
-			_poseRing[0].assign(a_jointCount, {});
-			_poseRing[1].assign(a_jointCount, {});
-			_curSlot = 0u;
-			_blendElapsed = 0.0f;
-			_blendDuration = 0.20f;
-			_lastRecordDt = 0.0f;
-			_lastDrivenCount = 0u;
-			_hasPrev = false;
-			_hasPrevPrev = false;
-			_ringSynced = false;
-			_active = false;
+			m_srcPose.assign(jointCount, {});
+			m_srcVelPos.assign(jointCount, {});
+			m_srcVelRot.assign(jointCount, {});
+			m_poseRing[0].assign(jointCount, {});
+			m_poseRing[1].assign(jointCount, {});
+			m_curSlot = 0u;
+			m_blendElapsed = 0.0f;
+			m_blendDuration = 0.20f;
+			m_lastRecordDt = 0.0f;
+			m_lastDrivenCount = 0u;
+			m_hasPrev = false;
+			m_hasPrevPrev = false;
+			m_ringSynced = false;
+			m_active = false;
 		}
 
 		void Reset() noexcept
 		{
-			_curSlot = 0u;
-			_blendElapsed = 0.0f;
-			_lastRecordDt = 0.0f;
-			_lastDrivenCount = 0u;
-			_hasPrev = false;
-			_hasPrevPrev = false;
-			_ringSynced = false;
-			_active = false;
+			m_curSlot = 0u;
+			m_blendElapsed = 0.0f;
+			m_lastRecordDt = 0.0f;
+			m_lastDrivenCount = 0u;
+			m_hasPrev = false;
+			m_hasPrevPrev = false;
+			m_ringSynced = false;
+			m_active = false;
 		}
 
 		// Seed outgoing pose directly from a captured live engine pose (for smooth vanilla -> MM entry).
-		void SeedDisplayed(const std::vector<InertialPoseJoint>& a_livePose) noexcept
+		void SeedDisplayed(const std::vector<InertialPoseJoint>& livePose) noexcept
 		{
-			const std::size_t n = a_livePose.size();
-			if (n != _poseRing[0].size()) return;
+			const std::size_t n = livePose.size();
+			if (n != m_poseRing[0].size()) return;
 			if (n > 0u) {
-				std::memcpy(_poseRing[0].data(), a_livePose.data(), n * sizeof(InertialPoseJoint));
+				std::memcpy(m_poseRing[0].data(), livePose.data(), n * sizeof(InertialPoseJoint));
 			}
-			_curSlot = 0u;
-			_lastRecordDt = 0.0f;
-			_lastDrivenCount = 0u;
-			_hasPrev = true;
-			_hasPrevPrev = false;
-			_ringSynced = false;
+			m_curSlot = 0u;
+			m_lastRecordDt = 0.0f;
+			m_lastDrivenCount = 0u;
+			m_hasPrev = true;
+			m_hasPrevPrev = false;
+			m_ringSynced = false;
 		}
 
 		// Records the FINAL post-warped rendered pose (after OffsetRootBone, OrientationWarper,
@@ -91,74 +91,74 @@ namespace OSF::Locomotion::Matching
 		// TriggerTransition computes exact outgoing linear & angular velocities lazily on demand
 		// (eliminating 71+ per-frame quaternion log-maps on non-transition frames).
 		void RecordFinalDisplayedPose(
-			const std::vector<InertialPoseJoint>& a_finalPose,
-			float                                 a_dt,
-			const std::uint16_t*                  a_drivenIndices = nullptr,
-			std::size_t                           a_drivenCount = 0) noexcept
+			const std::vector<InertialPoseJoint>& finalPose,
+			float                                 deltaTime,
+			const std::uint16_t*                  drivenIndices = nullptr,
+			std::size_t                           drivenCount = 0) noexcept
 		{
-			const std::size_t n = a_finalPose.size();
-			if (n != _poseRing[0].size() || n == 0u) return;
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			if (_hasPrev && dt > 1e-4f) {
-				const std::uint8_t nextSlot = _curSlot ^ 1u;
-				InertialPoseJoint* const dst = _poseRing[nextSlot].data();
-				const InertialPoseJoint* const src = a_finalPose.data();
-				if (a_drivenIndices && a_drivenCount > 0u) {
-					if (!_ringSynced || _lastDrivenCount != a_drivenCount) {
-						std::memcpy(dst, _poseRing[_curSlot].data(), n * sizeof(InertialPoseJoint));
-						_ringSynced = true;
-						_lastDrivenCount = a_drivenCount;
+			const std::size_t n = finalPose.size();
+			if (n != m_poseRing[0].size() || n == 0u) return;
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			if (m_hasPrev && dt > 1e-4f) {
+				const std::uint8_t nextSlot = m_curSlot ^ 1u;
+				InertialPoseJoint* const dst = m_poseRing[nextSlot].data();
+				const InertialPoseJoint* const src = finalPose.data();
+				if (drivenIndices && drivenCount > 0u) {
+					if (!m_ringSynced || m_lastDrivenCount != drivenCount) {
+						std::memcpy(dst, m_poseRing[m_curSlot].data(), n * sizeof(InertialPoseJoint));
+						m_ringSynced = true;
+						m_lastDrivenCount = drivenCount;
 					}
-					for (std::size_t idx = 0; idx < a_drivenCount; ++idx) {
-						const std::size_t j = a_drivenIndices[idx];
+					for (std::size_t idx = 0; idx < drivenCount; ++idx) {
+						const std::size_t j = drivenIndices[idx];
 						if (j < n) {
 							dst[j] = src[j];
 						}
 					}
 				} else {
 					std::memcpy(dst, src, n * sizeof(InertialPoseJoint));
-					_ringSynced = false;
-					_lastDrivenCount = 0u;
+					m_ringSynced = false;
+					m_lastDrivenCount = 0u;
 				}
-				_curSlot = nextSlot;
-				_lastRecordDt = dt;
-				_hasPrevPrev = true;
+				m_curSlot = nextSlot;
+				m_lastRecordDt = dt;
+				m_hasPrevPrev = true;
 			} else {
-				std::memcpy(_poseRing[0].data(), a_finalPose.data(), n * sizeof(InertialPoseJoint));
-				_curSlot = 0u;
-				_lastRecordDt = 0.0f;
-				_lastDrivenCount = 0u;
-				_hasPrev = true;
-				_hasPrevPrev = false;
-				_ringSynced = false;
+				std::memcpy(m_poseRing[0].data(), finalPose.data(), n * sizeof(InertialPoseJoint));
+				m_curSlot = 0u;
+				m_lastRecordDt = 0.0f;
+				m_lastDrivenCount = 0u;
+				m_hasPrev = true;
+				m_hasPrevPrev = false;
+				m_ringSynced = false;
 			}
 		}
 
 		// Starts a UE 5.8 Dead Blending transition from the current displayed pose & velocity
-		// toward incoming clip frames over `a_blendDurationSec`.
+		// toward incoming clip frames over `blendDurationSec`.
 		// Preserves exact outgoing pose AND momentum at dt=0 with smooth C2 quintic convergence.
 		void TriggerTransition(
-			const std::vector<InertialPoseJoint>& /*a_newTargetPose*/,
-			float                                 a_blendDurationSec,
-			const DeadBlendConfig&                a_cfg = {}) noexcept
+			const std::vector<InertialPoseJoint>& /*newTargetPose*/,
+			float                                 blendDurationSec,
+			const DeadBlendConfig&                cfg = {}) noexcept
 		{
-			const std::size_t n = _srcPose.size();
-			if (!_hasPrev || _poseRing[0].size() != n || n == 0u) {
+			const std::size_t n = m_srcPose.size();
+			if (!m_hasPrev || m_poseRing[0].size() != n || n == 0u) {
 				return;
 			}
-			_blendDuration = std::clamp(a_blendDurationSec, 0.05f, 0.45f);
-			_blendElapsed = 0.0f;
-			_extrapHalfLife = std::max(0.015f, a_cfg.extrapHalfLifeSec);
-			_interruptionJoints = a_cfg.interruptionJoints;
+			m_blendDuration = std::clamp(blendDurationSec, 0.05f, 0.45f);
+			m_blendElapsed = 0.0f;
+			m_extrapHalfLife = std::max(0.015f, cfg.extrapHalfLifeSec);
+			m_interruptionJoints = cfg.interruptionJoints;
 
-			const InertialPoseJoint* const cur = _poseRing[_curSlot].data();
-			std::memcpy(_srcPose.data(), cur, n * sizeof(InertialPoseJoint));
+			const InertialPoseJoint* const cur = m_poseRing[m_curSlot].data();
+			std::memcpy(m_srcPose.data(), cur, n * sizeof(InertialPoseJoint));
 
-			if (_hasPrevPrev && _lastRecordDt > 1e-4f) {
-				const InertialPoseJoint* const prev = _poseRing[_curSlot ^ 1u].data();
-				const float invDt = 1.0f / _lastRecordDt;
-				const float maxTransSq = a_cfg.maxTransVelMps * a_cfg.maxTransVelMps;
-				const float maxRotSq = a_cfg.maxRotVelRadPerSec * a_cfg.maxRotVelRadPerSec;
+			if (m_hasPrevPrev && m_lastRecordDt > 1e-4f) {
+				const InertialPoseJoint* const prev = m_poseRing[m_curSlot ^ 1u].data();
+				const float invDt = 1.0f / m_lastRecordDt;
+				const float maxTransSq = cfg.maxTransVelMps * cfg.maxTransVelMps;
+				const float maxRotSq = cfg.maxRotVelRadPerSec * cfg.maxRotVelRadPerSec;
 
 				for (std::size_t i = 0; i < n; ++i) {
 					const auto& c = cur[i];
@@ -171,16 +171,16 @@ namespace OSF::Locomotion::Matching
 					};
 					const float vpSq = vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2];
 					if (vpSq > maxTransSq && vpSq > 1e-10f) {
-						const float vpScale = a_cfg.maxTransVelMps / std::sqrt(vpSq);
+						const float vpScale = cfg.maxTransVelMps / std::sqrt(vpSq);
 						vp[0] *= vpScale; vp[1] *= vpScale; vp[2] *= vpScale;
 					}
-					_srcVelPos[i].v[0] = vp[0];
-					_srcVelPos[i].v[1] = vp[1];
-					_srcVelPos[i].v[2] = vp[2];
+					m_srcVelPos[i].v[0] = vp[0];
+					m_srcVelPos[i].v[1] = vp[1];
+					m_srcVelPos[i].v[2] = vp[2];
 
 					const float dot = c.rot[0] * p.rot[0] + c.rot[1] * p.rot[1] + c.rot[2] * p.rot[2] + c.rot[3] * p.rot[3];
 					if (std::abs(dot) >= 0.9999995f) {
-						_srcVelRot[i] = {};
+						m_srcVelRot[i] = {};
 					} else {
 						const float invPrev[4]{ -p.rot[0], -p.rot[1], -p.rot[2], p.rot[3] };
 						float dq[4];
@@ -194,73 +194,73 @@ namespace OSF::Locomotion::Matching
 						};
 						const float vrSq = vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2];
 						if (vrSq > maxRotSq && vrSq > 1e-10f) {
-							const float vrScale = a_cfg.maxRotVelRadPerSec / std::sqrt(vrSq);
+							const float vrScale = cfg.maxRotVelRadPerSec / std::sqrt(vrSq);
 							vr[0] *= vrScale; vr[1] *= vrScale; vr[2] *= vrScale;
 						}
-						_srcVelRot[i].v[0] = vr[0];
-						_srcVelRot[i].v[1] = vr[1];
-						_srcVelRot[i].v[2] = vr[2];
+						m_srcVelRot[i].v[0] = vr[0];
+						m_srcVelRot[i].v[1] = vr[1];
+						m_srcVelRot[i].v[2] = vr[2];
 					}
 				}
 			} else {
-				std::memset(_srcVelPos.data(), 0, n * sizeof(Vec3Arr));
-				std::memset(_srcVelRot.data(), 0, n * sizeof(Vec3Arr));
+				std::memset(m_srcVelPos.data(), 0, n * sizeof(Vec3Arr));
+				std::memset(m_srcVelRot.data(), 0, n * sizeof(Vec3Arr));
 			}
-			_active = true;
+			m_active = true;
 		}
 
-		// Advances Dead Blending extrapolation + C2 quintic crossfade by a_dt and outputs displayed pose.
-		// Pass a_recordHistory = false when the caller will invoke RecordFinalDisplayedPose() later
+		// Advances Dead Blending extrapolation + C2 quintic crossfade by deltaTime and outputs displayed pose.
+		// Pass recordHistory = false when the caller will invoke RecordFinalDisplayedPose() later
 		// on the same frame after applying pose warping/IK.
 		void Update(
-			const std::vector<InertialPoseJoint>& a_targetPose,
-			float                                 a_dt,
-			std::vector<InertialPoseJoint>&       a_outDisplayed,
-			bool                                  a_recordHistory = true) noexcept
+			const std::vector<InertialPoseJoint>& targetPose,
+			float                                 deltaTime,
+			std::vector<InertialPoseJoint>&       outDisplayed,
+			bool                                  recordHistory = true) noexcept
 		{
-			const std::size_t n = a_targetPose.size();
-			if (n != _srcPose.size()) {
-				a_outDisplayed = a_targetPose;
+			const std::size_t n = targetPose.size();
+			if (n != m_srcPose.size()) {
+				outDisplayed = targetPose;
 				return;
 			}
-			a_outDisplayed.resize(n);
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
+			outDisplayed.resize(n);
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 
 			float alpha = 1.0f;
 			float extrapInt = 0.0f;
 			float velDecay = 1.0f;
-			if (_active) {
+			if (m_active) {
 				// The new clip has not been sampled at TriggerTransition time. Measure
 				// the first real incoming pose once, before advancing the blend clock.
-				if (_interruptionJoints[0] >= 0) {
-					AdaptInterruptionDuration(a_targetPose);
-					_interruptionJoints[0] = -1;
+				if (m_interruptionJoints[0] >= 0) {
+					AdaptInterruptionDuration(targetPose);
+					m_interruptionJoints[0] = -1;
 				}
-				_blendElapsed += dt;
-				const float u = std::clamp(_blendElapsed / std::max(0.01f, _blendDuration), 0.0f, 1.0f);
+				m_blendElapsed += dt;
+				const float u = std::clamp(m_blendElapsed / std::max(0.01f, m_blendDuration), 0.0f, 1.0f);
 				// C2 quintic smoothstep: zero velocity & zero acceleration at both u=0 and u=1.
 				alpha = Math::QuinticSmoothstep(u);
 
 				// Analytical integral of v0 * exp(-k * t) over [0, dt] = v0 * (1 - exp(-k*dt)) / k.
-				const float kRate = detail::kLn2 / std::max(0.015f, _extrapHalfLife);
+				const float kRate = detail::kLn2 / std::max(0.015f, m_extrapHalfLife);
 				velDecay = std::exp(-kRate * dt);
 				extrapInt = (dt > 1e-6f) ? ((1.0f - velDecay) / kRate) : 0.0f;
 			}
 
-			const bool blending = _active && alpha < 0.9999f;
+			const bool blending = m_active && alpha < 0.9999f;
 			if (!blending) {
 				if (n > 0u) {
-					std::memcpy(a_outDisplayed.data(), a_targetPose.data(), n * sizeof(InertialPoseJoint));
+					std::memcpy(outDisplayed.data(), targetPose.data(), n * sizeof(InertialPoseJoint));
 				}
 			} else {
-				const InertialPoseJoint* const tgtArr = a_targetPose.data();
-				InertialPoseJoint* const outArr = a_outDisplayed.data();
+				const InertialPoseJoint* const tgtArr = targetPose.data();
+				InertialPoseJoint* const outArr = outDisplayed.data();
 				for (std::size_t i = 0; i < n; ++i) {
 					const auto& tgt = tgtArr[i];
 					auto&       out = outArr[i];
-					auto&       src = _srcPose[i];
-					auto&       vp = _srcVelPos[i].v;
-					auto&       vr = _srcVelRot[i].v;
+					auto&       src = m_srcPose[i];
+					auto&       vp = m_srcVelPos[i].v;
+					auto&       vr = m_srcVelRot[i].v;
 
 					// Extrapolate outgoing pose smoothly along decaying momentum.
 					if (extrapInt > 0.0f) {
@@ -306,55 +306,55 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 
-			if (a_recordHistory && n > 0u) {
-				if (_hasPrev && dt > 1e-4f) {
-					const std::uint8_t nextSlot = _curSlot ^ 1u;
-					std::memcpy(_poseRing[nextSlot].data(), a_outDisplayed.data(), n * sizeof(InertialPoseJoint));
-					_curSlot = nextSlot;
-					_lastRecordDt = dt;
-					_hasPrevPrev = true;
-					_ringSynced = false;
-					_lastDrivenCount = 0u;
-				} else if (!_hasPrev) {
-					std::memcpy(_poseRing[0].data(), a_outDisplayed.data(), n * sizeof(InertialPoseJoint));
-					_curSlot = 0u;
-					_lastRecordDt = 0.0f;
-					_lastDrivenCount = 0u;
-					_hasPrev = true;
-					_hasPrevPrev = false;
-					_ringSynced = false;
+			if (recordHistory && n > 0u) {
+				if (m_hasPrev && dt > 1e-4f) {
+					const std::uint8_t nextSlot = m_curSlot ^ 1u;
+					std::memcpy(m_poseRing[nextSlot].data(), outDisplayed.data(), n * sizeof(InertialPoseJoint));
+					m_curSlot = nextSlot;
+					m_lastRecordDt = dt;
+					m_hasPrevPrev = true;
+					m_ringSynced = false;
+					m_lastDrivenCount = 0u;
+				} else if (!m_hasPrev) {
+					std::memcpy(m_poseRing[0].data(), outDisplayed.data(), n * sizeof(InertialPoseJoint));
+					m_curSlot = 0u;
+					m_lastRecordDt = 0.0f;
+					m_lastDrivenCount = 0u;
+					m_hasPrev = true;
+					m_hasPrevPrev = false;
+					m_ringSynced = false;
 				} else {
-					std::memcpy(_poseRing[_curSlot].data(), a_outDisplayed.data(), n * sizeof(InertialPoseJoint));
+					std::memcpy(m_poseRing[m_curSlot].data(), outDisplayed.data(), n * sizeof(InertialPoseJoint));
 				}
 			}
 
-			if (_active && _blendElapsed >= _blendDuration) {
-				_active = false;
+			if (m_active && m_blendElapsed >= m_blendDuration) {
+				m_active = false;
 			}
 		}
 
-		[[nodiscard]] bool IsActive() const noexcept { return _active; }
-		[[nodiscard]] bool HasHistory() const noexcept { return _hasPrev; }
+		[[nodiscard]] bool IsActive() const noexcept { return m_active; }
+		[[nodiscard]] bool HasHistory() const noexcept { return m_hasPrev; }
 
 	private:
-		void AdaptInterruptionDuration(const std::vector<InertialPoseJoint>& a_target) noexcept
+		void AdaptInterruptionDuration(const std::vector<InertialPoseJoint>& target) noexcept
 		{
 			// Estimate the remaining angular correction near the steepest part of the
 			// quintic blend. Use the same decaying momentum as Update so a leg already
 			// swinging toward its target needs less time than one moving away.
-			const float rate = detail::kLn2 / _extrapHalfLife;
-			const float coast = (1.0f - std::exp(-rate * (0.5f * _blendDuration))) / rate;
+			const float rate = detail::kLn2 / m_extrapHalfLife;
+			const float coast = (1.0f - std::exp(-rate * (0.5f * m_blendDuration))) / rate;
 			float maxErrorSq = 0.0f;
-			for (int joint : _interruptionJoints) {
-				if (joint < 0 || static_cast<std::size_t>(joint) >= a_target.size()) continue;
-				const auto& rot = _srcPose[joint].rot;
+			for (int joint : m_interruptionJoints) {
+				if (joint < 0 || static_cast<std::size_t>(joint) >= target.size()) continue;
+				const auto& rot = m_srcPose[joint].rot;
 				const float inv[4]{ -rot[0], -rot[1], -rot[2], rot[3] };
 				float dq[4], delta[3];
-				detail::QuatMul(a_target[joint].rot, inv, dq);
+				detail::QuatMul(target[joint].rot, inv, dq);
 				detail::QuatToScaledAngleAxis(dq, delta);
 				float errorSq = 0.0f;
 				for (int k = 0; k < 3; ++k) {
-					const float error = delta[k] - _srcVelRot[joint].v[k] * coast;
+					const float error = delta[k] - m_srcVelRot[joint].v[k] * coast;
 					errorSq += error * error;
 				}
 				maxErrorSq = std::max(maxErrorSq, errorSq);
@@ -362,25 +362,25 @@ namespace OSF::Locomotion::Matching
 			// Leave small (< 12 degree) corrections alone. At ~60 degrees allow
 			// 115 ms, preserving longer durations requested by the feel preset.
 			const float severity = Math::Smoothstep(0.21f, 1.05f, std::sqrt(maxErrorSq));
-			_blendDuration = std::max(_blendDuration, 0.060f + 0.055f * severity);
+			m_blendDuration = std::max(m_blendDuration, 0.060f + 0.055f * severity);
 		}
 
-		std::array<int, 7> _interruptionJoints{};
+		std::array<int, 7> m_interruptionJoints{};
 		struct Vec3Arr { float v[3]{ 0.0f, 0.0f, 0.0f }; };
 
-		std::vector<InertialPoseJoint>                _srcPose;
-		std::vector<Vec3Arr>                          _srcVelPos;
-		std::vector<Vec3Arr>                          _srcVelRot;
-		std::array<std::vector<InertialPoseJoint>, 2> _poseRing;
-		std::uint8_t                                  _curSlot = 0u;
-		float                                         _blendElapsed = 0.0f;
-		float                                         _blendDuration = 0.20f;
-		float                                         _extrapHalfLife = 0.055f;
-		float                                         _lastRecordDt = 0.0f;
-		std::size_t                                   _lastDrivenCount = 0u;
-		bool                                          _hasPrev = false;
-		bool                                          _hasPrevPrev = false;
-		bool                                          _ringSynced = false;
-		bool                                          _active = false;
+		std::vector<InertialPoseJoint>                m_srcPose;
+		std::vector<Vec3Arr>                          m_srcVelPos;
+		std::vector<Vec3Arr>                          m_srcVelRot;
+		std::array<std::vector<InertialPoseJoint>, 2> m_poseRing;
+		std::uint8_t                                  m_curSlot = 0u;
+		float                                         m_blendElapsed = 0.0f;
+		float                                         m_blendDuration = 0.20f;
+		float                                         m_extrapHalfLife = 0.055f;
+		float                                         m_lastRecordDt = 0.0f;
+		std::size_t                                   m_lastDrivenCount = 0u;
+		bool                                          m_hasPrev = false;
+		bool                                          m_hasPrevPrev = false;
+		bool                                          m_ringSynced = false;
+		bool                                          m_active = false;
 	};
 }

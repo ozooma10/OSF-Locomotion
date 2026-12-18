@@ -143,7 +143,7 @@ namespace OSF::Locomotion::Animation
 		// Releases require the complete pack. Development uses loose source assets.
 		bool LoadDefaultDatabase();
 
-		void SetEnabled(bool a_enabled) noexcept;
+		void SetEnabled(bool enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsLoaded() const noexcept;
 
@@ -152,16 +152,16 @@ namespace OSF::Locomotion::Animation
 
 		// Called inside BGSModelNode::Update on the player BEFORE original compose.
 		// Stamps rig->local->data in-place when active or smoothly releasing.
-		DriverStatus PreComposeUpdate(RE::BGSModelNode* a_modelNode, const FrameContext& a_ctx);
+		DriverStatus PreComposeUpdate(RE::BGSModelNode* modelNode, const FrameContext& ctx);
 
 		// Replays can write a fresh local buffer, but must never bind a new rig or advance state.
-		[[nodiscard]] bool RestampCachedPose(RE::BGSModelNode* a_modelNode,
-			const OSFLocomotionBlackboardV1& a_replay) noexcept;
+		[[nodiscard]] bool RestampCachedPose(RE::BGSModelNode* modelNode,
+			const OSFLocomotionBlackboardV1& replay) noexcept;
 
 		// Captures an externally authored full-body pose from rig->local (e.g. from a
 		// PostLocomotion layer holding kOSFLease_YieldFullBodyPose) so releasing the lease
 		// dead-blends smoothly from that exact pose & foot phase back into GASP locomotion.
-		void CaptureExternalHandbackPose(RE::BGSModelNode* a_modelNode, double a_nowSec, float a_dt) noexcept;
+		void CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept;
 
 	private:
 		LocomotionDriver();
@@ -174,6 +174,6 @@ namespace OSF::Locomotion::Animation
 		bool SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface);
 
 		struct Impl;
-		std::unique_ptr<Impl> _impl;
+		std::unique_ptr<Impl> m_impl;
 	};
 }

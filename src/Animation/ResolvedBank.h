@@ -31,10 +31,10 @@ namespace OSF::Locomotion::Animation
 			float sprint = 5.98f;
 		};
 
-		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return _db; }
-		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return _clips; }
-		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return _bindings; }
-		[[nodiscard]] GaitClipSpeeds ClipSpeeds() const noexcept { return _clipSpeeds; }
+		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return m_db; }
+		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return m_clips; }
+		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return m_bindings; }
+		[[nodiscard]] GaitClipSpeeds ClipSpeeds() const noexcept { return m_clipSpeeds; }
 
 		// Both loaders already validate the base animation count. Preserve legacy
 		// or partial banks, leaving unrecognized clips playable but untargetable.
@@ -56,9 +56,9 @@ namespace OSF::Locomotion::Animation
 				}
 				bindings.push_back({ slot, "base", i });
 			}
-			_bindings = std::move(bindings);
-			_db = std::move(db);
-			_clips = std::move(clips);
+			m_bindings = std::move(bindings);
+			m_db = std::move(db);
+			m_clips = std::move(clips);
 			RefreshClipSpeeds();
 		}
 
@@ -66,8 +66,8 @@ namespace OSF::Locomotion::Animation
 		{
 			if (slot.empty()) return {};
 			std::optional<std::size_t> result;
-			for (std::size_t i = 0; i < _bindings.size(); ++i) {
-				if (_bindings[i].slot != slot) continue;
+			for (std::size_t i = 0; i < m_bindings.size(); ++i) {
+				if (m_bindings[i].slot != slot) continue;
 				if (result) return {};  // Ambiguous legacy bank.
 				result = i;
 			}
@@ -92,14 +92,14 @@ namespace OSF::Locomotion::Animation
 			const auto& animations = item.animations;
 			if (!target || item.provider.empty() || item.provider == "base" ||
 			    item.index >= source.clips.size() || source.clips.size() != animations.animations.size() ||
-			    !_clips.Valid() || !animations.Valid() || !SameSkeleton(*_clips.skeleton, *animations.skeleton)) {
+			    !m_clips.Valid() || !animations.Valid() || !SameSkeleton(*m_clips.skeleton, *animations.skeleton)) {
 				error = "unknown slot, invalid provider or incompatible skeleton for " + std::string(item.slot);
 				return false;
 			}
 			const auto& entry = source.clips[item.index];
 			const auto& anim = animations.animations[item.index];
-			if (!anim || anim->num_tracks() != _clips.NumJoints() ||
-			    entry.isLoop != _db.clips[*target].isLoop || !std::isfinite(entry.fps) || entry.fps <= 0 ||
+			if (!anim || anim->num_tracks() != m_clips.NumJoints() ||
+			    entry.isLoop != m_db.clips[*target].isLoop || !std::isfinite(entry.fps) || entry.fps <= 0 ||
 			    entry.frameCount < 2 || entry.frameCount > 65536 || entry.startFrameIndex >= source.frames.size() ||
 			    entry.frameCount > source.frames.size() - entry.startFrameIndex ||
 			    !(std::abs(anim->duration() - entry.DurationSec()) <= 0.0001f) ||
@@ -116,12 +116,12 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool ApplyOverrides(std::span<const Override> winners, ResolvedBank& out, std::string& error,
 			std::size_t frameLimit = 1'000'000) const
 		{
-			if (winners.empty() || winners.size() > _bindings.size()) {
+			if (winners.empty() || winners.size() > m_bindings.size()) {
 				error = "invalid override count";
 				return false;
 			}
-			std::vector<const Override*> selected(_bindings.size());
-			std::size_t totalFrames = _db.frames.size();
+			std::vector<const Override*> selected(m_bindings.size());
+			std::size_t totalFrames = m_db.frames.size();
 			for (const auto& item : winners) {
 				if (!Accepts(item, error)) return false;
 				const auto index = *FindSlot(item.slot);
@@ -131,31 +131,31 @@ namespace OSF::Locomotion::Animation
 				}
 				selected[index] = &item;
 				totalFrames += item.source.clips[item.index].frameCount;
-				totalFrames -= _db.clips[index].frameCount;
+				totalFrames -= m_db.clips[index].frameCount;
 			}
 			if (totalFrames > frameLimit) {
 				error = "resolved animation banks exceed frame budget, using unconditional fallback";
 				return false;
 			}
 			ResolvedBank result;
-			result._clips = _clips;
-			result._bindings = _bindings;
-			auto& next = result._db;
-			next.clips.reserve(_bindings.size());
+			result.m_clips = m_clips;
+			result.m_bindings = m_bindings;
+			auto& next = result.m_db;
+			next.clips.reserve(m_bindings.size());
 			next.frames.reserve(totalFrames);
 			for (std::size_t i = 0; i < selected.size(); ++i) {
 				const auto* item = selected[i];
-				const auto& input = item ? item->source : _db;
+				const auto& input = item ? item->source : m_db;
 				const auto& clip = input.clips[item ? item->index : i];
 				if (item) {
-					auto& binding = result._bindings[i];
+					auto& binding = result.m_bindings[i];
 					binding.provider = item->provider;
 					binding.sourceIndex = item->index;
-					result._clips.animations[i] = item->animations.animations[item->index];
+					result.m_clips.animations[i] = item->animations.animations[item->index];
 				}
 				// Recompute frame-dependent metadata for the destination role.
 				Matching::ClipEntry e;
-				static_cast<Matching::ClipRole&>(e) = _db.clips[i];
+				static_cast<Matching::ClipRole&>(e) = m_db.clips[i];
 				e.name = clip.name;
 				e.glbRelPath = clip.glbRelPath;
 				e.fps = clip.fps;
@@ -177,23 +177,23 @@ namespace OSF::Locomotion::Animation
 	private:
 		void RefreshClipSpeeds() noexcept
 		{
-			_clipSpeeds = {};
+			m_clipSpeeds = {};
 			auto meanSpeed = [&](std::string_view slotA, std::string_view slotB, float fallback) noexcept -> float {
 				auto idx = FindSlot(slotA);
 				if (!idx) idx = FindSlot(slotB);
-				if (!idx || *idx >= _db.clips.size()) return fallback;
-				const auto& c = _db.clips[*idx];
-				if (c.frameCount == 0u || c.startFrameIndex + c.frameCount > _db.frames.size()) return fallback;
+				if (!idx || *idx >= m_db.clips.size()) return fallback;
+				const auto& c = m_db.clips[*idx];
+				if (c.frameCount == 0u || c.startFrameIndex + c.frameCount > m_db.frames.size()) return fallback;
 				double sum = 0.0;
 				for (std::uint32_t f = 0; f < c.frameCount; ++f) {
-					sum += _db.frames[c.startFrameIndex + f].rootSpeedXY;
+					sum += m_db.frames[c.startFrameIndex + f].rootSpeedXY;
 				}
 				const float avg = static_cast<float>(sum / static_cast<double>(c.frameCount));
 				return (std::isfinite(avg) && avg > 0.25f) ? avg : fallback;
 			};
-			_clipSpeeds.walk = meanSpeed("walk.forward", "combat.walk.forward", 1.69f);
-			_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
-			_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
+			m_clipSpeeds.walk = meanSpeed("walk.forward", "combat.walk.forward", 1.69f);
+			m_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
+			m_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
 		}
 		static bool SameSkeleton(const ozz::animation::Skeleton& a, const ozz::animation::Skeleton& b)
 		{
@@ -205,9 +205,9 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-		Matching::MotionDatabase _db;
-		ClipLibrary              _clips;
-		std::vector<ClipBinding> _bindings;
-		GaitClipSpeeds           _clipSpeeds{};
+		Matching::MotionDatabase m_db;
+		ClipLibrary              m_clips;
+		std::vector<ClipBinding> m_bindings;
+		GaitClipSpeeds           m_clipSpeeds{};
 	};
 }

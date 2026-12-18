@@ -22,10 +22,10 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 #if OSF_LOCOMOTION_PROFILING
-		void Initialize(std::string_view a_dllVersion, std::string_view a_gameVersion);
+		void Initialize(std::string_view dllVersion, std::string_view gameVersion);
 		void OnMainThreadFrame() noexcept;
-		void OnWorldReset(const char* a_reason);
-		void NotifyExternalSessionActive(bool a_active) noexcept;
+		void OnWorldReset(const char* reason);
+		void NotifyExternalSessionActive(bool active) noexcept;
 		[[nodiscard]] bool IsIpcManagedSession() const noexcept;
 #else
 		void Initialize(std::string_view, std::string_view) noexcept {}

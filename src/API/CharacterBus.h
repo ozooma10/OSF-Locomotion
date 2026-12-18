@@ -23,13 +23,13 @@ namespace OSF::Locomotion::API
 	public:
 		static CharacterBus& GetSingleton() noexcept;
 
-		void SetRawLayoutSupport(bool a_supported) noexcept;
+		void SetRawLayoutSupport(bool supported) noexcept;
 
 		// Returns the current aggregate external lease bitmask (OSFLocomotionLeaseFlags).
 		[[nodiscard]] std::uint32_t ActiveLeaseMask() noexcept;
 
 		// Queries active Blink / teleport-carry state.
-		[[nodiscard]] TeleportCarrySnapshot QueryTeleportCarry(bool a_consumeVelocity = false) noexcept;
+		[[nodiscard]] TeleportCarrySnapshot QueryTeleportCarry(bool consumeVelocity = false) noexcept;
 
 		// Queries the highest-priority active external movement drive (Parkour / Dodge / Traversal).
 		[[nodiscard]] ActiveMovementDriveSnapshot QueryActiveMovementDrive() noexcept;
@@ -45,38 +45,38 @@ namespace OSF::Locomotion::API
 		[[nodiscard]] ExitVelocitySnapshot ConsumePendingExitVelocity() noexcept;
 
 		// Consumes optional Dead-Blending duration hints for external full-body handoffs.
-		bool ConsumeEntryBlendSec(float& a_outSec) noexcept;
-		bool ConsumeExitBlendSec(float& a_outSec) noexcept;
+		bool ConsumeEntryBlendSec(float& outSec) noexcept;
+		bool ConsumeExitBlendSec(float& outSec) noexcept;
 
 		// Publishes the current frame's player blackboard snapshot.
-		void PublishBlackboard(const OSFLocomotionBlackboardV1& a_bb) noexcept;
+		void PublishBlackboard(const OSFLocomotionBlackboardV1& bb) noexcept;
 
 		// Invokes registered pre-compose pose layers for the given stage on the player's
 		// BGSModelNode right BEFORE Starfield composes rig->world.
-		// a_actorRootWorld16 is an optional 16-float NiTransform (preRoot) copied into the context.
+		// actorRootWorld16 is an optional 16-float NiTransform (preRoot) copied into the context.
 		void DispatchPoseStage(
-			std::uint32_t                    a_stage,
-			RE::PlayerCharacter*             a_player,
-			RE::BGSModelNode*                a_modelNode,
-			const OSFLocomotionBlackboardV1& a_blackboard,
-			const float*                     a_actorRootWorld16 = nullptr) noexcept;
+			std::uint32_t                    stage,
+			RE::PlayerCharacter*             player,
+			RE::BGSModelNode*                modelNode,
+			const OSFLocomotionBlackboardV1& blackboard,
+			const float*                     actorRootWorld16 = nullptr) noexcept;
 
 		// Invokes registered player AnimGraph event listeners (with bus mutex unlocked).
 		void DispatchGraphEvent(
-			std::uint32_t a_sourceBit,
-			const char*   a_tag,
-			const char*   a_payload) noexcept;
+			std::uint32_t sourceBit,
+			const char*   tag,
+			const char*   payload) noexcept;
 
 		// Clears transient leases, movement drives, handoff hints, teleport carry, and stale
 		// blackboard on SaveLoad / LoadGame.
 		void OnWorldReset() noexcept;
 
 		// Exposes underlying core for internal diagnostics/testing.
-		[[nodiscard]] CharacterBusCore& Core() noexcept { return _core; }
+		[[nodiscard]] CharacterBusCore& Core() noexcept { return m_core; }
 		[[nodiscard]] static std::uint64_t NowSteadyNs() noexcept;
 
 	private:
 		CharacterBus() = default;
-		CharacterBusCore _core;
+		CharacterBusCore m_core;
 	};
 }

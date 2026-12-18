@@ -135,11 +135,11 @@ namespace OSF::Locomotion::Animation
 
 		Report Load(const std::filesystem::path& folder, const ResolvedBank& holstered, const ResolvedBank& combat,
 			ResolveWeapon resolve = nullptr);
-		[[nodiscard]] bool HasSexOverrides() const noexcept { return _bySex; }
-		[[nodiscard]] bool HasConditions() const noexcept { return !_states.empty(); }
-		[[nodiscard]] bool HasSurfaces() const noexcept { return _bySurface; }
-		[[nodiscard]] bool NeedsEquipment() const noexcept { return _states.size() > 1; }
-		[[nodiscard]] bool NeedsWeaponType() const noexcept { return _byWeaponType; }
+		[[nodiscard]] bool HasSexOverrides() const noexcept { return m_bySex; }
+		[[nodiscard]] bool HasConditions() const noexcept { return !m_states.empty(); }
+		[[nodiscard]] bool HasSurfaces() const noexcept { return m_bySurface; }
+		[[nodiscard]] bool NeedsEquipment() const noexcept { return m_states.size() > 1; }
+		[[nodiscard]] bool NeedsWeaponType() const noexcept { return m_byWeaponType; }
 		[[nodiscard]] Selection Select(const PackState& state) const noexcept;
 		[[nodiscard]] const ResolvedBank* Find(BankKind kind, Audience player) const noexcept
 		{
@@ -148,10 +148,10 @@ namespace OSF::Locomotion::Animation
 		}
 
 	private:
-		bool _bySex = false;
-		bool _byWeaponType = false;
-		bool _bySurface = false;
-		std::array<Selection, 3> _defaults{};
+		bool m_bySex = false;
+		bool m_byWeaponType = false;
+		bool m_bySurface = false;
+		std::array<Selection, 3> m_defaults{};
 		// 3 audiences x 2 visible outfits x 2 draw states x 3 gravity states.
 		using EquipmentKey = std::pair<std::uint32_t, WeaponType>;
 		using Table = std::array<Selection, 36>;
@@ -160,7 +160,7 @@ namespace OSF::Locomotion::Animation
 			Table ordinary{};
 			std::map<std::string, Table, std::less<>> surfaces;
 		};
-		std::map<EquipmentKey, Tables> _states;
-		std::vector<std::unique_ptr<ResolvedBank>> _variants;
+		std::map<EquipmentKey, Tables> m_states;
+		std::vector<std::unique_ptr<ResolvedBank>> m_variants;
 	};
 }

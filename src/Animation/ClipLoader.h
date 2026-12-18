@@ -51,10 +51,10 @@ namespace OSF::Locomotion::Animation
 		"r_pinky", "r_pinky1", "r_pinky2",
 	};
 
-	[[nodiscard]] inline bool IsDrivenLocomotionBoneName(std::string_view a_lowerName) noexcept
+	[[nodiscard]] inline bool IsDrivenLocomotionBoneName(std::string_view lowerName) noexcept
 	{
 		for (const auto& name : kDrivenLocomotionBones) {
-			if (a_lowerName == name) {
+			if (lowerName == name) {
 				return true;
 			}
 		}
@@ -74,57 +74,57 @@ namespace OSF::Locomotion::Animation
 	};
 
 	// Shared runtime representation for development caches and release packs.
-	void PopulateRestPose(const ozz::animation::Skeleton& a_skeleton, std::vector<JointTrs>& a_outRestPose,
-		std::vector<ozz::math::Transform>* a_outTransforms = nullptr);
-	bool ReadClipArchive(std::span<const std::byte> a_bytes, std::size_t a_expectedClipCount, ClipLibrary& a_out);
-	bool AppendClipArchive(std::vector<std::byte>& a_bytes, const ClipLibrary& a_lib);
+	void PopulateRestPose(const ozz::animation::Skeleton& skeleton, std::vector<JointTrs>& outRestPose,
+		std::vector<ozz::math::Transform>* outTransforms = nullptr);
+	bool ReadClipArchive(std::span<const std::byte> bytes, std::size_t expectedClipCount, ClipLibrary& out);
+	bool AppendClipArchive(std::vector<std::byte>& bytes, const ClipLibrary& lib);
 
 	// Loads a shared ozz skeleton from the first GLB and compiles every clip against it.
-	// When `a_cachePath` is non-empty, loads pre-built ozz runtime objects from a self-invalidating
+	// When `cachePath` is non-empty, loads pre-built ozz runtime objects from a self-invalidating
 	// binary `.ozzcache` pack if all source GLB paths, sizes, and mtimes match (rebuilding and
 	// atomically refreshing the cache on miss; silently ignores cache write errors on read-only dirs).
 	bool LoadClipLibrary(
-		const std::filesystem::path&     a_rootDir,
-		const std::vector<std::string>&  a_glbRelPaths,
-		ClipLibrary&                     a_out,
-		std::string&                     a_outError,
-		const std::filesystem::path&     a_cachePath = {},
-		bool*                            a_outCacheHit = nullptr,
-		bool                             a_stripUndrivenTracks = true);
+		const std::filesystem::path&     rootDir,
+		const std::vector<std::string>&  glbRelPaths,
+		ClipLibrary&                     out,
+		std::string&                     outError,
+		const std::filesystem::path&     cachePath = {},
+		bool*                            outCacheHit = nullptr,
+		bool                             stripUndrivenTracks = true);
 
 	// Precomputes per-SoA-block SIMD blend factors (0.0=lower, 0.5=mid spine, 1.0=upper) once on skeleton load
 	// so per-slot split upper/lower weights pack in 1 SIMD multiply-add per 4 joints with zero branches.
 	inline void BuildBlendTierFactors(
-		const std::vector<std::uint8_t>&       a_jointTiers,
-		std::size_t                            a_numSoaJoints,
-		std::vector<ozz::math::SimdFloat4>&    a_outFactors)
+		const std::vector<std::uint8_t>&       jointTiers,
+		std::size_t                            numSoaJoints,
+		std::vector<ozz::math::SimdFloat4>&    outFactors)
 	{
-		a_outFactors.resize(a_numSoaJoints);
-		const std::size_t totalJoints = a_jointTiers.size();
-		for (std::size_t soaI = 0; soaI < a_numSoaJoints; ++soaI) {
+		outFactors.resize(numSoaJoints);
+		const std::size_t totalJoints = jointTiers.size();
+		for (std::size_t soaI = 0; soaI < numSoaJoints; ++soaI) {
 			float lanes[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
 			for (std::size_t lane = 0; lane < 4; ++lane) {
 				const std::size_t j = soaI * 4u + lane;
 				if (j < totalJoints) {
-					const std::uint8_t tier = a_jointTiers[j];
+					const std::uint8_t tier = jointTiers[j];
 					lanes[lane] = (tier == 2u) ? 1.0f : ((tier == 1u) ? 0.5f : 0.0f);
 				}
 			}
-			a_outFactors[soaI] = ozz::math::simd_float4::Load(lanes[0], lanes[1], lanes[2], lanes[3]);
+			outFactors[soaI] = ozz::math::simd_float4::Load(lanes[0], lanes[1], lanes[2], lanes[3]);
 		}
 	}
 
 	inline void FillSplitJointWeights(
-		const std::vector<ozz::math::SimdFloat4>& a_tierFactors,
-		float                                     a_wLow,
-		float                                     a_wUp,
-		std::vector<ozz::math::SimdFloat4>&       a_outWeights) noexcept
+		const std::vector<ozz::math::SimdFloat4>& tierFactors,
+		float                                     wLow,
+		float                                     wUp,
+		std::vector<ozz::math::SimdFloat4>&       outWeights) noexcept
 	{
-		const std::size_t n = std::min(a_tierFactors.size(), a_outWeights.size());
-		const ozz::math::SimdFloat4 vLow = ozz::math::simd_float4::Load1(a_wLow);
-		const ozz::math::SimdFloat4 vDiff = ozz::math::simd_float4::Load1(a_wUp - a_wLow);
+		const std::size_t n = std::min(tierFactors.size(), outWeights.size());
+		const ozz::math::SimdFloat4 vLow = ozz::math::simd_float4::Load1(wLow);
+		const ozz::math::SimdFloat4 vDiff = ozz::math::simd_float4::Load1(wUp - wLow);
 		for (std::size_t i = 0; i < n; ++i) {
-			a_outWeights[i] = vLow + a_tierFactors[i] * vDiff;
+			outWeights[i] = vLow + tierFactors[i] * vDiff;
 		}
 	}
 
@@ -140,15 +140,15 @@ namespace OSF::Locomotion::Animation
 	// Unpacks ozz SoaTransform output directly into any AoS joint type with pos[3] and rot[4].
 	template <typename JointT>
 	inline void UnpackSoaToAoS(
-		const std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                         a_numJoints,
-		std::vector<JointT>&                        a_outJoints) noexcept
+		const std::vector<ozz::math::SoaTransform>& soaTransforms,
+		int                                         numJoints,
+		std::vector<JointT>&                        outJoints) noexcept
 	{
-		a_outJoints.resize(static_cast<std::size_t>(a_numJoints));
-		JointT* const out = a_outJoints.data();
-		const int fullEnd = a_numJoints & ~3;
+		outJoints.resize(static_cast<std::size_t>(numJoints));
+		JointT* const out = outJoints.data();
+		const int fullEnd = numJoints & ~3;
 		for (int i = 0; i < fullEnd; i += 4) {
-			const auto& soa = a_soa[static_cast<std::size_t>(i >> 2)];
+			const auto& soa = soaTransforms[static_cast<std::size_t>(i >> 2)];
 			alignas(16) float tx[4], ty[4], tz[4];
 			alignas(16) float rx[4], ry[4], rz[4], rw[4];
 			ozz::math::StorePtr(soa.translation.x, tx);
@@ -170,8 +170,8 @@ namespace OSF::Locomotion::Animation
 				dst.rot[3] = rw[lane];
 			}
 		}
-		if (fullEnd < a_numJoints) {
-			const auto& soa = a_soa[static_cast<std::size_t>(fullEnd >> 2)];
+		if (fullEnd < numJoints) {
+			const auto& soa = soaTransforms[static_cast<std::size_t>(fullEnd >> 2)];
 			alignas(16) float tx[4], ty[4], tz[4];
 			alignas(16) float rx[4], ry[4], rz[4], rw[4];
 			ozz::math::StorePtr(soa.translation.x, tx);
@@ -182,7 +182,7 @@ namespace OSF::Locomotion::Animation
 			ozz::math::StorePtr(soa.rotation.z, rz);
 			ozz::math::StorePtr(soa.rotation.w, rw);
 
-			for (int k = fullEnd; k < a_numJoints; ++k) {
+			for (int k = fullEnd; k < numJoints; ++k) {
 				const int lane = k - fullEnd;
 				auto& dst = out[k];
 				dst.pos[0] = tx[lane];
@@ -199,99 +199,99 @@ namespace OSF::Locomotion::Animation
 	// Reads a single joint from an ozz SoaTransform buffer into an AoS joint (zero full-skeleton unpack).
 	template <typename JointT>
 	inline void ReadSoaJoint(
-		const std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                         a_jointIdx,
-		JointT&                                     a_outJoint) noexcept
+		const std::vector<ozz::math::SoaTransform>& soaTransforms,
+		int                                         jointIdx,
+		JointT&                                     outJoint) noexcept
 	{
-		const std::size_t block = static_cast<std::size_t>(a_jointIdx >> 2);
-		const int lane = a_jointIdx & 3;
-		if (block >= a_soa.size()) return;
-		const auto& soa = a_soa[block];
+		const std::size_t block = static_cast<std::size_t>(jointIdx >> 2);
+		const int lane = jointIdx & 3;
+		if (block >= soaTransforms.size()) return;
+		const auto& soa = soaTransforms[block];
 		alignas(16) float v[4];
-		ozz::math::StorePtr(soa.translation.x, v); a_outJoint.pos[0] = v[lane];
-		ozz::math::StorePtr(soa.translation.y, v); a_outJoint.pos[1] = v[lane];
-		ozz::math::StorePtr(soa.translation.z, v); a_outJoint.pos[2] = v[lane];
-		ozz::math::StorePtr(soa.rotation.x, v);    a_outJoint.rot[0] = v[lane];
-		ozz::math::StorePtr(soa.rotation.y, v);    a_outJoint.rot[1] = v[lane];
-		ozz::math::StorePtr(soa.rotation.z, v);    a_outJoint.rot[2] = v[lane];
-		ozz::math::StorePtr(soa.rotation.w, v);    a_outJoint.rot[3] = v[lane];
+		ozz::math::StorePtr(soa.translation.x, v); outJoint.pos[0] = v[lane];
+		ozz::math::StorePtr(soa.translation.y, v); outJoint.pos[1] = v[lane];
+		ozz::math::StorePtr(soa.translation.z, v); outJoint.pos[2] = v[lane];
+		ozz::math::StorePtr(soa.rotation.x, v);    outJoint.rot[0] = v[lane];
+		ozz::math::StorePtr(soa.rotation.y, v);    outJoint.rot[1] = v[lane];
+		ozz::math::StorePtr(soa.rotation.z, v);    outJoint.rot[2] = v[lane];
+		ozz::math::StorePtr(soa.rotation.w, v);    outJoint.rot[3] = v[lane];
 	}
 
 	// Reads only a single joint's rotation from an ozz SoaTransform buffer (skips translation unpack).
 	template <typename JointT>
 	inline void ReadSoaJointRot(
-		const std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                         a_jointIdx,
-		JointT&                                     a_outJoint) noexcept
+		const std::vector<ozz::math::SoaTransform>& soaTransforms,
+		int                                         jointIdx,
+		JointT&                                     outJoint) noexcept
 	{
-		const std::size_t block = static_cast<std::size_t>(a_jointIdx >> 2);
-		const int lane = a_jointIdx & 3;
-		if (block >= a_soa.size()) return;
-		const auto& soa = a_soa[block];
+		const std::size_t block = static_cast<std::size_t>(jointIdx >> 2);
+		const int lane = jointIdx & 3;
+		if (block >= soaTransforms.size()) return;
+		const auto& soa = soaTransforms[block];
 		alignas(16) float v[4];
-		ozz::math::StorePtr(soa.rotation.x, v); a_outJoint.rot[0] = v[lane];
-		ozz::math::StorePtr(soa.rotation.y, v); a_outJoint.rot[1] = v[lane];
-		ozz::math::StorePtr(soa.rotation.z, v); a_outJoint.rot[2] = v[lane];
-		ozz::math::StorePtr(soa.rotation.w, v); a_outJoint.rot[3] = v[lane];
+		ozz::math::StorePtr(soa.rotation.x, v); outJoint.rot[0] = v[lane];
+		ozz::math::StorePtr(soa.rotation.y, v); outJoint.rot[1] = v[lane];
+		ozz::math::StorePtr(soa.rotation.z, v); outJoint.rot[2] = v[lane];
+		ozz::math::StorePtr(soa.rotation.w, v); outJoint.rot[3] = v[lane];
 	}
 
 	// Writes a single AoS joint back into an ozz SoaTransform buffer (preserving the other 3 SIMD lanes).
 	template <typename JointT>
 	inline void WriteSoaJoint(
-		std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                   a_jointIdx,
-		const JointT&                         a_joint,
-		bool                                  a_writePos = true) noexcept
+		std::vector<ozz::math::SoaTransform>& soaTransforms,
+		int                                   jointIdx,
+		const JointT&                         joint,
+		bool                                  writePos = true) noexcept
 	{
-		const std::size_t block = static_cast<std::size_t>(a_jointIdx >> 2);
-		const int lane = a_jointIdx & 3;
-		if (block >= a_soa.size()) return;
-		auto& soa = a_soa[block];
+		const std::size_t block = static_cast<std::size_t>(jointIdx >> 2);
+		const int lane = jointIdx & 3;
+		if (block >= soaTransforms.size()) return;
+		auto& soa = soaTransforms[block];
 		alignas(16) float v[4];
-		if (a_writePos) {
-			ozz::math::StorePtr(soa.translation.x, v); v[lane] = a_joint.pos[0]; soa.translation.x = ozz::math::simd_float4::LoadPtr(v);
-			ozz::math::StorePtr(soa.translation.y, v); v[lane] = a_joint.pos[1]; soa.translation.y = ozz::math::simd_float4::LoadPtr(v);
-			ozz::math::StorePtr(soa.translation.z, v); v[lane] = a_joint.pos[2]; soa.translation.z = ozz::math::simd_float4::LoadPtr(v);
+		if (writePos) {
+			ozz::math::StorePtr(soa.translation.x, v); v[lane] = joint.pos[0]; soa.translation.x = ozz::math::simd_float4::LoadPtr(v);
+			ozz::math::StorePtr(soa.translation.y, v); v[lane] = joint.pos[1]; soa.translation.y = ozz::math::simd_float4::LoadPtr(v);
+			ozz::math::StorePtr(soa.translation.z, v); v[lane] = joint.pos[2]; soa.translation.z = ozz::math::simd_float4::LoadPtr(v);
 		}
-		ozz::math::StorePtr(soa.rotation.x, v); v[lane] = a_joint.rot[0]; soa.rotation.x = ozz::math::simd_float4::LoadPtr(v);
-		ozz::math::StorePtr(soa.rotation.y, v); v[lane] = a_joint.rot[1]; soa.rotation.y = ozz::math::simd_float4::LoadPtr(v);
-		ozz::math::StorePtr(soa.rotation.z, v); v[lane] = a_joint.rot[2]; soa.rotation.z = ozz::math::simd_float4::LoadPtr(v);
-		ozz::math::StorePtr(soa.rotation.w, v); v[lane] = a_joint.rot[3]; soa.rotation.w = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.x, v); v[lane] = joint.rot[0]; soa.rotation.x = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.y, v); v[lane] = joint.rot[1]; soa.rotation.y = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.z, v); v[lane] = joint.rot[2]; soa.rotation.z = ozz::math::simd_float4::LoadPtr(v);
+		ozz::math::StorePtr(soa.rotation.w, v); v[lane] = joint.rot[3]; soa.rotation.w = ozz::math::simd_float4::LoadPtr(v);
 	}
 
 	// Applies OrientationWarper directly onto a single BlendStack slot's ozz SoaTransform buffer
 	// (touches only COM + 4 spine joints so ozz SIMD BlendingJob blends pre-warped slots natively).
 	inline void ApplyOrientationWarpToSoa(
-		std::vector<ozz::math::SoaTransform>& a_ioSoa,
-		int                                   a_numJoints,
-		const SpineChainIndices&              a_chain,
-		float                                 a_warpAngleCw,
-		const OrientationWarper::Config&      a_cfg = {}) noexcept
+		std::vector<ozz::math::SoaTransform>& ioSoa,
+		int                                   numJoints,
+		const SpineChainIndices&              chain,
+		float                                 warpAngleCw,
+		const OrientationWarper::Config&      cfg = {}) noexcept
 	{
-		if (std::abs(a_warpAngleCw) < 1e-4f || !a_chain.Valid() || a_chain.com >= a_numJoints) {
+		if (std::abs(warpAngleCw) < 1e-4f || !chain.Valid() || chain.com >= numJoints) {
 			return;
 		}
 		Matching::InertialPoseJoint comJoint{};
-		ReadSoaJoint(a_ioSoa, a_chain.com, comJoint);
+		ReadSoaJoint(ioSoa, chain.com, comJoint);
 
 		Matching::InertialPoseJoint spineJoints[4]{};
 		Matching::InertialPoseJoint* spinePtrs[4]{};
 		int validIdx[4]{};
 		int spineCount = 0;
-		for (int idx : a_chain.spine) {
-			if (idx >= 0 && idx < a_numJoints) {
-				ReadSoaJointRot(a_ioSoa, idx, spineJoints[spineCount]);
+		for (int idx : chain.spine) {
+			if (idx >= 0 && idx < numJoints) {
+				ReadSoaJointRot(ioSoa, idx, spineJoints[spineCount]);
 				spinePtrs[spineCount] = &spineJoints[spineCount];
 				validIdx[spineCount] = idx;
 				++spineCount;
 			}
 		}
 
-		OrientationWarper::ApplyWarpAngleToChain(comJoint, spinePtrs, spineCount, a_warpAngleCw, a_cfg);
+		OrientationWarper::ApplyWarpAngleToChain(comJoint, spinePtrs, spineCount, warpAngleCw, cfg);
 
-		WriteSoaJoint(a_ioSoa, a_chain.com, comJoint, /*a_writePos=*/true);
+		WriteSoaJoint(ioSoa, chain.com, comJoint, /*writePos=*/true);
 		for (int i = 0; i < spineCount; ++i) {
-			WriteSoaJoint(a_ioSoa, validIdx[i], spineJoints[i], /*a_writePos=*/false);
+			WriteSoaJoint(ioSoa, validIdx[i], spineJoints[i], /*writePos=*/false);
 		}
 	}
 
@@ -319,7 +319,7 @@ namespace OSF::Locomotion::Animation
 
 	// Unpacks ozz SoaTransform output directly into AoS JointTrs (no matrix round-trip).
 	void UnpackSoaToTrs(
-		const std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                         a_numJoints,
-		std::vector<JointTrs>&                      a_outTrs) noexcept;
+		const std::vector<ozz::math::SoaTransform>& soa,
+		int                                         numJoints,
+		std::vector<JointTrs>&                      outTrs) noexcept;
 }

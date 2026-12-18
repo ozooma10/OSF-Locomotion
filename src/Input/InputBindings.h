@@ -41,68 +41,68 @@ namespace OSF::Locomotion::Input
 		kCount = 3
 	};
 
-	[[nodiscard]] constexpr std::uint32_t ActionBit(Action a_action) noexcept
+	[[nodiscard]] constexpr std::uint32_t ActionBit(Action action) noexcept
 	{
-		return 1u << static_cast<std::uint32_t>(a_action);
+		return 1u << static_cast<std::uint32_t>(action);
 	}
 
 	// Maps a Starfield MainGameplay ControlMap/UserEvent name to an OSF Action.
-	[[nodiscard]] inline bool ParseMainGameplayAction(std::string_view a_name, Action& a_out) noexcept
+	[[nodiscard]] inline bool ParseMainGameplayAction(std::string_view name, Action& out) noexcept
 	{
-		if (a_name.empty()) {
+		if (name.empty()) {
 			return false;
 		}
-		const std::string lower = Math::ToLower(a_name);
+		const std::string lower = Math::ToLower(name);
 		if (lower == "forward") {
-			a_out = Action::kForward;
+			out = Action::kForward;
 			return true;
 		}
 		if (lower == "back" || lower == "backward") {
-			a_out = Action::kBack;
+			out = Action::kBack;
 			return true;
 		}
 		if (lower == "strafeleft" || lower == "strafe left") {
-			a_out = Action::kStrafeLeft;
+			out = Action::kStrafeLeft;
 			return true;
 		}
 		if (lower == "straferight" || lower == "strafe right") {
-			a_out = Action::kStrafeRight;
+			out = Action::kStrafeRight;
 			return true;
 		}
 		if (lower == "sprint") {
-			a_out = Action::kSprint;
+			out = Action::kSprint;
 			return true;
 		}
 		if (lower == "jump") {
-			a_out = Action::kJump;
+			out = Action::kJump;
 			return true;
 		}
 		if (lower == "sneak") {
-			a_out = Action::kSneak;
+			out = Action::kSneak;
 			return true;
 		}
 		if (lower == "activate") {
-			a_out = Action::kActivate;
+			out = Action::kActivate;
 			return true;
 		}
 		if (lower == "weaponreadyreload" || lower == "readyweapon" || lower == "ready weapon") {
-			a_out = Action::kDraw;
+			out = Action::kDraw;
 			return true;
 		}
 		if (lower == "primaryattack" || lower == "rightattack" || lower == "fire") {
-			a_out = Action::kPrimaryAttack;
+			out = Action::kPrimaryAttack;
 			return true;
 		}
 		if (lower == "secondaryattack" || lower == "leftattack" || lower == "aim" || lower == "ironsights") {
-			a_out = Action::kSecondaryAttack;
+			out = Action::kSecondaryAttack;
 			return true;
 		}
 		if (lower == "melee" || lower == "bash" || lower == "powerattack") {
-			a_out = Action::kMelee;
+			out = Action::kMelee;
 			return true;
 		}
 		if (lower == "altattack" || lower == "throw" || lower == "grenade") {
-			a_out = Action::kAltAttack;
+			out = Action::kAltAttack;
 			return true;
 		}
 		return false;
@@ -129,25 +129,25 @@ namespace OSF::Locomotion::Input
 				seenInControlMap = false;
 			}
 
-			void AddCode(std::uint32_t a_code) noexcept
+			void AddCode(std::uint32_t code) noexcept
 			{
-				if (a_code == kUnboundCode || a_code == 0xFFFFu || a_code == 0xFFFFFFFFu) {
+				if (code == kUnboundCode || code == 0xFFFFu || code == 0xFFFFFFFFu) {
 					return;
 				}
 				for (std::uint8_t i = 0; i < count; ++i) {
-					if (codes[i] == a_code) {
+					if (codes[i] == code) {
 						return;
 					}
 				}
 				if (count < kMaxCodesPerSlot) {
-					codes[count++] = a_code;
+					codes[count++] = code;
 				}
 			}
 
-			[[nodiscard]] bool Contains(std::uint32_t a_code) const noexcept
+			[[nodiscard]] bool Contains(std::uint32_t code) const noexcept
 			{
 				for (std::uint8_t i = 0; i < count; ++i) {
-					if (codes[i] == a_code) {
+					if (codes[i] == code) {
 						return true;
 					}
 				}
@@ -194,47 +194,47 @@ namespace OSF::Locomotion::Input
 
 		void Clear() noexcept
 		{
-			for (auto& dev : _slots) {
+			for (auto& dev : m_slots) {
 				for (auto& slot : dev) {
 					slot.Clear();
 				}
 			}
-			_devicePopulated.fill(false);
+			m_devicePopulated.fill(false);
 		}
 
 		// Registers a single ControlMap UserEventMapping record from MainGameplay.
 		// Records seenInControlMap even when keyCode == 0xFF so explicitly cleared actions
 		// do not fall back to stale default bindings.
 		void RegisterControlMapRecord(
-			BindingDevice    a_device,
-			std::string_view a_eventName,
-			std::uint32_t    a_keyCode,
-			bool             a_isUnboundSlot = false) noexcept
+			BindingDevice    device,
+			std::string_view eventName,
+			std::uint32_t    keyCode,
+			bool             isUnboundSlot = false) noexcept
 		{
-			const auto dIdx = static_cast<std::size_t>(a_device);
+			const auto dIdx = static_cast<std::size_t>(device);
 			if (dIdx >= kDeviceCount) {
 				return;
 			}
-			_devicePopulated[dIdx] = true;
+			m_devicePopulated[dIdx] = true;
 
 			Action act{};
-			if (!ParseMainGameplayAction(a_eventName, act)) {
+			if (!ParseMainGameplayAction(eventName, act)) {
 				return;
 			}
-			auto& slot = _slots[dIdx][static_cast<std::size_t>(act)];
+			auto& slot = m_slots[dIdx][static_cast<std::size_t>(act)];
 			slot.seenInControlMap = true;
-			if (a_isUnboundSlot || a_keyCode == kUnboundCode || a_keyCode == 0xFFFFu || a_keyCode == 0xFFFFFFFFu) {
+			if (isUnboundSlot || keyCode == kUnboundCode || keyCode == 0xFFFFu || keyCode == 0xFFFFFFFFu) {
 				return;
 			}
-			slot.AddCode(a_keyCode);
-			if (a_device == BindingDevice::kKeyboard) {
+			slot.AddCode(keyCode);
+			if (device == BindingDevice::kKeyboard) {
 				// Mirror generic <-> left/right Win32 VK modifier codes so either event code matches cleanly.
-				if (a_keyCode == 0xA0u || a_keyCode == 0xA1u) slot.AddCode(0x10u);
-				else if (a_keyCode == 0x10u) { slot.AddCode(0xA0u); slot.AddCode(0xA1u); }
-				else if (a_keyCode == 0xA2u || a_keyCode == 0xA3u) slot.AddCode(0x11u);
-				else if (a_keyCode == 0x11u) { slot.AddCode(0xA2u); slot.AddCode(0xA3u); }
-				else if (a_keyCode == 0xA4u || a_keyCode == 0xA5u) slot.AddCode(0x12u);
-				else if (a_keyCode == 0x12u) { slot.AddCode(0xA4u); slot.AddCode(0xA5u); }
+				if (keyCode == 0xA0u || keyCode == 0xA1u) slot.AddCode(0x10u);
+				else if (keyCode == 0x10u) { slot.AddCode(0xA0u); slot.AddCode(0xA1u); }
+				else if (keyCode == 0xA2u || keyCode == 0xA3u) slot.AddCode(0x11u);
+				else if (keyCode == 0x11u) { slot.AddCode(0xA2u); slot.AddCode(0xA3u); }
+				else if (keyCode == 0xA4u || keyCode == 0xA5u) slot.AddCode(0x12u);
+				else if (keyCode == 0x12u) { slot.AddCode(0xA4u); slot.AddCode(0xA5u); }
 			}
 		}
 
@@ -242,19 +242,19 @@ namespace OSF::Locomotion::Input
 		// actions that ControlMap explicitly reported (including user remaps or explicit unbinds)
 		// and never letting a fallback default collide with a keyCode ControlMap already assigned
 		// to another action on the same device.
-		void FinalizeWithDefaults(const ActionBindingTable& a_defaults) noexcept
+		void FinalizeWithDefaults(const ActionBindingTable& defaults) noexcept
 		{
 			for (std::size_t d = 0; d < kDeviceCount; ++d) {
 				for (std::size_t a = 0; a < kActionCount; ++a) {
-					if (!_devicePopulated[d] || !_slots[d][a].seenInControlMap) {
+					if (!m_devicePopulated[d] || !m_slots[d][a].seenInControlMap) {
 						CodeSlot filtered{};
-						const auto& defSlot = a_defaults._slots[d][a];
+						const auto& defSlot = defaults.m_slots[d][a];
 						for (std::uint8_t i = 0; i < defSlot.count; ++i) {
 							const std::uint32_t code = defSlot.codes[i];
 							bool claimedByControlMap = false;
-							if (_devicePopulated[d]) {
+							if (m_devicePopulated[d]) {
 								for (std::size_t b = 0; b < kActionCount; ++b) {
-									if (_slots[d][b].seenInControlMap && _slots[d][b].Contains(code)) {
+									if (m_slots[d][b].seenInControlMap && m_slots[d][b].Contains(code)) {
 										claimedByControlMap = true;
 										break;
 									}
@@ -264,7 +264,7 @@ namespace OSF::Locomotion::Input
 								filtered.AddCode(code);
 							}
 						}
-						_slots[d][a] = filtered;
+						m_slots[d][a] = filtered;
 					}
 				}
 			}
@@ -274,41 +274,41 @@ namespace OSF::Locomotion::Input
 		// Prefers Starfield's translated strUserEvent when it names a MainGameplay action;
 		// otherwise matches against the live ControlMap code table for (device, keyCode).
 		[[nodiscard]] std::uint32_t MatchButton(
-			BindingDevice    a_device,
-			std::uint32_t    a_keyCode,
-			std::string_view a_userEvent = {}) const noexcept
+			BindingDevice    device,
+			std::uint32_t    keyCode,
+			std::string_view userEvent = {}) const noexcept
 		{
 			Action named{};
-			if (!a_userEvent.empty() && ParseMainGameplayAction(a_userEvent, named)) {
+			if (!userEvent.empty() && ParseMainGameplayAction(userEvent, named)) {
 				return ActionBit(named);
 			}
-			const auto dIdx = static_cast<std::size_t>(a_device);
+			const auto dIdx = static_cast<std::size_t>(device);
 			if (dIdx >= kDeviceCount) {
 				return 0u;
 			}
 			std::uint32_t mask = 0u;
 			for (std::size_t a = 0; a < kActionCount; ++a) {
-				if (_slots[dIdx][a].Contains(a_keyCode)) {
+				if (m_slots[dIdx][a].Contains(keyCode)) {
 					mask |= ActionBit(static_cast<Action>(a));
 				}
 			}
 			return mask;
 		}
 
-		[[nodiscard]] const CodeSlot& Slot(BindingDevice a_device, Action a_action) const noexcept
+		[[nodiscard]] const CodeSlot& Slot(BindingDevice device, Action action) const noexcept
 		{
-			return _slots[static_cast<std::size_t>(a_device)][static_cast<std::size_t>(a_action)];
+			return m_slots[static_cast<std::size_t>(device)][static_cast<std::size_t>(action)];
 		}
 
 	private:
-		void AddDefault(BindingDevice a_device, Action a_action, std::uint32_t a_code) noexcept
+		void AddDefault(BindingDevice device, Action action, std::uint32_t code) noexcept
 		{
-			auto& slot = _slots[static_cast<std::size_t>(a_device)][static_cast<std::size_t>(a_action)];
-			slot.AddCode(a_code);
+			auto& slot = m_slots[static_cast<std::size_t>(device)][static_cast<std::size_t>(action)];
+			slot.AddCode(code);
 		}
 
-		std::array<std::array<CodeSlot, kActionCount>, kDeviceCount> _slots{};
-		std::array<bool, kDeviceCount>                               _devicePopulated{};
+		std::array<std::array<CodeSlot, kActionCount>, kDeviceCount> m_slots{};
+		std::array<bool, kDeviceCount>                               m_devicePopulated{};
 	};
 
 	// Published as one value so a filter tick can't pair a new direction with an old key.
@@ -327,12 +327,12 @@ namespace OSF::Locomotion::Input
 		}
 
 		template <class IsDown>
-		[[nodiscard]] bool ReleasedOrCancelled(IsDown a_isDown) const noexcept
+		[[nodiscard]] bool ReleasedOrCancelled(IsDown isDown) const noexcept
 		{
 			if (x && y) {
-				return heldVk && otherVk && !a_isDown(heldVk) && !a_isDown(otherVk);
+				return heldVk && otherVk && !isDown(heldVk) && !isDown(otherVk);
 			}
-			return heldVk && (!a_isDown(heldVk) || (otherVk && a_isDown(otherVk)));
+			return heldVk && (!isDown(heldVk) || (otherVk && isDown(otherVk)));
 		}
 	};
 
@@ -346,22 +346,22 @@ namespace OSF::Locomotion::Input
 
 		void Clear() noexcept
 		{
-			for (auto& s : _held) {
+			for (auto& s : m_held) {
 				s.count = 0;
 			}
 		}
 
-		// Updates held state for every action bit in a_actionMask for the given (device, keyCode).
+		// Updates held state for every action bit in actionMask for the given (device, keyCode).
 		// Returns true if any movement action (Forward/Back/StrafeLeft/StrafeRight) changed state.
-		bool Update(BindingDevice a_device, std::uint32_t a_keyCode, std::uint32_t a_actionMask, bool a_down) noexcept
+		bool Update(BindingDevice device, std::uint32_t keyCode, std::uint32_t actionMask, bool down) noexcept
 		{
-			const std::uint64_t token = (static_cast<std::uint64_t>(a_device) << 32) | static_cast<std::uint64_t>(a_keyCode);
+			const std::uint64_t token = (static_cast<std::uint64_t>(device) << 32) | static_cast<std::uint64_t>(keyCode);
 			bool moveChanged = false;
 			for (std::size_t a = 0; a < kActionCount; ++a) {
-				const bool inMask = (a_actionMask & (1u << a)) != 0u;
-				auto& slot = _held[a];
+				const bool inMask = (actionMask & (1u << a)) != 0u;
+				auto& slot = m_held[a];
 				const bool wasHeld = (slot.count > 0);
-				if (a_down) {
+				if (down) {
 					if (inMask) {
 						slot.Add(token);
 					}
@@ -377,18 +377,18 @@ namespace OSF::Locomotion::Input
 			return moveChanged;
 		}
 
-		[[nodiscard]] bool IsHeld(Action a_action) const noexcept
+		[[nodiscard]] bool IsHeld(Action action) const noexcept
 		{
-			return _held[static_cast<std::size_t>(a_action)].count > 0;
+			return m_held[static_cast<std::size_t>(action)].count > 0;
 		}
 
-		[[nodiscard]] MovementButtons ReadMovementButtons(const ActionBindingTable& a_bindings) const noexcept
+		[[nodiscard]] MovementButtons ReadMovementButtons(const ActionBindingTable& bindings) const noexcept
 		{
 			MovementButtons out{};
 			out.x = static_cast<std::int8_t>(IsHeld(Action::kStrafeRight) - IsHeld(Action::kStrafeLeft));
 			out.y = static_cast<std::int8_t>(IsHeld(Action::kForward) - IsHeld(Action::kBack));
 			auto keyFor = [this](Action action) -> std::uint8_t {
-				const auto& slot = _held[static_cast<std::size_t>(action)];
+				const auto& slot = m_held[static_cast<std::size_t>(action)];
 				// Tokens carry the device in the high word. Only single keyboard VKs fit here.
 				return slot.count == 1 && slot.tokens[0] < 0xFFu ? static_cast<std::uint8_t>(slot.tokens[0]) : 0;
 			};
@@ -411,7 +411,7 @@ namespace OSF::Locomotion::Input
 					break;
 				}
 				out.heldVk = vk;
-				const auto& other = a_bindings.Slot(BindingDevice::kKeyboard, opposite[i]);
+				const auto& other = bindings.Slot(BindingDevice::kKeyboard, opposite[i]);
 				if (other.seenInControlMap && other.count == 1 && other.codes[0] < 0xFFu &&
 				    other.codes[0] != out.heldVk) {
 					out.otherVk = static_cast<std::uint8_t>(other.codes[0]);
@@ -426,20 +426,20 @@ namespace OSF::Locomotion::Input
 			std::array<std::uint64_t, kMaxHeldPerAction> tokens{};
 			std::uint8_t                                 count = 0;
 
-			void Add(std::uint64_t a_tok) noexcept
+			void Add(std::uint64_t tok) noexcept
 			{
 				for (std::uint8_t i = 0; i < count; ++i) {
-					if (tokens[i] == a_tok) return;
+					if (tokens[i] == tok) return;
 				}
 				if (count < kMaxHeldPerAction) {
-					tokens[count++] = a_tok;
+					tokens[count++] = tok;
 				}
 			}
 
-			void Remove(std::uint64_t a_tok) noexcept
+			void Remove(std::uint64_t tok) noexcept
 			{
 				for (std::uint8_t i = 0; i < count; ++i) {
-					if (tokens[i] == a_tok) {
+					if (tokens[i] == tok) {
 						tokens[i] = tokens[count - 1];
 						--count;
 						return;
@@ -448,6 +448,6 @@ namespace OSF::Locomotion::Input
 			}
 		};
 
-		std::array<HeldSlot, kActionCount> _held{};
+		std::array<HeldSlot, kActionCount> m_held{};
 	};
 }

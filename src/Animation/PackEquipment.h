@@ -64,41 +64,41 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	public:
 		void Reset() noexcept
 		{
-			_current = {};
-			_requested = -1.0;
-			_result.store(Pack(++_ticket, kUnknownWeapon));
+			m_current = {};
+			m_requested = -1.0;
+			m_result.store(Pack(++m_ticket, kUnknownWeapon));
 		}
 
 		bool Pending(std::uint32_t ticket) const noexcept
 		{
-			return _result.load() == Pack(ticket, kPending);
+			return m_result.load() == Pack(ticket, kPending);
 		}
 
 		void Publish(std::uint32_t ticket, std::uint32_t id, WeaponType type = WeaponType::Unknown) noexcept
 		{
 			auto expected = Pack(ticket, kPending);
-			_result.compare_exchange_strong(expected, Pack(ticket, id, type));
+			m_result.compare_exchange_strong(expected, Pack(ticket, id, type));
 		}
 
 		template <class Submit>
 		Primary Poll(double now, Submit submit)
 		{
-			const auto age = now - _requested;
-			const auto last = _result.load();
-			if (_requested < 0 || age < 0 || age >= 0.5) {
-				_current = {};
+			const auto age = now - m_requested;
+			const auto last = m_result.load();
+			if (m_requested < 0 || age < 0 || age >= 0.5) {
+				m_current = {};
 			} else {
-				if (static_cast<std::uint32_t>(last) == kPending) return _current;
-				_current = { static_cast<std::uint32_t>(last), static_cast<WeaponType>((last >> 32) & 0xff) };
-				if (age < 0.1) return _current;
+				if (static_cast<std::uint32_t>(last) == kPending) return m_current;
+				m_current = { static_cast<std::uint32_t>(last), static_cast<WeaponType>((last >> 32) & 0xff) };
+				if (age < 0.1) return m_current;
 			}
-			_requested = now;
-			_result.store(Pack(++_ticket, kPending));
-			if (!submit(_ticket)) {
-				Publish(_ticket, kUnknownWeapon);
-				_current = {};
+			m_requested = now;
+			m_result.store(Pack(++m_ticket, kPending));
+			if (!submit(m_ticket)) {
+				Publish(m_ticket, kUnknownWeapon);
+				m_current = {};
 			}
-			return _current;
+			return m_current;
 		}
 
 	private:
@@ -108,10 +108,10 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		{
 			return (static_cast<std::uint64_t>(ticket) << 40) | (static_cast<std::uint64_t>(type) << 32) | id;
 		}
-		std::atomic<std::uint64_t> _result{ kUnknownWeapon };
-		std::uint32_t _ticket = 0;
-		Primary _current{};
-		double _requested = -1.0;
+		std::atomic<std::uint64_t> m_result{ kUnknownWeapon };
+		std::uint32_t m_ticket = 0;
+		Primary m_current{};
+		double m_requested = -1.0;
 	};
 
 	constexpr std::uint32_t FormID(std::uint8_t index, std::uint8_t medium, std::uint16_t small, std::uint32_t local)

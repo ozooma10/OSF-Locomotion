@@ -79,39 +79,39 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			_slots = {};
-			_lastEvictedWeight = 0.0f;
-			_nextPushOrder = 0;
+			m_slots = {};
+			m_lastEvictedWeight = 0.0f;
+			m_nextPushOrder = 0;
 		}
 
 		[[nodiscard]] bool Empty() const noexcept
 		{
-			for (const auto& s : _slots) {
+			for (const auto& s : m_slots) {
 				if (s.active) return false;
 			}
 			return true;
 		}
 
-		// Starts a new primary clip. Existing active slots smoothly fade out over `a_blendDurationSec`
+		// Starts a new primary clip. Existing active slots smoothly fade out over `blendDurationSec`
 		// while continuing to advance their own local clock, playRate, and OrientationWarper state.
-		// `a_upperBlendScale` (> 1.0, e.g. 1.38x) gives UE 5.8 Per-Bone Blend Profile upper-body lag
+		// `upperBlendScale` (> 1.0, e.g. 1.38x) gives UE 5.8 Per-Bone Blend Profile upper-body lag
 		// so spine/shoulders/arms glide like silk while legs/hips commit crisply.
 		BlendStackSlot& PushClip(
-			std::int32_t a_clipIndex,
-			float        a_startTimeSec,
-			bool         a_isLoop,
-			float        a_durationSec,
-			float        a_playRate,
-			float        a_blendDurationSec,
-			float        a_initialOrientWarpCw = 0.0f,
-			BlendCurve   a_curve = BlendCurve::kQuintic,
-			float        a_initialElapsedSec = 0.0f,
-			float        a_upperBlendScale = 1.0f,
-			float        a_rootBlendScale = 1.0f) noexcept
+			std::int32_t clipIndex,
+			float        startTimeSec,
+			bool         isLoop,
+			float        durationSec,
+			float        playRate,
+			float        blendDurationSec,
+			float        initialOrientWarpCw = 0.0f,
+			BlendCurve   curve = BlendCurve::kQuintic,
+			float        initialElapsedSec = 0.0f,
+			float        upperBlendScale = 1.0f,
+			float        rootBlendScale = 1.0f) noexcept
 		{
-			const float blendDur = std::clamp(a_blendDurationSec, 0.04f, 0.45f);
-			const float upperDur = std::clamp(blendDur * std::clamp(a_upperBlendScale, 0.5f, 2.0f), 0.04f, 0.65f);
-			const float initElapsed = std::clamp(a_initialElapsedSec, 0.0f, blendDur);
+			const float blendDur = std::clamp(blendDurationSec, 0.04f, 0.45f);
+			const float upperDur = std::clamp(blendDur * std::clamp(upperBlendScale, 0.5f, 2.0f), 0.04f, 0.65f);
+			const float initElapsed = std::clamp(initialElapsedSec, 0.0f, blendDur);
 			const std::size_t prevActiveCount = ActiveCount();
 			const bool wasEmpty = (prevActiveCount == 0);
 
@@ -122,7 +122,7 @@ namespace OSF::Locomotion::Animation
 			// FreezeDemotedBlendIn() freeze their blend-in progress and decay strictly monotonically.
 			// Drop any non-sole slot that never became visible yet (0% weight on same-frame re-push).
 			std::size_t remainingActive = prevActiveCount;
-			for (auto& s : _slots) {
+			for (auto& s : m_slots) {
 				if (!s.active) continue;
 				s.isPrimary = false;
 				if (remainingActive > 1u && s.weight < 1e-4f && s.upperWeight < 1e-4f) {
@@ -136,37 +136,37 @@ namespace OSF::Locomotion::Animation
 			std::size_t dstIdx = 0;
 			float minW = 2.0f;
 			for (std::size_t i = 0; i < kMaxSlots; ++i) {
-				if (!_slots[i].active) {
+				if (!m_slots[i].active) {
 					dstIdx = i;
 					break;
 				}
-				const float slotW = std::max(_slots[i].weight, _slots[i].upperWeight);
+				const float slotW = std::max(m_slots[i].weight, m_slots[i].upperWeight);
 				if (slotW < minW) {
 					minW = slotW;
 					dstIdx = i;
 				}
 			}
 
-			auto& dst = _slots[dstIdx];
-			_lastEvictedWeight = dst.active ? std::max(dst.weight, dst.upperWeight) : 0.0f;
+			auto& dst = m_slots[dstIdx];
+			m_lastEvictedWeight = dst.active ? std::max(dst.weight, dst.upperWeight) : 0.0f;
 			dst.active = true;
-			dst.clipIndex = a_clipIndex;
-			dst.poseIndex = a_clipIndex;
-			dst.localTimeSec = std::clamp(a_startTimeSec, 0.0f, std::max(0.0f, a_durationSec));
-			dst.durationSec = std::max(0.0f, a_durationSec);
-			dst.playRate = a_playRate;
-			dst.isLoop = a_isLoop;
+			dst.clipIndex = clipIndex;
+			dst.poseIndex = clipIndex;
+			dst.localTimeSec = std::clamp(startTimeSec, 0.0f, std::max(0.0f, durationSec));
+			dst.durationSec = std::max(0.0f, durationSec);
+			dst.playRate = playRate;
+			dst.isLoop = isLoop;
 			dst.isPrimary = true;
 			dst.freezeBlendIn = false;
-			dst.curve = a_curve;
+			dst.curve = curve;
 			dst.fadeElapsed = wasEmpty ? std::max(blendDur, upperDur) : initElapsed;
 			dst.fadeDuration = blendDur;
-			dst.rootFadeDuration = blendDur * std::clamp(a_rootBlendScale, 0.5f, 1.0f);
+			dst.rootFadeDuration = blendDur * std::clamp(rootBlendScale, 0.5f, 1.0f);
 			dst.upperFadeDuration = upperDur;
 			dst.weight = wasEmpty ? 1.0f : 0.0f;
 			dst.upperWeight = wasEmpty ? 1.0f : 0.0f;
-			dst.pushOrder = ++_nextPushOrder;
-			dst.orientWarpCw = wasEmpty ? 0.0f : a_initialOrientWarpCw;
+			dst.pushOrder = ++m_nextPushOrder;
+			dst.orientWarpCw = wasEmpty ? 0.0f : initialOrientWarpCw;
 			dst.hipWarpCw.reset();
 			dst.steeredTurn = false;
 
@@ -179,23 +179,23 @@ namespace OSF::Locomotion::Animation
 		// is interrupted or reversed mid-maneuver so the canceled clip stops evaluating immediately
 		// and blended feature curves (contactL/R, rootYawRate, rootSpeed) switch cleanly.
 		BlendStackSlot& ReplaceWithSingleClip(
-			std::int32_t a_clipIndex,
-			float        a_startTimeSec,
-			bool         a_isLoop,
-			float        a_durationSec,
-			float        a_playRate,
-			float        a_initialOrientWarpCw = 0.0f) noexcept
+			std::int32_t clipIndex,
+			float        startTimeSec,
+			bool         isLoop,
+			float        durationSec,
+			float        playRate,
+			float        initialOrientWarpCw = 0.0f) noexcept
 		{
-			_slots = {};
-			_lastEvictedWeight = 0.0f;
-			auto& dst = _slots[0];
+			m_slots = {};
+			m_lastEvictedWeight = 0.0f;
+			auto& dst = m_slots[0];
 			dst.active = true;
-			dst.clipIndex = a_clipIndex;
-			dst.poseIndex = a_clipIndex;
-			dst.localTimeSec = std::clamp(a_startTimeSec, 0.0f, std::max(0.0f, a_durationSec));
-			dst.durationSec = std::max(0.0f, a_durationSec);
-			dst.playRate = a_playRate;
-			dst.isLoop = a_isLoop;
+			dst.clipIndex = clipIndex;
+			dst.poseIndex = clipIndex;
+			dst.localTimeSec = std::clamp(startTimeSec, 0.0f, std::max(0.0f, durationSec));
+			dst.durationSec = std::max(0.0f, durationSec);
+			dst.playRate = playRate;
+			dst.isLoop = isLoop;
 			dst.isPrimary = true;
 			dst.freezeBlendIn = false;
 			dst.curve = BlendCurve::kQuintic;
@@ -206,8 +206,8 @@ namespace OSF::Locomotion::Animation
 			dst.upperFadeDuration = 0.20f;
 			dst.weight = 1.0f;
 			dst.upperWeight = 1.0f;
-			dst.pushOrder = ++_nextPushOrder;
-			dst.orientWarpCw = a_initialOrientWarpCw;
+			dst.pushOrder = ++m_nextPushOrder;
+			dst.orientWarpCw = initialOrientWarpCw;
 			return dst;
 		}
 
@@ -215,25 +215,25 @@ namespace OSF::Locomotion::Animation
 		// stride can keep playing through the crossfade, but its influence must stop
 		// increasing the moment steering changes. Sharp cuts need pose continuity too.
 		[[nodiscard]] InterruptionDeadBlendDecision PrepareInterruption(
-			const Matching::MotionDatabase& a_db,
-			std::int32_t                    a_nextIndex,
-			bool                            a_explicitCancel,
-			float                           a_blendScale) noexcept
+			const Matching::MotionDatabase& db,
+			std::int32_t                    nextIndex,
+			bool                            explicitCancel,
+			float                           blendScale) noexcept
 		{
 			InterruptionDeadBlendDecision out{};
-			if (a_nextIndex < 0 || static_cast<std::size_t>(a_nextIndex) >= a_db.clips.size()) {
+			if (nextIndex < 0 || static_cast<std::size_t>(nextIndex) >= db.clips.size()) {
 				return out;
 			}
-			const auto& next = a_db.clips[static_cast<std::size_t>(a_nextIndex)];
+			const auto& next = db.clips[static_cast<std::size_t>(nextIndex)];
 			bool trigger = false;
 			float canceledW = 0.0f;
-			for (auto& slot : _slots) {
-				if (!slot.active || slot.clipIndex < 0 || static_cast<std::size_t>(slot.clipIndex) >= a_db.clips.size()) {
+			for (auto& slot : m_slots) {
+				if (!slot.active || slot.clipIndex < 0 || static_cast<std::size_t>(slot.clipIndex) >= db.clips.size()) {
 					continue;
 				}
-				const auto& cur = a_db.clips[static_cast<std::size_t>(slot.clipIndex)];
+				const auto& cur = db.clips[static_cast<std::size_t>(slot.clipIndex)];
 				const float weight = std::max(slot.weight, slot.upperWeight);
-				if (a_explicitCancel && slot.isPrimary) {
+				if (explicitCancel && slot.isPrimary) {
 					trigger = true;
 					canceledW = std::max(canceledW, weight);
 					continue;
@@ -252,7 +252,7 @@ namespace OSF::Locomotion::Animation
 				if (!action && !reface) continue;
 
 				const bool opposite = (cur.turnDir != 0 && next.turnDir != 0 && cur.turnDir != next.turnDir) ||
-					(cut && (next.isPivot || next.isBoxCut) && OpposedStrafeExits(a_db, cur, next));
+					(cut && (next.isPivot || next.isBoxCut) && OpposedStrafeExits(db, cur, next));
 				const bool invalidated = opposite || next.isStop ||
 					(action && (next.isLoop || (cur.isTurn180 && !next.isTurn180))) ||
 					(reface && (next.isTurn || next.isPivot || next.isBoxCut));
@@ -275,7 +275,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const float cw = std::clamp(canceledW, 0.0f, 1.0f);
-			const float scale = std::clamp(a_blendScale, 0.65f, 1.35f);
+			const float scale = std::clamp(blendScale, 0.65f, 1.35f);
 			out.useDeadBlend = true;
 			out.canceledWeight = cw;
 			out.durationSec = std::clamp((0.070f + 0.040f * cw) * scale, 0.060f, 0.145f);
@@ -288,18 +288,18 @@ namespace OSF::Locomotion::Animation
 		// ensuring canceled slots decay strictly monotonically instead of gaining weight).
 		void FreezeDemotedBlendIn() noexcept
 		{
-			for (auto& s : _slots) {
+			for (auto& s : m_slots) {
 				if (s.active) {
 					s.freezeBlendIn = true;
 				}
 			}
 		}
 
-		[[nodiscard]] float LastEvictedWeight() const noexcept { return _lastEvictedWeight; }
+		[[nodiscard]] float LastEvictedWeight() const noexcept { return m_lastEvictedWeight; }
 
 		[[nodiscard]] bool HasSplitUpperWeights() const noexcept
 		{
-			for (const auto& s : _slots) {
+			for (const auto& s : m_slots) {
 				if (s.active && (std::abs(s.weight - s.upperWeight) > 1e-4f || std::abs(s.weight - s.rootWeight) > 1e-4f)) {
 					return true;
 				}
@@ -309,22 +309,22 @@ namespace OSF::Locomotion::Animation
 
 		// Smoothly updates an individual slot's playRate (both primary and fading-out slots track their own clip speed).
 		void UpdateSlotPlayRate(
-			std::size_t a_slotIdx,
-			float       a_targetRate,
-			float       a_dt,
-			float       a_halfLifeSec = 0.080f) noexcept
+			std::size_t slotIdx,
+			float       targetRate,
+			float       deltaTime,
+			float       halfLifeSec = 0.080f) noexcept
 		{
-			if (a_slotIdx >= kMaxSlots || !_slots[a_slotIdx].active) return;
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			auto& s = _slots[a_slotIdx];
-			s.playRate += (a_targetRate - s.playRate) * Math::ExpAlpha(dt, a_halfLifeSec);
+			if (slotIdx >= kMaxSlots || !m_slots[slotIdx].active) return;
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			auto& s = m_slots[slotIdx];
+			s.playRate += (targetRate - s.playRate) * Math::ExpAlpha(dt, halfLifeSec);
 		}
 
 		// Advances all active slots using each slot's own independent playRate and updates normalized weights.
-		void AdvanceSlots(float a_dt, bool a_holdBlend = false) noexcept
+		void AdvanceSlots(float deltaTime, bool holdBlend = false) noexcept
 		{
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			for (auto& s : _slots) {
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			for (auto& s : m_slots) {
 				if (!s.active) continue;
 				s.localTimeSec += dt * s.playRate;
 				if (s.isLoop) {
@@ -340,7 +340,7 @@ namespace OSF::Locomotion::Animation
 				// interrupted transition (normal sequential progressions keep fading older clips on schedule).
 				// On a reversal release, keep the last displayed mix while the
 				// clips advance. The braking plant takes over this same tick.
-				if (!a_holdBlend && (s.isPrimary || !s.freezeBlendIn)) {
+				if (!holdBlend && (s.isPrimary || !s.freezeBlendIn)) {
 					const float maxDur = std::max(s.fadeDuration, s.upperFadeDuration);
 					if (s.fadeElapsed < maxDur) {
 						s.fadeElapsed = std::min(maxDur, s.fadeElapsed + dt);
@@ -351,23 +351,23 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Legacy single-rate helper: sets primary slot playRate and advances all active slots.
-		void Advance(float a_dt, float a_primaryPlayRate) noexcept
+		void Advance(float deltaTime, float primaryPlayRate) noexcept
 		{
-			for (auto& s : _slots) {
+			for (auto& s : m_slots) {
 				if (s.active && s.isPrimary) {
-					s.playRate = a_primaryPlayRate;
+					s.playRate = primaryPlayRate;
 					break;
 				}
 			}
-			AdvanceSlots(a_dt);
+			AdvanceSlots(deltaTime);
 		}
 
-		[[nodiscard]] const std::array<BlendStackSlot, kMaxSlots>& Slots() const noexcept { return _slots; }
-		[[nodiscard]] std::array<BlendStackSlot, kMaxSlots>& MutableSlots() noexcept { return _slots; }
+		[[nodiscard]] const std::array<BlendStackSlot, kMaxSlots>& Slots() const noexcept { return m_slots; }
+		[[nodiscard]] std::array<BlendStackSlot, kMaxSlots>& MutableSlots() noexcept { return m_slots; }
 
 		[[nodiscard]] const BlendStackSlot* PrimarySlot() const noexcept
 		{
-			for (const auto& s : _slots) {
+			for (const auto& s : m_slots) {
 				if (s.active && s.isPrimary) return &s;
 			}
 			return nullptr;
@@ -376,38 +376,38 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] std::size_t ActiveCount() const noexcept
 		{
 			std::size_t n = 0;
-			for (const auto& s : _slots) {
+			for (const auto& s : m_slots) {
 				if (s.active) ++n;
 			}
 			return n;
 		}
 
-		// Blends `a_count` sampled AoS joint poses with normalized weights (exact sequential SLERP
+		// Blends `count` sampled AoS joint poses with normalized weights (exact sequential SLERP
 		// for rotations + linear interpolation for translations).
 		static void BlendPoses(
-			const std::vector<Matching::InertialPoseJoint>* const a_poses[],
-			const float                                           a_weights[],
-			std::size_t                                           a_count,
-			std::vector<Matching::InertialPoseJoint>&             a_out) noexcept
+			const std::vector<Matching::InertialPoseJoint>* const poses[],
+			const float                                           weights[],
+			std::size_t                                           count,
+			std::vector<Matching::InertialPoseJoint>&             out) noexcept
 		{
-			if (a_count == 0 || !a_poses[0]) return;
-			const std::size_t nJoints = a_poses[0]->size();
-			if (a_count == 1) {
-				a_out = *a_poses[0];
+			if (count == 0 || !poses[0]) return;
+			const std::size_t nJoints = poses[0]->size();
+			if (count == 1) {
+				out = *poses[0];
 				return;
 			}
-			a_out.resize(nJoints);
+			out.resize(nJoints);
 
 			// Fast exact accumulation: start from pose 0, sequentially blend pose k with weight w_k / sum_{0..k} w_j.
 			for (std::size_t j = 0; j < nJoints; ++j) {
-				auto acc = (*a_poses[0])[j];
-				float wSum = a_weights[0];
-				for (std::size_t s = 1; s < a_count; ++s) {
-					const float ws = a_weights[s];
-					if (ws <= 1e-5f || !a_poses[s] || a_poses[s]->size() != nJoints) continue;
+				auto acc = (*poses[0])[j];
+				float wSum = weights[0];
+				for (std::size_t s = 1; s < count; ++s) {
+					const float ws = weights[s];
+					if (ws <= 1e-5f || !poses[s] || poses[s]->size() != nJoints) continue;
 					const float denom = wSum + ws;
 					const float t = (denom > 1e-6f) ? (ws / denom) : 1.0f;
-					const auto& src = (*a_poses[s])[j];
+					const auto& src = (*poses[s])[j];
 					for (int k = 0; k < 3; ++k) {
 						acc.pos[k] += (src.pos[k] - acc.pos[k]) * t;
 					}
@@ -416,7 +416,7 @@ namespace OSF::Locomotion::Animation
 					for (int k = 0; k < 4; ++k) acc.rot[k] = blendedQ[k];
 					wSum = denom;
 				}
-				a_out[j] = acc;
+				out[j] = acc;
 			}
 		}
 
@@ -425,18 +425,18 @@ namespace OSF::Locomotion::Animation
 		// Sample the authored +0.6 to +1.0 s trajectory from mid-clip, past the
 		// entry approach. The sign of a turn or the plant foot cannot identify it.
 		[[nodiscard]] static bool OpposedStrafeExits(
-			const Matching::MotionDatabase& a_db,
-			const Matching::ClipEntry&      a_from,
-			const Matching::ClipEntry&      a_to) noexcept
+			const Matching::MotionDatabase& db,
+			const Matching::ClipEntry&      from,
+			const Matching::ClipEntry&      to) noexcept
 		{
 			auto exit = [&](const Matching::ClipEntry& clip) -> std::array<float, 2> {
 				const auto frame = static_cast<std::size_t>(clip.startFrameIndex) + clip.frameCount / 2u;
-				if (clip.frameCount == 0 || frame >= a_db.frames.size()) return {};
-				const auto& p = a_db.frames[frame].trajPosXY;
+				if (clip.frameCount == 0 || frame >= db.frames.size()) return {};
+				const auto& p = db.frames[frame].trajPosXY;
 				return { p[4][0] - p[3][0], p[4][1] - p[3][1] };
 			};
-			const auto a = exit(a_from);
-			const auto b = exit(a_to);
+			const auto a = exit(from);
+			const auto b = exit(to);
 			const float aa = a[0] * a[0] + a[1] * a[1];
 			const float bb = b[0] * b[0] + b[1] * b[1];
 			// Same directional tolerance as SearchStrafe's activePivotOpposesInput.
@@ -450,7 +450,7 @@ namespace OSF::Locomotion::Animation
 			std::size_t order[kMaxSlots]{};
 			std::size_t nActive = 0;
 			for (std::size_t i = 0; i < kMaxSlots; ++i) {
-				if (_slots[i].active) {
+				if (m_slots[i].active) {
 					order[nActive++] = i;
 				}
 			}
@@ -460,7 +460,7 @@ namespace OSF::Locomotion::Animation
 			for (std::size_t i = 1; i < nActive; ++i) {
 				const std::size_t key = order[i];
 				std::size_t j = i;
-				while (j > 0 && _slots[order[j - 1]].pushOrder < _slots[key].pushOrder) {
+				while (j > 0 && m_slots[order[j - 1]].pushOrder < m_slots[key].pushOrder) {
 					order[j] = order[j - 1];
 					--j;
 				}
@@ -472,7 +472,7 @@ namespace OSF::Locomotion::Animation
 			float remUpper = 1.0f;
 			bool prunedAny = false;
 			for (std::size_t r = 0; r < nActive; ++r) {
-				auto& s = _slots[order[r]];
+				auto& s = m_slots[order[r]];
 				// Prune imperceptible (< 0.5%) residual trailing slots so rapid transitions don't
 				// keep sampling 3-5 concurrent ozz clips across the flat quintic tail.
 				if (r > 0 && remLower < 0.005f && remUpper < 0.005f) {
@@ -512,7 +512,7 @@ namespace OSF::Locomotion::Animation
 				float totalRoot = 0.0f;
 				float totalLower = 0.0f;
 				float totalUpper = 0.0f;
-				for (const auto& s : _slots) {
+				for (const auto& s : m_slots) {
 					if (s.active) {
 						totalRoot += s.rootWeight;
 						totalLower += s.weight;
@@ -520,35 +520,35 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 				if (totalRoot > 1e-5f) {
-					for (auto& s : _slots) {
+					for (auto& s : m_slots) {
 						if (s.active) s.rootWeight /= totalRoot;
 					}
 				}
 				if (totalLower > 1e-5f) {
 					const float inv = 1.0f / totalLower;
-					for (auto& s : _slots) {
+					for (auto& s : m_slots) {
 						if (s.active) s.weight *= inv;
 					}
 				} else {
-					for (auto& s : _slots) {
+					for (auto& s : m_slots) {
 						if (s.active && s.isPrimary) s.weight = 1.0f;
 					}
 				}
 				if (totalUpper > 1e-5f) {
 					const float inv = 1.0f / totalUpper;
-					for (auto& s : _slots) {
+					for (auto& s : m_slots) {
 						if (s.active) s.upperWeight *= inv;
 					}
 				} else {
-					for (auto& s : _slots) {
+					for (auto& s : m_slots) {
 						if (s.active && s.isPrimary) s.upperWeight = 1.0f;
 					}
 				}
 			}
 		}
 
-		std::array<BlendStackSlot, kMaxSlots> _slots{};
-		float                                 _lastEvictedWeight = 0.0f;
-		std::uint64_t                         _nextPushOrder = 0;
+		std::array<BlendStackSlot, kMaxSlots> m_slots{};
+		float                                 m_lastEvictedWeight = 0.0f;
+		std::uint64_t                         m_nextPushOrder = 0;
 	};
 }

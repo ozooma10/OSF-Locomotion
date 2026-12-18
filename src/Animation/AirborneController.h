@@ -181,9 +181,9 @@ namespace OSF::Locomotion::Animation
 			float lowStepOffStandMoveExitSec = 0.10f;
 		};
 
-		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason a_reason) noexcept
+		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason reason) noexcept
 		{
-			switch (a_reason) {
+			switch (reason) {
 			case AirborneYieldReason::kBoostPack:            return "boostPack";
 			case AirborneYieldReason::kModdedJetpack:        return "moddedJetpack";
 			case AirborneYieldReason::kMantling:             return "mantling";
@@ -200,9 +200,9 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		[[nodiscard]] static const char* PhaseName(AirbornePhase a_phase) noexcept
+		[[nodiscard]] static const char* PhaseName(AirbornePhase phase) noexcept
 		{
-			switch (a_phase) {
+			switch (phase) {
 			case AirbornePhase::kGrounded:  return "GROUNDED";
 			case AirbornePhase::kJumpStart: return "JUMP_START";
 			case AirbornePhase::kStepOff:   return "STEP_OFF";
@@ -214,42 +214,42 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Gravity scaling curves (1.0 = Earth 1G, 0.16 = Luna, 2.0 = High-G).
-		[[nodiscard]] static float ComputeAirPlayRate(float a_gravityG) noexcept
+		[[nodiscard]] static float ComputeAirPlayRate(float gravityG) noexcept
 		{
-			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
+			const float g = std::clamp(gravityG, 0.10f, 3.0f);
 			return std::clamp(std::pow(g, 0.30f), 0.58f, 1.28f);
 		}
 
-		[[nodiscard]] static float ComputeTakeoffPlayRate(float a_gravityG) noexcept
+		[[nodiscard]] static float ComputeTakeoffPlayRate(float gravityG) noexcept
 		{
-			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
+			const float g = std::clamp(gravityG, 0.10f, 3.0f);
 			return std::clamp(std::pow(g, 0.22f), 0.72f, 1.22f);
 		}
 
-		[[nodiscard]] static float ComputeLandPlayRate(float a_gravityG, bool a_heavy) noexcept
+		[[nodiscard]] static float ComputeLandPlayRate(float gravityG, bool heavy) noexcept
 		{
-			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
+			const float g = std::clamp(gravityG, 0.10f, 3.0f);
 			const float base = std::clamp(std::pow(g, 0.15f), 0.84f, 1.12f);
-			return a_heavy ? std::clamp(base * 0.96f, 0.82f, 1.10f) : base;
+			return heavy ? std::clamp(base * 0.96f, 0.82f, 1.10f) : base;
 		}
 
-		[[nodiscard]] static float ComputeHeavyImpactSpeedThresh(float a_gravityG, const Config& a_cfg = {}) noexcept
+		[[nodiscard]] static float ComputeHeavyImpactSpeedThresh(float gravityG, const Config& cfg = {}) noexcept
 		{
-			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
-			return std::clamp(a_cfg.baseHeavyImpactSpeedMps / std::pow(g, 0.25f), 7.5f, 12.5f);
+			const float g = std::clamp(gravityG, 0.10f, 3.0f);
+			return std::clamp(cfg.baseHeavyImpactSpeedMps / std::pow(g, 0.25f), 7.5f, 12.5f);
 		}
 
-		[[nodiscard]] static float ComputeHeavyFallDropThresh(float a_gravityG, const Config& a_cfg = {}) noexcept
+		[[nodiscard]] static float ComputeHeavyFallDropThresh(float gravityG, const Config& cfg = {}) noexcept
 		{
-			const float g = std::clamp(a_gravityG, 0.10f, 3.0f);
-			return std::clamp(a_cfg.baseHeavyFallDropM / std::pow(g, 0.35f), 2.4f, 6.8f);
+			const float g = std::clamp(gravityG, 0.10f, 3.0f);
+			return std::clamp(cfg.baseHeavyFallDropM / std::pow(g, 0.35f), 2.4f, 6.8f);
 		}
 
-		void Configure(const Matching::MotionDatabase& a_db) noexcept
+		void Configure(const Matching::MotionDatabase& db) noexcept
 		{
 			ClearCatalog();
-			for (std::size_t i = 0; i < a_db.clips.size(); ++i) {
-				const auto& c = a_db.clips[i];
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				const auto& c = db.clips[i];
 				if (!c.isJump) {
 					continue;
 				}
@@ -261,7 +261,7 @@ namespace OSF::Locomotion::Animation
 				// the forward stand pair and the nearest-gait fill below.
 				const auto dir = ClipDirection(c.name);
 				if (dir != Direction::kForward) {
-					auto& slots = _directional[static_cast<std::size_t>(dir)];
+					auto& slots = m_directional[static_cast<std::size_t>(dir)];
 					if (c.jumpKind == Matching::JumpClipKind::kStart) {
 						slots.start[f] = idx;
 					} else if (c.jumpKind == Matching::JumpClipKind::kLandLight) {
@@ -271,31 +271,31 @@ namespace OSF::Locomotion::Animation
 					} else {
 						continue;
 					}
-					++_jumpClipCount;
-					_hasDirections = true;
+					++m_jumpClipCount;
+					m_hasDirections = true;
 					continue;
 				}
 
 				switch (c.jumpKind) {
 				case Matching::JumpClipKind::kStart:
-					_startClips[g][f] = idx;
-					++_jumpClipCount;
+					m_startClips[g][f] = idx;
+					++m_jumpClipCount;
 					break;
 				case Matching::JumpClipKind::kStepOff:
-					_stepOffClips[g][f] = idx;
-					++_jumpClipCount;
+					m_stepOffClips[g][f] = idx;
+					++m_jumpClipCount;
 					break;
 				case Matching::JumpClipKind::kFallLoop:
-					_fallLoopClip = idx;
-					++_jumpClipCount;
+					m_fallLoopClip = idx;
+					++m_jumpClipCount;
 					break;
 				case Matching::JumpClipKind::kLandLight:
-					_landLightClips[g][f] = idx;
-					++_jumpClipCount;
+					m_landLightClips[g][f] = idx;
+					++m_jumpClipCount;
 					break;
 				case Matching::JumpClipKind::kLandHeavy:
-					_landHeavyClips[g][f] = idx;
-					++_jumpClipCount;
+					m_landHeavyClips[g][f] = idx;
+					++m_jumpClipCount;
 					break;
 				default:
 					break;
@@ -323,159 +323,159 @@ namespace OSF::Locomotion::Animation
 					}
 				}
 			};
-			fillTable(_startClips);
-			fillTable(_stepOffClips);
-			fillTable(_landLightClips);
-			fillTable(_landHeavyClips);
+			fillTable(m_startClips);
+			fillTable(m_stepOffClips);
+			fillTable(m_landLightClips);
+			fillTable(m_landHeavyClips);
 
-			_configured = (_fallLoopClip >= 0 && _startClips[0][0] >= 0 && _landLightClips[0][0] >= 0);
+			m_configured = (m_fallLoopClip >= 0 && m_startClips[0][0] >= 0 && m_landLightClips[0][0] >= 0);
 			Reset();
 		}
 
-		[[nodiscard]] bool IsConfigured() const noexcept { return _configured; }
-		[[nodiscard]] std::uint32_t JumpClipCount() const noexcept { return _jumpClipCount; }
-		[[nodiscard]] AirbornePhase Phase() const noexcept { return _phase; }
-		[[nodiscard]] float EffectiveGravityG() const noexcept { return _effectiveGravityG; }
-		[[nodiscard]] bool IsAirborneOrLanding() const noexcept { return _phase != AirbornePhase::kGrounded; }
+		[[nodiscard]] bool IsConfigured() const noexcept { return m_configured; }
+		[[nodiscard]] std::uint32_t JumpClipCount() const noexcept { return m_jumpClipCount; }
+		[[nodiscard]] AirbornePhase Phase() const noexcept { return m_phase; }
+		[[nodiscard]] float EffectiveGravityG() const noexcept { return m_effectiveGravityG; }
+		[[nodiscard]] bool IsAirborneOrLanding() const noexcept { return m_phase != AirbornePhase::kGrounded; }
 
 		void Reset() noexcept
 		{
-			_phase = AirbornePhase::kGrounded;
-			_activeClip = -1;
-			_jumpTravel = {};
-			_airTimeSec = 0.0f;
-			_preLandTimeSec = 0.0f;
-			_landingTimeSec = 0.0f;
-			_landingIsHeavy = false;
-			_lowStepOffLand = false;
-			_fallLoopGroundConfirmSec = 0.0f;
-			_lastFallLoopFastExitSec = -10.0;
-			_landingGait = 0;
-			_peakZ = 0.0f;
-			_minVz = 0.0f;
-			_reachedApex = false;
-			_hasPrevZ = false;
-			_prevZ = 0.0f;
-			_lastUpdateSec = -1.0;
-			_smoothedVz = 0.0f;
-			_prevSmoothedVz = 0.0f;
-			_prevInJumpState = false;
-			_measuredGravityG = 1.0f;
-			_effectiveGravityG = 1.0f;
-			_boostYieldUntilSec = -1.0;
-			_wasYieldedAirborne = false;
-			_yieldedPeakZ = 0.0f;
-			_yieldedMinVz = 0.0f;
-			_zHistHead = 0;
-			_zHistCount = 0;
+			m_phase = AirbornePhase::kGrounded;
+			m_activeClip = -1;
+			m_jumpTravel = {};
+			m_airTimeSec = 0.0f;
+			m_preLandTimeSec = 0.0f;
+			m_landingTimeSec = 0.0f;
+			m_landingIsHeavy = false;
+			m_lowStepOffLand = false;
+			m_fallLoopGroundConfirmSec = 0.0f;
+			m_lastFallLoopFastExitSec = -10.0;
+			m_landingGait = 0;
+			m_peakZ = 0.0f;
+			m_minVz = 0.0f;
+			m_reachedApex = false;
+			m_hasPrevZ = false;
+			m_prevZ = 0.0f;
+			m_lastUpdateSec = -1.0;
+			m_smoothedVz = 0.0f;
+			m_prevSmoothedVz = 0.0f;
+			m_prevInJumpState = false;
+			m_measuredGravityG = 1.0f;
+			m_effectiveGravityG = 1.0f;
+			m_boostYieldUntilSec = -1.0;
+			m_wasYieldedAirborne = false;
+			m_yieldedPeakZ = 0.0f;
+			m_yieldedMinVz = 0.0f;
+			m_zHistHead = 0;
+			m_zHistCount = 0;
 		}
 
 		// Soft reset when yielding to vanilla (preserves Z history & gravity estimate so re-entry
 		// right after a boostpack pulse or brief pause stays smooth).
-		// Pass a_preserveYieldedKinematics=true when the yield came from an airborne ability
+		// Pass preserveYieldedKinematics=true when the yield came from an airborne ability
 		// (boostpack / Grav Dash / Glide) so touchdown still triggers cushioned GASP Landing.
-		void OnYielded(bool a_preserveYieldedKinematics = false) noexcept
+		void OnYielded(bool preserveYieldedKinematics = false) noexcept
 		{
-			_phase = AirbornePhase::kGrounded;
-			_activeClip = -1;
-			_jumpTravel = {};
-			_airTimeSec = 0.0f;
-			_preLandTimeSec = 0.0f;
-			_landingTimeSec = 0.0f;
-			_landingIsHeavy = false;
-			_lowStepOffLand = false;
-			_fallLoopGroundConfirmSec = 0.0f;
-			_lastFallLoopFastExitSec = -10.0;
-			_reachedApex = false;
-			_minVz = 0.0f;
-			if (!a_preserveYieldedKinematics) {
-				_wasYieldedAirborne = false;
-				_yieldedPeakZ = 0.0f;
-				_yieldedMinVz = 0.0f;
+			m_phase = AirbornePhase::kGrounded;
+			m_activeClip = -1;
+			m_jumpTravel = {};
+			m_airTimeSec = 0.0f;
+			m_preLandTimeSec = 0.0f;
+			m_landingTimeSec = 0.0f;
+			m_landingIsHeavy = false;
+			m_lowStepOffLand = false;
+			m_fallLoopGroundConfirmSec = 0.0f;
+			m_lastFallLoopFastExitSec = -10.0;
+			m_reachedApex = false;
+			m_minVz = 0.0f;
+			if (!preserveYieldedKinematics) {
+				m_wasYieldedAirborne = false;
+				m_yieldedPeakZ = 0.0f;
+				m_yieldedMinVz = 0.0f;
 				// Clear pre-yield Z & vertical velocity so resuming after a 1-2s mantle / Parkour
 				// traversal never divides the whole climb/drop by a single frame dt.
-				_hasPrevZ = false;
-				_lastUpdateSec = -1.0;
-				_smoothedVz = 0.0f;
-				_prevSmoothedVz = 0.0f;
-				_zHistCount = 0;
+				m_hasPrevZ = false;
+				m_lastUpdateSec = -1.0;
+				m_smoothedVz = 0.0f;
+				m_prevSmoothedVz = 0.0f;
+				m_zHistCount = 0;
 			}
 		}
 
 		[[nodiscard]] AirborneStepResult Update(
-			const Matching::MotionDatabase& a_db,
-			const AirborneInput&            a_in,
-			std::int32_t                    a_currentClip,
-			float                           a_currentLocalTimeSec,
-			const Config&                   a_cfg = {}) noexcept
+			const Matching::MotionDatabase& db,
+			const AirborneInput&            in,
+			std::int32_t                    currentClip,
+			float                           currentLocalTimeSec,
+			const Config&                   cfg = {}) noexcept
 		{
 			AirborneStepResult out{};
-			const float dt = std::clamp(a_in.dt, 0.001f, 0.1f);
+			const float dt = std::clamp(in.dt, 0.001f, 0.1f);
 
 			// 1. Update vertical kinematics & rolling Z history (always runs, even when yielding).
-			float prevSmoothedVz = _smoothedVz;
+			float prevSmoothedVz = m_smoothedVz;
 			float rawVz = 0.0f;
 			const bool timeGap =
-				(_lastUpdateSec >= 0.0) &&
-				((a_in.nowSec - _lastUpdateSec) > 0.15 || (a_in.nowSec - _lastUpdateSec) < -0.05);
-			if (_hasPrevZ && !timeGap) {
-				const float dz = a_in.capsuleZ - _prevZ;
+				(m_lastUpdateSec >= 0.0) &&
+				((in.nowSec - m_lastUpdateSec) > 0.15 || (in.nowSec - m_lastUpdateSec) < -0.05);
+			if (m_hasPrevZ && !timeGap) {
+				const float dz = in.capsuleZ - m_prevZ;
 				if (std::abs(dz) > 3.5f) {
 					// Teleport / cell load guard.
-					_zHistCount = 0;
-					_smoothedVz = 0.0f;
-					_prevSmoothedVz = 0.0f;
+					m_zHistCount = 0;
+					m_smoothedVz = 0.0f;
+					m_prevSmoothedVz = 0.0f;
 					prevSmoothedVz = 0.0f;
-					_peakZ = a_in.capsuleZ;
+					m_peakZ = in.capsuleZ;
 				} else {
 					rawVz = dz / dt;
 					// Ignore discrete 1-frame Havok stair step-ups (+35cm -> +25 m/s) and down-snaps
-					// (-45cm -> -32 m/s) while grounded so geometric step snaps never spike _smoothedVz
+					// (-45cm -> -32 m/s) while grounded so geometric step snaps never spike m_smoothedVz
 					// into +13 m/s STEP_OFF or -6 m/s JUMP_START artifacts.
-					if (_phase == AirbornePhase::kGrounded && std::abs(rawVz) > 10.0f) {
+					if (m_phase == AirbornePhase::kGrounded && std::abs(rawVz) > 10.0f) {
 						rawVz = 0.0f;
 					} else {
 						rawVz = std::clamp(rawVz, -28.0f, 20.0f);
 					}
 					const float alpha = 1.0f - std::exp(-dt / 0.025f);
-					_smoothedVz += (rawVz - _smoothedVz) * alpha;
+					m_smoothedVz += (rawVz - m_smoothedVz) * alpha;
 				}
 			} else {
-				_zHistCount = 0;
-				_smoothedVz = 0.0f;
-				_prevSmoothedVz = 0.0f;
+				m_zHistCount = 0;
+				m_smoothedVz = 0.0f;
+				m_prevSmoothedVz = 0.0f;
 				prevSmoothedVz = 0.0f;
-				_peakZ = a_in.capsuleZ;
+				m_peakZ = in.capsuleZ;
 			}
-			_prevZ = a_in.capsuleZ;
-			_lastUpdateSec = a_in.nowSec;
-			_hasPrevZ = true;
-			_prevSmoothedVz = prevSmoothedVz;
+			m_prevZ = in.capsuleZ;
+			m_lastUpdateSec = in.nowSec;
+			m_hasPrevZ = true;
+			m_prevSmoothedVz = prevSmoothedVz;
 
-			const bool sustainedFallDrop = UpdateZHistoryAndCheckFall(a_in.nowSec, a_in.capsuleZ, a_cfg);
+			const bool sustainedFallDrop = UpdateZHistoryAndCheckFall(in.nowSec, in.capsuleZ, cfg);
 
 			// Update effective gravity (native fGravityScale primary; freefall physics dvz/dt fallback).
-			const bool inActiveAir = (_phase == AirbornePhase::kJumpStart ||
-			                          _phase == AirbornePhase::kStepOff ||
-			                          _phase == AirbornePhase::kFallLoop ||
-			                          _phase == AirbornePhase::kPreLand);
-			const bool nativeBoost = a_in.hasSyncJumpState && (a_in.syncJumpState == 3);
-			if (inActiveAir && !nativeBoost && _airTimeSec >= 0.12f && _smoothedVz < -0.4f) {
-				const float accelZ = (_smoothedVz - prevSmoothedVz) / dt;
+			const bool inActiveAir = (m_phase == AirbornePhase::kJumpStart ||
+			                          m_phase == AirbornePhase::kStepOff ||
+			                          m_phase == AirbornePhase::kFallLoop ||
+			                          m_phase == AirbornePhase::kPreLand);
+			const bool nativeBoost = in.hasSyncJumpState && (in.syncJumpState == 3);
+			if (inActiveAir && !nativeBoost && m_airTimeSec >= 0.12f && m_smoothedVz < -0.4f) {
+				const float accelZ = (m_smoothedVz - prevSmoothedVz) / dt;
 				if (accelZ < -0.6f && accelZ > -35.0f) {
 					const float sampleG = std::clamp(-accelZ / 9.81f, 0.10f, 3.0f);
 					const float gAlpha = 1.0f - std::exp(-dt / 0.18f);
-					_measuredGravityG += (sampleG - _measuredGravityG) * gAlpha;
+					m_measuredGravityG += (sampleG - m_measuredGravityG) * gAlpha;
 				}
 			}
-			if (a_in.hasGravityScale && std::isfinite(a_in.nativeGravityScale) && a_in.nativeGravityScale > 0.02f) {
-				_effectiveGravityG = std::clamp(a_in.nativeGravityScale, 0.10f, 3.0f);
+			if (in.hasGravityScale && std::isfinite(in.nativeGravityScale) && in.nativeGravityScale > 0.02f) {
+				m_effectiveGravityG = std::clamp(in.nativeGravityScale, 0.10f, 3.0f);
 			} else {
-				_effectiveGravityG = _measuredGravityG;
+				m_effectiveGravityG = m_measuredGravityG;
 			}
 
-			out.effectiveGravityG = _effectiveGravityG;
-			out.verticalVelMps = _smoothedVz;
+			out.effectiveGravityG = m_effectiveGravityG;
+			out.verticalVelMps = m_smoothedVz;
 
 			// Track height and descent even during an external handoff so touchdown
 			// can end boost cooldown. Prefer iSyncJumpState when available. The graph
@@ -483,62 +483,62 @@ namespace OSF::Locomotion::Animation
 			bool nativeJumpStart = false;
 			bool nativeJumpFall = false;
 			bool nativeTouchdown = false;
-			if (a_in.hasSyncJumpState) {
-				nativeJumpStart = (a_in.syncJumpState == 1);
-				nativeJumpFall = (a_in.syncJumpState == 2);
-				nativeTouchdown = (a_in.syncJumpState == 0);
+			if (in.hasSyncJumpState) {
+				nativeJumpStart = (in.syncJumpState == 1);
+				nativeJumpFall = (in.syncJumpState == 2);
+				nativeTouchdown = (in.syncJumpState == 0);
 			} else {
-				nativeJumpStart = a_in.inJumpState && !_prevInJumpState &&
-				                  (_smoothedVz > 0.8f || rawVz > 0.8f || a_in.jumpPressed);
-				nativeJumpFall = (a_in.inJumpState || a_in.isInAir) &&
-				                 (!a_in.hasIsTouchingGround || !a_in.isTouchingGround);
-				nativeTouchdown = a_in.isLandingGraph ||
-				                  (!a_in.inJumpState && !a_in.isInAir &&
-				                   (!a_in.hasIsTouchingGround || a_in.isTouchingGround));
+				nativeJumpStart = in.inJumpState && !m_prevInJumpState &&
+				                  (m_smoothedVz > 0.8f || rawVz > 0.8f || in.jumpPressed);
+				nativeJumpFall = (in.inJumpState || in.isInAir) &&
+				                 (!in.hasIsTouchingGround || !in.isTouchingGround);
+				nativeTouchdown = in.isLandingGraph ||
+				                  (!in.inJumpState && !in.isInAir &&
+				                   (!in.hasIsTouchingGround || in.isTouchingGround));
 			}
 			// Never trigger a false STEP_OFF when sprinting down steep ramps/stairs: require either
 			// native airborne state OR verified air clearance above terrain (> 55 cm).
 			const bool safeSustainedFall =
 				sustainedFallDrop &&
-				!a_in.hasSyncJumpState &&
-				(!a_in.hasGroundDistance || a_in.groundDistanceM >= a_cfg.rampSafeMinGroundDistM);
+				!in.hasSyncJumpState &&
+				(!in.hasGroundDistance || in.groundDistanceM >= cfg.rampSafeMinGroundDistM);
 			const bool anyAirborneSignal = nativeJumpStart || nativeJumpFall || safeSustainedFall;
 
 			// 3. Check hard-yield predicates (states that Starfield / external mods must own natively).
-			const bool zeroGByScale = a_in.hasGravityScale && std::isfinite(a_in.nativeGravityScale) &&
-			                          (a_in.nativeGravityScale <= 0.02f);
+			const bool zeroGByScale = in.hasGravityScale && std::isfinite(in.nativeGravityScale) &&
+			                          (in.nativeGravityScale <= 0.02f);
 			bool moddedBoost = false;
-			if (inActiveAir && _airTimeSec >= a_cfg.moddedBoostMinAirSec) {
-				const float dvz = _smoothedVz - prevSmoothedVz;
-				if (dvz >= a_cfg.moddedBoostDeltaVzMps && _smoothedVz > 0.5f) {
+			if (inActiveAir && m_airTimeSec >= cfg.moddedBoostMinAirSec) {
+				const float dvz = m_smoothedVz - prevSmoothedVz;
+				if (dvz >= cfg.moddedBoostDeltaVzMps && m_smoothedVz > 0.5f) {
 					moddedBoost = true;
-				} else if (_reachedApex && _smoothedVz >= a_cfg.moddedBoostPostApexVzMps) {
+				} else if (m_reachedApex && m_smoothedVz >= cfg.moddedBoostPostApexVzMps) {
 					moddedBoost = true;
 				}
 			}
 			if (nativeBoost || moddedBoost) {
-				_boostYieldUntilSec = a_in.nowSec + static_cast<double>(a_cfg.boostYieldCooldownSec);
+				m_boostYieldUntilSec = in.nowSec + static_cast<double>(cfg.boostYieldCooldownSec);
 			}
-			const bool rawBoostCooldown = (a_in.nowSec < _boostYieldUntilSec);
+			const bool rawBoostCooldown = (in.nowSec < m_boostYieldUntilSec);
 			// Immediately release boost cooldown on confirmed touchdown so post-boost landings always
 			// trigger cushioned GASP landing compression + Foot-Lock IK instead of 180ms stiff vanilla.
 			const bool boostTouchdownExit =
 				rawBoostCooldown && !nativeBoost && !moddedBoost &&
-				(nativeTouchdown || (a_in.hasGroundDistance && a_in.groundDistanceM <= 0.12f && _smoothedVz <= 0.4f));
+				(nativeTouchdown || (in.hasGroundDistance && in.groundDistanceM <= 0.12f && m_smoothedVz <= 0.4f));
 			if (boostTouchdownExit) {
-				_boostYieldUntilSec = -1.0;
+				m_boostYieldUntilSec = -1.0;
 			}
-			const bool boostCooldown = (a_in.nowSec < _boostYieldUntilSec);
+			const bool boostCooldown = (in.nowSec < m_boostYieldUntilSec);
 
 			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
-			if (a_in.isZeroG || zeroGByScale)           yieldReason = AirborneYieldReason::kZeroG;
-			else if (a_in.isSwimming)                   yieldReason = AirborneYieldReason::kSwimming;
-			else if (a_in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
-			else if (a_in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
-			else if (a_in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
-			else if (a_in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
-			else if (a_in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
-			else if (a_in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
+			if (in.isZeroG || zeroGByScale)           yieldReason = AirborneYieldReason::kZeroG;
+			else if (in.isSwimming)                   yieldReason = AirborneYieldReason::kSwimming;
+			else if (in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
+			else if (in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
+			else if (in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
+			else if (in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
+			else if (in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
+			else if (in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
 			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
 			else if (nativeBoost || boostCooldown)      yieldReason = AirborneYieldReason::kBoostPack;
 
@@ -550,45 +550,45 @@ namespace OSF::Locomotion::Animation
 					 yieldReason == AirborneYieldReason::kExternalGlide);
 				if (trackAerialYield) {
 					const bool offGround =
-						nativeBoost || moddedBoost || a_in.isExternalGlide || anyAirborneSignal ||
-						a_in.isInAir || (a_in.hasGroundDistance && a_in.groundDistanceM > 0.25f) ||
-						_phase != AirbornePhase::kGrounded;
+						nativeBoost || moddedBoost || in.isExternalGlide || anyAirborneSignal ||
+						in.isInAir || (in.hasGroundDistance && in.groundDistanceM > 0.25f) ||
+						m_phase != AirbornePhase::kGrounded;
 					if (offGround) {
-						if (!_wasYieldedAirborne) {
-							_yieldedPeakZ = (_phase != AirbornePhase::kGrounded)
-								? std::max(_peakZ, a_in.capsuleZ)
-								: a_in.capsuleZ;
-							_yieldedMinVz = (_phase != AirbornePhase::kGrounded)
-								? std::min(_minVz, _smoothedVz)
-								: std::min(0.0f, _smoothedVz);
-						} else if ((nativeBoost || moddedBoost) && _smoothedVz > -0.5f) {
+						if (!m_wasYieldedAirborne) {
+							m_yieldedPeakZ = (m_phase != AirbornePhase::kGrounded)
+								? std::max(m_peakZ, in.capsuleZ)
+								: in.capsuleZ;
+							m_yieldedMinVz = (m_phase != AirbornePhase::kGrounded)
+								? std::min(m_minVz, m_smoothedVz)
+								: std::min(0.0f, m_smoothedVz);
+						} else if ((nativeBoost || moddedBoost) && m_smoothedVz > -0.5f) {
 							// Active boost thrust arrested the fall: reset drop peak to current apex
 							// so cushioning a cliff drop with a boostpack lands Light instead of Heavy.
-							_yieldedPeakZ = a_in.capsuleZ;
-							_yieldedMinVz = std::min(0.0f, _smoothedVz);
+							m_yieldedPeakZ = in.capsuleZ;
+							m_yieldedMinVz = std::min(0.0f, m_smoothedVz);
 						} else {
-							_yieldedPeakZ = std::max(_yieldedPeakZ, a_in.capsuleZ);
-							_yieldedMinVz = std::min(_yieldedMinVz, _smoothedVz);
+							m_yieldedPeakZ = std::max(m_yieldedPeakZ, in.capsuleZ);
+							m_yieldedMinVz = std::min(m_yieldedMinVz, m_smoothedVz);
 						}
-						_wasYieldedAirborne = true;
+						m_wasYieldedAirborne = true;
 					}
-					OnYielded(/*a_preserveYieldedKinematics=*/true);
+					OnYielded(/*preserveYieldedKinematics=*/true);
 				} else {
-					OnYielded(/*a_preserveYieldedKinematics=*/false);
+					OnYielded(/*preserveYieldedKinematics=*/false);
 				}
-				_prevInJumpState = a_in.inJumpState;
+				m_prevInJumpState = in.inJumpState;
 				out.yieldReason = yieldReason;
 				out.shouldYieldToVanilla = true;
 				out.phase = AirbornePhase::kGrounded;
 				return out;
 			}
 
-			_prevInJumpState = a_in.inJumpState;
+			m_prevInJumpState = in.inJumpState;
 
-			if (!_configured || a_in.externalYieldAirborne) {
-				if (anyAirborneSignal || _phase != AirbornePhase::kGrounded) {
-					OnYielded(/*a_preserveYieldedKinematics=*/false);
-					out.yieldReason = a_in.externalYieldAirborne
+			if (!m_configured || in.externalYieldAirborne) {
+				if (anyAirborneSignal || m_phase != AirbornePhase::kGrounded) {
+					OnYielded(/*preserveYieldedKinematics=*/false);
+					out.yieldReason = in.externalYieldAirborne
 						? AirborneYieldReason::kExternalLease
 						: AirborneYieldReason::kUnconfiguredAirborne;
 					out.shouldYieldToVanilla = true;
@@ -597,186 +597,186 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const auto currentClipRemainingSec = [&]() noexcept -> float {
-				if (a_currentClip < 0 || static_cast<std::size_t>(a_currentClip) >= a_db.clips.size()) {
+				if (currentClip < 0 || static_cast<std::size_t>(currentClip) >= db.clips.size()) {
 					return 0.0f;
 				}
-				return std::max(0.0f, a_db.clips[static_cast<std::size_t>(a_currentClip)].DurationSec() - a_currentLocalTimeSec);
+				return std::max(0.0f, db.clips[static_cast<std::size_t>(currentClip)].DurationSec() - currentLocalTimeSec);
 			};
 
 			// Preserve the last real trajectory for a jump braked to a stand.
 			// Step-offs, external handoffs and released leases do not inherit it.
-			if (!a_in.travel.enabled || timeGap) {
-				_jumpTravel = {};
-			} else if (_jumpTravel.active) {
-				_jumpTravel.Track(a_in.travel);
+			if (!in.travel.enabled || timeGap) {
+				m_jumpTravel = {};
+			} else if (m_jumpTravel.active) {
+				m_jumpTravel.Track(in.travel);
 			}
 
 			const auto enterJumpStart = [&]() noexcept {
-				const std::uint8_t gait = SelectAirGait(a_in);
-				_jumpTravel = {};
-				if (_hasDirections && a_in.travel.enabled) {
-					_jumpTravel.Begin(a_in.travel);
+				const std::uint8_t gait = SelectAirGait(in);
+				m_jumpTravel = {};
+				if (m_hasDirections && in.travel.enabled) {
+					m_jumpTravel.Begin(in.travel);
 				}
-				const auto dir = _jumpTravel.Transition(a_in.travel);
-				const auto& starts = _directional[static_cast<std::size_t>(dir)].start;
-				const auto& pair = (starts[0] >= 0 || starts[1] >= 0) ? starts : _startClips[gait];
-				const std::int32_t clip = SelectBestFootClip(a_db, pair, a_in, 0u);
-				_phase = AirbornePhase::kJumpStart;
-				_activeClip = clip;
-				_airTimeSec = 0.0f;
-				_preLandTimeSec = 0.0f;
-				_landingTimeSec = 0.0f;
-				_landingIsHeavy = false;
-				_lowStepOffLand = false;
-				_fallLoopGroundConfirmSec = 0.0f;
-				_peakZ = a_in.capsuleZ;
+				const auto dir = m_jumpTravel.Transition(in.travel);
+				const auto& starts = m_directional[static_cast<std::size_t>(dir)].start;
+				const auto& pair = (starts[0] >= 0 || starts[1] >= 0) ? starts : m_startClips[gait];
+				const std::int32_t clip = SelectBestFootClip(db, pair, in, 0u);
+				m_phase = AirbornePhase::kJumpStart;
+				m_activeClip = clip;
+				m_airTimeSec = 0.0f;
+				m_preLandTimeSec = 0.0f;
+				m_landingTimeSec = 0.0f;
+				m_landingIsHeavy = false;
+				m_lowStepOffLand = false;
+				m_fallLoopGroundConfirmSec = 0.0f;
+				m_peakZ = in.capsuleZ;
 				// Never carry pre-takeoff downhill/step-snap velocity into jump impact tracking.
-				_minVz = 0.0f;
-				_reachedApex = false;
+				m_minVz = 0.0f;
+				m_reachedApex = false;
 
 				out.switchedClip = true;
 				out.isHeavyLanding = false;
 				out.clipIndex = clip;
-				out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
+				out.entryTimeSec = ComputeEntryTimeSec(db, clip, 0u);
 				out.blendDurationSec = 0.15f;  // Matches UE 5.8 GASP Get_MMBlendTime (0.15s takeoff)
-				out.playRate = ComputeTakeoffPlayRate(_effectiveGravityG);
+				out.playRate = ComputeTakeoffPlayRate(m_effectiveGravityG);
 			};
 
-			const auto enterStepOffOrFall = [&](bool a_forceFallLoop) noexcept {
-				_jumpTravel = {};
-				const bool fromAerialYield = _wasYieldedAirborne;
-				_airTimeSec = fromAerialYield ? a_cfg.minAirTimeBeforeLandSec : 0.0f;
-				_preLandTimeSec = 0.0f;
-				_landingTimeSec = 0.0f;
-				_landingIsHeavy = false;
-				_lowStepOffLand = false;
-				_fallLoopGroundConfirmSec = 0.0f;
-				_peakZ = fromAerialYield ? std::max(_yieldedPeakZ, a_in.capsuleZ) : a_in.capsuleZ;
-				_minVz = fromAerialYield
-					? std::min(_yieldedMinVz, _smoothedVz)
-					: std::clamp(_smoothedVz, -3.0f, 0.0f);
-				_wasYieldedAirborne = false;
-				_reachedApex = true;
+			const auto enterStepOffOrFall = [&](bool forceFallLoop) noexcept {
+				m_jumpTravel = {};
+				const bool fromAerialYield = m_wasYieldedAirborne;
+				m_airTimeSec = fromAerialYield ? cfg.minAirTimeBeforeLandSec : 0.0f;
+				m_preLandTimeSec = 0.0f;
+				m_landingTimeSec = 0.0f;
+				m_landingIsHeavy = false;
+				m_lowStepOffLand = false;
+				m_fallLoopGroundConfirmSec = 0.0f;
+				m_peakZ = fromAerialYield ? std::max(m_yieldedPeakZ, in.capsuleZ) : in.capsuleZ;
+				m_minVz = fromAerialYield
+					? std::min(m_yieldedMinVz, m_smoothedVz)
+					: std::clamp(m_smoothedVz, -3.0f, 0.0f);
+				m_wasYieldedAirborne = false;
+				m_reachedApex = true;
 				out.isHeavyLanding = false;
 
-				if (a_forceFallLoop || fromAerialYield || a_in.enteringFromYield || a_in.actualSpeedXY < 0.55f || _stepOffClips[1][0] < 0) {
-					_phase = AirbornePhase::kFallLoop;
-					_activeClip = _fallLoopClip;
+				if (forceFallLoop || fromAerialYield || in.enteringFromYield || in.actualSpeedXY < 0.55f || m_stepOffClips[1][0] < 0) {
+					m_phase = AirbornePhase::kFallLoop;
+					m_activeClip = m_fallLoopClip;
 					out.switchedClip = true;
-					out.clipIndex = _fallLoopClip;
+					out.clipIndex = m_fallLoopClip;
 					out.entryTimeSec = 0.0f;
-					out.blendDurationSec = a_in.enteringFromYield ? 0.16f : 0.22f;
-					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+					out.blendDurationSec = in.enteringFromYield ? 0.16f : 0.22f;
+					out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
 				} else {
-					const std::uint8_t gait = (a_in.actualSpeedXY >= 2.35f) ? 2u : 1u;
-					const std::int32_t clip = SelectBestFootClip(a_db, _stepOffClips[gait], a_in, 0u);
-					_phase = AirbornePhase::kStepOff;
-					_activeClip = clip;
+					const std::uint8_t gait = (in.actualSpeedXY >= 2.35f) ? 2u : 1u;
+					const std::int32_t clip = SelectBestFootClip(db, m_stepOffClips[gait], in, 0u);
+					m_phase = AirbornePhase::kStepOff;
+					m_activeClip = clip;
 					out.switchedClip = true;
 					out.clipIndex = clip;
-					out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
+					out.entryTimeSec = ComputeEntryTimeSec(db, clip, 0u);
 					out.blendDurationSec = 0.14f;
-					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+					out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
 				}
 			};
 
 			const auto enterFallLoop = [&]() noexcept {
-				_phase = AirbornePhase::kFallLoop;
-				_activeClip = _fallLoopClip;
-				_preLandTimeSec = 0.0f;
+				m_phase = AirbornePhase::kFallLoop;
+				m_activeClip = m_fallLoopClip;
+				m_preLandTimeSec = 0.0f;
 				out.switchedClip = true;
-				out.clipIndex = _fallLoopClip;
+				out.clipIndex = m_fallLoopClip;
 				out.entryTimeSec = 0.0f;
 				out.blendDurationSec = 0.35f;
-				out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+				out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
 			};
 
 			const auto selectLandingClip = [&](
-				bool&         a_outHeavy,
-				std::uint8_t& a_outGait,
-				std::uint32_t a_leadFrames) noexcept -> std::int32_t {
-				const float impactSpd = std::max(-_minVz, -_smoothedVz);
-				const float dropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
-				const float heavySpdThresh = ComputeHeavyImpactSpeedThresh(_effectiveGravityG, a_cfg);
-				const float heavyDropThresh = ComputeHeavyFallDropThresh(_effectiveGravityG, a_cfg);
-				a_outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
-				a_outGait = SelectLandGait(a_in);
+				bool&         outHeavy,
+				std::uint8_t& outGait,
+				std::uint32_t leadFrames) noexcept -> std::int32_t {
+				const float impactSpd = std::max(-m_minVz, -m_smoothedVz);
+				const float dropM = std::max(0.0f, m_peakZ - in.capsuleZ);
+				const float heavySpdThresh = ComputeHeavyImpactSpeedThresh(m_effectiveGravityG, cfg);
+				const float heavyDropThresh = ComputeHeavyFallDropThresh(m_effectiveGravityG, cfg);
+				outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
+				outGait = SelectLandGait(in);
 
-				const auto dir = _jumpTravel.Transition(a_in.travel);
+				const auto dir = m_jumpTravel.Transition(in.travel);
 				if (dir != Direction::kForward) {
-					const auto& slots = _directional[static_cast<std::size_t>(dir)];
-					const auto& lands = a_outHeavy ? slots.heavy : slots.light;
+					const auto& slots = m_directional[static_cast<std::size_t>(dir)];
+					const auto& lands = outHeavy ? slots.heavy : slots.light;
 					// Moving side/back landings have one take per gait. Run is
 					// the fastest authored exit. Never turn a missing moving
 					// clip into a stand landing or downgrade a heavy impact.
-					const auto& pair = lands[std::min<std::size_t>(a_outGait, 2u)];
-					const auto idx = SelectBestFootClip(a_db, pair, a_in, a_leadFrames, true);
+					const auto& pair = lands[std::min<std::size_t>(outGait, 2u)];
+					const auto idx = SelectBestFootClip(db, pair, in, leadFrames, true);
 					if (idx >= 0) return idx;
 				}
-				const auto& tbl = a_outHeavy ? _landHeavyClips : _landLightClips;
-				const std::int32_t primary = SelectBestFootClip(a_db, tbl[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
-				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
+				const auto& tbl = outHeavy ? m_landHeavyClips : m_landLightClips;
+				const std::int32_t primary = SelectBestFootClip(db, tbl[outGait], in, leadFrames, /*isLanding=*/true);
+				return (primary >= 0) ? primary : SelectBestFootClip(db, m_landLightClips[outGait], in, leadFrames, /*isLanding=*/true);
 			};
 
-			const auto enterLanding = [&](bool a_predictivePreLand, bool a_lowStepOff = false) noexcept {
+			const auto enterLanding = [&](bool predictivePreLand, bool lowStepOff = false) noexcept {
 				bool isHeavy = false;
 				std::uint8_t gait = 0;
-				const std::uint32_t leadFrames = a_predictivePreLand ? a_cfg.preLandLeadFrames : 0u;
+				const std::uint32_t leadFrames = predictivePreLand ? cfg.preLandLeadFrames : 0u;
 				const std::int32_t clip = selectLandingClip(isHeavy, gait, leadFrames);
-				_landingIsHeavy = isHeavy;
-				_lowStepOffLand = !a_predictivePreLand && a_lowStepOff && !isHeavy;
-				_landingGait = gait;
-				_activeClip = clip;
+				m_landingIsHeavy = isHeavy;
+				m_lowStepOffLand = !predictivePreLand && lowStepOff && !isHeavy;
+				m_landingGait = gait;
+				m_activeClip = clip;
 
-				if (a_predictivePreLand) {
-					_phase = AirbornePhase::kPreLand;
-					_preLandTimeSec = 0.0f;
+				if (predictivePreLand) {
+					m_phase = AirbornePhase::kPreLand;
+					m_preLandTimeSec = 0.0f;
 					out.switchedClip = true;
 					out.clipIndex = clip;
-					out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, a_cfg.preLandLeadFrames);
+					out.entryTimeSec = ComputeEntryTimeSec(db, clip, cfg.preLandLeadFrames);
 					out.blendDurationSec = 0.10f;
-					out.playRate = ComputeLandPlayRate(_effectiveGravityG, isHeavy);
+					out.playRate = ComputeLandPlayRate(m_effectiveGravityG, isHeavy);
 				} else {
-					const bool alreadyInPreLand = (_phase == AirbornePhase::kPreLand && a_currentClip == clip);
-					_phase = AirbornePhase::kLanding;
-					_landingTimeSec = 0.0f;
+					const bool alreadyInPreLand = (m_phase == AirbornePhase::kPreLand && currentClip == clip);
+					m_phase = AirbornePhase::kLanding;
+					m_landingTimeSec = 0.0f;
 					out.justTouchedDown = true;
 					out.isHeavyLanding = isHeavy;
 					out.clipIndex = clip;
-					out.playRate = ComputeLandPlayRate(_effectiveGravityG, isHeavy);
+					out.playRate = ComputeLandPlayRate(m_effectiveGravityG, isHeavy);
 					if (!alreadyInPreLand) {
 						out.switchedClip = true;
-						out.entryTimeSec = ComputeEntryTimeSec(a_db, clip, 0u);
-						out.blendDurationSec = _lowStepOffLand ? 0.22f : 0.17f;
+						out.entryTimeSec = ComputeEntryTimeSec(db, clip, 0u);
+						out.blendDurationSec = m_lowStepOffLand ? 0.22f : 0.17f;
 					}
 				}
 			};
 
 			// 4. Advance Airborne State Machine.
-			switch (_phase) {
+			switch (m_phase) {
 			case AirbornePhase::kGrounded:
 				if (nativeJumpStart) {
-					_wasYieldedAirborne = false;
+					m_wasYieldedAirborne = false;
 					enterJumpStart();
 				} else if (nativeJumpFall || safeSustainedFall) {
 					const bool recentFallLoopExit =
-						(_lastFallLoopFastExitSec > -1.0) &&
-						((a_in.nowSec - _lastFallLoopFastExitSec) >= 0.0) &&
-						((a_in.nowSec - _lastFallLoopFastExitSec) < 0.18);
-					enterStepOffOrFall(/*a_forceFallLoop=*/recentFallLoopExit);
-				} else if (_wasYieldedAirborne) {
-					const float yieldDropM = std::max(0.0f, _yieldedPeakZ - a_in.capsuleZ);
-					const float yieldImpactSpd = std::max(-_yieldedMinVz, -_smoothedVz);
+						(m_lastFallLoopFastExitSec > -1.0) &&
+						((in.nowSec - m_lastFallLoopFastExitSec) >= 0.0) &&
+						((in.nowSec - m_lastFallLoopFastExitSec) < 0.18);
+					enterStepOffOrFall(/*forceFallLoop=*/recentFallLoopExit);
+				} else if (m_wasYieldedAirborne) {
+					const float yieldDropM = std::max(0.0f, m_yieldedPeakZ - in.capsuleZ);
+					const float yieldImpactSpd = std::max(-m_yieldedMinVz, -m_smoothedVz);
 					const bool landedFromAir =
-						(nativeTouchdown || a_in.isLandingGraph) &&
+						(nativeTouchdown || in.isLandingGraph) &&
 						(yieldDropM >= 0.35f || yieldImpactSpd >= 1.8f);
 					if (landedFromAir) {
-						_peakZ = std::max(_yieldedPeakZ, a_in.capsuleZ);
-						_minVz = std::min(_yieldedMinVz, _smoothedVz);
-						_wasYieldedAirborne = false;
-						enterLanding(/*a_predictivePreLand=*/false);
+						m_peakZ = std::max(m_yieldedPeakZ, in.capsuleZ);
+						m_minVz = std::min(m_yieldedMinVz, m_smoothedVz);
+						m_wasYieldedAirborne = false;
+						enterLanding(/*predictivePreLand=*/false);
 					} else {
-						_wasYieldedAirborne = false;
+						m_wasYieldedAirborne = false;
 					}
 				}
 				break;
@@ -784,145 +784,145 @@ namespace OSF::Locomotion::Animation
 			case AirbornePhase::kJumpStart:
 			case AirbornePhase::kStepOff:
 			case AirbornePhase::kFallLoop: {
-				_airTimeSec += dt;
-				if (a_in.capsuleZ > _peakZ) _peakZ = a_in.capsuleZ;
-				if (_smoothedVz < _minVz) _minVz = _smoothedVz;
-				if (_smoothedVz < -0.25f) _reachedApex = true;
+				m_airTimeSec += dt;
+				if (in.capsuleZ > m_peakZ) m_peakZ = in.capsuleZ;
+				if (m_smoothedVz < m_minVz) m_minVz = m_smoothedVz;
+				if (m_smoothedVz < -0.25f) m_reachedApex = true;
 
 				// Never land while still climbing rapidly upward (protects against 1-frame graph sync jitter).
-				const bool notRapidlyClimbing = (_smoothedVz <= 1.2f);
-				const bool minAirMet = (_airTimeSec >= a_cfg.minAirTimeBeforeLandSec);
+				const bool notRapidlyClimbing = (m_smoothedVz <= 1.2f);
+				const bool minAirMet = (m_airTimeSec >= cfg.minAirTimeBeforeLandSec);
 				// Catch touchdown on the exact impact frame (even when Havok steps 6-11 cm into the floor
 				// and iSyncJumpState lags 2 frames / 35 ms behind physical ground contact):
 				//   1. floorContactImpact: descending fast and capsule has already crossed the floor plane.
 				//   2. rawArrestImpact: descending near ground (< 25 cm) and raw vertical velocity arrested/rebounded.
 				const bool floorContactImpact =
-					(_airTimeSec >= 0.18f) &&
-					(_smoothedVz < -2.5f) &&
-					a_in.hasGroundDistance &&
-					(a_in.groundPenetrationM > 0.005f || a_in.groundDistanceM <= 0.02f);
+					(m_airTimeSec >= 0.18f) &&
+					(m_smoothedVz < -2.5f) &&
+					in.hasGroundDistance &&
+					(in.groundPenetrationM > 0.005f || in.groundDistanceM <= 0.02f);
 				const bool rawArrestImpact =
-					(_airTimeSec >= 0.16f) &&
-					(_smoothedVz < -1.8f) &&
+					(m_airTimeSec >= 0.16f) &&
+					(m_smoothedVz < -1.8f) &&
 					(rawVz >= -0.5f) &&
-					a_in.hasGroundDistance &&
-					(a_in.groundDistanceM < 0.25f);
+					in.hasGroundDistance &&
+					(in.groundDistanceM < 0.25f);
 				const bool kinematicTouchdown =
 					floorContactImpact || rawArrestImpact ||
-					((_airTimeSec >= 0.16f) &&
+					((m_airTimeSec >= 0.16f) &&
 					 (prevSmoothedVz < -1.5f) &&
-					 (_smoothedVz > -0.35f) &&
-					 a_in.hasGroundDistance &&
-					 (a_in.groundDistanceM < 0.22f));
+					 (m_smoothedVz > -0.35f) &&
+					 in.hasGroundDistance &&
+					 (in.groundDistanceM < 0.22f));
 
 				if (minAirMet && notRapidlyClimbing && (nativeTouchdown || kinematicTouchdown)) {
-					const float dropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
-					const float impactSpd = std::max(-_minVz, -_smoothedVz);
+					const float dropM = std::max(0.0f, m_peakZ - in.capsuleZ);
+					const float impactSpd = std::max(-m_minVz, -m_smoothedVz);
 					const bool isLowCurbStepOff =
-						(_phase == AirbornePhase::kStepOff ||
-						 (_phase == AirbornePhase::kFallLoop && _airTimeSec < 0.45f)) &&
-						(dropM < a_cfg.lowStepOffMaxDropM) &&
-						(impactSpd < a_cfg.lowStepOffMaxImpactSpeedMps);
+						(m_phase == AirbornePhase::kStepOff ||
+						 (m_phase == AirbornePhase::kFallLoop && m_airTimeSec < 0.45f)) &&
+						(dropM < cfg.lowStepOffMaxDropM) &&
+						(impactSpd < cfg.lowStepOffMaxImpactSpeedMps);
 					const bool wantsFastGroundedExit =
-						isLowCurbStepOff && (a_in.hasMoveIntent || a_in.actualSpeedXY >= 0.65f);
+						isLowCurbStepOff && (in.hasMoveIntent || in.actualSpeedXY >= 0.65f);
 					if (wantsFastGroundedExit) {
 						if (nativeTouchdown && !nativeJumpFall) {
 							// Require ~2-3 consecutive grounded frames (~28 ms for kStepOff, 35 ms for kFallLoop)
 							// so 1-frame ledge-lip / vault-rail js:2->0->2 skims never bounce STEP_OFF -> kGrounded
 							// -> STEP_OFF or FALL_LOOP -> kGrounded -> STEP_OFF mid-air.
-							const float reqConfirmSec = (_phase == AirbornePhase::kFallLoop) ? 0.035f : 0.028f;
-							const bool confirmReady = (_fallLoopGroundConfirmSec >= reqConfirmSec);
+							const float reqConfirmSec = (m_phase == AirbornePhase::kFallLoop) ? 0.035f : 0.028f;
+							const bool confirmReady = (m_fallLoopGroundConfirmSec >= reqConfirmSec);
 							if (confirmReady) {
-								if (_phase == AirbornePhase::kFallLoop) {
-									_lastFallLoopFastExitSec = a_in.nowSec;
+								if (m_phase == AirbornePhase::kFallLoop) {
+									m_lastFallLoopFastExitSec = in.nowSec;
 								}
 								// Moving low-drop curb step-off: flow straight back into grounded locomotion
 								// without a 0.40s landing squat (PelvisDynamics still absorbs the gentle dip).
-								_phase = AirbornePhase::kGrounded;
-								_activeClip = -1;
-								_lowStepOffLand = false;
-								_fallLoopGroundConfirmSec = 0.0f;
+								m_phase = AirbornePhase::kGrounded;
+								m_activeClip = -1;
+								m_lowStepOffLand = false;
+								m_fallLoopGroundConfirmSec = 0.0f;
 								out.justTouchedDown = true;
 								out.justFinishedLanding = true;
 							} else {
-								_fallLoopGroundConfirmSec += dt;
-								out.clipIndex = (_phase == AirbornePhase::kFallLoop) ? _fallLoopClip : _activeClip;
-								out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+								m_fallLoopGroundConfirmSec += dt;
+								out.clipIndex = (m_phase == AirbornePhase::kFallLoop) ? m_fallLoopClip : m_activeClip;
+								out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
 							}
 						} else {
 							// Transient kinematic arrest while Starfield's authoritative iSyncJumpState==2
 							// is still active: keep the current airborne clip instead of dropping to
 							// kGrounded and immediately re-entering kStepOff on the very next frame.
-							_fallLoopGroundConfirmSec = 0.0f;
-							out.clipIndex = (_phase == AirbornePhase::kFallLoop) ? _fallLoopClip : _activeClip;
-							out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+							m_fallLoopGroundConfirmSec = 0.0f;
+							out.clipIndex = (m_phase == AirbornePhase::kFallLoop) ? m_fallLoopClip : m_activeClip;
+							out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
 						}
 					} else {
-						_fallLoopGroundConfirmSec = 0.0f;
-						enterLanding(/*a_predictivePreLand=*/false, isLowCurbStepOff);
+						m_fallLoopGroundConfirmSec = 0.0f;
+						enterLanding(/*predictivePreLand=*/false, isLowCurbStepOff);
 					}
-				} else if (a_cfg.enablePredictivePreLand &&
-				           _airTimeSec >= 0.16f &&
-				           _smoothedVz <= -a_cfg.preLandMinFallSpeedMps &&
-				           a_in.hasGroundDistance &&
-				           a_in.groundDistanceM > 0.04f &&
-				           a_in.groundDistanceM <= a_cfg.preLandMaxDistM &&
-				           (a_in.groundDistanceM / std::max(0.5f, -_smoothedVz)) <= a_cfg.preLandMaxTtiSec) {
-					_fallLoopGroundConfirmSec = 0.0f;
-					enterLanding(/*a_predictivePreLand=*/true);
-				} else if (_phase != AirbornePhase::kFallLoop) {
-					_fallLoopGroundConfirmSec = 0.0f;
+				} else if (cfg.enablePredictivePreLand &&
+				           m_airTimeSec >= 0.16f &&
+				           m_smoothedVz <= -cfg.preLandMinFallSpeedMps &&
+				           in.hasGroundDistance &&
+				           in.groundDistanceM > 0.04f &&
+				           in.groundDistanceM <= cfg.preLandMaxDistM &&
+				           (in.groundDistanceM / std::max(0.5f, -m_smoothedVz)) <= cfg.preLandMaxTtiSec) {
+					m_fallLoopGroundConfirmSec = 0.0f;
+					enterLanding(/*predictivePreLand=*/true);
+				} else if (m_phase != AirbornePhase::kFallLoop) {
+					m_fallLoopGroundConfirmSec = 0.0f;
 					const float rem = currentClipRemainingSec();
 					// GASP Jump_F_Start_* clips include ~2.0-2.2s of smooth launch -> apex -> fall, so keep
 					// normal 1G jumps (~1.15s) in one continuous unbroken clip without splicing a brief FallLoop.
 					// Tall cliff falls and low-G moon arcs (> 1.35s) crossfade smoothly into Jump_Loop_Fall.
-					const float fallLoopThresholdSec = (_phase == AirbornePhase::kStepOff) ? 0.58f : 1.35f;
-					const bool longFall = (_airTimeSec >= fallLoopThresholdSec) && (_smoothedVz < -1.2f) &&
-					                      (!a_in.hasGroundDistance || a_in.groundDistanceM > 1.2f);
+					const float fallLoopThresholdSec = (m_phase == AirbornePhase::kStepOff) ? 0.58f : 1.35f;
+					const bool longFall = (m_airTimeSec >= fallLoopThresholdSec) && (m_smoothedVz < -1.2f) &&
+					                      (!in.hasGroundDistance || in.groundDistanceM > 1.2f);
 					if (rem <= 0.30f || longFall) {
 						enterFallLoop();
 					} else {
-						out.clipIndex = _activeClip;
-						out.playRate = (_phase == AirbornePhase::kJumpStart && !_reachedApex)
-							? ComputeTakeoffPlayRate(_effectiveGravityG)
-							: ComputeAirPlayRate(_effectiveGravityG);
+						out.clipIndex = m_activeClip;
+						out.playRate = (m_phase == AirbornePhase::kJumpStart && !m_reachedApex)
+							? ComputeTakeoffPlayRate(m_effectiveGravityG)
+							: ComputeAirPlayRate(m_effectiveGravityG);
 					}
 				} else {
-					_fallLoopGroundConfirmSec = 0.0f;
-					out.clipIndex = _fallLoopClip;
-					out.playRate = ComputeAirPlayRate(_effectiveGravityG);
+					m_fallLoopGroundConfirmSec = 0.0f;
+					out.clipIndex = m_fallLoopClip;
+					out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
 				}
 				break;
 			}
 
 			case AirbornePhase::kPreLand: {
-				_airTimeSec += dt;
-				_preLandTimeSec += dt;
-				if (_smoothedVz < _minVz) _minVz = _smoothedVz;
+				m_airTimeSec += dt;
+				m_preLandTimeSec += dt;
+				if (m_smoothedVz < m_minVz) m_minVz = m_smoothedVz;
 				const bool kinematicTouchdown =
-					(prevSmoothedVz < -1.2f && _smoothedVz > -0.35f) ||
-					(!a_in.hasSyncJumpState && a_in.hasGroundDistance && a_in.groundDistanceM <= 0.06f);
-				if ((_smoothedVz <= 1.2f) && (nativeTouchdown || kinematicTouchdown)) {
-					enterLanding(/*a_predictivePreLand=*/false);
-				} else if (_preLandTimeSec >= a_cfg.preLandTimeoutSec &&
-				           (!a_in.hasGroundDistance || a_in.groundDistanceM > 0.55f)) {
+					(prevSmoothedVz < -1.2f && m_smoothedVz > -0.35f) ||
+					(!in.hasSyncJumpState && in.hasGroundDistance && in.groundDistanceM <= 0.06f);
+				if ((m_smoothedVz <= 1.2f) && (nativeTouchdown || kinematicTouchdown)) {
+					enterLanding(/*predictivePreLand=*/false);
+				} else if (m_preLandTimeSec >= cfg.preLandTimeoutSec &&
+				           (!in.hasGroundDistance || in.groundDistanceM > 0.55f)) {
 					// Recover from an early landing prediction at a ledge.
 					enterFallLoop();
 				} else {
-					out.clipIndex = _activeClip;
-					out.playRate = ComputeLandPlayRate(_effectiveGravityG, _landingIsHeavy);
+					out.clipIndex = m_activeClip;
+					out.playRate = ComputeLandPlayRate(m_effectiveGravityG, m_landingIsHeavy);
 				}
 				break;
 			}
 
 			case AirbornePhase::kLanding: {
-				_landingTimeSec += dt;
-				out.isHeavyLanding = _landingIsHeavy;
-				out.clipIndex = _activeClip;
-				out.playRate = ComputeLandPlayRate(_effectiveGravityG, _landingIsHeavy);
+				m_landingTimeSec += dt;
+				out.isHeavyLanding = m_landingIsHeavy;
+				out.clipIndex = m_activeClip;
+				out.playRate = ComputeLandPlayRate(m_effectiveGravityG, m_landingIsHeavy);
 
 				// Allow a new jump to interrupt landing.
-				if (nativeJumpStart && _landingTimeSec >= 0.05f) {
+				if (nativeJumpStart && m_landingTimeSec >= 0.05f) {
 					enterJumpStart();
 					break;
 				}
@@ -932,55 +932,55 @@ namespace OSF::Locomotion::Animation
 				const bool genuinelyFallingFromLanding =
 					safeSustainedFall ||
 					(nativeJumpFall &&
-					 (_smoothedVz < -1.0f ||
-					  !a_in.hasGroundDistance ||
-					  a_in.groundDistanceM > 0.30f));
-				if (genuinelyFallingFromLanding && _landingTimeSec >= 0.12f) {
-					enterStepOffOrFall(/*a_forceFallLoop=*/false);
+					 (m_smoothedVz < -1.0f ||
+					  !in.hasGroundDistance ||
+					  in.groundDistanceM > 0.30f));
+				if (genuinelyFallingFromLanding && m_landingTimeSec >= 0.12f) {
+					enterStepOffOrFall(/*forceFallLoop=*/false);
 					break;
 				}
 
-				const bool standLand = (_landingGait == 0);
-				float holdSec = _lowStepOffLand
-					? a_cfg.lowStepOffStandHoldSec
-					: (_landingIsHeavy
-						? (standLand ? a_cfg.heavyLandStandHoldSec : a_cfg.heavyLandMoveHoldSec)
-						: (standLand ? a_cfg.lightLandStandHoldSec : a_cfg.lightLandMoveHoldSec));
-				if (standLand && a_in.hasMoveIntent) {
-					holdSec = _lowStepOffLand
-						? a_cfg.lowStepOffStandMoveExitSec
-						: (_landingIsHeavy ? a_cfg.heavyLandStandMoveExitSec : a_cfg.lightLandStandMoveExitSec);
-				} else if (!standLand && a_in.inReversal) {
+				const bool standLand = (m_landingGait == 0);
+				float holdSec = m_lowStepOffLand
+					? cfg.lowStepOffStandHoldSec
+					: (m_landingIsHeavy
+						? (standLand ? cfg.heavyLandStandHoldSec : cfg.heavyLandMoveHoldSec)
+						: (standLand ? cfg.lightLandStandHoldSec : cfg.lightLandMoveHoldSec));
+				if (standLand && in.hasMoveIntent) {
+					holdSec = m_lowStepOffLand
+						? cfg.lowStepOffStandMoveExitSec
+						: (m_landingIsHeavy ? cfg.heavyLandStandMoveExitSec : cfg.lightLandStandMoveExitSec);
+				} else if (!standLand && in.inReversal) {
 					// Finish the 0.17s touchdown blend and start rising before handing off into Turn_180
 					// (SmoothMover already begins smooth deceleration from touchdown frame 0).
-					holdSec = _landingIsHeavy ? 0.32f : 0.24f;
-				} else if (!standLand && !a_in.hasMoveIntent && a_in.actualSpeedXY < 0.45f) {
+					holdSec = m_landingIsHeavy ? 0.32f : 0.24f;
+				} else if (!standLand && !in.hasMoveIntent && in.actualSpeedXY < 0.45f) {
 					// Player released WASD on landing and SmoothMover already braked to near-stop:
 					// hand off cleanly to Stop/Idle instead of striding in place for the full moving hold.
-					holdSec = _landingIsHeavy ? 0.30f : 0.22f;
+					holdSec = m_landingIsHeavy ? 0.30f : 0.22f;
 				}
 
 				const float rem = currentClipRemainingSec();
-				if (_landingTimeSec >= holdSec || rem <= 0.12f || a_in.isSneaking) {
-					_phase = AirbornePhase::kGrounded;
-					_activeClip = -1;
-					_lowStepOffLand = false;
+				if (m_landingTimeSec >= holdSec || rem <= 0.12f || in.isSneaking) {
+					m_phase = AirbornePhase::kGrounded;
+					m_activeClip = -1;
+					m_lowStepOffLand = false;
 					out.justFinishedLanding = true;
 				}
 				break;
 			}
 			}
 
-			out.phase = _phase;
-			out.ownsPose = (_phase != AirbornePhase::kGrounded);
-			out.isAirbornePose = (_phase == AirbornePhase::kJumpStart ||
-			                      _phase == AirbornePhase::kStepOff ||
-			                      _phase == AirbornePhase::kFallLoop ||
-			                      _phase == AirbornePhase::kPreLand);
-			out.isLandingPose = (_phase == AirbornePhase::kLanding);
-			out.peakImpactSpeedMps = std::max(-_minVz, -_smoothedVz);
-			out.fallDropM = std::max(0.0f, _peakZ - a_in.capsuleZ);
-			out.landingElapsedSec = (_phase == AirbornePhase::kLanding) ? _landingTimeSec : 0.0f;
+			out.phase = m_phase;
+			out.ownsPose = (m_phase != AirbornePhase::kGrounded);
+			out.isAirbornePose = (m_phase == AirbornePhase::kJumpStart ||
+			                      m_phase == AirbornePhase::kStepOff ||
+			                      m_phase == AirbornePhase::kFallLoop ||
+			                      m_phase == AirbornePhase::kPreLand);
+			out.isLandingPose = (m_phase == AirbornePhase::kLanding);
+			out.peakImpactSpeedMps = std::max(-m_minVz, -m_smoothedVz);
+			out.fallDropM = std::max(0.0f, m_peakZ - in.capsuleZ);
+			out.landingElapsedSec = (m_phase == AirbornePhase::kLanding) ? m_landingTimeSec : 0.0f;
 			return out;
 		}
 
@@ -993,13 +993,13 @@ namespace OSF::Locomotion::Animation
 
 		enum class Direction : std::uint8_t { kForward, kBack, kLeft, kRight };
 
-		static Direction ClipDirection(const std::string& a_name) noexcept
+		static Direction ClipDirection(const std::string& name) noexcept
 		{
-			if (a_name.find("_Jump_B_") != std::string::npos) return Direction::kBack;
+			if (name.find("_Jump_B_") != std::string::npos) return Direction::kBack;
 			// The left standing lands are tagged LR, moving lands and starts LL.
-			if (a_name.find("_Jump_LL_") != std::string::npos ||
-			    a_name.find("_Jump_LR_") != std::string::npos) return Direction::kLeft;
-			if (a_name.find("_Jump_RL_") != std::string::npos) return Direction::kRight;
+			if (name.find("_Jump_LL_") != std::string::npos ||
+			    name.find("_Jump_LR_") != std::string::npos) return Direction::kLeft;
+			if (name.find("_Jump_RL_") != std::string::npos) return Direction::kRight;
 			return Direction::kForward;
 		}
 
@@ -1008,21 +1008,21 @@ namespace OSF::Locomotion::Animation
 			bool active = false;
 			float x = 0.0f, y = 0.0f;
 
-			bool Track(const JumpTravel& a_travel) noexcept
+			bool Track(const JumpTravel& travel) noexcept
 			{
-				const float v2 = a_travel.velX * a_travel.velX + a_travel.velY * a_travel.velY;
+				const float v2 = travel.velX * travel.velX + travel.velY * travel.velY;
 				if (!std::isfinite(v2) || v2 < 0.55f * 0.55f) return false;
-				x = a_travel.velX;
-				y = a_travel.velY;
+				x = travel.velX;
+				y = travel.velY;
 				return true;
 			}
 
-			void Begin(const JumpTravel& a_travel) noexcept
+			void Begin(const JumpTravel& travel) noexcept
 			{
 				active = true;
 				// Simultaneous movement and jump may precede capsule motion by a tick.
-				if (Track(a_travel)) return;
-				SetIntent(a_travel, .25f);
+				if (Track(travel)) return;
+				SetIntent(travel, .25f);
 			}
 
 			void SetIntent(const JumpTravel& travel, float minimum) noexcept
@@ -1046,11 +1046,11 @@ namespace OSF::Locomotion::Animation
 				return path.RelativeTo(travel.visualHeading);
 			}
 
-			Direction RelativeTo(float a_heading) const noexcept
+			Direction RelativeTo(float heading) const noexcept
 			{
 				if (!active) return Direction::kForward;
 				float lx, ly;
-				Math::WorldDeltaToActorLocal(x, y, a_heading, lx, ly);
+				Math::WorldDeltaToActorLocal(x, y, heading, lx, ly);
 				if (std::abs(lx) > std::abs(ly)) return lx < 0 ? Direction::kLeft : Direction::kRight;
 				return ly < 0 ? Direction::kBack : Direction::kForward;
 			}
@@ -1071,48 +1071,48 @@ namespace OSF::Locomotion::Animation
 
 		void ClearCatalog() noexcept
 		{
-			_directional = {};
-			_hasDirections = false;
-			for (auto& row : _startClips) row = { -1, -1 };
-			for (auto& row : _stepOffClips) row = { -1, -1 };
-			for (auto& row : _landLightClips) row = { -1, -1 };
-			for (auto& row : _landHeavyClips) row = { -1, -1 };
-			_fallLoopClip = -1;
-			_jumpClipCount = 0;
-			_configured = false;
+			m_directional = {};
+			m_hasDirections = false;
+			for (auto& row : m_startClips) row = { -1, -1 };
+			for (auto& row : m_stepOffClips) row = { -1, -1 };
+			for (auto& row : m_landLightClips) row = { -1, -1 };
+			for (auto& row : m_landHeavyClips) row = { -1, -1 };
+			m_fallLoopClip = -1;
+			m_jumpClipCount = 0;
+			m_configured = false;
 		}
 
-		[[nodiscard]] static std::uint8_t SelectAirGait(const AirborneInput& a_in) noexcept
+		[[nodiscard]] static std::uint8_t SelectAirGait(const AirborneInput& in) noexcept
 		{
-			if (!a_in.hasMoveIntent && a_in.actualSpeedXY < 0.45f) return 0u;
-			if (a_in.sprintHeld && a_in.actualSpeedXY >= 3.80f) return 3u;
-			if (a_in.walkMode || a_in.actualSpeedXY < 2.25f) return 1u;
+			if (!in.hasMoveIntent && in.actualSpeedXY < 0.45f) return 0u;
+			if (in.sprintHeld && in.actualSpeedXY >= 3.80f) return 3u;
+			if (in.walkMode || in.actualSpeedXY < 2.25f) return 1u;
 			return 2u;
 		}
 
-		[[nodiscard]] static std::uint8_t SelectLandGait(const AirborneInput& a_in) noexcept
+		[[nodiscard]] static std::uint8_t SelectLandGait(const AirborneInput& in) noexcept
 		{
 			// Preserve momentum on running/walking jumps even if the player releases WASD right before touchdown,
 			// while landing cleanly into Stand when the player neutralized or reversed momentum to low speed mid-air.
-			if (a_in.actualSpeedXY < 0.55f ||
-			    (!a_in.hasMoveIntent && a_in.actualSpeedXY < 1.35f) ||
-			    (a_in.inReversal && a_in.actualSpeedXY < 1.50f)) {
+			if (in.actualSpeedXY < 0.55f ||
+			    (!in.hasMoveIntent && in.actualSpeedXY < 1.35f) ||
+			    (in.inReversal && in.actualSpeedXY < 1.50f)) {
 				return 0u;
 			}
-			if (a_in.sprintHeld && a_in.actualSpeedXY >= 4.20f) return 3u;
-			if (a_in.walkMode || a_in.actualSpeedXY < 2.30f) return 1u;
+			if (in.sprintHeld && in.actualSpeedXY >= 4.20f) return 3u;
+			if (in.walkMode || in.actualSpeedXY < 2.30f) return 1u;
 			return 2u;
 		}
 
 		[[nodiscard]] static std::uint32_t ComputeEntryFrame(
-			const Matching::MotionDatabase& a_db,
-			std::int32_t                    a_clipIndex,
-			std::uint32_t                   a_leadFramesBeforeWindow) noexcept
+			const Matching::MotionDatabase& db,
+			std::int32_t                    clipIndex,
+			std::uint32_t                   leadFramesBeforeWindow) noexcept
 		{
-			if (a_clipIndex < 0 || static_cast<std::size_t>(a_clipIndex) >= a_db.clips.size()) {
+			if (clipIndex < 0 || static_cast<std::size_t>(clipIndex) >= db.clips.size()) {
 				return 0u;
 			}
-			const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIndex)];
+			const auto& c = db.clips[static_cast<std::size_t>(clipIndex)];
 			std::uint32_t frame = 0u;
 			if (c.hasBakedEntryWindow) {
 				std::uint32_t baseFrame = c.entryStartFrame;
@@ -1125,13 +1125,13 @@ namespace OSF::Locomotion::Animation
 				     c.jumpKind == Matching::JumpClipKind::kLandHeavy)) {
 					baseFrame = c.entryEndFrame - 1u;
 				}
-				frame = (baseFrame > a_leadFramesBeforeWindow)
-					? (baseFrame - a_leadFramesBeforeWindow)
+				frame = (baseFrame > leadFramesBeforeWindow)
+					? (baseFrame - leadFramesBeforeWindow)
 					: 0u;
 			} else if (c.jumpKind == Matching::JumpClipKind::kLandHeavy) {
-				frame = (30u > a_leadFramesBeforeWindow) ? (30u - a_leadFramesBeforeWindow) : 0u;
+				frame = (30u > leadFramesBeforeWindow) ? (30u - leadFramesBeforeWindow) : 0u;
 			} else if (c.jumpKind == Matching::JumpClipKind::kLandLight) {
-				frame = (15u > a_leadFramesBeforeWindow) ? (15u - a_leadFramesBeforeWindow) : 0u;
+				frame = (15u > leadFramesBeforeWindow) ? (15u - leadFramesBeforeWindow) : 0u;
 			} else if (c.jumpKind == Matching::JumpClipKind::kStart) {
 				frame = 10u;
 			}
@@ -1139,15 +1139,15 @@ namespace OSF::Locomotion::Animation
 		}
 
 		[[nodiscard]] static float ComputeEntryTimeSec(
-			const Matching::MotionDatabase& a_db,
-			std::int32_t                    a_clipIndex,
-			std::uint32_t                   a_leadFramesBeforeWindow) noexcept
+			const Matching::MotionDatabase& db,
+			std::int32_t                    clipIndex,
+			std::uint32_t                   leadFramesBeforeWindow) noexcept
 		{
-			if (a_clipIndex < 0 || static_cast<std::size_t>(a_clipIndex) >= a_db.clips.size()) {
+			if (clipIndex < 0 || static_cast<std::size_t>(clipIndex) >= db.clips.size()) {
 				return 0.0f;
 			}
-			const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIndex)];
-			const std::uint32_t frame = ComputeEntryFrame(a_db, a_clipIndex, a_leadFramesBeforeWindow);
+			const auto& c = db.clips[static_cast<std::size_t>(clipIndex)];
+			const std::uint32_t frame = ComputeEntryFrame(db, clipIndex, leadFramesBeforeWindow);
 			return static_cast<float>(frame) / std::max(c.fps, 1.0f);
 		}
 
@@ -1156,42 +1156,42 @@ namespace OSF::Locomotion::Animation
 		// so comparing live actor-local feet directly against `mf.lFootLocal` / `mf.rFootLocal` prevents
 		// 70-95 cm scissor-leg cross-swaps across sprint takeoffs, ledge step-offs, and moving landings.
 		[[nodiscard]] static std::int32_t SelectBestFootClip(
-			const Matching::MotionDatabase&     a_db,
-			const std::array<std::int32_t, 2>&  a_pair,
-			const AirborneInput&                a_in,
-			std::uint32_t                       a_leadFramesBeforeWindow,
-			bool                                a_isLanding = false) noexcept
+			const Matching::MotionDatabase&     db,
+			const std::array<std::int32_t, 2>&  pair,
+			const AirborneInput&                in,
+			std::uint32_t                       leadFramesBeforeWindow,
+			bool                                isLanding = false) noexcept
 		{
-			const std::int32_t c0 = a_pair[0];
-			const std::int32_t c1 = a_pair[1];
+			const std::int32_t c0 = pair[0];
+			const std::int32_t c1 = pair[1];
 			if (c0 < 0) return c1;
 			if (c1 < 0 || c0 == c1) return c0;
 
-			auto evalCost = [&](std::int32_t a_clipIdx) noexcept -> float {
-				if (a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= a_db.clips.size()) {
+			auto evalCost = [&](std::int32_t clipIdx) noexcept -> float {
+				if (clipIdx < 0 || static_cast<std::size_t>(clipIdx) >= db.clips.size()) {
 					return 1e9f;
 				}
-				const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIdx)];
-				const std::uint32_t ef = ComputeEntryFrame(a_db, a_clipIdx, a_leadFramesBeforeWindow);
+				const auto& c = db.clips[static_cast<std::size_t>(clipIdx)];
+				const std::uint32_t ef = ComputeEntryFrame(db, clipIdx, leadFramesBeforeWindow);
 				const std::size_t gIdx = static_cast<std::size_t>(c.startFrameIndex) + ef;
-				if (gIdx >= a_db.frames.size()) {
+				if (gIdx >= db.frames.size()) {
 					return 1e9f;
 				}
-				const auto& mf = a_db.frames[gIdx];
-				if (a_in.hasLiveFeet3D) {
-					const float dlx = a_in.liveLFootLocal[0] - mf.lFootLocal[0];
-					const float dly = a_in.liveLFootLocal[1] - mf.lFootLocal[1];
-					const float dlz = a_in.liveLFootLocal[2] - mf.lFootLocal[2];
-					const float drx = a_in.liveRFootLocal[0] - mf.rFootLocal[0];
-					const float dry = a_in.liveRFootLocal[1] - mf.rFootLocal[1];
-					const float drz = a_in.liveRFootLocal[2] - mf.rFootLocal[2];
-					const float zWeight = a_isLanding ? 3.0f : 1.0f;
+				const auto& mf = db.frames[gIdx];
+				if (in.hasLiveFeet3D) {
+					const float dlx = in.liveLFootLocal[0] - mf.lFootLocal[0];
+					const float dly = in.liveLFootLocal[1] - mf.lFootLocal[1];
+					const float dlz = in.liveLFootLocal[2] - mf.lFootLocal[2];
+					const float drx = in.liveRFootLocal[0] - mf.rFootLocal[0];
+					const float dry = in.liveRFootLocal[1] - mf.rFootLocal[1];
+					const float drz = in.liveRFootLocal[2] - mf.rFootLocal[2];
+					const float zWeight = isLanding ? 3.0f : 1.0f;
 					float cost = (dlx * dlx + 1.5f * dly * dly + zWeight * dlz * dlz) +
 					             (drx * drx + 1.5f * dry * dry + zWeight * drz * drz);
 					// On landings, prefer matching which foot is actually reaching lower toward the floor so
 					// a low trailing foot isn't swapped with a high tucked knee across the touchdown blend.
-					if (a_isLanding) {
-						const float liveDz = a_in.liveLFootLocal[2] - a_in.liveRFootLocal[2];
+					if (isLanding) {
+						const float liveDz = in.liveLFootLocal[2] - in.liveRFootLocal[2];
 						const float candDz = mf.lFootLocal[2] - mf.rFootLocal[2];
 						if (std::abs(liveDz) >= 0.12f && (liveDz * candDz) < -0.002f) {
 							cost += 0.60f;
@@ -1199,79 +1199,79 @@ namespace OSF::Locomotion::Animation
 					}
 					return cost;
 				}
-				const float dly = a_in.liveLFootY - mf.lFootLocal[1];
-				const float dry = a_in.liveRFootY - mf.rFootLocal[1];
+				const float dly = in.liveLFootY - mf.lFootLocal[1];
+				const float dry = in.liveRFootY - mf.rFootLocal[1];
 				return dly * dly + dry * dry;
 			};
 
 			return (evalCost(c0) <= evalCost(c1)) ? c0 : c1;
 		}
 
-		[[nodiscard]] bool UpdateZHistoryAndCheckFall(double a_nowSec, float a_z, const Config& a_cfg) noexcept
+		[[nodiscard]] bool UpdateZHistoryAndCheckFall(double nowSec, float z, const Config& cfg) noexcept
 		{
-			if (_zHistCount > 0) {
-				const std::size_t prevIdx = (_zHistHead + _zHistory.size() - 1) % _zHistory.size();
-				const auto& prevS = _zHistory[prevIdx];
-				if ((a_nowSec - prevS.t) > 0.5 || std::abs(a_z - prevS.z) > 2.5f) {
-					_zHistCount = 0;
+			if (m_zHistCount > 0) {
+				const std::size_t prevIdx = (m_zHistHead + m_zHistory.size() - 1) % m_zHistory.size();
+				const auto& prevS = m_zHistory[prevIdx];
+				if ((nowSec - prevS.t) > 0.5 || std::abs(z - prevS.z) > 2.5f) {
+					m_zHistCount = 0;
 				}
 			}
-			_zHistory[_zHistHead] = { a_nowSec, a_z };
-			_zHistHead = (_zHistHead + 1) % _zHistory.size();
-			if (_zHistCount < _zHistory.size()) ++_zHistCount;
+			m_zHistory[m_zHistHead] = { nowSec, z };
+			m_zHistHead = (m_zHistHead + 1) % m_zHistory.size();
+			if (m_zHistCount < m_zHistory.size()) ++m_zHistCount;
 
-			const double targetT = a_nowSec - static_cast<double>(a_cfg.sustainedFallWindowSec);
-			for (std::size_t age = 1; age < _zHistCount; ++age) {
-				const std::size_t idx = (_zHistHead + _zHistory.size() - 1 - age) % _zHistory.size();
-				const auto& oldS = _zHistory[idx];
+			const double targetT = nowSec - static_cast<double>(cfg.sustainedFallWindowSec);
+			for (std::size_t age = 1; age < m_zHistCount; ++age) {
+				const std::size_t idx = (m_zHistHead + m_zHistory.size() - 1 - age) % m_zHistory.size();
+				const auto& oldS = m_zHistory[idx];
 				if (oldS.t <= targetT) {
-					const float dz = a_z - oldS.z;
-					return dz < -a_cfg.sustainedFallDropM;
+					const float dz = z - oldS.z;
+					return dz < -cfg.sustainedFallDropM;
 				}
 			}
 			return false;
 		}
 
 		// Catalog
-		std::array<JumpSlots, 4> _directional{};
-		bool _hasDirections = false;
-		JumpPath _jumpTravel{};
-		std::array<std::array<std::int32_t, 2>, 4> _startClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
-		std::array<std::array<std::int32_t, 2>, 4> _stepOffClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
-		std::array<std::array<std::int32_t, 2>, 4> _landLightClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
-		std::array<std::array<std::int32_t, 2>, 4> _landHeavyClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
-		std::int32_t                               _fallLoopClip = -1;
-		std::uint32_t                              _jumpClipCount = 0;
-		bool                                       _configured = false;
+		std::array<JumpSlots, 4> m_directional{};
+		bool m_hasDirections = false;
+		JumpPath m_jumpTravel{};
+		std::array<std::array<std::int32_t, 2>, 4> m_startClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
+		std::array<std::array<std::int32_t, 2>, 4> m_stepOffClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
+		std::array<std::array<std::int32_t, 2>, 4> m_landLightClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
+		std::array<std::array<std::int32_t, 2>, 4> m_landHeavyClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
+		std::int32_t                               m_fallLoopClip = -1;
+		std::uint32_t                              m_jumpClipCount = 0;
+		bool                                       m_configured = false;
 
 		// Live state
-		AirbornePhase           _phase = AirbornePhase::kGrounded;
-		std::int32_t            _activeClip = -1;
-		float                   _airTimeSec = 0.0f;
-		float                   _preLandTimeSec = 0.0f;
-		float                   _landingTimeSec = 0.0f;
-		bool                    _landingIsHeavy = false;
-		bool                    _lowStepOffLand = false;
-		float                   _fallLoopGroundConfirmSec = 0.0f;
-		double                  _lastFallLoopFastExitSec = -10.0;
-		std::uint8_t            _landingGait = 0;
-		float                   _peakZ = 0.0f;
-		float                   _minVz = 0.0f;
-		bool                    _reachedApex = false;
-		bool                    _hasPrevZ = false;
-		float                   _prevZ = 0.0f;
-		double                  _lastUpdateSec = -1.0;
-		float                   _smoothedVz = 0.0f;
-		float                   _prevSmoothedVz = 0.0f;
-		bool                    _prevInJumpState = false;
-		float                   _measuredGravityG = 1.0f;
-		float                   _effectiveGravityG = 1.0f;
-		double                  _boostYieldUntilSec = -1.0;
-		bool                    _wasYieldedAirborne = false;
-		float                   _yieldedPeakZ = 0.0f;
-		float                   _yieldedMinVz = 0.0f;
-		std::array<ZSample, 32> _zHistory{};
-		std::size_t             _zHistHead = 0;
-		std::size_t             _zHistCount = 0;
+		AirbornePhase           m_phase = AirbornePhase::kGrounded;
+		std::int32_t            m_activeClip = -1;
+		float                   m_airTimeSec = 0.0f;
+		float                   m_preLandTimeSec = 0.0f;
+		float                   m_landingTimeSec = 0.0f;
+		bool                    m_landingIsHeavy = false;
+		bool                    m_lowStepOffLand = false;
+		float                   m_fallLoopGroundConfirmSec = 0.0f;
+		double                  m_lastFallLoopFastExitSec = -10.0;
+		std::uint8_t            m_landingGait = 0;
+		float                   m_peakZ = 0.0f;
+		float                   m_minVz = 0.0f;
+		bool                    m_reachedApex = false;
+		bool                    m_hasPrevZ = false;
+		float                   m_prevZ = 0.0f;
+		double                  m_lastUpdateSec = -1.0;
+		float                   m_smoothedVz = 0.0f;
+		float                   m_prevSmoothedVz = 0.0f;
+		bool                    m_prevInJumpState = false;
+		float                   m_measuredGravityG = 1.0f;
+		float                   m_effectiveGravityG = 1.0f;
+		double                  m_boostYieldUntilSec = -1.0;
+		bool                    m_wasYieldedAirborne = false;
+		float                   m_yieldedPeakZ = 0.0f;
+		float                   m_yieldedMinVz = 0.0f;
+		std::array<ZSample, 32> m_zHistory{};
+		std::size_t             m_zHistHead = 0;
+		std::size_t             m_zHistCount = 0;
 	};
 }

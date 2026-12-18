@@ -15,83 +15,83 @@ namespace OSF::Locomotion::Animation
 		class SpanReadStream final : public ozz::io::Stream
 		{
 		public:
-			SpanReadStream(const std::byte* a_data, std::size_t a_size) noexcept :
-				_data(a_data),
-				_size(a_size)
+			SpanReadStream(const std::byte* data, std::size_t size) noexcept :
+				m_data(data),
+				m_size(size)
 			{}
 
-			bool opened() const override { return _data != nullptr; }
+			bool opened() const override { return m_data != nullptr; }
 
-			std::size_t Read(void* a_buffer, std::size_t a_size) override
+			std::size_t Read(void* buffer, std::size_t size) override
 			{
-				if (!_data || !a_buffer || _pos >= _size) {
+				if (!m_data || !buffer || m_pos >= m_size) {
 					return 0;
 				}
-				const std::size_t n = std::min(a_size, _size - _pos);
-				std::memcpy(a_buffer, _data + _pos, n);
-				_pos += n;
+				const std::size_t n = std::min(size, m_size - m_pos);
+				std::memcpy(buffer, m_data + m_pos, n);
+				m_pos += n;
 				return n;
 			}
 
 			std::size_t Write(const void*, std::size_t) override { return 0; }
 
-			int Seek(int a_offset, Origin a_origin) override
+			int Seek(int offset, Origin origin) override
 			{
 				std::int64_t next = 0;
-				if (a_origin == kSet) {
-					next = static_cast<std::int64_t>(a_offset);
-				} else if (a_origin == kCurrent) {
-					next = static_cast<std::int64_t>(_pos) + static_cast<std::int64_t>(a_offset);
-				} else if (a_origin == kEnd) {
-					next = static_cast<std::int64_t>(_size) + static_cast<std::int64_t>(a_offset);
+				if (origin == kSet) {
+					next = static_cast<std::int64_t>(offset);
+				} else if (origin == kCurrent) {
+					next = static_cast<std::int64_t>(m_pos) + static_cast<std::int64_t>(offset);
+				} else if (origin == kEnd) {
+					next = static_cast<std::int64_t>(m_size) + static_cast<std::int64_t>(offset);
 				} else {
 					return -1;
 				}
-				if (next < 0 || next > static_cast<std::int64_t>(_size)) {
+				if (next < 0 || next > static_cast<std::int64_t>(m_size)) {
 					return -1;
 				}
-				_pos = static_cast<std::size_t>(next);
+				m_pos = static_cast<std::size_t>(next);
 				return 0;
 			}
 
-			int Tell() const override { return static_cast<int>(_pos); }
-			std::size_t Size() const override { return _size; }
+			int Tell() const override { return static_cast<int>(m_pos); }
+			std::size_t Size() const override { return m_size; }
 
 		private:
-			const std::byte* _data = nullptr;
-			std::size_t      _size = 0;
-			std::size_t      _pos = 0;
+			const std::byte* m_data = nullptr;
+			std::size_t      m_size = 0;
+			std::size_t      m_pos = 0;
 		};
 	}
 
 	void PopulateRestPose(
-		const ozz::animation::Skeleton&     a_skeleton,
-		std::vector<JointTrs>&              a_outRestPose,
-		std::vector<ozz::math::Transform>*  a_outTransforms)
+		const ozz::animation::Skeleton&     skeleton,
+		std::vector<JointTrs>&              outRestPose,
+		std::vector<ozz::math::Transform>*  outTransforms)
 	{
-		const int numJoints = a_skeleton.num_joints();
-		a_outRestPose.resize(static_cast<std::size_t>(numJoints));
-		if (a_outTransforms) {
-			a_outTransforms->resize(static_cast<std::size_t>(numJoints));
+		const int numJoints = skeleton.num_joints();
+		outRestPose.resize(static_cast<std::size_t>(numJoints));
+		if (outTransforms) {
+			outTransforms->resize(static_cast<std::size_t>(numJoints));
 		}
 		for (int j = 0; j < numJoints; ++j) {
-			const auto rest = ozz::animation::GetJointLocalRestPose(a_skeleton, j);
-			if (a_outTransforms) {
-				(*a_outTransforms)[static_cast<std::size_t>(j)] = rest;
+			const auto rest = ozz::animation::GetJointLocalRestPose(skeleton, j);
+			if (outTransforms) {
+				(*outTransforms)[static_cast<std::size_t>(j)] = rest;
 			}
-			a_outRestPose[static_cast<std::size_t>(j)] = {
+			outRestPose[static_cast<std::size_t>(j)] = {
 				.pos = { rest.translation.x, rest.translation.y, rest.translation.z },
 				.rot = { rest.rotation.x, rest.rotation.y, rest.rotation.z, rest.rotation.w },
 			};
 		}
 	}
 
-	bool ReadClipArchive(std::span<const std::byte> a_bytes, std::size_t a_expectedClipCount, ClipLibrary& a_out)
+	bool ReadClipArchive(std::span<const std::byte> bytes, std::size_t expectedClipCount, ClipLibrary& out)
 	{
-		if (a_bytes.empty() || a_bytes.size() > INT_MAX || !a_expectedClipCount || a_expectedClipCount > 4096) {
+		if (bytes.empty() || bytes.size() > INT_MAX || !expectedClipCount || expectedClipCount > 4096) {
 			return false;
 		}
-		SpanReadStream stream(a_bytes.data(), a_bytes.size());
+		SpanReadStream stream(bytes.data(), bytes.size());
 		ozz::io::IArchive archive(&stream);
 
 		if (!archive.TestTag<ozz::animation::Skeleton>()) {
@@ -104,9 +104,9 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 
-		decltype(a_out.animations) anims;
-		anims.reserve(a_expectedClipCount);
-		for (std::size_t i = 0; i < a_expectedClipCount; ++i) {
+		decltype(out.animations) anims;
+		anims.reserve(expectedClipCount);
+		for (std::size_t i = 0; i < expectedClipCount; ++i) {
 			if (!archive.TestTag<ozz::animation::Animation>()) {
 				return false;
 			}
@@ -118,21 +118,21 @@ namespace OSF::Locomotion::Animation
 			anims.push_back(std::move(anim));
 		}
 
-		if (static_cast<std::size_t>(stream.Tell()) != a_bytes.size()) {
+		if (static_cast<std::size_t>(stream.Tell()) != bytes.size()) {
 			return false;
 		}
 
-		a_out.skeleton = std::move(skel);
-		a_out.animations = std::move(anims);
-		PopulateRestPose(*a_out.skeleton, a_out.restPose);
+		out.skeleton = std::move(skel);
+		out.animations = std::move(anims);
+		PopulateRestPose(*out.skeleton, out.restPose);
 		return true;
 	}
 
 	void UnpackSoaToTrs(
-		const std::vector<ozz::math::SoaTransform>& a_soa,
-		int                                         a_numJoints,
-		std::vector<JointTrs>&                      a_outTrs) noexcept
+		const std::vector<ozz::math::SoaTransform>& soa,
+		int                                         numJoints,
+		std::vector<JointTrs>&                      outTrs) noexcept
 	{
-		UnpackSoaToAoS(a_soa, a_numJoints, a_outTrs);
+		UnpackSoaToAoS(soa, numJoints, outTrs);
 	}
 }

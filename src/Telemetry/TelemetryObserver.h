@@ -7,12 +7,12 @@ namespace OSF::Locomotion::Telemetry
 	public:
 		static TelemetryObserver& GetSingleton();
 
-		void SetRawLayoutSupport(bool a_supported) noexcept;
+		void SetRawLayoutSupport(bool supported) noexcept;
 		bool InstallHook();
 		bool HookInstalled() const noexcept;
 
 		void ToggleRecording();
-		void StopAndFlush(const char* a_reason);
+		void StopAndFlush(const char* reason);
 		bool IsRecording() const noexcept;
 
 		// Updates/clears the lock-free cached player BGSModelNode* once per frame on the main thread

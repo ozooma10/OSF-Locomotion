@@ -21,16 +21,16 @@ namespace
 	std::string g_runtimeVersionStr;
 	bool g_databaseReady = false;
 
-	std::string FormatVkName(std::int32_t a_vk)
+	std::string FormatVkName(std::int32_t vk)
 	{
-		if (a_vk >= 0x70 && a_vk <= 0x87) {
-			return "F" + std::to_string(a_vk - 0x6F);
+		if (vk >= 0x70 && vk <= 0x87) {
+			return "F" + std::to_string(vk - 0x6F);
 		}
-		if ((a_vk >= 'A' && a_vk <= 'Z') || (a_vk >= '0' && a_vk <= '9')) {
-			return std::string(1, static_cast<char>(a_vk));
+		if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
+			return std::string(1, static_cast<char>(vk));
 		}
 		char buf[16]{};
-		std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(a_vk & 0xFF));
+		std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(vk & 0xFF));
 		return std::string(buf);
 	}
 
@@ -53,9 +53,9 @@ namespace
 		return std::filesystem::path("Data/SFSE/Plugins/OSF Locomotion.ini");
 	}
 
-	void MessageCallback(SFSE::MessagingInterface::Message* a_msg)
+	void MessageCallback(SFSE::MessagingInterface::Message* msg)
 	{
-		switch (a_msg->type) {
+		switch (msg->type) {
 		case SFSE::MessagingInterface::kPostDataLoad: {
 			const auto iniPath = ResolvePluginIniPath();
 			const bool iniLoaded = OSF::Locomotion::Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
@@ -83,13 +83,13 @@ namespace
 			OSF::Locomotion::State::InterOp::Initialize();
 			OSF::Locomotion::Telemetry::ProfilerHost::GetSingleton().Initialize(
 				SFSE::GetPluginVersion().string(), g_runtimeVersionStr);
-			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* a_reason) {
+			OSF::Locomotion::State::InterOp::RegisterWorldResetSinks([](const char* reason) {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
-				OSF::Locomotion::Telemetry::ProfilerHost::GetSingleton().OnWorldReset(a_reason);
+				OSF::Locomotion::Telemetry::ProfilerHost::GetSingleton().OnWorldReset(reason);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(a_reason);
+				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(reason);
 #else
-				(void)a_reason;
+				(void)reason;
 #endif
 				OSF::Locomotion::Animation::LocomotionDriver::GetSingleton().OnWorldReset();
 				OSF::Locomotion::Audio::FootstepAudioBridge::GetSingleton().OnWorldReset();
@@ -156,12 +156,12 @@ namespace
 			input.SetToggleRecordCallback(feelInit.recordToggleVk, []() {
 				OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
 			});
-			input.SetMarkerCallback(feelInit.markerVk, [](std::uint32_t a_marker) {
+			input.SetMarkerCallback(feelInit.markerVk, [](std::uint32_t marker) {
 				if (OSF::Locomotion::Telemetry::TelemetryObserver::GetSingleton().IsRecording() ||
 				    OSF::Locomotion::Telemetry::RuntimeProfiler::GetSingleton().IsActive()) {
-					OSF_PERF_MARK("F8-marker-#" + std::to_string(a_marker));
-					REX::INFO("[Telemetry] Marker #{}", a_marker);
-					OSF::Locomotion::State::InterOp::ShowHudNotice("OSF Locomotion: Marker #" + std::to_string(a_marker));
+					OSF_PERF_MARK("F8-marker-#" + std::to_string(marker));
+					REX::INFO("[Telemetry] Marker #{}", marker);
+					OSF::Locomotion::State::InterOp::ShowHudNotice("OSF Locomotion: Marker #" + std::to_string(marker));
 				}
 			});
 #endif
@@ -186,11 +186,11 @@ namespace
 	}
 }
 
-SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
+SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
-	SFSE::Init(a_sfse, { .trampoline = true, .trampolineSize = 512 });
+	SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 512 });
 
-	const auto runtime = a_sfse->RuntimeVersion();
+	const auto runtime = sfse->RuntimeVersion();
 	g_runtimeVersionStr = runtime.string();
 	if (runtime != SFSE::RUNTIME_SF_1_16_244) {
 		REX::WARN("[Boot] Runtime {} has not been verified. Layout checks cannot validate every field or call site.",

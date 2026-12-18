@@ -18,19 +18,19 @@ namespace
 
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
 
-	void BusyWaitUs(double a_us)
+	void BusyWaitUs(double us)
 	{
 		const auto t0 = RuntimeProfiler::NowTicks();
 		const double usPerTick = RuntimeProfiler::UsPerTick();
-		while (static_cast<double>(RuntimeProfiler::NowTicks() - t0) * usPerTick < a_us) {
+		while (static_cast<double>(RuntimeProfiler::NowTicks() - t0) * usPerTick < us) {
 			_mm_pause();
 		}
 	}
@@ -228,23 +228,23 @@ namespace
 			bool hasSubGraphFlag = false;
 			bool subGraphVal = false;
 
-			bool GetGraphVariableImplBool(int a_id, bool& a_out) const noexcept
+			bool GetGraphVariableImplBool(int id, bool& out) const noexcept
 			{
 				++boolCalls;
-				if (a_id == 0 && hasBoolFlag) { a_out = boolVal; return true; }
-				if (a_id == 2 && hasSubGraphFlag) { a_out = subGraphVal; return true; }
+				if (id == 0 && hasBoolFlag) { out = boolVal; return true; }
+				if (id == 2 && hasSubGraphFlag) { out = subGraphVal; return true; }
 				return false;
 			}
-			bool GetGraphVariableImplInt(int a_id, std::int32_t& a_out) const noexcept
+			bool GetGraphVariableImplInt(int id, std::int32_t& out) const noexcept
 			{
 				++intCalls;
-				if (a_id == 1 && hasIntFlag) { a_out = intVal; return true; }
+				if (id == 1 && hasIntFlag) { out = intVal; return true; }
 				return false;
 			}
-			bool GetGraphVariableImplFloat(int a_id, float& a_out) const noexcept
+			bool GetGraphVariableImplFloat(int id, float& out) const noexcept
 			{
 				++floatCalls;
-				if (a_id == 3) { a_out = 0.5f; return true; }
+				if (id == 3) { out = 0.5f; return true; }
 				return false;
 			}
 		};
@@ -270,7 +270,7 @@ namespace
 		for (std::uint32_t f = 1; f <= 10; ++f) {
 			Check(cache.ReadFlag(0, h, 0, f), "Slot 0 tracks live bool flip on frame 1");
 			Check(cache.ReadFlag(1, h, 1, f), "Slot 1 tracks live int directly");
-			Check(!cache.ReadFlag(2, h, 2, f, /*a_forceProbe=*/false, 16u), "Slot 2 skipped during backoff");
+			Check(!cache.ReadFlag(2, h, 2, f, /*forceProbe=*/false, 16u), "Slot 2 skipped during backoff");
 		}
 		Check((h.boolCalls - bAfterInit) == 10, "Zero wasted Bool probes for kInt or kAbsent slots");
 		Check((h.intCalls - iAfterInit) == 10, "Zero wasted Int probes for kBool or kAbsent slots");
@@ -278,7 +278,7 @@ namespace
 		// Sub-graph attaches mid-game and forceProbe wakes slot 2 immediately on frame 0!
 		h.hasSubGraphFlag = true;
 		h.subGraphVal = true;
-		Check(cache.ReadFlag(2, h, 2, 11, /*a_forceProbe=*/true, 16u), "forceProbe wakes kAbsent slot on frame 0");
+		Check(cache.ReadFlag(2, h, 2, 11, /*forceProbe=*/true, 16u), "forceProbe wakes kAbsent slot on frame 0");
 		Check(cache.SlotKind(2) == GraphVarKind::kBool, "Woken slot promoted to kBool");
 	}
 }

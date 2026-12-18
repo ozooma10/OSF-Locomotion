@@ -68,12 +68,12 @@ namespace OSF::Locomotion::State
 			return kResolved;
 		}
 
-		void NotifyHudNoticeDirect(const std::string& a_msg) noexcept
+		void NotifyHudNoticeDirect(const std::string& msg) noexcept
 		{
 			try {
 				if (auto* source = RE::ShowHUDMessageEvent::GetEventSource()) {
 					RE::ShowHUDMessageEvent event{};
-					event.text = RE::BSFixedString(a_msg.c_str());
+					event.text = RE::BSFixedString(msg.c_str());
 					event.sound = RE::BSFixedString();
 					event.canThrottle = false;
 					event.isWarning = false;
@@ -82,11 +82,11 @@ namespace OSF::Locomotion::State
 			} catch (...) {}
 		}
 
-		void RequeueHudNotices(const std::vector<std::string>& a_msgs) noexcept
+		void RequeueHudNotices(const std::vector<std::string>& msgs) noexcept
 		{
 			try {
 				std::scoped_lock l{ g_noticeLock };
-				for (const auto& m : a_msgs) {
+				for (const auto& m : msgs) {
 					if (g_queuedNotices.size() >= 8u) {
 						break;
 					}
@@ -98,11 +98,11 @@ namespace OSF::Locomotion::State
 			} catch (...) {}
 		}
 
-		VOID CALLBACK DeferredHudNoticeTimerProc(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER a_timer) noexcept
+		VOID CALLBACK DeferredHudNoticeTimerProc(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER timer) noexcept
 		{
 			g_retryTimerPending.store(false, std::memory_order_release);
-			if (a_timer) {
-				::CloseThreadpoolTimer(a_timer);
+			if (timer) {
+				::CloseThreadpoolTimer(timer);
 			}
 			InterOp::FlushQueuedHudNotices();
 		}
@@ -125,25 +125,25 @@ namespace OSF::Locomotion::State
 			::SetThreadpoolTimer(timer, &due, 0, 0);
 		}
 
-		void DispatchReset(const char* a_reason)
+		void DispatchReset(const char* reason)
 		{
 			std::function<void(const char*)> cb;
 			{
 				std::scoped_lock l{ g_resetLock };
 				cb = g_onReset;
 			}
-			if (cb) cb(a_reason);
+			if (cb) cb(reason);
 		}
 
-		bool IsWorldReplacingLoad(RE::SaveLoadEvent::OpType a_op) noexcept
+		bool IsWorldReplacingLoad(RE::SaveLoadEvent::OpType op) noexcept
 		{
 			using Op = RE::SaveLoadEvent::OpType;
-			return a_op == Op::kLoadMostRecent ||
-			       a_op == Op::kQuickload ||
-			       a_op == Op::kLoad ||
-			       a_op == Op::kLoadNamedFile ||
-			       a_op == Op::kExitSaveToMainMenu ||
-			       a_op == Op::kExitSaveToDesktop;
+			return op == Op::kLoadMostRecent ||
+			       op == Op::kQuickload ||
+			       op == Op::kLoad ||
+			       op == Op::kLoadNamedFile ||
+			       op == Op::kExitSaveToMainMenu ||
+			       op == Op::kExitSaveToDesktop;
 		}
 
 		class SaveLoadSink : public RE::BSTEventSink<RE::SaveLoadEvent>
@@ -155,10 +155,10 @@ namespace OSF::Locomotion::State
 				return &instance;
 			}
 
-			RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& a_event,
+			RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& event,
 				RE::BSTEventSource<RE::SaveLoadEvent>*) override
 			{
-				if (a_event.status == RE::SaveLoadEvent::Status::kBegin && IsWorldReplacingLoad(a_event.opType)) {
+				if (event.status == RE::SaveLoadEvent::Status::kBegin && IsWorldReplacingLoad(event.opType)) {
 					DispatchReset("SaveLoadEvent");
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -230,12 +230,12 @@ namespace OSF::Locomotion::State
 		return g_aerialPresent.load(std::memory_order_relaxed);
 	}
 
-	OSFPlaybackQuery InterOp::QueryOSFPlaybackOn(RE::Actor* a_actor) noexcept
+	OSFPlaybackQuery InterOp::QueryOSFPlaybackOn(RE::Actor* actor) noexcept
 	{
-		if (!a_actor) return {};
+		if (!actor) return {};
 		if (const auto flagsFn = g_osfPlaybackFlagsFn.load(std::memory_order_acquire)) {
 			try {
-				const auto flags = flagsFn(a_actor);
+				const auto flags = flagsFn(actor);
 				return {
 					.flags = flags,
 					.hasDetailedFlags = true,
@@ -251,24 +251,24 @@ namespace OSF::Locomotion::State
 			return {
 				.flags = 0u,
 				.hasDetailedFlags = false,
-				.legacyPlaying = api->IsPlaying(a_actor),
+				.legacyPlaying = api->IsPlaying(actor),
 			};
 		} catch (...) {
 			return {};
 		}
 	}
 
-	bool InterOp::IsOSFScenePlayingOn(RE::Actor* a_actor) noexcept
+	bool InterOp::IsOSFScenePlayingOn(RE::Actor* actor) noexcept
 	{
-		const auto q = QueryOSFPlaybackOn(a_actor);
+		const auto q = QueryOSFPlaybackOn(actor);
 		return q.legacyPlaying;
 	}
 
-	void InterOp::RegisterWorldResetSinks(std::function<void(const char*)> a_onReset)
+	void InterOp::RegisterWorldResetSinks(std::function<void(const char*)> onReset)
 	{
 		{
 			std::scoped_lock l{ g_resetLock };
-			g_onReset = std::move(a_onReset);
+			g_onReset = std::move(onReset);
 		}
 		if (auto* src = RE::SaveLoadEvent::GetEventSource()) {
 			src->RegisterSink(SaveLoadSink::GetSingleton());
@@ -278,18 +278,18 @@ namespace OSF::Locomotion::State
 		}
 	}
 
-	void InterOp::ShowHudNotice(std::string_view a_text) noexcept
+	void InterOp::ShowHudNotice(std::string_view text) noexcept
 	{
-		QueueHudNotice(a_text);
+		QueueHudNotice(text);
 		FlushQueuedHudNotices();
 	}
 
-	void InterOp::QueueHudNotice(std::string_view a_text) noexcept
+	void InterOp::QueueHudNotice(std::string_view text) noexcept
 	{
 		try {
 			std::scoped_lock l{ g_noticeLock };
 			if (g_queuedNotices.size() < 8u) {
-				g_queuedNotices.emplace_back(a_text);
+				g_queuedNotices.emplace_back(text);
 				g_hasQueuedNotices.store(true, std::memory_order_release);
 			}
 		} catch (...) {}

@@ -135,7 +135,7 @@ namespace OSF::Locomotion::Bench
 
 		bool loaded = false;
 
-		[[nodiscard]] bool Load(bool a_loadCombatClips = true)
+		[[nodiscard]] bool Load(bool loadCombatClips = true)
 		{
 			auto nowMs = []() noexcept -> double {
 				using Clock = std::chrono::steady_clock;
@@ -171,7 +171,7 @@ namespace OSF::Locomotion::Bench
 			}
 			combatMmdbLoadMs = nowMs() - t0;
 
-			if (a_loadCombatClips) {
+			if (loadCombatClips) {
 				std::vector<std::string> cRels;
 				cRels.reserve(combatDb.clips.size());
 				for (const auto& c : combatDb.clips) cRels.push_back(c.glbRelPath);
@@ -208,23 +208,23 @@ namespace OSF::Locomotion::Bench
 		}
 
 		bool SampleClip(
-			const Animation::ClipLibrary&           a_lib,
-			std::int32_t                            a_clipIdx,
-			float                                   a_ratio,
-			std::vector<Matching::InertialPoseJoint>& a_out) const
+			const Animation::ClipLibrary&           lib,
+			std::int32_t                            clipIdx,
+			float                                   ratio,
+			std::vector<Matching::InertialPoseJoint>& out) const
 		{
-			if (!a_lib.Valid() || a_clipIdx < 0 || static_cast<std::size_t>(a_clipIdx) >= a_lib.animations.size()) {
+			if (!lib.Valid() || clipIdx < 0 || static_cast<std::size_t>(clipIdx) >= lib.animations.size()) {
 				return false;
 			}
-			ozz::animation::SamplingJob::Context ctx(a_lib.NumJoints());
-			std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(a_lib.skeleton->num_soa_joints()));
+			ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+			std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
 			ozz::animation::SamplingJob job;
-			job.animation = a_lib.animations[static_cast<std::size_t>(a_clipIdx)].get();
+			job.animation = lib.animations[static_cast<std::size_t>(clipIdx)].get();
 			job.context = &ctx;
-			job.ratio = std::clamp(a_ratio, 0.0f, 1.0f);
+			job.ratio = std::clamp(ratio, 0.0f, 1.0f);
 			job.output = ozz::make_span(soa);
 			if (!job.Run()) return false;
-			Animation::UnpackSoaToAoS(soa, a_lib.NumJoints(), a_out);
+			Animation::UnpackSoaToAoS(soa, lib.NumJoints(), out);
 			return true;
 		}
 
@@ -252,9 +252,9 @@ namespace OSF::Locomotion::Bench
 				"r_ring", "r_ring1", "r_ring2",
 				"r_pinky", "r_pinky1", "r_pinky2",
 			};
-			auto isDriven = [](std::string_view a_lower) noexcept {
+			auto isDriven = [](std::string_view lower) noexcept {
 				for (const auto n : kDrivenBones) {
-					if (a_lower == n) return true;
+					if (lower == n) return true;
 				}
 				return false;
 			};
@@ -297,8 +297,8 @@ namespace OSF::Locomotion::Bench
 			}
 			Animation::BuildBlendTierFactors(ozzJointBlendTier, numSoaJoints, ozzBlendTierFactor);
 
-			auto findJ = [&](const char* a_name) -> int {
-				const auto it = ozzJointByLower.find(a_name);
+			auto findJ = [&](const char* name) -> int {
+				const auto it = ozzJointByLower.find(name);
 				return it != ozzJointByLower.end() ? it->second : -1;
 			};
 
@@ -382,9 +382,9 @@ namespace OSF::Locomotion::Bench
 
 		void DiscoverClipIndices()
 		{
-			auto findIn = [](const Matching::MotionDatabase& a_db, auto&& a_pred) -> std::int32_t {
-				for (std::size_t i = 0; i < a_db.clips.size(); ++i) {
-					if (a_pred(a_db.clips[i])) return static_cast<std::int32_t>(i);
+			auto findIn = [](const Matching::MotionDatabase& db, auto&& pred) -> std::int32_t {
+				for (std::size_t i = 0; i < db.clips.size(); ++i) {
+					if (pred(db.clips[i])) return static_cast<std::int32_t>(i);
 				}
 				return 0;
 			};
@@ -488,36 +488,36 @@ namespace OSF::Locomotion::Bench
 
 		void BuildQueryPresets()
 		{
-			auto copyPoseFeats = [](const Matching::MotionDatabase& a_db, std::int32_t a_clipIdx, float a_frac, Matching::QueryFeatures& a_q) {
-				const auto& c = a_db.clips[static_cast<std::size_t>(a_clipIdx)];
+			auto copyPoseFeats = [](const Matching::MotionDatabase& db, std::int32_t clipIdx, float frac, Matching::QueryFeatures& q) {
+				const auto& c = db.clips[static_cast<std::size_t>(clipIdx)];
 				const std::uint32_t f = std::min<std::uint32_t>(
-					static_cast<std::uint32_t>(static_cast<float>(c.frameCount) * a_frac),
+					static_cast<std::uint32_t>(static_cast<float>(c.frameCount) * frac),
 					c.frameCount > 0 ? c.frameCount - 1u : 0u);
-				const auto& mf = a_db.frames[c.startFrameIndex + f];
-				std::memcpy(a_q.lFootLocal, mf.lFootLocal, sizeof(a_q.lFootLocal));
-				std::memcpy(a_q.rFootLocal, mf.rFootLocal, sizeof(a_q.rFootLocal));
-				std::memcpy(a_q.lFootVel, mf.lFootVel, sizeof(a_q.lFootVel));
-				std::memcpy(a_q.rFootVel, mf.rFootVel, sizeof(a_q.rFootVel));
-				std::memcpy(a_q.hipsVel, mf.hipsVel, sizeof(a_q.hipsVel));
+				const auto& mf = db.frames[c.startFrameIndex + f];
+				std::memcpy(q.lFootLocal, mf.lFootLocal, sizeof(q.lFootLocal));
+				std::memcpy(q.rFootLocal, mf.rFootLocal, sizeof(q.rFootLocal));
+				std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
+				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
+				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
 			};
 
 			auto runPred = [&](
-				float a_speed, float a_moveX, float a_moveY,
-				bool a_sprint, bool a_walk, bool a_crouch, bool a_rev,
-				float a_camYaw, std::int32_t a_poseClip, Matching::QueryFeatures& a_out) {
+				float speed, float moveX, float moveY,
+				bool sprint, bool walk, bool crouch, bool rev,
+				float camYaw, std::int32_t poseClip, Matching::QueryFeatures& out) {
 				Matching::TrajectoryPredictor pred;
 				const float dt = 1.0f / 60.0f;
 				float x = 0.0f, y = 0.0f;
 				for (int step = 0; step < 20; ++step) {
-					y += a_speed * dt;
+					y += speed * dt;
 					pred.UpdateHistory(
-						static_cast<double>(step) * dt, x, y, 0.0f, a_camYaw,
-						a_moveX, a_moveY, a_sprint, a_walk, a_out,
-						feelProfile.trajectory, a_rev, a_crouch, a_rev ? 1.0f : 0.0f,
-						true, 0.0f, a_speed, 1.0f, -1.0f, 0.0f, dt);
+						static_cast<double>(step) * dt, x, y, 0.0f, camYaw,
+						moveX, moveY, sprint, walk, out,
+						feelProfile.trajectory, rev, crouch, rev ? 1.0f : 0.0f,
+						true, 0.0f, speed, 1.0f, -1.0f, 0.0f, dt);
 				}
-				pred.PredictFuture(a_out);
-				copyPoseFeats(holsteredDb, a_poseClip, 0.35f, a_out);
+				pred.PredictFuture(out);
+				copyPoseFeats(holsteredDb, poseClip, 0.35f, out);
 			};
 
 			runPred(0.0f, 0.0f, 0.0f, false, false, false, false, 0.0f, idxIdle, qIdle);
@@ -547,22 +547,22 @@ namespace OSF::Locomotion::Bench
 
 			// Combat 8-way strafe query presets
 			auto runStrafe = [&](
-				float a_vx, float a_vy, float a_moveX, float a_moveY,
-				bool a_crouch, float a_camYaw, std::int32_t a_poseClip, Matching::QueryFeatures& a_out) {
+				float vx, float vy, float moveX, float moveY,
+				bool crouch, float camYaw, std::int32_t poseClip, Matching::QueryFeatures& out) {
 				Matching::TrajectoryPredictor pred;
 				const float dt = 1.0f / 60.0f;
 				float x = 0.0f, y = 0.0f;
 				for (int step = 0; step < 20; ++step) {
-					x += a_vx * dt;
-					y += a_vy * dt;
+					x += vx * dt;
+					y += vy * dt;
 					pred.UpdateHistoryStrafe(
-						static_cast<double>(step) * dt, x, y, 0.0f, a_camYaw,
-						a_moveX, a_moveY, false, false, a_out,
-						feelProfile.trajectory, a_crouch, true, 3.75f, 0.0f,
-						true, a_vx, a_vy, dt);
+						static_cast<double>(step) * dt, x, y, 0.0f, camYaw,
+						moveX, moveY, false, false, out,
+						feelProfile.trajectory, crouch, true, 3.75f, 0.0f,
+						true, vx, vy, dt);
 				}
-				pred.PredictFutureStrafe(a_out);
-				copyPoseFeats(combatDb, a_poseClip, 0.35f, a_out);
+				pred.PredictFutureStrafe(out);
+				copyPoseFeats(combatDb, poseClip, 0.35f, out);
 			};
 
 			runStrafe(0.0f, 0.0f, 0.0f, 0.0f, false, 0.0f, idxCombatIdle, qCombatIdle);

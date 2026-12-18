@@ -62,9 +62,9 @@ namespace OSF::Locomotion::Telemetry
 		kTrace = 2
 	};
 
-	[[nodiscard]] inline constexpr const char* ProfilerModeName(ProfilerMode a_mode) noexcept
+	[[nodiscard]] inline constexpr const char* ProfilerModeName(ProfilerMode mode) noexcept
 	{
-		switch (a_mode) {
+		switch (mode) {
 		case ProfilerMode::kOff:   return "off";
 		case ProfilerMode::kStats: return "stats";
 		case ProfilerMode::kTrace: return "trace";
@@ -332,11 +332,11 @@ namespace OSF::Locomotion::Telemetry
 		inline const volatile char* const g_keepProfilingBuildMarker = Build::kProfilingBuildMarker;
 #endif
 
-		inline std::string EscapeJson(std::string_view a_s)
+		inline std::string EscapeJson(std::string_view s)
 		{
 			std::string out;
-			out.reserve(a_s.size() + 8);
-			for (const char c : a_s) {
+			out.reserve(s.size() + 8);
+			for (const char c : s) {
 				switch (c) {
 				case '"':  out += "\\\""; break;
 				case '\\': out += "\\\\"; break;
@@ -509,122 +509,122 @@ namespace OSF::Locomotion::Telemetry
 
 		[[nodiscard]] ProfilerMode Mode() const noexcept
 		{
-			return _mode.load(std::memory_order_relaxed);
+			return m_mode.load(std::memory_order_relaxed);
 		}
 
 		[[nodiscard]] bool IsActive() const noexcept
 		{
-			return _mode.load(std::memory_order_relaxed) != ProfilerMode::kOff;
+			return m_mode.load(std::memory_order_relaxed) != ProfilerMode::kOff;
 		}
 
 		[[nodiscard]] bool IsTracing() const noexcept
 		{
-			return _mode.load(std::memory_order_relaxed) == ProfilerMode::kTrace;
+			return m_mode.load(std::memory_order_relaxed) == ProfilerMode::kTrace;
 		}
 
-		void SetTraceRingCapacity(std::uint32_t a_events) noexcept
+		void SetTraceRingCapacity(std::uint32_t events) noexcept
 		{
-			const std::uint32_t clamped = std::clamp(a_events, 1024u, 4'194'304u);
+			const std::uint32_t clamped = std::clamp(events, 1024u, 4'194'304u);
 			// Round up to next power of 2.
 			const std::uint32_t pow2 = std::bit_ceil(clamped);
-			_desiredTraceCapacity.store(pow2, std::memory_order_relaxed);
+			m_desiredTraceCapacity.store(pow2, std::memory_order_relaxed);
 		}
 
 		[[nodiscard]] std::uint32_t TraceRingCapacity() const noexcept
 		{
-			return _desiredTraceCapacity.load(std::memory_order_relaxed);
+			return m_desiredTraceCapacity.load(std::memory_order_relaxed);
 		}
 
-		void RecordBootMs(BootStage a_stage, double a_ms) noexcept
+		void RecordBootMs(BootStage stage, double ms) noexcept
 		{
-			const auto idx = static_cast<std::size_t>(a_stage);
-			if (idx < _bootMs.size()) {
-				_bootMs[idx].store(a_ms, std::memory_order_relaxed);
+			const auto idx = static_cast<std::size_t>(stage);
+			if (idx < m_bootMs.size()) {
+				m_bootMs[idx].store(ms, std::memory_order_relaxed);
 			}
 		}
 
-		[[nodiscard]] double BootMs(BootStage a_stage) const noexcept
+		[[nodiscard]] double BootMs(BootStage stage) const noexcept
 		{
-			const auto idx = static_cast<std::size_t>(a_stage);
-			return idx < _bootMs.size() ? _bootMs[idx].load(std::memory_order_relaxed) : 0.0;
+			const auto idx = static_cast<std::size_t>(stage);
+			return idx < m_bootMs.size() ? m_bootMs[idx].load(std::memory_order_relaxed) : 0.0;
 		}
 
-		void NameCurrentThread(const char* a_name) noexcept
+		void NameCurrentThread(const char* name) noexcept
 		{
-			if (!a_name || !*a_name) return;
+			if (!name || !*name) return;
 			const std::uint32_t tid = ::GetCurrentThreadId();
 			auto* slot = FindOrRegisterThread(tid);
 			if (!slot) return;
-			std::scoped_lock lk{ _metaLock };
-			slot->name = a_name;
+			std::scoped_lock lk{ m_metaLock };
+			slot->name = name;
 		}
 
-		void StartSession(ProfilerMode a_mode = ProfilerMode::kStats, std::string_view a_label = "session")
+		void StartSession(ProfilerMode mode = ProfilerMode::kStats, std::string_view label = "session")
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			if (a_mode == ProfilerMode::kOff) {
-				_mode.store(ProfilerMode::kOff, std::memory_order_release);
+			if (mode == ProfilerMode::kOff) {
+				m_mode.store(ProfilerMode::kOff, std::memory_order_release);
 				return;
 			}
-			_mode.store(ProfilerMode::kOff, std::memory_order_release);
+			m_mode.store(ProfilerMode::kOff, std::memory_order_release);
 			ResetBuckets();
-			if (a_mode == ProfilerMode::kTrace) {
-				EnsureTraceRing(_desiredTraceCapacity.load(std::memory_order_relaxed));
+			if (mode == ProfilerMode::kTrace) {
+				EnsureTraceRing(m_desiredTraceCapacity.load(std::memory_order_relaxed));
 			}
 			{
-				std::scoped_lock lk{ _metaLock };
-				_label = a_label.empty() ? "session" : std::string(a_label);
-				_startedAtUtc = profiler_detail::UtcNowIso();
-				_markers.clear();
+				std::scoped_lock lk{ m_metaLock };
+				m_label = label.empty() ? "session" : std::string(label);
+				m_startedAtUtc = profiler_detail::UtcNowIso();
+				m_markers.clear();
 			}
-			_epoch.fetch_add(1u, std::memory_order_acq_rel);
-			_startTicks.store(NowTicks(), std::memory_order_relaxed);
-			_lastMainFrameTicks.store(0, std::memory_order_relaxed);
-			_mode.store(a_mode, std::memory_order_release);
+			m_epoch.fetch_add(1u, std::memory_order_acq_rel);
+			m_startTicks.store(NowTicks(), std::memory_order_relaxed);
+			m_lastMainFrameTicks.store(0, std::memory_order_relaxed);
+			m_mode.store(mode, std::memory_order_release);
 		}
 
-		void SetMode(ProfilerMode a_mode)
+		void SetMode(ProfilerMode mode)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			if (a_mode == ProfilerMode::kTrace) {
-				EnsureTraceRing(_desiredTraceCapacity.load(std::memory_order_relaxed));
+			if (mode == ProfilerMode::kTrace) {
+				EnsureTraceRing(m_desiredTraceCapacity.load(std::memory_order_relaxed));
 			}
-			if (_startTicks.load(std::memory_order_relaxed) == 0 && a_mode != ProfilerMode::kOff) {
-				_startTicks.store(NowTicks(), std::memory_order_relaxed);
-				std::scoped_lock lk{ _metaLock };
-				if (_startedAtUtc.empty()) _startedAtUtc = profiler_detail::UtcNowIso();
+			if (m_startTicks.load(std::memory_order_relaxed) == 0 && mode != ProfilerMode::kOff) {
+				m_startTicks.store(NowTicks(), std::memory_order_relaxed);
+				std::scoped_lock lk{ m_metaLock };
+				if (m_startedAtUtc.empty()) m_startedAtUtc = profiler_detail::UtcNowIso();
 			}
-			_mode.store(a_mode, std::memory_order_release);
+			m_mode.store(mode, std::memory_order_release);
 		}
 
 		void ResetSession()
 		{
-			const auto prevMode = _mode.load(std::memory_order_acquire);
+			const auto prevMode = m_mode.load(std::memory_order_acquire);
 			if (prevMode == ProfilerMode::kOff) {
 				ResetBuckets();
 				return;
 			}
 			std::string curLabel;
 			{
-				std::scoped_lock lk{ _metaLock };
-				curLabel = _label;
+				std::scoped_lock lk{ m_metaLock };
+				curLabel = m_label;
 			}
 			StartSession(prevMode, curLabel);
 		}
 
-		void Mark(std::string_view a_label)
+		void Mark(std::string_view label)
 		{
 			if (!IsActive()) return;
 			ScopedAllocIgnore ignoreAlloc{};
 			const std::int64_t now = NowTicks();
 			const std::uint32_t tid = ::GetCurrentThreadId();
-			std::scoped_lock lk{ _metaLock };
-			if (_markers.size() < kMaxMarkers) {
+			std::scoped_lock lk{ m_metaLock };
+			if (m_markers.size() < kMaxMarkers) {
 				PerfMarker m{};
 				m.ticks = now;
 				m.osTid = tid;
-				m.label = a_label.empty() ? "mark" : std::string(a_label);
-				_markers.push_back(std::move(m));
+				m.label = label.empty() ? "mark" : std::string(label);
+				m_markers.push_back(std::move(m));
 			}
 		}
 
@@ -633,61 +633,61 @@ namespace OSF::Locomotion::Telemetry
 		{
 			if (!IsActive()) return;
 			const std::int64_t now = NowTicks();
-			const std::int64_t prev = _lastMainFrameTicks.exchange(now, std::memory_order_relaxed);
+			const std::int64_t prev = m_lastMainFrameTicks.exchange(now, std::memory_order_relaxed);
 			if (prev <= 0 || now <= prev) return;
 			const std::uint64_t dtTicks = static_cast<std::uint64_t>(now - prev);
 			const double dtMs = static_cast<double>(dtTicks) * UsPerTick() * 1e-3;
 			if (dtMs > kGapFrameMs) {
-				_wallGapFrames.fetch_add(1u, std::memory_order_relaxed);
+				m_wallGapFrames.fetch_add(1u, std::memory_order_relaxed);
 				return;
 			}
-			_wallFrames.fetch_add(1u, std::memory_order_relaxed);
-			_wallTotalTicks.fetch_add(dtTicks, std::memory_order_relaxed);
-			const std::uint32_t slot = _wallWriteIdx.fetch_add(1u, std::memory_order_relaxed) & static_cast<std::uint32_t>(kWallRingMask);
+			m_wallFrames.fetch_add(1u, std::memory_order_relaxed);
+			m_wallTotalTicks.fetch_add(dtTicks, std::memory_order_relaxed);
+			const std::uint32_t slot = m_wallWriteIdx.fetch_add(1u, std::memory_order_relaxed) & static_cast<std::uint32_t>(kWallRingMask);
 			const std::uint32_t clamped = dtTicks > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(dtTicks);
-			_wallRing[slot].store(clamped, std::memory_order_relaxed);
+			m_wallRing[slot].store(clamped, std::memory_order_relaxed);
 		}
 
 		// Flat, non-nested recording (preserves exact API for tests & ultra-hot non-player fast-reject).
-		void RecordTicks(PerfStage a_stage, std::int64_t a_elapsedTicks) noexcept
+		void RecordTicks(PerfStage stage, std::int64_t elapsedTicks) noexcept
 		{
 			const std::int64_t endTicks = NowTicks();
-			const std::int64_t elapsed = a_elapsedTicks < 0 ? 0 : a_elapsedTicks;
+			const std::int64_t elapsed = elapsedTicks < 0 ? 0 : elapsedTicks;
 			CommitStageSample(
-				a_stage,
+				stage,
 				elapsed,
 				elapsed,
 				endTicks - elapsed,
 				endTicks,
 				0u, 0u, 0u, 0u,
-				/*a_depth=*/0u,
-				/*a_isRoot=*/true,
-				/*a_recordTrace=*/false);
+				/*depth=*/0u,
+				/*isRoot=*/true,
+				/*recordTrace=*/false);
 		}
 
 		// Attach Starfield's original BGSModelNode::Update compose duration to the calling thread's
 		// most recent player frame slot so spike logs and Perfetto counters show both side-by-side.
-		void AttachOrigComposeToRecentFrame(std::int64_t a_origTicks) noexcept
+		void AttachOrigComposeToRecentFrame(std::int64_t origTicks) noexcept
 		{
-			if (a_origTicks < 0) a_origTicks = 0;
+			if (origTicks < 0) origTicks = 0;
 			auto& tls = ThreadNest();
-			if (tls.lastPlayerFrameEpoch != _epoch.load(std::memory_order_relaxed)) return;
+			if (tls.lastPlayerFrameEpoch != m_epoch.load(std::memory_order_relaxed)) return;
 			const std::uint32_t slotIdx = tls.lastPlayerFrameSlot & static_cast<std::uint32_t>(kFrameRingMask);
-			const std::uint32_t clamped = static_cast<std::uint64_t>(a_origTicks) > UINT32_MAX
+			const std::uint32_t clamped = static_cast<std::uint64_t>(origTicks) > UINT32_MAX
 				? UINT32_MAX
-				: static_cast<std::uint32_t>(a_origTicks);
-			_frameRing[slotIdx].origComposeTicks.store(clamped, std::memory_order_relaxed);
+				: static_cast<std::uint32_t>(origTicks);
+			m_frameRing[slotIdx].origComposeTicks.store(clamped, std::memory_order_relaxed);
 		}
 
-		[[nodiscard]] PerfSnapshot Snapshot(bool a_stopSession = false, std::string_view a_reason = "manual", std::string_view a_labelOverride = {})
+		[[nodiscard]] PerfSnapshot Snapshot(bool stopSession = false, std::string_view reason = "manual", std::string_view labelOverride = {})
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			const ProfilerMode activeMode = a_stopSession
-				? _mode.exchange(ProfilerMode::kOff, std::memory_order_acq_rel)
-				: _mode.load(std::memory_order_acquire);
+			const ProfilerMode activeMode = stopSession
+				? m_mode.exchange(ProfilerMode::kOff, std::memory_order_acq_rel)
+				: m_mode.load(std::memory_order_acquire);
 
 			const std::int64_t endTicks = NowTicks();
-			const std::int64_t startTicks = _startTicks.load(std::memory_order_relaxed);
+			const std::int64_t startTicks = m_startTicks.load(std::memory_order_relaxed);
 			const double usPerTick = UsPerTick();
 
 			PerfSnapshot snap{};
@@ -697,10 +697,10 @@ namespace OSF::Locomotion::Telemetry
 				: 0.0;
 
 			{
-				std::scoped_lock lk{ _metaLock };
-				snap.meta.label = a_labelOverride.empty() ? _label : std::string(a_labelOverride);
-				snap.meta.startedAtUtc = _startedAtUtc;
-				snap.markers = _markers;
+				std::scoped_lock lk{ m_metaLock };
+				snap.meta.label = labelOverride.empty() ? m_label : std::string(labelOverride);
+				snap.meta.startedAtUtc = m_startedAtUtc;
+				snap.markers = m_markers;
 			}
 			for (auto& m : snap.markers) {
 				m.offsetSec = (startTicks > 0 && m.ticks >= startTicks)
@@ -708,7 +708,7 @@ namespace OSF::Locomotion::Telemetry
 					: 0.0;
 			}
 			snap.meta.mode = ProfilerModeName(activeMode);
-			snap.meta.reason = a_reason.empty() ? "manual" : std::string(a_reason);
+			snap.meta.reason = reason.empty() ? "manual" : std::string(reason);
 			snap.meta.qpcFreqMHz = QpcFreqHz() * 1e-6;
 			static const std::string kCpu = profiler_detail::DetectCpuBrand();
 			static const std::string kBuildId = profiler_detail::QueryOwnModuleBuildId();
@@ -719,47 +719,47 @@ namespace OSF::Locomotion::Telemetry
 			snap.meta.peakWorkingSetMb = mem.peakWorkingSetMb;
 			snap.meta.privateBytesMb = mem.privateBytesMb;
 
-			for (std::size_t i = 0; i < _bootMs.size(); ++i) {
-				snap.bootMs[i] = _bootMs[i].load(std::memory_order_relaxed);
+			for (std::size_t i = 0; i < m_bootMs.size(); ++i) {
+				snap.bootMs[i] = m_bootMs[i].load(std::memory_order_relaxed);
 			}
 
-			const auto& playerBucket = _buckets[static_cast<std::size_t>(PerfStage::kHookModelNodePlayerTotal)];
+			const auto& playerBucket = m_buckets[static_cast<std::size_t>(PerfStage::kHookModelNodePlayerTotal)];
 			snap.playerFrames = playerBucket.calls.load(std::memory_order_relaxed);
 			const double playerTotalUs = static_cast<double>(playerBucket.totalTicks.load(std::memory_order_relaxed)) * usPerTick;
 
 			std::vector<double> scratch;
 			scratch.reserve(kRingSize);
 
-			auto pctOf = [](const std::vector<double>& a_sorted, double a_p) noexcept -> double {
-				if (a_sorted.empty()) return 0.0;
-				if (a_sorted.size() == 1u) return a_sorted[0];
-				const double pos = std::clamp(a_p, 0.0, 1.0) * static_cast<double>(a_sorted.size() - 1u);
+			auto pctOf = [](const std::vector<double>& sorted, double p) noexcept -> double {
+				if (sorted.empty()) return 0.0;
+				if (sorted.size() == 1u) return sorted[0];
+				const double pos = std::clamp(p, 0.0, 1.0) * static_cast<double>(sorted.size() - 1u);
 				const auto lo = static_cast<std::size_t>(std::floor(pos));
-				const auto hi = std::min(lo + 1u, a_sorted.size() - 1u);
-				return a_sorted[lo] + (a_sorted[hi] - a_sorted[lo]) * (pos - static_cast<double>(lo));
+				const auto hi = std::min(lo + 1u, sorted.size() - 1u);
+				return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - static_cast<double>(lo));
 			};
 
-			auto histPctUs = [&](const StageBucket& a_b, std::uint64_t a_total, std::uint64_t a_maxTicks, double a_p) noexcept -> double {
-				if (a_total == 0u) return 0.0;
+			auto histPctUs = [&](const StageBucket& bucket, std::uint64_t total, std::uint64_t maxTicks, double p) noexcept -> double {
+				if (total == 0u) return 0.0;
 				const std::uint64_t target = std::max<std::uint64_t>(
-					1u, static_cast<std::uint64_t>(std::ceil(std::clamp(a_p, 0.0, 1.0) * static_cast<double>(a_total))));
+					1u, static_cast<std::uint64_t>(std::ceil(std::clamp(p, 0.0, 1.0) * static_cast<double>(total))));
 				std::uint64_t acc = 0;
 				for (std::size_t b = 0; b < kHistBuckets; ++b) {
-					acc += a_b.hist[b].load(std::memory_order_relaxed);
+					acc += bucket.hist[b].load(std::memory_order_relaxed);
 					if (acc >= target) {
-						const std::uint64_t upperTicks = (b == 0u) ? 0u : ((b >= 63u) ? a_maxTicks : ((1ULL << b) - 1ULL));
-						const std::uint64_t clampedTicks = std::min(upperTicks, a_maxTicks);
+						const std::uint64_t upperTicks = (b == 0u) ? 0u : ((b >= 63u) ? maxTicks : ((1ULL << b) - 1ULL));
+						const std::uint64_t clampedTicks = std::min(upperTicks, maxTicks);
 						return static_cast<double>(clampedTicks) * usPerTick;
 					}
 				}
-				return static_cast<double>(a_maxTicks) * usPerTick;
+				return static_cast<double>(maxTicks) * usPerTick;
 			};
 
-			snap.stages.reserve(_buckets.size());
+			snap.stages.reserve(m_buckets.size());
 			const double invPlayerFrames = (snap.playerFrames > 0u) ? (1.0 / static_cast<double>(snap.playerFrames)) : 0.0;
 
-			for (std::size_t i = 0; i < _buckets.size(); ++i) {
-				const auto& b = _buckets[i];
+			for (std::size_t i = 0; i < m_buckets.size(); ++i) {
+				const auto& b = m_buckets[i];
 				const std::uint64_t calls = b.calls.load(std::memory_order_relaxed);
 				if (calls == 0u) continue;
 
@@ -828,18 +828,18 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			// Frame ring stats: spikes + frame timeline
-			snap.frameStats.spikesOver300Us = _spikesOver300.load(std::memory_order_relaxed);
-			snap.frameStats.spikesOver500Us = _spikesOver500.load(std::memory_order_relaxed);
-			snap.frameStats.spikesOver1000Us = _spikesOver1000.load(std::memory_order_relaxed);
+			snap.frameStats.spikesOver300Us = m_spikesOver300.load(std::memory_order_relaxed);
+			snap.frameStats.spikesOver500Us = m_spikesOver500.load(std::memory_order_relaxed);
+			snap.frameStats.spikesOver1000Us = m_spikesOver1000.load(std::memory_order_relaxed);
 
-			const std::uint64_t totalLoggedFrames = _frameWriteIdx.load(std::memory_order_acquire);
+			const std::uint64_t totalLoggedFrames = m_frameWriteIdx.load(std::memory_order_acquire);
 			const std::size_t frameCount = static_cast<std::size_t>(std::min<std::uint64_t>(totalLoggedFrames, kFrameRingSize));
 			const std::uint64_t firstFrameIdx = totalLoggedFrames > kFrameRingSize ? (totalLoggedFrames - kFrameRingSize) : 0u;
 			if (frameCount > 0u) {
 				snap.frameTimeline.reserve(frameCount);
 				for (std::size_t k = 0; k < frameCount; ++k) {
 					const std::size_t idx = static_cast<std::size_t>((firstFrameIdx + k) & kFrameRingMask);
-					const auto& f = _frameRing[idx];
+					const auto& f = m_frameRing[idx];
 					const std::int64_t endT = f.endTicks.load(std::memory_order_relaxed);
 					if (endT <= 0) continue;
 					PerfSpikeFrame sf{};
@@ -862,18 +862,18 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			// Wall frametime stats (main thread FPS)
-			const std::uint64_t wallFrames = _wallFrames.load(std::memory_order_relaxed);
+			const std::uint64_t wallFrames = m_wallFrames.load(std::memory_order_relaxed);
 			snap.frameStats.wallFrames = wallFrames;
-			snap.frameStats.wallGapFrames = _wallGapFrames.load(std::memory_order_relaxed);
+			snap.frameStats.wallGapFrames = m_wallGapFrames.load(std::memory_order_relaxed);
 			if (wallFrames > 0u) {
-				const double wallTotalMs = static_cast<double>(_wallTotalTicks.load(std::memory_order_relaxed)) * usPerTick * 1e-3;
+				const double wallTotalMs = static_cast<double>(m_wallTotalTicks.load(std::memory_order_relaxed)) * usPerTick * 1e-3;
 				const double meanWallMs = wallTotalMs / static_cast<double>(wallFrames);
 				snap.frameStats.wallFpsMean = meanWallMs > 1e-4 ? (1000.0 / meanWallMs) : 0.0;
 				const std::size_t wCount = static_cast<std::size_t>(std::min<std::uint64_t>(wallFrames, kWallRingSize));
 				std::vector<double> wallMs;
 				wallMs.reserve(wCount);
 				for (std::size_t k = 0; k < wCount; ++k) {
-					wallMs.push_back(static_cast<double>(_wallRing[k].load(std::memory_order_relaxed)) * usPerTick * 1e-3);
+					wallMs.push_back(static_cast<double>(m_wallRing[k].load(std::memory_order_relaxed)) * usPerTick * 1e-3);
 				}
 				std::sort(wallMs.begin(), wallMs.end());
 				snap.frameStats.wallP50Ms = pctOf(wallMs, 0.50);
@@ -883,8 +883,8 @@ namespace OSF::Locomotion::Telemetry
 
 			// Per-thread stats
 			{
-				std::scoped_lock lk{ _metaLock };
-				for (const auto& t : _threads) {
+				std::scoped_lock lk{ m_metaLock };
+				for (const auto& t : m_threads) {
 					const std::uint32_t tid = t.osTid.load(std::memory_order_acquire);
 					if (tid == 0u) continue;
 					const std::uint64_t calls = t.calls.load(std::memory_order_relaxed);
@@ -909,8 +909,8 @@ namespace OSF::Locomotion::Telemetry
 			// Trace ring copy (lock-free seq-lock reader)
 			std::shared_ptr<TraceRing> ring;
 			{
-				std::scoped_lock lk{ _ringLock };
-				ring = _traceRing;
+				std::scoped_lock lk{ m_ringLock };
+				ring = m_traceRing;
 			}
 			snap.traceMeta.markerCount = snap.markers.size();
 			if (ring && ring->slots) {
@@ -951,34 +951,34 @@ namespace OSF::Locomotion::Telemetry
 			return snap;
 		}
 
-		[[nodiscard]] PerfSnapshot StopAndSnapshot(std::string_view a_reason = "stop", std::string_view a_labelOverride = {})
+		[[nodiscard]] PerfSnapshot StopAndSnapshot(std::string_view reason = "stop", std::string_view labelOverride = {})
 		{
-			return Snapshot(/*a_stopSession=*/true, a_reason, a_labelOverride);
+			return Snapshot(/*stopSession=*/true, reason, labelOverride);
 		}
 
-		[[nodiscard]] static std::string FormatLogSummary(const PerfSnapshot& a_snap)
+		[[nodiscard]] static std::string FormatLogSummary(const PerfSnapshot& snap)
 		{
 			std::ostringstream os;
 			os << std::fixed;
-			os << "[PerfAudit] Label=" << a_snap.meta.label
-			   << " | Mode=" << a_snap.meta.mode
-			   << " | Session=" << std::setprecision(2) << a_snap.sessionDurationSec
-			   << "s | PlayerFrames=" << a_snap.playerFrames
-			   << " | PlayerPluginMean=" << std::setprecision(1) << a_snap.playerMeanTotalUs
-			   << "us (p50=" << a_snap.frameStats.playerP50Us
-			   << "us, p95=" << a_snap.playerP95TotalUs
-			   << "us, p99=" << a_snap.playerP99TotalUs
-			   << "us, max=" << a_snap.frameStats.playerMaxUs
-			   << "us) | Spikes(>300us=" << a_snap.frameStats.spikesOver300Us
-			   << ", >1ms=" << a_snap.frameStats.spikesOver1000Us
-			   << ") | OrigCompose=" << a_snap.origComposeMeanUs << "us";
-			if (a_snap.meta.allocHooks) {
-				os << " | Allocs/fr=" << std::setprecision(2) << a_snap.frameStats.totalAllocsPerFrame
-				   << " (" << std::setprecision(0) << a_snap.frameStats.totalAllocBytesPerFrame << " B)";
+			os << "[PerfAudit] Label=" << snap.meta.label
+			   << " | Mode=" << snap.meta.mode
+			   << " | Session=" << std::setprecision(2) << snap.sessionDurationSec
+			   << "s | PlayerFrames=" << snap.playerFrames
+			   << " | PlayerPluginMean=" << std::setprecision(1) << snap.playerMeanTotalUs
+			   << "us (p50=" << snap.frameStats.playerP50Us
+			   << "us, p95=" << snap.playerP95TotalUs
+			   << "us, p99=" << snap.playerP99TotalUs
+			   << "us, max=" << snap.frameStats.playerMaxUs
+			   << "us) | Spikes(>300us=" << snap.frameStats.spikesOver300Us
+			   << ", >1ms=" << snap.frameStats.spikesOver1000Us
+			   << ") | OrigCompose=" << snap.origComposeMeanUs << "us";
+			if (snap.meta.allocHooks) {
+				os << " | Allocs/fr=" << std::setprecision(2) << snap.frameStats.totalAllocsPerFrame
+				   << " (" << std::setprecision(0) << snap.frameStats.totalAllocBytesPerFrame << " B)";
 			}
-			os << " | RSS=" << std::setprecision(1) << a_snap.meta.workingSetMb << "MB\n";
+			os << " | RSS=" << std::setprecision(1) << snap.meta.workingSetMb << "MB\n";
 
-			auto sorted = a_snap.stages;
+			auto sorted = snap.stages;
 			std::sort(sorted.begin(), sorted.end(), [](const PerfStageStats& a, const PerfStageStats& b) {
 				return a.meanPerPlayerFrameUs > b.meanPerPlayerFrameUs;
 			});
@@ -996,78 +996,78 @@ namespace OSF::Locomotion::Telemetry
 			return os.str();
 		}
 
-		static bool WriteJson(const PerfSnapshot& a_snap, const std::filesystem::path& a_path)
+		static bool WriteJson(const PerfSnapshot& snap, const std::filesystem::path& path)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			if (a_path.has_parent_path()) {
+			if (path.has_parent_path()) {
 				std::error_code ec;
-				std::filesystem::create_directories(a_path.parent_path(), ec);
+				std::filesystem::create_directories(path.parent_path(), ec);
 			}
-			std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
 			if (!out) return false;
 			out << "{\n";
 			out << "  \"schema_version\": 2,\n";
 			out << "  \"kind\": \"ingame_runtime_profile\",\n";
 			out << "  \"metadata\": {\n";
-			out << "    \"plugin\": \"" << profiler_detail::EscapeJson(a_snap.meta.plugin) << "\",\n";
-			out << "    \"mode\": \"" << profiler_detail::EscapeJson(a_snap.meta.mode) << "\",\n";
-			out << "    \"label\": \"" << profiler_detail::EscapeJson(a_snap.meta.label) << "\",\n";
-			out << "    \"reason\": \"" << profiler_detail::EscapeJson(a_snap.meta.reason) << "\",\n";
-			out << "    \"started_at_utc\": \"" << profiler_detail::EscapeJson(a_snap.meta.startedAtUtc) << "\",\n";
-			out << "    \"build_id\": \"" << profiler_detail::EscapeJson(a_snap.meta.buildId) << "\",\n";
-			out << "    \"cpu_brand\": \"" << profiler_detail::EscapeJson(a_snap.meta.cpuBrand) << "\",\n";
-			out << "    \"qpc_freq_mhz\": " << std::fixed << std::setprecision(3) << a_snap.meta.qpcFreqMHz << ",\n";
-			out << "    \"dev_telemetry\": " << (a_snap.meta.devTelemetry ? "true" : "false") << ",\n";
-			out << "    \"alloc_hooks\": " << (a_snap.meta.allocHooks ? "true" : "false") << ",\n";
-			out << "    \"working_set_mb\": " << std::setprecision(2) << a_snap.meta.workingSetMb << ",\n";
-			out << "    \"peak_working_set_mb\": " << a_snap.meta.peakWorkingSetMb << ",\n";
-			out << "    \"private_bytes_mb\": " << a_snap.meta.privateBytesMb << "\n";
+			out << "    \"plugin\": \"" << profiler_detail::EscapeJson(snap.meta.plugin) << "\",\n";
+			out << "    \"mode\": \"" << profiler_detail::EscapeJson(snap.meta.mode) << "\",\n";
+			out << "    \"label\": \"" << profiler_detail::EscapeJson(snap.meta.label) << "\",\n";
+			out << "    \"reason\": \"" << profiler_detail::EscapeJson(snap.meta.reason) << "\",\n";
+			out << "    \"started_at_utc\": \"" << profiler_detail::EscapeJson(snap.meta.startedAtUtc) << "\",\n";
+			out << "    \"build_id\": \"" << profiler_detail::EscapeJson(snap.meta.buildId) << "\",\n";
+			out << "    \"cpu_brand\": \"" << profiler_detail::EscapeJson(snap.meta.cpuBrand) << "\",\n";
+			out << "    \"qpc_freq_mhz\": " << std::fixed << std::setprecision(3) << snap.meta.qpcFreqMHz << ",\n";
+			out << "    \"dev_telemetry\": " << (snap.meta.devTelemetry ? "true" : "false") << ",\n";
+			out << "    \"alloc_hooks\": " << (snap.meta.allocHooks ? "true" : "false") << ",\n";
+			out << "    \"working_set_mb\": " << std::setprecision(2) << snap.meta.workingSetMb << ",\n";
+			out << "    \"peak_working_set_mb\": " << snap.meta.peakWorkingSetMb << ",\n";
+			out << "    \"private_bytes_mb\": " << snap.meta.privateBytesMb << "\n";
 			out << "  },\n";
 
-			out << "  \"session_duration_sec\": " << std::setprecision(3) << a_snap.sessionDurationSec << ",\n";
-			out << "  \"player_frames\": " << a_snap.playerFrames << ",\n";
-			out << "  \"player_mean_total_us\": " << std::setprecision(4) << a_snap.playerMeanTotalUs << ",\n";
-			out << "  \"player_p95_total_us\": " << a_snap.playerP95TotalUs << ",\n";
-			out << "  \"player_p99_total_us\": " << a_snap.playerP99TotalUs << ",\n";
-			out << "  \"orig_compose_mean_us\": " << a_snap.origComposeMeanUs << ",\n";
+			out << "  \"session_duration_sec\": " << std::setprecision(3) << snap.sessionDurationSec << ",\n";
+			out << "  \"player_frames\": " << snap.playerFrames << ",\n";
+			out << "  \"player_mean_total_us\": " << std::setprecision(4) << snap.playerMeanTotalUs << ",\n";
+			out << "  \"player_p95_total_us\": " << snap.playerP95TotalUs << ",\n";
+			out << "  \"player_p99_total_us\": " << snap.playerP99TotalUs << ",\n";
+			out << "  \"orig_compose_mean_us\": " << snap.origComposeMeanUs << ",\n";
 
 			out << "  \"frame_stats\": {\n";
-			out << "    \"player_p50_us\": " << std::setprecision(4) << a_snap.frameStats.playerP50Us << ",\n";
-			out << "    \"player_max_us\": " << a_snap.frameStats.playerMaxUs << ",\n";
-			out << "    \"player_hist_p95_us\": " << a_snap.frameStats.playerHistP95Us << ",\n";
-			out << "    \"player_hist_p99_us\": " << a_snap.frameStats.playerHistP99Us << ",\n";
-			out << "    \"spikes_over_300us\": " << a_snap.frameStats.spikesOver300Us << ",\n";
-			out << "    \"spikes_over_500us\": " << a_snap.frameStats.spikesOver500Us << ",\n";
-			out << "    \"spikes_over_1000us\": " << a_snap.frameStats.spikesOver1000Us << ",\n";
-			out << "    \"total_allocs_per_frame\": " << a_snap.frameStats.totalAllocsPerFrame << ",\n";
-			out << "    \"total_alloc_bytes_per_frame\": " << std::setprecision(2) << a_snap.frameStats.totalAllocBytesPerFrame << ",\n";
-			out << "    \"wall_frames\": " << a_snap.frameStats.wallFrames << ",\n";
-			out << "    \"wall_gap_frames\": " << a_snap.frameStats.wallGapFrames << ",\n";
-			out << "    \"wall_fps_mean\": " << std::setprecision(2) << a_snap.frameStats.wallFpsMean << ",\n";
-			out << "    \"wall_p50_ms\": " << std::setprecision(3) << a_snap.frameStats.wallP50Ms << ",\n";
-			out << "    \"wall_p95_ms\": " << a_snap.frameStats.wallP95Ms << ",\n";
-			out << "    \"wall_p99_ms\": " << a_snap.frameStats.wallP99Ms << "\n";
+			out << "    \"player_p50_us\": " << std::setprecision(4) << snap.frameStats.playerP50Us << ",\n";
+			out << "    \"player_max_us\": " << snap.frameStats.playerMaxUs << ",\n";
+			out << "    \"player_hist_p95_us\": " << snap.frameStats.playerHistP95Us << ",\n";
+			out << "    \"player_hist_p99_us\": " << snap.frameStats.playerHistP99Us << ",\n";
+			out << "    \"spikes_over_300us\": " << snap.frameStats.spikesOver300Us << ",\n";
+			out << "    \"spikes_over_500us\": " << snap.frameStats.spikesOver500Us << ",\n";
+			out << "    \"spikes_over_1000us\": " << snap.frameStats.spikesOver1000Us << ",\n";
+			out << "    \"total_allocs_per_frame\": " << snap.frameStats.totalAllocsPerFrame << ",\n";
+			out << "    \"total_alloc_bytes_per_frame\": " << std::setprecision(2) << snap.frameStats.totalAllocBytesPerFrame << ",\n";
+			out << "    \"wall_frames\": " << snap.frameStats.wallFrames << ",\n";
+			out << "    \"wall_gap_frames\": " << snap.frameStats.wallGapFrames << ",\n";
+			out << "    \"wall_fps_mean\": " << std::setprecision(2) << snap.frameStats.wallFpsMean << ",\n";
+			out << "    \"wall_p50_ms\": " << std::setprecision(3) << snap.frameStats.wallP50Ms << ",\n";
+			out << "    \"wall_p95_ms\": " << snap.frameStats.wallP95Ms << ",\n";
+			out << "    \"wall_p99_ms\": " << snap.frameStats.wallP99Ms << "\n";
 			out << "  },\n";
 
 			out << "  \"trace_meta\": {\n";
-			out << "    \"ring_capacity\": " << a_snap.traceMeta.ringCapacity << ",\n";
-			out << "    \"total_events\": " << a_snap.traceMeta.totalEvents << ",\n";
-			out << "    \"exported_events\": " << a_snap.traceMeta.exportedEvents << ",\n";
-			out << "    \"ring_wrapped\": " << (a_snap.traceMeta.ringWrapped ? "true" : "false") << ",\n";
-			out << "    \"torn_events\": " << a_snap.traceMeta.tornEvents << ",\n";
-			out << "    \"marker_count\": " << a_snap.traceMeta.markerCount << "\n";
+			out << "    \"ring_capacity\": " << snap.traceMeta.ringCapacity << ",\n";
+			out << "    \"total_events\": " << snap.traceMeta.totalEvents << ",\n";
+			out << "    \"exported_events\": " << snap.traceMeta.exportedEvents << ",\n";
+			out << "    \"ring_wrapped\": " << (snap.traceMeta.ringWrapped ? "true" : "false") << ",\n";
+			out << "    \"torn_events\": " << snap.traceMeta.tornEvents << ",\n";
+			out << "    \"marker_count\": " << snap.traceMeta.markerCount << "\n";
 			out << "  },\n";
 
 			out << "  \"boot_ms\": {\n";
-			for (std::size_t i = 0; i < a_snap.bootMs.size(); ++i) {
-				out << "    \"" << kBootStageNames[i] << "\": " << std::setprecision(3) << a_snap.bootMs[i]
-				    << (i + 1 < a_snap.bootMs.size() ? "," : "") << "\n";
+			for (std::size_t i = 0; i < snap.bootMs.size(); ++i) {
+				out << "    \"" << kBootStageNames[i] << "\": " << std::setprecision(3) << snap.bootMs[i]
+				    << (i + 1 < snap.bootMs.size() ? "," : "") << "\n";
 			}
 			out << "  },\n";
 
 			out << "  \"stages\": [\n";
-			for (std::size_t i = 0; i < a_snap.stages.size(); ++i) {
-				const auto& st = a_snap.stages[i];
+			for (std::size_t i = 0; i < snap.stages.size(); ++i) {
+				const auto& st = snap.stages[i];
 				out << "    {"
 				    << "\"name\": \"" << st.name << "\", "
 				    << "\"group\": \"" << st.group << "\", "
@@ -1096,13 +1096,13 @@ namespace OSF::Locomotion::Telemetry
 				    << "\"self_allocs_per_frame\": " << st.selfAllocsPerFrame << ", "
 				    << "\"alloc_bytes_per_frame\": " << std::setprecision(2) << st.allocBytesPerFrame << ", "
 				    << "\"self_alloc_bytes_per_frame\": " << st.selfAllocBytesPerFrame
-				    << "}" << (i + 1 < a_snap.stages.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < snap.stages.size() ? "," : "") << "\n";
 			}
 			out << "  ],\n";
 
 			out << "  \"threads\": [\n";
-			for (std::size_t i = 0; i < a_snap.threads.size(); ++i) {
-				const auto& t = a_snap.threads[i];
+			for (std::size_t i = 0; i < snap.threads.size(); ++i) {
+				const auto& t = snap.threads[i];
 				out << "    {"
 				    << "\"os_tid\": " << t.osTid << ", "
 				    << "\"name\": \"" << profiler_detail::EscapeJson(t.name) << "\", "
@@ -1110,13 +1110,13 @@ namespace OSF::Locomotion::Telemetry
 				    << "\"player_frames\": " << t.playerFrames << ", "
 				    << "\"root_total_us\": " << std::setprecision(2) << t.rootTotalUs << ", "
 				    << "\"mean_per_player_frame_us\": " << std::setprecision(4) << t.meanPerPlayerFrameUs
-				    << "}" << (i + 1 < a_snap.threads.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < snap.threads.size() ? "," : "") << "\n";
 			}
 			out << "  ],\n";
 
 			out << "  \"worst_frames\": [\n";
-			for (std::size_t i = 0; i < a_snap.worstFrames.size(); ++i) {
-				const auto& f = a_snap.worstFrames[i];
+			for (std::size_t i = 0; i < snap.worstFrames.size(); ++i) {
+				const auto& f = snap.worstFrames[i];
 				out << "    {"
 				    << "\"frame\": " << f.frameIndex << ", "
 				    << "\"offset_sec\": " << std::setprecision(4) << f.offsetSec << ", "
@@ -1125,18 +1125,18 @@ namespace OSF::Locomotion::Telemetry
 				    << "\"allocs\": " << f.allocs << ", "
 				    << "\"alloc_bytes\": " << f.allocBytes << ", "
 				    << "\"os_tid\": " << f.osTid
-				    << "}" << (i + 1 < a_snap.worstFrames.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < snap.worstFrames.size() ? "," : "") << "\n";
 			}
 			out << "  ],\n";
 
 			out << "  \"markers\": [\n";
-			for (std::size_t i = 0; i < a_snap.markers.size(); ++i) {
-				const auto& m = a_snap.markers[i];
+			for (std::size_t i = 0; i < snap.markers.size(); ++i) {
+				const auto& m = snap.markers[i];
 				out << "    {"
 				    << "\"offset_sec\": " << std::setprecision(4) << m.offsetSec << ", "
 				    << "\"os_tid\": " << m.osTid << ", "
 				    << "\"label\": \"" << profiler_detail::EscapeJson(m.label) << "\""
-				    << "}" << (i + 1 < a_snap.markers.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < snap.markers.size() ? "," : "") << "\n";
 			}
 			out << "  ]\n";
 			out << "}\n";
@@ -1144,24 +1144,24 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		// Exports standard Chrome Trace Event JSON directly viewable at https://ui.perfetto.dev.
-		static bool WritePerfettoTraceJson(const PerfSnapshot& a_snap, const std::filesystem::path& a_path)
+		static bool WritePerfettoTraceJson(const PerfSnapshot& snap, const std::filesystem::path& path)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			if (a_snap.traceEvents.empty() && a_snap.markers.empty() && a_snap.frameTimeline.empty()) {
+			if (snap.traceEvents.empty() && snap.markers.empty() && snap.frameTimeline.empty()) {
 				return false;
 			}
-			if (a_path.has_parent_path()) {
+			if (path.has_parent_path()) {
 				std::error_code ec;
-				std::filesystem::create_directories(a_path.parent_path(), ec);
+				std::filesystem::create_directories(path.parent_path(), ec);
 			}
-			std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
 			if (!out) return false;
 
 			const double usPerTick = UsPerTick();
-			std::int64_t originTicks = a_snap.sessionStartTicks;
-			if (originTicks <= 0 && !a_snap.traceEvents.empty()) {
-				originTicks = a_snap.traceEvents.front().beginTicks;
-				for (const auto& ev : a_snap.traceEvents) {
+			std::int64_t originTicks = snap.sessionStartTicks;
+			if (originTicks <= 0 && !snap.traceEvents.empty()) {
+				originTicks = snap.traceEvents.front().beginTicks;
+				for (const auto& ev : snap.traceEvents) {
 					if (ev.beginTicks < originTicks) originTicks = ev.beginTicks;
 				}
 			}
@@ -1177,9 +1177,9 @@ namespace OSF::Locomotion::Telemetry
 			sep();
 			out << "{\"name\":\"process_name\",\"ph\":\"M\",\"pid\":" << pid
 			    << ",\"args\":{\"name\":\"Starfield — OSF Locomotion ("
-			    << profiler_detail::EscapeJson(a_snap.meta.label) << ")\"}}";
+			    << profiler_detail::EscapeJson(snap.meta.label) << ")\"}}";
 
-			for (const auto& t : a_snap.threads) {
+			for (const auto& t : snap.threads) {
 				sep();
 				out << "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":" << pid << ",\"tid\":" << t.osTid
 				    << ",\"args\":{\"name\":\"" << profiler_detail::EscapeJson(t.name) << " [" << t.osTid << "]\"}}";
@@ -1187,7 +1187,7 @@ namespace OSF::Locomotion::Telemetry
 
 			// Complete duration slices ("X")
 			out << std::fixed;
-			for (const auto& ev : a_snap.traceEvents) {
+			for (const auto& ev : snap.traceEvents) {
 				const auto stIdx = static_cast<std::size_t>(ev.stage);
 				if (stIdx >= static_cast<std::size_t>(PerfStage::kCount)) continue;
 				const auto& meta = kPerfStageMeta[stIdx];
@@ -1209,7 +1209,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			// Per-frame counter track ("C") for visual spike correlation
-			for (const auto& f : a_snap.frameTimeline) {
+			for (const auto& f : snap.frameTimeline) {
 				const double tsUs = std::max(0.0, f.offsetSec * 1.0e6);
 				sep();
 				out << "{\"name\":\"PlayerFrame_us\",\"ph\":\"C\",\"pid\":" << pid
@@ -1219,7 +1219,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			// Instant markers ("i", global scope)
-			for (const auto& m : a_snap.markers) {
+			for (const auto& m : snap.markers) {
 				const double tsUs = std::max(0.0, m.offsetSec * 1.0e6);
 				sep();
 				out << "{\"name\":\"" << profiler_detail::EscapeJson(m.label)
@@ -1235,34 +1235,34 @@ namespace OSF::Locomotion::Telemetry
 		class ScopedTimer
 		{
 		public:
-			explicit ScopedTimer(PerfStage a_stage) noexcept :
-				_stage(a_stage)
+			explicit ScopedTimer(PerfStage stage) noexcept :
+				m_stage(stage)
 			{
 				auto& prof = RuntimeProfiler::GetSingleton();
 				const auto mode = prof.Mode();
 				if (mode == ProfilerMode::kOff) return;
-				_active = true;
-				_trace = (mode == ProfilerMode::kTrace);
-				_startTicks = NowTicks();
-				_startAllocs = CurrentThreadAllocs();
-				_epoch = prof._epoch.load(std::memory_order_relaxed);
+				m_active = true;
+				m_trace = (mode == ProfilerMode::kTrace);
+				m_startTicks = NowTicks();
+				m_startAllocs = CurrentThreadAllocs();
+				m_epoch = prof.m_epoch.load(std::memory_order_relaxed);
 				auto& tls = ThreadNest();
-				if (tls.epoch != _epoch) {
-					tls.epoch = _epoch;
+				if (tls.epoch != m_epoch) {
+					tls.epoch = m_epoch;
 					tls.depth = 0;
 				}
-				_depth = tls.depth;
-				if (_depth < kMaxNestDepth) {
-					tls.childTicks[_depth] = 0;
-					tls.childAllocs[_depth] = 0;
-					tls.childAllocBytes[_depth] = 0;
+				m_depth = tls.depth;
+				if (m_depth < kMaxNestDepth) {
+					tls.childTicks[m_depth] = 0;
+					tls.childAllocs[m_depth] = 0;
+					tls.childAllocBytes[m_depth] = 0;
 				}
 				++tls.depth;
 			}
 
 			~ScopedTimer() noexcept
 			{
-				if (!_active) return;
+				if (!m_active) return;
 				const std::int64_t endTicks = NowTicks();
 				const AllocCounters endAllocs = CurrentThreadAllocs();
 				auto& prof = RuntimeProfiler::GetSingleton();
@@ -1271,20 +1271,20 @@ namespace OSF::Locomotion::Telemetry
 				std::uint64_t childT = 0;
 				std::uint64_t childA = 0;
 				std::uint64_t childB = 0;
-				bool validNest = (tls.epoch == _epoch && tls.depth > 0u);
+				bool validNest = (tls.epoch == m_epoch && tls.depth > 0u);
 				if (validNest) {
 					--tls.depth;
-					if (_depth < kMaxNestDepth) {
-						childT = tls.childTicks[_depth];
-						childA = tls.childAllocs[_depth];
-						childB = tls.childAllocBytes[_depth];
+					if (m_depth < kMaxNestDepth) {
+						childT = tls.childTicks[m_depth];
+						childA = tls.childAllocs[m_depth];
+						childB = tls.childAllocBytes[m_depth];
 					}
 				}
 
-				const std::int64_t elapsed = std::max<std::int64_t>(0, endTicks - _startTicks);
+				const std::int64_t elapsed = std::max<std::int64_t>(0, endTicks - m_startTicks);
 				const std::uint64_t uElapsed = static_cast<std::uint64_t>(elapsed);
-				const std::uint64_t incA = endAllocs.allocs >= _startAllocs.allocs ? (endAllocs.allocs - _startAllocs.allocs) : 0u;
-				const std::uint64_t incB = endAllocs.bytes >= _startAllocs.bytes ? (endAllocs.bytes - _startAllocs.bytes) : 0u;
+				const std::uint64_t incA = endAllocs.allocs >= m_startAllocs.allocs ? (endAllocs.allocs - m_startAllocs.allocs) : 0u;
+				const std::uint64_t incB = endAllocs.bytes >= m_startAllocs.bytes ? (endAllocs.bytes - m_startAllocs.bytes) : 0u;
 
 				const std::int64_t selfTicks = uElapsed > childT ? static_cast<std::int64_t>(uElapsed - childT) : 0;
 				const std::uint64_t selfA = incA > childA ? (incA - childA) : 0u;
@@ -1297,17 +1297,17 @@ namespace OSF::Locomotion::Telemetry
 				}
 
 				prof.CommitStageSample(
-					_stage, elapsed, selfTicks, _startTicks, endTicks,
+					m_stage, elapsed, selfTicks, m_startTicks, endTicks,
 					incA, incB, selfA, selfB,
-					static_cast<std::uint8_t>(std::min<std::uint32_t>(_depth, 255u)),
-					/*a_isRoot=*/(_depth == 0u),
-					/*a_recordTrace=*/_trace);
+					static_cast<std::uint8_t>(std::min<std::uint32_t>(m_depth, 255u)),
+					/*isRoot=*/(m_depth == 0u),
+					/*recordTrace=*/m_trace);
 			}
 
 			// Allows ending early (e.g., player hook before calling Starfield's original compose).
 			void FinishNow() noexcept
 			{
-				if (!_active) return;
+				if (!m_active) return;
 				// Delegate to destructor logic cleanly by invoking a helper, then disarming.
 				const std::int64_t endTicks = NowTicks();
 				const AllocCounters endAllocs = CurrentThreadAllocs();
@@ -1317,20 +1317,20 @@ namespace OSF::Locomotion::Telemetry
 				std::uint64_t childT = 0;
 				std::uint64_t childA = 0;
 				std::uint64_t childB = 0;
-				const bool validNest = (tls.epoch == _epoch && tls.depth > 0u);
+				const bool validNest = (tls.epoch == m_epoch && tls.depth > 0u);
 				if (validNest) {
 					--tls.depth;
-					if (_depth < kMaxNestDepth) {
-						childT = tls.childTicks[_depth];
-						childA = tls.childAllocs[_depth];
-						childB = tls.childAllocBytes[_depth];
+					if (m_depth < kMaxNestDepth) {
+						childT = tls.childTicks[m_depth];
+						childA = tls.childAllocs[m_depth];
+						childB = tls.childAllocBytes[m_depth];
 					}
 				}
 
-				const std::int64_t elapsed = std::max<std::int64_t>(0, endTicks - _startTicks);
+				const std::int64_t elapsed = std::max<std::int64_t>(0, endTicks - m_startTicks);
 				const std::uint64_t uElapsed = static_cast<std::uint64_t>(elapsed);
-				const std::uint64_t incA = endAllocs.allocs >= _startAllocs.allocs ? (endAllocs.allocs - _startAllocs.allocs) : 0u;
-				const std::uint64_t incB = endAllocs.bytes >= _startAllocs.bytes ? (endAllocs.bytes - _startAllocs.bytes) : 0u;
+				const std::uint64_t incA = endAllocs.allocs >= m_startAllocs.allocs ? (endAllocs.allocs - m_startAllocs.allocs) : 0u;
+				const std::uint64_t incB = endAllocs.bytes >= m_startAllocs.bytes ? (endAllocs.bytes - m_startAllocs.bytes) : 0u;
 
 				const std::int64_t selfTicks = uElapsed > childT ? static_cast<std::int64_t>(uElapsed - childT) : 0;
 				const std::uint64_t selfA = incA > childA ? (incA - childA) : 0u;
@@ -1343,25 +1343,25 @@ namespace OSF::Locomotion::Telemetry
 				}
 
 				prof.CommitStageSample(
-					_stage, elapsed, selfTicks, _startTicks, endTicks,
+					m_stage, elapsed, selfTicks, m_startTicks, endTicks,
 					incA, incB, selfA, selfB,
-					static_cast<std::uint8_t>(std::min<std::uint32_t>(_depth, 255u)),
-					/*a_isRoot=*/(_depth == 0u),
-					/*a_recordTrace=*/_trace);
-				_active = false;
+					static_cast<std::uint8_t>(std::min<std::uint32_t>(m_depth, 255u)),
+					/*isRoot=*/(m_depth == 0u),
+					/*recordTrace=*/m_trace);
+				m_active = false;
 			}
 
 			ScopedTimer(const ScopedTimer&) = delete;
 			ScopedTimer& operator=(const ScopedTimer&) = delete;
 
 		private:
-			PerfStage     _stage;
-			bool          _active = false;
-			bool          _trace = false;
-			std::uint32_t _depth = 0;
-			std::uint64_t _epoch = 0;
-			std::int64_t  _startTicks = 0;
-			AllocCounters _startAllocs{};
+			PerfStage     m_stage;
+			bool          m_active = false;
+			bool          m_trace = false;
+			std::uint32_t m_depth = 0;
+			std::uint64_t m_epoch = 0;
+			std::int64_t  m_startTicks = 0;
+			AllocCounters m_startAllocs{};
 		};
 
 	private:
@@ -1412,7 +1412,7 @@ namespace OSF::Locomotion::Telemetry
 			std::atomic<std::uint64_t> calls{ 0 };
 			std::atomic<std::uint64_t> rootTicks{ 0 };
 			std::atomic<std::uint64_t> playerFrames{ 0 };
-			std::string                name; // Protected by _metaLock
+			std::string                name; // Protected by m_metaLock
 		};
 
 		struct FrameSlot
@@ -1439,11 +1439,11 @@ namespace OSF::Locomotion::Telemetry
 
 		struct TraceRing
 		{
-			explicit TraceRing(std::uint32_t a_capacity) :
-				capacity(a_capacity),
-				mask(a_capacity - 1u),
-				shift(static_cast<std::uint32_t>(std::countr_zero(a_capacity))),
-				slots(new (std::nothrow) TraceSlot[a_capacity])
+			explicit TraceRing(std::uint32_t capacity) :
+				capacity(capacity),
+				mask(capacity - 1u),
+				shift(static_cast<std::uint32_t>(std::countr_zero(capacity))),
+				slots(new (std::nothrow) TraceSlot[capacity])
 			{}
 
 			const std::uint32_t            capacity;
@@ -1456,70 +1456,70 @@ namespace OSF::Locomotion::Telemetry
 #pragma warning(pop)
 #endif
 
-		void EnsureTraceRing(std::uint32_t a_capacity)
+		void EnsureTraceRing(std::uint32_t capacity)
 		{
-			std::scoped_lock lk{ _ringLock };
-			if (!_traceRing || _traceRing->capacity != a_capacity) {
-				_traceRing = std::make_shared<TraceRing>(a_capacity);
+			std::scoped_lock lk{ m_ringLock };
+			if (!m_traceRing || m_traceRing->capacity != capacity) {
+				m_traceRing = std::make_shared<TraceRing>(capacity);
 			} else {
-				_traceRing->head.store(0u, std::memory_order_relaxed);
-				if (_traceRing->slots) {
-					for (std::uint32_t i = 0; i < _traceRing->capacity; ++i) {
-						_traceRing->slots[i].seq.store(0u, std::memory_order_relaxed);
+				m_traceRing->head.store(0u, std::memory_order_relaxed);
+				if (m_traceRing->slots) {
+					for (std::uint32_t i = 0; i < m_traceRing->capacity; ++i) {
+						m_traceRing->slots[i].seq.store(0u, std::memory_order_relaxed);
 					}
 				}
 			}
-			_activeTraceRing.store(_traceRing.get(), std::memory_order_release);
+			m_activeTraceRing.store(m_traceRing.get(), std::memory_order_release);
 		}
 
-		ThreadBucket* FindOrRegisterThread(std::uint32_t a_osTid) noexcept
+		ThreadBucket* FindOrRegisterThread(std::uint32_t osTid) noexcept
 		{
-			if (a_osTid == 0u) return nullptr;
-			const std::size_t start = (a_osTid * 2654435761u) & (kMaxThreads - 1u);
+			if (osTid == 0u) return nullptr;
+			const std::size_t start = (osTid * 2654435761u) & (kMaxThreads - 1u);
 			for (std::size_t probe = 0; probe < kMaxThreads; ++probe) {
-				auto& slot = _threads[(start + probe) & (kMaxThreads - 1u)];
+				auto& slot = m_threads[(start + probe) & (kMaxThreads - 1u)];
 				std::uint32_t cur = slot.osTid.load(std::memory_order_acquire);
-				if (cur == a_osTid) return &slot;
+				if (cur == osTid) return &slot;
 				if (cur == 0u) {
-					if (slot.osTid.compare_exchange_strong(cur, a_osTid, std::memory_order_acq_rel, std::memory_order_acquire)) {
+					if (slot.osTid.compare_exchange_strong(cur, osTid, std::memory_order_acq_rel, std::memory_order_acquire)) {
 						return &slot;
 					}
-					if (cur == a_osTid) return &slot;
+					if (cur == osTid) return &slot;
 				}
 			}
 			return nullptr;
 		}
 
 		void CommitStageSample(
-			PerfStage     a_stage,
-			std::int64_t  a_elapsedTicks,
-			std::int64_t  a_selfTicks,
-			std::int64_t  a_beginTicks,
-			std::int64_t  a_endTicks,
-			std::uint64_t a_incAllocs,
-			std::uint64_t a_incBytes,
-			std::uint64_t a_selfAllocs,
-			std::uint64_t a_selfBytes,
-			std::uint8_t  a_depth,
-			bool          a_isRoot,
-			bool          a_recordTrace) noexcept
+			PerfStage     stage,
+			std::int64_t  elapsedTicks,
+			std::int64_t  selfTicks,
+			std::int64_t  beginTicks,
+			std::int64_t  endTicks,
+			std::uint64_t incAllocs,
+			std::uint64_t incBytes,
+			std::uint64_t selfAllocs,
+			std::uint64_t selfBytes,
+			std::uint8_t  depth,
+			bool          isRoot,
+			bool          recordTrace) noexcept
 		{
-			const auto idx = static_cast<std::size_t>(a_stage);
-			if (idx >= _buckets.size()) return;
-			auto& b = _buckets[idx];
-			const auto uTicks = static_cast<std::uint64_t>(std::max<std::int64_t>(0, a_elapsedTicks));
-			const auto uSelf = static_cast<std::uint64_t>(std::max<std::int64_t>(0, a_selfTicks));
+			const auto idx = static_cast<std::size_t>(stage);
+			if (idx >= m_buckets.size()) return;
+			auto& b = m_buckets[idx];
+			const auto uTicks = static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsedTicks));
+			const auto uSelf = static_cast<std::uint64_t>(std::max<std::int64_t>(0, selfTicks));
 
 			b.calls.fetch_add(1u, std::memory_order_relaxed);
 			b.totalTicks.fetch_add(uTicks, std::memory_order_relaxed);
 			b.selfTicks.fetch_add(uSelf, std::memory_order_relaxed);
-			if (a_incAllocs > 0u) {
-				b.allocs.fetch_add(a_incAllocs, std::memory_order_relaxed);
-				b.allocBytes.fetch_add(a_incBytes, std::memory_order_relaxed);
+			if (incAllocs > 0u) {
+				b.allocs.fetch_add(incAllocs, std::memory_order_relaxed);
+				b.allocBytes.fetch_add(incBytes, std::memory_order_relaxed);
 			}
-			if (a_selfAllocs > 0u) {
-				b.selfAllocs.fetch_add(a_selfAllocs, std::memory_order_relaxed);
-				b.selfAllocBytes.fetch_add(a_selfBytes, std::memory_order_relaxed);
+			if (selfAllocs > 0u) {
+				b.selfAllocs.fetch_add(selfAllocs, std::memory_order_relaxed);
+				b.selfAllocBytes.fetch_add(selfBytes, std::memory_order_relaxed);
 			}
 
 			std::uint64_t curMin = b.minTicks.load(std::memory_order_relaxed);
@@ -1541,50 +1541,50 @@ namespace OSF::Locomotion::Telemetry
 			auto& tls = ThreadNest();
 			if (auto* tb = FindOrRegisterThread(tls.osTid)) {
 				tb->calls.fetch_add(1u, std::memory_order_relaxed);
-				if (a_isRoot && a_stage != PerfStage::kHookModelNodeOrigCompose) {
+				if (isRoot && stage != PerfStage::kHookModelNodeOrigCompose) {
 					tb->rootTicks.fetch_add(uTicks, std::memory_order_relaxed);
 				}
-				if (a_stage == PerfStage::kHookModelNodePlayerTotal) {
+				if (stage == PerfStage::kHookModelNodePlayerTotal) {
 					tb->playerFrames.fetch_add(1u, std::memory_order_relaxed);
 				}
 			}
 
 			// Player frame history + spike counters
-			if (a_stage == PerfStage::kHookModelNodePlayerTotal) {
+			if (stage == PerfStage::kHookModelNodePlayerTotal) {
 				const double us = static_cast<double>(uTicks) * UsPerTick();
-				if (us >= 300.0) _spikesOver300.fetch_add(1u, std::memory_order_relaxed);
-				if (us >= 500.0) _spikesOver500.fetch_add(1u, std::memory_order_relaxed);
-				if (us >= 1000.0) _spikesOver1000.fetch_add(1u, std::memory_order_relaxed);
+				if (us >= 300.0) m_spikesOver300.fetch_add(1u, std::memory_order_relaxed);
+				if (us >= 500.0) m_spikesOver500.fetch_add(1u, std::memory_order_relaxed);
+				if (us >= 1000.0) m_spikesOver1000.fetch_add(1u, std::memory_order_relaxed);
 
-				const std::uint64_t fIdx = _frameWriteIdx.fetch_add(1u, std::memory_order_relaxed);
+				const std::uint64_t fIdx = m_frameWriteIdx.fetch_add(1u, std::memory_order_relaxed);
 				const std::uint32_t fSlot = static_cast<std::uint32_t>(fIdx & kFrameRingMask);
-				auto& fs = _frameRing[fSlot];
-				fs.endTicks.store(a_endTicks, std::memory_order_relaxed);
+				auto& fs = m_frameRing[fSlot];
+				fs.endTicks.store(endTicks, std::memory_order_relaxed);
 				fs.pluginTicks.store(clamped, std::memory_order_relaxed);
 				fs.origComposeTicks.store(0u, std::memory_order_relaxed);
-				fs.allocs.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(a_incAllocs, UINT32_MAX)), std::memory_order_relaxed);
-				fs.allocBytes.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(a_incBytes, UINT32_MAX)), std::memory_order_relaxed);
+				fs.allocs.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(incAllocs, UINT32_MAX)), std::memory_order_relaxed);
+				fs.allocBytes.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(incBytes, UINT32_MAX)), std::memory_order_relaxed);
 				fs.osTid.store(tls.osTid, std::memory_order_relaxed);
-				tls.lastPlayerFrameEpoch = _epoch.load(std::memory_order_relaxed);
+				tls.lastPlayerFrameEpoch = m_epoch.load(std::memory_order_relaxed);
 				tls.lastPlayerFrameSlot = fSlot;
 			}
 
 			// Exclude NPC rejections from the trace so player events remain in the ring.
-			if (a_recordTrace && a_stage != PerfStage::kHookModelNodeNonPlayerReject) {
-				if (auto* ring = _activeTraceRing.load(std::memory_order_acquire); ring && ring->slots) {
+			if (recordTrace && stage != PerfStage::kHookModelNodeNonPlayerReject) {
+				if (auto* ring = m_activeTraceRing.load(std::memory_order_acquire); ring && ring->slots) {
 					const std::uint64_t seqIdx = ring->head.fetch_add(1u, std::memory_order_relaxed);
 					const std::uint32_t slotIdx = static_cast<std::uint32_t>(seqIdx & ring->mask);
 					const std::uint32_t lap = static_cast<std::uint32_t>(seqIdx >> ring->shift);
 					const std::uint32_t oddSeq = ((lap + 1u) << 1u) - 1u;
 					auto& slot = ring->slots[slotIdx];
 					slot.seq.store(oddSeq, std::memory_order_release);
-					slot.stage.store(static_cast<std::uint8_t>(a_stage), std::memory_order_relaxed);
-					slot.depth.store(a_depth, std::memory_order_relaxed);
+					slot.stage.store(static_cast<std::uint8_t>(stage), std::memory_order_relaxed);
+					slot.depth.store(depth, std::memory_order_relaxed);
 					slot.osTid.store(tls.osTid, std::memory_order_relaxed);
-					slot.beginTicks.store(a_beginTicks, std::memory_order_relaxed);
-					slot.endTicks.store(a_endTicks, std::memory_order_relaxed);
-					slot.allocs.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(a_incAllocs, UINT32_MAX)), std::memory_order_relaxed);
-					slot.allocBytes.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(a_incBytes, UINT32_MAX)), std::memory_order_relaxed);
+					slot.beginTicks.store(beginTicks, std::memory_order_relaxed);
+					slot.endTicks.store(endTicks, std::memory_order_relaxed);
+					slot.allocs.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(incAllocs, UINT32_MAX)), std::memory_order_relaxed);
+					slot.allocBytes.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(incBytes, UINT32_MAX)), std::memory_order_relaxed);
 					slot.seq.store(oddSeq + 1u, std::memory_order_release);
 				}
 			}
@@ -1592,7 +1592,7 @@ namespace OSF::Locomotion::Telemetry
 
 		void ResetBuckets() noexcept
 		{
-			for (auto& b : _buckets) {
+			for (auto& b : m_buckets) {
 				b.calls.store(0u, std::memory_order_relaxed);
 				b.totalTicks.store(0u, std::memory_order_relaxed);
 				b.selfTicks.store(0u, std::memory_order_relaxed);
@@ -1606,16 +1606,16 @@ namespace OSF::Locomotion::Telemetry
 				for (auto& h : b.hist) h.store(0u, std::memory_order_relaxed);
 				for (auto& slot : b.ring) slot.store(0u, std::memory_order_relaxed);
 			}
-			for (auto& t : _threads) {
+			for (auto& t : m_threads) {
 				t.calls.store(0u, std::memory_order_relaxed);
 				t.rootTicks.store(0u, std::memory_order_relaxed);
 				t.playerFrames.store(0u, std::memory_order_relaxed);
 			}
-			_frameWriteIdx.store(0u, std::memory_order_relaxed);
-			_spikesOver300.store(0u, std::memory_order_relaxed);
-			_spikesOver500.store(0u, std::memory_order_relaxed);
-			_spikesOver1000.store(0u, std::memory_order_relaxed);
-			for (auto& f : _frameRing) {
+			m_frameWriteIdx.store(0u, std::memory_order_relaxed);
+			m_spikesOver300.store(0u, std::memory_order_relaxed);
+			m_spikesOver500.store(0u, std::memory_order_relaxed);
+			m_spikesOver1000.store(0u, std::memory_order_relaxed);
+			for (auto& f : m_frameRing) {
 				f.endTicks.store(0, std::memory_order_relaxed);
 				f.pluginTicks.store(0u, std::memory_order_relaxed);
 				f.origComposeTicks.store(0u, std::memory_order_relaxed);
@@ -1623,38 +1623,38 @@ namespace OSF::Locomotion::Telemetry
 				f.allocBytes.store(0u, std::memory_order_relaxed);
 				f.osTid.store(0u, std::memory_order_relaxed);
 			}
-			_wallFrames.store(0u, std::memory_order_relaxed);
-			_wallGapFrames.store(0u, std::memory_order_relaxed);
-			_wallTotalTicks.store(0u, std::memory_order_relaxed);
-			_wallWriteIdx.store(0u, std::memory_order_relaxed);
-			for (auto& w : _wallRing) w.store(0u, std::memory_order_relaxed);
+			m_wallFrames.store(0u, std::memory_order_relaxed);
+			m_wallGapFrames.store(0u, std::memory_order_relaxed);
+			m_wallTotalTicks.store(0u, std::memory_order_relaxed);
+			m_wallWriteIdx.store(0u, std::memory_order_relaxed);
+			for (auto& w : m_wallRing) w.store(0u, std::memory_order_relaxed);
 		}
 
-		std::atomic<ProfilerMode>                                                _mode{ ProfilerMode::kOff };
-		std::atomic<std::uint64_t>                                               _epoch{ 1u };
-		std::atomic<std::int64_t>                                                _startTicks{ 0 };
-		std::atomic<std::uint32_t>                                               _desiredTraceCapacity{ kDefaultTraceRingCapacity };
-		std::array<std::atomic<double>, static_cast<std::size_t>(BootStage::kCount)> _bootMs{};
-		std::array<StageBucket, static_cast<std::size_t>(PerfStage::kCount)>     _buckets{};
-		std::array<ThreadBucket, kMaxThreads>                                    _threads{};
-		std::atomic<std::uint64_t>                                               _frameWriteIdx{ 0 };
-		std::atomic<std::uint64_t>                                               _spikesOver300{ 0 };
-		std::atomic<std::uint64_t>                                               _spikesOver500{ 0 };
-		std::atomic<std::uint64_t>                                               _spikesOver1000{ 0 };
-		std::array<FrameSlot, kFrameRingSize>                                    _frameRing{};
-		std::atomic<std::int64_t>                                                _lastMainFrameTicks{ 0 };
-		std::atomic<std::uint64_t>                                               _wallFrames{ 0 };
-		std::atomic<std::uint64_t>                                               _wallGapFrames{ 0 };
-		std::atomic<std::uint64_t>                                               _wallTotalTicks{ 0 };
-		std::atomic<std::uint32_t>                                               _wallWriteIdx{ 0 };
-		std::array<std::atomic<std::uint32_t>, kWallRingSize>                    _wallRing{};
-		std::mutex                                                               _ringLock;
-		std::shared_ptr<TraceRing>                                               _traceRing;
-		std::atomic<TraceRing*>                                                  _activeTraceRing{ nullptr };
-		std::mutex                                                               _metaLock;
-		std::string                                                              _label{ "session" };
-		std::string                                                              _startedAtUtc;
-		std::vector<PerfMarker>                                                  _markers;
+		std::atomic<ProfilerMode>                                                m_mode{ ProfilerMode::kOff };
+		std::atomic<std::uint64_t>                                               m_epoch{ 1u };
+		std::atomic<std::int64_t>                                                m_startTicks{ 0 };
+		std::atomic<std::uint32_t>                                               m_desiredTraceCapacity{ kDefaultTraceRingCapacity };
+		std::array<std::atomic<double>, static_cast<std::size_t>(BootStage::kCount)> m_bootMs{};
+		std::array<StageBucket, static_cast<std::size_t>(PerfStage::kCount)>     m_buckets{};
+		std::array<ThreadBucket, kMaxThreads>                                    m_threads{};
+		std::atomic<std::uint64_t>                                               m_frameWriteIdx{ 0 };
+		std::atomic<std::uint64_t>                                               m_spikesOver300{ 0 };
+		std::atomic<std::uint64_t>                                               m_spikesOver500{ 0 };
+		std::atomic<std::uint64_t>                                               m_spikesOver1000{ 0 };
+		std::array<FrameSlot, kFrameRingSize>                                    m_frameRing{};
+		std::atomic<std::int64_t>                                                m_lastMainFrameTicks{ 0 };
+		std::atomic<std::uint64_t>                                               m_wallFrames{ 0 };
+		std::atomic<std::uint64_t>                                               m_wallGapFrames{ 0 };
+		std::atomic<std::uint64_t>                                               m_wallTotalTicks{ 0 };
+		std::atomic<std::uint32_t>                                               m_wallWriteIdx{ 0 };
+		std::array<std::atomic<std::uint32_t>, kWallRingSize>                    m_wallRing{};
+		std::mutex                                                               m_ringLock;
+		std::shared_ptr<TraceRing>                                               m_traceRing;
+		std::atomic<TraceRing*>                                                  m_activeTraceRing{ nullptr };
+		std::mutex                                                               m_metaLock;
+		std::string                                                              m_label{ "session" };
+		std::string                                                              m_startedAtUtc;
+		std::vector<PerfMarker>                                                  m_markers;
 	};
 }
 
@@ -1666,8 +1666,8 @@ namespace OSF::Locomotion::Telemetry
 #define OSF_PERF_NOW_TICKS() ::OSF::Locomotion::Telemetry::RuntimeProfiler::NowTicks()
 #define OSF_PERF_RECORD_TICKS(stage, ticks) \
 	do { \
-		auto& _p = ::OSF::Locomotion::Telemetry::RuntimeProfiler::GetSingleton(); \
-		if (_p.IsActive()) _p.RecordTicks(stage, ticks); \
+		auto& scopeProfiler = ::OSF::Locomotion::Telemetry::RuntimeProfiler::GetSingleton(); \
+		if (scopeProfiler.IsActive()) scopeProfiler.RecordTicks(stage, ticks); \
 	} while (false)
 #define OSF_PERF_RECORD_BOOT_MS(stage, ms) \
 	::OSF::Locomotion::Telemetry::RuntimeProfiler::GetSingleton().RecordBootMs(stage, ms)

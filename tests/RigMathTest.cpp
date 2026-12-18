@@ -12,10 +12,10 @@ namespace
 
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
@@ -31,15 +31,15 @@ namespace
 	}
 
 	// Starfield row-vector yaw matrix: local +Y maps to world +X at +90 deg.
-	std::array<float, 16> MakeYawSlot(float a_yawRad, Vec3 a_pos, float a_scale = 1.0f)
+	std::array<float, 16> MakeYawSlot(float yawRad, Vec3 pos, float scale = 1.0f)
 	{
-		const float c = std::cos(a_yawRad);
-		const float s = std::sin(a_yawRad);
+		const float c = std::cos(yawRad);
+		const float s = std::sin(yawRad);
 		return {
 			c, -s, 0.0f, 0.0f,
 			s,  c, 0.0f, 0.0f,
 			0.0f, 0.0f, 1.0f, 0.0f,
-			a_pos.x, a_pos.y, a_pos.z, a_scale
+			pos.x, pos.y, pos.z, scale
 		};
 	}
 

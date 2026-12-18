@@ -33,28 +33,28 @@ namespace OSF::Compose
 			API::PostComposeCallbackV1 post;
 			void* context;
 		};
-		std::array<Entry, 32> _entries{};
-		std::mutex _registration;
-		std::atomic<std::size_t> _count{};
-		std::atomic<std::uint64_t> _nextId{};
+		std::array<Entry, 32> m_entries{};
+		std::mutex m_registration;
+		std::atomic<std::size_t> m_count{};
+		std::atomic<std::uint64_t> m_nextId{};
 
 	public:
 		bool Register(API::PreComposeCallbackV1 pre, API::PostComposeCallbackV1 post, void* context)
 		{
 			if (!pre && !post) return false;
-			std::lock_guard lock(_registration);
-			const auto count = _count.load(std::memory_order_relaxed);
+			std::lock_guard lock(m_registration);
+			const auto count = m_count.load(std::memory_order_relaxed);
 			for (std::size_t i = 0; i < count; ++i) {
-				const auto& e = _entries[i];
+				const auto& e = m_entries[i];
 				if (e.pre == pre && e.post == post && e.context == context) return true;
 			}
-			if (count == _entries.size()) return false;
-			_entries[count] = { pre, post, context };
-			_count.store(count + 1, std::memory_order_release);
+			if (count == m_entries.size()) return false;
+			m_entries[count] = { pre, post, context };
+			m_count.store(count + 1, std::memory_order_release);
 			return true;
 		}
 
-		bool Listening() const { return _count.load(std::memory_order_acquire) != 0; }
+		bool Listening() const { return m_count.load(std::memory_order_acquire) != 0; }
 
 		// Entries never move or change. Read the published count once so a
 		// registration during an update starts with the next complete pair.
@@ -66,7 +66,7 @@ namespace OSF::Compose
 				layer->dispatch(layer->context);
 				player = layer->player;
 			}
-			const auto count = player ? _count.load(std::memory_order_acquire) : 0;
+			const auto count = player ? m_count.load(std::memory_order_acquire) : 0;
 			const auto* rig = count && model ? model->rig : nullptr;
 			if (!rig || !rig->local || !rig->local->data || !model->rigBoneCount) {
 				if (layer && layer->inspect) layer->inspect(layer->inspector);
@@ -75,11 +75,11 @@ namespace OSF::Compose
 
 			const auto bones = model->rigBoneCount;
 			auto* locals = reinterpret_cast<float*>(rig->local->data);
-			const auto id = _nextId.fetch_add(1, std::memory_order_relaxed) + 1;
+			const auto id = m_nextId.fetch_add(1, std::memory_order_relaxed) + 1;
 			const API::PreComposeV1 pre{ sizeof(pre), bones, id, player, model,
 				static_cast<const float*>(root), rig->parents, locals };
 			for (std::size_t i = 0; i < count; ++i) {
-				const auto& e = _entries[i];
+				const auto& e = m_entries[i];
 				try { if (e.pre) e.pre(&pre, e.context); } catch (...) { /* still compose */ }
 			}
 
@@ -93,7 +93,7 @@ namespace OSF::Compose
 			const API::PostComposeV1 post{ sizeof(post), same ? bones : 0u, id,
 				player, model, same ? locals : nullptr, world, result };
 			for (std::size_t i = 0; i < count; ++i) {
-				const auto& e = _entries[i];
+				const auto& e = m_entries[i];
 				try { if (e.post) e.post(&post, e.context); } catch (...) { /* still clean up */ }
 			}
 			return result;

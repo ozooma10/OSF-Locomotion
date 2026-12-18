@@ -39,10 +39,10 @@ namespace OSF::Locomotion::Animation
 		"r_thigh", "r_thigh_twist", "r_thigh_twist1", "r_calf", "r_foot", "r_toe",
 	};
 
-	[[nodiscard]] inline bool IsLowerBodyBoneName(std::string_view a_lower) noexcept
+	[[nodiscard]] inline bool IsLowerBodyBoneName(std::string_view lower) noexcept
 	{
 		for (const auto& name : kLowerBodyBones) {
-			if (a_lower == name) {
+			if (lower == name) {
 				return true;
 			}
 		}
@@ -56,19 +56,19 @@ namespace OSF::Locomotion::Animation
 		return 2;
 	}
 
-	[[nodiscard]] inline bool IsWaistBridgeBoneName(std::string_view a_lower) noexcept
+	[[nodiscard]] inline bool IsWaistBridgeBoneName(std::string_view lower) noexcept
 	{
-		return a_lower == "c_spine" || a_lower == "c_spine1" ||
-		       a_lower == "c_spine2" || a_lower == "c_chest" ||
-		       a_lower == "c_waist";
+		return lower == "c_spine" || lower == "c_spine1" ||
+		       lower == "c_spine2" || lower == "c_chest" ||
+		       lower == "c_waist";
 	}
 
-	[[nodiscard]] inline BoneRegion ClassifyDrivenBoneRegion(std::string_view a_lower) noexcept
+	[[nodiscard]] inline BoneRegion ClassifyDrivenBoneRegion(std::string_view lower) noexcept
 	{
-		if (IsLowerBodyBoneName(a_lower)) {
+		if (IsLowerBodyBoneName(lower)) {
 			return BoneRegion::kLowerBody;
 		}
-		if (IsWaistBridgeBoneName(a_lower)) {
+		if (IsWaistBridgeBoneName(lower)) {
 			return BoneRegion::kWaistBridge;
 		}
 		return BoneRegion::kUpperBody;
@@ -100,11 +100,11 @@ namespace OSF::Locomotion::Animation
 		}
 	};
 
-	// Extracts pure vertical-Z signed rotation (CCW rad around +Z) of `a_q * inv(a_qRef)`.
-	[[nodiscard]] inline float SignedTwistZRad(const float a_q[4], const float a_qRef[4]) noexcept
+	// Extracts pure vertical-Z signed rotation (CCW rad around +Z) of `q * inv(qRef)`.
+	[[nodiscard]] inline float SignedTwistZRad(const float quaternion[4], const float qRef[4]) noexcept
 	{
-		float q[4]{ a_q[0], a_q[1], a_q[2], a_q[3] };
-		float r[4]{ a_qRef[0], a_qRef[1], a_qRef[2], a_qRef[3] };
+		float q[4]{ quaternion[0], quaternion[1], quaternion[2], quaternion[3] };
+		float r[4]{ qRef[0], qRef[1], qRef[2], qRef[3] };
 		Math::QuatNormalize(q);
 		Math::QuatNormalize(r);
 		const float invR[4]{ -r[0], -r[1], -r[2], r[3] };
@@ -118,56 +118,56 @@ namespace OSF::Locomotion::Animation
 	// Returns the sampled clip's baked CW pelvis yaw delta (rad, +right / -left) relative to a neutral
 	// Idle reference actor-space hips quaternion (`qComIdle * qHipsIdle`). Call BEFORE OffsetRootBone::ApplyToPose.
 	[[nodiscard]] inline float ComputeClipHipsYawDeltaCw(
-		const float a_comRot[4],
-		const float a_hipsRot[4],
-		const float a_idleHipsActorRef[4]) noexcept
+		const float comRot[4],
+		const float hipsRot[4],
+		const float idleHipsActorRef[4]) noexcept
 	{
 		float qHipsActor[4]{};
-		Math::QuatMul(a_comRot, a_hipsRot, qHipsActor);
+		Math::QuatMul(comRot, hipsRot, qHipsActor);
 		// SignedTwistZRad is CCW (+Z); Starfield heading / OffsetRootBone CW yaw is -CCW.
-		return -SignedTwistZRad(qHipsActor, a_idleHipsActorRef);
+		return -SignedTwistZRad(qHipsActor, idleHipsActorRef);
 	}
 
-	// Computes exact C_Spine (and optionally C_Spine1) local rotations on `a_ioDisplayedPose`
+	// Computes exact C_Spine (and optionally C_Spine1) local rotations on `ioDisplayedPose`
 	// so that Starfield's live upper-body world orientation above C_Spine1 (or C_Spine when
 	// C_Spine1 is absent) is preserved with zero error despite arbitrary lower-body COM yaw,
 	// tilt, and OrientationWarping.
 	//
-	// In the two-bone fallback, a_featherWeight (0 to 0.5) sets the share
+	// In the two-bone fallback, featherWeight (0 to 0.5) sets the share
 	// of the COM rotation absorbed by C_Spine. C_Spine1 cancels the rest.
 	inline void ApplyUpperBodyPreservation(
-		std::vector<Math::PoseJoint>&       a_ioDisplayedPose,
-		const std::vector<Math::PoseJoint>& a_liveVanillaPose,
-		const WaistBridgeIndices&           a_waist,
-		float                               a_featherWeight = 0.30f) noexcept
+		std::vector<Math::PoseJoint>&       ioDisplayedPose,
+		const std::vector<Math::PoseJoint>& liveVanillaPose,
+		const WaistBridgeIndices&           waist,
+		float                               featherWeight = 0.30f) noexcept
 	{
-		const std::size_t n = a_ioDisplayedPose.size();
-		if (n == 0 || a_liveVanillaPose.size() != n || !a_waist.HasComAndSpine0()) {
+		const std::size_t n = ioDisplayedPose.size();
+		if (n == 0 || liveVanillaPose.size() != n || !waist.HasComAndSpine0()) {
 			return;
 		}
-		const auto comIdx = static_cast<std::size_t>(a_waist.com);
-		const auto sp0Idx = static_cast<std::size_t>(a_waist.spine0);
+		const auto comIdx = static_cast<std::size_t>(waist.com);
+		const auto sp0Idx = static_cast<std::size_t>(waist.spine0);
 		if (comIdx >= n || sp0Idx >= n) {
 			return;
 		}
 
 		float qComVan[4]{
-			a_liveVanillaPose[comIdx].rot[0],
-			a_liveVanillaPose[comIdx].rot[1],
-			a_liveVanillaPose[comIdx].rot[2],
-			a_liveVanillaPose[comIdx].rot[3],
+			liveVanillaPose[comIdx].rot[0],
+			liveVanillaPose[comIdx].rot[1],
+			liveVanillaPose[comIdx].rot[2],
+			liveVanillaPose[comIdx].rot[3],
 		};
 		float qSp0Van[4]{
-			a_liveVanillaPose[sp0Idx].rot[0],
-			a_liveVanillaPose[sp0Idx].rot[1],
-			a_liveVanillaPose[sp0Idx].rot[2],
-			a_liveVanillaPose[sp0Idx].rot[3],
+			liveVanillaPose[sp0Idx].rot[0],
+			liveVanillaPose[sp0Idx].rot[1],
+			liveVanillaPose[sp0Idx].rot[2],
+			liveVanillaPose[sp0Idx].rot[3],
 		};
 		float qComGasp[4]{
-			a_ioDisplayedPose[comIdx].rot[0],
-			a_ioDisplayedPose[comIdx].rot[1],
-			a_ioDisplayedPose[comIdx].rot[2],
-			a_ioDisplayedPose[comIdx].rot[3],
+			ioDisplayedPose[comIdx].rot[0],
+			ioDisplayedPose[comIdx].rot[1],
+			ioDisplayedPose[comIdx].rot[2],
+			ioDisplayedPose[comIdx].rot[3],
 		};
 		Math::QuatNormalize(qComVan);
 		Math::QuatNormalize(qSp0Van);
@@ -180,13 +180,13 @@ namespace OSF::Locomotion::Animation
 
 		const float invComGasp[4]{ -qComGasp[0], -qComGasp[1], -qComGasp[2], qComGasp[3] };
 
-		const bool hasSpine1 = a_waist.HasFullTwoBoneWaist() &&
-		                       static_cast<std::size_t>(a_waist.spine1) < n;
-		const bool hasFourBone = a_waist.HasFullFourBoneSpine() &&
-		                         static_cast<std::size_t>(a_waist.spine1) < n &&
-		                         static_cast<std::size_t>(a_waist.spine2) < n &&
-		                         static_cast<std::size_t>(a_waist.chest) < n;
-		const float feather = (hasSpine1 || hasFourBone) ? std::clamp(a_featherWeight, 0.0f, 0.50f) : 0.0f;
+		const bool hasSpine1 = waist.HasFullTwoBoneWaist() &&
+		                       static_cast<std::size_t>(waist.spine1) < n;
+		const bool hasFourBone = waist.HasFullFourBoneSpine() &&
+		                         static_cast<std::size_t>(waist.spine1) < n &&
+		                         static_cast<std::size_t>(waist.spine2) < n &&
+		                         static_cast<std::size_t>(waist.chest) < n;
+		const float feather = (hasSpine1 || hasFourBone) ? std::clamp(featherWeight, 0.0f, 0.50f) : 0.0f;
 
 		if ((!hasSpine1 && !hasFourBone) || feather <= 1e-4f) {
 			// Exact 1-bone compensation on C_Spine: qComGasp * qSp0New == qComVan * qSp0Van.
@@ -194,14 +194,14 @@ namespace OSF::Locomotion::Animation
 			Math::QuatMul(invComGasp, qSp0ActorVan, qSp0New);
 			Math::QuatNormalize(qSp0New);
 			for (int k = 0; k < 4; ++k) {
-				a_ioDisplayedPose[sp0Idx].rot[k] = qSp0New[k];
+				ioDisplayedPose[sp0Idx].rot[k] = qSp0New[k];
 			}
-			const int passthrough[] = { a_waist.spine1, a_waist.spine2, a_waist.chest };
+			const int passthrough[] = { waist.spine1, waist.spine2, waist.chest };
 			for (int idx : passthrough) {
 				if (idx >= 0 && static_cast<std::size_t>(idx) < n) {
 					for (int k = 0; k < 4; ++k) {
-						a_ioDisplayedPose[static_cast<std::size_t>(idx)].rot[k] =
-							a_liveVanillaPose[static_cast<std::size_t>(idx)].rot[k];
+						ioDisplayedPose[static_cast<std::size_t>(idx)].rot[k] =
+							liveVanillaPose[static_cast<std::size_t>(idx)].rot[k];
 					}
 				}
 			}
@@ -210,29 +210,29 @@ namespace OSF::Locomotion::Animation
 
 		// Compute total actor-space pelvis Z-twist (combining OffsetRootBone COM yaw + baked C_Hips twist)
 		// relative to Starfield's live vanilla pelvis so twist distributes monotonically up the spine.
-		auto signedTwistZUnit = [](const float a_q[4], const float a_r[4]) noexcept {
-			// Only the z and w components of (a_q * inv(a_r)) are needed for Z twist.
-			const float dz = a_q[2] * a_r[3] - a_q[3] * a_r[2] - a_q[0] * a_r[1] + a_q[1] * a_r[0];
-			const float dw = a_q[3] * a_r[3] + a_q[0] * a_r[0] + a_q[1] * a_r[1] + a_q[2] * a_r[2];
+		auto signedTwistZUnit = [](const float q[4], const float r[4]) noexcept {
+			// Only the z and w components of (q * inv(r)) are needed for Z twist.
+			const float dz = q[2] * r[3] - q[3] * r[2] - q[0] * r[1] + q[1] * r[0];
+			const float dw = q[3] * r[3] + q[0] * r[0] + q[1] * r[1] + q[2] * r[2];
 			const float wAbs = (dw >= 0.0f) ? dw : -dw;
 			const float zSigned = (dw >= 0.0f) ? dz : -dz;
 			return 2.0f * std::atan2(zSigned, wAbs);
 		};
 		float hipsDeltaZ = 0.0f;
 		bool hasHipsTwist = false;
-		if (a_waist.hips >= 0 && static_cast<std::size_t>(a_waist.hips) < n) {
-			const auto hipsIdx = static_cast<std::size_t>(a_waist.hips);
+		if (waist.hips >= 0 && static_cast<std::size_t>(waist.hips) < n) {
+			const auto hipsIdx = static_cast<std::size_t>(waist.hips);
 			float qHipsVan[4]{
-				a_liveVanillaPose[hipsIdx].rot[0],
-				a_liveVanillaPose[hipsIdx].rot[1],
-				a_liveVanillaPose[hipsIdx].rot[2],
-				a_liveVanillaPose[hipsIdx].rot[3],
+				liveVanillaPose[hipsIdx].rot[0],
+				liveVanillaPose[hipsIdx].rot[1],
+				liveVanillaPose[hipsIdx].rot[2],
+				liveVanillaPose[hipsIdx].rot[3],
 			};
 			float qHipsGasp[4]{
-				a_ioDisplayedPose[hipsIdx].rot[0],
-				a_ioDisplayedPose[hipsIdx].rot[1],
-				a_ioDisplayedPose[hipsIdx].rot[2],
-				a_ioDisplayedPose[hipsIdx].rot[3],
+				ioDisplayedPose[hipsIdx].rot[0],
+				ioDisplayedPose[hipsIdx].rot[1],
+				ioDisplayedPose[hipsIdx].rot[2],
+				ioDisplayedPose[hipsIdx].rot[3],
 			};
 			Math::QuatNormalize(qHipsVan);
 			Math::QuatNormalize(qHipsGasp);
@@ -248,12 +248,12 @@ namespace OSF::Locomotion::Animation
 		// Spread the twist across the four spine joints to reduce suit distortion.
 		// The residual rotation falls from 75% at C_Spine to zero at C_Chest.
 		if (hasFourBone) {
-			const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
-			const auto sp2Idx = static_cast<std::size_t>(a_waist.spine2);
-			const auto chIdx = static_cast<std::size_t>(a_waist.chest);
-			float qSp1Van[4]{ a_liveVanillaPose[sp1Idx].rot[0], a_liveVanillaPose[sp1Idx].rot[1], a_liveVanillaPose[sp1Idx].rot[2], a_liveVanillaPose[sp1Idx].rot[3] };
-			float qSp2Van[4]{ a_liveVanillaPose[sp2Idx].rot[0], a_liveVanillaPose[sp2Idx].rot[1], a_liveVanillaPose[sp2Idx].rot[2], a_liveVanillaPose[sp2Idx].rot[3] };
-			float qChVan[4]{ a_liveVanillaPose[chIdx].rot[0], a_liveVanillaPose[chIdx].rot[1], a_liveVanillaPose[chIdx].rot[2], a_liveVanillaPose[chIdx].rot[3] };
+			const auto sp1Idx = static_cast<std::size_t>(waist.spine1);
+			const auto sp2Idx = static_cast<std::size_t>(waist.spine2);
+			const auto chIdx = static_cast<std::size_t>(waist.chest);
+			float qSp1Van[4]{ liveVanillaPose[sp1Idx].rot[0], liveVanillaPose[sp1Idx].rot[1], liveVanillaPose[sp1Idx].rot[2], liveVanillaPose[sp1Idx].rot[3] };
+			float qSp2Van[4]{ liveVanillaPose[sp2Idx].rot[0], liveVanillaPose[sp2Idx].rot[1], liveVanillaPose[sp2Idx].rot[2], liveVanillaPose[sp2Idx].rot[3] };
+			float qChVan[4]{ liveVanillaPose[chIdx].rot[0], liveVanillaPose[chIdx].rot[1], liveVanillaPose[chIdx].rot[2], liveVanillaPose[chIdx].rot[3] };
 			Math::QuatNormalize(qSp1Van);
 			Math::QuatNormalize(qSp2Van);
 			Math::QuatNormalize(qChVan);
@@ -265,7 +265,7 @@ namespace OSF::Locomotion::Animation
 
 			// Exact zero-trig swing-twist decomposition of qComDelta = qComGasp * inv(qComVan):
 			// qUnYaw = (0, 0, -dz/r, dw/r) strips Z-twist identically (qComTilt.z == 0), so
-			// slerp(a_vanActor, qComTilt * a_vanActor, w) == (qComTilt^w) * a_vanActor with
+			// slerp(vanActor, qComTilt * vanActor, w) == (qComTilt^w) * vanActor with
 			// identically zero Z-twist (curZ == 0) by quaternion group right-invariance.
 			float qComDelta[4];
 			const float invComVan[4]{ -qComVan[0], -qComVan[1], -qComVan[2], qComVan[3] };
@@ -301,27 +301,27 @@ namespace OSF::Locomotion::Animation
 				tiltHalfAngle = std::atan2(tiltSinHalf, tw);
 			}
 
-			auto buildDelta = [&](float a_tiltW, float a_yawFrac, float a_maxYawRad, float a_outDelta[4]) noexcept {
-				const float wantZ = std::clamp(hipsDeltaZ * a_yawFrac, -a_maxYawRad, a_maxYawRad);
+			auto buildDelta = [&](float tiltW, float yawFrac, float maxYawRad, float outDelta[4]) noexcept {
+				const float wantZ = std::clamp(hipsDeltaZ * yawFrac, -maxYawRad, maxYawRad);
 				const float halfZ = 0.5f * wantZ;
 				const float sz = std::sin(halfZ);
 				const float cz = std::cos(halfZ);
-				if (tiltHalfAngle > 1e-6f && a_tiltW > 1e-6f) {
-					const float th = tiltHalfAngle * a_tiltW;
+				if (tiltHalfAngle > 1e-6f && tiltW > 1e-6f) {
+					const float th = tiltHalfAngle * tiltW;
 					const float st = std::sin(th);
 					const float ct = std::cos(th);
 					const float ax = tiltAxisX * st;
 					const float ay = tiltAxisY * st;
 					// (0, 0, sz, cz) * (ax, ay, 0, ct)
-					a_outDelta[0] = cz * ax - sz * ay;
-					a_outDelta[1] = cz * ay + sz * ax;
-					a_outDelta[2] = sz * ct;
-					a_outDelta[3] = cz * ct;
+					outDelta[0] = cz * ax - sz * ay;
+					outDelta[1] = cz * ay + sz * ax;
+					outDelta[2] = sz * ct;
+					outDelta[3] = cz * ct;
 				} else {
-					a_outDelta[0] = 0.0f;
-					a_outDelta[1] = 0.0f;
-					a_outDelta[2] = sz;
-					a_outDelta[3] = cz;
+					outDelta[0] = 0.0f;
+					outDelta[1] = 0.0f;
+					outDelta[2] = sz;
+					outDelta[3] = cz;
 				}
 			};
 
@@ -335,12 +335,12 @@ namespace OSF::Locomotion::Animation
 			Math::QuatMul(qDelta1, qSp1ActorVan, qSp1Tgt);
 			Math::QuatMul(qDelta2, qSp2ActorVan, qSp2Tgt);
 
-			auto writeLocal = [&](std::size_t a_dstIdx, const float a_parentActor[4], const float a_childActor[4]) noexcept {
-				const float invP[4]{ -a_parentActor[0], -a_parentActor[1], -a_parentActor[2], a_parentActor[3] };
+			auto writeLocal = [&](std::size_t dstIdx, const float parentActor[4], const float childActor[4]) noexcept {
+				const float invP[4]{ -parentActor[0], -parentActor[1], -parentActor[2], parentActor[3] };
 				float qLoc[4];
-				Math::QuatMul(invP, a_childActor, qLoc);
+				Math::QuatMul(invP, childActor, qLoc);
 				Math::QuatNormalize(qLoc);
-				for (int k = 0; k < 4; ++k) a_ioDisplayedPose[a_dstIdx].rot[k] = qLoc[k];
+				for (int k = 0; k < 4; ++k) ioDisplayedPose[dstIdx].rot[k] = qLoc[k];
 			};
 
 			writeLocal(sp0Idx, qComGasp, qSp0Tgt);
@@ -350,9 +350,9 @@ namespace OSF::Locomotion::Animation
 
 			// If outfit/rig binds C_Waist (direct sibling of C_Spine under COM), align it cleanly with C_Spine
 			// reusing qDelta0 directly (identical feather & yaw fraction, zero extra trig).
-			if (a_waist.waist >= 0 && static_cast<std::size_t>(a_waist.waist) < n) {
-				const auto wIdx = static_cast<std::size_t>(a_waist.waist);
-				float qWVan[4]{ a_liveVanillaPose[wIdx].rot[0], a_liveVanillaPose[wIdx].rot[1], a_liveVanillaPose[wIdx].rot[2], a_liveVanillaPose[wIdx].rot[3] };
+			if (waist.waist >= 0 && static_cast<std::size_t>(waist.waist) < n) {
+				const auto wIdx = static_cast<std::size_t>(waist.waist);
+				float qWVan[4]{ liveVanillaPose[wIdx].rot[0], liveVanillaPose[wIdx].rot[1], liveVanillaPose[wIdx].rot[2], liveVanillaPose[wIdx].rot[3] };
 				Math::QuatNormalize(qWVan);
 				float qWActorVan[4], qWTgt[4];
 				Math::QuatMul(qComVan, qWVan, qWActorVan);
@@ -362,12 +362,12 @@ namespace OSF::Locomotion::Animation
 			return;
 		}
 
-		const auto sp1Idx = static_cast<std::size_t>(a_waist.spine1);
+		const auto sp1Idx = static_cast<std::size_t>(waist.spine1);
 		float qSp1Van[4]{
-			a_liveVanillaPose[sp1Idx].rot[0],
-			a_liveVanillaPose[sp1Idx].rot[1],
-			a_liveVanillaPose[sp1Idx].rot[2],
-			a_liveVanillaPose[sp1Idx].rot[3],
+			liveVanillaPose[sp1Idx].rot[0],
+			liveVanillaPose[sp1Idx].rot[1],
+			liveVanillaPose[sp1Idx].rot[2],
+			liveVanillaPose[sp1Idx].rot[3],
 		};
 		Math::QuatNormalize(qSp1Van);
 
@@ -412,8 +412,8 @@ namespace OSF::Locomotion::Animation
 		Math::QuatNormalize(qSp1New);
 
 		for (int k = 0; k < 4; ++k) {
-			a_ioDisplayedPose[sp0Idx].rot[k] = qSp0New[k];
-			a_ioDisplayedPose[sp1Idx].rot[k] = qSp1New[k];
+			ioDisplayedPose[sp0Idx].rot[k] = qSp0New[k];
+			ioDisplayedPose[sp1Idx].rot[k] = qSp1New[k];
 		}
 	}
 
@@ -435,117 +435,117 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			_mode = Mode::kInactive;
-			_elapsed = 0.0f;
-			_duration = 0.12f;
+			m_mode = Mode::kInactive;
+			m_elapsed = 0.0f;
+			m_duration = 0.12f;
 		}
 
-		void Start(const std::vector<Math::PoseJoint>& a_outgoingFullPose, float a_durationSec = 0.12f)
+		void Start(const std::vector<Math::PoseJoint>& outgoingFullPose, float durationSec = 0.12f)
 		{
-			_srcPose = a_outgoingFullPose;
-			_elapsed = 0.0f;
-			_duration = std::clamp(a_durationSec, 0.04f, 0.35f);
-			_mode = _srcPose.empty() ? Mode::kInactive : Mode::kReleaseToVanilla;
+			m_srcPose = outgoingFullPose;
+			m_elapsed = 0.0f;
+			m_duration = std::clamp(durationSec, 0.04f, 0.35f);
+			m_mode = m_srcPose.empty() ? Mode::kInactive : Mode::kReleaseToVanilla;
 		}
 
-		void StartReacquire(const std::vector<Math::PoseJoint>& a_outgoingVanillaPose, float a_durationSec = 0.16f)
+		void StartReacquire(const std::vector<Math::PoseJoint>& outgoingVanillaPose, float durationSec = 0.16f)
 		{
-			_srcPose = a_outgoingVanillaPose;
-			_elapsed = 0.0f;
-			_duration = std::clamp(a_durationSec, 0.04f, 0.35f);
-			_mode = _srcPose.empty() ? Mode::kInactive : Mode::kReacquireToLocomotion;
+			m_srcPose = outgoingVanillaPose;
+			m_elapsed = 0.0f;
+			m_duration = std::clamp(durationSec, 0.04f, 0.35f);
+			m_mode = m_srcPose.empty() ? Mode::kInactive : Mode::kReacquireToLocomotion;
 		}
 
-		[[nodiscard]] bool IsActive() const noexcept { return _mode != Mode::kInactive; }
-		[[nodiscard]] bool IsReleasing() const noexcept { return _mode == Mode::kReleaseToVanilla; }
-		[[nodiscard]] bool IsReacquiring() const noexcept { return _mode == Mode::kReacquireToLocomotion; }
+		[[nodiscard]] bool IsActive() const noexcept { return m_mode != Mode::kInactive; }
+		[[nodiscard]] bool IsReleasing() const noexcept { return m_mode == Mode::kReleaseToVanilla; }
+		[[nodiscard]] bool IsReacquiring() const noexcept { return m_mode == Mode::kReacquireToLocomotion; }
 
 		// Advances release timer (GASP -> live vanilla) and writes smoothly blended upper-body joints
-		// AND waist bridge joints (toward their already-computed preserved rotations) into `a_ioDisplayedPose`.
+		// AND waist bridge joints (toward their already-computed preserved rotations) into `ioDisplayedPose`.
 		// Returns true while upper-body bones must still be stamped this frame.
 		bool UpdateAndBlend(
-			const std::vector<Math::PoseJoint>& a_liveVanillaPose,
-			const std::vector<std::uint16_t>&   a_upperOzzIndices,
-			const WaistBridgeIndices&           a_waist,
-			float                               a_dt,
-			std::vector<Math::PoseJoint>&       a_ioDisplayedPose) noexcept
+			const std::vector<Math::PoseJoint>& liveVanillaPose,
+			const std::vector<std::uint16_t>&   upperOzzIndices,
+			const WaistBridgeIndices&           waist,
+			float                               deltaTime,
+			std::vector<Math::PoseJoint>&       ioDisplayedPose) noexcept
 		{
-			if (_mode != Mode::kReleaseToVanilla) {
+			if (m_mode != Mode::kReleaseToVanilla) {
 				return false;
 			}
-			const std::size_t n = a_ioDisplayedPose.size();
-			if (_srcPose.size() != n || a_liveVanillaPose.size() != n) {
+			const std::size_t n = ioDisplayedPose.size();
+			if (m_srcPose.size() != n || liveVanillaPose.size() != n) {
 				Reset();
 				return false;
 			}
-			_elapsed += std::clamp(a_dt, 0.0f, 0.1f);
-			const float u = std::clamp(_elapsed / std::max(0.01f, _duration), 0.0f, 1.0f);
+			m_elapsed += std::clamp(deltaTime, 0.0f, 0.1f);
+			const float u = std::clamp(m_elapsed / std::max(0.01f, m_duration), 0.0f, 1.0f);
 			if (u >= 0.9999f) {
-				for (std::uint16_t idx : a_upperOzzIndices) {
+				for (std::uint16_t idx : upperOzzIndices) {
 					if (idx < n) {
-						a_ioDisplayedPose[idx] = a_liveVanillaPose[idx];
+						ioDisplayedPose[idx] = liveVanillaPose[idx];
 					}
 				}
-				_mode = Mode::kInactive;
+				m_mode = Mode::kInactive;
 				return false;
 			}
 			const float alpha = Math::QuinticSmoothstep(u);
-			for (std::uint16_t idx : a_upperOzzIndices) {
+			for (std::uint16_t idx : upperOzzIndices) {
 				if (idx >= n) continue;
-				Math::QuatSlerp(_srcPose[idx].rot, a_liveVanillaPose[idx].rot, alpha, a_ioDisplayedPose[idx].rot);
+				Math::QuatSlerp(m_srcPose[idx].rot, liveVanillaPose[idx].rot, alpha, ioDisplayedPose[idx].rot);
 			}
-			const int bridgeIdx[] = { a_waist.spine0, a_waist.spine1, a_waist.spine2, a_waist.chest, a_waist.waist };
+			const int bridgeIdx[] = { waist.spine0, waist.spine1, waist.spine2, waist.chest, waist.waist };
 			for (int bi : bridgeIdx) {
 				if (bi >= 0 && static_cast<std::size_t>(bi) < n) {
 					const auto si = static_cast<std::size_t>(bi);
-					Math::QuatSlerp(_srcPose[si].rot, a_ioDisplayedPose[si].rot, alpha, a_ioDisplayedPose[si].rot);
+					Math::QuatSlerp(m_srcPose[si].rot, ioDisplayedPose[si].rot, alpha, ioDisplayedPose[si].rot);
 				}
 			}
 			return true;
 		}
 
 		// Advances reacquire timer (live vanilla -> GASP full-body) and slerps upper-body + waist bridge
-		// joints from `_srcPose` into `a_ioDisplayedPose` while leaving lower-body legs & Foot-Lock IK untouched.
+		// joints from `m_srcPose` into `ioDisplayedPose` while leaving lower-body legs & Foot-Lock IK untouched.
 		// Returns true while the blend is still active.
 		bool UpdateReacquire(
-			const std::vector<std::uint16_t>& a_upperOzzIndices,
-			const WaistBridgeIndices&         a_waist,
-			float                             a_dt,
-			std::vector<Math::PoseJoint>&     a_ioDisplayedPose) noexcept
+			const std::vector<std::uint16_t>& upperOzzIndices,
+			const WaistBridgeIndices&         waist,
+			float                             deltaTime,
+			std::vector<Math::PoseJoint>&     ioDisplayedPose) noexcept
 		{
-			if (_mode != Mode::kReacquireToLocomotion) {
+			if (m_mode != Mode::kReacquireToLocomotion) {
 				return false;
 			}
-			const std::size_t n = a_ioDisplayedPose.size();
-			if (_srcPose.size() != n) {
+			const std::size_t n = ioDisplayedPose.size();
+			if (m_srcPose.size() != n) {
 				Reset();
 				return false;
 			}
-			_elapsed += std::clamp(a_dt, 0.0f, 0.1f);
-			const float u = std::clamp(_elapsed / std::max(0.01f, _duration), 0.0f, 1.0f);
+			m_elapsed += std::clamp(deltaTime, 0.0f, 0.1f);
+			const float u = std::clamp(m_elapsed / std::max(0.01f, m_duration), 0.0f, 1.0f);
 			if (u >= 0.9999f) {
-				_mode = Mode::kInactive;
+				m_mode = Mode::kInactive;
 				return false;
 			}
 			const float alpha = Math::QuinticSmoothstep(u);
-			for (std::uint16_t idx : a_upperOzzIndices) {
+			for (std::uint16_t idx : upperOzzIndices) {
 				if (idx >= n) continue;
-				Math::QuatSlerp(_srcPose[idx].rot, a_ioDisplayedPose[idx].rot, alpha, a_ioDisplayedPose[idx].rot);
+				Math::QuatSlerp(m_srcPose[idx].rot, ioDisplayedPose[idx].rot, alpha, ioDisplayedPose[idx].rot);
 			}
-			const int bridgeIdx[] = { a_waist.spine0, a_waist.spine1, a_waist.spine2, a_waist.chest, a_waist.waist };
+			const int bridgeIdx[] = { waist.spine0, waist.spine1, waist.spine2, waist.chest, waist.waist };
 			for (int bi : bridgeIdx) {
 				if (bi >= 0 && static_cast<std::size_t>(bi) < n) {
 					const auto si = static_cast<std::size_t>(bi);
-					Math::QuatSlerp(_srcPose[si].rot, a_ioDisplayedPose[si].rot, alpha, a_ioDisplayedPose[si].rot);
+					Math::QuatSlerp(m_srcPose[si].rot, ioDisplayedPose[si].rot, alpha, ioDisplayedPose[si].rot);
 				}
 			}
 			return true;
 		}
 
 	private:
-		std::vector<Math::PoseJoint> _srcPose;
-		float                        _elapsed = 0.0f;
-		float                        _duration = 0.12f;
-		Mode                         _mode = Mode::kInactive;
+		std::vector<Math::PoseJoint> m_srcPose;
+		float                        m_elapsed = 0.0f;
+		float                        m_duration = 0.12f;
+		Mode                         m_mode = Mode::kInactive;
 	};
 }

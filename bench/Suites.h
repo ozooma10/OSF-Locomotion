@@ -5,16 +5,16 @@
 
 namespace OSF::Locomotion::Bench
 {
-	void RunSuiteStartup(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuiteMathAndRig(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuiteMatching(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuiteMovement(BenchRunner& a_runner, const BenchFixture& a_fx);
+	void RunSuiteStartup(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuiteMathAndRig(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuiteMatching(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuiteMovement(BenchRunner& runner, const BenchFixture& fx);
 
-	void RunSuiteSamplingAndBlend(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuitePoseWarping(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuiteSecondaryMotion(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuiteFootIK(BenchRunner& a_runner, const BenchFixture& a_fx);
-	void RunSuiteAirborneAndBus(BenchRunner& a_runner, const BenchFixture& a_fx);
+	void RunSuiteSamplingAndBlend(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuitePoseWarping(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuiteSecondaryMotion(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuiteFootIK(BenchRunner& runner, const BenchFixture& fx);
+	void RunSuiteAirborneAndBus(BenchRunner& runner, const BenchFixture& fx);
 
-	void RunSuitePipelineE2E(BenchRunner& a_runner, const BenchFixture& a_fx);
+	void RunSuitePipelineE2E(BenchRunner& runner, const BenchFixture& fx);
 }

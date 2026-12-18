@@ -26,13 +26,13 @@ namespace
 	using OSF::Locomotion::Telemetry::detail::t_allocCount;
 	using OSF::Locomotion::Telemetry::detail::t_freeCount;
 
-	void* Allocate(std::size_t a_size)
+	void* Allocate(std::size_t requestedSize)
 	{
-		const std::size_t size = a_size ? a_size : 1u;
+		const std::size_t size = requestedSize ? requestedSize : 1u;
 		for (;;) {
 			if (void* block = std::malloc(size)) {
 				++t_allocCount;
-				t_allocBytes += a_size;
+				t_allocBytes += requestedSize;
 				return block;
 			}
 			const std::new_handler handler = std::get_new_handler();
@@ -43,13 +43,13 @@ namespace
 		}
 	}
 
-	void* AllocateAligned(std::size_t a_size, std::align_val_t a_alignment)
+	void* AllocateAligned(std::size_t requestedSize, std::align_val_t alignment)
 	{
-		const std::size_t size = a_size ? a_size : 1u;
+		const std::size_t size = requestedSize ? requestedSize : 1u;
 		for (;;) {
-			if (void* block = _aligned_malloc(size, static_cast<std::size_t>(a_alignment))) {
+			if (void* block = _aligned_malloc(size, static_cast<std::size_t>(alignment))) {
 				++t_allocCount;
-				t_allocBytes += a_size;
+				t_allocBytes += requestedSize;
 				return block;
 			}
 			const std::new_handler handler = std::get_new_handler();
@@ -60,67 +60,67 @@ namespace
 		}
 	}
 
-	void Release(void* a_block) noexcept
+	void Release(void* block) noexcept
 	{
-		if (a_block) {
+		if (block) {
 			++t_freeCount;
-			std::free(a_block);
+			std::free(block);
 		}
 	}
 
-	void ReleaseAligned(void* a_block) noexcept
+	void ReleaseAligned(void* block) noexcept
 	{
-		if (a_block) {
+		if (block) {
 			++t_freeCount;
-			_aligned_free(a_block);
+			_aligned_free(block);
 		}
 	}
 
-	void* OrThrow(void* a_block)
+	void* OrThrow(void* block)
 	{
-		if (!a_block) {
+		if (!block) {
 			throw std::bad_alloc();
 		}
-		return a_block;
+		return block;
 	}
 
 	template <class F>
-	void* NoThrow(F&& a_allocate) noexcept
+	void* NoThrow(F&& allocate) noexcept
 	{
 		try {
-			return a_allocate();
+			return allocate();
 		} catch (...) {
 			return nullptr;
 		}
 	}
 } // namespace
 
-void* operator new(std::size_t a_size) { return OrThrow(Allocate(a_size)); }
-void* operator new[](std::size_t a_size) { return OrThrow(Allocate(a_size)); }
-void* operator new(std::size_t a_size, const std::nothrow_t&) noexcept { return NoThrow([&] { return Allocate(a_size); }); }
-void* operator new[](std::size_t a_size, const std::nothrow_t&) noexcept { return NoThrow([&] { return Allocate(a_size); }); }
-void* operator new(std::size_t a_size, std::align_val_t a_alignment) { return OrThrow(AllocateAligned(a_size, a_alignment)); }
-void* operator new[](std::size_t a_size, std::align_val_t a_alignment) { return OrThrow(AllocateAligned(a_size, a_alignment)); }
-void* operator new(std::size_t a_size, std::align_val_t a_alignment, const std::nothrow_t&) noexcept
+void* operator new(std::size_t size) { return OrThrow(Allocate(size)); }
+void* operator new[](std::size_t size) { return OrThrow(Allocate(size)); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return NoThrow([&] { return Allocate(size); }); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return NoThrow([&] { return Allocate(size); }); }
+void* operator new(std::size_t size, std::align_val_t alignment) { return OrThrow(AllocateAligned(size, alignment)); }
+void* operator new[](std::size_t size, std::align_val_t alignment) { return OrThrow(AllocateAligned(size, alignment)); }
+void* operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-	return NoThrow([&] { return AllocateAligned(a_size, a_alignment); });
+	return NoThrow([&] { return AllocateAligned(size, alignment); });
 }
-void* operator new[](std::size_t a_size, std::align_val_t a_alignment, const std::nothrow_t&) noexcept
+void* operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-	return NoThrow([&] { return AllocateAligned(a_size, a_alignment); });
+	return NoThrow([&] { return AllocateAligned(size, alignment); });
 }
 
-void operator delete(void* a_block) noexcept { Release(a_block); }
-void operator delete[](void* a_block) noexcept { Release(a_block); }
-void operator delete(void* a_block, std::size_t) noexcept { Release(a_block); }
-void operator delete[](void* a_block, std::size_t) noexcept { Release(a_block); }
-void operator delete(void* a_block, const std::nothrow_t&) noexcept { Release(a_block); }
-void operator delete[](void* a_block, const std::nothrow_t&) noexcept { Release(a_block); }
-void operator delete(void* a_block, std::align_val_t) noexcept { ReleaseAligned(a_block); }
-void operator delete[](void* a_block, std::align_val_t) noexcept { ReleaseAligned(a_block); }
-void operator delete(void* a_block, std::size_t, std::align_val_t) noexcept { ReleaseAligned(a_block); }
-void operator delete[](void* a_block, std::size_t, std::align_val_t) noexcept { ReleaseAligned(a_block); }
-void operator delete(void* a_block, std::align_val_t, const std::nothrow_t&) noexcept { ReleaseAligned(a_block); }
-void operator delete[](void* a_block, std::align_val_t, const std::nothrow_t&) noexcept { ReleaseAligned(a_block); }
+void operator delete(void* block) noexcept { Release(block); }
+void operator delete[](void* block) noexcept { Release(block); }
+void operator delete(void* block, std::size_t) noexcept { Release(block); }
+void operator delete[](void* block, std::size_t) noexcept { Release(block); }
+void operator delete(void* block, const std::nothrow_t&) noexcept { Release(block); }
+void operator delete[](void* block, const std::nothrow_t&) noexcept { Release(block); }
+void operator delete(void* block, std::align_val_t) noexcept { ReleaseAligned(block); }
+void operator delete[](void* block, std::align_val_t) noexcept { ReleaseAligned(block); }
+void operator delete(void* block, std::size_t, std::align_val_t) noexcept { ReleaseAligned(block); }
+void operator delete[](void* block, std::size_t, std::align_val_t) noexcept { ReleaseAligned(block); }
+void operator delete(void* block, std::align_val_t, const std::nothrow_t&) noexcept { ReleaseAligned(block); }
+void operator delete[](void* block, std::align_val_t, const std::nothrow_t&) noexcept { ReleaseAligned(block); }
 
 #endif

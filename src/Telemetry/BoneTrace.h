@@ -161,20 +161,20 @@ namespace OSF::Locomotion::Telemetry
 	static_assert(sizeof(BoneTraceFrame) == 176 + kBoneTraceStageCount * kBoneTraceBoneCount * sizeof(BonePose));
 	static_assert(std::is_trivially_copyable_v<BoneTraceFrame>);
 
-	[[nodiscard]] inline std::int32_t FindTrackedBoneIndex(std::string_view a_lowerName) noexcept
+	[[nodiscard]] inline std::int32_t FindTrackedBoneIndex(std::string_view lowerName) noexcept
 	{
 		for (std::size_t i = 0; i < kBoneTraceBoneCount; ++i) {
-			if (kBoneTraceNames[i] == a_lowerName) {
+			if (kBoneTraceNames[i] == lowerName) {
 				return static_cast<std::int32_t>(i);
 			}
 		}
 		return -1;
 	}
 
-	[[nodiscard]] inline BoneTraceHeader MakeBoneTraceHeader(std::uint32_t a_frameCount) noexcept
+	[[nodiscard]] inline BoneTraceHeader MakeBoneTraceHeader(std::uint32_t frameCount) noexcept
 	{
 		BoneTraceHeader hdr{};
-		hdr.frameCount = a_frameCount;
+		hdr.frameCount = frameCount;
 		hdr.frameBytes = static_cast<std::uint32_t>(sizeof(BoneTraceFrame));
 		for (std::size_t i = 0; i < kBoneTraceBoneCount; ++i) {
 			const auto n = std::min<std::size_t>(kBoneTraceNames[i].size(), sizeof(hdr.boneNames[i]) - 1);
@@ -192,24 +192,24 @@ namespace OSF::Locomotion::Telemetry
 	// Evaluates actor-space FK across a topological parent-first joint array (such as ozz skeleton
 	// order where parents[i] < i) and extracts the 24 tracked anatomical bones without heap allocations.
 	inline void CaptureActorSpacePose(
-		const Math::PoseJoint*                              a_pose,
-		const std::int16_t*                                 a_parents,
-		std::size_t                                         a_jointCount,
-		const std::array<std::int16_t, kBoneTraceBoneCount>& a_trackedJoints,
-		BonePose                                            a_out[kBoneTraceBoneCount],
-		std::uint32_t&                                      a_outValidMask) noexcept
+		const Math::PoseJoint*                              pose,
+		const std::int16_t*                                 parents,
+		std::size_t                                         jointCount,
+		const std::array<std::int16_t, kBoneTraceBoneCount>& trackedJoints,
+		BonePose                                            out[kBoneTraceBoneCount],
+		std::uint32_t&                                      outValidMask) noexcept
 	{
-		a_outValidMask = 0u;
-		if (!a_pose || !a_parents || a_jointCount == 0u) {
+		outValidMask = 0u;
+		if (!pose || !parents || jointCount == 0u) {
 			return;
 		}
 		constexpr std::size_t kMaxScratchJoints = 256u;
-		const std::size_t n = std::min(a_jointCount, kMaxScratchJoints);
+		const std::size_t n = std::min(jointCount, kMaxScratchJoints);
 		BonePose modelSpace[kMaxScratchJoints]{};
 
 		for (std::size_t i = 0; i < n; ++i) {
-			const std::int16_t p = a_parents[i];
-			const auto& local = a_pose[i];
+			const std::int16_t p = parents[i];
+			const auto& local = pose[i];
 			if (p < 0 || static_cast<std::size_t>(p) >= i) {
 				modelSpace[i].pos[0] = local.pos[0];
 				modelSpace[i].pos[1] = local.pos[1];
@@ -231,87 +231,87 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		for (std::size_t b = 0; b < kBoneTraceBoneCount; ++b) {
-			const std::int16_t j = a_trackedJoints[b];
+			const std::int16_t j = trackedJoints[b];
 			if (j < 0 || static_cast<std::size_t>(j) >= n) {
-				a_out[b] = {};
+				out[b] = {};
 				continue;
 			}
-			a_out[b] = modelSpace[static_cast<std::size_t>(j)];
-			a_outValidMask |= (1u << static_cast<std::uint32_t>(b));
+			out[b] = modelSpace[static_cast<std::size_t>(j)];
+			outValidMask |= (1u << static_cast<std::uint32_t>(b));
 		}
 	}
 
-	inline void FillPoseFromNiMatrix16(const float* a_slot16, BonePose& a_out) noexcept
+	inline void FillPoseFromNiMatrix16(const float* slot16, BonePose& out) noexcept
 	{
-		if (!a_slot16) {
-			a_out = {};
+		if (!slot16) {
+			out = {};
 			return;
 		}
-		a_out.pos[0] = a_slot16[12];
-		a_out.pos[1] = a_slot16[13];
-		a_out.pos[2] = a_slot16[14];
-		RigMath::MatrixToUnitQuat(a_slot16, a_out.rot);
+		out.pos[0] = slot16[12];
+		out.pos[1] = slot16[13];
+		out.pos[2] = slot16[14];
+		RigMath::MatrixToUnitQuat(slot16, out.rot);
 	}
 
 	inline bool WriteBoneTraceFile(
-		const std::filesystem::path&       a_path,
-		const std::vector<BoneTraceFrame>& a_frames)
+		const std::filesystem::path&       path,
+		const std::vector<BoneTraceFrame>& frames)
 	{
-		std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
+		std::ofstream out(path, std::ios::binary | std::ios::trunc);
 		if (!out) {
 			return false;
 		}
-		const auto hdr = MakeBoneTraceHeader(static_cast<std::uint32_t>(a_frames.size()));
+		const auto hdr = MakeBoneTraceHeader(static_cast<std::uint32_t>(frames.size()));
 		out.write(reinterpret_cast<const char*>(&hdr), static_cast<std::streamsize>(sizeof(hdr)));
-		if (!a_frames.empty()) {
+		if (!frames.empty()) {
 			out.write(
-				reinterpret_cast<const char*>(a_frames.data()),
-				static_cast<std::streamsize>(a_frames.size() * sizeof(BoneTraceFrame)));
+				reinterpret_cast<const char*>(frames.data()),
+				static_cast<std::streamsize>(frames.size() * sizeof(BoneTraceFrame)));
 		}
 		out.flush();
 		return static_cast<bool>(out);
 	}
 
 	inline bool ReadBoneTraceFile(
-		const std::filesystem::path& a_path,
-		BoneTraceHeader&             a_outHeader,
-		std::vector<BoneTraceFrame>& a_outFrames,
-		std::string&                 a_outError)
+		const std::filesystem::path& path,
+		BoneTraceHeader&             outHeader,
+		std::vector<BoneTraceFrame>& outFrames,
+		std::string&                 outError)
 	{
-		a_outHeader = {};
-		a_outFrames.clear();
-		std::ifstream in(a_path, std::ios::binary);
+		outHeader = {};
+		outFrames.clear();
+		std::ifstream in(path, std::ios::binary);
 		if (!in) {
-			a_outError = "failed to open " + a_path.string();
+			outError = "failed to open " + path.string();
 			return false;
 		}
-		in.read(reinterpret_cast<char*>(&a_outHeader), static_cast<std::streamsize>(sizeof(a_outHeader)));
-		if (!in || std::memcmp(a_outHeader.magic, kBoneTraceMagic, 4) != 0) {
-			a_outError = "invalid OSFB magic";
+		in.read(reinterpret_cast<char*>(&outHeader), static_cast<std::streamsize>(sizeof(outHeader)));
+		if (!in || std::memcmp(outHeader.magic, kBoneTraceMagic, 4) != 0) {
+			outError = "invalid OSFB magic";
 			return false;
 		}
-		if (a_outHeader.version != kBoneTraceVersion) {
-			a_outError = "unsupported OSFB version";
+		if (outHeader.version != kBoneTraceVersion) {
+			outError = "unsupported OSFB version";
 			return false;
 		}
-		if (a_outHeader.boneCount != kBoneTraceBoneCount ||
-		    a_outHeader.stageCount != kBoneTraceStageCount ||
-		    a_outHeader.frameBytes != sizeof(BoneTraceFrame)) {
-			a_outError = "unexpected OSFB layout dimensions";
+		if (outHeader.boneCount != kBoneTraceBoneCount ||
+		    outHeader.stageCount != kBoneTraceStageCount ||
+		    outHeader.frameBytes != sizeof(BoneTraceFrame)) {
+			outError = "unexpected OSFB layout dimensions";
 			return false;
 		}
-		if (a_outHeader.frameCount > 200000u) {
-			a_outError = "OSFB frameCount exceeds safety limit";
+		if (outHeader.frameCount > 200000u) {
+			outError = "OSFB frameCount exceeds safety limit";
 			return false;
 		}
-		a_outFrames.resize(a_outHeader.frameCount);
-		if (a_outHeader.frameCount > 0u) {
+		outFrames.resize(outHeader.frameCount);
+		if (outHeader.frameCount > 0u) {
 			in.read(
-				reinterpret_cast<char*>(a_outFrames.data()),
-				static_cast<std::streamsize>(a_outFrames.size() * sizeof(BoneTraceFrame)));
+				reinterpret_cast<char*>(outFrames.data()),
+				static_cast<std::streamsize>(outFrames.size() * sizeof(BoneTraceFrame)));
 			if (!in) {
-				a_outFrames.clear();
-				a_outError = "truncated OSFB frame payload";
+				outFrames.clear();
+				outError = "truncated OSFB frame payload";
 				return false;
 			}
 		}

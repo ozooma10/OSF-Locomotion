@@ -22,10 +22,10 @@ namespace OSF::Locomotion::Audio
 	public:
 		static FootstepAudioBridge& GetSingleton();
 
-		void SetRawLayoutSupport(bool a_supported) noexcept;
+		void SetRawLayoutSupport(bool supported) noexcept;
 		bool InstallHook();
 
-		void SetEnabled(bool a_enabled) noexcept;
+		void SetEnabled(bool enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsInstalled() const noexcept;
 #if defined(OSF_PRIVATE_WALL)
@@ -33,26 +33,26 @@ namespace OSF::Locomotion::Audio
 #endif
 
 		// Marks whether OSF Locomotion currently owns the player's grounded locomotion pose.
-		void SetLocomotionActive(bool a_active) noexcept;
+		void SetLocomotionActive(bool active) noexcept;
 
 		// Suppresses vanilla locomotion footstep tags while an external ActionOverride plugin
 		// (e.g. OSF Parkour) owns full-body pose/movement and emits its own cues via EmitFootstep.
-		void SetExternalStepSuppression(bool a_suppress) noexcept;
+		void SetExternalStepSuppression(bool suppress) noexcept;
 
 		// Dispatches a native Starfield BGSFootstepManager event on the player for the given GASP strike.
-		void EmitFootstep(RE::PlayerCharacter* a_player, FootstepKind a_kind) noexcept;
+		void EmitFootstep(RE::PlayerCharacter* player, FootstepKind kind) noexcept;
 
 		// Dispatches a Character Bus OSFFootstepSoundKind (FootLeft..FootSneakRight, JumpUp, JumpLand)
 		// safely through Starfield's player graph sink without triggering suppression or event recursion.
-		bool EmitBusSoundKind(RE::PlayerCharacter* a_player, std::uint32_t a_soundKind) noexcept;
+		bool EmitBusSoundKind(RE::PlayerCharacter* player, std::uint32_t soundKind) noexcept;
 
 		// Sends an arbitrary native NotifyAnimationGraph event tag to the player's animation graph.
-		bool NotifyPlayerAnimGraph(RE::PlayerCharacter* a_player, const char* a_eventTag) noexcept;
+		bool NotifyPlayerAnimGraph(RE::PlayerCharacter* player, const char* eventTag) noexcept;
 
 		// Combine player graph events and flags once per simulated frame.
 		void PauseSlideAndCover() noexcept;
 		[[nodiscard]] Movement::SlideCoverGuard::State UpdateSlideAndCover(
-			std::uint64_t a_nowNs, bool a_sliding, bool a_cover, bool a_jumpStart) noexcept;
+			std::uint64_t nowNs, bool sliding, bool cover, bool jumpStart) noexcept;
 
 		// True while Starfield's Grav Dash power burst (GravDashStart_Short/Medium/Long) is active.
 		[[nodiscard]] bool IsGravDashActive() const noexcept;

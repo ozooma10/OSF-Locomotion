@@ -43,15 +43,15 @@ namespace OSF::Locomotion::RigMath
 		RigIdentity identity{};
 		std::uint32_t skipCount = 0;
 
-		void Remember(RigIdentity a_key) noexcept
+		void Remember(RigIdentity key) noexcept
 		{
-			identity = a_key;
+			identity = key;
 			skipCount = 30;  // Bound the delay even when nodes are filled in place.
 		}
 
-		bool ShouldSkip(const RigIdentity& a_key) noexcept
+		bool ShouldSkip(const RigIdentity& key) noexcept
 		{
-			if (!skipCount || identity != a_key) return false;
+			if (!skipCount || identity != key) return false;
 			--skipCount;
 			return true;
 		}
@@ -103,74 +103,74 @@ namespace OSF::Locomotion::RigMath
 		}
 	};
 
-	[[nodiscard]] inline std::optional<Transform> ReadNiTransform(const float* a_slot16) noexcept
+	[[nodiscard]] inline std::optional<Transform> ReadNiTransform(const float* slot16) noexcept
 	{
-		if (!a_slot16) {
+		if (!slot16) {
 			return std::nullopt;
 		}
 		Transform t{
-			.row0 = { a_slot16[0], a_slot16[1], a_slot16[2] },
-			.row1 = { a_slot16[4], a_slot16[5], a_slot16[6] },
-			.row2 = { a_slot16[8], a_slot16[9], a_slot16[10] },
-			.pos = { a_slot16[12], a_slot16[13], a_slot16[14] },
-			.scale = a_slot16[15],
+			.row0 = { slot16[0], slot16[1], slot16[2] },
+			.row1 = { slot16[4], slot16[5], slot16[6] },
+			.row2 = { slot16[8], slot16[9], slot16[10] },
+			.pos = { slot16[12], slot16[13], slot16[14] },
+			.scale = slot16[15],
 		};
 		return t.IsValid() ? std::optional<Transform>{ t } : std::nullopt;
 	}
 
 	// Row-vector rotation: v * R.
-	[[nodiscard]] inline Vec3 RotateRowVec(const Transform& a_t, const Vec3& a_v) noexcept
+	[[nodiscard]] inline Vec3 RotateRowVec(const Transform& t, const Vec3& v) noexcept
 	{
 		return {
-			a_v.x * a_t.row0.x + a_v.y * a_t.row1.x + a_v.z * a_t.row2.x,
-			a_v.x * a_t.row0.y + a_v.y * a_t.row1.y + a_v.z * a_t.row2.y,
-			a_v.x * a_t.row0.z + a_v.y * a_t.row1.z + a_v.z * a_t.row2.z,
+			v.x * t.row0.x + v.y * t.row1.x + v.z * t.row2.x,
+			v.x * t.row0.y + v.y * t.row1.y + v.z * t.row2.y,
+			v.x * t.row0.z + v.y * t.row1.z + v.z * t.row2.z,
 		};
 	}
 
-	[[nodiscard]] inline Vec3 TransformPoint(const Transform& a_parent, const Vec3& a_local) noexcept
+	[[nodiscard]] inline Vec3 TransformPoint(const Transform& parent, const Vec3& local) noexcept
 	{
-		return a_parent.pos + RotateRowVec(a_parent, a_local) * a_parent.scale;
+		return parent.pos + RotateRowVec(parent, local) * parent.scale;
 	}
 
 	// World point -> actor-local space (assumes orthonormal rotation rows).
-	[[nodiscard]] inline Vec3 InversePoint(const Transform& a_parent, const Vec3& a_world) noexcept
+	[[nodiscard]] inline Vec3 InversePoint(const Transform& parent, const Vec3& world) noexcept
 	{
-		const Vec3 d = a_world - a_parent.pos;
-		const float invScale = 1.0f / a_parent.scale;
+		const Vec3 d = world - parent.pos;
+		const float invScale = 1.0f / parent.scale;
 		return {
-			Dot(d, a_parent.row0) * invScale,
-			Dot(d, a_parent.row1) * invScale,
-			Dot(d, a_parent.row2) * invScale,
+			Dot(d, parent.row0) * invScale,
+			Dot(d, parent.row1) * invScale,
+			Dot(d, parent.row2) * invScale,
 		};
 	}
 
 	// Compose parent * local in Starfield row-vector convention: R_out = R_local * R_parent.
-	[[nodiscard]] inline Transform Compose(const Transform& a_parent, const Transform& a_local) noexcept
+	[[nodiscard]] inline Transform Compose(const Transform& parent, const Transform& local) noexcept
 	{
 		return {
-			.row0 = RotateRowVec(a_parent, a_local.row0),
-			.row1 = RotateRowVec(a_parent, a_local.row1),
-			.row2 = RotateRowVec(a_parent, a_local.row2),
-			.pos = TransformPoint(a_parent, a_local.pos),
-			.scale = a_parent.scale * a_local.scale,
+			.row0 = RotateRowVec(parent, local.row0),
+			.row1 = RotateRowVec(parent, local.row1),
+			.row2 = RotateRowVec(parent, local.row2),
+			.pos = TransformPoint(parent, local.pos),
+			.scale = parent.scale * local.scale,
 		};
 	}
 
 	// Converts a 16-float Starfield NiTransform (row-vector 3x3 basis at [0..2], [4..6], [8..10])
 	// to a unit quaternion in (x, y, z, w) order matching ozz/glTF. Normalizes basis rows first
 	// so non-unit bone scale does not distort the rotation.
-	inline void MatrixToUnitQuat(const float* a_slot16, float a_outXyzw[4]) noexcept
+	inline void MatrixToUnitQuat(const float* slot16, float outXyzw[4]) noexcept
 	{
-		if (!a_slot16) {
-			a_outXyzw[0] = a_outXyzw[1] = a_outXyzw[2] = 0.0f;
-			a_outXyzw[3] = 1.0f;
+		if (!slot16) {
+			outXyzw[0] = outXyzw[1] = outXyzw[2] = 0.0f;
+			outXyzw[3] = 1.0f;
 			return;
 		}
 		float u[12]{
-			a_slot16[0], a_slot16[1], a_slot16[2], 0.0f,
-			a_slot16[4], a_slot16[5], a_slot16[6], 0.0f,
-			a_slot16[8], a_slot16[9], a_slot16[10], 0.0f
+			slot16[0], slot16[1], slot16[2], 0.0f,
+			slot16[4], slot16[5], slot16[6], 0.0f,
+			slot16[8], slot16[9], slot16[10], 0.0f
 		};
 		for (int c = 0; c < 3; ++c) {
 			float* axis = u + c * 4;
@@ -215,78 +215,78 @@ namespace OSF::Locomotion::RigMath
 		const float n2 = x * x + y * y + z * z + w * w;
 		if (n2 > 1e-12f && std::isfinite(n2)) {
 			const float inv = 1.0f / std::sqrt(n2);
-			a_outXyzw[0] = x * inv;
-			a_outXyzw[1] = y * inv;
-			a_outXyzw[2] = z * inv;
-			a_outXyzw[3] = w * inv;
+			outXyzw[0] = x * inv;
+			outXyzw[1] = y * inv;
+			outXyzw[2] = z * inv;
+			outXyzw[3] = w * inv;
 		} else {
-			a_outXyzw[0] = a_outXyzw[1] = a_outXyzw[2] = 0.0f;
-			a_outXyzw[3] = 1.0f;
+			outXyzw[0] = outXyzw[1] = outXyzw[2] = 0.0f;
+			outXyzw[3] = 1.0f;
 		}
 	}
 
 	// Writes a unit quaternion (x, y, z, w) into a Starfield NiTransform 3x3 rotation block.
-	inline void QuatToMatrix3x3(const float a_qXyzw[4], float* a_slot16) noexcept
+	inline void QuatToMatrix3x3(const float qXyzw[4], float* slot16) noexcept
 	{
-		const float x = a_qXyzw[0], y = a_qXyzw[1], z = a_qXyzw[2], w = a_qXyzw[3];
+		const float x = qXyzw[0], y = qXyzw[1], z = qXyzw[2], w = qXyzw[3];
 		const float xx = x * x, yy = y * y, zz = z * z;
 		const float xy = x * y, xz = x * z, yz = y * z;
 		const float wx = w * x, wy = w * y, wz = w * z;
-		a_slot16[0] = 1.0f - 2.0f * (yy + zz);
-		a_slot16[1] = 2.0f * (xy + wz);
-		a_slot16[2] = 2.0f * (xz - wy);
-		a_slot16[4] = 2.0f * (xy - wz);
-		a_slot16[5] = 1.0f - 2.0f * (xx + zz);
-		a_slot16[6] = 2.0f * (yz + wx);
-		a_slot16[8] = 2.0f * (xz + wy);
-		a_slot16[9] = 2.0f * (yz - wx);
-		a_slot16[10] = 1.0f - 2.0f * (xx + yy);
+		slot16[0] = 1.0f - 2.0f * (yy + zz);
+		slot16[1] = 2.0f * (xy + wz);
+		slot16[2] = 2.0f * (xz - wy);
+		slot16[4] = 2.0f * (xy - wz);
+		slot16[5] = 1.0f - 2.0f * (xx + zz);
+		slot16[6] = 2.0f * (yz + wx);
+		slot16[8] = 2.0f * (xz + wy);
+		slot16[9] = 2.0f * (yz - wx);
+		slot16[10] = 1.0f - 2.0f * (xx + yy);
 	}
 
-	// Walks rig->parents from a_boneIndex up to a root slot (in rig->order[0..a_rootCount) or [0..a_rootCount))
-	// and composes against a_rootTransform. Matches BGSModelNode::Update compose semantics.
+	// Walks rig->parents from boneIndex up to a root slot (in rig->order[0..rootCount) or [0..rootCount))
+	// and composes against rootTransform. Matches BGSModelNode::Update compose semantics.
 	[[nodiscard]] inline std::optional<Transform> ComposeBoneWorld(
-		const float*          a_localBuffer16,
-		const std::uint16_t*  a_parents,
-		const std::uint16_t*  a_order,
-		std::uint32_t         a_rootCount,
-		std::uint16_t         a_rigBoneCount,
-		std::uint16_t         a_boneIndex,
-		const Transform&      a_rootTransform) noexcept
+		const float*          localBuffer16,
+		const std::uint16_t*  parents,
+		const std::uint16_t*  order,
+		std::uint32_t         rootCount,
+		std::uint16_t         rigBoneCount,
+		std::uint16_t         boneIndex,
+		const Transform&      rootTransform) noexcept
 	{
-		if (!a_localBuffer16 || !a_parents || a_rootCount == 0 ||
-			a_rootCount > a_rigBoneCount || a_boneIndex >= a_rigBoneCount || !a_rootTransform.IsValid()) {
+		if (!localBuffer16 || !parents || rootCount == 0 ||
+			rootCount > rigBoneCount || boneIndex >= rigBoneCount || !rootTransform.IsValid()) {
 			return std::nullopt;
 		}
 
-		const auto isRoot = [&](std::uint16_t a_slot) noexcept {
-			if (!a_order) {
-				return a_slot < a_rootCount;
+		const auto isRoot = [&](std::uint16_t slot) noexcept {
+			if (!order) {
+				return slot < rootCount;
 			}
-			for (std::uint32_t i = 0; i < a_rootCount; ++i) {
-				if (a_order[i] == a_slot) {
+			for (std::uint32_t i = 0; i < rootCount; ++i) {
+				if (order[i] == slot) {
 					return true;
 				}
 			}
 			return false;
 		};
 
-		auto currentLocal = ReadNiTransform(a_localBuffer16 + static_cast<std::size_t>(a_boneIndex) * 16);
+		auto currentLocal = ReadNiTransform(localBuffer16 + static_cast<std::size_t>(boneIndex) * 16);
 		if (!currentLocal) {
 			return std::nullopt;
 		}
 
 		Transform chain = *currentLocal;
-		std::uint16_t child = a_boneIndex;
-		for (std::uint32_t depth = 0; depth < a_rigBoneCount; ++depth) {
+		std::uint16_t child = boneIndex;
+		for (std::uint32_t depth = 0; depth < rigBoneCount; ++depth) {
 			if (isRoot(child)) {
-				return Compose(a_rootTransform, chain);
+				return Compose(rootTransform, chain);
 			}
-			const std::uint16_t parent = a_parents[child];
-			if (parent >= a_rigBoneCount || parent == child) {
+			const std::uint16_t parent = parents[child];
+			if (parent >= rigBoneCount || parent == child) {
 				return std::nullopt;
 			}
-			const auto parentLocal = ReadNiTransform(a_localBuffer16 + static_cast<std::size_t>(parent) * 16);
+			const auto parentLocal = ReadNiTransform(localBuffer16 + static_cast<std::size_t>(parent) * 16);
 			if (!parentLocal) {
 				return std::nullopt;
 			}
@@ -297,7 +297,7 @@ namespace OSF::Locomotion::RigMath
 	}
 
 	// Tracks planted-foot horizontal world drift across a capture.
-	// A foot counts as planted when its ankle height above the actor root Z is <= a_plantHeightBand.
+	// A foot counts as planted when its ankle height above the actor root Z is <= plantHeightBand.
 	class FootSlipTracker
 	{
 	public:
@@ -310,47 +310,47 @@ namespace OSF::Locomotion::RigMath
 			float         peakSlipSpeedMps = 0.0f;
 		};
 
-		explicit FootSlipTracker(float a_plantHeightBandM = 0.16f) noexcept :
-			_plantHeightBandM(a_plantHeightBandM)
+		explicit FootSlipTracker(float plantHeightBandM = 0.16f) noexcept :
+			m_plantHeightBandM(plantHeightBandM)
 		{}
 
 		void Reset() noexcept
 		{
-			_sides = {};
-			_stats = {};
-			_peakCapsuleSpeedMps = 0.0f;
-			_maxPreFkErrM = 0.0f;
-			_frames = 0;
+			m_sides = {};
+			m_stats = {};
+			m_peakCapsuleSpeedMps = 0.0f;
+			m_maxPreFkErrM = 0.0f;
+			m_frames = 0;
 		}
 
 		void Update(
-			float       a_dt,
-			float       a_capsuleSpeedMps,
-			float       a_rootZ,
-			const Vec3& a_leftFootWorld,
-			const Vec3& a_rightFootWorld,
-			float       a_preFkErrL,
-			float       a_preFkErrR) noexcept
+			float       deltaTime,
+			float       capsuleSpeedMps,
+			float       rootZ,
+			const Vec3& leftFootWorld,
+			const Vec3& rightFootWorld,
+			float       preFkErrL,
+			float       preFkErrR) noexcept
 		{
-			++_frames;
-			if (std::isfinite(a_capsuleSpeedMps)) {
-				_peakCapsuleSpeedMps = std::max(_peakCapsuleSpeedMps, a_capsuleSpeedMps);
+			++m_frames;
+			if (std::isfinite(capsuleSpeedMps)) {
+				m_peakCapsuleSpeedMps = std::max(m_peakCapsuleSpeedMps, capsuleSpeedMps);
 			}
-			if (std::isfinite(a_preFkErrL)) {
-				_maxPreFkErrM = std::max(_maxPreFkErrM, a_preFkErrL);
+			if (std::isfinite(preFkErrL)) {
+				m_maxPreFkErrM = std::max(m_maxPreFkErrM, preFkErrL);
 			}
-			if (std::isfinite(a_preFkErrR)) {
-				_maxPreFkErrM = std::max(_maxPreFkErrM, a_preFkErrR);
+			if (std::isfinite(preFkErrR)) {
+				m_maxPreFkErrM = std::max(m_maxPreFkErrM, preFkErrR);
 			}
-			UpdateSide(0, a_dt, a_rootZ, a_leftFootWorld);
-			UpdateSide(1, a_dt, a_rootZ, a_rightFootWorld);
+			UpdateSide(0, deltaTime, rootZ, leftFootWorld);
+			UpdateSide(1, deltaTime, rootZ, rightFootWorld);
 		}
 
-		[[nodiscard]] std::uint32_t Frames() const noexcept { return _frames; }
-		[[nodiscard]] float         PeakCapsuleSpeedMps() const noexcept { return _peakCapsuleSpeedMps; }
-		[[nodiscard]] float         MaxPreFkErrM() const noexcept { return _maxPreFkErrM; }
-		[[nodiscard]] SideStats     Left() const noexcept { return _stats[0]; }
-		[[nodiscard]] SideStats     Right() const noexcept { return _stats[1]; }
+		[[nodiscard]] std::uint32_t Frames() const noexcept { return m_frames; }
+		[[nodiscard]] float         PeakCapsuleSpeedMps() const noexcept { return m_peakCapsuleSpeedMps; }
+		[[nodiscard]] float         MaxPreFkErrM() const noexcept { return m_maxPreFkErrM; }
+		[[nodiscard]] SideStats     Left() const noexcept { return m_stats[0]; }
+		[[nodiscard]] SideStats     Right() const noexcept { return m_stats[1]; }
 
 	private:
 		struct SideState
@@ -360,41 +360,41 @@ namespace OSF::Locomotion::RigMath
 			float currentWindowDriftM = 0.0f;
 		};
 
-		void UpdateSide(std::size_t a_idx, float a_dt, float a_rootZ, const Vec3& a_pos) noexcept
+		void UpdateSide(std::size_t idx, float deltaTime, float rootZ, const Vec3& pos) noexcept
 		{
-			auto& state = _sides[a_idx];
-			auto& stat = _stats[a_idx];
-			const bool planted = a_pos.IsFinite() && std::isfinite(a_rootZ) &&
-			                     (a_pos.z - a_rootZ) <= _plantHeightBandM;
+			auto& state = m_sides[idx];
+			auto& stat = m_stats[idx];
+			const bool planted = pos.IsFinite() && std::isfinite(rootZ) &&
+			                     (pos.z - rootZ) <= m_plantHeightBandM;
 			if (planted) {
 				++stat.plantedFrames;
 				if (!state.wasPlanted) {
 					++stat.contactWindows;
 					state.currentWindowDriftM = 0.0f;
 				} else {
-					const float step = LengthXY(a_pos - state.prevPos);
+					const float step = LengthXY(pos - state.prevPos);
 					if (std::isfinite(step) && step < 1.0f) {  // ignore teleports
 						stat.totalDriftM += step;
 						state.currentWindowDriftM += step;
 						stat.maxWindowDriftM = std::max(stat.maxWindowDriftM, state.currentWindowDriftM);
-						if (a_dt > 1e-4f) {
-							stat.peakSlipSpeedMps = std::max(stat.peakSlipSpeedMps, step / a_dt);
+						if (deltaTime > 1e-4f) {
+							stat.peakSlipSpeedMps = std::max(stat.peakSlipSpeedMps, step / deltaTime);
 						}
 					}
 				}
-				state.prevPos = a_pos;
+				state.prevPos = pos;
 			} else {
 				state.currentWindowDriftM = 0.0f;
 			}
 			state.wasPlanted = planted;
 		}
 
-		float                    _plantHeightBandM = 0.16f;
-		std::array<SideState, 2> _sides{};
-		std::array<SideStats, 2> _stats{};
-		float                    _peakCapsuleSpeedMps = 0.0f;
-		float                    _maxPreFkErrM = 0.0f;
-		std::uint32_t            _frames = 0;
+		float                    m_plantHeightBandM = 0.16f;
+		std::array<SideState, 2> m_sides{};
+		std::array<SideStats, 2> m_stats{};
+		float                    m_peakCapsuleSpeedMps = 0.0f;
+		float                    m_maxPreFkErrM = 0.0f;
+		std::uint32_t            m_frames = 0;
 	};
 
 	struct TelemetryRow

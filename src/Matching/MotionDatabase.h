@@ -43,11 +43,11 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t startFrameIndex = 0;
 		std::uint32_t flags = 0;  // bit 0=isLoop, bit 1=hasBakedEntryWindow, bits 8..19=entryStart, 20..31=entryEnd
 
-		[[nodiscard]] bool ValidFor(std::uint32_t a_totalFrames) const noexcept
+		[[nodiscard]] bool ValidFor(std::uint32_t totalFrames) const noexcept
 		{
 			// frameLocalIndex stores zero-based uint16_t indices. Avoid wrapping start + count.
 			return std::isfinite(fps) && fps > 0.0f && frameCount > 0 && frameCount <= 65536u &&
-			       startFrameIndex < a_totalFrames && frameCount <= a_totalFrames - startFrameIndex;
+			       startFrameIndex < totalFrames && frameCount <= totalFrames - startFrameIndex;
 		}
 	};
 	static_assert(sizeof(MmdbClipDisk) == 144);
@@ -245,73 +245,73 @@ namespace OSF::Locomotion::Matching
 		}
 
 	private:
-		[[nodiscard]] static ClipGait ClassifyName(const std::string& a_name, bool a_isLoop) noexcept
+		[[nodiscard]] static ClipGait ClassifyName(const std::string& name, bool isLoop) noexcept
 		{
-			if (a_name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
-			if (a_name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
-			if (a_name.find("Stand_Turn") != std::string::npos || a_name.find("Idle_Turn") != std::string::npos) {
+			if (name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
+			if (name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
+			if (name.find("Stand_Turn") != std::string::npos || name.find("Idle_Turn") != std::string::npos) {
 				return ClipGait::kStandTurn;
 			}
-			if (a_name.find("avoid_idle_move_") != std::string::npos) return ClipGait::kWalk;
-			if (a_name.find("Idle") != std::string::npos) return ClipGait::kIdle;
-			if (a_name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
-			if (a_name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
-			if (a_name.find("Walk") != std::string::npos) return ClipGait::kWalk;
-			if (a_name.find("Run_Turn") != std::string::npos ||
-			    a_name.find("Run_Pivot") != std::string::npos ||
-			    a_name.find("Run_Box") != std::string::npos) {
+			if (name.find("avoid_idle_move_") != std::string::npos) return ClipGait::kWalk;
+			if (name.find("Idle") != std::string::npos) return ClipGait::kIdle;
+			if (name.find("Crouch") != std::string::npos) return ClipGait::kCrouch;
+			if (name.find("Sprint") != std::string::npos) return ClipGait::kSprint;
+			if (name.find("Walk") != std::string::npos) return ClipGait::kWalk;
+			if (name.find("Run_Turn") != std::string::npos ||
+			    name.find("Run_Pivot") != std::string::npos ||
+			    name.find("Run_Box") != std::string::npos) {
 				return ClipGait::kRunTurn;
 			}
-			if (a_name.find("Run_Stop") != std::string::npos || a_name.find("Run_Reface_Stop") != std::string::npos) return ClipGait::kRunStop;
-			if (a_name.find("Run_Start") != std::string::npos || a_name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
-			return a_isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
+			if (name.find("Run_Stop") != std::string::npos || name.find("Run_Reface_Stop") != std::string::npos) return ClipGait::kRunStop;
+			if (name.find("Run_Start") != std::string::npos || name.find("Run_Reface_Start") != std::string::npos) return ClipGait::kRunStart;
+			return isLoop ? ClipGait::kRunLoop : ClipGait::kRunStart;
 		}
 
 		static void ParseJumpMeta(
-			const std::string& a_name,
-			JumpClipKind&      a_kind,
-			std::uint8_t&      a_targetGait,
-			std::int8_t&       a_footSide) noexcept
+			const std::string& name,
+			JumpClipKind&      kind,
+			std::uint8_t&      targetGait,
+			std::int8_t&       footSide) noexcept
 		{
-			a_kind = JumpClipKind::kNone;
-			a_targetGait = 0;
-			a_footSide = 0;
-			if (a_name.find("_Jump_") == std::string::npos) {
+			kind = JumpClipKind::kNone;
+			targetGait = 0;
+			footSide = 0;
+			if (name.find("_Jump_") == std::string::npos) {
 				return;
 			}
-			if (a_name.find("Loop_Fall") != std::string::npos) {
-				a_kind = JumpClipKind::kFallLoop;
-			} else if (a_name.find("_Start_") != std::string::npos) {
-				a_kind = JumpClipKind::kStart;
-			} else if (a_name.find("_Off_") != std::string::npos) {
-				a_kind = JumpClipKind::kStepOff;
-			} else if (a_name.find("_Land_") != std::string::npos) {
-				a_kind = (a_name.find("_Heavy") != std::string::npos)
+			if (name.find("Loop_Fall") != std::string::npos) {
+				kind = JumpClipKind::kFallLoop;
+			} else if (name.find("_Start_") != std::string::npos) {
+				kind = JumpClipKind::kStart;
+			} else if (name.find("_Off_") != std::string::npos) {
+				kind = JumpClipKind::kStepOff;
+			} else if (name.find("_Land_") != std::string::npos) {
+				kind = (name.find("_Heavy") != std::string::npos)
 					? JumpClipKind::kLandHeavy
 					: JumpClipKind::kLandLight;
 			}
 
-			if (a_name.find("_Sprint") != std::string::npos) a_targetGait = 3;
-			else if (a_name.find("_Run") != std::string::npos) a_targetGait = 2;
-			else if (a_name.find("_Walk") != std::string::npos) a_targetGait = 1;
-			else a_targetGait = 0;
+			if (name.find("_Sprint") != std::string::npos) targetGait = 3;
+			else if (name.find("_Run") != std::string::npos) targetGait = 2;
+			else if (name.find("_Walk") != std::string::npos) targetGait = 1;
+			else targetGait = 0;
 
-			if (a_name.find("_Lfoot") != std::string::npos) a_footSide = -1;
-			else if (a_name.find("_Rfoot") != std::string::npos) a_footSide = 1;
+			if (name.find("_Lfoot") != std::string::npos) footSide = -1;
+			else if (name.find("_Rfoot") != std::string::npos) footSide = 1;
 		}
 
-		static void ParseTransitionGaits(const std::string& a_name, std::uint8_t& a_from, std::uint8_t& a_to) noexcept
+		static void ParseTransitionGaits(const std::string& name, std::uint8_t& from, std::uint8_t& to) noexcept
 		{
-			a_from = 0;
-			a_to = 0;
-			if (a_name.find("Transition_") == std::string::npos) return;
-			if (a_name.find("Walk_to_") != std::string::npos) a_from = 1;
-			else if (a_name.find("Run_to_") != std::string::npos) a_from = 2;
-			else if (a_name.find("Sprint_to_") != std::string::npos) a_from = 3;
+			from = 0;
+			to = 0;
+			if (name.find("Transition_") == std::string::npos) return;
+			if (name.find("Walk_to_") != std::string::npos) from = 1;
+			else if (name.find("Run_to_") != std::string::npos) from = 2;
+			else if (name.find("Sprint_to_") != std::string::npos) from = 3;
 
-			if (a_name.find("_to_Walk") != std::string::npos) a_to = 1;
-			else if (a_name.find("_to_Run") != std::string::npos) a_to = 2;
-			else if (a_name.find("_to_Sprint") != std::string::npos) a_to = 3;
+			if (name.find("_to_Walk") != std::string::npos) to = 1;
+			else if (name.find("_to_Run") != std::string::npos) to = 2;
+			else if (name.find("_to_Sprint") != std::string::npos) to = 3;
 		}
 	};
 
@@ -554,55 +554,55 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
 
-		// Returns linearly interpolated remaining authored stopping distance (m) at a_localTimeSec.
-		[[nodiscard]] float SampleRemainingStopDistM(const ClipEntry& a_clip, float a_localTimeSec) const noexcept
+		// Returns linearly interpolated remaining authored stopping distance (m) at localTimeSec.
+		[[nodiscard]] float SampleRemainingStopDistM(const ClipEntry& clip, float localTimeSec) const noexcept
 		{
-			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
-			    a_clip.frameCount == 0u || a_clip.fps <= 0.0f ||
-			    frameRemainingStopDistM.size() < a_clip.startFrameIndex + a_clip.frameCount) {
+			if (!clip.isStop || clip.isMicroStep || clip.stopZeroSpeedFrame == 0u ||
+			    clip.frameCount == 0u || clip.fps <= 0.0f ||
+			    frameRemainingStopDistM.size() < clip.startFrameIndex + clip.frameCount) {
 				return 0.0f;
 			}
-			const float maxF = static_cast<float>(std::min<std::uint32_t>(a_clip.stopZeroSpeedFrame, a_clip.frameCount - 1u));
-			const float fFloat = std::clamp(a_localTimeSec * a_clip.fps, 0.0f, maxF);
+			const float maxF = static_cast<float>(std::min<std::uint32_t>(clip.stopZeroSpeedFrame, clip.frameCount - 1u));
+			const float fFloat = std::clamp(localTimeSec * clip.fps, 0.0f, maxF);
 			const std::uint32_t f0 = static_cast<std::uint32_t>(std::floor(fFloat));
 			const std::uint32_t f1 = std::min<std::uint32_t>(f0 + 1u, static_cast<std::uint32_t>(maxF));
 			const float frac = fFloat - static_cast<float>(f0);
-			const float d0 = frameRemainingStopDistM[a_clip.startFrameIndex + f0];
-			const float d1 = frameRemainingStopDistM[a_clip.startFrameIndex + f1];
+			const float d0 = frameRemainingStopDistM[clip.startFrameIndex + f0];
+			const float d1 = frameRemainingStopDistM[clip.startFrameIndex + f1];
 			return d0 + (d1 - d0) * frac;
 		}
 
 		// Inverse distance-matching lookup: finds the exact linearly-interpolated local time (s) in
-		// [a_minTimeSec, stopZeroSpeedFrame / fps] where remaining clip travel distance matches a_targetDistM.
+		// [minTimeSec, stopZeroSpeedFrame / fps] where remaining clip travel distance matches targetDistM.
 		// Because frameRemainingStopDistM is monotonically non-increasing over [0, stopZeroSpeedFrame],
 		// binary search runs in O(log N) (~6 iterations) with zero runtime scanning.
 		[[nodiscard]] float FindStopTimeForRemainingDist(
-			const ClipEntry& a_clip,
-			float            a_targetDistM,
-			float            a_minTimeSec = 0.0f) const noexcept
+			const ClipEntry& clip,
+			float            targetDistM,
+			float            minTimeSec = 0.0f) const noexcept
 		{
-			if (!a_clip.isStop || a_clip.isMicroStep || a_clip.stopZeroSpeedFrame == 0u ||
-			    a_clip.frameCount == 0u || a_clip.fps <= 0.0f ||
-			    frameRemainingStopDistM.size() < a_clip.startFrameIndex + a_clip.frameCount) {
-				return std::max(0.0f, a_minTimeSec);
+			if (!clip.isStop || clip.isMicroStep || clip.stopZeroSpeedFrame == 0u ||
+			    clip.frameCount == 0u || clip.fps <= 0.0f ||
+			    frameRemainingStopDistM.size() < clip.startFrameIndex + clip.frameCount) {
+				return std::max(0.0f, minTimeSec);
 			}
-			const std::uint32_t zeroF = std::min<std::uint32_t>(a_clip.stopZeroSpeedFrame, a_clip.frameCount - 1u);
-			const float invFps = 1.0f / a_clip.fps;
+			const std::uint32_t zeroF = std::min<std::uint32_t>(clip.stopZeroSpeedFrame, clip.frameCount - 1u);
+			const float invFps = 1.0f / clip.fps;
 			const float zeroTimeSec = static_cast<float>(zeroF) * invFps;
-			const float minTime = std::clamp(a_minTimeSec, 0.0f, zeroTimeSec);
-			if (!std::isfinite(a_targetDistM) || a_targetDistM <= 1e-4f) {
+			const float minTime = std::clamp(minTimeSec, 0.0f, zeroTimeSec);
+			if (!std::isfinite(targetDistM) || targetDistM <= 1e-4f) {
 				return zeroTimeSec;
 			}
-			const float* const rem = frameRemainingStopDistM.data() + a_clip.startFrameIndex;
-			if (a_targetDistM >= rem[0]) {
+			const float* const rem = frameRemainingStopDistM.data() + clip.startFrameIndex;
+			if (targetDistM >= rem[0]) {
 				return minTime;
 			}
-			// Binary search for largest lo in [0, zeroF - 1] such that rem[lo] >= a_targetDistM > rem[lo + 1].
+			// Binary search for largest lo in [0, zeroF - 1] such that rem[lo] >= targetDistM > rem[lo + 1].
 			std::uint32_t lo = 0u;
 			std::uint32_t hi = zeroF;
 			while (lo + 1u < hi) {
 				const std::uint32_t mid = lo + ((hi - lo) >> 1u);
-				if (rem[mid] >= a_targetDistM) {
+				if (rem[mid] >= targetDistM) {
 					lo = mid;
 				} else {
 					hi = mid;
@@ -611,18 +611,18 @@ namespace OSF::Locomotion::Matching
 			const float dLo = rem[lo];
 			const float dHi = rem[lo + 1u];
 			const float span = dLo - dHi;
-			const float frac = (span > 1e-6f) ? std::clamp((dLo - a_targetDistM) / span, 0.0f, 1.0f) : 0.0f;
+			const float frac = (span > 1e-6f) ? std::clamp((dLo - targetDistM) / span, 0.0f, 1.0f) : 0.0f;
 			const float matchedTime = (static_cast<float>(lo) + frac) * invFps;
 			return std::clamp(matchedTime, minTime, zeroTimeSec);
 		}
 
-		bool LoadFromFile(const std::filesystem::path& a_mmdbPath, std::string& a_outError)
+		bool LoadFromFile(const std::filesystem::path& mmdbPath, std::string& outError)
 		{
-			std::ifstream in(a_mmdbPath, std::ios::binary);
-			return LoadFromStream(in, a_outError, a_mmdbPath.parent_path());
+			std::ifstream in(mmdbPath, std::ios::binary);
+			return LoadFromStream(in, outError, mmdbPath.parent_path());
 		}
 
-		bool LoadFromStream(std::istream& in, std::string& a_outError, const std::filesystem::path& a_root = {})
+		bool LoadFromStream(std::istream& in, std::string& outError, const std::filesystem::path& root = {})
 		{
 			clips.clear();
 			frames.clear();
@@ -648,46 +648,46 @@ namespace OSF::Locomotion::Matching
 			hasSearchIndex = false;
 			hasMicroStepClips = false;
 			hasDirectionalStops = false;
-			rootDir = a_root;
+			rootDir = root;
 			if (!in) {
-				a_outError = "cannot open mmdb file";
+				outError = "cannot open mmdb file";
 				return false;
 			}
 
 			MmdbHeader hdr{};
 			if (!in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) {
-				a_outError = "truncated mmdb header";
+				outError = "truncated mmdb header";
 				return false;
 			}
 			const bool isV1 = (hdr.version == kMmdbVersionV1);
 			const bool isV2 = (hdr.version == kMmdbVersionV2);
 			const bool isV3 = (hdr.version == kMmdbVersion);
 			if (std::memcmp(hdr.magic, kMmdbMagic, 4) != 0 || (!isV1 && !isV2 && !isV3)) {
-				a_outError = "invalid mmdb magic or version";
+				outError = "invalid mmdb magic or version";
 				return false;
 			}
 			const std::uint32_t expectedStride = isV3
 				? static_cast<std::uint32_t>(sizeof(MmdbFrame))
 				: (isV2 ? kMmdbFrameStrideV2 : kMmdbFrameStrideV1);
 			if (hdr.frameStrideBytes != expectedStride) {
-				a_outError = "unexpected mmdb frame stride";
+				outError = "unexpected mmdb frame stride";
 				return false;
 			}
 			if (hdr.clipCount == 0 || hdr.clipCount > 4096 || hdr.totalFrameCount == 0 || hdr.totalFrameCount > 1'000'000) {
-				a_outError = "mmdb counts out of bounds";
+				outError = "mmdb counts out of bounds";
 				return false;
 			}
 
 			std::vector<MmdbClipDisk> diskClips(hdr.clipCount);
 			if (!in.read(reinterpret_cast<char*>(diskClips.data()),
 					static_cast<std::streamsize>(diskClips.size() * sizeof(MmdbClipDisk)))) {
-				a_outError = "truncated mmdb clip table";
+				outError = "truncated mmdb clip table";
 				return false;
 			}
 
 			for (const auto& clip : diskClips) {
 				if (!clip.ValidFor(hdr.totalFrameCount)) {
-					a_outError = "invalid mmdb clip frame range or fps";
+					outError = "invalid mmdb clip frame range or fps";
 					return false;
 				}
 			}
@@ -696,7 +696,7 @@ namespace OSF::Locomotion::Matching
 			if (isV3) {
 				if (!in.read(reinterpret_cast<char*>(frames.data()),
 						static_cast<std::streamsize>(frames.size() * sizeof(MmdbFrame)))) {
-					a_outError = "truncated mmdb v3 frame table";
+					outError = "truncated mmdb v3 frame table";
 					return false;
 				}
 			} else {
@@ -720,7 +720,7 @@ namespace OSF::Locomotion::Matching
 				for (std::uint32_t f = 0; f < hdr.totalFrameCount; ++f) {
 					MmdbFrameLegacy leg{};
 					if (!in.read(reinterpret_cast<char*>(&leg), expectedStride)) {
-						a_outError = "truncated legacy mmdb frame table";
+						outError = "truncated legacy mmdb frame table";
 						return false;
 					}
 					auto& dst = frames[f];

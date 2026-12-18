@@ -19,20 +19,20 @@ namespace
 
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
 
-	bool Contains(const std::string& a_s, const char* a_sub)
+	bool Contains(const std::string& s, const char* sub)
 	{
-		return a_s.find(a_sub) != std::string::npos;
+		return s.find(sub) != std::string::npos;
 	}
 
-	void TestDatabaseJumpClassificationAndGroundedExclusion(const MotionDatabase& a_db, bool a_directional = false)
+	void TestDatabaseJumpClassificationAndGroundedExclusion(const MotionDatabase& db, bool directional = false)
 	{
 		std::uint32_t startCnt = 0;
 		std::uint32_t offCnt = 0;
@@ -40,7 +40,7 @@ namespace
 		std::uint32_t landLightCnt = 0;
 		std::uint32_t landHeavyCnt = 0;
 
-		for (const auto& c : a_db.clips) {
+		for (const auto& c : db.clips) {
 			if (!c.isJump) continue;
 			Check(c.gait == ClipGait::kJump, "Jump clip classifies as ClipGait::kJump");
 			Check(!c.isStart && !c.isStop && !c.isTurn && !c.isTransition && !c.isCrouch,
@@ -56,11 +56,11 @@ namespace
 			}
 		}
 
-		Check(startCnt == (a_directional ? 14u : 8u), "Eight forward starts plus six optional directional starts");
+		Check(startCnt == (directional ? 14u : 8u), "Eight forward starts plus six optional directional starts");
 		Check(offCnt == 4u, "Database has 4 M_Relaxed Jump_F_Off ledge step-off clips");
 		Check(fallCnt == 1u, "Database has 1 M_Relaxed Jump_Loop_Fall clip");
-		Check(landLightCnt == (a_directional ? 20u : 8u), "Eight forward light lands plus twelve optional directional lands");
-		Check(landHeavyCnt == (a_directional ? 20u : 8u), "Eight forward heavy lands plus twelve optional directional lands");
+		Check(landLightCnt == (directional ? 20u : 8u), "Eight forward light lands plus twelve optional directional lands");
+		Check(landHeavyCnt == (directional ? 20u : 8u), "Eight forward heavy lands plus twelve optional directional lands");
 
 		// Verify grounded MotionMatcher NEVER selects any jump clip across all gaits/stances.
 		for (int mode = 0; mode < 5; ++mode) {
@@ -76,16 +76,16 @@ namespace
 				q.trajDirXY[k][1] = 1.0f;
 				q.trajPosXY[k][1] = q.desiredSpeedXY * (k * 0.2f);
 			}
-			const auto res = MotionMatcher::Search(a_db, q, -1, 0, true);
-			Check(res.clipIndex < a_db.clips.size() && !a_db.clips[res.clipIndex].isJump,
+			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
+			Check(res.clipIndex < db.clips.size() && !db.clips[res.clipIndex].isJump,
 				"Grounded MotionMatcher::Search never picks a jump clip");
 		}
 	}
 
-	void TestStandard1GStandJumpAndLightLanding(const MotionDatabase& a_db)
+	void TestStandard1GStandJumpAndLightLanding(const MotionDatabase& db)
 	{
 		AirborneController ctrl;
-		ctrl.Configure(a_db);
+		ctrl.Configure(db);
 		Check(ctrl.IsConfigured(), "AirborneController configures cleanly from holstered.mmdb");
 		Check(ctrl.JumpClipCount() == 29u, "AirborneController indexes all 29 jump/fall/land clips");
 
@@ -108,7 +108,7 @@ namespace
 			in.isTouchingGround = true;
 			in.hasGravityScale = true;
 			in.nativeGravityScale = 1.0f;
-			const auto st = ctrl.Update(a_db, in, curClip, curTime);
+			const auto st = ctrl.Update(db, in, curClip, curTime);
 			Check(!st.ownsPose && !st.shouldYieldToVanilla && st.phase == AirbornePhase::kGrounded,
 				"Grounded frame stays in kGrounded");
 		}
@@ -133,10 +133,10 @@ namespace
 			in.nativeGravityScale = 1.0f;
 			in.liveLFootY = 0.12f;
 			in.liveRFootY = -0.05f;
-			const auto st = ctrl.Update(a_db, in, curClip, curTime);
+			const auto st = ctrl.Update(db, in, curClip, curTime);
 			Check(st.ownsPose && st.isAirbornePose && st.switchedClip && st.phase == AirbornePhase::kJumpStart,
 				"iSyncJumpState==1 enters kJumpStart immediately");
-			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Start_Stand_"),
+			Check(st.clipIndex >= 0 && Contains(db.clips[st.clipIndex].name, "Start_Stand_"),
 				"Standing jump picks an M_Relaxed_Jump_F_Start_Stand_* clip");
 			Check(st.entryTimeSec > 0.50f && st.entryTimeSec < 0.80f,
 				"Stand jump enters at baked UE 5.8 launch entry window (~f=19..20)");
@@ -175,7 +175,7 @@ namespace
 			in.liveLFootY = -0.04f;
 			in.liveRFootY = 0.11f;
 
-			const auto st = ctrl.Update(a_db, in, curClip, curTime);
+			const auto st = ctrl.Update(db, in, curClip, curTime);
 			if (st.switchedClip) {
 				curClip = st.clipIndex;
 				curTime = st.entryTimeSec;
@@ -185,7 +185,7 @@ namespace
 				Check(st.phase == AirbornePhase::kLanding && st.isLandingPose && !st.isAirbornePose,
 					"Touchdown transitions cleanly to kLanding (isLandingPose=true, isAirbornePose=false)");
 				Check(!st.isHeavyLanding, "Normal 1G jump (~1.08m) triggers Light landing (not Heavy)");
-				Check(curClip >= 0 && Contains(a_db.clips[curClip].name, "Land_Stand_Light"),
+				Check(curClip >= 0 && Contains(db.clips[curClip].name, "Land_Stand_Light"),
 					"Stationary 1G touchdown picks M_Relaxed_Jump_F_Land_Stand_Light_*");
 				break;
 			}
@@ -207,7 +207,7 @@ namespace
 			in.isTouchingGround = true;
 			in.hasGravityScale = true;
 			in.nativeGravityScale = 1.0f;
-			const auto st = ctrl.Update(a_db, in, curClip, curTime);
+			const auto st = ctrl.Update(db, in, curClip, curTime);
 			if (st.justFinishedLanding) {
 				recovered = true;
 				Check(st.phase == AirbornePhase::kGrounded && !st.ownsPose,
@@ -218,10 +218,10 @@ namespace
 		Check(recovered, "Standing light landing completes smooth upright recovery within 0.75s");
 	}
 
-	void TestLedgeStepOffFallLoopHeavyRunLandAndBunnyHop(const MotionDatabase& a_db)
+	void TestLedgeStepOffFallLoopHeavyRunLandAndBunnyHop(const MotionDatabase& db)
 	{
 		AirborneController ctrl;
-		ctrl.Configure(a_db);
+		ctrl.Configure(db);
 
 		constexpr float dt = 1.0f / 60.0f;
 		double t = 0.0;
@@ -244,7 +244,7 @@ namespace
 			in.isTouchingGround = true;
 			in.hasGravityScale = true;
 			in.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, in, curClip, curTime);
+			(void)ctrl.Update(db, in, curClip, curTime);
 		}
 
 		// Step off ledge while running (iSyncJumpState == 2 without JumpStart!)
@@ -268,10 +268,10 @@ namespace
 			in.nativeGravityScale = 1.0f;
 			in.liveLFootY = -0.1f;
 			in.liveRFootY = 0.2f;
-			const auto st = ctrl.Update(a_db, in, curClip, curTime);
+			const auto st = ctrl.Update(db, in, curClip, curTime);
 			Check(st.phase == AirbornePhase::kStepOff && st.switchedClip,
 				"Running off a ledge enters kStepOff");
-			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Off_Run_Lfoot"),
+			Check(st.clipIndex >= 0 && Contains(db.clips[st.clipIndex].name, "Off_Run_Lfoot"),
 				"Running step-off with Rfoot forward pose-matches M_Relaxed_Jump_F_Off_Run_Lfoot (where RF is forward)");
 			curClip = st.clipIndex;
 			curTime = st.entryTimeSec;
@@ -311,7 +311,7 @@ namespace
 			in.liveLFootY = 0.15f;
 			in.liveRFootY = -0.10f;
 
-			const auto st = ctrl.Update(a_db, in, curClip, curTime);
+			const auto st = ctrl.Update(db, in, curClip, curTime);
 			if (st.switchedClip) {
 				curClip = st.clipIndex;
 				curTime = st.entryTimeSec;
@@ -320,7 +320,7 @@ namespace
 			if (st.phase == AirbornePhase::kPreLand) sawPreLand = true;
 			if (st.justTouchedDown) {
 				sawHeavyRunLand = st.isHeavyLanding && curClip >= 0 &&
-				                  Contains(a_db.clips[curClip].name, "Land_Run_Heavy");
+				                  Contains(db.clips[curClip].name, "Land_Run_Heavy");
 				break;
 			}
 		}
@@ -344,7 +344,7 @@ namespace
 			in.isTouchingGround = true;
 			in.hasGravityScale = true;
 			in.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, in, curClip, curTime);
+			(void)ctrl.Update(db, in, curClip, curTime);
 		}
 		t += dt;
 		AirborneInput rejump{};
@@ -362,12 +362,12 @@ namespace
 		rejump.isInAir = true;
 		rejump.hasGravityScale = true;
 		rejump.nativeGravityScale = 1.0f;
-		const auto reSt = ctrl.Update(a_db, rejump, curClip, curTime);
+		const auto reSt = ctrl.Update(db, rejump, curClip, curTime);
 		Check(reSt.phase == AirbornePhase::kJumpStart && reSt.switchedClip && !reSt.isHeavyLanding,
 			"Immediate bunny-hop re-jump interrupts Heavy kLanding cleanly without leaking isHeavyLanding=true");
 	}
 
-	void TestLowGAndHighGGravityScaling(const MotionDatabase& a_db)
+	void TestLowGAndHighGGravityScaling(const MotionDatabase& db)
 	{
 		// Verify play-rate & heavy-threshold curves across Luna (0.16G), Earth (1.0G), High-G (2.0G).
 		const float rateLow = AirborneController::ComputeAirPlayRate(0.16f);
@@ -386,7 +386,7 @@ namespace
 		// Simulate a 3.0m Luna (0.16G) moon jump: peak Z=3.0m, impact speed ~3.1 m/s -> stays Light land!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			constexpr float dt = 1.0f / 60.0f;
 			const float gLuna = 0.16f * 9.81f;
 			double t = 0.0;
@@ -399,7 +399,7 @@ namespace
 			seed.nowSec = t; seed.dt = dt; seed.capsuleZ = 0.0f;
 			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
 			seed.hasGravityScale = true; seed.nativeGravityScale = 0.16f;
-			(void)ctrl.Update(a_db, seed, curClip, curTime);
+			(void)ctrl.Update(db, seed, curClip, curTime);
 
 			bool sawSlowFallLoop = false;
 			bool landedLight = false;
@@ -420,7 +420,7 @@ namespace
 				in.hasGravityScale = true; in.nativeGravityScale = 0.16f;
 				in.hasGroundDistance = true; in.groundDistanceM = z;
 
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				curTime += dt * st.playRate;
 				if (st.phase == AirbornePhase::kFallLoop && st.playRate < 0.65f) {
@@ -438,7 +438,7 @@ namespace
 		// Simulate physics-derived gravity fallback (hasGravityScale == false) under 0.25G freefall.
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			constexpr float dt = 1.0f / 60.0f;
 			double t = 0.0;
 			float z = 8.0f;
@@ -454,7 +454,7 @@ namespace
 				in.inJumpState = true; in.hasSyncJumpState = true; in.syncJumpState = 2;
 				in.hasIsTouchingGround = true; in.isTouchingGround = false; in.isInAir = true;
 				in.hasGravityScale = false;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				curTime += dt * st.playRate;
 			}
@@ -463,10 +463,10 @@ namespace
 		}
 	}
 
-	void TestYieldGuardsBoostMantleZeroGSlideAndReentry(const MotionDatabase& a_db)
+	void TestYieldGuardsBoostMantleZeroGSlideAndReentry(const MotionDatabase& db)
 	{
 		AirborneController ctrl;
-		ctrl.Configure(a_db);
+		ctrl.Configure(db);
 		constexpr float dt = 1.0f / 60.0f;
 		double t = 0.0;
 
@@ -476,13 +476,13 @@ namespace
 		jump.nowSec = t; jump.dt = dt; jump.capsuleZ = 0.2f;
 		jump.inJumpState = true; jump.hasSyncJumpState = true; jump.syncJumpState = 1;
 		jump.hasGravityScale = true; jump.nativeGravityScale = 1.0f;
-		auto st = ctrl.Update(a_db, jump, -1, 0.0f);
+		auto st = ctrl.Update(db, jump, -1, 0.0f);
 		Check(st.phase == AirbornePhase::kJumpStart && !st.shouldYieldToVanilla, "Normal jump starts owned");
 
 		t += dt;
 		AirborneInput boost = jump;
 		boost.nowSec = t; boost.capsuleZ = 0.5f; boost.syncJumpState = 3;
-		st = ctrl.Update(a_db, boost, st.clipIndex, st.entryTimeSec);
+		st = ctrl.Update(db, boost, st.clipIndex, st.entryTimeSec);
 		Check(st.shouldYieldToVanilla && st.yieldReason == AirborneYieldReason::kBoostPack,
 			"iSyncJumpState == 3 immediately yields to vanilla as kBoostPack");
 
@@ -491,7 +491,7 @@ namespace
 		AirborneInput postBoost = jump;
 		postBoost.nowSec = t; postBoost.capsuleZ = 1.2f; postBoost.syncJumpState = 2;
 		postBoost.enteringFromYield = true;
-		st = ctrl.Update(a_db, postBoost, -1, 0.0f);
+		st = ctrl.Update(db, postBoost, -1, 0.0f);
 		Check(st.shouldYieldToVanilla && st.yieldReason == AirborneYieldReason::kBoostPack,
 			"Boost cooldown holds yield for 180ms to avoid boost chatter");
 
@@ -499,13 +499,13 @@ namespace
 		t += 0.20;
 		postBoost.nowSec = t; postBoost.capsuleZ = 1.0f; postBoost.syncJumpState = 2;
 		postBoost.enteringFromYield = true;
-		st = ctrl.Update(a_db, postBoost, -1, 0.0f);
+		st = ctrl.Update(db, postBoost, -1, 0.0f);
 		Check(!st.shouldYieldToVanilla && st.phase == AirbornePhase::kFallLoop && st.switchedClip,
 			"After boostpack cooldown ends in freefall, re-enters cleanly into kFallLoop");
 
 		// 2. Modded jetpack upward surge while already descending yields as kModdedJetpack!
 		AirborneController modCtrl;
-		modCtrl.Configure(a_db);
+		modCtrl.Configure(db);
 		double mt = 0.0;
 		float mz = 2.0f;
 		std::int32_t mClip = -1;
@@ -517,7 +517,7 @@ namespace
 			fIn.nowSec = mt; fIn.dt = dt; fIn.capsuleZ = mz;
 			fIn.inJumpState = true; fIn.hasSyncJumpState = true; fIn.syncJumpState = 2;
 			fIn.hasGravityScale = true; fIn.nativeGravityScale = 1.0f;
-			const auto fst = modCtrl.Update(a_db, fIn, mClip, mTime);
+			const auto fst = modCtrl.Update(db, fIn, mClip, mTime);
 			if (fst.switchedClip) { mClip = fst.clipIndex; mTime = fst.entryTimeSec; }
 		}
 		// Sudden upward thrust (Mojo jetpack without native JumpBoost state)
@@ -527,18 +527,18 @@ namespace
 		thrustIn.nowSec = mt; thrustIn.dt = dt; thrustIn.capsuleZ = mz;
 		thrustIn.inJumpState = true; thrustIn.hasSyncJumpState = true; thrustIn.syncJumpState = 2;
 		thrustIn.hasGravityScale = true; thrustIn.nativeGravityScale = 1.0f;
-		const auto thrustSt = modCtrl.Update(a_db, thrustIn, mClip, mTime);
+		const auto thrustSt = modCtrl.Update(db, thrustIn, mClip, mTime);
 		Check(thrustSt.shouldYieldToVanilla && thrustSt.yieldReason == AirborneYieldReason::kModdedJetpack,
 			"Mid-air upward velocity surge triggers kModdedJetpack yield");
 
 		// 3. All other special-state yield guards
 		auto checkSimpleYield = [&](const char* label, auto mutator, AirborneYieldReason expected) {
 			AirborneController c2;
-			c2.Configure(a_db);
+			c2.Configure(db);
 			AirborneInput in{};
 			in.nowSec = 1.0; in.dt = dt; in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
 			mutator(in);
-			const auto res = c2.Update(a_db, in, -1, 0.0f);
+			const auto res = c2.Update(db, in, -1, 0.0f);
 			Check(res.shouldYieldToVanilla && res.yieldReason == expected, label);
 		};
 		checkSimpleYield("bIsMantling yields as kMantling", [](AirborneInput& i) { i.isMantling = true; }, AirborneYieldReason::kMantling);
@@ -550,7 +550,7 @@ namespace
 		checkSimpleYield("isSliding yields as kSlide", [](AirborneInput& i) { i.isSliding = true; }, AirborneYieldReason::kSlide);
 	}
 
-	void TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(const MotionDatabase& a_db)
+	void TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(const MotionDatabase& db)
 	{
 		// 1. Reproduce exact live Jemison 0.91G jump from locomotion_20261208_154859.csv:
 		//    iSyncJumpState cleanly transitions 0 -> 1 (0.55s rise to +1.92m) -> 2 (0.60s fall to -7.8 m/s) -> 0,
@@ -558,7 +558,7 @@ namespace
 		//    falsely read grounded/landing during the entire jump. Must produce ZERO mid-air landing thrash!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			constexpr float dt = 1.0f / 60.0f;
 			const float gJemison = 0.91f * 9.81f;
 			double t = 0.0;
@@ -573,7 +573,7 @@ namespace
 			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
 			seed.hasIsTouchingGround = true; seed.isTouchingGround = true;
 			seed.hasGravityScale = true; seed.nativeGravityScale = 0.91f;
-			(void)ctrl.Update(a_db, seed, curClip, curTime);
+			(void)ctrl.Update(db, seed, curClip, curTime);
 
 			int jumpStartCount = 0;
 			int midAirLandCount = 0;
@@ -606,7 +606,7 @@ namespace
 				in.hasGroundDistance = true;
 				in.groundDistanceM = z - 2.419f;
 
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) {
 					curClip = st.clipIndex;
 					curTime = st.entryTimeSec;
@@ -633,7 +633,7 @@ namespace
 		//    must NEVER falsely trigger kStepOff!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			constexpr float dt = 1.0f / 60.0f;
 			double t = 0.0;
 			float z = 10.0f;
@@ -648,20 +648,20 @@ namespace
 				in.hasIsTouchingGround = true; in.isTouchingGround = true;
 				in.hasGravityScale = true; in.nativeGravityScale = 0.91f;
 				in.hasGroundDistance = true; in.groundDistanceM = 0.02f;
-				const auto st = ctrl.Update(a_db, in, -1, 0.0f);
+				const auto st = ctrl.Update(db, in, -1, 0.0f);
 				if (st.ownsPose || st.isAirbornePose) ++falseAirborneFrames;
 			}
 			Check(falseAirborneFrames == 0, "Sprinting down steep 30-deg ramp never triggers false STEP_OFF");
 		}
 	}
 
-	void TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(const MotionDatabase& a_db)
+	void TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(const MotionDatabase& db)
 	{
 		// 1. Verify 3D pose-matched foot selection picks the TRUE closest leg pose (preventing 94cm scissor-leg swap
 		//    on running landings where Land_Run_Light_Lfoot has RF forward +0.45m and LF back -0.05m!).
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			constexpr float dt = 1.0f / 60.0f;
 			double t = 0.0;
 			float z = 0.0f;
@@ -672,7 +672,7 @@ namespace
 			seed.actualSpeedXY = 4.5f; seed.hasMoveIntent = true;
 			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
 			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, seed, -1, 0.0f);
+			(void)ctrl.Update(db, seed, -1, 0.0f);
 
 			// Takeoff running with LF ahead (+0.20) & RF behind (-0.35) -> should match Start_Run_Lfoot
 			t += dt; z += vz * dt;
@@ -682,8 +682,8 @@ namespace
 			tk.liveLFootLocal[0] = -0.10f; tk.liveLFootLocal[1] = +0.20f; tk.liveLFootLocal[2] = 0.14f;
 			tk.liveRFootLocal[0] = +0.10f; tk.liveRFootLocal[1] = -0.35f; tk.liveRFootLocal[2] = 0.35f;
 			tk.liveLFootY = tk.liveLFootLocal[1]; tk.liveRFootY = tk.liveRFootLocal[1];
-			auto st = ctrl.Update(a_db, tk, -1, 0.0f);
-			Check(st.clipIndex >= 0 && Contains(a_db.clips[st.clipIndex].name, "Start_Run_Lfoot"),
+			auto st = ctrl.Update(db, tk, -1, 0.0f);
+			Check(st.clipIndex >= 0 && Contains(db.clips[st.clipIndex].name, "Start_Run_Lfoot"),
 				"Running takeoff with LF forward pose-matches Start_Run_Lfoot");
 			std::int32_t curClip = st.clipIndex;
 			float curTime = st.entryTimeSec;
@@ -706,10 +706,10 @@ namespace
 				in.liveLFootLocal[0] = -0.17f; in.liveLFootLocal[1] = +0.36f; in.liveLFootLocal[2] = 0.26f;
 				in.liveRFootLocal[0] = +0.14f; in.liveRFootLocal[1] = -0.08f; in.liveRFootLocal[2] = 0.19f;
 				in.liveLFootY = in.liveLFootLocal[1]; in.liveRFootY = in.liveRFootLocal[1];
-				const auto step = ctrl.Update(a_db, in, curClip, curTime);
+				const auto step = ctrl.Update(db, in, curClip, curTime);
 				if (step.switchedClip) { curClip = step.clipIndex; curTime = step.entryTimeSec; }
 				if (step.justTouchedDown) {
-					landedCorrectly = (curClip >= 0) && Contains(a_db.clips[curClip].name, "Land_Run_Light_Rfoot");
+					landedCorrectly = (curClip >= 0) && Contains(db.clips[curClip].name, "Land_Run_Light_Rfoot");
 					break;
 				}
 			}
@@ -754,7 +754,7 @@ namespace
 			stairTerrain.left.valid = true; stairTerrain.left.groundLocalZ = -0.12f;
 			stairTerrain.right.valid = true; stairTerrain.right.groundLocalZ = 0.0f;
 
-			// Grounded on stair -> builds significant _pelvisDrop
+			// Grounded on stair -> builds significant m_pelvisDrop
 			auto pGrounded = pose;
 			for (int i = 0; i < 15; ++i) {
 				pGrounded = pose;
@@ -793,7 +793,7 @@ namespace
 		//    while iSyncJumpState STILL reads 2!) AND moving landing holds until upright recovery (~0.40s).
 		{
 				AirborneController ctrl;
-				ctrl.Configure(a_db);
+				ctrl.Configure(db);
 				constexpr float dt = 1.0f / 60.0f;
 				double t = 0.0;
 				float z = 7.447f;
@@ -803,7 +803,7 @@ namespace
 				seed.actualSpeedXY = 7.5f; seed.hasMoveIntent = true; seed.sprintHeld = true;
 				seed.hasSyncJumpState = true; seed.syncJumpState = 0;
 				seed.hasGravityScale = true; seed.nativeGravityScale = 0.91f;
-				(void)ctrl.Update(a_db, seed, -1, 0.0f);
+				(void)ctrl.Update(db, seed, -1, 0.0f);
 
 				// Launch and fly down to floor penetration frame (capZ = 7.332, pen = 0.115m, js STILL 2!)
 				float vz = 5.9f;
@@ -824,7 +824,7 @@ namespace
 					in.hasGroundDistance = true;
 					in.groundDistanceM = std::max(0.0f, z - 7.447f);
 					in.groundPenetrationM = std::clamp(7.447f - z, 0.0f, 0.18f);
-					const auto step = ctrl.Update(a_db, in, curClip, curTime);
+					const auto step = ctrl.Update(db, in, curClip, curTime);
 					if (step.switchedClip) { curClip = step.clipIndex; curTime = step.entryTimeSec; }
 					if (penFrame && step.justTouchedDown) {
 						caughtPenetrationFrame = (step.phase == AirbornePhase::kLanding) &&
@@ -841,7 +841,7 @@ namespace
 					t += dt; curTime += dt; landDur += dt;
 					AirborneInput in = seed;
 					in.nowSec = t; in.capsuleZ = 7.447f; in.syncJumpState = 0;
-					const auto step = ctrl.Update(a_db, in, curClip, curTime);
+					const auto step = ctrl.Update(db, in, curClip, curTime);
 					if (step.justFinishedLanding) {
 						break;
 					}
@@ -851,7 +851,7 @@ namespace
 		}
 	}
 
-	void TestMidAirNeutralizeContactFootAndAnkleFloor(const MotionDatabase& a_db)
+	void TestMidAirNeutralizeContactFootAndAnkleFloor(const MotionDatabase& db)
 	{
 		constexpr float dt = 1.0f / 60.0f;
 
@@ -860,14 +860,14 @@ namespace
 		//    must pick Land_Sprint_Light_Lfoot (LF low/planted) instead of swapping high/low feet!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			AirborneInput in{};
 			in.nowSec = t; in.dt = dt; in.capsuleZ = 7.447f;
 			in.actualSpeedXY = 5.0f; in.hasMoveIntent = true; in.sprintHeld = true;
 			in.hasSyncJumpState = true; in.syncJumpState = 0;
 			in.hasGravityScale = true; in.nativeGravityScale = 0.91f;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 
 			std::int32_t curClip = -1;
 			float curTime = 0.0f;
@@ -889,10 +889,10 @@ namespace
 				in.hasLiveFeet3D = true;
 				in.liveLFootLocal[0] = -0.12f; in.liveLFootLocal[1] = -0.16f; in.liveLFootLocal[2] = 0.033f;
 				in.liveRFootLocal[0] =  0.09f; in.liveRFootLocal[1] = -0.22f; in.liveRFootLocal[2] = 0.464f;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.justTouchedDown && st.clipIndex >= 0) {
-					landedName = a_db.clips[static_cast<std::size_t>(st.clipIndex)].name;
+					landedName = db.clips[static_cast<std::size_t>(st.clipIndex)].name;
 					break;
 				}
 			}
@@ -905,7 +905,7 @@ namespace
 				t += dt; curTime += dt; revExitSec += dt;
 				in.nowSec = t; in.capsuleZ = 7.447f; in.syncJumpState = 0;
 				in.inReversal = true;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.justFinishedLanding) break;
 			}
 			Check(revExitSec >= 0.22f && revExitSec <= 0.28f,
@@ -916,14 +916,14 @@ namespace
 		//    must land into Land_Stand (gait 0) for planted kLandHold absorption instead of forward-striding Land_Walk!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			AirborneInput in{};
 			in.nowSec = t; in.dt = dt; in.capsuleZ = 7.447f;
 			in.actualSpeedXY = 4.5f; in.hasMoveIntent = true;
 			in.hasSyncJumpState = true; in.syncJumpState = 0;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 
 			std::int32_t curClip = -1;
 			float curTime = 0.0f;
@@ -942,10 +942,10 @@ namespace
 					in.actualSpeedXY = 1.10f;
 					in.inReversal = true;
 				}
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.justTouchedDown && st.clipIndex >= 0) {
-					landedGait = a_db.clips[static_cast<std::size_t>(st.clipIndex)].jumpTargetGait;
+					landedGait = db.clips[static_cast<std::size_t>(st.clipIndex)].jumpTargetGait;
 					break;
 				}
 			}
@@ -1004,10 +1004,10 @@ namespace
 			"Post-grace recovery foot strike emits FootRight cleanly");
 	}
 
-	void TestPostBoostAndGravDashTouchdownHandoff(const MotionDatabase& a_db)
+	void TestPostBoostAndGravDashTouchdownHandoff(const MotionDatabase& db)
 	{
 		AirborneController ctrl;
-		ctrl.Configure(a_db);
+		ctrl.Configure(db);
 		const float dt = 1.0f / 60.0f;
 		double t = 0.0;
 
@@ -1026,7 +1026,7 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 3;  // JumpBoost
 			in.isInAir = true;
-			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(r.shouldYieldToVanilla && r.yieldReason == AirborneYieldReason::kBoostPack,
 				"Active boost yields with kBoostPack");
 		}
@@ -1043,7 +1043,7 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 3;
 			in.isInAir = true;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 		}
 		{
 			t += dt;
@@ -1059,7 +1059,7 @@ namespace
 			in.isInAir = false;
 			in.isTouchingGround = true;
 			in.hasIsTouchingGround = true;
-			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kLanding && r.justTouchedDown,
 				"Post-boost 3->0 touchdown cancels cooldown immediately and enters cushioned GASP Landing");
 			Check(!r.isHeavyLanding,
@@ -1080,7 +1080,7 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 2;  // JumpFall
 			in.isInAir = true;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 		}
 		// Fire boostpack to arrest fall around z=1.0m (vz rises positive)
 		for (int i = 0; i < 15; ++i) {
@@ -1093,7 +1093,7 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 3;  // JumpBoost arrests fall
 			in.isInAir = true;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 		}
 		// Drop gently onto floor at 3.0 m/s from ~2.5m (still Light < 3.6m / 9.8 m/s!).
 		while (z > 0.05f) {
@@ -1106,7 +1106,7 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 2;
 			in.isInAir = true;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 		}
 		{
 			t += dt;
@@ -1118,7 +1118,7 @@ namespace
 			in.syncJumpState = 0;
 			in.isTouchingGround = true;
 			in.hasIsTouchingGround = true;
-			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kLanding && !r.isHeavyLanding,
 				"Boost-cushioned 8m cliff drop resets peak and lands Light instead of Heavy");
 		}
@@ -1137,7 +1137,7 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 0;
 			in.isGravDashing = true;
-			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(r.shouldYieldToVanilla && r.yieldReason == AirborneYieldReason::kGravDash,
 				"Grounded Grav Dash yields cleanly with kGravDash");
 		}
@@ -1152,13 +1152,13 @@ namespace
 			in.hasSyncJumpState = true;
 			in.syncJumpState = 0;
 			in.isGravDashing = false;
-			const auto r = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kGrounded,
 				"Flat grounded Grav Dash resumes directly in kGrounded without fake landing");
 		}
 	}
 
-	void TestLowDropCurbStepOffAndSmoothTouchdown(const MotionDatabase& a_db)
+	void TestLowDropCurbStepOffAndSmoothTouchdown(const MotionDatabase& db)
 	{
 		constexpr float dt = 1.0f / 60.0f;
 
@@ -1167,7 +1167,7 @@ namespace
 		//    instead of forcing a 0.40s full landing squat!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 1.00f;
 			AirborneInput seed{};
@@ -1175,7 +1175,7 @@ namespace
 			seed.actualSpeedXY = 3.2f; seed.hasMoveIntent = true;
 			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
 			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, seed, -1, 0.0f);
+			(void)ctrl.Update(db, seed, -1, 0.0f);
 
 			// Step off 0.30 m curb for ~0.24 s (vz reaches ~-2.35 m/s)
 			std::int32_t curClip = -1;
@@ -1198,7 +1198,7 @@ namespace
 				in.isInAir = !touched;
 				in.hasIsTouchingGround = true;
 				in.isTouchingGround = touched;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.phase == AirbornePhase::kStepOff) enteredStepOff = true;
 				if (st.phase == AirbornePhase::kLanding) enteredLandingSquat = true;
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
@@ -1224,7 +1224,7 @@ namespace
 		//    Enters a soft 0.22s blend Land_Stand settle that exits in ~0.22s instead of 0.52s.
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 1.00f;
 			AirborneInput seed{};
@@ -1232,7 +1232,7 @@ namespace
 			seed.actualSpeedXY = 1.4f; seed.hasMoveIntent = true;
 			seed.hasSyncJumpState = true; seed.syncJumpState = 0;
 			seed.hasGravityScale = true; seed.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, seed, -1, 0.0f);
+			(void)ctrl.Update(db, seed, -1, 0.0f);
 
 			std::int32_t curClip = -1;
 			float curTime = 0.0f;
@@ -1253,7 +1253,7 @@ namespace
 				in.isInAir = !touched;
 				in.hasIsTouchingGround = true;
 				in.isTouchingGround = touched;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (touched) {
 					softTouchdown =
@@ -1275,7 +1275,7 @@ namespace
 				in.nowSec = t; in.capsuleZ = 0.70f;
 				in.actualSpeedXY = 0.0f; in.hasMoveIntent = false;
 				in.syncJumpState = 0;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.justFinishedLanding) {
 					finished = true;
 					break;
@@ -1286,7 +1286,7 @@ namespace
 		}
 	}
 
-	void TestPostParkourFallLoopNoMidAirStepOffBounce(const MotionDatabase& a_db)
+	void TestPostParkourFallLoopNoMidAirStepOffBounce(const MotionDatabase& db)
 	{
 		constexpr float dt = 1.0f / 60.0f;
 
@@ -1295,7 +1295,7 @@ namespace
 		//    Must stay smoothly in kFallLoop (NEVER bounce FALL_LOOP -> kGrounded -> STEP_OFF), then land cleanly.
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 2.00f;
 			std::int32_t curClip = -1;
@@ -1309,7 +1309,7 @@ namespace
 			in.hasSyncJumpState = true; in.syncJumpState = 2;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
 			in.hasGroundDistance = true; in.groundDistanceM = 0.18f;
-			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			auto st = ctrl.Update(db, in, curClip, curTime);
 			Check(st.phase == AirbornePhase::kFallLoop && st.switchedClip,
 				"Post-Parkour aerial release enters kFallLoop");
 			curClip = st.clipIndex; curTime = st.entryTimeSec;
@@ -1327,7 +1327,7 @@ namespace
 				in.enteringFromYield = false;
 				in.syncJumpState = 2;
 				in.groundDistanceM = 0.12f;
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.phase == AirbornePhase::kStepOff) sawStepOff = true;
 				if (st.phase == AirbornePhase::kGrounded) sawPrematureGrounded = true;
@@ -1344,7 +1344,7 @@ namespace
 				in.nowSec = t; in.capsuleZ = z;
 				in.syncJumpState = touched ? 0 : 2;
 				in.groundDistanceM = std::max(0.0f, z - 0.55f);
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.phase == AirbornePhase::kStepOff) sawStepOff = true;
 				if (touched && st.phase == AirbornePhase::kLanding && st.justTouchedDown) {
@@ -1362,7 +1362,7 @@ namespace
 		//    Must hold kFallLoop across the 1-frame flicker (zero STEP_OFF bounce) and land cleanly.
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 2.00f;
 			std::int32_t curClip = -1;
@@ -1374,7 +1374,7 @@ namespace
 			in.enteringFromYield = true;
 			in.hasSyncJumpState = true; in.syncJumpState = 2;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
-			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			auto st = ctrl.Update(db, in, curClip, curTime);
 			curClip = st.clipIndex; curTime = st.entryTimeSec;
 
 			bool sawStepOff = false;
@@ -1387,7 +1387,7 @@ namespace
 				// 1-frame rail-lip skim at i == 8 (~133 ms)
 				in.syncJumpState = (i == 8) ? 0 : 2;
 				in.isLandingGraph = (i >= 8);
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.phase == AirbornePhase::kStepOff) sawStepOff = true;
 			}
@@ -1399,7 +1399,7 @@ namespace
 		//    Must confirm grounded within ~4 frames and flow to kGrounded without a 0.40s landing squat.
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 2.00f;
 			std::int32_t curClip = -1;
@@ -1411,20 +1411,20 @@ namespace
 			in.enteringFromYield = true;
 			in.hasSyncJumpState = true; in.syncJumpState = 2;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
-			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			auto st = ctrl.Update(db, in, curClip, curTime);
 			curClip = st.clipIndex; curTime = st.entryTimeSec;
 
 			for (int i = 1; i <= 7; ++i) {
 				t += dt; z -= 0.4f * dt; curTime += dt;
 				in.nowSec = t; in.capsuleZ = z; in.enteringFromYield = false; in.syncJumpState = 2;
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 			}
 			bool exitedToGrounded = false;
 			bool enteredLandingSquat = false;
 			for (int i = 0; i < 6; ++i) {
 				t += dt; curTime += dt;
 				in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 0;
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.phase == AirbornePhase::kLanding) enteredLandingSquat = true;
 				if (st.phase == AirbornePhase::kGrounded && st.justFinishedLanding) {
 					exitedToGrounded = true;
@@ -1439,7 +1439,7 @@ namespace
 		//    must NOT bounce LANDING -> STEP_OFF, while genuinely falling off a second ledge DOES.
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 2.0f;
 			std::int32_t curClip = -1;
@@ -1451,7 +1451,7 @@ namespace
 			in.hasSyncJumpState = true; in.syncJumpState = 2;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
 			in.hasGroundDistance = true; in.groundDistanceM = 2.0f;
-			auto st = ctrl.Update(a_db, in, curClip, curTime);
+			auto st = ctrl.Update(db, in, curClip, curTime);
 			curClip = st.clipIndex; curTime = st.entryTimeSec;
 
 			float vz = -5.5f;
@@ -1461,7 +1461,7 @@ namespace
 				in.syncJumpState = 2;  // deliberately stale!
 				in.groundDistanceM = z;
 				in.groundPenetrationM = (z <= 0.0f) ? 0.02f : 0.0f;
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.phase == AirbornePhase::kLanding) break;
 			}
@@ -1474,7 +1474,7 @@ namespace
 				in.syncJumpState = 2;  // STILL stale for 200 ms on flat ground!
 				in.groundDistanceM = 0.02f;
 				in.groundPenetrationM = 0.0f;
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.phase == AirbornePhase::kStepOff || st.phase == AirbornePhase::kFallLoop) {
 					bouncedOnFlatGround = true;
 				}
@@ -1489,7 +1489,7 @@ namespace
 				in.nowSec = t; in.capsuleZ = z;
 				in.syncJumpState = 2;
 				in.groundDistanceM = 1.2f;
-				st = ctrl.Update(a_db, in, curClip, curTime);
+				st = ctrl.Update(db, in, curClip, curTime);
 				if (st.phase == AirbornePhase::kStepOff) {
 					enteredSecondLedge = true;
 					break;
@@ -1501,25 +1501,25 @@ namespace
 
 		// 5. Post-yield / time-gap vertical velocity reset (repro of 20:03:56.449 vz=+11.54 and 20:04:07.401 vz=-8.28):
 		//    After a 1.6 s mantle / Parkour climb (+1.8 m) or drop (-1.5 m), resuming Update() must reset
-		//    _smoothedVz cleanly to 0 instead of dividing the whole 1.6 s displacement by a single 16 ms frame!
+		//    m_smoothedVz cleanly to 0 instead of dividing the whole 1.6 s displacement by a single 16 ms frame!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 
 			AirborneInput before{};
 			before.nowSec = 10.0; before.dt = dt; before.capsuleZ = 0.27f;
 			before.actualSpeedXY = 4.0f; before.hasMoveIntent = true;
 			before.hasSyncJumpState = true; before.syncJumpState = 0;
 			before.hasGravityScale = true; before.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, before, -1, 0.0f);
+			(void)ctrl.Update(db, before, -1, 0.0f);
 
 			// Yield during a 1.6s mantle climb (+1.8m) without calling Update()
-			ctrl.OnYielded(/*a_preserveYieldedKinematics=*/false);
+			ctrl.OnYielded(/*preserveYieldedKinematics=*/false);
 			AirborneInput afterClimb = before;
 			afterClimb.nowSec = 11.6;
 			afterClimb.capsuleZ = 2.07f;
 			afterClimb.syncJumpState = 2;
-			const auto stClimb = ctrl.Update(a_db, afterClimb, -1, 0.0f);
+			const auto stClimb = ctrl.Update(db, afterClimb, -1, 0.0f);
 			Check(std::abs(stClimb.verticalVelMps) < 0.01f && stClimb.peakImpactSpeedMps < 0.01f,
 				"Resuming after 1.6s +1.8m mantle/Parkour yield does not spike vz to +11.5 m/s");
 
@@ -1528,7 +1528,7 @@ namespace
 			afterDrop.nowSec = 12.8;
 			afterDrop.capsuleZ = 0.57f;
 			afterDrop.syncJumpState = 2;
-			const auto stDrop = ctrl.Update(a_db, afterDrop, -1, 0.0f);
+			const auto stDrop = ctrl.Update(db, afterDrop, -1, 0.0f);
 			Check(std::abs(stDrop.verticalVelMps) < 0.01f && stDrop.peakImpactSpeedMps < 0.01f,
 				"1.2s update time gap with -1.5m Z shift resets vertical velocity instead of latching false -8.3 m/s impact");
 		}
@@ -1537,7 +1537,7 @@ namespace
 		//    Must hold kStepOff continuously with zero mid-air restart!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 3.00f;
 			std::int32_t curClip = -1;
@@ -1548,7 +1548,7 @@ namespace
 			in.actualSpeedXY = 3.8f; in.hasMoveIntent = true;
 			in.hasSyncJumpState = true; in.syncJumpState = 0;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, in, curClip, curTime);
+			(void)ctrl.Update(db, in, curClip, curTime);
 
 			int stepOffSwitches = 0;
 			bool sawGroundedBounce = false;
@@ -1560,7 +1560,7 @@ namespace
 				// 1-frame ledge-lip skim at i == 8 (~133 ms)
 				in.syncJumpState = (i == 8) ? 0 : 2;
 				in.isLandingGraph = (i >= 8);
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) {
 					curClip = st.clipIndex;
 					curTime = st.entryTimeSec;
@@ -1572,12 +1572,12 @@ namespace
 				"kStepOff ignores 1-frame ledge-lip js:2->0->2 skim without restarting STEP_OFF mid-air");
 		}
 
-		// 7. Grounded 1-frame Havok step-up (+0.35m) / down-snap (-0.25m) must NOT spike _smoothedVz
-		//    into +13 m/s STEP_OFF or latch pre-takeoff _minVz into JUMP_START; and a 30cm curb at
+		// 7. Grounded 1-frame Havok step-up (+0.35m) / down-snap (-0.25m) must NOT spike m_smoothedVz
+		//    into +13 m/s STEP_OFF or latch pre-takeoff m_minVz into JUMP_START; and a 30cm curb at
 		//    Starfield's ~14.2 m/s^2 descent (~3.0 m/s impact) must flow cleanly back to kGrounded!
 		{
 			AirborneController ctrl;
-			ctrl.Configure(a_db);
+			ctrl.Configure(db);
 			double t = 0.0;
 			float z = 1.00f;
 
@@ -1586,12 +1586,12 @@ namespace
 			in.actualSpeedXY = 4.0f; in.hasMoveIntent = true;
 			in.hasSyncJumpState = true; in.syncJumpState = 0;
 			in.hasGravityScale = true; in.nativeGravityScale = 1.0f;
-			(void)ctrl.Update(a_db, in, -1, 0.0f);
+			(void)ctrl.Update(db, in, -1, 0.0f);
 
 			// 1-frame Havok +0.35m step-up right as js becomes 2 -> vz must NOT explode to +13 m/s!
 			t += dt; z += 0.35f;
 			in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 2;
-			const auto stStep = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto stStep = ctrl.Update(db, in, -1, 0.0f);
 			Check(stStep.phase == AirbornePhase::kStepOff && std::abs(stStep.verticalVelMps) < 0.5f,
 				"Grounded 1-frame Havok +35cm step-up does not spike STEP_OFF vz to +13 m/s");
 
@@ -1610,7 +1610,7 @@ namespace
 				if (touched) { z = 1.05f; vz = 0.0f; }
 				in.nowSec = t; in.capsuleZ = z;
 				in.syncJumpState = touched ? 0 : 2;
-				const auto st = ctrl.Update(a_db, in, curClip, curTime);
+				const auto st = ctrl.Update(db, in, curClip, curTime);
 				if (st.switchedClip) { curClip = st.clipIndex; curTime = st.entryTimeSec; }
 				if (st.phase == AirbornePhase::kLanding) enteredLanding = true;
 				if (touched && st.phase == AirbornePhase::kGrounded && st.justFinishedLanding) {
@@ -1625,11 +1625,11 @@ namespace
 			for (int i = 0; i < 4; ++i) {
 				t += dt; z -= 3.5f * dt;
 				in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 0;
-				(void)ctrl.Update(a_db, in, -1, 0.0f);
+				(void)ctrl.Update(db, in, -1, 0.0f);
 			}
 			t += dt; z -= 0.25f;
 			in.nowSec = t; in.capsuleZ = z; in.syncJumpState = 1;
-			const auto stJump = ctrl.Update(a_db, in, -1, 0.0f);
+			const auto stJump = ctrl.Update(db, in, -1, 0.0f);
 			Check(stJump.phase == AirbornePhase::kJumpStart && stJump.peakImpactSpeedMps < 2.5f && stJump.verticalVelMps > -4.0f,
 				"Pre-jump downhill + Havok -25cm down-snap does not latch phantom -6 m/s impact onto JUMP_START");
 		}
@@ -1743,10 +1743,10 @@ namespace
 
 	// Fixture preserves the real baseline frames, but assigns directional labels.
 	// Passing the private MMDB on the command line exercises its actual poses too.
-	MotionDatabase DirectionalFixture(const MotionDatabase& a_base)
+	MotionDatabase DirectionalFixture(const MotionDatabase& base)
 	{
-		MotionDatabase result = a_base;
-		for (const auto& c : a_base.clips) {
+		MotionDatabase result = base;
+		for (const auto& c : base.clips) {
 			if (!c.isJump || c.jumpTargetGait == 3u) continue;
 			const bool start = c.jumpKind == JumpClipKind::kStart;
 			if (start && c.jumpTargetGait != 2u) continue;
@@ -1766,13 +1766,13 @@ namespace
 		return result;
 	}
 
-	void TestDirectionalJumps(const MotionDatabase& a_db, const MotionDatabase& a_rc4)
+	void TestDirectionalJumps(const MotionDatabase& database, const MotionDatabase& rc4)
 	{
 		AirborneController ctrl;
-		ctrl.Configure(a_db);
+		ctrl.Configure(database);
 		Check(ctrl.JumpClipCount() == 59u, "Directional clips augment all 29 forward jumps");
 		constexpr float quarter = 1.57079633f;
-		std::vector<bool> reached(a_db.clips.size());
+		std::vector<bool> reached(database.clips.size());
 		auto replay = [&](const MotionDatabase& db, JumpTravel takeoff, JumpTravel landing, float speed,
 			bool heavy, const std::string& expectedStart, const std::string& expectedLand,
 			const std::string& matchStart = "", const std::string& matchLand = "", int fps = 60) {
@@ -1810,7 +1810,7 @@ namespace
 					return;
 				}
 				const auto& clip = db.clips[step.clipIndex];
-				if (&db == &a_db) reached[step.clipIndex] = true;
+				if (&db == &database) reached[step.clipIndex] = true;
 				if (!Contains(clip.name, ("_Jump_" + tag).c_str())) {
 					std::fprintf(stderr, "Expected %s, got %s\n", tag.c_str(), clip.name.c_str());
 					Check(false, "Correct body-relative jump clip");
@@ -1852,35 +1852,35 @@ namespace
 				for (const std::string foot : { "Lfoot", "Rfoot" }) {
 					const auto start = dir + "_Start_" + foot;
 					const auto land = stand + "_Land_Stand_" + suffix + "_" + foot;
-					replay(a_db, travel, stopped, 0, heavy, start, land, start, land);
+					replay(database, travel, stopped, 0, heavy, start, land, start, land);
 				}
-				replay(a_db, travel, travel, 1.5f, heavy, dir + "_Start_", dir + "_Land_Walk_" + suffix);
-				replay(a_db, travel, travel, 3.5f, heavy, dir + "_Start_", dir + "_Land_Run_" + suffix);
+				replay(database, travel, travel, 1.5f, heavy, dir + "_Start_", dir + "_Land_Walk_" + suffix);
+				replay(database, travel, travel, 3.5f, heavy, dir + "_Start_", dir + "_Land_Run_" + suffix);
 			}
 		}
-		replay(a_db, turned, turned, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
-		replay(a_db, right, { true, quarter }, 0, false, "RL_Start_", "F_Land_Stand_Light");
-		replay(a_db, left, right, 6, false, "LL_Start_", "RL_Land_Run_Light");
-		replay(a_db, { true, quarter, 0, 0, 0, 0, 1 }, stopped, 0, false, "LL_Start_", "F_Land_Stand_Light");
-		replay(a_db, { true, 0, 0, 0, 0, 0.05f, 0 }, stopped, 0, false, "F_Start_Stand_", "F_Land_Stand_Light");
-		replay(a_db, {}, {}, 0, false, "F_Start_Stand_", "F_Land_Stand_Light");
+		replay(database, turned, turned, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
+		replay(database, right, { true, quarter }, 0, false, "RL_Start_", "F_Land_Stand_Light");
+		replay(database, left, right, 6, false, "LL_Start_", "RL_Land_Run_Light");
+		replay(database, { true, quarter, 0, 0, 0, 0, 1 }, stopped, 0, false, "LL_Start_", "F_Land_Stand_Light");
+		replay(database, { true, 0, 0, 0, 0, 0.05f, 0 }, stopped, 0, false, "F_Start_Stand_", "F_Land_Stand_Light");
+		replay(database, {}, {}, 0, false, "F_Start_Stand_", "F_Land_Stand_Light");
 
 		for (int fps : { 30, 60, 120, 144 }) {
 			// Late live turns had forward capsule velocity even 50 ms after a
 			// new direction was held. The pose should anticipate that exit.
 			const JumpTravel turnLeft{ true, 0, 0, 5, 0, -1, 0 };
 			const JumpTravel reverse{ true, 0, 0, 5, 0, 0, -1 };
-			replay(a_db, turnLeft, reverse, 4, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
-			replay(a_db, reverse, turnLeft, 4, false, "B_Start_", "LL_Land_Run_Light", "", "", fps);
-			replay(a_db, turnLeft, {true, 0, 0, 4, 0, 0.21f, 0}, 4, false, "LL_Start_", "F_Land_Run_Light", "", "", fps);
-			replay(a_db, left, back, 3, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
-			replay(a_db, back, {}, 3, false, "B_Start_", "F_Land_Run_Light", "", "", fps);
-			replay(a_db, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
+			replay(database, turnLeft, reverse, 4, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
+			replay(database, reverse, turnLeft, 4, false, "B_Start_", "LL_Land_Run_Light", "", "", fps);
+			replay(database, turnLeft, {true, 0, 0, 4, 0, 0.21f, 0}, 4, false, "LL_Start_", "F_Land_Run_Light", "", "", fps);
+			replay(database, left, back, 3, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
+			replay(database, back, {}, 3, false, "B_Start_", "F_Land_Run_Light", "", "", fps);
+			replay(database, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
 				"F_Start_Stand_", "F_Land_Run_Heavy", "", "", fps);
 		}
-		const auto groundStart = a_rc4.clips.size() + 30;
-		for (std::size_t i = a_rc4.clips.size(); i < reached.size(); ++i) {
-			const auto& clip = a_db.clips[i];
+		const auto groundStart = rc4.clips.size() + 30;
+		for (std::size_t i = rc4.clips.size(); i < reached.size(); ++i) {
+			const auto& clip = database.clips[i];
 			if (i < groundStart) {
 				Check(clip.isJump && reached[i], "Every extra directional clip is reachable through the airborne state machine");
 			} else {
@@ -1898,14 +1898,14 @@ namespace
 		}
 
 		// A missing directional landing must not be filled by a different side, impact, or gait.
-		auto partial = a_db;
+		auto partial = database;
 		for (auto& c : partial.clips) {
 			if (Contains(c.name, "_Jump_LL_Land_Walk_Heavy")) c.isJump = false;
 		}
 		ctrl.Configure(partial);
 		replay(partial, left, left, 1.5f, true, "LL_Start_", "F_Land_Walk_Heavy");
-		ctrl.Configure(a_rc4);
-		replay(a_rc4, left, right, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
+		ctrl.Configure(rc4);
+		replay(rc4, left, right, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
 	}
 }
 

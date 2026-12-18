@@ -35,9 +35,9 @@ namespace OSF::Locomotion::Movement
 	inline constexpr float kVanillaJogSpeedMps = 5.00f;
 	inline constexpr float kVanillaSprintSpeedMps = 7.75f;
 
-	[[nodiscard]] inline float FastHypot2D(float a_x, float a_y) noexcept
+	[[nodiscard]] inline float FastHypot2D(float x, float y) noexcept
 	{
-		return Math::FastHypot(a_x, a_y);
+		return Math::FastHypot(x, y);
 	}
 
 	// Single authoritative analog/digital movement deadzone shared across InputObserver,
@@ -46,15 +46,15 @@ namespace OSF::Locomotion::Movement
 	inline constexpr float kMoveInputDeadzone = 0.08f;
 	inline constexpr float kMoveInputActiveSpeedMps = 0.22f;
 
-	[[nodiscard]] inline bool HasActiveMoveInput(float a_inputMag) noexcept
+	[[nodiscard]] inline bool HasActiveMoveInput(float inputMag) noexcept
 	{
-		return std::isfinite(a_inputMag) && (a_inputMag > kMoveInputDeadzone);
+		return std::isfinite(inputMag) && (inputMag > kMoveInputDeadzone);
 	}
 
 	// Both gaits treat a denied move the same way, including just above the stick deadzone.
-	[[nodiscard]] inline bool NativeSpeedBlocksMovement(float a_speedMps) noexcept
+	[[nodiscard]] inline bool NativeSpeedBlocksMovement(float speedMps) noexcept
 	{
-		return !std::isfinite(a_speedMps) || a_speedMps <= 0.01f;
+		return !std::isfinite(speedMps) || speedMps <= 0.01f;
 	}
 
 	// Native movement can see a key-up (or opposite keys cancelling) a tick before
@@ -62,17 +62,17 @@ namespace OSF::Locomotion::Movement
 	class KeyboardReleaseGuard
 	{
 	public:
-		[[nodiscard]] bool Update(std::uint16_t a_key, float a_nativeSpeed,
-			bool a_continuing, bool a_confirmedNeutral) noexcept
+		[[nodiscard]] bool Update(std::uint16_t key, float nativeSpeed,
+			bool continuing, bool confirmedNeutral) noexcept
 		{
-			const bool release = a_continuing && a_key && a_key == _drivenKey &&
-			                     a_nativeSpeed == 0.0f && a_confirmedNeutral;
-			_drivenKey = !NativeSpeedBlocksMovement(a_nativeSpeed) ? a_key : 0;
+			const bool release = continuing && key && key == m_drivenKey &&
+			                     nativeSpeed == 0.0f && confirmedNeutral;
+			m_drivenKey = !NativeSpeedBlocksMovement(nativeSpeed) ? key : 0;
 			return release;
 		}
 
 	private:
-		std::uint16_t _drivenKey = 0;
+		std::uint16_t m_drivenKey = 0;
 	};
 
 	struct DirectionalConfig
@@ -114,9 +114,9 @@ namespace OSF::Locomotion::Movement
 		}
 	};
 
-	[[nodiscard]] inline bool CanCorrectCombatAim(bool a_directional, bool a_matching, bool a_combat) noexcept
+	[[nodiscard]] inline bool CanCorrectCombatAim(bool directional, bool matching, bool combat) noexcept
 	{
-		return a_directional || (a_matching && a_combat);
+		return directional || (matching && combat);
 	}
 
 	struct DirectionalGateInput
@@ -140,10 +140,10 @@ namespace OSF::Locomotion::Movement
 		bool active = false;
 	};
 
-	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& a_in) noexcept
+	[[nodiscard]] inline DirectionalGateDecision EvaluateDirectionalGate(const DirectionalGateInput& in) noexcept
 	{
-		const bool wantsSetting = a_in.enabled && a_in.inThirdPersonState && !a_in.facingBlocked;
-		const bool active = wantsSetting && (a_in.holstered || a_in.loweredWeapon360) && !a_in.paused;
+		const bool wantsSetting = in.enabled && in.inThirdPersonState && !in.facingBlocked;
+		const bool active = wantsSetting && (in.holstered || in.loweredWeapon360) && !in.paused;
 		return {
 			.wantsScreenSpaceSetting = wantsSetting,
 			.active = active,
@@ -184,30 +184,30 @@ namespace OSF::Locomotion::Movement
 	// Always sets isScreenSpaceFreeRot (+0x28F) = true alongside freeRotEnabled = true so Starfield's
 	// ThirdPersonState::SetFreeRotationMode (0x141e9a300) never misinterprets world-yaw freeRotX as a
 	// relative heading delta after returning from 1st person, weapon draw, menus, or F6 toggle.
-	inline void ArmScreenSpaceFreeRotation(ThirdPersonFreeRotState& a_state) noexcept
+	inline void ArmScreenSpaceFreeRotation(ThirdPersonFreeRotState& state) noexcept
 	{
-		const float camWorldYaw = a_state.ResolveWorldYaw();
-		a_state.freeRotX = WrapPi(camWorldYaw);
-		a_state.prevFreeRotX = a_state.freeRotX;
-		a_state.freeRotEnabled = true;
-		a_state.prevFreeRotEnabled = true;
-		a_state.isScreenSpaceFreeRot = true;
-		a_state.targetYaw = 0.0f;
-		a_state.currentYaw = 0.0f;
+		const float camWorldYaw = state.ResolveWorldYaw();
+		state.freeRotX = WrapPi(camWorldYaw);
+		state.prevFreeRotX = state.freeRotX;
+		state.freeRotEnabled = true;
+		state.prevFreeRotEnabled = true;
+		state.isScreenSpaceFreeRot = true;
+		state.targetYaw = 0.0f;
+		state.currentYaw = 0.0f;
 	}
 
 	// Pop-free handback from screen-space 360-degree mode to vanilla ThirdPersonState ownership
 	// (leaving kThirdPerson for 1st person / dialogue / furniture, weapon draw, F6 OFF, or pause).
-	inline void DisarmScreenSpaceFreeRotation(ThirdPersonFreeRotState& a_state) noexcept
+	inline void DisarmScreenSpaceFreeRotation(ThirdPersonFreeRotState& state) noexcept
 	{
-		const float camWorldYaw = a_state.ResolveWorldYaw();
-		a_state.freeRotX = 0.0f;
-		a_state.prevFreeRotX = 0.0f;
-		a_state.freeRotEnabled = false;
-		a_state.prevFreeRotEnabled = false;
-		a_state.isScreenSpaceFreeRot = false;
-		a_state.targetYaw = camWorldYaw;
-		a_state.currentYaw = camWorldYaw;
+		const float camWorldYaw = state.ResolveWorldYaw();
+		state.freeRotX = 0.0f;
+		state.prevFreeRotX = 0.0f;
+		state.freeRotEnabled = false;
+		state.prevFreeRotEnabled = false;
+		state.isScreenSpaceFreeRot = false;
+		state.targetYaw = camWorldYaw;
+		state.currentYaw = camWorldYaw;
 	}
 
 	// Stationary weapon-drawn ADS / weapon-draw heading catch-up (Starfield 1.16.244.0):
@@ -221,38 +221,38 @@ namespace OSF::Locomotion::Movement
 	// pressed ADS mid-turn. Adding smooth catch-up angular velocity aligns the player cleanly
 	// toward cameraYaw without disturbing normal aligned mouse aiming.
 	[[nodiscard]] inline float ComputeCombatStationaryAimAngVel(
-		float a_camWorldYawRad,
-		float a_actorHeadingRad,
-		float a_vanillaAngVelZ,
-		float a_dt,
-		bool  a_isAimingOrDrawing,
-		bool  a_isFreeOrbiting,
-		float a_inputMag,
-		float a_speedMps,
-		bool  a_allowMovingSnap = false,
-		float a_maxCatchUpRateRadS = 8.0f) noexcept
+		float camWorldYawRad,
+		float actorHeadingRad,
+		float vanillaAngVelZ,
+		float deltaTime,
+		bool  isAimingOrDrawing,
+		bool  isFreeOrbiting,
+		float inputMag,
+		float speedMps,
+		bool  allowMovingSnap = false,
+		float maxCatchUpRateRadS = 8.0f) noexcept
 	{
-		if (!a_isAimingOrDrawing || a_isFreeOrbiting ||
-		    (!a_allowMovingSnap && (a_inputMag > 0.08f || a_speedMps >= 1.25f)) ||
-		    !std::isfinite(a_camWorldYawRad) || !std::isfinite(a_actorHeadingRad) ||
-		    !std::isfinite(a_vanillaAngVelZ) || !std::isfinite(a_dt) || a_dt <= 1e-4f) {
-			return a_vanillaAngVelZ;
+		if (!isAimingOrDrawing || isFreeOrbiting ||
+		    (!allowMovingSnap && (inputMag > 0.08f || speedMps >= 1.25f)) ||
+		    !std::isfinite(camWorldYawRad) || !std::isfinite(actorHeadingRad) ||
+		    !std::isfinite(vanillaAngVelZ) || !std::isfinite(deltaTime) || deltaTime <= 1e-4f) {
+			return vanillaAngVelZ;
 		}
-		const float rawYawErr = WrapPi(a_camWorldYawRad - a_actorHeadingRad);
+		const float rawYawErr = WrapPi(camWorldYawRad - actorHeadingRad);
 		const float errSign = (rawYawErr >= 0.0f) ? 1.0f : -1.0f;
-		const float sameDirVanillaStep = std::max(0.0f, a_vanillaAngVelZ * a_dt * errSign);
+		const float sameDirVanillaStep = std::max(0.0f, vanillaAngVelZ * deltaTime * errSign);
 		const float uncoveredErr = std::abs(rawYawErr) - sameDirVanillaStep;
-		const float deadband = (std::abs(a_vanillaAngVelZ) < 0.25f) ? 0.035f : 0.18f;
+		const float deadband = (std::abs(vanillaAngVelZ) < 0.25f) ? 0.035f : 0.18f;
 		if (uncoveredErr <= deadband) {
-			return a_vanillaAngVelZ;
+			return vanillaAngVelZ;
 		}
-		const float maxCatchUpRate = std::isfinite(a_maxCatchUpRateRadS)
-			? std::clamp(a_maxCatchUpRateRadS, 4.0f, 16.0f)
+		const float maxCatchUpRate = std::isfinite(maxCatchUpRateRadS)
+			? std::clamp(maxCatchUpRateRadS, 4.0f, 16.0f)
 			: 8.0f;
-		const float gain = a_allowMovingSnap ? 11.5f : 8.5f;
-		const float maxNoOvershoot = uncoveredErr / std::max(a_dt, 0.004f);
+		const float gain = allowMovingSnap ? 11.5f : 8.5f;
+		const float maxNoOvershoot = uncoveredErr / std::max(deltaTime, 0.004f);
 		const float catchUpMag = std::min({ uncoveredErr * gain, maxCatchUpRate, maxNoOvershoot });
-		return a_vanillaAngVelZ + std::copysign(catchUpMag, rawYawErr);
+		return vanillaAngVelZ + std::copysign(catchUpMag, rawYawErr);
 	}
 
 	// Computes smooth, overshoot-free angular yaw velocity (rad/s, CW positive) to turn
@@ -260,21 +260,21 @@ namespace OSF::Locomotion::Movement
 	// Starborn Power (CastTargetStart -> SpellFireLeftHand + follow-through), without touching
 	// ThirdPersonState or bUseScreenSpaceMovement.
 	[[nodiscard]] inline float ComputeTargetCastAimYawVel(
-		float a_camWorldYawRad,
-		float a_actorHeadingRad,
-		float a_dt,
-		float a_maxYawRateRadS = 13.5f) noexcept
+		float camWorldYawRad,
+		float actorHeadingRad,
+		float deltaTime,
+		float maxYawRateRadS = 13.5f) noexcept
 	{
-		if (!std::isfinite(a_camWorldYawRad) || !std::isfinite(a_actorHeadingRad) ||
-		    !std::isfinite(a_dt) || a_dt <= 1e-4f) {
+		if (!std::isfinite(camWorldYawRad) || !std::isfinite(actorHeadingRad) ||
+		    !std::isfinite(deltaTime) || deltaTime <= 1e-4f) {
 			return 0.0f;
 		}
-		const float err = WrapPi(a_camWorldYawRad - a_actorHeadingRad);
+		const float err = WrapPi(camWorldYawRad - actorHeadingRad);
 		if (std::abs(err) <= 0.01f) {
 			return 0.0f;
 		}
-		const float maxRate = std::isfinite(a_maxYawRateRadS) ? std::clamp(a_maxYawRateRadS, 1.0f, 18.0f) : 13.5f;
-		const float noOvershoot = std::abs(err) / std::max(a_dt, 0.004f);
+		const float maxRate = std::isfinite(maxYawRateRadS) ? std::clamp(maxYawRateRadS, 1.0f, 18.0f) : 13.5f;
+		const float noOvershoot = std::abs(err) / std::max(deltaTime, 0.004f);
 		const float rate = std::min({ std::abs(err) * 14.0f, maxRate, noOvershoot });
 		return std::copysign(rate, err);
 	}
@@ -282,36 +282,36 @@ namespace OSF::Locomotion::Movement
 	// Computes angular yaw velocity (rad/s, CW positive) for an external Character Bus
 	// movement drive (kOSFMoveDrive_YawRate or kOSFMoveDrive_TargetHeading).
 	[[nodiscard]] inline bool ComputeExternalDriveAngVelZ(
-		std::uint32_t a_driveFlags,
-		float         a_targetHeadingRad,
-		float         a_maxYawRateRadS,
-		float         a_yawRateRadS,
-		float         a_actorHeadingRad,
-		float         a_dt,
-		float&        a_outAngVelZ) noexcept
+		std::uint32_t driveFlags,
+		float         targetHeadingRad,
+		float         maxYawRateRadS,
+		float         yawRateRadS,
+		float         actorHeadingRad,
+		float         deltaTime,
+		float&        outAngVelZ) noexcept
 	{
-		if (!std::isfinite(a_dt) || a_dt <= 1e-4f || !std::isfinite(a_actorHeadingRad)) {
+		if (!std::isfinite(deltaTime) || deltaTime <= 1e-4f || !std::isfinite(actorHeadingRad)) {
 			return false;
 		}
-		if ((a_driveFlags & 0x10u) != 0u) {  // kOSFMoveDrive_YawRate
-			a_outAngVelZ = std::isfinite(a_yawRateRadS) ? std::clamp(a_yawRateRadS, -24.0f, 24.0f) : 0.0f;
+		if ((driveFlags & 0x10u) != 0u) {  // kOSFMoveDrive_YawRate
+			outAngVelZ = std::isfinite(yawRateRadS) ? std::clamp(yawRateRadS, -24.0f, 24.0f) : 0.0f;
 			return true;
 		}
-		if ((a_driveFlags & 0x08u) != 0u) {  // kOSFMoveDrive_TargetHeading
-			if (!std::isfinite(a_targetHeadingRad)) {
+		if ((driveFlags & 0x08u) != 0u) {  // kOSFMoveDrive_TargetHeading
+			if (!std::isfinite(targetHeadingRad)) {
 				return false;
 			}
-			const float err = WrapPi(a_targetHeadingRad - a_actorHeadingRad);
+			const float err = WrapPi(targetHeadingRad - actorHeadingRad);
 			if (std::abs(err) <= 0.004f) {
-				a_outAngVelZ = 0.0f;
+				outAngVelZ = 0.0f;
 				return true;
 			}
-			const float maxRate = (std::isfinite(a_maxYawRateRadS) && a_maxYawRateRadS > 0.0f)
-				? std::clamp(a_maxYawRateRadS, 0.1f, 24.0f)
+			const float maxRate = (std::isfinite(maxYawRateRadS) && maxYawRateRadS > 0.0f)
+				? std::clamp(maxYawRateRadS, 0.1f, 24.0f)
 				: 12.0f;
-			const float noOvershoot = std::abs(err) / std::max(a_dt, 0.004f);
+			const float noOvershoot = std::abs(err) / std::max(deltaTime, 0.004f);
 			const float rate = std::min({ std::abs(err) * 14.0f, maxRate, noOvershoot });
-			a_outAngVelZ = std::copysign(rate, err);
+			outAngVelZ = std::copysign(rate, err);
 			return true;
 		}
 		return false;
@@ -320,16 +320,16 @@ namespace OSF::Locomotion::Movement
 	// Normalizes Starfield's live SpeedMult ActorValue (base 100.0 = 1.0x; Amp +35 -> 135.0 = 1.35x;
 	// slowed 50.0 -> 0.50x) into a safe locomotion speed multiplier. Also tolerates 1.0-based mods.
 	[[nodiscard]] inline float NormalizeSpeedMult(
-		float a_currentSpeedMult,
-		float a_baseSpeedMult = 100.0f) noexcept
+		float currentSpeedMult,
+		float baseSpeedMult = 100.0f) noexcept
 	{
-		if (!std::isfinite(a_currentSpeedMult)) {
+		if (!std::isfinite(currentSpeedMult)) {
 			return 1.0f;
 		}
-		const float denom = (std::isfinite(a_baseSpeedMult) && a_baseSpeedMult >= 10.0f)
+		const float denom = (std::isfinite(baseSpeedMult) && baseSpeedMult >= 10.0f)
 			? 100.0f
-			: ((a_currentSpeedMult > 10.0f) ? 100.0f : 1.0f);
-		const float ratio = a_currentSpeedMult / denom;
+			: ((currentSpeedMult > 10.0f) ? 100.0f : 1.0f);
+		const float ratio = currentSpeedMult / denom;
 		if (ratio <= 0.01f) {
 			return 0.0f;
 		}
@@ -390,58 +390,58 @@ namespace OSF::Locomotion::Movement
 
 		void Reset() noexcept
 		{
-			_analogJogLatched = false;
+			m_analogJogLatched = false;
 		}
 
-		[[nodiscard]] Output Resolve(const Input& a_in) noexcept
+		[[nodiscard]] Output Resolve(const Input& in) noexcept
 		{
 			Output out{};
-			const float mag = std::clamp(a_in.inputMag, 0.0f, 1.0f);
-			const float nativeScale = (std::isfinite(a_in.speedScale) && a_in.speedScale > 0.01f)
-				? std::clamp(a_in.speedScale, 0.30f, 2.25f)
-				: (a_in.speedScale <= 0.01f ? 0.0f : 1.0f);
+			const float mag = std::clamp(in.inputMag, 0.0f, 1.0f);
+			const float nativeScale = (std::isfinite(in.speedScale) && in.speedScale > 0.01f)
+				? std::clamp(in.speedScale, 0.30f, 2.25f)
+				: (in.speedScale <= 0.01f ? 0.0f : 1.0f);
 			auto scaled = [&](float gait) {
 				return nativeScale > 0.01f ? std::clamp(nativeScale * gait, 0.30f, 2.25f) : 0.0f;
 			};
-			out.effectiveSpeedScale = scaled(a_in.surface.walk);
+			out.effectiveSpeedScale = scaled(in.surface.walk);
 
 			if (!HasActiveMoveInput(mag)) {
-				_analogJogLatched = false;
+				m_analogJogLatched = false;
 				return out;
 			}
 
 			// Honor explicit engine movement locks (scripted freeze, dialogue lock, OSF lock).
-			if (NativeSpeedBlocksMovement(a_in.vanillaOutSpeed) || nativeScale <= 0.01f) {
-				_analogJogLatched = false;
+			if (NativeSpeedBlocksMovement(in.vanillaOutSpeed) || nativeScale <= 0.01f) {
+				m_analogJogLatched = false;
 				out.movementLocked = true;
 				out.targetSpeedMps = 0.0f;
 				return out;
 			}
 
 			// Starfield's vanillaOutSpeed reflects native SpeedMult, not external surface drag.
-			const float walkCeiling = (a_in.sneaking ? 1.55f : (a_in.holstered ? 2.75f : 2.45f)) *
+			const float walkCeiling = (in.sneaking ? 1.55f : (in.holstered ? 2.75f : 2.45f)) *
 			                          std::max(0.35f, nativeScale);
 
 			// Classify the engine's speed before applying a held or toggled sprint.
 			// Normalize stick travel once so a partial jog is not mistaken for a walk cap.
-			const float nativeFullSpeed = a_in.usingGamepadStick ? a_in.vanillaOutSpeed / mag : a_in.vanillaOutSpeed;
+			const float nativeFullSpeed = in.usingGamepadStick ? in.vanillaOutSpeed / mag : in.vanillaOutSpeed;
 			const bool nativeCappedToWalk = nativeFullSpeed < walkCeiling;
-			out.sprinting = a_in.sprinting && !a_in.sneaking && !nativeCappedToWalk;
+			out.sprinting = in.sprinting && !in.sneaking && !nativeCappedToWalk;
 
-			const float baseWalk = a_in.sneaking ? a_in.crouchWalkSpeedMps : a_in.walkSpeedMps;
-			const float baseJog = a_in.sneaking ? a_in.crouchSpeedMps : a_in.jogSpeedMps;
-			const float walkScale = scaled(a_in.surface.walk);
-			const float jogScale = scaled(a_in.surface.jog);
-			const float sprintScale = scaled(a_in.surface.sprint);
+			const float baseWalk = in.sneaking ? in.crouchWalkSpeedMps : in.walkSpeedMps;
+			const float baseJog = in.sneaking ? in.crouchSpeedMps : in.jogSpeedMps;
+			const float walkScale = scaled(in.surface.walk);
+			const float jogScale = scaled(in.surface.jog);
+			const float sprintScale = scaled(in.surface.sprint);
 
-			if (!a_in.usingGamepadStick) {
-				_analogJogLatched = false;
+			if (!in.usingGamepadStick) {
+				m_analogJogLatched = false;
 				out.walkMode = nativeCappedToWalk;
-				const float baseMax = a_in.sneaking
-					? (out.walkMode ? a_in.crouchWalkSpeedMps : a_in.crouchSpeedMps)
+				const float baseMax = in.sneaking
+					? (out.walkMode ? in.crouchWalkSpeedMps : in.crouchSpeedMps)
 					: (out.sprinting
-						? a_in.sprintSpeedMps
-						: (out.walkMode ? a_in.walkSpeedMps : a_in.jogSpeedMps));
+						? in.sprintSpeedMps
+						: (out.walkMode ? in.walkSpeedMps : in.jogSpeedMps));
 				const float gaitScale = out.sprinting ? sprintScale : (out.walkMode ? walkScale : jogScale);
 				out.effectiveSpeedScale = gaitScale;
 				out.targetSpeedMps = baseMax * gaitScale * mag;
@@ -449,26 +449,26 @@ namespace OSF::Locomotion::Movement
 			}
 
 			if (out.sprinting) {
-				_analogJogLatched = true;
+				m_analogJogLatched = true;
 				out.walkMode = false;
 				out.effectiveSpeedScale = sprintScale;
-				out.targetSpeedMps = a_in.sprintSpeedMps * sprintScale * std::clamp(mag, 0.75f, 1.0f);
+				out.targetSpeedMps = in.sprintSpeedMps * sprintScale * std::clamp(mag, 0.75f, 1.0f);
 				return out;
 			}
 
 			if (nativeCappedToWalk) {
-				_analogJogLatched = false;
-			} else if (!_analogJogLatched) {
+				m_analogJogLatched = false;
+			} else if (!m_analogJogLatched) {
 				if (mag >= 0.72f) {
-					_analogJogLatched = true;
+					m_analogJogLatched = true;
 				}
 			} else {
 				if (mag <= 0.58f) {
-					_analogJogLatched = false;
+					m_analogJogLatched = false;
 				}
 			}
 
-			out.walkMode = !_analogJogLatched;
+			out.walkMode = !m_analogJogLatched;
 			out.effectiveSpeedScale = out.walkMode ? walkScale : jogScale;
 			if (nativeCappedToWalk) {
 				// Over-encumbered / forced-walk cap: continuous fine crawl-to-walk speed across full stick travel.
@@ -492,10 +492,10 @@ namespace OSF::Locomotion::Movement
 			return out;
 		}
 
-		[[nodiscard]] bool IsAnalogJogLatched() const noexcept { return _analogJogLatched; }
+		[[nodiscard]] bool IsAnalogJogLatched() const noexcept { return m_analogJogLatched; }
 
 	private:
-		bool _analogJogLatched = false;
+		bool m_analogJogLatched = false;
 	};
 
 	// Selects which holstered locomotion bank matches the active facing mode so camera-facing
@@ -509,11 +509,11 @@ namespace OSF::Locomotion::Movement
 	};
 
 	[[nodiscard]] inline HolsteredMotionPolicy ResolveHolsteredMotionPolicy(
-		bool a_directional360Active,
-		bool a_hasStrafeBank) noexcept
+		bool directional360Active,
+		bool hasStrafeBank) noexcept
 	{
-		if (!a_directional360Active) {
-			return a_hasStrafeBank
+		if (!directional360Active) {
+			return hasStrafeBank
 				? HolsteredMotionPolicy::kCameraStrafeFullBody
 				: HolsteredMotionPolicy::kYield;
 		}
@@ -533,19 +533,19 @@ namespace OSF::Locomotion::Movement
 	};
 
 	[[nodiscard]] inline WeaponDrawnMotionPolicy ResolveWeaponDrawnMotionPolicy(
-		bool a_enableCombatLocomotion,
-		bool a_loweredWeapon360Active,
-		bool a_forceTargetStrafe,
-		bool a_hasHolsteredBank,
-		bool a_hasCombatBank) noexcept
+		bool enableCombatLocomotion,
+		bool loweredWeapon360Active,
+		bool forceTargetStrafe,
+		bool hasHolsteredBank,
+		bool hasCombatBank) noexcept
 	{
-		if (!a_enableCombatLocomotion) {
+		if (!enableCombatLocomotion) {
 			return WeaponDrawnMotionPolicy::kYield;
 		}
-		if (a_loweredWeapon360Active && !a_forceTargetStrafe && a_hasHolsteredBank) {
+		if (loweredWeapon360Active && !forceTargetStrafe && hasHolsteredBank) {
 			return WeaponDrawnMotionPolicy::kLowered360LowerBody;
 		}
-		return a_hasCombatBank
+		return hasCombatBank
 			? WeaponDrawnMotionPolicy::kCombatStrafeLowerBody
 			: WeaponDrawnMotionPolicy::kYield;
 	}
@@ -598,58 +598,58 @@ namespace OSF::Locomotion::Movement
 
 		void Reset() noexcept
 		{
-			_active = false;
-			_hasLoweredSince = false;
-			_loweredSinceSec = 0.0;
-			_hasRaiseHold = false;
-			_raiseHoldUntilSec = 0.0;
-			_hasSnapAlign = false;
-			_snapAlignUntilSec = 0.0;
-			_hasLastNow = false;
-			_lastNowSec = 0.0;
+			m_active = false;
+			m_hasLoweredSince = false;
+			m_loweredSinceSec = 0.0;
+			m_hasRaiseHold = false;
+			m_raiseHoldUntilSec = 0.0;
+			m_hasSnapAlign = false;
+			m_snapAlignUntilSec = 0.0;
+			m_hasLastNow = false;
+			m_lastNowSec = 0.0;
 		}
 
 		void NotifySnapAligned() noexcept
 		{
-			_hasSnapAlign = false;
+			m_hasSnapAlign = false;
 		}
 
-		[[nodiscard]] bool IsActive() const noexcept { return _active; }
+		[[nodiscard]] bool IsActive() const noexcept { return m_active; }
 
-		[[nodiscard]] Output Update(const Input& a_in) noexcept
+		[[nodiscard]] Output Update(const Input& in) noexcept
 		{
-			if (_hasLastNow && (a_in.nowSec < _lastNowSec - 0.05 || a_in.nowSec - _lastNowSec > 10.0)) {
+			if (m_hasLastNow && (in.nowSec < m_lastNowSec - 0.05 || in.nowSec - m_lastNowSec > 10.0)) {
 				Reset();
 			}
-			_hasLastNow = true;
-			_lastNowSec = a_in.nowSec;
+			m_hasLastNow = true;
+			m_lastNowSec = in.nowSec;
 
-			const double confirmSec = std::clamp(a_in.enterConfirmSec, 0.0, 0.50);
-			const double raiseHoldSec = std::clamp(a_in.combatRaiseHoldSec, 0.0, 1.50);
-			const double snapAlignSec = std::clamp(a_in.snapAlignWindowSec, 0.0, 1.50);
+			const double confirmSec = std::clamp(in.enterConfirmSec, 0.0, 0.50);
+			const double raiseHoldSec = std::clamp(in.combatRaiseHoldSec, 0.0, 1.50);
+			const double snapAlignSec = std::clamp(in.snapAlignWindowSec, 0.0, 1.50);
 
 			const bool combatTriggerNow =
-				a_in.isAimingNative ||
-				a_in.aimHeld ||
-				a_in.attackHeld ||
-				a_in.meleeHeld ||
-				a_in.altAttackHeld ||
-				a_in.recentCombatInput ||
-				a_in.combatEventActive;
+				in.isAimingNative ||
+				in.aimHeld ||
+				in.attackHeld ||
+				in.meleeHeld ||
+				in.altAttackHeld ||
+				in.recentCombatInput ||
+				in.combatEventActive;
 
 			if (combatTriggerNow) {
-				_hasRaiseHold = true;
-				_raiseHoldUntilSec = a_in.nowSec + raiseHoldSec;
-			} else if (_hasRaiseHold && a_in.nowSec >= _raiseHoldUntilSec) {
-				_hasRaiseHold = false;
+				m_hasRaiseHold = true;
+				m_raiseHoldUntilSec = in.nowSec + raiseHoldSec;
+			} else if (m_hasRaiseHold && in.nowSec >= m_raiseHoldUntilSec) {
+				m_hasRaiseHold = false;
 			}
-			const bool combatRaiseHeld = combatTriggerNow || _hasRaiseHold;
+			const bool combatRaiseHeld = combatTriggerNow || m_hasRaiseHold;
 
 			// Holstered (weaponState == 0): clear cleanly without firing a combat snap.
-			if (a_in.weaponState == 0u) {
-				_active = false;
-				_hasLoweredSince = false;
-				_hasSnapAlign = false;
+			if (in.weaponState == 0u) {
+				m_active = false;
+				m_hasLoweredSince = false;
+				m_hasSnapAlign = false;
 				return {
 					.active = false,
 					.justSnappedToCombat = false,
@@ -659,11 +659,11 @@ namespace OSF::Locomotion::Movement
 			}
 
 			// Out of 3P, paused, disabled, sitting, or OSF-blocked: deactivate cleanly without combat snap.
-			if (!a_in.featureEnabled || !a_in.inThirdPerson || a_in.paused ||
-			    a_in.isSittingOrSleeping || a_in.osfBlocksLocomotion) {
-				_active = false;
-				_hasLoweredSince = false;
-				_hasSnapAlign = false;
+			if (!in.featureEnabled || !in.inThirdPerson || in.paused ||
+			    in.isSittingOrSleeping || in.osfBlocksLocomotion) {
+				m_active = false;
+				m_hasLoweredSince = false;
+				m_hasSnapAlign = false;
 				return {
 					.active = false,
 					.justSnappedToCombat = false,
@@ -676,56 +676,56 @@ namespace OSF::Locomotion::Movement
 			// Sheathing (4/5) preserves an ALREADY active Lowered-360° state smoothly into holster
 			// even if Havok clears iIsGunDown/iSyncRelaxedReadyAlert mid-holster, while preventing
 			// raised-combat sheathing or fresh draws (1/2) from flickering into 360°.
-			const bool isSheathing = (a_in.weaponState == 4u || a_in.weaponState == 5u);
-			const bool canStayWhileSheathing = _active && isSheathing;
+			const bool isSheathing = (in.weaponState == 4u || in.weaponState == 5u);
+			const bool canStayWhileSheathing = m_active && isSheathing;
 			const bool loweredEligible =
-				((a_in.weaponState == 3u && a_in.isWeaponLowered) || canStayWhileSheathing) &&
+				((in.weaponState == 3u && in.isWeaponLowered) || canStayWhileSheathing) &&
 				!combatRaiseHeld &&
-				!a_in.blockedBySpecialState &&
-				!a_in.powerTargetAim;
+				!in.blockedBySpecialState &&
+				!in.powerTargetAim;
 
-			const bool wasActive = _active;
+			const bool wasActive = m_active;
 			bool nextActive = false;
 			if (!loweredEligible) {
-				_hasLoweredSince = false;
+				m_hasLoweredSince = false;
 				nextActive = false;
 			} else if (wasActive) {
 				nextActive = true;
 			} else {
-				if (!_hasLoweredSince) {
-					_hasLoweredSince = true;
-					_loweredSinceSec = a_in.nowSec;
+				if (!m_hasLoweredSince) {
+					m_hasLoweredSince = true;
+					m_loweredSinceSec = in.nowSec;
 				}
-				nextActive = ((a_in.nowSec - _loweredSinceSec) >= confirmSec);
+				nextActive = ((in.nowSec - m_loweredSinceSec) >= confirmSec);
 			}
 
 			const bool justSnappedToCombat = wasActive && !nextActive;
 			if (justSnappedToCombat) {
-				_hasSnapAlign = true;
-				_snapAlignUntilSec = a_in.nowSec + snapAlignSec;
-			} else if (nextActive || (_hasSnapAlign && a_in.nowSec >= _snapAlignUntilSec)) {
-				_hasSnapAlign = false;
+				m_hasSnapAlign = true;
+				m_snapAlignUntilSec = in.nowSec + snapAlignSec;
+			} else if (nextActive || (m_hasSnapAlign && in.nowSec >= m_snapAlignUntilSec)) {
+				m_hasSnapAlign = false;
 			}
 
-			_active = nextActive;
+			m_active = nextActive;
 			return {
-				.active = _active,
+				.active = m_active,
 				.justSnappedToCombat = justSnappedToCombat,
-				.combatSnapAlignActive = !_active && _hasSnapAlign,
+				.combatSnapAlignActive = !m_active && m_hasSnapAlign,
 				.combatRaiseHeld = combatRaiseHeld,
 			};
 		}
 
 	private:
-		bool   _active = false;
-		bool   _hasLoweredSince = false;
-		double _loweredSinceSec = 0.0;
-		bool   _hasRaiseHold = false;
-		double _raiseHoldUntilSec = 0.0;
-		bool   _hasSnapAlign = false;
-		double _snapAlignUntilSec = 0.0;
-		bool   _hasLastNow = false;
-		double _lastNowSec = 0.0;
+		bool   m_active = false;
+		bool   m_hasLoweredSince = false;
+		double m_loweredSinceSec = 0.0;
+		bool   m_hasRaiseHold = false;
+		double m_raiseHoldUntilSec = 0.0;
+		bool   m_hasSnapAlign = false;
+		double m_snapAlignUntilSec = 0.0;
+		bool   m_hasLastNow = false;
+		double m_lastNowSec = 0.0;
 	};
 
 	// Release-hysteresis guard for transient Starfield graph interaction flags
@@ -757,51 +757,51 @@ namespace OSF::Locomotion::Movement
 
 		void Reset() noexcept
 		{
-			_animObjHoldUntil = -1.0;
-			_powerCastHoldUntil = -1.0;
-			_fullBodyHoldUntil = -1.0;
-			_lastNowSec = -1.0;
+			m_animObjHoldUntil = -1.0;
+			m_powerCastHoldUntil = -1.0;
+			m_fullBodyHoldUntil = -1.0;
+			m_lastNowSec = -1.0;
 		}
 
-		[[nodiscard]] Output Update(const Input& a_in) noexcept
+		[[nodiscard]] Output Update(const Input& in) noexcept
 		{
-			const double hold = std::clamp(a_in.holdSec, 0.0, 1.0);
-			const double castHold = std::clamp(a_in.powerCastHoldSec, 0.0, 1.0);
-			if (_lastNowSec >= 0.0 && (a_in.nowSec < _lastNowSec - 0.05 || a_in.nowSec - _lastNowSec > 10.0)) {
+			const double hold = std::clamp(in.holdSec, 0.0, 1.0);
+			const double castHold = std::clamp(in.powerCastHoldSec, 0.0, 1.0);
+			if (m_lastNowSec >= 0.0 && (in.nowSec < m_lastNowSec - 0.05 || in.nowSec - m_lastNowSec > 10.0)) {
 				Reset();
 			}
-			_lastNowSec = a_in.nowSec;
+			m_lastNowSec = in.nowSec;
 
-			if (a_in.animObjActive) {
-				_animObjHoldUntil = a_in.nowSec + hold;
+			if (in.animObjActive) {
+				m_animObjHoldUntil = in.nowSec + hold;
 			}
-			if (a_in.powerCastActive) {
-				_powerCastHoldUntil = a_in.nowSec + castHold;
+			if (in.powerCastActive) {
+				m_powerCastHoldUntil = in.nowSec + castHold;
 			}
-			const bool fullBodyNow = a_in.furnitureExit || a_in.pairedAnim || a_in.staggered || a_in.bleedingOut;
+			const bool fullBodyNow = in.furnitureExit || in.pairedAnim || in.staggered || in.bleedingOut;
 			if (fullBodyNow) {
-				_fullBodyHoldUntil = a_in.nowSec + hold;
+				m_fullBodyHoldUntil = in.nowSec + hold;
 			}
 			return {
-				.animObjHeld = a_in.animObjActive || (_animObjHoldUntil > 0.0 && a_in.nowSec < _animObjHoldUntil),
-				.powerCastHeld = a_in.powerCastActive || (_powerCastHoldUntil > 0.0 && a_in.nowSec < _powerCastHoldUntil),
-				.fullBodyActionHeld = fullBodyNow || (_fullBodyHoldUntil > 0.0 && a_in.nowSec < _fullBodyHoldUntil),
+				.animObjHeld = in.animObjActive || (m_animObjHoldUntil > 0.0 && in.nowSec < m_animObjHoldUntil),
+				.powerCastHeld = in.powerCastActive || (m_powerCastHoldUntil > 0.0 && in.nowSec < m_powerCastHoldUntil),
+				.fullBodyActionHeld = fullBodyNow || (m_fullBodyHoldUntil > 0.0 && in.nowSec < m_fullBodyHoldUntil),
 			};
 		}
 
 	private:
-		double _animObjHoldUntil = -1.0;
-		double _powerCastHoldUntil = -1.0;
-		double _fullBodyHoldUntil = -1.0;
-		double _lastNowSec = -1.0;
+		double m_animObjHoldUntil = -1.0;
+		double m_powerCastHoldUntil = -1.0;
+		double m_fullBodyHoldUntil = -1.0;
+		double m_lastNowSec = -1.0;
 	};
 
 	// Returns true when an active OSF scene has locked player movement input (so FilterMovementData /
 	// ArbiterSetDelta must emit zero angular velocity and never rewrite root displacement even if raw
 	// WASD keys are observed in UI::PerformInputProcessing before OSF InputService filters them).
-	[[nodiscard]] inline bool IsOsfSceneMovementLocked(bool a_osfScenePlaying, float a_vanillaOutSpeed) noexcept
+	[[nodiscard]] inline bool IsOsfSceneMovementLocked(bool osfScenePlaying, float vanillaOutSpeed) noexcept
 	{
-		return a_osfScenePlaying && (a_vanillaOutSpeed <= 1e-4f);
+		return osfScenePlaying && (vanillaOutSpeed <= 1e-4f);
 	}
 
 	// Mirrors OSF::API::ActorPlaybackFlags (OSF_GetActorPlaybackFlagsV1) without any link/header dependency.
@@ -830,16 +830,16 @@ namespace OSF::Locomotion::Movement
 	//   - Older OSF Animation builds without OSF_GetActorPlaybackFlagsV1 fall back conservatively to
 	//     yielding whenever legacy IsPlaying() is true.
 	[[nodiscard]] inline OsfPlaybackDecision EvaluateOsfPlayback(
-		std::uint32_t a_flags,
-		bool          a_hasDetailedFlags,
-		bool          a_legacyPlaying,
-		float         a_vanillaOutSpeed = 1.0f) noexcept
+		std::uint32_t flags,
+		bool          hasDetailedFlags,
+		bool          legacyPlaying,
+		float         vanillaOutSpeed = 1.0f) noexcept
 	{
-		if (a_hasDetailedFlags) {
-			const bool playing = (a_flags & OsfPlaybackFlags::kPlaying) != 0u;
-			const bool anchored = (a_flags & OsfPlaybackFlags::kAnchored) != 0u;
-			const bool drivesLowerBody = (a_flags & OsfPlaybackFlags::kDrivesLowerBody) != 0u;
-			const bool locksInput = (a_flags & OsfPlaybackFlags::kLocksPlayerInput) != 0u;
+		if (hasDetailedFlags) {
+			const bool playing = (flags & OsfPlaybackFlags::kPlaying) != 0u;
+			const bool anchored = (flags & OsfPlaybackFlags::kAnchored) != 0u;
+			const bool drivesLowerBody = (flags & OsfPlaybackFlags::kDrivesLowerBody) != 0u;
+			const bool locksInput = (flags & OsfPlaybackFlags::kLocksPlayerInput) != 0u;
 			return {
 				.playing = playing,
 				.blocksLocomotion = anchored || drivesLowerBody || locksInput,
@@ -847,27 +847,27 @@ namespace OSF::Locomotion::Movement
 			};
 		}
 		return {
-			.playing = a_legacyPlaying,
-			.blocksLocomotion = a_legacyPlaying,
-			.locksMovement = IsOsfSceneMovementLocked(a_legacyPlaying, a_vanillaOutSpeed),
+			.playing = legacyPlaying,
+			.blocksLocomotion = legacyPlaying,
+			.locksMovement = IsOsfSceneMovementLocked(legacyPlaying, vanillaOutSpeed),
 		};
 	}
 
-	// Rotates camera-space input (a_rawX, a_rawY) into actor-local space given the difference
+	// Rotates camera-space input (rawX, rawY) into actor-local space given the difference
 	// between actor heading and camera world yaw (Starfield clockwise heading convention).
 	inline void RemapCameraInputToActorLocal(
-		float  a_rawMoveX,
-		float  a_rawMoveY,
-		float  a_actorHeadingRad,
-		float  a_camWorldYawRad,
-		float& a_outLocalX,
-		float& a_outLocalY) noexcept
+		float  rawMoveX,
+		float  rawMoveY,
+		float  actorHeadingRad,
+		float  camWorldYawRad,
+		float& outLocalX,
+		float& outLocalY) noexcept
 	{
-		const float alpha = WrapPi(a_actorHeadingRad - a_camWorldYawRad);
+		const float alpha = WrapPi(actorHeadingRad - camWorldYawRad);
 		const float c = std::cos(alpha);
 		const float s = std::sin(alpha);
-		a_outLocalX = a_rawMoveX * c - a_rawMoveY * s;
-		a_outLocalY = a_rawMoveX * s + a_rawMoveY * c;
+		outLocalX = rawMoveX * c - rawMoveY * s;
+		outLocalY = rawMoveX * s + rawMoveY * c;
 	}
 
 	class DirectionalMath
@@ -875,88 +875,88 @@ namespace OSF::Locomotion::Movement
 	public:
 		void Reset() noexcept
 		{
-			_brakeTimerSec = 0.0f;
-			_brakeScale = 1.0f;
-			_lastTurnSign = 1.0f;
+			m_brakeTimerSec = 0.0f;
+			m_brakeScale = 1.0f;
+			m_lastTurnSign = 1.0f;
 		}
 
 		// Advances character heading smoothly toward camera-relative movement intent,
 		// detects sharp momentum reversals to engage a brief braking plant window,
 		// and outputs both the updated heading and actor-local remapped movement input.
 		[[nodiscard]] DirectionalOutput Step(
-			float                    a_rawMoveX,
-			float                    a_rawMoveY,
-			bool                     a_sprintHeld,
-			float                    a_camWorldYawRad,
-			float                    a_actorHeadingRad,
-			float                    a_velX,
-			float                    a_velY,
-			float                    a_dt,
-			const DirectionalConfig& a_cfg = {}) noexcept
+			float                    rawMoveX,
+			float                    rawMoveY,
+			bool                     sprintHeld,
+			float                    camWorldYawRad,
+			float                    actorHeadingRad,
+			float                    velX,
+			float                    velY,
+			float                    deltaTime,
+			const DirectionalConfig& cfg = {}) noexcept
 		{
 			DirectionalOutput out{};
-			out.newHeadingRad = Wrap2Pi(a_actorHeadingRad);
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float mag = std::min(1.0f, FastHypot2D(a_rawMoveX, a_rawMoveY));
-			const float speed = FastHypot2D(a_velX, a_velY);
+			out.newHeadingRad = Wrap2Pi(actorHeadingRad);
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			const float mag = std::min(1.0f, FastHypot2D(rawMoveX, rawMoveY));
+			const float speed = FastHypot2D(velX, velY);
 
-			if (mag <= a_cfg.inputDeadzone) {
+			if (mag <= cfg.inputDeadzone) {
 				// Standing still / coasting: keep current character facing so player can freely orbit camera.
-				_brakeTimerSec = std::max(0.0f, _brakeTimerSec - dt);
-				_brakeScale += (1.0f - _brakeScale) * std::min(1.0f, dt * 18.0f);
-				out.brakeScale = _brakeScale;
-				out.inReversalBrake = _brakeTimerSec > 0.0f;
+				m_brakeTimerSec = std::max(0.0f, m_brakeTimerSec - dt);
+				m_brakeScale += (1.0f - m_brakeScale) * std::min(1.0f, dt * 18.0f);
+				out.brakeScale = m_brakeScale;
+				out.inReversalBrake = m_brakeTimerSec > 0.0f;
 				return out;
 			}
 
 			// Desired travel yaw in Starfield's clockwise heading convention:
 			// W (0,+1) -> camYaw, D (+1,0) -> camYaw + pi/2, S (0,-1) -> camYaw + pi, A (-1,0) -> camYaw - pi/2.
-			const float inputAngle = std::atan2(a_rawMoveX, a_rawMoveY);
-			const float desiredWorldYaw = Wrap2Pi(a_camWorldYawRad + inputAngle);
-			float headingErr = WrapPi(desiredWorldYaw - a_actorHeadingRad);
+			const float inputAngle = std::atan2(rawMoveX, rawMoveY);
+			const float desiredWorldYaw = Wrap2Pi(camWorldYawRad + inputAngle);
+			float headingErr = WrapPi(desiredWorldYaw - actorHeadingRad);
 			// Deterministic tie-breaker near exact +-180 deg so reversals commit cleanly to one side.
 			if (std::abs(headingErr) > kPi - 0.06f) {
-				headingErr = std::copysign(std::abs(headingErr), _lastTurnSign);
+				headingErr = std::copysign(std::abs(headingErr), m_lastTurnSign);
 			} else if (std::abs(headingErr) > 0.15f) {
-				_lastTurnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
+				m_lastTurnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
 			}
 
 			// Check momentum reversal against actual travel velocity vector.
 			bool sharpReversal = false;
-			if (speed >= a_cfg.reversalMinSpeedMps) {
+			if (speed >= cfg.reversalMinSpeedMps) {
 				const float desDirX = std::sin(desiredWorldYaw);
 				const float desDirY = std::cos(desiredWorldYaw);
-				const float velDot = (a_velX * desDirX + a_velY * desDirY) / speed;
+				const float velDot = (velX * desDirX + velY * desDirY) / speed;
 				// cos(110 deg) = -0.342
-				const float cosThresh = std::cos(a_cfg.reversalAngleThresholdRad);
-				if (velDot < cosThresh && std::abs(headingErr) >= a_cfg.reversalAngleThresholdRad * 0.75f) {
+				const float cosThresh = std::cos(cfg.reversalAngleThresholdRad);
+				if (velDot < cosThresh && std::abs(headingErr) >= cfg.reversalAngleThresholdRad * 0.75f) {
 					sharpReversal = true;
 				}
 			}
 
-			if (sharpReversal && _brakeTimerSec <= 0.0f) {
-				_brakeTimerSec = a_cfg.reversalBrakeDurationSec;
+			if (sharpReversal && m_brakeTimerSec <= 0.0f) {
+				m_brakeTimerSec = cfg.reversalBrakeDurationSec;
 			}
-			if (_brakeTimerSec > 0.0f) {
-				_brakeTimerSec = std::max(0.0f, _brakeTimerSec - dt);
+			if (m_brakeTimerSec > 0.0f) {
+				m_brakeTimerSec = std::max(0.0f, m_brakeTimerSec - dt);
 				// End braking early once character has already pivoted within 65 deg of new travel direction.
 				if (std::abs(headingErr) < 1.13f && speed < 1.8f) {
-					_brakeTimerSec = 0.0f;
+					m_brakeTimerSec = 0.0f;
 				}
 			}
 
-			const float targetBrake = (_brakeTimerSec > 0.0f) ? a_cfg.reversalBrakeInputScale : 1.0f;
-			const float brakeSmoothRate = (_brakeTimerSec > 0.0f) ? 35.0f : 18.0f;
-			_brakeScale += (targetBrake - _brakeScale) * std::min(1.0f, dt * brakeSmoothRate);
+			const float targetBrake = (m_brakeTimerSec > 0.0f) ? cfg.reversalBrakeInputScale : 1.0f;
+			const float brakeSmoothRate = (m_brakeTimerSec > 0.0f) ? 35.0f : 18.0f;
+			m_brakeScale += (targetBrake - m_brakeScale) * std::min(1.0f, dt * brakeSmoothRate);
 
 			// Select turn rate: smooth GASP-matched pivot speed on 180-deg reversal, snappy starts from rest.
-			float turnRate = a_cfg.jogTurnRateRadPerSec;
-			if (_brakeTimerSec > 0.0f || std::abs(headingErr) > a_cfg.reversalAngleThresholdRad) {
-				turnRate = a_cfg.reversalTurnRateRadPerSec;
+			float turnRate = cfg.jogTurnRateRadPerSec;
+			if (m_brakeTimerSec > 0.0f || std::abs(headingErr) > cfg.reversalAngleThresholdRad) {
+				turnRate = cfg.reversalTurnRateRadPerSec;
 			} else if (speed < 0.8f) {
-				turnRate = a_cfg.standTurnRateRadPerSec;
-			} else if (a_sprintHeld || speed > 5.8f) {
-				turnRate = a_cfg.sprintTurnRateRadPerSec;
+				turnRate = cfg.standTurnRateRadPerSec;
+			} else if (sprintHeld || speed > 5.8f) {
+				turnRate = cfg.sprintTurnRateRadPerSec;
 			}
 
 			// Exponential-clamped step: smooth easing into small angles, constant max angular rate on big turns.
@@ -970,24 +970,24 @@ namespace OSF::Locomotion::Movement
 			}
 
 			out.deltaHeadingRad = step;
-			out.newHeadingRad = Wrap2Pi(a_actorHeadingRad + step);
-			out.brakeScale = _brakeScale;
-			out.inReversalBrake = _brakeTimerSec > 0.0f;
+			out.newHeadingRad = Wrap2Pi(actorHeadingRad + step);
+			out.brakeScale = m_brakeScale;
+			out.inReversalBrake = m_brakeTimerSec > 0.0f;
 
 			// Remap camera-relative input into the new actor-local frame & apply reversal braking scale.
 			float locX = 0.0f, locY = 0.0f;
-			RemapCameraInputToActorLocal(a_rawMoveX, a_rawMoveY, out.newHeadingRad, a_camWorldYawRad, locX, locY);
-			out.remappedMoveX = locX * _brakeScale;
-			out.remappedMoveY = locY * _brakeScale;
+			RemapCameraInputToActorLocal(rawMoveX, rawMoveY, out.newHeadingRad, camWorldYawRad, locX, locY);
+			out.remappedMoveX = locX * m_brakeScale;
+			out.remappedMoveY = locY * m_brakeScale;
 			return out;
 		}
 
-		[[nodiscard]] bool  InReversalBrake() const noexcept { return _brakeTimerSec > 0.0f; }
-		[[nodiscard]] float CurrentBrakeScale() const noexcept { return _brakeScale; }
+		[[nodiscard]] bool  InReversalBrake() const noexcept { return m_brakeTimerSec > 0.0f; }
+		[[nodiscard]] float CurrentBrakeScale() const noexcept { return m_brakeScale; }
 
 	private:
-		float _brakeTimerSec = 0.0f;
-		float _brakeScale = 1.0f;
-		float _lastTurnSign = 1.0f;
+		float m_brakeTimerSec = 0.0f;
+		float m_brakeScale = 1.0f;
+		float m_lastTurnSign = 1.0f;
 	};
 }

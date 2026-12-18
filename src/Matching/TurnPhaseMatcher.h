@@ -34,10 +34,10 @@ namespace OSF::Locomotion::Matching
 		using Math::kTwoPi;
 		using Math::WrapPi;
 
-		[[nodiscard]] inline float FrameSpeed(const MotionDatabase& a_db, const ClipEntry& a_clip, std::uint32_t a_f) noexcept
+		[[nodiscard]] inline float FrameSpeed(const MotionDatabase& db, const ClipEntry& clip, std::uint32_t frame) noexcept
 		{
-			const std::uint32_t f = std::min(a_f, a_clip.frameCount - 1u);
-			return a_db.frames[a_clip.startFrameIndex + f].rootSpeedXY;
+			const std::uint32_t f = std::min(frame, clip.frameCount - 1u);
+			return db.frames[clip.startFrameIndex + f].rootSpeedXY;
 		}
 	}
 
@@ -61,25 +61,25 @@ namespace OSF::Locomotion::Matching
 
 		void Reset() noexcept
 		{
-			_clip = -1;
-			_postApex = false;
-			_yawScale = 1.0f;
-			_yawGain = 1.0f;
+			m_clip = -1;
+			m_postApex = false;
+			m_yawScale = 1.0f;
+			m_yawGain = 1.0f;
 		}
 
 		// Frame index of the clip's braking apex (minimum root speed in its central plant window).
-		[[nodiscard]] static std::uint32_t ApexFrame(const MotionDatabase& a_db, const ClipEntry& a_clip) noexcept
+		[[nodiscard]] static std::uint32_t ApexFrame(const MotionDatabase& db, const ClipEntry& clip) noexcept
 		{
-			if (a_clip.frameCount < 4u) return 0u;
-			if (a_db.hasPrecomputedMeta) {
-				return a_clip.apexFrame;
+			if (clip.frameCount < 4u) return 0u;
+			if (db.hasPrecomputedMeta) {
+				return clip.apexFrame;
 			}
-			const std::uint32_t lo = std::min<std::uint32_t>(10u, a_clip.frameCount - 1u);
-			const std::uint32_t hi = (a_clip.frameCount > 20u) ? a_clip.frameCount - 10u : a_clip.frameCount;
+			const std::uint32_t lo = std::min<std::uint32_t>(10u, clip.frameCount - 1u);
+			const std::uint32_t hi = (clip.frameCount > 20u) ? clip.frameCount - 10u : clip.frameCount;
 			std::uint32_t best = lo;
 			float bestSpd = 1e9f;
 			for (std::uint32_t f = lo; f < hi; ++f) {
-				const float s = turn_detail::FrameSpeed(a_db, a_clip, f);
+				const float s = turn_detail::FrameSpeed(db, clip, f);
 				if (s < bestSpd) {
 					bestSpd = s;
 					best = f;
@@ -88,25 +88,25 @@ namespace OSF::Locomotion::Matching
 			return best;
 		}
 
-		// Remaining authored CCW yaw (rad) from a_timeSec to the end of the clip (O(1) when precomputed).
-		[[nodiscard]] static float RemainingYawCcw(const MotionDatabase& a_db, const ClipEntry& a_clip, float a_timeSec) noexcept
+		// Remaining authored CCW yaw (rad) from timeSec to the end of the clip (O(1) when precomputed).
+		[[nodiscard]] static float RemainingYawCcw(const MotionDatabase& db, const ClipEntry& clip, float timeSec) noexcept
 		{
-			if (a_clip.frameCount == 0u || a_clip.fps <= 0.0f) return 0.0f;
-			const float ef = std::clamp(a_timeSec * a_clip.fps, 0.0f, static_cast<float>(a_clip.frameCount - 1u));
+			if (clip.frameCount == 0u || clip.fps <= 0.0f) return 0.0f;
+			const float ef = std::clamp(timeSec * clip.fps, 0.0f, static_cast<float>(clip.frameCount - 1u));
 			const auto f0 = static_cast<std::uint32_t>(std::floor(ef));
-			if (f0 + 1u >= a_clip.frameCount) {
+			if (f0 + 1u >= clip.frameCount) {
 				return 0.0f;
 			}
 			const float frac = ef - static_cast<float>(f0);
-			if (a_db.hasPrecomputedMeta && a_db.frameRemainingYawCcw.size() == a_db.frames.size()) {
-				const float s0 = a_db.frameRemainingYawCcw[a_clip.startFrameIndex + f0];
-				const float s1 = a_db.frameRemainingYawCcw[a_clip.startFrameIndex + f0 + 1u];
+			if (db.hasPrecomputedMeta && db.frameRemainingYawCcw.size() == db.frames.size()) {
+				const float s0 = db.frameRemainingYawCcw[clip.startFrameIndex + f0];
+				const float s1 = db.frameRemainingYawCcw[clip.startFrameIndex + f0 + 1u];
 				return s1 + (s0 - s1) * (1.0f - frac);
 			}
-			const float invFps = 1.0f / a_clip.fps;
+			const float invFps = 1.0f / clip.fps;
 			float sum = 0.0f;
-			for (std::uint32_t f = f0; f + 1u < a_clip.frameCount; ++f) {
-				const float r = a_db.frames[a_clip.startFrameIndex + f].rootYawRate * invFps;
+			for (std::uint32_t f = f0; f + 1u < clip.frameCount; ++f) {
+				const float r = db.frames[clip.startFrameIndex + f].rootYawRate * invFps;
 				sum += (f == f0) ? r * (1.0f - frac) : r;
 			}
 			return sum;
@@ -115,21 +115,21 @@ namespace OSF::Locomotion::Matching
 		// Clip time (sec) whose authored root speed matches the capsule's mocap-space speed on the
 		// requested monotonic segment (pre-apex braking or post-apex push-off).
 		[[nodiscard]] static float MatchedTimeSec(
-			const MotionDatabase& a_db,
-			const ClipEntry&      a_clip,
-			std::uint32_t         a_apexFrame,
-			std::uint32_t         a_exitFrame,
-			float                 a_capMocapSpeed,
-			bool                  a_postApex) noexcept
+			const MotionDatabase& db,
+			const ClipEntry&      clip,
+			std::uint32_t         apexFrame,
+			std::uint32_t         exitFrame,
+			float                 capMocapSpeed,
+			bool                  postApex) noexcept
 		{
-			const float invFps = 1.0f / std::max(a_clip.fps, 1.0f);
-			const std::uint32_t apex = std::min(a_apexFrame, a_clip.frameCount - 1u);
-			if (!a_postApex) {
+			const float invFps = 1.0f / std::max(clip.fps, 1.0f);
+			const std::uint32_t apex = std::min(apexFrame, clip.frameCount - 1u);
+			if (!postApex) {
 				// Braking segment: find the LAST frame in [apex-30, apex] whose speed >= capsule speed.
 				const std::uint32_t lo = (apex > 30u) ? apex - 30u : 0u;
 				std::int32_t last = -1;
 				for (std::uint32_t f = lo; f <= apex; ++f) {
-					if (turn_detail::FrameSpeed(a_db, a_clip, f) >= a_capMocapSpeed) {
+					if (turn_detail::FrameSpeed(db, clip, f) >= capMocapSpeed) {
 						last = static_cast<std::int32_t>(f);
 					}
 				}
@@ -140,24 +140,24 @@ namespace OSF::Locomotion::Matching
 				if (f >= apex) {
 					return static_cast<float>(apex) * invFps;
 				}
-				const float s0 = turn_detail::FrameSpeed(a_db, a_clip, f);
-				const float s1 = turn_detail::FrameSpeed(a_db, a_clip, f + 1u);
+				const float s0 = turn_detail::FrameSpeed(db, clip, f);
+				const float s1 = turn_detail::FrameSpeed(db, clip, f + 1u);
 				const float denom = s0 - s1;
-				const float t = (denom > 1e-4f) ? std::clamp((s0 - a_capMocapSpeed) / denom, 0.0f, 1.0f) : 0.0f;
+				const float t = (denom > 1e-4f) ? std::clamp((s0 - capMocapSpeed) / denom, 0.0f, 1.0f) : 0.0f;
 				return (static_cast<float>(f) + t) * invFps;
 			}
 
 			// Push-off segment: find the FIRST frame in [apex, exit] whose speed >= capsule speed.
-			const std::uint32_t exitF = std::clamp(a_exitFrame, apex, a_clip.frameCount - 1u);
+			const std::uint32_t exitF = std::clamp(exitFrame, apex, clip.frameCount - 1u);
 			for (std::uint32_t f = apex; f <= exitF; ++f) {
-				const float s1 = turn_detail::FrameSpeed(a_db, a_clip, f);
-				if (s1 >= a_capMocapSpeed) {
+				const float s1 = turn_detail::FrameSpeed(db, clip, f);
+				if (s1 >= capMocapSpeed) {
 					if (f == apex) {
 						return static_cast<float>(apex) * invFps;
 					}
-					const float s0 = turn_detail::FrameSpeed(a_db, a_clip, f - 1u);
+					const float s0 = turn_detail::FrameSpeed(db, clip, f - 1u);
 					const float denom = s1 - s0;
-					const float t = (denom > 1e-4f) ? std::clamp((a_capMocapSpeed - s0) / denom, 0.0f, 1.0f) : 1.0f;
+					const float t = (denom > 1e-4f) ? std::clamp((capMocapSpeed - s0) / denom, 0.0f, 1.0f) : 1.0f;
 					return (static_cast<float>(f - 1u) + t) * invFps;
 				}
 			}
@@ -174,100 +174,100 @@ namespace OSF::Locomotion::Matching
 		};
 
 		// Per-frame update while a moving Turn clip is the primary clip.
-		//   a_clipIndex / a_clip     : active primary Turn clip
-		//   a_timeSec                : primary slot local time
-		//   a_exitFrame              : turn commit/exit frame (beyond this, normal playback resumes)
-		//   a_capMocapSpeed          : capsule speed scaled into mocap space (QueryFeatures::smoothedSpeedXY)
-		//   a_velDotDesired          : normalized dot(capsule velocity, desired direction) in [-1, 1]
-		//   a_remDesiredTurnCw       : WrapPi(desiredWorldYaw - visualHeading) (CW rad)
+		//   clipIndex / clip     : active primary Turn clip
+		//   timeSec                : primary slot local time
+		//   exitFrame              : turn commit/exit frame (beyond this, normal playback resumes)
+		//   capMocapSpeed          : capsule speed scaled into mocap space (QueryFeatures::smoothedSpeedXY)
+		//   velDotDesired          : normalized dot(capsule velocity, desired direction) in [-1, 1]
+		//   remDesiredTurnCw       : WrapPi(desiredWorldYaw - visualHeading) (CW rad)
 		Output Update(
-			const MotionDatabase& a_db,
-			std::int32_t          a_clipIndex,
-			const ClipEntry&      a_clip,
-			float                 a_timeSec,
-			std::uint32_t         a_exitFrame,
-			float                 a_capMocapSpeed,
-			float                 a_velDotDesired,
-			float                 a_remDesiredTurnCw,
-			float                 a_dt,
-			const Config&         a_cfg = {}) noexcept
+			const MotionDatabase& db,
+			std::int32_t          clipIndex,
+			const ClipEntry&      clip,
+			float                 timeSec,
+			std::uint32_t         exitFrame,
+			float                 capMocapSpeed,
+			float                 velDotDesired,
+			float                 remDesiredTurnCw,
+			float                 deltaTime,
+			const Config&         cfg = {}) noexcept
 		{
 			Output out{};
-			if (!a_clip.isTurn || a_clip.frameCount < 4u) {
+			if (!clip.isTurn || clip.frameCount < 4u) {
 				Reset();
 				return out;
 			}
-			if (a_clipIndex != _clip) {
-				_clip = a_clipIndex;
-				_postApex = false;
-				_yawScale = 1.0f;
-				_apexFrame = ApexFrame(a_db, a_clip);
-				_yawGain = 1.0f;
-				if (a_cfg.matchPushOffYaw && a_clip.isTurn180 && a_clip.fps > 0.0f) {
+			if (clipIndex != m_clip) {
+				m_clip = clipIndex;
+				m_postApex = false;
+				m_yawScale = 1.0f;
+				m_apexFrame = ApexFrame(db, clip);
+				m_yawGain = 1.0f;
+				if (cfg.matchPushOffYaw && clip.isTurn180 && clip.fps > 0.0f) {
 					// Some leads have up to 128 degrees left at push-off. Keep
 					// their step timing and steer toward half the turn by then.
 					// Proportional yaw matching raises the remaining clip fraction
 					// to the gain, so solve fraction^gain = 0.5 with gain in [1, 2].
-					const float pushOff = _apexFrame / a_clip.fps + 0.10f;
-					const float left = std::abs(RemainingYawCcw(a_db, a_clip, pushOff));
+					const float pushOff = m_apexFrame / clip.fps + 0.10f;
+					const float left = std::abs(RemainingYawCcw(db, clip, pushOff));
 					const float fraction = std::clamp(left / Math::kPi, 0.5f, std::sqrt(0.5f));
-					_yawGain = std::log(0.5f) / std::log(fraction);
+					m_yawGain = std::log(0.5f) / std::log(fraction);
 				}
 			}
 
-			const float curFrame = a_timeSec * a_clip.fps;
-			out.active = curFrame < static_cast<float>(a_exitFrame);
+			const float curFrame = timeSec * clip.fps;
+			out.active = curFrame < static_cast<float>(exitFrame);
 
 			// 1. Yaw scaling toward the live remaining desired turn (applies through the whole clip).
-			const float remClipCw = -RemainingYawCcw(a_db, a_clip, a_timeSec);
+			const float remClipCw = -RemainingYawCcw(db, clip, timeSec);
 			out.remainingClipYawRad = std::abs(remClipCw);
 			float targetScale = 1.0f;
-			if (std::abs(remClipCw) >= a_cfg.minRemainingClipYawRad) {
-				float remDes = a_remDesiredTurnCw;
+			if (std::abs(remClipCw) >= cfg.minRemainingClipYawRad) {
+				float remDes = remDesiredTurnCw;
 				if (remDes * remClipCw < 0.0f && std::abs(remDes) > 1.35f) {
 					remDes += (remClipCw > 0.0f ? 1.0f : -1.0f) * turn_detail::kTwoPi;  // +-180 mouse-sweep wrap (matches SmoothMover)
 				}
-				targetScale = std::clamp(_yawGain * remDes / remClipCw, a_cfg.minYawScale, a_cfg.maxYawScale);
+				targetScale = std::clamp(m_yawGain * remDes / remClipCw, cfg.minYawScale, cfg.maxYawScale);
 			}
-			const float dt = std::clamp(a_dt, 0.0f, 0.1f);
-			const float yawAlpha = Math::ExpAlpha(dt, a_cfg.yawScaleHalfLifeSec);
-			_yawScale += (targetScale - _yawScale) * yawAlpha;
-			out.yawScale = _yawScale;
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			const float yawAlpha = Math::ExpAlpha(dt, cfg.yawScaleHalfLifeSec);
+			m_yawScale += (targetScale - m_yawScale) * yawAlpha;
+			out.yawScale = m_yawScale;
 
 			// 2. Speed-phase matching (Turn_180 only: 90-deg cuts never decelerate to a 0 m/s plant).
-			if (!out.active || !a_clip.isTurn180) {
-				out.postApex = _postApex;
+			if (!out.active || !clip.isTurn180) {
+				out.postApex = m_postApex;
 				return out;
 			}
-			if (!_postApex &&
-			    (curFrame >= static_cast<float>(_apexFrame) ||
-			     a_velDotDesired > a_cfg.postApexVelDot ||
-			     a_capMocapSpeed < a_cfg.postApexMinSpeed)) {
-				_postApex = true;
+			if (!m_postApex &&
+			    (curFrame >= static_cast<float>(m_apexFrame) ||
+			     velDotDesired > cfg.postApexVelDot ||
+			     capMocapSpeed < cfg.postApexMinSpeed)) {
+				m_postApex = true;
 			}
-			const float baseRate = std::isfinite(a_cfg.baseRate) ? std::clamp(a_cfg.baseRate, 0.50f, 2.00f) : 1.0f;
-			const float matched = MatchedTimeSec(a_db, a_clip, _apexFrame, a_exitFrame, a_capMocapSpeed / baseRate, _postApex);
-			const float err = matched - a_timeSec;
+			const float baseRate = std::isfinite(cfg.baseRate) ? std::clamp(cfg.baseRate, 0.50f, 2.00f) : 1.0f;
+			const float matched = MatchedTimeSec(db, clip, m_apexFrame, exitFrame, capMocapSpeed / baseRate, m_postApex);
+			const float err = matched - timeSec;
 			// If post-apex push-off is wall-blocked (clip well past apex trying to accelerate out, yet
 			// capsule stays pinned < 0.45 m/s against a cliff/wall), relax minRate smoothly down to 0.35x
 			// so Turn_180 never churns full-speed strides in place at 0.90x against solid geometry.
-			float effMinRate = a_cfg.minRate;
-			if (_postApex && curFrame >= static_cast<float>(_apexFrame) + 5.0f && a_capMocapSpeed < 0.45f) {
-				const float blockT = 1.0f - Math::Smoothstep(0.10f, 0.45f, a_capMocapSpeed);
-				effMinRate = std::min(effMinRate, a_cfg.minRate + (0.35f - a_cfg.minRate) * blockT);
+			float effMinRate = cfg.minRate;
+			if (m_postApex && curFrame >= static_cast<float>(m_apexFrame) + 5.0f && capMocapSpeed < 0.45f) {
+				const float blockT = 1.0f - Math::Smoothstep(0.10f, 0.45f, capMocapSpeed);
+				effMinRate = std::min(effMinRate, cfg.minRate + (0.35f - cfg.minRate) * blockT);
 			}
-			out.playRate = std::clamp(baseRate + err / std::max(0.02f, a_cfg.catchUpTauSec), effMinRate, a_cfg.maxRate);
-			out.postApex = _postApex;
+			out.playRate = std::clamp(baseRate + err / std::max(0.02f, cfg.catchUpTauSec), effMinRate, cfg.maxRate);
+			out.postApex = m_postApex;
 			return out;
 		}
 
-		[[nodiscard]] std::uint32_t CachedApexFrame() const noexcept { return _apexFrame; }
+		[[nodiscard]] std::uint32_t CachedApexFrame() const noexcept { return m_apexFrame; }
 
 	private:
-		std::int32_t  _clip = -1;
-		bool          _postApex = false;
-		float         _yawScale = 1.0f;
-		float         _yawGain = 1.0f;
-		std::uint32_t _apexFrame = 0u;
+		std::int32_t  m_clip = -1;
+		bool          m_postApex = false;
+		float         m_yawScale = 1.0f;
+		float         m_yawGain = 1.0f;
+		std::uint32_t m_apexFrame = 0u;
 	};
 }

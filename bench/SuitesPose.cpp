@@ -33,14 +33,14 @@ namespace OSF::Locomotion::Bench
 	// =========================================================================
 	// Suite 5: Clip Sampling, BlendStack, Inertializer & Lower-Body Mask
 	// =========================================================================
-	void RunSuiteSamplingAndBlend(BenchRunner& a_runner, const BenchFixture& a_fx)
+	void RunSuiteSamplingAndBlend(BenchRunner& runner, const BenchFixture& fx)
 	{
-		if (!a_runner.ShouldRunSuite("sampling_blend")) return;
-		a_runner.BeginSuite("sampling_blend", "ozz SamplingJob/BlendingJob, SoA/AoS Unpack, BlendStack, Inertializer & WaistBridge");
+		if (!runner.ShouldRunSuite("sampling_blend")) return;
+		runner.BeginSuite("sampling_blend", "ozz SamplingJob/BlendingJob, SoA/AoS Unpack, BlendStack, Inertializer & WaistBridge");
 
-		const auto& lib = a_fx.holsteredClips;
-		const int numJoints = a_fx.numJoints;
-		const std::size_t numSoa = a_fx.numSoaJoints;
+		const auto& lib = fx.holsteredClips;
+		const int numJoints = fx.numJoints;
+		const std::size_t numSoa = fx.numSoaJoints;
 		const float dt = 1.0f / 60.0f;
 
 		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> ctxs;
@@ -55,12 +55,12 @@ namespace OSF::Locomotion::Bench
 		std::vector<InertialPoseJoint> outPose(static_cast<std::size_t>(numJoints));
 
 		const std::int32_t sampleClips[BlendStack::kMaxSlots]{
-			a_fx.idxRunLoop, a_fx.idxWalkLoop, a_fx.idxSprintLoop, a_fx.idxRunStart, a_fx.idxRunStop
+			fx.idxRunLoop, fx.idxWalkLoop, fx.idxSprintLoop, fx.idxRunStart, fx.idxRunStop
 		};
 
 		// 1. ozz::SamplingJob sequential (hot keyframe cache) vs random seek
 		float ratio = 0.0f;
-		a_runner.Measure("sampling_blend", "ozz::SamplingJob(1_slot_sequential)", [&]() {
+		runner.Measure("sampling_blend", "ozz::SamplingJob(1_slot_sequential)", [&]() {
 			ratio += 0.015f;
 			if (ratio >= 1.0f) ratio -= 1.0f;
 			ozz::animation::SamplingJob job;
@@ -74,7 +74,7 @@ namespace OSF::Locomotion::Bench
 		}, static_cast<double>(numJoints), "joint", "hot keyframe cursor");
 
 		std::uint32_t rng = 0x12345678u;
-		a_runner.Measure("sampling_blend", "ozz::SamplingJob(1_slot_random_seek)", [&]() {
+		runner.Measure("sampling_blend", "ozz::SamplingJob(1_slot_random_seek)", [&]() {
 			rng = rng * 1664525u + 1013904223u;
 			const float r = static_cast<float>(rng & 0xFFFFu) / 65536.0f;
 			ozz::animation::SamplingJob job;
@@ -86,12 +86,12 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(ok);
 		}, static_cast<double>(numJoints), "joint", "cold seek / clip switch");
 
-		auto benchMultiSample = [&](const char* a_name, std::size_t a_slotCount) {
+		auto benchMultiSample = [&](const char* name, std::size_t slotCount) {
 			float t = 0.0f;
-			a_runner.Measure("sampling_blend", a_name, [&]() {
+			runner.Measure("sampling_blend", name, [&]() {
 				t += 0.015f;
 				if (t >= 1.0f) t -= 1.0f;
-				for (std::size_t s = 0; s < a_slotCount; ++s) {
+				for (std::size_t s = 0; s < slotCount; ++s) {
 					ozz::animation::SamplingJob job;
 					job.animation = lib.animations[static_cast<std::size_t>(sampleClips[s])].get();
 					job.context = &ctxs[s];
@@ -99,8 +99,8 @@ namespace OSF::Locomotion::Bench
 					job.output = ozz::make_span(slotSoa[s]);
 					(void)job.Run();
 				}
-				DoNotOptimize(slotSoa[a_slotCount - 1][0].rotation.w);
-			}, static_cast<double>(a_slotCount), "slot", "concurrent BlendStack sample");
+				DoNotOptimize(slotSoa[slotCount - 1][0].rotation.w);
+			}, static_cast<double>(slotCount), "slot", "concurrent BlendStack sample");
 		};
 		benchMultiSample("ozz::SamplingJob(2_slots)", 2);
 		benchMultiSample("ozz::SamplingJob(4_slots)", 4);
@@ -118,31 +118,31 @@ namespace OSF::Locomotion::Bench
 
 		// 2. ApplyOrientationWarpToSoa (1 slot vs 4 slots)
 		auto soaWork = slotSoa;
-		a_runner.Measure("sampling_blend", "ApplyOrientationWarpToSoa(1_slot)", [&]() {
+		runner.Measure("sampling_blend", "ApplyOrientationWarpToSoa(1_slot)", [&]() {
 			soaWork[0] = slotSoa[0];
-			ApplyOrientationWarpToSoa(soaWork[0], numJoints, a_fx.spineChain, 0.35f);
+			ApplyOrientationWarpToSoa(soaWork[0], numJoints, fx.spineChain, 0.35f);
 			DoNotOptimize(soaWork[0][0].rotation.w);
 		}, 1.0, "slot", "COM + 4 spine joints in SoA");
 
-		a_runner.Measure("sampling_blend", "ApplyOrientationWarpToSoa(4_slots)", [&]() {
+		runner.Measure("sampling_blend", "ApplyOrientationWarpToSoa(4_slots)", [&]() {
 			for (std::size_t s = 0; s < 4; ++s) {
 				soaWork[s] = slotSoa[s];
-				ApplyOrientationWarpToSoa(soaWork[s], numJoints, a_fx.spineChain, 0.35f);
+				ApplyOrientationWarpToSoa(soaWork[s], numJoints, fx.spineChain, 0.35f);
 			}
 			DoNotOptimize(soaWork[3][0].rotation.w);
 		}, 4.0, "slot", "4 active slots warped");
 
 		// 3. ozz::BlendingJob uniform weights (2, 4, 5 slots) + split upper/lower joint_weights!
-		auto benchBlend = [&](const char* a_name, std::size_t a_slots, bool a_splitWeights) {
+		auto benchBlend = [&](const char* name, std::size_t slots, bool splitWeights) {
 			ozz::animation::BlendingJob::Layer layers[BlendStack::kMaxSlots]{};
-			const float wLow = 1.0f / static_cast<float>(a_slots);
+			const float wLow = 1.0f / static_cast<float>(slots);
 			const float wUp = wLow * 0.85f;
-			a_runner.Measure("sampling_blend", a_name, [&]() {
-				for (std::size_t s = 0; s < a_slots; ++s) {
+			runner.Measure("sampling_blend", name, [&]() {
+				for (std::size_t s = 0; s < slots; ++s) {
 					layers[s].transform = ozz::make_span(slotSoa[s]);
-					if (a_splitWeights) {
+					if (splitWeights) {
 						auto& jw = slotJw[s];
-						FillSplitJointWeights(a_fx.ozzBlendTierFactor, wLow, wUp, jw);
+						FillSplitJointWeights(fx.ozzBlendTierFactor, wLow, wUp, jw);
 						layers[s].weight = 1.0f;
 						layers[s].joint_weights = ozz::make_span(jw);
 					} else {
@@ -152,13 +152,13 @@ namespace OSF::Locomotion::Bench
 				}
 				ozz::animation::BlendingJob job;
 				job.threshold = 0.01f;
-				job.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(layers, a_slots);
+				job.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(layers, slots);
 				job.rest_pose = lib.skeleton->joint_rest_poses();
 				job.output = ozz::make_span(blendedSoa);
 				const bool ok = job.Run();
 				DoNotOptimize(ok);
 				DoNotOptimize(blendedSoa[0].rotation.w);
-			}, static_cast<double>(a_slots), "slot", a_splitWeights ? "includes per-bone weight pack" : "uniform SIMD SoA blend");
+			}, static_cast<double>(slots), "slot", splitWeights ? "includes per-bone weight pack" : "uniform SIMD SoA blend");
 		};
 		benchBlend("ozz::BlendingJob(2_slots_uniform)", 2, false);
 		benchBlend("ozz::BlendingJob(4_slots_uniform)", 4, false);
@@ -166,29 +166,29 @@ namespace OSF::Locomotion::Bench
 		benchBlend("ozz::BlendingJob(4_slots_split_profile)", 4, true);
 
 		// 4. SoA <-> AoS unpacking
-		a_runner.Measure("sampling_blend", "UnpackSoaToAoS(full_skeleton)", [&]() {
+		runner.Measure("sampling_blend", "UnpackSoaToAoS(full_skeleton)", [&]() {
 			UnpackSoaToAoS(blendedSoa, numJoints, outPose);
 			DoNotOptimize(outPose[0].rot[3]);
 		}, static_cast<double>(numJoints), "joint", "all " + std::to_string(numJoints) + " ozz joints");
 
 		// 5. BlendStack book-keeping & legacy AoS BlendPoses
 		BlendStack bs;
-		bs.PushClip(a_fx.idxRunLoop, 0.0f, true, 0.8f, 1.0f, 0.25f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
-		bs.PushClip(a_fx.idxWalkLoop, 0.1f, true, 1.0f, 1.0f, 0.25f, 0.1f, BlendCurve::kQuintic, 0.016f, 1.38f);
-		bs.PushClip(a_fx.idxSprintLoop, 0.2f, true, 0.6f, 1.0f, 0.25f, -0.1f, BlendCurve::kQuintic, 0.016f, 1.38f);
+		bs.PushClip(fx.idxRunLoop, 0.0f, true, 0.8f, 1.0f, 0.25f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
+		bs.PushClip(fx.idxWalkLoop, 0.1f, true, 1.0f, 1.0f, 0.25f, 0.1f, BlendCurve::kQuintic, 0.016f, 1.38f);
+		bs.PushClip(fx.idxSprintLoop, 0.2f, true, 0.6f, 1.0f, 0.25f, -0.1f, BlendCurve::kQuintic, 0.016f, 1.38f);
 
-		a_runner.Measure("sampling_blend", "BlendStack::AdvanceSlots(3_active)", [&]() {
+		runner.Measure("sampling_blend", "BlendStack::AdvanceSlots(3_active)", [&]() {
 			bs.AdvanceSlots(dt);
 			if (bs.ActiveCount() < 3u) {
-				bs.PushClip(a_fx.idxWalkLoop, 0.0f, true, 1.0f, 1.0f, 0.25f, 0.0f, BlendCurve::kQuintic, 0.016f, 1.38f);
-				bs.PushClip(a_fx.idxSprintLoop, 0.0f, true, 0.6f, 1.0f, 0.25f, 0.0f, BlendCurve::kQuintic, 0.016f, 1.38f);
+				bs.PushClip(fx.idxWalkLoop, 0.0f, true, 1.0f, 1.0f, 0.25f, 0.0f, BlendCurve::kQuintic, 0.016f, 1.38f);
+				bs.PushClip(fx.idxSprintLoop, 0.0f, true, 0.6f, 1.0f, 0.25f, 0.0f, BlendCurve::kQuintic, 0.016f, 1.38f);
 			}
 			DoNotOptimize(bs.ActiveCount());
 		}, 3.0, "slot");
 
-		const std::vector<InertialPoseJoint>* aosPtrs[2]{ &a_fx.poseRunA, &a_fx.poseRunB };
+		const std::vector<InertialPoseJoint>* aosPtrs[2]{ &fx.poseRunA, &fx.poseRunB };
 		const float aosW[2]{ 0.6f, 0.4f };
-		a_runner.Measure("sampling_blend", "BlendStack::BlendPoses_AoS(2_poses)", [&]() {
+		runner.Measure("sampling_blend", "BlendStack::BlendPoses_AoS(2_poses)", [&]() {
 			BlendStack::BlendPoses(aosPtrs, aosW, 2, outPose);
 			DoNotOptimize(outPose[0].rot[3]);
 		}, static_cast<double>(numJoints), "joint", "AoS SLERP reference");
@@ -196,74 +196,74 @@ namespace OSF::Locomotion::Bench
 		// 6. Inertializer (Dead Blending)
 		Inertializer iner;
 		iner.Resize(static_cast<std::size_t>(numJoints));
-		iner.SeedDisplayed(a_fx.poseRunA);
-		iner.RecordFinalDisplayedPose(a_fx.poseRunB, dt);
+		iner.SeedDisplayed(fx.poseRunA);
+		iner.RecordFinalDisplayedPose(fx.poseRunB, dt);
 
-		a_runner.Measure("sampling_blend", "Inertializer::TriggerTransition", [&]() {
-			iner.TriggerTransition(a_fx.poseRunA, 0.18f);
+		runner.Measure("sampling_blend", "Inertializer::TriggerTransition", [&]() {
+			iner.TriggerTransition(fx.poseRunA, 0.18f);
 			DoNotOptimize(iner.IsActive());
 		}, static_cast<double>(numJoints), "joint");
 
-		a_runner.Measure("sampling_blend", "Inertializer::Update(active_blending)", [&]() {
-			iner.TriggerTransition(a_fx.poseRunA, 0.20f);
-			iner.Update(a_fx.poseRunB, dt, outPose, /*a_recordHistory=*/false);
+		runner.Measure("sampling_blend", "Inertializer::Update(active_blending)", [&]() {
+			iner.TriggerTransition(fx.poseRunA, 0.20f);
+			iner.Update(fx.poseRunB, dt, outPose, /*recordHistory=*/false);
 			DoNotOptimize(outPose[0].rot[3]);
 		}, static_cast<double>(numJoints), "joint", "extrapolate + SLERP all joints");
 
 		Inertializer inerIdle;
 		inerIdle.Resize(static_cast<std::size_t>(numJoints));
-		a_runner.Measure("sampling_blend", "Inertializer::Update(inactive_passthrough)", [&]() {
-			inerIdle.Update(a_fx.poseRunB, dt, outPose, /*a_recordHistory=*/false);
+		runner.Measure("sampling_blend", "Inertializer::Update(inactive_passthrough)", [&]() {
+			inerIdle.Update(fx.poseRunB, dt, outPose, /*recordHistory=*/false);
 			DoNotOptimize(outPose[0].rot[3]);
 		}, static_cast<double>(numJoints), "joint");
 
-		a_runner.Measure("sampling_blend", "Inertializer::RecordHistory(all_joints)", [&]() {
-			iner.RecordFinalDisplayedPose(a_fx.poseRunA, dt);
+		runner.Measure("sampling_blend", "Inertializer::RecordHistory(all_joints)", [&]() {
+			iner.RecordFinalDisplayedPose(fx.poseRunA, dt);
 			DoNotOptimize(iner.IsActive());
 		}, static_cast<double>(numJoints), "joint", "full skeleton log-map");
 
-		a_runner.Measure("sampling_blend", "Inertializer::RecordHistory(driven_66)", [&]() {
+		runner.Measure("sampling_blend", "Inertializer::RecordHistory(driven_66)", [&]() {
 			iner.RecordFinalDisplayedPose(
-				a_fx.poseRunA, dt,
-				a_fx.drivenOzzIndices.data(), a_fx.drivenOzzIndices.size());
+				fx.poseRunA, dt,
+				fx.drivenOzzIndices.data(), fx.drivenOzzIndices.size());
 			DoNotOptimize(iner.IsActive());
-		}, static_cast<double>(a_fx.drivenOzzIndices.size()), "bone", "holstered every-frame cost");
+		}, static_cast<double>(fx.drivenOzzIndices.size()), "bone", "holstered every-frame cost");
 
-		a_runner.Measure("sampling_blend", "Inertializer::RecordHistory(lower_waist)", [&]() {
+		runner.Measure("sampling_blend", "Inertializer::RecordHistory(lower_waist)", [&]() {
 			iner.RecordFinalDisplayedPose(
-				a_fx.poseRunA, dt,
-				a_fx.lowerAndWaistOzzIndices.data(), a_fx.lowerAndWaistOzzIndices.size());
+				fx.poseRunA, dt,
+				fx.lowerAndWaistOzzIndices.data(), fx.lowerAndWaistOzzIndices.size());
 			DoNotOptimize(iner.IsActive());
-		}, static_cast<double>(a_fx.lowerAndWaistOzzIndices.size()), "bone", "combat lower-body cost");
+		}, static_cast<double>(fx.lowerAndWaistOzzIndices.size()), "bone", "combat lower-body cost");
 
 		// 7. LowerBodyMask waist bridge + UpperBodyReleaseBlender
-		auto wbPose = a_fx.poseRunA;
-		a_runner.Measure("sampling_blend", "LowerBodyMask::ApplyUpperBodyPreservation", [&]() {
-			wbPose = a_fx.poseRunA;
-			ApplyUpperBodyPreservation(wbPose, a_fx.poseVanillaLive, a_fx.waistBridge, 0.30f);
-			DoNotOptimize(wbPose[static_cast<std::size_t>(a_fx.waistBridge.chest)].rot[3]);
+		auto wbPose = fx.poseRunA;
+		runner.Measure("sampling_blend", "LowerBodyMask::ApplyUpperBodyPreservation", [&]() {
+			wbPose = fx.poseRunA;
+			ApplyUpperBodyPreservation(wbPose, fx.poseVanillaLive, fx.waistBridge, 0.30f);
+			DoNotOptimize(wbPose[static_cast<std::size_t>(fx.waistBridge.chest)].rot[3]);
 		}, 4.0, "spine", "4-bone aim preservation");
 
 		UpperBodyReleaseBlender ubRel;
-		a_runner.Measure("sampling_blend", "UpperBodyReleaseBlender::UpdateAndBlend", [&]() {
-			ubRel.Start(a_fx.poseRunA, 0.12f);
-			wbPose = a_fx.poseRunB;
+		runner.Measure("sampling_blend", "UpperBodyReleaseBlender::UpdateAndBlend", [&]() {
+			ubRel.Start(fx.poseRunA, 0.12f);
+			wbPose = fx.poseRunB;
 			const bool active = ubRel.UpdateAndBlend(
-				a_fx.poseVanillaLive, a_fx.upperOnlyOzzIndices, a_fx.waistBridge, dt, wbPose);
+				fx.poseVanillaLive, fx.upperOnlyOzzIndices, fx.waistBridge, dt, wbPose);
 			DoNotOptimize(active);
-		}, static_cast<double>(a_fx.upperOnlyOzzIndices.size()), "bone", "weapon draw fade-out");
+		}, static_cast<double>(fx.upperOnlyOzzIndices.size()), "bone", "weapon draw fade-out");
 	}
 
 	// =========================================================================
 	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance)
 	// =========================================================================
-	void RunSuitePoseWarping(BenchRunner& a_runner, const BenchFixture& a_fx)
+	void RunSuitePoseWarping(BenchRunner& runner, const BenchFixture& fx)
 	{
-		if (!a_runner.ShouldRunSuite("pose_warping")) return;
-		a_runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao) & ArmClearance");
+		if (!runner.ShouldRunSuite("pose_warping")) return;
+		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao) & ArmClearance");
 
 		const float dt = 1.0f / 60.0f;
-		auto pose = a_fx.poseRunA;
+		auto pose = fx.poseRunA;
 
 		// 1. OffsetRootBoneController
 		OffsetRootBoneController orb;
@@ -271,20 +271,20 @@ namespace OSF::Locomotion::Bench
 		orb.SyncCapsulePosition(0.0f, 0.0f);
 		float capYaw = 0.0f;
 		float capY = 0.0f;
-		a_runner.Measure("pose_warping", "OffsetRootBone::Update+Trans+Apply", [&]() {
+		runner.Measure("pose_warping", "OffsetRootBone::Update+Trans+Apply", [&]() {
 			capYaw = Math::Wrap2Pi(capYaw + 1.4f * dt);
 			capY += 4.2f * dt;
-			const float yawCw = orb.Update(capYaw, -1.1f, 1.0f, OffsetRootMode::kAccumulate, true, dt, a_fx.feelProfile.offsetRoot, false, 0.25f);
-			const float posM = orb.UpdateTranslation(0.0f, capY, 3.8f, 1.0f, OffsetRootMode::kAccumulate, true, dt, a_fx.feelProfile.offsetRoot, false);
-			pose[a_fx.comOzzIndex] = a_fx.poseRunA[a_fx.comOzzIndex];
-			orb.ApplyToPose(pose, static_cast<int>(a_fx.comOzzIndex));
-			orb.ApplyTranslationToPose(pose, static_cast<int>(a_fx.comOzzIndex), capYaw);
-			DoNotOptimize(yawCw + posM + pose[a_fx.comOzzIndex].pos[1]);
+			const float yawCw = orb.Update(capYaw, -1.1f, 1.0f, OffsetRootMode::kAccumulate, true, dt, fx.feelProfile.offsetRoot, false, 0.25f);
+			const float posM = orb.UpdateTranslation(0.0f, capY, 3.8f, 1.0f, OffsetRootMode::kAccumulate, true, dt, fx.feelProfile.offsetRoot, false);
+			pose[fx.comOzzIndex] = fx.poseRunA[fx.comOzzIndex];
+			orb.ApplyToPose(pose, static_cast<int>(fx.comOzzIndex));
+			orb.ApplyTranslationToPose(pose, static_cast<int>(fx.comOzzIndex), capYaw);
+			DoNotOptimize(yawCw + posM + pose[fx.comOzzIndex].pos[1]);
 		}, 1.0, "frame", "holstered rot+XY decouple");
 
 		OffsetRootBoneController orbCombat;
 		orbCombat.SyncCapsuleHeading(0.0f);
-		a_runner.Measure("pose_warping", "OffsetRootBone::UpdateCombatStationary", [&]() {
+		runner.Measure("pose_warping", "OffsetRootBone::UpdateCombatStationary", [&]() {
 			const float yawCw = orbCombat.UpdateCombatStationary(0.0f, 1.1f, -1.8f, true, 2.0f, dt, 1.31f, false, false);
 			const float clamped = orbCombat.ClampCombatPelvisTwist(0.0f, 1.1f, 0.25f, 0.84f);
 			DoNotOptimize(yawCw + clamped);
@@ -292,87 +292,87 @@ namespace OSF::Locomotion::Bench
 
 		// 2. OrientationWarper
 		float warpAng = 0.2f;
-		a_runner.Measure("pose_warping", "OrientationWarper::Step+ApplyToPose", [&]() {
+		runner.Measure("pose_warping", "OrientationWarper::Step+ApplyToPose", [&]() {
 			warpAng = OrientationWarper::StepWarpAngle(warpAng, 1.4f, 3.9f, 0.0f, 0.0f, 0.75f, 1.0f, dt);
-			pose = a_fx.poseRunA;
-			OrientationWarper::ApplyWarpAngleToPose(pose, a_fx.spineChain, warpAng);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.spineChain.spine[3])].rot[3]);
+			pose = fx.poseRunA;
+			OrientationWarper::ApplyWarpAngleToPose(pose, fx.spineChain, warpAng);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.spineChain.spine[3])].rot[3]);
 		}, 5.0, "joint", "COM + 4 spine counter-rot");
 
 		// 3. AdditiveLeanLibrary (.mmlp)
-		if (a_fx.leanLib.IsReady()) {
-			a_runner.Measure("pose_warping", "AdditiveLeanLibrary::ApplyToPose(.mmlp)", [&]() {
-				pose = a_fx.poseRunA;
-				a_fx.leanLib.ApplyToPose(pose, static_cast<int>(a_fx.comOzzIndex), 0.65f, 0.40f, 0.85f, 0.60f);
-				DoNotOptimize(pose[static_cast<std::size_t>(a_fx.upperBodyChain.head[2])].rot[3]);
-			}, static_cast<double>(a_fx.leanLib.BoundBoneCount()), "bone", "2D diamond mocap lean");
+		if (fx.leanLib.IsReady()) {
+			runner.Measure("pose_warping", "AdditiveLeanLibrary::ApplyToPose(.mmlp)", [&]() {
+				pose = fx.poseRunA;
+				fx.leanLib.ApplyToPose(pose, static_cast<int>(fx.comOzzIndex), 0.65f, 0.40f, 0.85f, 0.60f);
+				DoNotOptimize(pose[static_cast<std::size_t>(fx.upperBodyChain.head[2])].rot[3]);
+			}, static_cast<double>(fx.leanLib.BoundBoneCount()), "bone", "2D diamond mocap lean");
 		}
 
 		// 4. AdditiveAimOffsetLibrary (.mmao)
-		if (a_fx.aimOffsetLib.IsReady()) {
-			a_runner.Measure("pose_warping", "AdditiveAimOffset::ApplyCascaded(.mmao)", [&]() {
-				pose = a_fx.poseRunA;
-				a_fx.aimOffsetLib.ApplyToPoseCascaded(
-					pose, static_cast<int>(a_fx.comOzzIndex),
+		if (fx.aimOffsetLib.IsReady()) {
+			runner.Measure("pose_warping", "AdditiveAimOffset::ApplyCascaded(.mmao)", [&]() {
+				pose = fx.poseRunA;
+				fx.aimOffsetLib.ApplyToPoseCascaded(
+					pose, static_cast<int>(fx.comOzzIndex),
 					32.0f, 12.0f, 48.0f, 16.0f, 0.0f, 1.0f, 1.0f);
-				DoNotOptimize(pose[static_cast<std::size_t>(a_fx.upperBodyChain.head[2])].rot[3]);
-			}, static_cast<double>(a_fx.aimOffsetLib.BoundBoneCount()), "bone", "bilinear 2D AimOffset");
+				DoNotOptimize(pose[static_cast<std::size_t>(fx.upperBodyChain.head[2])].rot[3]);
+			}, static_cast<double>(fx.aimOffsetLib.BoundBoneCount()), "bone", "bilinear 2D AimOffset");
 
-			a_runner.Measure("pose_warping", "AdditiveAimOffset::ApplyCascaded(crouch_blend)", [&]() {
-				pose = a_fx.poseCrouch;
-				a_fx.aimOffsetLib.ApplyToPoseCascaded(
-					pose, static_cast<int>(a_fx.comOzzIndex),
+			runner.Measure("pose_warping", "AdditiveAimOffset::ApplyCascaded(crouch_blend)", [&]() {
+				pose = fx.poseCrouch;
+				fx.aimOffsetLib.ApplyToPoseCascaded(
+					pose, static_cast<int>(fx.comOzzIndex),
 					-42.0f, -18.0f, -55.0f, -22.0f, 0.5f, 1.0f, 1.0f);
-				DoNotOptimize(pose[static_cast<std::size_t>(a_fx.upperBodyChain.head[2])].rot[3]);
-			}, static_cast<double>(a_fx.aimOffsetLib.BoundBoneCount()), "bone", "stand+crouch dual bilinear");
+				DoNotOptimize(pose[static_cast<std::size_t>(fx.upperBodyChain.head[2])].rot[3]);
+			}, static_cast<double>(fx.aimOffsetLib.BoundBoneCount()), "bone", "stand+crouch dual bilinear");
 		}
 
 		// 5. Full AdditiveLeanAndLookController (mocap tables vs procedural fallback)
 		AdditiveLeanAndLookController leanCtrl;
 		float camYaw = 0.6f;
-		a_runner.Measure("pose_warping", "AdditiveLeanAndLook::UpdateAndApply(Full_Mocap)", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("pose_warping", "AdditiveLeanAndLook::UpdateAndApply(Full_Mocap)", [&]() {
+			pose = fx.poseRunA;
 			camYaw = Math::Wrap2Pi(camYaw + 0.02f);
 			leanCtrl.UpdateAndApply(
-				pose, a_fx.upperBodyChain, 0.0f, 1.2f, 4.0f,
-				camYaw, 0.18f, 0.2f, true, dt, a_fx.feelProfile.leanAndLook,
-				a_fx.leanLib.IsReady() ? &a_fx.leanLib : nullptr, 1.0f,
-				a_fx.aimOffsetLib.IsReady() ? &a_fx.aimOffsetLib : nullptr, false, 1.0f,
+				pose, fx.upperBodyChain, 0.0f, 1.2f, 4.0f,
+				camYaw, 0.18f, 0.2f, true, dt, fx.feelProfile.leanAndLook,
+				fx.leanLib.IsReady() ? &fx.leanLib : nullptr, 1.0f,
+				fx.aimOffsetLib.IsReady() ? &fx.aimOffsetLib : nullptr, false, 1.0f,
 				true, 28.0f, 8.0f, 0.75f);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.upperBodyChain.head[2])].rot[3]);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.upperBodyChain.head[2])].rot[3]);
 		}, 1.0, "frame", "12 springs + mmlp + mmao + lookTarget");
 
 		AdditiveLeanAndLookController leanProc;
-		a_runner.Measure("pose_warping", "AdditiveLeanAndLook::UpdateAndApply(Procedural)", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("pose_warping", "AdditiveLeanAndLook::UpdateAndApply(Procedural)", [&]() {
+			pose = fx.poseRunA;
 			leanProc.UpdateAndApply(
-				pose, a_fx.upperBodyChain, 0.0f, 1.2f, 4.0f,
-				0.6f, 0.18f, 0.2f, true, dt, a_fx.feelProfile.leanAndLook,
+				pose, fx.upperBodyChain, 0.0f, 1.2f, 4.0f,
+				0.6f, 0.18f, 0.2f, true, dt, fx.feelProfile.leanAndLook,
 				nullptr, 1.0f, nullptr, false, 1.0f);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.upperBodyChain.head[2])].rot[3]);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.upperBodyChain.head[2])].rot[3]);
 		}, 1.0, "frame", "no .mmlp/.mmao fallback");
 
 		// 6. ArmClearanceController
 		ArmClearanceController armCtrl;
 		ArmClearanceController::Config armCfg{};
 		armCfg.userAbductDeg = 2.5f;
-		a_runner.Measure("pose_warping", "ArmClearance::UpdateAndApply(Spacesuit)", [&]() {
-			pose = a_fx.poseRunA;
-			armCtrl.UpdateAndApply(pose, a_fx.armClearanceChain, /*a_wearingSpacesuit=*/true, dt, armCfg);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.armClearanceChain.lBiceps)].rot[3]);
+		runner.Measure("pose_warping", "ArmClearance::UpdateAndApply(Spacesuit)", [&]() {
+			pose = fx.poseRunA;
+			armCtrl.UpdateAndApply(pose, fx.armClearanceChain, /*wearingSpacesuit=*/true, dt, armCfg);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
 		}, 1.0, "frame", "chest FK + L/R clav+biceps");
 	}
 
 	// =========================================================================
 	// Suite 7: Secondary Motion (BodyDynamics, AerialDynamics)
 	// =========================================================================
-	void RunSuiteSecondaryMotion(BenchRunner& a_runner, const BenchFixture& a_fx)
+	void RunSuiteSecondaryMotion(BenchRunner& runner, const BenchFixture& fx)
 	{
-		if (!a_runner.ShouldRunSuite("secondary_motion")) return;
-		a_runner.BeginSuite("secondary_motion", "GroundedBodyDynamics & AerialBodyDynamics");
+		if (!runner.ShouldRunSuite("secondary_motion")) return;
+		runner.BeginSuite("secondary_motion", "GroundedBodyDynamics & AerialBodyDynamics");
 
 		const float dt = 1.0f / 60.0f;
-		auto pose = a_fx.poseRunA;
+		auto pose = fx.poseRunA;
 
 		// 1. GroundedBodyDynamicsController (slope posture)
 		GroundedBodyDynamicsController gbd;
@@ -390,19 +390,19 @@ namespace OSF::Locomotion::Bench
 		gbdIn.groundNormalWorld[2] = 0.972f;
 
 		// Warm up slope smoothing
-		for (int i = 0; i < 60; ++i) (void)gbd.Update(gbdIn, a_fx.feelProfile.bodyDynamics);
+		for (int i = 0; i < 60; ++i) (void)gbd.Update(gbdIn, fx.feelProfile.bodyDynamics);
 
-		a_runner.Measure("secondary_motion", "GroundedBodyDynamics::Update", [&]() {
-			const auto out = gbd.Update(gbdIn, a_fx.feelProfile.bodyDynamics);
+		runner.Measure("secondary_motion", "GroundedBodyDynamics::Update", [&]() {
+			const auto out = gbd.Update(gbdIn, fx.feelProfile.bodyDynamics);
 			DoNotOptimize(out.postureFwdPitchRad + out.crossSlopeRollRad);
 		}, 1.0, "frame", "sprint+slope+crossSlope");
 
-		const auto gbdOut = gbd.Update(gbdIn, a_fx.feelProfile.bodyDynamics);
-		a_runner.Measure("secondary_motion", "GroundedBodyDynamics::ApplyToPose", [&]() {
-			pose = a_fx.poseRunA;
+		const auto gbdOut = gbd.Update(gbdIn, fx.feelProfile.bodyDynamics);
+		runner.Measure("secondary_motion", "GroundedBodyDynamics::ApplyToPose", [&]() {
+			pose = fx.poseRunA;
 			GroundedBodyDynamicsController::ApplyToPose(
-				pose, a_fx.groundedBodyChain, gbdOut, false, a_fx.feelProfile.bodyDynamics);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.groundedBodyChain.spine[3])].rot[3]);
+				pose, fx.groundedBodyChain, gbdOut, false, fx.feelProfile.bodyDynamics);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.groundedBodyChain.spine[3])].rot[3]);
 		}, 1.0, "frame", "spine+head");
 
 		// 2. AerialBodyDynamicsController
@@ -421,90 +421,90 @@ namespace OSF::Locomotion::Bench
 
 		for (int i = 0; i < 20; ++i) (void)abd.Update(abdIn);
 
-		a_runner.Measure("secondary_motion", "AerialBodyDynamics::Update+Apply", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("secondary_motion", "AerialBodyDynamics::Update+Apply", [&]() {
+			pose = fx.poseRunA;
 			const auto out = abd.Update(abdIn);
 			if (out.IsNonZero()) {
-				AerialBodyDynamicsController::ApplyToPose(pose, a_fx.aerialChain, out, false, false, true, false);
+				AerialBodyDynamicsController::ApplyToPose(pose, fx.aerialChain, out, false, false, true, false);
 			}
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.aerialChain.lThigh)].rot[3]);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.aerialChain.lThigh)].rot[3]);
 		}, 1.0, "frame", "freefall bank + leg trail");
 	}
 
 	// =========================================================================
 	// Suite 8: Foot-Lock IK, Stride Warping, Leg FK & Pelvis/Toe Dynamics
 	// =========================================================================
-	void RunSuiteFootIK(BenchRunner& a_runner, const BenchFixture& a_fx)
+	void RunSuiteFootIK(BenchRunner& runner, const BenchFixture& fx)
 	{
-		if (!a_runner.ShouldRunSuite("foot_ik")) return;
-		a_runner.BeginSuite("foot_ik", "ComputeLegFk, SolveTwoBoneLeg, CrouchLift & FootLockController (Flat/Slope/Landing/Air)");
+		if (!runner.ShouldRunSuite("foot_ik")) return;
+		runner.BeginSuite("foot_ik", "ComputeLegFk, SolveTwoBoneLeg, CrouchLift & FootLockController (Flat/Slope/Landing/Air)");
 
 		const float dt = 1.0f / 60.0f;
-		auto pose = a_fx.poseRunA;
+		auto pose = fx.poseRunA;
 
-		a_runner.Measure("foot_ik", "FootLockIK::ComputeLegFk(L+R_pair)", [&]() {
-			const auto fl = ComputeLegFk(a_fx.poseRunA, a_fx.leftLegChain);
-			const auto fr = ComputeLegFk(a_fx.poseRunA, a_fx.rightLegChain);
+		runner.Measure("foot_ik", "FootLockIK::ComputeLegFk(L+R_pair)", [&]() {
+			const auto fl = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
+			const auto fr = ComputeLegFk(fx.poseRunA, fx.rightLegChain);
 			DoNotOptimize(fl.footPos.z + fr.footPos.z);
 		}, 2.0, "leg", "5-bone FK per leg");
 
-		const LegFkSnapshot baseFkL = ComputeLegFk(a_fx.poseRunA, a_fx.leftLegChain);
+		const LegFkSnapshot baseFkL = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
 		const Vec3 targetL{ baseFkL.footPos.x, baseFkL.footPos.y - 0.08f, baseFkL.footPos.z + 0.04f };
 		float tiltQ[4]{ 0.08f, 0.05f, 0.0f, 0.9955f };
 		Math::QuatNormalize(tiltQ);
 
-		a_runner.Measure("foot_ik", "FootLockIK::SolveTwoBoneLeg(Flat)", [&]() {
-			pose = a_fx.poseRunA;
-			const bool ok = SolveTwoBoneLeg(pose, a_fx.leftLegChain, targetL, nullptr, &baseFkL);
+		runner.Measure("foot_ik", "FootLockIK::SolveTwoBoneLeg(Flat)", [&]() {
+			pose = fx.poseRunA;
+			const bool ok = SolveTwoBoneLeg(pose, fx.leftLegChain, targetL, nullptr, &baseFkL);
 			DoNotOptimize(ok);
-			DoNotOptimize(pose[static_cast<std::size_t>(a_fx.leftLegChain.calf)].rot[3]);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.leftLegChain.calf)].rot[3]);
 		}, 1.0, "leg", "analytical 2-bone solver");
 
-		a_runner.Measure("foot_ik", "FootLockIK::SolveTwoBoneLeg(TiltedAnkle)", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("foot_ik", "FootLockIK::SolveTwoBoneLeg(TiltedAnkle)", [&]() {
+			pose = fx.poseRunA;
 			float finalFoot[4]{};
-			const bool ok = SolveTwoBoneLeg(pose, a_fx.leftLegChain, targetL, tiltQ, &baseFkL, nullptr, finalFoot);
+			const bool ok = SolveTwoBoneLeg(pose, fx.leftLegChain, targetL, tiltQ, &baseFkL, nullptr, finalFoot);
 			DoNotOptimize(ok);
 			DoNotOptimize(finalFoot[3]);
 		}, 1.0, "leg", "2-bone + slope ankle align");
 
-		a_runner.Measure("foot_ik", "FootLockIK::ApplyToeBendActorSpace", [&]() {
-			pose = a_fx.poseRunA;
-			const bool ok = ApplyToeBendActorSpace(pose, a_fx.leftLegChain, baseFkL.footRot, { 0.0f, -0.25f, 0.968f }, 0.22f);
+		runner.Measure("foot_ik", "FootLockIK::ApplyToeBendActorSpace", [&]() {
+			pose = fx.poseRunA;
+			const bool ok = ApplyToeBendActorSpace(pose, fx.leftLegChain, baseFkL.footRot, { 0.0f, -0.25f, 0.968f }, 0.22f);
 			DoNotOptimize(ok);
 		}, 1.0, "toe");
 
-		a_runner.Measure("foot_ik", "FootLockIK::ApplyCombatCrouchComHeightLift", [&]() {
-			pose = a_fx.poseCrouch;
-			const float lift = ApplyCombatCrouchComHeightLift(pose, a_fx.leftLegChain, a_fx.rightLegChain, 0.80f, 1.0f);
+		runner.Measure("foot_ik", "FootLockIK::ApplyCombatCrouchComHeightLift", [&]() {
+			pose = fx.poseCrouch;
+			const float lift = ApplyCombatCrouchComHeightLift(pose, fx.leftLegChain, fx.rightLegChain, 0.80f, 1.0f);
 			DoNotOptimize(lift);
 		}, 1.0, "frame", "COM lift + dual leg re-solve");
 
 		// Full FootLockController::Apply regimes
 		const Transform actorWorld{};
-		const LegFkSnapshot preRunL = ComputeLegFk(a_fx.poseRunA, a_fx.leftLegChain);
-		const LegFkSnapshot preRunR = ComputeLegFk(a_fx.poseRunA, a_fx.rightLegChain);
-		const LegFkSnapshot preIdleL = ComputeLegFk(a_fx.poseIdle, a_fx.leftLegChain);
-		const LegFkSnapshot preIdleR = ComputeLegFk(a_fx.poseIdle, a_fx.rightLegChain);
+		const LegFkSnapshot preRunL = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
+		const LegFkSnapshot preRunR = ComputeLegFk(fx.poseRunA, fx.rightLegChain);
+		const LegFkSnapshot preIdleL = ComputeLegFk(fx.poseIdle, fx.leftLegChain);
+		const LegFkSnapshot preIdleR = ComputeLegFk(fx.poseIdle, fx.rightLegChain);
 
 		FootLockController flIdle;
 		FootLockController::Config cfgIdle{};
 		cfgIdle.lockStrength = 0.0f;
-		a_runner.Measure("foot_ik", "FootLockController::Apply(Idle_Unlocked)", [&]() {
-			pose = a_fx.poseIdle;
+		runner.Measure("foot_ik", "FootLockController::Apply(Idle_Unlocked)", [&]() {
+			pose = fx.poseIdle;
 			const auto dbg = flIdle.Apply(
-				pose, a_fx.leftLegChain, a_fx.rightLegChain, actorWorld,
+				pose, fx.leftLegChain, fx.rightLegChain, actorWorld,
 				1.0f, 1.0f, 0.0f, 0.0f, dt, cfgIdle, { 0.0f, 1.0f, 0.0f }, {}, &preIdleL, &preIdleR, {});
 			DoNotOptimize(dbg.strideScale);
 		}, 1.0, "frame", "fast path (no IK solves)");
 
 		FootLockController flRun;
 		Transform awRun{};
-		a_runner.Measure("foot_ik", "FootLockController::Apply(Run_SingleLock_Flat)", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("foot_ik", "FootLockController::Apply(Run_SingleLock_Flat)", [&]() {
+			pose = fx.poseRunA;
 			awRun.pos.y = std::fmod(awRun.pos.y + 0.03f, 0.15f);
 			const auto dbg = flRun.Apply(
-				pose, a_fx.leftLegChain, a_fx.rightLegChain, awRun,
+				pose, fx.leftLegChain, fx.rightLegChain, awRun,
 				1.0f, 0.0f, 4.25f, 3.75f, dt, {}, { 0.0f, 1.0f, 0.0f }, {}, &preRunL, &preRunR, {});
 			DoNotOptimize(dbg.lockWeightL + dbg.strideScale);
 		}, 1.0, "frame", "stride warp + 1 locked leg");
@@ -517,10 +517,10 @@ namespace OSF::Locomotion::Bench
 		dynRun.enabled = true;
 		dynRun.gravityScaleG = 1.0f;
 		dynRun.forwardDecelMps2 = 2.0f;
-		a_runner.Measure("foot_ik", "FootLockController::Apply(Slope_DualIK+Toes)", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("foot_ik", "FootLockController::Apply(Slope_DualIK+Toes)", [&]() {
+			pose = fx.poseRunA;
 			const auto dbg = flSlope.Apply(
-				pose, a_fx.leftLegChain, a_fx.rightLegChain, actorWorld,
+				pose, fx.leftLegChain, fx.rightLegChain, actorWorld,
 				1.0f, 0.85f, 3.6f, 3.75f, dt, {}, { 0.0f, 1.0f, 0.0f }, slopeTerrain, &preRunL, &preRunR, dynRun);
 			DoNotOptimize(dbg.pelvisDynZ + dbg.toeBendDegL);
 		}, 1.0, "frame", "terrain Z + pelvis drop + 2x IK + toes");
@@ -535,35 +535,35 @@ namespace OSF::Locomotion::Bench
 		dynLand.isHeavyLanding = true;
 		dynLand.impactSpeedMps = 7.8f;
 		dynLand.forwardDecelMps2 = 12.0f;
-		a_runner.Measure("foot_ik", "FootLockController::Apply(HeavyLand_PelvisDyn)", [&]() {
-			pose = a_fx.poseRunA;
+		runner.Measure("foot_ik", "FootLockController::Apply(HeavyLand_PelvisDyn)", [&]() {
+			pose = fx.poseRunA;
 			dynLand.justTouchedDown = !dynLand.justTouchedDown;
 			const auto dbg = flLand.Apply(
-				pose, a_fx.leftLegChain, a_fx.rightLegChain, actorWorld,
+				pose, fx.leftLegChain, fx.rightLegChain, actorWorld,
 				1.0f, 1.0f, 1.2f, 1.0f, dt, cfgLand, { 0.0f, 1.0f, 0.0f }, slopeTerrain, &preRunL, &preRunR, dynLand);
 			DoNotOptimize(dbg.pelvisDynZ);
 		}, 1.0, "frame", "impact spring + floor clamp + 2x IK");
 
 		FootLockController flAir;
-		a_runner.Measure("foot_ik", "FootLockController::ApplyAirborneRelease", [&]() {
-			pose = a_fx.poseRunA;
-			flAir.ApplyAirborneRelease(pose, a_fx.leftLegChain, a_fx.rightLegChain, actorWorld, dt);
-			DoNotOptimize(pose[a_fx.comOzzIndex].pos[2]);
+		runner.Measure("foot_ik", "FootLockController::ApplyAirborneRelease", [&]() {
+			pose = fx.poseRunA;
+			flAir.ApplyAirborneRelease(pose, fx.leftLegChain, fx.rightLegChain, actorWorld, dt);
+			DoNotOptimize(pose[fx.comOzzIndex].pos[2]);
 		}, 1.0, "frame", "airborne pin decay");
 	}
 
 	// =========================================================================
 	// Suite 9: AirborneController, FootstepController & CharacterBusCore
 	// =========================================================================
-	void RunSuiteAirborneAndBus(BenchRunner& a_runner, const BenchFixture& a_fx)
+	void RunSuiteAirborneAndBus(BenchRunner& runner, const BenchFixture& fx)
 	{
-		if (!a_runner.ShouldRunSuite("airborne_bus")) return;
-		a_runner.BeginSuite("airborne_bus", "AirborneController, FootstepController & CharacterBusCore");
+		if (!runner.ShouldRunSuite("airborne_bus")) return;
+		runner.BeginSuite("airborne_bus", "AirborneController, FootstepController & CharacterBusCore");
 
 		const float dt = 1.0f / 60.0f;
 
 		// 1. AirborneController
-		AirborneController airGrounded = a_fx.holsteredAirborne;
+		AirborneController airGrounded = fx.holsteredAirborne;
 		AirborneInput airIn{};
 		airIn.dt = dt;
 		airIn.actualSpeedXY = 4.25f;
@@ -577,14 +577,14 @@ namespace OSF::Locomotion::Bench
 		airIn.nativeGravityScale = 1.0f;
 		double airT = 0.0;
 
-		a_runner.Measure("airborne_bus", "AirborneController::Update(Grounded_FastPath)", [&]() {
+		runner.Measure("airborne_bus", "AirborneController::Update(Grounded_FastPath)", [&]() {
 			airT += dt;
 			airIn.nowSec = airT;
-			const auto res = airGrounded.Update(a_fx.holsteredDb, airIn, a_fx.idxRunLoop, 0.35f);
+			const auto res = airGrounded.Update(fx.holsteredDb, airIn, fx.idxRunLoop, 0.35f);
 			DoNotOptimize(res.ownsPose);
 		}, 1.0, "frame", "every-frame grounded check");
 
-		AirborneController airFall = a_fx.holsteredAirborne;
+		AirborneController airFall = fx.holsteredAirborne;
 		AirborneInput fallIn = airIn;
 		fallIn.inJumpState = true;
 		fallIn.isInAir = true;
@@ -599,23 +599,23 @@ namespace OSF::Locomotion::Bench
 			fallZ -= 0.08f;
 			fallIn.nowSec = fallT;
 			fallIn.capsuleZ = fallZ;
-			(void)airFall.Update(a_fx.holsteredDb, fallIn, a_fx.idxJumpFall, 0.2f);
+			(void)airFall.Update(fx.holsteredDb, fallIn, fx.idxJumpFall, 0.2f);
 		}
 
-		a_runner.Measure("airborne_bus", "AirborneController::Update(FallLoop_Active)", [&]() {
+		runner.Measure("airborne_bus", "AirborneController::Update(FallLoop_Active)", [&]() {
 			fallT += dt;
 			fallZ -= 0.05f;
 			if (fallZ < 1.0f) fallZ = 10.0f;
 			fallIn.nowSec = fallT;
 			fallIn.capsuleZ = fallZ;
-			const auto res = airFall.Update(a_fx.holsteredDb, fallIn, a_fx.idxJumpFall, 0.25f);
+			const auto res = airFall.Update(fx.holsteredDb, fallIn, fx.idxJumpFall, 0.25f);
 			DoNotOptimize(res.playRate);
 		}, 1.0, "frame", "mid-air state machine");
 
 		// 2. FootstepController
 		FootstepController fsc;
 		float phase = 0.0f;
-		a_runner.Measure("airborne_bus", "FootstepController::Update", [&]() {
+		runner.Measure("airborne_bus", "FootstepController::Update", [&]() {
 			phase += 0.2f;
 			const float cL = std::sin(phase) > 0.0f ? 1.0f : 0.0f;
 			const float cR = std::sin(phase) <= 0.0f ? 1.0f : 0.0f;
@@ -623,7 +623,7 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(static_cast<int>(k));
 		}, 1.0, "frame", "contact-edge detector");
 
-		a_runner.Measure("airborne_bus", "FootstepController::IsLocomotionFootstepTag", [&]() {
+		runner.Measure("airborne_bus", "FootstepController::IsLocomotionFootstepTag", [&]() {
 			const bool m1 = FootstepController::IsLocomotionFootstepTag("FootLeft");
 			const bool m2 = FootstepController::IsLocomotionFootstepTag("WeaponFire");
 			DoNotOptimize(m1 ^ m2);
@@ -636,7 +636,7 @@ namespace OSF::Locomotion::Bench
 		bb.horizontalSpeedMps = 4.25f;
 		bb.locomotionActive = 1u;
 
-		a_runner.Measure("airborne_bus", "CharacterBus::Publish+CopyBlackboard", [&]() {
+		runner.Measure("airborne_bus", "CharacterBus::Publish+CopyBlackboard", [&]() {
 			bus.PublishBlackboard(bb);
 			OSFLocomotionBlackboardV1 out{};
 			out.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
@@ -645,7 +645,7 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(out.horizontalSpeedMps);
 		}, 1.0, "frame", "lock-protected snapshot");
 
-		a_runner.Measure("airborne_bus", "CharacterBus::ActiveLeaseMask(0_leases_fast)", [&]() {
+		runner.Measure("airborne_bus", "CharacterBus::ActiveLeaseMask(0_leases_fast)", [&]() {
 			const auto m = bus.ActiveLeaseMask(1'000'000'000ull);
 			DoNotOptimize(m);
 		}, 1.0, "frame", "lock-free empty fast path");
@@ -659,12 +659,12 @@ namespace OSF::Locomotion::Bench
 		}
 		std::array<PoseLayerDispatchEntry, CharacterBusCore::kMaxPoseLayers> layerBuf{};
 
-		a_runner.Measure("airborne_bus", "CharacterBus::ActiveLeaseMask(4_leases)", [&]() {
+		runner.Measure("airborne_bus", "CharacterBus::ActiveLeaseMask(4_leases)", [&]() {
 			const auto m = bus.ActiveLeaseMask(nowNs + 5'000'000ull);
 			DoNotOptimize(m);
 		}, 4.0, "lease", "expiry scan + mask");
 
-		a_runner.Measure("airborne_bus", "CharacterBus::SnapshotStageLayers(4_layers)", [&]() {
+		runner.Measure("airborne_bus", "CharacterBus::SnapshotStageLayers(4_layers)", [&]() {
 			const auto cnt = bus.SnapshotStageLayers(kOSFPoseStage_PostLocomotion, layerBuf);
 			DoNotOptimize(cnt);
 		}, 4.0, "layer", "stack snapshot for dispatch");

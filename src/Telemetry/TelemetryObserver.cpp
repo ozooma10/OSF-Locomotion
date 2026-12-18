@@ -145,33 +145,33 @@ namespace OSF::Locomotion::Telemetry
 					.count());
 		}
 
-		bool IsPrimaryVtable(REL::ID a_id) noexcept
+		bool IsPrimaryVtable(REL::ID id) noexcept
 		{
-			const auto  vtbl = REL::Relocation<std::uintptr_t>{ a_id }.address();
+			const auto  vtbl = REL::Relocation<std::uintptr_t>{ id }.address();
 			if (!vtbl) return false;
 			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
 			return locator && locator[1] == 0;
 		}
 
-		bool VptrMatches(const void* a_obj, REL::ID a_vtableId) noexcept
+		bool VptrMatches(const void* obj, REL::ID vtableId) noexcept
 		{
-			if (!a_obj || a_vtableId.id() == 0) {
+			if (!obj || vtableId.id() == 0) {
 				return false;
 			}
-			const auto live = *reinterpret_cast<const std::uintptr_t*>(a_obj);
-			const auto expected = REL::Relocation<std::uintptr_t>{ a_vtableId }.address();
+			const auto live = *reinterpret_cast<const std::uintptr_t*>(obj);
+			const auto expected = REL::Relocation<std::uintptr_t>{ vtableId }.address();
 			return live == expected;
 		}
 
-		bool NameIndicatesVisibleSpacesuit(std::string_view a_name) noexcept
+		bool NameIndicatesVisibleSpacesuit(std::string_view name) noexcept
 		{
-			if (a_name.empty()) {
+			if (name.empty()) {
 				return false;
 			}
 			char lower[128];
-			const std::size_t n = std::min(a_name.size(), sizeof(lower) - 1);
+			const std::size_t n = std::min(name.size(), sizeof(lower) - 1);
 			for (std::size_t i = 0; i < n; ++i) {
-				const char c = a_name[i];
+				const char c = name[i];
 				lower[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
 			}
 			lower[n] = '\0';
@@ -195,32 +195,32 @@ namespace OSF::Locomotion::Telemetry
 		// BGSModelNode::nodes) to detect whether a spacesuit is currently visibly rendered on the
 		// player — automatically respecting Starfield's "Hide Spacesuit in Settlements" setting.
 		bool ProbeVisibleSpacesuit(
-			const RE::BSFadeNode*   a_rootNode,
-			const RE::BGSModelNode* a_modelNode,
-			std::uint64_t           a_nowNs) noexcept
+			const RE::BSFadeNode*   rootNode,
+			const RE::BGSModelNode* modelNode,
+			std::uint64_t           nowNs) noexcept
 		{
-			if (!a_rootNode || !a_modelNode) {
+			if (!rootNode || !modelNode) {
 				return false;
 			}
-			const std::uint32_t rigNodes = a_modelNode->nodes.size();
-			const std::uint16_t rootChildren = a_rootNode->childrenSize;
+			const std::uint32_t rigNodes = modelNode->nodes.size();
+			const std::uint16_t rootChildren = rootNode->childrenSize;
 			// Lock-free hot-path hit (~99% of frames): skip mutex completely when root/model/children & 500ms interval unchanged.
 			// Ignore transient VFX/attachment rigNodes jitter (e.g. 320 <-> 323); periodic 500ms probes catch bone-only changes.
 			if (g_spacesuitProbe.fastValid.load(std::memory_order_acquire) &&
-				g_spacesuitProbe.fastRoot.load(std::memory_order_relaxed) == a_rootNode &&
-				g_spacesuitProbe.fastModel.load(std::memory_order_relaxed) == a_modelNode &&
+				g_spacesuitProbe.fastRoot.load(std::memory_order_relaxed) == rootNode &&
+				g_spacesuitProbe.fastModel.load(std::memory_order_relaxed) == modelNode &&
 				g_spacesuitProbe.fastRootChildren.load(std::memory_order_relaxed) == rootChildren &&
-				a_nowNs < g_spacesuitProbe.fastNextProbeNs.load(std::memory_order_relaxed)) {
+				nowNs < g_spacesuitProbe.fastNextProbeNs.load(std::memory_order_relaxed)) {
 				return g_spacesuitProbe.fastWearing.load(std::memory_order_relaxed);
 			}
 
 			std::scoped_lock l{ g_spacesuitProbe.lock };
 			const bool structuralChange =
 				!g_spacesuitProbe.hasResult ||
-				g_spacesuitProbe.rootNode != a_rootNode ||
-				g_spacesuitProbe.modelNode != a_modelNode ||
+				g_spacesuitProbe.rootNode != rootNode ||
+				g_spacesuitProbe.modelNode != modelNode ||
 				g_spacesuitProbe.rootChildCount != rootChildren;
-			const bool periodicDue = (a_nowNs >= g_spacesuitProbe.lastProbeNs + 500'000'000ull);
+			const bool periodicDue = (nowNs >= g_spacesuitProbe.lastProbeNs + 500'000'000ull);
 			if (!structuralChange && !periodicDue) {
 				return g_spacesuitProbe.wearingSpacesuit;
 			}
@@ -235,14 +235,14 @@ namespace OSF::Locomotion::Telemetry
 
 			// 1. Inspect non-culled visible 3D meshes attached under rootNode (NiTObjectArray proven ID 497983).
 			const auto expectedArrVtbl = REL::Relocation<std::uintptr_t>{ REL::ID(497983) }.address();
-			const auto inspectNodeChildren = [&](const RE::NiNode* a_node, int a_depth, auto& a_self) -> void {
-				if (!a_node || !a_node->children) return;
-				if (reinterpret_cast<std::uintptr_t>(a_node->childrenVtbl) != expectedArrVtbl) return;
-				if (a_node->childrenSize > a_node->childrenMaxSize || a_node->childrenSize > 512u) return;
+			const auto inspectNodeChildren = [&](const RE::NiNode* node, int depth, auto& self) -> void {
+				if (!node || !node->children) return;
+				if (reinterpret_cast<std::uintptr_t>(node->childrenVtbl) != expectedArrVtbl) return;
+				if (node->childrenSize > node->childrenMaxSize || node->childrenSize > 512u) return;
 
-				const std::uint16_t limit = std::min<std::uint16_t>(a_node->childrenSize, 128u);
+				const std::uint16_t limit = std::min<std::uint16_t>(node->childrenSize, 128u);
 				for (std::uint16_t i = 0; i < limit; ++i) {
-					const auto* child = a_node->children[i];
+					const auto* child = node->children[i];
 					if (!child) continue;
 					// Bit 0 of NiAVObject::flags = kAppCulled (hidden mesh).
 					if ((child->flags & 1ull) != 0ull) continue;
@@ -253,7 +253,7 @@ namespace OSF::Locomotion::Telemetry
 					const char* rawName = child->name.c_str();
 					if (rawName && rawName[0] != '\0') {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-						if (a_depth == 0 && sampleCount < 14u) {
+						if (depth == 0 && sampleCount < 14u) {
 							if (!sampleChildren.empty()) sampleChildren += ", ";
 							sampleChildren += rawName;
 							++sampleCount;
@@ -265,17 +265,17 @@ namespace OSF::Locomotion::Telemetry
 							detected = true;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 							matchedName = rawName;
-							matchedSrc = (a_depth == 0) ? "root" : "child";
+							matchedSrc = (depth == 0) ? "root" : "child";
 #endif
 						}
 					}
 
-					if (!detected && a_depth < 2 && isContainerNode) {
-						a_self(static_cast<const RE::NiNode*>(child), a_depth + 1, a_self);
+					if (!detected && depth < 2 && isContainerNode) {
+						self(static_cast<const RE::NiNode*>(child), depth + 1, self);
 					}
 				}
 			};
-			inspectNodeChildren(a_rootNode, 0, inspectNodeChildren);
+			inspectNodeChildren(rootNode, 0, inspectNodeChildren);
 
 			// Note: Do NOT scan BGSModelNode::nodes skeleton bones — Starfield's base human skeleton
 			// permanently contains 'C_BackPack' even when naked or wearing civilian clothes.
@@ -286,18 +286,18 @@ namespace OSF::Locomotion::Telemetry
 				(detected != g_spacesuitProbe.wearingSpacesuit) ||
 				(matchedName != g_spacesuitProbe.lastMatchedName);
 #endif
-			g_spacesuitProbe.rootNode = a_rootNode;
-			g_spacesuitProbe.modelNode = a_modelNode;
+			g_spacesuitProbe.rootNode = rootNode;
+			g_spacesuitProbe.modelNode = modelNode;
 			g_spacesuitProbe.rigNodeCount = rigNodes;
 			g_spacesuitProbe.rootChildCount = rootChildren;
-			g_spacesuitProbe.lastProbeNs = a_nowNs;
+			g_spacesuitProbe.lastProbeNs = nowNs;
 			g_spacesuitProbe.hasResult = true;
 			g_spacesuitProbe.wearingSpacesuit = detected;
-			g_spacesuitProbe.fastRoot.store(a_rootNode, std::memory_order_relaxed);
-			g_spacesuitProbe.fastModel.store(a_modelNode, std::memory_order_relaxed);
+			g_spacesuitProbe.fastRoot.store(rootNode, std::memory_order_relaxed);
+			g_spacesuitProbe.fastModel.store(modelNode, std::memory_order_relaxed);
 			g_spacesuitProbe.fastRigNodes.store(rigNodes, std::memory_order_relaxed);
 			g_spacesuitProbe.fastRootChildren.store(rootChildren, std::memory_order_relaxed);
-			g_spacesuitProbe.fastNextProbeNs.store(a_nowNs + 500'000'000ull, std::memory_order_relaxed);
+			g_spacesuitProbe.fastNextProbeNs.store(nowNs + 500'000'000ull, std::memory_order_relaxed);
 			g_spacesuitProbe.fastWearing.store(detected, std::memory_order_relaxed);
 			g_spacesuitProbe.fastValid.store(true, std::memory_order_release);
 
@@ -347,27 +347,27 @@ namespace OSF::Locomotion::Telemetry
 			return std::string(buf);
 		}
 
-		void EnsureBonesBound(BoneCache& a_cache, const RE::BGSModelNode* a_model) noexcept
+		void EnsureBonesBound(BoneCache& cache, const RE::BGSModelNode* model) noexcept
 		{
-			const auto* rig = a_model ? a_model->rig : nullptr;
+			const auto* rig = model ? model->rig : nullptr;
 			const void* localData = (rig && rig->local) ? rig->local->data : nullptr;
-			if (a_cache.modelNode == a_model && a_cache.rig == rig &&
-				a_cache.localData == localData &&
-				a_cache.nodeCount == a_model->nodes.size() &&
-				a_cache.rigBoneCount == a_model->rigBoneCount) {
+			if (cache.modelNode == model && cache.rig == rig &&
+				cache.localData == localData &&
+				cache.nodeCount == model->nodes.size() &&
+				cache.rigBoneCount == model->rigBoneCount) {
 				return;
 			}
-			a_cache = {};
-			a_cache.trackedRig.fill(UINT16_MAX);
-			a_cache.modelNode = a_model;
-			a_cache.rig = rig;
-			a_cache.localData = localData;
-			a_cache.nodeCount = a_model->nodes.size();
-			a_cache.rigBoneCount = a_model->rigBoneCount;
+			cache = {};
+			cache.trackedRig.fill(UINT16_MAX);
+			cache.modelNode = model;
+			cache.rig = rig;
+			cache.localData = localData;
+			cache.nodeCount = model->nodes.size();
+			cache.rigBoneCount = model->rigBoneCount;
 
 			std::string lowerBuf;
-			for (const auto& entry : a_model->nodes) {
-				if (!entry.node || entry.rigIndex >= a_model->rigBoneCount) {
+			for (const auto& entry : model->nodes) {
+				if (!entry.node || entry.rigIndex >= model->rigBoneCount) {
 					continue;
 				}
 				const char* name = entry.node->name.c_str();
@@ -377,18 +377,18 @@ namespace OSF::Locomotion::Telemetry
 				Math::ToLowerInto(name, lowerBuf);
 				const auto tb = FindTrackedBoneIndex(lowerBuf);
 				if (tb >= 0) {
-					a_cache.trackedRig[static_cast<std::size_t>(tb)] = entry.rigIndex;
+					cache.trackedRig[static_cast<std::size_t>(tb)] = entry.rigIndex;
 				}
 				if (lowerBuf == "l_foot") {
-					a_cache.lFoot = entry.rigIndex;
+					cache.lFoot = entry.rigIndex;
 				} else if (lowerBuf == "r_foot") {
-					a_cache.rFoot = entry.rigIndex;
+					cache.rFoot = entry.rigIndex;
 				} else if (lowerBuf == "c_hips") {
-					a_cache.cHips = entry.rigIndex;
+					cache.cHips = entry.rigIndex;
 				}
 			}
 			REX::DEBUG("[Telemetry] bound player rig (nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
-				a_cache.nodeCount, a_cache.rigBoneCount, a_cache.lFoot, a_cache.rFoot, a_cache.cHips);
+				cache.nodeCount, cache.rigBoneCount, cache.lFoot, cache.rFoot, cache.cHips);
 		}
 #endif
 
@@ -489,58 +489,58 @@ namespace OSF::Locomotion::Telemetry
 			return reinterpret_cast<ActorIsSneaking_t>(addr);
 		}
 
-		bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* a_holder) noexcept
+		bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* holder) noexcept
 		{
-			if (!a_holder) {
+			if (!holder) {
 				return false;
 			}
 			const auto& vars = VarNames();
 			std::int32_t iv = 0;
 			// Verified 1.16.244.0 ActorStateController.agx combiner output: 0=relaxed, 1=ready, 2=sneak, 3=alert.
-			if (a_holder->GetGraphVariableImplInt(vars.syncRelaxReadySneak, iv)) {
+			if (holder->GetGraphVariableImplInt(vars.syncRelaxReadySneak, iv)) {
 				return iv == 2;
 			}
-			if (a_holder->GetGraphVariableImplInt(vars.syncActorStance, iv)) {
+			if (holder->GetGraphVariableImplInt(vars.syncActorStance, iv)) {
 				return iv == 1;
 			}
 			return false;
 		}
 
-		void ReadCameraInfo(std::uint32_t& a_outState, float& a_outYaw, float& a_outPitch) noexcept
+		void ReadCameraInfo(std::uint32_t& outState, float& outYaw, float& outPitch) noexcept
 		{
-			a_outState = 999u;
-			a_outYaw = 0.0f;
-			a_outPitch = 0.0f;
+			outState = 999u;
+			outYaw = 0.0f;
+			outPitch = 0.0f;
 			auto* cam = RE::PlayerCamera::GetSingleton();
 			if (!cam) {
 				return;
 			}
 			for (std::uint32_t i = 0; i < RE::CameraState::kTotal; ++i) {
 				if (cam->currentState == cam->cameraStates[i]) {
-					a_outState = i;
+					outState = i;
 					break;
 				}
 			}
 			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			if (!dirCtrl.TryGetCameraWorldPitch(a_outPitch)) {
+			if (!dirCtrl.TryGetCameraWorldPitch(outPitch)) {
 				if (const auto* camRoot = cam->cameraRoot.get()) {
 					const auto& fwd = camRoot->world.rotate.entry[1];
 					if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
 						const float horiz = std::hypot(fwd.x, fwd.y);
 						if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
-							a_outPitch = std::atan2(fwd.z, horiz);
+							outPitch = std::atan2(fwd.z, horiz);
 						}
 					}
 				}
 			}
-			if (dirCtrl.TryGetCameraWorldYaw(a_outYaw)) {
+			if (dirCtrl.TryGetCameraWorldYaw(outYaw)) {
 				return;
 			}
-			if (a_outState != RE::CameraState::kThirdPerson) {
+			if (outState != RE::CameraState::kThirdPerson) {
 				if (const auto* camRoot = cam->cameraRoot.get()) {
 					const auto& fwd = camRoot->world.rotate.entry[1];
 					if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::hypot(fwd.x, fwd.y) > 1e-4f) {
-						a_outYaw = Movement::Wrap2Pi(std::atan2(fwd.x, fwd.y));
+						outYaw = Movement::Wrap2Pi(std::atan2(fwd.x, fwd.y));
 						return;
 					}
 				}
@@ -550,25 +550,25 @@ namespace OSF::Locomotion::Telemetry
 				if (tp && VptrMatches(tp, RE::VTABLE::ThirdPersonState[0])) {
 					const auto* bytes = reinterpret_cast<const std::byte*>(tp);
 					const float curYaw = *reinterpret_cast<const float*>(bytes + kThirdPersonCurrentYawOffset);
-					a_outYaw = Movement::Wrap2Pi(curYaw);
+					outYaw = Movement::Wrap2Pi(curYaw);
 				}
 			}
 		}
 
-		RE::BGSModelNode* ResolvePlayerModelNode(RE::PlayerCharacter* a_player, RE::BSFadeNode** a_outRoot) noexcept
+		RE::BGSModelNode* ResolvePlayerModelNode(RE::PlayerCharacter* player, RE::BSFadeNode** outRoot) noexcept
 		{
-			if (a_outRoot) *a_outRoot = nullptr;
-			if (!a_player) return nullptr;
-			auto loaded = a_player->loadedData.LockRead();
+			if (outRoot) *outRoot = nullptr;
+			if (!player) return nullptr;
+			auto loaded = player->loadedData.LockRead();
 			if (!*loaded || !(*loaded)->data3D) return nullptr;
 			auto* root = static_cast<RE::BSFadeNode*>((*loaded)->data3D.get());
 			if (!root) return nullptr;
-			if (a_outRoot) *a_outRoot = root;
+			if (outRoot) *outRoot = root;
 			return root->bgsModelNode.get();
 		}
 
-		std::uint64_t DriveModel(RE::BGSModelNode* a_this, void* a_parentTransform,
-			void* a_updateData, void* a_outputTransform, Compose::ComposeModel compose)
+		std::uint64_t DriveModel(RE::BGSModelNode* self, void* parentTransform,
+			void* updateData, void* outputTransform, Compose::ComposeModel compose)
 		{
 			// Lock-free fast reject for ALL non-player skeletons game-wide (500-2000+ calls/frame across
 			// Starfield's parallel worker threads): check cached BGSModelNode* AND verified owner handle
@@ -578,14 +578,14 @@ namespace OSF::Locomotion::Telemetry
 			const bool perfOn = RuntimeProfiler::GetSingleton().IsActive();
 			const std::int64_t hookStartTicks = perfOn ? RuntimeProfiler::NowTicks() : 0;
 #endif
-			if (!a_this || !State::InterOp::GameplayReady()) {
+			if (!self || !State::InterOp::GameplayReady()) {
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return compose(a_this, a_parentTransform, a_updateData, a_outputTransform, nullptr);
+				return compose(self, parentTransform, updateData, outputTransform, nullptr);
 			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
-			bool maybePlayer = (a_this == cachedModel);
+			bool maybePlayer = (self == cachedModel);
 			bool matchedByOwnerHandle = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::uint32_t matchedOwnerHandle = 0u;
@@ -594,7 +594,7 @@ namespace OSF::Locomotion::Telemetry
 				const auto playerHandle = g_cachedPlayerOwnerHandle.load(std::memory_order_relaxed);
 				if (playerHandle != 0u) {
 					const auto nodeHandle = *reinterpret_cast<const std::uint32_t*>(
-						reinterpret_cast<const std::byte*>(a_this) + kModelNodeOwnerHandleOffset);
+						reinterpret_cast<const std::byte*>(self) + kModelNodeOwnerHandleOffset);
 					if (nodeHandle == playerHandle) {
 						maybePlayer = true;
 						matchedByOwnerHandle = true;
@@ -608,7 +608,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return compose(a_this, a_parentTransform, a_updateData, a_outputTransform, nullptr);
+				return compose(self, parentTransform, updateData, outputTransform, nullptr);
 			}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -621,22 +621,22 @@ namespace OSF::Locomotion::Telemetry
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			RE::BSFadeNode* rootNode = nullptr;
 			auto* playerModel = ResolvePlayerModelNode(player, &rootNode);
-			if (!player || !rootNode || playerModel != a_this) {
+			if (!player || !rootNode || playerModel != self) {
 #if OSF_LOCOMOTION_PROFILING
 				if (perfOn) RuntimeProfiler::GetSingleton().RecordTicks(PerfStage::kHookModelNodeNonPlayerReject, RuntimeProfiler::NowTicks() - hookStartTicks);
 #endif
-				return compose(a_this, a_parentTransform, a_updateData, a_outputTransform, nullptr);
+				return compose(self, parentTransform, updateData, outputTransform, nullptr);
 			}
 #if OSF_LOCOMOTION_PROFILING
 			RuntimeProfiler::ScopedTimer playerHookScope(PerfStage::kHookModelNodePlayerTotal);
 #endif
 			if (matchedByOwnerHandle) {
-				g_cachedPlayerModelNode.store(a_this, std::memory_order_release);
+				g_cachedPlayerModelNode.store(self, std::memory_order_release);
 				g_graphVarCache.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
 					REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
-						static_cast<const void*>(cachedModel), static_cast<const void*>(a_this), matchedOwnerHandle);
+						static_cast<const void*>(cachedModel), static_cast<const void*>(self), matchedOwnerHandle);
 				}
 #endif
 			}
@@ -645,9 +645,9 @@ namespace OSF::Locomotion::Telemetry
 			if (isPaused) Audio::FootstepAudioBridge::GetSingleton().PauseSlideAndCover();
 			std::uint32_t engineFrameStamp = 0;
 			bool hasEngineFrameStamp = false;
-			if (a_updateData && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (updateData && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 				engineFrameStamp = *reinterpret_cast<const std::uint32_t*>(
-					reinterpret_cast<const std::byte*>(a_updateData) + kUpdateDataFrameStampOffset);
+					reinterpret_cast<const std::byte*>(updateData) + kUpdateDataFrameStampOffset);
 				hasEngineFrameStamp = true;
 			}
 
@@ -657,12 +657,12 @@ namespace OSF::Locomotion::Telemetry
 			auto composePlayer = [&](const OSFLocomotionBlackboardV1& current,
 				void (*inspect)(void*) = nullptr, void* inspector = nullptr) {
 				auto dispatch = [&] {
-					bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, a_this, current,
-						static_cast<const float*>(a_parentTransform));
+					bus.DispatchPoseStage(kOSFPoseStage_PreComposeFinal, player, self, current,
+						static_cast<const float*>(parentTransform));
 				};
 				const Compose::FinalLayer layer{ player,
 					[](void* ctx) { (*static_cast<decltype(dispatch)*>(ctx))(); }, &dispatch, inspect, inspector };
-				return compose(a_this, a_parentTransform, a_updateData, a_outputTransform, &layer);
+				return compose(self, parentTransform, updateData, outputTransform, &layer);
 			};
 			const auto nowNs = NowNs();
 			OSFLocomotionBlackboardV1 replay{};
@@ -672,7 +672,7 @@ namespace OSF::Locomotion::Telemetry
 					g_pendingReplayCount.fetch_add(1u, std::memory_order_relaxed);
 				}
 #endif
-				const float* root = reinterpret_cast<const float*>(a_parentTransform);
+				const float* root = reinterpret_cast<const float*>(parentTransform);
 				auto refreshLease = [&] {
 					replay.activeLeaseMask = bus.ActiveLeaseMask();
 					if ((replay.activeLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
@@ -682,13 +682,13 @@ namespace OSF::Locomotion::Telemetry
 					}
 				};
 				refreshLease();
-				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, replay, root);
+				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, self, replay, root);
 				refreshLease();
-				replay.locomotionActive = driverLoaded && driver.RestampCachedPose(a_this, replay) ? 1u : 0u;
+				replay.locomotionActive = driverLoaded && driver.RestampCachedPose(self, replay) ? 1u : 0u;
 				if (isPaused) {
 					bus.PublishBlackboard(replay);
 				}
-				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, replay, root);
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, self, replay, root);
 				return composePlayer(replay);
 			}
 
@@ -762,7 +762,7 @@ namespace OSF::Locomotion::Telemetry
 				std::int32_t iv = 0;
 				float fv = 0.0f;
 
-				if (g_graphVarCache.ReadBool(kSlotIsFirstPerson, *holder, vars.isFirstPerson, bv, gvFrame, /*a_forceProbe=*/true)) {
+				if (g_graphVarCache.ReadBool(kSlotIsFirstPerson, *holder, vars.isFirstPerson, bv, gvFrame, /*forceProbe=*/true)) {
 					gvIsFirstPerson = bv ? 1 : 0;
 				}
 				if (g_graphVarCache.ReadBool(kSlotInJumpState, *holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
@@ -772,7 +772,7 @@ namespace OSF::Locomotion::Telemetry
 					hasSyncJumpState = true;
 					syncJumpState = iv;
 				}
-				if (g_graphVarCache.ReadBool(kSlotIsTouchingGround, *holder, vars.isTouchingGround, bv, gvFrame, /*a_forceProbe=*/true)) {
+				if (g_graphVarCache.ReadBool(kSlotIsTouchingGround, *holder, vars.isTouchingGround, bv, gvFrame, /*forceProbe=*/true)) {
 					hasIsTouchingGround = true;
 					isTouchingGround = bv;
 				}
@@ -783,7 +783,7 @@ namespace OSF::Locomotion::Telemetry
 					inJumpState || isInAir || (hasSyncJumpState && syncJumpState != 0) ||
 					(hasIsTouchingGround && !isTouchingGround) || g_graphVarCache.PrevAirborneOrLanding();
 				if (airborneOrTouchdownCheck) {
-					if (g_graphVarCache.ReadBool(kSlotIsLanding, *holder, vars.isLanding, bv, gvFrame, /*a_forceProbe=*/true)) {
+					if (g_graphVarCache.ReadBool(kSlotIsLanding, *holder, vars.isLanding, bv, gvFrame, /*forceProbe=*/true)) {
 						isLandingGraph = bv;
 					}
 				}
@@ -793,7 +793,7 @@ namespace OSF::Locomotion::Telemetry
 					(hasIsTouchingGround && !isTouchingGround));
 
 				std::int32_t curStateVal = -1;
-				if (g_graphVarCache.ReadInt(kSlotState, *holder, vars.state, iv, gvFrame, /*a_forceProbe=*/true)) {
+				if (g_graphVarCache.ReadInt(kSlotState, *holder, vars.state, iv, gvFrame, /*forceProbe=*/true)) {
 					curStateVal = iv;
 					if (iv == 6) isBleedingOut = true;
 					if (iv == 7) isZeroG = true;
@@ -912,11 +912,11 @@ namespace OSF::Locomotion::Telemetry
 			bool wearingSpacesuit = false;
 			{
 				OSF_PERF_SCOPE(PerfStage::kComposeSpacesuitProbe);
-				wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, a_this, nowNs);
+				wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, self, nowNs);
 			}
 			const bool scannerOpen = Movement::DirectionalController::GetSingleton().IsScannerOpen();
 			const auto authMotion = Movement::DirectionalController::GetSingleton().ReadAuthoritativeMotion();
-			const float* actorRootPtr = reinterpret_cast<const float*>(a_parentTransform);
+			const float* actorRootPtr = reinterpret_cast<const float*>(parentTransform);
 			const double nowSec = static_cast<double>(nowNs) * 1e-9;
 
 			std::uint32_t inputFlags = kOSFInput_None;
@@ -927,65 +927,65 @@ namespace OSF::Locomotion::Telemetry
 			if (input.activateHeld)      inputFlags |= kOSFInput_ActivateHeld;
 			if (input.drawHeld)          inputFlags |= kOSFInput_DrawHeld;
 
-			auto populateCommonBb = [&](OSFLocomotionBlackboardV1& a_bb, std::uint32_t a_leaseMask, bool a_preservePostDriverBits) noexcept {
-				const std::uint32_t priorPostBits = a_preservePostDriverBits
-					? (a_bb.extFlags2 & (kOSFBBExt2_BoostPackActive | kOSFBBExt2_HeavyLanding | kOSFBBExt2_JustTouchedDown))
+			auto populateCommonBb = [&](OSFLocomotionBlackboardV1& bb, std::uint32_t leaseMask, bool preservePostDriverBits) noexcept {
+				const std::uint32_t priorPostBits = preservePostDriverBits
+					? (bb.extFlags2 & (kOSFBBExt2_BoostPackActive | kOSFBBExt2_HeavyLanding | kOSFBBExt2_JustTouchedDown))
 					: 0u;
-				a_bb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
-				a_bb.engineFrameStamp = engineFrameStamp;
-				a_bb.timestampSec = nowSec;
-				a_bb.capsulePos[0] = rootNode->world.translate.x;
-				a_bb.capsulePos[1] = rootNode->world.translate.y;
-				a_bb.capsulePos[2] = rootNode->world.translate.z;
-				a_bb.headingRad = player->data.angle.z;
-				a_bb.cameraYawRad = camYaw;
-				a_bb.cameraPitchRad = camPitch;
-				a_bb.weaponState = weaponState;
-				a_bb.cameraState = static_cast<std::uint8_t>(camState & 0xFFu);
-				a_bb.flags = 0u;
-				if (gvIsFirstPerson == 1) a_bb.flags |= kOSFBB_FirstPerson;
-				if (isSneaking)           a_bb.flags |= kOSFBB_Sneaking;
-				if (isSprinting)          a_bb.flags |= kOSFBB_Sprinting;
-				if (isInAir || (hasSyncJumpState && syncJumpState != 0)) a_bb.flags |= kOSFBB_InAir;
-				if (isZeroG)              a_bb.flags |= kOSFBB_ZeroG;
-				if (isSwimming)           a_bb.flags |= kOSFBB_Swimming;
-				if (isInCover)            a_bb.flags |= kOSFBB_InCover;
-				if (isMantling)           a_bb.flags |= kOSFBB_Mantling;
-				a_bb.extFlags = 0u;
-				if (isSliding)            a_bb.extFlags |= kOSFBBExt_Sliding;
-				if (isGravDashing)        a_bb.extFlags |= kOSFBBExt_GravDashing;
-				if (isExternalGlide)      a_bb.extFlags |= kOSFBBExt_ExternalGlide;
-				if (isSittingOrSleeping)  a_bb.extFlags |= kOSFBBExt_SittingOrSleep;
-				if (wearingSpacesuit)     a_bb.extFlags |= kOSFBBExt_WearingSpacesuit;
-				if (osfSceneActive)       a_bb.extFlags |= kOSFBBExt_OSFSceneActive;
-				a_bb.activeLeaseMask = a_leaseMask;
-				a_bb.simDtSec = authMotion.hasSimDt ? authMotion.simDt : 0.0f;
-				a_bb.inputMoveX = input.moveX;
-				a_bb.inputMoveY = input.moveY;
-				a_bb.inputFlags = inputFlags;
-				a_bb.externalMoveDriveActive = bus.QueryActiveMovementDrive().active ? 1u : 0u;
+				bb.structSize = static_cast<std::uint32_t>(sizeof(OSFLocomotionBlackboardV1));
+				bb.engineFrameStamp = engineFrameStamp;
+				bb.timestampSec = nowSec;
+				bb.capsulePos[0] = rootNode->world.translate.x;
+				bb.capsulePos[1] = rootNode->world.translate.y;
+				bb.capsulePos[2] = rootNode->world.translate.z;
+				bb.headingRad = player->data.angle.z;
+				bb.cameraYawRad = camYaw;
+				bb.cameraPitchRad = camPitch;
+				bb.weaponState = weaponState;
+				bb.cameraState = static_cast<std::uint8_t>(camState & 0xFFu);
+				bb.flags = 0u;
+				if (gvIsFirstPerson == 1) bb.flags |= kOSFBB_FirstPerson;
+				if (isSneaking)           bb.flags |= kOSFBB_Sneaking;
+				if (isSprinting)          bb.flags |= kOSFBB_Sprinting;
+				if (isInAir || (hasSyncJumpState && syncJumpState != 0)) bb.flags |= kOSFBB_InAir;
+				if (isZeroG)              bb.flags |= kOSFBB_ZeroG;
+				if (isSwimming)           bb.flags |= kOSFBB_Swimming;
+				if (isInCover)            bb.flags |= kOSFBB_InCover;
+				if (isMantling)           bb.flags |= kOSFBB_Mantling;
+				bb.extFlags = 0u;
+				if (isSliding)            bb.extFlags |= kOSFBBExt_Sliding;
+				if (isGravDashing)        bb.extFlags |= kOSFBBExt_GravDashing;
+				if (isExternalGlide)      bb.extFlags |= kOSFBBExt_ExternalGlide;
+				if (isSittingOrSleeping)  bb.extFlags |= kOSFBBExt_SittingOrSleep;
+				if (wearingSpacesuit)     bb.extFlags |= kOSFBBExt_WearingSpacesuit;
+				if (osfSceneActive)       bb.extFlags |= kOSFBBExt_OSFSceneActive;
+				bb.activeLeaseMask = leaseMask;
+				bb.simDtSec = authMotion.hasSimDt ? authMotion.simDt : 0.0f;
+				bb.inputMoveX = input.moveX;
+				bb.inputMoveY = input.moveY;
+				bb.inputFlags = inputFlags;
+				bb.externalMoveDriveActive = bus.QueryActiveMovementDrive().active ? 1u : 0u;
 				const auto havokContact = Movement::DirectionalController::GetSingleton().ReadPlayerHavokContact();
-				a_bb.havokWallContact = (havokContact.valid && havokContact.wallContact) ? 1u : 0u;
-				a_bb.havokCapsuleRadiusM = havokContact.valid ? havokContact.capsuleRadiusM : 0.35f;
-				a_bb.havokWallNormal[0] = havokContact.wallNormal[0];
-				a_bb.havokWallNormal[1] = havokContact.wallNormal[1];
-				a_bb.havokWallNormal[2] = havokContact.wallNormal[2];
-				if (!a_preservePostDriverBits) {
-					a_bb.visualHeadingRad = player->data.angle.z;
+				bb.havokWallContact = (havokContact.valid && havokContact.wallContact) ? 1u : 0u;
+				bb.havokCapsuleRadiusM = havokContact.valid ? havokContact.capsuleRadiusM : 0.35f;
+				bb.havokWallNormal[0] = havokContact.wallNormal[0];
+				bb.havokWallNormal[1] = havokContact.wallNormal[1];
+				bb.havokWallNormal[2] = havokContact.wallNormal[2];
+				if (!preservePostDriverBits) {
+					bb.visualHeadingRad = player->data.angle.z;
 				}
-				a_bb.extFlags2 = priorPostBits;
-				if (hasSyncJumpState && syncJumpState == 3)           a_bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
-				if (bus.QueryTeleportCarry(false).active)             a_bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
-				if (scannerOpen)                                      a_bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
-				if (isClimbingLadder)                                 a_bb.extFlags2 |= kOSFBBExt2_ClimbingLadder;
-				if (isStaggered)                                      a_bb.extFlags2 |= kOSFBBExt2_Staggered;
-				if (isBleedingOut)                                    a_bb.extFlags2 |= kOSFBBExt2_BleedingOut;
-				if (animObjActive)                                    a_bb.extFlags2 |= kOSFBBExt2_AnimObjActive;
-				if ((a_leaseMask & kOSFLease_YieldFullBodyPose) != 0u) a_bb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
-				if (isPowerCasting || isGravDashing)                  a_bb.extFlags2 |= kOSFBBExt2_PowerCasting;
-				if (isFurnitureExit)                                  a_bb.extFlags2 |= kOSFBBExt2_FurnitureExit;
-				if (isPairedAnim)                                     a_bb.extFlags2 |= kOSFBBExt2_PairedAnim;
-				if (isWeaponLowered)                                  a_bb.extFlags2 |= kOSFBBExt2_WeaponLowered;
+				bb.extFlags2 = priorPostBits;
+				if (hasSyncJumpState && syncJumpState == 3)           bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
+				if (bus.QueryTeleportCarry(false).active)             bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
+				if (scannerOpen)                                      bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
+				if (isClimbingLadder)                                 bb.extFlags2 |= kOSFBBExt2_ClimbingLadder;
+				if (isStaggered)                                      bb.extFlags2 |= kOSFBBExt2_Staggered;
+				if (isBleedingOut)                                    bb.extFlags2 |= kOSFBBExt2_BleedingOut;
+				if (animObjActive)                                    bb.extFlags2 |= kOSFBBExt2_AnimObjActive;
+				if ((leaseMask & kOSFLease_YieldFullBodyPose) != 0u) bb.extFlags2 |= kOSFBBExt2_ExternalPoseActive;
+				if (isPowerCasting || isGravDashing)                  bb.extFlags2 |= kOSFBBExt2_PowerCasting;
+				if (isFurnitureExit)                                  bb.extFlags2 |= kOSFBBExt2_FurnitureExit;
+				if (isPairedAnim)                                     bb.extFlags2 |= kOSFBBExt2_PairedAnim;
+				if (isWeaponLowered)                                  bb.extFlags2 |= kOSFBBExt2_WeaponLowered;
 			};
 
 			// Action layers can claim the pose using current input before the driver runs.
@@ -1001,8 +1001,8 @@ namespace OSF::Locomotion::Telemetry
 					preBb.clipIndex = -1;
 					preBb.visualHeadingRad = player->data.angle.z;
 				}
-				populateCommonBb(preBb, externalLeaseMask, /*a_preservePostDriverBits=*/true);
-				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, a_this, preBb, actorRootPtr);
+				populateCommonBb(preBb, externalLeaseMask, /*preservePostDriverBits=*/true);
+				bus.DispatchPoseStage(kOSFPoseStage_ActionOverride, player, self, preBb, actorRootPtr);
 				// Include lease changes from this update.
 				externalLeaseMask = bus.ActiveLeaseMask();
 			}
@@ -1012,7 +1012,7 @@ namespace OSF::Locomotion::Telemetry
 			footAudio.SetExternalStepSuppression(extSuppressSteps);
 
 			std::optional<RigMath::Transform> preRoot;
-			if (a_parentTransform) {
+			if (parentTransform) {
 				preRoot = RigMath::ReadNiTransform(actorRootPtr);
 			}
 
@@ -1084,7 +1084,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 				{
 					OSF_PERF_SCOPE(PerfStage::kComposeDriverUpdate);
-					mmStatus = driver.PreComposeUpdate(a_this, ctx);
+					mmStatus = driver.PreComposeUpdate(self, ctx);
 				}
 			}
 
@@ -1092,7 +1092,7 @@ namespace OSF::Locomotion::Telemetry
 			OSFLocomotionBlackboardV1 bb{};
 			{
 				OSF_PERF_SCOPE(PerfStage::kComposeCharacterBus);
-				populateCommonBb(bb, externalLeaseMask, /*a_preservePostDriverBits=*/false);
+				populateCommonBb(bb, externalLeaseMask, /*preservePostDriverBits=*/false);
 				bb.capsuleVel[0] = mmStatus.smoothedVelX;
 				bb.capsuleVel[1] = mmStatus.smoothedVelY;
 				bb.capsuleVel[2] = mmStatus.verticalVelZ;
@@ -1122,10 +1122,10 @@ namespace OSF::Locomotion::Telemetry
 				if (mmStatus.isHeavyLanding) bb.extFlags2 |= kOSFBBExt2_HeavyLanding;
 				if (mmStatus.justTouchedDown) bb.extFlags2 |= kOSFBBExt2_JustTouchedDown;
 				bus.Core().PublishBlackboardForFrame(bb, hasEngineFrameStamp, false);
-				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, a_this, bb, actorRootPtr);
+				bus.DispatchPoseStage(kOSFPoseStage_PostLocomotion, player, self, bb, actorRootPtr);
 				if (driverLoaded && !mmStatus.active &&
 				    (externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) {
-					driver.CaptureExternalHandbackPose(a_this, nowSec, bb.simDtSec);
+					driver.CaptureExternalHandbackPose(self, nowSec, bb.simDtSec);
 				}
 			}
 
@@ -1174,7 +1174,7 @@ namespace OSF::Locomotion::Telemetry
 
 			{
 				std::scoped_lock l{ g_session.lock };
-				EnsureBonesBound(g_session.bones, a_this);
+				EnsureBonesBound(g_session.bones, self);
 				lFootIdx = g_session.bones.lFoot;
 				rFootIdx = g_session.bones.rFoot;
 				hipsIdx = g_session.bones.cHips;
@@ -1184,20 +1184,20 @@ namespace OSF::Locomotion::Telemetry
 			// Read the pinned root and final locals after all pose writers, including
 			// the shared API. The driver's earlier preRoot can precede a scene pin.
 			auto captureFinal = [&] {
-				if (!actorRootPtr || !a_this->rig || !a_this->rig->local ||
-					!a_this->rig->local->data || !a_this->rig->parents) return;
+				if (!actorRootPtr || !self->rig || !self->rig->local ||
+					!self->rig->local->data || !self->rig->parents) return;
 				const auto finalRoot = RigMath::ReadNiTransform(actorRootPtr);
 				if (!finalRoot) return;
-				const std::uint32_t rootCount = static_cast<std::uint32_t>(a_this->rootGroupA) + a_this->rootGroupB;
+				const std::uint32_t rootCount = static_cast<std::uint32_t>(self->rootGroupA) + self->rootGroupB;
 				if (rootCount > 0) {
-					const float* locals = reinterpret_cast<const float*>(a_this->rig->local->data);
-					if (lFootIdx < a_this->rigBoneCount) {
-						preLFootFk = RigMath::ComposeBoneWorld(locals, a_this->rig->parents, a_this->rig->order,
-							rootCount, a_this->rigBoneCount, lFootIdx, *finalRoot);
+					const float* locals = reinterpret_cast<const float*>(self->rig->local->data);
+					if (lFootIdx < self->rigBoneCount) {
+						preLFootFk = RigMath::ComposeBoneWorld(locals, self->rig->parents, self->rig->order,
+							rootCount, self->rigBoneCount, lFootIdx, *finalRoot);
 					}
-					if (rFootIdx < a_this->rigBoneCount) {
-						preRFootFk = RigMath::ComposeBoneWorld(locals, a_this->rig->parents, a_this->rig->order,
-							rootCount, a_this->rigBoneCount, rFootIdx, *finalRoot);
+					if (rFootIdx < self->rigBoneCount) {
+						preRFootFk = RigMath::ComposeBoneWorld(locals, self->rig->parents, self->rig->order,
+							rootCount, self->rigBoneCount, rFootIdx, *finalRoot);
 					}
 				}
 			};
@@ -1294,21 +1294,21 @@ namespace OSF::Locomotion::Telemetry
 
 			// Read freshly composed post-compose rig->world foot/hips positions.
 			const auto actorWorld = RigMath::ReadNiTransform(reinterpret_cast<const float*>(&rootNode->world));
-			if (a_this->rig && a_this->rig->world && a_this->rig->world->data) {
-				const auto* worldBuf = a_this->rig->world->data;
-				if (lFootIdx < a_this->rigBoneCount) {
+			if (self->rig && self->rig->world && self->rig->world->data) {
+				const auto* worldBuf = self->rig->world->data;
+				if (lFootIdx < self->rigBoneCount) {
 					const auto& t = worldBuf[lFootIdx].translate;
 					row.lFootWorld = { t.x, t.y, t.z };
 					if (actorWorld) row.lFootLocal = RigMath::InversePoint(*actorWorld, row.lFootWorld);
 					if (preLFootFk) row.preFkErrL = RigMath::Length(preLFootFk->pos - row.lFootWorld);
 				}
-				if (rFootIdx < a_this->rigBoneCount) {
+				if (rFootIdx < self->rigBoneCount) {
 					const auto& t = worldBuf[rFootIdx].translate;
 					row.rFootWorld = { t.x, t.y, t.z };
 					if (actorWorld) row.rFootLocal = RigMath::InversePoint(*actorWorld, row.rFootWorld);
 					if (preRFootFk) row.preFkErrR = RigMath::Length(preRFootFk->pos - row.rFootWorld);
 				}
-				if (hipsIdx < a_this->rigBoneCount && actorWorld) {
+				if (hipsIdx < self->rigBoneCount && actorWorld) {
 					const auto& t = worldBuf[hipsIdx].translate;
 					row.hipsLocal = RigMath::InversePoint(*actorWorld, { t.x, t.y, t.z });
 				}
@@ -1317,7 +1317,7 @@ namespace OSF::Locomotion::Telemetry
 					std::uint32_t mask3 = 0u;
 					for (std::size_t b = 0; b < kBoneTraceBoneCount; ++b) {
 						const std::uint16_t rIdx = trackedRigIdx[b];
-						if (rIdx < a_this->rigBoneCount) {
+						if (rIdx < self->rigBoneCount) {
 							FillPoseFromNiMatrix16(reinterpret_cast<const float*>(&worldBuf[rIdx]), boneTracePtr->stages[s3][b]);
 							mask3 |= (1u << static_cast<std::uint32_t>(b));
 						}
@@ -1416,9 +1416,9 @@ namespace OSF::Locomotion::Telemetry
 		return instance;
 	}
 
-	void TelemetryObserver::SetRawLayoutSupport(bool a_supported) noexcept
+	void TelemetryObserver::SetRawLayoutSupport(bool supported) noexcept
 	{
-		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
+		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
 	bool TelemetryObserver::InstallHook()
@@ -1570,15 +1570,15 @@ namespace OSF::Locomotion::Telemetry
 #endif
 	}
 
-	void TelemetryObserver::StopAndFlush(const char* a_reason)
+	void TelemetryObserver::StopAndFlush(const char* reason)
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!g_recording.exchange(false, std::memory_order_acq_rel)) {
 			return;
 		}
 		const PerfSnapshot perfSnap = ProfilerHost::GetSingleton().IsIpcManagedSession()
-			? RuntimeProfiler::GetSingleton().Snapshot(/*a_stopSession=*/false, a_reason ? a_reason : "f7-stop")
-			: RuntimeProfiler::GetSingleton().StopAndSnapshot(a_reason ? a_reason : "f7-stop");
+			? RuntimeProfiler::GetSingleton().Snapshot(/*stopSession=*/false, reason ? reason : "f7-stop")
+			: RuntimeProfiler::GetSingleton().StopAndSnapshot(reason ? reason : "f7-stop");
 
 		std::vector<RigMath::TelemetryRow> captured;
 		std::vector<BoneTraceFrame>        capturedBones;
@@ -1593,7 +1593,7 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		if (captured.empty()) {
-			REX::INFO("[Telemetry] Recording stopped ({}): 0 frames captured", a_reason ? a_reason : "?");
+			REX::INFO("[Telemetry] Recording stopped ({}): 0 frames captured", reason ? reason : "?");
 			State::InterOp::ShowHudNotice("OSF Locomotion: Recording stopped (0 frames)");
 			return;
 		}
@@ -1658,7 +1658,7 @@ namespace OSF::Locomotion::Telemetry
 			"peakSpeed={:.2f} m/s | maxPreFkErr={:.4f} m | "
 			"L_Foot planted={} win={} maxWinDrift={:.1f} cm peakSlip={:.2f} m/s | "
 			"R_Foot planted={} win={} maxWinDrift={:.1f} cm peakSlip={:.2f} m/s",
-			a_reason ? a_reason : "?",
+			reason ? reason : "?",
 			captured.size(), captured.back().timeSec, path.string(),
 			stats.PeakCapsuleSpeedMps(), stats.MaxPreFkErrM(),
 			left.plantedFrames, left.contactWindows, left.maxWindowDriftM * 100.0f, left.peakSlipSpeedMps,
@@ -1666,7 +1666,7 @@ namespace OSF::Locomotion::Telemetry
 
 		State::InterOp::ShowHudNotice("OSF Locomotion: Capture saved");
 #else
-		(void)a_reason;
+		(void)reason;
 #endif
 	}
 }

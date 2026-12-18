@@ -109,23 +109,23 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t blockingLeaseMask = 0u;
 	};
 
-	[[nodiscard]] inline bool IsAdditiveFlightEligible(const AdditiveFlightEligibilityInput& a_in) noexcept
+	[[nodiscard]] inline bool IsAdditiveFlightEligible(const AdditiveFlightEligibilityInput& in) noexcept
 	{
-		return a_in.masterEnabled &&
-		       a_in.motionMatchingEnabled &&
-		       a_in.isThirdPerson &&
-		       !a_in.isFirstPerson &&
-		       !a_in.weaponDrawn &&
-		       !a_in.isSittingOrSleeping &&
-		       !a_in.isFurnitureExit &&
-		       !a_in.isPairedAnim &&
-		       !a_in.isBleedingOut &&
-		       !a_in.isStaggered &&
-		       !a_in.fullBodyActionHeld &&
-		       !a_in.animObjHeld &&
-		       !a_in.powerCastHeld &&
-		       !a_in.osfBlocksLocomotion &&
-		       ((a_in.externalLeaseMask & a_in.blockingLeaseMask) == 0u);
+		return in.masterEnabled &&
+		       in.motionMatchingEnabled &&
+		       in.isThirdPerson &&
+		       !in.isFirstPerson &&
+		       !in.weaponDrawn &&
+		       !in.isSittingOrSleeping &&
+		       !in.isFurnitureExit &&
+		       !in.isPairedAnim &&
+		       !in.isBleedingOut &&
+		       !in.isStaggered &&
+		       !in.fullBodyActionHeld &&
+		       !in.animObjHeld &&
+		       !in.powerCastHeld &&
+		       !in.osfBlocksLocomotion &&
+		       ((in.externalLeaseMask & in.blockingLeaseMask) == 0u);
 	}
 
 	class AerialBodyDynamicsController
@@ -177,64 +177,64 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			_blendAlpha = 0.0f;
-			_bankRoll = 0.0f;
-			_bodyPitch = 0.0f;
-			_legTrailPitch = 0.0f;
-			_legTrailRoll = 0.0f;
-			_thrustKick = 0.0f;
-			_headLookYawCw = 0.0f;
-			_headLookPitch = 0.0f;
-			_prevMode = AerialDynamicsMode::kOff;
-			_prevLocalRight = 0.0f;
-			_prevLocalFwd = 0.0f;
-			_prevVelZ = 0.0f;
-			_prevHeading = 0.0f;
-			_hasPrev = false;
-			_lastOut = {};
+			m_blendAlpha = 0.0f;
+			m_bankRoll = 0.0f;
+			m_bodyPitch = 0.0f;
+			m_legTrailPitch = 0.0f;
+			m_legTrailRoll = 0.0f;
+			m_thrustKick = 0.0f;
+			m_headLookYawCw = 0.0f;
+			m_headLookPitch = 0.0f;
+			m_prevMode = AerialDynamicsMode::kOff;
+			m_prevLocalRight = 0.0f;
+			m_prevLocalFwd = 0.0f;
+			m_prevVelZ = 0.0f;
+			m_prevHeading = 0.0f;
+			m_hasPrev = false;
+			m_lastOut = {};
 		}
 
-		[[nodiscard]] AerialDynamicsOutput Update(const AerialDynamicsInput& a_in, const Config& a_cfg = {}) noexcept
+		[[nodiscard]] AerialDynamicsOutput Update(const AerialDynamicsInput& in, const Config& cfg = {}) noexcept
 		{
-			const float dt = std::clamp(a_in.dt, 0.0f, 0.1f);
+			const float dt = std::clamp(in.dt, 0.0f, 0.1f);
 			if (dt <= 1e-5f) {
-				return _lastOut;
+				return m_lastOut;
 			}
 
 			// Transform world horizontal velocity into actor-local (+X right, +Y forward).
 			float localRight = 0.0f;
 			float localFwd = 0.0f;
-			Math::WorldDeltaToActorLocal(a_in.velX, a_in.velY, a_in.headingRad, localRight, localFwd);
+			Math::WorldDeltaToActorLocal(in.velX, in.velY, in.headingRad, localRight, localFwd);
 			const float speedXY = Math::FastHypot(localRight, localFwd);
 
 			float latAccel = 0.0f;
 			float fwdAccel = 0.0f;
 			float vertAccel = 0.0f;
 			float angVelCw = 0.0f;
-			if (_hasPrev) {
-				latAccel = std::clamp((localRight - _prevLocalRight) / dt, -24.0f, 24.0f);
-				fwdAccel = std::clamp((localFwd - _prevLocalFwd) / dt, -24.0f, 24.0f);
-				vertAccel = std::clamp((a_in.velZ - _prevVelZ) / dt, -30.0f, 30.0f);
-				angVelCw = std::clamp(Math::WrapPi(a_in.headingRad - _prevHeading) / dt, -8.0f, 8.0f);
+			if (m_hasPrev) {
+				latAccel = std::clamp((localRight - m_prevLocalRight) / dt, -24.0f, 24.0f);
+				fwdAccel = std::clamp((localFwd - m_prevLocalFwd) / dt, -24.0f, 24.0f);
+				vertAccel = std::clamp((in.velZ - m_prevVelZ) / dt, -30.0f, 30.0f);
+				angVelCw = std::clamp(Math::WrapPi(in.headingRad - m_prevHeading) / dt, -8.0f, 8.0f);
 			}
 
 			// Trigger crisp thruster-ignition kick when entering Boost or GravDash, or on strong re-boost surge.
 			const bool enteredThrust =
-				(a_in.mode == AerialDynamicsMode::kBoost && _prevMode != AerialDynamicsMode::kBoost) ||
-				(a_in.mode == AerialDynamicsMode::kGravDash && _prevMode != AerialDynamicsMode::kGravDash);
+				(in.mode == AerialDynamicsMode::kBoost && m_prevMode != AerialDynamicsMode::kBoost) ||
+				(in.mode == AerialDynamicsMode::kGravDash && m_prevMode != AerialDynamicsMode::kGravDash);
 			const bool reboostSurge =
-				(a_in.mode == AerialDynamicsMode::kBoost && vertAccel > 10.0f && _thrustKick < 0.03f);
+				(in.mode == AerialDynamicsMode::kBoost && vertAccel > 10.0f && m_thrustKick < 0.03f);
 			if (enteredThrust || reboostSurge) {
-				const float kickDir = (a_in.mode == AerialDynamicsMode::kGravDash || localFwd > 5.0f) ? 1.0f : -0.65f;
-				_thrustKick = std::clamp(_thrustKick + a_cfg.ignitionKickRad * kickDir, -0.14f, 0.14f);
+				const float kickDir = (in.mode == AerialDynamicsMode::kGravDash || localFwd > 5.0f) ? 1.0f : -0.65f;
+				m_thrustKick = std::clamp(m_thrustKick + cfg.ignitionKickRad * kickDir, -0.14f, 0.14f);
 			}
-			_thrustKick *= std::exp(-Math::kLn2 * dt / std::max(0.02f, a_cfg.ignitionDecayHalfLifeSec));
-			if (std::abs(_thrustKick) < 1e-4f) {
-				_thrustKick = 0.0f;
+			m_thrustKick *= std::exp(-Math::kLn2 * dt / std::max(0.02f, cfg.ignitionDecayHalfLifeSec));
+			if (std::abs(m_thrustKick) < 1e-4f) {
+				m_thrustKick = 0.0f;
 			}
 
-			const bool active = (a_in.mode != AerialDynamicsMode::kOff);
-			const float suitDampScale = a_in.wearingSpacesuit ? 1.15f : 1.0f;
+			const bool active = (in.mode != AerialDynamicsMode::kOff);
+			const float suitDampScale = in.wearingSpacesuit ? 1.15f : 1.0f;
 
 			float targetBank = 0.0f;
 			float targetPitch = 0.0f;
@@ -246,51 +246,51 @@ namespace OSF::Locomotion::Animation
 			if (active) {
 				const float turnSpeedFactor = std::clamp(speedXY / 4.5f, 0.0f, 1.6f);
 				const float rawBank =
-					localRight * a_cfg.latVelBankGain +
-					latAccel * a_cfg.latAccelBankGain +
-					angVelCw * speedXY * a_cfg.yawBankGain * turnSpeedFactor;
+					localRight * cfg.latVelBankGain +
+					latAccel * cfg.latAccelBankGain +
+					angVelCw * speedXY * cfg.yawBankGain * turnSpeedFactor;
 
 				const float fwdExcess = (localFwd > 1.5f) ? (localFwd - 1.5f) : ((localFwd < -1.0f) ? (localFwd + 1.0f) : 0.0f);
-				const float fallBrace = (a_in.velZ < -3.5f) ? ((-a_in.velZ - 3.5f) * a_cfg.fallBraceGain) : 0.0f;
+				const float fallBrace = (in.velZ < -3.5f) ? ((-in.velZ - 3.5f) * cfg.fallBraceGain) : 0.0f;
 
-				switch (a_in.mode) {
+				switch (in.mode) {
 				case AerialDynamicsMode::kFreefall: {
-					targetBank = Math::SoftClamp(rawBank, a_cfg.freefallMaxBankRad);
-					const float rawPitch = fwdExcess * a_cfg.fwdVelPitchGain + fwdAccel * (a_cfg.fwdAccelPitchGain * 0.5f) - fallBrace;
+					targetBank = Math::SoftClamp(rawBank, cfg.freefallMaxBankRad);
+					const float rawPitch = fwdExcess * cfg.fwdVelPitchGain + fwdAccel * (cfg.fwdAccelPitchGain * 0.5f) - fallBrace;
 					targetPitch = (rawPitch >= 0.0f)
-						? Math::SoftClamp(rawPitch, a_cfg.freefallMaxFwdPitchRad)
-						: -Math::SoftClamp(-rawPitch, a_cfg.freefallMaxBackPitchRad);
+						? Math::SoftClamp(rawPitch, cfg.freefallMaxFwdPitchRad)
+						: -Math::SoftClamp(-rawPitch, cfg.freefallMaxBackPitchRad);
 					// Legs trail behind fast horizontal velocity and swing softly opposite lateral carve.
 					const float legSpeedGate = std::clamp((speedXY - 1.8f) / 3.0f, 0.0f, 1.0f);
-					targetLegPitch = Math::SoftClamp(localFwd * a_cfg.legTrailVelGain * legSpeedGate, a_cfg.maxLegTrailPitchRad);
-					targetLegRoll = Math::SoftClamp(localRight * a_cfg.legTrailVelGain * legSpeedGate, a_cfg.maxLegTrailRollRad);
+					targetLegPitch = Math::SoftClamp(localFwd * cfg.legTrailVelGain * legSpeedGate, cfg.maxLegTrailPitchRad);
+					targetLegRoll = Math::SoftClamp(localRight * cfg.legTrailVelGain * legSpeedGate, cfg.maxLegTrailRollRad);
 					break;
 				}
 				case AerialDynamicsMode::kBoost:
 				case AerialDynamicsMode::kGravDash:
 				case AerialDynamicsMode::kGlide: {
-					const float bankScale = (a_in.mode == AerialDynamicsMode::kGlide) ? 1.05f : 1.0f;
-					targetBank = Math::SoftClamp(rawBank * bankScale, a_cfg.boostMaxBankRad);
-					const float rawPitch = fwdExcess * (a_cfg.fwdVelPitchGain * 1.15f) +
-					                       fwdAccel * a_cfg.fwdAccelPitchGain -
+					const float bankScale = (in.mode == AerialDynamicsMode::kGlide) ? 1.05f : 1.0f;
+					targetBank = Math::SoftClamp(rawBank * bankScale, cfg.boostMaxBankRad);
+					const float rawPitch = fwdExcess * (cfg.fwdVelPitchGain * 1.15f) +
+					                       fwdAccel * cfg.fwdAccelPitchGain -
 					                       fallBrace * 0.45f +
-					                       _thrustKick;
+					                       m_thrustKick;
 					targetPitch = (rawPitch >= 0.0f)
-						? Math::SoftClamp(rawPitch, a_cfg.boostMaxFwdPitchRad)
-						: -Math::SoftClamp(-rawPitch, a_cfg.boostMaxBackPitchRad);
+						? Math::SoftClamp(rawPitch, cfg.boostMaxFwdPitchRad)
+						: -Math::SoftClamp(-rawPitch, cfg.boostMaxBackPitchRad);
 					break;
 				}
 				case AerialDynamicsMode::kZeroG: {
-					targetBank = Math::SoftClamp(rawBank * 1.15f, a_cfg.zeroGMaxBankRad);
+					targetBank = Math::SoftClamp(rawBank * 1.15f, cfg.zeroGMaxBankRad);
 					// In Zero-G: moving forward tilts smoothly into travel; climbing tilts slightly up (back),
 					// diving tilts smoothly forward (nose-down).
 					const float rawPitch =
-						localFwd * (a_cfg.fwdVelPitchGain * 0.95f) +
-						fwdAccel * (a_cfg.fwdAccelPitchGain * 0.85f) -
-						a_in.velZ * a_cfg.zeroGClimbPitchGain;
+						localFwd * (cfg.fwdVelPitchGain * 0.95f) +
+						fwdAccel * (cfg.fwdAccelPitchGain * 0.85f) -
+						in.velZ * cfg.zeroGClimbPitchGain;
 					targetPitch = (rawPitch >= 0.0f)
-						? Math::SoftClamp(rawPitch, a_cfg.zeroGMaxPitchRad)
-						: -Math::SoftClamp(-rawPitch, a_cfg.zeroGMaxPitchRad);
+						? Math::SoftClamp(rawPitch, cfg.zeroGMaxPitchRad)
+						: -Math::SoftClamp(-rawPitch, cfg.zeroGMaxPitchRad);
 					break;
 				}
 				default:
@@ -299,86 +299,86 @@ namespace OSF::Locomotion::Animation
 
 				// Subtle camera gaze anticipation during additive flight modes (Boost/Glide/Zero-G)
 				// when head/neck isn't claimed by an external headtracking lease.
-				if (a_in.mode != AerialDynamicsMode::kFreefall && !a_in.yieldHeadNeck && !a_in.combatLowerOnly) {
-					const float camErrCw = Math::WrapPi(a_in.cameraYawRad - a_in.headingRad);
+				if (in.mode != AerialDynamicsMode::kFreefall && !in.yieldHeadNeck && !in.combatLowerOnly) {
+					const float camErrCw = Math::WrapPi(in.cameraYawRad - in.headingRad);
 					if (std::abs(camErrCw) < 1.85f) {
 						const float frontFade = (std::abs(camErrCw) > 1.20f)
 							? std::clamp((1.85f - std::abs(camErrCw)) / (1.85f - 1.20f), 0.0f, 1.0f)
 							: 1.0f;
 						targetLookYaw = std::clamp(camErrCw * 0.35f, -0.42f, 0.42f) * frontFade;
-						if (std::isfinite(a_in.cameraPitchRad)) {
-							targetLookPitch = std::clamp(a_in.cameraPitchRad * 0.50f, -0.38f, 0.45f) * frontFade;
+						if (std::isfinite(in.cameraPitchRad)) {
+							targetLookPitch = std::clamp(in.cameraPitchRad * 0.50f, -0.38f, 0.45f) * frontFade;
 						}
 					}
 				}
 			}
 
 			const float envAlpha = Math::ExpAlpha(
-				dt, active ? a_cfg.fadeInHalfLifeSec : a_cfg.fadeOutHalfLifeSec);
-			_blendAlpha += ((active ? 1.0f : 0.0f) - _blendAlpha) * envAlpha;
-			if (!active && _blendAlpha < 1e-3f) {
-				_blendAlpha = 0.0f;
+				dt, active ? cfg.fadeInHalfLifeSec : cfg.fadeOutHalfLifeSec);
+			m_blendAlpha += ((active ? 1.0f : 0.0f) - m_blendAlpha) * envAlpha;
+			if (!active && m_blendAlpha < 1e-3f) {
+				m_blendAlpha = 0.0f;
 			}
 
-			const float bankAlpha = Math::ExpAlpha(dt, a_cfg.bankHalfLifeSec * suitDampScale);
-			const float pitchAlpha = Math::ExpAlpha(dt, a_cfg.pitchHalfLifeSec * suitDampScale);
-			const float legAlpha = Math::ExpAlpha(dt, a_cfg.legHalfLifeSec * suitDampScale);
+			const float bankAlpha = Math::ExpAlpha(dt, cfg.bankHalfLifeSec * suitDampScale);
+			const float pitchAlpha = Math::ExpAlpha(dt, cfg.pitchHalfLifeSec * suitDampScale);
+			const float legAlpha = Math::ExpAlpha(dt, cfg.legHalfLifeSec * suitDampScale);
 
-			_bankRoll += (targetBank - _bankRoll) * bankAlpha;
-			_bodyPitch += (targetPitch - _bodyPitch) * pitchAlpha;
-			_legTrailPitch += (targetLegPitch - _legTrailPitch) * legAlpha;
-			_legTrailRoll += (targetLegRoll - _legTrailRoll) * legAlpha;
-			_headLookYawCw += (targetLookYaw - _headLookYawCw) * bankAlpha;
-			_headLookPitch += (targetLookPitch - _headLookPitch) * pitchAlpha;
+			m_bankRoll += (targetBank - m_bankRoll) * bankAlpha;
+			m_bodyPitch += (targetPitch - m_bodyPitch) * pitchAlpha;
+			m_legTrailPitch += (targetLegPitch - m_legTrailPitch) * legAlpha;
+			m_legTrailRoll += (targetLegRoll - m_legTrailRoll) * legAlpha;
+			m_headLookYawCw += (targetLookYaw - m_headLookYawCw) * bankAlpha;
+			m_headLookPitch += (targetLookPitch - m_headLookPitch) * pitchAlpha;
 
-			_prevMode = a_in.mode;
-			_prevLocalRight = localRight;
-			_prevLocalFwd = localFwd;
-			_prevVelZ = a_in.velZ;
-			_prevHeading = a_in.headingRad;
-			_hasPrev = true;
+			m_prevMode = in.mode;
+			m_prevLocalRight = localRight;
+			m_prevLocalFwd = localFwd;
+			m_prevVelZ = in.velZ;
+			m_prevHeading = in.headingRad;
+			m_hasPrev = true;
 
-			_lastOut = {
-				.blendAlpha = _blendAlpha,
-				.bankRollRad = _bankRoll * _blendAlpha,
-				.bodyPitchRad = _bodyPitch * _blendAlpha,
-				.legTrailPitchRad = _legTrailPitch * _blendAlpha,
-				.legTrailRollRad = _legTrailRoll * _blendAlpha,
-				.thrustKickRad = _thrustKick * _blendAlpha,
-				.headLookYawCw = _headLookYawCw * _blendAlpha,
-				.headLookPitch = _headLookPitch * _blendAlpha,
+			m_lastOut = {
+				.blendAlpha = m_blendAlpha,
+				.bankRollRad = m_bankRoll * m_blendAlpha,
+				.bodyPitchRad = m_bodyPitch * m_blendAlpha,
+				.legTrailPitchRad = m_legTrailPitch * m_blendAlpha,
+				.legTrailRollRad = m_legTrailRoll * m_blendAlpha,
+				.thrustKickRad = m_thrustKick * m_blendAlpha,
+				.headLookYawCw = m_headLookYawCw * m_blendAlpha,
+				.headLookPitch = m_headLookPitch * m_blendAlpha,
 			};
-			return _lastOut;
+			return m_lastOut;
 		}
 
 		// Convert actor-space adjustments to each joint's local frame using the new
 		// parent rotation. In combat, apply the tilt only to COM and the legs.
 		static void ApplyToPose(
-			std::vector<Matching::InertialPoseJoint>& a_ioPose,
-			const AerialBodyChainIndices&             a_chain,
-			const AerialDynamicsOutput&               a_out,
-			bool                                      a_combatLowerOnly = false,
-			bool                                      a_yieldHeadNeck = false,
-			bool                                      a_applyLegTrail = true,
-			bool                                      a_applyAdditiveGaze = false,
-			const Config&                             a_cfg = {}) noexcept
+			std::vector<Matching::InertialPoseJoint>& ioPose,
+			const AerialBodyChainIndices&             chain,
+			const AerialDynamicsOutput&               out,
+			bool                                      combatLowerOnly = false,
+			bool                                      yieldHeadNeck = false,
+			bool                                      applyLegTrail = true,
+			bool                                      applyAdditiveGaze = false,
+			const Config&                             cfg = {}) noexcept
 		{
-			if (!a_out.IsNonZero() || !a_chain.HasSpine()) {
+			if (!out.IsNonZero() || !chain.HasSpine()) {
 				return;
 			}
-			const std::size_t n = a_ioPose.size();
-			if (static_cast<std::size_t>(a_chain.com) >= n) {
+			const std::size_t n = ioPose.size();
+			if (static_cast<std::size_t>(chain.com) >= n) {
 				return;
 			}
 
 			// 1. Apply 42% of total bank & pitch at COM so pelvis + legs carve organically with torso.
 			constexpr float kComShare = 0.42f;
-			const float comRoll = a_out.bankRollRad * kComShare;
-			const float comPitch = -a_out.bodyPitchRad * kComShare;  // QuatPitchX(-theta) tilts +Z forward (+Y)
+			const float comRoll = out.bankRollRad * kComShare;
+			const float comPitch = -out.bodyPitchRad * kComShare;  // QuatPitchX(-theta) tilts +Z forward (+Y)
 
 			float oldComW[4];
 			for (int k = 0; k < 4; ++k) {
-				oldComW[k] = a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k];
+				oldComW[k] = ioPose[static_cast<std::size_t>(chain.com)].rot[k];
 			}
 			Math::QuatNormalize(oldComW);
 
@@ -390,42 +390,42 @@ namespace OSF::Locomotion::Animation
 			Math::QuatNormalize(newComW);
 
 			for (int k = 0; k < 4; ++k) {
-				a_ioPose[static_cast<std::size_t>(a_chain.com)].rot[k] = newComW[k];
+				ioPose[static_cast<std::size_t>(chain.com)].rot[k] = newComW[k];
 			}
 
 			// 2. Apply subtle secondary trailing inertia to L_Thigh & R_Thigh in actor-space (under COM -> C_Hips).
-			if (a_applyLegTrail &&
-			    (std::abs(a_out.legTrailPitchRad) > 1e-4f || std::abs(a_out.legTrailRollRad) > 1e-4f) &&
-			    a_chain.hips >= 0 && static_cast<std::size_t>(a_chain.hips) < n) {
+			if (applyLegTrail &&
+			    (std::abs(out.legTrailPitchRad) > 1e-4f || std::abs(out.legTrailRollRad) > 1e-4f) &&
+			    chain.hips >= 0 && static_cast<std::size_t>(chain.hips) < n) {
 				float hipsOldW[4], hipsNewW[4];
-				Math::QuatMul(oldComW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, hipsOldW);
+				Math::QuatMul(oldComW, ioPose[static_cast<std::size_t>(chain.hips)].rot, hipsOldW);
 				Math::QuatNormalize(hipsOldW);
-				Math::QuatMul(newComW, a_ioPose[static_cast<std::size_t>(a_chain.hips)].rot, hipsNewW);
+				Math::QuatMul(newComW, ioPose[static_cast<std::size_t>(chain.hips)].rot, hipsNewW);
 				Math::QuatNormalize(hipsNewW);
 
 				// Remember: COM already received kComShare of bank/pitch (which swings legs backward/left).
 				// Layer the incremental secondary leg trail cleanly in actor-space on top of hipsNewW.
 				float qLegRoll[4], qLegPitch[4], qLegAdd[4];
-				Math::QuatRollY(a_out.legTrailRollRad, qLegRoll);
-				Math::QuatPitchX(-a_out.legTrailPitchRad, qLegPitch);
+				Math::QuatRollY(out.legTrailRollRad, qLegRoll);
+				Math::QuatPitchX(-out.legTrailPitchRad, qLegPitch);
 				Math::QuatMul(qLegRoll, qLegPitch, qLegAdd);
 
 				const float invHipsNew[4]{ -hipsNewW[0], -hipsNewW[1], -hipsNewW[2], hipsNewW[3] };
-				const int thighs[2]{ a_chain.lThigh, a_chain.rThigh };
+				const int thighs[2]{ chain.lThigh, chain.rThigh };
 				for (int tIdx : thighs) {
 					if (tIdx < 0 || static_cast<std::size_t>(tIdx) >= n) continue;
 					float oldThighW[4], desiredThighW[4], newThighLocal[4];
-					Math::QuatMul(hipsNewW, a_ioPose[static_cast<std::size_t>(tIdx)].rot, oldThighW);
+					Math::QuatMul(hipsNewW, ioPose[static_cast<std::size_t>(tIdx)].rot, oldThighW);
 					Math::QuatMul(qLegAdd, oldThighW, desiredThighW);
 					Math::QuatMul(invHipsNew, desiredThighW, newThighLocal);
 					Math::QuatNormalize(newThighLocal);
 					for (int k = 0; k < 4; ++k) {
-						a_ioPose[static_cast<std::size_t>(tIdx)].rot[k] = newThighLocal[k];
+						ioPose[static_cast<std::size_t>(tIdx)].rot[k] = newThighLocal[k];
 					}
 				}
 			}
 
-			if (a_combatLowerOnly) {
+			if (combatLowerOnly) {
 				// Upper-body preservation cancels the COM tilt at C_Spine and C_Spine1.
 				return;
 			}
@@ -442,8 +442,8 @@ namespace OSF::Locomotion::Animation
 			constexpr float kSpineTotalW[4]{ 0.56f, 0.72f, 0.87f, 1.00f };
 			constexpr float kSpineGazeW[4]{ 0.00f, 0.04f, 0.10f, 0.22f };
 			for (int i = 0; i < 4; ++i) {
-				if (a_chain.spine[i] >= 0 && static_cast<std::size_t>(a_chain.spine[i]) < n) {
-					chainIdx[count] = a_chain.spine[i];
+				if (chain.spine[i] >= 0 && static_cast<std::size_t>(chain.spine[i]) < n) {
+					chainIdx[count] = chain.spine[i];
 					totalFrac[count] = kSpineTotalW[i];
 					headCounter[count] = 0.0f;
 					gazeFrac[count] = kSpineGazeW[i];
@@ -452,10 +452,10 @@ namespace OSF::Locomotion::Animation
 			}
 			constexpr float kHeadCounterW[3]{ 0.35f, 0.70f, 1.00f };
 			constexpr float kHeadGazeW[3]{ 0.50f, 0.76f, 1.00f };
-			if (!a_yieldHeadNeck) {
+			if (!yieldHeadNeck) {
 				for (int i = 0; i < 3; ++i) {
-					if (a_chain.head[i] >= 0 && static_cast<std::size_t>(a_chain.head[i]) < n) {
-						chainIdx[count] = a_chain.head[i];
+					if (chain.head[i] >= 0 && static_cast<std::size_t>(chain.head[i]) < n) {
+						chainIdx[count] = chain.head[i];
 						totalFrac[count] = 1.0f;
 						headCounter[count] = kHeadCounterW[i];
 						gazeFrac[count] = kHeadGazeW[i];
@@ -471,7 +471,7 @@ namespace OSF::Locomotion::Animation
 			float oldW[7][4]{};
 			float curW[4]{ oldComW[0], oldComW[1], oldComW[2], oldComW[3] };
 			for (int i = 0; i < count; ++i) {
-				Math::QuatMul(curW, a_ioPose[static_cast<std::size_t>(chainIdx[i])].rot, oldW[i]);
+				Math::QuatMul(curW, ioPose[static_cast<std::size_t>(chainIdx[i])].rot, oldW[i]);
 				Math::QuatNormalize(oldW[i]);
 				for (int k = 0; k < 4; ++k) curW[k] = oldW[i][k];
 			}
@@ -479,12 +479,12 @@ namespace OSF::Locomotion::Animation
 			// Apply cumulative desired actor-space orientation starting from newComW.
 			float newParentW[4]{ newComW[0], newComW[1], newComW[2], newComW[3] };
 			for (int i = 0; i < count; ++i) {
-				const float roll = a_out.bankRollRad * (totalFrac[i] - a_cfg.headCounterRollFrac * headCounter[i]);
-				float pitch = -a_out.bodyPitchRad * (totalFrac[i] - a_cfg.headCounterPitchFrac * headCounter[i]);
+				const float roll = out.bankRollRad * (totalFrac[i] - cfg.headCounterRollFrac * headCounter[i]);
+				float pitch = -out.bodyPitchRad * (totalFrac[i] - cfg.headCounterPitchFrac * headCounter[i]);
 				float yawCcw = 0.0f;
-				if (a_applyAdditiveGaze) {
-					pitch += a_out.headLookPitch * gazeFrac[i];
-					yawCcw = -a_out.headLookYawCw * gazeFrac[i];
+				if (applyAdditiveGaze) {
+					pitch += out.headLookPitch * gazeFrac[i];
+					yawCcw = -out.headLookYawCw * gazeFrac[i];
 				}
 
 				float qRoll[4], qPitch[4], qYaw[4], qRP[4], qAdd[4];
@@ -502,29 +502,29 @@ namespace OSF::Locomotion::Animation
 				Math::QuatMul(invParent, desiredW, newLocal);
 				Math::QuatNormalize(newLocal);
 				for (int k = 0; k < 4; ++k) {
-					a_ioPose[static_cast<std::size_t>(chainIdx[i])].rot[k] = newLocal[k];
+					ioPose[static_cast<std::size_t>(chainIdx[i])].rot[k] = newLocal[k];
 					newParentW[k] = desiredW[k];
 				}
 			}
 		}
 
-		[[nodiscard]] const AerialDynamicsOutput& LastOutput() const noexcept { return _lastOut; }
+		[[nodiscard]] const AerialDynamicsOutput& LastOutput() const noexcept { return m_lastOut; }
 
 	private:
-		float                _blendAlpha = 0.0f;
-		float                _bankRoll = 0.0f;
-		float                _bodyPitch = 0.0f;
-		float                _legTrailPitch = 0.0f;
-		float                _legTrailRoll = 0.0f;
-		float                _thrustKick = 0.0f;
-		float                _headLookYawCw = 0.0f;
-		float                _headLookPitch = 0.0f;
-		AerialDynamicsMode   _prevMode = AerialDynamicsMode::kOff;
-		float                _prevLocalRight = 0.0f;
-		float                _prevLocalFwd = 0.0f;
-		float                _prevVelZ = 0.0f;
-		float                _prevHeading = 0.0f;
-		bool                 _hasPrev = false;
-		AerialDynamicsOutput _lastOut{};
+		float                m_blendAlpha = 0.0f;
+		float                m_bankRoll = 0.0f;
+		float                m_bodyPitch = 0.0f;
+		float                m_legTrailPitch = 0.0f;
+		float                m_legTrailRoll = 0.0f;
+		float                m_thrustKick = 0.0f;
+		float                m_headLookYawCw = 0.0f;
+		float                m_headLookPitch = 0.0f;
+		AerialDynamicsMode   m_prevMode = AerialDynamicsMode::kOff;
+		float                m_prevLocalRight = 0.0f;
+		float                m_prevLocalFwd = 0.0f;
+		float                m_prevVelZ = 0.0f;
+		float                m_prevHeading = 0.0f;
+		bool                 m_hasPrev = false;
+		AerialDynamicsOutput m_lastOut{};
 	};
 }

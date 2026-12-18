@@ -264,60 +264,60 @@ namespace OSF::Locomotion::Animation
 
 	// Share the stop gates between playback and the full-body motion tests.
 	inline void ConfigureStopFootLock(
-		FootLockController::Config& a_cfg, const Matching::MotionDatabase& a_db,
-		const Matching::ClipEntry& a_clip, const Matching::QueryFeatures& a_query,
-		float a_timeSec, float a_primaryWeight) noexcept
+		FootLockController::Config& cfg, const Matching::MotionDatabase& db,
+		const Matching::ClipEntry& clip, const Matching::QueryFeatures& query,
+		float timeSec, float primaryWeight) noexcept
 	{
-		const float speed = a_query.actualSpeedXY;
-		const float blend = Math::Smoothstep(0.65f, 0.95f, a_primaryWeight);
+		const float speed = query.actualSpeedXY;
+		const float blend = Math::Smoothstep(0.65f, 0.95f, primaryWeight);
 		const float speedGate = std::clamp((2.80f - speed) / 1.40f, 0.0f, 1.0f);
-		a_cfg.lockStrength = blend * speedGate * Math::Smoothstep(0.03f, 0.14f, speed);
-		a_cfg.stopSupport = -1;
-		a_cfg.pinForefoot = false;
-		if (a_clip.stopStyle != Matching::StopStyle::kForward) {
+		cfg.lockStrength = blend * speedGate * Math::Smoothstep(0.03f, 0.14f, speed);
+		cfg.stopSupport = -1;
+		cfg.pinForefoot = false;
+		if (clip.stopStyle != Matching::StopStyle::kForward) {
 			// Side steps and pivots can exchange support after speed reaches zero.
 			// Pin from each contact in world space, without projecting a straight
 			// step forward or pulling the swing foot to the final idle pose.
-			const float framesToIdle = static_cast<float>(a_clip.stopSettleFrame) - a_timeSec * a_clip.fps;
-			const float remainingYaw = Matching::TurnPhaseMatcher::RemainingYawCcw(a_db, a_clip, a_timeSec);
+			const float framesToIdle = static_cast<float>(clip.stopSettleFrame) - timeSec * clip.fps;
+			const float remainingYaw = Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, timeSec);
 			const float hold = std::abs(remainingYaw) > 0.08f ? 1.0f :
-				Math::Smoothstep(0.0f, 0.30f, framesToIdle / a_clip.fps);
-			a_cfg.lockStrength = Math::Smoothstep(0.50f, 0.80f, a_primaryWeight) * speedGate * hold;
+				Math::Smoothstep(0.0f, 0.30f, framesToIdle / clip.fps);
+			cfg.lockStrength = Math::Smoothstep(0.50f, 0.80f, primaryWeight) * speedGate * hold;
 			return;
 		}
 
 		// The upright and running brakes have one support foot at zero speed. Let the other
 		// foot descend freely, and leave ordinary walks and combat stops unchanged.
-		const bool running = Matching::MotionMatcher::IsSpringRunStop(a_clip, a_query);
-		if ((!running && !Matching::MotionMatcher::IsUprightJogStop(a_clip, a_query)) || a_query.isMoving ||
-		    a_clip.stopZeroSpeedFrame == 0 || a_clip.stopSettleFrame <= a_clip.stopZeroSpeedFrame ||
-		    a_clip.stopSettleFrame >= a_clip.frameCount ||
-		    static_cast<std::size_t>(a_clip.startFrameIndex) + a_clip.frameCount > a_db.frames.size()) return;
-		const auto* frames = a_db.frames.data() + a_clip.startFrameIndex;
-		const auto& plant = frames[a_clip.stopZeroSpeedFrame];
+		const bool running = Matching::MotionMatcher::IsSpringRunStop(clip, query);
+		if ((!running && !Matching::MotionMatcher::IsUprightJogStop(clip, query)) || query.isMoving ||
+		    clip.stopZeroSpeedFrame == 0 || clip.stopSettleFrame <= clip.stopZeroSpeedFrame ||
+		    clip.stopSettleFrame >= clip.frameCount ||
+		    static_cast<std::size_t>(clip.startFrameIndex) + clip.frameCount > db.frames.size()) return;
+		const auto* frames = db.frames.data() + clip.startFrameIndex;
+		const auto& plant = frames[clip.stopZeroSpeedFrame];
 		const bool left = plant.contactL > plant.contactR;
-		if (std::max(plant.contactL, plant.contactR) < a_cfg.acquireThreshold ||
-		    std::min(plant.contactL, plant.contactR) >= a_cfg.releaseThreshold) return;
+		if (std::max(plant.contactL, plant.contactR) < cfg.acquireThreshold ||
+		    std::min(plant.contactL, plant.contactR) >= cfg.releaseThreshold) return;
 
-		const float frame = a_timeSec * a_clip.fps;
-		if (!(frame >= 0.0f && frame < a_clip.stopSettleFrame)) return;
-		a_cfg.stopSupport = left ? 0 : 1;
-		a_cfg.pinForefoot = running;
+		const float frame = timeSec * clip.fps;
+		if (!(frame >= 0.0f && frame < clip.stopSettleFrame)) return;
+		cfg.stopSupport = left ? 0 : 1;
+		cfg.pinForefoot = running;
 		// The incoming plant can take over as soon as its pose dominates and
 		// the IK reach check passes, even while the other leg is blending.
-		a_cfg.stopSupportStrength = Math::Smoothstep(0.50f, 0.75f, a_primaryWeight) * speedGate;
+		cfg.stopSupportStrength = Math::Smoothstep(0.50f, 0.75f, primaryWeight) * speedGate;
 		const auto* anchor = left ? plant.lFootLocal : plant.rFootLocal;
-		a_cfg.stopPlantLocal = { anchor[0], anchor[1] + std::max(0.0f, a_query.predictedStopDistM), 0.0f };
+		cfg.stopPlantLocal = { anchor[0], anchor[1] + std::max(0.0f, query.predictedStopDistM), 0.0f };
 
 		// During the step back, remove the pin correction in proportion to
 		// authored travel. A time-based decay can finish before the foot moves.
-		const auto& end = frames[a_clip.stopSettleFrame - 1];
+		const auto& end = frames[clip.stopSettleFrame - 1];
 		const float* dest = left ? end.lFootLocal : end.rFootLocal;
-		const float cursor = std::min(frame, static_cast<float>(a_clip.stopSettleFrame - 1));
+		const float cursor = std::min(frame, static_cast<float>(clip.stopSettleFrame - 1));
 		const auto i = static_cast<std::uint32_t>(cursor);
 		const float* p0 = left ? frames[i].lFootLocal : frames[i].rFootLocal;
 		const float* p1 = left ? frames[i + 1].lFootLocal : frames[i + 1].rFootLocal;
-		a_cfg.stopReturnDistance = Math::FastHypot(
+		cfg.stopReturnDistance = Math::FastHypot(
 			std::lerp(p0[0], p1[0], cursor - i) - dest[0],
 			std::lerp(p0[1], p1[1], cursor - i) - dest[1]);
 	}

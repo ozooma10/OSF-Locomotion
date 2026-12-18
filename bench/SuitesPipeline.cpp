@@ -117,12 +117,12 @@ namespace OSF::Locomotion::Bench
 			std::int64_t             ticks = 0;
 			Telemetry::AllocCounters allocs{};
 
-			[[nodiscard]] StageDelta operator-(const StageStamp& a_rhs) const noexcept
+			[[nodiscard]] StageDelta operator-(const StageStamp& rhs) const noexcept
 			{
 				return StageDelta{
-					ticks - a_rhs.ticks,
-					allocs.allocs >= a_rhs.allocs.allocs ? (allocs.allocs - a_rhs.allocs.allocs) : 0u,
-					allocs.bytes >= a_rhs.allocs.bytes ? (allocs.bytes - a_rhs.allocs.bytes) : 0u
+					ticks - rhs.ticks,
+					allocs.allocs >= rhs.allocs.allocs ? (allocs.allocs - rhs.allocs.allocs) : 0u,
+					allocs.bytes >= rhs.allocs.bytes ? (allocs.bytes - rhs.allocs.bytes) : 0u
 				};
 			}
 		};
@@ -134,26 +134,26 @@ namespace OSF::Locomotion::Bench
 			std::array<std::uint64_t, static_cast<std::size_t>(E2EStage::kCount)>       allocBytes{};
 			bool enabled = false;
 
-			void Reset(bool a_enable, std::size_t a_reserveFrames)
+			void Reset(bool enable, std::size_t reserveFrames)
 			{
 				Telemetry::ScopedAllocIgnore ignoreAlloc{};
-				enabled = a_enable;
+				enabled = enable;
 				allocs.fill(0u);
 				allocBytes.fill(0u);
 				for (auto& v : samples) {
 					v.clear();
-					if (a_enable) v.reserve(a_reserveFrames);
+					if (enable) v.reserve(reserveFrames);
 				}
 			}
 
-			void Record(E2EStage a_stage, StageDelta a_delta, double a_usPerTick)
+			void Record(E2EStage stage, StageDelta delta, double usPerTick)
 			{
 				if (!enabled) return;
 				Telemetry::ScopedAllocIgnore ignoreAlloc{};
-				const auto idx = static_cast<std::size_t>(a_stage);
-				samples[idx].push_back(static_cast<double>(a_delta.ticks) * a_usPerTick);
-				allocs[idx] += a_delta.allocs;
-				allocBytes[idx] += a_delta.allocBytes;
+				const auto idx = static_cast<std::size_t>(stage);
+				samples[idx].push_back(static_cast<double>(delta.ticks) * usPerTick);
+				allocs[idx] += delta.allocs;
+				allocBytes[idx] += delta.allocBytes;
 			}
 		};
 
@@ -182,215 +182,215 @@ namespace OSF::Locomotion::Bench
 		class PipelineSimulator
 		{
 		public:
-			PipelineSimulator(const BenchFixture& a_fx, bool a_combatMode) :
-				_fx(a_fx),
-				_combatMode(a_combatMode),
-				_db(a_combatMode ? a_fx.combatDb : a_fx.holsteredDb),
-				_clips(a_combatMode ? a_fx.combatClips : a_fx.holsteredClips)
+			PipelineSimulator(const BenchFixture& fx, bool combatMode) :
+				m_fx(fx),
+				m_combatMode(combatMode),
+				m_db(combatMode ? fx.combatDb : fx.holsteredDb),
+				m_clips(combatMode ? fx.combatClips : fx.holsteredClips)
 			{
-				const int numJoints = _clips.NumJoints();
-				const auto numSoa = static_cast<std::size_t>(_clips.skeleton->num_soa_joints());
-				for (auto& ctx : _samplingCtxs) ctx.Resize(numJoints);
-				for (auto& soa : _slotSoa) soa.resize(numSoa);
-				for (auto& jw : _slotJointWeights) jw.assign(numSoa, ozz::math::simd_float4::one());
-				_blendedSoa.resize(numSoa);
-				_targetPose.resize(static_cast<std::size_t>(numJoints));
-				_displayedPose = a_fx.poseIdle;
-				_inertializer.Resize(static_cast<std::size_t>(numJoints));
-				_stackInertializer.Resize(static_cast<std::size_t>(numJoints));
-				_airborne.Configure(_db);
-				_idleBreak.Configure(_db, 0x5A17E3C1u);
-				_rigBuf = a_fx.rigLocalBuf;
+				const int numJoints = m_clips.NumJoints();
+				const auto numSoa = static_cast<std::size_t>(m_clips.skeleton->num_soa_joints());
+				for (auto& ctx : m_samplingCtxs) ctx.Resize(numJoints);
+				for (auto& soa : m_slotSoa) soa.resize(numSoa);
+				for (auto& jw : m_slotJointWeights) jw.assign(numSoa, ozz::math::simd_float4::one());
+				m_blendedSoa.resize(numSoa);
+				m_targetPose.resize(static_cast<std::size_t>(numJoints));
+				m_displayedPose = fx.poseIdle;
+				m_inertializer.Resize(static_cast<std::size_t>(numJoints));
+				m_stackInertializer.Resize(static_cast<std::size_t>(numJoints));
+				m_airborne.Configure(m_db);
+				m_idleBreak.Configure(m_db, 0x5A17E3C1u);
+				m_rigBuf = fx.rigLocalBuf;
 
 				Reset();
 			}
 
 			void Reset()
 			{
-				_mover.Reset();
-				_trajectory.Reset();
-				_turnPhase.Reset();
-				_blendStack.Reset();
-				_inertializer.Reset();
-				_stackInertializer.Reset();
-				_offsetRoot.Reset();
-				_leanAndLook.Reset();
-				_groundedDyn.Reset();
-				_aerialDyn.Reset();
-				_armClearance.Reset();
-				_footLock.Reset();
-				_footstep.Reset();
-				_airborne.Reset();
+				m_mover.Reset();
+				m_trajectory.Reset();
+				m_turnPhase.Reset();
+				m_blendStack.Reset();
+				m_inertializer.Reset();
+				m_stackInertializer.Reset();
+				m_offsetRoot.Reset();
+				m_leanAndLook.Reset();
+				m_groundedDyn.Reset();
+				m_aerialDyn.Reset();
+				m_armClearance.Reset();
+				m_footLock.Reset();
+				m_footstep.Reset();
+				m_airborne.Reset();
 
-				_nowSec = 0.0;
-				_lastSearchSec = -1.0;
-				_lastSwitchSec = -1.0;
-				_capX = 0.0f;
-				_capY = 0.0f;
-				_heading = 0.0f;
-				_currentClip = _combatMode ? _fx.idxCombatIdle : _fx.idxIdle;
-				_localTimeSec = 0.0f;
-				_playRate = 1.0f;
-				_hasPoseHist = false;
-				_entered = false;
-				_displayedPose = _fx.poseIdle;
-				_inertializer.SeedDisplayed(_displayedPose);
+				m_nowSec = 0.0;
+				m_lastSearchSec = -1.0;
+				m_lastSwitchSec = -1.0;
+				m_capX = 0.0f;
+				m_capY = 0.0f;
+				m_heading = 0.0f;
+				m_currentClip = m_combatMode ? m_fx.idxCombatIdle : m_fx.idxIdle;
+				m_localTimeSec = 0.0f;
+				m_playRate = 1.0f;
+				m_hasPoseHist = false;
+				m_entered = false;
+				m_displayedPose = m_fx.poseIdle;
+				m_inertializer.SeedDisplayed(m_displayedPose);
 
-				const auto& c0 = _db.clips[static_cast<std::size_t>(_currentClip)];
-				_blendStack.PushClip(_currentClip, 0.0f, c0.isLoop, c0.DurationSec(), 1.0f, 0.15f);
+				const auto& c0 = m_db.clips[static_cast<std::size_t>(m_currentClip)];
+				m_blendStack.PushClip(m_currentClip, 0.0f, c0.isLoop, c0.DurationSec(), 1.0f, 0.15f);
 			}
 
 			void StepFrame(
-				const SimFrameInput& a_in,
-				const FeatureFlags&  a_flags,
-				StageCollector&      a_col,
-				float                a_dt = 1.0f / 60.0f)
+				const SimFrameInput& in,
+				const FeatureFlags&  flags,
+				StageCollector&      col,
+				float                deltaTime = 1.0f / 60.0f)
 			{
 				const double usPerTick = 1.0e6 / detail::QpcFreqHz();
 				auto mark = [&]() noexcept -> StageStamp {
-					if (!a_col.enabled) return {};
+					if (!col.enabled) return {};
 					return StageStamp{ detail::NowQpc(), Telemetry::CurrentThreadAllocs() };
 				};
 
-				_nowSec += a_dt;
-				const auto& feel = _fx.feelProfile;
+				m_nowSec += deltaTime;
+				const auto& feel = m_fx.feelProfile;
 
 				// Stage 01: SmoothMover
 				auto t0 = mark();
 				SmoothMover::StepOutput moveOut{};
-				if (_combatMode) {
-					const float nativeSpd = a_in.crouch ? 2.0f : (a_in.walk ? 1.7f : 3.75f);
-					moveOut = _mover.StepStrafe(a_in.moveX, a_in.moveY, nativeSpd, a_in.camYaw, a_dt, feel.mover, a_in.crouch, {});
-					_heading = a_in.camYaw;
+				if (m_combatMode) {
+					const float nativeSpd = in.crouch ? 2.0f : (in.walk ? 1.7f : 3.75f);
+					moveOut = m_mover.StepStrafe(in.moveX, in.moveY, nativeSpd, in.camYaw, deltaTime, feel.mover, in.crouch, {});
+					m_heading = in.camYaw;
 				} else {
-					moveOut = _mover.Step(a_in.moveX, a_in.moveY, a_in.sprint, a_in.walk, a_in.camYaw, _heading, a_dt, feel.mover, a_in.crouch, {}, 1.0f);
-					_heading = Math::Wrap2Pi(_heading + moveOut.yawVelRadS * a_dt);
+					moveOut = m_mover.Step(in.moveX, in.moveY, in.sprint, in.walk, in.camYaw, m_heading, deltaTime, feel.mover, in.crouch, {}, 1.0f);
+					m_heading = Math::Wrap2Pi(m_heading + moveOut.yawVelRadS * deltaTime);
 				}
-				_capX += moveOut.velX * a_dt;
-				_capY += moveOut.velY * a_dt;
-				_mover.ObserveCapsulePosition(_capX, _capY, a_dt, false);
-				a_col.Record(E2EStage::kSmoothMover, mark() - t0, usPerTick);
+				m_capX += moveOut.velX * deltaTime;
+				m_capY += moveOut.velY * deltaTime;
+				m_mover.ObserveCapsulePosition(m_capX, m_capY, deltaTime, false);
+				col.Record(E2EStage::kSmoothMover, mark() - t0, usPerTick);
 
 				// Stage 02: TrajectoryHistory
 				t0 = mark();
-				const float preVisualHeading = _offsetRoot.VisualWorldHeading(_heading);
+				const float preVisualHeading = m_offsetRoot.VisualWorldHeading(m_heading);
 				QueryFeatures query{};
-				if (_combatMode) {
-					_trajectory.UpdateHistoryStrafe(
-						_nowSec, _capX, _capY, _heading, a_in.camYaw, a_in.moveX, a_in.moveY,
-						a_in.sprint, a_in.walk, query, feel.trajectory, a_in.crouch, true, 3.75f,
-						_offsetRoot.VisualYawOffsetCw(), true, moveOut.velX, moveOut.velY, a_dt);
+				if (m_combatMode) {
+					m_trajectory.UpdateHistoryStrafe(
+						m_nowSec, m_capX, m_capY, m_heading, in.camYaw, in.moveX, in.moveY,
+						in.sprint, in.walk, query, feel.trajectory, in.crouch, true, 3.75f,
+						m_offsetRoot.VisualYawOffsetCw(), true, moveOut.velX, moveOut.velY, deltaTime);
 				} else {
-					_trajectory.UpdateHistory(
-						_nowSec, _capX, _capY, preVisualHeading, a_in.camYaw, a_in.moveX, a_in.moveY,
-						a_in.sprint, a_in.walk, query, feel.trajectory, moveOut.inReversalPivot, a_in.crouch,
+					m_trajectory.UpdateHistory(
+						m_nowSec, m_capX, m_capY, preVisualHeading, in.camYaw, in.moveX, in.moveY,
+						in.sprint, in.walk, query, feel.trajectory, moveOut.inReversalPivot, in.crouch,
 						moveOut.committedTurnSign, true, moveOut.velX, moveOut.velY, 1.0f, -1.0f,
-						moveOut.activeTurnSign, a_dt);
+						moveOut.activeTurnSign, deltaTime);
 				}
-				query.slopeState = (!_combatMode && a_in.slopedTerrain) ? 1 : 0;
-				if (_hasPoseHist) {
-					query.lFootLocal[0] = _histLFoot.x; query.lFootLocal[1] = _histLFoot.y; query.lFootLocal[2] = _histLFoot.z;
-					query.rFootLocal[0] = _histRFoot.x; query.rFootLocal[1] = _histRFoot.y; query.rFootLocal[2] = _histRFoot.z;
-					query.lFootVel[0] = _histLFootVel.x; query.lFootVel[1] = _histLFootVel.y; query.lFootVel[2] = _histLFootVel.z;
-					query.rFootVel[0] = _histRFootVel.x; query.rFootVel[1] = _histRFootVel.y; query.rFootVel[2] = _histRFootVel.z;
-					query.hipsVel[0] = _histHipsVel.x; query.hipsVel[1] = _histHipsVel.y; query.hipsVel[2] = _histHipsVel.z;
+				query.slopeState = (!m_combatMode && in.slopedTerrain) ? 1 : 0;
+				if (m_hasPoseHist) {
+					query.lFootLocal[0] = m_histLFoot.x; query.lFootLocal[1] = m_histLFoot.y; query.lFootLocal[2] = m_histLFoot.z;
+					query.rFootLocal[0] = m_histRFoot.x; query.rFootLocal[1] = m_histRFoot.y; query.rFootLocal[2] = m_histRFoot.z;
+					query.lFootVel[0] = m_histLFootVel.x; query.lFootVel[1] = m_histLFootVel.y; query.lFootVel[2] = m_histLFootVel.z;
+					query.rFootVel[0] = m_histRFootVel.x; query.rFootVel[1] = m_histRFootVel.y; query.rFootVel[2] = m_histRFootVel.z;
+					query.hipsVel[0] = m_histHipsVel.x; query.hipsVel[1] = m_histHipsVel.y; query.hipsVel[2] = m_histHipsVel.z;
 				}
-				a_col.Record(E2EStage::kTrajectoryHistory, mark() - t0, usPerTick);
+				col.Record(E2EStage::kTrajectoryHistory, mark() - t0, usPerTick);
 
 				// Stage 03: AirborneUpdate
 				t0 = mark();
 				AirborneInput airIn{};
-				airIn.nowSec = _nowSec;
-				airIn.dt = a_dt;
-				airIn.capsuleZ = a_in.capsuleZ;
+				airIn.nowSec = m_nowSec;
+				airIn.dt = deltaTime;
+				airIn.capsuleZ = in.capsuleZ;
 				airIn.actualSpeedXY = query.actualSpeedXY;
 				airIn.desiredSpeedXY = query.desiredSpeedXY;
 				airIn.hasMoveIntent = query.isMoving;
-				airIn.walkMode = a_in.walk;
-				airIn.sprintHeld = a_in.sprint;
-				airIn.isSneaking = a_in.crouch;
-				airIn.inJumpState = a_in.inAir || a_in.isLanding;
-				airIn.isInAir = a_in.inAir;
-				airIn.isLandingGraph = a_in.isLanding;
+				airIn.walkMode = in.walk;
+				airIn.sprintHeld = in.sprint;
+				airIn.isSneaking = in.crouch;
+				airIn.inJumpState = in.inAir || in.isLanding;
+				airIn.isInAir = in.inAir;
+				airIn.isLandingGraph = in.isLanding;
 				airIn.hasIsTouchingGround = true;
-				airIn.isTouchingGround = !a_in.inAir;
+				airIn.isTouchingGround = !in.inAir;
 				airIn.hasSyncJumpState = true;
-				airIn.syncJumpState = a_in.inAir ? 2 : 0;
+				airIn.syncJumpState = in.inAir ? 2 : 0;
 				airIn.hasGravityScale = true;
-				airIn.nativeGravityScale = a_in.gravityG;
-				airIn.hasGroundDistance = a_in.inAir || a_in.isLanding;
-				airIn.groundDistanceM = a_in.groundDistM;
-				airIn.hasLiveFeet3D = _hasPoseHist;
-				if (_hasPoseHist) {
-					airIn.liveLFootY = _histLFoot.y;
-					airIn.liveRFootY = _histRFoot.y;
-					airIn.liveLFootLocal[0] = _histLFoot.x; airIn.liveLFootLocal[1] = _histLFoot.y; airIn.liveLFootLocal[2] = _histLFoot.z;
-					airIn.liveRFootLocal[0] = _histRFoot.x; airIn.liveRFootLocal[1] = _histRFoot.y; airIn.liveRFootLocal[2] = _histRFoot.z;
+				airIn.nativeGravityScale = in.gravityG;
+				airIn.hasGroundDistance = in.inAir || in.isLanding;
+				airIn.groundDistanceM = in.groundDistM;
+				airIn.hasLiveFeet3D = m_hasPoseHist;
+				if (m_hasPoseHist) {
+					airIn.liveLFootY = m_histLFoot.y;
+					airIn.liveRFootY = m_histRFoot.y;
+					airIn.liveLFootLocal[0] = m_histLFoot.x; airIn.liveLFootLocal[1] = m_histLFoot.y; airIn.liveLFootLocal[2] = m_histLFoot.z;
+					airIn.liveRFootLocal[0] = m_histRFoot.x; airIn.liveRFootLocal[1] = m_histRFoot.y; airIn.liveRFootLocal[2] = m_histRFoot.z;
 				}
-				const AirborneStepResult airStep = _airborne.Update(_db, airIn, _currentClip, _localTimeSec + a_dt * _playRate);
-				a_col.Record(E2EStage::kAirborneUpdate, mark() - t0, usPerTick);
+				const AirborneStepResult airStep = m_airborne.Update(m_db, airIn, m_currentClip, m_localTimeSec + deltaTime * m_playRate);
+				col.Record(E2EStage::kAirborneUpdate, mark() - t0, usPerTick);
 
 				// Advance BlendStack
-				_blendStack.AdvanceSlots(a_dt);
-				if (const auto* prim = _blendStack.PrimarySlot()) {
-					_currentClip = prim->clipIndex;
-					_localTimeSec = prim->localTimeSec;
+				m_blendStack.AdvanceSlots(deltaTime);
+				if (const auto* prim = m_blendStack.PrimarySlot()) {
+					m_currentClip = prim->clipIndex;
+					m_localTimeSec = prim->localTimeSec;
 				}
 
-				const auto& curClip = _db.clips[static_cast<std::size_t>(_currentClip)];
+				const auto& curClip = m_db.clips[static_cast<std::size_t>(m_currentClip)];
 				const std::int32_t curLocalF = std::clamp<int>(
-					static_cast<int>(std::lround(_localTimeSec * curClip.fps)),
+					static_cast<int>(std::lround(m_localTimeSec * curClip.fps)),
 					0, static_cast<int>(curClip.frameCount) - 1);
 
 				// Stage 04 + 05: TrajectoryPredict + MotionMatcher::Search
-				const bool cooldownClear = (_lastSwitchSec < 0.0) || ((_nowSec - _lastSwitchSec) >= (_combatMode ? 0.08 : 0.10));
-				const bool periodicDue = (_lastSearchSec < 0.0) || ((_nowSec - _lastSearchSec) >= 0.035);
-				const bool searchDue = a_flags.motionSearch && !airStep.ownsPose &&
-				                       (a_in.forceSearch || !_entered || (cooldownClear && periodicDue));
+				const bool cooldownClear = (m_lastSwitchSec < 0.0) || ((m_nowSec - m_lastSwitchSec) >= (m_combatMode ? 0.08 : 0.10));
+				const bool periodicDue = (m_lastSearchSec < 0.0) || ((m_nowSec - m_lastSearchSec) >= 0.035);
+				const bool searchDue = flags.motionSearch && !airStep.ownsPose &&
+				                       (in.forceSearch || !m_entered || (cooldownClear && periodicDue));
 				if (airStep.ownsPose && airStep.switchedClip && airStep.clipIndex >= 0) {
-					_currentClip = airStep.clipIndex;
-					const auto& nc = _db.clips[static_cast<std::size_t>(_currentClip)];
-					_localTimeSec = std::clamp(airStep.entryTimeSec, 0.0f, nc.DurationSec());
-					_playRate = airStep.playRate;
-					_lastSwitchSec = _nowSec;
-					_blendStack.PushClip(_currentClip, _localTimeSec, nc.isLoop, nc.DurationSec(), _playRate,
-						a_flags.multiSlotBlend ? 0.18f : 0.04f);
+					m_currentClip = airStep.clipIndex;
+					const auto& nc = m_db.clips[static_cast<std::size_t>(m_currentClip)];
+					m_localTimeSec = std::clamp(airStep.entryTimeSec, 0.0f, nc.DurationSec());
+					m_playRate = airStep.playRate;
+					m_lastSwitchSec = m_nowSec;
+					m_blendStack.PushClip(m_currentClip, m_localTimeSec, nc.isLoop, nc.DurationSec(), m_playRate,
+						flags.multiSlotBlend ? 0.18f : 0.04f);
 				} else if (searchDue) {
 					t0 = mark();
-					if (_combatMode) {
-						_trajectory.PredictFutureStrafe(query);
+					if (m_combatMode) {
+						m_trajectory.PredictFutureStrafe(query);
 					} else {
-						_trajectory.PredictFuture(query);
+						m_trajectory.PredictFuture(query);
 					}
-					a_col.Record(E2EStage::kTrajectoryPredict, mark() - t0, usPerTick);
+					col.Record(E2EStage::kTrajectoryPredict, mark() - t0, usPerTick);
 
 					t0 = mark();
-					_lastSearchSec = _nowSec;
-					const auto match = _combatMode
-						? MotionMatcher::SearchStrafe(_db, query, _entered ? _currentClip : -1, _entered ? curLocalF : 0, a_in.forceSearch)
-						: MotionMatcher::Search(_db, query, _entered ? _currentClip : -1, _entered ? curLocalF : 0, a_in.forceSearch);
-					a_col.Record(E2EStage::kMotionMatcherSearch, mark() - t0, usPerTick);
+					m_lastSearchSec = m_nowSec;
+					const auto match = m_combatMode
+						? MotionMatcher::SearchStrafe(m_db, query, m_entered ? m_currentClip : -1, m_entered ? curLocalF : 0, in.forceSearch)
+						: MotionMatcher::Search(m_db, query, m_entered ? m_currentClip : -1, m_entered ? curLocalF : 0, in.forceSearch);
+					col.Record(E2EStage::kMotionMatcherSearch, mark() - t0, usPerTick);
 
-					if (!_entered || match.switched) {
-						_currentClip = static_cast<std::int32_t>(match.clipIndex);
-						const auto& nc = _db.clips[match.clipIndex];
-						_localTimeSec = static_cast<float>(match.localFrame) / std::max(nc.fps, 1.0f);
-						_lastSwitchSec = _nowSec;
-						if (!a_flags.multiSlotBlend) _blendStack.Reset();
-						const float upperScale = _combatMode ? 1.0f : 1.38f;
-						_blendStack.PushClip(
-							_currentClip, _localTimeSec, nc.isLoop, nc.DurationSec(), 1.0f,
-							a_flags.multiSlotBlend ? 0.22f : 0.04f, 0.0f, BlendCurve::kQuintic,
-							a_dt * 0.5f, upperScale);
-						if (_entered && _blendStack.LastEvictedWeight() >= 0.03f) {
-							_stackInertializer.TriggerTransition(_displayedPose, 0.09f);
+					if (!m_entered || match.switched) {
+						m_currentClip = static_cast<std::int32_t>(match.clipIndex);
+						const auto& nc = m_db.clips[match.clipIndex];
+						m_localTimeSec = static_cast<float>(match.localFrame) / std::max(nc.fps, 1.0f);
+						m_lastSwitchSec = m_nowSec;
+						if (!flags.multiSlotBlend) m_blendStack.Reset();
+						const float upperScale = m_combatMode ? 1.0f : 1.38f;
+						m_blendStack.PushClip(
+							m_currentClip, m_localTimeSec, nc.isLoop, nc.DurationSec(), 1.0f,
+							flags.multiSlotBlend ? 0.22f : 0.04f, 0.0f, BlendCurve::kQuintic,
+							deltaTime * 0.5f, upperScale);
+						if (m_entered && m_blendStack.LastEvictedWeight() >= 0.03f) {
+							m_stackInertializer.TriggerTransition(m_displayedPose, 0.09f);
 						}
 					}
-					_entered = true;
+					m_entered = true;
 				}
-				_entered = true;
+				m_entered = true;
 
-				const auto& activeClip = _db.clips[static_cast<std::size_t>(_currentClip)];
+				const auto& activeClip = m_db.clips[static_cast<std::size_t>(m_currentClip)];
 
 				// Stage 06: Sample active BlendStack slots into SoA + extract features
 				t0 = mark();
@@ -402,28 +402,28 @@ namespace OSF::Locomotion::Bench
 				float clipRootSpd = 0.0f, effRootSpd = 0.0f, effYawCcw = 0.0f;
 				float contactL = 0.0f, contactR = 0.0f, disableLeans = 0.0f, wSum = 0.0f;
 
-				auto& slots = _blendStack.MutableSlots();
-				const int totalJoints = _clips.NumJoints();
-				const bool useBlendProfile = !_combatMode && _blendStack.HasSplitUpperWeights();
+				auto& slots = m_blendStack.MutableSlots();
+				const int totalJoints = m_clips.NumJoints();
+				const bool useBlendProfile = !m_combatMode && m_blendStack.HasSplitUpperWeights();
 
 				for (std::size_t s = 0; s < BlendStack::kMaxSlots; ++s) {
 					const auto& sl = slots[s];
 					if (!sl.active || std::max(sl.weight, sl.upperWeight) <= 1e-4f) continue;
-					const auto* anim = _clips.animations[static_cast<std::size_t>(sl.clipIndex)].get();
+					const auto* anim = m_clips.animations[static_cast<std::size_t>(sl.clipIndex)].get();
 					const float dur = anim->duration();
 					ozz::animation::SamplingJob job;
 					job.animation = anim;
-					job.context = &_samplingCtxs[s];
+					job.context = &m_samplingCtxs[s];
 					job.ratio = (dur > 1e-5f) ? std::clamp(sl.localTimeSec / dur, 0.0f, 1.0f) : 0.0f;
-					job.output = ozz::make_span(_slotSoa[s]);
+					job.output = ozz::make_span(m_slotSoa[s]);
 					if (!job.Run()) continue;
 
-					blendLayers[sampledCount].transform = ozz::make_span(_slotSoa[s]);
+					blendLayers[sampledCount].transform = ozz::make_span(m_slotSoa[s]);
 					if (useBlendProfile) {
 						const float wLow = std::max(0.0f, sl.weight);
 						const float wUp = std::max(0.0f, sl.upperWeight);
-						auto& jw = _slotJointWeights[s];
-						FillSplitJointWeights(_fx.ozzBlendTierFactor, wLow, wUp, jw);
+						auto& jw = m_slotJointWeights[s];
+						FillSplitJointWeights(m_fx.ozzBlendTierFactor, wLow, wUp, jw);
 						blendLayers[sampledCount].weight = 1.0f;
 						blendLayers[sampledCount].joint_weights = ozz::make_span(jw);
 					} else {
@@ -433,13 +433,13 @@ namespace OSF::Locomotion::Bench
 					singleSlotIdx = s;
 					++sampledCount;
 
-					const auto& sc = _db.clips[static_cast<std::size_t>(sl.clipIndex)];
+					const auto& sc = m_db.clips[static_cast<std::size_t>(sl.clipIndex)];
 					const float ef = sl.localTimeSec * sc.fps;
 					const auto sf0 = static_cast<std::uint32_t>(std::clamp<int>(static_cast<int>(std::floor(ef)), 0, static_cast<int>(sc.frameCount) - 1));
 					const std::uint32_t sf1 = sc.isLoop ? ((sf0 + 1u) % sc.frameCount) : std::min<std::uint32_t>(sf0 + 1u, sc.frameCount - 1u);
 					const float frac = std::clamp(ef - static_cast<float>(sf0), 0.0f, 1.0f);
-					const auto& m0 = _db.frames[sc.startFrameIndex + sf0];
-					const auto& m1 = _db.frames[sc.startFrameIndex + sf1];
+					const auto& m0 = m_db.frames[sc.startFrameIndex + sf0];
+					const auto& m1 = m_db.frames[sc.startFrameIndex + sf1];
 					auto& sf = slotFeat[s];
 					sf.ok = true;
 					sf.rootSpd = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * frac;
@@ -454,24 +454,24 @@ namespace OSF::Locomotion::Bench
 					disableLeans += (m0.disableAdditiveLeans + (m1.disableAdditiveLeans - m0.disableAdditiveLeans) * frac) * sl.weight;
 					wSum += sl.weight;
 				}
-				a_col.Record(E2EStage::kOzzSampleSlots, mark() - t0, usPerTick);
+				col.Record(E2EStage::kOzzSampleSlots, mark() - t0, usPerTick);
 				if (sampledCount == 0) return;
 
 				// Stage 07: TurnPhaseMatcher + Per-Slot Dynamic PlayRate
 				t0 = mark();
-				const bool hasMove = Math::FastHypot(a_in.moveX, a_in.moveY) > 0.08f;
-				const float desYaw = hasMove ? Math::Wrap2Pi(a_in.camYaw + std::atan2(a_in.moveX, a_in.moveY)) : preVisualHeading;
+				const bool hasMove = Math::FastHypot(in.moveX, in.moveY) > 0.08f;
+				const float desYaw = hasMove ? Math::Wrap2Pi(in.camYaw + std::atan2(in.moveX, in.moveY)) : preVisualHeading;
 				const float remTurnCw = Math::WrapPi(desYaw - preVisualHeading);
-				const auto turnOut = _turnPhase.Update(_db, _currentClip, activeClip, _localTimeSec, 54u,
-					query.smoothedSpeedXY, 0.8f, remTurnCw, a_dt, {});
+				const auto turnOut = m_turnPhase.Update(m_db, m_currentClip, activeClip, m_localTimeSec, 54u,
+					query.smoothedSpeedXY, 0.8f, remTurnCw, deltaTime, {});
 				for (std::size_t s = 0; s < BlendStack::kMaxSlots; ++s) {
 					if (!slotFeat[s].ok) continue;
-					const auto& sc = _db.clips[static_cast<std::size_t>(slots[s].clipIndex)];
+					const auto& sc = m_db.clips[static_cast<std::size_t>(slots[s].clipIndex)];
 					const float rate = MotionMatcher::ComputeGroundedPlayRate(
-						query.actualSpeedXY, slotFeat[s].rootSpd, 1.0f, _combatMode,
+						query.actualSpeedXY, slotFeat[s].rootSpd, 1.0f, m_combatMode,
 						sc.isStart, sc.isLoop, hasMove, 0.9f, !slots[s].isPrimary, sc.isStop, false, false);
-					_blendStack.UpdateSlotPlayRate(s, rate, a_dt, 0.08f);
-					if (slots[s].isPrimary) _playRate = slots[s].playRate;
+					m_blendStack.UpdateSlotPlayRate(s, rate, deltaTime, 0.08f);
+					if (slots[s].isPrimary) m_playRate = slots[s].playRate;
 					effRootSpd += slotFeat[s].rootSpd * slots[s].playRate * slots[s].weight;
 					effYawCcw += slotFeat[s].yawRate * slots[s].playRate * slots[s].weight;
 				}
@@ -481,316 +481,316 @@ namespace OSF::Locomotion::Bench
 					contactL *= invW; contactR *= invW; disableLeans *= invW;
 				}
 				DoNotOptimize(turnOut.playRate);
-				a_col.Record(E2EStage::kTurnPhaseAndPlayRate, mark() - t0, usPerTick);
+				col.Record(E2EStage::kTurnPhaseAndPlayRate, mark() - t0, usPerTick);
 
 				// Stage 08: OffsetRootBone update + Per-Slot OrientationWarping in SoA
 				t0 = mark();
 				float offsetRootCw = 0.0f;
-				if (a_flags.offsetRoot) {
-					offsetRootCw = _offsetRoot.Update(
-						_heading, effYawCcw, 1.0f,
+				if (flags.offsetRoot) {
+					offsetRootCw = m_offsetRoot.Update(
+						m_heading, effYawCcw, 1.0f,
 						(moveOut.inReversalPivot || activeClip.isTurn || activeClip.isStart)
 							? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-						moveOut.inReversalPivot, a_dt, feel.offsetRoot,
+						moveOut.inReversalPivot, deltaTime, feel.offsetRoot,
 						activeClip.gait == ClipGait::kIdle || activeClip.isStop, 0.25f);
 				}
-				const float postVisualHeading = _offsetRoot.VisualWorldHeading(_heading);
-				if (a_flags.orientWarp) {
+				const float postVisualHeading = m_offsetRoot.VisualWorldHeading(m_heading);
+				if (flags.orientWarp) {
 					OrientationWarper::Config oCfg{};
-					if (_combatMode) oCfg.maxWarpRad = 0.26f;
+					if (m_combatMode) oCfg.maxWarpRad = 0.26f;
 					for (std::size_t s = 0; s < BlendStack::kMaxSlots; ++s) {
 						if (!slotFeat[s].ok) continue;
 						const float wCw = OrientationWarper::StepWarpAngle(
-							slots[s].orientWarpCw, _trajectory.SmoothedVelX(), _trajectory.SmoothedVelY(),
+							slots[s].orientWarpCw, m_trajectory.SmoothedVelX(), m_trajectory.SmoothedVelY(),
 							postVisualHeading, slotFeat[s].dx, slotFeat[s].dy,
-							std::clamp(slotFeat[s].warp, 0.0f, 1.0f), a_dt, oCfg);
+							std::clamp(slotFeat[s].warp, 0.0f, 1.0f), deltaTime, oCfg);
 						if (std::abs(wCw) >= 1e-4f) {
-							ApplyOrientationWarpToSoa(_slotSoa[s], totalJoints, _fx.spineChain, wCw);
+							ApplyOrientationWarpToSoa(m_slotSoa[s], totalJoints, m_fx.spineChain, wCw);
 						}
 					}
 				}
-				a_col.Record(E2EStage::kOffsetRootAndOrientWarp, mark() - t0, usPerTick);
+				col.Record(E2EStage::kOffsetRootAndOrientWarp, mark() - t0, usPerTick);
 
 				// Stage 09: ozz::BlendingJob + UnpackSoaToAoS
 				t0 = mark();
-				auto unpackInto = [&](std::vector<InertialPoseJoint>& a_dst) {
+				auto unpackInto = [&](std::vector<InertialPoseJoint>& dst) {
 					if (sampledCount == 1) {
-						UnpackSoaToAoS(_slotSoa[singleSlotIdx], totalJoints, a_dst);
+						UnpackSoaToAoS(m_slotSoa[singleSlotIdx], totalJoints, dst);
 						return;
 					}
 					ozz::animation::BlendingJob bj;
 					bj.threshold = 0.01f;
 					bj.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(blendLayers, sampledCount);
-					bj.rest_pose = _clips.skeleton->joint_rest_poses();
-					bj.output = ozz::make_span(_blendedSoa);
+					bj.rest_pose = m_clips.skeleton->joint_rest_poses();
+					bj.output = ozz::make_span(m_blendedSoa);
 					if (bj.Run()) {
-						UnpackSoaToAoS(_blendedSoa, totalJoints, a_dst);
+						UnpackSoaToAoS(m_blendedSoa, totalJoints, dst);
 					} else {
-						UnpackSoaToAoS(_slotSoa[singleSlotIdx], totalJoints, a_dst);
+						UnpackSoaToAoS(m_slotSoa[singleSlotIdx], totalJoints, dst);
 					}
 				};
-				const bool anyInert = _inertializer.IsActive() || _stackInertializer.IsActive();
+				const bool anyInert = m_inertializer.IsActive() || m_stackInertializer.IsActive();
 				if (anyInert) {
-					unpackInto(_targetPose);
+					unpackInto(m_targetPose);
 				} else {
-					unpackInto(_displayedPose);
+					unpackInto(m_displayedPose);
 				}
-				a_col.Record(E2EStage::kOzzBlendAndUnpack, mark() - t0, usPerTick);
+				col.Record(E2EStage::kOzzBlendAndUnpack, mark() - t0, usPerTick);
 
 				// Stage 10: Inertializer Update
 				if (anyInert) {
 					t0 = mark();
-					if (_inertializer.IsActive()) {
-						_inertializer.Update(_targetPose, a_dt, _displayedPose, false);
-						_stackInertializer.Reset();
+					if (m_inertializer.IsActive()) {
+						m_inertializer.Update(m_targetPose, deltaTime, m_displayedPose, false);
+						m_stackInertializer.Reset();
 					} else {
-						_stackInertializer.Update(_targetPose, a_dt, _displayedPose, false);
+						m_stackInertializer.Update(m_targetPose, deltaTime, m_displayedPose, false);
 					}
-					a_col.Record(E2EStage::kInertializerUpdate, mark() - t0, usPerTick);
+					col.Record(E2EStage::kInertializerUpdate, mark() - t0, usPerTick);
 				}
 
-				if (a_flags.inertializerHistory) {
+				if (flags.inertializerHistory) {
 					t0 = mark();
-					const auto& preIdx = _combatMode ? _fx.lowerAndWaistOzzIndices : _fx.drivenOzzIndices;
-					_stackInertializer.RecordFinalDisplayedPose(_displayedPose, a_dt, preIdx.data(), preIdx.size());
-					a_col.Record(E2EStage::kStackInertializerRecord, mark() - t0, usPerTick);
+					const auto& preIdx = m_combatMode ? m_fx.lowerAndWaistOzzIndices : m_fx.drivenOzzIndices;
+					m_stackInertializer.RecordFinalDisplayedPose(m_displayedPose, deltaTime, preIdx.data(), preIdx.size());
+					col.Record(E2EStage::kStackInertializerRecord, mark() - t0, usPerTick);
 				}
 
 				// Stage 11: PoseHistory FK
 				t0 = mark();
-				const LegFkSnapshot hL = ComputeLegFk(_displayedPose, _fx.leftLegChain);
-				const LegFkSnapshot hR = ComputeLegFk(_displayedPose, _fx.rightLegChain);
-				if (_hasPoseHist) {
-					const float invDt = 1.0f / a_dt;
-					_histLFootVel = { (hL.footPos.x - _histLFoot.x) * invDt, (hL.footPos.y - _histLFoot.y) * invDt, (hL.footPos.z - _histLFoot.z) * invDt };
-					_histRFootVel = { (hR.footPos.x - _histRFoot.x) * invDt, (hR.footPos.y - _histRFoot.y) * invDt, (hR.footPos.z - _histRFoot.z) * invDt };
-					_histHipsVel = { (hL.hipsPos.x - _histHips.x) * invDt, (hL.hipsPos.y - _histHips.y) * invDt, (hL.hipsPos.z - _histHips.z) * invDt };
+				const LegFkSnapshot hL = ComputeLegFk(m_displayedPose, m_fx.leftLegChain);
+				const LegFkSnapshot hR = ComputeLegFk(m_displayedPose, m_fx.rightLegChain);
+				if (m_hasPoseHist) {
+					const float invDt = 1.0f / deltaTime;
+					m_histLFootVel = { (hL.footPos.x - m_histLFoot.x) * invDt, (hL.footPos.y - m_histLFoot.y) * invDt, (hL.footPos.z - m_histLFoot.z) * invDt };
+					m_histRFootVel = { (hR.footPos.x - m_histRFoot.x) * invDt, (hR.footPos.y - m_histRFoot.y) * invDt, (hR.footPos.z - m_histRFoot.z) * invDt };
+					m_histHipsVel = { (hL.hipsPos.x - m_histHips.x) * invDt, (hL.hipsPos.y - m_histHips.y) * invDt, (hL.hipsPos.z - m_histHips.z) * invDt };
 				}
-				_histLFoot = hL.footPos;
-				_histRFoot = hR.footPos;
-				_histHips = hL.hipsPos;
-				_hasPoseHist = true;
-				a_col.Record(E2EStage::kPoseHistoryFk, mark() - t0, usPerTick);
+				m_histLFoot = hL.footPos;
+				m_histRFoot = hR.footPos;
+				m_histHips = hL.hipsPos;
+				m_hasPoseHist = true;
+				col.Record(E2EStage::kPoseHistoryFk, mark() - t0, usPerTick);
 
 				// Apply OffsetRootBone rot + translation
-				if (a_flags.offsetRoot) {
-					_offsetRoot.ApplyToPose(_displayedPose, static_cast<int>(_fx.comOzzIndex));
-					const float offPosM = _offsetRoot.UpdateTranslation(
-						_capX, _capY, effRootSpd, 1.0f,
+				if (flags.offsetRoot) {
+					m_offsetRoot.ApplyToPose(m_displayedPose, static_cast<int>(m_fx.comOzzIndex));
+					const float offPosM = m_offsetRoot.UpdateTranslation(
+						m_capX, m_capY, effRootSpd, 1.0f,
 						(moveOut.inReversalPivot || activeClip.isTurn || activeClip.isStart)
 							? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-						moveOut.inReversalPivot, a_dt, feel.offsetRoot,
+						moveOut.inReversalPivot, deltaTime, feel.offsetRoot,
 						activeClip.gait == ClipGait::kIdle || activeClip.isStop);
 					if (offPosM > 1e-4f) {
-						_offsetRoot.ApplyTranslationToPose(_displayedPose, static_cast<int>(_fx.comOzzIndex), _heading);
+						m_offsetRoot.ApplyTranslationToPose(m_displayedPose, static_cast<int>(m_fx.comOzzIndex), m_heading);
 					}
 				}
 
 				// Stage 12: AdditiveLeanAndLook (holstered full-body)
-				if (!_combatMode && a_flags.leanAndAimOffset) {
+				if (!m_combatMode && flags.leanAndAimOffset) {
 					t0 = mark();
-					_leanAndLook.UpdateAndApply(
-						_displayedPose, _fx.upperBodyChain, postVisualHeading,
-						_trajectory.SmoothedVelX(), _trajectory.SmoothedVelY(),
-						a_in.camYaw, a_in.camPitch, desYaw, hasMove, a_dt, feel.leanAndLook,
-						_fx.leanLib.IsReady() ? &_fx.leanLib : nullptr,
+					m_leanAndLook.UpdateAndApply(
+						m_displayedPose, m_fx.upperBodyChain, postVisualHeading,
+						m_trajectory.SmoothedVelX(), m_trajectory.SmoothedVelY(),
+						in.camYaw, in.camPitch, desYaw, hasMove, deltaTime, feel.leanAndLook,
+						m_fx.leanLib.IsReady() ? &m_fx.leanLib : nullptr,
 						std::clamp(1.0f - disableLeans, 0.0f, 1.0f),
-						_fx.aimOffsetLib.IsReady() ? &_fx.aimOffsetLib : nullptr,
-						a_in.crouch, a_in.inAir ? 0.45f : 1.0f);
-					a_col.Record(E2EStage::kAdditiveLeanAndLook, mark() - t0, usPerTick);
+						m_fx.aimOffsetLib.IsReady() ? &m_fx.aimOffsetLib : nullptr,
+						in.crouch, in.inAir ? 0.45f : 1.0f);
+					col.Record(E2EStage::kAdditiveLeanAndLook, mark() - t0, usPerTick);
 				}
 
 				// Stage 13: GroundedBodyDynamics (slope posture)
-				if (a_flags.groundedBodyDyn) {
+				if (flags.groundedBodyDyn) {
 					t0 = mark();
 					GroundedBodyDynamicsInput gIn{};
-					gIn.dt = a_dt;
-					gIn.groundedActive = !_combatMode && !a_in.inAir;
-					gIn.airbornePose = a_in.inAir;
-					gIn.isLandingPose = a_in.isLanding;
+					gIn.dt = deltaTime;
+					gIn.groundedActive = !m_combatMode && !in.inAir;
+					gIn.airbornePose = in.inAir;
+					gIn.isLandingPose = in.isLanding;
 					gIn.speedXY = query.actualSpeedXY;
-					gIn.velX = _trajectory.SmoothedVelX();
-					gIn.velY = _trajectory.SmoothedVelY();
+					gIn.velX = m_trajectory.SmoothedVelX();
+					gIn.velY = m_trajectory.SmoothedVelY();
 					gIn.visualWorldHeadingRad = postVisualHeading;
 					gIn.offsetRootYawCw = offsetRootCw;
-					gIn.isSprinting = a_in.sprint;
-					gIn.isSneaking = a_in.crouch;
-					gIn.travelSlopeRad = a_in.slopeRad;
-					gIn.hasGroundNormal = a_in.slopedTerrain;
-					gIn.groundNormalWorld[0] = a_in.slopedTerrain ? 0.14f : 0.0f;
-					gIn.groundNormalWorld[1] = a_in.slopedTerrain ? -0.22f : 0.0f;
-					gIn.groundNormalWorld[2] = a_in.slopedTerrain ? 0.965f : 1.0f;
-					const auto gOut = _groundedDyn.Update(gIn, feel.bodyDynamics);
-					if (!_combatMode && gOut.IsNonZero()) {
-						GroundedBodyDynamicsController::ApplyToPose(_displayedPose, _fx.groundedBodyChain, gOut, false, feel.bodyDynamics);
+					gIn.isSprinting = in.sprint;
+					gIn.isSneaking = in.crouch;
+					gIn.travelSlopeRad = in.slopeRad;
+					gIn.hasGroundNormal = in.slopedTerrain;
+					gIn.groundNormalWorld[0] = in.slopedTerrain ? 0.14f : 0.0f;
+					gIn.groundNormalWorld[1] = in.slopedTerrain ? -0.22f : 0.0f;
+					gIn.groundNormalWorld[2] = in.slopedTerrain ? 0.965f : 1.0f;
+					const auto gOut = m_groundedDyn.Update(gIn, feel.bodyDynamics);
+					if (!m_combatMode && gOut.IsNonZero()) {
+						GroundedBodyDynamicsController::ApplyToPose(m_displayedPose, m_fx.groundedBodyChain, gOut, false, feel.bodyDynamics);
 					}
-					a_col.Record(E2EStage::kGroundedBodyDyn, mark() - t0, usPerTick);
+					col.Record(E2EStage::kGroundedBodyDyn, mark() - t0, usPerTick);
 				}
 
 				// Stage 14: ArmClearance
-				if (!_combatMode && a_flags.armClearance) {
+				if (!m_combatMode && flags.armClearance) {
 					t0 = mark();
 					ArmClearanceController::Config armCfg{};
 					armCfg.userAbductDeg = feel.armCarriageDeg;
-					_armClearance.UpdateAndApply(_displayedPose, _fx.armClearanceChain, a_in.spacesuit, a_dt, armCfg);
-					a_col.Record(E2EStage::kArmClearance, mark() - t0, usPerTick);
+					m_armClearance.UpdateAndApply(m_displayedPose, m_fx.armClearanceChain, in.spacesuit, deltaTime, armCfg);
+					col.Record(E2EStage::kArmClearance, mark() - t0, usPerTick);
 				}
 
 				// Stage 15: AerialBodyDynamics
 				t0 = mark();
 				AerialDynamicsInput aIn{};
-				aIn.mode = a_in.inAir ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
-				aIn.dt = a_dt;
-				aIn.headingRad = _combatMode ? _heading : postVisualHeading;
-				aIn.cameraYawRad = a_in.camYaw;
-				aIn.cameraPitchRad = a_in.camPitch;
-				aIn.velX = _trajectory.SmoothedVelX();
-				aIn.velY = _trajectory.SmoothedVelY();
+				aIn.mode = in.inAir ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
+				aIn.dt = deltaTime;
+				aIn.headingRad = m_combatMode ? m_heading : postVisualHeading;
+				aIn.cameraYawRad = in.camYaw;
+				aIn.cameraPitchRad = in.camPitch;
+				aIn.velX = m_trajectory.SmoothedVelX();
+				aIn.velY = m_trajectory.SmoothedVelY();
 				aIn.velZ = airStep.verticalVelMps;
-				aIn.gravityScaleG = a_in.gravityG;
-				aIn.combatLowerOnly = _combatMode;
-				aIn.wearingSpacesuit = a_in.spacesuit;
-				const auto aOut = _aerialDyn.Update(aIn);
+				aIn.gravityScaleG = in.gravityG;
+				aIn.combatLowerOnly = m_combatMode;
+				aIn.wearingSpacesuit = in.spacesuit;
+				const auto aOut = m_aerialDyn.Update(aIn);
 				if (aOut.IsNonZero()) {
-					AerialBodyDynamicsController::ApplyToPose(_displayedPose, _fx.aerialChain, aOut, _combatMode, false, a_in.inAir, false);
+					AerialBodyDynamicsController::ApplyToPose(m_displayedPose, m_fx.aerialChain, aOut, m_combatMode, false, in.inAir, false);
 				}
-				a_col.Record(E2EStage::kAerialBodyDyn, mark() - t0, usPerTick);
+				col.Record(E2EStage::kAerialBodyDyn, mark() - t0, usPerTick);
 
 				// Stage 16: FootLockIK (Stride Warp + Terrain + 2-Bone IK + PelvisDynamics + Toes)
-				if (a_flags.footLockIK) {
+				if (flags.footLockIK) {
 					t0 = mark();
 					Transform actorW{};
-					actorW.pos = { _capX, _capY, a_in.capsuleZ };
-					const float ch = std::cos(_heading);
-					const float sh = std::sin(_heading);
+					actorW.pos = { m_capX, m_capY, in.capsuleZ };
+					const float ch = std::cos(m_heading);
+					const float sh = std::sin(m_heading);
 					actorW.row0 = { ch, -sh, 0.0f };
 					actorW.row1 = { sh, ch, 0.0f };
 					actorW.row2 = { 0.0f, 0.0f, 1.0f };
-					if (a_in.inAir) {
-						_footLock.ApplyAirborneRelease(_displayedPose, _fx.leftLegChain, _fx.rightLegChain, actorW, a_dt);
+					if (in.inAir) {
+						m_footLock.ApplyAirborneRelease(m_displayedPose, m_fx.leftLegChain, m_fx.rightLegChain, actorW, deltaTime);
 					} else {
-						if (_combatMode && a_in.crouch) {
-							(void)ApplyCombatCrouchComHeightLift(_displayedPose, _fx.leftLegChain, _fx.rightLegChain, 0.80f, 1.0f);
+						if (m_combatMode && in.crouch) {
+							(void)ApplyCombatCrouchComHeightLift(m_displayedPose, m_fx.leftLegChain, m_fx.rightLegChain, 0.80f, 1.0f);
 						}
-						const LegFkSnapshot preL = ComputeLegFk(_displayedPose, _fx.leftLegChain);
-						const LegFkSnapshot preR = ComputeLegFk(_displayedPose, _fx.rightLegChain);
+						const LegFkSnapshot preL = ComputeLegFk(m_displayedPose, m_fx.leftLegChain);
+						const LegFkSnapshot preR = ComputeLegFk(m_displayedPose, m_fx.rightLegChain);
 						TerrainInput terr{};
-						if (a_in.slopedTerrain) {
+						if (in.slopedTerrain) {
 							terr.left = { true, 0.06f, { 0.12f, -0.25f, 0.961f } };
 							terr.right = { true, -0.07f, { 0.12f, -0.25f, 0.961f } };
 						}
 						PelvisDynamicsInput pDyn{};
 						pDyn.enabled = true;
-						pDyn.gravityScaleG = a_in.gravityG;
+						pDyn.gravityScaleG = in.gravityG;
 						pDyn.justTouchedDown = airStep.justTouchedDown;
-						pDyn.isLandingPose = a_in.isLanding;
+						pDyn.isLandingPose = in.isLanding;
 						pDyn.impactSpeedMps = airStep.peakImpactSpeedMps;
 						pDyn.isHeavyLanding = airStep.isHeavyLanding;
 						pDyn.inReversalBrake = moveOut.inReversalPivot;
 						pDyn.isStopping = activeClip.isStop;
-						pDyn.isCrouching = a_in.crouch;
-						pDyn.isCombatLowerOnly = _combatMode;
-						pDyn.wearingSpacesuit = a_in.spacesuit;
+						pDyn.isCrouching = in.crouch;
+						pDyn.isCombatLowerOnly = m_combatMode;
+						pDyn.wearingSpacesuit = in.spacesuit;
 						FootLockController::Config ikCfg{};
-						ikCfg.isCrouching = a_in.crouch;
-						ikCfg.clampAnkleFloor = a_in.isLanding;
-						(void)_footLock.Apply(
-							_displayedPose, _fx.leftLegChain, _fx.rightLegChain, actorW,
-							contactL, contactR, query.actualSpeedXY, effRootSpd, a_dt,
+						ikCfg.isCrouching = in.crouch;
+						ikCfg.clampAnkleFloor = in.isLanding;
+						(void)m_footLock.Apply(
+							m_displayedPose, m_fx.leftLegChain, m_fx.rightLegChain, actorW,
+							contactL, contactR, query.actualSpeedXY, effRootSpd, deltaTime,
 							ikCfg, { std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f },
 							terr, &preL, &preR, pDyn);
 					}
-					a_col.Record(E2EStage::kFootLockIK, mark() - t0, usPerTick);
+					col.Record(E2EStage::kFootLockIK, mark() - t0, usPerTick);
 				}
 
 				// Stage 17: Combat Lower-Body 4-bone Waist Bridge
-				if (_combatMode) {
+				if (m_combatMode) {
 					t0 = mark();
-					ApplyUpperBodyPreservation(_displayedPose, _fx.poseVanillaLive, _fx.waistBridge, 0.30f);
-					a_col.Record(E2EStage::kWaistBridge, mark() - t0, usPerTick);
+					ApplyUpperBodyPreservation(m_displayedPose, m_fx.poseVanillaLive, m_fx.waistBridge, 0.30f);
+					col.Record(E2EStage::kWaistBridge, mark() - t0, usPerTick);
 				}
 
 				// Stage 18: Inertializer RecordFinalDisplayedPose
-				if (a_flags.inertializerHistory) {
+				if (flags.inertializerHistory) {
 					t0 = mark();
-					const auto& recIdx = _combatMode ? _fx.lowerAndWaistOzzIndices : _fx.drivenOzzIndices;
-					_inertializer.RecordFinalDisplayedPose(_displayedPose, a_dt, recIdx.data(), recIdx.size());
-					a_col.Record(E2EStage::kInertializerRecord, mark() - t0, usPerTick);
+					const auto& recIdx = m_combatMode ? m_fx.lowerAndWaistOzzIndices : m_fx.drivenOzzIndices;
+					m_inertializer.RecordFinalDisplayedPose(m_displayedPose, deltaTime, recIdx.data(), recIdx.size());
+					col.Record(E2EStage::kInertializerRecord, mark() - t0, usPerTick);
 				}
 
 				// Stage 19: StampDisplayedPose (write QuatToMatrix3x3 to simulated rig->local buffer)
-				if (a_flags.rigStamp) {
+				if (flags.rigStamp) {
 					t0 = mark();
-					const auto& stampIdx = _combatMode ? _fx.lowerAndWaistOzzIndices : _fx.drivenOzzIndices;
+					const auto& stampIdx = m_combatMode ? m_fx.lowerAndWaistOzzIndices : m_fx.drivenOzzIndices;
 					for (std::uint16_t idx : stampIdx) {
-						float* slot = _rigBuf.data() + static_cast<std::size_t>(idx) * 16u;
-						QuatToMatrix3x3(_displayedPose[idx].rot, slot);
-						if (idx == _fx.comOzzIndex) {
-							slot[12] = _displayedPose[idx].pos[0];
-							slot[13] = _displayedPose[idx].pos[1];
-							slot[14] = _displayedPose[idx].pos[2];
+						float* slot = m_rigBuf.data() + static_cast<std::size_t>(idx) * 16u;
+						QuatToMatrix3x3(m_displayedPose[idx].rot, slot);
+						if (idx == m_fx.comOzzIndex) {
+							slot[12] = m_displayedPose[idx].pos[0];
+							slot[13] = m_displayedPose[idx].pos[1];
+							slot[14] = m_displayedPose[idx].pos[2];
 						}
 					}
-					a_col.Record(E2EStage::kRigStamp, mark() - t0, usPerTick);
+					col.Record(E2EStage::kRigStamp, mark() - t0, usPerTick);
 				}
 
 				// Stage 20: FootstepController
 				t0 = mark();
-				const auto stepKind = _footstep.Update(
-					contactL, contactR, query.actualSpeedXY, a_dt,
-					a_in.crouch, a_in.sprint, activeClip.isStart || activeClip.isStop || activeClip.isTurn,
+				const auto stepKind = m_footstep.Update(
+					contactL, contactR, query.actualSpeedXY, deltaTime,
+					in.crouch, in.sprint, activeClip.isStart || activeClip.isStop || activeClip.isTurn,
 					activeClip.gait == ClipGait::kIdle);
 				DoNotOptimize(static_cast<int>(stepKind));
-				a_col.Record(E2EStage::kFootstepDetect, mark() - t0, usPerTick);
+				col.Record(E2EStage::kFootstepDetect, mark() - t0, usPerTick);
 			}
 
 		private:
-			const BenchFixture&                _fx;
-			bool                               _combatMode;
-			const Matching::MotionDatabase&    _db;
-			const Animation::ClipLibrary&      _clips;
+			const BenchFixture&                m_fx;
+			bool                               m_combatMode;
+			const Matching::MotionDatabase&    m_db;
+			const Animation::ClipLibrary&      m_clips;
 
-			std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> _samplingCtxs;
-			std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> _slotSoa;
-			std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>   _slotJointWeights;
-			std::vector<ozz::math::SoaTransform>   _blendedSoa;
-			std::vector<InertialPoseJoint>         _targetPose;
-			std::vector<InertialPoseJoint>         _displayedPose;
-			std::vector<float>                     _rigBuf;
+			std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> m_samplingCtxs;
+			std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> m_slotSoa;
+			std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>   m_slotJointWeights;
+			std::vector<ozz::math::SoaTransform>   m_blendedSoa;
+			std::vector<InertialPoseJoint>         m_targetPose;
+			std::vector<InertialPoseJoint>         m_displayedPose;
+			std::vector<float>                     m_rigBuf;
 
-			SmoothMover                    _mover;
-			TrajectoryPredictor            _trajectory;
-			TurnPhaseMatcher               _turnPhase;
-			IdleBreakScheduler             _idleBreak;
-			BlendStack                     _blendStack;
-			Inertializer                   _inertializer;
-			Inertializer                   _stackInertializer;
-			OffsetRootBoneController       _offsetRoot;
-			AdditiveLeanAndLookController  _leanAndLook;
-			GroundedBodyDynamicsController _groundedDyn;
-			AerialBodyDynamicsController   _aerialDyn;
-			ArmClearanceController         _armClearance;
-			FootLockController             _footLock;
-			FootstepController             _footstep;
-			AirborneController             _airborne;
+			SmoothMover                    m_mover;
+			TrajectoryPredictor            m_trajectory;
+			TurnPhaseMatcher               m_turnPhase;
+			IdleBreakScheduler             m_idleBreak;
+			BlendStack                     m_blendStack;
+			Inertializer                   m_inertializer;
+			Inertializer                   m_stackInertializer;
+			OffsetRootBoneController       m_offsetRoot;
+			AdditiveLeanAndLookController  m_leanAndLook;
+			GroundedBodyDynamicsController m_groundedDyn;
+			AerialBodyDynamicsController   m_aerialDyn;
+			ArmClearanceController         m_armClearance;
+			FootLockController             m_footLock;
+			FootstepController             m_footstep;
+			AirborneController             m_airborne;
 
-			double       _nowSec = 0.0;
-			double       _lastSearchSec = -1.0;
-			double       _lastSwitchSec = -1.0;
-			float        _capX = 0.0f;
-			float        _capY = 0.0f;
-			float        _heading = 0.0f;
-			std::int32_t _currentClip = 0;
-			float        _localTimeSec = 0.0f;
-			float        _playRate = 1.0f;
-			bool         _hasPoseHist = false;
-			bool         _entered = false;
-			Vec3         _histLFoot{};
-			Vec3         _histRFoot{};
-			Vec3         _histHips{};
-			Vec3         _histLFootVel{};
-			Vec3         _histRFootVel{};
-			Vec3         _histHipsVel{};
+			double       m_nowSec = 0.0;
+			double       m_lastSearchSec = -1.0;
+			double       m_lastSwitchSec = -1.0;
+			float        m_capX = 0.0f;
+			float        m_capY = 0.0f;
+			float        m_heading = 0.0f;
+			std::int32_t m_currentClip = 0;
+			float        m_localTimeSec = 0.0f;
+			float        m_playRate = 1.0f;
+			bool         m_hasPoseHist = false;
+			bool         m_entered = false;
+			Vec3         m_histLFoot{};
+			Vec3         m_histRFoot{};
+			Vec3         m_histHips{};
+			Vec3         m_histLFootVel{};
+			Vec3         m_histRFootVel{};
+			Vec3         m_histHipsVel{};
 		};
 
 		std::vector<SimFrameInput> BuildHolsteredScript600()
@@ -909,38 +909,38 @@ namespace OSF::Locomotion::Bench
 		}
 
 		void PrintAndStoreStageBreakdown(
-			BenchRunner&               a_runner,
-			const char*                a_workloadName,
-			std::uint32_t              a_totalFrames,
-			StageCollector&            a_col)
+			BenchRunner&               runner,
+			const char*                workloadName,
+			std::uint32_t              totalFrames,
+			StageCollector&            col)
 		{
 			double grandTotalUs = 0.0;
-			for (auto& v : a_col.samples) {
+			for (auto& v : col.samples) {
 				for (double x : v) grandTotalUs += x;
 			}
-			const double meanFrameUs = grandTotalUs / static_cast<double>(std::max<std::uint32_t>(1u, a_totalFrames));
-			const double budgetUs = a_runner.Options().budgetUs;
+			const double meanFrameUs = grandTotalUs / static_cast<double>(std::max<std::uint32_t>(1u, totalFrames));
+			const double budgetUs = runner.Options().budgetUs;
 
 			std::printf("\n  --- Per-Stage Breakdown: %s (%u frames, sum = %.2f us/frame = %.1f%% of %.0f us budget) ---\n",
-				a_workloadName, a_totalFrames, meanFrameUs, (meanFrameUs / budgetUs) * 100.0, budgetUs);
+				workloadName, totalFrames, meanFrameUs, (meanFrameUs / budgetUs) * 100.0, budgetUs);
 			std::printf("  %-28s %6s %10s %10s %10s %10s %8s %8s\n",
 				"Stage", "Calls", "Mean/Fr", "Mean/Call", "p95/Call", "p99/Call", "Alloc/Fr", "Share%");
 			std::printf("  ----------------------------------------------------------------------------------------------------------\n");
 
 			std::vector<PipelineStageSummary> rows;
 			rows.reserve(static_cast<std::size_t>(E2EStage::kCount));
-			const double invFrames = 1.0 / static_cast<double>(std::max<std::uint32_t>(1u, a_totalFrames));
+			const double invFrames = 1.0 / static_cast<double>(std::max<std::uint32_t>(1u, totalFrames));
 			for (std::size_t i = 0; i < static_cast<std::size_t>(E2EStage::kCount); ++i) {
-				auto& v = a_col.samples[i];
+				auto& v = col.samples[i];
 				if (v.empty()) continue;
 				std::sort(v.begin(), v.end());
 				double sum = 0.0;
 				for (double x : v) sum += x;
 				PipelineStageSummary s{};
-				s.workload = a_workloadName;
+				s.workload = workloadName;
 				s.stage = kStageNames[i];
 				s.calls = static_cast<std::uint32_t>(v.size());
-				s.totalFrames = a_totalFrames;
+				s.totalFrames = totalFrames;
 				s.totalUs = sum;
 				s.meanPerFrameUs = sum * invFrames;
 				s.meanPerCallUs = sum / static_cast<double>(v.size());
@@ -949,8 +949,8 @@ namespace OSF::Locomotion::Bench
 				s.p99CallUs = detail::Percentile(v, 0.99);
 				s.maxCallUs = v.back();
 				s.pctOfTotal = (grandTotalUs > 1e-6) ? (sum / grandTotalUs) * 100.0 : 0.0;
-				s.totalAllocs = a_col.allocs[i];
-				s.totalAllocBytes = a_col.allocBytes[i];
+				s.totalAllocs = col.allocs[i];
+				s.totalAllocBytes = col.allocBytes[i];
 				s.allocsPerFrame = static_cast<double>(s.totalAllocs) * invFrames;
 				s.allocBytesPerFrame = static_cast<double>(s.totalAllocBytes) * invFrames;
 				rows.push_back(s);
@@ -965,24 +965,24 @@ namespace OSF::Locomotion::Bench
 					s.stage.c_str(), s.calls, s.meanPerFrameUs, s.meanPerCallUs,
 					s.p95CallUs, s.p99CallUs, s.allocsPerFrame, s.pctOfTotal);
 			}
-			a_runner.AddPipelineStages(std::move(rows));
+			runner.AddPipelineStages(std::move(rows));
 		}
 	}
 
 	// =========================================================================
 	// Suite 10: End-to-End Full Frame Pipeline Simulation & Feature Ablation
 	// =========================================================================
-	void RunSuitePipelineE2E(BenchRunner& a_runner, const BenchFixture& a_fx)
+	void RunSuitePipelineE2E(BenchRunner& runner, const BenchFixture& fx)
 	{
-		if (!a_runner.ShouldRunSuite("pipeline_e2e")) return;
-		a_runner.BeginSuite("pipeline_e2e", "Full LocomotionDriver PreComposeUpdate E2E Scenarios, Stage Breakdown & Feature Ablation");
+		if (!runner.ShouldRunSuite("pipeline_e2e")) return;
+		runner.BeginSuite("pipeline_e2e", "Full LocomotionDriver PreComposeUpdate E2E Scenarios, Stage Breakdown & Feature Ablation");
 
 		StageCollector noStageCol{};
 		const FeatureFlags allOn{};
 
 		// 1. Single-frame E2E scenarios (direct per-call timing -> true p95/p99/max!)
 		{
-			PipelineSimulator sim(a_fx, false);
+			PipelineSimulator sim(fx, false);
 			SimFrameInput runIn{};
 			runIn.moveY = 1.0f;
 			runIn.slopedTerrain = true;
@@ -991,7 +991,7 @@ namespace OSF::Locomotion::Bench
 
 			FeatureFlags noSearch = allOn;
 			noSearch.motionSearch = false;
-			a_runner.MeasurePerCall(
+			runner.MeasurePerCall(
 				"pipeline_e2e", "E2E_Holstered_Run_NoSearchFrame",
 				[&]() {
 					sim.StepFrame(runIn, noSearch, noStageCol);
@@ -999,7 +999,7 @@ namespace OSF::Locomotion::Bench
 				20, 240, 1.0, "frame", "non-search frame (full features)");
 
 			runIn.forceSearch = true;
-			a_runner.MeasurePerCall(
+			runner.MeasurePerCall(
 				"pipeline_e2e", "E2E_Holstered_Run_SearchFrame",
 				[&]() {
 					sim.StepFrame(runIn, allOn, noStageCol);
@@ -1009,7 +1009,7 @@ namespace OSF::Locomotion::Bench
 			SimFrameInput revIn = runIn;
 			revIn.moveY = -1.0f;
 			revIn.forceSearch = true;
-			a_runner.MeasurePerCall(
+			runner.MeasurePerCall(
 				"pipeline_e2e", "E2E_Holstered_180Reversal_WorstCase",
 				[&]() {
 					revIn.moveY = -revIn.moveY;
@@ -1019,7 +1019,7 @@ namespace OSF::Locomotion::Bench
 		}
 
 		{
-			PipelineSimulator simC(a_fx, true);
+			PipelineSimulator simC(fx, true);
 			SimFrameInput cIn{};
 			cIn.moveX = -1.0f;
 			cIn.slopedTerrain = true;
@@ -1027,7 +1027,7 @@ namespace OSF::Locomotion::Bench
 
 			FeatureFlags noSearch = allOn;
 			noSearch.motionSearch = false;
-			a_runner.MeasurePerCall(
+			runner.MeasurePerCall(
 				"pipeline_e2e", "E2E_Combat_Strafe_NoSearchFrame",
 				[&]() {
 					simC.StepFrame(cIn, noSearch, noStageCol);
@@ -1035,7 +1035,7 @@ namespace OSF::Locomotion::Bench
 				20, 240, 1.0, "frame", "combat lower-body + waist bridge");
 
 			cIn.forceSearch = true;
-			a_runner.MeasurePerCall(
+			runner.MeasurePerCall(
 				"pipeline_e2e", "E2E_Combat_Strafe_SearchFrame",
 				[&]() {
 					cIn.moveX = -cIn.moveX;
@@ -1044,15 +1044,15 @@ namespace OSF::Locomotion::Bench
 				15, 180, 1.0, "frame", "search-due (combat 296 clips!)");
 		}
 
-		if (a_runner.Options().listOnly) return;
+		if (runner.Options().listOnly) return;
 
 		// Only run the multi-frame breakdown & ablation when pipeline_e2e isn't filtered down to one subcase
-		if (!a_runner.Options().filter.empty()) return;
+		if (!runner.Options().filter.empty()) return;
 
 		// 2. Per-Stage Breakdown on 600-frame Holstered 10s Gameplay Script
 		const auto hScript = BuildHolsteredScript600();
 		{
-			PipelineSimulator sim(a_fx, false);
+			PipelineSimulator sim(fx, false);
 			StageCollector col{};
 			// Warmup pass
 			for (const auto& f : hScript) sim.StepFrame(f, allOn, col);
@@ -1060,32 +1060,32 @@ namespace OSF::Locomotion::Bench
 			sim.Reset();
 			col.Reset(true, hScript.size());
 			for (const auto& f : hScript) sim.StepFrame(f, allOn, col);
-			PrintAndStoreStageBreakdown(a_runner, "Holstered_600f_10s", static_cast<std::uint32_t>(hScript.size()), col);
+			PrintAndStoreStageBreakdown(runner, "Holstered_600f_10s", static_cast<std::uint32_t>(hScript.size()), col);
 		}
 
 		// 3. Per-Stage Breakdown on 360-frame Combat Lower-Body 6s Script
 		const auto cScript = BuildCombatScript360();
 		{
-			PipelineSimulator simC(a_fx, true);
+			PipelineSimulator simC(fx, true);
 			StageCollector col{};
 			for (const auto& f : cScript) simC.StepFrame(f, allOn, col);
 
 			simC.Reset();
 			col.Reset(true, cScript.size());
 			for (const auto& f : cScript) simC.StepFrame(f, allOn, col);
-			PrintAndStoreStageBreakdown(a_runner, "Combat_360f_6s", static_cast<std::uint32_t>(cScript.size()), col);
+			PrintAndStoreStageBreakdown(runner, "Combat_360f_6s", static_cast<std::uint32_t>(cScript.size()), col);
 		}
 
 		// 4. Feature Toggle Ablation Matrix (zero per-stage timer overhead: pure whole-frame QPC!)
 		{
 			const double usPerTick = 1.0e6 / detail::QpcFreqHz();
-			const std::size_t passes = a_runner.Options().quick ? 1u : 3u;
+			const std::size_t passes = runner.Options().quick ? 1u : 3u;
 
-			auto runAblationWorkload = [&](const FeatureFlags& a_flags, double& a_meanUs, double& a_p95Us, double& a_p99Us, double& a_allocsFr, double& a_bytesFr) {
-				PipelineSimulator sim(a_fx, false);
+			auto runAblationWorkload = [&](const FeatureFlags& flags, double& meanUs, double& p95Us, double& p99Us, double& allocsFr, double& bytesFr) {
+				PipelineSimulator sim(fx, false);
 				StageCollector off{};
 				// Warmup
-				for (const auto& f : hScript) sim.StepFrame(f, a_flags, off);
+				for (const auto& f : hScript) sim.StepFrame(f, flags, off);
 
 				std::vector<double> frameUs;
 				frameUs.reserve(hScript.size() * passes);
@@ -1096,7 +1096,7 @@ namespace OSF::Locomotion::Bench
 					for (const auto& f : hScript) {
 						const auto a0 = Telemetry::CurrentThreadAllocs();
 						const auto t0 = detail::NowQpc();
-						sim.StepFrame(f, a_flags, off);
+						sim.StepFrame(f, flags, off);
 						const auto t1 = detail::NowQpc();
 						const auto a1 = Telemetry::CurrentThreadAllocs();
 						frameUs.push_back(static_cast<double>(t1 - t0) * usPerTick);
@@ -1108,11 +1108,11 @@ namespace OSF::Locomotion::Bench
 				double sum = 0.0;
 				for (double x : frameUs) sum += x;
 				const double invN = 1.0 / static_cast<double>(std::max<std::size_t>(1u, frameUs.size()));
-				a_meanUs = sum * invN;
-				a_p95Us = detail::Percentile(frameUs, 0.95);
-				a_p99Us = detail::Percentile(frameUs, 0.99);
-				a_allocsFr = static_cast<double>(totalAllocs) * invN;
-				a_bytesFr = static_cast<double>(totalBytes) * invN;
+				meanUs = sum * invN;
+				p95Us = detail::Percentile(frameUs, 0.95);
+				p99Us = detail::Percentile(frameUs, 0.99);
+				allocsFr = static_cast<double>(totalAllocs) * invN;
+				bytesFr = static_cast<double>(totalBytes) * invN;
 			};
 
 			double baseMean = 0.0, baseP95 = 0.0, baseP99 = 0.0, baseAllocs = 0.0, baseBytes = 0.0;
@@ -1123,9 +1123,9 @@ namespace OSF::Locomotion::Bench
 				const char*  label;
 				FeatureFlags flags;
 			};
-			auto without = [&](auto a_memberPtr) {
+			auto without = [&](auto memberPtr) {
 				FeatureFlags f = allOn;
-				f.*a_memberPtr = false;
+				f.*memberPtr = false;
 				return f;
 			};
 			const ToggleCase cases[] = {
@@ -1166,7 +1166,7 @@ namespace OSF::Locomotion::Bench
 					e.feature.c_str(), e.meanFrameUs, e.p95FrameUs, e.p99FrameUs, e.deltaUs, e.deltaPct);
 				entries.push_back(e);
 			}
-			a_runner.AddAblationEntries(std::move(entries));
+			runner.AddAblationEntries(std::move(entries));
 		}
 	}
 }

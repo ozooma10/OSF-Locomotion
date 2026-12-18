@@ -14,10 +14,10 @@ namespace
 {
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg, int a_line)
+	void Check(bool cond, const char* msg, int line)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL [line %d]: %s\n", a_line, a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL [line %d]: %s\n", line, msg);
 			++g_failures;
 		}
 	}
@@ -48,7 +48,7 @@ namespace
 		}
 
 		// Computes actor-space world rotation of chest (5), head (8), and left thigh (9).
-		void ComputeWorldRots(float a_chestW[4], float a_headW[4], float a_lThighW[4]) const noexcept
+		void ComputeWorldRots(float chestW[4], float headW[4], float lThighW[4]) const noexcept
 		{
 			float cur[4]{ pose[0].rot[0], pose[0].rot[1], pose[0].rot[2], pose[0].rot[3] };
 			for (int i = 2; i <= 5; ++i) {
@@ -56,17 +56,17 @@ namespace
 				Math::QuatMul(cur, pose[i].rot, next);
 				for (int k = 0; k < 4; ++k) cur[k] = next[k];
 			}
-			for (int k = 0; k < 4; ++k) a_chestW[k] = cur[k];
+			for (int k = 0; k < 4; ++k) chestW[k] = cur[k];
 			for (int i = 6; i <= 8; ++i) {
 				float next[4];
 				Math::QuatMul(cur, pose[i].rot, next);
 				for (int k = 0; k < 4; ++k) cur[k] = next[k];
 			}
-			for (int k = 0; k < 4; ++k) a_headW[k] = cur[k];
+			for (int k = 0; k < 4; ++k) headW[k] = cur[k];
 
 			float hipsW[4];
 			Math::QuatMul(pose[0].rot, pose[1].rot, hipsW);
-			Math::QuatMul(hipsW, pose[9].rot, a_lThighW);
+			Math::QuatMul(hipsW, pose[9].rot, lThighW);
 		}
 	};
 
@@ -148,10 +148,10 @@ namespace
 		TestRig rig;
 		AerialBodyDynamicsController::ApplyToPose(
 			rig.pose, rig.chain, settledBoost,
-			/*a_combatLowerOnly=*/false,
-			/*a_yieldHeadNeck=*/true,
-			/*a_applyLegTrail=*/false,
-			/*a_applyAdditiveGaze=*/true);
+			/*combatLowerOnly=*/false,
+			/*yieldHeadNeck=*/true,
+			/*applyLegTrail=*/false,
+			/*applyAdditiveGaze=*/true);
 		for (int h : rig.chain.head) {
 			EXPECT(std::abs(rig.pose[h].rot[0]) < 1e-6f);
 			EXPECT(std::abs(rig.pose[h].rot[1]) < 1e-6f);

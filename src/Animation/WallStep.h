@@ -23,97 +23,97 @@ namespace OSF::Locomotion::Animation
 			// At impact the capsule can still advance a few millimetres while
 			// a planted toe recoils by centimetres. Require consecutive low
 			// samples of the same toe before accepting a partial stall.
-			if (braking && _side >= 0 && _fade == 1.f) planted = true;
-			if (!planted && _side < 0 && (sprint || runApproach) && dt <= .035f) {
+			if (braking && m_side >= 0 && m_fade == 1.f) planted = true;
+			if (!planted && m_side < 0 && (sprint || runApproach) && dt <= .035f) {
 				const auto l = Toe(pose, left, ComputeLegFk(pose, left));
 				const auto r = Toe(pose, right, ComputeLegFk(pose, right));
 				const int side = l.z <= r.z ? 0 : 1;
 				const auto toe = side == 0 ? l : r;
 				const auto point = RigMath::TransformPoint(root, toe);
-				if (braking && _candidate == side && toe.z < .035f && RigMath::Length(point - _contact) < .085f) {
+				if (braking && m_candidate == side && toe.z < .035f && RigMath::Length(point - m_contact) < .085f) {
 					planted = true;
 				} else {
-					_candidate = toe.z < .025f ? side : -1;
-					_contact = point;
+					m_candidate = toe.z < .025f ? side : -1;
+					m_contact = point;
 					return;
 				}
 			}
 			if (!planted) {
-				if (_side < 0 || _elapsed >= kEnd) {
+				if (m_side < 0 || m_elapsed >= kEnd) {
 					Reset();
 					return;
 				}
 				// Decay the already displayed correction. Never hold an anchor through a turn.
-				_fade = std::max(0.f, _fade - dt / .085f);
-				if (_fade <= 0.f) { Reset(); return; }
-				const auto& leg = _side == 0 ? left : right;
+				m_fade = std::max(0.f, m_fade - dt / .085f);
+				if (m_fade <= 0.f) { Reset(); return; }
+				const auto& leg = m_side == 0 ? left : right;
 				const auto fk = ComputeLegFk(pose, leg);
-				const float weight = Math::Smoothstep(0.f, 1.f, _fade);
-				const auto target = fk.footPos + _last * weight;
+				const float weight = Math::Smoothstep(0.f, 1.f, m_fade);
+				const auto target = fk.footPos + m_last * weight;
 				(void)SolveTwoBoneLeg(pose, leg, target, nullptr, &fk);
-				if (_clearance > 0.f) {
-					const auto& incoming = _side == 0 ? right : left;
-					Lift(pose, incoming, ComputeLegFk(pose, incoming), _clearance * weight);
+				if (m_clearance > 0.f) {
+					const auto& incoming = m_side == 0 ? right : left;
+					Lift(pose, incoming, ComputeLegFk(pose, incoming), m_clearance * weight);
 				}
 				return;
 			}
-			if (_elapsed >= kEnd) return;
+			if (m_elapsed >= kEnd) return;
 			const auto fkL = ComputeLegFk(pose, left);
 			const auto fkR = ComputeLegFk(pose, right);
 			const auto l = Toe(pose, left, fkL), r = Toe(pose, right, fkR);
-			if (_side < 0 || _fade < 1.f) {
-				_side = l.z <= r.z ? 0 : 1;
-				_anchor = RigMath::TransformPoint(root, _side == 0 ? l : r);
+			if (m_side < 0 || m_fade < 1.f) {
+				m_side = l.z <= r.z ? 0 : 1;
+				m_anchor = RigMath::TransformPoint(root, m_side == 0 ? l : r);
 				const float height = std::min(l.z, r.z);
-				_grounded = height < .055f;
-				const bool recent = (sprint || braking) && _candidate == _side && height < .035f && dt <= .035f &&
-					RigMath::Length(_contact - _anchor) < .085f;
+				m_grounded = height < .055f;
+				const bool recent = (sprint || braking) && m_candidate == m_side && height < .035f && dt <= .035f &&
+					RigMath::Length(m_contact - m_anchor) < .085f;
 				if (recent)
-					_anchor = _contact;
-				_candidate = -1;
+					m_anchor = m_contact;
+				m_candidate = -1;
 				// Blend the horizontal correction only while the sprint foot
 				// still has air to travel through. Sample height once.
-				_xyBlend = recent ? 0.f : (sprint ? .041f * Math::Smoothstep(.055f, .155f, height) : .041f);
-				_stride = 0.f;
-				_elapsed = 0.f;
-				_fade = 1.f;
-				_swing = _clearance = _speed = 0.f;
-				_previous = RigMath::TransformPoint(root, _side == 0 ? r : l);
-				_airborne = false;
+				m_xyBlend = recent ? 0.f : (sprint ? .041f * Math::Smoothstep(.055f, .155f, height) : .041f);
+				m_stride = 0.f;
+				m_elapsed = 0.f;
+				m_fade = 1.f;
+				m_swing = m_clearance = m_speed = 0.f;
+				m_previous = RigMath::TransformPoint(root, m_side == 0 ? r : l);
+				m_airborne = false;
 			}
-			const auto& leg = _side == 0 ? left : right;
-			const auto& fk = _side == 0 ? fkL : fkR;
-			const auto foot = _side == 0 ? l : r;
-			const auto other = _side == 0 ? r : l;
-			const auto offset = RigMath::InversePoint(root, _anchor) - foot;
+			const auto& leg = m_side == 0 ? left : right;
+			const auto& fk = m_side == 0 ? fkL : fkR;
+			const auto foot = m_side == 0 ? l : r;
+			const auto other = m_side == 0 ? r : l;
+			const auto offset = RigMath::InversePoint(root, m_anchor) - foot;
 			if (!offset.IsFinite() || RigMath::LengthXY(offset) > .88f) { Reset(); return; }
 
-			_elapsed += dt;
+			m_elapsed += dt;
 			// Some starts lower the incoming toe while it is still crossing the
 			// floor. Measure the unmodified swing in world space, so our own
 			// adjustment cannot feed back as a second lift next frame.
 			const auto next = RigMath::TransformPoint(root, other);
 			// A steep descent may precede the horizontal part of the step.
-			const float travel = RigMath::Length(next - _previous);
+			const float travel = RigMath::Length(next - m_previous);
 			if (!next.IsFinite() || !std::isfinite(travel)) { Reset(); return; }
-			_previous = next;
+			m_previous = next;
 			const float speed = std::min(travel / dt, 9.f);
-			_speed += (speed - _speed) * Math::ExpAlpha(dt, .018f);
-			_airborne |= other.z > .10f;
-			const bool landing = _airborne && _swing <= 0.f && _elapsed < .37f;
-			const float floorZ = .016f + .054f * Math::Smoothstep(.40f, 2.75f, _speed);
+			m_speed += (speed - m_speed) * Math::ExpAlpha(dt, .018f);
+			m_airborne |= other.z > .10f;
+			const bool landing = m_airborne && m_swing <= 0.f && m_elapsed < .37f;
+			const float floorZ = .016f + .054f * Math::Smoothstep(.40f, 2.75f, m_speed);
 			const float needed = landing ? std::clamp(floorZ - other.z, 0.f, .084f) : 0.f;
-			_clearance = std::max(needed, _clearance - dt * 1.4f);
-			if (_clearance > 0.f)
-				Lift(pose, _side == 0 ? right : left, _side == 0 ? fkR : fkL, _clearance);
+			m_clearance = std::max(needed, m_clearance - dt * 1.4f);
+			if (m_clearance > 0.f)
+				Lift(pose, m_side == 0 ? right : left, m_side == 0 ? fkR : fkL, m_clearance);
 
 			// Keep the support foot down until the landing leg decelerates.
 			// Bound the wait even if the incoming clip never reaches its plant.
-			const bool landed = other.z + _clearance < .035f && (!landing || _speed < 1.20f);
-			if (_swing > 0.f || (landed && _elapsed > .025f) || _elapsed >= .37f) _swing += dt;
-			const float phase = std::clamp(_swing / .158f, 0.f, 1.f);
+			const bool landed = other.z + m_clearance < .035f && (!landing || m_speed < 1.20f);
+			if (m_swing > 0.f || (landed && m_elapsed > .025f) || m_elapsed >= .37f) m_swing += dt;
+			const float phase = std::clamp(m_swing / .158f, 0.f, 1.f);
 			const float settle = Math::Smoothstep(0.f, 1.f, phase);
-			const float enter = Math::Smoothstep(0.f, .041f, _elapsed);
+			const float enter = Math::Smoothstep(0.f, .041f, m_elapsed);
 			const float hold = enter * (1.f - settle);
 			const float drift = RigMath::LengthXY(offset);
 			// The incoming sprint can move the raised heel through nearly half
@@ -121,23 +121,23 @@ namespace OSF::Locomotion::Animation
 			// separately for that stride. The two-bone solve also clamps reach.
 			// The long sprint pivot peaks near .49 m. Allow the extra
 			// travel only if this support began with a low toe.
-			const float limit = !sprint ? .235f : (_grounded ? .52f : .46f);
-			const float xyEnter = _xyBlend > 0.f ? Math::Smoothstep(0.f, _xyBlend, _elapsed) : 1.f;
+			const float limit = !sprint ? .235f : (m_grounded ? .52f : .46f);
+			const float xyEnter = m_xyBlend > 0.f ? Math::Smoothstep(0.f, m_xyBlend, m_elapsed) : 1.f;
 			const float carry = xyEnter * (1.f - settle) * std::min(1.f, limit / std::max(.001f, drift));
-			_stride = std::max(_stride, drift);
+			m_stride = std::max(m_stride, drift);
 			const float arc = std::sin(Math::kPi * phase);
-			const float lift = .047f * arc * arc * Math::Smoothstep(.035f, .15f, _stride);
+			const float lift = .047f * arc * arc * Math::Smoothstep(.035f, .15f, m_stride);
 			// Correct sub-floor toes while the leg bears weight. Retain the
 			// larger authored arc when the boot is already clear.
 			const float floor = .012f + lift;
-			const float dz = std::clamp(floor - foot.z, _grounded ? -.135f * hold : 0.f, .078f) * enter *
+			const float dz = std::clamp(floor - foot.z, m_grounded ? -.135f * hold : 0.f, .078f) * enter *
 				(1.f - Math::Smoothstep(.8f, 1.f, phase));
-			_last = {offset.x * carry, offset.y * carry, dz};
-			if (RigMath::Length(_last) > .0001f)
-				(void)SolveTwoBoneLeg(pose, leg, fk.footPos + _last, nullptr, &fk);
-			trace[0] = float(_side + 1);
+			m_last = {offset.x * carry, offset.y * carry, dz};
+			if (RigMath::Length(m_last) > .0001f)
+				(void)SolveTwoBoneLeg(pose, leg, fk.footPos + m_last, nullptr, &fk);
+			trace[0] = float(m_side + 1);
 			trace[1] = phase;
-			trace[2] = RigMath::LengthXY(_last);
+			trace[2] = RigMath::LengthXY(m_last);
 			trace[3] = dz;
 			trace[4] = foot.z;
 			trace[5] = other.z;
@@ -164,10 +164,10 @@ namespace OSF::Locomotion::Animation
 			return leg.HasToe() && static_cast<std::size_t>(std::max({leg.com, leg.hips, leg.thigh,
 				leg.calf, leg.foot, leg.toe})) < n;
 		}
-		RigMath::Vec3 _anchor{}, _last{}, _previous{}, _contact{};
-		int _side = -1, _candidate = -1;
-		bool _grounded = false, _airborne = false;
-		float _clearance = 0.f, _speed = 0.f, _xyBlend = 0.f;
-		float _elapsed = 0, _swing = 0, _fade = 0, _stride = 0;
+		RigMath::Vec3 m_anchor{}, m_last{}, m_previous{}, m_contact{};
+		int m_side = -1, m_candidate = -1;
+		bool m_grounded = false, m_airborne = false;
+		float m_clearance = 0.f, m_speed = 0.f, m_xyBlend = 0.f;
+		float m_elapsed = 0, m_swing = 0, m_fade = 0, m_stride = 0;
 	};
 }

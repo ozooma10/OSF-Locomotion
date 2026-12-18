@@ -370,23 +370,23 @@ namespace OSF::Locomotion::Animation
 			return lhs.pack->id < rhs.pack->id;
 		});
 
-		VariantBuilder builder{ _variants, report, {} };
+		VariantBuilder builder{ m_variants, report, {} };
 		auto build = [&](const PackState& state, bool unconditional) {
-			const auto fallback = _defaults[static_cast<unsigned>(state.player)];
+			const auto fallback = m_defaults[static_cast<unsigned>(state.player)];
 			return Selection{
 				builder.Resolve(holstered, BankKind::Holstered, state, candidates, unconditional, fallback.holstered),
 				builder.Resolve(combat, BankKind::Combat, state, candidates, unconditional, fallback.combat)
 			};
 		};
-		for (unsigned i = 0; i < _defaults.size(); ++i) {
-			_defaults[i] = build({ static_cast<Audience>(i) }, true);
-			_bySex |= _defaults[i] != _defaults[0];
+		for (unsigned i = 0; i < m_defaults.size(); ++i) {
+			m_defaults[i] = build({ static_cast<Audience>(i) }, true);
+			m_bySex |= m_defaults[i] != m_defaults[0];
 		}
 		// Preserve exact matches and fill their omitted slots from type rules.
 		// Materialize only types requested by an installed pack.
-		_byWeaponType = !types.empty();
+		m_byWeaponType = !types.empty();
 		auto buildTable = [&](std::uint32_t weapon, WeaponType type) {
-			auto& tables = _states[{ weapon, type }];
+			auto& tables = m_states[{ weapon, type }];
 			auto fill = [&](Table& table, std::string_view surface) {
 				for (bool suit : { false, true }) {
 					for (bool drawn : { false, true }) {
@@ -398,7 +398,7 @@ namespace OSF::Locomotion::Animation
 								state.player = sex;
 								const auto selection = build(state, false);
 								table[Index(state)] = selection;
-								_bySex |= selection != universal;
+								m_bySex |= selection != universal;
 							}
 						}
 					}
@@ -412,7 +412,7 @@ namespace OSF::Locomotion::Animation
 				fill(table, name);
 				if (table != tables.ordinary) {
 					tables.surfaces.emplace(name, table);
-					_bySurface = true;
+					m_bySurface = true;
 				}
 			}
 		};
@@ -429,13 +429,13 @@ namespace OSF::Locomotion::Animation
 	{
 		PackState safe = state;
 		if (safe.player > Audience::Female) safe.player = Audience::Universal;
-		if (_states.empty()) return _defaults[static_cast<unsigned>(safe.player)];
+		if (m_states.empty()) return m_defaults[static_cast<unsigned>(safe.player)];
 		const auto weapon = NeedsEquipment() ? safe.weapon : kUnknownWeapon;
 		auto type = safe.weaponType;
-		if (!_byWeaponType || !weapon || weapon == kUnknownWeapon || !_states.contains({ kOtherWeapon, type }))
+		if (!m_byWeaponType || !weapon || weapon == kUnknownWeapon || !m_states.contains({ kOtherWeapon, type }))
 			type = WeaponType::Unknown;
-		auto it = _states.find({ weapon, type });
-		if (it == _states.end()) it = _states.find({ kOtherWeapon, type });
+		auto it = m_states.find({ weapon, type });
+		if (it == m_states.end()) it = m_states.find({ kOtherWeapon, type });
 		const auto& tables = it->second;
 		if (!state.surface.empty() && !tables.surfaces.empty()) {
 			const auto found = tables.surfaces.find(state.surface);

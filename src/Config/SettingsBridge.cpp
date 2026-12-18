@@ -19,7 +19,7 @@ namespace OSF::Locomotion::Config::SettingsBridge
 		OSFSettings::API::Subscription g_subscription{ 0 };
 		std::mutex                     g_refreshMutex;
 
-		void RefreshSettings(std::string_view a_key)
+		void RefreshSettings(std::string_view key)
 		{
 			std::scoped_lock lock{ g_refreshMutex };
 			if (!g_client.IsReady()) {
@@ -27,9 +27,9 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			}
 
 			auto& rt = RuntimeConfig::GetSingleton();
-			const bool all = a_key.empty();
+			const bool all = key.empty();
 
-			if (all || a_key == "locomotion.speedProfile") {
+			if (all || key == "locomotion.speedProfile") {
 				std::string opt;
 				if (g_client.GetEnum(kModId, "locomotion.speedProfile", opt) == Status::Ok) {
 					if (opt == "vanilla") {
@@ -42,7 +42,7 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
-			if (all || a_key == "locomotion.feelPreset") {
+			if (all || key == "locomotion.feelPreset") {
 				std::string opt;
 				if (g_client.GetEnum(kModId, "locomotion.feelPreset", opt) == Status::Ok) {
 					if (opt == "snappy") {
@@ -55,35 +55,35 @@ namespace OSF::Locomotion::Config::SettingsBridge
 				}
 			}
 
-			if (all || a_key == "locomotion.motionMatching") {
+			if (all || key == "locomotion.motionMatching") {
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.motionMatching", &v) == Status::Ok) {
 					rt.SetMotionMatchingEnabled(v);
 				}
 			}
 
-			if (all || a_key == "locomotion.directional") {
+			if (all || key == "locomotion.directional") {
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.directional", &v) == Status::Ok) {
 					rt.SetDirectionalEnabled(v);
 				}
 			}
 
-			if (all || a_key == "locomotion.loweredWeapon360") {
+			if (all || key == "locomotion.loweredWeapon360") {
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.loweredWeapon360", &v) == Status::Ok) {
 					rt.SetLoweredWeapon360Enabled(v);
 				}
 			}
 
-			if (all || a_key == "locomotion.combatLocomotion") {
+			if (all || key == "locomotion.combatLocomotion") {
 				bool v = true;
 				if (g_client.GetBool(kModId, "locomotion.combatLocomotion", &v) == Status::Ok) {
 					rt.SetCombatLocomotionEnabled(v);
 				}
 			}
 
-			if (all || a_key == "locomotion.armCarriageDeg") {
+			if (all || key == "locomotion.armCarriageDeg") {
 				double v = 0.0;
 				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {
 					rt.SetArmCarriageDeg(static_cast<float>(v));
@@ -91,10 +91,10 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			}
 		}
 
-		void OnSettingChanged(const char*, const char* a_key, void*) noexcept
+		void OnSettingChanged(const char*, const char* key, void*) noexcept
 		{
 			try {
-				RefreshSettings(a_key ? std::string_view{ a_key } : std::string_view{});
+				RefreshSettings(key ? std::string_view{ key } : std::string_view{});
 			} catch (...) {
 				REX::ERROR("[Config] Failed to apply OSF Settings update");
 			}

@@ -77,20 +77,20 @@ namespace OSF::Locomotion::Bench
 			return buf;
 		}
 
-		inline std::string ToLower(std::string_view a_s)
+		inline std::string ToLower(std::string_view s)
 		{
-			std::string out(a_s);
+			std::string out(s);
 			for (char& c : out) {
 				if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
 			}
 			return out;
 		}
 
-		inline std::string EscapeJson(std::string_view a_s)
+		inline std::string EscapeJson(std::string_view s)
 		{
 			std::string out;
-			out.reserve(a_s.size() + 8);
-			for (char c : a_s) {
+			out.reserve(s.size() + 8);
+			for (char c : s) {
 				switch (c) {
 				case '"':  out += "\\\""; break;
 				case '\\': out += "\\\\"; break;
@@ -103,21 +103,21 @@ namespace OSF::Locomotion::Bench
 			return out;
 		}
 
-		inline double Percentile(const std::vector<double>& a_sorted, double a_p) noexcept
+		inline double Percentile(const std::vector<double>& sorted, double p) noexcept
 		{
-			if (a_sorted.empty()) return 0.0;
-			if (a_sorted.size() == 1) return a_sorted[0];
-			const double idx = std::clamp(a_p, 0.0, 1.0) * static_cast<double>(a_sorted.size() - 1);
+			if (sorted.empty()) return 0.0;
+			if (sorted.size() == 1) return sorted[0];
+			const double idx = std::clamp(p, 0.0, 1.0) * static_cast<double>(sorted.size() - 1);
 			const auto lo = static_cast<std::size_t>(std::floor(idx));
-			const auto hi = std::min(lo + 1, a_sorted.size() - 1);
+			const auto hi = std::min(lo + 1, sorted.size() - 1);
 			const double frac = idx - static_cast<double>(lo);
-			return a_sorted[lo] + (a_sorted[hi] - a_sorted[lo]) * frac;
+			return sorted[lo] + (sorted[hi] - sorted[lo]) * frac;
 		}
 
-		inline std::string RunShortCommand(const char* a_cmd)
+		inline std::string RunShortCommand(const char* cmd)
 		{
 			std::string out;
-			FILE* pipe = _popen(a_cmd, "r");
+			FILE* pipe = _popen(cmd, "r");
 			if (!pipe) return out;
 			char buf[256]{};
 			while (std::fgets(buf, sizeof(buf), pipe)) {
@@ -133,11 +133,11 @@ namespace OSF::Locomotion::Bench
 
 	// Prevents MSVC from optimizing away computed values or hoisting pure calls out of loops.
 	template <typename T>
-	inline void DoNotOptimize(const T& a_val) noexcept
+	inline void DoNotOptimize(const T& val) noexcept
 	{
 		std::uint64_t bits = 0;
 		const std::size_t n = std::min(sizeof(T), sizeof(bits));
-		std::memcpy(&bits, &a_val, n);
+		std::memcpy(&bits, &val, n);
 		detail::g_blackholeSink = detail::g_blackholeSink ^ bits;
 		_ReadWriteBarrier();
 	}
@@ -302,24 +302,24 @@ namespace OSF::Locomotion::Bench
 		return s;
 	}
 
-	inline void PopulateProcessMemory(MemoryFootprint& a_mem) noexcept
+	inline void PopulateProcessMemory(MemoryFootprint& mem) noexcept
 	{
 		PROCESS_MEMORY_COUNTERS_EX pmc{};
 		pmc.cb = sizeof(pmc);
 		if (::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
 			constexpr double kInvMb = 1.0 / (1024.0 * 1024.0);
-			a_mem.workingSetMb = static_cast<double>(pmc.WorkingSetSize) * kInvMb;
-			a_mem.peakWorkingSetMb = static_cast<double>(pmc.PeakWorkingSetSize) * kInvMb;
-			a_mem.privateBytesMb = static_cast<double>(pmc.PrivateUsage) * kInvMb;
+			mem.workingSetMb = static_cast<double>(pmc.WorkingSetSize) * kInvMb;
+			mem.peakWorkingSetMb = static_cast<double>(pmc.PeakWorkingSetSize) * kInvMb;
+			mem.privateBytesMb = static_cast<double>(pmc.PrivateUsage) * kInvMb;
 		}
 	}
 
 	inline bool LoadBaselineJson(
-		const std::filesystem::path&                    a_path,
-		std::unordered_map<std::string, BaselinePoint>& a_out)
+		const std::filesystem::path&                    path,
+		std::unordered_map<std::string, BaselinePoint>& out)
 	{
 		Telemetry::ScopedAllocIgnore ignoreAlloc{};
-		std::ifstream in(a_path);
+		std::ifstream in(path);
 		if (!in) return false;
 		std::ostringstream ss;
 		ss << in.rdbuf();
@@ -339,13 +339,13 @@ namespace OSF::Locomotion::Bench
 			if (objEnd == std::string::npos) break;
 			const std::string_view slice(text.data() + q2, objEnd - q2);
 
-			auto extractDouble = [&](std::string_view a_key, double& a_val) noexcept -> bool {
-				const auto k = slice.find(a_key);
+			auto extractDouble = [&](std::string_view key, double& val) noexcept -> bool {
+				const auto k = slice.find(key);
 				if (k == std::string_view::npos) return false;
-				std::size_t p = k + a_key.size();
+				std::size_t p = k + key.size();
 				while (p < slice.size() && (slice[p] == ' ' || slice[p] == ':')) ++p;
 				char* endPtr = nullptr;
-				a_val = std::strtod(slice.data() + p, &endPtr);
+				val = std::strtod(slice.data() + p, &endPtr);
 				return endPtr != (slice.data() + p);
 			};
 
@@ -353,64 +353,64 @@ namespace OSF::Locomotion::Bench
 			if (extractDouble("\"p50_us\"", bp.p50Us)) {
 				(void)extractDouble("\"p99_us\"", bp.p99Us);
 				(void)extractDouble("\"allocs_per_op\"", bp.allocsPerOp);
-				a_out[id] = bp;
+				out[id] = bp;
 			}
 			pos = objEnd + 1;
 		}
-		return !a_out.empty();
+		return !out.empty();
 	}
 
 	class BenchRunner
 	{
 	public:
-		explicit BenchRunner(BenchOptions a_opts) :
-			_opts(std::move(a_opts))
+		explicit BenchRunner(BenchOptions opts) :
+			m_opts(std::move(opts))
 		{
-			_opts.ApplyModeDefaults();
-			if (!_opts.baselineJsonPath.empty()) {
-				_hasBaseline = LoadBaselineJson(_opts.baselineJsonPath, _baseline);
+			m_opts.ApplyModeDefaults();
+			if (!m_opts.baselineJsonPath.empty()) {
+				m_hasBaseline = LoadBaselineJson(m_opts.baselineJsonPath, m_baseline);
 			}
 		}
 
-		[[nodiscard]] const BenchOptions& Options() const noexcept { return _opts; }
-		[[nodiscard]] BenchMetadata& Metadata() noexcept { return _meta; }
-		[[nodiscard]] const BenchMetadata& Metadata() const noexcept { return _meta; }
-		[[nodiscard]] std::size_t RegressionCount() const noexcept { return _regressions.size(); }
-		[[nodiscard]] bool HasRegressions() const noexcept { return !_regressions.empty(); }
+		[[nodiscard]] const BenchOptions& Options() const noexcept { return m_opts; }
+		[[nodiscard]] BenchMetadata& Metadata() noexcept { return m_meta; }
+		[[nodiscard]] const BenchMetadata& Metadata() const noexcept { return m_meta; }
+		[[nodiscard]] std::size_t RegressionCount() const noexcept { return m_regressions.size(); }
+		[[nodiscard]] bool HasRegressions() const noexcept { return !m_regressions.empty(); }
 
-		[[nodiscard]] bool ShouldRunSuite(std::string_view a_suite) const
+		[[nodiscard]] bool ShouldRunSuite(std::string_view suite) const
 		{
-			if (_opts.suites.empty()) return true;
-			const std::string needle = detail::ToLower(a_suite);
-			for (const auto& s : _opts.suites) {
+			if (m_opts.suites.empty()) return true;
+			const std::string needle = detail::ToLower(suite);
+			for (const auto& s : m_opts.suites) {
 				if (detail::ToLower(s) == needle) return true;
 			}
 			return false;
 		}
 
-		[[nodiscard]] bool ShouldRunCase(std::string_view a_suite, std::string_view a_name) const
+		[[nodiscard]] bool ShouldRunCase(std::string_view suite, std::string_view name) const
 		{
-			if (!ShouldRunSuite(a_suite)) return false;
-			if (_opts.filter.empty()) return true;
-			const std::string id = detail::ToLower(std::string(a_suite) + "/" + std::string(a_name));
-			return id.find(detail::ToLower(_opts.filter)) != std::string::npos;
+			if (!ShouldRunSuite(suite)) return false;
+			if (m_opts.filter.empty()) return true;
+			const std::string id = detail::ToLower(std::string(suite) + "/" + std::string(name));
+			return id.find(detail::ToLower(m_opts.filter)) != std::string::npos;
 		}
 
-		void BeginSuite(std::string_view a_suite, std::string_view a_title)
+		void BeginSuite(std::string_view suite, std::string_view title)
 		{
-			if (!ShouldRunSuite(a_suite)) return;
-			if (_opts.listOnly) {
+			if (!ShouldRunSuite(suite)) return;
+			if (m_opts.listOnly) {
 				std::printf("\n[Suite] %.*s — %.*s\n",
-					static_cast<int>(a_suite.size()), a_suite.data(),
-					static_cast<int>(a_title.size()), a_title.data());
+					static_cast<int>(suite.size()), suite.data(),
+					static_cast<int>(title.size()), title.data());
 				return;
 			}
 			std::printf("\n========================================================================================================================\n");
 			std::printf("  SUITE: %.*s  (%.*s)\n",
-				static_cast<int>(a_suite.size()), a_suite.data(),
-				static_cast<int>(a_title.size()), a_title.data());
+				static_cast<int>(suite.size()), suite.data(),
+				static_cast<int>(title.size()), title.data());
 			std::printf("========================================================================================================================\n");
-			if (_hasBaseline) {
+			if (m_hasBaseline) {
 				std::printf("  %-46s %9s %9s %9s %9s %8s %8s %11s  %s\n",
 					"Benchmark", "p50 (us)", "mean (us)", "p95 (us)", "p99 (us)", "Alloc/op", "Budget%", "vs Base", "Notes");
 			} else {
@@ -423,37 +423,37 @@ namespace OSF::Locomotion::Bench
 		// Adaptive batched timing + exact per-op heap allocation measurement.
 		template <typename Fn>
 		void Measure(
-			std::string_view a_suite,
-			std::string_view a_name,
-			Fn&&             a_fn,
-			double           a_workUnits = 1.0,
-			std::string_view a_unitLabel = {},
-			std::string_view a_detail = {},
-			bool             a_isStartup = false)
+			std::string_view suite,
+			std::string_view name,
+			Fn&&             fn,
+			double           workUnits = 1.0,
+			std::string_view unitLabel = {},
+			std::string_view detail = {},
+			bool             isStartup = false)
 		{
-			if (!ShouldRunCase(a_suite, a_name)) return;
-			if (_opts.listOnly) {
+			if (!ShouldRunCase(suite, name)) return;
+			if (m_opts.listOnly) {
 				std::printf("  - %.*s/%.*s\n",
-					static_cast<int>(a_suite.size()), a_suite.data(),
-					static_cast<int>(a_name.size()), a_name.data());
+					static_cast<int>(suite.size()), suite.data(),
+					static_cast<int>(name.size()), name.data());
 				return;
 			}
 
 			const double usPerTick = 1.0e6 / detail::QpcFreqHz();
 
 			// 1. Calibration: find batchIters so one batch runs >= minBatchUs.
-			a_fn();
+			fn();
 			std::uint32_t batchIters = 1;
 			for (;;) {
 				const auto t0 = detail::NowQpc();
 				for (std::uint32_t i = 0; i < batchIters; ++i) {
-					a_fn();
+					fn();
 				}
 				const auto t1 = detail::NowQpc();
 				const double elapsedUs = static_cast<double>(t1 - t0) * usPerTick;
-				if (elapsedUs >= _opts.minBatchUs || batchIters >= 1'000'000u) {
-					if (elapsedUs > _opts.minBatchUs * 4.0 && batchIters > 1u) {
-						const double scale = _opts.minBatchUs / std::max(elapsedUs, 1.0);
+				if (elapsedUs >= m_opts.minBatchUs || batchIters >= 1'000'000u) {
+					if (elapsedUs > m_opts.minBatchUs * 4.0 && batchIters > 1u) {
+						const double scale = m_opts.minBatchUs / std::max(elapsedUs, 1.0);
 						batchIters = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(batchIters * scale));
 					}
 					break;
@@ -461,7 +461,7 @@ namespace OSF::Locomotion::Bench
 				if (elapsedUs < 10.0) {
 					batchIters = std::min<std::uint32_t>(batchIters * 8u, 1'000'000u);
 				} else {
-					const double mult = std::clamp((_opts.minBatchUs * 1.15) / elapsedUs, 1.5, 8.0);
+					const double mult = std::clamp((m_opts.minBatchUs * 1.15) / elapsedUs, 1.5, 8.0);
 					batchIters = std::min<std::uint32_t>(
 						std::max<std::uint32_t>(batchIters + 1u, static_cast<std::uint32_t>(batchIters * mult)),
 						1'000'000u);
@@ -469,26 +469,26 @@ namespace OSF::Locomotion::Bench
 			}
 
 			// 2. Warmup batches.
-			for (std::size_t w = 0; w < _opts.warmupBatches; ++w) {
+			for (std::size_t w = 0; w < m_opts.warmupBatches; ++w) {
 				for (std::uint32_t i = 0; i < batchIters; ++i) {
-					a_fn();
+					fn();
 				}
 			}
 
 			// 3. Measured batches (pre-reserve outside alloc window so harness allocs are never counted).
 			std::vector<double> perOpUs;
-			perOpUs.reserve(_opts.measuredBatches);
+			perOpUs.reserve(m_opts.measuredBatches);
 			double totalCycles = 0.0;
 			std::uint64_t totalAllocs = 0;
 			std::uint64_t totalAllocBytes = 0;
 			const double invBatch = 1.0 / static_cast<double>(batchIters);
 
-			for (std::size_t s = 0; s < _opts.measuredBatches; ++s) {
+			for (std::size_t s = 0; s < m_opts.measuredBatches; ++s) {
 				const auto a0 = Telemetry::CurrentThreadAllocs();
 				const auto t0 = detail::NowQpc();
 				const auto c0 = detail::NowRdtsc();
 				for (std::uint32_t i = 0; i < batchIters; ++i) {
-					a_fn();
+					fn();
 				}
 				const auto c1 = detail::NowRdtsc();
 				const auto t1 = detail::NowQpc();
@@ -501,40 +501,40 @@ namespace OSF::Locomotion::Bench
 			}
 
 			RecordAndPrint(
-				a_suite, a_name, a_detail, a_unitLabel, a_workUnits,
+				suite, name, detail, unitLabel, workUnits,
 				perOpUs, batchIters, totalCycles / static_cast<double>(perOpUs.size()),
-				totalAllocs, totalAllocBytes, a_isStartup);
+				totalAllocs, totalAllocBytes, isStartup);
 		}
 
 		// Direct per-call timing (batchIters == 1) for macro operations, full frames, and startup loads
 		// where individual single-call tail latency (p95 / p99 / max) is meaningful.
 		template <typename Fn>
 		void MeasurePerCall(
-			std::string_view a_suite,
-			std::string_view a_name,
-			Fn&&             a_fn,
-			std::size_t      a_warmupCalls,
-			std::size_t      a_measuredCalls,
-			double           a_workUnits = 1.0,
-			std::string_view a_unitLabel = {},
-			std::string_view a_detail = {},
-			bool             a_isStartup = false)
+			std::string_view suite,
+			std::string_view name,
+			Fn&&             fn,
+			std::size_t      warmupCalls,
+			std::size_t      measuredCalls,
+			double           workUnits = 1.0,
+			std::string_view unitLabel = {},
+			std::string_view detail = {},
+			bool             isStartup = false)
 		{
-			if (!ShouldRunCase(a_suite, a_name)) return;
-			if (_opts.listOnly) {
+			if (!ShouldRunCase(suite, name)) return;
+			if (m_opts.listOnly) {
 				std::printf("  - %.*s/%.*s\n",
-					static_cast<int>(a_suite.size()), a_suite.data(),
-					static_cast<int>(a_name.size()), a_name.data());
+					static_cast<int>(suite.size()), suite.data(),
+					static_cast<int>(name.size()), name.data());
 				return;
 			}
 
-			const std::size_t warm = _opts.quick ? std::min<std::size_t>(a_warmupCalls, 2u) : a_warmupCalls;
-			const std::size_t meas = _opts.quick
-				? std::max<std::size_t>(1u, a_measuredCalls / 3u)
-				: (_opts.full ? (a_measuredCalls * 2u) : a_measuredCalls);
+			const std::size_t warm = m_opts.quick ? std::min<std::size_t>(warmupCalls, 2u) : warmupCalls;
+			const std::size_t meas = m_opts.quick
+				? std::max<std::size_t>(1u, measuredCalls / 3u)
+				: (m_opts.full ? (measuredCalls * 2u) : measuredCalls);
 
 			for (std::size_t w = 0; w < warm; ++w) {
-				a_fn();
+				fn();
 			}
 
 			const double usPerTick = 1.0e6 / detail::QpcFreqHz();
@@ -548,7 +548,7 @@ namespace OSF::Locomotion::Bench
 				const auto a0 = Telemetry::CurrentThreadAllocs();
 				const auto t0 = detail::NowQpc();
 				const auto c0 = detail::NowRdtsc();
-				a_fn();
+				fn();
 				const auto c1 = detail::NowRdtsc();
 				const auto t1 = detail::NowQpc();
 				const auto a1 = Telemetry::CurrentThreadAllocs();
@@ -560,32 +560,32 @@ namespace OSF::Locomotion::Bench
 			}
 
 			RecordAndPrint(
-				a_suite, a_name, a_detail, a_unitLabel, a_workUnits,
+				suite, name, detail, unitLabel, workUnits,
 				samplesUs, 1u, totalCycles / static_cast<double>(samplesUs.size()),
-				totalAllocs, totalAllocBytes, a_isStartup);
+				totalAllocs, totalAllocBytes, isStartup);
 		}
 
-		void AddPipelineStages(std::vector<PipelineStageSummary> a_stages)
+		void AddPipelineStages(std::vector<PipelineStageSummary> stages)
 		{
-			for (auto& s : a_stages) {
-				_pipelineStages.push_back(std::move(s));
+			for (auto& s : stages) {
+				m_pipelineStages.push_back(std::move(s));
 			}
 		}
 
-		void AddAblationEntries(std::vector<AblationEntry> a_entries)
+		void AddAblationEntries(std::vector<AblationEntry> entries)
 		{
-			for (auto& e : a_entries) {
-				_ablation.push_back(std::move(e));
+			for (auto& e : entries) {
+				m_ablation.push_back(std::move(e));
 			}
 		}
 
-		void PrintSummaryLeaderboard(std::size_t a_topN = 15) const
+		void PrintSummaryLeaderboard(std::size_t topN = 15) const
 		{
-			if (_opts.listOnly || _results.empty()) return;
+			if (m_opts.listOnly || m_results.empty()) return;
 
 			std::vector<const BenchResult*> perFrame;
 			std::vector<const BenchResult*> allocating;
-			for (const auto& r : _results) {
+			for (const auto& r : m_results) {
 				if (!r.isStartup) {
 					perFrame.push_back(&r);
 					if (r.allocsPerOp > 0.005) {
@@ -599,15 +599,15 @@ namespace OSF::Locomotion::Bench
 
 			std::printf("\n========================================================================================================================\n");
 			std::printf("  TOP %zu PER-FRAME HOTSPOTS (by p50 latency, budget = %.0f us = %.2f ms)\n",
-				std::min(a_topN, perFrame.size()), _opts.budgetUs, _opts.budgetUs / 1000.0);
+				std::min(topN, perFrame.size()), m_opts.budgetUs, m_opts.budgetUs / 1000.0);
 			std::printf("========================================================================================================================\n");
 			std::printf("  %-4s %-52s %10s %10s %10s %9s %8s  %s\n",
 				"#", "Suite / Benchmark", "p50 (us)", "p95 (us)", "p99 (us)", "Alloc/op", "Budget%", "Status");
 			std::printf("  ----------------------------------------------------------------------------------------------------------------------\n");
-			const std::size_t n = std::min(a_topN, perFrame.size());
+			const std::size_t n = std::min(topN, perFrame.size());
 			for (std::size_t i = 0; i < n; ++i) {
 				const auto* r = perFrame[i];
-				const double pct = (r->p50Us / _opts.budgetUs) * 100.0;
+				const double pct = (r->p50Us / m_opts.budgetUs) * 100.0;
 				const char* status = pct >= 35.0 ? "HOT" : (pct >= 15.0 ? "WARN" : "OK");
 				std::printf("  %-4zu %-52s %10.3f %10.3f %10.3f %9.2f %7.1f%%  %s\n",
 					i + 1, r->Id().c_str(), r->p50Us, r->p95Us, r->p99Us, r->allocsPerOp, pct, status);
@@ -622,68 +622,68 @@ namespace OSF::Locomotion::Bench
 					std::printf("    ! %-52s  %.2f allocs/op  (%.0f B/op)\n",
 						r->Id().c_str(), r->allocsPerOp, r->allocBytesPerOp);
 				}
-			} else if (_meta.allocHooksEnabled) {
+			} else if (m_meta.allocHooksEnabled) {
 				std::printf("\n  [AllocAudit] CLEAN — 0 heap allocations across all %zu per-frame benchmarks!\n", perFrame.size());
 			}
 
-			if (_hasBaseline) {
+			if (m_hasBaseline) {
 				std::printf("\n  [BaselineDiff] Faster (>=%.1f%%): %zu | Slower/Regressed: %zu | Unchanged: %zu\n",
-					_opts.regressionThresholdPct, _fasterCount, _regressions.size(), _sameCount);
-				for (const auto& reg : _regressions) {
+					m_opts.regressionThresholdPct, m_fasterCount, m_regressions.size(), m_sameCount);
+				for (const auto& reg : m_regressions) {
 					std::printf("    ! REGRESSION: %s\n", reg.c_str());
 				}
 			}
 		}
 
-		bool WriteJson(const std::filesystem::path& a_path) const
+		bool WriteJson(const std::filesystem::path& path) const
 		{
 			Telemetry::ScopedAllocIgnore ignoreAlloc{};
-			if (a_path.has_parent_path()) {
+			if (path.has_parent_path()) {
 				std::error_code ec;
-				std::filesystem::create_directories(a_path.parent_path(), ec);
+				std::filesystem::create_directories(path.parent_path(), ec);
 			}
-			std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
 			if (!out) return false;
 
 			out << "{\n";
 			out << "  \"schema_version\": 2,\n";
 			out << "  \"kind\": \"offline_perf_bench\",\n";
-			out << "  \"budget_us\": " << std::fixed << std::setprecision(2) << _opts.budgetUs << ",\n";
+			out << "  \"budget_us\": " << std::fixed << std::setprecision(2) << m_opts.budgetUs << ",\n";
 			out << "  \"metadata\": {\n";
-			out << "    \"build_config\": \"" << detail::EscapeJson(_meta.buildConfig) << "\",\n";
-			out << "    \"compiler\": \"" << detail::EscapeJson(_meta.compiler) << "\",\n";
-			out << "    \"cpu_brand\": \"" << detail::EscapeJson(_meta.cpuBrand) << "\",\n";
-			out << "    \"git_commit\": \"" << detail::EscapeJson(_meta.gitCommit) << "\",\n";
-			out << "    \"git_dirty\": " << (_meta.gitDirty ? "true" : "false") << ",\n";
-			out << "    \"timestamp_utc\": \"" << detail::EscapeJson(_meta.timestampUtc) << "\",\n";
-			out << "    \"label\": \"" << detail::EscapeJson(_meta.label) << "\",\n";
-			out << "    \"alloc_hooks\": " << (_meta.allocHooksEnabled ? "true" : "false") << ",\n";
-			out << "    \"qpc_freq_mhz\": " << std::setprecision(3) << _meta.qpcFreqMHz << ",\n";
-			out << "    \"holstered_clips\": " << _meta.holsteredClips << ",\n";
-			out << "    \"holstered_frames\": " << _meta.holsteredFrames << ",\n";
-			out << "    \"combat_clips\": " << _meta.combatClips << ",\n";
-			out << "    \"combat_frames\": " << _meta.combatFrames << ",\n";
-			out << "    \"skeleton_joints\": " << _meta.skeletonJoints << ",\n";
-			out << "    \"driven_bones\": " << _meta.drivenBones << ",\n";
+			out << "    \"build_config\": \"" << detail::EscapeJson(m_meta.buildConfig) << "\",\n";
+			out << "    \"compiler\": \"" << detail::EscapeJson(m_meta.compiler) << "\",\n";
+			out << "    \"cpu_brand\": \"" << detail::EscapeJson(m_meta.cpuBrand) << "\",\n";
+			out << "    \"git_commit\": \"" << detail::EscapeJson(m_meta.gitCommit) << "\",\n";
+			out << "    \"git_dirty\": " << (m_meta.gitDirty ? "true" : "false") << ",\n";
+			out << "    \"timestamp_utc\": \"" << detail::EscapeJson(m_meta.timestampUtc) << "\",\n";
+			out << "    \"label\": \"" << detail::EscapeJson(m_meta.label) << "\",\n";
+			out << "    \"alloc_hooks\": " << (m_meta.allocHooksEnabled ? "true" : "false") << ",\n";
+			out << "    \"qpc_freq_mhz\": " << std::setprecision(3) << m_meta.qpcFreqMHz << ",\n";
+			out << "    \"holstered_clips\": " << m_meta.holsteredClips << ",\n";
+			out << "    \"holstered_frames\": " << m_meta.holsteredFrames << ",\n";
+			out << "    \"combat_clips\": " << m_meta.combatClips << ",\n";
+			out << "    \"combat_frames\": " << m_meta.combatFrames << ",\n";
+			out << "    \"skeleton_joints\": " << m_meta.skeletonJoints << ",\n";
+			out << "    \"driven_bones\": " << m_meta.drivenBones << ",\n";
 			out << "    \"memory\": {\n";
-			out << "      \"holstered_mmdb_bytes\": " << _meta.memory.holsteredMmdbBytes << ",\n";
-			out << "      \"holstered_soa_index_bytes\": " << _meta.memory.holsteredSoaIndexBytes << ",\n";
-			out << "      \"holstered_ozz_bytes\": " << _meta.memory.holsteredOzzBytes << ",\n";
-			out << "      \"combat_mmdb_bytes\": " << _meta.memory.combatMmdbBytes << ",\n";
-			out << "      \"combat_soa_index_bytes\": " << _meta.memory.combatSoaIndexBytes << ",\n";
-			out << "      \"combat_ozz_bytes\": " << _meta.memory.combatOzzBytes << ",\n";
-			out << "      \"working_set_mb\": " << std::setprecision(2) << _meta.memory.workingSetMb << ",\n";
-			out << "      \"peak_working_set_mb\": " << _meta.memory.peakWorkingSetMb << ",\n";
-			out << "      \"private_bytes_mb\": " << _meta.memory.privateBytesMb << "\n";
+			out << "      \"holstered_mmdb_bytes\": " << m_meta.memory.holsteredMmdbBytes << ",\n";
+			out << "      \"holstered_soa_index_bytes\": " << m_meta.memory.holsteredSoaIndexBytes << ",\n";
+			out << "      \"holstered_ozz_bytes\": " << m_meta.memory.holsteredOzzBytes << ",\n";
+			out << "      \"combat_mmdb_bytes\": " << m_meta.memory.combatMmdbBytes << ",\n";
+			out << "      \"combat_soa_index_bytes\": " << m_meta.memory.combatSoaIndexBytes << ",\n";
+			out << "      \"combat_ozz_bytes\": " << m_meta.memory.combatOzzBytes << ",\n";
+			out << "      \"working_set_mb\": " << std::setprecision(2) << m_meta.memory.workingSetMb << ",\n";
+			out << "      \"peak_working_set_mb\": " << m_meta.memory.peakWorkingSetMb << ",\n";
+			out << "      \"private_bytes_mb\": " << m_meta.memory.privateBytesMb << "\n";
 			out << "    }\n";
 			out << "  },\n";
 
 			out << "  \"benchmarks\": [\n";
-			for (std::size_t i = 0; i < _results.size(); ++i) {
-				const auto& r = _results[i];
+			for (std::size_t i = 0; i < m_results.size(); ++i) {
+				const auto& r = m_results[i];
 				const double opsPerSec = (r.p50Us > 1e-9) ? (1.0e6 / r.p50Us) : 0.0;
 				const double nsPerUnit = (r.workUnits > 0.0) ? ((r.p50Us * 1000.0) / r.workUnits) : 0.0;
-				const double budgetPct = r.isStartup ? 0.0 : ((r.p50Us / _opts.budgetUs) * 100.0);
+				const double budgetPct = r.isStartup ? 0.0 : ((r.p50Us / m_opts.budgetUs) * 100.0);
 				out << "    {"
 				    << "\"id\": \"" << detail::EscapeJson(r.Id()) << "\", "
 				    << "\"suite\": \"" << detail::EscapeJson(r.suite) << "\", "
@@ -711,13 +711,13 @@ namespace OSF::Locomotion::Bench
 				    << "\"ns_per_unit\": " << std::setprecision(3) << nsPerUnit << ", "
 				    << "\"budget_pct\": " << std::setprecision(2) << budgetPct << ", "
 				    << "\"detail\": \"" << detail::EscapeJson(r.detail) << "\""
-				    << "}" << (i + 1 < _results.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < m_results.size() ? "," : "") << "\n";
 			}
 			out << "  ],\n";
 
 			out << "  \"pipeline_stages\": [\n";
-			for (std::size_t i = 0; i < _pipelineStages.size(); ++i) {
-				const auto& s = _pipelineStages[i];
+			for (std::size_t i = 0; i < m_pipelineStages.size(); ++i) {
+				const auto& s = m_pipelineStages[i];
 				out << "    {"
 				    << "\"workload\": \"" << detail::EscapeJson(s.workload) << "\", "
 				    << "\"stage\": \"" << detail::EscapeJson(s.stage) << "\", "
@@ -735,13 +735,13 @@ namespace OSF::Locomotion::Bench
 				    << "\"total_alloc_bytes\": " << s.totalAllocBytes << ", "
 				    << "\"allocs_per_frame\": " << std::setprecision(4) << s.allocsPerFrame << ", "
 				    << "\"alloc_bytes_per_frame\": " << std::setprecision(2) << s.allocBytesPerFrame
-				    << "}" << (i + 1 < _pipelineStages.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < m_pipelineStages.size() ? "," : "") << "\n";
 			}
 			out << "  ],\n";
 
 			out << "  \"ablation\": [\n";
-			for (std::size_t i = 0; i < _ablation.size(); ++i) {
-				const auto& a = _ablation[i];
+			for (std::size_t i = 0; i < m_ablation.size(); ++i) {
+				const auto& a = m_ablation[i];
 				out << "    {"
 				    << "\"feature\": \"" << detail::EscapeJson(a.feature) << "\", "
 				    << "\"mean_frame_us\": " << std::setprecision(4) << a.meanFrameUs << ", "
@@ -751,27 +751,27 @@ namespace OSF::Locomotion::Bench
 				    << "\"delta_pct\": " << std::setprecision(2) << a.deltaPct << ", "
 				    << "\"allocs_per_frame\": " << std::setprecision(4) << a.allocsPerFrame << ", "
 				    << "\"alloc_bytes_per_frame\": " << std::setprecision(2) << a.allocBytesPerFrame
-				    << "}" << (i + 1 < _ablation.size() ? "," : "") << "\n";
+				    << "}" << (i + 1 < m_ablation.size() ? "," : "") << "\n";
 			}
 			out << "  ]\n";
 			out << "}\n";
 			return out.good();
 		}
 
-		bool WriteCsv(const std::filesystem::path& a_path) const
+		bool WriteCsv(const std::filesystem::path& path) const
 		{
 			Telemetry::ScopedAllocIgnore ignoreAlloc{};
-			if (a_path.has_parent_path()) {
+			if (path.has_parent_path()) {
 				std::error_code ec;
-				std::filesystem::create_directories(a_path.parent_path(), ec);
+				std::filesystem::create_directories(path.parent_path(), ec);
 			}
-			std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
 			if (!out) return false;
 			out << "suite,name,is_startup,samples,batch_iters,work_units,unit_label,"
 			       "min_us,p50_us,mean_us,p90_us,p95_us,p99_us,max_us,stddev_us,cycles_per_op,"
 			       "allocs_per_op,alloc_bytes_per_op,budget_pct,detail\n";
-			for (const auto& r : _results) {
-				const double budgetPct = r.isStartup ? 0.0 : ((r.p50Us / _opts.budgetUs) * 100.0);
+			for (const auto& r : m_results) {
+				const double budgetPct = r.isStartup ? 0.0 : ((r.p50Us / m_opts.budgetUs) * 100.0);
 				out << r.suite << ',' << r.name << ',' << (r.isStartup ? 1 : 0) << ','
 				    << r.samples << ',' << r.batchIters << ','
 				    << std::fixed << std::setprecision(2) << r.workUnits << ',' << r.unitLabel << ','
@@ -787,63 +787,63 @@ namespace OSF::Locomotion::Bench
 			return out.good();
 		}
 
-		[[nodiscard]] const std::vector<BenchResult>& Results() const noexcept { return _results; }
+		[[nodiscard]] const std::vector<BenchResult>& Results() const noexcept { return m_results; }
 
 	private:
 		void RecordAndPrint(
-			std::string_view     a_suite,
-			std::string_view     a_name,
-			std::string_view     a_detail,
-			std::string_view     a_unitLabel,
-			double               a_workUnits,
-			std::vector<double>& a_samplesUs,
-			std::uint32_t        a_batchIters,
-			double               a_cyclesPerOp,
-			std::uint64_t        a_totalAllocs,
-			std::uint64_t        a_totalAllocBytes,
-			bool                 a_isStartup)
+			std::string_view     suite,
+			std::string_view     name,
+			std::string_view     description,
+			std::string_view     unitLabel,
+			double               workUnits,
+			std::vector<double>& samplesUs,
+			std::uint32_t        batchIters,
+			double               cyclesPerOp,
+			std::uint64_t        totalAllocs,
+			std::uint64_t        totalAllocBytes,
+			bool                 isStartup)
 		{
-			std::sort(a_samplesUs.begin(), a_samplesUs.end());
+			std::sort(samplesUs.begin(), samplesUs.end());
 			double sum = 0.0;
-			for (double v : a_samplesUs) sum += v;
-			const double mean = sum / static_cast<double>(a_samplesUs.size());
+			for (double v : samplesUs) sum += v;
+			const double mean = sum / static_cast<double>(samplesUs.size());
 			double varSum = 0.0;
-			for (double v : a_samplesUs) {
+			for (double v : samplesUs) {
 				const double d = v - mean;
 				varSum += d * d;
 			}
-			const double stddev = std::sqrt(varSum / static_cast<double>(a_samplesUs.size()));
+			const double stddev = std::sqrt(varSum / static_cast<double>(samplesUs.size()));
 
 			BenchResult r{};
-			r.suite = std::string(a_suite);
-			r.name = std::string(a_name);
-			r.detail = std::string(a_detail);
-			r.unitLabel = std::string(a_unitLabel);
-			r.workUnits = a_workUnits;
-			r.samples = static_cast<std::uint32_t>(a_samplesUs.size());
-			r.batchIters = a_batchIters;
-			r.totalIters = static_cast<std::uint64_t>(a_samplesUs.size()) * static_cast<std::uint64_t>(a_batchIters);
-			r.minUs = a_samplesUs.front();
-			r.p50Us = detail::Percentile(a_samplesUs, 0.50);
+			r.suite = std::string(suite);
+			r.name = std::string(name);
+			r.detail = std::string(description);
+			r.unitLabel = std::string(unitLabel);
+			r.workUnits = workUnits;
+			r.samples = static_cast<std::uint32_t>(samplesUs.size());
+			r.batchIters = batchIters;
+			r.totalIters = static_cast<std::uint64_t>(samplesUs.size()) * static_cast<std::uint64_t>(batchIters);
+			r.minUs = samplesUs.front();
+			r.p50Us = detail::Percentile(samplesUs, 0.50);
 			r.meanUs = mean;
-			r.p90Us = detail::Percentile(a_samplesUs, 0.90);
-			r.p95Us = detail::Percentile(a_samplesUs, 0.95);
-			r.p99Us = detail::Percentile(a_samplesUs, 0.99);
-			r.maxUs = a_samplesUs.back();
+			r.p90Us = detail::Percentile(samplesUs, 0.90);
+			r.p95Us = detail::Percentile(samplesUs, 0.95);
+			r.p99Us = detail::Percentile(samplesUs, 0.99);
+			r.maxUs = samplesUs.back();
 			r.stddevUs = stddev;
-			r.cyclesPerOp = a_cyclesPerOp;
-			r.totalAllocs = a_totalAllocs;
-			r.totalAllocBytes = a_totalAllocBytes;
+			r.cyclesPerOp = cyclesPerOp;
+			r.totalAllocs = totalAllocs;
+			r.totalAllocBytes = totalAllocBytes;
 			const double denom = static_cast<double>(std::max<std::uint64_t>(1u, r.totalIters));
-			r.allocsPerOp = static_cast<double>(a_totalAllocs) / denom;
-			r.allocBytesPerOp = static_cast<double>(a_totalAllocBytes) / denom;
-			r.isStartup = a_isStartup;
+			r.allocsPerOp = static_cast<double>(totalAllocs) / denom;
+			r.allocBytesPerOp = static_cast<double>(totalAllocBytes) / denom;
+			r.isStartup = isStartup;
 
 			char budgetBuf[16]{};
 			if (r.isStartup) {
 				std::snprintf(budgetBuf, sizeof(budgetBuf), "startup");
 			} else {
-				const double pct = (r.p50Us / _opts.budgetUs) * 100.0;
+				const double pct = (r.p50Us / m_opts.budgetUs) * 100.0;
 				std::snprintf(budgetBuf, sizeof(budgetBuf), "%6.2f%%", pct);
 			}
 
@@ -869,25 +869,25 @@ namespace OSF::Locomotion::Bench
 				note += bBuf;
 			}
 
-			if (_hasBaseline) {
+			if (m_hasBaseline) {
 				char diffBuf[24]{};
-				const auto it = _baseline.find(r.Id());
-				if (it != _baseline.end() && it->second.p50Us > 1e-6) {
+				const auto it = m_baseline.find(r.Id());
+				if (it != m_baseline.end() && it->second.p50Us > 1e-6) {
 					const double deltaUs = r.p50Us - it->second.p50Us;
 					const double pct = (deltaUs / it->second.p50Us) * 100.0;
 					const double dAlloc = r.allocsPerOp - it->second.allocsPerOp;
 					const bool meaningful = (std::abs(deltaUs) >= 0.05) || (std::abs(dAlloc) >= 0.05);
-					if (meaningful && (pct <= -_opts.regressionThresholdPct || dAlloc <= -0.5)) {
-						++_fasterCount;
+					if (meaningful && (pct <= -m_opts.regressionThresholdPct || dAlloc <= -0.5)) {
+						++m_fasterCount;
 						std::snprintf(diffBuf, sizeof(diffBuf), "-%+6.1f%%", pct);
-					} else if (meaningful && (pct >= _opts.regressionThresholdPct || dAlloc >= 0.5)) {
+					} else if (meaningful && (pct >= m_opts.regressionThresholdPct || dAlloc >= 0.5)) {
 						char regMsg[200]{};
 						std::snprintf(regMsg, sizeof(regMsg), "%s: %.3f -> %.3f us (%+.1f%%), allocs %.2f -> %.2f",
 							r.Id().c_str(), it->second.p50Us, r.p50Us, pct, it->second.allocsPerOp, r.allocsPerOp);
-						_regressions.emplace_back(regMsg);
+						m_regressions.emplace_back(regMsg);
 						std::snprintf(diffBuf, sizeof(diffBuf), "+%+6.1f%%", pct);
 					} else {
-						++_sameCount;
+						++m_sameCount;
 						std::snprintf(diffBuf, sizeof(diffBuf), "~%+6.1f%%", pct);
 					}
 				} else {
@@ -900,18 +900,18 @@ namespace OSF::Locomotion::Bench
 					r.name.c_str(), r.p50Us, r.meanUs, r.p95Us, r.p99Us, r.maxUs, allocBuf, budgetBuf, note.c_str());
 			}
 
-			_results.push_back(std::move(r));
+			m_results.push_back(std::move(r));
 		}
 
-		BenchOptions                                    _opts;
-		BenchMetadata                                   _meta;
-		bool                                            _hasBaseline = false;
-		std::unordered_map<std::string, BaselinePoint>  _baseline;
-		std::size_t                                     _fasterCount = 0;
-		std::size_t                                     _sameCount = 0;
-		std::vector<std::string>                        _regressions;
-		std::vector<BenchResult>                        _results;
-		std::vector<PipelineStageSummary>               _pipelineStages;
-		std::vector<AblationEntry>                      _ablation;
+		BenchOptions                                    m_opts;
+		BenchMetadata                                   m_meta;
+		bool                                            m_hasBaseline = false;
+		std::unordered_map<std::string, BaselinePoint>  m_baseline;
+		std::size_t                                     m_fasterCount = 0;
+		std::size_t                                     m_sameCount = 0;
+		std::vector<std::string>                        m_regressions;
+		std::vector<BenchResult>                        m_results;
+		std::vector<PipelineStageSummary>               m_pipelineStages;
+		std::vector<AblationEntry>                      m_ablation;
 	};
 }

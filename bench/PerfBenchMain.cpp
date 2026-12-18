@@ -12,41 +12,41 @@ namespace
 {
 	using namespace OSF::Locomotion::Bench;
 
-	std::uint64_t MeasureMmdbCoreBytes(const OSF::Locomotion::Matching::MotionDatabase& a_db) noexcept
+	std::uint64_t MeasureMmdbCoreBytes(const OSF::Locomotion::Matching::MotionDatabase& db) noexcept
 	{
 		using namespace OSF::Locomotion::Matching;
 		std::uint64_t bytes = 0;
-		bytes += a_db.frames.size() * sizeof(MmdbFrame);
-		bytes += a_db.clips.size() * sizeof(ClipEntry);
-		bytes += a_db.frameClipIndex.size() * sizeof(std::uint16_t);
-		bytes += a_db.frameLocalIndex.size() * sizeof(std::uint16_t);
-		bytes += a_db.frameRemainingYawCcw.size() * sizeof(float);
-		bytes += a_db.frameRemainingStopDistM.size() * sizeof(float);
+		bytes += db.frames.size() * sizeof(MmdbFrame);
+		bytes += db.clips.size() * sizeof(ClipEntry);
+		bytes += db.frameClipIndex.size() * sizeof(std::uint16_t);
+		bytes += db.frameLocalIndex.size() * sizeof(std::uint16_t);
+		bytes += db.frameRemainingYawCcw.size() * sizeof(float);
+		bytes += db.frameRemainingStopDistM.size() * sizeof(float);
 		return bytes;
 	}
 
-	std::uint64_t MeasureMmdbSoaBytes(const OSF::Locomotion::Matching::MotionDatabase& a_db) noexcept
+	std::uint64_t MeasureMmdbSoaBytes(const OSF::Locomotion::Matching::MotionDatabase& db) noexcept
 	{
 		using namespace OSF::Locomotion::Matching;
 		std::uint64_t bytes = 0;
-		bytes += a_db.soaTrajBlocks.size() * sizeof(SoaTrajBlock4);
-		bytes += a_db.soaDirBlocks.size() * sizeof(SoaDirBlock4);
-		bytes += a_db.soaPoseBlocks.size() * sizeof(SoaPoseBlock4);
+		bytes += db.soaTrajBlocks.size() * sizeof(SoaTrajBlock4);
+		bytes += db.soaDirBlocks.size() * sizeof(SoaDirBlock4);
+		bytes += db.soaPoseBlocks.size() * sizeof(SoaPoseBlock4);
 		return bytes;
 	}
 
-	std::uint64_t MeasureClipLibraryOzzBytes(const OSF::Locomotion::Animation::ClipLibrary& a_lib) noexcept
+	std::uint64_t MeasureClipLibraryOzzBytes(const OSF::Locomotion::Animation::ClipLibrary& lib) noexcept
 	{
 		std::uint64_t bytes = 0;
-		if (a_lib.skeleton) {
+		if (lib.skeleton) {
 			bytes += sizeof(ozz::animation::Skeleton);
-			bytes += static_cast<std::uint64_t>(a_lib.skeleton->num_soa_joints()) * sizeof(ozz::math::SoaTransform);
-			bytes += static_cast<std::uint64_t>(a_lib.skeleton->num_joints()) * (sizeof(std::int16_t) + sizeof(const char*));
+			bytes += static_cast<std::uint64_t>(lib.skeleton->num_soa_joints()) * sizeof(ozz::math::SoaTransform);
+			bytes += static_cast<std::uint64_t>(lib.skeleton->num_joints()) * (sizeof(std::int16_t) + sizeof(const char*));
 		}
-		for (const auto& anim : a_lib.animations) {
+		for (const auto& anim : lib.animations) {
 			if (anim) bytes += anim->size();
 		}
-		bytes += a_lib.restPose.size() * sizeof(OSF::Locomotion::Animation::JointTrs);
+		bytes += lib.restPose.size() * sizeof(OSF::Locomotion::Animation::JointTrs);
 		return bytes;
 	}
 
@@ -75,7 +75,7 @@ namespace
 			"  --help, -h            Show this help message\n");
 	}
 
-	bool ParseArgs(int argc, char** argv, BenchOptions& a_out)
+	bool ParseArgs(int argc, char** argv, BenchOptions& out)
 	{
 		for (int i = 1; i < argc; ++i) {
 			const std::string_view arg(argv[i]);
@@ -84,17 +84,17 @@ namespace
 				return false;
 			}
 			if (arg == "--quick") {
-				a_out.quick = true;
+				out.quick = true;
 			} else if (arg == "--full") {
-				a_out.full = true;
+				out.full = true;
 			} else if (arg == "--include-startup") {
-				a_out.includeFullStartup = true;
+				out.includeFullStartup = true;
 			} else if (arg == "--fail-on-regression") {
-				a_out.failOnRegression = true;
+				out.failOnRegression = true;
 			} else if (arg == "--list") {
-				a_out.listOnly = true;
+				out.listOnly = true;
 			} else if (arg == "--no-pin") {
-				a_out.pinCore = false;
+				out.pinCore = false;
 			} else if (arg.starts_with("--suite=")) {
 				const std::string_view val = arg.substr(8);
 				std::size_t start = 0;
@@ -103,26 +103,26 @@ namespace
 					const auto tok = (comma == std::string_view::npos)
 						? val.substr(start)
 						: val.substr(start, comma - start);
-					if (!tok.empty()) a_out.suites.emplace_back(tok);
+					if (!tok.empty()) out.suites.emplace_back(tok);
 					if (comma == std::string_view::npos) break;
 					start = comma + 1;
 				}
 			} else if (arg.starts_with("--filter=")) {
-				a_out.filter = std::string(arg.substr(9));
+				out.filter = std::string(arg.substr(9));
 			} else if (arg.starts_with("--label=")) {
-				a_out.label = std::string(arg.substr(8));
+				out.label = std::string(arg.substr(8));
 			} else if (arg.starts_with("--json=")) {
-				a_out.jsonOutPath = std::string(arg.substr(7));
+				out.jsonOutPath = std::string(arg.substr(7));
 			} else if (arg.starts_with("--csv=")) {
-				a_out.csvOutPath = std::string(arg.substr(6));
+				out.csvOutPath = std::string(arg.substr(6));
 			} else if (arg.starts_with("--baseline=")) {
-				a_out.baselineJsonPath = std::string(arg.substr(11));
+				out.baselineJsonPath = std::string(arg.substr(11));
 			} else if (arg.starts_with("--budget-us=")) {
 				const double b = std::atof(std::string(arg.substr(12)).c_str());
-				if (b > 1.0) a_out.budgetUs = b;
+				if (b > 1.0) out.budgetUs = b;
 			} else if (arg.starts_with("--threshold=")) {
 				const double t = std::atof(std::string(arg.substr(12)).c_str());
-				if (t > 0.0) a_out.regressionThresholdPct = t;
+				if (t > 0.0) out.regressionThresholdPct = t;
 			} else {
 				std::fprintf(stderr, "Unknown option: %.*s\n\n", static_cast<int>(arg.size()), arg.data());
 				PrintUsage();

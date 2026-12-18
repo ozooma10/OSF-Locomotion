@@ -16,10 +16,10 @@ namespace
 {
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg, int a_line)
+	void Check(bool cond, const char* msg, int line)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL [line %d]: %s\n", a_line, a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL [line %d]: %s\n", line, msg);
 			++g_failures;
 		}
 	}
@@ -208,7 +208,7 @@ namespace
 			chain.head = { 6, 7, 8 };
 		}
 
-		void ComputeWorldRots(float a_chestW[4], float a_headW[4]) const noexcept
+		void ComputeWorldRots(float chestW[4], float headW[4]) const noexcept
 		{
 			float cur[4]{ pose[0].rot[0], pose[0].rot[1], pose[0].rot[2], pose[0].rot[3] };
 			for (int i = 2; i <= 5; ++i) {
@@ -216,14 +216,14 @@ namespace
 				Math::QuatMul(cur, pose[i].rot, next);
 				for (int k = 0; k < 4; ++k) cur[k] = next[k];
 			}
-			for (int k = 0; k < 4; ++k) a_chestW[k] = cur[k];
+			for (int k = 0; k < 4; ++k) chestW[k] = cur[k];
 
 			for (int i = 6; i <= 8; ++i) {
 				float next[4];
 				Math::QuatMul(cur, pose[i].rot, next);
 				for (int k = 0; k < 4; ++k) cur[k] = next[k];
 			}
-			for (int k = 0; k < 4; ++k) a_headW[k] = cur[k];
+			for (int k = 0; k < 4; ++k) headW[k] = cur[k];
 		}
 	};
 
@@ -272,7 +272,7 @@ namespace
 		EXPECT(stairAng.forwardSlopeRad > 0.38f);
 
 		// 2. Uphill sprint vs dedicated GASP slope loop non-doubling check.
-		auto runSlopeCase = [&](bool a_isSlopeClip, bool a_downhill) {
+		auto runSlopeCase = [&](bool isSlopeClip, bool downhill) {
 			GroundedBodyDynamicsController ctrl;
 			GroundedBodyDynamicsOutput out{};
 			for (int i = 0; i < 90; ++i) {
@@ -280,10 +280,10 @@ namespace
 				in.dt = dt;
 				in.groundedActive = true;
 				in.speedXY = 5.0f;
-				in.velY = a_downhill ? -5.0f : 5.0f;
-				in.visualWorldHeadingRad = a_downhill ? Math::kPi : 0.0f;
-				in.isSprinting = !a_isSlopeClip && !a_downhill;
-				in.isSlopeClip = a_isSlopeClip;
+				in.velY = downhill ? -5.0f : 5.0f;
+				in.visualWorldHeadingRad = downhill ? Math::kPi : 0.0f;
+				in.isSprinting = !isSlopeClip && !downhill;
+				in.isSlopeClip = isSlopeClip;
 				in.hasGroundNormal = true;
 				in.groundNormalWorld[0] = uphillNormal[0];
 				in.groundNormalWorld[1] = uphillNormal[1];
@@ -377,7 +377,7 @@ namespace
 		fullOut.postureFwdPitchRad = 0.08f;
 		fullOut.crossSlopeRollRad = 0.03f;
 		TestRig rig;
-		GroundedBodyDynamicsController::ApplyToPose(rig.pose, rig.chain, fullOut, /*a_yieldHeadNeck=*/true);
+		GroundedBodyDynamicsController::ApplyToPose(rig.pose, rig.chain, fullOut, /*yieldHeadNeck=*/true);
 		// COM (0) and C_Hips (1) untouched
 		for (int j : { 0, 1 }) {
 			EXPECT(std::abs(rig.pose[j].rot[0]) < 1e-6f);

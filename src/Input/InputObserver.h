@@ -38,12 +38,12 @@ namespace OSF::Locomotion::Input
 		static InputObserver& GetSingleton();
 
 		bool Install();
-		void SetToggleLocomotionCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
-		void SetToggleRecordCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
-		void SetMarkerCallback(std::int32_t a_vkCode, std::function<void(std::uint32_t)> a_cb);
-		void SetPresetToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb);
+		void SetToggleLocomotionCallback(std::int32_t vkCode, std::function<void()> cb);
+		void SetToggleRecordCallback(std::int32_t vkCode, std::function<void()> cb);
+		void SetMarkerCallback(std::int32_t vkCode, std::function<void(std::uint32_t)> cb);
+		void SetPresetToggleCallback(std::int32_t vkCode, std::function<void()> cb);
 
-		void SetRawLayoutSupport(bool a_supported) noexcept;
+		void SetRawLayoutSupport(bool supported) noexcept;
 		void RefreshControlMapBindings() noexcept;
 		[[nodiscard]] Snapshot ReadSnapshot() const noexcept;
 		void                   ResetState() noexcept;

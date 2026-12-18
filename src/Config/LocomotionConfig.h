@@ -173,9 +173,9 @@ namespace OSF::Locomotion::Config
 			trajectory.resolveReversalSide = mover.resolveReversalSide;
 		}
 
-		[[nodiscard]] static const char* SpeedProfileName(SpeedProfile a_speed) noexcept
+		[[nodiscard]] static const char* SpeedProfileName(SpeedProfile speed) noexcept
 		{
-			switch (a_speed) {
+			switch (speed) {
 			case SpeedProfile::kFastSprint:
 				return "Fast Sprint";
 			case SpeedProfile::kVanilla:
@@ -186,19 +186,19 @@ namespace OSF::Locomotion::Config
 			}
 		}
 
-		[[nodiscard]] static constexpr float SpeedProfileWalkMps(SpeedProfile a_speed) noexcept
+		[[nodiscard]] static constexpr float SpeedProfileWalkMps(SpeedProfile speed) noexcept
 		{
-			return (a_speed == SpeedProfile::kVanilla) ? Movement::kVanillaWalkSpeedMps : Movement::kWalkSpeedMps;
+			return (speed == SpeedProfile::kVanilla) ? Movement::kVanillaWalkSpeedMps : Movement::kWalkSpeedMps;
 		}
 
-		[[nodiscard]] static constexpr float SpeedProfileJogMps(SpeedProfile a_speed) noexcept
+		[[nodiscard]] static constexpr float SpeedProfileJogMps(SpeedProfile speed) noexcept
 		{
-			return (a_speed == SpeedProfile::kVanilla) ? Movement::kVanillaJogSpeedMps : Movement::kJogSpeedMps;
+			return (speed == SpeedProfile::kVanilla) ? Movement::kVanillaJogSpeedMps : Movement::kJogSpeedMps;
 		}
 
-		[[nodiscard]] static constexpr float SpeedProfileSprintMps(SpeedProfile a_speed) noexcept
+		[[nodiscard]] static constexpr float SpeedProfileSprintMps(SpeedProfile speed) noexcept
 		{
-			return (a_speed == SpeedProfile::kMatched) ? Movement::kSprintSpeedMps : Movement::kVanillaSprintSpeedMps;
+			return (speed == SpeedProfile::kMatched) ? Movement::kSprintSpeedMps : Movement::kVanillaSprintSpeedMps;
 		}
 
 		void ApplySpeedProfile() noexcept
@@ -229,9 +229,9 @@ namespace OSF::Locomotion::Config
 			SyncTrajectoryFromMover();
 		}
 
-		[[nodiscard]] static const char* PresetName(FeelPreset a_preset) noexcept
+		[[nodiscard]] static const char* PresetName(FeelPreset preset) noexcept
 		{
-			switch (a_preset) {
+			switch (preset) {
 			case FeelPreset::kSmooth:
 				return "Weighted";
 			case FeelPreset::kSnappy:
@@ -243,19 +243,19 @@ namespace OSF::Locomotion::Config
 		}
 
 		[[nodiscard]] static FeelProfile MakePreset(
-			FeelPreset   a_preset,
-			SpeedProfile a_speed = SpeedProfile::kMatched) noexcept
+			FeelPreset   preset,
+			SpeedProfile speed = SpeedProfile::kMatched) noexcept
 		{
 			FeelProfile p{};
-			p.preset = a_preset;
-			p.speedProfile = a_speed;
+			p.preset = preset;
+			p.speedProfile = speed;
 			constexpr Movement::SmoothMover::Steering weightedSteering{
 				.lateralFrictionRate = 5.8f,
 				.maxLateralDecelMps2 = 12.0f,
 				.yawGain = 6.0f,
 				.yawSmoothHalfLifeSec = 0.048f,
 			};
-			if (a_preset == FeelPreset::kSnappy) {
+			if (preset == FeelPreset::kSnappy) {
 				// Snappy removes the tap delay and speeds up reversals.
 				p.mover = {};
 				p.mover.accelRate = 9.5f;
@@ -304,7 +304,7 @@ namespace OSF::Locomotion::Config
 				p.ApplySpeedProfile();
 				return p;
 			}
-			if (a_preset == FeelPreset::kResponsive) {
+			if (preset == FeelPreset::kResponsive) {
 				// Keep deliberate cuts and reversals responsive and smooth ordinary releases.
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
@@ -374,54 +374,54 @@ namespace OSF::Locomotion::Config
 
 	namespace detail
 	{
-		inline std::string Trim(std::string a_s)
+		inline std::string Trim(std::string s)
 		{
 			auto isSpace = [](unsigned char c) { return std::isspace(c) != 0; };
-			while (!a_s.empty() && isSpace(static_cast<unsigned char>(a_s.front()))) a_s.erase(a_s.begin());
-			while (!a_s.empty() && isSpace(static_cast<unsigned char>(a_s.back()))) a_s.pop_back();
-			return a_s;
+			while (!s.empty() && isSpace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+			while (!s.empty() && isSpace(static_cast<unsigned char>(s.back()))) s.pop_back();
+			return s;
 		}
 
-		inline std::string ToLower(std::string_view a_s)
+		inline std::string ToLower(std::string_view s)
 		{
-			return Math::ToLower(a_s);
+			return Math::ToLower(s);
 		}
 
-		inline bool ParseFloat(const std::string& a_val, float& a_out) noexcept
+		inline bool ParseFloat(const std::string& val, float& out) noexcept
 		{
 			try {
 				std::size_t idx = 0;
-				const float v = std::stof(a_val, &idx);
+				const float v = std::stof(val, &idx);
 				if (idx == 0 || !std::isfinite(v)) return false;
-				a_out = v;
+				out = v;
 				return true;
 			} catch (...) {
 				return false;
 			}
 		}
 
-		inline bool ParseIntAutoBase(const std::string& a_val, std::int32_t& a_out) noexcept
+		inline bool ParseIntAutoBase(const std::string& val, std::int32_t& out) noexcept
 		{
 			try {
 				std::size_t idx = 0;
-				const long v = std::stol(a_val, &idx, 0);
+				const long v = std::stol(val, &idx, 0);
 				if (idx == 0) return false;
-				a_out = static_cast<std::int32_t>(v);
+				out = static_cast<std::int32_t>(v);
 				return true;
 			} catch (...) {
 				return false;
 			}
 		}
 
-		inline bool ParseBool(const std::string& a_val, bool& a_out) noexcept
+		inline bool ParseBool(const std::string& val, bool& out) noexcept
 		{
-			const std::string lv = ToLower(a_val);
+			const std::string lv = ToLower(val);
 			if (lv == "true" || lv == "1" || lv == "on" || lv == "yes") {
-				a_out = true;
+				out = true;
 				return true;
 			}
 			if (lv == "false" || lv == "0" || lv == "off" || lv == "no") {
-				a_out = false;
+				out = false;
 				return true;
 			}
 			return false;
@@ -446,31 +446,31 @@ namespace OSF::Locomotion::Config
 		std::optional<float> slopePostureScale;
 		std::optional<float> pelvisDynamicsScale;
 
-		void ApplyTo(FeelProfile& a_prof) const noexcept
+		void ApplyTo(FeelProfile& prof) const noexcept
 		{
-			if (yawSmoothHalfLifeSec) a_prof.mover.yawSmoothHalfLifeSec = *yawSmoothHalfLifeSec;
-			if (jogTurnRateRadS)      a_prof.mover.jogTurnRateRadS = *jogTurnRateRadS;
-			if (sprintTurnRateRadS)   a_prof.mover.sprintTurnRateRadS = *sprintTurnRateRadS;
-			if (lateralFrictionRate)  a_prof.mover.lateralFrictionRate = *lateralFrictionRate;
-			if (auto& curve = a_prof.mover.jogCurve) {
+			if (yawSmoothHalfLifeSec) prof.mover.yawSmoothHalfLifeSec = *yawSmoothHalfLifeSec;
+			if (jogTurnRateRadS)      prof.mover.jogTurnRateRadS = *jogTurnRateRadS;
+			if (sprintTurnRateRadS)   prof.mover.sprintTurnRateRadS = *sprintTurnRateRadS;
+			if (lateralFrictionRate)  prof.mover.lateralFrictionRate = *lateralFrictionRate;
+			if (auto& curve = prof.mover.jogCurve) {
 				if (yawSmoothHalfLifeSec) curve->yawSmoothHalfLifeSec = *yawSmoothHalfLifeSec;
 				if (lateralFrictionRate) curve->lateralFrictionRate = *lateralFrictionRate;
 			}
-			if (accelRate)            a_prof.mover.accelRate = *accelRate;
-			if (blendScale)           a_prof.blendScale = *blendScale;
-			if (armCarriageDeg)       a_prof.armCarriageDeg = *armCarriageDeg;
-			if (leanHalfLifeSec)      a_prof.leanAndLook.leanHalfLifeSec = *leanHalfLifeSec;
-			if (slopePostureScale)    a_prof.bodyDynamics.slopePostureScale = *slopePostureScale;
-			if (pelvisDynamicsScale)  a_prof.pelvisDynamicsScale = *pelvisDynamicsScale;
+			if (accelRate)            prof.mover.accelRate = *accelRate;
+			if (blendScale)           prof.blendScale = *blendScale;
+			if (armCarriageDeg)       prof.armCarriageDeg = *armCarriageDeg;
+			if (leanHalfLifeSec)      prof.leanAndLook.leanHalfLifeSec = *leanHalfLifeSec;
+			if (slopePostureScale)    prof.bodyDynamics.slopePostureScale = *slopePostureScale;
+			if (pelvisDynamicsScale)  prof.pelvisDynamicsScale = *pelvisDynamicsScale;
 		}
 	};
 
 	// Parses an INI string or file into a FeelProfile. Starts from `Responsive` (or `Preset = ...`)
 	// and applies any explicit `[Tuning]` overrides on top (optionally outputting the parsed overrides).
 	inline bool ParseIniText(
-		const std::string& a_text,
-		FeelProfile&       a_outProfile,
-		TuningOverrides*   a_outTuningOverrides = nullptr)
+		const std::string& text,
+		FeelProfile&       outProfile,
+		TuningOverrides*   outTuningOverrides = nullptr)
 	{
 		// Two-pass parse so `Preset = ...` always applies before `[Tuning]` overrides regardless of line order.
 		FeelPreset preset = FeelPreset::kResponsive;
@@ -486,8 +486,8 @@ namespace OSF::Locomotion::Config
 		std::int32_t markerVk = FeelProfile::kDefaultMarkerVk;
 		std::int32_t toggleVk = FeelProfile::kDefaultPresetToggleVk;
 
-		auto forEachKV = [&](auto&& a_fn) {
-			std::istringstream iss(a_text);
+		auto forEachKV = [&](auto&& fn) {
+			std::istringstream iss(text);
 			std::string line;
 			std::string section;
 			while (std::getline(iss, line)) {
@@ -506,15 +506,15 @@ namespace OSF::Locomotion::Config
 				const std::string key = detail::ToLower(detail::Trim(line.substr(0, eq)));
 				const std::string val = detail::Trim(line.substr(eq + 1));
 				if (!key.empty() && !val.empty()) {
-					a_fn(section, key, val);
+					fn(section, key, val);
 				}
 			}
 		};
 
-		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
-			if (a_sec.empty() || a_sec == "general") {
-				if (a_k == "preset") {
-					const std::string lv = detail::ToLower(a_v);
+		forEachKV([&](const std::string& sec, const std::string& k, const std::string& v) {
+			if (sec.empty() || sec == "general") {
+				if (k == "preset") {
+					const std::string lv = detail::ToLower(v);
 					if (lv == "snappy" || lv == "crisp" || lv == "arcade" || lv == "2") {
 						preset = FeelPreset::kSnappy;
 					} else if (lv == "responsive" || lv == "balanced" || lv == "1") {
@@ -522,8 +522,8 @@ namespace OSF::Locomotion::Config
 					} else if (lv == "weighted" || lv == "smooth" || lv == "ue5" || lv == "0") {
 						preset = FeelPreset::kSmooth;
 					}
-				} else if (a_k == "speedprofile" || a_k == "movementspeed") {
-					const std::string lv = detail::ToLower(a_v);
+				} else if (k == "speedprofile" || k == "movementspeed") {
+					const std::string lv = detail::ToLower(v);
 					if (lv == "vanilla" || lv == "2") {
 						speedProfile = SpeedProfile::kVanilla;
 					} else if (lv == "fastsprint" || lv == "fast sprint" || lv == "fast_sprint" || lv == "1") {
@@ -531,61 +531,61 @@ namespace OSF::Locomotion::Config
 					} else if (lv == "matched" || lv == "mocap" || lv == "gasp" || lv == "0") {
 						speedProfile = SpeedProfile::kMatched;
 					}
-				} else if (a_k == "motionmatching") {
+				} else if (k == "motionmatching") {
 					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
+					if (detail::ParseBool(v, b)) {
 						enableMotionMatching = b;
 					}
-				} else if (a_k == "directionalmovement") {
+				} else if (k == "directionalmovement") {
 					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
+					if (detail::ParseBool(v, b)) {
 						enableDirectional = b;
 					}
-				} else if (a_k == "loweredweapon360") {
+				} else if (k == "loweredweapon360") {
 					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
+					if (detail::ParseBool(v, b)) {
 						enableLoweredWeapon360 = b;
 					}
-				} else if (a_k == "combatlocomotion") {
+				} else if (k == "combatlocomotion") {
 					bool b = true;
-					if (detail::ParseBool(a_v, b)) {
+					if (detail::ParseBool(v, b)) {
 						enableCombatLocomotion = b;
 					}
-				} else if (a_k == "walkspeedmps") {
-					const std::string lv = detail::ToLower(a_v);
+				} else if (k == "walkspeedmps") {
+					const std::string lv = detail::ToLower(v);
 					float f = 0.0f;
 					if (lv == "auto" || lv == "default") {
 						walkSpeedOverrideMps.reset();
-					} else if (detail::ParseFloat(a_v, f)) {
+					} else if (detail::ParseFloat(v, f)) {
 						if (f <= 0.0f) {
 							walkSpeedOverrideMps.reset();
 						} else {
 							walkSpeedOverrideMps = std::clamp(f, 1.00f, 2.60f);
 						}
 					}
-				} else if (a_k == "armcarriagedeg") {
+				} else if (k == "armcarriagedeg") {
 					float f = 0.0f;
-					if (detail::ParseFloat(a_v, f)) {
+					if (detail::ParseFloat(v, f)) {
 						armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
 					}
-				} else if (a_k == "locomotiontogglekey") {
+				} else if (k == "locomotiontogglekey") {
 					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+					if (detail::ParseIntAutoBase(v, vk) && vk >= 0 && vk <= 0xFF) {
 						locoToggleVk = vk;
 					}
-				} else if (a_k == "telemetryrecordkey") {
+				} else if (k == "telemetryrecordkey") {
 					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+					if (detail::ParseIntAutoBase(v, vk) && vk >= 0 && vk <= 0xFF) {
 						recordVk = vk;
 					}
-				} else if (a_k == "telemetrymarkerkey") {
+				} else if (k == "telemetrymarkerkey") {
 					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+					if (detail::ParseIntAutoBase(v, vk) && vk >= 0 && vk <= 0xFF) {
 						markerVk = vk;
 					}
-				} else if (a_k == "presettogglekey") {
+				} else if (k == "presettogglekey") {
 					std::int32_t vk = 0;
-					if (detail::ParseIntAutoBase(a_v, vk) && vk >= 0 && vk <= 0xFF) {
+					if (detail::ParseIntAutoBase(v, vk) && vk >= 0 && vk <= 0xFF) {
 						toggleVk = vk;
 					}
 				}
@@ -605,71 +605,71 @@ namespace OSF::Locomotion::Config
 		prof.presetToggleVk = toggleVk;
 
 		TuningOverrides tuningOverrides{};
-		forEachKV([&](const std::string& a_sec, const std::string& a_k, const std::string& a_v) {
-			if (a_sec != "tuning") return;
-			if (a_k == "walkspeedmps") {
-				const std::string lv = detail::ToLower(a_v);
+		forEachKV([&](const std::string& sec, const std::string& k, const std::string& v) {
+			if (sec != "tuning") return;
+			if (k == "walkspeedmps") {
+				const std::string lv = detail::ToLower(v);
 				float wf = 0.0f;
 				if (lv == "auto" || lv == "default") {
 					prof.walkSpeedOverrideMps.reset();
-				} else if (detail::ParseFloat(a_v, wf)) {
+				} else if (detail::ParseFloat(v, wf)) {
 					if (wf <= 0.0f) prof.walkSpeedOverrideMps.reset();
 					else prof.walkSpeedOverrideMps = std::clamp(wf, 1.00f, 2.60f);
 				}
 				return;
 			}
 			float f = 0.0f;
-			if (!detail::ParseFloat(a_v, f)) return;
+			if (!detail::ParseFloat(v, f)) return;
 
-			if (a_k == "turnsmoothhalflifesec") {
+			if (k == "turnsmoothhalflifesec") {
 				tuningOverrides.yawSmoothHalfLifeSec = std::clamp(f, 0.0f, 0.15f);
-			} else if (a_k == "jogturnratedegs") {
+			} else if (k == "jogturnratedegs") {
 				tuningOverrides.jogTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
-			} else if (a_k == "sprintturnratedegs") {
+			} else if (k == "sprintturnratedegs") {
 				tuningOverrides.sprintTurnRateRadS = std::clamp(f * Math::kDegToRad, 2.0f, 12.0f);
-			} else if (a_k == "lateralfriction") {
+			} else if (k == "lateralfriction") {
 				tuningOverrides.lateralFrictionRate = std::clamp(f, 3.0f, 18.0f);
-			} else if (a_k == "accelrate") {
+			} else if (k == "accelrate") {
 				tuningOverrides.accelRate = std::clamp(f, 2.0f, 14.0f);
-			} else if (a_k == "blenddurationscale") {
+			} else if (k == "blenddurationscale") {
 				tuningOverrides.blendScale = std::clamp(f, 0.60f, 1.80f);
-			} else if (a_k == "armcarriagedeg") {
+			} else if (k == "armcarriagedeg") {
 				tuningOverrides.armCarriageDeg = std::clamp(f, -6.0f, 6.0f);
-			} else if (a_k == "leanhalflifesec") {
+			} else if (k == "leanhalflifesec") {
 				tuningOverrides.leanHalfLifeSec = std::clamp(f, 0.03f, 0.25f);
-			} else if (a_k == "slopeposturescale") {
+			} else if (k == "slopeposturescale") {
 				tuningOverrides.slopePostureScale = std::clamp(f, 0.0f, 2.0f);
-			} else if (a_k == "pelvisdynamicsscale") {
+			} else if (k == "pelvisdynamicsscale") {
 				tuningOverrides.pelvisDynamicsScale = std::clamp(f, 0.0f, 2.0f);
 			}
 		});
 		tuningOverrides.generalArmCarriageDeg = prof.armCarriageDeg;
 		tuningOverrides.ApplyTo(prof);
-		if (a_outTuningOverrides) {
-			*a_outTuningOverrides = tuningOverrides;
+		if (outTuningOverrides) {
+			*outTuningOverrides = tuningOverrides;
 		}
 
 		prof.ApplySpeedProfile();
-		a_outProfile = prof;
+		outProfile = prof;
 		return true;
 	}
 
 	inline bool LoadFromFile(
-		const std::filesystem::path& a_path,
-		FeelProfile&                 a_outProfile,
-		TuningOverrides*             a_outTuningOverrides = nullptr)
+		const std::filesystem::path& path,
+		FeelProfile&                 outProfile,
+		TuningOverrides*             outTuningOverrides = nullptr)
 	{
-		if (a_outTuningOverrides) {
-			*a_outTuningOverrides = {};
+		if (outTuningOverrides) {
+			*outTuningOverrides = {};
 		}
-		std::ifstream in(a_path);
+		std::ifstream in(path);
 		if (!in) {
-			a_outProfile = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			outProfile = FeelProfile::MakePreset(FeelPreset::kResponsive);
 			return false;
 		}
 		std::ostringstream oss;
 		oss << in.rdbuf();
-		return ParseIniText(oss.str(), a_outProfile, a_outTuningOverrides);
+		return ParseIniText(oss.str(), outProfile, outTuningOverrides);
 	}
 
 	// Thread-safe runtime holder shared by DirectionalController, LocomotionDriver, and InputObserver.
@@ -682,73 +682,73 @@ namespace OSF::Locomotion::Config
 			return instance;
 		}
 
-		bool LoadIni(const std::filesystem::path& a_path)
+		bool LoadIni(const std::filesystem::path& path)
 		{
 			FeelProfile loaded{};
 			TuningOverrides overrides{};
-			const bool found = LoadFromFile(a_path, loaded, &overrides);
-			std::scoped_lock l{ _lock };
-			_profile = loaded;
-			_iniTuningOverrides = overrides;
-			_baseLocomotionToggleVk = loaded.locomotionToggleVk;
-			_baseRecordToggleVk = loaded.recordToggleVk;
-			_baseMarkerVk = loaded.markerVk;
-			_baseToggleVk = loaded.presetToggleVk;
-			_version.fetch_add(1u, std::memory_order_release);
+			const bool found = LoadFromFile(path, loaded, &overrides);
+			std::scoped_lock l{ m_lock };
+			m_profile = loaded;
+			m_iniTuningOverrides = overrides;
+			m_baseLocomotionToggleVk = loaded.locomotionToggleVk;
+			m_baseRecordToggleVk = loaded.recordToggleVk;
+			m_baseMarkerVk = loaded.markerVk;
+			m_baseToggleVk = loaded.presetToggleVk;
+			m_version.fetch_add(1u, std::memory_order_release);
 			return found;
 		}
 
-		bool LoadIniText(const std::string& a_text)
+		bool LoadIniText(const std::string& text)
 		{
 			FeelProfile loaded{};
 			TuningOverrides overrides{};
-			const bool parsed = ParseIniText(a_text, loaded, &overrides);
-			std::scoped_lock l{ _lock };
-			_profile = loaded;
-			_iniTuningOverrides = overrides;
-			_baseLocomotionToggleVk = loaded.locomotionToggleVk;
-			_baseRecordToggleVk = loaded.recordToggleVk;
-			_baseMarkerVk = loaded.markerVk;
-			_baseToggleVk = loaded.presetToggleVk;
-			_version.fetch_add(1u, std::memory_order_release);
+			const bool parsed = ParseIniText(text, loaded, &overrides);
+			std::scoped_lock l{ m_lock };
+			m_profile = loaded;
+			m_iniTuningOverrides = overrides;
+			m_baseLocomotionToggleVk = loaded.locomotionToggleVk;
+			m_baseRecordToggleVk = loaded.recordToggleVk;
+			m_baseMarkerVk = loaded.markerVk;
+			m_baseToggleVk = loaded.presetToggleVk;
+			m_version.fetch_add(1u, std::memory_order_release);
 			return parsed;
 		}
 
 		void ClearIniTuningOverrides()
 		{
-			std::scoped_lock l{ _lock };
-			if (_iniTuningOverrides.armCarriageDeg) {
-				_profile.armCarriageDeg = _iniTuningOverrides.generalArmCarriageDeg;
+			std::scoped_lock l{ m_lock };
+			if (m_iniTuningOverrides.armCarriageDeg) {
+				m_profile.armCarriageDeg = m_iniTuningOverrides.generalArmCarriageDeg;
 			}
-			_iniTuningOverrides = {};
-			ApplyPresetPreservingUserSettingsLocked(_profile.preset);
+			m_iniTuningOverrides = {};
+			ApplyPresetPreservingUserSettingsLocked(m_profile.preset);
 		}
 
 		[[nodiscard]] FeelProfile Snapshot() const
 		{
-			std::scoped_lock l{ _lock };
-			return _profile;
+			std::scoped_lock l{ m_lock };
+			return m_profile;
 		}
 
 		// Lock-free hot-path reader: executes a single atomic load on steady frames (zero mutex, zero copy),
-		// and refreshes a_ioProfile only when LoadIni / TogglePreset / SetPreset bumps _version.
-		bool SnapshotIfChanged(std::uint32_t& a_ioCachedVersion, FeelProfile& a_ioProfile) const
+		// and refreshes ioProfile only when LoadIni / TogglePreset / SetPreset bumps m_version.
+		bool SnapshotIfChanged(std::uint32_t& ioCachedVersion, FeelProfile& ioProfile) const
 		{
-			const std::uint32_t v = _version.load(std::memory_order_acquire);
-			if (v == a_ioCachedVersion) {
+			const std::uint32_t v = m_version.load(std::memory_order_acquire);
+			if (v == ioCachedVersion) {
 				return false;
 			}
-			std::scoped_lock l{ _lock };
-			a_ioProfile = _profile;
-			a_ioCachedVersion = _version.load(std::memory_order_relaxed);
+			std::scoped_lock l{ m_lock };
+			ioProfile = m_profile;
+			ioCachedVersion = m_version.load(std::memory_order_relaxed);
 			return true;
 		}
 
 		[[nodiscard]] FeelPreset TogglePreset()
 		{
-			std::scoped_lock l{ _lock };
+			std::scoped_lock l{ m_lock };
 			FeelPreset next = FeelPreset::kResponsive;
-			switch (_profile.preset) {
+			switch (m_profile.preset) {
 			case FeelPreset::kSmooth:
 				next = FeelPreset::kResponsive;
 				break;
@@ -764,93 +764,93 @@ namespace OSF::Locomotion::Config
 			return next;
 		}
 
-		void SetPreset(FeelPreset a_preset)
+		void SetPreset(FeelPreset preset)
 		{
-			std::scoped_lock l{ _lock };
-			ApplyPresetPreservingUserSettingsLocked(a_preset);
+			std::scoped_lock l{ m_lock };
+			ApplyPresetPreservingUserSettingsLocked(preset);
 		}
 
-		void SetSpeedProfile(SpeedProfile a_speed)
+		void SetSpeedProfile(SpeedProfile speed)
 		{
-			std::scoped_lock l{ _lock };
-			_profile.speedProfile = a_speed;
-			ApplyPresetPreservingUserSettingsLocked(_profile.preset);
+			std::scoped_lock l{ m_lock };
+			m_profile.speedProfile = speed;
+			ApplyPresetPreservingUserSettingsLocked(m_profile.preset);
 		}
 
-		void SetMotionMatchingEnabled(bool a_enabled)
+		void SetMotionMatchingEnabled(bool enabled)
 		{
-			std::scoped_lock l{ _lock };
-			_profile.enableMotionMatching = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
+			std::scoped_lock l{ m_lock };
+			m_profile.enableMotionMatching = enabled;
+			m_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetDirectionalEnabled(bool a_enabled)
+		void SetDirectionalEnabled(bool enabled)
 		{
-			std::scoped_lock l{ _lock };
-			_profile.enableDirectional = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
+			std::scoped_lock l{ m_lock };
+			m_profile.enableDirectional = enabled;
+			m_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetLoweredWeapon360Enabled(bool a_enabled)
+		void SetLoweredWeapon360Enabled(bool enabled)
 		{
-			std::scoped_lock l{ _lock };
-			_profile.enableLoweredWeapon360 = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
+			std::scoped_lock l{ m_lock };
+			m_profile.enableLoweredWeapon360 = enabled;
+			m_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetCombatLocomotionEnabled(bool a_enabled)
+		void SetCombatLocomotionEnabled(bool enabled)
 		{
-			std::scoped_lock l{ _lock };
-			_profile.enableCombatLocomotion = a_enabled;
-			_version.fetch_add(1u, std::memory_order_release);
+			std::scoped_lock l{ m_lock };
+			m_profile.enableCombatLocomotion = enabled;
+			m_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		void SetArmCarriageDeg(float a_deg)
+		void SetArmCarriageDeg(float deg)
 		{
-			std::scoped_lock l{ _lock };
-			if (!std::isfinite(a_deg)) return;
-			_iniTuningOverrides.armCarriageDeg.reset();  // The live slider now owns this setting.
-			_profile.armCarriageDeg = std::clamp(a_deg, -6.0f, 6.0f);
-			_version.fetch_add(1u, std::memory_order_release);
+			std::scoped_lock l{ m_lock };
+			if (!std::isfinite(deg)) return;
+			m_iniTuningOverrides.armCarriageDeg.reset();  // The live slider now owns this setting.
+			m_profile.armCarriageDeg = std::clamp(deg, -6.0f, 6.0f);
+			m_version.fetch_add(1u, std::memory_order_release);
 		}
 
 	private:
-		void ApplyPresetPreservingUserSettingsLocked(FeelPreset a_preset) noexcept
+		void ApplyPresetPreservingUserSettingsLocked(FeelPreset preset) noexcept
 		{
-			const SpeedProfile keepSpeedProfile = _profile.speedProfile;
-			const bool keepDirectional = _profile.enableDirectional;
-			const bool keepLoweredWeapon360 = _profile.enableLoweredWeapon360;
-			const bool keepMM = _profile.enableMotionMatching;
-			const bool keepCombat = _profile.enableCombatLocomotion;
-			const auto keepWalkOverride = _profile.walkSpeedOverrideMps;
-			const float keepArmCarriage = _profile.armCarriageDeg;
+			const SpeedProfile keepSpeedProfile = m_profile.speedProfile;
+			const bool keepDirectional = m_profile.enableDirectional;
+			const bool keepLoweredWeapon360 = m_profile.enableLoweredWeapon360;
+			const bool keepMM = m_profile.enableMotionMatching;
+			const bool keepCombat = m_profile.enableCombatLocomotion;
+			const auto keepWalkOverride = m_profile.walkSpeedOverrideMps;
+			const float keepArmCarriage = m_profile.armCarriageDeg;
 
-			_profile = FeelProfile::MakePreset(a_preset, keepSpeedProfile);
+			m_profile = FeelProfile::MakePreset(preset, keepSpeedProfile);
 			// Layer explicit INI [Tuning] overrides on top of the selected preset before restoring
 			// live OSF Settings toggles/sliders, so OSF Settings never silently discards INI tuning.
-			_iniTuningOverrides.ApplyTo(_profile);
-			_profile.enableDirectional = keepDirectional;
-			_profile.enableLoweredWeapon360 = keepLoweredWeapon360;
-			_profile.enableMotionMatching = keepMM;
-			_profile.enableCombatLocomotion = keepCombat;
-			_profile.walkSpeedOverrideMps = keepWalkOverride;
-			_profile.armCarriageDeg = keepArmCarriage;
-			_profile.ApplySpeedProfile();
-			_profile.locomotionToggleVk = _baseLocomotionToggleVk;
-			_profile.recordToggleVk = _baseRecordToggleVk;
-			_profile.markerVk = _baseMarkerVk;
-			_profile.presetToggleVk = _baseToggleVk;
-			_version.fetch_add(1u, std::memory_order_release);
+			m_iniTuningOverrides.ApplyTo(m_profile);
+			m_profile.enableDirectional = keepDirectional;
+			m_profile.enableLoweredWeapon360 = keepLoweredWeapon360;
+			m_profile.enableMotionMatching = keepMM;
+			m_profile.enableCombatLocomotion = keepCombat;
+			m_profile.walkSpeedOverrideMps = keepWalkOverride;
+			m_profile.armCarriageDeg = keepArmCarriage;
+			m_profile.ApplySpeedProfile();
+			m_profile.locomotionToggleVk = m_baseLocomotionToggleVk;
+			m_profile.recordToggleVk = m_baseRecordToggleVk;
+			m_profile.markerVk = m_baseMarkerVk;
+			m_profile.presetToggleVk = m_baseToggleVk;
+			m_version.fetch_add(1u, std::memory_order_release);
 		}
 
-		RuntimeConfig() : _profile(FeelProfile::MakePreset(FeelPreset::kResponsive)) {}
-		mutable std::mutex         _lock;
-		std::atomic<std::uint32_t> _version{ 1u };
-		FeelProfile                _profile;
-		TuningOverrides            _iniTuningOverrides{};
-		std::int32_t               _baseLocomotionToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
-		std::int32_t               _baseRecordToggleVk = FeelProfile::kDefaultRecordToggleVk;
-		std::int32_t               _baseMarkerVk = FeelProfile::kDefaultMarkerVk;
-		std::int32_t               _baseToggleVk = FeelProfile::kDefaultPresetToggleVk;
+		RuntimeConfig() : m_profile(FeelProfile::MakePreset(FeelPreset::kResponsive)) {}
+		mutable std::mutex         m_lock;
+		std::atomic<std::uint32_t> m_version{ 1u };
+		FeelProfile                m_profile;
+		TuningOverrides            m_iniTuningOverrides{};
+		std::int32_t               m_baseLocomotionToggleVk = FeelProfile::kDefaultLocomotionToggleVk;
+		std::int32_t               m_baseRecordToggleVk = FeelProfile::kDefaultRecordToggleVk;
+		std::int32_t               m_baseMarkerVk = FeelProfile::kDefaultMarkerVk;
+		std::int32_t               m_baseToggleVk = FeelProfile::kDefaultPresetToggleVk;
 	};
 }

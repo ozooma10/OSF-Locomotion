@@ -38,26 +38,26 @@ namespace
 
 	int g_failures = 0;
 
-	void Check(bool a_cond, const char* a_msg)
+	void Check(bool cond, const char* msg)
 	{
-		if (!a_cond) {
-			std::fprintf(stderr, "FAIL: %s\n", a_msg);
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
 	}
 
-	float QuatAngleDeg(const float a_q0[4], const float a_q1[4]) noexcept
+	float QuatAngleDeg(const float q0[4], const float q1[4]) noexcept
 	{
 		const float d = std::clamp(
-			std::abs(a_q0[0] * a_q1[0] + a_q0[1] * a_q1[1] + a_q0[2] * a_q1[2] + a_q0[3] * a_q1[3]),
+			std::abs(q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3]),
 			0.0f, 1.0f);
 		return 2.0f * std::acos(d) * kRadToDeg;
 	}
 
-	int FindClipIndex(const MotionDatabase& a_db, const char* a_name) noexcept
+	int FindClipIndex(const MotionDatabase& db, const char* name) noexcept
 	{
-		for (std::size_t i = 0; i < a_db.clips.size(); ++i) {
-			if (a_db.clips[i].name == a_name) {
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			if (db.clips[i].name == name) {
 				return static_cast<int>(i);
 			}
 		}
@@ -65,111 +65,111 @@ namespace
 	}
 
 	void SamplePose(
-		const ClipLibrary&                    a_lib,
-		std::int32_t                          a_clipIdx,
-		float                                 a_timeSec,
-		ozz::animation::SamplingJob::Context& a_ctx,
-		std::vector<ozz::math::SoaTransform>& a_soa,
-		std::vector<InertialPoseJoint>&       a_out)
+		const ClipLibrary&                    lib,
+		std::int32_t                          clipIdx,
+		float                                 timeSec,
+		ozz::animation::SamplingJob::Context& ctx,
+		std::vector<ozz::math::SoaTransform>& soa,
+		std::vector<InertialPoseJoint>&       out)
 	{
-		const auto& anim = *a_lib.animations[static_cast<std::size_t>(a_clipIdx)];
+		const auto& anim = *lib.animations[static_cast<std::size_t>(clipIdx)];
 		const float dur = anim.duration();
 		ozz::animation::SamplingJob sj;
 		sj.animation = &anim;
-		sj.context = &a_ctx;
-		sj.ratio = (dur > 1e-5f) ? std::clamp(a_timeSec / dur, 0.0f, 1.0f) : 0.0f;
-		sj.output = ozz::make_span(a_soa);
+		sj.context = &ctx;
+		sj.ratio = (dur > 1e-5f) ? std::clamp(timeSec / dur, 0.0f, 1.0f) : 0.0f;
+		sj.output = ozz::make_span(soa);
 		(void)sj.Run();
 
-		const int nJoints = a_lib.NumJoints();
+		const int nJoints = lib.NumJoints();
 		std::vector<JointTrs> trs;
-		UnpackSoaToTrs(a_soa, nJoints, trs);
-		a_out.resize(static_cast<std::size_t>(nJoints));
+		UnpackSoaToTrs(soa, nJoints, trs);
+		out.resize(static_cast<std::size_t>(nJoints));
 		for (int j = 0; j < nJoints; ++j) {
-			for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
-			for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+			for (int k = 0; k < 3; ++k) out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+			for (int k = 0; k < 4; ++k) out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
 		}
 	}
 
 	void SampleAndBlendStack(
-		const ClipLibrary&                                                      a_lib,
-		const BlendStack&                                                       a_bs,
-		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>& a_ctxs,
-		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>& a_slotSoa,
-		std::vector<ozz::math::SoaTransform>&                                   a_blendedSoa,
-		std::vector<InertialPoseJoint>&                                         a_out)
+		const ClipLibrary&                                                      lib,
+		const BlendStack&                                                       bs,
+		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>& ctxs,
+		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>& slotSoa,
+		std::vector<ozz::math::SoaTransform>&                                   blendedSoa,
+		std::vector<InertialPoseJoint>&                                         out)
 	{
 		ozz::animation::BlendingJob::Layer layers[BlendStack::kMaxSlots]{};
 		std::size_t nS = 0;
 		std::size_t singleS = 0;
-		const auto& slots = a_bs.Slots();
+		const auto& slots = bs.Slots();
 		for (std::size_t si = 0; si < BlendStack::kMaxSlots; ++si) {
 			if (!slots[si].active || slots[si].weight <= 1e-4f) continue;
-			const auto& anim = *a_lib.animations[static_cast<std::size_t>(slots[si].clipIndex)];
+			const auto& anim = *lib.animations[static_cast<std::size_t>(slots[si].clipIndex)];
 			const float dur = anim.duration();
 			ozz::animation::SamplingJob sj;
 			sj.animation = &anim;
-			sj.context = &a_ctxs[si];
+			sj.context = &ctxs[si];
 			sj.ratio = (dur > 1e-5f) ? std::clamp(slots[si].localTimeSec / dur, 0.0f, 1.0f) : 0.0f;
-			sj.output = ozz::make_span(a_slotSoa[si]);
+			sj.output = ozz::make_span(slotSoa[si]);
 			if (!sj.Run()) continue;
-			layers[nS].transform = ozz::make_span(a_slotSoa[si]);
+			layers[nS].transform = ozz::make_span(slotSoa[si]);
 			layers[nS].weight = slots[si].weight;
 			singleS = si;
 			++nS;
 		}
-		const int nJoints = a_lib.NumJoints();
+		const int nJoints = lib.NumJoints();
 		std::vector<JointTrs> trs;
 		if (nS == 1) {
-			UnpackSoaToTrs(a_slotSoa[singleS], nJoints, trs);
+			UnpackSoaToTrs(slotSoa[singleS], nJoints, trs);
 		} else if (nS > 1) {
 			ozz::animation::BlendingJob bj;
 			bj.threshold = 0.01f;
 			bj.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(layers, nS);
-			bj.rest_pose = a_lib.skeleton->joint_rest_poses();
-			bj.output = ozz::make_span(a_blendedSoa);
+			bj.rest_pose = lib.skeleton->joint_rest_poses();
+			bj.output = ozz::make_span(blendedSoa);
 			(void)bj.Run();
-			UnpackSoaToTrs(a_blendedSoa, nJoints, trs);
+			UnpackSoaToTrs(blendedSoa, nJoints, trs);
 		} else {
 			return;
 		}
-		a_out.resize(static_cast<std::size_t>(nJoints));
+		out.resize(static_cast<std::size_t>(nJoints));
 		for (int j = 0; j < nJoints; ++j) {
-			for (int k = 0; k < 3; ++k) a_out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
-			for (int k = 0; k < 4; ++k) a_out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
+			for (int k = 0; k < 3; ++k) out[static_cast<std::size_t>(j)].pos[k] = trs[static_cast<std::size_t>(j)].pos[k];
+			for (int k = 0; k < 4; ++k) out[static_cast<std::size_t>(j)].rot[k] = trs[static_cast<std::size_t>(j)].rot[k];
 		}
 	}
 
-	float Median(std::vector<float> a_vals)
+	float Median(std::vector<float> vals)
 	{
-		if (a_vals.empty()) return 0.0f;
-		std::sort(a_vals.begin(), a_vals.end());
-		const std::size_t mid = a_vals.size() / 2u;
-		return (a_vals.size() % 2u == 1u) ? a_vals[mid] : 0.5f * (a_vals[mid - 1u] + a_vals[mid]);
+		if (vals.empty()) return 0.0f;
+		std::sort(vals.begin(), vals.end());
+		const std::size_t mid = vals.size() / 2u;
+		return (vals.size() % 2u == 1u) ? vals[mid] : 0.5f * (vals[mid - 1u] + vals[mid]);
 	}
 
 	// =========================================================================
 	// 1. Interrupted Turn Cancellation Quality (17 / 33 / 67 ms @ 30/60/120 FPS)
 	// =========================================================================
 	void TestInterruptedTurnInfluenceAndDeviation(
-		const MotionDatabase& a_db,
-		const ClipLibrary&    a_lib,
-		const std::unordered_map<std::string, int>& a_byName)
+		const MotionDatabase& db,
+		const ClipLibrary&    lib,
+		const std::unordered_map<std::string, int>& byName)
 	{
 		std::printf("1. Testing interrupted turn cancellation (17/33/67 ms @ 30/60/120 FPS)...\n");
 
-		const int runIdx = FindClipIndex(a_db, "M_Relaxed_Run_Loop_F");
-		const int turnRIdx = FindClipIndex(a_db, "M_Relaxed_Run_Turn_R_090_Lfoot");
-		const int turnLIdx = FindClipIndex(a_db, "M_Relaxed_Run_Turn_L_090_Lfoot");
-		const int idleIdx = FindClipIndex(a_db, "M_Relaxed_Stand_Idle_Loop");
-		const int startIdx = FindClipIndex(a_db, "M_Relaxed_Run_Start_F_Lfoot");
+		const int runIdx = FindClipIndex(db, "M_Relaxed_Run_Loop_F");
+		const int turnRIdx = FindClipIndex(db, "M_Relaxed_Run_Turn_R_090_Lfoot");
+		const int turnLIdx = FindClipIndex(db, "M_Relaxed_Run_Turn_L_090_Lfoot");
+		const int idleIdx = FindClipIndex(db, "M_Relaxed_Stand_Idle_Loop");
+		const int startIdx = FindClipIndex(db, "M_Relaxed_Run_Start_F_Lfoot");
 		Check(runIdx >= 0 && turnRIdx >= 0 && turnLIdx >= 0 && idleIdx >= 0 && startIdx >= 0,
 			"Found Run_Loop, Turn_090_R/L, Idle, and Run_Start clips");
 		if (runIdx < 0 || turnRIdx < 0 || turnLIdx < 0 || idleIdx < 0 || startIdx < 0) return;
 
-		const auto& runClip = a_db.clips[static_cast<std::size_t>(runIdx)];
-		const auto& turnRClip = a_db.clips[static_cast<std::size_t>(turnRIdx)];
-		const auto& startClip = a_db.clips[static_cast<std::size_t>(startIdx)];
+		const auto& runClip = db.clips[static_cast<std::size_t>(runIdx)];
+		const auto& turnRClip = db.clips[static_cast<std::size_t>(turnRIdx)];
+		const auto& startClip = db.clips[static_cast<std::size_t>(startIdx)];
 
 
 		// (a) Verify fallback FreezeDemotedBlendIn() prevents canceled turn from EVER gaining weight
@@ -195,7 +195,7 @@ namespace
 					return w;
 				};
 				const float wAtCancel = turnWeight();
-				const auto dec = bs.PrepareInterruption(a_db, runIdx, false, 1.0f);
+				const auto dec = bs.PrepareInterruption(db, runIdx, false, 1.0f);
 				Check(dec.useDeadBlend, "Interrupted unfinished Turn_090 triggers interruption dead-blend decision");
 
 				bs.FreezeDemotedBlendIn();
@@ -214,10 +214,10 @@ namespace
 		//     trigger dead-blend collapse (keeps UE 5.8 hierarchical crossfade & upper-body blend profile).
 		{
 			BlendStack bsSeq;
-			bsSeq.PushClip(idleIdx, 0.0f, true, a_db.clips[static_cast<std::size_t>(idleIdx)].DurationSec(), 1.0f, 0.27f);
+			bsSeq.PushClip(idleIdx, 0.0f, true, db.clips[static_cast<std::size_t>(idleIdx)].DurationSec(), 1.0f, 0.27f);
 			bsSeq.PushClip(startIdx, 0.0f, false, startClip.DurationSec(), 1.0f, 0.16f, 0.0f, BlendCurve::kQuintic, 0.0f, 1.38f);
 			for (int i = 0; i < 6; ++i) bsSeq.AdvanceSlots(1.0f / 60.0f);
-			const auto decSeq = bsSeq.PrepareInterruption(a_db, runIdx, false, 1.0f);
+			const auto decSeq = bsSeq.PrepareInterruption(db, runIdx, false, 1.0f);
 			Check(!decSeq.useDeadBlend,
 				"Normal sequential Idle -> Start_F -> Run_Loop_F keeps articulated BlendStack crossfade");
 		}
@@ -225,12 +225,12 @@ namespace
 		// (c) Measure median peak hip+leg rotation deviation from uninterrupted Run_Loop_F across
 		//     ALL 88 starting frames of Run_Loop_F when canceling Turn_090_R after 17, 33, 67 ms at 60 FPS!
 		const std::array<int, 7> evalJoints{
-			a_byName.at("c_hips"),
-			a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"),
-			a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"),
+			byName.at("c_hips"),
+			byName.at("l_thigh"), byName.at("l_calf"), byName.at("l_foot"),
+			byName.at("r_thigh"), byName.at("r_calf"), byName.at("r_foot"),
 		};
-		const int numJoints = a_lib.NumJoints();
-		const auto numSoa = static_cast<std::size_t>(a_lib.skeleton->num_soa_joints());
+		const int numJoints = lib.NumJoints();
+		const auto numSoa = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
 		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> ctxs;
 		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> slotSoa;
 		for (auto& c : ctxs) c.Resize(numJoints);
@@ -268,7 +268,7 @@ namespace
 				for (int w = 0; w < 2; ++w) {
 					bs.AdvanceSlots(dt60);
 					refTime = std::fmod(refTime + dt60, runClip.DurationSec());
-					SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, dispPose);
+					SampleAndBlendStack(lib, bs, ctxs, slotSoa, blendedSoa, dispPose);
 					stackInert.RecordFinalDisplayedPose(dispPose, dt60);
 					prevDisp = dispPose;
 				}
@@ -280,13 +280,13 @@ namespace
 				for (int k = 0; k < cancelFrames60[ci]; ++k) {
 					bs.AdvanceSlots(dt60);
 					refTime = std::fmod(refTime + dt60, runClip.DurationSec());
-					SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, dispPose);
+					SampleAndBlendStack(lib, bs, ctxs, slotSoa, blendedSoa, dispPose);
 					stackInert.RecordFinalDisplayedPose(dispPose, dt60);
 					prevDisp = dispPose;
 				}
 
 				// Cancel back to Run_Loop_F using the exact production interruption-aware Dead-Blending decision.
-				const auto dec = bs.PrepareInterruption(a_db, runIdx, false, 1.0f);
+				const auto dec = bs.PrepareInterruption(db, runIdx, false, 1.0f);
 				Check(dec.useDeadBlend, "Interruption decision activates selective Dead-Blending");
 				bs.ReplaceWithSingleClip(runIdx, refTime, true, runClip.DurationSec(), 1.0f);
 				Inertializer::DeadBlendConfig deadCfg{};
@@ -305,7 +305,7 @@ namespace
 				for (int step = 0; step < 24; ++step) {
 					bs.AdvanceSlots(dt60);
 					refTime = std::fmod(refTime + dt60, runClip.DurationSec());
-					SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, targetPose);
+					SampleAndBlendStack(lib, bs, ctxs, slotSoa, blendedSoa, targetPose);
 					if (stackInert.IsActive()) {
 						stackInert.Update(targetPose, dt60, dispPose, false);
 					} else {
@@ -313,7 +313,7 @@ namespace
 					}
 					stackInert.RecordFinalDisplayedPose(dispPose, dt60);
 
-					SamplePose(a_lib, runIdx, refTime, refCtx, refSoa, refPose);
+					SamplePose(lib, runIdx, refTime, refCtx, refSoa, refPose);
 					for (int jIdx : evalJoints) {
 						const float dev = QuatAngleDeg(
 							dispPose[static_cast<std::size_t>(jIdx)].rot,
@@ -340,12 +340,12 @@ namespace
 		}
 	}
 
-	void TestArcAndStrafeInterruptions(const MotionDatabase& a_db)
+	void TestArcAndStrafeInterruptions(const MotionDatabase& db)
 	{
-		const int run = FindClipIndex(a_db, "M_Relaxed_Run_Loop_F");
-		const int right = FindClipIndex(a_db, "M_Neutral_Run_Arc_Small_R");
-		const int left = FindClipIndex(a_db, "M_Neutral_Run_Arc_Small_L");
-		const int wide = FindClipIndex(a_db, "M_Neutral_Run_Arc_Wide_R");
+		const int run = FindClipIndex(db, "M_Relaxed_Run_Loop_F");
+		const int right = FindClipIndex(db, "M_Neutral_Run_Arc_Small_R");
+		const int left = FindClipIndex(db, "M_Neutral_Run_Arc_Small_L");
+		const int wide = FindClipIndex(db, "M_Neutral_Run_Arc_Wide_R");
 		if (std::min({ run, right, left, wide }) < 0) {
 			Check(false, "Load run curve fixtures");
 			return;
@@ -356,20 +356,20 @@ namespace
 			for (int next : { run, left, wide }) {
 				BlendStack stack;
 				auto pushLoop = [&](int clip) {
-					stack.PushClip(clip, 0.0f, true, a_db.clips[clip].DurationSec(),
+					stack.PushClip(clip, 0.0f, true, db.clips[clip].DurationSec(),
 						1.0f, 0.27f, 0.0f, BlendCurve::kQuintic, dt, 1.38f);
 				};
 				pushLoop(run);
 				pushLoop(right);
 				for (int i = 0; i < fps / 10; ++i) stack.AdvanceSlots(dt);
 				const auto before = *stack.PrimarySlot();
-				const auto dec = stack.PrepareInterruption(a_db, next, false, 1.0f);
+				const auto dec = stack.PrepareInterruption(db, next, false, 1.0f);
 				Check(!dec.useDeadBlend, "Curve handoff preserves the live stride");
 				Check(stack.PrimarySlot()->freezeBlendIn == (next != wide),
 					"Changing radius preserves a compatible bank, straightening or reversing cancels it");
 				pushLoop(next);
 				if (next == wide) {
-					(void)stack.PrepareInterruption(a_db, left, false, 1.0f);
+					(void)stack.PrepareInterruption(db, left, false, 1.0f);
 					pushLoop(left);
 				}
 				float lower = before.weight, upper = before.upperWeight;
@@ -425,28 +425,28 @@ namespace
 	// =========================================================================
 	// 2. TrajectoryPredictor vs SmoothMover Agreement + Curved Arc Selection
 	// =========================================================================
-	void TestTrajectoryVsSmoothMoverAgreement(const MotionDatabase& a_db)
+	void TestTrajectoryVsSmoothMoverAgreement(const MotionDatabase& db)
 	{
 		std::printf("2. Testing TrajectoryPredictor vs SmoothMover agreement & curve selection (30/60/120 FPS)...\n");
 
-		const int runIdx = FindClipIndex(a_db, "M_Relaxed_Run_Loop_F");
+		const int runIdx = FindClipIndex(db, "M_Relaxed_Run_Loop_F");
 		Check(runIdx >= 0, "Found M_Relaxed_Run_Loop_F");
 		if (runIdx < 0) return;
-		const auto& runClip = a_db.clips[static_cast<std::size_t>(runIdx)];
+		const auto& runClip = db.clips[static_cast<std::size_t>(runIdx)];
 
 		const auto nFrames = runClip.frameCount;
 		auto countArcs = [&](const QueryFeatures& q, int direction) {
 			std::uint32_t arcWins = 0;
 			for (std::uint32_t f = 0; f < nFrames; ++f) {
 				QueryFeatures qf = q;
-				const auto& mf = a_db.frames[runClip.startFrameIndex + f];
+				const auto& mf = db.frames[runClip.startFrameIndex + f];
 				std::memcpy(qf.lFootLocal, mf.lFootLocal, sizeof(qf.lFootLocal));
 				std::memcpy(qf.rFootLocal, mf.rFootLocal, sizeof(qf.rFootLocal));
 				std::memcpy(qf.lFootVel, mf.lFootVel, sizeof(qf.lFootVel));
 				std::memcpy(qf.rFootVel, mf.rFootVel, sizeof(qf.rFootVel));
 				std::memcpy(qf.hipsVel, mf.hipsVel, sizeof(qf.hipsVel));
-				const auto m = MotionMatcher::Search(a_db, qf, runIdx, static_cast<std::int32_t>(f), false);
-				if (a_db.clips[m.clipIndex].isArcLoop && a_db.clips[m.clipIndex].arcDir == direction) {
+				const auto m = MotionMatcher::Search(db, qf, runIdx, static_cast<std::int32_t>(f), false);
+				if (db.clips[m.clipIndex].isArcLoop && db.clips[m.clipIndex].arcDir == direction) {
 					++arcWins;
 				}
 			}
@@ -735,27 +735,27 @@ namespace
 	}
 
 	void TestClosedLoopZigzagFlow(
-		const MotionDatabase& a_db,
-		const ClipLibrary&    a_lib,
-		const AdditiveLeanLibrary& a_leanLib,
-		const AdditiveAimOffsetLibrary& a_aoLib,
-		const std::unordered_map<std::string, int>& a_byName)
+		const MotionDatabase& db,
+		const ClipLibrary&    lib,
+		const AdditiveLeanLibrary& leanLib,
+		const AdditiveAimOffsetLibrary& aoLib,
+		const std::unordered_map<std::string, int>& byName)
 	{
 		std::printf("3. Testing full closed-loop rapid zigzag (W -> D -> A -> W @ 30/60/120 FPS)...\n");
 
-		const LegChainIndices left{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"), a_byName.at("l_toe") };
-		const LegChainIndices right{ a_byName.at("com"), a_byName.at("c_hips"), a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"), a_byName.at("r_toe") };
+		const LegChainIndices left{ byName.at("com"), byName.at("c_hips"), byName.at("l_thigh"), byName.at("l_calf"), byName.at("l_foot"), byName.at("l_toe") };
+		const LegChainIndices right{ byName.at("com"), byName.at("c_hips"), byName.at("r_thigh"), byName.at("r_calf"), byName.at("r_foot"), byName.at("r_toe") };
 		const UpperBodyChainIndices upper{
-			a_byName.at("com"), a_byName.at("c_hips"),
-			{ a_byName.at("c_spine"), a_byName.at("c_spine1"), a_byName.at("c_spine2"), a_byName.at("c_chest") },
-			{ a_byName.at("c_neck"), a_byName.at("c_neck1"), a_byName.at("c_head") }
+			byName.at("com"), byName.at("c_hips"),
+			{ byName.at("c_spine"), byName.at("c_spine1"), byName.at("c_spine2"), byName.at("c_chest") },
+			{ byName.at("c_neck"), byName.at("c_neck1"), byName.at("c_head") }
 		};
-		const int numJoints = a_lib.NumJoints();
-		const auto numSoa = static_cast<std::size_t>(a_lib.skeleton->num_soa_joints());
+		const int numJoints = lib.NumJoints();
+		const auto numSoa = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
 		const std::array<int, 7> trackJoints{
-			a_byName.at("c_hips"),
-			a_byName.at("l_thigh"), a_byName.at("l_calf"), a_byName.at("l_foot"),
-			a_byName.at("r_thigh"), a_byName.at("r_calf"), a_byName.at("r_foot"),
+			byName.at("c_hips"),
+			byName.at("l_thigh"), byName.at("l_calf"), byName.at("l_foot"),
+			byName.at("r_thigh"), byName.at("r_calf"), byName.at("r_foot"),
 		};
 
 		auto runZigzag = [&](int fps, int startMs, int holdMs) {
@@ -850,22 +850,22 @@ namespace
 					int curFrame = 0;
 					if (!entering) {
 						if (const auto* ps = bs.PrimarySlot()) {
-							const auto& cc = a_db.clips[static_cast<std::size_t>(curClip)];
+							const auto& cc = db.clips[static_cast<std::size_t>(curClip)];
 							curFrame = std::clamp<int>(static_cast<int>(std::lround(ps->localTimeSec * cc.fps)), 0, static_cast<int>(cc.frameCount) - 1);
 						}
 					}
-					const auto match = MotionMatcher::Search(a_db, q, entering ? -1 : curClip, curFrame, entering);
+					const auto match = MotionMatcher::Search(db, q, entering ? -1 : curClip, curFrame, entering);
 					if (entering || (match.switched && (lastSwitchSec < 0.0 || (now - lastSwitchSec) >= 0.05))) {
 						const int oldClip = curClip;
 						curClip = static_cast<std::int32_t>(match.clipIndex);
-						const auto& nextC = a_db.clips[match.clipIndex];
-						const float initialRate = rateFor(nextC, a_db.frames[nextC.startFrameIndex + match.localFrame].rootSpeedXY, false);
+						const auto& nextC = db.clips[match.clipIndex];
+						const float initialRate = rateFor(nextC, db.frames[nextC.startFrameIndex + match.localFrame].rootSpeedXY, false);
 						const float nextT = static_cast<float>(match.localFrame) / std::max(nextC.fps, 1.0f);
 						lastSwitchSec = now;
 
 						InterruptionDeadBlendDecision dec{};
 						if (!entering && oldClip >= 0 && stackInert.HasHistory()) {
-							dec = bs.PrepareInterruption(a_db, curClip, false, feel.blendScale);
+							dec = bs.PrepareInterruption(db, curClip, false, feel.blendScale);
 						}
 						if (dec.useDeadBlend) {
 							++deadBlendTriggers;
@@ -887,7 +887,7 @@ namespace
 					}
 				}
 
-				SampleAndBlendStack(a_lib, bs, ctxs, slotSoa, blendedSoa, targetPose);
+				SampleAndBlendStack(lib, bs, ctxs, slotSoa, blendedSoa, targetPose);
 				if (stackInert.IsActive()) {
 					stackInert.Update(targetPose, dt, dispPose, false);
 				} else {
@@ -911,10 +911,10 @@ namespace
 				for (std::size_t si = 0; si < bs.Slots().size(); ++si) {
 					const auto& sl = bs.Slots()[si];
 					if (!sl.active || sl.weight <= 1e-4f) continue;
-					const auto& sc = a_db.clips[static_cast<std::size_t>(sl.clipIndex)];
+					const auto& sc = db.clips[static_cast<std::size_t>(sl.clipIndex)];
 					const auto sf = static_cast<std::uint32_t>(std::clamp<int>(
 						static_cast<int>(std::lround(sl.localTimeSec * sc.fps)), 0, static_cast<int>(sc.frameCount) - 1));
-					const auto& mf = a_db.frames[sc.startFrameIndex + sf];
+					const auto& mf = db.frames[sc.startFrameIndex + sf];
 					const float rate = rateFor(sc, mf.rootSpeedXY, !sl.isPrimary);
 					bs.UpdateSlotPlayRate(si, rate, dt, !sl.isPrimary && rate < sl.playRate ? 0.035f : 0.080f);
 					cL += mf.contactL * sl.weight;
@@ -925,7 +925,7 @@ namespace
 				}
 				if (wSum > 1e-4f) { cL /= wSum; cR /= wSum; rootSpd /= wSum; yawCcw /= wSum; }
 
-				const auto& actClip = a_db.clips[static_cast<std::size_t>(curClip)];
+				const auto& actClip = db.clips[static_cast<std::size_t>(curClip)];
 				(void)orb.Update(hdg, yawCcw, 1.0f,
 					actClip.isTurn ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 					actClip.isTurn180, dt, feel.offsetRoot, false);
@@ -940,7 +940,7 @@ namespace
 				lean.UpdateAndApply(
 					dispPose, upper, orb.VisualWorldHeading(hdg),
 					smOut.velX, smOut.velY, 0.0f, 0.0f, desYaw, true, dt,
-					feel.leanAndLook, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+					feel.leanAndLook, &leanLib, 1.0f, &aoLib, false, 1.0f);
 
 				Transform actorWorld{};
 				const float cH = std::cos(hdg);
@@ -1024,19 +1024,19 @@ namespace
 	// 4. AimOffset 8-Deg Continuity & Anticipatory Banking Lead
 	// =========================================================================
 	void TestAimOffsetContinuityAndAnticipatoryLean(
-		const ClipLibrary&               a_lib,
-		const AdditiveLeanLibrary&       a_leanLib,
-		const AdditiveAimOffsetLibrary&  a_aoLib,
-		const std::unordered_map<std::string, int>& a_byName)
+		const ClipLibrary&               lib,
+		const AdditiveLeanLibrary&       leanLib,
+		const AdditiveAimOffsetLibrary&  aoLib,
+		const std::unordered_map<std::string, int>& byName)
 	{
 		std::printf("4. Testing continuous AimOffset gaze blend & anticipatory banking lead...\n");
 
 		const UpperBodyChainIndices upper{
-			a_byName.at("com"), a_byName.at("c_hips"),
-			{ a_byName.at("c_spine"), a_byName.at("c_spine1"), a_byName.at("c_spine2"), a_byName.at("c_chest") },
-			{ a_byName.at("c_neck"), a_byName.at("c_neck1"), a_byName.at("c_head") }
+			byName.at("com"), byName.at("c_hips"),
+			{ byName.at("c_spine"), byName.at("c_spine1"), byName.at("c_spine2"), byName.at("c_chest") },
+			{ byName.at("c_neck"), byName.at("c_neck1"), byName.at("c_head") }
 		};
-		const int numJoints = a_lib.NumJoints();
+		const int numJoints = lib.NumJoints();
 		std::vector<InertialPoseJoint> restPose(static_cast<std::size_t>(numJoints));
 		for (auto& j : restPose) { j.rot[3] = 1.0f; }
 
@@ -1060,7 +1060,7 @@ namespace
 					4.25f, 0.0f,
 					/*camYaw=*/0.0f, /*camPitch=*/0.0f,
 					desHeading, true, 1.0f / 60.0f,
-					{}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+					{}, &leanLib, 1.0f, &aoLib, false, 1.0f);
 
 				const float curYaw = ctrl.TargetAimOffsetYawDeg();
 				const float curW = ctrl.TargetAimOffsetWeight();
@@ -1095,7 +1095,7 @@ namespace
 			// 3 frames straight at 4.25 m/s -> lean stays exact 0.0
 			for (int i = 0; i < 3; ++i) {
 				auto p1 = restPose, p2 = restPose;
-				ctrlMocap.UpdateAndApply(p1, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 0.0f, true, dt, {}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+				ctrlMocap.UpdateAndApply(p1, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 0.0f, true, dt, {}, &leanLib, 1.0f, &aoLib, false, 1.0f);
 				ctrlProc.UpdateAndApply(p2, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 0.0f, true, dt, {}, nullptr, 1.0f, nullptr, false, 1.0f);
 			}
 			Check(std::abs(ctrlMocap.MocapLeanX()) < 1e-4f && std::abs(ctrlProc.BankRollRad()) < 1e-4f,
@@ -1105,7 +1105,7 @@ namespace
 			float antMocap33 = 0.0f, antProcDeg33 = 0.0f;
 			for (int i = 0; i < 4; ++i) {
 				auto p1 = restPose, p2 = restPose;
-				ctrlMocap.UpdateAndApply(p1, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+				ctrlMocap.UpdateAndApply(p1, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, &leanLib, 1.0f, &aoLib, false, 1.0f);
 				ctrlProc.UpdateAndApply(p2, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, nullptr, 1.0f, nullptr, false, 1.0f);
 				if (i == 1) {
 					antMocap33 = ctrlMocap.MocapLeanX();
@@ -1120,7 +1120,7 @@ namespace
 			for (int i = 0; i < 4; ++i) {
 				auto p = restPose;
 				const float des = (i < 2) ? 0.0f : std::numbers::pi_v<float>;
-				ctrlRev.UpdateAndApply(p, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, des, true, dt, {}, &a_leanLib, 1.0f, &a_aoLib, false, 1.0f);
+				ctrlRev.UpdateAndApply(p, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, des, true, dt, {}, &leanLib, 1.0f, &aoLib, false, 1.0f);
 			}
 			const float revSideLean = std::abs(ctrlRev.MocapLeanX());
 
@@ -1128,7 +1128,7 @@ namespace
 			AdditiveLeanAndLookController ctrlMuted;
 			for (int i = 0; i < 4; ++i) {
 				auto p = restPose;
-				ctrlMuted.UpdateAndApply(p, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, &a_leanLib, 0.0f, &a_aoLib, false, 1.0f);
+				ctrlMuted.UpdateAndApply(p, upper, 0.0f, 0.0f, 4.25f, 0.0f, 0.0f, 45.0f * kDegToRad, true, dt, {}, &leanLib, 0.0f, &aoLib, false, 1.0f);
 			}
 
 			std::printf("  Anticipatory lean (0 realized angVel): @33ms mocapX=+%.3f procBank=+%.2fd | @67ms mocapX=+%.3f procBank=+%.2fd | 180rev=%.4f muted=%.4f\n",
@@ -1145,7 +1145,7 @@ namespace
 	// =========================================================================
 	// Test 5: Analog Deadzone Agreement (8% / 10% / 12%) & High-FPS Stair Detection (30..240 Hz)
 	// =========================================================================
-	void TestAnalogDeadzoneAgreementAndHighFpsStairs(const MotionDatabase& a_db)
+	void TestAnalogDeadzoneAgreementAndHighFpsStairs(const MotionDatabase& db)
 	{
 		std::printf("5. Testing analog stick deadzone agreement & 30..240 FPS stair detection...\n");
 
@@ -1170,14 +1170,14 @@ namespace
 					tp.UpdateAndPredict(f * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, stick, false, false, q,
 						feel.trajectory, false, false, 0.0f, true, so.velX, so.velY, 0.0f, dt, &snap);
 					if (f >= 6) {
-						const auto m = MotionMatcher::Search(a_db, q, -1, 0, true);
-						if (stick > OSF::Locomotion::Movement::kMoveInputDeadzone && a_db.clips[m.clipIndex].isStop) {
+						const auto m = MotionMatcher::Search(db, q, -1, 0, true);
+						if (stick > OSF::Locomotion::Movement::kMoveInputDeadzone && db.clips[m.clipIndex].isStop) {
 							sawStopWhileMoving = true;
 						}
 					}
 				}
-				const auto finalMatch = MotionMatcher::Search(a_db, q, -1, 0, true);
-				const auto& finalClip = a_db.clips[finalMatch.clipIndex];
+				const auto finalMatch = MotionMatcher::Search(db, q, -1, 0, true);
+				const auto& finalClip = db.clips[finalMatch.clipIndex];
 				std::printf("  Analog stick %.0f%% (2s): dist=%.2fm isMoving=%d clip=%s\n",
 					stick * 100.0f, y, q.isMoving ? 1 : 0, finalClip.name.c_str());
 				if (stick <= OSF::Locomotion::Movement::kMoveInputDeadzone) {

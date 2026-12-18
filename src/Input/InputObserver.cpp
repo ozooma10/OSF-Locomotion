@@ -127,8 +127,8 @@ namespace OSF::Locomotion::Input
 			}
 
 			ActionBindingTable next{};
-			auto ingestDevice = [&](RE::InputEvent::DeviceType a_reDev, BindingDevice a_bDev) noexcept {
-				const auto mappings = cm->GetMappings(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay, a_reDev);
+			auto ingestDevice = [&](RE::InputEvent::DeviceType reDev, BindingDevice bDev) noexcept {
+				const auto mappings = cm->GetMappings(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay, reDev);
 				if (mappings.size() > 2048u) {
 					return;
 				}
@@ -138,7 +138,7 @@ namespace OSF::Locomotion::Input
 						continue;
 					}
 					const bool isUnbound = (rec.bindingSlot == RE::ControlMap::BindingSlot::kUnbound);
-					next.RegisterControlMapRecord(a_bDev, rawName, rec.keyCode, isUnbound);
+					next.RegisterControlMapRecord(bDev, rawName, rec.keyCode, isUnbound);
 				}
 			};
 			ingestDevice(RE::InputEvent::DeviceType::kKeyboard, BindingDevice::kKeyboard);
@@ -182,10 +182,10 @@ namespace OSF::Locomotion::Input
 			g_stickY.store(0.0f, std::memory_order_relaxed);
 		}
 
-		void Thunk(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_queueHead)
+		void Thunk(RE::BSInputEventReceiver* self, const RE::InputEvent* queueHead)
 		{
 			if (!State::InterOp::GameplayReady()) {
-				return (*InputHookSlot())(a_this, a_queueHead);
+				return (*InputHookSlot())(self, queueHead);
 			}
 #if OSF_LOCOMOTION_PROFILING
 			Telemetry::RuntimeProfiler::ScopedTimer inputPreScope(Telemetry::PerfStage::kHookInputPerformProcessing);
@@ -216,7 +216,7 @@ namespace OSF::Locomotion::Input
 					ActionBit(Action::kSecondaryAttack) |
 					ActionBit(Action::kMelee) |
 					ActionBit(Action::kAltAttack);
-				for (const auto* event = a_queueHead; event; event = event->next) {
+				for (const auto* event = queueHead; event; event = event->next) {
 					const auto et = event->eventType;
 					if (et == RE::InputEvent::EventType::kDeviceConnect) {
 						ClearHeld();
@@ -317,7 +317,7 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_PROFILING
 			inputPreScope.FinishNow();
 #endif
-			(*InputHookSlot())(a_this, a_queueHead);
+			(*InputHookSlot())(self, queueHead);
 
 			// Keep profiler command polling outside both input timing scopes.
 			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
@@ -390,9 +390,9 @@ namespace OSF::Locomotion::Input
 		return instance;
 	}
 
-	void InputObserver::SetRawLayoutSupport(bool a_supported) noexcept
+	void InputObserver::SetRawLayoutSupport(bool supported) noexcept
 	{
-		g_rawLayoutSupported.store(a_supported, std::memory_order_relaxed);
+		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
 	void InputObserver::RefreshControlMapBindings() noexcept
@@ -424,42 +424,42 @@ namespace OSF::Locomotion::Input
 		return true;
 	}
 
-	void InputObserver::SetToggleLocomotionCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
+	void InputObserver::SetToggleLocomotionCallback(std::int32_t vkCode, std::function<void()> cb)
 	{
-		g_locoToggleVk.store(a_vkCode, std::memory_order_relaxed);
+		g_locoToggleVk.store(vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
-		g_toggleLocoCb = std::move(a_cb);
+		g_toggleLocoCb = std::move(cb);
 	}
 
-	void InputObserver::SetToggleRecordCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
+	void InputObserver::SetToggleRecordCallback(std::int32_t vkCode, std::function<void()> cb)
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		g_recordToggleVk.store(a_vkCode, std::memory_order_relaxed);
+		g_recordToggleVk.store(vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
-		g_toggleRecordCb = std::move(a_cb);
+		g_toggleRecordCb = std::move(cb);
 #else
-		(void)a_vkCode;
-		(void)a_cb;
+		(void)vkCode;
+		(void)cb;
 #endif
 	}
 
-	void InputObserver::SetMarkerCallback(std::int32_t a_vkCode, std::function<void(std::uint32_t)> a_cb)
+	void InputObserver::SetMarkerCallback(std::int32_t vkCode, std::function<void(std::uint32_t)> cb)
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		g_markerVk.store(a_vkCode, std::memory_order_relaxed);
+		g_markerVk.store(vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
-		g_markerCb = std::move(a_cb);
+		g_markerCb = std::move(cb);
 #else
-		(void)a_vkCode;
-		(void)a_cb;
+		(void)vkCode;
+		(void)cb;
 #endif
 	}
 
-	void InputObserver::SetPresetToggleCallback(std::int32_t a_vkCode, std::function<void()> a_cb)
+	void InputObserver::SetPresetToggleCallback(std::int32_t vkCode, std::function<void()> cb)
 	{
-		g_presetToggleVk.store(a_vkCode, std::memory_order_relaxed);
+		g_presetToggleVk.store(vkCode, std::memory_order_relaxed);
 		std::scoped_lock l{ g_cbLock };
-		g_togglePresetCb = std::move(a_cb);
+		g_togglePresetCb = std::move(cb);
 	}
 
 	Snapshot InputObserver::ReadSnapshot() const noexcept

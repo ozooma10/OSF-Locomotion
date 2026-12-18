@@ -48,11 +48,11 @@ namespace OSF::Locomotion::Telemetry
 			return base;
 		}
 
-		std::string SanitizeLabel(std::string_view a_label)
+		std::string SanitizeLabel(std::string_view label)
 		{
 			std::string out;
-			out.reserve(std::min<std::size_t>(a_label.size(), 48u));
-			for (const char c : a_label) {
+			out.reserve(std::min<std::size_t>(label.size(), 48u));
+			for (const char c : label) {
 				if (out.size() >= 48u) break;
 				if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
 					out.push_back(c);
@@ -76,17 +76,17 @@ namespace OSF::Locomotion::Telemetry
 			return buf;
 		}
 
-		bool AtomicWriteFile(const std::filesystem::path& a_target, const std::string& a_content)
+		bool AtomicWriteFile(const std::filesystem::path& target, const std::string& content)
 		{
-			const auto tmp = std::filesystem::path(a_target.wstring() + L".tmp");
+			const auto tmp = std::filesystem::path(target.wstring() + L".tmp");
 			{
 				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 				if (!out) return false;
-				out.write(a_content.data(), static_cast<std::streamsize>(a_content.size()));
+				out.write(content.data(), static_cast<std::streamsize>(content.size()));
 				out.flush();
 				if (!out.good()) return false;
 			}
-			if (::MoveFileExW(tmp.c_str(), a_target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+			if (::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
 				return true;
 			}
 			std::error_code ec;
@@ -95,24 +95,24 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		// Minimal, strict flat-JSON key extractors for command.json (zero external JSON dependency).
-		std::optional<std::string> ExtractJsonString(std::string_view a_json, std::string_view a_key)
+		std::optional<std::string> ExtractJsonString(std::string_view json, std::string_view key)
 		{
-			const std::string needle = "\"" + std::string(a_key) + "\"";
-			std::size_t pos = a_json.find(needle);
+			const std::string needle = "\"" + std::string(key) + "\"";
+			std::size_t pos = json.find(needle);
 			if (pos == std::string_view::npos) return std::nullopt;
 			pos += needle.size();
-			while (pos < a_json.size() && (a_json[pos] == ' ' || a_json[pos] == '\t' || a_json[pos] == '\r' || a_json[pos] == '\n')) ++pos;
-			if (pos >= a_json.size() || a_json[pos] != ':') return std::nullopt;
+			while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+			if (pos >= json.size() || json[pos] != ':') return std::nullopt;
 			++pos;
-			while (pos < a_json.size() && (a_json[pos] == ' ' || a_json[pos] == '\t' || a_json[pos] == '\r' || a_json[pos] == '\n')) ++pos;
-			if (pos >= a_json.size() || a_json[pos] != '"') return std::nullopt;
+			while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+			if (pos >= json.size() || json[pos] != '"') return std::nullopt;
 			++pos;
 			std::string out;
-			while (pos < a_json.size()) {
-				const char c = a_json[pos++];
+			while (pos < json.size()) {
+				const char c = json[pos++];
 				if (c == '"') return out;
-				if (c == '\\' && pos < a_json.size()) {
-					const char esc = a_json[pos++];
+				if (c == '\\' && pos < json.size()) {
+					const char esc = json[pos++];
 					switch (esc) {
 					case '"':  out.push_back('"'); break;
 					case '\\': out.push_back('\\'); break;
@@ -129,44 +129,44 @@ namespace OSF::Locomotion::Telemetry
 			return std::nullopt;
 		}
 
-		std::optional<bool> ExtractJsonBool(std::string_view a_json, std::string_view a_key)
+		std::optional<bool> ExtractJsonBool(std::string_view json, std::string_view key)
 		{
-			const std::string needle = "\"" + std::string(a_key) + "\"";
-			std::size_t pos = a_json.find(needle);
+			const std::string needle = "\"" + std::string(key) + "\"";
+			std::size_t pos = json.find(needle);
 			if (pos == std::string_view::npos) return std::nullopt;
 			pos += needle.size();
-			while (pos < a_json.size() && (a_json[pos] == ' ' || a_json[pos] == '\t' || a_json[pos] == '\r' || a_json[pos] == '\n')) ++pos;
-			if (pos >= a_json.size() || a_json[pos] != ':') return std::nullopt;
+			while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+			if (pos >= json.size() || json[pos] != ':') return std::nullopt;
 			++pos;
-			while (pos < a_json.size() && (a_json[pos] == ' ' || a_json[pos] == '\t' || a_json[pos] == '\r' || a_json[pos] == '\n')) ++pos;
-			if (a_json.substr(pos).starts_with("true")) return true;
-			if (a_json.substr(pos).starts_with("false")) return false;
+			while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+			if (json.substr(pos).starts_with("true")) return true;
+			if (json.substr(pos).starts_with("false")) return false;
 			return std::nullopt;
 		}
 
-		std::optional<std::uint64_t> ExtractJsonUint(std::string_view a_json, std::string_view a_key)
+		std::optional<std::uint64_t> ExtractJsonUint(std::string_view json, std::string_view key)
 		{
-			const std::string needle = "\"" + std::string(a_key) + "\"";
-			std::size_t pos = a_json.find(needle);
+			const std::string needle = "\"" + std::string(key) + "\"";
+			std::size_t pos = json.find(needle);
 			if (pos == std::string_view::npos) return std::nullopt;
 			pos += needle.size();
-			while (pos < a_json.size() && (a_json[pos] == ' ' || a_json[pos] == '\t' || a_json[pos] == '\r' || a_json[pos] == '\n')) ++pos;
-			if (pos >= a_json.size() || a_json[pos] != ':') return std::nullopt;
+			while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+			if (pos >= json.size() || json[pos] != ':') return std::nullopt;
 			++pos;
-			while (pos < a_json.size() && (a_json[pos] == ' ' || a_json[pos] == '\t' || a_json[pos] == '\r' || a_json[pos] == '\n')) ++pos;
-			if (pos >= a_json.size() || a_json[pos] < '0' || a_json[pos] > '9') return std::nullopt;
+			while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+			if (pos >= json.size() || json[pos] < '0' || json[pos] > '9') return std::nullopt;
 			std::uint64_t val = 0;
-			while (pos < a_json.size() && a_json[pos] >= '0' && a_json[pos] <= '9') {
-				val = val * 10u + static_cast<std::uint64_t>(a_json[pos++] - '0');
+			while (pos < json.size() && json[pos] >= '0' && json[pos] <= '9') {
+				val = val * 10u + static_cast<std::uint64_t>(json[pos++] - '0');
 			}
 			return val;
 		}
 
-		std::optional<ProfilerMode> ParseMode(std::string_view a_s)
+		std::optional<ProfilerMode> ParseMode(std::string_view s)
 		{
-			if (a_s == "off") return ProfilerMode::kOff;
-			if (a_s == "stats") return ProfilerMode::kStats;
-			if (a_s == "trace") return ProfilerMode::kTrace;
+			if (s == "off") return ProfilerMode::kOff;
+			if (s == "stats") return ProfilerMode::kStats;
+			if (s == "trace") return ProfilerMode::kTrace;
 			return std::nullopt;
 		}
 
@@ -220,47 +220,47 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<std::int64_t> g_lastPollTicks{ 0 };
 
 		// Caller holds st.lock.
-		void WriteStatusLocked(HostState& a_st)
+		void WriteStatusLocked(HostState& st)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			if (a_st.dir.empty()) return;
-			a_st.statusDirty = true;
+			if (st.dir.empty()) return;
+			st.statusDirty = true;
 
 			auto& prof = RuntimeProfiler::GetSingleton();
 			std::ostringstream os;
 			os << "{\n";
-			os << "  \"sequence\": " << ++a_st.sequence << ",\n";
+			os << "  \"sequence\": " << ++st.sequence << ",\n";
 			os << "  \"build\": \"" << Build::kProfilingBuildMarker << "\",\n";
-			os << "  \"dllVersion\": \"" << profiler_detail::EscapeJson(a_st.dllVersion) << "\",\n";
-			os << "  \"buildId\": \"" << profiler_detail::EscapeJson(a_st.buildId) << "\",\n";
-			os << "  \"gameVersion\": \"" << profiler_detail::EscapeJson(a_st.gameVersion) << "\",\n";
+			os << "  \"dllVersion\": \"" << profiler_detail::EscapeJson(st.dllVersion) << "\",\n";
+			os << "  \"buildId\": \"" << profiler_detail::EscapeJson(st.buildId) << "\",\n";
+			os << "  \"gameVersion\": \"" << profiler_detail::EscapeJson(st.gameVersion) << "\",\n";
 			os << "  \"devTelemetry\": " << (Build::kDevTelemetry ? "true" : "false") << ",\n";
 			os << "  \"allocHooks\": " << (Build::kProfilingAllocHooks ? "true" : "false") << ",\n";
 			os << "  \"mode\": \"" << ProfilerModeName(prof.Mode()) << "\",\n";
-			os << "  \"label\": \"" << profiler_detail::EscapeJson(a_st.label) << "\",\n";
-			os << "  \"captureStartedAt\": \"" << profiler_detail::EscapeJson(a_st.captureStartedAt) << "\",\n";
-			os << "  \"autoDump\": " << (a_st.autoDumpOnWorldReset ? "true" : "false") << ",\n";
+			os << "  \"label\": \"" << profiler_detail::EscapeJson(st.label) << "\",\n";
+			os << "  \"captureStartedAt\": \"" << profiler_detail::EscapeJson(st.captureStartedAt) << "\",\n";
+			os << "  \"autoDump\": " << (st.autoDumpOnWorldReset ? "true" : "false") << ",\n";
 			os << "  \"ringEvents\": " << prof.TraceRingCapacity() << ",\n";
 			os << "  \"busy\": " << (g_writing.load(std::memory_order_acquire) ? "true" : "false") << ",\n";
-			os << "  \"dir\": \"" << profiler_detail::EscapeJson(a_st.dir.string()) << "\",\n";
-			if (a_st.lastCommand.valid) {
+			os << "  \"dir\": \"" << profiler_detail::EscapeJson(st.dir.string()) << "\",\n";
+			if (st.lastCommand.valid) {
 				os << "  \"lastCommand\": {"
-				   << "\"at\": \"" << profiler_detail::EscapeJson(a_st.lastCommand.at) << "\", "
-				   << "\"command\": \"" << profiler_detail::EscapeJson(a_st.lastCommand.command) << "\", "
-				   << "\"ok\": " << (a_st.lastCommand.ok ? "true" : "false") << ", "
-				   << "\"message\": \"" << profiler_detail::EscapeJson(a_st.lastCommand.message) << "\""
+				   << "\"at\": \"" << profiler_detail::EscapeJson(st.lastCommand.at) << "\", "
+				   << "\"command\": \"" << profiler_detail::EscapeJson(st.lastCommand.command) << "\", "
+				   << "\"ok\": " << (st.lastCommand.ok ? "true" : "false") << ", "
+				   << "\"message\": \"" << profiler_detail::EscapeJson(st.lastCommand.message) << "\""
 				   << "},\n";
 			} else {
 				os << "  \"lastCommand\": null,\n";
 			}
-			if (a_st.lastDump.valid) {
+			if (st.lastDump.valid) {
 				os << "  \"lastDump\": {"
-				   << "\"at\": \"" << profiler_detail::EscapeJson(a_st.lastDump.at) << "\", "
-				   << "\"label\": \"" << profiler_detail::EscapeJson(a_st.lastDump.label) << "\", "
-				   << "\"reason\": \"" << profiler_detail::EscapeJson(a_st.lastDump.reason) << "\", "
-				   << "\"stats\": " << (a_st.lastDump.statsPath.empty() ? "null" : ("\"" + profiler_detail::EscapeJson(a_st.lastDump.statsPath) + "\"")) << ", "
-				   << "\"trace\": " << (a_st.lastDump.tracePath.empty() ? "null" : ("\"" + profiler_detail::EscapeJson(a_st.lastDump.tracePath) + "\"")) << ", "
-				   << "\"error\": " << (a_st.lastDump.error.empty() ? "null" : ("\"" + profiler_detail::EscapeJson(a_st.lastDump.error) + "\""))
+				   << "\"at\": \"" << profiler_detail::EscapeJson(st.lastDump.at) << "\", "
+				   << "\"label\": \"" << profiler_detail::EscapeJson(st.lastDump.label) << "\", "
+				   << "\"reason\": \"" << profiler_detail::EscapeJson(st.lastDump.reason) << "\", "
+				   << "\"stats\": " << (st.lastDump.statsPath.empty() ? "null" : ("\"" + profiler_detail::EscapeJson(st.lastDump.statsPath) + "\"")) << ", "
+				   << "\"trace\": " << (st.lastDump.tracePath.empty() ? "null" : ("\"" + profiler_detail::EscapeJson(st.lastDump.tracePath) + "\"")) << ", "
+				   << "\"error\": " << (st.lastDump.error.empty() ? "null" : ("\"" + profiler_detail::EscapeJson(st.lastDump.error) + "\""))
 				   << "},\n";
 			} else {
 				os << "  \"lastDump\": null,\n";
@@ -268,24 +268,24 @@ namespace OSF::Locomotion::Telemetry
 			os << "  \"updatedAt\": \"" << profiler_detail::UtcNowIso() << "\"\n";
 			os << "}\n";
 
-			a_st.statusDirty = !AtomicWriteFile(a_st.dir / L"status.json", os.str());
+			st.statusDirty = !AtomicWriteFile(st.dir / L"status.json", os.str());
 		}
 
-		bool LaunchAsyncDump(std::string a_label, std::string a_reason, bool a_stopAfter, bool a_resetAfter)
+		bool LaunchAsyncDump(std::string label, std::string dumpReason, bool stopAfter, bool resetAfter)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
 			auto& st = GetState();
 			if (g_writing.exchange(true, std::memory_order_acq_rel)) {
-				REX::WARN("[PerfHost] dump '{}' skipped: previous dump still writing", a_label);
+				REX::WARN("[PerfHost] dump '{}' skipped: previous dump still writing", label);
 				return false;
 			}
 
 			try {
 				auto& prof = RuntimeProfiler::GetSingleton();
-				auto snap = std::make_shared<PerfSnapshot>(prof.Snapshot(a_stopAfter, a_reason, a_label));
-				if (a_stopAfter) {
+				auto snap = std::make_shared<PerfSnapshot>(prof.Snapshot(stopAfter, dumpReason, label));
+				if (stopAfter) {
 					g_ipcManaged.store(false, std::memory_order_release);
-				} else if (a_resetAfter) {
+				} else if (resetAfter) {
 					prof.ResetSession();
 				}
 
@@ -294,14 +294,14 @@ namespace OSF::Locomotion::Telemetry
 				{
 					std::scoped_lock lk{ st.lock };
 					dir = st.dir;
-					effectiveLabel = a_label.empty() ? st.label : a_label;
-					if (a_resetAfter && !a_stopAfter) {
+					effectiveLabel = label.empty() ? st.label : label;
+					if (resetAfter && !stopAfter) {
 						st.captureStartedAt = profiler_detail::UtcNowIso();
 					}
 					WriteStatusLocked(st);
 				}
 
-				std::thread([snap = std::move(snap), dir = std::move(dir), effectiveLabel = std::move(effectiveLabel), reason = std::move(a_reason)]() mutable {
+				std::thread([snap = std::move(snap), dir = std::move(dir), effectiveLabel = std::move(effectiveLabel), reason = std::move(dumpReason)]() mutable {
 					ScopedAllocIgnore bgIgnore{};
 					DumpRecord rec{};
 					rec.valid = true;
@@ -357,20 +357,20 @@ namespace OSF::Locomotion::Telemetry
 			}
 		}
 
-		void ProcessCommandText(std::string_view a_text)
+		void ProcessCommandText(std::string_view text)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
 			auto& st = GetState();
 			auto& prof = RuntimeProfiler::GetSingleton();
 
-			const auto cmdOpt = ExtractJsonString(a_text, "command");
+			const auto cmdOpt = ExtractJsonString(text, "command");
 			const std::string cmd = cmdOpt.value_or("");
-			const auto modeStr = ExtractJsonString(a_text, "mode");
-			const auto labelOpt = ExtractJsonString(a_text, "label");
-			const auto autoDumpOpt = ExtractJsonBool(a_text, "autoDump");
-			const auto resetOpt = ExtractJsonBool(a_text, "reset");
-			const auto stopOpt = ExtractJsonBool(a_text, "stop");
-			const auto ringOpt = ExtractJsonUint(a_text, "ringEvents");
+			const auto modeStr = ExtractJsonString(text, "mode");
+			const auto labelOpt = ExtractJsonString(text, "label");
+			const auto autoDumpOpt = ExtractJsonBool(text, "autoDump");
+			const auto resetOpt = ExtractJsonBool(text, "reset");
+			const auto stopOpt = ExtractJsonBool(text, "stop");
+			const auto ringOpt = ExtractJsonUint(text, "ringEvents");
 
 			if (ringOpt) {
 				prof.SetTraceRingCapacity(static_cast<std::uint32_t>(*ringOpt));
@@ -402,10 +402,10 @@ namespace OSF::Locomotion::Telemetry
 				REX::INFO("[PerfHost] Session STARTED (mode={}, label={}, ringEvents={})",
 					ProfilerModeName(mode), label, prof.TraceRingCapacity());
 			} else if (cmd == "stop") {
-				const bool doDump = ExtractJsonBool(a_text, "dump").value_or(false);
+				const bool doDump = ExtractJsonBool(text, "dump").value_or(false);
 				if (doDump) {
 					const std::string label = labelOpt.value_or("");
-					rec.ok = LaunchAsyncDump(label, "ipc-stop", /*a_stopAfter=*/true, /*a_resetAfter=*/false);
+					rec.ok = LaunchAsyncDump(label, "ipc-stop", /*stopAfter=*/true, /*resetAfter=*/false);
 					rec.message = rec.ok ? "stopped and queued dump" : "dump busy";
 				} else {
 					prof.SetMode(ProfilerMode::kOff);
@@ -507,14 +507,14 @@ namespace OSF::Locomotion::Telemetry
 		}
 	}
 
-	void ProfilerHost::Initialize(std::string_view a_dllVersion, std::string_view a_gameVersion)
+	void ProfilerHost::Initialize(std::string_view dllVersion, std::string_view gameVersion)
 	{
 		ScopedAllocIgnore ignoreAlloc{};
 		auto& st = GetState();
 		std::scoped_lock lk{ st.lock };
 		st.dir = ResolveProfilesDirectory();
-		st.dllVersion = std::string(a_dllVersion);
-		st.gameVersion = std::string(a_gameVersion);
+		st.dllVersion = std::string(dllVersion);
+		st.gameVersion = std::string(gameVersion);
 		st.buildId = profiler_detail::QueryOwnModuleBuildId();
 		st.initialized = true;
 		WriteStatusLocked(st);
@@ -546,11 +546,11 @@ namespace OSF::Locomotion::Telemetry
 		}
 	}
 
-	void ProfilerHost::OnWorldReset(const char* a_reason)
+	void ProfilerHost::OnWorldReset(const char* reason)
 	{
 		auto& prof = RuntimeProfiler::GetSingleton();
 		if (!prof.IsActive()) return;
-		const std::string tag = std::string("world-reset:") + (a_reason ? a_reason : "unknown");
+		const std::string tag = std::string("world-reset:") + (reason ? reason : "unknown");
 		prof.Mark(tag);
 		bool shouldAutoDump = false;
 		std::string label;
@@ -561,13 +561,13 @@ namespace OSF::Locomotion::Telemetry
 			label = st.label;
 		}
 		if (shouldAutoDump) {
-			(void)LaunchAsyncDump(label, tag, /*a_stopAfter=*/false, /*a_resetAfter=*/true);
+			(void)LaunchAsyncDump(label, tag, /*stopAfter=*/false, /*resetAfter=*/true);
 		}
 	}
 
-	void ProfilerHost::NotifyExternalSessionActive(bool a_active) noexcept
+	void ProfilerHost::NotifyExternalSessionActive(bool active) noexcept
 	{
-		if (!a_active) {
+		if (!active) {
 			g_ipcManaged.store(false, std::memory_order_release);
 		}
 	}
