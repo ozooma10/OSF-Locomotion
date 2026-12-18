@@ -28,6 +28,39 @@ Offline tests used the installed 252-clip holstered bank. Replaying the original
 
 During the blend, the median longest interval with both toes above 5 cm rose from 50 to 67 ms. Check for a hop, remaining toe sweep and contact timing in game. Live verification remains open. Raw evidence and replay scripts are under `E:\OSF-Private\sprint-rotation-20261218`.
 
+### Held sprint reversals and diagonal crossovers
+
+The 11:45:13 manual recording caught the right toe moving 21.5 cm in 49 ms on W→S. The support ankle released as the body turned ahead of the clip. The correction keeps the world pin within leg reach and redirects the fore-aft stride into the exit. Movement and turn selection still use the original steering.
+
+Using the same private pack, 192 offline replays varied axis, direction, stride, neutral gap and update rate. Peak low-toe displacement during rotation fell from 30.4 to 5.8 cm. All 41,792 frames matched for position, speed, capsule and visual heading, clip, phase and weight. A further 60 interruptions with stops, cuts or another reversal matched on movement, heading and clip timing. The manual input replay from rest chose the other lead foot. Its two peaks fell from 28.9 and 27.4 cm to 4.4 and 3.8 cm.
+
+The local MO2 watcher ran a disposable standalone profile on Steam 1.16.244.0. Each run recorded eight held sprint reversals and four diagonal crossovers. The same 252-clip holstered bank was active throughout. Both direct crossovers worked on the baseline. A pause of about 100 ms on W selected a 90° turn in both directions. With `b2a0f1e` the two delayed swaps also selected the directional crossover.
+
+In the first corrected build (`0a2b85f`), all eight 180° turns selected the turn on the first opposite sample. A brief stop selection during the neutral gap cleared immediately on both builds. Median time to reach 0.25 m/s in the new direction was 437 ms before and 433 ms after. A separate W+D to W+A crossover showed 13.8 cm of toe travel across the first loop plant.
+
+The final private build (`6566b39`) anticipates contact only on a low boot during a sprint crossover or its handoff. All four crossovers entered 41–42 ms after the new diagonal was first sampled, including both 108–109 ms gaps. The direct right-to-left crossover's peak low-toe displacement fell from 10.7 to 2.4 cm. The delayed right-to-left exit still moved 10.7 cm in 42 ms during the first regular sprint stride.
+
+| Held reversal | Baseline peak toe travel | Final peak toe travel | Baseline peak ankle travel | Final peak ankle travel |
+|---|---:|---:|---:|---:|
+| W→S | 8.8 cm | 5.4 cm | 7.3 cm | 3.0 cm |
+| S→W | 18.2 cm | 3.8 cm | 14.6 cm | <0.1 cm |
+| A↔D, short approaches | 27.0 cm | 4.4 cm | 23.5 cm | 0.7 cm |
+
+These are independent maxima during rotation using the [low-foot test](WORKBENCH.md#private-manual-test-build). Neither 1.23 s lateral approach had a 30 ms window with the ankle below 125 mm. With the 170 mm heel-rise check, all eight trials had coverage and peak toe travel fell from 27.0 to 6.2 cm. Quarter-speed review showed the support foot staying in place through the body turn with some toe rotation. Both builds selected the turn on the first opposite sample in all eight cases. No stop followed that input. Median time to reach 0.25 m/s in the exit direction was 454 ms in the final run, 17 ms above baseline. Approach speeds varied between live runs. The identical offline inputs reproduced the original timing.
+
+Separately, releasing all movement keys after the delayed crossover led to a low foot sweep in Sprint_Stop. Peak toe travel reached 29.2 cm in the final recording and 29.6 cm before the contact adjustment. This occurs after input release and remains open. These local tests cover flat ground, a holstered player in a spacesuit and a steady third-person camera. They do not establish behavior on slopes, in combat or with another animation provider.
+
+All 19 native test targets and 83 Python tests passed. The expanded sprint selector fixture passed. Mean / p95 player time was 83 / 109 μs before and 74 / 113 μs after, one capture each. The camera recorded 93–97 frames/s in the baseline and final runs. Three earlier launches stopped during camera setup with a modifier held. They contributed no motion scores. The watcher removed every temporary profile. The RC4 archive, DLL, pack and four archive members verified unchanged.
+
+| Private artifact | SHA-256 |
+|---|---|
+| Baseline packed workbench | `A69255D10998236AB1A760CC932E9036DAD1381C3D53205DEC9AA33318DF4A48` |
+| Final packed workbench tested live | `7CB51ECA0BC7357422DC6CA3C96A30F55ED0FAC2E284A5BA52AF634C5E08CF61` |
+| Development DLL installed in MO2 | `5045E806EADD19CA48B31C4E9E7B6EBA9891362777B5C082391D1847439D9E32` |
+| Shared pack | `99EB7BE82E2E641F38B2A1F8FCCD11BAF8C3532EB9AE6ACC79D4EB082B24F0E8` |
+
+Raw evidence lives under `E:\OSF-Private\sprint-hold-20261218`. The folders `base`, `updated` and `crosscheck` contain the baseline, first correction and final recordings. Use `live.csv` for the before/after measurements and `axial.mp4`, `lateral.mp4` and `diagonal.mp4` for synchronized 0.25× comparisons. Each video has a CSV mapping output frames to source frames and telemetry. The installed DLL and PDB were checked against the private development build. The live tests used the separate instrumented workbench.
+
 ## Remote review and media delivery
 
 December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](WORKBENCH.md#synchronized-remote-reviews) · Test Harness `ba047fa`
