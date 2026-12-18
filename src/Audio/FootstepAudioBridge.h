@@ -5,6 +5,7 @@
 // Locomotion controls the pose. Dispatch material-aware steps at foot contact.
 
 #include "Audio/FootstepController.h"
+#include "Movement/PowerCast.h"
 #include "Movement/SlideCoverGuard.h"
 #if defined(OSF_PRIVATE_WALL)
 #	include "Telemetry/MovementTrace.h"
@@ -51,9 +52,7 @@ namespace OSF::Locomotion::Audio::Footsteps
 	// True while Starfield's Grav Dash power burst (GravDashStart_Short/Medium/Long) is active.
 	[[nodiscard]] bool IsGravDashActive() noexcept;
 
-	// True while a Starborn Power cast (CastSelfStart / CastTargetStart / BeginCastLeft -> CastEnd)
-	// is active on the player's animation graph.
-	[[nodiscard]] bool IsPowerCastingActive() noexcept;
+	[[nodiscard]] Movement::PowerCast::State AdvancePowerCast(std::uint64_t nowNs, float simDelta) noexcept;
 
 	// True during the aimed windup + fire follow-through window of a targeted Starborn Power
 	// (CastTargetStart -> SpellFireLeftHand + follow-through / CastEnd) so 360-deg holstered

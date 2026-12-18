@@ -532,6 +532,22 @@ namespace
 			"Mid-air upward velocity surge triggers kModdedJetpack yield");
 
 		// 3. All other special-state yield guards
+		AirborneController earthbound;
+		earthbound.Configure(db);
+		AirborneInput gravity{};
+		gravity.dt = dt;
+		gravity.hasGravityScale = true;
+		for (const float scale : { 0.0f, 1.0f, 0.0f, 0.25f }) {
+			gravity.nowSec += dt;
+			gravity.nativeGravityScale = scale;
+			const auto step = earthbound.Update(db, gravity, -1, 0.0f);
+			Check(step.effectiveGravityG == scale && step.shouldYieldToVanilla == (scale == 0.0f),
+				"Earthbound and expiry change reported gravity and ownership together");
+		}
+		gravity.isZeroG = true;
+		gravity.nowSec += dt;
+		Check(earthbound.Update(db, gravity, -1, 0.0f).effectiveGravityG == 0.0f,
+			"Zero-G graph state overrides a stale nonzero scale");
 		auto checkSimpleYield = [&](const char* label, auto mutator, AirborneYieldReason expected) {
 			AirborneController c2;
 			c2.Configure(db);

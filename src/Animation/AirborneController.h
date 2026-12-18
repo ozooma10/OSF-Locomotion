@@ -468,7 +468,11 @@ namespace OSF::Locomotion::Animation
 					m_measuredGravityG += (sampleG - m_measuredGravityG) * gAlpha;
 				}
 			}
-			if (in.hasGravityScale && std::isfinite(in.nativeGravityScale) && in.nativeGravityScale > 0.02f) {
+			const bool hasGravity = in.hasGravityScale && std::isfinite(in.nativeGravityScale);
+			const bool zeroG = in.isZeroG || (hasGravity && in.nativeGravityScale <= 0.02f);
+			if (zeroG) {
+				m_effectiveGravityG = 0.0f;
+			} else if (hasGravity) {
 				m_effectiveGravityG = std::clamp(in.nativeGravityScale, 0.10f, 3.0f);
 			} else {
 				m_effectiveGravityG = m_measuredGravityG;
@@ -505,8 +509,6 @@ namespace OSF::Locomotion::Animation
 			const bool anyAirborneSignal = nativeJumpStart || nativeJumpFall || safeSustainedFall;
 
 			// 3. Check hard-yield predicates (states that Starfield / external mods must own natively).
-			const bool zeroGByScale = in.hasGravityScale && std::isfinite(in.nativeGravityScale) &&
-			                          (in.nativeGravityScale <= 0.02f);
 			bool moddedBoost = false;
 			if (inActiveAir && m_airTimeSec >= cfg.moddedBoostMinAirSec) {
 				const float dvz = m_smoothedVz - prevSmoothedVz;
@@ -531,7 +533,7 @@ namespace OSF::Locomotion::Animation
 			const bool boostCooldown = (in.nowSec < m_boostYieldUntilSec);
 
 			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
-			if (in.isZeroG || zeroGByScale)           yieldReason = AirborneYieldReason::kZeroG;
+			if (zeroG)                               yieldReason = AirborneYieldReason::kZeroG;
 			else if (in.isSwimming)                   yieldReason = AirborneYieldReason::kSwimming;
 			else if (in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
 			else if (in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;

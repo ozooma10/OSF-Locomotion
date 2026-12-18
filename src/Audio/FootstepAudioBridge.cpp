@@ -51,6 +51,7 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString beginCastLeft{ "BeginCastLeft" };
 			RE::BSFixedString spellFireLeftHand{ "SpellFireLeftHand" };
 			RE::BSFixedString castEnd{ "CastEnd" };
+			RE::BSFixedString initializeMovement{ "InitializeMTGraph" };
 			RE::BSFixedString orlGlideOn{ "ORLFlightGlideOn" };
 			RE::BSFixedString orlGlideOff{ "ORLFlightGlideOff" };
 			RE::BSFixedString sightedStart{ "SightedStart" };
@@ -149,10 +150,11 @@ namespace OSF::Locomotion::Audio
 		std::mutex g_slideCoverLock;
 		Movement::SlideCoverGuard g_slideCover;
 		SlideEvent g_slideEvent = SlideEvent::kNone;
-		std::atomic<std::uint64_t> g_gravDashActiveUntilNs{ 0 };
-		std::atomic<std::uint64_t> g_powerCastActiveUntilNs{ 0 };
-		std::atomic<std::uint64_t> g_powerTargetAimUntilNs{ 0 };
-		std::atomic_bool           g_powerTargetAimPendingFire{ false };
+		using Power = Movement::PowerCast;
+		std::mutex g_powerLock;
+		Power g_power;
+		std::atomic<Power::State> g_castState{ Power::State::kIdle };
+		std::uint64_t g_lastCastNs{};
 		std::atomic_bool           g_externalGlideActive{ false };
 		std::atomic<std::uint64_t> g_combatRaiseEventUntilNs{ 0 };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -174,53 +176,28 @@ namespace OSF::Locomotion::Audio
 
 		thread_local bool g_inSyntheticDispatch = false;
 
-		void StartGravDash(std::chrono::milliseconds duration) noexcept
+		void ObservePower(Power::Event event) noexcept
 		{
-			const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(duration);
-			g_gravDashActiveUntilNs.store(NowSteadyNs() + delay.count(), std::memory_order_relaxed);
-			g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-			g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+			std::scoped_lock lock{ g_powerLock };
+			g_lastCastNs = NowSteadyNs();
+			g_castState.store(g_power.Observe(event));
 		}
 
 		bool ObserveExternalTriggerTag(const RE::BSFixedString& tag) noexcept
 		{
-			using namespace std::chrono_literals;
-			if (tag == g_cachedTags->gravDashShort) {
-				StartGravDash(550ms);
-			} else if (tag == g_cachedTags->gravDashMedium) {
-				StartGravDash(700ms);
-			} else if (tag == g_cachedTags->gravDashLong) {
-				StartGravDash(850ms);
+			if (tag == g_cachedTags->gravDashShort || tag == g_cachedTags->gravDashMedium || tag == g_cachedTags->gravDashLong) {
+				ObservePower(Power::Event::kDash);
 			} else if (tag == g_cachedTags->castSelfStart) {
-				// Arm short 350ms startup latch for 0-frame reaction before graph eval sets bLeftHandCasting
-				// / emits BeginCastLeft; expires harmlessly if blocked by stagger/mantle/insufficient power.
-				g_powerCastActiveUntilNs.store(NowSteadyNs() + 350'000'000ull, std::memory_order_relaxed);
-				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+				ObservePower(Power::Event::kSelf);
 			} else if (tag == g_cachedTags->castTargetStart) {
-				const auto now = NowSteadyNs();
-				g_powerCastActiveUntilNs.store(now + 350'000'000ull, std::memory_order_relaxed);
-				g_powerTargetAimPendingFire.store(true, std::memory_order_release);
-				g_powerTargetAimUntilNs.store(now + 750'000'000ull, std::memory_order_relaxed);
+				ObservePower(Power::Event::kTarget);
 			} else if (tag == g_cachedTags->beginCastLeft) {
-				// Confirmed entry into MeleeActions/GunActions CastSelf or CastTarget node.
-				// Hold until CastEnd (with 2200ms safety ceiling; bLeftHandCasting also tracks live clip duration).
-				const auto now = NowSteadyNs();
-				g_powerCastActiveUntilNs.store(now + 2'200'000'000ull, std::memory_order_relaxed);
-				if (g_powerTargetAimPendingFire.load(std::memory_order_acquire)) {
-					// Extend target-aim ceiling under Phased Time slow-mo until SpellFireLeftHand fires.
-					g_powerTargetAimUntilNs.store(now + 1'800'000'000ull, std::memory_order_relaxed);
-				}
+				ObservePower(Power::Event::kBegin);
 			} else if (tag == g_cachedTags->spellFireLeftHand) {
-				if (g_powerTargetAimPendingFire.exchange(false, std::memory_order_acq_rel)) {
-					// Keep crosshair facing for ~400ms follow-through after launch, then restore 360 mobility.
-					g_powerTargetAimUntilNs.store(NowSteadyNs() + 400'000'000ull, std::memory_order_relaxed);
-				}
-			} else if (tag == g_cachedTags->castEnd) {
-				// Cleared on CastSelf / CastTarget / GravDash exit; leaves GravDash momentum window untouched.
-				g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
-				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+				ObservePower(Power::Event::kFire);
+			} else if (tag == g_cachedTags->castEnd || tag == g_cachedTags->initializeMovement) {
+				// Earthbound entering gravity rebuilds the graph without CastEnd.
+				ObservePower(Power::Event::kEnd);
 			} else if (tag == g_cachedTags->orlGlideOn) {
 				g_externalGlideActive.store(true, std::memory_order_release);
 			} else if (tag == g_cachedTags->orlGlideOff || tag == g_cachedTags->jumpLand) {
@@ -455,22 +432,26 @@ namespace OSF::Locomotion::Audio
 		return g_slideCover.Update(nowNs, sliding, cover, event);
 	}
 
-	bool Footsteps::IsGravDashActive() noexcept
+	Movement::PowerCast::State Footsteps::AdvancePowerCast(std::uint64_t nowNs, float simDelta) noexcept
 	{
-		const auto until = g_gravDashActiveUntilNs.load(std::memory_order_relaxed);
-		return until != 0ull && NowSteadyNs() < until;
+		if (g_castState.load() == Power::State::kIdle) return Power::State::kIdle;
+		std::scoped_lock lock{ g_powerLock };
+		if (nowNs <= g_lastCastNs) return g_castState.load();
+		const float elapsed = static_cast<float>(nowNs - g_lastCastNs) * 1e-9f;
+		g_lastCastNs = nowNs;
+		const auto state = g_power.Advance(simDelta, elapsed);
+		g_castState.store(state);
+		return state;
 	}
 
-	bool Footsteps::IsPowerCastingActive() noexcept
+	bool Footsteps::IsGravDashActive() noexcept
 	{
-		const auto until = g_powerCastActiveUntilNs.load(std::memory_order_relaxed);
-		return until != 0ull && NowSteadyNs() < until;
+		return g_castState.load() == Power::State::kDash;
 	}
 
 	bool Footsteps::IsPowerTargetAimActive() noexcept
 	{
-		const auto until = g_powerTargetAimUntilNs.load(std::memory_order_relaxed);
-		return until != 0ull && NowSteadyNs() < until;
+		return g_castState.load() == Power::State::kAiming;
 	}
 
 	bool Footsteps::IsExternalGlideActive() noexcept
@@ -498,10 +479,7 @@ namespace OSF::Locomotion::Audio
 			g_slideCover.Reset();
 			g_slideEvent = SlideEvent::kNone;
 		}
-		g_gravDashActiveUntilNs.store(0ull, std::memory_order_relaxed);
-		g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
-		g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-		g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+		ObservePower(Power::Event::kEnd);
 		g_externalGlideActive.store(false, std::memory_order_release);
 		g_combatRaiseEventUntilNs.store(0ull, std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY

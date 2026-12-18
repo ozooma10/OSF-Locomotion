@@ -4149,6 +4149,7 @@ namespace OSF::Locomotion::Animation
 				.furnitureExit = ctx.isFurnitureExit,
 				.pairedAnim = ctx.isPairedAnim,
 				.staggered = ctx.isStaggered,
+				.paralyzed = ctx.player && ctx.player->IsParalyzed(),
 				.bleedingOut = ctx.isBleedingOut,
 				.holdSec = 0.20,
 				.powerCastHoldSec = 0.12,

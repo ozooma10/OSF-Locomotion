@@ -731,8 +731,9 @@ namespace OSF::Locomotion::Telemetry
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
-			const bool bridgeGravDashActive = Audio::Footsteps::IsGravDashActive();
-			const bool bridgePowerCastActive = Audio::Footsteps::IsPowerCastingActive();
+			const auto authMotion = Movement::Directional::ReadAuthoritativeMotion();
+			using CastState = Movement::PowerCast::State;
+			const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, authMotion.hasSimDt ? authMotion.simDt : 0.0f);
 
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 				OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
@@ -818,8 +819,10 @@ namespace OSF::Locomotion::Telemetry
 						g_graphVarCache.SetCachedSyncGravity(iv);
 					}
 				}
-				if (g_graphVarCache.CachedSyncGravity() == 1) {
+				if (g_graphVarCache.CachedSyncGravity() == 1 || (hasGravityScale && nativeGravityScale <= 0.02f)) {
 					isZeroG = true;
+					nativeGravityScale = 0.0f;
+					hasGravityScale = true;
 				}
 
 				if (isSwimming || stateChanged || g_graphVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
@@ -859,7 +862,7 @@ namespace OSF::Locomotion::Telemetry
 				    g_graphVarCache.ReadFlag(kSlotHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, 16u)) {
 					animObjActive = true;
 				}
-				if (!bridgeGravDashActive && !bridgePowerCastActive &&
+				if (cast == CastState::kIdle &&
 				    (g_graphVarCache.ReadFlag(kSlotLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, 16u) ||
 				     g_graphVarCache.ReadFlag(kSlotRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, 16u))) {
 					gvIsCasting = true;
@@ -886,9 +889,9 @@ namespace OSF::Locomotion::Telemetry
 				hasSyncJumpState && syncJumpState == 1);
 			const bool isSliding = guarded.sliding;
 			isInCover = guarded.inCover;
-			const bool isGravDashing = bridgeGravDashActive;
-			const bool isPowerCasting = !isGravDashing && (gvIsCasting || bridgePowerCastActive);
-			const bool isPowerTargetAim = isPowerCasting && Audio::Footsteps::IsPowerTargetAimActive();
+			const bool isGravDashing = cast == CastState::kDash;
+			const bool isPowerCasting = gvIsCasting || cast == CastState::kCasting || cast == CastState::kAiming;
+			const bool isPowerTargetAim = cast == CastState::kAiming;
 			if (hasSyncJumpState && syncJumpState == 0 && !isInAir && Audio::Footsteps::IsExternalGlideActive()) {
 				Audio::Footsteps::ClearExternalGlide();
 			}
@@ -900,7 +903,6 @@ namespace OSF::Locomotion::Telemetry
 				wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, self, nowNs);
 			}
 			const bool scannerOpen = Movement::Directional::IsScannerOpen();
-			const auto authMotion = Movement::Directional::ReadAuthoritativeMotion();
 			const float* actorRootPtr = reinterpret_cast<const float*>(parentTransform);
 			const double nowSec = static_cast<double>(nowNs) * 1e-9;
 

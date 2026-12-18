@@ -743,6 +743,7 @@ namespace OSF::Locomotion::Movement
 			bool   furnitureExit = false;
 			bool   pairedAnim = false;
 			bool   staggered = false;
+			bool   paralyzed = false;
 			bool   bleedingOut = false;
 			double holdSec = 0.20;
 			double powerCastHoldSec = 0.12;
@@ -778,7 +779,7 @@ namespace OSF::Locomotion::Movement
 			if (in.powerCastActive) {
 				m_powerCastHoldUntil = in.nowSec + castHold;
 			}
-			const bool fullBodyNow = in.furnitureExit || in.pairedAnim || in.staggered || in.bleedingOut;
+			const bool fullBodyNow = in.furnitureExit || in.pairedAnim || in.staggered || in.paralyzed || in.bleedingOut;
 			if (fullBodyNow) {
 				m_fullBodyHoldUntil = in.nowSec + hold;
 			}

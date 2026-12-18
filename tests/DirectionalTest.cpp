@@ -6,6 +6,7 @@
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/GroundPosition.h"
+#include "Movement/PowerCast.h"
 #include "Movement/SmoothMover.h"
 #include "Movement/SlideCoverGuard.h"
 
@@ -2065,6 +2066,46 @@ namespace
 			"Jump or cancellation releases a graphless slide immediately");
 	}
 
+	void TestPowerHandoff()
+	{
+		InteractionYieldGuard guard;
+		Check(guard.Update({ .nowSec = 1, .paralyzed = true }).fullBodyActionHeld,
+			"Native paralysis yields the full body even without a stagger");
+		Check(guard.Update({ .nowSec = 1.1 }).fullBodyActionHeld &&
+		      !guard.Update({ .nowSec = 1.3 }).fullBodyActionHeld,
+			"Paralysis release tolerates brief graph gaps then returns control");
+		Check(NormalizeSpeedMult(1, 100) == 0, "Moon Form leaves 1 SpeedMult, treated as a movement lock");
+		using Event = PowerCast::Event;
+		using State = PowerCast::State;
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			PowerCast cast;
+			for (const float scale : { 1.0f, 0.6f }) {
+				Check(cast.Observe(Event::kDash) == State::kDash, "Dash owns the first tick");
+				Check(cast.Observe(Event::kFire) == State::kDash, "Dash fire retains native ownership");
+				for (int i = 0; i < int(0.8f * hz / scale); ++i) {
+					Check(cast.Advance(scale * dt, dt) == State::kDash, "Dash lasts until graph release");
+				}
+				Check(cast.Observe(Event::kEnd) == State::kIdle, "CastEnd returns movement");
+			}
+			cast.Observe(Event::kTarget);
+			cast.Observe(Event::kBegin);
+			for (int i = 0; i < 2 * hz; ++i)
+				Check(cast.Advance(0, dt) == State::kAiming, "Stationary slow cast retains aim");
+			cast.Observe(Event::kFire);
+			for (int i = 0; i < hz / 2; ++i)
+				Check(cast.Advance(0.6f * dt, dt) == State::kAiming, "Slow follow-through uses simulation time");
+			for (int i = 0; i < hz / 2; ++i) cast.Advance(0.6f * dt, dt);
+			Check(cast.Advance(dt, dt) == State::kCasting, "Follow-through returns steering before cast exit");
+			cast.Observe(Event::kDash);
+			for (int i = 0; i < 3 * hz; ++i) cast.Advance(dt, dt);
+			Check(cast.Advance(dt, dt) == State::kIdle, "Missing dash exit recovers");
+			cast.Observe(Event::kSelf);
+			for (int i = 0; i < hz / 2; ++i) cast.Advance(0, dt);
+			Check(cast.Observe(Event::kFire) == State::kIdle, "Blocked cast and stray fire cannot stick");
+		}
+	}
+
 	void TestInteractionYieldHysteresis()
 	{
 		InteractionYieldGuard guard;
@@ -2579,6 +2620,7 @@ int main()
 	TestMovementRestrictions();
 	TestReversalReleaseTiming();
 	TestSlideAndCoverHandoff();
+	TestPowerHandoff();
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	TestCombatStationaryAimHeadingCatchUp();
