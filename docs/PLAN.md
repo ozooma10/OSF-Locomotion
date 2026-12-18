@@ -2,6 +2,8 @@
 
 For player setup, see the [README](../README.md). For plugin integration, see the [Character Bus](LOCOMOTION_BUS_SPEC.md) and [player compose callbacks](COMPOSE_API.md).
 
+The [settings implementation plan](SETTINGS_PLAN.md) covers proposed controls, animation quality checks and release criteria. The README lists the settings available today.
+
 ## Build from a fresh checkout
 
 Use Windows x64, MSVC with C++23 support, xmake 3.0+, Python 3 and PowerShell 7.2+. Run commands from the repository root.
