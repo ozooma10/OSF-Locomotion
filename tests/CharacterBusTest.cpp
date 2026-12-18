@@ -66,7 +66,7 @@ namespace
 		const auto now = MsToNs(100);
 		using Interrupt = std::function<void(const OSFActionInterruptedV1&)>;
 		const auto add = [&](Interrupt& cb) {
-			return bus.RegisterActionOwner("test", [](const OSFActionInterruptedV1* e, void* ctx) {
+			return bus.RegisterActionOwner([](const OSFActionInterruptedV1* e, void* ctx) {
 				(*static_cast<Interrupt*>(ctx))(*e);
 			}, &cb);
 		};
@@ -79,7 +79,7 @@ namespace
 			EXPECT(!bus.ReleaseAction(e.action, true, now));
 			events.push_back(e);
 		};
-		EXPECT(!bus.RegisterActionOwner("bad", nullptr, nullptr));
+		EXPECT(!bus.RegisterActionOwner(nullptr, nullptr));
 		auto parkour = add(listener), dodge = add(listener);
 		OSFActionRequestV1 request{ sizeof(request), kOSFActionPriority_Traversal, 150,
 			kOSFLease_SuppressVanillaFootsteps, 0.1f, 0.2f };
@@ -92,18 +92,18 @@ namespace
 
 		// Fail closed on conflicts in either direction, including attempts to
 		// turn a harmless lease into a conflicting one via RefreshLease.
-		const auto guard = bus.AcquireLease("mantle", kOSFLease_TakeOverVanillaMantle, 0, 0, now);
-		const auto head = bus.AcquireLease("head", kOSFLease_YieldHeadNeck, 0, 0, now);
+		const auto guard = bus.AcquireLease(kOSFLease_TakeOverVanillaMantle, 0, 0, now);
+		const auto head = bus.AcquireLease(kOSFLease_YieldHeadNeck, 0, 0, now);
 		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now));
 		EXPECT(bus.ReleaseLease(head));
-		const auto legacy = bus.SubmitMovementDrive("legacy", &drive, now);
+		const auto legacy = bus.SubmitMovementDrive(&drive, now);
 		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now));
 		EXPECT(bus.ReleaseMovementDrive(legacy, now));
 		const auto first = bus.AcquireAction(parkour, &request, &drive, now);
 		EXPECT(first && !bus.ConsumePendingExitVelocity(now).hasVelocity);
-		EXPECT(!bus.AcquireLease("other", kOSFLease_YieldFullBodyPose, 0, 0, now));
+		EXPECT(!bus.AcquireLease(kOSFLease_YieldFullBodyPose, 0, 0, now));
 		EXPECT(!bus.RefreshLease(guard, kOSFLease_YieldMovement, 10, now));
-		EXPECT(!bus.SubmitMovementDrive("other", &drive, now));
+		EXPECT(!bus.SubmitMovementDrive(&drive, now));
 		EXPECT(!bus.ReleaseMovementDrive(first, now) && !bus.ReleaseLease(first));
 		EXPECT(bus.ActiveLeaseMask(now) == (kOSFLease_YieldFullBodyPose | kOSFLease_SuppressVanillaFootsteps |
 			kOSFLease_TakeOverVanillaMantle));
@@ -178,14 +178,15 @@ namespace
 	void TestActionCallbackLifetime()
 	{
 		using namespace std::chrono_literals;
-		API::CharacterBusCore bus;
+		static OSFActionOwnerHandle failedOwner{};
+		API::CharacterBusCore bus{ [](OSFActionOwnerHandle owner) noexcept { failedOwner = owner; } };
 		const OSFActionRequestV1 req{ sizeof(req), kOSFActionPriority_Traversal, 100, 0, -1, -1 };
 		struct Context {
 			API::CharacterBusCore& bus;
 			OSFActionOwnerHandle owner{};
 			std::latch entered{ 1 }, finish{ 1 };
 		} ctx{ bus };
-		ctx.owner = bus.RegisterActionOwner("test", [](const OSFActionInterruptedV1*, void* data) {
+		ctx.owner = bus.RegisterActionOwner([](const OSFActionInterruptedV1*, void* data) {
 			auto& c = *static_cast<Context*>(data);
 			c.bus.UnregisterActionOwner(c.owner);
 			c.entered.count_down();
@@ -200,6 +201,7 @@ namespace
 		ctx.finish.count_down();
 		dispatch.get();
 		drain.get();
+		EXPECT(failedOwner == ctx.owner);
 		EXPECT(!bus.GetActionPriority(0, 2));
 	}
 
@@ -209,9 +211,9 @@ namespace
 		constexpr auto now = MsToNs(100);
 		std::atomic_uint losses{};
 		auto interrupted = [](const OSFActionInterruptedV1*, void* data) { ++*static_cast<std::atomic_uint*>(data); };
-		const auto a = bus.RegisterActionOwner("a", interrupted, &losses);
-		const auto b = bus.RegisterActionOwner("b", interrupted, &losses);
-		const auto c = bus.RegisterActionOwner("c", interrupted, &losses);
+		const auto a = bus.RegisterActionOwner(interrupted, &losses);
+		const auto b = bus.RegisterActionOwner(interrupted, &losses);
+		const auto c = bus.RegisterActionOwner(interrupted, &losses);
 		OSFActionRequestV1 req{ sizeof(req), kOSFActionPriority_Traversal, 100, 0, -1, -1 };
 		std::latch ready{ 2 };
 		const auto compete = [&](OSFActionOwnerHandle owner, float speed) {
@@ -254,13 +256,11 @@ namespace
 
 		// Persistent headtracking lease + transient Glide lease with 200ms TTL.
 		const auto headHandle = bus.AcquireLease(
-			"OpenRigLogic.HeadTrack",
 			kOSFLease_YieldHeadNeck,
 			0u,
 			kOSFLeaseOpt_PersistAcrossLoads,
 			now);
 		const auto glideHandle = bus.AcquireLease(
-			"FlightFramework.Glide",
 			kOSFLease_YieldMovement | kOSFLease_YieldAirbornePose,
 			200u,
 			kOSFLeaseOpt_Default,
@@ -282,7 +282,6 @@ namespace
 
 		// Transient manual lease clears on world reset; persistent lease survives.
 		const auto dashHandle = bus.AcquireLease(
-			"FlightFramework.Dash",
 			kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose,
 			0u,
 			kOSFLeaseOpt_Default,
@@ -344,11 +343,11 @@ namespace
 		OSFMovementDriveV1 bad{};
 		bad.structSize = sizeof(OSFMovementDriveV1);
 		bad.flags = kOSFMoveDrive_None;
-		EXPECT(bus.SubmitMovementDrive("bad", nullptr, now) == OSF_LOCOMOTION_INVALID_HANDLE);
-		EXPECT(bus.SubmitMovementDrive("bad", &bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.SubmitMovementDrive(nullptr, now) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.SubmitMovementDrive(&bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
 		bad.flags = kOSFMoveDrive_OverrideXY;
 		bad.structSize = 8u;
-		EXPECT(bus.SubmitMovementDrive("bad", &bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.SubmitMovementDrive(&bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
 
 		// Submit low-priority slide drive (prio 50) and high-priority vault drive (prio 100).
 		OSFMovementDriveV1 slide{};
@@ -358,7 +357,7 @@ namespace
 		slide.ttlMs = 300u;
 		slide.velWorld[0] = 0.0f;
 		slide.velWorld[1] = 7.5f;
-		const auto hSlide = bus.SubmitMovementDrive("OSFParkour.Slide", &slide, now);
+		const auto hSlide = bus.SubmitMovementDrive(&slide, now);
 		EXPECT(hSlide != OSF_LOCOMOTION_INVALID_HANDLE);
 
 		OSFMovementDriveV1 vault{};
@@ -372,7 +371,7 @@ namespace
 		vault.velWorld[2] = 40.0f;   // must clamp to +25 m/s
 		vault.targetHeadingRad = 1.25f;
 		vault.maxYawRateRadS = 14.0f;
-		const auto hVault = bus.SubmitMovementDrive("OSFParkour.Vault", &vault, now + MsToNs(10));
+		const auto hVault = bus.SubmitMovementDrive(&vault, now + MsToNs(10));
 		EXPECT(hVault != OSF_LOCOMOTION_INVALID_HANDLE);
 
 		// Highest priority wins and values are safely clamped.
@@ -407,7 +406,7 @@ namespace
 		EXPECT(!bus.ConsumePendingExitVelocity(now + MsToNs(302)).hasVelocity);
 
 		// World reset clears active drives & exit velocity.
-		const auto hRoll = bus.SubmitMovementDrive("OSFParkour.Roll", &slide, now + MsToNs(400));
+		const auto hRoll = bus.SubmitMovementDrive(&slide, now + MsToNs(400));
 		EXPECT(hRoll != OSF_LOCOMOTION_INVALID_HANDLE);
 		bus.OnWorldReset();
 		EXPECT(!bus.QueryActiveMovementDrive(now + MsToNs(410)).active);
@@ -541,14 +540,14 @@ namespace
 		};
 
 		// Invalid stage / null callback rejected.
-		EXPECT(bus.RegisterPoseLayer("bad", 999u, 0, cbBreath, &trace) == OSF_LOCOMOTION_INVALID_HANDLE);
-		EXPECT(bus.RegisterPoseLayer("null", kOSFPoseStage_ActionOverride, 0, nullptr, &trace) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.RegisterPoseLayer(999u, 0, cbBreath, &trace) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.RegisterPoseLayer(kOSFPoseStage_ActionOverride, 0, nullptr, &trace) == OSF_LOCOMOTION_INVALID_HANDLE);
 
 		EXPECT(!bus.HasStageLayers(kOSFPoseStage_ActionOverride));
-		const auto hHead = bus.RegisterPoseLayer("OpenRigLogic.HeadTrack", kOSFPoseStage_PostLocomotion, 20, cbHead, &trace);
-		const auto hMeta = bus.RegisterPoseLayer("OpenRigLogic.MetaHuman", kOSFPoseStage_PreComposeFinal, 0, cbMetaHuman, &trace);
-		const auto hParkour = bus.RegisterPoseLayer("OSFParkour.Pose", kOSFPoseStage_ActionOverride, 0, cbParkour, &trace);
-		const auto hBreath = bus.RegisterPoseLayer("OpenRigLogic.Breathing", kOSFPoseStage_PostLocomotion, 10, cbBreath, &trace);
+		const auto hHead = bus.RegisterPoseLayer(kOSFPoseStage_PostLocomotion, 20, cbHead, &trace);
+		const auto hMeta = bus.RegisterPoseLayer(kOSFPoseStage_PreComposeFinal, 0, cbMetaHuman, &trace);
+		const auto hParkour = bus.RegisterPoseLayer(kOSFPoseStage_ActionOverride, 0, cbParkour, &trace);
+		const auto hBreath = bus.RegisterPoseLayer(kOSFPoseStage_PostLocomotion, 10, cbBreath, &trace);
 		EXPECT(hHead != OSF_LOCOMOTION_INVALID_HANDLE);
 		EXPECT(hMeta != OSF_LOCOMOTION_INVALID_HANDLE);
 		EXPECT(hParkour != OSF_LOCOMOTION_INVALID_HANDLE);
@@ -604,11 +603,11 @@ namespace
 		};
 
 		// Reject null callback or zero source mask.
-		EXPECT(bus.RegisterGraphEventListener("bad", kOSFGraphEvent_All, nullptr, &seen) == OSF_LOCOMOTION_INVALID_HANDLE);
-		EXPECT(bus.RegisterGraphEventListener("bad", 0u, cbNotify, &seen) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.RegisterGraphEventListener(kOSFGraphEvent_All, nullptr, &seen) == OSF_LOCOMOTION_INVALID_HANDLE);
+		EXPECT(bus.RegisterGraphEventListener(0u, cbNotify, &seen) == OSF_LOCOMOTION_INVALID_HANDLE);
 
-		const auto hNotify = bus.RegisterGraphEventListener("OSFParkour.Notify", kOSFGraphEvent_Notify, cbNotify, &seen);
-		const auto hAll = bus.RegisterGraphEventListener("OSFParkour.All", kOSFGraphEvent_All, cbAll, &seen);
+		const auto hNotify = bus.RegisterGraphEventListener(kOSFGraphEvent_Notify, cbNotify, &seen);
+		const auto hAll = bus.RegisterGraphEventListener(kOSFGraphEvent_All, cbAll, &seen);
 		EXPECT(hNotify != OSF_LOCOMOTION_INVALID_HANDLE);
 		EXPECT(hAll != OSF_LOCOMOTION_INVALID_HANDLE);
 		EXPECT(bus.GraphEventSourceMask() == kOSFGraphEvent_All);
@@ -648,10 +647,10 @@ namespace
 		API::CharacterBusCore bus;
 		const auto add = [&](Callback& fn) {
 			if constexpr (Pose) {
-				return bus.RegisterPoseLayer("test", kOSFPoseStage_ActionOverride, 0,
+				return bus.RegisterPoseLayer(kOSFPoseStage_ActionOverride, 0,
 					[](const OSFPoseLayerContextV1*, void* p) { (*static_cast<Callback*>(p))(); }, &fn);
 			} else {
-				return bus.RegisterGraphEventListener("test", kOSFGraphEvent_Sink,
+				return bus.RegisterGraphEventListener(kOSFGraphEvent_Sink,
 					[](const OSFGraphEventV1*, void* p) { (*static_cast<Callback*>(p))(); }, &fn);
 			}
 		};
@@ -751,10 +750,10 @@ namespace
 					OSFLocomotionLeaseFlags flag;
 					OSFLocomotionLeaseHandle handle{};
 				} claim{ bus, flag };
-				auto layer = bus.RegisterPoseLayer("owner", kOSFPoseStage_ActionOverride, 0,
+				auto layer = bus.RegisterPoseLayer(kOSFPoseStage_ActionOverride, 0,
 					[](const OSFPoseLayerContextV1* ctx, void* data) {
 						auto& c = *static_cast<Claim*>(data);
-						c.handle = c.bus.AcquireLease("owner", c.flag, 0, 0, MsToNs(20));
+						c.handle = c.bus.AcquireLease(c.flag, 0, 0, MsToNs(20));
 						for (int i = 0; i < 3; ++i) ctx->rigLocalTransforms[i * 16] = 0.75f;
 					}, &claim);
 				OSFPoseLayerContextV1 ctx{};
@@ -860,7 +859,6 @@ namespace
 
 		// 1. Persistent kOSFLease_TakeOverVanillaMantle survives OnWorldReset and clears cleanly on release.
 		const auto hMantle = bus.AcquireLease(
-			"OSFParkour.MantleTakeover",
 			kOSFLease_TakeOverVanillaMantle,
 			0u,
 			kOSFLeaseOpt_PersistAcrossLoads,
@@ -999,8 +997,8 @@ namespace
 			highNoSeed.velWorld[0] = 0.0f;
 			highNoSeed.velWorld[1] = 0.0f;
 
-			const auto hLowA = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0);
-			const auto hHighA = bus.SubmitMovementDrive("Mod.High", &highNoSeed, t0);
+			const auto hLowA = bus.SubmitMovementDrive(&lowSeed, t0);
+			const auto hHighA = bus.SubmitMovementDrive(&highNoSeed, t0);
 			EXPECT(hLowA != OSF_LOCOMOTION_INVALID_HANDLE && hHighA != OSF_LOCOMOTION_INVALID_HANDLE);
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(16)).priority == 100);
 			// Both expire together -> winning high-priority drive had NO SeedExitVelocity -> must NOT seed 9.5 m/s!
@@ -1008,8 +1006,8 @@ namespace
 			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(150)).hasVelocity);
 
 			// Case B: high-priority drive released, then low-priority drive released before driving a single tick.
-			const auto hLowB = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0 + MsToNs(200));
-			const auto hHighB = bus.SubmitMovementDrive("Mod.High", &highNoSeed, t0 + MsToNs(200));
+			const auto hLowB = bus.SubmitMovementDrive(&lowSeed, t0 + MsToNs(200));
+			const auto hHighB = bus.SubmitMovementDrive(&highNoSeed, t0 + MsToNs(200));
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(216)).priority == 100);
 			EXPECT(bus.ReleaseMovementDrive(hHighB, t0 + MsToNs(217)));
 			EXPECT(bus.ReleaseMovementDrive(hLowB, t0 + MsToNs(218)));
@@ -1020,8 +1018,8 @@ namespace
 			highSeed.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_SeedExitVelocity;
 			highSeed.velWorld[0] = 4.2f;
 			highSeed.velWorld[1] = 1.1f;
-			const auto hLowC = bus.SubmitMovementDrive("Mod.Low", &lowSeed, t0 + MsToNs(400));
-			const auto hHighC = bus.SubmitMovementDrive("Mod.High", &highSeed, t0 + MsToNs(400));
+			const auto hLowC = bus.SubmitMovementDrive(&lowSeed, t0 + MsToNs(400));
+			const auto hHighC = bus.SubmitMovementDrive(&highSeed, t0 + MsToNs(400));
 			EXPECT(hLowC != OSF_LOCOMOTION_INVALID_HANDLE && hHighC != OSF_LOCOMOTION_INVALID_HANDLE);
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(416)).priority == 100);
 			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(550)).active);
@@ -1029,11 +1027,11 @@ namespace
 			EXPECT(exitC.hasVelocity);
 			EXPECT(std::abs(exitC.velX - 4.2f) < 1e-4f && std::abs(exitC.velY - 1.1f) < 1e-4f);
 
-			const auto hNext = bus.SubmitMovementDrive("Mod.Next", &highSeed, t0 + MsToNs(600));
+			const auto hNext = bus.SubmitMovementDrive(&highSeed, t0 + MsToNs(600));
 			EXPECT(bus.ReleaseMovementDrive(hNext, t0 + MsToNs(620)));
 			EXPECT(bus.ConsumePendingExitVelocity(t0 + MsToNs(660)).hasVelocity);
 			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(661)).hasVelocity);
-			EXPECT(bus.SubmitMovementDrive("Mod.Stale", &highSeed, t0 + MsToNs(700)) != 0);
+			EXPECT(bus.SubmitMovementDrive(&highSeed, t0 + MsToNs(700)) != 0);
 			EXPECT(!bus.QueryActiveMovementDrive(t0 + MsToNs(1200)).active);
 			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(1200)).hasVelocity);
 
@@ -1285,7 +1283,7 @@ namespace
 		EXPECT(!bus.QueryLookTarget(t + MsToNs(200)).active);
 
 		// Cooperative look targets NEVER conflict with exclusive full-body actions.
-		const auto owner = bus.RegisterActionOwner("parkour", [](const OSFActionInterruptedV1*, void*) {}, nullptr);
+		const auto owner = bus.RegisterActionOwner([](const OSFActionInterruptedV1*, void*) {}, nullptr);
 		const auto hCoop = bus.SubmitLookTarget(&validWorld, t + MsToNs(300));
 		OSFActionRequestV1 actReq{ sizeof(actReq), kOSFActionPriority_Traversal, 150, 0, -1, -1 };
 		const auto hAct = bus.AcquireAction(owner, &actReq, nullptr, t + MsToNs(300));

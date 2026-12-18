@@ -8,8 +8,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cctype>
 #include <cstring>
+#include <new>
+#include <string_view>
 
 namespace OSF::Locomotion::API
 {
@@ -20,6 +21,28 @@ namespace OSF::Locomotion::API
 		std::atomic_bool           g_rawLayoutSupported{ false };
 		std::atomic<std::uint32_t> g_callbackErrorLogs{ 0u };
 		std::atomic<std::uint32_t> g_graphEventErrorLogs{ 0u };
+
+		std::string_view OwnerLabel(const char* tag) noexcept
+		{
+			return tag && *tag ? std::string_view{ tag, strnlen(tag, 63) } : "anonymous";
+		}
+
+		// Only registration can grow a registry. Keep allocation failure inside
+		// the ABI and consume the caller's diagnostic label during this call.
+		template <class Register>
+		std::uint64_t RegisterHandle(const char* kind, const char* tag, Register create) noexcept
+		{
+			std::uint64_t handle;
+			try {
+				handle = create();
+			} catch (const std::bad_alloc&) {
+				static std::atomic_flag reported{};
+				if (!reported.test_and_set()) REX::WARN("[Bus] Failed to allocate {} registration", kind);
+				return OSF_LOCOMOTION_INVALID_HANDLE;
+			}
+			if (handle) REX::DEBUG("[Bus] {} #{} registered by '{}'", kind, handle, OwnerLabel(tag));
+			return handle;
+		}
 
 		bool EqualsIgnoreCaseAscii(const char* lhs, const char* rhs) noexcept
 		{
@@ -49,15 +72,11 @@ namespace OSF::Locomotion::API
 			const char* ownerTag,
 			uint32_t    flags,
 			uint32_t    ttlMs,
-			uint32_t    options)
+			uint32_t    options) noexcept
 		{
-			const auto handle = CharacterBus::GetSingleton().Core().AcquireLease(
-				ownerTag, flags, ttlMs, options, CharacterBus::NowSteadyNs());
-			if (handle != OSF_LOCOMOTION_INVALID_HANDLE) {
-				REX::DEBUG("[Bus] Lease #{} acquired by '{}' (flags={:#x}, ttl={}ms, opts={:#x})",
-					handle, (ownerTag && ownerTag[0]) ? ownerTag : "anonymous", flags, ttlMs, options);
-			}
-			return handle;
+			return RegisterHandle("Lease", ownerTag, [&] {
+				return CharacterBus::GetSingleton().Core().AcquireLease(flags, ttlMs, options, CharacterBus::NowSteadyNs());
+			});
 		}
 
 		uint8_t __cdecl ApiRefreshLease(
@@ -93,16 +112,11 @@ namespace OSF::Locomotion::API
 
 		OSFMovementDriveHandle __cdecl ApiSubmitMovementDrive(
 			const char*               ownerTag,
-			const OSFMovementDriveV1* drive)
+			const OSFMovementDriveV1* drive) noexcept
 		{
-			const auto handle = CharacterBus::GetSingleton().Core().SubmitMovementDrive(
-				ownerTag, drive, CharacterBus::NowSteadyNs());
-			if (handle != OSF_LOCOMOTION_INVALID_HANDLE && drive) {
-				REX::DEBUG("[Bus] MovementDrive #{} submitted by '{}' (flags={:#x}, prio={}, ttl={}ms)",
-					handle, (ownerTag && ownerTag[0]) ? ownerTag : "anonymous",
-					drive->flags, drive->priority, drive->ttlMs);
-			}
-			return handle;
+			return RegisterHandle("MovementDrive", ownerTag, [&] {
+				return CharacterBus::GetSingleton().Core().SubmitMovementDrive(drive, CharacterBus::NowSteadyNs());
+			});
 		}
 
 		uint8_t __cdecl ApiUpdateMovementDrive(
@@ -125,21 +139,17 @@ namespace OSF::Locomotion::API
 			uint32_t               stage,
 			int32_t                priority,
 			OSFPoseLayerCallbackV1 callback,
-			void*                  userData)
+			void*                  userData) noexcept
 		{
-			const auto handle = CharacterBus::GetSingleton().Core().RegisterPoseLayer(
-				ownerTag, stage, priority, callback, userData);
-			if (handle != OSF_LOCOMOTION_INVALID_HANDLE) {
-				REX::INFO("[Bus] PoseLayer #{} registered by '{}' (stage={}, priority={})",
-					handle, (ownerTag && ownerTag[0]) ? ownerTag : "anonymous", stage, priority);
-			}
-			return handle;
+			return RegisterHandle("PoseLayer", ownerTag, [&] {
+				return CharacterBus::GetSingleton().Core().RegisterPoseLayer(stage, priority, callback, userData);
+			});
 		}
 
 		void __cdecl ApiUnregisterPoseLayer(OSFPoseLayerHandle handle)
 		{
 			if (CharacterBus::GetSingleton().Core().UnregisterPoseLayer(handle)) {
-				REX::INFO("[Bus] PoseLayer #{} unregistered", handle);
+				REX::DEBUG("[Bus] PoseLayer #{} unregistered", handle);
 			}
 		}
 
@@ -308,21 +318,17 @@ namespace OSF::Locomotion::API
 			const char*             ownerTag,
 			uint32_t                sourceMask,
 			OSFGraphEventCallbackV1 callback,
-			void*                   userData)
+			void*                   userData) noexcept
 		{
-			const auto handle = CharacterBus::GetSingleton().Core().RegisterGraphEventListener(
-				ownerTag, sourceMask, callback, userData);
-			if (handle != OSF_LOCOMOTION_INVALID_HANDLE) {
-				REX::INFO("[Bus] GraphEventListener #{} registered by '{}' (sourceMask={:#x})",
-					handle, (ownerTag && ownerTag[0]) ? ownerTag : "anonymous", sourceMask);
-			}
-			return handle;
+			return RegisterHandle("GraphEventListener", ownerTag, [&] {
+				return CharacterBus::GetSingleton().Core().RegisterGraphEventListener(sourceMask, callback, userData);
+			});
 		}
 
 		void __cdecl ApiUnregisterGraphEventListener(OSFGraphEventHandle handle)
 		{
 			if (CharacterBus::GetSingleton().Core().UnregisterGraphEventListener(handle)) {
-				REX::INFO("[Bus] GraphEventListener #{} unregistered", handle);
+				REX::DEBUG("[Bus] GraphEventListener #{} unregistered", handle);
 			}
 		}
 
@@ -394,13 +400,6 @@ namespace OSF::Locomotion::API
 					out.distanceM = res.distanceM;
 					out.fraction = res.fraction;
 					++hitCount;
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-					static std::atomic_bool s_loggedFirstSweepHit{ false };
-					if (!s_loggedFirstSweepHit.exchange(true, std::memory_order_relaxed)) {
-						REX::INFO("[Bus] Native hknpWorld::castShape active (r={:.2f}m, frac={:.3f}, pen={}, static={}, nZ={:+.2f})",
-							rad, res.fraction, res.initialPenetration ? 1 : 0, res.isStaticOrKeyframed ? 1 : 0, res.normalWorld.z);
-					}
-#endif
 				}
 			}
 			return hitCount;
@@ -409,11 +408,9 @@ namespace OSF::Locomotion::API
 		OSFActionOwnerHandle __cdecl ApiRegisterActionOwner(const char* tag,
 			OSFActionInterruptedCallbackV1 callback, void* data) noexcept
 		{
-			try {
-				return CharacterBus::GetSingleton().Core().RegisterActionOwner(tag, callback, data);
-			} catch (...) {
-				return OSF_LOCOMOTION_INVALID_HANDLE;
-			}
+			return RegisterHandle("ActionOwner", tag, [&] {
+				return CharacterBus::GetSingleton().Core().RegisterActionOwner(callback, data);
+			});
 		}
 
 		void __cdecl ApiUnregisterActionOwner(OSFActionOwnerHandle owner) noexcept
@@ -444,22 +441,14 @@ namespace OSF::Locomotion::API
 
 		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifierV2(const char* owner, const OSFSurfaceModifierV2* mod) noexcept
 		{
-			try {
-				const auto handle = CharacterBus::GetSingleton().Core().SubmitSurfaceModifier(mod, CharacterBus::NowSteadyNs());
-				if (handle) REX::DEBUG("[Bus] Surface modifier #{} submitted by '{}'", handle, owner ? owner : "anonymous");
-				return handle;
-			} catch (...) {
-				return OSF_LOCOMOTION_INVALID_HANDLE;
-			}
+			const auto handle = CharacterBus::GetSingleton().Core().SubmitSurfaceModifier(mod, CharacterBus::NowSteadyNs());
+			if (handle) REX::DEBUG("[Bus] Surface modifier #{} submitted by '{}'", handle, OwnerLabel(owner));
+			return handle;
 		}
 
 		uint8_t __cdecl ApiUpdateSurfaceModifierV2(OSFSurfaceHandle handle, const OSFSurfaceModifierV2* mod) noexcept
 		{
-			try {
-				return CharacterBus::GetSingleton().Core().UpdateSurfaceModifier(handle, mod, CharacterBus::NowSteadyNs());
-			} catch (...) {
-				return 0;
-			}
+			return CharacterBus::GetSingleton().Core().UpdateSurfaceModifier(handle, mod, CharacterBus::NowSteadyNs());
 		}
 
 		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifier(const char* owner, const OSFSurfaceModifierV1* old) noexcept
@@ -476,40 +465,28 @@ namespace OSF::Locomotion::API
 
 		void __cdecl ApiReleaseSurfaceModifier(OSFSurfaceHandle handle) noexcept
 		{
-			try {
-				if (CharacterBus::GetSingleton().Core().ReleaseSurfaceModifier(handle)) {
-					REX::DEBUG("[Bus] SurfaceModifier #{} released", handle);
-				}
-			} catch (...) {}
+			if (CharacterBus::GetSingleton().Core().ReleaseSurfaceModifier(handle)) {
+				REX::DEBUG("[Bus] SurfaceModifier #{} released", handle);
+			}
 		}
 
 		OSFLookTargetHandle __cdecl ApiSubmitLookTarget(const char* owner, const OSFLookTargetV1* target) noexcept
 		{
-			try {
-				const auto handle = CharacterBus::GetSingleton().Core().SubmitLookTarget(target, CharacterBus::NowSteadyNs());
-				if (handle) REX::DEBUG("[Bus] LookTarget #{} submitted by '{}'", handle, owner ? owner : "anonymous");
-				return handle;
-			} catch (...) {
-				return OSF_LOCOMOTION_INVALID_HANDLE;
-			}
+			const auto handle = CharacterBus::GetSingleton().Core().SubmitLookTarget(target, CharacterBus::NowSteadyNs());
+			if (handle) REX::DEBUG("[Bus] LookTarget #{} submitted by '{}'", handle, OwnerLabel(owner));
+			return handle;
 		}
 
 		uint8_t __cdecl ApiUpdateLookTarget(OSFLookTargetHandle handle, const OSFLookTargetV1* target) noexcept
 		{
-			try {
-				return CharacterBus::GetSingleton().Core().UpdateLookTarget(handle, target, CharacterBus::NowSteadyNs()) ? 1u : 0u;
-			} catch (...) {
-				return 0u;
-			}
+			return CharacterBus::GetSingleton().Core().UpdateLookTarget(handle, target, CharacterBus::NowSteadyNs()) ? 1u : 0u;
 		}
 
 		void __cdecl ApiReleaseLookTarget(OSFLookTargetHandle handle) noexcept
 		{
-			try {
-				if (CharacterBus::GetSingleton().Core().ReleaseLookTarget(handle)) {
-					REX::DEBUG("[Bus] LookTarget #{} released", handle);
-				}
-			} catch (...) {}
+			if (CharacterBus::GetSingleton().Core().ReleaseLookTarget(handle)) {
+				REX::DEBUG("[Bus] LookTarget #{} released", handle);
+			}
 		}
 
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
@@ -553,6 +530,13 @@ namespace OSF::Locomotion::API
 			.ReleaseLookTarget = &ApiReleaseLookTarget,
 		};
 	}
+
+	CharacterBus::CharacterBus() :
+		m_core([](OSFActionOwnerHandle owner) noexcept {
+			static std::atomic_flag reported{};
+			if (!reported.test_and_set()) REX::WARN("[Bus] Action owner #{} threw during interruption", owner);
+		})
+	{}
 
 	CharacterBus& CharacterBus::GetSingleton() noexcept
 	{

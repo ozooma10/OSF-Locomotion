@@ -76,7 +76,7 @@ namespace OSF::Locomotion::API
 		[[nodiscard]] static std::uint64_t NowSteadyNs() noexcept;
 
 	private:
-		CharacterBus() = default;
+		CharacterBus();
 		CharacterBusCore m_core;
 	};
 }

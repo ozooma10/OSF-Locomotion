@@ -27,12 +27,30 @@ namespace OSF::Compose
 
 	class Callbacks
 	{
+	public:
+		using ErrorHandler = void (*)(std::size_t index, const char* phase) noexcept;
+		Callbacks() = default;
+		explicit Callbacks(ErrorHandler onError) : m_onError(onError) {}
+
+	private:
 		struct Entry
 		{
 			API::PreComposeCallbackV1 pre;
 			API::PostComposeCallbackV1 post;
 			void* context;
 		};
+		template <class Callback, class View>
+		void Invoke(std::size_t index, const char* phase, Callback callback, const View& view) const noexcept
+		{
+			if (!callback) return;
+			try {
+				callback(&view, m_entries[index].context);
+			} catch (...) {
+				if (m_onError) m_onError(index, phase);
+			}
+		}
+
+		const ErrorHandler m_onError{};
 		std::array<Entry, 32> m_entries{};
 		std::mutex m_registration;
 		std::atomic<std::size_t> m_count{};
@@ -79,8 +97,7 @@ namespace OSF::Compose
 			const API::PreComposeV1 pre{ sizeof(pre), bones, id, player, model,
 				static_cast<const float*>(root), rig->parents, locals };
 			for (std::size_t i = 0; i < count; ++i) {
-				const auto& e = m_entries[i];
-				try { if (e.pre) e.pre(&pre, e.context); } catch (...) { /* still compose */ }
+				Invoke(i, "pre", m_entries[i].pre, pre);
 			}
 
 			if (layer && layer->inspect) layer->inspect(layer->inspector);
@@ -93,8 +110,7 @@ namespace OSF::Compose
 			const API::PostComposeV1 post{ sizeof(post), same ? bones : 0u, id,
 				player, model, same ? locals : nullptr, world, result };
 			for (std::size_t i = 0; i < count; ++i) {
-				const auto& e = m_entries[i];
-				try { if (e.post) e.post(&post, e.context); } catch (...) { /* still clean up */ }
+				Invoke(i, "post", m_entries[i].post, post);
 			}
 			return result;
 		}

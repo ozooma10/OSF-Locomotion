@@ -27,7 +27,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
-#include <string>
+#include <span>
 #include <vector>
 
 namespace OSF::Locomotion::API
@@ -176,7 +176,6 @@ namespace OSF::Locomotion::API
 		std::int32_t           priority = 0;
 		OSFPoseLayerCallbackV1 callback = nullptr;
 		void*                  userData = nullptr;
-		std::string            ownerTag;
 		std::size_t            inFlight = 0;
 	};
 
@@ -191,13 +190,15 @@ namespace OSF::Locomotion::API
 		std::uint32_t           sourceMask = 0u;
 		OSFGraphEventCallbackV1 callback = nullptr;
 		void*                   userData = nullptr;
-		std::string             ownerTag;
 		std::size_t             inFlight = 0;
 	};
 
 	class CharacterBusCore
 	{
 	public:
+		using ActionErrorHandler = void (*)(OSFActionOwnerHandle) noexcept;
+		explicit CharacterBusCore(ActionErrorHandler onError = nullptr) : m_onActionError(onError) {}
+
 		static constexpr std::size_t   kMaxLeases = 64u;
 		static constexpr std::size_t   kMaxPoseLayers = 32u;
 		static constexpr std::size_t   kMaxMovementDrives = 16u;
@@ -222,11 +223,10 @@ namespace OSF::Locomotion::API
 
 		// --- 1. Control Leases ----------------------------------------------
 		OSFLocomotionLeaseHandle AcquireLease(
-			const char*   ownerTag,
 			std::uint32_t flags,
 			std::uint32_t ttlMs,
 			std::uint32_t options,
-			std::uint64_t nowNs) noexcept
+			std::uint64_t nowNs)
 		{
 			ActionLock lock{ *this, nowNs };
 			if ((m_action.handle && (flags & kConflictingLeases)) || m_leases.size() >= kMaxLeases) {
@@ -238,7 +238,6 @@ namespace OSF::Locomotion::API
 			entry.flags = flags;
 			entry.options = options;
 			entry.expiresAtNs = ComputeExpiryNs(nowNs, ttlMs);
-			entry.ownerTag = SanitizeTag(ownerTag);
 			m_leases.push_back(std::move(entry));
 			RecomputeMaskLocked();
 			return handle;
@@ -348,9 +347,8 @@ namespace OSF::Locomotion::API
 
 		// --- 3. External Movement Drives (Parkour / Traversal / Dodge) ------
 		OSFMovementDriveHandle SubmitMovementDrive(
-			const char*               ownerTag,
 			const OSFMovementDriveV1* drive,
-			std::uint64_t             nowNs) noexcept
+			std::uint64_t             nowNs)
 		{
 			if (!ValidateMovementDriveInput(drive)) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
@@ -360,14 +358,14 @@ namespace OSF::Locomotion::API
 				return OSF_LOCOMOTION_INVALID_HANDLE;
 			}
 			const OSFMovementDriveHandle handle = NextHandleLocked();
-			MovementDriveEntry entry{};
+			// Allocate before changing any existing drive's exit velocity eligibility.
+			auto& entry = m_moveDrives.emplace_back();
 			entry.handle = handle;
-			entry.ownerTag = SanitizeTag(ownerTag);
 			ApplyDriveFields(entry, *drive, nowNs, ++m_driveUpdateSeq);
 			// Track whether another active drive outranks this entry (or vice versa) so a losing
 			// drive that never actually drove the character can never seed exit velocity.
 			bool outranked = false;
-			for (auto& existing : m_moveDrives) {
+			for (auto& existing : std::span{ m_moveDrives }.first(m_moveDrives.size() - 1)) {
 				if (DriveOutranks(existing, entry)) {
 					outranked = true;
 				} else {
@@ -375,7 +373,6 @@ namespace OSF::Locomotion::API
 				}
 			}
 			entry.superseded = outranked;
-			m_moveDrives.push_back(std::move(entry));
 			m_hasMovementDrives.store(true, std::memory_order_release);
 			m_pendingExitVelHas = false;
 			m_hasPendingExitVel.store(false, std::memory_order_release);
@@ -622,11 +619,10 @@ namespace OSF::Locomotion::API
 
 		// --- 6. Ordered Pre-Compose Pose Layers -----------------------------
 		OSFPoseLayerHandle RegisterPoseLayer(
-			const char*            ownerTag,
 			std::uint32_t          stage,
 			std::int32_t           priority,
 			OSFPoseLayerCallbackV1 callback,
-			void*                  userData) noexcept
+			void*                  userData)
 		{
 			if (!callback || StageBitFor(stage) == 0u) {
 				return OSF_LOCOMOTION_INVALID_HANDLE;
@@ -642,9 +638,8 @@ namespace OSF::Locomotion::API
 			layer.priority = priority;
 			layer.callback = callback;
 			layer.userData = userData;
-			layer.ownerTag = SanitizeTag(ownerTag);
 			m_poseLayers.push_back(std::move(layer));
-			std::stable_sort(m_poseLayers.begin(), m_poseLayers.end(),
+			std::sort(m_poseLayers.begin(), m_poseLayers.end(),
 				[](const RegisteredPoseLayer& a, const RegisteredPoseLayer& b) {
 					if (a.stage != b.stage) return a.stage < b.stage;
 					if (a.priority != b.priority) return a.priority < b.priority;
@@ -701,10 +696,9 @@ namespace OSF::Locomotion::API
 
 		// --- 7. AnimGraph Event Listeners -----------------------------------
 		OSFGraphEventHandle RegisterGraphEventListener(
-			const char*             ownerTag,
 			std::uint32_t           sourceMask,
 			OSFGraphEventCallbackV1 callback,
-			void*                   userData) noexcept
+			void*                   userData)
 		{
 			const std::uint32_t masked = sourceMask & kOSFGraphEvent_All;
 			if (!callback || masked == 0u) {
@@ -720,7 +714,6 @@ namespace OSF::Locomotion::API
 			entry.sourceMask = masked;
 			entry.callback = callback;
 			entry.userData = userData;
-			entry.ownerTag = SanitizeTag(ownerTag);
 			m_graphListeners.push_back(std::move(entry));
 			RecomputeGraphListenerMaskLocked();
 			return handle;
@@ -760,14 +753,13 @@ namespace OSF::Locomotion::API
 
 		// The action token covers both pose and drive. No intermediate lease or
 		// movement handle is visible to legacy release/update calls.
-		OSFActionOwnerHandle RegisterActionOwner(const char* tag, OSFActionInterruptedCallbackV1 callback,
-			void* userData)
+		OSFActionOwnerHandle RegisterActionOwner(OSFActionInterruptedCallbackV1 callback, void* userData)
 		{
 			if (!callback) return 0;
 			std::scoped_lock lock{ m_mutex };
 			if (m_actionOwners.size() >= kMaxPoseLayers) return 0;
 			const auto handle = NextHandleLocked();
-			m_actionOwners.push_back({ handle, callback, userData, SanitizeTag(tag) });
+			m_actionOwners.push_back({ handle, callback, userData });
 			return handle;
 		}
 
@@ -1057,6 +1049,7 @@ namespace OSF::Locomotion::API
 		// each other. An outside unregister also drains a previously retired handle.
 		inline static thread_local unsigned m_callbackDepth = 0;
 		std::condition_variable m_drained;
+		const ActionErrorHandler m_onActionError;
 
 		template <class Entry>
 		static typename std::vector<Entry>::iterator FindListener(std::vector<Entry>& entries, std::uint64_t handle)
@@ -1126,7 +1119,6 @@ namespace OSF::Locomotion::API
 			std::uint32_t            flags = 0u;
 			std::uint32_t            options = 0u;
 			std::uint64_t            expiresAtNs = 0ull;  // 0 = never expires
-			std::string              ownerTag;
 		};
 
 		struct SurfaceModifierEntry
@@ -1162,7 +1154,6 @@ namespace OSF::Locomotion::API
 			float                  maxYawRateRadS = kDefaultMaxYawRateRadS;
 			float                  yawRateRadS = 0.0f;
 			bool                   superseded = false;
-			std::string            ownerTag;
 		};
 
 		static constexpr std::uint32_t kConflictingLeases = OSF_ACTION_CONFLICTING_LEASES;
@@ -1172,7 +1163,6 @@ namespace OSF::Locomotion::API
 			OSFActionOwnerHandle handle;
 			OSFActionInterruptedCallbackV1 callback;
 			void* userData;
-			std::string ownerTag;
 			std::size_t inFlight = 0;
 		};
 
@@ -1209,7 +1199,7 @@ namespace OSF::Locomotion::API
 				try {
 					bus.Deliver(bus.m_actionOwners, owner, &event);
 				} catch (...) {
-					// A foreign callback cannot unwind through the bus or undo retirement.
+					if (bus.m_onActionError) bus.m_onActionError(owner);
 				}
 			}
 		};
@@ -1435,14 +1425,6 @@ namespace OSF::Locomotion::API
 				return 0ull;
 			}
 			return nowNs + static_cast<std::uint64_t>(ttlMs) * 1'000'000ull;
-		}
-
-		static std::string SanitizeTag(const char* tag)
-		{
-			if (!tag || tag[0] == '\0') {
-				return "anonymous";
-			}
-			return std::string(tag, strnlen(tag, 63u));
 		}
 
 		std::uint64_t NextHandleLocked() noexcept

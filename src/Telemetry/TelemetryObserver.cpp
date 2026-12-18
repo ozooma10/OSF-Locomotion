@@ -49,7 +49,12 @@ namespace OSF::Locomotion::Telemetry
 {
 	namespace
 	{
-		Compose::Callbacks g_compose;
+		Compose::Callbacks g_compose{ [](std::size_t index, const char* phase) noexcept {
+			static std::atomic_uint32_t failures{};
+			if (failures.fetch_add(1, std::memory_order_relaxed) < 8) {
+				REX::WARN("[Compose] Subscriber #{} threw during {}-compose", index, phase);
+			}
+		} };
 		bool g_hookInstalled = false;
 
 		constexpr auto kBGSModelNodeVtbl = RE::VTABLE::BGSModelNode[0];

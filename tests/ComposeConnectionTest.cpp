@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 using namespace OSF;
 
@@ -67,10 +68,19 @@ int main()
 	RE::Rig rig{ &local, &composed, nullptr };
 	RE::BGSModelNode model{ &rig, 1 };
 	for (bool shared : { false, true }) {
-		Owner owner{ {}, {}, shared };
+		static unsigned errors{};
+		errors = 0;
+		Owner owner{ Compose::Callbacks{ [](std::size_t index, const char* phase) noexcept {
+			CHECK(index == 0);
+			CHECK(std::string_view(phase) == (errors % 2 == 0 ? "pre" : "post"));
+			++errors;
+		} }, {}, shared };
 		CHECK(drive(&model, nullptr, &owner, world, &ComposeModel) == 17);
 		CHECK(owner.order == (shared ? "LSFINCT" : "LFINT"));
 
+		// A faulty subscriber must not skip a later callback, native compose or cleanup.
+		CHECK(owner.callbacks.Register([](const API::PreComposeV1*, void*) { throw 1; },
+			[](const API::PostComposeV1*, void*) { throw 2; }, nullptr));
 		CHECK(owner.callbacks.Register([](const API::PreComposeV1* view, void* ctx) {
 			static_cast<Owner*>(ctx)->order += 'P';
 			view->locals[12] += 1.0f;
@@ -83,6 +93,7 @@ int main()
 			locals[12] = 5;
 			CHECK(drive(&model, nullptr, &owner, world, &ComposeModel) == 17);
 			CHECK(owner.order == (shared ? "LSFPINACT" : "LFPINAT"));
+			CHECK(errors == 2u * (replay + 1));
 		}
 	}
 	return failures;
