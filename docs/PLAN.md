@@ -299,6 +299,15 @@ Starfield's character controller moves the player and resolves collisions. OSF c
 | [Footsteps](../src/Audio/FootstepAudioBridge.cpp) | Align native footstep sounds with foot contacts and suppress duplicate steps. |
 | [Other plugins](../src/State/InterOp.cpp) | Query Animation playback and register reset handlers. Compatible Animation versions own the shared model hook. Locomotion installs its own hook when running alone. |
 
+### Runtime bindings and hook order
+
+The 1.16.244.0 build uses CommonLibSF `afad436` and commonlib-shared `9fbb74d`. Recheck the following when either pin or the game changes.
+
+- The [startup handlers](../src/main.cpp) load the motion data before installing hooks. The pinned hook constructors capture their predecessor immediately. Function-local hooks delay that capture until layout checks and the choice of compose owner are complete. Input and compose stay in pass-through mode until the movement hooks succeed. A failed movement install disables the enabled sites in reverse order.
+- [EngineBindings.h](../src/State/EngineBindings.h) uses the loaded v5 address table for optional capabilities. The pinned required-ID lookup can terminate on a missing entry. A missing native sneak query falls back to graph flags. The equipped weapon getter also requires the verified Steam build and private wrapper address.
+- The two manual entry hooks observe graph notifications and screen-space movement. On a clean executable, verify whole, position-independent instructions covering the first five and six bytes respectively. Preserve earlier direct and indirect jump chains. Check each movement call site and vtable subobject against the clean executable before changing its binding.
+- The pin names the third-person fields at `+0x22C` and `+0x230` as tracking distances. [Movement](../src/Movement/DirectionalController.cpp) treats them as target and current yaw. Keep that discrepancy visible until a camera trace confirms the semantics across free rotation, aim and camera transitions.
+
 ## Before packaging
 
 1. Run the [offline tests](WORKBENCH.md#offline-tests). Use the [profiling guide](PROFILING.md) for timing changes. The player update target is under 0.30 ms per frame.
