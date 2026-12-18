@@ -1878,8 +1878,23 @@ namespace
 			replay(a_db, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
 				"F_Start_Stand_", "F_Land_Run_Heavy", "", "", fps);
 		}
+		const auto groundStart = a_rc4.clips.size() + 30;
 		for (std::size_t i = a_rc4.clips.size(); i < reached.size(); ++i) {
-			Check(reached[i], "Every extra directional clip is reachable through the airborne state machine");
+			const auto& clip = a_db.clips[i];
+			if (i < groundStart) {
+				Check(clip.isJump && reached[i], "Every extra directional clip is reachable through the airborne state machine");
+			} else {
+				Check(!clip.isJump && !reached[i] && clip.requiresGroundSelector, "Ground clips never own a jump");
+				QueryFeatures query{};
+				query.isMoving = true;
+				query.sprintHeld = clip.gait == ClipGait::kSprint;
+				query.walkMode = clip.gait == ClipGait::kWalk;
+				query.actualSpeedXY = query.smoothedSpeedXY = query.desiredSpeedXY =
+					query.sprintHeld ? 5.98f : (query.walkMode ? 1.69f : 3.83f);
+				Check(!MotionMatcher::IsClipAllowedForQuery(clip, query), "No unguarded ground entry");
+				query.strafeMode = true;
+				Check(!MotionMatcher::IsClipAllowedForStrafe(clip, query), "No unguarded strafe entry");
+			}
 		}
 
 		// A missing directional landing must not be filled by a different side, impact, or gait.
@@ -1925,10 +1940,11 @@ int main(int argc, char** argv)
 			std::fprintf(stderr, "FAIL: could not load private bank: %s\n", err.c_str());
 			return 1;
 		}
-		Check(privateDb.clips.size() == 228u, "Private bank includes 30 extra jump clips");
+		Check(privateDb.clips.size() == 228u || privateDb.clips.size() == 252u,
+			"Private bank includes 30 extra jump clips and optionally 24 ground clips");
 		TestDatabaseJumpClassificationAndGroundedExclusion(privateDb, true);
 		TestDirectionalJumps(privateDb, db);
-		if (!g_failures) std::printf("Private directional jump and landing replays PASSED (228 clips)\n");
+		if (!g_failures) std::printf("Private directional jump and landing replays PASSED (%zu clips)\n", privateDb.clips.size());
 	}
 
 	if (g_failures > 0) {

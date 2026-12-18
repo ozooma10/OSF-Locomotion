@@ -154,6 +154,17 @@ target("osf-locomotion-pack-test")
     set_rundir(os.projectdir())
 target_end()
 
+for _, name in ipairs({"FootChange", "SprintCurve"}) do
+    target("osf-locomotion-" .. name:lower() .. "-test")
+        set_kind("binary")
+        set_default(false)
+        add_tests("default")
+        add_files(name .. "Test.cpp")
+        add_includedirs("../src", "../include")
+        set_rundir(os.projectdir())
+    target_end()
+end
+
 if os.isfile(path.join(os.projectdir(), "build/wall/PrivateWallData.h")) then
     target("osf-wall-study-test")
         set_kind("binary")

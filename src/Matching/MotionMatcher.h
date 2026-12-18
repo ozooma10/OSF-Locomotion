@@ -576,7 +576,7 @@ namespace OSF::Locomotion::Matching
 			bool                    a_isCurrentClip = false,
 			std::uint32_t           a_curFrame = 0) noexcept
 		{
-			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump) {
+			if (a_clip.requiresGroundSelector || a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump) {
 				return false;
 			}
 			if (a_clip.isCrouch != a_q.isCrouching) {
@@ -1919,7 +1919,7 @@ namespace OSF::Locomotion::Matching
 			bool                     a_isCurrentClip = false,
 			std::uint32_t            a_curFrame = 0) noexcept
 		{
-			if (a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isArcLoop || a_clip.isTurn) {
+			if (a_clip.requiresGroundSelector || a_clip.isIdleBreak || a_clip.isStanceTransition || a_clip.isJump || a_clip.isArcLoop || a_clip.isTurn) {
 				return false;
 			}
 			if (a_clip.isCrouch != a_q.isCrouching) {
@@ -2533,7 +2533,7 @@ namespace OSF::Locomotion::Matching
 				for (std::size_t idx = 0; idx < iterCount; ++idx) {
 					const std::size_t c = clipBucket ? static_cast<std::size_t>((*clipBucket)[idx]) : idx;
 					const auto& clip = a_db.clips[c];
-					if (clip.isIdleBreak || clip.isStanceTransition || clip.isJump || clip.isArcLoop ||
+					if (clip.requiresGroundSelector || clip.isIdleBreak || clip.isStanceTransition || clip.isJump || clip.isArcLoop ||
 					    clip.isTurn || clip.isStop || clip.isMicroStep || clip.isStandTurn ||
 					    clip.gait == ClipGait::kIdle || clip.isCrouch != a_query.isCrouching) {
 						continue;

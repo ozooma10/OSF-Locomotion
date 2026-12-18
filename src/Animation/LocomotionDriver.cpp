@@ -26,10 +26,12 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "Audio/FootstepController.h"
 #include "Config/LocomotionConfig.h"
+#include "Matching/FootChange.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
+#include "Matching/SprintCurve.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalController.h"
@@ -192,6 +194,16 @@ namespace OSF::Locomotion::Animation
 			std::int32_t             standIdle = -1;
 			std::int32_t             crouchIdle = -1;
 			AirborneController       airborne;
+			Matching::FootChange     footChange;
+			Matching::SprintCurve    sprintCurve;
+			bool                     hasGroundSelectors = false;
+			void BindGroundSelectors() noexcept
+			{
+				const auto& db = Motion().Database();
+				hasGroundSelectors = std::ranges::any_of(db.clips, &Matching::ClipEntry::requiresGroundSelector);
+				footChange.Configure(db);
+				sprintCurve.Bind(db);
+			}
 			std::int32_t             standToCrouchClip = -1;
 			std::int32_t             crouchToStandClip = -1;
 			float                    standIdleHipsActorRef[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -1666,6 +1678,25 @@ namespace OSF::Locomotion::Animation
 			bool switchedClip = false;
 			bool forceImmediateSwitch = false;
 			bool releasePinsOnSwitch = false;
+			// Keep movement and cancellation in the native trajectory path. These
+			// clips only replace the pose while the measured direction still fits.
+			const bool grounded = bank.hasGroundSelectors && !entering && !a_airStep.ownsPose && !a_airStep.justFinishedLanding &&
+				!wall.Blocked() && !stanceChanged && !a_query.slopeState && !effectiveReversal &&
+				!curCommittedTurn180 && !curIsStanceTrans && !curIsStandTurn && hasMoveIntent;
+			float right = 0.0f, forward = 0.0f, moveX = 0.0f, moveY = 0.0f;
+			if (grounded) {
+				Math::WorldDeltaToActorLocal(trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
+					a_preVisualHeading, right, forward);
+				Math::WorldDeltaToActorLocal(a_ctx.input.moveX, a_ctx.input.moveY,
+					a_preVisualHeading - a_ctx.cameraYawRad, moveX, moveY);
+			}
+			const auto curve = bank.sprintCurve.Select(db, a_query, {
+				right, forward, a_ctx.input.moveX, a_ctx.input.moveY, a_query.headingYawRateCw,
+				a_dt, grounded && !a_combatMode }, currentClip, curLocalFrame);
+			const auto transfer = bank.footChange.Update(db, a_query, {
+				grounded && !trackedSprint, a_dt, right, forward, moveX, moveY, currentClip, localTimeSec });
+			const int preferred = transfer ? transfer->clipIndex : curve.clip;
+			const bool leavingDirected = curClipPtr && curClipPtr->requiresGroundSelector && preferred < 0;
 			if (a_airStep.ownsPose) {
 				if (a_airStep.switchedClip &&
 				    a_airStep.clipIndex >= 0 &&
@@ -1803,7 +1834,7 @@ namespace OSF::Locomotion::Animation
 					(!a_combatMode && wall.Planted() && wall.CanReach() && !hasMoveIntent &&
 					 curClipPtr && curClipPtr->isStart) ||
 #endif
-					entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
+					leavingDirected || entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
 					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
 					(!curCommittedStrafePivot && (strafeRevTriggered || strafeCut90Triggered)) ||
@@ -1823,13 +1854,14 @@ namespace OSF::Locomotion::Animation
 				// so transitions land on the exact best matching foot phase without 80 ms polling stairsteps.
 				const bool cooldownClear = (lastSwitchSec < 0.0) || ((a_ctx.nowSec - lastSwitchSec) >= (a_combatMode ? 0.08 : 0.10));
 				const bool holdSpecialClip = (curIsIdleBreak || curIsStanceTrans) && !forceImmediateSwitch && !inputMoveChanged && !cut90Triggered;
-				const bool searchDue = !switchedClip && !holdSpecialClip && (
+				const bool searchDue = !switchedClip && preferred < 0 && !holdSpecialClip && (
 					forceImmediateSwitch || inputMoveChanged || cut90Triggered ||
 					(!stopDebouncePending && cooldownClear &&
 					 (lastSearchSec < 0.0 || (a_ctx.nowSec - lastSearchSec) >= 0.035)));
 
-				if (searchDue) {
-					if (!futurePredicted) {
+				const bool directEntry = !switchedClip && preferred >= 0 && preferred != currentClip;
+				if (searchDue || directEntry) {
+					if (searchDue && !futurePredicted) {
 						OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryPredict);
 						if (a_combatMode) {
 							trajectory.PredictFutureStrafe(a_query);
@@ -1840,7 +1872,14 @@ namespace OSF::Locomotion::Animation
 					}
 					lastSearchSec = a_ctx.nowSec;
 					Matching::MatchResult match{};
-					{
+					if (directEntry) {
+						const auto& clip = db.clips[preferred];
+						match.clipIndex = static_cast<std::uint16_t>(preferred);
+						match.localFrame = static_cast<std::uint16_t>(
+							transfer ? std::lround(transfer->entrySec * clip.fps) : curve.frame);
+						match.globalFrame = clip.startFrameIndex + match.localFrame;
+						match.switched = true;
+					} else {
 						OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverMotionMatcherSearch);
 						match = a_combatMode
 							? Matching::MotionMatcher::SearchStrafe(
@@ -1906,6 +1945,11 @@ namespace OSF::Locomotion::Animation
 								: ((nextClip.isTurn && nextClip.isTurn180) ? 0.21f : 0.45f);
 							blendDur = std::clamp(blendDur * a_feelCfg.blendScale, 0.08f, maxBlend);
 						}
+						if (directEntry) {
+							blendDur = transfer ? 0.090f : (nextClip.isLoop ? 0.16f : 0.105f);
+						} else if (leavingDirected && nextClip.isLoop) {
+							blendDur = curClipPtr->isLoop ? 0.16f : 0.115f;
+						}
 						const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
 						float entryVelDot = 1.0f;
 						if (!a_combatMode && nextClip.isStart && hasMoveIntent) {
@@ -1932,7 +1976,7 @@ namespace OSF::Locomotion::Animation
 							(std::abs(entryRemTurnCw) > 0.30f || (match.localFrame < 14u && a_query.actualSpeedXY >= 0.08f));
 						const float standRate = a_combatMode ?
 							std::clamp(0.95f + std::max(0.0f, standTurnUrgency - 0.85f) * 0.45f, 0.95f, 1.85f) : 1.0f;
-						const float initRate = nextClip.isStandTurn
+						const float initRate = curve.clip >= 0 ? curve.rate : nextClip.isStandTurn
 							? standRate
 							: ((nextClip.isTurn && nextClip.isTurn180)
 								? a_feelCfg.turn180SpeedScale
@@ -1953,7 +1997,8 @@ namespace OSF::Locomotion::Animation
 							: OrientationWarper::ComputeTargetWarpCw(
 								trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
 								a_preVisualHeading,
-								entryMf.trajPosXY[1][0], entryMf.trajPosXY[1][1],
+								curve.clip >= 0 ? 0.0f : entryMf.trajPosXY[1][0],
+								curve.clip >= 0 ? 1.0f : entryMf.trajPosXY[1][1],
 								initOrientWeight, initOrientCfg);
 						playRate = initRate;
 						const bool responsivePlant =
@@ -2192,7 +2237,10 @@ namespace OSF::Locomotion::Animation
 				const bool useTurnRate = slots[slotIdx].isPrimary && phaseMatchActive;
 				float slotTargetRate = 1.0f;
 				float slotSmoothHalfLife = 0.080f;
-				if (sc.isJump) {
+				if (!isFadingOut && curve.clip >= 0 && slots[slotIdx].clipIndex == curve.clip) {
+					slotTargetRate = curve.rate;
+					slotSmoothHalfLife = 0.025f;
+				} else if (sc.isJump) {
 					if (a_airStep.isLandingPose && sc.jumpTargetGait >= 1u && slotFeat[slotIdx].rootSpeed > 0.5f) {
 						// Match UE 5.8 GASP Get_DynamicPlayRate on moving Land_* clips so running/sprinting
 						// recovery strides track actual capsule speed cleanly instead of ice-skating at 0.99x.
@@ -2410,6 +2458,7 @@ namespace OSF::Locomotion::Animation
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 					if (!slotFeat[slotIdx].sampled) continue;
 					const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
+					const bool sprintSlot = sc.requiresGroundSelector && bank.sprintCurve.Owns(slots[slotIdx].clipIndex);
 					const float slotOrientWeight = (sc.RefacingStop() || (sc.isTurn && sc.isTurn180) || sc.isPivot || sc.isBoxCut || sc.isStandTurn ||
 					                                (sc.isJump && a_airStep.isAirbornePose))
 						? 0.0f
@@ -2418,11 +2467,15 @@ namespace OSF::Locomotion::Animation
 						slots[slotIdx].orientWarpCw,
 						trajVx, trajVy,
 						a_out.postVisualHeading,
-						slotFeat[slotIdx].dispX, slotFeat[slotIdx].dispY,
+						sprintSlot ? 0.0f : slotFeat[slotIdx].dispX, sprintSlot ? 1.0f : slotFeat[slotIdx].dispY,
 						slotOrientWeight, a_dt, slotOrientCfg, &slots[slotIdx].hipWarpCw,
 						!a_combatMode && !a_lowerBodyOnly && !a_airStep.ownsPose &&
 							slots[slotIdx].UseHipWarp(a_query.cameraSteering, a_query.steerSprint && sc.isTurn));
-					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw,
+					// Remove authored travel once, including while the old clip fades.
+					// Filtering the Diamond's fast tangent would leave the feet moving sideways.
+					const float tangent = sprintSlot ? bank.sprintCurve.HeadingCw(slots[slotIdx].clipIndex,
+						slots[slotIdx].localTimeSec * sc.fps) : 0.0f;
+					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw - tangent,
 						*slots[slotIdx].hipWarpCw);
 					a_out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
 				}
@@ -3747,6 +3800,7 @@ namespace OSF::Locomotion::Animation
 		_impl->combatCrouchLiftAlpha = 0.0f;
 		_impl->footstepCtrl.Reset();
 		_impl->holsteredBank.airborne.Configure(hDb);
+		_impl->holsteredBank.BindGroundSelectors();
 		_impl->turnPhase.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::error_code noBreakEc;
@@ -3810,6 +3864,7 @@ namespace OSF::Locomotion::Animation
 		_impl->combatBank.base.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
 		const auto& cDb = _impl->combatBank.Motion().Database();
 		_impl->combatBank.airborne.Configure(cDb);
+		_impl->combatBank.BindGroundSelectors();
 		_impl->combatBank.standToCrouchClip = -1;
 		_impl->combatBank.crouchToStandClip = -1;
 		auto& standIdleClip = _impl->combatBank.standIdle;
@@ -3902,6 +3957,7 @@ namespace OSF::Locomotion::Animation
 		if (bank.variant == next) return false;
 		for (auto& cursor : _impl->samplingCtxs) cursor.Invalidate();
 		bank.variant = next;
+		bank.BindGroundSelectors();
 		if (combat) RefreshCombatIdle();
 		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, surface={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,

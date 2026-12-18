@@ -318,6 +318,8 @@ namespace OSF::Locomotion::Matching
 	struct ClipEntry : ClipRole
 	{
 		std::string   name;
+		// Steering and stance transfers require live history and explicit entry frames.
+		bool          requiresGroundSelector = false;
 		std::string   glbRelPath;
 		float         fps = 30.0f;
 		std::uint32_t frameCount = 0;
@@ -753,6 +755,10 @@ namespace OSF::Locomotion::Matching
 				e.frameCount = dc.frameCount;
 				e.startFrameIndex = dc.startFrameIndex;
 				static_cast<ClipRole&>(e) = ClipRole::FromLegacyName(e.name, (dc.flags & 1u) != 0u);
+				e.requiresGroundSelector = e.name.starts_with("M_Neutral_Sprint_Diamond_") ||
+					e.name == "M_Neutral_Sprint_Loop_F_L_20" || e.name == "M_Neutral_Sprint_Loop_F_R_20" ||
+					e.name.starts_with("M_Neutral_Run_Shuffle_") || e.name.starts_with("M_Neutral_Walk_Shuffle_") ||
+					e.name.starts_with("M_Relaxed_Run_Switch_") || e.name.starts_with("M_Relaxed_Walk_Switch_");
 				e.hasBakedEntryWindow = (dc.flags & 0x02u) != 0u;
 				if (e.hasBakedEntryWindow) {
 					e.entryStartFrame = std::min<std::uint32_t>((dc.flags >> 8) & 0xFFFu, e.frameCount - 1u);
