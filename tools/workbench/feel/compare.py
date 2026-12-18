@@ -31,6 +31,22 @@ def hash_file(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def driver_hash(folder, run_id):
+    driver = folder / "scenario-source/MovementInput.cs"
+    if driver.is_file():
+        return hash_file(driver)
+
+    # The cloud evidence allowlist omits C# files. Require the exact submitted
+    # bytes in this checkout and bind the relay manifest to the captured run.
+    job = read_json(folder / "job.json")
+    require(job["id"] == folder.name and job["resultSummary"]["id"] == run_id, "wrong cloud run")
+    hashes = [entry["rawSha256"].lower() for entry in job["files"]
+              if entry["path"] == "tools/workbench/MovementInput.cs"]
+    local = hash_file(Path(__file__).resolve().parents[1] / "MovementInput.cs")
+    require(hashes == [local], "missing or mismatched cloud input driver")
+    return local
+
+
 def read_trace(path, cell):
     raw = path.read_bytes()
     active, count, hz = struct.unpack_from("<iiq", raw)
@@ -211,7 +227,7 @@ def score(folder, first=5):
                 completed_repetitions=(len(legs) - 1) // len(ACTIONS),
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"],
                 harness=run["feel"]["modules"]["OSFTestHarness.dll"],
-                driver=hash_file(folder / "scenario-source/MovementInput.cs"),
+                driver=driver_hash(folder, run["id"]),
                 release=run.get("releaseSha256"), pack=run.get("packSha256"),
                 archive=run.get("archiveSha256"), trace=hash_file(folder / "actor.bin"),
                 samples=len(rows), sample_rate=(len(rows)-1)*hz/float(rows["tick"][-1]-rows["tick"][0]),

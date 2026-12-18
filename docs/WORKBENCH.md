@@ -250,6 +250,8 @@ Each capture uses a common clock for the injected key events in `inputs.csv` and
 
 Pass the four completed run directories to [compare.py](../tools/workbench/feel/compare.py). Keep interrupted runs separate. Use a new output directory for each rescore.
 
+Keep fetched runs in their relay job directories with `job.json`. The relay excludes C# source from evidence archives. For both comparison tools, the local [input driver](../tools/workbench/MovementInput.cs) must match the submitted SHA-256 and the manifest must identify the recorded run. Pin the same worker for each matched set. A different save or harness build blocks a comparison.
+
 ```powershell
 python tools/workbench/feel/compare.py $vanilla $responsive $snappy $weighted --out build/feel-review
 ```

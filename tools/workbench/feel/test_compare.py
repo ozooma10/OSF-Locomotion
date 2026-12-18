@@ -1,3 +1,4 @@
+import json
 import math
 from pathlib import Path
 import tempfile
@@ -5,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from compare import ACTIONS, ROW, measure, read_inputs, sustained
+from compare import ACTIONS, ROW, driver_hash, hash_file, measure, read_inputs, sustained
 
 
 def fixture(action):
@@ -28,6 +29,22 @@ def fixture(action):
 
 
 class CourseTest(unittest.TestCase):
+    def test_relay_requires_matching_run_and_driver(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            sha = hash_file(Path(__file__).resolve().parents[1] / "MovementInput.cs")
+            source = dict(path="tools/workbench/MovementInput.cs", rawSha256=sha)
+            job = dict(id=folder.name, resultSummary=dict(id="run"), files=[source])
+            manifest = folder / "job.json"
+            manifest.write_text(json.dumps(job))
+            self.assertEqual(driver_hash(folder, "run"), sha)
+            with self.assertRaisesRegex(ValueError, "wrong cloud run"):
+                driver_hash(folder, "other")
+            for files in ([], [source, source], [dict(source, rawSha256="0" * 64)]):
+                manifest.write_text(json.dumps(dict(job, files=files)))
+                with self.assertRaisesRegex(ValueError, "input driver"):
+                    driver_hash(folder, "run")
+
     def test_known_brake(self):
         result = measure(*fixture("jog"))
         self.assertAlmostEqual(result["stop_cm"], 60, delta=.1)

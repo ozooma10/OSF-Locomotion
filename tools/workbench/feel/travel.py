@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from compare import MODES, hash_file, measure, read_capture, require
+from compare import MODES, driver_hash, hash_file, measure, read_capture, require
 from speed_profile import PROFILES
 
 GAITS = ("walk", "jog", "sprint")
@@ -145,7 +145,7 @@ def score(folder):
     return dict(mode=mode, id=run["id"], game=session["gameVersion"], fixture=fixture["files"],
                 companion_pause_requested=run["feel"].get("companionPauseRequested"),
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"], harness=run["feel"]["modules"]["OSFTestHarness.dll"],
-                driver=hash_file(folder / "scenario-source/MovementInput.cs"), release=run.get("releaseSha256"),
+                driver=driver_hash(folder, run["id"]), release=run.get("releaseSha256"),
                 pack=run.get("packSha256"), speed=run["feel"].get("speed"), stats=stats, momentum=momentum, turns=turns, trials=trials,
                 evidence={name: hash_file(folder / name) for name in ("actor.bin", "feet.bin", "inputs.csv")})
 
