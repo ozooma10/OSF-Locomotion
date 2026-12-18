@@ -1,6 +1,6 @@
 # Settings baseline
 
-Phase 1 of the [settings plan](SETTINGS_PLAN.md) starts from `1d4b4a1b77c817c4ce7397309570ed4f1f1b8f15`. The [live baseline](#live-baseline-before-the-resolver) passed steady travel. The [resolver comparison](#resolver-comparison) reproduced the original traces exactly. **Walk stops still need work before wider movement ranges.** The expanded replay failed 23 cases and the game showed backward toe movement in Snappy and Weighted.
+Phase 1 of the [settings plan](SETTINGS_PLAN.md) starts from `1d4b4a1b77c817c4ce7397309570ed4f1f1b8f15`. The [live baseline](#live-baseline-before-the-resolver) passed steady travel. The [resolver comparison](#resolver-comparison) reproduced the original traces exactly. The [walk-stop correction](#walk-stop-correction) fixed all 20 failing walks and preserved every Responsive trace. The three existing 30 Hz Snappy jog failures remain open.
 
 ## Frozen inputs
 
@@ -139,3 +139,71 @@ The [settings tests](../tests/SettingsTest.cpp) exercise real schema defaults an
 - Run `build/windows/x64/releasedbg/osf-locomotion-settings-test.exe --profiles` after `xmake test` to print the effective field projections. The 18 stock and tuned projections matched the pre-change export exactly, SHA-256 `6CED09C077876C952E4B3974CE4FA02C89898BD887E03D48A6E4574E2A5BF5C8`. Local copies are `build/p1/profiles-before.jsonl` and `build/p1/worktree-after-profiles.jsonl`.
 - All 19 standard targets with the new settings test passed in the isolated tree. The working tree also passed the private wall test for 20 total. All 25 Python tests under `tools/workbench/feel` passed.
 - `xmake release --no-zip` staged the working tree at `dc01c00`. Release DLL SHA-256 `D30BBDD73481318B50DBFA0C8C19E6D0E38D3A6172320B8D2CB7A9F08D4E9F03`. Pack, schema and release INI matched the frozen hashes. The public headers were unchanged. There was no deployment or live test of this candidate. Live OSF Settings integration and edit timing during movement remain for phase 2.
+
+## Walk-stop correction
+
+The [matcher](../src/Matching/MotionMatcher.h) and [foot locks](../src/Animation/StopFootLock.h) in `6ff5bd1` and `49c9993` keep a straight walking stride eligible for a stop even if braking finishes during the input debounce. The matcher requires both walk-stop clips before it excludes idle. Snappy and Weighted now acquire a late heel strike, limit backward motion of the trailing foot and shift the hips earlier to keep the braking foot within reach. During a potential restart, the returning foot waits for the tap filter. A rejected tap lets it finish at a bounded speed. Responsive keeps its existing spring timing. Movement parameters, menu and published data formats are unchanged.
+
+The first candidate passed the one-second walking replay. In game, Snappy at Vanilla speed still showed 16.51–17.96 cm of low toe retreat (job `946282a9afaf41d38b66b91a8fea0cc4`). A separate diagnostic build (`4d39efbacda5471eb7b40d2d8c7dfa1f`) showed the left foot planted at release. The 3.4 s approach from rest was still in Walk_Start. At zero speed the matcher went from frame 78 directly to idle. The follow-up includes established forward starts, tracks heel contact during the debounce and retains idle for brief taps. Diagnostic builds are excluded from the release comparison.
+
+### Offline comparison
+
+The [full-body replay](../tests/MatchingTest.cpp) now uses the incoming frame for settle measurements on clip switches. The previous check could compare the outgoing walk frame with the new stop's settle window. All limits are unchanged. Rebuilding the prior implementation with the same test source reproduced the frozen CSV hash and all 23 original case failures.
+
+| One-second approach | Cases passing before → after | Worst low braking heel retreat before → after |
+| --- | ---: | ---: |
+| Snappy walk | 0/12 → 12/12 | 19.99 → 0.10 cm |
+| Weighted walk | 4/12 → 12/12 | 14.49 → 0.01 cm |
+| Responsive walk, including tuned | 16/16 → 16/16 | 0.38 → 0.38 cm |
+
+All six previously missing Snappy stops entered the walk-stop clip. Grouping CSV rows by fixture, speed, style, gait and rate gave **byte-identical results for all 32 Responsive cases** (11,593 ticks) and all 40 jog cases (11,280 ticks). The groups overlap. Only the 24 Snappy and Weighted walks changed. Their approach rows and the capsule position, speed and predicted stop distance during common release ticks matched. Some corrected stops now include a restart after gathering the feet.
+
+The extended trace still exits 1 with **77/80 passing**. Three Snappy jog stops at 30 Hz fail the existing contact check, and two also exceed the short recovery limit. Qualify those separately before extending jog braking. Both corrected traces have 26,533 rows and SHA-256 `A6E1D185C913BE512F1F5169737ADB1A690564C96127009797139ED0116A44F9`.
+
+The standard suite now includes 1,448 extra walk cases across the two distinct walk speeds and four update rates. These cover 80 starts from rest with 0.7–3.4 s of input, 448 releases across the stride, 896 restarts at frames 57, 59, 69 and 78, and 24 single-tick Weighted taps during recovery. Both feet must appear in late landings, holds and interruptions. The same tests on the previous implementation recorded 1,293 failed assertions including dependent checks. All passed on the correction.
+
+| Approach | Maximum low heel retreat | Peak settle speed | Worst interrupted retreat | Stance drift |
+| --- | ---: | ---: | ---: | ---: |
+| Snappy, Matched | 4.71 cm | 0.950 m/s | 0.08 cm | 0.14 cm |
+| Snappy, Vanilla | 3.67 cm | 0.950 m/s | 0.07 cm | 0.14 cm |
+| Weighted, Matched | 4.73 cm | 0.950 m/s | 0.05 cm | 0.29 cm |
+| Weighted, Vanilla | 1.97 cm | 0.950 m/s | 0.08 cm | 0.32 cm |
+
+The separate Responsive stride sweep retained its 3.01 cm worst low heel retreat. The 224 interrupted Responsive walks retained their 0.66 cm worst retreat and 0.47 cm stance drift. All 20 standard C++ targets and 25 feel scorer tests passed. The 18 effective settings projections retained their original hash. Local evidence under `build/stop/` includes `final/original.csv`, `start80.csv`, `final/repeat.csv`, `final/original.out`, `start5.out`, `final/full.log` and `profiles.jsonl`.
+
+### Live comparison after the correction
+
+The private release of `49c9993` used DLL SHA-256 `18E05E8F31B4315DC0DB0F95DD9BE0FA9A8F17D6EC280CA8EE275280128AA035`. Pack, default INI, schema and probe matched the [frozen inputs](#frozen-inputs). Each course retained its worker, save, input driver and harness build. All 20 selected sessions completed, with 249,631 actor samples, 90 travel legs, 150 feel trials, no exclusions and all temporary fixtures removed. OSF Settings was absent. The comparison uses recorded motion on flat ground. It does not cover slopes, physical controller input or a new visual review.
+
+**Worst low toe retreat across nine walks per style** fell from 19.03 to 0.40 cm for Snappy and 12.93 to 0.27 cm for Weighted. Responsive peaked at 0.24 cm against 0.28 cm before. The [low toe measure](#checking-the-walk-release-in-game) uses the 12.5 cm ankle cutoff. The last two columns show the largest low ankle retreat and the largest toe retreat allowing heel rise on the corrected build. All distances are in centimetres.
+
+| Speed | Style | Low toe before | Low toe after | Low ankle | Toe with heel rise |
+| --- | --- | --- | --- | ---: | ---: |
+| Matched | Responsive | 0.27 / 0.28 / 0.20 | 0.16 / 0.17 / 0.24 | 0.09 | 3.47 |
+| Matched | Snappy | 7.07 / 7.58 / 7.35 | 0.20 / 0.24 / 0.23 | 0.11 | 1.45 |
+| Matched | Weighted | 9.19 / 7.12 / 5.83 | 0.26 / 0.18 / 0.23 | 1.87 | 7.30 |
+| Fast Sprint | Responsive | 0.26 / 0.24 / 0.17 | 0.22 / 0.16 / 0.21 | 0.00 | 2.52 |
+| Fast Sprint | Snappy | 6.68 / 7.98 / 6.67 | 0.40 / 0.16 / 0.30 | 0.15 | 1.82 |
+| Fast Sprint | Weighted | 9.07 / 4.92 / 5.33 | 0.26 / 0.26 / 0.25 | 1.86 | 7.32 |
+| Vanilla | Responsive | 0.24 / 0.28 / 0.23 | 0.23 / 0.20 / 0.15 | 0.34 | 0.23 |
+| Vanilla | Snappy | 18.53 / 17.97 / 19.03 | 0.08 / 0.04 / 0.11 | 0.14 | 0.11 |
+| Vanilla | Weighted | 12.93 / 0.28 / 12.78 | 0.22 / 0.26 / 0.27 | 0.00 | 0.27 |
+
+In the first Weighted walk at each faster walking speed, the larger toe movement came from the trailing left boot as its heel rose. In Fast Sprint the left ankle rose from about 14 to 17 cm while the right ankle advanced and settled. These samples cannot establish load on the toe. Keep heel rise separate from the low-ankle result when reviewing future changes.
+
+All three feel comparisons retained the preset ordering. Responsive's median time to 90% jog speed changed by at most 10 ms, stop time by at most 5 ms and stop distance by at most 2.3 cm. All 27 steady speed checks passed with a maximum deviation of 0.291%. **26 of 27 cadence checks passed against the fresh control.** The Vanilla speed report exits 1 because Weighted jog cadence was 2.229% above the control, outside the 2% limit. Weighted measured 191.08 steps/min in both builds. The no-mod control moved from 187.50 to 186.92. Rescoring the two builds against each control separately gives the same outcome for both builds, passing against the original reference and failing against the fresh one. Retain that sensitivity when evaluating jog changes.
+
+Use the [rescoring instructions](#evidence-and-rescoring) with the job list and output directories under `build/stop/final/`. Keep the original scorers under `build/p1/`. The `frozen-swap-<profile>` reports pair the original release with the fresh control. The `updated-swap-<profile>` reports pair the corrected release with the original control.
+
+| Setup | Travel job | Feel job |
+| --- | --- | --- |
+| No Locomotion | `243af9cceca9422f839a4ce75156996f` | `7a5a5ced93944da8b0660f4d94866a81` |
+| Matched, Responsive | `e05ef1e8310549cd8da63aa9a20b012c` | `9734c4cf3086482099332368f665da89` |
+| Matched, Snappy | `8c2296e5518e4b58b7049c30634e4220` | `616da7005db54d318c2e8db9b2596d90` |
+| Matched, Weighted | `14d9a4f646244874975539d0af2939f3` | `22ad299235ff4eecb88f2bc757473fda` |
+| Fast Sprint, Responsive | `8bb96d16f8dc4efe965fe7f2c256e208` | `345bb385b04442aab903e0a8c91a2efe` |
+| Fast Sprint, Snappy | `d0e529d9306843ca94ee7cc31f9c4e30` | `4efd71d887f948788a1747a6d8831641` |
+| Fast Sprint, Weighted | `88b5edffea1c49aea2b81f857d102c0f` | `4972146838f14e64add75c6950227cf5` |
+| Vanilla, Responsive | `09c93995f2bf44e3886c69af9abb4bf3` | `023878bd8760423098d7f4c2076ccafb` |
+| Vanilla, Snappy | `33bb7e409ab24ad4aaef71915d487a1d` | `1dbfc2158d6842b7854577707828cb1a` |
+| Vanilla, Weighted | `aa3009b2759540ea92cc9318d371f13e` | `0ed2289f3e0a4c8f9561d9f9eb398377` |
