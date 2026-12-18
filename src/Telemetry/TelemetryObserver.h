@@ -4,7 +4,6 @@ namespace OSF::Locomotion::Telemetry::Observer
 {
 	void SetRawLayoutSupport(bool supported) noexcept;
 	[[nodiscard]] bool InstallHook();
-	bool HookInstalled() noexcept;
 
 	void ToggleRecording();
 	void StopAndFlush(const char* reason);

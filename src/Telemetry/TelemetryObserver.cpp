@@ -1,4 +1,5 @@
 #include "Telemetry/TelemetryObserver.h"
+#include "State/EngineBindings.h"
 
 #include "API/CharacterBus.h"
 #include "API/ComposeCallbacks.h"
@@ -49,20 +50,9 @@ namespace OSF::Locomotion::Telemetry
 	namespace
 	{
 		Compose::Callbacks g_compose;
-		bool g_sharedHook = false;
+		bool g_hookInstalled = false;
 
-		using ModelNodeUpdate_t = std::uint64_t(RE::BGSModelNode*, void*, void*, void*);
-		using ModelNodeHook = REL::THookVFT<ModelNodeUpdate_t>;
-		std::optional<ModelNodeHook>& ModelNodeHookSlot()
-		{
-			(void)REL::FHookStore::GetSingleton();
-			static std::optional<ModelNodeHook> hook;
-			return hook;
-		}
-
-		// Verified 1.16.244 BGSModelNode primary vtable & Update slot (same as OSF Animation GraphManager).
 		constexpr auto kBGSModelNodeVtbl = RE::VTABLE::BGSModelNode[0];
-		constexpr std::size_t    kModelNodeUpdateSlot = 2;
 		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
 		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
 		constexpr std::ptrdiff_t kModelNodeOwnerHandleOffset = 0x88;  // verified 1.16.244.0 @ 0x14064e7c7
@@ -484,18 +474,6 @@ namespace OSF::Locomotion::Telemetry
 			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
 			static const auto* const instance = new GraphVarNames();
 			return *instance;
-		}
-
-		ActorIsSneaking_t ResolveNativeSneakWorker() noexcept
-		{
-			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				return nullptr;
-			}
-			const auto addr = REL::Relocation<std::uintptr_t>{ kActorIsSneakingId }.address();
-			if (addr == 0) {
-				return nullptr;
-			}
-			return reinterpret_cast<ActorIsSneaking_t>(addr);
 		}
 
 		bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* holder) noexcept
@@ -1399,19 +1377,27 @@ namespace OSF::Locomotion::Telemetry
 #endif
 		}
 
-		std::uint64_t ComposeStandalone(RE::BGSModelNode* model, void* parent, void* data, void* output,
-			const Compose::FinalLayer* layer)
+		struct ModelNodeUpdate
 		{
-			return g_compose.Compose(model, nullptr, parent, layer, [&] {
-				return (*ModelNodeHookSlot())(model, parent, data, output);
-			});
-		}
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Compose] BGSModelNode::Update", kBGSModelNodeVtbl, 2, Modified };
+				return hook;
+			}
 
-		std::uint64_t Hook_ModelNodeUpdate(
-			RE::BGSModelNode* model, void* parent, void* data, void* output)
-		{
-			return DriveModel(model, parent, data, output, &ComposeStandalone);
-		}
+			static std::uint64_t Standalone(RE::BGSModelNode* model, void* parent, void* data, void* output,
+				const Compose::FinalLayer* layer)
+			{
+				return g_compose.Compose(model, nullptr, parent, layer, [&] {
+					return Original()(model, parent, data, output);
+				});
+			}
+
+			static std::uint64_t Modified(RE::BGSModelNode* model, void* parent, void* data, void* output)
+			{
+				return DriveModel(model, parent, data, output, &Standalone);
+			}
+		};
 	}
 
 	void Observer::SetRawLayoutSupport(bool supported) noexcept
@@ -1421,7 +1407,7 @@ namespace OSF::Locomotion::Telemetry
 
 	bool Observer::InstallHook()
 	{
-		if (HookInstalled()) {
+		if (g_hookInstalled) {
 			return true;
 		}
 		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
@@ -1441,13 +1427,11 @@ namespace OSF::Locomotion::Telemetry
 				REX::ERROR("[Compose] Animation refused shared hook registration");
 				return false;
 			}
-			g_sharedHook = true;
 			REX::INFO("[Compose] BGSModelNode::Update owner: Animation (shared)");
 		} else {
-			auto& hook = ModelNodeHookSlot();
-			hook.emplace("[Telemetry] BGSModelNode::Update", kBGSModelNodeVtbl, kModelNodeUpdateSlot, &Hook_ModelNodeUpdate);
-			if (!hook->Enable()) {
-				hook.reset();
+			// Resolve the standalone predecessor only after ruling out Animation ownership.
+			auto& hook = ModelNodeUpdate::Original();
+			if (!hook.Init() || !hook.Enable()) {
 				REX::ERROR("[Compose] Failed to install BGSModelNode::Update hook");
 				return false;
 			}
@@ -1457,22 +1441,14 @@ namespace OSF::Locomotion::Telemetry
 				REX::INFO("[Compose] BGSModelNode::Update owner: Locomotion (standalone)");
 			}
 		}
-		if (auto* sneakFn = ResolveNativeSneakWorker()) {
-			g_nativeIsSneakingFn.store(sneakFn, std::memory_order_release);
-			REX::INFO("[Telemetry] verified native Actor::IsSneaking worker (ID {})", kActorIsSneakingId.id());
-		} else {
-			g_nativeIsSneakingFn.store(nullptr, std::memory_order_release);
-			REX::WARN("[Telemetry] native Actor::IsSneaking worker (ID {}) unavailable — falling back to iSyncRelaxReadySneak/iSyncActorStance",
-				kActorIsSneakingId.id());
+		// Actor::IsSneaking is ID zero on this pin. The verified worker is optional.
+		const auto sneak = reinterpret_cast<ActorIsSneaking_t>(State::OptionalBinding::Code(kActorIsSneakingId));
+		g_nativeIsSneakingFn.store(sneak, std::memory_order_release);
+		if (!sneak) {
+			REX::WARN("[Telemetry] Native sneak query unavailable, using animation graph flags");
 		}
+		g_hookInstalled = true;
 		return true;
-	}
-
-	bool Observer::HookInstalled() noexcept
-	{
-		if (g_sharedHook) return true;
-		const auto& modelNodeHook = ModelNodeHookSlot();
-		return modelNodeHook && modelNodeHook->GetEnabled();
 	}
 
 	bool Observer::IsRecording() noexcept

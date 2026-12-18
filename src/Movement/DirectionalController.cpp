@@ -1,4 +1,5 @@
 #include "Movement/DirectionalController.h"
+#include "State/EngineBindings.h"
 
 #include "API/CharacterBus.h"
 #include "Animation/PoseWarping.h"
@@ -117,16 +118,6 @@ namespace OSF::Locomotion::Movement
 
 		constexpr std::ptrdiff_t kMiddleHighIronSightsOffset = 0x518;   // verified 1.16.244.0 @ 0x141a33937 / 0x141e95db6
 
-		// Verified 1.16.244.0 Actor::IsUsingScreenSpaceMovement (AddressLib ID 100943, RVA 0x1926970):
-		// Vanilla rejects weaponState in {2..5}. Returning true ONLY for the player while Lowered-Weapon
-		// Free-360° is active in kThirdPerson lets all 15 engine screen-space paths (ThirdPersonState
-		// free-orbit, FilterMovementData, SmoothScreenSpaceTurn) work with a lowered weapon.
-		// First 6 bytes are non-RIP-relative (`push rbx; sub rsp, 0x20`); if another plugin already
-		// installed a JMP5/JMP6/JMP14 detour at entry, we chain directly onto its target.
-		constexpr REL::ID     kIsUsingScreenSpaceMovementId{ 100943 };
-		constexpr std::size_t kIsUsingScreenSpaceStealLen = 6;
-		using IsUsingScreenSpace_t = bool (*)(void*);
-
 		// bhkCharProxyController+0x20, 1.16.244.0. The post-step call at
 		// 0x1423BE899 supplies the position dispatched at 0x1423BEAFA.
 		// Leave the separate query at 0x141B02D85 and all other callers alone.
@@ -135,8 +126,6 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
 		using ControllerPosition = void(void*, float*, bool);
 
-		std::atomic<std::uintptr_t>                          g_isUsingScreenSpaceGateway{ 0 };
-		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
 		std::atomic_bool                                     g_extDrive3DActive{ false };
 		std::atomic_bool                                     g_extDriveLeftGround{ false };
@@ -358,74 +347,33 @@ namespace OSF::Locomotion::Movement
 			return cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
 		}
 
-		bool Hook_IsUsingScreenSpaceMovement(void* actor)
+		struct ScreenSpaceMovement
 		{
-			if (actor &&
-			    g_loweredWeapon360Active.load(std::memory_order_relaxed) &&
-			    g_active.load(std::memory_order_relaxed) &&
-			    IsInThirdPersonCameraNow()) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && actor == static_cast<const void*>(player)) {
+			static bool Modified(void* actor)
+			{
+				if (actor && g_loweredWeapon360Active.load(std::memory_order_relaxed) &&
+					g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
+					actor == RE::PlayerCharacter::GetSingleton()) {
 					return true;
 				}
+				return Original.load(std::memory_order_acquire)(actor);
 			}
-			const auto fn = reinterpret_cast<IsUsingScreenSpace_t>(
-				g_isUsingScreenSpaceGateway.load(std::memory_order_acquire));
-			return fn ? fn(actor) : false;
-		}
 
-		bool InstallIsUsingScreenSpaceHook()
-		{
-			if (g_isUsingScreenSpaceHooked.load(std::memory_order_acquire)) {
-				return true;
-			}
-			REL::Relocation<std::uintptr_t> entryReloc{ kIsUsingScreenSpaceMovementId };
-			const auto entryAddr = entryReloc.address();
-			if (!entryAddr) {
-				REX::WARN("[Directional] Failed to resolve Actor::IsUsingScreenSpaceMovement (ID 100943); Weapon-Lowered Free-360 disabled");
-				return false;
-			}
-			const auto* entryBytes = reinterpret_cast<const std::uint8_t*>(entryAddr);
-			bool chainedExisting = false;
-			std::uintptr_t nextTarget = 0;
-			if (entryBytes[0] == 0xE9) {
-				chainedExisting = true;
-				nextTarget = REL::ASM::JMP5::TARGET(entryAddr);
-			} else if (entryBytes[0] == 0xFF && entryBytes[1] == 0x25) {
-				chainedExisting = true;
-				std::int32_t disp = 0;
-				std::memcpy(&disp, entryBytes + 2, sizeof(disp));
-				const auto ptrAddr = static_cast<std::uintptr_t>(
-					static_cast<std::intptr_t>(entryAddr + 6) + static_cast<std::intptr_t>(disp));
-				nextTarget = *reinterpret_cast<const std::uintptr_t*>(ptrAddr);
-			} else {
-				auto& trampoline = REL::GetTrampoline();
-				auto* gateway = static_cast<std::byte*>(
-					trampoline.allocate(kIsUsingScreenSpaceStealLen + sizeof(REL::ASM::JMP14)));
-				if (!gateway) {
-					REX::WARN("[Directional] Trampoline allocation failed for Actor::IsUsingScreenSpaceMovement; Weapon-Lowered Free-360 disabled");
-					return false;
+			static void Install()
+			{
+				if (installed.load()) return;
+				// Steam .244 entry has six bytes of whole non-relative instructions.
+				constexpr REL::ID kIsUsingScreenSpaceMovement{ 100943 };
+				if (!State::InstallEntryHook<6>(kIsUsingScreenSpaceMovement, Modified, Original)) {
+					REX::WARN("[Directional] Lowered-weapon free rotation unavailable");
+					return;
 				}
-				std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kIsUsingScreenSpaceStealLen);
-				const REL::ASM::JMP14 jumpBack{ entryAddr + kIsUsingScreenSpaceStealLen };
-				std::memcpy(gateway + kIsUsingScreenSpaceStealLen, &jumpBack, sizeof(jumpBack));
-				nextTarget = reinterpret_cast<std::uintptr_t>(gateway);
+				installed.store(true);
 			}
-			if (!nextTarget) {
-				REX::WARN("[Directional] Invalid chain target for Actor::IsUsingScreenSpaceMovement (ID 100943); Weapon-Lowered Free-360 disabled");
-				return false;
-			}
-			g_isUsingScreenSpaceGateway.store(nextTarget, std::memory_order_release);
 
-			entryReloc.write_jmp<5>(&Hook_IsUsingScreenSpaceMovement);
-			if (!chainedExisting) {
-				entryReloc.write_fill<5>(0x90, 1);
-			}
-			g_isUsingScreenSpaceHooked.store(true, std::memory_order_release);
-			REX::INFO("[Directional] Actor::IsUsingScreenSpaceMovement hook INSTALLED (ID 100943{}; Weapon-Lowered Free-360 ready)",
-				chainedExisting ? "; chained onto existing detour" : "");
-			return true;
-		}
+			inline static std::atomic<decltype(&Modified)> Original{};
+			inline static std::atomic_bool installed{};
+		};
 
 		bool ShouldSuppressPlayerTurnWithCamera(const void* actor) noexcept
 		{
@@ -852,7 +800,7 @@ namespace OSF::Locomotion::Movement
 				const bool loweredFeatureEnabled =
 					enabledNow &&
 					g_cachedFeelProfile.enableLoweredWeapon360 &&
-					g_isUsingScreenSpaceHooked.load(std::memory_order_relaxed);
+					ScreenSpaceMovement::installed.load();
 				lowered360Out = g_lowered360Ctrl.Update({
 					.nowSec = nowSec,
 					.featureEnabled = loweredFeatureEnabled,
@@ -2226,7 +2174,7 @@ namespace OSF::Locomotion::Movement
 		rollback.release();
 
 		g_enabled.store(true, std::memory_order_relaxed);
-		(void)InstallIsUsingScreenSpaceHook();
+		ScreenSpaceMovement::Install();
 
 		bool enableByDefault = false;
 		{
@@ -2545,7 +2493,7 @@ namespace OSF::Locomotion::Movement
 			const bool loweredFeatureEnabled =
 				enabledNow &&
 				g_cachedFeelProfile.enableLoweredWeapon360 &&
-				g_isUsingScreenSpaceHooked.load(std::memory_order_relaxed);
+				ScreenSpaceMovement::installed.load();
 			out = g_lowered360Ctrl.Update({
 				.nowSec = nowSec,
 				.featureEnabled = loweredFeatureEnabled,

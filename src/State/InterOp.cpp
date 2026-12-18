@@ -1,4 +1,5 @@
 #include "State/InterOp.h"
+#include "State/EngineBindings.h"
 
 #include <atomic>
 #include <cstdint>
@@ -56,21 +57,6 @@ namespace OSF::Locomotion::State
 		std::atomic_bool                     g_retryTimerPending{ false };
 		std::mutex                           g_noticeLock;
 		std::vector<std::string>             g_queuedNotices;
-
-		bool HasResolvedTaskQueueIds() noexcept
-		{
-			static const bool kResolved = []() noexcept {
-				try {
-					return RE::ID::BSService::TaskQueue::Singleton.address() != 0 &&
-					       RE::ID::BSService::TaskQueue::QueueTask.address() != 0 &&
-					       RE::ID::BSService::TaskQueue::Enabled.address() != 0 &&
-					       RE::ID::BSService::TaskQueue::DrainOwnerThreadID.address() != 0;
-				} catch (...) {
-					return false;
-				}
-			}();
-			return kResolved;
-		}
 
 		void NotifyHudNoticeDirect(const std::string& msg) noexcept
 		{
@@ -304,7 +290,7 @@ namespace OSF::Locomotion::State
 		if (!g_hasQueuedNotices.load(std::memory_order_acquire)) {
 			return;
 		}
-		if (!HasResolvedTaskQueueIds()) {
+		if (!TaskQueueAvailable()) {
 			return;
 		}
 		try {

@@ -1,6 +1,7 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "API/CharacterBus.h"
 #include "Telemetry/RuntimeProfiler.h"
+#include "State/EngineBindings.h"
 
 #include <array>
 #include <atomic>
@@ -9,31 +10,15 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
-#include <optional>
+#include <utility>
 
 namespace OSF::Locomotion::Audio
 {
 	namespace
 	{
-		// Verified Starfield 1.16.244.0 PlayerCharacter BSTEventSink<BSAnimationGraphEvent> (+0x50):
-		//   vtable RVA 0x4CBC3D0 -> AddressLib ID 452451
-		//   slot 1 ProcessEvent  -> AddressLib ID 100684 (RVA 0x18F1490)
+		// PlayerCharacter's BSAnimationGraphEvent sink is the +0x50 subobject on .244.
 		constexpr auto kPlayerGraphSinkVtbl = RE::VTABLE::PlayerCharacter[36];
-
-		// Verified Starfield 1.16.244.0 IAnimationGraphManagerHolder::NotifyAnimationGraphImpl:
-		//   AddressLib ID 73218 (RVA 0x0F09F60), player holder subobject at actor + 0x60.
-		//   First 5 bytes are non-RIP-relative (`mov [rsp+0x10], rbx`); if another plugin already
-		//   installed a JMP5/JMP6/JMP14 detour at entry, we chain directly onto its target.
-		//   Hooking the concrete function entry (NOT vtable 0x4CBC2E8 slot 1) preserves
-		//   GravDashMomentumFix.dll's vtable slot integrity check while catching every incoming
-		//   GravDashStart_* and ORLFlightGlide* trigger sent to the player's animation graph.
-		constexpr REL::ID        kNotifyAnimGraphImplId{ 73218 };
-		constexpr std::size_t    kNotifyEntryStealLen = 5;
-
-		using NotifyAnimGraph_t = std::uintptr_t (*)(void*, const RE::BSFixedString*, std::uintptr_t);
-		std::atomic<std::uintptr_t> g_notifyGateway{ 0 };
-		std::atomic_bool            g_notifyInstalled{ false };
-
+		constexpr REL::ID kNotifyAnimGraphImplId{ 73218 };
 		using GraphSink = RE::BSTEventSink<RE::BSAnimationGraphEvent>;
 
 		struct BSAnimationGraphEventCompat
@@ -155,15 +140,6 @@ namespace OSF::Locomotion::Audio
 		const CachedFootstepTags* g_cachedTags = nullptr;
 		std::uintptr_t            g_expectedVtblAddr = 0;
 
-		using ProcessEvent_t = std::uint32_t(void*, const void*, void*);
-		using SinkHook = REL::THookVFT<ProcessEvent_t>;
-		std::optional<SinkHook>& SinkHookSlot()
-		{
-			(void)REL::FHookStore::GetSingleton();
-			static std::optional<SinkHook> hook;
-			return hook;
-		}
-
 		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_installed{ false };
 		std::atomic_bool          g_enabled{ true };
@@ -187,7 +163,6 @@ namespace OSF::Locomotion::Audio
 		std::atomic<std::uint32_t> g_forwardedSteps{ 0 };
 		std::atomic<std::uint32_t> g_busSteps{ 0 };
 #endif
-		std::atomic<std::uint32_t> g_externalEventLogCount{ 0 };
 
 		std::uint64_t NowSteadyNs() noexcept
 		{
@@ -199,56 +174,34 @@ namespace OSF::Locomotion::Audio
 
 		thread_local bool g_inSyntheticDispatch = false;
 
-		struct ScopedSyntheticGuard
+		void StartGravDash(std::chrono::milliseconds duration) noexcept
 		{
-			bool prev = false;
-			ScopedSyntheticGuard() noexcept : prev(g_inSyntheticDispatch) { g_inSyntheticDispatch = true; }
-			~ScopedSyntheticGuard() noexcept { g_inSyntheticDispatch = prev; }
-		};
+			const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(duration);
+			g_gravDashActiveUntilNs.store(NowSteadyNs() + delay.count(), std::memory_order_relaxed);
+			g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
+			g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
+		}
 
-		void ObserveExternalTriggerTag(const RE::BSFixedString& tag, const char* source) noexcept
+		bool ObserveExternalTriggerTag(const RE::BSFixedString& tag) noexcept
 		{
-			if (!g_cachedTags) {
-				return;
-			}
+			using namespace std::chrono_literals;
 			if (tag == g_cachedTags->gravDashShort) {
-				g_gravDashActiveUntilNs.store(NowSteadyNs() + 550'000'000ull, std::memory_order_relaxed);
-				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
-				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed GravDashStart_Short ({}) -> yielding locomotion (550ms)", source);
-				}
+				StartGravDash(550ms);
 			} else if (tag == g_cachedTags->gravDashMedium) {
-				g_gravDashActiveUntilNs.store(NowSteadyNs() + 700'000'000ull, std::memory_order_relaxed);
-				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
-				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed GravDashStart_Medium ({}) -> yielding locomotion (700ms)", source);
-				}
+				StartGravDash(700ms);
 			} else if (tag == g_cachedTags->gravDashLong) {
-				g_gravDashActiveUntilNs.store(NowSteadyNs() + 850'000'000ull, std::memory_order_relaxed);
-				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
-				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed GravDashStart_Long ({}) -> yielding locomotion (850ms)", source);
-				}
+				StartGravDash(850ms);
 			} else if (tag == g_cachedTags->castSelfStart) {
 				// Arm short 350ms startup latch for 0-frame reaction before graph eval sets bLeftHandCasting
 				// / emits BeginCastLeft; expires harmlessly if blocked by stagger/mantle/insufficient power.
 				g_powerCastActiveUntilNs.store(NowSteadyNs() + 350'000'000ull, std::memory_order_relaxed);
 				g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
 				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
-				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed CastSelfStart ({}) -> yielding upper-body/stationary pose for Starborn power", source);
-				}
 			} else if (tag == g_cachedTags->castTargetStart) {
 				const auto now = NowSteadyNs();
 				g_powerCastActiveUntilNs.store(now + 350'000'000ull, std::memory_order_relaxed);
 				g_powerTargetAimPendingFire.store(true, std::memory_order_release);
 				g_powerTargetAimUntilNs.store(now + 750'000'000ull, std::memory_order_relaxed);
-				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed CastTargetStart ({}) -> yielding upper-body/stationary pose + aim-facing for Starborn power", source);
-				}
 			} else if (tag == g_cachedTags->beginCastLeft) {
 				// Confirmed entry into MeleeActions/GunActions CastSelf or CastTarget node.
 				// Hold until CastEnd (with 2200ms safety ceiling; bLeftHandCasting also tracks live clip duration).
@@ -270,86 +223,48 @@ namespace OSF::Locomotion::Audio
 				g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
 			} else if (tag == g_cachedTags->orlGlideOn) {
 				g_externalGlideActive.store(true, std::memory_order_release);
-				if (g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed ORLFlightGlideOn ({}) -> yielding locomotion to Glide", source);
-				}
 			} else if (tag == g_cachedTags->orlGlideOff || tag == g_cachedTags->jumpLand) {
-				if (g_externalGlideActive.exchange(false, std::memory_order_acq_rel) &&
-				    g_externalEventLogCount.fetch_add(1u, std::memory_order_relaxed) < 16u) {
-					REX::INFO("[Compat] Observed '{}' ({}) -> releasing Glide yield", tag.c_str(), source);
-				}
+				g_externalGlideActive.store(false, std::memory_order_release);
 			} else if (g_cachedTags->IsCombatRaiseTag(tag)) {
 				g_combatRaiseEventUntilNs.store(NowSteadyNs() + 450'000'000ull, std::memory_order_relaxed);
+			} else {
+				return false;
 			}
+			return true;
 		}
 
-		std::uintptr_t NotifyAnimGraphThunk(void* holder, const RE::BSFixedString* eventName, std::uintptr_t flag)
+		// Hook the concrete entry to preserve GravDashMomentumFix's holder vtable check.
+		struct NotifyAnimationGraph
 		{
-			if (!g_inSyntheticDispatch && holder && eventName && g_cachedTags) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && holder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
-					ObserveExternalTriggerTag(*eventName, "notify");
+			static std::uintptr_t Modified(void* holder, const RE::BSFixedString* eventName, std::uintptr_t flag)
+			{
+				if (!g_inSyntheticDispatch && holder && eventName &&
+					holder == static_cast<const RE::IAnimationGraphManagerHolder*>(RE::PlayerCharacter::GetSingleton())) {
+					ObserveExternalTriggerTag(*eventName);
 					auto& bus = API::CharacterBus::GetSingleton();
 					if ((bus.Core().GraphEventSourceMask() & kOSFGraphEvent_Notify) != 0u) {
 						bus.DispatchGraphEvent(kOSFGraphEvent_Notify, eventName->c_str(), "");
 					}
 				}
+				return Original.load(std::memory_order_acquire)(holder, eventName, flag);
 			}
-			const auto fn = reinterpret_cast<NotifyAnimGraph_t>(g_notifyGateway.load(std::memory_order_acquire));
-			return fn ? fn(holder, eventName, flag) : 0u;
-		}
 
-		bool InstallNotifyObserver()
+			inline static std::atomic<decltype(&Modified)> Original{};
+		};
+
+		struct PlayerGraphEvent
 		{
-			if (g_notifyInstalled.load(std::memory_order_acquire)) {
-				return true;
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Audio] PlayerCharacter::ProcessEvent(BSAnimationGraphEvent)",
+					kPlayerGraphSinkVtbl, 1, Modified };
+				return hook;
 			}
-			REL::Relocation<std::uintptr_t> entryReloc{ kNotifyAnimGraphImplId };
-			const auto entryAddr = entryReloc.address();
-			if (!entryAddr) {
-				REX::WARN("[Compat] Failed to resolve NotifyAnimationGraphImpl (ID 73218)");
-				return false;
-			}
-			const auto* entryBytes = reinterpret_cast<const std::uint8_t*>(entryAddr);
-			bool chainedExisting = false;
-			std::uintptr_t nextTarget = 0;
-			if (entryBytes[0] == 0xE9) {
-				chainedExisting = true;
-				nextTarget = REL::ASM::JMP5::TARGET(entryAddr);
-			} else if (entryBytes[0] == 0xFF && entryBytes[1] == 0x25) {
-				chainedExisting = true;
-				std::int32_t disp = 0;
-				std::memcpy(&disp, entryBytes + 2, sizeof(disp));
-				const auto ptrAddr = static_cast<std::uintptr_t>(
-					static_cast<std::intptr_t>(entryAddr + 6) + static_cast<std::intptr_t>(disp));
-				nextTarget = *reinterpret_cast<const std::uintptr_t*>(ptrAddr);
-			} else {
-				auto& trampoline = REL::GetTrampoline();
-				auto* gateway = static_cast<std::byte*>(
-					trampoline.allocate(kNotifyEntryStealLen + sizeof(REL::ASM::JMP14)));
-				if (!gateway) {
-					REX::WARN("[Compat] Trampoline allocation failed for NotifyAnimationGraphImpl observer");
-					return false;
-				}
-				std::memcpy(gateway, reinterpret_cast<const void*>(entryAddr), kNotifyEntryStealLen);
-				const REL::ASM::JMP14 jumpBack{ entryAddr + kNotifyEntryStealLen };
-				std::memcpy(gateway + kNotifyEntryStealLen, &jumpBack, sizeof(jumpBack));
-				nextTarget = reinterpret_cast<std::uintptr_t>(gateway);
-			}
-			if (!nextTarget) {
-				REX::WARN("[Compat] Invalid chain target for NotifyAnimationGraphImpl (ID 73218)");
-				return false;
-			}
-			g_notifyGateway.store(nextTarget, std::memory_order_release);
 
-			entryReloc.write_jmp<5>(&NotifyAnimGraphThunk);
-			g_notifyInstalled.store(true, std::memory_order_release);
-			REX::INFO("[Compat] NotifyAnimationGraphImpl observer INSTALLED (ID 73218 entry detour{}; vt 0x4CBC2E8 untouched)",
-				chainedExisting ? "; chained onto existing detour" : "");
-			return true;
-		}
+			static std::uint32_t Modified(void* sink, const void* event, void* source);
+		};
 
-		std::uint32_t ProcessEventThunk(void* sink, const void* event, void* source)
+		std::uint32_t PlayerGraphEvent::Modified(void* sink, const void* event, void* source)
 		{
 			if (!g_inSyntheticDispatch && sink && event && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -369,20 +284,8 @@ namespace OSF::Locomotion::Audio
 					           evt->tag == g_cachedTags->jumpStart) {
 						std::scoped_lock lock{ g_slideCoverLock };
 						g_slideEvent = SlideEvent::kEnd;
-					} else if (evt->tag == g_cachedTags->gravDashShort ||
-					           evt->tag == g_cachedTags->gravDashMedium ||
-					           evt->tag == g_cachedTags->gravDashLong ||
-					           evt->tag == g_cachedTags->castSelfStart ||
-					           evt->tag == g_cachedTags->castTargetStart ||
-					           evt->tag == g_cachedTags->beginCastLeft ||
-					           evt->tag == g_cachedTags->spellFireLeftHand ||
-					           evt->tag == g_cachedTags->castEnd ||
-					           evt->tag == g_cachedTags->orlGlideOn ||
-					           evt->tag == g_cachedTags->orlGlideOff ||
-					           evt->tag == g_cachedTags->jumpLand ||
-					           g_cachedTags->IsCombatRaiseTag(evt->tag)) {
-						ObserveExternalTriggerTag(evt->tag, "sink");
-					} else if (g_enabled.load(std::memory_order_relaxed) &&
+					} else if (!ObserveExternalTriggerTag(evt->tag) &&
+					           g_enabled.load(std::memory_order_relaxed) &&
 					           (g_locomotionActive.load(std::memory_order_relaxed) ||
 					            g_externalStepSuppression.load(std::memory_order_relaxed)) &&
 					           g_cachedTags->IsLocomotionTag(evt->tag)) {
@@ -401,7 +304,20 @@ namespace OSF::Locomotion::Audio
 #endif
 				}
 			}
-			return (*SinkHookSlot())(sink, event, source);
+			return Original()(sink, event, source);
+		}
+
+		bool DispatchSyntheticStep(RE::PlayerCharacter& player, const RE::BSFixedString* tag) noexcept
+		{
+			if (!tag || tag->empty()) return false;
+			auto* sink = static_cast<GraphSink*>(&player);
+			if (*reinterpret_cast<const std::uintptr_t*>(sink) != g_expectedVtblAddr) return false;
+
+			BSAnimationGraphEventCompat event{ &player, *tag, g_cachedTags->empty };
+			const bool previous = std::exchange(g_inSyntheticDispatch, true);
+			const REX::TScopeExit restore{ [previous]() noexcept { g_inSyntheticDispatch = previous; } };
+			(void)PlayerGraphEvent::Original()(sink, &event, nullptr);
+			return true;
 		}
 	}
 
@@ -420,29 +336,26 @@ namespace OSF::Locomotion::Audio
 			return false;
 		}
 
-		const REL::Relocation<std::uintptr_t*> vtbl{ kPlayerGraphSinkVtbl };
-		if (!vtbl.address()) {
-			REX::ERROR("[Audio] FootstepAudioBridge failed to resolve AddressLib ID 452451");
+		if (!State::OptionalBinding::Rva(kPlayerGraphSinkVtbl)) {
+			REX::WARN("[Audio] Player graph sink unavailable");
 			return false;
 		}
-
 		if (!g_cachedTags) {
 			g_cachedTags = new CachedFootstepTags();
 		}
-		g_expectedVtblAddr = vtbl.address();
+		g_expectedVtblAddr = kPlayerGraphSinkVtbl.address();
 
-		auto& sinkHook = SinkHookSlot();
-		sinkHook.emplace("[Audio] PlayerCharacter::ProcessEvent(BSAnimationGraphEvent)", kPlayerGraphSinkVtbl, 1, &ProcessEventThunk);
-		if (!sinkHook->Enable()) {
-			sinkHook.reset();
-			REX::ERROR("[Audio] Failed to enable PlayerCharacter graph-sink vtable hook");
+		auto& hook = PlayerGraphEvent::Original();
+		if (!hook.Init() || !hook.Enable()) {
+			REX::WARN("[Audio] Failed to enable the player graph sink");
 			return false;
 		}
 
+		// Publish the tag cache and predecessor before accepting synthetic steps.
 		g_installed.store(true, std::memory_order_release);
-		(void)InstallNotifyObserver();
-		REX::INFO("[Audio] FootstepAudioBridge INSTALLED (vtable ID 452451 slot 1, state={})",
-			g_enabled.load(std::memory_order_relaxed) ? "ON" : "OFF");
+		if (!State::InstallEntryHook<5>(kNotifyAnimGraphImplId, NotifyAnimationGraph::Modified, NotifyAnimationGraph::Original)) {
+			REX::WARN("[Audio] NotifyAnimationGraph observer unavailable, using sink events only");
+		}
 		return true;
 	}
 
@@ -478,32 +391,10 @@ namespace OSF::Locomotion::Audio
 
 	void Footsteps::EmitFootstep(RE::PlayerCharacter* player, FootstepKind kind) noexcept
 	{
-		const auto& sinkHook = SinkHookSlot();
-		if (kind == FootstepKind::kNone ||
-		    !player ||
-		    !g_installed.load(std::memory_order_acquire) ||
-		    !g_enabled.load(std::memory_order_relaxed) ||
-		    !sinkHook ||
-		    !g_cachedTags ||
-		    !g_expectedVtblAddr) {
-			return;
-		}
-		const RE::BSFixedString* cachedTag = g_cachedTags->ForKind(kind);
-		if (!cachedTag || cachedTag->empty()) {
-			return;
-		}
-
-		auto* sinkPtr = static_cast<GraphSink*>(player);
-		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != g_expectedVtblAddr) {
-			return;
-		}
-
-		BSAnimationGraphEventCompat evt{ player, *cachedTag, g_cachedTags->empty };
-
-		{
-			ScopedSyntheticGuard guard{};
-			(void)(*SinkHookSlot())(sinkPtr, &evt, nullptr);
-		}
+		if (kind == FootstepKind::kNone || !player || !g_installed.load(std::memory_order_acquire) ||
+			!g_enabled.load(std::memory_order_relaxed)) return;
+		const auto* cachedTag = g_cachedTags->ForKind(kind);
+		if (!DispatchSyntheticStep(*player, cachedTag)) return;
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		const auto n = g_emittedLogCount.fetch_add(1u, std::memory_order_relaxed);
@@ -515,29 +406,10 @@ namespace OSF::Locomotion::Audio
 
 	bool Footsteps::EmitBusSoundKind(RE::PlayerCharacter* player, std::uint32_t soundKind) noexcept
 	{
-		const auto& sinkHook = SinkHookSlot();
-		if (!player ||
-		    !g_installed.load(std::memory_order_acquire) ||
-		    !sinkHook ||
-		    !g_cachedTags ||
-		    !g_expectedVtblAddr) {
-			return false;
-		}
-		const RE::BSFixedString* cachedTag = g_cachedTags->ForBusSoundKind(soundKind);
-		if (!cachedTag || cachedTag->empty()) {
-			return false;
-		}
-
-		auto* sinkPtr = static_cast<GraphSink*>(player);
-		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != g_expectedVtblAddr) {
-			return false;
-		}
-
-		BSAnimationGraphEventCompat evt{ player, *cachedTag, g_cachedTags->empty };
-		{
-			ScopedSyntheticGuard guard{};
-			(void)(*SinkHookSlot())(sinkPtr, &evt, nullptr);
-		}
+		// Bus clients supply their own steps even when automatic step emission is off.
+		if (!player || !g_installed.load(std::memory_order_acquire)) return false;
+		const auto* cachedTag = g_cachedTags->ForBusSoundKind(soundKind);
+		if (!DispatchSyntheticStep(*player, cachedTag)) return false;
 #if defined(OSF_PRIVATE_WALL)
 		if (g_cachedTags->IsLocomotionTag(*cachedTag)) {
 			g_busSteps.fetch_add(1u, std::memory_order_relaxed);
@@ -552,16 +424,18 @@ namespace OSF::Locomotion::Audio
 		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
 			return false;
 		}
-		const auto gateway = g_notifyGateway.load(std::memory_order_acquire);
-		const NotifyAnimGraph_t fn = gateway
-			? reinterpret_cast<NotifyAnimGraph_t>(gateway)
-			: REL::Relocation<NotifyAnimGraph_t>{ kNotifyAnimGraphImplId }.get();
+		auto fn = NotifyAnimationGraph::Original.load(std::memory_order_acquire);
+		if (!fn) {
+			static const auto fallback = reinterpret_cast<decltype(fn)>(State::OptionalBinding::Code(kNotifyAnimGraphImplId));
+			fn = fallback;
+		}
 		if (!fn) {
 			return false;
 		}
 		auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
 		const RE::BSFixedString tag{ eventTag };
-		ScopedSyntheticGuard guard{};
+		const bool previous = std::exchange(g_inSyntheticDispatch, true);
+		const REX::TScopeExit restore{ [previous]() noexcept { g_inSyntheticDispatch = previous; } };
 		(void)fn(holder, &tag, 0u);
 		return true;
 	}
@@ -638,6 +512,5 @@ namespace OSF::Locomotion::Audio
 		g_forwardedSteps.store(0u, std::memory_order_relaxed);
 		g_busSteps.store(0u, std::memory_order_relaxed);
 #endif
-		g_externalEventLogCount.store(0u, std::memory_order_relaxed);
 	}
 }

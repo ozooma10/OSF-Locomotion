@@ -1,5 +1,7 @@
 #include "Animation/PackEquipment.h"
+#include "State/EngineBindings.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -10,37 +12,18 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	{
 		using Queue = RE::BSService::TaskQueue;
 		using Getter = RE::TESForm* (*)(void*, std::uint32_t, RE::Actor*, std::uint32_t);
-		SampleCache cache;
-
-		// Optional private getter, pinned to Steam 1.16.244. CommonLib's
-		// required-ID lookup can terminate on an absent entry. Inspect its
-		// loaded v5 table without constructing a relocation for a missing ID.
-		struct AddressTable : REL::IDDB
-		{
-			static bool Mapped(REL::ID id, std::uint32_t rva)
-			{
-				const auto view = &AddressTable::get_id2offset<std::uint32_t>;
-				const auto offsets = (REL::IDDB::GetSingleton()->*view)();
-				return id.id() < offsets.size() && offsets[id.id()] == rva;
-			}
-		};
+		SampleCache g_cache;
 
 		Getter PrimaryGetter()
 		{
+			// The private wrapper's calling convention is proven only on Steam .244.
 			static const auto getter = []() -> Getter {
 				const auto image = REX::FModule::GetExecutingModule();
-				const auto code = image.GetSection(".text");
-				constexpr auto rva = 0x1FC7000u;
-				namespace ids = RE::ID::BSService::TaskQueue;
+				constexpr REL::ID kEquippedWeapon{ 116695 };
 				if (REL::GetFileVersion(image.GetFileName()) != SFSE::RUNTIME_SF_1_16_244 ||
-					!AddressTable::Mapped(REL::ID{ 116695 }, rva) ||
-					!AddressTable::Mapped(ids::Singleton, 0x5E71728) ||
-					!AddressTable::Mapped(ids::QueueTask, 0x18CA630) ||
-					!AddressTable::Mapped(ids::Enabled, 0x58D585E) ||
-					!AddressTable::Mapped(ids::DrainOwnerThreadID, 0x5F43DC8) ||
-					!AddressTable::Mapped(RE::ID::PlayerCharacter::Singleton, 0x5F43230) ||
-					image.GetBaseAddress() + rva - code.GetAddress() >= code.GetSize()) return nullptr;
-				return reinterpret_cast<Getter>(image.GetBaseAddress() + rva);
+					State::OptionalBinding::Rva(kEquippedWeapon) != 0x1FC7000 ||
+					!State::TaskQueueAvailable()) return nullptr;
+				return reinterpret_cast<Getter>(State::OptionalBinding::Code(kEquippedWeapon));
 			}();
 			return getter;
 		}
@@ -79,13 +62,18 @@ namespace OSF::Locomotion::Animation::PackEquipment
 				queue->AddTask([ticket, types]() noexcept {
 					Primary result;
 					try {
-						if (cache.Pending(ticket) && Queue::IsQueueEnabled() &&
+						if (g_cache.Pending(ticket) && Queue::IsQueueEnabled() &&
 							Queue::GetDrainOwnerThreadID() == REX::W32::GetCurrentThreadId()) result = ReadPrimary(types);
-					} catch (...) {}
-					cache.Publish(ticket, result.id, result.type);
+					} catch (...) {
+						static std::atomic_flag reported{};
+						if (!reported.test_and_set()) REX::WARN("[AnimPacks] Equipped weapon read failed");
+					}
+					g_cache.Publish(ticket, result.id, result.type);
 				});
 				return true;
 			} catch (...) {
+				static std::atomic_flag reported{};
+				if (!reported.test_and_set()) REX::WARN("[AnimPacks] Could not queue the equipped weapon read");
 				return false;
 			}
 		}
@@ -94,7 +82,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	// Resolve keys once at data load. No form or file pointers survive this call.
 	std::uint32_t Resolve(std::string_view plugin, std::uint32_t local)
 	{
-		if (!Available() || !AddressTable::Mapped(RE::ID::TESDataHandler::Singleton, 0x5FD9B28)) return 0;
+		if (!Available() || !State::OptionalBinding::Rva(RE::ID::TESDataHandler::Singleton)) return 0;
 		const auto* handler = RE::TESDataHandler::GetSingleton();
 		if (!handler) return 0;
 		const auto& files = handler->compiledFileCollection;
@@ -112,7 +100,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	Primary Sample(double now, const TypeKeywords* types)
 	{
 		if (!Available()) return {};
-		return cache.Poll(now, [types](auto ticket) { return Submit(ticket, types); });
+		return g_cache.Poll(now, [types](auto ticket) { return Submit(ticket, types); });
 	}
-	void Reset() noexcept { cache.Reset(); }
+	void Reset() noexcept { g_cache.Reset(); }
 }
