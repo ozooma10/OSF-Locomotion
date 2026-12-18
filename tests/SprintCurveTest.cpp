@@ -70,7 +70,7 @@ namespace
 		return static_cast<int>(db.clips.size()) - 1;
 	}
 
-	void CheckRollingSprint(const MotionDatabase& db, int straight)
+	void CheckRollingSprint(const MotionDatabase& db, int straight, float gap, int expected)
 	{
 		// Use the same heading and travel signals as the holstered driver.
 		using namespace OSF::Locomotion;
@@ -84,22 +84,24 @@ namespace
 			float x = 0.f, y = 0.f, heading = 0.f;
 			int changes = 0;
 			for (int i = 0; i < 3 * fps; ++i) {
-				const float axis = (i / fps == 1 ? .7071f : -.7071f);
-				const auto move = mover.Step(axis, .7071f, true, false, 0.f, heading, dt);
+				const bool rolling = i >= fps && (i % fps) * dt < gap;
+				const float axis = rolling ? 0.f : (i / fps == 1 ? .7071f : -.7071f);
+				const float ahead = rolling ? 1.f : .7071f;
+				const auto move = mover.Step(axis, ahead, true, false, 0.f, heading, dt);
 				x += move.velX * dt;
 				y += move.velY * dt;
 				heading += move.yawVelRadS * dt;
-				trajectory.UpdateHistory(i * dt, x, y, heading, 0.f, axis, .7071f, true, false,
+				trajectory.UpdateHistory(i * dt, x, y, heading, 0.f, axis, ahead, true, false,
 					q, {}, move.inReversalPivot, false, move.committedTurnSign, true, move.velX, move.velY);
 				float right, forward;
 				Math::WorldDeltaToActorLocal(trajectory.SmoothedVelX(), trajectory.SmoothedVelY(), heading, right, forward);
 				const auto result = curve.Select(db, q,
-					{right, forward, axis, .7071f, q.headingYawRateCw, dt, true}, straight, 0);
+					{right, forward, axis, ahead, q.headingYawRateCw, dt, true}, straight, 0);
 				if (!curve.Diamond(result.clip)) continue;
 				++changes;
 				Check(axis * curve.HeadingCw(result.clip, 17.f) < 0.f, "crossover follows the new diagonal");
 			}
-			Check(changes == 2, "one crossover in each direction with the production mover");
+			Check(changes == expected, "only continuous rolls between diagonals trigger crossovers");
 		}
 	}
 
@@ -145,7 +147,7 @@ namespace
 			in.inputY = .707f;
 			in.turnRateRadSec = 0.f;
 			curve.Reset();
-			Check(advance(.16f).clip < 0, "steady diagonal alone does not switch");
+			Check(advance(.084f).clip < 0, "short settled diagonal arms without switching");
 			in.inputX = 0.f;
 			(void)advance(.042f);
 			in.inputX = dir * .707f;
@@ -222,7 +224,9 @@ int main(int argc, char** argv)
 	}
 	const int straight = Straight(db);
 	Test(db, straight);
-	CheckRollingSprint(db, straight);
+	CheckRollingSprint(db, straight, 0.f, 2);
+	CheckRollingSprint(db, straight, .125f, 2);
+	CheckRollingSprint(db, straight, .225f, 0);
 	if (!g_failures) std::puts("Sprint curve and directional crossover checks passed.");
 	return g_failures ? 1 : 0;
 }

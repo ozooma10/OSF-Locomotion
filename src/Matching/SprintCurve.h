@@ -176,9 +176,10 @@ namespace OSF::Locomotion::Matching
 
 			bool Crossed(int next, float dt) noexcept
 			{
-				// Allow a short W-only gap when rolling from W+A to W+D or back.
+				// Rolling A to D with W held can leave W alone for several ticks,
+				// including when both lateral keys overlap and cancel out.
 				if (!next) {
-					if ((gap += dt) > .075f) armed = 0;
+					if ((gap += dt) > .16f) armed = 0;
 					held = 0.f;
 					return false;
 				}
@@ -188,7 +189,7 @@ namespace OSF::Locomotion::Matching
 				held += dt;
 				const bool cross = armed == -next && held >= .045f;
 				if (cross) armed = 0;
-				if (held >= .10f) armed = next;
+				if (held >= .08f) armed = next;
 				return cross;
 			}
 
