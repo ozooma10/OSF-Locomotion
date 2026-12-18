@@ -517,6 +517,7 @@ namespace OSF::Locomotion::Matching
 			bool         wantsJogOrFaster = false;
 			bool         wantsSprint = false;
 			bool         lightJogStop = false;
+			bool         finishWalkStride = false;
 			StopStyle    stopStyle = StopStyle::kForward;
 			std::uint8_t desiredGait = 0u;
 			bool         sharpCut90 = false;
@@ -655,7 +656,7 @@ namespace OSF::Locomotion::Matching
 				return false;
 			}
 			if (clip.gait == ClipGait::kIdle &&
-			    (activelyMoving || (!isCurrentClip && q.actualSpeedXY >= 0.35f))) {
+			    (activelyMoving || ctx.finishWalkStride || (!isCurrentClip && q.actualSpeedXY >= 0.35f))) {
 				return false;
 			}
 
@@ -773,7 +774,8 @@ namespace OSF::Locomotion::Matching
 					return false;
 				}
 				if (!isCurrentClip) {
-					if ((normSpd < 0.25f && ctx.stopStyle == StopStyle::kForward) || clip.stopStyle != ctx.stopStyle) {
+					if ((normSpd < 0.25f && ctx.stopStyle == StopStyle::kForward && !ctx.finishWalkStride) ||
+					    clip.stopStyle != ctx.stopStyle) {
 						return false;
 					}
 					if (q.walkSupport >= 0 && clip.walkSupport >= 0 && clip.walkSupport != q.walkSupport)
@@ -1159,6 +1161,12 @@ namespace OSF::Locomotion::Matching
 
 			if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size()) {
 				const auto& clip = db.clips[static_cast<std::size_t>(currentClip)];
+				// A short walk brake can finish during the input debounce. The
+				// loop still owes a gather step even when the capsule is at rest.
+				qCtx.finishWalkStride = !query.springStops && query.walkMode && !query.isMoving &&
+					!query.isCrouching && !query.strafeMode && !query.brakingFromSprint && !query.inReversal &&
+					qCtx.stopStyle == StopStyle::kForward && clip.gait == ClipGait::kWalk && clip.isLoop &&
+					!clip.isArcLoop && !clip.isTurn && db.hasWalkStop[0] && db.hasWalkStop[1];
 				const auto  clampedF = static_cast<std::uint32_t>(
 					std::clamp<std::int32_t>(currentFrame, 0, static_cast<std::int32_t>(clip.frameCount) - 1));
 				// Some jog cuts reach the normal loop handoff in flight. Let the

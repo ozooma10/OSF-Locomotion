@@ -192,13 +192,17 @@ namespace OSF::Locomotion::Animation
 			return;
 		}
 		if (!q.walkMode && q.walkSupport < 0) return;
+		cfg.walkStop.directBrake = !q.springStops;
 		if (clip.gait == Matching::ClipGait::kIdle) {
 			cfg.walkStop.framesLeft = 0.0f;
 			cfg.walkStop.recovery = 1.0f;
 		} else if (clip.walkSupport >= 0) {
 			const float frame = timeSec * clip.fps;
+			cfg.walkStop.pending = cfg.walkStop.directBrake && q.pendingWalkStart && !q.sprintHeld && clip.turnDir == 0;
 			cfg.walkStop.framesLeft = std::max(0.0f, clip.walkGatherFrame - 1.0f - frame);
-			if (q.springStops && q.walkSupport < 0 && cfg.walkStop.framesLeft > 6.0f && !q.slopeState)
+			// A walk can end mid-swing with no pin to carry. Track the incoming
+			// heel on the clip's support side for every braking model.
+			if (q.walkSupport < 0 && cfg.walkStop.framesLeft > 6.0f && !q.slopeState)
 				cfg.walkStop.landingSide = clip.walkSupport;
 			if (clip.walkSupport != q.walkSupport) return;
 			// The other foot lands in its final stance. Keep it there while
@@ -211,11 +215,12 @@ namespace OSF::Locomotion::Animation
 				const auto* lead = clip.walkSupport == 0 ? stance.lFootLocal : stance.rFootLocal;
 				cfg.walkStop.landing = { foot[0], foot[1], foot[2] };
 				cfg.walkStop.replant = { lead[0], lead[1], lead[2] };
-				// A late heel strike can leave a longer return step. Ease only
-				// the ends, keeping the same lift and landing frames without
-				// the 1.5x peak speed of a full smoothstep.
-				const float u = std::clamp((frame + 1.0f - clip.walkLiftFrame) / (land - clip.walkLiftFrame), 0.0f, 1.0f);
-				constexpr float ease = 0.14f;
+				// A direct brake can leave almost half a metre to recover. Use
+				// the entire interval through the sampled landing and shorter
+				// ramps at the ends so the longer step stays below 1 m/s.
+				const float span = land - clip.walkLiftFrame + (cfg.walkStop.directBrake ? 1.0f : 0.0f);
+				const float u = std::clamp((frame + 1.0f - clip.walkLiftFrame) / span, 0.0f, 1.0f);
+				const float ease = cfg.walkStop.directBrake ? 0.08f : 0.14f;
 				const float t = std::min(u, 1.0f - u);
 				const float d = (t < ease ? t * t / (2.0f * ease) : t - 0.5f * ease) / (1.0f - ease);
 				cfg.walkStop.recovery = u < 0.5f ? d : 1.0f - d;

@@ -393,6 +393,7 @@ namespace OSF::Locomotion::Matching
 		bool                       hasSearchIndex = false;
 		bool                       hasMicroStepClips = false;
 		bool                       hasDirectionalStops = false;
+		std::array<bool, 2>         hasWalkStop{};  // forward gather available for each braking foot
 		bool                       hasStrafeBoxCutByGait[4]{}; // [0]=Crouch, [1]=Walk, [2]=Run, [3]=Sprint
 		bool                       hasStrafePivotByGait[4]{};  // [0]=Crouch, [1]=Walk, [2]=Run, [3]=Sprint
 
@@ -648,6 +649,7 @@ namespace OSF::Locomotion::Matching
 			hasSearchIndex = false;
 			hasMicroStepClips = false;
 			hasDirectionalStops = false;
+			hasWalkStop = {};
 			rootDir = root;
 			if (!in) {
 				outError = "cannot open mmdb file";
@@ -781,6 +783,7 @@ namespace OSF::Locomotion::Matching
 			standingTurns.fill(-1);
 			hasMicroStepClips = false;
 			hasDirectionalStops = false;
+			hasWalkStop = {};
 			for (std::size_t c = 0; c < clips.size(); ++c) {
 				auto& e = clips[c];
 				if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
@@ -923,6 +926,7 @@ namespace OSF::Locomotion::Matching
 							    fr.contactL >= 0.75f && fr.contactR >= 0.75f) {
 								e.walkGatherFrame = static_cast<std::uint16_t>(f + 1u);
 								e.walkSupport = leftSupport ? 0 : 1;
+								if (!e.isCrouch) hasWalkStop[e.walkSupport] = true;
 							}
 							if (returning && !e.stopRecoveryFrame && fr.contactL >= 0.75f && fr.contactR >= 0.75f &&
 							    fr.lFootLocal[2] <= 0.19f && fr.rFootLocal[2] <= 0.19f &&

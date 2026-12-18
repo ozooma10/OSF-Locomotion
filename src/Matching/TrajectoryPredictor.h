@@ -52,6 +52,7 @@ namespace OSF::Locomotion::Matching
 		std::int8_t sustainedCurveDir = 0;
 		// UE 5.8 IsMoving (hysteresis-filtered movement intent: suppresses accidental 1-2 frame micro-taps from Idle).
 		bool  isMoving = false;
+		bool  pendingWalkStart = false;  // walk input inside the stationary tap filter
 		// Hysteresis-filtered terrain slope along travel direction: +1 = uphill, -1 = downhill, 0 = flat.
 		std::int8_t slopeState = 0;
 		// Committed 180-deg reversal turn sign synced with SmoothMover: -1 = left (_L_), +1 = right (_R_), 0 = auto.
@@ -798,6 +799,7 @@ namespace OSF::Locomotion::Matching
 			if (hasMoveInput || isCrouching)
 				m_walkApproach = hasMoveInput && walkMode && !isCrouching && !effSprint;
 			ioQuery.walkMode = walkMode || m_walkApproach;
+			ioQuery.pendingWalkStart = walkMode && !isMoving && m_moveInputHeldSec > 0.0f;
 			ioQuery.walkSupport = -1;
 			ioQuery.isCrouching = isCrouching;
 			ioQuery.inReversal = reversingNow;
@@ -1229,6 +1231,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.turnDirHint = (turnRef >= 0.0f) ? 1 : -1;
 			ioQuery.crispStops = cfg.crispStops;
 			ioQuery.springStops = false;
+			ioQuery.pendingWalkStart = false;
 			ioQuery.profileWalkSpeedMps = cfg.walkSpeedMps;
 			ioQuery.profileJogSpeedMps = cfg.jogSpeedMps;
 			ioQuery.profileSprintSpeedMps = cfg.sprintSpeedMps;

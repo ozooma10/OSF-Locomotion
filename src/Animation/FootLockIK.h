@@ -444,6 +444,8 @@ namespace OSF::Locomotion::Animation
 		{
 			bool track = false;       // sample the displayed walk, before stop debounce
 			bool hold = false;        // straight release, stop clip or its standing idle
+			bool directBrake = false; // the capsule can stop before the walking stride finishes
+			bool pending = false;     // a possible restart is still inside the tap filter
 			bool resume = false;      // continuing forward from a gathered stance
 			int landingSide = -1;     // braking ankle still in swing on release
 			bool jogRecovery = false;
@@ -1717,6 +1719,7 @@ namespace OSF::Locomotion::Animation
 			int previousSide = -1;
 			int releaseSide = -1;
 			RigMath::Vec3 world{}, forward{};
+			RigMath::Vec3 trailingWorld{};
 			RigMath::Vec3 offset[2]{};
 			float heel[4]{}, sole[4]{};
 			float elapsed = 0.0f;
@@ -1746,6 +1749,7 @@ namespace OSF::Locomotion::Animation
 				const float minLeadY = std::lerp(0.07f, 0.15f, Math::Smoothstep(1.15f, 1.60f, actualSpeedMps));
 				support = ((planted && lead.z <= 0.135f) || landed) && lead.y >= minLeadY && lead.y <= 0.42f &&
 					lead.y - (isLeft ? right.y : left.y) >= 0.18f ? side : -1;
+				if (support >= 0) trailingWorld = RigMath::TransformPoint(root, isLeft ? right : left);
 			}
 
 			// Roll down about the ankle without turning the shoe sideways.
@@ -1800,15 +1804,23 @@ namespace OSF::Locomotion::Animation
 				auto& lead = support == 0 ? left : right;
 				auto& swing = support == 0 ? right : left;
 				elapsed = std::min(1.0f, elapsed + dt);
-				pinWeight = 1.0f - input.recovery;
+				// Pause the return while the tap filter decides. If it rejects
+				// the tap, catch up at walking speed instead of jumping ahead.
+				float recovery = input.recovery;
+				if (input.directBrake && input.replant.z > 0.0f && recovery > 0.0f && pinWeight > 0.0f) {
+					const float distance = std::max(0.10f, RigMath::LengthXY(input.replant - pin));
+					const float step = input.pending ? 0.0f : 0.95f * dt / distance;
+					recovery = std::min(recovery, 1.0f - pinWeight + step);
+				}
+				pinWeight = 1.0f - recovery;
 				BlendSole(support == 0 ? fkL.footRot : fkR.footRot, 1.0f);
 				pin.z = std::lerp(pin.z, 0.1154f, Math::Smoothstep(0.0f, 0.12f, elapsed));
 				// Interpolate between fixed endpoints. Blending toward the moving
 				// ankle here adds its backward velocity a second time.
 				if (input.replant.z > 0.0f && pinWeight > 0.0f) {
-					lead.x = std::lerp(pin.x, input.replant.x, input.recovery);
-					lead.y = std::lerp(pin.y, input.replant.y, input.recovery);
-					lead.z = std::lerp(pin.z, lead.z, Math::Smoothstep(0.0f, 0.25f, input.recovery));
+					lead.x = std::lerp(pin.x, input.replant.x, recovery);
+					lead.y = std::lerp(pin.y, input.replant.y, recovery);
+					lead.z = std::lerp(pin.z, lead.z, Math::Smoothstep(0.0f, 0.25f, recovery));
 				} else {
 					lead = lead + (pin - lead) * pinWeight;
 				}
@@ -1821,10 +1833,16 @@ namespace OSF::Locomotion::Animation
 				// foot takes the weight while the other returns to the clip.
 				const auto landing = input.landing.z > 0.0f ? input.landing :
 					RigMath::Vec3{ support == 0 ? 0.13f : -0.13f, pin.y - 0.035f, 0.1154f };
+				// The outgoing loop expects more root travel. Don't let it pull
+				// the trailing ankle behind its last contact during the gather.
+				if (input.directBrake && recovery == 0.0f)
+					swing.y = std::max(swing.y, RigMath::InversePoint(root, trailingWorld).y);
 				swing.x = std::lerp(swing.x, landing.x, gather * pinWeight);
 				swing.y = std::lerp(swing.y, landing.y, gather * pinWeight);
 				swing.z = std::lerp(swing.z, landing.z, Math::Smoothstep(0.80f, 1.0f, gather) * pinWeight);
-				shift = std::clamp(pin.y - 0.02f, 0.0f, 0.10f) * Math::Smoothstep(0.06f, 0.52f, elapsed) * pinWeight;
+				// The hips need to reach a long plant sooner when the capsule stops early.
+				const float shiftSec = input.directBrake ? 0.36f : 0.52f;
+				shift = std::clamp(pin.y - 0.02f, 0.0f, 0.10f) * Math::Smoothstep(0.06f, shiftSec, elapsed) * pinWeight;
 				offset[0] = left - origL;
 				offset[1] = right - origR;
 				weightL = (support == 0 ? 1.0f : gather) * pinWeight;

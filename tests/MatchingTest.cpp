@@ -5399,11 +5399,12 @@ namespace
 		int latePlants[2]{};
 		int jogRestarts[2]{};
 		float worstWalkBrake = 0.0f;
+		float worstWalkSettle = 0.0f;
 		float interruptedSlip = 0.0f, interruptedStance = 0.0f;
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
-			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr) {
+			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr, int tapFrame = 0) {
 			const int failuresBefore = g_failures;
 			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
@@ -5479,10 +5480,13 @@ namespace
 			int resumeStep = -1;
 			bool directStart = false;
 			bool acceptedStart = false;
+			bool tapped = false;
 			float lowPeak = -1e6f, brakeRetreat = 0.0f;
 
 			for (int step = 0; step < cruiseFrames + 5 * hz; ++step) {
-				const bool holdingW = (step < cruiseFrames) || resumeStep >= 0;
+				const bool tap = tapFrame && !tapped && curC >= 0 && db.clips[curC].isStop &&
+					curT * db.clips[curC].fps >= tapFrame;
+				const bool holdingW = (step < cruiseFrames) || resumeStep >= 0 || tap;
 				// Keep travel along world +Y while changing camera-relative input.
 				const float mx = holdingW ? -std::sin(camera) : 0.0f;
 				const float my = holdingW ? std::cos(camera) : 0.0f;
@@ -5521,6 +5525,10 @@ namespace
 				tp.UpdateHistory(now, capX, capY, hdg, camera, steer ? 0.0f : mx, steer ? 1.0f : my, false, nativeWalk, q,
 					feel.trajectory, false, false, turnSign, true, out.velX, out.velY, 1.0f, targetSpd, 0.0f, dt, &movement);
 				CarryWalkSupport(q, footLock);
+				if (tap) {
+					tapped = true;
+					Check(!q.isMoving, "One tick of input during Weighted recovery stays inside the tap filter");
+				}
 				if (walkMode && !holdingW && step == cruiseFrames)
 					Check(q.walkMode, "Neutral input retains the walk approach when native speed clears");
 
@@ -5622,6 +5630,8 @@ namespace
 							}
 							enteredIdleAfterStop = true;
 						}
+						// All pose and settle measurements below use the incoming clip.
+						cf = m.localFrame;
 					}
 				}
 
@@ -5889,6 +5899,7 @@ namespace
 				}
 			}
 
+			if (tapFrame) Check(tapped, "The brief tap occurred during walk recovery");
 			if (resumeStep >= 0)
 				Check(directStart, "Straight continuation enters the forward start immediately at frame zero");
 			if (resumeFrame) {
@@ -5949,6 +5960,7 @@ namespace
 				"Stop entry hips 2nd-derivative stays smooth (< 1.25 cm/f^2 vs legacy 2.03 cm/f^2)");
 			if (walkMode && camera == 0.0f) {
 				worstWalkBrake = std::max(worstWalkBrake, brakeRetreat);
+				worstWalkSettle = std::max(worstWalkSettle, worstSettleAnyFootSpd);
 				Check(brakeRetreat < 0.05f, "Low walk heel avoids sliding back during the initial braking step");
 				Check(std::abs(worstStopRate - 1.0f) < 0.001f, "Straight walk stop plays at source rate");
 				if (walkTrace.support >= 0) {
@@ -6071,6 +6083,36 @@ namespace
 		Check(resumedStops[0] > 20 && resumedStops[1] > 20, "Both support feet exercised during stop interruptions");
 		std::printf("  Interrupted walk plants: %d left, %d right. Worst retreat %.2f cm, stance drift %.2f cm\n",
 			resumedStops[0], resumedStops[1], 100 * interruptedSlip, 100 * interruptedStance);
+		// Repeat the approach and interruption sweeps for both direct brakes
+		// at each distinct walking speed. Fast Sprint shares Matched's walk.
+		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kVanilla }) {
+				worstWalkBrake = worstWalkSettle = interruptedSlip = interruptedStance = 0.0f;
+				for (int side : { 0, 1 }) walkPlants[side] = latePlants[side] = resumedStops[side] = 0;
+				const auto name = std::string(FeelProfile::PresetName(preset)) + " " + FeelProfile::SpeedProfileName(speed);
+				for (const int hz : { 30, 60, 120, 144 }) {
+					const auto walk = [&](int frames, int resume = 0, int tap = 0) {
+						runFullStop(name.c_str(), preset, true, frames, false, hz, 0.0f, resume, speed, nullptr, tap);
+					};
+					if (preset == FeelPreset::kSmooth) {
+						for (const int tap : { 59, 64, 69 }) walk(hz, 0, tap);
+					}
+					for (int phase = 0; phase < 28; ++phase) {
+						const int frames = hz + phase * hz / 20;
+						walk(frames);
+						if (phase % 2 == 0) {
+							for (const int resume : { 57, 59, 69, 78 }) walk(frames, resume);
+						}
+					}
+				}
+				for (int side : { 0, 1 }) {
+					Check(walkPlants[side] >= 20 && latePlants[side] && resumedStops[side] >= 20,
+						"Each direct brake exercises both feet through late plants, holds and interruptions");
+				}
+				std::printf("  %s worst low heel retreat %.2f cm, settle %.3f m/s, interrupted retreat %.2f cm, stance drift %.2f cm\n",
+					name.c_str(), 100 * worstWalkBrake, worstWalkSettle, 100 * interruptedSlip, 100 * interruptedStance);
+			}
+		}
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (bool walk : { false, true }) {
 				for (float camera : { -3.12f, -1.57f, 1.57f, 3.12f }) {
