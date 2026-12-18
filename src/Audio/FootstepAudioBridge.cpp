@@ -190,6 +190,10 @@ namespace OSF::Locomotion::Audio
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
 #endif
+#if defined(OSF_PRIVATE_WALL)
+		std::atomic<std::uint32_t> g_forwardedSteps{ 0 };
+		std::atomic<std::uint32_t> g_busSteps{ 0 };
+#endif
 		std::atomic<std::uint32_t> g_externalEventLogCount{ 0 };
 
 		std::uint64_t NowSteadyNs() noexcept
@@ -400,6 +404,11 @@ namespace OSF::Locomotion::Audio
 #endif
 						return 0u;  // RE::BSEventNotifyControl::kContinue
 					}
+#if defined(OSF_PRIVATE_WALL)
+					if (g_cachedTags->IsLocomotionTag(evt->tag)) {
+						g_forwardedSteps.fetch_add(1u, std::memory_order_relaxed);
+					}
+#endif
 				}
 			}
 			return (*SinkHookSlot())(a_sink, a_event, a_source);
@@ -467,6 +476,16 @@ namespace OSF::Locomotion::Audio
 	{
 		return g_installed.load(std::memory_order_acquire);
 	}
+
+#if defined(OSF_PRIVATE_WALL)
+	Telemetry::FootstepTrace FootstepAudioBridge::ReadStepCounts() const noexcept
+	{
+		return { g_emittedLogCount.load(std::memory_order_relaxed),
+			g_suppressedLogCount.load(std::memory_order_relaxed),
+			g_forwardedSteps.load(std::memory_order_relaxed),
+			g_busSteps.load(std::memory_order_relaxed) };
+	}
+#endif
 
 	void FootstepAudioBridge::SetLocomotionActive(bool a_active) noexcept
 	{
@@ -542,6 +561,11 @@ namespace OSF::Locomotion::Audio
 			ScopedSyntheticGuard guard{};
 			(void)(*SinkHookSlot())(sinkPtr, &evt, nullptr);
 		}
+#if defined(OSF_PRIVATE_WALL)
+		if (g_cachedTags->IsLocomotionTag(*cachedTag)) {
+			g_busSteps.fetch_add(1u, std::memory_order_relaxed);
+		}
+#endif
 		return true;
 	}
 
@@ -640,6 +664,10 @@ namespace OSF::Locomotion::Audio
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);
+#endif
+#if defined(OSF_PRIVATE_WALL)
+		g_forwardedSteps.store(0u, std::memory_order_relaxed);
+		g_busSteps.store(0u, std::memory_order_relaxed);
 #endif
 		g_externalEventLogCount.store(0u, std::memory_order_relaxed);
 	}

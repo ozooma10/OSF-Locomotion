@@ -90,7 +90,7 @@ namespace OSF::Locomotion::Animation
 		float posturePitchDeg = 0.0f;      // applied slope forward/downhill torso pitch
 		float slopeRollDeg = 0.0f;         // applied cross-slope torso roll
 		bool  isMicroStep = false;         // active clip is a 0.6 m precision micro-step
-#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
 		float wallBrace = 0.0f;
 		bool  wallBlocked = false;
 #endif

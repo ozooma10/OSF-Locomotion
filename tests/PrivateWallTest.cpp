@@ -411,12 +411,40 @@ void angledStops()
 	}
 }
 
+void wallRecording()
+{
+	RigMath::TelemetryRow sample{};
+	sample.wallBlocked = true;
+	sample.wallStudy[3] = .75f;
+	sample.wallStudy[15] = 1.f;
+	sample.steps = {12, 31, 7, 2};
+	const std::string_view header = RigMath::kCsvHeader;
+	const auto row = RigMath::FormatCsvRow(sample);
+	require(std::count(header.begin(), header.end(), ',') == std::count(row.begin(), row.end(), ','),
+		"wall capture lost CSV columns");
+	require(header.ends_with(",steps_emitted,steps_suppressed,steps_forwarded,steps_bus\n") &&
+		row.ends_with(",12,31,7,2\n"), "step counters missing or swapped");
+	auto check = [&](std::string_view name, std::string_view value) {
+		const auto pos = header.find(name);
+		require(pos != header.npos, "wall field missing");
+		const auto prefix = header.substr(0, pos);
+		auto count = std::count(prefix.begin(), prefix.end(), ',');
+		std::string_view rest = row;
+		while (count-- > 0) rest.remove_prefix(rest.find(',') + 1);
+		require(rest.substr(0, rest.find(',')) == value, "wall field misaligned");
+	};
+	check("wall_blocked", "1");
+	check("ws_weight", "0.75000");
+	check("ws_plant", "1.00000");
+}
+
 int main()
 {
 	try
 	{
 		slideWindows();
 		angledStops();
+		wallRecording();
 		for (int hz : {30,60,120,144}) regression(hz);
 		for (int hz : {30, 60, 120, 144})
 			for (int gait : {0, 1})

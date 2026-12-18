@@ -2947,7 +2947,7 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				secondaryDbg = {};
 				secondaryDbg.isMicroStep = activeClip.isMicroStep;
-#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
 				secondaryDbg.wallBrace = wall.Brace();
 				secondaryDbg.wallBlocked = wall.Blocked();
 #endif

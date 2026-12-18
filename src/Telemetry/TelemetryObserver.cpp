@@ -1259,12 +1259,13 @@ namespace OSF::Locomotion::Telemetry
 			row.posturePitchDeg = mmStatus.secondary.posturePitchDeg;
 			row.slopeRollDeg = mmStatus.secondary.slopeRollDeg;
 			row.mmMicroStep = mmStatus.secondary.isMicroStep ? 1u : 0u;
-#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
 			row.wallBrace = mmStatus.secondary.wallBrace;
 			row.wallBlocked = mmStatus.secondary.wallBlocked;
+#endif
 #if defined(OSF_PRIVATE_WALL)
 			std::copy_n(mmStatus.secondary.wallStudy, 32, row.wallStudy);
-#endif
+			row.steps = footAudio.ReadStepCounts();
 #endif
 			row.movement = authMotion.trace;
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH

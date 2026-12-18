@@ -6,6 +6,9 @@
 
 #include "Audio/FootstepController.h"
 #include "Movement/SlideCoverGuard.h"
+#if defined(OSF_PRIVATE_WALL)
+#	include "Telemetry/MovementTrace.h"
+#endif
 
 namespace RE
 {
@@ -25,6 +28,9 @@ namespace OSF::Locomotion::Audio
 		void SetEnabled(bool a_enabled) noexcept;
 		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsInstalled() const noexcept;
+#if defined(OSF_PRIVATE_WALL)
+		[[nodiscard]] Telemetry::FootstepTrace ReadStepCounts() const noexcept;
+#endif
 
 		// Marks whether OSF Locomotion currently owns the player's grounded locomotion pose.
 		void SetLocomotionActive(bool a_active) noexcept;
