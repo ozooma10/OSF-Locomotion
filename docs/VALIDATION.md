@@ -69,18 +69,27 @@ The previous boot-travel check missed crossed thighs. In the baseline recording 
 
 The first revision paired an outside-foot pose with the matched braking phase and blended 20% of the recorded yaw into the steered turn. The ¼-speed comparison aligns the two runs to the first opposite input sample. At +542 ms S→W clearance reached 23.12 cm. Seven of eight reversals kept the knees ordered from +100 to +920 ms. The first A→D still crossed at +667 ms. All eight selected a turn on the first opposite sample with no subsequent stop. Median time to 0.25 m/s in the new direction was 454 ms before and 462 ms after. Approach speeds varied. Peak toe travel over 30–50 ms during rotation was 5.39 cm before and 4.94 cm after with a 125 mm ankle ceiling. Raising the ceiling to 170 mm exposed a 14.85 cm S→W sweep at +608 to +650 ms. This revision failed visual qualification.
 
-`43b8fb4` also pairs the pose when replacing an interrupted blend and raises the forefoot as the pin releases. **Offline verified only.** All 19 native targets, 83 Python tests and the expanded sprint selector passed. In 192 packed replays (41,792 frames), speed, position and capsule heading matched the baseline. The visual midpoint shifted by −22 to +33 ms. Minimum signed knee separation was 10.4 cm. Peak low-toe travel was 4.3 cm with the lower ankle ceiling and 5.0 cm with the higher one. In 60 interruptions position and speed matched, with some different exit poses and up to 1.6° of stopping heading difference. Replaying 16 recorded inputs individually kept the knees ordered. Replaying all markers as one continuous sequence accumulated position differences across scenarios. Neither replay models every live interruption.
+`43b8fb4` also pairs the pose when replacing an interrupted blend and raises the forefoot as the pin releases. All 19 native targets, 83 Python tests and the expanded sprint selector passed. In 192 packed replays (41,792 frames), speed, position and capsule heading matched the baseline. The visual midpoint shifted by −22 to +33 ms. Minimum signed knee separation was 10.4 cm. Peak low-toe travel was 4.3 cm with the lower ankle ceiling and 5.0 cm with the higher one. In 60 interruptions position and speed matched, with some different exit poses and up to 1.6° of stopping heading difference. Replaying 16 recorded inputs individually kept the knees ordered. Replaying all markers as one continuous sequence accumulated position differences across scenarios. Neither replay models every live interruption.
 
-The final live comparison and manual deployment remain pending. Recheck the first A→D, S→W toe-off and the complete eight-turn set before accepting this change. RC4 archive, all four members, DLL and pack verified unchanged.
+The first revision's M01 A→D recording showed crossed knees from +591 to +767 ms. At +650 ms the thigh centerlines were 23.12 cm apart before foot locking and 1.14 cm afterward. In a subsequent local run of `43b8fb4` they stayed 23.12 cm apart at that point. However, the airborne ankle traveled 26.77 cm in one 7.94 ms sample during the initial foot change. This run also had a 583 ms gap in the M10 video ending 2.42 s before the diagonal input.
+
+`773d1d4` preserves the normal entry blend duration when the replacement pose changes the leading leg during an interruption. The final local run recorded 12 scenarios at 93.8–95.5 fps with a maximum video gap of 20.84 ms. All 19 native targets passed. The workbench removed its temporary profile.
+
+- M01 peak airborne ankle travel fell to 16.08 cm in 7.96 ms. At +650 ms the thigh centerlines stayed 23.12 cm apart through foot locking. During the 392 ms measured plant the support toe moved at most 2.2 cm from its initial position while the body turned 101°.
+- Over the first 1.05 s of all eight reversals the minimum thigh centerline separation was 22.55 cm and the minimum signed knee separation along the hip axis was +16.43 cm. All turns started on the first opposite sample. No stop followed it. Median exit time was 450 ms versus 454 ms on the baseline. These are independent runs with different approach speeds.
+- With the 170 mm ankle ceiling, peak toe travel over 30–50 ms was 1.34 cm laterally, 4.68 cm W→S and 6.71 cm S→W. The stricter ceiling covered only the axial turns. S→W still had 8.79 cm of ankle travel in the wider check. All four diagonal crossovers triggered. The delayed right-to-left crossover still showed 10.36 cm of low-toe travel during the return to sprint.
+
+The manual build and matching symbols were installed in the development mod and verified by hash. The INIs and motion pack were unchanged. Live measurements used the instrumented packed workbench. RC4 archive, all four members, DLL and pack verified unchanged.
 
 | Private artifact | SHA-256 |
 |---|---|
 | Live baseline | `7CB51ECA0BC7357422DC6CA3C96A30F55ED0FAC2E284A5BA52AF634C5E08CF61` |
 | First live revision | `071B7198FFCC36AAB194D8882DDC0EBBD4ABAD09DA898AD5279DBDB73E2AC79E` |
-| Revised packed workbench | `140478C7B4BEB2951629739C5FDB9330D7FA75876521D675A46533D6FE417C64` |
-| Revised manual build | `169DB70DF033F2E8208CA513BF79F4973425519CD0C10C4A3E34BB5A3B103083` |
+| Intermediate packed workbench | `140478C7B4BEB2951629739C5FDB9330D7FA75876521D675A46533D6FE417C64` |
+| Final packed workbench | `957E88119BC146CF3CA1FEF6C9EFCE4A9D4EE92681F6E128B3C967766A847AB9` |
+| Installed manual build | `6DC8AD97613D43038C451442820FB26ADAB8AE695A19E882298AB03BA89E5173` |
 
-Private evidence in `E:\OSF-Private\sprint-knees-20261218` includes the raw runs in `base` and `knee20`, synchronized video and frame indexes in `knee20`, packed replays in `unload` and the pending builds in `plant`.
+Private evidence in `E:\OSF-Private\sprint-knees-20261218` includes the raw runs in `base`, `knee20`, `plant` and `stride`, packed replays in `unload`, and the deployment receipt in `stride`. The comparison videos and frame indexes at the top level compare `knee20` with `stride`. See `A-to-D.mp4` at 3.4 s for M01.
 
 ## Remote review and media delivery
 
