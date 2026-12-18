@@ -653,8 +653,8 @@ namespace OSF::Locomotion::Bench
 		// Register 4 active leases & 4 pose layers
 		const std::uint64_t nowNs = 1'000'000'000ull;
 		for (int i = 0; i < 4; ++i) {
-			(void)bus.AcquireLease("BenchPlugin", kOSFLease_YieldHeadNeck, 60000u, 0u, nowNs);
-			(void)bus.RegisterPoseLayer("BenchLayer", kOSFPoseStage_PostLocomotion, i * 10,
+			(void)bus.AcquireLease(kOSFLease_YieldHeadNeck, 60000u, 0u, nowNs);
+			(void)bus.RegisterPoseLayer(kOSFPoseStage_PostLocomotion, i * 10,
 				[](const OSFPoseLayerContextV1*, void*) {}, nullptr);
 		}
 		std::array<PoseLayerDispatchEntry, CharacterBusCore::kMaxPoseLayers> layerBuf{};
