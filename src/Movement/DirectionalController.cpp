@@ -32,6 +32,7 @@
 #include <intrin.h>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -48,12 +49,10 @@ namespace OSF::Locomotion::Movement
 		// on camera exit, so check currentState in each hook. Leave the setting
 		// off at startup and outside third person. Clear it and reset movement
 		// in ThirdPersonState::End (slot 11), SyncMenuAndCameraState and OnWorldReset.
-		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };  // RVA 0x5f44850
+		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };
 		constexpr const char*    kExpectedSettingName = "bUseScreenSpaceMovement:Controls";
 
 		constexpr auto kThirdPersonStateVtbl = RE::VTABLE::ThirdPersonState[0];
-		constexpr std::size_t    kThirdPersonEndSlot = 11;           // +0x58 = 0x141e951b0 (verified 1.16.244.0)
-		constexpr std::size_t    kThirdPersonUpdateSlot = 12;        // +0x60 = 0x141e954a0 (verified 1.16.244.0)
 		constexpr std::size_t    kThirdPersonIsFreeRotSlot = 22;     // +0xB0 = 0x141e95320 (verified 1.16.244.0)
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpFreeRotXOffset = 0x1E4;
@@ -66,95 +65,25 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kTpScreenSpaceFreeRotOffset = 0x28F;// verified 0x141e94ccc / 0x141e94d81 / 0x141e9a40c / 0x141e9a4a6
 		constexpr std::ptrdiff_t kTpIsAimingOffset = 0x290;          // native 3P ADS flag (0x141e95dce / 0x141e95ef9)
 
-		// PlayerCharacter primary vtable (RVA 0x4cbc448, ID 452447, COL subobject offset 0),
-		// slot 382 (+0xBF0) = ShouldTurnWithCamera (0x141a338b0, ID 102676).
-		// Even with bUseScreenSpaceMovement:Controls = 1, ShouldTurnWithCamera returns true whenever
-		// mouse look is active without vanity-cam held ([PlayerControls+0x220]+0x58 && ![+0xB2]).
-		// When ShouldTurnWithCamera is true:
-		//   1. ThirdPersonState::HandleLookInput (0x141e9a71a, virtual) zeroes freeRotX every frame
-		//      so the camera cannot orbit.
-		//   2. PlayerCharacter::FilterMovementData (0x141a64a34, direct CALL5) reads PlayerControls+0x64
-		//      (mouse look) to turn the player in place and snaps heading to currentYaw on WASD.
-		//   3. PlayerCharacter+0x6A0 slot 4 (0x141a65155, direct CALL5) returns false, disabling
-		//      MovementHandlerAgentPlayerControls smooth screen-space yaw convergence.
-		//   4. YawRateHelper (0x141a3bdc0, direct CALL5) & camera node update (0x141e8753f, direct CALL5)
-		//      treat the player as camera-locked.
-		// Returning false from ShouldTurnWithCamera while holstered in 3rd person lets all 15
-		// bUseScreenSpaceMovement engine paths operate cleanly end-to-end.
+		// Mouse look forces camera-relative heading through both virtual and direct calls.
 		constexpr auto kPlayerCharacterVtbl = RE::VTABLE::PlayerCharacter[41];
-		constexpr std::size_t    kPlayerShouldTurnWithCameraSlot = 382;
 		// Target: PlayerCharacter::ShouldTurnWithCamera (ID 102676, RVA 0x1a338b0)
 
-		constexpr REL::ID        kFilterMovementDataId{ 102905 };    // RVA 0x1a64700
-		constexpr std::ptrdiff_t kFilterShouldTurnCallOff = 0x334;   // 0x141a64a34
+		constexpr REL::ID        kFilterMovementDataId{ 102905 };
 
-		constexpr REL::ID        kSmoothScreenSpaceTurnId{ 102908 }; // RVA 0x1a65130 (vtbl 452435 slot 4)
-		constexpr std::ptrdiff_t kSmoothTurnShouldTurnCallOff = 0x25;// 0x141a65155
+		constexpr REL::ID        kSmoothScreenSpaceTurnId{ 102908 };
 
-		constexpr REL::ID        kYawRateHelperId{ 102708 };         // RVA 0x1a3bda0
-		constexpr std::ptrdiff_t kYawRateShouldTurnCallOff = 0x20;   // 0x141a3bdc0
+		constexpr REL::ID        kYawRateHelperId{ 102708 };
 
-		constexpr REL::ID        kTpCameraNodeUpdateId{ 113343 };    // RVA 0x1e86cd0
-		constexpr std::ptrdiff_t kTpCamNodeShouldTurnCallOff = 0x86f;// 0x141e8753f
+		constexpr REL::ID        kTpCameraNodeUpdateId{ 113343 };
 
-		// PlayerCharacter::UpdateGraphVariables (RVA 0x1a3ce80, ID 102724) + 0x253 -> 0x141a3d0d3:
-		// Direct CALL5 to ShouldTurnWithCamera (0x141a338b0). Feeds the result into SetGraphVariableBool
-		// (0x141a3d668); when true, Havok's locomotion graph rotates extracted root motion (anim dPos)
-		// by camYaw - head so WASD moves along camYaw instead of character heading.
-		constexpr REL::ID        kGraphVarsUpdateId{ 102724 };       // RVA 0x1a3ce80
-		constexpr std::ptrdiff_t kGraphVarsShouldTurnCallOff = 0x253;// 0x141a3d0d3
-		// SetGraphVariableFloat (RVA 0xf0a450, ID 73225):
-		//   ID 102724 + 0x837 (0x141a3d6b7) writes "LookHeadingOffset" = WrapPi(camYaw - head)
-		//   ID 102724 + 0x85B (0x141a3d6db) writes "LookHeading"       = WrapPi(camYaw)
-		// When LookHeadingOffset != 0, Starfield's Havok locomotion graph rotates extracted root motion
-		// (BSTransformDeltaEvent.deltaPos) by LookHeadingOffset so the capsule moves along camYaw instead
-		// of character heading. Zeroing LookHeadingOffset (and setting LookHeading = WrapPi(head)) while
-		// holstered 360 mode is active keeps Havok root motion aligned with the character's forward heading.
-		constexpr std::ptrdiff_t kLookHeadingOffsetCallOff = 0x837;  // 0x141a3d6b7 -> SetGraphVariableFloat (ID 73225)
-		constexpr std::ptrdiff_t kLookHeadingCallOff = 0x85B;        // 0x141a3d6db -> SetGraphVariableFloat (ID 73225)
-
-		// ApplyMovement (0x1412b0170, ID 82091) + 0x4A4 -> 0x1412b0614: `call qword ptr [rax + 0xbf0]`.
-		// During vanilla Idle -> Run_Start (~0.9s), the behavior graph sets actor flag 0x800; if this
-		// call site sees ShouldTurnWithCamera() == false (r12b = 0), ApplyMovement zeroes dt * yawVel
-		// (0x1412b0681) and keeps only vanilla Run_Start's 0-yaw root motion. Returning true at THIS
-		// specific call site (0x1412b0614 -> ret 0x1412b061a) tells ApplyMovement to apply
-		// MovementController.angVel (0 when standing still, ±9.6 rad/s when turning) from frame 1.
-		//
-		// ApplyMovement + 0x899 -> 0x1412b0a09: direct CALL5 to CommitMovementDelta (0x1412afaf0, ID 82089).
-		// During Starfield's ~1.0s post-touchdown JumpLand graph state, ApplyMovement takes its motion-driven
-		// branch (0x1412b09a5) which bypasses MovementPostUpdateArbiter::SetDelta and commits vanilla 5.0 m/s
-		// straight-ahead delta directly into CommitMovementDelta. Hooking this CALL5 closes that ~1.0s blind
-		// spot so SmoothMover controls horizontal velocity on touchdown (leaving airborne,
-		// boostpack, mantle, and vertical dPos[2] untouched).
-		constexpr REL::ID        kApplyMovementId{ 82091 };          // RVA 0x12b0170
+		constexpr REL::ID        kGraphVarsUpdateId{ 102724 };
+		constexpr REL::ID        kApplyMovementId{ 82091 };
 		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (6-byte virtual call [rax+0xbf0])
 		constexpr std::ptrdiff_t kApplyMoveShouldTurnLen = 6;
-		constexpr std::ptrdiff_t kApplyMoveCommitCallOff = 0x899;    // 0x1412b0a09 -> CommitMovementDelta (ID 82089)
 
-		// Verified 1.16.244.0 bhkCharacterController 3D velocity override & native mantle suppression:
-		//   - Actor::UpdateCharacterControllerMove (ID 1016717, RVA 0x1912c20):
-		//       + 0x79D -> 0x1419133bd: primary human/player CALL5 to bhkCharacterController::Move (ID 125747, RVA 0x23ad990)
-		//       + 0xB2E -> 0x14191374e: secondary CALL5 to bhkCharacterController::Move
-		//     CommitMovementDelta (0x1412afaf0) dispatches human actors (no ECS body at 0x1412afc5a)
-		//     via PlayerCharacter::vtable[+0x6A0] (0x1418eae50) -> 0x141912c20, which zeroes
-		//     moveInput+0x2A at 0x141913181 before calling bhkCharacterController::Move.
-		//   - CommitMovementDeltaHelper (ID 57401, RVA 0x0938cb0) + 0x9DA -> 0x14093968a:
-		//     ECS-body CALL5 to bhkCharacterController::Move (also clears moveInput+0x2A at 0x140939661).
-		//     When moveInput+0x2A = 1 AND bhkCharacterController+0x4B4 = 1 during an active
-		//     kOSFMoveDrive_OverrideZ/AdditiveZ drive, bhkCharacterController::Move (0x1423ae352..0x1423ae373)
-		//     preserves vel.z and OnGround (0x1423f0c16), Jumping (0x1423f1ddd), and InAir (0x1423f1825)
-		//     all route the exact 3D desiredVelocity straight into outVelocity while preserving full
-		//     Havok capsule collision.
-		//   - TryStartMantleCaller (ID 101218, RVA 0x1953f60) + 0x49D -> 0x1419543fd:
-		//     Sole direct CALL5 to PlayerCharacter::TryStartMantle (ID 102663, RVA 0x1a2ed80).
-		//     Suppressed strictly while an external full-body traversal lease or MovementDrive owns
-		//     the player (plus a brief 250ms post-traversal grace window) so Starfield's native mantle
-		//     cannot hijack custom parkour climbs/catches mid-maneuver.
-		constexpr REL::ID        kActorCharMoveId{ 1016717 };        // RVA 0x1912c20 (human/player path)
-		constexpr std::ptrdiff_t kActorCharMovePrimaryCallOff = 0x79D;   // 0x1419133bd (E8 CE A5 A9 00)
-		constexpr std::ptrdiff_t kActorCharMoveSecondaryCallOff = 0xB2E; // 0x14191374e (E8 3D A2 A9 00)
-		constexpr REL::ID        kCommitMoveHelperId{ 57401 };       // RVA 0x0938cb0 (ECS path)
-		constexpr std::ptrdiff_t kCommitMoveBhkMoveCallOff = 0x9DA;  // 0x14093968a -> bhkCharacterController::Move (ID 125747)
+		constexpr REL::ID        kActorCharMoveId{ 1016717 };
+		constexpr REL::ID        kCommitMoveHelperId{ 57401 };
 		constexpr std::ptrdiff_t kMoveInputAllowVerticalOffset = 0x2A;
 		constexpr std::ptrdiff_t kCharCtrlWallNormalOffset = 0x120;  // outward world wall contact normal (float[4]; negated @ 0x141a2ee1c)
 		constexpr std::ptrdiff_t kCharCtrlContextOffset = 0x2C0;     // hkpCharacterContext subobject (@ 0x141954131 / 0x1423f17cd)
@@ -171,49 +100,17 @@ namespace OSF::Locomotion::Movement
 		constexpr std::uint32_t  kCharFlagSupported = 0x100u;
 		constexpr std::uint64_t  kGraphFlagIsMantling = 0x400000000ull;
 
-		// Verified 1.16.244.0 vanilla Mantle takeover & ctrl+0x4B4 source ownership:
-		//   1. Actor::ProcessEvent(BSTransformDeltaEvent) (ID 101218, RVA 0x1953f60):
-		//        + 0x1C5 -> 0x141954125: CALL5 to HasGraphFlag (ID 73240, RVA 0x0f0c480) with bit 34 (IsMantling).
-		//          The very next instruction (`0x14195412a: mov [r14+0x4b4], al`) overwrites bhkCharacterController+0x4B4
-		//          every single frame! Returning true here during active external 3D traversal keeps ctrl+0x4B4 = 1
-		//          continuously instead of fighting Havok gravity at 72 Hz.
-		//        + 0x49D -> 0x1419543fd: Sole direct CALL5 to PlayerCharacter::TryStartMantle (ID 102663, RVA 0x1a2ed80).
-		//   2. InAir::update (ID 126402, RVA 0x23f1690) + 0x14B -> 0x1423f17db: CALL5 to GetCharState (ID 35615, RVA 0x02b5f30)
-		//      immediately after `0x1423f17c7: mov byte ptr [rdi+0x4b4], 0` and before calling OnGround::update.
-		//      Restoring ctrl+0x4B4 = 1 here prevents stray ledge touches from snapping the capsule to ground mid-climb.
-		//   3. PlayerControls::JumpHandler (ID 82233 + 0x81), JetpackSM::JetpackState<Active> (ID 96532 + 0x113), and
-		//      JetpackEffect (ID 96558 + 0x14C): exact vanilla IsMantling CALL5 guards suppressing jump/boostpack conflicts.
-		constexpr REL::ID        kTryStartMantleCallerId{ 101218 };  // RVA 0x1953f60
-		constexpr std::ptrdiff_t kMantleFlagSyncCallOff = 0x1C5;     // 0x141954125 -> HasGraphFlag (ID 73240)
-		constexpr std::ptrdiff_t kTryStartMantleCallOff = 0x49D;     // 0x1419543fd -> TryStartMantle (ID 102663)
-		constexpr REL::ID        kInAirUpdateId{ 126402 };           // RVA 0x23f1690
-		constexpr std::ptrdiff_t kInAirPostClearStateCallOff = 0x14B;// 0x1423f17db -> GetCharState (ID 35615)
-		constexpr REL::ID        kJumpHandlerId{ 82233 };            // RVA 0x12bc2f0
-		constexpr std::ptrdiff_t kJumpHandlerMantleCallOff = 0x81;   // 0x1412bc371 -> HasGraphFlag
-		constexpr REL::ID        kJetpackStateActiveId{ 96532 };     // RVA 0x17518f0
-		constexpr std::ptrdiff_t kJetpackActiveMantleCallOff = 0x113;// 0x141751a03 -> HasGraphFlag
-		constexpr REL::ID        kJetpackEffectId{ 96558 };          // RVA 0x1752d20
-		constexpr std::ptrdiff_t kJetpackEffectMantleCallOff = 0x14C;// 0x141752e6c -> HasGraphFlag
+		constexpr REL::ID        kTryStartMantleCallerId{ 101218 };
+		constexpr REL::ID        kInAirUpdateId{ 126402 };
+		constexpr REL::ID        kJumpHandlerId{ 82233 };
+		constexpr REL::ID        kJetpackStateActiveId{ 96532 };
+		constexpr REL::ID        kJetpackEffectId{ 96558 };
 
-		// PlayerCharacter + 0x38 BSTEventSink<BSTransformDeltaEvent> (RVA 0x4cbc418, ID 452443,
-		// COL +0x38, slot 1 = ApplyMovement) and MovementPostUpdateArbiter + 0x20 (RVA 0x4d938e0,
-		// ID 478990, COL +0x20, slot 1 = SetDelta):
-		// Used to eliminate the wide sideways U-turn arc during sharp 180-deg W->S reversals while
-		// keeping Havok's DirectionSmoothed at 0 deg (zero post-turn overshoot).
 		constexpr auto kPlayerApplyMoveVtbl = RE::VTABLE::PlayerCharacter[39];
 		constexpr auto kArbiterSetDeltaVtbl = RE::VTABLE::MovementPostUpdateArbiter[2];
 		constexpr std::ptrdiff_t kPlayerApplyMoveSubobjOffset = 0x38;
 
-		// PlayerCharacter + 0x6A0 IMovementPlayerControlsFilter vtable (RVA 0x4cbbcd0, ID 452435,
-		// COL subobject offset 0x6A0):
-		//   slot 1 (+0x08) = FilterMovementData (0x141a64700, ID 102905): reversal braking speed scale.
-		//   slot 2 (+0x10) = CanPickStartOrTurnIdle (0x141a650d0): gates MovementHandlerAgentPlayerControls
-		//                    0x14068d0ae -> 0x14068d910 (bDoPlayerControlsPickIdle:Controls). Returning false
-		//                    while holstered 360-deg mode is active prevents vanilla PickIdle from locking
-		//                    r15b=1 and bypassing outData.yawVel during 180-deg pivots.
 		constexpr auto kPlayerFilterVtbl = RE::VTABLE::PlayerCharacter[0];
-		constexpr std::size_t    kPlayerFilterMovementDataSlot = 1;
-		constexpr std::size_t    kPlayerFilterCanPickIdleSlot = 2;
 		constexpr std::ptrdiff_t kPlayerFilterSubobjectOffset = 0x6A0;
 		constexpr std::ptrdiff_t kMovementOutputAngVelZOffset = 0x18;
 		constexpr std::ptrdiff_t kMovementOutputSpeedOffset = 0x30;
@@ -230,20 +127,6 @@ namespace OSF::Locomotion::Movement
 		constexpr std::size_t kIsUsingScreenSpaceStealLen = 6;
 		using IsUsingScreenSpace_t = bool (*)(void*);
 
-		using TpEnd_t = void(void*);
-		using TpUpdate_t = void(void*, void*);
-		using ShouldTurnWithCamera_t = bool(void*);
-		using FilterMovementData_t = void(void*, const void*, void*, float);
-		using FilterCanPickIdle_t = bool(void*);
-		using SetGraphVarFloat_t = bool(void*, const void*, float, bool);
-		using ApplyMovement_t = std::uint64_t(void*, void*);
-		using ArbiterSetDelta_t = void(void*, float*, const float*);
-		using CommitMovementDelta_t = void(void*, void*, float, float*, float*, void*);
-		using BhkCharCtrlMove_t = std::uint32_t(void*, void*);
-		using TryStartMantle_t = void(void*);
-		using HasGraphFlag_t = bool(void*, std::uint64_t);
-		using GetCharState_t = std::uint32_t(void*);
-
 		// bhkCharProxyController+0x20, 1.16.244.0. The post-step call at
 		// 0x1423BE899 supplies the position dispatched at 0x1423BEAFA.
 		// Leave the separate query at 0x141B02D85 and all other callers alone.
@@ -252,41 +135,6 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
 		using ControllerPosition = void(void*, float*, bool);
 
-		struct DirectionalHooks
-		{
-			std::optional<REL::THookVFT<ControllerPosition>>     proxyPosition;
-			std::optional<REL::THookVFT<TpEnd_t>>                tpEnd;
-			std::optional<REL::THookVFT<TpUpdate_t>>             tpUpdate;
-			std::optional<REL::THookVFT<ShouldTurnWithCamera_t>> shouldTurnVft;
-			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnFilterCall;
-			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnSmoothCall;
-			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnYawRateCall;
-			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnCamNodeCall;
-			std::optional<REL::THook<ShouldTurnWithCamera_t>>    shouldTurnGraphVarsCall;
-			std::optional<REL::THook<SetGraphVarFloat_t>>        lookHeadingOffsetCall;
-			std::optional<REL::THook<SetGraphVarFloat_t>>        lookHeadingCall;
-			std::optional<REL::THookVFT<FilterMovementData_t>>   filterMoveVft;
-			std::optional<REL::THookVFT<FilterCanPickIdle_t>>    filterCanPickIdleVft;
-			std::optional<REL::THookVFT<ApplyMovement_t>>        applyMoveVft;
-			std::optional<REL::THookVFT<ArbiterSetDelta_t>>      arbiterSetDeltaVft;
-			std::optional<REL::THook<CommitMovementDelta_t>>     commitMoveDeltaCall;
-			std::optional<REL::THook<BhkCharCtrlMove_t>>         bhkCharMovePrimary;
-			std::optional<REL::THook<BhkCharCtrlMove_t>>         bhkCharMoveSecondary;
-			std::optional<REL::THook<BhkCharCtrlMove_t>>         bhkCharMoveEcs;
-			std::optional<REL::THook<TryStartMantle_t>>          tryStartMantleCall;
-			std::optional<REL::THook<HasGraphFlag_t>>            mantleFlagSyncCall;
-			std::optional<REL::THook<GetCharState_t>>            inAirGuard3DCall;
-			std::optional<REL::THook<HasGraphFlag_t>>            jumpMantleGuardCall;
-			std::optional<REL::THook<HasGraphFlag_t>>            jetpackActiveMantleGuard;
-			std::optional<REL::THook<HasGraphFlag_t>>            jetpackEffectMantleGuard;
-		};
-
-		DirectionalHooks& HookSlots()
-		{
-			(void)REL::FHookStore::GetSingleton();
-			static DirectionalHooks hooks;
-			return hooks;
-		}
 		std::atomic<std::uintptr_t>                          g_isUsingScreenSpaceGateway{ 0 };
 		std::atomic_bool                                     g_isUsingScreenSpaceHooked{ false };
 		std::uintptr_t                                       g_applyMoveShouldTurnRetAddr = 0;
@@ -297,9 +145,14 @@ namespace OSF::Locomotion::Movement
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t>                           g_ext3DDriveLogCount{ 0u };
 #endif
-		thread_local bool                                    t_inPlayerApplyMove = false;
-		thread_local bool                                    t_appliedDeltaThisMove = false;
-		thread_local bool                                    t_smoothGroundMove = false;
+		struct PlayerMove
+		{
+			bool active = false;
+			bool appliedDelta = false;
+			bool smoothGround = false;
+		};
+		thread_local PlayerMove g_playerMove;
+
 		std::uintptr_t                                       g_actorSyncReturn = 0;
 		std::atomic<std::uintptr_t>                          g_pendingGroundSync{ 0 };
 		std::atomic_bool                                     g_pendingSmoothMove{ false };
@@ -583,61 +436,132 @@ namespace OSF::Locomotion::Movement
 			return player && actor == static_cast<const void*>(player);
 		}
 
-		bool Hook_ShouldTurnWithCamera_VFT(void* actor)
+		// ApplyMovement needs yaw velocity on the first stride. Other callers must allow free orbit.
+		struct TurnWithCamera
 		{
-			if (g_applyMoveShouldTurnRetAddr != 0 &&
-				reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == g_applyMoveShouldTurnRetAddr) {
-				if (ShouldSuppressPlayerTurnWithCamera(actor)) {
-					return true;
-				}
-				// Let active external Character Bus heading/yaw drives rotate the player from Frame 0
-				// even if 360° directional movement is toggled off.
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && actor == static_cast<const void*>(player)) {
-					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
-					if (extDrive.active &&
-					    ((extDrive.flags & (kOSFMoveDrive_TargetHeading | kOSFMoveDrive_YawRate)) != 0u)) {
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
+					kPlayerCharacterVtbl, 382, Modified };
+				return hook;
+			}
+
+			static bool Modified(void* actor)
+			{
+				if (reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == g_applyMoveShouldTurnRetAddr) {
+					if (ShouldSuppressPlayerTurnWithCamera(actor)) {
 						return true;
 					}
+					// Let active external Character Bus heading/yaw drives rotate the player from Frame 0
+					// even if 360° directional movement is toggled off.
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && actor == static_cast<const void*>(player)) {
+						const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+						if (extDrive.active &&
+						    ((extDrive.flags & (kOSFMoveDrive_TargetHeading | kOSFMoveDrive_YawRate)) != 0u)) {
+							return true;
+						}
+					}
+					return Original()(actor);
 				}
-				return (*HookSlots().shouldTurnVft)(actor);
-			}
-			if (ShouldSuppressPlayerTurnWithCamera(actor)) {
-				return false;
-			}
-			return (*HookSlots().shouldTurnVft)(actor);
-		}
-
-		template <auto HookMember>
-		bool Hook_ShouldTurnWithCamera_Call(void* actor)
-		{
-			if (ShouldSuppressPlayerTurnWithCamera(actor)) {
-				return false;
-			}
-			return (*(HookSlots().*HookMember))(actor);
-		}
-
-		bool Hook_SetLookHeadingOffset(void* graphHolder, const void* varName, float value, bool flag)
-		{
-			if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
-					return (*HookSlots().lookHeadingOffsetCall)(graphHolder, varName, 0.0f, flag);
+				if (ShouldSuppressPlayerTurnWithCamera(actor)) {
+					return false;
 				}
+				return Original()(actor);
 			}
-			return (*HookSlots().lookHeadingOffsetCall)(graphHolder, varName, value, flag);
-		}
+		};
 
-		bool Hook_SetLookHeading(void* graphHolder, const void* varName, float value, bool flag)
+		struct TurnWithCameraCalls
 		{
-			if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
-					return (*HookSlots().lookHeadingCall)(graphHolder, varName, WrapPi(player->data.angle.z), flag);
-				}
+			using Hook = REL::THook<bool(void*)>;
+
+			static Hook& OriginalFilter()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
+					kFilterMovementDataId, 0x334, Modified<OriginalFilter> };
+				return hook;
 			}
-			return (*HookSlots().lookHeadingCall)(graphHolder, varName, value, flag);
-		}
+
+			static Hook& OriginalSmooth()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
+					kSmoothScreenSpaceTurnId, 0x25, Modified<OriginalSmooth> };
+				return hook;
+			}
+
+			static Hook& OriginalYawRate()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
+					kYawRateHelperId, 0x20, Modified<OriginalYawRate> };
+				return hook;
+			}
+
+			static Hook& OriginalCameraNode()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
+					kTpCameraNodeUpdateId, 0x86f, Modified<OriginalCameraNode> };
+				return hook;
+			}
+
+			static Hook& OriginalGraphVars()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
+					kGraphVarsUpdateId, 0x253, Modified<OriginalGraphVars> };
+				return hook;
+			}
+
+			template <auto Original>
+			static bool Modified(void* actor)
+			{
+				if (ShouldSuppressPlayerTurnWithCamera(actor)) {
+					return false;
+				}
+				return Original()(actor);
+			}
+		};
+
+		// Keep extracted root motion aligned with character heading while the camera orbits.
+		struct SetLookHeadingOffset
+		{
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
+					kGraphVarsUpdateId, 0x837, Modified };
+				return hook;
+			}
+
+			static bool Modified(void* graphHolder, const void* varName, float value, bool flag)
+			{
+				if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+						return Original()(graphHolder, varName, 0.0f, flag);
+					}
+				}
+				return Original()(graphHolder, varName, value, flag);
+			}
+		};
+
+		struct SetLookHeading
+		{
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] SetGraphVarFloat (LookHeading CALL5)",
+					kGraphVarsUpdateId, 0x85B, Modified };
+				return hook;
+			}
+
+			static bool Modified(void* graphHolder, const void* varName, float value, bool flag)
+			{
+				if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+						return Original()(graphHolder, varName, WrapPi(player->data.angle.z), flag);
+					}
+				}
+				return Original()(graphHolder, varName, value, flag);
+			}
+		};
 
 		RE::Setting& ScreenSpaceSetting() noexcept
 		{
@@ -751,13 +675,23 @@ namespace OSF::Locomotion::Movement
 			g_thirdPersonStateDirty.store(false, std::memory_order_release);
 		}
 
-		void Hook_ThirdPersonEnd(void* self)
+		struct ThirdPersonEnd
 		{
-			if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(self)) {
-				DisarmThirdPersonOwnership(self);
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] ThirdPersonState::End",
+					kThirdPersonStateVtbl, 11, Modified };
+				return hook;
 			}
-			(*HookSlots().tpEnd)(self);
-		}
+
+			static void Modified(void* self)
+			{
+				if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(self)) {
+					DisarmThirdPersonOwnership(self);
+				}
+				Original()(self);
+			}
+		};
 
 		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
 		constexpr auto kControlMapVtbl = RE::VTABLE::ControlMap[0];
@@ -831,10 +765,22 @@ namespace OSF::Locomotion::Movement
 			return weaponState == 0 && !input.IsHeld(Input::Action::kDraw);
 		}
 
-		void Hook_ThirdPersonUpdate(void* self, void* cameraNode)
+		struct ThirdPersonUpdate
+		{
+			static void Modified(void* self, void* cameraNode);
+
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] ThirdPersonState::Update",
+					kThirdPersonStateVtbl, 12, Modified };
+				return hook;
+			}
+		};
+
+		void ThirdPersonUpdate::Modified(void* self, void* cameraNode)
 		{
 			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(self)) {
-				(*HookSlots().tpUpdate)(self, cameraNode);
+				Original()(self, cameraNode);
 				return;
 			}
 #if OSF_LOCOMOTION_PROFILING
@@ -1029,7 +975,7 @@ namespace OSF::Locomotion::Movement
 #if OSF_LOCOMOTION_PROFILING
 			tpPreScope.FinishNow();
 #endif
-			(*HookSlots().tpUpdate)(self, cameraNode);
+			Original()(self, cameraNode);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
@@ -1072,29 +1018,32 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
-		std::uint64_t Hook_PlayerApplyMovement(void* thisPlus38, void* motionData)
+		struct PlayerApplyMovement
 		{
-			bool isPlayer = false;
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::ApplyMovement",
+					kPlayerApplyMoveVtbl, 1, Modified };
+				return hook;
+			}
+
+			static std::uint64_t Modified(void* sink, void* motionData)
 			{
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				isPlayer = player && thisPlus38 &&
-					(reinterpret_cast<const std::byte*>(thisPlus38) - kPlayerApplyMoveSubobjOffset ==
-					 reinterpret_cast<const std::byte*>(player));
+				if (!player || sink != static_cast<const RE::BSTEventSink<RE::BSTransformDeltaEvent>*>(player)) {
+					return Original()(sink, motionData);
+				}
+
+				// Nested movement dispatch must resume its caller's delta and grounding state.
+				const auto previous = g_playerMove;
+				{
+					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
+					g_playerMove = { .active = true };
+				}
+				const REX::TScopeExit restore{ [previous]() noexcept { g_playerMove = previous; } };
+				return Original()(sink, motionData);
 			}
-			if (isPlayer) {
-				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
-				t_inPlayerApplyMove = true;
-				t_appliedDeltaThisMove = false;
-				t_smoothGroundMove = false;
-			}
-			const auto res = (*HookSlots().applyMoveVft)(thisPlus38, motionData);
-			if (isPlayer) {
-				t_inPlayerApplyMove = false;
-				t_appliedDeltaThisMove = false;
-				t_smoothGroundMove = false;
-			}
-			return res;
-		}
+		};
 
 		[[nodiscard]] bool IsExternalMovementYielded() noexcept
 		{
@@ -1104,89 +1053,113 @@ namespace OSF::Locomotion::Movement
 			return Audio::Footsteps::IsGravDashActive() || Audio::Footsteps::IsExternalGlideActive();
 		}
 
-		void Hook_ArbiterSetDelta(void* arbiter, float* dPos, const float* dRot)
+		struct ArbiterSetDelta
 		{
-			if (t_inPlayerApplyMove && dPos && dRot) {
-				auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
-					const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
-					if (extDrive.active &&
-					    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
-						t_appliedDeltaThisMove = true;
-						const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-						const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
-						if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
-							SmoothMover::WorldDeltaToActorLocal(
-								extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, dPos[0], dPos[1]);
-						}
-						if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
-							dPos[2] = extDrive.velWorld[2] * dt;
-						} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
-							dPos[2] += extDrive.velWorld[2] * dt;
-						}
-						(*HookSlots().arbiterSetDeltaVft)(arbiter, dPos, dRot);
-						return;
-					}
-				}
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] MovementPostUpdateArbiter::SetDelta",
+					kArbiterSetDeltaVtbl, 1, Modified };
+				return hook;
 			}
 
-			const bool holsteredActive = g_active.load(std::memory_order_relaxed);
-			const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
-			if (t_inPlayerApplyMove && dPos && dRot && (holsteredActive || combatSmoothActive) &&
-			    IsInThirdPersonCameraNow()) {
-				t_appliedDeltaThisMove = true;
-				const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-				const auto input = Input::ReadSnapshot();
-				auto* player = RE::PlayerCharacter::GetSingleton();
-				// A one-frame Z change can be a stair or curb. Use the native state,
-				// sustained falls, direct input and external control flags to decide when to yield.
-				const bool specialInput = input.IsHeld(Input::Action::kJump) ||
-				                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
-				                          IsExternalMovementYielded();
+			static void Modified(void* arbiter, float* dPos, const float* dRot)
+			{
+				if (g_playerMove.active && dPos && dRot) {
+					auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
+						const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+						if (extDrive.active &&
+						    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
+							g_playerMove.appliedDelta = true;
+							const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+							const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
+							if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
+								SmoothMover::WorldDeltaToActorLocal(
+									extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, dPos[0], dPos[1]);
+							}
+							if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
+								dPos[2] = extDrive.velWorld[2] * dt;
+							} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
+								dPos[2] += extDrive.velWorld[2] * dt;
+							}
+							Original()(arbiter, dPos, dRot);
+							return;
+						}
+					}
+				}
 
-				if (player && !specialInput) {
-					const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
-					const bool useSmooth =
-						(holsteredActive
-							? g_smoothMoverAllowed.load(std::memory_order_relaxed)
-							: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
-						g_smoothValid.load(std::memory_order_relaxed);
+				const bool holsteredActive = g_active.load(std::memory_order_relaxed);
+				const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
+				if (g_playerMove.active && dPos && dRot && (holsteredActive || combatSmoothActive) &&
+				    IsInThirdPersonCameraNow()) {
+					g_playerMove.appliedDelta = true;
+					const float dt = std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+					const auto input = Input::ReadSnapshot();
+					auto* player = RE::PlayerCharacter::GetSingleton();
+					// A one-frame Z change can be a stair or curb. Use the native state,
+					// sustained falls, direct input and external control flags to decide when to yield.
+					const bool specialInput = input.IsHeld(Input::Action::kJump) ||
+					                          g_nativeMovementOverride.load(std::memory_order_relaxed) ||
+					                          IsExternalMovementYielded();
 
-					if (useSmooth) {
-						t_smoothGroundMove = holsteredActive;
-						// Write horizontal movement in actor space. Preserve the game's vertical
-						// delta and its rotation during combat.
-						const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
-						const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
-						SmoothMover::WorldDeltaToActorLocal(
-							cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
-					} else if (holsteredActive && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
-						// Fallback (e.g. OSF followActor overlay or SmoothMover yielded): align vanilla root motion cleanly along desired 360-deg yaw.
-						const float stepDist = std::hypot(dPos[0], dPos[1]);
-						const float inputMag = std::hypot(input.moveX, input.moveY);
-						if (inputMag > 0.08f && stepDist > 1e-6f) {
-							const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
-								? g_camWorldYaw.load(std::memory_order_relaxed)
-								: actorHeading;
-							const float desiredWorldYaw = Wrap2Pi(camWorldYaw + std::atan2(input.moveX, input.moveY));
-							const float headingErr = WrapPi(desiredWorldYaw - actorHeading);
-							if (std::abs(headingErr) > 0.005f) {
-								dPos[0] = std::sin(headingErr) * stepDist;
-								dPos[1] = std::cos(headingErr) * stepDist;
+					if (player && !specialInput) {
+						const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
+						const bool useSmooth =
+							(holsteredActive
+								? g_smoothMoverAllowed.load(std::memory_order_relaxed)
+								: g_combatSmoothAllowed.load(std::memory_order_relaxed)) &&
+							g_smoothValid.load(std::memory_order_relaxed);
+
+						if (useSmooth) {
+							g_playerMove.smoothGround = holsteredActive;
+							// Write horizontal movement in actor space. Preserve the game's vertical
+							// delta and its rotation during combat.
+							const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
+							const float cmdVy = g_cmdVelY.load(std::memory_order_relaxed);
+							SmoothMover::WorldDeltaToActorLocal(
+								cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
+						} else if (holsteredActive && !g_osfMovementLocked.load(std::memory_order_relaxed)) {
+							// Fallback (e.g. OSF followActor overlay or SmoothMover yielded): align vanilla root motion cleanly along desired 360-deg yaw.
+							const float stepDist = std::hypot(dPos[0], dPos[1]);
+							const float inputMag = std::hypot(input.moveX, input.moveY);
+							if (inputMag > 0.08f && stepDist > 1e-6f) {
+								const float camWorldYaw = g_hasCamWorldYaw.load(std::memory_order_acquire)
+									? g_camWorldYaw.load(std::memory_order_relaxed)
+									: actorHeading;
+								const float desiredWorldYaw = Wrap2Pi(camWorldYaw + std::atan2(input.moveX, input.moveY));
+								const float headingErr = WrapPi(desiredWorldYaw - actorHeading);
+								if (std::abs(headingErr) > 0.005f) {
+									dPos[0] = std::sin(headingErr) * stepDist;
+									dPos[1] = std::cos(headingErr) * stepDist;
+								}
 							}
 						}
 					}
 				}
+				Original()(arbiter, dPos, dRot);
 			}
-			(*HookSlots().arbiterSetDeltaVft)(arbiter, dPos, dRot);
-		}
+		};
 
-		void Hook_CommitMovementDelta(
+		// Touchdown can commit motion directly without passing through the delta arbiter.
+		struct CommitMovementDelta
+		{
+			static void Modified(
+				void* actor, void* moveCtrl, float deltaTime, float* dPos, float* dRot, void* unk6);
+
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
+					kApplyMovementId, 0x899, Modified };
+				return hook;
+			}
+		};
+
+		void CommitMovementDelta::Modified(
 			void* actor, void* moveCtrl, float deltaTime, float* dPos, float* dRot, void* unk6)
 		{
 			// Ultra-fast non-player pass-through: never touch profiler/trace ring on 500k+ NPC physics ticks.
-			if (!t_inPlayerApplyMove || !dPos || !dRot) {
-				(*HookSlots().commitMoveDeltaCall)(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
+			if (!g_playerMove.active || !dPos || !dRot) {
+				Original()(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 				return;
 			}
 			{
@@ -1224,7 +1197,7 @@ namespace OSF::Locomotion::Movement
 							} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
 								dPos[2] += extDrive.velWorld[2] * dt;
 							}
-							t_smoothGroundMove = false;
+							g_playerMove.smoothGround = false;
 							handledExternalDrive = true;
 						}
 					}
@@ -1235,7 +1208,7 @@ namespace OSF::Locomotion::Movement
 					!g_groundMovementLocked.load(std::memory_order_relaxed) &&
 					!g_sneaking.load(std::memory_order_relaxed) && !g_powerTargetAimActive.load(std::memory_order_relaxed);
 				bool appliedSmoothThisCall = false;
-				if (!handledExternalDrive && (!t_appliedDeltaThisMove || checkStop)) {
+				if (!handledExternalDrive && (!g_playerMove.appliedDelta || checkStop)) {
 					const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 					const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 					if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
@@ -1261,11 +1234,11 @@ namespace OSF::Locomotion::Movement
 									if (motion.hasVelocity) {
 										motion.stopHeading.Commit(player->data.angle.z, dt,
 											std::hypot(input.moveX, input.moveY), dRot[2],
-											t_appliedDeltaThisMove, dPos[0], dPos[1]);
+											g_playerMove.appliedDelta, dPos[0], dPos[1]);
 									}
 								}
-								if (!t_appliedDeltaThisMove) {
-									t_smoothGroundMove = holsteredActive;
+								if (!g_playerMove.appliedDelta) {
+									g_playerMove.smoothGround = holsteredActive;
 									appliedSmoothThisCall = true;
 									const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 									const float cmdVx = g_cmdVelX.load(std::memory_order_relaxed);
@@ -1279,7 +1252,7 @@ namespace OSF::Locomotion::Movement
 				}
 				// Native movement (including first person) bypasses SmoothMover.
 				// Read the live handle here so expiry works even if the filter did not run.
-				if (!handledExternalDrive && !t_appliedDeltaThisMove && !appliedSmoothThisCall &&
+				if (!handledExternalDrive && !g_playerMove.appliedDelta && !appliedSmoothThisCall &&
 				    !g_osfMovementLocked.load(std::memory_order_relaxed) && !IsExternalMovementYielded()) {
 					const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 					if (surface.active) {
@@ -1321,7 +1294,7 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 #endif
-			(*HookSlots().commitMoveDeltaCall)(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
+			Original()(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 		}
 
 		bool IsExternal3DTraversalActive() noexcept
@@ -1350,7 +1323,7 @@ namespace OSF::Locomotion::Movement
 
 		void ApplyExternal3DMoveState(void* ctrl, void* moveInput) noexcept
 		{
-			if (!t_inPlayerApplyMove || !ctrl || !moveInput) {
+			if (!g_playerMove.active || !ctrl || !moveInput) {
 				return;
 			}
 			g_cachedPlayerCharCtrl.store(ctrl, std::memory_order_relaxed);
@@ -1455,90 +1428,104 @@ namespace OSF::Locomotion::Movement
 		void PrepareGroundSync(void* ctrl, bool hasInput)
 		{
 			const auto tag = hasInput ? reinterpret_cast<std::uintptr_t>(ctrl) : 0;
-			g_pendingSmoothMove.store(t_smoothGroundMove, std::memory_order_relaxed);
+			g_pendingSmoothMove.store(g_playerMove.smoothGround, std::memory_order_relaxed);
 			const bool missed = g_pendingGroundSync.exchange(tag, std::memory_order_acq_rel) != 0;
-			if (missed || !tag || !t_smoothGroundMove) {
+			if (missed || !tag || !g_playerMove.smoothGround) {
 				std::scoped_lock lock{ g_stateLock };
 				if (missed || !tag || tag != g_groundController) g_groundPosition.Reset();
-				if (!t_smoothGroundMove && !g_groundPosition.HasDelay()) {
+				if (!g_playerMove.smoothGround && !g_groundPosition.HasDelay()) {
 					g_pendingGroundSync.store(0, std::memory_order_release);
 					g_groundPosition.Reset();
 				}
 			}
 		}
 
-		void Hook_ProxyPosition(void* ctrl, float* out, bool offset) noexcept
+		// Only the post-step sync reads corrected XY. Leave other proxy callers alone.
+		struct ProxyPosition
 		{
-			try {
-				(*HookSlots().proxyPosition)(ctrl, out, offset);
-				if (!ctrl || !out || !offset ||
-					reinterpret_cast<std::uintptr_t>(_ReturnAddress()) != g_actorSyncReturn ||
-					g_pendingGroundSync.load(std::memory_order_acquire) != reinterpret_cast<std::uintptr_t>(ctrl)) {
-					return;
-				}
-
-				// Native +0x248 projects velocity through the unconsumed time
-				// (0x1423B9A4F). Change only this caller's XY copy. Preserve Z,
-				// the proxy cache, the controller and its collision response.
-				ControllerClock clock{};
-				alignas(16) float end[4]{};
-				const bool unlocked = !g_osfMovementLocked.load(std::memory_order_relaxed);
-				const bool eligible = g_pendingSmoothMove.load(std::memory_order_relaxed) &&
-					g_active.load(std::memory_order_relaxed) &&
-					g_smoothValid.load(std::memory_order_relaxed) &&
-					unlocked &&
-					!g_nativeMovementOverride.load(std::memory_order_relaxed) &&
-					*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(ctrl) + kCharCtrlStateOffset) == 0 &&
-					ReadControllerClock(ctrl, clock);
-				if (eligible) {
-					ReadControllerPosition(ctrl, end);
-				}
-
-				// The mantle guard covers the jump frame before the action can
-				// acquire its drive. Never call into the bus under g_stateLock.
-				const bool traversal = !eligible && unlocked &&
-					(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_TakeOverVanillaMantle);
-				std::scoped_lock lock{ g_stateLock };
-				auto tag = reinterpret_cast<std::uintptr_t>(ctrl);
-				if (!g_pendingGroundSync.compare_exchange_strong(tag, 0)) {
-					return;
-				}
-				if (tag != g_groundController) {
-					g_groundController = tag;
-					g_groundPosition.Reset();
-				}
-				if (!eligible && !traversal) {
-					g_groundPosition.Reset();
-					return;
-				}
-				const GroundPosition::XY native{ out[0], out[1] };
-				const auto xy = traversal ?
-					g_groundPosition.ReleaseToTraversal(native, g_lastFilterDt.load(std::memory_order_relaxed)) :
-					g_groundPosition.Sample({ end[0], end[1] }, native, clock.steps, clock.stepDt,
-						clock.remainder, g_groundMovementLocked.load(std::memory_order_relaxed));
-				if (xy) {
-#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
-					std::scoped_lock traceLock{ Telemetry::controllerTraceLock };
-					auto& trace = Telemetry::lastControllerTrace;
-					trace.interpolated = true;
-					trace.projectedX = out[0];
-					trace.projectedY = out[1];
-#endif
-					out[0] = xy->x;
-					out[1] = xy->y;
-				}
-			} catch (...) {
-				g_pendingGroundSync.store(0, std::memory_order_release);
+			static auto& Original()
+			{
+				static REL::THookVFT<ControllerPosition> hook{ "[Directional] bhkCharProxyController::GetInterpolatedPosition",
+					kProxyControllerVtbl, 0x248 / sizeof(void*), Modified };
+				return hook;
 			}
-		}
+
+			static void Modified(void* ctrl, float* out, bool offset) noexcept
+			{
+				try {
+					Original()(ctrl, out, offset);
+					if (!ctrl || !out || !offset ||
+						reinterpret_cast<std::uintptr_t>(_ReturnAddress()) != g_actorSyncReturn ||
+						g_pendingGroundSync.load(std::memory_order_acquire) != reinterpret_cast<std::uintptr_t>(ctrl)) {
+						return;
+					}
+
+					// Native +0x248 projects velocity through the unconsumed time
+					// (0x1423B9A4F). Change only this caller's XY copy. Preserve Z,
+					// the proxy cache, the controller and its collision response.
+					ControllerClock clock{};
+					alignas(16) float end[4]{};
+					const bool unlocked = !g_osfMovementLocked.load(std::memory_order_relaxed);
+					const bool eligible = g_pendingSmoothMove.load(std::memory_order_relaxed) &&
+						g_active.load(std::memory_order_relaxed) &&
+						g_smoothValid.load(std::memory_order_relaxed) &&
+						unlocked &&
+						!g_nativeMovementOverride.load(std::memory_order_relaxed) &&
+						*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(ctrl) + kCharCtrlStateOffset) == 0 &&
+						ReadControllerClock(ctrl, clock);
+					if (eligible) {
+						ReadControllerPosition(ctrl, end);
+					}
+
+					// The mantle guard covers the jump frame before the action can
+					// acquire its drive. Never call into the bus under g_stateLock.
+					const bool traversal = !eligible && unlocked &&
+						(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_TakeOverVanillaMantle);
+					std::scoped_lock lock{ g_stateLock };
+					auto tag = reinterpret_cast<std::uintptr_t>(ctrl);
+					if (!g_pendingGroundSync.compare_exchange_strong(tag, 0)) {
+						return;
+					}
+					if (tag != g_groundController) {
+						g_groundController = tag;
+						g_groundPosition.Reset();
+					}
+					if (!eligible && !traversal) {
+						g_groundPosition.Reset();
+						return;
+					}
+					const GroundPosition::XY native{ out[0], out[1] };
+					const auto xy = traversal ?
+						g_groundPosition.ReleaseToTraversal(native, g_lastFilterDt.load(std::memory_order_relaxed)) :
+						g_groundPosition.Sample({ end[0], end[1] }, native, clock.steps, clock.stepDt,
+							clock.remainder, g_groundMovementLocked.load(std::memory_order_relaxed));
+					if (xy) {
+#if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
+						std::scoped_lock traceLock{ Telemetry::controllerTraceLock };
+						auto& trace = Telemetry::lastControllerTrace;
+						trace.interpolated = true;
+						trace.projectedX = out[0];
+						trace.projectedY = out[1];
+#endif
+						out[0] = xy->x;
+						out[1] = xy->y;
+					}
+				} catch (...) {
+					g_pendingGroundSync.store(0, std::memory_order_release);
+					static std::atomic_flag reported{};
+					if (!reported.test_and_set()) {
+						REX::WARN("[Directional] Ground synchronization interrupted in the proxy position hook");
+					}
+				}
+			}
+		};
 
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
-		template <auto HookMember>
-		std::uint32_t TraceControllerMove(void* controller, void* moveInput, const RE::PlayerCharacter* player)
+		std::uint32_t TraceControllerMove(REL::THook<std::uint32_t(void*, void*)>& original, void* controller, void* moveInput, const RE::PlayerCharacter* player)
 		{
 			ControllerClock clock{};
 			if (!ReadControllerClock(controller, clock)) {
-				return (*(HookSlots().*HookMember))(controller, moveInput);
+				return original(controller, moveInput);
 			}
 
 			Telemetry::ControllerTrace sample{};
@@ -1558,7 +1545,7 @@ namespace OSF::Locomotion::Movement
 			sample.actorX = player->data.location.x;
 			sample.actorY = player->data.location.y;
 			ReadControllerPosition(controller, sample.before);
-			const auto result = (*(HookSlots().*HookMember))(controller, moveInput);
+			const auto result = original(controller, moveInput);
 			ReadControllerPosition(controller, sample.after);
 			sample.controllerDt = *reinterpret_cast<const float*>(ctrl + 0xC8);
 			sample.desiredX = *reinterpret_cast<const float*>(ctrl + 0x100);
@@ -1569,97 +1556,187 @@ namespace OSF::Locomotion::Movement
 		}
 #endif
 
-		template <auto HookMember>
-		std::uint32_t Hook_BhkCharacterControllerMove(void* ctrl, void* moveInput)
+		struct ControllerMove
 		{
-			if (t_inPlayerApplyMove) {
-				{
-					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
-					ApplyExternal3DMoveState(ctrl, moveInput);
-					PrepareGroundSync(ctrl, moveInput != nullptr);
-				}
+			using Hook = REL::THook<std::uint32_t(void*, void*)>;
+
+			static Hook& OriginalPrimary()
+			{
+				static Hook hook{ "[Directional] ActorCharMove::BhkCharCtrlMove primary (CALL5)",
+					kActorCharMoveId, 0x79D, Modified<OriginalPrimary> };
+				return hook;
+			}
+
+			static Hook& OriginalSecondary()
+			{
+				static Hook hook{ "[Directional] ActorCharMove::BhkCharCtrlMove secondary (CALL5)",
+					kActorCharMoveId, 0xB2E, Modified<OriginalSecondary> };
+				return hook;
+			}
+
+			static Hook& OriginalEcs()
+			{
+				static Hook hook{ "[Directional] CommitMovementDelta::BhkCharCtrlMove ECS (CALL5)",
+					kCommitMoveHelperId, 0x9DA, Modified<OriginalEcs> };
+				return hook;
+			}
+
+			template <auto Original>
+			static std::uint32_t Modified(void* ctrl, void* moveInput)
+			{
+				if (g_playerMove.active) {
+					{
+						OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCharCtrlMove);
+						ApplyExternal3DMoveState(ctrl, moveInput);
+						PrepareGroundSync(ctrl, moveInput != nullptr);
+					}
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (ctrl && moveInput && Telemetry::Observer::IsRecording() &&
-				    ctrl == ReadPlayerCharController(player)) {
-					return TraceControllerMove<HookMember>(ctrl, moveInput, player);
-				}
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (ctrl && moveInput && Telemetry::Observer::IsRecording() &&
+					    ctrl == ReadPlayerCharController(player)) {
+						return TraceControllerMove(Original(), ctrl, moveInput, player);
+					}
 #endif
-			}
-			return (*(HookSlots().*HookMember))(ctrl, moveInput);
-		}
-
-		template <auto HookMember, bool Require3DVel>
-		bool Hook_HasGraphFlag_ExternalMantle(void* graphHolder, std::uint64_t flagMask)
-		{
-			const bool active = Require3DVel ? IsExternal3DTraversalActive() : IsExternalTraversalOwned();
-			if (flagMask == kGraphFlagIsMantling && graphHolder && active) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
-					return true;
 				}
+				return Original()(ctrl, moveInput);
 			}
-			return (*(HookSlots().*HookMember))(graphHolder, flagMask);
-		}
+		};
 
-		std::uint32_t Hook_InAirGetCharState_Guard3D(void* charContext)
+		// Only the native mantle sync writes the full-3D flag. Jump and boost yield for the entire lease.
+		struct ExternalMantle
 		{
-			if (charContext && IsExternal3DTraversalActive()) {
-				auto* ctrlBytes = reinterpret_cast<std::byte*>(charContext) - kCharCtrlContextOffset;
-				void* playerCtrl = g_cachedPlayerCharCtrl.load(std::memory_order_relaxed);
-				if (!playerCtrl) {
-					playerCtrl = ReadPlayerCharController(RE::PlayerCharacter::GetSingleton());
-					if (playerCtrl) {
-						g_cachedPlayerCharCtrl.store(playerCtrl, std::memory_order_relaxed);
+			using Hook = REL::THook<bool(void*, std::uint64_t)>;
+
+			static Hook& OriginalSync()
+			{
+				static Hook hook{ "[Directional] UpdateMantleState::HasGraphFlag(IsMantling) (CALL5)",
+					kTryStartMantleCallerId, 0x1C5, Modified<OriginalSync, true> };
+				return hook;
+			}
+
+			static Hook& OriginalJump()
+			{
+				static Hook hook{ "[Directional] JumpHandler::HasGraphFlag(IsMantling) (CALL5)",
+					kJumpHandlerId, 0x81, Modified<OriginalJump, false> };
+				return hook;
+			}
+
+			static Hook& OriginalJetpackActive()
+			{
+				static Hook hook{ "[Directional] JetpackSM::Active::HasGraphFlag(IsMantling) (CALL5)",
+					kJetpackStateActiveId, 0x113, Modified<OriginalJetpackActive, false> };
+				return hook;
+			}
+
+			static Hook& OriginalJetpackEffect()
+			{
+				static Hook hook{ "[Directional] JetpackEffect::HasGraphFlag(IsMantling) (CALL5)",
+					kJetpackEffectId, 0x14C, Modified<OriginalJetpackEffect, false> };
+				return hook;
+			}
+
+			template <auto Original, bool Require3DVel>
+			static bool Modified(void* graphHolder, std::uint64_t flagMask)
+			{
+				const bool active = Require3DVel ? IsExternal3DTraversalActive() : IsExternalTraversalOwned();
+				if (flagMask == kGraphFlagIsMantling && graphHolder && active) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+						return true;
 					}
 				}
-				if (playerCtrl && static_cast<void*>(ctrlBytes) == playerCtrl) {
-					// Counteract InAir::update @ 0x1423f17c7 (`mov byte ptr [rdi+0x4b4], 0`) immediately
-					// before OnGround::update executes so stray ledge brushes never snap the capsule.
-					*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
-				}
+				return Original()(graphHolder, flagMask);
 			}
-			return (*HookSlots().inAirGuard3DCall)(charContext);
-		}
+		};
 
-		void Hook_TryStartMantle(void* playerObject)
+		struct InAirState
 		{
-			const auto* player = RE::PlayerCharacter::GetSingleton();
-			if (player && playerObject == static_cast<const void*>(player)) {
-				auto& bus = API::CharacterBus::GetSingleton();
-				const std::uint32_t leaseMask = bus.ActiveLeaseMask();
-				if ((leaseMask & kOSFLease_TakeOverVanillaMantle) != 0u) {
-					return;
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] InAir::update::GetCharState(Guard3D) (CALL5)",
+					kInAirUpdateId, 0x14B, Modified };
+				return hook;
+			}
+
+			static std::uint32_t Modified(void* charContext)
+			{
+				if (charContext && IsExternal3DTraversalActive()) {
+					auto* ctrlBytes = reinterpret_cast<std::byte*>(charContext) - kCharCtrlContextOffset;
+					void* playerCtrl = g_cachedPlayerCharCtrl.load(std::memory_order_relaxed);
+					if (!playerCtrl) {
+						playerCtrl = ReadPlayerCharController(RE::PlayerCharacter::GetSingleton());
+						if (playerCtrl) {
+							g_cachedPlayerCharCtrl.store(playerCtrl, std::memory_order_relaxed);
+						}
+					}
+					if (playerCtrl && static_cast<void*>(ctrlBytes) == playerCtrl) {
+						// Counteract InAir::update @ 0x1423f17c7 (`mov byte ptr [rdi+0x4b4], 0`) immediately
+						// before OnGround::update executes so stray ledge brushes never snap the capsule.
+						*reinterpret_cast<std::uint8_t*>(ctrlBytes + kCharCtrlUseFull3DVelOffset) = 1u;
+					}
 				}
-				const bool hasExternalTraversal =
-					bus.QueryActiveMovementDrive().active ||
-					((leaseMask & kOSFLease_YieldFullBodyPose) != 0u);
-				if (hasExternalTraversal) {
-					g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
-					return;
-				}
-				const std::uint64_t lastNs = g_lastExtDriveActiveNs.load(std::memory_order_relaxed);
-				if (lastNs != 0ull) {
-					const std::uint64_t nowNs = NowSteadyNs();
-					if (nowNs >= lastNs && (nowNs - lastNs) <= 250'000'000ull) {
+				return Original()(charContext);
+			}
+		};
+
+		struct TryStartMantle
+		{
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] PlayerCharacter::TryStartMantle (CALL5)",
+					kTryStartMantleCallerId, 0x49D, Modified };
+				return hook;
+			}
+
+			static void Modified(void* playerObject)
+			{
+				const auto* player = RE::PlayerCharacter::GetSingleton();
+				if (player && playerObject == static_cast<const void*>(player)) {
+					auto& bus = API::CharacterBus::GetSingleton();
+					const std::uint32_t leaseMask = bus.ActiveLeaseMask();
+					if ((leaseMask & kOSFLease_TakeOverVanillaMantle) != 0u) {
 						return;
 					}
+					const bool hasExternalTraversal =
+						bus.QueryActiveMovementDrive().active ||
+						((leaseMask & kOSFLease_YieldFullBodyPose) != 0u);
+					if (hasExternalTraversal) {
+						g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
+						return;
+					}
+					const std::uint64_t lastNs = g_lastExtDriveActiveNs.load(std::memory_order_relaxed);
+					if (lastNs != 0ull) {
+						const std::uint64_t nowNs = NowSteadyNs();
+						if (nowNs >= lastNs && (nowNs - lastNs) <= 250'000'000ull) {
+							return;
+						}
+					}
 				}
+				Original()(playerObject);
 			}
-			(*HookSlots().tryStartMantleCall)(playerObject);
-		}
+		};
 
-		bool Hook_FilterCanPickIdle(void* thisPlus6A0)
+		struct FilterCanPickIdle
 		{
-			if (thisPlus6A0 && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto* owner = reinterpret_cast<const std::byte*>(thisPlus6A0) - kPlayerFilterSubobjectOffset;
-				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
-					return false;
-				}
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::CanPickStartOrTurnIdle",
+					kPlayerFilterVtbl, 2, Modified };
+				return hook;
 			}
-			return (*HookSlots().filterCanPickIdleVft)(thisPlus6A0);
-		}
+
+			static bool Modified(void* thisPlus6A0)
+			{
+				if (thisPlus6A0 && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					const auto* owner = reinterpret_cast<const std::byte*>(thisPlus6A0) - kPlayerFilterSubobjectOffset;
+					if (player && owner == reinterpret_cast<const std::byte*>(player)) {
+						return false;
+					}
+				}
+				return Original()(thisPlus6A0);
+			}
+		};
 
 		// Only resolve an ambiguous zero-speed sample. Never start movement from
 		// async input, and never treat a disabled walking layer as a key release.
@@ -1678,9 +1755,21 @@ namespace OSF::Locomotion::Movement
 			return (manager->m_cachedUserEventFlags & RE::USER_EVENT_FLAG::Walking) == RE::USER_EVENT_FLAG::Walking;
 		}
 
-		void Hook_FilterMovementData(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
+		struct FilterMovementData
 		{
-			(*HookSlots().filterMoveVft)(thisPlus6A0, inData, outData, deltaTime);
+			static void Modified(void* thisPlus6A0, const void* inData, void* outData, float deltaTime);
+
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::FilterMovementData",
+					kPlayerFilterVtbl, 1, Modified };
+				return hook;
+			}
+		};
+
+		void FilterMovementData::Modified(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
+		{
+			Original()(thisPlus6A0, inData, outData, deltaTime);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
 			if (!thisPlus6A0 || !outData || deltaTime <= 1e-4f || deltaTime >= 0.25f) {
@@ -2059,9 +2148,8 @@ namespace OSF::Locomotion::Movement
 			REX::ERROR("[Directional] ApplyMovement/SetDelta vtable COL check failed — refusing hooks");
 			return false;
 		}
-		if (!HasVtableSubobjectOffset(kProxyControllerVtbl, 0x20u) ||
-			!REL::Relocation<std::uintptr_t>{ kActorSyncId }.address()) {
-			REX::ERROR("[Directional] Missing character proxy or actor sync binding");
+		if (!HasVtableSubobjectOffset(kProxyControllerVtbl, 0x20u)) {
+			REX::ERROR("[Directional] Invalid character proxy subobject");
 			return false;
 		}
 		if (ScreenSpaceSetting().GetKey() != kExpectedSettingName) {
@@ -2069,13 +2157,6 @@ namespace OSF::Locomotion::Movement
 				kScreenSpaceSettingId.id(), kExpectedSettingName);
 			return false;
 		}
-
-		const auto applyMoveCallAddr = REL::Relocation<std::uintptr_t>{ kApplyMovementId, kApplyMoveShouldTurnOff }.address();
-		if (!applyMoveCallAddr) {
-			REX::ERROR("[Directional] Failed to resolve ApplyMovement (ID {}) — refusing hooks", kApplyMovementId.id());
-			return false;
-		}
-		g_applyMoveShouldTurnRetAddr = applyMoveCallAddr + static_cast<std::uintptr_t>(kApplyMoveShouldTurnLen);
 
 		return true;
 	}
@@ -2086,144 +2167,63 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 		g_settingVerified.store(true, std::memory_order_relaxed);
-		auto& hooks = HookSlots();
-		g_actorSyncReturn = REL::Relocation<std::uintptr_t>{ kActorSyncId }.address() + kActorSyncReturn;
-		hooks.proxyPosition.emplace("[Directional] bhkCharProxyController::GetInterpolatedPosition",
-			kProxyControllerVtbl, 0x248 / sizeof(void*), &Hook_ProxyPosition);
-		hooks.tpEnd.emplace("[Directional] ThirdPersonState::End",
-			kThirdPersonStateVtbl, kThirdPersonEndSlot, &Hook_ThirdPersonEnd);
-		hooks.tpUpdate.emplace("[Directional] ThirdPersonState::Update",
-			kThirdPersonStateVtbl, kThirdPersonUpdateSlot, &Hook_ThirdPersonUpdate);
-		hooks.shouldTurnVft.emplace("[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
-			kPlayerCharacterVtbl, kPlayerShouldTurnWithCameraSlot, &Hook_ShouldTurnWithCamera_VFT);
-		hooks.shouldTurnFilterCall.emplace("[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
-			kFilterMovementDataId, kFilterShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnFilterCall>);
-		hooks.shouldTurnSmoothCall.emplace("[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
-			kSmoothScreenSpaceTurnId, kSmoothTurnShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnSmoothCall>);
-		hooks.shouldTurnYawRateCall.emplace("[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
-			kYawRateHelperId, kYawRateShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnYawRateCall>);
-		hooks.shouldTurnCamNodeCall.emplace("[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
-			kTpCameraNodeUpdateId, kTpCamNodeShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnCamNodeCall>);
-		hooks.shouldTurnGraphVarsCall.emplace("[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
-			kGraphVarsUpdateId, kGraphVarsShouldTurnCallOff, &Hook_ShouldTurnWithCamera_Call<&DirectionalHooks::shouldTurnGraphVarsCall>);
-		hooks.lookHeadingOffsetCall.emplace("[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
-			kGraphVarsUpdateId, kLookHeadingOffsetCallOff, &Hook_SetLookHeadingOffset);
-		hooks.lookHeadingCall.emplace("[Directional] SetGraphVarFloat (LookHeading CALL5)",
-			kGraphVarsUpdateId, kLookHeadingCallOff, &Hook_SetLookHeading);
-		hooks.filterMoveVft.emplace("[Directional] PlayerCharacter::FilterMovementData",
-			kPlayerFilterVtbl, kPlayerFilterMovementDataSlot, &Hook_FilterMovementData);
-		hooks.filterCanPickIdleVft.emplace("[Directional] PlayerCharacter::CanPickStartOrTurnIdle",
-			kPlayerFilterVtbl, kPlayerFilterCanPickIdleSlot, &Hook_FilterCanPickIdle);
-		hooks.applyMoveVft.emplace("[Directional] PlayerCharacter::ApplyMovement",
-			kPlayerApplyMoveVtbl, 1, &Hook_PlayerApplyMovement);
-		hooks.arbiterSetDeltaVft.emplace("[Directional] MovementPostUpdateArbiter::SetDelta",
-			kArbiterSetDeltaVtbl, 1, &Hook_ArbiterSetDelta);
-		hooks.commitMoveDeltaCall.emplace("[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
-			kApplyMovementId, kApplyMoveCommitCallOff, &Hook_CommitMovementDelta);
-		hooks.bhkCharMovePrimary.emplace("[Directional] ActorCharMove::BhkCharCtrlMove primary (CALL5)",
-			kActorCharMoveId, kActorCharMovePrimaryCallOff, &Hook_BhkCharacterControllerMove<&DirectionalHooks::bhkCharMovePrimary>);
-		hooks.bhkCharMoveSecondary.emplace("[Directional] ActorCharMove::BhkCharCtrlMove secondary (CALL5)",
-			kActorCharMoveId, kActorCharMoveSecondaryCallOff, &Hook_BhkCharacterControllerMove<&DirectionalHooks::bhkCharMoveSecondary>);
-		hooks.bhkCharMoveEcs.emplace("[Directional] CommitMovementDelta::BhkCharCtrlMove ECS (CALL5)",
-			kCommitMoveHelperId, kCommitMoveBhkMoveCallOff, &Hook_BhkCharacterControllerMove<&DirectionalHooks::bhkCharMoveEcs>);
-		hooks.tryStartMantleCall.emplace("[Directional] PlayerCharacter::TryStartMantle (CALL5)",
-			kTryStartMantleCallerId, kTryStartMantleCallOff, &Hook_TryStartMantle);
-		hooks.mantleFlagSyncCall.emplace("[Directional] UpdateMantleState::HasGraphFlag(IsMantling) (CALL5)",
-			kTryStartMantleCallerId, kMantleFlagSyncCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::mantleFlagSyncCall, true>);
-		hooks.inAirGuard3DCall.emplace("[Directional] InAir::update::GetCharState(Guard3D) (CALL5)",
-			kInAirUpdateId, kInAirPostClearStateCallOff, &Hook_InAirGetCharState_Guard3D);
-		hooks.jumpMantleGuardCall.emplace("[Directional] JumpHandler::HasGraphFlag(IsMantling) (CALL5)",
-			kJumpHandlerId, kJumpHandlerMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jumpMantleGuardCall, false>);
-		hooks.jetpackActiveMantleGuard.emplace("[Directional] JetpackSM::Active::HasGraphFlag(IsMantling) (CALL5)",
-			kJetpackStateActiveId, kJetpackActiveMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jetpackActiveMantleGuard, false>);
-		hooks.jetpackEffectMantleGuard.emplace("[Directional] JetpackEffect::HasGraphFlag(IsMantling) (CALL5)",
-			kJetpackEffectId, kJetpackEffectMantleCallOff, &Hook_HasGraphFlag_ExternalMantle<&DirectionalHooks::jetpackEffectMantleGuard, false>);
+		g_applyMoveShouldTurnRetAddr = kApplyMovementId.address() + kApplyMoveShouldTurnOff + kApplyMoveShouldTurnLen;
+		g_actorSyncReturn = kActorSyncId.address() + kActorSyncReturn;
 
-		auto resetAllHooks = [&hooks]() {
-			auto resetOpt = [](auto& opt) {
-				if (opt && opt->GetEnabled()) {
-					opt->Disable();
+		// Capture after the layout gate and earlier plugins' patches. Each function-local
+		// hook constructs its store first and keeps its own predecessor through teardown.
+		const auto hooks = std::to_array<REL::IHook*>({
+			&ProxyPosition::Original(),
+			&ThirdPersonEnd::Original(),
+			&ThirdPersonUpdate::Original(),
+			&TurnWithCamera::Original(),
+			&TurnWithCameraCalls::OriginalFilter(),
+			&TurnWithCameraCalls::OriginalSmooth(),
+			&TurnWithCameraCalls::OriginalYawRate(),
+			&TurnWithCameraCalls::OriginalCameraNode(),
+			&TurnWithCameraCalls::OriginalGraphVars(),
+			&SetLookHeadingOffset::Original(),
+			&SetLookHeading::Original(),
+			&FilterMovementData::Original(),
+			&FilterCanPickIdle::Original(),
+			&PlayerApplyMovement::Original(),
+			&ArbiterSetDelta::Original(),
+			&CommitMovementDelta::Original(),
+			&ControllerMove::OriginalPrimary(),
+			&ControllerMove::OriginalSecondary(),
+			&ControllerMove::OriginalEcs(),
+			&TryStartMantle::Original(),
+			&ExternalMantle::OriginalSync(),
+			&InAirState::Original(),
+			&ExternalMantle::OriginalJump(),
+			&ExternalMantle::OriginalJetpackActive(),
+			&ExternalMantle::OriginalJetpackEffect(),
+		});
+		for (auto* hook : hooks) {
+			if (!hook->Init()) {
+				REX::ERROR("{} initialization failed", hook->GetName());
+				return false;
+			}
+		}
+
+		REX::TScopeExit rollback{ [&hooks]() noexcept {
+			for (auto* hook : std::views::reverse(hooks)) {
+				if (hook->GetEnabled()) {
+					// This pin's THook::Disable returns false even after restoring the call.
+					(void)hook->Disable();
+					if (hook->GetEnabled()) {
+						REX::ERROR("{} remained enabled after rollback", hook->GetName());
+					}
 				}
-				opt.reset();
-			};
-			resetOpt(hooks.proxyPosition);
-			resetOpt(hooks.tpEnd);
-			resetOpt(hooks.tpUpdate);
-			resetOpt(hooks.shouldTurnVft);
-			resetOpt(hooks.shouldTurnFilterCall);
-			resetOpt(hooks.shouldTurnSmoothCall);
-			resetOpt(hooks.shouldTurnYawRateCall);
-			resetOpt(hooks.shouldTurnCamNodeCall);
-			resetOpt(hooks.shouldTurnGraphVarsCall);
-			resetOpt(hooks.lookHeadingOffsetCall);
-			resetOpt(hooks.lookHeadingCall);
-			resetOpt(hooks.filterMoveVft);
-			resetOpt(hooks.filterCanPickIdleVft);
-			resetOpt(hooks.applyMoveVft);
-			resetOpt(hooks.arbiterSetDeltaVft);
-			resetOpt(hooks.commitMoveDeltaCall);
-			resetOpt(hooks.bhkCharMovePrimary);
-			resetOpt(hooks.bhkCharMoveSecondary);
-			resetOpt(hooks.bhkCharMoveEcs);
-			resetOpt(hooks.tryStartMantleCall);
-			resetOpt(hooks.mantleFlagSyncCall);
-			resetOpt(hooks.inAirGuard3DCall);
-			resetOpt(hooks.jumpMantleGuardCall);
-			resetOpt(hooks.jetpackActiveMantleGuard);
-			resetOpt(hooks.jetpackEffectMantleGuard);
-		};
-
-		if (!hooks.shouldTurnFilterCall->Init() ||
-			!hooks.shouldTurnSmoothCall->Init() ||
-			!hooks.shouldTurnYawRateCall->Init() ||
-			!hooks.shouldTurnCamNodeCall->Init() ||
-			!hooks.shouldTurnGraphVarsCall->Init() ||
-			!hooks.lookHeadingOffsetCall->Init() ||
-			!hooks.lookHeadingCall->Init() ||
-			!hooks.commitMoveDeltaCall->Init() ||
-			!hooks.bhkCharMovePrimary->Init() ||
-			!hooks.bhkCharMoveSecondary->Init() ||
-			!hooks.bhkCharMoveEcs->Init() ||
-			!hooks.tryStartMantleCall->Init() ||
-			!hooks.mantleFlagSyncCall->Init() ||
-			!hooks.inAirGuard3DCall->Init() ||
-			!hooks.jumpMantleGuardCall->Init() ||
-			!hooks.jetpackActiveMantleGuard->Init() ||
-			!hooks.jetpackEffectMantleGuard->Init()) {
-			resetAllHooks();
-			REX::ERROR("[Directional] Failed to initialize CALL5 hooks");
-			return false;
+			}
+		} };
+		for (auto* hook : hooks) {
+			if (!hook->Enable()) {
+				REX::ERROR("{} could not be enabled, rolling back movement hooks", hook->GetName());
+				return false;
+			}
 		}
-
-		if (!hooks.proxyPosition->Enable() ||
-			!hooks.tpEnd->Enable() ||
-			!hooks.tpUpdate->Enable() ||
-			!hooks.shouldTurnVft->Enable() ||
-			!hooks.shouldTurnFilterCall->Enable() ||
-			!hooks.shouldTurnSmoothCall->Enable() ||
-			!hooks.shouldTurnYawRateCall->Enable() ||
-			!hooks.shouldTurnCamNodeCall->Enable() ||
-			!hooks.shouldTurnGraphVarsCall->Enable() ||
-			!hooks.lookHeadingOffsetCall->Enable() ||
-			!hooks.lookHeadingCall->Enable() ||
-			!hooks.filterMoveVft->Enable() ||
-			!hooks.filterCanPickIdleVft->Enable() ||
-			!hooks.applyMoveVft->Enable() ||
-			!hooks.arbiterSetDeltaVft->Enable() ||
-			!hooks.commitMoveDeltaCall->Enable() ||
-			!hooks.bhkCharMovePrimary->Enable() ||
-			!hooks.bhkCharMoveSecondary->Enable() ||
-			!hooks.bhkCharMoveEcs->Enable() ||
-			!hooks.tryStartMantleCall->Enable() ||
-			!hooks.mantleFlagSyncCall->Enable() ||
-			!hooks.inAirGuard3DCall->Enable() ||
-			!hooks.jumpMantleGuardCall->Enable() ||
-			!hooks.jetpackActiveMantleGuard->Enable() ||
-			!hooks.jetpackEffectMantleGuard->Enable()) {
-			resetAllHooks();
-			REX::ERROR("[Directional] Failed to enable movement hooks (rolled back)");
-			return false;
-		}
+		rollback.release();
 
 		g_enabled.store(true, std::memory_order_relaxed);
 		(void)InstallIsUsingScreenSpaceHook();
@@ -2235,8 +2235,8 @@ namespace OSF::Locomotion::Movement
 			enableByDefault = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
 			// Never enable bUseScreenSpaceMovement:Controls at boot (before entering kThirdPerson):
 			// Actor::IsUsingScreenSpaceMovement (0x141926970) does not check kFirstPerson, so setting it
-			// before 3rd person breaks saves loaded directly into 1st person. Hook_ThirdPersonUpdate enables
-			// it on frame 1 of kThirdPerson, and Hook_ThirdPersonEnd / SyncMenuAndCameraState clear it on exit.
+			// before 3rd person breaks saves loaded directly into 1st person. ThirdPersonUpdate enables
+			// it on frame 1 of kThirdPerson, and ThirdPersonEnd / SyncMenuAndCameraState clear it on exit.
 			g_wasScreenSpaceApplied = false;
 		}
 		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
@@ -2505,7 +2505,7 @@ namespace OSF::Locomotion::Movement
 		const bool  isSittingOrSleeping = State::IsSittingOrSleeping(*player);
 		const std::uint8_t weaponState = State::WeaponState(*player);
 		if (weaponState == 0u) {
-			// Seamless handoff into holstered 360° handled in Hook_ThirdPersonUpdate without disarming camera.
+			// Seamless handoff into holstered 360° handled in ThirdPersonUpdate without disarming camera.
 			return;
 		}
 
