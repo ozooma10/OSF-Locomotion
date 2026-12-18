@@ -365,11 +365,58 @@ void slideWindows()
 	std::printf("slide_windows,%d,both,passed\n", count);
 }
 
+// The manual run stopped 14.5 degrees off normal. The mover still
+// commanded 0.47 m/s sideways after only 3.6 mm of lateral travel.
+void angledStops()
+{
+	for (const int hz : {30, 60, 75, 120, 144, 240}) {
+		const float dt = 1.f / hz;
+		for (const float sign : {-1.f, 1.f}) {
+			for (int scenario = 0; scenario < 6; ++scenario) {
+				WallResponse wall;
+				const bool slide = scenario == 1;
+				const bool low = scenario == 2;
+				const bool walk = scenario == 3;
+				const float angle = sign * (scenario == 4 ? 29.f : 14.5f) * Math::kDegToRad;
+				const float speed = walk ? 1.3f : scenario == 5 ? 5.8f : 3.7f;
+				bool reached = false;
+				for (int i = 0; i <= hz / 3; ++i) {
+					const float elapsed = i * dt;
+					const float x = sign * elapsed * (slide ? 1.2f : .07f);
+					float mx = 0, my = 1, vx = sign * (i == 0 ? .95f : .47f), vy = i == 0 ? speed : 1.22f;
+					wall.Update(true, elapsed, dt, x, 0, 0, angle, mx, my, vx, vy,
+						[&](float, float uy, float, float height) {
+							return low && height > 1.f ? WallHit{} : WallHit{.36f / uy, 0, -1};
+						});
+					if (!wall.Blocked()) {
+						require(!wall.CanReach() && my == 1.f, "anticipated a diagonal stop");
+						continue;
+					}
+					if (slide) require(!wall.Planted() && sign * vx > .45f, "silenced a moving slide");
+					if (scenario == 0 || scenario == 5) {
+						require(wall.Planted() && vx == 0.f && vy == 0.f, "phantom reface step after impact");
+						require(wall.CanReach() && wall.Incoming() == speed, "missed near-normal stop or lost gait");
+						reached = true;
+					} else {
+						require(!wall.CanReach(), "unsupported diagonal reach");
+					}
+				}
+				require(reached == (scenario == 0 || scenario == 5), "stop never measured");
+				float mx = 0, my = -1, vx = 0, vy = -3;
+				wall.Update(true, .35, dt, 0, 0, 0, angle, mx, my, vx, vy,
+					[](float, float, float, float) { return WallHit{}; });
+				require(!wall.CanReach() && !wall.Blocked() && my == -1.f && vy == -3.f, "late wall release");
+			}
+		}
+	}
+}
+
 int main()
 {
 	try
 	{
 		slideWindows();
+		angledStops();
 		for (int hz : {30,60,120,144}) regression(hz);
 		for (int hz : {30, 60, 120, 144})
 			for (int gait : {0, 1})

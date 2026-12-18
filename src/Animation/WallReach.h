@@ -1,5 +1,5 @@
 #pragma once
-#include "Animation/PoseWarping.h"
+#include "Animation/WallResponse.h"
 #include "Telemetry/RigMath.h"
 #include "../../build/wall/PrivateWallData.h"
 
@@ -144,7 +144,7 @@ namespace OSF::Locomotion::Animation
 				Reset();
 				return;
 			}
-			if (take < 0 && (!requested || speed < 1.65f))
+			if (take < 0 && (!requested || speed < WallResponse::kMinReachSpeed))
 				return;
 			auto valid = [&](int idx) { return static_cast<std::size_t>(idx) < pose.size(); };
 			if (!valid(chain.com))

@@ -23,6 +23,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float Brace() const noexcept { return _brace; }
 		void Reset() noexcept { *this = {}; }
 #if defined(OSF_PRIVATE_WALL)
+		static constexpr float kMinReachSpeed = 1.65f;
 		bool CanReach() const { return _valid && !_low && _high && _square && _distance < 1.54f && _distance > .21f; }
 		float Plane() const { return _distance; }
 		float NormalX() const { return _nx; }
@@ -182,9 +183,20 @@ namespace OSF::Locomotion::Animation
 					_originX = x;
 					_originY = y;
 					_windowSec = 0.0f;
+#if defined(OSF_PRIVATE_WALL)
+					_stopSpeed = 0.f;
+					_windowClosing = 0.f;
+#endif
 				} else {
 					_windowSec += dt;  // Simulated travel time, including Phased Time.
 				}
+#if defined(OSF_PRIVATE_WALL)
+				if (_high && !_low && into > .95f) {
+					_windowClosing = std::max(_windowClosing, closing);
+				} else {
+					_windowClosing = _stopSpeed = 0.f;
+				}
+#endif
 				if (_windowSec >= 0.05f) {
 					const float ax = _originX - x, ay = _originY - y;
 					const float minimum = 0.18f * _windowSec;
@@ -194,6 +206,13 @@ namespace OSF::Locomotion::Animation
 					_retained = _normalStep >= minimum && !_low &&
 						KeepSlide(_blocked, gap, into, _normalStep, _alongStep);
 					_blocked = _normalStep < minimum || _retained;
+					// A shallow approach can stop almost completely while the mover
+					// still predicts a sideways step. Use the same measured window
+					// as the obstruction test. Preserve the approach speed only
+					// while stopped on this face and still pushing into it.
+					_stopSpeed = _blocked && _alongStep < .40f * _windowSec ?
+						std::max(_stopSpeed, _windowClosing) : 0.f;
+					_windowClosing = 0.f;
 #else
 					_blocked = ax * _nx + ay * _ny < minimum;
 #endif
@@ -212,6 +231,15 @@ namespace OSF::Locomotion::Animation
 			const float tangent = -ux * _ny + uy * _nx;
 			const float lateral = -vx * _ny + vy * _nx;
 			_planted = (std::abs(tangent) < 0.16f && std::abs(lateral) < 0.35f) || _stillSec >= 0.10f;
+#if defined(OSF_PRIVATE_WALL)
+			if (_stopSpeed >= kMinReachSpeed && std::abs(lateral) < .60f) {
+				// Only widen the hand angle after confirming an actual stop.
+				// Plant on that same sample so a reface cannot emit a stray step.
+				_square = true;
+				_closing = _stopSpeed;
+				_planted = true;
+			}
+#endif
 			const float slide = _planted ? 0.0f : mag * tangent;
 			moveX = (-c * _ny - s * _nx) * slide;
 			moveY = (-s * _ny + c * _nx) * slide;
@@ -309,6 +337,7 @@ namespace OSF::Locomotion::Animation
 
 #if defined(OSF_PRIVATE_WALL)
 		float _closing = 0, _normalStep = 0, _alongStep = 0;
+		float _windowClosing = 0.f, _stopSpeed = 0.f;
 		bool _retained = false;
 		bool _high = false, _square = false;
 		bool _braking = false;
