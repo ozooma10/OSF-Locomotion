@@ -1148,6 +1148,14 @@ namespace OSF::Locomotion::Movement
 							}
 							g_playerMove.smoothGround = false;
 							handledExternalDrive = true;
+						} else if (!extDrive.active && Audio::Footsteps::IsGravDashActive() &&
+						           g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
+						           !g_interactionFacingBlocked.load(std::memory_order_relaxed) &&
+						           !(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement)) {
+							// Starfield keeps applying the last 360 turn throughout a dash
+							// even when the filter requests zero. Hold the launch heading
+							// here and leave the native local displacement intact.
+							dRot[2] = 0.0f;
 						}
 					}
 				}
