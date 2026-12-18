@@ -35,14 +35,19 @@ function Write-ReviewMark([string]$Name) {
     Add-Evidence 'review' $Name @{ tick=$tick; position=$sample.position; cell=$sample.cellFormId }
 }
 
+function Save-ReviewImage([string]$Name) {
+    if (!$TraceOnly) { $null = Save-Capture $Name }
+}
+
 function Start-ReviewBurst([string]$Name, [int]$Frames, [int]$Interval) {
     $null = Get-ReviewState
     $status = Invoke-Input 'status'
     if (!$status.desktopUnlocked -or !$status.foreground -or $status.minimized) { throw '[blocked] Cannot capture review.' }
-    Start-BurstCapture $Name $Frames $Interval
+    if (!$TraceOnly) { Start-BurstCapture $Name $Frames $Interval }
 }
 
 function Complete-ReviewBurst($Capture, [string]$Name, [int]$Frames) {
+    if ($TraceOnly) { return }
     Wait-BurstCapture $Capture $Name
     $images = @(Get-ChildItem -LiteralPath $script:Run.path -Filter "$Name*.png")
     if ($Capture.ExitCode -ne 0 -or $images.Count -ne $Frames) { throw "[blocked] Incomplete burst $Name." }
@@ -67,7 +72,53 @@ function Invoke-LateralReview($Driver) {
     }
 }
 
-function Invoke-RecoveryReview {
+# The recovery route finishes holstered in third person, zoomed out.
+# Keep look and zoom inputs separate and allow the camera to settle at each stop.
+function Invoke-CameraReview {
+    Write-ReviewMark 'orbit-start'
+    foreach ($step in -85, 85) {
+        Send-MouseOrbit -StepDx $step -Steps 9
+        Start-Sleep -Milliseconds 650
+        Write-ReviewMark "orbit-$step"
+    }
+    foreach ($step in 120, -120) {
+        # A second inward notch can leave the third-person state entirely.
+        $null = Invoke-Input 'wheel' @('--dy', [string]$step)
+        Start-Sleep -Milliseconds 800
+        Write-ReviewMark "zoom-$step"
+    }
+    Send-Key 82
+    Start-Sleep -Seconds 2
+    Write-ReviewMark 'drawn-start'
+    Send-MouseOrbit -StepDx 85 -Steps 9
+    Start-Sleep -Milliseconds 650
+    Write-ReviewMark 'drawn-end'
+    $null = Invoke-Input 'click' @('--at-cursor','--button','right','--hold-ms','950')
+    Start-Sleep -Milliseconds 650
+    Write-ReviewMark 'aim-end'
+}
+
+function Get-ReviewYaw($View) {
+    # Read the last published actor row from OSFFeelProbe, as in FaceLane.
+    $count = $View.ReadInt32(4)
+    if ($count -le 0 -or $count -ge 32768) { throw '[blocked] Missing recovery camera sample.' }
+    $offset = 16 + 32 * ($count - 1)
+    $age = [Diagnostics.Stopwatch]::GetTimestamp() - $View.ReadInt64($offset)
+    $yaw = $View.ReadSingle($offset + 24)
+    if ($age -lt 0 -or $age -gt [Diagnostics.Stopwatch]::Frequency / 5 -or ![float]::IsFinite($yaw)) {
+        throw '[blocked] Invalid or stale recovery camera sample.'
+    }
+    return $yaw
+}
+
+function Assert-ReviewTravel($From, $To, [double]$Yaw, [string]$Name, [switch]$Backward) {
+    # Quickload may restore the player's saved heading instead of the aligned lane.
+    $along = ($To.x - $From.x) * [Math]::Sin($Yaw) + ($To.y - $From.y) * [Math]::Cos($Yaw)
+    if ($Backward) { $along = -$along }
+    Assert-Test ($along -gt 1) $Name @{ from=$From; to=$To; yaw=$Yaw; along=$along }
+}
+
+function Invoke-RecoveryReview($View) {
     $root = Assert-ChildPath (Join-Path $script:GameDocuments $script:SavePrefix) $script:SaveRoot
     if ((Read-JsonFile (Join-Path $root '.osf-test-harness.json')).harnessRoot -ne $script:HarnessRoot) {
         throw '[blocked] Recovery needs a private save directory.'
@@ -82,23 +133,26 @@ function Invoke-RecoveryReview {
     } { param($file) $null -ne $file } 20
     Start-Sleep -Seconds 2
     Assert-Test ((Get-Item -LiteralPath $save.FullName).Length -eq $save.Length) 'Quicksave size stable' (Get-FileHash -LiteralPath $save.FullName)
+    $yaw = Get-ReviewYaw $View
     Send-Key 87 950
     Start-Sleep -Seconds 1
     $moved = Get-ReviewState
-    Assert-Test ([Math]::Abs($moved.position.y - $savedAt.y) -gt 1) 'Moved away from quicksave' $moved.position
+    Assert-ReviewTravel $savedAt $moved.position $yaw 'Moved away from quicksave'
     Send-Key 0x78
-    $restored = Wait-Observed 'F9 restored the saved location' { Get-GameState } {
+    $null = Wait-Observed 'F9 restored the saved location' { Get-GameState } {
         param($s)
         $s.loaded -and $s.foreground -and !$s.snapshotStale -and !$s.menus.Count -and
             $s.cellFormId -eq $moved.cellFormId -and [Math]::Abs($s.position.y - $savedAt.y) -lt .1 -and
             [Math]::Abs($s.position.x - $savedAt.x) -lt .1
     } 45
     Start-Sleep -Seconds 5
-    $null = Save-Capture 'after-load'
+    Save-ReviewImage 'after-load'
+    $before = Get-ReviewState
+    $yaw = Get-ReviewYaw $View
     Send-Key 87 950
     Start-Sleep -Seconds 1
     $after = Get-ReviewState
-    Assert-Test ([Math]::Abs($after.position.y - $restored.position.y) -gt 1) 'First forward press after quickload moved the player' $after.position
+    Assert-ReviewTravel $before.position $after.position $yaw 'First forward press after quickload moved the player'
     # The pinned save can be unarmed. Equip the Starfield.esm Eon and
     # supply 7.77 mm ammunition after loading, only in this session.
     foreach ($cmd in 'player.additem 476C4 1','player.additem 4AD3E 100','player.equipitem 476C4') {
@@ -107,39 +161,40 @@ function Invoke-RecoveryReview {
     }
     for ($i = 0; $i -lt 18; $i++) { $null = Invoke-Input 'wheel' @('--dy','120') }
     Start-Sleep -Milliseconds 700
-    $null = Save-Capture 'first-person'
+    Save-ReviewImage 'first-person'
     Send-Key 82
     Start-Sleep -Seconds 2
-    $null = Save-Capture 'first-drawn'
+    Save-ReviewImage 'first-drawn'
     for ($i = 0; $i -lt 18; $i++) { $null = Invoke-Input 'wheel' @('--dy','-120') }
     Start-Sleep -Seconds 1
-    $null = Save-Capture 'third-drawn'
+    Save-ReviewImage 'third-drawn'
     $aim = Start-ReviewBurst 'aim' 5 175
     $null = Invoke-Input 'click' @('--at-cursor','--button','right','--hold-ms','950')
     Complete-ReviewBurst $aim 'aim' 5
     $null = Get-ReviewState
     $null = Invoke-Input 'click' @('--at-cursor','--button','left','--hold-ms','80')
     Start-Sleep -Milliseconds 650
-    $null = Save-Capture 'after-shot'
+    Save-ReviewImage 'after-shot'
     $reload = Start-ReviewBurst 'magazine' 6 330
     Send-Key 82
     Start-Sleep -Seconds 2
     Complete-ReviewBurst $reload 'magazine' 6
-    $null = Save-Capture 'reload-request'
+    Save-ReviewImage 'reload-request'
     Send-Key 82 900
     Start-Sleep -Seconds 2
-    $null = Save-Capture 'sheathed'
+    Save-ReviewImage 'sheathed'
     Send-Key 70
     Start-Sleep -Seconds 1
-    $null = Save-Capture 'scanner-open'
+    Save-ReviewImage 'scanner-open'
     Send-Key 70
     Start-Sleep -Seconds 1
-    $null = Save-Capture 'scanner-closed'
+    Save-ReviewImage 'scanner-closed'
     $before = Get-ReviewState
+    $yaw = Get-ReviewYaw $View
     Send-Key 83 950
     Start-Sleep -Seconds 1
     $end = Get-ReviewState
-    Assert-Test ([Math]::Abs($end.position.y - $before.position.y) -gt 1) 'Movement after view and weapon changes' $end.position
+    Assert-ReviewTravel $before.position $end.position $yaw 'Movement after view and weapon changes' -Backward
 }
 
 function Invoke-GymReview($Driver, $View) {
@@ -181,7 +236,7 @@ function Invoke-GymReview($Driver, $View) {
 
 function Invoke-NeonReview {
     Start-Sleep -Seconds 12
-    $null = Save-Capture 'neon-before'
+    Save-ReviewImage 'neon-before'
     Start-Sleep -Seconds 3
     $origin = (Get-ReviewState).position.y
     Write-ReviewMark 'start'
@@ -201,14 +256,14 @@ function Invoke-NeonReview {
         Write-ReviewMark "back-$leg"
     }
     Write-ReviewMark 'end'
-    $null = Save-Capture 'neon-after'
+    Save-ReviewImage 'neon-after'
 }
 
 function Invoke-ReviewRoute([string]$Route, $Driver, $View) {
     $Driver.FaceLane($View)
     switch ($Route) {
         Lateral  { Invoke-LateralReview $Driver }
-        Recovery { Invoke-RecoveryReview }
+        Recovery { Invoke-RecoveryReview $View }
         { $_ -in 'Gym','Parkour' } { Invoke-GymReview $Driver $View }
         Neon     { Invoke-NeonReview }
         default  { throw '[blocked] Unknown review route.' }

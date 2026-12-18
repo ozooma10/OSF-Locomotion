@@ -27,6 +27,7 @@ param(
     [string]$MeasureFeel,
     [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon')]
     [string]$ReviewRoute,
+    [switch]$TraceOnly,
     [ValidateSet('Matched','FastSprint','Vanilla')]
     [string]$SpeedProfile,
     [switch]$TravelSpeeds,
@@ -53,6 +54,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($TraceOnly -and !$ReviewRoute) { throw 'Use -TraceOnly with a supplemental -ReviewRoute.' }
 if ($BundledFixtures -and (!$Packed -or !$SkipBuild -or $KeepGame -or $AttachDevSession -or
     (!$WithAnimation -and $ReviewRoute -notin 'Gym','Parkour'))) {
     throw 'Bundled fixtures require a disposable packed integration run with -SkipBuild.'
@@ -654,7 +656,12 @@ try {
         $outcome = 'passed'
         $message = "Recorded $MeasureFeel. Run compare.py to validate trials and score the four captures."
         if ($TravelSpeeds) { $message = "Recorded $MeasureFeel. Run travel.py to score the travel course." }
-        if ($ReviewRoute) { $message = "Recorded $ReviewRoute ($MeasureFeel). Capture checks only. Inspect the trace and images separately." }
+        if ($ReviewRoute) {
+            $script:Run.feel.traceOnly = [bool]$TraceOnly
+            $message = "Recorded $ReviewRoute ($MeasureFeel). Inspect the trace separately."
+            if ($TraceOnly) { $message += ' No images requested.' }
+            else { $message += ' Visual review pending.' }
+        }
     } elseif ($Packed -and -not $Workbench) {
         # The shipping DLL has no hotkeys or CSV. Measure displacement through
         # the independent test harness on the disposable save.

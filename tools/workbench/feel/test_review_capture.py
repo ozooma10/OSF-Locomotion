@@ -1,12 +1,58 @@
+import subprocess
 import unittest
+from pathlib import Path
 
 import numpy as np
 
 from compare import ROW
-from review_capture import check_run, lateral, timing
+from review_capture import CAMERA, CAMERA_MARKS, camera_observations, check_run, lateral, timing
 
 
 class ReviewTest(unittest.TestCase):
+    def test_recovery_uses_the_restored_camera_axis(self):
+        # The LAN save reloads facing almost due east after the initial lane alignment.
+        code = r"""
+        $ErrorActionPreference = 'Stop'
+        . ./Review.ps1
+        function Assert-Test($ok, $name, $result) {
+            if ($ok -ne ($name -eq 'accept')) { throw "$name $($result.along)" }
+        }
+        $saved = @{x=-4.05764; y=3.02016}
+        $moved = @{x=-.83666; y=2.37848}
+        Assert-ReviewTravel $saved $moved 1.754 accept
+        Assert-ReviewTravel $moved $saved 1.754 reject
+        Assert-ReviewTravel $moved $saved 1.754 accept -Backward
+        Assert-ReviewTravel $saved $saved 1.754 reject
+        Assert-ReviewTravel $saved $moved 0 reject
+        Assert-ReviewTravel @{x=0;y=0} @{x=0;y=2} 0 accept
+        """
+        subprocess.run(["pwsh", "-NoProfile", "-Command", code], check=True,
+                       cwd=Path(__file__).parent, timeout=15)
+
+    def test_camera_wrap_and_coverage(self):
+        rows = np.zeros(500, dtype=ROW)
+        rows["tick"] = np.arange(len(rows)) * 10
+        rows["camera"] = -.25
+        marks = {name: {"tick": (i + 1) * 500} for i, name in enumerate(CAMERA_MARKS)}
+        camera = np.zeros(len(rows), dtype=CAMERA)
+        self.assertEqual(camera.itemsize, 32)
+        camera["state"] = 20
+        camera["field230"] = 2 * np.pi - .25
+        camera["zoom_current"][175:201] = .5
+        result = camera_observations(rows, 1000, marks, camera)
+        self.assertLess(result["current_view_error"]["orbit"]["max_deg"], .001)
+        self.assertIsNone(result["current_view_error"]["aim"])
+        self.assertEqual(result["stops"]["zoom-120"]["zoom_current"], .5)
+        with self.assertRaisesRegex(ValueError, "sample count"):
+            camera_observations(rows, 1000, marks, camera[:-1])
+        camera["state"][110] = 0
+        with self.assertRaisesRegex(ValueError, "missing third-person"):
+            camera_observations(rows, 1000, marks, camera)
+        camera["state"][110] = 20
+        camera["field22c"][90] = np.nan
+        with self.assertRaisesRegex(ValueError, "nonfinite"):
+            camera_observations(rows, 1000, marks, camera)
+
     def test_build_and_cleanup(self):
         modules = {"OSF Locomotion.dll": "rc3"}
         run = dict(outcome="passed", temporaryCleanup={"status": "removed"}, releaseSha256="rc3",

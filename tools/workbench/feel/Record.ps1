@@ -44,12 +44,20 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
             if ($view.ReadInt64(8) -ne [Diagnostics.Stopwatch]::Frequency -or $view.ReadInt64(0) -ne 0) {
                 throw '[blocked] Recorder clock or fresh process check failed.'
             }
+            # Extension after the fixed actor and feet arrays. Older probes still
+            # support all original courses and have no camera extension.
+            $cameraHeader = 16 + 32768 * (32 + 48)
+            $cameraOffset = $cameraHeader + 8
+            $cameraTrace = $Route -eq 'Recovery' -and $view.Capacity -ge ($cameraOffset + 32768 * 32) -and
+                $view.ReadUInt32($cameraHeader) -eq 1
+            if ($cameraTrace) { $view.Write(($cameraHeader + 4), [int]1) }
             $view.Write(0, [int]1)
             try {
                 Start-Sleep -Milliseconds 750
                 Assert-Test ($view.ReadInt32(4) -gt 20) 'Live game-queue samples in third person'
                 if ($Route) {
                     Invoke-ReviewRoute $Route $driver $view
+                    if ($cameraTrace) { Invoke-CameraReview }
                 } elseif ($Travel) {
                     $script:Run.feel.course = 'travel'
                     Write-Host "[LocomotionTest] Starting $Preset travel course"
@@ -70,6 +78,12 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
                     $feet = [byte[]]::new(48 * $count)
                     $null = $view.ReadArray(16 + 32768 * 32, $feet, 0, $feet.Length)
                     [IO.File]::WriteAllBytes((Join-Path $dir 'feet.bin'), $feet)
+                }
+                if ($cameraTrace) {
+                    $camera = [byte[]]::new(32 * $count)
+                    $null = $view.ReadArray($cameraOffset, $camera, 0, $camera.Length)
+                    [IO.File]::WriteAllBytes((Join-Path $dir 'camera.bin'), $camera)
+                    $script:Run.feel.cameraVersion = 1
                 }
                 $script:Run.feel.samples = $count
             }

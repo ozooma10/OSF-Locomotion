@@ -10,6 +10,48 @@ from compare import degrees, measure, read_json, read_trace, require
 from travel import drift
 
 
+# Recovery extension v1 of OSFFeelProbe. Each row shares its actor sample's tick.
+CAMERA = np.dtype([(k, "<f4") for k in ("free_x", "field220", "zoom_target", "zoom_current",
+                                        "field22c", "field230")] +
+                  [(k, "u1") for k in ("free", "screen", "aim", "reserved")] + [("state", "<u4")])
+CAMERA_MARKS = ("orbit-start", "orbit--85", "orbit-85", "zoom-120", "zoom--120",
+                "drawn-start", "drawn-end", "aim-end")
+
+
+def camera_observations(rows, hz, marks, samples):
+    require(len(rows) == len(samples), "mismatched camera sample count")
+    require(list(marks) == list(CAMERA_MARKS), "incomplete camera sequence")
+    ticks = [marks[name]["tick"] for name in CAMERA_MARKS]
+    require(rows["tick"][0] < ticks[0] and np.all(np.diff(ticks) > 0), "invalid camera marks")
+    selected = rows["tick"] >= ticks[0] - .25 * hz
+    require(np.all(samples["state"][selected] == 20), "missing third-person camera")
+    for name in CAMERA.names[:6]:
+        require(np.isfinite(samples[name][selected]).all(), f"nonfinite {name}")
+
+    # Preserve raw radians at each stop and compare directions modulo one turn.
+    # The view is sampled on the queue drain, independently of plugin hooks.
+    stops = {}
+    for name, tick in zip(CAMERA_MARKS, ticks):
+        mask = (rows["tick"] > tick - .25 * hz) & (rows["tick"] <= tick)
+        require(mask.sum() >= 5 and tick - rows["tick"][mask][-1] < .1 * hz,
+                f"missing settled samples at {name}")
+        stop = {k: float(np.median(samples[k][mask])) for k in CAMERA.names[:6]}
+        stop.update({k: int(samples[k][mask][-1]) for k in ("free", "screen", "aim")})
+        stop.update({k: float(rows[k][mask][-1]) for k in ("camera", "yaw")})
+        stops[name] = stop
+
+    def error(mask):
+        delta = samples["field230"][mask].astype(float) - rows["camera"][mask]
+        return dict(samples=len(delta), p95_deg=float(np.percentile(abs(degrees(delta)), 95)),
+                    max_deg=float(max(abs(degrees(delta)))))
+
+    masks = {"orbit": (rows["tick"] >= ticks[0]) & (rows["tick"] <= ticks[2]),
+             "zoom": (rows["tick"] >= ticks[2]) & (rows["tick"] <= ticks[4]),
+             "drawn_turn": (rows["tick"] >= ticks[5]) & (rows["tick"] <= ticks[6]),
+             "aim": (rows["tick"] >= ticks[6]) & (rows["tick"] <= ticks[7]) & (samples["aim"] != 0)}
+    return dict(stops=stops, current_view_error={k: error(v) if v.any() else None for k, v in masks.items()})
+
+
 def timing(ticks, hz):
     gaps = np.diff(ticks) * 1000. / hz
     require(len(gaps) > 1 and min(gaps) > 0, "missing or non-monotonic samples")
@@ -76,7 +118,12 @@ def inspect(folder):
     require(len(rows) == run["feel"]["samples"], "sample count")
     require(all(m["cell"] == cell for m in marks.values()), "marker cell change")
     out = dict(id=run["id"], modules=loaded, cell=cell, samples=len(rows), marks=marks)
-    if route == "lateral":
+    if route == "recovery" and "cameraVersion" in run["feel"]:
+        require(run["feel"]["cameraVersion"] == 1, "unknown camera version")
+        raw = (folder / "camera.bin").read_bytes()
+        require(len(raw) == len(rows) * CAMERA.itemsize, "wrong camera byte count")
+        out["camera"] = camera_observations(rows, hz, marks, np.frombuffer(raw, CAMERA))
+    elif route == "lateral":
         feet = np.fromfile(folder / "feet.bin", dtype="<f4").reshape(len(rows), 4, 3)
         with (folder / "lateral.csv").open(encoding="utf-8-sig", newline="") as f:
             out["turns"] = lateral(rows, hz, feet, list(csv.DictReader(f)))

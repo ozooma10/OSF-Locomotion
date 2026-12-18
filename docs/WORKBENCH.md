@@ -130,6 +130,8 @@ For signed project scripts use `-ScriptPath tools/Test-Locomotion.ps1`, a privat
 - Use `-BundledFixtures` only in a disposable integration run. Under `build/integration`, mirror the relative paths of the sibling builds below. Put the required MO2 files under `build/integration/mods/<mod name>/`. The temporary profile enables the selected Address Library and the test mods. It copies the bundled dependencies into the temporary harness.
 - For `-WithAnimation`, include the compose probe, the Animation and Settings DLLs and the compiled Animation scripts. For `-MultiActor`, add the smoke script and Locomotion’s pair probe and source. For `-ReviewRoute Gym` include `OSF Parkour/assets/dev/OSFParkourGym.esm`. For `Parkour` also supply its DLL, INI and `SFSE/Plugins/OSF/Parkour` assets. Local runs without `-BundledFixtures` use the installed mods and sibling builds.
 
+A run can pass its assertions while the relay blocks the transfer. Inspect both `job.json` and `result.json`. When a media archive exceeds the transfer limit, the reduced download omits PNGs and binary traces. Use `-TraceOnly` on a fresh review route to measure motion without screenshots and record visual coverage separately.
+
 ### Local desktop watcher (fallback)
 
 Start with Starfield closed when running locally. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.
@@ -218,6 +220,8 @@ python tools/workbench/feel/review_capture.py $runDirectory
 | Gym | Stage the sibling Parkour project's `assets/dev/OSFParkourGym.esm` alone. Inspect the staircase, ramp, knee-high clutter, rail, balcony corner, low deck and crate stack. Verify the start position, height change, contact and retreat for each. |
 | Parkour | Repeat Gym with the installed OSF Parkour DLL, configuration and clips copied into the temporary mod. Inspect the Parkour log for accepted actions and recovery. |
 | Neon | Enter Neon Core, settle for 12 seconds, capture the starting view and wait three seconds. Compare four forward and backward pairs against Vanilla. The script shortens the Vanilla forward hold to keep each pass near the same 3.3 m target. Check both paths and the crowd before comparing the game-queue sample intervals. These exclude the screenshots and do not measure GPU or display timing. |
+
+Recovery measures the signed displacement along the observed camera direction before each press. F9 can restore a different heading from the aligned lane. With the Steam 1.16.244 private observer, Recovery also records `camera.bin` after enabling the versioned extension. Each 32-byte record shares the corresponding actor sample's tick. The route separates orbit, a single wheel notch each way, a drawn turn and aim. The [review tool](../tools/workbench/feel/review_capture.py) reports raw radians at each stop and the wrapped angular difference between current yaw and camera-root forward. An empty aim measurement means no samples had the aiming flag. Earlier observers support the original recovery route without the camera extension.
 
 The runner reports capture completion and cleanup. The Python report reads the recorded observations. Neither establishes visual acceptance. A single low-toe displacement can include a pivot or toe roll. Quickload and the first-person view intentionally interrupt the third-person trace. Use `events.jsonl` for the save, position and input assertions.
 

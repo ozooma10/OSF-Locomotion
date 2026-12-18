@@ -2,6 +2,7 @@
 // the same game-queue drain for all four runs. The harness owns the recording.
 #include <Windows.h>
 #include "RE/B/BSFadeNode.h"
+#include "RE/P/ThirdPersonState.h"
 
 namespace
 {
@@ -17,16 +18,53 @@ namespace
         float points[4][3];
     };
     static_assert(sizeof(Feet) == 48);
+    // Recovery only. Keep the original actor and foot arrays at their published
+    // offsets. Each camera row uses the tick of the corresponding actor row.
+    struct CameraSample
+    {
+        float freeX, orbit, zoomTarget, zoomCurrent, field22C, field230;
+        std::uint8_t freeRotation, screenSpace, aiming, reserved;
+        std::uint32_t stateId;
+    };
+    static_assert(sizeof(CameraSample) == 32);
     struct Recording
     {
         LONG recording, count;
         std::int64_t frequency;
         Sample rows[32768];
         Feet feet[32768];
+        std::uint32_t cameraVersion;
+        LONG recordCamera;
+        CameraSample camera[32768];
     };
     static_assert(sizeof(Sample) == 32 && offsetof(Recording, rows) == 16);
+    static_assert(offsetof(Recording, camera) == 16 + 80 * 32768 + 8);
     Recording* trace{};
     std::atomic<ULONGLONG> pending{};
+
+    CameraSample ReadCamera(const void* state) noexcept
+    {
+        // Steam .244 ThirdPersonState::Update and SetFreeRotationMode. The
+        // partial CommonLib view exposes the two pairs but omits mode flags.
+        const auto* bytes = static_cast<const std::byte*>(state);
+        std::uintptr_t table{};
+        std::memcpy(&table, bytes, sizeof(table));
+        if (table != RE::VTABLE::ThirdPersonState[0].address()) return {};
+        CameraSample sample{};
+        std::memcpy(&sample.stateId, bytes + 0x50, sizeof(sample.stateId));
+        if (sample.stateId != RE::CameraState::kThirdPerson) return {};
+        std::memcpy(&sample.freeX, bytes + 0x1E4, sizeof(float));
+        std::memcpy(&sample.orbit, bytes + 0x220, sizeof(float));
+        const auto& third = *static_cast<const RE::ThirdPersonState*>(state);
+        sample.zoomTarget = third.targetZoomOffset;
+        sample.zoomCurrent = third.currentZoomOffset;
+        sample.field22C = third.trackDistTarget;
+        sample.field230 = third.trackDistCurrent;
+        sample.freeRotation = std::to_integer<std::uint8_t>(bytes[0x288]);
+        sample.screenSpace = std::to_integer<std::uint8_t>(bytes[0x28F]);
+        sample.aiming = std::to_integer<std::uint8_t>(bytes[0x290]);
+        return sample;
+    }
 
     // Same third-person world buffer as TelemetryObserver. Copy coordinates only,
     // while the loaded player root is held. Missing bones invalidate the sample.
@@ -71,6 +109,8 @@ namespace
             QueryPerformanceCounter(&now);
             trace->rows[index] = { now.QuadPart, player->GetPositionX(), player->GetPositionY(),
                 player->GetPositionZ(), player->data.angle.z, std::atan2(fwd.x, fwd.y), player->parentCell->GetFormID() };
+            if (trace->cameraVersion == 1 && trace->recordCamera)
+                trace->camera[index] = ReadCamera(camera->currentState);
             ReadFeet(*player, trace->feet[index]);
             InterlockedExchange(&trace->count, index + 1);
         } catch (...) {}
@@ -110,6 +150,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
         LARGE_INTEGER frequency{};
         QueryPerformanceFrequency(&frequency);
         trace->frequency = frequency.QuadPart;
+        if (sfse->RuntimeVersion() == SFSE::RUNTIME_SF_1_16_244) trace->cameraVersion = 1;
         SFSE::GetMessagingInterface()->RegisterListener([](SFSE::MessagingInterface::Message* msg) noexcept {
             try {
                 if (msg->type == SFSE::MessagingInterface::kPostPostDataLoad)
