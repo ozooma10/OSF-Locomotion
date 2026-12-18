@@ -909,6 +909,19 @@ namespace
 		// 7. Compositional configuration: explicit INI [Tuning] overrides must survive OSF Settings
 		//    boot SetPreset() and live preset cycling while non-overridden fields follow the active preset.
 		{
+			rt.LoadIniText(" [TuNiNg] \r\nWalkSpeedMps=Auto ; explicit reset\nAccelRate=6.4\n"
+				"[General]\nWalkSpeedMps=1.8\nLocomotionToggleKey=0X79\nTelemetryRecordKey=120\n"
+				"TelemetryMarkerKey=0x77\nPresetToggleKey=0x76\nPresetToggleKey=256\n"
+				"MotionMatching=OFF\nMotionMatching=invalid\n[Tuning]\nAccelRate=nan\nAccelRate=1e999\n");
+			rt.SetPreset(FeelPreset::kSnappy);
+			rt.SetSpeedProfile(SpeedProfile::kVanilla);
+			const auto configured = rt.Snapshot();
+			Check(!configured.walkSpeedOverrideMps && Near(configured.mover.accelRate, 6.4f) &&
+			      !configured.enableMotionMatching, "Tuning wins in either section order and bad duplicates are ignored");
+			Check(configured.locomotionToggleVk == 0x79 && configured.recordToggleVk == 120 &&
+			      configured.markerVk == 0x77 && configured.presetToggleVk == 0x76,
+				"All four custom keys survive preset and speed changes");
+
 			const std::string tunedIni =
 				"[General]\n"
 				"Preset = Responsive\n"
