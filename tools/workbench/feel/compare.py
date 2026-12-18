@@ -192,12 +192,25 @@ def read_capture(folder, first=5):
     return run, fixture, session, mode, rows, hz, interrupted
 
 
+def check_centers(rows, legs):
+    for leg in legs:
+        if leg["action"] == "return":
+            start = np.searchsorted(rows["tick"], int(leg["start"])) - 1
+            require(start >= 0 and abs(float(rows["x"][start]) + 9) <= 1.6 and
+                    abs(float(rows["y"][start]) - 12) <= 1.6, f"trial {leg['trial']} outside clear lane")
+
+
 def score(folder, first=5):
     run, fixture, session, mode, rows, hz, interrupted = read_capture(folder, first)
     require(run["feel"].get("course") != "travel", "wrong course")
     legs = read_inputs(folder / "inputs.csv", hz, first if interrupted else 5)
     require(rows["tick"][0] < int(legs[0]["start"]) and
             rows["tick"][-1] > int(legs[-1]["release"]) + .7 * hz, "truncated trace")
+    centered = run["feel"].get("centered", False)
+    if centered:
+        require(run["feel"].get("aligned") and fixture["cellFormId"] == 2876329 and
+                run["feel"].get("companionPauseRequested") == "Starfield.esm:00005986", "wrong lane fixture")
+        check_centers(rows, legs)
     trials, gaps, curves, extra = [], [], {}, []
     for leg in legs:
         if leg["action"] not in ("jog", "reverse", "right"):
@@ -228,6 +241,7 @@ def score(folder, first=5):
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"],
                 harness=run["feel"]["modules"]["OSFTestHarness.dll"],
                 driver=driver_hash(folder, run["id"]), aligned=run["feel"].get("aligned", False),
+                centered=centered,
                 release=run.get("releaseSha256"), pack=run.get("packSha256"),
                 archive=run.get("archiveSha256"), trace=hash_file(folder / "actor.bin"),
                 samples=len(rows), sample_rate=(len(rows)-1)*hz/float(rows["tick"][-1]-rows["tick"][0]),
@@ -256,7 +270,7 @@ METRICS = {
 def report(captures, out):
     data = {c["mode"]: c for c in captures}
     require(len(data) == len(captures) == 4 and set(data) == set(MODES), "need all four distinct captures")
-    for key in ("game", "fixture", "probe", "harness", "driver", "aligned", "archive", "first"):
+    for key in ("game", "fixture", "probe", "harness", "driver", "aligned", "centered", "archive", "first"):
         require(all(c[key] == captures[0][key] for c in captures), f"mismatched {key}")
     for key in ("release", "pack"):
         require(len({data[m][key] for m in MODES[1:]}) == 1 and data["Snappy"][key], f"mismatched {key}")

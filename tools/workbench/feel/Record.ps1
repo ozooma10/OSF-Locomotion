@@ -31,7 +31,8 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
         $script:Run.feel.course = $Route
         $state = Initialize-Review $Route
     }
-    if ($Travel -and $state.cellFormId -eq 2876329) {
+    $center = $AlignLane -and !$Travel -and !$Route -and $state.cellFormId -eq 2876329
+    if (($Travel -or $center) -and $state.cellFormId -eq 2876329) {
         # In the pinned test cell Sarah follows the return legs and can stand
         # across the final W-to-D turn. Target her alone in this disposable game.
         $null = Invoke-ConsoleCommand '00005986.tai'
@@ -66,7 +67,8 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
                     if ($AlignLane) { $driver.FaceLane($view) }
                     $script:Run.feel.aligned = [bool]$AlignLane
                     Write-Host "[LocomotionTest] Starting five $Preset trials"
-                    $driver.FeelCourse((Join-Path $dir 'inputs.csv'))
+                    $script:Run.feel.centered = [bool]$center
+                    $driver.FeelCourse((Join-Path $dir 'inputs.csv'), ($center ? $view : $null))
                 }
             } finally {
                 $view.Write(0, [int]0)

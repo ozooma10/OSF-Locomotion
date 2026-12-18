@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from compare import ACTIONS, MODES, ROW, driver_hash, hash_file, measure, read_inputs, report, sustained
+from compare import ACTIONS, MODES, ROW, check_centers, driver_hash, hash_file, measure, read_inputs, report, sustained
 
 
 def fixture(action):
@@ -29,10 +29,24 @@ def fixture(action):
 
 
 class CourseTest(unittest.TestCase):
+    def test_centering_uses_last_sample_before_each_return(self):
+        rows = np.zeros(3, dtype=ROW)
+        rows["tick"] = [100, 200, 300]
+        rows["x"], rows["y"] = -9, 12
+        legs = [dict(action="return", start=150, trial=1), dict(action="return", start=300, trial=2)]
+        check_centers(rows, legs)
+        rows["y"][1] = 20
+        with self.assertRaisesRegex(ValueError, "trial 2 outside clear lane"):
+            check_centers(rows, legs)
+
     def test_rejects_mixed_lane_alignment(self):
         captures = [dict(mode=mode, game="244", fixture="same", probe="same", harness="same",
                          driver="same", aligned=(mode == "Vanilla")) for mode in MODES]
         with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "mismatched aligned"):
+            report(captures, Path(tmp) / "review")
+        for capture in captures:
+            capture["centered"], capture["aligned"] = capture["aligned"], True
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "mismatched centered"):
             report(captures, Path(tmp) / "review")
 
     def test_relay_requires_matching_run_and_driver(self):

@@ -106,10 +106,64 @@ public sealed class MovementInput
         Ready();
     }
 
+    private static double PositionInLane(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view, int axis)
+    {
+        int n = view.ReadInt32(4);
+        if (n <= 0 || n >= 32768) throw new InvalidOperationException("Missing actor samples");
+        long offset = 16 + 32 * (n - 1);
+        if (Stopwatch.GetTimestamp() - view.ReadInt64(offset) > Stopwatch.Frequency / 5)
+            throw new InvalidOperationException("Stale actor samples");
+        double position = view.ReadSingle(offset + 8 + 4 * axis);
+        if (!double.IsFinite(position)) throw new InvalidOperationException("Invalid actor position");
+        return position;
+    }
+
+    private void EnterLane(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view)
+    {
+        // The cargo near (-3, 26) obstructs a straight sprint from spawn.
+        // Line up on the clear strip between the cargo and the west wall.
+        Owned(() => {
+            var timer = Stopwatch.StartNew();
+            Press('A');
+            while (PositionInLane(view, 0) > -7.5) {
+                if (timer.ElapsedMilliseconds > 3500)
+                    throw new InvalidOperationException("Could not reach the clear lane");
+                Wait(10);
+            }
+            Release('A'); Wait(1100);
+            if (PositionInLane(view, 0) < -11 || PositionInLane(view, 0) > -7)
+                throw new InvalidOperationException("Outside the clear lane");
+        });
+    }
+
+    // Repeating the same timed reset drifts into cargo on the pinned save.
+    // Recenter only between trials, before the unscored return and alignment.
+    private void CenterTrial(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view) => Owned(() => {
+        void Center(int axis, double target, char negative, char positive)
+        {
+            double Error() => PositionInLane(view, axis) - target;
+            if (Math.Abs(Error()) <= 1.2) return;
+            int sign = Math.Sign(Error());
+            int key = sign > 0 ? negative : positive;
+            var timer = Stopwatch.StartNew();
+            Press(key);
+            while (sign * Error() > 0.85) {
+                if (timer.ElapsedMilliseconds > 4500) throw new InvalidOperationException("Failed to center feel trial");
+                Wait(10);
+            }
+            Release(key); Wait(1100);
+        }
+        Center(0, -9, 'A', 'D');
+        Center(1, 12.0, 'S', 'W');
+        if (Math.Abs(PositionInLane(view, 0) + 9) > 1.6 || Math.Abs(PositionInLane(view, 1) - 12) > 1.6)
+            throw new InvalidOperationException("Feel trial outside clear lane");
+    });
+
     // Fixed third-person jog course. QPC timestamps share the recorder's
     // clock. Return legs keep every trial on the flat part of the fixture.
-    public void FeelCourse(string path)
+    public void FeelCourse(string path, System.IO.MemoryMappedFiles.MemoryMappedViewAccessor lane = null)
     {
+        if (lane != null) EnterLane(lane);
         using var log = new System.IO.StreamWriter(path);
         log.WriteLine("trial,action,start,change,release");
         void Leg(int trial, string action, string keys, int first, int second = 0)
@@ -130,6 +184,7 @@ public sealed class MovementInput
         }
         Leg(0, "lead", "W", 2400);
         for (int trial = 1; trial <= 5; trial++) {
+            if (lane != null) CenterTrial(lane);
             Leg(trial, "return", "S", 1950);
             Leg(trial, "align", "W", 700);
             Leg(trial, "jog", "W", 1400);
@@ -184,16 +239,7 @@ public sealed class MovementInput
         FaceLane(view);
         using var log = new System.IO.StreamWriter(path);
         log.WriteLine("trial,action,start,change,release");
-        double Position(int axis)
-        {
-            int n = view.ReadInt32(4);
-            if (n <= 0 || n >= 32768) throw new InvalidOperationException("Missing actor samples");
-            long offset = 16 + 32 * (n - 1);
-            if (Stopwatch.GetTimestamp() - view.ReadInt64(offset) > Stopwatch.Frequency / 5)
-                throw new InvalidOperationException("Stale actor samples");
-            return view.ReadSingle(offset + 8 + 4 * axis);
-        }
-        double PositionY() => Position(1);
+        double PositionY() => PositionInLane(view, 1);
         const int WalkToggle = 0x14;
         void Leg(int trial, string action, int duration, int turn = 0)
         {
@@ -227,20 +273,7 @@ public sealed class MovementInput
             log.WriteLine($"{trial},{action},{start},{change},{release}");
             log.Flush();
         }
-        // The cargo near (-3, 26) obstructs a straight sprint from spawn.
-        // Line up on the clear strip between the cargo and the west wall.
-        Owned(() => {
-            var timer = Stopwatch.StartNew();
-            Press('A');
-            while (Position(0) > -7.5) {
-                if (timer.ElapsedMilliseconds > 3500)
-                    throw new InvalidOperationException("Could not reach the clear lane");
-                Wait(10);
-            }
-            Release('A'); Wait(1100);
-            if (Position(0) < -11 || Position(0) > -7)
-                throw new InvalidOperationException("Outside the clear lane");
-        });
+        EnterLane(view);
         double origin = PositionY();
         void Return()
         {
