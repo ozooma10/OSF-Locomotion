@@ -80,6 +80,25 @@ class PowersTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing Sunless Space effect"):
             score_impact(d, events, 2, check)
 
+    def test_vacuum_requires_real_speed_change(self):
+        t = np.arange(0, 19, 1 / 60)
+        effect = (t >= .7) & (t < 4)
+        stage = np.select([t < .4, t < .7, effect], [1, 2, 3], default=4)
+        move = np.select([(t > 2) & (t < 2.9), (t > 17) & (t < 17.9)], [1, -1])
+        d = dict(t=t, stage=stage, health=t * 0, my=move, speed=np.where(effect, 80, 100),
+                 active=t > 0, x=t, y=t * 0, air=t * 0, paralyzed=t * 0,
+                 scale=np.where(effect, .8, 1), measured=np.where(effect, 3, 3.75))
+        results = {}
+
+        def check(name, passed, value=None):
+            results[name] = passed
+
+        score_impact(d, [], 4, check)
+        self.assertTrue(all(results.values()))
+        d["measured"][:] = 3.75
+        score_impact(d, [], 4, check)
+        self.assertFalse(results["vacuum slows movement"])
+
     def test_bad_count(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "powers.bin"

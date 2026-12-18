@@ -90,13 +90,25 @@ def score_impact(d, events, marker, check):
         raise ValueError("NPC cast without observed player impact")
     if marker == 2 and not hit:
         raise ValueError("missing Sunless Space effect")
+    motion = (t > start + 15) & (d["my"] < -.8)
+    if motion.sum() < 6:
+        raise ValueError("missing recovery input")
     if marker == 4:
         slowed = (stage == 3) & (d["speed"] < 95)
         moving = slowed & (d["my"] > .8)
         if moving.sum() < 6:
             raise ValueError("missing Create Vacuum slow during movement")
+        # A SpeedMult change alone cannot prove the controller used it.
+        # Compare equal 900 ms inputs, excluding the initial acceleration.
+        def settled_speed(mask):
+            return float(np.median(d["measured"][mask & (t > t[mask][-1] - .15)]))
+
+        recovered = settled_speed(motion)
         check("vacuum slows movement", d["speed"][-1] > 95 and
-              d["active"][moving].any() and distance(d, moving) > .3, float(d["speed"][moving].min()))
+              np.allclose(d["scale"][moving], .8, atol=.02) and np.allclose(d["scale"][motion], 1, atol=.02)
+              and d["active"][moving].any() and distance(d, moving) > .3
+              and recovered > .5 and .7 < settled_speed(moving) / recovered < .9,
+              float(d["speed"][moving].min()))
     if hit:
         check("magic effect expired", stage[-1] == 4)
     if marker == 3 and not stagger:
@@ -107,9 +119,6 @@ def score_impact(d, events, marker, check):
             raise ValueError("missing stagger exit")
         held = (t > stagger[0] + .25) & (t < end - .05)
         check("stagger yields to native animation", held.any() and not d["active"][held].any())
-    motion = (t > start + 15) & (d["my"] < -.8)
-    if motion.sum() < 6:
-        raise ValueError("missing recovery input")
     travel = distance(d, motion)
     check("movement resumes after impact", travel > .5 and d["active"][motion].any()
           and d["air"][-1] == 0 and d["paralyzed"][-1] == 0, travel)
