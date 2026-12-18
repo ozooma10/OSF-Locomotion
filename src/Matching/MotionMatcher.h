@@ -69,6 +69,8 @@ namespace OSF::Locomotion::Matching
 
 	class MotionMatcher
 	{
+		static constexpr std::uint32_t kWalkStrideFrame = 18u;
+
 	public:
 		[[nodiscard]] static float ScoreFrame(
 			const MmdbFrame&     cand,
@@ -232,7 +234,7 @@ namespace OSF::Locomotion::Matching
 				const auto tail = 1u + static_cast<std::uint32_t>(std::lround(0.75f * clip.fps));
 				if (clip.frameCount > tail) return clip.frameCount - tail;
 			}
-			return (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) ? 18u : 24u;
+			return (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) ? kWalkStrideFrame : 24u;
 		}
 
 		[[nodiscard]] static float TurnEntryBlendSec(const ClipEntry& clip, const QueryFeatures& query) noexcept
@@ -1161,11 +1163,14 @@ namespace OSF::Locomotion::Matching
 
 			if (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size()) {
 				const auto& clip = db.clips[static_cast<std::size_t>(currentClip)];
-				// A short walk brake can finish during the input debounce. The
-				// loop still owes a gather step even when the capsule is at rest.
+				// A short walk brake can finish during input debounce. At native
+				// walk speed even a 3.4 s approach can still be in Walk_Start.
+				// Leave short taps and refacing starts on the ordinary path.
+				const bool walking = clip.isLoop || (clip.isStart && clip.turnDir == 0 &&
+					currentFrame >= static_cast<std::int32_t>(kWalkStrideFrame));
 				qCtx.finishWalkStride = !query.springStops && query.walkMode && !query.isMoving &&
 					!query.isCrouching && !query.strafeMode && !query.brakingFromSprint && !query.inReversal &&
-					qCtx.stopStyle == StopStyle::kForward && clip.gait == ClipGait::kWalk && clip.isLoop &&
+					qCtx.stopStyle == StopStyle::kForward && clip.gait == ClipGait::kWalk && walking &&
 					!clip.isArcLoop && !clip.isTurn && db.hasWalkStop[0] && db.hasWalkStop[1];
 				const auto  clampedF = static_cast<std::uint32_t>(
 					std::clamp<std::int32_t>(currentFrame, 0, static_cast<std::int32_t>(clip.frameCount) - 1));

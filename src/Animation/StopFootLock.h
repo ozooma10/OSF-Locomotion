@@ -227,6 +227,9 @@ namespace OSF::Locomotion::Animation
 			}
 		} else if (!stride) {
 			return;
+		} else if (cfg.walkStop.directBrake && q.walkSupport < 0 && !q.slopeState) {
+			// The heel may land during debounce, before a stop clip has a side.
+			cfg.walkStop.track = true;
 		}
 		if (q.walkSupport < 0) return;
 		cfg.walkStop.hold = true;

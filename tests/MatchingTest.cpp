@@ -4559,6 +4559,14 @@ namespace
 			Check(db.clips[lateStartStop.clipIndex].isStop && !db.clips[lateStartStop.clipIndex].isMicroStep &&
 			      Contains(db.clips[lateStartStop.clipIndex].name, "Walk_Stop"),
 				"Late Walk_Start_F release selects Walk_Stop_F rather than a 0.6m micro-step");
+
+			QueryFeatures resting{};
+			resting.walkMode = resting.crispStops = true;
+			resting.predictedStopDistM = 0.0f;
+			const auto tap = MotionMatcher::Search(db, resting, walkStartClip, 6, true);
+			Check(db.clips[tap.clipIndex].gait == ClipGait::kIdle, "A short tap at rest skips the full walk gather");
+			const auto stride = MotionMatcher::Search(db, resting, walkStartClip, 77, true);
+			Check(db.clips[stride.clipIndex].walkSupport >= 0, "An established walk start still gathers at zero speed");
 		}
 
 		// 3. Real SmoothMover 117ms holstered W-tap from Idle (Responsive preset): capsule stops within
@@ -5404,7 +5412,8 @@ namespace
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
-			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr, int tapFrame = 0) {
+			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
+			int tapFrame = 0, bool fromIdle = false) {
 			const int failuresBefore = g_failures;
 			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
@@ -5426,7 +5435,7 @@ namespace
 
 			float capX = 0.0f, capY = 0.0f, hdg = 0.0f;
 			const float initSpd = walkMode ? feel.mover.walkSpeedMps : feel.mover.jogSpeedMps;
-			sm.SyncFromActual(capX, capY, 0.0f, initSpd);
+			sm.SyncFromActual(capX, capY, 0.0f, fromIdle ? 0.0f : initSpd);
 			orb.SyncCapsuleHeading(hdg);
 			orb.SyncCapsulePosition(capX, capY);
 
@@ -5483,10 +5492,10 @@ namespace
 			bool tapped = false;
 			float lowPeak = -1e6f, brakeRetreat = 0.0f;
 
-			for (int step = 0; step < cruiseFrames + 5 * hz; ++step) {
+			for (int step = fromIdle ? -hz : 0; step < cruiseFrames + 5 * hz; ++step) {
 				const bool tap = tapFrame && !tapped && curC >= 0 && db.clips[curC].isStop &&
 					curT * db.clips[curC].fps >= tapFrame;
-				const bool holdingW = (step < cruiseFrames) || resumeStep >= 0 || tap;
+				const bool holdingW = (step >= 0 && step < cruiseFrames) || resumeStep >= 0 || tap;
 				// Keep travel along world +Y while changing camera-relative input.
 				const float mx = holdingW ? -std::sin(camera) : 0.0f;
 				const float my = holdingW ? std::cos(camera) : 0.0f;
@@ -5794,7 +5803,7 @@ namespace
 					const bool isLeft = walkTrace.support == 0;
 					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]), ikCfg.walkStop.recovery);
 				}
-				if (!holdingW && restStep < 0 && q.predictedStopDistM >= 0.0f && q.predictedStopDistM <= 0.01f) {
+				if (step >= cruiseFrames && !holdingW && restStep < 0 && q.predictedStopDistM >= 0.0f && q.predictedStopDistM <= 0.01f) {
 					restStep = step;
 					restL = curWL;
 					restR = curWR;
@@ -5803,7 +5812,7 @@ namespace
 					recoveryM = std::max({ recoveryM, LengthXY(curWL - restL), LengthXY(curWR - restR) });
 					if (enteredIdleAfterStop && idleStep < 0) idleStep = step;
 				}
-				if (!holdingW && hasPrevWF) {
+				if (step >= cruiseFrames && !holdingW && hasPrevWF) {
 					const float vL = LengthXY(curWL - prevWL) / dt;
 					const float vR = LengthXY(curWR - prevWR) / dt;
 					if (actClip.RefacingStop() && std::abs(out.yawVelRadS) > 0.5f) {
@@ -6091,6 +6100,12 @@ namespace
 				for (int side : { 0, 1 }) walkPlants[side] = latePlants[side] = resumedStops[side] = 0;
 				const auto name = std::string(FeelProfile::PresetName(preset)) + " " + FeelProfile::SpeedProfileName(speed);
 				for (const int hz : { 30, 60, 120, 144 }) {
+					// The travel course starts from rest and releases after 3.4 s.
+					// Earlier releases also exercise the walk start before loop entry.
+					for (const float duration : { 0.70f, 1.10f, 1.70f, 2.40f, 3.40f }) {
+						const int frames = static_cast<int>(std::lround(hz * duration));
+						runFullStop(name.c_str(), preset, true, frames, false, hz, 0.0f, 0, speed, nullptr, 0, true);
+					}
 					const auto walk = [&](int frames, int resume = 0, int tap = 0) {
 						runFullStop(name.c_str(), preset, true, frames, false, hz, 0.0f, resume, speed, nullptr, tap);
 					};
