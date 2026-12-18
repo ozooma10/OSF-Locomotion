@@ -91,7 +91,7 @@ namespace OSF::Locomotion::Movement::Directional
 		float          stopHeadingRad = 0.0f) noexcept;
 	void ClearRootMotionDrive() noexcept;
 
-	// Returns exact camera world yaw (currentYaw + freeRotationX when free-orbiting) if valid.
+	// Returns the cached world heading in radians. It already includes any orbit rotation.
 	[[nodiscard]] bool TryGetCameraWorldYaw(float& outYawRad) noexcept;
 	// Returns exact camera vertical pitch (+ = looking up, - = looking down) from cameraRoot if valid.
 	[[nodiscard]] bool TryGetCameraWorldPitch(float& outPitchRad) noexcept;

@@ -926,8 +926,8 @@ namespace OSF::Locomotion::Movement
 			Original()(self, cameraNode);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
-			// Post-UpdateRotation, currentYaw (+0x230) holds the exact live world camera yaw
-			// (Wrap2Pi(freeRotX) in screen-space mode, or vanilla camera yaw when disabled).
+			// After UpdateRotation, +0x230 already includes the free-rotation contribution.
+			// Camera-root framing can still offset the view from this heading.
 			const float postCamWorldYaw = Wrap2Pi(currentYaw);
 			if (inThirdPersonNow) {
 				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
