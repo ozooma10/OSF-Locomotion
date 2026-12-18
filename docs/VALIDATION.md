@@ -61,6 +61,27 @@ All 19 native test targets and 83 Python tests passed. The expanded sprint selec
 
 Raw evidence lives under `E:\OSF-Private\sprint-hold-20261218`. The folders `base`, `updated` and `crosscheck` contain the baseline, first correction and final recordings. Use `live.csv` for the before/after measurements and `axial.mp4`, `lateral.mp4` and `diagonal.mp4` for synchronized 0.25× comparisons. Each video has a CSV mapping output frames to source frames and telemetry. The installed DLL and PDB were checked against the private development build. The live tests used the separate instrumented workbench.
 
+### Sprint reversal leg clearance
+
+December 18, 2026 · Steam 1.16.244.0 · local packed workbench, flat floor, holstered spacesuit. Both live runs used the same private 252-clip bank. The comparison covers eight held reversals and four diagonal crossovers. The watcher removed its temporary profile.
+
+The previous boot-travel check missed crossed thighs. In the baseline recording five reversals brought the thigh centerlines within 1 cm. During S→W at +542 ms the minimum distance between the two hip-to-knee segments fell from about 23 cm before foot locking to 1.84 cm after it. The right knee crossed to the left of the left knee along the hip axis. These measurements describe the skeleton. They do not measure suit thickness.
+
+The first revision paired an outside-foot pose with the matched braking phase and blended 20% of the recorded yaw into the steered turn. The ¼-speed comparison aligns the two runs to the first opposite input sample. At +542 ms S→W clearance reached 23.12 cm. Seven of eight reversals kept the knees ordered from +100 to +920 ms. The first A→D still crossed at +667 ms. All eight selected a turn on the first opposite sample with no subsequent stop. Median time to 0.25 m/s in the new direction was 454 ms before and 462 ms after. Approach speeds varied. Peak toe travel over 30–50 ms during rotation was 5.39 cm before and 4.94 cm after with a 125 mm ankle ceiling. Raising the ceiling to 170 mm exposed a 14.85 cm S→W sweep at +608 to +650 ms. This revision failed visual qualification.
+
+`43b8fb4` also pairs the pose when replacing an interrupted blend and raises the forefoot as the pin releases. **Offline verified only.** All 19 native targets, 83 Python tests and the expanded sprint selector passed. In 192 packed replays (41,792 frames), speed, position and capsule heading matched the baseline. The visual midpoint shifted by −22 to +33 ms. Minimum signed knee separation was 10.4 cm. Peak low-toe travel was 4.3 cm with the lower ankle ceiling and 5.0 cm with the higher one. In 60 interruptions position and speed matched, with some different exit poses and up to 1.6° of stopping heading difference. Replaying 16 recorded inputs individually kept the knees ordered. Replaying all markers as one continuous sequence accumulated position differences across scenarios. Neither replay models every live interruption.
+
+The final live comparison and manual deployment remain pending. Recheck the first A→D, S→W toe-off and the complete eight-turn set before accepting this change. RC4 archive, all four members, DLL and pack verified unchanged.
+
+| Private artifact | SHA-256 |
+|---|---|
+| Live baseline | `7CB51ECA0BC7357422DC6CA3C96A30F55ED0FAC2E284A5BA52AF634C5E08CF61` |
+| First live revision | `071B7198FFCC36AAB194D8882DDC0EBBD4ABAD09DA898AD5279DBDB73E2AC79E` |
+| Revised packed workbench | `140478C7B4BEB2951629739C5FDB9330D7FA75876521D675A46533D6FE417C64` |
+| Revised manual build | `169DB70DF033F2E8208CA513BF79F4973425519CD0C10C4A3E34BB5A3B103083` |
+
+Private evidence in `E:\OSF-Private\sprint-knees-20261218` includes the raw runs in `base` and `knee20`, synchronized video and frame indexes in `knee20`, packed replays in `unload` and the pending builds in `plant`.
+
 ## Remote review and media delivery
 
 December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](WORKBENCH.md#synchronized-remote-reviews) · Test Harness `ba047fa`
