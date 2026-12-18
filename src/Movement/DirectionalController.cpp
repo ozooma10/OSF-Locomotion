@@ -1152,12 +1152,15 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 
-				const bool checkStop = g_hasStopHeading.load(std::memory_order_acquire) &&
-					!g_osfMovementLocked.load(std::memory_order_relaxed) &&
-					!g_groundMovementLocked.load(std::memory_order_relaxed) &&
-					!g_sneaking.load(std::memory_order_relaxed) && !g_powerTargetAimActive.load(std::memory_order_relaxed);
+				const bool aiming = g_powerTargetAimActive.load(std::memory_order_relaxed);
+				const bool canTurn = !g_osfMovementLocked.load(std::memory_order_relaxed) &&
+					!g_groundMovementLocked.load(std::memory_order_relaxed);
+				const bool checkAim = aiming && canTurn && Audio::Footsteps::IsPowerTargetAimActive() &&
+					g_hasCamWorldYaw.load(std::memory_order_acquire);
+				const bool checkStop = !aiming && canTurn && g_hasStopHeading.load(std::memory_order_acquire) &&
+					!g_sneaking.load(std::memory_order_relaxed);
 				bool appliedSmoothThisCall = false;
-				if (!handledExternalDrive && (!g_playerMove.appliedDelta || checkStop)) {
+				if (!handledExternalDrive && (!g_playerMove.appliedDelta || checkStop || checkAim)) {
 					const bool holsteredActive = g_active.load(std::memory_order_relaxed);
 					const bool combatSmoothActive = !holsteredActive && g_combatSmoothActive.load(std::memory_order_relaxed);
 					if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
@@ -1176,9 +1179,11 @@ namespace OSF::Locomotion::Movement
 								const float dt = (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.1f)
 									? deltaTime
 									: std::clamp(g_lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-								// ApplyMovement can submit zero rotation on neutral input.
-								// Restore only the filtered stop target, also on the arbiter path.
-								if (checkStop && holsteredActive) {
+								if (checkAim && holsteredActive && State::WeaponState(*player) == 0u) {
+									const auto camera = g_camWorldYaw.load(std::memory_order_relaxed);
+									const auto turn = ComputeTargetCastAimYawVel(camera, player->data.angle.z, dt) * dt;
+									CommitHeadingDelta(turn, dRot[2], g_playerMove.appliedDelta, dPos[0], dPos[1]);
+								} else if (checkStop && holsteredActive) {
 									const auto motion = Directional::ReadAuthoritativeMotion();
 									if (motion.hasVelocity) {
 										motion.stopHeading.Commit(player->data.angle.z, dt,

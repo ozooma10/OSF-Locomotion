@@ -2081,6 +2081,20 @@ namespace
 			const float dt = 1.0f / hz;
 			PowerCast cast;
 			for (const float scale : { 1.0f, 0.6f }) {
+				const float step = scale * dt;
+				for (float yaw : { -1.4f, 1.4f, kPi }) {
+					for (int i = 0; i < int(.22f / step); ++i) {
+						const float turn = ComputeTargetCastAimYawVel(0, yaw, step) * step;
+						float nativeTurn = .03f;
+						float x, y;
+						SmoothMover::WorldDeltaToActorLocal(-.04f, 0, yaw + nativeTurn, x, y);
+						CommitHeadingDelta(turn, nativeTurn, true, x, y);
+						yaw = WrapPi(yaw + nativeTurn);
+						SmoothMover::WorldDeltaToActorLocal(x, y, -yaw, x, y);
+						Check(Near(x, -.04f) && Near(y, 0), "Cast correction preserves lateral travel");
+					}
+					Check(std::abs(yaw) < .15f, "Face crosshair by aimed power fire even in Phased Time");
+				}
 				Check(cast.Observe(Event::kDash) == State::kDash, "Dash owns the first tick");
 				Check(cast.Observe(Event::kFire) == State::kDash, "Dash fire retains native ownership");
 				for (int i = 0; i < int(0.8f * hz / scale); ++i) {

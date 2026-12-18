@@ -263,7 +263,7 @@ namespace OSF::Locomotion::Movement
 		float camWorldYawRad,
 		float actorHeadingRad,
 		float deltaTime,
-		float maxYawRateRadS = 13.5f) noexcept
+		float maxYawRateRadS = 18.0f) noexcept
 	{
 		if (!std::isfinite(camWorldYawRad) || !std::isfinite(actorHeadingRad) ||
 		    !std::isfinite(deltaTime) || deltaTime <= 1e-4f) {
@@ -273,10 +273,20 @@ namespace OSF::Locomotion::Movement
 		if (std::abs(err) <= 0.01f) {
 			return 0.0f;
 		}
-		const float maxRate = std::isfinite(maxYawRateRadS) ? std::clamp(maxYawRateRadS, 1.0f, 18.0f) : 13.5f;
+		// Aimed powers can fire after just 0.23 seconds of simulation.
+		const float maxRate = std::isfinite(maxYawRateRadS) ? std::clamp(maxYawRateRadS, 1.0f, 18.0f) : 18.0f;
 		const float noOvershoot = std::abs(err) / std::max(deltaTime, 0.004f);
-		const float rate = std::min({ std::abs(err) * 14.0f, maxRate, noOvershoot });
+		const float rate = std::min({ std::abs(err) * 25.0f, maxRate, noOvershoot });
 		return std::copysign(rate, err);
+	}
+
+	// ApplyMovement can damp or discard the filter's turn. Replace the final
+	// delta once, preserving the world path of any already converted XY step.
+	inline void CommitHeadingDelta(float turn, float& yawDelta, bool hasLocalXY, float& x, float& y) noexcept
+	{
+		if (hasLocalXY && turn != yawDelta)
+			Math::WorldDeltaToActorLocal(x, y, turn - yawDelta, x, y);
+		yawDelta = turn;
 	}
 
 	// Computes angular yaw velocity (rad/s, CW positive) for an external Character Bus

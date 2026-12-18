@@ -65,12 +65,9 @@ namespace OSF::Locomotion::Movement
 		void Commit(float heading, float dt, float inputMag, float& yawDelta,
 			bool hasLocalXY, float& localX, float& localY) const noexcept
 		{
-			const float oldYaw = yawDelta;
-			if (!Resolve(heading, dt, inputMag, yawDelta)) return;
-			// The arbiter already expressed XY relative to oldYaw. Change
-			// basis so correcting yaw cannot bend the braking trajectory.
-			if (hasLocalXY && yawDelta != oldYaw)
-				Math::WorldDeltaToActorLocal(localX, localY, yawDelta - oldYaw, localX, localY);
+			float turn{};
+			if (Resolve(heading, dt, inputMag, turn))
+				CommitHeadingDelta(turn, yawDelta, hasLocalXY, localX, localY);
 		}
 	};
 
