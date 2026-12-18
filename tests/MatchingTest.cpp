@@ -5053,16 +5053,18 @@ namespace
 
 		// Exercise the complete pose after blending and IK. A fast ankle above
 		// the floor is a swing. Count drift only while the toe stays low.
-		struct Trial { int approachMs; int gapMs; bool dropSprint = false; };
+		struct Trial { int approachMs; int gapMs; bool dropSprint = false; bool axial = false; };
 		constexpr Trial trials[] = {
 			{ 920, 0 }, { 920, 24 }, { 920, 48 }, { 1280, 0 }, { 1280, 48 },
+			{ 1320, 48 }, { 1420, 0 }, { 820, 0, false, true }, { 1230, 0, false, true },
+			{ 1420, 48, false, true },
 			{ 920, 48, true }, { 1120, 48, true }, { 1220, 0, true }, { 1220, 48, true },
 			{ 1420, 48, true }, { 1520, 48, true }
 		};
 		for (int hz : { 30, 60, 75, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			const auto ticks = [hz](int ms) { return (ms * hz + 500) / 1000; };
-			for (const auto& [approach, gap, dropSprint] : trials) {
+			for (const auto& [approach, gap, dropSprint, axial] : trials) {
 				for (float side : { -1.0f, 1.0f }) {
 					const int start = ticks(200);
 					const int release = start + ticks(approach);
@@ -5072,7 +5074,8 @@ namespace
 						const float x = i < start ? 0.0f : (i < release ? side : (i < change ? 0.0f : -side));
 						const float diagonal = dropSprint ? x * .70710678f : 0.f;
 						const bool sprint = i >= start && (!dropSprint || i < release);
-						rows.push_back({ dt, dropSprint ? diagonal : x, -diagonal, 0, 0, 0, 0, i * double(dt), sprint });
+						const float moveX = axial ? 0.f : (dropSprint ? diagonal : x);
+						rows.push_back({ dt, moveX, axial ? x : -diagonal, 0, 0, 0, 0, i * double(dt), sprint });
 					}
 					std::vector<ReplayFacing> frames;
 					if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
@@ -5095,6 +5098,26 @@ namespace
 						std::printf("Sprint scrape: %d Hz, %d ms approach, %d ms gap, side %.0f, %.2f cm\n",
 							hz, approach, gap, side, 100.0f * drift);
 					Check(drift <= 0.15f, "Sprint pivot clears the floor during the fast braking swing");
+					if (dropSprint) continue;
+					// The ankle can travel with the turning body well after the
+					// braking blend. Measure both ends of each boot through push-off.
+					float slide = 0.f;
+					const int span = std::max(1, hz / 20);
+					for (int foot : { 0, 1 }) {
+						int low = 0;
+						for (int i = change + ticks(250); i <= change + hz; ++i) {
+							const auto& now = frames[i];
+							low = now.toe[foot].z < .025f && now.ankle[foot].z < .125f ? low + 1 : 0;
+							if (low <= span) continue;
+							const auto& then = frames[i - span];
+							slide = std::max({slide, LengthXY(now.toe[foot] - then.toe[foot]),
+								LengthXY(now.ankle[foot] - then.ankle[foot])});
+						}
+					}
+					if (slide > .08f)
+						std::printf("Pivot slide: %d Hz, %d ms approach, %d ms gap, %c %.0f, %.2f cm\n",
+							hz, approach, gap, axial ? 'Y' : 'X', side, 100.f * slide);
+					Check(slide <= .08f, "Held sprint keeps the support foot planted through rotation");
 				}
 			}
 		}

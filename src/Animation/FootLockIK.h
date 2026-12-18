@@ -491,6 +491,7 @@ namespace OSF::Locomotion::Animation
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
 			float pivotClearance[2]{};           // extra swing clearance above the ankle floor, in metres
 			float pivotSupport[2]{};             // outgoing stride support during a sprint-to-jog reversal
+			float pivotProjection = 0.f;          // 1 - cosine of the residual sprint turn, weighted by phase
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
@@ -624,6 +625,7 @@ namespace OSF::Locomotion::Animation
 				std::abs(_dynPelvisVel) > 1e-3f ||
 				_feet[0].locked || _feet[1].locked ||
 				_feet[0].hasReleaseOffset || _feet[1].hasReleaseOffset ||
+				_feet[0].pivotOffset != 0.f || _feet[1].pivotOffset != 0.f ||
 				_feet[0].weight > 0.005f || _feet[1].weight > 0.005f ||
 				std::abs(_feet[0].terrainZ) > 0.0015f || std::abs(_feet[1].terrainZ) > 0.0015f ||
 				std::abs(_feet[0].terrainZVel) > 1e-3f || std::abs(_feet[1].terrainZVel) > 1e-3f ||
@@ -673,7 +675,11 @@ namespace OSF::Locomotion::Animation
 						0.0f,
 					};
 					st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
+				} else if (st.pivotOffset != 0.f) {
+					st.releaseLocalOffset.y += st.pivotOffset;
+					st.hasReleaseOffset = true;
 				}
+				st.pivotOffset = 0.f;
 				st.locked = false;
 				st.hasWorldPin = false;
 				st.softReleasePending = false;
@@ -1842,6 +1848,7 @@ namespace OSF::Locomotion::Animation
 			bool          hasToePin = false;
 			float         pinnedToeReach = 0.0f;
 			float         rollForward = 0.0f;
+			float         pivotOffset = 0.f;
 			float         stopReturnDistance = 0.0f;
 			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band)
 			RigMath::Vec3 releaseLocalVel{};     // C1 critically-damped release velocity (zero overshoot, zero frame-0 snap)
@@ -2164,6 +2171,12 @@ namespace OSF::Locomotion::Animation
 			}
 			const float effStrideDelta = a_strideWarpActive ? ((_strideScale - 1.0f) * strideWeight) : 0.0f;
 			RigMath::Vec3 baseLocal = a_fk.footPos;
+			// A cancelled turn must not drop the entire stride correction in one tick.
+			const float offset = -baseLocal.y * a_cfg.pivotProjection;
+			const float pivotStep = 6.f * a_dt;
+			st.pivotOffset = std::clamp(offset, st.pivotOffset - pivotStep, st.pivotOffset + pivotStep);
+			baseLocal.y += st.pivotOffset;
+			const bool adjustedStride = std::abs(st.pivotOffset) > .0005f || std::abs(effStrideDelta) > .008f;
 			if (std::abs(effStrideDelta) > 0.008f) {
 				const float dx = a_fk.footPos.x - a_fk.hipsPos.x;
 				const float dy = a_fk.footPos.y - a_fk.hipsPos.y;
@@ -2176,6 +2189,10 @@ namespace OSF::Locomotion::Animation
 			// Boost partial contact when stationary with foot near ground so idle/stop stance feet stay solid,
 			// while ALWAYS honoring authored contact == 0 repositioning steps (e.g. Walk/Run_Stop_F settle).
 			float effContact = a_contact;
+			// A compressed push-off can lose authored contact a frame
+			// before the boot lifts. Only extend an existing plant.
+			if (st.locked && a_cfg.pivotProjection > .20f && a_fk.footPos.z < .13f)
+				effContact = 1.f;
 			if (a_actualSpeedMps < 0.25f && a_contact >= 0.45f && a_fk.footPos.z <= 0.145f) {
 				effContact = 1.0f;
 			}
@@ -2425,7 +2442,7 @@ namespace OSF::Locomotion::Animation
 					const bool pushOffKneeGuard = a_cfg.followToeRoll && !a_cfg.clampAnkleFloor &&
 					                              (a_fk.footPos.z <= 0.22f) &&
 					                              (RigMath::Length(baseLocal - a_fk.thighPos) > legReach * 0.968f);
-					a_outShouldSolve = (st.weight > 0.005f) || (std::abs(effStrideDelta) > 0.008f) || pushOffKneeGuard;
+					a_outShouldSolve = (st.weight > 0.005f) || adjustedStride || pushOffKneeGuard;
 					return baseLocal + boundedOff;
 				}
 			}
@@ -2493,7 +2510,7 @@ namespace OSF::Locomotion::Animation
 			                              (a_fk.footPos.z <= 0.22f) &&
 			                              (unlockedLegReach > 0.1f) &&
 			                              (RigMath::Length(baseLocal - a_fk.thighPos) > unlockedLegReach * 0.968f);
-			a_outShouldSolve = st.hasReleaseOffset || (std::abs(effStrideDelta) > 0.008f) || pushOffKneeGuard;
+			a_outShouldSolve = st.hasReleaseOffset || adjustedStride || pushOffKneeGuard;
 			if (!st.hasReleaseOffset) {
 				return baseLocal;
 			}

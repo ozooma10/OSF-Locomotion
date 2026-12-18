@@ -17,7 +17,32 @@ namespace OSF::Locomotion::Animation
 		    clip.apexFrame >= clip.frameCount) return;
 
 		const auto* primary = stack.PrimarySlot();
-		if (!primary || primary->weight <= 0.f || primary->weight >= 1.f) return;
+		if (!primary || primary->weight <= 0.f) return;
+		// Steering turns the body before the authored sprint has finished
+		// braking. The planted ankle can then be across the capsule from
+		// its rotated FK position. Allow that separation while the ordinary
+		// hip reach and lift tests still bound the world pin.
+		if (clip.gait == ClipGait::kSprint && q.steerSprint && clip.frameCount > 1 && clip.fps > 0.f) {
+			cfg.maxHorizontalDriftM = .85f;
+			const float sincePlant = primary->localTimeSec - clip.apexFrame / clip.fps;
+			if (sincePlant > 0.f) {
+				// Project the fore-aft stride onto the clip's next 200 ms
+				// of travel. A late-turning clip still steps backwards here
+				// even though the steered body already faces the exit.
+				const float frame = std::min(primary->localTimeSec * clip.fps, static_cast<float>(clip.frameCount - 1));
+				const auto i = static_cast<unsigned>(frame);
+				const auto& a = db.frames[clip.startFrameIndex + i].trajPosXY[1];
+				const auto& b = db.frames[clip.startFrameIndex + std::min(i + 1, clip.frameCount - 1)].trajPosXY[1];
+				const float dx = std::lerp(a[0], b[0], frame - i);
+				const float dy = std::lerp(a[1], b[1], frame - i);
+				const float distance = std::sqrt(dx * dx + dy * dy);
+				if (distance > .01f) {
+					cfg.pivotProjection = Math::Smoothstep(0.f, .30f, sincePlant) * primary->weight * (1.f - dy / distance);
+					cfg.lockStrength = std::max(cfg.lockStrength, Math::Smoothstep(.1f, .4f, cfg.pivotProjection));
+				}
+			}
+		}
+		if (primary->weight >= 1.f) return;
 		const float weight = primary->weight;
 		float outgoing = 1.f - weight;
 		auto plant = clip.apexFrame;
