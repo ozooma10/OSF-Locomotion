@@ -1,4 +1,5 @@
 #include "Telemetry/GraphVarCache.h"
+#include "Telemetry/ProfilerCommands.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <chrono>
@@ -24,6 +25,21 @@ namespace
 			std::fprintf(stderr, "FAIL: %s\n", msg);
 			++g_failures;
 		}
+	}
+
+	void TestProfilerCommands()
+	{
+		ProfilerCommands commands;
+		Check(commands.BeginPoll() && !commands.BeginPoll(), "Coalesce overlapping profiler polls");
+		Check(commands.Take().empty(), "No command is visible during file I/O");
+		commands.Publish({});
+		Check(commands.BeginPoll(), "Empty or rejected polls release the slot");
+		std::thread worker{ [&] { commands.Publish("start"); } };
+		worker.join();
+		Check(!commands.BeginPoll(), "A new poll cannot overwrite a waiting command");
+		Check(commands.Take() == "start" && commands.Take().empty(), "Apply a command exactly once");
+		Check(commands.BeginPoll(), "The next poll can acknowledge the command");
+		commands.Publish({});
 	}
 
 	void BusyWaitUs(double us)
@@ -285,6 +301,7 @@ namespace
 
 int main()
 {
+	TestProfilerCommands();
 	TestBasicPercentilesHistogramAndJsonV2();
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();

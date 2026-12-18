@@ -1663,5 +1663,9 @@ extern "C" __declspec(dllexport) bool __cdecl OSF_RegisterComposeV1(
 		}
 		return OSF::Locomotion::State::InterOp::GameplayReady() &&
 			OSF::Locomotion::Telemetry::g_compose.Register(pre, post, userData);
-	} catch (...) { return false; }
+	} catch (...) {
+		static std::atomic_flag reported{};
+		if (!reported.test_and_set()) REX::WARN("[Compose] Subscriber registration failed");
+		return false;
+	}
 }

@@ -2,6 +2,7 @@
 
 #if OSF_LOCOMOTION_PROFILING
 
+#include "Telemetry/ProfilerCommands.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <ShlObj.h>
@@ -16,15 +17,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <fstream>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace OSF::Locomotion::Telemetry
 {
@@ -193,6 +195,7 @@ namespace OSF::Locomotion::Telemetry
 		struct HostState
 		{
 			std::mutex            lock;
+			ProfilerCommands      commands;
 			bool                  initialized = false;
 			bool                  statusDirty = false;
 			std::filesystem::path dir;
@@ -210,8 +213,8 @@ namespace OSF::Locomotion::Telemetry
 		// Intentionally leaked process-lifetime state so detached dump writer threads never race static destruction.
 		HostState& GetState() noexcept
 		{
-			static auto* s = new HostState();
-			return *s;
+			static auto* state = new HostState();
+			return *state;
 		}
 
 		std::atomic_bool         g_writing{ false };
@@ -220,8 +223,8 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<std::int64_t> g_lastPollTicks{ 0 };
 
 		// Caller holds st.lock.
-		void WriteStatusLocked(HostState& st)
-		{
+		void WriteStatusLocked(HostState& st) noexcept
+		try {
 			ScopedAllocIgnore ignoreAlloc{};
 			if (st.dir.empty()) return;
 			st.statusDirty = true;
@@ -269,6 +272,10 @@ namespace OSF::Locomotion::Telemetry
 			os << "}\n";
 
 			st.statusDirty = !AtomicWriteFile(st.dir / L"status.json", os.str());
+		} catch (const std::exception& error) {
+			st.statusDirty = true;
+			static std::atomic_flag reported{};
+			if (!reported.test_and_set()) REX::WARN("[PerfHost] Status write failed: {}", error.what());
 		}
 
 		bool LaunchAsyncDump(std::string label, std::string dumpReason, bool stopAfter, bool resetAfter)
@@ -282,7 +289,7 @@ namespace OSF::Locomotion::Telemetry
 
 			try {
 				auto& prof = RuntimeProfiler::GetSingleton();
-				auto snap = std::make_shared<PerfSnapshot>(prof.Snapshot(stopAfter, dumpReason, label));
+				auto snap = prof.Snapshot(stopAfter, dumpReason, label);
 				if (stopAfter) {
 					g_ipcManaged.store(false, std::memory_order_release);
 				} else if (resetAfter) {
@@ -298,38 +305,38 @@ namespace OSF::Locomotion::Telemetry
 					if (resetAfter && !stopAfter) {
 						st.captureStartedAt = profiler_detail::UtcNowIso();
 					}
-					WriteStatusLocked(st);
+					st.statusDirty = true;
 				}
 
 				std::thread([snap = std::move(snap), dir = std::move(dir), effectiveLabel = std::move(effectiveLabel), reason = std::move(dumpReason)]() mutable {
 					ScopedAllocIgnore bgIgnore{};
 					DumpRecord rec{};
 					rec.valid = true;
-					rec.at = profiler_detail::UtcNowIso();
-					rec.label = effectiveLabel;
-					rec.reason = reason;
+					rec.label = std::move(effectiveLabel);
+					rec.reason = std::move(reason);
 					try {
+						rec.at = profiler_detail::UtcNowIso();
 						const std::string stamp = MakeLocalTimestamp();
-						const std::string safeLabel = SanitizeLabel(effectiveLabel);
+						const std::string safeLabel = SanitizeLabel(rec.label);
 						const std::string stem = "perf_" + stamp + "_" + safeLabel;
 						const auto statsFile = dir / (stem + ".json");
-						if (RuntimeProfiler::WriteJson(*snap, statsFile)) {
+						if (RuntimeProfiler::WriteJson(snap, statsFile)) {
 							rec.statsPath = statsFile.string();
 							REX::INFO("[PerfHost] Saved stats profile -> '{}'", rec.statsPath);
 						} else {
 							rec.error = "Failed to write stats JSON";
 						}
 
-						if (!snap->traceEvents.empty() || !snap->markers.empty()) {
+						if (!snap.traceEvents.empty() || !snap.markers.empty()) {
 							const auto traceFile = dir / (stem + ".trace.json");
-							if (RuntimeProfiler::WritePerfettoTraceJson(*snap, traceFile)) {
+							if (RuntimeProfiler::WritePerfettoTraceJson(snap, traceFile)) {
 								rec.tracePath = traceFile.string();
 								REX::INFO("[PerfHost] Saved Perfetto trace ({} events) -> '{}'",
-									snap->traceEvents.size(), rec.tracePath);
+									snap.traceEvents.size(), rec.tracePath);
 							}
 						}
 
-						const std::string summary = RuntimeProfiler::FormatLogSummary(*snap);
+						const std::string summary = RuntimeProfiler::FormatLogSummary(snap);
 						std::istringstream iss(summary);
 						std::string line;
 						while (std::getline(iss, line)) {
@@ -343,11 +350,11 @@ namespace OSF::Locomotion::Telemetry
 						REX::ERROR("[PerfHost] dump thread failed with unknown exception");
 					}
 
-					auto& hostSt = GetState();
-					std::scoped_lock lk{ hostSt.lock };
-					hostSt.lastDump = std::move(rec);
+					auto& host = GetState();
+					std::scoped_lock lock{ host.lock };
+					host.lastDump = std::move(rec);
 					g_writing.store(false, std::memory_order_release);
-					WriteStatusLocked(hostSt);
+					WriteStatusLocked(host);
 				}).detach();
 				return true;
 			} catch (const std::exception& e) {
@@ -396,8 +403,6 @@ namespace OSF::Locomotion::Telemetry
 					st.label = label;
 					st.captureStartedAt = profiler_detail::UtcNowIso();
 					rec.message = std::string("started mode=") + ProfilerModeName(mode) + " label=" + label;
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
 				}
 				REX::INFO("[PerfHost] Session STARTED (mode={}, label={}, ringEvents={})",
 					ProfilerModeName(mode), label, prof.TraceRingCapacity());
@@ -412,11 +417,6 @@ namespace OSF::Locomotion::Telemetry
 					g_ipcManaged.store(false, std::memory_order_release);
 					rec.message = "stopped";
 				}
-				{
-					std::scoped_lock lk{ st.lock };
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
-				}
 				REX::INFO("[PerfHost] Session STOPPED");
 			} else if (cmd == "dump") {
 				const std::string label = labelOpt.value_or("");
@@ -424,20 +424,10 @@ namespace OSF::Locomotion::Telemetry
 				const bool doReset = resetOpt.value_or(false);
 				rec.ok = LaunchAsyncDump(label, "ipc-dump", doStop, doReset);
 				rec.message = rec.ok ? "dump queued" : "previous dump still writing";
-				{
-					std::scoped_lock lk{ st.lock };
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
-				}
 			} else if (cmd == "mark") {
 				const std::string markLabel = labelOpt.value_or("mark");
 				prof.Mark(markLabel);
 				rec.message = "marked " + markLabel;
-				{
-					std::scoped_lock lk{ st.lock };
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
-				}
 				REX::INFO("[PerfHost] Timeline mark '{}'", markLabel);
 			} else if (cmd == "reset") {
 				prof.ResetSession();
@@ -445,64 +435,61 @@ namespace OSF::Locomotion::Telemetry
 				{
 					std::scoped_lock lk{ st.lock };
 					st.captureStartedAt = profiler_detail::UtcNowIso();
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
 				}
 				REX::INFO("[PerfHost] Counters RESET");
 			} else if (cmd == "status") {
 				rec.message = "ok";
-				{
-					std::scoped_lock lk{ st.lock };
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
-				}
 			} else {
 				rec.ok = false;
 				rec.message = "unknown command: " + cmd;
-				{
-					std::scoped_lock lk{ st.lock };
-					st.lastCommand = rec;
-					WriteStatusLocked(st);
-				}
 				REX::WARN("[PerfHost] Unknown IPC command '{}'", cmd);
 			}
+			std::scoped_lock lock{ st.lock };
+			st.lastCommand = std::move(rec);
+			st.statusDirty = true;
 		}
 
-		void PollCommandFile()
+		std::string ReadCommandFile(HostState& host)
 		{
 			ScopedAllocIgnore ignoreAlloc{};
-			auto& st = GetState();
-			std::filesystem::path dir;
-			bool dirty = false;
+			std::filesystem::path path;
 			{
-				std::scoped_lock lk{ st.lock };
-				if (!st.initialized) return;
-				dir = st.dir;
-				dirty = st.statusDirty;
+				std::scoped_lock lock{ host.lock };
+				if (!host.initialized) return {};
+				if (host.statusDirty) WriteStatusLocked(host);
+				path = host.dir / L"command.json";
 			}
 
-			const auto cmdPath = dir / L"command.json";
-			std::error_code ec;
-			if (std::filesystem::exists(cmdPath, ec) && !ec) {
-				std::string content;
-				{
-					std::ifstream in(cmdPath, std::ios::binary);
-					if (in) {
-						std::ostringstream ss;
-						ss << in.rdbuf();
-						content = ss.str();
-					}
+			// The client publishes by atomic replacement. A sharing violation
+			// leaves the request on disk for the next poll.
+			std::string content;
+			{
+				std::ifstream input(path, std::ios::binary | std::ios::ate);
+				if (!input) return {};
+				const std::streamoff size = input.tellg();
+				if (size < 0) return {};
+				if (size > static_cast<std::streamoff>(kMaxCommandBytes)) {
+					REX::WARN("[PerfHost] Ignoring oversized command ({} bytes)", size);
+				} else {
+					content.resize(static_cast<std::size_t>(size));
+					input.seekg(0);
+					if (!input.read(content.data(), size)) return {};
 				}
-				std::filesystem::remove(cmdPath, ec);
-				if (!content.empty() && content.size() <= kMaxCommandBytes) {
-					ProcessCommandText(content);
-				}
-				return;
 			}
+			std::error_code error;
+			if (!std::filesystem::remove(path, error)) return {};
+			return content;
+		}
 
-			if (dirty) {
-				std::scoped_lock lk{ st.lock };
-				WriteStatusLocked(st);
+		void CALLBACK PollCommandFile(PTP_CALLBACK_INSTANCE, void* context) noexcept
+		{
+			auto& host = *static_cast<HostState*>(context);
+			try {
+				host.commands.Publish(ReadCommandFile(host));
+			} catch (const std::exception& error) {
+				host.commands.Publish({});
+				static std::atomic_flag reported{};
+				if (!reported.test_and_set()) REX::WARN("[PerfHost] Command read failed: {}", error.what());
 			}
 		}
 	}
@@ -531,18 +518,28 @@ namespace OSF::Locomotion::Telemetry
 		}
 		RuntimeProfiler::GetSingleton().OnMainThreadFrame();
 
-		const std::int64_t now = RuntimeProfiler::NowTicks();
-		std::int64_t prev = g_lastPollTicks.load(std::memory_order_relaxed);
-		const std::int64_t intervalTicks = static_cast<std::int64_t>(kPollIntervalSec * RuntimeProfiler::QpcFreqHz());
-		if (prev != 0 && (now - prev) < intervalTicks) {
-			return;
+		auto& host = GetState();
+		const auto command = host.commands.Take();
+		if (!command.empty()) {
+			try {
+				ProcessCommandText(command);
+			} catch (const std::exception& error) {
+				REX::WARN("[PerfHost] Command failed: {}", error.what());
+			}
 		}
-		if (!g_lastPollTicks.compare_exchange_strong(prev, now, std::memory_order_acq_rel)) {
-			return;
-		}
-		try {
-			PollCommandFile();
-		} catch (...) {
+
+		const auto now = RuntimeProfiler::NowTicks();
+		const auto prev = g_lastPollTicks.load(std::memory_order_relaxed);
+		const auto interval = static_cast<std::int64_t>(kPollIntervalSec * RuntimeProfiler::QpcFreqHz());
+		// Send an acknowledgement immediately after a command. Ordinary frames
+		// only check the clock and the command state.
+		if (command.empty() && prev && now - prev < interval) return;
+		if (!host.commands.BeginPoll()) return;
+		g_lastPollTicks.store(now, std::memory_order_relaxed);
+		if (!::TrySubmitThreadpoolCallback(PollCommandFile, &host, nullptr)) {
+			host.commands.Publish({});
+			static std::atomic_flag reported{};
+			if (!reported.test_and_set()) REX::WARN("[PerfHost] Could not schedule IPC poll");
 		}
 	}
 
