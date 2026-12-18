@@ -492,6 +492,7 @@ namespace OSF::Locomotion::Animation
 			float pivotClearance[2]{};           // extra swing clearance above the ankle floor, in metres
 			float pivotSupport[2]{};             // outgoing stride support during a sprint-to-jog reversal
 			float pivotProjection = 0.f;          // 1 - cosine of the residual sprint turn, weighted by phase
+			float pivotToeClearance = 0.f;        // swing clearance for a pitched boot during a steered plant
 			float crossoverContact[2]{};          // near-term primary contact through a sprint crossover
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
@@ -1000,7 +1001,8 @@ namespace OSF::Locomotion::Animation
 			bool  shouldSolveL = false;
 			bool  shouldSolveR = false;
 			const auto toeOffset = [&](int foot, const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
-				if ((!a_cfg.followToeRoll && !a_cfg.pinForefoot && a_cfg.pivotSupport[foot] == 0.f) || terrainActive || !leg.HasToe() ||
+				if ((!a_cfg.followToeRoll && !a_cfg.pinForefoot && a_cfg.pivotSupport[foot] == 0.f && a_cfg.pivotToeClearance == 0.f) ||
+				    terrainActive || !leg.HasToe() ||
 				    static_cast<std::size_t>(leg.toe) >= a_ioPose.size()) return {};
 				const auto& toe = a_ioPose[leg.toe];
 				return ik_detail::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
@@ -1237,15 +1239,21 @@ namespace OSF::Locomotion::Animation
 			const float solidFloorL = _feet[0].terrainZ;
 			const float solidFloorR = _feet[1].terrainZ;
 			if (minFloorZ > 0.0f) {
-				const auto pivotLift = [&](int foot, float weight, float toeZ) {
+				const auto pivotLift = [&](int foot, float weight, float toeZ, float ankleZ) {
 					if (!flat) return 0.f;
 					// Roll the departing ankle up just enough for the pitched
 					// forefoot to meet the floor, even when the ankle is pinned.
 					const float support = a_cfg.pivotSupport[foot] * std::max(0.f, .012f - toeZ - minFloorZ);
-					return std::max(support, a_cfg.pivotClearance[foot] * (1.f - weight));
+					// A pitched boot can brush the floor with its heel already
+					// well above the ankle limit. Roll off as the pin unloads.
+					const float swing = a_cfg.pivotClearance[foot] * (1.f - weight);
+					if (a_cfg.pivotToeClearance <= 0.f) return std::max(support, swing);
+					const float free = 1.f - Math::Smoothstep(.35f, 1.f, weight);
+					const float roll = std::lerp(ankleZ, a_cfg.pivotToeClearance - toeZ, free);
+					return std::max({ support, swing, roll - minFloorZ });
 				};
-				const float minZL = minFloorZ + solidFloorL + pivotLift(0, effWeightL, toeL.z);
-				const float minZR = minFloorZ + solidFloorR + pivotLift(1, effWeightR, toeR.z);
+				const float minZL = minFloorZ + solidFloorL + pivotLift(0, effWeightL, toeL.z, targetL.z - solidFloorL);
+				const float minZR = minFloorZ + solidFloorR + pivotLift(1, effWeightR, toeR.z, targetR.z - solidFloorR);
 				if (targetL.z < minZL) {
 					targetL.z = minZL;
 					shouldSolveL = true;
@@ -2194,7 +2202,7 @@ namespace OSF::Locomotion::Animation
 				effContact = std::max(effContact, a_cfg.crossoverContact[a_idx]);
 			// A compressed push-off can lose authored contact a frame
 			// before the boot lifts. Only extend an existing plant.
-			if (st.locked && a_cfg.pivotProjection > .20f && a_fk.footPos.z < .13f)
+			if (st.locked && a_cfg.pivotProjection > .20f && a_fk.footPos.z < .16f)
 				effContact = 1.f;
 			if (a_actualSpeedMps < 0.25f && a_contact >= 0.45f && a_fk.footPos.z <= 0.145f) {
 				effContact = 1.0f;

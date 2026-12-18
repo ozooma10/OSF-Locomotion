@@ -2019,10 +2019,13 @@ namespace OSF::Locomotion::Animation
 						const bool stopBlend = !entering && !a_combatMode && !a_lowerBodyOnly && !inertializer.IsActive() &&
 							BeginStopBlend(blendStack, stackInertializer, curClipPtr, nextClip, a_query,
 								currentClip, localTimeSec, initRate, initOrientWarpCw, blendDur);
+						const int poseIndex = a_combatMode || a_lowerBodyOnly ? currentClip :
+							SprintPivotPose(db, currentClip, a_query);
 						if (!stopBlend && interruptDec.useDeadBlend && !inertializer.IsActive() && stackInertializer.HasHistory()) {
-							blendStack.ReplaceWithSingleClip(
+							auto& incoming = blendStack.ReplaceWithSingleClip(
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, initOrientWarpCw);
+							incoming.poseIndex = poseIndex;
 							Matching::Inertializer::DeadBlendConfig deadCfg{};
 							deadCfg.extrapHalfLifeSec = interruptDec.extrapHalfLifeSec;
 							deadCfg.interruptionJoints = {
@@ -2034,12 +2037,13 @@ namespace OSF::Locomotion::Animation
 							if (interruptDec.useDeadBlend) {
 								blendStack.FreezeDemotedBlendIn();
 							}
-							blendStack.PushClip(
+							auto& incoming = blendStack.PushClip(
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, blendDur, initOrientWarpCw,
 								responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
 								initElapsed, runningStop ? 4.0f / 3.0f : upperProfileScale,
 								Matching::MotionMatcher::StopRootBlendScale(nextClip, a_query));
+							incoming.poseIndex = poseIndex;
 							if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 								stackInertializer.TriggerTransition(displayedPose, 0.09f);
 							}
@@ -2113,7 +2117,7 @@ namespace OSF::Locomotion::Animation
 					const auto& slot = slots[slotIdx];
 					const float effectiveSlotWeight = useBlendProfile ? std::max(slot.weight, slot.upperWeight) : slot.weight;
 					if (!slot.active || effectiveSlotWeight <= 1e-4f) continue;
-					if (!SampleClipIntoSoa(slotIdx, slot.clipIndex, slot.localTimeSec, slotSoa[slotIdx])) {
+					if (!SampleClipIntoSoa(slotIdx, slot.poseIndex, slot.localTimeSec, slotSoa[slotIdx])) {
 						continue;
 					}
 					blendLayers[sampledCount].transform = ozz::make_span(slotSoa[slotIdx]);
@@ -2146,15 +2150,18 @@ namespace OSF::Locomotion::Animation
 					auto& sf = slotFeat[slotIdx];
 					sf.sampled = true;
 					sf.rootSpeed = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * sfrac;
-					sf.yawRateCcw = m0.rootYawRate + (m1.rootYawRate - m0.rootYawRate) * sfrac;
 					sf.dispX = m0.trajPosXY[1][0] + (m1.trajPosXY[1][0] - m0.trajPosXY[1][0]) * sfrac;
 					sf.dispY = m0.trajPosXY[1][1] + (m1.trajPosXY[1][1] - m0.trajPosXY[1][1]) * sfrac;
 					sf.enableWarping = m0.enableWarping + (m1.enableWarping - m0.enableWarping) * sfrac;
 
 					const float w = slot.weight;
 					a_out.clipRootSpeed += sf.rootSpeed * w;
-					a_out.contactL += (m0.contactL + (m1.contactL - m0.contactL) * sfrac) * w;
-					a_out.contactR += (m0.contactR + (m1.contactR - m0.contactR) * sfrac) * w;
+					const auto& take = db.clips[slot.poseIndex];
+					const auto& p0 = db.frames[take.startFrameIndex + std::min(sf0, take.frameCount - 1)];
+					const auto& p1 = db.frames[take.startFrameIndex + std::min(sf1, take.frameCount - 1)];
+					sf.yawRateCcw = p0.rootYawRate + (p1.rootYawRate - p0.rootYawRate) * sfrac;
+					a_out.contactL += (p0.contactL + (p1.contactL - p0.contactL) * sfrac) * w;
+					a_out.contactR += (p0.contactR + (p1.contactR - p0.contactR) * sfrac) * w;
 					a_out.enableWarping += sf.enableWarping * w;
 					a_out.disableAdditiveLeans += (m0.disableAdditiveLeans + (m1.disableAdditiveLeans - m0.disableAdditiveLeans) * sfrac) * w;
 					featureWeightSum += w;
@@ -4621,7 +4628,8 @@ namespace OSF::Locomotion::Animation
 						a_modelNode, localBuf, a_ctx, clampedDt, combatMode, lowerBodyOnly, feelCfg, airStep, airIn.groundPenetrationM, query, sampled);
 
 					status.active = true;
-					status.clipIndex = static_cast<std::int16_t>(_impl->currentClip);
+					const auto* primary = _impl->blendStack.PrimarySlot();
+					status.clipIndex = static_cast<std::int16_t>(primary ? primary->poseIndex : _impl->currentClip);
 					status.localTimeSec = _impl->localTimeSec;
 					status.localFrame = _impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(_impl->currentClip)].fps;
 					status.playRate = _impl->playRate;

@@ -3689,6 +3689,7 @@ namespace
 		float visual, capsule;
 		bool arc, loop, turn, standing, refacing;
 		Vec3 toe[2], ankle[2];
+		float kneeWidth, thighGap;
 	};
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
@@ -3813,7 +3814,7 @@ namespace
 			        "left_x_m,left_y_m,left_z_m,right_x_m,right_y_m,right_z_m,"
 			        "left_contact,right_contact,left_lock,right_lock,"
 			        "left_toe_x_m,left_toe_y_m,left_toe_z_m,right_toe_x_m,right_toe_y_m,right_toe_z_m,"
-			        "sim_dt,body_rad,hips_x_m,hips_y_m,hips_z_m\n";
+			        "sim_dt,body_rad,hips_x_m,hips_y_m,hips_z_m,knee_width_m\n";
 		}
 
 		using namespace OSF::Locomotion::Config;
@@ -4041,9 +4042,10 @@ namespace
 						OrientationWarper::ComputeTargetWarpCw(tp.SmoothedVelX(), tp.SmoothedVelY(), preVis,
 							eMf.trajPosXY[1][0], eMf.trajPosXY[1][1], eMf.enableWarping, {});
 					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, initialWarp, bDur)) {
-						bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
+						auto& incoming = bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
 							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
 							MotionMatcher::StopRootBlendScale(nc, q));
+						incoming.poseIndex = SprintPivotPose(db, curC, q);
 					}
 					const bool relPins = stopReady || t180Canc || (!curCommitT180 && revTrig) ||
 						nc.isTurn || nc.isStart || nc.isStop || nc.isMicroStep || nc.gait == ClipGait::kIdle;
@@ -4087,9 +4089,10 @@ namespace
 				if (!slots[si].active || std::max(slots[si].weight, slots[si].upperWeight) <= 1e-4f) continue;
 				const auto& sc = db.clips[slots[si].clipIndex];
 				ozz::animation::SamplingJob sj;
-				sj.animation = lib.animations[slots[si].clipIndex].get();
+				const auto& take = db.clips[slots[si].poseIndex];
+				sj.animation = lib.animations[slots[si].poseIndex].get();
 				sj.context = &ctxs[si];
-				sj.ratio = sc.DurationSec() > 1e-4f ? std::clamp(slots[si].localTimeSec / sc.DurationSec(), 0.0f, 1.0f) : 0.0f;
+				sj.ratio = take.DurationSec() > 1e-4f ? std::clamp(slots[si].localTimeSec / take.DurationSec(), 0.0f, 1.0f) : 0.0f;
 				sj.output = ozz::make_span(slotSoa[si]);
 				if (!sj.Run()) continue;
 				const auto sf = static_cast<std::uint32_t>(std::clamp<int>(
@@ -4115,7 +4118,8 @@ namespace
 				const float w = slots[si].weight;
 				cSpd += smf.rootSpeedXY * w;
 				effSpd += smf.rootSpeedXY * slots[si].playRate * w;
-				float sYawCcw = smf.rootYawRate * yScale * slots[si].playRate;
+				const auto& contact = db.frames[take.startFrameIndex + std::min(sf, take.frameCount - 1)];
+				float sYawCcw = contact.rootYawRate * yScale * slots[si].playRate;
 				if (sc.RefacingStop() || sc.isStandTurn) sYawCcw = 0.0f;
 				if (isFading && std::abs(sYawCcw) > 0.10f) {
 					const bool oppCap = (q.capsuleTurnDir != 0) && ((-sYawCcw) * static_cast<float>(q.capsuleTurnDir) < 0.0f);
@@ -4124,8 +4128,8 @@ namespace
 				}
 				effYawCcw += sYawCcw * w;
 				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining, feel.mover.smoothCamera);
-				cL += smf.contactL * w;
-				cR += smf.contactR * w;
+				cL += contact.contactL * w;
+				cR += contact.contactR * w;
 				wSum += w;
 				layers[nS].transform = ozz::make_span(slotSoa[si]);
 				regionWeights.Apply(layers[nS], bs, si);
@@ -4257,11 +4261,17 @@ namespace
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
 			const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
 			const float body = hdg + std::atan2(forward.x, forward.y);
+			const auto hipAxis = ik_detail::Normalize(postR.thighPos - postL.thighPos);
+			const float kneeWidth = Dot(postR.calfPos - postL.calfPos, hipAxis);
+			// Every point on a thigh projects between its two endpoints.
+			// A positive interval gap bounds the 3D segment distance below.
+			const float thighGap = std::min(Dot(postR.thighPos, hipAxis), Dot(postR.calfPos, hipAxis))
+				- std::max(Dot(postL.thighPos, hipAxis), Dot(postL.calfPos, hipAxis));
 			if (facing) {
 				facing->push_back({ body, hdg, actClip.isArcLoop, actClip.isLoop,
 					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop(),
 					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
-					{ curWL, curWR } });
+					{ curWL, curWR }, kneeWidth, thighGap });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -4275,7 +4285,7 @@ namespace
 				     << cL << ',' << cR << ',' << ikDbg.lockWeightL << ',' << ikDbg.lockWeightR << ','
 				     << toeL.x << ',' << toeL.y << ',' << toeL.z << ','
 				     << toeR.x << ',' << toeR.y << ',' << toeR.z << ','
-				     << dt << ',' << body << ',' << postL.hipsPos.x << ',' << postL.hipsPos.y << ',' << postL.hipsPos.z << '\n';
+				     << dt << ',' << body << ',' << postL.hipsPos.x << ',' << postL.hipsPos.y << ',' << postL.hipsPos.z << ',' << kneeWidth << '\n';
 			}
 			if (a_walk) {
 				const Vec3 hips = TransformPoint(aw, postL.hipsPos);
@@ -5029,6 +5039,30 @@ namespace
 		turn.isTurn180 = true;
 		turn.gait = ClipGait::kRunTurn;
 		Check(clearance(0.5f) == none, "Jog reversals keep authored clearance");
+
+		MotionDatabase pair;
+		pair.frames.resize(120);
+		ClipEntry pivot{};
+		pivot.isTurn = pivot.isTurn180 = true;
+		pivot.gait = ClipGait::kSprint;
+		pivot.turnDir = 1;
+		pivot.apexFrame = 32;
+		pivot.frameCount = 60;
+		pair.clips.push_back(pivot);
+		pivot.startFrameIndex = 60;
+		pair.clips.push_back(pivot);
+		pair.frames[32].contactR = pair.frames[92].contactL = 1.f;
+		QueryFeatures held{};
+		held.steerSprint = true;
+		Check(SprintPivotPose(pair, 0, held) == 1 && SprintPivotPose(pair, 1, held) == 1,
+			"Steered turns prefer support opposite the turn direction");
+		Check(SprintPivotPose(pair, 0, {}) == 0, "Unsteered pivots retain the matched foot");
+		pair.clips[1].apexFrame--;
+		pair.frames[91].contactL = 1.f;
+		Check(SprintPivotPose(pair, 0, held) == 0, "Different braking phases cannot exchange poses");
+		pair.clips[1].apexFrame++;
+		pair.frames[92].contactR = 1.f;
+		Check(SprintPivotPose(pair, 0, held) == 0, "Ambiguous replacement contacts preserve the original clip");
 		sample.clips.resize(2);
 		sample.clips[0].gait = ClipGait::kRunStop;
 		sample.clips[1].gait = ClipGait::kSprint;
@@ -5099,6 +5133,14 @@ namespace
 							hz, approach, gap, side, 100.0f * drift);
 					Check(drift <= 0.15f, "Sprint pivot clears the floor during the fast braking swing");
 					if (dropSprint) continue;
+					for (int i = change + ticks(100); i <= change + ticks(920); ++i) {
+						if (!frames[i].turn) continue;
+						if (frames[i].kneeWidth >= .08f && frames[i].thighGap > .04f) continue;
+						std::printf("Sprint stance: %d Hz, %d ms approach, %d ms gap, %c %.0f, knees %.2f cm, thighs %.2f cm\n",
+							hz, approach, gap, axial ? 'Y' : 'X', side, frames[i].kneeWidth * 100.f, frames[i].thighGap * 100.f);
+						Check(false, "Sprint reversal keeps the knees ordered and thighs separated through push-off");
+						break;
+					}
 					// The ankle can travel with the turning body well after the
 					// braking blend. Measure both ends of each boot through push-off.
 					float slide = 0.f;
@@ -5107,7 +5149,8 @@ namespace
 						int low = 0;
 						for (int i = change + ticks(250); i <= change + hz; ++i) {
 							const auto& now = frames[i];
-							low = now.toe[foot].z < .025f && now.ankle[foot].z < .125f ? low + 1 : 0;
+							// Include a raised heel while the forefoot still touches.
+							low = now.toe[foot].z < .025f && now.ankle[foot].z < .17f ? low + 1 : 0;
 							if (low <= span) continue;
 							const auto& then = frames[i - span];
 							slide = std::max({slide, LengthXY(now.toe[foot] - then.toe[foot]),

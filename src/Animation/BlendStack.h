@@ -28,6 +28,7 @@ namespace OSF::Locomotion::Animation
 	{
 		bool         active = false;
 		std::int32_t clipIndex = -1;
+		std::int32_t poseIndex = -1; // paired sprint take, or the movement clip itself
 		float        localTimeSec = 0.0f;
 		float        durationSec = 0.0f;
 		float        playRate = 1.0f;
@@ -95,7 +96,7 @@ namespace OSF::Locomotion::Animation
 		// while continuing to advance their own local clock, playRate, and OrientationWarper state.
 		// `a_upperBlendScale` (> 1.0, e.g. 1.38x) gives UE 5.8 Per-Bone Blend Profile upper-body lag
 		// so spine/shoulders/arms glide like silk while legs/hips commit crisply.
-		void PushClip(
+		BlendStackSlot& PushClip(
 			std::int32_t a_clipIndex,
 			float        a_startTimeSec,
 			bool         a_isLoop,
@@ -150,6 +151,7 @@ namespace OSF::Locomotion::Animation
 			_lastEvictedWeight = dst.active ? std::max(dst.weight, dst.upperWeight) : 0.0f;
 			dst.active = true;
 			dst.clipIndex = a_clipIndex;
+			dst.poseIndex = a_clipIndex;
 			dst.localTimeSec = std::clamp(a_startTimeSec, 0.0f, std::max(0.0f, a_durationSec));
 			dst.durationSec = std::max(0.0f, a_durationSec);
 			dst.playRate = a_playRate;
@@ -169,13 +171,14 @@ namespace OSF::Locomotion::Animation
 			dst.steeredTurn = false;
 
 			RecomputeWeights();
+			return dst;
 		}
 
 		// Collapses the active stack immediately to a single primary clip at weight 1.0.
 		// Pair with pre-warp Dead-Blending (`stackInertializer`) when an active turn/pivot/reface
 		// is interrupted or reversed mid-maneuver so the canceled clip stops evaluating immediately
 		// and blended feature curves (contactL/R, rootYawRate, rootSpeed) switch cleanly.
-		void ReplaceWithSingleClip(
+		BlendStackSlot& ReplaceWithSingleClip(
 			std::int32_t a_clipIndex,
 			float        a_startTimeSec,
 			bool         a_isLoop,
@@ -188,6 +191,7 @@ namespace OSF::Locomotion::Animation
 			auto& dst = _slots[0];
 			dst.active = true;
 			dst.clipIndex = a_clipIndex;
+			dst.poseIndex = a_clipIndex;
 			dst.localTimeSec = std::clamp(a_startTimeSec, 0.0f, std::max(0.0f, a_durationSec));
 			dst.durationSec = std::max(0.0f, a_durationSec);
 			dst.playRate = a_playRate;
@@ -204,6 +208,7 @@ namespace OSF::Locomotion::Animation
 			dst.upperWeight = 1.0f;
 			dst.pushOrder = ++_nextPushOrder;
 			dst.orientWarpCw = a_initialOrientWarpCw;
+			return dst;
 		}
 
 		// Call immediately before the next PushClip/ReplaceWithSingleClip. A banked

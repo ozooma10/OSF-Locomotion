@@ -383,10 +383,12 @@ namespace OSF::Locomotion::Animation
 		void Resolve(const Matching::ClipEntry& primary, bool reversal, bool moving, float speed,
 			bool landing, float blendedRateCcw, bool preparingWalkCut, bool steerSprint) noexcept
 		{
-			// Responsive sprint steering already turns the capsule through
-			// the plant. Taking the clip's yaw here would stall the body
-			// on a straight braking stride, then snap it around on push-off.
-			if (landing || (steerSprint && (reversal || primary.isTurn))) {
+			// Follow some of the plant's recorded yaw without holding the
+			// capsule back or handing the entire turn to a late push-off.
+			if (!landing && steerSprint && primary.isTurn && primary.isTurn180 && primary.gait == Matching::ClipGait::kSprint) {
+				constexpr float kPlantShare = .20f;
+				*this = { kPlantShare, kPlantShare * blendedRateCcw };
+			} else if (landing || (steerSprint && (reversal || primary.isTurn))) {
 				*this = {};
 			} else if (reversal || primary.isTurn || primary.isStanceTransition) {
 				*this = { 1.0f, blendedRateCcw };

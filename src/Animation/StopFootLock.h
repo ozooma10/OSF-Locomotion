@@ -21,24 +21,54 @@ namespace OSF::Locomotion::Animation
 		cfg.maxHorizontalDriftM = .35f;
 	}
 
+	// Match the incoming stride for movement timing. Inside-foot plants
+	// cross the hips when steering leads the recorded turn. For the pose
+	// and contacts, prefer a phase-compatible outside plant in this bank.
+	// Choose once on entry so releasing sprint cannot swap legs mid-blend.
+	[[nodiscard]] inline int SprintPivotPose(const Matching::MotionDatabase& db, int index,
+		const Matching::QueryFeatures& q) noexcept
+	{
+		const auto& source = db.clips[index];
+		if (!q.steerSprint || q.slopeState || q.strafeMode || q.isCrouching || !source.isTurn ||
+		    !source.isTurn180 || !source.turnDir || source.gait != Matching::ClipGait::kSprint ||
+		    !source.apexFrame || source.apexFrame >= source.frameCount) return index;
+
+		const auto support = [&](const Matching::ClipEntry& clip) {
+			const auto& plant = db.frames[clip.startFrameIndex + clip.apexFrame];
+			return (plant.contactR - plant.contactL) * clip.turnDir;
+		};
+		if (support(source) < .5f) return index;
+		for (std::size_t i = 0; i < db.clips.size(); ++i) {
+			const auto& clip = db.clips[i];
+			if (clip.isTurn && clip.isTurn180 && clip.gait == source.gait && clip.turnDir == source.turnDir &&
+			    !clip.isCrouch && !clip.slopeDir && !clip.requiresGroundSelector && clip.fps == source.fps &&
+			    clip.apexFrame == source.apexFrame && clip.frameCount > std::max(source.apexFrame, Matching::MotionMatcher::TurnExitFrame(source, q)) &&
+			    support(clip) <= -.5f)
+				return static_cast<int>(i);
+		}
+		return index;
+	}
+
 	// While the outgoing sprint is still advancing, the two sampled poses
 	// can put the incoming braking foot on the floor well before its plant.
 	// Use the apex contact from this provider's clip, independent of turn side.
 	inline void ConfigureSprintPivotClearance(FootLockController::Config& cfg, const Matching::MotionDatabase& db,
-		const Matching::ClipEntry& clip, const Matching::QueryFeatures& q, const BlendStack& stack) noexcept
+		const Matching::ClipEntry& drive, const Matching::QueryFeatures& q, const BlendStack& stack) noexcept
 	{
 		using Matching::ClipGait;
+		const auto* primary = stack.PrimarySlot();
+		if (!primary || primary->weight <= 0.f) return;
+		const auto& clip = primary->poseIndex >= 0 ? db.clips[primary->poseIndex] : drive;
 		if (!clip.isTurn || !clip.isTurn180 || q.slopeState || q.strafeMode || q.isCrouching ||
 		    clip.apexFrame >= clip.frameCount) return;
 
-		const auto* primary = stack.PrimarySlot();
-		if (!primary || primary->weight <= 0.f) return;
 		// Steering turns the body before the authored sprint has finished
 		// braking. The planted ankle can then be across the capsule from
 		// its rotated FK position. Allow that separation while the ordinary
 		// hip reach and lift tests still bound the world pin.
 		if (clip.gait == ClipGait::kSprint && q.steerSprint && clip.frameCount > 1 && clip.fps > 0.f) {
 			cfg.maxHorizontalDriftM = .85f;
+			cfg.pivotToeClearance = .05f * primary->weight;
 			const float sincePlant = primary->localTimeSec - clip.apexFrame / clip.fps;
 			if (sincePlant > 0.f) {
 				// Project the fore-aft stride onto the clip's next 200 ms
@@ -89,6 +119,8 @@ namespace OSF::Locomotion::Animation
 		// The shorter jog swing needs less lift before the next footfall.
 		const float lift = clip.gait == ClipGait::kRunTurn ? .075f : .105f;
 		cfg.pivotClearance[brakeFoot] = lift * arc;
+		if (clip.gait == ClipGait::kSprint && q.steerSprint)
+			cfg.pivotClearance[1 - brakeFoot] = .14f * arc;
 		if (clip.gait == ClipGait::kRunTurn) {
 			// Only the outgoing foot may keep support at sprint speed.
 			// The incoming foot must still swing free until the pivot.
