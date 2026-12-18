@@ -125,6 +125,11 @@ pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Mod Locomotion
 
 Supported cases: `Release`, `Workbench`, `Stress`, `SprintCurves`, `Wall`, `Combat`, `Feel` (add `-SkipBuild` when the target build/stage already exists, `-NoWait` to queue asynchronously). The submitter builds locally, uploads content-addressed deduplicated blobs + an ECDSA P-256 signed manifest through Cloudflare Access, runs on the worker PC, and downloads the full logs/screenshots/report to `../OSF Test Harness/artifacts/cloud-runs/<jobId>/`. See `../OSF Test Harness/CLOUD_RUNNER.md`.
 
+For signed project scripts use `-ScriptPath tools/Test-Locomotion.ps1`, a private `-RepoRoot` and an explicit `-Include` list. Send only the runner, workbench scripts, selected binaries, staged release and the fixtures needed for that case. Pass `-Interactive -Packed -SkipBuild` with the route flags in `-ExtraArgs`. The built-in cases have their own argument allowlist.
+
+- Use `-BundledFixtures` only in a disposable integration run. Under `build/integration`, mirror the relative paths of the sibling builds below. Put the required MO2 files under `build/integration/mods/<mod name>/`. The temporary profile enables the selected Address Library and the test mods. It copies the bundled dependencies into the temporary harness.
+- For `-WithAnimation`, include the compose probe, the Animation and Settings DLLs and the compiled Animation scripts. For `-MultiActor`, add the smoke script and Locomotion’s pair probe and source. For `-ReviewRoute Gym` include `OSF Parkour/assets/dev/OSFParkourGym.esm`. For `Parkour` also supply its DLL, INI and `SFSE/Plugins/OSF/Parkour` assets. Local runs without `-BundledFixtures` use the installed mods and sibling builds.
+
 ### Local desktop watcher (fallback)
 
 Start with Starfield closed when running locally. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.

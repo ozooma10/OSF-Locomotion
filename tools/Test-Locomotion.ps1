@@ -34,6 +34,7 @@ param(
     [switch]$Packed,
     [switch]$Combat,
     [switch]$WithAnimation,
+    [switch]$BundledFixtures,
     [switch]$MultiActor,
     [string]$PeerScript,
     [switch]$Workbench,
@@ -52,6 +53,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($BundledFixtures -and (!$Packed -or !$SkipBuild -or $KeepGame -or $AttachDevSession -or
+    (!$WithAnimation -and $ReviewRoute -notin 'Gym','Parkour'))) {
+    throw 'Bundled fixtures require a disposable packed integration run with -SkipBuild.'
+}
 if ($CaptureId) {
     if (!$Packed -or !$SkipBuild -or !$Wall -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
         throw 'Visual review requires an isolated packed workbench with -Wall -SkipBuild.'
@@ -107,6 +112,10 @@ $HarnessRoot = [IO.Path]::GetFullPath($HarnessRoot)
 . (Join-Path $HarnessRoot 'scripts\Environment.ps1')
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
 . (Join-Path $PSScriptRoot 'workbench\RunResult.ps1')
+# Signed relay jobs carry only the selected integration files in the project.
+# Local runs continue to use the sibling builds and installed mods.
+$integrationRoot = if ($BundledFixtures) { Join-Path $ProjectRoot 'build/integration' } else { Split-Path $ProjectRoot -Parent }
+$integrationMods = if ($BundledFixtures) { Join-Path $integrationRoot 'mods' } else { $script:ModRoot }
 $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionTelemetry' }
 if ($Packed) {
@@ -115,15 +124,15 @@ if ($Packed) {
     if ($WithAnimation) {
         $scenarioName += 'Animation'
         . (Join-Path $PSScriptRoot 'workbench\AnimationInterop.ps1')
-        $composeProbe = Join-Path $ProjectRoot '..\OSF Animation\build\compose-probe\OSFComposeProbe.dll'
-        $animationDll = Join-Path $script:ModRoot 'OSF Animation\SFSE\Plugins\OSF Animation.dll'
-        $settingsDll = Join-Path $script:ModRoot 'OSF Settings\SFSE\Plugins\OSFSettings.dll'
+        $composeProbe = Join-Path $integrationRoot 'OSF Animation\build\compose-probe\OSFComposeProbe.dll'
+        $animationDll = Join-Path $integrationMods 'OSF Animation\SFSE\Plugins\OSF Animation.dll'
+        $settingsDll = Join-Path $integrationMods 'OSF Settings\SFSE\Plugins\OSFSettings.dll'
         $pairProbe = $null
         if ($MultiActor) {
             $scenarioName += 'Pair'
             $pairProbe = Join-Path $ProjectRoot 'build\pair-probe\OSFPairProbe.dll'
             if (-not $PeerScript) {
-                $PeerScript = Join-Path $ProjectRoot '..\OSF Animation\build\release-author-validation\Scripts\OSFAnimationSmoke.pex'
+                $PeerScript = Join-Path $integrationRoot 'OSF Animation\build\release-author-validation\Scripts\OSFAnimationSmoke.pex'
             }
             if ((Split-Path $PeerScript -Leaf) -ne 'OSFAnimationSmoke.pex' -or -not (Test-Path -LiteralPath $PeerScript -PathType Leaf)) {
                 throw '[blocked] Supply -PeerScript with the Animation test fixture OSFAnimationSmoke.pex.'
@@ -457,6 +466,10 @@ try {
     }
     if ($WithAnimation) {
         Copy-Item -LiteralPath $composeProbe,$settingsDll -Destination $harnessPluginDir
+        if ($BundledFixtures) {
+            Copy-Item -LiteralPath $animationDll -Destination $harnessPluginDir
+            Copy-Tree (Join-Path $integrationMods 'OSF Animation\Scripts') (Join-Path $script:ModRoot ($script:HarnessModName + '\Scripts'))
+        }
         if ($MultiActor) {
             Copy-Item -LiteralPath $pairProbe -Destination $harnessPluginDir
             $scripts = Join-Path $script:ModRoot ($script:HarnessModName + '\Scripts')
@@ -500,10 +513,11 @@ try {
         $disableNames += 'OSF Animation','OSF Animation Profiling','OSF Animation Browser'
     }
     $enabledMods = $tempMods
-    if ($WithAnimation) { $enabledMods += 'OSF Animation' }
+    if ($WithAnimation -and !$BundledFixtures) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
     $standalone = $Packed -and -not $WithAnimation
-    if ($standalone) {
+    $isolated = $standalone -or $BundledFixtures
+    if ($isolated) {
         # MO2 folder names vary by archive version. Keep the enabled runtime provider.
         $libraries = @(foreach ($line in $sourceLines) {
             if (-not $line.StartsWith('+')) { continue }
@@ -517,7 +531,7 @@ try {
     $filtered = foreach ($line in $sourceLines) {
         $trimmed = $line.TrimStart('+', '-')
         if ($trimmed -in $enabledMods) { continue }
-        if ($line.StartsWith('+') -and ($standalone -or $trimmed -in $disableNames)) {
+        if ($line.StartsWith('+') -and ($isolated -or $trimmed -in $disableNames)) {
             '-' + $trimmed
         } else {
             $line
@@ -526,11 +540,11 @@ try {
     $finalModlist = @($enabledMods | ForEach-Object { '+' + $_ }) + @($filtered)
     [IO.File]::WriteAllLines((Join-Path $script:ProfileRoot 'modlist.txt'), $finalModlist, [Text.UTF8Encoding]::new($false))
     if ($ReviewRoute -in 'Gym','Parkour') {
-        $gym = Join-Path $ProjectRoot '..\OSF Parkour\assets\dev\OSFParkourGym.esm'
+        $gym = Join-Path $integrationRoot 'OSF Parkour\assets\dev\OSFParkourGym.esm'
         $script:Run.gymSha256 = (Get-FileHash -LiteralPath $gym).Hash
         Copy-Item -LiteralPath $gym -Destination (Join-Path $script:ModRoot $script:HarnessModName)
         if ($ReviewRoute -eq 'Parkour') {
-            $plugins = Join-Path $script:ModRoot 'OSF Parkour\SFSE\Plugins'
+            $plugins = Join-Path $integrationMods 'OSF Parkour\SFSE\Plugins'
             $script:Run.parkourSha256 = (Get-FileHash -LiteralPath (Join-Path $plugins 'OSF Parkour.dll')).Hash
             Copy-Item -LiteralPath (Join-Path $plugins 'OSF Parkour.dll'), (Join-Path $plugins 'OSF Parkour.ini') -Destination $harnessPluginDir
             Copy-Tree (Join-Path $plugins 'OSF\Parkour') (Join-Path $harnessPluginDir 'OSF\Parkour')
