@@ -72,7 +72,21 @@ Compare the `SW` lines in replay with the original F7 clip indices. The replay c
 
 ## Live tests
 
-Start with Starfield closed. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.
+### Cloud runners (preferred when online)
+
+Check for an online cloud worker PC first (`active` status) and offload live runs there so this desktop stays free:
+
+```powershell
+pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Runners
+pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Mod Locomotion -Case Release
+pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Mod Locomotion -Case Workbench -ExtraArgs @('-SpeedProfile','Matched')
+```
+
+Supported cases: `Release`, `Workbench`, `Stress`, `SprintCurves`, `Wall`, `Combat`, `Feel` (add `-SkipBuild` when the target build/stage already exists, `-NoWait` to queue asynchronously). The submitter builds locally, uploads content-addressed deduplicated blobs + an ECDSA P-256 signed manifest through Cloudflare Access, runs on the worker PC, and downloads the full logs/screenshots/report to `../OSF Test Harness/artifacts/cloud-runs/<jobId>/`. See `../OSF Test Harness/CLOUD_RUNNER.md`.
+
+### Local desktop watcher (fallback)
+
+Start with Starfield closed when running locally. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.
 
 **Leave Starfield in the foreground on an unlocked desktop.** The runner closes idle MO2, creates a temporary profile and drives the game with standard key and mouse bindings. Losing focus during a sequence stops input. On exit the harness closes its game, removes temporary mods and restores the previous profile selection.
 
