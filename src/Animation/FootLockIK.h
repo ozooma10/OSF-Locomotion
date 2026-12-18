@@ -490,6 +490,7 @@ namespace OSF::Locomotion::Animation
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
 			float pivotClearance[2]{};           // extra swing clearance above the ankle floor, in metres
+			float pivotSupport[2]{};             // outgoing stride support during a sprint-to-jog reversal
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
@@ -991,14 +992,16 @@ namespace OSF::Locomotion::Animation
 			float effWeightR = 0.0f;
 			bool  shouldSolveL = false;
 			bool  shouldSolveR = false;
-			const auto toeOffset = [&](const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
-				if ((!a_cfg.followToeRoll && !a_cfg.pinForefoot) || terrainActive || !leg.HasToe() ||
+			const auto toeOffset = [&](int foot, const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
+				if ((!a_cfg.followToeRoll && !a_cfg.pinForefoot && a_cfg.pivotSupport[foot] == 0.f) || terrainActive || !leg.HasToe() ||
 				    static_cast<std::size_t>(leg.toe) >= a_ioPose.size()) return {};
 				const auto& toe = a_ioPose[leg.toe];
 				return ik_detail::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
 			};
-			RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, signedMoveDir, strideWarpActive, toeOffset(a_left, fkL), effWeightL, shouldSolveL);
-			RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, signedMoveDir, strideWarpActive, toeOffset(a_right, fkR), effWeightR, shouldSolveR);
+			const auto toeL = toeOffset(0, a_left, fkL);
+			const auto toeR = toeOffset(1, a_right, fkR);
+			RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, a_actorWorld, a_contactL, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, signedMoveDir, strideWarpActive, toeL, effWeightL, shouldSolveL);
+			RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, a_actorWorld, a_contactR, a_actualSpeedMps, dt, a_cfg, effSlopeW, strideDir, signedMoveDir, strideWarpActive, toeR, effWeightR, shouldSolveR);
 
 			if (!terrainActive) {
 				auto adjustRecovery = [&](int i, RigMath::Vec3& target, bool& solve) {
@@ -1227,8 +1230,15 @@ namespace OSF::Locomotion::Animation
 			const float solidFloorL = _feet[0].terrainZ;
 			const float solidFloorR = _feet[1].terrainZ;
 			if (minFloorZ > 0.0f) {
-				const float minZL = minFloorZ + solidFloorL + (flat ? a_cfg.pivotClearance[0] * (1.0f - effWeightL) : 0.0f);
-				const float minZR = minFloorZ + solidFloorR + (flat ? a_cfg.pivotClearance[1] * (1.0f - effWeightR) : 0.0f);
+				const auto pivotLift = [&](int foot, float weight, float toeZ) {
+					if (!flat) return 0.f;
+					// Roll the departing ankle up just enough for the pitched
+					// forefoot to meet the floor, even when the ankle is pinned.
+					const float support = a_cfg.pivotSupport[foot] * std::max(0.f, .012f - toeZ - minFloorZ);
+					return std::max(support, a_cfg.pivotClearance[foot] * (1.f - weight));
+				};
+				const float minZL = minFloorZ + solidFloorL + pivotLift(0, effWeightL, toeL.z);
+				const float minZR = minFloorZ + solidFloorR + pivotLift(1, effWeightR, toeR.z);
 				if (targetL.z < minZL) {
 					targetL.z = minZL;
 					shouldSolveL = true;
@@ -2222,7 +2232,8 @@ namespace OSF::Locomotion::Animation
 
 			// Acquire a fresh world pin only when unlocked, not awaitingLift, lockStrength allows pinning,
 			// and previous release has settled.
-			const float maxLockW = std::clamp(stopSupport ? a_cfg.stopSupportStrength : a_cfg.lockStrength, 0.0f, 1.0f);
+			const float strength = std::max(a_cfg.lockStrength, a_cfg.pivotSupport[a_idx]);
+			const float maxLockW = std::clamp(stopSupport ? a_cfg.stopSupportStrength : strength, 0.0f, 1.0f);
 			if (!stopSupport || !st.hasReleaseOffset) st.stopReturnDistance = 0.0f;
 			const float driftStart = std::min(a_cfg.maxHorizontalDriftM * 0.76f, a_cfg.maxHorizontalDriftM - 0.04f);
 			// A late swing can pass through the blend gate while still behind the body.

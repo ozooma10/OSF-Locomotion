@@ -4246,8 +4246,7 @@ namespace
 			}
 			else if (actClip.isTurn || actClip.isMicroStep || actClip.isPivot || actClip.isBoxCut) {
 				ConfigurePivotFootLock(ikCfg, actClip, q);
-				if (const auto* slot = bs.PrimarySlot())
-					ConfigureSprintPivotClearance(ikCfg, db, actClip, q, slot->weight);
+				ConfigureSprintPivotClearance(ikCfg, db, actClip, q, bs);
 			}
 			ConfigureWalkStop(ikCfg, db, actClip, q, curT);
 			const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg, { std::sin(offCw), std::cos(offCw), 0.0f });
@@ -5005,9 +5004,13 @@ namespace
 		turn.frameCount = 1;
 		turn.gait = ClipGait::kSprint;
 		QueryFeatures query{};
+		BlendStack stack;
+		auto& slots = stack.MutableSlots();
+		slots[0].active = slots[0].isPrimary = true;
 		auto clearance = [&](float weight) {
 			FootLockController::Config cfg{};
-			ConfigureSprintPivotClearance(cfg, sample, turn, query, weight);
+			slots[0].weight = weight;
+			ConfigureSprintPivotClearance(cfg, sample, turn, query, stack);
 			return std::array{ cfg.pivotClearance[0], cfg.pivotClearance[1] };
 		};
 		constexpr std::array<float, 2> none{};
@@ -5026,15 +5029,40 @@ namespace
 		turn.isTurn180 = true;
 		turn.gait = ClipGait::kRunTurn;
 		Check(clearance(0.5f) == none, "Jog reversals keep authored clearance");
+		sample.clips.resize(2);
+		sample.clips[0].gait = ClipGait::kRunStop;
+		sample.clips[1].gait = ClipGait::kSprint;
+		slots[1].active = slots[2].active = true;
+		slots[1].clipIndex = 0;
+		slots[2].clipIndex = 1;
+		slots[1].weight = 0.1f;
+		slots[2].weight = 0.4f;
+		sample.frames.resize(2);
+		sample.frames[1].contactL = sample.frames[1].contactR = 1.f;
+		turn.frameCount = 2;
+		turn.apexFrame = 1;
+		const auto jogBlend = clearance(.5f);
+		Check(jogBlend[1] > 0.f && jogBlend[0] == 0.f, "Fading sprint clears the jog brake foot across a stop");
+		FootLockController::Config mixed{};
+		ConfigureSprintPivotClearance(mixed, sample, turn, query, stack);
+		Check(mixed.pivotSupport[0] > 0.f && mixed.pivotSupport[1] == 0.f, "Only the departing leg can retain support");
+		slots[2].weight = .1f;
+		Check(std::abs(clearance(.5f)[1] - .5f * jogBlend[1]) < .00001f, "Jog lift follows the remaining sprint contribution");
+		slots[2].weight = 0.f;
+		Check(clearance(.5f) == none, "A sprint contributing only to the upper body cannot lift a boot");
 
 		// Exercise the complete pose after blending and IK. A fast ankle above
 		// the floor is a swing. Count drift only while the toe stays low.
-		struct Trial { int approachMs; int gapMs; };
-		constexpr Trial trials[] = { { 920, 0 }, { 920, 24 }, { 920, 48 }, { 1280, 0 }, { 1280, 48 } };
-		for (int hz : { 30, 60, 120, 144 }) {
+		struct Trial { int approachMs; int gapMs; bool dropSprint = false; };
+		constexpr Trial trials[] = {
+			{ 920, 0 }, { 920, 24 }, { 920, 48 }, { 1280, 0 }, { 1280, 48 },
+			{ 920, 48, true }, { 1120, 48, true }, { 1220, 0, true }, { 1220, 48, true },
+			{ 1420, 48, true }, { 1520, 48, true }
+		};
+		for (int hz : { 30, 60, 75, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			const auto ticks = [hz](int ms) { return (ms * hz + 500) / 1000; };
-			for (const auto& [approach, gap] : trials) {
+			for (const auto& [approach, gap, dropSprint] : trials) {
 				for (float side : { -1.0f, 1.0f }) {
 					const int start = ticks(200);
 					const int release = start + ticks(approach);
@@ -5042,7 +5070,9 @@ namespace
 					std::vector<ReplayRow> rows;
 					for (int i = 0; i <= change + hz; ++i) {
 						const float x = i < start ? 0.0f : (i < release ? side : (i < change ? 0.0f : -side));
-						rows.push_back({ dt, x, 0, 0, 0, 0, 0, i * double(dt), i >= start });
+						const float diagonal = dropSprint ? x * .70710678f : 0.f;
+						const bool sprint = i >= start && (!dropSprint || i < release);
+						rows.push_back({ dt, dropSprint ? diagonal : x, -diagonal, 0, 0, 0, 0, i * double(dt), sprint });
 					}
 					std::vector<ReplayFacing> frames;
 					if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
