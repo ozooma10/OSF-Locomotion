@@ -27,7 +27,7 @@ param(
     [switch]$Interactive,
     [ValidateSet('Vanilla','Responsive','Snappy','Weighted')]
     [string]$MeasureFeel,
-    [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon')]
+    [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings')]
     [string]$ReviewRoute,
     [switch]$TraceOnly,
     [ValidateSet('Matched','FastSprint','Vanilla')]
@@ -69,7 +69,12 @@ if ($BundledFixtures -and (!$Packed -or !$SkipBuild -or $KeepGame -or $AttachDev
     (!$WithAnimation -and $ReviewRoute -notin 'Gym','Parkour'))) {
     throw 'Bundled fixtures require a disposable packed integration run with -SkipBuild.'
 }
-if ($CaptureId) {
+if ($ReviewRoute -eq 'Settings') {
+    if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $TraceOnly -or $MeasureFeel -ne 'Responsive' -or
+        $Wall -or $Workbench -or $AttachDevSession -or $KeepGame) {
+        throw 'Settings review requires a disposable Responsive release with a capture ID and Visual or Precision video.'
+    }
+} elseif ($CaptureId) {
     if (!$Packed -or !$SkipBuild -or !$Wall -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
         throw 'Visual review requires an isolated packed workbench with -Wall -SkipBuild.'
     }

@@ -46,3 +46,21 @@ All 18 standard targets passed. The 549 rapid zigzags reached maximum locked-foo
 All 24 default Responsive cases and eight tuned cases passed. The speed profiles share some endpoints, so counts include repeated speeds. Preserve these regressions when judging refactor equivalence. Resolve or separately qualify them before extending the affected movement ranges. A decision to keep current behavior in the configuration change does not establish that these cases look correct.
 
 For live comparison, [travel scoring](WORKBENCH.md#compare-steady-travel-speeds) also measures backward movement of each low ankle along the approach axis in the first 350 ms after walk release. The game recorder sees world positions without the selected support foot or clip. It uses a longer approach and can include swing. Compare the observations separately from the support-specific offline threshold.
+
+## Reference video
+
+Cloud job `3ee32c9f14234bdc926071fbd0b1c20a`, runner-remote, Responsive and Matched. Three 1920 × 1080 videos, 3,359 actor samples and the corresponding feet are together under the harness's `artifacts/cloud-runs/<job>`. The disposable fixture was removed. Sampled frames show the whole body in the lane through both reversals. The reference covers a suited player on level ground. It does not qualify the other presets, foot sliding, frame pacing on other hardware or new sliders.
+
+| MP4 | Action | Decoded frames | Mean fps | Longest gap | Approach / return |
+| --- | --- | ---: | ---: | ---: | ---: |
+| m01 | Release W after jogging | 263 | 59.96 | 20.87 ms | 11.16 / 0 m |
+| m02 | Jog A to D | 218 | 59.99 | 20.85 ms | 3.13 / 3.63 m |
+| m03 | Sprint D to A | 217 | 60.03 | 20.87 ms | 4.23 / 3.64 m |
+
+Use the same isolated packed inputs as the feel course. Stage the harness's `media/Capture.ps1`, `record.py`, `OSFTestInput.exe` and `encoder.zip` containing `ffmpeg.exe` as for cloud review. Submit the custom Locomotion case `SettingsVideo` with script `tools/Test-Locomotion.ps1` and arguments `-Interactive -Packed -SkipBuild -MeasureFeel Responsive -ReviewRoute Settings -CaptureId <new 32-digit GUID in N format> -CaptureMode Visual`. This uses the standard release pack. The private wall course needs additional assets.
+
+The job passed, the media service acknowledged all 67,015,711 bytes and the route check below passed. The relay's generic Locomotion fetch still reports incomplete evidence because it requires the five wall-course names. Keep that verdict separate. After `Receive-CloudMedia.ps1 -JobId <job>`, check the three names, receipt, hashes, timing and actual movement together.
+
+```powershell
+python tools/workbench/feel/review_capture.py "../OSF Test Harness/artifacts/cloud-runs/3ee32c9f14234bdc926071fbd0b1c20a"
+```

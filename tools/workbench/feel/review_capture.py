@@ -6,7 +6,8 @@ import sys
 
 import numpy as np
 
-from compare import degrees, measure, read_json, read_trace, require
+from compare import degrees, hash_file, measure, read_json, read_trace, require
+from speed_profile import read_profile
 from travel import drift
 
 
@@ -85,12 +86,58 @@ def lateral(rows, hz, feet, inputs):
     return results
 
 
+def settings_video(folder, rows, hz, capture_id):
+    media = read_json(folder / "media.json")
+    if (folder / "job.json").exists():
+        job = read_json(folder / "job.json")
+        receipt = read_json(folder / "media-receipt.json")
+        require(job["status"] == "passed" and job["case"] == "SettingsVideo" and
+                job["resultSummary"]["captureId"] == capture_id and capture_id in job["scriptArgs"] and
+                media["mode"] in job["scriptArgs"] and receipt["acknowledged"] and
+                receipt["job"] == job["id"] and receipt["runner"] == job["runnerId"] and
+                receipt["indexHash"] == hash_file(folder / "media.json") and receipt["clips"] == 3 and
+                receipt["bytes"] == sum(c["bytes"] for c in media["clips"]), "wrong relay receipt")
+    clips = media["clips"]
+    require(media["id"] == capture_id and media["clockHz"] == hz and
+            [c["name"] for c in clips] == ["JogStop", "JogAD", "SprintDA"], "wrong settings recording")
+    fps = {"Visual": 60, "Precision": 120}[media["mode"]]
+    feet = np.fromfile(folder / "feet.bin", dtype="<f4").reshape(len(rows), 4, 3)
+    previous = int(rows["tick"][0])
+    results = {}
+    for i, clip in enumerate(clips, 1):
+        name, key = clip["name"], f"m{i:02d}"
+        require(clip["key"] == key and clip["marker"] == i and
+                hash_file(folder / f"{key}.mp4") == clip["sha256"], f"{name} video identity")
+        frames = [json.loads(line) for line in (folder / f"{key}-video-frames.jsonl").read_text().splitlines()]
+        stamps = np.array([f["qpc100ns"] for f in frames], dtype=np.int64)
+        require(len(frames) == clip["frames"] and len(frames) > 1 and clip["fps"] == fps and
+                all(f["index"] == j for j, f in enumerate(frames)), f"{name} frame count")
+        gaps = np.diff(stamps) / 10000.
+        require(min(gaps) > 0 and max(gaps) <= 3000 / fps and 1000 / np.mean(gaps) >= .95 * fps,
+                f"{name} frame cadence")
+        first, last = stamps[[0, -1]] * (hz / 1e7)
+        begin, trigger, end = clip["begin"], clip["trigger"], clip["end"]
+        require(previous < first < begin < trigger <= end < last < rows["tick"][-1], f"{name} coverage")
+        previous = last
+        inside = (rows["tick"] >= first) & (rows["tick"] <= last)
+        r = rows[inside]
+        require(len(r) > 20 and np.isfinite(feet[inside]).all(), f"{name} missing actor or foot samples")
+        # The lane faces +Y. Require movement on both sides of each reversal.
+        axis = r["y"] if i == 1 else r["x"] * (-1 if i == 2 else 1)
+        distance = float(np.max(axis) - axis[0])
+        back = float(np.max(axis) - axis[-1])
+        require(distance > 1 and (back > 1 if i > 1 else back < .1), f"{name} incomplete travel")
+        results[name] = dict(frames=len(frames), fps=1000 / np.mean(gaps), max_gap_ms=max(gaps),
+                             approach_m=distance, return_m=back, queue=timing(r["tick"], hz))
+    return results
+
+
 def check_run(run):
     require(run["outcome"] == "passed" and run["temporaryCleanup"]["status"] == "removed",
             "incomplete run or cleanup")
     mode, route = run["feel"]["preset"], run["feel"]["course"]
     require(mode in ("Responsive", "Vanilla") and
-            route.lower() in ("lateral", "neon", "gym", "parkour", "recovery"), "unknown route")
+            route.lower() in ("lateral", "neon", "gym", "parkour", "recovery", "settings"), "unknown route")
     require(run["scenario"].lower() == f"LocomotionReview{route}{mode}".lower(), "wrong route")
     loaded = run["feel"]["modules"]
     require(bool(run.get("releaseSha256")) == (mode != "Vanilla") and
@@ -118,7 +165,13 @@ def inspect(folder):
     require(len(rows) == run["feel"]["samples"], "sample count")
     require(all(m["cell"] == cell for m in marks.values()), "marker cell change")
     out = dict(id=run["id"], modules=loaded, cell=cell, samples=len(rows), marks=marks)
-    if route == "recovery" and "cameraVersion" in run["feel"]:
+    if route == "settings":
+        require(cell == 2876329 and run["feel"]["preset"] == "Responsive" and run.get("packSha256"),
+                "wrong settings fixture")
+        out["speed"] = read_profile(folder / "OSF Locomotion.ini", folder / "logs/OSF Locomotion.log", "Responsive")
+        require(out["speed"]["profile"] == "Matched", "wrong settings speed")
+        out["clips"] = settings_video(folder, rows, hz, run["captureId"])
+    elif route == "recovery" and "cameraVersion" in run["feel"]:
         require(run["feel"]["cameraVersion"] == 1, "unknown camera version")
         raw = (folder / "camera.bin").read_bytes()
         require(len(raw) == len(rows) * CAMERA.itemsize, "wrong camera byte count")

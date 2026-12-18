@@ -22,9 +22,13 @@ function Initialize-Review([string]$Route) {
         } 60
         Start-Sleep -Seconds 3
         for ($i = 0; $i -lt 14; $i++) { $null = Invoke-Input 'wheel' @('--dy','-120') }
-    } elseif ($Route -eq 'Lateral') {
+    } elseif ($Route -in 'Lateral','Settings') {
         $null = Invoke-ConsoleCommand '00005986.tai'
         $script:Run.feel.companionPauseRequested = 'Starfield.esm:00005986'
+        if ($Route -eq 'Settings') {
+            for ($i = 0; $i -lt 14; $i++) { $null = Invoke-Input 'wheel' @('--dy','-120') }
+            Start-Sleep -Milliseconds 750
+        }
     }
     return Get-ReviewState
 }
@@ -262,6 +266,17 @@ function Invoke-NeonReview {
 function Invoke-ReviewRoute([string]$Route, $Driver, $View) {
     $Driver.FaceLane($View)
     switch ($Route) {
+        Settings {
+            # Use the independent recorder with the release pack. The workbench wall
+            # route expects private clips and has different acceptance criteria.
+            $capture = $script:ReviewCapture
+            Invoke-ReviewClip $capture JogStop 1 {
+                $Driver.Stick()
+                [Diagnostics.Stopwatch]::GetTimestamp()
+            }
+            Invoke-ReviewClip $capture JogAD 2 { $Driver.LateralTurn($true, $false, 0)[2] }
+            Invoke-ReviewClip $capture SprintDA 3 { $Driver.LateralTurn($false, $true, 0)[2] }
+        }
         Lateral  { Invoke-LateralReview $Driver }
         Recovery { Invoke-RecoveryReview $View }
         { $_ -in 'Gym','Parkour' } { Invoke-GymReview $Driver $View }

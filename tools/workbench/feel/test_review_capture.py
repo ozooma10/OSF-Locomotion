@@ -1,14 +1,60 @@
+import hashlib
+import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
 
 from compare import ROW
-from review_capture import CAMERA, CAMERA_MARKS, camera_observations, check_run, lateral, timing
+from review_capture import CAMERA, CAMERA_MARKS, camera_observations, check_run, lateral, settings_video, timing
 
 
 class ReviewTest(unittest.TestCase):
+    def test_release_video_requires_complete_recordings_and_actual_turns(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            rows = np.zeros(2200, dtype=ROW)
+            rows["tick"] = np.arange(len(rows)) * 5
+            np.zeros((len(rows), 4, 3), dtype="<f4").tofile(folder / "feet.bin")
+            clips = []
+            for i, name in enumerate(("JogStop", "JogAD", "SprintDA"), 1):
+                key = f"m{i:02d}"
+                start = 400 + (i - 1) * 3500
+                frames = [json.dumps(dict(index=j, qpc100ns=start*10000 + round(j*1e7/60))) for j in range(181)]
+                (folder / f"{key}-video-frames.jsonl").write_text("\n".join(frames))
+                payload = name.encode()
+                (folder / f"{key}.mp4").write_bytes(payload)
+                clips.append(dict(key=key, name=name, marker=i, frames=len(frames), fps=60,
+                                  begin=start+200, trigger=start+1150, end=start+2350,
+                                    bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest()))
+                travel = np.clip(rows["tick"] - start - 200, 0, 950) * .003
+                if i == 1:
+                    rows["y"] = travel
+                else:
+                    travel -= np.clip(rows["tick"] - start - 1150, 0, 1200) * .003
+                    rows["x"] += (-1 if i == 2 else 1) * travel
+            media = dict(id="fixture", clockHz=1000, mode="Visual", clips=clips)
+            (folder / "media.json").write_text(json.dumps(media))
+            self.assertEqual(len(settings_video(folder, rows, 1000, "fixture")), 3)
+            stationary = rows.copy()
+            stationary["x"] = 0
+            with self.assertRaisesRegex(ValueError, "travel"):
+                settings_video(folder, stationary, 1000, "fixture")
+            job = dict(status="passed", case="SettingsVideo", resultSummary=dict(captureId="fixture"),
+                       scriptArgs=["Visual", "fixture"], runnerId="worker", id="job")
+            (folder / "job.json").write_text(json.dumps(job))
+            receipt = dict(acknowledged=True, runner="worker", job="job", clips=3, bytes=sum(c["bytes"] for c in clips),
+                           indexHash=hashlib.sha256((folder / "media.json").read_bytes()).hexdigest())
+            (folder / "media-receipt.json").write_text(json.dumps(dict(receipt, job="other")))
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                settings_video(folder, rows, 1000, "fixture")
+            (folder / "media-receipt.json").write_text(json.dumps(receipt))
+            (folder / "m02.mp4").write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "identity"):
+                settings_video(folder, rows, 1000, "fixture")
+
     def test_recovery_uses_the_restored_camera_axis(self):
         # The LAN save reloads facing almost due east after the initial lane alignment.
         code = r"""
