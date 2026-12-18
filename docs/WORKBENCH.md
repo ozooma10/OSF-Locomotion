@@ -1,5 +1,16 @@
 # Movement workbench
 
+## Private manual test build
+
+Use the `OSF Locomotion Private Dev` target for hands-on testing with the expanded motion pack. It reads real controls, includes the private wall guide and keeps F7 telemetry. It has no synthetic stick input, auto-install step or release packaging step. The regular `xmake dev` target still uses the original loose assets.
+
+1. Follow the [private pack instructions](../tools/workbench/jump_pack/README.md) through the combat step. Use the resulting 252 holstered and 314 combat clips. Check the [pack hash](VALIDATION.md#private-sprint-steering-and-foot-transfers).
+2. Use the matching private wall folder with `build_wall.py`, `result.json` and the four source takes. Run `python -B tools/workbench/bake_private_wall.py $wallFolder` to write `build/wall/PrivateWallData.h`.
+3. Run `xmake build -y "OSF Locomotion Private Dev"`. The DLL and PDB land in `build/private-dev/bin`. Preserve the prior mod files before testing.
+4. With Starfield closed, copy the DLL and PDB into the development mod's `SFSE/Plugins`, the verified pack into `SFSE/Plugins/OSF/Locomotion` and the matching settings schema into `SFSE/Plugins/OSF/Settings/schemas`. Keep the existing development INI and MO2 metadata. This DLL ignores the loose motion banks. Check for `Verified Locomotion.ozzpack` in the plugin log after starting the game.
+
+For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn. Sliding is outside this build.
+
 ## Synchronized remote reviews
 
 Use the shared harness guide in `OSF Test Harness/tools/media/README.md`. Its signed `Submit-CloudReview.ps1` uses a prebuilt private packed workbench with `OSFFeelProbe` and an isolated wall fixture. Standard replays the same course without video. Visual requests 60 FPS and Precision requests 120 FPS. Both retain the observed frame timestamps.

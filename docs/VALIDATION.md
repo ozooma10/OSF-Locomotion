@@ -1,5 +1,13 @@
 # OSF Locomotion test results
 
+## Private manual build
+
+December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](WORKBENCH.md#private-manual-test-build)
+
+The manual development DLL from `1300996` has SHA-256 `6447D0E9F57EC5410CE902671656656D7BFD3DD008B3958331D2381D39C2A6DA`. It includes the wall guide and reads the [expanded private pack](#private-sprint-steering-and-foot-transfers). The packed workbench used in the live runs below has a different DLL and includes simulated input support.
+
+All 19 native test targets and 83 Python tests passed. Rebuilding the jump, ground and combat packs reproduced all three hashes. The wall guide also rebuilt byte for byte. The 228- and 252-clip jump replays, sprint curves and foot transfer checks against the expanded banks passed. Live behavior of this manual DLL remains unverified.
+
 ## Remote review and media delivery
 
 December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](WORKBENCH.md#synchronized-remote-reviews) · Test Harness `ba047fa`
@@ -22,6 +30,79 @@ The timing comparison used fresh local caches and the same five original video f
 | Dedicated queue after watcher restart | 53.38 s | 0.34 s |
 
 These are individual observations. Network conditions and concurrent work varied. The receiver resumed the four original jobs after interruption at 32 MiB. It also repaired a truncated local part and video, and replaced a cancelled part while reusing the other three. The watcher blocked a missing result and an 81 MiB evidence fixture, retained both originals and returned the available logs. The LAN worker was offline by request. Its upgrade and live recovery remain untested.
+
+## Remote Testing with synchronized video
+
+These runs used the original transfer queue before the [dedicated queue upgrade](#remote-review-and-media-delivery).
+
+December 18, 2026 · Steam 1.16.244.0 · Private standalone development workbench · Matched speeds · Responsive
+
+Both workers replayed A → D, D → A, left and right jump starts with a late change of direction, and a sprint wall stop. Standard controls passed five movement checks on each worker. The frozen RC4 ZIP, release DLL, pack and four archive members matched their original identities. Test content came from the separate private study below.
+
+| Worker and mode | Job | Motion | Recording | Recorded FPS | Worst gap |
+| --- | --- | --- | --- | --- | --- |
+| LAN Visual | `fb45b5bb6fee4d98ae4cefd87cb4b449` | 5/5 | 5/5 | 60.00 | 16.67 ms |
+| Remote Visual | `12e7ac524b4140329920f36549ff3e1f` | 5/5 | 5/5 | 58.79–59.36 | 28.22 ms |
+| Remote Precision | `81b0c55907244dcfb7a2da52f284ee50` | 5/5 | 5/5 | 118.13–118.75 | 20.86 ms |
+
+The three recorded runs delivered 15 verified clips in 12 independently retrievable parts. All 4,747 frames decoded and mapped to controller samples within 3.68 ms. The LAN transfer resumed after the controller app restarted. An offline recovery drill also reconstructed all five Precision clips from cached parts after truncating disposable copies. Event time is local to each worker. Timing uses the controller QPC column because the movement filter yields during flight. The nearest sample difference does not measure presentation latency.
+
+During the six recorded reversals, the sprint turn began on the first controller sample showing the opposite input. No stop clip played while the opposite key was held. The wall layers reached full weight with sprint take 4 on LAN and 3 on remote. The jumps rose 1.33 m. For the left jump, LAN chose a right landing while remote chose a backward landing. Exit input at touchdown measured 126.81° and 140.42° relative to the visible body on LAN Visual and remote Precision respectively. This agrees with the controller's 135° side/back boundary. The movement code and assets were unchanged.
+
+Mean game FPS and p95 frame duration were 60.00 and 17.023 ms for LAN Standard, then 60.00 and 17.157 ms for LAN Visual. On remote they were 167.58 and 6.557 ms for Standard, 159.67 and 7.220 ms for Visual, and 157.97 and 7.385 ms for Precision. These short traces differ in duration. Use the uncaptured control for performance claims.
+
+Earlier blocked results remain in the evidence. LAN had two long pre-roll gaps on the first complete 60 FPS attempt. A later modifier conflict preserved two reversals, leaving that job incomplete. Another attempt stopped on the storage check. Remote Precision initially delivered about 52 FPS and then about 102 FPS. Removing the default capture interval and preserving sampling phase on the 144 Hz display resolved those timing failures. A file-sharing failure returned two early clips without a usable trace. They have no synchronized score.
+
+Raw jobs, local verification receipts, independent score tables, contact sheets and the offline viewer are under `E:\OSF-Private\remote-media-20261218`. See the audit README there for job IDs and limitations. This evidence qualifies the private review route only. It cannot establish exact toe contact, rendering latency or the release candidate's visual quality.
+
+## Private sprint steering and foot transfers
+
+December 18, 2026 · Steam 1.16.244.0 · Matched speeds · Responsive · Cloud Test Relay
+
+**Development only.** The separately staged workbench adds two angled sprint strides, four diagonal changes, ten shuffles and eight foot switches. The 18 foot transfers also appear in the combat bank. The motion controllers still own direction, speed and cancellation. Sliding remains separate.
+
+| Private component | SHA-256 |
+| --- | --- |
+| Instrumented DLL | `9DF06FC8D52E9DA48AC92DFEB0F5A0B3F8ED65B1D55EF3298F8BA9CE376CE1BD` |
+| Combined pack, 252 holstered and 314 combat | `99EB7BE82E2E641F38B2A1F8FCCD11BAF8C3532EB9AE6ACC79D4EB082B24F0E8` |
+
+RC4 and the [prior private baseline](#private-wall-stops-and-directional-jumps) were preserved. The expanded pack rebuilt byte-identically. All 19 C++ test targets and 76 Python tests passed with the actual rig and motion fixtures. The private MMDB replays exercised all 18 transfer sources in both banks and all 30 directional airborne additions. Asset reachability does not establish in-game selection.
+
+The earlier pilot missed both diagonal changes despite a green job. The revised selector recognized the input before the ordinary turn committed. It requires continuing camera or stick steering for a bend, samples the crossing when the feet are already changing lead and excludes lateral transfers during a lowered-weapon 360 turn.
+
+- **Sprint.** Remote jobs `d8d0d2cd7e944f82b591df39f1e86034` and `2f1a3cd6254d4b418c91f13296e6d9a1` used identical inputs. Final targets 5.98, 8.97 and 13.46 m/s passed. Both diagonal changes selected once, for 578 and 542 ms. Command alignment changed from 334 to 336 ms and 329 to 335 ms. Velocity alignment changed from 334 to 349 ms and 335 to 348 ms. The control briefly braced in the second window. These are individual observations. Player p95 measured 138.50 and 132.66 µs. There was no GPU presentation trace.
+- **Foot transfers.** LAN job `bb172c976b374ae6b81aef903e832bcf` passed the six standard combat checks with native weapon ownership in all 1,025 scored samples. Additional markers recorded 296, 302, 310 and 312. No lateral transfer restarted after lowering. Remote job `789f5168b0e24f4bad74c7dd0a59882e` passed the six checks, retained native weapon ownership in 2,979 scored samples and recorded six more shuffles on 297 and 298. All ten observed transfers changed lead once, using six of the 18 variants. Remaining variants include all running switches and both forward walk takes.
+- **Stress.** A pilot collided with cargo on marker 10 and hit the old 36,000-row telemetry limit in marker 18. The private recorder now allows 72,000 rows. With a calibrated camera the remote rerun captured 36,929 rows across all markers and the affected sprint reached 5.98 m/s. The 166.91 FPS reversal segment missed the 120 FPS ±5% requirement. The final LAN job `25a175e8edec45d8a1481f47a385052b` recorded 13,357 rows and all 18 markers. Its three sprint circles passed. At 60.00 FPS, frame rate and tap coverage were blocked. All 24 tap requests and settled releases were present, but two holds and 23 rests fell below the scorer’s frame minima. A 4.91 cm backward step at marker 10, frame 7683, remains under review on existing clip 59. No new motion or wall response was active there.
+- **Quality limits.** The final remote A-to-D trial selected the existing clip 72 with 720 mm of low ankle movement over 50 ms. The new right-to-left diagonal reached 363 mm against 374 mm on the control. Ankle height alone cannot verify a sliding toe. Recheck with synchronized toe heights and close-up footage. The sparse screenshots included an aiming view that excluded the feet. Unobserved variants, physical controller, other presets, OSF Animation and Parkour combinations remain open on this build.
+
+**Remote Testing.** Use it for development and inspect the returned files. A reported pass lost all raw evidence when a 131,127,940-byte archive exceeded the 80 MiB cap. That attempt remains unverified. Reducing the burst delivered the replacement trace. Require evidence and cleanup, classify review flags separately, pin fixture and frame rate and assert the requested clip families before release decisions. Use elapsed time for tap coverage. All four runs of the final binary returned hashes, cleanup records and raw traces. Across the four jobs, 49,259 rows cover 67 marker windows with 10 of 24 new clips observed. The shared runner was left unchanged.
+
+The private study folder is `E:\OSF-Private\ground-20261218`. See `README.md`, the per-marker viewer in `index.html`, `receipts.csv`, the original job folders in `evidence` and the offline scorer `rescore.ps1`. This is outside RC4 qualification.
+
+## Private wall stops and directional jumps
+
+December 18, 2026 · Steam 1.16.244.0 · Standalone packed workbench · Separate from [RC4](#rc4-private-sprint-reversal-qualification)
+
+| Private component | SHA-256 |
+| --- | --- |
+| Instrumented DLL | `2D15BCC6DBDF331CB2115D1F60CB7646FB075D46A4EA01CDA24745D011ED2E77` |
+| Combined motion pack | `CAA0F17B901CCDD1D0D74410346C1BC2B571CE131160E774A2F6F3B133B46598` |
+
+The private pack appends six directional jump starts and 24 landings. Readback verified the original 198 holstered entries and pose rows, their serialized animation prefix, both additive sections and the 296 combat clips. The production reader loaded 228 holstered and 296 combat clips. A repeat build reproduced the pack hash. The RC4 player ZIP and all four members still match the recorded release stage.
+
+Offline tests passed on all 17 C++ targets and all 76 Python cases. The airborne replay also passed against the actual 228-clip bank, reaching all 30 new selections. The long sprint pivot reproduced a sliding toe with the previous correction limit. The revised test passed for both feet at 30, 60, 120 and 144 Hz.
+
+Live keyboard tests recorded 24 jumps at normal gravity. All 48 takeoff and touchdown choices agreed with body-relative input, retained trajectory or the stationary fallback. The game used 12 nonforward starts and ten nonforward landings. Median time to rise 2 cm was 12.8 ms. No jump replayed a start or engaged the wall overlay. Heavy impacts and directional walk exits have offline coverage only.
+
+In 18 matched sequences against the previous private workbench with the RC4 pack, the median input-to-rise change was +0.23 ms. The largest increase was 7.16 ms. Median distance travelled over the first 350 ms after landing changed by −1.16 mm. Six additional late turns have repeatability coverage on two directional builds only. The expanded control produced no game receipt when the watcher stopped.
+
+All 12 straight wall stops reached idle within 91.7–116.8 ms. All nine exits cleared blocking on the first away-input sample. Time to move 10 cm changed by a median +1.55 ms versus the earlier private build, with a range of −5.04 to +12.85 ms. All three runs maintained forward and backward wall slides. On the mixed route, the largest change to 10 cm versus the archived RC4 player ZIP was +1.12 ms.
+
+During 20–150 ms after reaching the last centimetre of travel, peak low support-toe travel in any 50 ms window was 1.7 mm. Nine contacts had at least 50 ms below the 25 mm height threshold, two had shorter intervals and one had none. Including the initial deceleration, peak travel was 25.3 mm. The repeated long-pivot approach needed only 43 cm of correction. Its exact previous saturation was covered by the offline test. Stride phase differs across live repetitions.
+
+The 13 equipment and traversal scenarios passed movement, release and ownership checks across three outfits, two oblique walls, two corners, four weapon states, a 2.33 m native mantle and a 1 m platform. The lowered Grendel still intersects the wall. Starfield owned the arms for all 271 samples of that approach, with no private hand or step correction. An earlier interrupted camera setup lost foreground focus and is excluded.
+
+Local evidence lives under `E:\OSF-Private\wall-jump-20261218`. See `index.html` for synchronized playback, `README.md` for results, `METHOD.md` for definitions and `rescore.ps1` to repeat the analysis. This study does not qualify a new player release. A physical controller, low gravity, boost, OSF Animation handoffs and OSF Parkour integration were outside this live pass.
 
 ## RC4 private sprint reversal qualification
 
