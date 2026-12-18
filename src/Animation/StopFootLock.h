@@ -6,6 +6,21 @@
 
 namespace OSF::Locomotion::Animation
 {
+	// During a sprint crossover the blended boot can land just before
+	// its contact curve. On exit, the two clips can also disagree for
+	// a frame about the same plant. Only anticipate a low boot in IK.
+	inline void ConfigureCrossoverContact(FootLockController::Config& cfg,
+		const Matching::MotionDatabase& db, const Matching::ClipEntry& clip, float timeSec) noexcept
+	{
+		if (!clip.frameCount || !(timeSec >= 0.f && timeSec < clip.DurationSec())) return;
+		const auto i = std::min(static_cast<unsigned>(timeSec * clip.fps + 2.f), clip.frameCount - 1);
+		const auto& next = db.frames[clip.startFrameIndex + i];
+		cfg.crossoverContact[0] = next.contactL;
+		cfg.crossoverContact[1] = next.contactR;
+		cfg.lockAcquireRate = 32.f;
+		cfg.maxHorizontalDriftM = .35f;
+	}
+
 	// While the outgoing sprint is still advancing, the two sampled poses
 	// can put the incoming braking foot on the floor well before its plant.
 	// Use the apex contact from this provider's clip, independent of turn side.

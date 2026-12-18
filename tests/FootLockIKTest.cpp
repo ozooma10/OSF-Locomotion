@@ -4,6 +4,7 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/StopFootLock.h"
 #include "Audio/FootstepController.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
@@ -146,6 +147,34 @@ namespace
 				after.footRot[0] * before.footRot[0] + after.footRot[1] * before.footRot[1] +
 				after.footRot[2] * before.footRot[2] + after.footRot[3] * before.footRot[3]);
 			Check(footDot > 0.999f, "Foot world orientation preserved across shin IK adjustment");
+		}
+
+		// During a right-to-left sprint crossover the outgoing contact
+		// drops before the same boot plants in the incoming loop.
+		{
+			MotionDatabase sample;
+			sample.frames.resize(5);
+			sample.frames[3].contactR = 1.f;
+			ClipEntry loop{};
+			loop.frameCount = 5;
+			FootLockController::Config cfg{};
+			ConfigureCrossoverContact(cfg, sample, loop, 1.f / loop.fps);
+			Transform root{};
+			for (float height : { .12f, .16f }) {
+				FootLockController ctrl;
+				auto stride = basePose;
+				stride[right.com].pos[2] -= .11f;
+				SolveTwoBoneLeg(stride, right, { .10f, .05f, height });
+				auto pose = stride;
+				root.pos.y = 0.f;
+				ctrl.Apply(pose, left, right, root, 0, 0, 5.f, 5.f, 1.f / 60.f, cfg);
+				const auto pin = ComputeLegFk(pose, right).footPos;
+				root.pos.y = .06f;
+				pose = stride;
+				ctrl.Apply(pose, left, right, root, 0, 0, 5.f, 5.f, 1.f / 60.f, cfg);
+				const float drift = LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - pin);
+				Check(height < .13f ? drift < .01f : drift > .05f, "Crossover anticipates a low plant without trapping the swing");
+			}
 		}
 
 		// Reproduce the F7 right heel 31 cm ahead at release. The capsule

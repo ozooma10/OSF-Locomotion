@@ -492,6 +492,7 @@ namespace OSF::Locomotion::Animation
 			float pivotClearance[2]{};           // extra swing clearance above the ankle floor, in metres
 			float pivotSupport[2]{};             // outgoing stride support during a sprint-to-jog reversal
 			float pivotProjection = 0.f;          // 1 - cosine of the residual sprint turn, weighted by phase
+			float crossoverContact[2]{};          // near-term primary contact through a sprint crossover
 			// Secondary Pelvis Impact Spring & Toe Articulation limits:
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
@@ -2189,6 +2190,8 @@ namespace OSF::Locomotion::Animation
 			// Boost partial contact when stationary with foot near ground so idle/stop stance feet stay solid,
 			// while ALWAYS honoring authored contact == 0 repositioning steps (e.g. Walk/Run_Stop_F settle).
 			float effContact = a_contact;
+			if (a_fk.footPos.z <= .13f)
+				effContact = std::max(effContact, a_cfg.crossoverContact[a_idx]);
 			// A compressed push-off can lose authored contact a frame
 			// before the boot lifts. Only extend an existing plant.
 			if (st.locked && a_cfg.pivotProjection > .20f && a_fk.footPos.z < .13f)

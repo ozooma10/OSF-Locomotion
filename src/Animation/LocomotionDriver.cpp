@@ -3019,6 +3019,16 @@ namespace OSF::Locomotion::Animation
 				const auto limits = Matching::MotionMatcher::GetGroundedLimits(activeClip, a_query, a_combatMode);
 				ikCfg.maxStrideScale = limits.maxStrideScale;
 				ikCfg.followToeRoll = limits.followToeRoll;
+				if (!a_combatMode && !a_lowerBodyOnly && !a_airStep.ownsPose && !a_query.slopeState &&
+				    a_query.sprintHeld && activeClip.gait == Matching::ClipGait::kSprint &&
+				    (activeClip.requiresGroundSelector || (activeClip.isLoop && blendStack.ActiveCount() > 1))) {
+					const auto& curve = ActiveBank().sprintCurve;
+					for (const auto& slot : blendStack.Slots()) {
+						if (!slot.active || slot.weight <= 0.f || !curve.Diamond(slot.clipIndex)) continue;
+						ConfigureCrossoverContact(ikCfg, db, activeClip, localTimeSec);
+						break;
+					}
+				}
 				ikCfg.slopeClipWeight = slopeClipWeight;
 				ikCfg.uphillSlopeClipWeight = uphillSlopeClipWeight;
 				ikCfg.downhillSlopeClipWeight = downhillSlopeClipWeight;
