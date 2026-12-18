@@ -133,6 +133,39 @@ For signed project scripts use `-ScriptPath tools/Test-Locomotion.ps1`, a privat
 
 A run can pass its assertions while the relay blocks the transfer. Inspect both `job.json` and `result.json`. When a media archive exceeds the transfer limit, the reduced download omits PNGs and binary traces. Use `-TraceOnly` on a fresh review route to measure motion without screenshots and record visual coverage separately.
 
+### Starborn powers
+
+Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.
+
+```powershell
+$relay = '../OSF Test Harness/Submit-CloudTest.ps1'
+& $relay -Runners
+& $relay -Mod LocomotionPowers -Case Movement -Interactive
+& $relay -Mod LocomotionPowers -Case Casting -Interactive -SkipBuild
+& $relay -Mod LocomotionPowers -Case Stacking -Interactive -SkipBuild
+& $relay -Mod LocomotionPowers -Case Impacts -Interactive
+```
+
+The repository manifest builds the release with `xmake release --no-zip` and the private observer with `xmake build OSFPowerProbe`. Impacts also runs `pwsh -NoProfile -File tools/workbench/BuildPowerFixture.ps1` against the sibling PapyrusSource tree. Only reuse an unchanged stage with `-SkipBuild`. The equivalent project runner flags are `-Interactive -Packed -Powers Movement` with the suite name substituted. The observer and compiled script go in the temporary harness mod. Neither belongs in the release.
+
+| Suite | What it measures |
+| --- | --- |
+| Movement | Short, medium and long Grav Dash, airborne starts and landings, Phased Time with dash and a strafing Gravity Wave, Moon Form movement and jump attempts, Earthbound starting at 0.25 G and zero G, Personal Atmosphere, Anti-Gravity Field, Gravity Well and Sunless Space. |
+| Casting | The other 15 entries in [the vanilla spell list](../assets/dev/osf_powers.txt). Each must spend power, fire and release while the player moves. Targeted casts also check facing at fire. |
+| Stacking | Rank X Phased Time with rank V Grav Dash, movement after the dash, Moon Form and recovery. A second sequence checks the same dash during Earthbound and Personal Atmosphere with simultaneous gravity and oxygen readings. |
+| Impacts | NPC Sunless Space, Gravity Wave and Supernova, plus the Create Vacuum hazard. The scorer requires a player impact, native stagger handling where applicable and movement after the effect. The isolated cell lacks the atmospheric conditions for the normal AI vacuum cast. |
+
+The observer records actor values, pose decisions and graph events through the Character Bus. Inspect `result.json` for runtime, DLL and pack hashes, numbered scenarios and cleanup. Review `powers.json` for individual results. Replay the raw recording with the same suite and scorer revision. Keep the original result alongside any revised score.
+
+```powershell
+$run = "../OSF Test Harness/artifacts/cloud-runs/$jobId"
+$result = Get-Content "$run/result.json" -Raw | ConvertFrom-Json
+if ((Get-FileHash "$run/powers.bin").Hash -ne $result.powerTraceSha256) { throw 'Trace mismatch' }
+python tools/workbench/powers.py "$run/powers.bin" --suite $result.powerSuite --output "$run/rescore.json"
+```
+
+Missing markers, discontinuous traces, absent casts or unconfirmed impacts block coverage. Check the full native dash window excluding 40 ms around each graph edge. Require over 7, 13 or 19 m of clear travel by tier, less than 0.12 rad of rotation and phased travel within 15% of the same tier. The slowed simulation must advance at 0.30–0.85 of elapsed time. Aimed casts must face within 0.15 rad of camera yaw at fire. Moon Form allows less than 5 cm of drift. The checks measure player movement and exposed pose state. They do not rate animation appearance, enemy targeting, damage balance or each possible power rank.
+
 ### Local desktop watcher (fallback)
 
 Start with Starfield closed when running locally. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.

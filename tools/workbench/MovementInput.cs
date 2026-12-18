@@ -141,16 +141,18 @@ public sealed class MovementInput
 
     // Saves may load facing any direction. Use fresh third-person camera
     // samples from the independent recorder to face the +Y travel lane.
-    public void FaceLane(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view) => Owned(() => {
+    public void FaceLane(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view, bool powers = false) => Owned(() => {
         double Yaw()
         {
             int n = view.ReadInt32(4);
-            if (n <= 0 || n >= 32768) throw new InvalidOperationException("No camera samples");
-            long offset = 16 + 32 * (n - 1);
-            double yaw = view.ReadSingle(offset + 24);
+            if (n <= 0 || n >= (powers ? 65536 : 32768)) throw new InvalidOperationException("No camera samples");
+            long offset = 16 + (powers ? 128 : 32) * (n - 1);
+            while (powers && offset >= 16 && view.ReadInt32(offset + 12) != 0) offset -= 128;
+            if (offset < 16) throw new InvalidOperationException("Missing camera frame");
+            double yaw = view.ReadSingle(offset + (powers ? 104 : 24));
             if (!double.IsFinite(yaw) || Stopwatch.GetTimestamp() - view.ReadInt64(offset) > Stopwatch.Frequency / 5)
                 throw new InvalidOperationException("Missing fresh camera yaw");
-            return yaw;
+            return powers ? Math.IEEERemainder(yaw, 2 * Math.PI) : yaw;
         }
         double yaw = Yaw(), gain = 0.0019;
         double initial = yaw;
@@ -411,6 +413,13 @@ public sealed class MovementInput
         Wait(500);
         Owned(() => { Press('S'); Wait(1100); });
     }
+
+    public void CastPower(bool moving, bool jumping, bool strafe = false) => Owned(() => {
+        if (moving) { Press(strafe ? 'A' : 'W'); Wait(350); }
+        if (jumping) { Press(32); Wait(90); Release(32); Wait(180); }
+        Press('Z'); Wait(120); Release('Z');
+        Wait(1650);
+    });
 
     public void Stick() => Owned(() => { Press('W'); Wait(3000); });
 

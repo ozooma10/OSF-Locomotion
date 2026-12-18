@@ -20,6 +20,17 @@ end
 add_workbench("OSF Locomotion Workbench", "workbench", false)
 add_workbench("OSF Locomotion Packed Workbench", "packed-workbench", true)
 
+-- Read-only Character Bus observer for the unmodified release DLL.
+target("OSFPowerProbe")
+    set_default(false)
+    set_values("commonlib.plugin.install", false)
+    set_targetdir("$(builddir)/power-probe")
+    add_rules("commonlibsf.plugin", {name = "OSFPowerProbe", author = "OSF", description = "Private Starborn movement test"})
+    add_files("PowerProbe.cpp")
+    add_includedirs("../../include")
+    set_pcxxheader("../../src/pch.h")
+target_end()
+
 -- Opt-in manual testing with the private guide and motion pack. No synthetic
 -- stick, workbench commands, automatic installation or release staging.
 target("OSF Locomotion Private Dev")

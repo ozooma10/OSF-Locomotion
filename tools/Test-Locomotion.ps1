@@ -8,6 +8,8 @@
 
     -Packed checks the staged release. Add -WithAnimation for scene playback
     and -MultiActor for both cast orders. -PeerScript overrides the peer fixture.
+    -Packed -Powers Movement|Casting|Stacking|Impacts runs a Starborn course
+    with OSFPowerProbe. Impacts also needs the private Papyrus fixture.
 
     -Workbench, -Stress and -SprintCurves use the instrumented DLL with loose
     clips or, with -Packed, the release pack. -Packed -Combat records combat
@@ -33,6 +35,7 @@ param(
     [switch]$TravelSpeeds,
     [string]$FeelArchive,
     [switch]$Packed,
+    [ValidateSet('Movement','Casting','Stacking','Impacts')][string]$Powers,
     [switch]$Combat,
     [switch]$WithAnimation,
     [switch]$BundledFixtures,
@@ -55,6 +58,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Powers -and (!$Packed -or $Workbench -or $Stress -or $Combat -or $Wall -or $SprintCurves -or $WithAnimation -or $MeasureFeel -or $FeelArchive)) {
+    throw 'Use -Powers with the standalone packed release.'
+}
 if ($TraceOnly -and !$ReviewRoute) { throw 'Use -TraceOnly with a supplemental -ReviewRoute.' }
 if ($AlignLane -and ((!$Stress -and !$MeasureFeel) -or $TravelSpeeds -or $ReviewRoute -or !$Packed -or $AttachDevSession -or $KeepGame)) {
     throw 'Use -AlignLane with a disposable packed stress or preset comparison and OSFFeelProbe.'
@@ -214,10 +220,23 @@ if ($MeasureFeel) {
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\feel\Record.ps1')
 }
+if ($Powers) {
+    $scenarioName = "LocomotionPowers$Powers"
+    $probe = Join-Path $ProjectRoot 'build/power-probe/OSFPowerProbe.dll'
+    Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
+    . (Join-Path $PSScriptRoot 'workbench\Powers.ps1')
+}
 if (-not $SkipBuild) {
     Write-Host '[LocomotionTest] Building and unit-testing OSF Locomotion...'
     Push-Location $ProjectRoot
     try {
+        if ($Powers) {
+            & xmake build OSFPowerProbe
+            if ($LASTEXITCODE -ne 0) { throw '[blocked] Power probe build failed.' }
+            if ($Powers -eq 'Impacts') {
+                & (Join-Path $PSScriptRoot 'workbench/BuildPowerFixture.ps1') -HarnessRoot $HarnessRoot
+            }
+        }
         if ($MultiActor) {
             & xmake build OSFPairProbe
             if ($LASTEXITCODE -ne 0) { throw '[blocked] Pair probe build failed.' }
@@ -230,7 +249,7 @@ if (-not $SkipBuild) {
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake build failed (exit $LASTEXITCODE)" }
         & xmake test
         if ($LASTEXITCODE -ne 0) { throw "[blocked] xmake test failed (exit $LASTEXITCODE)" }
-        if ($Workbench) {
+        if ($Workbench -or $Powers) {
             & python -m unittest discover -s tools/workbench
             if ($LASTEXITCODE -ne 0) { throw '[failed] Workbench analyzer tests failed.' }
         }
@@ -250,6 +269,14 @@ foreach ($required in @(
     }
 }
 
+if ($Powers) {
+    $null = Get-Command python -ErrorAction Stop
+    if (!(Test-Path -LiteralPath $probe -PathType Leaf)) { throw '[blocked] Build OSFPowerProbe before using -SkipBuild.' }
+    if ($Powers -eq 'Impacts') {
+        $fixture = Join-Path $ProjectRoot 'build/power-probe/OSFPowerFixture.pex'
+        if (!(Test-Path -LiteralPath $fixture -PathType Leaf)) { throw '[blocked] Compile OSFPowerFixture before using -SkipBuild.' }
+    }
+}
 if ($Workbench) {
     if (-not (Test-Path -LiteralPath $workbenchSource -PathType Leaf)) {
         throw '[blocked] Build the isolated workbench target before using -SkipBuild.'
@@ -447,6 +474,16 @@ try {
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
     if ($MeasureFeel -or $Wall -or $AlignLane) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
+    if ($Powers) {
+        Copy-Item -LiteralPath $probe -Destination $harnessPluginDir
+        $script:Run.probeSha256 = (Get-FileHash -LiteralPath $probe).Hash
+        if ($Powers -eq 'Impacts') {
+            $scripts = Join-Path $script:ModRoot ($script:HarnessModName + '\Scripts')
+            [IO.Directory]::CreateDirectory($scripts) | Out-Null
+            Copy-Item -LiteralPath $fixture -Destination $scripts
+            $script:Run.fixturePexSha256 = (Get-FileHash -LiteralPath $fixture).Hash
+        }
+    }
     if ($MeasureFeel) {
         $sources = Join-Path $script:Run.path 'scenario-source'
         Copy-Item -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'workbench\MovementInput.cs') -Destination $sources
@@ -666,6 +703,10 @@ try {
             if ($TraceOnly) { $message += ' No images requested.' }
             else { $message += ' Visual review pending.' }
         }
+    } elseif ($Powers) {
+        Invoke-PowerCourse
+        $outcome = 'passed'
+        $message = 'Starborn power checks passed.'
     } elseif ($Packed -and -not $Workbench) {
         # The shipping DLL has no hotkeys or CSV. Measure displacement through
         # the independent test harness on the disposable save.
