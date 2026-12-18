@@ -59,7 +59,9 @@ namespace OSF::Locomotion::Telemetry
 		constexpr std::ptrdiff_t kModelNodeOwnerHandleOffset = 0x88;  // verified 1.16.244.0 @ 0x14064e7c7
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		constexpr std::size_t    kInitialRowReserve = 16384;
-		constexpr std::size_t    kMaxRecordedRows = 36000;  // ~10 min at 60 fps
+		// A full stress route exceeds 36,000 rows at 165 Hz. Keep the 16K
+		// initial allocation and allow five minutes at up to 240 Hz.
+		constexpr std::size_t    kMaxRecordedRows = 72000;
 		constexpr std::size_t    kInitialBoneReserve = 4096;
 		constexpr std::size_t    kMaxBoneFrames = 24000;    // ~6.5 min at 60 fps (~68 MB max while recording)
 #endif
