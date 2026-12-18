@@ -1,11 +1,13 @@
 #include "Config/SettingsBridge.h"
 
-#include "Config/LocomotionConfig.h"
+#include "Config/SettingsInput.h"
 #include "Config/OSFSettings.h"
 
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace OSF::Locomotion::Config::SettingsBridge
 {
@@ -21,73 +23,28 @@ namespace OSF::Locomotion::Config::SettingsBridge
 
 		void RefreshSettings(std::string_view key)
 		{
+			// The SDK serializes callbacks, but the first one may race Install.
+			// Readers of RuntimeConfig never wait on the provider.
 			std::scoped_lock lock{ g_refreshMutex };
-			if (!g_client.IsReady()) {
-				return;
-			}
-
-			auto& rt = RuntimeConfig::GetSingleton();
-			const bool all = key.empty();
-
-			if (all || key == "locomotion.speedProfile") {
-				std::string opt;
-				if (g_client.GetEnum(kModId, "locomotion.speedProfile", opt) == Status::Ok) {
-					if (opt == "vanilla") {
-						rt.SetSpeedProfile(SpeedProfile::kVanilla);
-					} else if (opt == "fastSprint" || opt == "fastsprint" || opt == "fast_sprint") {
-						rt.SetSpeedProfile(SpeedProfile::kFastSprint);
-					} else if (opt == "matched" || opt == "mocap") {
-						rt.SetSpeedProfile(SpeedProfile::kMatched);
-					}
+			if (!g_client.IsReady()) return;
+			const auto read = []<class T>(const char* name, T& value) {
+				if constexpr (std::is_same_v<T, std::string>) {
+					return g_client.GetEnum(kModId, name, value) == Status::Ok;
+				} else if constexpr (std::is_same_v<T, bool>) {
+					return g_client.GetBool(kModId, name, &value) == Status::Ok;
+				} else {
+					return g_client.GetFloat(kModId, name, &value) == Status::Ok;
 				}
-			}
-
-			if (all || key == "locomotion.feelPreset") {
-				std::string opt;
-				if (g_client.GetEnum(kModId, "locomotion.feelPreset", opt) == Status::Ok) {
-					if (opt == "snappy") {
-						rt.SetPreset(FeelPreset::kSnappy);
-					} else if (opt == "responsive") {
-						rt.SetPreset(FeelPreset::kResponsive);
-					} else if (opt == "smooth" || opt == "weighted") {
-						rt.SetPreset(FeelPreset::kSmooth);
-					}
+			};
+			const auto update = ReadSettings(key, read, [](const char* name) {
+				// Install and the SDK's initial callback can both request a full sync.
+				static std::set<std::string> reported;
+				if (reported.emplace(name).second) {
+					REX::WARN("[Config] Keeping previous value for invalid or unavailable setting '{}'", name);
 				}
-			}
-
-			if (all || key == "locomotion.motionMatching") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.motionMatching", &v) == Status::Ok) {
-					rt.SetMotionMatchingEnabled(v);
-				}
-			}
-
-			if (all || key == "locomotion.directional") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.directional", &v) == Status::Ok) {
-					rt.SetDirectionalEnabled(v);
-				}
-			}
-
-			if (all || key == "locomotion.loweredWeapon360") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.loweredWeapon360", &v) == Status::Ok) {
-					rt.SetLoweredWeapon360Enabled(v);
-				}
-			}
-
-			if (all || key == "locomotion.combatLocomotion") {
-				bool v = true;
-				if (g_client.GetBool(kModId, "locomotion.combatLocomotion", &v) == Status::Ok) {
-					rt.SetCombatLocomotionEnabled(v);
-				}
-			}
-
-			if (all || key == "locomotion.armCarriageDeg") {
-				double v = 0.0;
-				if (g_client.GetFloat(kModId, "locomotion.armCarriageDeg", &v) == Status::Ok) {
-					rt.SetArmCarriageDeg(static_cast<float>(v));
-				}
+			});
+			if (!RuntimeConfig::GetSingleton().Apply(update)) {
+				REX::WARN("[Config] Rejected invalid movement settings");
 			}
 		}
 

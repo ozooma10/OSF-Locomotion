@@ -7,6 +7,6 @@
 namespace OSF::Locomotion::Config::SettingsBridge
 {
 	// Connects to OSFSettings.dll (if loaded), subscribes to `osf.locomotion`,
-	// and applies saved settings into RuntimeConfig + FootstepAudioBridge.
+	// and publishes saved settings to RuntimeConfig.
 	bool Install();
 }

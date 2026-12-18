@@ -39,7 +39,7 @@ Modders can turn a folder of GLBs into a pack with the [standalone pack tool](to
 
 ## Settings
 
-Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game. When OSF Settings is installed, its values take precedence for the options it manages.
+Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game. OSF Settings is optional. Its saved values take precedence for the options it manages, including arm spread. If a value is invalid or unavailable, Locomotion keeps the previous value. At startup it uses the INI or the built-in default.
 
 Choose a **Movement speed** profile for third person with 360° movement enabled:
 - **Matched** (default): `1.69 / 3.83 / 5.98 m/s` — matches the animations' authored speeds so walking, jogging and sprinting play at natural cadence and stride length.
@@ -66,6 +66,8 @@ To keep the new animations with camera-facing movement, set `DirectionalMovement
 Spacesuits automatically add arm clearance. Use a negative arm spread for a narrower stance or a positive value for more room.
 
 The release has no default hotkeys. Set `LocomotionToggleKey = 0x75` for F6 to toggle movement and animation together, or `PresetToggleKey = 0x77` for F8 to cycle presets. Set either to `0` to unbind it. The INI's `[Tuning]` section lists individual preset overrides.
+
+Changing Feel or Movement speed keeps your INI walk override, tuning and shortcuts. Resetting the menu restores its defaults and keeps INI-only adjustments. In `[Tuning]`, set `SlopePostureScale` or `PelvisDynamicsScale` to `0` to disable that procedural adjustment. Leave a line commented to use the preset.
 
 ## If movement looks unchanged
 

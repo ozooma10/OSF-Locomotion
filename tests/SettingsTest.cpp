@@ -1,0 +1,221 @@
+#include "Config/SettingsInput.h"
+
+#include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <type_traits>
+
+namespace
+{
+	using namespace OSF::Locomotion::Config;
+	using Json = nlohmann::json;
+
+	int g_failures = 0;
+
+	void Check(bool ok, const char* message)
+	{
+		if (!ok) {
+			std::cerr << "FAIL: " << message << '\n';
+			++g_failures;
+		}
+	}
+
+	constexpr auto kTuned =
+		"[Tuning]\nArmCarriageDeg=1.5\nSlopePostureScale=0\nPelvisDynamicsScale=1.4\n"
+		"TurnSmoothHalfLifeSec=.03\nJogTurnRateDegS=423\nSprintTurnRateDegS=309\n"
+		"LateralFriction=8.8\nAccelRate=6.4\nBlendDurationScale=.95\nLeanHalfLifeSec=.110\n"
+		"[General]\nWalkSpeedMps=1.55\nArmCarriageDeg=-2\nPresetToggleKey=0x79\n"
+		"LocomotionToggleKey=0x76\nTelemetryRecordKey=121\nTelemetryMarkerKey=0x77\n"
+		"DirectionalMovement=off\nCombatLocomotion=off\nLoweredWeapon360=off\nMotionMatching=off\n";
+
+	// Compare effective values, never object bytes or padding. Keep the projection
+	// usable with the pre-resolver header for a direct before/after comparison.
+	Json Fields(const FeelProfile& p)
+	{
+		const auto motion = [](const auto& m) {
+			return Json::array({ m.walkSpeedMps, m.jogSpeedMps, m.sprintSpeedMps,
+				m.accelRate, m.walkAccelMps2, m.maxStartAccelMps2, m.sprintAccelMps2,
+				m.stopLinearDecelMps2, m.stopDragRate, m.brakeSmoothingSec,
+				m.jogTurnRateRadS, m.sprintTurnRateRadS, m.yawSmoothHalfLifeSec, m.lateralFrictionRate,
+				m.jogCurve ? m.jogCurve->yawSmoothHalfLifeSec : -1.f,
+				m.jogCurve ? m.jogCurve->lateralFrictionRate : -1.f,
+				m.straightLaunch ? m.straightLaunch->walkAccel : -1.f,
+				m.straightLaunch ? m.straightLaunch->jogAccel : -1.f });
+		};
+		Check(motion(p.mover) == motion(p.trajectory), "Predictor tracks the resolved mover");
+		return Json::array({ p.preset, p.speedProfile, p.walkSpeedMps, p.walkSpeedOverrideMps.value_or(-1.f),
+			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
+			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
+			p.stopDebounceSec, p.trajectory.startTapDebounceSec, p.mover.stopMinDecelMps2,
+			p.blendScale, p.turn180SpeedScale, p.leanAndLook.leanHalfLifeSec, p.leanAndLook.lookHalfLifeSec,
+			p.bodyDynamics.slopePostureScale, p.pelvisDynamicsScale, motion(p.mover) });
+	}
+
+	void Profiles(bool print)
+	{
+		auto& rt = RuntimeConfig::GetSingleton();
+		for (const auto* ini : { "", kTuned }) {
+			rt.LoadIniText(ini);
+			for (const auto speed : { "Matched", "Fast Sprint", "Vanilla" }) {
+				for (const auto style : { "Responsive", "Weighted", "Snappy" }) {
+					FeelProfile p{};
+					const auto text = std::string(ini) + "[General]\nPreset=" + style + "\nSpeedProfile=" + speed;
+					Check(ParseIniText(text, p), "Profile INI parses");
+					const auto fields = Fields(p);
+					Check(rt.Apply({ .preset = p.preset, .speedProfile = p.speedProfile }) &&
+						Fields(rt.Snapshot()) == fields, "Live style and speed match fresh INI resolution");
+					if (print) std::cout << fields << '\n';
+				}
+			}
+		}
+	}
+
+	void Menu()
+	{
+		std::ifstream file("assets/settings/osf.locomotion.json");
+		const auto schema = Json::parse(file);
+		Json values, entries;
+		for (const auto& group : schema.at("groups")) {
+			for (const auto& entry : group) {
+				const auto key = entry.at("key").get<std::string>();
+				Check(!entries.contains(key) && !entry.at("label").empty(), "Unique labeled setting");
+				entries[key] = entry;
+				values[key] = entry.at("default");
+			}
+		}
+		const auto defaults = values;
+		const auto& arm = entries.at("locomotion.armCarriageDeg");
+		Check(entries.size() == 7 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+			"Only the qualified controls and arm range are published");
+
+		auto& rt = RuntimeConfig::GetSingleton();
+		unsigned reads = 0, rejected = 0;
+		auto refresh = [&](std::string_view key = {}) {
+			reads = rejected = 0;
+			auto update = ReadSettings(key, [&]<class T>(const char* name, T& output) {
+				++reads;
+				if (!values.contains(name)) return false;
+				constexpr auto type = std::is_same_v<T, bool> ? "bool" : std::is_same_v<T, double> ? "float" : "enum";
+				Check(entries.at(name).at("type") == type, "Getter matches schema type");
+				output = values.at(name).get<T>();
+				return true;
+			}, [&](const char*) { ++rejected; });
+			Check(rt.Apply(update), "Publish validated settings");
+		};
+		FeelProfile shipped{}, cached{};
+		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Read release INI");
+		rt.LoadIniText(kTuned);
+		std::uint32_t version = 0;
+		rt.SnapshotIfChanged(version, cached);
+		const auto before = version;
+		refresh();
+		Check(reads == 7 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
+			"All defaults publish together");
+		FeelProfile expected{};
+		ParseIniText(kTuned, expected);
+		expected.enableDirectional = shipped.enableDirectional;
+		expected.enableLoweredWeapon360 = shipped.enableLoweredWeapon360;
+		expected.enableMotionMatching = shipped.enableMotionMatching;
+		expected.enableCombatLocomotion = shipped.enableCombatLocomotion;
+		expected.armCarriageDeg = shipped.armCarriageDeg;
+		Check(Fields(cached) == Fields(expected), "Schema reset preserves unshared tuning, walk override and keys");
+		refresh();
+		Check(!rt.SnapshotIfChanged(version, cached), "Identical refresh is a no-op");
+		refresh("other.setting");
+		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Unknown notification is a no-op");
+
+		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile" }) {
+			for (const auto& [id, label] : entries.at(key).at("options").items()) {
+				values[key] = id;
+				refresh(key);
+				const auto profile = rt.Snapshot();
+				const auto name = std::string_view(key) == "locomotion.feelPreset" ?
+					FeelProfile::PresetName(profile.preset) : FeelProfile::SpeedProfileName(profile.speedProfile);
+				Check(reads == 1 && !rejected && label == name, "Stored enum ID selects its displayed label");
+			}
+		}
+		values["locomotion.armCarriageDeg"] = 2.125;
+		refresh("locomotion.armCarriageDeg");
+		(void)rt.TogglePreset();
+		rt.SnapshotIfChanged(version, cached);
+		Check(cached.armCarriageDeg == 2.125f, "Between-step arm edit survives shortcut");
+		for (const double value : { 6.00000001, -6.1, std::numeric_limits<double>::infinity(),
+			std::numeric_limits<double>::quiet_NaN() }) {
+			values["locomotion.armCarriageDeg"] = value;
+			refresh("locomotion.armCarriageDeg");
+			Check(rejected == 1 && !rt.SnapshotIfChanged(version, cached), "Reject invalid arm before narrowing");
+		}
+		values.erase("locomotion.feelPreset");
+		values["locomotion.speedProfile"] = "invalid";
+		values["locomotion.motionMatching"] = false;
+		refresh();
+		const auto partial = rt.Snapshot();
+		Check(rejected == 3 && partial.preset == cached.preset && partial.speedProfile == cached.speedProfile &&
+			partial.armCarriageDeg == cached.armCarriageDeg && !partial.enableMotionMatching,
+			"Failed and invalid reads retain prior selections while independent valid edits apply");
+		rt.LoadIniText(kTuned);
+		refresh();
+		Check(rejected == 3 && rt.Snapshot().armCarriageDeg == 1.5f, "Failed startup read keeps INI tuning");
+		values = defaults;
+		refresh();
+		Check(Fields(rt.Snapshot()) == Fields(expected), "Full reset restores defaults with legacy tuning");
+		rt.LoadIniText("");
+		Check(Fields(rt.Snapshot()) == Fields(shipped), "Missing INI uses release defaults");
+		refresh();
+		Check(Fields(rt.Snapshot()) == Fields(shipped), "Schema, missing INI and release defaults agree");
+	}
+
+	void Edits()
+	{
+		auto& rt = RuntimeConfig::GetSingleton();
+		const auto ini = std::string(kTuned) + "[General]\nPreset=Arcade\nMovementSpeed=fast_sprint\n";
+		rt.LoadIniText(ini);
+		const auto start = Fields(rt.Snapshot());
+		Check(rt.Snapshot().preset == FeelPreset::kSnappy && rt.Snapshot().speedProfile == SpeedProfile::kFastSprint,
+			"Legacy aliases work");
+		for (int i = 0; i < 32; ++i) {
+			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
+			rt.Apply({ .preset = FeelPreset::kResponsive });
+			const auto one = Fields(rt.Snapshot());
+			rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kMatched });
+			rt.Apply({ .preset = FeelPreset::kResponsive });
+			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
+			Check(Fields(rt.Snapshot()) == one, "Speed and style edits commute");
+			rt.Apply({ .speedProfile = SpeedProfile::kFastSprint });
+			(void)rt.TogglePreset();
+			Check(Fields(rt.Snapshot()) == start, "Returning by shortcut restores every projected field");
+		}
+		const auto invalid = std::numeric_limits<float>::quiet_NaN();
+		Check(!rt.Apply({ .preset = static_cast<FeelPreset>(99) }) &&
+			!rt.Apply({ .speedProfile = static_cast<SpeedProfile>(99) }) &&
+			!rt.Apply({ .armCarriageDeg = invalid }) && Fields(rt.Snapshot()) == start, "Reject invalid typed edits");
+		rt.LoadIniText("[Tuning]\nSlopePostureScale=0\nPelvisDynamicsScale=1.8\n");
+		rt.Apply({ .body = BodyPercentages{ 125, 125 } });
+		Check(rt.Snapshot().pelvisDynamicsScale == 2 && rt.Snapshot().bodyDynamics.slopePostureScale == 0,
+			"Relative body scales respect upper bound and disabled INI contributions");
+		rt.Apply({ .body = BodyPercentages{ 50, 50 } });
+		const auto half = Fields(rt.Snapshot());
+		(void)rt.TogglePreset();
+		(void)rt.TogglePreset();
+		(void)rt.TogglePreset();
+		Check(!rt.Apply({ .body = BodyPercentages{ 0, invalid } }) &&
+			!rt.Apply({ .body = BodyPercentages{ 125.1f, 100 } }) && !rt.Apply({ .body = BodyPercentages{ 0, -1 } }) &&
+			Fields(rt.Snapshot()) == half && rt.Snapshot().pelvisDynamicsScale == .9f, "Invalid group keeps last valid pair");
+		IniIssues issues{};
+		const auto parsed = ParsePreferences("Preset=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
+			"[Tuning]\nAccelRate=8\nAccelRate=inf\nUnsupported=invalid\n", issues).Resolve();
+		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kResponsive &&
+			!parsed.walkSpeedOverrideMps && parsed.mover.accelRate == 8, "Invalid INI groups fall back once to valid inputs");
+	}
+}
+
+int main(int argc, char** argv)
+{
+	Profiles(argc == 2 && std::string_view(argv[1]) == "--profiles");
+	Menu();
+	Edits();
+	return g_failures ? 1 : 0;
+}

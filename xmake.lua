@@ -22,7 +22,7 @@ set_warnings("allextra")
 
 add_requires("fastgltf v0.9.0")
 add_requires("ozz-animation 0.16.0")
-add_requires("nlohmann_json 3.12.0")  -- Offline manifest compiler only.
+add_requires("nlohmann_json 3.12.0")  -- Offline tools and tests only.
 
 add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")

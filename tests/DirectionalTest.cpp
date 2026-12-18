@@ -725,7 +725,7 @@ namespace
 			"INI [Tuning] overrides propagate into FeelProfile::trajectory");
 
 		auto& rt = RuntimeConfig::GetSingleton();
-		rt.SetPreset(FeelPreset::kSmooth);
+		rt.Apply({ .preset = FeelPreset::kSmooth });
 		std::uint32_t ver = 0;
 		FeelProfile cached{};
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
@@ -776,27 +776,27 @@ namespace
 			      Near(cached.mover.walkSpeedMps, kWalkSpeedMps) &&
 			      Near(cached.mover.stopLinearDecelMps2, 10.4f),
 				"RuntimeConfig loads Matched + Snappy with 10.4 m/s^2 decel");
-			rt.SetSpeedProfile(SpeedProfile::kFastSprint);
+			rt.Apply({ .speedProfile = SpeedProfile::kFastSprint });
 			Check(rt.SnapshotIfChanged(ver, cached) &&
 			      cached.preset == FeelPreset::kSnappy &&
 			      cached.speedProfile == SpeedProfile::kFastSprint &&
 			      Near(cached.mover.walkSpeedMps, kWalkSpeedMps) &&
 			      Near(cached.mover.sprintSpeedMps, kVanillaSprintSpeedMps),
-				"SetSpeedProfile(FastSprint) preserves Feel preset and raises sprint to 7.75 m/s");
-			rt.SetSpeedProfile(SpeedProfile::kVanilla);
+				"Selecting Fast Sprint preserves Feel preset and raises sprint to 7.75 m/s");
+			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
 			Check(rt.SnapshotIfChanged(ver, cached) &&
 			      cached.preset == FeelPreset::kSnappy &&
 			      Near(cached.mover.walkSpeedMps, kVanillaWalkSpeedMps) &&
 			      Near(cached.mover.jogSpeedMps, kVanillaJogSpeedMps) &&
 			      Near(cached.mover.stopLinearDecelMps2, 14.5f),
-				"SetSpeedProfile(Vanilla) auto-updates walk speed and adapts Snappy decel to 14.5 m/s^2");
-			rt.SetPreset(FeelPreset::kResponsive);
+				"Selecting Vanilla auto-updates walk speed and adapts Snappy decel to 14.5 m/s^2");
+			rt.Apply({ .preset = FeelPreset::kResponsive });
 			Check(rt.SnapshotIfChanged(ver, cached) &&
 			      cached.preset == FeelPreset::kResponsive &&
 			      cached.speedProfile == SpeedProfile::kVanilla &&
 			      Near(cached.mover.jogSpeedMps, kVanillaJogSpeedMps),
-				"SetPreset preserves active SpeedProfile");
-			rt.SetSpeedProfile(SpeedProfile::kMatched);
+				"Style change preserves active speed profile");
+			rt.Apply({ .speedProfile = SpeedProfile::kMatched });
 			Check(rt.SnapshotIfChanged(ver, cached) &&
 			      Near(cached.mover.walkSpeedMps, kWalkSpeedMps) &&
 			      Near(cached.mover.jogSpeedMps, kJogSpeedMps) &&
@@ -892,30 +892,30 @@ namespace
 		Check(!dirCustom.enableLoweredWeapon360,
 			"INI LoweredWeapon360=false parses cleanly");
 
-		rt.SetDirectionalEnabled(false);
+		rt.Apply({ .directional = false });
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional,
-			"RuntimeConfig::SetDirectionalEnabled propagates via version bump");
-		rt.SetLoweredWeapon360Enabled(false);
+			"Directional toggle propagates via version bump");
+		rt.Apply({ .loweredWeapon360 = false });
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableLoweredWeapon360,
-			"RuntimeConfig::SetLoweredWeapon360Enabled propagates via version bump");
+			"Lowered weapon toggle propagates via version bump");
 		(void)rt.TogglePreset();
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360,
 			"Toggling Smooth <-> Responsive preserves 360 movement and LoweredWeapon360 switches");
-		rt.SetDirectionalEnabled(true);
-		rt.SetLoweredWeapon360Enabled(true);
+		rt.Apply({ .directional = true });
+		rt.Apply({ .loweredWeapon360 = true });
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360,
 			"RuntimeConfig::SnapshotIfChanged observes live 360 movement and LoweredWeapon360 switches");
-		rt.SetPreset(FeelPreset::kSmooth);
+		rt.Apply({ .preset = FeelPreset::kSmooth });
 
 		// 7. Compositional configuration: explicit INI [Tuning] overrides must survive OSF Settings
-		//    boot SetPreset() and live preset cycling while non-overridden fields follow the active preset.
+		//    boot preset selection and live preset cycling while non-overridden fields follow the active preset.
 		{
 			rt.LoadIniText(" [TuNiNg] \r\nWalkSpeedMps=Auto ; explicit reset\nAccelRate=6.4\n"
 				"[General]\nWalkSpeedMps=1.8\nLocomotionToggleKey=0X79\nTelemetryRecordKey=120\n"
 				"TelemetryMarkerKey=0x77\nPresetToggleKey=0x76\nPresetToggleKey=256\n"
 				"MotionMatching=OFF\nMotionMatching=invalid\n[Tuning]\nAccelRate=nan\nAccelRate=1e999\n");
-			rt.SetPreset(FeelPreset::kSnappy);
-			rt.SetSpeedProfile(SpeedProfile::kVanilla);
+			rt.Apply({ .preset = FeelPreset::kSnappy });
+			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
 			const auto configured = rt.Snapshot();
 			Check(!configured.walkSpeedOverrideMps && Near(configured.mover.accelRate, 6.4f) &&
 			      !configured.enableMotionMatching, "Tuning wins in either section order and bad duplicates are ignored");
@@ -939,7 +939,7 @@ namespace
 
 			Check(rt.LoadIniText(tunedIni), "RuntimeConfig::LoadIniText parses tuned INI cleanly");
 			// Simulate OSF Settings RefreshSettings({}) applying preset right after INI load:
-			rt.SetPreset(FeelPreset::kResponsive);
+			rt.Apply({ .preset = FeelPreset::kResponsive });
 			auto snap = rt.Snapshot();
 			Check(std::abs(snap.mover.jogTurnRateRadS - 400.0f * (kPi / 180.0f)) < 1e-4f &&
 			      std::abs(snap.trajectory.jogTurnRateRadS - snap.mover.jogTurnRateRadS) < 1e-5f &&
@@ -952,12 +952,12 @@ namespace
 			      std::abs(snap.leanAndLook.leanHalfLifeSec - 0.110f) < 1e-4f &&
 			      std::abs(snap.bodyDynamics.slopePostureScale - 0.60f) < 1e-4f &&
 			      std::abs(snap.pelvisDynamicsScale - 1.40f) < 1e-4f,
-				"OSF Settings startup SetPreset preserves all explicit INI [Tuning] overrides & synced trajectory");
+				"OSF Settings startup preset preserves all explicit INI [Tuning] overrides & synced trajectory");
 
 			// Switching preset to Weighted changes non-overridden preset fields (e.g. stopDragRate) while
 			// preserving explicit INI [Tuning] overrides and live OSF Settings slider edits.
-			rt.SetArmCarriageDeg(3.5f);
-			rt.SetPreset(FeelPreset::kSmooth);
+			rt.Apply({ .armCarriageDeg = 3.5f });
+			rt.Apply({ .preset = FeelPreset::kSmooth });
 			snap = rt.Snapshot();
 			const auto baseSmooth = FeelProfile::MakePreset(FeelPreset::kSmooth);
 			Check(snap.preset == FeelPreset::kSmooth &&
@@ -978,11 +978,11 @@ namespace
 			rt.ClearIniTuningOverrides();
 			Check(Near(rt.Snapshot().armCarriageDeg, 1.5f), "Clearing tuning restores general arm carriage");
 			rt.LoadIniText("[Tuning]\nArmCarriageDeg=2.5\n");
-			rt.SetArmCarriageDeg(3.5f);
+			rt.Apply({ .armCarriageDeg = 3.5f });
 			rt.ClearIniTuningOverrides();
 			Check(Near(rt.Snapshot().armCarriageDeg, 3.5f), "Live arm edit survives clearing an INI override");
-			rt.SetArmCarriageDeg(0.0f);
-			rt.SetPreset(FeelPreset::kResponsive);
+			rt.Apply({ .armCarriageDeg = 0.0f });
+			rt.Apply({ .preset = FeelPreset::kResponsive });
 		}
 	}
 

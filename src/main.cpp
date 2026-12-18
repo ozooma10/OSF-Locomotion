@@ -36,7 +36,10 @@ namespace
 
 	void LoadConfiguration(const std::filesystem::path& iniPath)
 	{
-		const bool iniLoaded = Config::RuntimeConfig::GetSingleton().LoadIni(iniPath);
+		Config::IniIssues issues{};
+		const bool iniLoaded = Config::RuntimeConfig::GetSingleton().LoadIni(iniPath, issues);
+		if (issues.general) REX::WARN("[Config] Ignored invalid [General] values in OSF Locomotion.ini");
+		if (issues.tuning) REX::WARN("[Config] Ignored invalid [Tuning] values in OSF Locomotion.ini");
 		(void)Config::SettingsBridge::Install();
 		const auto feel = Config::RuntimeConfig::GetSingleton().Snapshot();
 		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={}",
