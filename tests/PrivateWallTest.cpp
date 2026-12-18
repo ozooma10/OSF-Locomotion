@@ -419,7 +419,8 @@ void wallRecording()
 	sample.wallStudy[15] = 1.f;
 	sample.steps = {12, 31, 7, 2};
 	const std::string_view header = RigMath::kCsvHeader;
-	const auto row = RigMath::FormatCsvRow(sample);
+	RigMath::CsvRowBuffer buffer;
+	const auto row = RigMath::FormatCsvRow(sample, buffer);
 	require(std::count(header.begin(), header.end(), ',') == std::count(row.begin(), row.end(), ','),
 		"wall capture lost CSV columns");
 	require(header.ends_with(",steps_emitted,steps_suppressed,steps_forwarded,steps_bus\n") &&

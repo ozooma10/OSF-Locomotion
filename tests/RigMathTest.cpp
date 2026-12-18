@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <string>
 #include <vector>
 
 namespace
@@ -168,7 +169,8 @@ namespace
 			.cmdVelX = -6.125f, .cmdVelY = 0.25f,
 			.commitLocalX = -0.001f, .commitLocalY = 0.051f, .commitHeading = 4.75f, .stopHeading = 4.76f
 		};
-		const std::string row = FormatCsvRow(sample);
+		CsvRowBuffer buffer;
+		const auto row = FormatCsvRow(sample, buffer);
 		const auto headerCols = std::count(header.begin(), header.end(), ',') + 1;
 		const auto rowCols = std::count(row.begin(), row.end(), ',') + 1;
 		Check(headerCols == rowCols, "CSV header and row have identical column count");
@@ -179,7 +181,10 @@ namespace
 			"movement_locked,early_release,cmd_vel_x,cmd_vel_y,commit_qpc,commit_local_x,commit_local_y,commit_heading,stop_heading\n") &&
 		      row.ends_with(",2.500,1,12345678901,-1.000,0.000,0.0000,0,1,-6.1250,0.2500,12345678999,-0.001000,0.051000,4.75000,4.76000\n"),
 			"CSV preserves secondary-motion columns and appends filter and commit data in order");
-		Check(FormatCsvRow({}).ends_with(",0,0.000,0.000,-1.0000,0,0,0.0000,0.0000,0,0.000000,0.000000,0.00000,-1.00000\n"),
+		const std::string oversized(buffer.size(), 'x');
+		sample.mmLowerOwner = oversized.c_str();
+		Check(FormatCsvRow(sample, buffer).empty(), "Reject truncated CSV rows before writing the next frame");
+		Check(FormatCsvRow({}, buffer).ends_with(",0,0.000,0.000,-1.0000,0,0,0.0000,0.0000,0,0.000000,0.000000,0.00000,-1.00000\n"),
 			"Unobserved movement samples are distinguishable from a measured zero speed");
 	}
 }

@@ -375,8 +375,9 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(slip.Frames());
 		}, 1.0, "frame", "dev telemetry tracker");
 
+		CsvRowBuffer csvBuffer;
 		runner.Measure("math_rig", "RigMath::FormatCsvRow(dev_flush)", [&]() {
-			const std::string line = FormatCsvRow(sampleRow);
+			const auto line = FormatCsvRow(sampleRow, csvBuffer);
 			DoNotOptimize(line.size());
 		}, 1.0, "row", "CSV row serialization");
 

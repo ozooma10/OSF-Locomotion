@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
-#include <string>
+#include <string_view>
 
 namespace OSF::Locomotion::RigMath
 {
@@ -511,11 +511,14 @@ namespace OSF::Locomotion::RigMath
 #endif
 		"\n";
 
-	inline std::string FormatCsvRow(const TelemetryRow& r)
+	using CsvRowBuffer = std::array<char, 1792>;
+
+	// The view lasts until the caller reuses the buffer. Never write a partial
+	// row, since losing the newline would merge two frames in the capture.
+	[[nodiscard]] inline std::string_view FormatCsvRow(const TelemetryRow& r, CsvRowBuffer& buffer) noexcept
 	{
-		char buf[1792];
 		const int n = std::snprintf(
-			buf, sizeof(buf),
+			buffer.data(), buffer.size(),
 			"%u,%.6f,%.5f,%u,"
 			"%.3f,%.3f,%u,%u,%u,%u,%u,%.2f,"
 			"%u,%.4f,%u,%u,"
@@ -583,6 +586,7 @@ namespace OSF::Locomotion::RigMath
 			  r.steps.emitted, r.steps.suppressed, r.steps.forwarded, r.steps.bus
 #endif
 		);
-		return n > 0 ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1)))) : std::string{};
+		if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) return {};
+		return { buffer.data(), static_cast<std::size_t>(n) };
 	}
 }

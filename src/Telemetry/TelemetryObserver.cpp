@@ -1566,7 +1566,6 @@ namespace OSF::Locomotion::Telemetry
 			std::scoped_lock l{ g_session.lock };
 			captured.swap(g_session.rows);
 			capturedBones.swap(g_session.boneFrames);
-			g_session.boneFrames.shrink_to_fit();
 			stats = g_session.slipTracker;
 			g_session.hasPrev = false;
 		}
@@ -1585,10 +1584,20 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		out << RigMath::kCsvHeader;
+		RigMath::CsvRowBuffer buffer;
 		for (const auto& row : captured) {
-			out << RigMath::FormatCsvRow(row);
+			const auto line = RigMath::FormatCsvRow(row, buffer);
+			if (line.empty()) {
+				REX::ERROR("[Telemetry] Could not format frame {} for '{}'", row.frame, path.string());
+				return;
+			}
+			out << line;
 		}
-		out.flush();
+		out.close();
+		if (!out) {
+			REX::ERROR("[Telemetry] Capture write failed for '{}'", path.string());
+			return;
+		}
 
 		if (!capturedBones.empty()) {
 			auto bonesPath = path;

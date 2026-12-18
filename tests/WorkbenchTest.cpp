@@ -59,7 +59,9 @@ namespace
 		RigMath::TelemetryRow row{};
 		row.wallBrace = 0.75f;
 		row.wallBlocked = wall.Blocked();
-		const std::string header = RigMath::kCsvHeader, csv = RigMath::FormatCsvRow(row);
+		RigMath::CsvRowBuffer buffer;
+		const std::string_view header = RigMath::kCsvHeader;
+		const auto csv = RigMath::FormatCsvRow(row, buffer);
 		Require(std::count(header.begin(), header.end(), ',') == std::count(csv.begin(), csv.end(), ',') &&
 			header.ends_with(",wall_brace,wall_blocked\n") && csv.ends_with(",0.7500,1\n"),
 			"Missing or misaligned wall telemetry");
