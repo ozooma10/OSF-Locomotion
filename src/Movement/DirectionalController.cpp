@@ -9,6 +9,7 @@
 #include "Movement/DirectionalMath.h"
 #include "Movement/GroundPosition.h"
 #include "Movement/SmoothMover.h"
+#include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -57,8 +58,6 @@ namespace OSF::Locomotion::Movement
 		constexpr std::size_t    kThirdPersonIsFreeRotSlot = 22;     // +0xB0 = 0x141e95320 (verified 1.16.244.0)
 		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpFreeRotXOffset = 0x1E4;
-		constexpr std::ptrdiff_t kTpTargetYawOffset = 0x22C;
-		constexpr std::ptrdiff_t kTpCurrentYawOffset = 0x230;
 		constexpr std::ptrdiff_t kTpPrevFreeRotXOffset = 0x248;
 		constexpr std::ptrdiff_t kTpVanityBlendOffset = 0x264;       // vanity camera blend [0..1] (0x141e959b0)
 		constexpr std::ptrdiff_t kTpFreeRotEnabledOffset = 0x288;
@@ -535,25 +534,27 @@ namespace OSF::Locomotion::Movement
 			return stateId == RE::CameraState::kThirdPerson;
 		}
 
-		ThirdPersonFreeRotState ReadThirdPersonFreeRot(const std::byte* bytes) noexcept
+		ThirdPersonFreeRotState ReadThirdPersonFreeRot(const RE::ThirdPersonState& camera) noexcept
 		{
+			const auto* bytes = reinterpret_cast<const std::byte*>(&camera);
 			return {
 				.freeRotX = *reinterpret_cast<const float*>(bytes + kTpFreeRotXOffset),
 				.prevFreeRotX = *reinterpret_cast<const float*>(bytes + kTpPrevFreeRotXOffset),
-				.targetYaw = *reinterpret_cast<const float*>(bytes + kTpTargetYawOffset),
-				.currentYaw = *reinterpret_cast<const float*>(bytes + kTpCurrentYawOffset),
+				.targetYaw = camera.targetYaw,
+				.currentYaw = camera.currentYaw,
 				.freeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpFreeRotEnabledOffset) != 0u),
 				.prevFreeRotEnabled = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset) != 0u),
 				.isScreenSpaceFreeRot = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpScreenSpaceFreeRotOffset) != 0u),
 			};
 		}
 
-		void WriteThirdPersonFreeRot(std::byte* bytes, const ThirdPersonFreeRotState& state) noexcept
+		void WriteThirdPersonFreeRot(RE::ThirdPersonState& camera, const ThirdPersonFreeRotState& state) noexcept
 		{
+			auto* bytes = reinterpret_cast<std::byte*>(&camera);
 			*reinterpret_cast<float*>(bytes + kTpFreeRotXOffset) = state.freeRotX;
 			*reinterpret_cast<float*>(bytes + kTpPrevFreeRotXOffset) = state.prevFreeRotX;
-			*reinterpret_cast<float*>(bytes + kTpTargetYawOffset) = state.targetYaw;
-			*reinterpret_cast<float*>(bytes + kTpCurrentYawOffset) = state.currentYaw;
+			camera.targetYaw = state.targetYaw;
+			camera.currentYaw = state.currentYaw;
 			*reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset) = state.freeRotEnabled ? 1u : 0u;
 			*reinterpret_cast<std::uint8_t*>(bytes + kTpPrevFreeRotEnabledOffset) = state.prevFreeRotEnabled ? 1u : 0u;
 			*reinterpret_cast<std::uint8_t*>(bytes + kTpScreenSpaceFreeRotOffset) = state.isScreenSpaceFreeRot ? 1u : 0u;
@@ -613,10 +614,10 @@ namespace OSF::Locomotion::Movement
 				g_wasScreenSpaceApplied = false;
 			}
 			if (hadOurOwnership && g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(tpState)) {
-				auto* bytes = reinterpret_cast<std::byte*>(tpState);
-				auto  tpFreeRot = ReadThirdPersonFreeRot(bytes);
+				auto& third = *static_cast<RE::ThirdPersonState*>(tpState);
+				auto tpFreeRot = ReadThirdPersonFreeRot(third);
 				DisarmScreenSpaceFreeRotation(tpFreeRot);
-				WriteThirdPersonFreeRot(bytes, tpFreeRot);
+				WriteThirdPersonFreeRot(third, tpFreeRot);
 			}
 			g_was360ActiveIn3P = false;
 			g_wasSmoothDriving = false;
@@ -737,7 +738,7 @@ namespace OSF::Locomotion::Movement
 
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* bytes = reinterpret_cast<std::byte*>(self);
-			auto& currentYaw = *reinterpret_cast<float*>(bytes + kTpCurrentYawOffset);
+			auto& third = *static_cast<RE::ThirdPersonState*>(self);
 			auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
 
 			auto* cam = RE::PlayerCamera::GetSingleton();
@@ -850,7 +851,7 @@ namespace OSF::Locomotion::Movement
 			float               preCamWorldYaw = 0.0f;
 			{
 				std::scoped_lock l{ g_stateLock };
-				auto tpFreeRot = ReadThirdPersonFreeRot(bytes);
+				auto tpFreeRot = ReadThirdPersonFreeRot(third);
 				bool tpFreeRotModified = false;
 
 				if (wantsSettingOn != g_wasScreenSpaceApplied) {
@@ -883,7 +884,7 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 				if (tpFreeRotModified) {
-					WriteThirdPersonFreeRot(bytes, tpFreeRot);
+					WriteThirdPersonFreeRot(third, tpFreeRot);
 				}
 				preCamWorldYaw = tpFreeRot.ResolveWorldYaw();
 				if (!activeNow && !combatSmoothGateNow) {
@@ -928,7 +929,7 @@ namespace OSF::Locomotion::Movement
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 			// After UpdateRotation, +0x230 already includes the free-rotation contribution.
 			// Camera-root framing can still offset the view from this heading.
-			const float postCamWorldYaw = Wrap2Pi(currentYaw);
+			const float postCamWorldYaw = Wrap2Pi(third.currentYaw);
 			if (inThirdPersonNow) {
 				g_camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
 				g_hasCamWorldYaw.store(true, std::memory_order_release);
@@ -2519,9 +2520,10 @@ namespace OSF::Locomotion::Movement
 					auto* tpBytes = reinterpret_cast<std::byte*>(tpState);
 					vanityBlending = (*reinterpret_cast<const float*>(tpBytes + kTpVanityBlendOffset) >= 0.01f);
 					if (g_was360ActiveIn3P) {
-						auto tpFreeRot = ReadThirdPersonFreeRot(tpBytes);
+						auto& third = *static_cast<RE::ThirdPersonState*>(tpState);
+						auto tpFreeRot = ReadThirdPersonFreeRot(third);
 						DisarmScreenSpaceFreeRotation(tpFreeRot);
-						WriteThirdPersonFreeRot(tpBytes, tpFreeRot);
+						WriteThirdPersonFreeRot(third, tpFreeRot);
 						snappedCamWorldYaw = tpFreeRot.ResolveWorldYaw();
 						hasSnappedCamYaw = true;
 						g_math.Reset();

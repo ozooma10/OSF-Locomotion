@@ -9,6 +9,7 @@
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
+#include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/InterOp.h"
 #include "Telemetry/GraphVarCache.h"
@@ -58,7 +59,6 @@ namespace OSF::Locomotion::Telemetry
 		bool g_hookInstalled = false;
 
 		constexpr auto kBGSModelNodeVtbl = RE::VTABLE::BGSModelNode[0];
-		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
 		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
 		constexpr std::ptrdiff_t kModelNodeOwnerHandleOffset = 0x88;  // verified 1.16.244.0 @ 0x14064e7c7
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -537,11 +537,9 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				void* tp = cam->cameraStates[RE::CameraState::kThirdPerson];
+				const auto* tp = static_cast<const RE::ThirdPersonState*>(cam->cameraStates[RE::CameraState::kThirdPerson]);
 				if (tp && VptrMatches(tp, RE::VTABLE::ThirdPersonState[0])) {
-					const auto* bytes = reinterpret_cast<const std::byte*>(tp);
-					const float curYaw = *reinterpret_cast<const float*>(bytes + kThirdPersonCurrentYawOffset);
-					outYaw = Movement::Wrap2Pi(curYaw);
+					outYaw = Movement::Wrap2Pi(tp->currentYaw);
 				}
 			}
 		}

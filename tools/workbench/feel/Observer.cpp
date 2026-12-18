@@ -58,8 +58,8 @@ namespace
         const auto& third = *static_cast<const RE::ThirdPersonState*>(state);
         sample.zoomTarget = third.targetZoomOffset;
         sample.zoomCurrent = third.currentZoomOffset;
-        sample.field22C = third.trackDistTarget;
-        sample.field230 = third.trackDistCurrent;
+        sample.field22C = third.targetYaw;
+        sample.field230 = third.currentYaw;
         sample.freeRotation = std::to_integer<std::uint8_t>(bytes[0x288]);
         sample.screenSpace = std::to_integer<std::uint8_t>(bytes[0x28F]);
         sample.aiming = std::to_integer<std::uint8_t>(bytes[0x290]);

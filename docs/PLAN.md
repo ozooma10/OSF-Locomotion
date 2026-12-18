@@ -301,12 +301,12 @@ Starfield's character controller moves the player and resolves collisions. OSF c
 
 ### Runtime bindings and hook order
 
-The 1.16.244.0 build uses CommonLibSF `afad436` and commonlib-shared `9fbb74d`. Recheck the following when either pin or the game changes.
+The 1.16.244.0 build uses CommonLibSF `fb50440` and commonlib-shared `9fbb74d`. Recheck the following when either pin or the game changes.
 
 - The [startup handlers](../src/main.cpp) load the motion data before installing hooks. The pinned hook constructors capture their predecessor immediately. Function-local hooks delay that capture until layout checks and the choice of compose owner are complete. Input and compose stay in pass-through mode until the movement hooks succeed. A failed movement install disables the enabled sites in reverse order.
 - [EngineBindings.h](../src/State/EngineBindings.h) uses the loaded v5 address table for optional capabilities. The pinned required-ID lookup can terminate on a missing entry. A missing native sneak query falls back to graph flags. The equipped weapon getter also requires the verified Steam build and private wrapper address.
 - The two manual entry hooks observe graph notifications and screen-space movement. On a clean executable, verify whole, position-independent instructions covering the first five and six bytes respectively. Preserve earlier direct and indirect jump chains. Check each movement call site and vtable subobject against the clean executable before changing its binding.
-- On Steam 1.16.244, `ThirdPersonState` offsets `+0x22C` and `+0x230` hold target and current yaw in radians. The pin calls these fields `trackDistTarget` and `trackDistCurrent`. [Movement](../src/Movement/DirectionalController.cpp) reads the current heading after the engine has applied free rotation. Adding the orbit angle again would double it. The camera-root view can differ slightly. Keep zoom on `+0x224` and `+0x228`. See the `camera.state_machine` module in OSF RE and the [recovery trace](WORKBENCH.md#release-review-captures).
+- On Steam 1.16.244, `ThirdPersonState` offsets `+0x22C` and `+0x230` hold target and current yaw in radians. The pin exposes them as `targetYaw` and `currentYaw`. [Movement](../src/Movement/DirectionalController.cpp) reads the current heading after the engine has applied free rotation. Adding the orbit angle again would double it. The camera-root view can differ slightly. Keep zoom on `+0x224` and `+0x228`. See the `camera.state_machine` module in OSF RE and the [recovery trace](WORKBENCH.md#release-review-captures).
 
 ## Before packaging
 
