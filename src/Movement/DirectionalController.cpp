@@ -8,6 +8,7 @@
 #include "Movement/DirectionalMath.h"
 #include "Movement/GroundPosition.h"
 #include "Movement/SmoothMover.h"
+#include "State/ActorState.h"
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
@@ -48,11 +49,9 @@ namespace OSF::Locomotion::Movement
 		// off at startup and outside third person. Clear it and reset movement
 		// in ThirdPersonState::End (slot 11), SyncMenuAndCameraState and OnWorldReset.
 		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };  // RVA 0x5f44850
-		constexpr std::ptrdiff_t kSettingValueOffset = 0x08;
-		constexpr std::ptrdiff_t kSettingNamePtrOffset = 0x18;
 		constexpr const char*    kExpectedSettingName = "bUseScreenSpaceMovement:Controls";
 
-		constexpr REL::ID        kThirdPersonStateVtbl{ 459751 };
+		constexpr auto kThirdPersonStateVtbl = RE::VTABLE::ThirdPersonState[0];
 		constexpr std::size_t    kThirdPersonEndSlot = 11;           // +0x58 = 0x141e951b0 (verified 1.16.244.0)
 		constexpr std::size_t    kThirdPersonUpdateSlot = 12;        // +0x60 = 0x141e954a0 (verified 1.16.244.0)
 		constexpr std::size_t    kThirdPersonIsFreeRotSlot = 22;     // +0xB0 = 0x141e95320 (verified 1.16.244.0)
@@ -82,7 +81,7 @@ namespace OSF::Locomotion::Movement
 		//      treat the player as camera-locked.
 		// Returning false from ShouldTurnWithCamera while holstered in 3rd person lets all 15
 		// bUseScreenSpaceMovement engine paths operate cleanly end-to-end.
-		constexpr REL::ID        kPlayerCharacterVtbl{ 452447 };
+		constexpr auto kPlayerCharacterVtbl = RE::VTABLE::PlayerCharacter[41];
 		constexpr std::size_t    kPlayerShouldTurnWithCameraSlot = 382;
 		// Target: PlayerCharacter::ShouldTurnWithCamera (ID 102676, RVA 0x1a338b0)
 
@@ -113,7 +112,6 @@ namespace OSF::Locomotion::Movement
 		// holstered 360 mode is active keeps Havok root motion aligned with the character's forward heading.
 		constexpr std::ptrdiff_t kLookHeadingOffsetCallOff = 0x837;  // 0x141a3d6b7 -> SetGraphVariableFloat (ID 73225)
 		constexpr std::ptrdiff_t kLookHeadingCallOff = 0x85B;        // 0x141a3d6db -> SetGraphVariableFloat (ID 73225)
-		constexpr std::ptrdiff_t kActorGraphHolderOffset = 0x60;
 
 		// ApplyMovement (0x1412b0170, ID 82091) + 0x4A4 -> 0x1412b0614: `call qword ptr [rax + 0xbf0]`.
 		// During vanilla Idle -> Run_Start (~0.9s), the behavior graph sets actor flag 0x800; if this
@@ -167,7 +165,6 @@ namespace OSF::Locomotion::Movement
 		constexpr std::ptrdiff_t kCharCtrlRadiusOffset = 0x3B0;      // live Havok capsule radius in meters (@ 0x141a2efb9)
 		constexpr std::ptrdiff_t kCharCtrlWallContactOffset = 0x4B3; // native Havok wall-contact/mantle-ready byte (@ 0x1419543b3 / 0x1423d67af)
 		constexpr std::ptrdiff_t kCharCtrlUseFull3DVelOffset = 0x4B4;// native IsMantling / full-3D-velocity byte (@ 0x14195412a / 0x1423ae35e)
-		constexpr std::ptrdiff_t kMiddleHighCharCtrlOffset = 0x458;  // verified @ 0x141a2ee00
 		constexpr std::uint32_t  kCharStateOnGround = 0u;
 		constexpr std::uint32_t  kCharStateInAir = 2u;
 		constexpr std::uint32_t  kCharStateNone = 0xBu;
@@ -203,8 +200,8 @@ namespace OSF::Locomotion::Movement
 		// ID 478990, COL +0x20, slot 1 = SetDelta):
 		// Used to eliminate the wide sideways U-turn arc during sharp 180-deg W->S reversals while
 		// keeping Havok's DirectionSmoothed at 0 deg (zero post-turn overshoot).
-		constexpr REL::ID        kPlayerApplyMoveVtbl{ 452443 };     // RVA 0x4cbc418 (COL +0x38)
-		constexpr REL::ID        kArbiterSetDeltaVtbl{ 478990 };     // RVA 0x4d938e0 (COL +0x20)
+		constexpr auto kPlayerApplyMoveVtbl = RE::VTABLE::PlayerCharacter[39];
+		constexpr auto kArbiterSetDeltaVtbl = RE::VTABLE::MovementPostUpdateArbiter[2];
 		constexpr std::ptrdiff_t kPlayerApplyMoveSubobjOffset = 0x38;
 
 		// PlayerCharacter + 0x6A0 IMovementPlayerControlsFilter vtable (RVA 0x4cbbcd0, ID 452435,
@@ -214,17 +211,13 @@ namespace OSF::Locomotion::Movement
 		//                    0x14068d0ae -> 0x14068d910 (bDoPlayerControlsPickIdle:Controls). Returning false
 		//                    while holstered 360-deg mode is active prevents vanilla PickIdle from locking
 		//                    r15b=1 and bypassing outData.yawVel during 180-deg pivots.
-		constexpr REL::ID        kPlayerFilterVtbl{ 452435 };
+		constexpr auto kPlayerFilterVtbl = RE::VTABLE::PlayerCharacter[0];
 		constexpr std::size_t    kPlayerFilterMovementDataSlot = 1;
 		constexpr std::size_t    kPlayerFilterCanPickIdleSlot = 2;
 		constexpr std::ptrdiff_t kPlayerFilterSubobjectOffset = 0x6A0;
 		constexpr std::ptrdiff_t kMovementOutputAngVelZOffset = 0x18;
 		constexpr std::ptrdiff_t kMovementOutputSpeedOffset = 0x30;
 
-		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;      // verified 1.16.244.0: bit 8 = ActorState::IsSprinting (0x1419acaa0)
-		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
-		constexpr std::ptrdiff_t kActorCurrentProcessOffset = 0x228;    // verified 1.16.244.0 @ 0x141a33922 / 0x141e95da1
-		constexpr std::ptrdiff_t kProcessMiddleHighOffset = 0x08;       // verified 1.16.244.0 @ 0x141a3392e / 0x141e95dad
 		constexpr std::ptrdiff_t kMiddleHighIronSightsOffset = 0x518;   // verified 1.16.244.0 @ 0x141a33937 / 0x141e95db6
 
 		// Verified 1.16.244.0 Actor::IsUsingScreenSpaceMovement (AddressLib ID 100943, RVA 0x1926970):
@@ -254,7 +247,7 @@ namespace OSF::Locomotion::Movement
 		// bhkCharProxyController+0x20, 1.16.244.0. The post-step call at
 		// 0x1423BE899 supplies the position dispatched at 0x1423BEAFA.
 		// Leave the separate query at 0x141B02D85 and all other callers alone.
-		constexpr REL::ID kProxyControllerVtbl{ 471419 };
+		constexpr auto kProxyControllerVtbl = RE::VTABLE::bhkCharProxyController[0];
 		constexpr REL::ID kActorSyncId{ 125886 };
 		constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
 		using ControllerPosition = void(void*, float*, bool);
@@ -430,21 +423,28 @@ namespace OSF::Locomotion::Movement
 			bool combatGraphBusy = false;
 		};
 
+		static_assert(offsetof(RE::Actor, currentProcess) == 0x228);
+		static_assert(offsetof(RE::AIProcess, middleHigh) == 0x08);
+
+		const RE::MiddleHighProcessData* MiddleHigh(const RE::PlayerCharacter* player) noexcept
+		{
+			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) return nullptr;
+			const auto* process = player->currentProcess;
+			return process ? process->middleHigh : nullptr;
+		}
+
 		bool ProbePlayerNativeAiming(const RE::PlayerCharacter* player) noexcept
 		{
-			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				return false;
-			}
-			const auto* pBytes = reinterpret_cast<const std::byte*>(player);
-			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
-			if (!curProc) {
-				return false;
-			}
-			const auto* midHigh = *reinterpret_cast<const std::byte* const*>(curProc + kProcessMiddleHighOffset);
-			if (!midHigh) {
-				return false;
-			}
-			return *reinterpret_cast<const std::int32_t*>(midHigh + kMiddleHighIronSightsOffset) != 0;
+			const auto* data = MiddleHigh(player);
+			// The native iron-sights word is distinct from the exposed aimingTarget flag.
+			return data && *reinterpret_cast<const std::int32_t*>(
+				reinterpret_cast<const std::byte*>(data) + kMiddleHighIronSightsOffset) != 0;
+		}
+
+		void* ReadPlayerCharController(const RE::PlayerCharacter* player) noexcept
+		{
+			const auto* data = MiddleHigh(player);
+			return data ? data->charController.get() : nullptr;
 		}
 
 		WeaponPostureProbe ProbePlayerWeaponPosture(
@@ -621,8 +621,7 @@ namespace OSF::Locomotion::Movement
 		{
 			if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto* owner = reinterpret_cast<const std::byte*>(graphHolder) - kActorGraphHolderOffset;
-				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
+				if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 					return (*HookSlots().lookHeadingOffsetCall)(graphHolder, varName, 0.0f, flag);
 				}
 			}
@@ -633,36 +632,24 @@ namespace OSF::Locomotion::Movement
 		{
 			if (graphHolder && g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto* owner = reinterpret_cast<const std::byte*>(graphHolder) - kActorGraphHolderOffset;
-				if (player && owner == reinterpret_cast<const std::byte*>(player)) {
+				if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 					return (*HookSlots().lookHeadingCall)(graphHolder, varName, WrapPi(player->data.angle.z), flag);
 				}
 			}
 			return (*HookSlots().lookHeadingCall)(graphHolder, varName, value, flag);
 		}
 
-		bool VerifyNamedSetting(REL::ID id, const char* expectedName) noexcept
+		RE::Setting& ScreenSpaceSetting() noexcept
 		{
-			const auto  addr = REL::Relocation<std::uintptr_t>{ id }.address();
-			if (!addr) return false;
-			const auto* bytes = reinterpret_cast<const std::byte*>(addr);
-			const auto* name = *reinterpret_cast<const char* const*>(bytes + kSettingNamePtrOffset);
-			return name && std::strcmp(name, expectedName) == 0;
-		}
-
-		bool VerifyScreenSpaceSetting() noexcept
-		{
-			return VerifyNamedSetting(kScreenSpaceSettingId, kExpectedSettingName);
+			static const REL::Relocation<RE::Setting*> setting{ kScreenSpaceSettingId };
+			return *setting.get();
 		}
 
 		void WriteScreenSpaceSetting(bool enable) noexcept
 		{
-			if (!g_settingVerified.load(std::memory_order_relaxed)) {
-				return;
+			if (g_settingVerified.load(std::memory_order_relaxed)) {
+				ScreenSpaceSetting().SetBool(enable);
 			}
-			const auto addr = REL::Relocation<std::uintptr_t>{ kScreenSpaceSettingId }.address();
-			auto*      valPtr = reinterpret_cast<std::uint8_t*>(addr + kSettingValueOffset);
-			*valPtr = enable ? 1u : 0u;
 		}
 
 		bool IsValidThirdPersonState(const void* tp) noexcept
@@ -702,21 +689,8 @@ namespace OSF::Locomotion::Movement
 
 		void ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter* player) noexcept
 		{
-			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				return;
-			}
-			const auto* pBytes = reinterpret_cast<const std::byte*>(player);
-			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
-			if (!curProc) {
-				return;
-			}
-			const auto* midHigh = *reinterpret_cast<const std::byte* const*>(curProc + kProcessMiddleHighOffset);
-			if (!midHigh) {
-				return;
-			}
-			auto* charCtrl = *reinterpret_cast<std::byte* const*>(midHigh + kMiddleHighCharCtrlOffset);
-			if (charCtrl) {
-				*reinterpret_cast<std::uint8_t*>(charCtrl + kCharCtrlUseFull3DVelOffset) = 0u;
+			if (auto* ctrl = static_cast<std::byte*>(ReadPlayerCharController(player))) {
+				ctrl[kCharCtrlUseFull3DVelOffset] = std::byte{};
 			}
 		}
 
@@ -786,7 +760,7 @@ namespace OSF::Locomotion::Movement
 		}
 
 		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
-		constexpr REL::ID kControlMapVtbl{ 469954 };
+		constexpr auto kControlMapVtbl = RE::VTABLE::ControlMap[0];
 
 		bool ProbeHandScannerOpenMainThread() noexcept
 		{
@@ -853,9 +827,7 @@ namespace OSF::Locomotion::Movement
 		bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept
 		{
 			if (!player) return false;
-			const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(
-				reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
-			const std::uint8_t weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+			const std::uint8_t weaponState = State::WeaponState(*player);
 			return weaponState == 0 && !input.IsHeld(Input::Action::kDraw);
 		}
 
@@ -901,11 +873,8 @@ namespace OSF::Locomotion::Movement
 			bool weaponDrawn = false;
 			std::uint8_t weaponState = 0u;
 			if (player) {
-				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
-				const auto  rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
-				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
-				const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
-				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+				isSittingOrSleeping = State::IsSittingOrSleeping(*player);
+				weaponState = State::WeaponState(*player);
 				weaponDrawn = (weaponState != 0u);
 			}
 
@@ -1355,23 +1324,6 @@ namespace OSF::Locomotion::Movement
 			(*HookSlots().commitMoveDeltaCall)(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 		}
 
-		void* ReadPlayerCharController(const RE::PlayerCharacter* player) noexcept
-		{
-			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				return nullptr;
-			}
-			const auto* pBytes = reinterpret_cast<const std::byte*>(player);
-			const auto* curProc = *reinterpret_cast<const std::byte* const*>(pBytes + kActorCurrentProcessOffset);
-			if (!curProc) {
-				return nullptr;
-			}
-			const auto* midHigh = *reinterpret_cast<const std::byte* const*>(curProc + kProcessMiddleHighOffset);
-			if (!midHigh) {
-				return nullptr;
-			}
-			return *reinterpret_cast<void* const*>(midHigh + kMiddleHighCharCtrlOffset);
-		}
-
 		bool IsExternal3DTraversalActive() noexcept
 		{
 			if (g_osfMovementLocked.load(std::memory_order_relaxed)) {
@@ -1643,9 +1595,7 @@ namespace OSF::Locomotion::Movement
 			const bool active = Require3DVel ? IsExternal3DTraversalActive() : IsExternalTraversalOwned();
 			if (flagMask == kGraphFlagIsMantling && graphHolder && active) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player &&
-				    reinterpret_cast<const std::byte*>(graphHolder) - kActorGraphHolderOffset ==
-				        reinterpret_cast<const std::byte*>(player)) {
+				if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 					return true;
 				}
 			}
@@ -1815,13 +1765,9 @@ namespace OSF::Locomotion::Movement
 			// Read Starfield's exact native ActorState::IsSprinting() flag (actor+0xF8 bit 8, statically proven
 			// on 1.16.244.0 via Actor.IsSprinting @ 0x141fd1430 -> ActorState::IsSprinting @ 0x1419acaa0).
 			// Never drops out of toggle-sprint during curves, slopes, turns, or brief speed dips.
-			const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(
-				reinterpret_cast<const std::byte*>(player) + kActorState1Offset);
-			const auto rawWeaponNow = *reinterpret_cast<const std::uint32_t*>(
-				reinterpret_cast<const std::byte*>(player) + kActorWeaponStateOffset);
-			const bool weaponDrawnNow = (rawWeaponNow & 0x7u) != 0u;
+			const bool weaponDrawnNow = State::WeaponState(*player) != 0u;
 			const bool sneaking = g_sneaking.load(std::memory_order_relaxed);
-			const bool nativeSprinting = ((rawState1 >> 8) & 1u) != 0u;
+			const bool nativeSprinting = State::IsSprinting(*player);
 			const bool nativeOverride = g_nativeMovementOverride.load(std::memory_order_relaxed) ||
 			                            IsExternalMovementYielded();
 			const bool powerTargetAim = holsteredActive && !weaponDrawnNow && g_powerTargetAimActive.load(std::memory_order_relaxed);
@@ -2118,7 +2064,7 @@ namespace OSF::Locomotion::Movement
 			REX::ERROR("[Directional] Missing character proxy or actor sync binding");
 			return false;
 		}
-		if (!VerifyScreenSpaceSetting()) {
+		if (ScreenSpaceSetting().GetKey() != kExpectedSettingName) {
 			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — directional movement disabled",
 				kScreenSpaceSettingId.id(), kExpectedSettingName);
 			return false;
@@ -2556,11 +2502,8 @@ namespace OSF::Locomotion::Movement
 		if (!player) {
 			return;
 		}
-		const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
-		const auto  rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
-		const bool  isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
-		const auto  rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
-		const std::uint8_t weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+		const bool  isSittingOrSleeping = State::IsSittingOrSleeping(*player);
+		const std::uint8_t weaponState = State::WeaponState(*player);
 		if (weaponState == 0u) {
 			// Seamless handoff into holstered 360° handled in Hook_ThirdPersonUpdate without disarming camera.
 			return;

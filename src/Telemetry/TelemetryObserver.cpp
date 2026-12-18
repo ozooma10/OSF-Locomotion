@@ -8,6 +8,7 @@
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
+#include "State/ActorState.h"
 #include "State/InterOp.h"
 #include "Telemetry/GraphVarCache.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -60,11 +61,9 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		// Verified 1.16.244 BGSModelNode primary vtable & Update slot (same as OSF Animation GraphManager).
-		constexpr REL::ID        kBGSModelNodeVtbl{ 400534 };
+		constexpr auto kBGSModelNodeVtbl = RE::VTABLE::BGSModelNode[0];
 		constexpr std::size_t    kModelNodeUpdateSlot = 2;
 		constexpr std::ptrdiff_t kThirdPersonCurrentYawOffset = 0x230;
-		constexpr std::ptrdiff_t kActorState1Offset = 0xF8;
-		constexpr std::ptrdiff_t kActorWeaponStateOffset = 0xFC;
 		constexpr std::ptrdiff_t kUpdateDataFrameStampOffset = 0x44;
 		constexpr std::ptrdiff_t kModelNodeOwnerHandleOffset = 0x88;  // verified 1.16.244.0 @ 0x14064e7c7
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -244,7 +243,7 @@ namespace OSF::Locomotion::Telemetry
 #endif
 
 			// 1. Inspect non-culled visible 3D meshes attached under rootNode (NiTObjectArray proven ID 497983).
-			const auto expectedArrVtbl = REL::Relocation<std::uintptr_t>{ REL::ID(497983) }.address();
+			const auto expectedArrVtbl = REL::Relocation<std::uintptr_t>{ RE::VTABLE::NiTObjectArray_NiPointer_NiAVObject__[0] }.address();
 			const auto inspectNodeChildren = [&](const RE::NiNode* node, int depth, auto& self) -> void {
 				if (!node || !node->children) return;
 				if (reinterpret_cast<std::uintptr_t>(node->childrenVtbl) != expectedArrVtbl) return;
@@ -712,12 +711,9 @@ namespace OSF::Locomotion::Telemetry
 			bool isSittingOrSleeping = false;
 			bool isSprinting = false;
 			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				const auto* playerBytes = reinterpret_cast<const std::byte*>(player);
-				const auto rawState1 = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorState1Offset);
-				isSprinting = (((rawState1 >> 8) & 1u) != 0u);  // verified 1.16.244.0 @ 0x1419acaa0
-				isSittingOrSleeping = (((rawState1 >> 14) & 0x7u) != 0u);
-				const auto rawWeapon = *reinterpret_cast<const std::uint32_t*>(playerBytes + kActorWeaponStateOffset);
-				weaponState = static_cast<std::uint8_t>(rawWeapon & 0x7u);
+				isSprinting = State::IsSprinting(*player);
+				isSittingOrSleeping = State::IsSittingOrSleeping(*player);
+				weaponState = State::WeaponState(*player);
 			}
 			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 			const auto osfDecision = Movement::EvaluateOsfPlayback(

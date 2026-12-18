@@ -18,8 +18,7 @@ namespace OSF::Locomotion::Audio
 		// Verified Starfield 1.16.244.0 PlayerCharacter BSTEventSink<BSAnimationGraphEvent> (+0x50):
 		//   vtable RVA 0x4CBC3D0 -> AddressLib ID 452451
 		//   slot 1 ProcessEvent  -> AddressLib ID 100684 (RVA 0x18F1490)
-		constexpr REL::ID        kPlayerGraphSinkVtbl{ 452451 };
-		constexpr std::ptrdiff_t kGraphSinkOffset = 0x50;
+		constexpr auto kPlayerGraphSinkVtbl = RE::VTABLE::PlayerCharacter[36];
 
 		// Verified Starfield 1.16.244.0 IAnimationGraphManagerHolder::NotifyAnimationGraphImpl:
 		//   AddressLib ID 73218 (RVA 0x0F09F60), player holder subobject at actor + 0x60.
@@ -29,12 +28,13 @@ namespace OSF::Locomotion::Audio
 		//   GravDashMomentumFix.dll's vtable slot integrity check while catching every incoming
 		//   GravDashStart_* and ORLFlightGlide* trigger sent to the player's animation graph.
 		constexpr REL::ID        kNotifyAnimGraphImplId{ 73218 };
-		constexpr std::ptrdiff_t kGraphHolderOffset = 0x60;
 		constexpr std::size_t    kNotifyEntryStealLen = 5;
 
 		using NotifyAnimGraph_t = std::uintptr_t (*)(void*, const RE::BSFixedString*, std::uintptr_t);
 		std::atomic<std::uintptr_t> g_notifyGateway{ 0 };
 		std::atomic_bool            g_notifyInstalled{ false };
+
+		using GraphSink = RE::BSTEventSink<RE::BSAnimationGraphEvent>;
 
 		struct BSAnimationGraphEventCompat
 		{
@@ -287,9 +287,7 @@ namespace OSF::Locomotion::Audio
 		{
 			if (!g_inSyntheticDispatch && holder && eventName && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player &&
-				    reinterpret_cast<std::uintptr_t>(holder) ==
-				        reinterpret_cast<std::uintptr_t>(player) + static_cast<std::uintptr_t>(kGraphHolderOffset)) {
+				if (player && holder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 					ObserveExternalTriggerTag(*eventName, "notify");
 					auto& bus = API::CharacterBus::GetSingleton();
 					if ((bus.Core().GraphEventSourceMask() & kOSFGraphEvent_Notify) != 0u) {
@@ -355,8 +353,7 @@ namespace OSF::Locomotion::Audio
 		{
 			if (!g_inSyntheticDispatch && sink && event && g_cachedTags) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				const auto  actorAddr = reinterpret_cast<std::uintptr_t>(sink) - static_cast<std::uintptr_t>(kGraphSinkOffset);
-				if (player && actorAddr == reinterpret_cast<std::uintptr_t>(player)) {
+				if (player && sink == static_cast<const GraphSink*>(player)) {
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookFootstepProcessEvent);
 					const auto* evt = reinterpret_cast<const BSAnimationGraphEventCompat*>(event);
 					{
@@ -496,8 +493,7 @@ namespace OSF::Locomotion::Audio
 			return;
 		}
 
-		auto* sinkPtr = reinterpret_cast<void*>(
-			reinterpret_cast<std::uintptr_t>(player) + static_cast<std::uintptr_t>(kGraphSinkOffset));
+		auto* sinkPtr = static_cast<GraphSink*>(player);
 		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != g_expectedVtblAddr) {
 			return;
 		}
@@ -532,8 +528,7 @@ namespace OSF::Locomotion::Audio
 			return false;
 		}
 
-		auto* sinkPtr = reinterpret_cast<void*>(
-			reinterpret_cast<std::uintptr_t>(player) + static_cast<std::uintptr_t>(kGraphSinkOffset));
+		auto* sinkPtr = static_cast<GraphSink*>(player);
 		if (*reinterpret_cast<const std::uintptr_t*>(sinkPtr) != g_expectedVtblAddr) {
 			return false;
 		}
@@ -564,8 +559,7 @@ namespace OSF::Locomotion::Audio
 		if (!fn) {
 			return false;
 		}
-		void* holder = reinterpret_cast<void*>(
-			reinterpret_cast<std::uintptr_t>(player) + static_cast<std::uintptr_t>(kGraphHolderOffset));
+		auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
 		const RE::BSFixedString tag{ eventTag };
 		ScopedSyntheticGuard guard{};
 		(void)fn(holder, &tag, 0u);

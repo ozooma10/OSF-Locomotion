@@ -61,15 +61,12 @@ namespace OSF::Locomotion::Animation
 		// Native Havok sphere-cast symbols verified on Starfield 1.16.244.0 (from PlayerCharacter::TryStartMantle):
 		static constexpr REL::ID        kHknpWorldCastShapeId{ 125111 };          // RVA 0x2362840
 		static constexpr REL::ID        kHknpSphereShapeCreateId{ 160356 };       // RVA 0x3048b40
-		static constexpr REL::ID        kHknpInplaceShapeBufVtblId{ 299516 };     // RVA 0x3bbb0d8
-		static constexpr REL::ID        kHknpBSCustomFilterVtblId{ 395152 };      // RVA 0x4b07680
-		static constexpr REL::ID        kHknpClosestHitCollectorVtblId{ 299749 }; // RVA 0x3bbcd78
+		static constexpr auto kHknpInplaceShapeBufVtblId = RE::VTABLE::hknpInplaceShapeBuffer_176_[0];
+		static constexpr auto kHknpBSCustomFilterVtblId = RE::VTABLE::hknpBSCustomCollisionFilter[0];
+		static constexpr auto kHknpClosestHitCollectorVtblId = RE::VTABLE::hknpClosestHitCollector[0];
 		static constexpr REL::ID        kHknpFilterGlobalId{ 937689 };            // RVA 0x5fdce60
 		static constexpr REL::ID        kHknpShapeCastConfigId{ 777942 };         // RVA 0x587a7e0
 		static constexpr REL::ID        kHknpCollectorInit16Id{ 777947 };         // RVA 0x587a830
-		static constexpr std::ptrdiff_t kActorParentCellOffset = 0xB0;
-		static constexpr std::ptrdiff_t kCellFlagsOffset = 0x48;
-		static constexpr std::ptrdiff_t kCellInteriorWorldArgOffset = 0x50;
 		static constexpr std::ptrdiff_t kBhkWorldHknpWorldOffset = 0x50;          // verified @ 0x141a2ee13 / 0x142355dd5
 		static constexpr std::ptrdiff_t kFilterGlobalLayerMaskOffset = 0x2A8;     // verified @ 0x141a2f143
 		static constexpr std::uint64_t  kMantleLayerKeepMask = 0xFFFFFFFDBF1FEEFFull;
@@ -78,16 +75,14 @@ namespace OSF::Locomotion::Animation
 
 		[[nodiscard]] static void* ResolvePhysicsWorld(RE::PlayerCharacter* player) noexcept
 		{
-			if (!player) {
-				return nullptr;
-			}
-			const auto* cell = *reinterpret_cast<const std::byte* const*>(
-				reinterpret_cast<const std::byte*>(player) + kActorParentCellOffset);
-			if (!cell) {
-				return nullptr;
-			}
-			if ((static_cast<std::uint8_t>(cell[kCellFlagsOffset]) & 0x01u) != 0u) {
-				void* arg = *reinterpret_cast<void* const*>(cell + kCellInteriorWorldArgOffset);
+			static_assert(offsetof(RE::TESObjectREFR, parentCell) == 0xB0);
+			static_assert(offsetof(RE::TESObjectCELL, cellFlags) == 0x48);
+			static_assert(offsetof(RE::TESObjectCELL, extraDataList) == 0x50);
+			const auto* cell = player ? player->parentCell : nullptr;
+			if (!cell) return nullptr;
+
+			if (cell->IsInterior()) {
+				auto* arg = cell->extraDataList.get();
 				if (!arg) {
 					return nullptr;
 				}
