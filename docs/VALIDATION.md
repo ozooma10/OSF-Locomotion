@@ -6,7 +6,15 @@ December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](WORKBENCH.md#pri
 
 The manual development DLL from `1300996` has SHA-256 `6447D0E9F57EC5410CE902671656656D7BFD3DD008B3958331D2381D39C2A6DA`. It includes the wall guide and reads the [expanded private pack](#private-sprint-steering-and-foot-transfers). The packed workbench used in the live runs below has a different DLL and includes simulated input support.
 
-All 19 native test targets and 83 Python tests passed. Rebuilding the jump, ground and combat packs reproduced all three hashes. The wall guide also rebuilt byte for byte. The 228- and 252-clip jump replays, sprint curves and foot transfer checks against the expanded banks passed. Live behavior of this manual DLL remains unverified.
+All 19 native test targets and 83 Python tests passed. Rebuilding the jump, ground and combat packs reproduced all three hashes. The wall guide also rebuilt byte for byte. The 228- and 252-clip jump replays, sprint curves and foot transfer checks against the expanded banks passed.
+
+### Holding forward against a wall
+
+The manual F7 recording ending at 11:19:58 contains 1,903 frames over 25.42 seconds. At 1.08 s the player ran about 14.5° off the wall normal, stopped and kept holding forward. The left and right wrists reached just 1.08 and 1.14 m. Both reached about 1.35 m on the approaches near 5.9, 9.3 and 11.4 s. The original hand check required an angle under 11.5° even after movement stopped.
+
+Private change `6a589ab` uses the measured movement along a tall wall to recognize a stopped approach up to 18.2° off normal. The movement controller is unchanged. The original F7 trace lacks exact probe hits, final blended foot contacts and sound events. An offline replay used the recorded positions, simulation intervals, input and commands, a flat wall at X = −14.94 m and the primary clip’s contact curves. With wall position varied by ±2 cm and the touch bit simulated both ways, all ten variants qualified the first reach at 1.18–1.20 s and preserved the three previous reach start times. Two possible extra footstep events at 1.22 and 6.05 s disappeared. Three steps across two moving glances remained.
+
+The private manual DLL from `ebce686` has SHA-256 `BA6CE701BF8F866F3F27EB58367C4C1EFE247F5DE1271A0101A57BB3CA20F33C`. It adds [F7 wall and footstep counters](WORKBENCH.md#private-manual-test-build). Both private targets compiled. All 19 native targets, the manual CSV check and 83 Python tests passed. RC4 and the expanded pack are unchanged. The new pose and the reported repeated sound during a sustained hold still need live verification. Evidence is under `E:\OSF-Private\wall-audio-20261218`.
 
 ## Remote review and media delivery
 
