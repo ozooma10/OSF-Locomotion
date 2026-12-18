@@ -1,5 +1,39 @@
 # OSF Locomotion test results
 
+## Release cleanup regression
+
+December 18, 2026 · Steam 1.16.244.0 · runtime `d2f127a` · [Movement workbench](WORKBENCH.md)
+
+The test stage used the standard 198 holstered and 296 combat clips. No game behavior changed in the investigation. The release and packed workbench have different DLLs. The instrumented results establish movement and timing coverage on the workbench. The release runs establish the shipping path.
+
+| File | SHA-256 |
+| --- | --- |
+| Release DLL | `01A690DC5127D1BB3DCF18D14573D83411DCECB942CDD07AC4157700CF2D955C` |
+| Locomotion.ozzpack | `44FF5FEC4A73784F98A855B7293F000EC871969CC0E57812A319611208F352FE` |
+| Packed workbench DLL | `D1B15C8E9CB8E755A65BD1417E70AF19CBAF72B03BD82A5875CC30616CBCB0AF` |
+
+All 19 native test targets and 87 Python tests passed. The local evidence index is `build/live-clean-d2f127a/report.md`. Its `runs.json` ledger preserves original outcomes, cleanup, hashes and paths, including retries. Local run times below use the UTC time in the directory name under `artifacts/game-tests/20261218-*`. Relay evidence lives under `../OSF Test Harness/artifacts/cloud-runs/<jobId>/`.
+
+| Case | Result |
+| --- | --- |
+| Release | Job `e3acf91b786b49a69db65de4159ec951` verified both banks and the rig in gameplay, all four directions and both reversals. Pack verification took 36.52 ms. |
+| Animation | Local `192526-804`, `192646-654` and `192749-799` passed single-actor playback, both cast orders, peer retirement and combat recovery. Repeats on the workers loaded matching modules. Standalone combat also passed. |
+| Workbench and stress | Local `193443-993` and `193637-752` passed at 120.00 FPS during reversals. Player-plugin p95 was 121.83 and 91.27 µs. Stress recorded 26,793 frames across all 18 markers. The +4.65 cm lock review matched 4.64 cm of existing actor lag. Zero controller movement and zero submitted motion on 110 locked ticks. |
+| Wall and sprint | All eight wall and cargo checks passed in `011d597031af4fcabc908dd5d98a1481`. Media transfer was blocked. Isolated sprint circles passed at 100%, 150% and 225% in `16ea88cdd3e04cb1956c4dab747e7273`. |
+| Travel and feel | All 27 speed measurements across Matched, FastSprint and Vanilla passed. Maximum speed and cadence errors were 0.34% and 1.10%. Each matched set used one save, harness and recorder. The aligned feel comparison covered all five repetitions for each setup. One vanilla reversal missed the approach minimum, so the full vanilla run was repeated. |
+| Lateral and Neon | The trace-only repeats covered 12 lateral reversals each after incomplete image runs. Neon recorded four out-and-back pairs per mode on the same worker. Game-queue p95 was 17.25 ms vanilla and 17.22 ms Responsive. No GPU or presentation timing was measured. |
+| Terrain | Local `192909-645`, `193127-261` and `194117-481` recorded all seven obstacles with vanilla movement, Responsive and Parkour. The first Parkour launch lost focus and stopped before the route. The retry completed a mantle and climb with no post-action drop. The 16.4 cm estimated capsule overlap during the mantle merits visual review. |
+
+The 60 FPS stress pilot `17579aafbe094a0e812c92dbad808b05` exited six of eight flicks. Both misses occurred near X = 8.6 m. Marker 12 had 113 blocked wall frames. The same worker aligned to the lane in `7119348cf8a54b91a0877d4512527991` passed 8/8 with zero blocked wall frames. The local run and both high-rate runs also passed 8/8. At 60 FPS, 23 of 24 tap rests were shorter than the required 40 frames. The final five samples of all 24 met the stop thresholds. The 60 and 162–169 FPS runs remain outside the 114–126 FPS coverage gate. Slow circle reviews in the aligned runs coincided with wall contact. Keep the isolated and 120 FPS passes separate.
+
+### Camera field verification
+
+The [binding notes](PLAN.md#runtime-bindings-and-hook-order) point to the corrected OSF RE camera module. The [recovery probe](WORKBENCH.md#release-review-captures) recorded the same save on the same worker with no Locomotion (`20acb0d8eafe43b08c7741a39cb9a468`, 6,972 samples) and Responsive (`34e9769d62744523976b669e8275aee9`, 6,836 samples). In screen-space orbit the target and current yaw were −1.235621 and 5.047565 radians, one turn apart. Zoom changed from 1 to 0 to 1 while both headings remained steady. The current heading stayed within 1.19° of the camera-root direction, including the drawn turn and aim. This is an observed range on these fixtures.
+
+The first LAN quickload check incorrectly assumed that forward meant world +Y. The trace showed 3.284 m along the restored view and only 0.642 m of Y displacement. With the same one-metre threshold, `ac4775e4d66d4938ae819e8295458b3e` measured 3.288 m forward after F9 and 3.528 m backward after view and weapon changes. Quickload and first-person gaps are excluded from the third-person observations.
+
+All 61 recorded attempts reported cleanup complete. Visual smoothness, a physical controller and the remaining [manual cases](COMPATIBILITY.md#manual-test-cases) still need separate acceptance.
+
 ## Private manual build
 
 December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](WORKBENCH.md#private-manual-test-build)
