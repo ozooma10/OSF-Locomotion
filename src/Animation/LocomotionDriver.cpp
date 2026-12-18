@@ -1575,8 +1575,8 @@ namespace OSF::Locomotion::Animation
 						stopDebouncePending = true;
 					}
 				}
-				if (stopDebouncePending && (query.stopFacing.ContinuesReversal(curClipPtr) ||
-				    (ctx.nowSec - zeroInputSinceSec) >= stopDebounceSec)) {
+				if (stopDebouncePending && Matching::MotionMatcher::StopReady(query, curClipPtr,
+				    ctx.nowSec - zeroInputSinceSec, stopDebounceSec, deltaTime)) {
 					stopReady = true;
 					stopDebouncePending = false;
 				}
@@ -2000,7 +2000,8 @@ namespace OSF::Locomotion::Animation
 						const float upperProfileScale = (combatMode || lowerBodyOnly)
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
-						const float initElapsed = entering ? 0.0f : std::min(deltaTime, blendDur * 0.25f);
+						const float initElapsed = entering ? 0.0f :
+							Matching::MotionMatcher::InitialBlendElapsed(nextClip, query, deltaTime, blendDur);
 						InterruptionDeadBlendDecision interruptDec{};
 						if (!entering && curClipPtr) {
 							interruptDec = blendStack.PrepareInterruption(

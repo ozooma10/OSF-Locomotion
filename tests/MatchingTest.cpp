@@ -3356,6 +3356,35 @@ namespace
 			const auto& rl24 = db.frames[db.clips[static_cast<std::size_t>(runLoopIdx)].startFrameIndex + 24u];
 			constexpr float dt = 1.0f / 60.0f;
 
+			// A 35 ms debounce falls between two neutral samples at 30 Hz.
+			{
+				QueryFeatures q{};
+				q.crispStops = true;
+				q.actualSpeedXY = 2.1f;
+				q.profileJogSpeedMps = 3.83f;
+				q.predictedStopDistM = 0.13f;
+				q.predictedStopTimeSec = 0.13f;
+				const auto ready = [&](double neutral, float step) {
+					return MotionMatcher::StopReady(q, &db.clips[runLoopIdx], neutral, snapCfg.stopDebounceSec, step);
+				};
+				constexpr float tick = 1.0f / 30.0f;
+				Check(!ready(0.0, tick) && !ready(0.0, 0.1f), "A single neutral sample cannot start a jog stop");
+				Check(ready(tick, tick) && q.earlyJogStop, "Snappy uses the nearest neutral sample on a short jog brake");
+				Check(!ready(2 * dt, dt) && !q.earlyJogStop && ready(3 * dt, dt) && !q.earlyJogStop,
+					"60 Hz retains the full debounce and normal fade");
+				q.walkMode = true;
+				Check(!ready(tick, tick), "Walking retains the full debounce");
+				q.walkMode = false;
+				q.brakingFromSprint = true;
+				Check(!ready(tick, tick), "A slowing sprint cannot become a short jog brake");
+				q.brakingFromSprint = false;
+				q.springStops = true;
+				Check(!ready(tick, tick), "Responsive retains the full debounce");
+				q.springStops = false;
+				q.crispStops = false;
+				Check(!ready(tick, tick), "Weighted retains the full debounce");
+			}
+
 			// 2a. Smooth Weighted jog stop from Run_Loop f=24 (even after braking down to 2.5 m/s):
 			//     must match Rfoot (not opposite-leg Lfoot 60cm away!).
 			{
@@ -3950,8 +3979,8 @@ namespace
 					zeroInSince = now;
 					if (q.actualSpeedXY > 0.25f || curIsT180 || q.stopFacing.style != StopStyle::kForward) stopDebPending = true;
 				}
-				if (stopDebPending && (q.stopFacing.ContinuesReversal(curC >= 0 ? &db.clips[curC] : nullptr) ||
-				    (now - zeroInSince) >= feel.stopDebounceSec)) {
+				if (stopDebPending && MotionMatcher::StopReady(q, curC >= 0 ? &db.clips[curC] : nullptr,
+				    now - zeroInSince, feel.stopDebounceSec, dt)) {
 					stopReady = true;
 					stopDebPending = false;
 				}
@@ -4042,7 +4071,8 @@ namespace
 						OrientationWarper::ComputeTargetWarpCw(tp.SmoothedVelX(), tp.SmoothedVelY(), preVis,
 							eMf.trajPosXY[1][0], eMf.trajPosXY[1][1], eMf.enableWarping, {});
 					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, initialWarp, bDur)) {
-						auto& incoming = bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
+						auto& incoming = bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp, BlendCurve::kQuintic,
+							MotionMatcher::InitialBlendElapsed(nc, q, dt, bDur),
 							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
 							MotionMatcher::StopRootBlendScale(nc, q));
 						incoming.poseIndex = SprintPivotPose(db, curC, q);
@@ -5410,6 +5440,8 @@ namespace
 		float worstWalkSettle = 0.0f;
 		float interruptedSlip = 0.0f, interruptedStance = 0.0f;
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
+		int jogPlants[2]{};
+		float peakPlantSpeed = 0.0f, maxJogRecovery = 0.0f;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
 			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
@@ -5562,8 +5594,8 @@ namespace
 						zeroInSince = now;
 						if (q.actualSpeedXY > 0.25f || q.stopFacing.style != StopStyle::kForward) stopDebPending = true;
 					}
-					if (stopDebPending && (q.stopFacing.ContinuesReversal(curC >= 0 ? &db.clips[curC] : nullptr) ||
-					    (now - zeroInSince) >= feel.stopDebounceSec)) {
+					if (stopDebPending && MotionMatcher::StopReady(q, curC >= 0 ? &db.clips[curC] : nullptr,
+					    now - zeroInSince, feel.stopDebounceSec, dt)) {
 						stopReady = true;
 						stopDebPending = false;
 					}
@@ -5614,7 +5646,8 @@ namespace
 						if (prevC >= 0 && bs.PrepareInterruption(db, curC, false, feel.blendScale).useDeadBlend)
 							bs.FreezeDemotedBlendIn();
 						if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, 0.0f, bDur)) {
-							bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic, std::min(dt, bDur * 0.25f),
+							bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic,
+								MotionMatcher::InitialBlendElapsed(nc, q, dt, bDur),
 								MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
 								MotionMatcher::StopRootBlendScale(nc, q));
 						}
@@ -5949,6 +5982,10 @@ namespace
 				} else {
 					Check(Contains(stopClipName, "Walk_Stop_F") && recoveryM < 0.30f,
 						"Snappy keeps its short upright plant");
+					if (Contains(stopClipName, "Lfoot")) ++jogPlants[0];
+					if (Contains(stopClipName, "Rfoot")) ++jogPlants[1];
+					peakPlantSpeed = std::max(peakPlantSpeed, plantTrace.peakSpeed);
+					maxJogRecovery = std::max(maxJogRecovery, recoveryM);
 				}
 				const float idleDelay = (idleStep - restStep) * dt;
 				Check(preset == FeelPreset::kResponsive ? (idleDelay > 1.50f && idleDelay < 2.20f) : idleDelay < 1.0f,
@@ -6051,6 +6088,24 @@ namespace
 			replay("tuned", tuned);
 			return;
 		}
+
+		// Sweep every whole-Hz rate that can take the short debounce and
+		// the first rate beyond it. Fast Sprint shares the Matched jog.
+		for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kVanilla }) {
+			const auto label = std::string("Snappy jog ") + FeelProfile::SpeedProfileName(speed);
+			for (int hz = 29; hz <= 43; ++hz) {
+				jogPlants[0] = jogPlants[1] = 0;
+				peakPlantSpeed = maxJogRecovery = 0.0f;
+				for (int phase = 0; phase < 3 * hz; ++phase) {
+					runFullStop(label.c_str(), FeelPreset::kSnappy, false, hz + phase, false, hz, 0.0f, 0, speed);
+					runFullStop(label.c_str(), FeelPreset::kSnappy, false, 3 * hz + phase, false, hz, 0.0f, 0, speed, nullptr, 0, true);
+				}
+				Check(jogPlants[0] && jogPlants[1], "Short jog stops exercise both braking feet at each rate");
+				std::printf("  %s %d Hz, %d left, %d right, peak plant %.3f m/s, recovery %.2f cm\n",
+					label.c_str(), hz, jogPlants[0], jogPlants[1], peakPlantSpeed, maxJogRecovery * 100.0f);
+			}
+		}
+		runFullStop("FastSpr SnapJ", FeelPreset::kSnappy, false, 30, true, 30, 0.0f, 0, SpeedProfile::kFastSprint);
 
 		runFullStop("Resp Jog ph0",  FeelPreset::kResponsive, false, 45);
 		runFullStop("Resp Jog ph1",  FeelPreset::kResponsive, false, 52);

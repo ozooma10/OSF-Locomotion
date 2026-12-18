@@ -62,6 +62,7 @@ namespace OSF::Locomotion::Matching
 		// Snappy keeps upright jog stops. Responsive can use full running plants.
 		bool  springStops = false;
 		bool  crispStops = false;
+		bool  earlyJogStop = false;  // the short brake matched just before the debounce deadline
 		// Active speed-profile endpoints (Matched / Fast Sprint / Vanilla) so matcher
 		// stop and gait-transition thresholds adapt cleanly at runtime.
 		float profileWalkSpeedMps = Movement::kWalkSpeedMps;

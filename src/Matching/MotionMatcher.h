@@ -572,6 +572,33 @@ namespace OSF::Locomotion::Matching
 			}
 		};
 
+		// Sample a short upright brake on the nearer side of the debounce
+		// deadline. At 30 Hz waiting two intervals turns 35 ms into 67 ms,
+		// too late to match the swing foot before the capsule stops.
+		[[nodiscard]] static bool StopReady(QueryFeatures& q, const ClipEntry* current,
+			double neutralSec, double debounceSec, float dt) noexcept
+		{
+			q.earlyJogStop = false;
+			if (neutralSec >= debounceSec || q.stopFacing.ContinuesReversal(current)) return true;
+
+			// Require a second neutral sample, even on a long frame. Keep the
+			// full timer when it already spans more than two simulation steps.
+			q.earlyJogStop = neutralSec > 0.0 && 2.0 * dt >= debounceSec && neutralSec + 0.5 * dt >= debounceSec &&
+				current && current->gait == ClipGait::kRunLoop && !current->isArcLoop &&
+				!q.isMoving && QueryEvalContext::Build(q).lightJogStop;
+			return q.earlyJogStop;
+		}
+
+		[[nodiscard]] static float InitialBlendElapsed(const ClipEntry& clip, const QueryFeatures& q,
+			float dt, float duration) noexcept
+		{
+			// Center the short brake on the incoming sample without speeding
+			// up the rest of the fade. Cap the initial quintic weight at 21%.
+			if (q.earlyJogStop && IsUprightJogStop(clip, q))
+				return std::min(1.5f * dt, duration / 3.0f);
+			return std::min(dt, duration * 0.25f);
+		}
+
 		[[nodiscard]] static bool IsClipAllowedForQueryCtx(
 			const ClipEntry&        clip,
 			const QueryFeatures&    q,
@@ -1604,7 +1631,11 @@ namespace OSF::Locomotion::Matching
 					const auto& plant = db.frames[clip.startFrameIndex + clip.stopZeroSpeedFrame];
 					const float swing = query.rFootLocal[2] - query.lFootLocal[2];
 					if (swing * (plant.contactR - plant.contactL) < 0.0f) {
-						clipBasePenalty += 8.0f * Math::Smoothstep(0.06f, 0.25f, std::abs(swing));
+						// One tick earlier the incoming foot is still low. Distinguish
+						// the two leads before the trailing leg starts its next swing.
+						const float bias = query.earlyJogStop ? Math::Smoothstep(0.02f, 0.12f, std::abs(swing)) :
+							Math::Smoothstep(0.06f, 0.25f, std::abs(swing));
+						clipBasePenalty += 8.0f * bias;
 					}
 				}
 				if (revEntry && clip.turnDir != 0 && qCtx.predTurnDir != 0 && clip.turnDir != qCtx.predTurnDir) {
