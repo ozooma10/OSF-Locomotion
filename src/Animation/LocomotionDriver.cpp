@@ -4311,6 +4311,16 @@ namespace OSF::Locomotion::Animation
 			airIn.capsuleZ = a_ctx.capsulePos.z;
 			airIn.actualSpeedXY = query.actualSpeedXY;
 			airIn.desiredSpeedXY = query.desiredSpeedXY;
+			if (targetBankMode == BankMode::kHolsteredFullBody && !a_ctx.isSneaking &&
+			    !extDriveActive && !leaseYieldMovement && !leaseYieldAirborne && !leaseYieldFullBody) {
+				airIn.travel.enabled = true;
+				airIn.travel.visualHeading = preVisualHeading;
+				airIn.travel.velX = _impl->trajectory.SmoothedVelX();
+				airIn.travel.velY = _impl->trajectory.SmoothedVelY();
+				airIn.travel.cameraYaw = a_ctx.cameraYawRad;
+				airIn.travel.moveX = a_ctx.input.moveX;
+				airIn.travel.moveY = a_ctx.input.moveY;
+			}
 			airIn.hasMoveIntent = query.isMoving;
 			airIn.walkMode = combatMode ? query.walkMode : walkMode;
 			airIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;

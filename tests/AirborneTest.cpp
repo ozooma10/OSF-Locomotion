@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -31,7 +32,7 @@ namespace
 		return a_s.find(a_sub) != std::string::npos;
 	}
 
-	void TestDatabaseJumpClassificationAndGroundedExclusion(const MotionDatabase& a_db)
+	void TestDatabaseJumpClassificationAndGroundedExclusion(const MotionDatabase& a_db, bool a_directional = false)
 	{
 		std::uint32_t startCnt = 0;
 		std::uint32_t offCnt = 0;
@@ -55,11 +56,11 @@ namespace
 			}
 		}
 
-		Check(startCnt == 8u, "Database has 8 M_Relaxed Jump_F_Start clips (4 gaits x L/R)");
+		Check(startCnt == (a_directional ? 14u : 8u), "Eight forward starts plus six optional directional starts");
 		Check(offCnt == 4u, "Database has 4 M_Relaxed Jump_F_Off ledge step-off clips");
 		Check(fallCnt == 1u, "Database has 1 M_Relaxed Jump_Loop_Fall clip");
-		Check(landLightCnt == 8u, "Database has 8 M_Relaxed Jump_F_Land Light clips");
-		Check(landHeavyCnt == 8u, "Database has 8 M_Relaxed Jump_F_Land Heavy clips");
+		Check(landLightCnt == (a_directional ? 20u : 8u), "Eight forward light lands plus twelve optional directional lands");
+		Check(landHeavyCnt == (a_directional ? 20u : 8u), "Eight forward heavy lands plus twelve optional directional lands");
 
 		// Verify grounded MotionMatcher NEVER selects any jump clip across all gaits/stances.
 		for (int mode = 0; mode < 5; ++mode) {
@@ -1739,9 +1740,161 @@ namespace
 			}
 		}
 	}
+
+	// Fixture preserves the real baseline frames, but assigns directional labels.
+	// Passing the private MMDB on the command line exercises its actual poses too.
+	MotionDatabase DirectionalFixture(const MotionDatabase& a_base)
+	{
+		MotionDatabase result = a_base;
+		for (const auto& c : a_base.clips) {
+			if (!c.isJump || c.jumpTargetGait == 3u) continue;
+			const bool start = c.jumpKind == JumpClipKind::kStart;
+			if (start && c.jumpTargetGait != 2u) continue;
+			if (!start && c.jumpKind != JumpClipKind::kLandLight && c.jumpKind != JumpClipKind::kLandHeavy) continue;
+			if (!start && c.jumpTargetGait > 0u && c.jumpFootSide > 0) continue;
+			for (std::string dir : { "B", "LL", "RL" }) {
+				auto variant = c;
+				if (dir == "LL" && !start && !c.jumpTargetGait) dir = "LR";
+				auto& name = variant.name;
+				name.replace(name.find("_Jump_F_"), 8, "_Jump_" + dir + "_");
+				if (start) name.erase(name.find("_Run_"), 4);
+				else if (c.jumpTargetGait) name.erase(name.rfind('_'));
+				static_cast<ClipRole&>(variant) = ClipRole::FromLegacyName(name, false);
+				result.clips.push_back(variant);
+			}
+		}
+		return result;
+	}
+
+	void TestDirectionalJumps(const MotionDatabase& a_db, const MotionDatabase& a_rc4)
+	{
+		AirborneController ctrl;
+		ctrl.Configure(a_db);
+		Check(ctrl.JumpClipCount() == 59u, "Directional clips augment all 29 forward jumps");
+		constexpr float quarter = 1.57079633f;
+		std::vector<bool> reached(a_db.clips.size());
+		auto replay = [&](const MotionDatabase& db, JumpTravel takeoff, JumpTravel landing, float speed,
+			bool heavy, const std::string& expectedStart, const std::string& expectedLand,
+			const std::string& matchStart = "", const std::string& matchLand = "", int fps = 60) {
+			ctrl.Reset();
+			AirborneInput in{};
+			in.dt = 1.0f / static_cast<float>(fps);
+			in.hasSyncJumpState = true;
+			in.hasGravityScale = true;
+			in.nativeGravityScale = 1.0f;
+			in.capsuleZ = heavy ? 4.5f : 0.75f;
+			(void)ctrl.Update(db, in, -1, 0.0f);
+			const auto matchPose = [&](const std::string& tag) {
+				in.hasLiveFeet3D = false;
+				if (tag.empty()) return;
+				for (const auto& c : db.clips) {
+					if (c.name != "M_Relaxed_Jump_" + tag) continue;
+					const auto& f = db.frames[c.startFrameIndex + c.entryStartFrame];
+					std::copy_n(f.lFootLocal, 3, in.liveLFootLocal);
+					std::copy_n(f.rFootLocal, 3, in.liveRFootLocal);
+					in.hasLiveFeet3D = true;
+					return;
+				}
+				Check(false, "Requested directional foot fixture exists");
+			};
+			in.travel = takeoff;
+			in.actualSpeedXY = std::hypot(takeoff.velX, takeoff.velY);
+			in.hasMoveIntent = in.actualSpeedXY > 0.0f;
+			in.syncJumpState = 1;
+			in.nowSec = in.dt;
+			matchPose(matchStart);
+			const auto start = ctrl.Update(db, in, -1, 0.0f);
+			auto check = [&](const AirborneStepResult& step, const std::string& tag) {
+				if (step.clipIndex < 0 || static_cast<std::size_t>(step.clipIndex) >= db.clips.size()) {
+					Check(false, "Valid jump index");
+					return;
+				}
+				const auto& clip = db.clips[step.clipIndex];
+				if (&db == &a_db) reached[step.clipIndex] = true;
+				if (!Contains(clip.name, ("_Jump_" + tag).c_str())) {
+					std::fprintf(stderr, "Expected %s, got %s\n", tag.c_str(), clip.name.c_str());
+					Check(false, "Correct body-relative jump clip");
+				}
+				Check(clip.hasBakedEntryWindow &&
+					std::abs(step.entryTimeSec * clip.fps - clip.entryStartFrame) < 0.01f,
+					"Directional selection uses baked entry timing");
+			};
+			check(start, expectedStart);
+			Check(start.phase == AirbornePhase::kJumpStart && start.blendDurationSec == 0.15f,
+				"Directional launch retains immediate start and blend");
+			matchPose(matchLand);
+			const int frames = static_cast<int>(std::round(0.4f * fps));
+			for (int frame = 1; frame <= frames; ++frame) {
+				in.nowSec += in.dt;
+				in.travel = landing;
+				in.capsuleZ = (heavy ? 4.5f : 0.75f) * (1.0f - static_cast<float>(frame) / frames);
+				in.syncJumpState = frame == frames ? 0 : 2;
+				in.actualSpeedXY = speed;
+				in.hasMoveIntent = speed > 0;
+				in.sprintHeld = speed > 5.0f;
+				const auto step = ctrl.Update(db, in, start.clipIndex, start.entryTimeSec + frame * in.dt);
+				if (frame < frames) {
+					Check(!step.switchedClip && !step.justTouchedDown, "No midair directional replay or premature landing");
+				} else {
+					Check(step.justTouchedDown && step.isHeavyLanding == heavy && step.blendDurationSec == 0.17f,
+						"Directional touchdown preserves timing and impact severity");
+					check(step, expectedLand);
+				}
+			}
+		};
+		const JumpTravel left{ true, 0, -3, 0 }, right{ true, 0, 3, 0 }, back{ true, 0, 0, -3 };
+		const JumpTravel stopped{ true }, turned{ true, quarter, 3, 0 };
+		for (const auto& travel : { left, right, back }) {
+			const std::string dir = travel.velX < 0 ? "LL" : travel.velX > 0 ? "RL" : "B";
+			const std::string stand = dir == "LL" ? "LR" : dir;
+			for (bool heavy : { false, true }) {
+				const std::string suffix = heavy ? "Heavy" : "Light";
+				for (const std::string foot : { "Lfoot", "Rfoot" }) {
+					const auto start = dir + "_Start_" + foot;
+					const auto land = stand + "_Land_Stand_" + suffix + "_" + foot;
+					replay(a_db, travel, stopped, 0, heavy, start, land, start, land);
+				}
+				replay(a_db, travel, travel, 1.5f, heavy, dir + "_Start_", dir + "_Land_Walk_" + suffix);
+				replay(a_db, travel, travel, 3.5f, heavy, dir + "_Start_", dir + "_Land_Run_" + suffix);
+			}
+		}
+		replay(a_db, turned, turned, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
+		replay(a_db, right, { true, quarter }, 0, false, "RL_Start_", "F_Land_Stand_Light");
+		replay(a_db, left, right, 6, false, "LL_Start_", "RL_Land_Run_Light");
+		replay(a_db, { true, quarter, 0, 0, 0, 0, 1 }, stopped, 0, false, "LL_Start_", "F_Land_Stand_Light");
+		replay(a_db, { true, 0, 0, 0, 0, 0.05f, 0 }, stopped, 0, false, "F_Start_Stand_", "F_Land_Stand_Light");
+		replay(a_db, {}, {}, 0, false, "F_Start_Stand_", "F_Land_Stand_Light");
+
+		for (int fps : { 30, 60, 120, 144 }) {
+			// Late live turns had forward capsule velocity even 50 ms after a
+			// new direction was held. The pose should anticipate that exit.
+			const JumpTravel turnLeft{ true, 0, 0, 5, 0, -1, 0 };
+			const JumpTravel reverse{ true, 0, 0, 5, 0, 0, -1 };
+			replay(a_db, turnLeft, reverse, 4, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
+			replay(a_db, reverse, turnLeft, 4, false, "B_Start_", "LL_Land_Run_Light", "", "", fps);
+			replay(a_db, turnLeft, {true, 0, 0, 4, 0, 0.21f, 0}, 4, false, "LL_Start_", "F_Land_Run_Light", "", "", fps);
+			replay(a_db, left, back, 3, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
+			replay(a_db, back, {}, 3, false, "B_Start_", "F_Land_Run_Light", "", "", fps);
+			replay(a_db, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
+				"F_Start_Stand_", "F_Land_Run_Heavy", "", "", fps);
+		}
+		for (std::size_t i = a_rc4.clips.size(); i < reached.size(); ++i) {
+			Check(reached[i], "Every extra directional clip is reachable through the airborne state machine");
+		}
+
+		// A missing directional landing must not be filled by a different side, impact, or gait.
+		auto partial = a_db;
+		for (auto& c : partial.clips) {
+			if (Contains(c.name, "_Jump_LL_Land_Walk_Heavy")) c.isJump = false;
+		}
+		ctrl.Configure(partial);
+		replay(partial, left, left, 1.5f, true, "LL_Start_", "F_Land_Walk_Heavy");
+		ctrl.Configure(a_rc4);
+		replay(a_rc4, left, right, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
+	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	const std::filesystem::path mmdbPath = "assets/gasp_holstered/holstered.mmdb";
 	MotionDatabase db;
@@ -1765,6 +1918,18 @@ int main()
 	TestLowDropCurbStepOffAndSmoothTouchdown(db);
 	TestPostParkourFallLoopNoMidAirStepOffBounce(db);
 	TestCombatJumpStartAndLandingEntryFrames();
+	TestDirectionalJumps(DirectionalFixture(db), db);
+	if (argc == 2) {
+		MotionDatabase privateDb;
+		if (!privateDb.LoadFromFile(argv[1], err)) {
+			std::fprintf(stderr, "FAIL: could not load private bank: %s\n", err.c_str());
+			return 1;
+		}
+		Check(privateDb.clips.size() == 228u, "Private bank includes 30 extra jump clips");
+		TestDatabaseJumpClassificationAndGroundedExclusion(privateDb, true);
+		TestDirectionalJumps(privateDb, db);
+		if (!g_failures) std::printf("Private directional jump and landing replays PASSED (228 clips)\n");
+	}
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);

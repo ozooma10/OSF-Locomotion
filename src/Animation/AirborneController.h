@@ -11,6 +11,7 @@
 // Starfield controls boost, mantling, zero-G, swimming, ladders, cover and slides.
 
 #include "Matching/MotionDatabase.h"
+#include "Math/LocomotionMath.h"
 
 #include <algorithm>
 #include <array>
@@ -46,6 +47,19 @@ namespace OSF::Locomotion::Animation
 		kUnconfiguredAirborne,
 	};
 
+	// Capsule travel stays in world space until each transition. A 360-degree
+	// turn can change the visible forward axis between takeoff and touchdown.
+	struct JumpTravel
+	{
+		bool enabled = false;
+		float visualHeading = 0.0f;
+		float velX = 0.0f;
+		float velY = 0.0f;
+		float cameraYaw = 0.0f;
+		float moveX = 0.0f;
+		float moveY = 0.0f;
+	};
+
 	struct AirborneInput
 	{
 		double       nowSec = 0.0;
@@ -60,6 +74,7 @@ namespace OSF::Locomotion::Animation
 		bool         jumpPressed = false;
 		bool         inReversal = false;
 		bool         enteringFromYield = false;
+		JumpTravel   travel{};
 
 		// Native Starfield animation graph variables
 		bool         inJumpState = false;
@@ -242,6 +257,25 @@ namespace OSF::Locomotion::Animation
 				const std::size_t g = std::min<std::size_t>(c.jumpTargetGait, 3u);
 				const std::size_t f = (c.jumpFootSide > 0) ? 1u : 0u;
 
+				// Directional launches have no gait token. Keep them out of
+				// the forward stand pair and the nearest-gait fill below.
+				const auto dir = ClipDirection(c.name);
+				if (dir != Direction::kForward) {
+					auto& slots = _directional[static_cast<std::size_t>(dir)];
+					if (c.jumpKind == Matching::JumpClipKind::kStart) {
+						slots.start[f] = idx;
+					} else if (c.jumpKind == Matching::JumpClipKind::kLandLight) {
+						slots.light[g][f] = idx;
+					} else if (c.jumpKind == Matching::JumpClipKind::kLandHeavy) {
+						slots.heavy[g][f] = idx;
+					} else {
+						continue;
+					}
+					++_jumpClipCount;
+					_hasDirections = true;
+					continue;
+				}
+
 				switch (c.jumpKind) {
 				case Matching::JumpClipKind::kStart:
 					_startClips[g][f] = idx;
@@ -308,6 +342,7 @@ namespace OSF::Locomotion::Animation
 		{
 			_phase = AirbornePhase::kGrounded;
 			_activeClip = -1;
+			_jumpTravel = {};
 			_airTimeSec = 0.0f;
 			_preLandTimeSec = 0.0f;
 			_landingTimeSec = 0.0f;
@@ -343,6 +378,7 @@ namespace OSF::Locomotion::Animation
 		{
 			_phase = AirbornePhase::kGrounded;
 			_activeClip = -1;
+			_jumpTravel = {};
 			_airTimeSec = 0.0f;
 			_preLandTimeSec = 0.0f;
 			_landingTimeSec = 0.0f;
@@ -567,9 +603,24 @@ namespace OSF::Locomotion::Animation
 				return std::max(0.0f, a_db.clips[static_cast<std::size_t>(a_currentClip)].DurationSec() - a_currentLocalTimeSec);
 			};
 
+			// Preserve the last real trajectory for a jump braked to a stand.
+			// Step-offs, external handoffs and released leases do not inherit it.
+			if (!a_in.travel.enabled || timeGap) {
+				_jumpTravel = {};
+			} else if (_jumpTravel.active) {
+				_jumpTravel.Track(a_in.travel);
+			}
+
 			const auto enterJumpStart = [&]() noexcept {
 				const std::uint8_t gait = SelectAirGait(a_in);
-				const std::int32_t clip = SelectBestFootClip(a_db, _startClips[gait], a_in, 0u);
+				_jumpTravel = {};
+				if (_hasDirections && a_in.travel.enabled) {
+					_jumpTravel.Begin(a_in.travel);
+				}
+				const auto dir = _jumpTravel.Transition(a_in.travel);
+				const auto& starts = _directional[static_cast<std::size_t>(dir)].start;
+				const auto& pair = (starts[0] >= 0 || starts[1] >= 0) ? starts : _startClips[gait];
+				const std::int32_t clip = SelectBestFootClip(a_db, pair, a_in, 0u);
 				_phase = AirbornePhase::kJumpStart;
 				_activeClip = clip;
 				_airTimeSec = 0.0f;
@@ -592,6 +643,7 @@ namespace OSF::Locomotion::Animation
 			};
 
 			const auto enterStepOffOrFall = [&](bool a_forceFallLoop) noexcept {
+				_jumpTravel = {};
 				const bool fromAerialYield = _wasYieldedAirborne;
 				_airTimeSec = fromAerialYield ? a_cfg.minAirTimeBeforeLandSec : 0.0f;
 				_preLandTimeSec = 0.0f;
@@ -650,6 +702,17 @@ namespace OSF::Locomotion::Animation
 				a_outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
 				a_outGait = SelectLandGait(a_in);
 
+				const auto dir = _jumpTravel.Transition(a_in.travel);
+				if (dir != Direction::kForward) {
+					const auto& slots = _directional[static_cast<std::size_t>(dir)];
+					const auto& lands = a_outHeavy ? slots.heavy : slots.light;
+					// Moving side/back landings have one take per gait. Run is
+					// the fastest authored exit. Never turn a missing moving
+					// clip into a stand landing or downgrade a heavy impact.
+					const auto& pair = lands[std::min<std::size_t>(a_outGait, 2u)];
+					const auto idx = SelectBestFootClip(a_db, pair, a_in, a_leadFrames, true);
+					if (idx >= 0) return idx;
+				}
 				const auto& tbl = a_outHeavy ? _landHeavyClips : _landLightClips;
 				const std::int32_t primary = SelectBestFootClip(a_db, tbl[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
 				return (primary >= 0) ? primary : SelectBestFootClip(a_db, _landLightClips[a_outGait], a_in, a_leadFrames, /*a_isLanding=*/true);
@@ -928,8 +991,88 @@ namespace OSF::Locomotion::Animation
 			float  z = 0.0f;
 		};
 
+		enum class Direction : std::uint8_t { kForward, kBack, kLeft, kRight };
+
+		static Direction ClipDirection(const std::string& a_name) noexcept
+		{
+			if (a_name.find("_Jump_B_") != std::string::npos) return Direction::kBack;
+			// The left standing lands are tagged LR, moving lands and starts LL.
+			if (a_name.find("_Jump_LL_") != std::string::npos ||
+			    a_name.find("_Jump_LR_") != std::string::npos) return Direction::kLeft;
+			if (a_name.find("_Jump_RL_") != std::string::npos) return Direction::kRight;
+			return Direction::kForward;
+		}
+
+		struct JumpPath
+		{
+			bool active = false;
+			float x = 0.0f, y = 0.0f;
+
+			bool Track(const JumpTravel& a_travel) noexcept
+			{
+				const float v2 = a_travel.velX * a_travel.velX + a_travel.velY * a_travel.velY;
+				if (!std::isfinite(v2) || v2 < 0.55f * 0.55f) return false;
+				x = a_travel.velX;
+				y = a_travel.velY;
+				return true;
+			}
+
+			void Begin(const JumpTravel& a_travel) noexcept
+			{
+				active = true;
+				// Simultaneous movement and jump may precede capsule motion by a tick.
+				if (Track(a_travel)) return;
+				SetIntent(a_travel, .25f);
+			}
+
+			void SetIntent(const JumpTravel& travel, float minimum) noexcept
+			{
+				const float mag2 = travel.moveX * travel.moveX + travel.moveY * travel.moveY;
+				if (!std::isfinite(mag2) || mag2 < minimum * minimum || !std::isfinite(travel.cameraYaw)) return;
+				const float c = std::cos(travel.cameraYaw), s = std::sin(travel.cameraYaw);
+				x = c * travel.moveX + s * travel.moveY;
+				y = c * travel.moveY - s * travel.moveX;
+			}
+
+			Direction Transition(const JumpTravel& travel) const noexcept
+			{
+				// The native mover turns with the body. During a late air turn
+				// measured velocity is still forward even on a sharp reversal.
+				// Sample the requested exit once, preserving actual trajectory
+				// for neutral sticks and never redirecting the physical mover.
+				if (!active || !travel.enabled || !std::isfinite(travel.visualHeading)) return Direction::kForward;
+				auto path = *this;
+				path.SetIntent(travel, .55f);
+				return path.RelativeTo(travel.visualHeading);
+			}
+
+			Direction RelativeTo(float a_heading) const noexcept
+			{
+				if (!active) return Direction::kForward;
+				float lx, ly;
+				Math::WorldDeltaToActorLocal(x, y, a_heading, lx, ly);
+				if (std::abs(lx) > std::abs(ly)) return lx < 0 ? Direction::kLeft : Direction::kRight;
+				return ly < 0 ? Direction::kBack : Direction::kForward;
+			}
+		};
+
+		struct JumpSlots
+		{
+			using Pair = std::array<std::int32_t, 2>;
+			Pair start{ -1, -1 };
+			std::array<Pair, 4> light{}, heavy{};
+
+			JumpSlots() noexcept
+			{
+				light.fill({ -1, -1 });
+				heavy.fill({ -1, -1 });
+			}
+		};
+
 		void ClearCatalog() noexcept
 		{
+			_directional = {};
+			_hasDirections = false;
 			for (auto& row : _startClips) row = { -1, -1 };
 			for (auto& row : _stepOffClips) row = { -1, -1 };
 			for (auto& row : _landLightClips) row = { -1, -1 };
@@ -1090,6 +1233,9 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Catalog
+		std::array<JumpSlots, 4> _directional{};
+		bool _hasDirections = false;
+		JumpPath _jumpTravel{};
 		std::array<std::array<std::int32_t, 2>, 4> _startClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
 		std::array<std::array<std::int32_t, 2>, 4> _stepOffClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
 		std::array<std::array<std::int32_t, 2>, 4> _landLightClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
