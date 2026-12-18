@@ -1,5 +1,28 @@
 # OSF Locomotion test results
 
+## Remote review and media delivery
+
+December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](WORKBENCH.md#synchronized-remote-reviews) · Test Harness `ba047fa`
+
+The remote worker ran a private packed development build. Its workbench DLL starts with SHA-256 `9df06fc8d52e` and the pack with `99eb7be82e2e`. These checks cover the recording workflow. They do not qualify the private movement changes for release. The RC4 ZIP, DLL, pack and all four archive members still matched the baseline below.
+
+During run `7e3762f4a6744cccbc1197bbed1f7e70`, the worker delivered a previous recording while Starfield recorded sprint A → D, D → A, both lateral jump starts with changed landing direction and a sprint wall stop. All four transfer parts and the receipt finished within the gameplay job. All five movement and capture checks passed. The 1080p recordings contained 2,516 frames at 117.27–119.75 FPS. The largest full-clip gap was 20.85 ms. The nearest of 6,298 telemetry samples was within 3.70 ms of each video frame. The harness removed the temporary profile.
+
+Both turns began on the first sampled opposite input, with no stop clips while that input was held. Mean game FPS was 157.79 during transfer and 157.97 in the earlier recording. The respective p95 frame times were 7.362 and 7.385 ms.
+
+After restarting with watcher 1.1.1, run `64c5429a0b7b4d8cbf1fa2cc47d8e8ec` passed all five markers again. The receiver verified 115,550,438 bytes. The player decoded 2,509 frames at 117.49–119.69 FPS with a maximum gap of 21.04 ms. Each frame was within 3.88 ms of a telemetry sample. The harness removed the temporary profile. Playback, seeking and frame stepping passed across both runs and the earlier recording.
+
+The timing comparison used fresh local caches and the same five original video files from `81b0c55907244dcfb7a2da52f284ee50` (108,866,204 bytes). Each duration includes submission, delivery, hash verification and acknowledgment.
+
+| Remote worker | Elapsed | Total wait between parts |
+| --- | ---: | ---: |
+| Original queue, idle | 74.32 s | 9.48 s |
+| Dedicated queue alongside another job | 53.49 s | 0.27 s |
+| Dedicated queue during Locomotion recording | 55.56 s | 0.26 s |
+| Dedicated queue after watcher restart | 53.38 s | 0.34 s |
+
+These are individual observations. Network conditions and concurrent work varied. The receiver resumed the four original jobs after interruption at 32 MiB. It also repaired a truncated local part and video, and replaced a cancelled part while reusing the other three. The watcher blocked a missing result and an 81 MiB evidence fixture, retained both originals and returned the available logs. The LAN worker was offline by request. Its upgrade and live recovery remain untested.
+
 ## RC4 private sprint reversal qualification
 
 December 17, 2026 · Steam 1.16.244.0 · Fix `6ec3ac8` · [RC3 baseline](#rc3-second-pc-qualification)
