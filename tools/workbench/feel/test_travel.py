@@ -54,11 +54,28 @@ class TravelTest(unittest.TestCase):
         self.feet[:, 2, 0] = t
         self.feet[:, 2, 1] = 5*t
         self.feet[(t > .08) & (t < .3), 2, 2] = 3.2
-        retreat = walk_retreat(t, rows, self.feet)
+        retreat = walk_retreat(t, rows, self.feet)["low_ankle_retreat_cm"]
         self.assertAlmostEqual(retreat["left"], 12., places=4)
         self.assertTrue(7 <= retreat["right"] <= 8.1)
         with self.assertRaisesRegex(ValueError, "walk brake"):
             walk_retreat(t[:210], rows[:210], self.feet[:210])
+
+    def test_low_toes_exclude_swing_and_separate_heel_rise(self):
+        t = self.t - 1.
+        rows = np.zeros(len(t), dtype=ROW)
+        rows["y"], rows["z"] = t, 3
+        self.feet[:, ::2, 2] = 3.12
+        self.feet[:, 1::2, 2] = 3.02
+        self.feet[:, 1::2, 1] = -t[:, None]
+        self.feet[(t > .10) & (t < .30), 1, 2] = 3.04
+        self.feet[t > .02, 2, 2] = 3.16
+        stats = walk_retreat(t, rows, self.feet)
+        self.assertAlmostEqual(stats["low_toe_retreat_cm"]["left"], 10, delta=.6)
+        self.assertIsNone(stats["low_toe_retreat_cm"]["right"])
+        self.assertAlmostEqual(stats["heel_rise_toe_retreat_cm"]["right"], 35, delta=.6)
+        self.feet[215, 3, 1] = np.nan
+        with self.assertRaisesRegex(ValueError, "walk brake"):
+            walk_retreat(t, rows, self.feet)
 
     def test_steady_walk_and_missing_trace(self):
         rows = np.zeros(len(self.t), dtype=ROW)

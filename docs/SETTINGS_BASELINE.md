@@ -47,6 +47,12 @@ All 24 default Responsive cases and eight tuned cases passed. The speed profiles
 
 For live comparison, [travel scoring](WORKBENCH.md#compare-steady-travel-speeds) also measures backward movement of each low ankle along the approach axis in the first 350 ms after walk release. The game recorder sees world positions without the selected support foot or clip. It uses a longer approach and can include swing. Compare the observations separately from the support-specific offline threshold.
 
+### Checking the walk release in game
+
+Also check the toe over continuous intervals of at least 30 ms within 2.5 cm of the flat ground. For each foot, measure the largest retreat from a previous high point along the approach direction. End the interval when the toe lifts or the ankle exceeds 12.5 cm. Repeat with a 17 cm ankle limit to allow heel rise. The report takes the larger value across the feet. A dash means no qualifying interval. This is a check for possible sliding. The independent observer cannot identify a loaded foot.
+
+On the original release, Snappy at Matched speed showed **7.07, 7.58 and 7.35 cm** of low toe retreat in three walks. Allowing heel rise gave 11.59, 11.99 and 11.58 cm. Low ankle travel was 18.31–18.89 cm. Responsive at the same speed showed 0.20–0.28 cm of low toe retreat and at most 0.02 cm of low ankle retreat. Keep this difference visible when evaluating stops even if both setups pass steady travel.
+
 ## Reference video
 
 Cloud job `3ee32c9f14234bdc926071fbd0b1c20a`, runner-remote, Responsive and Matched. Three 1920 × 1080 videos, 3,359 actor samples and the corresponding feet are together under the harness's `artifacts/cloud-runs/<job>`. The disposable fixture was removed. Sampled frames show the whole body in the lane through both reversals. The reference covers a suited player on level ground. It does not qualify the other presets, foot sliding, frame pacing on other hardware or new sliders.

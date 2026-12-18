@@ -72,27 +72,36 @@ def recovery_cm(t, feet, stop_ms):
 
 
 def walk_retreat(t, rows, feet):
-    """Maximum backward travel during a continuous low ankle pass after release."""
+    """Measure continuous low passes. Keep missing support windows separate from zero drift."""
     keep = (t >= 0) & (t <= .35)
-    times, ankles = t[keep], feet[keep, ::2]
+    times, points = t[keep], feet[keep]
     require(len(times) >= 8 and times[0] < .05 and times[-1] > .30 and np.diff(times).max() < .05
-            and np.isfinite(ankles).all(), "incomplete walk brake")
+            and np.isfinite(points).all(), "incomplete walk brake")
     approach = (t >= -.4) & (t <= -.05)
     require(approach.sum() >= 2, "missing walk approach")
     direction = np.array([rows[k][approach][-1] - rows[k][approach][0] for k in ("x", "y")])
     require(np.linalg.norm(direction) > .15, "missing walk approach")
-    forward = ankles[:, :, :2] @ (direction / np.linalg.norm(direction))
-    result = {}
-    for i, side in enumerate(("left", "right")):
-        low = np.flatnonzero(ankles[:, i, 2] - rows["z"][keep] <= .145)
+    forward = points[:, :, :2] @ (direction / np.linalg.norm(direction))
+    heights = points[:, :, 2] - rows["z"][keep, None]
+
+    def retreat(index, mask, duration=0.):
+        low = np.flatnonzero(mask)
         passes = np.split(low, np.flatnonzero(np.diff(low) > 1) + 1)
         distances = []
         for group in passes:
-            if len(group) >= 2:
-                y = forward[group, i]
+            if len(group) >= 2 and times[group[-1]] - times[group[0]] >= duration:
+                y = forward[group, index]
                 distances.append(float(np.max(np.maximum.accumulate(y) - y)) * 100)
-        result[side] = max(distances, default=None)
-    require(any(v is not None for v in result.values()), "no low ankle during walk brake")
+        return max(distances, default=None)
+
+    result = dict(low_ankle_retreat_cm={}, low_toe_retreat_cm={}, heel_rise_toe_retreat_cm={})
+    for i, side in ((0, "left"), (2, "right")):
+        ankle = heights[:, i]
+        toe = heights[:, i+1] <= .025
+        result["low_ankle_retreat_cm"][side] = retreat(i, ankle <= .145)
+        result["low_toe_retreat_cm"][side] = retreat(i+1, toe & (ankle <= .125), .03)
+        result["heel_rise_toe_retreat_cm"][side] = retreat(i+1, toe & (ankle <= .170), .03)
+    require(any(v is not None for v in result["low_ankle_retreat_cm"].values()), "no low ankle during walk brake")
     return result
 
 
@@ -135,7 +144,7 @@ def cruise(rows, feet, hz, leg):
     result = dict(trial=int(leg["trial"]), action=gait, speed=speed, spm=spm,
                   step_m=speed * 60 / spm, plants=plants)
     if gait == "walk":
-        result["low_ankle_retreat_cm"] = walk_retreat((rows["tick"] - release) / hz, rows, feet)
+        result.update(walk_retreat((rows["tick"] - release) / hz, rows, feet))
     if gait == "jog":
         result.update(measure(rows, hz, leg))
         result["recovery_cm"] = recovery_cm((rows["tick"] - release) / hz, feet, result["stop_ms"])
@@ -248,16 +257,22 @@ def report(data, errors):
                 cells.append(f'{g["spm"]:.1f}{diff} / {g["step_m"]:.2f} m')
             lines.append(f'| {mode} | {" | ".join(cells)} |')
     lines += ["", "## Walk release", "",
-              "Largest backward displacement in cm of either ankle while continuously within 14.5 cm "
-              "of actor ground height during the first 350 ms after release. This can include a swing. "
-              "The observer cannot identify support or clip selection.", "",
+              "Maximum backward travel in cm over the first 350 ms, across both feet. Each cell shows "
+              "ankle / toe / toe with heel rise. Ankle height up to 14.5 cm can include swing. "
+              "Toe passes require at least 30 ms within 2.5 cm of ground, with ankle height up to 12.5 or "
+              "17 cm respectively. A dash means no such window. The observer cannot identify support or clip selection.", "",
               "| Setup | Trial 1 | Trial 2 | Trial 3 |", "|---|---:|---:|---:|"]
+    def peak(values):
+        value = max((v for v in values.values() if v is not None), default=None)
+        return f"{value:.2f}" if value is not None else "–"
+
+    metrics = ("low_ankle_retreat_cm", "low_toe_retreat_cm", "heel_rise_toe_retreat_cm")
     for mode in MODES:
         if mode in data:
-            values = [max(v for v in trial["low_ankle_retreat_cm"].values() if v is not None)
-                      for trial in data[mode].get("trials", []) if trial["action"] == "walk"]
-            if values:
-                lines.append(f'| {mode} | ' + ' | '.join(f'{v:.2f}' for v in values) + ' |')
+            cells = [" / ".join(peak(trial[key]) for key in metrics)
+                     for trial in data[mode].get("trials", []) if trial["action"] == "walk"]
+            if cells:
+                lines.append(f'| {mode} | {" | ".join(cells)} |')
     lines += ["", "## Jogging", "",
               "Starts and stops are medians of three runs. Start time ends at 90% of the approach speed. "
               "Stop time ends when the player stays within 1 cm of the resting position. "
