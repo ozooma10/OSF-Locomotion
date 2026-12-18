@@ -16,6 +16,18 @@ Private change `6a589ab` uses the measured movement along a tall wall to recogni
 
 The private manual DLL from `ebce686` has SHA-256 `BA6CE701BF8F866F3F27EB58367C4C1EFE247F5DE1271A0101A57BB3CA20F33C`. It adds [F7 wall and footstep counters](WORKBENCH.md#private-manual-test-build). Both private targets compiled. All 19 native targets, the manual CSV check and 83 Python tests passed. RC4 and the expanded pack are unchanged. The new pose and the reported repeated sound during a sustained hold still need live verification. Evidence is under `E:\OSF-Private\wall-audio-20261218`.
 
+### Manual sprint reversals and diagonal input
+
+In the 11:23:20 F7 recording, holding a fixed diagonal produced straight sprinting once the body aligned. At 7.56 s the player switched from W+A to W+D while panning the camera. By 7.61 s the requested direction was about 120° from the visible heading and the sprint reversal won. The angled sprint loop played for eight samples at 9.08–9.17 s. No Diamond played. The 11:26:59 recording captured jumps without sprint. The fast spin there occurred above ground.
+
+The 11:23 trace also showed the right toe moving 35.2 cm in 44 ms at 10.35 s, within 2.5 cm of the floor. Sprint had just ended and the jog reversal used clip 58. At 18.67 s the toe travelled 20.7 cm in 49 ms as support faded during a held-sprint turn. The latter is a separate observation. Both recordings predate the manual wall and pivot updates.
+
+Private build `04a7528` handles a fading sprint during a jog reversal. DLL SHA-256 is `89929777BA0C350A3065BA8E2A073777875257DC532E30BC6E35EB1DF204C1CC`. Steering and crossover selection are unchanged. All 19 native targets and 83 Python tests passed, as did the sprint selector test using the expanded holstered database.
+
+Offline tests used the installed 252-clip holstered bank. Replaying the original inputs from rest picked the other lead foot at 10.30 s. For a controlled comparison, 96 diagonal reversals varied direction, approach duration, release gap and frame rate. The score measures horizontal toe displacement over 30–50 ms with toe height at most 25 mm and ankle height at most 125 mm. Peak displacement fell from 53.1 to 15.1 cm, with 54 cases improved and 42 unchanged at millimetre precision. All 17,688 rows matched for position, speed, visual and capsule heading, clip, phase and blend weight.
+
+During the blend, the median longest interval with both toes above 5 cm rose from 50 to 67 ms. Check for a hop, remaining toe sweep and contact timing in game. Live verification remains open. Raw evidence and replay scripts are under `E:\OSF-Private\sprint-rotation-20261218`.
+
 ## Remote review and media delivery
 
 December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](WORKBENCH.md#synchronized-remote-reviews) · Test Harness `ba047fa`
