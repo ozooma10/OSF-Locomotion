@@ -37,6 +37,32 @@ class TravelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recovery"):
             recovery_cm(self.t[:150], self.feet[:150], 350)
 
+    def test_jog_cycle_windows_keep_the_early_stride_in_the_score(self):
+        t = np.arange(-3700, 1100, 5)
+        rows = np.zeros(len(t), dtype=ROW)
+        rows["tick"] = t + 4000
+        rows["y"] = .005 * np.clip(t + 3400, 0, 3400)
+        feet = np.zeros((len(t), 4, 3))
+        # A faster first cycle while the capsule is already at constant speed.
+        phase = (t + 1700) / np.where(t < -1700, 540, 640)
+        feet[:, :2, 2] = .1 + .08 * np.sin(2 * np.pi * phase[:, None])
+        feet[:, 2:, 2] = .2 - feet[:, :2, 2]
+        leg = dict(action="jog", trial=1, start=600, change=0, release=4000)
+        result = cruise(rows, feet, 1000, leg)
+        scored = (t >= -2000) & (t <= -100)
+        self.assertEqual(result["spm"], cadence(t[scored] / 1000, feet[scored], "jog"))
+        self.assertAlmostEqual(result["speed_window_spm"], 187.5)
+        self.assertGreater(result["spm"], result["speed_window_spm"])
+
+    def test_jog_cadence_gate_keeps_the_two_ms_boundary(self):
+        data = self.captures()
+        for capture in data.values():
+            capture["stats"]["jog"]["spm"] = 120000 / 640
+        data["Weighted"]["stats"]["jog"]["spm"] = 120000 / 628
+        self.assertEqual(check(data), [])
+        data["Vanilla"]["stats"]["jog"]["spm"] = 120000 / 642
+        self.assertEqual(check(data), ["Weighted jog cadence exceeds 2% difference"])
+
     def test_sliding_toes_are_counted(self):
         self.feet[:, 1, 1] = self.t
         plants = drift(self.t, self.feet)
@@ -100,7 +126,7 @@ class TravelTest(unittest.TestCase):
                 for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 480), (0, 38, 137, 110)))}
         return data
 
-    def test_disclose_companion_control_per_run(self):
+    def test_report_shows_missing_cycle_fit_and_companion_control(self):
         data = self.captures()
         for capture in data.values():
             capture["turns"] = [dict(reverse_ms=300), dict(turn80_ms=400)]
@@ -108,6 +134,11 @@ class TravelTest(unittest.TestCase):
             for stats in capture["stats"].values():
                 stats.update(step_m=1., toe_cm=1.)
         self.assertNotIn("companion", report(data, None))
+        data["Weighted"]["trials"] = [
+            dict(action="jog", spm=120000 / 628, speed_window_spm=120000 / 640),
+            dict(action="jog", spm=120000 / 630, speed_window_spm=None),
+        ]
+        self.assertIn("| Weighted | 628 / 630 | 640 / – |", report(data, None))
         data["Responsive"]["companion_pause_requested"] = "Starfield.esm:00005986"
         self.assertIn("keep the turn clear in Responsive.", report(data, None))
 

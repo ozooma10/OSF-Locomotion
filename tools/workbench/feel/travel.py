@@ -146,6 +146,13 @@ def cruise(rows, feet, hz, leg):
     if gait == "walk":
         result.update(walk_retreat((rows["tick"] - release) / hz, rows, feet))
     if gait == "jog":
+        # Fit again on the speed samples to show how much the first
+        # 300 ms influence the official 1.9 s cadence.
+        try:
+            result["speed_window_spm"] = cadence(t, points, gait)
+        except ValueError as exc:
+            result["speed_window_spm"] = None
+            result["speed_window_error"] = str(exc)
         result.update(measure(rows, hz, leg))
         result["recovery_cm"] = recovery_cm((rows["tick"] - release) / hz, feet, result["stop_ms"])
     return result
@@ -255,6 +262,17 @@ def report(data, errors):
                 g = data[mode]["stats"][gait]
                 diff = f' ({g["cadence_pct"]:+.2f}%)' if "cadence_pct" in g else ""
                 cells.append(f'{g["spm"]:.1f}{diff} / {g["step_m"]:.2f} m')
+            lines.append(f'| {mode} | {" | ".join(cells)} |')
+    lines += ["", "## Jog cycle timing", "",
+              "Left-right cycle duration in ms for each trial, measured in 2 ms increments. "
+              "Both windows end 100 ms before release. Only the 1.9 s fit determines cadence acceptance. "
+              "The 1.6 s fit uses the same samples as speed. A dash indicates an unavailable fit.", "",
+              "| Setup | Scored 1.9 s | Speed window 1.6 s |", "|---|---:|---:|"]
+    for mode in MODES:
+        jogs = [leg for leg in data.get(mode, {}).get("trials", []) if leg["action"] == "jog"]
+        if jogs:
+            cells = [" / ".join(f'{120000 / leg[key]:.0f}' if leg.get(key) else "–" for leg in jogs)
+                     for key in ("spm", "speed_window_spm")]
             lines.append(f'| {mode} | {" | ".join(cells)} |')
     lines += ["", "## Walk release", "",
               "Maximum backward travel in cm over the first 350 ms, across both feet. Each cell shows "
