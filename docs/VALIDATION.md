@@ -1,5 +1,102 @@
 # OSF Locomotion test results
 
+## RC4 private sprint reversal qualification
+
+December 17, 2026 · Steam 1.16.244.0 · Fix `6ec3ac8` · [RC3 baseline](#rc3-second-pc-qualification)
+
+### RC4 candidate and scope
+
+RC4 keeps v1.0.0 and the verified RC3 motion pack. The original kit and RC3 player package remain separate. The local loose motion database differs from the kit, so the private stage pairs the new release DLL with the original packed assets. The INI and settings schema include the Weighted wording correction in `f098bb5`. The ZIP contains only the release DLL, pack, INI and schema. The private workbench DLL, probe and symbols stay outside it.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Private RC4 ZIP | `C3D15648F23F4F87EBD98C5EBA310AC6A24013DBD1EE6E0F6EACE4FAB94A18D6` |
+| Release DLL | `F11D2D93C55CF9941F5FC179E61D56F12970FB325927E9EA922F3660730FBD16` |
+| Motion pack | `1F76E585B7237C50707C1D7FDE0410B666B3B3A5A53911C29CA703A20E57F0A0` |
+| Packed workbench DLL | `431C523FE50CCD7F3767AC9AB206F5E60561E120755C4858B5ECF690DD039A5E` |
+
+### RC4 sprint reversals
+
+**The P2 floor scrape did not reproduce on RC4.** The outgoing sprint and incoming 180° pose could bring the braking foot to the ground before the plant. RC4 uses the braking apex contact to give just that foot clearance during the blend. The correction fades as the lock engages. Travel, steering, clip selection and input timing are unchanged.
+
+The two accepted RC4 captures (`224438-999`, `225842-773`) contain 2,635 timestamped images and 15,603 external samples. They repeat the 32 RC3 timings on the shipping DLL with Responsive and Matched. Normal speed, 1/8 and 1/16 replays show the boot clearing the floor and settling. The varied approach used a larger capture window on RC4. The replay adjusts the crop for framing and repeats actual frames. Each scored turn had less than 0.001° camera yaw variation.
+
+| Observation | RC3 | RC4 |
+| --- | ---: | ---: |
+| Sustained low sweeps by the [original test](#sprint-reversal-follow-up) | 12/32 | 0/32 |
+| Largest horizontal toe travel over 50 ms with ankle below 12.5 cm and toe below 1.5 cm | 48.61 cm | 6.00 cm |
+| Maximum ankle displacement 220–320 ms after switching, same 12 affected pairs | ≤1.3 cm | ≤1.3 cm |
+| Median time to reverse travel | 457.5 ms | 450 ms |
+
+The median paired change was 0 ms. Thirty pairs were within 20 ms. D to A reversed 140 ms earlier after a 1,040 ms sprint and 48 ms gap, and 35 ms later after 1,280 ms with no deliberate gap. The test targets selected stride phases and cannot estimate gameplay frequency. Joint heights do not measure sole pressure.
+
+With identical inputs and the same local loose assets, replay programs built from `4775d10` and the fixed source agreed on every recorded X/Y position, speed, heading, body angle, clip, phase and blend weight across 58 comparisons and 13,311 frames. Moving the 1,040 ms switch one 120 Hz tick changed the support foot and shifted peak travel by 158 ms in **both** builds. This shows sensitivity to the incoming step. The exact live clip in the shipping runs is unknown.
+
+Four varied captures were excluded for a camera turn, late recording start, held modifier and window resize. The successful retry started the recorder 180 ms earlier relative to the 800 ms sprint. A separate release session (`233825-104`) covered 12 turns and 360 screenshots. Jog reversals took 265–370 ms, sprint 350–460 ms. The largest heading step was 3.45°. No obvious body snap appeared.
+
+### RC4 regression results
+
+All 16 native targets, 24 workbench cases, 36 stress cases and 76 Python tests passed. The 40 new full-body turn trials cover both directions and four update rates. Disabling the correction reproduced 11 failures. Re-enabling it passed all 40. Separate checks cover ambiguous support, non-sprint turns, slope state and both ends of the blend.
+
+| Route | Run | Observation |
+| --- | --- | --- |
+| Packed release | `225452-052` | Both banks and rig bound. Four directions and both reversals passed. |
+| Animation and multi-actor | `225543-794`, `225636-804` | Shared hook, playback callbacks and recovery passed. Both cast orders released and the peer retired. |
+| Workbench | `230201-050` | Six movement cases passed, including simulated stick, camera, jump and lock recovery. |
+| Sprint circles | `230515-824` | 100%, 150% and 225% passed at 1.48–1.49 rad/s. No overspeed or steps below half speed. |
+| Combat alone and with Animation | `230631-356`, `230739-949` | No unexpected owners in 2,078 and 2,086 lower-body samples. All 88 playback samples yielded. 76 moving samples followed handback. |
+| Stress | `230852-689` | All 18 markers completed, 26,738 frames. 12 moving turns, 12 early releases, 12 overlap exits, 24 taps and four airborne turns recovered. No unexpected locks, backward steps over 1 cm or short steps followed by catch-up. |
+| Recovery | `234042-087` | Quickload restored movement on the first press. Camera, draw, aim, shot (20/85 to 19/85), reload (20/84), holster and scanner images verified. |
+| Gym and Parkour | `234207-456`, `234412-298` | Both covered 2 m stairs, ramp, low box, rail, corner, deck, stack and retreat. The native ledge grab and climb reached 2.33 m. Parkour mantle and climb completed with no skipped frames or post-drop. Mantle reported 19.1 cm capsule overlap at the edge and zero head overlap. |
+| Neon and vanilla control | `234619-472`, `234748-631` | Four paired passes each. Game-queue p95 9.60 / 9.54 ms, p99 10.21 / 10.18 ms, maximum 12.87 / 10.73 ms. No interval over 50 ms. |
+
+Stress plugin time averaged 42.03 µs with p95 66.47 and p99 96.42 µs. Reversal telemetry sampled at about 120 Hz. The three sprint stop frames and eleven jog stop frames around switches occurred only during neutral input. Every first opposite command entered a moving turn.
+
+Two stress observations required review. During the movement lock the controller moved 0 cm and submitted zero motion across 110 locked ticks. The 5.54 cm actor step matched the predicted lead correction within 0.02 mm. Five controller steps on the 100% circle fell below half speed during wall bracing (frames 23711–23719). No sprint pivot was active. The isolated circles above were clean.
+
+### RC4 wall contacts
+
+The wall animation check failed in all three RC4 sessions. All 12 impacts blocked travel and maintained the brace, with no blocked frames on exit. Every run passed both slides, cargo and retreat. No actor or scene root stepped back more than 1 cm.
+
+| Packed workbench | Approaches meeting the animation deadline | Late samples by approach |
+| --- | ---: | --- |
+| RC4 `230349-808` | 3/4 | Fourth approach (jog), 2 frames |
+| RC4 `000124-147` | 2/4 | Sprint, 5 frames and final jog, 2 frames |
+| RC4 `000248-790` | 3/4 | Second approach, 1 frame |
+| RC3 `000420-569` | 3/4 | Fourth approach, 2 frames |
+| RC3 `000544-450` | 3/4 | Third approach, 1 frame |
+
+At rest the scorer requires a stop or idle from 160 ms after collision. On the four late RC4 approaches a forward start had been selected 67–100 ms after contact, just before the wall block. Idle took over at 175–208 ms. The observed 100–108 ms between start and idle is consistent with the holstered clip switch cooldown. No pivot was involved. The two fresh RC3 controls used the same pack, capture tools and settings with the original instrumented DLL. The earlier RC3 run `210113-135` passed all four approaches. See `wall-window.csv` for all 24 contacts.
+
+### RC4 travel and input response
+
+The [travel course](WORKBENCH.md#compare-steady-travel-speeds) covered 81 plugin legs on the shipping DLL. Each row uses three runs per gait per preset. The control without Locomotion was `235840-811`. After a shared harness rebuild, the runner used a private copy of the same observer and harness for scoring. The earlier control `224019-205` had a different harness hash and is excluded.
+
+| Speed profile | Snappy / Responsive / Weighted | Walk (m/s) | Jog (m/s) | Sprint (m/s) | Max speed error | Max cadence difference |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Matched | `231620-682` / `231330-137` / `231924-539` | 1.679–1.681 | 3.805 | 5.940–5.953 | 0.67% | 1.38% |
+| FastSprint | `232511-619` / `232228-346` / `232755-115` | 1.679–1.681 | 3.806–3.812 | 7.699–7.708 | 0.67% | 1.10% |
+| Vanilla | `233313-978` / `233037-811` / `233549-853` | 1.083–1.084 | 4.969–4.976 | 7.699–7.707 | 0.67% | **2.53%** |
+
+All 27 speed medians met the 1% limit. Jog launch time increased from Snappy through Responsive to Weighted. Stop time and distance increased from Snappy through Weighted to Responsive. **25 of 27 cadence medians met the 2% limit.** At Vanilla speeds, Responsive and Weighted both measured 189.87 steps/min jogging against 185.19 in the control. Independent left and right ankle height crossings also showed a faster jog cycle.
+
+The two preset repeats (`000927-280` and `001203-241`) both measured 188.09 steps/min, 1.57% above control. Combining those repeats with the original Snappy run passed all nine Vanilla speed and cadence checks. Two same-machine controls used the unchanged RC3 ZIP. Responsive (`001447-112`) measured 188.68 and Weighted (`001722-796`) measured 189.87 steps/min. RC3 therefore also exceeded the threshold on Weighted. Neither the threshold nor the release settings changed.
+
+The separate Matched jogging comparison used `235355-574`, `235135-546` and `235615-322`. All five repetitions were valid on every preset. Both no-plugin controls (`234915-458`, `000708-443`) hit a height change and missed the right turn on repetition four. The five-repetition comparison is **incomplete**. Both comparisons using the documented first three repetitions passed. Snappy, Responsive and Weighted reached 90% speed in 300, 485 and 600 ms and settled in 175, 470 and 410 ms respectively. An earlier control (`224303-243`) was blocked by a held modifier.
+
+### RC4 evidence and decision
+
+The private evidence root is `artifacts/rc4-20261217/`. Start with `reversals.md`, `RC3-vs-RC4.mp4`, `pairs-225842.csv`, `paired-replays.csv`, `wall-window.csv` and `cadence-check.csv`. The travel reports are under `speeds-*-final/` and `speeds-Vanilla-repeat/`. `runs.json` maps IDs to raw captures under the sibling `OSF Locomotion RC4 QA/artifacts/game-tests/` directory. IDs starting with 00 are on December 18 UTC. Other IDs are on December 17 UTC. The [RC3 follow-up](#sprint-reversal-follow-up) retains the original comparison data.
+
+All 46 watcher receipts and cleanup records matched, including five blocked attempts and five failed wall sessions across both builds. A successful recording can still fail offline scoring. The temporary MO2 profiles and mods were removed, Default returned and the watcher was idle. The 46 disposable seed copies and one quicksave were archived. The original save fixture, outer kit, 13 RC3 files and 10 RC4 manifest entries retained their hashes. See `final-audit.json` and `evidence-sha256.csv` locally.
+
+**GO for v1.0 on the private RC4 payload.** The P2 reversal scrape is resolved on the tested course. No P0 or P1 issue reproduced. Two P3 findings remain. The recommendation accepts the brief wall clip mismatch because blocking, bracing and escape worked on every approach, and the jog cadence variation because speeds and input response held and the repeat met the original limits. The wall animation check still fails.
+
+- **P3 wall transition.** Check the start clip cooldown on confirmed stationary contact and add a phase sweep before tuning it. Preserve immediate slide and escape.
+- **P3 Vanilla jog cadence.** Repeat longer straight runs across frame rates before changing the authored stride or playback limits. Keep both original and repeat results.
+
+All four XInput slots were disconnected. Physical controller input, GPU and displayed frame timing, other outfits or motion packs, and a paired reversal sweep on uneven terrain remain unverified. The other [RC3 coverage gaps](#decision-and-limits) still apply outside the named routes. A longer clear jogging lane and paired presentation traces would improve future coverage.
+
 ## RC3 second PC qualification
 
 December 17, 2026 · Starfield 1.16.244.0 (Steam) · SFSE 0.2.21 · MO2 2.5.2 · Handoff `4775d10`
