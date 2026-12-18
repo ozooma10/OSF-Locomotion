@@ -40,6 +40,7 @@ param(
     [string]$PeerScript,
     [switch]$Workbench,
     [switch]$Stress,
+    [switch]$AlignLane,
     [switch]$SprintCurves,
     [switch]$Wall,
     [ValidateSet('Standard','Visual','Precision')][string]$CaptureMode = 'Standard',
@@ -55,6 +56,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($TraceOnly -and !$ReviewRoute) { throw 'Use -TraceOnly with a supplemental -ReviewRoute.' }
+if ($AlignLane -and ((!$Stress -and !$MeasureFeel) -or $TravelSpeeds -or $ReviewRoute -or !$Packed -or $AttachDevSession -or $KeepGame)) {
+    throw 'Use -AlignLane with a disposable packed stress or preset comparison and OSFFeelProbe.'
+}
 if ($BundledFixtures -and (!$Packed -or !$SkipBuild -or $KeepGame -or $AttachDevSession -or
     (!$WithAnimation -and $ReviewRoute -notin 'Gym','Parkour'))) {
     throw 'Bundled fixtures require a disposable packed integration run with -SkipBuild.'
@@ -177,7 +181,7 @@ if ($AttachDevSession) {
         $attached = $true
         $locoMod = Assert-DevLoadedModule -DevSession $devSession -DllName 'OSF Locomotion.dll'
         $script:WorkbenchDll = [string]$locoMod.path
-        Invoke-LocomotionWorkbench -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
+        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $exitCode = 0
         $message = 'Shared-dev Locomotion workbench assertions passed.'
@@ -197,7 +201,7 @@ if ($AttachDevSession) {
     exit $exitCode
 }
 
-if ($MeasureFeel -or $Wall) {
+if ($MeasureFeel -or $Wall -or $AlignLane) {
     $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
     if (-not (Test-Path -LiteralPath $observer)) { throw '[blocked] Build OSFFeelProbe first.' }
 }
@@ -442,7 +446,7 @@ try {
     }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
-    if ($MeasureFeel -or $Wall) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
+    if ($MeasureFeel -or $Wall -or $AlignLane) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
     if ($MeasureFeel) {
         $sources = Join-Path $script:Run.path 'scenario-source'
         Copy-Item -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'workbench\MovementInput.cs') -Destination $sources
@@ -688,7 +692,7 @@ try {
         $outcome = 'passed'
         $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
     } elseif ($Workbench) {
-        Invoke-LocomotionWorkbench -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
+        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks

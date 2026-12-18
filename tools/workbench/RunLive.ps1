@@ -17,7 +17,7 @@ function Wait-WorkbenchCaptureFocus {
 
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
+    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -28,7 +28,7 @@ function Invoke-LocomotionWorkbench {
         throw '[blocked] Need an unlocked desktop and the handshaken game in the foreground.'
     }
     $driver = [MovementInput]::new($game.Id, [long]$status.startFiletime, [long]$status.hwnd)
-    if ($Wall) {
+    if ($Wall -or $AlignLane) {
         $probe = @($game.Modules | Where-Object ModuleName -eq 'OSFFeelProbe.dll')
         Assert-Test ($probe.Count -eq 1 -and (Get-FileHash -LiteralPath $probe[0].FileName).Hash -eq
             (Get-FileHash -LiteralPath $observer).Hash) 'Camera observer matches selected build'

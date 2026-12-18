@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from compare import ACTIONS, ROW, driver_hash, hash_file, measure, read_inputs, sustained
+from compare import ACTIONS, MODES, ROW, driver_hash, hash_file, measure, read_inputs, report, sustained
 
 
 def fixture(action):
@@ -29,6 +29,12 @@ def fixture(action):
 
 
 class CourseTest(unittest.TestCase):
+    def test_rejects_mixed_lane_alignment(self):
+        captures = [dict(mode=mode, game="244", fixture="same", probe="same", harness="same",
+                         driver="same", aligned=(mode == "Vanilla")) for mode in MODES]
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "mismatched aligned"):
+            report(captures, Path(tmp) / "review")
+
     def test_relay_requires_matching_run_and_driver(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

@@ -227,7 +227,7 @@ def score(folder, first=5):
                 completed_repetitions=(len(legs) - 1) // len(ACTIONS),
                 probe=run["feel"]["modules"]["OSFFeelProbe.dll"],
                 harness=run["feel"]["modules"]["OSFTestHarness.dll"],
-                driver=driver_hash(folder, run["id"]),
+                driver=driver_hash(folder, run["id"]), aligned=run["feel"].get("aligned", False),
                 release=run.get("releaseSha256"), pack=run.get("packSha256"),
                 archive=run.get("archiveSha256"), trace=hash_file(folder / "actor.bin"),
                 samples=len(rows), sample_rate=(len(rows)-1)*hz/float(rows["tick"][-1]-rows["tick"][0]),
@@ -256,7 +256,7 @@ METRICS = {
 def report(captures, out):
     data = {c["mode"]: c for c in captures}
     require(len(data) == len(captures) == 4 and set(data) == set(MODES), "need all four distinct captures")
-    for key in ("game", "fixture", "probe", "harness", "driver", "archive", "first"):
+    for key in ("game", "fixture", "probe", "harness", "driver", "aligned", "archive", "first"):
         require(all(c[key] == captures[0][key] for c in captures), f"mismatched {key}")
     for key in ("release", "pack"):
         require(len({data[m][key] for m in MODES[1:]}) == 1 and data["Snappy"][key], f"mismatched {key}")

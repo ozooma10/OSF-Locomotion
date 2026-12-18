@@ -63,6 +63,8 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
                     Write-Host "[LocomotionTest] Starting $Preset travel course"
                     $driver.TravelCourse((Join-Path $dir 'inputs.csv'), $view)
                 } else {
+                    if ($AlignLane) { $driver.FaceLane($view) }
+                    $script:Run.feel.aligned = [bool]$AlignLane
                     Write-Host "[LocomotionTest] Starting five $Preset trials"
                     $driver.FeelCourse((Join-Path $dir 'inputs.csv'))
                 }
