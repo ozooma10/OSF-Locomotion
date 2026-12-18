@@ -71,6 +71,31 @@ def recovery_cm(t, feet, stop_ms):
     return float(100 * np.linalg.norm(ankles - ankles[0], axis=2).max())
 
 
+def walk_retreat(t, rows, feet):
+    """Maximum backward travel during a continuous low ankle pass after release."""
+    keep = (t >= 0) & (t <= .35)
+    times, ankles = t[keep], feet[keep, ::2]
+    require(len(times) >= 8 and times[0] < .05 and times[-1] > .30 and np.diff(times).max() < .05
+            and np.isfinite(ankles).all(), "incomplete walk brake")
+    approach = (t >= -.4) & (t <= -.05)
+    require(approach.sum() >= 2, "missing walk approach")
+    direction = np.array([rows[k][approach][-1] - rows[k][approach][0] for k in ("x", "y")])
+    require(np.linalg.norm(direction) > .15, "missing walk approach")
+    forward = ankles[:, :, :2] @ (direction / np.linalg.norm(direction))
+    result = {}
+    for i, side in enumerate(("left", "right")):
+        low = np.flatnonzero(ankles[:, i, 2] - rows["z"][keep] <= .145)
+        passes = np.split(low, np.flatnonzero(np.diff(low) > 1) + 1)
+        distances = []
+        for group in passes:
+            if len(group) >= 2:
+                y = forward[group, i]
+                distances.append(float(np.max(np.maximum.accumulate(y) - y)) * 100)
+        result[side] = max(distances, default=None)
+    require(any(v is not None for v in result.values()), "no low ankle during walk brake")
+    return result
+
+
 def cruise(rows, feet, hz, leg):
     start, change, release = (int(leg[k]) for k in ("start", "change", "release"))
     gait = leg["action"]
@@ -109,6 +134,8 @@ def cruise(rows, feet, hz, leg):
     spm = cadence(cycle_t, joints, gait)
     result = dict(trial=int(leg["trial"]), action=gait, speed=speed, spm=spm,
                   step_m=speed * 60 / spm, plants=plants)
+    if gait == "walk":
+        result["low_ankle_retreat_cm"] = walk_retreat((rows["tick"] - release) / hz, rows, feet)
     if gait == "jog":
         result.update(measure(rows, hz, leg))
         result["recovery_cm"] = recovery_cm((rows["tick"] - release) / hz, feet, result["stop_ms"])
@@ -220,6 +247,17 @@ def report(data, errors):
                 diff = f' ({g["cadence_pct"]:+.2f}%)' if "cadence_pct" in g else ""
                 cells.append(f'{g["spm"]:.1f}{diff} / {g["step_m"]:.2f} m')
             lines.append(f'| {mode} | {" | ".join(cells)} |')
+    lines += ["", "## Walk release", "",
+              "Largest backward displacement in cm of either ankle while continuously within 14.5 cm "
+              "of actor ground height during the first 350 ms after release. This can include a swing. "
+              "The observer cannot identify support or clip selection.", "",
+              "| Setup | Trial 1 | Trial 2 | Trial 3 |", "|---|---:|---:|---:|"]
+    for mode in MODES:
+        if mode in data:
+            values = [max(v for v in trial["low_ankle_retreat_cm"].values() if v is not None)
+                      for trial in data[mode].get("trials", []) if trial["action"] == "walk"]
+            if values:
+                lines.append(f'| {mode} | ' + ' | '.join(f'{v:.2f}' for v in values) + ' |')
     lines += ["", "## Jogging", "",
               "Starts and stops are medians of three runs. Start time ends at 90% of the approach speed. "
               "Stop time ends when the player stays within 1 cm of the resting position. "

@@ -5353,7 +5353,7 @@ namespace
 		}
 	}
 
-	void TestFullBodyStopFluidity()
+	void TestFullBodyStopFluidity(std::ostream* settingsTrace = nullptr)
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Movement;
@@ -5403,9 +5403,9 @@ namespace
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
-			SpeedProfile speedProfile = SpeedProfile::kMatched) {
+			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr) {
 			const int failuresBefore = g_failures;
-			const auto feel = FeelProfile::MakePreset(preset, speedProfile);
+			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
 			SmoothMover sm;
 			TrajectoryPredictor tp;
@@ -5723,6 +5723,7 @@ namespace
 
 				FootLockController::Config ikCfg{};
 				ConfigureStopRecovery(ikCfg, db, bs, q);
+				ikCfg.pelvisDynamicsScale = feel.pelvisDynamicsScale;
 				ikCfg.minAnkleFloorZ = 0.095f;
 				ikCfg.maxStrideScale = limits.maxStrideScale;
 				ikCfg.followToeRoll = limits.followToeRoll;
@@ -5748,6 +5749,17 @@ namespace
 				const LegFkSnapshot postR = ComputeLegFk(disp, right);
 				const Vec3 curWL = TransformPoint(aw, postL.footPos);
 				const Vec3 curWR = TransformPoint(aw, postR.footPos);
+
+				if (settingsTrace) {
+					*settingsTrace << label << ',' << FeelProfile::SpeedProfileName(feel.speedProfile) << ','
+						<< FeelProfile::PresetName(feel.preset) << ',' << walkMode << ',' << hz << ',' << step << ','
+						<< holdingW << ',' << capY << ',' << out.speed << ',' << q.predictedStopDistM << ','
+						<< curC << ',' << curT << ',' << playR << ',' << cL << ',' << cR << ','
+						<< ikDbg.lockWeightL << ',' << ikDbg.lockWeightR << ',' << ikDbg.pelvisDynZ;
+					for (const auto point : { curWL, curWR, WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) })
+						*settingsTrace << ',' << point.x << ',' << point.y << ',' << point.z;
+					*settingsTrace << '\n';
+				}
 
 				// Include the interval before IK finds support. A late pin can
 				// look perfectly steady while hiding an earlier backward slide.
@@ -5965,6 +5977,12 @@ namespace
 				"PelvisDynamics attenuates redundant braking sag during authored Stop clips (> -6.5 mm at settle vs legacy -21.7 mm)");
 			Check(maxStopOrbOffsetM < 0.025f && hipsYReversals <= 3,
 				"OffsetRootBone stays quiet (< 2.5 cm) through Stop -> Idle (no 4-way pelvis fore-aft yo-yo)");
+			if (settingsTrace) {
+				std::printf("  %s %s %s %s %d Hz: heel retreat %.2f cm, stop %s, rest %d, idle %d, failures %d\n",
+					label, FeelProfile::SpeedProfileName(feel.speedProfile), FeelProfile::PresetName(feel.preset),
+					walkMode ? "walk" : "jog", hz, brakeRetreat * 100.0f,
+					enteredStop ? stopClipName.c_str() : "none", restStep, idleStep, g_failures - failuresBefore);
+			}
 			if (verbose || g_failures != failuresBefore) {
 				if (camera != 0.0f)
 					std::printf("  %s %d Hz walk=%d camera=%.2f turn=%.2f locked=%d maxStep=%.4f\n",
@@ -5984,6 +6002,35 @@ namespace
 		};
 
 		std::printf("Testing end-to-end full-body stop fluidity (ozz + BlendStack + OffsetRoot + FootLockIK + PelvisDynamics)...\n");
+		if (settingsTrace) {
+			settingsTrace->precision(std::numeric_limits<float>::max_digits10);
+			*settingsTrace << "fixture,speed,style,walk,hz,tick,held,y,mps,stop_m,clip,phase_s,rate,contact_l,contact_r,"
+				"lock_l,lock_r,pelvis_z,left_x,left_y,left_z,right_x,right_y,right_z,lt_x,lt_y,lt_z,rt_x,rt_y,rt_z\n";
+			const auto replay = [&](const char* label, const FeelProfile& profile) {
+				for (const int hz : { 30, 60, 120, 144 })
+					for (const bool walk : { false, true })
+						runFullStop(label, profile.preset, walk, hz, false, hz, 0.0f, 0, profile.speedProfile, &profile);
+			};
+			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+				for (const auto preset : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+					const auto ini = std::string("[General]\nPreset=") + FeelProfile::PresetName(preset) +
+						"\nSpeedProfile=" + FeelProfile::SpeedProfileName(speed) + "\n";
+					FeelProfile profile{};
+					Check(ParseIniText(ini, profile) && profile.preset == preset && profile.speedProfile == speed,
+						"Settings replay resolves the requested preset and speed");
+					replay("default", profile);
+				}
+			}
+			FeelProfile tuned{};
+			Check(ParseIniText("[General]\nPreset=Balanced\nWalkSpeedMps=1.55\nPresetToggleKey=0x79\n"
+				"LocomotionToggleKey=0x76\n[Tuning]\nAccelRate=6.4\nBlendDurationScale=0.95\n"
+				"PelvisDynamicsScale=0.75\nSlopePostureScale=0.60\n", tuned) &&
+				tuned.presetToggleVk == 0x79 && tuned.locomotionToggleVk == 0x76 && Near(tuned.walkSpeedMps, 1.55f),
+				"Settings replay loads custom tuning and bindings");
+			replay("tuned", tuned);
+			return;
+		}
+
 		runFullStop("Resp Jog ph0",  FeelPreset::kResponsive, false, 45);
 		runFullStop("Resp Jog ph1",  FeelPreset::kResponsive, false, 52);
 		runFullStop("Resp Jog ph2",  FeelPreset::kResponsive, false, 59);
@@ -6411,6 +6458,17 @@ namespace
 
 int main(int argc, char** argv)
 {
+	if (argc > 1 && std::string_view(argv[1]) == "--settings-trace") {
+		if (argc != 3) return 2;
+		std::ofstream trace(argv[2], std::ios::noreplace);
+		if (!trace) {
+			std::fprintf(stderr, "Use a new output file for the settings trace.\n");
+			return 2;
+		}
+		TestFullBodyStopFluidity(&trace);
+		trace.close();
+		return g_failures ? 1 : trace ? 0 : 2;
+	}
 	if (argc >= 3 && std::string_view(argv[1]) == "--replay") {
 		bool verbose = false, walk = false;
 		std::filesystem::path posePath, packPath;

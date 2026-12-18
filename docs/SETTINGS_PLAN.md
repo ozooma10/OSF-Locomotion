@@ -81,6 +81,8 @@ Deliver each phase with its production tests. Prototype new ranges in private fi
 
 ### 1. Capture the baseline and centralize configuration
 
+See the [settings baseline](SETTINGS_BASELINE.md) for frozen inputs, replay commands and open quality findings.
+
 - Pin the implementation starting commit, runtime, pack and optional plugin versions. Repeat the [travel](WORKBENCH.md#compare-steady-travel-speeds) and [feel](WORKBENCH.md#compare-vanilla-movement-and-presets) courses for the nine existing style and speed combinations. Record the settings, motion traces and reference video. Include representative existing INIs with tuning and key overrides. Earlier [results](VALIDATION.md#release-cleanup-regression) inform the checks but do not qualify new controls.
 - In [LocomotionConfig.h](../src/Config/LocomotionConfig.h), separate saved preferences from the derived `FeelProfile`. Route boot, resets, menu changes and shortcuts through one engine-free resolver. Start from fresh preset values every time. Apply legacy INI tuning, use successfully read Settings values for shared keys, resolve gait speeds, adjust speed-dependent launch and braking, then apply relative percentages once. Preserve the existing live arm spread precedence. Finally call `SyncTrajectoryFromMover` after all mover changes.
 - Retain legacy INI aliases, commented defaults and the walk override across preset changes. For existing slope and pelvis settings, 100% uses the INI scale, with the final product bounded by the existing 0–2 limits. Document that zero in the INI disables that contribution. Reset restores schema defaults with legacy tuning still applied. Keep OSF Settings optional.

@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from compare import MODES, ROW
-from travel import GAITS, cadence, check, cruise, drift, recovery_cm, report
+from travel import GAITS, cadence, check, cruise, drift, recovery_cm, report, walk_retreat
 from speed_profile import PROFILES, settings_hash, validate_profile
 
 
@@ -44,6 +44,22 @@ class TravelTest(unittest.TestCase):
         for p in plants:
             self.assertAlmostEqual(p["toe_cm"], 5 if p["side"] == "L" else 0)
 
+    def test_walk_retreat_resets_at_lift_and_uses_approach_axis(self):
+        t = self.t - 1.
+        rows = np.zeros(len(t), dtype=ROW)
+        rows["x"] = -t
+        rows["z"] = 3.
+        self.feet[:, :, 2] = 3.1
+        self.feet[:, 0, 0] = np.clip(t, 0, .12)
+        self.feet[:, 2, 0] = t
+        self.feet[:, 2, 1] = 5*t
+        self.feet[(t > .08) & (t < .3), 2, 2] = 3.2
+        retreat = walk_retreat(t, rows, self.feet)
+        self.assertAlmostEqual(retreat["left"], 12., places=4)
+        self.assertTrue(7 <= retreat["right"] <= 8.1)
+        with self.assertRaisesRegex(ValueError, "walk brake"):
+            walk_retreat(t[:210], rows[:210], self.feet[:210])
+
     def test_steady_walk_and_missing_trace(self):
         rows = np.zeros(len(self.t), dtype=ROW)
         rows["tick"] = np.rint(1000000 * self.t)
@@ -51,10 +67,13 @@ class TravelTest(unittest.TestCase):
         self.feet[:, :, 2] = .08 * (1 + np.cos(2 * np.pi * self.t[:, None] / 1.4))
         self.feet[:, 2:, 2] = .16 - self.feet[:, 2:, 2]
         leg = dict(action="walk", trial=1, start=0, change=0, release=3400000)
-        self.assertAlmostEqual(cruise(rows, self.feet, 1000000, leg)["speed"], 1.5, places=5)
-        self.feet[-50, 1, 0] = np.nan
+        rows = np.pad(rows, (0, 80), mode="edge")
+        rows["tick"][-80:] += np.arange(1, 81) * 5000
+        feet = np.pad(self.feet, ((0, 80), (0, 0), (0, 0)), mode="edge")
+        self.assertAlmostEqual(cruise(rows, feet, 1000000, leg)["speed"], 1.5, places=5)
+        feet[-130, 1, 0] = np.nan
         with self.assertRaisesRegex(ValueError, "foot"):
-            cruise(rows, self.feet, 1000000, leg)
+            cruise(rows, feet, 1000000, leg)
 
     def captures(self):
         data = {m: dict(game="runtime", fixture="save", probe="observer", harness="h",
