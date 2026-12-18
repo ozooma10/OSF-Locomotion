@@ -565,14 +565,7 @@ namespace OSF::Locomotion::Telemetry
 		}
 	}
 
-	void ProfilerHost::NotifyExternalSessionActive(bool active) noexcept
-	{
-		if (!active) {
-			g_ipcManaged.store(false, std::memory_order_release);
-		}
-	}
-
-	bool ProfilerHost::IsIpcManagedSession() const noexcept
+	bool ProfilerHost::IsIpcManagedSession() noexcept
 	{
 		return g_ipcManaged.load(std::memory_order_acquire);
 	}

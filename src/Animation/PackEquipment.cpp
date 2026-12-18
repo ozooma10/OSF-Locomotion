@@ -1,7 +1,8 @@
 #include "Animation/PackEquipment.h"
 
-#include "RE/B/BSService.h"
-#include "RE/T/TESDataHandler.h"
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 namespace OSF::Locomotion::Animation::PackEquipment
 {

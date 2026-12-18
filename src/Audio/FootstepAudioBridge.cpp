@@ -2,13 +2,6 @@
 #include "API/CharacterBus.h"
 #include "Telemetry/RuntimeProfiler.h"
 
-#include "RE/B/BSFixedString.h"
-#include "RE/P/PlayerCharacter.h"
-#include "REL/ASM.h"
-#include "REL/FHookStore.h"
-#include "REL/THook.h"
-#include "REL/Trampoline.h"
-
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -415,18 +408,12 @@ namespace OSF::Locomotion::Audio
 		}
 	}
 
-	FootstepAudioBridge& FootstepAudioBridge::GetSingleton()
-	{
-		static FootstepAudioBridge instance;
-		return instance;
-	}
-
-	void FootstepAudioBridge::SetRawLayoutSupport(bool supported) noexcept
+	void Footsteps::SetRawLayoutSupport(bool supported) noexcept
 	{
 		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
-	bool FootstepAudioBridge::InstallHook()
+	bool Footsteps::InstallHook()
 	{
 		if (g_installed.load(std::memory_order_acquire)) {
 			return true;
@@ -462,23 +449,18 @@ namespace OSF::Locomotion::Audio
 		return true;
 	}
 
-	void FootstepAudioBridge::SetEnabled(bool enabled) noexcept
+	void Footsteps::SetEnabled(bool enabled) noexcept
 	{
 		g_enabled.store(enabled, std::memory_order_relaxed);
 	}
 
-	bool FootstepAudioBridge::IsEnabled() const noexcept
+	bool Footsteps::IsEnabled() noexcept
 	{
 		return g_enabled.load(std::memory_order_relaxed);
 	}
 
-	bool FootstepAudioBridge::IsInstalled() const noexcept
-	{
-		return g_installed.load(std::memory_order_acquire);
-	}
-
 #if defined(OSF_PRIVATE_WALL)
-	Telemetry::FootstepTrace FootstepAudioBridge::ReadStepCounts() const noexcept
+	Telemetry::FootstepTrace Footsteps::ReadStepCounts() noexcept
 	{
 		return { g_emittedLogCount.load(std::memory_order_relaxed),
 			g_suppressedLogCount.load(std::memory_order_relaxed),
@@ -487,17 +469,17 @@ namespace OSF::Locomotion::Audio
 	}
 #endif
 
-	void FootstepAudioBridge::SetLocomotionActive(bool active) noexcept
+	void Footsteps::SetLocomotionActive(bool active) noexcept
 	{
 		g_locomotionActive.store(active, std::memory_order_relaxed);
 	}
 
-	void FootstepAudioBridge::SetExternalStepSuppression(bool suppress) noexcept
+	void Footsteps::SetExternalStepSuppression(bool suppress) noexcept
 	{
 		g_externalStepSuppression.store(suppress, std::memory_order_relaxed);
 	}
 
-	void FootstepAudioBridge::EmitFootstep(RE::PlayerCharacter* player, FootstepKind kind) noexcept
+	void Footsteps::EmitFootstep(RE::PlayerCharacter* player, FootstepKind kind) noexcept
 	{
 		const auto& sinkHook = SinkHookSlot();
 		if (kind == FootstepKind::kNone ||
@@ -535,7 +517,7 @@ namespace OSF::Locomotion::Audio
 #endif
 	}
 
-	bool FootstepAudioBridge::EmitBusSoundKind(RE::PlayerCharacter* player, std::uint32_t soundKind) noexcept
+	bool Footsteps::EmitBusSoundKind(RE::PlayerCharacter* player, std::uint32_t soundKind) noexcept
 	{
 		const auto& sinkHook = SinkHookSlot();
 		if (!player ||
@@ -569,7 +551,7 @@ namespace OSF::Locomotion::Audio
 		return true;
 	}
 
-	bool FootstepAudioBridge::NotifyPlayerAnimGraph(RE::PlayerCharacter* player, const char* eventTag) noexcept
+	bool Footsteps::NotifyPlayerAnimGraph(RE::PlayerCharacter* player, const char* eventTag) noexcept
 	{
 		if (!player || !eventTag || eventTag[0] == '\0' ||
 		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
@@ -590,13 +572,13 @@ namespace OSF::Locomotion::Audio
 		return true;
 	}
 
-	void FootstepAudioBridge::PauseSlideAndCover() noexcept
+	void Footsteps::PauseSlideAndCover() noexcept
 	{
 		std::scoped_lock lock{ g_slideCoverLock };
 		g_slideCover.Pause();
 	}
 
-	Movement::SlideCoverGuard::State FootstepAudioBridge::UpdateSlideAndCover(
+	Movement::SlideCoverGuard::State Footsteps::UpdateSlideAndCover(
 		std::uint64_t nowNs, bool sliding, bool cover, bool jumpStart) noexcept
 	{
 		std::scoped_lock lock{ g_slideCoverLock };
@@ -605,48 +587,41 @@ namespace OSF::Locomotion::Audio
 		return g_slideCover.Update(nowNs, sliding, cover, event);
 	}
 
-	bool FootstepAudioBridge::IsGravDashActive() const noexcept
+	bool Footsteps::IsGravDashActive() noexcept
 	{
 		const auto until = g_gravDashActiveUntilNs.load(std::memory_order_relaxed);
 		return until != 0ull && NowSteadyNs() < until;
 	}
 
-	bool FootstepAudioBridge::IsPowerCastingActive() const noexcept
+	bool Footsteps::IsPowerCastingActive() noexcept
 	{
 		const auto until = g_powerCastActiveUntilNs.load(std::memory_order_relaxed);
 		return until != 0ull && NowSteadyNs() < until;
 	}
 
-	bool FootstepAudioBridge::IsPowerTargetAimActive() const noexcept
+	bool Footsteps::IsPowerTargetAimActive() noexcept
 	{
 		const auto until = g_powerTargetAimUntilNs.load(std::memory_order_relaxed);
 		return until != 0ull && NowSteadyNs() < until;
 	}
 
-	void FootstepAudioBridge::ClearPowerCastState() noexcept
-	{
-		g_powerCastActiveUntilNs.store(0ull, std::memory_order_relaxed);
-		g_powerTargetAimPendingFire.store(false, std::memory_order_relaxed);
-		g_powerTargetAimUntilNs.store(0ull, std::memory_order_relaxed);
-	}
-
-	bool FootstepAudioBridge::IsExternalGlideActive() const noexcept
+	bool Footsteps::IsExternalGlideActive() noexcept
 	{
 		return g_externalGlideActive.load(std::memory_order_acquire);
 	}
 
-	void FootstepAudioBridge::ClearExternalGlide() noexcept
+	void Footsteps::ClearExternalGlide() noexcept
 	{
 		g_externalGlideActive.store(false, std::memory_order_release);
 	}
 
-	bool FootstepAudioBridge::IsCombatRaiseEventActive() const noexcept
+	bool Footsteps::IsCombatRaiseEventActive() noexcept
 	{
 		const auto until = g_combatRaiseEventUntilNs.load(std::memory_order_relaxed);
 		return until != 0ull && NowSteadyNs() < until;
 	}
 
-	void FootstepAudioBridge::OnWorldReset() noexcept
+	void Footsteps::OnWorldReset() noexcept
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
 		g_externalStepSuppression.store(false, std::memory_order_relaxed);

@@ -10,32 +10,17 @@
 
 #include <string_view>
 
-namespace OSF::Locomotion::Telemetry
+namespace OSF::Locomotion::Telemetry::ProfilerHost
 {
-	class ProfilerHost
-	{
-	public:
-		static ProfilerHost& GetSingleton() noexcept
-		{
-			static ProfilerHost instance;
-			return instance;
-		}
-
 #if OSF_LOCOMOTION_PROFILING
-		void Initialize(std::string_view dllVersion, std::string_view gameVersion);
-		void OnMainThreadFrame() noexcept;
-		void OnWorldReset(const char* reason);
-		void NotifyExternalSessionActive(bool active) noexcept;
-		[[nodiscard]] bool IsIpcManagedSession() const noexcept;
+	void Initialize(std::string_view dllVersion, std::string_view gameVersion);
+	void OnMainThreadFrame() noexcept;
+	void OnWorldReset(const char* reason);
+	[[nodiscard]] bool IsIpcManagedSession() noexcept;
 #else
-		void Initialize(std::string_view, std::string_view) noexcept {}
-		void OnMainThreadFrame() noexcept {}
-		void OnWorldReset(const char*) noexcept {}
-		void NotifyExternalSessionActive(bool) noexcept {}
-		[[nodiscard]] bool IsIpcManagedSession() const noexcept { return false; }
+	inline void Initialize(std::string_view, std::string_view) noexcept {}
+	inline void OnMainThreadFrame() noexcept {}
+	inline void OnWorldReset(const char*) noexcept {}
+	[[nodiscard]] inline bool IsIpcManagedSession() noexcept { return false; }
 #endif
-
-	private:
-		ProfilerHost() = default;
-	};
 }

@@ -41,9 +41,6 @@
 
 #include "ozz/animation/runtime/blending_job.h"
 
-#include "RE/B/BGSModelNode.h"
-#include "RE/P/PlayerCamera.h"
-
 #include <Windows.h>
 #include <ShlObj.h>
 #ifdef ERROR
@@ -51,12 +48,23 @@
 #endif
 #include <immintrin.h>
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
@@ -1176,7 +1184,7 @@ namespace OSF::Locomotion::Animation
 			if (ctx.isFirstPerson) return "firstPerson";
 			if (ctx.weaponState != 0 && !cachedFeel.enableCombatLocomotion) return "combatLocomotionOff";
 			if (ctx.weaponState != 0 &&
-			    !Movement::DirectionalController::GetSingleton().IsLoweredWeapon360Active() &&
+			    !Movement::Directional::IsLoweredWeapon360Active() &&
 			    !combatBank.loaded) return "weaponDrawn(noCombatBank)";
 			if (ctx.isSittingOrSleeping) return "sitting";
 			if (ctx.isScannerOpen) return "scanner";
@@ -1230,8 +1238,8 @@ namespace OSF::Locomotion::Animation
 		{
 			const AirborneYieldReason airYieldReason = airStep.yieldReason;
 			stopRotation = {};
-			Movement::DirectionalController::GetSingleton().ClearRootMotionDrive();
-			Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
+			Movement::Directional::ClearRootMotionDrive();
+			Audio::Footsteps::SetLocomotionActive(false);
 			footstepCtrl.Reset();
 			const bool preserveYieldedAir =
 				(airYieldReason == AirborneYieldReason::kBoostPack ||
@@ -1651,7 +1659,7 @@ namespace OSF::Locomotion::Animation
 			const bool combatNoBodyTwist = combatMode && combatTurnGate.UpdateSuppressTwist(
 				ctx.headingRad,
 				deltaTime,
-				Movement::DirectionalController::GetSingleton().IsCameraFreeOrbiting(),
+				Movement::Directional::IsCameraFreeOrbiting(),
 				loweredWeapon,
 				stationaryGroundedForGate,
 				curIsStandTurn);
@@ -2318,7 +2326,6 @@ namespace OSF::Locomotion::Animation
 				out.disableAdditiveLeans *= invW;
 			}
 
-			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 			if ((!activeClip.isStop && !activeClip.isStandTurn) || hasMoveInput || combatMode || airStep.ownsPose || ctx.isSneaking) {
 				stopRotation = {};
 			} else if (switchedClip) {
@@ -2327,15 +2334,15 @@ namespace OSF::Locomotion::Animation
 			if (airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
 				// Standing / neutralized landing absorption: keep feet planted during the brief Land_Stand
 				// impact squat instead of accelerating across 0 m/s planted feet when WASD is held.
-				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kLandHold, 0.0f, false);
+				Movement::Directional::UpdateRootMotionDrive(Movement::RootMotionMode::kLandHold, 0.0f, false);
 			} else if (airStep.ownsPose || wall.Blocked()) {
 				// A visual stop against a wall must never drive a physical stop or turn.
-				dirCtrl.ClearRootMotionDrive();
+				Movement::Directional::ClearRootMotionDrive();
 			} else if (phaseMatchActive) {
 				const float curClipF = localTimeSec * activeClip.fps;
 				const bool clipPostApex = curClipF >= static_cast<float>(turnPhase.CachedApexFrame());
 				const float scaledClipYawCw = -out.effectiveYawRateCcw;
-				dirCtrl.UpdateRootMotionDrive(
+				Movement::Directional::UpdateRootMotionDrive(
 					query.steerSprint ? Movement::RootMotionMode::kSteeredTurn180 : Movement::RootMotionMode::kTurn180,
 					out.effectiveRootSpeed,
 					clipPostApex,
@@ -2343,23 +2350,23 @@ namespace OSF::Locomotion::Animation
 					out.turnMatch.remainingClipYawRad >= 0.08f);
 			} else if (stopRotation.Active()) {
 				const float heading = stopRotation.HeadingAt(db, activeClip, localTimeSec + deltaTime * playRate);
-				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStopFacing, 0.0f, false, 0.0f, false, heading);
+				Movement::Directional::UpdateRootMotionDrive(Movement::RootMotionMode::kStopFacing, 0.0f, false, 0.0f, false, heading);
 			} else if (stopDebouncePending && !hasMoveInput && query.stopFacing.coastCw != 0.0f) {
 				// Continue the current curve while waiting for a real release.
 				// Only the selected clip may finish a turn toward the last movement input.
 				const float heading = ctx.headingRad + query.stopFacing.Coast(deltaTime);
-				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStopFacing, 0.0f, false, 0.0f, false, heading);
+				Movement::Directional::UpdateRootMotionDrive(Movement::RootMotionMode::kStopFacing, 0.0f, false, 0.0f, false, heading);
 			} else if (activeClip.isMicroStep && !hasMoveInput) {
 				// Micro-steps are 0.6 m authored impulse steps; keep root-motion coupling active.
-				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, out.effectiveRootSpeed, false);
+				Movement::Directional::UpdateRootMotionDrive(Movement::RootMotionMode::kStop, out.effectiveRootSpeed, false);
 			} else if (activeClip.isStop && !hasMoveInput &&
 			           (activeClip.stopZeroSpeedFrame == 0u || query.predictedStopDistM < 0.0f)) {
 				// Fallback when a Stop clip lacks distance-matching metadata.
-				dirCtrl.UpdateRootMotionDrive(Movement::RootMotionMode::kStop, out.effectiveRootSpeed, false);
+				Movement::Directional::UpdateRootMotionDrive(Movement::RootMotionMode::kStop, out.effectiveRootSpeed, false);
 			} else {
 				// SmoothMover controls braking distance. Feeding the warped stop back
 				// into the mover would create a feedback loop.
-				dirCtrl.ClearRootMotionDrive();
+				Movement::Directional::ClearRootMotionDrive();
 			}
 
 			// Compute the root offset before blending so each slot can warp from its
@@ -2374,7 +2381,7 @@ namespace OSF::Locomotion::Animation
 				offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
 				out.offsetRootCw = 0.0f;
 			} else if (combatMode) {
-				const bool combatSnapAlign = dirCtrl.IsCombatSnapAlignActive();
+				const bool combatSnapAlign = Movement::Directional::IsCombatSnapAlignActive();
 				const bool stationaryGrounded = !combatSnapAlign && !hasMoveInput && (query.actualSpeedXY < 0.30f) &&
 				                                !airStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
 				if (stationaryGrounded) {
@@ -2681,7 +2688,7 @@ namespace OSF::Locomotion::Animation
 			const bool isIdleOrStopping = isIdleClip || activeClip.isStop || activeClip.isMicroStep;
 			float offsetRootCw = sampled.offsetRootCw;
 			const bool combatSnapAlign =
-				combatMode && Movement::DirectionalController::GetSingleton().IsCombatSnapAlignActive();
+				combatMode && Movement::Directional::IsCombatSnapAlignActive();
 			if (combatMode && !combatSnapAlign && !sampled.entering && !sampled.combatFreeOrbit &&
 			    !airStep.ownsPose && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
 			    !activeClip.isStop && !activeClip.isMicroStep && ActiveBank().hasIdleHipsRef &&
@@ -3495,8 +3502,7 @@ namespace OSF::Locomotion::Animation
 			// JumpUp / JumpDown / JumpLand tags pass through untouched; apply a 150ms grace window on
 			// touchdown so landing never double-thuds on top of JumpLand.
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootstepDetect);
-			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
-			footAudio.SetLocomotionActive(true);
+			Audio::Footsteps::SetLocomotionActive(true);
 			if (airStep.isAirbornePose || wall.Planted()) {
 				footstepCtrl.Reset();
 				return Audio::FootstepKind::kNone;
@@ -3505,7 +3511,7 @@ namespace OSF::Locomotion::Animation
 				footstepCtrl.ResetWithGrace(0.15f);
 				return Audio::FootstepKind::kNone;
 			}
-			if (footAudio.IsEnabled() && ctx.player) {
+			if (Audio::Footsteps::IsEnabled() && ctx.player) {
 				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn ||
 				                          activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn || airStep.isLandingPose;
 				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
@@ -3985,11 +3991,10 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::OnWorldReset()
 	{
 		std::scoped_lock l{ m_impl->lock };
-		auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-		dirCtrl.SetSmoothMoverAllowed(false);
-		dirCtrl.SetCombatSmoothMoverAllowed(false);
-		dirCtrl.SetNativeMovementOverride(false);
-		dirCtrl.SetPowerTargetAimActive(false);
+		Movement::Directional::SetSmoothMoverAllowed(false);
+		Movement::Directional::SetCombatSmoothMoverAllowed(false);
+		Movement::Directional::SetNativeMovementOverride(false);
+		Movement::Directional::SetPowerTargetAimActive(false);
 		PackEquipment::Reset();
 		m_impl->binding.Invalidate();
 		m_impl->trajectory.Reset();
@@ -4117,21 +4122,19 @@ namespace OSF::Locomotion::Animation
 				m_impl->wallStep.Reset();
 #endif
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
-				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-				dirCtrl.SetRigCompatible(!m_impl->rigIncompatible);
-				dirCtrl.SetSmoothMoverAllowed(false);
-				dirCtrl.SetCombatSmoothMoverAllowed(false);
-				dirCtrl.SetNativeMovementOverride(false);
-				dirCtrl.SetPowerTargetAimActive(false);
-				dirCtrl.SetLoweredWeapon360Blocked(false);
-				dirCtrl.SetInteractionFacingBlocked(false);
-				Audio::FootstepAudioBridge::GetSingleton().SetLocomotionActive(false);
+				Movement::Directional::SetRigCompatible(!m_impl->rigIncompatible);
+				Movement::Directional::SetSmoothMoverAllowed(false);
+				Movement::Directional::SetCombatSmoothMoverAllowed(false);
+				Movement::Directional::SetNativeMovementOverride(false);
+				Movement::Directional::SetPowerTargetAimActive(false);
+				Movement::Directional::SetLoweredWeapon360Blocked(false);
+				Movement::Directional::SetInteractionFacingBlocked(false);
+				Audio::Footsteps::SetLocomotionActive(false);
 				return status;
 			}
-			Movement::DirectionalController::GetSingleton().SetRigCompatible(true);
+			Movement::Directional::SetRigCompatible(true);
 
 			float* localBuf = reinterpret_cast<float*>(modelNode->rig->local->data);
-			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 			const auto& authMotion = ctx.motion;
 
 			float clampedDt = 1.0f / 60.0f;
@@ -4180,7 +4183,7 @@ namespace OSF::Locomotion::Animation
 				!ctx.osfBlocksLocomotion &&
 				!leaseYieldFullBody;
 			const bool wantsHolstered = baseCommon && (ctx.weaponState == 0) && !ctx.input.IsHeld(Input::Action::kDraw);
-			const bool loweredWeapon360Active = (ctx.weaponState != 0) && dirCtrl.IsLoweredWeapon360Active();
+			const bool loweredWeapon360Active = (ctx.weaponState != 0) && Movement::Directional::IsLoweredWeapon360Active();
 			const bool forceTargetStrafe = ctx.isPowerTargetAim && interactYield.powerCastHeld;
 			BankMode targetBankMode = BankMode::kNone;
 			if (baseCommon && ctx.weaponState != 0) {
@@ -4198,7 +4201,7 @@ namespace OSF::Locomotion::Animation
 			} else if (wantsHolstered) {
 				const bool forceHolsteredTargetStrafe = forceTargetStrafe && m_impl->combatBank.loaded;
 				const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
-					dirCtrl.IsEnabled() && !forceHolsteredTargetStrafe,
+					Movement::Directional::IsEnabled() && !forceHolsteredTargetStrafe,
 					m_impl->combatBank.loaded);
 				if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
 					targetBankMode = BankMode::kHolsteredFullBody;
@@ -4322,7 +4325,7 @@ namespace OSF::Locomotion::Animation
 					const auto hit = StarfieldTerrainProbe::CastWorldRay(ctx.player, world, start, end);
 					if (!hit.valid) return {};
 					const auto& n = hit.normalWorld;
-					const auto contact = dirCtrl.ReadPlayerHavokContact();
+					const auto contact = Movement::Directional::ReadPlayerHavokContact();
 					const bool touching = contact.valid && contact.wallContact &&
 						contact.wallNormal[0] * n.x + contact.wallNormal[1] * n.y > 0.75f;
 					return { hit.distanceM, n.x, n.y, n.z, contact.capsuleRadiusM, touching };
@@ -4333,15 +4336,15 @@ namespace OSF::Locomotion::Animation
 #endif
 			const bool blocked = m_impl->wall.Blocked();
 			const float matchMoveMag = blocked ? Math::FastHypot(ctx.input.moveX, ctx.input.moveY) : rawMoveMag;
-			const bool inReversalPivot = !combatMode && !blocked && dirCtrl.InReversalPivot();
-			const float committedTurnSign = !combatMode && !blocked ? dirCtrl.CommittedTurnSign() : 0.0f;
-			const float activeTurnSign = !combatMode && !blocked ? dirCtrl.ActiveTurnSign() : 0.0f;
-			const bool walkMode = dirCtrl.IsWalkMode();
-			const float liveSpeedScale = dirCtrl.LiveSpeedScale();
-			const float desiredPhysSpeed = blocked ? Math::FastHypot(authMotion.velX, authMotion.velY) : dirCtrl.DesiredTargetSpeedMps();
+			const bool inReversalPivot = !combatMode && !blocked && Movement::Directional::InReversalPivot();
+			const float committedTurnSign = !combatMode && !blocked ? Movement::Directional::CommittedTurnSign() : 0.0f;
+			const float activeTurnSign = !combatMode && !blocked ? Movement::Directional::ActiveTurnSign() : 0.0f;
+			const bool walkMode = Movement::Directional::IsWalkMode();
+			const float liveSpeedScale = Movement::Directional::LiveSpeedScale();
+			const float desiredPhysSpeed = blocked ? Math::FastHypot(authMotion.velX, authMotion.velY) : Movement::Directional::DesiredTargetSpeedMps();
 			// A held sprint may have been denied by the native walk cap. Match the resolved gait.
 			const bool effectiveSprint = !ctx.isSneaking && Movement::HasActiveMoveInput(matchMoveMag) && !walkMode &&
-			                             (ctx.isSprinting || (!combatMode && dirCtrl.IsSprinting()));
+			                             (ctx.isSprinting || (!combatMode && Movement::Directional::IsSprinting()));
 			const bool likelyStationaryCombat = combatMode && (m_impl->mode == DriveMode::kActive) &&
 			                                    !rawHasMoveInput &&
 			                                    (m_impl->trajectory.SmoothedSpeedXY() < 0.30f);
@@ -4390,7 +4393,7 @@ namespace OSF::Locomotion::Animation
 					CarryWalkSupport(query, m_impl->footLock);
 				}
 			}
-			dirCtrl.UpdateCapsuleVelocity(blocked ? rawCtx.motion.velX : m_impl->trajectory.SmoothedVelX(),
+			Movement::Directional::UpdateCapsuleVelocity(blocked ? rawCtx.motion.velX : m_impl->trajectory.SmoothedVelX(),
 				blocked ? rawCtx.motion.velY : m_impl->trajectory.SmoothedVelY());
 
 			// Gather current 3D actor-local foot positions for exact Lfoot/Rfoot pose matching against .mmdb.
@@ -4494,7 +4497,7 @@ namespace OSF::Locomotion::Animation
 				wantsActive &&
 				(targetBankMode == BankMode::kHolsteredFullBody ||
 				 targetBankMode == BankMode::kWeaponLowered360LowerBody ||
-				 (targetBankMode == BankMode::kHolsteredStrafeFullBody && dirCtrl.IsEnabled()));
+				 (targetBankMode == BankMode::kHolsteredStrafeFullBody && Movement::Directional::IsEnabled()));
 			const bool combatSmoothActive =
 				wantsActive && !holsteredSmoothActive && combatMode;
 			const bool externalMoveYield = leaseYieldMovement || extDriveActive || ctx.isGravDashing || ctx.isExternalGlide;
@@ -4534,7 +4537,7 @@ namespace OSF::Locomotion::Animation
 				status.gait = kOSFGait_Run;
 			}
 
-			dirCtrl.SetSneaking(ctx.isSneaking);
+			Movement::Directional::SetSneaking(ctx.isSneaking);
 			// Note: when MotionMatching is OFF while 360° directional is ON (3-way A/B test mode:
 			// "360° + vanilla anim"), SmoothMover yields so vanilla root-motion plays cleanly along
 			// 360° heading, while real native overrides (airborne/mantle/slide/cover/bleedout/sit)
@@ -4573,12 +4576,12 @@ namespace OSF::Locomotion::Animation
 				ctx.isClimbingLadder || ctx.isMantling || ctx.isGravDashing ||
 				isBoostOrGlide || ctx.isFurnitureExit || ctx.isPairedAnim ||
 				ctx.isStaggered || ctx.isBleedingOut || interactYield.fullBodyActionHeld;
-			dirCtrl.SetInteractionFacingBlocked(interactYield.fullBodyActionHeld || stationaryAnimObj ||
+			Movement::Directional::SetInteractionFacingBlocked(interactYield.fullBodyActionHeld || stationaryAnimObj ||
 				(stationaryPowerCast && !allowPowerTargetAim) || ctx.isInCover || ctx.isSliding ||
 				ctx.isMantling || ctx.isClimbingLadder);
-			dirCtrl.SetLoweredWeapon360Blocked(blockLowered360Special);
-			dirCtrl.SetPowerTargetAimActive(allowPowerTargetAim);
-			dirCtrl.SetNativeMovementOverride(realNativeOverride);
+			Movement::Directional::SetLoweredWeapon360Blocked(blockLowered360Special);
+			Movement::Directional::SetPowerTargetAimActive(allowPowerTargetAim);
+			Movement::Directional::SetNativeMovementOverride(realNativeOverride);
 			// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so Frame-0 transitions
 			// between Weapon-Lowered Free-360° and 8-Way Combat Strafe carry velocity with zero 1-frame gap.
 			const bool allow360Smooth =
@@ -4589,8 +4592,8 @@ namespace OSF::Locomotion::Animation
 				(combatSmoothActive ||
 				 (wantsActive && targetBankMode == BankMode::kWeaponLowered360LowerBody && m_impl->combatBank.loaded)) &&
 				!airStep.isAirbornePose && !externalMoveYield;
-			dirCtrl.SetSmoothMoverAllowed(allow360Smooth);
-			dirCtrl.SetCombatSmoothMoverAllowed(allowCombatSmooth);
+			Movement::Directional::SetSmoothMoverAllowed(allow360Smooth);
+			Movement::Directional::SetCombatSmoothMoverAllowed(allowCombatSmooth);
 			if (blocked || !allow360Smooth || combatMode || realNativeOverride || blockLowered360Special ||
 			    allowPowerTargetAim || airStep.ownsPose || !activeDb.hasDirectionalStops) {
 				query.stopFacing = {};
@@ -4642,7 +4645,7 @@ namespace OSF::Locomotion::Animation
 		// Dispatch native BGSFootstepManager outside m_impl->lock so our
 		// mutex is never held across Starfield systems.
 		if (pendingFootstep != Audio::FootstepKind::kNone && ctx.player) {
-			Audio::FootstepAudioBridge::GetSingleton().EmitFootstep(ctx.player, pendingFootstep);
+			Audio::Footsteps::EmitFootstep(ctx.player, pendingFootstep);
 		}
 		return status;
 	}

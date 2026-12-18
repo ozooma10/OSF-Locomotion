@@ -7,8 +7,6 @@
 // hknpBSFootIKMultiCollector stair/ledge fallback, ignoring the player's own collision group
 // automatically and running safely from Starfield's worker threads inside BGSModelNode::Update.
 
-#include "RE/P/PlayerCharacter.h"
-#include "REL/Relocation.h"
 #include "Telemetry/RigMath.h"
 
 #include <algorithm>

@@ -15,35 +15,24 @@
 #	include "Telemetry/ControllerTrace.h"
 #endif
 
-#include "RE/A/ActorValueInfo.h"
-#include "RE/A/ActorValueOwner.h"
-#include "RE/A/ActorValues.h"
-#include "RE/B/BSFixedString.h"
-#include "RE/B/BSInputEnableManager.h"
-#include "RE/C/ControlMap.h"
-#include "RE/M/Main.h"
-#include "RE/N/NiNode.h"
-#include "RE/P/PlayerCamera.h"
-#include "RE/P/PlayerCharacter.h"
-#include "RE/U/UI.h"
-#include "REL/ASM.h"
-#include "REL/FHookStore.h"
-#include "REL/THook.h"
-#include "REL/Trampoline.h"
-
 #include <Windows.h>
 #ifdef ERROR
 #undef ERROR
 #endif
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <intrin.h>
 #include <mutex>
 #include <optional>
+#include <string_view>
+#include <utility>
 
 namespace OSF::Locomotion::Movement
 {
@@ -370,11 +359,11 @@ namespace OSF::Locomotion::Movement
 		// Only the writer may nest these locks, always g_stateLock then g_motionLock.
 		std::mutex g_motionLock;
 		std::int64_t g_lastFilterQpc = 0;
-		DirectionalController::AuthoritativeMotionSample g_motion{};
+		Directional::AuthoritativeMotionSample g_motion{};
 		std::atomic_bool g_hasStopHeading{ false };
 
 		void PublishMotion(std::int64_t qpc, float deltaTime,
-			DirectionalController::AuthoritativeMotionSample sample = {}) noexcept
+			Directional::AuthoritativeMotionSample sample = {}) noexcept
 		{
 			if (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.08f) {
 				sample.hasSimDt = true;
@@ -931,9 +920,8 @@ namespace OSF::Locomotion::Movement
 				input.lastCombatInputNs != 0ull &&
 				nowNs >= input.lastCombatInputNs &&
 				(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
-			const auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
-			const bool combatEventNow = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
-			const bool powerTargetAimNow = footAudio.IsPowerTargetAimActive();
+			const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
+			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
 
 			const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
 			bool enabledNow = false;
@@ -1144,8 +1132,7 @@ namespace OSF::Locomotion::Movement
 			if ((API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u) {
 				return true;
 			}
-			const auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
-			return footAudio.IsGravDashActive() || footAudio.IsExternalGlideActive();
+			return Audio::Footsteps::IsGravDashActive() || Audio::Footsteps::IsExternalGlideActive();
 		}
 
 		void Hook_ArbiterSetDelta(void* arbiter, float* dPos, const float* dRot)
@@ -1301,7 +1288,7 @@ namespace OSF::Locomotion::Movement
 								// ApplyMovement can submit zero rotation on neutral input.
 								// Restore only the filtered stop target, also on the arbiter path.
 								if (checkStop && holsteredActive) {
-									const auto motion = DirectionalController::GetSingleton().ReadAuthoritativeMotion();
+									const auto motion = Directional::ReadAuthoritativeMotion();
 									if (motion.hasVelocity) {
 										motion.stopHeading.Commit(player->data.angle.z, dt,
 											std::hypot(input.moveX, input.moveY), dRot[2],
@@ -1348,7 +1335,7 @@ namespace OSF::Locomotion::Movement
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			// Record the local delta actually submitted to the game, including the
 			// arbiter path. Keep it distinct from the resulting capsule displacement.
-			if (Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+			if (Telemetry::Observer::IsRecording()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && actor == static_cast<const void*>(player)) {
 					LARGE_INTEGER now{};
@@ -1641,7 +1628,7 @@ namespace OSF::Locomotion::Movement
 				}
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (ctrl && moveInput && Telemetry::TelemetryObserver::GetSingleton().IsRecording() &&
+				if (ctrl && moveInput && Telemetry::Observer::IsRecording() &&
 				    ctrl == ReadPlayerCharController(player)) {
 					return TraceControllerMove<HookMember>(ctrl, moveInput, player);
 				}
@@ -1892,7 +1879,7 @@ namespace OSF::Locomotion::Movement
 
 			SmoothMover::StepOutput smoothOut{};
 			GaitSpeedResolver::Output gaitOut{};
-			DirectionalController::AuthoritativeMotionSample sample{};
+			Directional::AuthoritativeMotionSample sample{};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			sample.trace.inputX = input.moveX;
 			sample.trace.inputY = input.moveY;
@@ -2099,18 +2086,12 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	DirectionalController& DirectionalController::GetSingleton()
-	{
-		static DirectionalController instance;
-		return instance;
-	}
-
-	void DirectionalController::SetRawLayoutSupport(bool supported) noexcept
+	void Directional::SetRawLayoutSupport(bool supported) noexcept
 	{
 		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::CheckRuntimeLayout() const noexcept
+	bool Directional::CheckRuntimeLayout() noexcept
 	{
 		if (!HasVtableSubobjectOffset(kThirdPersonStateVtbl, 0)) {
 			REX::ERROR("[Directional] AddressLib ID {} is not ThirdPersonState primary vtable — refusing hooks",
@@ -2153,7 +2134,7 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
-	bool DirectionalController::InstallHooks()
+	bool Directional::InstallHooks()
 	{
 		if (!g_rawLayoutSupported.load(std::memory_order_acquire)) {
 			return false;
@@ -2322,82 +2303,77 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
-	void DirectionalController::SetEnabled(bool enabled) noexcept
+	void Directional::SetEnabled(bool enabled) noexcept
 	{
 		g_enabled.store(enabled, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetRigCompatible(bool compatible) noexcept
+	void Directional::SetRigCompatible(bool compatible) noexcept
 	{
 		g_rigCompatible.store(compatible, std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::IsEnabled() const noexcept
+	bool Directional::IsEnabled() noexcept
 	{
 		return g_effectiveDirectionalEnabled.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::IsActive() const noexcept
-	{
-		return g_active.load(std::memory_order_relaxed);
-	}
-
-	bool DirectionalController::IsLoweredWeapon360Active() const noexcept
+	bool Directional::IsLoweredWeapon360Active() noexcept
 	{
 		return g_loweredWeapon360Active.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::IsCombatSnapAlignActive() const noexcept
+	bool Directional::IsCombatSnapAlignActive() noexcept
 	{
 		return g_combatSnapAlignActive.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::InReversalBrake() const noexcept
+	bool Directional::InReversalBrake() noexcept
 	{
 		return g_inReversalBrake.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::InReversalPivot() const noexcept
+	bool Directional::InReversalPivot() noexcept
 	{
 		return g_inReversalPivot.load(std::memory_order_relaxed);
 	}
 
-	float DirectionalController::CommittedTurnSign() const noexcept
+	float Directional::CommittedTurnSign() noexcept
 	{
 		return g_committedTurnSign.load(std::memory_order_relaxed);
 	}
 
-	float DirectionalController::ActiveTurnSign() const noexcept
+	float Directional::ActiveTurnSign() noexcept
 	{
 		return g_activeTurnSign.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::IsWalkMode() const noexcept
+	bool Directional::IsWalkMode() noexcept
 	{
 		return g_walkMode.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::IsSprinting() const noexcept
+	bool Directional::IsSprinting() noexcept
 	{
 		return g_sprinting.load(std::memory_order_relaxed);
 	}
 
-	float DirectionalController::LiveSpeedScale() const noexcept
+	float Directional::LiveSpeedScale() noexcept
 	{
 		return g_liveSpeedScale.load(std::memory_order_relaxed);
 	}
 
-	float DirectionalController::DesiredTargetSpeedMps() const noexcept
+	float Directional::DesiredTargetSpeedMps() noexcept
 	{
 		return g_desiredTargetSpeed.load(std::memory_order_relaxed);
 	}
 
-	bool DirectionalController::IsScannerOpen() const noexcept
+	bool Directional::IsScannerOpen() noexcept
 	{
 		return g_scannerOpen.load(std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetSmoothMoverAllowed(bool allowed) noexcept
+	void Directional::SetSmoothMoverAllowed(bool allowed) noexcept
 	{
 		g_smoothMoverAllowed.store(allowed, std::memory_order_relaxed);
 		if (!allowed && !g_combatSmoothAllowed.load(std::memory_order_relaxed)) {
@@ -2406,7 +2382,7 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	void DirectionalController::SetCombatSmoothMoverAllowed(bool allowed) noexcept
+	void Directional::SetCombatSmoothMoverAllowed(bool allowed) noexcept
 	{
 		g_combatSmoothAllowed.store(allowed, std::memory_order_relaxed);
 		if (!allowed && !g_smoothMoverAllowed.load(std::memory_order_relaxed)) {
@@ -2415,7 +2391,7 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	void DirectionalController::SetNativeMovementOverride(bool overrideNative) noexcept
+	void Directional::SetNativeMovementOverride(bool overrideNative) noexcept
 	{
 		g_nativeMovementOverride.store(overrideNative, std::memory_order_relaxed);
 		if (overrideNative) {
@@ -2424,17 +2400,17 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	void DirectionalController::SetSneaking(bool sneaking) noexcept
+	void Directional::SetSneaking(bool sneaking) noexcept
 	{
 		g_sneaking.store(sneaking, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetPowerTargetAimActive(bool active) noexcept
+	void Directional::SetPowerTargetAimActive(bool active) noexcept
 	{
 		g_powerTargetAimActive.store(active, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SetInteractionFacingBlocked(bool blocked) noexcept
+	void Directional::SetInteractionFacingBlocked(bool blocked) noexcept
 	{
 		g_interactionFacingBlocked.store(blocked, std::memory_order_relaxed);
 		if (blocked) {
@@ -2445,18 +2421,18 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	void DirectionalController::SetLoweredWeapon360Blocked(bool blocked) noexcept
+	void Directional::SetLoweredWeapon360Blocked(bool blocked) noexcept
 	{
 		g_lowered360Blocked.store(blocked, std::memory_order_relaxed);
 	}
 
-	void DirectionalController::UpdateCapsuleVelocity(float velX, float velY) noexcept
+	void Directional::UpdateCapsuleVelocity(float velX, float velY) noexcept
 	{
 		g_velX.store(velX, std::memory_order_relaxed);
 		g_velY.store(velY, std::memory_order_relaxed);
 	}
 
-	DirectionalController::AuthoritativeMotionSample DirectionalController::ReadAuthoritativeMotion() const noexcept
+	Directional::AuthoritativeMotionSample Directional::ReadAuthoritativeMotion() noexcept
 	{
 		AuthoritativeMotionSample out{};
 		double invFreq = g_qpcInvFreqAtomic.load(std::memory_order_relaxed);
@@ -2490,7 +2466,7 @@ namespace OSF::Locomotion::Movement
 		return out;
 	}
 
-	void DirectionalController::UpdateRootMotionDrive(
+	void Directional::UpdateRootMotionDrive(
 		RootMotionMode mode,
 		float          speedMps,
 		bool           postApex,
@@ -2516,7 +2492,7 @@ namespace OSF::Locomotion::Movement
 		g_rmSlot = next;
 	}
 
-	void DirectionalController::ClearRootMotionDrive() noexcept
+	void Directional::ClearRootMotionDrive() noexcept
 	{
 		std::scoped_lock rml{ g_rmLock };
 		g_hasStopHeading.store(false, std::memory_order_release);
@@ -2524,7 +2500,7 @@ namespace OSF::Locomotion::Movement
 		g_rmSlot.qpc = 0;
 	}
 
-	bool DirectionalController::TryGetCameraWorldYaw(float& outYawRad) const noexcept
+	bool Directional::TryGetCameraWorldYaw(float& outYawRad) noexcept
 	{
 		if (!g_hasCamWorldYaw.load(std::memory_order_acquire)) {
 			return false;
@@ -2533,7 +2509,7 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
-	bool DirectionalController::TryGetCameraWorldPitch(float& outPitchRad) const noexcept
+	bool Directional::TryGetCameraWorldPitch(float& outPitchRad) noexcept
 	{
 		if (!g_hasCamWorldPitch.load(std::memory_order_relaxed)) {
 			return false;
@@ -2542,12 +2518,12 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
-	bool DirectionalController::IsCameraFreeOrbiting() const noexcept
+	bool Directional::IsCameraFreeOrbiting() noexcept
 	{
 		return g_cameraFreeOrbiting.load(std::memory_order_relaxed);
 	}
 
-	void DirectionalController::SyncMenuAndCameraState() noexcept
+	void Directional::SyncMenuAndCameraState() noexcept
 	{
 		const bool scannerOpen = ProbeHandScannerOpenMainThread();
 		g_scannerOpen.store(scannerOpen, std::memory_order_relaxed);
@@ -2607,7 +2583,6 @@ namespace OSF::Locomotion::Movement
 			(tpValid && (*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(tpState) + kTpIsAimingOffset) != 0u)) ||
 			ProbePlayerNativeAiming(player);
 		const auto weaponPosture = ProbePlayerWeaponPosture(player, weaponState, preIsAiming);
-		const auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
 
 		LoweredWeapon360Controller::Output out{};
 		bool  snappedOut = false;
@@ -2641,9 +2616,9 @@ namespace OSF::Locomotion::Movement
 				.meleeHeld = input.IsHeld(Input::Action::kMelee),
 				.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 				.recentCombatInput = recentCombatInput,
-				.combatEventActive = footAudio.IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
+				.combatEventActive = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
 				.blockedBySpecialState = g_lowered360Blocked.load(std::memory_order_relaxed),
-				.powerTargetAim = footAudio.IsPowerTargetAimActive(),
+				.powerTargetAim = Audio::Footsteps::IsPowerTargetAimActive(),
 				.isSittingOrSleeping = isSittingOrSleeping,
 				.osfBlocksLocomotion = facingBlocked,
 			});
@@ -2691,7 +2666,7 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	DirectionalController::HavokContactSnapshot DirectionalController::ReadPlayerHavokContact() const noexcept
+	Directional::HavokContactSnapshot Directional::ReadPlayerHavokContact() noexcept
 	{
 		HavokContactSnapshot out{};
 		const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -2718,7 +2693,7 @@ namespace OSF::Locomotion::Movement
 		return out;
 	}
 
-	void DirectionalController::OnWorldReset()
+	void Directional::OnWorldReset()
 	{
 		{
 			std::scoped_lock rml{ g_rmLock };

@@ -61,14 +61,14 @@ namespace
 
 	void OnWorldReset(const char* reason)
 	{
-		Telemetry::TelemetryObserver::GetSingleton().InvalidatePlayerModelCache();
-		Telemetry::ProfilerHost::GetSingleton().OnWorldReset(reason);
+		Telemetry::Observer::InvalidatePlayerModelCache();
+		Telemetry::ProfilerHost::OnWorldReset(reason);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		Telemetry::TelemetryObserver::GetSingleton().StopAndFlush(reason);
+		Telemetry::Observer::StopAndFlush(reason);
 #endif
 		Animation::LocomotionDriver::GetSingleton().OnWorldReset();
-		Audio::FootstepAudioBridge::GetSingleton().OnWorldReset();
-		Movement::DirectionalController::GetSingleton().OnWorldReset();
+		Audio::Footsteps::OnWorldReset();
+		Movement::Directional::OnWorldReset();
 		Input::ResetState();
 		API::CharacterBus::GetSingleton().OnWorldReset();
 	}
@@ -80,7 +80,7 @@ namespace
 			plugin.replace_extension(".ini"));
 		State::InterOp::Initialize();
 #if OSF_LOCOMOTION_PROFILING
-		Telemetry::ProfilerHost::GetSingleton().Initialize(SFSE::GetPluginVersion().string(), g_runtimeVersion);
+		Telemetry::ProfilerHost::Initialize(SFSE::GetPluginVersion().string(), g_runtimeVersion);
 #endif
 		State::InterOp::RegisterWorldResetSinks(OnWorldReset);
 		REX::INFO("[Feature] Character Bus C-ABI v{}.{} EXPORTED (OSF_RequestLocomotionAPI)",
@@ -101,26 +101,23 @@ namespace
 			return;
 		}
 
-		auto& compose = Telemetry::TelemetryObserver::GetSingleton();
-		auto& movement = Movement::DirectionalController::GetSingleton();
-		const bool layout = movement.CheckRuntimeLayout();
-		movement.SetRawLayoutSupport(layout);
-		compose.SetRawLayoutSupport(layout);
+		const bool layout = Movement::Directional::CheckRuntimeLayout();
+		Movement::Directional::SetRawLayoutSupport(layout);
+		Telemetry::Observer::SetRawLayoutSupport(layout);
 		const bool installed = State::InstallGameplayHooks(layout, databaseReady,
-			[&] { return compose.InstallHook(); },
+			Telemetry::Observer::InstallHook,
 			Input::Install,
-			[&] { return movement.InstallHooks(); });
+			Movement::Directional::InstallHooks);
 		if (!installed) {
-			movement.SetEnabled(false);
+			Movement::Directional::SetEnabled(false);
 			REX::ERROR("[Boot] Required layout, compose, input or movement checks failed. Using vanilla movement.");
 			State::InterOp::ShowHudNotice("OSF Locomotion: Startup checks failed. Using vanilla movement.");
 			return;
 		}
 
-		auto& audio = Audio::FootstepAudioBridge::GetSingleton();
-		audio.SetRawLayoutSupport(layout);
-		const bool audioInstalled = audio.InstallHook();
-		audio.SetEnabled(audioInstalled);
+		Audio::Footsteps::SetRawLayoutSupport(layout);
+		const bool audioInstalled = Audio::Footsteps::InstallHook();
+		Audio::Footsteps::SetEnabled(audioInstalled);
 		API::CharacterBus::GetSingleton().SetRawLayoutSupport(layout);
 		driver.SetEnabled(true);
 		State::InterOp::MarkGameplayReady();

@@ -1,7 +1,11 @@
 #include "State/InterOp.h"
 
-#include "RE/B/BSService.h"
-#include "REX/W32/KERNEL32.h"
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 #ifndef NOGDI
 #define NOGDI

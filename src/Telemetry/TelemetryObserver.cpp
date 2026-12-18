@@ -17,13 +17,23 @@
 #include "Telemetry/RigMath.h"
 #include "Telemetry/RuntimeProfiler.h"
 
-#include "RE/B/BGSModelNode.h"
-#include "RE/M/Main.h"
-#include "RE/N/NiNode.h"
-#include "RE/P/PlayerCamera.h"
-#include "RE/P/ThirdPersonState.h"
-#include "REL/FHookStore.h"
-#include "REL/THook.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 #include <ShlObj.h>
@@ -521,8 +531,7 @@ namespace OSF::Locomotion::Telemetry
 					break;
 				}
 			}
-			auto& dirCtrl = Movement::DirectionalController::GetSingleton();
-			if (!dirCtrl.TryGetCameraWorldPitch(outPitch)) {
+			if (!Movement::Directional::TryGetCameraWorldPitch(outPitch)) {
 				if (const auto* camRoot = cam->cameraRoot.get()) {
 					const auto& fwd = camRoot->world.rotate.entry[1];
 					if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
@@ -533,7 +542,7 @@ namespace OSF::Locomotion::Telemetry
 					}
 				}
 			}
-			if (dirCtrl.TryGetCameraWorldYaw(outYaw)) {
+			if (Movement::Directional::TryGetCameraWorldYaw(outYaw)) {
 				return;
 			}
 			if (outState != RE::CameraState::kThirdPerson) {
@@ -642,7 +651,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			const bool isPaused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
-			if (isPaused) Audio::FootstepAudioBridge::GetSingleton().PauseSlideAndCover();
+			if (isPaused) Audio::Footsteps::PauseSlideAndCover();
 			std::uint32_t engineFrameStamp = 0;
 			bool hasEngineFrameStamp = false;
 			if (updateData && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
@@ -745,9 +754,8 @@ namespace OSF::Locomotion::Telemetry
 			bool isSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire)
 				? g_cachedPlayerSneaking.load(std::memory_order_relaxed)
 				: false;
-			auto& footAudio = Audio::FootstepAudioBridge::GetSingleton();
-			const bool bridgeGravDashActive = footAudio.IsGravDashActive();
-			const bool bridgePowerCastActive = footAudio.IsPowerCastingActive();
+			const bool bridgeGravDashActive = Audio::Footsteps::IsGravDashActive();
+			const bool bridgePowerCastActive = Audio::Footsteps::IsPowerCastingActive();
 
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 				OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
@@ -897,25 +905,25 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 			const bool isWeaponLowered = Animation::IsWeaponLoweredPosture(gunPosture);
-			const auto guarded = footAudio.UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
+			const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
 				hasSyncJumpState && syncJumpState == 1);
 			const bool isSliding = guarded.sliding;
 			isInCover = guarded.inCover;
 			const bool isGravDashing = bridgeGravDashActive;
 			const bool isPowerCasting = !isGravDashing && (gvIsCasting || bridgePowerCastActive);
-			const bool isPowerTargetAim = isPowerCasting && footAudio.IsPowerTargetAimActive();
-			if (hasSyncJumpState && syncJumpState == 0 && !isInAir && footAudio.IsExternalGlideActive()) {
-				footAudio.ClearExternalGlide();
+			const bool isPowerTargetAim = isPowerCasting && Audio::Footsteps::IsPowerTargetAimActive();
+			if (hasSyncJumpState && syncJumpState == 0 && !isInAir && Audio::Footsteps::IsExternalGlideActive()) {
+				Audio::Footsteps::ClearExternalGlide();
 			}
-			const bool isExternalGlide = footAudio.IsExternalGlideActive();
+			const bool isExternalGlide = Audio::Footsteps::IsExternalGlideActive();
 			std::uint32_t externalLeaseMask = bus.ActiveLeaseMask();
 			bool wearingSpacesuit = false;
 			{
 				OSF_PERF_SCOPE(PerfStage::kComposeSpacesuitProbe);
 				wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, self, nowNs);
 			}
-			const bool scannerOpen = Movement::DirectionalController::GetSingleton().IsScannerOpen();
-			const auto authMotion = Movement::DirectionalController::GetSingleton().ReadAuthoritativeMotion();
+			const bool scannerOpen = Movement::Directional::IsScannerOpen();
+			const auto authMotion = Movement::Directional::ReadAuthoritativeMotion();
 			const float* actorRootPtr = reinterpret_cast<const float*>(parentTransform);
 			const double nowSec = static_cast<double>(nowNs) * 1e-9;
 
@@ -964,7 +972,7 @@ namespace OSF::Locomotion::Telemetry
 				bb.inputMoveY = input.moveY;
 				bb.inputFlags = inputFlags;
 				bb.externalMoveDriveActive = bus.QueryActiveMovementDrive().active ? 1u : 0u;
-				const auto havokContact = Movement::DirectionalController::GetSingleton().ReadPlayerHavokContact();
+				const auto havokContact = Movement::Directional::ReadPlayerHavokContact();
 				bb.havokWallContact = (havokContact.valid && havokContact.wallContact) ? 1u : 0u;
 				bb.havokCapsuleRadiusM = havokContact.valid ? havokContact.capsuleRadiusM : 0.35f;
 				bb.havokWallNormal[0] = havokContact.wallNormal[0];
@@ -1009,7 +1017,7 @@ namespace OSF::Locomotion::Telemetry
 			const bool extSuppressSteps =
 				((externalLeaseMask & kOSFLease_SuppressVanillaFootsteps) != 0u) ||
 				(((externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) && bus.QueryActiveMovementDrive().active);
-			footAudio.SetExternalStepSuppression(extSuppressSteps);
+			Audio::Footsteps::SetExternalStepSuppression(extSuppressSteps);
 
 			std::optional<RigMath::Transform> preRoot;
 			if (parentTransform) {
@@ -1265,7 +1273,7 @@ namespace OSF::Locomotion::Telemetry
 #endif
 #if defined(OSF_PRIVATE_WALL)
 			std::copy_n(mmStatus.secondary.wallStudy, 32, row.wallStudy);
-			row.steps = footAudio.ReadStepCounts();
+			row.steps = Audio::Footsteps::ReadStepCounts();
 #endif
 			row.movement = authMotion.trace;
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
@@ -1389,7 +1397,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			if (autoStop) {
-				TelemetryObserver::GetSingleton().StopAndFlush("max-row-cap");
+				Observer::StopAndFlush("max-row-cap");
 			}
 			return result;
 #endif
@@ -1410,18 +1418,12 @@ namespace OSF::Locomotion::Telemetry
 		}
 	}
 
-	TelemetryObserver& TelemetryObserver::GetSingleton()
-	{
-		static TelemetryObserver instance;
-		return instance;
-	}
-
-	void TelemetryObserver::SetRawLayoutSupport(bool supported) noexcept
+	void Observer::SetRawLayoutSupport(bool supported) noexcept
 	{
 		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
-	bool TelemetryObserver::InstallHook()
+	bool Observer::InstallHook()
 	{
 		if (HookInstalled()) {
 			return true;
@@ -1470,14 +1472,14 @@ namespace OSF::Locomotion::Telemetry
 		return true;
 	}
 
-	bool TelemetryObserver::HookInstalled() const noexcept
+	bool Observer::HookInstalled() noexcept
 	{
 		if (g_sharedHook) return true;
 		const auto& modelNodeHook = ModelNodeHookSlot();
 		return modelNodeHook && modelNodeHook->GetEnabled();
 	}
 
-	bool TelemetryObserver::IsRecording() const noexcept
+	bool Observer::IsRecording() noexcept
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		return g_recording.load(std::memory_order_relaxed);
@@ -1486,7 +1488,7 @@ namespace OSF::Locomotion::Telemetry
 #endif
 	}
 
-	void TelemetryObserver::RefreshPlayerModelCache() noexcept
+	void Observer::RefreshPlayerModelCache() noexcept
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (player) {
@@ -1498,7 +1500,7 @@ namespace OSF::Locomotion::Telemetry
 			}
 			g_cachedPlayerSneaking.store(sneakingNow, std::memory_order_relaxed);
 			g_hasCachedPlayerSneaking.store(true, std::memory_order_release);
-			Movement::DirectionalController::GetSingleton().SetSneaking(sneakingNow);
+			Movement::Directional::SetSneaking(sneakingNow);
 		} else {
 			g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
 			g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
@@ -1519,7 +1521,7 @@ namespace OSF::Locomotion::Telemetry
 		}
 	}
 
-	void TelemetryObserver::InvalidatePlayerModelCache() noexcept
+	void Observer::InvalidatePlayerModelCache() noexcept
 	{
 		g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
 		g_cachedPlayerOwnerHandle.store(0u, std::memory_order_relaxed);
@@ -1537,7 +1539,7 @@ namespace OSF::Locomotion::Telemetry
 #endif
 	}
 
-	void TelemetryObserver::ToggleRecording()
+	void Observer::ToggleRecording()
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (g_recording.load(std::memory_order_relaxed)) {
@@ -1559,7 +1561,7 @@ namespace OSF::Locomotion::Telemetry
 		}
 		g_pendingReplayCount.store(0u, std::memory_order_relaxed);
 		Input::ResetState();
-		if (!ProfilerHost::GetSingleton().IsIpcManagedSession()) {
+		if (!ProfilerHost::IsIpcManagedSession()) {
 			RuntimeProfiler::GetSingleton().StartSession(ProfilerMode::kStats, "f7-session");
 		}
 		g_recording.store(true, std::memory_order_release);
@@ -1570,13 +1572,13 @@ namespace OSF::Locomotion::Telemetry
 #endif
 	}
 
-	void TelemetryObserver::StopAndFlush(const char* reason)
+	void Observer::StopAndFlush(const char* reason)
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!g_recording.exchange(false, std::memory_order_acq_rel)) {
 			return;
 		}
-		const PerfSnapshot perfSnap = ProfilerHost::GetSingleton().IsIpcManagedSession()
+		const PerfSnapshot perfSnap = ProfilerHost::IsIpcManagedSession()
 			? RuntimeProfiler::GetSingleton().Snapshot(/*stopSession=*/false, reason ? reason : "f7-stop")
 			: RuntimeProfiler::GetSingleton().StopAndSnapshot(reason ? reason : "f7-stop");
 

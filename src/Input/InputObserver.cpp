@@ -94,7 +94,7 @@ namespace OSF::Locomotion::Input
 				if (key == g_hotkeys.locomotion) toggleLoco = true;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (key == g_hotkeys.record) toggleRecord = true;
-				if (key == g_hotkeys.marker && Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+				if (key == g_hotkeys.marker && Telemetry::Observer::IsRecording()) {
 					marker = ++g_markerId;
 				}
 				// F8 marks the capture instead of changing presets while recording.
@@ -109,14 +109,14 @@ namespace OSF::Locomotion::Input
 					auto& driver = Animation::LocomotionDriver::GetSingleton();
 					const bool enable = !driver.IsEnabled();
 					driver.SetEnabled(enable);
-					Movement::DirectionalController::GetSingleton().SetEnabled(enable);
+					Movement::Directional::SetEnabled(enable);
 					REX::INFO("[Locomotion] Master toggle {}", enable ? "ENABLED" : "DISABLED");
 					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: {} ({})",
 						enable ? "ON" : "OFF", KeyName(g_hotkeys.locomotion)));
 				}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (toggleRecord) {
-					Telemetry::TelemetryObserver::GetSingleton().ToggleRecording();
+					Telemetry::Observer::ToggleRecording();
 				}
 #endif
 				if (togglePreset) {
@@ -126,7 +126,7 @@ namespace OSF::Locomotion::Input
 					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: Feel -> {} ({})", name, KeyName(g_hotkeys.preset)));
 				}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (marker && (Telemetry::TelemetryObserver::GetSingleton().IsRecording() ||
+				if (marker && (Telemetry::Observer::IsRecording() ||
 					Telemetry::RuntimeProfiler::GetSingleton().IsActive())) {
 					OSF_PERF_MARK("F8-marker-#" + std::to_string(marker));
 					REX::INFO("[Telemetry] Marker #{}", marker);
@@ -324,10 +324,10 @@ namespace OSF::Locomotion::Input
 			const auto keys = ObserveInput(queueHead);
 			// Always forward the untouched queue before acting on hotkeys.
 			(*Original())(self, queueHead);
-			Telemetry::ProfilerHost::GetSingleton().OnMainThreadFrame();
+			Telemetry::ProfilerHost::OnMainThreadFrame();
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
-			Telemetry::TelemetryObserver::GetSingleton().RefreshPlayerModelCache();
-			Movement::DirectionalController::GetSingleton().SyncMenuAndCameraState();
+			Telemetry::Observer::RefreshPlayerModelCache();
+			Movement::Directional::SyncMenuAndCameraState();
 
 			try {
 				keys.Dispatch();
@@ -390,7 +390,7 @@ namespace OSF::Locomotion::Input
 		// Only the private workbench DLL translates marker 4's held W into a
 		// stick sweep. Starfield still provides its real keyboard speed/locks.
 		if (buttons.ReleaseId() == 'W' && buttons.y == 1 && g_markerId.load(std::memory_order_relaxed) == 4 &&
-		    Telemetry::TelemetryObserver::GetSingleton().IsRecording()) {
+		    Telemetry::Observer::IsRecording()) {
 			const auto start = g_lastChangeNs.load(std::memory_order_relaxed);
 			const auto now = NowNs();
 			const float elapsed = now > start ? static_cast<float>(now - start) * 1e-9f : 0.0f;

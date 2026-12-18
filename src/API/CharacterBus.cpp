@@ -3,9 +3,6 @@
 #include "Animation/TerrainProbe.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Movement/DirectionalController.h"
-#include "RE/B/BGSModelNode.h"
-#include "RE/N/NiAVObject.h"
-#include "RE/P/PlayerCharacter.h"
 
 #include <algorithm>
 #include <array>
@@ -335,7 +332,7 @@ namespace OSF::Locomotion::API
 			if (!player) {
 				return 0u;
 			}
-			return Audio::FootstepAudioBridge::GetSingleton().EmitBusSoundKind(player, soundKind) ? 1u : 0u;
+			return Audio::Footsteps::EmitBusSoundKind(player, soundKind) ? 1u : 0u;
 		}
 
 		uint8_t __cdecl ApiNotifyPlayerAnimGraph(const char* eventTag)
@@ -344,7 +341,7 @@ namespace OSF::Locomotion::API
 			if (!player || !eventTag || eventTag[0] == '\0') {
 				return 0u;
 			}
-			return Audio::FootstepAudioBridge::GetSingleton().NotifyPlayerAnimGraph(player, eventTag) ? 1u : 0u;
+			return Audio::Footsteps::NotifyPlayerAnimGraph(player, eventTag) ? 1u : 0u;
 		}
 
 		uint32_t __cdecl ApiSweepWorldSpheres(
@@ -368,7 +365,7 @@ namespace OSF::Locomotion::API
 			if (!physicsWorld) {
 				return 0u;
 			}
-			const auto contact = Movement::DirectionalController::GetSingleton().ReadPlayerHavokContact();
+			const auto contact = Movement::Directional::ReadPlayerHavokContact();
 			const float defaultRadius = contact.valid ? contact.capsuleRadiusM : 0.35f;
 
 			std::uint32_t hitCount = 0u;

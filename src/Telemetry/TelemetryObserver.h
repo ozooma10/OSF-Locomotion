@@ -1,26 +1,17 @@
 #pragma once
 
-namespace OSF::Locomotion::Telemetry
+namespace OSF::Locomotion::Telemetry::Observer
 {
-	class TelemetryObserver
-	{
-	public:
-		static TelemetryObserver& GetSingleton();
+	void SetRawLayoutSupport(bool supported) noexcept;
+	[[nodiscard]] bool InstallHook();
+	bool HookInstalled() noexcept;
 
-		void SetRawLayoutSupport(bool supported) noexcept;
-		bool InstallHook();
-		bool HookInstalled() const noexcept;
+	void ToggleRecording();
+	void StopAndFlush(const char* reason);
+	bool IsRecording() noexcept;
 
-		void ToggleRecording();
-		void StopAndFlush(const char* reason);
-		bool IsRecording() const noexcept;
-
-		// Updates/clears the lock-free cached player BGSModelNode* once per frame on the main thread
-		// so parallel BGSModelNode::Update worker threads never contend on player->loadedData.LockRead().
-		void RefreshPlayerModelCache() noexcept;
-		void InvalidatePlayerModelCache() noexcept;
-
-	private:
-		TelemetryObserver() = default;
-	};
+	// Updates/clears the lock-free cached player BGSModelNode* once per frame on the main thread
+	// so parallel BGSModelNode::Update worker threads never contend on player->loadedData.LockRead().
+	void RefreshPlayerModelCache() noexcept;
+	void InvalidatePlayerModelCache() noexcept;
 }
