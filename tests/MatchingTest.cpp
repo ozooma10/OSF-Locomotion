@@ -1,6 +1,7 @@
 #include "Animation/BlendStack.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/ClipLoader.h"
+#include "Animation/LocomotionPack.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/StopFootLock.h"
@@ -3695,21 +3696,29 @@ namespace
 		bool a_verbose, const std::filesystem::path& posePath);
 
 	int ReplayCaptureCsv(const std::filesystem::path& a_csvPath, bool a_verbose, bool a_walk,
-		const std::filesystem::path& posePath)
+		const std::filesystem::path& posePath, const std::filesystem::path& packPath)
 	{
-		MotionDatabase db;
+		LocomotionPack pack;
+		auto& db = pack.holsteredDb;
+		auto& lib = pack.holsteredClips;
 		std::string err;
-		if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
-			std::fprintf(stderr, "Failed to load holstered.mmdb: %s\n", err.c_str());
-			return 1;
-		}
-		std::vector<std::string> rels;
-		rels.reserve(db.clips.size());
-		for (const auto& c : db.clips) rels.push_back(c.glbRelPath);
-		ClipLibrary lib;
-		if (!LoadClipLibrary(db.rootDir, rels, lib, err)) {
-			std::fprintf(stderr, "Failed to load GLBs: %s\n", err.c_str());
-			return 1;
+		if (!packPath.empty()) {
+			if (!pack.Load(packPath, err)) {
+				std::fprintf(stderr, "Failed to load replay pack: %s\n", err.c_str());
+				return 1;
+			}
+		} else {
+			if (!db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", err)) {
+				std::fprintf(stderr, "Failed to load holstered.mmdb: %s\n", err.c_str());
+				return 1;
+			}
+			std::vector<std::string> rels;
+			rels.reserve(db.clips.size());
+			for (const auto& c : db.clips) rels.push_back(c.glbRelPath);
+			if (!LoadClipLibrary(db.rootDir, rels, lib, err)) {
+				std::fprintf(stderr, "Failed to load GLBs: %s\n", err.c_str());
+				return 1;
+			}
 		}
 		std::ifstream in(a_csvPath);
 		if (!in) {
@@ -6308,8 +6317,13 @@ int main(int argc, char** argv)
 {
 	if (argc >= 3 && std::string_view(argv[1]) == "--replay") {
 		bool verbose = false, walk = false;
-		std::filesystem::path posePath;
+		std::filesystem::path posePath, packPath;
 		for (int i = 3; i < argc; ++i) {
+			if (std::string_view(argv[i]) == "--pack") {
+				if (++i == argc || !*argv[i]) return 1;
+				packPath = argv[i];
+				continue;
+			}
 			if (std::string_view(argv[i]) == "--pose-csv") {
 				if (++i == argc) return 1;
 				posePath = argv[i];
@@ -6318,7 +6332,7 @@ int main(int argc, char** argv)
 			verbose |= std::string_view(argv[i]) == "--verbose";
 			walk |= std::string_view(argv[i]) == "--walk";
 		}
-		return ReplayCaptureCsv(argv[2], verbose, walk, posePath);
+		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath);
 	}
 	TestClipTableBounds();
 	TestQuatMatrixRoundTrip();

@@ -15,6 +15,8 @@ For a wall retest, tap F7, run straight into a tall flat wall and keep W down fo
 
 Use `wall_blocked` and `ws_plant` to distinguish contact from planted feet. Check `ws_weight` for the hand brace. Compare consecutive rows of the cumulative player counters. `steps_emitted` counts Locomotion dispatches, `steps_suppressed` counts muted native steps, `steps_forwarded` counts native steps allowed through and `steps_bus` counts grounded steps from Character Bus clients. Suppression can keep increasing while the player is stationary. F7 does not record the final audio mix.
 
+To replay a grounded turn offline with the installed holstered clips, run `osf-locomotion-matching-test.exe --replay capture.csv --pack Locomotion.ozzpack --pose-csv poses.csv` with the paths to the F7 trace and pack. Omitting `--pack` uses the loose assets. The replay starts from rest. Compare clip, foot and phase with the recorded selection before attributing a result to a specific live turn.
+
 ## Synchronized remote reviews
 
 Use the shared harness guide in `OSF Test Harness/tools/media/README.md`. Its signed `Submit-CloudReview.ps1` uses a prebuilt private packed workbench with `OSFFeelProbe` and an isolated wall fixture. Standard replays the same course without video. Visual requests 60 FPS and Precision requests 120 FPS. Both retain the observed frame timestamps.
