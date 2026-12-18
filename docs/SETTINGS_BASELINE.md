@@ -1,6 +1,6 @@
 # Settings baseline
 
-Phase 1 of the [settings plan](SETTINGS_PLAN.md) starts from `1d4b4a1b77c817c4ce7397309570ed4f1f1b8f15`. Keep the release, the independent recorder and the engine-free replay separate. The replay compares exact decisions. Live runs measure what reached the player. Neither a matching trace nor a passing speed check clears a visual defect.
+Phase 1 of the [settings plan](SETTINGS_PLAN.md) starts from `1d4b4a1b77c817c4ce7397309570ed4f1f1b8f15`. The [live baseline](#live-baseline-before-the-resolver) passed steady travel. The [resolver comparison](#resolver-comparison) reproduced the original traces exactly. **Walk stops still need work before wider movement ranges.** The expanded replay failed 23 cases and the game showed backward toe movement in Snappy and Weighted.
 
 ## Frozen inputs
 
@@ -21,7 +21,7 @@ Run from the project root with the same generated source assets. For a compariso
 ```powershell
 xmake test
 $matching = 'build/windows/x64/releasedbg/osf-locomotion-matching-test.exe'
-& $matching --settings-trace build/settings-before.csv *> build/settings-before.log
+& $matching --settings-trace build/settings-before.csv > build/settings-before.log 2> build/settings-before.err
 $LASTEXITCODE
 Get-FileHash build/settings-before.csv
 ```
@@ -43,7 +43,7 @@ All 18 standard targets passed. The 549 rapid zigzags reached maximum locked-foo
 | Snappy walk, Vanilla at all rates plus Matched and Fast Sprint at 30 Hz | 6 | Walk loop passed straight into idle. The missing stop also invalidated dependent recovery checks. |
 | Snappy jog at 30 Hz, all three profiles | 3 | Braking contact check failed. The two matched jog speeds also exceeded the short recovery limit. |
 
-All 24 default Responsive cases and eight tuned cases passed. The speed profiles share some endpoints, so counts include repeated speeds. Preserve these regressions when judging refactor equivalence. Resolve or separately qualify them before extending the affected movement ranges. A decision to keep current behavior in the configuration change does not establish that these cases look correct.
+All 24 default Responsive cases and eight tuned cases passed. The speed profiles share some endpoints, so counts include repeated speeds. Keep the failed cases visible when judging refactor equivalence. Resolve or separately qualify them before extending the affected movement ranges.
 
 For live comparison, [travel scoring](WORKBENCH.md#compare-steady-travel-speeds) also measures backward movement of each low ankle along the approach axis in the first 350 ms after walk release. The game recorder sees world positions without the selected support foot or clip. It uses a longer approach and can include swing. Compare the observations separately from the support-specific offline threshold.
 
@@ -70,3 +70,72 @@ The job passed, the media service acknowledged all 67,015,711 bytes and the rout
 ```powershell
 python tools/workbench/feel/review_capture.py "../OSF Test Harness/artifacts/cloud-runs/3ee32c9f14234bdc926071fbd0b1c20a"
 ```
+
+## Live baseline before the resolver
+
+All 20 selected course sessions completed and removed their disposable fixtures. There were 251,018 actor samples. Each worker ran one control without Locomotion and all nine combinations on the frozen DLL. OSF Settings was absent. The vendored client matches v1.3.1. The controls, saves and harness builds are specific to their course. Compare within each course.
+
+- **Travel** used runner-remote. Three walks, jogs and sprints per setup gave 90 measured legs including the control. The control measured 1.092 / 5.020 / 7.691 m/s.
+- **Feel** used runner-lan. Five repetitions per setup gave 150 scored jog releases, reversals and right turns including the control. No selected trials were excluded. The control reached 90% jog speed in 580 ms and took 380 ms and 81.0 cm to settle after release.
+- **All 27 named gait comparisons passed** the 1% speed and 2% cadence checks. Maximum deviations were 0.413% and 1.961%. Cadence compares against the control at native speeds and the three-style median elsewhere. Launch, stop time and stop distance kept the expected ordering. These checks leave the walk-stop findings open.
+
+Speed and cadence show walk / jog / sprint medians. Jog timing shows time to 90% / time to settle within 1 cm of rest. Jog distance is from release to rest. The last column reports the largest low toe retreat in each walk trial using the 12.5 cm ankle cutoff above.
+
+| Speed | Feel | Travel (m/s) | Steps/min | Jog (ms) | Jog stop (cm) | Walk toe retreat (cm) |
+| --- | --- | --- | --- | --- | ---: | --- |
+| Matched | Responsive | 1.697 / 3.819 / 5.974 | 118.3 / 166.7 / 207.6 | 495 / 470 | 99.2 | 0.27 / 0.28 / 0.20 |
+| Matched | Snappy | 1.686 / 3.825 / 5.982 | 117.4 / 163.5 / 207.6 | 300 / 165 | 31.4 | 7.07 / 7.58 / 7.35 |
+| Matched | Weighted | 1.690 / 3.819 / 5.981 | 117.6 / 165.7 / 208.3 | 595 / 400 | 73.2 | 9.19 / 7.12 / 5.83 |
+| Fast Sprint | Responsive | 1.687 / 3.818 / 7.744 | 118.1 / 166.7 / 241.9 | 490 / 465 | 96.3 | 0.26 / 0.24 / 0.17 |
+| Fast Sprint | Snappy | 1.688 / 3.822 / 7.735 | 117.2 / 163.5 / 241.9 | 295 / 165 | 31.1 | 6.68 / 7.98 / 6.67 |
+| Fast Sprint | Weighted | 1.687 / 3.815 / 7.740 | 117.6 / 164.4 / 241.9 | 595 / 400 | 73.6 | 9.07 / 4.92 / 5.33 |
+| Vanilla | Responsive | 1.091 / 4.985 / 7.736 | 84.7 / 189.3 / 241.0 | 560 / 510 | 135.9 | 0.24 / 0.28 / 0.23 |
+| Vanilla | Snappy | 1.089 / 5.002 / 7.737 | 84.0 / 190.5 / 243.9 | 340 / 165 | 39.8 | 18.53 / 17.97 / 19.03 |
+| Vanilla | Weighted | 1.092 / 4.996 / 7.751 | 84.9 / 191.1 / 241.9 | 695 / 485 | 107.6 | 12.93 / 0.28 / 12.78 |
+
+The worst low toe retreat was 19.03 cm on Snappy at Vanilla speed. Weighted at Vanilla speed varied substantially between repetitions. Retain all three observations and investigate approach phase and support before changing braking or gait ranges. The recorder cannot establish which clip was playing.
+
+### Evidence and rescoring
+
+The first aligned control (`61cc8a6b62c440839cc3dc7c1aeab5f3`) lost a reversal approach and a right turn as the course drifted toward cargo. Keep that attempt and the initial Responsive run (`e989559848e44960bc0fb00c227dd162`) outside the centered comparison. All selected feel trials used the same [lane correction](WORKBENCH.md#live-tests) before the timed return. The trial inputs and scoring limits stayed fixed.
+
+Raw evidence is under the sibling harness's `artifacts/cloud-runs/<job>`. Keep `job.json`, `result.json`, the fixture and module records, INI and logs, input markers, `actor.bin` and travel's `feet.bin`. In the local `build/p1` folder, `accepted-jobs.json` records the selected runs. Each `travel-<profile>` and `lane-<profile>` folder contains Markdown and JSON. Control rows use the name Vanilla in the scorers. The Vanilla **speed profile** still loads Locomotion.
+
+| Setup | Travel job | Feel job |
+| --- | --- | --- |
+| No Locomotion | `bdd9742cc7da41618f2f4d617a29d585` | `3181e703ccd74e8ba990e8eab9099903` |
+| Matched, Responsive | `b35c04ed02084a36b67c9404817c6cb7` | `49149f457c924676b9a342af32959199` |
+| Matched, Snappy | `957d5531806c48d7825c14194757bccf` | `7df9954efcf14081b2e5f833d5baddd7` |
+| Matched, Weighted | `26e61042b8de4cebb4f03cd50479d65f` | `20ad16aede85443ea70ef5d0422b6f32` |
+| Fast Sprint, Responsive | `71c51cfd281a4f05bedf000c37257ce7` | `3f217abb61ef401aad70b23e2eb72d3d` |
+| Fast Sprint, Snappy | `3bbf9347bd774c219e16afb30eed2b5e` | `8c9dbddaa800441f8457d212a807b099` |
+| Fast Sprint, Weighted | `5b288d51daee46b8959dca251cea54f7` | `b771faf51f1d4622900e7adcee9fd130` |
+| Vanilla, Responsive | `be770076d23b4c61ac8d301200626cbb` | `324721b0a8fb4f8e977e38def8fdb516` |
+| Vanilla, Snappy | `0e2382c1115d4a958b767503f266dc3f` | `cdb7ee4da5eb429a8e459d26f3c4c808` |
+| Vanilla, Weighted | `19cd59c105c340a4819fda997b455167` | `c616b8d407e9419984dc19b3c19f7f0c` |
+
+Cloud archives omit the C# source. Preserve each submitted driver with the Python scorer. The scorer checks it against the signed job. Travel used the frozen driver (`3026A69CF02B` SHA-256 prefix), feel used the centered driver (`8D4547691EEA`). The pinned workbench predates separate changes to the power test driver. For example, rescore Matched from the repository root in fresh output folders.
+
+```powershell
+$evidence = Resolve-Path '../OSF Test Harness/artifacts/cloud-runs'
+$jobs = Get-Content build/p1/accepted-jobs.json -Raw | ConvertFrom-Json
+foreach ($course in 'travel','lane') {
+    $paths = foreach ($name in 'control','Matched-Responsive','Matched-Snappy','Matched-Weighted') {
+        Join-Path $evidence ($jobs | Where-Object name -EQ "$course-$name").id
+    }
+    $script = if ($course -eq 'travel') { 'score/feel/travel.py' } else { 'score-lane/feel/compare.py' }
+    python "build/p1/$script" @paths --out "build/p1/rescore-$course"
+    if ($LASTEXITCODE) { throw "Review $course results" }
+}
+```
+
+## Resolver comparison
+
+The [resolver](../src/Config/LocomotionConfig.h) builds each profile from fresh preset values. It reapplies INI overrides and the live arm selection, resolves speed-dependent launch and braking, scales body contributions once and synchronizes prediction last. A full read of the existing seven settings publishes one revision if anything changed. Missing or rejected values keep their previous selection. No user-facing ranges changed.
+
+The [settings tests](../tests/SettingsTest.cpp) exercise real schema defaults and enum labels, a simulated reader, invalid inputs and reset, shortcut cycling, repeated edits in opposite orders and custom INI keys. The private percentage inputs are neutral at 100%. A zero INI slope or pelvis scale stays off and the product caps at 2. The tests do not establish visual safety for those percentages.
+
+- The isolated test build and the working tree both reproduced the original motion CSV byte for byte after the change. The same 23 of 80 extended cases failed. Across the 25,885 ticks there were 174 clip changes, 100 input edges, 100 crossings of the 0.01 m/s rest threshold and 862 crossings of 0.5 contact weight. Counts exclude the initial state of each case. These are simulation events. Audio dispatch was outside the fixture.
+- Run `build/windows/x64/releasedbg/osf-locomotion-settings-test.exe --profiles` after `xmake test` to print the effective field projections. The 18 stock and tuned projections matched the pre-change export exactly, SHA-256 `6CED09C077876C952E4B3974CE4FA02C89898BD887E03D48A6E4574E2A5BF5C8`. Local copies are `build/p1/profiles-before.jsonl` and `build/p1/worktree-after-profiles.jsonl`.
+- All 19 standard targets with the new settings test passed in the isolated tree. The working tree also passed the private wall test for 20 total. All 25 Python tests under `tools/workbench/feel` passed.
+- `xmake release --no-zip` staged the working tree at `dc01c00`. Release DLL SHA-256 `D30BBDD73481318B50DBFA0C8C19E6D0E38D3A6172320B8D2CB7A9F08D4E9F03`. Pack, schema and release INI matched the frozen hashes. The public headers were unchanged. There was no deployment or live test of this candidate. Live OSF Settings integration and edit timing during movement remain for phase 2.

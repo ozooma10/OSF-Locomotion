@@ -1,6 +1,6 @@
 # Player settings implementation plan
 
-**Proposal only.** The [current menu](../assets/settings/osf.locomotion.json) has seven controls. This plan covers the full six-group menu, with 23 settings and two rebindable actions. Keep Responsive and Matched as the defaults. An upgrade should preserve movement and poses. The proposed switch to OSF-managed shortcuts affects players with custom INI bindings as described in phase 2.
+**Phase 1 implemented.** The [current menu](../assets/settings/osf.locomotion.json) still has seven controls. The proposed six-group menu has 23 settings and two rebindable actions. Keep Responsive and Matched as the defaults. An upgrade should preserve movement and poses. The proposed switch to OSF-managed shortcuts affects players with custom INI bindings as described in phase 2.
 
 The first use case is a player who likes Responsive turns and animation but wants to stop sooner. They should be able to shorten a jog stop without changing steady speed, acceleration, turning or how much their character leans at a given acceleration. The last distinction matters because a harder stop can itself change the pose.
 
@@ -81,7 +81,7 @@ Deliver each phase with its production tests. Prototype new ranges in private fi
 
 ### 1. Capture the baseline and centralize configuration
 
-See the [settings baseline](SETTINGS_BASELINE.md) for frozen inputs, replay commands and open quality findings.
+The [settings baseline](SETTINGS_BASELINE.md) records the original release in game and the before/after engine-free comparison. The new resolver reproduced the original results, including 23 failures in the expanded stop replay. Investigate Snappy and Weighted walk stops before exposing new braking or gait ranges. The resolver has passed offline tests. Live testing of the new DLL with OSF Settings remains open.
 
 - Pin the implementation starting commit, runtime, pack and optional plugin versions. Repeat the [travel](WORKBENCH.md#compare-steady-travel-speeds) and [feel](WORKBENCH.md#compare-vanilla-movement-and-presets) courses for the nine existing style and speed combinations. Record the settings, motion traces and reference video. Include representative existing INIs with tuning and key overrides. Earlier [results](VALIDATION.md#release-cleanup-regression) inform the checks but do not qualify new controls.
 - In [LocomotionConfig.h](../src/Config/LocomotionConfig.h), separate saved preferences from the derived `FeelProfile`. Route boot, resets, menu changes and shortcuts through one engine-free resolver. Start from fresh preset values every time. Apply legacy INI tuning, use successfully read Settings values for shared keys, resolve gait speeds, adjust speed-dependent launch and braking, then apply relative percentages once. Preserve the existing live arm spread precedence. Finally call `SyncTrajectoryFromMover` after all mover changes.
