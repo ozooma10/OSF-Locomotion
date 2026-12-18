@@ -19,6 +19,10 @@
 #include "Animation/StopFootLock.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallResponse.h"
+#if defined(OSF_PRIVATE_WALL)
+#include "Animation/WallReach.h"
+#include "Animation/WallStep.h"
+#endif
 #include "Audio/FootstepAudioBridge.h"
 #include "Audio/FootstepController.h"
 #include "Config/LocomotionConfig.h"
@@ -314,6 +318,10 @@ namespace OSF::Locomotion::Animation
 		Matching::TurnPhaseMatcher     turnPhase;
 		Matching::StopRotation         stopRotation;
 		WallResponse                   wall;
+#if defined(OSF_PRIVATE_WALL)
+		WallReach                      wallReach;
+		WallStep                       wallStep;
+#endif
 		Matching::IdleBreakScheduler   idleBreak;
 		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
@@ -556,7 +564,13 @@ namespace OSF::Locomotion::Animation
 			if (binding.modelNode != a_model || binding.rig != rig || binding.rigBoneCount != a_model->rigBoneCount) {
 				// The contact plane belongs to the player, not the rig buffers.
 				// Attachment changes can rebuild the rig several times during a hold.
-				if (binding.modelNode != a_model) wall.Reset();
+				if (binding.modelNode != a_model) {
+					wall.Reset();
+#if defined(OSF_PRIVATE_WALL)
+					wallReach.Reset();
+					wallStep.Reset();
+#endif
+				}
 				heightScaleComputed = false;
 				hasPrevLiveFk = false;
 				hasPoseHistory = false;
@@ -1783,6 +1797,12 @@ namespace OSF::Locomotion::Animation
 				                             (effectiveReversal && !curCommittedTurn180 && !sameDirRefaceStart &&
 				                              (!lowSpeedStart || minStartHoldClear));
 				forceImmediateSwitch =
+#if defined(OSF_PRIVATE_WALL)
+					// A confirmed head-on plant ends any launch still in the blend.
+					// Do not let its cooldown extend a stride into a stationary wall.
+					(!a_combatMode && wall.Planted() && wall.CanReach() && !hasMoveIntent &&
+					 curClipPtr && curClipPtr->isStart) ||
+#endif
 					entering || a_airStep.justFinishedLanding || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
 					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
@@ -3343,11 +3363,33 @@ namespace OSF::Locomotion::Animation
 				upperBodyRelease.Reset();
 			}
 
+#if defined(OSF_PRIVATE_WALL)
+			wall.Trace(secondaryDbg.wallStudy + 9);
+			wallStep.Apply(displayedPose, leftLegChain, rightLegChain, a_ctx.preRoot,
+				stampUpperBody && !a_airStep.ownsPose && !a_combatMode && !a_lowerBodyOnly &&
+					a_ctx.hasPreRoot && !a_query.slopeState && ikDbg.flatWallFloor,
+				wall.CanStep(wallReach.Sprint()) && wallReach.Active(), a_dt, secondaryDbg.wallStudy + 16,
+				wallReach.Sprint() && wallReach.Active() && wall.CanReach(),
+				wallReach.Active() && wall.Braking(), !wallReach.Sprint() && wallReach.Active() && wall.CanReach());
+			secondaryDbg.wallStudy[22] = a_ctx.isWearingSpacesuit ? 1.f : 0.f;
+			secondaryDbg.wallStudy[23] = a_ctx.isMantling ? 1.f : 0.f;
+			secondaryDbg.wallStudy[24] = float(a_ctx.weaponState);
+			secondaryDbg.wallStudy[25] = ikDbg.flatWallFloor ? 1.f : 0.f;
+#endif
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
 				const auto& recordIndices = stampUpperBody ? binding.drivenOzzIndices : binding.lowerAndWaistOzzIndices;
 				inertializer.RecordFinalDisplayedPose(displayedPose, a_dt, recordIndices.data(), recordIndices.size());
 			}
+
+#if defined(OSF_PRIVATE_WALL)
+			// Keep this overlay out of the inertializer's source history, so an escape
+			// never replays the contact pose on top of the movement transition.
+			wallReach.Apply(displayedPose, armClearanceChain,
+				stampUpperBody && !a_airStep.ownsPose && !a_combatMode && !upperBodyRelease.IsReacquiring(),
+				wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(), wall.Plane(),
+				a_ctx.headingRad, a_dt, a_ctx.isWearingSpacesuit, secondaryDbg.wallStudy);
+#endif
 			wasActiveLastFrame = true;
 			lastStampedUpperBody = stampUpperBody;
 			lastStampedHeadNeck = !externalHeadNeckYield;
@@ -3650,6 +3692,10 @@ namespace OSF::Locomotion::Animation
 			.rForearm = findJoint("r_forearm"),
 			.rWrist = findJoint("r_wrist"),
 		};
+
+#if defined(OSF_PRIVATE_WALL)
+		_impl->wallReach.Bind(findJoint);
+#endif
 		if (_impl->armClearanceChain.Valid()) {
 			float bindW[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 			const auto comIdx = static_cast<std::size_t>(_impl->armClearanceChain.com);
@@ -3891,6 +3937,10 @@ namespace OSF::Locomotion::Animation
 		_impl->trajectory.Reset();
 		_impl->stopRotation = {};
 		_impl->wall.Reset();
+#if defined(OSF_PRIVATE_WALL)
+		_impl->wallReach.Reset();
+		_impl->wallStep.Reset();
+#endif
 		_impl->turnPhase.Reset();
 		_impl->blendStack.Reset();
 		_impl->inertializer.Reset();
@@ -4004,6 +4054,10 @@ namespace OSF::Locomotion::Animation
 			const bool allowRigWarn = !a_ctx.isFirstPerson && (a_ctx.cameraState == RE::CameraState::kThirdPerson);
 			if (!status.loaded || !a_modelNode || !_impl->EnsureBound(a_modelNode, allowRigWarn)) {
 				_impl->wall.Reset();
+#if defined(OSF_PRIVATE_WALL)
+				_impl->wallReach.Reset();
+				_impl->wallStep.Reset();
+#endif
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				auto& dirCtrl = Movement::DirectionalController::GetSingleton();
 				dirCtrl.SetRigCompatible(!_impl->rigIncompatible);
@@ -4215,6 +4269,10 @@ namespace OSF::Locomotion::Animation
 						contact.wallNormal[0] * n.x + contact.wallNormal[1] * n.y > 0.75f;
 					return { hit.distanceM, n.x, n.y, n.z, contact.capsuleRadiusM, touching };
 				});
+
+#if defined(OSF_PRIVATE_WALL)
+			if (!allowWall) { _impl->wallReach.Reset(); _impl->wallStep.Reset(); }
+#endif
 			const bool blocked = _impl->wall.Blocked();
 			const float matchMoveMag = blocked ? Math::FastHypot(a_ctx.input.moveX, a_ctx.input.moveY) : rawMoveMag;
 			const bool inReversalPivot = !combatMode && !blocked && dirCtrl.InReversalPivot();
@@ -4509,6 +4567,14 @@ namespace OSF::Locomotion::Animation
 					status.upperOwner = _impl->ActiveUpperOwnerName(a_ctx, lowerBodyOnly);
 					status.yieldReason = "none";
 					status.secondary = _impl->secondaryDbg;
+#if defined(OSF_PRIVATE_WALL)
+					status.secondary.wallStudy[26] = _impl->wall.Braking() ? 1.f : 0.f;
+					status.secondary.wallStudy[27] = static_cast<float>(airStep.phase);
+					status.secondary.wallStudy[28] = preVisualHeading;
+					status.secondary.wallStudy[29] = airIn.travel.velX;
+					status.secondary.wallStudy[30] = airIn.travel.velY;
+					status.secondary.wallStudy[31] = status.visualHeadingRad;
+#endif
 #endif
 				}
 			}

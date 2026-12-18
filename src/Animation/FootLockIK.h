@@ -501,6 +501,9 @@ namespace OSF::Locomotion::Animation
 
 		struct DebugState
 		{
+#if defined(OSF_PRIVATE_WALL)
+			bool flatWallFloor = false;
+#endif
 			float lockWeightL = 0.0f;
 			float lockWeightR = 0.0f;
 			float strideScale = 1.0f;
@@ -1011,6 +1014,9 @@ namespace OSF::Locomotion::Animation
 			// and before the common reach, pelvis and knee constraints.
 			const bool flat = effSlopeW < 0.01f && !hasTerrainTilt &&
 				std::abs(_feet[0].terrainZ) < 0.015f && std::abs(_feet[1].terrainZ) < 0.015f;
+#if defined(OSF_PRIVATE_WALL)
+			dbg.flatWallFloor = flat;
+#endif
 			const bool resume = flat && a_cfg.walkStop.resume;
 			if (resume && _restart.ready && RigMath::Dot(_restart.forward, a_actorWorld.row1) >= 0.98f &&
 			    RigMath::LengthXY(RigMath::InversePoint(a_actorWorld, _restart.hipsStart)) < 0.55f) {

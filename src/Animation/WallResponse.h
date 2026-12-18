@@ -22,6 +22,36 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool Planted() const noexcept { return _planted; }
 		[[nodiscard]] float Brace() const noexcept { return _brace; }
 		void Reset() noexcept { *this = {}; }
+#if defined(OSF_PRIVATE_WALL)
+		bool CanReach() const { return _valid && !_low && _high && _square && _distance < 1.54f && _distance > .21f; }
+		float Plane() const { return _distance; }
+		float NormalX() const { return _nx; }
+		float NormalY() const { return _ny; }
+		// A hard collision can cost most of a stride a pose or two before
+		// the capsule is stationary. Only the foot solver sees this signal.
+		bool Braking() const noexcept { return _braking; }
+		bool CanStep(bool sprint = false) const noexcept {
+			// Matching may still command full speed against an immobile capsule.
+			// Use measured travel to catch the support foot before it lifts.
+			// In a sprint one more tick can carry a planted toe past the
+			// contact point. The first stalled tick only captures the anchor.
+			const bool stalled = sprint ? _stallSec > 0.f : _stallSec >= .016f;
+			return CanReach() && (_planted || (_distance - _radius <= .062f && stalled));
+		}
+		float Incoming() const { return _closing; }
+		void Trace(float* out) const noexcept {
+			out[0] = _nx; out[1] = _ny; out[2] = _distance - _radius;
+			out[3] = _normalStep; out[4] = _alongStep; out[5] = _retained ? 1.f : 0.f;
+			out[6] = _planted ? 1.f : 0.f;
+		}
+		// Already sliding on the same face. Capsule interpolation can temporarily
+		// step a few centimetres inward while still travelling almost parallel.
+		static bool KeepSlide(bool blocked, float gap, float into, float inward, float along) noexcept {
+			return blocked && gap < .055f && into < .96f && along > .045f &&
+				inward >= 0.f && inward < std::min(.050f, along * .38f);
+		}
+
+#endif
 
 		// Modify only the matching copy of camera-space input and world velocity.
 		// The physical controller keeps its original intent, including escape input.
@@ -92,6 +122,15 @@ namespace OSF::Locomotion::Animation
 				}
 				_nx = nx;
 				_ny = ny;
+
+#if defined(OSF_PRIVATE_WALL)
+				_high = false;
+				if (!low && -(ux * nx + uy * ny) > .90f) {
+					const auto upper = probe(ux, uy, reach, 1.36f);
+					_high = upper.distance > .05f && std::abs(upper.distance - h.distance) < .12f &&
+					        upper.nx * nx + upper.ny * ny > .92f;
+				}
+#endif
 				_distance = -h.distance * (ux * nx + uy * ny);
 				_radius = h.radius;
 				_touching = h.touching;
@@ -108,6 +147,21 @@ namespace OSF::Locomotion::Animation
 			}
 			const float gap = _distance - _radius;
 			const float closing = std::max(0.0f, -(vx * _nx + vy * _ny));
+
+#if defined(OSF_PRIVATE_WALL)
+			_closing = closing;
+			_retained = false;
+			_square = into > .98f && std::abs(vx * _ny - vy * _nx) < 1.15f;
+			const float inward = -(dx * _nx + dy * _ny) / dt;
+			const bool frontal = CanReach() && dt <= .035f && !redirected &&
+				std::abs(dz) < .3f * dt && std::abs(dx * _ny - dy * _nx) < .4f * dt;
+			// Interpolation can split a collision across several samples
+			// (3.8 → 2.8 → 0 m/s), then ease the capsule out by <1 mm.
+			// Bound the history so a slow approach cannot acquire support.
+			_fastRemaining = !frontal ? 0.f : inward >= 3.f ? .045f : std::max(0.f, _fastRemaining - dt);
+			_braking = frontal && gap <= .062f && _fastRemaining > 0.f &&
+				inward >= -.12f && inward <= 2.f;
+#endif
 			const float lead = std::clamp(0.12f + closing * 0.16f, 0.18f, 1.18f);
 			const float proximity = std::clamp(1.0f - std::max(0.0f, gap - 0.04f) / lead, 0.0f, 1.0f);
 			const float strength = _low ? 0.45f : 0.72f + 0.28f * std::min(1.0f, closing / 6.0f);
@@ -134,7 +188,15 @@ namespace OSF::Locomotion::Animation
 				if (_windowSec >= 0.05f) {
 					const float ax = _originX - x, ay = _originY - y;
 					const float minimum = 0.18f * _windowSec;
+#if defined(OSF_PRIVATE_WALL)
+					_normalStep = ax * _nx + ay * _ny;
+					_alongStep = std::abs(ay * _nx - ax * _ny);
+					_retained = _normalStep >= minimum && !_low &&
+						KeepSlide(_blocked, gap, into, _normalStep, _alongStep);
+					_blocked = _normalStep < minimum || _retained;
+#else
 					_blocked = ax * _nx + ay * _ny < minimum;
+#endif
 					_stillSec = Math::FastHypot(ax, ay) < minimum ? std::min(1.0f, _stillSec + _windowSec) : 0.0f;
 					_originX = x;
 					_originY = y;
@@ -229,6 +291,11 @@ namespace OSF::Locomotion::Animation
 		void Release(float dt) noexcept
 		{
 			_valid = _tracking = _blocked = _planted = false;
+#if defined(OSF_PRIVATE_WALL)
+			_retained = false;
+			_braking = false;
+			_fastRemaining = 0.f;
+#endif
 			_stillSec = 0.0f;
 			_impact *= 1.0f - Math::ExpAlpha(dt, 0.085f);
 			Blend(0.0f, dt);
@@ -239,6 +306,14 @@ namespace OSF::Locomotion::Animation
 		float _x = 0, _y = 0, _z = 0, _originX = 0, _originY = 0;
 		float _probeX = 0, _probeY = 0, _nx = 0, _ny = 0;
 		float _distance = 0, _radius = 0, _brace = 0, _impact = 0;
+
+#if defined(OSF_PRIVATE_WALL)
+		float _closing = 0, _normalStep = 0, _alongStep = 0;
+		bool _retained = false;
+		bool _high = false, _square = false;
+		bool _braking = false;
+		float _fastRemaining = 0.f;
+#endif
 		bool _valid = false, _low = false, _tracking = false, _touching = false, _blocked = false, _planted = false;
 	};
 }

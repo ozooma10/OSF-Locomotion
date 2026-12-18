@@ -94,6 +94,9 @@ namespace OSF::Locomotion::Animation
 		float wallBrace = 0.0f;
 		bool  wallBlocked = false;
 #endif
+#if defined(OSF_PRIVATE_WALL)
+		float wallStudy[32]{};
+#endif
 	};
 
 	struct DriverStatus

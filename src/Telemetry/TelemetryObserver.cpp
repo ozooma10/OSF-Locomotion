@@ -1260,6 +1260,9 @@ namespace OSF::Locomotion::Telemetry
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 			row.wallBrace = mmStatus.secondary.wallBrace;
 			row.wallBlocked = mmStatus.secondary.wallBlocked;
+#if defined(OSF_PRIVATE_WALL)
+			std::copy_n(mmStatus.secondary.wallStudy, 32, row.wallStudy);
+#endif
 #endif
 			row.movement = authMotion.trace;
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH

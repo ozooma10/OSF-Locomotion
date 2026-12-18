@@ -8,12 +8,31 @@ local function add_workbench(name, folder, packed)
         set_values("commonlib.plugin.install", false)
         add_rules("commonlibsf.plugin", kPluginMeta)
         add_common_plugin_config()
-        if packed then use_packed_assets() end
+        if packed then
+            use_packed_assets()
+            if os.isfile(path.join(os.projectdir(), "build/wall/PrivateWallData.h")) then
+                add_defines("OSF_PRIVATE_WALL=1")
+            end
+        end
         add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_WORKBENCH=1")
     target_end()
 end
 add_workbench("OSF Locomotion Workbench", "workbench", false)
 add_workbench("OSF Locomotion Packed Workbench", "packed-workbench", true)
+
+-- Opt-in manual testing with the private guide and motion pack. No synthetic
+-- stick, workbench commands, automatic installation or release staging.
+target("OSF Locomotion Private Dev")
+    set_default(false)
+    set_basename("OSF Locomotion")
+    set_targetdir("$(builddir)/private-dev/bin")
+    set_values("commonlib.plugin.install", false)
+    add_rules("commonlibsf.plugin", kPluginMeta)
+    add_common_plugin_config()
+    use_packed_assets()
+    add_defines("OSF_PRIVATE_WALL=1", "OSF_LOCOMOTION_DEV_TELEMETRY=1",
+                "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=0")
+target_end()
 
 -- Optional live test consumer. No sibling SDK or Papyrus fixture is needed
 -- for any of the Locomotion plugin targets.

@@ -153,3 +153,14 @@ target("osf-locomotion-pack-test")
     add_includedirs("../src", "../tools/pack", "../include")
     set_rundir(os.projectdir())
 target_end()
+
+if os.isfile(path.join(os.projectdir(), "build/wall/PrivateWallData.h")) then
+    target("osf-wall-study-test")
+        set_kind("binary")
+        set_default(false)
+        add_files("PrivateWallTest.cpp")
+        add_defines("OSF_PRIVATE_WALL=1", "OSF_LOCOMOTION_WORKBENCH=1")
+        add_includedirs("../src")
+        add_tests("default")
+    target_end()
+end
