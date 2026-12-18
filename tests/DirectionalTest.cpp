@@ -1,5 +1,6 @@
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
+#include "State/HudNotices.h"
 #include "State/InterOp.h"
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
@@ -2507,10 +2508,32 @@ namespace
 			Check(!tracker.IsHeld(Action::kSecondaryAttack), "Releasing SecondaryAttack clears held state cleanly");
 		}
 	}
+	void TestHudNotices()
+	{
+		using OSF::Locomotion::State::HudNotices;
+		HudNotices notices;
+		Check(!notices.Ready() && !notices.Claim(), "Idle HUD needs no task");
+		notices.Enqueue("first");
+		const auto world = notices.Claim();
+		notices.Enqueue("second");
+		Check(world && !notices.Claim(), "Only one HUD task may own the batch");
+		Check(notices.Finish(world, false).empty() && notices.Ready(), "Inline fallback retries");
+		Check(notices.Finish(notices.Claim(), true) == HudNotices::Batch{ "first", "second" },
+			"Retry preserves order and consumes notices once");
+		notices.Enqueue("old");
+		const auto stale = notices.Claim();
+		notices.Reset();
+		for (int i = 0; i < 10; ++i) notices.Enqueue("current");
+		const auto current = notices.Claim();
+		Check(!notices.Current(stale) && notices.Finish(stale, true).empty(), "Ignore retired HUD tasks");
+		Check(notices.Finish(current, true) == HudNotices::Batch(8, "current") && !notices.Ready(),
+			"A retired task cannot steal the next world's bounded batch");
+	}
 }
 
 int main()
 {
+	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {
 		int calls = 0;
 		const bool ready = OSF::Locomotion::State::InstallGameplayHooks(mask & 1, mask & 2,

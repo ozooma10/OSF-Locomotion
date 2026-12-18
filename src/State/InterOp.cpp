@@ -1,12 +1,11 @@
 #include "State/InterOp.h"
 #include "State/EngineBindings.h"
+#include "State/HudNotices.h"
 
 #include <atomic>
 #include <cstdint>
-#include <mutex>
-#include <string>
-#include <utility>
-#include <vector>
+#include <exception>
+#include <new>
 
 #ifndef NOGDI
 #define NOGDI
@@ -48,44 +47,29 @@ namespace OSF::Locomotion::State
 
 		std::atomic_bool                       g_stridePresent{ false };
 		std::atomic_bool                       g_osfPresent{ false };
-		std::atomic_bool                       g_aerialPresent{ false };
 		std::atomic<IOSFSceneAPIPrefix*>       g_osfApi{ nullptr };
 		std::atomic<GetActorPlaybackFlagsV1_t> g_osfPlaybackFlagsFn{ nullptr };
-		std::mutex                           g_resetLock;
-		std::function<void(const char*)>     g_onReset;
-		std::atomic_bool                     g_hasQueuedNotices{ false };
-		std::atomic_bool                     g_retryTimerPending{ false };
-		std::mutex                           g_noticeLock;
-		std::vector<std::string>             g_queuedNotices;
+		HudNotices g_notices;
+		std::atomic_bool g_retryTimerPending{};
 
-		void NotifyHudNoticeDirect(const std::string& msg) noexcept
+		void DrainNotices(std::uint64_t world) noexcept
 		{
-			try {
-				if (auto* source = RE::ShowHUDMessageEvent::GetEventSource()) {
+			using Queue = RE::BSService::TaskQueue;
+			if (!g_notices.Current(world)) return;
+			// AddTask may have fallen back to inline execution during shutdown.
+			const bool onDrain = Queue::IsQueueEnabled() && Queue::GetDrainOwnerThreadID() == ::GetCurrentThreadId();
+			auto* source = onDrain ? RE::ShowHUDMessageEvent::GetEventSource() : nullptr;
+			for (const auto& message : g_notices.Finish(world, source != nullptr)) {
+				if (!g_notices.Current(world)) return;
+				try {
 					RE::ShowHUDMessageEvent event{};
-					event.text = RE::BSFixedString(msg.c_str());
-					event.sound = RE::BSFixedString();
-					event.canThrottle = false;
-					event.isWarning = false;
+					event.text = RE::BSFixedString(message.c_str());
 					source->Notify(event);
+				} catch (...) {
+					static std::atomic_flag reported{};
+					if (!reported.test_and_set()) REX::WARN("[HUD] A notification failed during dispatch");
 				}
-			} catch (...) {}
-		}
-
-		void RequeueHudNotices(const std::vector<std::string>& msgs) noexcept
-		{
-			try {
-				std::scoped_lock l{ g_noticeLock };
-				for (const auto& m : msgs) {
-					if (g_queuedNotices.size() >= 8u) {
-						break;
-					}
-					g_queuedNotices.push_back(m);
-				}
-				if (!g_queuedNotices.empty()) {
-					g_hasQueuedNotices.store(true, std::memory_order_release);
-				}
-			} catch (...) {}
+			}
 		}
 
 		VOID CALLBACK DeferredHudNoticeTimerProc(PTP_CALLBACK_INSTANCE, PVOID, PTP_TIMER timer) noexcept
@@ -115,16 +99,6 @@ namespace OSF::Locomotion::State
 			::SetThreadpoolTimer(timer, &due, 0, 0);
 		}
 
-		void DispatchReset(const char* reason)
-		{
-			std::function<void(const char*)> cb;
-			{
-				std::scoped_lock l{ g_resetLock };
-				cb = g_onReset;
-			}
-			if (cb) cb(reason);
-		}
-
 		bool IsWorldReplacingLoad(RE::SaveLoadEvent::OpType op) noexcept
 		{
 			using Op = RE::SaveLoadEvent::OpType;
@@ -136,14 +110,12 @@ namespace OSF::Locomotion::State
 			       op == Op::kExitSaveToDesktop;
 		}
 
-		class SaveLoadSink : public RE::BSTEventSink<RE::SaveLoadEvent>
+		class WorldResetSink final :
+			public RE::BSTEventSink<RE::SaveLoadEvent>,
+			public RE::BSTEventSink<RE::TESLoadGameEvent>
 		{
 		public:
-			static SaveLoadSink* GetSingleton()
-			{
-				static SaveLoadSink instance;
-				return &instance;
-			}
+			explicit WorldResetSink(InterOp::WorldResetCallback onReset) : m_onReset(onReset) {}
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& event,
 				RE::BSTEventSource<RE::SaveLoadEvent>*) override
@@ -153,23 +125,30 @@ namespace OSF::Locomotion::State
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
-		};
-
-		class LoadGameSink : public RE::BSTEventSink<RE::TESLoadGameEvent>
-		{
-		public:
-			static LoadGameSink* GetSingleton()
-			{
-				static LoadGameSink instance;
-				return &instance;
-			}
 
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
 				RE::BSTEventSource<RE::TESLoadGameEvent>*) override
 			{
 				DispatchReset("TESLoadGameEvent");
+				InterOp::FlushQueuedHudNotices();
 				return RE::BSEventNotifyControl::kContinue;
 			}
+
+		private:
+			void DispatchReset(const char* reason) const noexcept
+			{
+				// Startup failure notices can precede the first loaded world.
+				if (InterOp::GameplayReady()) g_notices.Reset();
+				try {
+					m_onReset(reason);
+				} catch (const std::exception& error) {
+					REX::ERROR("[State] Reset during {} failed: {}", reason, error.what());
+				} catch (...) {
+					REX::ERROR("[State] Reset during {} failed", reason);
+				}
+			}
+
+			const InterOp::WorldResetCallback m_onReset;
 		};
 	}
 
@@ -195,14 +174,13 @@ namespace OSF::Locomotion::State
 		}
 
 		const auto aerialMod = REX::W32::GetModuleHandleW(L"GravDashMomentumFix.dll");
-		g_aerialPresent.store(aerialMod != nullptr, std::memory_order_relaxed);
 
 		REX::INFO("[Boot] Sibling check — Stride (DyMC.dll): {}, OSF Animation: {} (SceneAPI v2: {}, PlaybackFlagsV1: {}), AerialMovement (GravDashMomentumFix.dll): {}",
-			g_stridePresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT",
-			g_osfPresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT",
+			strideMod ? "PRESENT" : "ABSENT",
+			osfMod ? "PRESENT" : "ABSENT",
 			g_osfApi.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE",
 			g_osfPlaybackFlagsFn.load(std::memory_order_acquire) != nullptr ? "CONNECTED" : "UNAVAILABLE",
-			g_aerialPresent.load(std::memory_order_relaxed) ? "PRESENT" : "ABSENT");
+			aerialMod ? "PRESENT" : "ABSENT");
 	}
 
 	bool InterOp::IsStridePresent() noexcept
@@ -215,57 +193,29 @@ namespace OSF::Locomotion::State
 		return g_osfPresent.load(std::memory_order_relaxed);
 	}
 
-	bool InterOp::IsAerialMovementPresent() noexcept
-	{
-		return g_aerialPresent.load(std::memory_order_relaxed);
-	}
-
 	OSFPlaybackQuery InterOp::QueryOSFPlaybackOn(RE::Actor* actor) noexcept
 	{
 		if (!actor) return {};
 		if (const auto flagsFn = g_osfPlaybackFlagsFn.load(std::memory_order_acquire)) {
-			try {
-				const auto flags = flagsFn(actor);
-				return {
-					.flags = flags,
-					.hasDetailedFlags = true,
-					.legacyPlaying = (flags & 1u) != 0u,
-				};
-			} catch (...) {
-				return {};
-			}
+			const auto flags = flagsFn(actor);
+			return { .flags = flags, .hasDetailedFlags = true, .legacyPlaying = (flags & 1u) != 0u };
 		}
 		auto* api = g_osfApi.load(std::memory_order_acquire);
 		if (!api) return {};
 		try {
-			return {
-				.flags = 0u,
-				.hasDetailedFlags = false,
-				.legacyPlaying = api->IsPlaying(actor),
-			};
+			return { .legacyPlaying = api->IsPlaying(actor) };
 		} catch (...) {
+			static std::atomic_flag reported{};
+			if (!reported.test_and_set()) REX::WARN("[Compat] Legacy OSF Animation playback query failed");
 			return {};
 		}
 	}
 
-	bool InterOp::IsOSFScenePlayingOn(RE::Actor* actor) noexcept
+	void InterOp::RegisterWorldResetSinks(WorldResetCallback onReset)
 	{
-		const auto q = QueryOSFPlaybackOn(actor);
-		return q.legacyPlaying;
-	}
-
-	void InterOp::RegisterWorldResetSinks(std::function<void(const char*)> onReset)
-	{
-		{
-			std::scoped_lock l{ g_resetLock };
-			g_onReset = std::move(onReset);
-		}
-		if (auto* src = RE::SaveLoadEvent::GetEventSource()) {
-			src->RegisterSink(SaveLoadSink::GetSingleton());
-		}
-		if (auto* src = RE::TESLoadGameEvent::GetEventSource()) {
-			src->RegisterSink(LoadGameSink::GetSingleton());
-		}
+		static WorldResetSink sink{ onReset };
+		if (auto* source = RE::SaveLoadEvent::GetEventSource()) source->RegisterSink(&sink);
+		if (auto* source = RE::TESLoadGameEvent::GetEventSource()) source->RegisterSink(&sink);
 	}
 
 	void InterOp::ShowHudNotice(std::string_view text) noexcept
@@ -277,55 +227,34 @@ namespace OSF::Locomotion::State
 	void InterOp::QueueHudNotice(std::string_view text) noexcept
 	{
 		try {
-			std::scoped_lock l{ g_noticeLock };
-			if (g_queuedNotices.size() < 8u) {
-				g_queuedNotices.emplace_back(text);
-				g_hasQueuedNotices.store(true, std::memory_order_release);
-			}
-		} catch (...) {}
+			g_notices.Enqueue(text);
+		} catch (const std::bad_alloc&) {
+			REX::WARN("[HUD] Could not allocate a notice");
+		}
 	}
 
 	void InterOp::FlushQueuedHudNotices() noexcept
 	{
-		if (!g_hasQueuedNotices.load(std::memory_order_acquire)) {
+		if (!g_notices.Ready()) return;
+		static const bool available = TaskQueueAvailable() && OptionalBinding::Rva(RE::ID::ShowHUDMessageEvent::GetEventSource);
+		if (!available) return;
+
+		using Queue = RE::BSService::TaskQueue;
+		auto* queue = Queue::GetSingleton();
+		if (!queue || !Queue::IsQueueEnabled()) return;
+		if (Queue::GetDrainOwnerThreadID() == ::GetCurrentThreadId()) {
+			ScheduleDeferredHudNoticeFlush();
 			return;
 		}
-		if (!TaskQueueAvailable()) {
-			return;
-		}
+
+		const auto world = g_notices.Claim();
+		if (!world) return;
 		try {
-			// Guard 1: Queue-enabled gate (when disabled, AddTask would run inline on the caller's thread).
-			auto* queue = RE::BSService::TaskQueue::GetSingleton();
-			if (!queue || !RE::BSService::TaskQueue::IsQueueEnabled()) {
-				return;
-			}
-			// Guard 2: Inside-drain deferral (AddTask runs synchronously inline if caller owns the drain).
-			if (RE::BSService::TaskQueue::GetDrainOwnerThreadID() == ::GetCurrentThreadId()) {
-				ScheduleDeferredHudNoticeFlush();
-				return;
-			}
-
-			std::vector<std::string> pending;
-			{
-				std::scoped_lock l{ g_noticeLock };
-				if (g_queuedNotices.empty()) {
-					g_hasQueuedNotices.store(false, std::memory_order_release);
-					return;
-				}
-				pending.swap(g_queuedNotices);
-				g_hasQueuedNotices.store(false, std::memory_order_release);
-			}
-
-			queue->AddTask([msgs = std::move(pending)]() {
-				// Guard 3: Inside-callback verification — bail out & re-queue if the engine took the inline fallback.
-				if (RE::BSService::TaskQueue::GetDrainOwnerThreadID() != ::GetCurrentThreadId()) {
-					RequeueHudNotices(msgs);
-					return;
-				}
-				for (const auto& msg : msgs) {
-					NotifyHudNoticeDirect(msg);
-				}
-			});
-		} catch (...) {}
+			queue->AddTask([world]() noexcept { DrainNotices(world); });
+		} catch (const std::bad_alloc&) {
+			(void)g_notices.Finish(world, false);
+			static std::atomic_flag reported{};
+			if (!reported.test_and_set()) REX::WARN("[HUD] Unable to post a notice, will retry");
+		}
 	}
 }

@@ -54,6 +54,7 @@ namespace OSF::Locomotion::Input
 
 		static_assert(std::atomic<HeldActions>::is_always_lock_free);
 		std::atomic<HeldActions> g_heldActions{};
+		std::atomic_bool g_resetPending{};
 		std::atomic<float>        g_stickX{ 0.0f };
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
@@ -224,6 +225,16 @@ namespace OSF::Locomotion::Input
 		{
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			HotkeyPresses keys;
+			if (g_resetPending.load()) {
+				ClearHeld();
+				g_lastChangeNs.store(0, std::memory_order_relaxed);
+				g_lastCombatInputNs.store(0, std::memory_order_relaxed);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				g_markerId.store(0, std::memory_order_relaxed);
+#endif
+				g_prevMenuOwned = true;
+				g_resetPending.store(false);
+			}
 			const bool menuOwns = MenuOwnsInput();
 			if (menuOwns) {
 				ClearHeld();
@@ -382,6 +393,7 @@ namespace OSF::Locomotion::Input
 
 	Snapshot ReadSnapshot() noexcept
 	{
+		if (g_resetPending.load()) return {};
 		auto held = g_heldActions.load();
 		auto& buttons = held.buttons;
 		float sx = g_stickX.load(std::memory_order_relaxed);
@@ -428,11 +440,8 @@ namespace OSF::Locomotion::Input
 
 	void ResetState() noexcept
 	{
-		ClearHeld();
-		g_lastCombatInputNs.store(0, std::memory_order_relaxed);
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		g_markerId.store(0, std::memory_order_relaxed);
-#endif
-		g_prevMenuOwned = true;  // Rebind in the next input callback, outside world teardown.
+		// World events can arrive outside the input callback. Only that callback
+		// may mutate the binding table, held-key tracker and menu state.
+		g_resetPending.store(true);
 	}
 }
