@@ -2032,7 +2032,12 @@ namespace OSF::Locomotion::Animation
 								leftLegChain.hips, leftLegChain.thigh, leftLegChain.calf, leftLegChain.foot,
 								rightLegChain.thigh, rightLegChain.calf, rightLegChain.foot
 							};
-							stackInertializer.TriggerTransition(displayedPose, interruptDec.durationSec, deadCfg);
+							// A paired sprint pose changes the leading leg. Give it the
+							// usual entry blend even when an interrupted slot is evicted.
+							// The movement clip and its braking clock start immediately.
+							const float duration = poseIndex == currentClip ? interruptDec.durationSec :
+								std::max(interruptDec.durationSec, blendDur);
+							stackInertializer.TriggerTransition(displayedPose, duration, deadCfg);
 						} else if (!stopBlend) {
 							if (interruptDec.useDeadBlend) {
 								blendStack.FreezeDemotedBlendIn();
