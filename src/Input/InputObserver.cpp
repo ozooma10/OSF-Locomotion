@@ -13,7 +13,6 @@
 #include <cmath>
 #include <exception>
 #include <format>
-#include <optional>
 #include <string>
 #include <string_view>
 
@@ -28,8 +27,7 @@ namespace OSF::Locomotion::Input
 
 			static auto& Original()
 			{
-				(void)REL::FHookStore::GetSingleton();
-				static std::optional<REL::THookVFT<decltype(Modified)>> hook;
+				static REL::THookVFT hook{ "[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, Modified };
 				return hook;
 			}
 
@@ -329,12 +327,12 @@ namespace OSF::Locomotion::Input
 		void PerformInputProcessing::Modified(RE::BSInputEventReceiver* self, const RE::InputEvent* queueHead)
 		{
 			if (!State::InterOp::GameplayReady()) {
-				return (*Original())(self, queueHead);
+				return Original()(self, queueHead);
 			}
 
 			const auto keys = ObserveInput(queueHead);
 			// Always forward the untouched queue before acting on hotkeys.
-			(*Original())(self, queueHead);
+			Original()(self, queueHead);
 			Telemetry::ProfilerHost::OnMainThreadFrame();
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			Telemetry::Observer::RefreshPlayerModelCache();
@@ -349,9 +347,6 @@ namespace OSF::Locomotion::Input
 
 		bool PerformInputProcessing::Install()
 		{
-			auto& hook = Original();
-			if (hook && hook->GetEnabled()) return true;
-
 			auto* ui = RE::UI::GetSingleton();
 			if (!ui) {
 				REX::ERROR("[Input] RE::UI singleton is null; layout unverifiable");
@@ -365,6 +360,9 @@ namespace OSF::Locomotion::Input
 					liveVptr, kReceiverVtbl.id(), vtbl.address());
 				return false;
 			}
+			auto& hook = Original();
+			if (hook.GetEnabled()) return true;
+
 			const auto profile = Config::RuntimeConfig::GetSingleton().Snapshot();
 			g_hotkeys = {
 				.locomotion = profile.locomotionToggleVk,
@@ -375,9 +373,8 @@ namespace OSF::Locomotion::Input
 #endif
 			};
 			SyncBindingsFromControlMap();
-			hook.emplace("[Input] UI::PerformInputProcessing", kReceiverVtbl, 1, Modified);
-			if (!hook->Init() || !hook->Enable()) {
-				hook.reset();
+			if (!hook.Init() || !hook.Enable()) {
+				REX::ERROR("[Input] Could not enable {}", hook.GetName());
 				return false;
 			}
 			REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
