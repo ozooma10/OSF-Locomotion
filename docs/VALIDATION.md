@@ -1,5 +1,44 @@
 # OSF Locomotion test results
 
+## Starborn powers
+
+December 18, 2026 · Steam 1.16.244.0 · [Starborn workbench](WORKBENCH.md#starborn-powers)
+
+These tests exercise third-person player locomotion with the standalone packed release. The separate observer reads the Character Bus and live actor values. Each job uses an isolated copy of the test save. Relay evidence is under `../OSF Test Harness/artifacts/cloud-runs/<jobId>/`. The named cases and cleanup status are in `result.json`. The original event and movement samples are in `powers.bin`.
+
+### Release results
+
+Runtime `1eb4131` passed 213 checks across four runs. All 24 powers were cast using the power key. The runs matched the staged release DLL, motion pack and private observer. The harness removed the temporary profiles after all four runs. Replaying the recordings reproduced all four scores, including after the stronger vacuum speed check in `fce269b`. The original scorer was `eb1dde8`. Offline verification covered 19 C++ targets, 48 workbench Python tests and 21 feel tests.
+
+| Suite | Checks | Relay job | Observations |
+| --- | ---: | --- | --- |
+| Movement | 102/102 | `38ca62499de84e09858308193de6174f` | The short dash took 0.80 s over 9.67 m at normal speed and 1.32 s over 9.76 m during Phased Time. The rank X ground dash covered 24.32 m. The slowed airborne rank X dash covered 22.99 m and landed. While strafing under Phased Time, Gravity Wave fired within 0.47° of camera yaw. |
+| Stacking | 46/46 | `316fac96d3ce45c8afccccdaaa0faac9` | Rank V dash traveled 16.79 m normally and 17.24 m during rank X Phased Time. Moon Form held through movement and jump input at 0.60 simulation speed. The dash out of a reversal held its launch heading for 17.01 m while gravity was 1 G and oxygen was twice its baseline. Gravity returned to 0.25 G. |
+| Casting | 54/54 | `66cda9b186a14955aec248d5164f5efc` | All 15 remaining powers consumed energy, fired, allowed travel and released the cast. Seven used targeted aiming. |
+| Impacts | 11/11 | `05e588c6877846f9a3e1ab65edd5a0ac` | NPC Sunless Space and Gravity Wave staggered the player. Movement resumed after both and after Supernova. The direct Create Vacuum hazard spell reduced SpeedMult to 80 and the controller scale to 0.80. Median speed over the final 150 ms of matched input was 2.95 m/s under the effect and 3.69 m/s after recovery. |
+
+Earthbound allowed jumping and landing from 0.25 G. From zero G it restored normal locomotion, released the cast on graph rebuild and yielded back to native zero G on expiry. The movement and stacking recordings showed no Moon Form drift and no rotation carried through the interior of any dash. The AI Create Vacuum launch and an explosion placed at the player did not confirm the slow in the isolated cell. Impacts instead applied the unmodified one-second hazard spell `Starfield.esm:04329A` repeatedly across the movement attempt.
+
+| File | SHA-256 |
+| --- | --- |
+| Release DLL | `D7DC45B85F016857288ACDF9E7CECA23055E357D11A78CF60129DAC2836848FB` |
+| Locomotion.ozzpack | `44FF5FEC4A73784F98A855B7293F000EC871969CC0E57812A319611208F352FE` |
+| Private OSFPowerProbe.dll | `6B749CC423AF426127CC962AE50BA22EA4140207DAD5EA1AAD6EBBF666452772` |
+| Private OSFPowerFixture.pex | `F63512976E8E3B9EA8AE26D7ADFE33ED869B541B0287F58F23B0F8F7063D5AAB` |
+
+### Reproduced failures
+
+- In discovery run `851a61a42e154f5bb5e6b6cda9d19243`, the short dash lost native ownership for 12 interior samples at normal speed and 44 during Phased Time. A matched clip resumed before CastEnd in both. The Phased Time cast itself lost eight samples. The counts compare only the common markers of the earlier route.
+- In `bf56e3da806d4e81a07202fd794a9e90`, Earthbound from zero G rebuilt the movement graph without CastEnd. Locomotion retained the cast and exposed stale gravity. The handoff now handles InitializeMTGraph and reports zero gravity during the native float.
+- After the camera turned during zero G, the long dash in `4c4d20bd24974d89879972451bde398a` reached the side of the lane. The revised test realigns the camera and requires tier-specific travel. In `97191e3cfacc49909aaaad57df3ce150`, strafing Gravity Wave during Phased Time fired 0.386 rad off the camera heading. The aim correction in `c8e0267b2d2a485d8b10d2430412a663` reduced that to about 0.01 rad.
+- The medium dash out of a reversal in `0d2c3bb1b91d45a1afea1750da315d94` carried about 3.67 rad/s of prior rotation into the burst and stopped against the wall after 10.10 m. Clearing angular velocity in the movement filter alone reproduced the problem in `4a876487ccbd484ea8418b72ff8b36a7`. The scorer now measures rotation during the burst.
+
+### Scope of incoming hits
+
+The NPC and player spells are distinct. Forcing a companion to cast the **player** Gravity Wave at the player produced KnockDownStart, a 50% speed penalty and GetUp but no normal third-person recovery in `7de46140c39b4a1191e5837eb217e614` and `14c52f85447046b9898764eb5dfbcc8b`. The same airborne state persisted with motion matching and 360 movement disabled in `77b7977da33646799b8a261e485c21e8`. In diagnostic `de0a10d7633b402483bf48a11a355394` the independent third-person recorder stopped producing samples 0.90 s after the command even with the Locomotion DLL absent. It did not resume during subsequent movement and jump inputs. This cannot establish the character's pose or position after tracking stopped.
+
+Those forced hits are outside the NPC Gravity Wave acceptance case. The reversed player Anti-Gravity Field and Gravity Well casts did not confirm an effect on the player. The reversed player Sunless Space produced a stagger without a confirmed freeze. The paralysis guard has native unit coverage. These diagnostics do not qualify player paralysis, every possible rank combination, NPC animation, projectile accuracy or visual quality.
+
 ## Release cleanup regression
 
 December 18, 2026 · Steam 1.16.244.0 · runtime `d2f127a` · [Movement workbench](WORKBENCH.md)

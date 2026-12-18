@@ -10,6 +10,8 @@ On level ground, releasing a straight walk with one foot planted ahead lets the 
 
 With your weapon holstered and 360° movement on, approaching a wall brings your upper body back and gives your hands more room. Holding forward against a solid obstacle lets your feet settle. Approach at an angle to keep moving along the wall. Starfield still handles collision, stepping up and mantling.
 
+Starfield controls Grav Dash until the dash animation ends, including during Phased Time. Targeted powers turn you toward the crosshair while you strafe. Moon Form keeps you rooted, and Locomotion follows changes in gravity as Earthbound starts and wears off.
+
 ## Install or update
 
 1. Use **Starfield 1.16.244.0**, **SFSE** and **Address Library for SFSE Plugins**. Other game versions are unverified.
