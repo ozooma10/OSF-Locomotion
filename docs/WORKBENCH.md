@@ -1,5 +1,23 @@
 # Movement workbench
 
+## Synchronized remote reviews
+
+Use the shared harness guide in `OSF Test Harness/tools/media/README.md`. Its signed `Submit-CloudReview.ps1` uses a prebuilt private packed workbench with `OSFFeelProbe` and an isolated wall fixture. Standard replays the same course without video. Visual requests 60 FPS and Precision requests 120 FPS. Both retain the observed frame timestamps.
+
+The five markers are A to D, D to A, left and right jump starts with a late change of landing direction, and a sprint into the wall. The driver sets a full-body camera, aligns to the lane, and timestamps the input edges. The scorer reads clip names from the verified pack. A directional jump needs the requested lateral takeoff, a nonforward landing, observed rise and grounded recovery. Inspect the named stages separately. A capture requires complete timestamps and overlap, at least 95% of target cadence and a maximum gap of three target intervals. The original exit code remains authoritative for that attempt.
+
+The wall trial requires the private sprint layer at the stop. The trace reports 3 or 4 for the sprint takes. At least one blocked brace sample must have layer weight above 0.55 and horizontal speed below 0.2 m/s. Primary pose selection alone does not describe this overlay.
+
+After verifying media delivery, use Python 3.11+ with PyAV on the workstation. Pass one or more complete run directories and the exact pack. Keep generated output separate from the raw receipts.
+
+```powershell
+python -B tools/workbench/review_video.py --pack $usedPack --out $review $lanRun $remoteRun
+```
+
+Open `index.html` to compare runs by event time. Each quarter-speed MP4 retains original encoded frames with WGC time deltas multiplied by four. Every frame has a corresponding CSV row. The nearest controller QPC timestamp continues across airborne movement when the movement filter yields. Zero is the opposite key, the jump key or the first blocked wall brace. The time difference to the nearest sample does not measure rendering latency. Inspect ankle movement alongside the video. Toe contact, GPU presentation and perceptual quality require independent evidence.
+
+The player re-scores markers with the local rules and displays the recorded job outcome separately. To inspect a recovered prefix of a blocked job with telemetry, append its directory after a full run and add `--with-interrupted`. The selector labels these runs partial. Unavailable actions disable that option and show the ID and status of a different run. Never count an unexecuted action. Review telemetry and signed file identities before comparing different fixtures, camera positions or frame rates.
+
 Use the [build guide](PLAN.md) to configure xmake and generate the motion libraries. Run commands from the repository root.
 
 ## Offline tests

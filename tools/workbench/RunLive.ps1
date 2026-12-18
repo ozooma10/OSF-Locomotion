@@ -61,6 +61,11 @@ function Invoke-LocomotionWorkbench {
         $scenarios = 'Holstered','DrawStrafe','Relax','Sheathe'
         if ($WithAnimation) { $scenarios += 'Playback' }
     }
+    if ($CaptureId) {
+        $scenarios = 'AD','DA','JumpLeft','JumpRight','WallStop'
+        $marker = 0
+    }
+    $captureError = $null
     foreach ($name in $scenarios) {
         $state = Get-GameState
         if (-not $state.foreground -or -not $state.loaded -or $state.snapshotStale) {
@@ -73,6 +78,23 @@ function Invoke-LocomotionWorkbench {
             Start-Sleep -Milliseconds 500
         }
         Drop-Marker
+        if ($CaptureId) {
+            $marker++
+            if ($CaptureMode -eq 'Standard') {
+                Start-Sleep -Milliseconds 1800
+                $null = $driver.ReviewAction($name)
+                Start-Sleep -Milliseconds 700
+            } else {
+                try { Invoke-ReviewClip $script:ReviewCapture $name $marker { $driver.ReviewAction($name) } }
+                catch {
+                    # Keep prior markers and the failing window. Never resume a failed action.
+                    $captureError = $_
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 650
+            continue
+        }
         if ($name -in 'Opposites','SlalomOff') {
             # Change ownership after the marker to preserve the preceding comparison.
             Send-Key 117 80
@@ -168,12 +190,17 @@ function Invoke-LocomotionWorkbench {
     $perfPath = Join-Path $dir ([IO.Path]::GetFileName($csv).Replace('locomotion_', 'perf_').Replace('.csv','.json'))
     Copy-Item -LiteralPath $csv, $perfPath -Destination $script:Run.path
     $csvPath = Join-Path $script:Run.path ([IO.Path]::GetFileName($csv))
+    if ($captureError) { throw $captureError }
     $analysisArgs = @($csvPath, '--dll', $script:WorkbenchDll)
     if ($Stress) { $analysisArgs += '--stress' }
     if ($Wall) { $analysisArgs += '--wall' }
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
     if ($Combat) { $analysisArgs += $(if ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
-    & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
+    if ($CaptureId) {
+        & python -B (Join-Path $PSScriptRoot 'review_motion.py') $csvPath $script:WorkbenchDll $CaptureMode | Out-Host
+    } else {
+        & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
+    }
     if ($LASTEXITCODE -eq 2) { throw '[blocked] Live workbench coverage incomplete. See workbench.md.' }
     if ($LASTEXITCODE -ne 0) { throw '[failed] Live workbench did not pass. See workbench.md.' }
 }

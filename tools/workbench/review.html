@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OSF · Motion review</title>
+<style>
+*{box-sizing:border-box}body{background:#10171c;color:#ebf2f3;margin:0;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+main{max-width:1560px;margin:auto;padding:clamp(12px,2.6vw,38px)}header,.row,nav,.tools,.timeline,.foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row,.foot{justify-content:space-between}header{margin-bottom:20px}h1{font-size:clamp(24px,3vw,34px);margin:4px 0;font-weight:560;letter-spacing:-1px}
+small,.sub{color:#9fb5bf;font-size:13px}b{font-weight:600}.brand{text-transform:uppercase;font:600 12px/1.5 "Segoe UI",sans-serif;letter-spacing:2.1px;color:#6de0c9}
+button,select,a{font:inherit;color:inherit}button,select{cursor:pointer;background:#1d2a32;border:1px solid #384951;border-radius:7px;padding:8px 13px;max-width:100%}
+button:hover,select:hover{border-color:#7faaa5}button:focus-visible,select:focus-visible{outline:2px solid #7ce4cc}
+[aria-pressed=true],#play{background:#7de3cb;color:#0b2625;border-color:#7de3cb;font-weight:600}#play{width:90px}
+nav{gap:7px;margin-bottom:14px}.panel{background:#16222a;border:1px solid #30404a;border-radius:12px;min-width:0;overflow:hidden}
+#panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:14px}
+.pad{padding:13px 16px}.view{position:relative;background:#070b0d;overflow:hidden}video{aspect-ratio:16/9;display:block;width:100%;object-fit:contain;transform-origin:50% 77%}
+.overlay{position:absolute;bottom:9px;left:11px;background:#060b10d9;padding:4px 9px;color:white;border-radius:4px;font:12px Consolas,monospace}
+.flag{color:#eaca8c}.ok{color:#7de3cb}.fact{font-variant-numeric:tabular-nums}.fact b{display:block;font-size:19px}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0 6px}
+.title{font-size:16px}.clip{overflow-wrap:anywhere;font:14px Consolas,monospace;color:#d2e7ee;padding:6px 0}
+.graph{width:100%;height:96px;display:block;cursor:crosshair;touch-action:none}.legend{font-size:12px;color:#9fb5bf}
+.timeline{margin:14px 0;padding:14px;background:#1b2931;border:1px solid #30404a;border-radius:10px}
+#pos{flex:1;min-width:120px;accent-color:#7de3cb}output{min-width:91px;font:15px Consolas,monospace}
+a{color:#9de3d9;text-underline-offset:3px}p{margin:6px 0}summary{cursor:pointer}
+.actions{margin-top:11px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.actions a{font-size:13px}
+.foot{margin-top:14px}.error{color:#ffb0a8}#panels.single{grid-template-columns:minmax(0,920px);justify-content:center}
+@media(max-width:550px){.pad{padding:10px}.fact b{font-size:16px}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline,.tools,.row{gap:7px}button,select{font-size:13px;padding:7px 9px}#pos{flex-basis:100%;order:3}}
+</style></head><body><main>
+<header><div><div class="brand">OSF &nbsp; / &nbsp; Starfield &nbsp; / &nbsp; Locomotion</div>
+<h1>Motion review</h1><div class="sub">Private workbench · WGC video and F7 telemetry</div></div>
+<div class="tools"><button id="zoom" aria-pressed="false">Zoom 2×</button><label><input id="pair" type="checkbox" checked> Compare</label></div></header>
+<nav aria-label="Movement"></nav>
+<div id="panels"></div>
+<div class="timeline"><button id="play">Play</button><button id="prev" title="Previous frame, left arrow">−1 frame</button><button id="next" title="Next frame, right arrow">+1 frame</button>
+<select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25" selected>0.25×</option><option value=".1">0.1×</option></select>
+<input id="pos" type="range" min="0" max="1" step=".1" value="0" aria-label="Time relative to event">
+<output id="clock"></output><button id="event">Jump to event</button></div>
+<div class="foot"><div class="sub" id="hint"></div><div class="sub">Space to play · ← → to step the first view</div></div>
+<div id="error" role="alert" class="error"></div>
+<details class="sub"><summary>How to read these clips</summary>
+<p>Each file plays at quarter speed by default. The player uses original capture timestamps, with no duplicate or generated frames. Comparisons share event time and use the common recorded interval. Each run can also be viewed on its own.</p>
+<p>The graph shows actor and ankle speeds. The vertical rule marks the selected frame. Click a point to inspect it. The camera clock is paired with the nearest controller sample. The difference is a clock offset between samples. Rendering and presentation latency are unmeasured. A low ankle alone cannot establish a planted toe.</p>
+<p>Motion checks cover the recorded action. Capture checks include cadence, overlap and timing gaps. A blocked capture can still be useful for inspection. Filtering for completed trials alone would conceal these gaps.</p></details>
+</main>
+<template id="view"><section class="panel">
+<div class="row pad"><select class="run" aria-label="Run"></select><span class="quality"></span></div>
+<div class="view"><video muted playsinline preload="auto"></video><span class="overlay"></span></div>
+<div class="pad"><div class="row"><span class="title"></span><span class="sub timing"></span></div><div class="clip"></div><div class="sub state"></div>
+<div class="facts"></div><canvas class="graph"></canvas>
+<div class="legend"><span style="color:#f7fafb">● Actor</span> &nbsp; <span style="color:#72e6ce">● Left ankle</span> &nbsp; <span style="color:#ffbd81">● Right ankle</span> &nbsp; m/s</div>
+<div class="actions"><small class="meta"></small><a class="movie">Quarter-speed MP4</a><a class="csv">Frame CSV</a></div></div>
+</section></template>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id),labels=['A → D','D → A','Left jump','Right jump','Wall stop'];
+let action=0,chosen=[0,Math.min(1,data.runs.length-1)],views=[],time=0,lo=0,hi=1,playing=false,animation=0;
+const fmt=t=>(t>=0?'+':'')+Math.round(t)+' ms';
+$('pair').checked=data.runs.length>1;$('pair').disabled=data.runs.length<2;
+function pause(){cancelAnimationFrame(animation);playing=false;views.forEach(x=>x.v.pause());$('play').textContent='Play'}
+function nearest(a,t){let i=0,j=a.length-1;while(i<j){let m=(i+j)>>1;if(a[m][0]<t)i=m+1;else j=m}
+return i>0&&Math.abs(a[i-1][0]-t)<Math.abs(a[i][0]-t)?i-1:i}
+function graph(x){
+ const c=x.el.querySelector('canvas'),w=c.clientWidth,h=c.clientHeight;if(!w)return;let d=window.devicePixelRatio||1;c.width=w*d;c.height=h*d;let g=c.getContext('2d');g.scale(d,d);
+ const a=x.c.rows,xx=t=>(t-lo)/(hi-lo)*w;
+ const max=x.max;
+ for(let k=1;k<=3;k++){g.fillStyle='#31454c';g.fillRect(0,h*k/4,w,.7)}
+ for(let k=4;k<=6;k++){g.beginPath();a.forEach(r=>g.lineTo(xx(r[0]),h-3-r[k]*(h-7)/max));g.strokeStyle=['#f7fafb','#72e6ce','#ffbd81'][k-4];g.lineWidth=1.35;g.stroke()}
+ g.fillStyle='#8ba2ab';g.fillRect(xx(0),0,1,h);g.fillStyle='#fff';g.fillRect(xx(time),0,1.6,h);
+}
+function refresh(t,seek=true){
+ time=Math.min(hi,Math.max(lo,t));$('pos').value=time;$('clock').value=fmt(time);
+ for(const x of views){
+  const c=x.c,a=c.rows,v=x.v;
+  // While playing, report each video's current frame. A paused seek selects the
+  // nearest picture to the shared event time, including on unequal-rate clips.
+  const shown=seek?time:a[0][0]+v.currentTime*250;
+  let i=nearest(a,shown);
+  if(!seek&&i>0&&a[i][0]>shown+.005)i--;
+  const r=a[i];
+  const target=(r[0]-a[0][0])*.004;
+  if(seek&&v.readyState>=1)v.currentTime=Math.max(0,target+.0004);
+  const show=(s,value)=>x.el.querySelector('.'+s).textContent=value;
+  show('overlay',fmt(r[0])+'   ·   '+(i+1)+' / '+a.length);
+  show('title','F7 frame '+r[1]);show('timing','Nearest sample '+r[2].toFixed(2)+' ms');
+  const layer=r[18]?'  +  Wall '+r[18]+' at '+Math.round(100*r[17])+'%':'';
+  show('clip','#'+r[3]+'  '+(data.names[r[3]]||'No primary pose').replace('M_Relaxed_','').replaceAll('_',' ')+layer);
+  const keys=(r[10]>.4?'W':r[10]<-.4?'S':'')+(r[9]>.4?'D':r[9]<-.4?'A':'');
+  show('state',(keys||'Released')+'  ·  Pose '+r[11].toFixed(1)+'  ·  '+r[12].toFixed(2)+'×  ·  '+(r[16]?'Wall blocked':r[15]?'Air phase '+r[15]:'Grounded')+'  ·  Brace '+Math.round(r[7]*100)+'%');
+  const values=[r[4],r[5],r[6],r[8]];x.el.querySelectorAll('.fact b').forEach((b,j)=>b.textContent=values[j].toFixed(2));
+  graph(x);
+ }
+}
+function build(){
+ pause();$('error').textContent='';views=[];$('panels').replaceChildren();$('panels').classList.toggle('single',!$('pair').checked);
+ document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',i===action));
+ const count=$('pair').checked?2:1;
+ for(let i=0;i<count;i++){
+  const el=$('view').content.firstElementChild.cloneNode(true),q=s=>el.querySelector(s),v=q('video'),sel=q('.run');
+  data.runs.forEach((r,n)=>{
+   const opt=new Option(r.runner+' · '+r.mode+' · '+r.id.slice(0,6)+(r.partial?' · partial':''),n);
+   opt.disabled=!r.clips[action];sel.add(opt)
+  });
+  const preferred=data.runs[chosen[i]];
+  const show=preferred.clips[action]?chosen[i]:data.runs.findIndex(r=>r.runner===preferred.runner&&r.clips[action]);
+  sel.value=Math.max(0,show);sel.onchange=()=>{chosen[i]=Number(sel.value);build()};
+  const run=data.runs[Number(sel.value)],c=run.clips[action],a=c.rows;
+  const x={el,v,c,max:Math.max(1,...a.map(r=>Math.max(r[4],r[5],r[6])))};views.push(x);
+  q('.quality').textContent=(run!==preferred?'Other run · ':'')+'Motion '+c.motion+' · Capture '+c.timing+' · Job '+run.status;
+  q('.quality').classList.add(c.motion==='passed'&&c.timing==='passed'&&run.status==='passed'?'ok':'flag');
+  q('.meta').textContent=c.width+'×'+c.height+' · '+c.fps+' fps in motion · '+c.maxGap+' ms max action gap';
+  q('.csv').href=c.path.replace('.mp4','.csv');q('.movie').href=c.path;
+  q('.facts').innerHTML=['Actor m/s','Left m/s','Right m/s','Rise m'].map(s=>'<div class="fact"><small>'+s+'</small><b></b></div>').join('');
+  q('canvas').onclick=e=>{pause();refresh(lo+e.offsetX/e.target.clientWidth*(hi-lo))};
+  v.onloadedmetadata=()=>{if(!playing&&views.includes(x))refresh(time)};
+  v.onerror=()=>{$('error').textContent='Video could not be decoded. Open the folder in a browser with H.264 support.'};
+  v.style.transform=$('zoom').getAttribute('aria-pressed')==='true'?'scale(2)':'none';v.src=c.path;
+  $('panels').append(el);
+ }
+ lo=Math.max(...views.map(x=>x.c.rows[0][0]));hi=Math.min(...views.map(x=>x.c.rows.at(-1)[0]));
+ $('pos').min=lo;$('pos').max=hi;
+ $('hint').textContent='Zero marks '+(action<2?'the opposite key press.':action===4?'the first blocked brace.':'the jump key press.');
+ refresh(0)
+}
+function tick(){
+ if(!playing)return;
+ const x=views[0],anchor=x.c.rows[0][0]+x.v.currentTime*250;
+ if(anchor>=hi||x.v.ended){pause();refresh(hi);return}
+ for(const other of views.slice(1)){
+  const delta=other.c.rows[0][0]+other.v.currentTime*250-anchor;
+  if(Math.abs(delta)>Math.max(10,1000/other.c.fps)&&!other.v.seeking)other.v.currentTime=(anchor-other.c.rows[0][0])*.004
+ }
+ refresh(anchor,false);animation=requestAnimationFrame(tick);
+}
+async function toggle(){
+ if(playing){pause();refresh(time);return}
+ if(time>=hi-10)refresh(lo);
+ $('play').textContent='Pause';playing=true;
+ try{await Promise.all(views.map(x=>{x.v.playbackRate=4*Number($('speed').value);return x.v.play()}));tick()}
+ catch(err){if(playing){pause();$('error').textContent=err.message}}
+}
+function step(by){pause();const a=views[0].c.rows;refresh(a[Math.min(a.length-1,Math.max(0,nearest(a,time)+by))][0])}
+labels.forEach((name,i)=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>{action=i;build()};document.querySelector('nav').append(b)});
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('play').onclick=toggle;
+$('event').onclick=()=>{pause();refresh(0)};$('pair').onchange=build;
+$('speed').onchange=()=>views.forEach(x=>x.v.playbackRate=4*Number($('speed').value));
+$('pos').oninput=e=>{pause();refresh(+e.target.value)};
+$('zoom').onclick=()=>{let on=$('zoom').getAttribute('aria-pressed')!=='true';$('zoom').setAttribute('aria-pressed',on);views.forEach(x=>x.v.style.transform=on?'scale(2)':'none')};
+window.onresize=()=>views.forEach(graph);
+document.addEventListener('keydown',e=>{if(e.target.matches('select,input,button'))return;
+ if(['ArrowLeft','ArrowRight',' '].includes(e.key)){e.preventDefault();if(e.key===' ')toggle();else step(e.key==='ArrowLeft'?-1:1)}});build()
+</script></body></html>

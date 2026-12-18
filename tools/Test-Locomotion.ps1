@@ -40,6 +40,8 @@ param(
     [switch]$Stress,
     [switch]$SprintCurves,
     [switch]$Wall,
+    [ValidateSet('Standard','Visual','Precision')][string]$CaptureMode = 'Standard',
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$CaptureId,
     [switch]$SkipBuild,
     [switch]$KeepGame,
     [switch]$AttachDevSession,
@@ -50,6 +52,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CaptureId) {
+    if (!$Packed -or !$SkipBuild -or !$Wall -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
+        throw 'Visual review requires an isolated packed workbench with -Wall -SkipBuild.'
+    }
+} elseif ($CaptureMode -ne 'Standard') { throw 'A visual test needs a unique capture ID.' }
 if ($Wall) {
     if ($Stress -or $SprintCurves -or $Combat) { throw 'Use -Wall as a separate workbench route.' }
     $Workbench = $true
@@ -307,11 +314,18 @@ try {
     if (@(Get-GameProcess).Count -or ($MeasureFeel -and (Get-Process -Name sfse_loader -ErrorAction SilentlyContinue))) {
         throw '[blocked] Starfield is already running. Close it before running automated tests.'
     }
-    if ($TravelSpeeds -and (Get-Process ModOrganizer -ErrorAction SilentlyContinue)) {
+    if (($TravelSpeeds -or $CaptureId) -and (Get-Process sfse_loader,ModOrganizer -ErrorAction SilentlyContinue)) {
         throw '[blocked] Another MO2 session is open.'
     }
 
     $null = Start-RunArtifacts $scenarioName
+    if ($CaptureId -and $CaptureMode -ne 'Standard') {
+        # Reserve a unique output directory and verify disk and codec availability
+        # before staging a disposable profile or starting a game.
+        . (Join-Path $ProjectRoot 'media/Capture.ps1')
+        $script:ReviewCapture = New-ReviewCapture $HarnessRoot $script:Run.path $CaptureId $CaptureMode
+        $script:Run.captureId = $CaptureId
+    }
     Write-Host "[LocomotionTest] Artifacts $($script:Run.path)"
     if ($FeelArchive) {
         $script:Run.archiveSha256 = (Get-FileHash -LiteralPath $FeelArchive).Hash
@@ -580,8 +594,12 @@ try {
         $text = Get-Content -LiteralPath $log -Raw
         Assert-Test (($text -match '\[DEV\] loading on Starfield') -eq [bool]$Workbench -and
             $text -notmatch '\[PROFILING\] loading on Starfield' -and $text.Contains('Gameplay ready.')) 'Expected build reached gameplay'
-        Assert-Test ($text -match 'Loaded holstered bank .*Locomotion\.ozzpack.*198 clips' -and
-            $text -match 'Loaded combat bank .*Locomotion\.ozzpack.*296 clips' -and
+        $holsteredCount, $combatCount = 198, 296
+        if ($CaptureId -and $script:Run.packSha256 -eq '99EB7BE82E2E641F38B2A1F8FCCD11BAF8C3532EB9AE6ACC79D4EB082B24F0E8') {
+            $holsteredCount, $combatCount = 252, 314
+        }
+        Assert-Test ($text -match "Loaded holstered bank .*Locomotion\.ozzpack.*\b$holsteredCount clips" -and
+            $text -match "Loaded combat bank .*Locomotion\.ozzpack.*\b$combatCount clips" -and
             $text -match 'Loaded additive leans \(8 poses, 16/16' -and
             $text -match 'Loaded 2D AimOffset \(42 poses, 16/16') 'Both packed banks and additive tables loaded and bound'
         $timing = [regex]::Match($text, [regex]::Escape($verified) + ' load=(\d+\.\d+)ms')

@@ -293,6 +293,38 @@ public sealed class MovementInput
         return ticks;
     }
 
+    public long ReviewAction(string name)
+    {
+        if (name == "AD" || name == "DA") return LateralTurn(name == "AD", true, 0)[2];
+        if (name != "JumpLeft" && name != "JumpRight" && name != "WallStop")
+            throw new ArgumentException("Unknown review trial", nameof(name));
+        long trigger = 0;
+        Owned(() => {
+            if (name == "WallStop") {
+                Press(Shift);
+                Press('A');
+                trigger = Stopwatch.GetTimestamp();
+                Wait(4000);
+            } else {
+                int side = name == "JumpLeft" ? 'A' : 'D';
+                Press('W');
+                Wait(630);
+                Release('W');
+                Press(side);
+                Wait(18);
+                Press(32);
+                trigger = Stopwatch.GetTimestamp();
+                Wait(90);
+                Release(32);
+                Wait(745);
+                Release(side);
+                Press(side == 'A' ? 'D' : 'A');
+                Wait(580);
+            }
+        });
+        return trigger;
+    }
+
     public void GymApproach(bool jump, bool corner, bool climb) => Owned(() => {
         if (climb) { Press('D'); Wait(1430); return; }
         Press('W');
