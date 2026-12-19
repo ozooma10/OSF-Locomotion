@@ -1,12 +1,12 @@
 # Player settings implementation plan
 
-**Phases 1 and 2 implemented.** The [current menu](../assets/settings/osf.locomotion.json) has eight settings and two unbound shortcuts. Responsive and Matched remain the defaults. Players using custom INI keys with OSF Settings should [rebind them in Controls](../README.md#shortcuts). The full six-group design has 23 settings and two actions. New sliders remain private until their ranges pass the animation checks.
+**All five implementation phases are in place.** The [current menu](../assets/settings/osf.locomotion.json) has 23 settings and two unbound shortcuts. Responsive and Matched remain the defaults. See the [combined checks and remaining release work](SETTINGS_BASELINE.md#complete-menu) and the [player guide](../README.md#settings).
 
 The first use case is a player who likes Responsive turns and animation but wants to stop sooner. They should be able to shorten a jog stop without changing steady speed, acceleration, turning or how much their character leans at a given acceleration. The last distinction matters because a harder stop can itself change the pose.
 
 ## Menu contract
 
-Numbers below are **initial test ranges**, not approved release limits. Percentages are relative to the selected style with existing INI tuning applied. A value of 100 preserves that result. Use 5 percentage point increments unless specified. Put units, direction of effect and prerequisites in the label or hint. Keep inactive values for later use. The design must work with static groups and without conditional visibility.
+The tables give the current development ranges. Percentages are relative to the selected style with existing INI tuning applied. A value of 100 preserves that result. Use 5 percentage point increments unless specified. Put units, direction of effect and prerequisites in the label or hint. Keep inactive values for later use. The design must work with static groups and without conditional visibility.
 
 The keys below omit the existing `locomotion.` prefix. Preserve old IDs, including the `smooth` enum value displayed as Weighted. Use the same semantics in the [release INI](<../assets/OSF Locomotion.ini>) and development INI.
 
@@ -16,16 +16,16 @@ The keys below omit the existing `locomotion.` prefix. Preserve old IDs, includi
 | --- | --- | --- |
 | Enable OSF Locomotion | `enabled` | On. Suspend OSF player movement and animation together, retaining all other preferences. |
 | Movement style | `feelPreset` | Responsive. Snappy starts and stops quickest. Weighted starts more slowly and stops sooner than Responsive from a jog. |
-| Movement speed | `speedProfile` | Matched. Keep Fast Sprint and Vanilla. Add Custom for independent gait speeds. |
+| Movement speed | `speedProfile` | Matched. Keep Fast Sprint and Vanilla. Custom sets independent gait speeds. |
 | 360° movement | `directional` | On. Off selects camera-facing movement. Mention other facing controllers such as Stride. |
 | 360° with lowered weapon | `loweredWeapon360` | On. Requires 360° movement. Aim, attack and special states still take priority. |
 
 ### Movement
 
-| Control | Key | Default | First sweep | Positive direction |
+| Control | Key | Default | Range | Positive direction |
 | --- | --- | ---: | ---: | --- |
 | Acceleration | `accelerationPct` | 100% | 85–115% | Reach the target speed sooner |
-| Stopping distance | `stopDistancePct` | 100% | 80–120% | Travel farther after release |
+| Stopping distance | `stopDistancePct` | 100% | 95–120% | Travel farther after release |
 | Turning responsiveness | `turnResponsePct` | 100% | 85–115% | Change direction sooner at walk and jog |
 | Sprint turning | `sprintTurnPct` | 100% | 90–110% | Follow a tighter sprint curve |
 
@@ -33,13 +33,13 @@ Start with ordinary upright, grounded 360° movement under OSF animation control
 
 ### Speeds
 
-| Control | Key | Custom default | First sweep in m/s |
+| Control | Key | Custom default | Range in m/s |
 | --- | --- | ---: | ---: |
 | Walking speed | `customWalkMps` | 1.69 | 1.09–1.69 |
 | Jogging speed | `customJogMps` | 3.83 | 3.83–5.00 |
 | Sprinting speed | `customSprintMps` | 5.98 | 5.98–7.75 |
 
-Use 0.01 m/s precision. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. Intermediate speeds and mixed triples still need testing. In named profiles all three speeds are automatic, subject to the existing INI walk override. Label each numeric row “Custom only”. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
+Use 0.01 m/s precision. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. The stop replay includes mixed speed triples and a dense Snappy jog sweep. In named profiles all three speeds are automatic, subject to the existing INI walk override. Label each numeric row “Custom only”. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
 
 ### Animations
 
@@ -54,13 +54,13 @@ Camera-facing strafing uses Starfield's target speed. Neither Custom nor a named
 
 ### Body movement
 
-| Control | Key | Default | First sweep | Scope |
+| Control | Key | Default | Range | Scope |
 | --- | --- | ---: | ---: | --- |
 | Arm spread | `armCarriageDeg` | 0° | −6° to +6° by 0.5° | Existing full-body offset in clothing and suits |
 | Spacesuit arm clearance | `suitClearancePct` | 100% | 75–125% | Extra separation only with visible suit |
 | Turning lean | `turnLeanPct` | 100% | 0–125% | Added sideways bank |
 | Acceleration and braking lean | `accelLeanPct` | 100% | 0–125% | Added forward and backward pitch |
-| Weight transfer | `weightTransferPct` | 100% | 0–125% | Dynamic pelvis dip during steps, braking and landing |
+| Weight transfer | `weightTransferPct` | 100% | 0–105% | Dynamic pelvis dip during steps, braking and landing |
 | Slope posture | `slopePosturePct` | 100% | 0–125% | Added uphill, downhill and cross-slope adjustment |
 | Head follows camera | `cameraLookPct` | 100% | 0–100% | Camera-driven look only, preserving turn anticipation and external targets |
 
@@ -104,6 +104,8 @@ See the [Phase 2 measurements and remaining checks](SETTINGS_BASELINE.md#phase-2
 Keep testing both callback orders, paused and duplicate composition, interrupted actions, focus loss, menus, held and rebound keys, failed writes, restart and save reload. Include movement, aiming, air, a scene and a failed pack load. Check foot contact and simulation-time smoothing when introducing continuous controls.
 
 ### 3. Qualify body adjustments and animation handoffs
+
+The [body control checks](SETTINGS_BASELINE.md#phase-3-body-controls) cover the first two items. The initial 125% weight transfer proposal exceeded the Snappy settling limit. Keep the same limit for future changes.
 
 - In [PoseWarping.h](../src/Animation/PoseWarping.h), scale suit-specific clearance independently of the signed arm offset. Preserve shoulder limits and outfit blending. Scale lateral and longitudinal lean separately on both captured and procedural paths before their safety clamps. Preserve crouch, wall, authored curve and braking masks. Adjust camera yaw and pitch contributions before blending movement intent and cooperative look targets on both aim-offset paths. Respect head and upper-body leases.
 - Use the existing [slope posture](../src/Animation/BodyDynamics.h) and [pelvis dynamics](../src/Animation/FootLockIK.h) inputs. Blend to zero without a vertical snap. Leave terrain correction, leg reach and foot constraints independent. Test each axis alone and combined, including maximum downward pitch with maximum weight transfer on stairs.

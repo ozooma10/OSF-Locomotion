@@ -47,6 +47,8 @@ Use the [build guide](PLAN.md) to configure xmake and generate the motion librar
 
 ```powershell
 xmake test
+& build/windows/x64/releasedbg/osf-locomotion-matching-test.exe --body-stops
+& build/windows/x64/releasedbg/osf-locomotion-matching-test.exe --menu-stops
 python -m unittest discover -s tools/workbench -v
 python -m unittest discover -s tools/workbench/feel -v
 python -m unittest discover -s tools -p "test_*.py" -v
@@ -54,7 +56,7 @@ python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 ```
 
-The C++ tests exercise movement, poses, matching, integration and pack loading. The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
+The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. Use `--menu-stops` for the [named and Custom stop sweep](SETTINGS_BASELINE.md#complete-menu). The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
 
 For [animation slots](PLAN.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 494 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
 
@@ -271,6 +273,8 @@ Both actors play the game's cower idle. The first scene leaves input unlocked an
 ### Compare vanilla movement and presets
 
 The [independent recorder](../tools/workbench/feel/Observer.cpp) samples player position, actor heading and camera heading on the game queue. It has no Locomotion dependency. `-MeasureFeel Vanilla` runs without Locomotion. The other three runs use one release and edit only the disposable INI. To override its default speed, add the same `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to each **plugin** trial. The last option keeps Locomotion active at Starfield speeds. The runner and offline scorer check the preset, movement switches, speed profile and gait speeds against the startup log. A legacy archive without a selector needs its original banner. This course measures keyboard jogging on the fixture floor.
+
+Use `-SpeedProfile Custom -CustomWalkMps 1.38 -CustomJogMps 4.50 -CustomSprintMps 6.75` on each plugin trial to compare an intermediate triple. Omitted values default to Matched. The scorer checks the recorded targets against the startup banner. The three-style cadence comparison alone cannot establish a new reference for intermediate speeds.
 
 From the project root, build the private probe separately and check the scorer with Python 3.11+ and NumPy.
 

@@ -366,3 +366,106 @@ Use the private OSF Settings v1.3.1 harness build with an isolated values direct
 - **OSF Animation** · `8e734dccf46e4b1c92076978173554fe`. During playback the scene flag (32) remained set through SDK Off and On. Locomotion resumed after release. Animation owned the shared hook. All 145 pre/post callback pairs and stage 200 writes agreed, with zero reported joint error across 40 idle, 40 playback, 25 fade and 40 released samples.
 
 All listed sessions removed their fixtures. These checks used SDK calls and keyboard input. Visible menu layout, rebinding through Controls, controller input, fresh visual and audio review and performance sign-off remain open. Focus loss and failed writes were tested offline.
+
+## Phase 3 body controls
+
+The [six percentages](../README.md#body-movement) default to 100. The isolated build used Phase 2 (`3bbe491`) plus `e7bef54` and `be6b627` with the frozen banks. It excludes concurrent slide work. The release DLL was `03EB6656CCC93730F291F9A2A23BF7F852D8930EF3C7037F7853A10B3283EEA9`. The four-file distribution kept the original pack hash. The schema passed validation against the Settings SDK.
+
+### Range decisions
+
+- **Weight transfer · 0–105%.** The first rejected step was 110%. A suited Snappy jog at Vanilla speed, released after one second at 60 Hz, settled 6.54 mm low against the existing 6.5 mm limit. The 110–125% test produced 16 failures in 576 cases, including three in clothing at 125%. To reproduce privately, change the sweep in `TestFullBodyStopFluidity` to 110 through 125 by 5 and use only 30, 60, 120 and 144 Hz. See `build/p3/weightunsafe.log`.
+- **Snappy jog transition.** The original quick brake could produce a hip jerk around 51 Hz. Reducing weight transfer exposed it across more frame rates. A fast jog entering a walk stop now gets up to 12 ms more blending as downward hip speed rises from 0.8 to 0.9 m/s. The early jog, ordinary walk and sprint branches keep their previous timings. The 51 Hz zero-dip case runs in the default suite.
+- **Spacesuit arm clearance · 75–125%.** At −6°, 0° and +6° arm spread, the loaded idle rig’s wrist span went from 51.8 to 53.9, 59.6 to 63.4 and 69.0 to 72.5 cm. Clothing stayed at 35.3, 45.2 and 55.0 cm respectively. Individual outfit collisions still need visual inspection.
+- **Turning lean, acceleration and braking lean, slope posture · 0–125%. Head follows camera · 0–100%.** The two lean axes increased independently on the gentle ramp. Camera yaw and pitch increased monotonically on both captured and procedural paths. At zero camera influence, turn anticipation and external targets still worked. Downhill pitch and landing compression increased with their respective settings. The SDK and INI tests include values halfway between steps, invalid values and reset.
+
+### Regression checks
+
+Use the [offline commands](WORKBENCH.md#offline-tests) and [baseline replay](#resolver-comparison). Local Phase 3 reports are under `build/p3/`.
+
+- `Last.jsonl` and `Last.csv` matched Phase 2 byte for byte across all 18 stock and tuned profiles and 26,518 samples in 80 stop cases. The original 549 zigzags matched five pre-change runs. Peak joint steps were 40.9°, 25.2° and 18.0° at 30, 60 and 120 Hz. Maximum locked-foot drift was 0.98, 1.01 and 1.36 cm per frame.
+- `--body-stops` passed all 8,052 cases. The 22 weight settings and two outfit states gave the same clip, entry frame, rest and idle timing in each of 183 comparisons. All nine style and speed combinations cover walk and jog at 30, 60, 120 and 144 Hz. Snappy at Vanilla jog speed also covers every intermediate integer rate.
+- The extra 216 zigzags use 240 and 800 ms approaches, 140 ms cuts, a suit and low, neutral and high lean, gaze and weight settings. Both starts exercise interrupted blending in all nine combinations at all four rates. The 972 split-stair cases use 27 deterministic rows covering every pair of minimum, default and maximum values. Both boots stayed within 3 mm of their treads through uneven timesteps, a 50 ms hitch and a 6.6 m/s impact.
+- All 20 isolated and 21 integrated C++ targets passed, as did 27 Python feel tests. The integrated build reproduced the stop trace and the full sweep. Run the suites separately or give them distinct temporary directories. One overlapping run failed the profiler test, which uses shared temporary filenames. Five isolated repeats and subsequent suites passed.
+
+### Vanilla-speed feel in Starfield
+
+Five complete repetitions per style on runner-lan, using the [Phase 2 control and scorer](#phase-2-settings-and-shortcuts). All three sessions loaded the selected release without a Settings provider and removed their fixtures. Each cell compares Phase 2 with Phase 3. See `lane-Vanilla/comparison.json`.
+
+| Style | 90% jog (ms) | Stop (ms) | Stop (cm) | Turn 80° (ms) | Reverse (ms) | Job |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Responsive | 575 → 575 | 515 → 515 | 138.03 → 139.18 | 355 → 355 | 375 → 375 | `366103e6a2524c62ac8af425b6997331` |
+| Snappy | 350 → 350 | 160 → 155 | 39.24 → 38.28 | 215 → 215 | 295 → 285 | `ce9082580d7748efa30964a097597e36` |
+| Weighted | 695 → 695 | 480 → 480 | 107.90 → 107.60 | 485 → 490 | 410 → 410 | `543994546c9a4e3d971c956858d09d06` |
+
+### Matched travel in Starfield
+
+A fresh no-mod control (`10bae806b39b4b859936594701c7c825`) and three Phase 3 runs used runner-lan, the [pinned travel scorer](#preset-comparisons) and no Settings provider. All four sessions removed their fixtures. Phase 2 used runner-remote. All nine gait medians passed the existing 1% speed and 2% cadence checks. The entries give measured m/s and cadence deviation from the three-style median. See `build/p3/travel-Matched/travel.json`.
+
+| Style | Walk | Jog | Sprint | Job |
+| --- | --- | --- | --- | --- |
+| Responsive | 1.694 / +0.59% | 3.839 / +0.28% | 5.992 / 0% | `d0088df70ead4a2ab2349f528f806de9` |
+| Snappy | 1.695 / 0% | 3.839 / 0% | 5.993 / −0.35% | `1470510d71194b68be2a73f5cb2b8a1b` |
+| Weighted | 1.695 / −0.20% | 3.838 / −1.35% | 5.993 / 0% | `7535139731294339815f4097a7a57974` |
+
+### Live body adjustments
+
+The isolated Settings host and a private recorder exercised all six body settings together at their minimum, maximum and intermediate values. The host read each write back. The middle group included 52.5%, 67.5% and 82.5% to check values between menu steps. The first session (`ab3e65dc787a49aab7f032fe650e5ebb`) passed its SDK checks but ran into an obstruction. Use the aligned repeat (`1d0862fdb99b48a8858f22325e4fe2ad`) for motion measurements. Both removed their fixtures.
+
+All 19 checkpoints agreed with the expected style and ownership, including reset. The recorder captured 2,231 finite samples with a maximum gap of 40.9 ms. Jog speed uses the last 18 samples at each endpoint. At rest, player heading and camera yaw held steady about 49° apart. The last 12 paired head orientations at each setting give the median angular difference from 0% camera follow. This checks the combined pose and includes idle motion.
+
+| Style | Low / high jog (m/s) | Head at 35% | Head at 100% |
+| --- | --- | ---: | ---: |
+| Responsive | 3.840 / 3.842 | 14.84° | 48.48° |
+| Snappy | 3.829 / 3.842 | 18.71° | 48.60° |
+| Weighted | 3.826 / 3.840 | 18.88° | 46.95° |
+
+## Complete menu
+
+The combined check used `ee11a7b` and the [Custom workbench updates](WORKBENCH.md#compare-vanilla-movement-and-presets) in `cd7843c`. The isolated release used the frozen banks and excluded concurrent slide work. The four-file stage passed pack and schema validation.
+
+| File | SHA-256 |
+| --- | --- |
+| OSF Locomotion.dll | `57FB11ED8F260AE68E50DF7A99A1DC1B3AFF1591153052B2F1B240AAD53A2A19` |
+| OSF Locomotion.ini | `380AA08369264BFE1F22CCFE377995D8E65A4612E5F8CBA880FD74FC4F21D216` |
+| osf.locomotion.json | `716D93B6CC6DC2962113395FD3754AA2F008FCB65F2A7583795C400FAB19BACA` |
+| Locomotion.ozzpack | `44FF5FEC4A73784F98A855B7293F000EC871969CC0E57812A319611208F352FE` |
+
+### Offline results
+
+- The [resolver and stop replays](#resolver-comparison) reproduced Phase 2 byte for byte. All 18 stock and tuned profiles, 26,518 samples in 80 stops and the 549 original zigzags matched. The [weight transfer sweep](#regression-checks) passed again in all 8,052 cases.
+- [MovementRanges](../tests/SettingsTest.cpp) exercised each step in all nine named style and speed combinations at 240 Hz. The time to reach 90% speed, distance after release and time to turn 80° at jog or sprint changed in the advertised direction. The approach reached its target within 0.01 m/s. Movement and prediction used identical velocities and yaw rates. Custom reproduced the three named triples and their tuning.
+- [Forward loop checks](../tests/MatchingTest.cpp) in `626b44c` covered every 0.01 m/s step on every frame of the three straight loops. Neither cadence nor stride decreased as the target increased. Walking required 0.886–1.000× stride (61 speeds × 124 frames), jogging 1.000–1.149× (118 × 88) and sprinting 1.000–1.117× (178 × 69). Both builds passed. See `gaits.log` and `gaits-root.log`. This measures the solver's requested stride before contact and pose blending.
+- [Jump handoff](../tests/AirborneTest.cpp) covers edits in both directions, falls, one touchdown per native landing, a quick second jump and cancellation. [Wall contact](../tests/BodyDynamicsTest.cpp) retains obstruction handling while the visual weight fades.
+- All 20 isolated and 21 integrated C++ targets passed. The Python workbench and feel suites passed 48 and 27 tests respectively. Local evidence is in `build/p5/` under `kitE.*`, `rootE.log`, `motionE.log`, `weightE.log`, `menuE.log` and `customE.log`.
+
+### Stopping distance and Custom speeds
+
+**95–120%** is the common stopping distance range. With the proposed 80–120% range, 11 Snappy jogs at 80%, 85% or 90% failed the existing plant, recovery or foot lock checks (`menuB.log`). At 95%, a finer sweep found 26 failures from 4.50 to 4.62 m/s at 30 Hz (`menuD.log`). Interpolating stop selection thresholds between the Matched and Vanilla speeds removed the abrupt switch at 4.50 m/s. The acceptance limits stayed fixed.
+
+[Run the full sweep](WORKBENCH.md#offline-tests) with `--menu-stops`. All 11,928 cases passed in both builds at 30, 60, 120 and 144 Hz.
+
+| Cases | Inputs |
+| ---: | --- |
+| 432 | Walk and jog, three styles, three named speeds and all six stopping distance steps |
+| 5,832 | Walk and jog, three styles, 27 low/mid/high Custom triples, three acceleration and weight pairings and three stopping distances |
+| 5,664 | Snappy jog at every 0.01 m/s from 3.83 to 5.00, all six stopping distances, clothing with zero weight transfer and a suit at 105% |
+
+### Live checks with the complete menu
+
+Job `a8edabaf5936460baf3a31d918f1352a` on runner-lan loaded the release DLL and pack above. A private observer used the Settings SDK to set and read back values. The Character Bus and actor recordings covered 2,861 samples, with a maximum gap of 43.4 ms. All 26 checkpoints passed and the session removed its fixtures.
+
+The first jog used minimum body and movement sliders and Custom speeds of 1.09 / 4.50 / 5.98 m/s. The return used maximum sliders and 1.69 / 5.00 / 7.75 m/s. Each measurement uses horizontal displacement and elapsed time over the final 18 samples of one hold. These runs checked jog speed only. The [repeated travel comparison](#matched-travel-in-starfield) used the earlier body build.
+
+| Style | Target 4.50 m/s | Target 5.00 m/s |
+| --- | ---: | ---: |
+| Responsive | 4.495 | 5.011 |
+| Snappy | 4.516 | 4.997 |
+| Weighted | 4.508 | 5.017 |
+
+Reset restored Responsive and the measured jog returned to 3.837 m/s (Matched target 3.83). The largest absolute error in these seven holds was below 0.4%.
+
+With jump animations disabled, the first jump rose 1.36 m. OSF released its pose over about 150 ms and stayed out of its jump and landing phases. Re-enabling animations about 280 ms after takeoff left Starfield in control until the player returned to the floor. The next jump rose 1.34 m and showed one OSF jump start, one landing and a return to grounded. The test also toggled wall bracing in open space. Contact behavior was checked offline.
+
+### Remaining release checks
+
+The SDK tests used keyboard input and an isolated Settings host. Check visible menu layout, editing, rebinding, persistence after restart and a physical controller before release. Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. Fresh visual, audio and performance review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.

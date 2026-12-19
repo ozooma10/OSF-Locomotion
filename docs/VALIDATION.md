@@ -1,5 +1,11 @@
 # OSF Locomotion test results
 
+## Player settings
+
+December 19, 2026 · Steam 1.16.244.0 · [Settings evidence and gaps](SETTINGS_BASELINE.md#complete-menu)
+
+All 23 settings and both actions are implemented. The combined build reproduced the 80 reference stops and passed 8,052 weight-transfer and 11,928 movement and speed cases. The [combined release](SETTINGS_BASELINE.md#live-checks-with-the-complete-menu) passed 26 live checks for style changes, Custom jogging, jump ownership and reset. The [body-only live comparisons](SETTINGS_BASELINE.md#vanilla-speed-feel-in-starfield) used the earlier isolated build. Release sign-off is pending.
+
 ## Starborn powers
 
 December 18, 2026 · Steam 1.16.244.0 · [Starborn workbench](WORKBENCH.md#starborn-powers)

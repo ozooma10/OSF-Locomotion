@@ -45,10 +45,11 @@ Choose a **Movement speed** profile for third person with 360° movement enabled
 - **Matched** (default): `1.69 / 3.83 / 5.98 m/s` — matches the animations' authored speeds so walking, jogging and sprinting play at natural cadence and stride length.
 - **Fast Sprint**: `1.69 / 3.83 / 7.75 m/s` — keeps matched walking and jogging while restoring vanilla sprint speed for open terrain.
 - **Vanilla**: `1.09 / 5.00 / 7.75 m/s` — restores Starfield's travel speeds across all gaits, splitting extra jogging and sprinting speed between cadence and stride length.
+- **Custom** uses the three targets in **Speeds**. Switching to a named profile keeps your custom values for later.
 
 **Responsive** is the default movement style. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
-Walk speed follows the active `SpeedProfile` automatically. Uncomment `WalkSpeedMps` in the INI (or keep an existing value) only if you want a custom walking pace; set it to `0` or comment it out to return to automatic.
+For a named profile, set `WalkSpeedMps` in the INI to override walking speed. Set it to `0` or comment it out to return to automatic. Custom uses its own walking speed.
 
 | OSF Settings | INI key under `[General]` | Default |
 | --- | --- | --- |
@@ -59,12 +60,35 @@ Walk speed follows the active `SpeedProfile` automatically. Uncomment `WalkSpeed
 | 360 movement with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
+| Jump and landing animations | `JumpAnimations` | `true` |
+| Wall bracing | `WallBracing` | `true` |
 | Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
 | Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
 
 Turn off **Enable OSF Locomotion** to hand movement and animation back to Starfield without losing your other choices. Style and speed changes wait for an active stop, pivot or landing to finish or be interrupted.
 
 To keep the new animations with camera-facing movement, set `DirectionalMovement = false`. To keep 360° movement with vanilla animations, set `MotionMatching = false`.
+
+Turn off **Jump and landing animations** to let Starfield handle a jump or a fall through landing. Changes apply at the next takeoff or ledge departure. Turn off **Wall bracing** to remove the visible lean and arm reaction. The character can still stop against walls and slide along them.
+
+### Movement and speeds
+
+The four movement sliders work during grounded 360° movement with motion matching. They start at 100% of the selected style. For a shorter Responsive stop, try **Stopping distance** at **95%**. Actual distance also depends on approach speed, terrain and collisions.
+
+| Control | INI key under `[General]` | Range | Higher values |
+| --- | --- | --- | --- |
+| Acceleration | `AccelerationPct` | 85–115% | Reach speed sooner |
+| Stopping distance | `StopDistancePct` | 95–120% | Travel farther after release |
+| Turning responsiveness | `TurnResponsePct` | 85–115% | Change direction sooner when walking and jogging |
+| Sprint turning | `SprintTurnPct` | 90–110% | Take tighter sprint curves |
+
+For **Custom**, choose the target speeds in metres per second. Defaults match **Matched**. Native restrictions, including aim and crouch movement, still apply.
+
+| Control | INI key under `[General]` | Range (m/s) | Default |
+| --- | --- | --- | --- |
+| Walking speed | `CustomWalkMps` | 1.09–1.69 | 1.69 |
+| Jogging speed | `CustomJogMps` | 3.83–5.00 | 3.83 |
+| Sprinting speed | `CustomSprintMps` | 5.98–7.75 | 5.98 |
 
 ### Body movement
 
