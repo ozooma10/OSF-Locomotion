@@ -24,9 +24,11 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -5442,6 +5444,9 @@ namespace
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
 		int jogPlants[2]{};
 		float peakPlantSpeed = 0.0f, maxJogRecovery = 0.0f;
+		using StopCase = std::tuple<FeelPreset, SpeedProfile, bool, int>;
+		using StopOutcome = std::tuple<std::string, std::uint32_t, int, int>;
+		std::map<StopCase, StopOutcome> stops;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
 			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
@@ -6036,6 +6041,12 @@ namespace
 				"PelvisDynamics attenuates redundant braking sag during authored Stop clips (> -6.5 mm at settle vs legacy -21.7 mm)");
 			Check(maxStopOrbOffsetM < 0.025f && hipsYReversals <= 3,
 				"OffsetRootBone stays quiet (< 2.5 cm) through Stop -> Idle (no 4-way pelvis fore-aft yo-yo)");
+			if (sweepWeight) {
+				const StopOutcome outcome{ stopClipName, stopEntryF, restStep, idleStep };
+				const auto [it, inserted] = stops.try_emplace(StopCase{ preset, speedProfile, walkMode, hz }, outcome);
+				Check(inserted || it->second == outcome,
+					"Weight and outfit leave stop selection, entry frame, rest and idle timing unchanged");
+			}
 			if (settingsTrace || sweepWeight) {
 				std::printf("  %s %s %s %s %d Hz: heel retreat %.2f cm, stop %s, rest %d, idle %d, failures %d\n",
 					label, FeelProfile::SpeedProfileName(feel.speedProfile), FeelProfile::PresetName(feel.preset),

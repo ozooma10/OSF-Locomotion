@@ -758,9 +758,9 @@ namespace
 			byName.at("r_thigh"), byName.at("r_calf"), byName.at("r_foot"),
 		};
 
-		auto runZigzag = [&](int fps, int startMs, int holdMs) {
+		auto runZigzag = [&](int fps, int startMs, int holdMs, const Preferences* settings = nullptr) {
 			const int failuresBefore = g_failures;
-			const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			const auto feel = settings ? settings->Resolve() : FeelProfile::MakePreset(FeelPreset::kResponsive);
 			const float dt = 1.0f / static_cast<float>(fps);
 			SmoothMover sm;
 			TrajectoryPredictor tp;
@@ -954,7 +954,13 @@ namespace
 				FootLockController::Config ik{};
 				ik.maxStrideScale = limits.maxStrideScale;
 				ik.followToeRoll = limits.followToeRoll;
-				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, cL, cR, smOut.speed, rootSpd, dt, ik);
+				ik.pelvisDynamicsScale = feel.pelvisDynamicsScale;
+				PelvisDynamicsInput dyn{};
+				dyn.enabled = settings != nullptr;
+				dyn.wearingSpacesuit = dyn.enabled;
+				dyn.inReversalBrake = smOut.inReversalPivot;
+				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, cL, cR, smOut.speed, rootSpd, dt, ik,
+					{ 0, 1, 0 }, {}, nullptr, nullptr, dyn);
 
 				const LegFkSnapshot postL = ComputeLegFk(dispPose, left);
 				const LegFkSnapshot postR = ComputeLegFk(dispPose, right);
@@ -986,7 +992,7 @@ namespace
 				hasPrevDisp = true;
 			}
 
-			if (startMs == 400 && holdMs == 140) {
+			if (settings || (startMs == 400 && holdMs == 140)) {
 				Check(deadBlendTriggers > 0, "Reference zigzag exercises interruption blending");
 			}
 			Check(!anyNonFinite, "Closed-loop rapid zigzag produces zero NaN/Inf across all joints");
@@ -1017,6 +1023,31 @@ namespace
 			}
 			std::printf("  Zigzag @ %3d FPS: %d cases, maxStep=%.1f deg maxLockedDrift=%.2f cm\n",
 				fps, cases, worstStep, worstDrift);
+		}
+
+		// Keep the original zigzag unchanged. In a suit, include strike impulses
+		// and vary both lean axes and camera tracking during early and steady cuts.
+		// These two starts exercise interruptions in all nine style/speed pairs.
+		const BodyPercentages low{ .weightTransfer = 0, .turnLean = 0, .accelLean = 0, .cameraLook = 0 };
+		const BodyPercentages high{ .weightTransfer = BodyPercentages::kMaxWeightTransfer, .turnLean = 125, .accelLean = 125 };
+		Preferences prefs{};
+		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			prefs.options.preset = style;
+			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+				prefs.options.speedProfile = speed;
+				for (const auto& body : { BodyPercentages{}, low, high }) {
+					prefs.body = body;
+					for (int hz : { 30, 60, 120, 144 }) {
+						for (int start : { 240, 800 }) {
+							const auto failures = g_failures;
+							runZigzag(hz, start, 140, &prefs);
+							if (g_failures != failures)
+								std::fprintf(stderr, "  %s %s, weight %.0f%%\n", FeelProfile::PresetName(style),
+									FeelProfile::SpeedProfileName(speed), body.weightTransfer);
+						}
+					}
+				}
+			}
 		}
 	}
 
