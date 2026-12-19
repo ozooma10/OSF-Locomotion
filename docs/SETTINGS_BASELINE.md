@@ -323,3 +323,46 @@ The early window approximates the original course. Weighted at Vanilla speed rep
 Matched Responsive's [previous miss](#live-checks-after-the-jog-correction) did not recur. Sliding the 1.9 s window in 100 ms increments from 2.2 to 3.9 s kept Weighted and Responsive within 2% at both speeds throughout. Matched Snappy crossed the limit only in the final window. These overlapping windows test sensitivity to timing. They are not independent trials.
 
 Two cross-checks on the settled interval put every median within 0.55% of its corresponding reference. One fits a lag of three cycles to the ankle and toe heights. The other fits a line to successive rising crossings of left minus right ankle height. Local evidence under `build/steady/` includes `course/`, `jobs.json`, `results.json` and `summary.txt`. From the project root, run `python build/steady/rescore.py` for the fits and `python build/steady/start_cycles.py` for the early crossings.
+
+## Phase 2 settings and shortcuts
+
+The `cfc6f49` release uses the [frozen toolchain and motion pack](#frozen-inputs). DLL SHA-256 `25CFE9DE76E6C22DFF4B0F19E26AC13D9860FD77CA68425BE333815CF44825CA`. The schema passed validation against OSF Settings v1.3.1. Both actions are unbound, the master defaults to On and the other seven controls keep their existing IDs.
+
+**Offline comparison.** All 18 stock and tuned profiles and all 26,518 rows of the 80 stop cases matched the [corrected reference](#snappy-jog-correction) byte for byte, including the 30 Hz Snappy jogs. See `build/p2/profilesfinal.jsonl` and `build/p2/finalstops.csv`. All 20 C++ targets and 27 feel tests passed. The workspace including the separate slide changes passed 21 targets and reproduced the same stop trace. The live results below use the isolated release.
+
+### Preset comparisons
+
+Repeat the [travel and feel comparisons](#evidence-and-rescoring) using the original no-mod controls, respectively `dc079ef48ad140b2b9fd39ee78b078dd` on runner-remote and `d0376db0daec496c885059891a3ab261` on runner-lan. Use the driver pinned for each route with the current scorer. The private copies are under `build/p2/travelScore/feel` and `build/p2/laneScore/feel`. No Settings provider in these sessions. Fast Sprint was covered offline.
+
+All nine Matched gait medians passed, within 0.34% of target speed and 1.12% of reference cadence. Keep the 1% and 2% gates. The table compares the [corrected Phase 1 measurements](#live-checks-after-the-jog-correction) with Phase 2. Low toe retreat is the worst of three Matched walks (12.5 cm ankle cutoff). The other columns use five Vanilla-speed jogs per style.
+
+| Style | Low toe (cm) | Start to 90% (ms) | Stop (ms) | Stop distance (cm) | Turn 80° (ms) | Reverse (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Responsive | 0.28 → 0.28 | 565 → 575 | 515 → 515 | 138.44 → 138.03 | 355 → 355 | 370 → 375 |
+| Snappy | 0.31 → 0.33 | 340 → 350 | 160 → 160 | 35.79 → 39.24 | 220 → 215 | 285 → 295 |
+| Weighted | 0.26 → 0.29 | 690 → 695 | 480 → 480 | 109.56 → 107.90 | 485 → 485 | 405 → 410 |
+
+Weighted's larger [heel-rise measurement](#checking-the-walk-release-in-game) was 7.71 cm against 7.69 cm previously. The external probe cannot determine support from this measure.
+
+| Style | Matched travel job | Vanilla feel job |
+| --- | --- | --- |
+| Responsive | `b51e131f6b0e4d10a1c174ec6dc1313e` | `f43e7cc59273411da9bd84769c730a05` |
+| Snappy | `d157db31e5f243d38a8d63919a186548` | `73e352d27ef04a429b0a55151e27e511` |
+| Weighted | `6039c6a59b4d45069889da38bebc2cc0` | `f0c3321ff55244cb9e7c8db57e5840f8` |
+
+The first Snappy feel run (`a2f9b778f5874c7eb6677d4c2de7748a`) lost 77.3 ms on the fourth right turn. The replacement run completed all five repetitions, including turns and reversals. The first run’s five straight stops measured 160 ms and 39.73 cm at the median. On the 80 ms centered velocity estimate, travel after first crossing 75% of approach speed was 26.44 cm versus 26.36 cm in Phase 1. The median crossing moved from 21.7 to 30.6 ms after release. The repeat measured 29.7 ms with the same 26.44 cm remaining. Its 39.24 cm median was inside the original 33.17–44.54 cm range. This localizes most of the difference to the first part of braking. It cannot identify exactly when the engine consumed input.
+
+Local results are under `build/p2/final/`. Use `selected.json`, `travel-Matched/` and `lane-Vanilla-repeat/` for the final comparison. The incomplete report is in `lane-Vanilla/`. The earlier six-run comparison under `build/p2/` used the build before the last readiness change (DLL hash prefix `0BD2240A`). It passed both scorers and is separate from the final results.
+
+### Live Settings checks
+
+Use the private OSF Settings v1.3.1 harness build with an isolated values directory. The observer reads the saved master and style from the SDK and pose activity from the Character Bus. In each job's `settings-check.csv` the bits are 1 for enabled, 2 for active pose, and 4, 8 or 16 for Responsive, Snappy or Weighted. Require advancing engine frame stamps when the pack loads. The observer runs in a separate test DLL.
+
+- **Stock schema** · `1401892a88cd4f6684911821b60f8540`. Saved Off overrode an enabled INI. F6 and F8 stayed unbound despite INI assignments. SDK changes exercised all three styles, speed, master and motion matching. During a held jog the 320 ms position fits ending 6.4 and 7.4 s into `actor.bin` measured 3.83 and 4.99 m/s before and after switching to Vanilla. Reset restored enabled Responsive and cleared the saved overrides. All 13 checks passed.
+- **Assigned shortcuts** · `2e5bf711fba14f38b508ee1fd159bce9`. With F6 and F8 assigned by a private schema and reversed in the INI, 360 ms holds toggled once or advanced a single style. Checked saved Off, activation, movement, a full cycle, a jump and recovery. All nine checks passed. The final saved file contained On and Responsive.
+- **Missing pack** · `2043c33995d047229297b9dd23201d38`. Withheld the isolated pack before launch and confirmed the load error. The SDK saved On. Gameplay hooks stayed inactive, the blackboard frame stamp stayed zero while actor samples advanced and neither bound shortcut changed the saved values.
+- **Restart, aim and pause** · `94b2b4a9de7c41df889ca5f22426980e`. Loaded the earlier shortcut run's saved On file (`8e00427688c44d34a70ab21477c5fbd9`) over a disabled INI. Swapped both bindings to match the INI. A full cycle returned to Responsive. Camera samples confirmed aiming during Off and On. Both shortcut presses during the pause sequence left gameplay preferences unchanged.
+- **Save reload** · `4581ff89a63a45d58b28270536e23585`. Enabled Snappy, moved 3.22 m and reloaded the isolated save. Confirmed the original position, unchanged save hash, active Snappy and correct subsequent toggles and cycles.
+- **OSF Animation** · `8e734dccf46e4b1c92076978173554fe`. During playback the scene flag (32) remained set through SDK Off and On. Locomotion resumed after release. Animation owned the shared hook. All 145 pre/post callback pairs and stage 200 writes agreed, with zero reported joint error across 40 idle, 40 playback, 25 fade and 40 released samples.
+
+All listed sessions removed their fixtures. These checks used SDK calls and keyboard input. Visible menu layout, rebinding through Controls, controller input, fresh visual and audio review and performance sign-off remain open. Focus loss and failed writes were tested offline.

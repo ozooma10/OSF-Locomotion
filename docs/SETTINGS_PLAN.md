@@ -1,6 +1,6 @@
 # Player settings implementation plan
 
-**Phase 1 implemented.** The [current menu](../assets/settings/osf.locomotion.json) still has seven controls. The proposed six-group menu has 23 settings and two rebindable actions. Keep Responsive and Matched as the defaults. An upgrade should preserve movement and poses. The proposed switch to OSF-managed shortcuts affects players with custom INI bindings as described in phase 2.
+**Phases 1 and 2 implemented.** The [current menu](../assets/settings/osf.locomotion.json) has eight settings and two unbound shortcuts. Responsive and Matched remain the defaults. Players using custom INI keys with OSF Settings should [rebind them in Controls](../README.md#shortcuts). The full six-group design has 23 settings and two actions. New sliders remain private until their ranges pass the animation checks.
 
 The first use case is a player who likes Responsive turns and animation but wants to stop sooner. They should be able to shorten a jog stop without changing steady speed, acceleration, turning or how much their character leans at a given acceleration. The last distinction matters because a harder stop can itself change the pose.
 
@@ -68,7 +68,7 @@ Zero removes the named procedural contribution. Authored clip motion remains. Up
 
 ### Hotkeys
 
-| Action | Proposed action ID | Default | Result |
+| Action | Action ID | Default | Result |
 | --- | --- | --- | --- |
 | Toggle locomotion | `toggleLocomotion` | Unbound | Change the same master value shown in General |
 | Cycle movement style | `cycleStyle` | Unbound | Weighted → Responsive → Snappy → Weighted, preserving adjustments |
@@ -83,7 +83,7 @@ Deliver each phase with its production tests. Prototype new ranges in private fi
 
 The [settings baseline](SETTINGS_BASELINE.md) records the original release in game and the before/after engine-free comparison. The resolver reproduced the original results, including 23 failures in the expanded stop replay. The [walk-stop correction](SETTINGS_BASELINE.md#walk-stop-correction) fixed the 20 failing walks and preserved the Responsive traces. Use the [Snappy jog correction](SETTINGS_BASELINE.md#snappy-jog-correction) as the Phase 1 stop reference. All 80 cases pass, including the three former 30 Hz failures. The [30 Hz video review](SETTINGS_BASELINE.md#snappy-jog-video-at-30-hz) shows a quick final swing and a stable plant.
 
-Keep the original 2% cadence gate. Retain the [Weighted launch measurements](SETTINGS_BASELINE.md#weighted-cadence-investigation) and the [Matched Responsive miss and repeats](SETTINGS_BASELINE.md#live-checks-after-the-jog-correction). Use the [longer steady jogs](SETTINGS_BASELINE.md#longer-steady-jogs) to check whether a short-window miss persists after launch. Live integration with OSF Settings remains unverified.
+Keep the original 2% cadence gate. Retain the [Weighted launch measurements](SETTINGS_BASELINE.md#weighted-cadence-investigation) and the [Matched Responsive miss and repeats](SETTINGS_BASELINE.md#live-checks-after-the-jog-correction). Use the [longer steady jogs](SETTINGS_BASELINE.md#longer-steady-jogs) to check whether a short-window miss persists after launch.
 
 - Pin the implementation starting commit, runtime, pack and optional plugin versions. Repeat the [travel](WORKBENCH.md#compare-steady-travel-speeds) and [feel](WORKBENCH.md#compare-vanilla-movement-and-presets) courses for the nine existing style and speed combinations. Record the settings, motion traces and reference video. Include representative existing INIs with tuning and key overrides. Earlier [results](VALIDATION.md#release-cleanup-regression) inform the checks but do not qualify new controls.
 - In [LocomotionConfig.h](../src/Config/LocomotionConfig.h), separate saved preferences from the derived `FeelProfile`. Route boot, resets, menu changes and shortcuts through one engine-free resolver. Start from fresh preset values every time. Apply legacy INI tuning, use successfully read Settings values for shared keys, resolve gait speeds, adjust speed-dependent launch and braking, then apply relative percentages once. Preserve the existing live arm spread precedence. Finally call `SyncTrajectoryFromMover` after all mover changes.
@@ -94,11 +94,14 @@ Keep the original 2% cadence gate. Retain the [Weighted launch measurements](SET
 
 ### 2. Connect the menu, master switch and shortcuts
 
-- Extend [SettingsBridge.cpp](../src/Config/SettingsBridge.cpp) using the [vendored SDK](../src/Config/OSFSettings.h), which matches OSF Settings v1.3.1. Initialize at SFSE `kPostLoad` for regular hotkey registration. Keep INI and asset startup coordinated with [main.cpp](../src/main.cpp). Subscribe before reading and merge early notifications with the startup snapshot. Handle late readiness and a null key on reset. Copy values in callbacks, contain errors and publish a complete versioned preference set. Never touch the engine from a Settings worker or hold a configuration lock across a provider call.
-- Both mover and pose driver currently observe updates independently. Latch one effective revision for the movement sample and its corresponding prediction and compose passes. Carry the revision with the sample and test both callback orders. Coalesce rapid edits. Preserve the current velocity and planted foot, smooth continuous pose weights in simulation time and defer changes to an active brake, pivot or landing until that action ends or is interrupted. A paused or duplicate compose cannot consume an edit twice. Invalidate pending world-specific work on reset or model replacement.
-- In [InputObserver.cpp](../src/Input/InputObserver.cpp), replace direct toggling with shared commands. Register regular OSF hotkeys once. For a registered action, OSF owns dispatch and unbinding. Retain INI keys for standalone use or failed registration. Document that existing custom INI users with Settings must rebind those shortcuts in Controls. Preserve the private capture keys and marker priority. Never dispatch a single press twice.
-- With Settings connected, serialize shortcut changes through `SetBool` or `SetEnum` outside callbacks and re-read the saved value. On failure keep the old state and report once. Without Settings, shortcuts remain session-only. Keep callback context alive through shutdown, unsubscribe settings safely and guard late hotkey calls. Test rebind, unbind, held keys, focus loss, menus, failed writes, restart and save reload.
-- Separate requested enablement from database, hook and rig readiness. Startup must respect a saved Off. Turning off releases facing, velocity overrides, pose and native footstep suppression through existing handoffs. Keep external owners intact. Re-enable only after readiness, using current motion and pose. Test during movement, aiming, air, a scene and a failed pack load. A toggle must never bypass startup failure.
+See the [Phase 2 measurements and remaining checks](SETTINGS_BASELINE.md#phase-2-settings-and-shortcuts).
+
+- [Startup](../src/main.cpp) reads the INI and connects to OSF Settings at SFSE `kPostLoad`. [SettingsBridge](../src/Config/SettingsBridge.cpp) subscribes before reading, refreshes when the provider is ready and reads the full set on changes and reset. The latest request publishes one immutable revision. The bridge holds no configuration lock across provider calls.
+- [Movement](../src/Movement/DirectionalController.cpp) carries that revision with the velocity sample through prediction and [pose composition](../src/Animation/LocomotionDriver.cpp). Keep the last sample and its settings together even if compose runs before the next filter. Coalesce edits during a pause, brake, pivot or landing. A master change can interrupt an action. World and model resets clear action holds.
+- [Input](../src/Input/InputObserver.cpp) combines the two routes once per action and preserves private marker priority. A registered action belongs to Settings even when unbound. The INI provides standalone controls and per-action fallback on registration failure. Connected shortcuts serialize writes outside callbacks and read back the saved preference. A failed write leaves the old value in effect. Standalone shortcuts last for the session.
+- Saved enablement is separate from database, hook and rig readiness. A shortcut cannot bypass startup failure. Turning off uses the existing facing, movement, pose and footstep handoffs. Preserve external owners and resume from the current motion and pose.
+
+Keep testing both callback orders, paused and duplicate composition, interrupted actions, focus loss, menus, held and rebound keys, failed writes, restart and save reload. Include movement, aiming, air, a scene and a failed pack load. Check foot contact and simulation-time smoothing when introducing continuous controls.
 
 ### 3. Qualify body adjustments and animation handoffs
 

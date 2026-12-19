@@ -76,7 +76,7 @@ Both actions start unbound. With OSF Settings, bind **Toggle locomotion** and **
 
 Without Settings, shortcuts last for the session. Set `LocomotionToggleKey = 0x75` for F6 or `PresetToggleKey = 0x77` for F8. Set either to `0` to unbind it. These keys also provide a fallback if an action fails to register. The INI's `[Tuning]` section lists individual preset overrides.
 
-Changing Feel or Movement speed keeps your INI walk override, tuning and shortcuts. Resetting the menu restores its defaults and keeps INI-only adjustments. In `[Tuning]`, set `SlopePostureScale` or `PelvisDynamicsScale` to `0` to disable that procedural adjustment. Leave a line commented to use the preset.
+Changing movement style or speed keeps your INI walk override, tuning and shortcuts. Resetting the menu restores its defaults and keeps INI-only adjustments. In `[Tuning]`, set `SlopePostureScale` or `PelvisDynamicsScale` to `0` to disable that procedural adjustment. Leave a line commented to use the preset.
 
 ## If movement looks unchanged
 
