@@ -6118,6 +6118,10 @@ namespace
 		runFullStop("Vanilla RespJ", FeelPreset::kResponsive, false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		runFullStop("Vanilla RespW", FeelPreset::kResponsive, true,  45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		runFullStop("Vanilla SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		// The short jog brake must stay smooth even without a settling dip.
+		auto noDip = FeelProfile::MakePreset(FeelPreset::kSnappy, SpeedProfile::kVanilla);
+		noDip.pelvisDynamicsScale = 0;
+		runFullStop("Snappy no dip", FeelPreset::kSnappy, false, 51, false, 51, 0, 0, SpeedProfile::kVanilla, &noDip);
 		runFullStop("Vanilla WgtJ",  FeelPreset::kSmooth,     false, 55, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		runFullStop("FastSpr RespJ", FeelPreset::kResponsive, false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
 		runFullStop("FastSpr SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
