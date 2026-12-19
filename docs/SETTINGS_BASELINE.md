@@ -1,6 +1,6 @@
 # Settings baseline
 
-Phase 1 of the [settings plan](SETTINGS_PLAN.md) starts from `1d4b4a1b77c817c4ce7397309570ed4f1f1b8f15`. The [live baseline](#live-baseline-before-the-resolver) passed steady travel. The [resolver comparison](#resolver-comparison) reproduced the original traces exactly. The [walk-stop correction](#walk-stop-correction) fixed all 20 failing walks and preserved every Responsive trace. The three existing 30 Hz Snappy jog failures remain open.
+Phase 1 of the [settings plan](SETTINGS_PLAN.md) starts from `1d4b4a1b77c817c4ce7397309570ed4f1f1b8f15`. The [live baseline](#live-baseline-before-the-resolver) passed steady travel. The [resolver comparison](#resolver-comparison) reproduced the original traces exactly. The [walk-stop correction](#walk-stop-correction) fixed all 20 failing walks and preserved every Responsive trace. The [Snappy jog correction](#snappy-jog-correction) closed the three 30 Hz failures. All 80 stop traces pass. [Weighted cadence at Vanilla speed](#weighted-cadence-investigation) remains sensitive to the control and the start of the measurement window.
 
 ## Frozen inputs
 
@@ -207,3 +207,82 @@ Use the [rescoring instructions](#evidence-and-rescoring) with the job list and 
 | Vanilla, Responsive | `09c93995f2bf44e3886c69af9abb4bf3` | `023878bd8760423098d7f4c2076ccafb` |
 | Vanilla, Snappy | `33bb7e409ab24ad4aaef71915d487a1d` | `1dbfc2158d6842b7854577707828cb1a` |
 | Vanilla, Weighted | `aa3009b2759540ea92cc9318d371f13e` | `0ed2289f3e0a4c8f9561d9f9eb398377` |
+
+## Snappy jog correction
+
+Use `c6f6069` as the Phase 1 stop reference with the [frozen inputs](#frozen-inputs). The private release DLL has SHA-256 `1249E324A135E6E523435170A6BEECFD94C104930E151CFB95DFF610377AF0E1`. The pack, default INI, schema and probe match the original hashes. The comparison excludes concurrent slide work.
+
+### Stop timing and regression coverage
+
+At 30 Hz the 35 ms debounce kept the old loop for two intervals (66.7 ms). By then the jog had slowed below the short-brake selection threshold. [StopReady](../src/Matching/MotionMatcher.h) now accepts the nearer neutral sample for a short, straight Snappy jog brake. It still requires a second neutral sample. The earlier match distinguishes smaller differences in swing foot height and starts the same quintic blend half a tick farther along. The initial weight stays at or below 21%. Walk, spring, sprint and Weighted stops retain their timing.
+
+| 30 Hz Snappy jog | Peak support ankle speed before → after | Maximum recovery before → after | Rest to idle blend before → after |
+| --- | ---: | ---: | ---: |
+| Matched and Fast Sprint | 0.65 → 0.00 m/s | 37.9 → 12.3 cm | 967 → 800 ms |
+| Vanilla | 4.20 → 0.00 m/s | 27.1 → 15.6 cm | 967 → 800 ms |
+
+These values describe the one-second release in the settings replay. The incoming foot swings faster before it plants. The largest horizontal foot movement in a stop tick rose from 16.6 to 28.6 cm at Matched speed and from 14.1 to 30.1 cm at Vanilla speed. The peak hip second difference was 4.40 cm against a 5 cm limit. Include the swing in visual review at low frame rates.
+
+**80/80 cases passed**, up from 77/80. The two new traces contain 26,518 rows each, SHA-256 `C90B079B8D59031891073737FC26BF06090B30444330FF4EF0B0914E03F16A3E`. Only the three Snappy jogs above changed. Their approach and all common capsule position, speed and predicted distance samples matched. The other 77 traces were byte-identical to the [walk-stop correction](#offline-comparison), including all 32 Responsive cases (11,593 ticks), 40 walks (15,253 ticks) and 24 Weighted cases (7,680 ticks). These groups overlap.
+
+The [full-body test](../tests/MatchingTest.cpp) also passed 6,480 Snappy releases at both distinct jog speeds. It varies release by one frame for three seconds, starting after one second at pace or three seconds from a standing launch. It checks both leads at each integer rate from 29 through 43 Hz. At 30 Hz the 360 releases peaked at 0.033 m/s on the planted ankle and 18.92 cm of recovery. Across the sweep these peaked at 0.081 m/s and 25.91 cm, below the unchanged 0.30 m/s and 30 cm limits. All 20 C++ targets passed. The 18 settings projections retained their original hash. A separate workspace snapshot with the slide assets passed 21 targets and reproduced the same trace hash.
+
+Local evidence under `build/jog/` includes `prior.csv`, `prior.out`, `candidate80.out`, `repeat.csv`, `repeat20.csv`, `final/equivalence.json`, `full20.log`, `profiles.jsonl`, `integration.log` and `integrated.csv`.
+
+### Weighted cadence investigation
+
+Weighted's jog at Vanilla speed sits near the 2% limit. [Travel scoring](../tools/workbench/feel/travel.py) fits a full left-right cycle in 2 ms steps over 1.9 s ending 100 ms before release. At 628 ms per cycle (191.08 steps/min), a no-mod median of 640 ms gives +1.91%. A control just one bin longer gives +2.23%. The difference in the measured cycles is real. The pass decision is sensitive to the particular control.
+
+The table pairs each run with its own control on the original travel worker. A and B repeat the walk-corrected DLL in opposite orders. Each duration is the median of three jogs, in ms, **control / Weighted**. The last two columns use the same estimator on the 1.6 s speed window. This diagnostic excludes the first 300 ms of the scored interval. It never replaces the official result.
+
+| Release | Scored cycles | Difference | Speed-window cycles | Diagnostic difference |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 640 / 628 | +1.911% pass | 638 / 638 | 0.000% |
+| Walk correction | 642 / 628 | +2.229% fail | 640 / 638 | +0.313% |
+| A, Weighted first | 644 / 628 | +2.548% fail | 642 / 638 | +0.627% |
+| B, control first | 642 / 630 | +1.905% pass | 640 / 640 | 0.000% |
+| Snappy jog correction | 642 / 630 | +1.905% pass | 642 / 640 | +0.313% |
+
+The score starts 1.4 s into a 3.4 s jog. In a separate engine-free replay at Vanilla speed, Weighted reached the jog loop 1.87–1.90 s after a standing launch. Its mean playback rate over 1.4–1.7 s was 1.301×. All three styles held 1.135× in the straight loop after settling. For this diagnostic, vary the [settings replay](../tests/MatchingTest.cpp) to hold for seven seconds at 30, 60, 120 and 144 Hz, both from idle and already moving. Log the active clip name in place of its index. The local capture is `build/jog/cruise.csv`.
+
+The later window and the replay point to the faster start animation affecting the short course. The release probe observes feet and actor motion, so the live clip transition time remains unconfirmed. Keep the existing 2% gate and leave Weighted's loop rate unchanged. Before changing the cadence reference or extending the speed range, compare longer uninterrupted jogs after the start ends, at the same speed and with matched controls.
+
+The [travel report](../tools/workbench/feel/travel.py) now shows both cycle fits per jog. Only the original window contributes to acceptance. All 27 feel scorer tests passed. Rescoring both earlier releases across all three profiles preserved every original metric and verdict. See `build/jog/cadence-pairs.json` and the `check-*.md` reports. To reproduce the extra columns with the archived jobs, use the updated travel scorer alongside the [original input driver](#evidence-and-rescoring).
+
+| Pair | No-mod travel job | Weighted travel job |
+| --- | --- | --- |
+| A | `da3442d5d9af4d888a04c43aa954a760` | `c6e761702a3d41049ea6779d54df5618` |
+| B | `bbdb127925da40959b7aa9d8bd08b73d` | `fe9fc1b5da83427d8f53ca80faf254fa` |
+
+### Live checks after the jog correction
+
+The candidate comparison covers Matched and Vanilla, the two distinct jog and walk speeds. Fast Sprint shares Matched's speeds for both gaits and was replayed offline only. The 14 selected sessions produced 173,735 actor samples, 63 travel legs and 105 feel trials. Each course kept the [original worker, driver and probe](#evidence-and-rescoring). The first Matched Snappy feel session (`1a622d9d31fe4908ae21482ee65035a5`) lost 74.6 ms on the fifth right turn. Keep its incomplete report. A fresh session completed all five repetitions without exclusions. The selected reports are in `build/jog/final/`, including `lane-Matched-repeat/`. All temporary fixtures were removed.
+
+Both feel comparisons preserved preset ordering. The table shows the [walk-corrected release](#live-comparison-after-the-correction) followed by the candidate. Low toe retreat is the worst of three walks, using the 12.5 cm ankle cutoff. The feel values are medians over five jogs.
+
+| Speed and style | Low toe retreat (cm) | Start to 90% (ms) | Stop (ms) | Stop distance (cm) |
+| --- | ---: | ---: | ---: | ---: |
+| Matched Responsive | 0.24 → 0.28 | 495 → 485 | 465 → 465 | 96.97 → 97.26 |
+| Matched Snappy | 0.24 → 0.31 | 300 → 300 | 165 → 170 | 31.51 → 31.34 |
+| Matched Weighted | 0.26 → 0.26 | 595 → 600 | 400 → 385 | 71.67 → 69.45 |
+| Vanilla Responsive | 0.23 → 0.28 | 570 → 565 | 510 → 515 | 136.29 → 138.44 |
+| Vanilla Snappy | 0.11 → 0.20 | 340 → 340 | 155 → 160 | 37.62 → 35.79 |
+| Vanilla Weighted | 0.27 → 0.27 | 700 → 690 | 480 → 480 | 108.14 → 109.56 |
+
+All 18 speed checks passed, with at most 0.377% error. **17/18 cadence checks passed in the first comparison.** Vanilla passed all nine. Matched exited 1 for Responsive jog cadence at +2.521% against the median of the three presets. Matched uses that median because its target differs from native speed. This differs from the [Vanilla-speed comparison](#weighted-cadence-investigation), which uses the no-mod control.
+
+The original Matched Responsive measurement was 166.67 steps/min on the walk-corrected build. The new measurement was 168.07 (+0.84%). The reference moved from 166.67 to 163.93 as Weighted's median cycle length changed from 716 to 734 ms. Holding both other styles at their previous values would put the new Responsive result 0.28% above the three-style median. This is a diagnostic comparison only.
+
+We repeated only Responsive on each build, holding its two comparison presets and no-mod control fixed within that build. Both [travel](../tools/workbench/feel/travel.py) reports passed. The walk-fix repeat measured 165.29 steps/min (726 ms per cycle, job `467edc3e7ed64277ba8c71d76b937aa7`). The candidate repeat measured 166.67 (720 ms, +1.667%, job `4817b79dabb14aa3a27377f4fe5cc6a7`). See `build/jog/r-old/report.json`, `r-new/report.json` and `matched-peers.json`. Keep the initial failure with these repeats. The observations do not establish a persistent Responsive regression.
+
+A separate seven-second Responsive replay, starting both at pace and from idle, produced identical traces before and after the change. The 32 cases cover all four settings fixtures at 30, 60, 120 and 144 Hz. See `build/jog/resp-old.csv` and `resp-new.csv`, SHA-256 `99A01200E18961873C62D6055F9CF0225BAB9592855ABC90E92B34B1FDE746C0`. The cloud feel sessions sampled at about 60 Hz. Exact 30 Hz acceptance is engine-free. The cloud checks covered flat-ground movement with keyboard input, without a new visual review or OSF Settings loaded.
+
+| Setup | Travel job | Feel job |
+| --- | --- | --- |
+| No Locomotion | `dc079ef48ad140b2b9fd39ee78b078dd` | `d0376db0daec496c885059891a3ab261` |
+| Matched, Responsive | `82775292bf8649a997122336ed48db15` | `8b6833491d2a442db59562e3a5126cdc` |
+| Matched, Snappy | `9f78ae7eb38049f499a4fcaf2a33df93` | `39e325bdf14a4c09bcb4e286f33c99bb` |
+| Matched, Weighted | `71a7c8030b144f42a52f0b2a8520d239` | `b25b4bc47dca480b903cf903b976db28` |
+| Vanilla, Responsive | `75f428d917834cc590643fe35ddee02e` | `9f5701b66b8b4b60a9682ec631e6bf77` |
+| Vanilla, Snappy | `11e74f56809e4d8ba6948faddd3f74d0` | `f3abc3f6b16f49ca83aa50c683c66625` |
+| Vanilla, Weighted | `ef07f323cf5d4abe99790bcd7d33d307` | `6cfe44c66da845b9a4cd5e858d8f004a` |
