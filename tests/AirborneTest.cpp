@@ -96,6 +96,36 @@ namespace
 		std::int32_t curClip = -1;
 		float curTime = 0.0f;
 
+		{
+			JumpHandoff choice;
+			AirborneController native;
+			native.Configure(db);
+			AirborneInput in{};
+			in.hasSyncJumpState = true;
+			in.dt = dt;
+			auto frame = [&](int state, bool enabled, bool landing = false) {
+				in.nowSec += dt;
+				in.syncJumpState = state;
+				in.jumpAnimations = enabled;
+				in.isLandingGraph = landing;
+				const auto step = native.Update(db, in, -1, 0, {}, &choice);
+				if (step.shouldYieldToVanilla) native.OnYielded();
+				return step;
+			};
+			frame(0, false);
+			Check(frame(1, false).shouldYieldToVanilla && frame(2, true).shouldYieldToVanilla,
+				"Native jump retains ownership after a midair edit");
+			const auto touchdown = frame(0, true, true);
+			Check(touchdown.shouldYieldToVanilla && touchdown.justTouchedDown && !touchdown.ownsPose &&
+				!frame(0, true, true).justTouchedDown, "Native landing signals one touchdown without pose ownership");
+			Check(frame(1, true).ownsPose && frame(2, false).ownsPose, "A second jump samples the new choice once");
+			in.isMantling = true;
+			Check(frame(2, false).yieldReason == AirborneYieldReason::kMantling, "Mantle still cancels the jump");
+			in.isMantling = false;
+			Check(frame(2, false).shouldYieldToVanilla && frame(0, false).justTouchedDown &&
+				!frame(0, false).shouldYieldToVanilla, "Ledge departure yields through touchdown and returns on ground");
+		}
+
 		// 1. Grounded frame
 		{
 			AirborneInput in{};

@@ -6,7 +6,7 @@
 namespace OSF::Locomotion::Config
 {
 	// A null SDK key requests the entire schema, including a reset to defaults.
-	// Copy only successful reads. Publish the six percentages together.
+	// Copy only successful reads. Publish each numeric group as a unit.
 	template <class Read, class Reject>
 	[[nodiscard]] SettingsUpdate ReadSettings(std::string_view changed, Read read, Reject reject)
 	{
@@ -17,6 +17,7 @@ namespace OSF::Locomotion::Config
 		if (selected(kSpeed)) {
 			std::string value;
 			if (!read(kSpeed, value)) reject(kSpeed);
+			else if (value == "custom") update.speedProfile = SpeedProfile::kCustom;
 			else if (value == "vanilla") update.speedProfile = SpeedProfile::kVanilla;
 			else if (value == "fastSprint" || value == "fastsprint" || value == "fast_sprint")
 				update.speedProfile = SpeedProfile::kFastSprint;
@@ -52,18 +53,25 @@ namespace OSF::Locomotion::Config
 			if (read(kArm, value) && SettingsUpdate::ValidArm(value)) update.armCarriageDeg = value;
 			else reject(kArm);
 		}
-		if (std::ranges::any_of(kBodySettings, [&](const BodySetting& setting) { return selected(setting.key); })) {
-			BodyPercentages body;
-			for (const auto& setting : kBodySettings) {
+		flag("locomotion.jumpAnimations", update.jumpAnimations);
+		flag("locomotion.wallBracing", update.wallBracing);
+		const auto group = [&]<class T>(const auto& settings, std::optional<T>& result, bool force = false) {
+			if (!force && !std::ranges::any_of(settings, [&](const auto& setting) { return selected(setting.key); })) return;
+			T values{};
+			for (const auto& setting : settings) {
 				double value{};
 				if (!read(setting.key, value) || !setting.Accepts(value)) {
 					reject(setting.key);
-					return update;
+					return;
 				}
-				body.*setting.field = static_cast<float>(value);
+				values.*setting.field = static_cast<float>(value);
 			}
-			update.body = body;
-		}
+			result = values;
+		};
+		group(kBodySettings, update.body);
+		group(kMovementSettings, update.movement);
+		group(kSpeedSettings, update.customSpeeds, update.speedProfile == SpeedProfile::kCustom);
+		if (update.speedProfile == SpeedProfile::kCustom && !update.customSpeeds) update.speedProfile.reset();
 		return update;
 	}
 

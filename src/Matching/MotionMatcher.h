@@ -216,7 +216,7 @@ namespace OSF::Locomotion::Matching
 			if (!combat && FullForwardStop(clip, q) && std::abs(q.speedScale - 1.0f) < 0.01f &&
 			    (clip.gait == ClipGait::kWalk || time * clip.fps >= clip.stopZeroSpeedFrame)) return 1.0f;
 			return StopDistanceMatcher::ComputeCursorPlayRate(db, clip, time, dt, q.actualSpeedXY,
-				q.predictedStopDistM, q.speedScale, q.crispStops, combat, q.predictedStopTimeSec).playRate;
+				q.predictedStopDistM, q.speedScale, q.crispStops, combat, q.predictedStopTimeSec, q.profileWalkSpeedMps).playRate;
 		}
 
 		[[nodiscard]] static bool StraightStart(const ClipEntry& clip, const QueryFeatures& q) noexcept
@@ -252,7 +252,7 @@ namespace OSF::Locomotion::Matching
 			if (clip.RefacingStop() && clip.gait == ClipGait::kRunStop)
 				return q.springStops ? 0.34f : (q.crispStops ? 0.38f : 0.30f);
 			if (IsSpringRunStop(clip, q)) return 0.30f;
-			const float lightJogMin = (q.profileJogSpeedMps < 4.5f) ? 1.80f : 2.40f;
+			const float lightJogMin = std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
 			if (clip.gait == ClipGait::kWalk && !clip.isMicroStep && q.crispStops &&
 			    !q.walkMode && !q.brakingFromSprint && q.predictedStopTimeSec > 0.0f &&
 			    q.predictedStopTimeSec < 0.18f && q.actualSpeedXY >= lightJogMin * q.speedScale) {
@@ -260,8 +260,8 @@ namespace OSF::Locomotion::Matching
 				const float blend = 0.22f + 0.04f * Math::Smoothstep(0.0f, 0.9f, descent);
 				// A fast jog can still be dropping steeply at the match. Ease that
 				// plant without relying on the secondary pelvis dip to mask the jerk.
-				if (q.profileJogSpeedMps >= 4.5f && !q.earlyJogStop)
-					return blend + 0.012f * Math::Smoothstep(0.8f, 0.9f, descent);
+				if (!q.earlyJogStop)
+					return blend + 0.012f * Movement::JogSpeedFraction(q.profileJogSpeedMps) * Math::Smoothstep(0.8f, 0.9f, descent);
 				return blend;
 			}
 			return 0.25f;
@@ -548,8 +548,8 @@ namespace OSF::Locomotion::Matching
 				ctx.wantsSprint = ctx.wantsJogOrFaster && q.sprintHeld;
 				// Snappy keeps its short upright brake. A spring stop preserves the running stride.
 				const float speed = q.actualSpeedXY / std::max(0.30f, q.speedScale);
-				const float jogCeil = q.profileJogSpeedMps + (q.profileJogSpeedMps < 4.5f ? 0.65f : 0.15f);
-				const float lightJogMin = (q.profileJogSpeedMps < 4.5f) ? 1.80f : 2.40f;
+				const float jogCeil = q.profileJogSpeedMps + std::lerp(0.65f, 0.15f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
+				const float lightJogMin = std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
 				if (!ctx.activelyMoving && !q.isCrouching && !q.strafeMode && !q.brakingFromSprint &&
 				    !q.sprintHeld && speed < jogCeil)
 					ctx.stopStyle = q.stopFacing.style;
@@ -632,7 +632,7 @@ namespace OSF::Locomotion::Matching
 			// Leave room for a sprint that has already slowed during release debounce,
 			// while keeping ordinary jogs (and brief jog speed spikes) out of Sprint_Stop.
 			const float sprintStopMin = q.brakingFromSprint
-				? (q.profileJogSpeedMps < 4.5f ? (q.profileJogSpeedMps - 0.15f) : 4.20f)
+				? std::lerp(Movement::kJogSpeedMps - 0.15f, 4.20f, Movement::JogSpeedFraction(q.profileJogSpeedMps))
 				: std::max(4.50f, q.profileJogSpeedMps + 0.15f);
 			if (ctx.stopStyle != StopStyle::kForward && !clip.isStop && !clip.isMicroStep)
 				return false;

@@ -94,7 +94,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 14 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 23 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -118,7 +118,7 @@ namespace
 		rt.SnapshotIfChanged(version, cached);
 		const auto before = version;
 		refresh();
-		Check(reads == 14 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
+		Check(reads == 23 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
 			"All defaults publish together");
 		FeelProfile expected{};
 		ParseIniText(kTuned, expected);
@@ -132,6 +132,48 @@ namespace
 		Check(!rt.SnapshotIfChanged(version, cached), "Identical refresh is a no-op");
 		refresh("other.setting");
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Unknown notification is a no-op");
+
+		for (const auto& setting : kMovementSettings) {
+			const auto& row = entries.at(setting.key);
+			Check(row.at("min") == setting.min && row.at("max") == setting.max &&
+				row.at("step") == 5 && row.at("default") == 100, "Movement slider agrees with the resolver");
+		}
+		for (const auto& setting : kSpeedSettings) {
+			const auto& row = entries.at(setting.key);
+			Check(row.at("min") == setting.min && row.at("max") == setting.max && row.at("step") == .01 &&
+				row.at("default").get<float>() == CustomSpeeds{}.*setting.field, "Custom speed limits match the menu");
+		}
+		values["locomotion.speedProfile"] = "custom";
+		values["locomotion.customWalkMps"] = 1.385;
+		values["locomotion.customJogMps"] = 4.5;
+		values["locomotion.customSprintMps"] = 7.25;
+		values["locomotion.stopDistancePct"] = 97.5;
+		values["locomotion.jumpAnimations"] = false;
+		values["locomotion.wallBracing"] = false;
+		refresh();
+		const auto custom = rt.Snapshot();
+		Check(!rejected && !custom.jumpAnimations && !custom.wallBracing && custom.walkSpeedMps == 1.385f &&
+			custom.mover.jogSpeedMps == 4.5f && custom.trajectory.sprintSpeedMps == 7.25f &&
+			custom.mover.response.stopDistance == .975f, "Custom speeds take precedence over the legacy walk override");
+		values["locomotion.speedProfile"] = "matched";
+		refresh();
+		Check(rt.Snapshot().walkSpeedMps == expected.walkSpeedMps, "Named speed restores the INI override");
+		values["locomotion.speedProfile"] = "custom";
+		values["locomotion.customJogMps"] = 5.00000001;
+		values["locomotion.customWalkMps"] = 1.09;
+		values["locomotion.accelerationPct"] = 120;
+		values["locomotion.stopDistancePct"] = 100;
+		refresh();
+		Check(rejected == 2 && rt.Snapshot().speedProfile == SpeedProfile::kMatched &&
+			rt.Snapshot().customSpeeds == custom.customSpeeds && rt.Snapshot().mover.response.stopDistance == .975f,
+			"Invalid numbers cannot activate a partial gait or movement group");
+		values = defaults;
+		FeelProfile iniProfile{};
+		ParseIniText("SpeedProfile=Custom\nWalkSpeedMps=2.1\nCustomWalkMps=1.385\nCustomJogMps=4.5\n"
+			"CustomSprintMps=7.25\nJumpAnimations=off\nWallBracing=off\nStopDistancePct=97.5\n", iniProfile);
+		Check(iniProfile.customSpeeds == custom.customSpeeds && iniProfile.walkSpeedMps == 1.385f &&
+			!iniProfile.jumpAnimations && !iniProfile.wallBracing && iniProfile.trajectory.response.stopDistance == .975f,
+			"Standalone INI resolves the same speeds, stop scale and animation choices");
 
 		const auto body = [](const FeelProfile& p) {
 			return Json::array({ p.suitClearanceScale, p.leanAndLook.turnLeanScale, p.leanAndLook.accelLeanScale,
@@ -185,7 +227,7 @@ namespace
 				const auto profile = rt.Snapshot();
 				const auto name = std::string_view(key) == "locomotion.feelPreset" ?
 					FeelProfile::PresetName(profile.preset) : FeelProfile::SpeedProfileName(profile.speedProfile);
-				Check(reads == 1 && !rejected && label == name, "Stored enum ID selects its displayed label");
+				Check(reads == (id == "custom" ? 4u : 1u) && !rejected && label == name, "Stored enum ID selects its displayed label");
 			}
 		}
 		values["locomotion.armCarriageDeg"] = 2.125;
@@ -305,6 +347,70 @@ namespace
 		Check(movement.Select(rt.Latest(), false, false), "World or model change drops action holds without losing preferences");
 	}
 
+	void MovementRanges()
+	{
+		using OSF::Locomotion::Movement::SmoothMover;
+		Preferences prefs{};
+		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy }) {
+			prefs.options.preset = style;
+			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+				prefs.options.speedProfile = speed;
+				prefs.movement = {};
+				const auto named = prefs.Resolve();
+				prefs.options.customSpeeds = { named.walkSpeedMps, named.mover.jogSpeedMps, named.mover.sprintSpeedMps };
+				prefs.options.speedProfile = SpeedProfile::kCustom;
+				auto exact = prefs.Resolve();
+				exact.speedProfile = speed;
+				Check(Fields(named) == Fields(exact), "Custom endpoints reproduce every named gait and tuning field");
+				prefs.options.speedProfile = speed;
+				for (const auto& setting : kMovementSettings) {
+					float prior = -1;
+					for (float pct = static_cast<float>(setting.min); pct <= setting.max; pct += 5) {
+						prefs.movement = {};
+						prefs.movement.*setting.field = pct;
+						const auto profile = prefs.Resolve();
+						const auto& m = profile.mover;
+						const auto predicted = profile.trajectory.ToMoverConfig();
+						const bool sprint = setting.field == &MovementPercentages::sprintTurn;
+						const bool release = setting.field == &MovementPercentages::stopDistance;
+						SmoothMover mover;
+						SmoothMover prediction;
+						float heading = 0, launch = 0, turn = 0, distance = 0, lastAngle = 0;
+						constexpr float dt = 1.0f / 240;
+						const float target = sprint ? m.sprintSpeedMps : m.jogSpeedMps;
+						for (int i = 0; i < 960; ++i) {
+							const bool cut = i >= 600;
+							const float x = cut && !release ? 1.0f : 0.0f;
+							const float y = cut ? 0.0f : 1.0f;
+							const auto out = mover.Step(x, y, sprint, false, 0, heading, dt, m);
+							const auto next = prediction.Step(x, y, sprint, false, 0, heading, dt, predicted);
+							Check(out.velX == next.velX && out.velY == next.velY && out.yawVelRadS == next.yawVelRadS,
+								"Resolved movement and predictor remain synchronized");
+							heading += out.yawVelRadS * dt;
+							if (!launch && out.speed >= .9f * target) launch = (i + 1) * dt;
+							if (i == 599) Check(std::abs(out.speed - target) < .01f, "Approach speed unchanged");
+							if (cut && release) distance += out.speed * dt;
+							if (cut && !release && !turn) {
+								const float angle = std::atan2(out.velX, out.velY);
+								constexpr float targetAngle = 1.3962634f;
+								if (angle >= targetAngle)
+									turn = (i - 600 + (targetAngle - lastAngle) / (angle - lastAngle)) * dt;
+								lastAngle = angle;
+							}
+						}
+						const float metric = release ? distance : setting.field == &MovementPercentages::acceleration ? launch : turn;
+						if (!(metric > 0 && (prior < 0 || (release ? metric > prior : metric < prior)))) {
+							std::cerr << setting.key << " " << FeelProfile::PresetName(style) << " " <<
+								FeelProfile::SpeedProfileName(speed) << " " << pct << " " << prior << " -> " << metric << "\n";
+							Check(false, "Each movement step changes the requested outcome in order");
+						}
+						prior = metric;
+					}
+				}
+			}
+		}
+	}
+
 	void Edits()
 	{
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -353,6 +459,7 @@ int main(int argc, char** argv)
 {
 	Profiles(argc == 2 && std::string_view(argv[1]) == "--profiles");
 	Menu();
+	MovementRanges();
 	Shortcuts();
 	Revisions();
 	Edits();

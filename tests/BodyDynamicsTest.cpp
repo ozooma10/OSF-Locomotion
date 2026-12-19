@@ -33,7 +33,7 @@ namespace
 	{
 		for (int hz : { 30, 60, 120, 144 }) {
 			const float dt = 1.0f / hz;
-			WallResponse wall;
+			WallResponse wall, quiet;
 			int casts = 0;
 			auto front = [&](float ux, float uy, float reach, float height) {
 				++casts;
@@ -44,10 +44,17 @@ namespace
 			for (int i = 0; i < hz; ++i) {
 				float x = 0, y = 1, vx = 0, vy = 5;
 				wall.Update(true, i * double(dt), dt, 0, 0, 0, 0, x, y, vx, vy, front);
+				float sx = 0, sy = 1, svx = 0, svy = 5;
+				quiet.Update(true, i * double(dt), dt, 0, 0, 0, 0, sx, sy, svx, svy,
+					[](float, float, float, float) { return WallHit{ 0.38f, 0, -1 }; }, i < hz / 5);
+				EXPECT(quiet.Blocked() == wall.Blocked() && quiet.Planted() == wall.Planted() &&
+					sx == x && sy == y && svx == vx && svy == vy);
+				if (i == hz / 5) EXPECT(quiet.Brace() > 0 && quiet.Brace() < wall.Brace());
 				if (i * dt < 0.049f) EXPECT(!wall.Blocked() && y == 1 && vy == 5);
 				if (i * dt > 0.08f) EXPECT(wall.Planted() && y == 0 && vy == 0);
 			}
 			EXPECT(casts <= 25 && casts >= 15);
+			EXPECT(quiet.Brace() == 0 && quiet.Planted());
 			EXPECT(wall.Brace() > 0.7f && wall.Brace() <= 1.0f);
 			float pitch = 0, roll = 0;
 			wall.ApplyPosture(0, pitch, roll);

@@ -5393,7 +5393,7 @@ namespace
 		}
 	}
 
-	void TestFullBodyStopFluidity(std::ostream* settingsTrace = nullptr, bool sweepWeight = false)
+	void TestFullBodyStopFluidity(std::ostream* settingsTrace = nullptr, bool sweepWeight = false, bool sweepMenu = false)
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Movement;
@@ -6047,7 +6047,7 @@ namespace
 				Check(inserted || it->second == outcome,
 					"Weight and outfit leave stop selection, entry frame, rest and idle timing unchanged");
 			}
-			if (settingsTrace || sweepWeight) {
+			if (settingsTrace || sweepWeight || sweepMenu) {
 				std::printf("  %s %s %s %s %d Hz: heel retreat %.2f cm, stop %s, rest %d, idle %d, failures %d\n",
 					label, FeelProfile::SpeedProfileName(feel.speedProfile), FeelProfile::PresetName(feel.preset),
 					walkMode ? "walk" : "jog", hz, brakeRetreat * 100.0f,
@@ -6072,6 +6072,62 @@ namespace
 		};
 
 		std::printf("Testing end-to-end full-body stop fluidity (ozz + BlendStack + OffsetRoot + FootLockIK + PelvisDynamics)...\n");
+		if (sweepMenu) {
+			Preferences prefs{};
+			const auto replay = [&](const std::string& label) {
+				const auto profile = prefs.Resolve();
+				for (int hz : { 30, 60, 120, 144 })
+					for (bool walk : { false, true })
+						runFullStop(label.c_str(), profile.preset, walk, hz, false, hz, 0, 0,
+							profile.speedProfile, &profile);
+			};
+			for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				prefs.options.preset = style;
+				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+					prefs.options.speedProfile = speed;
+					for (int distance = 95; distance <= 120; distance += 5) {
+						prefs.movement = {};
+						prefs.movement.stopDistance = static_cast<float>(distance);
+						replay("stop-" + std::to_string(distance));
+					}
+				}
+				prefs.options.speedProfile = SpeedProfile::kCustom;
+				prefs.movement = {};
+				for (float walk : { 1.09f, 1.39f, 1.69f })
+					for (float jog : { 3.83f, 4.42f, 5.0f })
+						for (float sprint : { 5.98f, 6.87f, 7.75f }) {
+							prefs.options.customSpeeds = { walk, jog, sprint };
+							for (int acc : { 85, 100, 115 })
+								for (int dist : { 95, 100, 120 }) {
+									prefs.movement.acceleration = static_cast<float>(acc);
+									prefs.movement.stopDistance = static_cast<float>(dist);
+									prefs.body.weightTransfer = acc == 85 ? 0.0f : acc == 100 ? 100.0f : 105.0f;
+									replay("gaits-" + std::to_string(int(walk * 100 + .5f)) + "-" +
+										std::to_string(int(jog * 100 + .5f)) + "-" + std::to_string(int(sprint * 100 + .5f)) +
+										"-a" + std::to_string(acc) + "-d" + std::to_string(dist));
+								}
+						}
+				if (style == FeelPreset::kSnappy) {
+					prefs.movement = {};
+					for (int jog = 383; jog <= 500; ++jog) {
+						prefs.options.customSpeeds.jog = jog / 100.0f;
+						for (int dist = 95; dist <= 120; dist += 5) {
+							prefs.movement.stopDistance = static_cast<float>(dist);
+							for (bool suit : { false, true }) {
+								prefs.body.weightTransfer = suit ? 105.0f : 0.0f;
+								const auto profile = prefs.Resolve();
+								const auto label = (suit ? "suit" : "plain") + std::to_string(jog) + "-" + std::to_string(dist);
+								for (int hz : { 30, 60, 120, 144 })
+									runFullStop(label.c_str(), style, false, hz, false, hz, 0, 0,
+										SpeedProfile::kCustom, &profile, 0, false, suit);
+							}
+						}
+					}
+				}
+				prefs.body = {};
+			}
+			return;
+		}
 		if (sweepWeight) {
 			// Weight transfer is the only new control that enters the leg solve.
 			// Keep the existing stop limits at every selectable setting.
@@ -6615,6 +6671,10 @@ namespace
 
 int main(int argc, char** argv)
 {
+	if (argc == 2 && std::string_view(argv[1]) == "--menu-stops") {
+		TestFullBodyStopFluidity(nullptr, false, true);
+		return g_failures ? 1 : 0;
+	}
 	if (argc == 2 && std::string_view(argv[1]) == "--body-stops") {
 		TestFullBodyStopFluidity(nullptr, true);
 		return g_failures ? 1 : 0;

@@ -45,6 +45,7 @@ namespace OSF::Locomotion::Animation
 		kExternalGlide,
 		kExternalLease,
 		kUnconfiguredAirborne,
+		kNativeJump,
 	};
 
 	// Capsule travel stays in world space until each transition. A 360-degree
@@ -60,8 +61,36 @@ namespace OSF::Locomotion::Animation
 		float moveY = 0.0f;
 	};
 
+	// The player keeps one choice across weapon banks. A native landing can
+	// occupy several graph frames, but its touchdown edge must fire only once.
+	struct JumpHandoff
+	{
+		bool active = false;
+		bool native = false;
+		bool landed = false;
+
+		bool Update(bool animations, bool airborne, bool grounded, bool landing, bool& touchdown) noexcept
+		{
+			touchdown = false;
+			if (airborne && (!active || landed)) {
+				active = true;
+				native = !animations;
+				landed = false;
+			}
+			if (!active) return false;
+			if (!airborne && grounded && !landed) {
+				landed = true;
+				touchdown = native;
+			} else if (landed && !airborne && !landing && grounded) {
+				*this = {};
+			}
+			return native;
+		}
+	};
+
 	struct AirborneInput
 	{
+		bool         jumpAnimations = true;
 		double       nowSec = 0.0;
 		float        dt = 1.0f / 60.0f;
 		float        capsuleZ = 0.0f;
@@ -196,6 +225,7 @@ namespace OSF::Locomotion::Animation
 			case AirborneYieldReason::kExternalGlide:        return "externalGlide";
 			case AirborneYieldReason::kExternalLease:        return "externalAirLease";
 			case AirborneYieldReason::kUnconfiguredAirborne: return "airborneNoClips";
+			case AirborneYieldReason::kNativeJump:          return "nativeJump";
 			default:                                         return "none";
 			}
 		}
@@ -407,7 +437,8 @@ namespace OSF::Locomotion::Animation
 			const AirborneInput&            in,
 			std::int32_t                    currentClip,
 			float                           currentLocalTimeSec,
-			const Config&                   cfg = {}) noexcept
+			const Config&                   cfg = {},
+			JumpHandoff*                    handoff = nullptr) noexcept
 		{
 			AirborneStepResult out{};
 			const float dt = std::clamp(in.dt, 0.001f, 0.1f);
@@ -543,6 +574,18 @@ namespace OSF::Locomotion::Animation
 			else if (in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
 			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
 			else if (nativeBoost || boostCooldown)      yieldReason = AirborneYieldReason::kBoostPack;
+
+			if (handoff) {
+				// Native traversal and external leases retain priority. A boost
+				// during an ordinary jump must not change the selected landing.
+				const bool boost = nativeBoost || moddedBoost || boostCooldown;
+				if (in.externalYieldAirborne || (yieldReason != AirborneYieldReason::kNone && !boost)) {
+					*handoff = {};
+				} else if (handoff->Update(in.jumpAnimations, anyAirborneSignal || boost,
+					nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boost) {
+					yieldReason = AirborneYieldReason::kNativeJump;
+				}
+			}
 
 			if (yieldReason != AirborneYieldReason::kNone) {
 				const bool trackAerialYield =

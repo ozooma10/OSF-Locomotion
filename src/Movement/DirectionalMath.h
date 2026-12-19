@@ -35,6 +35,13 @@ namespace OSF::Locomotion::Movement
 	inline constexpr float kVanillaJogSpeedMps = 5.00f;
 	inline constexpr float kVanillaSprintSpeedMps = 7.75f;
 
+	// Preserve both authored endpoints and interpolate physical jog thresholds
+	// for intermediate Custom speeds. Clip sampling still uses the bank speeds.
+	[[nodiscard]] constexpr float JogSpeedFraction(float jogSpeedMps) noexcept
+	{
+		return std::clamp((jogSpeedMps - kJogSpeedMps) / (kVanillaJogSpeedMps - kJogSpeedMps), 0.0f, 1.0f);
+	}
+
 	[[nodiscard]] inline float FastHypot2D(float x, float y) noexcept
 	{
 		return Math::FastHypot(x, y);

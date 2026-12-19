@@ -116,8 +116,17 @@ namespace OSF::Locomotion::Movement
 			}
 		};
 
+		struct Response
+		{
+			float acceleration = 1.0f;
+			float stopDistance = 1.0f;
+			float turn = 1.0f;
+			float sprintTurn = 1.0f;
+		};
+
 		struct Config
 		{
+			Response response{};
 			float walkSpeedMps = kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
@@ -495,6 +504,8 @@ namespace OSF::Locomotion::Movement
 				return out;
 			}
 			const bool usePreExp = (preExp != nullptr) && preExp->valid && (std::abs(preExp->dt - dt) < 1e-5f);
+			const auto response = crouchMode ? Response{} : cfg.response;
+			const float brakeRate = 1.0f / response.stopDistance;
 			const float speedBefore = FastHypot2D(m_vx, m_vy);
 
 			if (dt <= 1e-5f) {
@@ -534,7 +545,7 @@ namespace OSF::Locomotion::Movement
 						const float rawDrop = (speedBefore - targetSpd) * trackAlpha;
 						const bool crispStopFloor = (cfg.stopMinDecelMps2 > 2.5f);
 						const float minDrop = crispStopFloor
-							? ((speedBefore * cfg.stopDragRate + cfg.stopMinDecelMps2 * accelScale) * dt)
+							? ((speedBefore * cfg.stopDragRate + cfg.stopMinDecelMps2 * accelScale) * brakeRate * dt)
 							: (((speedBefore > 0.15f) ? (std::max(1.8f, cfg.stopMinDecelMps2) * accelScale) : 3.0f) * dt);
 						const float maxDrop = 32.0f * dt;
 						const float drop = std::clamp(std::max(rawDrop, minDrop), 0.0f, maxDrop);
@@ -546,12 +557,12 @@ namespace OSF::Locomotion::Movement
 						if (m_brake.tau == 0.0f) {
 							m_brake = BrakeSpring::Begin(
 								speedBefore, accelScale, cfg.brakeSmoothingSec,
-								cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake);
+								cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, response.stopDistance);
 						}
 						newSpeed = std::clamp(m_brake.Advance(dt), 0.0f, speedBefore);
 						if (newSpeed <= 0.0f) m_brake = {};
 					} else {
-						const float decel = speedBefore * cfg.stopDragRate + cfg.stopLinearDecelMps2 * accelScale;
+						const float decel = speedBefore * (cfg.stopDragRate * brakeRate) + (cfg.stopLinearDecelMps2 * brakeRate) * accelScale;
 						newSpeed = std::max(0.0f, speedBefore - decel * dt);
 					}
 					const float scale = newSpeed / speedBefore;
@@ -728,6 +739,13 @@ namespace OSF::Locomotion::Movement
 
 			const Steering* curve = m_jogCurveActive && !m_inReversalPivot ? &*cfg.jogCurve : nullptr;
 
+			// Use the same speed blend on sprint entry and release. Leave planted
+			// reversals and locked landing steps on their authored timing.
+			const float sprintFraction = walkMode || crouchMode ? 0.0f :
+				Math::Smoothstep(cfg.jogSpeedMps * effScale, cfg.sprintSpeedMps * effScale, speedBefore);
+			const float steering = m_inReversalPivot || landHoldActive || rmTurnCoupled ? 1.0f :
+				std::lerp(response.turn, response.sprintTurn, sprintFraction);
+
 			// 1. Decay perpendicular (lateral) momentum via smooth ground traction:
 			//    - For exact 180-deg reversals, vLatMag == 0 -> guaranteed 0.000 m sideways drift.
 			//    - For 45-deg / 90-deg turns, carves an organic tight arc with natural athletic speed cushion.
@@ -741,9 +759,9 @@ namespace OSF::Locomotion::Movement
 				const float baseLatMax = curve ? curve->maxLateralDecelMps2 : (useSprintLat
 					? cfg.sprintMaxLateralDecelMps2 * std::max(1.0f, effScale)
 					: cfg.maxLateralDecelMps2);
-				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !rm.postApex) ? 11.5f : baseLatRate);
-				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !rm.postApex) ? 20.0f : baseLatMax);
-				const bool usePreLat = usePreExp && !landHoldActive && !(rmTurnCoupled && !rm.postApex);
+				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !rm.postApex) ? 11.5f : baseLatRate * steering);
+				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !rm.postApex) ? 20.0f : baseLatMax * steering);
+				const bool usePreLat = usePreExp && steering == 1.0f && !landHoldActive && !(rmTurnCoupled && !rm.postApex);
 				const float latExp = usePreLat
 					? (curve ? preExp->latExpCurve : (useSprintLat ? preExp->latExpSprint : preExp->latExpNormal))
 					: (1.0f - std::exp(-latRate * dt));
@@ -830,7 +848,8 @@ namespace OSF::Locomotion::Movement
 					: cfg.reversalBrakeDecelMps2 + std::max(0.0f, -vFwd - 3.6f) * 6.0f;
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
-				const float accExp = usePreExp ? preExp->accExp : (1.0f - std::exp(-cfg.accelRate * dt));
+				const float gain = m_inReversalPivot ? 1.0f : (vLatMag > 0.5f ? steering : response.acceleration);
+				const float accExp = usePreExp && gain == 1.0f ? preExp->accExp : (1.0f - std::exp(-cfg.accelRate * gain * dt));
 				float rawDv = (targetSpeed - vFwd) * accExp;
 				float maxAccel = cfg.maxStartAccelMps2 * accelScale;
 				if (m_inReversalPivot || vLatMag > 0.5f) {
@@ -861,7 +880,7 @@ namespace OSF::Locomotion::Movement
 					rawDv *= faceAlign;
 					maxAccel *= faceAlign;
 				}
-				const float maxDv = maxAccel * dt;
+				const float maxDv = maxAccel * gain * dt;
 				vFwd = std::min(targetSpeed, vFwd + std::min(rawDv, maxDv));
 			} else if (vFwd > targetSpeed) {
 				const float decel = (vFwd - targetSpeed) * (cfg.stopDragRate * 0.5f) + cfg.gaitChangeDecelMps2 * accelScale;
@@ -875,9 +894,9 @@ namespace OSF::Locomotion::Movement
 				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s.
 				const float rawAx = (nextVx - m_vx) / dt;
 				const float rawAy = (nextVy - m_vy) / dt;
-				const float accAlpha = usePreExp
+				const float accAlpha = usePreExp && (!launch || response.acceleration == 1.0f)
 					? (launch ? preExp->launchAlpha : preExp->accSmoothAlpha)
-					: Math::ExpAlpha(dt, launch ? launch->halfLifeSec : cfg.accelSmoothHalfLifeSec, 1e-4f);
+					: Math::ExpAlpha(dt, launch ? launch->halfLifeSec / response.acceleration : cfg.accelSmoothHalfLifeSec, 1e-4f);
 				if (launch && restarting) {
 					// Keep current velocity, but don't integrate the previous
 					// stop's negative acceleration under the new first step.
@@ -1000,14 +1019,14 @@ namespace OSF::Locomotion::Movement
 				rawYawVel = std::clamp(rmYaw, -capRate, capRate);
 			} else {
 				const float yawGain = curve ? curve->yawGain : cfg.yawGain;
-				rawYawVel = std::clamp(aimErr * yawGain, -maxTurnRate, maxTurnRate);
+				rawYawVel = std::clamp(aimErr * yawGain, -maxTurnRate, maxTurnRate) * steering;
 			}
 
-			const float yawHalfLife = curve ? curve->yawSmoothHalfLifeSec : cfg.yawSmoothHalfLifeSec;
+			const float yawHalfLife = (curve ? curve->yawSmoothHalfLifeSec : cfg.yawSmoothHalfLifeSec) / steering;
 			if (!useRmYaw && yawHalfLife > 1e-4f) {
 				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
 				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots.
-				const float yawAlpha = usePreExp
+				const float yawAlpha = usePreExp && steering == 1.0f
 					? (curve ? preExp->yawAlphaCurve : preExp->yawSmoothAlpha)
 					: Math::ExpAlpha(dt, yawHalfLife, 1e-4f);
 				m_smoothedYawVel += (rawYawVel - m_smoothedYawVel) * yawAlpha;

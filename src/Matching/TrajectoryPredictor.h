@@ -96,6 +96,8 @@ namespace OSF::Locomotion::Matching
 		// Predict in physical metres, then map into the animation bank's gait space.
 		struct Config
 		{
+			Movement::SmoothMover::Response response{};
+			float stopMinDecelMps2 = 1.8f;
 			float walkSpeedMps = Movement::kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
@@ -162,6 +164,8 @@ namespace OSF::Locomotion::Matching
 				m.sprintLateralFrictionRate = sprintLateralFrictionRate;
 				m.sprintMaxLateralDecelMps2 = sprintMaxLateralDecelMps2;
 				m.reversalBrakeDecelMps2 = reversalBrakeDecelMps2;
+				m.response = response;
+				m.stopMinDecelMps2 = stopMinDecelMps2;
 				m.stopDragRate = stopDragRate;
 				m.brakeSmoothingSec = brakeSmoothingSec;
 				m.surface = surface;
@@ -828,15 +832,16 @@ namespace OSF::Locomotion::Matching
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
 					Movement::BrakeSpring::Begin(
 						m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), cfg.brakeSmoothingSec,
-						cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake);
+						cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, cfg.response.stopDistance);
 				ioQuery.predictedStopDistM = brake.DistanceLeft();
 				ioQuery.predictedStopTimeSec = brake.TimeLeft();
 			} else if (!isMoving && targetClipSpeed < 0.15f) {
+				const float brakeRate = isCrouching ? 1.0f : 1.0f / cfg.response.stopDistance;
 				const StopBrakingParams bp{
 					.speedMps = m_speedXY,
 					.speedScale = effSpeedScale,
-					.stopDragRate = cfg.stopDragRate,
-					.stopLinearDecelMps2 = cfg.stopLinearDecelMps2,
+					.stopDragRate = cfg.stopDragRate * brakeRate,
+					.stopLinearDecelMps2 = cfg.stopLinearDecelMps2 * brakeRate,
 					.combatStrafeMode = false,
 					.isCrouching = isCrouching,
 					.discreteDtSec = (frameDt > 1e-4f) ? std::clamp(frameDt, 0.004f, 0.050f) : (1.0f / 60.0f),

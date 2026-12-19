@@ -29,12 +29,13 @@
         "key": "locomotion.speedProfile",
         "type": "enum",
         "label": "Movement speed",
-        "hint": "Matched uses the animations' natural speeds. Fast Sprint keeps matched walking and jogging with vanilla sprint speed. Vanilla restores Starfield's travel speeds.",
+        "hint": "Matched uses natural animation speeds. Fast Sprint keeps matched walking and jogging. Vanilla restores game speeds. Choose Custom to use the Speeds sliders.",
         "default": "matched",
         "options": {
           "matched": "Matched",
           "fastSprint": "Fast Sprint",
-          "vanilla": "Vanilla"
+          "vanilla": "Vanilla",
+          "custom": "Custom"
         }
       },
       {
@@ -52,6 +53,80 @@
         "default": true
       }
     ],
+    "Movement": [
+      {
+        "key": "locomotion.accelerationPct",
+        "type": "float",
+        "label": "Acceleration (%)",
+        "hint": "Higher values reach walking, jogging and sprinting speeds sooner. Requires motion matching and 360 movement.",
+        "default": 100,
+        "min": 85,
+        "max": 115,
+        "step": 5
+      },
+      {
+        "key": "locomotion.stopDistancePct",
+        "type": "float",
+        "label": "Stopping distance (%)",
+        "hint": "Higher values carry you farther after release. Actual distance depends on speed and terrain. Requires motion matching and 360 movement.",
+        "default": 100,
+        "min": 95,
+        "max": 120,
+        "step": 5
+      },
+      {
+        "key": "locomotion.turnResponsePct",
+        "type": "float",
+        "label": "Turning responsiveness (%)",
+        "hint": "Higher values change direction sooner at a walk or jog. Requires motion matching and 360 movement.",
+        "default": 100,
+        "min": 85,
+        "max": 115,
+        "step": 5
+      },
+      {
+        "key": "locomotion.sprintTurnPct",
+        "type": "float",
+        "label": "Sprint turning (%)",
+        "hint": "Higher values tighten sprint curves. Requires motion matching and 360 movement.",
+        "default": 100,
+        "min": 90,
+        "max": 110,
+        "step": 5
+      }
+    ],
+    "Speeds": [
+      {
+        "key": "locomotion.customWalkMps",
+        "type": "float",
+        "label": "Walking speed (m/s, Custom only)",
+        "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
+        "default": 1.69,
+        "min": 1.09,
+        "max": 1.69,
+        "step": 0.01
+      },
+      {
+        "key": "locomotion.customJogMps",
+        "type": "float",
+        "label": "Jogging speed (m/s, Custom only)",
+        "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
+        "default": 3.83,
+        "min": 3.83,
+        "max": 5,
+        "step": 0.01
+      },
+      {
+        "key": "locomotion.customSprintMps",
+        "type": "float",
+        "label": "Sprinting speed (m/s, Custom only)",
+        "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
+        "default": 5.98,
+        "min": 5.98,
+        "max": 7.75,
+        "step": 0.01
+      }
+    ],
     "Animations": [
       {
         "key": "locomotion.motionMatching",
@@ -65,6 +140,20 @@
         "type": "bool",
         "label": "Combat footwork",
         "hint": "Match leg movement while a weapon is drawn. Starfield handles aiming and recoil.",
+        "default": true
+      },
+      {
+        "key": "locomotion.jumpAnimations",
+        "type": "bool",
+        "label": "Jump and landing animations",
+        "hint": "Turn off for native jumps, falls and landings. Changes apply on the next takeoff or ledge departure. Requires motion matching.",
+        "default": true
+      },
+      {
+        "key": "locomotion.wallBracing",
+        "type": "bool",
+        "label": "Wall bracing",
+        "hint": "Lean and reach near walls during holstered 360 movement. Turning this off keeps collision and foot placement active.",
         "default": true
       }
     ],

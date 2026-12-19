@@ -58,7 +58,7 @@ namespace OSF::Locomotion::Animation
 		// The physical controller keeps its original intent, including escape input.
 		template <class Probe>
 		void Update(bool allowed, double now, float dt, float x, float y, float z, float yaw,
-			float& moveX, float& moveY, float& vx, float& vy, Probe&& probe) noexcept
+			float& moveX, float& moveY, float& vx, float& vy, Probe&& probe, bool brace = true) noexcept
 		{
 			if (!allowed || !(dt > 0 && dt <= 0.15f) || !std::isfinite(now) ||
 			    !std::isfinite(x + y + z + yaw + moveX + moveY + vx + vy)) {
@@ -166,7 +166,8 @@ namespace OSF::Locomotion::Animation
 			const float lead = std::clamp(0.12f + closing * 0.16f, 0.18f, 1.18f);
 			const float proximity = std::clamp(1.0f - std::max(0.0f, gap - 0.04f) / lead, 0.0f, 1.0f);
 			const float strength = m_low ? 0.45f : 0.72f + 0.28f * std::min(1.0f, closing / 6.0f);
-			Blend(proximity * into * strength, dt);
+			// Contact, sliding and planted stops remain independent of the visual envelope.
+			Blend(brace ? proximity * into * strength : 0.0f, dt);
 			// Absorb the sprint lean during the first part of the stop blend.
 			const float incoming = m_low ? 0.0f : std::clamp((closing - 1.0f) / 5.0f, 0.0f, 1.0f);
 			m_impact = std::max(incoming, m_impact * (1.0f - Math::ExpAlpha(dt, 0.085f)));

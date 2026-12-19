@@ -24,7 +24,8 @@ namespace OSF::Locomotion::Movement
 			float smoothingSec,
 			float jogSpeedMps = kJogSpeedMps,
 			float sprintSpeedMps = kSprintSpeedMps,
-			float braking = 1.0f) noexcept
+			float braking = 1.0f,
+			float distanceScale = 1.0f) noexcept
 		{
 			if (!(speed > 0.0f && scale > 0.0f && smoothingSec > 0.0f)) return {};
 			// Target a smooth grounded brake for walk/jog releases and a shorter
@@ -35,7 +36,8 @@ namespace OSF::Locomotion::Movement
 			const float sprint = std::min(1.0f, extra / sprintSpan);
 			const float a = braking * std::lerp(3.5f * scale + 1.54f * speed, 8.4f * scale + 1.3f * speed + 2.0f * extra, sprint);
 			const float t = std::min(std::lerp(0.5f * smoothingSec, 0.040f, sprint), 0.35f * speed / a);
-			return { a, t, speed / a - t, 0.0f };
+			// Stretch time without changing entry speed. The integral scales with it.
+			return { a / distanceScale, t * distanceScale, (speed / a - t) * distanceScale, 0.0f };
 		}
 
 		[[nodiscard]] float TimeLeft() const noexcept

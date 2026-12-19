@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,6 +40,24 @@ namespace OSF::Locomotion::Config
 		kMatched = 0,    // 1.69 / 3.83 / 5.98 m/s (UE 5.8 GASP mocap authored, default)
 		kFastSprint = 1, // 1.69 / 3.83 / 7.75 m/s (matched walk & jog, vanilla sprint)
 		kVanilla = 2,    // 1.09 / 5.00 / 7.75 m/s (vanilla Starfield travel speeds)
+		kCustom = 3,
+	};
+
+	struct CustomSpeeds
+	{
+		float walk = Movement::kWalkSpeedMps;
+		float jog = Movement::kJogSpeedMps;
+		float sprint = Movement::kSprintSpeedMps;
+		bool operator==(const CustomSpeeds&) const = default;
+	};
+
+	struct MovementPercentages
+	{
+		float acceleration = 100;
+		float stopDistance = 100;
+		float turnResponse = 100;
+		float sprintTurn = 100;
+		bool operator==(const MovementPercentages&) const = default;
 	};
 
 	// Fields shared by the saved inputs and each resolved snapshot.
@@ -51,6 +70,9 @@ namespace OSF::Locomotion::Config
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                    enableMotionMatching = true;
 		bool                    enableCombatLocomotion = true;
+		bool                    jumpAnimations = true;
+		bool                    wallBracing = true;
+		CustomSpeeds            customSpeeds{};
 		std::optional<float>    walkSpeedOverrideMps{};  // unset = auto-driven by speedProfile
 		float                   armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
@@ -148,6 +170,8 @@ namespace OSF::Locomotion::Config
 			const float savedTapDebounce = trajectory.startTapDebounceSec;
 			trajectory = {};
 			trajectory.startTapDebounceSec = savedTapDebounce;
+			trajectory.response = mover.response;
+			trajectory.stopMinDecelMps2 = mover.stopMinDecelMps2;
 			mover.walkSpeedMps = std::clamp(walkSpeedMps, 1.00f, 2.60f);
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
@@ -189,6 +213,8 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] static const char* SpeedProfileName(SpeedProfile speed) noexcept
 		{
 			switch (speed) {
+			case SpeedProfile::kCustom:
+				return "Custom";
 			case SpeedProfile::kFastSprint:
 				return "Fast Sprint";
 			case SpeedProfile::kVanilla:
@@ -211,7 +237,7 @@ namespace OSF::Locomotion::Config
 
 		[[nodiscard]] static constexpr float SpeedProfileSprintMps(SpeedProfile speed) noexcept
 		{
-			return (speed == SpeedProfile::kMatched) ? Movement::kSprintSpeedMps : Movement::kVanillaSprintSpeedMps;
+			return (speed == SpeedProfile::kVanilla || speed == SpeedProfile::kFastSprint) ? Movement::kVanillaSprintSpeedMps : Movement::kSprintSpeedMps;
 		}
 
 		[[nodiscard]] static const char* PresetName(FeelPreset preset) noexcept
@@ -236,28 +262,20 @@ namespace OSF::Locomotion::Config
 
 		void ApplySpeedProfile() noexcept
 		{
-			walkSpeedMps = walkSpeedOverrideMps
-				? std::clamp(*walkSpeedOverrideMps, 1.00f, 2.60f)
-				: SpeedProfileWalkMps(speedProfile);
+			const bool custom = speedProfile == SpeedProfile::kCustom;
+			walkSpeedMps = custom ? customSpeeds.walk : walkSpeedOverrideMps.value_or(SpeedProfileWalkMps(speedProfile));
 			mover.walkSpeedMps = walkSpeedMps;
-			mover.jogSpeedMps = SpeedProfileJogMps(speedProfile);
-			mover.sprintSpeedMps = SpeedProfileSprintMps(speedProfile);
+			mover.jogSpeedMps = custom ? customSpeeds.jog : SpeedProfileJogMps(speedProfile);
+			mover.sprintSpeedMps = custom ? customSpeeds.sprint : SpeedProfileSprintMps(speedProfile);
+			const float jog = Movement::JogSpeedFraction(mover.jogSpeedMps);
 			if (preset == FeelPreset::kSnappy) {
-				// Scale Snappy's linear stop decel with the active jog endpoint so both
-				// Matched (3.83 m/s) and Vanilla (5.00 m/s) finish their ~0.21 s blend cleanly.
-				const float decel = (speedProfile == SpeedProfile::kVanilla) ? 14.5f : 10.4f;
-				mover.stopLinearDecelMps2 = decel;
-				mover.stopMinDecelMps2 = decel;
+				mover.stopLinearDecelMps2 = mover.stopMinDecelMps2 = std::lerp(10.4f, 14.5f, jog);
 			} else if (preset == FeelPreset::kResponsive && mover.straightLaunch) {
-				// Match UE 5.8.4 GASP start-from-rest acceleration curves (walk t50/t90 ~267/408 ms,
-				// jog t50/t90 ~336/523 ms) at Matched/FastSprint speeds while preserving Vanilla timing.
-				if (speedProfile == SpeedProfile::kVanilla) {
-					mover.straightLaunch->walkAccel = 4.5f;
-					mover.straightLaunch->jogAccel = 11.6f;
-				} else {
-					mover.straightLaunch->walkAccel = 5.6f;
-					mover.straightLaunch->jogAccel = 8.6f;
-				}
+				// An INI walk override retains the named profile's original launch.
+				const float walk = custom ? (Movement::kWalkSpeedMps - customSpeeds.walk) /
+					(Movement::kWalkSpeedMps - Movement::kVanillaWalkSpeedMps) : jog;
+				mover.straightLaunch->walkAccel = std::lerp(5.6f, 4.5f, walk);
+				mover.straightLaunch->jogAccel = std::lerp(8.6f, 11.6f, jog);
 			}
 		}
 
@@ -434,18 +452,32 @@ namespace OSF::Locomotion::Config
 		bool operator==(const BodyPercentages&) const = default;
 	};
 
-	struct BodySetting
+	template <class Group>
+	struct NumericSetting
 	{
 		const char* key;
 		std::string_view ini;
-		float BodyPercentages::* field;
+		float Group::* field;
 		double min;
 		double max;
 
 		[[nodiscard]] bool Accepts(double value) const noexcept { return value >= min && value <= max; }
 	};
 
-	inline constexpr BodySetting kBodySettings[]{
+	inline constexpr NumericSetting<CustomSpeeds> kSpeedSettings[]{
+		{ "locomotion.customWalkMps", "customwalkmps", &CustomSpeeds::walk, 1.09, 1.69 },
+		{ "locomotion.customJogMps", "customjogmps", &CustomSpeeds::jog, 3.83, 5.00 },
+		{ "locomotion.customSprintMps", "customsprintmps", &CustomSpeeds::sprint, 5.98, 7.75 },
+	};
+
+	inline constexpr NumericSetting<MovementPercentages> kMovementSettings[]{
+		{ "locomotion.accelerationPct", "accelerationpct", &MovementPercentages::acceleration, 85, 115 },
+		{ "locomotion.stopDistancePct", "stopdistancepct", &MovementPercentages::stopDistance, 95, 120 },
+		{ "locomotion.turnResponsePct", "turnresponsepct", &MovementPercentages::turnResponse, 85, 115 },
+		{ "locomotion.sprintTurnPct", "sprintturnpct", &MovementPercentages::sprintTurn, 90, 110 },
+	};
+
+	inline constexpr NumericSetting<BodyPercentages> kBodySettings[]{
 		{ "locomotion.suitClearancePct", "suitclearancepct", &BodyPercentages::suitClearance, 75, 125 },
 		{ "locomotion.turnLeanPct", "turnleanpct", &BodyPercentages::turnLean, 0, 125 },
 		{ "locomotion.accelLeanPct", "accelleanpct", &BodyPercentages::accelLean, 0, 125 },
@@ -460,6 +492,7 @@ namespace OSF::Locomotion::Config
 		TuningOverrides      tuning;
 		std::optional<float> liveArm;
 		BodyPercentages      body;
+		MovementPercentages  movement;
 
 		bool operator==(const Preferences&) const = default;
 
@@ -469,6 +502,10 @@ namespace OSF::Locomotion::Config
 			tuning.ApplyTo(profile);
 			if (liveArm) profile.armCarriageDeg = *liveArm;
 			profile.ApplySpeedProfile();
+			profile.mover.response = {
+				movement.acceleration / 100, movement.stopDistance / 100,
+				movement.turnResponse / 100, movement.sprintTurn / 100
+			};
 
 			profile.suitClearanceScale = body.suitClearance / 100.0f;
 			profile.leanAndLook.turnLeanScale = body.turnLean / 100.0f;
@@ -584,7 +621,9 @@ namespace OSF::Locomotion::Config
 						issues.general = true;
 					}
 				} else if (key == "speedprofile" || key == "movementspeed") {
-					if (value == "vanilla" || value == "2") {
+					if (value == "custom") {
+						options.speedProfile = SpeedProfile::kCustom;
+					} else if (value == "vanilla" || value == "2") {
 						options.speedProfile = SpeedProfile::kVanilla;
 					} else if (value == "fastsprint" || value == "fast sprint" || value == "fast_sprint" || value == "1") {
 						options.speedProfile = SpeedProfile::kFastSprint;
@@ -615,14 +654,26 @@ namespace OSF::Locomotion::Config
 					if (!detail::ReadKey(value, options.markerVk)) issues.general = true;
 				} else if (key == "presettogglekey") {
 					if (!detail::ReadKey(value, options.presetToggleVk)) issues.general = true;
-				} else if (const auto* setting = std::ranges::find(kBodySettings, key, &BodySetting::ini);
-				           setting != std::end(kBodySettings)) {
-					char* end = nullptr;
-					errno = 0;
-					const double percent = std::strtod(value.c_str(), &end);
-					if (end == value.c_str() + value.size() && errno != ERANGE && setting->Accepts(percent))
-						prefs.body.*setting->field = static_cast<float>(percent);
-					else issues.general = true;
+				} else if (key == "jumpanimations") {
+					if (!detail::ReadBool(value, options.jumpAnimations)) issues.general = true;
+				} else if (key == "wallbracing") {
+					if (!detail::ReadBool(value, options.wallBracing)) issues.general = true;
+				} else {
+					const auto readGroup = [&](const auto& settings, auto& group) {
+						for (const auto& setting : settings) {
+							if (setting.ini != key) continue;
+							char* end = nullptr;
+							errno = 0;
+							const double number = std::strtod(value.c_str(), &end);
+							if (end == value.c_str() + value.size() && errno != ERANGE && setting.Accepts(number))
+								group.*setting.field = static_cast<float>(number);
+							else issues.general = true;
+							return true;
+						}
+						return false;
+					};
+					if (!readGroup(kBodySettings, prefs.body) && !readGroup(kMovementSettings, prefs.movement))
+						readGroup(kSpeedSettings, options.customSpeeds);
 				}
 				continue;
 			}
@@ -705,6 +756,10 @@ namespace OSF::Locomotion::Config
 		std::optional<bool>            combatLocomotion;
 		std::optional<double>          armCarriageDeg;
 		std::optional<BodyPercentages> body;
+		std::optional<bool> jumpAnimations;
+		std::optional<bool> wallBracing;
+		std::optional<CustomSpeeds> customSpeeds;
+		std::optional<MovementPercentages> movement;
 
 		[[nodiscard]] static bool ValidArm(double degrees) noexcept
 		{
@@ -713,12 +768,16 @@ namespace OSF::Locomotion::Config
 
 		[[nodiscard]] bool Valid() const noexcept
 		{
+			const auto valid = [](const auto& settings, const auto& group) {
+				return !group || std::ranges::all_of(settings, [&](const auto& setting) {
+					const float v = (*group).*setting.field;
+					return v >= static_cast<float>(setting.min) && v <= static_cast<float>(setting.max);
+				});
+			};
 			return (!preset || *preset <= FeelPreset::kSnappy) &&
-				(!speedProfile || *speedProfile <= SpeedProfile::kVanilla) &&
+				(!speedProfile || *speedProfile <= SpeedProfile::kCustom) &&
 				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
-				(!body || std::ranges::all_of(kBodySettings, [&](const BodySetting& setting) {
-					return setting.Accepts((*body).*setting.field);
-				}));
+				valid(kBodySettings, body) && valid(kMovementSettings, movement) && valid(kSpeedSettings, customSpeeds);
 		}
 	};
 
@@ -862,6 +921,10 @@ namespace OSF::Locomotion::Config
 			if (update.combatLocomotion) options.enableCombatLocomotion = *update.combatLocomotion;
 			if (update.armCarriageDeg) prefs.liveArm = static_cast<float>(*update.armCarriageDeg);
 			if (update.body) prefs.body = *update.body;
+			if (update.jumpAnimations) options.jumpAnimations = *update.jumpAnimations;
+			if (update.wallBracing) options.wallBracing = *update.wallBracing;
+			if (update.customSpeeds) options.customSpeeds = *update.customSpeeds;
+			if (update.movement) prefs.movement = *update.movement;
 			return PublishLocked(prefs);
 		}
 

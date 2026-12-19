@@ -319,6 +319,7 @@ namespace OSF::Locomotion::Animation
 		Matching::TurnPhaseMatcher     turnPhase;
 		Matching::StopRotation         stopRotation;
 		WallResponse                   wall;
+		JumpHandoff                    jumpHandoff;
 #if defined(OSF_PRIVATE_WALL)
 		WallReach                      wallReach;
 		WallStep                       wallStep;
@@ -3450,7 +3451,7 @@ namespace OSF::Locomotion::Animation
 			// never replays the contact pose on top of the movement transition.
 			wallReach.Apply(displayedPose, armClearanceChain,
 				stampUpperBody && !airStep.ownsPose && !combatMode && !upperBodyRelease.IsReacquiring(),
-				wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(), wall.Plane(),
+				feelCfg.wallBracing && wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(), wall.Plane(),
 				ctx.headingRad, deltaTime, ctx.isWearingSpacesuit, secondaryDbg.wallStudy);
 #endif
 			wasActiveLastFrame = true;
@@ -3990,6 +3991,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->trajectory.Reset();
 		m_impl->stopRotation = {};
 		m_impl->wall.Reset();
+		m_impl->jumpHandoff = {};
 #if defined(OSF_PRIVATE_WALL)
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
@@ -4108,6 +4110,7 @@ namespace OSF::Locomotion::Animation
 			if (!status.loaded || !ctx.motion.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
+				m_impl->jumpHandoff = {};
 #if defined(OSF_PRIVATE_WALL)
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
@@ -4320,7 +4323,7 @@ namespace OSF::Locomotion::Animation
 					const bool touching = contact.valid && contact.wallContact &&
 						contact.wallNormal[0] * n.x + contact.wallNormal[1] * n.y > 0.75f;
 					return { hit.distanceM, n.x, n.y, n.z, contact.capsuleRadiusM, touching };
-				});
+				}, feelCfg.wallBracing);
 
 #if defined(OSF_PRIVATE_WALL)
 			if (!allowWall) { m_impl->wallReach.Reset(); m_impl->wallStep.Reset(); }
@@ -4435,6 +4438,7 @@ namespace OSF::Locomotion::Animation
 			airIn.walkMode = combatMode ? query.walkMode : walkMode;
 			airIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
 			airIn.isSneaking = ctx.isSneaking;
+			airIn.jumpAnimations = feelCfg.jumpAnimations;
 			airIn.jumpPressed = ctx.input.IsHeld(Input::Action::kJump);
 			airIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
 			airIn.enteringFromYield = (m_impl->mode != DriveMode::kActive);
@@ -4477,7 +4481,7 @@ namespace OSF::Locomotion::Animation
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAirborneUpdate);
 				airStep = activeBank.airborne.Update(
-					activeDb, airIn, m_impl->currentClip, projLocalTime);
+					activeDb, airIn, m_impl->currentClip, projLocalTime, {}, &m_impl->jumpHandoff);
 			}
 
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);

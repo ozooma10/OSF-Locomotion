@@ -271,7 +271,8 @@ namespace OSF::Locomotion::Matching
 			float                 speedScale = 1.0f,
 			bool                  crispStops = false,
 			bool                  combatMode = false,
-			float                 predictedRemainingTimeSec = -1.0f) noexcept
+			float                 predictedRemainingTimeSec = -1.0f,
+			float                 walkSpeedMps = Movement::kWalkSpeedMps) noexcept
 		{
 			StopDistanceCursorOutput out{};
 			const float scale = std::isfinite(speedScale) ? std::clamp(speedScale, 0.50f, 2.00f) : 1.0f;
@@ -310,7 +311,7 @@ namespace OSF::Locomotion::Matching
 			// A walk stop also handles short jog brakes. Only the latter
 			// needs the higher rate to catch up to a fast-moving capsule.
 			const bool slowWalk = !combatMode && clip.gait == ClipGait::kWalk &&
-				actualSpeedMps <= (Movement::kWalkSpeedMps + 0.15f) * scale;
+				actualSpeedMps <= (walkSpeedMps + 0.15f) * scale;
 			const float baseMaxRate = highSpeedStop
 				? (crispStops ? 1.18f : 1.15f)
 				: (crispStops && !slowWalk ? 1.32f : 1.20f);
