@@ -147,6 +147,12 @@ class TravelTest(unittest.TestCase):
         prefix = "[I] [Config] Loaded 'OSF Locomotion.ini' -> Preset=Responsive "
         suffix = "(stopDebounce=45ms) | MM=ON Directional360=ON"
         self.assertEqual(validate_profile(ini, prefix + suffix, "Responsive")["profile"], "Legacy")
+        custom = ini + "SpeedProfile = Custom\nWalkSpeedMps = 2.1\nCustomWalkMps = 1.35\nCustomJogMps = 4.5\n"
+        log = prefix + "Speed=Custom (1.35/4.50/5.98m/s) " + suffix
+        self.assertEqual(validate_profile(custom, log, "Responsive")["targets"], [1.35, 4.50, 5.98])
+        for bad in ("nan", "5.0001", "3.82"):
+            with self.assertRaises(ValueError):
+                validate_profile(custom.replace("4.5", bad), log, "Responsive")
         for profile, targets in PROFILES.items():
             text = ini + f"SpeedProfile = {profile}\n"
             speeds = "/".join(f"{v:.2f}" for v in targets)

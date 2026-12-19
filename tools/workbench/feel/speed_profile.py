@@ -36,22 +36,32 @@ def validate_profile(text, log, mode):
     if len(banners) != 1 or "MM=ON Directional360=ON" not in banners[0] or "Enabled=OFF" in banners[0]:
         raise ValueError("missing, ambiguous or disabled movement configuration")
     banner = banners[0]
-    match = re.search(r"-> Preset=(\w+) Speed=(Matched|Fast Sprint|Vanilla) "
+    match = re.search(r"-> Preset=(\w+) Speed=(Matched|Fast Sprint|Vanilla|Custom) "
                       r"\((\d+\.\d+)/(\d+\.\d+)/(\d+\.\d+)m/s\)", banner)
     profile = general.get("SpeedProfile")
     if profile is None and not match and f"-> Preset={mode} (" in banner:
         # RC2 and older archives have no speed selector. Use the measured baseline.
         return dict(profile="Legacy", targets=None, settings=settings)
-    if profile not in PROFILES or not match or match[1] != mode or match[2].replace(" ", "") != profile:
+    if (profile not in PROFILES and profile != "Custom") or not match or match[1] != mode or match[2].replace(" ", "") != profile:
         raise ValueError("preset or speed profile mismatch")
-    targets = list(PROFILES[profile])
-    walk = config.get("Tuning", "WalkSpeedMps", fallback=general.get("WalkSpeedMps", "auto"))
-    if walk.lower() not in ("auto", "default"):
-        override = float(walk)
-        if not math.isfinite(override):
-            raise ValueError("invalid walk override")
-        if override > 0:
-            targets[0] = min(2.60, max(1., override))
+    if profile == "Custom":
+        targets = []
+        for index, gait in enumerate(("Walk", "Jog", "Sprint")):
+            matched = PROFILES["Matched"][index]
+            vanilla = PROFILES["Vanilla"][index]
+            value = general.getfloat(f"Custom{gait}Mps", fallback=matched)
+            if not min(matched, vanilla) <= value <= max(matched, vanilla):
+                raise ValueError(f"invalid custom {gait} speed")
+            targets.append(value)
+    else:
+        targets = list(PROFILES[profile])
+        walk = config.get("Tuning", "WalkSpeedMps", fallback=general.get("WalkSpeedMps", "auto"))
+        if walk.lower() not in ("auto", "default"):
+            override = float(walk)
+            if not math.isfinite(override):
+                raise ValueError("invalid walk override")
+            if override > 0:
+                targets[0] = min(2.60, max(1., override))
     if any(abs(float(actual) - expected) > .00501 for actual, expected in zip(match.groups()[2:], targets)):
         raise ValueError("configured speeds differ from runtime")
     return dict(profile=profile, targets=targets, settings=settings)

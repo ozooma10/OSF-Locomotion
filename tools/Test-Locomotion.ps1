@@ -19,7 +19,7 @@
     -MeasureFeel Vanilla|Responsive|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
     Add -TravelSpeeds for steady walking, jogging and sprinting with foot samples.
-    -SpeedProfile selects Matched, FastSprint or Vanilla for a disposable preset or workbench run.
+    -SpeedProfile selects Matched, FastSprint, Vanilla or Custom for a disposable preset or workbench run.
     -ReviewRoute adds a separate capture route to -MeasureFeel Responsive or Vanilla.
 #>
 [CmdletBinding()]
@@ -30,8 +30,11 @@ param(
     [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings')]
     [string]$ReviewRoute,
     [switch]$TraceOnly,
-    [ValidateSet('Matched','FastSprint','Vanilla')]
+    [ValidateSet('Matched','FastSprint','Vanilla','Custom')]
     [string]$SpeedProfile,
+    [ValidateRange(1.09,1.69)][double]$CustomWalkMps = 1.69,
+    [ValidateRange(3.83,5.00)][double]$CustomJogMps = 3.83,
+    [ValidateRange(5.98,7.75)][double]$CustomSprintMps = 5.98,
     [switch]$TravelSpeeds,
     [string]$FeelArchive,
     [switch]$Packed,
@@ -112,6 +115,10 @@ if ($ReviewRoute -and ($MeasureFeel -notin 'Responsive','Vanilla' -or $TravelSpe
     throw 'Use -ReviewRoute with -MeasureFeel Responsive or Vanilla and the default speed.'
 }
 if ($ReviewRoute -eq 'Parkour' -and $vanilla) { throw 'Parkour requires Locomotion.' }
+if ($SpeedProfile -ne 'Custom' -and ($PSBoundParameters.ContainsKey('CustomWalkMps') -or
+    $PSBoundParameters.ContainsKey('CustomJogMps') -or $PSBoundParameters.ContainsKey('CustomSprintMps'))) {
+    throw 'Individual gait speeds require -SpeedProfile Custom.'
+}
 if ($SpeedProfile -and -not ($Workbench -or ($MeasureFeel -and -not $vanilla))) {
     throw 'Use -SpeedProfile with a workbench route or a Locomotion feel preset.'
 }
@@ -499,9 +506,17 @@ try {
         $presetText = [IO.File]::ReadAllText($ini)
         if ($MeasureFeel) { $presetText = $presetText -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel" }
         if ($SpeedProfile) {
-            $selectedProfile = @('Matched','FastSprint','Vanilla') -eq $SpeedProfile | Select-Object -First 1
+            $selectedProfile = @('Matched','FastSprint','Vanilla','Custom') -eq $SpeedProfile | Select-Object -First 1
             if ($presetText -notmatch '(?m)^SpeedProfile[ \t]*=') { throw '[blocked] Archive has no speed selector.' }
             $presetText = $presetText -replace '(?m)^SpeedProfile[ \t]*=[^\r\n]*', "SpeedProfile = $selectedProfile"
+            if ($selectedProfile -eq 'Custom') {
+                foreach ($key in 'CustomWalkMps','CustomJogMps','CustomSprintMps') {
+                    $pattern = "(?m)^$key[ \t]*=[^\r\n]*"
+                    if ($presetText -notmatch $pattern) { throw "[blocked] Archive is missing $key." }
+                    $value = (Get-Variable -Name $key -ValueOnly).ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+                    $presetText = $presetText -replace $pattern, "$key = $value"
+                }
+            }
         }
         if (($MeasureFeel -and !$ReviewRoute) -or $SpeedProfile) { [IO.File]::WriteAllText($ini, $presetText) }
         Copy-Item -LiteralPath $ini -Destination $script:Run.path
