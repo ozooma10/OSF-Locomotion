@@ -474,6 +474,22 @@ The Settings 1.3.1 native store loaded the same schema in four separate processe
 
 On the local Ryzen 9 7950X, `xmake bench --suite=matching,pipeline_e2e --no-pin` recorded zero heap allocations across 31 benchmarks. The highest mean was 18.89 µs for a holstered run search, and the highest p95 was 23.01 µs for a 180° reversal. See `build/p6/bench.json`. The [live performance requirement](SETTINGS_PLAN.md#required-checks) still needs at least 5,000 advancing player samples per route.
 
+### Local in-game menu and restart
+
+December 19, 2026 · Steam 1.16.244.0 · Settings 1.3.1. The local watcher launched isolated games with the packed release DLL (`57FB11ED`), INI (`380AA083`) and pack (`44FF5FEC`). These are SHA-256 prefixes. The four-file stage is under `build/p6/local/build/release/dist`. The Settings test host redirected preferences to each run's directory. The detailed checks used a menu build with extra state reporting. The shipping menu check used the release SWFs with the same isolated host.
+
+Look under `build/p6/local/artifacts/game-tests/<id>-LocomotionFeelResponsive` for screenshots, input events, the scenario source and `result.json`. The folder suffix identifies the launcher. The selected style can change during a run.
+
+| Local run ID | Observation |
+| --- | --- |
+| `20261219-172858-867` | Using F10 and keyboard navigation, changed all 14 sliders, both selectors, jump animations and wall bracing. All 18 values agreed on disk, after reopening and after restarting Starfield (60400 → 49444). The file hash stayed unchanged. Reset Head follows camera from 95% to 100% and resumed movement. |
+| `20261219-174956-767`, `20261219-175413-724` | Read all five shortened labels at large and normal text sizes. The three speed labels retain m/s and Custom only. The normal-text capture reached the last row, then the driver tried to navigate down to an offscreen earlier row. Count only the screenshots from that run. |
+| `20261219-180033-850` | Physical controller input recorded Right and Left on Acceleration. The value went from 100% to 105% and back to 100%. Controller prompts appeared. |
+| `20261219-180248-465` | Mouse arrows selected Weighted and returned to Responsive. Dragged Stopping distance to 95% and 120%, then typed 97.5%. Bound Cycle movement style to F6. Holding it for 600 ms in gameplay switched once to Snappy. Reopening showed Snappy and 97.5%. The original ControlMap file matched its pre-test SHA-256 after cleanup. |
+| `20261219-180433-179` | With the shipping menu, selected Weighted and 105% Acceleration. The preferences file matched byte for byte across restart (58620 → 19040). Both values were visible in `ship-movement.png` and `restored-movement.png`. |
+
+Only five labels changed between the first schema (`716D93B6`) and the final one (`BE590302`). The controller, drag, hotkey and shipping menu tests used the final schema. An earlier controller timeout, foreground interruptions and incomplete navigation attempts are excluded. The harness removed the temporary profiles.
+
 ### Remaining release checks
 
-The SDK tests used keyboard input and an isolated Settings host. Check visible menu layout, editing, rebinding, persistence after restart and a physical controller before release. Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. Fresh visual, audio and performance review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
+Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. Fresh visual, audio and performance review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
