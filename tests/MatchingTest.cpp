@@ -276,7 +276,7 @@ namespace
 		{
 			const OSF::Locomotion::Movement::SmoothMover::Config mover{};
 			const FootLockController::Config ik{};
-			const auto verify = [&](const char* name, float mocapSpeed, float vanillaSpeed) {
+			const auto verify = [&](const char* name, float mocapSpeed, float vanillaSpeed, const auto& range) {
 				const auto clip = std::find_if(db.clips.begin(), db.clips.end(),
 					[&](const auto& c) { return c.name == name; });
 				Check(clip != db.clips.end(), "Missing forward travel loop");
@@ -293,6 +293,31 @@ namespace
 					"Full travel speed is achievable within the IK stride limits");
 				Check(std::abs(rate - 1.0f) < 0.02f && std::abs(stride - 1.0f) < 0.02f,
 					"Default mocap travel speed matches authored clip cadence and stride (~1.00x)");
+				// Sweep every Custom step on each frame of the loaded forward loop.
+				// Once cadence hits the cap, stride alone must cover the difference.
+				const auto low = std::lround(100 * range.min);
+				const auto high = std::lround(100 * range.max);
+				float minStride = limits.maxStrideScale, maxStride = ik.minStrideScale;
+				bool covered = clip->frameCount > 0;
+				for (std::uint32_t i = 0; i < clip->frameCount; ++i) {
+					const float speed = db.frames[clip->startFrameIndex + i].rootSpeedXY;
+					float prevRate = 0.0f, prevStride = 0.0f;
+					for (auto tick = low; tick <= high; ++tick) {
+						const float target = tick / 100.0f;
+						const float playback = MotionMatcher::ComputeGroundedPlayRate(target, speed, 1.0f,
+							false, false, true, true, 1.0f, false, false, false, false, limits);
+						const float scale = target / (playback * speed);
+						covered &= playback >= prevRate && playback <= limits.maxRate &&
+							scale + 1e-6f >= prevStride && scale >= ik.minStrideScale && scale <= limits.maxStrideScale;
+						minStride = std::min(minStride, scale);
+						maxStride = std::max(maxStride, scale);
+						prevRate = playback;
+						prevStride = scale;
+					}
+				}
+				std::printf("  %s Custom: %ld targets, %u frames, stride %.3f-%.3fx\n",
+					name, high - low + 1, clip->frameCount, minStride, maxStride);
+				Check(covered, "Custom cadence and stride are monotonic within forward loop limits");
 				// Verify slower walk / boosted jog-sprint speeds still split cleanly under GetGroundedLimits.
 				const float altRate = MotionMatcher::ComputeGroundedPlayRate(vanillaSpeed, root, 1.0f,
 					false, false, true, true, 1.0f, false, false, false, false, limits);
@@ -317,9 +342,10 @@ namespace
 				Check(MotionMatcher::GetGroundedLimits(*clip, q, false).maxStrideScale == ik.maxStrideScale,
 					"Slope transitions keep their original reach");
 			};
-			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f);
-			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps, 5.00f);
-			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps, 7.75f);
+			using OSF::Locomotion::Config::kSpeedSettings;
+			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f, kSpeedSettings[0]);
+			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps, 5.00f, kSpeedSettings[1]);
+			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps, 7.75f, kSpeedSettings[2]);
 		}
 
 		// 1. Standing idle query -> must select Idle clip.
