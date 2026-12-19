@@ -144,8 +144,6 @@ namespace OSF::Locomotion::Animation
 		// Releases require the complete pack. Development uses loose source assets.
 		[[nodiscard]] bool LoadDefaultDatabase(const std::filesystem::path& pluginDir);
 
-		void SetEnabled(bool enabled) noexcept;
-		[[nodiscard]] bool IsEnabled() const noexcept;
 		[[nodiscard]] bool IsLoaded() const noexcept;
 
 		// Called on SaveLoadEvent / TESLoadGameEvent to clear history, rig cache, and spring state.

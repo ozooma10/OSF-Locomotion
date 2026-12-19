@@ -1,12 +1,26 @@
 #pragma once
 
-// Optional runtime integration with OSF Settings (OSFSettings.dll).
-// Zero hard dependency: when OSF Settings is not installed, OSF Locomotion uses
-// `SFSE/Plugins/OSF Locomotion.ini` and built-in defaults.
+#include <cstdint>
 
 namespace OSF::Locomotion::Config::SettingsBridge
 {
-	// Connects to OSFSettings.dll (if loaded), subscribes to `osf.locomotion`,
-	// and publishes saved settings to RuntimeConfig.
+	enum Action : std::uint8_t
+	{
+		kToggle = 1,
+		kCycle = 2,
+	};
+
+	// Regular Settings hotkeys own their actions even when unbound.
+	[[nodiscard]] constexpr unsigned ResolveActions(unsigned registered, unsigned provider,
+		unsigned fallback, bool blocked, bool marker) noexcept
+	{
+		if (blocked) return 0;
+		return ((provider & registered) | (fallback & ~registered)) & (marker ? kToggle : kToggle | kCycle);
+	}
+
 	bool Install();
+	void Refresh();
+	void Shutdown() noexcept;
+	void ResetInput() noexcept;
+	void Dispatch(unsigned fallback, bool blocked, bool marker);
 }

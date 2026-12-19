@@ -1,4 +1,5 @@
 #include "State/InterOp.h"
+#include "Config/SettingsBridge.h"
 #include "State/EngineBindings.h"
 #include "State/HudNotices.h"
 
@@ -121,6 +122,7 @@ namespace OSF::Locomotion::State
 				RE::BSTEventSource<RE::SaveLoadEvent>*) override
 			{
 				if (event.status == RE::SaveLoadEvent::Status::kBegin && IsWorldReplacingLoad(event.opType)) {
+					if (event.opType == RE::SaveLoadEvent::OpType::kExitSaveToDesktop) Config::SettingsBridge::Shutdown();
 					DispatchReset("SaveLoadEvent");
 				}
 				return RE::BSEventNotifyControl::kContinue;

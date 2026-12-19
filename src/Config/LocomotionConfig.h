@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -45,6 +46,7 @@ namespace OSF::Locomotion::Config
 	{
 		FeelPreset              preset = FeelPreset::kResponsive;
 		SpeedProfile            speedProfile = SpeedProfile::kMatched;
+		bool                    enabled = true;
 		bool                    enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                    enableMotionMatching = true;
@@ -540,7 +542,9 @@ namespace OSF::Locomotion::Config
 			if (key.empty() || value.empty()) continue;
 
 			if (section.empty() || section == "general") {
-				if (key == "preset") {
+				if (key == "enabled") {
+					if (!detail::ReadBool(value, options.enabled)) issues.general = true;
+				} else if (key == "preset") {
 					if (value == "snappy" || value == "crisp" || value == "arcade" || value == "2") {
 						options.preset = FeelPreset::kSnappy;
 					} else if (value == "responsive" || value == "balanced" || value == "1") {
@@ -657,6 +661,7 @@ namespace OSF::Locomotion::Config
 	{
 		std::optional<FeelPreset>      preset;
 		std::optional<SpeedProfile>    speedProfile;
+		std::optional<bool>            enabled;
 		std::optional<bool>            directional;
 		std::optional<bool>            loweredWeapon360;
 		std::optional<bool>            motionMatching;
@@ -677,6 +682,57 @@ namespace OSF::Locomotion::Config
 				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
 				(!body || (percent(body->weightTransfer) && percent(body->slopePosture)));
 		}
+	};
+
+	[[nodiscard]] constexpr FeelPreset NextPreset(FeelPreset preset) noexcept
+	{
+		switch (preset) {
+		case FeelPreset::kSmooth: return FeelPreset::kResponsive;
+		case FeelPreset::kResponsive: return FeelPreset::kSnappy;
+		default: return FeelPreset::kSmooth;
+		}
+	}
+
+	struct SettingsRevision
+	{
+		std::uint32_t version;
+		FeelProfile profile;
+	};
+	using SettingsSnapshot = std::shared_ptr<const SettingsRevision>;
+
+	// The camera selects a revision before movement. A sample retains that
+	// immutable revision even when another edit arrives before compose.
+	class MovementSettings
+	{
+	public:
+		[[nodiscard]] const SettingsSnapshot& Active() const noexcept { return m_active; }
+
+		[[nodiscard]] bool CanDrive(bool gameplayReady, bool rigCompatible) const noexcept
+		{
+			return gameplayReady && rigCompatible && m_active && m_active->profile.enabled;
+		}
+
+		bool Select(SettingsSnapshot latest, bool paused, bool brakingOrPivoting) noexcept
+		{
+			if (m_active == latest || paused) return false;
+			// A master handoff must also work if a clip can no longer advance.
+			if (m_active && latest->profile.enabled == m_active->profile.enabled &&
+				(m_poseBusy || brakingOrPivoting)) return false;
+			m_poseBusy = false;
+			m_active = std::move(latest);
+			return true;
+		}
+
+		void EndCompose(const SettingsSnapshot& sample, bool busy) noexcept
+		{
+			if (sample == m_active) m_poseBusy = busy;
+		}
+
+		void Reset() noexcept { m_poseBusy = false; }
+
+	private:
+		SettingsSnapshot m_active;
+		bool m_poseBusy = false;
 	};
 
 	class RuntimeConfig
@@ -716,7 +772,18 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] FeelProfile Snapshot() const
 		{
 			std::scoped_lock l{ m_lock };
-			return m_profile;
+			return m_snapshot->profile;
+		}
+
+		[[nodiscard]] SettingsSnapshot Latest() const
+		{
+			std::scoped_lock lock{ m_lock };
+			return m_snapshot;
+		}
+
+		[[nodiscard]] bool Current(const SettingsSnapshot& snapshot) const noexcept
+		{
+			return snapshot && snapshot->version == m_version.load(std::memory_order_acquire);
 		}
 
 		// Steady frames need only the atomic version check.
@@ -727,7 +794,7 @@ namespace OSF::Locomotion::Config
 				return false;
 			}
 			std::scoped_lock l{ m_lock };
-			ioProfile = m_profile;
+			ioProfile = m_snapshot->profile;
 			ioCachedVersion = m_version.load(std::memory_order_relaxed);
 			return true;
 		}
@@ -735,19 +802,7 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] FeelPreset TogglePreset()
 		{
 			std::scoped_lock l{ m_lock };
-			FeelPreset next = FeelPreset::kResponsive;
-			switch (m_preferences.options.preset) {
-			case FeelPreset::kSmooth:
-				next = FeelPreset::kResponsive;
-				break;
-			case FeelPreset::kResponsive:
-				next = FeelPreset::kSnappy;
-				break;
-			case FeelPreset::kSnappy:
-			default:
-				next = FeelPreset::kSmooth;
-				break;
-			}
+			const auto next = NextPreset(m_preferences.options.preset);
 			auto prefs = m_preferences;
 			prefs.options.preset = next;
 			PublishLocked(prefs);
@@ -762,6 +817,7 @@ namespace OSF::Locomotion::Config
 			auto& options = prefs.options;
 			if (update.preset) options.preset = *update.preset;
 			if (update.speedProfile) options.speedProfile = *update.speedProfile;
+			if (update.enabled) options.enabled = *update.enabled;
 			if (update.directional) options.enableDirectional = *update.directional;
 			if (update.loweredWeapon360) options.enableLoweredWeapon360 = *update.loweredWeapon360;
 			if (update.motionMatching) options.enableMotionMatching = *update.motionMatching;
@@ -772,7 +828,7 @@ namespace OSF::Locomotion::Config
 		}
 
 	private:
-		bool PublishLocked(const Preferences& prefs) noexcept
+		bool PublishLocked(const Preferences& prefs)
 		{
 			if (prefs == m_preferences) return true;
 			const auto profile = prefs.Resolve();
@@ -780,9 +836,10 @@ namespace OSF::Locomotion::Config
 			if (!(m.walkSpeedMps >= 1.0f && m.walkSpeedMps <= 2.60f &&
 				m.walkSpeedMps < m.jogSpeedMps && m.jogSpeedMps < m.sprintSpeedMps &&
 				std::isfinite(m.sprintSpeedMps))) return false;
+			const auto next = m_version.load(std::memory_order_relaxed) + 1u;
+			m_snapshot = std::make_shared<const SettingsRevision>(next, profile);
 			m_preferences = prefs;
-			m_profile = profile;
-			m_version.fetch_add(1u, std::memory_order_release);
+			m_version.store(next, std::memory_order_release);
 			return true;
 		}
 
@@ -790,6 +847,6 @@ namespace OSF::Locomotion::Config
 		mutable std::mutex         m_lock;
 		std::atomic<std::uint32_t> m_version{ 1u };
 		Preferences                m_preferences{};
-		FeelProfile                m_profile = m_preferences.Resolve();
+		SettingsSnapshot           m_snapshot = std::make_shared<const SettingsRevision>(1u, m_preferences.Resolve());
 	};
 }

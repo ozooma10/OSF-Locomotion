@@ -3,6 +3,7 @@
 // Camera-relative movement and reversal braking for Starfield 1.16.244.0.
 
 #include "BuildConfig.h"
+#include "Config/LocomotionConfig.h"
 #include "Movement/SmoothMover.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 #include "Telemetry/MovementTrace.h"
@@ -18,7 +19,6 @@ namespace OSF::Locomotion::Movement::Directional
 	// Installs the 1.16.244 hooks and sets initial enabled state from the DirectionalMovement setting.
 	[[nodiscard]] bool InstallHooks();
 
-	void SetEnabled(bool enabled) noexcept;
 	// Disables 360° directional & combat movement helpers when the active 3P player skeleton
 	// lacks core locomotion bones, ensuring full fail-to-vanilla parity without altering user toggles.
 	void SetRigCompatible(bool compatible) noexcept;
@@ -66,6 +66,8 @@ namespace OSF::Locomotion::Movement::Directional
 	// to eliminate clock beat judder and velocity finite-difference lag).
 	struct AuthoritativeMotionSample
 	{
+		Config::SettingsSnapshot     settings;
+		bool                         braking = false;
 		bool                         hasVelocity = false;
 		float                        velX = 0.0f;
 		float                        velY = 0.0f;
@@ -80,6 +82,8 @@ namespace OSF::Locomotion::Movement::Directional
 #endif
 	};
 	[[nodiscard]] AuthoritativeMotionSample ReadAuthoritativeMotion() noexcept;
+	void EndSettingsCompose(const Config::SettingsSnapshot& settings, bool busy) noexcept;
+	void ResetSettingsPose() noexcept;
 
 	// Publishes live clip root-motion speed, apex phase, and scaled CW yaw rate for 1:1 SmoothMover Turn_180 / Stop coupling.
 	void UpdateRootMotionDrive(

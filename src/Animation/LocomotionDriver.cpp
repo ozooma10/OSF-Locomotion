@@ -276,7 +276,6 @@ namespace OSF::Locomotion::Animation
 
 		// Reject NPC updates before taking the player pose lock.
 		std::atomic_bool               loaded{ false };
-		std::atomic_bool               enabled{ true };
 		AnimPacks                      packs;
 		bool                           selectByState = false;
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
@@ -444,8 +443,6 @@ namespace OSF::Locomotion::Animation
 		float         restLegSpan = 0.0f;
 		bool          heightScaleComputed = false;
 		std::string   lowerScratch;
-		std::uint32_t cachedFeelVersion = 0;
-		Config::FeelProfile cachedFeel = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
 
 		// Two-way external full-body handback cache (Stage 50 ActionOverride / PostLocomotion):
 		// Preserves the last externally authored rig pose & .mmdb-space foot FK while yielded under
@@ -567,6 +564,7 @@ namespace OSF::Locomotion::Animation
 				// The contact plane belongs to the player, not the rig buffers.
 				// Attachment changes can rebuild the rig several times during a hold.
 				if (binding.modelNode != model) {
+					Movement::Directional::ResetSettingsPose();
 					wall.Reset();
 #if defined(OSF_PRIVATE_WALL)
 					wallReach.Reset();
@@ -1179,10 +1177,10 @@ namespace OSF::Locomotion::Animation
 			bool                      driverEnabled) const noexcept
 		{
 			if (!driverEnabled) return "disabled(F6)";
-			if (!cachedFeel.enableMotionMatching) return "motionMatchingOff";
+			if (!ctx.motion.settings->profile.enableMotionMatching) return "motionMatchingOff";
 			if (ctx.cameraState != RE::CameraState::kThirdPerson) return "cameraState";
 			if (ctx.isFirstPerson) return "firstPerson";
-			if (ctx.weaponState != 0 && !cachedFeel.enableCombatLocomotion) return "combatLocomotionOff";
+			if (ctx.weaponState != 0 && !ctx.motion.settings->profile.enableCombatLocomotion) return "combatLocomotionOff";
 			if (ctx.weaponState != 0 &&
 			    !Movement::Directional::IsLoweredWeapon360Active() &&
 			    !combatBank.loaded) return "weaponDrawn(noCombatBank)";
@@ -1353,7 +1351,7 @@ namespace OSF::Locomotion::Animation
 			const bool yieldHeadNeck = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			const bool additiveFlightEligible = IsAdditiveFlightEligible({
 				.masterEnabled = status.enabled,
-				.motionMatchingEnabled = cachedFeel.enableMotionMatching,
+				.motionMatchingEnabled = ctx.motion.settings->profile.enableMotionMatching,
 				.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
 				.isFirstPerson = ctx.isFirstPerson,
 				.weaponDrawn = (ctx.weaponState != 0),
@@ -1417,7 +1415,7 @@ namespace OSF::Locomotion::Animation
 				gbdYieldIn.visualWorldHeadingRad = ctx.headingRad;
 				gbdYieldIn.isSprinting = ctx.isSprinting;
 				gbdYieldIn.isSneaking = ctx.isSneaking;
-				(void)groundedDynamics.Update(gbdYieldIn, cachedFeel.bodyDynamics);
+				(void)groundedDynamics.Update(gbdYieldIn, ctx.motion.settings->profile.bodyDynamics);
 			}
 
 			if (mode == DriveMode::kReleasing) {
@@ -3974,16 +3972,6 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
-	void LocomotionDriver::SetEnabled(bool enabled) noexcept
-	{
-		m_impl->enabled.store(enabled, std::memory_order_relaxed);
-	}
-
-	bool LocomotionDriver::IsEnabled() const noexcept
-	{
-		return m_impl->enabled.load(std::memory_order_relaxed);
-	}
-
 	bool LocomotionDriver::IsLoaded() const noexcept
 	{
 		return m_impl->loaded.load(std::memory_order_acquire);
@@ -4113,17 +4101,18 @@ namespace OSF::Locomotion::Animation
 		{
 			std::scoped_lock l{ m_impl->lock };
 			status.loaded = m_impl->loaded.load(std::memory_order_relaxed);
-			status.enabled = m_impl->enabled.load(std::memory_order_relaxed);
+			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.motion.settings && ctx.motion.settings->profile.enabled;
 			status.visualHeadingRad = ctx.headingRad;
 			const bool allowRigWarn = !ctx.isFirstPerson && (ctx.cameraState == RE::CameraState::kThirdPerson);
-			if (!status.loaded || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
+			if (!status.loaded || !ctx.motion.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
+				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
 #if defined(OSF_PRIVATE_WALL)
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
 #endif
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
-				Movement::Directional::SetRigCompatible(!m_impl->rigIncompatible);
+				Movement::Directional::SetRigCompatible(false);
 				Movement::Directional::SetSmoothMoverAllowed(false);
 				Movement::Directional::SetCombatSmoothMoverAllowed(false);
 				Movement::Directional::SetNativeMovementOverride(false);
@@ -4140,8 +4129,7 @@ namespace OSF::Locomotion::Animation
 
 			float clampedDt = 1.0f / 60.0f;
 			m_impl->AdvanceClockAndZHistory(ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt);
-			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(m_impl->cachedFeelVersion, m_impl->cachedFeel);
-			const auto& feelCfg = m_impl->cachedFeel;
+			const auto& feelCfg = authMotion.settings->profile;
 
 			const auto interactYield = m_impl->interactionGuard.Update({
 				.nowSec = ctx.nowSec,
@@ -4555,7 +4543,7 @@ namespace OSF::Locomotion::Animation
 				ctx.osfBlocksLocomotion ||
 				leaseYieldFullBody;
 			const bool allowPowerTargetAim =
-				(ctx.weaponState == 0) &&
+				status.enabled && (ctx.weaponState == 0) &&
 				!ctx.isFirstPerson &&
 				ctx.cameraState == RE::CameraState::kThirdPerson &&
 				!ctx.isSittingOrSleeping && !ctx.isScannerOpen &&
@@ -4642,6 +4630,13 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
+			bool busy = false;
+			if (status.active) {
+				const auto& clip = activeDb.clips[static_cast<std::size_t>(m_impl->currentClip)];
+				busy = airStep.isLandingPose || clip.isStop || clip.isMicroStep || clip.isPivot ||
+					clip.isTurn180 || clip.isBoxCut || clip.isStandTurn;
+			}
+			Movement::Directional::EndSettingsCompose(authMotion.settings, busy);
 		}
 
 		// Dispatch native BGSFootstepManager outside m_impl->lock so our

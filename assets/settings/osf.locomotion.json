@@ -5,7 +5,26 @@
   "description": "Third-person movement and animations.",
   "version": "1.0.0",
   "groups": {
-    "Movement": [
+    "General": [
+      {
+        "key": "locomotion.enabled",
+        "type": "bool",
+        "label": "Enable OSF Locomotion",
+        "hint": "Turn off to return player movement and animation to Starfield. Your other settings are kept.",
+        "default": true
+      },
+      {
+        "key": "locomotion.feelPreset",
+        "type": "enum",
+        "label": "Movement style",
+        "hint": "Snappy turns fastest. Responsive carries momentum. Weighted builds speed more slowly than Responsive but stops sooner from a jog.",
+        "default": "responsive",
+        "options": {
+          "snappy": "Snappy",
+          "responsive": "Responsive",
+          "smooth": "Weighted"
+        }
+      },
       {
         "key": "locomotion.speedProfile",
         "type": "enum",
@@ -16,18 +35,6 @@
           "matched": "Matched",
           "fastSprint": "Fast Sprint",
           "vanilla": "Vanilla"
-        }
-      },
-      {
-        "key": "locomotion.feelPreset",
-        "type": "enum",
-        "label": "Feel",
-        "hint": "Snappy turns fastest. Responsive carries momentum. Weighted builds speed more slowly than Responsive but stops sooner from a jog.",
-        "default": "responsive",
-        "options": {
-          "snappy": "Snappy",
-          "responsive": "Responsive",
-          "smooth": "Weighted"
         }
       },
       {
@@ -45,7 +52,7 @@
         "default": true
       }
     ],
-    "Animation": [
+    "Animations": [
       {
         "key": "locomotion.motionMatching",
         "type": "bool",
@@ -59,7 +66,9 @@
         "label": "Combat footwork",
         "hint": "Match leg movement while a weapon is drawn. Starfield handles aiming and recoil.",
         "default": true
-      },
+      }
+    ],
+    "Body movement": [
       {
         "key": "locomotion.armCarriageDeg",
         "type": "float",
@@ -71,5 +80,13 @@
         "step": 0.5
       }
     ]
+  },
+  "hotkeys": {
+    "toggleLocomotion": {
+      "label": "Toggle locomotion"
+    },
+    "cycleStyle": {
+      "label": "Cycle movement style"
+    }
   }
 }

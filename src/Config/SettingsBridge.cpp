@@ -1,8 +1,9 @@
 #include "Config/SettingsBridge.h"
-
-#include "Config/SettingsInput.h"
 #include "Config/OSFSettings.h"
+#include "Config/SettingsInput.h"
+#include "State/InterOp.h"
 
+#include <atomic>
 #include <mutex>
 #include <set>
 #include <string>
@@ -14,64 +15,185 @@ namespace OSF::Locomotion::Config::SettingsBridge
 	namespace
 	{
 		using OSFSettings::API::Status;
+		constexpr auto kModId = "osf.locomotion";
 
-		constexpr const char* kModId = "osf.locomotion";
+		OSFSettings::API::Client g_client;
+		OSFSettings::API::Subscription g_subscription{};
+		std::atomic_bool g_stopped{};
+		std::atomic_bool g_connected{};
+		std::atomic<unsigned> g_registered{};
+		std::atomic<unsigned> g_pressed{};
+		std::once_flag g_registration;
+		std::mutex g_publication;
+		std::uint64_t g_request{};
+		std::atomic_flag g_writeWarning{};
+		std::atomic_bool g_writing{};
+		std::atomic<unsigned> g_pendingToggle{}, g_pendingCycle{};
 
-		OSFSettings::API::Client       g_client;
-		OSFSettings::API::Subscription g_subscription{ 0 };
-		std::mutex                     g_refreshMutex;
+		constexpr auto kRead = []<class T>(const char* name, T& value) {
+			if constexpr (std::is_same_v<T, std::string>) {
+				return g_client.GetEnum(kModId, name, value) == Status::Ok;
+			} else if constexpr (std::is_same_v<T, bool>) {
+				return g_client.GetBool(kModId, name, &value) == Status::Ok;
+			} else {
+				return g_client.GetFloat(kModId, name, &value) == Status::Ok;
+			}
+		};
 
-		void RefreshSettings(std::string_view key)
+		void OnHotkey(const char*, const char* id, void*) noexcept
 		{
-			// The SDK serializes callbacks, but the first one may race Install.
-			// Readers of RuntimeConfig never wait on the provider.
-			std::scoped_lock lock{ g_refreshMutex };
-			if (!g_client.IsReady()) return;
-			const auto read = []<class T>(const char* name, T& value) {
-				if constexpr (std::is_same_v<T, std::string>) {
-					return g_client.GetEnum(kModId, name, value) == Status::Ok;
-				} else if constexpr (std::is_same_v<T, bool>) {
-					return g_client.GetBool(kModId, name, &value) == Status::Ok;
-				} else {
-					return g_client.GetFloat(kModId, name, &value) == Status::Ok;
-				}
+			if (!id || g_stopped || !State::InterOp::GameplayReady()) return;
+			const std::string_view action{ id };
+			if (action == "toggleLocomotion") g_pressed.fetch_or(kToggle);
+			if (action == "cycleStyle") g_pressed.fetch_or(kCycle);
+		}
+
+		void RegisterActions()
+		{
+			const auto bind = [](const char* id, Action action) {
+				const auto status = g_client.RegisterHotkey(kModId, id, OnHotkey, nullptr);
+				if (status == Status::Ok) g_registered.fetch_or(action);
+				else REX::WARN("[Config] Cannot register {} ({}), keeping INI key", id, static_cast<unsigned>(status));
 			};
-			const auto update = ReadSettings(key, read, [](const char* name) {
-				// Install and the SDK's initial callback can both request a full sync.
-				static std::set<std::string> reported;
-				if (reported.emplace(name).second) {
-					REX::WARN("[Config] Keeping previous value for invalid or unavailable setting '{}'", name);
-				}
-			});
-			if (!RuntimeConfig::GetSingleton().Apply(update)) {
-				REX::WARN("[Config] Rejected invalid movement settings");
+			bind("toggleLocomotion", kToggle);
+			bind("cycleStyle", kCycle);
+		}
+
+		void OnChanged(const char*, const char*, void*) noexcept
+		{
+			try {
+				// Always copy a complete set, including the initial and reset notifications.
+				Refresh();
+			} catch (...) {
+				REX::ERROR("[Config] Failed to refresh OSF Settings");
 			}
 		}
 
-		void OnSettingChanged(const char*, const char* key, void*) noexcept
+		void Save(Action action)
+		{
+			const auto write = []<class T>(const char* key, T value) {
+				if constexpr (std::is_same_v<T, bool>) {
+					return g_client.SetBool(kModId, key, value) == Status::Ok;
+				} else {
+					return g_client.SetEnum(kModId, key, value) == Status::Ok;
+				}
+			};
+			if (!g_client.IsReady() || !SaveShortcut(action, kRead, write)) {
+				if (!g_writeWarning.test_and_set()) REX::WARN("[Config] Shortcut could not save OSF Settings, keeping current values");
+				return;
+			}
+			Refresh();
+		}
+
+		void SavePending() noexcept
 		{
 			try {
-				RefreshSettings(key ? std::string_view{ key } : std::string_view{});
+				const auto drain = [](std::atomic<unsigned>& count, Action action) {
+					auto remaining = count.exchange(0);
+					while (remaining && !g_stopped) {
+						Save(action);
+						--remaining;
+					}
+				};
+				drain(g_pendingToggle, kToggle);
+				drain(g_pendingCycle, kCycle);
 			} catch (...) {
-				REX::ERROR("[Config] Failed to apply OSF Settings update");
+				REX::ERROR("[Config] Could not process shortcut");
 			}
+			g_writing = false;
+		}
+	}
+
+	void Refresh()
+	{
+		if (g_stopped || !g_connected || !g_client.IsReady()) return;
+		std::call_once(g_registration, RegisterActions);
+
+		// Startup, a save and a notification can overlap. Only the most recent
+		// full read may publish. No lock is held during SDK reads or writes.
+		std::uint64_t request;
+		{
+			std::scoped_lock lock{ g_publication };
+			request = ++g_request;
+		}
+		const auto update = ReadSettings({}, kRead, [](const char* name) {
+			static std::set<std::string_view> reported;
+			std::scoped_lock lock{ g_publication };
+			if (reported.emplace(name).second) REX::WARN("[Config] Keeping previous value for '{}'", name);
+		});
+		std::scoped_lock lock{ g_publication };
+		if (!g_stopped && request == g_request && !RuntimeConfig::GetSingleton().Apply(update)) {
+			REX::WARN("[Config] Rejected invalid movement settings");
 		}
 	}
 
 	bool Install()
 	{
 		if (!g_client.Init()) {
-			REX::INFO("[Config] OSF Settings not loaded; using OSF Locomotion.ini and defaults");
+			REX::INFO("[Config] OSF Settings unavailable, using OSF Locomotion.ini and defaults");
 			return false;
 		}
-		const auto status = g_client.Subscribe(kModId, &OnSettingChanged, nullptr, &g_subscription);
+		const auto status = g_client.Subscribe(kModId, OnChanged, nullptr, &g_subscription);
 		if (status != Status::Ok) {
-			REX::WARN("[Config] OSF Settings subscription failed (status {}); check SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json",
-				static_cast<unsigned>(status));
+			REX::WARN("[Config] OSF Settings subscription failed (status {})", static_cast<unsigned>(status));
 			return false;
 		}
-		RefreshSettings({});
+		g_connected = true;
+		Refresh();
 		REX::INFO("[Feature] OSF Settings connected (mod '{}')", kModId);
 		return true;
+	}
+
+	void ResetInput() noexcept
+	{
+		g_pressed = 0;
+		g_pendingToggle = 0;
+		g_pendingCycle = 0;
+	}
+
+	void Shutdown() noexcept
+	{
+		if (g_stopped.exchange(true)) return;
+		ResetInput();
+		if (g_connected && g_client.Unsubscribe(g_subscription) != Status::Ok) {
+			REX::WARN("[Config] OSF Settings unsubscribe failed");
+		}
+	}
+
+	void Dispatch(unsigned fallback, bool blocked, bool marker)
+	{
+		if (g_stopped) return;
+		const auto actions = ResolveActions(g_registered, g_pressed.exchange(0), fallback, blocked, marker);
+		if (!g_connected) {
+			if (!actions) return;
+			auto& config = RuntimeConfig::GetSingleton();
+			if (actions & kToggle) {
+				const bool enabled = !config.Snapshot().enabled;
+				if (config.Apply({ .enabled = enabled })) {
+					State::InterOp::ShowHudNotice(enabled ? "OSF Locomotion: ON" : "OSF Locomotion: OFF");
+				}
+			}
+			if (actions & kCycle) {
+				const auto next = config.TogglePreset();
+				State::InterOp::ShowHudNotice(std::string("OSF Locomotion: ") + FeelProfile::PresetName(next));
+			}
+			return;
+		}
+
+		if (actions & kToggle) ++g_pendingToggle;
+		if (actions & kCycle) ++g_pendingCycle;
+		if ((!g_pendingToggle && !g_pendingCycle) || g_writing.exchange(true)) return;
+		try {
+			if (const auto* tasks = SFSE::GetTaskInterface()) {
+				tasks->AddTask(SavePending);
+				return;
+			}
+			REX::WARN("[Config] Settings shortcut worker unavailable");
+		} catch (...) {
+			g_writing = false;
+			throw;
+		}
+		ResetInput();
+		g_writing = false;
 	}
 }

@@ -42,7 +42,7 @@ namespace
 		if (issues.tuning) REX::WARN("[Config] Ignored invalid [Tuning] values in OSF Locomotion.ini");
 		(void)Config::SettingsBridge::Install();
 		const auto feel = Config::RuntimeConfig::GetSingleton().Snapshot();
-		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={}",
+		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Enabled={}",
 			iniLoaded ? "Loaded" : "Defaulted (file not found)",
 			iniPath.filename().string(),
 			Config::FeelProfile::PresetName(feel.preset),
@@ -59,7 +59,8 @@ namespace
 			feel.enableMotionMatching ? "ON" : "OFF",
 			feel.enableDirectional ? "ON" : "OFF",
 			feel.enableLoweredWeapon360 ? "ON" : "OFF",
-			feel.enableCombatLocomotion ? "ON" : "OFF");
+			feel.enableCombatLocomotion ? "ON" : "OFF",
+			feel.enabled ? "ON" : "OFF");
 	}
 
 	void OnWorldReset(const char* reason)
@@ -78,9 +79,7 @@ namespace
 
 	void OnDataLoaded()
 	{
-		auto plugin = PluginPath();
-		LoadConfiguration(plugin.empty() ? std::filesystem::path("Data/SFSE/Plugins/OSF Locomotion.ini") :
-			plugin.replace_extension(".ini"));
+		const auto plugin = PluginPath();
 		State::InterOp::Initialize();
 #if OSF_LOCOMOTION_PROFILING
 		Telemetry::ProfilerHost::Initialize(SFSE::GetPluginVersion().string(), g_runtimeVersion);
@@ -90,7 +89,6 @@ namespace
 			OSF_LOCOMOTION_API_MAJOR, OSF_LOCOMOTION_API_MINOR);
 
 		auto& driver = Animation::LocomotionDriver::GetSingleton();
-		driver.SetEnabled(false);
 		if (!driver.LoadDefaultDatabase(plugin.parent_path())) {
 			State::InterOp::ShowHudNotice("OSF Locomotion: Could not load movement assets. Using vanilla movement.");
 		}
@@ -112,7 +110,6 @@ namespace
 			Input::Install,
 			Movement::Directional::InstallHooks);
 		if (!installed) {
-			Movement::Directional::SetEnabled(false);
 			REX::ERROR("[Boot] Required layout, compose, input or movement checks failed. Using vanilla movement.");
 			State::InterOp::ShowHudNotice("OSF Locomotion: Startup checks failed. Using vanilla movement.");
 			return;
@@ -122,7 +119,6 @@ namespace
 		const bool audioInstalled = Audio::Footsteps::InstallHook();
 		Audio::Footsteps::SetEnabled(audioInstalled);
 		API::CharacterBus::GetSingleton().SetRawLayoutSupport(layout);
-		driver.SetEnabled(true);
 		State::InterOp::MarkGameplayReady();
 		REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}", audioInstalled ? "INSTALLED" : "UNAVAILABLE");
 	}
@@ -131,7 +127,14 @@ namespace
 	{
 		try {
 			switch (msg->type) {
+			case SFSE::MessagingInterface::kPostLoad: {
+				auto path = PluginPath();
+				LoadConfiguration(path.empty() ? std::filesystem::path("Data/SFSE/Plugins/OSF Locomotion.ini") :
+					path.replace_extension(".ini"));
+				break;
+			}
 			case SFSE::MessagingInterface::kPostDataLoad:
+				Config::SettingsBridge::Refresh();
 				OnDataLoaded();
 				break;
 			case SFSE::MessagingInterface::kPostPostDataLoad:

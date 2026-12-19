@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Config/LocomotionConfig.h"
+#include "Config/SettingsBridge.h"
 
 namespace OSF::Locomotion::Config
 {
@@ -39,6 +40,7 @@ namespace OSF::Locomotion::Config
 			if (read(key, value)) option = value;
 			else reject(key);
 		};
+		flag("locomotion.enabled", update.enabled);
 		flag("locomotion.motionMatching", update.motionMatching);
 		flag("locomotion.directional", update.directional);
 		flag("locomotion.loweredWeapon360", update.loweredWeapon360);
@@ -51,5 +53,25 @@ namespace OSF::Locomotion::Config
 			else reject(kArm);
 		}
 		return update;
+	}
+
+	// Read from the provider before computing the next value. The prior write
+	// may already be saved while its notification is still queued.
+	template <class Read, class Write>
+	[[nodiscard]] bool SaveShortcut(SettingsBridge::Action action, Read read, Write write)
+	{
+		if (action == SettingsBridge::kToggle) {
+			constexpr auto kEnabled = "locomotion.enabled";
+			bool enabled{};
+			return read(kEnabled, enabled) && write(kEnabled, !enabled);
+		}
+		constexpr auto kStyle = "locomotion.feelPreset";
+		const auto current = ReadSettings(kStyle, read, [](const char*) {});
+		if (!current.preset) return false;
+		switch (NextPreset(*current.preset)) {
+		case FeelPreset::kResponsive: return write(kStyle, "responsive");
+		case FeelPreset::kSnappy: return write(kStyle, "snappy");
+		default: return write(kStyle, "smooth");
+		}
 	}
 }

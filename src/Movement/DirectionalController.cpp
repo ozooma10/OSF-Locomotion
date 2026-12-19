@@ -149,8 +149,7 @@ namespace OSF::Locomotion::Movement
 
 		std::atomic_bool   g_rawLayoutSupported{ false };
 		std::atomic_bool   g_settingVerified{ false };
-		std::atomic_bool   g_enabled{ true };
-		std::atomic_bool   g_rigCompatible{ true };
+		std::atomic_bool   g_rigCompatible{ false };
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
 		std::atomic_bool   g_loweredWeapon360Active{ false };
@@ -194,6 +193,7 @@ namespace OSF::Locomotion::Movement
 		std::mutex g_motionLock;
 		std::int64_t g_lastFilterQpc = 0;
 		Directional::AuthoritativeMotionSample g_motion{};
+		Config::MovementSettings g_settings;
 		std::atomic_bool g_hasStopHeading{ false };
 
 		void PublishMotion(std::int64_t qpc, float deltaTime,
@@ -204,9 +204,10 @@ namespace OSF::Locomotion::Movement
 				sample.simDt = deltaTime;
 			}
 			std::scoped_lock lock{ g_motionLock };
-			g_motion = sample;
+			sample.settings = g_settings.Active();
+			g_motion = std::move(sample);
 			g_lastFilterQpc = qpc;
-			g_hasStopHeading.store(sample.stopHeading.Active(), std::memory_order_release);
+			g_hasStopHeading.store(g_motion.stopHeading.Active(), std::memory_order_release);
 		}
 
 		struct RootMotionSlot
@@ -218,8 +219,6 @@ namespace OSF::Locomotion::Movement
 		RootMotionSlot     g_rmSlot{};
 
 		std::mutex             g_stateLock;
-		std::uint32_t          g_cachedFeelVersion = 0;
-		Config::FeelProfile    g_cachedFeelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
 		DirectionalMath             g_math;
 		GaitSpeedResolver           g_gaitResolver;
 		KeyboardReleaseGuard        g_releaseGuard;
@@ -700,11 +699,25 @@ namespace OSF::Locomotion::Movement
 			}.Blocked();
 		}
 
-		bool ComputeEffectiveDirectionalEnabled(const Config::FeelProfile& feel) noexcept
+		// Camera selects before movement. Writers hold both locks, filter readers
+		// use g_stateLock and pose readers use the immutable sample under g_motionLock.
+		void SelectSettings(bool paused)
 		{
-			return g_enabled.load(std::memory_order_relaxed) &&
-			       g_rigCompatible.load(std::memory_order_relaxed) &&
-			       feel.enableDirectional;
+			const auto& config = Config::RuntimeConfig::GetSingleton();
+			if (paused || config.Current(g_settings.Active())) return;
+			const auto latest = config.Latest();
+			std::scoped_lock lock{ g_motionLock };
+			const bool braking = g_inReversalBrake.load() || g_inReversalPivot.load() ||
+				(g_motion.braking && g_smoothValid.load());
+			if (!g_settings.Select(latest, paused, braking)) return;
+			// Compose can precede the next filter. Keep the last valid command
+			// and its own prediction parameters together until that filter runs.
+			if (!g_motion.hasVelocity || !latest->profile.enabled || !latest->profile.enableMotionMatching ||
+				!g_smoothValid.load() || latest->profile.enableDirectional != g_motion.settings->profile.enableDirectional) {
+				g_motion = { .settings = latest };
+				g_lastFilterQpc = 0;
+				g_hasStopHeading.store(false);
+			}
 		}
 
 		bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept
@@ -788,19 +801,22 @@ namespace OSF::Locomotion::Movement
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
 
 			const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
+			bool masterEnabled = false;
 			bool enabledNow = false;
 			bool motionMatchingEnabled = false;
 			bool combatLocomotionEnabled = false;
 			LoweredWeapon360Controller::Output lowered360Out{};
 			{
 				std::scoped_lock l{ g_stateLock };
-				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-				enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
-				motionMatchingEnabled = g_cachedFeelProfile.enableMotionMatching;
-				combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
+				SelectSettings(paused);
+				const auto& feel = g_settings.Active()->profile;
+				masterEnabled = g_settings.CanDrive(State::InterOp::GameplayReady(), g_rigCompatible.load());
+				enabledNow = masterEnabled && feel.enableDirectional;
+				motionMatchingEnabled = feel.enableMotionMatching;
+				combatLocomotionEnabled = feel.enableCombatLocomotion;
 				const bool loweredFeatureEnabled =
 					enabledNow &&
-					g_cachedFeelProfile.enableLoweredWeapon360 &&
+					feel.enableLoweredWeapon360 &&
 					ScreenSpaceMovement::installed.load();
 				lowered360Out = g_lowered360Ctrl.Update({
 					.nowSec = nowSec,
@@ -823,8 +839,6 @@ namespace OSF::Locomotion::Movement
 				});
 			}
 			g_effectiveDirectionalEnabled.store(enabledNow, std::memory_order_relaxed);
-			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed) &&
-			                           g_rigCompatible.load(std::memory_order_relaxed);
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = enabledNow,
 				.inThirdPersonState = inThirdPersonNow,
@@ -1883,8 +1897,8 @@ namespace OSF::Locomotion::Movement
 #endif
 			{
 				std::scoped_lock l{ g_stateLock };
-				Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-				auto moverCfg = g_cachedFeelProfile.mover;
+				const auto& feel = g_settings.Active()->profile;
+				auto moverCfg = feel.mover;
 				surface.ApplyTo(moverCfg);
 				const bool earlyRelease = g_releaseGuard.Update(key, vanillaOutSpeed,
 					continuing && g_wasSmoothDriving && g_smoothMover.Speed() > 0.0f, confirmedNeutral);
@@ -1900,11 +1914,11 @@ namespace OSF::Locomotion::Movement
 					.vanillaOutSpeed = vanillaOutSpeed,
 					.speedScale = rawSpeedMultScale,
 					.surface = surface,
-					.walkSpeedMps = g_cachedFeelProfile.mover.walkSpeedMps,
-					.crouchSpeedMps = g_cachedFeelProfile.mover.crouchSpeedMps,
-					.crouchWalkSpeedMps = g_cachedFeelProfile.mover.crouchWalkSpeedMps,
-					.jogSpeedMps = g_cachedFeelProfile.mover.jogSpeedMps,
-					.sprintSpeedMps = g_cachedFeelProfile.mover.sprintSpeedMps,
+					.walkSpeedMps = feel.mover.walkSpeedMps,
+					.crouchSpeedMps = feel.mover.crouchSpeedMps,
+					.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
+					.jogSpeedMps = feel.mover.jogSpeedMps,
+					.sprintSpeedMps = feel.mover.sprintSpeedMps,
 				});
 
 				const float capX = player->data.location.x;
@@ -2031,6 +2045,7 @@ namespace OSF::Locomotion::Movement
 				}
 				if (smoothAllowed && std::isfinite(smoothOut.velX) && std::isfinite(smoothOut.velY)) {
 					sample.hasVelocity = true;
+					sample.braking = earlyRelease || (inputMag <= 0.08f && smoothOut.speed > 0.08f);
 					sample.velX = smoothOut.velX;
 					sample.velY = smoothOut.velY;
 					sample.stopHeading = smoothOut.stopHeading;
@@ -2168,6 +2183,19 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 
+		bool enableByDefault = false;
+		{
+			std::scoped_lock l{ g_stateLock };
+			SelectSettings(false);
+			const auto& feel = g_settings.Active()->profile;
+			enableByDefault = feel.enabled && feel.enableDirectional;
+			// Never enable bUseScreenSpaceMovement:Controls at boot (before entering kThirdPerson):
+			// Actor::IsUsingScreenSpaceMovement (0x141926970) does not check kFirstPerson, so setting it
+			// before 3rd person breaks saves loaded directly into 1st person. ThirdPersonUpdate enables
+			// it on frame 1 of kThirdPerson, and ThirdPersonEnd / SyncMenuAndCameraState clear it on exit.
+			g_wasScreenSpaceApplied = false;
+		}
+
 		REX::TScopeExit rollback{ [&hooks]() noexcept {
 			for (auto* hook : std::views::reverse(hooks)) {
 				if (hook->GetEnabled()) {
@@ -2187,33 +2215,16 @@ namespace OSF::Locomotion::Movement
 		}
 		rollback.release();
 
-		g_enabled.store(true, std::memory_order_relaxed);
 		ScreenSpaceMovement::Install();
 
-		bool enableByDefault = false;
-		{
-			std::scoped_lock l{ g_stateLock };
-			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-			enableByDefault = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
-			// Never enable bUseScreenSpaceMovement:Controls at boot (before entering kThirdPerson):
-			// Actor::IsUsingScreenSpaceMovement (0x141926970) does not check kFirstPerson, so setting it
-			// before 3rd person breaks saves loaded directly into 1st person. ThirdPersonUpdate enables
-			// it on frame 1 of kThirdPerson, and ThirdPersonEnd / SyncMenuAndCameraState clear it on exit.
-			g_wasScreenSpaceApplied = false;
-		}
 		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
 
 		if (!enableByDefault) {
-			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (DirectionalMovement=false; 3D Havok Drive + MantleGuard ACTIVE)");
+			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (master or 360 off; 3D Havok Drive + MantleGuard ACTIVE)");
 		} else {
 			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover + 3D Havok Drive + MantleGuard ACTIVE");
 		}
 		return true;
-	}
-
-	void Directional::SetEnabled(bool enabled) noexcept
-	{
-		g_enabled.store(enabled, std::memory_order_relaxed);
 	}
 
 	void Directional::SetRigCompatible(bool compatible) noexcept
@@ -2340,6 +2351,18 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(velY, std::memory_order_relaxed);
 	}
 
+	void Directional::EndSettingsCompose(const Config::SettingsSnapshot& settings, bool busy) noexcept
+	{
+		std::scoped_lock lock{ g_motionLock };
+		g_settings.EndCompose(settings, busy);
+	}
+
+	void Directional::ResetSettingsPose() noexcept
+	{
+		std::scoped_lock lock{ g_motionLock };
+		g_settings.Reset();
+	}
+
 	Directional::AuthoritativeMotionSample Directional::ReadAuthoritativeMotion() noexcept
 	{
 		AuthoritativeMotionSample out{};
@@ -2353,19 +2376,21 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 		std::int64_t lastQpc;
+		Config::SettingsSnapshot active;
 		{
 			std::scoped_lock lock{ g_motionLock };
+			active = g_settings.Active();
 			lastQpc = g_lastFilterQpc;
 			out = g_motion;
 		}
 		if (lastQpc == 0 || invFreq <= 0.0) {
-			return {};
+			return { .settings = active };
 		}
 		LARGE_INTEGER nowQpc{};
 		QueryPerformanceCounter(&nowQpc);
 		const double ageSec = static_cast<double>(nowQpc.QuadPart - lastQpc) * invFreq;
 		if (ageSec < -0.005 || ageSec > 0.065) {
-			return {};
+			return { .settings = active };
 		}
 		if (!g_smoothValid.load(std::memory_order_relaxed) || g_nativeMovementOverride.load(std::memory_order_relaxed)) {
 			out.hasVelocity = false;
@@ -2491,6 +2516,7 @@ namespace OSF::Locomotion::Movement
 
 		LoweredWeapon360Controller::Output out{};
 		bool  snappedOut = false;
+		bool  masterEnabled = false;
 		bool  enabledNow = false;
 		const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
 		bool  motionMatchingEnabled = false;
@@ -2500,13 +2526,14 @@ namespace OSF::Locomotion::Movement
 		bool  vanityBlending = false;
 		{
 			std::scoped_lock l{ g_stateLock };
-			Config::RuntimeConfig::GetSingleton().SnapshotIfChanged(g_cachedFeelVersion, g_cachedFeelProfile);
-			enabledNow = ComputeEffectiveDirectionalEnabled(g_cachedFeelProfile);
-			motionMatchingEnabled = g_cachedFeelProfile.enableMotionMatching;
-			combatLocomotionEnabled = g_cachedFeelProfile.enableCombatLocomotion;
+			const auto& feel = g_settings.Active()->profile;
+			masterEnabled = g_settings.CanDrive(State::InterOp::GameplayReady(), g_rigCompatible.load());
+			enabledNow = masterEnabled && feel.enableDirectional;
+			motionMatchingEnabled = feel.enableMotionMatching;
+			combatLocomotionEnabled = feel.enableCombatLocomotion;
 			const bool loweredFeatureEnabled =
 				enabledNow &&
-				g_cachedFeelProfile.enableLoweredWeapon360 &&
+				feel.enableLoweredWeapon360 &&
 				ScreenSpaceMovement::installed.load();
 			out = g_lowered360Ctrl.Update({
 				.nowSec = nowSec,
@@ -2546,8 +2573,6 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 		if (snappedOut) {
-			const bool masterEnabled = g_enabled.load(std::memory_order_relaxed) &&
-			                           g_rigCompatible.load(std::memory_order_relaxed);
 			const bool combatSmoothNow =
 				masterEnabled && motionMatchingEnabled && combatLocomotionEnabled && !paused &&
 				!facingBlocked && g_combatSmoothAllowed.load(std::memory_order_relaxed);
@@ -2620,7 +2645,7 @@ namespace OSF::Locomotion::Movement
 		g_was360ActiveIn3P = false;
 		g_wasSmoothDriving = false;
 		g_thirdPersonStateDirty.store(false, std::memory_order_release);
-		g_rigCompatible.store(true, std::memory_order_relaxed);
+		g_rigCompatible.store(false, std::memory_order_relaxed);
 		g_active.store(false, std::memory_order_relaxed);
 		g_loweredWeapon360Active.store(false, std::memory_order_relaxed);
 		g_lowered360Blocked.store(false, std::memory_order_relaxed);
@@ -2649,6 +2674,7 @@ namespace OSF::Locomotion::Movement
 		g_velY.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelX.store(0.0f, std::memory_order_relaxed);
 		g_cmdVelY.store(0.0f, std::memory_order_relaxed);
+		ResetSettingsPose();
 		PublishMotion(0, 0.0f);
 		g_hasCamWorldYaw.store(false, std::memory_order_relaxed);
 		g_hasCamWorldPitch.store(false, std::memory_order_relaxed);

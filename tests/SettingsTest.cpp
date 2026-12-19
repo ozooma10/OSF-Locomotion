@@ -86,9 +86,15 @@ namespace
 				values[key] = entry.at("default");
 			}
 		}
+		const auto& actions = schema.at("hotkeys");
+		Check(actions.size() == 2 && actions.at("toggleLocomotion").at("label") == "Toggle locomotion" &&
+			actions.at("cycleStyle").at("label") == "Cycle movement style" &&
+			!actions.at("toggleLocomotion").contains("default") && !actions.at("cycleStyle").contains("default"),
+			"Two regular Controls actions start unbound");
+		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 7 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 8 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -112,7 +118,7 @@ namespace
 		rt.SnapshotIfChanged(version, cached);
 		const auto before = version;
 		refresh();
-		Check(reads == 7 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
+		Check(reads == 8 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
 			"All defaults publish together");
 		FeelProfile expected{};
 		ParseIniText(kTuned, expected);
@@ -168,6 +174,89 @@ namespace
 		Check(Fields(rt.Snapshot()) == Fields(shipped), "Schema, missing INI and release defaults agree");
 	}
 
+	void Shortcuts()
+	{
+		using namespace SettingsBridge;
+		constexpr unsigned both = kToggle | kCycle;
+		Check(ResolveActions(both, 0, both, false, false) == 0, "Unbound actions cannot leak through the INI");
+		Check(ResolveActions(kToggle, kToggle, both, false, false) == both, "Partial registration keeps only the failed action local");
+		Check(ResolveActions(both, kCycle, kToggle, false, false) == kCycle, "Rebinding changes dispatch without reinstalling");
+		Check(!ResolveActions(both, kCycle, both, false, true), "Capture marker wins over a registered cycle");
+		Check(!ResolveActions(kToggle, kToggle, kCycle, true, false), "Menu or focus loss discards both routes");
+		Check(!ResolveActions(0, 0, 0, false, false), "No shortcut repeats without another edge");
+
+		auto& rt = RuntimeConfig::GetSingleton();
+		rt.LoadIniText("[General]\nEnabled=false\nPreset=Weighted\nWalkSpeedMps=1.56\n");
+		auto saved = Json{ { "locomotion.enabled", false }, { "locomotion.feelPreset", "smooth" } };
+		bool fail = false;
+		const auto read = [&]<class T>(const char* key, T& value) {
+			if (!saved.contains(key)) return false;
+			value = saved.at(key).get<T>();
+			return true;
+		};
+		const auto write = [&](const char* key, auto value) {
+			if (fail) return false;
+			saved[key] = value;
+			return true;
+		};
+		const auto reload = [&] { return rt.Apply(ReadSettings({}, read, [](const char*) {})); };
+		const auto off = rt.Latest();
+		Check(!off->profile.enabled && reload() && rt.Current(off), "Saved Off survives startup");
+		fail = true;
+		Check(!SaveShortcut(kToggle, read, write) && !SaveShortcut(kCycle, read, write) &&
+			reload() && rt.Current(off), "A failed save never publishes optimistic preferences");
+		fail = false;
+		for (const auto* expected : { "responsive", "snappy", "smooth" }) {
+			Check(SaveShortcut(kCycle, read, write) && saved["locomotion.feelPreset"] == expected,
+				"Rapid cycles use the persisted ID before notification");
+		}
+		Check(SaveShortcut(kToggle, read, write) && reload() && rt.Snapshot().enabled &&
+			rt.Snapshot().walkSpeedMps == 1.56f, "Readback enables without discarding tuning");
+		rt.LoadIniText("Enabled=false\nPreset=Snappy");
+		Check(reload() && rt.Snapshot().enabled && rt.Snapshot().preset == FeelPreset::kSmooth, "Restart reads saved state");
+		saved.erase("locomotion.enabled");
+		Check(!SaveShortcut(kToggle, read, write) && !saved.contains("locomotion.enabled"), "Missing key prevents writes");
+	}
+
+	void Revisions()
+	{
+		auto& rt = RuntimeConfig::GetSingleton();
+		rt.LoadIniText("");
+		MovementSettings movement;
+		Check(movement.Select(rt.Latest(), false, false), "First sample selects startup settings");
+		Check(!movement.CanDrive(false, true) && !movement.CanDrive(true, false) && movement.CanDrive(true, true),
+			"Enabling cannot bypass a failed pack, hook or missing rig");
+		const auto sample = movement.Active();
+		rt.Apply({ .preset = FeelPreset::kSnappy });
+		Check(sample->profile.preset == FeelPreset::kResponsive && movement.Active() == sample,
+			"Edit between movement and compose leaves the complete sample unchanged");
+		movement.EndCompose(sample, true);
+		rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kVanilla });
+		Check(!movement.Select(rt.Latest(), false, false), "Active stop, pivot or landing keeps its profile");
+		movement.EndCompose(sample, false);
+		Check(!movement.Select(rt.Latest(), true, false) && !movement.Select(rt.Latest(), false, true),
+			"Paused frames and reversal braking cannot consume the pending edit");
+		Check(movement.Select(rt.Latest(), false, false) && !movement.Select(rt.Latest(), false, false),
+			"Coalesced edit applies once after release");
+		const auto next = movement.Active();
+		Check(next->profile.preset == FeelPreset::kSmooth && next->profile.mover.jogSpeedMps == 5 &&
+			next->profile.trajectory.jogSpeedMps == 5 && sample->profile.trajectory.jogSpeedMps == 3.83f,
+			"Pose-first and filter-first reads keep the corresponding prediction");
+		movement.EndCompose(sample, true);
+		rt.Apply({ .preset = FeelPreset::kResponsive });
+		Check(movement.Select(rt.Latest(), false, false), "Late feedback from an older revision is ignored");
+		movement.EndCompose(movement.Active(), true);
+		rt.Apply({ .enabled = false });
+		Check(movement.Select(rt.Latest(), false, true) && !movement.CanDrive(true, true),
+			"Master Off interrupts an active action");
+		rt.Apply({ .enabled = true });
+		Check(movement.Select(rt.Latest(), false, false), "Re-enable keeps the requested profile");
+		movement.EndCompose(movement.Active(), true);
+		rt.Apply({ .speedProfile = SpeedProfile::kMatched });
+		movement.Reset();
+		Check(movement.Select(rt.Latest(), false, false), "World or model change drops action holds without losing preferences");
+	}
+
 	void Edits()
 	{
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -216,6 +305,8 @@ int main(int argc, char** argv)
 {
 	Profiles(argc == 2 && std::string_view(argv[1]) == "--profiles");
 	Menu();
+	Shortcuts();
+	Revisions();
 	Edits();
 	return g_failures ? 1 : 0;
 }

@@ -1,5 +1,6 @@
 #include "Input/InputObserver.h"
-#include "Animation/LocomotionDriver.h"
+#include "Config/SettingsBridge.h"
+#include <Windows.h>
 #include "Config/LocomotionConfig.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
@@ -67,30 +68,19 @@ namespace OSF::Locomotion::Input
 		bool                      g_prevMenuOwned = false;
 		bool                      g_loggedBindingsLoaded = false;
 
-		std::string KeyName(std::int32_t vk)
-		{
-			if (vk >= 0x70 && vk <= 0x87) {
-				return std::format("F{}", vk - 0x6F);
-			}
-			if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
-				return std::string(1, static_cast<char>(vk));
-			}
-			return std::format("0x{:02X}", vk & 0xFF);
-		}
-
 		struct HotkeyPresses
 		{
-			bool toggleLoco = false;
-			bool togglePreset = false;
+			unsigned fallback = 0;
+			bool blocked = false;
+			std::uint32_t marker = 0;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			bool toggleRecord = false;
-			std::uint32_t marker = 0;
 #endif
 
 			void Press(std::int32_t key)
 			{
 				if (key <= 0) return;
-				if (key == g_hotkeys.locomotion) toggleLoco = true;
+				if (key == g_hotkeys.locomotion) fallback |= Config::SettingsBridge::kToggle;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (key == g_hotkeys.record) toggleRecord = true;
 				if (key == g_hotkeys.marker && Telemetry::Observer::IsRecording()) {
@@ -99,32 +89,16 @@ namespace OSF::Locomotion::Input
 				// F8 marks the capture instead of changing presets while recording.
 				if (marker) return;
 #endif
-				if (key == g_hotkeys.preset) togglePreset = true;
+				if (key == g_hotkeys.preset) fallback |= Config::SettingsBridge::kCycle;
 			}
 
 			void Dispatch() const
 			{
-				if (toggleLoco) {
-					auto& driver = Animation::LocomotionDriver::GetSingleton();
-					const bool enable = !driver.IsEnabled();
-					driver.SetEnabled(enable);
-					Movement::Directional::SetEnabled(enable);
-					REX::INFO("[Locomotion] Master toggle {}", enable ? "ENABLED" : "DISABLED");
-					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: {} ({})",
-						enable ? "ON" : "OFF", KeyName(g_hotkeys.locomotion)));
-				}
+				Config::SettingsBridge::Dispatch(fallback, blocked, marker != 0);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (toggleRecord) {
 					Telemetry::Observer::ToggleRecording();
 				}
-#endif
-				if (togglePreset) {
-					const auto next = Config::RuntimeConfig::GetSingleton().TogglePreset();
-					const auto* name = Config::FeelProfile::PresetName(next);
-					REX::INFO("[Config] Feel preset toggled -> {}", name);
-					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: Feel -> {} ({})", name, KeyName(g_hotkeys.preset)));
-				}
-#if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (marker && (Telemetry::Observer::IsRecording() ||
 					Telemetry::RuntimeProfiler::GetSingleton().IsActive())) {
 					OSF_PERF_MARK("F8-marker-#" + std::to_string(marker));
@@ -234,6 +208,9 @@ namespace OSF::Locomotion::Input
 				g_resetPending.store(false);
 			}
 			const bool menuOwns = MenuOwnsInput();
+			DWORD foreground{};
+			keys.blocked = menuOwns || !::GetWindowThreadProcessId(::GetForegroundWindow(), &foreground) ||
+				foreground != ::GetCurrentProcessId();
 			if (menuOwns) {
 				ClearHeld();
 				g_prevMenuOwned = true;
@@ -330,6 +307,10 @@ namespace OSF::Locomotion::Input
 				return Original()(self, queueHead);
 			}
 
+			if (const auto* main = RE::Main::GetSingleton(); main && main->quitGame) {
+				Config::SettingsBridge::Shutdown();
+				return Original()(self, queueHead);
+			}
 			const auto keys = ObserveInput(queueHead);
 			// Always forward the untouched queue before acting on hotkeys.
 			Original()(self, queueHead);
@@ -439,6 +420,7 @@ namespace OSF::Locomotion::Input
 	{
 		// World events can arrive outside the input callback. Only that callback
 		// may mutate the binding table, held-key tracker and menu state.
+		Config::SettingsBridge::ResetInput();
 		g_resetPending.store(true);
 	}
 }

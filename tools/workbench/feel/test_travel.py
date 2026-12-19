@@ -153,13 +153,13 @@ class TravelTest(unittest.TestCase):
             label = "Fast Sprint" if profile == "FastSprint" else profile
             log = prefix + f"Speed={label} ({speeds}m/s) " + suffix
             self.assertEqual(validate_profile(text, log, "Responsive")["targets"], list(targets))
-            for key in ("MotionMatching", "DirectionalMovement"):
+            for key in ("Enabled", "MotionMatching", "DirectionalMovement"):
                 with self.assertRaisesRegex(ValueError, "disabled"):
                     validate_profile(text + f"{key} = false\n", log, "Responsive")
             custom = text + "WalkSpeedMps = 0\n[Tuning]\nWalkSpeedMps = 1.85\n"
             self.assertEqual(validate_profile(custom, log.replace(speeds[:4], "1.85"), "Responsive")["targets"][0], 1.85)
             for bad in (prefix + suffix, log.replace("Responsive", "Weighted"), log.replace(speeds, "1.00/2.00/3.00"),
-                        log.replace("MM=ON", "MM=OFF"), log + "\n" + log, log.replace(label, "Unknown")):
+                        log.replace("MM=ON", "MM=OFF"), log + " Enabled=OFF", log + "\n" + log, log.replace(label, "Unknown")):
                 with self.assertRaises(ValueError):
                     validate_profile(text, bad, "Responsive")
 

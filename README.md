@@ -46,14 +46,15 @@ Choose a **Movement speed** profile for third person with 360° movement enabled
 - **Fast Sprint**: `1.69 / 3.83 / 7.75 m/s` — keeps matched walking and jogging while restoring vanilla sprint speed for open terrain.
 - **Vanilla**: `1.09 / 5.00 / 7.75 m/s` — restores Starfield's travel speeds across all gaits, splitting extra jogging and sprinting speed between cadence and stride length.
 
-**Responsive** is the default **Feel**. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
+**Responsive** is the default movement style. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
 Walk speed follows the active `SpeedProfile` automatically. Uncomment `WalkSpeedMps` in the INI (or keep an existing value) only if you want a custom walking pace; set it to `0` or comment it out to return to automatic.
 
 | OSF Settings | INI key under `[General]` | Default |
 | --- | --- | --- |
+| Enable OSF Locomotion | `Enabled` | `true` |
+| Movement style | `Preset` | `Responsive` |
 | Movement speed | `SpeedProfile` | `Matched` |
-| Feel | `Preset` | `Responsive` |
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 movement with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
@@ -61,11 +62,19 @@ Walk speed follows the active `SpeedProfile` automatically. Uncomment `WalkSpeed
 | Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
 | Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
 
+Turn off **Enable OSF Locomotion** to hand movement and animation back to Starfield without losing your other choices. Style and speed changes wait for an active stop, pivot or landing to finish or be interrupted.
+
 To keep the new animations with camera-facing movement, set `DirectionalMovement = false`. To keep 360° movement with vanilla animations, set `MotionMatching = false`.
 
 Spacesuits automatically add arm clearance. Use a negative arm spread for a narrower stance or a positive value for more room.
 
-The release has no default hotkeys. Set `LocomotionToggleKey = 0x75` for F6 to toggle movement and animation together, or `PresetToggleKey = 0x77` for F8 to cycle presets. Set either to `0` to unbind it. The INI's `[Tuning]` section lists individual preset overrides.
+### Shortcuts
+
+Both actions start unbound. With OSF Settings, bind **Toggle locomotion** and **Cycle movement style** in Controls. These shortcuts save the same values shown in the menu. Cycling goes from Weighted to Responsive to Snappy and back to Weighted.
+
+**Upgrading with custom INI keys?** Rebind them in Controls. Once Settings registers an action, clearing its binding leaves it unbound.
+
+Without Settings, shortcuts last for the session. Set `LocomotionToggleKey = 0x75` for F6 or `PresetToggleKey = 0x77` for F8. Set either to `0` to unbind it. These keys also provide a fallback if an action fails to register. The INI's `[Tuning]` section lists individual preset overrides.
 
 Changing Feel or Movement speed keeps your INI walk override, tuning and shortcuts. Resetting the menu restores its defaults and keeps INI-only adjustments. In `[Tuning]`, set `SlopePostureScale` or `PelvisDynamicsScale` to `0` to disable that procedural adjustment. Leave a line commented to use the preset.
 

@@ -30,10 +30,10 @@ def validate_profile(text, log, mode):
     config.read_string(text)
     general = config["General"]
     settings = settings_hash(text, mode)
-    if not all(general.getboolean(key, fallback=True) for key in ("MotionMatching", "DirectionalMovement")):
+    if not all(general.getboolean(key, fallback=True) for key in ("Enabled", "MotionMatching", "DirectionalMovement")):
         raise ValueError("movement disabled in captured INI")
     banners = [line for line in log.splitlines() if "[Config]" in line and "-> Preset=" in line]
-    if len(banners) != 1 or "MM=ON Directional360=ON" not in banners[0]:
+    if len(banners) != 1 or "MM=ON Directional360=ON" not in banners[0] or "Enabled=OFF" in banners[0]:
         raise ValueError("missing, ambiguous or disabled movement configuration")
     banner = banners[0]
     match = re.search(r"-> Preset=(\w+) Speed=(Matched|Fast Sprint|Vanilla) "
