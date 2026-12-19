@@ -66,7 +66,22 @@ Turn off **Enable OSF Locomotion** to hand movement and animation back to Starfi
 
 To keep the new animations with camera-facing movement, set `DirectionalMovement = false`. To keep 360° movement with vanilla animations, set `MotionMatching = false`.
 
-Spacesuits automatically add arm clearance. Use a negative arm spread for a narrower stance or a positive value for more room.
+### Body movement
+
+Use a negative **Arm spread** for a narrower stance or a positive value for more room. **Spacesuit arm clearance** adjusts the extra space for armor while keeping the minimum clearance.
+
+All six percentages start at **100%** and stay with you when you switch styles. The sliders move in steps of 5. Zero removes the added motion where available. The movement in the animation itself and foot placement on the ground remain active.
+
+| Control | INI key under `[General]` | Range | What changes |
+| --- | --- | --- | --- |
+| Spacesuit arm clearance | `SuitClearancePct` | 75–125% | Extra arm room with a visible suit |
+| Turning lean | `TurnLeanPct` | 0–125% | Sideways lean into turns |
+| Acceleration and braking lean | `AccelLeanPct` | 0–125% | Forward and backward lean when changing speed |
+| Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
+| Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
+| Head follows camera | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
+
+Enter numbers without the percent sign in the INI. Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostureScale` in `[Tuning]`, up to the existing limit of 2. A tuning value of zero keeps that motion off.
 
 ### Shortcuts
 

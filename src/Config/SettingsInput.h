@@ -6,7 +6,7 @@
 namespace OSF::Locomotion::Config
 {
 	// A null SDK key requests the entire schema, including a reset to defaults.
-	// Copy only successful reads. Each of today's controls is independent.
+	// Copy only successful reads. Publish the six percentages together.
 	template <class Read, class Reject>
 	[[nodiscard]] SettingsUpdate ReadSettings(std::string_view changed, Read read, Reject reject)
 	{
@@ -51,6 +51,18 @@ namespace OSF::Locomotion::Config
 			double value{};
 			if (read(kArm, value) && SettingsUpdate::ValidArm(value)) update.armCarriageDeg = value;
 			else reject(kArm);
+		}
+		if (std::ranges::any_of(kBodySettings, [&](const BodySetting& setting) { return selected(setting.key); })) {
+			BodyPercentages body;
+			for (const auto& setting : kBodySettings) {
+				double value{};
+				if (!read(setting.key, value) || !setting.Accepts(value)) {
+					reject(setting.key);
+					return update;
+				}
+				body.*setting.field = static_cast<float>(value);
+			}
+			update.body = body;
 		}
 		return update;
 	}

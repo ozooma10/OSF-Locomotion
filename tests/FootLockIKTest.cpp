@@ -6,6 +6,7 @@
 #include "Animation/PoseWarping.h"
 #include "Animation/StopFootLock.h"
 #include "Audio/FootstepController.h"
+#include "Config/LocomotionConfig.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 
@@ -85,6 +86,90 @@ namespace
 					"No pin on ordinary entry, swing, interrupted handback or teleport");
 			}
 		}
+	}
+
+	void TestBodyControlsOnStairs(
+		const std::vector<InertialPoseJoint>& base, const UpperBodyChainIndices& upper,
+		const ArmClearanceChainIndices& arms, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		using namespace OSF::Locomotion::Config;
+		const GroundedBodyChainIndices chain{ upper.com, upper.spine, upper.head };
+		TerrainInput stair{};
+		stair.left = { true, .02f, { 0, 0, 1 } };
+		stair.right = { true, -.22f, { 0, 0, 1 } };
+		const float targetL = ComputeLegFk(base, left).footPos.z + .02f;
+		const float targetR = ComputeLegFk(base, right).footPos.z - .22f;
+		float worstError = 0;
+		auto run = [&](const FeelProfile& profile, int hz) {
+			FootLockController feet;
+			ArmClearanceController suit;
+			GroundedBodyDynamicsController slope;
+			AdditiveLeanAndLookController lean;
+			auto pose = base;
+			FootLockController::Config ik{};
+			ik.pelvisDynamicsScale = profile.pelvisDynamicsScale;
+			ArmClearanceController::Config arm{};
+			arm.userAbductDeg = 6;
+			arm.suitClearanceScale = profile.suitClearanceScale;
+			// Settle the split stance, then brake downhill and absorb an impact.
+			for (int i = -hz; i < hz / 2; ++i) {
+				const float dt = i == 2 ? .05f : (i % 2 ? .8f : 1.2f) / hz;
+				const float heading = .9f * i / hz;
+				const float speed = std::max(0.0f, profile.mover.jogSpeedMps - 12.0f * std::max(0, i) / hz);
+				pose = base;
+				lean.UpdateAndApply(pose, upper, heading, speed * std::sin(heading), speed * std::cos(heading),
+					heading + .8f, -1.5f, heading, true, dt, profile.leanAndLook);
+				GroundedBodyDynamicsInput in{};
+				in.dt = dt;
+				in.groundedActive = true;
+				in.speedXY = in.velY = speed;
+				in.travelSlopeRad = -.49f;
+				const auto out = slope.Update(in, profile.bodyDynamics);
+				if (i == 0) Check((out.postureFwdPitchRad < 0) == (profile.bodyDynamics.slopePostureScale > 0),
+					"Descending stairs exercises the selected slope response");
+				GroundedBodyDynamicsController::ApplyToPose(pose, chain, out, false, profile.bodyDynamics);
+				suit.UpdateAndApply(pose, arms, true, dt, arm);
+				PelvisDynamicsInput dyn{};
+				dyn.enabled = dyn.wearingSpacesuit = true;
+				dyn.justTouchedDown = i == 0;
+				dyn.isLandingPose = i >= 0;
+				dyn.impactSpeedMps = 6.6f;
+				const auto state = feet.Apply(pose, left, right, {}, 1, 1, 0, 0, dt, ik, { 0, 1, 0 }, stair, nullptr, nullptr, dyn);
+				if (i == 1) Check((state.pelvisDynZ < 0) == (profile.pelvisDynamicsScale > 0),
+					"Split stance exercises the selected landing dip");
+				if (i < 0) continue;
+				const auto l = ComputeLegFk(pose, left);
+				const auto r = ComputeLegFk(pose, right);
+				const float err = std::max(std::abs(l.footPos.z - targetL), std::abs(r.footPos.z - targetR));
+				worstError = std::max(worstError, err);
+				Check(err < .003f && l.calfPos.y > l.thighPos.y && r.calfPos.y > r.thighPos.y,
+					"Both boots stay on their treads with forward knee bends through impact");
+				for (const auto& joint : pose)
+					for (float q : joint.rot) Check(std::isfinite(q), "Finite combined body pose");
+			}
+		};
+
+		// The six columns a,b,c,-a-b,-b-c,-a-c modulo three cover every pair
+		// of limits and neutral values, including all-low and all-high together.
+		Preferences prefs{};
+		for (int row = 0; row < 27; ++row) {
+			const int a = row % 3, b = row / 3 % 3, c = row / 9;
+			const int levels[]{ a, b, c, (6 - a - b) % 3, (6 - b - c) % 3, (6 - a - c) % 3 };
+			static_assert(std::size(levels) == std::size(kBodySettings));
+			for (std::size_t j = 0; j < std::size(levels); ++j) {
+				const auto& setting = kBodySettings[j];
+				const double values[]{ setting.min, 100, setting.max };
+				prefs.body.*setting.field = static_cast<float>(values[levels[j]]);
+			}
+			for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				prefs.options.preset = style;
+				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+					prefs.options.speedProfile = speed;
+					for (int hz : { 30, 60, 120, 144 }) run(prefs.Resolve(), hz);
+				}
+			}
+		}
+		std::printf("  Body controls on split stairs: worst boot height error %.3f mm\n", worstError * 1000);
 	}
 
 	void TestTwoBoneExactReachAndFootLock()
@@ -1217,6 +1302,41 @@ namespace
 					faDiff += std::abs(suitPose[armChain.lForearm].rot[k] - basePose[armChain.lForearm].rot[k]);
 				}
 				Check(faDiff < 1e-6f, "ArmClearanceController preserves forearm local rotation 100% verbatim");
+
+				const UpperBodyChainIndices upper{ armChain.com, left.hips, armChain.spine,
+					{ findJoint("C_Neck"), findJoint("C_Neck1"), findJoint("C_Head") } };
+				TestBodyControlsOnStairs(basePose, upper, armChain, left, right);
+
+				for (float user : { -6.0f, 0.0f, 6.0f }) {
+					float first = 0, last = 0, clothing = 0;
+					for (int pct = 75; pct <= 125; pct += 5) {
+						ArmClearanceController::Config cfg{};
+						cfg.userAbductDeg = user;
+						cfg.suitClearanceScale = pct / 100.0f;
+						auto span = [&](bool suited) {
+							ArmClearanceController ctrl;
+							auto pose = basePose;
+							ctrl.UpdateAndApply(pose, armChain, suited, 1.0f / 60, cfg);
+							float elbow = 0, wrist = 0;
+							evalArmElbowWristX(pose, elbow, wrist);
+							Check(std::isfinite(elbow) && std::isfinite(wrist) &&
+								ctrl.SmoothedUserAbductDeg() == user, "Suit clearance preserves signed arm spread");
+							return wrist;
+						};
+						const auto plain = span(false);
+						const auto suit = span(true);
+						if (pct == 75) {
+							clothing = plain;
+							first = suit;
+						}
+						Check(plain == clothing && suit >= last - .00001f && suit > plain,
+							"Extra suit clearance increases monotonically without affecting clothing");
+						last = suit;
+					}
+					if (user == 0) Check(last > first + .01f, "Suit slider changes wrist separation on the loaded rig");
+					std::printf("  Suit clearance at %+.0f deg: wrist span %.1f to %.1f cm, clothing %.1f cm\n",
+						user, first * 100, last * 100, clothing * 100);
+				}
 
 				// 10c. Real Walk_Loop_F vs Run_Loop_F verification: tucks Walk's wide 29 deg hanging-arm
 				//      splay cleanly in both clothing and spacesuit while leaving bent Run arms untouched!
@@ -2448,6 +2568,30 @@ namespace
 				Check(dip1 > 36.0f && dip2 > dip1 * 1.45f && dip2 <= 125.0f,
 					"PelvisDynamicsScale = 2.0 scales landing dip stronger within safe ceiling");
 				Check(err2 < 3.5f, "PelvisDynamicsScale = 2.0 keeps planted feet locked to floor Z");
+				float previous = 0.0f;
+				for (int pct = 5; pct <= OSF::Locomotion::Config::BodyPercentages::kMaxWeightTransfer; pct += 5) {
+					float dip = 0, error = 0;
+					runScaled(pct / 100.0f, dip, error);
+					Check(dip > previous && error < 3.5f, "Weight transfer increases impact without lifting the support foot");
+					previous = dip;
+				}
+
+				// A foot that planted while the effect was off must not strike again on re-enable.
+				FootLockController ctrl;
+				auto step = [&](float strength, float contact) {
+					auto p = idlePose;
+					FootLockController::Config cfg{};
+					cfg.pelvisDynamicsScale = strength;
+					PelvisDynamicsInput dyn{};
+					dyn.enabled = true;
+					return ctrl.Apply(p, left, right, aw, contact, 1, 5, 5, dt, cfg,
+						{ 0, 1, 0 }, {}, nullptr, nullptr, dyn).pelvisDynZ;
+				};
+				for (int i = 0; i < 16; ++i) step(1, 0);
+				step(0, 1);
+				Check(step(1, 1) == 0, "Enabling weight transfer never replays a plant");
+				for (int i = 0; i < 16; ++i) step(1, 0);
+				Check(step(1, 1) < 0, "The next real plant still transfers weight");
 			}
 		}
 

@@ -94,7 +94,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 8 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 14 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -118,7 +118,7 @@ namespace
 		rt.SnapshotIfChanged(version, cached);
 		const auto before = version;
 		refresh();
-		Check(reads == 8 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
+		Check(reads == 14 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
 			"All defaults publish together");
 		FeelProfile expected{};
 		ParseIniText(kTuned, expected);
@@ -133,6 +133,51 @@ namespace
 		refresh("other.setting");
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Unknown notification is a no-op");
 
+		const auto body = [](const FeelProfile& p) {
+			return Json::array({ p.suitClearanceScale, p.leanAndLook.turnLeanScale, p.leanAndLook.accelLeanScale,
+				p.pelvisDynamicsScale, p.bodyDynamics.slopePostureScale, p.leanAndLook.cameraLookScale });
+		};
+		rt.LoadIniText("");
+		refresh();
+		const auto neutral = rt.Snapshot();
+		for (const auto& setting : kBodySettings) {
+			const auto& row = entries.at(setting.key);
+			Check(row.at("min") == setting.min && row.at("max") == setting.max &&
+				row.at("step") == 5 && row.at("default") == 100, "Percentage limits match the schema");
+			for (double pct = setting.min; pct <= setting.max; pct += 2.5) {
+				values[setting.key] = pct;
+				refresh(setting.key);
+				const auto actual = rt.Snapshot();
+				FeelProfile ini{};
+				ParseIniText(std::string(setting.ini) + "=" + std::to_string(pct), ini);
+				Preferences prefs{};
+				prefs.body.*setting.field = static_cast<float>(pct);
+				Check(!rejected && body(actual) == body(ini) && body(actual) == body(prefs.Resolve()) &&
+					(actual.preset == neutral.preset && actual.speedProfile == neutral.speedProfile),
+					"Editor steps and intermediate values agree with the INI and preserve the preset");
+			}
+			const auto previous = rt.Latest();
+			for (double invalid : { setting.min - 0.0000001, setting.max + 0.0000001,
+				std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() }) {
+				values[setting.key] = invalid;
+				refresh();
+				Check(rejected == 1 && rt.Current(previous), "Reject invalid percentages before narrowing");
+			}
+			values.erase(setting.key);
+			refresh();
+			Check(rejected == 1 && rt.Current(previous), "Missing body key keeps the last complete group");
+			values = defaults;
+			refresh();
+			Check(body(rt.Snapshot()) == body(neutral), "Menu reset restores every percentage");
+		}
+		IniIssues issues{};
+		const auto malformed = ParsePreferences("SuitClearancePct=76.5\nSuitClearancePct=74.99\n"
+			"TurnLeanPct=nan\nCameraLookPct=100.0000001\nAccelLeanPct=12oops\n", issues).Resolve();
+		Check(issues.general && malformed.suitClearanceScale == .765f &&
+			malformed.leanAndLook.turnLeanScale == 1 && malformed.leanAndLook.cameraLookScale == 1 &&
+			malformed.leanAndLook.accelLeanScale == 1, "Bad INI entries preserve earlier valid values");
+		rt.LoadIniText(kTuned);
+		refresh();
 		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile" }) {
 			for (const auto& [id, label] : entries.at(key).at("options").items()) {
 				values[key] = id;
@@ -227,11 +272,12 @@ namespace
 		Check(!movement.CanDrive(false, true) && !movement.CanDrive(true, false) && movement.CanDrive(true, true),
 			"Enabling cannot bypass a failed pack, hook or missing rig");
 		const auto sample = movement.Active();
-		rt.Apply({ .preset = FeelPreset::kSnappy });
+		rt.Apply({ .preset = FeelPreset::kSnappy, .body = BodyPercentages{ .turnLean = 0 } });
 		Check(sample->profile.preset == FeelPreset::kResponsive && movement.Active() == sample,
 			"Edit between movement and compose leaves the complete sample unchanged");
 		movement.EndCompose(sample, true);
-		rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kVanilla });
+		rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kVanilla,
+			.body = BodyPercentages{ .turnLean = 125, .cameraLook = 0 } });
 		Check(!movement.Select(rt.Latest(), false, false), "Active stop, pivot or landing keeps its profile");
 		movement.EndCompose(sample, false);
 		Check(!movement.Select(rt.Latest(), true, false) && !movement.Select(rt.Latest(), false, true),
@@ -239,6 +285,8 @@ namespace
 		Check(movement.Select(rt.Latest(), false, false) && !movement.Select(rt.Latest(), false, false),
 			"Coalesced edit applies once after release");
 		const auto next = movement.Active();
+		Check(sample->profile.leanAndLook.turnLeanScale == 1 && next->profile.leanAndLook.turnLeanScale == 1.25f &&
+			next->profile.leanAndLook.cameraLookScale == 0, "Only the final body edit reaches the resumed pose");
 		Check(next->profile.preset == FeelPreset::kSmooth && next->profile.mover.jogSpeedMps == 5 &&
 			next->profile.trajectory.jogSpeedMps == 5 && sample->profile.trajectory.jogSpeedMps == 3.83f,
 			"Pose-first and filter-first reads keep the corresponding prediction");
@@ -281,8 +329,8 @@ namespace
 		Check(!rt.Apply({ .preset = static_cast<FeelPreset>(99) }) &&
 			!rt.Apply({ .speedProfile = static_cast<SpeedProfile>(99) }) &&
 			!rt.Apply({ .armCarriageDeg = invalid }) && Fields(rt.Snapshot()) == start, "Reject invalid typed edits");
-		rt.LoadIniText("[Tuning]\nSlopePostureScale=0\nPelvisDynamicsScale=1.8\n");
-		rt.Apply({ .body = BodyPercentages{ 125, 125 } });
+		rt.LoadIniText("[Tuning]\nSlopePostureScale=0\nPelvisDynamicsScale=2.0\n");
+		rt.Apply({ .body = BodyPercentages{ 105, 125 } });
 		Check(rt.Snapshot().pelvisDynamicsScale == 2 && rt.Snapshot().bodyDynamics.slopePostureScale == 0,
 			"Relative body scales respect upper bound and disabled INI contributions");
 		rt.Apply({ .body = BodyPercentages{ 50, 50 } });
@@ -291,8 +339,8 @@ namespace
 		(void)rt.TogglePreset();
 		(void)rt.TogglePreset();
 		Check(!rt.Apply({ .body = BodyPercentages{ 0, invalid } }) &&
-			!rt.Apply({ .body = BodyPercentages{ 125.1f, 100 } }) && !rt.Apply({ .body = BodyPercentages{ 0, -1 } }) &&
-			Fields(rt.Snapshot()) == half && rt.Snapshot().pelvisDynamicsScale == .9f, "Invalid group keeps last valid pair");
+			!rt.Apply({ .body = BodyPercentages{ 105.1f, 100 } }) && !rt.Apply({ .body = BodyPercentages{ 0, -1 } }) &&
+			Fields(rt.Snapshot()) == half && rt.Snapshot().pelvisDynamicsScale == 1, "Invalid group keeps the last complete set");
 		IniIssues issues{};
 		const auto parsed = ParsePreferences("Preset=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
 			"[Tuning]\nAccelRate=8\nAccelRate=inf\nUnsupported=invalid\n", issues).Resolve();

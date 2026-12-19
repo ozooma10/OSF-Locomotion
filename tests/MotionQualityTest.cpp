@@ -1040,6 +1040,68 @@ namespace
 		std::vector<InertialPoseJoint> restPose(static_cast<std::size_t>(numJoints));
 		for (auto& j : restPose) { j.rot[3] = 1.0f; }
 
+		// Exercise the shipped libraries and the procedural fallback. The gentle ramp
+		// stays below the gain caps, so each independent response must be monotone.
+		for (bool captured : { false, true }) {
+			for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+					Preferences prefs{};
+					prefs.options.preset = style;
+					prefs.options.speedProfile = speed;
+					auto measure = [&](BodyPercentages body, bool move, bool target = false) {
+						prefs.body = body;
+						const auto profile = prefs.Resolve();
+						AdditiveLeanAndLookController ctrl;
+						auto pose = restPose;
+						for (int tick = 0; tick < 42; ++tick) {
+							const float heading = move ? .005f * tick : 0.0f;
+							const float v = move ? profile.mover.jogSpeedMps - .02f * (42 - tick) : 0.0f;
+							pose = restPose;
+							ctrl.UpdateAndApply(pose, upper, heading, v * std::sin(heading), v * std::cos(heading),
+								heading + .6f, .4f, heading + .45f, move, 1.0f / 60, profile.leanAndLook,
+								captured ? &leanLib : nullptr, 1, captured ? &aoLib : nullptr, false, 1,
+								target, -25, -12, 1);
+						}
+						for (const auto& joint : pose)
+							for (float q : joint.rot) Check(std::isfinite(q), "Body adjustment leaves finite rotations");
+						return std::array{
+							captured ? ctrl.MocapLeanX() : ctrl.BankRollRad(),
+							captured ? ctrl.MocapLeanY() : ctrl.AccelPitchRad(),
+							captured ? ctrl.AimOffsetHeadYawDeg() : ctrl.HeadLookYawCwRad(),
+							captured ? ctrl.AimOffsetHeadPitchDeg() : ctrl.HeadLookPitchRad() };
+					};
+					const auto normal = measure({}, true);
+					const auto external = measure({}, false, true);
+					Check(external[2] < 0 && external[3] < 0, "Cooperative gaze selects the external target");
+					float lastBank = -1, lastPitch = -1, lastYaw = -1, lastLook = -1;
+					for (int pct = 0; pct <= 125; pct += 5) {
+						const float value = static_cast<float>(pct);
+						const auto bank = measure({ .turnLean = value }, true);
+						const auto pitch = measure({ .accelLean = value }, true);
+						Check(bank[0] > lastBank && pitch[1] > lastPitch &&
+							bank[1] == normal[1] && pitch[0] == normal[0], "Lean controls are independent and monotone");
+						if (!pct) Check(bank[0] == 0 && pitch[1] == 0, "Zero removes added lean");
+						lastBank = bank[0];
+						lastPitch = pitch[1];
+						if (pct > 100) continue;
+						const BodyPercentages look{ .cameraLook = value };
+						const auto gaze = measure(look, false);
+						Check(gaze[2] > lastYaw && gaze[3] > lastLook, "Camera follow scales both axes");
+						if (!pct) {
+							Check(gaze[2] == 0 && gaze[3] == 0, "No idle camera gaze at zero");
+							Check(std::abs(measure(look, true)[2] - normal[2]) < .02f,
+								"Movement anticipation remains active at zero camera follow");
+							const auto focus = measure(look, false, true);
+							Check(std::abs(focus[2] - external[2]) < .001f && std::abs(focus[3] - external[3]) < .001f,
+								"External target remains independent of camera follow");
+						}
+						lastYaw = gaze[2];
+						lastLook = gaze[3];
+					}
+				}
+			}
+		}
+
 		// (a) Stationary camera at 0 deg, character running sideways (+90 deg visual heading -> camErr = -90 deg),
 		//     sweeping desired heading error smoothly from 0 deg -> 25 deg in 0.5-deg steps across the old 8 deg cliff!
 		{

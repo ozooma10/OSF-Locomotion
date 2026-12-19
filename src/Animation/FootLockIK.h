@@ -1908,7 +1908,7 @@ namespace OSF::Locomotion::Animation
 				? std::clamp(cfg.pelvisDynamicsScale, 0.0f, 2.0f)
 				: 1.0f;
 			const float effMaxDipM = std::min(0.125f, cfg.maxDynamicPelvisDipM * std::max(1.0f, dynScale));
-			if (!dyn.enabled || dynScale <= 1e-4f || effMaxDipM <= 1e-4f) {
+			if (!dyn.enabled || effMaxDipM <= 1e-4f) {
 				if (std::abs(m_dynPelvisZ) > 1e-4f || std::abs(m_dynPelvisVel) > 1e-3f) {
 					Math::DecayCriticallyDamped(m_dynPelvisZ, m_dynPelvisVel, 0.050f, deltaTime);
 					if (std::abs(m_dynPelvisZ) < 0.0005f && std::abs(m_dynPelvisVel) < 0.005f) {
@@ -1930,6 +1930,8 @@ namespace OSF::Locomotion::Animation
 
 			constexpr float kEulerE = 2.718281828f;
 
+			// A zero strength still tracks strike edges and relaxes the existing
+			// spring through the same knee reach guard. Re-enabling cannot replay a plant.
 			// 1. Continuous landing impact velocity impulse (strictly monotonic with impact speed & gravity).
 			if (dyn.justTouchedDown) {
 				const float impSpd = std::isfinite(dyn.impactSpeedMps) ? std::max(0.0f, dyn.impactSpeedMps) : 0.0f;

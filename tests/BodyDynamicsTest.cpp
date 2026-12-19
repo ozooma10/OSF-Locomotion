@@ -272,8 +272,10 @@ namespace
 		EXPECT(stairAng.forwardSlopeRad > 0.38f);
 
 		// 2. Uphill sprint vs dedicated GASP slope loop non-doubling check.
-		auto runSlopeCase = [&](bool isSlopeClip, bool downhill) {
+		auto runSlopeCase = [&](bool isSlopeClip, bool downhill, float scale = 1.0f) {
 			GroundedBodyDynamicsController ctrl;
+			auto slopeCfg = cfg;
+			slopeCfg.slopePostureScale = scale;
 			GroundedBodyDynamicsOutput out{};
 			for (int i = 0; i < 90; ++i) {
 				GroundedBodyDynamicsInput in{};
@@ -288,7 +290,7 @@ namespace
 				in.groundNormalWorld[0] = uphillNormal[0];
 				in.groundNormalWorld[1] = uphillNormal[1];
 				in.groundNormalWorld[2] = uphillNormal[2];
-				out = ctrl.Update(in, cfg);
+				out = ctrl.Update(in, slopeCfg);
 			}
 			return out;
 		};
@@ -299,6 +301,13 @@ namespace
 		EXPECT(uphillSlopeClip.postureFwdPitchRad > 0.0f &&
 		       uphillSlopeClip.postureFwdPitchRad < uphillFlatClip.postureFwdPitchRad * 0.25f);  // no doubling!
 		EXPECT(downhillFlatClip.postureFwdPitchRad < -0.045f);  // braking lean-back descending
+
+		float lastPitch = 0;
+		for (int pct = 5; pct <= 125; pct += 5) {
+			const auto pitch = -runSlopeCase(false, true, pct / 100.0f).postureFwdPitchRad;
+			EXPECT(pitch > lastPitch && pitch <= cfg.maxDownhillPitchRad * 1.25f);
+			lastPitch = pitch;
+		}
 
 		// 2b. Uphill Slope_up clip on a 22-deg staircase eases excess 30-deg hill-scramble hunch upright.
 		{

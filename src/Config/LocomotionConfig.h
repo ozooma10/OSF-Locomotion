@@ -76,6 +76,7 @@ namespace OSF::Locomotion::Config
 		Animation::AdditiveLeanAndLookController::Config leanAndLook{};
 		Animation::GroundedBodyDynamicsController::Config bodyDynamics{};
 		float                                           pelvisDynamicsScale = 1.0f;
+		float                                           suitClearanceScale = 1.0f;
 
 		float                                           blendScale = 1.00f;
 		float                                           turn180SpeedScale = 1.00f;
@@ -419,14 +420,38 @@ namespace OSF::Locomotion::Config
 		}
 	};
 
-	// The menu has no body percentage controls yet. Keep the neutral computation
-	// and its limits testable here before exposing any ranges.
 	struct BodyPercentages
 	{
+		static constexpr int kMaxWeightTransfer = 105;
+
 		float weightTransfer = 100.0f;
 		float slopePosture = 100.0f;
+		float suitClearance = 100.0f;
+		float turnLean = 100.0f;
+		float accelLean = 100.0f;
+		float cameraLook = 100.0f;
 
 		bool operator==(const BodyPercentages&) const = default;
+	};
+
+	struct BodySetting
+	{
+		const char* key;
+		std::string_view ini;
+		float BodyPercentages::* field;
+		double min;
+		double max;
+
+		[[nodiscard]] bool Accepts(double value) const noexcept { return value >= min && value <= max; }
+	};
+
+	inline constexpr BodySetting kBodySettings[]{
+		{ "locomotion.suitClearancePct", "suitclearancepct", &BodyPercentages::suitClearance, 75, 125 },
+		{ "locomotion.turnLeanPct", "turnleanpct", &BodyPercentages::turnLean, 0, 125 },
+		{ "locomotion.accelLeanPct", "accelleanpct", &BodyPercentages::accelLean, 0, 125 },
+		{ "locomotion.weightTransferPct", "weighttransferpct", &BodyPercentages::weightTransfer, 0, BodyPercentages::kMaxWeightTransfer },
+		{ "locomotion.slopePosturePct", "slopeposturepct", &BodyPercentages::slopePosture, 0, 125 },
+		{ "locomotion.cameraLookPct", "cameralookpct", &BodyPercentages::cameraLook, 0, 100 },
 	};
 
 	struct Preferences
@@ -445,6 +470,10 @@ namespace OSF::Locomotion::Config
 			if (liveArm) profile.armCarriageDeg = *liveArm;
 			profile.ApplySpeedProfile();
 
+			profile.suitClearanceScale = body.suitClearance / 100.0f;
+			profile.leanAndLook.turnLeanScale = body.turnLean / 100.0f;
+			profile.leanAndLook.accelLeanScale = body.accelLean / 100.0f;
+			profile.leanAndLook.cameraLookScale = body.cameraLook / 100.0f;
 			const auto scale = [](float base, float percent) {
 				return std::clamp(base * (percent / 100.0f), 0.0f, 2.0f);
 			};
@@ -586,6 +615,14 @@ namespace OSF::Locomotion::Config
 					if (!detail::ReadKey(value, options.markerVk)) issues.general = true;
 				} else if (key == "presettogglekey") {
 					if (!detail::ReadKey(value, options.presetToggleVk)) issues.general = true;
+				} else if (const auto* setting = std::ranges::find(kBodySettings, key, &BodySetting::ini);
+				           setting != std::end(kBodySettings)) {
+					char* end = nullptr;
+					errno = 0;
+					const double percent = std::strtod(value.c_str(), &end);
+					if (end == value.c_str() + value.size() && errno != ERANGE && setting->Accepts(percent))
+						prefs.body.*setting->field = static_cast<float>(percent);
+					else issues.general = true;
 				}
 				continue;
 			}
@@ -676,11 +713,12 @@ namespace OSF::Locomotion::Config
 
 		[[nodiscard]] bool Valid() const noexcept
 		{
-			const auto percent = [](float v) { return v >= 0.0f && v <= 125.0f; };
 			return (!preset || *preset <= FeelPreset::kSnappy) &&
 				(!speedProfile || *speedProfile <= SpeedProfile::kVanilla) &&
 				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
-				(!body || (percent(body->weightTransfer) && percent(body->slopePosture)));
+				(!body || std::ranges::all_of(kBodySettings, [&](const BodySetting& setting) {
+					return setting.Accepts((*body).*setting.field);
+				}));
 		}
 	};
 

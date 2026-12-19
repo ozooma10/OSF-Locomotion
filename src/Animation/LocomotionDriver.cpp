@@ -2966,6 +2966,7 @@ namespace OSF::Locomotion::Animation
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverArmClearance);
 				ArmClearanceController::Config armCfg{};
 				armCfg.userAbductDeg = feelCfg.armCarriageDeg;
+				armCfg.suitClearanceScale = feelCfg.suitClearanceScale;
 				armClearance.UpdateAndApply(displayedPose, armClearanceChain, ctx.isWearingSpacesuit, deltaTime, armCfg, query.actualSpeedXY);
 				if (!airStep.ownsPose) {
 					wall.ApplyArms(displayedPose, armClearanceChain, ctx.headingRad, ctx.isWearingSpacesuit);

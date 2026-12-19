@@ -5391,7 +5391,7 @@ namespace
 		}
 	}
 
-	void TestFullBodyStopFluidity(std::ostream* settingsTrace = nullptr)
+	void TestFullBodyStopFluidity(std::ostream* settingsTrace = nullptr, bool sweepWeight = false)
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Movement;
@@ -5445,7 +5445,7 @@ namespace
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
 			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
-			int tapFrame = 0, bool fromIdle = false) {
+			int tapFrame = 0, bool fromIdle = false, bool suited = false) {
 			const int failuresBefore = g_failures;
 			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
@@ -5792,6 +5792,7 @@ namespace
 				ConfigureWalkStop(ikCfg, db, actClip, q, curT);
 				PelvisDynamicsInput pelDyn{};
 				pelDyn.enabled = true;
+				pelDyn.wearingSpacesuit = suited;
 				pelDyn.isStopping = actClip.isStop || !holdingW;
 				pelDyn.forwardDecelMps2 = smDecel;
 				const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg,
@@ -6035,7 +6036,7 @@ namespace
 				"PelvisDynamics attenuates redundant braking sag during authored Stop clips (> -6.5 mm at settle vs legacy -21.7 mm)");
 			Check(maxStopOrbOffsetM < 0.025f && hipsYReversals <= 3,
 				"OffsetRootBone stays quiet (< 2.5 cm) through Stop -> Idle (no 4-way pelvis fore-aft yo-yo)");
-			if (settingsTrace) {
+			if (settingsTrace || sweepWeight) {
 				std::printf("  %s %s %s %s %d Hz: heel retreat %.2f cm, stop %s, rest %d, idle %d, failures %d\n",
 					label, FeelProfile::SpeedProfileName(feel.speedProfile), FeelProfile::PresetName(feel.preset),
 					walkMode ? "walk" : "jog", hz, brakeRetreat * 100.0f,
@@ -6060,6 +6061,35 @@ namespace
 		};
 
 		std::printf("Testing end-to-end full-body stop fluidity (ozz + BlendStack + OffsetRoot + FootLockIK + PelvisDynamics)...\n");
+		if (sweepWeight) {
+			// Weight transfer is the only new control that enters the leg solve.
+			// Keep the existing stop limits at every selectable setting.
+			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+				for (const auto preset : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+					Preferences prefs{};
+					prefs.options.preset = preset;
+					prefs.options.speedProfile = speed;
+					for (int pct = 0; pct <= BodyPercentages::kMaxWeightTransfer; pct += 5) {
+						prefs.body.weightTransfer = static_cast<float>(pct);
+						const auto profile = prefs.Resolve();
+						for (const bool suited : { false, true }) {
+							const auto label = (suited ? "suit-" : "weight-") + std::to_string(pct);
+							for (const int hz : { 30, 60, 120, 144 })
+								for (const bool walk : { false, true })
+									runFullStop(label.c_str(), preset, walk, hz, false, hz, 0.0f, 0, speed, &profile, 0, false, suited);
+							if (preset == FeelPreset::kSnappy && speed == SpeedProfile::kVanilla) {
+								// The jog-to-walk clip transition is sensitive to release timing.
+								for (int hz = 31; hz < 144; ++hz) {
+									if (hz == 60 || hz == 120) continue;
+									runFullStop(label.c_str(), preset, false, hz, false, hz, 0.0f, 0, speed, &profile, 0, false, suited);
+								}
+							}
+						}
+					}
+				}
+			}
+			return;
+		}
 		if (settingsTrace) {
 			settingsTrace->precision(std::numeric_limits<float>::max_digits10);
 			*settingsTrace << "fixture,speed,style,walk,hz,tick,held,y,mps,stop_m,clip,phase_s,rate,contact_l,contact_r,"
@@ -6574,6 +6604,10 @@ namespace
 
 int main(int argc, char** argv)
 {
+	if (argc == 2 && std::string_view(argv[1]) == "--body-stops") {
+		TestFullBodyStopFluidity(nullptr, true);
+		return g_failures ? 1 : 0;
+	}
 	if (argc > 1 && std::string_view(argv[1]) == "--settings-trace") {
 		if (argc != 3) return 2;
 		std::ofstream trace(argv[2], std::ios::noreplace);

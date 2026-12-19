@@ -1975,6 +1975,9 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct Config
 		{
+			float turnLeanScale = 1.0f;
+			float accelLeanScale = 1.0f;
+			float cameraLookScale = 1.0f;
 			float maxBankRollRad = 0.155f;       // ~8.9 deg athletic banking into smooth mouse-steered curves
 			float bankGain = 0.0110f;            // rad per (rad/s * m/s) centripetal turn acceleration
 			float maxAccelPitchRad = 0.070f;     // ~4.0 deg subtle forward lean (M_Relaxed_Run_Start already has authored lean)
@@ -2124,21 +2127,21 @@ namespace OSF::Locomotion::Animation
 				if (!useMocapLeans) {
 					// 1. Procedural centripetal banking lean into turns (fallback when .mmlp unavailable).
 					const float speedFactor = std::clamp((speed - 0.8f) / 3.0f, 0.0f, 1.5f);
-					targetBank = std::clamp(effAngVelCw * speed * cfg.bankGain * speedFactor,
+					targetBank = std::clamp(effAngVelCw * speed * cfg.bankGain * speedFactor * cfg.turnLeanScale,
 						-cfg.maxBankRollRad, cfg.maxBankRollRad) * leanMask;
 
 					// 2. Procedural forward acceleration lean / braking lean-back.
-					const float rawPitch = fwdAccel * cfg.accelPitchGain;
+					const float rawPitch = fwdAccel * cfg.accelPitchGain * cfg.accelLeanScale;
 					targetPitch = std::clamp(rawPitch, -cfg.maxBrakePitchRad, cfg.maxAccelPitchRad) * leanMask;
 				}
 
 				// 2b. UE 5.8 2D Lean BlendSpace coordinates (covers Walk 1.7 m/s, Run 4.25 m/s, and Sprint 6.35 m/s).
 				const float leanSpeedGate = std::clamp((speed - 0.50f) / 0.85f, 0.0f, 1.0f) * leanMask;
 				targetLeanX = std::clamp(
-					effAngVelCw * (cfg.mocapLatBaseGain + cfg.mocapLatSpeedGain * speed) * leanSpeedGate,
+					effAngVelCw * (cfg.mocapLatBaseGain + cfg.mocapLatSpeedGain * speed) * leanSpeedGate * cfg.turnLeanScale,
 					-1.0f, 1.0f);
 				targetLeanY = std::clamp(
-					fwdAccel * cfg.mocapLonAccelGain * leanSpeedGate,
+					fwdAccel * cfg.mocapLonAccelGain * leanSpeedGate * cfg.accelLeanScale,
 					-cfg.mocapMaxLonWeight, cfg.mocapMaxLonWeight);
 			}
 			m_prevHeading = visualWorldHeading;
@@ -2158,14 +2161,17 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			if (!useMocapAimOffset) {
+			// Fade the camera contribution after its wrap/clamp. Movement anticipation
+			// and external targets still use their own angles at zero camera follow.
+			const float cameraScale = cfg.cameraLookScale;
+			if (!useMocapAimOffset && aimOffsetWeight > 0.0f && cfg.maxLookYawRad > 0.0f) {
 				// 3. Procedural head + upper-chest look-ahead (fallback when .mmao unavailable).
 				float idleLookCw = 0.0f;
 				if (speed < 0.35f && absCam < 1.85f) {
 					const float frontFade = (absCam > 1.20f)
 						? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
 						: 1.0f;
-					idleLookCw = std::clamp(camErrCw * 0.45f, -cfg.maxLookYawRad * 0.85f, cfg.maxLookYawRad * 0.85f) * frontFade;
+					idleLookCw = std::clamp(camErrCw * 0.45f, -cfg.maxLookYawRad * 0.85f, cfg.maxLookYawRad * 0.85f) * frontFade * cameraScale;
 				}
 				if (hasMoveInput) {
 					const float turnLookAlpha = warp_detail::Smoothstep(0.08f, 0.30f, absDes);
@@ -2176,7 +2182,7 @@ namespace OSF::Locomotion::Animation
 						const float frontFade = (absCam > 1.20f)
 							? std::clamp((1.85f - absCam) / (1.85f - 1.20f), 0.0f, 1.0f)
 							: 1.0f;
-						camLook = std::clamp(camErrCw * 0.30f, -0.35f, 0.35f) * frontFade;
+						camLook = std::clamp(camErrCw * 0.30f, -0.35f, 0.35f) * frontFade * cameraScale;
 					}
 					m_lastMoveLookCw = camLook + (moveLook - camLook) * turnLookAlpha;
 				}
@@ -2196,7 +2202,7 @@ namespace OSF::Locomotion::Animation
 					const float clampedPitch = (rawPitch >= 0.0f)
 						? warp_detail::SoftClamp(rawPitch, cfg.maxLookPitchUpRad)
 						: -warp_detail::SoftClamp(-rawPitch, cfg.maxLookPitchDownRad);
-					targetLookPitch = clampedPitch * frontFade * sprintAtten * turnAtten;
+					targetLookPitch = clampedPitch * frontFade * sprintAtten * turnAtten * cameraScale;
 				}
 			}
 
@@ -2223,7 +2229,7 @@ namespace OSF::Locomotion::Animation
 			float targetAoWeight = 0.0f;
 			if (aoMask > 1e-4f) {
 				const float speedFrac = std::clamp((speed - 1.5f) / 4.8f, 0.0f, 1.0f);
-				const float camYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade;
+				const float camYawDeg = std::clamp(camErrDeg, -115.0f, 115.0f) * wrapFade * cameraScale;
 				const float idleSpeedBlend = warp_detail::Smoothstep(0.20f, 0.55f, speed);
 				const float idleAoWeight = std::lerp(0.92f, 0.65f, idleSpeedBlend) * aoMask;
 				if (hasMoveInput) {
@@ -2248,7 +2254,7 @@ namespace OSF::Locomotion::Animation
 						turnAtten = std::clamp(1.0f - (absDes - 1.05f) * 0.45f, 0.35f, 1.0f);
 					}
 					targetAoPitchDeg = std::clamp(camPitchRad * kRadToDeg * 1.15f, -90.0f, 90.0f) *
-					                   wrapFade * sprintAtten * turnAtten;
+					                   wrapFade * sprintAtten * turnAtten * cameraScale;
 				}
 
 				// 5b. Cooperative Character Bus look target blend:
@@ -2591,6 +2597,7 @@ namespace OSF::Locomotion::Animation
 		struct Config
 		{
 			float userAbductDeg = 0.0f;         // signed user Arm Carriage offset (-6..+6 deg; negative = narrower, positive = wider)
+			float suitClearanceScale = 1.0f;
 			float extraAbductDeg = 5.6f;        // spacesuit clearance lift so hands clear bulky hip armor & pouches in idle/walk
 			float clavicleLiftDeg = 1.1f;       // subtle upward pauldron lift in spacesuits
 			float minSafeAbductDeg = 3.5f;      // anti-clipping floor for clothing
@@ -2616,6 +2623,7 @@ namespace OSF::Locomotion::Animation
 		{
 			m_weight = 0.0f;
 			m_smoothedUserDeg = 0.0f;
+			m_suitClearanceScale = 1.0f;
 			m_smoothedBoostDeg[0] = 0.0f;
 			m_smoothedBoostDeg[1] = 0.0f;
 			m_armInit[0] = false;
@@ -2648,10 +2656,12 @@ namespace OSF::Locomotion::Animation
 			if (!m_initialized) {
 				m_weight = target;
 				m_smoothedUserDeg = targetUserDeg;
+				m_suitClearanceScale = cfg.suitClearanceScale;
 				m_initialized = true;
 			} else {
 				const float alpha = 1.0f - std::exp(-warp_detail::kLn2 * dt / std::max(0.01f, cfg.blendHalfLifeSec));
 				m_weight += (target - m_weight) * alpha;
+				m_suitClearanceScale += (cfg.suitClearanceScale - m_suitClearanceScale) * alpha;
 				if (std::abs(m_weight - target) < 1e-4f) {
 					m_weight = target;
 				}
@@ -2666,9 +2676,11 @@ namespace OSF::Locomotion::Animation
 				m_handbackElapsed += dt;
 				influence = Math::QuinticSmoothstep(std::min(m_handbackElapsed / m_handbackDuration, 1.0f));
 			}
-			const float suitExtraDeg = cfg.extraAbductDeg * m_weight;
+			// Keep the safety floor and splay knee tied to the outfit alone.
+			const float clearance = m_weight * m_suitClearanceScale;
+			const float suitExtraDeg = cfg.extraAbductDeg * clearance;
 			const float totalClavLiftDeg = std::clamp(m_smoothedUserDeg * 0.25f, -1.5f, 1.5f) +
-			                               cfg.clavicleLiftDeg * m_weight;
+			                               cfg.clavicleLiftDeg * clearance;
 			// Hanging-arm inward splay compression applies only at Idle/Walk speeds:
 			// fade cleanly to 0 above walk speed so a sprinting arm's brief downward backswing never snaps!
 			const float walkSpeedGate = 1.0f - warp_detail::Smoothstep(2.1f, 3.2f, std::max(0.0f, speedMps));
@@ -2857,6 +2869,7 @@ namespace OSF::Locomotion::Animation
 	private:
 		float m_weight = 0.0f;
 		float m_smoothedUserDeg = 0.0f;
+		float m_suitClearanceScale = 1.0f;
 		float m_smoothedBoostDeg[2]{ 0.0f, 0.0f };
 		bool  m_armInit[2]{ false, false };
 		float m_handbackElapsed = 0.0f;

@@ -78,6 +78,66 @@
         "min": -6.0,
         "max": 6.0,
         "step": 0.5
+      },
+      {
+        "key": "locomotion.suitClearancePct",
+        "type": "float",
+        "label": "Spacesuit arm clearance (%)",
+        "hint": "Adjust extra arm room when your spacesuit is visible. The minimum clearance stays in place.",
+        "default": 100,
+        "min": 75,
+        "max": 125,
+        "step": 5
+      },
+      {
+        "key": "locomotion.turnLeanPct",
+        "type": "float",
+        "label": "Turning lean (%)",
+        "hint": "Adjust the extra sideways lean in turns. The animation keeps its own lean.",
+        "default": 100,
+        "min": 0,
+        "max": 125,
+        "step": 5
+      },
+      {
+        "key": "locomotion.accelLeanPct",
+        "type": "float",
+        "label": "Acceleration and braking lean (%)",
+        "hint": "Adjust the extra forward and backward lean when starting and stopping.",
+        "default": 100,
+        "min": 0,
+        "max": 125,
+        "step": 5
+      },
+      {
+        "key": "locomotion.weightTransferPct",
+        "type": "float",
+        "label": "Weight transfer (%)",
+        "hint": "Adjust how much your hips dip on steps, stops and landings. Foot planting stays active.",
+        "default": 100,
+        "min": 0,
+        "max": 105,
+        "step": 5
+      },
+      {
+        "key": "locomotion.slopePosturePct",
+        "type": "float",
+        "label": "Slope posture (%)",
+        "hint": "Adjust upper-body balance on hills and stairs. Foot placement stays active.",
+        "default": 100,
+        "min": 0,
+        "max": 125,
+        "step": 5
+      },
+      {
+        "key": "locomotion.cameraLookPct",
+        "type": "float",
+        "label": "Head follows camera (%)",
+        "hint": "Adjust how closely your head and chest follow the camera. You still look into turns.",
+        "default": 100,
+        "min": 0,
+        "max": 100,
+        "step": 5
       }
     ]
   },
