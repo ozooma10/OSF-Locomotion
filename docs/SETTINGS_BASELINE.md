@@ -286,3 +286,40 @@ A separate seven-second Responsive replay, starting both at pace and from idle, 
 | Vanilla, Responsive | `75f428d917834cc590643fe35ddee02e` | `9f5701b66b8b4b60a9682ec631e6bf77` |
 | Vanilla, Snappy | `11e74f56809e4d8ba6948faddd3f74d0` | `f3abc3f6b16f49ca83aa50c683c66625` |
 | Vanilla, Weighted | `ef07f323cf5d4abe99790bcd7d33d307` | `6cfe44c66da845b9a4cd5e858d8f004a` |
+
+## Snappy jog video at 30 Hz
+
+December 18, 2026. The [corrected release](#snappy-jog-correction) held the plant in all 12 stops reviewed frame by frame. Both leads settled into idle without a visible second slide, backward snap or hip pop. The incoming boot still swings quickly, up to 32.6 cm horizontally in one tick. The clearest abrupt landing is Matched, oblique, trial 2. The right ankle travels 18.9 cm in the last interval into rest, then holds. See the middle panel around 10.8 s in the quarter-speed comparison.
+
+| Speed | Rear job | Oblique job |
+| --- | --- | --- |
+| Matched | `6d43f276eb3a46ad874359d801d915c0` | `f90d3a7b35084cbc80c966c89ea1a1d6` |
+| Vanilla | `e55dd3b5a1a844eea7e887141b453584` | `acee18bd4acd40e6994eb12204d82b86` |
+
+The private [video route](#reference-video) on `runner-lan` used 3.00, 3.21 and 3.39 s approaches on level ground. Rear trials used W. The supplementary view used W+D with a 45° camera offset to keep the same travel direction. The private observer paced the game thread during recording. Actor samples measured 30.00 Hz from 0.5 s before to 1.25 s after release. Video averaged 29.91–30.00 fps with occasional 50 ms gaps, including during braking in the oblique Vanilla view. The actor trace remained evenly spaced.
+
+For a live check, take the lower ankle at the first horizontal actor speed ≤0.08 m/s after release, using successive positions. Over the next 100 ms its horizontal displacement stayed below 0.01 mm and the corresponding toe moved at most 7.1 mm. This infers support from joint positions. It cannot establish the precise contact frame or the internal clip state.
+
+All four sessions removed their fixtures. The generic relay fetch still flags incomplete evidence because it expects five wall and jump clips. The media receipts, job and capture IDs, hashes, frame counts and timestamps verified separately for all three jog clips per job. Local files under `build/steady/` include the private probe, `check_video.py` (pass `vidM`, `angleM`, `vidV` or `angleV`), `review/Snappy-30Hz-realtime.mp4` and `review/Snappy-30Hz.mp4`. The comparisons align on key release without motion interpolation.
+
+## Longer steady jogs
+
+**No sustained cadence miss for Weighted or Responsive.** All six style and speed combinations were within 0.56% of reference over 2.2–5.8 s. Every individual settled jog was within 1% of target speed. Keep the 2% cadence gate and the existing loop rates.
+
+On `runner-remote`, the same corrected release, travel probe and fixture ran three straight jogs per setup, holding input for 6.0, 6.1 and 6.2 s with a return between runs. All seven sessions removed their fixtures. This separate diagnostic used the unchanged [cadence estimator](../tools/workbench/feel/travel.py) on the same 21 recordings. Times are relative to key down. Each column uses medians of three trials. Vanilla compares with the no-mod control and Matched with the three-style median for that window.
+
+| Setup | Early 1.4–3.3 s | Late 3.9–5.8 s | Settled 2.2–5.8 s | Settled steps/min | Cloud job |
+| --- | ---: | ---: | ---: | ---: | --- |
+| No mod | — | — | — | 187.50 | `0de24c24ff8a4654841cd9ac414d7a05` |
+| Vanilla Weighted | **+2.56%** | +1.27% | +0.31% | 188.09 | `d40b295ee0474d6abb13c322221fcfcb` |
+| Vanilla Responsive | +0.63% | +1.27% | +0.31% | 188.09 | `7df9b339ddce49f493233644ae7c7060` |
+| Vanilla Snappy | +1.26% | +1.27% | +0.31% | 188.09 | `6d9cba5be3d24a60bea4a2e6cf98b51f` |
+| Matched Weighted | +1.39% | +0.28% | +0.55% | 165.75 | `5c0fd9b7d1354b0386237a14be0e74ab` |
+| Matched Responsive | 0.00% | 0.00% | 0.00% | 164.84 | `2629e07d7b3545d2aee38fbc8d58dfb9` |
+| Matched Snappy | −0.54% | **−2.16%** | 0.00% | 164.84 | `0ed3822b288b43b9b17a1b5c1ddbfd8c` |
+
+The early window approximates the original course. Weighted at Vanilla speed reproduced the miss with a 626 ms median cycle against 642 ms. The shorter launch strides are real. In trials 2 and 3, successive same-direction ankle-height crossings gave cycles of 594 and 571 ms ending around 2.1 s, then 634 and 632 ms ending around 2.45 s. All three settled fits were 638 ms against a 640 ms control median.
+
+Matched Responsive's [previous miss](#live-checks-after-the-jog-correction) did not recur. Sliding the 1.9 s window in 100 ms increments from 2.2 to 3.9 s kept Weighted and Responsive within 2% at both speeds throughout. Matched Snappy crossed the limit only in the final window. These overlapping windows test sensitivity to timing. They are not independent trials.
+
+Two cross-checks on the settled interval put every median within 0.55% of its corresponding reference. One fits a lag of three cycles to the ankle and toe heights. The other fits a line to successive rising crossings of left minus right ankle height. Local evidence under `build/steady/` includes `course/`, `jobs.json`, `results.json` and `summary.txt`. From the project root, run `python build/steady/rescore.py` for the fits and `python build/steady/start_cycles.py` for the early crossings.
