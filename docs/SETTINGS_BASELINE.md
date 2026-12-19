@@ -466,6 +466,14 @@ Reset restored Responsive and the measured jog returned to 3.837 m/s (Matched ta
 
 With jump animations disabled, the first jump rose 1.36 m. OSF released its pose over about 150 ms and stayed out of its jump and landing phases. Re-enabling animations about 280 ms after takeoff left Starfield in control until the player returned to the floor. The next jump rose 1.34 m and showed one OSF jump start, one landing and a return to grounded. The test also toggled wall bracing in open space. Contact behavior was checked offline.
 
+### Local release preflight
+
+The Settings row exporter loaded all 23 editable controls from the staged release schema. All 14 sliders matched the declared minimum, maximum, step and default. See `build/p6/rows.json`.
+
+The Settings 1.3.1 native store loaded the same schema in four separate processes per endpoint. The first checked defaults, the second wrote all 23 choices, the third read them back and reset the mod, and the fourth checked defaults again. Both passes used Custom speeds, inverted switches and every slider at one end of its range. The minimum pass used Snappy and the maximum pass used Weighted. All eight checks passed. The local fixture is `build/p2/host/tests/loco-store.cpp`, with results in `build/p6/store.log`, `min.json` and `max.json`. This checks file persistence independently of Starfield and its menu.
+
+On the local Ryzen 9 7950X, `xmake bench --suite=matching,pipeline_e2e --no-pin` recorded zero heap allocations across 31 benchmarks. The highest mean was 18.89 µs for a holstered run search, and the highest p95 was 23.01 µs for a 180° reversal. See `build/p6/bench.json`. The [live performance requirement](SETTINGS_PLAN.md#required-checks) still needs at least 5,000 advancing player samples per route.
+
 ### Remaining release checks
 
 The SDK tests used keyboard input and an isolated Settings host. Check visible menu layout, editing, rebinding, persistence after restart and a physical controller before release. Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. Fresh visual, audio and performance review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
