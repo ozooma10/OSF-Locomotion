@@ -35,9 +35,9 @@ Start with ordinary upright, grounded 360° movement under OSF animation control
 
 | Control | Key | Custom default | Range in m/s |
 | --- | --- | ---: | ---: |
-| Walking speed | `customWalkMps` | 1.69 | 1.09–1.69 |
-| Jogging speed | `customJogMps` | 3.83 | 3.83–5.00 |
-| Sprinting speed | `customSprintMps` | 5.98 | 5.98–7.75 |
+| Walk | `customWalkMps` | 1.69 | 1.09–1.69 |
+| Jog | `customJogMps` | 3.83 | 3.83–5.00 |
+| Sprint | `customSprintMps` | 5.98 | 5.98–7.75 |
 
 Use 0.01 m/s precision. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. The stop replay includes mixed speed triples and a dense Snappy jog sweep. In named profiles all three speeds are automatic, subject to the existing INI walk override. Label each numeric row “Custom only”. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
 
@@ -59,7 +59,7 @@ Camera-facing strafing uses Starfield's target speed. Neither Custom nor a named
 | Arm spread | `armCarriageDeg` | 0° | −6° to +6° by 0.5° | Existing full-body offset in clothing and suits |
 | Spacesuit arm clearance | `suitClearancePct` | 100% | 75–125% | Extra separation only with visible suit |
 | Turning lean | `turnLeanPct` | 100% | 0–125% | Added sideways bank |
-| Acceleration and braking lean | `accelLeanPct` | 100% | 0–125% | Added forward and backward pitch |
+| Start and stop lean | `accelLeanPct` | 100% | 0–125% | Added forward and backward pitch |
 | Weight transfer | `weightTransferPct` | 100% | 0–105% | Dynamic pelvis dip during steps, braking and landing |
 | Slope posture | `slopePosturePct` | 100% | 0–125% | Added uphill, downhill and cross-slope adjustment |
 | Head follows camera | `cameraLookPct` | 100% | 0–100% | Camera-driven look only, preserving turn anticipation and external targets |

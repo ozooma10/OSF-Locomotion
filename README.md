@@ -57,7 +57,7 @@ For a named profile, set `WalkSpeedMps` in the INI to override walking speed. Se
 | Movement style | `Preset` | `Responsive` |
 | Movement speed | `SpeedProfile` | `Matched` |
 | 360 movement | `DirectionalMovement` | `true` |
-| 360 movement with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
+| 360 with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
 | Jump and landing animations | `JumpAnimations` | `true` |
@@ -86,9 +86,9 @@ For **Custom**, choose the target speeds in metres per second. Defaults match **
 
 | Control | INI key under `[General]` | Range (m/s) | Default |
 | --- | --- | --- | --- |
-| Walking speed | `CustomWalkMps` | 1.09–1.69 | 1.69 |
-| Jogging speed | `CustomJogMps` | 3.83–5.00 | 3.83 |
-| Sprinting speed | `CustomSprintMps` | 5.98–7.75 | 5.98 |
+| Walk | `CustomWalkMps` | 1.09–1.69 | 1.69 |
+| Jog | `CustomJogMps` | 3.83–5.00 | 3.83 |
+| Sprint | `CustomSprintMps` | 5.98–7.75 | 5.98 |
 
 ### Body movement
 
@@ -100,7 +100,7 @@ All six percentages start at **100%** and stay with you when you switch styles. 
 | --- | --- | --- | --- |
 | Spacesuit arm clearance | `SuitClearancePct` | 75–125% | Extra arm room with a visible suit |
 | Turning lean | `TurnLeanPct` | 0–125% | Sideways lean into turns |
-| Acceleration and braking lean | `AccelLeanPct` | 0–125% | Forward and backward lean when changing speed |
+| Start and stop lean | `AccelLeanPct` | 0–125% | Forward and backward lean when changing speed |
 | Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head follows camera | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |

@@ -48,7 +48,7 @@
       {
         "key": "locomotion.loweredWeapon360",
         "type": "bool",
-        "label": "360 movement with lowered weapon",
+        "label": "360 with lowered weapon",
         "hint": "Keep facing the direction you move until you raise your weapon. Requires 360 movement.",
         "default": true
       }
@@ -99,7 +99,7 @@
       {
         "key": "locomotion.customWalkMps",
         "type": "float",
-        "label": "Walking speed (m/s, Custom only)",
+        "label": "Walk (m/s, Custom only)",
         "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
         "default": 1.69,
         "min": 1.09,
@@ -109,7 +109,7 @@
       {
         "key": "locomotion.customJogMps",
         "type": "float",
-        "label": "Jogging speed (m/s, Custom only)",
+        "label": "Jog (m/s, Custom only)",
         "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
         "default": 3.83,
         "min": 3.83,
@@ -119,7 +119,7 @@
       {
         "key": "locomotion.customSprintMps",
         "type": "float",
-        "label": "Sprinting speed (m/s, Custom only)",
+        "label": "Sprint (m/s, Custom only)",
         "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
         "default": 5.98,
         "min": 5.98,
@@ -191,7 +191,7 @@
       {
         "key": "locomotion.accelLeanPct",
         "type": "float",
-        "label": "Acceleration and braking lean (%)",
+        "label": "Start and stop lean (%)",
         "hint": "Adjust the extra forward and backward lean when starting and stopping.",
         "default": 100,
         "min": 0,
