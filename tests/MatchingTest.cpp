@@ -3830,10 +3830,12 @@ namespace
 				const float sim = std::hypot(value("commit_local_x"), value("commit_local_y")) / speed;
 				if (sim >= 0.002f && sim <= 0.05f) dt = sim;
 			}
+			// The "crouch" input key can toggle a persistent stance. Read the stance separately.
+			const bool crouching = value("crouching") > 0;
 			rows.push_back({
 				dt, released ? 0.0f : mx, released ? 0.0f : my,
 				std::stof(cols[13]), std::stof(cols[22]), std::stof(cols[16]), std::stof(cols[17]),
-				std::stod(cols[1]), resolved.sprinting, resolved.walkMode
+				std::stod(cols[1]), !crouching && resolved.sprinting, !crouching && resolved.walkMode, crouching
 			});
 		}
 		if (rows.empty()) return 1;
@@ -3878,7 +3880,7 @@ namespace
 			        "left_x_m,left_y_m,left_z_m,right_x_m,right_y_m,right_z_m,"
 			        "left_contact,right_contact,left_lock,right_lock,"
 			        "left_toe_x_m,left_toe_y_m,left_toe_z_m,right_toe_x_m,right_toe_y_m,right_toe_z_m,"
-			        "sim_dt,body_rad,hips_x_m,hips_y_m,hips_z_m,knee_width_m\n";
+			        "sim_dt,body_rad,hips_x_m,hips_y_m,hips_z_m,knee_width_m,pelvis_rad,shoulders_rad\n";
 		}
 
 		using namespace OSF::Locomotion::Config;
@@ -4338,7 +4340,9 @@ namespace
 			// A positive interval gap bounds the 3D segment distance below.
 			const float thighGap = std::min(Dot(postR.thighPos, hipAxis), Dot(postR.calfPos, hipAxis))
 				- std::max(Dot(postL.thighPos, hipAxis), Dot(postL.calfPos, hipAxis));
-			if (facing) {
+			const float pelvisYaw = hdg + std::atan2(-hipAxis.y, hipAxis.x);
+			float shoulderYaw = 0.0f;
+			if (facing || pose.is_open()) {
 				// Observe the two sides of the skeleton independently of the COM
 				// heading. A clip can counter-rotate both branches beneath it.
 				const auto shoulder = [&](int joint) {
@@ -4350,11 +4354,14 @@ namespace
 					return point;
 				};
 				const auto shoulderAxis = shoulder(rightShoulder) - shoulder(leftShoulder);
+				shoulderYaw = hdg + std::atan2(-shoulderAxis.y, shoulderAxis.x);
+			}
+			if (facing) {
 				facing->push_back({ body, hdg, actClip.isArcLoop, actClip.isLoop,
 					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop(),
 					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
 					{ curWL, curWR }, kneeWidth, thighGap,
-					hdg + std::atan2(-hipAxis.y, hipAxis.x), hdg + std::atan2(-shoulderAxis.y, shoulderAxis.x), out.velY });
+					pelvisYaw, shoulderYaw, out.velY });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -4368,7 +4375,7 @@ namespace
 				     << cL << ',' << cR << ',' << ikDbg.lockWeightL << ',' << ikDbg.lockWeightR << ','
 				     << toeL.x << ',' << toeL.y << ',' << toeL.z << ','
 				     << toeR.x << ',' << toeR.y << ',' << toeR.z << ','
-				     << dt << ',' << body << ',' << postL.hipsPos.x << ',' << postL.hipsPos.y << ',' << postL.hipsPos.z << ',' << kneeWidth << '\n';
+				     << dt << ',' << body << ',' << postL.hipsPos.x << ',' << postL.hipsPos.y << ',' << postL.hipsPos.z << ',' << kneeWidth << ',' << pelvisYaw << ',' << shoulderYaw << '\n';
 			}
 			if (walk) {
 				const Vec3 hips = TransformPoint(aw, postL.hipsPos);
