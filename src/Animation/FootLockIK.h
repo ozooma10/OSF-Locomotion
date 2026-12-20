@@ -442,6 +442,7 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct WalkStop
 		{
+			bool rollToe = false;     // carry the last low forefoot through a crisp walk stop
 			bool track = false;       // sample the displayed walk, before stop debounce
 			bool hold = false;        // straight release, stop clip or its standing idle
 			bool directBrake = false; // the capsule can stop before the walking stride finishes
@@ -615,6 +616,7 @@ namespace OSF::Locomotion::Animation
 			const float footRotDecay = Math::ExpDecay(dt, 0.036f);
 			m_restart.ready = false;
 			m_restart.Fade(dt);
+			m_walk.toeSide = -1;
 			const float walkWeight = m_walk.Release(dt);
 			m_strideScale += (1.0f - m_strideScale) * Math::ExpAlpha(dt, 0.040f);
 
@@ -1003,7 +1005,8 @@ namespace OSF::Locomotion::Animation
 			bool  shouldSolveL = false;
 			bool  shouldSolveR = false;
 			const auto toeOffset = [&](int foot, const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
-				if ((!cfg.followToeRoll && !cfg.pinForefoot && cfg.pivotSupport[foot] == 0.f && cfg.pivotToeClearance == 0.f) ||
+				if ((!cfg.walkStop.rollToe && !cfg.followToeRoll && !cfg.pinForefoot &&
+				     cfg.pivotSupport[foot] == 0.f && cfg.pivotToeClearance == 0.f) ||
 				    terrainActive || !leg.HasToe() ||
 				    static_cast<std::size_t>(leg.toe) >= ioPose.size()) return {};
 				const auto& toe = ioPose[leg.toe];
@@ -1063,6 +1066,14 @@ namespace OSF::Locomotion::Animation
 					forwardShift += m_walk.shift * weight;
 					shouldSolveL = shouldSolveR = true;
 				}
+			}
+			if (!cfg.walkStop.rollToe || !flat || m_restart.active || cfg.walkStop.resume) {
+				m_walk.toeSide = -1;
+			} else if (m_walk.toeSide >= 0) {
+				const bool isLeft = m_walk.toeSide == 0;
+				m_walk.RollToe(cfg.walkStop, actorWorld, isLeft ? toeL : toeR,
+					isLeft ? targetL : targetR, isLeft ? targetR : targetL,
+					isLeft ? shouldSolveL : shouldSolveR, isLeft ? shouldSolveR : shouldSolveL);
 			}
 			if (forwardShift != 0.0f) {
 				ioPose[static_cast<std::size_t>(left.com)].pos[1] += forwardShift;
@@ -1598,6 +1609,8 @@ namespace OSF::Locomotion::Animation
 				m_restart.hipsStart = RigMath::TransformPoint(actorWorld, hips);
 			}
 			if (flat && (cfg.walkStop.track || cfg.walkStop.landingSide >= 0) && m_walk.elapsed == 0.0f) {
+				if (cfg.walkStop.rollToe && cfg.walkStop.resume && !m_restart.active)
+					m_walk.TrackToe(actorWorld, finalFootPosL, finalFootPosR, toeL, toeR);
 				m_walk.Track(actorWorld, finalFootPosL, finalFootPosR, dt, cfg.walkStop.landingSide, actualSpeedMps);
 				if (m_walk.support >= 0) {
 					std::copy_n(m_walk.support == 0 ? finalFootRotL : finalFootRotR, 4, m_walk.heel);
@@ -1720,6 +1733,8 @@ namespace OSF::Locomotion::Animation
 			int releaseSide = -1;
 			RigMath::Vec3 world{}, forward{};
 			RigMath::Vec3 trailingWorld{};
+			int toeSide = -1;
+			RigMath::Vec3 toeWorld{};
 			RigMath::Vec3 offset[2]{};
 			float heel[4]{}, sole[4]{};
 			float elapsed = 0.0f;
@@ -1727,6 +1742,49 @@ namespace OSF::Locomotion::Animation
 			float swingFrames = 0.0f;
 			float pinWeight = 1.0f;
 			float shift = 0.0f;
+
+			void TrackToe(const RigMath::Transform& root, RigMath::Vec3 left, RigMath::Vec3 right,
+				RigMath::Vec3 toeL, RigMath::Vec3 toeR) noexcept
+			{
+				const bool isLeft = left.z + toeL.z < right.z + toeR.z;
+				const auto ankle = isLeft ? left : right;
+				const auto toe = ankle + (isLeft ? toeL : toeR);
+				if (ankle.y < 0.0f && ankle.z < 0.17f && toe.z <= 0.025f && toe.y > ankle.y) {
+					toeSide = isLeft ? 0 : 1;
+					toeWorld = RigMath::TransformPoint(root, toe);
+				}
+			}
+
+			void RollToe(const WalkStop& input, const RigMath::Transform& root, RigMath::Vec3 toe,
+				RigMath::Vec3& trail, RigMath::Vec3& lead, bool& solveTrail, bool& solveLead) noexcept
+			{
+				const auto anchor = RigMath::InversePoint(root, toeWorld);
+				if (support == toeSide || std::abs(anchor.x) > 0.30f || anchor.y < -0.50f || anchor.y > 0.18f ||
+				    std::abs(anchor.z) > 0.06f || RigMath::Dot(forward, root.row1) < 0.98f ||
+				    (input.framesLeft >= 0.0f && input.framesLeft <= 6.0f)) {
+					toeSide = -1;
+					return;
+				}
+				// The loop still expects forward travel while the capsule brakes.
+				// Roll about the ball, leaving room to step into the recorded
+				// stance. The swing can pass this bound freely on its way there.
+				const float limit = input.landing.z > 0.0f ? input.landing.y - 0.01f : 0.0f;
+				const float pivot = anchor.y - std::max(0.04f, toe.y);
+				const float minY = std::lerp(pivot, std::min(limit, pivot), Math::Smoothstep(0.155f, 0.18f, trail.z));
+				if (minY > trail.y) {
+					trail.y = minY;
+					solveTrail = true;
+				}
+				// The first low heel can recoil during the blend before Track
+				// sees it slow down. Preserve its furthest low point for handoff.
+				if (input.landingSide == 1 - toeSide && previousSide == input.landingSide && lead.z <= 0.145f) {
+					const auto last = RigMath::InversePoint(root, world);
+					if (last.z <= 0.145f && last.y > lead.y && last.y - lead.y < 0.06f && last.y <= 0.42f) {
+						lead.y = last.y;
+						solveLead = true;
+					}
+				}
+			}
 
 			void Track(const RigMath::Transform& root, RigMath::Vec3 left, RigMath::Vec3 right, float dt, int landingSide, float actualSpeedMps = 0.0f) noexcept
 			{
@@ -1747,8 +1805,10 @@ namespace OSF::Locomotion::Animation
 				// At faster walk speeds (1.69 m/s Matched vs 1.09 m/s Vanilla), require the
 				// braking foot to be further ahead of the hips so braking stays within leg reach.
 				const float minLeadY = std::lerp(0.07f, 0.15f, Math::Smoothstep(1.15f, 1.60f, actualSpeedMps));
+				// Rolling the heel forward narrows the ankle gap at double support.
+				const float minGap = landed && toeSide == 1 - side ? 0.13f : 0.18f;
 				support = ((planted && lead.z <= 0.135f) || landed) && lead.y >= minLeadY && lead.y <= 0.42f &&
-					lead.y - (isLeft ? right.y : left.y) >= 0.18f ? side : -1;
+					lead.y - (isLeft ? right.y : left.y) >= minGap ? side : -1;
 				if (support >= 0) trailingWorld = RigMath::TransformPoint(root, isLeft ? right : left);
 			}
 

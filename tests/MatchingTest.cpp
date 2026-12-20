@@ -5476,7 +5476,7 @@ namespace
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
 			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
-			int tapFrame = 0, bool fromIdle = false, bool suited = false) {
+			int tapFrame = 0, bool fromIdle = false, bool suited = false, bool checkToeRoll = false) {
 			const int failuresBefore = g_failures;
 			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
@@ -5554,6 +5554,14 @@ namespace
 			bool acceptedStart = false;
 			bool tapped = false;
 			float lowPeak = -1e6f, brakeRetreat = 0.0f;
+			// Match the external heel-rise measurement in travel.walk_retreat.
+			// A low forefoot can still slide after the ankle leaves its low band.
+			struct ToePass
+			{
+				int samples = 0;
+				float peak = 0.0f, retreat = 0.0f;
+			} toes[2]{};
+			float toeRetreat = -1.0f;
 
 			for (int step = fromIdle ? -hz : 0; step < cruiseFrames + 5 * hz; ++step) {
 				const bool tap = tapFrame && !tapped && curC >= 0 && db.clips[curC].isStop &&
@@ -5845,6 +5853,22 @@ namespace
 					*settingsTrace << '\n';
 				}
 
+				if (checkToeRoll && step >= cruiseFrames && (step - cruiseFrames) * dt <= 0.35f) {
+					const auto observe = [&](ToePass& pass, Vec3 ankle, Vec3 toe) {
+						if (ankle.z > 0.17f || toe.z > 0.025f) {
+							pass = {};
+							return;
+						}
+						pass.peak = pass.samples ? std::max(pass.peak, toe.y) : toe.y;
+						pass.retreat = std::max(pass.retreat, pass.peak - toe.y);
+						if (pass.samples * dt >= 0.03f)
+							toeRetreat = std::max(toeRetreat, pass.retreat);
+						++pass.samples;
+					};
+					observe(toes[0], curWL, WorldToe(aw, postL, disp[left.toe]));
+					observe(toes[1], curWR, WorldToe(aw, postR, disp[right.toe]));
+				}
+
 				// Include the interval before IK finds support. A late pin can
 				// look perfectly steady while hiding an earlier backward slide.
 				if (!holdingW && walkMode && camera == 0.0f && actClip.walkSupport >= 0 &&
@@ -6040,6 +6064,11 @@ namespace
 				worstWalkBrake = std::max(worstWalkBrake, brakeRetreat);
 				worstWalkSettle = std::max(worstWalkSettle, worstSettleAnyFootSpd);
 				Check(brakeRetreat < 0.05f, "Low walk heel avoids sliding back during the initial braking step");
+				if (checkToeRoll) {
+					std::printf("  Snappy slow walk %d Hz, %d frames: heel-rise toe retreat %.2f cm\n", hz, cruiseFrames, 100 * toeRetreat);
+					Check(toeRetreat >= 0.0f && toeRetreat < 0.02f,
+						"Slow walk has a sustained low toe pass with less than 2 cm of retreat");
+				}
 				Check(std::abs(worstStopRate - 1.0f) < 0.001f, "Straight walk stop plays at source rate");
 				if (walkTrace.support >= 0) {
 					++walkPlants[walkTrace.support];
@@ -6210,6 +6239,21 @@ namespace
 				"Settings replay loads custom tuning and bindings");
 			replay("tuned", tuned);
 			return;
+		}
+
+		// Side-view repro and nearby releases, including the opposite support foot.
+		Preferences slow{};
+		slow.options.preset = FeelPreset::kSnappy;
+		slow.options.speedProfile = SpeedProfile::kCustom;
+		slow.options.customSpeeds = { 1.09f, 3.83f, 5.98f };
+		slow.movement.acceleration = 85;
+		slow.movement.stopDistance = 95;
+		slow.body.weightTransfer = 0;
+		const auto minimum = slow.Resolve();
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (float seconds : { 7.35f, 8.0f, 8.05f, 8.10f })
+				runFullStop("Snappy slow", minimum.preset, true, static_cast<int>(seconds * hz + 0.5f),
+					false, hz, 0.0f, 0, minimum.speedProfile, &minimum, 0, true, true, true);
 		}
 
 		// Sweep every whole-Hz rate that can take the short debounce and

@@ -174,6 +174,10 @@ namespace OSF::Locomotion::Animation
 		if (q.isCrouching || q.strafeMode || q.inReversal || clip.isIdleBreak || clip.isMicroStep) return;
 		const bool stride = clip.gait == Matching::ClipGait::kWalk && (clip.isLoop || clip.isStart) &&
 			!clip.isArcLoop && !clip.isTurn;
+		cfg.walkStop.rollToe = q.crispStops && !q.springStops && !q.slopeState && !q.sprintHeld &&
+			q.profileWalkSpeedMps < Movement::kWalkSpeedMps && clip.turnDir == 0 &&
+			q.stopFacing.style == Matching::StopStyle::kForward &&
+			(q.walkMode || q.walkSupport >= 0) && (stride || clip.walkSupport >= 0);
 		if (q.isMoving) {
 			// Native speed is still near zero on the first frame of a restart.
 			// Exclude reface starts, even when they share the walk gait.
@@ -204,7 +208,8 @@ namespace OSF::Locomotion::Animation
 			// heel on the clip's support side for every braking model.
 			if (q.walkSupport < 0 && cfg.walkStop.framesLeft > 6.0f && !q.slopeState)
 				cfg.walkStop.landingSide = clip.walkSupport;
-			if (clip.walkSupport != q.walkSupport) return;
+			const bool holding = clip.walkSupport == q.walkSupport;
+			if (!holding && !(cfg.walkStop.rollToe && cfg.walkStop.landingSide >= 0)) return;
 			// The other foot lands in its final stance. Keep it there while
 			// the braking foot lifts and returns, even during an interruption.
 			const auto land = clip.stopRecoveryFrame ? clip.stopRecoveryFrame : clip.stopSettleFrame;
@@ -214,6 +219,7 @@ namespace OSF::Locomotion::Animation
 				const auto* foot = clip.walkSupport == 0 ? stance.rFootLocal : stance.lFootLocal;
 				const auto* lead = clip.walkSupport == 0 ? stance.lFootLocal : stance.rFootLocal;
 				cfg.walkStop.landing = { foot[0], foot[1], foot[2] };
+				if (!holding) return;  // toe roll needs the landing before heel strike
 				cfg.walkStop.replant = { lead[0], lead[1], lead[2] };
 				// A direct brake can leave almost half a metre to recover. Use
 				// the entire interval through the sampled landing and shorter
