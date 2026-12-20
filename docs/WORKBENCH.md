@@ -126,7 +126,10 @@ Compare the `SW` lines in replay with the original F7 clip indices. The replay c
 
 ### Offline hook check
 
-`xmake test` includes [hook installation tests](../tests/HookInstallTest.cpp) using the pinned REL library and private data buffers. They cover separate predecessors, group rollback and retry, an undersized trampoline, clean gateways and existing direct and indirect jumps. Running `xmake run osf-locomotion-hooks-test` separately prints the expected installation errors from the failure cases. A test failure prints `FAIL` and returns a nonzero exit code.
+`xmake test` includes two hook suites that run without Starfield.
+
+- `xmake run osf-locomotion-hooks-test` exercises the [movement installer](../tests/HookInstallTest.cpp) with direct and indirect branches, separate predecessors, an undersized trampoline, rollback and retry. The failure cases print expected installation errors. A failed assertion prints `FAIL` and returns a nonzero exit code.
+- `xmake run osf-locomotion-entry-hooks-test` runs the [pinned CommonLib tests](../lib/commonlibsf/lib/commonlib-shared/tests/Hooks.cpp) on synthetic executable functions. They cover clean entries, existing jumps, unsupported instructions, duplicate hooks and failed writes.
 
 Run this from the repository root with Python, `pefile`, a clean Steam 1.16.244.0 executable and its matching Address Library. Adjust the paths for your installation.
 
@@ -136,7 +139,7 @@ $library = Join-Path $env:XSE_SF_MODS_PATH 'Address Library for SFSE Plugins\SFS
 python tools/workbench/verify_hooks.py $exe $library
 ```
 
-The [verifier](../tools/workbench/verify_hooks.py) reads the plugin's hook declarations and the pinned CommonLibSF vtable arrays. It checks 17 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference and the optional weapon wrapper. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
+The [verifier](../tools/workbench/verify_hooks.py) reads the plugin's hook declarations, [entry descriptions](../src/State/EntryPoints.h) and pinned CommonLibSF vtable arrays. It checks 17 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference and the optional weapon wrapper. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
 
 ## Live tests
 

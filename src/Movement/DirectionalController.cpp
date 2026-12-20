@@ -11,6 +11,7 @@
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/EngineBindings.h"
+#include "State/EntryPoints.h"
 #include "State/HookInstall.h"
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -335,23 +336,26 @@ namespace OSF::Locomotion::Movement
 					actor == RE::PlayerCharacter::GetSingleton()) {
 					return true;
 				}
-				return Original.load(std::memory_order_acquire)(actor);
+				return Original(actor);
 			}
+
+			inline static REL::TEntryHook Original{ Entry::kIsUsingScreenSpaceMovement, Modified };
+			inline static std::atomic_bool installed{};
 
 			static void Install()
 			{
 				if (installed.load()) return;
-				// Steam .244 entry has six bytes of whole non-relative instructions.
-				constexpr REL::ID kIsUsingScreenSpaceMovement{ 100943 };
-				if (!State::InstallEntryHook<6>(State::OptionalBinding::Code(kIsUsingScreenSpaceMovement), Modified, Original)) {
+				if (!State::OptionalBinding::Code(Entry::kIsUsingScreenSpaceMovement.id)) {
 					REX::WARN("[Directional] Lowered-weapon free rotation unavailable");
+					return;
+				}
+				const auto result = REL::InstallEntryHooks(Original);
+				if (!result) {
+					REX::WARN("[Directional] Lowered-weapon free rotation unavailable ({})", result.error().reason);
 					return;
 				}
 				installed.store(true);
 			}
-
-			inline static std::atomic<decltype(&Modified)> Original{};
-			inline static std::atomic_bool installed{};
 		};
 
 		bool ShouldSuppressPlayerTurnWithCamera(const void* actor) noexcept

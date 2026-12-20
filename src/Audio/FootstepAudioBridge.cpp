@@ -2,7 +2,7 @@
 #include "API/CharacterBus.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "State/EngineBindings.h"
-#include "State/HookInstall.h"
+#include "State/EntryPoints.h"
 
 #include <atomic>
 #include <chrono>
@@ -16,7 +16,6 @@ namespace OSF::Locomotion::Audio
 	{
 		// PlayerCharacter's BSAnimationGraphEvent sink is the +0x50 subobject on .244.
 		constexpr auto kPlayerGraphSinkVtbl = RE::VTABLE::PlayerCharacter[36];
-		constexpr REL::ID kNotifyAnimGraphImplId{ 73218 };
 		using GraphSink = RE::BSTEventSink<RE::BSAnimationGraphEvent>;
 		using GraphSource = RE::BSTEventSource<RE::BSAnimationGraphEvent>;
 
@@ -219,10 +218,39 @@ namespace OSF::Locomotion::Audio
 						bus.DispatchGraphEvent(kOSFGraphEvent_Notify, eventName.c_str(), "");
 					}
 				}
-				return Original.load(std::memory_order_acquire)(holder, eventName, notifySinks);
+				return Original(holder, eventName, notifySinks);
 			}
 
-			inline static std::atomic<decltype(&Modified)> Original{};
+			inline static REL::TEntryHook Original{ Entry::kNotifyAnimationGraph, Modified };
+			inline static bool installed{};
+
+			static void Install()
+			{
+				if (!State::OptionalBinding::Code(Entry::kNotifyAnimationGraph.id)) {
+					REX::WARN("[Audio] NotifyAnimationGraph unavailable, using sink events only");
+					return;
+				}
+				const auto result = REL::InstallEntryHooks(Original);
+				if (!result) {
+					REX::WARN("[Audio] NotifyAnimationGraph observer failed ({}), using sink events only", result.error().reason);
+					return;
+				}
+				installed = true;
+			}
+
+			// The Character Bus only dispatches after gameplay startup. Bypass our
+			// observer when installed and keep native dispatch available without it.
+			[[nodiscard]] static bool Dispatch(RE::IAnimationGraphManagerHolder* holder, const RE::BSFixedString& tag)
+			{
+				if (installed) {
+					(void)Original(holder, tag, false);
+				} else {
+					static const REL::Relocation<decltype(Modified)> native{ State::OptionalBinding::Code(Entry::kNotifyAnimationGraph.id) };
+					if (!native) return false;
+					(void)native(holder, tag, false);
+				}
+				return true;
+			}
 		};
 
 		struct PlayerGraphEvent
@@ -311,12 +339,9 @@ namespace OSF::Locomotion::Audio
 			return false;
 		}
 
+		NotifyAnimationGraph::Install();
 		// Publish the tag cache and predecessor before accepting synthetic steps.
 		g_installed.store(true, std::memory_order_release);
-		if (!State::InstallEntryHook<5>(State::OptionalBinding::Code(kNotifyAnimGraphImplId),
-				NotifyAnimationGraph::Modified, NotifyAnimationGraph::Original)) {
-			REX::WARN("[Audio] NotifyAnimationGraph observer unavailable, using sink events only");
-		}
 		return true;
 	}
 
@@ -384,20 +409,10 @@ namespace OSF::Locomotion::Audio
 		if (!player || !eventTag || eventTag[0] == '\0') {
 			return false;
 		}
-		auto fn = NotifyAnimationGraph::Original.load(std::memory_order_acquire);
-		if (!fn) {
-			static const auto fallback = reinterpret_cast<decltype(fn)>(State::OptionalBinding::Code(kNotifyAnimGraphImplId));
-			fn = fallback;
-		}
-		if (!fn) {
-			return false;
-		}
-		auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
 		const RE::BSFixedString tag{ eventTag };
 		const bool previous = std::exchange(g_inSyntheticDispatch, true);
 		const REX::TScopeExit restore{ [previous]() noexcept { g_inSyntheticDispatch = previous; } };
-		(void)fn(holder, tag, false);
-		return true;
+		return NotifyAnimationGraph::Dispatch(player, tag);
 	}
 
 	void Footsteps::PauseSlideAndCover() noexcept

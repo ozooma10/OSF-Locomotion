@@ -7,6 +7,15 @@ target("osf-locomotion-hooks-test")
     add_includedirs("../src")
 target_end()
 
+-- Exercise the pinned entry installer against its own executable fixtures.
+target("osf-locomotion-entry-hooks-test")
+    set_kind("binary")
+    set_default(false)
+    add_tests("default")
+    add_deps("commonlib-shared")
+    add_files("../lib/commonlibsf/lib/commonlib-shared/tests/Hooks.cpp")
+target_end()
+
 target("osf-locomotion-stress-test")
     set_kind("binary")
     set_default(false)

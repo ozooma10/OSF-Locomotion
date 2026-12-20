@@ -40,10 +40,10 @@ VIRTUALS = {
     ("BGSModelNode", 0, 2): 0x64E750,
 }
 
-# Whole, position-independent instructions copied by the two entry gateways.
+# Verified Address Library IDs and lengths of whole, position-independent instructions.
 ENTRIES = {
-    73218: bytes.fromhex("48 89 5c 24 10"),      # mov [rsp+10h], rbx
-    100943: bytes.fromhex("40 53 48 83 ec 20"),  # push rbx / sub rsp, 20h
+    "kNotifyAnimationGraph": (73218, 5),          # mov [rsp+10h], rbx
+    "kIsUsingScreenSpaceMovement": (100943, 6),  # push rbx / sub rsp, 20h
 }
 
 
@@ -63,7 +63,11 @@ def bindings():
         require(row, f"Missing vtable for {name}")
         tables[alias] = name, int(re.findall(r"REL::ID\((\d+)\)", row[1])[int(index)])
     hooks = re.findall(r'static (REL::THook(?:VFT)?(?:<\w+>)?|Hook)\s+hook\{\s*"([^"]+)",\s*(\w+),\s*([^,]+),', source)
-    entries = re.findall(r"State::InstallEntryHook<(\d+)>\(State::OptionalBinding::Code\((\w+)\),", source)
+    entry_header = (ROOT / "src/State/EntryPoints.h").read_text(encoding="utf-8")
+    entries = re.findall(r"REL::EntryPoint<[^>]+,\s*(\d+)>\s+(\w+)\s*\{\s*REL::ID\{\s*(\d+)\s*\},"
+                         r"\s*SFSE::RUNTIME_SF_1_16_244,\s*\{([^}]+)\}", entry_header)
+    used = re.findall(r"REL::TEntryHook\s+Original\{\s*Entry::(\w+),\s*Modified\s*\}", source)
+    require(sorted(used) == sorted(ENTRIES), f"Unexpected entry hooks: {used}")
     returns = {name: int(value, 0) for name, value in re.findall(r"constexpr std::ptrdiff_t (k\w+Return) = (\w+);", source)}
     return ids, tables, hooks, entries, returns
 
@@ -115,9 +119,11 @@ def verify(exe, library):
                 target = site + 5 + disp
                 expected = calls.pop((ident, delta), None)
             require(target == expected, f"{label} unexpected site or target at {ident} + {arg}, got {target:#x}")
-        for size, alias in entries:
-            ident = ids[alias]
-            require(pe.get_data(rva(ident), int(size)) == prefixes.pop(ident, None), f"{alias} entry changed")
+        for size, alias, ident, values in entries:
+            ids[alias] = int(ident)
+            require((ids[alias], int(size)) == prefixes.pop(alias, None), f"{alias} ID or length changed")
+            displaced = bytes(int(value, 0) for value in values.split(",") if value.strip())
+            require(pe.get_data(rva(ids[alias]), int(size)) == displaced, f"{alias} entry changed")
         require(not (calls or virtuals or prefixes), f"Unchecked hooks: {list(calls)} {list(virtuals)} {list(prefixes)}")
 
         # Two virtuals discriminate callers by their return address.
