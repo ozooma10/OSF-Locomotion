@@ -1,6 +1,6 @@
 # Player settings implementation plan
 
-**All five implementation phases are in place.** The [current menu](../assets/settings/osf.locomotion.json) has 23 settings and two unbound shortcuts. Responsive and Matched remain the defaults. See the [combined checks and remaining release work](SETTINGS_BASELINE.md#complete-menu) and the [player guide](../README.md#settings).
+**All five implementation phases are in place.** The [current menu](../assets/settings/osf.locomotion.json) has 24 settings and two unbound shortcuts. Responsive and Matched remain the defaults. See the [slide toggle checks](VALIDATION.md#combat-slides), [earlier menu checks](SETTINGS_BASELINE.md#complete-menu) and [player guide](../README.md#settings).
 
 The first use case is a player who likes Responsive turns and animation but wants to stop sooner. They should be able to shorten a jog stop without changing steady speed, acceleration, turning or how much their character leans at a given acceleration. The last distinction matters because a harder stop can itself change the pose.
 
@@ -46,7 +46,8 @@ Use 0.01 m/s precision. These intervals span existing profile endpoints and guar
 | Control | Key | Default and behavior |
 | --- | --- | --- |
 | Motion matching | `motionMatching` | On. Off retains optional 360° facing with native animations and travel. Custom speed and movement sliders then have no effect. |
-| Combat footwork | `combatLocomotion` | On. Requires matching. Off hands drawn-weapon legs back to Starfield, including lowered weapons. Facing is a separate choice. |
+| Combat footwork | `combatLocomotion` | On. Requires matching. Off hands ordinary drawn-weapon footwork back to Starfield, including lowered weapons. Facing and slides have separate controls. |
+| Combat slides | `slideAnimations` | On. Requires matching and Gymnastics rank 1. Off leaves both holstered and drawn slides to Starfield. Apply changes on the next slide and preserve the current recovery. |
 | Jump and landing animations | `jumpAnimations` | On. Off yields the ordinary airborne sequence through landing to Starfield. |
 | Wall bracing | `wallBracing` | On. Off removes the upper-body reaction. Keep obstruction detection, foot settling and sliding along walls. |
 

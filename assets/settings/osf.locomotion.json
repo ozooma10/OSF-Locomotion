@@ -139,7 +139,14 @@
         "key": "locomotion.combatLocomotion",
         "type": "bool",
         "label": "Combat footwork",
-        "hint": "Match leg movement while a weapon is drawn. Starfield handles aiming and recoil.",
+        "hint": "Match footwork with a weapon drawn. Starfield handles aiming and recoil. Combat slides have their own setting.",
+        "default": true
+      },
+      {
+        "key": "locomotion.slideAnimations",
+        "type": "bool",
+        "label": "Combat slides",
+        "hint": "Use OSF animations for the next slide, weapon drawn or holstered. Turn off for Starfield's slide. Requires motion matching and Gymnastics rank 1.",
         "default": true
       },
       {

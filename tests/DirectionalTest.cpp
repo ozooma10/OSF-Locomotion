@@ -2404,6 +2404,10 @@ namespace
 				"Raised weapon or LoweredWeapon360=false selects 8-way kCombatStrafeLowerBody");
 			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, true) == WeaponDrawnMotionPolicy::kYield,
 				"CombatLocomotion=false yields drawn legs to vanilla even while lowered360 is active");
+			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, true, true) == WeaponDrawnMotionPolicy::kCombatStrafeLowerBody,
+				"Drawn slide selects the combat bank independently of ordinary combat footwork");
+			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, false, true) == WeaponDrawnMotionPolicy::kYield,
+				"Slide request cannot claim a missing combat bank");
 		}
 
 		// 3. LoweredWeapon360Controller full lifecycle:

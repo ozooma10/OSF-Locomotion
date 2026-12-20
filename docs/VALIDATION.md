@@ -1,10 +1,18 @@
 # OSF Locomotion test results
 
+## Combat slides
+
+The Animations group now includes **Combat slides**, the 24th setting. All 21 C++ suites passed, including the slide handoff, weapon selection, native slide fallback and menu tests. Both DLLs compiled. The 80 reference walks and jogs reproduced the [previous trace](SETTINGS_BASELINE.md#slow-snappy-walk-stop-correction) byte for byte.
+
+The native Settings row export showed an editable, default-on boolean with no restart required. The offline OSF Settings 1.3.1 store read all 24 defaults, saved both endpoint configurations with slides off, reloaded them in fresh processes and restored the defaults on reset. Local evidence is under `build/slide-settings`.
+
+In-game verification of this control is pending. With Gymnastics rank 1, try all four combinations of **Combat slides** and **Combat footwork**. Sprint and crouch with weapons holstered and drawn. Check forward travel, the return to a crouch or run, a jump cancel and changes made during a slide. Reopen the menu and restart with slides off. The earlier menu captures below predate this control.
+
 ## Player settings
 
 December 19, 2026 · Steam 1.16.244.0 · [Settings evidence and gaps](SETTINGS_BASELINE.md#complete-menu)
 
-All 23 settings and both actions are implemented. The combined build reproduced the 80 reference stops and passed 8,052 weight-transfer and 11,928 movement and speed cases. The [combined release](SETTINGS_BASELINE.md#live-checks-with-the-complete-menu) passed 26 live checks for style changes, Custom jogging, jump ownership and reset. The [body-only live comparisons](SETTINGS_BASELINE.md#vanilla-speed-feel-in-starfield) used the earlier isolated build. Release sign-off is pending.
+The original 23-setting menu and both actions reproduced the 80 reference stops and passed 8,052 weight-transfer and 11,928 movement and speed cases. The [combined release](SETTINGS_BASELINE.md#live-checks-with-the-complete-menu) passed 26 live checks for style changes, Custom jogging, jump ownership and reset. The [body-only live comparisons](SETTINGS_BASELINE.md#vanilla-speed-feel-in-starfield) used the earlier isolated build. Release sign-off is pending.
 
 The [local Starfield checks](SETTINGS_BASELINE.md#local-in-game-menu-and-restart) covered the physical controller, keyboard, mouse, binding, reset and two process restarts. All 54 [Custom speed observations](SETTINGS_BASELINE.md#local-animation-review-at-the-limits) were within 0.8% of target. Weighted's early cadence difference settled. [Responsive profiling](SETTINGS_BASELINE.md#local-live-performance) measured 61.73 µs p95 at neutral and 65.30 µs at maximum. [Snappy’s slow walk correction](SETTINGS_BASELINE.md#slow-snappy-walk-stop-correction) reduced minimum-setting toe retreat from 14.21 / 15.93 cm to 0.18 / 0.20 cm in the two local side views. All 176 extra Responsive and Weighted traces matched their baseline, including two existing Responsive toe-drift failures at 30 Hz.
 

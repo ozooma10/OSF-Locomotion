@@ -541,7 +541,7 @@ namespace OSF::Locomotion::Movement
 	//   - kLowered360LowerBody  : weapon lowered + LoweredWeapon360 active -> holsteredBank 360-deg legs
 	//                             under Starfield's live lowered-weapon upper body
 	//   - kCombatStrafeLowerBody: raised/aiming/firing/combat OR LoweredWeapon360 off -> combatBank 8-way strafe legs
-	//   - kYield                : CombatLocomotion disabled (or required bank unavailable)
+	//   - kYield                : CombatLocomotion disabled outside a slide (or required bank unavailable)
 	enum class WeaponDrawnMotionPolicy : std::uint8_t
 	{
 		kYield = 0,
@@ -554,8 +554,11 @@ namespace OSF::Locomotion::Movement
 		bool loweredWeapon360Active,
 		bool forceTargetStrafe,
 		bool hasHolsteredBank,
-		bool hasCombatBank) noexcept
+		bool hasCombatBank,
+		bool combatSlide = false) noexcept
 	{
+		// Drawn slides use the combat bank even with ordinary combat footwork off.
+		if (combatSlide && hasCombatBank) return WeaponDrawnMotionPolicy::kCombatStrafeLowerBody;
 		if (!enableCombatLocomotion) {
 			return WeaponDrawnMotionPolicy::kYield;
 		}

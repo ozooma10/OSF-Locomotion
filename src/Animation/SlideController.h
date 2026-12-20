@@ -631,4 +631,20 @@ namespace OSF::Locomotion::Animation
 		float        m_slopePitchRad = 0.0f;
 		bool         m_needsClipRefresh = false;
 	};
+
+	// The native slide signal spans bank changes and outlives some interruptions.
+	// Only a fresh signal can start an OSF slide. Keep the current owner through
+	// the glide and let an existing recovery finish even if the option changed.
+	struct SlideHandoff
+	{
+		bool wasSliding = false;
+
+		[[nodiscard]] bool Update(bool animations, bool sliding, const SlideController& current) noexcept
+		{
+			const bool starting = sliding && !wasSliding;
+			wasSliding = sliding;
+			if (starting) return animations;
+			return sliding ? current.IsSliding() : current.IsActive();
+		}
+	};
 }

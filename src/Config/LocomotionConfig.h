@@ -70,6 +70,7 @@ namespace OSF::Locomotion::Config
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                    enableMotionMatching = true;
 		bool                    enableCombatLocomotion = true;
+		bool                    slideAnimations = true;
 		bool                    jumpAnimations = true;
 		bool                    wallBracing = true;
 		CustomSpeeds            customSpeeds{};
@@ -654,6 +655,8 @@ namespace OSF::Locomotion::Config
 					if (!detail::ReadKey(value, options.markerVk)) issues.general = true;
 				} else if (key == "presettogglekey") {
 					if (!detail::ReadKey(value, options.presetToggleVk)) issues.general = true;
+				} else if (key == "slideanimations") {
+					if (!detail::ReadBool(value, options.slideAnimations)) issues.general = true;
 				} else if (key == "jumpanimations") {
 					if (!detail::ReadBool(value, options.jumpAnimations)) issues.general = true;
 				} else if (key == "wallbracing") {
@@ -756,6 +759,7 @@ namespace OSF::Locomotion::Config
 		std::optional<bool>            combatLocomotion;
 		std::optional<double>          armCarriageDeg;
 		std::optional<BodyPercentages> body;
+		std::optional<bool> slideAnimations;
 		std::optional<bool> jumpAnimations;
 		std::optional<bool> wallBracing;
 		std::optional<CustomSpeeds> customSpeeds;
@@ -921,6 +925,7 @@ namespace OSF::Locomotion::Config
 			if (update.combatLocomotion) options.enableCombatLocomotion = *update.combatLocomotion;
 			if (update.armCarriageDeg) prefs.liveArm = static_cast<float>(*update.armCarriageDeg);
 			if (update.body) prefs.body = *update.body;
+			if (update.slideAnimations) options.slideAnimations = *update.slideAnimations;
 			if (update.jumpAnimations) options.jumpAnimations = *update.jumpAnimations;
 			if (update.wallBracing) options.wallBracing = *update.wallBracing;
 			if (update.customSpeeds) options.customSpeeds = *update.customSpeeds;

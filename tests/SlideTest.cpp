@@ -308,6 +308,12 @@ namespace
 		hCtrl.Configure(hDb);
 		cCtrl.Configure(cDb);
 
+		SlideHandoff handoff;
+		Check(!handoff.Update(false, true, hCtrl) && !handoff.Update(true, true, cCtrl),
+			"Enabling slides during a native glide cannot take over on a weapon change");
+		Check(!handoff.Update(true, false, cCtrl), "A native slide has no OSF exit");
+		Check(handoff.Update(true, true, hCtrl), "The next slide uses the enabled setting");
+
 		SlideInput in{};
 		in.dt = 1.0f / 60.0f;
 		in.isSliding = true;
@@ -329,11 +335,21 @@ namespace
 		}
 
 		// Simulate bank switch mid-slide (e.g. drawing weapon / Lowered360 -> Combat).
+		Check(handoff.Update(false, true, hCtrl), "Disabling slides preserves the current drop");
 		cCtrl.AdoptFrom(hCtrl);
 		const auto transferred = cCtrl.Update(cDb, in, -1, 0.0f);
 		Check(transferred.ownsPose && transferred.isSlidingPose && transferred.switchedClip &&
 		          !transferred.justStartedSlide && transferred.phase == SlidePhase::kLoop,
-			"Bank transfer past drop resumes directly in Combat FootOut_Loop instead of replaying drop-in");
+			"Bank transfer past drop resumes directly in the combat loop without replaying drop-in");
+		Check(handoff.Update(false, true, cCtrl) && handoff.Update(false, false, cCtrl),
+			"The OSF glide and its release survive a change of bank with slides disabled");
+		in.isSliding = false;
+		const auto exit = cCtrl.Update(cDb, in, transferred.clipIndex, transferred.entryTimeSec);
+		Check(exit.isExitingPose && handoff.Update(false, false, cCtrl),
+			"Disabling slides does not cut off the recovery");
+		Check(!handoff.Update(false, true, cCtrl), "A new slide during recovery uses the new setting");
+		cCtrl.OnYielded();
+		Check(!handoff.Update(true, true, cCtrl), "A yielded slide cannot replay its entry");
 	}
 
 	void TestSlopePitchSignAndPoseApplication(const MotionDatabase& hDb)

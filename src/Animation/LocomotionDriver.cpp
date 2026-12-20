@@ -323,6 +323,7 @@ namespace OSF::Locomotion::Animation
 		Matching::StopRotation         stopRotation;
 		WallResponse                   wall;
 		JumpHandoff                    jumpHandoff;
+		SlideHandoff                   slideHandoff;
 #if defined(OSF_PRIVATE_WALL)
 		WallReach                      wallReach;
 		WallStep                       wallStep;
@@ -4108,6 +4109,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->stopRotation = {};
 		m_impl->wall.Reset();
 		m_impl->jumpHandoff = {};
+		m_impl->slideHandoff = {};
 #if defined(OSF_PRIVATE_WALL)
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
@@ -4231,6 +4233,9 @@ namespace OSF::Locomotion::Animation
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
+				m_impl->slideHandoff = {};
+				m_impl->holsteredBank.slide.OnYielded();
+				m_impl->combatBank.slide.OnYielded();
 #if defined(OSF_PRIVATE_WALL)
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
@@ -4300,20 +4305,17 @@ namespace OSF::Locomotion::Animation
 			const bool wantsHolstered = baseCommon && (ctx.weaponState == 0) && !ctx.input.IsHeld(Input::Action::kDraw);
 			const bool loweredWeapon360Active = (ctx.weaponState != 0) && Movement::Directional::IsLoweredWeapon360Active();
 			const bool forceTargetStrafe = ctx.isPowerTargetAim && interactYield.powerCastHeld;
+			const bool wantsSlide = m_impl->slideHandoff.Update(
+				feelCfg.slideAnimations, ctx.isSliding, m_impl->ActiveBank().slide);
 			BankMode targetBankMode = BankMode::kNone;
 			if (baseCommon && ctx.weaponState != 0) {
-				// Route all weapon-drawn combat slides (including lowered-weapon 360° sprints)
-				// into combatBank so drawn weapons play the upright tactical KneesOut slide
-				// while holstered 360° keeps the full-body FootOut slide.
-				const bool weaponSlideActive =
-					(ctx.isSliding || m_impl->combatBank.slide.IsActive() || m_impl->holsteredBank.slide.IsActive()) &&
-					m_impl->combatBank.loaded && m_impl->combatBank.slide.IsConfigured();
 				const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
 					feelCfg.enableCombatLocomotion,
 					loweredWeapon360Active,
-					forceTargetStrafe || weaponSlideActive,
+					forceTargetStrafe,
 					m_impl->holsteredBank.loaded,
-					m_impl->combatBank.loaded);
+					m_impl->combatBank.loaded,
+					wantsSlide && m_impl->combatBank.slide.IsConfigured());
 				if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
 					targetBankMode = BankMode::kWeaponLowered360LowerBody;
 				} else if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
@@ -4587,7 +4589,11 @@ namespace OSF::Locomotion::Animation
 			airIn.isSwimming = ctx.isSwimming;
 			airIn.isClimbingLadder = ctx.isClimbingLadder;
 			airIn.isInCover = ctx.isInCover;
-			airIn.isSliding = ctx.isSliding && !activeBank.slide.IsConfigured();
+			// Use the same native handoff as a bank without slide clips. This also
+			// releases movement and foot placement while Starfield owns the pose.
+			const bool nativeSlide = ctx.isSliding &&
+				(!wantsSlide || targetBankMode == BankMode::kNone || !activeBank.slide.IsConfigured());
+			airIn.isSliding = nativeSlide;
 			airIn.isGravDashing = ctx.isGravDashing;
 			airIn.isExternalGlide = ctx.isExternalGlide;
 			airIn.externalYieldAirborne = leaseYieldAirborne || leaseYieldFullBody;
@@ -4601,7 +4607,7 @@ namespace OSF::Locomotion::Animation
 			const bool probeAirGround =
 				activeBank.airborne.IsAirborneOrLanding() || ctx.inJumpState || ctx.isInAir ||
 				(ctx.hasSyncJumpState && ctx.syncJumpState != 0);
-			const bool probeSlideGround = ctx.isSliding || activeBank.slide.IsActive();
+			const bool probeSlideGround = wantsSlide && !nativeSlide;
 			if (probeAirGround || probeSlideGround) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAirborneGroundRay);
 				RigMath::Vec3 probeNormal{ 0.0f, 0.0f, 1.0f };
@@ -4630,7 +4636,7 @@ namespace OSF::Locomotion::Animation
 
 			const bool externalMoveYield = leaseYieldMovement || extDriveActive || ctx.isGravDashing || ctx.isExternalGlide;
 			SlideStepResult slideStep{};
-			if (activeBank.slide.IsConfigured()) {
+			if (!nativeSlide && activeBank.slide.IsConfigured()) {
 				SlideInput slideIn{};
 				slideIn.dt = clampedDt;
 				slideIn.isSliding = ctx.isSliding;
@@ -4660,7 +4666,8 @@ namespace OSF::Locomotion::Animation
 				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose || slideStep.ownsPose);
 			query.slopeState = combatMode ? 0 : rawSlopeState;
 
-			const bool wantsActive = (targetBankMode != BankMode::kNone) && !airStep.shouldYieldToVanilla;
+			const bool wantsActive = targetBankMode != BankMode::kNone && !airStep.shouldYieldToVanilla &&
+				(ctx.weaponState == 0 || feelCfg.enableCombatLocomotion || slideStep.ownsPose);
 			const bool holsteredSmoothActive =
 				wantsActive &&
 				(targetBankMode == BankMode::kHolsteredFullBody ||
@@ -4745,14 +4752,12 @@ namespace OSF::Locomotion::Animation
 				ctx.isClimbingLadder || ctx.isMantling || ctx.isGravDashing ||
 				isBoostOrGlide || ctx.isFurnitureExit || ctx.isPairedAnim ||
 				ctx.isStaggered || ctx.isBleedingOut || interactYield.fullBodyActionHeld;
-			const bool blockSlideFacingFallback = ctx.isSliding && !activeBank.slide.IsConfigured();
-			const bool lockSlideHeading = (ctx.isSliding || slideStep.isSlidingPose) && activeBank.slide.IsConfigured();
 			Movement::Directional::SetInteractionFacingBlocked(interactYield.fullBodyActionHeld || stationaryAnimObj ||
-				(stationaryPowerCast && !allowPowerTargetAim) || ctx.isInCover || blockSlideFacingFallback ||
+				(stationaryPowerCast && !allowPowerTargetAim) || ctx.isInCover || nativeSlide ||
 				ctx.isMantling || ctx.isClimbingLadder);
 			Movement::Directional::SetLoweredWeapon360Blocked(blockLowered360Special);
 			Movement::Directional::SetPowerTargetAimActive(allowPowerTargetAim);
-			Movement::Directional::SetSlideHeadingLock(lockSlideHeading);
+			Movement::Directional::SetSlideHeadingLock(slideStep.isSlidingPose);
 			Movement::Directional::SetNativeMovementOverride(realNativeOverride);
 			// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so Frame-0 transitions
 			// between Weapon-Lowered Free-360° and 8-Way Combat Strafe carry velocity with zero 1-frame gap.
