@@ -529,7 +529,26 @@ Compared both directions from the side at the same 1.09 m/s Custom walk speed. R
 | Snappy | 0.29 / 0.32 → 0.22 / 0.18 | 11.51 / 7.58 → 14.21 / 15.93 |
 | Weighted | 0.12 / 0.14 → 0.15 / 0.18 | 0.12 / 0.14 → 1.65 / 1.51 |
 
-**Hold visual sign-off on Snappy's slow walk stop.** In both directions the trailing boot moves back farther at minimum as the heel rises. On the return it moves about 16 cm over 142 ms with the ankle rising from 13.0 to 16.3 cm. The smaller low-toe readings do not account for that motion. These observations cannot establish how much weight the toe supports or isolate the responsible control. Review `build/p6/review/Walk-stops.mp4` at quarter speed, especially the second Snappy stop around 19.6 s. Compare matching foot phases before changing tuning. No animation code or ranges changed in this pass.
+The baseline return showed about 16 cm of backward travel in 142 ms as the ankle rose from 13.0 to 16.3 cm. See the second Snappy stop around 19.6 s in `build/p6/review/Walk-stops.mp4`. The low-toe check missed most of the motion.
+
+#### Slow Snappy walk-stop correction
+
+The outgoing loop pulled the trailing boot back while the capsule braked, before the incoming heel took support. An ankle pin alone also let the ball move back as the heel rose. For straight, flat Snappy walks below Matched speed, `171cdf0` carries the last low toe position through the handoff and eases toward the recorded stance as the heel lifts. The slider ranges and braking model are unchanged.
+
+Repeated both 8.05 s walks on this PC with release DLL `6D1FA14D`, the same pack `44FF5FEC` and the original slider values. Local runs `20261220-010654-885` (minimum) and `20261220-010906-572` (neutral) loaded the expected DLLs and removed their temporary profiles. The test build excluded the unrelated slide work in progress. Each cell shows the worst continuous toe retreat across both feet, outbound / return, including heel rise. Units are cm.
+
+| Style | Minimum before → after | Neutral before → after |
+| --- | --- | --- |
+| Responsive | 11.05 / 0.81 → 11.74 / 0.93 | 12.06 / 9.43 → 12.07 / 14.40 |
+| Snappy | 14.21 / 15.93 → 0.18 / 0.20 | 11.51 / 7.58 → 0.30 / 0.34 |
+| Weighted | 1.65 / 1.51 → 0.09 / 0.17 | 0.12 / 0.14 → 0.29 / 0.29 |
+
+**The two Snappy minimum stops passed visual review.** At release, the trailing ankle was 14.8–16.0 cm behind the capsule before and 15.1–15.7 cm behind afterward. In the aligned frames the boot rolls up without the previous backward scrape. No new hitch was visible in the Responsive or Weighted comparisons. Live foot phase varies, particularly on the Responsive return. Compare the fixed-timing traces below for regressions. Local quarter-speed clips under `build/p7/review` include `Snappy-minimum.mp4` and each tuning's `Walk-stops.mp4` in `SideLow` and `SideNeutral`.
+
+- The matching test now checks 7.35, 8.00, 8.05 and 8.10 s releases from idle at 30, 60, 120 and 144 Hz. It measures continuous passes lasting at least 30 ms in the first 350 ms, with ankle height ≤17 cm and toe height ≤2.5 cm. The 2 cm limit caught 15 of 16 cases before the fix. All 16 passed afterward, worst 0.42 cm.
+- A wider diagnostic sweep of 47 release ticks per rate reduced peak retreat from 29.3 to 4.0 cm. Four of 188 cases still exceeded 2 cm, down from 75. These were 429 ticks at 60 Hz, 858 at 120 Hz and 1,033 and 1,236 at 144 Hz. See `build/p7/ref188.log` and `new13.log`.
+- All 80 reference stops reproduced the same 26,518 samples (SHA-256 `C90B079B8D59031891073737FC26BF06090B30444330FF4EF0B0914E03F16A3E`). All 11,928 menu and 8,052 body cases passed, along with matching, foot lock, motion quality and settings tests.
+- A separate 176-case slow Custom replay varied release timing around 8.05 s for Responsive and Weighted, using neutral and minimum acceleration, stopping distance and weight transfer. Before and after CSVs in `build/p7/controls-*.csv` matched byte for byte (SHA-256 `1EEF14B6109F89D42CADD60ECF88EC0D0F56116A5AB1F845D7C60B960FE76CC9`). Both builds passed 174 cases. At 30 Hz and minimum tuning, Responsive releases after 241 and 242 ticks had 1.55 and 1.56 cm of braking toe drift against the existing 1.50 cm limit. This measures the incoming foot after support starts.
 
 ### Local live performance
 
@@ -544,4 +563,4 @@ Both runs passed the 300 µs mean and p95 budget. The worst individual frames we
 
 ### Remaining release checks
 
-Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. The Snappy walk-stop review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
+Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. Follow up on the two Responsive 30 Hz cases and the four remaining Snappy timing outliers in the [slow walk review](#slow-snappy-walk-stop-correction). The wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remains open.
