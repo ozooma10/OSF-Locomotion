@@ -32,6 +32,7 @@ namespace OSF::Locomotion::Animation
 		float        localTimeSec = 0.0f;
 		float        durationSec = 0.0f;
 		float        playRate = 1.0f;
+		float        fadeRateScale = 1.0f; // retime the outgoing pose without changing capsule speed
 		bool         isLoop = false;
 
 		// Blend envelope state (UE 5.8 hierarchical FAnimNode_BlendStack: each slot advances its own
@@ -155,6 +156,7 @@ namespace OSF::Locomotion::Animation
 			dst.localTimeSec = std::clamp(startTimeSec, 0.0f, std::max(0.0f, durationSec));
 			dst.durationSec = std::max(0.0f, durationSec);
 			dst.playRate = playRate;
+			dst.fadeRateScale = 1.f;
 			dst.isLoop = isLoop;
 			dst.isPrimary = true;
 			dst.freezeBlendIn = false;
@@ -326,7 +328,7 @@ namespace OSF::Locomotion::Animation
 			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 			for (auto& s : m_slots) {
 				if (!s.active) continue;
-				s.localTimeSec += dt * s.playRate;
+				s.localTimeSec += dt * s.playRate * s.fadeRateScale;
 				if (s.isLoop) {
 					if (s.durationSec > 1e-4f) {
 						s.localTimeSec = std::fmod(s.localTimeSec, s.durationSec);

@@ -4104,6 +4104,7 @@ namespace
 							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
 							MotionMatcher::StopRootBlendScale(nc, q));
 						incoming.poseIndex = SprintPivotPose(db, curC, q);
+						BrakeOutgoingSprint(bs, db, nc, q);
 					}
 					const bool relPins = stopReady || t180Canc || (!curCommitT180 && revTrig) ||
 						nc.isTurn || nc.isStart || nc.isStop || nc.isMicroStep || nc.gait == ClipGait::kIdle;
@@ -5069,6 +5070,86 @@ namespace
 		}
 	}
 
+	// The recordings started mid-stride. Recreate both entry phases directly,
+	// without asking a replay from idle to choose the same leading foot.
+	void TestSprintSwing(const MotionDatabase& db, const ClipLibrary& lib, const LegChainIndices& left)
+	{
+		const auto index = [&](std::string_view name) {
+			return static_cast<int>(std::ranges::find(db.clips, name, &ClipEntry::name) - db.clips.begin());
+		};
+		const int loop = index("M_Relaxed_Sprint_Loop_F");
+		const int turn = index("M_Relaxed_Sprint_Turn_180_L_Rfoot");
+		if (loop >= static_cast<int>(db.clips.size()) || turn >= static_cast<int>(db.clips.size())) {
+			Check(false, "Missing sprint reversal clips");
+			return;
+		}
+		const auto& pivot = db.clips[turn];
+		const auto& sprint = db.clips[loop];
+		QueryFeatures held{};
+		held.steerSprint = held.sprintHeld = true;
+		for (bool early : { false, true }) {
+			BlendStack stack;
+			auto& from = stack.PushClip(loop, .8f, true, sprint.DurationSec(), early ? 1.2f : 1.f, .1f);
+			stack.PushClip(turn, pivot.apexFrame / pivot.fps - (early ? .45f : .25f), false, pivot.DurationSec(), 1.f, .21f);
+			BrakeOutgoingSprint(stack, db, pivot, held);
+			Check(!from.isPrimary && from.fadeRateScale == 1.f, "An early pivot or natural sprint keeps its outgoing cadence");
+		}
+		const auto count = lib.skeleton->num_soa_joints();
+		ozz::animation::SamplingJob::Context contexts[2];
+		std::vector<ozz::math::SoaTransform> samples[2], output(count);
+		for (auto& ctx : contexts) ctx.Resize(lib.NumJoints());
+		for (auto& sample : samples) sample.resize(count);
+		std::vector<InertialPoseJoint> pose;
+
+		struct Entry { float loopFrame, turnFrame, speed; };
+		for (const auto entry : { Entry{ 26.21f, 24.f, 6.65f }, Entry{ 25.81f, 23.f, 6.94f } }) {
+			QueryFeatures q{};
+			q.steerSprint = q.sprintHeld = true;
+			q.actualSpeedXY = entry.speed;
+			const float duration = MotionMatcher::TurnEntryBlendSec(pivot, q);
+			constexpr float dt = .02f;
+			BlendStack stack;
+			stack.PushClip(loop, entry.loopFrame / db.clips[loop].fps, true, db.clips[loop].DurationSec(), 1.10f, .1f);
+			stack.PushClip(turn, entry.turnFrame / pivot.fps, false, pivot.DurationSec(), .94f,
+				duration, 0.f, BlendCurve::kQuintic, dt);
+			BrakeOutgoingSprint(stack, db, pivot, q);
+			float peak = 0.f;
+			LegFkSnapshot prev{};
+			for (int i = 0; i < 12; ++i) {
+				if (i) stack.AdvanceSlots(dt);
+				ozz::animation::BlendingJob::Layer layers[2]{};
+				int n = 0;
+				for (const auto& slot : stack.Slots()) {
+					if (!slot.active || slot.weight <= 0.f) continue;
+					ozz::animation::SamplingJob sample;
+					sample.animation = lib.animations[slot.poseIndex].get();
+					sample.context = &contexts[n];
+					sample.ratio = slot.localTimeSec / slot.durationSec;
+					sample.output = ozz::make_span(samples[n]);
+					Check(sample.Run(), "Sample sprint pose");
+					layers[n].weight = slot.weight;
+					layers[n].transform = ozz::make_span(samples[n]);
+					++n;
+				}
+				ozz::animation::BlendingJob blend;
+				blend.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(layers, n);
+				blend.rest_pose = lib.skeleton->joint_rest_poses();
+				blend.output = ozz::make_span(output);
+				Check(blend.Run(), "Blend sprint reversal");
+				UnpackSoaToAoS(output, lib.NumJoints(), pose);
+				const auto fk = ComputeLegFk(pose, left);
+				if (i) {
+					float dot = 0.f;
+					for (int j = 0; j < 4; ++j) dot += prev.calfRot[j] * fk.calfRot[j];
+					peak = std::max(peak, 2.f * std::acos(std::min(1.f, std::abs(dot))) * OSF::Locomotion::Math::kRadToDeg);
+				}
+				prev = fk;
+			}
+			std::printf("Sprint entry %.2f -> %.0f: peak calf step %.2f degrees at 50 Hz\n", entry.loopFrame, entry.turnFrame, peak);
+			Check(peak > 0.f && peak < 25.f, "Sprint loop hands off without accelerating through the braking swing");
+		}
+	}
+
 	void TestSprintPivotClearance(const MotionDatabase& db, const ClipLibrary& lib)
 	{
 		// Support comes from the provider's braking pose. A replacement may
@@ -5470,6 +5551,7 @@ namespace
 		const int numJoints = lib.NumJoints();
 		const auto numSoa = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
 
+		TestSprintSwing(db, lib, left);
 		int walkPlants[2]{};
 		int resumedStops[2]{};
 		int latePlants[2]{};

@@ -49,6 +49,29 @@ namespace OSF::Locomotion::Animation
 		return index;
 	}
 
+	// The sprint loop can finish a second forward swing while the turn is
+	// already braking. Slow only the fading stride, keeping its contacts
+	// in phase with its pose and the incoming pivot on its original clock.
+	inline void BrakeOutgoingSprint(BlendStack& stack, const Matching::MotionDatabase& db,
+		const Matching::ClipEntry& next, const Matching::QueryFeatures& q) noexcept
+	{
+		if (!q.steerSprint || !next.isTurn || !next.isTurn180 || next.gait != Matching::ClipGait::kSprint ||
+		    q.slopeState || q.strafeMode || q.isCrouching || !next.apexFrame || next.fps <= 0.f) return;
+		const auto* incoming = stack.PrimarySlot();
+		if (!incoming) return;
+		// Early entries still need the outgoing leg to finish its swing.
+		const float untilPlant = next.apexFrame / next.fps - incoming->localTimeSec;
+		const float lateEntry = 1.f - Math::Smoothstep(.34f, .40f, untilPlant);
+		for (auto& slot : stack.MutableSlots()) {
+			if (!slot.active || slot.isPrimary || !slot.isLoop || slot.weight <= 0.f ||
+			    static_cast<std::size_t>(slot.clipIndex) >= db.clips.size()) continue;
+			const auto& from = db.clips[slot.clipIndex];
+			if (from.gait != Matching::ClipGait::kSprint || from.requiresGroundSelector || from.slopeDir) continue;
+			const float accelerated = Math::Smoothstep(1.f, 1.10f, slot.playRate);
+			slot.fadeRateScale = std::lerp(1.f, .55f, lateEntry * accelerated);
+		}
+	}
+
 	// While the outgoing sprint is still advancing, the two sampled poses
 	// can put the incoming braking foot on the floor well before its plant.
 	// Use the apex contact from this provider's clip, independent of turn side.

@@ -2128,6 +2128,7 @@ namespace OSF::Locomotion::Animation
 								initElapsed, runningStop ? 4.0f / 3.0f : upperProfileScale,
 								Matching::MotionMatcher::StopRootBlendScale(nextClip, query));
 							incoming.poseIndex = poseIndex;
+							if (!combatMode && !lowerBodyOnly) BrakeOutgoingSprint(blendStack, db, nextClip, query);
 							if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 								stackInertializer.TriggerTransition(displayedPose, 0.09f);
 							}
