@@ -139,9 +139,7 @@ namespace OSF::Locomotion::Audio
 
 		// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
 		const CachedFootstepTags* g_cachedTags = nullptr;
-		std::uintptr_t            g_expectedVtblAddr = 0;
 
-		std::atomic_bool          g_rawLayoutSupported{ false };
 		std::atomic_bool          g_installed{ false };
 		std::atomic_bool          g_enabled{ true };
 		std::atomic_bool           g_locomotionActive{ false };
@@ -286,7 +284,6 @@ namespace OSF::Locomotion::Audio
 		{
 			if (!tag || tag->empty()) return false;
 			auto* sink = static_cast<GraphSink*>(&player);
-			if (*reinterpret_cast<const std::uintptr_t*>(sink) != g_expectedVtblAddr) return false;
 
 			BSAnimationGraphEventCompat event{ &player, *tag, g_cachedTags->empty };
 			const bool previous = std::exchange(g_inSyntheticDispatch, true);
@@ -296,21 +293,11 @@ namespace OSF::Locomotion::Audio
 		}
 	}
 
-	void Footsteps::SetRawLayoutSupport(bool supported) noexcept
-	{
-		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
-	}
-
 	bool Footsteps::InstallHook()
 	{
 		if (g_installed.load(std::memory_order_acquire)) {
 			return true;
 		}
-		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-			REX::WARN("[Audio] FootstepAudioBridge skipped: unverified Starfield version");
-			return false;
-		}
-
 		if (!State::OptionalBinding::Rva(kPlayerGraphSinkVtbl)) {
 			REX::WARN("[Audio] Player graph sink unavailable");
 			return false;
@@ -318,7 +305,6 @@ namespace OSF::Locomotion::Audio
 		if (!g_cachedTags) {
 			g_cachedTags = new CachedFootstepTags();
 		}
-		g_expectedVtblAddr = kPlayerGraphSinkVtbl.address();
 
 		auto& hook = PlayerGraphEvent::Original();
 		if (!hook.Init() || !hook.Enable()) {
@@ -395,8 +381,7 @@ namespace OSF::Locomotion::Audio
 
 	bool Footsteps::NotifyPlayerAnimGraph(RE::PlayerCharacter* player, const char* eventTag) noexcept
 	{
-		if (!player || !eventTag || eventTag[0] == '\0' ||
-		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+		if (!player || !eventTag || eventTag[0] == '\0') {
 			return false;
 		}
 		auto fn = NotifyAnimationGraph::Original.load(std::memory_order_acquire);

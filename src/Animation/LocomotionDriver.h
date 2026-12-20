@@ -72,7 +72,6 @@ namespace OSF::Locomotion::Animation
 		bool              isWearingSpacesuit = false;
 		bool              osfBlocksLocomotion = false;
 		bool              hasPreRoot = false;
-		bool              terrainProbeAllowed = false;
 		RE::PlayerCharacter* player = nullptr;
 		RigMath::Transform preRoot{};
 		Input::Snapshot   input{};

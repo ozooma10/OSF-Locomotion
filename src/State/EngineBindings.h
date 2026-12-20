@@ -7,6 +7,16 @@
 
 namespace OSF::Locomotion::State
 {
+	// PlayerCamera stores untyped slots. The partial ThirdPersonState view requires
+	// both a matching dynamic type and the third-person state ID.
+	[[nodiscard]] inline bool IsThirdPersonState(const void* state) noexcept
+	{
+		if (!state) return false;
+		static const auto table = RE::VTABLE::ThirdPersonState[0].address();
+		return *static_cast<const std::uintptr_t*>(state) == table &&
+			*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(state) + 0x50) == RE::CameraState::kThirdPerson;
+	}
+
 	// IDDB::offset terminates on a missing entry and does not bounds-check v5 IDs
 	// in this pin. Use this view only for capabilities with a working fallback.
 	struct OptionalBinding : private REL::IDDB

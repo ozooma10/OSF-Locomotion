@@ -134,13 +134,6 @@ namespace OSF::Locomotion::Input
 				g_bindings = defaults;
 				return;
 			}
-			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(cm);
-			const auto expectedVptr = REL::Relocation<std::uintptr_t>{ RE::VTABLE::ControlMap[0] }.address();
-			if (liveVptr != expectedVptr) {
-				g_bindings = defaults;
-				return;
-			}
-
 			ActionBindingTable next{};
 			auto ingestDevice = [&](RE::InputEvent::DeviceType reDev, BindingDevice bDev) noexcept {
 				const auto mappings = cm->GetMappings(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay, reDev);
@@ -332,19 +325,6 @@ namespace OSF::Locomotion::Input
 
 		bool PerformInputProcessing::Install()
 		{
-			auto* ui = RE::UI::GetSingleton();
-			if (!ui) {
-				REX::ERROR("[Input] RE::UI singleton is null; layout unverifiable");
-				return false;
-			}
-			auto*      receiver = static_cast<RE::BSInputEventReceiver*>(ui);
-			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(receiver);
-			const REL::Relocation<std::uintptr_t> vtbl{ kReceiverVtbl };
-			if (liveVptr != vtbl.address()) {
-				REX::ERROR("[Input] UI BSInputEventReceiver vptr mismatch ({:#x} != ID {} {:#x}); refusing input hook",
-					liveVptr, kReceiverVtbl.id(), vtbl.address());
-				return false;
-			}
 			auto& hook = Original();
 			if (hook.GetEnabled()) return true;
 

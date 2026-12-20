@@ -2,7 +2,6 @@
 
 namespace OSF::Locomotion::Telemetry::Observer
 {
-	void SetRawLayoutSupport(bool supported) noexcept;
 	[[nodiscard]] bool InstallHook();
 
 	void ToggleRecording();

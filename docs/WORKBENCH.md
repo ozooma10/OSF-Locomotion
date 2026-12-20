@@ -124,6 +124,18 @@ The pose CSV also records blended contact curves, IK lock weights and world toe 
 
 Compare the `SW` lines in replay with the original F7 clip indices. The replay carries blended speed and yaw from the previous pose into the next movement step of a reversal. It passes zero neutral yaw through the stop correction. In the recording, compare the filter target `stop_heading` (radians, −1 when inactive), `commit_heading` and actor `heading` across the turn. A turning clip with a frozen heading is a failure even if the offline replay finishes the turn. Older captures omit `stop_heading`.
 
+### Offline hook check
+
+Run this from the repository root with Python, `pefile`, a clean Steam 1.16.244.0 executable and its matching Address Library. Adjust the paths for your installation.
+
+```powershell
+$exe = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield\Starfield.exe'
+$library = Join-Path $env:XSE_SF_MODS_PATH 'Address Library for SFSE Plugins\SFSE\Plugins\versionlib-1-16-244-0.bin'
+python tools/workbench/verify_hooks.py $exe $library
+```
+
+The [verifier](../tools/workbench/verify_hooks.py) reads the plugin's hook declarations and the pinned CommonLibSF vtable arrays. It checks 17 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference and the optional weapon wrapper. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
+
 ## Live tests
 
 ### Cloud runners (preferred when online)

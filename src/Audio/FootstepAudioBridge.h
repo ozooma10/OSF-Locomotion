@@ -18,7 +18,6 @@ namespace RE
 
 namespace OSF::Locomotion::Audio::Footsteps
 {
-	void SetRawLayoutSupport(bool supported) noexcept;
 	[[nodiscard]] bool InstallHook();
 
 	void SetEnabled(bool enabled) noexcept;

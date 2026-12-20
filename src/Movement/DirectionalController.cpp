@@ -52,11 +52,9 @@ namespace OSF::Locomotion::Movement
 		// off at startup and outside third person. Clear it and reset movement
 		// in ThirdPersonState::End (slot 11), SyncMenuAndCameraState and OnWorldReset.
 		constexpr REL::ID        kScreenSpaceSettingId{ 923352 };
-		constexpr const char*    kExpectedSettingName = "bUseScreenSpaceMovement:Controls";
 
 		constexpr auto kThirdPersonStateVtbl = RE::VTABLE::ThirdPersonState[0];
 		constexpr std::size_t    kThirdPersonIsFreeRotSlot = 22;     // +0xB0 = 0x141e95320 (verified 1.16.244.0)
-		constexpr std::ptrdiff_t kTpStateIdOffset = 0x50;
 		constexpr std::ptrdiff_t kTpFreeRotXOffset = 0x1E4;
 		constexpr std::ptrdiff_t kTpPrevFreeRotXOffset = 0x248;
 		constexpr std::ptrdiff_t kTpVanityBlendOffset = 0x264;       // vanity camera blend [0..1] (0x141e959b0)
@@ -67,20 +65,13 @@ namespace OSF::Locomotion::Movement
 
 		// Mouse look forces camera-relative heading through both virtual and direct calls.
 		constexpr auto kPlayerCharacterVtbl = RE::VTABLE::PlayerCharacter[41];
-		// Target: PlayerCharacter::ShouldTurnWithCamera (ID 102676, RVA 0x1a338b0)
-
 		constexpr REL::ID        kFilterMovementDataId{ 102905 };
-
 		constexpr REL::ID        kSmoothScreenSpaceTurnId{ 102908 };
-
 		constexpr REL::ID        kYawRateHelperId{ 102708 };
-
 		constexpr REL::ID        kTpCameraNodeUpdateId{ 113343 };
-
 		constexpr REL::ID        kGraphVarsUpdateId{ 102724 };
 		constexpr REL::ID        kApplyMovementId{ 82091 };
-		constexpr std::ptrdiff_t kApplyMoveShouldTurnOff = 0x4A4;    // 0x1412b0614 (6-byte virtual call [rax+0xbf0])
-		constexpr std::ptrdiff_t kApplyMoveShouldTurnLen = 6;
+		constexpr std::ptrdiff_t kApplyMoveShouldTurnReturn = 0x4AA;
 
 		constexpr REL::ID        kActorCharMoveId{ 1016717 };
 		constexpr REL::ID        kCommitMoveHelperId{ 57401 };
@@ -108,7 +99,6 @@ namespace OSF::Locomotion::Movement
 
 		constexpr auto kPlayerApplyMoveVtbl = RE::VTABLE::PlayerCharacter[39];
 		constexpr auto kArbiterSetDeltaVtbl = RE::VTABLE::MovementPostUpdateArbiter[2];
-		constexpr std::ptrdiff_t kPlayerApplyMoveSubobjOffset = 0x38;
 
 		constexpr auto kPlayerFilterVtbl = RE::VTABLE::PlayerCharacter[0];
 		constexpr std::ptrdiff_t kPlayerFilterSubobjectOffset = 0x6A0;
@@ -129,7 +119,6 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool                                     g_extDrive3DActive{ false };
 		std::atomic_bool                                     g_extDriveLeftGround{ false };
 		std::atomic<std::uint64_t>                           g_lastExtDriveActiveNs{ 0 };
-		std::atomic<void*>                                   g_cachedPlayerCharCtrl{ nullptr };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t>                           g_ext3DDriveLogCount{ 0u };
 #endif
@@ -147,8 +136,6 @@ namespace OSF::Locomotion::Movement
 		std::uintptr_t                                       g_groundController = 0;  // g_stateLock, identity only
 		GroundPosition                                       g_groundPosition;  // g_stateLock
 
-		std::atomic_bool   g_rawLayoutSupported{ false };
-		std::atomic_bool   g_settingVerified{ false };
 		std::atomic_bool   g_rigCompatible{ false };
 		std::atomic_bool   g_effectiveDirectionalEnabled{ false };
 		std::atomic_bool   g_active{ false };
@@ -269,7 +256,7 @@ namespace OSF::Locomotion::Movement
 
 		const RE::MiddleHighProcessData* MiddleHigh(const RE::PlayerCharacter* player) noexcept
 		{
-			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) return nullptr;
+			if (!player) return nullptr;
 			const auto* process = player->currentProcess;
 			return process ? process->middleHigh : nullptr;
 		}
@@ -332,18 +319,10 @@ namespace OSF::Locomotion::Movement
 			return out;
 		}
 
-		bool HasVtableSubobjectOffset(REL::ID id, std::uint32_t expectedOffset) noexcept
-		{
-			const auto  vtbl = REL::Relocation<std::uintptr_t>{ id }.address();
-			if (!vtbl) return false;
-			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
-			return locator && locator[1] == expectedOffset;
-		}
-
 		bool IsInThirdPersonCameraNow() noexcept
 		{
 			const auto* cam = RE::PlayerCamera::GetSingleton();
-			return cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+			return cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
 		}
 
 		struct ScreenSpaceMovement
@@ -516,24 +495,6 @@ namespace OSF::Locomotion::Movement
 			return *setting.get();
 		}
 
-		void WriteScreenSpaceSetting(bool enable) noexcept
-		{
-			if (g_settingVerified.load(std::memory_order_relaxed)) {
-				ScreenSpaceSetting().SetBool(enable);
-			}
-		}
-
-		bool IsValidThirdPersonState(const void* tp) noexcept
-		{
-			if (!tp) return false;
-			const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(tp);
-			const auto expected = REL::Relocation<std::uintptr_t>{ kThirdPersonStateVtbl }.address();
-			if (liveVptr != expected) return false;
-			const auto stateId = *reinterpret_cast<const std::uint32_t*>(
-				reinterpret_cast<const std::byte*>(tp) + kTpStateIdOffset);
-			return stateId == RE::CameraState::kThirdPerson;
-		}
-
 		ThirdPersonFreeRotState ReadThirdPersonFreeRot(const RE::ThirdPersonState& camera) noexcept
 		{
 			const auto* bytes = reinterpret_cast<const std::byte*>(&camera);
@@ -611,10 +572,10 @@ namespace OSF::Locomotion::Movement
 
 			const bool hadOurOwnership = g_wasScreenSpaceApplied || g_was360ActiveIn3P;
 			if (g_wasScreenSpaceApplied) {
-				WriteScreenSpaceSetting(false);
+				ScreenSpaceSetting().SetBool(false);
 				g_wasScreenSpaceApplied = false;
 			}
-			if (hadOurOwnership && g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(tpState)) {
+			if (hadOurOwnership && State::IsThirdPersonState(tpState)) {
 				auto& third = *static_cast<RE::ThirdPersonState*>(tpState);
 				auto tpFreeRot = ReadThirdPersonFreeRot(third);
 				DisarmScreenSpaceFreeRotation(tpFreeRot);
@@ -636,15 +597,12 @@ namespace OSF::Locomotion::Movement
 
 			static void Modified(void* self)
 			{
-				if (g_rawLayoutSupported.load(std::memory_order_relaxed) && IsValidThirdPersonState(self)) {
+				if (State::IsThirdPersonState(self)) {
 					DisarmThirdPersonOwnership(self);
 				}
 				Original()(self);
 			}
 		};
-
-		// Verified 1.16.244.0 ControlMap vtable for safe active-context inspection (Hand Scanner kMonocle).
-		constexpr auto kControlMapVtbl = RE::VTABLE::ControlMap[0];
 
 		bool ProbeHandScannerOpenMainThread() noexcept
 		{
@@ -654,30 +612,18 @@ namespace OSF::Locomotion::Movement
 					return true;
 				}
 			}
-			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				if (const auto* cm = RE::ControlMap::GetSingleton()) {
-					const auto liveVptr = *reinterpret_cast<const std::uintptr_t*>(cm);
-					const auto expectedVptr = REL::Relocation<std::uintptr_t>{ kControlMapVtbl }.address();
-					if (liveVptr == expectedVptr) {
-						const auto active = cm->GetActiveInputContexts();
-						if (active.size() <= 64u) {
-							for (const auto& entry : active) {
-								if (entry.inputContextID == RE::UserEvents::INPUT_CONTEXT_ID::kMonocle) {
-									return true;
-								}
-							}
-						}
-					}
-				}
-			}
-			return false;
+			const auto* controls = RE::ControlMap::GetSingleton();
+			if (!controls) return false;
+			const auto active = controls->GetActiveInputContexts();
+			return active.size() <= 64u && std::ranges::contains(active, RE::UserEvents::INPUT_CONTEXT_ID::kMonocle,
+				&RE::ControlMap::ActiveInputContext::inputContextID);
 		}
 
 		// Reads Starfield's live SpeedMult ActorValue (ActorValue::GetSingleton() ID 43134, speedMult +0x270,
 		// ActorValueOwner subobject at TESObjectREFR +0x70 — verified 1.16.244.0).
 		float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player) noexcept
 		{
-			if (!player || !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!player) {
 				return 1.0f;
 			}
 			const auto* avs = RE::ActorValue::GetSingleton();
@@ -743,7 +689,7 @@ namespace OSF::Locomotion::Movement
 
 		void ThirdPersonUpdate::Modified(void* self, void* cameraNode)
 		{
-			if (!g_rawLayoutSupported.load(std::memory_order_relaxed) || !IsValidThirdPersonState(self)) {
+			if (!State::IsThirdPersonState(self)) {
 				Original()(self, cameraNode);
 				return;
 			}
@@ -757,7 +703,7 @@ namespace OSF::Locomotion::Movement
 			auto& freeRotEnabled = *reinterpret_cast<std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
 
 			auto* cam = RE::PlayerCamera::GetSingleton();
-			const bool inThirdPersonNow = cam && (cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+			const bool inThirdPersonNow = cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
 			const auto input = Input::ReadSnapshot();
 			const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 			const auto osfQuery = player ? State::InterOp::QueryOSFPlaybackOn(player) : State::OSFPlaybackQuery{};
@@ -871,7 +817,7 @@ namespace OSF::Locomotion::Movement
 				bool tpFreeRotModified = false;
 
 				if (wantsSettingOn != g_wasScreenSpaceApplied) {
-					WriteScreenSpaceSetting(wantsSettingOn);
+					ScreenSpaceSetting().SetBool(wantsSettingOn);
 					if (!wantsSettingOn) {
 						// Pop-free handback when disabling via F6 or leaving kThirdPerson (e.g. kPCTransition).
 						DisarmScreenSpaceFreeRotation(tpFreeRot);
@@ -1304,7 +1250,6 @@ namespace OSF::Locomotion::Movement
 			if (!g_playerMove.active || !ctrl || !moveInput) {
 				return;
 			}
-			g_cachedPlayerCharCtrl.store(ctrl, std::memory_order_relaxed);
 			auto& bus = API::CharacterBus::GetSingleton();
 			const auto extDrive = bus.QueryActiveMovementDrive();
 			const bool wants3D =
@@ -1424,7 +1369,7 @@ namespace OSF::Locomotion::Movement
 			static auto& Original()
 			{
 				static REL::THookVFT<ControllerPosition> hook{ "[Directional] bhkCharProxyController::GetInterpolatedPosition",
-					kProxyControllerVtbl, 0x248 / sizeof(void*), Modified };
+					kProxyControllerVtbl, 73, Modified };
 				return hook;
 			}
 
@@ -1640,13 +1585,7 @@ namespace OSF::Locomotion::Movement
 			{
 				if (charContext && IsExternal3DTraversalActive()) {
 					auto* ctrlBytes = reinterpret_cast<std::byte*>(charContext) - kCharCtrlContextOffset;
-					void* playerCtrl = g_cachedPlayerCharCtrl.load(std::memory_order_relaxed);
-					if (!playerCtrl) {
-						playerCtrl = ReadPlayerCharController(RE::PlayerCharacter::GetSingleton());
-						if (playerCtrl) {
-							g_cachedPlayerCharCtrl.store(playerCtrl, std::memory_order_relaxed);
-						}
-					}
+					const auto* playerCtrl = ReadPlayerCharController(RE::PlayerCharacter::GetSingleton());
 					if (playerCtrl && static_cast<void*>(ctrlBytes) == playerCtrl) {
 						// Counteract InAir::update @ 0x1423f17c7 (`mov byte ptr [rdi+0x4b4], 0`) immediately
 						// before OnGround::update executes so stray ledge brushes never snap the capsule.
@@ -2104,53 +2043,9 @@ namespace OSF::Locomotion::Movement
 		}
 	}
 
-	void Directional::SetRawLayoutSupport(bool supported) noexcept
-	{
-		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
-	}
-
-	bool Directional::CheckRuntimeLayout() noexcept
-	{
-		if (!HasVtableSubobjectOffset(kThirdPersonStateVtbl, 0)) {
-			REX::ERROR("[Directional] AddressLib ID {} is not ThirdPersonState primary vtable — refusing hooks",
-				kThirdPersonStateVtbl.id());
-			return false;
-		}
-		if (!HasVtableSubobjectOffset(kPlayerCharacterVtbl, 0)) {
-			REX::ERROR("[Directional] AddressLib ID {} is not PlayerCharacter primary vtable — refusing hooks",
-				kPlayerCharacterVtbl.id());
-			return false;
-		}
-		if (!HasVtableSubobjectOffset(kPlayerFilterVtbl, static_cast<std::uint32_t>(kPlayerFilterSubobjectOffset))) {
-			REX::ERROR("[Directional] AddressLib ID {} is not PlayerCharacter+0x6A0 IMovementPlayerControlsFilter vtable — refusing hooks",
-				kPlayerFilterVtbl.id());
-			return false;
-		}
-		if (!HasVtableSubobjectOffset(kPlayerApplyMoveVtbl, static_cast<std::uint32_t>(kPlayerApplyMoveSubobjOffset)) ||
-			!HasVtableSubobjectOffset(kArbiterSetDeltaVtbl, 0x20u)) {
-			REX::ERROR("[Directional] ApplyMovement/SetDelta vtable COL check failed — refusing hooks");
-			return false;
-		}
-		if (!HasVtableSubobjectOffset(kProxyControllerVtbl, 0x20u)) {
-			REX::ERROR("[Directional] Invalid character proxy subobject");
-			return false;
-		}
-		if (ScreenSpaceSetting().GetKey() != kExpectedSettingName) {
-			REX::ERROR("[Directional] AddressLib ID {} did not match '{}' — directional movement disabled",
-				kScreenSpaceSettingId.id(), kExpectedSettingName);
-			return false;
-		}
-
-		return true;
-	}
-
 	bool Directional::InstallHooks()
 	{
-		if (!g_rawLayoutSupported.load(std::memory_order_acquire)) {
-			return false;
-		}
-		g_settingVerified.store(true, std::memory_order_relaxed);
-		g_applyMoveShouldTurnRetAddr = kApplyMovementId.address() + kApplyMoveShouldTurnOff + kApplyMoveShouldTurnLen;
+		g_applyMoveShouldTurnRetAddr = kApplyMovementId.address() + kApplyMoveShouldTurnReturn;
 		g_actorSyncReturn = kActorSyncId.address() + kActorSyncReturn;
 
 		// Capture after the layout gate and earlier plugins' patches. Each function-local
@@ -2473,7 +2368,7 @@ namespace OSF::Locomotion::Movement
 		g_scannerOpen.store(scannerOpen, std::memory_order_relaxed);
 
 		auto* cam = RE::PlayerCamera::GetSingleton();
-		const bool inThirdPerson = (cam && cam->currentState == cam->cameraStates[RE::CameraState::kThirdPerson]);
+		const bool inThirdPerson = cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
 		if (!inThirdPerson) {
 			const bool needsDisarm =
 				g_thirdPersonStateDirty.load(std::memory_order_acquire) ||
@@ -2491,8 +2386,7 @@ namespace OSF::Locomotion::Movement
 		// UI::PerformInputProcessing runs before PlayerCamera::Update. Release
 		// free orbit on combat input here so SetFreeRotationMode sees the
 		// correct camera state in the same update.
-		if (!g_loweredWeapon360Active.load(std::memory_order_relaxed) ||
-		    !g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+		if (!g_loweredWeapon360Active.load(std::memory_order_relaxed)) {
 			return;
 		}
 
@@ -2519,7 +2413,7 @@ namespace OSF::Locomotion::Movement
 			nowNs >= input.lastCombatInputNs &&
 			(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
 		void* tpState = cam ? cam->cameraStates[RE::CameraState::kThirdPerson] : nullptr;
-		const bool tpValid = IsValidThirdPersonState(tpState);
+		const bool tpValid = State::IsThirdPersonState(tpState);
 		const bool preIsAiming =
 			(tpValid && (*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(tpState) + kTpIsAimingOffset) != 0u)) ||
 			ProbePlayerNativeAiming(player);
@@ -2612,11 +2506,10 @@ namespace OSF::Locomotion::Movement
 	{
 		HavokContactSnapshot out{};
 		const auto* player = RE::PlayerCharacter::GetSingleton();
-		void* ctrl = ReadPlayerCharController(player);
+		const auto* ctrl = ReadPlayerCharController(player);
 		if (!ctrl) {
 			return out;
 		}
-		g_cachedPlayerCharCtrl.store(ctrl, std::memory_order_relaxed);
 		const auto* ctrlBytes = reinterpret_cast<const std::byte*>(ctrl);
 		out.valid = true;
 		out.wallContact = (*reinterpret_cast<const std::uint8_t*>(ctrlBytes + kCharCtrlWallContactOffset) != 0u);
@@ -2643,7 +2536,7 @@ namespace OSF::Locomotion::Movement
 		}
 		std::scoped_lock l{ g_stateLock };
 		if (g_wasScreenSpaceApplied) {
-			WriteScreenSpaceSetting(false);
+			ScreenSpaceSetting().SetBool(false);
 			g_wasScreenSpaceApplied = false;
 		}
 		g_math.Reset();
@@ -2694,6 +2587,5 @@ namespace OSF::Locomotion::Movement
 		g_extDrive3DActive.store(false, std::memory_order_relaxed);
 		g_extDriveLeftGround.store(false, std::memory_order_relaxed);
 		g_lastExtDriveActiveNs.store(0, std::memory_order_relaxed);
-		g_cachedPlayerCharCtrl.store(nullptr, std::memory_order_relaxed);
 	}
 }

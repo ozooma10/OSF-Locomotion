@@ -18,7 +18,7 @@ Starfield controls Grav Dash until the dash animation ends, including during Pha
 
 ## Install or update
 
-1. Install [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256) for your game version. The tested version is **Starfield 1.16.244.0 on Steam**.
+1. Install [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256) for **Starfield 1.16.244.0 on Steam**. Other game versions keep vanilla movement because the gameplay hooks depend on this build's internal layouts.
 2. If updating, back up custom INI edits and remove the old version. Reapply your edits to the new INI so you keep the new options.
 3. Install the ZIP with your mod manager or copy its `SFSE` folder into `Starfield/Data`. Keep the DLL, `Locomotion.ozzpack`, INI and settings schema from the same release together.
 4. Launch through SFSE, load a save and switch to third person. Start with **Responsive** and **Matched**. If you want Starfield's original travel speeds with the new animations, set **Movement speed** to **Vanilla**.

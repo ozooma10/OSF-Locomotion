@@ -23,8 +23,6 @@ namespace OSF::Locomotion::API
 	public:
 		static CharacterBus& GetSingleton() noexcept;
 
-		void SetRawLayoutSupport(bool supported) noexcept;
-
 		// Returns the current aggregate external lease bitmask (OSFLocomotionLeaseFlags).
 		[[nodiscard]] std::uint32_t ActiveLeaseMask() noexcept;
 

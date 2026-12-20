@@ -73,7 +73,6 @@ namespace OSF::Locomotion::Telemetry
 		constexpr REL::ID        kActorIsSneakingId{ 100547 };  // verified 1.16.244.0 RVA 0x18E7660 (Papyrus Actor.IsSneaking & SneakHandler)
 		using ActorIsSneaking_t = bool (*)(RE::Actor*);
 
-		std::atomic_bool                     g_rawLayoutSupported{ false };
 		std::atomic<const RE::BGSModelNode*> g_cachedPlayerModelNode{ nullptr };
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -153,24 +152,6 @@ namespace OSF::Locomotion::Telemetry
 					.count());
 		}
 
-		bool IsPrimaryVtable(REL::ID id) noexcept
-		{
-			const auto  vtbl = REL::Relocation<std::uintptr_t>{ id }.address();
-			if (!vtbl) return false;
-			const auto* locator = *reinterpret_cast<const std::uint32_t* const*>(vtbl - sizeof(void*));
-			return locator && locator[1] == 0;
-		}
-
-		bool VptrMatches(const void* obj, REL::ID vtableId) noexcept
-		{
-			if (!obj || vtableId.id() == 0) {
-				return false;
-			}
-			const auto live = *reinterpret_cast<const std::uintptr_t*>(obj);
-			const auto expected = REL::Relocation<std::uintptr_t>{ vtableId }.address();
-			return live == expected;
-		}
-
 		bool NameIndicatesVisibleSpacesuit(std::string_view name) noexcept
 		{
 			if (name.empty()) {
@@ -241,23 +222,18 @@ namespace OSF::Locomotion::Telemetry
 			std::uint32_t sampleCount = 0;
 #endif
 
-			// 1. Inspect non-culled visible 3D meshes attached under rootNode (NiTObjectArray proven ID 497983).
-			const auto expectedArrVtbl = REL::Relocation<std::uintptr_t>{ RE::VTABLE::NiTObjectArray_NiPointer_NiAVObject__[0] }.address();
 			const auto inspectNodeChildren = [&](const RE::NiNode* node, int depth, auto& self) -> void {
 				if (!node || !node->children) return;
-				if (reinterpret_cast<std::uintptr_t>(node->childrenVtbl) != expectedArrVtbl) return;
 				if (node->childrenSize > node->childrenMaxSize || node->childrenSize > 512u) return;
 
 				const std::uint16_t limit = std::min<std::uint16_t>(node->childrenSize, 128u);
 				for (std::uint16_t i = 0; i < limit; ++i) {
-					const auto* child = node->children[i];
+					auto* child = node->children[i];
 					if (!child) continue;
 					// Bit 0 of NiAVObject::flags = kAppCulled (hidden mesh).
 					if ((child->flags & 1ull) != 0ull) continue;
 
-					const bool isContainerNode =
-						VptrMatches(child, RE::VTABLE::NiNode[0]) ||
-						VptrMatches(child, RE::VTABLE::BSFadeNode[0]);
+					const auto* childNode = child->GetAsNiNode();
 					const char* rawName = child->name.c_str();
 					if (rawName && rawName[0] != '\0') {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -269,7 +245,7 @@ namespace OSF::Locomotion::Telemetry
 #endif
 						// Match only visible leaf geometry (BSGeometry), never container NiNodes:
 						// unequipping Starborn armor leaves an empty 'Starborn_Cape_Cloth' NiNode under rootNode.
-						if (!detected && !isContainerNode && NameIndicatesVisibleSpacesuit(rawName)) {
+						if (!detected && !childNode && NameIndicatesVisibleSpacesuit(rawName)) {
 							detected = true;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 							matchedName = rawName;
@@ -278,8 +254,8 @@ namespace OSF::Locomotion::Telemetry
 						}
 					}
 
-					if (!detected && depth < 2 && isContainerNode) {
-						self(static_cast<const RE::NiNode*>(child), depth + 1, self);
+					if (!detected && depth < 2 && childNode) {
+						self(childNode, depth + 1, self);
 					}
 				}
 			};
@@ -575,11 +551,9 @@ namespace OSF::Locomotion::Telemetry
 					}
 				}
 			}
-			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				const auto* tp = static_cast<const RE::ThirdPersonState*>(cam->cameraStates[RE::CameraState::kThirdPerson]);
-				if (tp && VptrMatches(tp, RE::VTABLE::ThirdPersonState[0])) {
-					outYaw = Movement::Wrap2Pi(tp->currentYaw);
-				}
+			const auto* tp = cam->cameraStates[RE::CameraState::kThirdPerson];
+			if (State::IsThirdPersonState(tp)) {
+				outYaw = Movement::Wrap2Pi(static_cast<const RE::ThirdPersonState*>(tp)->currentYaw);
 			}
 		}
 
@@ -618,7 +592,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::uint32_t matchedOwnerHandle = 0u;
 #endif
-			if (!maybePlayer && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!maybePlayer) {
 				const auto playerHandle = g_cachedPlayerOwnerHandle.load(std::memory_order_relaxed);
 				if (playerHandle != 0u) {
 					const auto nodeHandle = *reinterpret_cast<const std::uint32_t*>(
@@ -675,7 +649,7 @@ namespace OSF::Locomotion::Telemetry
 			if (isPaused) Audio::Footsteps::PauseSlideAndCover();
 			std::uint32_t engineFrameStamp = 0;
 			bool hasEngineFrameStamp = false;
-			if (updateData && g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (updateData) {
 				engineFrameStamp = *reinterpret_cast<const std::uint32_t*>(
 					reinterpret_cast<const std::byte*>(updateData) + kUpdateDataFrameStampOffset);
 				hasEngineFrameStamp = true;
@@ -729,14 +703,9 @@ namespace OSF::Locomotion::Telemetry
 			float camPitch = 0.0f;
 			ReadCameraInfo(camState, camYaw, camPitch);
 
-			std::uint8_t weaponState = 0;
-			bool isSittingOrSleeping = false;
-			bool isSprinting = false;
-			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				isSprinting = State::IsSprinting(*player);
-				isSittingOrSleeping = State::IsSittingOrSleeping(*player);
-				weaponState = State::WeaponState(*player);
-			}
+			const bool isSprinting = State::IsSprinting(*player);
+			const bool isSittingOrSleeping = State::IsSittingOrSleeping(*player);
+			const auto weaponState = State::WeaponState(*player);
 			const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 			const auto osfDecision = Movement::EvaluateOsfPlayback(
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
@@ -1104,7 +1073,6 @@ namespace OSF::Locomotion::Telemetry
 				ctx.isWearingSpacesuit = wearingSpacesuit;
 				ctx.osfBlocksLocomotion = osfDecision.blocksLocomotion;
 				ctx.hasPreRoot = preRoot.has_value();
-				ctx.terrainProbeAllowed = g_rawLayoutSupported.load(std::memory_order_relaxed);
 				ctx.player = player;
 				if (preRoot) ctx.preRoot = *preRoot;
 				ctx.input = input;
@@ -1444,24 +1412,10 @@ namespace OSF::Locomotion::Telemetry
 		};
 	}
 
-	void Observer::SetRawLayoutSupport(bool supported) noexcept
-	{
-		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
-	}
-
 	bool Observer::InstallHook()
 	{
 		if (g_hookInstalled) {
 			return true;
-		}
-		if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-			REX::WARN("[Telemetry] Raw 1.16.244.0 layout unsupported — refusing BGSModelNode::Update hook");
-			return false;
-		}
-		if (!IsPrimaryVtable(kBGSModelNodeVtbl)) {
-			REX::ERROR("[Telemetry] AddressLib ID {} is not BGSModelNode primary vtable — refusing hook",
-				kBGSModelNodeVtbl.id());
-			return false;
 		}
 		const auto animation = REX::W32::GetModuleHandleW(L"OSF Animation.dll");
 		const auto attach = animation ? reinterpret_cast<Compose::Attach>(
@@ -1578,12 +1532,10 @@ namespace OSF::Locomotion::Telemetry
 		RE::BSFadeNode* root = nullptr;
 		auto* model = ResolvePlayerModelNode(player, &root);
 		if (model) {
-			if (g_rawLayoutSupported.load(std::memory_order_relaxed)) {
-				const auto ownerHandle = *reinterpret_cast<const std::uint32_t*>(
-					reinterpret_cast<const std::byte*>(model) + kModelNodeOwnerHandleOffset);
-				if (ownerHandle != 0u) {
-					g_cachedPlayerOwnerHandle.store(ownerHandle, std::memory_order_relaxed);
-				}
+			const auto ownerHandle = *reinterpret_cast<const std::uint32_t*>(
+				reinterpret_cast<const std::byte*>(model) + kModelNodeOwnerHandleOffset);
+			if (ownerHandle != 0u) {
+				g_cachedPlayerOwnerHandle.store(ownerHandle, std::memory_order_relaxed);
 			}
 			g_cachedPlayerModelNode.store(model, std::memory_order_release);
 		} else if (!player) {

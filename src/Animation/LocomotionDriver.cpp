@@ -1114,7 +1114,7 @@ namespace OSF::Locomotion::Animation
 		{
 			outDistM = 0.0f;
 			outPenetrationM = 0.0f;
-			if (!ctx.terrainProbeAllowed || !ctx.player) {
+			if (!ctx.player) {
 				return false;
 			}
 			void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
@@ -3205,7 +3205,7 @@ namespace OSF::Locomotion::Animation
 					: RigMath::Vec3{ 0.0f, 1.0f, 0.0f };
 
 				TerrainInput terrain{};
-				if (ctx.terrainProbeAllowed && ctx.player) {
+				if (ctx.player) {
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTerrainFootRays);
 					if (void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player)) {
 						const RigMath::Vec3 footWL = RigMath::TransformPoint(ctx.preRoot, preL.footPos);
@@ -4370,7 +4370,7 @@ namespace OSF::Locomotion::Animation
 			auto& activeBank = m_impl->ActiveBank();
 			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 			const bool allowWall = targetBankMode == BankMode::kHolsteredFullBody &&
-				ctx.terrainProbeAllowed && ctx.player && authMotion.hasVelocity &&
+				ctx.player && authMotion.hasVelocity &&
 				!leaseYieldMovement && !leaseYieldAirborne && !extDriveActive &&
 				!(ctx.externalLeaseMask & (kOSFLease_YieldUpperBody | kOSFLease_PreserveTeleportVel)) &&
 				!interactYield.animObjHeld && !interactYield.powerCastHeld &&

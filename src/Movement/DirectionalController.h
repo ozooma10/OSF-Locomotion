@@ -13,9 +13,6 @@
 
 namespace OSF::Locomotion::Movement::Directional
 {
-	[[nodiscard]] bool CheckRuntimeLayout() noexcept;
-	void SetRawLayoutSupport(bool supported) noexcept;
-
 	// Installs the 1.16.244 hooks and sets initial enabled state from the DirectionalMovement setting.
 	[[nodiscard]] bool InstallHooks();
 

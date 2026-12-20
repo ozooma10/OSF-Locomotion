@@ -3,6 +3,7 @@
 #include "Animation/TerrainProbe.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Movement/DirectionalController.h"
+#include "State/InterOp.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,6 @@ namespace OSF::Locomotion::API
 	{
 		constexpr std::uint32_t kMaxWorldRaysPerCall = 32u;
 
-		std::atomic_bool           g_rawLayoutSupported{ false };
 		std::atomic<std::uint32_t> g_callbackErrorLogs{ 0u };
 		std::atomic<std::uint32_t> g_graphEventErrorLogs{ 0u };
 
@@ -276,7 +276,7 @@ namespace OSF::Locomotion::API
 			}
 			const std::uint32_t clampedCount = std::min(count, kMaxWorldRaysPerCall);
 			std::memset(outHits, 0, static_cast<std::size_t>(clampedCount) * sizeof(OSFWorldRayHitV1));
-			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!State::InterOp::GameplayReady()) {
 				return 0u;
 			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -334,6 +334,7 @@ namespace OSF::Locomotion::API
 
 		uint8_t __cdecl ApiEmitFootstep(uint32_t soundKind)
 		{
+			if (!State::InterOp::GameplayReady()) return 0u;
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (!player) {
 				return 0u;
@@ -343,6 +344,7 @@ namespace OSF::Locomotion::API
 
 		uint8_t __cdecl ApiNotifyPlayerAnimGraph(const char* eventTag)
 		{
+			if (!State::InterOp::GameplayReady()) return 0u;
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (!player || !eventTag || eventTag[0] == '\0') {
 				return 0u;
@@ -360,7 +362,7 @@ namespace OSF::Locomotion::API
 			}
 			const std::uint32_t clampedCount = std::min(count, kMaxWorldRaysPerCall);
 			std::memset(outHits, 0, static_cast<std::size_t>(clampedCount) * sizeof(OSFWorldSphereSweepHitV1));
-			if (!g_rawLayoutSupported.load(std::memory_order_relaxed)) {
+			if (!State::InterOp::GameplayReady()) {
 				return 0u;
 			}
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -542,11 +544,6 @@ namespace OSF::Locomotion::API
 	{
 		static CharacterBus instance;
 		return instance;
-	}
-
-	void CharacterBus::SetRawLayoutSupport(bool supported) noexcept
-	{
-		g_rawLayoutSupported.store(supported, std::memory_order_relaxed);
 	}
 
 	std::uint64_t CharacterBus::NowSteadyNs() noexcept

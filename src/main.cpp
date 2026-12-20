@@ -20,6 +20,9 @@ namespace
 {
 	using namespace OSF::Locomotion;
 
+	// Interior calls and private movement layouts must be verified together.
+	bool g_gameplayLayoutSupported = false;
+
 #if OSF_LOCOMOTION_PROFILING
 	std::string g_runtimeVersion;
 #endif
@@ -102,10 +105,7 @@ namespace
 			return;
 		}
 
-		const bool layout = Movement::Directional::CheckRuntimeLayout();
-		Movement::Directional::SetRawLayoutSupport(layout);
-		Telemetry::Observer::SetRawLayoutSupport(layout);
-		const bool installed = State::InstallGameplayHooks(layout, databaseReady,
+		const bool installed = State::InstallGameplayHooks(g_gameplayLayoutSupported, databaseReady,
 			Telemetry::Observer::InstallHook,
 			Input::Install,
 			Movement::Directional::InstallHooks);
@@ -115,10 +115,8 @@ namespace
 			return;
 		}
 
-		Audio::Footsteps::SetRawLayoutSupport(layout);
 		const bool audioInstalled = Audio::Footsteps::InstallHook();
 		Audio::Footsteps::SetEnabled(audioInstalled);
-		API::CharacterBus::GetSingleton().SetRawLayoutSupport(layout);
 		State::InterOp::MarkGameplayReady();
 		REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}", audioInstalled ? "INSTALLED" : "UNAVAILABLE");
 	}
@@ -158,9 +156,9 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 #if OSF_LOCOMOTION_PROFILING
 	g_runtimeVersion = version;
 #endif
-	if (runtime != SFSE::RUNTIME_SF_1_16_244) {
-		REX::WARN("[Boot] Runtime {} has not been verified. Layout checks cannot validate every field or call site.",
-			version);
+	g_gameplayLayoutSupported = runtime == SFSE::RUNTIME_SF_1_16_244;
+	if (!g_gameplayLayoutSupported) {
+		REX::WARN("[Boot] Gameplay hooks disabled on {}. Private layouts and call sites require Starfield 1.16.244.0.", version);
 	}
 
 	const char* buildFlavorTag = OSF::Locomotion::Build::kDevTelemetry

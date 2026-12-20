@@ -21,7 +21,6 @@ namespace OSF::Locomotion::Animation::PackEquipment
 				const auto image = REX::FModule::GetExecutingModule();
 				constexpr REL::ID kEquippedWeapon{ 116695 };
 				if (REL::GetFileVersion(image.GetFileName()) != SFSE::RUNTIME_SF_1_16_244 ||
-					State::OptionalBinding::Rva(kEquippedWeapon) != 0x1FC7000 ||
 					!State::TaskQueueAvailable()) return nullptr;
 				return reinterpret_cast<Getter>(State::OptionalBinding::Code(kEquippedWeapon));
 			}();
