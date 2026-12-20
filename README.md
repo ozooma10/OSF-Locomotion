@@ -1,6 +1,8 @@
 # OSF Locomotion
 
-OSF Locomotion changes how your Starfield character moves in third person. It matches starts, turns and stops to your speed and direction, adjusts your stride on slopes and plants your feet on the ground. First-person and NPC animations stay unchanged.
+OSF Locomotion changes how your Starfield character moves in third person. It chooses from 513 animation clips to match your speed, direction and foot placement through starts, turns, stops and slides. First-person and NPC animations stay unchanged.
+
+[Install or update](#install-or-update) · [Combat slides](#combat-slides) · [Settings](#settings) · [Shortcuts](#shortcuts) · [Animation packs](#optional-animation-packs) · [Troubleshooting](#if-movement-looks-unchanged)
 
 By default, you face the direction you move while exploring, even with a lowered weapon. When you aim, your legs switch to strafing while Starfield handles the upper body.
 
@@ -14,42 +16,54 @@ Starfield controls Grav Dash until the dash animation ends, including during Pha
 
 ## Install or update
 
-1. Use **Starfield 1.16.244.0**, **SFSE** and **Address Library for SFSE Plugins**. Other game versions are unverified.
-2. If updating, back up custom INI edits and remove the old version.
-3. Install the ZIP with your mod manager or copy its `SFSE` folder into `Starfield/Data`. Keep the DLL and `Locomotion.ozzpack` from the same release together.
-4. Launch through SFSE and switch to third person.
+1. Install [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256) for your game version. The tested version is **Starfield 1.16.244.0 on Steam**.
+2. If updating, back up custom INI edits and remove the old version. Reapply your edits to the new INI so you keep the new options.
+3. Install the ZIP with your mod manager or copy its `SFSE` folder into `Starfield/Data`. Keep the DLL, `Locomotion.ozzpack`, INI and settings schema from the same release together.
+4. Launch through SFSE, load a save and switch to third person. Start with **Responsive** and **Matched**. If you want Starfield's original travel speeds with the new animations, set **Movement speed** to **Vanilla**.
+
+No other OSF mod is required. [OSF Settings](https://www.nexusmods.com/starfield/mods/18326) adds an in-game menu and lets you bind shortcuts.
 
 **OSF Animation** is optional. Locomotion hands control to scenes that take over the player and resumes when they end.
 
-**Stride and other movement mods** can also control facing. Use one 360° controller at a time. Installing Stride does not automatically disable OSF's controller.
+**Stride and other movement mods** can also control facing. If you want another mod to handle facing, turn off **360 movement** in OSF Locomotion. Installing Stride leaves OSF's controller enabled.
 
-## Optional animation packs
+## Combat slides
 
-Install compiled animation add-ons as separate mods. Put each add-on directly in `Data/SFSE/Plugins/OSF/Locomotion/Packs/`, for example `Packs/female_walk.ozzpack`. Keep the original `Locomotion.ozzpack` one directory above. Restart Starfield after adding, removing or updating packs.
+Unlock **Gymnastics rank 1** in the Physical skill tree. In third person, start sprinting on level ground, then press your **Sneak** control while still sprinting. Starfield decides when a slide can start and how far you travel. You can use the rest of OSF Locomotion without the perk.
 
-Packs can target male players, female players or everyone. The game's player sex selects the applicable packs. A walk replacement leaves the run, starts, stops and turns alone unless the pack replaces those too. With no add-ons, both sexes use the same built-in animations.
+With the default 360° controls, your character slides feet first with a weapon holstered and on their knees with a weapon drawn. Try releasing movement during the slide, then repeat while holding forward to see the different recoveries.
 
-[Conditional packs](docs/PLAN.md#conditional-animation-packs) can switch while you play based on the visible spacesuit, local gravity, whether a weapon is drawn, and the equipped primary item or its [weapon type](docs/PLAN.md#weapon-types). A [single pack](docs/PLAN.md#multiple-sets-in-one-pack) can supply different animations for pistols, rifles, shotguns, heavy weapons and melee weapons, including modded items with the corresponding keywords. A hidden suit counts as ordinary clothing. Low gravity means more than 0.02 G and less than 0.8 G. Zero-G movement remains under the game's control.
+Go to **Mod Settings → OSF Locomotion → Animations → Combat slides**. The setting defaults to **On** and requires **Motion matching**. Changes apply to the next slide, so the current slide can finish.
 
-Plugins can also supply [named surfaces](docs/LOCOMOTION_BUS_SPEC.md#named-surfaces) through Character Bus v1.4 and [cooperative look targets](docs/LOCOMOTION_BUS_SPEC.md#cooperative-look-targets) through Character Bus v1.5. A matching animation pack can change the player's gait while a surface is active. Movement modifiers work independently of installed packs.
+| What you want | Combat footwork | Combat slides |
+| --- | --- | --- |
+| OSF footwork and slides | On | On |
+| OSF footwork with Starfield's slides | On | Off |
+| Starfield's drawn-weapon footwork with OSF slides | Off | On |
+| Starfield's drawn-weapon footwork and slides | Off | Off |
 
-Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then a weapon type, then the alphabetically first pack ID. Within one pack the first listed set wins any remaining tie. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
+If another mod supplies slide animations, turn **Combat slides** off to let Starfield or the other mod handle them. Without OSF Settings, edit the existing line under `[General]` in `Data/SFSE/Plugins/OSF Locomotion.ini` before launch.
 
-Modders can turn a folder of GLBs into a pack with the [standalone pack tool](tools/pack/README.md). To work from the source instead, start with a [female walk manifest](tools/pack/examples/simple-female-walk.json) or [combine shortcuts and advanced conditions](tools/pack/examples/simple-movement.json). The [authoring guide](docs/PLAN.md#build-an-animation-pack) lists the shortcuts and compiler commands.
+```ini
+SlideAnimations = false
+```
 
 ## Settings
 
-Use **OSF Settings → OSF Locomotion** to make live changes, or edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game. OSF Settings is optional. Its saved values take precedence for the options it manages, including arm spread. If a value is invalid or unavailable, Locomotion keeps the previous value. At startup it uses the INI or the built-in default.
+With OSF Settings installed, open **Mod Settings → OSF Locomotion** to make live changes. Menu values take precedence over the INI for the options shown there. Without the menu, edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game.
 
-Choose a **Movement speed** profile for third person with 360° movement enabled:
-- **Matched** (default): `1.69 / 3.83 / 5.98 m/s` — matches the animations' authored speeds so walking, jogging and sprinting play at natural cadence and stride length.
-- **Fast Sprint**: `1.69 / 3.83 / 7.75 m/s` — keeps matched walking and jogging while restoring vanilla sprint speed for open terrain.
-- **Vanilla**: `1.09 / 5.00 / 7.75 m/s` — restores Starfield's travel speeds across all gaits, splitting extra jogging and sprinting speed between cadence and stride length.
-- **Custom** uses the three targets in **Speeds**. Switching to a named profile keeps your custom values for later.
+**Movement speed** sets your target pace during third-person 360° movement with motion matching. **Movement style** controls how quickly you reach that pace, turn and stop.
+
+| Movement speed | Walk / jog / sprint (m/s) | When to use it |
+| --- | --- | --- |
+| Matched (default) | 1.69 / 3.83 / 5.98 | Use the natural pace of the animations. |
+| Fast Sprint | 1.69 / 3.83 / 7.75 | Keep the Matched walk and jog with a faster sprint for open terrain. |
+| Vanilla | 1.09 / 5.00 / 7.75 | Keep Starfield's original travel speeds. |
+| Custom | Set each in **Speeds** | Mix speeds. Switching profiles keeps your custom values for later. |
 
 **Responsive** is the default movement style. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
-For a named profile, set `WalkSpeedMps` in the INI to override walking speed. Set it to `0` or comment it out to return to automatic. Custom uses its own walking speed.
+In the INI, use `SpeedProfile = FastSprint` without a space for Fast Sprint. For Matched, Fast Sprint or Vanilla, set `WalkSpeedMps` to override walking speed. Set it to `0` or comment it out to return to the profile's speed. Custom uses its own walking speed.
 
 | OSF Settings | INI key under `[General]` | Default |
 | --- | --- | --- |
@@ -60,6 +74,7 @@ For a named profile, set `WalkSpeedMps` in the INI to override walking speed. Se
 | 360 with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
+| [Combat slides](#combat-slides) | `SlideAnimations` | `true` |
 | Jump and landing animations | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
 | Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
@@ -117,7 +132,27 @@ Without Settings, shortcuts last for the session. Set `LocomotionToggleKey = 0x7
 
 Changing movement style or speed keeps your INI walk override, tuning and shortcuts. Resetting the menu restores its defaults and keeps INI-only adjustments. In `[Tuning]`, set `SlopePostureScale` or `PelvisDynamicsScale` to `0` to disable that procedural adjustment. Leave a line commented to use the preset.
 
+## Optional animation packs
+
+Install compiled animation add-ons as separate mods. Put each add-on directly in `Data/SFSE/Plugins/OSF/Locomotion/Packs/`, for example `Packs/female_walk.ozzpack`. Keep the original `Locomotion.ozzpack` one directory above. Restart Starfield after adding, removing or updating packs.
+
+Packs can target male players, female players or everyone. The game's player sex selects the applicable packs. A walk replacement leaves the run, starts, stops and turns alone unless the pack replaces those too. With no add-ons, both sexes use the same built-in animations.
+
+[Conditional packs](docs/PLAN.md#conditional-animation-packs) can switch while you play based on the visible spacesuit, local gravity, whether a weapon is drawn, and the equipped primary item or its [weapon type](docs/PLAN.md#weapon-types). A [single pack](docs/PLAN.md#multiple-sets-in-one-pack) can supply different animations for pistols, rifles, shotguns, heavy weapons and melee weapons, including modded items with the corresponding keywords. A hidden suit counts as ordinary clothing. Low gravity means more than 0.02 G and less than 0.8 G. Zero-G movement remains under the game's control.
+
+Plugins can also supply [named surfaces](docs/LOCOMOTION_BUS_SPEC.md#named-surfaces) through Character Bus v1.4 and [cooperative look targets](docs/LOCOMOTION_BUS_SPEC.md#cooperative-look-targets) through Character Bus v1.5. A matching animation pack can change the player's gait while a surface is active. Movement modifiers work independently of installed packs.
+
+Each animation slot uses the highest-priority matching pack. Ties favor a sex-specific pack, then more conditions, then an exact equipment match, then a weapon type, then the alphabetically first pack ID. Within one pack the first listed set wins any remaining tie. If two valid files use the same ID, both are skipped. Check `OSF Locomotion.log` for loaded pack IDs and warnings. Removing an add-on restores the next matching animation or the built-in one after restart.
+
+Modders can turn a folder of GLBs into a pack with the [standalone pack tool](tools/pack/README.md). To work from the source instead, start with a [female walk manifest](tools/pack/examples/simple-female-walk.json) or [combine shortcuts and advanced conditions](tools/pack/examples/simple-movement.json). The [authoring guide](docs/PLAN.md#build-an-animation-pack) lists the shortcuts and compiler commands.
+
 ## If movement looks unchanged
+
+- **No slide at all?** Check Gymnastics rank 1 and make sure you're sprinting before pressing Sneak. Try it on level ground with room to move.
+- **Still seeing Starfield's slide?** Check **Enable OSF Locomotion**, **Motion matching** and **Combat slides**. Try another slide after leaving the menu.
+- **Missing the new setting?** Update the whole mod. Check that your mod manager loads the matching `SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json` and that OSF Settings is installed. If your INI edit has no effect, check the menu value.
+
+In tight spaces, hands or helmets can still clip through walls. At very slow walking speeds, some stops can show slight foot sliding. For a movement issue, include your movement style, speed profile, input device and a short clip if possible.
 
 Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` after loading a save. Look for `Verified Locomotion.ozzpack`, `Gameplay ready` and `Bound player rig`.
 
@@ -127,6 +162,6 @@ Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` after loading 
 
 ## Source and license
 
-See the [developer guide](https://github.com/ozooma10/OSF-Locomotion/blob/main/docs/PLAN.md) for builds, testing and plugin APIs.
+See the [developer guide](docs/PLAN.md) for builds, testing and plugin APIs.
 
 The source code and tools use [GPLv3](LICENSE) with a [modding and linking exception](EXCEPTIONS). The pack includes animations adapted from Epic Games' Game Animation Sample under the Fab Standard License. These assets retain their own terms and are distributed only as part of OSF Locomotion.

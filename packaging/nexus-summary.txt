@@ -1,1 +1,1 @@
-Overhaul Starfield’s third-person movement with real-time motion matching, 360° controls and 494 animations. Plant a foot to turn, brace at walls and choose how fast you move, turn and stop. No other OSF mods required.
+Overhaul Starfield’s third-person movement with 360° controls, real-time motion matching and 513 animation clips. Plant a foot to turn, brace at walls and slide into combat. Choose your pace and movement style. No other OSF mods required.

@@ -5,7 +5,7 @@ Run left, then turn hard to the right. Watch your character plant a foot and pus
 
 [b]OSF Locomotion[/b] changes how your character moves in third person. Real-time motion matching chooses your next step based on your speed, direction and which foot is on the ground. First-person and NPC animations stay unchanged.
 
-[center][b]494 animations included • No other OSF mods required[/b][/center]
+[center][b]513 animation clips • No other OSF mods required[/b][/center]
 
 [b]Prefer Starfield’s original speeds?[/b] The default profile gives you a brisker walk, a slower jog and a slower sprint. Choose [b]Movement speed → Vanilla[/b] to keep the original pace with the new animations.
 
@@ -17,6 +17,9 @@ Run toward the camera and let go. Your character comes to a stop facing you. At 
 [b]360° movement and combat[/b]
 Keep the camera on your ship while you run around it. Your character faces the direction of travel, even with a lowered weapon. Raise it to aim and your legs switch to strafing while Starfield handles aiming, reloading and recoil.
 
+[b]Combat slides[/b]
+Unlock [b]Gymnastics rank 1[/b] in the Physical skill tree, then press [b]Sneak[/b] while sprinting in third person. With the default controls, slide feet first with your weapon holstered or on your knees with it drawn. Keep moving to run out of the slide, or release movement to stop. Starfield controls when you can slide. The rest of the mod works without the perk.
+
 [b]Walls and obstacles[/b]
 With your weapon holstered and 360° movement enabled, your character leans back as you approach a wall. Hold forward against a solid obstacle and your feet settle. Approach at an angle and you can keep moving along the wall. Starfield still handles collision, stepping up and mantling.
 
@@ -24,7 +27,7 @@ With your weapon holstered and 360° movement enabled, your character leans back
 Your character leans into turns and adjusts their stride on slopes. Footstep sounds follow the new animations. Jumps, falls and landings have their own animations too.
 
 [b]Spacesuits[/b]
-Your character holds their arms farther out when wearing a spacesuit. Fine-tune the clearance with [b]Arm spread[/b].
+Your character holds their arms farther out in a visible suit. Use [b]Spacesuit arm clearance[/b] to adjust the extra room or [b]Arm spread[/b] to change the stance in all outfits.
 
 [size=4][b][color=#ff917e]Get started[/color][/b][/size]
 
@@ -35,7 +38,7 @@ Tested on [b]Starfield 1.16.244.0 for Steam[/b]. You need [url=https://www.nexus
 [*]Launch through SFSE, load a save and switch to [b]third person[/b]. Locomotion starts automatically. The release has no hotkeys bound by default.[/*]
 [/list]
 
-[b]Updating?[/b] Back up custom INI edits and remove the old version first. Keep the DLL and [font=Courier New]Locomotion.ozzpack[/font] from the same release together.
+[b]Updating?[/b] Back up custom INI edits and remove the old version first. Install the DLL, [font=Courier New]Locomotion.ozzpack[/font], INI and settings schema together. Reapply your edits to the new INI.
 
 [size=4][b][color=#ff917e]Movement settings[/color][/b][/size]
 
@@ -43,7 +46,7 @@ With [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] inst
 
 Start with [b]Matched + Responsive[/b]. If you like the way turns feel but want to cross open ground faster, switch to [b]Fast Sprint[/b] and keep [b]Responsive[/b].
 
-[b]Movement speed[/b] · Third person with 360° movement enabled
+[b]Movement speed[/b] · Third person with 360° movement and motion matching enabled
 [i]Walk / jog / sprint in metres per second[/i]
 [list]
 [*][b]Matched[/b] (default) · 1.69 / 3.83 / 5.98
@@ -52,22 +55,33 @@ Uses the speeds the animations were made for.[/*]
 Keeps the Matched walk and jog with Starfield’s sprint speed for open terrain.[/*]
 [*][b]Vanilla[/b] · 1.09 / 5.00 / 7.75
 Restores Starfield’s travel speeds while keeping motion matching and 360° movement.[/*]
+[*][b]Custom[/b] · Set each speed in [b]Speeds[/b]. Choose a walk from 1.09 to 1.69 m/s, a jog from 3.83 to 5.00 m/s and a sprint from 5.98 to 7.75 m/s. Switching profiles keeps your custom values.[/*]
 [/list]
 
-[b]Feel[/b] · Acceleration, turning and braking
+[b]Movement style[/b] · Acceleration, turning and braking
 [list]
 [*][b]Responsive[/b] (default) carries momentum through turns and gives you room to finish a running stop.[/*]
 [*][b]Snappy[/b] gives you the quickest starts, tightest turns and shortest stops.[/*]
 [*][b]Weighted[/b] takes longer to get up to speed and turn. When you release movement at a jog, you stop sooner than with Responsive.[/*]
 [/list]
 
-[b]Using the INI?[/b] Set [font=Courier New]SpeedProfile[/font] to [font=Courier New]Matched[/font], [font=Courier New]FastSprint[/font] or [font=Courier New]Vanilla[/font]. Set [font=Courier New]Preset[/font] to [font=Courier New]Responsive[/font], [font=Courier New]Snappy[/font] or [font=Courier New]Weighted[/font]. Set [font=Courier New]WalkSpeedMps = 0[/font] to clear a custom walking speed.
+[b]Fine-tuning[/b]
+In [b]Movement[/b], adjust acceleration, stopping distance, turning responsiveness and sprint turning. For a shorter stop with Responsive, try [b]Stopping distance[/b] at 95%. In [b]Body movement[/b], adjust arm spacing, lean, weight transfer, posture on slopes and how far your head follows the camera. Percentages start at 100% and carry over when you switch styles.
+
+[b]Using the INI?[/b] In the General section, set [font=Courier New]SpeedProfile[/font] to Matched, FastSprint, Vanilla or Custom. Set [font=Courier New]Preset[/font] to Responsive, Snappy or Weighted.
+
+Set [font=Courier New]WalkSpeedMps = 0[/font] to clear a walking speed override. Custom ignores that override and uses [font=Courier New]CustomWalkMps[/font], [font=Courier New]CustomJogMps[/font] and [font=Courier New]CustomSprintMps[/font].
+
+[b]Shortcuts[/b]
+With OSF Settings, bind [b]Toggle locomotion[/b] and [b]Cycle movement style[/b] in Controls. Without it, use [font=Courier New]LocomotionToggleKey[/font] and [font=Courier New]PresetToggleKey[/font] in the INI. Both start unbound.
 
 [b]Want to keep parts of vanilla movement?[/b]
 [list]
 [*]For camera-facing movement with the new animations, turn off [b]360 movement[/b] ([font=Courier New]DirectionalMovement = false[/font]).[/*]
 [*]For 360° movement with the original animations, turn off [b]Motion matching[/b] ([font=Courier New]MotionMatching = false[/font]).[/*]
-[*]Adjust [b]Combat footwork[/b] and [b]360 movement with lowered weapon[/b] separately.[/*]
+[*]Turn off [b]Animations → Combat slides[/b] ([font=Courier New]SlideAnimations = false[/font]) for Starfield’s slides or another slide mod. Your choice applies to the next slide, holstered or drawn. OSF slides require [b]Motion matching[/b].[/*]
+[*]Use [b]Combat footwork[/b] for ordinary drawn-weapon movement and [b]360 with lowered weapon[/b] for facing. Both work independently of the slide setting.[/*]
+[*]Turn off [b]Jump and landing animations[/b] for Starfield’s jumps, falls and landings. Turn off [b]Wall bracing[/b] to remove the visible lean and reach near walls.[/*]
 [/list]
 
 [size=4][b][color=#ff917e]Compatibility and support[/color][/b][/size]
@@ -81,11 +95,13 @@ Use one mod to control facing. If you prefer Stride’s controls, turn off [b]36
 Install add-ons as separate mods. Place their [font=Courier New].ozzpack[/font] files directly in [font=Courier New]Data\SFSE\Plugins\OSF\Locomotion\Packs\[/font] and restart Starfield. Leave the main [font=Courier New]Locomotion.ozzpack[/font] one folder above.
 
 [b]Known limitations[/b]
-In tight spaces, hands and helmets can still clip through walls and the camera can move inside a suit. Ground movement can trail collision by one physics tick. Scripted stops may cause a small forward shift.
+In tight spaces, hands and helmets can still clip through walls and the camera can move inside a suit. Ground movement can trail collision by one physics tick. Scripted stops may cause a small forward shift. You may see slight foot sliding during some slow walking stops.
+
+[b]Trouble sliding?[/b] Check Gymnastics rank 1, get up to a sprint on level ground, then press Sneak. If you see Starfield’s slide, check [b]Motion matching[/b] and [b]Combat slides[/b] in the Animations group. If the option is missing, check for an older settings schema overriding this release.
 
 [b]Nothing changed?[/b] After loading a save, check [font=Courier New]Documents\My Games\Starfield\SFSE\Logs\OSF Locomotion.log[/font] for [i]Verified Locomotion.ozzpack[/i], [i]Gameplay ready[/i] and [i]Bound player rig[/i]. If pack verification fails, reinstall the main file.
 
-[b]Reporting a problem?[/b] Include the log, game version, speed profile, feel preset, input device and other movement or camera mods. Describe the steps that triggered it. If you can, add a short clip.
+[b]Reporting a problem?[/b] Include the log, game version, speed profile, movement style, input device and other movement or camera mods. Describe the steps that triggered it. If you can, add a short clip.
 
 [size=4][b][color=#ff917e]For mod authors[/color][/b][/size]
 
