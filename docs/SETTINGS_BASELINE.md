@@ -472,7 +472,7 @@ The Settings row exporter loaded all 23 editable controls from the staged releas
 
 The Settings 1.3.1 native store loaded the same schema in four separate processes per endpoint. The first checked defaults, the second wrote all 23 choices, the third read them back and reset the mod, and the fourth checked defaults again. Both passes used Custom speeds, inverted switches and every slider at one end of its range. The minimum pass used Snappy and the maximum pass used Weighted. All eight checks passed. The local fixture is `build/p2/host/tests/loco-store.cpp`, with results in `build/p6/store.log`, `min.json` and `max.json`. This checks file persistence independently of Starfield and its menu.
 
-On the local Ryzen 9 7950X, `xmake bench --suite=matching,pipeline_e2e --no-pin` recorded zero heap allocations across 31 benchmarks. The highest mean was 18.89 µs for a holstered run search, and the highest p95 was 23.01 µs for a 180° reversal. See `build/p6/bench.json`. The [live performance requirement](SETTINGS_PLAN.md#required-checks) still needs at least 5,000 advancing player samples per route.
+On the local Ryzen 9 7950X, `xmake bench --suite=matching,pipeline_e2e --no-pin` recorded zero heap allocations across 31 benchmarks. The highest mean was 18.89 µs for a holstered run search, and the highest p95 was 23.01 µs for a 180° reversal. See `build/p6/bench.json`. The [live timing runs](#local-live-performance) cover more than 13,000 player frames per route.
 
 ### Local in-game menu and restart
 
@@ -531,6 +531,17 @@ Compared both directions from the side at the same 1.09 m/s Custom walk speed. R
 
 **Hold visual sign-off on Snappy's slow walk stop.** In both directions the trailing boot moves back farther at minimum as the heel rises. On the return it moves about 16 cm over 142 ms with the ankle rising from 13.0 to 16.3 cm. The smaller low-toe readings do not account for that motion. These observations cannot establish how much weight the toe supports or isolate the responsible control. Review `build/p6/review/Walk-stops.mp4` at quarter speed, especially the second Snappy stop around 19.6 s. Compare matching foot phases before changing tuning. No animation code or ranges changed in this pass.
 
+### Local live performance
+
+Used a separate packed profiling DLL (`241BA867`) with Responsive and Custom speeds. After one warm-up, each run repeated the same jog, camera orbit, sprint cut and reversal six times. Recentring between repetitions took slightly different amounts of time. The profiler captured about 120 frames per second, with zero reported wall gaps and zero observed allocations. See each run's `timings.json`.
+
+| Tuning | Local run ID | Player frames | Plugin mean / p95 (µs) | Native compose mean / p95 (µs) | Plugin frames over 300 µs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Neutral | `20261220-002657-131` | 13,093 | 40.61 / 61.73 | 63.62 / 81.70 | 4 |
+| Maximum | `20261220-003004-150` | 13,465 | 40.51 / 65.30 | 62.88 / 87.07 | 0 |
+
+Both runs passed the 300 µs mean and p95 budget. The worst individual frames were 596.6 µs at neutral and 291.0 µs at maximum. This is a paired timing check for Responsive. Snappy and Weighted were included in the release movement tests.
+
 ### Remaining release checks
 
-Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. The Snappy walk-stop review, live performance check and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
+Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. The Snappy walk-stop review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
