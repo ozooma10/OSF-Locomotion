@@ -1,5 +1,13 @@
 # OSF Locomotion test results
 
+## Invalid clips and animation pack changes
+
+December 20, 2026 · `a5f8ade`, `9aafffd` · [Offline tests](WORKBENCH.md#offline-tests)
+
+Both DLLs compiled and all 23 native checks passed. The foot lock tests rejected missing and oversized indices, invalid frame ranges and a fading pose left over from a larger bank. They also checked that the stack accepted a valid clip after reset. Sprint tests covered both entry and continuation after a clip changed length, role or frame offset.
+
+The pack test replaced a 99-frame sprint crossover with a 53-frame take. The initial bank selection excluded that crossover from sprint steering. Switching back to the base bank restored it. The development DLL installed in MO2 had SHA-256 `AA43BDBF63C194523191698844522966A70B6A091EBD1E59850D49CBB7114A22`. Deployment checks covered the DLL, symbols, schema and both motion banks. The in-game transition back to Starfield after a failed sample remains unverified.
+
 ## Mover sprint and crouch turns
 
 December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `b253b1b`
