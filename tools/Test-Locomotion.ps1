@@ -49,6 +49,7 @@ param(
     [switch]$AlignLane,
     [switch]$SprintCurves,
     [switch]$Wall,
+    [switch]$Slide,
     [ValidateSet('Standard','Visual','Precision')][string]$CaptureMode = 'Standard',
     [ValidatePattern('^[a-f0-9]{32}$')][string]$CaptureId,
     [switch]$SkipBuild,
@@ -78,12 +79,16 @@ if ($ReviewRoute -eq 'Settings') {
         throw 'Settings review requires a disposable Responsive release with a capture ID and Visual or Precision video.'
     }
 } elseif ($CaptureId) {
-    if (!$Packed -or !$SkipBuild -or !$Wall -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
-        throw 'Visual review requires an isolated packed workbench with -Wall -SkipBuild.'
+    if (!$Packed -or !$SkipBuild -or (!$Wall -and !$Slide) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
+        throw 'Visual review requires an isolated packed workbench with -Wall or -Slide and -SkipBuild.'
     }
 } elseif ($CaptureMode -ne 'Standard') { throw 'A visual test needs a unique capture ID.' }
 if ($Wall) {
-    if ($Stress -or $SprintCurves -or $Combat) { throw 'Use -Wall as a separate workbench route.' }
+    if ($Stress -or $SprintCurves -or $Combat -or $Slide) { throw 'Use -Wall as a separate workbench route.' }
+    $Workbench = $true
+}
+if ($Slide) {
+    if ($Stress -or $SprintCurves -or $Combat -or $Wall) { throw 'Use -Slide as a separate workbench route.' }
     $Workbench = $true
 }
 if ($Combat) {
@@ -144,7 +149,7 @@ $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionTelemetry' }
 if ($Packed) {
     $PayloadSource = Join-Path $ProjectRoot 'build\release\dist'
-    $scenarioName = if ($Combat) { 'LocomotionPackedCombat' } elseif ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
+    $scenarioName = if ($Slide) { 'LocomotionSlide' } elseif ($Combat) { 'LocomotionPackedCombat' } elseif ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
     if ($WithAnimation) {
         $scenarioName += 'Animation'
         . (Join-Path $PSScriptRoot 'workbench\AnimationInterop.ps1')
@@ -174,6 +179,7 @@ if ($Workbench) {
     $workbenchSource = Join-Path $ProjectRoot "build\$folder\bin\OSF Locomotion.dll"
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
+    if ($Slide) { . (Join-Path $PSScriptRoot 'workbench\Slide.ps1') }
 }
 
 function Drop-Marker {
@@ -219,7 +225,7 @@ if ($AttachDevSession) {
     exit $exitCode
 }
 
-if ($MeasureFeel -or $Wall -or $AlignLane) {
+if ($MeasureFeel -or $Wall -or $Slide -or $AlignLane) {
     $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
     if (-not (Test-Path -LiteralPath $observer)) { throw '[blocked] Build OSFFeelProbe first.' }
 }
@@ -485,7 +491,7 @@ try {
     }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
-    if ($MeasureFeel -or $Wall -or $AlignLane) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
+    if ($MeasureFeel -or $Wall -or $Slide -or $AlignLane) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
     if ($Powers) {
         Copy-Item -LiteralPath $probe -Destination $harnessPluginDir
         $script:Run.probeSha256 = (Get-FileHash -LiteralPath $probe).Hash
@@ -752,6 +758,10 @@ try {
         }
         $outcome = 'passed'
         $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
+    } elseif ($Slide) {
+        Invoke-SlideShowcase
+        $outcome = 'passed'
+        $message = $script:Run.slideMessage
     } elseif ($Workbench) {
         Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
         $outcome = 'passed'
