@@ -473,6 +473,7 @@ namespace OSF::Locomotion::Telemetry
 		};
 
 		GraphVarCache<kSlotCount> g_graphVarCache{};
+		std::atomic_bool        g_prevSliding{ false };
 
 		const GraphVarNames& VarNames()
 		{
@@ -622,6 +623,7 @@ namespace OSF::Locomotion::Telemetry
 			if (matchedByOwnerHandle) {
 				g_cachedPlayerModelNode.store(self, std::memory_order_release);
 				g_graphVarCache.Reset();
+				g_prevSliding.store(false);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
 					REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
@@ -842,7 +844,8 @@ namespace OSF::Locomotion::Telemetry
 				    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, 16u)) {
 					isInCover = true;
 				}
-				if (g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, isSprinting || input.IsHeld(Input::Action::kSneak) || stateChanged, 16u)) {
+				if (g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame,
+				        isSprinting || input.IsHeld(Input::Action::kSneak) || stateChanged || g_prevSliding.load(), 16u)) {
 					gvIsSliding = true;
 				}
 				if (!isBleedingOut &&
@@ -888,6 +891,7 @@ namespace OSF::Locomotion::Telemetry
 			const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
 				hasSyncJumpState && syncJumpState == 1);
 			const bool isSliding = guarded.sliding;
+			g_prevSliding.store(isSliding);
 			isInCover = guarded.inCover;
 			const bool isGravDashing = cast == CastState::kDash;
 			const bool isPowerCasting = gvIsCasting || cast == CastState::kCasting || cast == CastState::kAiming;
@@ -1505,6 +1509,7 @@ namespace OSF::Locomotion::Telemetry
 		g_cachedPlayerSneaking.store(false, std::memory_order_relaxed);
 		g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
 		g_graphVarCache.Reset();
+		g_prevSliding.store(false);
 		std::scoped_lock l{ g_spacesuitProbe.lock };
 		g_spacesuitProbe.fastValid.store(false, std::memory_order_release);
 		g_spacesuitProbe.rootNode = nullptr;

@@ -57,6 +57,9 @@ namespace OSF::Locomotion::Movement::Directional
 	void SetLoweredWeapon360Blocked(bool blocked) noexcept;
 	// Yield third-person facing to interactions without tying free look to every airborne pose.
 	void SetInteractionFacingBlocked(bool blocked) noexcept;
+	// Hold the 360-degree launch heading during a combat slide so Starfield's native slide
+	// impulse travels straight along the sprint direction instead of snapping toward camera yaw.
+	void SetSlideHeadingLock(bool active) noexcept;
 
 	// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 	void UpdateCapsuleVelocity(float velX, float velY) noexcept;

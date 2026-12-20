@@ -169,6 +169,7 @@ namespace OSF::Locomotion::Movement
 		std::atomic_bool   g_sprinting{ false };
 		std::atomic_bool   g_sneaking{ false };
 		std::atomic_bool   g_powerTargetAimActive{ false };
+		std::atomic_bool   g_slideHeadingLock{ false };
 		std::atomic_bool   g_inReversalBrake{ false };
 		std::atomic_bool   g_inReversalPivot{ false };
 		std::atomic<float> g_committedTurnSign{ 0.0f };
@@ -584,6 +585,7 @@ namespace OSF::Locomotion::Movement
 			g_combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 			g_combatSnapAlignActive.store(false, std::memory_order_relaxed);
 			g_powerTargetAimActive.store(false, std::memory_order_relaxed);
+		g_slideHeadingLock.store(false, std::memory_order_relaxed);
 			g_inReversalBrake.store(false, std::memory_order_relaxed);
 			g_inReversalPivot.store(false, std::memory_order_relaxed);
 			g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
@@ -1162,13 +1164,14 @@ namespace OSF::Locomotion::Movement
 							}
 							g_playerMove.smoothGround = false;
 							handledExternalDrive = true;
-						} else if (!extDrive.active && Audio::Footsteps::IsGravDashActive() &&
+						} else if (!extDrive.active &&
+						           (Audio::Footsteps::IsGravDashActive() || g_slideHeadingLock.load(std::memory_order_relaxed)) &&
 						           g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
 						           !g_interactionFacingBlocked.load(std::memory_order_relaxed) &&
 						           !(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement)) {
-							// Starfield keeps applying the last 360 turn throughout a dash
-							// even when the filter requests zero. Hold the launch heading
-							// here and leave the native local displacement intact.
+							// Starfield keeps applying the last 360 turn or camera yaw snap throughout
+							// a dash or combat slide even when the filter requests zero. Hold the launch
+							// heading here and leave the native local displacement intact.
 							dRot[2] = 0.0f;
 						}
 					}
@@ -2075,7 +2078,10 @@ namespace OSF::Locomotion::Movement
 				holsteredActive ? gaitOut.SpeedOverride() : -1.0f,
 				std::memory_order_relaxed);
 
-			if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
+			const bool slideHeadingLock = holsteredActive &&
+				g_slideHeadingLock.load(std::memory_order_relaxed) &&
+				!osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded();
+			if (holsteredActive && (!nativeOverride || slideHeadingLock || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
 				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 			} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 				applyCombatAimCatchUp();
@@ -2327,6 +2333,11 @@ namespace OSF::Locomotion::Movement
 	void Directional::SetPowerTargetAimActive(bool active) noexcept
 	{
 		g_powerTargetAimActive.store(active, std::memory_order_relaxed);
+	}
+
+	void Directional::SetSlideHeadingLock(bool active) noexcept
+	{
+		g_slideHeadingLock.store(active, std::memory_order_relaxed);
 	}
 
 	void Directional::SetInteractionFacingBlocked(bool blocked) noexcept
@@ -2663,6 +2674,7 @@ namespace OSF::Locomotion::Movement
 		g_sprinting.store(false, std::memory_order_relaxed);
 		g_sneaking.store(false, std::memory_order_relaxed);
 		g_powerTargetAimActive.store(false, std::memory_order_relaxed);
+		g_slideHeadingLock.store(false, std::memory_order_relaxed);
 		g_inReversalBrake.store(false, std::memory_order_relaxed);
 		g_inReversalPivot.store(false, std::memory_order_relaxed);
 		g_committedTurnSign.store(0.0f, std::memory_order_relaxed);
