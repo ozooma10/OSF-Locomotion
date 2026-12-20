@@ -581,7 +581,7 @@ namespace
 			"Shipped release INI defaults to Matched speed profile with auto-driven walk speed");
 		Check(shipped.locomotionToggleVk == 0 &&
 		      shipped.recordToggleVk == 0 &&
-		      shipped.markerVk == 0 &&
+		      shipped.markerVk == 0 && shipped.recentVk == 0 &&
 		      shipped.presetToggleVk == 0,
 			"Shipped release INI leaves dev/telemetry and toggle hotkeys unbound by default");
 		Check(shipped.enableMotionMatching &&
@@ -593,7 +593,7 @@ namespace
 		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f),
 			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and matched speeds");
 
-		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8 bound for day-to-day live debugging & telemetry.
+		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8/F11 bound for day-to-day live debugging & telemetry.
 		FeelProfile devIni{};
 		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
 		Check(devIni.speedProfile == SpeedProfile::kMatched &&
@@ -603,9 +603,9 @@ namespace
 		Check(devIni.preset == FeelPreset::kResponsive &&
 		      devIni.locomotionToggleVk == 0x75 &&
 		      devIni.recordToggleVk == 0x76 &&
-		      devIni.markerVk == 0x77 &&
+		      devIni.markerVk == 0x77 && devIni.recentVk == 0x7A &&
 		      devIni.presetToggleVk == 0x77,
-			"Dev INI binds F6 (toggle), F7 (record), and F8 (marker / preset toggle)");
+			"Dev INI binds F6 (toggle), F7 (record), F8 (marker / preset toggle) and F11 (recent history)");
 		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kSmooth);
 		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && smoothPresetCheck.blendScale > 1.25f,
 			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");
@@ -912,7 +912,7 @@ namespace
 		{
 			rt.LoadIniText(" [TuNiNg] \r\nWalkSpeedMps=Auto ; explicit reset\nAccelRate=6.4\n"
 				"[General]\nWalkSpeedMps=1.8\nLocomotionToggleKey=0X79\nTelemetryRecordKey=120\n"
-				"TelemetryMarkerKey=0x77\nPresetToggleKey=0x76\nPresetToggleKey=256\n"
+				"TelemetryMarkerKey=0x77\nTelemetryRecentKey=0x7B\nPresetToggleKey=0x76\nPresetToggleKey=256\n"
 				"MotionMatching=OFF\nMotionMatching=invalid\n[Tuning]\nAccelRate=nan\nAccelRate=1e999\n");
 			rt.Apply({ .preset = FeelPreset::kSnappy });
 			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
@@ -920,8 +920,8 @@ namespace
 			Check(!configured.walkSpeedOverrideMps && Near(configured.mover.accelRate, 6.4f) &&
 			      !configured.enableMotionMatching, "Tuning wins in either section order and bad duplicates are ignored");
 			Check(configured.locomotionToggleVk == 0x79 && configured.recordToggleVk == 120 &&
-			      configured.markerVk == 0x77 && configured.presetToggleVk == 0x76,
-				"All four custom keys survive preset and speed changes");
+			      configured.markerVk == 0x77 && configured.recentVk == 0x7B && configured.presetToggleVk == 0x76,
+				"All custom keys survive preset and speed changes");
 
 			const std::string tunedIni =
 				"[General]\n"

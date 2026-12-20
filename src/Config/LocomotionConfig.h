@@ -83,6 +83,7 @@ namespace OSF::Locomotion::Config
 		std::int32_t            locomotionToggleVk = kDefaultLocomotionToggleVk;
 		std::int32_t            recordToggleVk = kDefaultRecordToggleVk;
 		std::int32_t            markerVk = kDefaultMarkerVk;
+		std::int32_t            recentVk = 0; // Only buffer when enabled by the development INI.
 		std::int32_t            presetToggleVk = kDefaultPresetToggleVk;
 
 		bool operator==(const UserOptions&) const = default;
@@ -653,6 +654,8 @@ namespace OSF::Locomotion::Config
 					if (!detail::ReadKey(value, options.recordToggleVk)) issues.general = true;
 				} else if (key == "telemetrymarkerkey") {
 					if (!detail::ReadKey(value, options.markerVk)) issues.general = true;
+				} else if (key == "telemetryrecentkey") {
+					if (!detail::ReadKey(value, options.recentVk)) issues.general = true;
 				} else if (key == "presettogglekey") {
 					if (!detail::ReadKey(value, options.presetToggleVk)) issues.general = true;
 				} else if (key == "slideanimations") {

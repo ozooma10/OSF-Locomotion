@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline pose-snap, jitter, and frame-pacing detector for OSF Locomotion captures.
 
-Reads binary per-frame bone traces (`bones_*.bin`, OSFB v1) written alongside F7
-dev CSVs, or falls back to analyzing legacy `locomotion_*.csv` captures.
+Reads binary per-frame bone traces (`bones_*.bin`, OSFB v1) from F7 recordings
+and F11 snapshots, or analyzes `locomotion_*.csv` captures.
 
 Examples:
     python tools/detect_pose_snaps.py --latest

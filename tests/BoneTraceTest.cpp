@@ -1,4 +1,4 @@
-#include "Telemetry/BoneTrace.h"
+#include "Telemetry/RecentCapture.h"
 
 #include <cmath>
 #include <cstdio>
@@ -74,6 +74,78 @@ namespace
 			"Actor-space FK chains multi-level translations accurately");
 	}
 
+	void TestRecentCapture()
+	{
+		using namespace OSF::Locomotion::Telemetry;
+		RecentCapture history;
+		CaptureFrames saved;
+		constexpr std::uint64_t second = 1'000'000'000;
+		for (const auto hz : { 30u, 60u, 165u, 240u }) {
+			history.Clear();
+			for (unsigned i = 0; i <= 10 * hz; ++i) {
+				OSF::Locomotion::RigMath::TelemetryRow row{};
+				row.frame = i;
+				row.dt = i == 8 * hz ? 0.0f : 1.0f / hz;
+				row.mmClip = i % 50;
+				row.marker = i / hz;
+				BoneTraceFrame pose{};
+				pose.clipIndex = row.mmClip;
+				pose.marker = row.marker;
+				pose.engineFrameStamp = i;
+				pose.wallDtSec = row.dt;
+				pose.stages[3][0].pos[0] = static_cast<float>(i);
+				history.Push(i * second / hz, row, pose);
+			}
+			history.CopyWindow(10 * second, saved);
+			Check(saved.rows.size() == 3 * hz + 1 && saved.bones.size() == saved.rows.size(),
+				"Window tracks wall time across frame rates and ring wrap");
+			if (saved.rows.size() != 3 * hz + 1 || saved.bones.size() != saved.rows.size()) return;
+			Check(saved.rows.front().dt == 0 && saved.bones.front().wallDtSec == 0 &&
+				saved.rows.front().timeSec == 0 && saved.rows.back().timeSec == 3.0, "Rebased endpoints");
+			for (unsigned i = 0; i < saved.rows.size(); ++i) {
+				const auto& row = saved.rows[i];
+				const auto& pose = saved.bones[i];
+				Check(row.frame == i && pose.frameIndex == i && row.timeSec == pose.timeSec &&
+					row.marker == pose.marker && row.mmClip == pose.clipIndex && row.dt == pose.wallDtSec &&
+					Near(row.dt, i ? 1.0f / hz : 0.0f) &&
+					pose.engineFrameStamp == 7 * hz + i && pose.stages[3][0].pos[0] == static_cast<float>(7 * hz + i),
+					"Paired movement and bone frames remain in order");
+			}
+		}
+
+		CaptureFrames again;
+		history.CopyWindow(9 * second, again);
+		Check(again.rows.size() == 721 && again.rows.back().marker == 9, "A second request excludes future frames");
+		history.CopyWindow(14 * second, again);
+		Check(again.rows.empty() && again.bones.empty(), "No stale data after a long gap");
+		history.Clear();
+		history.CopyWindow(10 * second, again);
+		Check(again.rows.empty() && again.bones.empty(), "World reset clears both streams");
+		history.Push(10 * second, {}, {});
+		history.CopyWindow(10 * second, again);
+		Check(again.rows.size() == 1 && saved.rows.size() == 721, "Partial history and independent saved copy");
+
+		const auto csv = std::filesystem::temp_directory_path() / "osf_locomotion_recent_test.csv";
+		const auto bin = std::filesystem::temp_directory_path() / "osf_locomotion_recent_test.bin";
+		Check(WriteCaptureCsv(csv, saved.rows) && WriteBoneTraceFile(bin, saved.bones), "Write recent capture pair");
+		{
+			std::ifstream in(csv);
+			std::string line;
+			std::getline(in, line);
+			unsigned count = 0;
+			while (std::getline(in, line)) {
+				Check(line.starts_with(std::to_string(count) + ","), "CSV frame numbers");
+				++count;
+			}
+			BoneTraceHeader header{};
+			std::string error;
+			Check(count == 721 && ReadBoneTraceFile(bin, header, again.bones, error) &&
+				again.bones.size() == count && again.bones.back().frameIndex == count - 1, "Matching files on disk");
+		}
+		std::filesystem::remove(csv);
+		std::filesystem::remove(bin);
+	}
+
 	void TestBinaryRoundTrip()
 	{
 		using namespace OSF::Locomotion::Telemetry;
@@ -116,6 +188,7 @@ int main()
 	TestTrackedBoneLookupAndHeader();
 	TestActorSpaceFkComposition();
 	TestBinaryRoundTrip();
+	TestRecentCapture();
 	if (g_failures == 0) {
 		std::printf("BoneTraceTest: ALL PASSED\n");
 	}

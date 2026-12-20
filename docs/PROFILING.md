@@ -33,9 +33,17 @@ These repeated loads use a warm OS file cache. The game's `Verified Locomotion.o
 
 ## Record in Starfield
 
-### Quick capture
+### Save a snap after it happens
 
-With the default development INI, press **F7** to start and stop. **F8** adds a marker while recording and cycles presets otherwise. **F6** toggles locomotion. Look for `locomotion_*.csv` and `perf_*.json` in `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion/`.
+With the development build, press **F11 once** as soon as you notice a snap during gameplay. No start key is needed. Wait for **Recent capture saved** before pressing again or quitting. Each press saves up to the previous three seconds of movement and bone poses. This records animation data, not video.
+
+Keep the matching `locomotion_*_recent_*.csv` and `bones_*_recent_*.bin` together in `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion/`. Note the movement style, weapon state and what you were doing when the snap happened. To inspect the newest bone trace, run `python tools/detect_pose_snaps.py --latest` from the repository root.
+
+The history uses elapsed time and holds at most 1,024 player frames. Loading a save clears it. A snapshot can be shorter just after loading, after a pause or above 341 frames per second. The buffer stays in memory until you press the key. Set `TelemetryRecentKey = 0` under `[General]` in the development INI to disable collection, or change `0x7A` to another Windows virtual-key code. Restart the game after editing.
+
+### Record a longer sequence
+
+With the default development INI, press **F7** to start and stop. **F8** adds a marker while recording and cycles presets otherwise. **F6** toggles locomotion. Look for `locomotion_*.csv`, `bones_*.bin` and `perf_*.json` in the same folder. F11 saves a separate snapshot without interrupting the recording. Performance profiles are only collected for the longer recording.
 
 ### Trace a slow section
 

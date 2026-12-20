@@ -14,7 +14,8 @@
 #include "State/InterOp.h"
 #include "Telemetry/GraphVarCache.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-#	include "Telemetry/BoneTrace.h"
+#	include "Telemetry/RecentCapture.h"
+#	include <memory>
 #endif
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RigMath.h"
@@ -29,7 +30,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -78,6 +78,9 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<std::uint32_t>           g_cachedPlayerOwnerHandle{ 0u };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic_bool                     g_recording{ false };
+		std::atomic_bool                     g_historyEnabled{ false };
+		std::atomic_bool                     g_savingRecent{ false };
+		std::atomic_uint64_t                 g_captureWorld{ 0 };
 		std::atomic<std::uint32_t>           g_selfHealLogCount{ 0u };
 		std::atomic<std::uint32_t>           g_pendingReplayCount{ 0u };
 #endif
@@ -127,6 +130,7 @@ namespace OSF::Locomotion::Telemetry
 		{
 			std::mutex                      lock;
 			BoneCache                       bones{};
+			std::optional<RecentCapture>    history;
 			std::vector<RigMath::TelemetryRow> rows;
 			std::vector<BoneTraceFrame>     boneFrames;
 			RigMath::FootSlipTracker        slipTracker{};
@@ -338,17 +342,51 @@ namespace OSF::Locomotion::Telemetry
 			return dir;
 		}
 
-		std::string MakeTimestampName()
+		std::string Timestamp()
 		{
 			const auto now = std::chrono::system_clock::now();
 			const std::time_t tt = std::chrono::system_clock::to_time_t(now);
 			std::tm localTm{};
 			localtime_s(&localTm, &tt);
 			char buf[64];
-			std::snprintf(buf, sizeof(buf), "locomotion_%04d%02d%02d_%02d%02d%02d.csv",
+			std::snprintf(buf, sizeof(buf), "%04d%02d%02d_%02d%02d%02d",
 				localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday,
 				localTm.tm_hour, localTm.tm_min, localTm.tm_sec);
 			return std::string(buf);
+		}
+
+		struct RecentWrite
+		{
+			CaptureFrames frames;
+			std::uint64_t triggerNs;
+			std::uint64_t world;
+		};
+
+		void CALLBACK WriteRecent(PTP_CALLBACK_INSTANCE, void* context) noexcept
+		{
+			const std::unique_ptr<RecentWrite> job{ static_cast<RecentWrite*>(context) };
+			bool saved = false;
+			try {
+				const auto directory = ResolveCaptureDirectory();
+				// Distinguish rapid presses and F7 stops in the same second.
+				const auto suffix = Timestamp() + "_recent_" + std::to_string(job->triggerNs);
+				const auto csv = directory / ("locomotion_" + suffix + ".csv");
+				const auto bones = directory / ("bones_" + suffix + ".bin");
+				saved = WriteCaptureCsv(csv, job->frames.rows) && WriteBoneTraceFile(bones, job->frames.bones);
+				if (saved) {
+					REX::INFO("[Telemetry] Recent capture saved: {} frames ({:.2f}s) -> '{}' and '{}'",
+						job->frames.rows.size(), job->frames.rows.back().timeSec, csv.string(), bones.string());
+				} else {
+					REX::ERROR("[Telemetry] Incomplete recent capture: '{}' and '{}'", csv.string(), bones.string());
+				}
+			} catch (const std::exception& e) {
+				REX::ERROR("[Telemetry] Recent capture write failed: {}", e.what());
+			}
+			if (job->world == g_captureWorld.load()) {
+				State::InterOp::QueueHudNotice(saved ? "OSF Locomotion: Recent capture saved" :
+					"OSF Locomotion: Capture failed, check log");
+			}
+			g_savingRecent.store(false);
 		}
 
 		void EnsureBonesBound(BoneCache& cache, const RE::BGSModelNode* model) noexcept
@@ -602,7 +640,8 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			const bool recording = g_recording.load(std::memory_order_relaxed);
+			const bool capturing = Observer::IsCapturing();
+			const auto captureWorld = g_captureWorld.load();
 #endif
 			auto& driver = Animation::LocomotionDriver::GetSingleton();
 			const bool driverLoaded = driver.IsLoaded();
@@ -659,7 +698,7 @@ namespace OSF::Locomotion::Telemetry
 			OSFLocomotionBlackboardV1 replay{};
 			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (recording && !isPaused) {
+				if (capturing && !isPaused) {
 					g_pendingReplayCount.fetch_add(1u, std::memory_order_relaxed);
 				}
 #endif
@@ -1012,7 +1051,7 @@ namespace OSF::Locomotion::Telemetry
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			alignas(BoneTraceFrame) std::byte boneTraceStorage[sizeof(BoneTraceFrame)];
 			BoneTraceFrame* boneTracePtr = nullptr;
-			if (recording) {
+			if (capturing) {
 				boneTracePtr = new (boneTraceStorage) BoneTraceFrame{};
 			}
 #endif
@@ -1140,7 +1179,7 @@ namespace OSF::Locomotion::Telemetry
 			return composePlayer(bb);
 #endif
 #else
-			if (!recording) {
+			if (!capturing) {
 				const std::int64_t origStart = perfOn ? RuntimeProfiler::NowTicks() : 0;
 				std::uint64_t origResult = 0;
 				{
@@ -1209,9 +1248,7 @@ namespace OSF::Locomotion::Telemetry
 				RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
 			}
 
-			if (!g_recording.load(std::memory_order_relaxed)) {
-				return result;
-			}
+			if (!Observer::IsCapturing()) return result;
 			OSF_PERF_SCOPE(PerfStage::kComposeTelemetryCapture);
 
 			RigMath::TelemetryRow row{};
@@ -1323,15 +1360,11 @@ namespace OSF::Locomotion::Telemetry
 			bool autoStop = false;
 			{
 				std::scoped_lock l{ g_session.lock };
-				if (!g_recording.load(std::memory_order_relaxed)) {
-					return result;
-				}
-				if (g_session.startNs == 0) {
-					g_session.startNs = nowNs;
-				}
-				row.frame = static_cast<std::uint32_t>(g_session.rows.size());
-				row.timeSec = static_cast<double>(nowNs - g_session.startNs) * 1e-9;
-				if (g_session.hasPrev && nowNs > g_session.prevFrameNs) {
+				if (captureWorld != g_captureWorld.load()) return result;
+				const bool recording = Observer::IsRecording();
+				if (!recording && !g_session.history) return result;
+				if (g_session.hasPrev) {
+					if (nowNs <= g_session.prevFrameNs) return result;
 					row.dt = static_cast<float>(nowNs - g_session.prevFrameNs) * 1e-9f;
 					if (row.dt > 1e-4f && row.dt < 0.25f) {
 						row.velX = (row.capsulePos.x - g_session.prevCapsulePos.x) / row.dt;
@@ -1347,11 +1380,17 @@ namespace OSF::Locomotion::Telemetry
 				g_session.prevRFootWorld = row.rFootWorld;
 				g_session.hasPrev = true;
 
-				g_session.slipTracker.Update(
-					row.dt, row.speedXY, row.capsulePos.z,
-					row.lFootWorld, row.rFootWorld, row.preFkErrL, row.preFkErrR);
-				g_session.rows.push_back(row);
-				if (boneTracePtr && g_session.boneFrames.size() < kMaxBoneFrames) {
+				if (recording) {
+					if (g_session.rows.empty()) g_session.startNs = nowNs;
+					row.frame = static_cast<std::uint32_t>(g_session.rows.size());
+					row.timeSec = static_cast<double>(nowNs - g_session.startNs) * 1e-9;
+					g_session.slipTracker.Update(
+						row.dt, row.speedXY, row.capsulePos.z,
+						row.lFootWorld, row.rFootWorld, row.preFkErrL, row.preFkErrR);
+					g_session.rows.push_back(row);
+					autoStop = g_session.rows.size() >= kMaxRecordedRows;
+				}
+				if (boneTracePtr) {
 					auto& bt = *boneTracePtr;
 					bt.timeSec = row.timeSec;
 					bt.frameIndex = row.frame;
@@ -1372,10 +1411,10 @@ namespace OSF::Locomotion::Telemetry
 					bt.gait = mmStatus.gait;
 					bt.engineFrameStamp = hasEngineFrameStamp ? engineFrameStamp : 0u;
 					bt.replayCountSincePrev = g_pendingReplayCount.exchange(0u, std::memory_order_relaxed);
-					g_session.boneFrames.push_back(bt);
-				}
-				if (g_session.rows.size() >= kMaxRecordedRows) {
-					autoStop = true;
+					if (g_session.history) g_session.history->Push(nowNs, row, bt);
+					if (recording && g_session.boneFrames.size() < kMaxBoneFrames) {
+						g_session.boneFrames.push_back(bt);
+					}
 				}
 			}
 
@@ -1469,6 +1508,60 @@ namespace OSF::Locomotion::Telemetry
 #endif
 	}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+	bool Observer::IsCapturing() noexcept
+	{
+		return g_historyEnabled.load(std::memory_order_relaxed) || IsRecording();
+	}
+
+	void Observer::EnableHistory() noexcept
+	{
+		try {
+			std::scoped_lock lock{ g_session.lock };
+			g_session.history.emplace();
+			g_historyEnabled.store(true);
+		} catch (const std::bad_alloc&) {
+			REX::ERROR("[Telemetry] Insufficient memory for recent capture history");
+			return;
+		}
+		REX::INFO("[Telemetry] Rolling three-second movement and pose history enabled");
+	}
+
+	void Observer::SaveRecent() noexcept
+	{
+		if (g_savingRecent.exchange(true)) {
+			State::InterOp::QueueHudNotice("OSF Locomotion: Previous capture still saving, try again");
+			return;
+		}
+		const auto triggerNs = NowNs();
+		try {
+			auto job = std::make_unique<RecentWrite>();
+			job->triggerNs = triggerNs;
+			job->frames.rows.reserve(RecentCapture::kCapacity);
+			job->frames.bones.reserve(RecentCapture::kCapacity);
+			{
+				std::scoped_lock lock{ g_session.lock };
+				job->world = g_captureWorld.load();
+				if (g_session.history) g_session.history->CopyWindow(triggerNs, job->frames);
+			}
+			if (job->frames.rows.empty()) {
+				State::InterOp::QueueHudNotice("OSF Locomotion: No recent gameplay frames");
+				g_savingRecent.store(false);
+				return;
+			}
+			auto* context = job.release();
+			if (::TrySubmitThreadpoolCallback(WriteRecent, context, nullptr)) return;
+			const auto error = ::GetLastError();
+			job.reset(context);
+			REX::ERROR("[Telemetry] Cannot queue recent capture: {}", error);
+		} catch (const std::bad_alloc&) {
+			REX::ERROR("[Telemetry] Insufficient memory to copy recent capture");
+		}
+		g_savingRecent.store(false);
+		State::InterOp::QueueHudNotice("OSF Locomotion: Could not save recent capture");
+	}
+#endif
+
 	void Observer::RefreshPlayerModelCache() noexcept
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1510,6 +1603,16 @@ namespace OSF::Locomotion::Telemetry
 		g_hasCachedPlayerSneaking.store(false, std::memory_order_release);
 		g_graphVarCache.Reset();
 		g_prevSliding.store(false);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		{
+			std::scoped_lock lock{ g_session.lock };
+			++g_captureWorld;
+			if (g_session.history) g_session.history->Clear();
+			g_session.hasPrev = false;
+			g_session.bones = {};
+			g_pendingReplayCount.store(0u);
+		}
+#endif
 		std::scoped_lock l{ g_spacesuitProbe.lock };
 		g_spacesuitProbe.fastValid.store(false, std::memory_order_release);
 		g_spacesuitProbe.rootNode = nullptr;
@@ -1535,13 +1638,9 @@ namespace OSF::Locomotion::Telemetry
 			g_session.boneFrames.clear();
 			g_session.boneFrames.reserve(kInitialBoneReserve);
 			g_session.slipTracker.Reset();
-			g_session.startNs = 0;
-			g_session.prevFrameNs = 0;
 			g_session.hasPrev = false;
-			g_session.bones = {};
-			g_session.bones.trackedRig.fill(UINT16_MAX);
+			g_pendingReplayCount.store(0u, std::memory_order_relaxed);
 		}
-		g_pendingReplayCount.store(0u, std::memory_order_relaxed);
 		Input::ResetState();
 		if (!ProfilerHost::IsIpcManagedSession()) {
 			RuntimeProfiler::GetSingleton().StartSession(ProfilerMode::kStats, "f7-session");
@@ -1572,7 +1671,6 @@ namespace OSF::Locomotion::Telemetry
 			captured.swap(g_session.rows);
 			capturedBones.swap(g_session.boneFrames);
 			stats = g_session.slipTracker;
-			g_session.hasPrev = false;
 		}
 
 		if (captured.empty()) {
@@ -1581,25 +1679,8 @@ namespace OSF::Locomotion::Telemetry
 			return;
 		}
 
-		const auto path = ResolveCaptureDirectory() / MakeTimestampName();
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		if (!out) {
-			REX::ERROR("[Telemetry] Failed to write capture to '{}'", path.string());
-			return;
-		}
-
-		out << RigMath::kCsvHeader;
-		RigMath::CsvRowBuffer buffer;
-		for (const auto& row : captured) {
-			const auto line = RigMath::FormatCsvRow(row, buffer);
-			if (line.empty()) {
-				REX::ERROR("[Telemetry] Could not format frame {} for '{}'", row.frame, path.string());
-				return;
-			}
-			out << line;
-		}
-		out.close();
-		if (!out) {
+		const auto path = ResolveCaptureDirectory() / ("locomotion_" + Timestamp() + ".csv");
+		if (!WriteCaptureCsv(path, captured)) {
 			REX::ERROR("[Telemetry] Capture write failed for '{}'", path.string());
 			return;
 		}

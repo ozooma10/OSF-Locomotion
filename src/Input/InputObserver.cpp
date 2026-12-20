@@ -47,6 +47,7 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::int32_t record;
 			std::int32_t marker;
+			std::int32_t recent;
 #endif
 		};
 		Hotkeys g_hotkeys{};
@@ -75,6 +76,7 @@ namespace OSF::Locomotion::Input
 			std::uint32_t marker = 0;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			bool toggleRecord = false;
+			bool saveRecent = false;
 #endif
 
 			void Press(std::int32_t key)
@@ -82,6 +84,7 @@ namespace OSF::Locomotion::Input
 				if (key <= 0) return;
 				if (key == g_hotkeys.locomotion) fallback |= Config::SettingsBridge::kToggle;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (key == g_hotkeys.recent && !blocked) saveRecent = true;
 				if (key == g_hotkeys.record) toggleRecord = true;
 				if (key == g_hotkeys.marker && Telemetry::Observer::IsRecording()) {
 					marker = ++g_markerId;
@@ -96,6 +99,7 @@ namespace OSF::Locomotion::Input
 			{
 				Config::SettingsBridge::Dispatch(fallback, blocked, marker != 0);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (saveRecent) Telemetry::Observer::SaveRecent();
 				if (toggleRecord) {
 					Telemetry::Observer::ToggleRecording();
 				}
@@ -351,6 +355,7 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				.record = profile.recordToggleVk,
 				.marker = profile.markerVk,
+				.recent = profile.recentVk,
 #endif
 			};
 			SyncBindingsFromControlMap();
@@ -358,6 +363,9 @@ namespace OSF::Locomotion::Input
 				REX::ERROR("[Input] Could not enable {}", hook.GetName());
 				return false;
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (g_hotkeys.recent) Telemetry::Observer::EnableHistory();
+#endif
 			REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
 				Build::kDevTelemetry ? "; dev telemetry enabled" : "");
 			return true;

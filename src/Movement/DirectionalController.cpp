@@ -1256,7 +1256,7 @@ namespace OSF::Locomotion::Movement
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			// Record the local delta actually submitted to the game, including the
 			// arbiter path. Keep it distinct from the resulting capsule displacement.
-			if (Telemetry::Observer::IsRecording()) {
+			if (Telemetry::Observer::IsCapturing()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && actor == static_cast<const void*>(player)) {
 					LARGE_INTEGER now{};
@@ -1571,7 +1571,7 @@ namespace OSF::Locomotion::Movement
 					}
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 					const auto* player = RE::PlayerCharacter::GetSingleton();
-					if (ctrl && moveInput && Telemetry::Observer::IsRecording() &&
+					if (ctrl && moveInput && Telemetry::Observer::IsCapturing() &&
 					    ctrl == ReadPlayerCharController(player)) {
 						return TraceControllerMove(Original(), ctrl, moveInput, player);
 					}
