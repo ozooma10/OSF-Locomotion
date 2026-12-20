@@ -6,6 +6,8 @@ December 19, 2026 · Steam 1.16.244.0 · [Settings evidence and gaps](SETTINGS_B
 
 All 23 settings and both actions are implemented. The combined build reproduced the 80 reference stops and passed 8,052 weight-transfer and 11,928 movement and speed cases. The [combined release](SETTINGS_BASELINE.md#live-checks-with-the-complete-menu) passed 26 live checks for style changes, Custom jogging, jump ownership and reset. The [body-only live comparisons](SETTINGS_BASELINE.md#vanilla-speed-feel-in-starfield) used the earlier isolated build. Release sign-off is pending.
 
+The [local Starfield checks](SETTINGS_BASELINE.md#local-in-game-menu-and-restart) covered the physical controller, keyboard, mouse, binding, reset and two process restarts. All 54 [Custom speed observations](SETTINGS_BASELINE.md#local-animation-review-at-the-limits) were within 0.8% of target. Weighted's early cadence difference settled. [Snappy's slow walk stop](SETTINGS_BASELINE.md#walk-stop-follow-up) still needs review for backward movement of the trailing boot as the heel rises.
+
 ## Starborn powers
 
 December 18, 2026 · Steam 1.16.244.0 · [Starborn workbench](WORKBENCH.md#starborn-powers)

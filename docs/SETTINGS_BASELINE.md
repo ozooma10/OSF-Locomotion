@@ -490,6 +490,47 @@ Look under `build/p6/local/artifacts/game-tests/<id>-LocomotionFeelResponsive` f
 
 Only five labels changed between the first schema (`716D93B6`) and the final one (`BE590302`). The controller, drag, hotkey and shipping menu tests used the final schema. An earlier controller timeout, foreground interruptions and incomplete navigation attempts are excluded. The harness removed the temporary profiles.
 
+### Local animation review at the limits
+
+Used the same packed DLL and spacesuit in the flat test cell, with Custom speeds active. Set all 14 sliders together to minimum, default or maximum. The observer checked the preset while the harness checked each stored setting against the schema. The minimum and default videos predate the five label changes. All longer foot measurements use the final schema.
+
+| Evidence | Local run IDs |
+| --- | --- |
+| Minimum, default and maximum | `20261219-174121-936`, `20261219-174708-869`, `20261219-174956-767` |
+| Minimum and maximum with longer approaches and foot positions | `20261219-180624-767`, `20261220-001514-162` |
+| Repeat trials at minimum and maximum | `20261220-000632-403`, `20261220-001056-845` |
+
+Reviewed sampled frames from 18 clips, aligned by release, plus full-speed cuts. The comparisons in `build/p6/review` are muted. The individual clips retain game audio. Sampled footfalls and landings had no obvious doubles or gaps. Snappy settled earlier than Weighted. The sampled turns and landings showed no abrupt knee or hip reversal, repeated pivot or extra touchdown. The flat surface does not exercise slope posture. This test cannot isolate a single body control or establish clearance for other suits.
+
+The independent observer recorded ankle and toe positions on repeated runs. Each row gives median speed in m/s over three holds per gait. The walk and sprint medians include one forward approach and a forward and return pair. Jogs lasted 6.0, 6.1 and 6.2 seconds. Speed uses the 1.6 s ending 100 ms before release. The last column uses the [settled jog](#longer-steady-jogs) interval from 2.2 to 5.8 s after key down.
+
+| Slider positions | Style | Walk | Jog | Sprint | Settled steps/min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Minimum | Responsive | 1.084 | 3.813 | 5.954 | 164.84 |
+| Minimum | Snappy | 1.084 | 3.809 | 5.946 | 164.84 |
+| Minimum | Weighted | 1.085 | 3.809 | 5.946 | 164.38 |
+| Maximum | Responsive | 1.680 | 4.978 | 7.706 | 186.92 |
+| Maximum | Snappy | 1.684 | 4.981 | 7.728 | 187.50 |
+| Maximum | Weighted | 1.687 | 4.977 | 7.715 | 186.34 |
+
+All 54 speeds were within 0.79% of the Custom targets (1.09 / 3.83 / 5.98 and 1.69 / 5.00 / 7.75 m/s). The three-trial cadence medians differed by at most 1.22% from the three-style median at each speed. This compares Custom endpoints across styles. The named-profile control remains separate.
+
+Weighted at minimum recorded 165.75 steps/min in a single 3.7 s approach, 2.49% above the style median. The repeated jogs were 2.21% above the median in the early 1.4–3.3 s window and 0.27% below it once settled. The early difference persists. There was no sustained miss. See `build/p6/endpoints.json` and the individual `foot-results.json` files. Interrupted runs are excluded.
+
+#### Walk-stop follow-up
+
+The [low-toe check](#checking-the-walk-release-in-game) uses a 12.5 cm ankle cutoff. Its worst readings over three walks were 1.14 / 0.25 / 0.21 cm at minimum and 0.18 / 0.26 / 0.41 cm at maximum, in Responsive / Snappy / Weighted order. With a 17 cm cutoff that includes heel rise, the largest retreats were 18.42 cm for Snappy at minimum and 13.90 cm for Snappy at maximum. The old three-run Matched and Vanilla samples used different approach lengths and foot phases.
+
+Compared both directions from the side at the same 1.09 m/s Custom walk speed. Runs `20261220-002124-134` and `20261220-002445-774` used neutral and minimum tuning respectively. Both held each direction for 8.05 s. The 66 ms gap in the minimum run fell between takes. All release windows passed the existing sample coverage checks.
+
+| Style | Low toe, neutral → minimum (cm) | Including heel rise, neutral → minimum (cm) |
+| --- | --- | --- |
+| Responsive | 0.24 / 1.75 → 0.31 / 0.81 | 12.06 / 9.43 → 11.05 / 0.81 |
+| Snappy | 0.29 / 0.32 → 0.22 / 0.18 | 11.51 / 7.58 → 14.21 / 15.93 |
+| Weighted | 0.12 / 0.14 → 0.15 / 0.18 | 0.12 / 0.14 → 1.65 / 1.51 |
+
+**Hold visual sign-off on Snappy's slow walk stop.** In both directions the trailing boot moves back farther at minimum as the heel rises. On the return it moves about 16 cm over 142 ms with the ankle rising from 13.0 to 16.3 cm. The smaller low-toe readings do not account for that motion. These observations cannot establish how much weight the toe supports or isolate the responsible control. Review `build/p6/review/Walk-stops.mp4` at quarter speed, especially the second Snappy stop around 19.6 s. Compare matching foot phases before changing tuning. No animation code or ranges changed in this pass.
+
 ### Remaining release checks
 
-Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. Fresh visual, audio and performance review and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
+Review wall contacts, footwear, outfit clearance, both rigs, replacement packs and the [compatibility cases](COMPATIBILITY.md#manual-test-cases) in game. The Snappy walk-stop review, live performance check and the wider [release matrix](SETTINGS_PLAN.md#release-sign-off) remain open.
