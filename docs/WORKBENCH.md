@@ -126,6 +126,8 @@ Compare the `SW` lines in replay with the original F7 clip indices. The replay c
 
 ### Offline hook check
 
+`xmake test` includes [hook installation tests](../tests/HookInstallTest.cpp) using the pinned REL library and private data buffers. They cover separate predecessors, group rollback and retry, an undersized trampoline, clean gateways and existing direct and indirect jumps. Running `xmake run osf-locomotion-hooks-test` separately prints the expected installation errors from the failure cases. A test failure prints `FAIL` and returns a nonzero exit code.
+
 Run this from the repository root with Python, `pefile`, a clean Steam 1.16.244.0 executable and its matching Address Library. Adjust the paths for your installation.
 
 ```powershell

@@ -1,5 +1,4 @@
 #include "Movement/DirectionalController.h"
-#include "State/EngineBindings.h"
 
 #include "API/CharacterBus.h"
 #include "Animation/PoseWarping.h"
@@ -11,6 +10,8 @@
 #include "Movement/SmoothMover.h"
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
+#include "State/EngineBindings.h"
+#include "State/HookInstall.h"
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
@@ -327,7 +328,7 @@ namespace OSF::Locomotion::Movement
 
 		struct ScreenSpaceMovement
 		{
-			static bool Modified(void* actor)
+			static bool Modified(RE::Actor* actor)
 			{
 				if (actor && g_loweredWeapon360Active.load(std::memory_order_relaxed) &&
 					g_active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
@@ -342,7 +343,7 @@ namespace OSF::Locomotion::Movement
 				if (installed.load()) return;
 				// Steam .244 entry has six bytes of whole non-relative instructions.
 				constexpr REL::ID kIsUsingScreenSpaceMovement{ 100943 };
-				if (!State::InstallEntryHook<6>(kIsUsingScreenSpaceMovement, Modified, Original)) {
+				if (!State::InstallEntryHook<6>(State::OptionalBinding::Code(kIsUsingScreenSpaceMovement), Modified, Original)) {
 					REX::WARN("[Directional] Lowered-weapon free rotation unavailable");
 					return;
 				}
@@ -2077,12 +2078,6 @@ namespace OSF::Locomotion::Movement
 			&ExternalMantle::OriginalJetpackActive(),
 			&ExternalMantle::OriginalJetpackEffect(),
 		});
-		for (auto* hook : hooks) {
-			if (!hook->Init()) {
-				REX::ERROR("{} initialization failed", hook->GetName());
-				return false;
-			}
-		}
 
 		bool enableByDefault = false;
 		{
@@ -2097,25 +2092,7 @@ namespace OSF::Locomotion::Movement
 			g_wasScreenSpaceApplied = false;
 		}
 
-		REX::TScopeExit rollback{ [&hooks]() noexcept {
-			for (auto* hook : std::views::reverse(hooks)) {
-				if (hook->GetEnabled()) {
-					// This pin's THook::Disable returns false even after restoring the call.
-					(void)hook->Disable();
-					if (hook->GetEnabled()) {
-						REX::ERROR("{} remained enabled after rollback", hook->GetName());
-					}
-				}
-			}
-		} };
-		for (auto* hook : hooks) {
-			if (!hook->Enable()) {
-				REX::ERROR("{} could not be enabled, rolling back movement hooks", hook->GetName());
-				return false;
-			}
-		}
-		rollback.release();
-
+		if (!State::InstallMovementHooks(hooks)) return false;
 		ScreenSpaceMovement::Install();
 
 		g_effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);

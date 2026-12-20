@@ -63,7 +63,7 @@ def bindings():
         require(row, f"Missing vtable for {name}")
         tables[alias] = name, int(re.findall(r"REL::ID\((\d+)\)", row[1])[int(index)])
     hooks = re.findall(r'static (REL::THook(?:VFT)?(?:<\w+>)?|Hook)\s+hook\{\s*"([^"]+)",\s*(\w+),\s*([^,]+),', source)
-    entries = re.findall(r"State::InstallEntryHook<(\d+)>\((\w+),", source)
+    entries = re.findall(r"State::InstallEntryHook<(\d+)>\(State::OptionalBinding::Code\((\w+)\),", source)
     returns = {name: int(value, 0) for name, value in re.findall(r"constexpr std::ptrdiff_t (k\w+Return) = (\w+);", source)}
     return ids, tables, hooks, entries, returns
 

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <new>
 #include <string>
 
 namespace
@@ -115,7 +116,12 @@ namespace
 			return;
 		}
 
-		const bool audioInstalled = Audio::Footsteps::InstallHook();
+		bool audioInstalled = false;
+		try {
+			audioInstalled = Audio::Footsteps::InstallHook();
+		} catch (const std::bad_alloc&) {
+			REX::WARN("[Audio] Could not allocate the optional footstep bridge");
+		}
 		Audio::Footsteps::SetEnabled(audioInstalled);
 		State::InterOp::MarkGameplayReady();
 		REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}", audioInstalled ? "INSTALLED" : "UNAVAILABLE");
