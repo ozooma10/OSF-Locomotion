@@ -2574,6 +2574,7 @@ namespace OSF::Locomotion::Animation
 					// Filtering the Diamond's fast tangent would leave the feet moving sideways.
 					const float tangent = sprintSlot ? bank.sprintCurve.HeadingCw(slots[slotIdx].clipIndex,
 						slots[slotIdx].localTimeSec * sc.fps) : 0.0f;
+					AlignSprintPivot(slotSoa[slotIdx], clips.restPose, spineChain, sc, slots[slotIdx].steeredTurn);
 					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw - tangent,
 						*slots[slotIdx].hipWarpCw);
 					out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;

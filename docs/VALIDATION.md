@@ -1,5 +1,24 @@
 # OSF Locomotion test results
 
+## Body rotation during sprint reversals
+
+December 20, 2026 · Responsive · [Offline sprint replay](WORKBENCH.md#offline-tests)
+
+In the earlier `071855` keyboard recording, the center of mass turned about 123° during S → W while the hips turned only 11° from the approach heading (frame 73). The sprint pose turned the hips and chest back against the steering. The driver now removes two thirds of their average opposing rotation before blending each steered sprint pivot. Both move together, preserving the twist between them.
+
+The comparison uses 30 W → S and S → W replays across three speed profiles and five frame rates. Each angle at halfway is measured from the approach heading on the first sample where the center of mass has turned at least 90°.
+
+| Keyboard measurement | Before | After |
+| --- | ---: | ---: |
+| Median pelvis turn at halfway | 14.2° | 61.2° |
+| Median shoulder turn at halfway | 35.1° | 81.9° |
+| Largest backward hip rotation during the plant | 18.2° | 0.0° |
+| Trials meeting the midpoint and recoil limits | 0/30 | 30/30 |
+
+The continuous W → S → W test with uneven steps and a 50 ms hitch in each braking stride passed. The [recorded entry phases](#sprint-reversal-snaps) stayed below the 25° calf limit at 50 Hz (22.61° and 23.02°). Across all 180 paths the capsule heading, center-of-mass heading and turn frames matched the baseline exactly. Every exported field matched for Snappy and Weighted. Local traces are `build/turn-facing/baseline.csv` and `build/turn-facing/final.csv`.
+
+Matching, foot lock, directional movement, stress, bone trace, combat strafe and pack tests passed. The installed development DLL matches SHA-256 `1A72D959A5B111BC926F3CD3D6B6501ADF11B4CA1EDC45966903B82BD41C9F6D`. The release DLL compiled separately. Visual confirmation in Starfield remains open. Sprint on level ground with the camera steady, reverse with and without a brief gap between keys and watch the planted boot, hips and shoulders through push-off.
+
 ## Boost pack crash during pose release
 
 December 20, 2026 · Steam 1.16.244.0

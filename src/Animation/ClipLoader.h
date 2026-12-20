@@ -2,6 +2,7 @@
 
 // Engine-free GLB -> ozz skeleton + runtime animation loader for OSF Locomotion.
 
+#include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
 #include "Math/LocomotionMath.h"
 
@@ -293,6 +294,47 @@ namespace OSF::Locomotion::Animation
 		for (int i = 0; i < spineCount; ++i) {
 			WriteSoaJoint(ioSoa, validIdx[i], spineJoints[i], /*writePos=*/false);
 		}
+	}
+
+	// Sprint pivots can carry over 110 degrees of counter-rotation under
+	// the extracted root. Correct the sampled slot before blending so its
+	// correction fades with the pose, even on an interrupted turn.
+	inline void AlignSprintPivot(
+		std::vector<ozz::math::SoaTransform>& soa, std::span<const JointTrs> rest, const SpineChainIndices& chain,
+		const Matching::ClipEntry& clip, bool steeredTurn) noexcept
+	{
+		if (!steeredTurn || !clip.isTurn180 || clip.gait != Matching::ClipGait::kSprint || clip.slopeDir ||
+		    !chain.Valid() || static_cast<std::size_t>(chain.hips) >= rest.size()) return;
+
+		// Measure both branches in COM space. Following just the pelvis
+		// pulls the shoulders back as the planted leg releases.
+		JointTrs hips{}, spine{};
+		ReadSoaJointRot(soa, chain.hips, hips);
+		const float pelvis = SignedTwistZRad(hips.rot, rest[chain.hips].rot);
+		float chest[4]{ 0, 0, 0, 1 }, bind[4]{ 0, 0, 0, 1 };
+		for (const int index : chain.spine) {
+			if (static_cast<std::size_t>(index) >= rest.size()) return;
+			JointTrs upper{};
+			auto& joint = index == chain.spine[0] ? spine : upper;
+			ReadSoaJointRot(soa, index, joint);
+			Math::QuatMul(chest, joint.rot, chest);
+			Math::QuatMul(bind, rest[index].rot, bind);
+		}
+		const float torso = SignedTwistZRad(chest, bind);
+		const float twistCcw = .5f * (pelvis + torso);
+		if (twistCcw * clip.turnDir <= 0.f) return;  // turnDir is clockwise
+
+		// Leave a third of the shared wind-up and all of the chest lead.
+		// Fade out near the signed angle seam on replacement animations.
+		const float extent = std::max(std::abs(pelvis), std::abs(torso));
+		const float weight = 1.f - Math::Smoothstep(.75f * Math::kPi, Math::kPi, extent);
+		constexpr float kSteeringShare = 2.f / 3.f;
+		float yaw[4];
+		Math::QuatYawZ(-twistCcw * kSteeringShare * weight, yaw);
+		Math::QuatMul(yaw, hips.rot, hips.rot);
+		Math::QuatMul(yaw, spine.rot, spine.rot);
+		WriteSoaJoint(soa, chain.hips, hips, false);
+		WriteSoaJoint(soa, chain.spine[0], spine, false);
 	}
 
 	// C_Hips and C_Spine are siblings. During camera steering, align the

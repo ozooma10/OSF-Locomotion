@@ -98,6 +98,8 @@ $bin = 'build/windows/x64/releasedbg'
 
 The first command runs both keyboard reversals and both camera directions for all three presets at Matched, Fast Sprint and Vanilla speeds at 30, 52, 60, 120 and 144 Hz. Compare matching rows by style, speed, frequency, route, side and frame. Frame zero starts the direction change. Check heading and turn timing alongside the largest ankle step and toe drop through the turn and the following stride.
 
+For [body rotation](VALIDATION.md#body-rotation-during-sprint-reversals), compare `body` (center of mass), `pelvis` (thigh axis) and `shoulders` (upper arm axis). These are world headings in radians. Wrap differences to ±π. On Responsive keyboard reversals, the hips must turn at least 40° and the shoulders at least 60° by the first 90° body sample. Neither may turn back more than 5° while the body turns from 40° to 155°. This window excludes the approach stride and the arm swing on exit. The default matching test also checks consecutive W → S → W without a neutral frame.
+
 The second command feeds recorded PostWarp leg poses and actor transforms through foot placement. Compare successive ankle positions and toe heights in metres with the `recorded_*` columns. Check that the old build reproduces the event first. This replay assumes a flat floor and uses primary clip contact because the recording omits terrain hits and outgoing contact curves. It cannot measure changes upstream of PostWarp. The default matching test covers the two recorded sprint entry phases separately.
 
 To replay a development F7 capture, set `$csv` to its full path and run the following command from the repository root with the holstered motion database and source clips available.

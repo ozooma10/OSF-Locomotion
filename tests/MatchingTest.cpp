@@ -26,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <span>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -3747,6 +3748,7 @@ namespace
 		bool arc, loop, turn, standing, refacing;
 		Vec3 toe[2], ankle[2];
 		float kneeWidth, thighGap;
+		float pelvis, shoulders;
 	};
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
@@ -3855,6 +3857,8 @@ namespace
 		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
 		const SpineChainIndices spine{ left.com, left.hips,
 			{ byName.at("c_spine"), byName.at("c_spine1"), byName.at("c_spine2"), byName.at("c_chest") } };
+		const int leftShoulder = byName.at("l_biceps"), rightShoulder = byName.at("r_biceps");
+		const auto parents = lib.skeleton->joint_parents();
 		JogStopTrace plantTrace;
 		WalkStopTrace walkTrace;
 		WalkRestartTrace restart;
@@ -4238,6 +4242,7 @@ namespace
 				const float warp = OrientationWarper::StepWarpAngle(slot.orientWarpCw, tp.SmoothedVelX(),
 					tp.SmoothedVelY(), orb.VisualWorldHeading(hdg), mf.trajPosXY[1][0], mf.trajPosXY[1][1],
 					weight, dt, {}, &slot.hipWarpCw, slot.UseHipWarp(q.cameraSteering, q.steerSprint && sc.isTurn));
+				AlignSprintPivot(slotSoa[si], lib.restPose, spine, sc, slot.steeredTurn);
 				ApplySteeringWarpToSoa(slotSoa[si], numJoints, spine, warp, *slot.hipWarpCw);
 			}
 			if (nS == 1) {
@@ -4331,10 +4336,22 @@ namespace
 			const float thighGap = std::min(Dot(postR.thighPos, hipAxis), Dot(postR.calfPos, hipAxis))
 				- std::max(Dot(postL.thighPos, hipAxis), Dot(postL.calfPos, hipAxis));
 			if (facing) {
+				// Observe the two sides of the skeleton independently of the COM
+				// heading. A clip can counter-rotate both branches beneath it.
+				const auto shoulder = [&](int joint) {
+					Vec3 point{};
+					for (; joint >= 0; joint = parents[joint]) {
+						const auto& bone = disp[joint];
+						point = ik_detail::QuatRotate(bone.rot, point) + Vec3{ bone.pos[0], bone.pos[1], bone.pos[2] };
+					}
+					return point;
+				};
+				const auto shoulderAxis = shoulder(rightShoulder) - shoulder(leftShoulder);
 				facing->push_back({ body, hdg, actClip.isArcLoop, actClip.isLoop,
 					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop(),
 					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
-					{ curWL, curWR }, kneeWidth, thighGap });
+					{ curWL, curWR }, kneeWidth, thighGap,
+					hdg + std::atan2(-hipAxis.y, hipAxis.x), hdg + std::atan2(-shoulderAxis.y, shoulderAxis.x) });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -5076,7 +5093,8 @@ namespace
 
 	// The recordings started mid-stride. Recreate both entry phases directly,
 	// without asking a replay from idle to choose the same leading foot.
-	void TestSprintSwing(const MotionDatabase& db, const ClipLibrary& lib, const LegChainIndices& left)
+	void TestSprintSwing(const MotionDatabase& db, const ClipLibrary& lib, const LegChainIndices& left,
+		const SpineChainIndices& spine)
 	{
 		const auto index = [&](std::string_view name) {
 			return static_cast<int>(std::ranges::find(db.clips, name, &ClipEntry::name) - db.clips.begin());
@@ -5131,6 +5149,7 @@ namespace
 					sample.ratio = slot.localTimeSec / slot.durationSec;
 					sample.output = ozz::make_span(samples[n]);
 					Check(sample.Run(), "Sample sprint pose");
+					AlignSprintPivot(samples[n], lib.restPose, spine, db.clips[slot.poseIndex], q.steerSprint);
 					layers[n].weight = slot.weight;
 					layers[n].transform = ozz::make_span(samples[n]);
 					++n;
@@ -5514,18 +5533,76 @@ namespace
 		}
 	}
 
-	// Compare identical approaches across builds, including a one-frame
-	// release between keys, both turn directions and a fast camera sweep.
-	void TraceSprintTurns(const MotionDatabase& db, const ClipLibrary& lib, std::ostream& trace)
+	void CheckSprintReversal(std::span<const ReplayFacing> frames)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Leave room for the approach stride and the first arm swing on exit.
+		// Between them the pelvis and shoulders should turn through the plant
+		// without heading back toward the approach.
+		const float start = frames.front().visual;
+		float side = 0.f, peakHip = 0.f, peakShoulder = 0.f, recoil = 0.f;
+		bool halfway = false;
+		for (const auto& frame : frames) {
+			const float turn = WrapPi(frame.visual - start);
+			const float progress = std::abs(turn) * kRadToDeg;
+			if (progress < 40.f || progress > 155.f) continue;
+			if (side == 0.f) side = std::copysign(1.f, turn);
+			const float hip = side * (turn + WrapPi(frame.pelvis - frame.visual)) * kRadToDeg;
+			const float shoulder = side * (turn + WrapPi(frame.shoulders - frame.visual)) * kRadToDeg;
+			recoil = std::max({ recoil, peakHip - hip, peakShoulder - shoulder });
+			peakHip = std::max(peakHip, hip);
+			peakShoulder = std::max(peakShoulder, shoulder);
+			if (!halfway && progress >= 90.f) {
+				Check(frame.turn && hip >= 40.f && shoulder >= 60.f,
+					"Sprint reversal brings the hips and shoulders around by the midpoint");
+				halfway = true;
+			}
+		}
+		Check(recoil <= 5.f, "Sprint reversal keeps turning through the plant");
+		Check(halfway && frames.back().loop && std::abs(WrapPi(frames.back().visual - start)) > 175.f * kDegToRad,
+			"Sprint reversal completes the half-turn and returns to a stride");
+	}
+
+	void TestConsecutiveSprintReversals(const MotionDatabase& db, const ClipLibrary& lib)
 	{
 		using namespace OSF::Locomotion::Config;
-		trace.precision(std::numeric_limits<float>::max_digits10);
-		trace << "style,speed,hz,route,side,frame,heading,body,turn,knee_width,thigh_gap,lx,ly,lz,rx,ry,rz,ltz,rtz\n";
+		// No neutral frame between directions. Cross the heading seam with
+		// uneven steps and one 50 ms hitch in each braking stride.
+		constexpr int kLeg = 120;
+		std::vector<ReplayRow> rows;
+		double time = 0;
+		for (int i = 0; i < 3 * kLeg; ++i) {
+			const float dt = i % kLeg == 20 ? .05f : (i % 2 ? .013f : .020f);
+			const float y = i / kLeg == 1 ? -1.f : 1.f;
+			rows.push_back({ dt, 0, y, .3f, .3f, 0, 0, time, true });
+			time += dt;
+		}
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive, SpeedProfile::kFastSprint);
+		std::vector<ReplayFacing> frames;
+		if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}, feel) || frames.size() != rows.size()) {
+			Check(false, "Incomplete W to S to W sprint replay");
+			return;
+		}
+		for (int start : { kLeg, 2 * kLeg })
+			CheckSprintReversal(std::span{ frames }.subspan(start - 1, kLeg + 1));
+	}
+
+	// Repeat both key changes with a one-frame release. The optional trace
+	// also covers camera sweeps and the unsteered presets for comparison.
+	void TestSprintTurns(const MotionDatabase& db, const ClipLibrary& lib, std::ostream* trace = nullptr)
+	{
+		using namespace OSF::Locomotion::Config;
+		if (trace) {
+			trace->precision(std::numeric_limits<float>::max_digits10);
+			*trace << "style,speed,hz,route,side,frame,heading,body,turn,knee_width,thigh_gap,lx,ly,lz,rx,ry,rz,ltz,rtz,pelvis,shoulders\n";
+		}
 		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			if (!trace && style != FeelPreset::kResponsive) continue;
 			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 				const auto feel = FeelProfile::MakePreset(style, speed);
 				for (int hz : { 30, 52, 60, 120, 144 }) {
 					for (bool mouse : { false, true }) {
+						if (!trace && mouse) continue;
 						for (float side : { -1.f, 1.f }) {
 							std::vector<ReplayRow> rows;
 							const float dt = 1.f / hz;
@@ -5539,13 +5616,16 @@ namespace
 								Check(false, "Incomplete sprint trace");
 								continue;
 							}
+							if (!mouse && style == FeelPreset::kResponsive)
+								CheckSprintReversal(std::span{ frames }.subspan(2 * hz - 1));
+							if (!trace) continue;
 							for (int i = 2 * hz - 1; i < static_cast<int>(frames.size()); ++i) {
 								const auto& f = frames[i];
-								trace << FeelProfile::PresetName(style) << ',' << FeelProfile::SpeedProfileName(speed)
+								*trace << FeelProfile::PresetName(style) << ',' << FeelProfile::SpeedProfileName(speed)
 								      << ',' << hz << ',' << (mouse ? "mouse" : "keys") << ',' << side << ',' << i - 2 * hz
 								      << ',' << f.capsule << ',' << f.visual << ',' << f.turn << ',' << f.kneeWidth << ',' << f.thighGap;
-								for (auto p : f.ankle) trace << ',' << p.x << ',' << p.y << ',' << p.z;
-								trace << ',' << f.toe[0].z << ',' << f.toe[1].z << '\n';
+								for (auto p : f.ankle) *trace << ',' << p.x << ',' << p.y << ',' << p.z;
+								*trace << ',' << f.toe[0].z << ',' << f.toe[1].z << ',' << f.pelvis << ',' << f.shoulders << '\n';
 							}
 						}
 					}
@@ -5577,7 +5657,7 @@ namespace
 			return;
 		}
 		if (run == PoseRun::kSprintTrace) {
-			TraceSprintTurns(db, lib, *trace);
+			TestSprintTurns(db, lib, trace);
 			return;
 		}
 		const bool sweepWeight = run == PoseRun::kBodyStops;
@@ -5585,6 +5665,8 @@ namespace
 		auto* settingsTrace = run == PoseRun::kSettingsTrace ? trace : nullptr;
 		TestCameraSteering(db, lib);
 		TestSprintSteering(db, lib);
+		TestSprintTurns(db, lib);
+		TestConsecutiveSprintReversals(db, lib);
 		TestSprintPivotClearance(db, lib);
 		TestWalkCutEntry(db, lib);
 		TestPivotTiming(db, lib);
@@ -5605,7 +5687,8 @@ namespace
 		const int numJoints = lib.NumJoints();
 		const auto numSoa = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
 
-		TestSprintSwing(db, lib, left);
+		TestSprintSwing(db, lib, left, { left.com, left.hips,
+			{ byName.at("c_spine"), byName.at("c_spine1"), byName.at("c_spine2"), byName.at("c_chest") } });
 		int walkPlants[2]{};
 		int resumedStops[2]{};
 		int latePlants[2]{};
