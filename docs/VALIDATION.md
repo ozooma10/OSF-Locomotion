@@ -8,6 +8,28 @@ Both DLLs compiled and all 23 native checks passed. The foot lock tests rejected
 
 The pack test replaced a 99-frame sprint crossover with a 53-frame take. The initial bank selection excluded that crossover from sprint steering. Switching back to the base bank restored it. The development DLL installed in MO2 had SHA-256 `AA43BDBF63C194523191698844522966A70B6A091EBD1E59850D49CBB7114A22`. Deployment checks covered the DLL, symbols, schema and both motion banks. The in-game transition back to Starfield after a failed sample remains unverified.
 
+## Early sprint reversal releases
+
+December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `0f108de` · Updated `7494c49`
+
+The UE 5.8.4 Game Animation Sample recorded another 72 headless Mover trials at 60 Hz. Each trial began with 124, 130, 136 or 148 ticks of sprint, then W → S or S → W for 100–750 ms before both movement keys were up. All 30,400 frames had continuous numbering and fixed deltas. The recorder found active animations throughout movement despite editor widget errors under NullRHI. These captures informed both tuning and scoring.
+
+The table gives mean absolute differences from Mover. Heading and speed cover the first 1.25 s from key release. Travel measures the change in position along the original approach from the last held frame until rest.
+
+| Across 72 releases | Before | Updated |
+| --- | ---: | ---: |
+| Visible heading | 15.27° | 3.87° |
+| Hip heading | 21.42° | 7.58° |
+| Shoulder heading | 20.51° | 8.00° |
+| Forward speed | 0.225 m/s | 0.094 m/s |
+| Stopping travel | 28.3 cm | 7.0 cm |
+
+The largest mean heading error for one release fell from 54.2° to 12.5°. Mover chose different braking feet for the two directions after a 130-tick approach and 200 ms of opposite input. The updated matcher uses the stance and entry speed in both directions. The largest single-frame visible turn fell from 9.87° to 9.33°. Peak horizontal ankle or toe travel over 50 ms with lock weight at least 0.8 throughout rose from 5.63 to 5.88 cm. Live foot contact and appearance remain unverified.
+
+Using the original five sprint releases and their original window from the direction change, mean heading error fell from 10.90° to 3.67° and forward displacement error from 18.5 to 3.4 cm. The other 59 sprint and crouch pose CSVs matched byte for byte. The 36 walk and jog trials retained their four heading scores. All 14,856 rows for Snappy and Weighted sprint matched the previous run. All 23 native suites passed, including 32 sprint release replays, and both DLLs built. Repeating all 136 pose replays after the pack changes gave identical files.
+
+The local evidence in `artifacts/game-tests/20261220-ue5-sprint-release/` includes `ue/`, probe source, inputs and the plot. Run `python score.py base final`, `python quality.py base final` and `python report.py final` there. In `artifacts/game-tests/20261220-ue5-gaits/`, run `python compare.py verified release-final` for the original routes. Build logs use `build/ue-turns/release-final-*` and `release-integrated-*`.
+
 ## Mover sprint and crouch turns
 
 December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `b253b1b`
