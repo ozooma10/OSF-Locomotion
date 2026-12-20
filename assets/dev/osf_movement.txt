@@ -1,0 +1,126 @@
+; OSF Locomotion dev test script - unlock all movement-based skills & Starborn powers
+; FormIDs verified against Starfield.esm 1.16.244.0
+; Usage in Starfield console (~):
+;   bat osf_movement          (when installed in Starfield game root)
+;   bat "data\osf_movement"   (when deployed via MO2 dev build)
+;
+; Skills are unlocked directly to Rank 4.
+; Starborn powers unlock at Rank I on the first run; re-run up to 10x to rank
+; powers up to Rank X (e.g. Grav Dash Short R1-3 -> Medium R4-7 -> Long R8-10).
+
+; --- Movement & Locomotion Skills (Rank 4) ---
+
+; Gymnastics (R1 Combat Slide, R2 Zero-G speed/stability, R3 Mantle O2/speed, R4 jump height + post-slide/mantle speed boost)
+player.addperk 0028AE29
+player.addperk 0028AE29
+player.addperk 0028AE29
+player.addperk 0028AE29
+
+; Boost Pack Training (R1-4 Boost Pack unlock + max fuel/recharge)
+player.addperk 00146C2C
+player.addperk 00146C2C
+player.addperk 00146C2C
+player.addperk 00146C2C
+
+; Boost Assault Training (R1-2 boost blast/knockdown, R3 mid-air ADS hover, R4 70% hover time slow)
+player.addperk 0008C3EE
+player.addperk 0008C3EE
+player.addperk 0008C3EE
+player.addperk 0008C3EE
+
+; Fitness (R1-4 max O2 + reduced sprint/power-attack O2 drain)
+player.addperk 002CE2DD
+player.addperk 002CE2DD
+player.addperk 002CE2DD
+player.addperk 002CE2DD
+
+; Stealth (R1-4 sneak meter & stealth movement)
+player.addperk 002CFCB2
+player.addperk 002CFCB2
+player.addperk 002CFCB2
+player.addperk 002CFCB2
+
+; Concealment (R2 running while sneaking, R3-4 Chameleon while crouched still, sneak break lock)
+player.addperk 002C555E
+player.addperk 002C555E
+player.addperk 002C555E
+player.addperk 002C555E
+
+; Dueling (R3-4 +20% movement speed for 10s after a melee kill)
+player.addperk 002CFCB0
+player.addperk 002CFCB0
+player.addperk 002CFCB0
+player.addperk 002CFCB0
+
+; Boxing (R3 running uses 30% less O2)
+player.addperk 002C59DF
+player.addperk 002C59DF
+player.addperk 002C59DF
+player.addperk 002C59DF
+
+; Weight Lifting (R1-4 carry capacity + R4 50% stagger resistance)
+player.addperk 002C59D9
+player.addperk 002C59D9
+player.addperk 002C59D9
+player.addperk 002C59D9
+
+; --- Movement, Gravity, Time & Stance Starborn Powers (+1 rank per run) ---
+
+; Grav Dash (forward dash grounded & airborne: Short / Medium / Long by rank)
+player.addperk 0025E196
+player.addspell 002C538C
+
+; Phased Time (world slow-mo; stacks with dash, hover, jumps & casts)
+player.addperk 0025E18B
+player.addspell 002C5A63
+
+; Moon Form (roots player SpeedMult/JumpMult - tests root lock & release)
+player.addperk 0025E190
+player.addspell 002C5A4E
+
+; Earthbound (forces 1G Earth gravity in low-G and zero-G)
+player.addperk 0025E199
+player.addspell 002BACB5
+
+; Personal Atmosphere (rapid O2/CO2 recovery for sustained sprint/slide)
+player.addperk 0025E18C
+player.addspell 002C5389
+
+; Void Form (invisibility while moving / sneaking)
+player.addperk 0025E186
+player.addspell 002C5A53
+
+; Anti-Gravity Field (zero-G levitation hazard, targeted cast while moving)
+player.addperk 0025E19C
+player.addspell 002BACBA
+
+; Gravity Wave (force push & movement slow, aimed cast while strafing/moving)
+player.addperk 0025E195
+player.addspell 002C5A62
+
+; Gravity Well (vortex pull/crush, targeted cast while moving)
+player.addperk 0025E193
+player.addspell 002BACB7
+
+; Sunless Space (freeze/paralyze cast while moving)
+player.addperk 0025E188
+player.addspell 002C5388
+
+; Create Vacuum (vacuum slow/stagger hazard cast while moving)
+player.addperk 0025E19B
+player.addspell 002C5390
+
+; Supernova (self-centered AoE blast/stagger cast)
+player.addperk 0025E187
+player.addspell 002C5387
+
+; --- Ready state ---
+player.restoreav starpower 100
+player.restoreav oxygen 100
+player.equipspell 002C538C voice
+
+; --- Optional gear & speed/slow-time chems (uncomment if needed) ---
+; player.additem 001E2B19 1   ; Constellation Pack (guaranteed Basic Boost Pack)
+; player.additem 0029A856 5   ; Amp (+35% SpeedMult, 2x JumpMult)
+; player.additem 002C5885 5   ; Frostwolf (+50% SpeedMult, quiet movement)
+; player.additem 002C5884 5   ; Aurora (Slow Time chem)
