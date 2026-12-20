@@ -5,20 +5,20 @@
   "description": "Third-person movement and animations.",
   "version": "1.0.0",
   "groupVisibleWhen": {
-    "Custom speeds": {
-      "locomotion.motionMatching": true,
-      "locomotion.directional": true,
-      "locomotion.speedProfile": "custom"
-    },
-    "Movement": {
-      "locomotion.motionMatching": true,
-      "locomotion.directional": true
-    },
     "Animations": {
       "locomotion.motionMatching": true
     },
-    "Body movement": {
+    "Advanced": {
       "locomotion.motionMatching": true
+    },
+    "Advanced - Movement": {
+      "locomotion.motionMatching": true,
+      "locomotion.directional": true,
+      "locomotion.showAdvanced": true
+    },
+    "Advanced - Body": {
+      "locomotion.motionMatching": true,
+      "locomotion.showAdvanced": true
     }
   },
   "groups": {
@@ -27,48 +27,14 @@
         "key": "locomotion.enabled",
         "type": "bool",
         "label": "Enable OSF Locomotion",
-        "hint": "Turn off to return player movement and animation to Starfield. Your other settings are kept.",
+        "hint": "Turn off to return to vanilla third-person movement and animations.",
         "default": true
-      },
-      {
-        "key": "locomotion.directional",
-        "type": "bool",
-        "label": "360 movement",
-        "hint": "Face the direction you move while exploring. Turn off to strafe relative to the camera.",
-        "default": true,
-        "visibleWhen": {
-          "locomotion.enabled": true
-        }
-      },
-      {
-        "key": "locomotion.loweredWeapon360",
-        "type": "bool",
-        "label": "360 with lowered weapon",
-        "hint": "Keep facing the direction you move until you raise your weapon.",
-        "default": true,
-        "visibleWhen": {
-          "locomotion.enabled": true
-        },
-        "enabledWhen": {
-          "locomotion.directional": true
-        },
-        "disabledHint": "Turn on 360 movement first."
-      },
-      {
-        "key": "locomotion.motionMatching",
-        "type": "bool",
-        "label": "Motion matching",
-        "hint": "Match starts, turns and stops to your movement and plant your feet. Turn off for Starfield's animations.",
-        "default": true,
-        "visibleWhen": {
-          "locomotion.enabled": true
-        }
       },
       {
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Movement style",
-        "hint": "Snappy has the quickest starts, turns and stops. Responsive carries momentum. Weighted is the slowest to build speed but stops sooner than Responsive from a jog.",
+        "hint": "Responsive balances momentum and control. Snappy starts, turns, and stops fastest. Weighted feels heavier with slower acceleration.",
         "default": "responsive",
         "options": {
           "snappy": "Snappy",
@@ -81,13 +47,13 @@
         "enabledWhen": {
           "locomotion.motionMatching": true
         },
-        "disabledHint": "Turn on Motion matching first."
+        "disabledHint": "Requires Motion matching."
       },
       {
         "key": "locomotion.speedProfile",
         "type": "enum",
         "label": "Movement speed",
-        "hint": "Matched follows the pace of the animations. Fast Sprint adds a faster sprint. Vanilla uses Starfield's speeds. Custom lets you set each speed.",
+        "hint": "Matched fits the animations. Fast Sprint uses vanilla sprint speed. Vanilla keeps Starfield's speeds. Custom unlocks sliders below.",
         "default": "matched",
         "options": {
           "matched": "Matched",
@@ -102,47 +68,138 @@
           "locomotion.motionMatching": true,
           "locomotion.directional": true
         },
-        "disabledHint": "Requires both 360 movement and Motion matching."
-      }
-    ],
-    "Custom speeds": [
+        "disabledHint": "Requires 360 movement and Motion matching."
+      },
       {
         "key": "locomotion.customWalkMps",
         "type": "float",
-        "label": "Walk (m/s)",
-        "hint": "Walking speed. Terrain, aiming and crouching can still slow you down.",
+        "label": "Walk speed (m/s)",
+        "hint": "Target walking speed.",
         "default": 1.69,
         "min": 1.09,
         "max": 1.69,
-        "step": 0.01
+        "step": 0.01,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true,
+          "locomotion.speedProfile": "custom"
+        }
       },
       {
         "key": "locomotion.customJogMps",
         "type": "float",
-        "label": "Jog (m/s)",
-        "hint": "Jogging speed. Terrain, aiming and crouching can still slow you down.",
+        "label": "Jog speed (m/s)",
+        "hint": "Target jogging speed.",
         "default": 3.83,
         "min": 3.83,
         "max": 5,
-        "step": 0.01
+        "step": 0.01,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true,
+          "locomotion.speedProfile": "custom"
+        }
       },
       {
         "key": "locomotion.customSprintMps",
         "type": "float",
-        "label": "Sprint (m/s)",
-        "hint": "Sprinting speed. Terrain can still slow you down.",
+        "label": "Sprint speed (m/s)",
+        "hint": "Target sprinting speed.",
         "default": 5.98,
         "min": 5.98,
         "max": 7.75,
-        "step": 0.01
+        "step": 0.01,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true,
+          "locomotion.speedProfile": "custom"
+        }
+      },
+      {
+        "key": "locomotion.directional",
+        "type": "bool",
+        "label": "360 movement",
+        "hint": "Face the direction you move while exploring. Turn off for camera-facing movement or another 360 mod.",
+        "default": true,
+        "visibleWhen": {
+          "locomotion.enabled": true
+        }
+      },
+      {
+        "key": "locomotion.loweredWeapon360",
+        "type": "bool",
+        "label": "360 with lowered weapon",
+        "hint": "Keep 360 movement while carrying a lowered weapon. Aiming still strafes.",
+        "default": true,
+        "visibleWhen": {
+          "locomotion.enabled": true
+        },
+        "enabledWhen": {
+          "locomotion.directional": true
+        },
+        "disabledHint": "Requires 360 movement."
+      },
+      {
+        "key": "locomotion.motionMatching",
+        "type": "bool",
+        "label": "Motion matching",
+        "hint": "Use OSF's motion-matched animations. Turn off to keep vanilla animations.",
+        "default": true,
+        "visibleWhen": {
+          "locomotion.enabled": true
+        }
       }
     ],
-    "Movement": [
+    "Animations": [
+      {
+        "key": "locomotion.combatLocomotion",
+        "type": "bool",
+        "label": "Combat footwork",
+        "hint": "Use custom footwork when a weapon is drawn.",
+        "default": true
+      },
+      {
+        "key": "locomotion.slideAnimations",
+        "type": "bool",
+        "label": "Slides",
+        "hint": "Replace sprint-slide animations (requires Gymnastics rank 1).",
+        "default": true
+      },
+      {
+        "key": "locomotion.jumpAnimations",
+        "type": "bool",
+        "label": "Jumps and landings",
+        "hint": "Replace jump, fall, and landing animations.",
+        "default": true
+      },
+      {
+        "key": "locomotion.wallBracing",
+        "type": "bool",
+        "label": "Wall bracing",
+        "hint": "Reach out and brace when running into walls with your weapon holstered.",
+        "default": true,
+        "enabledWhen": {
+          "locomotion.directional": true
+        },
+        "disabledHint": "Requires 360 movement."
+      }
+    ],
+    "Shortcuts": [],
+    "Advanced": [
+      {
+        "key": "locomotion.showAdvanced",
+        "type": "bool",
+        "label": "Show advanced tuning",
+        "hint": "Reveal movement and body fine-tuning sliders.",
+        "default": false
+      }
+    ],
+    "Advanced - Movement": [
       {
         "key": "locomotion.accelerationPct",
         "type": "float",
         "label": "Acceleration (%)",
-        "hint": "Higher values get you up to speed sooner.",
+        "hint": "How quickly you get up to speed.",
         "default": 100,
         "min": 85,
         "max": 115,
@@ -152,7 +209,7 @@
         "key": "locomotion.stopDistancePct",
         "type": "float",
         "label": "Stopping distance (%)",
-        "hint": "Higher values carry you farther after you let go. Speed and terrain also change the distance.",
+        "hint": "How far you coast after letting go. Lower stops tighter.",
         "default": 100,
         "min": 95,
         "max": 120,
@@ -161,8 +218,8 @@
       {
         "key": "locomotion.turnResponsePct",
         "type": "float",
-        "label": "Turning responsiveness (%)",
-        "hint": "Higher values change direction sooner at a walk or jog.",
+        "label": "Turn responsiveness (%)",
+        "hint": "How quickly you change direction when walking or jogging.",
         "default": 100,
         "min": 85,
         "max": 115,
@@ -172,53 +229,19 @@
         "key": "locomotion.sprintTurnPct",
         "type": "float",
         "label": "Sprint turning (%)",
-        "hint": "Higher values turn more tightly at a sprint.",
+        "hint": "How tightly you turn while sprinting.",
         "default": 100,
         "min": 90,
         "max": 110,
         "step": 5
       }
     ],
-    "Animations": [
-      {
-        "key": "locomotion.combatLocomotion",
-        "type": "bool",
-        "label": "Combat footwork",
-        "hint": "Match your footwork with a weapon drawn. Starfield still handles aiming and recoil.",
-        "default": true
-      },
-      {
-        "key": "locomotion.slideAnimations",
-        "type": "bool",
-        "label": "Combat slides",
-        "hint": "Use OSF slide animations, weapon drawn or holstered. Turn off for Starfield's slide. Sliding needs Gymnastics rank 1.",
-        "default": true
-      },
-      {
-        "key": "locomotion.jumpAnimations",
-        "type": "bool",
-        "label": "Jump and landing animations",
-        "hint": "Use OSF animations for jumps, falls and landings. Turn off for Starfield's.",
-        "default": true
-      },
-      {
-        "key": "locomotion.wallBracing",
-        "type": "bool",
-        "label": "Wall bracing",
-        "hint": "Lean on and reach for nearby walls with your weapon holstered. Turning this off only removes the visible reaction.",
-        "default": true,
-        "enabledWhen": {
-          "locomotion.directional": true
-        },
-        "disabledHint": "Turn on 360 movement first."
-      }
-    ],
-    "Body movement": [
+    "Advanced - Body": [
       {
         "key": "locomotion.armCarriageDeg",
         "type": "float",
         "label": "Arm spread (deg)",
-        "hint": "Lower values bring your arms closer to your body. Spacesuits add clearance automatically.",
+        "hint": "Angle arms inward (negative) or outward (positive).",
         "default": 0.0,
         "min": -6.0,
         "max": 6.0,
@@ -228,7 +251,7 @@
         "key": "locomotion.suitClearancePct",
         "type": "float",
         "label": "Spacesuit arm clearance (%)",
-        "hint": "Extra arm room while your spacesuit is visible. A minimum always remains.",
+        "hint": "Extra arm room when wearing a visible spacesuit.",
         "default": 100,
         "min": 75,
         "max": 125,
@@ -237,8 +260,8 @@
       {
         "key": "locomotion.turnLeanPct",
         "type": "float",
-        "label": "Turning lean (%)",
-        "hint": "Sideways lean added in turns, on top of the animation's own.",
+        "label": "Turn lean (%)",
+        "hint": "Sideways lean into turns.",
         "default": 100,
         "min": 0,
         "max": 125,
@@ -248,7 +271,7 @@
         "key": "locomotion.accelLeanPct",
         "type": "float",
         "label": "Start and stop lean (%)",
-        "hint": "Forward and backward lean added when you start and stop.",
+        "hint": "Forward lean when speeding up and lean back when braking.",
         "default": 100,
         "min": 0,
         "max": 125,
@@ -258,7 +281,7 @@
         "key": "locomotion.weightTransferPct",
         "type": "float",
         "label": "Weight transfer (%)",
-        "hint": "How far your hips dip on steps, stops and landings.",
+        "hint": "Hip dip on footsteps, stops, and landings.",
         "default": 100,
         "min": 0,
         "max": 105,
@@ -268,7 +291,7 @@
         "key": "locomotion.slopePosturePct",
         "type": "float",
         "label": "Slope posture (%)",
-        "hint": "How much your upper body shifts to balance on hills and stairs.",
+        "hint": "Upper-body tilt to stay balanced on hills and stairs.",
         "default": 100,
         "min": 0,
         "max": 125,
@@ -277,8 +300,8 @@
       {
         "key": "locomotion.cameraLookPct",
         "type": "float",
-        "label": "Head follows camera (%)",
-        "hint": "How closely your head and chest follow the camera. At 0% you still look into turns.",
+        "label": "Head tracking (%)",
+        "hint": "How much your head and chest follow the camera.",
         "default": 100,
         "min": 0,
         "max": 100,
@@ -288,10 +311,12 @@
   },
   "hotkeys": {
     "toggleLocomotion": {
-      "label": "Toggle locomotion"
+      "label": "Toggle locomotion",
+      "group": "Shortcuts"
     },
     "cycleStyle": {
-      "label": "Cycle movement style"
+      "label": "Cycle movement style",
+      "group": "Shortcuts"
     }
   }
 }

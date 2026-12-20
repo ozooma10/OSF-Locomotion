@@ -1,6 +1,6 @@
 # Player settings implementation plan
 
-**All five implementation phases are in place.** The [current menu](../assets/settings/osf.locomotion.json) has 24 settings and two unbound shortcuts. Responsive and Matched remain the defaults. See the [slide toggle checks](VALIDATION.md#combat-slides), [earlier menu checks](SETTINGS_BASELINE.md#complete-menu) and [player guide](../README.md#settings).
+**All five implementation phases are in place.** The [current menu](../assets/settings/osf.locomotion.json) has 24 gameplay settings, one menu-only **Show advanced tuning** toggle, and two unbound shortcuts. Responsive and Matched remain the defaults. See the [slide toggle checks](VALIDATION.md#combat-slides), [earlier menu checks](SETTINGS_BASELINE.md#complete-menu) and [player guide](../README.md#settings).
 
 The first use case is a player who likes Responsive turns and animation but wants to stop sooner. They should be able to shorten a jog stop without changing steady speed, acceleration, turning or how much their character leans at a given acceleration. The last distinction matters because a harder stop can itself change the pose.
 
@@ -8,9 +8,9 @@ The first use case is a player who likes Responsive turns and animation but want
 
 The tables give the current development ranges. Percentages are relative to the selected style with existing INI tuning applied. A value of 100 preserves that result. Use 5 percentage point increments unless specified. Put units, direction of effect and prerequisites in the label or hint.
 
-Turning off **Enable OSF Locomotion** hides the other settings. While it is on, General keeps both mode switches available. Select a dimmed control to read its `disabledHint`. Lowered-weapon turning and wall bracing require **360 movement**. **Movement style** requires **Motion matching**. **Movement speed** requires both.
+Turning off **Enable OSF Locomotion** hides the other settings. While it is on, General keeps both mode switches available. Select a dimmed control to read its `disabledHint`. Lowered-weapon turning and wall bracing require **360 movement**. **Movement style** requires **Motion matching**. **Movement speed** requires both. Choosing **Custom** reveals the Walk, Jog, and Sprint speed sliders inline under **Movement speed** (requiring both switches as well because a disabled speed selector can still hold Custom).
 
-The schema uses `groupVisibleWhen` for each tuning section. Motion matching reveals **Animations** and **Body movement**. Adding 360 movement reveals **Movement**. **Custom speeds** requires both switches and the Custom profile because a disabled speed selector can still hold Custom. These rules affect the menu only. Hidden and disabled settings retain their values.
+The schema uses `groupVisibleWhen` for conditional sections. Motion matching reveals **Animations** and **Advanced**. Turning on **Advanced → Show advanced tuning** (`showAdvanced`, menu-only, defaults off) reveals **Advanced - Body**, and with **360 movement** on also reveals **Advanced - Movement**. In OSF Settings, `Advanced`, `Advanced - Movement`, and `Advanced - Body` fold under one **Advanced** sidebar entry. These rules affect the menu only. Hidden and disabled settings retain their values.
 
 The keys below omit the existing `locomotion.` prefix. Preserve old IDs, including the `smooth` enum value displayed as Weighted. Use the same semantics in the [release INI](<../assets/OSF Locomotion.ini>) and development INI.
 
@@ -19,64 +19,65 @@ The keys below omit the existing `locomotion.` prefix. Preserve old IDs, includi
 | Control | Key | Default and behavior |
 | --- | --- | --- |
 | Enable OSF Locomotion | `enabled` | On. Suspend OSF player movement and animation together, retaining all other preferences. |
+| Movement style | `feelPreset` | Responsive. Snappy starts and stops quickest. Weighted starts more slowly and stops sooner than Responsive from a jog. |
+| Movement speed | `speedProfile` | Matched. Keep Fast Sprint and Vanilla. Custom reveals independent gait sliders right below. |
+| Walk speed (m/s) | `customWalkMps` | 1.69 (1.09–1.69). Shown inline when Custom is active with both mode switches on. |
+| Jog speed (m/s) | `customJogMps` | 3.83 (3.83–5.00). Shown inline when Custom is active with both mode switches on. |
+| Sprint speed (m/s) | `customSprintMps` | 5.98 (5.98–7.75). Shown inline when Custom is active with both mode switches on. |
 | 360 movement | `directional` | On. Turn off for camera-facing movement or to let another mod such as Stride control facing. |
 | 360 with lowered weapon | `loweredWeapon360` | On. Requires 360° movement. Aim, attack and special states still take priority. |
 | Motion matching | `motionMatching` | On. Off retains optional 360° facing with native animations and travel. |
-| Movement style | `feelPreset` | Responsive. Snappy starts and stops quickest. Weighted starts more slowly and stops sooner than Responsive from a jog. |
-| Movement speed | `speedProfile` | Matched. Keep Fast Sprint and Vanilla. Custom sets independent gait speeds. |
 
-### Movement
-
-| Control | Key | Default | Range | Positive direction |
-| --- | --- | ---: | ---: | --- |
-| Acceleration | `accelerationPct` | 100% | 85–115% | Reach the target speed sooner |
-| Stopping distance | `stopDistancePct` | 100% | 95–120% | Travel farther after release |
-| Turning responsiveness | `turnResponsePct` | 100% | 85–115% | Change direction sooner at walk and jog |
-| Sprint turning | `sprintTurnPct` | 100% | 90–110% | Follow a tighter sprint curve |
-
-Start with ordinary upright, grounded 360° movement under OSF animation control, including eligible lowered-weapon travel. Preserve current strafe, crouch, scripted movement, airborne and external control paths. Keep surface effects and native speed restrictions authoritative. Describe percentages as tuning relative to a style. Collision, approach speed and terrain affect actual distance.
-
-### Custom speeds
-
-| Control | Key | Custom default | Range in m/s |
-| --- | --- | ---: | ---: |
-| Walk | `customWalkMps` | 1.69 | 1.09–1.69 |
-| Jog | `customJogMps` | 3.83 | 3.83–5.00 |
-| Sprint | `customSprintMps` | 5.98 | 5.98–7.75 |
-
-Use 0.01 m/s precision. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. The stop replay includes mixed speed triples and a dense Snappy jog sweep. In named profiles all three speeds are automatic, subject to the existing INI walk override. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
+Use 0.01 m/s precision for Custom speeds. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. The stop replay includes mixed speed triples and a dense Snappy jog sweep. In named profiles all three speeds are automatic, subject to the existing INI walk override. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
 
 ### Animations
 
 | Control | Key | Default and behavior |
 | --- | --- | --- |
 | Combat footwork | `combatLocomotion` | On. Requires matching. Off hands ordinary drawn-weapon footwork back to Starfield, including lowered weapons. Facing and slides have separate controls. |
-| Combat slides | `slideAnimations` | On. Requires matching and Gymnastics rank 1. Off leaves both holstered and drawn slides to Starfield. Apply changes on the next slide and preserve the current recovery. |
-| Jump and landing animations | `jumpAnimations` | On. Off yields the ordinary airborne sequence through landing to Starfield. |
+| Slides | `slideAnimations` | On. Requires matching and Gymnastics rank 1. Off leaves both holstered and drawn slides to Starfield. Apply changes on the next slide and preserve the current recovery. |
+| Jumps and landings | `jumpAnimations` | On. Off yields the ordinary airborne sequence through landing to Starfield. |
 | Wall bracing | `wallBracing` | On. Off removes the upper-body reaction. Keep obstruction detection, foot settling and sliding along walls. |
 
 Camera-facing strafing uses Starfield's target speed. Neither Custom nor a named profile overrides aiming speed. Wall bracing requires eligible holstered 360° travel. Keep both facing and matching switches independently usable.
 
-### Body movement
-
-| Control | Key | Default | Range | Scope |
-| --- | --- | ---: | ---: | --- |
-| Arm spread | `armCarriageDeg` | 0° | −6° to +6° by 0.5° | Existing full-body offset in clothing and suits |
-| Spacesuit arm clearance | `suitClearancePct` | 100% | 75–125% | Extra separation only with visible suit |
-| Turning lean | `turnLeanPct` | 100% | 0–125% | Added sideways bank |
-| Start and stop lean | `accelLeanPct` | 100% | 0–125% | Added forward and backward pitch |
-| Weight transfer | `weightTransferPct` | 100% | 0–105% | Dynamic pelvis dip during steps, braking and landing |
-| Slope posture | `slopePosturePct` | 100% | 0–125% | Added uphill, downhill and cross-slope adjustment |
-| Head follows camera | `cameraLookPct` | 100% | 0–100% | Camera-driven look only, preserving turn anticipation and external targets |
-
-Zero removes the named procedural contribution. Authored clip motion remains. Upper-body controls yield to weapons and other owners. Keep terrain support, foot locks and outfit clearance floors active at every value.
-
-### Hotkeys
+### Shortcuts
 
 | Action | Action ID | Default | Result |
 | --- | --- | --- | --- |
 | Toggle locomotion | `toggleLocomotion` | Unbound | Change the same master value shown in General |
 | Cycle movement style | `cycleStyle` | Unbound | Weighted → Responsive → Snappy → Weighted, preserving adjustments |
+
+### Advanced
+
+| Control | Key | Default and behavior |
+| --- | --- | --- |
+| Show advanced tuning | `showAdvanced` | Off. Menu-only toggle revealing `Advanced - Movement` and `Advanced - Body` (not read by runtime or INI). |
+
+### Advanced - Movement
+
+| Control | Key | Default | Range | Positive direction |
+| --- | --- | ---: | ---: | --- |
+| Acceleration | `accelerationPct` | 100% | 85–115% | Reach the target speed sooner |
+| Stopping distance | `stopDistancePct` | 100% | 95–120% | Travel farther after release |
+| Turn responsiveness | `turnResponsePct` | 100% | 85–115% | Change direction sooner at walk and jog |
+| Sprint turning | `sprintTurnPct` | 100% | 90–110% | Follow a tighter sprint curve |
+
+Start with ordinary upright, grounded 360° movement under OSF animation control, including eligible lowered-weapon travel. Preserve current strafe, crouch, scripted movement, airborne and external control paths. Keep surface effects and native speed restrictions authoritative. Describe percentages as tuning relative to a style. Collision, approach speed and terrain affect actual distance.
+
+### Advanced - Body
+
+| Control | Key | Default | Range | Scope |
+| --- | --- | ---: | ---: | --- |
+| Arm spread | `armCarriageDeg` | 0° | −6° to +6° by 0.5° | Existing full-body offset in clothing and suits |
+| Spacesuit arm clearance | `suitClearancePct` | 100% | 75–125% | Extra separation only with visible suit |
+| Turn lean | `turnLeanPct` | 100% | 0–125% | Added sideways bank |
+| Start and stop lean | `accelLeanPct` | 100% | 0–125% | Added forward and backward pitch |
+| Weight transfer | `weightTransferPct` | 100% | 0–105% | Dynamic pelvis dip during steps, braking and landing |
+| Slope posture | `slopePosturePct` | 100% | 0–125% | Added uphill, downhill and cross-slope adjustment |
+| Head tracking | `cameraLookPct` | 100% | 0–100% | Camera-driven look only, preserving turn anticipation and external targets |
+
+Zero removes the named procedural contribution. Authored clip motion remains. Upper-body controls yield to weapons and other owners. Keep terrain support, foot locks and outfit clearance floors active at every value.
 
 Keep lateral friction and smoothing, blend duration, raw turn rates, matching costs and IK limits out of the menu. Separate momentum, crouch, standing turn, foot planting and footstep switches are follow-up candidates outside these 25 controls. Each would need its own behavior and recovery tests.
 

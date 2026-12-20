@@ -35,16 +35,16 @@ Unlock **Gymnastics rank 1** in the Physical skill tree. In third person, start 
 
 With the default 360° controls, your character slides feet first with a weapon holstered and on their knees with a weapon drawn. Try releasing movement during the slide, then repeat while holding forward to see the different recoveries.
 
-Go to **Mod Settings → OSF Locomotion → Animations → Combat slides**. The setting defaults to **On** and requires **Motion matching**. Changes apply to the next slide, so the current slide can finish.
+Go to **Mod Settings → OSF Locomotion → Animations → Slides**. The setting defaults to **On** and requires **Motion matching**. Changes apply to the next slide, so the current slide can finish.
 
-| What you want | Combat footwork | Combat slides |
+| What you want | Combat footwork | Slides |
 | --- | --- | --- |
 | OSF footwork and slides | On | On |
 | OSF footwork with Starfield's slides | On | Off |
 | Starfield's drawn-weapon footwork with OSF slides | Off | On |
 | Starfield's drawn-weapon footwork and slides | Off | Off |
 
-If another mod supplies slide animations, turn **Combat slides** off to let Starfield or the other mod handle them. Without OSF Settings, edit the existing line under `[General]` in `Data/SFSE/Plugins/OSF Locomotion.ini` before launch.
+If another mod supplies slide animations, turn **Slides** off to let Starfield or the other mod handle them. Without OSF Settings, edit the existing line under `[General]` in `Data/SFSE/Plugins/OSF Locomotion.ini` before launch.
 
 ```ini
 SlideAnimations = false
@@ -54,7 +54,7 @@ SlideAnimations = false
 
 With OSF Settings installed, open **Mod Settings → OSF Locomotion** to make live changes. Menu values take precedence over the INI for the options shown there. Without the menu, edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game.
 
-Select a dimmed option to see what turns it on. Enable both **360 movement** and **Motion matching** to show **Movement**, then choose **Custom** under **Movement speed** to show **Custom speeds**. Turning off **Motion matching** also hides **Animations** and **Body movement**. Your choices are saved while hidden or unavailable.
+Select a dimmed option to see what turns it on. Choosing **Custom** under **Movement speed** reveals Walk, Jog, and Sprint speed sliders right below it. Turn on **Advanced → Show advanced tuning** to reveal the movement and body fine-tuning sliders. Turning off **Motion matching** hides **Animations** and **Advanced**. Your choices are saved while hidden or unavailable.
 
 **Movement speed** sets your target pace during third-person 360° movement with motion matching. **Movement style** controls how quickly you reach that pace, turn and stop.
 
@@ -63,7 +63,7 @@ Select a dimmed option to see what turns it on. Enable both **360 movement** and
 | Matched (default) | 1.69 / 3.83 / 5.98 | Use the natural pace of the animations. |
 | Fast Sprint | 1.69 / 3.83 / 7.75 | Keep the Matched walk and jog with a faster sprint for open terrain. |
 | Vanilla | 1.09 / 5.00 / 7.75 | Keep Starfield's original travel speeds. |
-| Custom | Set each in **Custom speeds** | Mix speeds. Switching profiles keeps your custom values for later. |
+| Custom | Set Walk, Jog, and Sprint below | Mix speeds. Switching profiles keeps your custom values for later. |
 
 **Responsive** is the default movement style. It eases into the first step and carries momentum through curves. If you reverse direction, the character brakes into a planted step while turning, then pushes off the other way. At a sprint, the lead foot determines whether the body turns during braking or waits for the plant. A straight sprint stop takes about 2.3 metres on level ground at the default speed. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
@@ -78,57 +78,57 @@ In the INI, use `SpeedProfile = FastSprint` without a space for Fast Sprint. For
 | 360 with lowered weapon (requires 360 movement) | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
-| [Combat slides](#combat-slides) | `SlideAnimations` | `true` |
-| Jump and landing animations | `JumpAnimations` | `true` |
+| [Slides](#combat-slides) | `SlideAnimations` | `true` |
+| Jumps and landings | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
-| Arm spread (−6° to +6°) | `ArmCarriageDeg` | `0.0` |
 | Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
 
 Turn off **Enable OSF Locomotion** to hand movement and animation back to Starfield without losing your other choices. Style and speed changes wait for an active stop, pivot or landing to finish or be interrupted.
 
 To keep the new animations with camera-facing movement, set `DirectionalMovement = false`. To keep 360° movement with vanilla animations, set `MotionMatching = false`.
 
-Turn off **Jump and landing animations** to let Starfield handle a jump or a fall through landing. Changes apply at the next takeoff or ledge departure. Turn off **Wall bracing** to remove the visible lean and arm reaction. The character can still stop against walls and slide along them.
+Turn off **Jumps and landings** to let Starfield handle a jump or a fall through landing. Changes apply at the next takeoff or ledge departure. Turn off **Wall bracing** to remove the visible lean and arm reaction. The character can still stop against walls and slide along them.
 
-### Movement and speeds
+For **Custom** movement speed, choose target speeds in metres per second (defaults match **Matched**). Native restrictions, including aim and crouch movement, still apply.
 
-The four movement sliders work during grounded 360° movement with motion matching. They start at 100% of the selected style. For a shorter Responsive stop, try **Stopping distance** at **95%**. Actual distance also depends on approach speed, terrain and collisions.
+| Control | INI key under `[General]` | Range (m/s) | Default |
+| --- | --- | --- | --- |
+| Walk speed | `CustomWalkMps` | 1.09–1.69 | 1.69 |
+| Jog speed | `CustomJogMps` | 3.83–5.00 | 3.83 |
+| Sprint speed | `CustomSprintMps` | 5.98–7.75 | 5.98 |
+
+### Advanced tuning
+
+Turn on **Advanced → Show advanced tuning** in OSF Settings to reveal the **Movement** and **Body** fine-tuning groups (menu-only toggle; defaults to Off).
+
+**Movement** sliders work during grounded 360° movement with motion matching. They start at 100% of the selected style. For a shorter Responsive stop, try **Stopping distance** at **95%**. Actual distance also depends on approach speed, terrain and collisions.
 
 | Control | INI key under `[General]` | Range | Higher values |
 | --- | --- | --- | --- |
 | Acceleration | `AccelerationPct` | 85–115% | Reach speed sooner |
 | Stopping distance | `StopDistancePct` | 95–120% | Travel farther after release |
-| Turning responsiveness | `TurnResponsePct` | 85–115% | Change direction sooner when walking and jogging |
+| Turn responsiveness | `TurnResponsePct` | 85–115% | Change direction sooner when walking and jogging |
 | Sprint turning | `SprintTurnPct` | 90–110% | Take tighter sprint curves |
 
-For **Custom**, choose the target speeds in metres per second. Defaults match **Matched**. Native restrictions, including aim and crouch movement, still apply.
-
-| Control | INI key under `[General]` | Range (m/s) | Default |
-| --- | --- | --- | --- |
-| Walk | `CustomWalkMps` | 1.09–1.69 | 1.69 |
-| Jog | `CustomJogMps` | 3.83–5.00 | 3.83 |
-| Sprint | `CustomSprintMps` | 5.98–7.75 | 5.98 |
-
-### Body movement
-
-Use a negative **Arm spread** for a narrower stance or a positive value for more room. **Spacesuit arm clearance** adjusts the extra space for armor while keeping the minimum clearance.
+**Body** sliders adjust posture, arm clearance, lean, and head tracking. Use a negative **Arm spread** for a narrower stance or a positive value for more room. **Spacesuit arm clearance** adjusts the extra space for armor while keeping the minimum clearance.
 
 All six percentages start at **100%** and stay with you when you switch styles. The sliders move in steps of 5. Zero removes the added motion where available. The movement in the animation itself and foot placement on the ground remain active.
 
 | Control | INI key under `[General]` | Range | What changes |
 | --- | --- | --- | --- |
+| Arm spread | `ArmCarriageDeg` | −6° to +6° | Arm angle in clothing and suits |
 | Spacesuit arm clearance | `SuitClearancePct` | 75–125% | Extra arm room with a visible suit |
-| Turning lean | `TurnLeanPct` | 0–125% | Sideways lean into turns |
+| Turn lean | `TurnLeanPct` | 0–125% | Sideways lean into turns |
 | Start and stop lean | `AccelLeanPct` | 0–125% | Forward and backward lean when changing speed |
 | Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
-| Head follows camera | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
+| Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
 
 Enter numbers without the percent sign in the INI. Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostureScale` in `[Tuning]`, up to the existing limit of 2. A tuning value of zero keeps that motion off.
 
 ### Shortcuts
 
-Both actions start unbound. With OSF Settings, bind **Toggle locomotion** and **Cycle movement style** in Controls. These shortcuts save the same values shown in the menu. Cycling goes from Weighted to Responsive to Snappy and back to Weighted.
+Both actions start unbound. With OSF Settings, bind **Toggle locomotion** and **Cycle movement style** under **Shortcuts** or in Controls. These shortcuts save the same values shown in the menu. Cycling goes from Weighted to Responsive to Snappy and back to Weighted.
 
 **Upgrading with custom INI keys?** Rebind them in Controls. Once Settings registers an action, clearing its binding leaves it unbound.
 
@@ -153,7 +153,7 @@ Modders can turn a folder of GLBs into a pack with the [standalone pack tool](to
 ## If movement looks unchanged
 
 - **No slide at all?** Check Gymnastics rank 1 and make sure you're sprinting before pressing Sneak. Try it on level ground with room to move.
-- **Still seeing Starfield's slide?** Check **Enable OSF Locomotion**, **Motion matching** and **Combat slides**. Try another slide after leaving the menu.
+- **Still seeing Starfield's slide?** Check **Enable OSF Locomotion**, **Motion matching**, and **Slides**. Try another slide after leaving the menu.
 - **Missing the new setting?** Update the whole mod. Check that your mod manager loads the matching `SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json` and that OSF Settings is installed. If your INI edit has no effect, check the menu value.
 
 In tight spaces, hands or helmets can still clip through walls. At very slow walking speeds, some stops can show slight foot sliding. For a movement issue, include your movement style, speed profile, input device and a short clip if possible.

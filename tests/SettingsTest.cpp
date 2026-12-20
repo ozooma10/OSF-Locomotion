@@ -83,20 +83,31 @@ namespace
 		// A disabled Movement speed row can still hold Custom.
 		auto customSpeeds = movement;
 		customSpeeds["locomotion.speedProfile"] = "custom";
+		auto advancedMovement = movement;
+		advancedMovement["locomotion.showAdvanced"] = true;
+		auto advancedBody = matching;
+		advancedBody["locomotion.showAdvanced"] = true;
 		Check(schema.at("groupVisibleWhen") == Json{
-			{ "Custom speeds", customSpeeds }, { "Movement", movement },
-			{ "Animations", matching }, { "Body movement", matching } },
-			"Tuning groups require their movement modes and Custom speeds also requires Custom");
+			{ "Animations", matching },
+			{ "Advanced", matching },
+			{ "Advanced - Movement", advancedMovement },
+			{ "Advanced - Body", advancedBody } },
+			"Conditional groups require their movement modes and Show advanced tuning");
 		Check(entries.at("locomotion.speedProfile").at("options").contains("custom"),
 			"Custom speed condition references a published profile");
+		Check(entries.at("locomotion.showAdvanced").at("default") == false,
+			"Advanced tuning starts hidden");
+		Check(schema.at("groups").at("Shortcuts").is_array() && schema.at("groups").at("Shortcuts").empty(),
+			"Shortcuts group hosts the hotkey rows");
 
-		const auto checkRow = [&](std::string_view key, std::string_view group, const Json& prerequisite = {}) {
+		const auto checkRow = [&](std::string_view key, std::string_view group,
+			const Json& visibility = {}, const Json& prerequisite = {}) {
 			const auto& row = entries.at(key);
 			Check(groupFor.at(key).get_ref<const std::string&>() == group, "Setting belongs to the expected group");
-			if (group == "General" && key != "locomotion.enabled") {
-				Check(row.at("visibleWhen") == enabled, "General options stay visible while Locomotion is on");
-			} else {
+			if (visibility.is_null()) {
 				Check(!row.contains("visibleWhen"), "Master and grouped controls need no row visibility rule");
+			} else {
+				Check(row.at("visibleWhen") == visibility, "Row visibility matches its prerequisites");
 			}
 			if (prerequisite.is_null()) {
 				Check(!row.contains("enabledWhen") && !row.contains("disabledHint"), "Other visible rows remain editable");
@@ -106,19 +117,20 @@ namespace
 			}
 		};
 		checkRow("locomotion.enabled", "General");
-		checkRow("locomotion.directional", "General");
-		checkRow("locomotion.loweredWeapon360", "General", directional);
-		checkRow("locomotion.motionMatching", "General");
-		checkRow("locomotion.feelPreset", "General", matching);
-		checkRow("locomotion.speedProfile", "General", movement);
-		for (const auto& setting : kSpeedSettings) checkRow(setting.key, "Custom speeds");
-		for (const auto& setting : kMovementSettings) checkRow(setting.key, "Movement");
+		checkRow("locomotion.feelPreset", "General", enabled, matching);
+		checkRow("locomotion.speedProfile", "General", enabled, movement);
+		for (const auto& setting : kSpeedSettings) checkRow(setting.key, "General", customSpeeds);
+		checkRow("locomotion.directional", "General", enabled);
+		checkRow("locomotion.loweredWeapon360", "General", enabled, directional);
+		checkRow("locomotion.motionMatching", "General", enabled);
 		checkRow("locomotion.combatLocomotion", "Animations");
 		checkRow("locomotion.slideAnimations", "Animations");
 		checkRow("locomotion.jumpAnimations", "Animations");
-		checkRow("locomotion.wallBracing", "Animations", directional);
-		checkRow("locomotion.armCarriageDeg", "Body movement");
-		for (const auto& setting : kBodySettings) checkRow(setting.key, "Body movement");
+		checkRow("locomotion.wallBracing", "Animations", {}, directional);
+		checkRow("locomotion.showAdvanced", "Advanced");
+		for (const auto& setting : kMovementSettings) checkRow(setting.key, "Advanced - Movement");
+		checkRow("locomotion.armCarriageDeg", "Advanced - Body");
+		for (const auto& setting : kBodySettings) checkRow(setting.key, "Advanced - Body");
 	}
 
 	void Menu()
@@ -139,13 +151,15 @@ namespace
 		const auto& actions = schema.at("hotkeys");
 		Check(actions.size() == 2 && actions.at("toggleLocomotion").at("label") == "Toggle locomotion" &&
 			actions.at("cycleStyle").at("label") == "Cycle movement style" &&
+			actions.at("toggleLocomotion").at("group") == "Shortcuts" &&
+			actions.at("cycleStyle").at("group") == "Shortcuts" &&
 			!actions.at("toggleLocomotion").contains("default") && !actions.at("cycleStyle").contains("default"),
-			"Two regular Controls actions start unbound");
+			"Two regular Controls actions start unbound in Shortcuts");
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 24 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
-			"Only the qualified controls and arm range are published");
+		Check(entries.size() == 25 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
 		unsigned reads = 0, rejected = 0;
@@ -168,8 +182,8 @@ namespace
 		rt.SnapshotIfChanged(version, cached);
 		const auto before = version;
 		refresh();
-		Check(reads == entries.size() && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
-			"All defaults publish together");
+		Check(reads == entries.size() - 1 && rejected == 0 && rt.SnapshotIfChanged(version, cached) && version == before + 1,
+			"All gameplay defaults publish together");
 		FeelProfile expected{};
 		ParseIniText(kTuned, expected);
 		expected.enableDirectional = shipped.enableDirectional;
@@ -180,6 +194,8 @@ namespace
 		Check(Fields(cached) == Fields(expected), "Schema reset preserves unshared tuning, walk override and keys");
 		refresh();
 		Check(!rt.SnapshotIfChanged(version, cached), "Identical refresh is a no-op");
+		refresh("locomotion.showAdvanced");
+		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Menu-only advanced toggle is a no-op");
 		refresh("other.setting");
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Unknown notification is a no-op");
 

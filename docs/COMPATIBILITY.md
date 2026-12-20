@@ -5,7 +5,7 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 ## Who controls movement?
 
 - Locomotion logs when **Stride** (`DyMC.dll`) loads and keeps its own 360° controller enabled. If Stride controls facing, disable **360 movement** in OSF Settings or set `DirectionalMovement = false`.
-- If another mod supplies slide animations, turn off [Combat slides](../README.md#combat-slides) or set `SlideAnimations = false`. Leave **Combat footwork** at your preferred setting.
+- If another mod supplies slide animations, turn off **Slides** ([Combat slides](../README.md#combat-slides)) or set `SlideAnimations = false`. Leave **Combat footwork** at your preferred setting.
 - An **OSF Animation** scene that controls the lower body, pins the root or locks player input takes priority. Compare a full-body scene with an unlocked upper-body overlay. The overlay should leave movement available.
 - For **traversal plugins**, use [exclusive actions](LOCOMOTION_BUS_SPEC.md#exclusive-full-body-actions) for full-body control. Test a higher-priority takeover, a rejected second action, and a normal exit. Check that only the normal exit carries momentum. Use cooperative leases for individual joints.
 - Use a single **camera mod** for shoulder swap, field of view and zoom. Check for doubled lean and conflicting keys.
@@ -16,7 +16,7 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 | --- | --- | --- |
 | Keyboard and gamepad | Remap movement, swap jump and interact, reconnect the pad, then sweep the stick slowly. | Old bindings still firing, duplicate actions or a missing walk range. |
 | Game speed rules | Hold sprint during forced walking. Repeat with a speed modifier, moving forward, backward and sideways. | Sprint bypassing the restriction, unexpected stalls or different speeds by heading. |
-| Combat slides | With Gymnastics rank 1 and motion matching on, sprint and press Sneak. Try all four combinations of Combat slides and Combat footwork, holstered and drawn. Change the slide option mid-slide, then slide again. | A change before the next slide, a locked heading with OSF slides off, or the wrong footwork after recovery. |
+| Combat slides | With Gymnastics rank 1 and motion matching on, sprint and press Sneak. Try all four combinations of Slides and Combat footwork, holstered and drawn. Change the slide option mid-slide, then slide again. | A change before the next slide, a locked heading with OSF slides off, or the wrong footwork after recovery. |
 | Slide interruptions and cover | Try hold and toggle sprint, cancel a slide, pause mid-slide, then enter and exit high and low cover from both sides. | A pose ending early, feet sticking or a delayed return to the chosen gait. |
 | Airborne movement | Open Favorites during a jump, change input, then close it. Repeat near a ledge and during a sustained hover. | Extra speed, missed input, redirected mantles or foot planting before landing. |
 | Camera and saves | Enter a seat, cockpit, dialogue, scanner and workbench. Change view, quickload and switch characters. | Stale heading, lost pitch or zoom, unexpected orbit or controls requiring a second keypress. |
