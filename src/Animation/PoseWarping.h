@@ -381,13 +381,13 @@ namespace OSF::Locomotion::Animation
 		}
 
 		void Resolve(const Matching::ClipEntry& primary, bool reversal, bool moving, float speed,
-			bool landing, float blendedRateCcw, bool preparingWalkCut, bool steerSprint) noexcept
+			bool landing, float blendedRateCcw, bool preparingWalkCut, bool steerSprint, bool sprintPlant = false) noexcept
 		{
-			// Follow some of the plant's recorded yaw without holding the
-			// capsule back or handing the entire turn to a late push-off.
+			// A head-on plant can keep facing forward well into push-off.
+			// Give the recorded turn less weight under camera steering.
 			if (!landing && steerSprint && primary.isTurn && primary.isTurn180 && primary.gait == Matching::ClipGait::kSprint) {
-				constexpr float kPlantShare = .20f;
-				*this = { kPlantShare, kPlantShare * blendedRateCcw };
+				const float plantShare = sprintPlant ? (primary.turnsAfterPlant ? 1.0f : 0.58f) : 0.20f;
+				*this = { plantShare, plantShare * blendedRateCcw };
 			} else if (landing || (steerSprint && (reversal || primary.isTurn))) {
 				*this = {};
 			} else if (reversal || primary.isTurn || primary.isStanceTransition) {

@@ -47,6 +47,7 @@ namespace OSF::Locomotion::Matching
 		struct Config
 		{
 			float catchUpTauSec = 0.10f;    // converge clip phase onto capsule phase within ~100 ms
+			bool finishAtRest = false;
 			float baseRate = 1.0f;          // nominal playback rate (1.0=Smooth/Responsive, ~1.25=Snappy)
 			float minRate = 0.35f;          // clip ahead of capsule -> slow down (never reverse)
 			float maxRate = 2.40f;          // clip behind capsule -> catch up quickly through the plant
@@ -216,7 +217,7 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const float curFrame = timeSec * clip.fps;
-			out.active = curFrame < static_cast<float>(exitFrame);
+			out.active = cfg.finishAtRest || curFrame < static_cast<float>(exitFrame);
 
 			// 1. Yaw scaling toward the live remaining desired turn (applies through the whole clip).
 			const float remClipCw = -RemainingYawCcw(db, clip, timeSec);
@@ -256,7 +257,8 @@ namespace OSF::Locomotion::Matching
 				const float blockT = 1.0f - Math::Smoothstep(0.10f, 0.45f, capMocapSpeed);
 				effMinRate = std::min(effMinRate, cfg.minRate + (0.35f - cfg.minRate) * blockT);
 			}
-			out.playRate = std::clamp(baseRate + err / std::max(0.02f, cfg.catchUpTauSec), effMinRate, cfg.maxRate);
+			// A released crouch pivot finishes at the authored rate even at zero speed.
+			out.playRate = cfg.finishAtRest ? baseRate : std::clamp(baseRate + err / std::max(0.02f, cfg.catchUpTauSec), effMinRate, cfg.maxRate);
 			out.postApex = m_postApex;
 			return out;
 		}

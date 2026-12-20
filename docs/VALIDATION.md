@@ -1,5 +1,30 @@
 # OSF Locomotion test results
 
+## Mover sprint and crouch turns
+
+December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `b253b1b`
+
+The UE 5.8.4 Game Animation Sample ran headless at a fixed 60 Hz. The recorder injected movement, sprint and crouch through Enhanced Input on `SandboxCharacter_Mover_C` and sampled the resulting animation after the actor tick. The 64 CSVs contain 30,890 frames with continuous frame numbers, fixed deltas and active animation records throughout movement. The engine logged widget Blueprint errors under NullRHI. The recorder used the pawn and mesh directly.
+
+Each gait has 16 held reversals (W → S and S → W at eight points in the approach), five early releases, three gaps between keys, six quarter turns and two 165° cuts. The table gives mean absolute visible-root heading error over the first 1.25 s after opposite or sideways input. It uses the same routes for tuning and scoring. The turn side matched in all 64 replays.
+
+| Routes per gait | Sprint before | Sprint now | Crouch before | Crouch now |
+| --- | ---: | ---: | ---: | ---: |
+| Held 180° | 25.35° | 6.28° | 16.11° | 5.06° |
+| Released during 180° | 49.77° | 10.90° | 86.19° | 6.11° |
+| 100, 250 and 400 ms between keys | 52.02° | 4.61° | 17.70° | 11.77° |
+| 90° | 11.51° | 11.51° | 7.09° | 6.66° |
+| 165° | 27.09° | 7.96° | 12.01° | 9.69° |
+| All 32 | 29.18° | 7.93° | 25.26° | 6.44° |
+
+On held sprint reversals, Mover reached 90° in 20–23 ticks on ten runs and 49 ticks on six. The old replay reached 90° in 22–26 ticks on every run. The new replay reproduced the split at 23 and 46–51 ticks. Mean absolute hip error fell from 43.06° to 11.36°, shoulder error from 43.62° to 14.56°. The delayed turn can still overshoot slightly. At one second, sprint push-off speed averaged 4.04 m/s in OSF and 4.55 m/s in UE.
+
+Median time to nonpositive forward velocity matched Mover at 25 ticks for sprint and 13 for crouch. When released after 105 ticks on the new heading, sprint traveled 2.27 m on average (UE 2.30 m, previously 1.12 m). Crouch traveled 0.32 m (UE 0.30 m, previously 0.17 m). Early sprint releases still have a larger mean forward displacement error, 18.5 cm versus 9.8 cm before. The holstered bank uses the moving crouch turn to finish a release where Mover can also select dedicated crouch stops and idle turns.
+
+All 23 offline suites passed, including the held sprint support foot and leg clearance checks. The earlier walk and jog comparison below retained its four heading scores. All 120 Snappy and Weighted sprint traces matched the previous build across all 14,856 rows. These are offline replays. Live Starfield appearance, foot contact and handling still need confirmation.
+
+Local evidence is in `artifacts/game-tests/20261220-ue5-gaits/`. Use `python compare.py base verified` for route scores, `python stops.py` for travel after release and `python report.py` to plot the held turns. The original UE CSVs are under `ue/`. The matching tests include the measured timing and distance targets. The build and regression logs use `build/ue-turns/gaits-verified-*`.
+
 ## Responsive moving turns and reversal braking
 
 December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `4312995`
@@ -20,7 +45,7 @@ The two F11 comparisons replay captured input from a fresh controller. They cann
 - At `083128`, the baseline started a 90° turn at frame 66, switched to 180° at 68 and restarted from a refacing start at 77. The new replay enters the half turn at 68 and stays in it until the jog loop at 115. The number of contact slip flags above 1.5 m/s rose from 21 to 27.
 - At `083207`, peak left ankle travel per frame between frames 66 and 85 fell from 27.1 to 14.2 cm. Contact slip flags fell from 39 to 32.
 
-The four gaits passed reversal timing and push-off checks at 30, 60, 120 and 144 Hz. Sprint and crouch use local movement and pose tests. The saved UE comparison covers walk and jog. Snappy and Weighted matched the baseline in every exported field across their 120 sprint paths. The new game build still needs visual confirmation.
+The four gaits passed reversal timing and push-off checks at 30, 60, 120 and 144 Hz. This earlier comparison covered walk and jog. The sprint and crouch captures are documented above. Snappy and Weighted matched the baseline in every exported field across their 120 sprint paths. The new game build still needs visual confirmation.
 
 Local evidence uses the `base` and `verified` files in `build/ue-turns/` and the reference runs in `artifacts/game-tests/20261215-ue5-pivots/`.
 

@@ -28,6 +28,7 @@ namespace OSF::Locomotion::Movement
 		kLandHold = 3,
 		kStopFacing = 4,  // Track the authored heading without feeding speed back into braking.
 		kSteeredTurn180 = 5, // Follow the plant and push-off, with yaw supplied by steering.
+		kCrouchStopFacing = 6, // Finish a planted crouch turn in place.
 	};
 
 	struct RootMotionDrive
@@ -51,6 +52,7 @@ namespace OSF::Locomotion::Movement
 	{
 		static constexpr float kMaxRate = 9.0f;
 		float target = -1.0f;
+		bool crouching = false;
 
 		[[nodiscard]] bool Active() const noexcept { return target >= 0.0f && target <= kTwoPi; }
 
@@ -124,12 +126,12 @@ namespace OSF::Locomotion::Movement
 			float sprintTurn = 1.0f;
 		};
 
-		// Normalized remaining speed fitted to 60 Hz Mover walk and run
-		// reversals. Ramp the brake over the first 120 ms, then taper it
-		// toward the plant. Ratios of consecutive samples are rate independent.
+		// Fit to 60 Hz Mover reversals. Sprint takes 160 ms to reach full
+		// braking, the other gaits 120 ms. Ratios of consecutive samples
+		// keep the remaining speed independent of the frame cadence.
 		[[nodiscard]] static float PivotMomentum(float elapsed, float duration) noexcept
 		{
-			constexpr float ramp = 0.12f;
+			const float ramp = duration > 0.30f ? 0.16f : 0.12f;
 			const float t = elapsed < ramp ? 0.5f * elapsed * elapsed / ramp : elapsed - 0.5f * ramp;
 			const float u = std::min(t / (duration - 0.5f * ramp), 1.0f);
 			return (1.0f - u) * (1.0f - 0.38f * u);
@@ -327,7 +329,7 @@ namespace OSF::Locomotion::Movement
 			m_circlingTimeSec = std::isfinite(state.circlingTimeSec) ? std::clamp(state.circlingTimeSec, 0.0f, 2.0f) : 0.0f;
 			m_circlingSign = std::isfinite(state.circlingSign) ? state.circlingSign : 0.0f;
 			m_inReversalPivot = state.inReversalPivot;
-			m_pivotBrakeSec = state.pivotBrakeSec >= 0.12f && state.pivotBrakeSec <= 0.30f ? state.pivotBrakeSec : 0.0f;
+			m_pivotBrakeSec = state.pivotBrakeSec >= 0.12f && state.pivotBrakeSec <= 0.42f ? state.pivotBrakeSec : 0.0f;
 			m_reversalTargetYaw = std::isfinite(state.reversalTargetYaw) ? state.reversalTargetYaw : 0.0f;
 			m_reversalPivotElapsed = std::isfinite(state.reversalPivotElapsed) ? std::max(0.0f, state.reversalPivotElapsed) : 0.0f;
 		}
@@ -549,7 +551,8 @@ namespace OSF::Locomotion::Movement
 				const float prevVx = m_vx;
 				const float prevVy = m_vy;
 				const bool rootStop = !zeroTarget && rm.mode == RootMotionMode::kStop && std::isfinite(rm.speedMps);
-				if (rootStop || crouchMode || cfg.brakeSmoothingSec <= 0.0f) m_brake = {};
+				const bool springStop = cfg.brakeSmoothingSec > 0.0f && (!crouchMode || cfg.matchPivotTiming);
+				if (rootStop || !springStop) m_brake = {};
 				if (speedBefore > 0.0f && (speedBefore > cfg.stopSnapSpeedMps || m_brake.tau > 0.0f)) {
 					float newSpeed = 0.0f;
 					if (rootStop) {
@@ -569,7 +572,7 @@ namespace OSF::Locomotion::Movement
 						if (rmSpd <= cfg.stopSnapSpeedMps && newSpeed <= 0.14f) {
 							newSpeed = 0.0f;
 						}
-					} else if (cfg.brakeSmoothingSec > 0.0f && !crouchMode) {
+					} else if (springStop) {
 						if (m_brake.tau == 0.0f) {
 							m_brake = BrakeSpring::Begin(
 								speedBefore, accelScale, cfg.brakeSmoothingSec,
@@ -603,6 +606,17 @@ namespace OSF::Locomotion::Movement
 				    StopHeading{ Wrap2Pi(rm.stopHeadingRad) }.Resolve(actorHeadingRad, dt, inputMag, delta)) {
 					out.yawVelRadS = delta / dt;
 					out.stopHeading.target = Wrap2Pi(actorHeadingRad + delta);
+				} else if (cfg.matchPivotTiming && !zeroTarget && crouchMode &&
+				           rm.mode == RootMotionMode::kCrouchStopFacing && rm.hasYawRate) {
+					// Keep the plant side at the wrap seam. Follow the clip, with
+					// a bounded catch-up rate as the authored yaw fades to zero.
+					float remaining = WrapPi(rm.stopHeadingRad - actorHeadingRad);
+					if (remaining * m_turnSign < -3.0f) remaining += m_turnSign * kTwoPi;
+					if (remaining * m_turnSign > 0.0f) {
+						const float rate = std::clamp(rm.yawRateCw * m_turnSign, 2.7f, 4.5f);
+						out.yawVelRadS = m_turnSign * std::min(rate, std::abs(remaining) / dt);
+						out.stopHeading = { Wrap2Pi(actorHeadingRad + out.yawVelRadS * dt), true };
+					}
 				} else if (releasingPivot) {
 					const float remaining = WrapPi(m_previousDesiredYaw - actorHeadingRad);
 					if (remaining * m_prevYawVel > 0.0f) {
@@ -720,11 +734,18 @@ namespace OSF::Locomotion::Movement
 				}
 				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					m_inReversalPivot = true;
-					// Freeze the braking gait at entry. The sprint plant follows
-					// its longer, authored braking stride even if Shift is lifted.
-					m_pivotBrakeSec = cfg.matchPivotTiming && velDot < -0.90f && !sprintHeld &&
-						speedBefore <= (cfg.jogSpeedMps + 0.25f) * effScale ?
-						(walkMode || crouchMode ? 0.267f : 0.30f) : 0.0f;
+					// Freeze the braking gait at entry, even if Shift is lifted.
+					m_pivotBrakeSec = 0.0f;
+					if (cfg.matchPivotTiming && velDot < -0.90f) {
+						if (crouchMode) m_pivotBrakeSec = 0.22f;
+						else if (restarting && sprintHeld) {
+							// Credit the momentum already lost in a neutral key gap.
+							const float fraction = std::clamp(speedBefore / (cfg.sprintSpeedMps * accelScale), 0.0f, 1.0f);
+							m_pivotBrakeSec = std::lerp(0.12f, 0.417f, fraction);
+						} else if (speedBefore > (cfg.jogSpeedMps + 0.25f) * effScale)
+							m_pivotBrakeSec = 0.417f;
+						else if (!sprintHeld) m_pivotBrakeSec = walkMode ? 0.267f : 0.30f;
+					}
 					m_reversalTargetYaw = desiredWorldYaw;
 					m_reversalPivotElapsed = 0.0f;
 					if (!wrappingOpposite && std::abs(headingErr) < kPi - 0.12f) {

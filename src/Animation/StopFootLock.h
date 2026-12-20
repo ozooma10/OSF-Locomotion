@@ -33,6 +33,8 @@ namespace OSF::Locomotion::Animation
 		    !source.isTurn180 || !source.turnDir || source.gait != Matching::ClipGait::kSprint ||
 		    !source.apexFrame || source.apexFrame >= source.frameCount) return index;
 
+		if (q.SprintPlant(source)) return index;
+
 		const auto support = [&](const Matching::ClipEntry& clip) {
 			const auto& plant = db.frames[clip.startFrameIndex + clip.apexFrame];
 			return (plant.contactR - plant.contactL) * clip.turnDir;
@@ -96,7 +98,7 @@ namespace OSF::Locomotion::Animation
 			const float untilExit = Matching::MotionMatcher::TurnExitFrame(clip, q) / clip.fps - primary->localTimeSec;
 			cfg.pivotToeClearance = .05f * primary->weight * Math::Smoothstep(0.f, .22f, untilExit);
 			const float sincePlant = primary->localTimeSec - clip.apexFrame / clip.fps;
-			if (sincePlant > 0.f) {
+			if (sincePlant > 0.f && !(primary->sprintPlant && clip.turnsAfterPlant)) {
 				// Project the fore-aft stride onto the clip's next 200 ms
 				// of travel. A late-turning clip still steps backwards here
 				// even though the steered body already faces the exit.

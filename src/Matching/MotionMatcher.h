@@ -481,11 +481,14 @@ namespace OSF::Locomotion::Matching
 			std::uint32_t&        ioStart,
 			std::uint32_t&        ioEnd) noexcept
 		{
+			const bool crouch = q.matchPivotTiming && clip.isCrouch && !strafeMode;
 			if (!clip.isStop || clip.isMicroStep || clip.frameCount == 0u ||
-			    q.desiredSpeedXY >= 0.15f || futureStopDist >= 0.20f) {
+			    q.desiredSpeedXY >= 0.15f || futureStopDist >= (crouch ? 0.36f : 0.20f)) {
 				return;
 			}
-			const float maxEntrySpd = std::max(0.30f, q.actualSpeedXY * 1.15f);
+			// A crouch brake sheds about one third of its entry speed by
+			// the middle of the blend. Avoid entering on a full-speed stride.
+			const float maxEntrySpd = std::max(0.30f, q.actualSpeedXY * (crouch ? 0.70f : 1.15f));
 			if (maxEntrySpd >= 1.85f) {
 				return;
 			}
@@ -588,8 +591,8 @@ namespace OSF::Locomotion::Matching
 				const float speed = q.actualSpeedXY / std::max(0.30f, q.speedScale);
 				const float jogCeil = q.profileJogSpeedMps + std::lerp(0.65f, 0.15f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
 				const float lightJogMin = std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
-				if (!ctx.activelyMoving && !q.isCrouching && !q.strafeMode && !q.brakingFromSprint &&
-				    !q.sprintHeld && speed < jogCeil)
+				if (!ctx.activelyMoving && !q.isCrouching && !q.strafeMode &&
+				    (q.stopFacing.pivotGait == ClipGait::kSprint || (!q.brakingFromSprint && !q.sprintHeld && speed < jogCeil)))
 					ctx.stopStyle = q.stopFacing.style;
 				ctx.lightJogStop = q.crispStops && !q.springStops && !ctx.activelyMoving && !q.walkMode &&
 					ctx.stopStyle == StopStyle::kForward &&
@@ -876,7 +879,8 @@ namespace OSF::Locomotion::Matching
 						if (clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 							return false;
 						}
-						if (clip.gait != ClipGait::kSprint && normSpd >= sprintStopMin) {
+						if (clip.gait != ClipGait::kSprint && normSpd >= sprintStopMin &&
+						    !(q.stopFacing.pivotGait == ClipGait::kSprint && clip.RefacingStop())) {
 							return false;
 						}
 						if (clip.gait == ClipGait::kRunStop && !wantRunStop && !overlap) {
@@ -1268,6 +1272,13 @@ namespace OSF::Locomotion::Matching
 						return { static_cast<std::uint16_t>(currentClip), static_cast<std::uint16_t>(clampedF),
 							clip.startFrameIndex + clampedF, 0.0f, false };
 				}
+				// Finish the crouched plant, then search for idle before the
+				// outgoing clip takes another stride. New input cancels the hold.
+				if (query.crouchPivotHeading && !query.slopeState && !query.strafeMode && clip.fps > 0.0f &&
+				    clip.isTurn && clip.isTurn180 && clip.isCrouch && clampedF + 4u < clip.frameCount &&
+				    std::abs(TurnPhaseMatcher::RemainingYawCcw(db, clip, clampedF / clip.fps)) > 0.085f)
+					return { static_cast<std::uint16_t>(currentClip), static_cast<std::uint16_t>(clampedF),
+						clip.startFrameIndex + clampedF, 0.0f, false };
 				// Mover can finish a planted reversal with Stand_Turn. Only do
 				// this when a moving pivot has already chosen the turn side.
 				if (!qCtx.activelyMoving && !query.isCrouching && !query.strafeMode) {
@@ -1359,6 +1370,7 @@ namespace OSF::Locomotion::Matching
 					: nullptr;
 			const bool currentIsIdle = curClipPtr && (curClipPtr->gait == ClipGait::kIdle);
 			const bool currentIsStart = curClipPtr && curClipPtr->isStart;
+			const bool sprintBrake = curClipPtr && curClipPtr->isStop && curClipPtr->gait == ClipGait::kSprint;
 			const std::uint32_t curFrameU = static_cast<std::uint32_t>(std::max(0, currentFrame));
 			const bool currentIsActiveStop =
 				curClipPtr && query.desiredSpeedXY < 0.15f &&
@@ -1548,6 +1560,22 @@ namespace OSF::Locomotion::Matching
 				std::uint32_t endExclusive = 0u;
 				EntryFrameWindow(clip, (static_cast<std::int32_t>(c) == currentClip) && !selfStartRewind, w, startInclusive, endExclusive, query.crispStops);
 				if (static_cast<std::int32_t>(c) != currentClip) {
+					// The late turn spends less time approaching its plant,
+					// then rotates through the push-off. Keep a small search
+					// window so pose cost can still choose the entry frame.
+					if (query.SprintPlant(clip) && clip.fps > 0.f) {
+						const float approach = clip.turnsAfterPlant ? 0.33f : 0.43f;
+						const float speed = std::clamp(query.smoothedSpeedXY / Movement::kSprintSpeedMps, 0.0f, 1.0f);
+						const float leadSec = sprintBrake ? std::lerp(0.15f, approach, speed) : approach;
+						const auto lead = static_cast<std::uint32_t>(std::round(clip.fps * leadSec));
+						if (clip.apexFrame >= lead) {
+							const auto first = clip.apexFrame - lead;
+							if (first >= startInclusive && first < endExclusive) {
+								startInclusive = first;
+								endExclusive = std::min(endExclusive, first + 3u);
+							}
+						}
+					}
 					// Mover enters the walk reversal near the end of the
 					// authored window, just before the support foot plants.
 					if (query.springStops && clip.isTurn && clip.isTurn180 && clip.gait == ClipGait::kWalk &&
@@ -1685,6 +1713,21 @@ namespace OSF::Locomotion::Matching
 				const float wRs = w.rootSpeed * rsScale;
 
 				float clipBasePenalty = microStepDirPenalty;
+				// Favor a sprint plant on the leading foot. Crouched Mover
+				// turns consistently start rotating before the foot lands.
+				if (revEntry && query.matchPivotTiming && clip.isTurn && clip.isTurn180 && clip.apexFrame < clip.frameCount) {
+					const auto& plant = db.frames[clip.startFrameIndex + clip.apexFrame];
+					if (query.SprintPlant(clip)) {
+						const float lead = query.lFootLocal[1] - query.rFootLocal[1];
+						// While already braking, finish the forward step first.
+						const float mismatch = sprintBrake ? (clip.turnsAfterPlant ? 0.f : 1.f) :
+							Math::Smoothstep(0.0f, 0.18f, lead * (plant.contactR - plant.contactL));
+						clipBasePenalty += 24.0f * mismatch;
+					} else if (clip.gait == ClipGait::kCrouch && db.hasPrecomputedMeta) {
+						const float remaining = std::abs(db.frameRemainingYawCcw[clip.startFrameIndex + clip.apexFrame]);
+						clipBasePenalty += 50.0f * Math::Smoothstep(2.65f, 3.f, remaining);
+					}
+				}
 				// A raised swing foot may still be behind the stance foot at release.
 				// Prefer its upcoming plant, using the contact at the end of braking.
 				if (qCtx.lightJogStop && isStopEntry && clip.gait == ClipGait::kWalk &&

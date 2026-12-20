@@ -28,14 +28,14 @@ namespace OSF::Locomotion::Movement
 			float distanceScale = 1.0f) noexcept
 		{
 			if (!(speed > 0.0f && scale > 0.0f && smoothingSec > 0.0f)) return {};
-			// Target a smooth grounded brake for walk/jog releases and a shorter
-			// higher-deceleration brake above jogging speed.
+			// Mover is still braking from a sprint across a brief key gap.
+			// Keep that momentum available to the incoming turn.
 			const float jogRef = std::max(1.0f, jogSpeedMps) * scale;
 			const float sprintSpan = std::max(0.5f, sprintSpeedMps - jogSpeedMps) * scale;
 			const float extra = std::max(0.0f, speed - jogRef);
 			const float sprint = std::min(1.0f, extra / sprintSpan);
-			const float a = braking * std::lerp(3.5f * scale + 1.54f * speed, 8.4f * scale + 1.3f * speed + 2.0f * extra, sprint);
-			const float t = std::min(std::lerp(0.5f * smoothingSec, 0.040f, sprint), 0.35f * speed / a);
+			const float a = braking * std::lerp(3.5f * scale + 1.54f * speed, 4.9f * scale + 0.85f * speed, sprint);
+			const float t = std::min(std::lerp(0.5f * smoothingSec, 0.082f, sprint), 0.35f * speed / a);
 			// Stretch time without changing entry speed. The integral scales with it.
 			return { a / distanceScale, t * distanceScale, (speed / a - t) * distanceScale, 0.0f };
 		}

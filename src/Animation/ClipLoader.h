@@ -301,7 +301,7 @@ namespace OSF::Locomotion::Animation
 	// correction fades with the pose, even on an interrupted turn.
 	inline void AlignSprintPivot(
 		std::vector<ozz::math::SoaTransform>& soa, std::span<const JointTrs> rest, const SpineChainIndices& chain,
-		const Matching::ClipEntry& clip, bool steeredTurn) noexcept
+		const Matching::ClipEntry& clip, bool steeredTurn, bool sprintPlant = false) noexcept
 	{
 		if (!steeredTurn || !clip.isTurn180 || clip.gait != Matching::ClipGait::kSprint || clip.slopeDir ||
 		    !chain.Valid() || static_cast<std::size_t>(chain.hips) >= rest.size()) return;
@@ -324,13 +324,14 @@ namespace OSF::Locomotion::Animation
 		const float twistCcw = .5f * (pelvis + torso);
 		if (twistCcw * clip.turnDir <= 0.f) return;  // turnDir is clockwise
 
-		// Leave a third of the shared wind-up and all of the chest lead.
+		// The matched plant already steers the root. Keep more of its
+		// shared wind-up, preserving the lead of the chest over the hips.
 		// Fade out near the signed angle seam on replacement animations.
 		const float extent = std::max(std::abs(pelvis), std::abs(torso));
 		const float weight = 1.f - Math::Smoothstep(.75f * Math::kPi, Math::kPi, extent);
-		constexpr float kSteeringShare = 2.f / 3.f;
+		const float steeringShare = sprintPlant ? (clip.turnsAfterPlant ? 0.34f : 0.40f) : 2.0f / 3.0f;
 		float yaw[4];
-		Math::QuatYawZ(-twistCcw * kSteeringShare * weight, yaw);
+		Math::QuatYawZ(-twistCcw * steeringShare * weight, yaw);
 		Math::QuatMul(yaw, hips.rot, hips.rot);
 		Math::QuatMul(yaw, spine.rot, spine.rot);
 		WriteSoaJoint(soa, chain.hips, hips, false);

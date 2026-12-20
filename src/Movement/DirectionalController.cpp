@@ -1182,8 +1182,7 @@ namespace OSF::Locomotion::Movement
 					!g_groundMovementLocked.load(std::memory_order_relaxed);
 				const bool checkAim = aiming && canTurn && Audio::Footsteps::IsPowerTargetAimActive() &&
 					g_hasCamWorldYaw.load(std::memory_order_acquire);
-				const bool checkStop = !aiming && canTurn && g_hasStopHeading.load(std::memory_order_acquire) &&
-					!g_sneaking.load(std::memory_order_relaxed);
+				const bool checkStop = !aiming && canTurn && g_hasStopHeading.load(std::memory_order_acquire);
 				bool appliedSmoothThisCall = false;
 				if (!handledExternalDrive && (!g_playerMove.appliedDelta || checkStop || checkAim)) {
 					const bool holsteredActive = g_active.load(std::memory_order_relaxed);
@@ -1210,7 +1209,7 @@ namespace OSF::Locomotion::Movement
 									CommitHeadingDelta(turn, dRot[2], g_playerMove.appliedDelta, dPos[0], dPos[1]);
 								} else if (checkStop && holsteredActive) {
 									const auto motion = Directional::ReadAuthoritativeMotion();
-									if (motion.hasVelocity) {
+									if (motion.hasVelocity && motion.stopHeading.crouching == g_sneaking.load(std::memory_order_relaxed)) {
 										motion.stopHeading.Commit(player->data.angle.z, dt,
 											std::hypot(input.moveX, input.moveY), dRot[2],
 											g_playerMove.appliedDelta, dPos[0], dPos[1]);
@@ -1957,8 +1956,9 @@ namespace OSF::Locomotion::Movement
 							rmDrive = rmSnap.drive;
 						}
 					}
-					if (rmDrive.mode == RootMotionMode::kStopFacing &&
-					    (!driving || !continuing || powerTargetAim || !holsteredActive || sneaking ||
+					const bool crouchStop = rmDrive.mode == RootMotionMode::kCrouchStopFacing;
+					if ((rmDrive.mode == RootMotionMode::kStopFacing || crouchStop) &&
+					    (!driving || !continuing || powerTargetAim || !holsteredActive || sneaking != crouchStop ||
 					     gaitOut.movementLocked || teleportCarry.active || pendingExitVel.hasVelocity)) {
 						rmDrive = {};
 					}

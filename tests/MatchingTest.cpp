@@ -3320,6 +3320,19 @@ namespace
 				"Changing stance suppresses a stale stop heading");
 			Check(turn.Step(0, 1, false, false, heading, heading, dt, {}, false, drive).yawVelRadS == 0,
 				"Resumed movement ignores stale stop heading");
+
+			SmoothMover crouched;
+			drive.mode = RootMotionMode::kCrouchStopFacing;
+			drive.hasYawRate = true;
+			drive.yawRateCw = -4.f;
+			const auto& cfg = responsive.mover;
+			const auto plant = crouched.Step(0, 0, false, false, 0, 0, dt, cfg, true, drive);
+			Check(plant.stopHeading.Active() && plant.stopHeading.crouching && plant.yawVelRadS < 0.f &&
+				plant.speed == 0.f, "A crouch plant continues turning at rest without adding travel");
+			Check(!crouched.Step(0, 0, false, false, 0, 0, dt, cfg, false, drive).stopHeading.Active() &&
+				!crouched.Step(0, 0, false, false, 0, 0, dt, cfg, true, drive, 1.f, 0.f).stopHeading.Active() &&
+				!crouched.Step(0, 1, false, false, 0, 0, dt, cfg, true, drive).stopHeading.Active(),
+				"Standing up, locking movement or resuming input cancels the crouch heading");
 		}
 	}
 
@@ -3946,7 +3959,7 @@ namespace
 				const auto fIdx = static_cast<std::uint32_t>(std::clamp<int>(
 					static_cast<int>(std::lround(curT * cRef.fps)), 0, static_cast<int>(cRef.frameCount) - 1));
 				const auto& mf = db.frames[cRef.startFrameIndex + fIdx];
-				if (turnDrive.IsTurn180()) {
+				if (turnDrive.IsTurn180() || turnDrive.mode == OSF::Locomotion::Movement::RootMotionMode::kCrouchStopFacing) {
 					rm = turnDrive;
 				} else if (stopDebPending && pendingFacing.coastCw != 0.0f && mag <= 0.08f) {
 					rm.mode = OSF::Locomotion::Movement::RootMotionMode::kStopFacing;
@@ -3986,7 +3999,10 @@ namespace
 				feel.trajectory, out.inReversalPivot, rows[i].crouch, out.committedTurnSign,
 				true, out.velX, out.velY, 1.0f, -1.0f, out.activeTurnSign, dt, &movement,
 				curC >= 0 ? &db.clips[curC] : nullptr);
-			if (!db.hasDirectionalStops) q.stopFacing = {};
+			if (!db.hasDirectionalStops) {
+				q.stopFacing = {};
+				q.crouchPivotHeading.reset();
+			}
 			CarryWalkSupport(q, footLock);
 			pendingFacing = q.stopFacing;
 
@@ -4117,6 +4133,7 @@ namespace
 							matchedTurn ? 1.0f : MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
 							MotionMatcher::RootBlendScale(nc, q));
 						incoming.poseIndex = SprintPivotPose(db, curC, q);
+						incoming.sprintPlant = q.SprintPlant(nc);
 						BrakeOutgoingSprint(bs, db, nc, q);
 					}
 					const bool relPins = stopReady || t180Canc || (!curCommitT180 && revTrig) ||
@@ -4142,8 +4159,11 @@ namespace
 				? std::clamp((out.velX * std::sin(desYaw) + out.velY * std::cos(desYaw)) / out.speed, -1.0f, 1.0f)
 				: 1.0f;
 			const auto& actClip = db.clips[curC];
-			const auto tCfg = feel.TurnTiming(db, actClip);
-			const float remaining = OSF::Locomotion::Movement::WrapPi(desYaw - preVis);
+			const auto* turnSlot = bs.PrimarySlot();
+			const bool sprintPlant = turnSlot && turnSlot->sprintPlant;
+			auto tCfg = feel.TurnTiming(db, actClip, sprintPlant);
+			tCfg.finishAtRest = q.crouchPivotHeading.has_value() && actClip.isCrouch;
+			const float remaining = OSF::Locomotion::Movement::WrapPi(q.crouchPivotHeading.value_or(desYaw) - preVis);
 			const auto tm = tpm.Update(db, curC, actClip, curT, MotionMatcher::TurnExitFrame(actClip, q),
 				q.smoothedSpeedXY, vDot, remaining, dt, tCfg);
 			float primYawCcw = 0.0f;
@@ -4214,7 +4234,12 @@ namespace
 			// next movement step. Reading the incoming clip alone skips the
 			// approach stride and can change which braking gait wins.
 			turnDrive = {};
-			if (tm.active && actClip.isTurn180) {
+			if (tm.active && actClip.isTurn180 && tCfg.finishAtRest) {
+				turnDrive.mode = OSF::Locomotion::Movement::RootMotionMode::kCrouchStopFacing;
+				turnDrive.stopHeadingRad = *q.crouchPivotHeading;
+				turnDrive.yawRateCw = -effYawCcw;
+				turnDrive.hasYawRate = true;
+			} else if (tm.active && actClip.isTurn180) {
 				using OSF::Locomotion::Movement::RootMotionMode;
 				turnDrive.mode = q.steerSprint ? RootMotionMode::kSteeredTurn180 : RootMotionMode::kTurn180;
 				turnDrive.speedMps = effSpd;
@@ -4224,12 +4249,12 @@ namespace
 			}
 
 			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
-			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut, q.steerSprint);
+			rootYaw.Resolve(actClip, effRev, q.isMoving, out.speed, false, effYawCcw, q.preparingWalkCut, q.steerSprint, sprintPlant);
 			const bool wideOff = effRev || (actClip.isTurn && (actClip.isTurn180 ||
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
-				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan), isIdleOrStop, curveLag,
+				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan, sprintPlant), isIdleOrStop, curveLag,
 				q.steerSprint || (!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active()),
 				!q.isMoving && (q.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 
@@ -4247,7 +4272,7 @@ namespace
 				const float warp = OrientationWarper::StepWarpAngle(slot.orientWarpCw, tp.SmoothedVelX(),
 					tp.SmoothedVelY(), orb.VisualWorldHeading(hdg), mf.trajPosXY[1][0], mf.trajPosXY[1][1],
 					weight, dt, {}, &slot.hipWarpCw, slot.UseHipWarp(q.cameraSteering, q.steerSprint && sc.isTurn));
-				AlignSprintPivot(slotSoa[si], lib.restPose, spine, sc, slot.steeredTurn);
+				AlignSprintPivot(slotSoa[si], lib.restPose, spine, sc, slot.steeredTurn, slot.sprintPlant);
 				ApplySteeringWarpToSoa(slotSoa[si], numJoints, spine, warp, *slot.hipWarpCw);
 			}
 			if (nS == 1) {
@@ -5551,13 +5576,95 @@ namespace
 				const float duration = (plant + 1 - start) / float(hz);
 				const float entry = frames[start - 1].forwardSpeed;
 				const float speed = frames[start + int(std::round(.10f * hz)) - 1].forwardSpeed;
-				const float target = slow ? .267f : .30f;
+				const float target = sprint ? .417f : gait == ClipGait::kCrouch ? .217f : slow ? .267f : .30f;
 				Check(frames[start + hz / 8].turn && frames.back().forwardSpeed < -.5f,
 					"Each gait enters a moving pivot and pushes off in the new direction");
-				Check(sprint ? duration >= .25f && duration < .55f : std::abs(duration - target) < .01f + 1.f / hz,
+				Check(std::abs(duration - target) < .01f + 1.f / hz,
 					"Reversal brakes through the gait's plant before changing direction");
 				Check(speed > .62f * entry && speed < .98f * entry, "The first braking stride carries its approach momentum");
 			}
+		}
+	}
+
+	// 60 Hz Game Animation Sample Mover. Sample the visible body every
+	// 200 ms from the input edge. The same W/S swap can land on either
+	// foot and the two sprint variants differ by nearly half a second.
+	void TestMoverHalfTurns(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Math;
+		struct Route
+		{
+			int approach;
+			bool late;
+		};
+		constexpr Route routes[] = {
+			{ 101, false }, { 113, false }, { 124, true }, { 130, true },
+			{ 136, false }, { 142, false }, { 148, false }, { 160, true }
+		};
+		// Rounded Mover headings relative to the approach, grouped by plant.
+		constexpr float early[] = { 30, 104, 175, 180, 180, 180 };
+		constexpr float late[] = { 0, 1, 20, 87, 171, 179 };
+		constexpr float low[] = { 16, 59, 108, 151, 177, 180 };
+		const auto replay = [&](bool crouch, int approach, float direction, int hold, int gap = 0) {
+			const int change = 89 + approach + gap;
+			const float startYaw = direction < 0.f ? kPi : 0.f;
+			std::vector<ReplayRow> rows;
+			for (int i = 0; i <= change + hold + 105; ++i) {
+				float y = 0.f;
+				if (i >= 89 && i < change - gap) y = direction;
+				if (i >= change && i < change + hold) y = -direction;
+				rows.push_back({ 1.f / 60, 0.f, y, 0, startYaw, 0, 0, (i + 1) / 60.0,
+					!crouch && i >= 75, false, crouch && i >= 23 });
+			}
+			std::vector<ReplayFacing> frames;
+			if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
+				Check(false, "Mover half-turn replay returned an incomplete trace");
+				frames.clear();
+			}
+			return frames;
+		};
+		for (bool crouch : { false, true }) {
+			for (const auto& route : routes) {
+				const auto& reference = crouch ? low : route.late ? late : early;
+				for (float direction : { 1.f, -1.f }) {
+					const auto frames = replay(crouch, route.approach, direction, 105);
+					if (frames.empty()) continue;
+					const int change = 89 + route.approach;
+					float error = 0.f;
+					for (int j = 0; j < 6; ++j) {
+						const float heading = frames[change + 12 * (j + 1)].visual - frames.front().visual;
+						error += std::abs(WrapPi(heading + reference[j] * kDegToRad));
+					}
+					Check(error / 6.f < 12.f * kDegToRad,
+						"Held sprint and crouch follow the captured lead foot and visible half-turn timing");
+
+					// The same recording ends with release from the new heading.
+					float travel = 0.f;
+					for (std::size_t i = change + 105; i < frames.size(); ++i)
+						travel -= direction * frames[i].forwardSpeed / 60.f;
+					Check(std::abs(travel - (crouch ? .30f : 2.30f)) < (crouch ? .06f : .25f),
+						"After push-off, releasing sprint or crouch reproduces the Mover stopping distance");
+				}
+			}
+			for (int hold : { 6, 12, 18, 25, 45 }) {
+				const auto frames = replay(crouch, 124, 1.f, hold);
+				if (frames.empty()) continue;
+				const auto& end = frames.back();
+				Check(!end.turn && std::abs(WrapPi(end.visual)) > 160.f * kDegToRad &&
+					std::abs(WrapPi(end.capsule)) > 160.f * kDegToRad,
+					"Releasing a committed half turn finishes the plant and settles facing back");
+			}
+		}
+		// A gap between keys is still a moving reversal in all three
+		// Mover sprints. Compare residual speed and yaw at the next step.
+		struct Brake { int gap; float speed, turnAt600ms; };
+		for (const auto brake : { Brake{ 6, 5.74f, 23.f }, Brake{ 15, 4.50f, 27.f }, Brake{ 24, 2.82f, 59.f } }) {
+			const auto frames = replay(false, 124, 1.f, 105, brake.gap);
+			if (frames.empty()) continue;
+			const int change = 89 + 124 + brake.gap;
+			Check(std::abs(frames[change - 1].forwardSpeed - brake.speed) < .5f &&
+				frames[change + 12].turn && std::abs(WrapPi(frames[change + 36].visual) * kRadToDeg + brake.turnAt600ms) < 18.f,
+				"Sprint key gaps retain momentum and finish the forward step before turning");
 		}
 	}
 
@@ -5794,6 +5901,7 @@ namespace
 		TestWalkCutEntry(db, lib);
 		TestTurnPoseSelection();
 		TestReversalMomentum(db, lib);
+		TestMoverHalfTurns(db, lib);
 		TestPivotTiming(db, lib);
 		TestPivotRelease(db, lib);
 		std::unordered_map<std::string, int> byName;

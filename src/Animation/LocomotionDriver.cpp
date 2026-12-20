@@ -2095,6 +2095,7 @@ namespace OSF::Locomotion::Animation
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, initOrientWarpCw);
 							incoming.poseIndex = poseIndex;
+							incoming.sprintPlant = matchedTurn && query.SprintPlant(nextClip);
 							Matching::Inertializer::DeadBlendConfig deadCfg{};
 							deadCfg.extrapHalfLifeSec = interruptDec.extrapHalfLifeSec;
 							deadCfg.interruptionJoints = {
@@ -2118,6 +2119,7 @@ namespace OSF::Locomotion::Animation
 								initElapsed, runningStop ? 4.0f / 3.0f : upperProfileScale,
 								Matching::MotionMatcher::RootBlendScale(nextClip, query));
 							incoming.poseIndex = poseIndex;
+							incoming.sprintPlant = matchedTurn && query.SprintPlant(nextClip);
 							if (!combatMode && !lowerBodyOnly) BrakeOutgoingSprint(blendStack, db, nextClip, query);
 							if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 								stackInertializer.TriggerTransition(displayedPose, 0.09f);
@@ -2267,9 +2269,12 @@ namespace OSF::Locomotion::Animation
 			const float velDotDesired = (trajSpd > 0.25f && hasMoveInput)
 				? std::clamp((trajVx * std::sin(desiredWorldYaw) + trajVy * std::cos(desiredWorldYaw)) / trajSpd, -1.0f, 1.0f)
 				: 1.0f;
-			const float remDesiredTurnCw = Math::WrapPi(desiredWorldYaw - preVisualHeading);
+			const float remDesiredTurnCw = Math::WrapPi(query.crouchPivotHeading.value_or(desiredWorldYaw) - preVisualHeading);
 
-			const auto turnCfg = feelCfg.TurnTiming(db, activeClip);
+			const auto* turnSlot = blendStack.PrimarySlot();
+			const bool sprintPlant = turnSlot && turnSlot->sprintPlant;
+			auto turnCfg = feelCfg.TurnTiming(db, activeClip, sprintPlant);
+			turnCfg.finishAtRest = query.crouchPivotHeading.has_value() && activeClip.isCrouch;
 			out.turnMatch = turnPhase.Update(
 				db, currentClip, activeClip, localTimeSec, turnExitFrame,
 				query.smoothedSpeedXY, velDotDesired, remDesiredTurnCw, deltaTime, turnCfg);
@@ -2435,6 +2440,9 @@ namespace OSF::Locomotion::Animation
 			} else if (airStep.ownsPose || slideStep.ownsPose || wall.Blocked()) {
 				// A visual stop against a wall must never drive a physical stop or turn.
 				Movement::Directional::ClearRootMotionDrive();
+			} else if (phaseMatchActive && turnCfg.finishAtRest) {
+				Movement::Directional::UpdateRootMotionDrive(Movement::RootMotionMode::kCrouchStopFacing,
+					0.0f, false, -out.effectiveYawRateCcw, true, *query.crouchPivotHeading);
 			} else if (phaseMatchActive) {
 				const float curClipF = localTimeSec * activeClip.fps;
 				const bool clipPostApex = curClipF >= static_cast<float>(turnPhase.CachedApexFrame());
@@ -2522,12 +2530,12 @@ namespace OSF::Locomotion::Animation
 				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep ||
 				                              airStep.isLandingPose || slideStep.isExitingPose;
 				rootYaw.Resolve(activeClip, effectiveReversal, out.hasMoveInput, query.actualSpeedXY,
-					airStep.isLandingPose || slideStep.isExitingPose, out.effectiveYawRateCcw, query.preparingWalkCut, query.steerSprint);
+					airStep.isLandingPose || slideStep.isExitingPose, out.effectiveYawRateCcw, query.preparingWalkCut, query.steerSprint, sprintPlant);
 				const bool allowWideOffset = !airStep.isLandingPose && !slideStep.isExitingPose && (
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				const float curveLagFrac = feelCfg.CurveLag(!isIdleOrStopping && out.hasMoveInput, query.actualSpeedXY);
-				auto offRootCfg = feelCfg.RootRotation(activeClip, stopRotation.plan);
+				auto offRootCfg = feelCfg.RootRotation(activeClip, stopRotation.plan, sprintPlant);
 				if (lowerBodyOnly) {
 					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope
 					// relative to Starfield's live lowered-weapon chest (prevents torso shear on 180° pivots).
@@ -2574,7 +2582,7 @@ namespace OSF::Locomotion::Animation
 					// Filtering the Diamond's fast tangent would leave the feet moving sideways.
 					const float tangent = sprintSlot ? bank.sprintCurve.HeadingCw(slots[slotIdx].clipIndex,
 						slots[slotIdx].localTimeSec * sc.fps) : 0.0f;
-					AlignSprintPivot(slotSoa[slotIdx], clips.restPose, spineChain, sc, slots[slotIdx].steeredTurn);
+					AlignSprintPivot(slotSoa[slotIdx], clips.restPose, spineChain, sc, slots[slotIdx].steeredTurn, slots[slotIdx].sprintPlant);
 					ApplySteeringWarpToSoa(slotSoa[slotIdx], numJoints, spineChain, slotWarpCw - tangent,
 						*slots[slotIdx].hipWarpCw);
 					out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
@@ -4754,6 +4762,7 @@ namespace OSF::Locomotion::Animation
 			if (blocked || !allow360Smooth || combatMode || realNativeOverride || blockLowered360Special ||
 			    allowPowerTargetAim || airStep.ownsPose || slideStep.ownsPose || !activeDb.hasDirectionalStops) {
 				query.stopFacing = {};
+				query.crouchPivotHeading.reset();
 				m_impl->stopRotation = {};
 			}
 

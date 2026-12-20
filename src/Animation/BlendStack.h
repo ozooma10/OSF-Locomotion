@@ -63,6 +63,7 @@ namespace OSF::Locomotion::Animation
 		float orientWarpCw = 0.0f;
 		std::optional<float> hipWarpCw;
 		bool steeredTurn = false;
+		bool sprintPlant = false;
 
 		// A sprint cut can fade into a jog. Keep its stride correction
 		// on the hips until this slot disappears, even after the new
@@ -181,6 +182,7 @@ namespace OSF::Locomotion::Animation
 			dst.orientWarpCw = wasEmpty ? 0.0f : initialOrientWarpCw;
 			dst.hipWarpCw.reset();
 			dst.steeredTurn = false;
+			dst.sprintPlant = false;
 
 			RecomputeWeights();
 			return dst;

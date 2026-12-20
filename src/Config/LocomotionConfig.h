@@ -114,7 +114,7 @@ namespace OSF::Locomotion::Config
 		}
 
 		[[nodiscard]] Matching::TurnPhaseMatcher::Config TurnTiming(
-			const Matching::MotionDatabase& db, const Matching::ClipEntry& clip) const noexcept
+			const Matching::MotionDatabase& db, const Matching::ClipEntry& clip, bool sprintPlant = false) const noexcept
 		{
 			Matching::TurnPhaseMatcher::Config cfg{};
 			const float scale = std::clamp(turn180SpeedScale, 0.85f, 1.50f);
@@ -126,6 +126,12 @@ namespace OSF::Locomotion::Config
 			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
 			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
 			cfg.matchPushOffYaw = jog;
+			if (sprintPlant && clip.turnsAfterPlant) {
+				cfg.maxYawScale = 0.92f;
+				cfg.minRemainingClipYawRad = 0.04f;
+			}
+			if (preset == FeelPreset::kResponsive && clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kCrouch)
+				cfg.minRate = scale;
 			// Walking reversals steer the capsule without locking yaw to the clip.
 			// If the foot plants after a large authored turn, share that rotation
 			// with the capsule to avoid turning twice.
@@ -139,10 +145,21 @@ namespace OSF::Locomotion::Config
 		}
 
 		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(
-			const Matching::ClipEntry& clip, const Matching::StopFacing& brake) const noexcept
+			const Matching::ClipEntry& clip, const Matching::StopFacing& brake, bool sprintPlant = false) const noexcept
 		{
 			auto cfg = offsetRoot;
 			if (preset == FeelPreset::kResponsive) {
+				if (sprintPlant && clip.turnsAfterPlant) {
+					cfg.accumulateHalfLifeSec = 0.85f;
+					cfg.maxOffsetTurnRad = 3.0f;
+				}
+				if (clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kCrouch)
+					cfg.accumulateHalfLifeSec = 0.20f;
+				// A key gap can bring movement to rest before the opposite
+				// input. Keep the turning start over its support foot.
+				if (clip.isStart && clip.isTurn180 &&
+				    (clip.gait == Matching::ClipGait::kCrouch || clip.gait == Matching::ClipGait::kSprint))
+					cfg.accumulateHalfLifeSec = 0.55f;
 				// Follow a walk reversal through the plant, then ease any
 				// residual mesh rotation out during the standing step.
 				if (clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk)
@@ -163,6 +180,10 @@ namespace OSF::Locomotion::Config
 				    clip.stopStyle == Matching::StopStyle::kRight90)) {
 					cfg.idleHalfLifeSec = 0.255f;
 					cfg.maxOffsetNormalRad = 1.45f;
+				}
+				if (clip.RefacingStop() && brake.pivotGait == Matching::ClipGait::kSprint) {
+					cfg.maxOffsetNormalRad = 2.8f;
+					cfg.idleHalfLifeSec = 0.32f;
 				}
 				if (clip.isStandTurn) cfg.idleHalfLifeSec = 0.14f;
 			}
@@ -349,6 +370,7 @@ namespace OSF::Locomotion::Config
 				p.mover.smoothCamera = true;
 				p.mover.resolveReversalSide = true;
 				p.mover.matchPivotTiming = true;
+				p.mover.crouchSpeedMps = 1.69f;
 				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
 				p.mover.brakeSmoothingSec = 0.096f;
 				p.mover.stopDragRate = 2.65f;

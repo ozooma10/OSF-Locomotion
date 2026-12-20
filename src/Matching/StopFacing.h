@@ -142,7 +142,11 @@ namespace OSF::Locomotion::Matching
 			// A running pivot keeps rotating while the incoming brake is
 			// still on its approach. Carry that motion through the crossfade.
 			if (plan.fromTurn && entryYaw != 0.0f && clip.gait == ClipGait::kRunStop) {
-				if (plan.pivotGait == ClipGait::kRunTurn && std::abs(plan.turnCw) >= 135.f * Math::kDegToRad) {
+				if (plan.pivotGait == ClipGait::kSprint) {
+					// A sprint can release before either foot has landed. Let
+					// the braking step take weight before spending its rotation.
+					fraction = std::min(fraction, Math::Smoothstep(0.14f, 0.94f, time - startTime));
+				} else if (plan.pivotGait == ClipGait::kRunTurn && std::abs(plan.turnCw) >= 135.f * Math::kDegToRad) {
 					// Don't spend the entire turn impulse in the first third of
 					// the braking step and then wait for the clip to catch up.
 					fraction = std::max(fraction, Math::Smoothstep(0.0f, 0.95f, time - startTime));

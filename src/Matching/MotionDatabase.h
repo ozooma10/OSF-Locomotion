@@ -411,6 +411,7 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t startFrameIndex = 0;
 		// Precomputed braking-apex local frame (minimum rootSpeedXY in central plant window).
 		std::uint32_t apexFrame = 0;
+		bool turnsAfterPlant = false;
 		// Precomputed Turn-In-Place settle frame (first double-foot replant after root yaw finishes).
 		std::uint16_t standTurnSettleFrame = 0;
 		// Precomputed standing Stop settle frame (first solid double-foot plant after rootSpeedXY hits 0).
@@ -1129,6 +1130,10 @@ namespace OSF::Locomotion::Matching
 					yawSum += frames[e.startFrameIndex + f].rootYawRate * invFps;
 					frameRemainingYawCcw[e.startFrameIndex + f] = yawSum;
 				}
+				// In one sprint variant the root keeps facing forward through
+				// the braking stride. Identify it from motion even in mirrored banks.
+				e.turnsAfterPlant = e.isTurn && e.isTurn180 && e.gait == ClipGait::kSprint &&
+					e.apexFrame < e.frameCount && std::abs(frameRemainingYawCcw[e.startFrameIndex + e.apexFrame]) > 2.35f;
 				if (e.stopStyle != StopStyle::kForward && e.frameCount >= 5u) {
 					// A pivot may still be turning after the first double plant.
 					// Some backward stops also drop a contact flag late in idle.

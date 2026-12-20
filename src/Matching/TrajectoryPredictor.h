@@ -40,6 +40,7 @@ namespace OSF::Locomotion::Matching
 		bool  cameraSteering = false;    // keep stride corrections below the steering torso
 		bool  steerSprint = false;       // keep steering through a sprint turn even if the gait changes
 		bool  matchPivotTiming = false;
+		std::optional<float> crouchPivotHeading{};
 		float desiredFacingDeltaCw = 0.0f; // still meaningful when travel speed falls to zero
 		bool  sprintHeld = false;
 		bool  brakingFromSprint = false;
@@ -90,6 +91,12 @@ namespace OSF::Locomotion::Matching
 		float turnInPlaceDeltaCw = 0.0f; // predicted CW Stand_Turn target angle when camErr crosses threshold (rad)
 		float moveLocalX = 0.0f;         // desired movement unit vector in actor-local X (+right, -left)
 		float moveLocalY = 0.0f;         // desired movement unit vector in actor-local Y (+forward, -back)
+
+		[[nodiscard]] bool SprintPlant(const ClipEntry& clip) const noexcept
+		{
+			return matchPivotTiming && steerSprint && !strafeMode && !slopeState && clip.isTurn && clip.isTurn180 &&
+				clip.gait == ClipGait::kSprint && std::abs(camYawRateCw) < 1.0f && turnAngleRad > 2.75f;
+		}
 	};
 
 	class TrajectoryPredictor
@@ -485,8 +492,10 @@ namespace OSF::Locomotion::Matching
 			bool sustainedCut90 = false;
 			const bool slowGait = walkMode || isCrouching;
 			const bool responsiveCut = cfg.brakeSmoothingSec > 0.0f && !isCrouching && !effSprint;
-			const bool pivot = responsiveCut && outgoing && outgoing->isTurn &&
-				(outgoing->gait == ClipGait::kWalk || outgoing->gait == ClipGait::kRunTurn);
+			const bool sprintPivot = cfg.matchPivotTiming && !isCrouching && outgoing && outgoing->isTurn && outgoing->isTurn180 &&
+				outgoing->gait == ClipGait::kSprint;
+			const bool pivot = sprintPivot || (responsiveCut && outgoing && outgoing->isTurn &&
+				(outgoing->gait == ClipGait::kWalk || outgoing->gait == ClipGait::kRunTurn));
 			if (pivot) m_lastPivotSec = timeSec;
 			const float minCutSpeed = slowGait ? (responsiveCut ? 0.60f : 0.85f) : 1.0f;
 			if (isMoving && !reversingNow && !isCircling && m_speedXY > minCutSpeed) {
@@ -561,6 +570,9 @@ namespace OSF::Locomotion::Matching
 			// Free 360 movement faces the last requested travel direction. S
 			// points away from the view, so a steady S release has no turn left.
 			const float releaseFacing = m_hasPrevDesiredYaw ? m_prevDesiredYaw : headingRad;
+			// The holstered crouch bank has no turn-to-stop. Keep the last
+			// requested heading only while that same planted turn is playing.
+			ioQuery.crouchPivotHeading.reset();
 			if (isMoving) {
 				if (m_hasPrevDesiredYaw) {
 					const float dDes = std::abs(Math::WrapPi(desiredWorldYaw - m_prevDesiredYaw));
@@ -571,6 +583,9 @@ namespace OSF::Locomotion::Matching
 				}
 				m_prevDesiredYaw = desiredWorldYaw;
 				m_hasPrevDesiredYaw = true;
+			} else if (!hasMoveInput && cfg.matchPivotTiming && isCrouching && m_hasPrevDesiredYaw &&
+			           outgoing && outgoing->isTurn && outgoing->isTurn180 && outgoing->gait == ClipGait::kCrouch) {
+				ioQuery.crouchPivotHeading = releaseFacing;
 			} else {
 				m_hasPrevDesiredYaw = false;
 			}
@@ -758,7 +773,7 @@ namespace OSF::Locomotion::Matching
 				m_sprintApproach = hasMoveInput && effSprint && m_speedXY > cfg.jogSpeedMps * effSpeedScale;
 			}
 			ioQuery.brakingFromSprint = !hasMoveInput && m_sprintApproach;
-			if (hasMoveInput || isCrouching || effSprint || m_sprintApproach) {
+			if (hasMoveInput || isCrouching || (!sprintPivot && (effSprint || m_sprintApproach))) {
 				m_stopFacing = {};
 			} else if (heldBeforeRelease >= 0.16f) {
 				// Capture once, before the release debounce loses the approach speed
@@ -775,7 +790,12 @@ namespace OSF::Locomotion::Matching
 					StopFacing::Predict(approachHeading, releaseFacing, vx, vy,
 						m_smoothedHeadingYawRateCw, m_smoothedCamYawRateCw,
 						m_wasReversing ? m_lastTurnSign : 0.0f, pivot ? outgoing : nullptr) : StopFacing{};
-				if (cfg.matchPivotTiming && pivot && m_stopFacing.fromTurn) m_stopFacing.pivotGait = outgoing->gait;
+				if (cfg.matchPivotTiming && pivot && m_stopFacing.fromTurn) {
+					m_stopFacing.pivotGait = outgoing->gait;
+					// The capsule already leads the sprint plant. Adding
+					// its yaw momentum here would rotate the brake twice.
+					if (sprintPivot) m_stopFacing.coastCw = 0.0f;
+				}
 				// Once the camera has stopped, finish the remaining angle toward
 				// the last movement vector. A new pan during braking cannot steer it.
 				const float remaining = Math::WrapPi(releaseFacing - approachHeading);
@@ -829,7 +849,7 @@ namespace OSF::Locomotion::Matching
 			    isMoving && turnAngleRad >= 1.85f)
 				ioQuery.turnDirHint = ioQuery.capsuleTurnDir;
 			ioQuery.crispStops = cfg.crispStops;
-			ioQuery.springStops = cfg.brakeSmoothingSec > 0.0f && !isCrouching;
+			ioQuery.springStops = cfg.brakeSmoothingSec > 0.0f && (!isCrouching || cfg.matchPivotTiming);
 			ioQuery.profileWalkSpeedMps = cfg.walkSpeedMps;
 			ioQuery.profileJogSpeedMps = cfg.jogSpeedMps;
 			ioQuery.profileSprintSpeedMps = cfg.sprintSpeedMps;
@@ -839,7 +859,7 @@ namespace OSF::Locomotion::Matching
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
 					Movement::BrakeSpring::Begin(
 						m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), cfg.brakeSmoothingSec,
-						cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, cfg.response.stopDistance);
+						cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, isCrouching ? 1.0f : cfg.response.stopDistance);
 				ioQuery.predictedStopDistM = brake.DistanceLeft();
 				ioQuery.predictedStopTimeSec = brake.TimeLeft();
 			} else if (!isMoving && targetClipSpeed < 0.15f) {
@@ -1228,6 +1248,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.cameraSteering = false;
 			ioQuery.steerSprint = m_steerSprint = false;
 			ioQuery.matchPivotTiming = false;
+			ioQuery.crouchPivotHeading.reset();
 			ioQuery.desiredFacingDeltaCw = 0.0f;
 			m_cameraApproach = false;
 			ioQuery.sprintHeld = effSprint;
