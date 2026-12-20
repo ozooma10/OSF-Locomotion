@@ -22,12 +22,11 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool Planted() const noexcept { return m_planted; }
 		[[nodiscard]] float Brace() const noexcept { return m_brace; }
 		void Reset() noexcept { *this = {}; }
-#if defined(OSF_PRIVATE_WALL)
 		static constexpr float kMinReachSpeed = 1.65f;
-		bool CanReach() const { return m_valid && !m_low && m_high && m_square && m_distance < 1.54f && m_distance > .21f; }
-		float Plane() const { return m_distance; }
-		float NormalX() const { return m_nx; }
-		float NormalY() const { return m_ny; }
+		[[nodiscard]] bool CanReach() const noexcept { return m_valid && !m_low && m_high && m_square && m_distance < 1.54f && m_distance > .21f; }
+		[[nodiscard]] float Plane() const noexcept { return m_distance; }
+		[[nodiscard]] float NormalX() const noexcept { return m_nx; }
+		[[nodiscard]] float NormalY() const noexcept { return m_ny; }
 		// A hard collision can cost most of a stride a pose or two before
 		// the capsule is stationary. Only the foot solver sees this signal.
 		bool Braking() const noexcept { return m_braking; }
@@ -39,7 +38,7 @@ namespace OSF::Locomotion::Animation
 			const bool stalled = sprint ? m_stallSec > 0.f : m_stallSec >= .016f;
 			return CanReach() && (m_planted || (m_distance - m_radius <= .062f && stalled));
 		}
-		float Incoming() const { return m_closing; }
+		[[nodiscard]] float Incoming() const noexcept { return m_closing; }
 		void Trace(float* out) const noexcept {
 			out[0] = m_nx; out[1] = m_ny; out[2] = m_distance - m_radius;
 			out[3] = m_normalStep; out[4] = m_alongStep; out[5] = m_retained ? 1.f : 0.f;
@@ -51,8 +50,6 @@ namespace OSF::Locomotion::Animation
 			return blocked && gap < .055f && into < .96f && along > .045f &&
 				inward >= 0.f && inward < std::min(.050f, along * .38f);
 		}
-
-#endif
 
 		// Modify only the matching copy of camera-space input and world velocity.
 		// The physical controller keeps its original intent, including escape input.
@@ -124,14 +121,12 @@ namespace OSF::Locomotion::Animation
 				m_nx = nx;
 				m_ny = ny;
 
-#if defined(OSF_PRIVATE_WALL)
 				m_high = false;
 				if (!low && -(ux * nx + uy * ny) > .90f) {
 					const auto upper = probe(ux, uy, reach, 1.36f);
 					m_high = upper.distance > .05f && std::abs(upper.distance - h.distance) < .12f &&
 					        upper.nx * nx + upper.ny * ny > .92f;
 				}
-#endif
 				m_distance = -h.distance * (ux * nx + uy * ny);
 				m_radius = h.radius;
 				m_touching = h.touching;
@@ -149,7 +144,6 @@ namespace OSF::Locomotion::Animation
 			const float gap = m_distance - m_radius;
 			const float closing = std::max(0.0f, -(vx * m_nx + vy * m_ny));
 
-#if defined(OSF_PRIVATE_WALL)
 			m_closing = closing;
 			m_retained = false;
 			m_square = into > .98f && std::abs(vx * m_ny - vy * m_nx) < 1.15f;
@@ -162,7 +156,6 @@ namespace OSF::Locomotion::Animation
 			m_fastRemaining = !frontal ? 0.f : inward >= 3.f ? .045f : std::max(0.f, m_fastRemaining - dt);
 			m_braking = frontal && gap <= .062f && m_fastRemaining > 0.f &&
 				inward >= -.12f && inward <= 2.f;
-#endif
 			const float lead = std::clamp(0.12f + closing * 0.16f, 0.18f, 1.18f);
 			const float proximity = std::clamp(1.0f - std::max(0.0f, gap - 0.04f) / lead, 0.0f, 1.0f);
 			const float strength = m_low ? 0.45f : 0.72f + 0.28f * std::min(1.0f, closing / 6.0f);
@@ -184,24 +177,19 @@ namespace OSF::Locomotion::Animation
 					m_originX = x;
 					m_originY = y;
 					m_windowSec = 0.0f;
-#if defined(OSF_PRIVATE_WALL)
 					m_stopSpeed = 0.f;
 					m_windowClosing = 0.f;
-#endif
 				} else {
 					m_windowSec += dt;  // Simulated travel time, including Phased Time.
 				}
-#if defined(OSF_PRIVATE_WALL)
 				if (m_high && !m_low && into > .95f) {
 					m_windowClosing = std::max(m_windowClosing, closing);
 				} else {
 					m_windowClosing = m_stopSpeed = 0.f;
 				}
-#endif
 				if (m_windowSec >= 0.05f) {
 					const float ax = m_originX - x, ay = m_originY - y;
 					const float minimum = 0.18f * m_windowSec;
-#if defined(OSF_PRIVATE_WALL)
 					m_normalStep = ax * m_nx + ay * m_ny;
 					m_alongStep = std::abs(ay * m_nx - ax * m_ny);
 					m_retained = m_normalStep >= minimum && !m_low &&
@@ -214,9 +202,6 @@ namespace OSF::Locomotion::Animation
 					m_stopSpeed = m_blocked && m_alongStep < .40f * m_windowSec ?
 						std::max(m_stopSpeed, m_windowClosing) : 0.f;
 					m_windowClosing = 0.f;
-#else
-					m_blocked = ax * m_nx + ay * m_ny < minimum;
-#endif
 					m_stillSec = Math::FastHypot(ax, ay) < minimum ? std::min(1.0f, m_stillSec + m_windowSec) : 0.0f;
 					m_originX = x;
 					m_originY = y;
@@ -232,7 +217,6 @@ namespace OSF::Locomotion::Animation
 			const float tangent = -ux * m_ny + uy * m_nx;
 			const float lateral = -vx * m_ny + vy * m_nx;
 			m_planted = (std::abs(tangent) < 0.16f && std::abs(lateral) < 0.35f) || m_stillSec >= 0.10f;
-#if defined(OSF_PRIVATE_WALL)
 			if (m_stopSpeed >= kMinReachSpeed && std::abs(lateral) < .60f) {
 				// Only widen the hand angle after confirming an actual stop.
 				// Plant on that same sample so a reface cannot emit a stray step.
@@ -240,7 +224,6 @@ namespace OSF::Locomotion::Animation
 				m_closing = m_stopSpeed;
 				m_planted = true;
 			}
-#endif
 			const float slide = m_planted ? 0.0f : mag * tangent;
 			moveX = (-c * m_ny - s * m_nx) * slide;
 			moveY = (-s * m_ny + c * m_nx) * slide;
@@ -320,11 +303,9 @@ namespace OSF::Locomotion::Animation
 		void Release(float dt) noexcept
 		{
 			m_valid = m_tracking = m_blocked = m_planted = false;
-#if defined(OSF_PRIVATE_WALL)
 			m_retained = false;
 			m_braking = false;
 			m_fastRemaining = 0.f;
-#endif
 			m_stillSec = 0.0f;
 			m_impact *= 1.0f - Math::ExpAlpha(dt, 0.085f);
 			Blend(0.0f, dt);
@@ -336,14 +317,12 @@ namespace OSF::Locomotion::Animation
 		float m_probeX = 0, m_probeY = 0, m_nx = 0, m_ny = 0;
 		float m_distance = 0, m_radius = 0, m_brace = 0, m_impact = 0;
 
-#if defined(OSF_PRIVATE_WALL)
 		float m_closing = 0, m_normalStep = 0, m_alongStep = 0;
 		float m_windowClosing = 0.f, m_stopSpeed = 0.f;
 		bool m_retained = false;
 		bool m_high = false, m_square = false;
 		bool m_braking = false;
 		float m_fastRemaining = 0.f;
-#endif
 		bool m_valid = false, m_low = false, m_tracking = false, m_touching = false, m_blocked = false, m_planted = false;
 	};
 }

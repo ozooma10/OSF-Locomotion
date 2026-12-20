@@ -4,7 +4,7 @@
 
 namespace OSF::Locomotion::Telemetry
 {
-#if defined(OSF_PRIVATE_WALL)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 	// Per-world totals. Compare consecutive recording rows to include
 	// player graph events that arrived between two compose calls.
 	struct FootstepTrace

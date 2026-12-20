@@ -1,9 +1,13 @@
 #pragma once
 #include "Animation/WallResponse.h"
 #include "Telemetry/RigMath.h"
-#include "../../build/wall/PrivateWallData.h"
 
-// Private workbench layer. No root, pelvis, leg, matcher, input or camera writes.
+namespace OSF::Locomotion::Animation::WallData
+{
+#include "WallPoses.inc"
+}
+
+// Arm and finger rotations only. The physical controller owns the stop.
 namespace OSF::Locomotion::Animation
 {
 	class WallReach
@@ -100,51 +104,53 @@ namespace OSF::Locomotion::Animation
 			auto key = [&](int f) {
 				Q r;
 				for (int k = 0; k < 4; ++k)
-					r.q[k] = WallData::keys[v][f][i][k] / 32767.f;
+					r.q[k] = WallData::kKeys[v][f][i][k] / 32767.f;
 				Math::QuatNormalize(r.q);
 				return r;
 			};
 			return Q::mix(key(a), key(a + 1), phase - a);
 		}
-		int ids[48]{};
-		Q cached[48]{};
-		float envelope = 0;
-		bool bound = false;
-		int take = -1;
+		int m_ids[48]{};
+		Q m_cached[48]{};
+		float m_envelope = 0;
+		bool m_bound = false;
+		int m_take = -1;
 
-	  public:
+	public:
 		template <class Find> void Bind(Find find)
 		{
-			bound = true;
+			m_bound = true;
 			for (int j = 0; j < 48; ++j)
 			{
-				ids[j] = find(WallData::names[j]);
-				if (ids[j] < 0)
-					bound = false;
+				m_ids[j] = find(WallData::kNames[j]);
+				if (m_ids[j] < 0)
+					m_bound = false;
 			}
 			Reset();
 		}
-		bool Sprint() const noexcept { return take >= 2; }
-		bool Active() const noexcept { return take >= 0 && envelope > .55f; }
-		void Reset()
+		[[nodiscard]] bool Sprint() const noexcept { return m_take >= 2; }
+		[[nodiscard]] bool Active() const noexcept { return m_take >= 0 && m_envelope > .55f; }
+		void Reset() noexcept
 		{
-			envelope = 0;
-			take = -1;
+			m_envelope = 0;
+			m_take = -1;
 		}
 		// Stop the reach immediately on ownership changes. When intent breaks, fade
 		// the previous local rotations without chasing the wall through a turn.
 		void Apply(std::vector<Matching::InertialPoseJoint>& pose, const ArmClearanceChainIndices& chain, bool allowed,
 				   bool requested, float speed, float nx, float ny, float distance, float heading, float dt, bool suit,
-				   float* trace)
+				   float* trace = nullptr) noexcept
 		{
-			trace[0] = distance;
-			trace[1] = requested ? 1.f : 0.f;
-			if (!bound || !allowed || !chain.Valid() || !(dt > 0 && dt <= .15f))
+			if (trace) {
+				trace[0] = distance;
+				trace[1] = requested ? 1.f : 0.f;
+			}
+			if (!m_bound || !allowed || !chain.Valid() || !(dt > 0 && dt <= .15f))
 			{
 				Reset();
 				return;
 			}
-			if (take < 0 && (!requested || speed < WallResponse::kMinReachSpeed))
+			if (m_take < 0 && (!requested || speed < WallResponse::kMinReachSpeed))
 				return;
 			auto valid = [&](int idx) { return static_cast<std::size_t>(idx) < pose.size(); };
 			if (!valid(chain.com))
@@ -152,7 +158,7 @@ namespace OSF::Locomotion::Animation
 				Reset();
 				return;
 			}
-			for (int i : ids)
+			for (int i : m_ids)
 				if (!valid(i))
 				{
 					Reset();
@@ -173,50 +179,53 @@ namespace OSF::Locomotion::Animation
 			const V front = {-c * nx + s * ny, -s * nx - c * ny, 0};
 			const V right = {front.y, -front.x, 0}, up = {0, 0, 1};
 			const V facing = chest.rot.apply(forward);
-			trace[2] = front.dot(facing);
-			const bool reach = requested && trace[2] > .48f;
-			if (reach && take < 0)
+			const float facingDot = front.dot(facing);
+			if (trace) trace[2] = facingDot;
+			const bool reach = requested && facingDot > .48f;
+			if (reach && m_take < 0)
 			{
 				Joint l = chest, r = chest;
 				for (int i = 0; i < 4; i++)
 				{
-					l.next(pose[ids[i]]);
-					r.next(pose[ids[24 + i]]);
+					l.next(pose[m_ids[i]]);
+					r.next(pose[m_ids[24 + i]]);
 				}
-				take = (speed > 4.65f ? 2 : 0) + (front.dot(l.pos - r.pos) > 0 ? 1 : 0);
+				m_take = (speed > 4.65f ? 2 : 0) + (front.dot(l.pos - r.pos) > 0 ? 1 : 0);
 			}
-			if (take < 0)
+			if (m_take < 0)
 				return;
-			envelope = std::clamp(envelope + dt * (reach ? (take >= 2 ? 5.8f : 4.5f) : -10.f), 0.f, 1.f);
-			if (envelope <= 0)
+			m_envelope = std::clamp(m_envelope + dt * (reach ? (m_take >= 2 ? 5.8f : 4.5f) : -10.f), 0.f, 1.f);
+			if (m_envelope <= 0)
 			{
 				Reset();
 				return;
 			}
-			const float weight = ease(envelope);
-			trace[3] = weight;
-			trace[4] = float(take + 1);
+			const float weight = ease(m_envelope);
+			if (trace) {
+				trace[3] = weight;
+				trace[4] = float(m_take + 1);
+			}
 			if (reach)
 			{
 				for (int j = 0; j < 48; ++j)
-					cached[j] = guide(take, j, 8 * envelope);
+					m_cached[j] = guide(m_take, j, 8 * m_envelope);
 				for (int side = 0; side < 2; ++side)
 				{
 					const float sign = side == 0 ? -1.f : 1.f;
 					const int i = 24 * side;
 					Joint parent = chest;
-					const auto& clav = pose[ids[i]];
+					const auto& clav = pose[m_ids[i]];
 					parent.pos = parent.pos + chest.rot.apply(clav.pos);
-					parent.rot = chest.rot * cached[i];
-					const V shoulder = parent.pos + parent.rot.apply(pose[ids[i + 1]].pos);
-					const float a = pose[ids[i + 2]].pos[0], b = pose[ids[i + 3]].pos[0];
+					parent.rot = chest.rot * m_cached[i];
+					const V shoulder = parent.pos + parent.rot.apply(pose[m_ids[i + 1]].pos);
+					const float a = pose[m_ids[i + 2]].pos[0], b = pose[m_ids[i + 3]].pos[0];
 					if (!(a > .12f && a < .42f && b > .12f && b < .42f))
 					{
 						Reset();
-						trace[3] = 0;
+						if (trace) trace[3] = 0;
 						return;
 					}
-					const float h = (take >= 2 ? 1.32f : 1.36f) + ((take & 1) == side ? .014f : -.014f);
+					const float h = (m_take >= 2 ? 1.32f : 1.36f) + ((m_take & 1) == side ? .014f : -.014f);
 					const V target =
 						front * (distance - (suit ? .055f : .035f)) + right * (sign * (suit ? .255f : .225f)) + up * h;
 					const V line = target - shoulder, dir = line.unit();
@@ -230,23 +239,23 @@ namespace OSF::Locomotion::Animation
 					if (!(z.dot(z) > .99f))
 					{
 						Reset();
-						trace[3] = 0;
+						if (trace) trace[3] = 0;
 						return;
 					}
 					const Q upper = Q::basis(u, z.cross(u), z), lower = Q::basis(v, z.cross(v), z);
 					const V finger = (up + right * (sign * .125f) + front * .015f).unit();
 					const V across = (right * (-1.f) + up * (sign * .125f)).unit();
 					const Q palm = Q::basis(finger, across, finger.cross(across));
-					const float lock = ease((envelope - .28f) / .72f);
-					cached[i + 1] = Q::mix(cached[i + 1], parent.rot.inv() * upper, lock);
-					cached[i + 2] = Q::mix(cached[i + 2], upper.inv() * lower, lock);
-					cached[i + 3] = Q::mix(cached[i + 3], lower.inv() * palm, lock);
+					const float lock = ease((m_envelope - .28f) / .72f);
+					m_cached[i + 1] = Q::mix(m_cached[i + 1], parent.rot.inv() * upper, lock);
+					m_cached[i + 2] = Q::mix(m_cached[i + 2], upper.inv() * lower, lock);
+					m_cached[i + 3] = Q::mix(m_cached[i + 3], lower.inv() * palm, lock);
 				}
 			}
 			for (int i = 0; i < 48; ++i)
 			{
-				auto& j = pose[ids[i]];
-				const Q result = Q::mix(Q::read(j.rot), cached[i], weight);
+				auto& j = pose[m_ids[i]];
+				const Q result = Q::mix(Q::read(j.rot), m_cached[i], weight);
 				std::copy_n(result.q, 4, j.rot);
 			}
 			for (int i = 0; i < 2; ++i)
@@ -257,10 +266,10 @@ namespace OSF::Locomotion::Animation
 				// palm orientation so the fingers do not roll into the plane.
 				const int first = 24 * i;
 				Joint parent = chest;
-				parent.next(pose[ids[first]]);
-				auto& arm = pose[ids[first + 1]];
-				auto& forearm = pose[ids[first + 2]];
-				auto& hand = pose[ids[first + 3]];
+				parent.next(pose[m_ids[first]]);
+				auto& arm = pose[m_ids[first + 1]];
+				auto& forearm = pose[m_ids[first + 2]];
+				auto& hand = pose[m_ids[first + 3]];
 				Joint shoulder = parent;
 				shoulder.next(arm);
 				Joint j = shoulder;
@@ -292,12 +301,14 @@ namespace OSF::Locomotion::Animation
 					j = elbow;
 					j.next(hand);
 				}
-				trace[5 + i] = distance - front.dot(j.pos);
-				trace[7 + i] = j.pos.z;
+				if (trace) {
+					trace[5 + i] = distance - front.dot(j.pos);
+					trace[7 + i] = j.pos.z;
+				}
 			}
 		}
 
-	  private:
+	private:
 		static constexpr float forward[3]{0, 1, 0};
 	};
 } // namespace OSF::Locomotion::Animation

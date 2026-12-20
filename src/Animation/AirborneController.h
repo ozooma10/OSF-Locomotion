@@ -289,7 +289,7 @@ namespace OSF::Locomotion::Animation
 
 				// Directional launches have no gait token. Keep them out of
 				// the forward stand pair and the nearest-gait fill below.
-				const auto dir = ClipDirection(c.name);
+				const auto dir = c.jumpDirection;
 				if (dir != Direction::kForward) {
 					auto& slots = m_directional[static_cast<std::size_t>(dir)];
 					if (c.jumpKind == Matching::JumpClipKind::kStart) {
@@ -1036,17 +1036,7 @@ namespace OSF::Locomotion::Animation
 			float  z = 0.0f;
 		};
 
-		enum class Direction : std::uint8_t { kForward, kBack, kLeft, kRight };
-
-		static Direction ClipDirection(const std::string& name) noexcept
-		{
-			if (name.find("_Jump_B_") != std::string::npos) return Direction::kBack;
-			// The left standing lands are tagged LR, moving lands and starts LL.
-			if (name.find("_Jump_LL_") != std::string::npos ||
-			    name.find("_Jump_LR_") != std::string::npos) return Direction::kLeft;
-			if (name.find("_Jump_RL_") != std::string::npos) return Direction::kRight;
-			return Direction::kForward;
-		}
+		using Direction = Matching::JumpDirection;
 
 		struct JumpPath
 		{

@@ -20,10 +20,8 @@
 #include "Animation/StopFootLock.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallResponse.h"
-#if defined(OSF_PRIVATE_WALL)
 #include "Animation/WallReach.h"
 #include "Animation/WallStep.h"
-#endif
 #include "Audio/FootstepAudioBridge.h"
 #include "Audio/FootstepController.h"
 #include "Config/LocomotionConfig.h"
@@ -192,7 +190,7 @@ namespace OSF::Locomotion::Animation
 			void BindGroundSelectors() noexcept
 			{
 				const auto& db = Motion().Database();
-				hasGroundSelectors = std::ranges::any_of(db.clips, &Matching::ClipEntry::requiresGroundSelector);
+				hasGroundSelectors = std::ranges::any_of(db.clips, &Matching::ClipEntry::RequiresGroundSelector);
 				footChange.Configure(db);
 				sprintCurve.Bind(db);
 				slide.Configure(db);
@@ -324,10 +322,8 @@ namespace OSF::Locomotion::Animation
 		WallResponse                   wall;
 		JumpHandoff                    jumpHandoff;
 		SlideHandoff                   slideHandoff;
-#if defined(OSF_PRIVATE_WALL)
 		WallReach                      wallReach;
 		WallStep                       wallStep;
-#endif
 		Matching::IdleBreakScheduler   idleBreak;
 		BlendStack                     blendStack;
 		Matching::Inertializer         inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
@@ -573,10 +569,8 @@ namespace OSF::Locomotion::Animation
 				if (binding.modelNode != model) {
 					Movement::Directional::ResetSettingsPose();
 					wall.Reset();
-#if defined(OSF_PRIVATE_WALL)
 					wallReach.Reset();
 					wallStep.Reset();
-#endif
 				}
 				heightScaleComputed = false;
 				hasPrevLiveFk = false;
@@ -1702,7 +1696,7 @@ namespace OSF::Locomotion::Animation
 			const auto transfer = bank.footChange.Update(db, query, {
 				grounded && !trackedSprint, deltaTime, right, forward, moveX, moveY, currentClip, localTimeSec });
 			const int preferred = transfer ? transfer->clipIndex : curve.clip;
-			const bool leavingDirected = curClipPtr && curClipPtr->requiresGroundSelector && preferred < 0;
+			const bool leavingDirected = curClipPtr && curClipPtr->RequiresGroundSelector() && preferred < 0;
 			if (airStep.ownsPose) {
 				if (airStep.switchedClip &&
 				    airStep.clipIndex >= 0 &&
@@ -1904,12 +1898,10 @@ namespace OSF::Locomotion::Animation
 				                             (effectiveReversal && !curCommittedTurn180 && !sameDirRefaceStart &&
 				                              (!lowSpeedStart || minStartHoldClear));
 				forceImmediateSwitch =
-#if defined(OSF_PRIVATE_WALL)
 					// A confirmed head-on plant ends any launch still in the blend.
 					// Do not let its cooldown extend a stride into a stationary wall.
 					(!combatMode && wall.Planted() && wall.CanReach() && !hasMoveIntent &&
 					 curClipPtr && curClipPtr->isStart) ||
-#endif
 					leavingDirected || entering || airStep.justFinishedLanding || slideStep.justFinishedSlideExit || nearClipEnd || stopReady || stanceChanged || stanceTransDone ||
 					cancelIdleBreak || cancelStanceTrans || turn180Cancelled || standTurnSettled || standTurnNoTwistExit || standTurnRevCancel || wantStandTurn ||
 					(!curCommittedTurn180 && (gaitChanged || reversalTriggered)) ||
@@ -2565,7 +2557,7 @@ namespace OSF::Locomotion::Animation
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 					if (!slotFeat[slotIdx].sampled) continue;
 					const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
-					const bool sprintSlot = sc.requiresGroundSelector && bank.sprintCurve.Owns(slots[slotIdx].clipIndex);
+					const bool sprintSlot = sc.RequiresGroundSelector() && bank.sprintCurve.Owns(slots[slotIdx].clipIndex);
 					const float slotOrientWeight = (sc.RefacingStop() || (sc.isTurn && sc.isTurn180) || sc.isPivot || sc.isBoxCut || sc.isStandTurn ||
 					                                (sc.isJump && airStep.isAirbornePose) || sc.isSlide)
 						? 0.0f
@@ -3057,10 +3049,8 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				secondaryDbg = {};
 				secondaryDbg.isMicroStep = activeClip.isMicroStep;
-#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
 				secondaryDbg.wallBrace = wall.Brace();
 				secondaryDbg.wallBlocked = wall.Blocked();
-#endif
 #endif
 				if (!lowerBodyOnly && !externalUpperYield && gbdOut.IsNonZero()) {
 					GroundedBodyDynamicsController::ApplyToPose(
@@ -3116,8 +3106,8 @@ namespace OSF::Locomotion::Animation
 			// Explicitly disabled during airborne phases so IK never pulls mid-air feet toward the ground.
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			CaptureBoneTraceStage(ctx.boneTrace, Telemetry::BoneTraceStage::kPostWarp);
-			FootLockController::DebugState ikDbg{};
 #endif
+			FootLockController::DebugState ikDbg{};
 			if (airStep.isAirbornePose || slideStep.isSlidingPose) {
 				hasPrevGroundedSpeed = false;
 				smoothedForwardDecelMps2 = 0.0f;
@@ -3132,7 +3122,7 @@ namespace OSF::Locomotion::Animation
 				ikCfg.followToeRoll = limits.followToeRoll;
 				if (!combatMode && !lowerBodyOnly && !airStep.ownsPose && !query.slopeState &&
 				    query.sprintHeld && activeClip.gait == Matching::ClipGait::kSprint &&
-				    (activeClip.requiresGroundSelector || (activeClip.isLoop && blendStack.ActiveCount() > 1))) {
+				    (activeClip.RequiresGroundSelector() || (activeClip.isLoop && blendStack.ActiveCount() > 1))) {
 					const auto& curve = ActiveBank().sprintCurve;
 					for (const auto& slot : blendStack.Slots()) {
 						if (!slot.active || slot.weight <= 0.f || !curve.Diamond(slot.clipIndex)) continue;
@@ -3438,7 +3428,6 @@ namespace OSF::Locomotion::Animation
 				pelDyn.isCombatLowerOnly = lowerBodyOnly;
 				pelDyn.wearingSpacesuit = ctx.isWearingSpacesuit;
 
-#if OSF_LOCOMOTION_DEV_TELEMETRY
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootLockIK);
 					ikDbg = footLock.Apply(
@@ -3449,6 +3438,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			if (!combatMode && !lowerBodyOnly && !loggedIdleDiag && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
 				loggedIdleDiag = true;
 				CaptureLivePose(localBuf);
@@ -3474,18 +3464,6 @@ namespace OSF::Locomotion::Animation
 					ikDbg.toeBendDegL,
 					ikDbg.toeBendDegR);
 			}
-#else
-				{
-					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootLockIK);
-					(void)footLock.Apply(
-						displayedPose, leftLegChain, rightLegChain, ctx.preRoot,
-						sampled.contactL, sampled.contactR,
-						query.actualSpeedXY, sampled.effectiveRootSpeed,
-						deltaTime, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
-				}
-			}
-#endif
-#if OSF_LOCOMOTION_DEV_TELEMETRY
 			// ikDbg stays zeroed on airborne frames and when the leg chains are unbound.
 			secondaryDbg.pelvisDynMm = ikDbg.pelvisDynZ * 1000.0f;
 			secondaryDbg.toeBendDegL = ikDbg.toeBendDegL;
@@ -3541,33 +3519,38 @@ namespace OSF::Locomotion::Animation
 				upperBodyRelease.Reset();
 			}
 
-#if defined(OSF_PRIVATE_WALL)
-			wall.Trace(secondaryDbg.wallStudy + 9);
-			wallStep.Apply(displayedPose, leftLegChain, rightLegChain, ctx.preRoot,
-				stampUpperBody && !airStep.ownsPose && !slideStep.ownsPose && !combatMode && !lowerBodyOnly &&
-					ctx.hasPreRoot && !query.slopeState && ikDbg.flatWallFloor,
-				wall.CanStep(wallReach.Sprint()) && wallReach.Active(), deltaTime, secondaryDbg.wallStudy + 16,
-				wallReach.Sprint() && wallReach.Active() && wall.CanReach(),
-				wallReach.Active() && wall.Braking(), !wallReach.Sprint() && wallReach.Active() && wall.CanReach());
+			const bool canBrace = stampUpperBody && !lowerBodyOnly && !combatMode && !airStep.ownsPose &&
+				!slideStep.ownsPose && !upperBodyRelease.IsReacquiring();
+			const bool reaching = wallReach.Active();
+			const bool sprintReach = wallReach.Sprint();
+			const bool approaching = reaching && wall.CanReach();
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			auto* reachTrace = secondaryDbg.wallStudy;
+			auto* stepTrace = reachTrace + 16;
+			wall.Trace(reachTrace + 9);
 			secondaryDbg.wallStudy[22] = ctx.isWearingSpacesuit ? 1.f : 0.f;
 			secondaryDbg.wallStudy[23] = ctx.isMantling ? 1.f : 0.f;
 			secondaryDbg.wallStudy[24] = float(ctx.weaponState);
 			secondaryDbg.wallStudy[25] = ikDbg.flatWallFloor ? 1.f : 0.f;
+#else
+			constexpr float* reachTrace = nullptr;
+			constexpr float* stepTrace = nullptr;
 #endif
+			wallStep.Apply(displayedPose, leftLegChain, rightLegChain, ctx.preRoot,
+				canBrace && ctx.hasPreRoot && !query.slopeState && ikDbg.flatWallFloor,
+				reaching && wall.CanStep(sprintReach), deltaTime, stepTrace,
+				sprintReach && approaching, reaching && wall.Braking(), !sprintReach && approaching);
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
 				const auto& recordIndices = stampUpperBody ? binding.drivenOzzIndices : binding.lowerAndWaistOzzIndices;
 				inertializer.RecordFinalDisplayedPose(displayedPose, deltaTime, recordIndices.data(), recordIndices.size());
 			}
 
-#if defined(OSF_PRIVATE_WALL)
 			// Keep this overlay out of the inertializer's source history, so an escape
 			// never replays the contact pose on top of the movement transition.
-			wallReach.Apply(displayedPose, armClearanceChain,
-				stampUpperBody && !airStep.ownsPose && !slideStep.ownsPose && !combatMode && !upperBodyRelease.IsReacquiring(),
+			wallReach.Apply(displayedPose, armClearanceChain, canBrace,
 				feelCfg.wallBracing && wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(), wall.Plane(),
-				ctx.headingRad, deltaTime, ctx.isWearingSpacesuit, secondaryDbg.wallStudy);
-#endif
+				ctx.headingRad, deltaTime, ctx.isWearingSpacesuit, reachTrace);
 			wasActiveLastFrame = true;
 			lastStampedUpperBody = stampUpperBody;
 			lastStampedHeadNeck = !externalHeadNeckYield;
@@ -3871,9 +3854,7 @@ namespace OSF::Locomotion::Animation
 			.rWrist = findJoint("r_wrist"),
 		};
 
-#if defined(OSF_PRIVATE_WALL)
 		m_impl->wallReach.Bind(findJoint);
-#endif
 		if (m_impl->armClearanceChain.Valid()) {
 			float bindW[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 			const auto comIdx = static_cast<std::size_t>(m_impl->armClearanceChain.com);
@@ -4111,10 +4092,8 @@ namespace OSF::Locomotion::Animation
 		m_impl->wall.Reset();
 		m_impl->jumpHandoff = {};
 		m_impl->slideHandoff = {};
-#if defined(OSF_PRIVATE_WALL)
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
-#endif
 		m_impl->turnPhase.Reset();
 		m_impl->blendStack.Reset();
 		m_impl->inertializer.Reset();
@@ -4237,10 +4216,8 @@ namespace OSF::Locomotion::Animation
 				m_impl->slideHandoff = {};
 				m_impl->holsteredBank.slide.OnYielded();
 				m_impl->combatBank.slide.OnYielded();
-#if defined(OSF_PRIVATE_WALL)
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
-#endif
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				Movement::Directional::SetRigCompatible(false);
 				Movement::Directional::SetSmoothMoverAllowed(false);
@@ -4459,9 +4436,10 @@ namespace OSF::Locomotion::Animation
 					return { hit.distanceM, n.x, n.y, n.z, contact.capsuleRadiusM, touching };
 				}, feelCfg.wallBracing);
 
-#if defined(OSF_PRIVATE_WALL)
-			if (!allowWall) { m_impl->wallReach.Reset(); m_impl->wallStep.Reset(); }
-#endif
+			if (!allowWall || !feelCfg.wallBracing) {
+				m_impl->wallReach.Reset();
+				m_impl->wallStep.Reset();
+			}
 			const bool blocked = m_impl->wall.Blocked();
 			const float matchMoveMag = blocked ? Math::FastHypot(ctx.input.moveX, ctx.input.moveY) : rawMoveMag;
 			const bool inReversalPivot = !combatMode && !blocked && Movement::Directional::InReversalPivot();
@@ -4807,14 +4785,12 @@ namespace OSF::Locomotion::Animation
 					status.upperOwner = m_impl->ActiveUpperOwnerName(ctx, lowerBodyOnly);
 					status.yieldReason = "none";
 					status.secondary = m_impl->secondaryDbg;
-#if defined(OSF_PRIVATE_WALL)
 					status.secondary.wallStudy[26] = m_impl->wall.Braking() ? 1.f : 0.f;
 					status.secondary.wallStudy[27] = static_cast<float>(airStep.phase);
 					status.secondary.wallStudy[28] = preVisualHeading;
 					status.secondary.wallStudy[29] = airIn.travel.velX;
 					status.secondary.wallStudy[30] = airIn.travel.velY;
 					status.secondary.wallStudy[31] = status.visualHeadingRad;
-#endif
 #endif
 				}
 			}

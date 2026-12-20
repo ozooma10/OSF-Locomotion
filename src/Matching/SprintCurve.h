@@ -6,7 +6,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <string_view>
 
 namespace OSF::Locomotion::Matching
 {
@@ -39,12 +38,11 @@ namespace OSF::Locomotion::Matching
 			m_tracks = {};
 			for (std::size_t i = 0; i < db.clips.size(); ++i) {
 				const auto& clip = db.clips[i];
-				for (std::size_t j = 0; j < kNames.size(); ++j) {
-					if (clip.name != kNames[j]) continue;
-					auto& track = m_tracks[j];
-					if (clip.isLoop == (j < 2) && track.Load(db, clip, kLengths[j]))
-						track.clip = static_cast<int>(i);
-				}
+				const auto slot = static_cast<std::size_t>(clip.sprintTrack);
+				if (slot >= m_tracks.size()) continue;
+				auto& track = m_tracks[slot];
+				if (clip.isLoop == (slot < 2) && track.Load(db, clip, kLengths[slot]))
+					track.clip = static_cast<int>(i);
 			}
 		}
 
@@ -123,11 +121,6 @@ namespace OSF::Locomotion::Matching
 		}
 
 	private:
-		static constexpr std::array<std::string_view, 6> kNames{
-			"M_Neutral_Sprint_Loop_F_L_20", "M_Neutral_Sprint_Loop_F_R_20",
-			"M_Neutral_Sprint_Diamond_FL_FR_Lfoot", "M_Neutral_Sprint_Diamond_FL_FR_Rfoot",
-			"M_Neutral_Sprint_Diamond_FR_FL_Lfoot", "M_Neutral_Sprint_Diamond_FR_FL_Rfoot"
-		};
 		static constexpr std::array<int, 6> kLengths{ 61, 61, 99, 99, 94, 97 };
 
 		struct Track

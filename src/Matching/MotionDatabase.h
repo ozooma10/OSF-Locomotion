@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace OSF::Locomotion::Matching
@@ -158,6 +159,9 @@ namespace OSF::Locomotion::Matching
 		kForward, kLeft, kRight, kBack, kLeft90, kRight90, kLeft180, kRight180
 	};
 
+	enum class JumpDirection : std::uint8_t { kForward, kBack, kLeft, kRight };
+	enum class FootChangeKind : std::uint8_t { kNone, kForward, kSide };
+
 	// Slot semantics are independent of the provider's filename, clip length and pose.
 	struct ClipRole
 	{
@@ -179,6 +183,15 @@ namespace OSF::Locomotion::Matching
 		bool          isJump = false;
 		bool          isSlide = false;
 		bool          isArcLoop = false;
+		// Steering and foot transfers require live history and explicit entry frames.
+		// These belong to the destination slot even when a pack supplies the pose.
+		std::int8_t    sprintTrack = -1;
+		FootChangeKind footChange = FootChangeKind::kNone;
+		[[nodiscard]] bool RequiresGroundSelector() const noexcept
+		{
+			return sprintTrack >= 0 || footChange != FootChangeKind::kNone;
+		}
+		JumpDirection jumpDirection = JumpDirection::kForward;
 		JumpClipKind  jumpKind = JumpClipKind::kNone;
 		// Target gait for Jump Start/Off/Land clips: 0=Stand, 1=Walk, 2=Run, 3=Sprint.
 		std::uint8_t  jumpTargetGait = 0;
@@ -203,6 +216,23 @@ namespace OSF::Locomotion::Matching
 			ClipRole e;
 			e.isLoop = loop;
 			e.isJump = (name.find("_Jump_") != std::string::npos);
+			if (e.isJump) {
+				if (name.contains("_Jump_B_")) e.jumpDirection = JumpDirection::kBack;
+				// Standing left landings use LR, while moving landings and starts use LL.
+				else if (name.contains("_Jump_LL_") || name.contains("_Jump_LR_")) e.jumpDirection = JumpDirection::kLeft;
+				else if (name.contains("_Jump_RL_")) e.jumpDirection = JumpDirection::kRight;
+			} else if (name.starts_with("M_Neutral_Sprint_")) {
+				static constexpr std::array<std::string_view, 6> kSteering{
+					"M_Neutral_Sprint_Loop_F_L_20", "M_Neutral_Sprint_Loop_F_R_20",
+					"M_Neutral_Sprint_Diamond_FL_FR_Lfoot", "M_Neutral_Sprint_Diamond_FL_FR_Rfoot",
+					"M_Neutral_Sprint_Diamond_FR_FL_Lfoot", "M_Neutral_Sprint_Diamond_FR_FL_Rfoot"
+				};
+				const auto track = std::ranges::find(kSteering, name);
+				if (track != kSteering.end()) e.sprintTrack = static_cast<std::int8_t>(track - kSteering.begin());
+			} else if (name.starts_with("M_Neutral_Run_Shuffle_") || name.starts_with("M_Neutral_Walk_Shuffle_") ||
+			           name.starts_with("M_Relaxed_Run_Switch_") || name.starts_with("M_Relaxed_Walk_Switch_")) {
+				e.footChange = name.contains("_Shuffle_F_") ? FootChangeKind::kForward : FootChangeKind::kSide;
+			}
 			e.isSlide = !e.isJump && (name.find("_Slide_") != std::string::npos);
 			const bool isSpecial = e.isJump || e.isSlide;
 			e.isTransition = !isSpecial && (name.find("Transition_") != std::string::npos);
@@ -375,8 +405,6 @@ namespace OSF::Locomotion::Matching
 	struct ClipEntry : ClipRole
 	{
 		std::string   name;
-		// Steering and stance transfers require live history and explicit entry frames.
-		bool          requiresGroundSelector = false;
 		std::string   glbRelPath;
 		float         fps = 30.0f;
 		std::uint32_t frameCount = 0;
@@ -814,10 +842,6 @@ namespace OSF::Locomotion::Matching
 				e.frameCount = dc.frameCount;
 				e.startFrameIndex = dc.startFrameIndex;
 				static_cast<ClipRole&>(e) = ClipRole::FromLegacyName(e.name, (dc.flags & 1u) != 0u);
-				e.requiresGroundSelector = e.name.starts_with("M_Neutral_Sprint_Diamond_") ||
-					e.name == "M_Neutral_Sprint_Loop_F_L_20" || e.name == "M_Neutral_Sprint_Loop_F_R_20" ||
-					e.name.starts_with("M_Neutral_Run_Shuffle_") || e.name.starts_with("M_Neutral_Walk_Shuffle_") ||
-					e.name.starts_with("M_Relaxed_Run_Switch_") || e.name.starts_with("M_Relaxed_Walk_Switch_");
 				e.hasBakedEntryWindow = (dc.flags & 0x02u) != 0u;
 				if (e.hasBakedEntryWindow) {
 					e.entryStartFrame = std::min<std::uint32_t>((dc.flags >> 8) & 0xFFFu, e.frameCount - 1u);

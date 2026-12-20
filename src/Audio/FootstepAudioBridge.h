@@ -7,7 +7,7 @@
 #include "Audio/FootstepController.h"
 #include "Movement/PowerCast.h"
 #include "Movement/SlideCoverGuard.h"
-#if defined(OSF_PRIVATE_WALL)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 #	include "Telemetry/MovementTrace.h"
 #endif
 
@@ -23,7 +23,7 @@ namespace OSF::Locomotion::Audio::Footsteps
 
 	void SetEnabled(bool enabled) noexcept;
 	[[nodiscard]] bool IsEnabled() noexcept;
-#if defined(OSF_PRIVATE_WALL)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 	[[nodiscard]] Telemetry::FootstepTrace ReadStepCounts() noexcept;
 #endif
 

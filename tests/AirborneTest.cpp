@@ -32,7 +32,7 @@ namespace
 		return s.find(sub) != std::string::npos;
 	}
 
-	void TestDatabaseJumpClassificationAndGroundedExclusion(const MotionDatabase& db, bool directional = false)
+	void TestDatabaseJumpClassificationAndGroundedExclusion(const MotionDatabase& db)
 	{
 		std::uint32_t startCnt = 0;
 		std::uint32_t offCnt = 0;
@@ -56,11 +56,11 @@ namespace
 			}
 		}
 
-		Check(startCnt == (directional ? 14u : 8u), "Eight forward starts plus six optional directional starts");
+		Check(startCnt == 14u, "Eight forward starts plus six directional starts");
 		Check(offCnt == 4u, "Database has 4 M_Relaxed Jump_F_Off ledge step-off clips");
 		Check(fallCnt == 1u, "Database has 1 M_Relaxed Jump_Loop_Fall clip");
-		Check(landLightCnt == (directional ? 20u : 8u), "Eight forward light lands plus twelve optional directional lands");
-		Check(landHeavyCnt == (directional ? 20u : 8u), "Eight forward heavy lands plus twelve optional directional lands");
+		Check(landLightCnt == 20u, "Eight forward light lands plus twelve directional lands");
+		Check(landHeavyCnt == 20u, "Eight forward heavy lands plus twelve directional lands");
 
 		// Verify grounded MotionMatcher NEVER selects any jump clip across all gaits/stances.
 		for (int mode = 0; mode < 5; ++mode) {
@@ -87,7 +87,7 @@ namespace
 		AirborneController ctrl;
 		ctrl.Configure(db);
 		Check(ctrl.IsConfigured(), "AirborneController configures cleanly from holstered.mmdb");
-		Check(ctrl.JumpClipCount() == 29u, "AirborneController indexes all 29 jump/fall/land clips");
+		Check(ctrl.JumpClipCount() == 59u, "AirborneController indexes all 59 jump/fall/land clips");
 
 		constexpr float dt = 1.0f / 60.0f;
 		double t = 0.0;
@@ -1787,32 +1787,7 @@ namespace
 		}
 	}
 
-	// Fixture preserves the real baseline frames, but assigns directional labels.
-	// Passing the private MMDB on the command line exercises its actual poses too.
-	MotionDatabase DirectionalFixture(const MotionDatabase& base)
-	{
-		MotionDatabase result = base;
-		for (const auto& c : base.clips) {
-			if (!c.isJump || c.jumpTargetGait == 3u) continue;
-			const bool start = c.jumpKind == JumpClipKind::kStart;
-			if (start && c.jumpTargetGait != 2u) continue;
-			if (!start && c.jumpKind != JumpClipKind::kLandLight && c.jumpKind != JumpClipKind::kLandHeavy) continue;
-			if (!start && c.jumpTargetGait > 0u && c.jumpFootSide > 0) continue;
-			for (std::string dir : { "B", "LL", "RL" }) {
-				auto variant = c;
-				if (dir == "LL" && !start && !c.jumpTargetGait) dir = "LR";
-				auto& name = variant.name;
-				name.replace(name.find("_Jump_F_"), 8, "_Jump_" + dir + "_");
-				if (start) name.erase(name.find("_Run_"), 4);
-				else if (c.jumpTargetGait) name.erase(name.rfind('_'));
-				static_cast<ClipRole&>(variant) = ClipRole::FromLegacyName(name, false);
-				result.clips.push_back(variant);
-			}
-		}
-		return result;
-	}
-
-	void TestDirectionalJumps(const MotionDatabase& database, const MotionDatabase& rc4)
+	void TestDirectionalJumps(const MotionDatabase& database)
 	{
 		AirborneController ctrl;
 		ctrl.Configure(database);
@@ -1924,13 +1899,13 @@ namespace
 			replay(database, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
 				"F_Start_Stand_", "F_Land_Run_Heavy", "", "", fps);
 		}
-		const auto groundStart = rc4.clips.size() + 30;
-		for (std::size_t i = rc4.clips.size(); i < reached.size(); ++i) {
+		constexpr std::size_t firstDirection = 209;  // Immediately after the slides.
+		for (std::size_t i = firstDirection; i < reached.size(); ++i) {
 			const auto& clip = database.clips[i];
-			if (i < groundStart) {
+			if (i < firstDirection + 30) {
 				Check(clip.isJump && reached[i], "Every extra directional clip is reachable through the airborne state machine");
 			} else {
-				Check(!clip.isJump && !reached[i] && clip.requiresGroundSelector, "Ground clips never own a jump");
+				Check(!clip.isJump && !reached[i] && clip.RequiresGroundSelector(), "Ground clips never own a jump");
 				QueryFeatures query{};
 				query.isMoving = true;
 				query.sprintHeld = clip.gait == ClipGait::kSprint;
@@ -1950,12 +1925,13 @@ namespace
 		}
 		ctrl.Configure(partial);
 		replay(partial, left, left, 1.5f, true, "LL_Start_", "F_Land_Walk_Heavy");
-		ctrl.Configure(rc4);
-		replay(rc4, left, right, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
+		partial.clips.resize(firstDirection);
+		ctrl.Configure(partial);
+		replay(partial, left, right, 3.0f, false, "F_Start_Run_", "F_Land_Run_Light");
 	}
 }
 
-int main(int argc, char** argv)
+int main()
 {
 	const std::filesystem::path mmdbPath = "assets/gasp_holstered/holstered.mmdb";
 	MotionDatabase db;
@@ -1964,7 +1940,7 @@ int main(int argc, char** argv)
 		std::fprintf(stderr, "FAIL: Could not load %s: %s\n", mmdbPath.string().c_str(), err.c_str());
 		return 1;
 	}
-	Check(db.clips.size() == 209u, "holstered.mmdb contains all 209 clips (149 grounded + 29 jump/fall/land + 12 curved arcs + 8 0.6m micro-steps + 11 FootOut slides)");
+	Check(db.clips.size() == 263u, "Holstered bank includes 30 directional jumps and 24 ground variants");
 
 	TestDatabaseJumpClassificationAndGroundedExclusion(db);
 	TestStandard1GStandJumpAndLightLanding(db);
@@ -1979,24 +1955,12 @@ int main(int argc, char** argv)
 	TestLowDropCurbStepOffAndSmoothTouchdown(db);
 	TestPostParkourFallLoopNoMidAirStepOffBounce(db);
 	TestCombatJumpStartAndLandingEntryFrames();
-	TestDirectionalJumps(DirectionalFixture(db), db);
-	if (argc == 2) {
-		MotionDatabase privateDb;
-		if (!privateDb.LoadFromFile(argv[1], err)) {
-			std::fprintf(stderr, "FAIL: could not load private bank: %s\n", err.c_str());
-			return 1;
-		}
-		Check(privateDb.clips.size() == 228u || privateDb.clips.size() == 252u,
-			"Private bank includes 30 extra jump clips and optionally 24 ground clips");
-		TestDatabaseJumpClassificationAndGroundedExclusion(privateDb, true);
-		TestDirectionalJumps(privateDb, db);
-		if (!g_failures) std::printf("Private directional jump and landing replays PASSED (%zu clips)\n", privateDb.clips.size());
-	}
+	TestDirectionalJumps(db);
 
 	if (g_failures > 0) {
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);
 		return 1;
 	}
-	std::printf("AirborneTest PASSED (209 clips, 29 jump/fall/land, 12 curved arcs, 8 micro-steps, 11 slides verified)\n");
+	std::printf("AirborneTest PASSED (263 clips, 59 jump/fall/land, 12 curved arcs, 8 micro-steps, 11 slides verified)\n");
 	return 0;
 }

@@ -28,8 +28,10 @@ namespace
 		const MotionDatabase& hDb,
 		const MotionDatabase& cDb)
 	{
-		Check(hDb.clips.size() == 209u, "holstered.mmdb contains 209 clips (198 base + 11 FootOut slide)");
-		Check(cDb.clips.size() == 304u, "combat.mmdb contains 304 clips (296 base + 8 KneesOut slide)");
+		Check(hDb.clips.size() == 263u && hDb.clips[198].isSlide && hDb.clips[208].isSlide,
+			"Holstered slides still occupy slots 198 to 208");
+		Check(cDb.clips.size() == 322u && cDb.clips[296].isSlide && cDb.clips[303].isSlide,
+			"Combat slides still occupy slots 296 to 303");
 
 		SlideController hCtrl;
 		SlideController cCtrl;

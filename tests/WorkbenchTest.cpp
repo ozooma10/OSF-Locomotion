@@ -63,7 +63,7 @@ namespace
 		const std::string_view header = RigMath::kCsvHeader;
 		const auto csv = RigMath::FormatCsvRow(row, buffer);
 		Require(std::count(header.begin(), header.end(), ',') == std::count(csv.begin(), csv.end(), ',') &&
-			header.ends_with(",wall_brace,wall_blocked\n") && csv.ends_with(",0.7500,1\n"),
+			header.contains(",wall_brace,wall_blocked,ws_dist,") && csv.contains(",0.7500,1,0.00000,"),
 			"Missing or misaligned wall telemetry");
 	}
 

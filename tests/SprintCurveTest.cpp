@@ -27,8 +27,7 @@ namespace
 		auto add = [&](const char* name, int count, float angle) {
 			ClipEntry clip;
 			clip.name = name;
-			clip.isLoop = count == 61;
-			clip.gait = ClipGait::kSprint;
+			static_cast<ClipRole&>(clip) = ClipRole::FromLegacyName(name, count == 61);
 			clip.startFrameIndex = static_cast<unsigned>(db.frames.size());
 			clip.frameCount = count;
 			db.clips.push_back(clip);
@@ -206,7 +205,7 @@ namespace
 		Check(advance(.1f).clip < 0, "invalid input yields");
 		curve.Bind(MotionDatabase{});
 		in.turnRateRadSec = 1.5f;
-		Check(advance(.3f).clip < 0, "missing private clips use existing matcher");
+		Check(advance(.3f).clip < 0, "missing steering clips use existing matcher");
 	}
 }
 
@@ -222,7 +221,9 @@ int main(int argc, char** argv)
 	} else {
 		Fixture(db);
 	}
-	const int straight = Straight(db);
+	const auto loop = std::ranges::find(db.clips, "M_Relaxed_Sprint_Loop_F", &ClipEntry::name);
+	const int straight = argc > 1 ? static_cast<int>(loop - db.clips.begin()) : Straight(db);
+	if (straight >= static_cast<int>(db.clips.size())) return 1;
 	Test(db, straight);
 	CheckRollingSprint(db, straight, 0.f, 2);
 	CheckRollingSprint(db, straight, .125f, 2);

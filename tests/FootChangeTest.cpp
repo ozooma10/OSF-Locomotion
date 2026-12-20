@@ -25,7 +25,7 @@ namespace
 			"M_Neutral_Walk_Shuffle_F_RFF_to_LFF_Lfoot" }) {
 			ClipEntry c;
 			c.name = name;
-			c.requiresGroundSelector = true;
+			static_cast<ClipRole&>(c) = ClipRole::FromLegacyName(name, false);
 			c.frameCount = 90;
 			c.startFrameIndex = static_cast<std::uint32_t>(db.frames.size());
 			c.fps = 30.0f;

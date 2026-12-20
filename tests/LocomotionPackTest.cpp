@@ -3,6 +3,7 @@
 #include "Animation/BinaryFile.h"
 #include "Animation/AnimPacks.h"
 #include "Animation/PackEquipment.h"
+#include "Animation/WallReach.h"
 #include "Matching/MotionMatcher.h"
 #include "PackBuilder.h"
 
@@ -855,6 +856,11 @@ namespace
 
 		const auto& db = bank.Database();
 		const auto& entry = db.clips[walk];
+		Require(std::ranges::count_if(db.clips, &ClipRole::RequiresGroundSelector) == 24 &&
+			db.clips[bank.FindSlot("sprint.angle.left.20").value()].sprintTrack == 0 &&
+			db.clips[bank.FindSlot("walk.shuffle.forward.left_foot").value()].footChange == FootChangeKind::kForward &&
+			db.clips[bank.FindSlot("jump.start.back.left_foot").value()].jumpDirection == JumpDirection::kBack,
+			"Resolving a walk replacement lost the dedicated motion selectors");
 		Require(bank.Bindings()[walk].provider == "trial" && bank.Bindings()[walk].sourceIndex == 1 &&
 			bank.Clips().animations[walk].get() == replacement && entry.name == "CustomB" &&
 			entry.frameCount == source.clips[1].frameCount && entry.gait == ClipGait::kWalk && !entry.slopeDir &&
@@ -896,6 +902,45 @@ namespace
 		Require(combat.FindSlot("combat.idle.standing") == 1 && combat.Bindings()[2].slot.empty() &&
 			combat.Clips().animations[2].get() == unknown && !combat.FindSlot("") &&
 			!combat.FindSlot("combat.turn.standing.left.45"), "legacy slot fallback changed");
+	}
+
+	void CheckWallReach(const ClipLibrary& clips)
+	{
+		const auto joint = [&](const char* name) {
+			for (int i = 0; i < clips.NumJoints(); ++i) {
+				if (Math::ToLower(clips.skeleton->joint_names()[i]) == name) return i;
+			}
+			return -1;
+		};
+		const ArmClearanceChainIndices arms{
+			joint("com"), { joint("c_spine"), joint("c_spine1"), joint("c_spine2"), joint("c_chest") },
+			joint("l_clavicle"), joint("l_biceps"), joint("l_forearm"), joint("l_wrist"),
+			joint("r_clavicle"), joint("r_biceps"), joint("r_forearm"), joint("r_wrist")
+		};
+		ozz::animation::SamplingJob::Context context(clips.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(clips.skeleton->num_soa_joints());
+		ozz::animation::SamplingJob sample;
+		sample.animation = clips.animations.front().get();
+		sample.context = &context;
+		sample.ratio = .5f;
+		sample.output = ozz::make_span(soa);
+		Require(sample.Run(), "Cannot sample the standing pose for wall contact");
+		std::vector<JointTrs> idle;
+		UnpackSoaToAoS(soa, clips.NumJoints(), idle);
+		for (const float speed : { 3.83f, 7.75f }) {
+			WallReach reach;
+			reach.Bind(joint);
+			auto pose = idle;
+			for (int i = 0; i < 20; ++i) {
+				pose = idle;
+				reach.Apply(pose, arms, true, true, speed, 0, -1, .38f, 0, 1.f / 60, true);
+			}
+			Require(reach.Active() && reach.Sprint() == (speed > 5.f), "Wall reach failed to bind on the packed skeleton");
+			for (const int wrist : { arms.lWrist, arms.rWrist }) {
+				Require(wrist >= 0 && !std::ranges::equal(pose[wrist].rot, idle[wrist].rot),
+					"Wall contact left a packed wrist unchanged");
+			}
+		}
 	}
 
 	void CheckBank(const fs::path& source, const Matching::MotionDatabase& db,
@@ -952,8 +997,9 @@ int main() try
 	Require(BuildLocomotionPack("assets", path, error), error);
 	Require(pack.Load(path, error), error);
 	Require(pack.leans.IsReady() && pack.aimOffset.IsReady(), "unbound additives");
-	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 209);
-	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 304);
+	CheckWallReach(pack.holsteredClips);
+	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 263);
+	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 322);
 
 	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
 	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);

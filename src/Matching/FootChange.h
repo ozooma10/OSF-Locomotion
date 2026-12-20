@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
-#include <string_view>
 
 namespace OSF::Locomotion::Matching
 {
@@ -40,16 +39,13 @@ namespace OSF::Locomotion::Matching
 			m_count = 0;
 			for (std::size_t i = 0; i < db.clips.size() && m_count < m_takes.size(); ++i) {
 				const auto& c = db.clips[i];
-				if (!c.requiresGroundSelector) continue;
-				const std::string_view name = c.name;
-				const bool walk = name.contains("_Walk_");
-				if ((!walk && !name.contains("_Run_")) ||
-				    (!name.contains("_Shuffle_") && !name.contains("_Switch_")) ||
+				if (c.footChange == FootChangeKind::kNone ||
 				    c.isLoop || c.isJump || c.isSlide || c.isCrouch || c.fps != 30.0f || c.frameCount < 12 ||
 				    c.startFrameIndex > db.frames.size() || c.frameCount > db.frames.size() - c.startFrameIndex)
 					continue;
 
-				const bool forward = name.contains("_Shuffle_F_");
+				const bool walk = c.gait == ClipGait::kWalk;
+				const bool forward = c.footChange == FootChangeKind::kForward;
 				const auto* f = db.frames.data() + c.startFrameIndex;
 				// Side takes change R-leading to L-leading in Y. The forward
 				// walk pair instead uncrosses the feet in X. Require a sustained
@@ -108,7 +104,7 @@ namespace OSF::Locomotion::Matching
 			if (m_active.clipIndex >= 0) {
 				m_active.elapsed += in.dt;
 				if (m_active.clipIndex == in.currentClip && static_cast<std::size_t>(in.currentClip) < db.clips.size() &&
-				    db.clips[in.currentClip].requiresGroundSelector && q.walkMode == m_active.walk &&
+				    db.clips[in.currentClip].RequiresGroundSelector() && q.walkMode == m_active.walk &&
 				    m_active.elapsed < 0.30f && in.localTimeSec >= m_active.entrySec - 0.001f &&
 				    in.localTimeSec < m_active.endSec) {
 					return FootChangeSample{ m_active.clipIndex, m_active.entrySec, true };
@@ -124,7 +120,7 @@ namespace OSF::Locomotion::Matching
 			if (m_age < 0.033f || m_age > 0.32f || m_cooldown > 0.0f || !(lead > 0.01f)) return {};
 			if (in.currentClip >= 0 && static_cast<std::size_t>(in.currentClip) < db.clips.size()) {
 				const auto& c = db.clips[in.currentClip];
-				if (c.requiresGroundSelector || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump || c.isSlide ||
+				if (c.RequiresGroundSelector() || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump || c.isSlide ||
 				    c.isTransition || c.isStop || c.isMicroStep || (c.isStart && in.localTimeSec < 0.15f)) return {};
 			}
 
@@ -140,7 +136,7 @@ namespace OSF::Locomotion::Matching
 				if (take.axis != axis || q.walkMode != take.walk ||
 				    static_cast<std::size_t>(take.clipIndex) >= db.clips.size()) continue;
 				const auto& c = db.clips[take.clipIndex];
-				if (!c.requiresGroundSelector || take.crossing + 3 >= c.frameCount || c.startFrameIndex > db.frames.size() ||
+				if (!c.RequiresGroundSelector() || take.crossing + 3 >= c.frameCount || c.startFrameIndex > db.frames.size() ||
 				    c.frameCount > db.frames.size() - c.startFrameIndex) continue;
 				for (auto k = imminent ? take.crossing : take.crossing - 5; k <= take.crossing; ++k) {
 					const auto& frame = db.frames[c.startFrameIndex + k];

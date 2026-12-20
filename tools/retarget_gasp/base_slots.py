@@ -34,6 +34,37 @@ def _jumps(style):
             yield from _paired(f"jump.land.{gait.lower()}.{impact.lower()}", f"{root}_F_Land_{gait}_{impact}")
 
 
+def _directional_jumps():
+    for direction in ("B", "LL", "RL"):
+        side = DIRECTIONS[direction]
+        root = f"Jump/M_Relaxed_Jump_{direction}"
+        yield from _paired(f"jump.start.{side}", f"{root}_Start")
+        # The stationary left landing uses LR while the moving clips use LL.
+        stand = "Jump/M_Relaxed_Jump_LR" if direction == "LL" else root
+        for impact in ("Light", "Heavy"):
+            key = f"jump.land.{side}"
+            yield from _paired(f"{key}.stand.{impact.lower()}", f"{stand}_Land_Stand_{impact}")
+            for gait in ("Walk", "Run"):
+                yield BaseClip(f"{key}.{gait.lower()}.{impact.lower()}", f"{root}_Land_{gait}_{impact}.uasset")
+
+
+def _sprint_steering():
+    for side, suffix in SIDES:
+        yield BaseClip(f"sprint.angle.{side}.20", f"Sprint/M_Neutral_Sprint_Loop_F_{suffix}_20.uasset", True)
+    for start, end in (("FL", "FR"), ("FR", "FL")):
+        yield from _paired(f"sprint.crossover.{DIRECTIONS[start]}.{DIRECTIONS[end]}",
+                           f"Sprint/M_Neutral_Sprint_Diamond_{start}_{end}")
+
+
+def _foot_changes():
+    yield from _paired("walk.shuffle.forward", "Walk/M_Neutral_Walk_Shuffle_F_RFF_to_LFF")
+    for gait in ("Walk", "Run"):
+        for start, end in (("LR", "LL"), ("RR", "RL")):
+            side = DIRECTIONS[end]
+            yield from _paired(f"{gait.lower()}.shuffle.{side}", f"{gait}/M_Neutral_{gait}_Shuffle_{start}_to_{end}")
+            yield from _paired(f"{gait.lower()}.switch.{side}", f"{gait}/M_Relaxed_{gait}_Switch_{start}_{end}")
+
+
 def _micro_steps():
     for direction, foot in zip(DIRECTIONS, ("R", "L", "R", "L", "R", "L", "L", "R")):
         suffix = "RR" if direction == "RL" else direction
@@ -120,6 +151,9 @@ def _holstered():
 
     # FootOut combat slide clips appended after directional brakes to preserve indices.
     yield from _slides("Relaxed", "FootOut", sprint_variants=True)
+    yield from _directional_jumps()
+    yield from _sprint_steering()
+    yield from _foot_changes()
 
 
 def _strafe(gait):
@@ -169,6 +203,7 @@ def _combat():
     yield from _jumps("Neutral")
     # KneesOut tactical slide clips for weapon-drawn combat, appended to preserve indices.
     yield from _slides("Neutral", "KneesOut", sprint_variants=False)
+    yield from _foot_changes()
 
 
 HOLSTERED = tuple(_holstered())

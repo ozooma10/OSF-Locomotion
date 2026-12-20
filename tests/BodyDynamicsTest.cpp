@@ -34,10 +34,11 @@ namespace
 		for (int hz : { 30, 60, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			WallResponse wall, quiet;
-			int casts = 0;
+			int waistCasts = 0, handCasts = 0;
 			auto front = [&](float ux, float uy, float reach, float height) {
-				++casts;
-				EXPECT(height > 0.8f);
+				if (height == 0.90f) ++waistCasts;
+				else if (height == 1.36f) ++handCasts;
+				else EXPECT(false);
 				EXPECT(std::abs(ux) < 1e-5f && uy > 0.99f && reach <= 1.60f);
 				return WallHit{ 0.38f, 0, -1 };
 			};
@@ -53,7 +54,20 @@ namespace
 				if (i * dt < 0.049f) EXPECT(!wall.Blocked() && y == 1 && vy == 5);
 				if (i * dt > 0.08f) EXPECT(wall.Planted() && y == 0 && vy == 0);
 			}
-			EXPECT(casts <= 25 && casts >= 15);
+			EXPECT(waistCasts <= 25 && waistCasts >= 15);
+			EXPECT(handCasts == waistCasts && wall.CanReach());
+			// Open ground and glancing passes must not pay for the second ray.
+			for (bool glance : { false, true }) {
+				WallResponse clear;
+				int probes = 0;
+				float mx = 0, my = 1, dx = 0, dy = 5;
+				clear.Update(true, 0, dt, 0, 0, 0, 0, mx, my, dx, dy,
+					[&](float, float, float, float) {
+						++probes;
+						return glance ? WallHit{ .50f, .6f, -.8f } : WallHit{};
+					});
+				EXPECT(probes == 1 && !clear.CanReach());
+			}
 			EXPECT(quiet.Brace() == 0 && quiet.Planted());
 			EXPECT(wall.Brace() > 0.7f && wall.Brace() <= 1.0f);
 			float pitch = 0, roll = 0;

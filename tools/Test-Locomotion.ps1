@@ -677,7 +677,7 @@ try {
         $text = Get-Content -LiteralPath $log -Raw
         Assert-Test (($text -match '\[DEV\] loading on Starfield') -eq [bool]$Workbench -and
             $text -notmatch '\[PROFILING\] loading on Starfield' -and $text.Contains('Gameplay ready.')) 'Expected build reached gameplay'
-        $holsteredCount, $combatCount = 209, 304
+        $holsteredCount, $combatCount = 263, 322
         if ($CaptureId -and $script:Run.packSha256 -eq '99EB7BE82E2E641F38B2A1F8FCCD11BAF8C3532EB9AE6ACC79D4EB082B24F0E8') {
             $holsteredCount, $combatCount = 252, 314
         }

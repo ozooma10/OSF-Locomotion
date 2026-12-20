@@ -473,11 +473,9 @@ namespace OSF::Locomotion::RigMath
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		Telemetry::ControllerTrace controller{};
 #endif
-#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		float wallBrace = 0.0f;
 		bool wallBlocked = false;
-#endif
-#if defined(OSF_PRIVATE_WALL)
 		float wallStudy[32]{};
 		Telemetry::FootstepTrace steps{};
 #endif
@@ -502,10 +500,8 @@ namespace OSF::Locomotion::RigMath
 		"ctrl_desired_x,ctrl_desired_y,actor_before_x,actor_before_y,ctrl_before_x,ctrl_before_y,ctrl_after_x,ctrl_after_y,"
 		"ctrl_interpolated,projected_x,projected_y"
 #endif
-#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		",wall_brace,wall_blocked"
-#endif
-#if defined(OSF_PRIVATE_WALL)
 		",ws_dist,ws_request,ws_facing,ws_weight,ws_take,ws_left,ws_right,ws_lz,ws_rz,ws_nx,ws_ny,ws_gap,ws_in,ws_along,ws_keep,ws_plant,step_side,step_t,step_hold,step_dz,step_toe,step_other,ws_suit,ws_mantle,ws_weapon,ws_flat,ws_braking,air_phase,air_yaw,air_vx,air_vy,visual_yaw"
 		",steps_emitted,steps_suppressed,steps_forwarded,steps_bus"
 #endif
@@ -535,10 +531,8 @@ namespace OSF::Locomotion::RigMath
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 			",%lld,%u,%.9f,%.9f,%.9f,%.9f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%.7f,%d,%.7f,%.7f"
 #endif
-#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			",%.4f,%d"
-#endif
-#if defined(OSF_PRIVATE_WALL)
 			",%.5f,%.0f,%.4f,%.5f,%.0f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.0f,%.0f,%.5f,%.5f,%.5f,%.5f"
 			",%u,%u,%u,%u"
 #endif
@@ -576,10 +570,8 @@ namespace OSF::Locomotion::RigMath
 			r.controller.before[0], r.controller.before[1], r.controller.after[0], r.controller.after[1],
 			r.controller.interpolated, r.controller.projectedX, r.controller.projectedY
 #endif
-#if defined(OSF_PRIVATE_WALL) || (defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 			, r.wallBrace, r.wallBlocked
-#endif
-#if defined(OSF_PRIVATE_WALL)
 			, r.wallStudy[0], r.wallStudy[1], r.wallStudy[2], r.wallStudy[3], r.wallStudy[4], r.wallStudy[5], r.wallStudy[6], r.wallStudy[7], r.wallStudy[8],
 			  r.wallStudy[9], r.wallStudy[10], r.wallStudy[11], r.wallStudy[12], r.wallStudy[13], r.wallStudy[14], r.wallStudy[15], r.wallStudy[16], r.wallStudy[17], r.wallStudy[18], r.wallStudy[19], r.wallStudy[20], r.wallStudy[21], r.wallStudy[22], r.wallStudy[23], r.wallStudy[24], r.wallStudy[25],
 			  r.wallStudy[26], r.wallStudy[27], r.wallStudy[28], r.wallStudy[29], r.wallStudy[30], r.wallStudy[31],

@@ -135,6 +135,7 @@ namespace OSF::Locomotion::Animation
 			m_last = {offset.x * carry, offset.y * carry, dz};
 			if (RigMath::Length(m_last) > .0001f)
 				(void)SolveTwoBoneLeg(pose, leg, fk.footPos + m_last, nullptr, &fk);
+			if (!trace) return;
 			trace[0] = float(m_side + 1);
 			trace[1] = phase;
 			trace[2] = RigMath::LengthXY(m_last);

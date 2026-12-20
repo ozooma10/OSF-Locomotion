@@ -1,4 +1,4 @@
-// Private study only. No SFSE or engine construction.
+// Standalone wall approaches, hand contact, support transfer and capture fields.
 #include "Animation/WallResponse.h"
 #include "Animation/WallReach.h"
 #include "Animation/WallStep.h"
@@ -38,8 +38,14 @@ void run(int hz, int gait, bool suit)
 		});
 		float trace[9]{};
 		auto pose = bind;
+		auto untracedPose = bind;
+		auto untraced = study;
+		untraced.Apply(untracedPose, chain, allowed, wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(),
+			wall.Plane(), 0, dt, suit);
 		study.Apply(pose, chain, allowed, wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(), wall.Plane(), 0,
 					dt, suit, trace);
+		for (std::size_t i = 0; i < pose.size(); ++i)
+			require(std::ranges::equal(pose[i].rot, untracedPose[i].rot), "wall pose depends on recording");
 		for (auto& j : pose)
 		{
 			float n = 0;

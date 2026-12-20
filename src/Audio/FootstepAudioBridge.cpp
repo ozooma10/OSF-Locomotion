@@ -160,8 +160,6 @@ namespace OSF::Locomotion::Audio
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
-#endif
-#if defined(OSF_PRIVATE_WALL)
 		std::atomic<std::uint32_t> g_forwardedSteps{ 0 };
 		std::atomic<std::uint32_t> g_busSteps{ 0 };
 #endif
@@ -274,7 +272,7 @@ namespace OSF::Locomotion::Audio
 #endif
 						return 0u;  // RE::BSEventNotifyControl::kContinue
 					}
-#if defined(OSF_PRIVATE_WALL)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 					if (g_cachedTags->IsLocomotionTag(evt->tag)) {
 						g_forwardedSteps.fetch_add(1u, std::memory_order_relaxed);
 					}
@@ -346,7 +344,7 @@ namespace OSF::Locomotion::Audio
 		return g_enabled.load(std::memory_order_relaxed);
 	}
 
-#if defined(OSF_PRIVATE_WALL)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 	Telemetry::FootstepTrace Footsteps::ReadStepCounts() noexcept
 	{
 		return { g_emittedLogCount.load(std::memory_order_relaxed),
@@ -387,7 +385,7 @@ namespace OSF::Locomotion::Audio
 		if (!player || !g_installed.load(std::memory_order_acquire)) return false;
 		const auto* cachedTag = g_cachedTags->ForBusSoundKind(soundKind);
 		if (!DispatchSyntheticStep(*player, cachedTag)) return false;
-#if defined(OSF_PRIVATE_WALL)
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (g_cachedTags->IsLocomotionTag(*cachedTag)) {
 			g_busSteps.fetch_add(1u, std::memory_order_relaxed);
 		}
@@ -485,8 +483,6 @@ namespace OSF::Locomotion::Audio
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);
-#endif
-#if defined(OSF_PRIVATE_WALL)
 		g_forwardedSteps.store(0u, std::memory_order_relaxed);
 		g_busSteps.store(0u, std::memory_order_relaxed);
 #endif

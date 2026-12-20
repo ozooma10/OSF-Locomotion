@@ -41,7 +41,7 @@ namespace OSF::Locomotion::Animation
 		for (std::size_t i = 0; i < db.clips.size(); ++i) {
 			const auto& clip = db.clips[i];
 			if (clip.isTurn && clip.isTurn180 && clip.gait == source.gait && clip.turnDir == source.turnDir &&
-			    !clip.isCrouch && !clip.slopeDir && !clip.requiresGroundSelector && clip.fps == source.fps &&
+			    !clip.isCrouch && !clip.slopeDir && !clip.RequiresGroundSelector() && clip.fps == source.fps &&
 			    clip.apexFrame == source.apexFrame && clip.frameCount > std::max(source.apexFrame, Matching::MotionMatcher::TurnExitFrame(source, q)) &&
 			    support(clip) <= -.5f)
 				return static_cast<int>(i);
@@ -66,7 +66,7 @@ namespace OSF::Locomotion::Animation
 			if (!slot.active || slot.isPrimary || !slot.isLoop || slot.weight <= 0.f ||
 			    static_cast<std::size_t>(slot.clipIndex) >= db.clips.size()) continue;
 			const auto& from = db.clips[slot.clipIndex];
-			if (from.gait != Matching::ClipGait::kSprint || from.requiresGroundSelector || from.slopeDir) continue;
+			if (from.gait != Matching::ClipGait::kSprint || from.RequiresGroundSelector() || from.slopeDir) continue;
 			const float accelerated = Math::Smoothstep(1.f, 1.10f, slot.playRate);
 			slot.fadeRateScale = std::lerp(1.f, .55f, lateEntry * accelerated);
 		}
