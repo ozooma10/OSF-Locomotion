@@ -421,6 +421,36 @@ namespace
 			}
 		}
 
+		// A steered sprint can turn the hips well away from the planted
+		// ankle. Lift the heel while that correction is still large.
+		{
+			FootLockController ctrl;
+			FootLockController::Config cfg{};
+			cfg.pivotProjection = .6f;
+			cfg.maxHorizontalDriftM = .85f;
+			cfg.minStrideScale = cfg.maxStrideScale = 1.f;
+			auto stride = basePose;
+			stride[left.com].pos[2] -= .24f;
+			Transform root{};
+			Vec3 ankle{}, pin{};
+			float peak = 0.f;
+			for (int i = -25; i <= 30; ++i) {
+				auto pose = stride;
+				const float height = i < 0 ? .10f : i == 0 ? .15f : .18f;
+				SolveTwoBoneLeg(pose, left, { -.10f, 0.f, height });
+				root.pos.x = std::clamp(.40f + i * .02f, 0.f, .40f);
+				ctrl.Apply(pose, left, right, root, i < 0 ? 1.f : 0.f, 0.f, 5.f, 5.f, .02f, cfg);
+				const auto next = TransformPoint(root, ComputeLegFk(pose, left).footPos);
+				if (i == -25) pin = next;
+				if (i == -1) Check(LengthXY(next - pin) < .02f, "A loaded sprint foot holds its plant");
+				if (i >= 0) peak = std::max(peak, LengthXY(next - ankle));
+				ankle = next;
+			}
+			std::printf("  Pivot release peak %.2f cm at 50 Hz\n", peak * 100.f);
+			Check(peak < .085f, "A distant pivot pin releases without a heel-off snap");
+			Check(std::abs(ankle.x - .30f) < .01f, "The release converges to the authored swing");
+		}
+
 		// 2. FootLockController world-pin test: move capsule forward 18cm while contactL=1.0 ->
 		// locked left ankle must stay pinned in world space within 1cm!
 		{

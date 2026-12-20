@@ -1936,6 +1936,7 @@ namespace OSF::Locomotion::Animation
 			float         pinnedToeReach = 0.0f;
 			float         rollForward = 0.0f;
 			float         pivotOffset = 0.f;
+			float         pivotReleaseHalfLife = 0.f;
 			float         stopReturnDistance = 0.0f;
 			RigMath::Vec3 releaseLocalOffset{};  // actor-local offset frozen at unlock (prevents receding-worldPin rubber-band)
 			RigMath::Vec3 releaseLocalVel{};     // C1 critically-damped release velocity (zero overshoot, zero frame-0 snap)
@@ -2324,8 +2325,11 @@ namespace OSF::Locomotion::Animation
 			// so a lifted running foot NEVER chases a receding world pin behind the moving capsule.
 			auto beginActorLocalReleaseOffset = [&](const RigMath::Vec3& releaseOffXY, bool setAwaitingLift) noexcept {
 				st.releaseLocalOffset = { releaseOffXY.x, releaseOffXY.y, 0.0f };
+				const float distance = RigMath::LengthXY(st.releaseLocalOffset);
+				// Keep this release continuous even as the turn fades into a loop.
+				st.pivotReleaseHalfLife = cfg.pivotProjection > .20f ? .07f * Math::Smoothstep(.20f, .50f, distance) : 0.f;
 				st.releaseLocalVel = {};
-				st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
+				st.hasReleaseOffset = distance > 0.002f;
 				if (!st.hasReleaseOffset) {
 					st.releaseLocalOffset = {};
 					st.weight = 0.0f;
@@ -2360,6 +2364,7 @@ namespace OSF::Locomotion::Animation
 				st.pinnedToeReach = cfg.followToeRoll ? std::min(toeOffset.y, 0.125f) : 0.0f;
 				st.rollForward = 0.0f;
 				st.hasWorldPin = true;
+				st.pivotReleaseHalfLife = 0.f;
 				st.hasReleaseOffset = false;
 				st.releaseLocalOffset = {};
 				st.releaseLocalVel = {};
@@ -2502,6 +2507,11 @@ namespace OSF::Locomotion::Animation
 				// double-decays st.weight (which previously dropped lk 0.91 -> 0.46 in one frame).
 				if (errXY > cfg.maxHorizontalDriftM || hipDist > effMaxReach) {
 					beginActorLocalReleaseOffset(computeBoundedOffset(st.weight), /*setAwaitingLift=*/true);
+				} else if (cfg.pivotProjection > .20f && errXY > .25f && targetLockW < st.weight - .02f) {
+					// A steered pivot can put the plant far from the animated foot.
+					// Start a continuous release before the fast running heel taper
+					// can remove a large fraction of that distance in one frame.
+					beginActorLocalReleaseOffset(computeBoundedOffset(st.weight), !lifted);
 				} else if (st.softReleasePending || lockedLifted || maxLockW < 0.05f) {
 					const bool returning = stopSupport && !st.softReleasePending && actualSpeedMps < 0.14f &&
 						effContact < cfg.releaseThreshold && cfg.stopReturnDistance > 0.01f;
@@ -2564,13 +2574,14 @@ namespace OSF::Locomotion::Animation
 			// a still-planted foot into stationary Idle (maxLockW < 0.05), use a gentle 85 ms half-life
 			// so Stop -> Idle never whips a planted foot across the floor, while switching immediately
 			// to crisp swing decay the instant the foot lifts.
-			const float halfLife = (!lifted && st.awaitingLift)
+			const float releaseHalfLife = (!lifted && st.awaitingLift)
 				? cfg.groundedTetherHalfLife
 				: ((actualSpeedMps > 0.80f)
 					? cfg.runReleaseHalfLife
 					: ((!lifted && maxLockW < 0.05f)
 						? std::max(cfg.lockReleaseHalfLife, 0.085f)
 						: cfg.lockReleaseHalfLife));
+			const float halfLife = std::max(st.pivotReleaseHalfLife, releaseHalfLife);
 			const float decay = Math::ExpDecay(deltaTime, halfLife);
 			st.weight *= decay;
 			if (st.hasReleaseOffset) {

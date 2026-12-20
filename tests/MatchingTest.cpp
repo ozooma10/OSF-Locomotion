@@ -5120,6 +5120,16 @@ namespace
 		pair.frames[32].contactR = pair.frames[92].contactL = 1.f;
 		QueryFeatures held{};
 		held.steerSprint = true;
+		const auto toeLift = [&](float untilExit) {
+			FootLockController::Config cfg{};
+			BlendStack exiting;
+			auto& slot = exiting.ReplaceWithSingleClip(0, 0.f, false, pivot.DurationSec(), 1.f);
+			slot.localTimeSec = MotionMatcher::TurnExitFrame(pivot, held) / pivot.fps - untilExit;
+			ConfigureSprintPivotClearance(cfg, pair, pair.clips[0], held, exiting);
+			return cfg.pivotToeClearance;
+		};
+		Check(toeLift(.25f) > .049f && toeLift(.11f) > .02f && toeLift(.11f) < .03f &&
+			toeLift(.02f) < .002f && toeLift(0.f) == 0.f, "Sprint toe lands continuously before the loop takes over");
 		Check(SprintPivotPose(pair, 0, held) == 1 && SprintPivotPose(pair, 1, held) == 1,
 			"Steered turns prefer support opposite the turn direction");
 		Check(SprintPivotPose(pair, 0, {}) == 0, "Unsteered pivots retain the matched foot");

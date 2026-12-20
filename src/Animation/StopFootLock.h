@@ -68,7 +68,10 @@ namespace OSF::Locomotion::Animation
 		// hip reach and lift tests still bound the world pin.
 		if (clip.gait == ClipGait::kSprint && q.steerSprint && clip.frameCount > 1 && clip.fps > 0.f) {
 			cfg.maxHorizontalDriftM = .85f;
-			cfg.pivotToeClearance = .05f * primary->weight;
+			// Land the returning toe before the sprint loop takes ownership.
+			// Dropping the full swing clearance on the switch snaps the ankle down.
+			const float untilExit = Matching::MotionMatcher::TurnExitFrame(clip, q) / clip.fps - primary->localTimeSec;
+			cfg.pivotToeClearance = .05f * primary->weight * Math::Smoothstep(0.f, .22f, untilExit);
 			const float sincePlant = primary->localTimeSec - clip.apexFrame / clip.fps;
 			if (sincePlant > 0.f) {
 				// Project the fore-aft stride onto the clip's next 200 ms
