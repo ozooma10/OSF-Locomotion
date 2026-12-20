@@ -61,7 +61,7 @@ With OSF Settings installed, open **Mod Settings → OSF Locomotion** to make li
 | Matched (default) | 1.69 / 3.83 / 5.98 | Use the natural pace of the animations. |
 | Fast Sprint | 1.69 / 3.83 / 7.75 | Keep the Matched walk and jog with a faster sprint for open terrain. |
 | Vanilla | 1.09 / 5.00 / 7.75 | Keep Starfield's original travel speeds. |
-| Custom | Set each in **Speeds** | Mix speeds. Switching profiles keeps your custom values for later. |
+| Custom | Set each in **Custom speeds** | Mix speeds. Switching profiles keeps your custom values for later. |
 
 **Responsive** is the default movement style. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
