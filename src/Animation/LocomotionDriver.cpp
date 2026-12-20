@@ -4,8 +4,7 @@
 #include "API/CharacterBus.h"
 #include "OSF/LocomotionAPI.h"
 #include "Animation/AerialBodyDynamics.h"
-#include "Animation/AirborneController.h"
-#include "Animation/SlideController.h"
+#include "Animation/LocomotionBank.h"
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
@@ -25,12 +24,10 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "Audio/FootstepController.h"
 #include "Config/LocomotionConfig.h"
-#include "Matching/FootChange.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
-#include "Matching/SprintCurve.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalController.h"
@@ -173,34 +170,6 @@ namespace OSF::Locomotion::Animation
 				return static_cast<std::uint8_t>(kOSFBank_None);
 			}
 		}
-
-		struct LocomotionBank
-		{
-			bool                     loaded = false;
-			ResolvedBank             base;
-			const ResolvedBank*      variant = nullptr;  // Owned by Impl::packs.
-			[[nodiscard]] const ResolvedBank& Motion() const noexcept { return variant ? *variant : base; }
-			std::int32_t             standIdle = -1;
-			std::int32_t             crouchIdle = -1;
-			AirborneController       airborne;
-			SlideController          slide;
-			Matching::FootChange     footChange;
-			Matching::SprintCurve    sprintCurve;
-			bool                     hasGroundSelectors = false;
-			void BindGroundSelectors() noexcept
-			{
-				const auto& db = Motion().Database();
-				hasGroundSelectors = std::ranges::any_of(db.clips, &Matching::ClipEntry::RequiresGroundSelector);
-				footChange.Configure(db);
-				sprintCurve.Bind(db);
-				slide.Configure(db);
-			}
-			std::int32_t             standToCrouchClip = -1;
-			std::int32_t             crouchToStandClip = -1;
-			float                    standIdleHipsActorRef[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-			float                    crouchIdleHipsActorRef[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-			bool                     hasIdleHipsRef = false;
-		};
 
 		struct BoundBone
 		{
@@ -3642,7 +3611,8 @@ namespace OSF::Locomotion::Animation
 		m_impl->loaded.store(false, std::memory_order_release);
 		m_impl->holsteredBank.loaded = false;
 		m_impl->combatBank.loaded = false;
-		m_impl->holsteredBank.variant = m_impl->combatBank.variant = nullptr;
+		m_impl->holsteredBank.SelectVariant(nullptr);
+		m_impl->combatBank.SelectVariant(nullptr);
 		m_impl->selectByState = false;
 		m_impl->packs = {};
 		LocomotionPack assets;
@@ -3699,8 +3669,8 @@ namespace OSF::Locomotion::Animation
 		// first compose, including the unknown-sex (universal) fallback.
 		try {
 			const ResolvedBank empty;
-			const auto report = m_impl->packs.Load(root / "Packs", m_impl->holsteredBank.base,
-				m_impl->combatBank.loaded ? m_impl->combatBank.base : empty, PackEquipment::Resolve);
+			const auto report = m_impl->packs.Load(root / "Packs", m_impl->holsteredBank.Base(),
+				m_impl->combatBank.loaded ? m_impl->combatBank.Base() : empty, PackEquipment::Resolve);
 			for (const auto& message : report.warnings)
 				REX::WARN("[Locomotion] Animation packs: {}", message);
 			for (const auto& id : report.loaded)
@@ -3722,12 +3692,13 @@ namespace OSF::Locomotion::Animation
 			PackEquipment::Reset();
 			if (!m_impl->packs.HasConditions()) {
 				const auto initial = m_impl->packs.Select({});
-				m_impl->holsteredBank.variant = initial.holstered;
-				m_impl->combatBank.variant = initial.combat;
+				m_impl->holsteredBank.SelectVariant(initial.holstered);
+				m_impl->combatBank.SelectVariant(initial.combat);
 				if (initial.combat) RefreshCombatIdle();
 			}
 		} catch (const std::exception& ex) {
-			m_impl->holsteredBank.variant = m_impl->combatBank.variant = nullptr;
+			m_impl->holsteredBank.SelectVariant(nullptr);
+			m_impl->combatBank.SelectVariant(nullptr);
 			m_impl->selectByState = false;
 			m_impl->packs = {};
 			REX::WARN("[Locomotion] Using built-in animations after pack error: {}", ex.what());
@@ -3739,7 +3710,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::InstallHolstered(const std::filesystem::path& source, LocomotionPack& assets,
 		[[maybe_unused]] const std::filesystem::path& pluginDir)
 	{
-		m_impl->holsteredBank.base.BindBase(BankKind::Holstered, std::move(assets.holsteredDb), std::move(assets.holsteredClips));
+		m_impl->holsteredBank.BindBase(BankKind::Holstered, std::move(assets.holsteredDb), std::move(assets.holsteredClips));
 		const auto& hDb = m_impl->holsteredBank.Motion().Database();
 		const auto& hClips = m_impl->holsteredBank.Motion().Clips();
 		const int numJoints = hClips.NumJoints();
@@ -3900,8 +3871,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->smoothedForwardDecelMps2 = 0.0f;
 		m_impl->combatCrouchLiftAlpha = 0.0f;
 		m_impl->footstepCtrl.Reset();
-		m_impl->holsteredBank.airborne.Configure(hDb);
-		m_impl->holsteredBank.BindGroundSelectors();
 		m_impl->turnPhase.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::error_code noBreakEc;
@@ -3962,10 +3931,8 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		m_impl->combatBank.base.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
+		m_impl->combatBank.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
 		const auto& cDb = m_impl->combatBank.Motion().Database();
-		m_impl->combatBank.airborne.Configure(cDb);
-		m_impl->combatBank.BindGroundSelectors();
 		m_impl->combatBank.standToCrouchClip = -1;
 		m_impl->combatBank.crouchToStandClip = -1;
 		auto& standIdleClip = m_impl->combatBank.standIdle;
@@ -4056,10 +4023,8 @@ namespace OSF::Locomotion::Animation
 		const auto selected = m_impl->packs.Select(state);
 		auto& bank = combat ? m_impl->combatBank : m_impl->holsteredBank;
 		const auto* next = combat ? selected.combat : selected.holstered;
-		if (bank.variant == next) return false;
+		if (!bank.SelectVariant(next)) return false;
 		for (auto& cursor : m_impl->samplingCtxs) cursor.Invalidate();
-		bank.variant = next;
-		bank.BindGroundSelectors();
 		if (combat) RefreshCombatIdle();
 		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, surface={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,

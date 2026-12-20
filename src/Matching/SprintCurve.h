@@ -40,9 +40,11 @@ namespace OSF::Locomotion::Matching
 				const auto& clip = db.clips[i];
 				const auto slot = static_cast<std::size_t>(clip.sprintTrack);
 				if (slot >= m_tracks.size()) continue;
-				auto& track = m_tracks[slot];
-				if (clip.isLoop == (slot < 2) && track.Load(db, clip, kLengths[slot]))
+				Track track;
+				if (clip.isLoop == (slot < 2) && track.Load(db, clip, kLengths[slot])) {
 					track.clip = static_cast<int>(i);
+					m_tracks[slot] = track;
+				}
 			}
 		}
 
@@ -95,7 +97,7 @@ namespace OSF::Locomotion::Matching
 				// The cut has already landed by frame 26. Discard the long straight diagonal tail.
 				if (diagonal != dir || localFrame < 18 || localFrame >= 34 || in.turnRateRadSec * dir < -1.f)
 					return {};
-				return Sample(db, currentClip, localFrame, query.actualSpeedXY, travel);
+				return Sample(db, current.sprintTrack, currentClip, localFrame, query.actualSpeedXY, travel);
 			}
 
 			// The 120 ms heading history still contains the approach when the normal
@@ -116,7 +118,7 @@ namespace OSF::Locomotion::Matching
 				(query.sustainedCurveDir && query.sustainedCurveDir != bend)) return {};
 			const int slot = bend > 0 ? 0 : 1;
 			if (currentClip == m_tracks[slot].clip)
-				return Sample(db, currentClip, localFrame, query.actualSpeedXY, travel);
+				return Sample(db, slot, currentClip, localFrame, query.actualSpeedXY, travel);
 			return Enter(db, query, travel, slot, slot, 0, 59);
 		}
 
@@ -128,6 +130,14 @@ namespace OSF::Locomotion::Matching
 			int clip = -1;
 			int count = 0;
 			std::array<float, 99> heading{};
+
+			[[nodiscard]] const ClipEntry* Resolve(const MotionDatabase& db, int slot) const noexcept
+			{
+				const auto* entry = db.FindPlayableClip(clip);
+				if (!entry || entry->sprintTrack != slot || entry->isLoop != (slot < 2) ||
+				    entry->fps != 30.f || entry->frameCount != static_cast<unsigned>(count)) return nullptr;
+				return entry;
+			}
 
 			bool Load(const MotionDatabase& db, const ClipEntry& entry, int expected) noexcept
 			{
@@ -206,11 +216,15 @@ namespace OSF::Locomotion::Matching
 			return nullptr;
 		}
 
-		Pick Sample(const MotionDatabase& db, int clip, int frame, float speed, float travel) const noexcept
+		Pick Sample(const MotionDatabase& db, int slot, int clip, int frame, float speed, float travel) const noexcept
 		{
-			const auto& entry = db.clips[clip];
-			if (frame < 0 || frame >= static_cast<int>(entry.frameCount)) return {};
-			const float source = db.frames[entry.startFrameIndex + frame].rootSpeedXY;
+			if (static_cast<std::size_t>(slot) >= m_tracks.size() || frame < 0) return {};
+			const auto& track = m_tracks[slot];
+			if (track.clip != clip || frame >= track.count) return {};
+			const auto* entry = track.Resolve(db, slot);
+			if (!entry) return {};
+			const float source = db.frames[entry->startFrameIndex + frame].rootSpeedXY;
+			if (!(source > 4.f && source < 8.f)) return {};
 			return { clip, frame, std::clamp(speed / source, .55f, 2.f),
 				HeadingCw(clip, static_cast<float>(frame)) - travel };
 		}
@@ -222,10 +236,11 @@ namespace OSF::Locomotion::Matching
 			Pick pick;
 			for (int slot = firstSlot; slot <= lastSlot; ++slot) {
 				const auto& track = m_tracks[slot];
-				if (track.clip < 0) continue;
-				const auto& clip = db.clips[track.clip];
+				const auto* clip = track.Resolve(db, slot);
+				if (!clip || lastFrame >= track.count) continue;
 				for (int i = firstFrame; i <= lastFrame; ++i) {
-					const auto& f = db.frames[clip.startFrameIndex + i];
+					const auto& f = db.frames[clip->startFrameIndex + i];
+					if (!(f.rootSpeedXY > 4.f && f.rootSpeedXY < 8.f)) continue;
 					const float yaw = track.heading[i] - travel;
 					const float c = std::cos(yaw), s = std::sin(yaw);
 					const auto error = [c, s](const float* pose, const float* target) {

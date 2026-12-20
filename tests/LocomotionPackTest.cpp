@@ -1,5 +1,6 @@
 #include "API/CharacterBusCore.h"
 #include "Animation/LocomotionPack.h"
+#include "Animation/LocomotionBank.h"
 #include "Animation/BinaryFile.h"
 #include "Animation/AnimPacks.h"
 #include "Animation/PackEquipment.h"
@@ -904,6 +905,29 @@ namespace
 			!combat.FindSlot("combat.turn.standing.left.45"), "legacy slot fallback changed");
 	}
 
+	void CheckInitialVariant(LocomotionPack& pack)
+	{
+		ResolvedBank replacement;
+		LocomotionBank bank;
+		bank.BindBase(BankKind::Holstered, std::move(pack.holsteredDb), std::move(pack.holsteredClips));
+		const auto& base = bank.Base();
+		constexpr auto slot = "sprint.crossover.forward_left.forward_right.left_foot";
+		const auto target = static_cast<int>(base.FindSlot(slot).value());
+		const auto shorter = base.FindSlot("jump.step_off.run.left_foot").value();
+		Require(bank.sprintCurve.Diamond(target), "Base sprint crossover missing");
+		// A structurally valid replacement can be too short for the dedicated selector.
+		const ResolvedBank::Override items[]{ { "trial", slot, base.Database(), base.Clips(), shorter } };
+		std::string error;
+		Require(base.ApplyOverrides(items, replacement, error), error);
+		Require(bank.SelectVariant(&replacement) && !bank.sprintCurve.Owns(target) &&
+			bank.Motion().Database().clips[target].frameCount < base.Database().clips[target].frameCount,
+			"Initial pack kept the base crossover timing");
+		Require(!bank.SelectVariant(&replacement) && bank.slide.IsConfigured(),
+			"Repeated pack selection must preserve the existing controllers");
+		Require(bank.SelectVariant(nullptr) && bank.sprintCurve.Diamond(target) && &bank.Motion() == &base,
+			"Returning to the base bank must restore sprint choices");
+	}
+
 	void CheckWallReach(const ClipLibrary& clips)
 	{
 		const auto joint = [&](const char* name) {
@@ -1004,6 +1028,8 @@ int main() try
 	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
 	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);
 	CheckOverrides(pack, path);
+	Require(pack.Load(path, error), error);
+	CheckInitialVariant(pack);
 	Require(pack.Load(path, error), error);
 	const auto id = pack.checksum;
 	Require(!BuildLocomotionPack("assets/missing", path, error) && pack.Load(path, error) && pack.checksum == id,

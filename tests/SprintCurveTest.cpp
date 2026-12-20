@@ -104,6 +104,45 @@ namespace
 		}
 	}
 
+	void TestStaleTracks()
+	{
+		MotionDatabase db;
+		Fixture(db);
+		SprintCurve curve;
+		curve.Bind(db);
+		const auto steer = [&](int current, float turnRate = 1.5f) {
+			curve.Reset();
+			QueryFeatures q;
+			q.isMoving = q.sprintHeld = true;
+			q.actualSpeedXY = 5.98f;
+			q.camYawRateCw = turnRate;
+			const SprintCurve::Input in{ .forwardMps = q.actualSpeedXY, .inputY = 1.f,
+				.turnRateRadSec = q.camYawRateCw, .dt = 1.f/60.f, .eligible = true };
+			SprintCurve::Pick pick;
+			for (int tick = 0; tick < 18; ++tick) pick = curve.Select(db, q, in, current, 1);
+			return pick.clip;
+		};
+		Check(steer(1) == 0 && steer(0) == 0, "Fixture exercises entry and continuation of the left track");
+		auto& left = db.clips[0];
+		const auto original = left;
+		left.frameCount = 2;
+		Check(steer(1) == -1 && steer(0) == -1, "A shorter clip cannot borrow its neighbor's frames");
+		left = original;
+		left.startFrameIndex = UINT32_MAX;
+		Check(steer(1) == -1 && steer(0) == -1, "A stale frame offset cannot wrap");
+		left = original;
+		left.sprintTrack = -1;
+		Check(steer(1) == -1 && steer(0) == -1, "Same-length unrelated replacements cannot reuse steering history");
+		left = original;
+		Check(steer(1) == 0, "A valid track remains selectable after rejecting stale data");
+
+		// Keep a straight loop at index zero but remove the higher steering slots.
+		db.clips.resize(1);
+		db.clips[0].sprintTrack = -1;
+		db.clips[0].gait = ClipGait::kSprint;
+		Check(steer(0, -1.5f) == -1, "Smaller bank ignores out-of-range cached tracks");
+	}
+
 	void Test(const MotionDatabase& db, int straight)
 	{
 		SprintCurve curve;
@@ -211,6 +250,7 @@ namespace
 
 int main(int argc, char** argv)
 {
+	TestStaleTracks();
 	MotionDatabase db;
 	if (argc > 1) {
 		std::string error;
