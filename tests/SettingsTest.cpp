@@ -96,6 +96,23 @@ namespace
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
 		Check(entries.size() == 24 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls and arm range are published");
+		Check(!entries.at("locomotion.enabled").contains("visibleWhen"), "Master toggle stays unconditionally visible");
+		for (const auto& [key, entry] : entries.items()) {
+			if (key == "locomotion.enabled") continue;
+			Check(entry.contains("visibleWhen") && entry.at("visibleWhen").is_object() && !entry.at("visibleWhen").empty(),
+				"Dependent settings declare non-empty visibleWhen conditions");
+			for (const auto& [depKey, expected] : entry.at("visibleWhen").items()) {
+				Check(entries.contains(depKey) && depKey != key, "visibleWhen references another declared setting");
+				const auto& depType = entries.at(depKey).at("type");
+				if (depType == "bool") Check(expected.is_boolean(), "bool visibleWhen matches bool");
+				else if (depType == "enum") Check(expected.is_string() && entries.at(depKey).at("options").contains(expected.get<std::string>()),
+					"enum visibleWhen matches a declared option");
+			}
+		}
+		for (const auto& setting : kSpeedSettings) {
+			Check(entries.at(setting.key).at("visibleWhen") == Json{ { "locomotion.speedProfile", "custom" } },
+				"Custom speed sliders appear only when Movement speed is Custom");
+		}
 
 		auto& rt = RuntimeConfig::GetSingleton();
 		unsigned reads = 0, rejected = 0;

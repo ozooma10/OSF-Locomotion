@@ -14,6 +14,36 @@
         "default": true
       },
       {
+        "key": "locomotion.directional",
+        "type": "bool",
+        "label": "360 movement",
+        "hint": "Face the direction you move while exploring. Turn off to strafe relative to the camera.",
+        "default": true,
+        "visibleWhen": {
+          "locomotion.enabled": true
+        }
+      },
+      {
+        "key": "locomotion.loweredWeapon360",
+        "type": "bool",
+        "label": "360 with lowered weapon",
+        "hint": "Keep facing the direction you move until you raise your weapon. Requires 360 movement.",
+        "default": true,
+        "visibleWhen": {
+          "locomotion.directional": true
+        }
+      },
+      {
+        "key": "locomotion.motionMatching",
+        "type": "bool",
+        "label": "Motion matching",
+        "hint": "Match starts, turns and stops to your movement and plant your feet. Turn off for vanilla animations.",
+        "default": true,
+        "visibleWhen": {
+          "locomotion.enabled": true
+        }
+      },
+      {
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Movement style",
@@ -23,34 +53,68 @@
           "snappy": "Snappy",
           "responsive": "Responsive",
           "smooth": "Weighted"
+        },
+        "visibleWhen": {
+          "locomotion.motionMatching": true
         }
       },
       {
         "key": "locomotion.speedProfile",
         "type": "enum",
         "label": "Movement speed",
-        "hint": "Matched uses natural animation speeds. Fast Sprint keeps matched walking and jogging. Vanilla restores game speeds. Choose Custom to use the Speeds sliders.",
+        "hint": "Matched uses natural animation speeds. Fast Sprint keeps matched walking and jogging. Vanilla restores game speeds. Choose Custom to show the Speeds sliders.",
         "default": "matched",
         "options": {
           "matched": "Matched",
           "fastSprint": "Fast Sprint",
           "vanilla": "Vanilla",
           "custom": "Custom"
+        },
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        }
+      }
+    ],
+    "Speeds": [
+      {
+        "key": "locomotion.customWalkMps",
+        "type": "float",
+        "label": "Walk (m/s)",
+        "hint": "Used when Movement speed is set to Custom. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
+        "default": 1.69,
+        "min": 1.09,
+        "max": 1.69,
+        "step": 0.01,
+        "visibleWhen": {
+          "locomotion.speedProfile": "custom"
         }
       },
       {
-        "key": "locomotion.directional",
-        "type": "bool",
-        "label": "360 movement",
-        "hint": "Face the direction you move while exploring. Turn off to strafe relative to the camera.",
-        "default": true
+        "key": "locomotion.customJogMps",
+        "type": "float",
+        "label": "Jog (m/s)",
+        "hint": "Used when Movement speed is set to Custom. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
+        "default": 3.83,
+        "min": 3.83,
+        "max": 5,
+        "step": 0.01,
+        "visibleWhen": {
+          "locomotion.speedProfile": "custom"
+        }
       },
       {
-        "key": "locomotion.loweredWeapon360",
-        "type": "bool",
-        "label": "360 with lowered weapon",
-        "hint": "Keep facing the direction you move until you raise your weapon. Requires 360 movement.",
-        "default": true
+        "key": "locomotion.customSprintMps",
+        "type": "float",
+        "label": "Sprint (m/s)",
+        "hint": "Used when Movement speed is set to Custom. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
+        "default": 5.98,
+        "min": 5.98,
+        "max": 7.75,
+        "step": 0.01,
+        "visibleWhen": {
+          "locomotion.speedProfile": "custom"
+        }
       }
     ],
     "Movement": [
@@ -62,7 +126,11 @@
         "default": 100,
         "min": 85,
         "max": 115,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        }
       },
       {
         "key": "locomotion.stopDistancePct",
@@ -72,7 +140,11 @@
         "default": 100,
         "min": 95,
         "max": 120,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        }
       },
       {
         "key": "locomotion.turnResponsePct",
@@ -82,7 +154,11 @@
         "default": 100,
         "min": 85,
         "max": 115,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        }
       },
       {
         "key": "locomotion.sprintTurnPct",
@@ -92,76 +168,54 @@
         "default": 100,
         "min": 90,
         "max": 110,
-        "step": 5
-      }
-    ],
-    "Speeds": [
-      {
-        "key": "locomotion.customWalkMps",
-        "type": "float",
-        "label": "Walk (m/s, Custom only)",
-        "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
-        "default": 1.69,
-        "min": 1.09,
-        "max": 1.69,
-        "step": 0.01
-      },
-      {
-        "key": "locomotion.customJogMps",
-        "type": "float",
-        "label": "Jog (m/s, Custom only)",
-        "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
-        "default": 3.83,
-        "min": 3.83,
-        "max": 5,
-        "step": 0.01
-      },
-      {
-        "key": "locomotion.customSprintMps",
-        "type": "float",
-        "label": "Sprint (m/s, Custom only)",
-        "hint": "Choose Custom under Movement speed. Applies during 360 movement with motion matching. Terrain and game speed limits still apply.",
-        "default": 5.98,
-        "min": 5.98,
-        "max": 7.75,
-        "step": 0.01
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        }
       }
     ],
     "Animations": [
-      {
-        "key": "locomotion.motionMatching",
-        "type": "bool",
-        "label": "Motion matching",
-        "hint": "Match starts, turns and stops to your movement and plant your feet. Turn off for vanilla animations.",
-        "default": true
-      },
       {
         "key": "locomotion.combatLocomotion",
         "type": "bool",
         "label": "Combat footwork",
         "hint": "Match footwork with a weapon drawn. Starfield handles aiming and recoil. Combat slides have their own setting.",
-        "default": true
+        "default": true,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.slideAnimations",
         "type": "bool",
         "label": "Combat slides",
         "hint": "Use OSF animations for the next slide, weapon drawn or holstered. Turn off for Starfield's slide. Requires motion matching and Gymnastics rank 1.",
-        "default": true
+        "default": true,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.jumpAnimations",
         "type": "bool",
         "label": "Jump and landing animations",
         "hint": "Turn off for native jumps, falls and landings. Changes apply on the next takeoff or ledge departure. Requires motion matching.",
-        "default": true
+        "default": true,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.wallBracing",
         "type": "bool",
         "label": "Wall bracing",
         "hint": "Lean and reach near walls during holstered 360 movement. Turning this off keeps collision and foot placement active.",
-        "default": true
+        "default": true,
+        "visibleWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        }
       }
     ],
     "Body movement": [
@@ -173,7 +227,10 @@
         "default": 0.0,
         "min": -6.0,
         "max": 6.0,
-        "step": 0.5
+        "step": 0.5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.suitClearancePct",
@@ -183,7 +240,10 @@
         "default": 100,
         "min": 75,
         "max": 125,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.turnLeanPct",
@@ -193,7 +253,10 @@
         "default": 100,
         "min": 0,
         "max": 125,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.accelLeanPct",
@@ -203,7 +266,10 @@
         "default": 100,
         "min": 0,
         "max": 125,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.weightTransferPct",
@@ -213,7 +279,10 @@
         "default": 100,
         "min": 0,
         "max": 105,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.slopePosturePct",
@@ -223,7 +292,10 @@
         "default": 100,
         "min": 0,
         "max": 125,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       },
       {
         "key": "locomotion.cameraLookPct",
@@ -233,7 +305,10 @@
         "default": 100,
         "min": 0,
         "max": 100,
-        "step": 5
+        "step": 5,
+        "visibleWhen": {
+          "locomotion.motionMatching": true
+        }
       }
     ]
   },
