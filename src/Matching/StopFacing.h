@@ -17,6 +17,7 @@ namespace OSF::Locomotion::Matching
 		float releaseHeading = 0.0f;
 		bool fromTurn = false;
 		bool fromWalkCut = false;
+		ClipGait pivotGait = ClipGait::kIdle;
 		bool cameraBrake = false;
 
 		// A moving reversal is already committed. Waiting out another key
@@ -141,8 +142,22 @@ namespace OSF::Locomotion::Matching
 			// A running pivot keeps rotating while the incoming brake is
 			// still on its approach. Carry that motion through the crossfade.
 			if (plan.fromTurn && entryYaw != 0.0f && clip.gait == ClipGait::kRunStop) {
-				const float carry = 0.25f * Math::Smoothstep(0.0f, 0.34f, time - startTime);
-				fraction += (1.0f - fraction) * carry;
+				if (plan.pivotGait == ClipGait::kRunTurn && std::abs(plan.turnCw) >= 135.f * Math::kDegToRad) {
+					// Don't spend the entire turn impulse in the first third of
+					// the braking step and then wait for the clip to catch up.
+					fraction = std::max(fraction, Math::Smoothstep(0.0f, 0.95f, time - startTime));
+				} else {
+					const float carry = 0.25f * Math::Smoothstep(0.0f, 0.34f, time - startTime);
+					fraction += (1.0f - fraction) * carry;
+				}
+			}
+			if (entryYaw != 0.f && clip.gait == ClipGait::kWalk) {
+				// A short release can select a walking brake before the
+				// incoming foot begins to rotate. Keep the original turn side.
+				if (plan.pivotGait == ClipGait::kRunTurn && std::abs(plan.turnCw) < 135.0f * Math::kDegToRad)
+					fraction = std::max(fraction, Math::Smoothstep(0.f, .72f, time - startTime));
+				if (plan.pivotGait == ClipGait::kWalk && std::abs(plan.turnCw) >= 135.f * Math::kDegToRad)
+					fraction = std::max(fraction, Math::Smoothstep(0.f, 1.2f, time - startTime));
 			}
 			return Math::Wrap2Pi(startHeading + plan.AngleAt(time - startTime, fraction));
 		}

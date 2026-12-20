@@ -1,5 +1,29 @@
 # OSF Locomotion test results
 
+## Responsive moving turns and reversal braking
+
+December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `4312995`
+
+The 36 saved UE 5.8 Mover routes compare visible root heading for 1.25 s from the direction change at 60 Hz. Mean absolute error across the routes fell from 6.92° to 4.95°. The table separates the 28 routes with no gap between inputs. The other eight include a release before the change.
+
+| Direction change | Before | After |
+| --- | ---: | ---: |
+| Walk 90° | 4.98° | 3.52° |
+| Walk 180° | 8.27° | 7.51° |
+| Jog 90° | 7.13° | 4.26° |
+| Jog 180° | 8.02° | 3.81° |
+
+In the held W → S trials with 98 approach frames, forward speed after 100 ms of braking changed from 0.77 to 1.25 m/s walking and 2.12 to 2.96 m/s jogging. Mover measured 1.26 and 2.92 m/s. Walking reversals released within 100 ms still vary with the lead foot. The largest horizontal ankle displacement over 50 ms below 14.5 cm fell from 45.01 to 35.76 cm across all routes. The average of the route means rose from 3.27 to 3.63 cm (Mover 3.15 cm). This measure includes low swings and rolling steps.
+
+The two F11 comparisons replay captured input from a fresh controller. They cannot reproduce the exact pose and blend history at the start of the recording.
+
+- At `083128`, the baseline started a 90° turn at frame 66, switched to 180° at 68 and restarted from a refacing start at 77. The new replay enters the half turn at 68 and stays in it until the jog loop at 115. The number of contact slip flags above 1.5 m/s rose from 21 to 27.
+- At `083207`, peak left ankle travel per frame between frames 66 and 85 fell from 27.1 to 14.2 cm. Contact slip flags fell from 39 to 32.
+
+The four gaits passed reversal timing and push-off checks at 30, 60, 120 and 144 Hz. Sprint and crouch use local movement and pose tests. The saved UE comparison covers walk and jog. Snappy and Weighted matched the baseline in every exported field across their 120 sprint paths. The new game build still needs visual confirmation.
+
+Local evidence uses the `base` and `verified` files in `build/ue-turns/` and the reference runs in `artifacts/game-tests/20261215-ue5-pivots/`.
+
 ## Body rotation during sprint reversals
 
 December 20, 2026 · Responsive · [Offline sprint replay](WORKBENCH.md#offline-tests)

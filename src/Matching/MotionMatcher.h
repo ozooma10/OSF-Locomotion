@@ -71,6 +71,27 @@ namespace OSF::Locomotion::Matching
 	{
 		static constexpr std::uint32_t kWalkStrideFrame = 18u;
 
+		[[nodiscard]] static float DistanceSquared(const float a[3], const float b[3]) noexcept
+		{
+			const float dx = a[0] - b[0];
+			const float dy = a[1] - b[1];
+			const float dz = a[2] - b[2];
+			return dx * dx + dy * dy + dz * dz;
+		}
+
+		[[nodiscard]] static float FootPositionError(const MmdbFrame& frame, const QueryFeatures& query, bool relative) noexcept
+		{
+			if (!relative)
+				return DistanceSquared(frame.lFootLocal, query.lFootLocal) + DistanceSquared(frame.rFootLocal, query.rFootLocal);
+			float error = 0.0f;
+			for (unsigned i = 0; i < 3; ++i) {
+				const float l = frame.lFootLocal[i] - query.lFootLocal[i];
+				const float r = frame.rFootLocal[i] - query.rFootLocal[i];
+				error += (l - r) * (l - r);
+			}
+			return error;
+		}
+
 	public:
 		[[nodiscard]] static float ScoreFrame(
 			const MmdbFrame&     cand,
@@ -81,15 +102,9 @@ namespace OSF::Locomotion::Matching
 			std::int8_t          candTurnDir = 0,
 			bool                 candIsStopEntry = false,
 			bool                 candIsIdle = false,
-			bool                 candIsStartEntry = false) noexcept
+			bool                 candIsStartEntry = false,
+			const TurnNormalization* turn = nullptr) noexcept
 		{
-			auto sq3 = [](const float a[3], const float b[3]) noexcept {
-				const float dx = a[0] - b[0];
-				const float dy = a[1] - b[1];
-				const float dz = a[2] - b[2];
-				return dx * dx + dy * dy + dz * dz;
-			};
-
 			// Per-state UE 5.8 PSS_Relaxed_* schema weighting:
 			//   - Idle (< 0.25 m/s): 0.0 trajectory weight (pure pose continuity).
 			//   - Pivots (Turn_180 entry): prioritize foot-phase continuity + turn-sign consistency.
@@ -101,8 +116,8 @@ namespace OSF::Locomotion::Matching
 			const bool startTrajBoost = candIsStartEntry && (q.desiredSpeedXY > 0.5f);
 			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (candIsStopEntry ? 0.22f : (startTrajBoost ? 1.35f : 1.0f)));
 			const float tdScale = (revEntry || idlePoseOnly) ? 0.0f : 1.0f;
-			const float fpScale = revEntry ? 3.5f : (candIsStopEntry ? 4.2f : 1.0f);
-			const float fvScale = revEntry ? 2.0f : (candIsStopEntry ? 2.2f : 1.0f);
+			const float fpScale = turn ? turn->separation : revEntry ? 3.5f : (candIsStopEntry ? 4.2f : 1.0f);
+			const float fvScale = turn ? turn->velocity : revEntry ? 2.0f : (candIsStopEntry ? 2.2f : 1.0f);
 			const float rsScale = candIsStopEntry ? 0.20f : 1.0f;
 			// Soften distant (+0.6s / +1.0s) trajectory importance when player intent is volatile
 			// (rapid zigzags / abrupt cuts / steering reversals) so near-term pose & direction lead.
@@ -154,9 +169,9 @@ namespace OSF::Locomotion::Matching
 			const float spdErr = cand.rootSpeedXY - q.smoothedSpeedXY;
 			cost += (w.rootSpeed * rsScale) * (spdErr * spdErr);
 
-			cost += (w.footPos * fpScale) * (sq3(cand.lFootLocal, q.lFootLocal) + sq3(cand.rFootLocal, q.rFootLocal));
-			cost += (w.footVel * fvScale) * (sq3(cand.lFootVel, q.lFootVel) + sq3(cand.rFootVel, q.rFootVel));
-			cost += w.hipsVel * sq3(cand.hipsVel, q.hipsVel);
+			cost += (w.footPos * fpScale) * FootPositionError(cand, q, turn != nullptr);
+			cost += (w.footVel * fvScale) * (DistanceSquared(cand.lFootVel, q.lFootVel) + DistanceSquared(cand.rFootVel, q.rFootVel));
+			cost += w.hipsVel * DistanceSquared(cand.hipsVel, q.hipsVel);
 
 			if (q.desiredSpeedXY < 0.15f) {
 				if (q.smoothedSpeedXY < 0.30f && !candIsLoop) {
@@ -239,10 +254,25 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] static float TurnEntryBlendSec(const ClipEntry& clip, const QueryFeatures& query) noexcept
 		{
+			if (query.matchPivotTiming) {
+				// At sprint speed the stance can arrive before a 300 ms
+				// crossfade finishes. Leave time for the boot to take weight.
+				if (clip.isTurn180 && (clip.gait == ClipGait::kSprint ||
+				    query.actualSpeedXY > (query.profileJogSpeedMps + 0.25f) * query.speedScale))
+					return 0.25f;
+				return 0.30f;
+			}
 			// Give the swinging leg time to reach the incoming plant.
 			if (clip.gait == ClipGait::kSprint && query.steerSprint)
 				return clip.isTurn180 ? 0.21f : 0.22f;
 			return clip.isTurn180 ? 0.17f : 0.14f;
+		}
+
+		[[nodiscard]] static float ScaledBlendSec(const ClipEntry& clip, const QueryFeatures& query, float duration, float scale) noexcept
+		{
+			const float limit = clip.isStandTurn ? 0.14f :
+				(!query.matchPivotTiming && clip.isTurn && clip.isTurn180 ? 0.21f : 0.45f);
+			return std::clamp(duration * scale, 0.08f, limit);
 		}
 
 		// Fade a short jog brake before the capsule stops. Allow more time
@@ -269,8 +299,12 @@ namespace OSF::Locomotion::Matching
 
 		// Keep the hips on the full blend during a pivot. The shortened root
 		// fade on a straight run stop would rush the weight transfer.
-		[[nodiscard]] static float StopRootBlendScale(const ClipEntry& clip, const QueryFeatures& query) noexcept
+		[[nodiscard]] static float RootBlendScale(const ClipEntry& clip, const QueryFeatures& query) noexcept
 		{
+			// Start steering during the approach, leaving the entire
+			// crossfade for the legs to carry through to the next stance.
+			if (query.matchPivotTiming && clip.isTurn && clip.gait == ClipGait::kRunTurn)
+				return 0.65f;
 			return !clip.RefacingStop() && IsSpringRunStop(clip, query) ? 0.80f : 1.0f;
 		}
 
@@ -511,6 +545,10 @@ namespace OSF::Locomotion::Matching
 					return true;
 				}
 			} else if (curFrame < clip.apexFrame) {
+				// Travel can already point into the exit while the body still
+				// has most of the turn left. Don't restart from a standing pose.
+				if (q.matchPivotTiming && q.desiredFacingDeltaCw * clip.turnDir > 0.70f)
+					return false;
 				if (!q.inReversal && q.actualSpeedXY > 0.75f && q.turnAngleRad < 0.70f) {
 					return true;
 				}
@@ -560,7 +598,12 @@ namespace OSF::Locomotion::Matching
 					q.predictedStopDistM >= 0.0f && q.predictedStopDistM <= 0.80f &&
 					q.predictedStopTimeSec > 0.0f;
 				ctx.desiredGait = !ctx.activelyMoving ? 0u : (ctx.wantsWalk ? 1u : (ctx.wantsSprint ? 3u : 2u));
-				ctx.sharpCut90 = (!q.inReversal && q.sustainedCut90);
+				// A rapid, continuing camera sweep can pass through the cut
+				// band for just one search. Let it reach the reversal first.
+				const bool sweepingPastCut = q.matchPivotTiming && std::abs(q.camYawRateCw) > 4.0f &&
+					q.camYawRateCw * q.desiredFacingDeltaCw > 0.0f &&
+					q.turnAngleRad + 0.075f * std::abs(q.camYawRateCw) >= 2.05f;
+				ctx.sharpCut90 = !q.inReversal && q.sustainedCut90 && !sweepingPastCut;
 				ctx.sharpRev180 = (q.inReversal || q.turnAngleRad >= 2.05f);
 				ctx.cruisingForward = ctx.activelyMoving && !q.inReversal && !ctx.sharpCut90 &&
 				                      q.turnAngleRad < 1.15f &&
@@ -999,6 +1042,7 @@ namespace OSF::Locomotion::Matching
 			float wFp = 0.0f;
 			float wFv = 0.0f;
 			float wHv = 0.0f;
+			bool  relativeFeet = false;
 			bool  useTrajPos = true;
 			bool  useTrajDir = true;
 			bool  useStopDist = false;
@@ -1062,11 +1106,11 @@ namespace OSF::Locomotion::Matching
 				const __m128 dy = _mm_sub_ps(ay, by);
 				return _mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy));
 			};
-			auto sqDiff3 = [](__m128 ax, __m128 ay, __m128 az, __m128 bx, __m128 by, __m128 bz) noexcept {
-				const __m128 dx = _mm_sub_ps(ax, bx);
-				const __m128 dy = _mm_sub_ps(ay, by);
-				const __m128 dz = _mm_sub_ps(az, bz);
+			const auto lengthSq3 = [](__m128 dx, __m128 dy, __m128 dz) noexcept {
 				return _mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy)), _mm_mul_ps(dz, dz));
+			};
+			const auto sqDiff3 = [lengthSq3](__m128 ax, __m128 ay, __m128 az, __m128 bx, __m128 by, __m128 bz) noexcept {
+				return lengthSq3(_mm_sub_ps(ax, bx), _mm_sub_ps(ay, by), _mm_sub_ps(az, bz));
 			};
 
 			const std::uint32_t bStart = startInclusive >> 2u;
@@ -1134,9 +1178,15 @@ namespace OSF::Locomotion::Matching
 				}
 
 				const SoaPoseBlock4& pb = poseBase[b];
-				const __m128 lFootSq = sqDiff3(_mm_load_ps(pb.lFootX), _mm_load_ps(pb.lFootY), _mm_load_ps(pb.lFootZ), q.lFootX, q.lFootY, q.lFootZ);
-				const __m128 rFootSq = sqDiff3(_mm_load_ps(pb.rFootX), _mm_load_ps(pb.rFootY), _mm_load_ps(pb.rFootZ), q.rFootX, q.rFootY, q.rFootZ);
-				acc = _mm_add_ps(acc, _mm_mul_ps(vWFp, _mm_add_ps(lFootSq, rFootSq)));
+				const __m128 lx = _mm_sub_ps(_mm_load_ps(pb.lFootX), q.lFootX);
+				const __m128 ly = _mm_sub_ps(_mm_load_ps(pb.lFootY), q.lFootY);
+				const __m128 lz = _mm_sub_ps(_mm_load_ps(pb.lFootZ), q.lFootZ);
+				const __m128 rx = _mm_sub_ps(_mm_load_ps(pb.rFootX), q.rFootX);
+				const __m128 ry = _mm_sub_ps(_mm_load_ps(pb.rFootY), q.rFootY);
+				const __m128 rz = _mm_sub_ps(_mm_load_ps(pb.rFootZ), q.rFootZ);
+				const __m128 footSq = p.relativeFeet ? sqDiff3(lx, ly, lz, rx, ry, rz) :
+					_mm_add_ps(lengthSq3(lx, ly, lz), lengthSq3(rx, ry, rz));
+				acc = _mm_add_ps(acc, _mm_mul_ps(vWFp, footSq));
 
 				// Exact Early-Out #3: skip footVel + hipsVel if footPos alone eliminated all lanes.
 				alive &= _mm_movemask_ps(_mm_cmplt_ps(acc, vBest));
@@ -1251,7 +1301,8 @@ namespace OSF::Locomotion::Matching
 					currentCost = ScoreFrame(
 						db.frames[currentGlobal], query, w, clip.isLoop,
 						/*candIsTurn180Entry=*/false, /*candTurnDir=*/0,
-						/*candIsStopEntry=*/false, /*candIsIdle=*/(clip.gait == ClipGait::kIdle));
+						/*candIsStopEntry=*/false, /*candIsIdle=*/(clip.gait == ClipGait::kIdle), false,
+						query.matchPivotTiming ? db.TurnChannels(clip) : nullptr);
 					if (!forceImmediateSwitch) {
 						float bonus = w.continuationBonus;
 						float margin = w.continuationMargin;
@@ -1436,8 +1487,9 @@ namespace OSF::Locomotion::Matching
 				    static_cast<std::int32_t>(c) != currentClip) {
 					continue;
 				}
-				if (query.springStops && curActiveTurn90Dir != 0 && !forceImmediateSwitch &&
-				    !query.inReversal && clip.isStart && clip.turnDir == curActiveTurn90Dir)
+				if (curActiveTurn90Dir != 0 && clip.isStart && clip.turnDir == curActiveTurn90Dir &&
+				    ((query.springStops && !forceImmediateSwitch && !query.inReversal) ||
+				     (query.matchPivotTiming && query.desiredFacingDeltaCw * curActiveTurn90Dir > 0.0f)))
 					continue;
 				if (clip.isTransition && static_cast<std::int32_t>(c) != currentClip) {
 					if (curClipPtr && curLoopGait != clip.transFromGait) {
@@ -1624,8 +1676,11 @@ namespace OSF::Locomotion::Matching
 				const float wTd3 = w.trajDir[3] * farScale3;
 				const float wTd4 = w.trajDir[4] * farScale4;
 				const float wFd = w.futureDisp * futDispVolScale * tpScale;
-				const float wFp = w.footPos * fpScale;
-				const float wFv = w.footVel * fvScale;
+				// Use the same gait's pivot distribution for cuts, half-turns
+				// and refacing starts. Both ankles share a velocity channel.
+				const auto* turn = query.matchPivotTiming ? db.TurnChannels(clip) : nullptr;
+				const float wFp = w.footPos * (turn ? turn->separation : fpScale);
+				const float wFv = w.footVel * (turn ? turn->velocity : fvScale);
 				const float wHv = w.hipsVel;
 				const float wRs = w.rootSpeed * rsScale;
 
@@ -1680,6 +1735,7 @@ namespace OSF::Locomotion::Matching
 					sp.wFd = wFd;
 					sp.wRs = wRs;
 					sp.wStopDist = stopDistanceWeight;
+					sp.relativeFeet = turn != nullptr;
 					sp.wFp = wFp;
 					sp.wFv = wFv;
 					sp.wHv = wHv;
@@ -1771,15 +1827,9 @@ namespace OSF::Locomotion::Matching
 						continue;
 					}
 
-					auto sq3 = [](const float a[3], const float b[3]) noexcept {
-						const float dx = a[0] - b[0];
-						const float dy = a[1] - b[1];
-						const float dz = a[2] - b[2];
-						return dx * dx + dy * dy + dz * dz;
-					};
-					partial += wFp * (sq3(cand.lFootLocal, query.lFootLocal) + sq3(cand.rFootLocal, query.rFootLocal));
-					partial += wFv * (sq3(cand.lFootVel, query.lFootVel) + sq3(cand.rFootVel, query.rFootVel));
-					partial += wHv * sq3(cand.hipsVel, query.hipsVel);
+					partial += wFp * FootPositionError(cand, query, turn != nullptr);
+					partial += wFv * (DistanceSquared(cand.lFootVel, query.lFootVel) + DistanceSquared(cand.rFootVel, query.rFootVel));
+					partial += wHv * DistanceSquared(cand.hipsVel, query.hipsVel);
 
 					const float cost = std::max(0.0f, partial + transitionBias);
 					if (cost < bestCost) {
@@ -2175,13 +2225,6 @@ namespace OSF::Locomotion::Matching
 			const float qDispX = query.trajPosXY[3][0] - query.trajPosXY[2][0];
 			const float qDispY = query.trajPosXY[3][1] - query.trajPosXY[2][1];
 
-			auto sq3 = [](const float a[3], const float b[3]) noexcept {
-				const float dx = a[0] - b[0];
-				const float dy = a[1] - b[1];
-				const float dz = a[2] - b[2];
-				return dx * dx + dy * dy + dz * dz;
-			};
-
 			auto scoreStrafeCurrent = [&](const MmdbFrame& cand, const ClipEntry& clip) noexcept {
 				const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && !activelyMoving &&
 				                          !stationaryTurn && (query.actualSpeedXY < 0.25f);
@@ -2212,9 +2255,9 @@ namespace OSF::Locomotion::Matching
 				}
 				const float spdErr = cand.rootSpeedXY - query.smoothedSpeedXY;
 				cost += w.rootSpeed * (spdErr * spdErr);
-				cost += w.footPos * (sq3(cand.lFootLocal, query.lFootLocal) + sq3(cand.rFootLocal, query.rFootLocal));
-				cost += w.footVel * (sq3(cand.lFootVel, query.lFootVel) + sq3(cand.rFootVel, query.rFootVel));
-				cost += w.hipsVel * sq3(cand.hipsVel, query.hipsVel);
+				cost += w.footPos * FootPositionError(cand, query, false);
+				cost += w.footVel * (DistanceSquared(cand.lFootVel, query.lFootVel) + DistanceSquared(cand.rFootVel, query.rFootVel));
+				cost += w.hipsVel * DistanceSquared(cand.hipsVel, query.hipsVel);
 
 				if (!activelyMoving) {
 					if (!stationaryTurn && query.actualSpeedXY < 0.30f && !clip.isLoop && !clip.isMicroStep) {
@@ -2553,12 +2596,12 @@ namespace OSF::Locomotion::Matching
 							continue;
 						}
 					}
-					partial += wFp * (sq3(cand.lFootLocal, query.lFootLocal) + sq3(cand.rFootLocal, query.rFootLocal));
+					partial += wFp * FootPositionError(cand, query, false);
 					if (partial >= bestCost) {
 						continue;
 					}
-					partial += w.footVel * (sq3(cand.lFootVel, query.lFootVel) + sq3(cand.rFootVel, query.rFootVel));
-					partial += w.hipsVel * sq3(cand.hipsVel, query.hipsVel);
+					partial += w.footVel * (DistanceSquared(cand.lFootVel, query.lFootVel) + DistanceSquared(cand.rFootVel, query.rFootVel));
+					partial += w.hipsVel * DistanceSquared(cand.hipsVel, query.hipsVel);
 
 					const float cost = std::max(0.0f, partial);
 					if (cost < bestCost) {

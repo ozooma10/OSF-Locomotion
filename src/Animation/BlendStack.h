@@ -22,7 +22,17 @@ namespace OSF::Locomotion::Animation
 	{
 		kQuintic = 0,     // Default C2 quintic smoothstep
 		kResponsive = 1,  // C1 cubic smoothstep 3u^2 - 2u^3 (crisp zero-whip ballistic takeoff/landing)
+		kQuadraticInOut,
 	};
+
+	[[nodiscard]] inline float BlendWeight(BlendCurve curve, float u) noexcept
+	{
+		if (curve == BlendCurve::kQuadraticInOut) {
+			const float t = std::min(u, 1.0f - u);
+			return u < 0.5f ? 2.0f * t * t : 1.0f - 2.0f * t * t;
+		}
+		return curve == BlendCurve::kResponsive ? Math::Smoothstep(0.0f, 1.0f, u) : Math::QuinticSmoothstep(u);
+	}
 
 	struct BlendStackSlot
 	{
@@ -492,12 +502,8 @@ namespace OSF::Locomotion::Animation
 				} else {
 					const float uLower = (s.fadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.fadeDuration, 0.0f, 1.0f) : 1.0f;
 					const float uUpper = (s.upperFadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.upperFadeDuration, 0.0f, 1.0f) : 1.0f;
-					const float kLower = (s.curve == BlendCurve::kResponsive)
-						? Math::Smoothstep(0.0f, 1.0f, uLower)
-						: Math::QuinticSmoothstep(uLower);
-					const float kUpper = (s.curve == BlendCurve::kResponsive)
-						? Math::Smoothstep(0.0f, 1.0f, uUpper)
-						: Math::QuinticSmoothstep(uUpper);
+					const float kLower = BlendWeight(s.curve, uLower);
+					const float kUpper = BlendWeight(s.curve, uUpper);
 					const float kRoot = (s.rootFadeDuration == s.fadeDuration) ? kLower :
 						Math::QuinticSmoothstep(std::clamp(s.fadeElapsed / s.rootFadeDuration, 0.0f, 1.0f));
 					s.rootWeight = remRoot * kRoot;

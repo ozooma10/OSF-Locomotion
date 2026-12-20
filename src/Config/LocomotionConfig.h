@@ -146,12 +146,14 @@ namespace OSF::Locomotion::Config
 				// Follow a walk reversal through the plant, then ease any
 				// residual mesh rotation out during the standing step.
 				if (clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk)
-					cfg.accumulateHalfLifeSec = 0.14f;
+					cfg.accumulateHalfLifeSec = 0.095f;
+				if (clip.isTurn && !clip.isTurn180 && clip.gait == Matching::ClipGait::kRunTurn)
+					cfg.accumulateHalfLifeSec = 0.13f;
 				// On a walking cut the capsule can turn well ahead of the
 				// stance foot. Keep the offset through the braking crossfade.
 				if (clip.isTurn && !clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk) {
 					cfg.maxOffsetTurnRad = 1.75f;
-					cfg.accumulateHalfLifeSec = 0.42f;
+					cfg.accumulateHalfLifeSec = 0.31f;
 				}
 				if (clip.isStop && brake.fromWalkCut && brake.style == Matching::StopStyle::kForward) {
 					cfg.idleHalfLifeSec = 0.17f;
@@ -210,6 +212,7 @@ namespace OSF::Locomotion::Config
 			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
 			trajectory.smoothCamera = mover.smoothCamera;
 			trajectory.resolveReversalSide = mover.resolveReversalSide;
+			trajectory.matchPivotTiming = mover.matchPivotTiming;
 		}
 
 		[[nodiscard]] static const char* SpeedProfileName(SpeedProfile speed) noexcept
@@ -345,6 +348,7 @@ namespace OSF::Locomotion::Config
 				p.mover.jogCurve = weightedSteering;
 				p.mover.smoothCamera = true;
 				p.mover.resolveReversalSide = true;
+				p.mover.matchPivotTiming = true;
 				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
 				p.mover.brakeSmoothingSec = 0.096f;
 				p.mover.stopDragRate = 2.65f;

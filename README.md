@@ -65,7 +65,7 @@ Select a dimmed option to see what turns it on. Enable both **360 movement** and
 | Vanilla | 1.09 / 5.00 / 7.75 | Keep Starfield's original travel speeds. |
 | Custom | Set each in **Custom speeds** | Mix speeds. Switching profiles keeps your custom values for later. |
 
-**Responsive** is the default movement style. It eases into the first step, carries momentum through curves and gives the character room to finish a running stop. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
+**Responsive** is the default movement style. It eases into the first step and carries momentum through curves. If you reverse direction, the character brakes into a planted step while turning, then pushes off the other way. The heel can rise over a planted forefoot while the other foot settles. Choose **Snappy** for the quickest starts and shortest stops or **Weighted** for slower acceleration and a shorter jog stop than Responsive.
 
 In the INI, use `SpeedProfile = FastSprint` without a space for Fast Sprint. For Matched, Fast Sprint or Vanilla, set `WalkSpeedMps` to override walking speed. Set it to `0` or comment it out to return to the profile's speed. Custom uses its own walking speed.
 

@@ -124,6 +124,17 @@ namespace OSF::Locomotion::Movement
 			float sprintTurn = 1.0f;
 		};
 
+		// Normalized remaining speed fitted to 60 Hz Mover walk and run
+		// reversals. Ramp the brake over the first 120 ms, then taper it
+		// toward the plant. Ratios of consecutive samples are rate independent.
+		[[nodiscard]] static float PivotMomentum(float elapsed, float duration) noexcept
+		{
+			constexpr float ramp = 0.12f;
+			const float t = elapsed < ramp ? 0.5f * elapsed * elapsed / ramp : elapsed - 0.5f * ramp;
+			const float u = std::min(t / (duration - 0.5f * ramp), 1.0f);
+			return (1.0f - u) * (1.0f - 0.38f * u);
+		}
+
 		struct Config
 		{
 			Response response{};
@@ -172,6 +183,7 @@ namespace OSF::Locomotion::Movement
 			float inputDirHalfLifeSec = 0.0f;     // 0 = instant WASD steps; ~0.022s = analog-like keyboard turn slew
 			bool smoothCamera = false;
 			bool resolveReversalSide = false;
+			bool matchPivotTiming = false;
 			std::optional<Steering> jogCurve;
 			std::optional<Launch> straightLaunch;
 		};
@@ -213,6 +225,7 @@ namespace OSF::Locomotion::Movement
 			bool  inReversalPivot = false;
 			float reversalTargetYaw = 0.0f;
 			float reversalPivotElapsed = 0.0f;
+			float pivotBrakeSec = 0.0f;
 		};
 
 		// Loop-invariant exponential factors for fixed-dt rollouts (eliminates ~240 exp() calls per rollout).
@@ -284,6 +297,7 @@ namespace OSF::Locomotion::Movement
 				.inReversalPivot = m_inReversalPivot,
 				.reversalTargetYaw = m_reversalTargetYaw,
 				.reversalPivotElapsed = m_reversalPivotElapsed,
+				.pivotBrakeSec = m_inReversalPivot ? m_pivotBrakeSec : 0.0f,
 			};
 		}
 
@@ -313,6 +327,7 @@ namespace OSF::Locomotion::Movement
 			m_circlingTimeSec = std::isfinite(state.circlingTimeSec) ? std::clamp(state.circlingTimeSec, 0.0f, 2.0f) : 0.0f;
 			m_circlingSign = std::isfinite(state.circlingSign) ? state.circlingSign : 0.0f;
 			m_inReversalPivot = state.inReversalPivot;
+			m_pivotBrakeSec = state.pivotBrakeSec >= 0.12f && state.pivotBrakeSec <= 0.30f ? state.pivotBrakeSec : 0.0f;
 			m_reversalTargetYaw = std::isfinite(state.reversalTargetYaw) ? state.reversalTargetYaw : 0.0f;
 			m_reversalPivotElapsed = std::isfinite(state.reversalPivotElapsed) ? std::max(0.0f, state.reversalPivotElapsed) : 0.0f;
 		}
@@ -336,6 +351,7 @@ namespace OSF::Locomotion::Movement
 			m_circlingTimeSec = 0.0f;
 			m_circlingSign = 0.0f;
 			m_inReversalPivot = false;
+			m_pivotBrakeSec = 0.0f;
 			m_reversalTargetYaw = 0.0f;
 			m_reversalPivotElapsed = 0.0f;
 			m_hasPrevCap = false;
@@ -686,7 +702,9 @@ namespace OSF::Locomotion::Movement
 					(std::abs(m_prevYawVel) > 2.5f) &&
 					(headingErr * m_turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
-				const float minRevSpeed = ((crouchMode || walkMode) ? 1.25f : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
+				const float slowThreshold = cfg.matchPivotTiming && walkMode && !crouchMode ?
+					std::min(1.25f, 0.8f * cfg.walkSpeedMps) : 1.25f;
+				const float minRevSpeed = ((crouchMode || walkMode) ? slowThreshold : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
 				// A fresh about-face from straight travel must not inherit a turn
 				// from several strides ago. Keep real angular momentum, otherwise
 				// take the shorter arc. Inside the same tolerance used for
@@ -702,6 +720,11 @@ namespace OSF::Locomotion::Movement
 				}
 				if (speedBefore >= minRevSpeed && velDot < revDotThresh) {
 					m_inReversalPivot = true;
+					// Freeze the braking gait at entry. The sprint plant follows
+					// its longer, authored braking stride even if Shift is lifted.
+					m_pivotBrakeSec = cfg.matchPivotTiming && velDot < -0.90f && !sprintHeld &&
+						speedBefore <= (cfg.jogSpeedMps + 0.25f) * effScale ?
+						(walkMode || crouchMode ? 0.267f : 0.30f) : 0.0f;
 					m_reversalTargetYaw = desiredWorldYaw;
 					m_reversalPivotElapsed = 0.0f;
 					if (!wrappingOpposite && std::abs(headingErr) < kPi - 0.12f) {
@@ -711,7 +734,6 @@ namespace OSF::Locomotion::Movement
 					m_turnSign = (headingErr >= 0.0f) ? 1.0f : -1.0f;
 				}
 			} else {
-				m_reversalPivotElapsed += dt;
 				// Follow continued mouse sweep in the committed turn direction so sweeping slightly
 				// past +-180 deg never prematurely cancels or flips the active Turn_180 pivot.
 				const float dTarget = WrapPi(desiredWorldYaw - m_reversalTargetYaw);
@@ -790,7 +812,16 @@ namespace OSF::Locomotion::Movement
 				!m_inReversalPivot && !curve && vFwd >= 0.0f && vFwd < targetSpeed &&
 				vLatMag < 0.10f && std::abs(headingErr) < 0.20f;
 			const Launch* launch = m_launching ? &*cfg.straightLaunch : nullptr;
-			if (landHoldActive) {
+			// Carry the approach stride into a head-on reversal. The outgoing
+			// loop can be much faster or slower than the plant, so its blend
+			// weight must not dictate when the capsule changes direction.
+			const bool plant = m_pivotBrakeSec > 0.0f && m_inReversalPivot && !landHoldActive &&
+				vFwd < 0.0f && (velDot < -0.90f || speedBefore <= 0.25f);
+			if (plant) {
+				const float before = PivotMomentum(m_reversalPivotElapsed, m_pivotBrakeSec);
+				const float after = PivotMomentum(m_reversalPivotElapsed + dt, m_pivotBrakeSec);
+				vFwd *= before > 0.0f ? after / before : 0.0f;
+			} else if (landHoldActive) {
 				const float absFwd = std::abs(vFwd);
 				if (absFwd > cfg.stopSnapSpeedMps) {
 					const float decel = absFwd * 4.0f + 12.0f;
@@ -887,9 +918,10 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::max(targetSpeed, vFwd - decel * dt);
 			}
 
+			if (!plant || vFwd >= 0.0f) m_pivotBrakeSec = 0.0f;
 			float nextVx = desX * vFwd + vLatX;
 			float nextVy = desY * vFwd + vLatY;
-			if (cfg.accelSmoothHalfLifeSec > 1e-4f && !rmTurnCoupled && !landHoldActive) {
+			if (cfg.accelSmoothHalfLifeSec > 1e-4f && !plant && !rmTurnCoupled && !landHoldActive) {
 				// UE 5.8 Mover C2 jerk-limited S-curve acceleration ramp: eliminates infinite-jerk acceleration
 				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s.
 				const float rawAx = (nextVx - m_vx) / dt;
@@ -961,7 +993,7 @@ namespace OSF::Locomotion::Movement
 			} else if (m_inReversalPivot && steerSprint) {
 				// Ease into the faster exit rate across the planted step.
 				maxTurnRate = std::lerp(cfg.brakeTurnRateRadS, cfg.exitTurnRateRadS,
-					Math::Smoothstep(-1.5f, 1.0f, vFwd));
+					Math::Smoothstep(-2.1f, 1.0f, vFwd));
 			} else if (inRevBrake) {
 				maxTurnRate = cfg.brakeTurnRateRadS;
 			} else if (m_inReversalPivot) {
@@ -1056,6 +1088,7 @@ namespace OSF::Locomotion::Movement
 				}
 			}
 			if (m_inReversalPivot) {
+				m_reversalPivotElapsed += dt;
 				m_activeTurnSign = m_turnSign;
 			} else if (std::abs(out.yawVelRadS) > 0.65f || absAimErr > 0.45f) {
 				m_activeTurnSign = (aimErr >= 0.0f) ? 1.0f : -1.0f;
@@ -1275,6 +1308,7 @@ namespace OSF::Locomotion::Movement
 		bool  m_inReversalPivot = false;
 		float m_reversalTargetYaw = 0.0f;
 		float m_reversalPivotElapsed = 0.0f;
+		float m_pivotBrakeSec = 0.0f;
 		bool  m_hasPrevCap = false;
 		float m_prevCapX = 0.0f;
 		float m_prevCapY = 0.0f;

@@ -442,11 +442,35 @@ namespace OSF::Locomotion::Matching
 		}
 	};
 
+	// Pivot pose channels use foot_l relative to foot_r and a shared
+	// velocity scale for both feet. Store inverse squared mean distances
+	// so the search needs neither division nor a per-frame bank scan.
+	struct TurnNormalization
+	{
+		float separation = 1.0f;
+		float velocity = 1.0f;
+	};
+
 	struct MotionDatabase
 	{
 		std::filesystem::path   rootDir;
 		std::vector<ClipEntry>  clips;
 		std::vector<MmdbFrame>  frames;
+		std::array<TurnNormalization, 4> turnNormalization{};
+
+		[[nodiscard]] static constexpr unsigned TurnGroup(ClipGait gait) noexcept
+		{
+			if (gait == ClipGait::kCrouch) return 0;
+			if (gait == ClipGait::kWalk) return 1;
+			return gait == ClipGait::kSprint ? 3u : 2u;
+		}
+
+		[[nodiscard]] const TurnNormalization* TurnChannels(const ClipEntry& clip) const noexcept
+		{
+			if (!clip.isTurn && !(clip.isStart && clip.turnDir != 0)) return nullptr;
+			return &turnNormalization[TurnGroup(clip.gait)];
+		}
+
 		// Reverse lookup from global frame index -> (clipIndex, localFrameIndex).
 		std::vector<std::uint16_t> frameClipIndex;
 		std::vector<std::uint16_t> frameLocalIndex;
@@ -510,8 +534,59 @@ namespace OSF::Locomotion::Matching
 			}
 		}
 
+		void BuildTurnNormalization() noexcept
+		{
+			struct Channel
+			{
+				float mean[3]{};
+				float sum = 0.0f;
+				unsigned count = 0;
+
+				void Sample(const float* v, const float* origin, bool centered) noexcept
+				{
+					float lengthSq = 0.0f;
+					if (!centered) ++count;
+					for (unsigned j = 0; j < 3; ++j) {
+						const float delta = v[j] - (origin ? origin[j] : 0.0f) - mean[j];
+						if (centered) lengthSq += delta * delta;
+						else mean[j] += delta / count;
+					}
+					if (centered) sum += std::sqrt(lengthSq);
+				}
+
+				[[nodiscard]] float Scale(float reference = 1.0f) const noexcept
+				{
+					// Degenerate or missing channels retain unit weight.
+					if (sum <= 0.001f * count) return 1.0f;
+					const float inverse = reference * count / sum;
+					return inverse * inverse;
+				}
+			};
+			std::array<Channel, 4> position{}, velocity{};
+			for (bool centered : { false, true }) {
+				for (const auto& clip : clips) {
+					if (!clip.isTurn || clip.startFrameIndex >= frames.size() ||
+					    clip.frameCount > frames.size() - clip.startFrameIndex) continue;
+					const auto group = TurnGroup(clip.gait);
+					const auto first = clip.hasBakedEntryWindow ? clip.entryStartFrame : 0u;
+					const auto end = clip.hasBakedEntryWindow ? std::min(clip.entryEndFrame, clip.frameCount) : clip.frameCount;
+					for (auto i = first; i < end; ++i) {
+						const auto& frame = frames[clip.startFrameIndex + i];
+						position[group].Sample(frame.lFootLocal, frame.rFootLocal, centered);
+						velocity[group].Sample(frame.lFootVel, nullptr, centered);
+						velocity[group].Sample(frame.rFootVel, nullptr, centered);
+					}
+				}
+			}
+			for (unsigned i = 0; i < turnNormalization.size(); ++i) {
+				// Existing velocity weights already assume a 3.5 m/s deviation.
+				turnNormalization[i] = { position[i].Scale(), velocity[i].Scale(3.5f) };
+			}
+		}
+
 		void BuildSearchIndex()
 		{
+			BuildTurnNormalization();
 			soaTrajBlocks.clear();
 			soaDirBlocks.clear();
 			soaPoseBlocks.clear();

@@ -246,15 +246,23 @@ During a continuous camera pan, Responsive lets travel follow the camera faster 
 
 For a grounded, full-body camera turn, each clip applies its stride correction to `C_Hips`. This keeps the legs aligned with travel while the spine follows the body. Releasing movement keeps the correction on the hips through braking. If the pan has ended, the body eases toward the last travel heading. Moving the camera again during recovery leaves that target fixed. The [matching replay](../tests/MatchingTest.cpp) measures the blended COM after orientation warping and foot placement.
 
-Responsive recognizes a sustained sharp walk or jog cut after 32 ms. A walking loop holds its heading through that interval so the body can rotate with the planted turn. Releasing a walking quarter turn with less than 65° left lets the planted step finish with a forward brake. A sharp cut out of a brake can enter a turn immediately.
+Responsive matches moving turns using the position of one foot relative to the other and the velocity of each foot. The search index measures the spread of each channel across the eligible turn frames for crouch, walk, jog and sprint separately. Both feet share the same velocity scale. This makes stance and lead leg matter even when both feet are offset from the root.
+
+The default turn blend uses the quadratic ease-in and ease-out measured in the 60 Hz Mover traces. The upper and lower body blend over 300 ms. A sprint or a faster-than-jog approach to a half turn uses 250 ms so the incoming foot can take weight. Jogging starts to steer the root sooner, while the legs finish the full blend.
+
+Responsive recognizes a sustained sharp walk or jog cut after 32 ms. A walking loop holds its heading through that interval so the body can rotate with the planted turn. During a rapid camera sweep, it looks 75 ms ahead before starting a quarter turn. If the sweep will reach the reversal range, it skips the intermediate cut. Once a pivot starts, the character can keep turning toward the target even after the velocity changes direction. Releasing the keys or steering back can still interrupt it.
+
+Releasing a walking quarter turn with less than 65° left lets the planted step finish with a forward brake. A sharp cut out of a brake can enter a turn immediately.
 
 On a fresh reversal near 180°, the controller preserves ongoing rotation or takes the shorter arc. Within 0.005 radians of a tie from straight travel, the dominant camera-relative input decides the side. Backward and left inputs turn left. Forward and right inputs turn right. The matcher uses that direction even below the walking pivot threshold.
+
+For head-on reversals at walking, crouching or jogging speed, the controller ramps up braking over 120 ms and eases into the plant. The target time to zero forward speed is 267 ms at a walk or crouch and 300 ms at a jog. The trajectory prediction uses the same braking clock. The body starts to rotate during braking.
 
 In a walking reversal, the controller can turn the capsule independently of the clip. Responsive reduces the clip's contribution if less than 135° of rotation remains at the plant. This keeps an early turn on one foot from finishing before the corresponding step on the other foot.
 
 Jogging reversals start up to 300 ms before the plant and use 98–105% of the configured turn rate. At entry, [TurnPhaseMatcher](../src/Matching/TurnPhaseMatcher.h) samples the rotation left 100 ms after the plant. If more than 90° remains, it increases steering toward the requested heading so that either lead foot can reach roughly halfway by push-off. This leaves the clip's step timing intact.
 
-In a Responsive sprint, the controller steers through the braking stride while the clip controls the speed of the plant and push-off. The torso follows the controller through the turn, including when sprint drops to a jog. Each fading turn keeps its stride correction on the hips. The standard entry blend takes 220 ms for a quarter turn and 210 ms for a half turn. The visible body's angular acceleration is limited to about 60 rad/s² during steering.
+In a Responsive sprint, the controller steers through the braking stride while the clip controls the speed of the plant and push-off. The torso follows the controller through the turn, including when sprint drops to a jog. Each fading turn keeps its stride correction on the hips. The visible body's angular acceleration is limited to about 60 rad/s² during steering.
 
 On release, the last held pose determines the brake. The capsule continues turning for the first movement step while the matcher selects the stop. The body limits its angular acceleration during the handoff. On level ground, walking reversals with up to 5 cm of predicted travel can finish in place. A jog can finish in place with up to 12 cm of travel during the first 100 ms of clip time from the plant. Outside that window the moving brake carries some of the incoming rotation. For the first 150 ms after a pivot, a straight release with a steady camera can finish the last few degrees without adding the turn's momentum a second time.
 

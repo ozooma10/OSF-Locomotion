@@ -39,6 +39,8 @@ namespace OSF::Locomotion::Matching
 		bool  preparingWalkCut = false;  // keep the stance while a sharp walking cut is being confirmed
 		bool  cameraSteering = false;    // keep stride corrections below the steering torso
 		bool  steerSprint = false;       // keep steering through a sprint turn even if the gait changes
+		bool  matchPivotTiming = false;
+		float desiredFacingDeltaCw = 0.0f; // still meaningful when travel speed falls to zero
 		bool  sprintHeld = false;
 		bool  brakingFromSprint = false;
 		bool  walkMode = false;
@@ -140,6 +142,7 @@ namespace OSF::Locomotion::Matching
 			std::optional<Movement::SmoothMover::Steering> jogCurve;
 			bool smoothCamera = false;
 			bool resolveReversalSide = false;
+			bool matchPivotTiming = false;
 			std::optional<Movement::SmoothMover::Launch> straightLaunch;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
 			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
@@ -182,6 +185,7 @@ namespace OSF::Locomotion::Matching
 				m.jogCurve = jogCurve;
 				m.smoothCamera = smoothCamera;
 				m.resolveReversalSide = resolveReversalSide;
+				m.matchPivotTiming = matchPivotTiming;
 				m.straightLaunch = straightLaunch;
 				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
 				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
@@ -744,6 +748,8 @@ namespace OSF::Locomotion::Matching
 			m_steerSprint = cfg.smoothCamera && hasMoveInput && !isCrouching && !walkMode &&
 				(effSprint || (m_steerSprint && outgoing && outgoing->isTurn));
 			ioQuery.steerSprint = m_steerSprint;
+			ioQuery.matchPivotTiming = cfg.matchPivotTiming;
+			ioQuery.desiredFacingDeltaCw = Math::WrapPi(desiredWorldYaw - headingRad);
 			ioQuery.cameraSteering = m_cameraApproach || m_steerSprint;
 			ioQuery.sprintHeld = effSprint;
 			// Stop matching runs after the release debounce. A sprint can be
@@ -769,6 +775,7 @@ namespace OSF::Locomotion::Matching
 					StopFacing::Predict(approachHeading, releaseFacing, vx, vy,
 						m_smoothedHeadingYawRateCw, m_smoothedCamYawRateCw,
 						m_wasReversing ? m_lastTurnSign : 0.0f, pivot ? outgoing : nullptr) : StopFacing{};
+				if (cfg.matchPivotTiming && pivot && m_stopFacing.fromTurn) m_stopFacing.pivotGait = outgoing->gait;
 				// Once the camera has stopped, finish the remaining angle toward
 				// the last movement vector. A new pan during braking cannot steer it.
 				const float remaining = Math::WrapPi(releaseFacing - approachHeading);
@@ -1220,6 +1227,8 @@ namespace OSF::Locomotion::Matching
 			ioQuery.preparingWalkCut = false;
 			ioQuery.cameraSteering = false;
 			ioQuery.steerSprint = m_steerSprint = false;
+			ioQuery.matchPivotTiming = false;
+			ioQuery.desiredFacingDeltaCw = 0.0f;
 			m_cameraApproach = false;
 			ioQuery.sprintHeld = effSprint;
 			ioQuery.brakingFromSprint = false;

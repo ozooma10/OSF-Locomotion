@@ -3741,6 +3741,7 @@ namespace
 		double t;
 		bool sprint = false;
 		bool walk = false;
+		bool crouch = false;
 	};
 	struct ReplayFacing
 	{
@@ -3749,6 +3750,7 @@ namespace
 		Vec3 toe[2], ankle[2];
 		float kneeWidth, thighGap;
 		float pelvis, shoulders;
+		float forwardSpeed;
 	};
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
@@ -3958,7 +3960,7 @@ namespace
 
 			const bool walking = (walk || rows[i].walk) && mag > 0.08f;
 			const bool sprinting = !walking && rows[i].sprint && mag > 0.08f;
-			const auto out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, false, rm);
+			const auto out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, rows[i].crouch, rm);
 			const float prevHdg = hdg;
 			float commitYaw = out.stopHeading.Active() ? 0.0f : out.yawVelRadS * dt;
 			float localX = 0.0f, localY = 0.0f;
@@ -3979,7 +3981,7 @@ namespace
 			const float preVis = orb.VisualWorldHeading(hdg);
 			const auto movement = sm.CapturePredictionState();
 			tp.UpdateHistory(now, capX, capY, preVis, camYaw, mx, my, sprinting, walking, q,
-				feel.trajectory, out.inReversalPivot, false, out.committedTurnSign,
+				feel.trajectory, out.inReversalPivot, rows[i].crouch, out.committedTurnSign,
 				true, out.velX, out.velY, 1.0f, -1.0f, out.activeTurnSign, dt, &movement,
 				curC >= 0 ? &db.clips[curC] : nullptr);
 			if (!db.hasDirectionalStops) q.stopFacing = {};
@@ -4025,7 +4027,9 @@ namespace
 			if (curIsT180 && q.isMoving) { tp.PredictFuture(q); predDone = true; }
 			const bool t180Canc = curIsT180 && q.isMoving &&
 				MotionMatcher::IsTurn180Cancelled(db.clips[curC], q, static_cast<std::uint32_t>(std::max(0, cf)));
-			const bool curCommitT180 = curIsT180 && q.isMoving && (cf <= 54) && !t180Canc;
+			std::uint32_t lockStart{}, lockEnd{};
+			if (curIsT180) MotionMatcher::Turn180LockWindow(db.clips[curC], q, lockStart, lockEnd);
+			const bool curCommitT180 = curIsT180 && q.isMoving && cf <= static_cast<int>(lockEnd) && !t180Canc;
 			const bool effRev = out.inReversalPivot || q.inReversal;
 			const bool revTrig = effRev && !prevRev;
 			prevRev = effRev;
@@ -4086,10 +4090,8 @@ namespace
 					else if (nc.isStop) bDur = MotionMatcher::StopEntryBlendSec(nc, q);
 					else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 					else if (forceSw) bDur = 0.20f;
-					if (!entering) {
-						const float maxBlend = nc.isStandTurn ? .14f : nc.isTurn && nc.isTurn180 ? .21f : .45f;
-						bDur = std::clamp(bDur * feel.blendScale, .08f, maxBlend);
-					}
+					const bool matchedTurn = q.matchPivotTiming && nc.isTurn;
+					if (!entering) bDur = MotionMatcher::ScaledBlendSec(nc, q, bDur, feel.blendScale);
 					const auto& eMf = db.frames[nc.startFrameIndex + m.localFrame];
 					float vDot = 1.0f;
 					if (nc.isStart && q.isMoving && out.speed > 0.25f) {
@@ -4107,10 +4109,11 @@ namespace
 						OrientationWarper::ComputeTargetWarpCw(tp.SmoothedVelX(), tp.SmoothedVelY(), preVis,
 							eMf.trajPosXY[1][0], eMf.trajPosXY[1][1], eMf.enableWarping, {});
 					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, initialWarp, bDur)) {
-						auto& incoming = bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp, BlendCurve::kQuintic,
+						auto& incoming = bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp,
+							matchedTurn ? BlendCurve::kQuadraticInOut : BlendCurve::kQuintic,
 							MotionMatcher::InitialBlendElapsed(nc, q, dt, bDur),
-							MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
-							MotionMatcher::StopRootBlendScale(nc, q));
+							matchedTurn ? 1.0f : MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
+							MotionMatcher::RootBlendScale(nc, q));
 						incoming.poseIndex = SprintPivotPose(db, curC, q);
 						BrakeOutgoingSprint(bs, db, nc, q);
 					}
@@ -4193,7 +4196,7 @@ namespace
 					const bool oppPrim = (std::abs(primYawCcw) > 0.35f) && (sYawCcw * primYawCcw < 0.0f);
 					if (oppCap || oppPrim) sYawCcw = 0.0f;
 				}
-				effYawCcw += sYawCcw * w;
+				effYawCcw += sYawCcw * (q.matchPivotTiming && actClip.isTurn ? slots[si].rootWeight : w);
 				rootYaw.Add(sc, slots[si].rootWeight, sYawCcw, slots[si].localTimeSec, remaining, feel.mover.smoothCamera);
 				cL += contact.contactL * w;
 				cR += contact.contactR * w;
@@ -4351,7 +4354,7 @@ namespace
 					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop(),
 					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
 					{ curWL, curWR }, kneeWidth, thighGap,
-					hdg + std::atan2(-hipAxis.y, hipAxis.x), hdg + std::atan2(-shoulderAxis.y, shoulderAxis.x) });
+					hdg + std::atan2(-hipAxis.y, hipAxis.x), hdg + std::atan2(-shoulderAxis.y, shoulderAxis.x), out.velY });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -5390,6 +5393,8 @@ namespace
 				Check(facing[start - 1].loop && sawTurn, "Sprint sweep enters a planted turn from a steady loop");
 				Check(slowest > 1.5f && minCap > 1.5f, "Sprint capsule and body keep turning through the braking stride");
 				Check(peak < 61.0f, "Sprint pose does not snap on turn entry or push-off");
+				if (progress <= 0.30f * std::abs(angle) || error >= 5.0f)
+					std::printf("Sprint sweep: %d Hz %.0f deg sprint %.2f progress %.2f error %.2f\n", hz, angle, sprintUntil, progress, error);
 				Check(progress > 0.30f * std::abs(angle) && error < 5.0f, "Sprint steering reaches the target without excessive lag");
 			}
 		}
@@ -5434,8 +5439,117 @@ namespace
 				const auto progress = [&](float time) {
 					return side * WrapPi(facing[start + static_cast<int>(std::round(time * hz))].visual) * kRadToDeg;
 				};
+				if (progress(.6f) >= 76 || progress(.87f) < 81 || progress(1.f) > 92)
+					std::printf("Walk cut: %d Hz %.0f progress %.2f %.2f %.2f\n", hz, side, progress(.6f), progress(.87f), progress(1.f));
 				Check(progress(0.6f) < 76.0f && progress(0.87f) >= 81.0f && progress(1.0f) <= 92.0f,
 					"Walking brake finishes a quarter turn without rushing or planting twice");
+			}
+		}
+	}
+
+	void TestTurnPoseSelection()
+	{
+		// Both feet translated together still represent the same stride.
+		// The other pose is closer to the root but swaps the lead leg.
+		MotionDatabase db;
+		auto& clip = db.clips.emplace_back();
+		clip.gait = ClipGait::kRunTurn;
+		clip.isTurn = clip.hasBakedEntryWindow = true;
+		clip.frameCount = clip.entryEndFrame = 2;
+		clip.turnDir = 1;
+		db.frames.resize(2);
+		db.frames[0].lFootLocal[1] = .1f;
+		db.frames[0].rFootLocal[1] = -.1f;
+		db.frames[1].lFootLocal[1] = .2f;
+		db.frames[1].rFootLocal[1] = .8f;
+		db.BuildSearchIndex();
+		const auto norm = db.turnNormalization[MotionDatabase::TurnGroup(clip.gait)];
+		Check(std::abs(norm.separation - 6.25f) < .001f && norm.velocity == 1.0f,
+			"Turn channels normalize the mean foot separation deviation and tolerate static velocities");
+		QueryFeatures q{};
+		q.isMoving = q.sustainedCut90 = q.matchPivotTiming = true;
+		q.desiredSpeedXY = q.actualSpeedXY = q.smoothedSpeedXY = 3.8f;
+		q.desiredFacingDeltaCw = q.turnAngleRad = 1.6f;
+		q.lFootLocal[1] = -.3f;
+		q.rFootLocal[1] = .3f;
+		const auto indexed = MotionMatcher::Search(db, q, -1, 0);
+		db.hasSearchIndex = false;
+		const auto scalar = MotionMatcher::Search(db, q, -1, 0);
+		Check(indexed.switched && indexed.localFrame == 1 && scalar.localFrame == indexed.localFrame &&
+			std::abs(indexed.cost - scalar.cost) < .0001f, "Both search paths preserve the relative stance");
+		q.camYawRateCw = 6.5f;
+		Check(!MotionMatcher::IsClipAllowedForQuery(clip, q), "A fast camera sweep can pass through 90 without starting a cut");
+		q.camYawRateCw = 0.f;
+		Check(MotionMatcher::IsClipAllowedForQuery(clip, q), "An intentional 90 degree cut remains available");
+
+		clip.isTurn180 = true;
+		clip.apexFrame = 36;
+		q.turnAngleRad = 0.f;
+		Check(!MotionMatcher::IsTurn180Cancelled(clip, q, 33), "A moving plant keeps turning as the travel direction settles");
+		q.desiredFacingDeltaCw = -.8f;
+		Check(MotionMatcher::IsTurn180Cancelled(clip, q, 33), "Turning back still interrupts an abandoned plant");
+
+		BlendStack stack;
+		stack.PushClip(0, 0.f, true, 1.f, 1.f, .1f);
+		stack.PushClip(1, 0.f, false, 1.f, 1.f, MotionMatcher::TurnEntryBlendSec(clip, q), 0.f,
+			BlendCurve::kQuadraticInOut);
+		// Relative turn weights from the 60 Hz Mover run.
+		for (int tick = 1; tick <= 18; ++tick) {
+			stack.AdvanceSlots(1.f / 60);
+			const float w = stack.PrimarySlot()->weight;
+			if (tick == 1 || tick % 3 == 0) {
+				constexpr float expected[]{ .0062f, .0556f, .2222f, .5f, .7778f, .9444f, 1.f };
+				Check(std::abs(w - expected[tick / 3]) < .0002f, "Turn blend follows the measured Mover weights");
+			}
+		}
+	}
+
+	void TestReversalMomentum(const MotionDatabase& db, const ClipLibrary& lib)
+	{
+		using namespace OSF::Locomotion::Config;
+		using OSF::Locomotion::Movement::SmoothMover;
+
+		// Compare a variable frame cadence with the same interval in a
+		// single step, including the state handed to trajectory prediction.
+		const auto cfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		SmoothMover mover;
+		mover.SeedVelocity(0.f, cfg.jogSpeedMps);
+		const auto first = mover.Step(0.f, -1.f, false, false, 0.f, 0.f, .012f, cfg);
+		SmoothMover forecast;
+		forecast.RestorePredictionState(first.velX, first.velY, mover.CapturePredictionState());
+		const auto predicted = forecast.Step(0.f, -1.f, false, false, 0.f, 0.f, .048f, cfg);
+		const auto split = mover.Step(0.f, -1.f, false, false, 0.f, 0.f, .048f, cfg);
+		mover.SeedVelocity(0.f, cfg.jogSpeedMps);
+		const auto single = mover.Step(0.f, -1.f, false, false, 0.f, 0.f, .060f, cfg);
+		Check(single.inReversalPivot && std::abs(split.velY - single.velY) < .001f &&
+			std::abs(predicted.velY - single.velY) < .001f, "Variable steps and predicted reversals share the same brake clock");
+
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (auto gait : { ClipGait::kWalk, ClipGait::kCrouch, ClipGait::kRunTurn, ClipGait::kSprint }) {
+				const bool slow = gait == ClipGait::kWalk || gait == ClipGait::kCrouch;
+				const bool sprint = gait == ClipGait::kSprint;
+				const int start = 3 * hz;
+				std::vector<ReplayRow> rows;
+				for (int i = -start; i < hz; ++i) {
+					const float y = i < -2 * hz ? 0.f : i < 0 ? 1.f : -1.f;
+					rows.push_back({ 1.f / hz, 0.f, y, 0, 0, 0, 0, (i + start) / double(hz), sprint, false, gait == ClipGait::kCrouch });
+				}
+				std::vector<ReplayFacing> frames;
+				if (ReplayMovement(db, lib, rows, gait == ClipGait::kWalk, &frames, {}, false, {}) || frames.size() != rows.size()) {
+					Check(false, "Reversal momentum replay returned an incomplete trace");
+					continue;
+				}
+				int plant = start;
+				while (plant < start + hz && frames[plant].forwardSpeed > .01f) ++plant;
+				const float duration = (plant + 1 - start) / float(hz);
+				const float entry = frames[start - 1].forwardSpeed;
+				const float speed = frames[start + int(std::round(.10f * hz)) - 1].forwardSpeed;
+				const float target = slow ? .267f : .30f;
+				Check(frames[start + hz / 8].turn && frames.back().forwardSpeed < -.5f,
+					"Each gait enters a moving pivot and pushes off in the new direction");
+				Check(sprint ? duration >= .25f && duration < .55f : std::abs(duration - target) < .01f + 1.f / hz,
+					"Reversal brakes through the gait's plant before changing direction");
+				Check(speed > .62f * entry && speed < .98f * entry, "The first braking stride carries its approach momentum");
 			}
 		}
 	}
@@ -5476,6 +5590,8 @@ namespace
 					Check(handoff.standing, "A jog released at the plant finishes in place");
 				} else if (hold < 70) {
 					Check(handoff.refacing, "A moving reversal release keeps its braking step");
+					if (hold == 25 && (yaw(36) >= 162 || yaw(66) < 162))
+						std::printf("Release: %d Hz %s %.0f approach %d progress %.2f %.2f\n", hz, walk ? "walk" : "jog", direction, approach, yaw(36), yaw(66));
 					if (hold == 25)
 						Check(yaw(36) < 162 && yaw(66) >= 162, "Push-off brake avoids an early finish or a second long pivot");
 				} else {
@@ -5669,6 +5785,8 @@ namespace
 		TestConsecutiveSprintReversals(db, lib);
 		TestSprintPivotClearance(db, lib);
 		TestWalkCutEntry(db, lib);
+		TestTurnPoseSelection();
+		TestReversalMomentum(db, lib);
 		TestPivotTiming(db, lib);
 		TestPivotRelease(db, lib);
 		std::unordered_map<std::string, int> byName;
@@ -5896,11 +6014,12 @@ namespace
 						if (prevC < 0) bDur = 0.05f;
 						else if (db.clips[prevC].isStop && !holdingW && nc.gait == ClipGait::kIdle)
 							bDur = MotionMatcher::StopToIdleBlendSec(db.clips[prevC], q);
-						else if (nc.isTurn && nc.isTurn180) bDur = 0.17f;
+						else if (nc.isTurn) bDur = MotionMatcher::TurnEntryBlendSec(nc, q);
 						else if (nc.isStop) bDur = MotionMatcher::StopEntryBlendSec(nc, q);
 						else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 						else if (forceSw) bDur = 0.20f;
-						if (prevC >= 0) bDur = std::clamp(bDur * feel.blendScale, 0.08f, 0.45f);
+						if (prevC >= 0) bDur = MotionMatcher::ScaledBlendSec(nc, q, bDur, feel.blendScale);
+						const bool matchedTurn = q.matchPivotTiming && nc.isTurn;
 						const bool useDist = nc.isStop && !nc.isMicroStep && !holdingW &&
 							q.predictedStopDistM >= 0.0f && nc.stopZeroSpeedFrame > 0u;
 						const auto& eMf = db.frames[nc.startFrameIndex + m.localFrame];
@@ -5914,10 +6033,11 @@ namespace
 						if (prevC >= 0 && bs.PrepareInterruption(db, curC, false, feel.blendScale).useDeadBlend)
 							bs.FreezeDemotedBlendIn();
 						if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, 0.0f, bDur)) {
-							bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f, BlendCurve::kQuintic,
+							bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, 0.0f,
+								matchedTurn ? BlendCurve::kQuadraticInOut : BlendCurve::kQuintic,
 								MotionMatcher::InitialBlendElapsed(nc, q, dt, bDur),
-								MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
-								MotionMatcher::StopRootBlendScale(nc, q));
+								matchedTurn ? 1.0f : MotionMatcher::IsSpringRunStop(nc, q) ? 4.0f / 3.0f : (nc.isTurn && nc.isTurn180 ? 1.22f : 1.38f),
+								MotionMatcher::RootBlendScale(nc, q));
 						}
 						if (prevC >= 0 && (forceSw || nc.gait == ClipGait::kIdle)) {
 							footLock.SoftReleasePins();

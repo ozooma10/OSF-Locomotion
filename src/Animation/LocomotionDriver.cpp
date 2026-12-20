@@ -2009,11 +2009,9 @@ namespace OSF::Locomotion::Animation
 						} else if (forceImmediateSwitch) {
 							blendDur = combatMode ? 0.16f : 0.20f;
 						}
+						const bool matchedTurn = query.matchPivotTiming && nextClip.isTurn && !directEntry;
 						if (!entering && !wasIdleBreak) {
-							const float maxBlend = nextClip.isStandTurn
-								? 0.14f
-								: ((nextClip.isTurn && nextClip.isTurn180) ? 0.21f : 0.45f);
-							blendDur = std::clamp(blendDur * feelCfg.blendScale, 0.08f, maxBlend);
+							blendDur = Matching::MotionMatcher::ScaledBlendSec(nextClip, query, blendDur, feelCfg.blendScale);
 						}
 						if (directEntry) {
 							blendDur = transfer ? 0.090f : (nextClip.isLoop ? 0.16f : 0.105f);
@@ -2077,7 +2075,7 @@ namespace OSF::Locomotion::Animation
 						// Use a shorter delay on pivots.
 						const bool runningStop = !combatMode && !lowerBodyOnly &&
 							Matching::MotionMatcher::IsSpringRunStop(nextClip, query);
-						const float upperProfileScale = (combatMode || lowerBodyOnly)
+						const float upperProfileScale = (combatMode || lowerBodyOnly || matchedTurn)
 							? 1.0f
 							: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
 						const float initElapsed = entering ? 0.0f :
@@ -2106,7 +2104,7 @@ namespace OSF::Locomotion::Animation
 							// A paired sprint pose changes the leading leg. Give it the
 							// usual entry blend even when an interrupted slot is evicted.
 							// The movement clip and its braking clock start immediately.
-							const float duration = poseIndex == currentClip ? interruptDec.durationSec :
+							const float duration = !matchedTurn && poseIndex == currentClip ? interruptDec.durationSec :
 								std::max(interruptDec.durationSec, blendDur);
 							stackInertializer.TriggerTransition(displayedPose, duration, deadCfg);
 						} else if (!stopBlend) {
@@ -2116,9 +2114,9 @@ namespace OSF::Locomotion::Animation
 							auto& incoming = blendStack.PushClip(
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, blendDur, initOrientWarpCw,
-								responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+								matchedTurn ? BlendCurve::kQuadraticInOut : responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
 								initElapsed, runningStop ? 4.0f / 3.0f : upperProfileScale,
-								Matching::MotionMatcher::StopRootBlendScale(nextClip, query));
+								Matching::MotionMatcher::RootBlendScale(nextClip, query));
 							incoming.poseIndex = poseIndex;
 							if (!combatMode && !lowerBodyOnly) BrakeOutgoingSprint(blendStack, db, nextClip, query);
 							if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
@@ -2407,7 +2405,9 @@ namespace OSF::Locomotion::Animation
 						slotYawCcw = 0.0f;
 					}
 				}
-				out.effectiveYawRateCcw += slotYawCcw * w;
+				const float yawWeight = query.matchPivotTiming && activeClip.isTurn && useBlendProfile ?
+					slots[slotIdx].rootWeight : w;
+				out.effectiveYawRateCcw += slotYawCcw * yawWeight;
 				rootYaw.Add(sc, useBlendProfile ? slots[slotIdx].rootWeight : w, slotYawCcw,
 					slots[slotIdx].localTimeSec, remDesiredTurnCw,
 					feelCfg.mover.smoothCamera && !combatMode);
