@@ -716,6 +716,16 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] bool Empty() const noexcept { return clips.empty() || frames.empty(); }
 
+		// Live clip IDs can be absent during a handoff or left over from a larger bank.
+		[[nodiscard]] const ClipEntry* FindPlayableClip(std::int32_t index) const noexcept
+		{
+			if (static_cast<std::size_t>(index) >= clips.size()) return nullptr;
+			const auto& clip = clips[index];
+			if (!clip.frameCount || clip.startFrameIndex >= frames.size() ||
+			    clip.frameCount > frames.size() - clip.startFrameIndex) return nullptr;
+			return &clip;
+		}
+
 		// Returns linearly interpolated remaining authored stopping distance (m) at localTimeSec.
 		[[nodiscard]] float SampleRemainingStopDistM(const ClipEntry& clip, float localTimeSec) const noexcept
 		{

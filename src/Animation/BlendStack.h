@@ -39,6 +39,22 @@ namespace OSF::Locomotion::Animation
 		bool         active = false;
 		std::int32_t clipIndex = -1;
 		std::int32_t poseIndex = -1; // paired sprint take, or the movement clip itself
+
+		struct Clips
+		{
+			const Matching::ClipEntry& movement;
+			const Matching::ClipEntry& pose;
+		};
+
+		[[nodiscard]] std::optional<Clips> ResolveClips(const Matching::MotionDatabase& db) const noexcept
+		{
+			const auto* movement = db.FindPlayableClip(clipIndex);
+			if (!movement) return {};
+			const auto* pose = poseIndex == clipIndex ? movement : db.FindPlayableClip(poseIndex);
+			if (!pose) return {};
+			return Clips{ *movement, *pose };
+		}
+
 		float        localTimeSec = 0.0f;
 		float        durationSec = 0.0f;
 		float        playRate = 1.0f;

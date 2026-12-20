@@ -841,12 +841,13 @@ namespace OSF::Locomotion::Animation
 				clipIdx < 0 || static_cast<std::size_t>(clipIdx) >= bankClips.animations.size()) {
 				return false;
 			}
-			const auto& anim = *bankClips.animations[static_cast<std::size_t>(clipIdx)];
-			const float dur = anim.duration();
+			const auto* anim = bankClips.animations[clipIdx].get();
+			if (!anim) return false;
+			const float dur = anim->duration();
 			const float ratio = dur > 1e-5f ? std::clamp(timeSec / dur, 0.0f, 1.0f) : 0.0f;
 
 			ozz::animation::SamplingJob job;
-			job.animation = &anim;
+			job.animation = anim;
 			job.context = &samplingCtxs[slotIdx];
 			job.ratio = ratio;
 			job.output = ozz::make_span(outSoa);
@@ -1539,14 +1540,15 @@ namespace OSF::Locomotion::Animation
 			bool nearClipEnd = false;
 			std::int32_t curLocalFrame = 0;
 			if (mode == DriveMode::kActive && !blendStack.Empty()) {
-				const auto* outgoing = currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size()
-					? &db.clips[currentClip] : nullptr;
+				const auto* outgoing = db.FindPlayableClip(currentClip);
 				blendStack.AdvanceSlots(deltaTime, query.stopFacing.ContinuesReversal(outgoing));
 				if (const auto* primary = blendStack.PrimarySlot()) {
+					const auto* primaryClip = db.FindPlayableClip(primary->clipIndex);
+					if (!primaryClip) return nullptr;
 					currentClip = primary->clipIndex;
 					localTimeSec = primary->localTimeSec;
 					playRate = primary->playRate;
-					const auto& curClip = db.clips[static_cast<std::size_t>(currentClip)];
+					const auto& curClip = *primaryClip;
 					curLocalFrame = std::clamp<std::int32_t>(
 						static_cast<std::int32_t>(std::lround(localTimeSec * curClip.fps)),
 						0, static_cast<std::int32_t>(curClip.frameCount) - 1);
@@ -1565,8 +1567,7 @@ namespace OSF::Locomotion::Animation
 			const bool isMovingRisingEdge = hasMoveIntent && !prevIsMoving;
 			prevIsMoving = hasMoveIntent;
 
-			const bool curValid = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size());
-			const Matching::ClipEntry* curClipPtr = curValid ? &db.clips[static_cast<std::size_t>(currentClip)] : nullptr;
+			const auto* curClipPtr = db.FindPlayableClip(currentClip);
 			const bool curIsTurn180 = curClipPtr && curClipPtr->isTurn && curClipPtr->isTurn180;
 
 			bool stopReady = false;
@@ -1698,11 +1699,11 @@ namespace OSF::Locomotion::Animation
 			const int preferred = transfer ? transfer->clipIndex : curve.clip;
 			const bool leavingDirected = curClipPtr && curClipPtr->RequiresGroundSelector() && preferred < 0;
 			if (airStep.ownsPose) {
-				if (airStep.switchedClip &&
-				    airStep.clipIndex >= 0 &&
-				    static_cast<std::size_t>(airStep.clipIndex) < db.clips.size()) {
+				if (airStep.switchedClip) {
+					const auto* selected = db.FindPlayableClip(airStep.clipIndex);
+					if (!selected) return nullptr;
 					currentClip = airStep.clipIndex;
-					const auto& nextClip = db.clips[static_cast<std::size_t>(currentClip)];
+					const auto& nextClip = *selected;
 					localTimeSec = std::clamp(airStep.entryTimeSec, 0.0f, nextClip.DurationSec());
 					playRate = airStep.playRate;
 					lastSwitchSec = ctx.nowSec;
@@ -1753,13 +1754,13 @@ namespace OSF::Locomotion::Animation
 				}
 				prevLoggedAirPhase = airStep.phase;
 				prevLoggedSlidePhase = SlidePhase::kInactive;
+#endif
 			} else if (slideStep.ownsPose) {
-				prevLoggedAirPhase = AirbornePhase::kGrounded;
-				if (slideStep.switchedClip &&
-				    slideStep.clipIndex >= 0 &&
-				    static_cast<std::size_t>(slideStep.clipIndex) < db.clips.size()) {
+				if (slideStep.switchedClip) {
+					const auto* selected = db.FindPlayableClip(slideStep.clipIndex);
+					if (!selected) return nullptr;
 					currentClip = slideStep.clipIndex;
-					const auto& nextClip = db.clips[static_cast<std::size_t>(currentClip)];
+					const auto& nextClip = *selected;
 					localTimeSec = std::clamp(slideStep.entryTimeSec, 0.0f, nextClip.DurationSec());
 					playRate = slideStep.playRate;
 					lastSwitchSec = ctx.nowSec;
@@ -1780,6 +1781,8 @@ namespace OSF::Locomotion::Animation
 					idleBreak.Reset();
 					turnPhase.Reset();
 				}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				prevLoggedAirPhase = AirbornePhase::kGrounded;
 				if (slideStep.phase != prevLoggedSlidePhase && slideLogCount < 24u) {
 					++slideLogCount;
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
@@ -1795,37 +1798,11 @@ namespace OSF::Locomotion::Animation
 						slideStep.slopePitchRad * Math::kRadToDeg);
 				}
 				prevLoggedSlidePhase = slideStep.phase;
+#endif
 			} else {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
 				prevLoggedAirPhase = AirbornePhase::kGrounded;
 				prevLoggedSlidePhase = SlidePhase::kInactive;
-#else
-			} else if (slideStep.ownsPose) {
-				if (slideStep.switchedClip &&
-				    slideStep.clipIndex >= 0 &&
-				    static_cast<std::size_t>(slideStep.clipIndex) < db.clips.size()) {
-					currentClip = slideStep.clipIndex;
-					const auto& nextClip = db.clips[static_cast<std::size_t>(currentClip)];
-					localTimeSec = std::clamp(slideStep.entryTimeSec, 0.0f, nextClip.DurationSec());
-					playRate = slideStep.playRate;
-					lastSwitchSec = ctx.nowSec;
-					switchedClip = true;
-					const bool snappyDrop = (slideStep.phase == SlidePhase::kInto);
-					const float slideBlend = entering
-						? 0.05f
-						: std::clamp(slideStep.blendDurationSec * (0.90f + 0.10f * feelCfg.blendScale), 0.07f, 0.28f);
-					blendStack.PushClip(
-						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-						slideStep.playRate, slideBlend, 0.0f,
-						snappyDrop ? BlendCurve::kResponsive : BlendCurve::kQuintic,
-						snappyDrop ? deltaTime : 0.0f);
-					if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
-						stackInertializer.TriggerTransition(displayedPose, 0.09f);
-					}
-					footLock.SoftReleasePins();
-					idleBreak.Reset();
-					turnPhase.Reset();
-				}
-			} else {
 #endif
 
 				if (stanceChanged && !hasMoveIntent && query.actualSpeedXY < 0.35f) {
@@ -1941,11 +1918,12 @@ namespace OSF::Locomotion::Animation
 					lastSearchSec = ctx.nowSec;
 					Matching::MatchResult match{};
 					if (directEntry) {
-						const auto& clip = db.clips[preferred];
+						const auto* clip = db.FindPlayableClip(preferred);
+						if (!clip) return nullptr;
 						match.clipIndex = static_cast<std::uint16_t>(preferred);
 						match.localFrame = static_cast<std::uint16_t>(
-							transfer ? std::lround(transfer->entrySec * clip.fps) : curve.frame);
-						match.globalFrame = clip.startFrameIndex + match.localFrame;
+							transfer ? std::lround(transfer->entrySec * clip->fps) : curve.frame);
+						match.globalFrame = clip->startFrameIndex + match.localFrame;
 						match.switched = true;
 					} else {
 						OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverMotionMatcherSearch);
@@ -1967,8 +1945,10 @@ namespace OSF::Locomotion::Animation
 					if (entering || match.switched) {
 						const bool wasIdleBreak = !entering && curIsIdleBreak;
 						const bool wasStanceTrans = !entering && curIsStanceTrans;
-						currentClip = static_cast<std::int32_t>(match.clipIndex);
-						const auto& nextClip = db.clips[match.clipIndex];
+						const auto* selected = match.Resolve(db);
+						if (!selected) return nullptr;
+						currentClip = match.clipIndex;
+						const auto& nextClip = *selected;
 						localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
 						lastSwitchSec = ctx.nowSec;
 						switchedClip = true;
@@ -2150,30 +2130,33 @@ namespace OSF::Locomotion::Animation
 					std::int32_t breakClip = -1;
 					const bool curCrouchIdle = curClipPtr && curClipPtr->isCrouch;
 					if (idleBreak.Tick(curIsIdleLoop, hasMoveIntent || wall.Blocked(), query.actualSpeedXY, deltaTime, breakClip, {}, curCrouchIdle)) {
+						const auto* nextClip = db.FindPlayableClip(breakClip);
+						if (!nextClip) return nullptr;
 						currentClip = breakClip;
 						localTimeSec = 0.0f;
 						lastSwitchSec = ctx.nowSec;
 						switchedClip = true;
-						const auto& nextClip = db.clips[static_cast<std::size_t>(breakClip)];
-						blendStack.PushClip(currentClip, 0.0f, false, nextClip.DurationSec(), 1.0f, 0.48f);
+						blendStack.PushClip(currentClip, 0.0f, false, nextClip->DurationSec(), 1.0f, 0.48f);
 						footLock.SoftReleasePins();
 					}
 				}
 			}
 
-			if (static_cast<std::size_t>(currentClip) >= db.clips.size() || blendStack.Empty()) {
+			const auto* selectedClip = db.FindPlayableClip(currentClip);
+			const auto* selectedSlot = blendStack.PrimarySlot();
+			if (!selectedClip || !selectedSlot || selectedSlot->clipIndex != currentClip) {
 				return nullptr;
 			}
 
 			// 5. Sample active BlendStack slots into per-slot SoA buffers and extract per-slot mocap features.
-			const auto& activeClip = db.clips[static_cast<std::size_t>(currentClip)];
+			const auto& activeClip = *selectedClip;
 			ozz::animation::BlendingJob::Layer blendLayers[BlendStack::kMaxSlots]{};
 			std::size_t singleSlotIdx = 0;
 			std::size_t sampledCount = 0;
 
 			struct SlotFeatures
 			{
-				bool  sampled = false;
+				const Matching::ClipEntry* movement = nullptr;
 				float rootSpeed = 0.0f;
 				float yawRateCcw = 0.0f;
 				float dispX = 0.0f;
@@ -2193,9 +2176,12 @@ namespace OSF::Locomotion::Animation
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 					const auto& slot = slots[slotIdx];
 					const float effectiveSlotWeight = useBlendProfile ? std::max(slot.weight, slot.upperWeight) : slot.weight;
-					if (!slot.active || effectiveSlotWeight <= 1e-4f) continue;
+					if (!slot.active) continue;
+					const auto pair = slot.ResolveClips(db);
+					if (!pair) return nullptr;
+					if (effectiveSlotWeight <= 1e-4f) continue;
 					if (!SampleClipIntoSoa(slotIdx, slot.poseIndex, slot.localTimeSec, slotSoa[slotIdx])) {
-						continue;
+						return nullptr;
 					}
 					blendLayers[sampledCount].transform = ozz::make_span(slotSoa[slotIdx]);
 					if (useBlendProfile) {
@@ -2213,7 +2199,7 @@ namespace OSF::Locomotion::Animation
 					singleSlotIdx = slotIdx;
 					++sampledCount;
 
-					const auto& sc = db.clips[static_cast<std::size_t>(slot.clipIndex)];
+					const auto& sc = pair->movement;
 					const float ef = slot.localTimeSec * sc.fps;
 					const auto  sf0 = static_cast<std::uint32_t>(
 						std::clamp<int>(static_cast<int>(std::floor(ef)), 0, static_cast<int>(sc.frameCount) - 1));
@@ -2225,7 +2211,7 @@ namespace OSF::Locomotion::Animation
 					const auto& m1 = db.frames[sc.startFrameIndex + sf1];
 
 					auto& sf = slotFeat[slotIdx];
-					sf.sampled = true;
+					sf.movement = &sc;
 					sf.rootSpeed = m0.rootSpeedXY + (m1.rootSpeedXY - m0.rootSpeedXY) * sfrac;
 					sf.dispX = m0.trajPosXY[1][0] + (m1.trajPosXY[1][0] - m0.trajPosXY[1][0]) * sfrac;
 					sf.dispY = m0.trajPosXY[1][1] + (m1.trajPosXY[1][1] - m0.trajPosXY[1][1]) * sfrac;
@@ -2233,7 +2219,7 @@ namespace OSF::Locomotion::Animation
 
 					const float w = slot.weight;
 					out.clipRootSpeed += sf.rootSpeed * w;
-					const auto& take = db.clips[slot.poseIndex];
+					const auto& take = pair->pose;
 					const auto& p0 = db.frames[take.startFrameIndex + std::min(sf0, take.frameCount - 1)];
 					const auto& p1 = db.frames[take.startFrameIndex + std::min(sf1, take.frameCount - 1)];
 					sf.yawRateCcw = p0.rootYawRate + (p1.rootYawRate - p0.rootYawRate) * sfrac;
@@ -2311,15 +2297,15 @@ namespace OSF::Locomotion::Animation
 			float primaryYawRateCcw = 0.0f;
 			GroundedYawBlend rootYaw;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
-				if (slotFeat[slotIdx].sampled && slots[slotIdx].isPrimary) {
+				if (slotFeat[slotIdx].movement && slots[slotIdx].isPrimary) {
 					primaryYawRateCcw = slotFeat[slotIdx].yawRateCcw;
 					break;
 				}
 			}
 
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
-				if (!slotFeat[slotIdx].sampled) continue;
-				const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
+				if (!slotFeat[slotIdx].movement) continue;
+				const auto& sc = *slotFeat[slotIdx].movement;
 				const bool isFadingOut = !slots[slotIdx].isPrimary;
 				const bool useTurnRate = slots[slotIdx].isPrimary && phaseMatchActive;
 				float slotTargetRate = 1.0f;
@@ -2563,8 +2549,8 @@ namespace OSF::Locomotion::Animation
 				if (combatMode) slotOrientCfg.maxWarpRad = 0.26f;
 				else if (lowerBodyOnly) slotOrientCfg.maxWarpRad = 0.45f;
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
-					if (!slotFeat[slotIdx].sampled) continue;
-					const auto& sc = db.clips[static_cast<std::size_t>(slots[slotIdx].clipIndex)];
+					if (!slotFeat[slotIdx].movement) continue;
+					const auto& sc = *slotFeat[slotIdx].movement;
 					const bool sprintSlot = sc.RequiresGroundSelector() && bank.sprintCurve.Owns(slots[slotIdx].clipIndex);
 					const float slotOrientWeight = (sc.RefacingStop() || (sc.isTurn && sc.isTurn180) || sc.isPivot || sc.isBoxCut || sc.isStandTurn ||
 					                                (sc.isJump && airStep.isAirbornePose) || sc.isSlide)
@@ -4768,14 +4754,7 @@ namespace OSF::Locomotion::Animation
 
 			// A release blend can still stamp a pose after HandleYieldAndRelease clears currentClip.
 			const Matching::ClipEntry* sampledClip = nullptr;
-			if (!wantsActive) {
-				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, query, status);
-				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-				status.lowerOwner = m_impl->ActiveLowerOwnerName();
-				status.upperOwner = m_impl->ActiveUpperOwnerName(ctx, IsLowerBodyOnlyBankMode(m_impl->releaseBankMode));
-#endif
-			} else {
+			if (wantsActive) {
 				Impl::SampledFrame sampled{};
 				sampledClip = m_impl->SelectAndSampleClips(
 					modelNode, localBuf, ctx, clampedDt, matchMoveMag,
@@ -4807,6 +4786,24 @@ namespace OSF::Locomotion::Animation
 					status.secondary.wallStudy[31] = status.visualHeadingRad;
 #endif
 				}
+			}
+			if (!sampledClip) {
+				if (wantsActive) {
+					// A failed first sample may have pushed slots before the driver became active.
+					if (m_impl->mode != DriveMode::kActive) {
+						m_impl->blendStack.Reset();
+						m_impl->currentClip = -1;
+					}
+					Movement::Directional::SetSmoothMoverAllowed(false);
+					Movement::Directional::SetCombatSmoothMoverAllowed(false);
+					Movement::Directional::SetSlideHeadingLock(false);
+				}
+				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, query, status);
+				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				status.lowerOwner = m_impl->ActiveLowerOwnerName();
+				status.upperOwner = m_impl->ActiveUpperOwnerName(ctx, IsLowerBodyOnlyBankMode(m_impl->releaseBankMode));
+#endif
 			}
 			Movement::Directional::EndSettingsCompose(
 				authMotion.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));

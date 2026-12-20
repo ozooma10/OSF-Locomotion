@@ -45,6 +45,56 @@ namespace
 		return out;
 	}
 
+	void TestClipHandoffs()
+	{
+		MotionDatabase db;
+		db.clips.resize(2);
+		db.frames.resize(6);
+		db.clips[0].frameCount = 4;
+		db.clips[1].startFrameIndex = 4;
+		db.clips[1].frameCount = 2;
+		MatchResult match{ 1, 1 };
+		Check(match.Resolve(db) == &db.clips[1], "Last valid local frame resolves");
+		match.localFrame = 2;
+		Check(!match.Resolve(db), "Match cannot read a frame beyond its clip");
+		match = { 0, 4 };
+		Check(!match.Resolve(db), "A neighboring clip cannot supply a missing frame");
+
+		BlendStack stack;
+		auto& primary = stack.ReplaceWithSingleClip(0, 0.f, false, .1f, 1.f, 0.f);
+		primary.poseIndex = 1;
+		const auto paired = primary.ResolveClips(db);
+		Check(paired && &paired->movement == &db.clips[0] && &paired->pose == &db.clips[1],
+			"A paired turn keeps separate movement and pose clips");
+		for (const int bad : { -1, 2, 65535 }) {
+			match = { static_cast<std::uint16_t>(bad), 0 };
+			Check(!match.Resolve(db) && SprintPivotPose(db, bad, {}) == -1,
+				"A missing or stale matcher index cannot start a pivot");
+			primary.clipIndex = bad;
+			primary.poseIndex = 1;
+			Check(!primary.ResolveClips(db), "A valid pose never licenses an invalid movement clip");
+			primary.clipIndex = 0;
+			primary.poseIndex = bad;
+			Check(!primary.ResolveClips(db), "A valid movement clip never licenses an invalid pose");
+			FootLockController::Config cfg{};
+			ConfigureSprintPivotClearance(cfg, db, db.clips[0], {}, stack);
+			Check(cfg.pivotClearance[0] == 0.f && cfg.pivotClearance[1] == 0.f,
+				"An unavailable pivot pose leaves foot clearance alone");
+		}
+		primary.poseIndex = 1;
+		db.clips[1].startFrameIndex = UINT32_MAX;
+		Check(!primary.ResolveClips(db), "A stale pose frame range cannot wrap into the bank");
+		db.clips[1].startFrameIndex = 4;
+		stack.PushClip(0, 0.f, false, .1f, 1.f, .2f);
+		db.clips.resize(1);
+		Check(!primary.isPrimary && !primary.ResolveClips(db) && stack.PrimarySlot()->ResolveClips(db),
+			"A smaller bank can invalidate the fading pose even with a valid primary");
+		stack.Reset();
+		Check(stack.Empty() && !stack.PrimarySlot(), "Release clears stale slots");
+		Check(stack.PushClip(0, 0.f, false, .1f, 1.f, .2f).ResolveClips(db).has_value(),
+			"A valid clip samples again after release");
+	}
+
 	void TestHandbackFootIK()
 	{
 		const LegChainIndices leg{ 0, 1, 2, 3, 4, 5 };
@@ -4729,6 +4779,7 @@ namespace
 
 int main()
 {
+	TestClipHandoffs();
 	TestHandbackFootIK();
 	TestTwoBoneExactReachAndFootLock();
 	TestPelvisDynamicsAndToeArticulation();

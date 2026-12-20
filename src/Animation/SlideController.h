@@ -552,8 +552,8 @@ namespace OSF::Locomotion::Animation
 		{
 			const bool preferSprint = (in.sprintHeld || in.actualSpeedXY >= cfg.sprintEntrySpeedMps) && (m_intoSprint[0] >= 0);
 			const auto& pair = preferSprint ? m_intoSprint : (m_intoRun[0] >= 0 ? m_intoRun : m_intoSprint);
-			const std::int32_t leftIdx = pair[0];
-			const std::int32_t rightIdx = pair[1];
+			const std::int32_t leftIdx = db.FindPlayableClip(pair[0]) ? pair[0] : -1;
+			const std::int32_t rightIdx = db.FindPlayableClip(pair[1]) ? pair[1] : -1;
 			if (leftIdx < 0 && rightIdx < 0) {
 				return m_loop;
 			}

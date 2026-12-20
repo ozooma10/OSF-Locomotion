@@ -65,6 +65,12 @@ namespace OSF::Locomotion::Matching
 		std::uint32_t globalFrame = 0;
 		float         cost = 0.0f;
 		bool          switched = false;
+
+		[[nodiscard]] const ClipEntry* Resolve(const MotionDatabase& db) const noexcept
+		{
+			const auto* clip = db.FindPlayableClip(clipIndex);
+			return clip && localFrame < clip->frameCount ? clip : nullptr;
+		}
 	};
 
 	class MotionMatcher
@@ -1296,8 +1302,8 @@ namespace OSF::Locomotion::Matching
 							const auto turn = query.stopFacing.turnCw;
 							const auto index = db.standingTurns[MotionDatabase::StandingTurnSlot(
 								std::abs(turn) >= 135.0f * Math::kDegToRad, turn > 0.0f)];
-							if (index >= 0)
-								return { static_cast<std::uint16_t>(index), 0, db.clips[index].startFrameIndex, 0.0f, true };
+							if (const auto* turnClip = db.FindPlayableClip(index))
+								return { static_cast<std::uint16_t>(index), 0, turnClip->startFrameIndex, 0.0f, true };
 						}
 					}
 				}

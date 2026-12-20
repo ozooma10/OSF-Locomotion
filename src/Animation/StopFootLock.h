@@ -28,7 +28,9 @@ namespace OSF::Locomotion::Animation
 	[[nodiscard]] inline int SprintPivotPose(const Matching::MotionDatabase& db, int index,
 		const Matching::QueryFeatures& q) noexcept
 	{
-		const auto& source = db.clips[index];
+		const auto* matched = db.FindPlayableClip(index);
+		if (!matched) return -1;
+		const auto& source = *matched;
 		if (!q.steerSprint || q.slopeState || q.strafeMode || q.isCrouching || !source.isTurn ||
 		    !source.isTurn180 || !source.turnDir || source.gait != Matching::ClipGait::kSprint ||
 		    !source.apexFrame || source.apexFrame >= source.frameCount) return index;
@@ -45,7 +47,7 @@ namespace OSF::Locomotion::Animation
 			if (clip.isTurn && clip.isTurn180 && clip.gait == source.gait && clip.turnDir == source.turnDir &&
 			    !clip.isCrouch && !clip.slopeDir && !clip.RequiresGroundSelector() && clip.fps == source.fps &&
 			    clip.apexFrame == source.apexFrame && clip.frameCount > std::max(source.apexFrame, Matching::MotionMatcher::TurnExitFrame(source, q)) &&
-			    support(clip) <= -.5f)
+			    db.FindPlayableClip(static_cast<int>(i)) && support(clip) <= -.5f)
 				return static_cast<int>(i);
 		}
 		return index;
@@ -83,7 +85,9 @@ namespace OSF::Locomotion::Animation
 		using Matching::ClipGait;
 		const auto* primary = stack.PrimarySlot();
 		if (!primary || primary->weight <= 0.f) return;
-		const auto& clip = primary->poseIndex >= 0 ? db.clips[primary->poseIndex] : drive;
+		const auto* pose = primary->poseIndex == -1 ? &drive : db.FindPlayableClip(primary->poseIndex);
+		if (!pose) return;
+		const auto& clip = *pose;
 		if (!clip.isTurn || !clip.isTurn180 || q.slopeState || q.strafeMode || q.isCrouching ||
 		    clip.apexFrame >= clip.frameCount) return;
 
