@@ -1,5 +1,20 @@
 # OSF Locomotion test results
 
+## Boost pack crash during pose release
+
+December 20, 2026 · Steam 1.16.244.0
+
+The log ended with a sprint jump, fall loop and boost pack handoff at 08:11:57.864. Trainwreck located the fault at `OSF Locomotion.dll+007B9BA` in the [previous development build](#standard-movement-builds). The release blend still marked the pose active after clearing the current clip to −1. The settings check then tried to read a flag 153 bytes before the clip array (−160 + 7). Both builds shared that lookup.
+
+The driver now uses the clip returned by a successful sample for pose warping, frame timing and settings. All 23 native checks passed, including the boost handoff, freefall re-entry, landing and settings hold checks. The development DLL and symbols were replaced in MO2. The rebuilt four-file release archive retained the previous motion pack.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Installed development DLL | `A9659445D096CFFD7D589F3E56F332B4796C53B783BEAA22646533297CC05F56` |
+| Release DLL | `23A37B94BFF0EA69CEE26BA8E116539DAE2E5DF1E44A2364405D04E3DA406C1E` |
+
+Live replay remains open. In third person, sprint and jump, let the fall begin, then boost. Check both a return to freefall and a boost immediately before touchdown.
+
 ## Standard movement builds
 
 December 20, 2026 · `ce7a3ca` · [Manual movement checks](WORKBENCH.md#manual-movement-checks)

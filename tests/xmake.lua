@@ -88,7 +88,7 @@ target("osf-locomotion-airborne-test")
     set_default(false)
     add_tests("default")
     add_files("AirborneTest.cpp")
-    add_includedirs("../src")
+    add_includedirs("../src", "../include")
     set_rundir(os.projectdir())
 target_end()
 

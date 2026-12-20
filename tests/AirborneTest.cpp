@@ -1,13 +1,16 @@
 #include "Animation/AirborneController.h"
 #include "Animation/BlendStack.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/PoseStamp.h"
 #include "Audio/FootstepController.h"
+#include "Config/LocomotionConfig.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
 
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -516,6 +519,21 @@ namespace
 		Check(st.shouldYieldToVanilla && st.yieldReason == AirborneYieldReason::kBoostPack,
 			"iSyncJumpState == 3 immediately yields to vanilla as kBoostPack");
 
+		// The driver still stamps the outgoing pose during release, but no longer samples a clip.
+		using namespace OSF::Locomotion::Config;
+		MovementSettings settings;
+		const auto before = std::make_shared<const SettingsRevision>();
+		const auto after = std::make_shared<const SettingsRevision>();
+		settings.Select(before, false, false);
+		ClipRole pivot{};
+		pivot.isPivot = true;
+		settings.EndCompose(before, HoldsMovementSettings(&pivot, false));
+		Check(!settings.Select(after, false, false), "A sampled pivot defers a pending settings edit");
+		Check(!st.ownsPose && st.clipIndex == -1, "Boost release has no sampled clip");
+		settings.EndCompose(before, HoldsMovementSettings(nullptr, st.isLandingPose));
+		Check(settings.Select(after, false, false), "Boost release clears the hold without a clip lookup");
+		Check(!HoldsMovementSettings(nullptr, true), "A landing flag without a sample cannot defer settings");
+
 		// 50ms later (inside 180ms cooldown) still yields
 		t += 0.05;
 		AirborneInput postBoost = jump;
@@ -532,6 +550,9 @@ namespace
 		st = ctrl.Update(db, postBoost, -1, 0.0f);
 		Check(!st.shouldYieldToVanilla && st.phase == AirbornePhase::kFallLoop && st.switchedClip,
 			"After boostpack cooldown ends in freefall, re-enters cleanly into kFallLoop");
+		Check(static_cast<std::size_t>(st.clipIndex) < db.clips.size() &&
+			!HoldsMovementSettings(&db.clips[st.clipIndex], st.isLandingPose),
+			"Sampling the resumed fall loop allows settings changes");
 
 		// 2. Modded jetpack upward surge while already descending yields as kModdedJetpack!
 		AirborneController modCtrl;
@@ -1108,6 +1129,9 @@ namespace
 			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kLanding && r.justTouchedDown,
 				"Post-boost 3->0 touchdown cancels cooldown immediately and enters cushioned GASP Landing");
+			Check(static_cast<std::size_t>(r.clipIndex) < db.clips.size() &&
+				HoldsMovementSettings(&db.clips[r.clipIndex], r.isLandingPose),
+				"A sampled landing after boost still defers settings");
 			Check(!r.isHeavyLanding,
 				"Moderate 1.5m post-boost touchdown lands Light (not Heavy)");
 		}

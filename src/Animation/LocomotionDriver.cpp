@@ -1471,8 +1471,8 @@ namespace OSF::Locomotion::Animation
 
 		// Advances BlendStack, evaluates airborne transitions or grounded motion-matching search,
 		// samples per-slot SoA poses, runs TurnPhaseMatcher + RootMotionDrive publication,
-		// and produces pre-warp displayedPose.
-		bool SelectAndSampleClips(
+		// and produces pre-warp displayedPose. The sampled clip stays valid under the driver lock.
+		[[nodiscard]] const Matching::ClipEntry* SelectAndSampleClips(
 			const RE::BGSModelNode*    modelNode,
 			float*                     localBuf,
 			const FrameContext&        ctx,
@@ -2161,8 +2161,8 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			if (currentClip < 0 || blendStack.Empty()) {
-				return false;
+			if (static_cast<std::size_t>(currentClip) >= db.clips.size() || blendStack.Empty()) {
+				return nullptr;
 			}
 
 			// 5. Sample active BlendStack slots into per-slot SoA buffers and extract per-slot mocap features.
@@ -2245,7 +2245,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			if (sampledCount == 0) {
-				return false;
+				return nullptr;
 			}
 
 			// 6. TurnPhaseMatcher + Per-Slot Dynamic PlayRate + SmoothMover root-motion publication.
@@ -2708,7 +2708,7 @@ namespace OSF::Locomotion::Animation
 				poseHistHips = histL.hipsPos;
 				hasPoseHistory = true;
 			}
-			return true;
+			return &activeClip;
 		}
 
 		// Applies live bone-length calibration, UE 5.8 GASP Pose Warping (OffsetRootBone rot+XY,
@@ -2727,10 +2727,10 @@ namespace OSF::Locomotion::Animation
 			const SlideStepResult&         slideStep,
 			float                          impactPenetrationM,
 			const Matching::QueryFeatures& query,
+			const Matching::ClipEntry&     activeClip,
 			const SampledFrame&            sampled) noexcept
 		{
 			const auto& db = ActiveBank().Motion().Database();
-			const auto& activeClip = db.clips[static_cast<std::size_t>(currentClip)];
 
 			// Sync non-COM bone local translations directly from rig->local (skips 66x MatrixToUnitQuat).
 			for (const auto& b : binding.bones) {
@@ -4756,6 +4756,8 @@ namespace OSF::Locomotion::Animation
 				m_impl->stopRotation = {};
 			}
 
+			// A release blend can still stamp a pose after HandleYieldAndRelease clears currentClip.
+			const Matching::ClipEntry* sampledClip = nullptr;
 			if (!wantsActive) {
 				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, query, status);
 				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
@@ -4765,18 +4767,20 @@ namespace OSF::Locomotion::Animation
 #endif
 			} else {
 				Impl::SampledFrame sampled{};
-				if (m_impl->SelectAndSampleClips(
-						modelNode, localBuf, ctx, clampedDt, matchMoveMag,
-						effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
-						combatMode, lowerBodyOnly, feelCfg, airStep, slideStep, query, sampled)) {
+				sampledClip = m_impl->SelectAndSampleClips(
+					modelNode, localBuf, ctx, clampedDt, matchMoveMag,
+					effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
+					combatMode, lowerBodyOnly, feelCfg, airStep, slideStep, query, sampled);
+				if (sampledClip) {
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(
-						modelNode, localBuf, ctx, clampedDt, combatMode, lowerBodyOnly, feelCfg, airStep, slideStep, airIn.groundPenetrationM, query, sampled);
+						modelNode, localBuf, ctx, clampedDt, combatMode, lowerBodyOnly, feelCfg, airStep, slideStep,
+						airIn.groundPenetrationM, query, *sampledClip, sampled);
 
 					status.active = true;
 					const auto* primary = m_impl->blendStack.PrimarySlot();
 					status.clipIndex = static_cast<std::int16_t>(primary ? primary->poseIndex : m_impl->currentClip);
 					status.localTimeSec = m_impl->localTimeSec;
-					status.localFrame = m_impl->localTimeSec * activeDb.clips[static_cast<std::size_t>(m_impl->currentClip)].fps;
+					status.localFrame = m_impl->localTimeSec * sampledClip->fps;
 					status.playRate = m_impl->playRate;
 					status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
 					status.visualHeadingRad = m_impl->offsetRoot.VisualWorldHeading(ctx.headingRad);
@@ -4794,13 +4798,8 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
-			bool busy = false;
-			if (status.active) {
-				const auto& clip = activeDb.clips[static_cast<std::size_t>(m_impl->currentClip)];
-				busy = airStep.isLandingPose || clip.isStop || clip.isMicroStep || clip.isPivot ||
-					clip.isTurn180 || clip.isBoxCut || clip.isStandTurn;
-			}
-			Movement::Directional::EndSettingsCompose(authMotion.settings, busy);
+			Movement::Directional::EndSettingsCompose(
+				authMotion.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));
 		}
 
 		// Dispatch native BGSFootstepManager outside m_impl->lock so our

@@ -1,11 +1,19 @@
 #pragma once
 
+#include "Matching/MotionDatabase.h"
 #include "OSF/LocomotionAPI.h"
 
 #include <cstddef>
 
 namespace OSF::Locomotion::Animation
 {
+	// Only a sampled action can defer a settings edit. A fade to the native pose has no clip.
+	[[nodiscard]] inline bool HoldsMovementSettings(const Matching::ClipRole* clip, bool landing) noexcept
+	{
+		return clip && (landing || clip->isStop || clip->isMicroStep || clip->isPivot ||
+			clip->isTurn180 || clip->isBoxCut || clip->isStandTurn);
+	}
+
 	// Bound bones are sorted into lower body + waist, upper body, then head + neck.
 	// A repeated pass may lose ownership after stage 50, but cannot acquire joints
 	// for which the cached pose has no valid sample.
