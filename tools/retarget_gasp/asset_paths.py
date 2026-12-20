@@ -6,6 +6,7 @@ _starfield = Path(__file__).resolve().parents[3]
 _program_data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
 _vaults = (
     _program_data / "Epic/EpicGamesLauncher/VaultCache/GameAnimationSample_5.8/data/Content/Characters/UEFN_Mannequin",
+    Path.home() / "Documents/Unreal Projects/GameAnimationSample 5.8/Content/Characters/UEFN_Mannequin",
     Path.home() / "Documents/Unreal Projects/GameAnimationSample/Content/Characters/UEFN_Mannequin",
 )
 _rigs = (

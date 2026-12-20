@@ -45,7 +45,7 @@ namespace OSF::Locomotion::Matching
 				const bool walk = name.contains("_Walk_");
 				if ((!walk && !name.contains("_Run_")) ||
 				    (!name.contains("_Shuffle_") && !name.contains("_Switch_")) ||
-				    c.isLoop || c.isJump || c.isCrouch || c.fps != 30.0f || c.frameCount < 12 ||
+				    c.isLoop || c.isJump || c.isSlide || c.isCrouch || c.fps != 30.0f || c.frameCount < 12 ||
 				    c.startFrameIndex > db.frames.size() || c.frameCount > db.frames.size() - c.startFrameIndex)
 					continue;
 
@@ -124,7 +124,7 @@ namespace OSF::Locomotion::Matching
 			if (m_age < 0.033f || m_age > 0.32f || m_cooldown > 0.0f || !(lead > 0.01f)) return {};
 			if (in.currentClip >= 0 && static_cast<std::size_t>(in.currentClip) < db.clips.size()) {
 				const auto& c = db.clips[in.currentClip];
-				if (c.requiresGroundSelector || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump ||
+				if (c.requiresGroundSelector || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump || c.isSlide ||
 				    c.isTransition || c.isStop || c.isMicroStep || (c.isStart && in.localTimeSec < 0.15f)) return {};
 			}
 

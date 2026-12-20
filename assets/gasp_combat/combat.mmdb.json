@@ -8,7 +8,7 @@
     1.0
   ],
   "frameStrideBytes": 164,
-  "totalFrames": 32902,
+  "totalFrames": 34253,
   "clips": [
     {
       "name": "M_Neutral_Stand_Idle_Loop",
@@ -2006,7 +2006,7 @@
       "durationSec": 3.8,
       "startFrame": 15478,
       "isLoop": false,
-      "peakRootSpeedMps": 3.203,
+      "peakRootSpeedMps": 3.202,
       "minFootZ": 0.1154,
       "maxFootZ": 0.3087,
       "entryWindow": [
@@ -2455,7 +2455,7 @@
       "startFrame": 18340,
       "isLoop": false,
       "peakRootSpeedMps": 3.603,
-      "minFootZ": 0.1113,
+      "minFootZ": 0.1114,
       "maxFootZ": 0.3754
     },
     {
@@ -2726,7 +2726,7 @@
       "durationSec": 4.7,
       "startFrame": 20040,
       "isLoop": false,
-      "peakRootSpeedMps": 7.159,
+      "peakRootSpeedMps": 7.158,
       "minFootZ": 0.1154,
       "maxFootZ": 0.7401
     },
@@ -2738,7 +2738,7 @@
       "durationSec": 4.7,
       "startFrame": 20182,
       "isLoop": false,
-      "peakRootSpeedMps": 7.159,
+      "peakRootSpeedMps": 7.158,
       "minFootZ": 0.1149,
       "maxFootZ": 0.7367
     },
@@ -2988,7 +2988,7 @@
       "isLoop": false,
       "peakRootSpeedMps": 2.323,
       "minFootZ": 0.1096,
-      "maxFootZ": 0.3085
+      "maxFootZ": 0.3086
     },
     {
       "name": "M_Neutral_Crouch_Start_FL_Lfoot",
@@ -3202,7 +3202,7 @@
       "durationSec": 5.6,
       "startFrame": 24138,
       "isLoop": false,
-      "peakRootSpeedMps": 2.356,
+      "peakRootSpeedMps": 2.355,
       "minFootZ": 0.1044,
       "maxFootZ": 0.2872
     },
@@ -3534,7 +3534,7 @@
       "durationSec": 4.333,
       "startFrame": 27780,
       "isLoop": false,
-      "peakRootSpeedMps": 2.344,
+      "peakRootSpeedMps": 2.343,
       "minFootZ": 0.1084,
       "maxFootZ": 0.2852,
       "entryWindow": [
@@ -4320,6 +4320,130 @@
       "entryWindow": [
         30,
         31
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Into_Lfoot",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Into_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 183,
+      "durationSec": 6.067,
+      "startFrame": 32902,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.422,
+      "minFootZ": 0.1178,
+      "maxFootZ": 0.7307,
+      "entryWindow": [
+        18,
+        33
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Into_Rfoot",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Into_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 183,
+      "durationSec": 6.067,
+      "startFrame": 33085,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.422,
+      "minFootZ": 0.1178,
+      "maxFootZ": 0.6807,
+      "entryWindow": [
+        18,
+        33
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Loop",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Loop.glb",
+      "fps": 30.0,
+      "frames": 301,
+      "durationSec": 10.0,
+      "startFrame": 33268,
+      "isLoop": true,
+      "peakRootSpeedMps": 4.602,
+      "minFootZ": 0.2863,
+      "maxFootZ": 0.3193
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Out_Idle_Stand",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Out_Idle_Stand.glb",
+      "fps": 30.0,
+      "frames": 181,
+      "durationSec": 6.0,
+      "startFrame": 33569,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.163,
+      "minFootZ": 0.1108,
+      "maxFootZ": 0.3886,
+      "entryWindow": [
+        0,
+        26
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Out_Idle_Crouch",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Out_Idle_Crouch.glb",
+      "fps": 30.0,
+      "frames": 181,
+      "durationSec": 6.0,
+      "startFrame": 33750,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.438,
+      "minFootZ": 0.1086,
+      "maxFootZ": 0.342,
+      "entryWindow": [
+        0,
+        17
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Out_Moving_Walk",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Out_Moving_Walk.glb",
+      "fps": 30.0,
+      "frames": 121,
+      "durationSec": 4.0,
+      "startFrame": 33931,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.337,
+      "minFootZ": 0.1032,
+      "maxFootZ": 0.3427,
+      "entryWindow": [
+        0,
+        25
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Out_Moving_Crouch",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Out_Moving_Crouch.glb",
+      "fps": 30.0,
+      "frames": 114,
+      "durationSec": 3.767,
+      "startFrame": 34052,
+      "isLoop": false,
+      "peakRootSpeedMps": 7.163,
+      "minFootZ": 0.1096,
+      "maxFootZ": 0.3548,
+      "entryWindow": [
+        0,
+        13
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_KneesOut_Out_Moving_Run",
+      "glb": "clips/M_Neutral_Slide_KneesOut_Out_Moving_Run.glb",
+      "fps": 30.0,
+      "frames": 87,
+      "durationSec": 2.867,
+      "startFrame": 34166,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.276,
+      "minFootZ": 0.1133,
+      "maxFootZ": 0.7397,
+      "entryWindow": [
+        0,
+        22
       ]
     }
   ]

@@ -65,6 +65,21 @@ def _forward(gait):
             yield from _paired(f"{key}.turn.{side}.{angle}", f"{root}_Turn_{turn}")
 
 
+def _slides(style, variant, sprint_variants):
+    root = f"Slide/M_{style}_Slide_{variant}"
+    if sprint_variants:
+        yield from _paired("slide.into.sprint", f"{root}_Into_Sprint")
+    yield from _paired("slide.into.run", f"{root}_Into")
+    yield BaseClip("slide.loop", f"{root}_Loop.uasset", True)
+    yield BaseClip("slide.out.idle.stand", f"{root}_Out_Idle_Stand.uasset")
+    yield BaseClip("slide.out.idle.crouch", f"{root}_Out_Idle_Crouch.uasset")
+    yield BaseClip("slide.out.walk", f"{root}_Out_Moving_Walk.uasset")
+    yield BaseClip("slide.out.crouch", f"{root}_Out_Moving_Crouch.uasset")
+    yield BaseClip("slide.out.run", f"{root}_Out_Moving_Run.uasset")
+    if sprint_variants:
+        yield BaseClip("slide.out.sprint", f"{root}_Out_Moving_Sprint.uasset")
+
+
 def _holstered():
     yield BaseClip("idle.standing", "Idle/M_Relaxed_Stand_Idle_Loop.uasset", True)
     for n in range(1, 13):
@@ -102,6 +117,9 @@ def _holstered():
         for angle in (90, 180):
             for side, suffix in SIDES:
                 yield from _paired(f"{key}.{side}.{angle}", f"{root}_Reface_Stop_{angle:03}_{suffix}")
+
+    # FootOut combat slide clips appended after directional brakes to preserve indices.
+    yield from _slides("Relaxed", "FootOut", sprint_variants=True)
 
 
 def _strafe(gait):
@@ -149,6 +167,8 @@ def _combat():
         yield BaseClip(f"transition.sprint.run.{foot}_foot", f"Run/M_Neutral_Transition_Sprint_to_Run_{suffix}.uasset")
     yield from _strafe("Crouch")
     yield from _jumps("Neutral")
+    # KneesOut tactical slide clips for weapon-drawn combat, appended to preserve indices.
+    yield from _slides("Neutral", "KneesOut", sprint_variants=False)
 
 
 HOLSTERED = tuple(_holstered())

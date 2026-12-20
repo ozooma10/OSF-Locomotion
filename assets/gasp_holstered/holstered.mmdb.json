@@ -8,7 +8,7 @@
     1.0
   ],
   "frameStrideBytes": 164,
-  "totalFrames": 23156,
+  "totalFrames": 25233,
   "clips": [
     {
       "name": "M_Relaxed_Stand_Idle_Loop",
@@ -3020,6 +3020,178 @@
       "entryWindow": [
         15,
         28
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Into_Sprint_Lfoot",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Into_Sprint_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 222,
+      "durationSec": 7.367,
+      "startFrame": 23156,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.984,
+      "minFootZ": 0.1136,
+      "maxFootZ": 0.7378,
+      "entryWindow": [
+        18,
+        30
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Into_Sprint_Rfoot",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Into_Sprint_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 222,
+      "durationSec": 7.367,
+      "startFrame": 23378,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.984,
+      "minFootZ": 0.1213,
+      "maxFootZ": 0.7489,
+      "entryWindow": [
+        19,
+        32
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Into_Lfoot",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Into_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 227,
+      "durationSec": 7.533,
+      "startFrame": 23600,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.414,
+      "minFootZ": 0.1144,
+      "maxFootZ": 0.5785,
+      "entryWindow": [
+        23,
+        35
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Into_Rfoot",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Into_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 228,
+      "durationSec": 7.567,
+      "startFrame": 23827,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.251,
+      "minFootZ": 0.1144,
+      "maxFootZ": 0.5785,
+      "entryWindow": [
+        26,
+        38
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Loop",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Loop.glb",
+      "fps": 30.0,
+      "frames": 376,
+      "durationSec": 12.5,
+      "startFrame": 24055,
+      "isLoop": true,
+      "peakRootSpeedMps": 3.682,
+      "minFootZ": 0.1215,
+      "maxFootZ": 0.1795
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Out_Idle_Stand",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Out_Idle_Stand.glb",
+      "fps": 30.0,
+      "frames": 114,
+      "durationSec": 3.767,
+      "startFrame": 24431,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.428,
+      "minFootZ": 0.0828,
+      "maxFootZ": 0.36,
+      "entryWindow": [
+        9,
+        30
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Out_Idle_Crouch",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Out_Idle_Crouch.glb",
+      "fps": 30.0,
+      "frames": 226,
+      "durationSec": 7.5,
+      "startFrame": 24545,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.799,
+      "minFootZ": 0.1089,
+      "maxFootZ": 0.259,
+      "entryWindow": [
+        8,
+        25
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Out_Moving_Walk",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Out_Moving_Walk.glb",
+      "fps": 30.0,
+      "frames": 146,
+      "durationSec": 4.833,
+      "startFrame": 24771,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.915,
+      "minFootZ": 0.1161,
+      "maxFootZ": 0.3212,
+      "entryWindow": [
+        7,
+        29
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Out_Moving_Crouch",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Out_Moving_Crouch.glb",
+      "fps": 30.0,
+      "frames": 116,
+      "durationSec": 3.833,
+      "startFrame": 24917,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.981,
+      "minFootZ": 0.1006,
+      "maxFootZ": 0.2841,
+      "entryWindow": [
+        5,
+        24
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Out_Moving_Run",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Out_Moving_Run.glb",
+      "fps": 30.0,
+      "frames": 114,
+      "durationSec": 3.767,
+      "startFrame": 25033,
+      "isLoop": false,
+      "peakRootSpeedMps": 4.897,
+      "minFootZ": 0.1128,
+      "maxFootZ": 0.6244,
+      "entryWindow": [
+        9,
+        36
+      ]
+    },
+    {
+      "name": "M_Relaxed_Slide_FootOut_Out_Moving_Sprint",
+      "glb": "clips/M_Relaxed_Slide_FootOut_Out_Moving_Sprint.glb",
+      "fps": 30.0,
+      "frames": 86,
+      "durationSec": 2.833,
+      "startFrame": 25147,
+      "isLoop": false,
+      "peakRootSpeedMps": 6.283,
+      "minFootZ": 0.1126,
+      "maxFootZ": 0.8101,
+      "entryWindow": [
+        9,
+        24
       ]
     }
   ]

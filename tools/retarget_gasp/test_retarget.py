@@ -381,6 +381,90 @@ class GaspIntegrationTests(unittest.TestCase):
             el_span = wp[sf.name_to_idx["R_Forearm"]][0] - wp[sf.name_to_idx["L_Forearm"]][0]
             self.assertGreater(el_span, 0.43)
 
+    def test_slide_footout_retargeting(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        sf_parents = [b.parent for b in sf.bones]
+        com_i = sf.name_to_idx["COM"]
+        rcalf_i = sf.name_to_idx["R_Calf"]
+        lfoot_i = sf.name_to_idx["L_Foot"]
+
+        into = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Slide" / "M_Relaxed_Slide_FootOut_Into_Sprint_Lfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        loop = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Slide" / "M_Relaxed_Slide_FootOut_Loop.uasset", sk),
+            sk, sf, is_loop=True,
+        )
+        out_c = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Slide" / "M_Relaxed_Slide_FootOut_Out_Moving_Crouch.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        # Kinematic entry windows are baked on Into and Out, unset on Loop.
+        self.assertIsNotNone(into.entry_window)
+        self.assertGreaterEqual(into.entry_window[0], 14)
+        self.assertGreater(into.entry_window[1], into.entry_window[0])
+        self.assertIsNone(loop.entry_window)
+        self.assertIsNotNone(out_c.entry_window)
+        self.assertLess(out_c.entry_window[0], out_c.entry_window[1])
+
+        # Upright entry stays seated near Starfield ankle height (not shifted up by tucked foot).
+        wp0, _ = compute_fk(sf_parents, into.sf_local_pos[0], into.sf_local_rot[0])
+        self.assertLess(wp0[lfoot_i][2], 0.16)
+
+        # Low-slide frames clear the floor cleanly (R_Calf >= 0.04 m) with zero bogus footstep contacts.
+        wp_slide, _ = compute_fk(sf_parents, loop.sf_local_pos[60], loop.sf_local_rot[60])
+        self.assertGreater(wp_slide[rcalf_i][2], 0.04)
+        self.assertEqual(loop.features[60].contact_l, 0.0)
+        self.assertEqual(loop.features[60].contact_r, 0.0)
+
+        # Into end, Loop, and Out start share seamless COM height (within 1 cm).
+        self.assertAlmostEqual(into.sf_local_pos[-1][com_i][2], loop.sf_local_pos[0][com_i][2], delta=0.01)
+        self.assertAlmostEqual(loop.sf_local_pos[0][com_i][2], out_c.sf_local_pos[0][com_i][2], delta=0.01)
+
+    def test_slide_kneesout_retargeting(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        sf_parents = [b.parent for b in sf.bones]
+        com_i = sf.name_to_idx["COM"]
+        lcalf_i = sf.name_to_idx["L_Calf"]
+        rcalf_i = sf.name_to_idx["R_Calf"]
+        lfoot_i = sf.name_to_idx["L_Foot"]
+
+        into = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Slide" / "M_Neutral_Slide_KneesOut_Into_Lfoot.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        loop = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Slide" / "M_Neutral_Slide_KneesOut_Loop.uasset", sk),
+            sk, sf, is_loop=True,
+        )
+        out_c = retarget_clip(
+            load_gasp_clip(VAULT / "Animations" / "Slide" / "M_Neutral_Slide_KneesOut_Out_Moving_Crouch.uasset", sk),
+            sk, sf, is_loop=False,
+        )
+        self.assertIsNotNone(into.entry_window)
+        self.assertGreaterEqual(into.entry_window[0], 14)
+        self.assertIsNone(loop.entry_window)
+        self.assertIsNotNone(out_c.entry_window)
+
+        # Upright entry stays grounded near Starfield ankle height.
+        wp0, _ = compute_fk(sf_parents, into.sf_local_pos[0], into.sf_local_rot[0])
+        self.assertLess(wp0[lfoot_i][2], 0.16)
+
+        # KneesOut sliding frames keep both knees clearly above the floor (>= +0.03 m) with zero bogus contacts.
+        for f in range(0, loop.num_frames, 10):
+            wp, _ = compute_fk(sf_parents, loop.sf_local_pos[f], loop.sf_local_rot[f])
+            self.assertGreater(wp[lcalf_i][2], 0.03, f"L_Calf sank at loop frame {f}")
+            self.assertGreater(wp[rcalf_i][2], 0.03, f"R_Calf sank at loop frame {f}")
+        self.assertEqual(loop.features[30].contact_l, 0.0)
+        self.assertEqual(loop.features[30].contact_r, 0.0)
+
+        # Into end, Loop, and Out start share smooth COM height continuity (UE5 authors Out f0 +2.7 cm above Loop).
+        self.assertAlmostEqual(into.sf_local_pos[-1][com_i][2], loop.sf_local_pos[0][com_i][2], delta=0.025)
+        self.assertAlmostEqual(loop.sf_local_pos[0][com_i][2], out_c.sf_local_pos[0][com_i][2], delta=0.035)
+
 
 if __name__ == "__main__":
     unittest.main()

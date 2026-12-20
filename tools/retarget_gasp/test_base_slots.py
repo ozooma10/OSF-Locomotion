@@ -19,12 +19,17 @@ class BaseSlotTests(TestCase):
 
     def test_slot_identity(self):
         slots = {c.slot: Path(c.source).stem for c in HOLSTERED + COMBAT}
-        self.assertEqual(len(slots), 494)
+        self.assertEqual(len(slots), 513)
         self.assertEqual(slots["walk.forward"], "M_Relaxed_Walk_Loop_F")
         self.assertEqual(slots["run.forward"], "M_Relaxed_Run_Loop_F")
         self.assertEqual(slots["run.turn.left.90.right_foot"], "M_Relaxed_Run_Turn_L_090_Rfoot")
+        self.assertEqual(slots["slide.into.sprint.left_foot"], "M_Relaxed_Slide_FootOut_Into_Sprint_Lfoot")
+        self.assertEqual(slots["slide.loop"], "M_Relaxed_Slide_FootOut_Loop")
+        self.assertEqual(slots["slide.out.crouch"], "M_Relaxed_Slide_FootOut_Out_Moving_Crouch")
         self.assertEqual(slots["combat.walk.forward"], "M_Neutral_Walk_Loop_F")
         self.assertEqual(slots["combat.crouch.stop.forward_right.right_foot"], "M_Neutral_Crouch_Stop_FR_Rtfoot")
+        self.assertEqual(slots["combat.slide.into.run.left_foot"], "M_Neutral_Slide_KneesOut_Into_Lfoot")
+        self.assertEqual(slots["combat.slide.loop"], "M_Neutral_Slide_KneesOut_Loop")
         self.assertEqual(slots["step.left"], slots["combat.step.left"])
 
     def test_reject_duplicate_or_malformed_slot(self):
