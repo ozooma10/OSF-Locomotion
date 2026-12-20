@@ -34,12 +34,16 @@ The release packer checks clip counts, order, names, paths and loop flags agains
 
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |
-| Holstered | 209 | 25,233 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |
-| Combat | 304 | 34,253 | `combat.mmdb` |
+| Holstered | 263 | 31,209 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |
+| Combat | 322 | 36,497 | `combat.mmdb` |
 
 The holstered bank appends 28 directional stops after the original 170 clips so earlier capture indices still resolve. Walk and run each have two foot variants for forward, left, right and backward braking, plus left and right 90° and 180° turns.
 
-The last 11 holstered clips cover the feet-first slide (`FootOut`). The last eight combat clips cover the kneeling slide (`KneesOut`). Both sets include entries, a loop and exits to idle or movement.
+Holstered indices 198–208 remain the feet-first slides (`FootOut`). Combat indices 296–303 remain the kneeling slides (`KneesOut`). Both include entries, a loop and exits to idle or movement.
+
+The holstered bank adds 30 directional jumps and landings at 209–238, two angled sprint loops and four diagonal crossovers at 239–244, then 18 foot transfers at 245–262. The combat bank includes the same transfers at 304–321. This gives 585 slots across the two banks. The dedicated selectors use the destination slot's role when an add-on replaces a clip. Replacements still need compatible timing and motion for the selector to accept them.
+
+Both DLLs embed the four wall reach poses from [wall_reach.json](../assets/gasp_holstered/wall_reach.json). Each approach has nine samples of 48 arm and hand joints in local XYZW order, scaled by 32767. The [build step](../tools/retarget_gasp/wall_poses.py) checks the rotations and emits `WallPoses.inc`. The hands adjust to the wall plane at runtime. The support foot correction requires a flat floor. No extra animation pack or separate build target is needed.
 
 ### Animation slots
 

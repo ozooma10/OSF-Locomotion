@@ -1,6 +1,6 @@
 # Private jump and ground movement packs
 
-This independent packer adds local GASP clips in three reproducible steps. Release targets and public slots remain unchanged. The wall guide is embedded separately in the private workbench DLL.
+These instructions reproduce the historical RC4 study. For current development and release builds, use the [standard asset builders](../../../docs/PLAN.md#generate-the-motion-libraries). They include the expanded clips and slides, and the DLL embeds the wall poses. The old study pack lacks the slides and uses different indices.
 
 | `--append` | Required input | Added clips | Holstered / combat count |
 |---|---|---|---|

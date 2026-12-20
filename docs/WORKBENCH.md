@@ -1,15 +1,12 @@
 # Movement workbench
 
-## Private manual test build
+## Manual movement checks
 
-Use the `OSF Locomotion Private Dev` target for hands-on testing with the expanded motion pack. It reads real controls, includes the private wall guide and keeps F7 telemetry. It has no synthetic stick input, auto-install step or release packaging step. The regular `xmake dev` target still uses the original loose assets.
+Use the [standard development build](PLAN.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake dev` with Starfield closed. Check the plugin log for 263 holstered and 322 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
 
-1. Follow the [private pack instructions](../tools/workbench/jump_pack/README.md) through the combat step. Use the resulting 252 holstered and 314 combat clips. Check the [pack hash](VALIDATION.md#private-sprint-steering-and-foot-transfers).
-2. Use the matching private wall folder with `build_wall.py`, `result.json` and the four source takes. Run `python -B tools/workbench/bake_private_wall.py $wallFolder` to write `build/wall/PrivateWallData.h`.
-3. Run `xmake build -y "OSF Locomotion Private Dev"`. The DLL and PDB land in `build/private-dev/bin`. Preserve the prior mod files before testing.
-4. With Starfield closed, copy the DLL and PDB into the development mod's `SFSE/Plugins`, the verified pack into `SFSE/Plugins/OSF/Locomotion` and the matching settings schema into `SFSE/Plugins/OSF/Settings/schemas`. Keep the existing development INI and MO2 metadata. This DLL ignores the loose motion banks. Check for `Verified Locomotion.ozzpack` in the plugin log after starting the game.
+F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F7 starts and stops a longer recording. Both shortcuts are development features.
 
-For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn. Sliding is outside this build.
+For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn. Check the feet-first slide with a holstered weapon and the kneeling slide with a drawn weapon.
 
 For a diagonal sprint crossover, keep the camera steady and hold W+A until sprinting at full speed. Keep W and sprint active, release A and press D. Hold the new direction for half a second. Repeat from W+D to W+A. Try a direct swap and a short pause on W. The first diagonal needs 80 ms, the W-only gap can last up to 160 ms and the new diagonal needs 45 ms. A steady diagonal runs straight once the body aligns. To test a banked curve, sprint forward and pan smoothly to one side. To test the boot correction, sprint with W+A, release sprint and reverse to S+D, then mirror the sequence.
 
@@ -29,7 +26,7 @@ Use the shared harness guide in `OSF Test Harness/tools/media/README.md`. Its si
 
 The five markers are A to D, D to A, left and right jump starts with a late change of landing direction, and a sprint into the wall. The driver sets a full-body camera, aligns to the lane, and timestamps the input edges. The scorer reads clip names from the verified pack. A directional jump needs the requested lateral takeoff, a nonforward landing, observed rise and grounded recovery. Inspect the named stages separately. A capture requires complete timestamps and overlap, at least 95% of target cadence and a maximum gap of three target intervals. The original exit code remains authoritative for that attempt.
 
-The wall trial requires the private sprint layer at the stop. The trace reports 3 or 4 for the sprint takes. At least one blocked brace sample must have layer weight above 0.55 and horizontal speed below 0.2 m/s. Primary pose selection alone does not describe this overlay.
+The wall trial requires the sprint hand brace at the stop. The trace reports 3 or 4 for the sprint takes. At least one blocked brace sample must have layer weight above 0.55 and horizontal speed below 0.2 m/s. Primary pose selection alone does not describe this overlay.
 
 After verifying media delivery, use Python 3.11+ with PyAV on the workstation. Pass one or more complete run directories and the exact pack. Keep generated output separate from the raw receipts.
 
@@ -58,7 +55,7 @@ python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 
 The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. Use `--menu-stops` for the [named and Custom stop sweep](SETTINGS_BASELINE.md#complete-menu). The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
 
-For [animation slots](PLAN.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 513 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
+For [animation slots](PLAN.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 585 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
 
 The pack test also compiles the [example](PLAN.md#build-an-animation-pack) and temporary manifests, loads them through production directory discovery and samples the selected Ozz pose. It checks absent packs, unknown player sex, universal fallback, both sex-specific choices, conflicts, mixed banks, invalid inputs, failed rebuilds and removal. Run `build/windows/x64/releasedbg/osf-locomotion-pack-test.exe` from the repository root to see the pose counts.
 

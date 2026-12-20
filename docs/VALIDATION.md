@@ -1,5 +1,21 @@
 # OSF Locomotion test results
 
+## Standard movement builds
+
+December 20, 2026 · `ce7a3ca` · [Manual movement checks](WORKBENCH.md#manual-movement-checks)
+
+The development DLL, release DLL and packed workbench compiled. All 23 native checks and 105 Python tests passed. The packed skeleton test moved both wrists on run and sprint approaches with recording disabled. Tests also exercised directional takeoffs and landings, sprint steering, foot transfers in both banks and dedicated animation selection after a walk replacement.
+
+The 513 existing slots retained their frame data and GLBs, including all 19 slides. The 72 appended slots matched the motion study. The release archive contains four files. Its databases match the installed development banks byte for byte (263 holstered clips and 322 combat clips). Both DLLs contain the same four wall poses. Only the development DLL contains F11 recording and wall trace fields.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Installed development DLL | `F81D37C18919461DA3F128162774ED0C7C74207B6F436B3E49F3E159689ACA83` |
+| Release DLL | `77FC8BA1CA355E8DD1B92AAC5A686EA136F146B4A474C7E998BE5AAAAEFAC324` |
+| Release motion pack | `D0343E87C68487C84C1E7C2F552009A6E2FCCAF0D820C7210F8BC117EC514377` |
+
+These are offline and deployment checks. In-game checks of wall contact and release, repeated footstep sounds, jump direction, sprint changes, both slide styles and F11 playback data remain open.
+
 ## Sprint reversal snaps
 
 Compared `ae0a7e8` with `e9cd06c` on the local PC using two Responsive / Fast Sprint F11 recordings from December 20. The keyboard recording (`071855`) contains 156 frames and the camera recording (`072115`) contains 155. All new measurements below are offline. A fresh in-game visual check remains open.
@@ -109,7 +125,7 @@ All 61 recorded attempts reported cleanup complete. Visual smoothness, a physica
 
 ## Private manual build
 
-December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](WORKBENCH.md#private-manual-test-build)
+December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](WORKBENCH.md#manual-movement-checks)
 
 The manual development DLL from `1300996` has SHA-256 `6447D0E9F57EC5410CE902671656656D7BFD3DD008B3958331D2381D39C2A6DA`. It includes the wall guide and reads the [expanded private pack](#private-sprint-steering-and-foot-transfers). The packed workbench used in the live runs below has a different DLL and includes simulated input support.
 
@@ -121,7 +137,7 @@ The manual F7 recording ending at 11:19:58 contains 1,903 frames over 25.42 seco
 
 Private change `6a589ab` uses the measured movement along a tall wall to recognize a stopped approach up to 18.2° off normal. The movement controller is unchanged. The original F7 trace lacks exact probe hits, final blended foot contacts and sound events. An offline replay used the recorded positions, simulation intervals, input and commands, a flat wall at X = −14.94 m and the primary clip’s contact curves. With wall position varied by ±2 cm and the touch bit simulated both ways, all ten variants qualified the first reach at 1.18–1.20 s and preserved the three previous reach start times. Two possible extra footstep events at 1.22 and 6.05 s disappeared. Three steps across two moving glances remained.
 
-The private manual DLL from `ebce686` has SHA-256 `BA6CE701BF8F866F3F27EB58367C4C1EFE247F5DE1271A0101A57BB3CA20F33C`. It adds [F7 wall and footstep counters](WORKBENCH.md#private-manual-test-build). Both private targets compiled. All 19 native targets, the manual CSV check and 83 Python tests passed. RC4 and the expanded pack are unchanged. The new pose and the reported repeated sound during a sustained hold still need live verification. Evidence is under `E:\OSF-Private\wall-audio-20261218`.
+The private manual DLL from `ebce686` has SHA-256 `BA6CE701BF8F866F3F27EB58367C4C1EFE247F5DE1271A0101A57BB3CA20F33C`. It adds [F7 wall and footstep counters](WORKBENCH.md#manual-movement-checks). Both private targets compiled. All 19 native targets, the manual CSV check and 83 Python tests passed. RC4 and the expanded pack are unchanged. The new pose and the reported repeated sound during a sustained hold still need live verification. Evidence is under `E:\OSF-Private\wall-audio-20261218`.
 
 ### Manual sprint reversals and diagonal input
 
@@ -153,7 +169,7 @@ The final private build (`6566b39`) anticipates contact only on a low boot durin
 | S→W | 18.2 cm | 3.8 cm | 14.6 cm | <0.1 cm |
 | A↔D, short approaches | 27.0 cm | 4.4 cm | 23.5 cm | 0.7 cm |
 
-These are independent maxima during rotation using the [low-foot test](WORKBENCH.md#private-manual-test-build). Neither 1.23 s lateral approach had a 30 ms window with the ankle below 125 mm. With the 170 mm heel-rise check, all eight trials had coverage and peak toe travel fell from 27.0 to 6.2 cm. Quarter-speed review showed the support foot staying in place through the body turn with some toe rotation. Both builds selected the turn on the first opposite sample in all eight cases. No stop followed that input. Median time to reach 0.25 m/s in the exit direction was 454 ms in the final run, 17 ms above baseline. Approach speeds varied between live runs. The identical offline inputs reproduced the original timing.
+These are independent maxima during rotation using the [low-foot test](WORKBENCH.md#manual-movement-checks). Neither 1.23 s lateral approach had a 30 ms window with the ankle below 125 mm. With the 170 mm heel-rise check, all eight trials had coverage and peak toe travel fell from 27.0 to 6.2 cm. Quarter-speed review showed the support foot staying in place through the body turn with some toe rotation. Both builds selected the turn on the first opposite sample in all eight cases. No stop followed that input. Median time to reach 0.25 m/s in the exit direction was 454 ms in the final run, 17 ms above baseline. Approach speeds varied between live runs. The identical offline inputs reproduced the original timing.
 
 Separately, releasing all movement keys after the delayed crossover led to a low foot sweep in Sprint_Stop. Peak toe travel reached 29.2 cm in the final recording and 29.6 cm before the contact adjustment. This occurs after input release and remains open. These local tests cover flat ground, a holstered player in a spacesuit and a steady third-person camera. They do not establish behavior on slopes, in combat or with another animation provider.
 

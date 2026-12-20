@@ -1,6 +1,6 @@
 # OSF Locomotion
 
-OSF Locomotion changes how your Starfield character moves in third person. It chooses from 513 animation clips to match your speed, direction and foot placement through starts, turns, stops and slides. First-person and NPC animations stay unchanged.
+OSF Locomotion changes how your Starfield character moves in third person. It chooses from 585 animation slots to match your speed, direction and foot placement through starts, turns, stops and slides. First-person and NPC animations stay unchanged.
 
 [Install or update](#install-or-update) · [Combat slides](#combat-slides) · [Settings](#settings) · [Shortcuts](#shortcuts) · [Animation packs](#optional-animation-packs) · [Troubleshooting](#if-movement-looks-unchanged)
 
@@ -10,7 +10,9 @@ When you release movement during a walk or jog, your character brakes in the dir
 
 On level ground, releasing a straight walk with one foot planted ahead lets the other foot step up beside it. The leading foot stays in place as the character settles into idle.
 
-With your weapon holstered and 360° movement on, approaching a wall brings your upper body back and gives your hands more room. Holding forward against a solid obstacle lets your feet settle. Approach at an angle to keep moving along the wall. Starfield still handles collision, stepping up and mantling.
+With your weapon holstered, try changing from a forward-left sprint to forward-right. Your character can cross over to the other foot or lean into a sustained curve. Sideways and backward jumps have their own takeoffs and landings. Changing direction in the air can change how you land.
+
+Run or sprint straight at a tall, flat wall with your weapon holstered and 360° movement on. Your character raises both hands to brace and plants a foot. A shallow approach can also trigger the reach if you come to a stop. Approach at a wider angle to keep moving along the wall. Starfield still handles collision, stepping up and mantling.
 
 Starfield controls Grav Dash until the dash animation ends, including during Phased Time. Targeted powers turn you toward the crosshair while you strafe. Moon Form keeps you rooted, and Locomotion follows changes in gravity as Earthbound starts and wears off.
 
