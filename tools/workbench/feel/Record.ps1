@@ -17,11 +17,13 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
     }
     if ($Preset -ne 'Vanilla') { $expected['OSF Locomotion.dll'] = $script:Run.releaseSha256 }
     if ($Route -eq 'Parkour') { $expected['OSF Parkour.dll'] = $script:Run.parkourSha256 }
+    if ($Route -eq 'MenuResume') { $expected['OSFSettings.dll'] = (Get-FileHash -LiteralPath $settingsDll).Hash }
     foreach ($name in $expected.Keys) {
         $match = @($modules | Where-Object ModuleName -eq $name)
         Assert-Test ($match.Count -eq 1 -and (Get-FileHash -LiteralPath $match[0].FileName).Hash -eq $expected[$name]) "Loaded $name matches selected build"
     }
-    $forbidden = @('DyMC.dll','OSFSettings.dll','OSF Animation.dll','GravDashMomentumFix.dll')
+    $forbidden = @('DyMC.dll','OSF Animation.dll','GravDashMomentumFix.dll')
+    if ($Route -ne 'MenuResume') { $forbidden += 'OSFSettings.dll' }
     if ($Route -ne 'Parkour') { $forbidden += 'OSF Parkour.dll' }
     if ($Preset -eq 'Vanilla') { $forbidden += 'OSF Locomotion.dll' }
     Assert-Test (@($modules.ModuleName | Where-Object { $_ -in $forbidden }).Count -eq 0) "No unexpected movement or settings DLLs in $Preset"
@@ -56,7 +58,9 @@ function Invoke-FeelCapture([string]$Preset, [string]$Probe, [switch]$Travel, [s
             try {
                 Start-Sleep -Milliseconds 750
                 Assert-Test ($view.ReadInt32(4) -gt 20) 'Live game-queue samples in third person'
-                if ($Route) {
+                if ($Route -eq 'MenuResume') {
+                    Invoke-MenuResume $view
+                } elseif ($Route) {
                     Invoke-ReviewRoute $Route $driver $view
                     if ($cameraTrace) { Invoke-CameraReview }
                 } elseif ($Travel) {

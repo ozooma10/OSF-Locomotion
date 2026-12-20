@@ -27,7 +27,7 @@ param(
     [switch]$Interactive,
     [ValidateSet('Vanilla','Responsive','Snappy','Weighted')]
     [string]$MeasureFeel,
-    [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings')]
+    [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings','MenuResume')]
     [string]$ReviewRoute,
     [switch]$TraceOnly,
     [ValidateSet('Matched','FastSprint','Vanilla','Custom')]
@@ -120,6 +120,9 @@ if ($ReviewRoute -and ($MeasureFeel -notin 'Responsive','Vanilla' -or $TravelSpe
     throw 'Use -ReviewRoute with -MeasureFeel Responsive or Vanilla and the default speed.'
 }
 if ($ReviewRoute -eq 'Parkour' -and $vanilla) { throw 'Parkour requires Locomotion.' }
+if ($ReviewRoute -eq 'MenuResume' -and (!$TraceOnly -or $FeelArchive -or $KeepGame)) {
+    throw 'MenuResume requires a disposable -TraceOnly run and the staged Locomotion schema.'
+}
 if ($SpeedProfile -ne 'Custom' -and ($PSBoundParameters.ContainsKey('CustomWalkMps') -or
     $PSBoundParameters.ContainsKey('CustomJogMps') -or $PSBoundParameters.ContainsKey('CustomSprintMps'))) {
     throw 'Individual gait speeds require -SpeedProfile Custom.'
@@ -237,6 +240,17 @@ if ($MeasureFeel) {
     if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\feel\Record.ps1')
+    if ($ReviewRoute -eq 'MenuResume') {
+        . (Join-Path $PSScriptRoot 'workbench\feel\MenuResume.ps1')
+        $settingsStage = Join-Path $ProjectRoot 'build/integration/settings'
+        $settingsDll = Join-Path $settingsStage 'SFSE/Plugins/OSFSettings.dll'
+        $settingsSmoke = Join-Path $ProjectRoot 'build/integration/SettingsSmoke.ps1'
+        if (!(Test-Path -LiteralPath $settingsSmoke) -or !(Test-Path -LiteralPath $settingsDll) -or
+            ![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($settingsDll)).Contains('OSFSettings_TestSnapshot')) {
+            throw '[blocked] Stage the private Settings harness build and SettingsSmoke.ps1 first.'
+        }
+        if (!$vanilla) { $SpeedProfile = 'FastSprint' }
+    }
 }
 if ($Powers) {
     $scenarioName = "LocomotionPowers$Powers"
@@ -492,6 +506,9 @@ try {
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
     if ($MeasureFeel -or $Wall -or $Slide -or $AlignLane) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
+    if ($ReviewRoute -eq 'MenuResume') {
+        Install-MenuResumeFixture $settingsStage $PayloadSource
+    }
     if ($Powers) {
         Copy-Item -LiteralPath $probe -Destination $harnessPluginDir
         $script:Run.probeSha256 = (Get-FileHash -LiteralPath $probe).Hash

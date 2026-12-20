@@ -132,14 +132,45 @@ def settings_video(folder, rows, hz, capture_id):
     return results
 
 
+def menu_resume(rows, hz, trials):
+    """Measure unpaused game-queue intervals. The paused gap is not a frame."""
+    names = ["control", "toggle-matched", "fast-sprint", "repeat-control"]
+    if len(trials) == 5:
+        names.append("native-pause")
+    require([trial["trial"] for trial in trials] == names, "incomplete menu sequence")
+    previous = 0
+    results = {}
+    ticks = rows["tick"]
+    for trial in trials:
+        name = trial["trial"]
+        start, end, request = (int(trial[k]) for k in ("resumeIndex", "endIndex", "closeTick"))
+        require(previous < start < end <= len(rows) and
+                ticks[start - 1] + 6 * hz < request <= ticks[start], f"{name} missing pause boundary")
+        previous = end
+        elapsed = (ticks[start:end] - ticks[start]) / hz
+        require(3.5 <= elapsed[-1] < 8 and np.all(np.diff(elapsed) > 0), f"{name} incomplete recovery")
+        distance = float(np.hypot(*[rows[axis][end-1] - rows[axis][start] for axis in ("x", "y")]))
+        if name != "native-pause":
+            require(distance > .25, f"{name} missing movement")
+        # Include the first sample beyond the cut so a long interval that
+        # straddles the one-second mark stays in the early window.
+        cut = np.searchsorted(elapsed, 1.)
+        results[name] = dict(travel_m=distance,
+                             first_second=timing(ticks[start:start+cut+1], hz),
+                             recovery=timing(ticks[start+cut:end], hz))
+    return results
+
+
 def check_run(run):
     require(run["outcome"] == "passed" and run["temporaryCleanup"]["status"] == "removed",
             "incomplete run or cleanup")
     mode, route = run["feel"]["preset"], run["feel"]["course"]
     require(mode in ("Responsive", "Vanilla") and
-            route.lower() in ("lateral", "neon", "gym", "parkour", "recovery", "settings"), "unknown route")
+            route.lower() in ("lateral", "neon", "gym", "parkour", "recovery", "settings", "menuresume"), "unknown route")
     require(run["scenario"].lower() == f"LocomotionReview{route}{mode}".lower(), "wrong route")
     loaded = run["feel"]["modules"]
+    if route.lower() == "menuresume":
+        require(loaded.get("OSFSettings.dll") and run.get("schemaSha256"), "missing Settings fixture")
     require(bool(run.get("releaseSha256")) == (mode != "Vanilla") and
             loaded.get("OSF Locomotion.dll") == run.get("releaseSha256") and
             ("OSF Locomotion.dll" in loaded) == (mode != "Vanilla"), "wrong release")
@@ -165,7 +196,11 @@ def inspect(folder):
     require(len(rows) == run["feel"]["samples"], "sample count")
     require(all(m["cell"] == cell for m in marks.values()), "marker cell change")
     out = dict(id=run["id"], modules=loaded, cell=cell, samples=len(rows), marks=marks)
-    if route == "settings":
+    if route == "menuresume":
+        require(cell == 2876329, "wrong menu fixture")
+        with (folder / "menu-resume.csv").open(encoding="utf-8-sig", newline="") as f:
+            out["resume"] = menu_resume(rows, hz, list(csv.DictReader(f)))
+    elif route == "settings":
         require(cell == 2876329 and run["feel"]["preset"] == "Responsive" and run.get("packSha256"),
                 "wrong settings fixture")
         out["speed"] = read_profile(folder / "OSF Locomotion.ini", folder / "logs/OSF Locomotion.log", "Responsive")

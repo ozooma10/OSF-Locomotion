@@ -8,10 +8,37 @@ from pathlib import Path
 import numpy as np
 
 from compare import ROW
-from review_capture import CAMERA, CAMERA_MARKS, camera_observations, check_run, lateral, settings_video, timing
+from review_capture import CAMERA, CAMERA_MARKS, camera_observations, check_run, lateral, menu_resume, settings_video, timing
 
 
 class ReviewTest(unittest.TestCase):
+    def test_resume_excludes_pause_and_keeps_hitch_across_one_second(self):
+        rows = np.zeros(5 * 410, dtype=ROW)
+        trials = []
+        for i, name in enumerate(("control", "toggle-matched", "fast-sprint", "repeat-control", "native-pause")):
+            start = i * 410 + 10
+            close = i * 13000 + 8000
+            trials.append(dict(trial=name, closeTick=close, resumeIndex=start, endIndex=start+400))
+            rows["tick"][start-10:start] = i * 13000 + np.arange(10) * 10
+            rows["tick"][start:start+400] = close + 60 + np.arange(400) * 10
+            if name != "native-pause":
+                rows["x"][start:start+400] = np.linspace(0, 1, 400)
+        rows["tick"][520:820] += 80
+        report = menu_resume(rows, 1000, trials)
+        self.assertEqual(report["control"]["first_second"]["max_ms"], 10)
+        self.assertEqual(report["toggle-matched"]["first_second"]["max_ms"], 90)
+        self.assertEqual(report["toggle-matched"]["recovery"]["max_ms"], 10)
+        self.assertEqual(report["native-pause"]["travel_m"], 0)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            menu_resume(rows, 1000, trials[1:])
+        with self.assertRaisesRegex(ValueError, "movement"):
+            still = rows.copy()
+            still["x"] = 0
+            menu_resume(still, 1000, trials)
+        trials[1]["resumeIndex"] += 1
+        with self.assertRaisesRegex(ValueError, "pause boundary"):
+            menu_resume(rows, 1000, trials)
+
     def test_release_video_requires_complete_recordings_and_actual_turns(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
