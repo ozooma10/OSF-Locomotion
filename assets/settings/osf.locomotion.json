@@ -4,6 +4,23 @@
   "title": "OSF Locomotion",
   "description": "Third-person movement and animations.",
   "version": "1.0.0",
+  "groupVisibleWhen": {
+    "Custom speeds": {
+      "locomotion.motionMatching": true,
+      "locomotion.directional": true,
+      "locomotion.speedProfile": "custom"
+    },
+    "Movement": {
+      "locomotion.motionMatching": true,
+      "locomotion.directional": true
+    },
+    "Animations": {
+      "locomotion.motionMatching": true
+    },
+    "Body movement": {
+      "locomotion.motionMatching": true
+    }
+  },
   "groups": {
     "General": [
       {
@@ -30,8 +47,12 @@
         "hint": "Keep facing the direction you move until you raise your weapon.",
         "default": true,
         "visibleWhen": {
+          "locomotion.enabled": true
+        },
+        "enabledWhen": {
           "locomotion.directional": true
-        }
+        },
+        "disabledHint": "Turn on 360 movement first."
       },
       {
         "key": "locomotion.motionMatching",
@@ -55,8 +76,12 @@
           "smooth": "Weighted"
         },
         "visibleWhen": {
+          "locomotion.enabled": true
+        },
+        "enabledWhen": {
           "locomotion.motionMatching": true
-        }
+        },
+        "disabledHint": "Turn on Motion matching first."
       },
       {
         "key": "locomotion.speedProfile",
@@ -71,9 +96,13 @@
           "custom": "Custom"
         },
         "visibleWhen": {
+          "locomotion.enabled": true
+        },
+        "enabledWhen": {
           "locomotion.motionMatching": true,
           "locomotion.directional": true
-        }
+        },
+        "disabledHint": "Requires both 360 movement and Motion matching."
       }
     ],
     "Custom speeds": [
@@ -85,10 +114,7 @@
         "default": 1.69,
         "min": 1.09,
         "max": 1.69,
-        "step": 0.01,
-        "visibleWhen": {
-          "locomotion.speedProfile": "custom"
-        }
+        "step": 0.01
       },
       {
         "key": "locomotion.customJogMps",
@@ -98,10 +124,7 @@
         "default": 3.83,
         "min": 3.83,
         "max": 5,
-        "step": 0.01,
-        "visibleWhen": {
-          "locomotion.speedProfile": "custom"
-        }
+        "step": 0.01
       },
       {
         "key": "locomotion.customSprintMps",
@@ -111,10 +134,7 @@
         "default": 5.98,
         "min": 5.98,
         "max": 7.75,
-        "step": 0.01,
-        "visibleWhen": {
-          "locomotion.speedProfile": "custom"
-        }
+        "step": 0.01
       }
     ],
     "Movement": [
@@ -126,11 +146,7 @@
         "default": 100,
         "min": 85,
         "max": 115,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true,
-          "locomotion.directional": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.stopDistancePct",
@@ -140,11 +156,7 @@
         "default": 100,
         "min": 95,
         "max": 120,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true,
-          "locomotion.directional": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.turnResponsePct",
@@ -154,11 +166,7 @@
         "default": 100,
         "min": 85,
         "max": 115,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true,
-          "locomotion.directional": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.sprintTurnPct",
@@ -168,11 +176,7 @@
         "default": 100,
         "min": 90,
         "max": 110,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true,
-          "locomotion.directional": true
-        }
+        "step": 5
       }
     ],
     "Animations": [
@@ -181,30 +185,21 @@
         "type": "bool",
         "label": "Combat footwork",
         "hint": "Match your footwork with a weapon drawn. Starfield still handles aiming and recoil.",
-        "default": true,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "default": true
       },
       {
         "key": "locomotion.slideAnimations",
         "type": "bool",
         "label": "Combat slides",
         "hint": "Use OSF slide animations, weapon drawn or holstered. Turn off for Starfield's slide. Sliding needs Gymnastics rank 1.",
-        "default": true,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "default": true
       },
       {
         "key": "locomotion.jumpAnimations",
         "type": "bool",
         "label": "Jump and landing animations",
         "hint": "Use OSF animations for jumps, falls and landings. Turn off for Starfield's.",
-        "default": true,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "default": true
       },
       {
         "key": "locomotion.wallBracing",
@@ -212,10 +207,10 @@
         "label": "Wall bracing",
         "hint": "Lean on and reach for nearby walls with your weapon holstered. Turning this off only removes the visible reaction.",
         "default": true,
-        "visibleWhen": {
-          "locomotion.motionMatching": true,
+        "enabledWhen": {
           "locomotion.directional": true
-        }
+        },
+        "disabledHint": "Turn on 360 movement first."
       }
     ],
     "Body movement": [
@@ -227,10 +222,7 @@
         "default": 0.0,
         "min": -6.0,
         "max": 6.0,
-        "step": 0.5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 0.5
       },
       {
         "key": "locomotion.suitClearancePct",
@@ -240,10 +232,7 @@
         "default": 100,
         "min": 75,
         "max": 125,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.turnLeanPct",
@@ -253,10 +242,7 @@
         "default": 100,
         "min": 0,
         "max": 125,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.accelLeanPct",
@@ -266,10 +252,7 @@
         "default": 100,
         "min": 0,
         "max": 125,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.weightTransferPct",
@@ -279,10 +262,7 @@
         "default": 100,
         "min": 0,
         "max": 105,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.slopePosturePct",
@@ -292,10 +272,7 @@
         "default": 100,
         "min": 0,
         "max": 125,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 5
       },
       {
         "key": "locomotion.cameraLookPct",
@@ -305,10 +282,7 @@
         "default": 100,
         "min": 0,
         "max": 100,
-        "step": 5,
-        "visibleWhen": {
-          "locomotion.motionMatching": true
-        }
+        "step": 5
       }
     ]
   },

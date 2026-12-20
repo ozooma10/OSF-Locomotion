@@ -54,6 +54,8 @@ SlideAnimations = false
 
 With OSF Settings installed, open **Mod Settings → OSF Locomotion** to make live changes. Menu values take precedence over the INI for the options shown there. Without the menu, edit `Data/SFSE/Plugins/OSF Locomotion.ini` before starting the game.
 
+Select a dimmed option to see what turns it on. Enable both **360 movement** and **Motion matching** to show **Movement**, then choose **Custom** under **Movement speed** to show **Custom speeds**. Turning off **Motion matching** also hides **Animations** and **Body movement**. Your choices are saved while hidden or unavailable.
+
 **Movement speed** sets your target pace during third-person 360° movement with motion matching. **Movement style** controls how quickly you reach that pace, turn and stop.
 
 | Movement speed | Walk / jog / sprint (m/s) | When to use it |

@@ -6,7 +6,11 @@ The first use case is a player who likes Responsive turns and animation but want
 
 ## Menu contract
 
-The tables give the current development ranges. Percentages are relative to the selected style with existing INI tuning applied. A value of 100 preserves that result. Use 5 percentage point increments unless specified. Put units, direction of effect and prerequisites in the label or hint. Keep inactive values for later use. The design must work with static groups and without conditional visibility.
+The tables give the current development ranges. Percentages are relative to the selected style with existing INI tuning applied. A value of 100 preserves that result. Use 5 percentage point increments unless specified. Put units, direction of effect and prerequisites in the label or hint.
+
+Turning off **Enable OSF Locomotion** hides the other settings. While it is on, General keeps both mode switches available. Select a dimmed control to read its `disabledHint`. Lowered-weapon turning and wall bracing require **360 movement**. **Movement style** requires **Motion matching**. **Movement speed** requires both.
+
+The schema uses `groupVisibleWhen` for each tuning section. Motion matching reveals **Animations** and **Body movement**. Adding 360 movement reveals **Movement**. **Custom speeds** requires both switches and the Custom profile because a disabled speed selector can still hold Custom. These rules affect the menu only. Hidden and disabled settings retain their values.
 
 The keys below omit the existing `locomotion.` prefix. Preserve old IDs, including the `smooth` enum value displayed as Weighted. Use the same semantics in the [release INI](<../assets/OSF Locomotion.ini>) and development INI.
 
@@ -15,10 +19,11 @@ The keys below omit the existing `locomotion.` prefix. Preserve old IDs, includi
 | Control | Key | Default and behavior |
 | --- | --- | --- |
 | Enable OSF Locomotion | `enabled` | On. Suspend OSF player movement and animation together, retaining all other preferences. |
+| 360 movement | `directional` | On. Turn off for camera-facing movement or to let another mod such as Stride control facing. |
+| 360 with lowered weapon | `loweredWeapon360` | On. Requires 360° movement. Aim, attack and special states still take priority. |
+| Motion matching | `motionMatching` | On. Off retains optional 360° facing with native animations and travel. |
 | Movement style | `feelPreset` | Responsive. Snappy starts and stops quickest. Weighted starts more slowly and stops sooner than Responsive from a jog. |
 | Movement speed | `speedProfile` | Matched. Keep Fast Sprint and Vanilla. Custom sets independent gait speeds. |
-| 360° movement | `directional` | On. Off selects camera-facing movement. Mention other facing controllers such as Stride. |
-| 360° with lowered weapon | `loweredWeapon360` | On. Requires 360° movement. Aim, attack and special states still take priority. |
 
 ### Movement
 
@@ -31,7 +36,7 @@ The keys below omit the existing `locomotion.` prefix. Preserve old IDs, includi
 
 Start with ordinary upright, grounded 360° movement under OSF animation control, including eligible lowered-weapon travel. Preserve current strafe, crouch, scripted movement, airborne and external control paths. Keep surface effects and native speed restrictions authoritative. Describe percentages as tuning relative to a style. Collision, approach speed and terrain affect actual distance.
 
-### Speeds
+### Custom speeds
 
 | Control | Key | Custom default | Range in m/s |
 | --- | --- | ---: | ---: |
@@ -39,13 +44,12 @@ Start with ordinary upright, grounded 360° movement under OSF animation control
 | Jog | `customJogMps` | 3.83 | 3.83–5.00 |
 | Sprint | `customSprintMps` | 5.98 | 5.98–7.75 |
 
-Use 0.01 m/s precision. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. The stop replay includes mixed speed triples and a dense Snappy jog sweep. In named profiles all three speeds are automatic, subject to the existing INI walk override. Label each numeric row “Custom only”. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
+Use 0.01 m/s precision. These intervals span existing profile endpoints and guarantee walk < jog < sprint even during edits. The stop replay includes mixed speed triples and a dense Snappy jog sweep. In named profiles all three speeds are automatic, subject to the existing INI walk override. Selecting Custom activates the last saved triple, initially Matched. Switching back restores the named profile without erasing custom values. Keep the legacy 1.00–2.60 m/s INI walk range for existing profiles.
 
 ### Animations
 
 | Control | Key | Default and behavior |
 | --- | --- | --- |
-| Motion matching | `motionMatching` | On. Off retains optional 360° facing with native animations and travel. Custom speed and movement sliders then have no effect. |
 | Combat footwork | `combatLocomotion` | On. Requires matching. Off hands ordinary drawn-weapon footwork back to Starfield, including lowered weapons. Facing and slides have separate controls. |
 | Combat slides | `slideAnimations` | On. Requires matching and Gymnastics rank 1. Off leaves both holstered and drawn slides to Starfield. Apply changes on the next slide and preserve the current recovery. |
 | Jump and landing animations | `jumpAnimations` | On. Off yields the ordinary airborne sequence through landing to Starfield. |

@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace
@@ -73,19 +74,68 @@ namespace
 		}
 	}
 
+	void CheckMenuConditions(const Json& schema, const Json& entries, const Json& groupFor)
+	{
+		const Json enabled{ { "locomotion.enabled", true } };
+		const Json matching{ { "locomotion.motionMatching", true } };
+		const Json directional{ { "locomotion.directional", true } };
+		const Json movement{ { "locomotion.motionMatching", true }, { "locomotion.directional", true } };
+		// A disabled Movement speed row can still hold Custom.
+		auto customSpeeds = movement;
+		customSpeeds["locomotion.speedProfile"] = "custom";
+		Check(schema.at("groupVisibleWhen") == Json{
+			{ "Custom speeds", customSpeeds }, { "Movement", movement },
+			{ "Animations", matching }, { "Body movement", matching } },
+			"Tuning groups require their movement modes and Custom speeds also requires Custom");
+		Check(entries.at("locomotion.speedProfile").at("options").contains("custom"),
+			"Custom speed condition references a published profile");
+
+		const auto checkRow = [&](std::string_view key, std::string_view group, const Json& prerequisite = {}) {
+			const auto& row = entries.at(key);
+			Check(groupFor.at(key).get_ref<const std::string&>() == group, "Setting belongs to the expected group");
+			if (group == "General" && key != "locomotion.enabled") {
+				Check(row.at("visibleWhen") == enabled, "General options stay visible while Locomotion is on");
+			} else {
+				Check(!row.contains("visibleWhen"), "Master and grouped controls need no row visibility rule");
+			}
+			if (prerequisite.is_null()) {
+				Check(!row.contains("enabledWhen") && !row.contains("disabledHint"), "Other visible rows remain editable");
+			} else {
+				Check(row.at("enabledWhen") == prerequisite && !row.value("disabledHint", std::string{}).empty(),
+					"Unavailable controls explain their prerequisites");
+			}
+		};
+		checkRow("locomotion.enabled", "General");
+		checkRow("locomotion.directional", "General");
+		checkRow("locomotion.loweredWeapon360", "General", directional);
+		checkRow("locomotion.motionMatching", "General");
+		checkRow("locomotion.feelPreset", "General", matching);
+		checkRow("locomotion.speedProfile", "General", movement);
+		for (const auto& setting : kSpeedSettings) checkRow(setting.key, "Custom speeds");
+		for (const auto& setting : kMovementSettings) checkRow(setting.key, "Movement");
+		checkRow("locomotion.combatLocomotion", "Animations");
+		checkRow("locomotion.slideAnimations", "Animations");
+		checkRow("locomotion.jumpAnimations", "Animations");
+		checkRow("locomotion.wallBracing", "Animations", directional);
+		checkRow("locomotion.armCarriageDeg", "Body movement");
+		for (const auto& setting : kBodySettings) checkRow(setting.key, "Body movement");
+	}
+
 	void Menu()
 	{
 		std::ifstream file("assets/settings/osf.locomotion.json");
 		const auto schema = Json::parse(file);
-		Json values, entries;
-		for (const auto& group : schema.at("groups")) {
+		Json values, entries, groupFor;
+		for (const auto& [name, group] : schema.at("groups").items()) {
 			for (const auto& entry : group) {
 				const auto key = entry.at("key").get<std::string>();
 				Check(!entries.contains(key) && !entry.at("label").empty(), "Unique labeled setting");
+				groupFor[key] = name;
 				entries[key] = entry;
 				values[key] = entry.at("default");
 			}
 		}
+		CheckMenuConditions(schema, entries, groupFor);
 		const auto& actions = schema.at("hotkeys");
 		Check(actions.size() == 2 && actions.at("toggleLocomotion").at("label") == "Toggle locomotion" &&
 			actions.at("cycleStyle").at("label") == "Cycle movement style" &&
@@ -96,23 +146,6 @@ namespace
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
 		Check(entries.size() == 24 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls and arm range are published");
-		Check(!entries.at("locomotion.enabled").contains("visibleWhen"), "Master toggle stays unconditionally visible");
-		for (const auto& [key, entry] : entries.items()) {
-			if (key == "locomotion.enabled") continue;
-			Check(entry.contains("visibleWhen") && entry.at("visibleWhen").is_object() && !entry.at("visibleWhen").empty(),
-				"Dependent settings declare non-empty visibleWhen conditions");
-			for (const auto& [depKey, expected] : entry.at("visibleWhen").items()) {
-				Check(entries.contains(depKey) && depKey != key, "visibleWhen references another declared setting");
-				const auto& depType = entries.at(depKey).at("type");
-				if (depType == "bool") Check(expected.is_boolean(), "bool visibleWhen matches bool");
-				else if (depType == "enum") Check(expected.is_string() && entries.at(depKey).at("options").contains(expected.get<std::string>()),
-					"enum visibleWhen matches a declared option");
-			}
-		}
-		for (const auto& setting : kSpeedSettings) {
-			Check(entries.at(setting.key).at("visibleWhen") == Json{ { "locomotion.speedProfile", "custom" } },
-				"Custom speed sliders appear only when Movement speed is Custom");
-		}
 
 		auto& rt = RuntimeConfig::GetSingleton();
 		unsigned reads = 0, rejected = 0;
