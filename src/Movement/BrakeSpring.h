@@ -18,6 +18,11 @@ namespace OSF::Locomotion::Movement
 		float rampEnd = 0.0f;
 		float elapsed = 0.0f;
 
+		// A sprint reversal already has longitudinal acceleration on release.
+		// The approach is braking hard. On push-off the new stride still
+		// carries momentum before the trailing foot catches up.
+		enum class Phase { kCruise, kApproach, kPushOff };
+
 		[[nodiscard]] static BrakeSpring Begin(
 			float speed,
 			float scale,
@@ -25,7 +30,8 @@ namespace OSF::Locomotion::Movement
 			float jogSpeedMps = kJogSpeedMps,
 			float sprintSpeedMps = kSprintSpeedMps,
 			float braking = 1.0f,
-			float distanceScale = 1.0f) noexcept
+			float distanceScale = 1.0f,
+			Phase phase = Phase::kCruise) noexcept
 		{
 			if (!(speed > 0.0f && scale > 0.0f && smoothingSec > 0.0f)) return {};
 			// Mover is still braking from a sprint across a brief key gap.
@@ -34,8 +40,17 @@ namespace OSF::Locomotion::Movement
 			const float sprintSpan = std::max(0.5f, sprintSpeedMps - jogSpeedMps) * scale;
 			const float extra = std::max(0.0f, speed - jogRef);
 			const float sprint = std::min(1.0f, extra / sprintSpan);
-			const float a = braking * std::lerp(3.5f * scale + 1.54f * speed, 4.9f * scale + 0.85f * speed, sprint);
-			const float t = std::min(std::lerp(0.5f * smoothingSec, 0.082f, sprint), 0.35f * speed / a);
+			float deceleration = std::lerp(3.5f * scale + 1.54f * speed, 4.9f * scale + 0.85f * speed, sprint);
+			float smoothing = std::lerp(0.5f * smoothingSec, 0.082f, sprint);
+			if (phase == Phase::kApproach) {
+				deceleration = 14.0f * scale;
+				smoothing = 0.012f;
+			} else if (phase == Phase::kPushOff) {
+				deceleration = 2.4f * scale + 1.18f * speed;
+				smoothing = 0.10f;
+			}
+			const float a = braking * deceleration;
+			const float t = std::min(smoothing, 0.35f * speed / a);
 			// Stretch time without changing entry speed. The integral scales with it.
 			return { a / distanceScale, t * distanceScale, (speed / a - t) * distanceScale, 0.0f };
 		}

@@ -19,6 +19,10 @@ namespace OSF::Locomotion::Matching
 		bool fromWalkCut = false;
 		ClipGait pivotGait = ClipGait::kIdle;
 		bool cameraBrake = false;
+		bool turnsAfterPlant = false;
+		float approachSpeed = 0.0f; // signed, negative after push-off
+
+		[[nodiscard]] bool SprintPivot() const noexcept { return pivotGait == ClipGait::kSprint; }
 
 		// A moving reversal is already committed. Waiting out another key
 		// gap here advances the old pivot into its push-off before braking.
@@ -123,6 +127,8 @@ namespace OSF::Locomotion::Matching
 			}
 			plan = intent;
 			if (standing) plan.coastCw = 0.0f;
+			if (plan.SprintPivot() && clip.RefacingStop() && !plan.turnsAfterPlant && clip.stopFoot * plan.turnCw > 0.f)
+				plan.coastCw = plan.turnCw * (clip.gait == ClipGait::kWalk ? .33f : .19f);
 			if (entryYaw != 0.0f) {
 				plan.turnCw += Math::WrapPi(intent.releaseHeading - heading);
 			} else if (intent.fromTurn || intent.cameraBrake) {
@@ -135,18 +141,38 @@ namespace OSF::Locomotion::Matching
 			startTime = time;
 		}
 
+		// The outgoing sprint and the incoming brake rotate at different
+		// points in the stride. Fit the transfer to the Mover plant, with
+		// more time to reach the next support foot at high entry speeds.
+		[[nodiscard]] float SprintTurnFraction(const ClipEntry& clip, float elapsed) const noexcept
+		{
+			const bool inside = clip.stopFoot * plan.turnCw > 0.f;
+			if (plan.turnsAfterPlant) {
+				if (clip.gait == ClipGait::kWalk) return Math::Smoothstep(0.25f, 1.0f, elapsed);
+				const float incoming = Math::Smoothstep(4.f, 5.2f, plan.approachSpeed);
+				const float lead = inside ? std::lerp(0.30f, 1.f, incoming) : 0.56f * incoming;
+				return Math::Smoothstep(0.11f + 0.23f * lead, 0.86f + 0.28f * lead, elapsed);
+			}
+			if (plan.style == StopStyle::kLeft180 || plan.style == StopStyle::kRight180) {
+				if (!inside) return Math::Smoothstep(0.f, 1.02f, elapsed);
+				const float delay = 0.14f * Math::Smoothstep(4.2f, 5.2f, plan.approachSpeed);
+				return Math::Smoothstep(0.28f, 1.07f, elapsed - delay);
+			}
+			return Math::Smoothstep(-0.13f, 0.66f, elapsed);
+		}
+
 		[[nodiscard]] float HeadingAt(const MotionDatabase& db, const ClipEntry& clip, float time) const noexcept
 		{
+			if (plan.SprintPivot() && clip.RefacingStop() && clip.stopFoot) {
+				const float elapsed = time - startTime;
+				return Math::Wrap2Pi(startHeading + plan.AngleAt(elapsed, SprintTurnFraction(clip, elapsed)));
+			}
 			float fraction = entryYaw != 0.0f ?
 				std::clamp(1.0f + TurnPhaseMatcher::RemainingYawCcw(db, clip, time) / entryYaw, 0.0f, 1.0f) : 0.0f;
 			// A running pivot keeps rotating while the incoming brake is
 			// still on its approach. Carry that motion through the crossfade.
 			if (plan.fromTurn && entryYaw != 0.0f && clip.gait == ClipGait::kRunStop) {
-				if (plan.pivotGait == ClipGait::kSprint) {
-					// A sprint can release before either foot has landed. Let
-					// the braking step take weight before spending its rotation.
-					fraction = std::min(fraction, Math::Smoothstep(0.14f, 0.94f, time - startTime));
-				} else if (plan.pivotGait == ClipGait::kRunTurn && std::abs(plan.turnCw) >= 135.f * Math::kDegToRad) {
+				if (plan.pivotGait == ClipGait::kRunTurn && std::abs(plan.turnCw) >= 135.f * Math::kDegToRad) {
 					// Don't spend the entire turn impulse in the first third of
 					// the braking step and then wait for the clip to catch up.
 					fraction = std::max(fraction, Math::Smoothstep(0.0f, 0.95f, time - startTime));

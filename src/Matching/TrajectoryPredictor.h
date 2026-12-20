@@ -794,7 +794,16 @@ namespace OSF::Locomotion::Matching
 					m_stopFacing.pivotGait = outgoing->gait;
 					// The capsule already leads the sprint plant. Adding
 					// its yaw momentum here would rotate the brake twice.
-					if (sprintPivot) m_stopFacing.coastCw = 0.0f;
+					if (sprintPivot) {
+						m_stopFacing.coastCw = 0.0f;
+						m_stopFacing.turnsAfterPlant = outgoing->turnsAfterPlant;
+						m_stopFacing.approachSpeed = -(vx * std::sin(releaseFacing) + vy * std::cos(releaseFacing)) / effSpeedScale;
+						// On a late plant the mesh still needs a half-turn when
+						// the capsule has already covered the first quarter.
+						if (outgoing->turnsAfterPlant && m_stopFacing.approachSpeed < 0.f &&
+						    std::abs(m_stopFacing.turnCw) > 80.f * Math::kDegToRad)
+							m_stopFacing.style = m_stopFacing.turnCw < 0.f ? StopStyle::kLeft180 : StopStyle::kRight180;
+					}
 				}
 				// Once the camera has stopped, finish the remaining angle toward
 				// the last movement vector. A new pan during braking cannot steer it.

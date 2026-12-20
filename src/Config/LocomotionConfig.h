@@ -145,7 +145,7 @@ namespace OSF::Locomotion::Config
 		}
 
 		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(
-			const Matching::ClipEntry& clip, const Matching::StopFacing& brake, bool sprintPlant = false) const noexcept
+			const Matching::ClipEntry& clip, const Matching::StopFacing& brake, bool sprintPlant = false, float elapsed = 0.f) const noexcept
 		{
 			auto cfg = offsetRoot;
 			if (preset == FeelPreset::kResponsive) {
@@ -181,11 +181,16 @@ namespace OSF::Locomotion::Config
 					cfg.idleHalfLifeSec = 0.255f;
 					cfg.maxOffsetNormalRad = 1.45f;
 				}
-				if (clip.RefacingStop() && brake.pivotGait == Matching::ClipGait::kSprint) {
+				if (clip.RefacingStop() && brake.SprintPivot()) {
 					cfg.maxOffsetNormalRad = 2.8f;
-					cfg.idleHalfLifeSec = 0.32f;
+					// Keep the outgoing pose through weight transfer, then
+					// close the remaining gap to the capsule during recovery.
+					const bool walk = clip.gait == Matching::ClipGait::kWalk;
+					const float hold = walk ? 0.70f - 0.14f * Math::Smoothstep(0.4f, 1.1f, -brake.approachSpeed) :
+						brake.approachSpeed > 0.f ? 0.56f : 0.31f;
+					cfg.idleHalfLifeSec = std::lerp(hold, 0.12f, Math::Smoothstep(0.32f, 0.94f, elapsed));
 				}
-				if (clip.isStandTurn) cfg.idleHalfLifeSec = 0.14f;
+				if (clip.isStandTurn) cfg.idleHalfLifeSec = brake.turnsAfterPlant ? 0.155f : 0.14f;
 			}
 			return cfg;
 		}

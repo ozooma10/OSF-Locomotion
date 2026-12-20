@@ -29,6 +29,7 @@ namespace OSF::Locomotion::Movement
 		kStopFacing = 4,  // Track the authored heading without feeding speed back into braking.
 		kSteeredTurn180 = 5, // Follow the plant and push-off, with yaw supplied by steering.
 		kCrouchStopFacing = 6, // Finish a planted crouch turn in place.
+		kSprintPlant = 7, // Matched sprint reversal with a distinct braking stride.
 	};
 
 	struct RootMotionDrive
@@ -40,9 +41,20 @@ namespace OSF::Locomotion::Movement
 		bool           hasYawRate = false; // Turn_180 only: true while clip has remaining authored turn yaw
 		float          stopHeadingRad = 0.0f;
 
+		[[nodiscard]] static RootMotionMode TurnMode(bool steerSprint, bool sprintPlant) noexcept
+		{
+			if (sprintPlant) return RootMotionMode::kSprintPlant;
+			return steerSprint ? RootMotionMode::kSteeredTurn180 : RootMotionMode::kTurn180;
+		}
+
+		[[nodiscard]] bool SteeredTurn() const noexcept
+		{
+			return mode == RootMotionMode::kSteeredTurn180 || mode == RootMotionMode::kSprintPlant;
+		}
+
 		[[nodiscard]] bool IsTurn180() const noexcept
 		{
-			return mode == RootMotionMode::kTurn180 || mode == RootMotionMode::kSteeredTurn180;
+			return mode == RootMotionMode::kTurn180 || SteeredTurn();
 		}
 	};
 
@@ -542,6 +554,11 @@ namespace OSF::Locomotion::Movement
 				// Brake from the first input edge, including the clip debounce.
 				const bool releasingPivot = m_hasSmoothedDir && cfg.brakeSmoothingSec > 0.0f && rm.IsTurn180() &&
 					rm.hasYawRate && !zeroTarget && !crouchMode && !sprintHeld;
+				auto phase = BrakeSpring::Phase::kCruise;
+				if (cfg.matchPivotTiming && m_hasSmoothedDir && !zeroTarget && !crouchMode &&
+				    rm.mode == RootMotionMode::kSprintPlant) {
+					phase = m_pivotBrakeSec > 0.0f ? BrakeSpring::Phase::kApproach : BrakeSpring::Phase::kPushOff;
+				}
 				m_inReversalPivot = false;
 				m_reversalPivotElapsed = 0.0f;
 				m_hasSmoothedDir = false;
@@ -576,7 +593,7 @@ namespace OSF::Locomotion::Movement
 						if (m_brake.tau == 0.0f) {
 							m_brake = BrakeSpring::Begin(
 								speedBefore, accelScale, cfg.brakeSmoothingSec,
-								cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, response.stopDistance);
+								cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, response.stopDistance, phase);
 						}
 						newSpeed = std::clamp(m_brake.Advance(dt), 0.0f, speedBefore);
 						if (newSpeed <= 0.0f) m_brake = {};
@@ -973,7 +990,7 @@ namespace OSF::Locomotion::Movement
 			// At sprint speed the input can pass perpendicular to travel
 			// before a pivot. Keep the same aim blend across that boundary.
 			const bool steerSprint = cfg.smoothCamera && !crouchMode && !walkMode &&
-				(sprintHeld || rm.mode == RootMotionMode::kSteeredTurn180);
+				(sprintHeld || rm.SteeredTurn());
 			if (!m_inReversalPivot && speedAfter > 1.2f && (vFwd > 0.1f || steerSprint)) {
 				const float velYaw = Wrap2Pi(std::atan2(m_vx, m_vy));
 				const float velToDes = WrapPi(desiredWorldYaw - velYaw);

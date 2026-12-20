@@ -232,8 +232,10 @@ namespace OSF::Locomotion::Matching
 		// Keep the authored stride clock through the plant and return. Other
 		// stops and modified movement speeds still follow the capsule brake.
 		[[nodiscard]] static float StopPlayRate(const MotionDatabase& db, const ClipEntry& clip,
-			float time, float dt, const QueryFeatures& q, bool combat) noexcept
+			float time, float dt, const QueryFeatures& q, bool combat, bool sprintBrake = false) noexcept
 		{
+			if (!combat && clip.RefacingStop() && (sprintBrake || q.stopFacing.SprintPivot()) &&
+			    std::abs(q.speedScale - 1.0f) < 0.01f) return 1.f;
 			if (!combat && FullForwardStop(clip, q) && std::abs(q.speedScale - 1.0f) < 0.01f &&
 			    (clip.gait == ClipGait::kWalk || time * clip.fps >= clip.stopZeroSpeedFrame)) return 1.0f;
 			return StopDistanceMatcher::ComputeCursorPlayRate(db, clip, time, dt, q.actualSpeedXY,
@@ -276,6 +278,9 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] static float ScaledBlendSec(const ClipEntry& clip, const QueryFeatures& query, float duration, float scale) noexcept
 		{
+			if (query.stopFacing.SprintPivot() && clip.RefacingStop())
+				return std::clamp(duration * scale, 0.08f, 0.60f);
+			if (clip.isStandTurn && query.stopFacing.SprintPivot()) return std::clamp(0.31f * scale, 0.08f, 0.45f);
 			const float limit = clip.isStandTurn ? 0.14f :
 				(!query.matchPivotTiming && clip.isTurn && clip.isTurn180 ? 0.21f : 0.45f);
 			return std::clamp(duration * scale, 0.08f, limit);
@@ -285,6 +290,10 @@ namespace OSF::Locomotion::Matching
 		// when the hips are dropping into a plant to avoid a vertical jerk.
 		[[nodiscard]] static float StopEntryBlendSec(const ClipEntry& clip, const QueryFeatures& q) noexcept
 		{
+			// The running and walking brakes take over from the sprint
+			// after roughly 13 and 18 ticks respectively at 60 Hz.
+			if (q.stopFacing.SprintPivot() && clip.RefacingStop())
+				return clip.gait == ClipGait::kWalk ? 0.60f : 0.43f;
 			if (clip.RefacingStop() && clip.gait == ClipGait::kRunStop)
 				return q.springStops ? 0.34f : (q.crispStops ? 0.38f : 0.30f);
 			if (IsSpringRunStop(clip, q)) return 0.30f;
@@ -598,7 +607,7 @@ namespace OSF::Locomotion::Matching
 				const float jogCeil = q.profileJogSpeedMps + std::lerp(0.65f, 0.15f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
 				const float lightJogMin = std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
 				if (!ctx.activelyMoving && !q.isCrouching && !q.strafeMode &&
-				    (q.stopFacing.pivotGait == ClipGait::kSprint || (!q.brakingFromSprint && !q.sprintHeld && speed < jogCeil)))
+				    (q.stopFacing.SprintPivot() || (!q.brakingFromSprint && !q.sprintHeld && speed < jogCeil)))
 					ctx.stopStyle = q.stopFacing.style;
 				ctx.lightJogStop = q.crispStops && !q.springStops && !ctx.activelyMoving && !q.walkMode &&
 					ctx.stopStyle == StopStyle::kForward &&
@@ -880,13 +889,17 @@ namespace OSF::Locomotion::Matching
 							normSpd >= 2.30f && normSpd <= 3.60f && !crispShortStop;
 						const bool runningApproach = overlapSpeed && q.stopFacing.fromTurn &&
 							std::abs(q.stopFacing.turnCw) >= 160.0f * Math::kDegToRad;
-						const bool overlap = overlapSpeed && !runningApproach;
-						const bool wantRunStop = runningApproach || (!q.walkMode && normSpd >= runStopMin && !crispShortStop && !ctx.lightJogStop);
+						// A push-off carries farther than an equally fast approach.
+						// Use remaining travel to choose the braking stride.
+						const bool sprintPivot = q.stopFacing.SprintPivot() && q.predictedStopDistM >= 0.f;
+						const bool overlap = overlapSpeed && !runningApproach && !sprintPivot;
+						const bool wantRunStop = sprintPivot ? q.predictedStopDistM > (q.stopFacing.approachSpeed < 0.f ? 0.51f : 0.32f) * q.speedScale :
+							runningApproach || (!q.walkMode && normSpd >= runStopMin && !crispShortStop && !ctx.lightJogStop);
 						if (clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 							return false;
 						}
 						if (clip.gait != ClipGait::kSprint && normSpd >= sprintStopMin &&
-						    !(q.stopFacing.pivotGait == ClipGait::kSprint && clip.RefacingStop())) {
+						    !(q.stopFacing.SprintPivot() && clip.RefacingStop())) {
 							return false;
 						}
 						if (clip.gait == ClipGait::kRunStop && !wantRunStop && !overlap) {
@@ -1661,7 +1674,13 @@ namespace OSF::Locomotion::Matching
 					if (clip.RefacingStop() && db.frameRemainingYawCcw.size() == db.frames.size()) {
 						// Distance matching can push a short brake past the authored
 						// entry window and skip the pivot's weight shift.
-						if ((query.stopFacing.fromTurn || query.crispStops) && clip.hasBakedEntryWindow) {
+						// After push-off the sprint has already covered the approach.
+						// Enter as late as the baked window and remaining yaw allow.
+						const bool pushedOff = query.stopFacing.SprintPivot() &&
+							query.stopFacing.approachSpeed < 0.f && clip.gait == ClipGait::kRunStop && clip.hasBakedEntryWindow;
+						if (pushedOff) {
+							endExclusive = std::min(clip.frameCount, clip.entryEndFrame);
+						} else if ((query.stopFacing.fromTurn || query.crispStops) && clip.hasBakedEntryWindow) {
 							endExclusive = std::min(endExclusive, clip.entryEndFrame);
 						}
 						// A short brake can otherwise enter after the turn has already
@@ -1669,7 +1688,7 @@ namespace OSF::Locomotion::Matching
 						const auto* yaw = db.frameRemainingYawCcw.data() + clip.startFrameIndex;
 						const float minimum = 0.72f * std::abs(yaw[0]);
 						while (endExclusive > 1 && std::abs(yaw[endExclusive - 1]) < minimum) --endExclusive;
-						if (endExclusive) startInclusive = std::min(startInclusive, endExclusive - 1);
+						if (endExclusive) startInclusive = pushedOff ? endExclusive - 1u : std::min(startInclusive, endExclusive - 1u);
 					}
 				}
 
@@ -1733,6 +1752,19 @@ namespace OSF::Locomotion::Matching
 						const float remaining = std::abs(db.frameRemainingYawCcw[clip.startFrameIndex + clip.apexFrame]);
 						clipBasePenalty += 50.0f * Math::Smoothstep(2.65f, 3.f, remaining);
 					}
+				}
+				if (isStopEntry && query.stopFacing.SprintPivot() && clip.RefacingStop() && clip.stopFoot) {
+					const auto& stop = query.stopFacing;
+					// Mirror the stance into turn space. At speed the leading
+					// foot decides the plant. As the feet come level the other
+					// foot can take the next braking step.
+					const float stride = (query.rFootLocal[1] - query.lFootLocal[1]) * std::copysign(1.f, stop.turnCw);
+					const bool crossing = stop.approachSpeed > 4.7f ? (stop.turnsAfterPlant ? stride > .32f : stride < -.32f) :
+						(stop.turnsAfterPlant && stop.approachSpeed > 0.f && stride < .8f &&
+						 std::abs(query.rFootLocal[2] - query.lFootLocal[2]) < 0.16f);
+					const bool outside = clip.gait == ClipGait::kRunStop && (stop.turnsAfterPlant != crossing);
+					const bool opposite = stop.turnCw * clip.stopFoot < 0.f;
+					if (outside != opposite) clipBasePenalty += 24.f;
 				}
 				// A raised swing foot may still be behind the stance foot at release.
 				// Prefer its upcoming plant, using the contact at the end of braking.

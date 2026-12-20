@@ -2324,7 +2324,8 @@ namespace OSF::Locomotion::Animation
 				           query.predictedStopDistM >= 0.0f && sc.stopZeroSpeedFrame > 0u) {
 					// Use the same clock at selection and on every subsequent tick.
 					slotTargetRate = Matching::MotionMatcher::StopPlayRate(
-						db, sc, slots[slotIdx].localTimeSec, deltaTime, query, combatMode);
+						db, sc, slots[slotIdx].localTimeSec, deltaTime, query, combatMode,
+						stopRotation.plan.SprintPivot());
 					slotSmoothHalfLife = 0.045f;
 				} else {
 					const float slotF = slots[slotIdx].localTimeSec * sc.fps;
@@ -2403,7 +2404,7 @@ namespace OSF::Locomotion::Animation
 				const bool clipPostApex = curClipF >= static_cast<float>(turnPhase.CachedApexFrame());
 				const float scaledClipYawCw = -out.effectiveYawRateCcw;
 				Movement::Directional::UpdateRootMotionDrive(
-					query.steerSprint ? Movement::RootMotionMode::kSteeredTurn180 : Movement::RootMotionMode::kTurn180,
+					Movement::RootMotionDrive::TurnMode(query.steerSprint, sprintPlant),
 					out.effectiveRootSpeed,
 					clipPostApex,
 					scaledClipYawCw,
@@ -2490,7 +2491,7 @@ namespace OSF::Locomotion::Animation
 					effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				const float curveLagFrac = feelCfg.CurveLag(!isIdleOrStopping && out.hasMoveInput, query.actualSpeedXY);
-				auto offRootCfg = feelCfg.RootRotation(activeClip, stopRotation.plan, sprintPlant);
+				auto offRootCfg = feelCfg.RootRotation(activeClip, stopRotation.plan, sprintPlant, localTimeSec - stopRotation.startTime);
 				if (lowerBodyOnly) {
 					// Keep lower-body COM yaw comfortably inside the 4-bone waist-bridge envelope
 					// relative to Starfield's live lowered-weapon chest (prevents torso shear on 180° pivots).
@@ -3143,7 +3144,8 @@ namespace OSF::Locomotion::Animation
 					ikCfg.lockStrength = std::clamp((slideStep.exitElapsedSec - 0.08f) / 0.10f, 0.0f, 1.0f);
 				} else if (activeClip.isStop) {
 					const auto* primSlot = blendStack.PrimarySlot();
-					ConfigureStopFootLock(ikCfg, db, activeClip, query, localTimeSec, primSlot ? primSlot->weight : 1.0f);
+					ConfigureStopFootLock(ikCfg, db, activeClip, query, localTimeSec, primSlot ? primSlot->weight : 1.0f,
+						stopRotation.plan.SprintPivot());
 				} else if (activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) {
 					ConfigurePivotFootLock(ikCfg, activeClip, query);
 					if (isTurn180 && !combatMode && !lowerBodyOnly) {

@@ -4198,7 +4198,7 @@ namespace
 				const float tRate = sc.isStandTurn ? 1.0f : (slots[si].isPrimary && tm.active && actClip.isTurn180)
 					? tm.playRate
 					: (useDistStopSlot
-						? MotionMatcher::StopPlayRate(db, sc, slots[si].localTimeSec, dt, q, false)
+						? MotionMatcher::StopPlayRate(db, sc, slots[si].localTimeSec, dt, q, false, stopRotation.plan.SprintPivot())
 						: MotionMatcher::ComputeGroundedPlayRate(out.speed, smf.rootSpeedXY, 1.0f, false, sc.isStart, sc.isLoop, q.isMoving, vDot, isFading, sc.isStop, q.crispStops,
 							refaceStart, MotionMatcher::GetGroundedLimits(sc, q, false)));
 				const float rateHl = (slots[si].isPrimary && tm.active && actClip.isTurn180)
@@ -4240,8 +4240,7 @@ namespace
 				turnDrive.yawRateCw = -effYawCcw;
 				turnDrive.hasYawRate = true;
 			} else if (tm.active && actClip.isTurn180) {
-				using OSF::Locomotion::Movement::RootMotionMode;
-				turnDrive.mode = q.steerSprint ? RootMotionMode::kSteeredTurn180 : RootMotionMode::kTurn180;
+				turnDrive.mode = OSF::Locomotion::Movement::RootMotionDrive::TurnMode(q.steerSprint, sprintPlant);
 				turnDrive.speedMps = effSpd;
 				turnDrive.postApex = curT * actClip.fps >= tpm.CachedApexFrame();
 				turnDrive.yawRateCw = -effYawCcw;
@@ -4254,7 +4253,7 @@ namespace
 				(q.springStops && actClip.gait == ClipGait::kWalk))) || actClip.isStart;
 			const float curveLag = feel.CurveLag(!isIdleOrStop && q.isMoving, out.speed);
 			const float offCw = orb.UpdateBlended(hdg, rootYaw.authoredRateCcw, rootYaw.authoredWeight,
-				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan, sprintPlant), isIdleOrStop, curveLag,
+				wideOff, dt, feel.RootRotation(actClip, stopRotation.plan, sprintPlant, curT - stopRotation.startTime), isIdleOrStop, curveLag,
 				q.steerSprint || (!q.isMoving && stopRotation.plan.fromTurn && stopRotation.Active()),
 				!q.isMoving && (q.stopFacing.cameraBrake || stopRotation.plan.cameraBrake));
 
@@ -4344,7 +4343,8 @@ namespace
 			if (actClip.isStandTurn || (actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || out.speed < 0.08f))) ikCfg.lockStrength = 0.0f;
 			else if (actClip.isStop) {
 				const auto* ps = bs.PrimarySlot();
-				ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f);
+				ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f,
+					stopRotation.plan.SprintPivot());
 			}
 			else if (actClip.isTurn || actClip.isMicroStep || actClip.isPivot || actClip.isBoxCut) {
 				ConfigurePivotFootLock(ikCfg, actClip, q);
@@ -5655,6 +5655,62 @@ namespace
 					"Releasing a committed half turn finishes the plant and settles facing back");
 			}
 		}
+		// Mover key-up samples at 60 Hz. Travel is positive toward the
+		// original approach. Yaw is relative to it at 250 ms intervals.
+		struct SprintRelease
+		{
+			int approach, hold;
+			float travel;
+			float yaw[4];
+			float backwardYaw[4]{}; // only where Mover chose a different braking stride
+		};
+		constexpr SprintRelease releases[] = {
+			{ 124, 6, 1.09f, { 0, 19, 90, 161 } },
+			{ 124, 12, .39f, { 18, 90, 161, 180 } },
+			{ 124, 18, .11f, { 8, 53, 118, 169 } },
+			{ 124, 25, -.06f, { 102, 180, 180, 180 } },
+			{ 124, 32, -.29f, { 44, 80, 131, 171 } },
+			{ 124, 45, -.93f, { 112, 141, 173, 179 } },
+			{ 130, 6, 1.09f, { 3, 58, 137, 179 }, { 1, 49, 127, 178 } },
+			{ 130, 12, .39f, { 1, 44, 122, 176 }, { 18, 90, 161, 180 } },
+			{ 130, 39, -.60f, { 77, 125, 170, 180 } },
+			{ 136, 6, 1.09f, { 33, 85, 151, 180 } },
+			{ 136, 12, .39f, { 61, 89, 141, 177 } },
+			{ 136, 15, .21f, { 98, 111, 140, 169 } },
+			{ 136, 18, .11f, { 126, 161, 180, 180 } },
+			{ 136, 32, -.29f, { 179, 180, 180, 180 } },
+			{ 136, 45, -.94f, { 180, 180, 180, 180 } },
+			{ 148, 6, 1.09f, { 27, 40, 99, 161 } }
+		};
+		for (float direction : { 1.f, -1.f }) {
+			float totalYawError = 0.f, totalTravelError = 0.f;
+			for (const auto& release : releases) {
+				const auto frames = replay(false, release.approach, direction, release.hold);
+				if (frames.empty()) continue;
+				const int keyUp = 89 + release.approach + release.hold;
+				float travel = 0.f, peakStep = 0.f;
+				for (std::size_t i = keyUp; i < frames.size(); ++i) {
+					travel += direction * frames[i].forwardSpeed / 60.f;
+					peakStep = std::max(peakStep, std::abs(WrapPi(frames[i].visual - frames[i - 1].visual)));
+				}
+				const auto& yaw = direction < 0.f && release.backwardYaw[3] > 0.f ? release.backwardYaw : release.yaw;
+				float error = 0.f;
+				for (int j = 0; j < 4; ++j) {
+					const float heading = frames[keyUp + 15 * (j + 1)].visual - frames.front().visual;
+					error += std::abs(WrapPi(heading + yaw[j] * kDegToRad));
+				}
+				totalYawError += error / 4.f;
+				totalTravelError += std::abs(travel - release.travel);
+				Check(error / 4.f < 16.f * kDegToRad && peakStep < 11.f * kDegToRad,
+					"Sprint release follows the braking foot through the turn without a heading snap");
+				Check(std::abs(travel - release.travel) < .24f &&
+					std::abs(WrapPi(frames.back().visual - frames.front().visual + kPi)) < 5.f * kDegToRad,
+					"Sprint release stops on the expected side of the plant and settles facing back");
+			}
+			Check(totalYawError < std::size(releases) * 7.f * kDegToRad && totalTravelError < std::size(releases) * .10f,
+				"Sprint releases average within seven degrees and ten centimetres of Mover");
+		}
+
 		// A gap between keys is still a moving reversal in all three
 		// Mover sprints. Compare residual speed and yaw at the next step.
 		struct Brake { int gap; float speed, turnAt600ms; };

@@ -312,7 +312,7 @@ namespace OSF::Locomotion::Animation
 	inline void ConfigureStopFootLock(
 		FootLockController::Config& cfg, const Matching::MotionDatabase& db,
 		const Matching::ClipEntry& clip, const Matching::QueryFeatures& query,
-		float timeSec, float primaryWeight) noexcept
+		float timeSec, float primaryWeight, bool sprintBrake = false) noexcept
 	{
 		const float speed = query.actualSpeedXY;
 		const float blend = Math::Smoothstep(0.65f, 0.95f, primaryWeight);
@@ -324,6 +324,9 @@ namespace OSF::Locomotion::Animation
 			// Side steps and pivots can exchange support after speed reaches zero.
 			// Pin from each contact in world space, without projecting a straight
 			// step forward or pulling the swing foot to the final idle pose.
+			// Keep the free boot clear through the sprint crossfade. The
+			// incoming brake takes support as its weight passes halfway.
+			if (sprintBrake) cfg.pivotToeClearance = 0.05f * (1.f - Math::Smoothstep(0.f, .70f, primaryWeight));
 			const float framesToIdle = static_cast<float>(clip.stopSettleFrame) - timeSec * clip.fps;
 			const float remainingYaw = Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, timeSec);
 			const float hold = std::abs(remainingYaw) > 0.08f ? 1.0f :
