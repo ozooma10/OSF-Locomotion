@@ -91,6 +91,18 @@ The camera sweeps check the blended COM in both directions at 90°/s walking and
 
 The matching test also covers 40 Responsive sprint turns at 30, 60, 75, 120 and 144 Hz. Sweep the camera 95° or 170° to either side in 160 ms with W held. Repeat with sprint ending during the turn. Both capsule and body must keep turning through the braking step. The replay checks body angular acceleration through push-off and requires the character to face within 5° of the target after one second.
 
+To compare [sprint reversals](VALIDATION.md#sprint-reversal-snaps) across builds, use the same motion bank and test runner source for both. Set `$bones` to the full path of a holstered, flat-ground Responsive sprint recording (`bones_*_recent_*.bin`). Use new output names for each build.
+
+```powershell
+$bin = 'build/windows/x64/releasedbg'
+& "$bin/osf-locomotion-matching-test.exe" --sprint-trace build/turns.csv
+& "$bin/osf-locomotion-bonetrace-test.exe" --replay-pivot "$bones" > build/feet.csv
+```
+
+The first command runs both keyboard reversals and both camera directions for all three presets at Matched, Fast Sprint and Vanilla speeds at 30, 52, 60, 120 and 144 Hz. Compare matching rows by style, speed, frequency, route, side and frame. Frame zero starts the direction change. Check heading and turn timing alongside the largest ankle step and toe drop through the turn and the following stride.
+
+The second command feeds recorded PostWarp leg poses and actor transforms through foot placement. Compare successive ankle positions and toe heights in metres with the `recorded_*` columns. Check that the old build reproduces the event first. This replay assumes a flat floor and uses primary clip contact because the recording omits terrain hits and outgoing contact curves. It cannot measure changes upstream of PostWarp. The default matching test covers the two recorded sprint entry phases separately.
+
 To replay a development F7 capture, set `$csv` to its full path and run the following command from the repository root with the holstered motion database and source clips available.
 
 ```powershell

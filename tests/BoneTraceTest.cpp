@@ -1,9 +1,11 @@
+#include "Animation/StopFootLock.h"
 #include "Telemetry/RecentCapture.h"
 
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -181,10 +183,121 @@ namespace
 			Check(Near(readBack[2].stages[2][1].pos[1], -0.10f), "Round-trip preserves child bone coordinates");
 		}
 	}
+
+	// Feed recorded PostWarp leg chains back through production foot placement.
+	// The trace has no terrain hits or outgoing contact curves. Use flat ground
+	// and the primary pose's contacts and compare the original build first.
+	int ReplayPivot(const std::filesystem::path& path)
+	{
+		using namespace OSF::Locomotion;
+		using namespace Telemetry;
+		using namespace Animation;
+		using namespace RigMath;
+		Matching::MotionDatabase db;
+		BoneTraceHeader header;
+		std::vector<BoneTraceFrame> frames;
+		std::string error;
+		if (!ReadBoneTraceFile(path, header, frames, error) ||
+		    !db.LoadFromFile("assets/gasp_holstered/holstered.mmdb", error)) {
+			std::fprintf(stderr, "%s\n", error.c_str());
+			return 2;
+		}
+
+		if (frames.empty()) {
+			std::fprintf(stderr, "Empty pivot recording\n");
+			return 2;
+		}
+		constexpr auto warp = static_cast<unsigned>(BoneTraceStage::kPostWarp);
+		constexpr auto world = static_cast<unsigned>(BoneTraceStage::kFinalWorld);
+		const LegChainIndices legs[]{ { 0, 1, 8, 9, 10, 11 }, { 0, 1, 12, 13, 14, 15 } };
+		const auto point = [](const BonePose& p) { return Vec3{ p.pos[0], p.pos[1], p.pos[2] }; };
+		Vec3 previous{};
+		FootLockController lock;
+		BlendStack stack;
+		std::vector<Math::PoseJoint> pose(kBoneTraceBoneCount);
+		std::puts("frame,foot,clip,phase,weight,x,y,z,toe_z,recorded_x,recorded_y,recorded_z,recorded_toe_z");
+		for (const auto& frame : frames) {
+			const auto reject = [&](const char* reason) {
+				std::fprintf(stderr, "Cannot replay pivot frame %u (%s)\n", frame.frameIndex, reason);
+				return 2;
+			};
+			constexpr unsigned required = 0xff03; // COM, hips and both legs through the toes
+			if (frame.bankMode != 1 || static_cast<std::size_t>(frame.clipIndex) >= db.clips.size() ||
+			    (frame.validBoneMask[warp] & frame.validBoneMask[world] & required) != required ||
+			    !(frame.simDtSec > 0 && frame.simDtSec <= .1f)) return reject("need a complete holstered frame");
+			const auto& clip = db.clips[frame.clipIndex];
+			if (!(frame.localFrame >= 0 && frame.localFrame < clip.frameCount && clip.fps > 0)) return reject("invalid clip phase");
+			const auto* stage = frame.stages[warp];
+			for (const int j : { 0, 1, 8, 9, 10, 11, 12, 13, 14, 15 }) {
+				const int parent = j == 8 || j == 12 ? 1 : j - 1;
+				const BonePose identity{};
+				const auto& base = j ? stage[parent] : identity;
+				float inverse[4];
+				Math::QuatConj(base.rot, inverse);
+				const auto local = ik_detail::QuatRotate(inverse, point(stage[j]) - point(base));
+				pose[j].pos[0] = local.x;
+				pose[j].pos[1] = local.y;
+				pose[j].pos[2] = local.z;
+				Math::QuatMul(inverse, stage[j].rot, pose[j].rot);
+			}
+			float matrix[16]{};
+			QuatToMatrix3x3(frame.actorRoot.rot, matrix);
+			matrix[15] = frame.actorRootScale;
+			auto root = ReadNiTransform(matrix);
+			if (!root) return reject("invalid actor transform");
+			root->pos = point(frame.actorRoot);
+			const float time = frame.localFrame / clip.fps;
+			auto& active = stack.ReplaceWithSingleClip(frame.clipIndex, time, clip.isLoop, clip.DurationSec(), frame.playRate);
+			active.weight = frame.primarySlotWeight255 / 255.f;
+			Matching::QueryFeatures q{};
+			q.actualSpeedXY = frame.cmdSpeedXY;
+			q.steerSprint = true;
+			FootLockController::Config cfg{};
+			cfg.minAnkleFloorZ = .095f;
+			if (clip.isTurn) ConfigurePivotFootLock(cfg, clip, q);
+			if (clip.isTurn180) {
+				cfg.minStrideScale = cfg.maxStrideScale = 1.f;
+				ConfigureSprintPivotClearance(cfg, db, clip, q, stack);
+			}
+			const auto i = static_cast<unsigned>(frame.localFrame);
+			const auto& a = db.frames[clip.startFrameIndex + i];
+			const auto& b = db.frames[clip.startFrameIndex + std::min(i + 1, clip.frameCount - 1)];
+			const float t = frame.localFrame - i;
+			// The heel-off taper depends on travel relative to the hips.
+			Vec3 stride{ std::sin(frame.offsetRootYawCw), std::cos(frame.offsetRootYawCw), 0.f };
+			if (&frame != &frames.front() && q.actualSpeedXY > .85f) {
+				const auto travel = InversePoint(*root, previous) * -1.f;
+				if (LengthXY(travel) > .001f)
+					stride = travel * ((Dot(travel, stride) < 0 ? -1.f : 1.f) / LengthXY(travel));
+			}
+			previous = root->pos;
+			const auto dbg = lock.Apply(pose, legs[0], legs[1], *root,
+				std::lerp(a.contactL, b.contactL, t), std::lerp(a.contactR, b.contactR, t),
+				q.actualSpeedXY, frame.effectiveRootSpeed, frame.simDtSec, cfg, stride);
+			for (const auto& leg : legs) {
+				const auto fk = ComputeLegFk(pose, leg);
+				const auto ankle = TransformPoint(*root, fk.footPos);
+				const auto& toe = pose[leg.toe];
+				const auto tip = TransformPoint(*root, fk.footPos + ik_detail::QuatRotate(fk.footRot,
+					{ toe.pos[0], toe.pos[1], toe.pos[2] }));
+				const auto actual = point(frame.stages[world][leg.foot]);
+				const bool left = leg.foot == legs[0].foot;
+				std::printf("%u,%c,%d,%.3f,%.3f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+					frame.frameIndex, left ? 'L' : 'R', frame.clipIndex, frame.localFrame,
+					left ? dbg.lockWeightL : dbg.lockWeightR, ankle.x, ankle.y, ankle.z, tip.z,
+					actual.x, actual.y, actual.z, point(frame.stages[world][leg.toe]).z);
+			}
+		}
+		return 0;
+	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	if (argc > 1 && std::string_view(argv[1]) == "--replay-pivot") {
+		if (argc != 3) return 2;
+		return ReplayPivot(argv[2]);
+	}
 	TestTrackedBoneLookupAndHeader();
 	TestActorSpaceFkComposition();
 	TestBinaryRoundTrip();

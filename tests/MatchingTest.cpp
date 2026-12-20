@@ -3751,7 +3751,8 @@ namespace
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
-		bool verbose, const std::filesystem::path& posePath);
+		bool verbose, const std::filesystem::path& posePath,
+		const OSF::Locomotion::Config::FeelProfile& feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive));
 
 	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
 		const std::filesystem::path& posePath, const std::filesystem::path& packPath)
@@ -3837,7 +3838,7 @@ namespace
 
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
-		bool verbose, const std::filesystem::path& posePath)
+		bool verbose, const std::filesystem::path& posePath, const OSF::Locomotion::Config::FeelProfile& feel)
 	{
 		std::unordered_map<std::string, int> byName;
 		const auto names = lib.skeleton->joint_names();
@@ -3875,7 +3876,6 @@ namespace
 		}
 
 		using namespace OSF::Locomotion::Config;
-		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
 		OSF::Locomotion::Movement::SmoothMover sm;
 		TrajectoryPredictor tp;
 		OffsetRootBoneController orb;
@@ -4082,6 +4082,10 @@ namespace
 					else if (nc.isStop) bDur = MotionMatcher::StopEntryBlendSec(nc, q);
 					else if (nc.isTransition || nc.isStart) bDur = 0.16f;
 					else if (forceSw) bDur = 0.20f;
+					if (!entering) {
+						const float maxBlend = nc.isStandTurn ? .14f : nc.isTurn && nc.isTurn180 ? .21f : .45f;
+						bDur = std::clamp(bDur * feel.blendScale, .08f, maxBlend);
+					}
 					const auto& eMf = db.frames[nc.startFrameIndex + m.localFrame];
 					float vDot = 1.0f;
 					if (nc.isStart && q.isMoving && out.speed > 0.25f) {
@@ -5510,7 +5514,50 @@ namespace
 		}
 	}
 
-	void TestFullBodyStopFluidity(std::ostream* settingsTrace = nullptr, bool sweepWeight = false, bool sweepMenu = false)
+	// Compare identical approaches across builds, including a one-frame
+	// release between keys, both turn directions and a fast camera sweep.
+	void TraceSprintTurns(const MotionDatabase& db, const ClipLibrary& lib, std::ostream& trace)
+	{
+		using namespace OSF::Locomotion::Config;
+		trace.precision(std::numeric_limits<float>::max_digits10);
+		trace << "style,speed,hz,route,side,frame,heading,body,turn,knee_width,thigh_gap,lx,ly,lz,rx,ry,rz,ltz,rtz\n";
+		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+				const auto feel = FeelProfile::MakePreset(style, speed);
+				for (int hz : { 30, 52, 60, 120, 144 }) {
+					for (bool mouse : { false, true }) {
+						for (float side : { -1.f, 1.f }) {
+							std::vector<ReplayRow> rows;
+							const float dt = 1.f / hz;
+							for (int i = -2 * hz; i <= 3 * hz / 2; ++i) {
+								const float heading = mouse ? side * 3.06f * OSF::Locomotion::Math::Smoothstep(0.f, .23f, i * dt) : 0.f;
+								const float y = mouse ? 1.f : (i < -1 ? side : i < 0 ? 0.f : -side);
+								rows.push_back({ dt, 0, y, heading, 0, 0, 0, (i + 2 * hz) * double(dt), true });
+							}
+							std::vector<ReplayFacing> frames;
+							if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}, feel) || frames.size() != rows.size()) {
+								Check(false, "Incomplete sprint trace");
+								continue;
+							}
+							for (int i = 2 * hz - 1; i < static_cast<int>(frames.size()); ++i) {
+								const auto& f = frames[i];
+								trace << FeelProfile::PresetName(style) << ',' << FeelProfile::SpeedProfileName(speed)
+								      << ',' << hz << ',' << (mouse ? "mouse" : "keys") << ',' << side << ',' << i - 2 * hz
+								      << ',' << f.capsule << ',' << f.visual << ',' << f.turn << ',' << f.kneeWidth << ',' << f.thighGap;
+								for (auto p : f.ankle) trace << ',' << p.x << ',' << p.y << ',' << p.z;
+								trace << ',' << f.toe[0].z << ',' << f.toe[1].z << '\n';
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+
+	enum class PoseRun { kDefault, kBodyStops, kMenuStops, kSettingsTrace, kSprintTrace };
+
+	void TestFullBodyStopFluidity(PoseRun run = PoseRun::kDefault, std::ostream* trace = nullptr)
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Movement;
@@ -5529,6 +5576,13 @@ namespace
 			Check(false, "FullBodyStopFluidity: failed to load GLBs");
 			return;
 		}
+		if (run == PoseRun::kSprintTrace) {
+			TraceSprintTurns(db, lib, *trace);
+			return;
+		}
+		const bool sweepWeight = run == PoseRun::kBodyStops;
+		const bool sweepMenu = run == PoseRun::kMenuStops;
+		auto* settingsTrace = run == PoseRun::kSettingsTrace ? trace : nullptr;
 		TestCameraSteering(db, lib);
 		TestSprintSteering(db, lib);
 		TestSprintPivotClearance(db, lib);
@@ -6834,21 +6888,21 @@ namespace
 int main(int argc, char** argv)
 {
 	if (argc == 2 && std::string_view(argv[1]) == "--menu-stops") {
-		TestFullBodyStopFluidity(nullptr, false, true);
+		TestFullBodyStopFluidity(PoseRun::kMenuStops);
 		return g_failures ? 1 : 0;
 	}
 	if (argc == 2 && std::string_view(argv[1]) == "--body-stops") {
-		TestFullBodyStopFluidity(nullptr, true);
+		TestFullBodyStopFluidity(PoseRun::kBodyStops);
 		return g_failures ? 1 : 0;
 	}
-	if (argc > 1 && std::string_view(argv[1]) == "--settings-trace") {
+	if (argc > 1 && (std::string_view(argv[1]) == "--settings-trace" || std::string_view(argv[1]) == "--sprint-trace")) {
 		if (argc != 3) return 2;
 		std::ofstream trace(argv[2], std::ios::noreplace);
 		if (!trace) {
-			std::fprintf(stderr, "Use a new output file for the settings trace.\n");
+			std::fprintf(stderr, "Use a new output file for the trace.\n");
 			return 2;
 		}
-		TestFullBodyStopFluidity(&trace);
+		TestFullBodyStopFluidity(std::string_view(argv[1]) == "--sprint-trace" ? PoseRun::kSprintTrace : PoseRun::kSettingsTrace, &trace);
 		trace.close();
 		return g_failures ? 1 : trace ? 0 : 2;
 	}

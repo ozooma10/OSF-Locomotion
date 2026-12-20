@@ -1,5 +1,23 @@
 # OSF Locomotion test results
 
+## Sprint reversal snaps
+
+Compared `ae0a7e8` with `e9cd06c` on the local PC using two Responsive / Fast Sprint F11 recordings from December 20. The keyboard recording (`071855`) contains 156 frames and the camera recording (`072115`) contains 155. All new measurements below are offline. A fresh in-game visual check remains open.
+
+| Event | Original recording | Original replay | Fixed replay |
+|---|---:|---:|---:|
+| S → W and W → S, peak left calf rotation per frame before IK | 31.05° / 29.23° | 31.26° / 29.13° | 22.64° / 23.02° |
+| Right toe height change at sprint handoff, frames 16 and 106 | −4.69 / −4.58 cm | −4.69 / −4.58 cm | −0.42 / +0.12 cm |
+| Left ankle travel during camera steering, frames 53 and 54 | 18.08 / 15.58 cm | 18.01 / 15.61 cm | 7.35 / 7.08 cm |
+
+The keyboard recording starts mid-stride. The native test samples the sprint loop and pivot at 50 Hz from the two estimated loop phases (26.21 and 25.81) and recorded turn phases (24 and 23). A separate reconstruction using recorded hips, blend weights and frame times put the corrected peaks at 22.74° and 22.59°. The first change slows the fading sprint pose only when the loop is accelerated and the turn enters close to the plant.
+
+The [foot replay](WORKBENCH.md#offline-tests) starts at the recorded pose after warping, so it isolates toe clearance and foot release from changes to the entry blend. The largest toe drop from six frames before through five frames after each switch was 2.33 / 2.29 cm. The largest ankle step across camera frames 52–58 was 8.99 cm.
+
+All 180 sprint paths matched the previous capsule heading, body heading and turn timing. All exported fields matched for Snappy and Weighted. Across 60 Responsive paths, mean peak toe drop at the turn exit fell from 4.62 to 1.01 cm. Peak ankle travel and toe drop over each complete path never increased. The existing 160 reversal and 40 camera cases passed.
+
+All 21 native targets and four pose detector tests passed. All 8,052 body and 11,928 menu stop cases passed. The 26,518 samples in the [80 reference stops](SETTINGS_BASELINE.md#slow-snappy-walk-stop-correction) matched byte for byte. Local results are under `build/reversals`. The installed development DLL has SHA-256 `450152AE04F46A9C332E996E6784B6333C2D631FF72CAE40C18F3A63E19EAF96`.
+
 ## Combat slides
 
 The Animations group now includes **Combat slides**, the 24th setting. All 21 C++ suites passed, including the slide handoff, weapon selection, native slide fallback and menu tests. Both DLLs compiled. The 80 reference walks and jogs reproduced the [previous trace](SETTINGS_BASELINE.md#slow-snappy-walk-stop-correction) byte for byte.
