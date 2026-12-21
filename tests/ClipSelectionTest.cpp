@@ -3,7 +3,7 @@
 //
 //   (no arguments)   check invariants and compare with the recorded trace
 //   --record         rewrite the recorded trace after an intended behavior change
-//   --dump <file>    write every frame at full precision, for comparing two builds
+//   --dump <file>    write every frame at full precision, plus random play, for comparing two builds
 
 #include "Animation/ClipSelection.h"
 #include "Animation/ClipLoader.h"
@@ -17,6 +17,7 @@
 #include <fstream>
 #include <functional>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -78,6 +79,7 @@ namespace
 		bool  airborne = false;
 		bool  sliding = false;
 		bool  wallBlocked = false;
+		bool  release = false;  // Start handing the pose back, then take over again.
 	};
 
 	struct Scenario
@@ -182,6 +184,42 @@ namespace
 		return list;
 	}
 
+	// Presses keys at random, from single-frame taps to long holds. Reaches states the scripts
+	// miss, such as a full blend stack. The same seed always gives the same play.
+	[[nodiscard]] Scenario RandomPlay(std::uint32_t seed)
+	{
+		constexpr int kFrames = 1500;
+		constexpr float kHoldSec[] = { 0.02f, 0.05f, 0.12f, 0.3f, 0.8f, 2.0f };
+		std::minstd_rand random(seed + 1);
+		const auto oneIn = [&](std::uint32_t n) { return random() % n == 0; };
+		const bool combat = seed % 3 == 2;
+		std::vector<Frame> frames;
+		while (frames.size() < kFrames) {
+			Frame f{};
+			if (!frames.empty()) f = frames.back();
+			f.release = false;
+			f.moveX = static_cast<float>(random() % 3) - 1.0f;
+			f.moveY = static_cast<float>(random() % 3) - 1.0f;
+			if (oneIn(3)) f.moveX = f.moveY = 0.0f;
+			if (oneIn(4)) f.camYaw = static_cast<float>(random() % 628) * 0.01f;
+			if (oneIn(4)) f.sprint = !f.sprint;
+			if (oneIn(6)) f.walk = !f.walk;
+			if (oneIn(3)) f.crouch = !f.crouch;
+			f.airborne = oneIn(8);
+			f.sliding = !combat && !f.airborne && oneIn(10);
+			f.wallBlocked = oneIn(12);
+			// Runs of short holds are what stack up blends.
+			const auto shortest = seed % 2 ? 3u : 6u;
+			const int hold = std::max(1, static_cast<int>(kHoldSec[random() % shortest] / kDt));
+			frames.insert(frames.end(), static_cast<std::size_t>(hold), f);
+			if (oneIn(40)) frames.back().release = true;
+		}
+		return { "random", static_cast<float>(kFrames) * kDt, combat, [frames = std::move(frames)](float t) {
+			const auto i = static_cast<std::size_t>(std::lround(t / kDt));
+			return i < kFrames ? frames[i] : Frame{ .camYaw = frames[kFrames - 1].camYaw };
+		} };
+	}
+
 	// Stands in for the game: moves a capsule with the shipped SmoothMover and feeds each
 	// frame to the shipped trajectory, airborne, slide and clip-selection code.
 	class Player
@@ -222,6 +260,7 @@ namespace
 				m_inputChangeNs = static_cast<std::uint64_t>(m_nowSec * 1e9);
 			}
 			m_last = in;
+			if (in.release && state.mode == DriveMode::kActive) state.mode = DriveMode::kReleasing;
 
 			const float visualHeading = Move(in);
 			QueryFeatures query{};
@@ -497,11 +536,12 @@ namespace
 			}
 			if (full) {
 				std::snprintf(line, sizeof(line),
-					"%d %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %.9g %d %.9g %d %.9g %.9g %.9g %.9g %016llx\n",
+					"%d %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %.9g %d %.9g %d %.9g %.9g %.9g %.9g %.9g %.9g %zu %d %016llx\n",
 					i, clip->name.c_str(), state.localTimeSec, state.playRate, s.clipRootSpeed, s.effectiveRootSpeed,
 					s.effectiveYawRateCcw, s.contactL, s.contactR, s.offsetRootCw, s.orientWarpCw,
 					static_cast<int>(rm.mode), rm.speedMps, rm.postApex, rm.yawRateCw, rm.hasYawRate, rm.stopHeadingRad,
-					player.capX, player.capY, player.heading,
+					player.capX, player.capY, player.heading, state.lastSwitchSec, state.idleBreak.NextIntervalSec(),
+					state.blendStack.ActiveCount(), state.stackInertializer.IsActive(),
 					static_cast<unsigned long long>(PoseHash(state.displayedPose)));
 				out.full << line;
 			}
@@ -584,6 +624,10 @@ int main(int argc, char** argv)
 	}
 
 	if (dump) {
+		for (std::uint32_t seed = 0; seed < 60; ++seed) {
+			const auto& [preset, name] = presets[seed % 3];
+			Run(banks, RandomPlay(seed), preset, (std::to_string(seed) + "/" + name).c_str(), true, traces);
+		}
 		std::ofstream(argv[2], std::ios::binary) << traces.full.str();
 	} else if (command == "--record") {
 		if (g_failures == 0) std::ofstream(kTracePath, std::ios::binary) << traces.summary.str();
