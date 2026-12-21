@@ -62,7 +62,7 @@ namespace OSF::Locomotion::Matching
 		std::int8_t turnDirHint = 0;
 		// Live capsule turn direction from SmoothMover (including low-speed Reface_Start turns): -1 = left, +1 = right, 0 = straight/auto.
 		std::int8_t capsuleTurnDir = 0;
-		// Snappy keeps upright jog stops. Weighted and Responsive use the
+		// Snappy keeps upright jog stops. Weighted and Natural use the
 		// braking spring, with the full running plant preferred for Weighted.
 		bool  springStops = false;
 		bool  crispStops = false;
@@ -494,13 +494,13 @@ namespace OSF::Locomotion::Matching
 
 			bool sustainedCut90 = false;
 			const bool slowGait = walkMode || isCrouching;
-			const bool responsiveCut = cfg.matchPivotTiming && !isCrouching && !effSprint;
+			const bool naturalCut = cfg.matchPivotTiming && !isCrouching && !effSprint;
 			const bool sprintPivot = cfg.matchPivotTiming && !isCrouching && outgoing && outgoing->isTurn && outgoing->isTurn180 &&
 				outgoing->gait == ClipGait::kSprint;
-			const bool pivot = sprintPivot || (responsiveCut && outgoing && outgoing->isTurn &&
+			const bool pivot = sprintPivot || (naturalCut && outgoing && outgoing->isTurn &&
 				(outgoing->gait == ClipGait::kWalk || outgoing->gait == ClipGait::kRunTurn));
 			if (pivot) m_lastPivotSec = timeSec;
-			const float minCutSpeed = slowGait ? (responsiveCut ? 0.60f : 0.85f) : 1.0f;
+			const float minCutSpeed = slowGait ? (naturalCut ? 0.60f : 0.85f) : 1.0f;
 			if (isMoving && !reversingNow && !isCircling && m_speedXY > minCutSpeed) {
 				const float velYaw = std::atan2(m_velX, m_velY);
 				const float signedTurnCw = Math::WrapPi(desiredWorldYaw - velYaw);
@@ -515,7 +515,7 @@ namespace OSF::Locomotion::Matching
 						m_sharpCutPeakRad = turnAngleRad;
 						// A turn out of a brake already has a debounced stop.
 						// Search for the pivot before a forward loop can flash.
-						sustainedCut90 = responsiveCut && outgoing && outgoing->isStop;
+						sustainedCut90 = naturalCut && outgoing && outgoing->isStop;
 					}
 				} else {
 					if (turnSign != m_sharpCutSign || turnAngleRad < keepAngle) {
@@ -525,7 +525,7 @@ namespace OSF::Locomotion::Matching
 						m_sharpCutPeakRad = std::max(m_sharpCutPeakRad, turnAngleRad);
 						const double reqHoldSec = effSprint
 							? ((m_sharpCutPeakRad >= 1.36f) ? 0.065 : 0.105)
-							: (responsiveCut ? 0.032 : 0.075);
+							: (naturalCut ? 0.032 : 0.075);
 						if ((timeSec - m_sharpCutSinceSec) >= reqHoldSec) {
 							sustainedCut90 = true;
 						}
@@ -754,7 +754,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.speedScale = effSpeedScale;
 			ioQuery.turnAngleRad = turnAngleRad;
 			ioQuery.sustainedCut90 = sustainedCut90;
-			ioQuery.preparingWalkCut = responsiveCut && walkMode && m_sharpCutSinceSec >= 0.0 && !sustainedCut90;
+			ioQuery.preparingWalkCut = naturalCut && walkMode && m_sharpCutSinceSec >= 0.0 && !sustainedCut90;
 			// Neutral input clears the mover's camera lag immediately. Keep
 			// the braking stride on the hips until its orientation warp fades,
 			// or the residual correction swings the torso past the stop.
@@ -819,7 +819,7 @@ namespace OSF::Locomotion::Matching
 				}
 				// The first loop can still carry the pivot's yaw. Finish at the
 				// requested heading instead of coasting past it on release.
-				if (responsiveCut && m_lastPivotSec >= 0.0 && timeSec - m_lastPivotSec <= 0.15 &&
+				if (naturalCut && m_lastPivotSec >= 0.0 && timeSec - m_lastPivotSec <= 0.15 &&
 				    outgoing && (pivot || (outgoing->isLoop && !outgoing->isArcLoop)) &&
 				    m_stopFacing.style == StopStyle::kForward && std::abs(m_smoothedCamYawRateCw) < 0.20f &&
 				    std::abs(Math::WrapPi(releaseFacing - headingRad)) < 0.45f) {

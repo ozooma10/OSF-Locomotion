@@ -2876,7 +2876,7 @@ namespace
 			Check(fadingOutTurnRate <= 0.25f, "Fading-out high-speed outgoing slot slows cleanly to <= 0.25x during low-speed spam");
 		}
 
-		// 5. Responsive-preset back-and-forth erratic spam closed-loop simulation:
+		// 5. Natural-preset back-and-forth erratic spam closed-loop simulation:
 		//    Replays rapid A <-> WA <-> WD <-> D <-> S oscillations (capturing the exact failure modes
 		//    seen in locomotion_20261208_233301.csv):
 		//      - Zero opposite-turn-direction Reface_Start frames (capsule CW vs clip CCW or vice versa)
@@ -2885,7 +2885,7 @@ namespace
 		//      - Zero 1..3 frame Run_Arc flickers
 		{
 			using namespace OSF::Locomotion::Config;
-			const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			const auto feel = FeelProfile::MakePreset(FeelPreset::kNatural);
 			OSF::Locomotion::Movement::SmoothMover sm;
 			TrajectoryPredictor tp;
 			OffsetRootBoneController orb;
@@ -3057,12 +3057,12 @@ namespace
 					}
 				}
 			}
-			std::printf("  Responsive erratic back-and-forth spam (10s): wrongTurnDir=%d highSpdRewinds=%d loopHijacks=%d shortArcs=%d\n",
+			std::printf("  Natural erratic back-and-forth spam (10s): wrongTurnDir=%d highSpdRewinds=%d loopHijacks=%d shortArcs=%d\n",
 				wrongTurnDirFrames, highSpdSelfRewinds, loopToStartHijacks, shortArcFlickers);
-			Check(wrongTurnDirFrames == 0, "Responsive spam has ZERO opposite-direction Reface_Start frames");
-			Check(highSpdSelfRewinds == 0, "Responsive spam has ZERO high-speed (> 1.0 m/s) selfStartRewinds");
-			Check(loopToStartHijacks == 0, "Responsive spam has ZERO mid-speed Run_Loop -> Reface_Start hijacks");
-			Check(shortArcFlickers == 0, "Responsive spam has ZERO 1..4 frame Run_Arc flickers");
+			Check(wrongTurnDirFrames == 0, "Natural spam has ZERO opposite-direction Reface_Start frames");
+			Check(highSpdSelfRewinds == 0, "Natural spam has ZERO high-speed (> 1.0 m/s) selfStartRewinds");
+			Check(loopToStartHijacks == 0, "Natural spam has ZERO mid-speed Run_Loop -> Reface_Start hijacks");
+			Check(shortArcFlickers == 0, "Natural spam has ZERO 1..4 frame Run_Arc flickers");
 		}
 	}
 
@@ -3168,7 +3168,7 @@ namespace
 		// GASP Mover retains the requested direction at the plant, even
 		// when the body has turned less than the capsule and travel is zero.
 		using namespace OSF::Locomotion::Config;
-		const auto responsive = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto natural = FeelProfile::MakePreset(FeelPreset::kNatural);
 		// A short reverse tap from a jog can have the speed of a walk
 		// brake before the running foot has had a chance to plant.
 		{
@@ -3238,7 +3238,7 @@ namespace
 				for (int i = 0; i <= 24; ++i) {
 					const float input = i < 24 ? 1.0f : 0.0f;
 					tp.UpdateHistory(i / 60.0, 0, 0, 0, 0, input * std::sin(angle), input * std::cos(angle),
-						false, i < 24, q, responsive.trajectory, false, false, 0, true, 0, 0, 1, -1, 0,
+						false, i < 24, q, natural.trajectory, false, false, 0, true, 0, 0, 1, -1, 0,
 						1.0f / 60, nullptr, &*it);
 				}
 				tp.PredictFuture(q);
@@ -3272,7 +3272,7 @@ namespace
 				int onset = -1;
 				for (int i = -hz / 2; i <= hz / 10; ++i) {
 					tp.UpdateHistory(1.0 + i * dt, 0, i * dt, 0, 0, i >= 0 ? float(side) : 0.0f,
-						i < 0 ? 1.0f : 0.0f, false, true, q, responsive.trajectory, false, false, 0, true, 0, 1);
+						i < 0 ? 1.0f : 0.0f, false, true, q, natural.trajectory, false, false, 0, true, 0, 1);
 					if (q.sustainedCut90 && onset < 0) onset = i;
 				}
 				Check(onset > 0 && onset * dt <= 0.032f + dt,
@@ -3340,7 +3340,7 @@ namespace
 			drive.mode = RootMotionMode::kCrouchStopFacing;
 			drive.hasYawRate = true;
 			drive.yawRateCw = -4.f;
-			const auto& cfg = responsive.mover;
+			const auto& cfg = natural.mover;
 			const auto plant = crouched.Step(0, 0, false, false, 0, 0, dt, cfg, true, drive);
 			Check(plant.stopHeading.Active() && plant.stopHeading.crouching && plant.yawVelRadS < 0.f &&
 				plant.speed == 0.f, "A crouch plant continues turning at rest without adding travel");
@@ -3388,13 +3388,13 @@ namespace
 		}
 		Check(checkedStandingStops == 34, "Verified precomputed stopSettleFrame across all 34 standing Stop clips");
 
-		// 2. Verify Snappy / Responsive / Weighted Stop gait & foot-phase continuity!
+		// 2. Verify Snappy / Natural / Weighted Stop gait & foot-phase continuity!
 		//    Use exact Run_Loop_F f=24 pose (L foot planted behind LFy=-0.16, R foot high in swing RFy=-0.49 z=0.54):
 		//    - Weighted (Smooth) jog stop -> Run_Stop_F_Rfoot (exact matching leg, 0.86 m full GASP settle)
-		//    - Responsive jog stop -> upright plant on the incoming swing foot
-		//    - Responsive walk stop (1.70 m/s -> 45 ms debounce -> ~1.15 m/s) -> upright Walk_Stop_F
+		//    - Natural jog stop -> upright plant on the incoming swing foot
+		//    - Natural walk stop (1.70 m/s -> 45 ms debounce -> ~1.15 m/s) -> upright Walk_Stop_F
 		//    - Snappy jog stop (4.25 m/s -> 35 ms debounce -> ~2.67 m/s) -> upright Walk_Stop_F (0.29 m arcade halt!)
-		//    - Responsive sprint stop (6.35 m/s -> 45 ms debounce -> ~5.21 m/s) -> Sprint_Stop_F
+		//    - Natural sprint stop (6.35 m/s -> 45 ms debounce -> ~5.21 m/s) -> Sprint_Stop_F
 		std::int32_t runLoopIdx = -1;
 		for (std::size_t i = 0; i < db.clips.size(); ++i) {
 			if (db.clips[i].name == "M_Relaxed_Run_Loop_F") {
@@ -3405,10 +3405,10 @@ namespace
 		Check(runLoopIdx >= 0, "Found M_Relaxed_Run_Loop_F");
 		if (runLoopIdx >= 0) {
 			const auto snapCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kSnappy);
-			const auto respCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive);
+			const auto respCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
 			const auto smoothCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kSmooth);
 			Check(snapCfg.trajectory.crispStops && respCfg.trajectory.crispStops && !smoothCfg.trajectory.crispStops,
-				"Snappy & Responsive enable crispStops while Smooth preserves weighted UE5 GASP stops");
+				"Snappy & Natural enable crispStops while Smooth preserves weighted UE5 GASP stops");
 
 			const auto& rl24 = db.frames[db.clips[static_cast<std::size_t>(runLoopIdx)].startFrameIndex + 24u];
 			constexpr float dt = 1.0f / 60.0f;
@@ -3436,7 +3436,7 @@ namespace
 				Check(!ready(tick, tick), "A slowing sprint cannot become a short jog brake");
 				q.brakingFromSprint = false;
 				q.springStops = true;
-				Check(!ready(tick, tick), "Responsive retains the full debounce");
+				Check(!ready(tick, tick), "Natural retains the full debounce");
 				q.springStops = false;
 				q.crispStops = false;
 				Check(!ready(tick, tick), "Weighted retains the full debounce");
@@ -3493,10 +3493,10 @@ namespace
 				const auto* from = rightSwing ? pose.lFootLocal : pose.rFootLocal;
 				const auto* to = rightSwing ? cFr.lFootLocal : cFr.rFootLocal;
 				const float error = std::hypot(to[0] - from[0], to[1] - from[1]);
-				std::printf("  Responsive W-jog stop (spd=%.2f) -> %s f=%u (stance error=%.2fm, settle=%u)\n",
+				std::printf("  Natural W-jog stop (spd=%.2f) -> %s f=%u (stance error=%.2fm, settle=%u)\n",
 					q.actualSpeedXY, chosen.name.c_str(), res.localFrame, error, MotionMatcher::StopSettleFrame(chosen));
 				Check(Contains(chosen.name, rightSwing ? "Run_Stop_F_Rfoot" : "Run_Stop_F_Lfoot") && error < 0.35f,
-					"Responsive W-jog stop matches the incoming running stride");
+					"Natural W-jog stop matches the incoming running stride");
 				q.predictedStopDistM = 1.0f;
 				const auto longBrake = MotionMatcher::Search(db, q, runLoopIdx, phase, true);
 				Check(db.clips[longBrake.clipIndex].gait == ClipGait::kRunStop,
@@ -3550,10 +3550,10 @@ namespace
 						respCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY, 0.0f, dt, &brakeState);
 				}
 				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*forceImmediateSwitch=*/true);
-				std::printf("  Responsive Sprint stop (spd=%.2f) -> %s f=%u\n",
+				std::printf("  Natural Sprint stop (spd=%.2f) -> %s f=%u\n",
 					q.actualSpeedXY, db.clips[res.clipIndex].name.c_str(), res.localFrame);
 				Check(Contains(db.clips[res.clipIndex].name, "Sprint_Stop_F"),
-					"Responsive sprint release preserves Sprint_Stop_F through debounce");
+					"Natural sprint release preserves Sprint_Stop_F through debounce");
 			}
 		}
 
@@ -3571,9 +3571,9 @@ namespace
 			std::printf("  Stop PlayRate: respBrake=%.2fx respSettle=%.2fx smoothBrake=%.2fx\n",
 				rateRespBrake, rateRespSettle, rateSmoothBrake);
 			Check(rateRespBrake >= 1.20f && rateRespBrake <= 1.35f,
-				"Responsive primary Stop accelerates smoothly (1.20..1.35x) to catch up to stopped capsule");
+				"Natural primary Stop accelerates smoothly (1.20..1.35x) to catch up to stopped capsule");
 			Check(rateRespSettle >= 1.05f && rateRespSettle <= 1.15f,
-				"Responsive Stop settle plays briskly (~1.08x) without sluggish slow-mo");
+				"Natural Stop settle plays briskly (~1.08x) without sluggish slow-mo");
 			Check(rateSmoothBrake >= 1.00f && rateSmoothBrake <= 1.15f,
 				"Smooth primary Stop never drops into < 1.0x slow-motion");
 		}
@@ -3784,7 +3784,7 @@ namespace
 	int ReplayMovement(const MotionDatabase& db, const ClipLibrary& lib, const std::vector<ReplayRow>& rows,
 		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
 		bool verbose, const std::filesystem::path& posePath,
-		const OSF::Locomotion::Config::FeelProfile& feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive));
+		const OSF::Locomotion::Config::FeelProfile& feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural));
 
 	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
 		const std::filesystem::path& posePath, const std::filesystem::path& packPath)
@@ -4699,13 +4699,13 @@ namespace
 			Check(db.clips[stride.clipIndex].walkSupport >= 0, "An established walk start still gathers at zero speed");
 		}
 
-		// 3. Real SmoothMover 117ms holstered W-tap from Idle (Responsive preset): capsule stops within
+		// 3. Real SmoothMover 117ms holstered W-tap from Idle (Natural preset): capsule stops within
 		//    ~3 cm (futureStopDist < 0.20 m), so it must NOT trigger a 0.6m micro-step in place —
 		//    fall back cleanly to Walk_Stop_F (entering near braking plant) or Stand_Idle_Loop!
 		{
 			using namespace OSF::Locomotion::Config;
 			using namespace OSF::Locomotion::Movement;
-			const auto prof = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			const auto prof = FeelProfile::MakePreset(FeelPreset::kNatural);
 			SmoothMover sm;
 			TrajectoryPredictor tp;
 			QueryFeatures q{};
@@ -4737,7 +4737,7 @@ namespace
 			const auto& relClip = db.clips[tapRel.clipIndex];
 			const auto& relFrame = db.frames[relClip.startFrameIndex + tapRel.localFrame];
 			Check(!relClip.isMicroStep && (relClip.isStop || relClip.gait == ClipGait::kIdle),
-				"Short Responsive W-tap with < 20cm remaining coast falls back to Walk_Stop / Idle (no 0.6m step in place)");
+				"Short Natural W-tap with < 20cm remaining coast falls back to Walk_Stop / Idle (no 0.6m step in place)");
 			Check(relFrame.rootSpeedXY <= std::max(0.50f, q.actualSpeedXY * 1.20f),
 				"Short-tap Walk_Stop fallback enters past the 1.7 m/s cruise prefix at a speed-matched braking frame");
 		}
@@ -4788,7 +4788,7 @@ namespace
 		Check(stopCount >= 6u, "Loaded all standing and crouching holstered Stop clips");
 
 		// 2. Closed-form viscous+linear stopping distance vs actual SmoothMover::Step simulation
-		//    across Responsive, Smooth, Amp 1.35x, Sprint, and constant-decel (c->0 -> v^2/2a) limit.
+		//    across Natural, Smooth, Amp 1.35x, Sprint, and constant-decel (c->0 -> v^2/2a) limit.
 		{
 			const float pureConst = StopDistanceMatcher::ComputeSegmentStopDistM(4.0f, 0.0f, 0.0f, 8.0f);
 			Check(std::abs(pureConst - 1.0f) < 1e-5f,
@@ -4821,16 +4821,16 @@ namespace
 				Check(errM < 0.005f, "Closed-form stopping distance matches simulated SmoothMover within 5 mm");
 			};
 			verifyPrediction("Snappy Jog 4.25", FeelPreset::kSnappy, 4.25f, 1.0f);
-			verifyPrediction("Responsive Jog 4.25", FeelPreset::kResponsive, 4.25f, 1.0f);
+			verifyPrediction("Natural Jog 4.25", FeelPreset::kNatural, 4.25f, 1.0f);
 			verifyPrediction("Smooth Jog 4.25", FeelPreset::kSmooth, 4.25f, 1.0f);
 			verifyPrediction("Snappy Spr 6.35", FeelPreset::kSnappy, 6.35f, 1.0f);
-			verifyPrediction("Responsive Spr 6.35", FeelPreset::kResponsive, 6.35f, 1.0f);
+			verifyPrediction("Natural Spr 6.35", FeelPreset::kNatural, 6.35f, 1.0f);
 			verifyPrediction("Smooth Spr 6.35", FeelPreset::kSmooth, 6.35f, 1.0f);
-			verifyPrediction("Amp 1.35x Jog 5.74", FeelPreset::kResponsive, 5.74f, 1.35f);
-			verifyPrediction("Partial Start 2.20", FeelPreset::kResponsive, 2.20f, 1.0f);
+			verifyPrediction("Amp 1.35x Jog 5.74", FeelPreset::kNatural, 5.74f, 1.35f);
+			verifyPrediction("Partial Start 2.20", FeelPreset::kNatural, 2.20f, 1.0f);
 		}
 
-		// 3. End-to-end 60 Hz closed-loop Stop simulation: Responsive Jog, Smooth Jog, Responsive Sprint,
+		// 3. End-to-end 60 Hz closed-loop Stop simulation: Natural Jog, Smooth Jog, Natural Sprint,
 		//    Amp 1.35x Jog, and Partial Start — verify cursor hits stopZeroSpeedFrame tightly as v -> 0.0 m/s
 		//    with strictly monotonic forward progression (zero rewinds) and brisk trailing-foot settle!
 		{
@@ -4917,17 +4917,17 @@ namespace
 			};
 
 			runStopSim("Snappy Jog",       FeelPreset::kSnappy,     false, 1.00f, 35);
-			runStopSim("Responsive Jog",   FeelPreset::kResponsive, false, 1.00f, 45);
+			runStopSim("Natural Jog",   FeelPreset::kNatural, false, 1.00f, 45);
 			runStopSim("Smooth Jog",       FeelPreset::kSmooth,     false, 1.00f, 55);
 			runStopSim("Snappy Spr",       FeelPreset::kSnappy,     true,  1.00f, 45);
-			runStopSim("Responsive Spr",   FeelPreset::kResponsive, true,  1.00f, 55);
+			runStopSim("Natural Spr",   FeelPreset::kNatural, true,  1.00f, 55);
 			runStopSim("Smooth Spr",       FeelPreset::kSmooth,     true,  1.00f, 65);
-			runStopSim("Amp 1.35x Jog",    FeelPreset::kResponsive, false, 1.35f, 45);
-			runStopSim("Partial Start",    FeelPreset::kResponsive, false, 1.00f, 14);
+			runStopSim("Amp 1.35x Jog",    FeelPreset::kNatural, false, 1.35f, 45);
+			runStopSim("Partial Start",    FeelPreset::kNatural, false, 1.00f, 14);
 		}
 
 		// 3b. Snappy Turn_180 root-motion speed scaling: completes 180-deg jog pivot ~15-25% faster
-		//     than Responsive while staying 1:1 yaw- and speed-coupled with SmoothMover.
+		//     than Natural while staying 1:1 yaw- and speed-coupled with SmoothMover.
 		{
 			constexpr float dt = 1.0f / 60.0f;
 			int turn180Idx = -1;
@@ -4988,12 +4988,12 @@ namespace
 					return frames;
 				};
 				float rateResp = 0.0f, rateSnap = 0.0f, errResp = 0.0f, errSnap = 0.0f;
-				const int fResp = simTurn180Frames(FeelPreset::kResponsive, rateResp, errResp);
+				const int fResp = simTurn180Frames(FeelPreset::kNatural, rateResp, errResp);
 				const int fSnap = simTurn180Frames(FeelPreset::kSnappy, rateSnap, errSnap);
-				std::printf("  Turn180 Snappy vs Responsive: %df (%.2fx, err=%.1fd) vs %df (%.2fx, err=%.1fd)\n",
+				std::printf("  Turn180 Snappy vs Natural: %df (%.2fx, err=%.1fd) vs %df (%.2fx, err=%.1fd)\n",
 					fSnap, rateSnap, errSnap, fResp, rateResp, errResp);
 				Check(fSnap < fResp && rateSnap > rateResp + 0.15f && errSnap <= errResp + 2.0f && errSnap < 20.0f,
-					"Snappy completes Turn_180 faster than Responsive at about 1.20x with clean alignment");
+					"Snappy completes Turn_180 faster than Natural at about 1.20x with clean alignment");
 			}
 		}
 
@@ -5085,7 +5085,7 @@ namespace
 	//   1. Stop -> Idle planted-foot slingshot (was 1.84..3.07 m/s from premature stopSettleFrame + 45ms release)
 	//   2. Pelvis fore-aft yo-yo (was 4 reversals from OffsetRootBone kAccumulate during debounce/braking)
 	//   3. Stacked -22 mm PelvisDynamics sag on top of authored Stop knee-bend
-	//   4. High-speed Run_Loop -> Walk_Stop posture snap in Responsive
+	//   4. High-speed Run_Loop -> Walk_Stop posture snap in Natural
 	//   5. Braking foot skating forward at rest before its authored step back to idle
 	void TestCameraSteering(const MotionDatabase& db, const ClipLibrary& lib)
 	{
@@ -5558,7 +5558,7 @@ namespace
 
 		// Compare a variable frame cadence with the same interval in a
 		// single step, including the state handed to trajectory prediction.
-		const auto cfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		const auto cfg = FeelProfile::MakePreset(FeelPreset::kNatural).mover;
 		SmoothMover mover;
 		mover.SeedVelocity(0.f, cfg.jogSpeedMps);
 		const auto first = mover.Step(0.f, -1.f, false, false, 0.f, 0.f, .012f, cfg);
@@ -5888,7 +5888,7 @@ namespace
 			rows.push_back({ dt, 0, y, .3f, .3f, 0, 0, time, true });
 			time += dt;
 		}
-		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive, SpeedProfile::kFastSprint);
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kNatural, SpeedProfile::kFastSprint);
 		std::vector<ReplayFacing> frames;
 		if (ReplayMovement(db, lib, rows, false, &frames, {}, false, {}, feel) || frames.size() != rows.size()) {
 			Check(false, "Incomplete W to S to W sprint replay");
@@ -5907,8 +5907,8 @@ namespace
 			trace->precision(std::numeric_limits<float>::max_digits10);
 			*trace << "style,speed,hz,route,side,frame,heading,body,turn,knee_width,thigh_gap,lx,ly,lz,rx,ry,rz,ltz,rtz,pelvis,shoulders\n";
 		}
-		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
-			if (!trace && style != FeelPreset::kResponsive) continue;
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			if (!trace && style != FeelPreset::kNatural) continue;
 			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 				const auto feel = FeelProfile::MakePreset(style, speed);
 				for (int hz : { 30, 52, 60, 120, 144 }) {
@@ -5927,7 +5927,7 @@ namespace
 								Check(false, "Incomplete sprint trace");
 								continue;
 							}
-							if (!mouse && style == FeelPreset::kResponsive)
+							if (!mouse && style == FeelPreset::kNatural)
 								CheckSprintReversal(std::span{ frames }.subspan(2 * hz - 1));
 							if (!trace) continue;
 							for (int i = 2 * hz - 1; i < static_cast<int>(frames.size()); ++i) {
@@ -6580,10 +6580,10 @@ namespace
 				Check(std::abs(capX) < 0.001f, "Stop rotation does not turn the path of travel");
 				Check(heldSamples > 0 && worstHeldStep < 0.01f, "Pivot has a locked plant with under 1 cm step drift");
 			} else if (!walkMode && preset != FeelPreset::kSmooth) {
-				if (preset == FeelPreset::kResponsive) {
+				if (preset == FeelPreset::kNatural) {
 					Check(Contains(stopClipName, "Run_Stop_F") && recoveryM < 0.38f,
-						"Responsive keeps the running plant and limits the recovery step");
-					Check(plantTrace.toeDrift < 0.002f, "Responsive pivots on the forefoot within 2 mm");
+						"Natural keeps the running plant and limits the recovery step");
+					Check(plantTrace.toeDrift < 0.002f, "Natural pivots on the forefoot within 2 mm");
 				} else {
 					Check(Contains(stopClipName, "Walk_Stop_F") && recoveryM < 0.30f,
 						"Snappy keeps its short upright plant");
@@ -6593,9 +6593,9 @@ namespace
 					maxJogRecovery = std::max(maxJogRecovery, recoveryM);
 				}
 				const float idleDelay = (idleStep - restStep) * dt;
-				Check(preset == FeelPreset::kResponsive ? (idleDelay > 1.50f && idleDelay < 2.20f) : idleDelay < 1.0f,
-					"Responsive completes the run recovery and Snappy keeps its shorter brake");
-				Check(plantTrace.samples * dt >= (preset == FeelPreset::kResponsive ? 0.060f : 0.099f) && plantTrace.replanted, "Jog stop covers the braking plant and full return step");
+				Check(preset == FeelPreset::kNatural ? (idleDelay > 1.50f && idleDelay < 2.20f) : idleDelay < 1.0f,
+					"Natural completes the run recovery and Snappy keeps its shorter brake");
+				Check(plantTrace.samples * dt >= (preset == FeelPreset::kNatural ? 0.060f : 0.099f) && plantTrace.replanted, "Jog stop covers the braking plant and full return step");
 				Check(plantTrace.ankleDrift < 0.010f && plantTrace.toeDrift < 0.020f && plantTrace.peakSpeed < 0.30f,
 					"Jog stop holds the braking ankle within 1 cm and toe within 2 cm until lift");
 				Check(plantTrace.swingDetour < 0.04f, "Jog recovery avoids a forward kick before the step back");
@@ -6685,7 +6685,7 @@ namespace
 						runFullStop(label.c_str(), profile.preset, walk, hz, false, hz, 0, 0,
 							profile.speedProfile, &profile);
 			};
-			for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 				prefs.options.preset = style;
 				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 					prefs.options.speedProfile = speed;
@@ -6759,7 +6759,7 @@ namespace
 			// Weight transfer is the only new control that enters the leg solve.
 			// Keep the existing stop limits at every selectable setting.
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
-				for (const auto preset : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				for (const auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 					Preferences prefs{};
 					prefs.options.preset = preset;
 					prefs.options.speedProfile = speed;
@@ -6794,7 +6794,7 @@ namespace
 						runFullStop(label, profile.preset, walk, hz, false, hz, 0.0f, 0, profile.speedProfile, &profile);
 			};
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
-				for (const auto preset : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				for (const auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 					const auto ini = std::string("[General]\nPreset=") + FeelProfile::PresetName(preset) +
 						"\nSpeedProfile=" + FeelProfile::SpeedProfileName(speed) + "\n";
 					FeelProfile profile{};
@@ -6846,27 +6846,27 @@ namespace
 		}
 		runFullStop("FastSpr SnapJ", FeelPreset::kSnappy, false, 30, true, 30, 0.0f, 0, SpeedProfile::kFastSprint);
 
-		runFullStop("Resp Jog ph0",  FeelPreset::kResponsive, false, 45);
-		runFullStop("Resp Jog ph1",  FeelPreset::kResponsive, false, 52);
-		runFullStop("Resp Jog ph2",  FeelPreset::kResponsive, false, 59);
-		runFullStop("Resp Jog ph3",  FeelPreset::kResponsive, false, 66);
-		runFullStop("Resp Walk",     FeelPreset::kResponsive, true,  45);
+		runFullStop("Resp Jog ph0",  FeelPreset::kNatural, false, 45);
+		runFullStop("Resp Jog ph1",  FeelPreset::kNatural, false, 52);
+		runFullStop("Resp Jog ph2",  FeelPreset::kNatural, false, 59);
+		runFullStop("Resp Jog ph3",  FeelPreset::kNatural, false, 66);
+		runFullStop("Resp Walk",     FeelPreset::kNatural, true,  45);
 		runFullStop("Snappy Jog",    FeelPreset::kSnappy,     false, 45);
 		runFullStop("Weighted Jog",  FeelPreset::kSmooth,     false, 55);
 		// Verify Vanilla and Fast Sprint speed profiles stay equally planted and smooth.
-		runFullStop("Vanilla RespJ", FeelPreset::kResponsive, false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
-		runFullStop("Vanilla RespW", FeelPreset::kResponsive, true,  45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("Vanilla RespJ", FeelPreset::kNatural, false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("Vanilla RespW", FeelPreset::kNatural, true,  45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		runFullStop("Vanilla SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		// The short jog brake must stay smooth even without a settling dip.
 		auto noDip = FeelProfile::MakePreset(FeelPreset::kSnappy, SpeedProfile::kVanilla);
 		noDip.pelvisDynamicsScale = 0;
 		runFullStop("Snappy no dip", FeelPreset::kSnappy, false, 51, false, 51, 0, 0, SpeedProfile::kVanilla, &noDip);
 		runFullStop("Vanilla WgtJ",  FeelPreset::kSmooth,     false, 55, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
-		runFullStop("FastSpr RespJ", FeelPreset::kResponsive, false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
+		runFullStop("FastSpr RespJ", FeelPreset::kNatural, false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
 		runFullStop("FastSpr SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (int phase = 0; phase < 28; ++phase) {
-				runFullStop("Walk phase", FeelPreset::kResponsive, true, hz + phase * hz / 20, false, hz);
+				runFullStop("Walk phase", FeelPreset::kNatural, true, hz + phase * hz / 20, false, hz);
 			}
 		}
 		Check(walkPlants[0] >= 20 && walkPlants[1] >= 20, "Full-body walk stops exercise both lead feet throughout the stride");
@@ -6879,11 +6879,11 @@ namespace
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (int phase = 0; phase < 14; ++phase) {
 				for (int f : { 57, 59, 69, 78 })
-					runFullStop("Resume", FeelPreset::kResponsive, true, hz + phase * hz / 10, false, hz, 0.0f, f);
+					runFullStop("Resume", FeelPreset::kNatural, true, hz + phase * hz / 10, false, hz, 0.0f, f);
 			}
 			for (int f : { 37, 42, 48, 57, 89 })
 				for (int phase : { 0, 1, 2, 3 })
-					runFullStop("Resume jog", FeelPreset::kResponsive, false, hz + phase * hz / 5, false, hz, 0.0f, f);
+					runFullStop("Resume jog", FeelPreset::kNatural, false, hz + phase * hz / 5, false, hz, 0.0f, f);
 		}
 		Check(latePlants[0] && latePlants[1], "Mid-stride releases acquire both braking feet after release");
 		Check(jogRestarts[0] && jogRestarts[1], "Interrupted jog coverage includes both braking feet");
@@ -6929,8 +6929,8 @@ namespace
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (bool walk : { false, true }) {
 				for (float camera : { -3.12f, -1.57f, 1.57f, 3.12f }) {
-					runFullStop("Reface", FeelPreset::kResponsive, walk, hz, false, hz, camera);
-					runFullStop("Reface", FeelPreset::kResponsive, walk, hz + hz / 4, false, hz, camera);
+					runFullStop("Reface", FeelPreset::kNatural, walk, hz, false, hz, camera);
+					runFullStop("Reface", FeelPreset::kNatural, walk, hz + hz / 4, false, hz, camera);
 					runFullStop("Snappy turn", FeelPreset::kSnappy, walk, hz, false, hz, camera);
 					runFullStop("Weighted turn", FeelPreset::kSmooth, walk, hz, false, hz, camera);
 				}
@@ -6938,14 +6938,14 @@ namespace
 		}
 		// Check both left and right plants at other simulation rates.
 		for (int hz : { 30, 120, 144 }) {
-			const auto label = "Responsive " + std::to_string(hz);
+			const auto label = "Natural " + std::to_string(hz);
 			for (int phase = 0; phase < 16; ++phase) {
-				runFullStop(label.c_str(), FeelPreset::kResponsive, false, hz + phase * hz / 24, false, hz);
+				runFullStop(label.c_str(), FeelPreset::kNatural, false, hz + phase * hz / 24, false, hz);
 			}
 		}
 		// Sweep a full left/right cycle after the travel course's 3.4 s jog.
-		for (auto preset : { FeelPreset::kResponsive, FeelPreset::kSnappy }) {
-			const char* name = preset == FeelPreset::kResponsive ? "Responsive" : "Snappy";
+		for (auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy }) {
+			const char* name = preset == FeelPreset::kNatural ? "Natural" : "Snappy";
 			std::array<float, 40> recovery{};
 			for (int i = 0; i < static_cast<int>(recovery.size()); ++i) {
 				recovery[i] = runFullStop(name, preset, false, 204 + i, false);

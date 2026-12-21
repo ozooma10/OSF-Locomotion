@@ -784,14 +784,14 @@ namespace
 				"Running touchdown with LF forward & WASD released pose-matches Land_Run_Light_Rfoot (no scissor swap or ice-skate)");
 		}
 
-		// 2. Verify BlendStack::kResponsive starts with immediate non-zero weight on frame 0 and stays C1 smooth.
+		// 2. Verify BlendStack::kNatural starts with immediate non-zero weight on frame 0 and stays C1 smooth.
 		{
 			BlendStack bs;
 			bs.PushClip(0, 0.0f, true, 2.0f, 1.0f, 0.20f);
-			bs.PushClip(114, 0.66f, false, 2.8f, 1.0f, 0.12f, 0.0f, BlendCurve::kResponsive, 1.0f / 60.0f);
+			bs.PushClip(114, 0.66f, false, 2.8f, 1.0f, 0.12f, 0.0f, BlendCurve::kNatural, 1.0f / 60.0f);
 			const auto* primary = bs.PrimarySlot();
 			Check(primary && primary->clipIndex == 114 && primary->weight > 0.04f && primary->weight < 0.15f,
-				"BlendCurve::kResponsive with initialElapsed=dt gives immediate frame-0 response without pop");
+				"BlendCurve::kNatural with initialElapsed=dt gives immediate frame-0 response without pop");
 		}
 
 		// 3. Verify FootLockController::ApplyAirborneRelease decays pelvisDrop smoothly on takeoff (zero single-frame

@@ -34,11 +34,11 @@
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Movement style",
-        "hint": "Responsive follows the timing of the source animations. Snappy starts, turns and stops fastest. Weighted builds speed gradually, turns wider and takes the longest to stop.",
+        "hint": "Snappy gives you tight turns and short stops. Natural follows the stride and turn timing of the animations. Weighted builds speed gradually, turns wider and takes longer to stop.",
         "default": "responsive",
         "options": {
           "snappy": "Snappy",
-          "responsive": "Responsive",
+          "responsive": "Natural",
           "smooth": "Weighted"
         },
         "visibleWhen": {

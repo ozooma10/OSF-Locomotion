@@ -11,7 +11,7 @@ OSF Locomotion uses motion matching to pick the animation that best fits your ch
 - **Combat footwork** while moving with a drawn weapon.
 - **Slides** feet first when holstered, or on your knees with a weapon drawn.
 - **Jumps, landings and wall bracing** that carry your momentum.
-- **[Movement styles and speeds](#movement-speed-and-style).** Choose Responsive, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds.
+- **[Movement styles and speeds](#movement-speed-and-style).** Choose Natural, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds.
 - **[Body tuning](#body-movement)** for turn lean, weight transfer, slope posture, head tracking and spacesuit arm clearance.
 
 You can turn features on and off independently. You can also [install animation packs](#optional-animation-packs) or [make your own](#for-mod-authors).
@@ -56,10 +56,12 @@ Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values ta
 | Style | How it feels | Walk stop | Jog stop | Sprint stop |
 | --- | --- | ---: | ---: | ---: |
 | Snappy | Quick starts, tight cuts and a short braking step. | 0.08 m | 0.30 m | 0.59 m |
-| Responsive (default) | Follows the stride and pivot timing of Unreal's Game Animation Sample (GASP) as closely as possible. | 0.32 m | 0.97 m | 2.31 m |
+| Natural (default) | Smooth starts, turns and stops follow the timing of the animations from Unreal's Game Animation Sample (GASP). | 0.32 m | 0.97 m | 2.31 m |
 | Weighted | Builds speed gradually, leans into wider turns and carries the most momentum after release. | 0.36 m | 1.22 m | 2.72 m |
 
-The distances come from releasing movement at full **Matched** speed on level ground in a 60 Hz offline test with default tuning. For the closest fit to the source animations, use **Matched + Responsive**.
+The distances come from releasing movement at full **Matched** speed on level ground in a 60 Hz offline test with default tuning. For the closest fit to the source animations, use **Matched + Natural**.
+
+Natural was called Responsive in earlier versions. Your saved selection and existing `Preset = Responsive` INI entry still work.
 
 During a stop, pivot or landing, speed and style changes take effect once the animation ends.
 
@@ -68,7 +70,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | OSF Settings | INI key under `[General]` | Default |
 | --- | --- | --- |
 | Enable OSF Locomotion | `Enabled` | `true` |
-| Movement style | `Preset` | `Responsive` |
+| Movement style | `Preset` | `Natural` |
 | Movement speed | `SpeedProfile` | `Matched` |
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
@@ -124,7 +126,7 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
 
-At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Responsive.
+At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Natural.
 
 Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostureScale` in `[Tuning]`, up to a limit of 2. A scale of `0` disables that adjustment.
 

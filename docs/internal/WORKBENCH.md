@@ -27,7 +27,7 @@ For a requested live verification, use isolated male and female saves with the e
 
 The [conditional pack tests](../../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, all five weapon categories, conflicting keywords, same-category reuse, per-slot fallback from exact to category, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
 
-The surface tests send two unrelated provider keys through the bus and the production OSFA v5 pack selector. They check priority, expiry, fallback, combined suit conditions, invalid keys and retired layouts. Movement tests cover uniform and per-gait scales, analog input, native speed modifiers, trajectory prediction and Responsive braking.
+The surface tests send two unrelated provider keys through the bus and the production OSFA v5 pack selector. They check priority, expiry, fallback, combined suit conditions, invalid keys and retired layouts. Movement tests cover uniform and per-gait scales, analog input, native speed modifiers, trajectory prediction and Natural braking.
 
 The folder test puts the original travel back on `Root` in five built-in clips, builds them with the [standalone workflow](../../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
 
@@ -44,15 +44,15 @@ For individual movement results, run these executables from the repository root 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |
 | `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs, 128 full-body turns, 16 camera sweeps, 8 held and 8 interrupted walking cuts, 32 pivot releases and 48 timing trials covering the approach, plant, push-off and held reversal at 30, 60, 120 and 144 Hz |
-| `osf-locomotion-directional-test.exe` | All three styles at each named speed and gait, Responsive walk and jog restart timing, brake and pivot prediction, 80 reversal choices across four headings and 8 lateral reversals with or without existing rotation |
+| `osf-locomotion-directional-test.exe` | All three styles at each named speed and gait, Natural walk and jog restart timing, brake and pivot prediction, 80 reversal choices across four headings and 8 lateral reversals with or without existing rotation |
 | `osf-locomotion-workbench-test.exe` | 24 cases at 30, 60, 120 and 144 Hz, including a simulated wall impact with the holstered database and workbench CSV formatting |
 | `osf-locomotion-stress-test.exe` | 36 combinations of preset, update rate and speed scaling, including uneven frame times and 50 ms hitches |
 
 The camera sweeps check the blended COM in both directions at 90°/s walking and 120°/s jogging. Each replay stops panning after two seconds, keeps moving for another 417 ms and checks the brake for a second burst of rotation or recoil. The walking cuts check the first 100 ms of a 90° turn from a loop. Pivot releases cover 165°, ±178° and 180° turns interrupted at 300 ms.
 
-The matching test also covers 40 Responsive sprint turns at 30, 60, 75, 120 and 144 Hz. Sweep the camera 95° or 170° to either side in 160 ms with W held. Repeat with sprint ending during the turn. Both capsule and body must keep turning through the braking step. The replay checks body angular acceleration through push-off and requires the character to face within 5° of the target after one second.
+The matching test also covers 40 Natural sprint turns at 30, 60, 75, 120 and 144 Hz. Sweep the camera 95° or 170° to either side in 160 ms with W held. Repeat with sprint ending during the turn. Both capsule and body must keep turning through the braking step. The replay checks body angular acceleration through push-off and requires the character to face within 5° of the target after one second.
 
-To compare [sprint reversals](archive/VALIDATION.md#sprint-reversal-snaps) across builds, use the same motion bank and test runner source for both. Set `$bones` to the full path of a holstered, flat-ground Responsive sprint recording (`bones_*_recent_*.bin`). Use new output names for each build.
+To compare [sprint reversals](archive/VALIDATION.md#sprint-reversal-snaps) across builds, use the same motion bank and test runner source for both. Set `$bones` to the full path of a holstered, flat-ground Natural sprint recording (`bones_*_recent_*.bin`). Use new output names for each build.
 
 ```powershell
 $bin = 'build/windows/x64/releasedbg'
@@ -62,7 +62,7 @@ $bin = 'build/windows/x64/releasedbg'
 
 The first command runs both keyboard reversals and both camera directions for all three presets at Matched, Fast Sprint and Vanilla speeds at 30, 52, 60, 120 and 144 Hz. Compare matching rows by style, speed, frequency, route, side and frame. Frame zero starts the direction change. Check heading and turn timing alongside the largest ankle step and toe drop through the turn and the following stride.
 
-For [body rotation](archive/VALIDATION.md#body-rotation-during-sprint-reversals), compare `body` (center of mass), `pelvis` (thigh axis) and `shoulders` (upper arm axis). These are world headings in radians. Wrap differences to ±π. On Responsive keyboard reversals, the hips must turn at least 40° and the shoulders at least 60° by the first 90° body sample. Neither may turn back more than 5° while the body turns from 40° to 155°. This window excludes the approach stride and the arm swing on exit. The default matching test also checks consecutive W → S → W without a neutral frame.
+For [body rotation](archive/VALIDATION.md#body-rotation-during-sprint-reversals), compare `body` (center of mass), `pelvis` (thigh axis) and `shoulders` (upper arm axis). These are world headings in radians. Wrap differences to ±π. On Natural keyboard reversals, the hips must turn at least 40° and the shoulders at least 60° by the first 90° body sample. Neither may turn back more than 5° while the body turns from 40° to 155°. This window excludes the approach stride and the arm swing on exit. The default matching test also checks consecutive W → S → W without a neutral frame.
 
 The second command feeds recorded PostWarp leg poses and actor transforms through foot placement. Compare successive ankle positions and toe heights in metres with the `recorded_*` columns. Check that the old build reproduces the event first. This replay assumes a flat floor and uses primary clip contact because the recording omits terrain hits and outgoing contact curves. It cannot measure changes upstream of PostWarp. The default matching test covers the two recorded sprint entry phases separately.
 
@@ -72,13 +72,13 @@ To replay a development F7 capture, set `$csv` to its full path and run the foll
 .\build\windows\x64\releasedbg\osf-locomotion-matching-test.exe --replay "$csv" --verbose
 ```
 
-The replay starts from idle with Responsive steering. For keyboard captures it uses both the sprint key and the game's sprint flag, subject to the native walk cap. Older recordings without gait information default to jogging. During unobstructed movement, committed local distance divided by commanded speed estimates the simulation step. The replay falls back to the recorded wall time at rest or when that estimate is unavailable. Check the clip switches against the recording, especially if it begins mid-stride or includes collisions.
+The replay starts from idle with Natural steering. For keyboard captures it uses both the sprint key and the game's sprint flag, subject to the native walk cap. Older recordings without gait information default to jogging. During unobstructed movement, committed local distance divided by commanded speed estimates the simulation step. The replay falls back to the recorded wall time at rest or when that estimate is unavailable. Check the clip switches against the recording, especially if it begins mid-stride or includes collisions.
 
 For a walk-only capture, add `--walk` to force walking while input is held and enable walk measurements. `Walk plant` reports world-space ankle drift from the last moving pose, toe drift from forefoot contact and the change in fore-aft distance between the feet. `Walk restart` measures how far each foot and the hips retreat from the last stance during the first second of renewed forward walking. The stance measurement tracks the steadier ankle in the first 0.30 seconds.
 
 For a straight restart, walk forward and release with a foot planted ahead. Repeat after facing the camera with S. Resume once as the trailing foot lands, once during the return step and once from idle. `Walk plant` ends at toe-off. `Walk recovery` separates intentional step-back travel from drift of the newly planted ankle. The full-body test limits support drift and backward ankle travel after restart to less than 1 cm. Both feet must advance over 25 cm in the first second.
 
-For Responsive running stops and Snappy upright stops, `Braking plant` reports horizontal ankle and toe movement from near rest (at most 0.08 m/s) until the braking foot lifts. The swing detour measures how much farther the ankle travels than a straight line to its next plant. Check the sample count and `replanted` flag before interpreting short captures.
+For Natural running stops and Snappy upright stops, `Braking plant` reports horizontal ankle and toe movement from near rest (at most 0.08 m/s) until the braking foot lifts. The swing detour measures how much farther the ankle travels than a straight line to its next plant. Check the sample count and `replanted` flag before interpreting short captures.
 
 To check directional stops, hold each of W, A, S and D until the character faces along travel, then release with a steady camera. Expect `Stop_F` in each case. Repeat S twice. Both stops should preserve facing. A sideways or backward slide relative to the body calls for `Stop_LL`, `Stop_RL` or `Stop_B`. Release during a sharp change of direction to exercise `Reface_Stop`.
 
@@ -90,11 +90,11 @@ Compare the `SW` lines in replay with the original F7 clip indices. The replay c
 
 ### Movement style checks
 
-`TestStyleSeparation` measures time to 90% of cruise speed, a 90° cut until travel redirects by 80°, a reversal until forward travel ends, and time to 5% speed after release. Each must increase from Snappy through Responsive to Weighted at 30, 60, 120 and 144 Hz and with uneven steps. It covers the named profiles, the Custom limits and the smallest Custom gap between jog and sprint.
+`TestStyleSeparation` measures time to 90% of cruise speed, a 90° cut until travel redirects by 80°, a reversal until forward travel ends, and time to 5% speed after release. Each must increase from Snappy through Natural to Weighted at 30, 60, 120 and 144 Hz and with uneven steps. It covers the named profiles, the Custom limits and the smallest Custom gap between jog and sprint.
 
-Compare the [stopping distances](../../README.md#movement-speed-and-style) from steady travel. Weighted extends Responsive travel by 12% at a walk, 25% at a jog and 18% at a sprint. The multiplier varies smoothly with speed at release. The live travel course measures the last centimetre separately.
+Compare the [stopping distances](../../README.md#movement-speed-and-style) from steady travel. Weighted extends Natural travel by 12% at a walk, 25% at a jog and 18% at a sprint. The multiplier varies smoothly with speed at release. The live travel course measures the last centimetre separately.
 
-The matching test compares Responsive against the [recorded Mover turns](archive/VALIDATION.md#mover-sprint-and-crouch-turns). It checks walk and jog speed 100 ms into the reversal and mean sprint speed after one second across both directions and approach phases. The target for a held sprint reversal is 4.55 m/s within 0.12 m/s.
+The matching test compares Natural against the [recorded Mover turns](archive/VALIDATION.md#mover-sprint-and-crouch-turns). It checks walk and jog speed 100 ms into the reversal and mean sprint speed after one second across both directions and approach phases. The target for a held sprint reversal is 4.55 m/s within 0.12 m/s.
 
 For a parallel menu sweep, append a zero-based index and a count. For example, `--menu-stops 0 4` runs every fourth case starting with the first. Run all indices from 0 through 3 and check every exit code for a complete four-way sweep. Without arguments the command runs the whole suite. Keep `--body-stops` together so it can compare each weight against the same baseline.
 
@@ -151,9 +151,9 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.
 
-The wall and travel routes need the [independent recorder](#compare-vanilla-movement-and-presets) built in advance. They use fresh camera samples to face the fixture's +Y axis within 0.01 radians after loading. Travel then moves left to the clear lane between the wall and the cargo. In the pinned test cell, travel also requests a pause for Sarah Morgan's AI so she cannot follow the return legs into the last turn. This applies only to that disposable game. Check `companionPauseRequested` under `feel` in the run result and inspect the measured turns. A command receipt alone cannot verify a clear lane. The wall route uses Responsive and Matched for the timed crossover to the cargo. Other speeds can miss the fixture. Review the wall and cargo PNGs when available. The position and clip checks alone cannot establish hand, helmet or camera clearance.
+The wall and travel routes need the [independent recorder](#compare-vanilla-movement-and-presets) built in advance. They use fresh camera samples to face the fixture's +Y axis within 0.01 radians after loading. Travel then moves left to the clear lane between the wall and the cargo. In the pinned test cell, travel also requests a pause for Sarah Morgan's AI so she cannot follow the return legs into the last turn. This applies only to that disposable game. Check `companionPauseRequested` under `feel` in the run result and inspect the measured turns. A command receipt alone cannot verify a clear lane. The wall route uses Natural and Matched for the timed crossover to the cargo. Other speeds can miss the fixture. Review the wall and cargo PNGs when available. The position and clip checks alone cannot establish hand, helmet or camera clearance.
 
-Standalone packed runs keep only the staged test mods and Address Library enabled in the temporary profile. Use `-WithAnimation` for integration checks. Workbench routes use Responsive and the development INI's speed profile. Add `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to override it in the temporary mod. The runner saves the INI and the startup configuration line before sending the first scenario input.
+Standalone packed runs keep only the staged test mods and Address Library enabled in the temporary profile. Use `-WithAnimation` for integration checks. Workbench routes use Natural and the development INI's speed profile. Add `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to override it in the temporary mod. The runner saves the INI and the startup configuration line before sending the first scenario input.
 
 The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. The runner saves `telemetry-analysis.log` and records the score under `telemetryScore` in `result.json`. Missing markers block the run. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
@@ -196,10 +196,10 @@ Missing markers, discontinuous traces, absent casts or unconfirmed impacts block
 
 ### Release review captures
 
-Run one route per disposable session. Use the same watcher and independent recorder as the travel course. The release must already use Responsive in its staged INI. The review leaves the file unchanged. Set `$runDirectory` to the artifact path printed by the watcher. For a no-plugin control, use `-MeasureFeel Vanilla`. Parkour needs Locomotion.
+Run one route per disposable session. Use the same watcher and independent recorder as the travel course. The release must already use Natural in its staged INI. The review leaves the file unchanged. Set `$runDirectory` to the artifact path printed by the watcher. For a no-plugin control, use `-MeasureFeel Vanilla`. Parkour needs Locomotion.
 
 ```powershell
-$options = @('-Interactive','-Packed','-SkipBuild','-MeasureFeel','Responsive','-ReviewRoute','Lateral')
+$options = @('-Interactive','-Packed','-SkipBuild','-MeasureFeel','Natural','-ReviewRoute','Lateral')
 & $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs $options -TimeoutSeconds 480
 python tools/workbench/feel/review_capture.py $runDirectory
 ```
@@ -247,7 +247,7 @@ Use the desktop watcher with foreground permission. Start with an idle desktop a
 
 ```powershell
 $archive = (Resolve-Path 'build/release/OSF Locomotion-1.0.0.zip').Path
-foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
+foreach ($mode in 'Vanilla','Natural','Snappy','Weighted') {
     & $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive)
     if ($LASTEXITCODE) { break }
 }
@@ -260,7 +260,7 @@ Pass the four completed run directories to [compare.py](../../tools/workbench/fe
 Compare runs with the same input driver, save, machine and harness build. Keep the [input driver](../../tools/workbench/MovementInput.cs) with the results so the comparison tools can verify its hash.
 
 ```powershell
-python tools/workbench/feel/compare.py $vanilla $responsive $snappy $weighted --out build/feel-review
+python tools/workbench/feel/compare.py $vanilla $natural $snappy $weighted --out build/feel-review
 ```
 
 On the pinned save, a later vanilla pass can reach scenery as travel accumulates. Use `--first 3` for the same three initial repetitions in every setup. The report states the selected count and keeps the remaining observations and exclusions under `additional_legs`. If the foreground guard stops a later trial, the scorer can use earlier repetitions with all input markers, full traces and verified cleanup. The full capture remains blocked. A full five-pass comparison requires all five clean trials.
@@ -277,16 +277,16 @@ $scriptPath = 'OSF Locomotion\tools\Test-Locomotion.ps1'
 & $submit -Action script -ScriptPath $scriptPath -ScriptArgs ($course + @('-MeasureFeel','Vanilla')) -TimeoutSeconds 360
 if ($LASTEXITCODE) { throw 'Baseline capture failed' }
 foreach ($speed in 'Matched','FastSprint','Vanilla') {
-    foreach ($mode in 'Responsive','Snappy','Weighted') {
+    foreach ($mode in 'Natural','Snappy','Weighted') {
         & $submit -Action script -ScriptPath $scriptPath -ScriptArgs ($course + @('-MeasureFeel',$mode,'-SpeedProfile',$speed)) -TimeoutSeconds 360
         if ($LASTEXITCODE) { throw "Capture failed for $speed $mode" }
     }
 }
 # Set the paths for one profile. Reuse the baseline and choose a fresh output folder for each comparison.
-python tools/workbench/feel/travel.py $vanilla $responsive $snappy $weighted --out build/travel-review
+python tools/workbench/feel/travel.py $vanilla $natural $snappy $weighted --out build/travel-review
 ```
 
-Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine speeds must fall within 1% of the configured targets, including any walk override. Legacy captures use the measured vanilla baseline. Cadence must stay within 2% of vanilla for native-speed gaits. At other speeds the 2% limit checks consistency against the three-preset median because the authored stride differs from vanilla. Jog time to 90% speed, time to the final centimetre and travel after release must all increase from Snappy through Responsive to Weighted. The single right turn and reversal provide additional observations.
+Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine speeds must fall within 1% of the configured targets, including any walk override. Legacy captures use the measured vanilla baseline. Cadence must stay within 2% of vanilla for native-speed gaits. At other speeds the 2% limit checks consistency against the three-preset median because the authored stride differs from vanilla. Jog time to 90% speed, time to the final centimetre and travel after release must all increase from Snappy through Natural to Weighted. The single right turn and reversal provide additional observations.
 
 Jog recovery measures how far the feet keep moving after the player stops. Starting with the first sample after the player stays within 1 cm of rest, the scorer tracks each ankle in the horizontal plane until one second after release. It reports the larger of the two maximum displacements, then takes the median of three runs. This includes intentional recovery steps. The score is independent of the movement and cadence checks.
 

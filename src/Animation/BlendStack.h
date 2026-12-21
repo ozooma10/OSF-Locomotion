@@ -21,7 +21,7 @@ namespace OSF::Locomotion::Animation
 	enum class BlendCurve : std::uint8_t
 	{
 		kQuintic = 0,     // Default C2 quintic smoothstep
-		kResponsive = 1,  // C1 cubic smoothstep 3u^2 - 2u^3 (crisp zero-whip ballistic takeoff/landing)
+		kNatural = 1,  // C1 cubic smoothstep 3u^2 - 2u^3 (crisp zero-whip ballistic takeoff/landing)
 		kQuadraticInOut,
 	};
 
@@ -31,7 +31,7 @@ namespace OSF::Locomotion::Animation
 			const float t = std::min(u, 1.0f - u);
 			return u < 0.5f ? 2.0f * t * t : 1.0f - 2.0f * t * t;
 		}
-		return curve == BlendCurve::kResponsive ? Math::Smoothstep(0.0f, 1.0f, u) : Math::QuinticSmoothstep(u);
+		return curve == BlendCurve::kNatural ? Math::Smoothstep(0.0f, 1.0f, u) : Math::QuinticSmoothstep(u);
 	}
 
 	struct BlendStackSlot

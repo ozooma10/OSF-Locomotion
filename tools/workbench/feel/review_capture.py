@@ -7,7 +7,7 @@ import sys
 import numpy as np
 
 from compare import degrees, hash_file, measure, read_json, read_trace, require
-from speed_profile import read_profile
+from speed_profile import read_profile, style_name
 from travel import drift
 
 
@@ -165,7 +165,7 @@ def check_run(run):
     require(run["outcome"] == "passed" and run["temporaryCleanup"]["status"] == "removed",
             "incomplete run or cleanup")
     mode, route = run["feel"]["preset"], run["feel"]["course"]
-    require(mode in ("Responsive", "Vanilla") and
+    require(style_name(mode) in ("Natural", "Vanilla") and
             route.lower() in ("lateral", "neon", "gym", "parkour", "recovery", "settings", "menuresume"), "unknown route")
     require(run["scenario"].lower() == f"LocomotionReview{route}{mode}".lower(), "wrong route")
     loaded = run["feel"]["modules"]
@@ -201,9 +201,9 @@ def inspect(folder):
         with (folder / "menu-resume.csv").open(encoding="utf-8-sig", newline="") as f:
             out["resume"] = menu_resume(rows, hz, list(csv.DictReader(f)))
     elif route == "settings":
-        require(cell == 2876329 and run["feel"]["preset"] == "Responsive" and run.get("packSha256"),
+        require(cell == 2876329 and style_name(run["feel"]["preset"]) == "Natural" and run.get("packSha256"),
                 "wrong settings fixture")
-        out["speed"] = read_profile(folder / "OSF Locomotion.ini", folder / "logs/OSF Locomotion.log", "Responsive")
+        out["speed"] = read_profile(folder / "OSF Locomotion.ini", folder / "logs/OSF Locomotion.log", "Natural")
         require(out["speed"]["profile"] == "Matched", "wrong settings speed")
         out["clips"] = settings_video(folder, rows, hz, run["captureId"])
     elif route == "recovery" and "cameraVersion" in run["feel"]:

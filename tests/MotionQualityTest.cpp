@@ -409,7 +409,7 @@ namespace
 				BlendStack stack;
 				stack.PushClip(forward, 0.0f, true, 1.0f, 1.0f, 0.20f);
 				stack.PushClip(from, 0.8f, false, combat.clips[from].DurationSec(),
-					1.0f, 0.14f, 0.0f, BlendCurve::kResponsive, dt);
+					1.0f, 0.14f, 0.0f, BlendCurve::kNatural, dt);
 				stack.AdvanceSlots(dt);
 				Check(!stack.PrepareInterruption(combat, from == pivotF ? pivotF : pivotR, false, 1.0f).useDeadBlend,
 					"Same strafe exit keeps articulated crossfade");
@@ -453,7 +453,7 @@ namespace
 			return arcWins;
 		};
 
-		const FeelPreset presets[3]{ FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy };
+		const FeelPreset presets[3]{ FeelPreset::kNatural, FeelPreset::kSmooth, FeelPreset::kSnappy };
 		const int fpsList[3]{ 30, 60, 120 };
 
 		// (a) Sudden 45-deg and 90-deg keyboard cuts: verify < 2 deg heading error at +200ms with live state
@@ -520,7 +520,7 @@ namespace
 					const float posErr200Cm = std::hypot(q.trajPosXY[1][0] - actLocX, q.trajPosXY[1][1] - actLocY) * 100.0f;
 
 					const float maxRotErrDeg = (fps == 30) ? 4.5f : ((fps == 120) ? 2.5f : 1.0f);
-					if ((fps == 60 && preset == FeelPreset::kResponsive) || rotErr200Deg >= maxRotErrDeg) {
+					if ((fps == 60 && preset == FeelPreset::kNatural) || rotErr200Deg >= maxRotErrDeg) {
 						std::printf("  %s %3dHz sudden %.0f deg cut (+200ms): pred=%.1f deg vs actual=%.1f deg (err=%.2f deg, posErr=%.1f cm)\n",
 							FeelProfile::PresetName(preset), fps, turnDeg, predRot200Deg, actRot200Deg, rotErr200Deg, posErr200Cm);
 					}
@@ -532,7 +532,7 @@ namespace
 
 		// (b) Sustained 90 deg/s mouse curve: verify accurate +200/+400/+600ms prediction AND 88/88 Arc clip selection!
 		{
-			const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+			const auto feel = FeelProfile::MakePreset(FeelPreset::kNatural);
 			constexpr float dt = 1.0f / 60.0f;
 			constexpr float omega = 90.0f * kDegToRad;
 			SmoothMover sm;
@@ -633,7 +633,7 @@ namespace
 
 		// Same 90 deg/s curve delivered every other tick. Sample both phases of
 		// the input clock, with camera yaw and with a rotating left stick.
-		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kNatural);
 		for (int fps : { 30, 60, 120, 144 }) {
 			const float dt = 1.0f / fps;
 			float worstError = 0.0f;
@@ -760,7 +760,7 @@ namespace
 
 		auto runZigzag = [&](int fps, int startMs, int holdMs, const Preferences* settings = nullptr) {
 			const int failuresBefore = g_failures;
-			const auto feel = settings ? settings->Resolve() : FeelProfile::MakePreset(FeelPreset::kResponsive);
+			const auto feel = settings ? settings->Resolve() : FeelProfile::MakePreset(FeelPreset::kNatural);
 			const float dt = 1.0f / static_cast<float>(fps);
 			SmoothMover sm;
 			TrajectoryPredictor tp;
@@ -1031,7 +1031,7 @@ namespace
 		const BodyPercentages low{ .weightTransfer = 0, .turnLean = 0, .accelLean = 0, .cameraLook = 0 };
 		const BodyPercentages high{ .weightTransfer = BodyPercentages::kMaxWeightTransfer, .turnLean = 125, .accelLean = 125 };
 		Preferences prefs{};
-		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 			prefs.options.preset = style;
 			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 				prefs.options.speedProfile = speed;
@@ -1074,7 +1074,7 @@ namespace
 		// Exercise the shipped libraries and the procedural fallback. The gentle ramp
 		// stays below the gain caps, so each independent response must be monotone.
 		for (bool captured : { false, true }) {
-			for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 					Preferences prefs{};
 					prefs.options.preset = style;
@@ -1245,7 +1245,7 @@ namespace
 		// 5a. 2-second forward analog movement from rest at 8%, 10%, and 12% stick:
 		//     SmoothMover and TrajectoryPredictor must agree cleanly — 10% stick must NEVER slide in Walk_Stop!
 		{
-			const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive);
+			const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
 			const float dt = 1.0f / 60.0f;
 			const float sticks[3] = { 0.08f, 0.10f, 0.12f };
 			for (float stick : sticks) {

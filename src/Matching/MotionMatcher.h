@@ -439,7 +439,7 @@ namespace OSF::Locomotion::Matching
 				if (crispStops && clip.isStop && clip.gait == ClipGait::kWalk &&
 				    outEnd > outStart + 6u) {
 					// Trim earliest steady-cruise walk prefix and extend slightly into the final
-					// braking plant so Responsive / brief-tap stops enter directly at the matching
+					// braking plant so Natural / brief-tap stops enter directly at the matching
 					// remaining travel distance instead of taking an extra 1.7 m/s walk stride at 0 m/s.
 					const std::uint32_t origEnd = outEnd;
 					outStart = origEnd - 6u;
@@ -1483,7 +1483,7 @@ namespace OSF::Locomotion::Matching
 				query.trajPosXY[4][0] * query.trajPosXY[4][0] +
 				query.trajPosXY[4][1] * query.trajPosXY[4][1]);
 			// Holstered 0.6m micro-steps fire ONLY when the capsule genuinely still has >= 0.20 m
-			// of remaining stopping coast (never on quick Responsive taps that stop within 2-9 cm,
+			// of remaining stopping coast (never on quick Natural taps that stop within 2-9 cm,
 			// which fall back cleanly to normal Walk_Stop / Idle instead of stepping 0.6m in place).
 			// Brief standstill taps qualify only early in a Start clip (< 0.37 s),
 			// never after a sustained walk/run stride has already developed inside Walk_Start_F.
@@ -2826,7 +2826,7 @@ namespace OSF::Locomotion::Matching
 				// On a Stop clip rootSpeedXY decreases monotonically toward 0:
 				//   - Never drop into 0.72x slow-motion when the capsule has already braked faster than the clip.
 				//   - If the capsule is ahead in braking (actualSpeed < clipRootSpeed), accelerate playRate up to
-				//     1.32x (Responsive) / 1.12x (Smooth) so the braking plant catches up to the stopped capsule
+				//     1.32x (Natural) / 1.12x (Smooth) so the braking plant catches up to the stopped capsule
 				//     instead of walking/lunging in place at 0 m/s.
 				const float scaleLo = std::clamp(speedScale, 0.75f, 1.25f);
 				const float maxStopRate = std::clamp((crispStops ? 1.32f : 1.18f) * std::max(1.0f, speedScale), 1.18f, 1.50f);

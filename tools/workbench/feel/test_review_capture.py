@@ -129,9 +129,11 @@ class ReviewTest(unittest.TestCase):
     def test_build_and_cleanup(self):
         modules = {"OSF Locomotion.dll": "rc3"}
         run = dict(outcome="passed", temporaryCleanup={"status": "removed"}, releaseSha256="rc3",
-                   scenario="LocomotionReviewGymResponsive",
-                   feel=dict(preset="Responsive", course="Gym", modules=modules))
+                   scenario="LocomotionReviewGymNatural",
+                   feel=dict(preset="Natural", course="Gym", modules=modules))
         self.assertEqual(check_run(run)[0], "gym")
+        old = dict(run, scenario="LocomotionReviewGymResponsive", feel=dict(run["feel"], preset="Responsive"))
+        self.assertEqual(check_run(old)[0], "gym")
         modules["OSF Locomotion.dll"] = "other"
         with self.assertRaisesRegex(ValueError, "wrong release"):
             check_run(run)
@@ -140,7 +142,7 @@ class ReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected Parkour"):
             check_run(run)
         run["feel"]["course"] = "Parkour"
-        run["scenario"] = "LocomotionReviewParkourResponsive"
+        run["scenario"] = "LocomotionReviewParkourNatural"
         with self.assertRaisesRegex(ValueError, "wrong Parkour build"):
             check_run(run)
         run["parkourSha256"] = "dev"

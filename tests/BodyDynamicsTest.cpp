@@ -458,7 +458,7 @@ namespace
 		Config::FeelProfile prof{};
 		const std::string iniText = R"(
 [General]
-Preset = Responsive
+Preset = Natural
 CorridorShoulderTuck = false
 [Tuning]
 ExertionBreathingScale = 0.0

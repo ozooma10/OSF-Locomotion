@@ -313,7 +313,7 @@ def report(data, errors):
             lines.append(f'| {mode} | {" | ".join(values)} |')
     if errors is not None:
         lines += ["", *errors] if errors else ["", "All nine speeds are within 1% of target and cadences within 2% of reference. "
-            "Jog launch time, stop time and stopping distance increase from Snappy through Responsive to Weighted."]
+            "Jog launch time, stop time and stopping distance increase from Snappy through Natural to Weighted."]
     return "\n".join(lines) + "\n"
 
 

@@ -477,7 +477,7 @@ def workbench_profile(folder, current):
         # Before wall telemetry the workbench always pinned Matched.
         return 'Legacy', PROFILES['Matched'][2]
     need(ini.is_file() and log.is_file(), 'Missing captured INI or speed-profile.log')
-    speed = read_profile(ini, log, 'Responsive')
+    speed = read_profile(ini, log, 'Natural')
     need(speed['targets'], 'Missing workbench speed selector')
     return speed['profile'], speed['targets'][2]
 

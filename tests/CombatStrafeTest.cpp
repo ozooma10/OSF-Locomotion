@@ -1599,7 +1599,7 @@ namespace
 			};
 			const SmoothMover::Config defaultCfg{};
 			const auto respCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(
-				OSF::Locomotion::Config::FeelPreset::kResponsive).mover;
+				OSF::Locomotion::Config::FeelPreset::kNatural).mover;
 			const auto snapCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(
 				OSF::Locomotion::Config::FeelPreset::kSnappy).mover;
 			(void)checkStrafePred(defaultCfg, 4.25f, false);
@@ -1612,7 +1612,7 @@ namespace
 			const float respCrStop  = checkStrafePred(respCfg, 2.00f, true);
 			const float snapCrStop  = checkStrafePred(snapCfg, 2.00f, true);
 			Check(snapRunStop < respRunStop * 0.70f && snapAdsStop < respAdsStop * 0.70f && snapCrStop < respCrStop * 0.70f,
-				"Snappy Combat Strafe stops are markedly shorter than Responsive across Run, Walk/ADS, and Crouch");
+				"Snappy Combat Strafe stops are markedly shorter than Natural across Run, Walk/ADS, and Crouch");
 
 			// Verify Combat Strafe ComputeGroundedPlayRate fallback on Stop never drops into 0.65x slow-mo!
 			const float combatBrakeRate = MotionMatcher::ComputeGroundedPlayRate(
@@ -1691,12 +1691,12 @@ namespace
 						"Combat Strafe Distance-Matched Stop lands within <= 3.5f of stopZeroSpeedFrame at 0 m/s");
 				};
 				using OSF::Locomotion::Config::FeelPreset;
-				runStrafeStop("Resp Run F",    FeelPreset::kResponsive, 0.0f,  1.0f, 4.25f, false, false, false);
-				runStrafeStop("Resp Strafe L", FeelPreset::kResponsive, -1.0f, 0.0f, 3.60f, false, false, false);
-				runStrafeStop("Resp Back B",   FeelPreset::kResponsive, 0.0f, -1.0f, 3.10f, false, false, false);
-				runStrafeStop("Resp Walk/ADS", FeelPreset::kResponsive, 0.0f,  1.0f, 1.85f, false, true,  false);
-				runStrafeStop("Resp Sprint F", FeelPreset::kResponsive, 0.0f,  1.0f, 6.00f, true,  false, false);
-				runStrafeStop("Resp Crouch F", FeelPreset::kResponsive, 0.0f,  1.0f, 2.00f, false, false, true);
+				runStrafeStop("Resp Run F",    FeelPreset::kNatural, 0.0f,  1.0f, 4.25f, false, false, false);
+				runStrafeStop("Resp Strafe L", FeelPreset::kNatural, -1.0f, 0.0f, 3.60f, false, false, false);
+				runStrafeStop("Resp Back B",   FeelPreset::kNatural, 0.0f, -1.0f, 3.10f, false, false, false);
+				runStrafeStop("Resp Walk/ADS", FeelPreset::kNatural, 0.0f,  1.0f, 1.85f, false, true,  false);
+				runStrafeStop("Resp Sprint F", FeelPreset::kNatural, 0.0f,  1.0f, 6.00f, true,  false, false);
+				runStrafeStop("Resp Crouch F", FeelPreset::kNatural, 0.0f,  1.0f, 2.00f, false, false, true);
 				runStrafeStop("Snap Run F",    FeelPreset::kSnappy,     0.0f,  1.0f, 4.25f, false, false, false);
 				runStrafeStop("Snap Strafe L", FeelPreset::kSnappy,     -1.0f, 0.0f, 3.60f, false, false, false);
 				runStrafeStop("Snap Walk/ADS", FeelPreset::kSnappy,     0.0f,  1.0f, 1.85f, false, true,  false);

@@ -30,7 +30,7 @@ namespace OSF::Locomotion::Config
 			std::string value;
 			if (!read(kStyle, value)) reject(kStyle);
 			else if (value == "snappy") update.preset = FeelPreset::kSnappy;
-			else if (value == "responsive") update.preset = FeelPreset::kResponsive;
+			else if (value == "responsive" || value == "natural") update.preset = FeelPreset::kNatural;
 			else if (value == "smooth" || value == "weighted") update.preset = FeelPreset::kSmooth;
 			else reject(kStyle);
 		}
@@ -90,7 +90,8 @@ namespace OSF::Locomotion::Config
 		const auto current = ReadSettings(kStyle, read, [](const char*) {});
 		if (!current.preset) return false;
 		switch (NextPreset(*current.preset)) {
-		case FeelPreset::kResponsive: return write(kStyle, "responsive");
+		// Keep the stored option ID stable across the rename to Natural.
+		case FeelPreset::kNatural: return write(kStyle, "responsive");
 		case FeelPreset::kSnappy: return write(kStyle, "snappy");
 		default: return write(kStyle, "smooth");
 		}

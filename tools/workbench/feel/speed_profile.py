@@ -16,13 +16,18 @@ PROFILES = {
 CUSTOM_RANGES = {"Walk": (0.70, 1.90), "Jog": (3.50, 5.40), "Sprint": (5.75, 10.00)}
 
 
+def style_name(mode):
+    """Use the current display name when replaying captures from older builds."""
+    return "Natural" if mode == "Responsive" else mode
+
+
 def settings_hash(text, mode):
     # Ignore only the one setting changed between preset trials.
     lines = text.splitlines()
-    preset = f"Preset = {mode}"
-    if lines.count(preset) != 1:
+    presets = [line for line in lines if line.startswith("Preset = ")]
+    if len(presets) != 1 or style_name(presets[0].removeprefix("Preset = ")) != style_name(mode):
         raise ValueError("wrong preset in captured INI")
-    lines.remove(preset)
+    lines.remove(presets[0])
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
@@ -40,10 +45,12 @@ def validate_profile(text, log, mode):
     match = re.search(r"-> Preset=(\w+) Speed=(Matched|Fast Sprint|Vanilla|Custom) "
                       r"\((\d+\.\d+)/(\d+\.\d+)/(\d+\.\d+)m/s\)", banner)
     profile = general.get("SpeedProfile")
-    if profile is None and not match and f"-> Preset={mode} (" in banner:
+    legacy = re.search(r"-> Preset=(\w+) \(", banner)
+    if profile is None and legacy and style_name(legacy[1]) == style_name(mode):
         # RC2 and older archives have no speed selector. Use the measured baseline.
         return dict(profile="Legacy", targets=None, settings=settings)
-    if (profile not in PROFILES and profile != "Custom") or not match or match[1] != mode or match[2].replace(" ", "") != profile:
+    if ((profile not in PROFILES and profile != "Custom") or not match or
+            style_name(match[1]) != style_name(mode) or match[2].replace(" ", "") != profile):
         raise ValueError("preset or speed profile mismatch")
     if profile == "Custom":
         targets = []

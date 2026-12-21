@@ -31,7 +31,7 @@ namespace OSF::Locomotion::Config
 	enum class FeelPreset : std::uint8_t
 	{
 		kSmooth = 0,     // Weighted
-		kResponsive = 1, // Responsive (default)
+		kNatural = 1, // Natural (default)
 		kSnappy = 2,     // Snappy
 	};
 
@@ -63,7 +63,7 @@ namespace OSF::Locomotion::Config
 	// Fields shared by the saved inputs and each resolved snapshot.
 	struct UserOptions
 	{
-		FeelPreset              preset = FeelPreset::kResponsive;
+		FeelPreset              preset = FeelPreset::kNatural;
 		SpeedProfile            speedProfile = SpeedProfile::kMatched;
 		bool                    enabled = true;
 		bool                    enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
@@ -118,7 +118,7 @@ namespace OSF::Locomotion::Config
 		{
 			Matching::TurnPhaseMatcher::Config cfg{};
 			const float scale = std::clamp(turn180SpeedScale, 0.85f, 1.50f);
-			const bool jog = preset == FeelPreset::kResponsive && clip.isTurn180 &&
+			const bool jog = preset == FeelPreset::kNatural && clip.isTurn180 &&
 				clip.gait == Matching::ClipGait::kRunTurn;
 			// Mover plays through the jogging plant at the authored cadence.
 			// Keep a little speed correction for differences in approach speed.
@@ -126,17 +126,17 @@ namespace OSF::Locomotion::Config
 			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
 			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
 			cfg.matchPushOffYaw = jog;
-			cfg.restorePushOffCadence = preset == FeelPreset::kResponsive && sprintPlant;
+			cfg.restorePushOffCadence = preset == FeelPreset::kNatural && sprintPlant;
 			if (sprintPlant && clip.turnsAfterPlant) {
 				cfg.maxYawScale = 0.92f;
 				cfg.minRemainingClipYawRad = 0.04f;
 			}
-			if (preset == FeelPreset::kResponsive && clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kCrouch)
+			if (preset == FeelPreset::kNatural && clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kCrouch)
 				cfg.minRate = scale;
 			// Walking reversals steer the capsule without locking yaw to the clip.
 			// If the foot plants after a large authored turn, share that rotation
 			// with the capsule to avoid turning twice.
-			if (preset == FeelPreset::kResponsive &&
+			if (preset == FeelPreset::kNatural &&
 			    clip.isTurn && clip.isTurn180 && clip.gait == Matching::ClipGait::kWalk && clip.fps > 0.0f) {
 				const float plant = Matching::TurnPhaseMatcher::ApexFrame(db, clip) / clip.fps;
 				if (std::abs(Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, plant)) < 135.0f * Math::kDegToRad)
@@ -149,7 +149,7 @@ namespace OSF::Locomotion::Config
 			const Matching::ClipEntry& clip, const Matching::StopFacing& brake, bool sprintPlant = false, float elapsed = 0.f) const noexcept
 		{
 			auto cfg = offsetRoot;
-			if (preset == FeelPreset::kResponsive) {
+			if (preset == FeelPreset::kNatural) {
 				if (sprintPlant && clip.turnsAfterPlant) {
 					cfg.accumulateHalfLifeSec = 0.85f;
 					cfg.maxOffsetTurnRad = 3.0f;
@@ -279,9 +279,9 @@ namespace OSF::Locomotion::Config
 				return "Weighted";
 			case FeelPreset::kSnappy:
 				return "Snappy";
-			case FeelPreset::kResponsive:
+			case FeelPreset::kNatural:
 			default:
-				return "Responsive";
+				return "Natural";
 			}
 		}
 
@@ -304,7 +304,7 @@ namespace OSF::Locomotion::Config
 				// Keep the short planting step at the same duration on slower jogs.
 				const float scale = std::min(1.0f, mover.jogSpeedMps / Movement::kJogSpeedMps);
 				mover.stopLinearDecelMps2 = mover.stopMinDecelMps2 = std::lerp(10.4f, 14.5f, jog) * scale;
-			} else if (preset == FeelPreset::kResponsive && mover.straightLaunch) {
+			} else if (preset == FeelPreset::kNatural && mover.straightLaunch) {
 				// An INI walk override retains the named profile's original launch.
 				// Outside the measured range use the nearest launch tuning.
 				const float walk = custom ? std::clamp((Movement::kWalkSpeedMps - customSpeeds.walk) /
@@ -374,7 +374,7 @@ namespace OSF::Locomotion::Config
 				p.trajectory.startTapDebounceSec = 0.0f;
 				return p;
 			}
-			if (preset == FeelPreset::kResponsive) {
+			if (preset == FeelPreset::kNatural) {
 				// Keep deliberate cuts and reversals responsive and smooth ordinary releases.
 				p.mover = {};
 				p.mover.jogCurve = weightedSteering;
@@ -659,8 +659,8 @@ namespace OSF::Locomotion::Config
 				} else if (key == "preset") {
 					if (value == "snappy" || value == "crisp" || value == "arcade" || value == "2") {
 						options.preset = FeelPreset::kSnappy;
-					} else if (value == "responsive" || value == "balanced" || value == "1") {
-						options.preset = FeelPreset::kResponsive;
+					} else if (value == "natural" || value == "responsive" || value == "balanced" || value == "1") {
+						options.preset = FeelPreset::kNatural;
 					} else if (value == "weighted" || value == "smooth" || value == "ue5" || value == "0") {
 						options.preset = FeelPreset::kSmooth;
 					} else {
@@ -835,8 +835,8 @@ namespace OSF::Locomotion::Config
 	[[nodiscard]] constexpr FeelPreset NextPreset(FeelPreset preset) noexcept
 	{
 		switch (preset) {
-		case FeelPreset::kSmooth: return FeelPreset::kResponsive;
-		case FeelPreset::kResponsive: return FeelPreset::kSnappy;
+		case FeelPreset::kSmooth: return FeelPreset::kNatural;
+		case FeelPreset::kNatural: return FeelPreset::kSnappy;
 		default: return FeelPreset::kSmooth;
 		}
 	}

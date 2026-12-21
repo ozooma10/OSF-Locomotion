@@ -62,7 +62,7 @@ namespace
 		for (const auto* ini : { "", kTuned }) {
 			rt.LoadIniText(ini);
 			for (const auto speed : { "Matched", "Fast Sprint", "Vanilla" }) {
-				for (const auto style : { "Responsive", "Weighted", "Snappy" }) {
+				for (const auto style : { "Natural", "Weighted", "Snappy" }) {
 					FeelProfile p{};
 					const auto text = std::string(ini) + "[General]\nPreset=" + style + "\nSpeedProfile=" + speed;
 					Check(ParseIniText(text, p), "Profile INI parses");
@@ -339,6 +339,9 @@ namespace
 			malformed.leanAndLook.accelLeanScale == 1, "Bad INI entries preserve earlier valid values");
 		rt.LoadIniText(kTuned);
 		refresh();
+		const auto& styles = entries.at("locomotion.feelPreset");
+		Check(styles.at("default") == "responsive" && styles.at("options").size() == 3 &&
+			styles.at("options").at("responsive") == "Natural", "Natural retains the saved default ID and three menu choices");
 		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile" }) {
 			for (const auto& [id, label] : entries.at(key).at("options").items()) {
 				values[key] = id;
@@ -434,7 +437,7 @@ namespace
 			"Enabling cannot bypass a failed pack, hook or missing rig");
 		const auto sample = movement.Active();
 		rt.Apply({ .preset = FeelPreset::kSnappy, .body = BodyPercentages{ .turnLean = 0 } });
-		Check(sample->profile.preset == FeelPreset::kResponsive && movement.Active() == sample,
+		Check(sample->profile.preset == FeelPreset::kNatural && movement.Active() == sample,
 			"Edit between movement and compose leaves the complete sample unchanged");
 		movement.EndCompose(sample, true);
 		rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kVanilla,
@@ -452,7 +455,7 @@ namespace
 			next->profile.trajectory.jogSpeedMps == 5 && sample->profile.trajectory.jogSpeedMps == 3.83f,
 			"Pose-first and filter-first reads keep the corresponding prediction");
 		movement.EndCompose(sample, true);
-		rt.Apply({ .preset = FeelPreset::kResponsive });
+		rt.Apply({ .preset = FeelPreset::kNatural });
 		Check(movement.Select(rt.Latest(), false, false), "Late feedback from an older revision is ignored");
 		movement.EndCompose(movement.Active(), true);
 		rt.Apply({ .enabled = false });
@@ -470,7 +473,7 @@ namespace
 	{
 		using OSF::Locomotion::Movement::SmoothMover;
 		Preferences prefs{};
-		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy }) {
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSmooth, FeelPreset::kSnappy }) {
 			prefs.options.preset = style;
 			prefs.options.speedProfile = SpeedProfile::kCustom;
 			const float lean = style == FeelPreset::kSmooth ? 1.10f : style == FeelPreset::kSnappy ? 0.85f : 1.0f;
@@ -561,10 +564,10 @@ namespace
 			"Legacy aliases work");
 		for (int i = 0; i < 32; ++i) {
 			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
-			rt.Apply({ .preset = FeelPreset::kResponsive });
+			rt.Apply({ .preset = FeelPreset::kNatural });
 			const auto one = Fields(rt.Snapshot());
 			rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kMatched });
-			rt.Apply({ .preset = FeelPreset::kResponsive });
+			rt.Apply({ .preset = FeelPreset::kNatural });
 			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
 			Check(Fields(rt.Snapshot()) == one, "Speed and style edits commute");
 			rt.Apply({ .speedProfile = SpeedProfile::kFastSprint });
@@ -590,7 +593,7 @@ namespace
 		IniIssues issues{};
 		const auto parsed = ParsePreferences("Preset=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
 			"[Tuning]\nAccelRate=8\nAccelRate=inf\nUnsupported=invalid\n", issues).Resolve();
-		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kResponsive &&
+		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kNatural &&
 			!parsed.walkSpeedOverrideMps && parsed.mover.accelRate == 8, "Invalid INI groups fall back once to valid inputs");
 	}
 }

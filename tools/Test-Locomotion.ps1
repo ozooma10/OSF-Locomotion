@@ -16,16 +16,16 @@
     transitions and accepts -WithAnimation. -Wall checks four side-on contacts
     from the pinned fixture. See docs/internal/WORKBENCH.md.
 
-    -MeasureFeel Vanilla|Responsive|Snappy|Weighted uses an independent
+    -MeasureFeel Vanilla|Natural|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
     Add -TravelSpeeds for steady walking, jogging and sprinting with foot samples.
     -SpeedProfile selects Matched, FastSprint, Vanilla or Custom for a disposable preset or workbench run.
-    -ReviewRoute adds a separate capture route to -MeasureFeel Responsive or Vanilla.
+    -ReviewRoute adds a separate capture route to -MeasureFeel Natural or Vanilla.
 #>
 [CmdletBinding()]
 param(
     [switch]$Interactive,
-    [ValidateSet('Vanilla','Responsive','Snappy','Weighted')]
+    [ValidateSet('Vanilla','Natural','Responsive','Snappy','Weighted')]
     [string]$MeasureFeel,
     [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings','MenuResume')]
     [string]$ReviewRoute,
@@ -62,6 +62,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Older automation still supplies the previous name.
+if ($MeasureFeel -eq 'Responsive') { $MeasureFeel = 'Natural' }
 if ($Powers -and (!$Packed -or $Workbench -or $Stress -or $Combat -or $Wall -or $SprintCurves -or $WithAnimation -or $MeasureFeel -or $FeelArchive)) {
     throw 'Use -Powers with the standalone packed release.'
 }
@@ -74,9 +76,9 @@ if ($BundledFixtures -and (!$Packed -or !$SkipBuild -or $KeepGame -or $AttachDev
     throw 'Bundled fixtures require a disposable packed integration run with -SkipBuild.'
 }
 if ($ReviewRoute -eq 'Settings') {
-    if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $TraceOnly -or $MeasureFeel -ne 'Responsive' -or
+    if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $TraceOnly -or $MeasureFeel -ne 'Natural' -or
         $Wall -or $Workbench -or $AttachDevSession -or $KeepGame) {
-        throw 'Settings review requires a disposable Responsive release with a capture ID and Visual or Precision video.'
+        throw 'Settings review requires a disposable Natural release with a capture ID and Visual or Precision video.'
     }
 } elseif ($CaptureId) {
     if (!$Packed -or !$SkipBuild -or (!$Wall -and !$Slide) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
@@ -116,8 +118,8 @@ if ($AttachDevSession) {
     }
 }
 $vanilla = $MeasureFeel -eq 'Vanilla'
-if ($ReviewRoute -and ($MeasureFeel -notin 'Responsive','Vanilla' -or $TravelSpeeds -or $SpeedProfile)) {
-    throw 'Use -ReviewRoute with -MeasureFeel Responsive or Vanilla and the default speed.'
+if ($ReviewRoute -and ($MeasureFeel -notin 'Natural','Vanilla' -or $TravelSpeeds -or $SpeedProfile)) {
+    throw 'Use -ReviewRoute with -MeasureFeel Natural or Vanilla and the default speed.'
 }
 if ($ReviewRoute -eq 'Parkour' -and $vanilla) { throw 'Parkour requires Locomotion.' }
 if ($ReviewRoute -eq 'MenuResume' -and (!$TraceOnly -or $FeelArchive -or $KeepGame)) {
@@ -234,7 +236,7 @@ if ($MeasureFeel -or $Wall -or $Slide -or $AlignLane) {
 }
 if ($MeasureFeel) {
     $null = Get-Command python -ErrorAction Stop
-    $MeasureFeel = @('Vanilla','Responsive','Snappy','Weighted') -eq $MeasureFeel | Select-Object -First 1
+    $MeasureFeel = @('Vanilla','Natural','Snappy','Weighted') -eq $MeasureFeel | Select-Object -First 1
     $scenarioName = "LocomotionFeel$MeasureFeel"
     if ($ReviewRoute) { $scenarioName = "LocomotionReview$ReviewRoute$MeasureFeel" }
     if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
@@ -527,7 +529,11 @@ try {
     if ($Workbench -or ($MeasureFeel -and -not $vanilla)) {
         $ini = Join-Path $target 'OSF Locomotion.ini'
         $presetText = [IO.File]::ReadAllText($ini)
-        if ($MeasureFeel) { $presetText = $presetText -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel" }
+        if ($MeasureFeel) {
+            # Archived plugins may only recognize the old INI spelling.
+            $iniStyle = if ($FeelArchive -and $MeasureFeel -eq 'Natural') { 'Responsive' } else { $MeasureFeel }
+            $presetText = $presetText -replace '(?m)^Preset\s*=\s*\w+', "Preset = $iniStyle"
+        }
         if ($SpeedProfile) {
             $selectedProfile = @('Matched','FastSprint','Vanilla','Custom') -eq $SpeedProfile | Select-Object -First 1
             if ($presetText -notmatch '(?m)^SpeedProfile[ \t]*=') { throw '[blocked] Archive has no speed selector.' }
@@ -722,7 +728,7 @@ try {
         $banner = Join-Path $script:Run.path 'speed-profile.log'
         Get-Content -LiteralPath $log | Where-Object { $_ -match '\[Config\].*-> Preset=' } |
             Set-Content -LiteralPath $banner -Encoding utf8
-        $selected = & python (Join-Path $profileDir 'speed_profile.py') (Join-Path $script:Run.path 'OSF Locomotion.ini') $banner Responsive
+        $selected = & python (Join-Path $profileDir 'speed_profile.py') (Join-Path $script:Run.path 'OSF Locomotion.ini') $banner Natural
         if ($LASTEXITCODE -ne 0 -or -not $selected -or $selected -eq 'Legacy' -or ($SpeedProfile -and $selected -ne $SpeedProfile)) {
             throw '[blocked] Unexpected workbench preset, speed profile or movement settings.'
         }

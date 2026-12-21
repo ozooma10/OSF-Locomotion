@@ -49,7 +49,7 @@ namespace OSF::Locomotion::Bench
 		Animation::AirborneController        holsteredAirborne;
 		Animation::AirborneController        combatAirborne;
 		Matching::IdleBreakScheduler         idleBreak;
-		Config::FeelProfile                  feelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
+		Config::FeelProfile                  feelProfile = Config::FeelProfile::MakePreset(Config::FeelPreset::kNatural);
 
 		// Exact joint chains matching LocomotionDriver::LoadDatabaseFrom
 		int                                  numJoints = 0;

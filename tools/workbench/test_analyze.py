@@ -24,13 +24,13 @@ class WorkbenchTest(unittest.TestCase):
             with self.assertRaises(Missing):
                 workbench_profile(folder, True)
             ini = folder / 'OSF Locomotion.ini'
-            ini.write_text('[General]\nPreset = Responsive\nSpeedProfile = FastSprint\n')
+            ini.write_text('[General]\nPreset = Natural\nSpeedProfile = FastSprint\n')
             with self.assertRaises(Missing):
                 workbench_profile(folder, False)
             (folder / 'speed-profile.log').write_text(
-                '[Config] Loaded -> Preset=Responsive Speed=Fast Sprint (1.69/3.83/7.75m/s) | MM=ON Directional360=ON')
+                '[Config] Loaded -> Preset=Natural Speed=Fast Sprint (1.69/3.83/7.75m/s) | MM=ON Directional360=ON')
             self.assertEqual(workbench_profile(folder, True), ('FastSprint', 7.75))
-            ini.write_text('[General]\nPreset = Responsive\nSpeedProfile = Matched\n')
+            ini.write_text('[General]\nPreset = Natural\nSpeedProfile = Matched\n')
             with self.assertRaises(ValueError):
                 workbench_profile(folder, True)
 

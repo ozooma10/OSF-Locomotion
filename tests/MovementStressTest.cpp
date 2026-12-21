@@ -131,7 +131,7 @@ namespace
 int main()
 {
 	int failures = 0;
-	for (auto preset : { Config::FeelPreset::kSmooth, Config::FeelPreset::kResponsive, Config::FeelPreset::kSnappy })
+	for (auto preset : { Config::FeelPreset::kSmooth, Config::FeelPreset::kNatural, Config::FeelPreset::kSnappy })
 		for (int hz : { 30, 60, 90, 120, 144, 240 })
 			for (bool vary : { false, true }) {
 				try { Run(preset, hz, vary); }

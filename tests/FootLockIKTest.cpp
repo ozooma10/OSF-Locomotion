@@ -211,7 +211,7 @@ namespace
 				const double values[]{ setting.min, 100, setting.max };
 				prefs.body.*setting.field = static_cast<float>(values[levels[j]]);
 			}
-			for (auto style : { FeelPreset::kResponsive, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 				prefs.options.preset = style;
 				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 					prefs.options.speedProfile = speed;
@@ -3105,7 +3105,7 @@ namespace
 		std::vector<JointTrs> trs;
 		std::vector<InertialPoseJoint> pose(static_cast<std::size_t>(lib.NumJoints()));
 
-		// Reproduce 193232.csv f=65..82: Responsive SmoothMover accelerates faster than Run_Start_F_Lfoot
+		// Reproduce 193232.csv f=65..82: Natural SmoothMover accelerates faster than Run_Start_F_Lfoot
 		// (actualSpeed ramps 1.9 -> 4.3 m/s while clip advances f=9 -> f=19 at 1.0x playRate).
 		FootLockController fl;
 		FootLockController::Config cfg{};

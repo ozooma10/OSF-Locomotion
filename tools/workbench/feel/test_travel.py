@@ -139,43 +139,52 @@ class TravelTest(unittest.TestCase):
             dict(action="jog", spm=120000 / 630, speed_window_spm=None),
         ]
         self.assertIn("| Weighted | 628 / 630 | 640 / – |", report(data, None))
-        data["Responsive"]["companion_pause_requested"] = "Starfield.esm:00005986"
-        self.assertIn("keep the turn clear in Responsive.", report(data, None))
+        data["Natural"]["companion_pause_requested"] = "Starfield.esm:00005986"
+        self.assertIn("keep the turn clear in Natural.", report(data, None))
+
+    def test_natural_accepts_older_settings_and_capture_banners(self):
+        ini = "[General]\nPreset = Responsive\nSpeedProfile = Matched\n"
+        banner = "[Config] Loaded -> Preset=Natural Speed=Matched (1.69/3.83/5.98m/s) | MM=ON Directional360=ON"
+        expected = validate_profile(ini.replace("Responsive", "Natural"), banner, "Natural")
+        self.assertEqual(validate_profile(ini, banner, "Natural"), expected)
+        self.assertEqual(validate_profile(ini, banner.replace("Natural", "Responsive"), "Natural"), expected)
+        with self.assertRaisesRegex(ValueError, "wrong preset"):
+            settings_hash(ini + "Preset = Natural\n", "Natural")
 
     def test_profile_banner_and_overrides(self):
-        ini = "[General]\nPreset = Responsive\n"
-        prefix = "[I] [Config] Loaded 'OSF Locomotion.ini' -> Preset=Responsive "
+        ini = "[General]\nPreset = Natural\n"
+        prefix = "[I] [Config] Loaded 'OSF Locomotion.ini' -> Preset=Natural "
         suffix = "(stopDebounce=45ms) | MM=ON Directional360=ON"
-        self.assertEqual(validate_profile(ini, prefix + suffix, "Responsive")["profile"], "Legacy")
+        self.assertEqual(validate_profile(ini, prefix + suffix, "Natural")["profile"], "Legacy")
         custom = ini + "SpeedProfile = Custom\nWalkSpeedMps = 2.1\nCustomWalkMps = 1.35\nCustomJogMps = 4.5\n"
         log = prefix + "Speed=Custom (1.35/4.50/5.98m/s) " + suffix
-        self.assertEqual(validate_profile(custom, log, "Responsive")["targets"], [1.35, 4.50, 5.98])
+        self.assertEqual(validate_profile(custom, log, "Natural")["targets"], [1.35, 4.50, 5.98])
         for bad in ("nan", "5.4001", "3.4999"):
             with self.assertRaisesRegex(ValueError, "invalid custom Jog speed"):
-                validate_profile(custom.replace("4.5", bad), log, "Responsive")
+                validate_profile(custom.replace("4.5", bad), log, "Natural")
         for targets in ([0.70, 3.50, 5.75], [1.90, 5.40, 10.00]):
             text = ini + "SpeedProfile = Custom\n" + "".join(
                 f"Custom{gait}Mps = {value}\n" for gait, value in zip(("Walk", "Jog", "Sprint"), targets))
             speeds = "/".join(f"{v:.2f}" for v in targets)
             banner = prefix + f"Speed=Custom ({speeds}m/s) " + suffix
-            self.assertEqual(validate_profile(text, banner, "Responsive")["targets"], targets)
+            self.assertEqual(validate_profile(text, banner, "Natural")["targets"], targets)
             with self.assertRaisesRegex(ValueError, "configured speeds differ"):
-                validate_profile(text, log, "Responsive")
+                validate_profile(text, log, "Natural")
         for profile, targets in PROFILES.items():
             text = ini + f"SpeedProfile = {profile}\n"
             speeds = "/".join(f"{v:.2f}" for v in targets)
             label = "Fast Sprint" if profile == "FastSprint" else profile
             log = prefix + f"Speed={label} ({speeds}m/s) " + suffix
-            self.assertEqual(validate_profile(text, log, "Responsive")["targets"], list(targets))
+            self.assertEqual(validate_profile(text, log, "Natural")["targets"], list(targets))
             for key in ("Enabled", "MotionMatching", "DirectionalMovement"):
                 with self.assertRaisesRegex(ValueError, "disabled"):
-                    validate_profile(text + f"{key} = false\n", log, "Responsive")
+                    validate_profile(text + f"{key} = false\n", log, "Natural")
             custom = text + "WalkSpeedMps = 0\n[Tuning]\nWalkSpeedMps = 1.85\n"
-            self.assertEqual(validate_profile(custom, log.replace(speeds[:4], "1.85"), "Responsive")["targets"][0], 1.85)
-            for bad in (prefix + suffix, log.replace("Responsive", "Weighted"), log.replace(speeds, "1.00/2.00/3.00"),
+            self.assertEqual(validate_profile(custom, log.replace(speeds[:4], "1.85"), "Natural")["targets"][0], 1.85)
+            for bad in (prefix + suffix, log.replace("Natural", "Weighted"), log.replace(speeds, "1.00/2.00/3.00"),
                         log.replace("MM=ON", "MM=OFF"), log + " Enabled=OFF", log + "\n" + log, log.replace(label, "Unknown")):
                 with self.assertRaises(ValueError):
-                    validate_profile(text, bad, "Responsive")
+                    validate_profile(text, bad, "Natural")
 
     def test_profile_targets_and_cadence(self):
         for name, targets in PROFILES.items():
@@ -187,14 +196,14 @@ class TravelTest(unittest.TestCase):
                     data[mode]["speed"].update(profile=name, targets=targets)
                     data[mode]["stats"][gait].update(mps=targets[i], spm=180 if baseline == targets[i] else 165)
             self.assertEqual(check(data), [])
-            data["Responsive"]["stats"]["jog"]["mps"] *= .98
+            data["Natural"]["stats"]["jog"]["mps"] *= .98
             data["Snappy"]["stats"]["sprint"]["spm"] = 215.
             self.assertEqual(len(check(data)), 2)
             data["Weighted"]["speed"]["profile"] = "different"
             with self.assertRaisesRegex(ValueError, "settings"):
                 check(data)
 
-    def test_weighted_must_carry_farther_and_longer_than_responsive(self):
+    def test_weighted_must_carry_farther_and_longer_than_natural(self):
         for time, distance in ((480, 110), (520, 137)):
             with self.subTest(time=time, distance=distance):
                 data = self.captures()
@@ -211,7 +220,7 @@ class TravelTest(unittest.TestCase):
             check(mixed)
         data["Weighted"]["stats"]["sprint"]["mps"] = 1.97
         data["Snappy"]["stats"]["jog"]["spm"] = 213.
-        data["Responsive"]["momentum"]["stop_cm"] = 175
+        data["Natural"]["momentum"]["stop_cm"] = 175
         self.assertEqual(len(check(data)), 3)
         data["Snappy"]["release"] = "different"
         with self.assertRaisesRegex(ValueError, "release"):

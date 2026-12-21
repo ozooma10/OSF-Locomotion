@@ -48,7 +48,7 @@ namespace OSF::Locomotion::Matching
 		{
 			float catchUpTauSec = 0.10f;    // converge clip phase onto capsule phase within ~100 ms
 			bool finishAtRest = false;
-			float baseRate = 1.0f;          // nominal playback rate (1.0=Weighted/Responsive, 1.20=Snappy)
+			float baseRate = 1.0f;          // nominal playback rate (1.0=Weighted/Natural, 1.20=Snappy)
 			float minRate = 0.35f;          // clip ahead of capsule -> slow down (never reverse)
 			bool restorePushOffCadence = false;
 			float maxRate = 2.40f;          // clip behind capsule -> catch up quickly through the plant

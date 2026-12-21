@@ -10,7 +10,7 @@
 // reducing smoothly to the constant-decel limit (v1^2 - v0^2) / (2 * a0) as c -> 0.
 //
 // Shared across Holstered 360°, Weapon-Lowered Free-360°, and 8-Way Combat Strafe stops
-// (including Responsive vs. Smooth presets, partial starts, crouch stops, and Amp SpeedMult).
+// (including all movement styles, partial starts, crouch stops, and Amp SpeedMult).
 
 #include "Matching/MotionDatabase.h"
 #include "Movement/DirectionalMath.h"
@@ -202,7 +202,7 @@ namespace OSF::Locomotion::Matching
 			const float* const rem = db.frameRemainingStopDistM.data() + clip.startFrameIndex;
 
 			// 1. If the baked window ends BEFORE the clip slows down to predictedStopDistM
-			//    (e.g. Sprint_Stop_F baked [13,22) still has 1.89 m left while Responsive sprint stops in 1.01 m),
+			//    (e.g. a sprint released before reaching full speed),
 			//    extend ioEnd past matchF (never past stopZeroSpeedFrame) so MotionMatcher can enter at the
 			//    matching remaining distance + foot phase without slipping into static post-zero frames.
 			const std::uint32_t curLast = (ioEnd > 0u) ? std::min<std::uint32_t>(ioEnd - 1u, clip.frameCount - 1u) : 0u;
@@ -212,7 +212,7 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// 2. If the start of the window has vastly more authored distance than the capsule will travel
-			//    (e.g. Responsive ~0.41 m or short-tap ~0.08 m stop entering a cruise prefix), trim the
+			//    (e.g. a short tap entering a cruise prefix), trim the
 			//    earliest cruise frames while preserving enough pre-matchF phase frames (5 for jog/sprint
 			//    stops so MotionMatcher always matches the exact live foot phase without opposite-leg
 			//    crossfades, 2-3 for short < 0.25 m stops so taps never enter 3x too early).

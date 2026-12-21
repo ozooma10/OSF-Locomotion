@@ -1677,7 +1677,7 @@ namespace OSF::Locomotion::Animation
 					playRate = airStep.playRate;
 					lastSwitchSec = ctx.nowSec;
 					switchedClip = true;
-					// Takeoff, StepOff, and PreLand keep crisp C1 frame-0 response (`kResponsive` + `deltaTime`).
+					// Takeoff, StepOff, and PreLand keep crisp C1 frame-0 response (`kNatural` + `deltaTime`).
 					// Touchdown (`kLanding`) stacks on top of PelvisDynamics's frame-0 vertical velocity impulse
 					// and enters `Land_*`'s steepest downward squat, so use C2 `kQuintic` (`initialElapsed = 0`)
 					// to eliminate the frame-0 pelvis acceleration jolt while still blending cleanly over ~170 ms.
@@ -1691,7 +1691,7 @@ namespace OSF::Locomotion::Animation
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 						airStep.playRate, airBlend, 0.0f,
-						ballisticTakeoff ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+						ballisticTakeoff ? BlendCurve::kNatural : BlendCurve::kQuintic,
 						ballisticTakeoff ? deltaTime : 0.0f);
 					if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 						stackInertializer.TriggerTransition(displayedPose, 0.09f);
@@ -1741,7 +1741,7 @@ namespace OSF::Locomotion::Animation
 					blendStack.PushClip(
 						currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 						slideStep.playRate, slideBlend, 0.0f,
-						snappyDrop ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+						snappyDrop ? BlendCurve::kNatural : BlendCurve::kQuintic,
 						snappyDrop ? deltaTime : 0.0f);
 					if (!entering && !inertializer.IsActive() && blendStack.LastEvictedWeight() >= 0.03f) {
 						stackInertializer.TriggerTransition(displayedPose, 0.09f);
@@ -2018,7 +2018,7 @@ namespace OSF::Locomotion::Animation
 								curve.clip >= 0 ? 1.0f : entryMf.trajPosXY[1][1],
 								initOrientWeight, initOrientCfg);
 						playRate = initRate;
-						const bool responsivePlant =
+						const bool naturalPlant =
 							nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
 						// Let the upper body follow the legs more slowly on full-body transitions.
 						// Use a shorter delay on pivots.
@@ -2064,7 +2064,7 @@ namespace OSF::Locomotion::Animation
 							auto& incoming = blendStack.PushClip(
 								currentClip, localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
 								initRate, blendDur, initOrientWarpCw,
-								matchedTurn ? BlendCurve::kQuadraticInOut : responsivePlant ? BlendCurve::kResponsive : BlendCurve::kQuintic,
+								matchedTurn ? BlendCurve::kQuadraticInOut : naturalPlant ? BlendCurve::kNatural : BlendCurve::kQuintic,
 								initElapsed, runningStop ? 4.0f / 3.0f : upperProfileScale,
 								Matching::MotionMatcher::RootBlendScale(nextClip, query));
 							incoming.poseIndex = poseIndex;
@@ -2894,7 +2894,7 @@ namespace OSF::Locomotion::Animation
 					} else if (activeClip.isStop || activeClip.isMicroStep ||
 					           (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f)) {
 						// Stop clips already author full braking body mechanics; suppress additive braking lean
-						// during stop deceleration and stop clips so Responsive's -10..-15 m/s^2 braking never
+						// during stop deceleration and stop clips so Natural's -10..-15 m/s^2 braking never
 						// stacks an extra backward whip on top of Walk_Stop / Run_Stop / Sprint_Stop.
 						leanWeight = 0.0f;
 					} else if (activeClip.isArcLoop) {

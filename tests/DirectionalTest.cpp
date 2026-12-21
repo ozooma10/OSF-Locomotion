@@ -166,7 +166,7 @@ namespace
 	void TestTravelSpeeds()
 	{
 		using namespace OSF::Locomotion::Config;
-		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kResponsive, FeelPreset::kSmooth }) {
+		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kSmooth }) {
 			const auto profile = FeelProfile::MakePreset(preset);
 			Check(profile.trajectory.walkSpeedMps == kWalkSpeedMps &&
 			      profile.trajectory.jogSpeedMps == kJogSpeedMps &&
@@ -572,10 +572,10 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 
-		// 1a. Shipped release assets/OSF Locomotion.ini loads Responsive preset with all dev/toggle hotkeys unbound.
+		// 1a. Shipped release assets/OSF Locomotion.ini loads Natural preset with all dev/toggle hotkeys unbound.
 		FeelProfile shipped{};
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped release assets/OSF Locomotion.ini");
-		Check(shipped.preset == FeelPreset::kResponsive, "Shipped release INI defaults to Responsive preset");
+		Check(shipped.preset == FeelPreset::kNatural, "Shipped release INI defaults to Natural preset");
 		Check(shipped.speedProfile == SpeedProfile::kMatched &&
 		      !shipped.walkSpeedOverrideMps.has_value(),
 			"Shipped release INI defaults to Matched speed profile with auto-driven walk speed");
@@ -600,7 +600,7 @@ namespace
 		      !devIni.walkSpeedOverrideMps.has_value() &&
 		      Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f),
 			"Development and release builds use the same speed profile and auto-driven walking pace");
-		Check(devIni.preset == FeelPreset::kResponsive &&
+		Check(devIni.preset == FeelPreset::kNatural &&
 		      devIni.locomotionToggleVk == 0x75 &&
 		      devIni.recordToggleVk == 0x76 &&
 		      devIni.markerVk == 0x77 && devIni.recentVk == 0x7A &&
@@ -610,11 +610,11 @@ namespace
 		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && Near(smoothPresetCheck.blendScale, 1.15f),
 			"Weighted keeps slower steering with a 15 percent longer blend");
 
-		// 2. INI parsing supports Responsive preset + explicit [Tuning] overrides + comments.
+		// 2. INI parsing supports Natural preset + explicit [Tuning] overrides + comments.
 		FeelProfile custom{};
 		const char* sampleIni =
 			"[General]\n"
-			"Preset = Responsive ; snappy mode\n"
+			"Preset = Natural ; default style\n"
 			"WalkSpeedMps = 1.70\n"
 			"PresetToggleKey = 0x79 # F10\n"
 			"[Tuning]\n"
@@ -622,7 +622,7 @@ namespace
 			"JogTurnRateDegS = 300.0\n"
 			"BlendDurationScale = 1.15\n";
 		Check(ParseIniText(sampleIni, custom), "Parses custom INI text cleanly");
-		Check(custom.preset == FeelPreset::kResponsive, "Parses Preset = Responsive");
+		Check(custom.preset == FeelPreset::kNatural, "Parses Preset = Natural");
 		Check(Near(custom.mover.walkSpeedMps, 1.70f) && Near(custom.trajectory.walkSpeedMps, 1.70f) &&
 		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kSprintSpeedMps),
 			"An older INI preserves its walk override without changing jog or sprint");
@@ -635,7 +635,7 @@ namespace
 		//    and arrives cleanly at +90 deg with zero overshoot!
 		constexpr float dt = 1.0f / 60.0f;
 		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
-		const auto respProf = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto respProf = FeelProfile::MakePreset(FeelPreset::kNatural);
 		SmoothMover smSmooth, smResp;
 		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
 		smResp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
@@ -654,14 +654,14 @@ namespace
 			hRs = Wrap2Pi(hRs + oRs.yawVelRadS * dt);
 			maxHSmDeg = std::max(maxHSmDeg, hSm * (180.0f / kPi));
 		}
-		std::printf("  Feel presets (90d step): frame1 yaw Smooth=%.0f d/s vs Responsive=%.0f d/s | Smooth maxH=%.1f deg\n",
+		std::printf("  Feel presets (90d step): frame1 yaw Smooth=%.0f d/s vs Natural=%.0f d/s | Smooth maxH=%.1f deg\n",
 			f1SmoothYaw * 57.29578f, f1RespYaw * 57.29578f, maxHSmDeg);
 		Check(f1SmoothYaw > 0.1f && f1SmoothYaw < f1RespYaw * 0.45f,
-			"Smooth preset eliminates 1-frame keyboard step-turn snap vs Responsive");
+			"Smooth preset eliminates 1-frame keyboard step-turn snap vs Natural");
 		Check(respProf.mover.yawSmoothHalfLifeSec > 0.010f && respProf.mover.yawSmoothHalfLifeSec < smoothProf.mover.yawSmoothHalfLifeSec &&
 		      respProf.mover.accelSmoothHalfLifeSec > 0.010f && respProf.mover.accelSmoothHalfLifeSec < smoothProf.mover.accelSmoothHalfLifeSec &&
 		      respProf.mover.inputDirHalfLifeSec > 0.005f && respProf.mover.inputDirHalfLifeSec < smoothProf.mover.inputDirHalfLifeSec,
-			"Responsive applies light C1/C2 yaw/accel/input smoothing strictly between Snappy (0ms) and Weighted");
+			"Natural applies light C1/C2 yaw/accel/input smoothing strictly between Snappy (0ms) and Weighted");
 		Check(maxHSmDeg < 92.0f && std::abs(hSm - kPi * 0.5f) < 0.05f,
 			"Smooth preset converges cleanly to 90 deg with zero overshoot");
 
@@ -733,11 +733,11 @@ namespace
 		Check(!rt.SnapshotIfChanged(ver, cached),
 			"RuntimeConfig::SnapshotIfChanged returns false on unchanged steady frames");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kResponsive,
-			"RuntimeConfig::SnapshotIfChanged detects live Weighted -> Responsive toggle immediately");
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kNatural,
+			"RuntimeConfig::SnapshotIfChanged detects live Weighted -> Natural toggle immediately");
 		(void)rt.TogglePreset();
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSnappy,
-			"RuntimeConfig::TogglePreset cycles Responsive -> Snappy");
+			"RuntimeConfig::TogglePreset cycles Natural -> Snappy");
 		(void)rt.TogglePreset();
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
 			"RuntimeConfig::TogglePreset cycles Snappy -> Weighted");
@@ -790,9 +790,9 @@ namespace
 			      Near(cached.mover.jogSpeedMps, kVanillaJogSpeedMps) &&
 			      Near(cached.mover.stopLinearDecelMps2, 14.5f),
 				"Selecting Vanilla auto-updates walk speed and adapts Snappy decel to 14.5 m/s^2");
-			rt.Apply({ .preset = FeelPreset::kResponsive });
+			rt.Apply({ .preset = FeelPreset::kNatural });
 			Check(rt.SnapshotIfChanged(ver, cached) &&
-			      cached.preset == FeelPreset::kResponsive &&
+			      cached.preset == FeelPreset::kNatural &&
 			      cached.speedProfile == SpeedProfile::kVanilla &&
 			      Near(cached.mover.jogSpeedMps, kVanillaJogSpeedMps),
 				"Style change preserves active speed profile");
@@ -804,17 +804,22 @@ namespace
 				"Returning to Matched restores 1.69 / 3.83 / 5.98 m/s automatically");
 		}
 
-		// 5b. Snappy preset parsing, naming, trajectory sync, and 3-tier ordering (Snappy < Responsive < Weighted inertia).
+		// 5b. Snappy preset parsing, naming, trajectory sync, and 3-tier ordering (Snappy < Natural < Weighted inertia).
 		{
 			FeelProfile snappyIni{}, weightedIni{};
 			Check(ParseIniText("[General]\nPreset = Snappy\n", snappyIni) && snappyIni.preset == FeelPreset::kSnappy,
 				"ParseIniText parses Preset = Snappy");
 			Check(ParseIniText("[General]\nPreset = Weighted\n", weightedIni) && weightedIni.preset == FeelPreset::kSmooth,
 				"ParseIniText parses Preset = Weighted as kSmooth");
+			for (const auto* name : { "Natural", "Responsive", "Balanced", "1" }) {
+				FeelProfile oldIni{};
+				Check(ParseIniText(std::string("[General]\nPreset = Weighted\nPreset = ") + name, oldIni) &&
+					oldIni.preset == FeelPreset::kNatural, "Natural and legacy INI names select the same preset");
+			}
 			Check(std::string_view(FeelProfile::PresetName(FeelPreset::kSnappy)) == "Snappy" &&
-			      std::string_view(FeelProfile::PresetName(FeelPreset::kResponsive)) == "Responsive" &&
+			      std::string_view(FeelProfile::PresetName(FeelPreset::kNatural)) == "Natural" &&
 			      std::string_view(FeelProfile::PresetName(FeelPreset::kSmooth)) == "Weighted",
-				"FeelProfile::PresetName maps all three tiers to Snappy / Responsive / Weighted");
+				"FeelProfile::PresetName maps all three tiers to Snappy / Natural / Weighted");
 
 			const auto snapProf = FeelProfile::MakePreset(FeelPreset::kSnappy);
 			Check(std::abs(snapProf.trajectory.accelRate - snapProf.mover.accelRate) < 1e-5f &&
@@ -874,11 +879,11 @@ namespace
 			std::printf("  3-tier feel: start90%%=%df/%df/%df | stopDist=%.2f/%.2f/%.2fm | cut90@10f=%.1f/%.1f deg (over=%.1f)\n",
 				startSnap, startResp, startWgt, stopSnap, stopResp, stopWgt, turnSnap, turnResp, overSnap);
 			Check(startSnap < startResp && startResp < startWgt,
-				"Start launch time is strictly ordered Snappy < Responsive < Weighted");
+				"Start launch time is strictly ordered Snappy < Natural < Weighted");
 			Check(stopSnap / kJogSpeedMps < 0.08f && stopResp >= 0.90f && stopResp <= 1.05f && stopWgt > stopResp + 0.20f,
 				"Jog stops progress from Snappy to the GASP reference to Weighted");
 			Check(turnSnap > turnResp + 10.0f && overSnap < 1.5f,
-				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
+				"Snappy turns into 90-deg cuts markedly faster than Natural with zero heading overshoot");
 		}
 
 		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles
@@ -900,7 +905,7 @@ namespace
 			"Lowered weapon toggle propagates via version bump");
 		(void)rt.TogglePreset();
 		Check(rt.SnapshotIfChanged(ver, cached) && !cached.enableDirectional && !cached.enableLoweredWeapon360,
-			"Toggling Smooth <-> Responsive preserves 360 movement and LoweredWeapon360 switches");
+			"Toggling Smooth <-> Natural preserves 360 movement and LoweredWeapon360 switches");
 		rt.Apply({ .directional = true });
 		rt.Apply({ .loweredWeapon360 = true });
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360,
@@ -925,7 +930,7 @@ namespace
 
 			const std::string tunedIni =
 				"[General]\n"
-				"Preset = Responsive\n"
+				"Preset = Natural\n"
 				"ArmCarriageDeg = 1.5\n"
 				"[Tuning]\n"
 				"JogTurnRateDegS = 400.0\n"
@@ -939,7 +944,7 @@ namespace
 
 			Check(rt.LoadIniText(tunedIni), "RuntimeConfig::LoadIniText parses tuned INI cleanly");
 			// Simulate OSF Settings RefreshSettings({}) applying preset right after INI load:
-			rt.Apply({ .preset = FeelPreset::kResponsive });
+			rt.Apply({ .preset = FeelPreset::kNatural });
 			auto snap = rt.Snapshot();
 			Check(std::abs(snap.mover.jogTurnRateRadS - 400.0f * (kPi / 180.0f)) < 1e-4f &&
 			      std::abs(snap.trajectory.jogTurnRateRadS - snap.mover.jogTurnRateRadS) < 1e-5f &&
@@ -982,7 +987,7 @@ namespace
 			rt.ClearIniTuningOverrides();
 			Check(Near(rt.Snapshot().armCarriageDeg, 3.5f), "Live arm edit survives clearing an INI override");
 			rt.Apply({ .armCarriageDeg = 0.0f });
-			rt.Apply({ .preset = FeelPreset::kResponsive });
+			rt.Apply({ .preset = FeelPreset::kNatural });
 		}
 	}
 
@@ -1045,10 +1050,10 @@ namespace
 		}
 	}
 
-	void TestResponsiveReversalSide()
+	void TestNaturalReversalSide()
 	{
 		using namespace OSF::Locomotion::Config;
-		const auto profile = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto profile = FeelProfile::MakePreset(FeelPreset::kNatural);
 		constexpr float dt = 1.0f / 120.0f;
 		for (bool walk : { false, true }) {
 			for (float yaw : { 0.0f, 1.3f, 3.14f, 5.7f }) {
@@ -1087,17 +1092,17 @@ namespace
 		}
 	}
 
-	void TestResponsiveJogSteering()
+	void TestNaturalJogSteering()
 	{
 		using namespace OSF::Locomotion::Config;
-		const auto profile = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto profile = FeelProfile::MakePreset(FeelPreset::kNatural);
 		const auto cfg = profile.mover;
 		const auto predicted = profile.trajectory.ToMoverConfig();
 		auto original = cfg;
 		original.jogCurve.reset();
 		Check(!FeelProfile::MakePreset(FeelPreset::kSnappy).mover.jogCurve &&
 		      !FeelProfile::MakePreset(FeelPreset::kSmooth).mover.jogCurve,
-			"Only Responsive switches steering on jogging curves");
+			"Only Natural switches steering on jogging curves");
 
 		constexpr float dt = 1.0f / 120.0f;
 		const auto factors = SmoothMover::StepExpFactors::Make(dt, predicted);
@@ -1156,7 +1161,7 @@ namespace
 				if (i < rapidStart && state.jogCurveActive) ++curveFrames;
 				if (i >= 0 && i < sweepStart && query.sustainedCurveDir != 0) ++falseArcFrames;
 				if (i == rapidStart - 1) {
-					Check(std::abs(heading) < 0.20f, "Responsive keeps up with the keyboard circle");
+					Check(std::abs(heading) < 0.20f, "Natural keeps up with the keyboard circle");
 				}
 				if (i >= 3 * 52 && i < rapidStart) {
 					const float rate = sign * step.yawVelRadS * 180.0f / kPi;
@@ -1165,7 +1170,7 @@ namespace
 				}
 			}
 			Check(minRate > 60.0f && maxRate < 135.0f && maxRate - minRate < 70.0f,
-				"Responsive carries rotation through 45-degree turns");
+				"Natural carries rotation through 45-degree turns");
 			Check(predictionMatches, "Predicted jog steering follows the live mover across heading wrap");
 			Check(curveFrames > 300 && falseArcFrames == 0,
 				"Momentum between discrete keys alone cannot trigger a continuous banked run clip");
@@ -1189,14 +1194,14 @@ namespace
 					break;
 				}
 			}
-			Check(matches, "Responsive preserves launches, stops and standalone turns to within five degrees of arrival");
+			Check(matches, "Natural preserves launches, stops and standalone turns to within five degrees of arrival");
 		}
 	}
 
 	void TestJogTurnCadence()
 	{
 		using namespace OSF::Locomotion::Config;
-		const auto cfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		const auto cfg = FeelProfile::MakePreset(FeelPreset::kNatural).mover;
 		auto original = cfg;
 		original.jogCurve.reset();
 		for (int fps : { 30, 60, 120, 144 }) {
@@ -1238,7 +1243,7 @@ namespace
 		constexpr float dt = 1.0f / 60.0f;
 
 		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kSmooth).mover;
-		const auto respCfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		const auto respCfg = FeelProfile::MakePreset(FeelPreset::kNatural).mover;
 
 		// 1. Both profiles ramp up acceleration on the initial frame.
 		SmoothMover smSmooth, smResp;
@@ -1247,7 +1252,7 @@ namespace
 		const float accSmooth0 = s0.speed / dt;
 		const float accResp0 = r0.speed / dt;
 		Check(accSmooth0 > 0.5f && accSmooth0 < 3.0f && accResp0 > 0.5f && accResp0 < 2.0f,
-			"Weighted and Responsive ease into the first frame without a step in acceleration");
+			"Weighted and Natural ease into the first frame without a step in acceleration");
 
 		float maxSmoothSpd = s0.speed;
 		for (int i = 0; i < 65; ++i) {
@@ -1290,7 +1295,7 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 		constexpr float dt = 1.0f / 120;
-		for (const auto preset : { FeelPreset::kSmooth, FeelPreset::kResponsive, FeelPreset::kSnappy }) {
+		for (const auto preset : { FeelPreset::kSmooth, FeelPreset::kNatural, FeelPreset::kSnappy }) {
 			const auto cfg = FeelProfile::MakePreset(preset).mover;
 			const auto factors = SmoothMover::StepExpFactors::Make(dt, cfg);
 			for (float scale : { 1.35f, 1.5f, 2.25f }) {
@@ -1326,10 +1331,10 @@ namespace
 		}
 	}
 
-	void TestResponsiveStrideTiming()
+	void TestNaturalStrideTiming()
 	{
 		using namespace OSF::Locomotion::Config;
-		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto feel = FeelProfile::MakePreset(FeelPreset::kNatural);
 		for (int hz : { 30, 60, 120, 144 }) {
 			for (bool walk : { true, false }) {
 				SmoothMover mover;
@@ -1352,10 +1357,10 @@ namespace
 				for (int i = 0; i < hz / 4; ++i) (void)mover.Step(0, 0, false, false, 0, 0, dt, feel.mover);
 				const float half = until(true, 0.50f);
 				const float full = std::ceil(half / dt) * dt + until(true, 0.90f);
-				std::printf("  Responsive stride %d Hz walk=%d brake=%.3f half=%.3f full=%.3f\n", hz, walk, brake, half, full);
-				Check(std::abs(brake - (walk ? 0.375f : 0.480f)) < 0.030f, "Responsive release reaches 5% speed within the braking window");
-				Check(std::abs(half - (walk ? 0.260f : 0.340f)) < 0.030f, "Responsive restart eases into its first step");
-				Check(std::abs(full - (walk ? 0.417f : 0.550f)) < 0.035f, "Responsive restart reaches stride speed on time");
+				std::printf("  Natural stride %d Hz walk=%d brake=%.3f half=%.3f full=%.3f\n", hz, walk, brake, half, full);
+				Check(std::abs(brake - (walk ? 0.375f : 0.480f)) < 0.030f, "Natural release reaches 5% speed within the braking window");
+				Check(std::abs(half - (walk ? 0.260f : 0.340f)) < 0.030f, "Natural restart eases into its first step");
+				Check(std::abs(full - (walk ? 0.417f : 0.550f)) < 0.035f, "Natural restart reaches stride speed on time");
 				// Press again before the last bit of braking has finished.
 				const float pause = walk ? 0.25f : 0.45f;
 				for (int i = 0; i < static_cast<int>(pause * hz); ++i)
@@ -1437,7 +1442,7 @@ namespace
 						return m;
 					};
 					const auto fast = measure(FeelPreset::kSnappy);
-					const auto source = measure(FeelPreset::kResponsive);
+					const auto source = measure(FeelPreset::kNatural);
 					const auto heavy = measure(FeelPreset::kSmooth);
 					const auto ordered = [&](float Metrics::*field) {
 						return fast.*field < source.*field && source.*field < heavy.*field;
@@ -1515,13 +1520,13 @@ namespace
 		}
 	}
 
-	void TestResponsiveTightStopsDynamicSpeedAndGamepadWalk()
+	void TestNaturalTightStopsDynamicSpeedAndGamepadWalk()
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Matching;
 		constexpr float dt = 1.0f / 60.0f;
 
-		const auto respProf = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto respProf = FeelProfile::MakePreset(FeelPreset::kNatural);
 		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
 
 		// Check spring vs root-motion vs weighted braking from mocap jog speed.
@@ -1542,12 +1547,12 @@ namespace
 			distSmooth += oS.speed * dt;
 			distRespRm += oRm.speed * dt;
 		}
-		std::printf("  Stop distance (%.2f m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
+		std::printf("  Stop distance (%.2f m/s jog): Natural=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
 			kJogSpeedMps, distResp, distRespRm, distSmooth);
 		Check(distResp >= 0.92f && distResp <= 1.02f && distResp < distSmooth,
 			"Spring braking from mocap jog speed carries momentum through the braking stride");
 		Check(distRespRm >= 0.40f && distRespRm <= 0.65f,
-			"Responsive root-motion-coupled jog stop stays tight (< 0.65 m)");
+			"Natural root-motion-coupled jog stop stays tight (< 0.65 m)");
 		Check(Near(distSmooth, 1.25f * distResp),
 			"Weighted carries a quarter more travel from steady jog");
 		Check(respProf.stopDebounceSec == smoothProf.stopDebounceSec,
@@ -1976,7 +1981,7 @@ namespace
 					previous = g.targetSpeedMps;
 				}
 			}
-			auto profile = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive);
+			auto profile = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
 			auto mover = profile.mover;
 			varied.ApplyTo(mover);
 			varied.ApplyTo(profile.trajectory);
@@ -1994,7 +1999,7 @@ namespace
 			Check(stop(mover) > 0 && stop(mover) < stop(profile.mover), "Provider braking shortens spring stops");
 		}
 
-		const auto cfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kResponsive).mover;
+		const auto cfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural).mover;
 		for (float dt : { 1.0f / 30, 1.0f / 60, 1.0f / 144 }) {
 			SmoothMover mover;
 			mover.SeedVelocity(0, 4.25f);
@@ -2076,7 +2081,7 @@ namespace
 
 		// Capture 20261212_102234: D -> neutral -> A with exactly one neutral frame
 		// at 3.19 and 7.94 seconds. Simulate native speed reaching zero one tick early.
-		const auto cfg = FeelProfile::MakePreset(FeelPreset::kResponsive).mover;
+		const auto cfg = FeelProfile::MakePreset(FeelPreset::kNatural).mover;
 		for (float dt : { 1.0f / 30, 1.0f / 60, 1.0f / 120, 1.0f / 144 }) {
 			for (bool sprint : { false, true }) {
 				const float speed = sprint ? cfg.sprintSpeedMps : cfg.jogSpeedMps;
@@ -2708,17 +2713,17 @@ int main()
 	TestSmoothMoverMouseSweepPast180AndExitAlignment();
 	TestSmoothMoverRootMotionStopAndTurn180();
 	TestFeelPresetsAndSmoothYawInertia();
-	TestResponsiveReversalSide();
-	TestResponsiveJogSteering();
+	TestNaturalReversalSide();
+	TestNaturalJogSteering();
 	TestJogTurnCadence();
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestBoostedSprintTurns();
-	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kResponsive, 1.0f);
+	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kNatural, 1.0f);
 	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kSmooth, 1.25f);
 	TestStyleSeparation();
-	TestResponsiveStrideTiming();
-	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
+	TestNaturalStrideTiming();
+	TestNaturalTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
 	TestSignedArmCarriageAndAntiClipFloor();
 	TestMovementRestrictions();

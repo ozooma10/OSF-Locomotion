@@ -17,7 +17,7 @@ namespace
 {
 	using namespace OSF::Locomotion;
 	using namespace Movement;
-	const auto cfg = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive).mover;
+	const auto cfg = Config::FeelProfile::MakePreset(Config::FeelPreset::kNatural).mover;
 
 	void Require(bool ok, const char* why)
 	{
@@ -29,7 +29,7 @@ namespace
 		const float dt = 1.0f / hz;
 		Animation::WallResponse wall;
 		Matching::TrajectoryPredictor trajectory;
-		const auto profile = Config::FeelProfile::MakePreset(Config::FeelPreset::kResponsive);
+		const auto profile = Config::FeelProfile::MakePreset(Config::FeelPreset::kNatural);
 		Matching::QueryFeatures q{};
 		int clip = -1;
 		for (int i = 0; i <= hz * 2; ++i) {
