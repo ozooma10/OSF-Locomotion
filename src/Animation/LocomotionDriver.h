@@ -159,6 +159,8 @@ namespace OSF::Locomotion::Animation
 		// dead-blends smoothly from that exact pose & foot phase back into GASP locomotion.
 		void CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept;
 
+		struct Impl;
+
 	private:
 		LocomotionDriver();
 		~LocomotionDriver();
@@ -170,7 +172,6 @@ namespace OSF::Locomotion::Animation
 		void RefreshCombatIdle();
 		bool SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface);
 
-		struct Impl;
 		std::unique_ptr<Impl> m_impl;
 	};
 }

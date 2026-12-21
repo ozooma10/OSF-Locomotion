@@ -514,7 +514,7 @@ namespace OSF::Locomotion::Animation
 			Matching::QueryFeatures&  query,
 			DriverStatus&             status) noexcept;
 
-		// Pose pipeline passes (split into ClipSelectionPass.cpp & PoseWarpingPass.cpp in next step)
+		// ClipSelectionPass.cpp & PoseWarpingPass.cpp
 		[[nodiscard]] const Matching::ClipEntry* SelectAndSampleClips(
 			const PosePassInput&     pass,
 			Matching::QueryFeatures& query,
