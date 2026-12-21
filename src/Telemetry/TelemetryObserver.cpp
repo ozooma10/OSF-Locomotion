@@ -4,7 +4,7 @@
 #include "API/CharacterBus.h"
 #include "API/ComposeCallbacks.h"
 #include "Animation/LocomotionDriver.h"
-#include "Animation/PoseWarping.h"
+#include "Animation/CombatTurnGate.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"

@@ -11,7 +11,7 @@
 //   - QuatPitchX(-theta): pitches +Z (torso) FORWARD (+Y) and -Z (legs) BACKWARD (-Y).
 //   - C_Spine and C_Hips both descend directly from COM.
 
-#include "Animation/PoseWarping.h"
+#include "Matching/Inertializer.h"
 #include "Math/LocomotionMath.h"
 
 #include <algorithm>

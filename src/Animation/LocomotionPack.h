@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Animation/AdditivePoseLibraries.h"
 #include "Animation/ClipLoader.h"
 #include "Matching/MotionDatabase.h"
 

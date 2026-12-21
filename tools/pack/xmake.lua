@@ -2,6 +2,7 @@ target("osf-locomotion-pack")
     add_rules("locomotion.pack_catalog")
     set_kind("binary")
     set_default(false)
+    add_deps("osf-locomotion-core")
     add_packages("fastgltf", "ozz-animation", "nlohmann_json")
     add_includedirs("../../src")
     add_files("*.cpp", "../../src/Animation/ClipLoader.cpp", "../../src/Animation/ClipArchive.cpp",

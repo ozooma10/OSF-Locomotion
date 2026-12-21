@@ -3,7 +3,8 @@
 // Engine-free GLB -> ozz skeleton + runtime animation loader for OSF Locomotion.
 
 #include "Animation/LowerBodyMask.h"
-#include "Animation/PoseWarping.h"
+#include "Animation/OrientationWarper.h"
+#include "Matching/MotionDatabase.h"
 #include "Math/LocomotionMath.h"
 
 #include "ozz/animation/runtime/animation.h"

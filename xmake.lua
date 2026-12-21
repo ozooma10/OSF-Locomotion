@@ -11,7 +11,7 @@ add_requires("fastgltf v0.9.0")
 add_requires("ozz-animation 0.16.0")
 add_requires("nlohmann_json 3.12.0")  -- Offline tools and tests only.
 
-includes("xmake/assets.lua", "xmake/plugin.lua")
+includes("xmake/assets.lua", "xmake/core.lua", "xmake/plugin.lua")
 
 -- Daily build with loose clips, telemetry and automatic installation.
 target("OSF Locomotion")

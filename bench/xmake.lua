@@ -1,6 +1,7 @@
 target("osf-locomotion-perf-bench")
     set_kind("binary")
     set_default(false)
+    add_deps("osf-locomotion-core")
     add_packages("fastgltf", "ozz-animation")
     add_defines(
         "NOMINMAX",

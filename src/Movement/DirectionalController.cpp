@@ -1,7 +1,7 @@
 #include "Movement/DirectionalController.h"
 
 #include "API/CharacterBus.h"
-#include "Animation/PoseWarping.h"
+#include "Animation/CombatTurnGate.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
