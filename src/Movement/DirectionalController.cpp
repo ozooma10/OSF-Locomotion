@@ -124,31 +124,24 @@ namespace OSF::Locomotion::Movement
 		return Runtime().scannerOpen.load(std::memory_order_relaxed);
 	}
 
-	void Directional::SetSmoothMoverAllowed(bool allowed) noexcept
+	void Directional::PublishControlState(const MovementControlState& state) noexcept
 	{
 		auto& rt = Runtime();
-		rt.smoothMoverAllowed.store(allowed, std::memory_order_relaxed);
-		if (!allowed && !rt.combatSmoothAllowed.load(std::memory_order_relaxed)) {
-			rt.smoothValid.store(false, std::memory_order_relaxed);
-			ClearRootMotionDrive();
+		rt.rigCompatible.store(state.rigCompatible, std::memory_order_relaxed);
+		rt.sneaking.store(state.sneaking, std::memory_order_relaxed);
+		rt.smoothMoverAllowed.store(state.smoothMoverAllowed, std::memory_order_relaxed);
+		rt.combatSmoothAllowed.store(state.combatSmoothAllowed, std::memory_order_relaxed);
+		rt.nativeMovementOverride.store(state.nativeMovementOverride, std::memory_order_relaxed);
+		rt.powerTargetAimActive.store(state.powerTargetAimActive, std::memory_order_relaxed);
+		rt.lowered360Blocked.store(state.loweredWeapon360Blocked, std::memory_order_relaxed);
+		rt.interactionFacingBlocked.store(state.interactionFacingBlocked, std::memory_order_relaxed);
+		rt.slideHeadingLock.store(state.slideHeadingLock, std::memory_order_relaxed);
+		if (state.interactionFacingBlocked) {
+			rt.active.store(false, std::memory_order_relaxed);
+			rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+			rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
 		}
-	}
-
-	void Directional::SetCombatSmoothMoverAllowed(bool allowed) noexcept
-	{
-		auto& rt = Runtime();
-		rt.combatSmoothAllowed.store(allowed, std::memory_order_relaxed);
-		if (!allowed && !rt.smoothMoverAllowed.load(std::memory_order_relaxed)) {
-			rt.smoothValid.store(false, std::memory_order_relaxed);
-			ClearRootMotionDrive();
-		}
-	}
-
-	void Directional::SetNativeMovementOverride(bool overrideNative) noexcept
-	{
-		auto& rt = Runtime();
-		rt.nativeMovementOverride.store(overrideNative, std::memory_order_relaxed);
-		if (overrideNative) {
+		if (state.nativeMovementOverride || (!state.smoothMoverAllowed && !state.combatSmoothAllowed)) {
 			rt.smoothValid.store(false, std::memory_order_relaxed);
 			ClearRootMotionDrive();
 		}
@@ -157,32 +150,6 @@ namespace OSF::Locomotion::Movement
 	void Directional::SetSneaking(bool sneaking) noexcept
 	{
 		Runtime().sneaking.store(sneaking, std::memory_order_relaxed);
-	}
-
-	void Directional::SetPowerTargetAimActive(bool active) noexcept
-	{
-		Runtime().powerTargetAimActive.store(active, std::memory_order_relaxed);
-	}
-
-	void Directional::SetSlideHeadingLock(bool active) noexcept
-	{
-		Runtime().slideHeadingLock.store(active, std::memory_order_relaxed);
-	}
-
-	void Directional::SetInteractionFacingBlocked(bool blocked) noexcept
-	{
-		auto& rt = Runtime();
-		rt.interactionFacingBlocked.store(blocked, std::memory_order_relaxed);
-		if (blocked) {
-			rt.active.store(false, std::memory_order_relaxed);
-			rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
-			rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
-		}
-	}
-
-	void Directional::SetLoweredWeapon360Blocked(bool blocked) noexcept
-	{
-		Runtime().lowered360Blocked.store(blocked, std::memory_order_relaxed);
 	}
 
 	void Directional::UpdateCapsuleVelocity(float velX, float velY) noexcept

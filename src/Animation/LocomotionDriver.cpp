@@ -627,11 +627,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::OnWorldReset()
 	{
 		std::scoped_lock l{ m_impl->lock };
-		Movement::Directional::SetSmoothMoverAllowed(false);
-		Movement::Directional::SetCombatSmoothMoverAllowed(false);
-		Movement::Directional::SetNativeMovementOverride(false);
-		Movement::Directional::SetPowerTargetAimActive(false);
-		Movement::Directional::SetSlideHeadingLock(false);
+		Movement::Directional::PublishControlState({});
 		PackEquipment::Reset();
 		m_impl->binding.Invalidate();
 		m_impl->sampleCache.Clear();
@@ -739,14 +735,7 @@ namespace OSF::Locomotion::Animation
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
-				Movement::Directional::SetRigCompatible(false);
-				Movement::Directional::SetSmoothMoverAllowed(false);
-				Movement::Directional::SetCombatSmoothMoverAllowed(false);
-				Movement::Directional::SetNativeMovementOverride(false);
-				Movement::Directional::SetPowerTargetAimActive(false);
-				Movement::Directional::SetSlideHeadingLock(false);
-				Movement::Directional::SetLoweredWeapon360Blocked(false);
-				Movement::Directional::SetInteractionFacingBlocked(false);
+				Movement::Directional::PublishControlState({ .sneaking = ctx.isSneaking });
 				Audio::Footsteps::SetLocomotionActive(false);
 				return status;
 			}
@@ -1058,7 +1047,6 @@ namespace OSF::Locomotion::Animation
 				*m_impl, ctx, query, airIn, airStep,
 				inReversalPivot, effectiveSprint, walkMode, liveSpeedScale, status);
 
-			Movement::Directional::SetSneaking(ctx.isSneaking);
 			const bool realNativeOverride =
 				airStep.isAirbornePose ||
 				slideStep.isSlidingPose ||
@@ -1095,13 +1083,6 @@ namespace OSF::Locomotion::Animation
 				ctx.isClimbingLadder || ctx.isMantling || ctx.isGravDashing ||
 				isBoostOrGlide || ctx.isFurnitureExit || ctx.isPairedAnim ||
 				ctx.isStaggered || ctx.isBleedingOut || interactYield.fullBodyActionHeld;
-			Movement::Directional::SetInteractionFacingBlocked(interactYield.fullBodyActionHeld || stationaryAnimObj ||
-				(stationaryPowerCast && !allowPowerTargetAim) || ctx.isInCover || nativeSlide ||
-				ctx.isMantling || ctx.isClimbingLadder);
-			Movement::Directional::SetLoweredWeapon360Blocked(blockLowered360Special);
-			Movement::Directional::SetPowerTargetAimActive(allowPowerTargetAim);
-			Movement::Directional::SetSlideHeadingLock(slideStep.isSlidingPose);
-			Movement::Directional::SetNativeMovementOverride(realNativeOverride);
 			// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so lowered-360 <-> combat-strafe carries velocity cleanly.
 			const bool allow360Smooth =
 				(holsteredSmoothActive ||
@@ -1111,8 +1092,20 @@ namespace OSF::Locomotion::Animation
 				(combatSmoothActive ||
 				 (wantsActive && targetBankMode == BankMode::kWeaponLowered360LowerBody && m_impl->combatBank.loaded)) &&
 				!airStep.isAirbornePose && !slideStep.isSlidingPose && !externalMoveYield;
-			Movement::Directional::SetSmoothMoverAllowed(allow360Smooth);
-			Movement::Directional::SetCombatSmoothMoverAllowed(allowCombatSmooth);
+			Movement::Directional::MovementControlState controlState{
+				.rigCompatible = true,
+				.sneaking = ctx.isSneaking,
+				.smoothMoverAllowed = allow360Smooth,
+				.combatSmoothAllowed = allowCombatSmooth,
+				.nativeMovementOverride = realNativeOverride,
+				.powerTargetAimActive = allowPowerTargetAim,
+				.loweredWeapon360Blocked = blockLowered360Special,
+				.interactionFacingBlocked = interactYield.fullBodyActionHeld || stationaryAnimObj ||
+					(stationaryPowerCast && !allowPowerTargetAim) || ctx.isInCover || nativeSlide ||
+					ctx.isMantling || ctx.isClimbingLadder,
+				.slideHeadingLock = slideStep.isSlidingPose,
+			};
+			Movement::Directional::PublishControlState(controlState);
 			if (blocked || !allow360Smooth || combatMode || realNativeOverride || blockLowered360Special ||
 			    allowPowerTargetAim || airStep.ownsPose || slideStep.ownsPose || !activeDb.hasDirectionalStops) {
 				query.stopFacing = {};
@@ -1173,9 +1166,10 @@ namespace OSF::Locomotion::Animation
 						m_impl->blendStack.Reset();
 						m_impl->currentClip = -1;
 					}
-					Movement::Directional::SetSmoothMoverAllowed(false);
-					Movement::Directional::SetCombatSmoothMoverAllowed(false);
-					Movement::Directional::SetSlideHeadingLock(false);
+					controlState.smoothMoverAllowed = false;
+					controlState.combatSmoothAllowed = false;
+					controlState.slideHeadingLock = false;
+					Movement::Directional::PublishControlState(controlState);
 				}
 				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, query, status);
 				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);

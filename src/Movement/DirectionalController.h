@@ -16,9 +16,24 @@ namespace OSF::Locomotion::Movement::Directional
 	// Installs the 1.16.244 hooks and sets initial enabled state from the DirectionalMovement setting.
 	[[nodiscard]] bool InstallHooks();
 
-	// Disables 360° directional & combat movement helpers when the active 3P player skeleton
-	// lacks core locomotion bones, ensuring full fail-to-vanilla parity without altering user toggles.
+	// Consolidated per-frame movement control flags published by LocomotionDriver.
+	struct MovementControlState
+	{
+		bool rigCompatible = false;
+		bool sneaking = false;
+		bool smoothMoverAllowed = false;
+		bool combatSmoothAllowed = false;
+		bool nativeMovementOverride = false;
+		bool powerTargetAimActive = false;
+		bool loweredWeapon360Blocked = false;
+		bool interactionFacingBlocked = false;
+		bool slideHeadingLock = false;
+	};
+
+	void PublishControlState(const MovementControlState& state) noexcept;
 	void SetRigCompatible(bool compatible) noexcept;
+	void SetSneaking(bool sneaking) noexcept;
+
 	[[nodiscard]] bool IsEnabled() noexcept;
 	[[nodiscard]] bool IsLoweredWeapon360Active() noexcept;
 	[[nodiscard]] bool IsCombatSnapAlignActive() noexcept;
@@ -31,32 +46,6 @@ namespace OSF::Locomotion::Movement::Directional
 	[[nodiscard]] float LiveSpeedScale() noexcept;
 	[[nodiscard]] float DesiredTargetSpeedMps() noexcept;
 	[[nodiscard]] bool IsScannerOpen() noexcept;
-
-	// Allows/disallows UE 5.8 SmoothMover 2D capsule velocity takeover (true only during grounded
-	// holstered 3P motion matching; false on jump/airborne/activate/weapon-drawn/F6-OFF).
-	void SetSmoothMoverAllowed(bool allowed) noexcept;
-	// Allows/disallows velocity-only UE 5.8 Combat Strafe SmoothMover physics during grounded
-	// weapon-drawn 3P motion matching (leaves Starfield's native combat facing, ADS speed, aim,
-	// recoil, and cover completely untouched).
-	void SetCombatSmoothMoverAllowed(bool allowed) noexcept;
-	// When true (airborne jump/fall, boostpack, mantling, Zero-G, swimming, ladder, cover, combat slide),
-	// yields BOTH SmoothMover AND the 360-degree fallback redirection so Havok owns air/mantle/boost natively.
-	void SetNativeMovementOverride(bool overrideNative) noexcept;
-	// Updates live player sneak/crouch stance (from Starfield's bIsSneaking graph variable)
-	// so SmoothMover caps crouch velocity cleanly to match GASP Crouch locomotion clips.
-	void SetSneaking(bool sneaking) noexcept;
-	// Enables temporary camera-crosshair aim-facing & 8-way strafe SmoothMover during holstered
-	// aimed Starborn Power casts (CastTargetStart -> SpellFireLeftHand + follow-through) without
-	// disarming ThirdPersonState or bUseScreenSpaceMovement.
-	void SetPowerTargetAimActive(bool active) noexcept;
-	// Blocks Weapon-Lowered Free-360° during special native states (cover, slide, Zero-G, swim, ladder)
-	// without blocking normal jumps while carrying a lowered weapon.
-	void SetLoweredWeapon360Blocked(bool blocked) noexcept;
-	// Yield third-person facing to interactions without tying free look to every airborne pose.
-	void SetInteractionFacingBlocked(bool blocked) noexcept;
-	// Hold the 360-degree launch heading during a combat slide so Starfield's native slide
-	// impulse travels straight along the sprint direction instead of snapping toward camera yaw.
-	void SetSlideHeadingLock(bool active) noexcept;
 
 	// Feeds latest smoothed capsule world velocity (m/s) from LocomotionDriver/Telemetry.
 	void UpdateCapsuleVelocity(float velX, float velY) noexcept;
