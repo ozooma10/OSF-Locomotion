@@ -4,6 +4,8 @@ For player setup, see the [README](../README.md). For plugin integration, see th
 
 The [settings implementation plan](SETTINGS_PLAN.md) covers proposed controls, animation quality checks and release criteria. The README lists the settings available today.
 
+The [first-person movement plan](FIRST_PERSON_PLAN.md) covers Adaptive movement, Character Bus support for both perspectives and the OSF Parkour pilot.
+
 ## Build from a fresh checkout
 
 Use Windows x64, MSVC with C++23 support, xmake 3.0+, Python 3 and PowerShell 7.2+. Run commands from the repository root.
