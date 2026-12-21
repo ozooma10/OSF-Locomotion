@@ -1,0 +1,380 @@
+#pragma once
+
+// Engine-free single source of truth for per-frame locomotion ownership, bank
+// selection, SmoothMover authorization, wall-probe gating, additive flight
+// eligibility, and diagnostic yield reasons.
+
+#include "Animation/AerialBodyDynamics.h"
+#include "Animation/AirborneController.h"
+#include "Animation/SlideController.h"
+#include "Movement/DirectionalMath.h"
+#include "OSF/LocomotionAPI.h"
+
+#include <cstdint>
+
+namespace OSF::Locomotion::Animation
+{
+	enum class BankMode : std::uint8_t
+	{
+		kNone = 0,
+		kHolsteredFullBody = 1,
+		kCombatLowerBody = 2,
+		kHolsteredStrafeFullBody = 3,
+		kWeaponLowered360LowerBody = 4,
+	};
+
+	[[nodiscard]] inline bool IsStrafeBankMode(BankMode mode) noexcept
+	{
+		return mode == BankMode::kCombatLowerBody || mode == BankMode::kHolsteredStrafeFullBody;
+	}
+
+	[[nodiscard]] inline bool IsFullBodyBankMode(BankMode mode) noexcept
+	{
+		return mode == BankMode::kHolsteredFullBody || mode == BankMode::kHolsteredStrafeFullBody;
+	}
+
+	[[nodiscard]] inline bool IsLowerBodyOnlyBankMode(BankMode mode) noexcept
+	{
+		return mode == BankMode::kCombatLowerBody || mode == BankMode::kWeaponLowered360LowerBody;
+	}
+
+	[[nodiscard]] inline std::uint8_t ToPublicBankMode(BankMode mode) noexcept
+	{
+		switch (mode) {
+		case BankMode::kHolsteredFullBody:
+		case BankMode::kHolsteredStrafeFullBody:
+			return static_cast<std::uint8_t>(kOSFBank_HolsteredFull);
+		case BankMode::kCombatLowerBody:
+		case BankMode::kWeaponLowered360LowerBody:
+			return static_cast<std::uint8_t>(kOSFBank_CombatLowerBody);
+		default:
+			return static_cast<std::uint8_t>(kOSFBank_None);
+		}
+	}
+
+	struct LocomotionGateInput
+	{
+		// Feature / bank capability flags
+		bool driverEnabled = false;
+		bool enableMotionMatching = false;
+		bool enableCombatLocomotion = false;
+		bool directionalEnabled = false;
+		bool loweredWeapon360Active = false;
+		bool holsteredBankLoaded = false;
+		bool combatBankLoaded = false;
+		bool combatSlideConfigured = false;
+		bool hasPlayer = false;
+		bool hasAuthVelocity = false;
+
+		// Camera & equipment
+		bool         isThirdPerson = false;
+		bool         isFirstPerson = false;
+		std::uint8_t weaponState = 0;
+		bool         drawKeyHeld = false;
+
+		// Interaction, scene, and Character Bus leases
+		bool          isSittingOrSleeping = false;
+		bool          isScannerOpen = false;
+		bool          isFurnitureExit = false;
+		bool          isPairedAnim = false;
+		bool          isBleedingOut = false;
+		bool          isStaggered = false;
+		bool          fullBodyActionHeld = false;
+		bool          animObjHeld = false;
+		bool          powerCastHeld = false;
+		bool          isPowerTargetAim = false;
+		bool          osfBlocksLocomotion = false;
+		std::uint32_t externalLeaseMask = 0u;
+		bool          extDriveActive = false;
+
+		// Movement & traversal state
+		bool         rawHasMoveInput = false;
+		float        smoothedSpeedXY = 0.0f;
+		bool         isSneaking = false;
+		bool         jumpKeyHeld = false;
+		bool         activateKeyHeld = false;
+		bool         inJumpState = false;
+		bool         isInAir = false;
+		bool         hasSyncJumpState = false;
+		std::int32_t syncJumpState = 0;
+		bool         hasIsTouchingGround = false;
+		bool         isTouchingGround = true;
+		bool         isLandingGraph = false;
+		bool         isMantling = false;
+		bool         isZeroG = false;
+		bool         isSwimming = false;
+		bool         isClimbingLadder = false;
+		bool         isInCover = false;
+		bool         isSliding = false;
+		bool         wantsSlide = false;
+		bool         isGravDashing = false;
+		bool         isExternalGlide = false;
+	};
+
+	struct BankGateDecision
+	{
+		bool     stationaryAnimObj = false;
+		bool     stationaryPowerCast = false;
+		bool     leaseYieldMovement = false;
+		bool     leaseYieldFullBody = false;
+		bool     leaseYieldAirborne = false;
+		bool     externalMoveYield = false;
+		bool     baseCommon = false;
+		BankMode targetBankMode = BankMode::kNone;
+		bool     combatMode = false;
+		bool     lowerBodyOnly = false;
+	};
+
+	struct LocomotionGateDecision
+	{
+		bool               wantsActive = false;
+		bool               holsteredSmoothActive = false;
+		bool               combatSmoothActive = false;
+		bool               allow360Smooth = false;
+		bool               allowCombatSmooth = false;
+		bool               realNativeOverride = false;
+		bool               allowPowerTargetAim = false;
+		bool               blockLowered360Special = false;
+		bool               interactionFacingBlocked = false;
+		bool               allowDirectionalStops = false;
+		bool               additiveFlightEligible = false;
+		AerialDynamicsMode yieldAirMode = AerialDynamicsMode::kOff;
+		const char*        yieldReason = "none";
+	};
+
+	[[nodiscard]] inline BankGateDecision EvaluateBankGate(const LocomotionGateInput& in) noexcept
+	{
+		BankGateDecision out{};
+		out.stationaryAnimObj = in.animObjHeld && !in.rawHasMoveInput && (in.smoothedSpeedXY < 0.25f);
+		out.stationaryPowerCast = (in.weaponState == 0) && in.powerCastHeld &&
+		                          !in.rawHasMoveInput && (in.smoothedSpeedXY < 0.25f);
+		out.leaseYieldMovement = (in.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
+		out.leaseYieldFullBody = (in.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
+		out.leaseYieldAirborne = (in.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
+		out.externalMoveYield = out.leaseYieldMovement || in.extDriveActive || in.isGravDashing || in.isExternalGlide;
+
+		out.baseCommon =
+			in.driverEnabled &&
+			in.enableMotionMatching &&
+			in.isThirdPerson &&
+			!in.isFirstPerson &&
+			!in.isSittingOrSleeping && !in.isScannerOpen &&
+			!in.fullBodyActionHeld &&
+			!out.stationaryAnimObj &&
+			!out.stationaryPowerCast &&
+			!in.osfBlocksLocomotion &&
+			!out.leaseYieldFullBody;
+
+		const bool forceTargetStrafe = in.isPowerTargetAim && in.powerCastHeld;
+		if (out.baseCommon && in.weaponState != 0) {
+			const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
+				in.enableCombatLocomotion,
+				in.loweredWeapon360Active,
+				forceTargetStrafe,
+				in.holsteredBankLoaded,
+				in.combatBankLoaded,
+				in.wantsSlide && in.combatSlideConfigured);
+			if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
+				out.targetBankMode = BankMode::kWeaponLowered360LowerBody;
+			} else if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
+				out.targetBankMode = BankMode::kCombatLowerBody;
+			}
+		} else if (out.baseCommon && in.weaponState == 0 && !in.drawKeyHeld) {
+			const bool forceHolsteredTargetStrafe = forceTargetStrafe && in.combatBankLoaded;
+			const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
+				in.directionalEnabled && !forceHolsteredTargetStrafe,
+				in.combatBankLoaded);
+			if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
+				out.targetBankMode = BankMode::kHolsteredFullBody;
+			} else if (holsteredPolicy == Movement::HolsteredMotionPolicy::kCameraStrafeFullBody) {
+				out.targetBankMode = BankMode::kHolsteredStrafeFullBody;
+			}
+		}
+
+		out.combatMode = IsStrafeBankMode(out.targetBankMode);
+		out.lowerBodyOnly = IsLowerBodyOnlyBankMode(out.targetBankMode);
+		return out;
+	}
+
+	[[nodiscard]] inline bool EvaluateWallProbeAllowed(
+		const LocomotionGateInput& in,
+		const BankGateDecision&    bank,
+		bool                       activeBankAirborneOrLanding,
+		bool                       activeBankSlideActive) noexcept
+	{
+		return bank.targetBankMode == BankMode::kHolsteredFullBody &&
+			in.hasPlayer && in.hasAuthVelocity &&
+			!bank.leaseYieldMovement && !bank.leaseYieldAirborne && !in.extDriveActive &&
+			!(in.externalLeaseMask & (kOSFLease_YieldUpperBody | kOSFLease_PreserveTeleportVel)) &&
+			!in.animObjHeld && !in.powerCastHeld &&
+			!in.isSneaking && !in.jumpKeyHeld && !in.activateKeyHeld &&
+			!activeBankAirborneOrLanding && !in.inJumpState && !in.isInAir &&
+			(!in.hasSyncJumpState || in.syncJumpState == 0) &&
+			(!in.hasIsTouchingGround || in.isTouchingGround) &&
+			!in.isLandingGraph && !in.isMantling && !in.isZeroG && !in.isSwimming &&
+			!in.isClimbingLadder && !in.isInCover && !in.isSliding && !activeBankSlideActive &&
+			!in.isGravDashing && !in.isExternalGlide;
+	}
+
+	[[nodiscard]] inline bool IsNativeSlideFallback(
+		const LocomotionGateInput& in,
+		const BankGateDecision&    bank,
+		bool                       activeBankSlideConfigured) noexcept
+	{
+		return in.isSliding && (!in.wantsSlide || bank.targetBankMode == BankMode::kNone || !activeBankSlideConfigured);
+	}
+
+	[[nodiscard]] inline const char* ResolveYieldReason(
+		const LocomotionGateInput& in,
+		AirborneYieldReason        airYieldReason) noexcept
+	{
+		if (!in.driverEnabled) return "disabled(F6)";
+		if (!in.enableMotionMatching) return "motionMatchingOff";
+		if (!in.isThirdPerson) return "cameraState";
+		if (in.isFirstPerson) return "firstPerson";
+		if (in.weaponState != 0 && !in.enableCombatLocomotion) return "combatLocomotionOff";
+		if (in.weaponState != 0 && !in.loweredWeapon360Active && !in.combatBankLoaded) return "weaponDrawn(noCombatBank)";
+		if (in.isSittingOrSleeping) return "sitting";
+		if (in.isScannerOpen) return "scanner";
+		if (in.isFurnitureExit) return "furnitureExit";
+		if (in.isPairedAnim) return "pairedAnim";
+		if (in.isBleedingOut) return "bleedout";
+		if (in.isStaggered) return "staggered";
+		if (in.fullBodyActionHeld) return "interactionHold";
+		if (in.animObjHeld) return "animObjStationary";
+		if (in.powerCastHeld) return "powerCastStationary";
+		if (in.weaponState == 0 && in.drawKeyHeld) return "drawKey";
+		if (in.osfBlocksLocomotion) return "osfScene";
+		if ((in.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) return "externalFullBodyLease";
+		if (airYieldReason != AirborneYieldReason::kNone) return AirborneController::YieldReasonName(airYieldReason);
+		return "other";
+	}
+
+	[[nodiscard]] inline LocomotionGateDecision EvaluateLocomotionGate(
+		const LocomotionGateInput& in,
+		const BankGateDecision&    bank,
+		const AirborneStepResult&  airStep,
+		const SlideStepResult&     slideStep,
+		bool                       nativeSlide,
+		bool                       wallBlocked,
+		bool                       hasDirectionalStops) noexcept
+	{
+		LocomotionGateDecision out{};
+		out.wantsActive =
+			(bank.targetBankMode != BankMode::kNone) &&
+			!airStep.shouldYieldToVanilla &&
+			(in.weaponState == 0 || in.enableCombatLocomotion || slideStep.ownsPose);
+
+		out.holsteredSmoothActive =
+			out.wantsActive &&
+			(bank.targetBankMode == BankMode::kHolsteredFullBody ||
+			 bank.targetBankMode == BankMode::kWeaponLowered360LowerBody ||
+			 (bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && in.directionalEnabled));
+		out.combatSmoothActive = out.wantsActive && !out.holsteredSmoothActive && bank.combatMode;
+
+		out.realNativeOverride =
+			airStep.isAirbornePose ||
+			slideStep.isSlidingPose ||
+			airStep.shouldYieldToVanilla ||
+			bank.externalMoveYield ||
+			in.isSittingOrSleeping || in.isScannerOpen ||
+			in.fullBodyActionHeld ||
+			bank.stationaryAnimObj ||
+			bank.stationaryPowerCast ||
+			in.osfBlocksLocomotion ||
+			bank.leaseYieldFullBody;
+
+		out.allowPowerTargetAim =
+			in.driverEnabled && (in.weaponState == 0) &&
+			!in.isFirstPerson &&
+			in.isThirdPerson &&
+			!in.isSittingOrSleeping && !in.isScannerOpen &&
+			!in.fullBodyActionHeld &&
+			!in.osfBlocksLocomotion &&
+			!bank.leaseYieldFullBody &&
+			!bank.externalMoveYield &&
+			!airStep.isAirbornePose &&
+			!slideStep.isSlidingPose &&
+			!airStep.shouldYieldToVanilla &&
+			in.isPowerTargetAim &&
+			in.powerCastHeld;
+
+		const bool isBoostOrGlide =
+			(in.hasSyncJumpState && in.syncJumpState == 3) ||
+			in.isExternalGlide ||
+			airStep.yieldReason == AirborneYieldReason::kBoostPack ||
+			airStep.yieldReason == AirborneYieldReason::kModdedJetpack ||
+			airStep.yieldReason == AirborneYieldReason::kExternalGlide;
+
+		out.blockLowered360Special =
+			in.isInCover || in.isZeroG || in.isSwimming ||
+			in.isClimbingLadder || in.isMantling || in.isGravDashing ||
+			isBoostOrGlide || in.isFurnitureExit || in.isPairedAnim ||
+			in.isStaggered || in.isBleedingOut || in.fullBodyActionHeld;
+
+		out.interactionFacingBlocked =
+			in.fullBodyActionHeld || bank.stationaryAnimObj ||
+			(bank.stationaryPowerCast && !out.allowPowerTargetAim) ||
+			in.isInCover || nativeSlide || in.isMantling || in.isClimbingLadder;
+
+		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
+		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.
+		const bool smoothGrounded = !airStep.isAirbornePose && !slideStep.isSlidingPose && !bank.externalMoveYield;
+		out.allow360Smooth =
+			(out.holsteredSmoothActive ||
+			 (out.wantsActive && bank.targetBankMode == BankMode::kCombatLowerBody && in.holsteredBankLoaded)) &&
+			smoothGrounded;
+		out.allowCombatSmooth =
+			(out.combatSmoothActive ||
+			 (out.wantsActive && bank.targetBankMode == BankMode::kWeaponLowered360LowerBody && in.combatBankLoaded)) &&
+			smoothGrounded;
+
+		out.allowDirectionalStops =
+			!wallBlocked && out.allow360Smooth && !bank.combatMode &&
+			!out.realNativeOverride && !out.blockLowered360Special &&
+			!out.allowPowerTargetAim && !airStep.ownsPose && !slideStep.ownsPose &&
+			hasDirectionalStops;
+
+		out.additiveFlightEligible = IsAdditiveFlightEligible({
+			.masterEnabled = in.driverEnabled,
+			.motionMatchingEnabled = in.enableMotionMatching,
+			.isThirdPerson = in.isThirdPerson,
+			.isFirstPerson = in.isFirstPerson,
+			.weaponDrawn = (in.weaponState != 0),
+			.isSittingOrSleeping = in.isSittingOrSleeping,
+			.isFurnitureExit = in.isFurnitureExit,
+			.isPairedAnim = in.isPairedAnim,
+			.isBleedingOut = in.isBleedingOut,
+			.isStaggered = in.isStaggered,
+			.fullBodyActionHeld = in.fullBodyActionHeld,
+			.animObjHeld = in.animObjHeld,
+			.powerCastHeld = in.powerCastHeld,
+			.osfBlocksLocomotion = in.osfBlocksLocomotion,
+			.externalLeaseMask = in.externalLeaseMask,
+			.blockingLeaseMask = kOSFLease_YieldFullBodyPose | kOSFLease_YieldAirbornePose | kOSFLease_YieldUpperBody,
+		});
+
+		if (out.additiveFlightEligible) {
+			switch (airStep.yieldReason) {
+			case AirborneYieldReason::kBoostPack:
+			case AirborneYieldReason::kModdedJetpack:
+				out.yieldAirMode = AerialDynamicsMode::kBoost;
+				break;
+			case AirborneYieldReason::kGravDash:
+				out.yieldAirMode = AerialDynamicsMode::kGravDash;
+				break;
+			case AirborneYieldReason::kExternalGlide:
+				out.yieldAirMode = AerialDynamicsMode::kGlide;
+				break;
+			case AirborneYieldReason::kZeroG:
+				out.yieldAirMode = AerialDynamicsMode::kZeroG;
+				break;
+			default:
+				break;
+			}
+		}
+
+		out.yieldReason = out.wantsActive ? "none" : ResolveYieldReason(in, airStep.yieldReason);
+		return out;
+	}
+}

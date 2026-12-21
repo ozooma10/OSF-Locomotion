@@ -105,7 +105,7 @@ target("osf-locomotion-directional-test")
     add_tests("default")
     add_deps("osf-locomotion-core", "osf-locomotion-config")
     add_files("DirectionalTest.cpp")
-    add_includedirs("../src")
+    add_includedirs("../src", "../include")
     set_rundir(os.projectdir())
 target_end()
 

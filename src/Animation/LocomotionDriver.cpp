@@ -22,47 +22,6 @@ namespace OSF::Locomotion::Animation
 	{
 		using Impl = LocomotionDriver::Impl;
 
-		[[nodiscard]] BankMode ResolveTargetBankMode(
-			const Impl&                self,
-			const FrameContext&        ctx,
-			const Config::FeelProfile& feelCfg,
-			bool                       baseCommon,
-			bool                       forceTargetStrafe,
-			bool                       wantsSlide) noexcept
-		{
-			if (baseCommon && ctx.weaponState != 0) {
-				const bool loweredWeapon360Active = Movement::Directional::IsLoweredWeapon360Active();
-				const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
-					feelCfg.enableCombatLocomotion,
-					loweredWeapon360Active,
-					forceTargetStrafe,
-					self.holsteredBank.loaded,
-					self.combatBank.loaded,
-					wantsSlide && self.combatBank.slide.IsConfigured());
-				if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
-					return BankMode::kWeaponLowered360LowerBody;
-				}
-				if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
-					return BankMode::kCombatLowerBody;
-				}
-				return BankMode::kNone;
-			}
-			const bool wantsHolstered = baseCommon && (ctx.weaponState == 0) && !ctx.input.IsHeld(Input::Action::kDraw);
-			if (wantsHolstered) {
-				const bool forceHolsteredTargetStrafe = forceTargetStrafe && self.combatBank.loaded;
-				const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
-					Movement::Directional::IsEnabled() && !forceHolsteredTargetStrafe,
-					self.combatBank.loaded);
-				if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
-					return BankMode::kHolsteredFullBody;
-				}
-				if (holsteredPolicy == Movement::HolsteredMotionPolicy::kCameraStrafeFullBody) {
-					return BankMode::kHolsteredStrafeFullBody;
-				}
-			}
-			return BankMode::kNone;
-		}
-
 		void SeedCompositeLowerPose(Impl& self, const float* localBuf) noexcept
 		{
 			self.CaptureLivePose(localBuf);
@@ -347,35 +306,6 @@ namespace OSF::Locomotion::Animation
 	}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-	const char* LocomotionDriver::Impl::ComputeYieldReason(
-		const FrameContext& ctx,
-		AirborneYieldReason airYieldReason,
-		bool                driverEnabled) const noexcept
-	{
-		if (!driverEnabled) return "disabled(F6)";
-		if (!ctx.motion.settings->profile.enableMotionMatching) return "motionMatchingOff";
-		if (ctx.cameraState != RE::CameraState::kThirdPerson) return "cameraState";
-		if (ctx.isFirstPerson) return "firstPerson";
-		if (ctx.weaponState != 0 && !ctx.motion.settings->profile.enableCombatLocomotion) return "combatLocomotionOff";
-		if (ctx.weaponState != 0 &&
-		    !Movement::Directional::IsLoweredWeapon360Active() &&
-		    !combatBank.loaded) return "weaponDrawn(noCombatBank)";
-		if (ctx.isSittingOrSleeping) return "sitting";
-		if (ctx.isScannerOpen) return "scanner";
-		if (ctx.isFurnitureExit) return "furnitureExit";
-		if (ctx.isPairedAnim) return "pairedAnim";
-		if (ctx.isBleedingOut) return "bleedout";
-		if (ctx.isStaggered) return "staggered";
-		if (curInteractYield.fullBodyActionHeld) return "interactionHold";
-		if (curInteractYield.animObjHeld) return "animObjStationary";
-		if (curInteractYield.powerCastHeld) return "powerCastStationary";
-		if (ctx.weaponState == 0 && ctx.input.IsHeld(Input::Action::kDraw)) return "drawKey";
-		if (ctx.osfBlocksLocomotion) return "osfScene";
-		if ((ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) return "externalFullBodyLease";
-		if (airYieldReason != AirborneYieldReason::kNone) return AirborneController::YieldReasonName(airYieldReason);
-		return "other";
-	}
-
 	const char* LocomotionDriver::Impl::ActiveLowerOwnerName() const noexcept
 	{
 		if (mode == DriveMode::kReleasing) return "releasing";
@@ -402,13 +332,14 @@ namespace OSF::Locomotion::Animation
 #endif
 
 	void LocomotionDriver::Impl::HandleYieldAndRelease(
-		const RE::BGSModelNode*   modelNode,
-		float*                    localBuf,
-		const FrameContext&       ctx,
-		float                     deltaTime,
-		const AirborneStepResult& airStep,
-		Matching::QueryFeatures&  query,
-		DriverStatus&             status) noexcept
+		const RE::BGSModelNode*       modelNode,
+		float*                        localBuf,
+		const FrameContext&           ctx,
+		float                         deltaTime,
+		const AirborneStepResult&     airStep,
+		const LocomotionGateDecision& gate,
+		Matching::QueryFeatures&      query,
+		DriverStatus&                 status) noexcept
 	{
 		const AirborneYieldReason airYieldReason = airStep.yieldReason;
 		stopRotation = {};
@@ -427,7 +358,7 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		diag.prevAirPhase = AirbornePhase::kGrounded;
 		diag.prevSlidePhase = SlidePhase::kInactive;
-		const char* const yieldReason = ComputeYieldReason(ctx, airYieldReason, status.enabled);
+		const char* const yieldReason = gate.yieldReason;
 		status.yieldReason = yieldReason;
 		if (wasActiveLastFrame && diag.yieldCount < 40) {
 			++diag.yieldCount;
@@ -498,44 +429,8 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const bool yieldHeadNeck = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-		const bool additiveFlightEligible = IsAdditiveFlightEligible({
-			.masterEnabled = status.enabled,
-			.motionMatchingEnabled = ctx.motion.settings->profile.enableMotionMatching,
-			.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
-			.isFirstPerson = ctx.isFirstPerson,
-			.weaponDrawn = (ctx.weaponState != 0),
-			.isSittingOrSleeping = ctx.isSittingOrSleeping,
-			.isFurnitureExit = ctx.isFurnitureExit,
-			.isPairedAnim = ctx.isPairedAnim,
-			.isBleedingOut = ctx.isBleedingOut,
-			.isStaggered = ctx.isStaggered,
-			.fullBodyActionHeld = curInteractYield.fullBodyActionHeld,
-			.animObjHeld = curInteractYield.animObjHeld,
-			.powerCastHeld = curInteractYield.powerCastHeld,
-			.osfBlocksLocomotion = ctx.osfBlocksLocomotion,
-			.externalLeaseMask = ctx.externalLeaseMask,
-			.blockingLeaseMask = kOSFLease_YieldFullBodyPose | kOSFLease_YieldAirbornePose | kOSFLease_YieldUpperBody,
-		});
-		AerialDynamicsMode yieldAirMode = AerialDynamicsMode::kOff;
-		if (additiveFlightEligible) {
-			switch (airYieldReason) {
-			case AirborneYieldReason::kBoostPack:
-			case AirborneYieldReason::kModdedJetpack:
-				yieldAirMode = AerialDynamicsMode::kBoost;
-				break;
-			case AirborneYieldReason::kGravDash:
-				yieldAirMode = AerialDynamicsMode::kGravDash;
-				break;
-			case AirborneYieldReason::kExternalGlide:
-				yieldAirMode = AerialDynamicsMode::kGlide;
-				break;
-			case AirborneYieldReason::kZeroG:
-				yieldAirMode = AerialDynamicsMode::kZeroG;
-				break;
-			default:
-				break;
-			}
-		}
+		const bool additiveFlightEligible = gate.additiveFlightEligible;
+		const AerialDynamicsMode yieldAirMode = gate.yieldAirMode;
 
 		AerialDynamicsInput airDynIn{};
 		airDynIn.mode = yieldAirMode;
@@ -763,33 +658,63 @@ namespace OSF::Locomotion::Animation
 
 			const float rawMoveMag = Math::FastHypot(ctx.input.moveX, ctx.input.moveY);
 			const bool rawHasMoveInput = Movement::HasActiveMoveInput(rawMoveMag);
-			const bool stationaryAnimObj = interactYield.animObjHeld &&
-			                               !rawHasMoveInput &&
-			                               (m_impl->trajectory.SmoothedSpeedXY() < 0.25f);
-			const bool stationaryPowerCast = (ctx.weaponState == 0) &&
-			                                 interactYield.powerCastHeld &&
-			                                 !rawHasMoveInput &&
-			                                 (m_impl->trajectory.SmoothedSpeedXY() < 0.25f);
-			const bool leaseYieldMovement = (ctx.externalLeaseMask & kOSFLease_YieldMovement) != 0u;
-			const bool leaseYieldFullBody = (ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
-			const bool leaseYieldAirborne = (ctx.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
-			const bool baseCommon =
-				status.enabled &&
-				feelCfg.enableMotionMatching &&
-				ctx.cameraState == RE::CameraState::kThirdPerson &&
-				!ctx.isFirstPerson &&
-				!ctx.isSittingOrSleeping && !ctx.isScannerOpen &&
-				!interactYield.fullBodyActionHeld &&
-				!stationaryAnimObj &&
-				!stationaryPowerCast &&
-				!ctx.osfBlocksLocomotion &&
-				!leaseYieldFullBody;
-			const bool forceTargetStrafe = ctx.isPowerTargetAim && interactYield.powerCastHeld;
 			const bool wantsSlide = m_impl->slideHandoff.Update(
 				feelCfg.slideAnimations, ctx.isSliding, m_impl->ActiveBank().slide);
-			const BankMode targetBankMode = ResolveTargetBankMode(*m_impl, ctx, feelCfg, baseCommon, forceTargetStrafe, wantsSlide);
-			const bool combatMode = IsStrafeBankMode(targetBankMode);
-			const bool lowerBodyOnly = IsLowerBodyOnlyBankMode(targetBankMode);
+			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
+			const LocomotionGateInput gateIn{
+				.driverEnabled = status.enabled,
+				.enableMotionMatching = feelCfg.enableMotionMatching,
+				.enableCombatLocomotion = feelCfg.enableCombatLocomotion,
+				.directionalEnabled = Movement::Directional::IsEnabled(),
+				.loweredWeapon360Active = (ctx.weaponState != 0) && Movement::Directional::IsLoweredWeapon360Active(),
+				.holsteredBankLoaded = m_impl->holsteredBank.loaded,
+				.combatBankLoaded = m_impl->combatBank.loaded,
+				.combatSlideConfigured = m_impl->combatBank.slide.IsConfigured(),
+				.hasPlayer = (ctx.player != nullptr),
+				.hasAuthVelocity = authMotion.hasVelocity,
+				.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
+				.isFirstPerson = ctx.isFirstPerson,
+				.weaponState = ctx.weaponState,
+				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
+				.isSittingOrSleeping = ctx.isSittingOrSleeping,
+				.isScannerOpen = ctx.isScannerOpen,
+				.isFurnitureExit = ctx.isFurnitureExit,
+				.isPairedAnim = ctx.isPairedAnim,
+				.isBleedingOut = ctx.isBleedingOut,
+				.isStaggered = ctx.isStaggered,
+				.fullBodyActionHeld = interactYield.fullBodyActionHeld,
+				.animObjHeld = interactYield.animObjHeld,
+				.powerCastHeld = interactYield.powerCastHeld,
+				.isPowerTargetAim = ctx.isPowerTargetAim,
+				.osfBlocksLocomotion = ctx.osfBlocksLocomotion,
+				.externalLeaseMask = ctx.externalLeaseMask,
+				.extDriveActive = extDriveActive,
+				.rawHasMoveInput = rawHasMoveInput,
+				.smoothedSpeedXY = m_impl->trajectory.SmoothedSpeedXY(),
+				.isSneaking = ctx.isSneaking,
+				.jumpKeyHeld = ctx.input.IsHeld(Input::Action::kJump),
+				.activateKeyHeld = ctx.input.IsHeld(Input::Action::kActivate),
+				.inJumpState = ctx.inJumpState,
+				.isInAir = ctx.isInAir,
+				.hasSyncJumpState = ctx.hasSyncJumpState,
+				.syncJumpState = ctx.syncJumpState,
+				.hasIsTouchingGround = ctx.hasIsTouchingGround,
+				.isTouchingGround = ctx.isTouchingGround,
+				.isLandingGraph = ctx.isLandingGraph,
+				.isMantling = ctx.isMantling,
+				.isZeroG = ctx.isZeroG,
+				.isSwimming = ctx.isSwimming,
+				.isClimbingLadder = ctx.isClimbingLadder,
+				.isInCover = ctx.isInCover,
+				.isSliding = ctx.isSliding,
+				.wantsSlide = wantsSlide,
+				.isGravDashing = ctx.isGravDashing,
+				.isExternalGlide = ctx.isExternalGlide,
+			};
+			const BankGateDecision bankGate = EvaluateBankGate(gateIn);
+			const BankMode targetBankMode = bankGate.targetBankMode;
+			const bool combatMode = bankGate.combatMode;
+			const bool lowerBodyOnly = bankGate.lowerBodyOnly;
 			const DriveMode prevMode = m_impl->mode;
 			const bool prevStampedUpper = m_impl->lastStampedUpperBody;
 
@@ -814,19 +739,8 @@ namespace OSF::Locomotion::Animation
 			}
 
 			auto& activeBank = m_impl->ActiveBank();
-			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
-			const bool allowWall = targetBankMode == BankMode::kHolsteredFullBody &&
-				ctx.player && authMotion.hasVelocity &&
-				!leaseYieldMovement && !leaseYieldAirborne && !extDriveActive &&
-				!(ctx.externalLeaseMask & (kOSFLease_YieldUpperBody | kOSFLease_PreserveTeleportVel)) &&
-				!interactYield.animObjHeld && !interactYield.powerCastHeld &&
-				!ctx.isSneaking && !ctx.input.IsHeld(Input::Action::kJump) && !ctx.input.IsHeld(Input::Action::kActivate) &&
-				!activeBank.airborne.IsAirborneOrLanding() && !ctx.inJumpState && !ctx.isInAir &&
-				(!ctx.hasSyncJumpState || ctx.syncJumpState == 0) &&
-				(!ctx.hasIsTouchingGround || ctx.isTouchingGround) &&
-				!ctx.isLandingGraph && !ctx.isMantling && !ctx.isZeroG && !ctx.isSwimming &&
-				!ctx.isClimbingLadder && !ctx.isInCover && !ctx.isSliding && !activeBank.slide.IsActive() &&
-				!ctx.isGravDashing && !ctx.isExternalGlide;
+			const bool allowWall = EvaluateWallProbeAllowed(
+				gateIn, bankGate, activeBank.airborne.IsAirborneOrLanding(), activeBank.slide.IsActive());
 			UpdateWallResponseProbe(*m_impl, ctx, feelCfg, clampedDt, allowWall);
 
 			const bool blocked = m_impl->wall.Blocked();
@@ -929,7 +843,7 @@ namespace OSF::Locomotion::Animation
 			airIn.actualSpeedXY = query.actualSpeedXY;
 			airIn.desiredSpeedXY = query.desiredSpeedXY;
 			if (targetBankMode == BankMode::kHolsteredFullBody && !ctx.isSneaking &&
-			    !extDriveActive && !leaseYieldMovement && !leaseYieldAirborne && !leaseYieldFullBody) {
+			    !extDriveActive && !bankGate.leaseYieldMovement && !bankGate.leaseYieldAirborne && !bankGate.leaseYieldFullBody) {
 				airIn.travel.enabled = true;
 				airIn.travel.visualHeading = preVisualHeading;
 				airIn.travel.velX = m_impl->trajectory.SmoothedVelX();
@@ -960,12 +874,11 @@ namespace OSF::Locomotion::Animation
 			airIn.isSwimming = ctx.isSwimming;
 			airIn.isClimbingLadder = ctx.isClimbingLadder;
 			airIn.isInCover = ctx.isInCover;
-			const bool nativeSlide = ctx.isSliding &&
-				(!wantsSlide || targetBankMode == BankMode::kNone || !activeBank.slide.IsConfigured());
+			const bool nativeSlide = IsNativeSlideFallback(gateIn, bankGate, activeBank.slide.IsConfigured());
 			airIn.isSliding = nativeSlide;
 			airIn.isGravDashing = ctx.isGravDashing;
 			airIn.isExternalGlide = ctx.isExternalGlide;
-			airIn.externalYieldAirborne = leaseYieldAirborne || leaseYieldFullBody;
+			airIn.externalYieldAirborne = bankGate.leaseYieldAirborne || bankGate.leaseYieldFullBody;
 			airIn.liveLFootY = liveLFoot[1];
 			airIn.liveRFootY = liveRFoot[1];
 			airIn.hasLiveFeet3D = hasLiveFeet3D;
@@ -1002,7 +915,6 @@ namespace OSF::Locomotion::Animation
 					activeDb, airIn, m_impl->currentClip, projLocalTime, {}, &m_impl->jumpHandoff);
 			}
 
-			const bool externalMoveYield = leaseYieldMovement || extDriveActive || ctx.isGravDashing || ctx.isExternalGlide;
 			SlideStepResult slideStep{};
 			if (!nativeSlide && activeBank.slide.IsConfigured() && activeBank.slide.NeedsUpdate(ctx.isSliding)) {
 				SlideInput slideIn{};
@@ -1014,7 +926,7 @@ namespace OSF::Locomotion::Animation
 				slideIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
 				slideIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
 				slideIn.hardCancel = (targetBankMode == BankMode::kNone) || airStep.ownsPose ||
-				                     airStep.shouldYieldToVanilla || externalMoveYield;
+				                     airStep.shouldYieldToVanilla || bankGate.externalMoveYield;
 				slideIn.actualSpeedXY = query.actualSpeedXY;
 				slideIn.desiredSpeedXY = query.desiredSpeedXY;
 				slideIn.headingRad = ctx.headingRad;
@@ -1034,87 +946,33 @@ namespace OSF::Locomotion::Animation
 				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose || slideStep.ownsPose);
 			query.slopeState = combatMode ? 0 : rawSlopeState;
 
-			const bool wantsActive = targetBankMode != BankMode::kNone && !airStep.shouldYieldToVanilla &&
-				(ctx.weaponState == 0 || feelCfg.enableCombatLocomotion || slideStep.ownsPose);
-			const bool holsteredSmoothActive =
-				wantsActive &&
-				(targetBankMode == BankMode::kHolsteredFullBody ||
-				 targetBankMode == BankMode::kWeaponLowered360LowerBody ||
-				 (targetBankMode == BankMode::kHolsteredStrafeFullBody && Movement::Directional::IsEnabled()));
-			const bool combatSmoothActive = wantsActive && !holsteredSmoothActive && combatMode;
+			const LocomotionGateDecision gate = EvaluateLocomotionGate(
+				gateIn, bankGate, airStep, slideStep, nativeSlide, blocked, activeDb.hasDirectionalStops);
 
 			PopulateBaseTelemetryStatus(
 				*m_impl, ctx, query, airIn, airStep,
 				inReversalPivot, effectiveSprint, walkMode, liveSpeedScale, status);
 
-			const bool realNativeOverride =
-				airStep.isAirbornePose ||
-				slideStep.isSlidingPose ||
-				airStep.shouldYieldToVanilla ||
-				externalMoveYield ||
-				ctx.isSittingOrSleeping || ctx.isScannerOpen ||
-				interactYield.fullBodyActionHeld ||
-				stationaryAnimObj ||
-				stationaryPowerCast ||
-				ctx.osfBlocksLocomotion ||
-				leaseYieldFullBody;
-			const bool allowPowerTargetAim =
-				status.enabled && (ctx.weaponState == 0) &&
-				!ctx.isFirstPerson &&
-				ctx.cameraState == RE::CameraState::kThirdPerson &&
-				!ctx.isSittingOrSleeping && !ctx.isScannerOpen &&
-				!interactYield.fullBodyActionHeld &&
-				!ctx.osfBlocksLocomotion &&
-				!leaseYieldFullBody &&
-				!externalMoveYield &&
-				!airStep.isAirbornePose &&
-				!slideStep.isSlidingPose &&
-				!airStep.shouldYieldToVanilla &&
-				ctx.isPowerTargetAim &&
-				interactYield.powerCastHeld;
-			const bool isBoostOrGlide =
-				(ctx.hasSyncJumpState && ctx.syncJumpState == 3) ||
-				ctx.isExternalGlide ||
-				airStep.yieldReason == AirborneYieldReason::kBoostPack ||
-				airStep.yieldReason == AirborneYieldReason::kModdedJetpack ||
-				airStep.yieldReason == AirborneYieldReason::kExternalGlide;
-			const bool blockLowered360Special =
-				ctx.isInCover || ctx.isZeroG || ctx.isSwimming ||
-				ctx.isClimbingLadder || ctx.isMantling || ctx.isGravDashing ||
-				isBoostOrGlide || ctx.isFurnitureExit || ctx.isPairedAnim ||
-				ctx.isStaggered || ctx.isBleedingOut || interactYield.fullBodyActionHeld;
-			// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so lowered-360 <-> combat-strafe carries velocity cleanly.
-			const bool allow360Smooth =
-				(holsteredSmoothActive ||
-				 (wantsActive && targetBankMode == BankMode::kCombatLowerBody && m_impl->holsteredBank.loaded)) &&
-				!airStep.isAirbornePose && !slideStep.isSlidingPose && !externalMoveYield;
-			const bool allowCombatSmooth =
-				(combatSmoothActive ||
-				 (wantsActive && targetBankMode == BankMode::kWeaponLowered360LowerBody && m_impl->combatBank.loaded)) &&
-				!airStep.isAirbornePose && !slideStep.isSlidingPose && !externalMoveYield;
 			Movement::Directional::MovementControlState controlState{
 				.rigCompatible = true,
 				.sneaking = ctx.isSneaking,
-				.smoothMoverAllowed = allow360Smooth,
-				.combatSmoothAllowed = allowCombatSmooth,
-				.nativeMovementOverride = realNativeOverride,
-				.powerTargetAimActive = allowPowerTargetAim,
-				.loweredWeapon360Blocked = blockLowered360Special,
-				.interactionFacingBlocked = interactYield.fullBodyActionHeld || stationaryAnimObj ||
-					(stationaryPowerCast && !allowPowerTargetAim) || ctx.isInCover || nativeSlide ||
-					ctx.isMantling || ctx.isClimbingLadder,
+				.smoothMoverAllowed = gate.allow360Smooth,
+				.combatSmoothAllowed = gate.allowCombatSmooth,
+				.nativeMovementOverride = gate.realNativeOverride,
+				.powerTargetAimActive = gate.allowPowerTargetAim,
+				.loweredWeapon360Blocked = gate.blockLowered360Special,
+				.interactionFacingBlocked = gate.interactionFacingBlocked,
 				.slideHeadingLock = slideStep.isSlidingPose,
 			};
 			Movement::Directional::PublishControlState(controlState);
-			if (blocked || !allow360Smooth || combatMode || realNativeOverride || blockLowered360Special ||
-			    allowPowerTargetAim || airStep.ownsPose || slideStep.ownsPose || !activeDb.hasDirectionalStops) {
+			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};
 				query.crouchPivotHeading.reset();
 				m_impl->stopRotation = {};
 			}
 
 			const Matching::ClipEntry* sampledClip = nullptr;
-			if (wantsActive) {
+			if (gate.wantsActive) {
 				const Impl::PosePassInput pass{
 					.modelNode = modelNode,
 					.localBuf = localBuf,
@@ -1161,7 +1019,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			if (!sampledClip) {
-				if (wantsActive) {
+				if (gate.wantsActive) {
 					if (m_impl->mode != DriveMode::kActive) {
 						m_impl->blendStack.Reset();
 						m_impl->currentClip = -1;
@@ -1171,7 +1029,7 @@ namespace OSF::Locomotion::Animation
 					controlState.slideHeadingLock = false;
 					Movement::Directional::PublishControlState(controlState);
 				}
-				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, query, status);
+				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, query, status);
 				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				status.lowerOwner = m_impl->ActiveLowerOwnerName();

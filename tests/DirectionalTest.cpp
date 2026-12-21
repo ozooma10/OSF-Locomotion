@@ -1,4 +1,5 @@
 #include "Animation/ArmClearance.h"
+#include "Animation/LocomotionGate.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
 #include "State/HudNotices.h"
@@ -2694,6 +2695,128 @@ namespace
 			Check(!tracker.IsHeld(Action::kSecondaryAttack), "Releasing SecondaryAttack clears held state cleanly");
 		}
 	}
+	void TestLocomotionGate()
+	{
+		using namespace OSF::Locomotion::Animation;
+		auto makeBase = []() {
+			LocomotionGateInput in{};
+			in.driverEnabled = true;
+			in.enableMotionMatching = true;
+			in.enableCombatLocomotion = true;
+			in.directionalEnabled = true;
+			in.holsteredBankLoaded = true;
+			in.combatBankLoaded = true;
+			in.combatSlideConfigured = true;
+			in.hasPlayer = true;
+			in.hasAuthVelocity = true;
+			in.isThirdPerson = true;
+			return in;
+		};
+		const AirborneStepResult groundedAir{};
+		const SlideStepResult noSlide{};
+
+		// 1. Holstered 360 grounded exploration
+		{
+			const auto in = makeBase();
+			const auto bank = EvaluateBankGate(in);
+			Check(bank.baseCommon && bank.targetBankMode == BankMode::kHolsteredFullBody && !bank.combatMode && !bank.lowerBodyOnly,
+				"LocomotionGate selects HolsteredFullBody in third-person 360 mode");
+			Check(EvaluateWallProbeAllowed(in, bank, false, false),
+				"LocomotionGate allows wall probe during grounded HolsteredFullBody");
+			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, noSlide, false, false, true);
+			Check(gate.wantsActive && gate.allow360Smooth && !gate.allowCombatSmooth && !gate.realNativeOverride && gate.allowDirectionalStops,
+				"LocomotionGate authorizes 360 SmoothMover and directional stops");
+			Check(std::string_view(gate.yieldReason) == "none", "Active gate reports yieldReason 'none'");
+		}
+
+		// 2. Holstered with 360 disabled falls back to HolsteredStrafeFullBody
+		{
+			auto in = makeBase();
+			in.directionalEnabled = false;
+			const auto bank = EvaluateBankGate(in);
+			Check(bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && bank.combatMode && !bank.lowerBodyOnly,
+				"LocomotionGate selects HolsteredStrafeFullBody when 360 is disabled");
+			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, noSlide, false, false, true);
+			Check(gate.wantsActive && !gate.allow360Smooth && gate.allowCombatSmooth && !gate.allowDirectionalStops,
+				"HolsteredStrafeFullBody authorizes combat SmoothMover without 360 stops");
+		}
+
+		// 3. Weapon-drawn raised vs lowered-360 pre-authorizes paired SmoothMover mode
+		{
+			auto in = makeBase();
+			in.weaponState = 3;
+			const auto bankCombat = EvaluateBankGate(in);
+			Check(bankCombat.targetBankMode == BankMode::kCombatLowerBody && bankCombat.combatMode && bankCombat.lowerBodyOnly,
+				"Raised weapon selects CombatLowerBody");
+			const auto gateCombat = EvaluateLocomotionGate(in, bankCombat, groundedAir, noSlide, false, false, true);
+			Check(gateCombat.wantsActive && gateCombat.allowCombatSmooth && gateCombat.allow360Smooth,
+				"Grounded CombatLowerBody pre-authorizes paired 360 SmoothMover for zero-gap transitions");
+
+			in.loweredWeapon360Active = true;
+			const auto bankLowered = EvaluateBankGate(in);
+			Check(bankLowered.targetBankMode == BankMode::kWeaponLowered360LowerBody && !bankLowered.combatMode && bankLowered.lowerBodyOnly,
+				"Lowered weapon selects WeaponLowered360LowerBody");
+			const auto gateLowered = EvaluateLocomotionGate(in, bankLowered, groundedAir, noSlide, false, false, true);
+			Check(gateLowered.wantsActive && gateLowered.allow360Smooth && gateLowered.allowCombatSmooth,
+				"Grounded WeaponLowered360LowerBody pre-authorizes paired combat SmoothMover");
+		}
+
+		// 4. Aimed Starborn Power cast forces holstered target-strafe and sets allowPowerTargetAim
+		{
+			auto in = makeBase();
+			in.isPowerTargetAim = true;
+			in.powerCastHeld = true;
+			in.rawHasMoveInput = true;
+			const auto bank = EvaluateBankGate(in);
+			Check(bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.stationaryPowerCast,
+				"Moving aimed power cast switches holstered player into strafe bank");
+			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, noSlide, false, false, true);
+			Check(gate.allowPowerTargetAim && !gate.interactionFacingBlocked,
+				"Moving aimed power cast enables allowPowerTargetAim without interaction-facing block");
+		}
+
+		// 5. Boostpack / Zero-G yield enables additive flight overlay and reports exact yieldReason
+		{
+			auto in = makeBase();
+			AirborneStepResult boostAir{};
+			boostAir.shouldYieldToVanilla = true;
+			boostAir.yieldReason = AirborneYieldReason::kBoostPack;
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, boostAir, noSlide, false, false, true);
+			Check(!gate.wantsActive && gate.realNativeOverride && gate.blockLowered360Special &&
+			      gate.additiveFlightEligible && gate.yieldAirMode == AerialDynamicsMode::kBoost &&
+			      std::string_view(gate.yieldReason) == "boostPack",
+				"Boostpack yield sets additive flight kBoost and yieldReason 'boostPack'");
+
+			// Full-body external lease disables additive flight and reports externalFullBodyLease
+			in.externalLeaseMask = kOSFLease_YieldFullBodyPose;
+			const auto bankLease = EvaluateBankGate(in);
+			const auto gateLease = EvaluateLocomotionGate(in, bankLease, groundedAir, noSlide, false, false, true);
+			Check(!gateLease.wantsActive && !gateLease.additiveFlightEligible &&
+			      std::string_view(gateLease.yieldReason) == "externalFullBodyLease",
+				"External full-body lease yields locomotion, disables additive flight, and reports reason");
+		}
+
+		// 6. Diagnostic yield reason priority (disabled, motionMatchingOff, cameraState, scanner, drawKey)
+		{
+			auto in = makeBase();
+			in.driverEnabled = false;
+			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "disabled(F6)", "Yield reason: disabled");
+			in.driverEnabled = true;
+			in.enableMotionMatching = false;
+			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "motionMatchingOff", "Yield reason: motionMatchingOff");
+			in.enableMotionMatching = true;
+			in.isThirdPerson = false;
+			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "cameraState", "Yield reason: cameraState");
+			in.isThirdPerson = true;
+			in.isScannerOpen = true;
+			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "scanner", "Yield reason: scanner");
+			in.isScannerOpen = false;
+			in.drawKeyHeld = true;
+			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "drawKey", "Yield reason: drawKey");
+		}
+	}
+
 	void TestHudNotices()
 	{
 		using OSF::Locomotion::State::HudNotices;
@@ -2720,6 +2843,7 @@ namespace
 int main()
 {
 	TestWrapParity();
+	TestLocomotionGate();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {
 		int calls = 0;

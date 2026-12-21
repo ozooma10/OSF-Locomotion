@@ -14,6 +14,7 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
 #include "Animation/LocomotionBank.h"
+#include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PackEquipment.h"
 #include "Animation/PoseWarping.h"
@@ -53,44 +54,6 @@ namespace OSF::Locomotion::Animation
 		kActive = 1,
 		kReleasing = 2,
 	};
-
-	enum class BankMode : std::uint8_t
-	{
-		kNone = 0,
-		kHolsteredFullBody = 1,
-		kCombatLowerBody = 2,
-		kHolsteredStrafeFullBody = 3,
-		kWeaponLowered360LowerBody = 4,
-	};
-
-	[[nodiscard]] inline bool IsStrafeBankMode(BankMode mode) noexcept
-	{
-		return mode == BankMode::kCombatLowerBody || mode == BankMode::kHolsteredStrafeFullBody;
-	}
-
-	[[nodiscard]] inline bool IsFullBodyBankMode(BankMode mode) noexcept
-	{
-		return mode == BankMode::kHolsteredFullBody || mode == BankMode::kHolsteredStrafeFullBody;
-	}
-
-	[[nodiscard]] inline bool IsLowerBodyOnlyBankMode(BankMode mode) noexcept
-	{
-		return mode == BankMode::kCombatLowerBody || mode == BankMode::kWeaponLowered360LowerBody;
-	}
-
-	[[nodiscard]] inline std::uint8_t ToPublicBankMode(BankMode mode) noexcept
-	{
-		switch (mode) {
-		case BankMode::kHolsteredFullBody:
-		case BankMode::kHolsteredStrafeFullBody:
-			return static_cast<std::uint8_t>(kOSFBank_HolsteredFull);
-		case BankMode::kCombatLowerBody:
-		case BankMode::kWeaponLowered360LowerBody:
-			return static_cast<std::uint8_t>(kOSFBank_CombatLowerBody);
-		default:
-			return static_cast<std::uint8_t>(kOSFBank_None);
-		}
-	}
 
 	[[nodiscard]] inline bool IsHeadNeckBoneName(const std::string& lower) noexcept
 	{
@@ -498,21 +461,18 @@ namespace OSF::Locomotion::Animation
 			RigMath::Vec3*      outNormalWorld = nullptr) const noexcept;
 		std::int8_t UpdateSlopeGrade(const FrameContext& ctx, float deltaTime, bool suppressSlope) noexcept;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		const char* ComputeYieldReason(
-			const FrameContext& ctx,
-			AirborneYieldReason airYieldReason,
-			bool                driverEnabled) const noexcept;
 		[[nodiscard]] const char* ActiveLowerOwnerName() const noexcept;
 		[[nodiscard]] const char* ActiveUpperOwnerName(const FrameContext& ctx, bool lowerBodyOnly) const noexcept;
 #endif
 		void HandleYieldAndRelease(
-			const RE::BGSModelNode*   modelNode,
-			float*                    localBuf,
-			const FrameContext&       ctx,
-			float                     deltaTime,
-			const AirborneStepResult& airStep,
-			Matching::QueryFeatures&  query,
-			DriverStatus&             status) noexcept;
+			const RE::BGSModelNode*       modelNode,
+			float*                        localBuf,
+			const FrameContext&           ctx,
+			float                         deltaTime,
+			const AirborneStepResult&     airStep,
+			const LocomotionGateDecision& gate,
+			Matching::QueryFeatures&      query,
+			DriverStatus&                 status) noexcept;
 
 		// ClipSelectionPass.cpp & PoseWarpingPass.cpp
 		[[nodiscard]] const Matching::ClipEntry* SelectAndSampleClips(
