@@ -360,7 +360,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 		row.wallBlocked = mmStatus.secondary.wallBlocked;
 		row.wallStudy = mmStatus.secondary.wallStudy;
 		row.steps = Audio::Footsteps::ReadStepCounts();
-		row.movement = sample.authMotion.trace;
+		row.movement = sample.movement.motion.trace;
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 		{
 			std::scoped_lock lock{ controllerTraceLock };
@@ -451,7 +451,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 				if (row.mmActive != 0u) bt.flags |= BoneTraceFlags::kMmActive;
 				bt.clipIndex = row.mmClip;
 				bt.wallDtSec = row.dt;
-				bt.filterDtSec = sample.authMotion.hasSimDt ? sample.authMotion.simDt : 0.0f;
+				bt.filterDtSec = sample.movement.motion.hasSimDt ? sample.movement.motion.simDt : 0.0f;
 				bt.localFrame = row.mmFrame;
 				bt.playRate = row.mmRate;
 				bt.speedXY = row.speedXY;

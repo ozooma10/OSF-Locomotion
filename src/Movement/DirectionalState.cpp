@@ -45,23 +45,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return instance;
 	}
 
-	void PublishMotion(
-		std::int64_t                           qpc,
-		float                                  deltaTime,
-		Directional::AuthoritativeMotionSample sample) noexcept
-	{
-		auto& rt = Runtime();
-		if (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.08f) {
-			sample.hasSimDt = true;
-			sample.simDt = deltaTime;
-		}
-		std::scoped_lock lock{ rt.motionLock };
-		sample.settings = rt.settings.Active();
-		rt.motion = std::move(sample);
-		rt.lastFilterQpc = qpc;
-		rt.hasStopHeading.store(rt.motion.stopHeading.Active(), std::memory_order_release);
-	}
-
 	RE::Setting& ScreenSpaceSetting() noexcept
 	{
 		static const REL::Relocation<RE::Setting*> setting{ kScreenSpaceSettingId };
@@ -247,19 +230,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	{
 		auto& rt = Runtime();
 		const auto& config = Config::RuntimeConfig::GetSingleton();
-		if (paused || config.Current(rt.settings.Active())) return;
-		const auto latest = config.Latest();
-		std::scoped_lock lock{ rt.motionLock };
-		const bool braking = rt.inReversalBrake.load() || rt.inReversalPivot.load() ||
-			(rt.motion.braking && rt.smoothValid.load());
-		if (!rt.settings.Select(latest, paused, braking)) return;
-		// Keep the last valid command and its prediction parameters paired until the next filter tick.
-		if (!rt.motion.hasVelocity || !latest->profile.enabled || !latest->profile.enableMotionMatching ||
-			!rt.smoothValid.load() || latest->profile.enableDirectional != rt.motion.settings->profile.enableDirectional) {
-			rt.motion = { .settings = latest };
-			rt.lastFilterQpc = 0;
-			rt.hasStopHeading.store(false);
-		}
+		if (paused || config.Current(rt.movement.Settings())) return;
+		rt.movement.SelectSettings(config.Latest());
 	}
 
 	void ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter* player) noexcept
@@ -280,23 +252,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 		}
 		rt.active.store(false, std::memory_order_relaxed);
-		rt.loweredWeapon360Active.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
-		rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
 		rt.powerTargetAimActive.store(false, std::memory_order_relaxed);
 		rt.slideHeadingLock.store(false, std::memory_order_relaxed);
-		rt.inReversalBrake.store(false, std::memory_order_relaxed);
-		rt.inReversalPivot.store(false, std::memory_order_relaxed);
-		rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
-		rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
-		rt.smoothValid.store(false, std::memory_order_relaxed);
-		rt.walkMode.store(false, std::memory_order_relaxed);
-		rt.sprinting.store(false, std::memory_order_relaxed);
-		rt.desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
-		rt.hasCamWorldYaw.store(false, std::memory_order_relaxed);
-		rt.hasCamWorldPitch.store(false, std::memory_order_relaxed);
-		rt.cameraFreeOrbiting.store(false, std::memory_order_relaxed);
+		rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
+			rt.movement.StopSmoothing();
+			steering = { .speedScale = steering.speedScale };
+			camera = { .directionalEnabled = camera.directionalEnabled, .scannerOpen = camera.scannerOpen };
+		});
 
 		{
 			std::scoped_lock rml{ rt.rmLock };

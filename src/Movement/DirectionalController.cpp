@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace OSF::Locomotion::Movement
@@ -41,7 +42,8 @@ namespace OSF::Locomotion::Movement
 		{
 			std::scoped_lock l{ rt.stateLock };
 			SelectSettingsLocked(false);
-			const auto& feel = rt.settings.Active()->profile;
+			const auto settings = rt.movement.Settings();
+			const auto& feel = settings->profile;
 			enableByDefault = feel.enabled && feel.enableDirectional;
 			// Never enable bUseScreenSpaceMovement:Controls at boot before entering kThirdPerson.
 			rt.wasScreenSpaceApplied = false;
@@ -50,7 +52,7 @@ namespace OSF::Locomotion::Movement
 		if (!State::InstallMovementHooks(hooks)) return false;
 		InstallScreenSpaceEntryHook();
 
-		rt.effectiveDirectionalEnabled.store(enableByDefault, std::memory_order_relaxed);
+		rt.movement.Update([&](SteeringState&, CameraState& camera) { camera.directionalEnabled = enableByDefault; });
 		if (!enableByDefault) {
 			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (master or 360 off; 3D Havok Drive + MantleGuard ACTIVE)");
 		} else {
@@ -62,66 +64,6 @@ namespace OSF::Locomotion::Movement
 	void Directional::SetRigCompatible(bool compatible) noexcept
 	{
 		Runtime().rigCompatible.store(compatible, std::memory_order_relaxed);
-	}
-
-	bool Directional::IsEnabled() noexcept
-	{
-		return Runtime().effectiveDirectionalEnabled.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::IsLoweredWeapon360Active() noexcept
-	{
-		return Runtime().loweredWeapon360Active.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::IsCombatSnapAlignActive() noexcept
-	{
-		return Runtime().combatSnapAlignActive.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::InReversalBrake() noexcept
-	{
-		return Runtime().inReversalBrake.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::InReversalPivot() noexcept
-	{
-		return Runtime().inReversalPivot.load(std::memory_order_relaxed);
-	}
-
-	float Directional::CommittedTurnSign() noexcept
-	{
-		return Runtime().committedTurnSign.load(std::memory_order_relaxed);
-	}
-
-	float Directional::ActiveTurnSign() noexcept
-	{
-		return Runtime().activeTurnSign.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::IsWalkMode() noexcept
-	{
-		return Runtime().walkMode.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::IsSprinting() noexcept
-	{
-		return Runtime().sprinting.load(std::memory_order_relaxed);
-	}
-
-	float Directional::LiveSpeedScale() noexcept
-	{
-		return Runtime().liveSpeedScale.load(std::memory_order_relaxed);
-	}
-
-	float Directional::DesiredTargetSpeedMps() noexcept
-	{
-		return Runtime().desiredTargetSpeed.load(std::memory_order_relaxed);
-	}
-
-	bool Directional::IsScannerOpen() noexcept
-	{
-		return Runtime().scannerOpen.load(std::memory_order_relaxed);
 	}
 
 	void Directional::PublishControlState(const MovementControlState& state) noexcept
@@ -139,10 +81,10 @@ namespace OSF::Locomotion::Movement
 		if (state.interactionFacingBlocked) {
 			rt.active.store(false, std::memory_order_relaxed);
 			rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
-			rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
+			rt.movement.Update([](SteeringState&, CameraState& camera) { camera.combatSnapAlign = false; });
 		}
 		if (state.nativeMovementOverride || (!state.smoothMoverAllowed && !state.combatSmoothAllowed)) {
-			rt.smoothValid.store(false, std::memory_order_relaxed);
+			rt.movement.StopSmoothing();
 			ClearRootMotionDrive();
 		}
 	}
@@ -161,53 +103,18 @@ namespace OSF::Locomotion::Movement
 
 	void Directional::EndSettingsCompose(const Config::SettingsSnapshot& settings, bool busy) noexcept
 	{
-		auto& rt = Runtime();
-		std::scoped_lock lock{ rt.motionLock };
-		rt.settings.EndCompose(settings, busy);
+		Runtime().movement.EndCompose(settings, busy);
 	}
 
 	void Directional::ResetSettingsPose() noexcept
 	{
-		auto& rt = Runtime();
-		std::scoped_lock lock{ rt.motionLock };
-		rt.settings.Reset();
+		Runtime().movement.ResetPose();
 	}
 
-	Directional::AuthoritativeMotionSample Directional::ReadAuthoritativeMotion() noexcept
+	MovementFrame Directional::ReadMovement() noexcept
 	{
 		auto& rt = Runtime();
-		AuthoritativeMotionSample out{};
-		double invFreq = rt.qpcInvFreqAtomic.load(std::memory_order_relaxed);
-		if (invFreq <= 0.0) {
-			LARGE_INTEGER freq{};
-			QueryPerformanceFrequency(&freq);
-			invFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
-			if (invFreq > 0.0) {
-				rt.qpcInvFreqAtomic.store(invFreq, std::memory_order_relaxed);
-			}
-		}
-		std::int64_t lastQpc;
-		Config::SettingsSnapshot active;
-		{
-			std::scoped_lock lock{ rt.motionLock };
-			active = rt.settings.Active();
-			lastQpc = rt.lastFilterQpc;
-			out = rt.motion;
-		}
-		if (lastQpc == 0 || invFreq <= 0.0) {
-			return { .settings = active };
-		}
-		LARGE_INTEGER nowQpc{};
-		QueryPerformanceCounter(&nowQpc);
-		const double ageSec = static_cast<double>(nowQpc.QuadPart - lastQpc) * invFreq;
-		if (ageSec < -0.005 || ageSec > 0.065) {
-			return { .settings = active };
-		}
-		if (!rt.smoothValid.load(std::memory_order_relaxed) || rt.nativeMovementOverride.load(std::memory_order_relaxed)) {
-			out.hasVelocity = false;
-			out.hasMoverState = false;
-		}
-		return out;
+		return rt.movement.Read(rt.nativeMovementOverride.load(std::memory_order_relaxed));
 	}
 
 	void Directional::UpdateRootMotionDrive(const RootMotionDrive& drive) noexcept
@@ -233,49 +140,28 @@ namespace OSF::Locomotion::Movement
 	{
 		auto& rt = Runtime();
 		std::scoped_lock rml{ rt.rmLock };
-		rt.hasStopHeading.store(false, std::memory_order_release);
+		rt.movement.ClearStopHeading();
 		rt.rmSlot.drive = {};
 		rt.rmSlot.qpc = 0;
-	}
-
-	bool Directional::TryGetCameraWorldYaw(float& outYawRad) noexcept
-	{
-		auto& rt = Runtime();
-		if (!rt.hasCamWorldYaw.load(std::memory_order_acquire)) {
-			return false;
-		}
-		outYawRad = rt.camWorldYaw.load(std::memory_order_relaxed);
-		return true;
-	}
-
-	bool Directional::TryGetCameraWorldPitch(float& outPitchRad) noexcept
-	{
-		auto& rt = Runtime();
-		if (!rt.hasCamWorldPitch.load(std::memory_order_relaxed)) {
-			return false;
-		}
-		outPitchRad = rt.camWorldPitch.load(std::memory_order_relaxed);
-		return true;
-	}
-
-	bool Directional::IsCameraFreeOrbiting() noexcept
-	{
-		return Runtime().cameraFreeOrbiting.load(std::memory_order_relaxed);
 	}
 
 	void Directional::SyncMenuAndCameraState() noexcept
 	{
 		auto& rt = Runtime();
 		const bool scannerOpen = ProbeHandScannerOpenMainThread();
-		rt.scannerOpen.store(scannerOpen, std::memory_order_relaxed);
 
 		auto* cam = RE::PlayerCamera::GetSingleton();
 		const bool inThirdPerson = cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
+		bool lowered360 = false;
+		rt.movement.Update([&](SteeringState&, CameraState& camera) {
+			camera.scannerOpen = scannerOpen;
+			lowered360 = camera.loweredWeapon360;
+		});
 		if (!inThirdPerson) {
 			const bool needsDisarm =
 				rt.thirdPersonStateDirty.load(std::memory_order_acquire) ||
 				rt.active.load(std::memory_order_relaxed) ||
-				rt.loweredWeapon360Active.load(std::memory_order_relaxed) ||
+				lowered360 ||
 				rt.combatSmoothActive.load(std::memory_order_relaxed) ||
 				rt.combatAimCatchUpActive.load(std::memory_order_relaxed);
 			if (needsDisarm) {
@@ -287,7 +173,7 @@ namespace OSF::Locomotion::Movement
 
 		// UI::PerformInputProcessing runs before PlayerCamera::Update; release free orbit
 		// on combat input here so SetFreeRotationMode sees the updated state in the same tick.
-		if (!rt.loweredWeapon360Active.load(std::memory_order_relaxed)) {
+		if (!lowered360) {
 			return;
 		}
 
@@ -326,13 +212,13 @@ namespace OSF::Locomotion::Movement
 		const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
 		bool motionMatchingEnabled = false;
 		bool combatLocomotionEnabled = false;
-		float snappedCamWorldYaw = 0.0f;
-		bool hasSnappedCamYaw = false;
+		std::optional<float> snappedCamWorldYaw;
 		bool vanityBlending = false;
 		{
 			std::scoped_lock l{ rt.stateLock };
-			const auto& feel = rt.settings.Active()->profile;
-			masterEnabled = rt.settings.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
+			const auto settings = rt.movement.Settings();
+			const auto& feel = settings->profile;
+			masterEnabled = rt.movement.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
 			enabledNow = masterEnabled && feel.enableDirectional;
 			motionMatchingEnabled = feel.enableMotionMatching;
 			combatLocomotionEnabled = feel.enableCombatLocomotion;
@@ -370,7 +256,6 @@ namespace OSF::Locomotion::Movement
 						DisarmScreenSpaceFreeRotation(tpFreeRot);
 						WriteThirdPersonFreeRot(third, tpFreeRot);
 						snappedCamWorldYaw = tpFreeRot.ResolveWorldYaw();
-						hasSnappedCamYaw = true;
 						rt.math.Reset();
 					}
 				}
@@ -385,20 +270,18 @@ namespace OSF::Locomotion::Movement
 				masterEnabled && !paused && !facingBlocked && !vanityBlending &&
 				(preIsAiming || weaponState == 2u || out.combatRaiseHeld || out.combatSnapAlignActive) &&
 				CanCorrectCombatAim(enabledNow, motionMatchingEnabled, combatLocomotionEnabled);
-			if (hasSnappedCamYaw) {
-				rt.camWorldYaw.store(snappedCamWorldYaw, std::memory_order_relaxed);
-				rt.hasCamWorldYaw.store(true, std::memory_order_release);
-			}
-			rt.loweredWeapon360Active.store(false, std::memory_order_relaxed);
 			rt.active.store(false, std::memory_order_relaxed);
-			rt.cameraFreeOrbiting.store(vanityBlending, std::memory_order_relaxed);
 			rt.combatSmoothActive.store(combatSmoothNow, std::memory_order_relaxed);
 			rt.combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
-			rt.combatSnapAlignActive.store(aimCatchUpNow && out.combatSnapAlignActive, std::memory_order_relaxed);
-			rt.inReversalBrake.store(false, std::memory_order_relaxed);
-			rt.inReversalPivot.store(false, std::memory_order_relaxed);
-			rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
-			rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
+			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
+				steering.EndTurn();
+				camera.loweredWeapon360 = false;
+				camera.freeOrbiting = vanityBlending;
+				camera.combatSnapAlign = aimCatchUpNow && out.combatSnapAlignActive;
+				if (snappedCamWorldYaw) {
+					camera.worldYaw = snappedCamWorldYaw;
+				}
+			});
 		}
 	}
 
@@ -452,39 +335,23 @@ namespace OSF::Locomotion::Movement
 		rt.thirdPersonStateDirty.store(false, std::memory_order_release);
 		rt.rigCompatible.store(false, std::memory_order_relaxed);
 		rt.active.store(false, std::memory_order_relaxed);
-		rt.loweredWeapon360Active.store(false, std::memory_order_relaxed);
 		rt.lowered360Blocked.store(false, std::memory_order_relaxed);
 		rt.interactionFacingBlocked.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
-		rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
-		rt.scannerOpen.store(false, std::memory_order_relaxed);
 		rt.osfMovementLocked.store(false, std::memory_order_relaxed);
 		rt.nativeMovementOverride.store(false, std::memory_order_relaxed);
 		rt.smoothMoverAllowed.store(false, std::memory_order_relaxed);
 		rt.combatSmoothAllowed.store(false, std::memory_order_relaxed);
-		rt.smoothValid.store(false, std::memory_order_relaxed);
-		rt.walkMode.store(false, std::memory_order_relaxed);
-		rt.sprinting.store(false, std::memory_order_relaxed);
 		rt.sneaking.store(false, std::memory_order_relaxed);
 		rt.powerTargetAimActive.store(false, std::memory_order_relaxed);
 		rt.slideHeadingLock.store(false, std::memory_order_relaxed);
-		rt.inReversalBrake.store(false, std::memory_order_relaxed);
-		rt.inReversalPivot.store(false, std::memory_order_relaxed);
-		rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
-		rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
-		rt.liveSpeedScale.store(1.0f, std::memory_order_relaxed);
 		rt.groundMovementLocked.store(false, std::memory_order_relaxed);
-		rt.desiredTargetSpeed.store(-1.0f, std::memory_order_relaxed);
 		rt.velX.store(0.0f, std::memory_order_relaxed);
 		rt.velY.store(0.0f, std::memory_order_relaxed);
 		rt.cmdVelX.store(0.0f, std::memory_order_relaxed);
 		rt.cmdVelY.store(0.0f, std::memory_order_relaxed);
-		ResetSettingsPose();
-		PublishMotion(0, 0.0f);
-		rt.hasCamWorldYaw.store(false, std::memory_order_relaxed);
-		rt.hasCamWorldPitch.store(false, std::memory_order_relaxed);
-		rt.cameraFreeOrbiting.store(false, std::memory_order_relaxed);
+		rt.movement.OnWorldReset();
 		rt.extDrive3DActive.store(false, std::memory_order_relaxed);
 		rt.extDriveLeftGround.store(false, std::memory_order_relaxed);
 		rt.lastExtDriveActiveNs.store(0, std::memory_order_relaxed);

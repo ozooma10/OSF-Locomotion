@@ -9,6 +9,7 @@
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/GroundPosition.h"
+#include "Movement/MovementHandoff.h"
 #include "Movement/SmoothMover.h"
 
 #include <atomic>
@@ -116,7 +117,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	};
 
 	// Shared directional movement runtime state.
-	// Lock hierarchy: stateLock -> motionLock (never reverse, never nest rmLock or CharacterBus under stateLock).
+	// Lock hierarchy: stateLock -> movement (never reverse, never nest rmLock or CharacterBus under stateLock).
+	// Settings change only while both are held, so a tick keeps one revision under stateLock.
 	struct DirectionalRuntime
 	{
 		std::uintptr_t               applyMoveShouldTurnRetAddr = 0;
@@ -136,50 +138,27 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		GroundPosition               groundPosition{};      // stateLock
 
 		std::atomic_bool             rigCompatible{ false };
-		std::atomic_bool             effectiveDirectionalEnabled{ false };
 		std::atomic_bool             active{ false };
-		std::atomic_bool             loweredWeapon360Active{ false };
 		std::atomic_bool             lowered360Blocked{ false };
 		std::atomic_bool             interactionFacingBlocked{ false };
 		std::atomic_bool             combatSmoothActive{ false };
 		std::atomic_bool             combatAimCatchUpActive{ false };
-		std::atomic_bool             combatSnapAlignActive{ false };
 		std::atomic_bool             thirdPersonStateDirty{ false };
-		std::atomic_bool             scannerOpen{ false };
 		std::atomic_bool             osfMovementLocked{ false };
 		std::atomic_bool             nativeMovementOverride{ false };
 		std::atomic_bool             smoothMoverAllowed{ false };
 		std::atomic_bool             combatSmoothAllowed{ false };
-		std::atomic_bool             smoothValid{ false };
-		std::atomic_bool             walkMode{ false };
-		std::atomic_bool             sprinting{ false };
 		std::atomic_bool             sneaking{ false };
 		std::atomic_bool             powerTargetAimActive{ false };
 		std::atomic_bool             slideHeadingLock{ false };
-		std::atomic_bool             inReversalBrake{ false };
-		std::atomic_bool             inReversalPivot{ false };
-		std::atomic<float>           committedTurnSign{ 0.0f };
-		std::atomic<float>           activeTurnSign{ 0.0f };
-		std::atomic<float>           liveSpeedScale{ 1.0f };
 		std::atomic_bool             groundMovementLocked{ false };
-		std::atomic<float>           desiredTargetSpeed{ -1.0f };
 		std::atomic<float>           velX{ 0.0f };
 		std::atomic<float>           velY{ 0.0f };
 		std::atomic<float>           cmdVelX{ 0.0f };
 		std::atomic<float>           cmdVelY{ 0.0f };
-		std::atomic<float>           camWorldYaw{ 0.0f };
-		std::atomic_bool             hasCamWorldYaw{ false };
-		std::atomic<float>           camWorldPitch{ 0.0f };
-		std::atomic_bool             hasCamWorldPitch{ false };
-		std::atomic_bool             cameraFreeOrbiting{ false };
 		std::atomic<float>           lastFilterDt{ 1.0f / 60.0f };
-		std::atomic<double>          qpcInvFreqAtomic{ 0.0 };
 
-		std::mutex                               motionLock;
-		std::int64_t                             lastFilterQpc = 0;
-		Directional::AuthoritativeMotionSample   motion{};
-		Config::MovementSettings                 settings{};
-		std::atomic_bool                         hasStopHeading{ false };
+		MovementHandoff              movement{};
 
 		std::mutex                   rmLock;
 		RootMotionSlot               rmSlot{};
@@ -197,11 +176,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	};
 
 	[[nodiscard]] DirectionalRuntime& Runtime() noexcept;
-
-	void PublishMotion(
-		std::int64_t                           qpc,
-		float                                  deltaTime,
-		Directional::AuthoritativeMotionSample sample = {}) noexcept;
 
 	[[nodiscard]] RE::Setting& ScreenSpaceSetting() noexcept;
 	[[nodiscard]] ThirdPersonFreeRotState ReadThirdPersonFreeRot(const RE::ThirdPersonState& camera) noexcept;

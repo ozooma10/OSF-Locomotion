@@ -22,9 +22,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			static bool Modified(RE::Actor* actor)
 			{
 				auto& rt = Runtime();
-				if (actor && rt.loweredWeapon360Active.load(std::memory_order_relaxed) &&
-					rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
-					actor == RE::PlayerCharacter::GetSingleton()) {
+				if (actor && rt.active.load(std::memory_order_relaxed) &&
+					actor == RE::PlayerCharacter::GetSingleton() && IsInThirdPersonCameraNow() &&
+					rt.movement.Camera().loweredWeapon360) {
 					return true;
 				}
 				return Original(actor);
@@ -233,7 +233,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const bool osfScene = osfDecision.playing;
 			const bool holstered = player && IsPlayerHolstered(player, input);
 			const bool scannerOpen = ProbeHandScannerOpenMainThread();
-			rt.scannerOpen.store(scannerOpen, std::memory_order_relaxed);
 
 			if (player && !out.paused && rt.extDrive3DActive.load(std::memory_order_acquire)) {
 				const auto liveDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
@@ -270,8 +269,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			{
 				std::scoped_lock l{ rt.stateLock };
 				SelectSettingsLocked(out.paused);
-				const auto& feel = rt.settings.Active()->profile;
-				out.masterEnabled = rt.settings.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
+				const auto settings = rt.movement.Settings();
+				const auto& feel = settings->profile;
+				out.masterEnabled = rt.movement.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
 				out.enabledNow = out.masterEnabled && feel.enableDirectional;
 				out.motionMatchingEnabled = feel.enableMotionMatching;
 				out.combatLocomotionEnabled = feel.enableCombatLocomotion;
@@ -299,7 +299,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.osfBlocksLocomotion = out.facingBlocked,
 				});
 			}
-			rt.effectiveDirectionalEnabled.store(out.enabledNow, std::memory_order_relaxed);
 
 			const auto gate = EvaluateDirectionalGate({
 				.enabled = out.enabledNow,
@@ -365,30 +364,29 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				rt.was360ActiveIn3P = out.activeNow;
 			}
 
-			if (out.inThirdPersonNow && !rt.hasCamWorldYaw.load(std::memory_order_relaxed)) {
-				rt.camWorldYaw.store(preCamWorldYaw, std::memory_order_relaxed);
-				rt.hasCamWorldYaw.store(true, std::memory_order_release);
-			}
+			const bool steersPlayer = out.activeNow || combatSmoothGateNow;
 			rt.active.store(out.activeNow, std::memory_order_relaxed);
-			rt.loweredWeapon360Active.store(lowered360ActiveNow, std::memory_order_relaxed);
 			rt.combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
+			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
+				camera.directionalEnabled = out.enabledNow;
+				camera.loweredWeapon360 = lowered360ActiveNow;
+				camera.scannerOpen = scannerOpen;
+				if (out.inThirdPersonNow && !camera.worldYaw) {
+					camera.worldYaw = preCamWorldYaw;
+				}
+				if (!out.activeNow) {
+					steering.EndTurn();
+				}
+				if (!steersPlayer) {
+					rt.movement.StopSmoothing();
+					steering.walkMode = steering.sprinting = false;
+				}
+			});
 			rt.thirdPersonStateDirty.store(out.inThirdPersonNow, std::memory_order_release);
-			if (!out.activeNow && !combatSmoothGateNow) {
-				rt.inReversalBrake.store(false, std::memory_order_relaxed);
-				rt.inReversalPivot.store(false, std::memory_order_relaxed);
-				rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
-				rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
-				rt.smoothValid.store(false, std::memory_order_relaxed);
-				rt.walkMode.store(false, std::memory_order_relaxed);
-				rt.sprinting.store(false, std::memory_order_relaxed);
+			if (!steersPlayer) {
 				std::scoped_lock rml{ rt.rmLock };
 				rt.rmSlot.drive = {};
 				rt.rmSlot.qpc = 0;
-			} else if (!out.activeNow) {
-				rt.inReversalBrake.store(false, std::memory_order_relaxed);
-				rt.inReversalPivot.store(false, std::memory_order_relaxed);
-				rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
-				rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
 			}
 			return out;
 		}
@@ -404,39 +402,45 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			auto& rt = Runtime();
 			const auto freeRotEnabled = *reinterpret_cast<const std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
 			const float postCamWorldYaw = Wrap2Pi(third.currentYaw);
+			bool postFreeOrbit = false;
+			bool aimCatchUpNow = false;
 			if (pre.inThirdPersonNow) {
-				rt.camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
-				rt.hasCamWorldYaw.store(true, std::memory_order_release);
 				using IsFreeRotFn = bool (*)(const void*);
 				const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(self);
 				const bool nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(self);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
-				const bool postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
+				postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
 				const bool postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
 				                          ProbePlayerNativeAiming(player);
-				rt.cameraFreeOrbiting.store(postFreeOrbit, std::memory_order_relaxed);
-				const bool aimCatchUpNow =
+				aimCatchUpNow =
 					!pre.activeNow && pre.masterEnabled && pre.weaponDrawn && !pre.paused && !pre.facingBlocked && !postFreeOrbit &&
 					(postIsAiming || pre.weaponState == 2u || pre.lowered360Out.combatRaiseHeld || pre.lowered360Out.combatSnapAlignActive) &&
 					CanCorrectCombatAim(pre.enabledNow, pre.motionMatchingEnabled, pre.combatLocomotionEnabled);
-				rt.combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
-				rt.combatSnapAlignActive.store(aimCatchUpNow && pre.lowered360Out.combatSnapAlignActive, std::memory_order_relaxed);
-			} else {
-				rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
-				rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
 			}
+			rt.combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
 
+			std::optional<float> worldPitch;
 			if (auto* camRoot = cam ? cam->cameraRoot.get() : nullptr) {
 				// Row 1 of Starfield's row-vector NiMatrix3 is world forward (+Y).
 				const auto& fwd = camRoot->local.rotate.entry[1];
 				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
 					const float horiz = std::hypot(fwd.x, fwd.y);
 					if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
-						rt.camWorldPitch.store(std::atan2(fwd.z, horiz), std::memory_order_relaxed);
-						rt.hasCamWorldPitch.store(true, std::memory_order_relaxed);
+						worldPitch = std::atan2(fwd.z, horiz);
 					}
 				}
 			}
+
+			rt.movement.Update([&](SteeringState&, CameraState& camera) {
+				camera.combatSnapAlign = aimCatchUpNow && pre.lowered360Out.combatSnapAlignActive;
+				if (pre.inThirdPersonNow) {
+					camera.worldYaw = postCamWorldYaw;
+					camera.freeOrbiting = postFreeOrbit;
+				}
+				if (worldPitch) {
+					camera.worldPitch = worldPitch;
+				}
+			});
 		}
 
 		struct ThirdPersonUpdate

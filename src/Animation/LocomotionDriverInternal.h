@@ -238,6 +238,7 @@ namespace OSF::Locomotion::Animation
 			bool                       walkMode = false;
 			bool                       inReversalPivot = false;
 			bool                       combatMode = false;
+			bool                       combatSnapAlign = false;
 			bool                       lowerBodyOnly = false;
 		};
 

@@ -26,7 +26,7 @@ namespace OSF::Locomotion::Telemetry
 	struct PlayerFrameSample
 	{
 		Input::Snapshot                                    input{};
-		Movement::Directional::AuthoritativeMotionSample   authMotion{};
+		Movement::MovementFrame                            movement{};
 		std::uint32_t                                      inputFlags = 0u;
 		std::uint32_t                                      camState = 999u;
 		float                                              camYaw = 0.0f;
@@ -66,12 +66,10 @@ namespace OSF::Locomotion::Telemetry
 		bool                                               isWeaponLowered = false;
 		bool                                               isSneaking = false;
 		bool                                               wearingSpacesuit = false;
-		bool                                               scannerOpen = false;
 	};
 
 	[[nodiscard]] bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* holder) noexcept;
 
-	void ReadCameraInfo(std::uint32_t& outState, float& outYaw, float& outPitch) noexcept;
 
 	[[nodiscard]] PlayerFrameSample ProbePlayerFrame(
 		RE::PlayerCharacter*    player,

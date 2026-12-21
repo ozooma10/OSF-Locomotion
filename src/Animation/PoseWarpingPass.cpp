@@ -91,8 +91,7 @@ namespace OSF::Locomotion::Animation
 
 			// Clamp world pelvis yaw including authored hip lag so 135/180 turns cannot over-twist the spine.
 			outOffsetRootCw = sampled.offsetRootCw;
-			const bool combatSnapAlign = pass.combatMode && Movement::Directional::IsCombatSnapAlignActive();
-			if (pass.combatMode && !combatSnapAlign && !sampled.entering && !sampled.combatFreeOrbit &&
+			if (pass.combatMode && !pass.combatSnapAlign && !sampled.entering && !sampled.combatFreeOrbit &&
 			    !airStep.ownsPose && !slideStep.ownsPose && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
 			    !activeClip.isStop && !activeClip.isMicroStep && self.ActiveBank().hasIdleHipsRef &&
 			    self.waistBridge.com >= 0 && self.waistBridge.hips >= 0 &&

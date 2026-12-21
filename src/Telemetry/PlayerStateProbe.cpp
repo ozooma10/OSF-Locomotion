@@ -101,6 +101,55 @@ namespace OSF::Locomotion::Telemetry
 			static const auto* const instance = new GraphVarNames();
 			return *instance;
 		}
+
+		void ReadCameraInfo(
+			const Movement::CameraState& view,
+			std::uint32_t&               outState,
+			float&                       outYaw,
+			float&                       outPitch) noexcept
+		{
+			outState = 999u;
+			outYaw = 0.0f;
+			outPitch = 0.0f;
+			auto* cam = RE::PlayerCamera::GetSingleton();
+			if (!cam) {
+				return;
+			}
+			for (std::uint32_t i = 0; i < RE::CameraState::kTotal; ++i) {
+				if (cam->currentState == cam->cameraStates[i]) {
+					outState = i;
+					break;
+				}
+			}
+			if (view.worldPitch) {
+				outPitch = *view.worldPitch;
+			} else if (const auto* camRoot = cam->cameraRoot.get()) {
+				const auto& fwd = camRoot->world.rotate.entry[1];
+				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
+					const float horiz = std::hypot(fwd.x, fwd.y);
+					if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
+						outPitch = std::atan2(fwd.z, horiz);
+					}
+				}
+			}
+			if (view.worldYaw) {
+				outYaw = *view.worldYaw;
+				return;
+			}
+			if (outState != RE::CameraState::kThirdPerson) {
+				if (const auto* camRoot = cam->cameraRoot.get()) {
+					const auto& fwd = camRoot->world.rotate.entry[1];
+					if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::hypot(fwd.x, fwd.y) > 1e-4f) {
+						outYaw = Movement::Wrap2Pi(std::atan2(fwd.x, fwd.y));
+						return;
+					}
+				}
+			}
+			const auto* tp = cam->cameraStates[RE::CameraState::kThirdPerson];
+			if (State::IsThirdPersonState(tp)) {
+				outYaw = Movement::Wrap2Pi(static_cast<const RE::ThirdPersonState*>(tp)->currentYaw);
+			}
+		}
 	}
 
 	bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* holder) noexcept
@@ -120,50 +169,6 @@ namespace OSF::Locomotion::Telemetry
 		return false;
 	}
 
-	void ReadCameraInfo(std::uint32_t& outState, float& outYaw, float& outPitch) noexcept
-	{
-		outState = 999u;
-		outYaw = 0.0f;
-		outPitch = 0.0f;
-		auto* cam = RE::PlayerCamera::GetSingleton();
-		if (!cam) {
-			return;
-		}
-		for (std::uint32_t i = 0; i < RE::CameraState::kTotal; ++i) {
-			if (cam->currentState == cam->cameraStates[i]) {
-				outState = i;
-				break;
-			}
-		}
-		if (!Movement::Directional::TryGetCameraWorldPitch(outPitch)) {
-			if (const auto* camRoot = cam->cameraRoot.get()) {
-				const auto& fwd = camRoot->world.rotate.entry[1];
-				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
-					const float horiz = std::hypot(fwd.x, fwd.y);
-					if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
-						outPitch = std::atan2(fwd.z, horiz);
-					}
-				}
-			}
-		}
-		if (Movement::Directional::TryGetCameraWorldYaw(outYaw)) {
-			return;
-		}
-		if (outState != RE::CameraState::kThirdPerson) {
-			if (const auto* camRoot = cam->cameraRoot.get()) {
-				const auto& fwd = camRoot->world.rotate.entry[1];
-				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::hypot(fwd.x, fwd.y) > 1e-4f) {
-					outYaw = Movement::Wrap2Pi(std::atan2(fwd.x, fwd.y));
-					return;
-				}
-			}
-		}
-		const auto* tp = cam->cameraStates[RE::CameraState::kThirdPerson];
-		if (State::IsThirdPersonState(tp)) {
-			outYaw = Movement::Wrap2Pi(static_cast<const RE::ThirdPersonState*>(tp)->currentYaw);
-		}
-	}
-
 	PlayerFrameSample ProbePlayerFrame(
 		RE::PlayerCharacter*    player,
 		const RE::BSFadeNode*   rootNode,
@@ -174,7 +179,8 @@ namespace OSF::Locomotion::Telemetry
 	{
 		PlayerFrameSample s{};
 		s.input = Input::ReadSnapshot();
-		ReadCameraInfo(s.camState, s.camYaw, s.camPitch);
+		s.movement = Movement::Directional::ReadMovement();
+		ReadCameraInfo(s.movement.camera, s.camState, s.camYaw, s.camPitch);
 
 		s.isSprinting = State::IsSprinting(*player);
 		s.isSittingOrSleeping = State::IsSittingOrSleeping(*player);
@@ -188,9 +194,8 @@ namespace OSF::Locomotion::Telemetry
 		Animation::WeaponLoweredInput gunPosture{};
 		gunPosture.weaponState = s.weaponState;
 		s.isSneaking = hasCachedSneaking ? cachedSneaking : false;
-		s.authMotion = Movement::Directional::ReadAuthoritativeMotion();
 		using CastState = Movement::PowerCast::State;
-		const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, s.authMotion.hasSimDt ? s.authMotion.simDt : 0.0f);
+		const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, s.movement.motion.hasSimDt ? s.movement.motion.simDt : 0.0f);
 
 		bool gvIsSliding = false;
 		bool gvIsCasting = false;
@@ -355,7 +360,6 @@ namespace OSF::Locomotion::Telemetry
 			OSF_PERF_SCOPE(PerfStage::kComposeSpacesuitProbe);
 			s.wearingSpacesuit = ProbeVisibleSpacesuit(rootNode, modelNode, nowNs);
 		}
-		s.scannerOpen = Movement::Directional::IsScannerOpen();
 
 		std::uint32_t flags = kOSFInput_None;
 		if (s.input.usingGamepadStick)                flags |= kOSFInput_UsingGamepad;

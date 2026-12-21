@@ -104,7 +104,7 @@ namespace OSF::Locomotion::Telemetry
 			if (s.osfSceneActive)      bb.extFlags |= kOSFBBExt_OSFSceneActive;
 
 			bb.activeLeaseMask = leaseMask;
-			bb.simDtSec = s.authMotion.hasSimDt ? s.authMotion.simDt : 0.0f;
+			bb.simDtSec = s.movement.motion.hasSimDt ? s.movement.motion.simDt : 0.0f;
 			bb.inputMoveX = s.input.moveX;
 			bb.inputMoveY = s.input.moveY;
 			bb.inputFlags = s.inputFlags;
@@ -123,7 +123,7 @@ namespace OSF::Locomotion::Telemetry
 			bb.extFlags2 = priorPostBits;
 			if (s.hasSyncJumpState && s.syncJumpState == 3)          bb.extFlags2 |= kOSFBBExt2_BoostPackActive;
 			if (bus.QueryTeleportCarry(false).active)                bb.extFlags2 |= kOSFBBExt2_TeleportCarryActive;
-			if (s.scannerOpen)                                       bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
+			if (s.movement.camera.scannerOpen)                                       bb.extFlags2 |= kOSFBBExt2_ScannerOpen;
 			if (s.isClimbingLadder)                                  bb.extFlags2 |= kOSFBBExt2_ClimbingLadder;
 			if (s.isStaggered)                                       bb.extFlags2 |= kOSFBBExt2_Staggered;
 			if (s.isBleedingOut)                                     bb.extFlags2 |= kOSFBBExt2_BleedingOut;
@@ -145,7 +145,7 @@ namespace OSF::Locomotion::Telemetry
 		{
 			Animation::FrameContext ctx{};
 			ctx.nowSec = nowSec;
-			ctx.motion = s.authMotion;
+			ctx.movement = s.movement;
 			ctx.capsulePos = { rootNode.world.translate.x, rootNode.world.translate.y, rootNode.world.translate.z };
 			ctx.headingRad = player->data.angle.z;
 			ctx.cameraYawRad = s.camYaw;
@@ -184,7 +184,7 @@ namespace OSF::Locomotion::Telemetry
 			ctx.animObjActive = s.animObjActive;
 			ctx.isPowerCasting = s.isPowerCasting;
 			ctx.isPowerTargetAim = s.isPowerTargetAim;
-			ctx.isScannerOpen = s.scannerOpen;
+			ctx.isScannerOpen = s.movement.camera.scannerOpen;
 			ctx.isWearingSpacesuit = s.wearingSpacesuit;
 			ctx.osfBlocksLocomotion = s.osfBlocksLocomotion;
 			ctx.hasPreRoot = preRoot.has_value();
@@ -192,8 +192,8 @@ namespace OSF::Locomotion::Telemetry
 			if (preRoot) ctx.preRoot = *preRoot;
 			ctx.input = s.input;
 			// Do not suppress a newer direction if the UI caught up after filtering.
-			if (s.authMotion.hasVelocity && s.authMotion.releasedKey &&
-			    s.authMotion.releasedKey == s.input.held.buttons.ReleaseId()) {
+			if (s.movement.motion.hasVelocity && s.movement.motion.releasedKey &&
+			    s.movement.motion.releasedKey == s.input.held.buttons.ReleaseId()) {
 				ctx.input.moveX = ctx.input.moveY = 0.0f;
 			}
 			return ctx;

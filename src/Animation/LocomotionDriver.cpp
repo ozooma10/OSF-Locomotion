@@ -96,7 +96,7 @@ namespace OSF::Locomotion::Animation
 		{
 			const auto& pos = ctx.capsulePos;
 			self.wall.Update(allowWall, ctx.nowSec, clampedDt, pos.x, pos.y, pos.z, ctx.cameraYawRad,
-				ctx.input.moveX, ctx.input.moveY, ctx.motion.velX, ctx.motion.velY,
+				ctx.input.moveX, ctx.input.moveY, ctx.movement.motion.velX, ctx.movement.motion.velY,
 				[&](float ux, float uy, float reach, float height) noexcept -> WallHit {
 					void* world = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
 					if (!world) return {};
@@ -458,7 +458,7 @@ namespace OSF::Locomotion::Animation
 			gbdYieldIn.visualWorldHeadingRad = ctx.headingRad;
 			gbdYieldIn.isSprinting = ctx.isSprinting;
 			gbdYieldIn.isSneaking = ctx.isSneaking;
-			(void)groundedDynamics.Update(gbdYieldIn, ctx.motion.settings->profile.bodyDynamics);
+			(void)groundedDynamics.Update(gbdYieldIn, ctx.movement.settings->profile.bodyDynamics);
 		}
 
 		if (mode == DriveMode::kReleasing) {
@@ -617,10 +617,10 @@ namespace OSF::Locomotion::Animation
 		{
 			std::scoped_lock l{ m_impl->lock };
 			status.loaded = m_impl->loaded.load(std::memory_order_relaxed);
-			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.motion.settings && ctx.motion.settings->profile.enabled;
+			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.movement.settings && ctx.movement.settings->profile.enabled;
 			status.visualHeadingRad = ctx.headingRad;
 			const bool allowRigWarn = !ctx.isFirstPerson && (ctx.cameraState == RE::CameraState::kThirdPerson);
-			if (!status.loaded || !ctx.motion.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
+			if (!status.loaded || !ctx.movement.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
@@ -637,10 +637,12 @@ namespace OSF::Locomotion::Animation
 			Movement::Directional::SetRigCompatible(true);
 
 			float* localBuf = reinterpret_cast<float*>(modelNode->rig->local->data);
-			const auto& authMotion = ctx.motion;
+			const auto& authMotion = ctx.movement.motion;
+			const auto& steering = ctx.movement.steering;
+			const auto& camera = ctx.movement.camera;
 			float clampedDt = 1.0f / 60.0f;
 			m_impl->AdvanceClockAndZHistory(ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt);
-			const auto& feelCfg = authMotion.settings->profile;
+			const auto& feelCfg = ctx.movement.settings->profile;
 
 			const auto interactYield = m_impl->interactionGuard.Update({
 				.nowSec = ctx.nowSec,
@@ -665,8 +667,8 @@ namespace OSF::Locomotion::Animation
 				.driverEnabled = status.enabled,
 				.enableMotionMatching = feelCfg.enableMotionMatching,
 				.enableCombatLocomotion = feelCfg.enableCombatLocomotion,
-				.directionalEnabled = Movement::Directional::IsEnabled(),
-				.loweredWeapon360Active = (ctx.weaponState != 0) && Movement::Directional::IsLoweredWeapon360Active(),
+				.directionalEnabled = camera.directionalEnabled,
+				.loweredWeapon360Active = (ctx.weaponState != 0) && camera.loweredWeapon360,
 				.holsteredBankLoaded = m_impl->holsteredBank.loaded,
 				.combatBankLoaded = m_impl->combatBank.loaded,
 				.combatSlideConfigured = m_impl->combatBank.slide.IsConfigured(),
@@ -745,14 +747,14 @@ namespace OSF::Locomotion::Animation
 
 			const bool blocked = m_impl->wall.Blocked();
 			const float matchMoveMag = blocked ? Math::FastHypot(ctx.input.moveX, ctx.input.moveY) : rawMoveMag;
-			const bool inReversalPivot = !combatMode && !blocked && Movement::Directional::InReversalPivot();
-			const float committedTurnSign = !combatMode && !blocked ? Movement::Directional::CommittedTurnSign() : 0.0f;
-			const float activeTurnSign = !combatMode && !blocked ? Movement::Directional::ActiveTurnSign() : 0.0f;
-			const bool walkMode = Movement::Directional::IsWalkMode();
-			const float liveSpeedScale = Movement::Directional::LiveSpeedScale();
-			const float desiredPhysSpeed = blocked ? Math::FastHypot(authMotion.velX, authMotion.velY) : Movement::Directional::DesiredTargetSpeedMps();
+			const bool inReversalPivot = !combatMode && !blocked && steering.reversalPivot;
+			const float committedTurnSign = !combatMode && !blocked ? steering.committedTurnSign : 0.0f;
+			const float activeTurnSign = !combatMode && !blocked ? steering.activeTurnSign : 0.0f;
+			const bool walkMode = steering.walkMode;
+			const float liveSpeedScale = steering.speedScale;
+			const float desiredPhysSpeed = blocked ? Math::FastHypot(authMotion.velX, authMotion.velY) : steering.targetSpeedMps;
 			const bool effectiveSprint = !ctx.isSneaking && Movement::HasActiveMoveInput(matchMoveMag) && !walkMode &&
-			                             (ctx.isSprinting || (!combatMode && Movement::Directional::IsSprinting()));
+			                             (ctx.isSprinting || (!combatMode && steering.sprinting));
 			const bool likelyStationaryCombat = combatMode && (m_impl->mode == DriveMode::kActive) &&
 			                                    !rawHasMoveInput &&
 			                                    (m_impl->trajectory.SmoothedSpeedXY() < 0.30f);
@@ -829,8 +831,8 @@ namespace OSF::Locomotion::Animation
 					CarryWalkSupport(query, m_impl->footLock);
 				}
 			}
-			Movement::Directional::UpdateCapsuleVelocity(blocked ? rawCtx.motion.velX : m_impl->trajectory.SmoothedVelX(),
-				blocked ? rawCtx.motion.velY : m_impl->trajectory.SmoothedVelY());
+			Movement::Directional::UpdateCapsuleVelocity(blocked ? rawCtx.movement.motion.velX : m_impl->trajectory.SmoothedVelX(),
+				blocked ? rawCtx.movement.motion.velY : m_impl->trajectory.SmoothedVelY());
 
 			float liveLFoot[3]{};
 			float liveRFoot[3]{};
@@ -988,6 +990,7 @@ namespace OSF::Locomotion::Animation
 					.walkMode = walkMode,
 					.inReversalPivot = inReversalPivot,
 					.combatMode = combatMode,
+					.combatSnapAlign = camera.combatSnapAlign && !gate.interactionFacingBlocked,
 					.lowerBodyOnly = lowerBodyOnly,
 				};
 				SampledFrame sampled{};
@@ -1037,7 +1040,7 @@ namespace OSF::Locomotion::Animation
 #endif
 			}
 			Movement::Directional::EndSettingsCompose(
-				authMotion.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));
+				ctx.movement.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));
 		}
 
 		// Dispatch native BGSFootstepManager outside m_impl->lock.

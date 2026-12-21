@@ -103,7 +103,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							(holsteredActive
 								? rt.smoothMoverAllowed.load(std::memory_order_relaxed)
 								: rt.combatSmoothAllowed.load(std::memory_order_relaxed)) &&
-							rt.smoothValid.load(std::memory_order_relaxed);
+							rt.movement.Smoothing();
 
 						if (useSmooth) {
 							move.smoothGround = holsteredActive;
@@ -115,9 +115,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							const float stepDist = std::hypot(dPos[0], dPos[1]);
 							const float inputMag = std::hypot(input.moveX, input.moveY);
 							if (inputMag > 0.08f && stepDist > 1e-6f) {
-								const float camWorldYaw = rt.hasCamWorldYaw.load(std::memory_order_acquire)
-									? rt.camWorldYaw.load(std::memory_order_relaxed)
-									: actorHeading;
+								const float camWorldYaw = rt.movement.Camera().worldYaw.value_or(actorHeading);
 								const float desiredWorldYaw = Wrap2Pi(camWorldYaw + std::atan2(input.moveX, input.moveY));
 								const float headingErr = WrapPi(desiredWorldYaw - actorHeading);
 								if (std::abs(headingErr) > 0.005f) {
@@ -200,11 +198,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					const bool aiming = rt.powerTargetAimActive.load(std::memory_order_relaxed);
 					const bool canTurn = !rt.osfMovementLocked.load(std::memory_order_relaxed) &&
 						!rt.groundMovementLocked.load(std::memory_order_relaxed);
-					const bool checkAim = aiming && canTurn && Audio::Footsteps::IsPowerTargetAimActive() &&
-						rt.hasCamWorldYaw.load(std::memory_order_acquire);
-					const bool checkStop = !aiming && canTurn && rt.hasStopHeading.load(std::memory_order_acquire);
+					const auto aimYaw = aiming && canTurn && Audio::Footsteps::IsPowerTargetAimActive()
+						? rt.movement.Camera().worldYaw
+						: std::nullopt;
+					const bool checkStop = !aiming && canTurn && rt.movement.HasStopHeading();
 					bool appliedSmoothThisCall = false;
-					if (!handledExternalDrive && (!move.appliedDelta || checkStop || checkAim)) {
+					if (!handledExternalDrive && (!move.appliedDelta || checkStop || aimYaw)) {
 						const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
 						const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
 						if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
@@ -218,15 +217,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 									(holsteredActive
 										? rt.smoothMoverAllowed.load(std::memory_order_relaxed)
 										: rt.combatSmoothAllowed.load(std::memory_order_relaxed)) &&
-									rt.smoothValid.load(std::memory_order_relaxed);
+									rt.movement.Smoothing();
 								if (!specialInput && useSmooth) {
 									const float dt = ResolveCommitDt(deltaTime);
-									if (checkAim && holsteredActive && State::WeaponState(*player) == 0u) {
-										const auto camera = rt.camWorldYaw.load(std::memory_order_relaxed);
-										const auto turn = ComputeTargetCastAimYawVel(camera, player->data.angle.z, dt) * dt;
+									if (aimYaw && holsteredActive && State::WeaponState(*player) == 0u) {
+										const auto turn = ComputeTargetCastAimYawVel(*aimYaw, player->data.angle.z, dt) * dt;
 										CommitHeadingDelta(turn, dRot[2], move.appliedDelta, dPos[0], dPos[1]);
 									} else if (checkStop && holsteredActive) {
-										const auto motion = Directional::ReadAuthoritativeMotion();
+										const auto motion = Directional::ReadMovement().motion;
 										if (motion.hasVelocity && motion.stopHeading.crouching == rt.sneaking.load(std::memory_order_relaxed)) {
 											motion.stopHeading.Commit(player->data.angle.z, dt,
 												std::hypot(input.moveX, input.moveY), dRot[2],
@@ -275,14 +273,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						LARGE_INTEGER now{};
 						QueryPerformanceCounter(&now);
 						const float heading = Wrap2Pi(player->data.angle.z + dRot[2]);
-						std::scoped_lock lock{ rt.motionLock };
-						auto& trace = rt.motion.trace;
-						if (trace.filterQpc && now.QuadPart >= trace.filterQpc) {
-							trace.commitQpc = now.QuadPart;
-							trace.commitLocalX = dPos[0];
-							trace.commitLocalY = dPos[1];
-							trace.commitHeading = heading;
-						}
+						rt.movement.UpdateTrace([&](Telemetry::MovementTrace& trace) {
+							if (trace.filterQpc && now.QuadPart >= trace.filterQpc) {
+								trace.commitQpc = now.QuadPart;
+								trace.commitLocalX = dPos[0];
+								trace.commitLocalY = dPos[1];
+								trace.commitHeading = heading;
+							}
+						});
 					}
 				}
 #endif
@@ -336,20 +334,21 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		}
 
 		void ApplyCombatAimCatchUp(
-			std::byte* outBytes,
-			float      camWorldYaw,
-			float      actorHeading,
-			float      deltaTime,
-			float      inputMag,
-			float      measuredVx,
-			float      measuredVy) noexcept
+			std::byte*         outBytes,
+			const CameraState& camera,
+			float              camWorldYaw,
+			float              actorHeading,
+			float              deltaTime,
+			float              inputMag,
+			float              measuredVx,
+			float              measuredVy) noexcept
 		{
 			auto& rt = Runtime();
-			bool snapAlignNow = rt.combatSnapAlignActive.load(std::memory_order_relaxed);
+			bool snapAlignNow = camera.combatSnapAlign;
 			if (snapAlignNow && std::abs(WrapPi(camWorldYaw - actorHeading)) <= 0.05f) {
 				std::scoped_lock l{ rt.stateLock };
 				rt.lowered360Ctrl.NotifySnapAligned();
-				rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
+				rt.movement.Update([](SteeringState&, CameraState& live) { live.combatSnapAlign = false; });
 				snapAlignNow = false;
 			}
 			auto* angVelZPtr = reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset);
@@ -359,7 +358,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				*angVelZPtr,
 				deltaTime,
 				/*isAimingOrDrawing=*/true,
-				rt.cameraFreeOrbiting.load(std::memory_order_relaxed),
+				camera.freeOrbiting,
 				inputMag,
 				std::hypot(measuredVx, measuredVy),
 				/*allowMovingSnap=*/snapAlignNow,
@@ -419,15 +418,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 				auto input = Input::ReadSnapshot();
 				const float actorHeading = Wrap2Pi(player->data.angle.z);
-				const float camWorldYaw = rt.hasCamWorldYaw.load(std::memory_order_acquire)
-					? rt.camWorldYaw.load(std::memory_order_relaxed)
-					: actorHeading;
+				const auto camera = rt.movement.Camera();
+				const float camWorldYaw = camera.worldYaw.value_or(actorHeading);
 				const float measuredVx = rt.velX.load(std::memory_order_relaxed);
 				const float measuredVy = rt.velY.load(std::memory_order_relaxed);
 				const float inputMag = std::hypot(input.moveX, input.moveY);
 				rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
-				LARGE_INTEGER nowFilterQpc{};
-				QueryPerformanceCounter(&nowFilterQpc);
 
 				auto* outBytes = reinterpret_cast<std::byte*>(outData);
 				const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
@@ -458,14 +454,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 					rt.cmdVelX.store(seedVx, std::memory_order_relaxed);
 					rt.cmdVelY.store(seedVy, std::memory_order_relaxed);
-					rt.smoothValid.store(false, std::memory_order_relaxed);
-					PublishMotion(nowFilterQpc.QuadPart, deltaTime);
-					rt.inReversalBrake.store(false, std::memory_order_relaxed);
-					rt.inReversalPivot.store(false, std::memory_order_relaxed);
+					rt.movement.PublishExternalDriveTick(deltaTime);
 					return;
 				}
 				if ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson) {
-					PublishMotion(nowFilterQpc.QuadPart, deltaTime);
+					rt.movement.PublishYieldedTick(deltaTime);
 					return;
 				}
 
@@ -477,9 +470,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool powerTargetAim = holsteredActive && !weaponDrawnNow && rt.powerTargetAimActive.load(std::memory_order_relaxed);
 
 				if (!holsteredActive && !combatSmoothActive) {
-					PublishMotion(nowFilterQpc.QuadPart, deltaTime);
+					rt.movement.PublishYieldedTick(deltaTime);
 					if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
-						ApplyCombatAimCatchUp(outBytes, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
+						ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
 					}
 					return;
 				}
@@ -502,20 +495,23 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
 				const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
 				const auto key = driving ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
-				const bool continuing = driving && rt.smoothValid.load(std::memory_order_relaxed);
+				const bool continuing = driving && rt.movement.Smoothing();
 				const bool confirmedNeutral = continuing && key && vanillaOutSpeed == 0.0f &&
 				                              ConfirmKeyboardRelease(input.held.buttons);
 
 				SmoothMover::StepOutput smoothOut{};
 				GaitSpeedResolver::Output gaitOut{};
-				Directional::AuthoritativeMotionSample sample{};
+				MotionSample sample{};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
+				LARGE_INTEGER nowFilterQpc{};
+				QueryPerformanceCounter(&nowFilterQpc);
 				sample.trace.inputX = input.moveX;
 				sample.trace.inputY = input.moveY;
 #endif
 				{
 					std::scoped_lock l{ rt.stateLock };
-					const auto& feel = rt.settings.Active()->profile;
+					const auto settings = rt.movement.Settings();
+					const auto& feel = settings->profile;
 					auto moverCfg = feel.mover;
 					surface.ApplyTo(moverCfg);
 					const bool earlyRelease = rt.releaseGuard.Update(key, vanillaOutSpeed,
@@ -639,16 +635,25 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						sample.trace.stopHeading = smoothOut.stopHeading.target;
 #endif
 					}
-					PublishMotion(nowFilterQpc.QuadPart, deltaTime, sample);
-				}
 
-				rt.sprinting.store(gaitOut.sprinting, std::memory_order_relaxed);
-				rt.walkMode.store(gaitOut.walkMode, std::memory_order_relaxed);
-				rt.liveSpeedScale.store(gaitOut.effectiveSpeedScale, std::memory_order_relaxed);
-				rt.groundMovementLocked.store(gaitOut.movementLocked, std::memory_order_relaxed);
-				rt.desiredTargetSpeed.store(
-					holsteredActive ? gaitOut.SpeedOverride() : -1.0f,
-					std::memory_order_relaxed);
+					SteeringState steering{
+						.walkMode = gaitOut.walkMode,
+						.sprinting = gaitOut.sprinting,
+						.speedScale = gaitOut.effectiveSpeedScale,
+					};
+					if (holsteredActive) {
+						steering.reversalBrake = smoothOut.inReversalBrake;
+						steering.reversalPivot = smoothOut.inReversalPivot;
+						steering.committedTurnSign = smoothOut.committedTurnSign;
+						steering.activeTurnSign = smoothOut.activeTurnSign;
+						steering.targetSpeedMps = gaitOut.SpeedOverride();
+					}
+					// Smoothing goes live with this publication, so its command must already be in place.
+					rt.cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
+					rt.cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
+					rt.groundMovementLocked.store(gaitOut.movementLocked, std::memory_order_relaxed);
+					rt.movement.PublishTick(deltaTime, sample, steering, smoothAllowed);
+				}
 
 				const bool slideHeadingLock = holsteredActive &&
 					rt.slideHeadingLock.load(std::memory_order_relaxed) &&
@@ -656,22 +661,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				if (holsteredActive && (!nativeOverride || slideHeadingLock || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 				} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
-					ApplyCombatAimCatchUp(outBytes, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
-				}
-
-				rt.cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
-				rt.cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
-				rt.smoothValid.store(smoothAllowed, std::memory_order_relaxed);
-				if (holsteredActive) {
-					rt.inReversalBrake.store(smoothOut.inReversalBrake, std::memory_order_relaxed);
-					rt.inReversalPivot.store(smoothOut.inReversalPivot, std::memory_order_relaxed);
-					rt.committedTurnSign.store(smoothOut.committedTurnSign, std::memory_order_relaxed);
-					rt.activeTurnSign.store(smoothOut.activeTurnSign, std::memory_order_relaxed);
-				} else {
-					rt.inReversalBrake.store(false, std::memory_order_relaxed);
-					rt.inReversalPivot.store(false, std::memory_order_relaxed);
-					rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
-					rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
+					ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
 				}
 			}
 

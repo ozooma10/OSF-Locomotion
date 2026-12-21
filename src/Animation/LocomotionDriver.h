@@ -29,7 +29,7 @@ namespace OSF::Locomotion::Animation
 	struct FrameContext
 	{
 		double            nowSec = 0.0;
-		Movement::Directional::AuthoritativeMotionSample motion{};
+		Movement::MovementFrame movement{};
 		RigMath::Vec3     capsulePos{};
 		float             headingRad = 0.0f;
 		float             cameraYawRad = 0.0f;
