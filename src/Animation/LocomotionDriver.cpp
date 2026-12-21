@@ -3495,16 +3495,17 @@ namespace OSF::Locomotion::Animation
 			const bool sprintReach = wallReach.Sprint();
 			const bool approaching = reaching && wall.CanReach();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			auto* reachTrace = secondaryDbg.wallStudy;
-			auto* stepTrace = reachTrace + 16;
-			wall.Trace(reachTrace + 9);
-			secondaryDbg.wallStudy[22] = ctx.isWearingSpacesuit ? 1.f : 0.f;
-			secondaryDbg.wallStudy[23] = ctx.isMantling ? 1.f : 0.f;
-			secondaryDbg.wallStudy[24] = float(ctx.weaponState);
-			secondaryDbg.wallStudy[25] = ikDbg.flatWallFloor ? 1.f : 0.f;
+			auto& ws = secondaryDbg.wallStudy;
+			auto* reachTrace = &ws.reach;
+			auto* stepTrace = &ws.step;
+			wall.Trace(ws.response);
+			ws.wearingSpacesuit = ctx.isWearingSpacesuit ? 1.f : 0.f;
+			ws.mantling = ctx.isMantling ? 1.f : 0.f;
+			ws.weaponState = float(ctx.weaponState);
+			ws.flatWallFloor = ikDbg.flatWallFloor ? 1.f : 0.f;
 #else
-			constexpr float* reachTrace = nullptr;
-			constexpr float* stepTrace = nullptr;
+			constexpr Telemetry::WallReachTrace* reachTrace = nullptr;
+			constexpr Telemetry::WallStepTrace* stepTrace = nullptr;
 #endif
 			wallStep.Apply(displayedPose, leftLegChain, rightLegChain, ctx.preRoot,
 				canBrace && ctx.hasPreRoot && !query.slopeState && ikDbg.flatWallFloor,
@@ -4762,12 +4763,13 @@ namespace OSF::Locomotion::Animation
 					status.upperOwner = m_impl->ActiveUpperOwnerName(ctx, lowerBodyOnly);
 					status.yieldReason = "none";
 					status.secondary = m_impl->secondaryDbg;
-					status.secondary.wallStudy[26] = m_impl->wall.Braking() ? 1.f : 0.f;
-					status.secondary.wallStudy[27] = static_cast<float>(airStep.phase);
-					status.secondary.wallStudy[28] = preVisualHeading;
-					status.secondary.wallStudy[29] = airIn.travel.velX;
-					status.secondary.wallStudy[30] = airIn.travel.velY;
-					status.secondary.wallStudy[31] = status.visualHeadingRad;
+					auto& ws = status.secondary.wallStudy;
+					ws.braking = m_impl->wall.Braking() ? 1.f : 0.f;
+					ws.airPhase = static_cast<float>(airStep.phase);
+					ws.airYaw = preVisualHeading;
+					ws.airVelX = airIn.travel.velX;
+					ws.airVelY = airIn.travel.velY;
+					ws.visualYaw = status.visualHeadingRad;
 #endif
 				}
 			}

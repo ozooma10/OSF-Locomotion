@@ -93,7 +93,7 @@ namespace OSF::Locomotion::Animation
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		float wallBrace = 0.0f;
 		bool  wallBlocked = false;
-		float wallStudy[32]{};
+		Telemetry::WallStudyTrace wallStudy{};
 #endif
 	};
 

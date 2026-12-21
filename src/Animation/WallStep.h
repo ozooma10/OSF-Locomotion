@@ -14,7 +14,7 @@ namespace OSF::Locomotion::Animation
 
 		void Apply(std::vector<Matching::InertialPoseJoint>& pose, const LegChainIndices& left,
 			const LegChainIndices& right, const RigMath::Transform& root, bool eligible, bool planted,
-			float dt, float* trace, bool sprint = false, bool braking = false, bool runApproach = false) noexcept
+			float dt, Telemetry::WallStepTrace* trace, bool sprint = false, bool braking = false, bool runApproach = false) noexcept
 		{
 			if (!eligible || !(dt > 0 && dt <= .15f) || !Valid(left, pose.size()) || !Valid(right, pose.size())) {
 				Reset();
@@ -136,12 +136,12 @@ namespace OSF::Locomotion::Animation
 			if (RigMath::Length(m_last) > .0001f)
 				(void)SolveTwoBoneLeg(pose, leg, fk.footPos + m_last, nullptr, &fk);
 			if (!trace) return;
-			trace[0] = float(m_side + 1);
-			trace[1] = phase;
-			trace[2] = RigMath::LengthXY(m_last);
-			trace[3] = dz;
-			trace[4] = foot.z;
-			trace[5] = other.z;
+			trace->side = float(m_side + 1);
+			trace->phase = phase;
+			trace->holdXY = RigMath::LengthXY(m_last);
+			trace->dz = dz;
+			trace->supportToeZ = foot.z;
+			trace->otherToeZ = other.z;
 		}
 
 	private:

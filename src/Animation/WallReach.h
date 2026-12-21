@@ -139,11 +139,11 @@ namespace OSF::Locomotion::Animation
 		// the previous local rotations without chasing the wall through a turn.
 		void Apply(std::vector<Matching::InertialPoseJoint>& pose, const ArmClearanceChainIndices& chain, bool allowed,
 				   bool requested, float speed, float nx, float ny, float distance, float heading, float dt, bool suit,
-				   float* trace = nullptr) noexcept
+				   Telemetry::WallReachTrace* trace = nullptr) noexcept
 		{
 			if (trace) {
-				trace[0] = distance;
-				trace[1] = requested ? 1.f : 0.f;
+				trace->distance = distance;
+				trace->requested = requested ? 1.f : 0.f;
 			}
 			if (!m_bound || !allowed || !chain.Valid() || !(dt > 0 && dt <= .15f))
 			{
@@ -180,7 +180,7 @@ namespace OSF::Locomotion::Animation
 			const V right = {front.y, -front.x, 0}, up = {0, 0, 1};
 			const V facing = chest.rot.apply(forward);
 			const float facingDot = front.dot(facing);
-			if (trace) trace[2] = facingDot;
+			if (trace) trace->facingDot = facingDot;
 			const bool reach = requested && facingDot > .48f;
 			if (reach && m_take < 0)
 			{
@@ -202,8 +202,8 @@ namespace OSF::Locomotion::Animation
 			}
 			const float weight = ease(m_envelope);
 			if (trace) {
-				trace[3] = weight;
-				trace[4] = float(m_take + 1);
+				trace->weight = weight;
+				trace->take = float(m_take + 1);
 			}
 			if (reach)
 			{
@@ -222,7 +222,7 @@ namespace OSF::Locomotion::Animation
 					if (!(a > .12f && a < .42f && b > .12f && b < .42f))
 					{
 						Reset();
-						if (trace) trace[3] = 0;
+						if (trace) trace->weight = 0.f;
 						return;
 					}
 					const float h = (m_take >= 2 ? 1.32f : 1.36f) + ((m_take & 1) == side ? .014f : -.014f);
@@ -239,7 +239,7 @@ namespace OSF::Locomotion::Animation
 					if (!(z.dot(z) > .99f))
 					{
 						Reset();
-						if (trace) trace[3] = 0;
+						if (trace) trace->weight = 0.f;
 						return;
 					}
 					const Q upper = Q::basis(u, z.cross(u), z), lower = Q::basis(v, z.cross(v), z);
@@ -302,8 +302,8 @@ namespace OSF::Locomotion::Animation
 					j.next(hand);
 				}
 				if (trace) {
-					trace[5 + i] = distance - front.dot(j.pos);
-					trace[7 + i] = j.pos.z;
+					trace->wristClearance[i] = distance - front.dot(j.pos);
+					trace->wristZ[i] = j.pos.z;
 				}
 			}
 		}

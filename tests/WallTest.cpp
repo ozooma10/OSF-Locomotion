@@ -36,14 +36,14 @@ void run(int hz, int gait, bool suit)
 		wall.Update(allowed, frame * double(dt), dt, 0, y, 0, 0, x, my, vx, vy, [&](float, float, float reach, float h) {
 			return (toward && .37f - y <= reach && (h < 1.f || high)) ? WallHit{.37f - y, 0, -1} : WallHit{};
 		});
-		float trace[9]{};
+		Telemetry::WallReachTrace trace{};
 		auto pose = bind;
 		auto untracedPose = bind;
 		auto untraced = study;
 		untraced.Apply(untracedPose, chain, allowed, wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(),
 			wall.Plane(), 0, dt, suit);
 		study.Apply(pose, chain, allowed, wall.CanReach(), wall.Incoming(), wall.NormalX(), wall.NormalY(), wall.Plane(), 0,
-					dt, suit, trace);
+					dt, suit, &trace);
 		for (std::size_t i = 0; i < pose.size(); ++i)
 			require(std::ranges::equal(pose[i].rot, untracedPose[i].rot), "wall pose depends on recording");
 		for (auto& j : pose)
@@ -55,19 +55,19 @@ void run(int hz, int gait, bool suit)
 		}
 		require(pose[0].pos[2] == bind[0].pos[2] && pose[0].rot[3] == 1.f, "root changed");
 		require(toward || (!wall.Blocked() && my == -1), "escape blocked");
-		if (trace[3] >= .15f)
-			for (int j : {5, 6})
-				require(trace[j] > 0, "wrist crossed plane during blend");
+		if (trace.weight >= .15f)
+			for (float clearance : trace.wristClearance)
+				require(clearance > 0, "wrist crossed plane during blend");
 		if (!allowed || !high)
-			require(trace[3] == 0, "unexpected ownership");
+			require(trace.weight == 0, "unexpected ownership");
 		if (frame > hz * 1.2 && toward && allowed && high)
 		{
-			require(trace[3] > .999f, "not held");
-			require((trace[4] >= 3) == bool(gait), "approach gait lost");
-			for (int j : {5, 6})
-				require(std::abs(trace[j] - (suit ? .055f : .035f)) < .001f, "plane error");
+			require(trace.weight > .999f, "not held");
+			require((trace.take >= 3) == bool(gait), "approach gait lost");
+			for (float clearance : trace.wristClearance)
+				require(std::abs(clearance - (suit ? .055f : .035f)) < .001f, "plane error");
 		}
-		return trace[3];
+		return trace.weight;
 	};
 	for (int f = 0; f <= 2 * hz; ++f)
 		test(f, true, true, true);
@@ -84,9 +84,9 @@ void run(int hz, int gait, bool suit)
 	for (float slow : {0.f, .5f, 1.6f})
 	{
 		auto pose = bind;
-		float trace[9]{};
-		study.Apply(pose, chain, true, true, slow, 0, -1, .37f, 0, dt, suit, trace);
-		require(trace[3] == 0, "spurious reach at rest");
+		Telemetry::WallReachTrace trace{};
+		study.Apply(pose, chain, true, true, slow, 0, -1, .37f, 0, dt, suit, &trace);
+		require(trace.weight == 0, "spurious reach at rest");
 	}
 	std::printf("wall,%d,%s,%s,passed\n", hz, gait ? "sprint" : "run", suit ? "suit" : "clothing");
 }
@@ -180,8 +180,8 @@ void regression(int hz)
 				auto p = rest;
 				p[side ? 2 : 6].pos[2] = .21f;
 				p[side ? 6 : 2].pos[1] = partial ? .026f * (i-3) : 0.f;
-				float trace[6]{};
-				supportStep.Apply(p,a,b,{},true,impact.CanStep(sprint),dt,trace,sprint,impact.Braking(),!sprint);
+				Telemetry::WallStepTrace trace{};
+				supportStep.Apply(p,a,b,{},true,impact.CanStep(sprint),dt,&trace,sprint,impact.Braking(),!sprint);
 				if (partial) {
 					require(std::abs(ComputeLegFk(p,side ? b : a).footPos.y)<.002f, "early toe recoil");
 				}
@@ -194,11 +194,11 @@ void regression(int hz)
 			const float now=i*dt;
 			pose[side ? 2 : 6].pos[2]=now<.105f?.24f:0.f;
 			pose[side ? 6 : 2].pos[1]=std::min(.12f,now*1.1f);
-			float trace[6]{};
-			step.Apply(pose,a,b,{},true,true,dt,trace);
+			Telemetry::WallStepTrace trace{};
+			step.Apply(pose,a,b,{},true,true,dt,&trace);
 			const auto fk=ComputeLegFk(pose,side?b:a);
 			require(fk.footPos.IsFinite() && pose[0].pos[2]==.82f,"invalid leg or changed root");
-			if(now<.1f) require(trace[1]==0,"premature step");
+			if(now<.1f) require(trace.phase==0,"premature step");
 			if(now>.105f && fk.footPos.z>.12f) lifted=true;
 			if(now>.38f) require(std::abs(fk.footPos.z-.10f)<.001f,"lingering adjustment");
 		}
@@ -217,13 +217,13 @@ void regression(int hz)
 					stance.pos[1] = drift;
 					pose[side ? 2 : 6].pos[2] = .27f;
 					const bool plant = !reverse || now < .042f;
-					float trace[6]{};
-					impact.Apply(pose, a, b, {}, true, plant, dt, trace, true);
+					Telemetry::WallStepTrace trace{};
+					impact.Apply(pose, a, b, {}, true, plant, dt, &trace, true);
 					const auto foot = ComputeLegFk(pose, side ? b : a);
 					require(foot.footPos.IsFinite() && pose[0].pos[2] == .82f, "invalid sprint support");
 					if (plant) {
 						require(std::abs(foot.footPos.y) < .002f, "support toe slid at sprint impact");
-						require(trace[1] == 0.f, "support transferred early");
+						require(trace.phase == 0.f, "support transferred early");
 					} else if (now > .135f) {
 						require(std::abs(foot.footPos.y - drift) < .002f, "support held through exit");
 					}
@@ -237,16 +237,16 @@ void regression(int hz)
 			auto p = rest;
 			p[side ? 2 : 6].pos[2] = .27f;
 			p[side ? 6 : 2].pos[2] = scenario == 1 ? .09f : 0.f;
-			float trace[6]{};
-			contact.Apply(p, a, b, {}, true, false, dt, trace, true);
-			require(trace[0] == 0 && std::abs(ComputeLegFk(p, side ? b : a).footPos.y) < .001f,
+			Telemetry::WallStepTrace trace{};
+			contact.Apply(p, a, b, {}, true, false, dt, &trace, true);
+			require(trace.side == 0 && std::abs(ComputeLegFk(p, side ? b : a).footPos.y) < .001f,
 				"changed approach pose");
-			if (scenario == 2) contact.Apply(p, a, b, {}, false, false, dt, trace, true);
-			if (scenario == 3) contact.Apply(p, a, b, {}, true, false, dt, trace, false);
+			if (scenario == 2) contact.Apply(p, a, b, {}, false, false, dt, &trace, true);
+			if (scenario == 3) contact.Apply(p, a, b, {}, true, false, dt, &trace, false);
 			const float travel = scenario == 4 ? .15f : .05f;
 			p[side ? 6 : 2].pos[2] = 0.f;
 			p[side ? 6 : 2].pos[1] = travel;
-			contact.Apply(p, a, b, {}, true, true, scenario == 5 ? .05f : dt, trace, true);
+			contact.Apply(p, a, b, {}, true, true, scenario == 5 ? .05f : dt, &trace, true);
 			const auto foot = ComputeLegFk(p, side ? b : a);
 			require(std::abs(foot.footPos.y - (scenario ? travel : 0.f)) < .002f,
 				"wrong sprint contact history");
@@ -260,9 +260,9 @@ void regression(int hz)
 				auto p=rest;
 				p[side ? 2 : 6].pos[2]=.25f;
 				p[side ? 6 : 2].pos[1]=std::min(.43f,i*dt*4.f);
-				float trace[6]{};
-				carry.Apply(p,a,b,{},true,true,dt,trace,sprint);
-				last=trace[2];
+				Telemetry::WallStepTrace trace{};
+				carry.Apply(p,a,b,{},true,true,dt,&trace,sprint);
+				last=trace.holdXY;
 				const auto fk=ComputeLegFk(p,side ? b : a);
 				require(fk.footPos.IsFinite() && p[0].pos[2]==.82f,"unsafe pivot");
 				if (i*dt>.115f && sprint) require(std::abs(fk.footPos.y)<.002f,"sprint toe drift");
@@ -285,12 +285,12 @@ void regression(int hz)
 				pose[side ? 2 : 6].pos[2] = .25f;
 				pose[side ? 6 : 2].pos[2] = grounded ? 0.f : .09f;
 				pose[side ? 6 : 2].pos[1] = drift;
-				float trace[6]{};
-				pivot.Apply(pose, a, b, {}, true, true, dt, trace, true);
+				Telemetry::WallStepTrace trace{};
+				pivot.Apply(pose, a, b, {}, true, true, dt, &trace, true);
 				const auto fk = ComputeLegFk(pose, side ? b : a);
-				require(trace[1] == 0.f && fk.footPos.IsFinite(), "long pivot lost support");
+				require(trace.phase == 0.f && fk.footPos.IsFinite(), "long pivot lost support");
 				if (grounded) require(std::abs(fk.footPos.y) < .002f, "long sprint pivot slid");
-				else require(trace[2] <= .4601f, "raised foot exceeded sprint carry limit");
+				else require(trace.holdXY <= .4601f, "raised foot exceeded sprint carry limit");
 			}
 		}
 		// Last sprint approach in the gym recording. The arriving toe drops
@@ -307,16 +307,16 @@ void regression(int hz)
 				incoming.pos[1] = .24f * (1.f - Math::Smoothstep(.14f, .30f, now));
 				pose[side ? 6 : 2].pos[1] = std::min(.14f, now);
 				const bool plant = !exitEarly || now < .225f;
-				float trace[6]{};
-				landing.Apply(pose, a, b, {}, true, plant, dt, trace, true);
+				Telemetry::WallStepTrace trace{};
+				landing.Apply(pose, a, b, {}, true, plant, dt, &trace, true);
 				const auto moving = ComputeLegFk(pose, side ? a : b);
 				const auto fixed = ComputeLegFk(pose, side ? b : a);
 				require(moving.footPos.IsFinite() && fixed.footPos.IsFinite(), "invalid landing");
 				if (plant && now > .175f && now < .265f) {
 					require(moving.footPos.z > .115f, "sliding landing toe");
-					require(fixed.footPos.z < .115f && trace[1] == 0.f, "lost support");
+					require(fixed.footPos.z < .115f && trace.phase == 0.f, "lost support");
 				}
-				if (trace[1] > 0.f) transferred = true;
+				if (trace.phase > 0.f) transferred = true;
 				if (now > (exitEarly ? .335f : .59f)) {
 					require(std::abs(moving.footPos.z - .10f) < .001f &&
 					        std::abs(fixed.footPos.y - .14f) < .001f, "landing did not release");
@@ -326,9 +326,9 @@ void regression(int hz)
 		}
 		for (int i=0;i<2;++i){
 			auto p=rest;
-			float trace[6]{};
-			step.Apply(p,a,i?LegChainIndices{}:b,{},i!=0,true,dt,trace);
-			require(trace[0]==0,"invalid binding or ownership");
+			Telemetry::WallStepTrace trace{};
+			step.Apply(p,a,i?LegChainIndices{}:b,{},i!=0,true,dt,&trace);
+			require(trace.side==0,"invalid binding or ownership");
 		}
 	}
 	std::printf("recovery,%d,both,slide,passed\n",hz);
@@ -421,8 +421,10 @@ void wallRecording()
 {
 	RigMath::TelemetryRow sample{};
 	sample.wallBlocked = true;
-	sample.wallStudy[3] = .75f;
-	sample.wallStudy[15] = 1.f;
+	sample.wallStudy.reach.weight = .75f;
+	sample.wallStudy.response.planted = 1.f;
+	sample.wallStudy.step.holdXY = .25f;
+	sample.wallStudy.visualYaw = 1.5f;
 	sample.steps = {12, 31, 7, 2};
 	const std::string_view header = RigMath::kCsvHeader;
 	RigMath::CsvRowBuffer buffer;
@@ -443,6 +445,8 @@ void wallRecording()
 	check("wall_blocked", "1");
 	check("ws_weight", "0.75000");
 	check("ws_plant", "1.00000");
+	check("step_hold", "0.25000");
+	check("visual_yaw", "1.50000");
 }
 
 int main()

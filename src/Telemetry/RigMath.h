@@ -535,7 +535,7 @@ namespace OSF::Locomotion::RigMath
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		float wallBrace = 0.0f;
 		bool wallBlocked = false;
-		float wallStudy[32]{};
+		Telemetry::WallStudyTrace wallStudy{};
 		Telemetry::FootstepTrace steps{};
 #endif
 	};
@@ -631,9 +631,19 @@ namespace OSF::Locomotion::RigMath
 #endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			, r.wallBrace, r.wallBlocked
-			, r.wallStudy[0], r.wallStudy[1], r.wallStudy[2], r.wallStudy[3], r.wallStudy[4], r.wallStudy[5], r.wallStudy[6], r.wallStudy[7], r.wallStudy[8],
-			  r.wallStudy[9], r.wallStudy[10], r.wallStudy[11], r.wallStudy[12], r.wallStudy[13], r.wallStudy[14], r.wallStudy[15], r.wallStudy[16], r.wallStudy[17], r.wallStudy[18], r.wallStudy[19], r.wallStudy[20], r.wallStudy[21], r.wallStudy[22], r.wallStudy[23], r.wallStudy[24], r.wallStudy[25],
-			  r.wallStudy[26], r.wallStudy[27], r.wallStudy[28], r.wallStudy[29], r.wallStudy[30], r.wallStudy[31],
+			, r.wallStudy.reach.distance, r.wallStudy.reach.requested, r.wallStudy.reach.facingDot,
+			  r.wallStudy.reach.weight, r.wallStudy.reach.take,
+			  r.wallStudy.reach.wristClearance[0], r.wallStudy.reach.wristClearance[1],
+			  r.wallStudy.reach.wristZ[0], r.wallStudy.reach.wristZ[1],
+			  r.wallStudy.response.normalX, r.wallStudy.response.normalY, r.wallStudy.response.gap,
+			  r.wallStudy.response.normalStep, r.wallStudy.response.alongStep,
+			  r.wallStudy.response.retained, r.wallStudy.response.planted,
+			  r.wallStudy.step.side, r.wallStudy.step.phase, r.wallStudy.step.holdXY,
+			  r.wallStudy.step.dz, r.wallStudy.step.supportToeZ, r.wallStudy.step.otherToeZ,
+			  r.wallStudy.wearingSpacesuit, r.wallStudy.mantling, r.wallStudy.weaponState,
+			  r.wallStudy.flatWallFloor, r.wallStudy.braking,
+			  r.wallStudy.airPhase, r.wallStudy.airYaw, r.wallStudy.airVelX, r.wallStudy.airVelY,
+			  r.wallStudy.visualYaw,
 			  r.steps.emitted, r.steps.suppressed, r.steps.forwarded, r.steps.bus
 #endif
 		);

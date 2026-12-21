@@ -1243,7 +1243,7 @@ namespace OSF::Locomotion::Telemetry
 			row.mmMicroStep = mmStatus.secondary.isMicroStep ? 1u : 0u;
 			row.wallBrace = mmStatus.secondary.wallBrace;
 			row.wallBlocked = mmStatus.secondary.wallBlocked;
-			std::copy_n(mmStatus.secondary.wallStudy, 32, row.wallStudy);
+			row.wallStudy = mmStatus.secondary.wallStudy;
 			row.steps = Audio::Footsteps::ReadStepCounts();
 			row.movement = authMotion.trace;
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH

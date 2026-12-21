@@ -2,6 +2,7 @@
 
 #include "Animation/PoseWarping.h"
 #include "Math/LocomotionMath.h"
+#include "Telemetry/MovementTrace.h"
 
 namespace OSF::Locomotion::Animation
 {
@@ -39,10 +40,15 @@ namespace OSF::Locomotion::Animation
 			return CanReach() && (m_planted || (m_distance - m_radius <= .062f && stalled));
 		}
 		[[nodiscard]] float Incoming() const noexcept { return m_closing; }
-		void Trace(float* out) const noexcept {
-			out[0] = m_nx; out[1] = m_ny; out[2] = m_distance - m_radius;
-			out[3] = m_normalStep; out[4] = m_alongStep; out[5] = m_retained ? 1.f : 0.f;
-			out[6] = m_planted ? 1.f : 0.f;
+		void Trace(Telemetry::WallResponseTrace& out) const noexcept
+		{
+			out.normalX = m_nx;
+			out.normalY = m_ny;
+			out.gap = m_distance - m_radius;
+			out.normalStep = m_normalStep;
+			out.alongStep = m_alongStep;
+			out.retained = m_retained ? 1.f : 0.f;
+			out.planted = m_planted ? 1.f : 0.f;
 		}
 		// Already sliding on the same face. Capsule interpolation can temporarily
 		// step a few centimetres inward while still travelling almost parallel.
