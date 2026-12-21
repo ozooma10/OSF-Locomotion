@@ -1,9 +1,11 @@
+#include "Movement/AnimationHandoff.h"
 #include "Movement/MovementHandoff.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <thread>
 
@@ -191,6 +193,103 @@ namespace
 		Check(seen >= 100, "The reader overlapped the writer");
 		Check(torn == 0, "A movement frame never mixes two ticks");
 	}
+
+	void TestAnimationFeedbackLifetime()
+	{
+		const AnimationHandoff::Clock::time_point start{ 10s };
+		const AnimationFeedback turning{
+			.rigCompatible = true,
+			.smoothMoverAllowed = true,
+			.powerTargetAimActive = true,
+			.slideHeadingLock = true,
+			.capsuleVelX = 2.0f,
+			.rootMotion = { .mode = RootMotionMode::kTurn180, .speedMps = 1.5f, .yawRateCw = 3.0f, .hasYawRate = true },
+		};
+		AnimationHandoff animation;
+		Check(!animation.Read(start).rigCompatible, "Nothing is allowed before the first frame");
+		Check(animation.Publish(turning, start), "A turning clip carries root motion");
+		Check(animation.Read(start + 120ms).rootMotion.mode == RootMotionMode::kTurn180, "Root motion bridges a short gap");
+		for (const auto now : { start + 121ms, start - 11ms }) {
+			const auto late = animation.Read(now);
+			Check(late.rootMotion.mode == RootMotionMode::kNone && !late.rootMotion.hasYawRate, "Stalled root motion expires");
+			Check(late.smoothMoverAllowed && late.capsuleVelX == 2.0f, "Permissions hold until the next frame");
+		}
+
+		animation.EndSteering();
+		auto held = animation.Read(start);
+		Check(!held.powerTargetAimActive && !held.slideHeadingLock && held.rootMotion.mode == RootMotionMode::kNone,
+			"Leaving third person releases the heading");
+		Check(held.rigCompatible && held.smoothMoverAllowed, "Leaving third person keeps permissions");
+
+		Check(!animation.Publish({ .rigCompatible = true }, start), "A frame without a drive clears the old one");
+		animation.Reset();
+		Check(!animation.Read(start).rigCompatible, "A world change withdraws permission");
+	}
+
+	void TestRootMotionBounds()
+	{
+		constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+		const AnimationHandoff::Clock::time_point start{ 10s };
+		AnimationHandoff animation;
+		Check(animation.Publish({ .rootMotion = { .mode = RootMotionMode::kStop, .speedMps = 50.0f, .yawRateCw = -90.0f, .hasYawRate = true } }, start),
+			"An extreme drive is still a drive");
+		auto drive = animation.Read(start).rootMotion;
+		Check(drive.speedMps == 10.0f && drive.yawRateCw == -12.0f && drive.hasYawRate, "Root motion is bounded");
+		Check(animation.Publish({ .rootMotion = { .mode = RootMotionMode::kStop, .yawRateCw = kNaN, .hasYawRate = true } }, start),
+			"A broken yaw rate leaves the speed usable");
+		drive = animation.Read(start).rootMotion;
+		Check(drive.yawRateCw == 0.0f && !drive.hasYawRate, "A broken yaw rate is dropped");
+		Check(!animation.Publish({ .rootMotion = { .mode = RootMotionMode::kStop, .speedMps = kNaN } }, start) &&
+			!animation.Publish({ .rootMotion = { .mode = RootMotionMode::kStopFacing, .stopHeadingRad = kNaN } }, start),
+			"A broken speed or heading rejects the drive");
+	}
+
+	void TestSmoothingPermission()
+	{
+		Check(!AnimationFeedback{}.AllowsSmoothing(), "Smoothing needs permission");
+		Check(AnimationFeedback{ .smoothMoverAllowed = true }.AllowsSmoothing() &&
+			AnimationFeedback{ .combatSmoothAllowed = true }.AllowsSmoothing(), "Either mover can be allowed");
+		Check(!AnimationFeedback{ .smoothMoverAllowed = true, .combatSmoothAllowed = true, .nativeMovementOverride = true }
+			.AllowsSmoothing(), "Native movement overrides both");
+	}
+
+	void TestAnimationFramesNeverMix()
+	{
+		constexpr int kMinFrames = 200'000;
+		constexpr int kMaxFrames = 16'000'000;
+		AnimationHandoff animation;
+		std::atomic_bool done{ false };
+		std::atomic_int torn{ 0 };
+		std::atomic_int seen{ 0 };
+		std::thread reader{ [&] {
+			float last = 0.0f;
+			while (!done) {
+				const auto frame = animation.Read();
+				const float n = frame.capsuleVelX;
+				if (n == 0.0f) continue;
+				const bool even = static_cast<int>(n) % 2 == 0;
+				torn += frame.capsuleVelY != -n || frame.smoothMoverAllowed != even || frame.slideHeadingLock != even ||
+				        (frame.rootMotion.mode == RootMotionMode::kTurn180) != even || n < last;
+				seen += n != last;
+				last = n;
+			}
+		} };
+		for (int i = 1; i <= kMaxFrames && (i <= kMinFrames || seen < 100); ++i) {
+			const auto n = static_cast<float>(i);
+			const bool even = i % 2 == 0;
+			(void)animation.Publish({
+				.smoothMoverAllowed = even,
+				.slideHeadingLock = even,
+				.capsuleVelX = n,
+				.capsuleVelY = -n,
+				.rootMotion = { .mode = even ? RootMotionMode::kTurn180 : RootMotionMode::kNone },
+			});
+		}
+		done = true;
+		reader.join();
+		Check(seen >= 100, "The movement reader overlapped the animation writer");
+		Check(torn == 0, "Permissions never mix with another frame's root motion");
+	}
 }
 
 int main()
@@ -200,6 +299,10 @@ int main()
 	TestSettingsStayPairedWithTheirTick();
 	TestMovementWorldReset();
 	TestMovementFramesNeverMixTicks();
+	TestAnimationFeedbackLifetime();
+	TestRootMotionBounds();
+	TestSmoothingPermission();
+	TestAnimationFramesNeverMix();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-handoff-test: PASS\n");
 	}
