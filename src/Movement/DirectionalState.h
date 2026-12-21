@@ -6,6 +6,7 @@
 #include "BuildConfig.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputObserver.h"
+#include "Movement/AnimationHandoff.h"
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/GroundPosition.h"
@@ -104,12 +105,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return state;
 	}
 
-	struct RootMotionSlot
-	{
-		RootMotionDrive drive{};
-		std::int64_t    qpc = 0;
-	};
-
 	struct WeaponPostureProbe
 	{
 		bool isWeaponLowered = false;
@@ -117,7 +112,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	};
 
 	// Shared directional movement runtime state.
-	// Lock hierarchy: stateLock -> movement (never reverse, never nest rmLock or CharacterBus under stateLock).
+	// Lock hierarchy: stateLock -> movement or animation (never reverse, never nest CharacterBus under stateLock).
 	// Settings change only while both are held, so a tick keeps one revision under stateLock.
 	struct DirectionalRuntime
 	{
@@ -137,31 +132,19 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		std::uintptr_t               groundController = 0;  // stateLock, identity only
 		GroundPosition               groundPosition{};      // stateLock
 
-		std::atomic_bool             rigCompatible{ false };
 		std::atomic_bool             active{ false };
-		std::atomic_bool             lowered360Blocked{ false };
-		std::atomic_bool             interactionFacingBlocked{ false };
 		std::atomic_bool             combatSmoothActive{ false };
 		std::atomic_bool             combatAimCatchUpActive{ false };
 		std::atomic_bool             thirdPersonStateDirty{ false };
 		std::atomic_bool             osfMovementLocked{ false };
-		std::atomic_bool             nativeMovementOverride{ false };
-		std::atomic_bool             smoothMoverAllowed{ false };
-		std::atomic_bool             combatSmoothAllowed{ false };
 		std::atomic_bool             sneaking{ false };
-		std::atomic_bool             powerTargetAimActive{ false };
-		std::atomic_bool             slideHeadingLock{ false };
 		std::atomic_bool             groundMovementLocked{ false };
-		std::atomic<float>           velX{ 0.0f };
-		std::atomic<float>           velY{ 0.0f };
 		std::atomic<float>           cmdVelX{ 0.0f };
 		std::atomic<float>           cmdVelY{ 0.0f };
 		std::atomic<float>           lastFilterDt{ 1.0f / 60.0f };
 
-		MovementHandoff              movement{};
-
-		std::mutex                   rmLock;
-		RootMotionSlot               rmSlot{};
+		MovementHandoff              movement{};   // To animation
+		AnimationHandoff             animation{};  // From animation
 
 		std::mutex                   stateLock;
 		DirectionalMath              math{};
@@ -169,7 +152,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		KeyboardReleaseGuard         releaseGuard{};
 		SmoothMover                  smoothMover{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
-		double                       qpcInvFreq = 0.0;
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;
 		bool                         wasSmoothDriving = false;
@@ -193,7 +175,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	[[nodiscard]] bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept;
 	[[nodiscard]] bool ProbeHandScannerOpenMainThread() noexcept;
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player) noexcept;
-	[[nodiscard]] bool ShouldYieldFacing(bool seated, bool scanner, const OsfPlaybackDecision& scene) noexcept;
+	[[nodiscard]] bool ShouldYieldFacing(
+		bool                       seated,
+		bool                       scanner,
+		const AnimationFeedback&   animation,
+		const OsfPlaybackDecision& scene) noexcept;
 	[[nodiscard]] bool IsExternalMovementYielded() noexcept;
 	[[nodiscard]] bool IsExternal3DTraversalActive() noexcept;
 	[[nodiscard]] bool IsExternalTraversalOwned() noexcept;

@@ -185,13 +185,17 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return NormalizeSpeedMult(cur, base);
 	}
 
-	bool ShouldYieldFacing(bool seated, bool scanner, const OsfPlaybackDecision& scene) noexcept
+	bool ShouldYieldFacing(
+		bool                       seated,
+		bool                       scanner,
+		const AnimationFeedback&   animation,
+		const OsfPlaybackDecision& scene) noexcept
 	{
 		return FacingHandoff{
 			.seated = seated,
 			.scanner = scanner,
 			.blocksLocomotion = scene.blocksLocomotion,
-			.interaction = Runtime().interactionFacingBlocked.load(std::memory_order_relaxed),
+			.interaction = animation.interactionFacingBlocked,
 			.movementLease = (API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u,
 		}.Blocked();
 	}
@@ -254,19 +258,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.active.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
-		rt.powerTargetAimActive.store(false, std::memory_order_relaxed);
-		rt.slideHeadingLock.store(false, std::memory_order_relaxed);
 		rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 			rt.movement.StopSmoothing();
 			steering = { .speedScale = steering.speedScale };
 			camera = { .directionalEnabled = camera.directionalEnabled, .scannerOpen = camera.scannerOpen };
 		});
 
-		{
-			std::scoped_lock rml{ rt.rmLock };
-			rt.rmSlot.drive = {};
-			rt.rmSlot.qpc = 0;
-		}
+		rt.animation.EndSteering();
 
 		std::scoped_lock l{ rt.stateLock };
 		rt.math.Reset();

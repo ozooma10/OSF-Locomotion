@@ -343,7 +343,6 @@ namespace OSF::Locomotion::Animation
 	{
 		const AirborneYieldReason airYieldReason = airStep.yieldReason;
 		stopRotation = {};
-		Movement::Directional::ClearRootMotionDrive();
 		Audio::Footsteps::SetLocomotionActive(false);
 		footstepCtrl.Reset();
 		const bool preserveYieldedAir =
@@ -522,7 +521,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::OnWorldReset()
 	{
 		std::scoped_lock l{ m_impl->lock };
-		Movement::Directional::PublishControlState({});
+		Movement::Directional::PublishAnimation({});
 		PackEquipment::Reset();
 		m_impl->binding.Invalidate();
 		m_impl->sampleCache.Clear();
@@ -630,11 +629,13 @@ namespace OSF::Locomotion::Animation
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
-				Movement::Directional::PublishControlState({ .sneaking = ctx.isSneaking });
+				Movement::Directional::PublishAnimation({
+					.capsuleVelX = m_impl->trajectory.SmoothedVelX(),
+					.capsuleVelY = m_impl->trajectory.SmoothedVelY(),
+				});
 				Audio::Footsteps::SetLocomotionActive(false);
 				return status;
 			}
-			Movement::Directional::SetRigCompatible(true);
 
 			float* localBuf = reinterpret_cast<float*>(modelNode->rig->local->data);
 			const auto& authMotion = ctx.movement.motion;
@@ -831,8 +832,11 @@ namespace OSF::Locomotion::Animation
 					CarryWalkSupport(query, m_impl->footLock);
 				}
 			}
-			Movement::Directional::UpdateCapsuleVelocity(blocked ? rawCtx.movement.motion.velX : m_impl->trajectory.SmoothedVelX(),
-				blocked ? rawCtx.movement.motion.velY : m_impl->trajectory.SmoothedVelY());
+			Movement::AnimationFeedback feedback{
+				.rigCompatible = true,
+				.capsuleVelX = blocked ? rawCtx.movement.motion.velX : m_impl->trajectory.SmoothedVelX(),
+				.capsuleVelY = blocked ? rawCtx.movement.motion.velY : m_impl->trajectory.SmoothedVelY(),
+			};
 
 			float liveLFoot[3]{};
 			float liveRFoot[3]{};
@@ -955,18 +959,13 @@ namespace OSF::Locomotion::Animation
 				*m_impl, ctx, query, airIn, airStep,
 				inReversalPivot, effectiveSprint, walkMode, liveSpeedScale, status);
 
-			Movement::Directional::MovementControlState controlState{
-				.rigCompatible = true,
-				.sneaking = ctx.isSneaking,
-				.smoothMoverAllowed = gate.allow360Smooth,
-				.combatSmoothAllowed = gate.allowCombatSmooth,
-				.nativeMovementOverride = gate.realNativeOverride,
-				.powerTargetAimActive = gate.allowPowerTargetAim,
-				.loweredWeapon360Blocked = gate.blockLowered360Special,
-				.interactionFacingBlocked = gate.interactionFacingBlocked,
-				.slideHeadingLock = slideStep.isSlidingPose,
-			};
-			Movement::Directional::PublishControlState(controlState);
+			feedback.smoothMoverAllowed = gate.allow360Smooth;
+			feedback.combatSmoothAllowed = gate.allowCombatSmooth;
+			feedback.nativeMovementOverride = gate.realNativeOverride;
+			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
+			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
+			feedback.interactionFacingBlocked = gate.interactionFacingBlocked;
+			feedback.slideHeadingLock = slideStep.isSlidingPose;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};
 				query.crouchPivotHeading.reset();
@@ -996,6 +995,7 @@ namespace OSF::Locomotion::Animation
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
+					feedback.rootMotion = sampled.rootMotion;
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
 
 					status.active = true;
@@ -1027,10 +1027,9 @@ namespace OSF::Locomotion::Animation
 						m_impl->blendStack.Reset();
 						m_impl->currentClip = -1;
 					}
-					controlState.smoothMoverAllowed = false;
-					controlState.combatSmoothAllowed = false;
-					controlState.slideHeadingLock = false;
-					Movement::Directional::PublishControlState(controlState);
+					feedback.smoothMoverAllowed = false;
+					feedback.combatSmoothAllowed = false;
+					feedback.slideHeadingLock = false;
 				}
 				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, query, status);
 				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
@@ -1039,6 +1038,7 @@ namespace OSF::Locomotion::Animation
 				status.upperOwner = m_impl->ActiveUpperOwnerName(ctx, IsLowerBodyOnlyBankMode(m_impl->releaseBankMode));
 #endif
 			}
+			Movement::Directional::PublishAnimation(feedback);
 			Movement::Directional::EndSettingsCompose(
 				ctx.movement.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));
 		}

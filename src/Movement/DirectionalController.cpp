@@ -10,11 +10,6 @@
 #include "State/HookInstall.h"
 #include "State/InterOp.h"
 
-#include <Windows.h>
-#ifdef ERROR
-#undef ERROR
-#endif
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -61,44 +56,25 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
-	void Directional::SetRigCompatible(bool compatible) noexcept
-	{
-		Runtime().rigCompatible.store(compatible, std::memory_order_relaxed);
-	}
-
-	void Directional::PublishControlState(const MovementControlState& state) noexcept
+	void Directional::PublishAnimation(const AnimationFeedback& feedback) noexcept
 	{
 		auto& rt = Runtime();
-		rt.rigCompatible.store(state.rigCompatible, std::memory_order_relaxed);
-		rt.sneaking.store(state.sneaking, std::memory_order_relaxed);
-		rt.smoothMoverAllowed.store(state.smoothMoverAllowed, std::memory_order_relaxed);
-		rt.combatSmoothAllowed.store(state.combatSmoothAllowed, std::memory_order_relaxed);
-		rt.nativeMovementOverride.store(state.nativeMovementOverride, std::memory_order_relaxed);
-		rt.powerTargetAimActive.store(state.powerTargetAimActive, std::memory_order_relaxed);
-		rt.lowered360Blocked.store(state.loweredWeapon360Blocked, std::memory_order_relaxed);
-		rt.interactionFacingBlocked.store(state.interactionFacingBlocked, std::memory_order_relaxed);
-		rt.slideHeadingLock.store(state.slideHeadingLock, std::memory_order_relaxed);
-		if (state.interactionFacingBlocked) {
+		const bool hasRootMotion = rt.animation.Publish(feedback);
+		if (feedback.interactionFacingBlocked) {
 			rt.active.store(false, std::memory_order_relaxed);
 			rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 			rt.movement.Update([](SteeringState&, CameraState& camera) { camera.combatSnapAlign = false; });
 		}
-		if (state.nativeMovementOverride || (!state.smoothMoverAllowed && !state.combatSmoothAllowed)) {
+		if (!feedback.AllowsSmoothing()) {
 			rt.movement.StopSmoothing();
-			ClearRootMotionDrive();
+		} else if (!hasRootMotion) {
+			rt.movement.ClearStopHeading();
 		}
 	}
 
 	void Directional::SetSneaking(bool sneaking) noexcept
 	{
 		Runtime().sneaking.store(sneaking, std::memory_order_relaxed);
-	}
-
-	void Directional::UpdateCapsuleVelocity(float velX, float velY) noexcept
-	{
-		auto& rt = Runtime();
-		rt.velX.store(velX, std::memory_order_relaxed);
-		rt.velY.store(velY, std::memory_order_relaxed);
 	}
 
 	void Directional::EndSettingsCompose(const Config::SettingsSnapshot& settings, bool busy) noexcept
@@ -114,35 +90,7 @@ namespace OSF::Locomotion::Movement
 	MovementFrame Directional::ReadMovement() noexcept
 	{
 		auto& rt = Runtime();
-		return rt.movement.Read(rt.nativeMovementOverride.load(std::memory_order_relaxed));
-	}
-
-	void Directional::UpdateRootMotionDrive(const RootMotionDrive& drive) noexcept
-	{
-		if (drive.mode == RootMotionMode::kNone || !std::isfinite(drive.speedMps) || !std::isfinite(drive.stopHeadingRad)) {
-			ClearRootMotionDrive();
-			return;
-		}
-		LARGE_INTEGER nowQpc{};
-		QueryPerformanceCounter(&nowQpc);
-		RootMotionSlot next{};
-		next.drive = drive;
-		next.drive.speedMps = std::clamp(drive.speedMps, 0.0f, 10.0f);
-		next.drive.yawRateCw = std::isfinite(drive.yawRateCw) ? std::clamp(drive.yawRateCw, -12.0f, 12.0f) : 0.0f;
-		next.drive.hasYawRate = drive.hasYawRate && std::isfinite(drive.yawRateCw);
-		next.qpc = nowQpc.QuadPart;
-		auto& rt = Runtime();
-		std::scoped_lock rml{ rt.rmLock };
-		rt.rmSlot = next;
-	}
-
-	void Directional::ClearRootMotionDrive() noexcept
-	{
-		auto& rt = Runtime();
-		std::scoped_lock rml{ rt.rmLock };
-		rt.movement.ClearStopHeading();
-		rt.rmSlot.drive = {};
-		rt.rmSlot.qpc = 0;
+		return rt.movement.Read(rt.animation.Read().nativeMovementOverride);
 	}
 
 	void Directional::SyncMenuAndCameraState() noexcept
@@ -209,7 +157,8 @@ namespace OSF::Locomotion::Movement
 		bool snappedOut = false;
 		bool masterEnabled = false;
 		bool enabledNow = false;
-		const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
+		const auto animation = rt.animation.Read();
+		const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, animation, osfDecision);
 		bool motionMatchingEnabled = false;
 		bool combatLocomotionEnabled = false;
 		std::optional<float> snappedCamWorldYaw;
@@ -218,7 +167,7 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock l{ rt.stateLock };
 			const auto settings = rt.movement.Settings();
 			const auto& feel = settings->profile;
-			masterEnabled = rt.movement.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
+			masterEnabled = rt.movement.CanDrive(State::InterOp::GameplayReady(), animation.rigCompatible);
 			enabledNow = masterEnabled && feel.enableDirectional;
 			motionMatchingEnabled = feel.enableMotionMatching;
 			combatLocomotionEnabled = feel.enableCombatLocomotion;
@@ -240,7 +189,7 @@ namespace OSF::Locomotion::Movement
 				.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 				.recentCombatInput = recentCombatInput,
 				.combatEventActive = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
-				.blockedBySpecialState = rt.lowered360Blocked.load(std::memory_order_relaxed),
+				.blockedBySpecialState = animation.loweredWeapon360Blocked,
 				.powerTargetAim = Audio::Footsteps::IsPowerTargetAimActive(),
 				.isSittingOrSleeping = isSittingOrSleeping,
 				.osfBlocksLocomotion = facingBlocked,
@@ -265,7 +214,7 @@ namespace OSF::Locomotion::Movement
 		if (snappedOut) {
 			const bool combatSmoothNow =
 				masterEnabled && motionMatchingEnabled && combatLocomotionEnabled && !paused &&
-				!facingBlocked && rt.combatSmoothAllowed.load(std::memory_order_relaxed);
+				!facingBlocked && animation.combatSmoothAllowed;
 			const bool aimCatchUpNow =
 				masterEnabled && !paused && !facingBlocked && !vanityBlending &&
 				(preIsAiming || weaponState == 2u || out.combatRaiseHeld || out.combatSnapAlignActive) &&
@@ -314,10 +263,7 @@ namespace OSF::Locomotion::Movement
 	void Directional::OnWorldReset()
 	{
 		auto& rt = Runtime();
-		{
-			std::scoped_lock rml{ rt.rmLock };
-			rt.rmSlot = {};
-		}
+		rt.animation.Reset();
 		std::scoped_lock l{ rt.stateLock };
 		if (rt.wasScreenSpaceApplied) {
 			ScreenSpaceSetting().SetBool(false);
@@ -333,22 +279,12 @@ namespace OSF::Locomotion::Movement
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
 		rt.thirdPersonStateDirty.store(false, std::memory_order_release);
-		rt.rigCompatible.store(false, std::memory_order_relaxed);
 		rt.active.store(false, std::memory_order_relaxed);
-		rt.lowered360Blocked.store(false, std::memory_order_relaxed);
-		rt.interactionFacingBlocked.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 		rt.osfMovementLocked.store(false, std::memory_order_relaxed);
-		rt.nativeMovementOverride.store(false, std::memory_order_relaxed);
-		rt.smoothMoverAllowed.store(false, std::memory_order_relaxed);
-		rt.combatSmoothAllowed.store(false, std::memory_order_relaxed);
 		rt.sneaking.store(false, std::memory_order_relaxed);
-		rt.powerTargetAimActive.store(false, std::memory_order_relaxed);
-		rt.slideHeadingLock.store(false, std::memory_order_relaxed);
 		rt.groundMovementLocked.store(false, std::memory_order_relaxed);
-		rt.velX.store(0.0f, std::memory_order_relaxed);
-		rt.velY.store(0.0f, std::memory_order_relaxed);
 		rt.cmdVelX.store(0.0f, std::memory_order_relaxed);
 		rt.cmdVelY.store(0.0f, std::memory_order_relaxed);
 		rt.movement.OnWorldReset();

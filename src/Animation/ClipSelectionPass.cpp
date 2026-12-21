@@ -142,7 +142,6 @@ namespace OSF::Locomotion::Animation
 			leanAndLook.Reset();
 			footstepCtrl.Reset();
 		}
-		Movement::Directional::UpdateRootMotionDrive(out.rootMotion);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		LogSelection(pass, query, *clip, out.switchReason, stanceChanged);
 #endif

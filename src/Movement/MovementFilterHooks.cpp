@@ -92,17 +92,16 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					move.appliedDelta = true;
 					const float dt = std::clamp(rt.lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
 					const auto input = Input::ReadSnapshot();
+					const auto animation = rt.animation.Read();
 					auto* player = RE::PlayerCharacter::GetSingleton();
 					const bool specialInput = input.IsHeld(Input::Action::kJump) ||
-					                          rt.nativeMovementOverride.load(std::memory_order_relaxed) ||
+					                          animation.nativeMovementOverride ||
 					                          IsExternalMovementYielded();
 
 					if (player && !specialInput) {
 						const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 						const bool useSmooth =
-							(holsteredActive
-								? rt.smoothMoverAllowed.load(std::memory_order_relaxed)
-								: rt.combatSmoothAllowed.load(std::memory_order_relaxed)) &&
+							(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
 							rt.movement.Smoothing();
 
 						if (useSmooth) {
@@ -151,6 +150,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				auto& rt = Runtime();
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCommitMoveDelta);
+					const auto animation = rt.animation.Read();
 					bool handledExternalDrive = false;
 					if (!rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -185,9 +185,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								move.smoothGround = false;
 								handledExternalDrive = true;
 							} else if (!extDrive.active &&
-							           (Audio::Footsteps::IsGravDashActive() || rt.slideHeadingLock.load(std::memory_order_relaxed)) &&
+							           (Audio::Footsteps::IsGravDashActive() || animation.slideHeadingLock) &&
 							           rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
-							           !rt.interactionFacingBlocked.load(std::memory_order_relaxed) &&
+							           !animation.interactionFacingBlocked &&
 							           !(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement)) {
 								// Hold the launch heading during a dash or combat slide while keeping native displacement.
 								dRot[2] = 0.0f;
@@ -195,7 +195,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						}
 					}
 
-					const bool aiming = rt.powerTargetAimActive.load(std::memory_order_relaxed);
+					const bool aiming = animation.powerTargetAimActive;
 					const bool canTurn = !rt.osfMovementLocked.load(std::memory_order_relaxed) &&
 						!rt.groundMovementLocked.load(std::memory_order_relaxed);
 					const auto aimYaw = aiming && canTurn && Audio::Footsteps::IsPowerTargetAimActive()
@@ -211,12 +211,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							if (player && actor == static_cast<const void*>(player)) {
 								const auto input = Input::ReadSnapshot();
 								const bool specialInput = input.IsHeld(Input::Action::kJump) ||
-								                          rt.nativeMovementOverride.load(std::memory_order_relaxed) ||
+								                          animation.nativeMovementOverride ||
 								                          IsExternalMovementYielded();
 								const bool useSmooth =
-									(holsteredActive
-										? rt.smoothMoverAllowed.load(std::memory_order_relaxed)
-										: rt.combatSmoothAllowed.load(std::memory_order_relaxed)) &&
+									(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
 									rt.movement.Smoothing();
 								if (!specialInput && useSmooth) {
 									const float dt = ResolveCommitDt(deltaTime);
@@ -365,25 +363,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				/*maxCatchUpRateRadS=*/snapAlignNow ? 12.0f : 8.0f);
 		}
 
-		RootMotionDrive ResolveFreshRootMotionLocked(const RootMotionSlot& rmSnap) noexcept
-		{
-			if (rmSnap.drive.mode == RootMotionMode::kNone) {
-				return {};
-			}
-			auto& rt = Runtime();
-			if (rt.qpcInvFreq <= 0.0) {
-				LARGE_INTEGER freq{};
-				QueryPerformanceFrequency(&freq);
-				rt.qpcInvFreq = (freq.QuadPart > 0) ? (1.0 / static_cast<double>(freq.QuadPart)) : 0.0;
-			}
-			LARGE_INTEGER nowQpc{};
-			QueryPerformanceCounter(&nowQpc);
-			const double ageSec = (rmSnap.qpc != 0 && rt.qpcInvFreq > 0.0)
-				? static_cast<double>(nowQpc.QuadPart - rmSnap.qpc) * rt.qpcInvFreq
-				: 1.0;
-			return (ageSec >= -0.01 && ageSec <= 0.12) ? rmSnap.drive : RootMotionDrive{};
-		}
-
 		struct FilterMovementData
 		{
 			static void Modified(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
@@ -420,8 +399,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const float actorHeading = Wrap2Pi(player->data.angle.z);
 				const auto camera = rt.movement.Camera();
 				const float camWorldYaw = camera.worldYaw.value_or(actorHeading);
-				const float measuredVx = rt.velX.load(std::memory_order_relaxed);
-				const float measuredVy = rt.velY.load(std::memory_order_relaxed);
+				const auto animation = rt.animation.Read();
+				const float measuredVx = animation.capsuleVelX;
+				const float measuredVy = animation.capsuleVelY;
 				const float inputMag = std::hypot(input.moveX, input.moveY);
 				rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 
@@ -465,9 +445,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool weaponDrawnNow = State::WeaponState(*player) != 0u;
 				const bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
 				const bool nativeSprinting = State::IsSprinting(*player);
-				const bool nativeOverride = rt.nativeMovementOverride.load(std::memory_order_relaxed) ||
+				const bool nativeOverride = animation.nativeMovementOverride ||
 				                            IsExternalMovementYielded();
-				const bool powerTargetAim = holsteredActive && !weaponDrawnNow && rt.powerTargetAimActive.load(std::memory_order_relaxed);
+				const bool powerTargetAim = holsteredActive && !weaponDrawnNow && animation.powerTargetAimActive;
 
 				if (!holsteredActive && !combatSmoothActive) {
 					rt.movement.PublishYieldedTick(deltaTime);
@@ -480,16 +460,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool smoothAllowed =
 					!osfDecision.blocksLocomotion &&
 					!nativeOverride &&
-					(holsteredActive
-						? rt.smoothMoverAllowed.load(std::memory_order_relaxed)
-						: rt.combatSmoothAllowed.load(std::memory_order_relaxed)) &&
+					(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
 					!input.IsHeld(Input::Action::kJump);
-
-				RootMotionSlot rmSnap{};
-				if (smoothAllowed) {
-					std::scoped_lock rml{ rt.rmLock };
-					rmSnap = rt.rmSlot;
-				}
 
 				const auto surface = bus.QuerySurfaceModifier().motion;
 				const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
@@ -552,7 +524,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						if (teleportCarry.hasVelocity) {
 							rt.smoothMover.SeedVelocity(teleportCarry.velX, teleportCarry.velY);
 						}
-						RootMotionDrive rmDrive = ResolveFreshRootMotionLocked(rmSnap);
+						RootMotionDrive rmDrive = animation.rootMotion;
 						const bool crouchStop = rmDrive.mode == RootMotionMode::kCrouchStopFacing;
 						if ((rmDrive.mode == RootMotionMode::kStopFacing || crouchStop) &&
 						    (!driving || !continuing || powerTargetAim || !holsteredActive || sneaking != crouchStop ||
@@ -656,7 +628,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				}
 
 				const bool slideHeadingLock = holsteredActive &&
-					rt.slideHeadingLock.load(std::memory_order_relaxed) &&
+					animation.slideHeadingLock &&
 					!osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded();
 				if (holsteredActive && (!nativeOverride || slideHeadingLock || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;

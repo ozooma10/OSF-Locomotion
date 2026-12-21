@@ -165,7 +165,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						rt.active.load(std::memory_order_relaxed) &&
 						rt.movement.Smoothing() &&
 						unlocked &&
-						!rt.nativeMovementOverride.load(std::memory_order_relaxed) &&
+						!rt.animation.Read().nativeMovementOverride &&
 						*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(ctrl) + kCharCtrlStateOffset) == 0 &&
 						ReadControllerClock(ctrl, clock);
 					if (eligible) {

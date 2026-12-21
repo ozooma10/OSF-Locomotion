@@ -265,13 +265,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
 
-			out.facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
+			const auto animation = rt.animation.Read();
+			out.facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, animation, osfDecision);
 			{
 				std::scoped_lock l{ rt.stateLock };
 				SelectSettingsLocked(out.paused);
 				const auto settings = rt.movement.Settings();
 				const auto& feel = settings->profile;
-				out.masterEnabled = rt.movement.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
+				out.masterEnabled = rt.movement.CanDrive(State::InterOp::GameplayReady(), animation.rigCompatible);
 				out.enabledNow = out.masterEnabled && feel.enableDirectional;
 				out.motionMatchingEnabled = feel.enableMotionMatching;
 				out.combatLocomotionEnabled = feel.enableCombatLocomotion;
@@ -293,7 +294,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 					.recentCombatInput = recentCombatInput,
 					.combatEventActive = combatEventNow,
-					.blockedBySpecialState = rt.lowered360Blocked.load(std::memory_order_relaxed),
+					.blockedBySpecialState = animation.loweredWeapon360Blocked,
 					.powerTargetAim = powerTargetAimNow,
 					.isSittingOrSleeping = isSittingOrSleeping,
 					.osfBlocksLocomotion = out.facingBlocked,
@@ -322,7 +323,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const bool combatSmoothGateNow =
 				!out.activeNow && out.masterEnabled && out.motionMatchingEnabled && strafeMovementEligible &&
 				out.inThirdPersonNow && !out.paused && !out.facingBlocked &&
-				rt.combatSmoothAllowed.load(std::memory_order_relaxed);
+				animation.combatSmoothAllowed;
 
 			float preCamWorldYaw = 0.0f;
 			{
@@ -384,9 +385,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			});
 			rt.thirdPersonStateDirty.store(out.inThirdPersonNow, std::memory_order_release);
 			if (!steersPlayer) {
-				std::scoped_lock rml{ rt.rmLock };
-				rt.rmSlot.drive = {};
-				rt.rmSlot.qpc = 0;
+				rt.animation.ClearRootMotion();
 			}
 			return out;
 		}
