@@ -16,6 +16,10 @@ local kCoreSources = {
     "src/Animation/PelvisDynamics.cpp",
     "src/Animation/WalkStopPlant.cpp",
     "src/Animation/FootLockController.cpp",
+    "src/Matching/MotionMatcherRules.cpp",
+    "src/Matching/MotionMatcherScoring.cpp",
+    "src/Matching/MotionMatcherHolstered.cpp",
+    "src/Matching/MotionMatcherStrafe.cpp",
 }
 
 target("osf-locomotion-core")
