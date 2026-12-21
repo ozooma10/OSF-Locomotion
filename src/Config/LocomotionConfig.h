@@ -23,6 +23,47 @@ namespace OSF::Locomotion::Config
 {
 	struct FeelProfile : UserOptions
 	{
+		struct CurveLagPolicy
+		{
+			float baseLag = 0.28f;
+		};
+
+		struct TurnTimingPolicy
+		{
+			bool  matchJogPushOff = false;
+			bool  restoreSprintPushOffCadence = false;
+			bool  holdCrouchTurnMinRate = false;
+			bool  capLateWalkReversalYaw = false;
+			float sprintPlantMaxYawScale = 0.92f;
+			float sprintPlantMinRemYawRad = 0.04f;
+			float lateWalkReversalMaxYawScale = 0.36f;
+		};
+
+		struct RootRotationPolicy
+		{
+			bool  useClipHalfLifeOverrides = false;
+			float sprintPlantHalfLifeSec = 0.85f;
+			float sprintPlantMaxOffsetRad = 3.0f;
+			float crouchTurn180HalfLifeSec = 0.20f;
+			float startTurn180HalfLifeSec = 0.55f;
+			float walkTurn180HalfLifeSec = 0.095f;
+			float runTurn90HalfLifeSec = 0.13f;
+			float walkTurn90HalfLifeSec = 0.31f;
+			float walkTurn90MaxOffsetRad = 1.75f;
+			float walkCutStopIdleHalfLifeSec = 0.17f;
+			float walkReface90IdleHalfLifeSec = 0.255f;
+			float walkStopMaxOffsetRad = 1.45f;
+			float sprintPivotRefaceMaxOffsetRad = 2.8f;
+			float standTurnIdleHalfLifeSec = 0.14f;
+			float standTurnAfterPlantHalfLifeSec = 0.155f;
+		};
+
+		struct SpeedScalingPolicy
+		{
+			bool scaleShortStopDecel = false;
+			bool scaleStraightLaunchAccel = false;
+		};
+
 		float                                            walkSpeedMps = Movement::kWalkSpeedMps;
 		float                                            stopDebounceSec = 0.045f;
 		Movement::SmoothMover::Config                    mover{};
@@ -36,6 +77,11 @@ namespace OSF::Locomotion::Config
 
 		float                                            blendScale = 1.00f;
 		float                                            turn180SpeedScale = 1.00f;
+
+		CurveLagPolicy                                   curveLag{};
+		TurnTimingPolicy                                 turnTiming{};
+		RootRotationPolicy                               rootRotation{};
+		SpeedScalingPolicy                               speedScaling{};
 
 		[[nodiscard]] float CurveLag(bool moving, float speed) const noexcept;
 

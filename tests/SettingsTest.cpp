@@ -597,6 +597,78 @@ namespace
 		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kNatural &&
 			!parsed.walkSpeedOverrideMps && parsed.mover.accelRate == 8, "Invalid INI groups fall back once to valid inputs");
 	}
+
+	void PresetPolicies()
+	{
+		const auto snappy = FeelProfile::MakePreset(FeelPreset::kSnappy);
+		const auto natural = FeelProfile::MakePreset(FeelPreset::kNatural);
+		const auto weighted = FeelProfile::MakePreset(FeelPreset::kSmooth);
+
+		// 1. CurveLag policy values and ramp behavior across presets.
+		Check(snappy.curveLag.baseLag == 0.10f && natural.curveLag.baseLag == 0.28f && weighted.curveLag.baseLag == 0.28f,
+			"BasePreset initializes CurveLagPolicy explicitly for all three presets");
+		Check(std::abs(snappy.CurveLag(true, 1.5f) - 0.10f) < 1e-5f &&
+		      std::abs(natural.CurveLag(true, 1.5f) - 0.28f) < 1e-5f &&
+		      std::abs(weighted.CurveLag(true, 1.5f) - 0.28f) < 1e-5f,
+			"CurveLag high-speed values match policy across Snappy/Natural/Weighted");
+		Check(snappy.CurveLag(true, 0.70f) == 0.0f && weighted.CurveLag(true, 0.70f) == 0.0f &&
+		      std::abs(natural.CurveLag(true, 0.70f) - 0.14f) < 1e-4f,
+			"CurveLag smooth-camera ramp applies on Natural while Snappy/Weighted stay 0 below 1.1 m/s");
+
+		// 2. TurnTiming policy drives jog push-off matching, sprint push-off cadence, and crouch min rate.
+		const OSF::Locomotion::Matching::MotionDatabase emptyDb{};
+		OSF::Locomotion::Matching::ClipEntry runTurn180{};
+		runTurn180.isTurn = true;
+		runTurn180.isTurn180 = true;
+		runTurn180.gait = OSF::Locomotion::Matching::ClipGait::kRunTurn;
+
+		const auto natRun = natural.TurnTiming(emptyDb, runTurn180, /*sprintPlant=*/true);
+		const auto snapRun = snappy.TurnTiming(emptyDb, runTurn180, /*sprintPlant=*/true);
+		const auto wgtRun = weighted.TurnTiming(emptyDb, runTurn180, /*sprintPlant=*/true);
+		Check(natRun.matchPushOffYaw && natRun.restorePushOffCadence &&
+		      std::abs(natRun.minRate - 0.98f) < 1e-5f && std::abs(natRun.maxRate - 1.05f) < 1e-5f,
+			"Natural TurnTiming policy matches jog push-off yaw and restores sprint cadence");
+		Check(!snapRun.matchPushOffYaw && !snapRun.restorePushOffCadence &&
+		      !wgtRun.matchPushOffYaw && !wgtRun.restorePushOffCadence,
+			"Snappy and Weighted TurnTiming policies leave push-off overrides disabled");
+
+		OSF::Locomotion::Matching::ClipEntry crouchTurn180{};
+		crouchTurn180.isTurn = true;
+		crouchTurn180.isTurn180 = true;
+		crouchTurn180.gait = OSF::Locomotion::Matching::ClipGait::kCrouch;
+		Check(std::abs(natural.TurnTiming(emptyDb, crouchTurn180).minRate - 1.00f) < 1e-5f &&
+		      std::abs(weighted.TurnTiming(emptyDb, crouchTurn180).minRate - 0.90f) < 1e-5f,
+			"Natural TurnTiming policy holds crouch 180 minRate at base scale");
+
+		// 3. RootRotation policy enables clip-specific overrides only where configured.
+		OSF::Locomotion::Matching::ClipEntry walkTurn90{};
+		walkTurn90.isTurn = true;
+		walkTurn90.isTurn180 = false;
+		walkTurn90.gait = OSF::Locomotion::Matching::ClipGait::kWalk;
+		OSF::Locomotion::Matching::StopFacing noBrake{};
+		const auto natRoot = natural.RootRotation(walkTurn90, noBrake);
+		const auto snapRoot = snappy.RootRotation(walkTurn90, noBrake);
+		const auto wgtRoot = weighted.RootRotation(walkTurn90, noBrake);
+		Check(std::abs(natRoot.accumulateHalfLifeSec - 0.31f) < 1e-5f &&
+		      std::abs(natRoot.maxOffsetTurnRad - 1.75f) < 1e-5f,
+			"Natural RootRotation policy applies walk 90-deg cut half-life and max offset");
+		Check(snapRoot.accumulateHalfLifeSec == snappy.offsetRoot.accumulateHalfLifeSec &&
+		      wgtRoot.accumulateHalfLifeSec == weighted.offsetRoot.accumulateHalfLifeSec,
+			"Snappy and Weighted RootRotation policies leave base offsetRoot unchanged");
+
+		// 4. SpeedScaling policy drives Snappy stop decel and Natural straight-launch scaling.
+		Check(snappy.speedScaling.scaleShortStopDecel && !snappy.speedScaling.scaleStraightLaunchAccel &&
+		      !natural.speedScaling.scaleShortStopDecel && natural.speedScaling.scaleStraightLaunchAccel &&
+		      !weighted.speedScaling.scaleShortStopDecel && !weighted.speedScaling.scaleStraightLaunchAccel,
+			"BasePreset initializes SpeedScalingPolicy cleanly across presets");
+		const auto snapVan = FeelProfile::MakePreset(FeelPreset::kSnappy, SpeedProfile::kVanilla);
+		const auto natVan = FeelProfile::MakePreset(FeelPreset::kNatural, SpeedProfile::kVanilla);
+		const auto wgtVan = FeelProfile::MakePreset(FeelPreset::kSmooth, SpeedProfile::kVanilla);
+		Check(snapVan.mover.stopLinearDecelMps2 > snappy.mover.stopLinearDecelMps2 &&
+		      natVan.mover.straightLaunch->jogAccel > natural.mover.straightLaunch->jogAccel &&
+		      wgtVan.mover.stopLinearDecelMps2 == weighted.mover.stopLinearDecelMps2,
+			"SpeedScalingPolicy scales Snappy stop decel and Natural launch accel while keeping Weighted fixed");
+	}
 }
 
 int main(int argc, char** argv)
@@ -607,5 +679,6 @@ int main(int argc, char** argv)
 	Shortcuts();
 	Revisions();
 	Edits();
+	PresetPolicies();
 	return g_failures ? 1 : 0;
 }
