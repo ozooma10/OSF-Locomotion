@@ -1293,9 +1293,7 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float VelX() const noexcept { return m_vx; }
 		[[nodiscard]] float VelY() const noexcept { return m_vy; }
 		[[nodiscard]] float Speed() const noexcept { return FastHypot2D(m_vx, m_vy); }
-		[[nodiscard]] bool  InReversalPivot() const noexcept { return m_inReversalPivot; }
 		[[nodiscard]] float CommittedTurnSign() const noexcept { return m_inReversalPivot ? m_turnSign : 0.0f; }
-		[[nodiscard]] float ActiveTurnSign() const noexcept { return m_activeTurnSign; }
 
 	private:
 		void ClearTransientMotion() noexcept

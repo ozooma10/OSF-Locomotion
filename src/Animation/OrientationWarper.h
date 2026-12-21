@@ -90,7 +90,6 @@ namespace OSF::Locomotion::Animation
 			float                                     deltaTime,
 			const Config&                             cfg = {}) noexcept;
 
-		[[nodiscard]] float WarpAngleCw() const noexcept { return m_warpAngleCw; }
 
 	private:
 		float m_warpAngleCw = 0.0f;

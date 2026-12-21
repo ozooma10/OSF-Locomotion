@@ -213,8 +213,6 @@ namespace OSF::Locomotion::Audio
 			return emitLeft ? FootstepKind::kLeft : FootstepKind::kRight;
 		}
 
-		[[nodiscard]] bool IsLeftPlanted() const noexcept { return m_plantedL; }
-		[[nodiscard]] bool IsRightPlanted() const noexcept { return m_plantedR; }
 
 	private:
 		bool  m_initialized = false;

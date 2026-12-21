@@ -102,7 +102,6 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float HeadLookYawCwRad() const noexcept { return m_headLookYawCw; }
 		[[nodiscard]] float HeadLookPitchRad() const noexcept { return m_headLookPitch; }
 		[[nodiscard]] float AimOffsetYawDeg() const noexcept { return m_aoYawDeg; }
-		[[nodiscard]] float AimOffsetPitchDeg() const noexcept { return m_aoPitchDeg; }
 		[[nodiscard]] float AimOffsetHeadYawDeg() const noexcept { return m_aoHeadYawDeg; }
 		[[nodiscard]] float AimOffsetHeadPitchDeg() const noexcept { return m_aoHeadPitchDeg; }
 		[[nodiscard]] float AimOffsetWeight() const noexcept { return m_aoWeight; }

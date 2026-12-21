@@ -1004,7 +1004,6 @@ namespace OSF::Locomotion::Movement
 		}
 
 		[[nodiscard]] bool  InReversalBrake() const noexcept { return m_brakeTimerSec > 0.0f; }
-		[[nodiscard]] float CurrentBrakeScale() const noexcept { return m_brakeScale; }
 
 	private:
 		float m_brakeTimerSec = 0.0f;

@@ -33,7 +33,6 @@ namespace OSF::Locomotion::Matching
 			m_crouchBag.clear();
 			m_lastPlayedStandClip = -1;
 			m_lastPlayedCrouchClip = -1;
-			m_lastPlayedClip = -1;
 			m_lastTickCrouching = false;
 			m_rngState = (seed != 0u) ? seed : 0x5A17E3C1u;
 
@@ -47,11 +46,6 @@ namespace OSF::Locomotion::Matching
 				}
 			}
 			Reset();
-		}
-
-		void Reseed(std::uint32_t seed) noexcept
-		{
-			m_rngState = (seed != 0u) ? seed : 0x5A17E3C1u;
 		}
 
 		void Reset(const Config& cfg = {}) noexcept
@@ -92,7 +86,6 @@ namespace OSF::Locomotion::Matching
 			outBreakClip = isCrouching
 				? PickNextClip(m_crouchBreakClips, m_crouchBag, m_lastPlayedCrouchClip)
 				: PickNextClip(m_standBreakClips, m_standBag, m_lastPlayedStandClip);
-			m_lastPlayedClip = outBreakClip;
 			m_idleElapsedSec = 0.0f;
 			m_nextIntervalSec = RollInterval(cfg);
 			return outBreakClip >= 0;
@@ -103,7 +96,6 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] std::size_t CrouchBreakClipCount() const noexcept { return m_crouchBreakClips.size(); }
 		[[nodiscard]] float IdleElapsedSec() const noexcept { return m_idleElapsedSec; }
 		[[nodiscard]] float NextIntervalSec() const noexcept { return m_nextIntervalSec; }
-		[[nodiscard]] std::int32_t LastPlayedClip() const noexcept { return m_lastPlayedClip; }
 
 	private:
 		std::uint32_t NextRandU32() noexcept
@@ -160,7 +152,6 @@ namespace OSF::Locomotion::Matching
 		std::vector<std::int32_t> m_crouchBag;
 		std::int32_t              m_lastPlayedStandClip = -1;
 		std::int32_t              m_lastPlayedCrouchClip = -1;
-		std::int32_t              m_lastPlayedClip = -1;
 		bool                      m_lastTickCrouching = false;
 		std::uint32_t             m_rngState = 0x5A17E3C1u;
 		float                     m_idleElapsedSec = 0.0f;

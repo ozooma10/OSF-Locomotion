@@ -290,12 +290,6 @@ namespace OSF::Locomotion::API
 			return m_cachedLeaseMask;
 		}
 
-		[[nodiscard]] std::size_t ActiveLeaseCount(std::uint64_t nowNs) noexcept
-		{
-			ActionLock lock{ *this, nowNs };
-			return m_leases.size();
-		}
-
 		// --- 2. Teleport Carry (Blink) --------------------------------------
 		void NotifyTeleportCarry(
 			float         velX,
@@ -675,12 +669,6 @@ namespace OSF::Locomotion::API
 				}
 			}
 			return count;
-		}
-
-		[[nodiscard]] std::size_t PoseLayerCount() const noexcept
-		{
-			std::scoped_lock lock{ m_mutex };
-			return std::count_if(m_poseLayers.begin(), m_poseLayers.end(), [](const auto& layer) { return layer.callback != nullptr; });
 		}
 
 		// --- 7. AnimGraph Event Listeners -----------------------------------

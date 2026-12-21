@@ -146,8 +146,6 @@ namespace OSF::Locomotion::Animation
 		}
 
 		[[nodiscard]] float       SmoothedSlopeRad() const noexcept { return m_smoothedSlopeRad; }
-		[[nodiscard]] std::int8_t SlopeState() const noexcept { return m_slopeState; }
-		[[nodiscard]] std::size_t SampleCount() const noexcept { return m_count; }
 
 	private:
 		struct ZSample

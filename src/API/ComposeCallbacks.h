@@ -84,7 +84,6 @@ namespace OSF::Compose
 			return true;
 		}
 
-		bool Listening() const { return m_count.load(std::memory_order_acquire) != 0; }
 
 		// Entries never move or change. Read the published count once so a
 		// registration during an update starts with the next complete pair.
