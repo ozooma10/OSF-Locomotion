@@ -8,6 +8,8 @@ The OSF Locomotion API gives SFSE plugins a shared way to read and control playe
 - **Influence movement or gaze.** Tell Locomotion how much to slow the player in mud or where to look. Locomotion handles the animation.
 - **Supply your own animation.** A *lease* asks Locomotion to leave part of the body, such as the head and neck, to your plugin. For a vault, an *exclusive action* lets your plugin control the whole pose and movement together.
 
+The [advanced API guide](LOCOMOTION_API_ADVANCED.md) explains how plugins share control, when callbacks run and what happens if another mod interrupts an action.
+
 ## Pick a task
 
 [Connect once](#connect-once), then choose an example below. For animation swaps without code, see [animation packs](ANIMATION_PACKS.md).
@@ -48,7 +50,7 @@ If `auto api = FindLocomotion()` succeeds, pass `*api` to the C++20 examples bel
 
 ## Read player state
 
-**Is the player sprinting?** Check the latest player snapshot (the *blackboard*).
+**Is the player sprinting?** Check the latest [player snapshot](LOCOMOTION_API_ADVANCED.md#snapshots-and-input) (the *blackboard*).
 
 ```cpp
 bool IsSprinting(const OSFLocomotionAPIv1& api)
@@ -93,7 +95,7 @@ bool ObstacleAhead(const OSFLocomotionAPIv1& api, const OSFLocomotionBlackboardV
 }
 ```
 
-A miss only describes that line. Use `SweepWorldSpheres` to check clearance over a wider path. Both calls ignore the player and accept up to 32 probes. Check each result's `hit` flag.
+A miss only describes that line. Use `SweepWorldSpheres` to [check clearance for a vault](LOCOMOTION_API_ADVANCED.md#terrain-probes). Both calls ignore the player and accept up to 32 probes. Check each result's `hit` flag.
 
 </details>
 
@@ -123,18 +125,7 @@ void UpdateMud(const OSFLocomotionAPIv1& api, OSFSurfaceHandle& handle, bool inM
 
 For a heavier walk, add `surface.DynamicMud.Deep/walk.forward.glb` to your [animation pack](ANIMATION_PACKS.md#conditional-animation-packs) or use the [example manifest](../tools/pack/examples/named-surface.json). Omit `speedMultiplier` for animation alone or `context` for slowdown alone.
 
-<details>
-<summary>Surface names, tuning and competing mods</summary>
-
-Use at least two nonempty parts separated by dots (up to 63 ASCII bytes, case-insensitive). Use letters, digits, underscores and hyphens within each part.
-
-Zero gait scales inherit `speedMultiplier`. Other zero scales mean 1. Speed, gait, acceleration and turn scales clamp to 0.30–1, braking to 1–3. Negative or nonfinite scales invalidate the request. Smooth transitions in your plugin.
-
-Across mods, take the lowest scale per gait, acceleration and turn, and the highest braking scale. The highest-priority name wins, then the oldest handle. Pack priority still decides each slot. Unrecognized names leave normal pack selection intact.
-
-The third-person mover and its prediction use all scales. Combat and native first-person movement interpolate horizontal speed scales between gaits. External drives keep control.
-
-</details>
+See [how surface names and movement scales combine](LOCOMOTION_API_ADVANCED.md#surfaces) when several mods affect the player.
 
 ## Cooperative look targets
 
@@ -158,27 +149,11 @@ To follow a speaker, refresh their position with `UpdateLookTarget(handle, &look
 
 Gaze never blocks an action. It yields to drawn weapons, combat, scenes, scanning, AnimObjects, power casts and full-body, upper-body or head/neck leases.
 
-<details>
-<summary>Angles, blending and competing targets</summary>
-
-Use `kOSFLookTarget_WorldAngles` for a compass direction or `kOSFLookTarget_RelativeAngles` for a turn from body forward. Set `yawRad` (+clockwise) and `pitchRad` (+up). Coordinates and angles may be negative and must be finite.
-
-World targets fade behind the player (95°–130°). Points also fade at close range (0.45–0.25 m). Yaw is limited to ±90°. Pitch ranges from −55° to +50°.
-
-The highest priority with positive weight wins. Ties favor the oldest live handle. Zero weight keeps the handle idle. Values above 1 clamp to 1. Negative or nonfinite weights fail.
-
-</details>
-
-<details>
-<summary>Handle limits and timeouts for surfaces and look targets</summary>
-
-Each feature has 16 slots. A zero handle means refusal. Updates replace the whole request and restart `ttlMs` (50–2,000 ms, default 300 ms). A rejected update leaves a live request unchanged. After expiry or world reset, submit again with fresh data.
-
-</details>
+See [how Locomotion chooses a look target](LOCOMOTION_API_ADVANCED.md#look-targets) and [when handles expire](LOCOMOTION_API_ADVANCED.md#handles-and-timeouts).
 
 ## Control movement
 
-**Turn toward a doorway.** A movement drive with only the heading flag leaves speed under player control.
+**Turn toward a doorway.** A [movement drive](LOCOMOTION_API_ADVANCED.md#movement-drives) with only the heading flag leaves speed under player control.
 
 ```cpp
 OSFMovementDriveHandle TurnToward(const OSFLocomotionAPIv1& api, float yawRad)
@@ -194,7 +169,7 @@ OSFMovementDriveHandle TurnToward(const OSFLocomotionAPIv1& api, float yawRad)
 }
 ```
 
-If the handle is nonzero, call `UpdateMovementDrive` until facing the door, then `ReleaseMovementDrive`. Drives expire after 16–2,000 ms (default 100 ms). Highest priority wins, then latest update. Use `kOSFLease_YieldMovement` only for movement outside Locomotion.
+If the handle is nonzero, refresh with `UpdateMovementDrive` before the 250 ms timeout. Call `ReleaseMovementDrive` when the player faces the door.
 
 **Teleport without losing momentum.** Call `api.NotifyTeleportCarry(vx, vy, 1, 150)` once to preserve horizontal velocity (m/s) for 150 ms.
 
@@ -246,14 +221,7 @@ Interruptions can arrive on any thread, even before `AcquireAction` returns. Avo
 
 </details>
 
-<details>
-<summary>Who wins when actions overlap?</summary>
-
-Valid priorities are Ambient (50), Traversal (100), Evasion (200), Reaction (300) and Scripted (400). Only a different owner with higher priority can take over. Independent drives and movement or pose leases block actions and vice versa. Active actions ignore standalone blend hints.
-
-Preemption, expiry, world reset and blocking scenes trigger an interruption. Expiry is detected on the next check. Voluntary release and unregister are silent. Unregister can suppress a pending notification. After reset, wait for a fresh, unblocked player update.
-
-</details>
+See [what can block a vault](LOCOMOTION_API_ADVANCED.md#leases-and-actions) and [how a dodge takes over](LOCOMOTION_API_ADVANCED.md#action-priority).
 
 ## Choose a pose stage
 
@@ -265,7 +233,7 @@ Preemption, expiry, world reset and blocking scenes trigger an interruption. Exp
 | 100 · `kOSFPoseStage_PostLocomotion` | Add breathing or head tracking | After foot IK, before scene blending |
 | 200 · `kOSFPoseStage_PreComposeFinal` | Adjust an extra joint | After scene blending, root pinning and contact edits |
 
-Lower priorities run first, then registration order. Stages can repeat. Advance clips once per simulation tick and skip paused passes (`extFlags & kOSFBBExt_Paused`).
+Lower priorities run first, then registration order. [Stages can repeat](LOCOMOTION_API_ADVANCED.md#repeated-updates). Advance clips once per simulation tick and hold the pose while paused (`extFlags & kOSFBBExt_Paused`).
 
 <details>
 <summary>Hold and release the head lease</summary>
@@ -280,9 +248,7 @@ bool HoldHead(const OSFLocomotionAPIv1& api, OSFLocomotionLeaseHandle& handle)
 }
 ```
 
-Start with a zero handle. Call `api.ReleaseLease(handle)` and clear it on exit. A zero timeout disables expiry. Leases combine their flags, so another plugin can hold the same lease. For full-body transitions, `SetPoseHandoffBlend` takes seconds. Zero cuts immediately.
-
-Use `FindBoneRigIndex` again after a model change. Each bone in `rigLocalTransforms` has 16 floats. Rotation occupies 0–11, translation 12–14. Preserve scale at 15. Check `hasActorRootWorld` before reading `actorRootWorld`.
+Start with a zero handle. Call `api.ReleaseLease(handle)` and clear it on exit. A zero timeout disables expiry. [Leases can overlap](LOCOMOTION_API_ADVANCED.md#leases-and-actions) with other plugins' claims.
 
 </details>
 
@@ -311,19 +277,18 @@ bool CopyPosition(const OSFPostComposeV1& pose, int index, float xyz[3])
 }
 ```
 
-- **Pre-compose** runs after stage 200. Edit only your joints in `locals`. Both `root` and `parents` can be null.
-- **Post-compose** runs before contact cleanup. Both buffers are read-only. Skip missing `world` data. If the rig or local buffer changed, both views are null and `boneCount` is zero.
-
-Supply either callback or both. Each phase runs in registration order on engine jobs. Match phases by `composeId`. The registry accepts 32 entries and ignores duplicates. The model may update several times per frame, even during vanilla playback.
+Skip the print if either lookup fails. Resolve both joints again after a model change.
 
 </details>
+
+See [when each callback runs](LOCOMOTION_API_ADVANCED.md#pose-order) and [how to read bone transforms](LOCOMOTION_API_ADVANCED.md#bone-transforms).
 
 ## Events and cleanup
 
 **Match footsteps to a custom clip.** Request `kOSFLease_SuppressVanillaFootsteps` in your action or lease. Call `api.EmitFootstep(kOSFFootstep_Left)` once per left foot contact. Use `kOSFFootstep_Right` for the other foot.
 
-To listen, call `RegisterGraphEventListener` with `kOSFGraphEvent_Notify` for incoming triggers or `kOSFGraphEvent_Sink` for events the graph emits.
+To [listen for graph events](LOCOMOTION_API_ADVANCED.md#graph-events-and-footsteps), call `RegisterGraphEventListener` with `kOSFGraphEvent_Notify` for incoming triggers or `kOSFGraphEvent_Sink` for events the graph emits.
 
 - **During callbacks**, copy what you need. Never retain borrowed pointers, block or throw.
-- **On world reset**, registrations survive. Other state clears except leases marked `kOSFLeaseOpt_PersistAcrossLoads`.
+- **On [world reset](LOCOMOTION_API_ADVANCED.md#world-resets-and-cleanup)**, registrations survive. Other state clears except leases marked `kOSFLeaseOpt_PersistAcrossLoads`.
 - **Before unloading**, call `UnregisterPoseLayer`, `UnregisterGraphEventListener` and `UnregisterActionOwner` as applicable. These stop new calls and wait for active ones outside callbacks. Release locks first. If you unregister inside a callback, keep the handle and unregister again outside before freeing data.
