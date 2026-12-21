@@ -222,6 +222,7 @@ namespace OSF::Locomotion::Animation
 				Matching::MotionMatcher::Turn180LockWindow(*sig.curClipPtr, query, lockStartUnused, curTurn180LockEnd);
 			}
 			if (curIsTurn180 && sig.hasMoveIntent) {
+				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryPredict);
 				self.trajectory.PredictFuture(query);
 				ioFuturePredicted = true;
 			}

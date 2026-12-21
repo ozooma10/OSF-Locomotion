@@ -1,4 +1,5 @@
 target("osf-locomotion-perf-bench")
+    add_rules("locomotion.pack_catalog")
     set_kind("binary")
     set_default(false)
     add_deps("osf-locomotion-core", "osf-locomotion-config-dev")
@@ -18,7 +19,8 @@ target("osf-locomotion-perf-bench")
         "SuitesPipeline.cpp",
         "../src/Animation/ClipLoader.cpp", "../src/Animation/ClipArchive.cpp",
         "../src/Animation/LocomotionPack.cpp",
-        "../src/Telemetry/AllocationHooks.cpp"
+        "../src/Animation/ClipSelection.cpp",
+        "../src/Telemetry/AllocationHooks.cpp", "../src/Telemetry/RuntimeProfiler.cpp"
     )
     add_headerfiles("BenchHarness.h", "BenchFixture.h", "Suites.h")
     add_includedirs(".", "../src", "../include")
