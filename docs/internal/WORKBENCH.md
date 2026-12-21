@@ -1,44 +1,6 @@
 # Movement workbench
 
-## Manual movement checks
-
-Use the [standard development build](PLAN.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 263 holstered and 322 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
-
-F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F7 starts and stops a longer recording. Both shortcuts are development features.
-
-For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn. Check the feet-first slide with a holstered weapon and the kneeling slide with a drawn weapon.
-
-For a diagonal sprint crossover, keep the camera steady and hold W+A until sprinting at full speed. Keep W and sprint active, release A and press D. Hold the new direction for half a second. Repeat from W+D to W+A. Try a direct swap and a short pause on W. The first diagonal needs 80 ms, the W-only gap can last up to 160 ms and the new diagonal needs 45 ms. A steady diagonal runs straight once the body aligns. To test a banked curve, sprint forward and pan smoothly to one side. To test the boot correction, sprint with W+A, release sprint and reverse to S+D, then mirror the sequence.
-
-For held sprint, stay in third person with the camera still. Hold sprint throughout. Reverse W to S and S to W after 1.23 s in the first direction. Try A to D and D to A after 0.92 s and 1.23 s. Include a 48 ms neutral gap on the shorter approach. Keep the second direction down for at least 1.25 s. Check the planted boot while the body turns and the next step as speed returns. A short stop selection during a neutral gap must yield when the opposite direction arrives.
-
-For a recorded comparison, align the videos to the first opposite input in the F7 trace using the capture timestamps. Inspect at quarter speed. Between 250 and 800 ms after input, measure final world-space toe and ankle displacement over 30–50 ms. Require the toe to stay within 25 mm of the floor and the ankle within 125 mm for the whole interval. Report a separate check up to 170 mm at the ankle for heel rise. A missing window gives no score.
-
-For a wall retest, tap F7, run straight into a tall flat wall and keep W down for three seconds after contact. Back away, repeat at about 15° to either side, then glance along the wall at 30–45°. Tap F7 to finish. Record game audio separately if steps continue while both feet are still.
-
-Use `wall_blocked` and `ws_plant` to distinguish contact from planted feet. Check `ws_weight` for the hand brace. Compare consecutive rows of the cumulative player counters. `steps_emitted` counts Locomotion dispatches, `steps_suppressed` counts muted native steps, `steps_forwarded` counts native steps allowed through and `steps_bus` counts grounded steps from Character Bus clients. Suppression can keep increasing while the player is stationary. F7 does not record the final audio mix.
-
-To replay a grounded turn offline with the installed holstered clips, run `osf-locomotion-matching-test.exe --replay capture.csv --pack Locomotion.ozzpack --pose-csv poses.csv` with the paths to the F7 trace and pack. Omitting `--pack` uses the loose assets. The replay starts from rest. Compare clip, foot and phase with the recorded selection before attributing a result to a specific live turn.
-
-## Synchronized remote reviews
-
-Use the shared harness guide in `OSF Test Harness/tools/media/README.md`. Its signed `Submit-CloudReview.ps1` uses a prebuilt private packed workbench with `OSFFeelProbe` and an isolated wall fixture. Standard replays the same course without video. Visual requests 60 FPS and Precision requests 120 FPS. Both retain the observed frame timestamps.
-
-The five markers are A to D, D to A, left and right jump starts with a late change of landing direction, and a sprint into the wall. The driver sets a full-body camera, aligns to the lane, and timestamps the input edges. The scorer reads clip names from the verified pack. A directional jump needs the requested lateral takeoff, a nonforward landing, observed rise and grounded recovery. Inspect the named stages separately. A capture requires complete timestamps and overlap, at least 95% of target cadence and a maximum gap of three target intervals. The original exit code remains authoritative for that attempt.
-
-The wall trial requires the sprint hand brace at the stop. The trace reports 3 or 4 for the sprint takes. At least one blocked brace sample must have layer weight above 0.55 and horizontal speed below 0.2 m/s. Primary pose selection alone does not describe this overlay.
-
-After verifying media delivery, use Python 3.11+ with PyAV on the workstation. Pass one or more complete run directories and the exact pack. Keep generated output separate from the raw receipts.
-
-```powershell
-python -B tools/workbench/review_video.py --pack $usedPack --out $review $lanRun $remoteRun
-```
-
-Open `index.html` to compare runs by event time. Each quarter-speed MP4 retains original encoded frames with WGC time deltas multiplied by four. Every frame has a corresponding CSV row. The nearest controller QPC timestamp continues across airborne movement when the movement filter yields. Zero is the opposite key, the jump key or the first blocked wall brace. The time difference to the nearest sample does not measure rendering latency. Inspect ankle movement alongside the video. Toe contact, GPU presentation and perceptual quality require independent evidence.
-
-The player re-scores markers with the local rules and displays the recorded job outcome separately. To inspect a recovered prefix of a blocked job with telemetry, append its directory after a full run and add `--with-interrupted`. The selector labels these runs partial. Unavailable actions disable that option and show the ID and status of a different run. Never count an unexecuted action. Review telemetry and signed file identities before comparing different fixtures, camera positions or frame rates.
-
-Use the [build guide](PLAN.md) to configure xmake and generate the motion libraries. Run commands from the repository root.
+Run commands from the repository root after [configuring xmake and generating the motion libraries](DEVELOPMENT.md#generate-the-motion-libraries). Use the [offline tests](#offline-tests) for development. For an authorized [live test](#live-tests), choose a route and check the [report](#read-a-report) and cleanup. See [manual testing](MANUAL_TESTING.md) for visual checks and [profiling](PROFILING.md) for timing.
 
 ## Offline tests
 
@@ -53,27 +15,27 @@ python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 ```
 
-The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. Use `--menu-stops` for the [named and Custom stop sweep](SETTINGS_BASELINE.md#complete-menu). The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
+The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](archive/SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. Use `--menu-stops` for the [named and Custom stop sweep](archive/SETTINGS_BASELINE.md#complete-menu). The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
 
-For [animation slots](PLAN.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 585 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
+For [animation slots](DEVELOPMENT.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 585 base bindings and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
 
-The pack test also compiles the [example](PLAN.md#build-an-animation-pack) and temporary manifests, loads them through production directory discovery and samples the selected Ozz pose. It checks absent packs, unknown player sex, universal fallback, both sex-specific choices, conflicts, mixed banks, invalid inputs, failed rebuilds and removal. Run `build/windows/x64/releasedbg/osf-locomotion-pack-test.exe` from the repository root to see the pose counts.
+The pack test also compiles the [example](../ANIMATION_PACKS.md#build-an-animation-pack) and temporary manifests, loads them through production directory discovery and samples the selected Ozz pose. It checks absent packs, unknown player sex, universal fallback, both sex-specific choices, conflicts, mixed banks, invalid inputs, failed rebuilds and removal. Run `build/windows/x64/releasedbg/osf-locomotion-pack-test.exe` from the repository root to see the pose counts.
 
 For a requested live verification, use isolated male and female saves with the example pack. Verify the pack ID in the log, compare steady third-person forward walking on flat ground with a no-pack capture, then switch saves in both directions. Only the female walk should change. Check the transition to running and back, idle, turns and weapon draw. Restore the no-pack setup and restart. The slot index remains the same across providers, so an index alone cannot verify the visible pose.
 
-The [conditional pack tests](../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, all five weapon categories, conflicting keywords, same-category reuse, per-slot fallback from exact to category, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
+The [conditional pack tests](../../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, all five weapon categories, conflicting keywords, same-category reuse, per-slot fallback from exact to category, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
 
 The surface tests send two unrelated provider keys through the bus and the production OSFA v5 pack selector. They check priority, expiry, fallback, combined suit conditions, invalid keys and retired layouts. Movement tests cover uniform and per-gait scales, analog input, native speed modifiers, trajectory prediction and Responsive braking.
 
-The folder test puts the original travel back on `Root` in five built-in clips, builds them with the [standalone workflow](../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
+The folder test puts the original travel back on `Root` in five built-in clips, builds them with the [standalone workflow](../../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
 
-The [simple manifest tests](PLAN.md#build-an-animation-pack) compile both shortcut examples and verify ID normalization, automatic archive versions, advanced conditions, per-slot fallback and rejected edits.
+The [simple manifest tests](../ANIMATION_PACKS.md#build-an-animation-pack) compile both shortcut examples and verify ID normalization, automatic archive versions, advanced conditions, per-slot fallback and rejected edits.
 
-The [versioned multi-set example](../tools/pack/examples/weapon-sets.json) compiles to one v3 file. The offline test checks three distinct walks and a shared run, repeated slot and clip pairs, set priority and sex inheritance, manifest order, missing optional plugins, malformed set tables and duplicate IDs. For a requested live check, switch between pistol, rifle and melee items while in strafe mode and compare forward walking and running. All three walks should differ and the run should stay the same.
+The [versioned multi-set example](../../tools/pack/examples/weapon-sets.json) compiles to one v3 file. The offline test checks three distinct walks and a shared run, repeated slot and clip pairs, set priority and sex inheritance, manifest order, missing optional plugins, malformed set tables and duplicate IDs. For a requested live check, switch between pistol, rifle and melee items while in strafe mode and compare forward walking and running. All three walks should differ and the run should stay the same.
 
-For a requested live check, install the [low-gravity example](PLAN.md#conditional-animation-packs) alone. Compare straight holstered walking with a visible suit at low and normal gravity. Hide the suit, draw and holster, and restore the original conditions. Check that the original walk returns when any requirement is lost. With an exact equipment pack, switch between matching and unrelated items while holstered and drawn, then reload a different save. Compare the rendered poses and development transition logs. Confirm that removing the examples and restarting restores the original walk.
+For a requested live check, install the [low-gravity example](../ANIMATION_PACKS.md#conditional-animation-packs) alone. Compare straight holstered walking with a visible suit at low and normal gravity. Hide the suit, draw and holster, and restore the original conditions. Check that the original walk returns when any requirement is lost. With an exact equipment pack, switch between matching and unrelated items while holstered and drawn, then reload a different save. Compare the rendered poses and development transition logs. Confirm that removing the examples and restarting restores the original walk.
 
-For a requested live category check, build the [pistol example](PLAN.md#weapon-types). Compare two different pistols and a rifle in the same drawn strafe mode. Both pistols should select the relaxed forward walk. Changing to the rifle should restore the previous walk. Verify the result visually and compare the type recorded on each development pack transition. Switching between pistols with identical winners should produce no transition.
+For a requested live category check, build the [pistol example](../ANIMATION_PACKS.md#weapon-types). Compare two different pistols and a rifle in the same drawn strafe mode. Both pistols should select the relaxed forward walk. Changing to the rifle should restore the previous walk. Verify the result visually and compare the type recorded on each development pack transition. Switching between pistols with identical winners should produce no transition.
 
 For individual movement results, run these executables from the repository root after `xmake test`.
 
@@ -88,7 +50,7 @@ The camera sweeps check the blended COM in both directions at 90°/s walking and
 
 The matching test also covers 40 Responsive sprint turns at 30, 60, 75, 120 and 144 Hz. Sweep the camera 95° or 170° to either side in 160 ms with W held. Repeat with sprint ending during the turn. Both capsule and body must keep turning through the braking step. The replay checks body angular acceleration through push-off and requires the character to face within 5° of the target after one second.
 
-To compare [sprint reversals](VALIDATION.md#sprint-reversal-snaps) across builds, use the same motion bank and test runner source for both. Set `$bones` to the full path of a holstered, flat-ground Responsive sprint recording (`bones_*_recent_*.bin`). Use new output names for each build.
+To compare [sprint reversals](archive/VALIDATION.md#sprint-reversal-snaps) across builds, use the same motion bank and test runner source for both. Set `$bones` to the full path of a holstered, flat-ground Responsive sprint recording (`bones_*_recent_*.bin`). Use new output names for each build.
 
 ```powershell
 $bin = 'build/windows/x64/releasedbg'
@@ -98,7 +60,7 @@ $bin = 'build/windows/x64/releasedbg'
 
 The first command runs both keyboard reversals and both camera directions for all three presets at Matched, Fast Sprint and Vanilla speeds at 30, 52, 60, 120 and 144 Hz. Compare matching rows by style, speed, frequency, route, side and frame. Frame zero starts the direction change. Check heading and turn timing alongside the largest ankle step and toe drop through the turn and the following stride.
 
-For [body rotation](VALIDATION.md#body-rotation-during-sprint-reversals), compare `body` (center of mass), `pelvis` (thigh axis) and `shoulders` (upper arm axis). These are world headings in radians. Wrap differences to ±π. On Responsive keyboard reversals, the hips must turn at least 40° and the shoulders at least 60° by the first 90° body sample. Neither may turn back more than 5° while the body turns from 40° to 155°. This window excludes the approach stride and the arm swing on exit. The default matching test also checks consecutive W → S → W without a neutral frame.
+For [body rotation](archive/VALIDATION.md#body-rotation-during-sprint-reversals), compare `body` (center of mass), `pelvis` (thigh axis) and `shoulders` (upper arm axis). These are world headings in radians. Wrap differences to ±π. On Responsive keyboard reversals, the hips must turn at least 40° and the shoulders at least 60° by the first 90° body sample. Neither may turn back more than 5° while the body turns from 40° to 155°. This window excludes the approach stride and the arm swing on exit. The default matching test also checks consecutive W → S → W without a neutral frame.
 
 The second command feeds recorded PostWarp leg poses and actor transforms through foot placement. Compare successive ankle positions and toe heights in metres with the `recorded_*` columns. Check that the old build reproduces the event first. This replay assumes a flat floor and uses primary clip contact because the recording omits terrain hits and outgoing contact curves. It cannot measure changes upstream of PostWarp. The default matching test covers the two recorded sprint entry phases separately.
 
@@ -128,8 +90,8 @@ Compare the `SW` lines in replay with the original F7 clip indices. The replay c
 
 `xmake test` includes two hook suites that run without Starfield.
 
-- `xmake run osf-locomotion-hooks-test` exercises the [movement installer](../tests/HookInstallTest.cpp) with direct and indirect branches, separate predecessors, an undersized trampoline, rollback and retry. The failure cases print expected installation errors. A failed assertion prints `FAIL` and returns a nonzero exit code.
-- `xmake run osf-locomotion-entry-hooks-test` runs the [pinned CommonLib tests](../lib/commonlibsf/lib/commonlib-shared/tests/Hooks.cpp) on synthetic executable functions. They cover clean entries, existing jumps, unsupported instructions, duplicate hooks and failed writes.
+- `xmake run osf-locomotion-hooks-test` exercises the [movement installer](../../tests/HookInstallTest.cpp) with direct and indirect branches, separate predecessors, an undersized trampoline, rollback and retry. The failure cases print expected installation errors. A failed assertion prints `FAIL` and returns a nonzero exit code.
+- `xmake run osf-locomotion-entry-hooks-test` runs the [pinned CommonLib tests](../../lib/commonlibsf/lib/commonlib-shared/tests/Hooks.cpp) on synthetic executable functions. They cover clean entries, existing jumps, unsupported instructions, duplicate hooks and failed writes.
 
 Run this from the repository root with Python, `pefile`, a clean Steam 1.16.244.0 executable and its matching Address Library. Adjust the paths for your installation.
 
@@ -139,65 +101,13 @@ $library = Join-Path $env:XSE_SF_MODS_PATH 'Address Library for SFSE Plugins\SFS
 python tools/workbench/verify_hooks.py $exe $library
 ```
 
-The [verifier](../tools/workbench/verify_hooks.py) reads the plugin's hook declarations, [entry descriptions](../src/State/EntryPoints.h) and pinned CommonLibSF vtable arrays. It checks 17 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference and the optional weapon wrapper. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
+The [verifier](../../tools/workbench/verify_hooks.py) reads the plugin's hook declarations, [entry descriptions](../../src/State/EntryPoints.h) and pinned CommonLibSF vtable arrays. It checks 17 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference and the optional weapon wrapper. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
 
 ## Live tests
 
-### Cloud runners (preferred when online)
+Run locally on this desktop only, with explicit permission for foreground input. Validate the disposable save and profile first. Use one fresh session per run. Never use a personal save.
 
-Check for an online cloud worker PC first (`active` status) and offload live runs there so this desktop stays free:
-
-```powershell
-pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Runners
-pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Mod Locomotion -Case Release
-pwsh -NoProfile -File "../OSF Test Harness/Submit-CloudTest.ps1" -Mod Locomotion -Case Workbench -ExtraArgs @('-SpeedProfile','Matched')
-```
-
-Supported cases: `Release`, `Workbench`, `Stress`, `SprintCurves`, `Wall`, `Combat`, `Feel` (add `-SkipBuild` when the target build/stage already exists, `-NoWait` to queue asynchronously). The submitter builds locally, uploads content-addressed deduplicated blobs + an ECDSA P-256 signed manifest through Cloudflare Access, runs on the worker PC, and downloads the full logs/screenshots/report to `../OSF Test Harness/artifacts/cloud-runs/<jobId>/`. See `../OSF Test Harness/CLOUD_RUNNER.md`.
-
-For signed project scripts use `-ScriptPath tools/Test-Locomotion.ps1`, a private `-RepoRoot` and an explicit `-Include` list. Send only the runner, workbench scripts, selected binaries, staged release and the fixtures needed for that case. Pass `-Interactive -Packed -SkipBuild` with the route flags in `-ExtraArgs`. The built-in cases have their own argument allowlist.
-
-- Use `-AlignLane` with `-Stress` or the five-trial `-MeasureFeel` course when a save faces a wall. Include `build/bin/OSFFeelProbe.dll`. The runner checks the camera direction and turns toward +Y before the first input. Preserve the original attempt and keep the same alignment for all four presets. The tap scorer still requires 40 rest frames and the reversal gate still requires 114–126 FPS.
-- In the pinned cell (2876329), the aligned feel course also requests a companion pause and walks to the travel lane. Repeated timed turns can carry the player into cargo. Before each unscored return the driver uses ordinary movement keys to center near (−9, 12) m. The scorer verifies the actor trace within 1.6 m on each axis and rejects mixed setups. The measured jog, reversal and right turn retain their original key timings. Preserve the exact input driver with the scorer when archiving cloud comparisons.
-- Use `-BundledFixtures` only in a disposable integration run. Under `build/integration`, mirror the relative paths of the sibling builds below. Put the required MO2 files under `build/integration/mods/<mod name>/`. The temporary profile enables the selected Address Library and the test mods. It copies the bundled dependencies into the temporary harness.
-- For `-WithAnimation`, include the compose probe, the Animation and Settings DLLs and the compiled Animation scripts. For `-MultiActor`, add the smoke script and Locomotion’s pair probe and source. For `-ReviewRoute Gym` include `OSF Parkour/assets/dev/OSFParkourGym.esm`. For `Parkour` also supply its DLL, INI and `SFSE/Plugins/OSF/Parkour` assets. Local runs without `-BundledFixtures` use the installed mods and sibling builds.
-
-A run can pass its assertions while the relay blocks the transfer. Inspect both `job.json` and `result.json`. When a media archive exceeds the transfer limit, the reduced download omits PNGs and binary traces. Use `-TraceOnly` on a fresh review route to measure motion without screenshots and record visual coverage separately.
-
-### Starborn powers
-
-Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.
-
-```powershell
-$relay = '../OSF Test Harness/Submit-CloudTest.ps1'
-& $relay -Runners
-& $relay -Mod LocomotionPowers -Case Movement -Interactive
-& $relay -Mod LocomotionPowers -Case Casting -Interactive -SkipBuild
-& $relay -Mod LocomotionPowers -Case Stacking -Interactive -SkipBuild
-& $relay -Mod LocomotionPowers -Case Impacts -Interactive
-```
-
-The repository manifest builds the release with `xmake release --no-zip` and the private observer with `xmake build OSFPowerProbe`. Impacts also runs `pwsh -NoProfile -File tools/workbench/BuildPowerFixture.ps1` against the sibling PapyrusSource tree. Only reuse an unchanged stage with `-SkipBuild`. The equivalent project runner flags are `-Interactive -Packed -Powers Movement` with the suite name substituted. The observer and compiled script go in the temporary harness mod. Neither belongs in the release.
-
-| Suite | What it measures |
-| --- | --- |
-| Movement | Short, medium and long Grav Dash, airborne starts and landings, Phased Time with dash and a strafing Gravity Wave, Moon Form movement and jump attempts, Earthbound starting at 0.25 G and zero G, Personal Atmosphere, Anti-Gravity Field, Gravity Well and Sunless Space. |
-| Casting | The other 15 entries in [the vanilla spell list](../assets/dev/osf_powers.txt). Each must spend power, fire and release while the player moves. Targeted casts also check facing at fire. |
-| Stacking | Rank X Phased Time with rank V Grav Dash, movement after the dash, Moon Form and recovery. A second sequence checks the same dash during Earthbound and Personal Atmosphere with simultaneous gravity and oxygen readings. |
-| Impacts | NPC Sunless Space, Gravity Wave and Supernova, plus the Create Vacuum hazard spell. The scorer requires a player impact, native stagger handling where applicable and movement after the effect. The atmosphere-dependent AI vacuum cast didn't produce a confirmed slow in the test cell. The fixture applies the vanilla hazard spell directly and checks for an 80% speed scale and a measured speed between 70% and 90% of the recovery trial. |
-
-The observer records actor values, pose decisions and graph events through the Character Bus. Inspect `result.json` for runtime, DLL and pack hashes, numbered scenarios and cleanup. Review `powers.json` for individual results. Replay the raw recording with the same suite and scorer revision. Keep the original result alongside any revised score.
-
-```powershell
-$run = "../OSF Test Harness/artifacts/cloud-runs/$jobId"
-$result = Get-Content "$run/result.json" -Raw | ConvertFrom-Json
-if ((Get-FileHash "$run/powers.bin").Hash -ne $result.powerTraceSha256) { throw 'Trace mismatch' }
-python tools/workbench/powers.py "$run/powers.bin" --suite $result.powerSuite --output "$run/rescore.json"
-```
-
-Missing markers, discontinuous traces, absent casts or unconfirmed impacts block coverage. Check the full native dash window excluding 40 ms around each graph edge. Require over 7, 13 or 19 m of clear travel by tier, less than 0.12 rad of rotation and phased travel within 15% of the same tier. The slowed simulation must advance at 0.30–0.85 of elapsed time. Aimed casts must face within 0.15 rad of camera yaw at fire. Moon Form allows less than 5 cm of drift. The checks measure player movement and exposed pose state. They do not rate animation appearance, enemy targeting, damage balance or each possible power rank.
-
-### Local desktop watcher (fallback)
+### Local desktop watcher
 
 Start with Starfield closed when running locally. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.
 
@@ -235,38 +145,42 @@ Standalone packed runs keep only the staged test mods and Address Library enable
 
 The default run (`-Interactive` alone) uses the development mod to record seven markers covering camera orbit, movement, reversals and weapon transitions. Look for `LocomotionTelemetry` in the run folder name. The runner saves `telemetry-analysis.log` and records the score under `telemetryScore` in `result.json`. Missing markers block the run. Use `python tools/analyze_locomotion_run.py --secondary-only <csv>` to inspect secondary motion separately.
 
-### Final RC3 pass on a second PC
+### Fixture selection
 
-Use a fresh `OSF Locomotion` checkout beside the local harness. The private test kit supplies the exact release ZIP and stage, packed workbench DLL and symbols, two probes, two offline test programs and the holstered database those tests need. Keep the outer ZIP private and out of MO2. Only `build/release/OSF Locomotion-1.0.0.zip` is the player package. Its SHA-256 matches the [RC3 test archive](VALIDATION.md#rc3-live-retest).
+- Use `-AlignLane` with `-Stress` or the five-trial `-MeasureFeel` course when a save faces a wall. Include `build/bin/OSFFeelProbe.dll`. The runner checks the camera direction and turns toward +Y before the first input. Preserve the original attempt and keep the same alignment for all four presets. The tap scorer still requires 40 rest frames and the reversal gate still requires 114–126 FPS.
+- In the pinned cell (2876329), the aligned feel course also requests a companion pause and walks to the travel lane. Repeated timed turns can carry the player into cargo. Before each unscored return the driver uses ordinary movement keys to center near (−9, 12) m. The scorer verifies the actor trace within 1.6 m on each axis and rejects mixed setups. The measured jog, reversal and right turn retain their original key timings. Preserve the exact input driver with the scorer when archiving comparisons.
+- Use `-BundledFixtures` only in a disposable integration run. Under `build/integration`, mirror the relative paths of the sibling builds below. Put the required MO2 files under `build/integration/mods/<mod name>/`. The temporary profile enables the selected Address Library and the test mods. It copies the bundled dependencies into the temporary harness.
+- For `-WithAnimation`, include the compose probe, the Animation and Settings DLLs and the compiled Animation scripts. For `-MultiActor`, add the smoke script and Locomotion’s pair probe and source. For `-ReviewRoute Gym` include `OSF Parkour/assets/dev/OSFParkourGym.esm`. For `Parkour` also supply its DLL, INI and `SFSE/Plugins/OSF/Parkour` assets. Local runs without `-BundledFixtures` use the installed mods and sibling builds.
 
-Put the kit in Downloads. From the fresh repository root in PowerShell 7, verify it before running any binaries. With an existing checkout, extract to an empty directory first and preserve any differing local files.
+### Starborn powers
+
+Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.
+
+Submit one suite at a time using the [watcher](#local-desktop-watcher). Replace `Movement` with the desired suite.
 
 ```powershell
-$kit = Join-Path $HOME 'Downloads/OSF-Locomotion-RC3-PRIVATE-test-kit.zip'
-$expected = 'A6666772F6A22D0FA8C63B2A66B10E2F411D58A0D035C0209FFC0A8F0ED11DC0'
-if ((Get-FileHash -LiteralPath $kit -ErrorAction Stop).Hash -ne $expected) { throw 'Wrong test kit' }
-Expand-Archive -LiteralPath $kit -DestinationPath . -ErrorAction Stop
-$files = Get-Content -Raw -LiteralPath 'build/rc3-handoff/SHA256.json' -ErrorAction Stop | ConvertFrom-Json -AsHashtable
-if ($files.Count -ne 13) { throw 'Incomplete test kit' }
-foreach ($file in $files.Keys) {
-    if ((Get-FileHash -LiteralPath $file -ErrorAction Stop).Hash -ne $files[$file]) { throw "Mismatch in $file" }
-}
+& $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-Powers','Movement')
 ```
 
-Without the kit, [build from source](PLAN.md#build-from-a-fresh-checkout) in a private checkout. Compare the resulting hashes with RC3. Record a different build separately and keep the original candidate's results separate. Git excludes the build tree and generated motion libraries.
+The runner builds the packed release and `OSFPowerProbe`. Impacts also needs the private Papyrus fixture. Use `-SkipBuild` only with a matching stage, probe and any required fixture. Set `$runDirectory` to the artifact path printed by the watcher before rescoring.
 
-1. Verify Steam Starfield 1.16.244.0, SFSE, Address Library, MO2, Auto Load, Python 3.11+ with NumPy and the [live test prerequisites](#live-tests). Use a validated disposable save with the correct cell and sidecar on this PC. The kit excludes saves, the harness and OSF Animation dependencies. The first PC used `ozooma10/testing-automation` master at `3e0744f` for the harness scripts and the `osf-defeat/desktop-watcher` branch at `27fae70` for the script queue.
-2. Run the workbench and stress executables under `build/windows/x64/releasedbg` from the repo root. Expect 24 and 36 passing cases. Run the Python workbench and feel tests. Full native rebuilds require the source assets.
-3. With desktop input authorized, submit one watcher request at a time using `-Interactive -Packed -SkipBuild` and the extra flags below. Allow 900 seconds for stress. Check the request ID, report and cleanup before the next launch. A timed-out request can still be running.
-
-| Extra flags in separate launches | Evidence |
+| Suite | What it measures |
 | --- | --- |
-| None, then `-WithAnimation`, then `-WithAnimation -MultiActor` | Exact release DLL and pack, movement, both reversals, playback ownership and recovery in both cast orders. Check [interop prerequisites](#osf-animation-prerequisites) first. |
-| `-Wall`, `-Stress`, `-SprintCurves` | Private instrumented build, all wall and cargo checks, all 18 stress markers and isolated sprint circles. |
-| `-Combat`, then `-Combat -WithAnimation` | Draw, strafe, holster, playback handoff and return of control. |
+| Movement | Short, medium and long Grav Dash, airborne starts and landings, Phased Time with dash and a strafing Gravity Wave, Moon Form movement and jump attempts, Earthbound starting at 0.25 G and zero G, Personal Atmosphere, Anti-Gravity Field, Gravity Well and Sunless Space. |
+| Casting | The other 15 entries in [the vanilla spell list](../../assets/dev/osf_powers.txt). Each must spend power, fire and release while the player moves. Targeted casts also check facing at fire. |
+| Stacking | Rank X Phased Time with rank V Grav Dash, movement after the dash, Moon Form and recovery. A second sequence checks the same dash during Earthbound and Personal Atmosphere with simultaneous gravity and oxygen readings. |
+| Impacts | NPC Sunless Space, Gravity Wave and Supernova, plus the Create Vacuum hazard spell. The scorer requires a player impact, native stagger handling where applicable and movement after the effect. The atmosphere-dependent AI vacuum cast didn't produce a confirmed slow in the test cell. The fixture applies the vanilla hazard spell directly and checks for an 80% speed scale and a measured speed between 70% and 90% of the recovery trial. |
 
-4. Check the [manual cases](COMPATIBILITY.md#manual-test-cases) on the release, especially A ↔ D reversals, quickload and camera recovery, stairs, low barriers, corners, mantling and a physical controller. Use disposable saves only. Keep manual and automated observations separate. The [speed matrix](#compare-steady-travel-speeds) already passed on the original candidate. Repeat it if the payload changes or timing looks suspect.
-5. Report pass, fail, blocked or untested per case, including hashes, run directories, timing, cleanup and reproducible defects. Missing hardware or fixtures leave gaps. Give a ship or hold recommendation before making any release changes.
+The observer records actor values, pose decisions and graph events through the Character Bus. Inspect `result.json` for runtime, DLL and pack hashes, numbered scenarios and cleanup. Review `powers.json` for individual results. Replay the raw recording with the same suite and scorer revision. Keep the original result alongside any revised score.
+
+```powershell
+$run = $runDirectory
+$result = Get-Content "$run/result.json" -Raw | ConvertFrom-Json
+if ((Get-FileHash "$run/powers.bin").Hash -ne $result.powerTraceSha256) { throw 'Trace mismatch' }
+python tools/workbench/powers.py "$run/powers.bin" --suite $result.powerSuite --output "$run/rescore.json"
+```
+
+Missing markers, discontinuous traces, absent casts or unconfirmed impacts block coverage. Check the full native dash window excluding 40 ms around each graph edge. Require over 7, 13 or 19 m of clear travel by tier, less than 0.12 rad of rotation and phased travel within 15% of the same tier. The slowed simulation must advance at 0.30–0.85 of elapsed time. Aimed casts must face within 0.15 rad of camera yaw at fire. Moon Form allows less than 5 cm of drift. The checks measure player movement and exposed pose state. They do not rate animation appearance, enemy targeting, damage balance or each possible power rank.
 
 ### Release review captures
 
@@ -287,11 +201,11 @@ python tools/workbench/feel/review_capture.py $runDirectory
 | Neon | Enter Neon Core, settle for 12 seconds, capture the starting view and wait three seconds. Compare four forward and backward pairs against Vanilla. The script shortens the Vanilla forward hold to keep each pass near the same 3.3 m target. Check both paths and the crowd before comparing the game-queue sample intervals. These exclude the screenshots and do not measure GPU or display timing. |
 | MenuResume | Add `-TraceOnly`. Open F10 four times for about eight seconds each. Leave the settings alone, toggle Locomotion off and on and switch to Matched, restore Fast Sprint, then repeat the no-edit control. Move after each close. Finish with an idle Starfield Pause menu comparison. |
 
-For MenuResume, stage the private OSF Settings `--test_harness=y` DLL, matching menu SWFs, OSFSettings.pex, schema, themes and English translation under `build/integration/settings` with their game paths. Copy the harness's `scenarios/SettingsSmoke.ps1` to `build/integration/SettingsSmoke.ps1`. Include both in the relay payload with the packed release and OSFFeelProbe. The route uses a private values directory and checks each saved change. Vanilla keeps the Locomotion schema so the same controls work without the Locomotion DLL.
+For MenuResume, stage the private OSF Settings `--test_harness=y` DLL, matching menu SWFs, OSFSettings.pex, schema, themes and English translation under `build/integration/settings` with their game paths. Copy the harness's `scenarios/SettingsSmoke.ps1` to `build/integration/SettingsSmoke.ps1`. Use the packed release and OSFFeelProbe. The route uses a private values directory and checks each saved change. Vanilla keeps the Locomotion schema so the same controls work without the Locomotion DLL.
 
-Run `review_capture.py` on the fetched directory. It pairs `menu-resume.csv` with `actor.bin` and compares the first second of game-queue intervals after each pause with the rest of that recovery. The recorder skips paused samples. The report excludes the gap across the menu, so it cannot measure time from the close key to the first sample or displayed frame rate.
+Run `review_capture.py` on the run directory. It pairs `menu-resume.csv` with `actor.bin` and compares the first second of game-queue intervals after each pause with the rest of that recovery. The recorder skips paused samples. The report excludes the gap across the menu, so it cannot measure time from the close key to the first sample or displayed frame rate.
 
-Recovery measures the signed displacement along the observed camera direction before each press. F9 can restore a different heading from the aligned lane. With the Steam 1.16.244 private observer, Recovery also records `camera.bin` after enabling the versioned extension. Each 32-byte record shares the corresponding actor sample's tick. The route separates orbit, a single wheel notch each way, a drawn turn and aim. The [review tool](../tools/workbench/feel/review_capture.py) reports raw radians at each stop and the wrapped angular difference between current yaw and camera-root forward. An empty aim measurement means no samples had the aiming flag. Earlier observers support the original recovery route without the camera extension.
+Recovery measures the signed displacement along the observed camera direction before each press. F9 can restore a different heading from the aligned lane. With the Steam 1.16.244 private observer, Recovery also records `camera.bin` after enabling the versioned extension. Each 32-byte record shares the corresponding actor sample's tick. The route separates orbit, a single wheel notch each way, a drawn turn and aim. The [review tool](../../tools/workbench/feel/review_capture.py) reports raw radians at each stop and the wrapped angular difference between current yaw and camera-root forward. An empty aim measurement means no samples had the aiming flag. Earlier observers support the original recovery route without the camera extension.
 
 The runner reports capture completion and cleanup. The Python report reads the recorded observations. Neither establishes visual acceptance. A single low-toe displacement can include a pivot or toe roll. Quickload and the first-person view intentionally interrupt the third-person trace. Use `events.jsonl` for the save, position and input assertions.
 
@@ -305,7 +219,7 @@ Both actors play the game's cower idle. The first scene leaves input unlocked an
 
 ### Compare vanilla movement and presets
 
-The [independent recorder](../tools/workbench/feel/Observer.cpp) samples player position, actor heading and camera heading on the game queue. It has no Locomotion dependency. `-MeasureFeel Vanilla` runs without Locomotion. The other three runs use one release and edit only the disposable INI. To override its default speed, add the same `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to each **plugin** trial. The last option keeps Locomotion active at Starfield speeds. The runner and offline scorer check the preset, movement switches, speed profile and gait speeds against the startup log. A legacy archive without a selector needs its original banner. This course measures keyboard jogging on the fixture floor.
+The [independent recorder](../../tools/workbench/feel/Observer.cpp) samples player position, actor heading and camera heading on the game queue. It has no Locomotion dependency. `-MeasureFeel Vanilla` runs without Locomotion. The other three runs use one release and edit only the disposable INI. To override its default speed, add the same `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to each **plugin** trial. The last option keeps Locomotion active at Starfield speeds. The runner and offline scorer check the preset, movement switches, speed profile and gait speeds against the startup log. A legacy archive without a selector needs its original banner. This course measures keyboard jogging on the fixture floor.
 
 Use `-SpeedProfile Custom -CustomWalkMps 1.38 -CustomJogMps 4.50 -CustomSprintMps 6.75` on each plugin trial to compare an intermediate triple. Omitted values default to Matched. The scorer checks the recorded targets against the startup banner. The three-style cadence comparison alone cannot establish a new reference for intermediate speeds.
 
@@ -329,9 +243,9 @@ foreach ($mode in 'Vanilla','Responsive','Snappy','Weighted') {
 
 Each capture uses a common clock for the injected key events in `inputs.csv` and the samples in `actor.bin`. The route includes five repeats of W from rest, W release, W to D and W to S. Extra movements align the start and make room for the next leg. The runner checks the loaded modules, fixture, clock, third-person camera and cleanup. A successful capture still needs scoring.
 
-Pass the four completed run directories to [compare.py](../tools/workbench/feel/compare.py). Keep interrupted runs separate. Use a new output directory for each rescore.
+Pass the four completed run directories to [compare.py](../../tools/workbench/feel/compare.py). Keep interrupted runs separate. Use a new output directory for each rescore.
 
-Keep fetched runs in their relay job directories with `job.json`. The relay excludes C# source from evidence archives. For both comparison tools, the local [input driver](../tools/workbench/MovementInput.cs) must match the submitted SHA-256 and the manifest must identify the recorded run. Pin the same worker for each matched set. A different save or harness build blocks a comparison.
+Compare runs with the same input driver, save, machine and harness build. Keep the [input driver](../../tools/workbench/MovementInput.cs) with the results so the comparison tools can verify its hash.
 
 ```powershell
 python tools/workbench/feel/compare.py $vanilla $responsive $snappy $weighted --out build/feel-review
@@ -367,6 +281,24 @@ Jog recovery measures how far the feet keep moving after the player stops. Start
 Cadence comes from the repeating difference between left and right ankle and toe heights. The scorer fits one full cycle over 1.9 seconds of jogging or sprinting and 2.5 seconds of walking, ending 100 ms before release. It checks that the feet alternate halfway through each cycle and rejects missing or unstable cycles. Each cycle covers two steps. Step length in meters equals speed in m/s times 60 divided by steps per minute.
 
 `feet.bin` holds world XYZ for the left ankle, left toe, right ankle and right toe as twelve little-endian floats per actor sample. The scorer measures horizontal displacement over 50 ms centered on a low toe pass lasting at least 65 ms, within 15 mm of the fifth percentile of toe height. It uses the same window as the speed fit, extended to 2.5 seconds for walking to include complete steps. This is a diagnostic for possible drift. Foot roll and the timing of the sampled pose also affect the result.
+
+### Review synchronized video
+
+Use this workflow for saved workbench captures with synchronized video and pose traces. Visual targets 60 FPS and Precision targets 120 FPS.
+
+The five markers are A to D, D to A, left and right jump starts with a late change of landing direction, and a sprint into the wall. The driver sets a full-body camera, aligns to the lane, and timestamps the input edges. The scorer reads clip names from the verified pack. A directional jump needs the requested lateral takeoff, a nonforward landing, observed rise and grounded recovery. Inspect the named stages separately. A capture requires complete timestamps and overlap, at least 95% of target cadence and a maximum gap of three target intervals. The original exit code remains authoritative for that attempt.
+
+The wall trial requires the sprint hand brace at the stop. The trace reports 3 or 4 for the sprint takes. At least one blocked brace sample must have layer weight above 0.55 and horizontal speed below 0.2 m/s. Primary pose selection alone does not describe this overlay.
+
+Use Python 3.11+ with PyAV on the workstation. Pass one or more complete run directories and the exact pack. Keep generated output separate from the raw receipts.
+
+```powershell
+python -B tools/workbench/review_video.py --pack $usedPack --out $review $firstRun $secondRun
+```
+
+Open `index.html` to compare runs by event time. Each quarter-speed MP4 retains original encoded frames with WGC time deltas multiplied by four. Every frame has a corresponding CSV row. The nearest controller QPC timestamp continues across airborne movement when the movement filter yields. Zero is the opposite key, the jump key or the first blocked wall brace. The time difference to the nearest sample does not measure rendering latency. Inspect ankle movement alongside the video. Toe contact, GPU presentation and perceptual quality require independent evidence.
+
+The player re-scores markers with the local rules and displays the recorded job outcome separately. To inspect a recovered prefix of a blocked job with telemetry, append its directory after a full run and add `--with-interrupted`. The selector labels these runs partial. Unavailable actions disable that option and show the ID and status of a different run. Never count an unexecuted action. Review telemetry and signed file identities before comparing different fixtures, camera positions or frame rates.
 
 ## Movement markers
 
@@ -404,7 +336,7 @@ Actor travel equals controller travel plus the change in the actor's lead. A neg
 
 ## Rescore a saved run
 
-[analyze.py](../tools/workbench/analyze.py) checks the profiler build ID against the DLL and the frame count against the CSV. It reads clip names from `OSF/Locomotion/Locomotion.ozzpack` or `OSF/Locomotion/gasp_holstered/holstered.mmdb` relative to that DLL.
+[analyze.py](../../tools/workbench/analyze.py) checks the profiler build ID against the DLL and the frame count against the CSV. It reads clip names from `OSF/Locomotion/Locomotion.ozzpack` or `OSF/Locomotion/gasp_holstered/holstered.mmdb` relative to that DLL.
 
 This example copies a packed stress capture into a new folder so the original report stays intact. Substitute your run directory and use the test DLL and pack from that run. Keep `OSF Locomotion.ini` and `speed-profile.log` with the CSV. Pre-RC3 captures without either file use the historical 5.98 m/s sprint target.
 
@@ -422,4 +354,4 @@ $csv = (Get-Item "$review/locomotion_*.csv").FullName
 python tools/workbench/analyze.py $csv --dll "$review/OSF Locomotion.dll" --stress
 ```
 
-Use `--wall`, `--sprint-curves`, `--combat` or `--combat-animation` for those routes. Omit the mode flag for the six-marker workbench. See the [1.0.0 results](VALIDATION.md) for examples.
+Use `--wall`, `--sprint-curves`, `--combat` or `--combat-animation` for those routes. Omit the mode flag for the six-marker workbench. See the [1.0.0 results](archive/VALIDATION.md) for examples.

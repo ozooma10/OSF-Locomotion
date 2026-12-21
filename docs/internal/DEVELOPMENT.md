@@ -1,0 +1,172 @@
+# Development
+
+Start with the [player guide](../../README.md), [animation pack guide](../ANIMATION_PACKS.md), [Character Bus](../LOCOMOTION_BUS_SPEC.md) or [compose callbacks](../COMPOSE_API.md) for public behavior.
+
+For changes to Locomotion itself, [build the plugin](#choose-a-build), run the [offline tests](WORKBENCH.md#offline-tests) and review the [packaging checklist](#before-packaging). The [first-person proposal](FIRST_PERSON_PLAN.md) covers future work.
+
+## Build from a fresh checkout
+
+Use Windows x64, MSVC with C++23 support, xmake 3.0+, Python 3 and PowerShell 7.2+. Run commands from the repository root.
+
+```powershell
+git submodule update --init --recursive
+xmake f -m releasedbg
+```
+
+### Generate the motion libraries
+
+Git excludes the GLB clips and binary `.mmdb` files. To rebuild them, supply Epic's Game Animation Sample 5.8 and a Starfield human skeleton. The paths below are examples. The mannequin directory must contain `Animations` and `Meshes/SK_UEFN_Mannequin.uasset`.
+
+```powershell
+$vault = 'D:/GameAnimationSample/Content/Characters/UEFN_Mannequin'
+$rig = 'D:/Rigs/skeleton_female.rig'
+python tools/retarget_gasp/build_holstered_set.py --vault $vault --rig $rig
+python tools/retarget_gasp/build_combat_set.py --vault $vault --rig $rig
+```
+
+The builders and retargeting tests share the [default paths](../../tools/retarget_gasp/asset_paths.py). Set `OSF_GASP_VAULT` and `OSF_STARFIELD_RIG` to use other locations for both. Explicit `--vault` and `--rig` arguments take precedence.
+
+[Motion feature extraction](../../tools/retarget_gasp/motion_features.py) takes sampled tracks independently of the source format. Supply actor-local feet and hips, world root travel and yaw, the rest ankle height, sample rate and loop flag. Use metres, radians, +Z up and +Y forward. Preserve root travel before stripping it from playback. The baker estimates missing foot contacts from ankle height and accepts authored contacts, airborne flags and warp and lean masks. Source importers still handle rig conversion, calibration and entry windows.
+
+The builders check the required sources, generate each library in a temporary directory and publish it to `assets/gasp_holstered` or `assets/gasp_combat` only after generation succeeds. If a source is missing or an additive pose fails, fix the error and rerun the builder. The previous output stays in place. Keep custom clips elsewhere because the combat builder removes stale GLBs.
+
+The release packer checks clip counts, order, names, paths and loop flags against the builders' curated lists before compiling the animations.
+
+| Library | Clips | Frames | Files besides the GLBs and JSON manifests |
+| --- | ---: | ---: | --- |
+| Holstered | 263 | 31,209 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |
+| Combat | 322 | 36,497 | `combat.mmdb` |
+
+The holstered bank appends 28 directional stops after the original 170 clips so earlier capture indices still resolve. Walk and run each have two foot variants for forward, left, right and backward braking, plus left and right 90° and 180° turns.
+
+Holstered indices 198–208 remain the feet-first slides (`FootOut`). Combat indices 296–303 remain the kneeling slides (`KneesOut`). Both include entries, a loop and exits to idle or movement.
+
+The holstered bank adds 30 directional jumps and landings at 209–238, two angled sprint loops and four diagonal crossovers at 239–244, then 18 foot transfers at 245–262. The combat bank includes the same transfers at 304–321. This gives 585 slots across the two banks. The dedicated selectors use the destination slot's role when an add-on replaces a clip. Replacements still need compatible timing and motion for the selector to accept them.
+
+Both DLLs embed the four wall reach poses from [wall_reach.json](../../assets/gasp_holstered/wall_reach.json). Each approach has nine samples of 48 arm and hand joints in local XYZW order, scaled by 32767. The [build step](../../tools/retarget_gasp/wall_poses.py) checks the rotations and emits `WallPoses.inc`. The hands adjust to the wall plane at runtime. The support foot correction requires a flat floor. No extra animation pack or separate build target is needed.
+
+### Choose a build
+
+[The build script](../../xmake.lua) uses `XSE_SF_MODS_PATH` for deployment. Point it at the MO2 `mods` directory if you want automatic installation.
+
+The root file defines the development and release DLLs. Edit [plugin settings](../../xmake/plugin.lua) for compiler and install rules shared by all five DLL variants, [assets](../../xmake/assets.lua) for generated headers and loose development files, and [packaging](../../packaging/xmake.lua) for the release file list and ZIP.
+
+| Command | Result |
+| --- | --- |
+| `xmake` | Development DLL, symbols, INI and loose assets. Deploys to `OSF Locomotion` when a mod path is configured. |
+| `xmake release --no-zip` | Compiles and verifies `Locomotion.ozzpack` and stages the distribution in `build/release/dist`. Leaves any previous ZIP unchanged. |
+| `xmake release` | Also creates `build/release/OSF Locomotion-<version>.zip`. Private symbols stay in `build/release/symbols`. |
+| `xmake release --deploy` | Also replaces the contents of the `OSF Locomotion Release` mod, preserving `meta.ini`. |
+
+Enable only one build in MO2. Development builds cache compiled clips in `%LOCALAPPDATA%\OSF Locomotion\cache`. The release reads both databases, animations and additive poses from the pack. It has no CSV recorder or profiler.
+
+## Animation slots
+
+See [animation packs](../ANIMATION_PACKS.md) for slot names, manifest examples and selection rules. Run `xmake pack-tool` to create `build/OSF Locomotion Pack Tool-<version>.zip`. Staging needs the generated holstered clips for the skeleton.
+
+[Base slots](../../tools/retarget_gasp/base_slots.py) pair a stable key with each source and loop flag. Both builders consume that order. [Catalog generation](../../tools/retarget_gasp/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the Character Bus. The MMDB and pack formats are unchanged.
+
+[FolderBuilder](../../tools/pack/FolderBuilder.cpp) checks each GLB against the player skeleton, reads travel from `Root` and bakes the same features as [motion_features.py](../../tools/retarget_gasp/motion_features.py) at 30 fps. Keep the two in step. It estimates contacts from ankle height, enables warping while the clip travels and leaves entry windows unset. Subfolders become manifest shortcuts, so the rest of the build uses the manifest compiler.
+
+[ResolvedBank](../../src/Animation/ResolvedBank.h) binds the database and Ozz library once, before configuring the matcher, airborne controller, stance transitions and idle breaks. Each binding records its slot, provider and index within that provider. The base path moves the original arrays and search index intact. Unrecognized legacy clips remain playable. Only unambiguous slots can be targeted.
+
+[AnimPacks](../../src/Animation/AnimPacks.cpp) reads `Packs/*.ozzpack` once after the base banks load. It validates the entire file before accepting any of its slots. The loader checks the header, checksum, record bounds, finite motion features, loop flags, skeleton names and parents, track counts and durations. Add-ons use a separate OSFA header, a slot table, MMDB v3 frame rows and one Ozz archive. OSFA v2 inserts a 280-byte condition record after the 96-byte header. OSFA v3 stores a set count followed by each set header and its indices into the shared clip table. OSFA v5 inserts a zero-padded 64-byte lowercase ASCII surface key after each v3 set header, before the indices. An empty key leaves the surface unrestricted. The experimental v4 layout is rejected with a rebuild message. The checksum covers the conditions and indices. OSFA v1 files keep their original layout and remain unconditional. Install only trusted packages. The checksum detects accidental corruption.
+
+The resolver builds the winning tables at startup. Each equipment key has 36 ordinary states. Each distinct surface named by an installed set adds at most one more such table per equipment key. Identical tables fall back to the ordinary selection. Each distinct set of winning clips gets one search index per bank, shared across all matching states. Conditional tables have a combined budget of one million additional frames. A combination that exceeds the budget logs a warning and uses the unconditional table for that bank and player sex. Banks share unchanged Ozz tracks. A replacement inherits the slot's [movement role](../../src/Matching/MotionDatabase.h) and supplies its own pose, sample rate, features and entry window. Each bank retains the original indices for jumps, idle breaks, stance changes and telemetry. Its frame indices, contact-derived timings and search data are rebuilt together.
+
+The advancing player pass reads `TESNPC::GetSex()` from the current player base only when a sex-specific table exists. Unknown sex uses universal or built-in motion. When the selected bank changes, the driver invalidates sampling cursors, refreshes combat idle references if needed and uses the existing bank transition to blend from the displayed pose. Equipment, suit and gravity changes do not alter the movement mode or take ownership from another animation system. Paused and duplicate passes use the existing replay path. With no packs, the driver keeps the original banks and search indices.
+
+[Equipment sampling](../../src/Animation/PackEquipment.cpp) runs only when a loaded rule needs it. The driver requests a game-thread read at most ten times per second. The form ID and category return to the driver in a single sample. A world reset retires outstanding reads, and an unanswered request expires after 0.5 seconds. On Steam 1.16.244 the optional primary getter uses Address Library ID 116695, verified against the installed image and the OSF RE modules `engine.animation_graphs` and `gameplay.remote_player_puppets`. If the capability is unavailable other conditions still work.
+
+The game-thread equipment read checks keywords only when a type rule is installed. OSFA v2 encodes a category as `type:<name>` in the existing equipment field. Older v2 loaders reject that selector and skip the pack. Existing manifests and archives need no changes.
+
+## How movement reaches the player
+
+Starfield's character controller moves the player and resolves collisions. OSF chooses an animation to match that movement. A discrepancy between the two can look like a foot sliding or a short step.
+
+| Where to look | Responsibility |
+| --- | --- |
+| [Startup](../../src/main.cpp) | Loads the INI, connects optional services and loads the motion data. Checks the runtime layout before enabling gameplay hooks. |
+| [Input](../../src/Input/InputObserver.cpp) and [movement](../../src/Movement/DirectionalController.cpp) | Read live bindings and camera direction. Resolve facing, speed limits, acceleration, braking and external movement requests. |
+| [Matching](../../src/Matching) | Predict the trajectory and score candidate frames using pose, foot contacts and travel. Match stops and pivots to the current motion. |
+| [Pose driver](../../src/Animation/LocomotionDriver.cpp) | Sample and blend clips, adapt the stride and posture, and plant feet. With a weapon drawn, leave upper-body aiming to Starfield. |
+| [Model update](../../src/Telemetry/TelemetryObserver.cpp) | Run the player pose driver before native composition, publish the Character Bus state and dispatch pose layers. This also runs in release builds. |
+| [Footsteps](../../src/Audio/FootstepAudioBridge.cpp) | Align native footstep sounds with foot contacts and suppress duplicate steps. |
+| [Other plugins](../../src/State/InterOp.cpp) | Query Animation playback and register reset handlers. Compatible Animation versions own the shared model hook. Locomotion installs its own hook when running alone. |
+
+### Stops and turns
+
+[StopFacing](../../src/Matching/StopFacing.h) snapshots the approach at release. Outside a committed pivot, travel at least 50° off the body's forward axis selects a side or backward brake. Otherwise the predictor uses the last movement input in world space, including the stick or key direction relative to the camera. A remaining steering angle of at least 55° selects a turn, with a half turn from 135°. A steady S release needs no half turn once the body faces along travel.
+
+During a continuous camera pan, Responsive lets travel follow the camera faster than facing. [SmoothMover](../../src/Movement/SmoothMover.h) uses time constants of 0.11 s for travel and 0.30 s for facing. A sharp direction change clears both offsets. A curved stride supplies the bank and footwork while the controller sets the turn rate. A straight start gradually gives [body rotation](../../src/Animation/PoseWarping.h) to steering between 0.40 and 0.90 seconds of clip time. A turning start reduces its contribution near the requested facing so the fading clip cannot keep pulling the body around.
+
+For a grounded, full-body camera turn, each clip applies its stride correction to `C_Hips`. This keeps the legs aligned with travel while the spine follows the body. Releasing movement keeps the correction on the hips through braking. If the pan has ended, the body eases toward the last travel heading. Moving the camera again during recovery leaves that target fixed. The [matching replay](../../tests/MatchingTest.cpp) measures the blended COM after orientation warping and foot placement.
+
+Responsive matches moving turns using the position of one foot relative to the other and the velocity of each foot. The search index measures the spread of each channel across the eligible turn frames for crouch, walk, jog and sprint separately. Both feet share the same velocity scale. This makes stance and lead leg matter even when both feet are offset from the root.
+
+The default turn blend uses the quadratic ease-in and ease-out measured in the 60 Hz Mover traces. The upper and lower body blend over 300 ms. A sprint or a faster-than-jog approach to a half turn uses 250 ms so the incoming foot can take weight. Jogging starts to steer the root sooner, while the legs finish the full blend.
+
+Responsive recognizes a sustained sharp walk or jog cut after 32 ms. A walking loop holds its heading through that interval so the body can rotate with the planted turn. During a rapid camera sweep, it looks 75 ms ahead before starting a quarter turn. If the sweep will reach the reversal range, it skips the intermediate cut. Once a pivot starts, the character can keep turning toward the target even after the velocity changes direction. Releasing the keys or steering back can still interrupt it.
+
+Releasing a walking quarter turn with less than 65° left lets the planted step finish with a forward brake. A sharp cut out of a brake can enter a turn immediately.
+
+On a fresh reversal near 180°, the controller preserves ongoing rotation or takes the shorter arc. Within 0.005 radians of a tie from straight travel, the dominant camera-relative input decides the side. Backward and left inputs turn left. Forward and right inputs turn right. The matcher uses that direction even below the walking pivot threshold.
+
+Responsive ramps up braking on head-on reversals over 160 ms at sprint speed and 120 ms in the other gaits. From steady travel it targets zero forward speed after 417 ms at a sprint, 300 ms at a jog, 267 ms at a walk and 220 ms when crouched. Trajectory prediction shares that clock. When opposite input interrupts a sprint stop, the remaining approach speed shortens the braking stride.
+
+In a walking reversal, the controller can turn the capsule independently of the clip. Responsive reduces the clip's contribution if less than 135° of rotation remains at the plant. This keeps an early turn on one foot from finishing before the corresponding step on the other foot.
+
+Jogging reversals start up to 300 ms before the plant and use 98–105% of the configured turn rate. At entry, [TurnPhaseMatcher](../../src/Matching/TurnPhaseMatcher.h) samples the rotation left 100 ms after the plant. If more than 90° remains, it increases steering toward the requested heading so that either lead foot can reach roughly halfway by push-off. This leaves the clip's step timing intact.
+
+For a head-on sprint reversal with a steady camera, the leading foot and the contacts at the plant guide the choice of turn. Some clips still have over 135° left to turn at the plant. In these clips the visible body follows the recorded rotation through push-off while the capsule can already face the other way. The blend keeps that choice through the fade. A camera sweep uses more steering and can substitute the outside foot to prevent crossover. The visible body's angular acceleration is limited to about 60 rad/s² during steering.
+
+When you release a Responsive sprint reversal, [BrakeSpring](../../src/Movement/BrakeSpring.h) continues the hard braking of the approach or lets the new stride carry momentum after push-off. The mover and predictor use the same brake. [MotionMatcher](../../src/Matching/MotionMatcher.h) chooses a braking step from the remaining travel and the position of both feet. Near the plant it can finish in place. After push-off it can enter a running brake late enough to avoid repeating the approach, while preserving the turn in the clip.
+
+[StopFacing](../../src/Matching/StopFacing.h) keeps the turn side and the signed approach speed from key release. During a sprint the body can begin turning well before the plant or wait until after it. The braking foot and the outgoing turn determine how much rotation carries across the blend. At normal speed the new step plays at its recorded rate. The free boot keeps clearance until the brake takes weight.
+
+Responsive targets 1.69 m/s in a normal crouch and favors a turn that starts rotating before the plant. The holstered bank lacks a dedicated crouch turn-to-stop. Releasing a crouch reversal lets the planted clip finish at its authored rate. The movement controller brakes independently and keeps the last requested heading while the turn finishes. New input, a change of stance or loss of movement control cancels the heading correction.
+
+On release, the last held pose determines the brake. The capsule continues turning for the first movement step while the matcher selects the stop. The body limits its angular acceleration during the handoff. On level ground, walking reversals with up to 5 cm of predicted travel can finish in place. A jog can finish in place with up to 12 cm of travel during the first 100 ms of clip time from the plant. Outside that window the moving brake carries some of the incoming rotation. For the first 150 ms after a pivot, a straight release with a steady camera can finish the last few degrees without adding the turn's momentum a second time.
+
+During a 90° walking cut the body can trail the capsule through the braking step. A jogging cut on flat ground keeps foot support during push-off. If both feet are airborne at the usual handoff to a straight jog, the matcher can wait up to eight clip frames for contact. A new cut or release can still interrupt. In the 2.30–3.60 m/s walk and jog overlap, a reversal with at least 160° left keeps the running brake when the approach was a jog and there is room to brake.
+
+The matcher chooses the foot and entry frame within that family. [StopRotation](../../src/Matching/StopFacing.h) scales the remaining authored yaw to the release target using the pose cursor. The movement filter and final movement commit use the same bounded absolute heading. If the arbiter has already converted travel to local coordinates, the commit adjusts those coordinates to preserve world travel. [Foot locking](../../src/Animation/StopFootLock.h) follows successive ground contacts until the pivot settles. A new movement input interrupts the stop.
+
+For a straight holstered walk on level ground, [FootLockIK](../../src/Animation/FootLockIK.h) tracks the low, slow leading ankle before release. The matcher carries that support through the input debounce and searches the heel strike in the matching stop. If Responsive receives a release during swing, it can also acquire the braking heel as it lands. The trailing foot advances, then the braking foot returns to its relaxed stance. The contact curves set the lift and landing frames. The return eases at both ends to limit peak foot speed on long steps.
+
+Straight walk stops and Responsive jog stops keep the return step and enter relaxed idle at frame 7 with about 0.70 seconds left in the stop. At normal speed, walks play the original timing throughout. Jog braking follows the capsule until the clip reaches zero speed, then returns to the source rate. Snappy retains its shorter upright jog brake.
+
+Renewed forward input can go directly from the stop to frame zero of a start. During a walk recovery the matcher checks which foot will stay down in each start. The outgoing pose carries its momentum into the next clip with a 120 ms velocity half-life. A straight restart during a gathered walk or a Responsive jog recovery uses the last solved stance. Each ankle keeps its world position until lift and gives up its correction as it advances. A turn, jump, change of terrain or cancelled start fades the remaining correction over 0.30 seconds.
+
+Responsive uses the same [braking spring](../../src/Movement/BrakeSpring.h) and straight launch settings for capsule movement and trajectory prediction. After release, the target is 5% of the approach speed in about 315 ms for a walk or 505 ms for a jog. Above jogging speed the spring blends toward a longer sprint brake. A level sprint release from about 6 m/s carries roughly 2.3 m at default settings. A crouched release from 1.69 m/s carries about 0.32 m. The longer first-step acceleration ramp applies to straight walking and jogging. A low-speed walk reversal uses walking acceleration to brake before pushing off. Directional stop and pivot timing uses the [UE5 Mover comparison](archive/VALIDATION.md#directional-stops-after-the-foot-contact-adjustment).
+
+### Walls and low obstacles
+
+The [wall response](../../src/Animation/WallResponse.h) runs on the advancing player pose in upright, grounded, holstered 360° movement. It uses the existing terrain ray and controller contact reader. The waist ray follows camera-relative intent and looks 0.95–1.60 m ahead depending on closing speed. It refreshes after 40 ms or a direction change of about 20°. A miss can trigger a second ray at 0.50 m above the feet after 80 ms of stalled travel. Vertical progress suppresses that second ray on steps.
+
+A nearby steep face reduces forward lean. The upper spine bends away from the surface and each shoulder can retract a swinging wrist independently. At sprint speed the spine correction increases briefly to counter the incoming lean. A low barrier gets a smaller brace with no wrist correction.
+
+The matcher removes inward motion only near the capsule after aligned controller contact or at least 50 ms of low inward progress. Contact survives rig buffer changes on the same player model to prevent a fresh running start during a hold. Replacing the model clears contact. A slide keeps its tangent. If travel also stalls along the wall for 100 ms, the feet can settle in a corner. Changing direction can resume the slide immediately.
+
+Only the matching copy of input and velocity changes. A wall stop cannot drive the physical mover. The layer yields during interactions, jumps, landings, traversal and external movement or upper-body control. It leaves the camera alone. Check [wall captures](WORKBENCH.md#live-tests) and the [manual cases](MANUAL_TESTING.md#manual-test-cases) together.
+
+### Runtime bindings and hook order
+
+The 1.16.244.0 build uses CommonLibSF `befd1b3` and commonlib-shared `42aa243`. Recheck the following when either pin or the game changes.
+
+- The [startup handlers](../../src/main.cpp) require the verified 1.16.244.0 gameplay layout and loaded motion data before installing hooks. Input and compose stay in pass-through mode until the movement hooks succeed. A failed movement install disables the enabled sites in reverse order. The Character Bus waits for gameplay readiness before calling physics and audio.
+- Run the [offline hook check](WORKBENCH.md#offline-hook-check) after changing a binding, the runtime or either dependency. It checks the clean image and Address Library. Startup uses the named vtable IDs directly. The camera's untyped state slots still need a live type and state ID check before field access.
+- [EngineBindings.h](../../src/State/EngineBindings.h) uses the loaded v5 address table for optional capabilities. The pinned required-ID lookup can terminate on a missing entry. A missing native sneak query falls back to graph flags. The equipped weapon getter requires the verified Steam build, a mapped function and the game queue.
+- The 17 direct calls and 11 virtual slots use `REL::THook` and `REL::THookVFT`. Function-local hooks capture their predecessors after runtime and compose-owner selection. Direct and indirect branches retain their own destinations. The [movement installer](../../src/State/HookInstall.h) checks trampoline capacity before enabling the group.
+- [Graph notifications](../../src/Audio/FootstepAudioBridge.cpp) use the concrete function entry to preserve GravDashMomentumFix's holder vtable check. [Screen-space movement](../../src/Movement/DirectionalController.cpp) intercepts all callers of the actor query. Each optional `REL::TEntryHook` installs independently during startup. If one fails, audio can still use sink events or movement can run without lowered-weapon free rotation.
+- `REL::InstallEntryHooks` follows existing direct and indirect jumps first. Otherwise CommonLib compares the instructions with the [verified entry descriptions](../../src/State/EntryPoints.h) before copying them to a gateway. An unknown sequence leaves the entry untouched. The offline check compares both descriptions with the clean executable.
+- On Steam 1.16.244, `ThirdPersonState` offsets `+0x22C` and `+0x230` hold target and current yaw in radians. The pin exposes them as `targetYaw` and `currentYaw`. [Movement](../../src/Movement/DirectionalController.cpp) reads the current heading after the engine has applied free rotation. Adding the orbit angle again would double it. The camera-root view can differ slightly. Keep zoom on `+0x224` and `+0x228`. See the `camera.state_machine` module in OSF RE and the [recovery trace](WORKBENCH.md#release-review-captures).
+
+## Before packaging
+
+1. Run the [offline tests](WORKBENCH.md#offline-tests). Use the [profiling guide](PROFILING.md) for timing changes. The player update target is under 0.30 ms per frame.
+2. Run `xmake release`. Check that the ZIP contains only the DLL, release INI, Settings schema and one animation pack under `SFSE/`. Keep the README and license notices separate from the install ZIP.
+3. For an authorized live test, check the staged release with [the movement workbench](WORKBENCH.md#live-tests). Use `-SkipBuild` to preserve the exact stage you just built. Compare the run's DLL and pack hashes with the files in the ZIP.
+4. Check the [manual cases](MANUAL_TESTING.md) affected by the change. For settings changes, apply the [release criteria](MANUAL_TESTING.md#animation-quality-and-release-criteria).
+
+Record the build, hashes, measured results, coverage gaps and cleanup status in the release report. Keep the raw captures with the run. The [validation history](archive/VALIDATION.md), [settings baseline](archive/SETTINGS_BASELINE.md) and [completed settings plan](archive/SETTINGS_PLAN.md) describe earlier builds.

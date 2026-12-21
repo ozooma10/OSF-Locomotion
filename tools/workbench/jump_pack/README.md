@@ -1,6 +1,6 @@
 # Private jump and ground movement packs
 
-These instructions reproduce the historical RC4 study. For current development and release builds, use the [standard asset builders](../../../docs/PLAN.md#generate-the-motion-libraries). They include the expanded clips and slides, and the DLL embeds the wall poses. The old study pack lacks the slides and uses different indices.
+These instructions reproduce the historical RC4 study. For current development and release builds, use the [standard asset builders](../../../docs/internal/DEVELOPMENT.md#generate-the-motion-libraries). They include the expanded clips and slides, and the DLL embeds the wall poses. The old study pack lacks the slides and uses different indices.
 
 | `--append` | Required input | Added clips | Holstered / combat count |
 |---|---|---|---|

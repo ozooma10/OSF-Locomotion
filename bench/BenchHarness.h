@@ -149,7 +149,7 @@ namespace OSF::Locomotion::Bench
 
 	struct BenchOptions
 	{
-		double                   budgetUs = 300.0;        // Target player frame budget (docs/PLAN.md: < 0.3 ms)
+		double                   budgetUs = 300.0;        // Target player frame budget (docs/internal/PROFILING.md)
 		double                   minBatchUs = 250.0;      // Target duration per sample batch for microbenchmarks
 		std::size_t              warmupBatches = 4;
 		std::size_t              measuredBatches = 41;

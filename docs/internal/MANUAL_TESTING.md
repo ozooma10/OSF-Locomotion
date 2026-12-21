@@ -1,0 +1,87 @@
+# Manual testing
+
+Run live checks only when requested, with permission for desktop input. Use a disposable local save and the [desktop watcher](WORKBENCH.md#local-desktop-watcher). See [player compatibility](../../README.md#compatibility) for setup advice.
+
+Use the same save, camera settings, bindings and route for each comparison. Start with the other mod alone, then enable the OSF Locomotion release. Record both versions, the preset and the first action that produces a difference. The [workbench](WORKBENCH.md) covers repeatable input sequences. These checks cover behavior that needs a person, physical hardware or another mod.
+
+## Movement ownership
+
+- Test Stride with **360 movement** disabled. Check for a single facing response and confirm the Stride detection message in the log.
+- With a slide replacer, disable **Slides** and check that **Combat footwork** still works independently.
+- An **OSF Animation** scene that controls the lower body, pins the root or locks player input takes priority. Compare a full-body scene with an unlocked upper-body overlay. The overlay should leave movement available.
+- For **traversal plugins**, use [exclusive actions](../LOCOMOTION_BUS_SPEC.md#exclusive-full-body-actions) for full-body control. Test a higher-priority takeover, a rejected second action, and a normal exit. Check that only the normal exit carries momentum. Use cooperative leases for individual joints.
+- Use a single **camera mod** for shoulder swap, field of view and zoom. Check for doubled lean and conflicting keys.
+
+## Manual test cases
+
+| Area | Try | Watch for |
+| --- | --- | --- |
+| Keyboard and gamepad | Remap movement, swap jump and interact, reconnect the pad, then sweep the stick slowly. | Old bindings still firing, duplicate actions or a missing walk range. |
+| Game speed rules | Hold sprint during forced walking. Repeat with a speed modifier, moving forward, backward and sideways. | Sprint bypassing the restriction, unexpected stalls or different speeds by heading. |
+| Combat slides | With Gymnastics rank 1 and motion matching on, sprint and press Sneak. Try all four combinations of Slides and Combat footwork, holstered and drawn. Change the slide option mid-slide, then slide again. | A change before the next slide, a locked heading with OSF slides off, or the wrong footwork after recovery. |
+| Slide interruptions and cover | Try hold and toggle sprint, cancel a slide, pause mid-slide, then enter and exit high and low cover from both sides. | A pose ending early, feet sticking or a delayed return to the chosen gait. |
+| Airborne movement | Open Favorites during a jump, change input, then close it. Repeat near a ledge and during a sustained hover. | Extra speed, missed input, redirected mantles or foot planting before landing. |
+| Camera and saves | Enter a seat, cockpit, dialogue, scanner and workbench. Change view, quickload and switch characters. | Stale heading, lost pitch or zoom, unexpected orbit or controls requiring a second keypress. |
+| Props and aiming | Use a helmet, aid or food animation at rest and while moving. Raise, aim, reload and holster with each camera shoulder. | Hands leaving the prop, a grip that corrects only on the second aim or a lower-body pop. |
+| Clothing and terrain | Compare clothing and a spacesuit on stairs, slopes, tight turns and wall approaches. | Arms clipping the torso, foot sliding, extra footsteps and the camera entering the character. |
+| Obstacles | With a holstered weapon, sprint at a wall, slide along it diagonally, hold into a corner, back out and pass through a doorway. Try a low railing, a step and a mantle with and without a traversal plugin. | Continued running in place, an arm catching on the edge, a brace on stairs, delayed release or a blocked mantle. Repeat during slow time. |
+| Frame time | Repeat a crowded route near clutter with and without the release. Keep CSV recording off. | Repeated spikes or a change in median or p95 frame time. [Profile](PROFILING.md) the affected section separately. |
+
+For a report, include the plugin log and a short clip showing the transition. The [1.0.0 results](archive/VALIDATION.md) describe which cases were observed in game.
+
+## Manual movement checks
+
+Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 263 holstered and 322 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
+
+F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F7 starts and stops a longer recording. Both shortcuts are development features.
+
+For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn. Check the feet-first slide with a holstered weapon and the kneeling slide with a drawn weapon.
+
+For a diagonal sprint crossover, keep the camera steady and hold W+A until sprinting at full speed. Keep W and sprint active, release A and press D. Hold the new direction for half a second. Repeat from W+D to W+A. Try a direct swap and a short pause on W. The first diagonal needs 80 ms, the W-only gap can last up to 160 ms and the new diagonal needs 45 ms. A steady diagonal runs straight once the body aligns. To test a banked curve, sprint forward and pan smoothly to one side. To test the boot correction, sprint with W+A, release sprint and reverse to S+D, then mirror the sequence.
+
+For held sprint, stay in third person with the camera still. Hold sprint throughout. Reverse W to S and S to W after 1.23 s in the first direction. Try A to D and D to A after 0.92 s and 1.23 s. Include a 48 ms neutral gap on the shorter approach. Keep the second direction down for at least 1.25 s. Check the planted boot while the body turns and the next step as speed returns. A short stop selection during a neutral gap must yield when the opposite direction arrives.
+
+For a recorded comparison, align the videos to the first opposite input in the F7 trace using the capture timestamps. Inspect at quarter speed. Between 250 and 800 ms after input, measure final world-space toe and ankle displacement over 30–50 ms. Require the toe to stay within 25 mm of the floor and the ankle within 125 mm for the whole interval. Report a separate check up to 170 mm at the ankle for heel rise. A missing window gives no score.
+
+For a wall retest, tap F7, run straight into a tall flat wall and keep W down for three seconds after contact. Back away, repeat at about 15° to either side, then glance along the wall at 30–45°. Tap F7 to finish. Record game audio separately if steps continue while both feet are still.
+
+Use `wall_blocked` and `ws_plant` to distinguish contact from planted feet. Check `ws_weight` for the hand brace. Compare consecutive rows of the cumulative player counters. `steps_emitted` counts Locomotion dispatches, `steps_suppressed` counts muted native steps, `steps_forwarded` counts native steps allowed through and `steps_bus` counts grounded steps from Character Bus clients. Suppression can keep increasing while the player is stationary. F7 does not record the final audio mix.
+
+To replay a grounded turn offline with the installed holstered clips, run `osf-locomotion-matching-test.exe --replay capture.csv --pack Locomotion.ozzpack --pose-csv poses.csv` with the paths to the F7 trace and pack. Omitting `--pack` uses the loose assets. The replay starts from rest. Compare clip, foot and phase with the recorded selection before attributing a result to a specific live turn.
+
+## Animation quality and release criteria
+
+### Establish the safe ranges
+
+1. **Sweep each control.** Extend the [offline suites](WORKBENCH.md#offline-tests) using the production resolver, mover, predictor, matcher and pose solver. Exercise each step, bounds, values between steps, out-of-range numbers, NaN and infinity. Run the nine named combinations at neutral and each slider's extremes. For Custom, test the 27 low, midpoint and high gait triples per style, plus exact named triples. Include a replacement walk pack and a conditional combat pack.
+2. **Exercise combinations.** Cover every pair of low, neutral and high choices across the remaining sliders. Add explicit worst cases below. Record the generated cases and seed. Run deterministic movement at 30, 60, 120 and 144 Hz, uneven steps, a 50 ms hitch, paused updates and repeated compose passes. Sweep more densely around any clip switch, abrupt change or solver limit.
+3. **Set limits before evaluating the candidate.** Keep the existing checks below on their original fixtures. For additional measures, collect five baseline repetitions per fixture, same build configuration and machine. Freeze the observed range with timing tolerance of one simulation tick and position tolerance of the measured capture resolution. Record thresholds and units with the fixture. Require a measurable endpoint effect beyond repeat noise, monotonic intermediate results within tolerance and unrelated measures inside their reference bands. Repeat noisy baselines before judging changes.
+4. **Narrow failing ranges.** Save a minimal replay for every failure. Fix the underlying behavior or move the offending boundary inward and rerun neighboring steps and combinations. Publish the common passing range across styles and speeds. If no useful shared range survives, keep that control private pending a fix. Never silently ignore a selectable endpoint or loosen a solver limit to hide sliding.
+
+| Worst case | Failure to look for |
+| --- | --- |
+| Fastest jog, shortest stop, fastest restart on either foot | Toe scrape, sliding stance, extra step or backward hitch |
+| Fastest sprint, tightest turn, maximum bank and abrupt reversal | Foot crossing, hip snap, speed spike or repeated pivot selection |
+| Slowest walk, longest stop, tiny stick input and camera orbit | Idle chatter, doubled step, unstable gaze or forced rotation |
+| Maximum arm spread and suit clearance at a wall, then draw and aim | Shoulder pop, torso clipping or residual arm pose |
+| Maximum slope, lean and pelvis response on stairs and landing | Knee overextension, penetration, oscillation or duplicate touchdown |
+| Rapid changes during a plant, weapon swap, jump, pause or scene takeover | Mixed settings revisions, stale pose, lost input or doubled audio |
+
+### Required checks
+
+| Evidence | Acceptance |
+| --- | --- |
+| [Motion quality](../../tests/MotionQualityTest.cpp) | Zero non-finite transforms. In the existing rapid zigzag, fully locked drift below 1.5 cm per frame and peak hip or leg joint step at most 55° at 30 Hz, 35° at 60 Hz and 22° at higher tested rates. |
+| [Walk and restart](WORKBENCH.md#offline-tests) | Retain the existing under-1 cm support drift and backward ankle travel checks and over-25 cm forward travel for each foot in one second on the reference restart. Additionally measure cumulative world-space stance drift from contact to release using the heel or toe actually supporting the body. Exclude swing and intentional heel lift. Check both feet and the final composed pose. |
+| [Travel scoring](../../tools/workbench/feel/travel.py) | On level ground, three runs per gait. Median steady speed within 1% of target and cadence within 2% of the established reference for named profiles. For intermediate speeds, compare cadence at the same speed across styles, inspect cadence and step length against endpoint trends and require a reviewed reference capture before accepting a new speed range. |
+| Timing and handoff | No duplicated events, skipped support phases, additional movement during a lock, stale external claims or unexplained missing samples. Preserve the [workbench assertions](WORKBENCH.md#read-a-report) on default settings. With bracing off retain wall position, stop, slide and release checks while separately requiring zero settled visual brace. |
+| [Performance](PROFILING.md#read-the-results) | After warm-up, compare equal routes of at least 5,000 advancing samples. Keep mean and p95 player plugin time within 300 µs per frame. Record native compose time separately. No new steady-state allocations or settings API calls per frame. |
+| Visual acceptance | Compare synchronized real-time and slow-motion side, rear and front views against neutral. Inspect boot contact, knees, shoulder clearance, head wrap, torso balance and recovery. Listen for missed or repeated steps. A visible regression blocks the affected range even if numerical checks pass. |
+
+### Release sign-off
+
+- Extend [Test-Locomotion.ps1](../../tools/Test-Locomotion.ps1) and the workbench with reproducible settings cases and offline rescoring. Test the scorer against known failures and incomplete captures. Attach the settings revision, requested and effective values, markers, raw traces, screenshots, build and asset hashes, machine-readable result and cleanup status. Use the [existing result codes](WORKBENCH.md#read-a-report). Missing fixtures and failed cleanup block sign-off.
+- Exercise edits from the actual menu. Open each group, check labels and units at large text size, drag to both limits, enter a value between steps and switch styles. Verify a reset, close and reopen, then restart. Confirm the displayed values and measured movement agree. Check held input on return to gameplay and confirm one press changes the style exactly once.
+- For requested [live tests](WORKBENCH.md#live-tests), use isolated sessions. Verify the exact release package with external observations of movement, menu state, reset, persistence and key dispatch. Separately use a private instrumented build with the same assets to inspect prediction, contact, pose and event timing. Keep instrumentation out of the player package.
+- Exercise Settings absent, supported, incompatible and missing schema. Cover keyboard and physical controller, clothing and spacesuit, both player rigs, camera-facing and 360° movement, weapon draw and aim, first-person handback, quickload, Animation scenes, Parkour and [other compatibility cases](#manual-test-cases). Record gaps separately.
+- Before shipping, update the README, both INIs, Settings hints, test commands and the release report with the actual accepted ranges and exceptions. Verify the four-file release allowlist and default behavior on a clean install and an upgrade. Keep any unfinished control out of the public schema and retain previous user values.

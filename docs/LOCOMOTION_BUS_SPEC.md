@@ -46,7 +46,7 @@ The export checks only the major version. Check the returned version and table s
 
 ## Named surfaces
 
-Use a surface modifier to change ground movement or activate a [conditional animation pack](PLAN.md#conditional-animation-packs). A provider decides when a surface applies and computes its movement response. Locomotion applies the latest submitted values without additional smoothing. You can supply a name, movement scales or both. No movement drive or pose lease is needed.
+Use a surface modifier to change ground movement or activate a [conditional animation pack](ANIMATION_PACKS.md#conditional-animation-packs). A provider decides when a surface applies and computes its movement response. Locomotion applies the latest submitted values without additional smoothing. You can supply a name, movement scales or both. No movement drive or pose lease is needed.
 
 Resolve the export as above, request `OSF_LOCOMOTION_API_VERSION_1_4` and call `OSF_HasSurfaceModifiersV2(api)`. This checks major, minor, table size and all three required functions. Leave the feature off when the check fails. The optional feature can coexist with older bus features.
 

@@ -4,8 +4,6 @@ A third-person movement overhaul for Starfield, and a framework other mods can b
 
 OSF Locomotion uses motion matching to pick the animation that best fits your character's speed, direction and foot placement. Starts, stops, turns and landings blend continuously and keep your feet planted.
 
-Fully configurable, players can customize the setup to there liking, with toggles for all the core features such as 360 movement, motion matching, new slides and adjust the overall responsiveness of the player.
-
 ## What it adds
 
 - **Motion-matched movement** for walking, jogging, sprinting, pivots and stops.
@@ -16,13 +14,7 @@ Fully configurable, players can customize the setup to there liking, with toggle
 - **[Movement styles and speeds](#movement-speed-and-style).** Choose Responsive, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds.
 - **[Body tuning](#body-movement)** for turn lean, weight transfer, slope posture, head tracking and spacesuit arm clearance.
 
-Each feature can be turned off separately.
-
-## Build on it
-
-- **[Animation packs](#optional-animation-packs)** replace any animation without code. Drag a folder of GLB files onto the pack tool. A pack can apply by player gender, weapon type, drawn or holstered weapon, visible spacesuit, low gravity or a named surface.
-- **The [Character Bus](docs/LOCOMOTION_BUS_SPEC.md)** gives SFSE plugins a framework to interact with the players movement and character controller. Plugins can read player state, cast rays and spheres, apply surfaces that change speed and animations, take over the body for full-body actions, supply look targets and add new movement abilities/actions.
-
+You can turn features on and off independently. You can also [install animation packs](#optional-animation-packs) or [make your own](#for-mod-authors).
 
 ## Install or update
 
@@ -31,14 +23,22 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Libra
 1. Install the ZIP with a mod manager or copy its `SFSE` folder into `Starfield/Data`.
 2. Launch through SFSE, load a save and switch to third person.
 
-### Optional mods
+[OSF Settings](https://www.nexusmods.com/starfield/mods/18326) adds an optional in-game settings menu.
 
-- [OSF Settings](https://www.nexusmods.com/starfield/mods/18326) for in-game menu to adjust settings.
-- If **Stride** or another mod handles facing, turn off **360 movement** in Locomotion.
+## Compatibility
+
+- **Stride and other 360° movement mods** — If another mod controls facing, turn off **360 movement** (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
+- **Slide replacers** — Turn off **Slides** (`SlideAnimations = false`) to use another mod's slides. You can leave **Combat footwork** on.
+- **OSF Animation** — Locomotion yields when a scene takes control of your character and resumes when the scene ends.
+- **Camera mods** — If zoom, shoulder swap or lean happens twice, check for overlapping controls and assign each action to one mod.
 
 ## Settings
 
 Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values take precedence over `Data/SFSE/Plugins/OSF Locomotion.ini`. Without OSF Settings, edit the INI before launch.
+
+### Shortcuts
+
+**Toggle locomotion** and **Cycle movement style** start unbound. Assign them in **Shortcuts** or **Controls** with OSF Settings. Without it, set `LocomotionToggleKey` and `PresetToggleKey` under `[General]` in the INI. Use Windows virtual-key codes or `0` to leave a shortcut unbound.
 
 ### Movement speed and style
 
@@ -126,9 +126,7 @@ Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostu
 
 Install each add-on as a separate mod. Put its `.ozzpack` file directly in `Data/SFSE/Plugins/OSF/Locomotion/Packs/`. Keep the original `Locomotion.ozzpack` one folder above. Restart Starfield after adding, updating or removing packs.
 
-Packs can replace individual animations based on player sex, visible spacesuit, gravity or weapon. The highest-priority [matching pack](docs/PLAN.md#conditional-animation-packs) wins for each animation. If two packs share an ID, both are skipped. Check `OSF Locomotion.log` for pack IDs and warnings.
-
-To make a pack, use the [standalone tool](tools/pack/README.md) or follow the [authoring guide](docs/PLAN.md#build-an-animation-pack).
+Packs can replace individual animations based on player sex, visible spacesuit, gravity, weapon or a surface supplied by a plugin. The highest-priority [matching pack](docs/ANIMATION_PACKS.md#which-pack-wins) wins for each animation. If two packs share an ID, both are skipped. Check `OSF Locomotion.log` for pack IDs and warnings.
 
 ## If movement looks unchanged
 
@@ -137,11 +135,16 @@ Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` after loading 
 - **No log** - Enable the mod and launch through SFSE.
 - **Pack verification failed** - Reinstall the DLL and `Locomotion.ozzpack` from the same release.
 - **Missing settings** - Check that OSF Settings is installed and your mod manager loads the matching `SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json`.
-- **Vanilla slides** - Check **Enable OSF Locomotion**, **Motion matching** and **Slides**, then try another slide.
+- **Missing or vanilla slides** - With Gymnastics rank 1, sprint on level ground and press Sneak. If you see the vanilla slide, check **Enable OSF Locomotion**, **Motion matching** and **Slides**.
 
 Hands and helmets can clip through walls in tight spaces. Feet may slide slightly when stopping at very low speeds.
 
 When reporting a problem, include the log, game version, style, speed profile, input device and steps to reproduce. A short clip helps.
 
+## For mod authors
 
-See the [developer guide](docs/PLAN.md) for builds and testing, and the [Character Bus](docs/LOCOMOTION_BUS_SPEC.md) for plugin integration.
+- **[Animation packs](docs/ANIMATION_PACKS.md)** — Drag a folder of GLBs onto the [standalone tool](tools/pack/README.md) or write a manifest to combine conditions and set priorities.
+- **[Character Bus](docs/LOCOMOTION_BUS_SPEC.md)** — Read player state, cast rays and spheres, supply surfaces and look targets, or add movement abilities and full-body actions from an SFSE plugin.
+- **[Compose callbacks](docs/COMPOSE_API.md)** — Edit the third-person player's final local pose or read world transforms after composition.
+
+To build or test Locomotion itself, see the [development guide](docs/internal/DEVELOPMENT.md).

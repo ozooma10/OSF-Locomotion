@@ -1,8 +1,10 @@
 # OSF Locomotion test results
 
+> Archived evidence from earlier builds. See the [current settings](../../../README.md#settings) and [test procedures](../WORKBENCH.md) for current behavior.
+
 ## Invalid clips and animation pack changes
 
-December 20, 2026 · `a5f8ade`, `9aafffd` · [Offline tests](WORKBENCH.md#offline-tests)
+December 20, 2026 · `a5f8ade`, `9aafffd` · [Offline tests](../WORKBENCH.md#offline-tests)
 
 Both DLLs compiled and all 23 native checks passed. The foot lock tests rejected missing and oversized indices, invalid frame ranges and a fading pose left over from a larger bank. They also checked that the stack accepted a valid clip after reset. Sprint tests covered both entry and continuation after a clip changed length, role or frame offset.
 
@@ -10,7 +12,7 @@ The pack test replaced a 99-frame sprint crossover with a 53-frame take. The ini
 
 ## Early sprint reversal releases
 
-December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `0f108de` · Updated `7494c49`
+December 20, 2026 · [Offline tests](../WORKBENCH.md#offline-tests) · Baseline `0f108de` · Updated `7494c49`
 
 The UE 5.8.4 Game Animation Sample recorded another 72 headless Mover trials at 60 Hz. Each trial began with 124, 130, 136 or 148 ticks of sprint, then W → S or S → W for 100–750 ms before both movement keys were up. All 30,400 frames had continuous numbering and fixed deltas. The recorder found active animations throughout movement despite editor widget errors under NullRHI. These captures informed both tuning and scoring.
 
@@ -32,7 +34,7 @@ The local evidence in `artifacts/game-tests/20261220-ue5-sprint-release/` includ
 
 ## Mover sprint and crouch turns
 
-December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `b253b1b`
+December 20, 2026 · [Offline tests](../WORKBENCH.md#offline-tests) · Baseline `b253b1b`
 
 The UE 5.8.4 Game Animation Sample ran headless at a fixed 60 Hz. The recorder injected movement, sprint and crouch through Enhanced Input on `SandboxCharacter_Mover_C` and sampled the resulting animation after the actor tick. The 64 CSVs contain 30,890 frames with continuous frame numbers, fixed deltas and active animation records throughout movement. The engine logged widget Blueprint errors under NullRHI. The recorder used the pawn and mesh directly.
 
@@ -57,7 +59,7 @@ Local evidence is in `artifacts/game-tests/20261220-ue5-gaits/`. Use `python com
 
 ## Responsive moving turns and reversal braking
 
-December 20, 2026 · [Offline tests](WORKBENCH.md#offline-tests) · Baseline `4312995`
+December 20, 2026 · [Offline tests](../WORKBENCH.md#offline-tests) · Baseline `4312995`
 
 The 36 saved UE 5.8 Mover routes compare visible root heading for 1.25 s from the direction change at 60 Hz. Mean absolute error across the routes fell from 6.92° to 4.95°. The table separates the 28 routes with no gap between inputs. The other eight include a release before the change.
 
@@ -81,7 +83,7 @@ Local evidence uses the `base` and `verified` files in `build/ue-turns/` and the
 
 ## Body rotation during sprint reversals
 
-December 20, 2026 · Responsive · [Offline sprint replay](WORKBENCH.md#offline-tests)
+December 20, 2026 · Responsive · [Offline sprint replay](../WORKBENCH.md#offline-tests)
 
 In the earlier `071855` keyboard recording, the center of mass turned about 123° during S → W while the hips turned only 11° from the approach heading (frame 73). The sprint pose turned the hips and chest back against the steering. The driver now removes two thirds of their average opposing rotation before blending each steered sprint pivot. Both move together, preserving the twist between them.
 
@@ -115,7 +117,7 @@ Live replay remains open. In third person, sprint and jump, let the fall begin, 
 
 ## Standard movement builds
 
-December 20, 2026 · `ce7a3ca` · [Manual movement checks](WORKBENCH.md#manual-movement-checks)
+December 20, 2026 · `ce7a3ca` · [Manual movement checks](../MANUAL_TESTING.md#manual-movement-checks)
 
 The development DLL, release DLL and packed workbench compiled. All 23 native checks and 105 Python tests passed. The packed skeleton test moved both wrists on run and sprint approaches with recording disabled. Tests also exercised directional takeoffs and landings, sprint steering, foot transfers in both banks and dedicated animation selection after a walk replacement.
 
@@ -141,7 +143,7 @@ Compared `ae0a7e8` with `e9cd06c` on the local PC using two Responsive / Fast Sp
 
 The keyboard recording starts mid-stride. The native test samples the sprint loop and pivot at 50 Hz from the two estimated loop phases (26.21 and 25.81) and recorded turn phases (24 and 23). A separate reconstruction using recorded hips, blend weights and frame times put the corrected peaks at 22.74° and 22.59°. The first change slows the fading sprint pose only when the loop is accelerated and the turn enters close to the plant.
 
-The [foot replay](WORKBENCH.md#offline-tests) starts at the recorded pose after warping, so it isolates toe clearance and foot release from changes to the entry blend. The largest toe drop from six frames before through five frames after each switch was 2.33 / 2.29 cm. The largest ankle step across camera frames 52–58 was 8.99 cm.
+The [foot replay](../WORKBENCH.md#offline-tests) starts at the recorded pose after warping, so it isolates toe clearance and foot release from changes to the entry blend. The largest toe drop from six frames before through five frames after each switch was 2.33 / 2.29 cm. The largest ankle step across camera frames 52–58 was 8.99 cm.
 
 All 180 sprint paths matched the previous capsule heading, body heading and turn timing. All exported fields matched for Snappy and Weighted. Across 60 Responsive paths, mean peak toe drop at the turn exit fell from 4.62 to 1.01 cm. Peak ankle travel and toe drop over each complete path never increased. The existing 160 reversal and 40 camera cases passed.
 
@@ -165,7 +167,7 @@ The [local Starfield checks](SETTINGS_BASELINE.md#local-in-game-menu-and-restart
 
 ## Starborn powers
 
-December 18, 2026 · Steam 1.16.244.0 · [Starborn workbench](WORKBENCH.md#starborn-powers)
+December 18, 2026 · Steam 1.16.244.0 · [Starborn workbench](../WORKBENCH.md#starborn-powers)
 
 These tests exercise third-person player locomotion with the standalone packed release. The separate observer reads the Character Bus and live actor values. Each job uses an isolated copy of the test save. Relay evidence is under `../OSF Test Harness/artifacts/cloud-runs/<jobId>/`. The named cases and cleanup status are in `result.json`. The original event and movement samples are in `powers.bin`.
 
@@ -204,7 +206,7 @@ Those forced hits are outside the NPC Gravity Wave acceptance case. The reversed
 
 ## Release cleanup regression
 
-December 18, 2026 · Steam 1.16.244.0 · runtime `d2f127a` · [Movement workbench](WORKBENCH.md)
+December 18, 2026 · Steam 1.16.244.0 · runtime `d2f127a` · [Movement workbench](../WORKBENCH.md)
 
 The test stage used the standard 198 holstered and 296 combat clips. No game behavior changed in the investigation. The release and packed workbench have different DLLs. The instrumented results establish movement and timing coverage on the workbench. The release runs establish the shipping path.
 
@@ -230,15 +232,15 @@ The 60 FPS stress pilot `17579aafbe094a0e812c92dbad808b05` exited six of eight f
 
 ### Camera field verification
 
-The [binding notes](PLAN.md#runtime-bindings-and-hook-order) point to the corrected OSF RE camera module. The [recovery probe](WORKBENCH.md#release-review-captures) recorded the same save on the same worker with no Locomotion (`20acb0d8eafe43b08c7741a39cb9a468`, 6,972 samples) and Responsive (`34e9769d62744523976b669e8275aee9`, 6,836 samples). In screen-space orbit the target and current yaw were −1.235621 and 5.047565 radians, one turn apart. Zoom changed from 1 to 0 to 1 while both headings remained steady. The current heading stayed within 1.19° of the camera-root direction, including the drawn turn and aim. This is an observed range on these fixtures.
+The [binding notes](../DEVELOPMENT.md#runtime-bindings-and-hook-order) point to the corrected OSF RE camera module. The [recovery probe](../WORKBENCH.md#release-review-captures) recorded the same save on the same worker with no Locomotion (`20acb0d8eafe43b08c7741a39cb9a468`, 6,972 samples) and Responsive (`34e9769d62744523976b669e8275aee9`, 6,836 samples). In screen-space orbit the target and current yaw were −1.235621 and 5.047565 radians, one turn apart. Zoom changed from 1 to 0 to 1 while both headings remained steady. The current heading stayed within 1.19° of the camera-root direction, including the drawn turn and aim. This is an observed range on these fixtures.
 
 The first LAN quickload check incorrectly assumed that forward meant world +Y. The trace showed 3.284 m along the restored view and only 0.642 m of Y displacement. With the same one-metre threshold, `ac4775e4d66d4938ae819e8295458b3e` measured 3.288 m forward after F9 and 3.528 m backward after view and weapon changes. Quickload and first-person gaps are excluded from the third-person observations.
 
-All 61 recorded attempts reported cleanup complete. Visual smoothness, a physical controller and the remaining [manual cases](COMPATIBILITY.md#manual-test-cases) still need separate acceptance.
+All 61 recorded attempts reported cleanup complete. Visual smoothness, a physical controller and the remaining [manual cases](../MANUAL_TESTING.md#manual-test-cases) still need separate acceptance.
 
 ## Private manual build
 
-December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](WORKBENCH.md#manual-movement-checks)
+December 18, 2026 · Steam 1.16.244.0 · [Build and test steps](../MANUAL_TESTING.md#manual-movement-checks)
 
 The manual development DLL from `1300996` has SHA-256 `6447D0E9F57EC5410CE902671656656D7BFD3DD008B3958331D2381D39C2A6DA`. It includes the wall guide and reads the [expanded private pack](#private-sprint-steering-and-foot-transfers). The packed workbench used in the live runs below has a different DLL and includes simulated input support.
 
@@ -250,7 +252,7 @@ The manual F7 recording ending at 11:19:58 contains 1,903 frames over 25.42 seco
 
 Private change `6a589ab` uses the measured movement along a tall wall to recognize a stopped approach up to 18.2° off normal. The movement controller is unchanged. The original F7 trace lacks exact probe hits, final blended foot contacts and sound events. An offline replay used the recorded positions, simulation intervals, input and commands, a flat wall at X = −14.94 m and the primary clip’s contact curves. With wall position varied by ±2 cm and the touch bit simulated both ways, all ten variants qualified the first reach at 1.18–1.20 s and preserved the three previous reach start times. Two possible extra footstep events at 1.22 and 6.05 s disappeared. Three steps across two moving glances remained.
 
-The private manual DLL from `ebce686` has SHA-256 `BA6CE701BF8F866F3F27EB58367C4C1EFE247F5DE1271A0101A57BB3CA20F33C`. It adds [F7 wall and footstep counters](WORKBENCH.md#manual-movement-checks). Both private targets compiled. All 19 native targets, the manual CSV check and 83 Python tests passed. RC4 and the expanded pack are unchanged. The new pose and the reported repeated sound during a sustained hold still need live verification. Evidence is under `E:\OSF-Private\wall-audio-20261218`.
+The private manual DLL from `ebce686` has SHA-256 `BA6CE701BF8F866F3F27EB58367C4C1EFE247F5DE1271A0101A57BB3CA20F33C`. It adds [F7 wall and footstep counters](../MANUAL_TESTING.md#manual-movement-checks). Both private targets compiled. All 19 native targets, the manual CSV check and 83 Python tests passed. RC4 and the expanded pack are unchanged. The new pose and the reported repeated sound during a sustained hold still need live verification. Evidence is under `E:\OSF-Private\wall-audio-20261218`.
 
 ### Manual sprint reversals and diagonal input
 
@@ -282,7 +284,7 @@ The final private build (`6566b39`) anticipates contact only on a low boot durin
 | S→W | 18.2 cm | 3.8 cm | 14.6 cm | <0.1 cm |
 | A↔D, short approaches | 27.0 cm | 4.4 cm | 23.5 cm | 0.7 cm |
 
-These are independent maxima during rotation using the [low-foot test](WORKBENCH.md#manual-movement-checks). Neither 1.23 s lateral approach had a 30 ms window with the ankle below 125 mm. With the 170 mm heel-rise check, all eight trials had coverage and peak toe travel fell from 27.0 to 6.2 cm. Quarter-speed review showed the support foot staying in place through the body turn with some toe rotation. Both builds selected the turn on the first opposite sample in all eight cases. No stop followed that input. Median time to reach 0.25 m/s in the exit direction was 454 ms in the final run, 17 ms above baseline. Approach speeds varied between live runs. The identical offline inputs reproduced the original timing.
+These are independent maxima during rotation using the [low-foot test](../MANUAL_TESTING.md#manual-movement-checks). Neither 1.23 s lateral approach had a 30 ms window with the ankle below 125 mm. With the 170 mm heel-rise check, all eight trials had coverage and peak toe travel fell from 27.0 to 6.2 cm. Quarter-speed review showed the support foot staying in place through the body turn with some toe rotation. Both builds selected the turn on the first opposite sample in all eight cases. No stop followed that input. Median time to reach 0.25 m/s in the exit direction was 454 ms in the final run, 17 ms above baseline. Approach speeds varied between live runs. The identical offline inputs reproduced the original timing.
 
 Separately, releasing all movement keys after the delayed crossover led to a low foot sweep in Sprint_Stop. Peak toe travel reached 29.2 cm in the final recording and 29.6 cm before the contact adjustment. This occurs after input release and remains open. These local tests cover flat ground, a holstered player in a spacesuit and a steady third-person camera. They do not establish behavior on slopes, in combat or with another animation provider.
 
@@ -329,7 +331,7 @@ Private evidence in `E:\OSF-Private\sprint-knees-20261218` includes the raw runs
 
 ## Remote review and media delivery
 
-December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](WORKBENCH.md#synchronized-remote-reviews) · Test Harness `ba047fa`
+December 18, 2026 · Steam 1.16.244.0 · [Recorded workbench](../WORKBENCH.md#review-synchronized-video) · Test Harness `ba047fa`
 
 The remote worker ran a private packed development build. Its workbench DLL starts with SHA-256 `9df06fc8d52e` and the pack with `99eb7be82e2e`. These checks cover the recording workflow. They do not qualify the private movement changes for release. The RC4 ZIP, DLL, pack and all four archive members still matched the baseline below.
 
@@ -493,7 +495,7 @@ At rest the scorer requires a stop or idle from 160 ms after collision. On the f
 
 ### RC4 travel and input response
 
-The [travel course](WORKBENCH.md#compare-steady-travel-speeds) covered 81 plugin legs on the shipping DLL. Each row uses three runs per gait per preset. The control without Locomotion was `235840-811`. After a shared harness rebuild, the runner used a private copy of the same observer and harness for scoring. The earlier control `224019-205` had a different harness hash and is excluded.
+The [travel course](../WORKBENCH.md#compare-steady-travel-speeds) covered 81 plugin legs on the shipping DLL. Each row uses three runs per gait per preset. The control without Locomotion was `235840-811`. After a shared harness rebuild, the runner used a private copy of the same observer and harness for scoring. The earlier control `224019-205` had a different harness hash and is excluded.
 
 | Speed profile | Snappy / Responsive / Weighted | Walk (m/s) | Jog (m/s) | Sprint (m/s) | Max speed error | Max cadence difference |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -528,7 +530,7 @@ December 17, 2026 · Starfield 1.16.244.0 (Steam) · SFSE 0.2.21 · MO2 2.5.2 ·
 
 The private kit from the GitHub draft matched SHA-256 `A6666772F6A22D0FA8C63B2A66B10E2F411D58A0D035C0209FFC0A8F0ED11DC0`. All 13 manifest hashes and the four files inside the player ZIP matched before use. The [RC3 release, workbench and pack hashes](#rc3-live-retest) apply throughout. Upstream `f098bb5` subsequently corrected the Weighted description in the INIs and Settings hint. RC3 retains the older text. Neither the older local stage nor the separate source build made while locating the kit entered a game. The private rebuild produced DLL `15499E8D` and pack `EA5C7338`.
 
-The [second-PC procedure](WORKBENCH.md#final-rc3-pass-on-a-second-pc) used a clean sibling clone with the pinned submodules and `-Packed -SkipBuild`. Python 3.14.5 and NumPy 2.4.6 ran all 73 original Python tests with no skips. The repeat with the three review tests passed 76/76. PowerShell parsing, C# input driver compilation and five invalid invocation checks passed. All 16 native targets passed against local source assets. The kit's own workbench and stress executables passed 24/24 and 36/36 with the kit database.
+The second-PC procedure used a clean sibling clone with the pinned submodules and `-Packed -SkipBuild`. Python 3.14.5 and NumPy 2.4.6 ran all 73 original Python tests with no skips. The repeat with the three review tests passed 76/76. PowerShell parsing, C# input driver compilation and five invalid invocation checks passed. All 16 native targets passed against local source assets. The kit's own workbench and stress executables passed 24/24 and 36/36 with the kit database.
 
 The local script watcher used Harness `a8b1b1a` with local changes. The harness validated the seed hash `F16C1465` and cell 2876329. Its local manifest lists a single SFS and no sidecar. The shared harness DLL changed from `8070176F` to `61BA7C0D` between the interrupted stress run and the sprint circles. The input helper remained `B832E4C2`. The integration sessions used Animation 2.2.0.0 (`559549E6`) and Settings 1.3.1.0 (`8F516589`) with the source test profile's other enabled dependencies, including OSF UI and Seamless Transitions.
 
@@ -544,7 +546,7 @@ Find the raw evidence in `../OSF Locomotion RC3 QA/artifacts/game-tests/20261217
 
 ### Instrumented DLL
 
-The private workbench used the same motion pack with Responsive and Matched. Timing is player plugin time in microseconds, excluding native composition. The [budget](PROFILING.md#read-the-results) is 300 µs for both mean and p95.
+The private workbench used the same motion pack with Responsive and Matched. Timing is player plugin time in microseconds, excluding native composition. The [budget](../PROFILING.md#read-the-results) is 300 µs for both mean and p95.
 
 | Case | Run | Frames | Mean / p95 | Result |
 | --- | --- | ---: | ---: | --- |
@@ -569,7 +571,7 @@ Stress markers 1 and 7 covered six sprint reversals with requested gaps of 10, 2
 
 In 50 ms windows with the ankle at most 12.5 cm high, the largest horizontal displacement was 54.2 cm during unlocked swing. With lock weight at least 0.90 throughout, the largest was 2.14 cm. See `stress-turns.json` and `stress-low-ankles.json`.
 
-The shipping DLL was measured separately with the [independent recorder](WORKBENCH.md#release-review-captures). The first timed set (`211445-267`) was rejected because a requested 48 ms key gap lasted 61.3 ms. The driver now uses the high-resolution clock for the last 16 ms. The repeat (`212356-210`, 9,070 actor samples) met the original 10 ms tolerance for all 12 A ↔ D turns. Travel reversed after 265–375 ms jogging and 350–475 ms sprinting. Facing changed 179.62–180° by 1.2 s. Peak adjacent heading change was 3.44°. The eight 30-image bursts at 0 and 24 ms showed continuous body turns without an obvious snap. Clip names are available only on the private workbench.
+The shipping DLL was measured separately with the [independent recorder](../WORKBENCH.md#release-review-captures). The first timed set (`211445-267`) was rejected because a requested 48 ms key gap lasted 61.3 ms. The driver now uses the high-resolution clock for the last 16 ms. The repeat (`212356-210`, 9,070 actor samples) met the original 10 ms tolerance for all 12 A ↔ D turns. Travel reversed after 265–375 ms jogging and 350–475 ms sprinting. Facing changed 179.62–180° by 1.2 s. Peak adjacent heading change was 3.44°. The eight 30-image bursts at 0 and 24 ms showed continuous body turns without an obvious snap. Clip names are available only on the private workbench.
 
 **Initial foot placement evidence.** In `212356-210` the largest 50 ms low-toe movement was 39.69 cm, 0.12 s after switching from A to D with Shift and a 48 ms gap. The left ankle travelled 73.28 cm at 9.5 cm height in the 50–170 ms window, then held horizontally in the 220–320 ms window. A D to A jog showed 33.94 cm of low-toe travel in 50 ms. This is a fast floor-level sweep before planting. The screenshots do not rule out a visible skid. There was no sustained locked-foot drift of that magnitude in the instrumented turns.
 
@@ -647,13 +649,13 @@ The private `OSF-Locomotion-1.0.0-rc.3-test.2.zip` supersedes the earlier previe
 
 ### Wall and cargo
 
-The harness originally missed the versioned Address Library folder. The first wall run (`191519-921`) then missed the wall four times because the camera loaded about 100° off axis. The [workbench](WORKBENCH.md#live-tests) now verifies the version file and uses the independent recorder to align the camera. Travel uses a clear lane beside the cargo.
+The harness originally missed the versioned Address Library folder. The first wall run (`191519-921`) then missed the wall four times because the camera loaded about 100° off axis. The [workbench](../WORKBENCH.md#live-tests) now verifies the version file and uses the independent recorder to align the camera. Travel uses a clear lane beside the cargo.
 
 With the camera aligned, the preview passed the first 400 ms of each wall stop. Scoring the rest of the holds in `191748-365` caught two restarts into a moving clip while the player was pinned. The revised build retains contact when the same player model refreshes its rig buffers, starts bracing earlier and counters the incoming sprint lean.
 
 In `192117-569`, all four stops held until release. Native projection produced three backward steps over 1 cm. Neither the actor nor scene root took one. Offline scoring of the two new markers measured 1.67 and 3.30 m of wall travel with bracing in both directions and a stop against the cargo followed by a 2.51 m retreat. Only the first two cargo PNGs finished encoding in time.
 
-The final [wall route](WORKBENCH.md#read-a-report) in `195919-684` passed all eight checks across 2,602 frames. Player plugin time was 116.03 µs at p95. Four wall stops held, with zero blocked frames while moving away and no actor or scene-root backsteps above 1 cm despite four in native projection. The two diagonal passes covered 1.66 and 3.28 m, with motion and bracing on all 132 settled samples. At the cargo, all 44 settled samples showed a braced stop or idle. The player then moved away 2.45 m. Starting the screenshot burst after the crossover captured all 11 cargo frames. Frames 8 and 11 show the stopped pose and retreat. The pose keeps the hands low. This check does not establish palm contact.
+The final [wall route](../WORKBENCH.md#read-a-report) in `195919-684` passed all eight checks across 2,602 frames. Player plugin time was 116.03 µs at p95. Four wall stops held, with zero blocked frames while moving away and no actor or scene-root backsteps above 1 cm despite four in native projection. The two diagonal passes covered 1.66 and 3.28 m, with motion and bracing on all 132 settled samples. At the cargo, all 44 settled samples showed a braced stop or idle. The player then moved away 2.45 m. Starting the screenshot burst after the crossover captured all 11 cargo frames. Frames 8 and 11 show the stopped pose and retreat. The pose keeps the hands low. This check does not establish palm contact.
 
 ### Travel profiles
 
@@ -683,7 +685,7 @@ All 16 native targets and 73 Python tests passed. This retest covers standalone 
 
 The December 17 F7 recording ending in `153758` used the development DLL with build ID `a2fe5ad892d10e43ad4b2eec1287280e-4`, Responsive and Matched. OSF Animation was loaded. Locomotion owned both body layers throughout all 666 frames. At frames 123 and 514, the A to D reversals entered 180° turns directly from sprint and run loops. Neither passed through a stop clip. The player reported no visible snap. Earlier captures ending in `151027`, `151113` and `151143` had the F6 master switch off.
 
-The development capture measured 146.3 µs at p95 with one player update above 300 µs. The pose detector still flagged abrupt foot and toe motion during turns. There were no duplicate replays or timing mismatches over 35%. The recording covers free movement, leaving scene handoff and the shipping DLL for the [final pass](WORKBENCH.md#final-rc3-pass-on-a-second-pc).
+The development capture measured 146.3 µs at p95 with one player update above 300 µs. The pose detector still flagged abrupt foot and toe motion during turns. There were no duplicate replays or timing mismatches over 35%. The recording covers free movement, leaving scene handoff and the shipping DLL for the [final pass](#rc3-second-pc-qualification).
 
 ## RC3 preview
 
@@ -699,7 +701,7 @@ The local `OSF-Locomotion-1.0.0-rc.3-preview.zip` contains the release DLL, INI,
 
 All 16 native targets and 70 Python tests passed. The offline movement and stress matrices returned all 24 and 36 cases respectively. At 30, 60, 120 and 144 Hz a simulated wall impact with input held selected a stop or idle from the holstered database. The separate obstacle tests covered projection along a wall, pinning in a corner, stepping upward, low barriers, wrist clearance and moving away. The validator accepted a local Matched startup log. The other profile comparisons used synthetic data.
 
-The [live retest](#rc3-live-retest) above records the problems found in this preview and results for the revised build. See the [manual cases](COMPATIBILITY.md#manual-test-cases) for the remaining visual and traversal checks.
+The [live retest](#rc3-live-retest) above records the problems found in this preview and results for the revised build. See the [manual cases](../MANUAL_TESTING.md#manual-test-cases) for the remaining visual and traversal checks.
 
 ## Responsive sprint steering
 
@@ -707,7 +709,7 @@ December 15, 2026 · Offline replay and private release build
 
 The standalone development captures ending in `192709` and `192720` recorded 1,073 and 379 frames. At 9.30 s in the longer capture, heading stopped changing during the straight braking stride of `Sprint_Turn_180_L_Lfoot`. In the shorter capture, one ankle travelled 30.9 cm in world space at frame 174 while the character advanced 8.4 cm.
 
-The [F7 replay](WORKBENCH.md#offline-tests) at `5c033f7` reproduced the stall and all three quarter-turn entries in the shorter recording. The table compares the same recorded inputs before and after the steering change. Body angular acceleration uses the change in wrapped COM yaw rate per simulation step. The windows cover the held sprint after the native walk cap clears.
+The [F7 replay](../WORKBENCH.md#offline-tests) at `5c033f7` reproduced the stall and all three quarter-turn entries in the shorter recording. The table compares the same recorded inputs before and after the steering change. Body angular acceleration uses the change in wrapped COM yaw rate per simulation step. The windows cover the held sprint after the native walk cap clears.
 
 | Replay frames | Peak body acceleration before → after | 95th percentile before → after |
 | --- | --- | --- |
@@ -733,7 +735,7 @@ Both launches used the unmodified release DLL (`387EA90A`) and pack (`44FF5FEC`)
 
 ### Live packed workbench
 
-The [workbench](WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). The seven initial runs removed their five temporary directories each.
+The [workbench](../WORKBENCH.md) used the same pack with a private instrumented DLL (`9C0F5722`). The seven initial runs removed their five temporary directories each.
 
 | Run on December 15 (UTC) | Observations |
 | --- | --- |
@@ -771,7 +773,7 @@ Five fresh launches used the release DLL, Responsive preset and a private observ
 | 23:35:27 | Female only | 99.58 cm |
 | 23:38:21 | Removed and restarted | 99.59 cm |
 
-All five mean walk speeds were between 1.08 and 1.09 m/s. Mean heights during the start, jog and sprint stayed within 1 mm of the corresponding baseline. All five runs cleaned up. Release screenshots at 23:42:43 and 23:43:41 UTC confirmed an upright start and recovery in both runs, with a crouched walk loop only when the add-on was installed. The [two-save check](WORKBENCH.md#offline-tests) still needs an isolated female save.
+All five mean walk speeds were between 1.08 and 1.09 m/s. Mean heights during the start, jog and sprint stayed within 1 mm of the corresponding baseline. All five runs cleaned up. Release screenshots at 23:42:43 and 23:43:41 UTC confirmed an upright start and recovery in both runs, with a crouched walk loop only when the add-on was installed. The [two-save check](../WORKBENCH.md#offline-tests) still needs an isolated female save.
 
 ## Live pivot timing and camera stops
 
@@ -833,7 +835,7 @@ The sweep covered both directions at 60, 90, 120, 150 and 180°/s, walking and j
 
 For eight 180° turns interrupted after 200, 300 or 417 ms, the median peak change between successive frames' rotation fell from 4.93° to 1.00°. The UE5 Mover reference measured 0.95° at 60 Hz. Across all 36 matched trials, mean heading error over the first 1.25 seconds fell from 5.36° to 5.17°. Some individual walking reversals still differed by over 15° on average. The 240-case sweep finished within 2.7° of the intended facing.
 
-This earlier replay measured the offset root before the final orientation warp. The [matching tests](WORKBENCH.md#offline-tests) now sample the blended COM and cover the release after camera steering.
+This earlier replay measured the offset root before the final orientation warp. The [matching tests](../WORKBENCH.md#offline-tests) now sample the blended COM and cover the release after camera steering.
 
 ## Directional stops after the foot contact adjustment
 
@@ -911,7 +913,7 @@ December 15, 2026 · Offline replay and full-body tests
 
 In the Responsive capture `locomotion_20261215_031240.csv`, the left ankle slid 15.1 cm forward over frames 143–165 while the clip still marked the foot planted. The low-speed fade released both feet. Upright jog stops now hold the braking foot through contact and remove the correction as the foot steps back. The trailing foot can settle independently.
 
-[Replaying the capture](WORKBENCH.md#offline-tests) selected the same left-foot stop at frame 124. From 0.08 m/s down to rest and through the plant, horizontal ankle drift rounded to 0.00 cm and toe movement reached 0.61 cm over 29 samples. One earlier frame exceeded the slip threshold during the moving blend at 1.84 m/s. The replay measures joint motion. Visual confirmation of boot contact in Starfield is pending.
+[Replaying the capture](../WORKBENCH.md#offline-tests) selected the same left-foot stop at frame 124. From 0.08 m/s down to rest and through the plant, horizontal ankle drift rounded to 0.00 cm and toe movement reached 0.61 cm over 29 samples. One earlier frame exceeded the slip threshold during the moving blend at 1.84 m/s. The replay measures joint motion. Visual confirmation of boot contact in Starfield is pending.
 
 All 85 Responsive and Snappy jog stops passed at 60 FPS. The checks require less than 1 cm of planted ankle drift, 2 cm of toe movement and 0.30 m/s of ankle speed, followed by a return step with less than 4 cm of excess travel. The foot lock test also exercises a 15 cm correction and an interrupted recovery at 30, 60, 120 and 144 Hz.
 
@@ -919,7 +921,7 @@ All 85 Responsive and Snappy jog stops passed at 60 FPS. The checks require less
 
 December 15, 2026 · Starfield 1.16.244.0 · Local release build `07e03e09aaae45a2` · Pack `bd7afd5c62ffaa42`
 
-On the [travel course](WORKBENCH.md#compare-steady-travel-speeds), Responsive took a smaller recovery step after the player stopped. The matcher now favors an upright plant when the remaining braking distance is short enough. It uses the swing foot and time to rest to choose the landing. The movement controller and travel speeds are unchanged.
+On the [travel course](../WORKBENCH.md#compare-steady-travel-speeds), Responsive took a smaller recovery step after the player stopped. The matcher now favors an upright plant when the remaining braking distance is short enough. It uses the swing foot and time to rest to choose the landing. The movement controller and travel speeds are unchanged.
 
 | Setup | Jog (m/s) | Steps/min | Stop (ms) | Travel after release (cm) | Ankle recovery (cm) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -937,7 +939,7 @@ The 60 FPS full-body simulation sampled 40 release timings per preset and tracke
 
 December 15, 2026 · Starfield 1.16.244.0 · Local release build `781577959b256b15` · Pack `bd7afd5c62ffaa42`
 
-All three presets matched vanilla within **1.22% for cadence** and **0.53% for speed**. The [travel course](WORKBENCH.md#compare-steady-travel-speeds) measured three runs per gait with third-person keyboard input on level ground, weapons holstered. It used the same vanilla recording as the earlier speed test. The three updated presets used identical game files, settings and movement inputs apart from the preset selection.
+All three presets matched vanilla within **1.22% for cadence** and **0.53% for speed**. The [travel course](../WORKBENCH.md#compare-steady-travel-speeds) measured three runs per gait with third-person keyboard input on level ground, weapons holstered. It used the same vanilla recording as the earlier speed test. The three updated presets used identical game files, settings and movement inputs apart from the preset selection.
 
 | Setup | Walk steps/min | Jog steps/min | Sprint steps/min | Jog step length | Sprint step length |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -979,7 +981,7 @@ All nine preset speeds came within **0.4% of vanilla**. At the same jogging pace
 | Responsive | 1.083 | 4.975 | 7.698 | 580 | 345 | 80.6 |
 | Weighted | 1.083 | 4.972 | 7.711 | 710 | 500 | 113.8 |
 
-The [travel course](WORKBENCH.md#compare-steady-travel-speeds) used third-person keyboard input on level ground with weapons holstered. Vanilla ran without Locomotion. The presets shared the same release DLL, pack and settings apart from the preset. Each value is the median of three runs. Speed comes from a fit to player position over 1.6 seconds ending 100 ms before release. Stop time ends when the player stays within 1 cm of the resting position.
+The [travel course](../WORKBENCH.md#compare-steady-travel-speeds) used third-person keyboard input on level ground with weapons holstered. Vanilla ran without Locomotion. The presets shared the same release DLL, pack and settings apart from the preset. Each value is the median of three runs. Speed comes from a fit to player position over 1.6 seconds ending 100 ms before release. Stop time ends when the player stays within 1 cm of the resting position.
 
 For comparison, the original 1.0.0 Responsive build measured 1.689, 4.225 and 6.317 m/s on this course. Its steady jog was 15.1% slower than vanilla. The earlier 19% figure below used a shorter approach to a change of input.
 
@@ -1031,11 +1033,11 @@ Grounded movement can trail native prediction by one physics tick, about 16.7 ms
 
 The controller slowed against walls at 100% and 225% speed. The legs kept stepping briefly, the helmet and arms entered the surface during the lean, and the camera could move into the suit.
 
-Physical gamepad input, furniture scenes and multi-stage choreography still need [manual checks](COMPATIBILITY.md).
+Physical gamepad input, furniture scenes and multi-stage choreography still need [manual checks](../MANUAL_TESTING.md).
 
 ### Vanilla and the three presets in 1.0.0
 
-The [independent recorder](WORKBENCH.md#compare-vanilla-movement-and-presets) sampled the player's position and facing at about 120 Hz on Starfield 1.16.244.0. The vanilla session omitted Locomotion. Each preset used the DLL and pack above from the 1.0.0 Nexus upload ZIP (`12d60e184fe4ed93`). All four sessions used the same private save, third-person camera and keyboard route. No other movement mod was active.
+The [independent recorder](../WORKBENCH.md#compare-vanilla-movement-and-presets) sampled the player's position and facing at about 120 Hz on Starfield 1.16.244.0. The vanilla session omitted Locomotion. Each preset used the DLL and pack above from the 1.0.0 Nexus upload ZIP (`12d60e184fe4ed93`). All four sessions used the same private save, third-person camera and keyboard route. No other movement mod was active.
 
 These are medians from the first three repetitions per setup. The approach speed uses the 350 ms ending 50 ms before changing input. The time measurements use an 80 ms centered speed window and include input delay and position smoothing. Thresholds must hold for 60 ms. Differences of a few milliseconds are below the sampling interval.
 
@@ -1061,7 +1063,7 @@ Local captures under `artifacts/game-tests/` are `20261215-041256-035-Locomotion
 
 ### Local evidence for 1.0.0 RC1
 
-See the [workbench guide](WORKBENCH.md) to repeat the tests or rescore a capture. Git excludes the recordings and the run folders under `artifacts/game-tests/`.
+See the [workbench guide](../WORKBENCH.md) to repeat the tests or rescore a capture. Git excludes the recordings and the run folders under `artifacts/game-tests/`.
 
 | Case | Run folder |
 | --- | --- |

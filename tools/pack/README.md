@@ -48,4 +48,4 @@ The tool prints the speed, distance and turn it found for each clip. Check that 
 
 Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` for your pack ID. Test `walk.forward` by walking straight on level ground in third person for at least eight seconds, because the walk start plays first.
 
-For priorities or combined conditions, see the [developer guide](https://github.com/ozooma10/OSF-Locomotion/blob/main/docs/PLAN.md#build-an-animation-pack).
+For priorities or combined conditions, see the [animation pack guide](https://github.com/ozooma10/OSF-Locomotion/blob/main/docs/ANIMATION_PACKS.md#build-an-animation-pack).

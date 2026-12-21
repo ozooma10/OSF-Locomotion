@@ -1,6 +1,6 @@
 # Profiling
 
-Use the [development build](PLAN.md) for a quick recording, the profiling override for per-stage timing, and the offline benchmark for repeatable comparisons. The release DLL has profiling disabled.
+Use the [development build](DEVELOPMENT.md) for a quick recording, the profiling override for per-stage timing, and the offline benchmark for repeatable comparisons. The release DLL has profiling disabled.
 
 ## Compare two builds offline
 

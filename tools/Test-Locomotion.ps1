@@ -14,7 +14,7 @@
     -Workbench, -Stress and -SprintCurves use the instrumented DLL with loose
     clips or, with -Packed, the release pack. -Packed -Combat records combat
     transitions and accepts -WithAnimation. -Wall checks four side-on contacts
-    from the pinned fixture. See docs/WORKBENCH.md.
+    from the pinned fixture. See docs/internal/WORKBENCH.md.
 
     -MeasureFeel Vanilla|Responsive|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
