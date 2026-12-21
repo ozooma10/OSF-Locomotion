@@ -175,7 +175,7 @@ target("osf-locomotion-runtime-profiler-test")
         "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=1"
     )
     add_syslinks("psapi")
-    add_files("RuntimeProfilerTest.cpp", "../src/Telemetry/AllocationHooks.cpp")
+    add_files("RuntimeProfilerTest.cpp", "../src/Telemetry/AllocationHooks.cpp", "../src/Telemetry/RuntimeProfiler.cpp")
     add_includedirs("../src")
     set_rundir(os.projectdir())
 target_end()
