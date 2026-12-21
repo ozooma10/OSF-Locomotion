@@ -1,6 +1,18 @@
 # Player compose callbacks
 
-Use [OSFComposeAPI.h](../include/OSF/OSFComposeAPI.h) to edit the final local pose or read world transforms on the third-person player model. This works during vanilla playback. NPCs and the separate first-person skeleton are outside the API.
+Starfield calculates each bone's world transform from its local transform and the transforms of its parents. This step is called **composition**. [OSFComposeAPI.h](../include/OSF/OSFComposeAPI.h) lets you edit the local pose just before that step or read the resulting world transforms immediately afterward.
+
+Callbacks cover the third-person player model, including vanilla playback. NPCs and the separate first-person skeleton are outside the API.
+
+## Why Compose is separate from the Character Bus
+
+Use the [Character Bus](LOCOMOTION_BUS_SPEC.md#choose-a-pose-stage) for movement state and ordered pose edits. Its last pose stage (200) still runs **before** Starfield calculates each bone's world transform for that update.
+
+The Character Bus belongs to OSF Locomotion. The plugin that handles the player model update provides Compose. Keeping the APIs separate lets mods that only need bone transforms use Compose even without the Character Bus.
+
+If your mod uses OSF Locomotion, register through `OSF Locomotion.dll`. It forwards registrations when another plugin handles the update, so you don't need to install your own hook.
+
+**A footprint mod can use both APIs.** At bus stage 200, it reads the player's gait and looks up the ankle and toe indices. In post-compose, it copies the ankle and toe positions in world space. The ankle gives the print's location and the direction from ankle to toe gives its orientation.
 
 ## Register once
 
@@ -21,7 +33,7 @@ bool Subscribe(OSF::API::PreComposeCallbackV1 pre,
 }
 ```
 
-OSF Locomotion installs its hooks during `kPostPostDataLoad`. If an earlier call returns `false`, retry once after that message.
+If an earlier call returns `false`, retry once after `kPostPostDataLoad`. If registration still fails, treat Compose as unavailable. This can happen when another plugin owns the model update but lacks support for shared callbacks.
 
 **Keep the callback code and user data alive until the game exits.** There is no unregister function. The registry holds 32 entries. Registering the same callbacks and user data twice succeeds without duplication.
 

@@ -1,6 +1,6 @@
 # Character Bus v1.5
 
-Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, drive movement or edit the third-person pose. For the final local pose or composed world transforms, use [player compose callbacks](COMPOSE_API.md).
+Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, drive movement or edit the third-person pose. All bus pose stages run before Starfield calculates each bone's world transform. Use [Compose callbacks](COMPOSE_API.md#why-compose-is-separate-from-the-character-bus) to edit the pose after stage 200 or read the resulting world transforms.
 
 ## Read player state
 
