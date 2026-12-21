@@ -1,10 +1,26 @@
 # OSF Locomotion
 
-OSF Locomotion is an SFSE plugin for Starfield. It uses motion matching to choose third-person animations based on your speed, direction and footing. First-person and NPC animations are unchanged.
+A third-person movement overhaul for Starfield, and a framework other mods can build on.
 
-By default, you face the way you move, even with a lowered weapon. You strafe while aiming.
+OSF Locomotion uses motion matching. Each frame, it picks the animation that best fits your character's speed, direction and foot placement. Starts, stops, turns and landings blend continuously and keep your feet planted.
 
-[Install or update](#install-or-update) · [Combat slides](#combat-slides) · [Settings](#settings) · [Shortcuts](#shortcuts) · [Animation packs](#optional-animation-packs) · [Troubleshooting](#if-movement-looks-unchanged)
+## What it adds
+
+- **Motion-matched movement** for walking, jogging, sprinting, pivots and stops.
+- **360° movement** in any direction relative to the camera, including with a lowered weapon.
+- **Combat footwork** while moving with a drawn weapon.
+- **[Slides](#combat-slides)** feet first when holstered, or on your knees with a weapon drawn.
+- **Jumps, landings and wall bracing** that carry your momentum.
+- **[Movement styles and speeds](#movement-speed-and-style).** Choose Responsive, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds.
+- **[Body tuning](#body-movement)** for turn lean, weight transfer, slope posture, head tracking and spacesuit arm clearance.
+
+Each feature can be turned off separately.
+
+## Build on it
+
+- **[Animation packs](#optional-animation-packs)** replace any animation without code. Drag a folder of GLB files onto the pack tool. A pack can apply by player sex, weapon type, drawn or holstered weapon, visible spacesuit, low gravity or a named surface.
+- **The [Character Bus](docs/LOCOMOTION_BUS_SPEC.md)** gives SFSE plugins a versioned C++ API. Plugins can read player state, cast rays and spheres, apply surfaces that change speed and animations, take over the body for full-body actions, supply look targets and edit the pose.
+
 
 ## Install or update
 
