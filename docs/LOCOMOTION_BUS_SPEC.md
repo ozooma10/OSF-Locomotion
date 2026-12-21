@@ -1,6 +1,16 @@
 # OSF Locomotion API v1
 
-Building an SFSE plugin? [Connect once](#connect-once), then pick a task. For animation swaps without code, see [animation packs](ANIMATION_PACKS.md).
+## Overview
+
+The OSF Locomotion API gives SFSE plugins a shared way to read and control player movement and third-person animation. Locomotion coordinates requests when several plugins affect the player at once.
+
+- **Observe the player.** Read a snapshot of speed, input and ground contact, or listen for animation events.
+- **Influence movement or gaze.** Tell Locomotion how much to slow the player in mud or where to look. Locomotion handles the animation.
+- **Supply your own animation.** A *lease* asks Locomotion to leave part of the body, such as the head and neck, to your plugin. For a vault, an *exclusive action* lets your plugin control the whole pose and movement together.
+
+## Pick a task
+
+[Connect once](#connect-once), then choose an example below. For animation swaps without code, see [animation packs](ANIMATION_PACKS.md).
 
 | I want to… | Use |
 | --- | --- |
