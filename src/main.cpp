@@ -10,6 +10,8 @@
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/TelemetryObserver.h"
 
+#include <array>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 
@@ -24,8 +26,15 @@ namespace
 	std::string g_runtimeVersion;
 #endif
 
-	// Relative to the game's working directory; MO2's virtual file system resolves it into mod folders.
-	const std::filesystem::path kPluginDir{ "Data/SFSE/Plugins" };
+	std::filesystem::path PluginPath()
+	{
+		std::array<wchar_t, 1024> path;
+		const auto len = REX::W32::GetModuleFileNameW(REX::W32::GetCurrentModule(), path.data(), static_cast<std::uint32_t>(path.size()));
+		if (!len || len >= path.size()) {
+			return {};
+		}
+		return std::filesystem::path(path.data(), path.data() + len);
+	}
 
 	void LoadConfiguration(const std::filesystem::path& iniPath)
 	{
@@ -72,6 +81,7 @@ namespace
 
 	void OnDataLoaded()
 	{
+		const auto plugin = PluginPath();
 		State::InterOp::Initialize();
 #if OSF_LOCOMOTION_PROFILING
 		Telemetry::ProfilerHost::Initialize(SFSE::GetPluginVersion().string(), g_runtimeVersion);
@@ -80,7 +90,7 @@ namespace
 		REX::INFO("[Feature] OSF Locomotion API v{} exported (OSF_RequestLocomotionAPI)", OSF_LOCOMOTION_API_VERSION_1);
 
 		auto& driver = Animation::LocomotionDriver::GetSingleton();
-		if (!driver.LoadDefaultDatabase(kPluginDir)) {
+		if (!driver.LoadDefaultDatabase(plugin.parent_path())) {
 			State::InterOp::ShowHudNotice("OSF Locomotion: Could not load movement assets. Using vanilla movement.");
 		}
 	}
@@ -118,9 +128,12 @@ namespace
 	{
 		try {
 			switch (msg->type) {
-			case SFSE::MessagingInterface::kPostLoad:
-				LoadConfiguration(kPluginDir / (std::string(SFSE::GetPluginName()) + ".ini"));
+			case SFSE::MessagingInterface::kPostLoad: {
+				auto path = PluginPath();
+				LoadConfiguration(path.empty() ? std::filesystem::path("Data/SFSE/Plugins/OSF Locomotion.ini") :
+					path.replace_extension(".ini"));
 				break;
+			}
 			case SFSE::MessagingInterface::kPostDataLoad:
 				Config::SettingsBridge::Refresh();
 				OnDataLoaded();
